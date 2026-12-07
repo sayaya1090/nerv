@@ -909,6 +909,18 @@ final class ReleaseProjects {
                 HTMLElement sub = add(row, "div", "");
                 sub.className = "proj-ms-card-sub";
 
+                HTMLElement scriptSub = add(row, "div", "");
+                scriptSub.className = "proj-ms-card-sub";
+                HTMLElement scriptRow = add(scriptSub, "div", "");
+                scriptRow.className = "proj-ms-meta-3col form-span-full";
+                HTMLElement mScriptEl = textField(scriptRow, "", Labels.t("releases.proj.msScript", "로컬 스크립트 경로 (저장소 상대 경로)"), "scripts/deploy.sh", m.script);
+                mScriptEl.addEventListener("input", e -> m.script = fieldValue(mScriptEl).trim());
+                HTMLElement mScriptArgsEl = textField(scriptRow, "", Labels.t("releases.proj.msScriptArgs", "스크립트 인자 (쉼표 구분, 선택)"), "--env, staging", m.scriptArgsCsv);
+                mScriptArgsEl.addEventListener("input", e -> m.scriptArgsCsv = fieldValue(mScriptArgsEl).trim());
+                HTMLElement mDetachedEl = selectField(scriptRow, "", Labels.t("releases.proj.msDetached", "실행 방식"), m.detached ? "detached" : "sync",
+                        Arrays.asList("sync", "detached"), false);
+                mDetachedEl.addEventListener("change", e -> m.detached = "detached".equals(fieldValue(mDetachedEl).trim()));
+
                 HTMLElement wfWrap = add(sub, "div", "");
                 wfWrap.className = "proj-field-with-chips form-span-full";
                 HTMLElement mWfEl = textField(wfWrap, "", Labels.t("releases.proj.msWorkflow", "CI 워크플로"), "ci.yml", m.workflow);
@@ -1141,18 +1153,6 @@ final class ReleaseProjects {
                 attForm.appendChild(attTitleIn);
                 attForm.appendChild(attUrlIn);
                 attForm.appendChild(attAddBtn);
-
-                HTMLElement scriptSub = add(row, "div", "");
-                scriptSub.className = "proj-ms-card-sub";
-                HTMLElement scriptRow = add(scriptSub, "div", "");
-                scriptRow.className = "proj-ms-meta-3col form-span-full";
-                HTMLElement mScriptEl = textField(scriptRow, "", Labels.t("releases.proj.msScript", "로컬 스크립트 경로 (저장소 상대 경로)"), "scripts/deploy.sh", m.script);
-                mScriptEl.addEventListener("input", e -> m.script = fieldValue(mScriptEl).trim());
-                HTMLElement mScriptArgsEl = textField(scriptRow, "", Labels.t("releases.proj.msScriptArgs", "스크립트 인자 (쉼표 구분, 선택)"), "--env, staging", m.scriptArgsCsv);
-                mScriptArgsEl.addEventListener("input", e -> m.scriptArgsCsv = fieldValue(mScriptArgsEl).trim());
-                HTMLElement mDetachedEl = selectField(scriptRow, "", Labels.t("releases.proj.msDetached", "실행 방식"), m.detached ? "detached" : "sync",
-                        Arrays.asList("sync", "detached"), false);
-                mDetachedEl.addEventListener("change", e -> m.detached = "detached".equals(fieldValue(mDetachedEl).trim()));
 
                 Runnable syncRowMode = () -> {
                     boolean auto = "ci_auto".equals(m.mode);

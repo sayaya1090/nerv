@@ -89,13 +89,16 @@ payload = {
     "milestone_id": mid,
     "version": ver,
     "sha": sha,
+    "candidate_sha": sha,
     "status": status,
+    "summary": err if err else f"self-deploy {status} (version={ver} sha={sha[:12]})",
     "rolled_back": rb == "true",
     "error": err,
     "started_at": st,
     "finished_at": fn,
     "log_tail": log_tail,
 }
+os.makedirs(os.path.dirname(os.path.abspath(tmp)), exist_ok=True)
 with open(tmp, "w", encoding="utf-8") as f:
     json.dump(payload, f, ensure_ascii=False, indent=2)
     f.write("\n")
@@ -136,11 +139,15 @@ run_deploy() {
   mkdir -p "$SELF_DEPLOY_DIR"
   local trigger_file="${SELF_DEPLOY_DIR}/self-deploy.trigger.json"
   local running_file="${SELF_DEPLOY_DIR}/self-deploy.running.json"
-  local receipt_file="${SELF_DEPLOY_DIR}/self-deploy.receipt.json"
+  local receipt_file="${NERV_RECEIPT_PATH:-${SELF_DEPLOY_DIR}/self-deploy.receipt.json}"
   local lock_dir="${SELF_DEPLOY_DIR}/self-deploy.lock"
   local run_log="${SELF_DEPLOY_DIR}/self-deploy.last.log"
 
-  if [[ ! -f "$trigger_file" ]]; then
+  local env_mode="0"
+  if [[ -n "${NERV_RELEASE_ID:-}" || -n "${NERV_RECEIPT_PATH:-}" ]]; then
+    env_mode="1"
+  fi
+  if [[ "$env_mode" != "1" && ! -f "$trigger_file" ]]; then
     exit 0
   fi
 
@@ -159,27 +166,40 @@ run_deploy() {
   fi
   echo "$$" > "${lock_dir}/pid"
   CLEANUP_LOCK_DIR="$lock_dir"
-  CLEANUP_RUNNING_FILE="$running_file"
+  CLEANUP_RUNNING_FILE=""
+  if [[ "$env_mode" != "1" ]]; then
+    CLEANUP_RUNNING_FILE="$running_file"
+  fi
   trap 'rm -rf "${CLEANUP_LOCK_DIR:-}" "${CLEANUP_RUNNING_FILE:-}"' EXIT
 
-  # Consume trigger atomically so WatchPaths will not re-fire in a loop
-  if ! mv -f "$trigger_file" "$running_file" 2>/dev/null; then
-    exit 0
+  local trigger_id release_id milestone_id version candidate_sha repo_dir binary_path health_url
+  if [[ "$env_mode" == "1" ]]; then
+    trigger_id="${NERV_RELEASE_ID:-direct}-${NERV_MILESTONE_ID:-post-prod-self-deploy}"
+    release_id="${NERV_RELEASE_ID:-}"
+    milestone_id="${NERV_MILESTONE_ID:-post-prod-self-deploy}"
+    version="${NERV_VERSION:-}"
+    candidate_sha="${NERV_CANDIDATE_SHA:-}"
+    repo_dir="${NERV_REPO_DIR:-$(cd "$(dirname "${SELF_SCRIPT}")/.." && pwd)}"
+    binary_path="${NERV_BINARY_PATH:-$(command -v nerv 2>/dev/null || echo "${repo_dir}/nerv")}"
+    health_url="${NERV_HEALTH_URL:-http://127.0.0.1:8080/healthz}"
+  else
+    # Consume trigger atomically so WatchPaths will not re-fire in a loop
+    if ! mv -f "$trigger_file" "$running_file" 2>/dev/null; then
+      exit 0
+    fi
+    trigger_id="$(json_field "$running_file" trigger_id)"
+    release_id="$(json_field "$running_file" release_id)"
+    milestone_id="$(json_field "$running_file" milestone_id)"
+    version="$(json_field "$running_file" version)"
+    candidate_sha="$(json_field "$running_file" candidate_sha)"
+    repo_dir="$(json_field "$running_file" repo_dir)"
+    binary_path="$(json_field "$running_file" binary_path)"
+    health_url="$(json_field "$running_file" health_url)"
   fi
 
   local started_at
   started_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   : > "$run_log"
-
-  local trigger_id release_id milestone_id version candidate_sha repo_dir binary_path health_url
-  trigger_id="$(json_field "$running_file" trigger_id)"
-  release_id="$(json_field "$running_file" release_id)"
-  milestone_id="$(json_field "$running_file" milestone_id)"
-  version="$(json_field "$running_file" version)"
-  candidate_sha="$(json_field "$running_file" candidate_sha)"
-  repo_dir="$(json_field "$running_file" repo_dir)"
-  binary_path="$(json_field "$running_file" binary_path)"
-  health_url="$(json_field "$running_file" health_url)"
 
   [[ -z "$milestone_id" ]] && milestone_id="post-prod-self-deploy"
   [[ -z "$health_url" ]] && health_url="http://127.0.0.1:8080/healthz"
