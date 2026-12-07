@@ -329,7 +329,7 @@ run_deploy() {
     elif [[ ! -x "${repo_dir}/clients/web/ui/gradlew" ]]; then
       need_ui_build="0"
     elif [[ "${NERV_FORCE_UI_BUILD:-0}" != "1" && -n "$rollback_ref" ]]; then
-      if (cd "$repo_dir" && git rev-parse --verify "${rollback_ref}^{commit}" >/dev/null 2>&1); then
+      if [[ -f "${repo_dir}/clients/web/ui/build/console/console.js" ]] && (cd "$repo_dir" && git rev-parse --verify "${rollback_ref}^{commit}" >/dev/null 2>&1); then
         if (cd "$repo_dir" && git diff --quiet "${rollback_ref}..HEAD" -- clients/web/ui/); then
           need_ui_build="0"
           log "Skipping GWT web console build (no changes under clients/web/ui/ since ${rollback_ref})"
@@ -347,10 +347,20 @@ run_deploy() {
       fail_deploy "go build ./cmd/nerv failed" "false" "$actual_sha"
     fi
     if [[ "$build_web" == "1" ]]; then
+      local console_src="${repo_dir}/clients/web/ui/build/console"
+      local console_dst="${repo_dir}/cmd/nerv-web/console"
+      if [[ ! -f "${console_src}/console.js" || ! -f "${console_src}/index.html" ]]; then
+        rm -f "$binary_new"
+        fail_deploy "missing assembled web console assets in ${console_src}" "false" "$actual_sha"
+      fi
+      find "$console_dst" -mindepth 1 ! -name README.md -delete
+      cp -R "${console_src}/." "${console_dst}/"
       if ! (cd "$repo_dir" && go build -o "$web_binary_new" ./cmd/nerv-web) >> "$run_log" 2>&1; then
+        find "$console_dst" -mindepth 1 ! -name README.md -delete
         rm -f "$binary_new" "$web_binary_new"
         fail_deploy "go build ./cmd/nerv-web failed" "false" "$actual_sha"
       fi
+      find "$console_dst" -mindepth 1 ! -name README.md -delete
     fi
   fi
 
