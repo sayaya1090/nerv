@@ -196,21 +196,30 @@
       }, 560);
     }
   }
-  function getHazardBar() {
+  function getScanline() {
     let saved = null;
-    try { saved = localStorage.getItem("nerv.hazardBar"); } catch { /* storage blocked */ }
+    try {
+      saved = localStorage.getItem("nerv.scanline");
+      if (saved === null) saved = localStorage.getItem("nerv.hazardBar");
+    } catch { /* storage blocked */ }
     return saved !== "off" && saved !== "false";
   }
-  function applySavedHazardBar() {
-    document.documentElement.setAttribute("data-hazard-bar", getHazardBar() ? "on" : "off");
+  function applySavedScanline() {
+    document.documentElement.setAttribute("data-scanline", getScanline() ? "on" : "off");
   }
-  function setHazardBar(enabled) {
+  function setScanline(enabled) {
     const next = Boolean(enabled);
-    document.documentElement.setAttribute("data-hazard-bar", next ? "on" : "off");
-    try { localStorage.setItem("nerv.hazardBar", next ? "on" : "off"); } catch { /* storage blocked */ }
+    document.documentElement.setAttribute("data-scanline", next ? "on" : "off");
+    try {
+      localStorage.setItem("nerv.scanline", next ? "on" : "off");
+      localStorage.removeItem("nerv.hazardBar");
+    } catch { /* storage blocked */ }
   }
   applySavedTheme();
-  applySavedHazardBar();
+  applySavedScanline();
+  window.addEventListener("storage", e => {
+    if (e.key === "nerv.scanline" || e.key === "nerv.hazardBar") applySavedScanline();
+  });
 
   async function loadLabels(next) {
     let pack = {};
@@ -5726,8 +5735,10 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     setLang,
     getTheme: () => effectiveTheme(),
     toggleTheme,
-    getHazardBar,
-    setHazardBar,
+    getScanline,
+    setScanline,
+    getHazardBar: getScanline,
+    setHazardBar: setScanline,
     syncPreferenceControls: applyStaticLabels,
     resolve, resolveQuick, resolveDirective, prune, deployRelease, deployReleaseStage: deployRelease, mergeReleasePRs, rollbackRelease, archiveRelease,
     exportRetro, publishCaseReport, publishReleaseDoc,

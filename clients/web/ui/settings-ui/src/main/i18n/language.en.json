@@ -70,6 +70,6 @@
   "settings.addRepo": "Add / update repository",
   "settings.connectorsSub": "Authentication and transport connectors for external services (GitHub, GitLab, Confluence, Argo CD). Register Git repositories separately in the Repositories section above.",
   "auth.workspaceDescription": "Workspace description",
-  "settings.hazardBarOn": "Hazard bar: Shown",
-  "settings.hazardBarOff": "Hazard bar: Hidden"
+  "settings.scanlineOn": "HUD scanline: Shown",
+  "settings.scanlineOff": "HUD scanline: Hidden"
 }

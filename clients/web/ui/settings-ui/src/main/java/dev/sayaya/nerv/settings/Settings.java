@@ -359,27 +359,27 @@ public class Settings implements EntryPoint {
         themeWrap.insertBefore(themeTip, themeDesc);
         themeWrap.insertBefore(themeBtn, themeTip);
 
-        HTMLElement hazardWrap = add(grid, "label", "");
-        hazardWrap.className = "theme-control-box hazard-control-box";
-        elemental2.dom.HTMLInputElement hazardToggle = (elemental2.dom.HTMLInputElement) DomGlobal.document.createElement("input");
-        hazardToggle.id = "hazard-bar-toggle";
-        hazardToggle.type = "checkbox";
-        hazardToggle.className = "hazard-switch";
-        hazardToggle.setAttribute("role", "switch");
-        hazardToggle.checked = Host.getHazardBar();
-        hazardWrap.appendChild(hazardToggle);
-        HTMLElement hazardDesc = add(hazardWrap, "span", "");
-        hazardDesc.className = "theme-mode-label";
-        Runnable updateHazardDesc = () -> {
-            boolean on = hazardToggle.checked;
-            hazardDesc.textContent = on
-                    ? Labels.t("settings.hazardBarOn", "해저드 바: 표시")
-                    : Labels.t("settings.hazardBarOff", "해저드 바: 숨김");
+        HTMLElement scanlineWrap = add(grid, "label", "");
+        scanlineWrap.className = "theme-control-box scanline-control-box";
+        elemental2.dom.HTMLInputElement scanlineToggle = (elemental2.dom.HTMLInputElement) DomGlobal.document.createElement("input");
+        scanlineToggle.id = "scanline-toggle";
+        scanlineToggle.type = "checkbox";
+        scanlineToggle.className = "scanline-switch";
+        scanlineToggle.setAttribute("role", "switch");
+        scanlineToggle.checked = Host.getScanline();
+        scanlineWrap.appendChild(scanlineToggle);
+        HTMLElement scanlineDesc = add(scanlineWrap, "span", "");
+        scanlineDesc.className = "theme-mode-label";
+        Runnable updateScanlineDesc = () -> {
+            boolean on = scanlineToggle.checked;
+            scanlineDesc.textContent = on
+                    ? Labels.t("settings.scanlineOn", "HUD 스캔라인: 표시")
+                    : Labels.t("settings.scanlineOff", "HUD 스캔라인: 숨김");
         };
-        updateHazardDesc.run();
-        hazardToggle.addEventListener("change", evt -> {
-            Host.setHazardBar(hazardToggle.checked);
-            updateHazardDesc.run();
+        updateScanlineDesc.run();
+        scanlineToggle.addEventListener("change", evt -> {
+            Host.setScanline(scanlineToggle.checked);
+            updateScanlineDesc.run();
         });
 
         HTMLElement scopeBox = add(grid, "div", "");

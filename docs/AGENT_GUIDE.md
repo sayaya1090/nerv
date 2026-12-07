@@ -46,7 +46,7 @@
 | 워크스페이스 구성 (생성/설명/저장소/에이전트 할당) | `/settings` | `#workspace-form`, `#workspace-description`, `#workspace-repos`, `#workspace-seats`, `#workspace-connectors` |
 | 사용자 및 로그인 (계정 추가/목록/OIDC) | `/settings` | `#user-form`, `#user-list`, `#oidc-panel`, `#workspace-membership` |
 | 환경 진단 (Doctor) | `/settings` | `#run-doctor-btn` |
-| 화면 표시 설정 (언어/테마/해저드 바) | `/settings` | `#hazard-bar-toggle` (해저드 바 표시/숨김 스위치) |
+| 화면 표시 설정 (언어/테마/HUD 스캔라인) | `/settings` | `#scanline-toggle` (HUD 스캔라인 표시/숨김 스위치) |
 | NERV 저장소 추가 (`[repos.*]`) | `/settings` | `#add-repo-btn` |
 | 외부 커넥터 추가 (`[integrations.*]`) | `/settings` | `#add-int-provider`, `#add-int-btn` |
 | 런타임 설정 저장 | `/settings` | `#save-settings-btn` |
@@ -73,7 +73,7 @@
 | 커넥터 추가 (`[integrations.*]`) | `/settings` | `#add-int-provider` (드롭다운), `#add-int-name`, `#add-int-url`, `#add-int-target`, `#add-int-auth` | `#add-int-btn` |
 | 사용자 계정 추가 | `/settings` | `#user-type` (드롭다운), `#user-subject`, `#user-role` (드롭다운), `#user-scope` (드롭다운), `#seat-owners` (담당 에이전트 칩 그룹), `#user-workspaces` (워크스페이스 칩 그룹) | `#user-form` |
 | OIDC 로그인 설정 | `/settings` | `#oidc-issuer`, `#oidc-client`, `#oidc-callback` (주의: `#oidc-secret`은 민감 필드로 자동 입력 금지) | `#oidc-save` |
-| 화면 표시 (해저드 바 토글) | `/settings` | `#hazard-bar-toggle` (체크박스 스위치: `true`/`false`) | (즉시 적용) |
+| 화면 표시 (HUD 스캔라인 토글) | `/settings` | `#scanline-toggle` (체크박스 스위치: `true`/`false`) | (즉시 적용) |
 
 ## 4. 핵심 워크플로 및 차단 규칙
 

@@ -3655,6 +3655,10 @@ body {
   z-index: 2;
   animation: nerv-hud-scanline 8.5s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
+:root[data-scanline="off"] #workspace::before {
+  display: none;
+  animation: none;
+}
 
 .seat-capability-chips {
   display: flex;
@@ -3755,12 +3759,6 @@ h1, md-outlined-card h2, .empty h2 { font-family: var(--nerv-font-display); font
 /* 툴바: 단말기 상태줄 — 해저드 줄무늬 좌우 전체 폭 적용 */
 .toolbar { position: sticky; top: var(--nerv-top-offset, 0px); z-index: 3; border-bottom: 1px solid var(--nerv-orange); }
 .toolbar::after { content: ""; position: absolute; left: 0; right: 0; bottom: -5px; height: 4px; background: var(--nerv-hazard); background-size: 28.28px 28.28px; animation: nerv-hazard-scroll 2.8s linear infinite; pointer-events: none; }
-:root[data-hazard-bar="off"] .mast::after,
-:root[data-hazard-bar="off"] .identity::before,
-:root[data-hazard-bar="off"] .toolbar::after {
-  display: none;
-  animation: none;
-}
 :root[data-zone="open"] .toolbar::after,
 :root[data-zone="open"] .mast::after { display: none; }
 .wire { color: var(--nerv-amber); text-transform: uppercase; letter-spacing: 0.14em; }
@@ -4937,13 +4935,13 @@ md-icon-button.chat-retry-btn {
   border: none;
   border-radius: var(--md-sys-shape-corner-small);
 }
-.hazard-control-box {
+.scanline-control-box {
   cursor: pointer;
   user-select: none;
   min-height: 56px;
   box-sizing: border-box;
 }
-.hazard-switch {
+.scanline-switch {
   appearance: none;
   -webkit-appearance: none;
   position: relative;
@@ -4958,7 +4956,7 @@ md-icon-button.chat-retry-btn {
   cursor: pointer;
   transition: background-color 160ms ease, border-color 160ms ease;
 }
-.hazard-switch::after {
+.scanline-switch::after {
   content: "";
   position: absolute;
   top: 2px;
@@ -4969,15 +4967,15 @@ md-icon-button.chat-retry-btn {
   background: var(--md-sys-color-outline);
   transition: transform 160ms ease, background-color 160ms ease;
 }
-.hazard-switch:checked {
+.scanline-switch:checked {
   background: var(--md-sys-color-primary);
   border-color: var(--md-sys-color-primary);
 }
-.hazard-switch:checked::after {
+.scanline-switch:checked::after {
   transform: translateX(20px);
   background: var(--md-sys-color-on-primary);
 }
-.hazard-switch:focus-visible {
+.scanline-switch:focus-visible {
   outline: 2px solid var(--md-sys-color-primary);
   outline-offset: 2px;
 }

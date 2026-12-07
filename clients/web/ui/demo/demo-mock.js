@@ -2363,11 +2363,11 @@
             {type: "attention", selector: "#submit-new-case", style: "coachmark", message: "예시 값을 채워 두었습니다. 내용을 확인한 뒤 이 버튼으로 케이스를 생성하세요."}
           ];
         }
-      } else if (/해저드|hazard/i.test(q)) {
-        answer = "설정 및 진단 화면의 화면 표시 영역에서 해저드 바 토글(#hazard-bar-toggle)로 줄무늬 해저드 바를 켜거나 끌 수 있습니다.";
+      } else if (/스캔라인|scanline|해저드|hazard/i.test(q)) {
+        answer = "설정 및 진단 화면의 화면 표시 영역에서 HUD 스캔라인 토글(#scanline-toggle)로 화면을 가로질러 내려가는 주황색 스캔라인 효과를 켜거나 끌 수 있습니다.";
         uiCommands = [
           {type: "navigate", path: "/settings"},
-          {type: "attention", selector: "#hazard-bar-toggle", style: "spotlight", message: "이 스위치로 상단·툴바 해저드 바 표시 여부를 즉시 전환할 수 있습니다.", position: "bottom"}
+          {type: "attention", selector: "#scanline-toggle", style: "spotlight", message: "이 스위치로 화면을 지나가는 주황색 HUD 스캔라인 표시 여부를 즉시 전환할 수 있습니다.", position: "bottom"}
         ];
       } else if (wantsGuide && /산출물|위키|허브|artifact|hub/i.test(q)) {
         answer = "산출물 위키(/hub)에서 좌측 경로 트리·검색으로 문서를 찾고, 우측 마크다운 본문과 하단 파생 계보 그래프를 확인할 수 있습니다.";
