@@ -2009,6 +2009,7 @@ func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
 		PRReport                *delivery.ReleasePRReport           `json:"pr_report,omitempty"`
 		GitOpsReport            *delivery.ReleaseGitOpsReport       `json:"gitops_report,omitempty"`
 		CanaryReport            *delivery.ReleaseCanaryReport       `json:"canary_report,omitempty"`
+		PostDeployVerification  *delivery.PostDeployVerification    `json:"post_deploy_verification,omitempty"`
 		PublishedDocs           []delivery.PublishedDocReceipt      `json:"published_docs,omitempty"`
 		ApprovedWaiveDecisions  map[string]string                   `json:"approved_waive_decisions,omitempty"`
 		CanExportVault          bool                                `json:"can_export_vault,omitempty"`
@@ -2152,6 +2153,10 @@ func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
 				stageReadiness[stID] = stRep
 			}
 		}
+		postDeployVer := rel.PostDeploy
+		if postDeployVer == nil && (rel.State == delivery.ReleaseReleased || len(rel.StageDeployedSHA) > 0) {
+			postDeployVer = delivery.EvaluatePostDeployVerification(rel, "", goRep, canRep)
+		}
 		relArch := relArchiveByID[id]
 		out = append(out, releaseView{
 			Release:                 rel,
@@ -2161,8 +2166,9 @@ func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
 			CIReport:                ciRep,
 			PRReport:                prRep,
 			GitOpsReport:            goRep,
-			CanaryReport:           canRep,
-			PublishedDocs:          relPubDocs,
+			CanaryReport:            canRep,
+			PostDeployVerification:  postDeployVer,
+			PublishedDocs:           relPubDocs,
 			ApprovedWaiveDecisions: approvedWaives,
 			CanExportVault:         z == zone.Secure && hasVaultForRel(rel.Zone),
 			CanPublishWiki:         z == zone.Secure && hasWikiForRel(rel.Zone),
@@ -2326,7 +2332,9 @@ func (s *Server) handleDeployRelease(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		status := http.StatusBadRequest
 		switch {
-		case errors.Is(err, app.ErrReleaseFinalized), errors.Is(err, app.ErrInvalidReleaseState):
+		case errors.Is(err, app.ErrReleaseFinalized),
+			errors.Is(err, app.ErrInvalidReleaseState),
+			errors.Is(err, delivery.ErrPostDeployUnhealthy):
 			status = http.StatusConflict
 		case strings.Contains(err.Error(), "not found"):
 			status = http.StatusNotFound
@@ -2417,7 +2425,9 @@ func (s *Server) handleMergeReleasePRs(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		status := http.StatusBadRequest
 		switch {
-		case errors.Is(err, app.ErrReleaseFinalized), errors.Is(err, app.ErrInvalidReleaseState):
+		case errors.Is(err, app.ErrReleaseFinalized),
+			errors.Is(err, app.ErrInvalidReleaseState),
+			errors.Is(err, delivery.ErrPostDeployUnhealthy):
 			status = http.StatusConflict
 		case strings.Contains(err.Error(), "not found"):
 			status = http.StatusNotFound
@@ -2455,7 +2465,9 @@ func (s *Server) handleRollbackRelease(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		status := http.StatusBadRequest
 		switch {
-		case errors.Is(err, app.ErrReleaseFinalized), errors.Is(err, app.ErrInvalidReleaseState):
+		case errors.Is(err, app.ErrReleaseFinalized),
+			errors.Is(err, app.ErrInvalidReleaseState),
+			errors.Is(err, delivery.ErrPostDeployUnhealthy):
 			status = http.StatusConflict
 		case strings.Contains(err.Error(), "not found"):
 			status = http.StatusNotFound

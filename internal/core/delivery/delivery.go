@@ -536,6 +536,148 @@ type CanaryMetricCheck struct {
 	SeriesCount int     `json:"series_count,omitempty"`
 }
 
+// PostDeployStatus classifies the live post-deploy reconciliation verdict comparing
+// actual cluster revision, health, and canary observations against the deployed candidate.
+type PostDeployStatus string
+
+const (
+	PostDeployVerified PostDeployStatus = "verified"
+	PostDeployDrifted  PostDeployStatus = "drifted"
+	PostDeployDegraded PostDeployStatus = "degraded"
+	PostDeployPending  PostDeployStatus = "pending"
+)
+
+// PostDeployVerification records the structured post-deploy comparison between the deployed
+// candidate/receipt and live GitOps revision/health + Prometheus canary metrics.
+type PostDeployVerification struct {
+	Status              PostDeployStatus   `json:"status"`
+	StageID             string             `json:"stage_id,omitempty"`
+	ExpectedSHA         string             `json:"expected_sha,omitempty"`
+	ObservedSHA         string             `json:"observed_sha,omitempty"`
+	RevisionMatch       *bool              `json:"revision_match,omitempty"`
+	SyncStatus          GitOpsSyncStatus   `json:"sync_status,omitempty"`
+	HealthStatus        GitOpsHealthStatus `json:"health_status,omitempty"`
+	CanaryState         CanaryState        `json:"canary_state,omitempty"`
+	RollbackRecommended bool               `json:"rollback_recommended,omitempty"`
+	RollbackTarget      string             `json:"rollback_target,omitempty"`
+	AlertSummary        string             `json:"alert_summary,omitempty"`
+	Reasons             []string           `json:"reasons,omitempty"`
+	CheckedAt           string             `json:"checked_at,omitempty"`
+}
+
+// EvaluatePostDeployVerification reconciles live GitOps sync/health and Prometheus canary
+// telemetry against rel's deployed candidate SHA (or stage-deployed SHA), returning a
+// structured verdict with rollback guidance when drift or degradation is detected.
+func EvaluatePostDeployVerification(rel Release, stageID string, gitops *ReleaseGitOpsReport, canary *ReleaseCanaryReport) *PostDeployVerification {
+	if gitops == nil && canary == nil {
+		return nil
+	}
+	stageID = strings.TrimSpace(stageID)
+	expectedSHA := strings.TrimSpace(rel.Deployment.CandidateSHA)
+	if stageID != "" && rel.StageDeployedSHA != nil {
+		if s := strings.TrimSpace(rel.StageDeployedSHA[stageID]); s != "" {
+			expectedSHA = s
+		}
+	}
+	rollbackTarget := strings.TrimSpace(rel.Deployment.RollbackSHA)
+	if rollbackTarget == "" {
+		rollbackTarget = strings.TrimSpace(rel.Deployment.RollbackRef)
+	}
+	checkedAt := time.Now().UTC().Format(time.RFC3339)
+	if gitops != nil && strings.TrimSpace(gitops.CheckedAt) != "" {
+		checkedAt = strings.TrimSpace(gitops.CheckedAt)
+	} else if canary != nil && strings.TrimSpace(canary.CheckedAt) != "" {
+		checkedAt = strings.TrimSpace(canary.CheckedAt)
+	}
+
+	out := &PostDeployVerification{
+		Status:         PostDeployVerified,
+		StageID:        stageID,
+		ExpectedSHA:    expectedSHA,
+		RollbackTarget: rollbackTarget,
+		CheckedAt:      checkedAt,
+	}
+
+	hasDegraded := false
+	hasDrifted := false
+	hasPending := false
+
+	if gitops != nil {
+		out.SyncStatus = gitops.SyncStatus
+		out.HealthStatus = gitops.HealthStatus
+		out.ObservedSHA = strings.TrimSpace(gitops.SyncedRevision)
+		if strings.TrimSpace(gitops.Error) != "" {
+			hasPending = true
+			out.Reasons = append(out.Reasons, "GitOps 상태 조회 오류: "+strings.TrimSpace(gitops.Error))
+		} else {
+			if expectedSHA != "" && out.ObservedSHA != "" {
+				matched := gitops.RevisionMatch || strings.EqualFold(out.ObservedSHA, expectedSHA)
+				out.RevisionMatch = &matched
+				if !matched {
+					hasDrifted = true
+					out.Reasons = append(out.Reasons, fmt.Sprintf("실제 운영 리비전(%s)이 배포 기준 SHA(%s)와 불일치합니다 (drift)", out.ObservedSHA, expectedSHA))
+				}
+			} else if expectedSHA != "" && gitops.SyncStatus == GitOpsSynced && !gitops.RevisionMatch {
+				matched := false
+				out.RevisionMatch = &matched
+				hasDrifted = true
+				out.Reasons = append(out.Reasons, fmt.Sprintf("실제 운영 리비전이 배포 기준 SHA(%s)와 일치하지 않습니다 (drift)", expectedSHA))
+			}
+			if gitops.SyncStatus == GitOpsOutOfSync {
+				hasDrifted = true
+				out.Reasons = append(out.Reasons, "GitOps 동기화 상태 이상 (OutOfSync)")
+			} else if gitops.SyncStatus == GitOpsSyncUnknown {
+				hasPending = true
+			}
+			switch gitops.HealthStatus {
+			case GitOpsDegraded, GitOpsMissing:
+				hasDegraded = true
+				out.Reasons = append(out.Reasons, fmt.Sprintf("운영 헬스 상태 이상 (%s)", gitops.HealthStatus))
+			case GitOpsProgressing, GitOpsHealthUnknown:
+				hasPending = true
+			}
+		}
+	}
+
+	if canary != nil {
+		out.CanaryState = canary.State
+		if strings.TrimSpace(canary.Error) != "" {
+			hasPending = true
+			out.Reasons = append(out.Reasons, "카나리 지표 조회 오류: "+strings.TrimSpace(canary.Error))
+		} else {
+			switch canary.State {
+			case CanaryBreached:
+				hasDegraded = true
+				out.Reasons = append(out.Reasons, "카나리 관측 지표 임계치 위반 (breached)")
+			case CanaryObserving, CanaryMissing, CanaryAmbiguous, CanaryUnavailable:
+				hasPending = true
+			}
+		}
+	}
+
+	switch {
+	case hasDegraded:
+		out.Status = PostDeployDegraded
+		out.RollbackRecommended = true
+	case hasDrifted:
+		out.Status = PostDeployDrifted
+		out.RollbackRecommended = true
+	case hasPending:
+		out.Status = PostDeployPending
+	default:
+		out.Status = PostDeployVerified
+	}
+
+	if out.RollbackRecommended {
+		summary := strings.Join(out.Reasons, "; ")
+		if rollbackTarget != "" {
+			summary = fmt.Sprintf("%s — 롤백 기준점: %s", summary, rollbackTarget)
+		}
+		out.AlertSummary = summary
+	}
+	return out
+}
+
 // ReleaseCanaryReport summarizes read-only Prometheus observation over `[deployed_at, deployed_at + window]`.
 type ReleaseCanaryReport struct {
 	Connector    string              `json:"connector,omitempty"`
@@ -715,6 +857,7 @@ type Release struct {
 	IncludedIssue  []string                `json:"included_issues,omitempty"`
 	TestSchedule   []TestMilestone         `json:"test_schedule"`
 	Deployment     DeploymentPlan          `json:"deployment"`
+	PostDeploy     *PostDeployVerification `json:"post_deploy,omitempty"`
 }
 
 // ReadinessReport summarizes whether a Release is safe to deploy and lists human-readable blockers.
@@ -797,6 +940,7 @@ var (
 	ErrReleaseNotReady         = errors.New("release readiness gate blocked deployment")
 	ErrCandidateSHARequired    = errors.New("production deploy requires non-empty candidate_sha")
 	ErrDeployCandidateMismatch = errors.New("candidate_sha does not match approved deploy decision target")
+	ErrPostDeployUnhealthy     = errors.New("post-deploy verification detected drift or degradation")
 )
 
 // ValidateRelease checks structural and typed-environment invariants of a Release plan.
@@ -907,6 +1051,13 @@ func (r Release) CheckStageReadiness(stageID string, stageEnv DeployEnvironment,
 		scoped.Deployment.Environment = stageEnv
 	}
 	rep := scoped.CheckReadiness(issues, resolvedDecisions)
+	if r.PostDeploy != nil && (r.PostDeploy.Status == PostDeployDrifted || r.PostDeploy.Status == PostDeployDegraded) {
+		if r.PostDeploy.StageID == "" || r.PostDeploy.StageID != stageID {
+			msg := fmt.Sprintf("배포 후 운영 상태 이상(%s)으로 후속 스테이지 승격 차단: %s", r.PostDeploy.Status, r.PostDeploy.AlertSummary)
+			rep.Blockers = append([]string{msg}, rep.Blockers...)
+			rep.Ready = false
+		}
+	}
 	if len(reviewBlockers) > 0 {
 		rep.Blockers = append(reviewBlockers, rep.Blockers...)
 		rep.Ready = false
@@ -1068,6 +1219,29 @@ func RenderReleaseMarkdown(r Release, issues map[string]Issue, resolvedDecisions
 			} else {
 				fmt.Fprintf(&b, "| `%s` | — | (비공개 또는 미조회) | — | 0건 | `unknown` |\n", id)
 			}
+		}
+		b.WriteString("\n")
+	}
+
+	if r.PostDeploy != nil {
+		b.WriteString("## 배포 후 운영 상태 대조 검증 (Post-Deploy Verification)\n\n")
+		fmt.Fprintf(&b, "- **대조 판정**: `%s`", r.PostDeploy.Status)
+		if r.PostDeploy.RollbackRecommended {
+			b.WriteString(" (**롤백 권고**)")
+		}
+		b.WriteString("\n")
+		if strings.TrimSpace(r.PostDeploy.ExpectedSHA) != "" || strings.TrimSpace(r.PostDeploy.ObservedSHA) != "" {
+			fmt.Fprintf(&b, "- **리비전 대조**: 기대 `%s` / 실제 관측 `%s`\n",
+				strings.TrimSpace(r.PostDeploy.ExpectedSHA), strings.TrimSpace(r.PostDeploy.ObservedSHA))
+		}
+		if r.PostDeploy.HealthStatus != "" || r.PostDeploy.CanaryState != "" {
+			fmt.Fprintf(&b, "- **헬스 / 카나리**: `%s` / `%s`\n", r.PostDeploy.HealthStatus, r.PostDeploy.CanaryState)
+		}
+		if strings.TrimSpace(r.PostDeploy.RollbackTarget) != "" {
+			fmt.Fprintf(&b, "- **롤백 기준점**: `%s`\n", strings.TrimSpace(r.PostDeploy.RollbackTarget))
+		}
+		if strings.TrimSpace(r.PostDeploy.AlertSummary) != "" {
+			fmt.Fprintf(&b, "- **이상 경보**: %s\n", strings.TrimSpace(r.PostDeploy.AlertSummary))
 		}
 		b.WriteString("\n")
 	}

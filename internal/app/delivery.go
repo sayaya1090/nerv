@@ -635,6 +635,7 @@ func (s *Service) UpdateReleasePlan(ctx context.Context, releaseID string, patch
 		cur.Deployment.Rollout = nil
 		cur.Deployment.RollbackSHA = ""
 		cur.Deployment.DeployDecisionID = ""
+		cur.PostDeploy = nil
 		if len(resetStages) == 0 {
 			cur.State = delivery.ReleasePlanning
 			cur.StageStates = nil
@@ -1554,6 +1555,11 @@ func (s *Service) deployRelease(ctx context.Context, releaseID, candidateSHA, ob
 			}
 		}
 		if !observing {
+			if rel.PostDeploy != nil &&
+				(rel.PostDeploy.Status == delivery.PostDeployDrifted || rel.PostDeploy.Status == delivery.PostDeployDegraded) &&
+				(rel.PostDeploy.StageID == "" || rel.PostDeploy.StageID != targetStage) {
+				return rel, fmt.Errorf("%w: %s", delivery.ErrPostDeployUnhealthy, rel.PostDeploy.AlertSummary)
+			}
 			requireCI := targetMode == "sync" && len(rel.Deployment.RequiredWorkflows) > 0
 			if requireCI || slices.ContainsFunc(rel.TestSchedule, func(m delivery.TestMilestone) bool { return m.Workflow != "" }) {
 				report, err := s.InspectCommitCI(ctx, rel, rel.Deployment.CandidateSHA, rel.Zone)
@@ -1677,6 +1683,65 @@ func (s *Service) deployRelease(ctx context.Context, releaseID, candidateSHA, ob
 	return delivery.Release{}, port.ErrLedgerSeqConflict
 }
 
+// VerifyReleasePostDeploy compares live GitOps sync/health and Prometheus canary telemetry
+// against the deployed release candidate (or stage-deployed SHA), persists the structured
+// PostDeployVerification verdict to the ledger, and refreshes the release deliverable.
+func (s *Service) VerifyReleasePostDeploy(ctx context.Context, releaseID, stageID string, gitops *delivery.ReleaseGitOpsReport, canary *delivery.ReleaseCanaryReport) (delivery.Release, *delivery.PostDeployVerification, error) {
+	cleanID := strings.TrimSpace(releaseID)
+	if cleanID == "" {
+		return delivery.Release{}, nil, errors.New("release_id is required")
+	}
+	s.releaseMu.Lock()
+	defer s.releaseMu.Unlock()
+
+	for casAttempt := 0; casAttempt < 3; casAttempt++ {
+		snap, err := s.loadConsistentDeliverySnapshot(ctx)
+		if err != nil {
+			return delivery.Release{}, nil, err
+		}
+		rel, ok := snap.releases[cleanID]
+		if !ok {
+			return delivery.Release{}, nil, fmt.Errorf("release %q not found", cleanID)
+		}
+		if err := s.checkZoneAllowedByTier(rel.Zone); err != nil {
+			return delivery.Release{}, nil, err
+		}
+		goRep := gitops
+		if goRep == nil {
+			goRep, _ = s.InspectAppGitOps(ctx, rel, rel.Zone)
+		}
+		canRep := canary
+		if canRep == nil {
+			canRep, _ = s.InspectPlanCanary(ctx, rel, rel.Zone)
+		}
+		ver := delivery.EvaluatePostDeployVerification(rel, stageID, goRep, canRep)
+		if ver == nil {
+			return rel, nil, nil
+		}
+		rel.PostDeploy = ver
+		b, err := json.Marshal(rel)
+		if err != nil {
+			return delivery.Release{}, nil, err
+		}
+		expectedSeq := snap.seqByZone[rel.Zone]
+		appErr := s.appendGlobalIfSeq(ctx, rel.Zone, expectedSeq, ledger.Event{
+			Type:  ledger.ReleaseTestUpdated,
+			Zone:  rel.Zone,
+			Actor: ledger.Actor{Kind: "coordinator", ID: "post_deploy_verify"},
+			Data:  b,
+		})
+		if errors.Is(appErr, port.ErrLedgerSeqConflict) && casAttempt < 2 {
+			continue
+		}
+		if appErr != nil {
+			return delivery.Release{}, nil, appErr
+		}
+		_, _ = s.publishReleaseDeliverable(ctx, rel)
+		return rel, ver, nil
+	}
+	return delivery.Release{}, nil, port.ErrLedgerSeqConflict
+}
+
 // RollbackRelease transitions an active `released` Release to `rolled_back` via atomic CAS (`AppendGlobalIfSeq`),
 // recording the rollback reason, timestamp, and authenticated actor in the global ledger.
 func (s *Service) RollbackRelease(ctx context.Context, releaseID, reason string) (delivery.Release, error) {
@@ -1774,7 +1839,21 @@ func (s *Service) rollbackRelease(ctx context.Context, releaseID, reason string,
 		}
 		rel.Deployment.Rollout = nil
 		rel.State = delivery.ReleaseRolledBack
-		rel.Deployment.RollbackReason = cleanReason
+		finalReason := cleanReason
+		if rel.PostDeploy != nil &&
+			(rel.PostDeploy.Status == delivery.PostDeployDrifted || rel.PostDeploy.Status == delivery.PostDeployDegraded) &&
+			!strings.Contains(finalReason, "[post-deploy ") {
+			target := strings.TrimSpace(rel.PostDeploy.RollbackTarget)
+			if target == "" {
+				target = strings.TrimSpace(rel.Deployment.RollbackSHA)
+			}
+			if target == "" {
+				target = strings.TrimSpace(rel.Deployment.RollbackRef)
+			}
+			finalReason = fmt.Sprintf("%s [post-deploy %s: %s | rollback_target=%s]",
+				finalReason, rel.PostDeploy.Status, rel.PostDeploy.AlertSummary, target)
+		}
+		rel.Deployment.RollbackReason = finalReason
 		rel.Deployment.RolledBackAt = time.Now().UTC().Format(time.RFC3339)
 		b, err := json.Marshal(rel)
 		if err != nil {
