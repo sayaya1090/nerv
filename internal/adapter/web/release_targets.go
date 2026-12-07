@@ -53,7 +53,11 @@ func (s *Server) releaseTargetDefaults(ctx context.Context, projects []delivery.
 		if branch == "" {
 			branch = s.svc.ResolveDefaultBranchForRepo(p.RepoID)
 		}
-		d := releaseTargetDefaults{Branch: branch, RollbackRef: p.LastDeployedTag(releases)}
+		rb := p.LastDeployedTag(releases)
+		if rb == "" {
+			rb = p.LastDeployedCommit(releases)
+		}
+		d := releaseTargetDefaults{Branch: branch, RollbackRef: rb}
 		dir := s.svc.ConfiguredRepoPath(z, p.RepoID)
 		if dir != "" && branch != "" {
 			key := source{dir, branch}

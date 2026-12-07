@@ -690,7 +690,28 @@ public class Releases implements EntryPoint {
             }
             repoWorkflows.addAll(projWfs);
         }
-        String projRollbackRef = str(targetDefaults,"rollback_ref");
+        String projRollbackRef = str(targetDefaults, "rollback_ref").trim();
+        if (projRollbackRef.isEmpty() && !rows.isEmpty()) {
+            String matchRepo = !defaultTargetRepo.isEmpty() ? defaultTargetRepo : selectedRepo;
+            String bestAt = "";
+            String bestRef = "";
+            for (JSONObject row : rows) {
+                JSONObject r = obj(row, "release");
+                if (r == null || !"released".equals(str(r, "state").trim())) continue;
+                String rRepo = str(r, "target_repo_id").trim();
+                if (!matchRepo.isEmpty() && !rRepo.isEmpty() && !matchRepo.equals(rRepo)) continue;
+                JSONObject dep = obj(r, "deployment");
+                String depAt = dep != null ? str(dep, "deployed_at").trim() : "";
+                String cand = str(r, "version").trim();
+                if (cand.isEmpty() && dep != null) cand = str(dep, "candidate_sha").trim();
+                if (cand.isEmpty()) continue;
+                if (bestRef.isEmpty() || depAt.compareTo(bestAt) >= 0) {
+                    bestAt = depAt;
+                    bestRef = cand;
+                }
+            }
+            if (!bestRef.isEmpty()) projRollbackRef = bestRef;
+        }
 
         // Compute default included cases, deploy case, and linked active issues.
         List<String> initialCases = new ArrayList<>(selectedCases);
@@ -1066,7 +1087,7 @@ public class Releases implements EntryPoint {
                 : (selectedProj != null ? str(selectedProj, "gitops_app").trim() : "");
         String initRb = (isEditing && editingDep != null && !str(editingDep, "rollback_ref").trim().isEmpty())
                 ? str(editingDep, "rollback_ref").trim()
-                : (selectedProj != null ? projRollbackRef : "HEAD~1");
+                : (!projRollbackRef.isEmpty() ? projRollbackRef : "HEAD~1");
 
         HTMLElement idInput = relTextField(grid, "new-rel-id", Labels.t("releases.s058", "릴리즈 ID"), initId.isEmpty() ? "REL-2026.12.15" : initId, Icons.ROCKET_SOLID);
         if (!initId.isEmpty()) setFieldValue(idInput, initId);
