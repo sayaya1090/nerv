@@ -24,25 +24,23 @@ func TestPostDeployVerification_VerifiedDriftDegradedGateAndRollback(t *testing.
 	if _, err := svc.OpenCase(ctx, "CASE-PD-1", "배포 후 대조 검증 및 롤백 연계 테스트", zone.Secure, 30, 3.0); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.SaveProject(ctx, delivery.Project{
-		ProjectID:          "st-stg",
-		Name:               "Staging",
-		Zone:               zone.Secure,
-		DefaultEnvironment: delivery.EnvStaging,
-		DeploymentMode:     "manual",
-	}); err != nil {
-		t.Fatalf("SaveProject st-stg failed: %v", err)
-	}
-	if err := svc.SaveProject(ctx, delivery.Project{
-		ProjectID:          "st-prod",
-		Name:               "Staging-2",
-		Zone:               zone.Secure,
-		DefaultEnvironment: delivery.EnvStaging,
-		DeploymentMode:     "manual",
-		UpstreamTargets:    []string{"st-stg"},
-	}); err != nil {
-		t.Fatalf("SaveProject st-prod failed: %v", err)
-	}
+	svc.WithProjects(map[string]delivery.Project{
+		"st-stg": {
+			ProjectID:          "st-stg",
+			Name:               "Staging",
+			Zone:               zone.Secure,
+			DefaultEnvironment: delivery.EnvStaging,
+			DeploymentMode:     "manual",
+		},
+		"st-prod": {
+			ProjectID:          "st-prod",
+			Name:               "Staging-2",
+			Zone:               zone.Secure,
+			DefaultEnvironment: delivery.EnvStaging,
+			DeploymentMode:     "manual",
+			UpstreamTargets:    []string{"st-stg"},
+		},
+	})
 
 	const (
 		shaDeployed = "1111111111111111111111111111111111111111"
