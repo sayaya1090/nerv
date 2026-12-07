@@ -343,8 +343,11 @@ type TestMilestone struct {
 	DueDate      string                `json:"due_date,omitempty"`
 	VerifyWith   string            `json:"verify_with,omitempty"`
 	Trigger      string            `json:"trigger,omitempty"`
-	Workflow     string            `json:"workflow,omitempty"`
-	Environment  string            `json:"environment,omitempty"`
+	Workflow       string            `json:"workflow,omitempty"`
+	Script         string            `json:"script,omitempty"`
+	ScriptArgs     []string          `json:"script_args,omitempty"`
+	Detached       bool              `json:"detached,omitempty"`
+	Environment    string            `json:"environment,omitempty"`
 	TestKind       string            `json:"test_kind,omitempty"`
 	RequiredJobs   map[string]string `json:"required_jobs,omitempty"`
 	WorkflowInputs map[string]string `json:"workflow_inputs,omitempty"`
@@ -824,6 +827,11 @@ func ValidateRelease(r Release) error {
 		seen[m.MilestoneID] = true
 		if m.VerifyWith != "" && m.Workflow == "" {
 			return fmt.Errorf("unresolved automatic test binding %q", m.VerifyWith)
+		}
+		if strings.TrimSpace(m.Script) != "" {
+			if err := ValidateScriptPath(m.Script); err != nil {
+				return fmt.Errorf("milestone %s: %w", m.MilestoneID, err)
+			}
 		}
 	}
 	if strings.TrimSpace(r.Deployment.RollbackRef) == "" {

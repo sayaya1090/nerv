@@ -5775,6 +5775,13 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         return true;
       }
     }),
+    rerunReleaseScript:(id,stageId,milestoneId,force)=>postManagerAction("/api/releases/"+encodeURIComponent(id)+"/tests",{
+      stage_id:stageId||"",
+      milestone_id:milestoneId||"",
+      force:Boolean(force)
+    },{
+      workspaceCreate:Boolean(workspaceID)
+    }),
     recordTestEvidence:updateReleaseMilestone,
     createCase, archiveCase, archiveCompletedCases, requestProtectedPaths, solveCase, updateCaseSteps, planCaseSteps, investigateCase, submitCasePact, ratifyCasePact, runCase,
     attachCaseDoc, requestDeclassify,

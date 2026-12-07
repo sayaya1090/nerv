@@ -37,6 +37,9 @@ final class ReleaseProjects {
         String title;
         String mode;
         String workflow;
+        String script = "";
+        String scriptArgsCsv = "";
+        boolean detached = false;
         String platformsCsv;
         String workflowInputsCsv = "";
         final Set<String> labels = new LinkedHashSet<>();
@@ -122,6 +125,10 @@ final class ReleaseProjects {
             }
             draft.report = str(ms, "report");
             draft.publishArtifact = str(ms, "publish_artifact");
+            draft.script = str(ms, "script");
+            draft.detached = bool(ms, "detached");
+            List<String> sArgs = strings(ms, "script_args");
+            if (!sArgs.isEmpty()) draft.scriptArgsCsv = String.join(", ", sArgs);
             draft.required.addAll(objects(ms, "required"));
         }
         formOpen = true;
@@ -461,9 +468,9 @@ final class ReleaseProjects {
                 String mode = str(ms, "mode").trim();
                 JSONObject platforms = obj(ms, "platforms");
                 int pCount = platforms == null ? 0 : platforms.keySet().size();
-                String label = mt + ("ci_auto".equals(mode) ? " · CI" : " · 수동") + (pCount > 0 ? " (" + pCount + " OS)" : "");
+                String label = mt + ("ci_auto".equals(mode) ? " · CI" : ("script".equals(mode) ? " · 스크립트" : " · 수동")) + (pCount > 0 ? " (" + pCount + " OS)" : "");
                 HTMLElement pill = add(msBox, "span", label);
-                pill.className = "badge " + ("ci_auto".equals(mode) ? "done" : "neutral");
+                pill.className = "badge " + (("ci_auto".equals(mode) || "script".equals(mode)) ? "done" : "neutral");
             }
         }
 
@@ -854,7 +861,7 @@ final class ReleaseProjects {
                 HTMLElement mTitleEl = textField(top, "", Labels.t("releases.proj.msTitle", "검증 항목 이름"), "예: 크로스 플랫폼 E2E", m.title);
                 mTitleEl.addEventListener("input", e -> m.title = fieldValue(mTitleEl).trim());
 
-                HTMLElement mModeEl = selectField(top, "", Labels.t("releases.proj.msMode", "방식"), m.mode, Arrays.asList("ci_auto", "manual"), false);
+                HTMLElement mModeEl = selectField(top, "", Labels.t("releases.proj.msMode", "방식"), m.mode, Arrays.asList("ci_auto", "script", "manual"), false);
 
                 HTMLElement rmBtn = action(top, Labels.t("releases.proj.msRemove", "삭제"), () -> {
                     draftMilestones.remove(idx);
@@ -1099,9 +1106,23 @@ final class ReleaseProjects {
                 attForm.appendChild(attUrlIn);
                 attForm.appendChild(attAddBtn);
 
+                HTMLElement scriptSub = add(row, "div", "");
+                scriptSub.className = "proj-ms-card-sub";
+                HTMLElement scriptRow = add(scriptSub, "div", "");
+                scriptRow.className = "proj-ms-meta-3col form-span-full";
+                HTMLElement mScriptEl = textField(scriptRow, "", Labels.t("releases.proj.msScript", "로컬 스크립트 경로 (저장소 상대 경로)"), "scripts/deploy.sh", m.script);
+                mScriptEl.addEventListener("input", e -> m.script = fieldValue(mScriptEl).trim());
+                HTMLElement mScriptArgsEl = textField(scriptRow, "", Labels.t("releases.proj.msScriptArgs", "스크립트 인자 (쉼표 구분, 선택)"), "--env, staging", m.scriptArgsCsv);
+                mScriptArgsEl.addEventListener("input", e -> m.scriptArgsCsv = fieldValue(mScriptArgsEl).trim());
+                HTMLElement mDetachedEl = selectField(scriptRow, "", Labels.t("releases.proj.msDetached", "실행 방식"), m.detached ? "detached" : "sync",
+                        Arrays.asList("sync", "detached"), false);
+                mDetachedEl.addEventListener("change", e -> m.detached = "detached".equals(fieldValue(mDetachedEl).trim()));
+
                 Runnable syncRowMode = () -> {
                     boolean auto = "ci_auto".equals(m.mode);
+                    boolean isScript = "script".equals(m.mode);
                     sub.style.setProperty("display", auto ? "" : "none");
+                    scriptSub.style.setProperty("display", isScript ? "" : "none");
                 };
                 mModeEl.addEventListener("change", e -> {
                     m.mode = fieldValue(mModeEl).trim();
@@ -1170,11 +1191,17 @@ final class ReleaseProjects {
                     String title = str(mo, "title").trim();
                     if (title.isEmpty()) title = str(mo, "name").trim();
                     String wf = str(mo, "workflow").trim();
+                    String sc = str(mo, "script").trim();
                     String mode = str(mo, "mode").trim();
-                    if (mode.isEmpty()) mode = wf.isEmpty() ? "manual" : "ci_auto";
+                    if (mode.isEmpty()) mode = !wf.isEmpty() ? "ci_auto" : (!sc.isEmpty() ? "script" : "manual");
                     String platCsv = str(mo, "platforms_csv").trim();
                     if (platCsv.isEmpty()) platCsv = formatPlatformsCsv(obj(mo, "platforms"));
                     MilestoneDraft draft = new MilestoneDraft(mid, title, mode, wf, platCsv);
+                    draft.script = sc;
+                    draft.detached = bool(mo, "detached");
+                    List<String> scArgs = strings(mo, "script_args");
+                    if (!scArgs.isEmpty()) draft.scriptArgsCsv = String.join(", ", scArgs);
+                    else draft.scriptArgsCsv = str(mo, "script_args").trim();
                     draft.environment = str(mo, "environment").trim();
                     draft.testKind = str(mo, "test_kind").trim();
                     String trig = str(mo, "trigger").trim();
@@ -1307,6 +1334,18 @@ final class ReleaseProjects {
                         mo.put("environment", new JSONString(m.environment));
                         mo.put("test_kind", new JSONString(m.testKind));
                         mo.put("trigger", new JSONString(m.trigger.isEmpty() ? "observe" : m.trigger));
+                    }
+                    if ("script".equals(m.mode) && !m.script.trim().isEmpty()) {
+                        mo.put("script", new JSONString(m.script.trim()));
+                        if (!m.scriptArgsCsv.trim().isEmpty()) {
+                            JSONArray sa = new JSONArray();
+                            int si = 0;
+                            for (String part : m.scriptArgsCsv.split(",")) {
+                                if (!part.trim().isEmpty()) sa.set(si++, new JSONString(part.trim()));
+                            }
+                            if (si > 0) mo.put("script_args", sa);
+                        }
+                        if (m.detached) mo.put("detached", JSONBoolean.getInstance(true));
                     }
                     if ("ci_auto".equals(m.mode)) {
                         if (!m.report.isEmpty()) mo.put("report", new JSONString(m.report));
@@ -1512,7 +1551,10 @@ final class ReleaseProjects {
         if ("inline".equals(v)) return Labels.t("releases.proj.srcInline", "콘솔 직접 관리 (inline)");
         if ("repo_file".equals(v)) return Labels.t("releases.proj.srcRepoFile", "저장소 파일 참조 (repo_file)");
         if ("ci_auto".equals(v)) return Labels.t("releases.proj.modeAuto", "CI 자동 판정");
+        if ("script".equals(v)) return Labels.t("releases.proj.modeScript", "로컬 스크립트 실행");
         if ("manual".equals(v)) return Labels.t("releases.proj.modeManual", "수동 확인");
+        if ("sync".equals(v)) return Labels.t("releases.proj.scriptSync", "동기 실행 (종료 코드 판정)");
+        if ("detached".equals(v)) return Labels.t("releases.proj.scriptDetached", "독립 실행 (detached · 재시작 허용)");
         if ("rolling".equals(v)) return "Rolling";
         if ("canary".equals(v)) return "Canary";
         if ("blue_green".equals(v)) return "Blue / Green";

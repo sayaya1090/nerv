@@ -2196,6 +2196,17 @@ public class Releases implements EntryPoint {
                     textActionWithIcon(ciFoot, Labels.t("releases.rerunWorkflow", "이 워크플로만 재실행"),
                             () -> Host.rerunReleaseTest(relId, targetSt, targetWf, true), Icons.GEARS);
                 }
+            } else if (!str(m, "script").isEmpty()) {
+                String scriptLabel = str(m, "script") + (bool(m, "detached") ? " (detached)" : "");
+                field(card, Labels.t("releases.scriptPath", "실행 스크립트"), scriptLabel);
+                if (!stageLocked && !relFin && (canManage || workspaceTests)) {
+                    HTMLElement scFoot = add(card, "footer", "");
+                    scFoot.className = "ms-card-footer";
+                    final String targetSt = stageId;
+                    final String targetMs = msId;
+                    textActionWithIcon(scFoot, Labels.t("releases.rerunScript", "스크립트 실행 / 재실행"),
+                            () -> Host.rerunReleaseScript(relId, targetSt, targetMs, true), Icons.GEARS);
+                }
             } else if (!stageLocked && canManage && !relFin) {
                 HTMLElement evidenceBox = add(card, "details", "");
                 evidenceBox.className = "ms-drawer-box";

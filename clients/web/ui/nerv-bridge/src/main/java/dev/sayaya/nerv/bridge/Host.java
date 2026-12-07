@@ -63,6 +63,7 @@ public final class Host {
     public static native void recordTestEvidence(String releaseId, String milestoneId, String status, String artifactUri, String waiveDecisionId, String evidenceJson);
     public static native void startReleaseTests(String releaseId);
     public static native void rerunReleaseTest(String releaseId, String stageId, String workflow, boolean force);
+    public static native void rerunReleaseScript(String releaseId, String stageId, String milestoneId, boolean force);
     public static native void proposeRelease(String seat, String repo, String session, String version, String date, String scope, JsonCallback onDone);
     public static native void planRelease(String releaseJson);
     public static native void updateReleasePlan(String releaseId, String patchJson);
