@@ -1,0 +1,123 @@
+# nerv-post-prod(post_release) 스테이지의 release-tag-announce 게이트와 연동합니다.
+# 배포 완료 커밋 SHA에 정식 Git 태그(v{version})를 멱등 생성·푸시하고,
+# scripts/generate-release-notes.py로 생성한 릴리즈 노트를 본문으로 GitHub Release를 게시합니다.
+name: release-tag
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "릴리즈 버전 (예: v0.8.1)"
+        required: true
+      stage:
+        description: "배포 스테이지 ID"
+        required: false
+        default: "nerv-post-prod"
+      sha:
+        description: "태그를 달 배포 커밋 SHA (비우면 현재 ref HEAD 사용)"
+        required: false
+        default: ""
+      previous_tag:
+        description: "릴리즈 노트 비교 기준 직전 태그/커밋 (비우면 직전 v* 태그 자동 탐색)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-tag-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  tag-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Resolve tag name and target commit SHA
+        id: resolve
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_SHA: ${{ inputs.sha }}
+        run: |
+          set -euo pipefail
+          raw_ver="$(echo "${INPUT_VERSION}" | xargs)"
+          if [[ -z "${raw_ver}" ]]; then
+            echo "version input is required" >&2
+            exit 1
+          fi
+          if [[ "${raw_ver}" == v* ]]; then
+            tag_name="${raw_ver}"
+          else
+            tag_name="v${raw_ver}"
+          fi
+          if [[ -n "${INPUT_SHA}" ]]; then
+            target_sha="$(git rev-parse --verify "${INPUT_SHA}^{commit}")"
+          else
+            target_sha="$(git rev-parse HEAD)"
+          fi
+          echo "tag=${tag_name}" >> "$GITHUB_OUTPUT"
+          echo "sha=${target_sha}" >> "$GITHUB_OUTPUT"
+          echo "Resolved tag=${tag_name} target_sha=${target_sha}"
+
+      - name: Generate release notes
+        env:
+          TAG_NAME: ${{ steps.resolve.outputs.tag }}
+          TARGET_SHA: ${{ steps.resolve.outputs.sha }}
+          INPUT_STAGE: ${{ inputs.stage }}
+          INPUT_PREVIOUS_TAG: ${{ inputs.previous_tag }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          python3 scripts/generate-release-notes.py \
+            --template docs/templates/release-notes.md \
+            --output release-notes.md \
+            --version "${TAG_NAME}" \
+            --stage "${INPUT_STAGE}" \
+            --sha "${TARGET_SHA}" \
+            --previous-tag "${INPUT_PREVIOUS_TAG}" \
+            --repo "${GITHUB_REPOSITORY}"
+
+      - name: Create and push Git tag idempotently
+        env:
+          TAG_NAME: ${{ steps.resolve.outputs.tag }}
+          TARGET_SHA: ${{ steps.resolve.outputs.sha }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git rev-parse -q --verify "refs/tags/${TAG_NAME}" >/dev/null; then
+            existing_sha="$(git rev-parse "${TAG_NAME}^{commit}")"
+            if [[ "${existing_sha}" == "${TARGET_SHA}" ]]; then
+              echo "Tag ${TAG_NAME} already points to ${TARGET_SHA}; skipping creation."
+            else
+              echo "Tag ${TAG_NAME} already exists at ${existing_sha} (expected ${TARGET_SHA})" >&2
+              exit 1
+            fi
+          else
+            git tag -a "${TAG_NAME}" "${TARGET_SHA}" -m "Release ${TAG_NAME}"
+            git push origin "refs/tags/${TAG_NAME}"
+          fi
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ steps.resolve.outputs.tag }}
+          TARGET_SHA: ${{ steps.resolve.outputs.sha }}
+        run: |
+          set -euo pipefail
+          if gh release view "${TAG_NAME}" >/dev/null 2>&1; then
+            gh release edit "${TAG_NAME}" --title "${TAG_NAME}" --notes-file release-notes.md
+          else
+            gh release create "${TAG_NAME}" \
+              --target "${TARGET_SHA}" \
+              --title "${TAG_NAME}" \
+              --notes-file release-notes.md
+          fi
+          cat release-notes.md >> "$GITHUB_STEP_SUMMARY"

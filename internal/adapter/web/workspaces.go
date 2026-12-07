@@ -951,7 +951,8 @@ func (s *Server) workspaceDecisionAllowed(r *http.Request, card caseflow.Decisio
 		caseflow.KindContest,
 		caseflow.KindContractRetire,
 		caseflow.KindDelegateFailover,
-		caseflow.KindAgentClarify:
+		caseflow.KindAgentClarify,
+		caseflow.KindProtectedPaths:
 		return true
 	case caseflow.KindDeployApprove, caseflow.KindMilestoneWaive:
 		rels, err := s.svc.ListReleases(r.Context(), zone.Secure)
