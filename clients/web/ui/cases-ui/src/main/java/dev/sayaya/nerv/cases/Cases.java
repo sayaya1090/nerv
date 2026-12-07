@@ -1362,7 +1362,7 @@ public class Cases implements EntryPoint {
         if (Host.canOperate() && str(row,"parent_case").isEmpty()) {
             panelAt(overview, "solve", () -> renderAutonomousSolvePanel(root(), id, row, payload),
                     routing, runTargets, recentTargets,
-                    fields(row, "state", "aborted", "zone", "assigned_seat", "assigned_session", "goal"));
+                    fields(row, "state", "aborted", "zone", "assigned_seat", "assigned_session", "goal", "protected_paths_allowed", "protected_paths_pending"));
             if (!finalized) {
                 panelAt(runsControls, "controls", () -> renderMidFlightSteeringCockpit(root(), id, state, row, payload, focusSteer),
                         routing, runTargets, recentTargets, fields(row, "state", "zone", "assigned_seat", "assigned_session", "dag_nodes", "steering_notes"));
@@ -1541,7 +1541,9 @@ public class Cases implements EntryPoint {
 
     private void renderDetailActions(String id, JSONObject row) {
         HTMLElement detailActions = add(root(), "footer", "");
-        actionWithIcon(detailActions, Labels.t("cases.s022", "목록으로"), () -> Host.go("/cases"), false, Icons.ARROW_LEFT, false);
+        detailActions.className = "case-detail-footer";
+        HTMLElement backBtn = actionWithIcon(detailActions, Labels.t("cases.s022", "목록으로"), () -> Host.go("/cases"), false, Icons.ARROW_LEFT, false);
+        backBtn.classList.add("case-detail-back-btn");
         boolean isArchived = bool(row, "archived");
         boolean hasReports = bool(row, "can_export_retro") || bool(row, "can_publish_wiki");
         boolean canArchive = Host.canOperate() && (isArchived || bool(row, "can_archive"));
@@ -2416,8 +2418,13 @@ public class Cases implements EntryPoint {
         solveMemo.classList.add("form-span-full");
 
         HTMLElement solveActions = add(solveBox, "div", "");
-        solveActions.className = "form-actions";
-        actionWithIcon(solveActions, Labels.t("cases.solveBtn", "담당 에이전트에게 끝까지 수행 맡기기"), () -> {
+        solveActions.className = "form-actions case-solve-actions";
+        HTMLElement inlineBack = actionWithIcon(solveActions, Labels.t("cases.s022", "목록으로"), () -> Host.go("/cases"), false, Icons.ARROW_LEFT, false);
+        inlineBack.classList.add("case-solve-back-btn");
+
+        HTMLElement solveRight = add(solveActions, "div", "");
+        solveRight.className = "case-solve-actions-right";
+        HTMLElement solveBtn = actionWithIcon(solveRight, Labels.t("cases.solveBtnShort", "수행 맡기기"), () -> {
             String sid = fieldValue(solveSeatField).trim();
             if (sid.isEmpty()) sid = defaultSeat;
             boolean resetFresh = Boolean.TRUE.equals(Js.asPropertyMap(resetChip).get("selected"));
@@ -2428,19 +2435,26 @@ public class Cases implements EntryPoint {
                 solveSessPicker.box.selectExisting(sess);
             }
             Host.solveCase(caseId, sid, sess, fieldValue(solveBranchInput), fieldValue(solveMemo), resetFresh, jsonStr -> {});
-        }, true, Icons.ROCKET_SOLID, false).id = "solve-case-btn";
+        }, true, Icons.ROCKET_SOLID, false);
+        solveBtn.id = "solve-case-btn";
+        solveBtn.setAttribute("title", Labels.t("cases.solveBtn", "담당 에이전트에게 끝까지 수행 맡기기"));
         if ("secure".equals(caseZone) && !bool(row, "aborted") && !"closed".equals(str(row, "state")) && !"verified".equals(str(row, "state"))) {
             if (bool(row, "protected_paths_allowed")) {
-                HTMLElement badge = add(solveActions, "span", "");
+                HTMLElement badge = add(solveRight, "span", "");
                 badge.className = "case-protected-pill";
+                badge.setAttribute("title", Labels.t("cases.protectedAllowed", "보호 경로 쓰기 승인됨 (.github 등)"));
                 Icons.inline(badge, Icons.SHIELD_CHECK_SOLID);
-                badge.appendChild(DomGlobal.document.createTextNode(Labels.t("cases.protectedAllowed", "보호 경로 쓰기 승인됨 (.github 등)")));
+                badge.appendChild(DomGlobal.document.createTextNode(Labels.t("cases.protectedAllowedShort", "보호 경로 승인됨")));
             } else if (bool(row, "protected_paths_pending")) {
-                actionWithIcon(solveActions, Labels.t("cases.protectedPending", "보호 경로 승인 대기 중 (수신함)"),
-                        () -> Host.go("/inbox"), false, Icons.SHIELD_CHECK, false).id = "pending-protected-paths-btn";
+                HTMLElement pendBtn = actionWithIcon(solveRight, Labels.t("cases.protectedPendingShort", "보호 경로 대기 중"),
+                        () -> Host.go("/inbox"), false, Icons.SHIELD_CHECK, false);
+                pendBtn.id = "pending-protected-paths-btn";
+                pendBtn.setAttribute("title", Labels.t("cases.protectedPending", "보호 경로 승인 대기 중 (수신함)"));
             } else {
-                actionWithIcon(solveActions, Labels.t("cases.requestProtectedPaths", "보호 경로 쓰기 승인 요청 (.github 등)"),
-                        () -> Host.requestProtectedPaths(caseId, ""), false, Icons.SHIELD_CHECK, false).id = "request-protected-paths-btn";
+                HTMLElement reqBtn = actionWithIcon(solveRight, Labels.t("cases.requestProtectedPathsShort", "보호 경로 요청"),
+                        () -> Host.requestProtectedPaths(caseId, ""), false, Icons.SHIELD_CHECK, false);
+                reqBtn.id = "request-protected-paths-btn";
+                reqBtn.setAttribute("title", Labels.t("cases.requestProtectedPaths", "보호 경로 쓰기 승인 요청 (.github 등)"));
             }
         }
     }

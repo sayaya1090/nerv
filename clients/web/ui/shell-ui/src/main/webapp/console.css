@@ -987,18 +987,56 @@ md-divider {
   accent-color: var(--md-sys-color-primary);
 }
 .case-protected-pill {
+  box-sizing: border-box;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
   height: 40px;
-  padding: 0 14px;
+  padding: 0 12px;
   border-radius: var(--md-sys-shape-corner-full);
   border: 1px solid color-mix(in srgb, var(--md-sys-color-primary) 35%, transparent);
   background: color-mix(in srgb, var(--md-sys-color-primary-container) 55%, transparent);
   color: var(--md-sys-color-on-primary-container);
   font-size: 0.82rem;
   font-weight: 600;
+  line-height: 1;
   white-space: nowrap;
+  flex: 0 0 auto;
+}
+.case-solve-actions {
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.case-solve-actions-right {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-left: auto;
+  min-width: 0;
+}
+.case-solve-actions md-filled-button,
+.case-solve-actions md-outlined-button {
+  flex: 0 0 auto;
+}
+#nerv-view:has(.case-detail-section:not([hidden]) .case-solve-actions) .case-detail-footer .case-detail-back-btn {
+  display: none;
+}
+#nerv-view:has(.case-detail-section:not([hidden]) .case-solve-actions) .case-detail-footer:not(:has(.case-report-actions)) {
+  display: none;
+}
+@media (max-width: 640px) {
+  .case-solve-actions {
+    gap: 8px;
+  }
+  .case-solve-actions-right {
+    margin-left: 0;
+    justify-content: flex-start;
+  }
 }
 .case-protected-pill svg.fa-icon {
   color: var(--md-sys-color-primary);
@@ -4513,6 +4551,7 @@ md-filled-select::part(menu) {
 }
 .form-actions {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
   flex-wrap: wrap;
   gap: 10px;
