@@ -7071,6 +7071,171 @@ details.md-tool-call > summary.md-tool-summary:hover {
   flex-direction: column;
   gap: 12px;
 }
+.kargo-history-select {
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface);
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+.kargo-history-select.is-selected {
+  border-color: var(--md-sys-color-primary);
+  color: var(--md-sys-color-on-primary-container);
+  background: var(--md-sys-color-primary-container);
+}
+.rel-detail-top-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px 0 10px;
+  border-bottom: 1px solid var(--md-sys-color-outline-variant);
+}
+.rel-summary-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--md-sys-shape-corner-small, 6px);
+  background: var(--md-sys-color-surface-container);
+}
+.rel-metric-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border-radius: var(--md-sys-shape-corner-small, 4px);
+  background: var(--md-sys-color-surface-container-low);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  font-size: 0.78rem;
+  color: var(--md-sys-color-on-surface);
+}
+.rel-metric-k {
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: 0.72rem;
+}
+.rel-metric-v {
+  font-weight: 700;
+}
+.rel-sha-copy {
+  cursor: pointer;
+  font-family: var(--nerv-font-mono);
+}
+.rel-sha-copy:hover {
+  border-color: var(--md-sys-color-primary);
+}
+.rel-mini-bar {
+  display: inline-block;
+  width: 56px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--md-sys-color-surface-container-highest);
+  overflow: hidden;
+}
+.rel-mini-bar-fill {
+  display: block;
+  height: 100%;
+  background: var(--md-sys-color-primary);
+  transition: width 200ms ease;
+}
+.rel-blocker-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: var(--md-sys-shape-corner-small, 6px);
+  background: color-mix(in srgb, var(--nerv-amber) 7%, var(--md-sys-color-surface-container));
+  border-left: 3px solid var(--nerv-amber);
+}
+.rel-blocker-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.rel-blocker-title {
+  font-size: 0.82rem;
+  color: var(--md-sys-color-on-surface);
+}
+.rel-blocker-more-btn {
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background: transparent;
+  color: var(--md-sys-color-primary);
+  font-size: 0.75rem;
+  padding: 2px 8px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+.rel-blocker-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.rel-blocker-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  padding: 5px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--md-sys-shape-corner-small, 4px);
+  background: transparent;
+  color: var(--md-sys-color-on-surface);
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+.rel-blocker-item[hidden] {
+  display: none;
+}
+.rel-blocker-item:hover {
+  background: var(--md-sys-color-surface-container-high);
+  border-color: var(--md-sys-color-outline-variant);
+}
+.rel-blocker-bullet {
+  color: var(--nerv-amber);
+  font-weight: 700;
+  flex: 0 0 auto;
+}
+.rel-blocker-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.rel-blocker-jump {
+  flex: 0 0 auto;
+  font-size: 0.72rem;
+  color: var(--md-sys-color-primary);
+  opacity: 0.85;
+}
+.release-pr-gate-box {
+  margin: 6px 0;
+  padding: 8px 12px;
+}
+.release-pr-gate-box.is-all-merged {
+  border-left: 3px solid var(--nerv-green);
+}
+.release-pr-gate-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  cursor: pointer;
+  list-style: none;
+}
+.release-pr-gate-summary::-webkit-details-marker {
+  display: none;
+}
+.is-blocker-focus {
+  outline: 2px solid var(--md-sys-color-primary);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 6px color-mix(in srgb, var(--md-sys-color-primary) 24%, transparent);
+  transition: box-shadow 220ms ease;
+}
 .kargo-graph-wrap.is-plan-preview {
   margin-top: 8px;
   padding: 12px 10px 14px;
