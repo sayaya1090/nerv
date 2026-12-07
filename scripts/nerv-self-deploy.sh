@@ -1,0 +1,422 @@
+#!/usr/bin/env bash
+# NERV out-of-band self-deploy & independent restart script.
+#
+# Runs strictly outside the NERV process tree (invoked by macOS launchd WatchPaths
+# or Linux systemd --user .path unit) so restarting NERV never kills the updater.
+#
+# Usage:
+#   scripts/nerv-self-deploy.sh run [--dry-run]
+#   scripts/nerv-self-deploy.sh --install [--state-dir DIR] [--service-label LABEL]
+#   scripts/nerv-self-deploy.sh --uninstall [--state-dir DIR]
+#   scripts/nerv-self-deploy.sh --status [--state-dir DIR]
+
+set -euo pipefail
+
+SELF_SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
+SELF_DEPLOY_DIR="${NERV_SELF_DEPLOY_DIR:-${NERV_STATE_DIR:-${HOME}/.nerv}/self-deploy}"
+LAUNCHD_LABEL="${NERV_SELF_DEPLOY_LABEL:-dev.sayaya.nerv.self-deploy}"
+LAUNCHD_PLIST="${HOME}/Library/LaunchAgents/${LAUNCHD_LABEL}.plist"
+NERV_SERVICE_LABEL="${NERV_SERVICE_LABEL:-dev.sayaya.nerv}"
+NERV_SYSTEMD_UNIT="${NERV_SYSTEMD_UNIT:-nerv.service}"
+NERV_HEALTH_TIMEOUT="${NERV_HEALTH_TIMEOUT:-30}"
+CLEANUP_LOCK_DIR=""
+CLEANUP_RUNNING_FILE=""
+
+usage() {
+  cat <<EOF
+Usage:
+  $(basename "$0") run [--dry-run] [--state-dir DIR]
+  $(basename "$0") --install [--state-dir DIR] [--service-label LABEL] [--systemd-unit UNIT]
+  $(basename "$0") --uninstall [--state-dir DIR]
+  $(basename "$0") --status [--state-dir DIR]
+
+Environment overrides:
+  NERV_SELF_DEPLOY_DIR     Directory containing self-deploy.trigger.json & receipt (default: \${NERV_STATE_DIR:-~/.nerv}/self-deploy)
+  NERV_SERVICE_LABEL       macOS launchd label of the NERV server (default: dev.sayaya.nerv)
+  NERV_SYSTEMD_UNIT        Linux systemd --user unit of the NERV server (default: nerv.service)
+  NERV_HEALTH_TIMEOUT      Seconds to wait for /healthz after restart (default: 30)
+  NERV_SKIP_UI_BUILD       Set to 1 to skip Gradle assembleConsole during build
+  NERV_BUILD_CMD           Optional custom build command (receives REPO_DIR, BINARY_PATH, BINARY_NEW)
+  NERV_RESTART_CMD         Optional custom restart command (overrides launchctl/systemctl)
+EOF
+  exit 1
+}
+
+json_field() {
+  local file="$1"
+  local key="$2"
+  python3 - "$file" "$key" <<'PY'
+import json, sys
+try:
+    with open(sys.argv[1], "r", encoding="utf-8") as f:
+        data = json.load(f)
+    val = data.get(sys.argv[2], "")
+    print("" if val is None else str(val))
+except Exception:
+    print("")
+PY
+}
+
+write_receipt() {
+  local receipt_file="$1"
+  local trigger_id="$2"
+  local release_id="$3"
+  local milestone_id="$4"
+  local version="$5"
+  local sha="$6"
+  local status="$7"
+  local rolled_back="$8"
+  local err_msg="$9"
+  local started_at="${10}"
+  local finished_at="${11}"
+  local log_file="${12}"
+
+  local tmp="${receipt_file}.tmp.$$"
+  python3 - "$tmp" "$trigger_id" "$release_id" "$milestone_id" "$version" "$sha" "$status" "$rolled_back" "$err_msg" "$started_at" "$finished_at" "$log_file" <<'PY'
+import json, os, sys
+tmp, tid, rid, mid, ver, sha, status, rb, err, st, fn, log_path = sys.argv[1:13]
+log_tail = ""
+if log_path and os.path.exists(log_path):
+    try:
+        with open(log_path, "r", encoding="utf-8", errors="replace") as f:
+            lines = f.readlines()[-40:]
+            log_tail = "".join(lines).strip()
+    except Exception:
+        pass
+payload = {
+    "trigger_id": tid,
+    "release_id": rid,
+    "milestone_id": mid,
+    "version": ver,
+    "sha": sha,
+    "status": status,
+    "rolled_back": rb == "true",
+    "error": err,
+    "started_at": st,
+    "finished_at": fn,
+    "log_tail": log_tail,
+}
+with open(tmp, "w", encoding="utf-8") as f:
+    json.dump(payload, f, ensure_ascii=False, indent=2)
+    f.write("\n")
+PY
+  mv -f "$tmp" "$receipt_file"
+}
+
+do_restart() {
+  if [[ -n "${NERV_RESTART_CMD:-}" ]]; then
+    bash -c "$NERV_RESTART_CMD"
+    return $?
+  fi
+  if [[ "$(uname -s)" == "Darwin" ]]; then
+    launchctl kickstart -k "gui/$(id -u)/${NERV_SERVICE_LABEL}"
+  elif command -v systemctl >/dev/null 2>&1; then
+    systemctl --user restart "${NERV_SYSTEMD_UNIT}"
+  else
+    echo "[error] no supported service manager found (launchctl/systemctl); set NERV_RESTART_CMD" >&2
+    return 1
+  fi
+}
+
+wait_healthz() {
+  local url="$1"
+  local timeout="${NERV_HEALTH_TIMEOUT}"
+  local deadline=$(( $(date +%s) + timeout ))
+  while (( $(date +%s) <= deadline )); do
+    if curl -fsS --max-time 2 "$url" >/dev/null 2>&1; then
+      return 0
+    fi
+    sleep 1
+  done
+  return 1
+}
+
+run_deploy() {
+  local dry_run="$1"
+  mkdir -p "$SELF_DEPLOY_DIR"
+  local trigger_file="${SELF_DEPLOY_DIR}/self-deploy.trigger.json"
+  local running_file="${SELF_DEPLOY_DIR}/self-deploy.running.json"
+  local receipt_file="${SELF_DEPLOY_DIR}/self-deploy.receipt.json"
+  local lock_dir="${SELF_DEPLOY_DIR}/self-deploy.lock"
+  local run_log="${SELF_DEPLOY_DIR}/self-deploy.last.log"
+
+  if [[ ! -f "$trigger_file" ]]; then
+    exit 0
+  fi
+
+  # Atomic mkdir lock with stale PID recovery
+  if ! mkdir "$lock_dir" 2>/dev/null; then
+    local old_pid=""
+    if [[ -f "${lock_dir}/pid" ]]; then
+      old_pid="$(cat "${lock_dir}/pid" 2>/dev/null || true)"
+    fi
+    if [[ -n "$old_pid" ]] && kill -0 "$old_pid" 2>/dev/null; then
+      echo "[info] another self-deploy is already running (pid=${old_pid})" >&2
+      exit 0
+    fi
+    rm -rf "$lock_dir"
+    mkdir "$lock_dir"
+  fi
+  echo "$$" > "${lock_dir}/pid"
+  CLEANUP_LOCK_DIR="$lock_dir"
+  CLEANUP_RUNNING_FILE="$running_file"
+  trap 'rm -rf "${CLEANUP_LOCK_DIR:-}" "${CLEANUP_RUNNING_FILE:-}"' EXIT
+
+  # Consume trigger atomically so WatchPaths will not re-fire in a loop
+  if ! mv -f "$trigger_file" "$running_file" 2>/dev/null; then
+    exit 0
+  fi
+
+  local started_at
+  started_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  : > "$run_log"
+
+  local trigger_id release_id milestone_id version candidate_sha repo_dir binary_path health_url
+  trigger_id="$(json_field "$running_file" trigger_id)"
+  release_id="$(json_field "$running_file" release_id)"
+  milestone_id="$(json_field "$running_file" milestone_id)"
+  version="$(json_field "$running_file" version)"
+  candidate_sha="$(json_field "$running_file" candidate_sha)"
+  repo_dir="$(json_field "$running_file" repo_dir)"
+  binary_path="$(json_field "$running_file" binary_path)"
+  health_url="$(json_field "$running_file" health_url)"
+
+  [[ -z "$milestone_id" ]] && milestone_id="post-prod-self-deploy"
+  [[ -z "$health_url" ]] && health_url="http://127.0.0.1:8080/healthz"
+
+  log() {
+    printf '[%s] %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" | tee -a "$run_log"
+  }
+
+  fail_deploy() {
+    local err_msg="$1"
+    local rolled_back="${2:-false}"
+    local actual_sha="${3:-$candidate_sha}"
+    log "ERROR: ${err_msg}"
+    write_receipt "$receipt_file" "$trigger_id" "$release_id" "$milestone_id" "$version" "$actual_sha" "failed" "$rolled_back" "$err_msg" "$started_at" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$run_log"
+    exit 1
+  }
+
+  log "Starting self-deploy trigger=${trigger_id} release=${release_id} version=${version} target_sha=${candidate_sha}"
+
+  if [[ -z "$repo_dir" || ! -d "$repo_dir" ]]; then
+    fail_deploy "invalid repo_dir: ${repo_dir}" "false" ""
+  fi
+  if [[ -z "$binary_path" ]]; then
+    fail_deploy "missing binary_path in trigger" "false" ""
+  fi
+
+  # 1. Git fetch & fast-forward pull on main
+  log "Step 1/5: git fetch & pull --ff-only in ${repo_dir}"
+  if ! (cd "$repo_dir" && git fetch origin main && git pull --ff-only origin main) >> "$run_log" 2>&1; then
+    fail_deploy "git pull --ff-only origin main failed" "false" ""
+  fi
+  local actual_sha
+  actual_sha="$(cd "$repo_dir" && git rev-parse HEAD)"
+  log "Local HEAD after pull: ${actual_sha}"
+
+  if [[ -n "$candidate_sha" ]]; then
+    if [[ "$actual_sha" != "$candidate_sha"* && "$candidate_sha" != "$actual_sha"* ]]; then
+      fail_deploy "HEAD (${actual_sha}) does not match candidate_sha (${candidate_sha})" "false" "$actual_sha"
+    fi
+  fi
+
+  if [[ "$dry_run" == "1" ]]; then
+    log "Dry-run mode enabled; skipping build, binary swap, and service restart."
+    write_receipt "$receipt_file" "$trigger_id" "$release_id" "$milestone_id" "$version" "$actual_sha" "passed" "false" "" "$started_at" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$run_log"
+    exit 0
+  fi
+
+  # 2. Build console + Go binary into temporary path
+  local binary_new="${binary_path}.new"
+  local binary_prev="${binary_path}.prev"
+  rm -f "$binary_new"
+
+  log "Step 2/5: building new NERV binary -> ${binary_new}"
+  if [[ -n "${NERV_BUILD_CMD:-}" ]]; then
+    if ! REPO_DIR="$repo_dir" BINARY_PATH="$binary_path" BINARY_NEW="$binary_new" bash -c "$NERV_BUILD_CMD" >> "$run_log" 2>&1; then
+      rm -f "$binary_new"
+      fail_deploy "custom build command failed" "false" "$actual_sha"
+    fi
+  else
+    if [[ "${NERV_SKIP_UI_BUILD:-0}" != "1" && -x "${repo_dir}/clients/web/ui/gradlew" ]]; then
+      log "Building GWT web console (assembleConsole)..."
+      if ! (cd "${repo_dir}/clients/web/ui" && ./gradlew --no-daemon assembleConsole) >> "$run_log" 2>&1; then
+        fail_deploy "GWT assembleConsole failed" "false" "$actual_sha"
+      fi
+    fi
+    if ! (cd "$repo_dir" && go build -o "$binary_new" ./cmd/nerv) >> "$run_log" 2>&1; then
+      rm -f "$binary_new"
+      fail_deploy "go build ./cmd/nerv failed" "false" "$actual_sha"
+    fi
+  fi
+
+  if [[ ! -x "$binary_new" ]]; then
+    fail_deploy "built binary not executable: ${binary_new}" "false" "$actual_sha"
+  fi
+
+  # 3. Backup previous binary and atomically swap
+  log "Step 3/5: backing up ${binary_path} -> ${binary_prev} and swapping"
+  local had_prev="0"
+  if [[ -f "$binary_path" ]]; then
+    cp -p "$binary_path" "$binary_prev"
+    had_prev="1"
+  fi
+  mv -f "$binary_new" "$binary_path"
+
+  # 4. Independent OS service restart
+  log "Step 4/5: restarting NERV via independent OS service manager"
+  if ! do_restart >> "$run_log" 2>&1; then
+    if [[ "$had_prev" == "1" && -f "$binary_prev" ]]; then
+      cp -p "$binary_prev" "$binary_path"
+      do_restart >> "$run_log" 2>&1 || true
+      fail_deploy "service restart failed; rolled back to previous binary" "true" "$actual_sha"
+    fi
+    fail_deploy "service restart failed" "false" "$actual_sha"
+  fi
+
+  # 5. Healthcheck + automatic rollback on failure
+  log "Step 5/5: waiting for healthcheck ${health_url} (timeout=${NERV_HEALTH_TIMEOUT}s)"
+  if ! wait_healthz "$health_url"; then
+    log "Healthcheck failed at ${health_url}; rolling back!"
+    if [[ "$had_prev" == "1" && -f "$binary_prev" ]]; then
+      cp -p "$binary_prev" "$binary_path"
+      do_restart >> "$run_log" 2>&1 || true
+      fail_deploy "healthcheck failed at ${health_url}; rolled back to previous binary" "true" "$actual_sha"
+    fi
+    fail_deploy "healthcheck failed at ${health_url} (no previous binary to roll back)" "false" "$actual_sha"
+  fi
+
+  log "Self-deploy succeeded! version=${version} sha=${actual_sha}"
+  write_receipt "$receipt_file" "$trigger_id" "$release_id" "$milestone_id" "$version" "$actual_sha" "passed" "false" "" "$started_at" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$run_log"
+}
+
+install_watcher() {
+  mkdir -p "$SELF_DEPLOY_DIR"
+  local trigger_file="${SELF_DEPLOY_DIR}/self-deploy.trigger.json"
+  local log_path="${SELF_DEPLOY_DIR}/watcher.log"
+
+  if [[ "$(uname -s)" == "Darwin" ]]; then
+    mkdir -p "${HOME}/Library/LaunchAgents"
+    cat > "$LAUNCHD_PLIST" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>${LAUNCHD_LABEL}</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>${SELF_SCRIPT}</string>
+    <string>run</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:${HOME}/.local/bin:${HOME}/go/bin</string>
+    <key>NERV_SELF_DEPLOY_DIR</key>
+    <string>${SELF_DEPLOY_DIR}</string>
+    <key>NERV_SERVICE_LABEL</key>
+    <string>${NERV_SERVICE_LABEL}</string>
+  </dict>
+  <key>WatchPaths</key>
+  <array>
+    <string>${trigger_file}</string>
+  </array>
+  <key>StandardOutPath</key>
+  <string>${log_path}</string>
+  <key>StandardErrorPath</key>
+  <string>${log_path}</string>
+</dict>
+</plist>
+EOF
+    launchctl bootout "gui/$(id -u)" "$LAUNCHD_PLIST" >/dev/null 2>&1 || true
+    launchctl bootstrap "gui/$(id -u)" "$LAUNCHD_PLIST"
+    printf "[ok] macOS launchd WatchPaths updater installed (%s)\n" "$LAUNCHD_PLIST"
+    printf "     watching: %s -> restart %s\n" "$trigger_file" "$NERV_SERVICE_LABEL"
+  elif command -v systemctl >/dev/null 2>&1 && systemctl --user status >/dev/null 2>&1; then
+    local unit_dir="${HOME}/.config/systemd/user"
+    mkdir -p "$unit_dir"
+    cat > "${unit_dir}/nerv-self-deploy.service" <<EOF
+[Unit]
+Description=NERV out-of-band self-deploy updater
+
+[Service]
+Type=oneshot
+Environment=NERV_SELF_DEPLOY_DIR=${SELF_DEPLOY_DIR}
+Environment=NERV_SYSTEMD_UNIT=${NERV_SYSTEMD_UNIT}
+ExecStart=${SELF_SCRIPT} run
+EOF
+    cat > "${unit_dir}/nerv-self-deploy.path" <<EOF
+[Unit]
+Description=Watch NERV self-deploy trigger file
+
+[Path]
+PathExists=${trigger_file}
+
+[Install]
+WantedBy=default.target
+EOF
+    systemctl --user daemon-reload
+    systemctl --user enable --now nerv-self-deploy.path
+    printf "[ok] systemd --user path watcher installed (watching %s -> restart %s)\n" "$trigger_file" "$NERV_SYSTEMD_UNIT"
+  else
+    echo "[error] neither macOS launchd nor Linux systemd --user is available" >&2
+    exit 1
+  fi
+}
+
+uninstall_watcher() {
+  if [[ "$(uname -s)" == "Darwin" ]]; then
+    launchctl bootout "gui/$(id -u)" "$LAUNCHD_PLIST" >/dev/null 2>&1 || true
+    rm -f "$LAUNCHD_PLIST"
+    echo "[ok] removed launchd self-deploy watcher (${LAUNCHD_PLIST})"
+  elif command -v systemctl >/dev/null 2>&1; then
+    systemctl --user disable --now nerv-self-deploy.path >/dev/null 2>&1 || true
+    rm -f "${HOME}/.config/systemd/user/nerv-self-deploy.path" "${HOME}/.config/systemd/user/nerv-self-deploy.service"
+    systemctl --user daemon-reload >/dev/null 2>&1 || true
+    echo "[ok] removed systemd --user self-deploy watcher"
+  fi
+}
+
+show_status() {
+  echo "Self-deploy dir : ${SELF_DEPLOY_DIR}"
+  echo "Trigger file    : ${SELF_DEPLOY_DIR}/self-deploy.trigger.json"
+  echo "Receipt file    : ${SELF_DEPLOY_DIR}/self-deploy.receipt.json"
+  if [[ "$(uname -s)" == "Darwin" ]]; then
+    if [[ -f "$LAUNCHD_PLIST" ]]; then
+      echo "Watcher (launchd): installed (${LAUNCHD_PLIST})"
+    else
+      echo "Watcher (launchd): not installed"
+    fi
+  elif command -v systemctl >/dev/null 2>&1; then
+    systemctl --user status nerv-self-deploy.path --no-pager 2>/dev/null || echo "Watcher (systemd): not installed"
+  fi
+  if [[ -f "${SELF_DEPLOY_DIR}/self-deploy.receipt.json" ]]; then
+    echo "--- Last receipt ---"
+    cat "${SELF_DEPLOY_DIR}/self-deploy.receipt.json"
+  fi
+}
+
+cmd="${1:-run}"
+shift || true
+dry_run="0"
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --dry-run) dry_run="1"; shift ;;
+    --state-dir) SELF_DEPLOY_DIR="${2:-}"; shift 2 ;;
+    --service-label) NERV_SERVICE_LABEL="${2:-}"; shift 2 ;;
+    --systemd-unit) NERV_SYSTEMD_UNIT="${2:-}"; shift 2 ;;
+    --help|-h) usage ;;
+    *) echo "unknown option: $1" >&2; usage ;;
+  esac
+done
+
+case "$cmd" in
+  run) run_deploy "$dry_run" ;;
+  --install|install) install_watcher ;;
+  --uninstall|uninstall) uninstall_watcher ;;
+  --status|status) show_status ;;
+  --help|-h) usage ;;
+  *) echo "unknown command: $cmd" >&2; usage ;;
+esac
