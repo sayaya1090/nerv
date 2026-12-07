@@ -413,6 +413,9 @@ type DeploymentPlan struct {
 	Strategy          DeployStrategy    `json:"strategy"`
 	PlannedWindow     string            `json:"planned_window"`
 	CandidateSHA      string            `json:"candidate_sha,omitempty"`
+	ArtifactID        string            `json:"artifact_id,omitempty"`
+	ArtifactURI       string            `json:"artifact_uri,omitempty"`
+	ArtifactDigest    string            `json:"artifact_digest,omitempty"`
 	Connector         string            `json:"connector,omitempty"`
 	RequiredWorkflows []string          `json:"required_workflows,omitempty"`
 	GitOpsConnector   string            `json:"gitops_connector,omitempty"`
@@ -692,17 +695,41 @@ type TestDispatch struct {
 	RequestedAt  time.Time `json:"requested_at"`
 }
 
+// DeploymentReceipt is an immutable audit record persisted on ReleaseDeployed capturing
+// exactly what candidate and artifact were deployed to which stage/environment, under which
+// approval decision, by whom, and when.
+type DeploymentReceipt struct {
+	ReceiptID          string            `json:"receipt_id"`
+	StageID            string            `json:"stage_id,omitempty"`
+	Environment        DeployEnvironment `json:"environment"`
+	Version            string            `json:"version"`
+	CandidateSHA       string            `json:"candidate_sha,omitempty"`
+	ArtifactID         string            `json:"artifact_id,omitempty"`
+	ArtifactURI        string            `json:"artifact_uri,omitempty"`
+	ArtifactDigest     string            `json:"artifact_digest,omitempty"`
+	DeployDecisionID   string            `json:"deploy_decision_id,omitempty"`
+	DeployCaseID       string            `json:"deploy_case_id,omitempty"`
+	VerifiedMilestones []string          `json:"verified_milestones,omitempty"`
+	GitOpsConnector    string            `json:"gitops_connector,omitempty"`
+	GitOpsApp          string            `json:"gitops_app,omitempty"`
+	RolloutID          string            `json:"rollout_id,omitempty"`
+	ActorKind          string            `json:"actor_kind,omitempty"`
+	ActorID            string            `json:"actor_id,omitempty"`
+	DeployedAt         string            `json:"deployed_at"`
+}
+
 type Release struct {
-	TestPlanReview *TestPlanReview         `json:"test_plan_review,omitempty"`
-	TestDispatches map[string]TestDispatch `json:"test_dispatches,omitempty"`
-	WorkspaceID    string                  `json:"workspace_id,omitempty"`
-	ProjectID       string                    `json:"project_id,omitempty"`
-	TargetIDs       []string                  `json:"target_ids,omitempty"`
-	StageStates      map[string]ReleaseState   `json:"stage_states,omitempty"`
-	StageRollouts    []StageRollout            `json:"stage_rollouts,omitempty"`
-	StageDeployedSHA map[string]string         `json:"stage_deployed_sha,omitempty"`
-	StageStrategies  map[string]DeployStrategy `json:"stage_strategies,omitempty"`
-	StageUpstreams  map[string][]string       `json:"stage_upstreams,omitempty"`
+	TestPlanReview     *TestPlanReview         `json:"test_plan_review,omitempty"`
+	TestDispatches     map[string]TestDispatch `json:"test_dispatches,omitempty"`
+	WorkspaceID        string                  `json:"workspace_id,omitempty"`
+	ProjectID          string                  `json:"project_id,omitempty"`
+	TargetIDs          []string                `json:"target_ids,omitempty"`
+	StageStates        map[string]ReleaseState `json:"stage_states,omitempty"`
+	StageRollouts      []StageRollout          `json:"stage_rollouts,omitempty"`
+	StageDeployedSHA   map[string]string       `json:"stage_deployed_sha,omitempty"`
+	StageStrategies    map[string]DeployStrategy `json:"stage_strategies,omitempty"`
+	StageUpstreams     map[string][]string     `json:"stage_upstreams,omitempty"`
+	DeploymentReceipts []DeploymentReceipt     `json:"deployment_receipts,omitempty"`
 	TargetRepoID    string                    `json:"target_repo_id,omitempty"`
 	ReleaseID      string                  `json:"release_id"`
 	Version        string                  `json:"version"`
@@ -797,6 +824,8 @@ var (
 	ErrReleaseNotReady         = errors.New("release readiness gate blocked deployment")
 	ErrCandidateSHARequired    = errors.New("production deploy requires non-empty candidate_sha")
 	ErrDeployCandidateMismatch = errors.New("candidate_sha does not match approved deploy decision target")
+	ErrDeployDecisionReused    = errors.New("deploy approval decision was already consumed")
+	ErrStaleRollout            = errors.New("stale rollout revision does not match current candidate")
 )
 
 // ValidateRelease checks structural and typed-environment invariants of a Release plan.
@@ -1072,7 +1101,45 @@ func RenderReleaseMarkdown(r Release, issues map[string]Issue, resolvedDecisions
 		b.WriteString("\n")
 	}
 
-	b.WriteString("## 3. 잔여 배포 차단 요인 (Blockers)\n\n")
+	if len(r.DeploymentReceipts) > 0 {
+		b.WriteString("## 3. 배포 실행 증적 (Deployment Receipts)\n\n")
+		b.WriteString("| 증적 ID | 스테이지 | 환경 | 버전 | 커밋 SHA | 산출물 | 승인 결정 | 실행자 | 배포 시각 |\n")
+		b.WriteString("|---|---|---|---|---|---|---|---|---|\n")
+		for _, rc := range r.DeploymentReceipts {
+			st := "—"
+			if strings.TrimSpace(rc.StageID) != "" {
+				st = "`" + strings.TrimSpace(rc.StageID) + "`"
+			}
+			sha := "—"
+			if s := strings.TrimSpace(rc.CandidateSHA); s != "" {
+				if len(s) > 12 {
+					s = s[:12]
+				}
+				sha = "`" + s + "`"
+			}
+			art := "—"
+			if strings.TrimSpace(rc.ArtifactID) != "" {
+				art = "`" + strings.TrimSpace(rc.ArtifactID) + "`"
+				if strings.TrimSpace(rc.ArtifactDigest) != "" {
+					art += " (`" + strings.TrimSpace(rc.ArtifactDigest) + "`)"
+				}
+			}
+			dec := "—"
+			if strings.TrimSpace(rc.DeployDecisionID) != "" {
+				dec = "`" + strings.TrimSpace(rc.DeployDecisionID) + "`"
+			}
+			actor := "—"
+			if strings.TrimSpace(rc.ActorID) != "" {
+				actor = "`" + strings.TrimSpace(rc.ActorID) + "`"
+			}
+			fmt.Fprintf(&b, "| `%s` | %s | `%s` | `%s` | %s | %s | %s | %s | `%s` |\n",
+				rc.ReceiptID, st, rc.Environment, rc.Version, sha, art, dec, actor, rc.DeployedAt)
+		}
+		b.WriteString("\n")
+		b.WriteString("## 4. 잔여 배포 차단 요인 (Blockers)\n\n")
+	} else {
+		b.WriteString("## 3. 잔여 배포 차단 요인 (Blockers)\n\n")
+	}
 	if len(readiness.Blockers) == 0 {
 		b.WriteString("- 차단 요인 없음 — 즉시 배포 가능 상태입니다.\n")
 	} else {

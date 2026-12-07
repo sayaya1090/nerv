@@ -2322,11 +2322,15 @@ func (s *Server) handleDeployRelease(w http.ResponseWriter, r *http.Request) {
 	if stageID == "" {
 		stageID = strings.TrimSpace(r.URL.Query().Get("stage"))
 	}
-	rel, err := s.svc.DeployReleaseStage(r.Context(), releaseID, strings.TrimSpace(req.CandidateSHA), stageID)
+	rel, err := s.svc.DeployReleaseStageByActor(r.Context(), releaseID, strings.TrimSpace(req.CandidateSHA), stageID, ledger.Actor{Kind: "manager", ID: s.webActorID(r)})
 	if err != nil {
 		status := http.StatusBadRequest
 		switch {
-		case errors.Is(err, app.ErrReleaseFinalized), errors.Is(err, app.ErrInvalidReleaseState):
+		case errors.Is(err, app.ErrReleaseFinalized),
+			errors.Is(err, app.ErrInvalidReleaseState),
+			errors.Is(err, delivery.ErrDeployDecisionReused),
+			errors.Is(err, delivery.ErrStaleRollout),
+			errors.Is(err, delivery.ErrDeployCandidateMismatch):
 			status = http.StatusConflict
 		case strings.Contains(err.Error(), "not found"):
 			status = http.StatusNotFound

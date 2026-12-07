@@ -402,7 +402,7 @@ func (s *Service) readSecureCrossZoneIssueBindings() (map[string]string, error) 
 
 // PlanRelease records a new Release plan & test schedule atomically via CAS and publishes its initial Markdown deliverable to Artifact Hub.
 func (s *Service) PlanRelease(ctx context.Context, rel delivery.Release) (string, error) {
-	if len(rel.StageRollouts) > 0 || rel.Deployment.RollbackSHA != "" || rel.Deployment.Rollout != nil || rel.State == delivery.ReleaseDeploying || rel.State == delivery.ReleaseRollingBack || rel.State == delivery.ReleaseDeployFailed || rel.State == delivery.ReleaseRollbackFailed {
+	if len(rel.StageRollouts) > 0 || len(rel.DeploymentReceipts) > 0 || rel.Deployment.RollbackSHA != "" || rel.Deployment.Rollout != nil || rel.State == delivery.ReleaseDeploying || rel.State == delivery.ReleaseRollingBack || rel.State == delivery.ReleaseDeployFailed || rel.State == delivery.ReleaseRollbackFailed {
 		return "", errors.New("deployment operations are created by the release executor")
 	}
 	if rel.State == "" {
@@ -1345,13 +1345,19 @@ func (s *Service) RequestMilestoneWaive(ctx context.Context, caseID, decisionID,
 // deploy_approve decision for production) and atomically emits release.deployed via CAS (`AppendGlobalIfSeq`),
 // while allowing idempotent Hub deliverable repair if a previous Hub write failed after ledger commit.
 func (s *Service) DeployRelease(ctx context.Context, releaseID, candidateSHA string) (delivery.Release, error) {
-	return s.deployRelease(ctx, releaseID, candidateSHA, "", "")
+	return s.deployReleaseByActor(ctx, releaseID, candidateSHA, "", "", ledger.Actor{Kind: "manager", ID: "local"})
 }
 
 // DeployReleaseStage deploys a specific stage (or the next eligible upstream-ready stage)
 // of a multi-stage Release, enforcing upstream_targets completion order before downstream promotion.
 func (s *Service) DeployReleaseStage(ctx context.Context, releaseID, candidateSHA, stageID string) (delivery.Release, error) {
-	rel, err := s.deployRelease(ctx, releaseID, candidateSHA, "", strings.TrimSpace(stageID))
+	return s.DeployReleaseStageByActor(ctx, releaseID, candidateSHA, stageID, ledger.Actor{Kind: "manager", ID: "local"})
+}
+
+// DeployReleaseStageByActor deploys a specific stage while recording the authenticated actor
+// in both the ledger event and the immutable DeploymentReceipt.
+func (s *Service) DeployReleaseStageByActor(ctx context.Context, releaseID, candidateSHA, stageID string, actor ledger.Actor) (delivery.Release, error) {
+	rel, err := s.deployReleaseByActor(ctx, releaseID, candidateSHA, "", strings.TrimSpace(stageID), actor)
 	if err == nil && rel.State.CanDeploy() && (rel.ProjectID != "" || len(rel.TargetIDs) > 0) {
 		// Trigger dispatch tests for any downstream stages newly unblocked by this stage's completion.
 		_ = s.StartReleaseTests(ctx, rel.ReleaseID, false)
@@ -1445,6 +1451,16 @@ func (s *Service) AutoPromoteNonProdStages(ctx context.Context, releaseID string
 }
 
 func (s *Service) deployRelease(ctx context.Context, releaseID, candidateSHA, observeID, stageID string) (delivery.Release, error) {
+	return s.deployReleaseByActor(ctx, releaseID, candidateSHA, observeID, stageID, ledger.Actor{Kind: "manager", ID: "local"})
+}
+
+func (s *Service) deployReleaseByActor(ctx context.Context, releaseID, candidateSHA, observeID, stageID string, actor ledger.Actor) (delivery.Release, error) {
+	if strings.TrimSpace(actor.Kind) == "" {
+		actor.Kind = "manager"
+	}
+	if strings.TrimSpace(actor.ID) == "" {
+		actor.ID = "local"
+	}
 	s.releaseMu.Lock()
 	defer s.releaseMu.Unlock()
 
@@ -1472,6 +1488,21 @@ func (s *Service) deployRelease(ctx context.Context, releaseID, candidateSHA, ob
 		}
 		if (observing || rel.Deployment.Mode == "sync") && candidateSHA != "" && candidateSHA != rel.Deployment.CandidateSHA {
 			return rel, delivery.ErrDeployCandidateMismatch
+		}
+		if observing && rel.Deployment.Rollout != nil {
+			if strings.TrimSpace(rel.Deployment.CandidateSHA) != "" &&
+				strings.TrimSpace(rel.Deployment.Rollout.Revision) != "" &&
+				!strings.EqualFold(strings.TrimSpace(rel.Deployment.Rollout.Revision), strings.TrimSpace(rel.Deployment.CandidateSHA)) {
+				return rel, fmt.Errorf("%w: rollout revision %s != current candidate %s",
+					delivery.ErrStaleRollout, rel.Deployment.Rollout.Revision, rel.Deployment.CandidateSHA)
+			}
+		}
+		if !observing && rel.State == delivery.ReleaseDeployFailed &&
+			strings.TrimSpace(candidateSHA) != "" &&
+			strings.TrimSpace(rel.Deployment.CandidateSHA) != "" &&
+			!strings.EqualFold(strings.TrimSpace(candidateSHA), strings.TrimSpace(rel.Deployment.CandidateSHA)) {
+			return rel, fmt.Errorf("%w: retry candidate %s != planned candidate %s",
+				delivery.ErrStaleRollout, strings.TrimSpace(candidateSHA), rel.Deployment.CandidateSHA)
 		}
 		if !observing && !rel.State.CanDeploy() {
 			if casAttempt == 0 && rel.State == delivery.ReleaseReleased && !s.hasMatchingReleaseDeliverable(ctx, rel) {
@@ -1548,12 +1579,44 @@ func (s *Service) deployRelease(ctx context.Context, releaseID, candidateSHA, ob
 		}
 
 		targetMode := rel.Deployment.Mode
+		effectiveEnv := rel.Deployment.Environment
 		if targetStage != "" {
 			if proj, ok := s.GetProject(targetStage, rel.Zone); ok {
 				targetMode = proj.DeploymentMode
+				if proj.DefaultEnvironment != "" {
+					effectiveEnv = proj.DefaultEnvironment
+				}
 			}
 		}
 		if !observing {
+			if effectiveEnv == delivery.EnvProduction {
+				if decID := strings.TrimSpace(rel.Deployment.DeployDecisionID); decID != "" {
+					if vd, hasVD := snap.resolved[decID]; hasVD {
+						if vd.ConsumedByEntity != "" {
+							return rel, fmt.Errorf("%w: %w (decision=%s, consumed_by=%s)",
+								delivery.ErrReleaseNotReady, delivery.ErrDeployDecisionReused, decID, vd.ConsumedByEntity)
+						}
+						if strings.TrimSpace(vd.TargetSHA) != "" && strings.TrimSpace(rel.Deployment.CandidateSHA) != "" &&
+							!strings.EqualFold(strings.TrimSpace(vd.TargetSHA), strings.TrimSpace(rel.Deployment.CandidateSHA)) {
+							return rel, fmt.Errorf("%w: %w (approved=%s, current=%s)",
+								delivery.ErrReleaseNotReady, delivery.ErrDeployCandidateMismatch, vd.TargetSHA, rel.Deployment.CandidateSHA)
+						}
+					}
+				}
+			}
+			// Re-verify that passed milestones with a recorded VerifiedSHA still match the current candidate.
+			for _, m := range rel.TestSchedule {
+				if targetStage != "" && m.StageID != "" && m.StageID != targetStage {
+					continue
+				}
+				if m.Status == delivery.MilestonePassed &&
+					strings.TrimSpace(m.VerifiedSHA) != "" &&
+					strings.TrimSpace(rel.Deployment.CandidateSHA) != "" &&
+					!strings.EqualFold(strings.TrimSpace(m.VerifiedSHA), strings.TrimSpace(rel.Deployment.CandidateSHA)) {
+					return rel, fmt.Errorf("%w: 마일스톤 %s 검증 SHA(%s)와 현재 배포 후보(%s) 불일치",
+						delivery.ErrReleaseNotReady, m.Title, m.VerifiedSHA, rel.Deployment.CandidateSHA)
+				}
+			}
 			requireCI := targetMode == "sync" && len(rel.Deployment.RequiredWorkflows) > 0
 			if requireCI || slices.ContainsFunc(rel.TestSchedule, func(m delivery.TestMilestone) bool { return m.Workflow != "" }) {
 				report, err := s.InspectCommitCI(ctx, rel, rel.Deployment.CandidateSHA, rel.Zone)
@@ -1593,18 +1656,59 @@ func (s *Service) deployRelease(ctx context.Context, releaseID, candidateSHA, ob
 			}
 		}
 
+		var completedRollout *delivery.Rollout
 		if observing || targetMode == "sync" {
 			if !observing {
-				return s.beginRollout(ctx, snap, rel, targetStage, rel.Deployment.CandidateSHA, delivery.ReleaseDeploying, ledger.Actor{Kind: "manager", ID: "local"})
+				return s.beginRollout(ctx, snap, rel, targetStage, rel.Deployment.CandidateSHA, delivery.ReleaseDeploying, actor)
 			}
 			complete, checkErr := s.rolloutComplete(ctx, snap, &rel)
 			if !complete || checkErr != nil {
 				return rel, checkErr
 			}
 			op := rel.Deployment.Rollout
+			completedRollout = op
+			if op != nil && strings.TrimSpace(op.ActorID) != "" {
+				actor = ledger.Actor{Kind: op.ActorKind, ID: op.ActorID}
+				if strings.TrimSpace(actor.Kind) == "" {
+					actor.Kind = "manager"
+				}
+			}
 			rel.StageRollouts = append(rel.StageRollouts, delivery.StageRollout{StageID: op.StageID, Connector: op.GitOpsConnector, Application: op.GitOpsApp, CandidateSHA: op.Revision, RollbackSHA: rel.Deployment.RollbackSHA})
 			rel.Deployment.Rollout = nil
 		}
+
+		nowRFC3339 := time.Now().UTC().Format(time.RFC3339)
+		var verifiedMilestones []string
+		for _, m := range rel.TestSchedule {
+			if targetStage != "" && m.StageID != "" && m.StageID != targetStage {
+				continue
+			}
+			if m.Status == delivery.MilestonePassed || m.Status == delivery.MilestoneWaived {
+				verifiedMilestones = append(verifiedMilestones, m.MilestoneID)
+			}
+		}
+		receipt := delivery.DeploymentReceipt{
+			ReceiptID:          fmt.Sprintf("rcpt-%s-%d", rel.ReleaseID, len(rel.DeploymentReceipts)+1),
+			StageID:            targetStage,
+			Environment:        effectiveEnv,
+			Version:            rel.Version,
+			CandidateSHA:       strings.TrimSpace(rel.Deployment.CandidateSHA),
+			ArtifactID:         strings.TrimSpace(rel.Deployment.ArtifactID),
+			ArtifactURI:        strings.TrimSpace(rel.Deployment.ArtifactURI),
+			ArtifactDigest:     strings.TrimSpace(rel.Deployment.ArtifactDigest),
+			DeployDecisionID:   strings.TrimSpace(rel.Deployment.DeployDecisionID),
+			DeployCaseID:       strings.TrimSpace(rel.Deployment.DeployCaseID),
+			VerifiedMilestones: verifiedMilestones,
+			ActorKind:          actor.Kind,
+			ActorID:            actor.ID,
+			DeployedAt:         nowRFC3339,
+		}
+		if completedRollout != nil {
+			receipt.RolloutID = completedRollout.ID
+			receipt.GitOpsConnector = completedRollout.GitOpsConnector
+			receipt.GitOpsApp = completedRollout.GitOpsApp
+		}
+		rel.DeploymentReceipts = append(rel.DeploymentReceipts, receipt)
 
 		allStagesReleased := true
 		if len(stages) > 0 {
@@ -1649,7 +1753,7 @@ func (s *Service) deployRelease(ctx context.Context, releaseID, candidateSHA, ob
 		appErr := s.appendGlobalIfSeq(ctx, rel.Zone, expectedSeq, ledger.Event{
 			Type:  ledger.ReleaseDeployed,
 			Zone:  rel.Zone,
-			Actor: ledger.Actor{Kind: "manager", ID: "local"},
+			Actor: actor,
 			Data:  b,
 		})
 		if errors.Is(appErr, port.ErrLedgerSeqConflict) && casAttempt < 2 {
