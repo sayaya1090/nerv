@@ -1786,6 +1786,10 @@ func (s *Service) deployReleaseByActor(ctx context.Context, releaseID, candidate
 				verifiedMilestones = append(verifiedMilestones, m.MilestoneID)
 			}
 		}
+		receiptDeployDecisionID := ""
+		if effectiveEnv == delivery.EnvProduction {
+			receiptDeployDecisionID = strings.TrimSpace(rel.Deployment.DeployDecisionID)
+		}
 		receipt := delivery.DeploymentReceipt{
 			ReceiptID:          fmt.Sprintf("rcpt-%s-%d", rel.ReleaseID, len(rel.DeploymentReceipts)+1),
 			StageID:            targetStage,
@@ -1795,7 +1799,7 @@ func (s *Service) deployReleaseByActor(ctx context.Context, releaseID, candidate
 			ArtifactID:         strings.TrimSpace(rel.Deployment.ArtifactID),
 			ArtifactURI:        strings.TrimSpace(rel.Deployment.ArtifactURI),
 			ArtifactDigest:     strings.TrimSpace(rel.Deployment.ArtifactDigest),
-			DeployDecisionID:   strings.TrimSpace(rel.Deployment.DeployDecisionID),
+			DeployDecisionID:   receiptDeployDecisionID,
 			DeployCaseID:       strings.TrimSpace(rel.Deployment.DeployCaseID),
 			VerifiedMilestones: verifiedMilestones,
 			ActorKind:          actor.Kind,
@@ -2137,11 +2141,46 @@ func (s *Service) ListReleases(ctx context.Context, readerZone zone.Zone) (map[s
 	return rels, nil
 }
 
+// releaseConsumedDeployDecision reports whether a ReleaseDeployed event actually deployed a
+// production stage that requires consuming the single-use DeployDecisionID. Non-production stages
+// (dev, staging, post_release) never require or consume a production deploy approval.
+func releaseConsumedDeployDecision(r delivery.Release) bool {
+	decID := strings.TrimSpace(r.Deployment.DeployDecisionID)
+	if decID == "" {
+		return false
+	}
+	if len(r.DeploymentReceipts) > 0 {
+		for _, rc := range r.DeploymentReceipts {
+			env := rc.Environment
+			if env == "" {
+				env = r.Deployment.Environment
+			}
+			if env == delivery.EnvProduction {
+				rcDec := strings.TrimSpace(rc.DeployDecisionID)
+				if rcDec == "" || rcDec == decID {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	return r.Deployment.Environment == delivery.EnvProduction || r.Deployment.Environment == ""
+}
+
 // Consume a production approval when its external side effect is reserved. A failed
 // or unconfirmed send still consumed the authorization for that attempt.
-func consumeRolloutApproval(resolved map[string]delivery.VerifiedDecision, r delivery.Release) {
+func (s *Service) consumeRolloutApproval(resolved map[string]delivery.VerifiedDecision, r delivery.Release) {
 	id := r.Deployment.DeployDecisionID
 	if r.State != delivery.ReleaseDeploying || r.Deployment.Rollout == nil || id == "" {
+		return
+	}
+	env := r.Deployment.Environment
+	if stID := strings.TrimSpace(r.Deployment.Rollout.StageID); stID != "" {
+		if proj, ok := s.GetProject(stID, r.Zone); ok && proj.DefaultEnvironment != "" {
+			env = proj.DefaultEnvironment
+		}
+	}
+	if env != "" && env != delivery.EnvProduction {
 		return
 	}
 	if decision, ok := resolved[id]; ok && decision.RefID == r.ReleaseID {
@@ -2209,7 +2248,7 @@ func (s *Service) AllResolvedDecisions(ctx context.Context) (map[string]delivery
 			case ledger.ReleaseTestUpdated, ledger.ReleasePlanned:
 				var r delivery.Release
 				if json.Unmarshal(ev.Data, &r) == nil {
-					consumeRolloutApproval(resolved, r)
+					s.consumeRolloutApproval(resolved, r)
 					for _, ms := range r.TestSchedule {
 						targetKey := r.ReleaseID + ":" + ms.MilestoneID
 						if ms.Status == delivery.MilestoneWaived && ms.WaiveDecisionID != "" {
@@ -2237,7 +2276,7 @@ func (s *Service) AllResolvedDecisions(ctx context.Context) (map[string]delivery
 				}
 			case ledger.ReleaseDeployed:
 				var r delivery.Release
-				if json.Unmarshal(ev.Data, &r) == nil && r.Deployment.DeployDecisionID != "" {
+				if json.Unmarshal(ev.Data, &r) == nil && releaseConsumedDeployDecision(r) {
 					if vd, ok := resolved[r.Deployment.DeployDecisionID]; ok {
 						vd.ConsumedByEntity = r.ReleaseID
 						resolved[r.Deployment.DeployDecisionID] = vd
@@ -2432,7 +2471,7 @@ func (s *Service) loadConsistentDeliverySnapshot(ctx context.Context) (consisten
 				}
 				switch ev.Type {
 				case ledger.ReleasePlanned, ledger.ReleaseTestUpdated:
-					consumeRolloutApproval(snap.resolved, r)
+					s.consumeRolloutApproval(snap.resolved, r)
 					for _, ms := range r.TestSchedule {
 						targetKey := r.ReleaseID + ":" + ms.MilestoneID
 						if ms.Status == delivery.MilestoneWaived && ms.WaiveDecisionID != "" {
@@ -2458,7 +2497,7 @@ func (s *Service) loadConsistentDeliverySnapshot(ctx context.Context) (consisten
 						}
 					}
 				case ledger.ReleaseDeployed:
-					if r.Deployment.DeployDecisionID != "" {
+					if releaseConsumedDeployDecision(r) {
 						if vd, ok := snap.resolved[r.Deployment.DeployDecisionID]; ok {
 							vd.ConsumedByEntity = r.ReleaseID
 							snap.resolved[r.Deployment.DeployDecisionID] = vd

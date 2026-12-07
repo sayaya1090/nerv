@@ -510,3 +510,108 @@ func TestRollbackRelease_RejectsDuplicateWhileRollingBack(t *testing.T) {
 		t.Fatalf("expected ErrInvalidReleaseState on duplicate rollback, got %v", err)
 	}
 }
+
+func TestAutoPromoteNonProdStages_DoesNotConsumeProdDeployApproval(t *testing.T) {
+	ctx := context.Background()
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(st, nil).WithDeploymentTier("hybrid-zones")
+
+	if _, err := svc.UpsertProject(ctx, delivery.Project{
+		ProjectID: "nerv-staging", Name: "Staging", Zone: zone.Secure, RepoID: "nerv",
+		DefaultBranch: "main", DefaultEnvironment: delivery.EnvStaging, DefaultStrategy: delivery.StrategyRolling,
+		DeploymentMode: "record",
+	}); err != nil {
+		t.Fatalf("UpsertProject staging: %v", err)
+	}
+	if _, err := svc.UpsertProject(ctx, delivery.Project{
+		ProjectID: "nerv-prod", Name: "Prod", Zone: zone.Secure, RepoID: "nerv",
+		DefaultBranch: "main", DefaultEnvironment: delivery.EnvProduction, DefaultStrategy: delivery.StrategyRolling,
+		UpstreamTargets: []string{"nerv-staging"}, DeploymentMode: "record",
+	}); err != nil {
+		t.Fatalf("UpsertProject prod: %v", err)
+	}
+
+	if _, err := svc.OpenCase(ctx, "CASE-PRE-1", "Pre-approve deploy test", zone.Secure, 60, 5.0); err != nil {
+		t.Fatalf("OpenCase: %v", err)
+	}
+
+	const sha = "181bbcedca41ca89e21a1dfdc0a6fec9c7dec93d"
+	rel := delivery.Release{
+		ReleaseID: "REL-PRE-APPROVE", Version: "v0.8.2", Title: "Pre-approved Prod Test",
+		Zone: zone.Secure, State: delivery.ReleaseTesting, ProjectID: "nerv-staging",
+		TargetIDs:      []string{"nerv-staging", "nerv-prod"},
+		StageUpstreams: map[string][]string{"nerv-prod": {"nerv-staging"}},
+		TargetRepoID:   "nerv", ReleaseDate: "2026-12-07",
+		IncludedCases: []string{"CASE-PRE-1"},
+		Deployment: delivery.DeploymentPlan{
+			Environment:  delivery.EnvStaging,
+			Strategy:     delivery.StrategyRolling,
+			RollbackRef:  "v0.8.1",
+			CandidateSHA: sha,
+			DeployCaseID: "CASE-PRE-1",
+		},
+		TestSchedule: []delivery.TestMilestone{
+			{MilestoneID: "stg-smoke", StageID: "nerv-staging", Title: "Staging smoke", OwnerSeat: "agy", PlannedDate: "2026-12-07", Status: delivery.MilestonePassed, VerifiedSHA: sha},
+			{MilestoneID: "prod-smoke", StageID: "nerv-prod", Title: "Prod smoke", OwnerSeat: "agy", PlannedDate: "2026-12-07", Status: delivery.MilestonePassed, VerifiedSHA: sha},
+		},
+	}
+	raw, _ := json.Marshal(rel)
+	if _, err := svc.store.AppendGlobal(ctx, zone.Secure, ledger.Event{
+		Type:  ledger.ReleasePlanned,
+		Zone:  zone.Secure,
+		Actor: ledger.Actor{Kind: "manager", ID: "local"},
+		Data:  raw,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Pre-approve production deployment BEFORE staging auto-promotes.
+	decID := "dec_deploy_REL-PRE-APPROVE"
+	if err := svc.RequestDeployApprovalWithCandidate(ctx, "CASE-PRE-1", decID, "REL-PRE-APPROVE", sha); err != nil {
+		t.Fatalf("RequestDeployApprovalWithCandidate: %v", err)
+	}
+	if err := svc.ResolveDecision(ctx, "CASE-PRE-1", decID, "approve_deploy"); err != nil {
+		t.Fatalf("ResolveDecision: %v", err)
+	}
+
+	// Auto-promote staging. This MUST NOT consume the production deploy approval!
+	afterStg, promoted, err := svc.AutoPromoteNonProdStages(ctx, "REL-PRE-APPROVE", nil)
+	if err != nil {
+		t.Fatalf("AutoPromoteNonProdStages: %v", err)
+	}
+	if len(promoted) != 1 || promoted[0] != "nerv-staging" {
+		t.Fatalf("expected only nerv-staging auto-promoted, got %v", promoted)
+	}
+	if len(afterStg.DeploymentReceipts) != 1 || afterStg.DeploymentReceipts[0].DeployDecisionID != "" {
+		t.Fatalf("expected staging receipt to NOT record DeployDecisionID, got %+v", afterStg.DeploymentReceipts)
+	}
+	resolved, err := svc.AllResolvedDecisions(ctx)
+	if err != nil {
+		t.Fatalf("AllResolvedDecisions: %v", err)
+	}
+	if resolved[decID].ConsumedByEntity != "" {
+		t.Fatalf("expected prod deploy decision unconsumed after staging deploy, got ConsumedByEntity=%q", resolved[decID].ConsumedByEntity)
+	}
+
+	// Now production deployment MUST succeed using that exact pre-approved decision.
+	afterProd, err := svc.DeployReleaseStage(ctx, "REL-PRE-APPROVE", sha, "nerv-prod")
+	if err != nil {
+		t.Fatalf("DeployReleaseStage(nerv-prod) should succeed with pre-approved decision: %v", err)
+	}
+	if afterProd.StageStates["nerv-prod"] != delivery.ReleaseReleased || afterProd.State != delivery.ReleaseReleased {
+		t.Fatalf("expected nerv-prod released, states=%+v state=%s", afterProd.StageStates, afterProd.State)
+	}
+	if len(afterProd.DeploymentReceipts) != 2 || afterProd.DeploymentReceipts[1].DeployDecisionID != decID {
+		t.Fatalf("expected prod receipt to record DeployDecisionID=%q, got %+v", decID, afterProd.DeploymentReceipts)
+	}
+	resolvedAfterProd, err := svc.AllResolvedDecisions(ctx)
+	if err != nil {
+		t.Fatalf("AllResolvedDecisions after prod: %v", err)
+	}
+	if resolvedAfterProd[decID].ConsumedByEntity != "REL-PRE-APPROVE" {
+		t.Fatalf("expected prod deploy decision consumed after prod deploy, got %+v", resolvedAfterProd[decID])
+	}
+}

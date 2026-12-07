@@ -5074,6 +5074,7 @@ func isDeployApprovalRequested(rel delivery.Release, pending map[string]bool, re
 		return true
 	}
 	if vd, ok := resolved[decID]; ok && vd.Kind == string(caseflow.KindDeployApprove) && vd.SelectedOption == "approve_deploy" &&
+		vd.ConsumedByEntity == "" &&
 		(vd.TargetSHA == "" || vd.TargetSHA == rel.Deployment.CandidateSHA) {
 		return true
 	}
