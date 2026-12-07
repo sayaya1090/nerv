@@ -1,0 +1,355 @@
+package app
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/sayaya1090/nerv/internal/core/delivery"
+	"github.com/sayaya1090/nerv/internal/core/ledger"
+	"github.com/sayaya1090/nerv/internal/port"
+)
+
+// ScriptMilestoneReceipt is an optional JSON receipt written by a detached script milestone
+// to NERV_RECEIPT_PATH so completion survives parent server restarts.
+type ScriptMilestoneReceipt struct {
+	ReleaseID    string `json:"release_id"`
+	MilestoneID  string `json:"milestone_id"`
+	CandidateSHA string `json:"candidate_sha,omitempty"`
+	Status       string `json:"status"` // "passed" | "failed"
+	Summary      string `json:"summary,omitempty"`
+	Output       string `json:"output,omitempty"`
+	CompletedAt  string `json:"completed_at,omitempty"`
+}
+
+func (s *Service) scriptReceiptsDir() string {
+	if strings.TrimSpace(s.stateRoot) != "" {
+		return filepath.Join(s.stateRoot, "script-receipts")
+	}
+	return filepath.Join(os.TempDir(), "nerv-script-receipts")
+}
+
+func (s *Service) scriptReceiptPath(releaseID, milestoneID string) string {
+	safeRel := strings.NewReplacer("/", "_", "\\", "_", "..", "_").Replace(strings.TrimSpace(releaseID))
+	safeMS := strings.NewReplacer("/", "_", "\\", "_", "..", "_").Replace(strings.TrimSpace(milestoneID))
+	return filepath.Join(s.scriptReceiptsDir(), fmt.Sprintf("%s__%s.json", safeRel, safeMS))
+}
+
+func (s *Service) resolveReleaseRepoDir(rel delivery.Release, stageID string) string {
+	if strings.TrimSpace(stageID) != "" {
+		if proj, ok := s.GetProject(stageID, rel.Zone); ok && strings.TrimSpace(proj.RepoID) != "" {
+			if p := s.ConfiguredRepoPath(rel.Zone, proj.RepoID); p != "" {
+				return p
+			}
+		}
+	}
+	if strings.TrimSpace(rel.TargetRepoID) != "" {
+		if p := s.ConfiguredRepoPath(rel.Zone, rel.TargetRepoID); p != "" {
+			return p
+		}
+	}
+	if strings.TrimSpace(rel.ProjectID) != "" {
+		if proj, ok := s.GetProject(rel.ProjectID, rel.Zone); ok && strings.TrimSpace(proj.RepoID) != "" {
+			if p := s.ConfiguredRepoPath(rel.Zone, proj.RepoID); p != "" {
+				return p
+			}
+		}
+	}
+	for _, tid := range rel.TargetIDs {
+		if proj, ok := s.GetProject(tid, rel.Zone); ok && strings.TrimSpace(proj.RepoID) != "" {
+			if p := s.ConfiguredRepoPath(rel.Zone, proj.RepoID); p != "" {
+				return p
+			}
+		}
+	}
+	if ids := s.ConfiguredRepoIDs(rel.Zone); len(ids) == 1 {
+		return s.ConfiguredRepoPath(rel.Zone, ids[0])
+	}
+	return ""
+}
+
+func resolveSafeRepoScript(repoDir, relScript string) (string, error) {
+	if err := delivery.ValidateScriptPath(relScript); err != nil {
+		return "", err
+	}
+	repoReal, err := filepath.EvalSymlinks(repoDir)
+	if err != nil {
+		return "", fmt.Errorf("resolve repository root %q: %w", repoDir, err)
+	}
+	candidate := filepath.Join(repoReal, filepath.FromSlash(strings.TrimSpace(relScript)))
+	info, err := os.Stat(candidate)
+	if err != nil {
+		return "", fmt.Errorf("script %q not found: %w", relScript, err)
+	}
+	if info.IsDir() {
+		return "", fmt.Errorf("script %q is a directory", relScript)
+	}
+	realScript, err := filepath.EvalSymlinks(candidate)
+	if err != nil {
+		return "", fmt.Errorf("resolve script %q: %w", relScript, err)
+	}
+	relCheck, err := filepath.Rel(repoReal, realScript)
+	if err != nil || relCheck == ".." || strings.HasPrefix(relCheck, ".."+string(filepath.Separator)) || filepath.IsAbs(relCheck) {
+		return "", fmt.Errorf("script %q escapes repository root", relScript)
+	}
+	return realScript, nil
+}
+
+// RunReleaseScriptMilestone executes a configured repo-relative script milestone for a Release,
+// injecting standard NERV_* release environment variables and persisting the outcome and output log.
+func (s *Service) RunReleaseScriptMilestone(ctx context.Context, releaseID, milestoneID string, force bool) (delivery.Release, error) {
+	cleanRel := strings.TrimSpace(releaseID)
+	cleanMS := strings.TrimSpace(milestoneID)
+	if cleanRel == "" || cleanMS == "" {
+		return delivery.Release{}, errors.New("release_id and milestone_id are required")
+	}
+
+	snap, err := s.loadConsistentDeliverySnapshot(ctx)
+	if err != nil {
+		return delivery.Release{}, err
+	}
+	rel, ok := snap.releases[cleanRel]
+	if !ok {
+		return delivery.Release{}, fmt.Errorf("release %q not found", cleanRel)
+	}
+	if err := s.checkZoneAllowedByTier(rel.Zone); err != nil {
+		return delivery.Release{}, err
+	}
+	if !rel.State.CanDeploy() {
+		return delivery.Release{}, fmt.Errorf("%w: %s is %s", ErrReleaseFinalized, cleanRel, rel.State)
+	}
+
+	idx := -1
+	for i := range rel.TestSchedule {
+		if rel.TestSchedule[i].MilestoneID == cleanMS {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return delivery.Release{}, fmt.Errorf("milestone %q not found in release %s", cleanMS, cleanRel)
+	}
+	m := rel.TestSchedule[idx]
+	if strings.TrimSpace(m.Script) == "" {
+		return delivery.Release{}, fmt.Errorf("milestone %q is not a script milestone", cleanMS)
+	}
+	if m.StageID != "" && rel.StageBlockedByUpstream(m.StageID) {
+		return delivery.Release{}, fmt.Errorf("%w: 선행 스테이지가 배포 완료되기 전에는 %s 스크립트 마일스톤을 실행할 수 없습니다", ErrInvalidReleaseState, m.StageID)
+	}
+	// Duplicate run guard unless forced.
+	if !force {
+		if m.Status == delivery.MilestoneRunning {
+			return rel, nil
+		}
+		if m.Status == delivery.MilestonePassed && (strings.TrimSpace(rel.Deployment.CandidateSHA) == "" || strings.EqualFold(strings.TrimSpace(m.VerifiedSHA), strings.TrimSpace(rel.Deployment.CandidateSHA))) {
+			return rel, nil
+		}
+	}
+
+	repoDir := s.resolveReleaseRepoDir(rel, m.StageID)
+	if repoDir == "" {
+		return delivery.Release{}, fmt.Errorf("could not resolve local repository directory for release %s", cleanRel)
+	}
+	absScript, err := resolveSafeRepoScript(repoDir, m.Script)
+	if err != nil {
+		return delivery.Release{}, err
+	}
+
+	receiptPath := s.scriptReceiptPath(cleanRel, cleanMS)
+	if err := os.MkdirAll(filepath.Dir(receiptPath), 0o700); err != nil {
+		return delivery.Release{}, fmt.Errorf("prepare script receipt dir: %w", err)
+	}
+	_ = os.Remove(receiptPath)
+
+	// Mark running before executing.
+	runningRel, err := s.recordScriptMilestoneState(ctx, cleanRel, cleanMS, delivery.MilestoneRunning, "", []delivery.TestEvidence{
+		{Name: "script", Value: m.Script + " (running)"},
+	})
+	if err != nil {
+		return delivery.Release{}, err
+	}
+
+	env := append(os.Environ(),
+		"NERV_RELEASE_ID="+rel.ReleaseID,
+		"NERV_VERSION="+rel.Version,
+		"NERV_STAGE_ID="+m.StageID,
+		"NERV_MILESTONE_ID="+m.MilestoneID,
+		"NERV_CANDIDATE_SHA="+strings.TrimSpace(rel.Deployment.CandidateSHA),
+		"NERV_ROLLBACK_REF="+strings.TrimSpace(rel.Deployment.RollbackRef),
+		"NERV_REPO_DIR="+repoDir,
+		"NERV_RECEIPT_PATH="+receiptPath,
+	)
+
+	makeCmd := func(cmdCtx context.Context) *exec.Cmd {
+		var cmd *exec.Cmd
+		info, statErr := os.Stat(absScript)
+		if statErr == nil && info.Mode()&0o111 != 0 {
+			if cmdCtx != nil {
+				cmd = exec.CommandContext(cmdCtx, absScript, m.ScriptArgs...)
+			} else {
+				cmd = exec.Command(absScript, m.ScriptArgs...)
+			}
+		} else {
+			args := append([]string{absScript}, m.ScriptArgs...)
+			if cmdCtx != nil {
+				cmd = exec.CommandContext(cmdCtx, "/bin/sh", args...)
+			} else {
+				cmd = exec.Command("/bin/sh", args...)
+			}
+		}
+		cmd.Dir = repoDir
+		cmd.Env = env
+		return cmd
+	}
+
+	if m.Detached {
+		cmd := makeCmd(nil)
+		setDetachedProcAttr(cmd)
+		logPath := receiptPath + ".log"
+		if lf, lErr := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600); lErr == nil {
+			cmd.Stdout = lf
+			cmd.Stderr = lf
+			defer lf.Close()
+		}
+		if startErr := cmd.Start(); startErr != nil {
+			return s.recordScriptMilestoneState(ctx, cleanRel, cleanMS, delivery.MilestoneFailed, "", []delivery.TestEvidence{
+				{Name: "script", Value: fmt.Sprintf("detached start failed: %v", startErr)},
+			})
+		}
+		pid := cmd.Process.Pid
+		_ = cmd.Process.Release()
+		return s.recordScriptMilestoneState(ctx, cleanRel, cleanMS, delivery.MilestoneRunning, "", []delivery.TestEvidence{
+			{Name: "script", Value: fmt.Sprintf("%s (detached pid=%d)", m.Script, pid)},
+			{Name: "receipt_path", Value: receiptPath},
+		})
+	}
+
+	runCtx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	defer cancel()
+	cmd := makeCmd(runCtx)
+	var buf bytes.Buffer
+	cmd.Stdout = &buf
+	cmd.Stderr = &buf
+	runErr := cmd.Run()
+
+	outStr := strings.TrimSpace(buf.String())
+	if len(outStr) > 4000 {
+		outStr = "...(truncated)\n" + outStr[len(outStr)-4000:]
+	}
+	evs := []delivery.TestEvidence{}
+	if runErr != nil {
+		evs = append(evs, delivery.TestEvidence{Name: "script", Value: fmt.Sprintf("failed: %v", runErr)})
+		if outStr != "" {
+			evs = append(evs, delivery.TestEvidence{Name: "output", Value: outStr})
+		}
+		return s.recordScriptMilestoneState(ctx, cleanRel, cleanMS, delivery.MilestoneFailed, "", evs)
+	}
+	evs = append(evs, delivery.TestEvidence{Name: "script", Value: "passed (exit 0)"})
+	if outStr != "" {
+		evs = append(evs, delivery.TestEvidence{Name: "output", Value: outStr})
+	}
+	updated, recErr := s.recordScriptMilestoneState(ctx, cleanRel, cleanMS, delivery.MilestonePassed, strings.TrimSpace(runningRel.Deployment.CandidateSHA), evs)
+	return updated, recErr
+}
+
+// ReconcileScriptReceipt checks NERV_RECEIPT_PATH for a detached script milestone and
+// updates the milestone status to passed/failed when a matching receipt is present.
+func (s *Service) ReconcileScriptReceipt(ctx context.Context, releaseID, milestoneID string) (delivery.Release, bool, error) {
+	receiptPath := s.scriptReceiptPath(releaseID, milestoneID)
+	raw, err := os.ReadFile(receiptPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return delivery.Release{}, false, nil
+		}
+		return delivery.Release{}, false, err
+	}
+	var rcpt ScriptMilestoneReceipt
+	if err := json.Unmarshal(raw, &rcpt); err != nil {
+		return delivery.Release{}, false, fmt.Errorf("parse script receipt: %w", err)
+	}
+	if strings.TrimSpace(rcpt.ReleaseID) != "" && rcpt.ReleaseID != strings.TrimSpace(releaseID) {
+		return delivery.Release{}, false, nil
+	}
+	if strings.TrimSpace(rcpt.MilestoneID) != "" && rcpt.MilestoneID != strings.TrimSpace(milestoneID) {
+		return delivery.Release{}, false, nil
+	}
+	status := delivery.MilestoneFailed
+	if strings.EqualFold(strings.TrimSpace(rcpt.Status), "passed") {
+		status = delivery.MilestonePassed
+	}
+	evs := []delivery.TestEvidence{{Name: "script", Value: firstNonEmptyString(rcpt.Summary, string(status))}}
+	if strings.TrimSpace(rcpt.Output) != "" {
+		evs = append(evs, delivery.TestEvidence{Name: "output", Value: strings.TrimSpace(rcpt.Output)})
+	}
+	updated, err := s.recordScriptMilestoneState(ctx, releaseID, milestoneID, status, strings.TrimSpace(rcpt.CandidateSHA), evs)
+	if err != nil {
+		return delivery.Release{}, false, err
+	}
+	_ = os.Remove(receiptPath)
+	return updated, true, nil
+}
+
+func (s *Service) recordScriptMilestoneState(ctx context.Context, releaseID, milestoneID string, status delivery.MilestoneStatus, verifiedSHA string, evidence []delivery.TestEvidence) (delivery.Release, error) {
+	s.releaseMu.Lock()
+	defer s.releaseMu.Unlock()
+
+	for casAttempt := 0; casAttempt < 3; casAttempt++ {
+		snap, err := s.loadConsistentDeliverySnapshot(ctx)
+		if err != nil {
+			return delivery.Release{}, err
+		}
+		rel, ok := snap.releases[releaseID]
+		if !ok {
+			return delivery.Release{}, fmt.Errorf("release %q not found", releaseID)
+		}
+		if !rel.State.CanUpdateMilestones() {
+			return delivery.Release{}, fmt.Errorf("%w: %s is %s", ErrReleaseFinalized, releaseID, rel.State)
+		}
+		found := false
+		for i := range rel.TestSchedule {
+			if rel.TestSchedule[i].MilestoneID == milestoneID {
+				rel.TestSchedule[i].Status = status
+				rel.TestSchedule[i].Evidence = evidence
+				if status == delivery.MilestonePassed {
+					rel.TestSchedule[i].VerifiedSHA = verifiedSHA
+					rel.TestSchedule[i].CompletedAt = time.Now().UTC().Format(time.RFC3339)
+				} else {
+					rel.TestSchedule[i].VerifiedSHA = ""
+					rel.TestSchedule[i].CompletedAt = ""
+				}
+				found = true
+				break
+			}
+		}
+		if !found {
+			return delivery.Release{}, fmt.Errorf("milestone %q not found in release %s", milestoneID, releaseID)
+		}
+		rel.State = delivery.ReleaseTesting
+		b, err := json.Marshal(rel)
+		if err != nil {
+			return delivery.Release{}, err
+		}
+		appErr := s.appendGlobalIfSeq(ctx, rel.Zone, snap.seqByZone[rel.Zone], ledger.Event{
+			Type:  ledger.ReleaseTestUpdated,
+			Zone:  rel.Zone,
+			Actor: ledger.Actor{Kind: "coordinator", ID: "release_script"},
+			Data:  b,
+		})
+		if errors.Is(appErr, port.ErrLedgerSeqConflict) && casAttempt < 2 {
+			continue
+		}
+		if appErr != nil {
+			return delivery.Release{}, appErr
+		}
+		_, _ = s.publishReleaseDeliverable(ctx, rel)
+		return rel, nil
+	}
+	return delivery.Release{}, port.ErrLedgerSeqConflict
+}

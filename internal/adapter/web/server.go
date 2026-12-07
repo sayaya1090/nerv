@@ -519,10 +519,11 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/releases/ci", s.handleReleasesCI)
 	s.mux.HandleFunc("POST /api/releases/{releaseID}/tests", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
-			Confirm  string `json:"confirm,omitempty"`
-			StageID  string `json:"stage_id,omitempty"`
-			Workflow string `json:"workflow,omitempty"`
-			Force    bool   `json:"force,omitempty"`
+			Confirm     string `json:"confirm,omitempty"`
+			StageID     string `json:"stage_id,omitempty"`
+			Workflow    string `json:"workflow,omitempty"`
+			MilestoneID string `json:"milestone_id,omitempty"`
+			Force       bool   `json:"force,omitempty"`
 		}
 		if err := decodeOptionalJSONBody(w, r, &req); err != nil {
 			writeJSONDecodeError(w, err)
@@ -534,11 +535,12 @@ func (s *Server) registerRoutes() {
 			confirmSlice = []string{req.Confirm}
 		}
 		if err := s.svc.StartReleaseTestsWithOptions(r.Context(), relID, app.ReleaseTestStartOptions{
-			StageID:  req.StageID,
-			Workflow: req.Workflow,
-			Retry:    true,
-			Force:    req.Force,
-			Confirm:  confirmSlice,
+			StageID:     req.StageID,
+			Workflow:    req.Workflow,
+			MilestoneID: req.MilestoneID,
+			Retry:       true,
+			Force:       req.Force,
+			Confirm:     confirmSlice,
 		}); err != nil {
 			var unknown *app.UnconfirmedTestRequest
 			if errors.As(err, &unknown) {

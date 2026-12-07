@@ -432,7 +432,7 @@ func (s *Service) ResolveReleaseDefaultsFromProject(ctx context.Context, project
 		for _, spec := range st.Milestones {
 			pos := slices.IndexFunc(rel.TestSchedule, func(m delivery.TestMilestone) bool { return m.MilestoneID == spec.MilestoneID })
 			if pos < 0 {
-				if supplied && spec.Mode != "ci_auto" {
+				if supplied && spec.Mode != "ci_auto" && spec.Mode != "script" {
 					continue
 				}
 				ownerSeat := st.DefaultPlannerSeat
@@ -458,6 +458,17 @@ func (s *Service) ResolveReleaseDefaultsFromProject(ctx context.Context, project
 			}
 			if len(rel.TestSchedule[pos].Attachments) == 0 && len(spec.Attachments) > 0 {
 				rel.TestSchedule[pos].Attachments = slices.Clone(spec.Attachments)
+			}
+			if spec.Mode == "script" {
+				m := &rel.TestSchedule[pos]
+				m.Status = delivery.MilestonePending
+				m.Script = spec.Script
+				m.ScriptArgs = slices.Clone(spec.ScriptArgs)
+				m.Detached = spec.Detached
+				m.Environment = spec.Environment
+				m.TestKind = spec.TestKind
+				m.VerifiedSHA = ""
+				continue
 			}
 			if spec.Mode != "ci_auto" {
 				continue

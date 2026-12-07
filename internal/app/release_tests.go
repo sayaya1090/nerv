@@ -16,13 +16,14 @@ import (
 	"github.com/sayaya1090/nerv/internal/port"
 )
 
-// ReleaseTestStartOptions controls targeted or forced re-dispatch of release CI workflows.
+// ReleaseTestStartOptions controls targeted or forced re-dispatch of release CI workflows and script milestones.
 type ReleaseTestStartOptions struct {
-	StageID  string
-	Workflow string
-	Retry    bool
-	Force    bool
-	Confirm  []string
+	StageID     string
+	Workflow    string
+	MilestoneID string
+	Retry       bool
+	Force       bool
+	Confirm     []string
 }
 
 // StartReleaseTests dispatches only operator-configured workflows. Environment
@@ -41,6 +42,7 @@ func (s *Service) StartReleaseTestsWithOptions(ctx context.Context, id string, o
 	confirmed := opts.Confirm
 	filterStage := strings.TrimSpace(opts.StageID)
 	filterWorkflow := strings.TrimSpace(opts.Workflow)
+	filterMilestone := strings.TrimSpace(opts.MilestoneID)
 	snap, err := s.loadConsistentDeliverySnapshot(ctx)
 	if err != nil {
 		return err
@@ -52,13 +54,20 @@ func (s *Service) StartReleaseTestsWithOptions(ctx context.Context, id string, o
 	if !r.State.CanDeploy() {
 		return ErrReleaseFinalized
 	}
-	p, ok := s.GetProject(r.ProjectID, r.Zone)
-	if !ok || p.Zone != r.Zone || p.WorkspaceID != r.WorkspaceID || p.RepoID != r.TargetRepoID {
+	p, hasProj := s.GetProject(r.ProjectID, r.Zone)
+	projValid := hasProj && p.Zone == r.Zone && p.WorkspaceID == r.WorkspaceID && p.RepoID == r.TargetRepoID
+	hasDispatchCI := slices.ContainsFunc(r.TestSchedule, func(m delivery.TestMilestone) bool {
+		return m.Workflow != "" && m.Trigger == "dispatch"
+	})
+	if !projValid && (hasDispatchCI || filterWorkflow != "") {
 		return errors.New("deployment target unavailable")
 	}
 	var report *delivery.ReleaseCIReport
 	dispatched := map[string]bool{}
 	for _, m := range r.TestSchedule {
+		if filterMilestone != "" && m.MilestoneID != filterMilestone {
+			continue
+		}
 		stageScope := ""
 		if len(r.TargetIDs) > 1 {
 			stageScope = m.StageID
@@ -193,6 +202,29 @@ func (s *Service) StartReleaseTestsWithOptions(ctx context.Context, id string, o
 			return sendErr
 		}
 		dispatched[dispatchKey] = true
+	}
+	if filterWorkflow == "" {
+		var scriptErrs []error
+		for _, m := range r.TestSchedule {
+			if strings.TrimSpace(m.Script) == "" {
+				continue
+			}
+			if filterStage != "" && m.StageID != filterStage {
+				continue
+			}
+			if filterMilestone != "" && m.MilestoneID != filterMilestone {
+				continue
+			}
+			if m.StageID != "" && r.StageBlockedByUpstream(m.StageID) {
+				continue
+			}
+			if _, sErr := s.RunReleaseScriptMilestone(ctx, r.ReleaseID, m.MilestoneID, opts.Force || opts.Retry); sErr != nil {
+				scriptErrs = append(scriptErrs, sErr)
+			}
+		}
+		if len(scriptErrs) > 0 {
+			return errors.Join(scriptErrs...)
+		}
 	}
 	return nil
 }

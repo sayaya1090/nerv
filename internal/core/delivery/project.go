@@ -3,6 +3,8 @@ package delivery
 import (
 	"errors"
 	"fmt"
+	"io/fs"
+	"path"
 	"regexp"
 	"strings"
 	"time"
@@ -36,8 +38,11 @@ type ProjectMilestoneSpec struct {
 	TestKind    string            `json:"test_kind,omitempty"`
 	MilestoneID string            `json:"milestone_id"`
 	Title       string            `json:"title"`
-	Mode        string            `json:"mode,omitempty"`      // "manual" | "ci_auto"
+	Mode        string            `json:"mode,omitempty"`      // "manual" | "ci_auto" | "script"
 	Workflow    string            `json:"workflow,omitempty"`  // CI workflow path/name when mode == "ci_auto"
+	Script      string            `json:"script,omitempty"`    // repo-relative script path when mode == "script"
+	ScriptArgs  []string          `json:"script_args,omitempty"` // optional arguments when mode == "script"
+	Detached    bool              `json:"detached,omitempty"`  // run in independent process group when mode == "script"
 	Trigger        string            `json:"trigger,omitempty"`         // "observe" (default) | "dispatch"
 	Report          string                `json:"report,omitempty"`           // normalized report filename
 	PublishArtifact string                `json:"publish_artifact,omitempty"` // CI artifact deliverable to pull & publish to Hub ("<artifact>:<path>" or "<path>")
@@ -141,6 +146,16 @@ func NormalizeProject(p Project) Project {
 				m.Mode = "manual"
 			}
 			m.Workflow = strings.TrimSpace(m.Workflow)
+			m.Script = strings.TrimSpace(m.Script)
+			if len(m.ScriptArgs) > 0 {
+				args := make([]string, 0, len(m.ScriptArgs))
+				for _, a := range m.ScriptArgs {
+					if ca := strings.TrimSpace(a); ca != "" {
+						args = append(args, ca)
+					}
+				}
+				m.ScriptArgs = args
+			}
 			m.Trigger = strings.TrimSpace(m.Trigger)
 			if m.Mode == "ci_auto" && m.Trigger == "" {
 				m.Trigger = "observe"
@@ -271,9 +286,14 @@ func ValidateProject(p Project) error {
 			return fmt.Errorf("milestone %s: %w", m.MilestoneID, err)
 		}
 		switch m.Mode {
-		case "manual", "ci_auto":
+		case "manual", "ci_auto", "script":
 		default:
 			return fmt.Errorf("invalid milestone mode %q for %s", m.Mode, m.MilestoneID)
+		}
+		if m.Mode == "script" {
+			if err := ValidateScriptPath(m.Script); err != nil {
+				return fmt.Errorf("milestone %s: %w", m.MilestoneID, err)
+			}
 		}
 		if m.Mode == "ci_auto" {
 			for _, job := range environmentJobNames(m) {
@@ -303,6 +323,23 @@ func environmentJobNames(m ProjectMilestoneSpec) []string {
 		jobs = append(jobs, job)
 	}
 	return jobs
+}
+
+// ValidateScriptPath ensures a milestone script path is strictly a clean repository-relative
+// path without parent traversal, absolute roots, backslashes, or shell metacharacters.
+func ValidateScriptPath(raw string) error {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return errors.New("script path is required for script milestone")
+	}
+	if strings.HasPrefix(s, "/") || strings.HasPrefix(s, "\\") || strings.ContainsAny(s, "\\:\x00;|`$\n\r") {
+		return fmt.Errorf("invalid script path %q (must be a clean relative repository path)", s)
+	}
+	cleaned := path.Clean(s)
+	if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") || !fs.ValidPath(cleaned) {
+		return fmt.Errorf("invalid script path %q (path traversal is not allowed)", s)
+	}
+	return nil
 }
 
 // LastDeployedTag selects the most recently deployed release in this target.
