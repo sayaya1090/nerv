@@ -14,6 +14,7 @@ import (
 
 	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/core/ledger"
+	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
 )
 
@@ -25,7 +26,9 @@ type ScriptMilestoneReceipt struct {
 	CandidateSHA string `json:"candidate_sha,omitempty"`
 	Status       string `json:"status"` // "passed" | "failed"
 	Summary      string `json:"summary,omitempty"`
+	Error        string `json:"error,omitempty"`
 	Output       string `json:"output,omitempty"`
+	LogTail      string `json:"log_tail,omitempty"`
 	CompletedAt  string `json:"completed_at,omitempty"`
 }
 
@@ -284,9 +287,9 @@ func (s *Service) ReconcileScriptReceipt(ctx context.Context, releaseID, milesto
 	if strings.EqualFold(strings.TrimSpace(rcpt.Status), "passed") {
 		status = delivery.MilestonePassed
 	}
-	evs := []delivery.TestEvidence{{Name: "script", Value: firstNonEmptyString(rcpt.Summary, string(status))}}
-	if strings.TrimSpace(rcpt.Output) != "" {
-		evs = append(evs, delivery.TestEvidence{Name: "output", Value: strings.TrimSpace(rcpt.Output)})
+	evs := []delivery.TestEvidence{{Name: "script", Value: firstNonEmptyString(rcpt.Summary, rcpt.Error, string(status))}}
+	if outVal := strings.TrimSpace(firstNonEmptyString(rcpt.Output, rcpt.LogTail)); outVal != "" {
+		evs = append(evs, delivery.TestEvidence{Name: "output", Value: outVal})
 	}
 	updated, err := s.recordScriptMilestoneState(ctx, releaseID, milestoneID, status, strings.TrimSpace(rcpt.CandidateSHA), evs)
 	if err != nil {
@@ -294,6 +297,79 @@ func (s *Service) ReconcileScriptReceipt(ctx context.Context, releaseID, milesto
 	}
 	_ = os.Remove(receiptPath)
 	return updated, true, nil
+}
+
+// ReconcileReleaseScriptReceipts checks all running script milestones for a single release,
+// reconciles any completed detached receipts, and auto-promotes eligible non-prod/post-release stages.
+func (s *Service) ReconcileReleaseScriptReceipts(ctx context.Context, releaseID string) (delivery.Release, int, error) {
+	cleanRel := strings.TrimSpace(releaseID)
+	if cleanRel == "" {
+		return delivery.Release{}, 0, nil
+	}
+	snap, err := s.loadConsistentDeliverySnapshot(ctx)
+	if err != nil {
+		return delivery.Release{}, 0, err
+	}
+	rel, ok := snap.releases[cleanRel]
+	if !ok || !rel.State.CanUpdateMilestones() {
+		return rel, 0, nil
+	}
+	reconciled := 0
+	var errs []error
+	for _, m := range rel.TestSchedule {
+		if strings.TrimSpace(m.Script) == "" || m.Status != delivery.MilestoneRunning {
+			continue
+		}
+		updated, ok, rErr := s.ReconcileScriptReceipt(ctx, cleanRel, m.MilestoneID)
+		if rErr != nil {
+			errs = append(errs, fmt.Errorf("%s/%s: %w", cleanRel, m.MilestoneID, rErr))
+			continue
+		}
+		if ok {
+			rel = updated
+			reconciled++
+		}
+	}
+	if reconciled > 0 {
+		if promotedRel, promoted, pErr := s.AutoPromoteNonProdStages(ctx, cleanRel, nil); pErr == nil && len(promoted) > 0 {
+			rel = promotedRel
+		}
+	}
+	return rel, reconciled, errors.Join(errs...)
+}
+
+// ReconcileAllScriptReceipts scans all active releases for running detached script milestones
+// whose receipt files have appeared on disk and reconciles them into the ledger.
+func (s *Service) ReconcileAllScriptReceipts(ctx context.Context) ([]delivery.Release, error) {
+	rels, err := s.ListReleases(ctx, zone.Secure)
+	if err != nil {
+		return nil, err
+	}
+	var updated []delivery.Release
+	var errs []error
+	for _, rel := range rels {
+		if !rel.State.CanUpdateMilestones() {
+			continue
+		}
+		hasRunningScript := false
+		for _, m := range rel.TestSchedule {
+			if strings.TrimSpace(m.Script) != "" && m.Status == delivery.MilestoneRunning {
+				hasRunningScript = true
+				break
+			}
+		}
+		if !hasRunningScript {
+			continue
+		}
+		after, count, rErr := s.ReconcileReleaseScriptReceipts(ctx, rel.ReleaseID)
+		if rErr != nil {
+			errs = append(errs, rErr)
+		}
+		if count > 0 {
+			updated = append(updated, after)
+		}
+	}
+	return updated, errors.Join(errs...)
 }
 
 func (s *Service) recordScriptMilestoneState(ctx context.Context, releaseID, milestoneID string, status delivery.MilestoneStatus, verifiedSHA string, evidence []delivery.TestEvidence) (delivery.Release, error) {

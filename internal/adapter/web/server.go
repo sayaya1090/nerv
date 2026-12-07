@@ -2300,6 +2300,12 @@ func (s *Server) handleReleasesCI(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if reconciled, _ := s.svc.ReconcileAllScriptReceipts(r.Context()); len(reconciled) > 0 {
+		s.notifyReleaseCI(zone.Secure)
+		if z == zone.Open {
+			s.notifyReleaseCI(zone.Open)
+		}
+	}
 	writeNoStoreJSON(w, http.StatusOK, map[string]any{
 		"zone":         z,
 		"connector_ci": s.svc.ListConnectorCIReports(r.Context(), z),
@@ -4561,6 +4567,9 @@ func releaseHasActiveCITests(rel delivery.Release) bool {
 		return false
 	}
 	for _, m := range rel.TestSchedule {
+		if strings.TrimSpace(m.Script) != "" && m.Status == delivery.MilestoneRunning {
+			return true
+		}
 		if m.Workflow == "" {
 			continue
 		}
@@ -4579,7 +4588,7 @@ func releaseHasActiveCITests(rel delivery.Release) bool {
 func releaseCIMilestoneSignature(rel delivery.Release) string {
 	var b strings.Builder
 	for _, m := range rel.TestSchedule {
-		if m.Workflow == "" {
+		if m.Workflow == "" && strings.TrimSpace(m.Script) == "" {
 			continue
 		}
 		b.WriteString(m.MilestoneID)
@@ -4638,6 +4647,7 @@ func (s *Server) watchReleaseTests(releaseID string) {
 				return
 			}
 			pollCtx, cancel := context.WithTimeout(s.bgCtx, 20*time.Second)
+			reconciledRel, reconciledCount, _ := s.svc.ReconcileReleaseScriptReceipts(pollCtx, releaseID)
 			rels, err := s.svc.ListReleases(pollCtx, zone.Secure)
 			if err != nil {
 				cancel()
@@ -4645,13 +4655,30 @@ func (s *Server) watchReleaseTests(releaseID string) {
 				continue
 			}
 			rel, ok := rels[releaseID]
-			if !ok || !rel.State.CanDeploy() {
+			if !ok {
+				cancel()
+				return
+			}
+			if reconciledCount > 0 && reconciledRel.ReleaseID != "" {
+				rel = reconciledRel
+				s.notifyReleaseCI(zone.Secure)
+				if rel.Zone == zone.Open {
+					s.notifyReleaseCI(zone.Open)
+				}
+			}
+			if !rel.State.CanDeploy() {
 				cancel()
 				return
 			}
 			rep, ciErr := s.svc.InspectCommitCI(pollCtx, rel, rel.Deployment.CandidateSHA, rel.Zone)
 			cancel()
 			if ciErr != nil || rep == nil {
+				if reconciledCount > 0 {
+					lastSig = releaseCIMilestoneSignature(rel)
+				}
+				if !releaseHasActiveCITests(rel) {
+					return
+				}
 				timer.Reset(pollInterval)
 				continue
 			}

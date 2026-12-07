@@ -431,9 +431,16 @@ func (sc *Scheduler) execStaleTriage(ctx context.Context) (string, bool, error) 
 	sc.mu.Lock()
 	openCases := sc.cfg.OpenStaleCases
 	sc.mu.Unlock()
+	reconciledRels, _ := sc.svc.ReconcileAllScriptReceipts(ctx)
+	touchedOpen := false
+	for _, rel := range reconciledRels {
+		if rel.Zone == zone.Open {
+			touchedOpen = true
+		}
+	}
 	issues, err := sc.svc.TriageStaleArtifacts(ctx, openCases)
 	if err != nil {
-		return "", false, err
+		return "", touchedOpen, err
 	}
 	openedCases := 0
 	for _, iss := range issues {
@@ -441,7 +448,10 @@ func (sc *Scheduler) execStaleTriage(ctx context.Context) (string, bool, error) 
 			openedCases++
 		}
 	}
-	return fmt.Sprintf("갱신 필요 산출물 이슈 %d건 점검 (연결 케이스 %d건)", len(issues), openedCases), false, nil
+	if len(reconciledRels) > 0 {
+		return fmt.Sprintf("갱신 필요 산출물 이슈 %d건 점검 (연결 케이스 %d건 · 스크립트 영수증 %d건 정산)", len(issues), openedCases, len(reconciledRels)), touchedOpen, nil
+	}
+	return fmt.Sprintf("갱신 필요 산출물 이슈 %d건 점검 (연결 케이스 %d건)", len(issues), openedCases), touchedOpen, nil
 }
 
 // Status returns a zone-safe snapshot of all scheduler jobs (redacting secure error details for open viewers).
