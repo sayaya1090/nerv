@@ -535,6 +535,18 @@ func loadReader(r io.Reader, path string) (*Config, error) {
 					return nil, fmt.Errorf("%s:%d: %w", path, lineNo, err)
 				}
 				pr.Milestones[idx].Labels = ll
+			} else if key == "script_args" {
+				sa, err := parseStringArrayPreserveCase(val)
+				if err != nil {
+					return nil, fmt.Errorf("%s:%d: %w", path, lineNo, err)
+				}
+				pr.Milestones[idx].ScriptArgs = sa
+			} else if key == "detached" {
+				b, err := strconv.ParseBool(val)
+				if err != nil {
+					return nil, fmt.Errorf("%s:%d: %w", path, lineNo, err)
+				}
+				pr.Milestones[idx].Detached = b
 			} else if key == "checklist" {
 				cl, err := parseStringArrayPreserveCase(val)
 				if err != nil {
@@ -574,6 +586,8 @@ func loadReader(r io.Reader, path string) (*Config, error) {
 					pr.Milestones[idx].Mode = strings.TrimSpace(s)
 				case "workflow":
 					pr.Milestones[idx].Workflow = strings.TrimSpace(s)
+				case "script":
+					pr.Milestones[idx].Script = strings.TrimSpace(s)
 				case "trigger":
 					pr.Milestones[idx].Trigger = strings.TrimSpace(s)
 				case "report":
@@ -1661,6 +1675,15 @@ func FormatTOML(c *Config) string {
 			}
 			if m.Workflow != "" {
 				fmt.Fprintf(&b, "workflow = %s\n", strconv.Quote(m.Workflow))
+			}
+			if m.Script != "" {
+				fmt.Fprintf(&b, "script = %s\n", strconv.Quote(m.Script))
+			}
+			if len(m.ScriptArgs) > 0 {
+				fmt.Fprintf(&b, "script_args = %s\n", quoteStringSliceTOML(m.ScriptArgs))
+			}
+			if m.Detached {
+				fmt.Fprintf(&b, "detached = true\n")
 			}
 			if m.Trigger != "" {
 				fmt.Fprintf(&b, "trigger = %s\n", strconv.Quote(m.Trigger))
