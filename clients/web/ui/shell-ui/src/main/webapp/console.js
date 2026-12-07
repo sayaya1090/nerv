@@ -5953,7 +5953,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     });
   }
   window.NervConsole=Object.freeze({
-    register, renderPanel, onPageCleanup, start, go, decideHandoff, manageUsers:()=>openUserManagement(), configureOIDC,
+    register, renderPanel, onPageCleanup, start, go, decideHandoff, manageUsers:()=>queueMicrotask(()=>{openUserManagement();}), configureOIDC,
     setContextFocus,
     goBack: () => go(lastMainPath || menus[0]?.path || "/cases"),
     openNodeSettings: () => { workspaceID = ""; saveWorkspaceID(""); syncWorkspaceURL(false, "/settings"); evidenceInvalidated?.("*"); enter(zone); },
