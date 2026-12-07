@@ -257,9 +257,6 @@ func NewServer(svc *app.Service, store port.LedgerStore, cfg Config) (*Server, e
 	if svc != nil && svc.HasInvestigationEngine() {
 		_ = svc.ReconcileStalledAgentClarifyCases(bgCtx)
 	}
-	if svc != nil {
-		_, _, _ = svc.ReconcileSelfDeployReceipt(bgCtx)
-	}
 	s := &Server{
 		oidcFile: cfg.OIDCFile, envOIDC: cfg.EnvironmentOIDC,
 		users:                users,
@@ -560,7 +557,6 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/releases/{releaseID}/request-deploy", s.handleRequestReleaseDeploy)
 	s.mux.HandleFunc("POST /api/releases/{releaseID}/request-waive", s.handleRequestMilestoneWaive)
 	s.mux.HandleFunc("POST /api/releases/{releaseID}/deploy", s.handleDeployRelease)
-	s.mux.HandleFunc("POST /api/releases/{releaseID}/self-deploy", s.handleTriggerReleaseSelfDeploy)
 	s.mux.HandleFunc("POST /api/releases/{releaseID}/merge-prs", s.handleMergeReleasePRs)
 	s.mux.HandleFunc("POST /api/releases/{releaseID}/rollback", s.handleRollbackRelease)
 	s.mux.HandleFunc("POST /api/releases/{releaseID}/archive", s.handleArchiveRelease)
@@ -1924,9 +1920,6 @@ func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if z == zone.Secure {
-		_, _, _ = s.svc.ReconcileSelfDeployReceipt(r.Context())
-	}
 	rels, err := s.svc.ListReleases(r.Context(), z)
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
@@ -2349,44 +2342,6 @@ func (s *Server) handleDeployRelease(w http.ResponseWriter, r *http.Request) {
 	s.broadcastSSE(zone.Secure)
 	s.broadcastSSE(zone.Open)
 	writeNoStoreJSON(w, http.StatusOK, map[string]any{"released": true, "release": rel})
-}
-
-func (s *Server) handleTriggerReleaseSelfDeploy(w http.ResponseWriter, r *http.Request) {
-	releaseID := strings.TrimSpace(r.PathValue("releaseID"))
-	if releaseID == "" {
-		writeJSONError(w, http.StatusBadRequest, "missing releaseID")
-		return
-	}
-	var req struct {
-		MilestoneID string `json:"milestone_id,omitempty"`
-		HealthURL   string `json:"health_url,omitempty"`
-	}
-	if err := decodeOptionalJSONBody(w, r, &req); err != nil {
-		writeJSONDecodeError(w, err)
-		return
-	}
-	healthURL := strings.TrimSpace(req.HealthURL)
-	if healthURL == "" && r.Host != "" {
-		scheme := "http"
-		if r.TLS != nil {
-			scheme = "https"
-		}
-		healthURL = fmt.Sprintf("%s://%s%s/healthz", scheme, r.Host, s.basePath)
-	}
-	trigger, err := s.svc.TriggerReleaseSelfDeploy(r.Context(), releaseID, req.MilestoneID, s.webActorID(r), healthURL)
-	if err != nil {
-		status := http.StatusBadRequest
-		switch {
-		case errors.Is(err, app.ErrReleaseFinalized):
-			status = http.StatusConflict
-		case strings.Contains(err.Error(), "not found"):
-			status = http.StatusNotFound
-		}
-		writeJSONError(w, status, err.Error())
-		return
-	}
-	s.broadcastSSE(zone.Secure)
-	writeNoStoreJSON(w, http.StatusAccepted, map[string]any{"triggered": true, "trigger": trigger})
 }
 
 func (s *Server) handleMergeReleasePRs(w http.ResponseWriter, r *http.Request) {
