@@ -408,6 +408,7 @@ func (s *Service) PlanRelease(ctx context.Context, rel delivery.Release) (string
 	if rel.State == "" {
 		rel.State = delivery.ReleasePlanning
 	}
+	rel.PinnedPRs = delivery.NormalizePinnedReleasePRs(rel.PinnedPRs)
 	if err := s.validateReleaseWorkspace(ctx, rel); err != nil {
 		return "", err
 	}
@@ -480,6 +481,8 @@ type ReleasePlanPatch struct {
 	HasCases           bool
 	IncludedIssues     []string
 	HasIssues          bool
+	PinnedPRs          []delivery.PinnedReleasePR
+	HasPinnedPRs       bool
 	DeployCaseID       *string
 	ResetFromStage     string
 	ResetReason        string
@@ -624,6 +627,9 @@ func (s *Service) UpdateReleasePlan(ctx context.Context, releaseID string, patch
 		}
 		if patch.HasIssues {
 			cur.IncludedIssue = slices.Clone(patch.IncludedIssues)
+		}
+		if patch.HasPinnedPRs {
+			cur.PinnedPRs = delivery.NormalizePinnedReleasePRs(patch.PinnedPRs)
 		}
 		if patch.DeployCaseID != nil {
 			cur.Deployment.DeployCaseID = strings.TrimSpace(*patch.DeployCaseID)

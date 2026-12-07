@@ -472,3 +472,288 @@ func TestMergeReleasePRsAutoDispatchesCITests(t *testing.T) {
 		t.Fatalf("repeat merge should reconcile without duplicate merge or CI dispatch: %+v, %v", retry, err)
 	}
 }
+
+func TestMergeReleasePRs_BlocksOnHeadSHADriftAndMergesAfterRepin(t *testing.T) {
+	ctx := context.Background()
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatalf("jsonl.New: %v", err)
+	}
+	svc := NewService(st, nil).WithDeploymentTier("hybrid-zones")
+
+	const (
+		headV1   = "1111111111111111111111111111111111111111"
+		headV2   = "2222222222222222222222222222222222222222"
+		mergeSHA = "3333333333333333333333333333333333333333"
+	)
+
+	conn := &fakeReleasePRConnector{
+		name:      "github-nerv",
+		target:    "sayaya1090/nerv",
+		allowPush: true,
+		mergeSHA:  mergeSHA,
+		prs: map[int]port.GitHubPRDetail{
+			41: {
+				Number:    41,
+				Title:     "[CASE-PIN-1] PR HEAD SHA 고정 검증",
+				State:     "open",
+				Merged:    false,
+				Mergeable: boolPtr(true),
+				URL:       "https://github.com/sayaya1090/nerv/pull/41",
+				HeadRef:   "nerv/case-pin-1",
+				HeadSHA:   headV1,
+				BaseRef:   "main",
+			},
+		},
+	}
+	svc.connectors = map[string]port.ExternalConnector{conn.Name(): conn}
+
+	c, err := svc.OpenCase(ctx, "CASE-PIN-1", "PR HEAD SHA 고정 검증", zone.Secure, 30, 5.0)
+	if err != nil {
+		t.Fatalf("OpenCase: %v", err)
+	}
+	prPayload, _ := json.Marshal(caseflow.CasePullRequest{
+		Connector:  "github-nerv",
+		Repo:       "sayaya1090/nerv",
+		Number:     41,
+		URL:        "https://github.com/sayaya1090/nerv/pull/41",
+		HeadBranch: "nerv/case-pin-1",
+		BaseBranch: "main",
+		HeadSHA:    headV1,
+	})
+	if _, err := svc.store.AppendCase(ctx, c.ID, ledger.Event{
+		Type:   ledger.CasePRLinked,
+		CaseID: c.ID,
+		Zone:   zone.Secure,
+		Actor:  ledger.Actor{Kind: "coordinator", ID: "auto_pr"},
+		Data:   prPayload,
+	}); err != nil {
+		t.Fatalf("AppendCase CasePRLinked: %v", err)
+	}
+
+	rel := delivery.Release{
+		ReleaseID:     "REL-PIN-1",
+		Version:       "v0.7.0",
+		Title:         "PR HEAD SHA 고정 테스트",
+		Zone:          zone.Secure,
+		IncludedCases: []string{"CASE-PIN-1"},
+		PinnedPRs: []delivery.PinnedReleasePR{
+			{
+				CaseID:    "CASE-PIN-1",
+				Connector: "github-nerv",
+				Repo:      "sayaya1090/nerv",
+				Number:    41,
+				HeadSHA:   headV1,
+			},
+		},
+		TestSchedule: []delivery.TestMilestone{
+			{MilestoneID: "qa", Title: "QA", Status: delivery.MilestonePassed},
+		},
+		Deployment: delivery.DeploymentPlan{
+			Environment: delivery.EnvStaging,
+			Strategy:    delivery.StrategyRolling,
+			Connector:   "github-nerv",
+			RollbackRef: "v0.6.0",
+		},
+	}
+	if _, err := svc.PlanRelease(ctx, rel); err != nil {
+		t.Fatalf("PlanRelease: %v", err)
+	}
+
+	// Simulate an extra unreviewed commit pushed onto PR #41 right before merge!
+	pr41 := conn.prs[41]
+	pr41.HeadSHA = headV2
+	conn.prs[41] = pr41
+
+	prRep := svc.InspectReleasePRs(ctx, rel)
+	if prRep == nil || len(prRep.PullRequests) != 1 {
+		t.Fatalf("expected 1 PR in report, got %+v", prRep)
+	}
+	if !prRep.PullRequests[0].HeadSHADrifted || prRep.PullRequests[0].PinnedHeadSHA != headV1 || prRep.PullRequests[0].HeadSHA != headV2 {
+		t.Fatalf("expected HeadSHADrifted=true (pinned=%s, live=%s), got %+v", headV1, headV2, prRep.PullRequests[0])
+	}
+	readiness := rel.CheckReadiness(nil, nil)
+	delivery.ApplyPRReadinessBlockers(&readiness, prRep)
+	if readiness.Ready || !strings.Contains(strings.Join(readiness.Blockers, " | "), "HEAD SHA가 고정 시점") {
+		t.Fatalf("expected readiness blocker for HEAD SHA drift, got %+v", readiness)
+	}
+
+	// MergeReleasePRs MUST fail-closed without calling GitHub MergePullRequest!
+	if _, err := svc.MergeReleasePRs(ctx, rel.ReleaseID, MergeReleasePRsRequest{ActorID: "alice"}); !errors.Is(err, delivery.ErrPRHeadSHAMismatch) {
+		t.Fatalf("expected ErrPRHeadSHAMismatch when PR HEAD SHA drifted, got %v", err)
+	}
+	if len(conn.mergedLog) != 0 {
+		t.Fatalf("expected 0 GitHub merge calls on HEAD SHA drift, got %d", len(conn.mergedLog))
+	}
+
+	// Re-pin PR #41 to headV2 via UpdateReleasePlan -> merge now succeeds with headV2!
+	if _, err := svc.UpdateReleasePlan(ctx, rel.ReleaseID, ReleasePlanPatch{
+		HasPinnedPRs: true,
+		PinnedPRs: []delivery.PinnedReleasePR{
+			{
+				CaseID:    "CASE-PIN-1",
+				Connector: "github-nerv",
+				Repo:      "sayaya1090/nerv",
+				Number:    41,
+				HeadSHA:   headV2,
+			},
+		},
+	}); err != nil {
+		t.Fatalf("UpdateReleasePlan re-pin failed: %v", err)
+	}
+
+	mRes, err := svc.MergeReleasePRs(ctx, rel.ReleaseID, MergeReleasePRsRequest{ActorID: "alice"})
+	if err != nil {
+		t.Fatalf("MergeReleasePRs after re-pin failed: %v", err)
+	}
+	if len(conn.mergedLog) != 1 || conn.mergedLog[0].SHA != headV2 {
+		t.Fatalf("expected 1 GitHub merge call with SHA=%s, got %+v", headV2, conn.mergedLog)
+	}
+	if mRes.CandidateSHA != mergeSHA || !mRes.UpdatedSHA {
+		t.Fatalf("expected candidate_sha updated to %s, got %+v", mergeSHA, mRes)
+	}
+}
+
+func TestMergeReleasePRs_BlocksOutOfScopeRepoAndUnincludedCasePRs(t *testing.T) {
+	ctx := context.Background()
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatalf("jsonl.New: %v", err)
+	}
+	svc := NewService(st, nil).WithDeploymentTier("hybrid-zones")
+
+	const (
+		inScopeHead  = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+		outScopeHead = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+		outsideHead  = "cccccccccccccccccccccccccccccccccccccccc"
+		mergeSHA     = "dddddddddddddddddddddddddddddddddddddddd"
+	)
+
+	connMain := &fakeReleasePRConnector{
+		name:      "github-nerv",
+		target:    "sayaya1090/nerv",
+		allowPush: true,
+		mergeSHA:  mergeSHA,
+		prs: map[int]port.GitHubPRDetail{
+			51: {
+				Number:    51,
+				Title:     "[CASE-SCOPE-1] In-scope PR",
+				State:     "open",
+				Mergeable: boolPtr(true),
+				URL:       "https://github.com/sayaya1090/nerv/pull/51",
+				HeadRef:   "nerv/case-scope-1",
+				HeadSHA:   inScopeHead,
+				BaseRef:   "main",
+			},
+			77: {
+				Number:    77,
+				Title:     "[CASE-OUTSIDE] Unincluded Case PR",
+				State:     "open",
+				Mergeable: boolPtr(true),
+				URL:       "https://github.com/sayaya1090/nerv/pull/77",
+				HeadRef:   "nerv/case-outside",
+				HeadSHA:   outsideHead,
+				BaseRef:   "main",
+			},
+		},
+	}
+	connOther := &fakeReleasePRConnector{
+		name:      "github-other",
+		target:    "other-org/unrelated",
+		allowPush: true,
+		mergeSHA:  "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+		prs: map[int]port.GitHubPRDetail{
+			99: {
+				Number:    99,
+				Title:     "[CASE-SCOPE-1] Out-of-scope Repo PR",
+				State:     "open",
+				Mergeable: boolPtr(true),
+				URL:       "https://github.com/other-org/unrelated/pull/99",
+				HeadRef:   "nerv/case-scope-1",
+				HeadSHA:   outScopeHead,
+				BaseRef:   "main",
+			},
+		},
+	}
+	svc.connectors = map[string]port.ExternalConnector{
+		connMain.Name():  connMain,
+		connOther.Name(): connOther,
+	}
+
+	cIn, err := svc.OpenCase(ctx, "CASE-SCOPE-1", "범위 검증 케이스", zone.Secure, 30, 5.0)
+	if err != nil {
+		t.Fatalf("OpenCase CASE-SCOPE-1: %v", err)
+	}
+	for _, link := range []caseflow.CasePullRequest{
+		{Connector: "github-nerv", Repo: "sayaya1090/nerv", Number: 51, HeadBranch: "nerv/case-scope-1", BaseBranch: "main", HeadSHA: inScopeHead},
+		{Connector: "github-other", Repo: "other-org/unrelated", Number: 99, HeadBranch: "nerv/case-scope-1", BaseBranch: "main", HeadSHA: outScopeHead},
+	} {
+		b, _ := json.Marshal(link)
+		if _, err := svc.store.AppendCase(ctx, cIn.ID, ledger.Event{
+			Type: ledger.CasePRLinked, CaseID: cIn.ID, Zone: zone.Secure,
+			Actor: ledger.Actor{Kind: "coordinator", ID: "auto_pr"}, Data: b,
+		}); err != nil {
+			t.Fatalf("AppendCase CasePRLinked: %v", err)
+		}
+	}
+
+	cOut, err := svc.OpenCase(ctx, "CASE-OUTSIDE", "미포함 케이스", zone.Secure, 30, 5.0)
+	if err != nil {
+		t.Fatalf("OpenCase CASE-OUTSIDE: %v", err)
+	}
+	bOut, _ := json.Marshal(caseflow.CasePullRequest{
+		Connector: "github-nerv", Repo: "sayaya1090/nerv", Number: 77, HeadBranch: "nerv/case-outside", BaseBranch: "main", HeadSHA: outsideHead,
+	})
+	if _, err := svc.store.AppendCase(ctx, cOut.ID, ledger.Event{
+		Type: ledger.CasePRLinked, CaseID: cOut.ID, Zone: zone.Secure,
+		Actor: ledger.Actor{Kind: "coordinator", ID: "auto_pr"}, Data: bOut,
+	}); err != nil {
+		t.Fatalf("AppendCase CASE-OUTSIDE: %v", err)
+	}
+
+	rel := delivery.Release{
+		ReleaseID:     "REL-SCOPE-1",
+		TargetRepoID:  "sayaya1090/nerv",
+		Version:       "v0.7.1",
+		Title:         "범위 외 PR 차단 테스트",
+		Zone:          zone.Secure,
+		IncludedCases: []string{"CASE-SCOPE-1"},
+		TestSchedule: []delivery.TestMilestone{
+			{MilestoneID: "qa", Title: "QA", Status: delivery.MilestonePassed},
+		},
+		Deployment: delivery.DeploymentPlan{
+			Environment: delivery.EnvStaging,
+			Strategy:    delivery.StrategyRolling,
+			Connector:   "github-nerv",
+			RollbackRef: "v0.7.0",
+		},
+	}
+	if _, err := svc.PlanRelease(ctx, rel); err != nil {
+		t.Fatalf("PlanRelease: %v", err)
+	}
+
+	// InspectReleasePRs must include ONLY PR #51 (sayaya1090/nerv), excluding #99 (other-org/unrelated) and #77 (CASE-OUTSIDE).
+	prRep := svc.InspectReleasePRs(ctx, rel)
+	if prRep == nil || len(prRep.PullRequests) != 1 || prRep.PullRequests[0].Number != 51 || prRep.PullRequests[0].Repo != "sayaya1090/nerv" {
+		t.Fatalf("expected only in-scope PR #51, got %+v", prRep)
+	}
+
+	// Explicitly attempting to merge out-of-scope repo PR #99 or unincluded case PR #77 MUST fail with ErrPROutOfScope.
+	if _, err := svc.MergeReleasePRs(ctx, rel.ReleaseID, MergeReleasePRsRequest{Repo: "other-org/unrelated", PRNumber: 99}); !errors.Is(err, delivery.ErrPROutOfScope) {
+		t.Fatalf("expected ErrPROutOfScope for other-org/unrelated#99, got %v", err)
+	}
+	if _, err := svc.MergeReleasePRs(ctx, rel.ReleaseID, MergeReleasePRsRequest{Repo: "sayaya1090/nerv", PRNumber: 77}); !errors.Is(err, delivery.ErrPROutOfScope) {
+		t.Fatalf("expected ErrPROutOfScope for unincluded case PR #77, got %v", err)
+	}
+
+	// Merging all release PRs merges ONLY #51 and never touches connOther or #77.
+	if _, err := svc.MergeReleasePRs(ctx, rel.ReleaseID, MergeReleasePRsRequest{ActorID: "alice"}); err != nil {
+		t.Fatalf("MergeReleasePRs in-scope failed: %v", err)
+	}
+	if len(connMain.mergedLog) != 1 || connMain.mergedLog[0].SHA != inScopeHead {
+		t.Fatalf("expected only PR #51 merged on connMain, got %+v", connMain.mergedLog)
+	}
+	if len(connOther.mergedLog) != 0 {
+		t.Fatalf("expected 0 merges on out-of-scope connector, got %+v", connOther.mergedLog)
+	}
+}

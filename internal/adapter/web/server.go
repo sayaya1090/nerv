@@ -2396,9 +2396,11 @@ func (s *Server) handleMergeReleasePRs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Repo        string `json:"repo,omitempty"`
-		PRNumber    int    `json:"pr_number,omitempty"`
-		MergeMethod string `json:"merge_method,omitempty"`
+		Repo             string            `json:"repo,omitempty"`
+		PRNumber         int               `json:"pr_number,omitempty"`
+		MergeMethod      string            `json:"merge_method,omitempty"`
+		ExpectedHeadSHA  string            `json:"expected_head_sha,omitempty"`
+		ExpectedHeadSHAs map[string]string `json:"expected_head_shas,omitempty"`
 	}
 	if err := decodeOptionalJSONBody(w, r, &req); err != nil {
 		writeJSONDecodeError(w, err)
@@ -2409,15 +2411,20 @@ func (s *Server) handleMergeReleasePRs(w http.ResponseWriter, r *http.Request) {
 		actorID = strings.TrimSpace(sess.grant.Subject)
 	}
 	res, err := s.svc.MergeReleasePRs(r.Context(), releaseID, app.MergeReleasePRsRequest{
-		Repo:        req.Repo,
-		PRNumber:    req.PRNumber,
-		MergeMethod: req.MergeMethod,
-		ActorID:     actorID,
+		Repo:             req.Repo,
+		PRNumber:         req.PRNumber,
+		MergeMethod:      req.MergeMethod,
+		ExpectedHeadSHA:  req.ExpectedHeadSHA,
+		ExpectedHeadSHAs: req.ExpectedHeadSHAs,
+		ActorID:          actorID,
 	})
 	if err != nil {
 		status := http.StatusBadRequest
 		switch {
-		case errors.Is(err, app.ErrReleaseFinalized), errors.Is(err, app.ErrInvalidReleaseState):
+		case errors.Is(err, app.ErrReleaseFinalized),
+			errors.Is(err, app.ErrInvalidReleaseState),
+			errors.Is(err, delivery.ErrPRHeadSHAMismatch),
+			errors.Is(err, delivery.ErrPROutOfScope):
 			status = http.StatusConflict
 		case strings.Contains(err.Error(), "not found"):
 			status = http.StatusNotFound
@@ -4223,9 +4230,10 @@ func (s *Server) handlePlanRelease(w http.ResponseWriter, r *http.Request) {
 		CanaryWindow      string                   `json:"canary_window,omitempty"`
 		IncludedCases     []string                 `json:"included_cases,omitempty"`
 		CasesCSV          string                   `json:"cases_csv,omitempty"`
-		IncludedIssues    []string                 `json:"included_issues,omitempty"`
-		IssuesCSV         string                   `json:"issues_csv,omitempty"`
-		DeployCaseID      string                   `json:"deploy_case_id,omitempty"`
+		IncludedIssues    []string                   `json:"included_issues,omitempty"`
+		IssuesCSV         string                     `json:"issues_csv,omitempty"`
+		PinnedPRs         []delivery.PinnedReleasePR `json:"pinned_prs,omitempty"`
+		DeployCaseID      string                     `json:"deploy_case_id,omitempty"`
 		DeployDecisionID  string                   `json:"deploy_decision_id,omitempty"`
 		TestPlanReview    *delivery.TestPlanReview `json:"test_plan_review,omitempty"`
 		TestSchedule      []delivery.TestMilestone `json:"test_schedule,omitempty"`
@@ -4331,6 +4339,7 @@ func (s *Server) handlePlanRelease(w http.ResponseWriter, r *http.Request) {
 		ReleaseDate:     relDate,
 		IncludedCases:   incCases,
 		IncludedIssue:   incIssues,
+		PinnedPRs:       delivery.NormalizePinnedReleasePRs(req.PinnedPRs),
 		TestSchedule:    schedule, TestPlanReview: req.TestPlanReview,
 		Deployment: delivery.DeploymentPlan{
 			Environment:       delivery.DeployEnvironment(strings.TrimSpace(req.Environment)),
@@ -4437,9 +4446,10 @@ func (s *Server) handleUpdateReleasePlan(w http.ResponseWriter, r *http.Request)
 		WorkflowsCSV      *string                  `json:"workflows_csv,omitempty"`
 		IncludedCases     []string                 `json:"included_cases,omitempty"`
 		CasesCSV          *string                  `json:"cases_csv,omitempty"`
-		IncludedIssues    []string                 `json:"included_issues,omitempty"`
-		IssuesCSV         *string                  `json:"issues_csv,omitempty"`
-		DeployCaseID      *string                  `json:"deploy_case_id,omitempty"`
+		IncludedIssues    []string                   `json:"included_issues,omitempty"`
+		IssuesCSV         *string                    `json:"issues_csv,omitempty"`
+		PinnedPRs         []delivery.PinnedReleasePR `json:"pinned_prs,omitempty"`
+		DeployCaseID      *string                    `json:"deploy_case_id,omitempty"`
 		ResetFromStage    string                   `json:"reset_from_stage,omitempty"`
 		ResetReason       string                   `json:"reset_reason,omitempty"`
 	}
@@ -4481,6 +4491,10 @@ func (s *Server) handleUpdateReleasePlan(w http.ResponseWriter, r *http.Request)
 	} else if req.IncludedIssues != nil {
 		patch.HasIssues = true
 		patch.IncludedIssues = req.IncludedIssues
+	}
+	if req.PinnedPRs != nil {
+		patch.HasPinnedPRs = true
+		patch.PinnedPRs = req.PinnedPRs
 	}
 	updated, err := s.svc.UpdateReleasePlan(r.Context(), releaseID, patch)
 	if err != nil {

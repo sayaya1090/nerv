@@ -692,6 +692,51 @@ type TestDispatch struct {
 	RequestedAt  time.Time `json:"requested_at"`
 }
 
+// PinnedReleasePR locks a concrete Pull Request (case, repo, number, head_sha)
+// approved for inclusion in a Release so unreviewed commits pushed after approval
+// are blocked fail-closed at merge time.
+type PinnedReleasePR struct {
+	CaseID    string `json:"case_id,omitempty"`
+	Connector string `json:"connector,omitempty"`
+	Repo      string `json:"repo"`
+	Number    int    `json:"number"`
+	HeadSHA   string `json:"head_sha"`
+	PinnedAt  string `json:"pinned_at,omitempty"`
+}
+
+// NormalizePinnedReleasePRs trims fields and deduplicates pinned PR entries by repo#number.
+func NormalizePinnedReleasePRs(in []PinnedReleasePR) []PinnedReleasePR {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]PinnedReleasePR, 0, len(in))
+	seen := make(map[string]int, len(in))
+	for _, p := range in {
+		item := PinnedReleasePR{
+			CaseID:    strings.TrimSpace(p.CaseID),
+			Connector: strings.TrimSpace(p.Connector),
+			Repo:      strings.TrimSpace(p.Repo),
+			Number:    p.Number,
+			HeadSHA:   strings.TrimSpace(p.HeadSHA),
+			PinnedAt:  strings.TrimSpace(p.PinnedAt),
+		}
+		if item.Number <= 0 {
+			continue
+		}
+		key := fmt.Sprintf("%s#%d", strings.ToLower(item.Repo), item.Number)
+		if idx, exists := seen[key]; exists {
+			out[idx] = item
+			continue
+		}
+		seen[key] = len(out)
+		out = append(out, item)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
 type Release struct {
 	TestPlanReview *TestPlanReview         `json:"test_plan_review,omitempty"`
 	TestDispatches map[string]TestDispatch `json:"test_dispatches,omitempty"`
@@ -713,8 +758,24 @@ type Release struct {
 	ReleaseDate    string                  `json:"release_date"`
 	IncludedCases  []string                `json:"included_cases,omitempty"`
 	IncludedIssue  []string                `json:"included_issues,omitempty"`
+	PinnedPRs      []PinnedReleasePR       `json:"pinned_prs,omitempty"`
 	TestSchedule   []TestMilestone         `json:"test_schedule"`
 	Deployment     DeploymentPlan          `json:"deployment"`
+}
+
+// PinnedPRFor returns the pinned PR entry matching (repo, number), if any.
+func (r Release) PinnedPRFor(repo string, number int) (PinnedReleasePR, bool) {
+	wantRepo := strings.TrimSpace(repo)
+	for _, p := range r.PinnedPRs {
+		if p.Number != number {
+			continue
+		}
+		pRepo := strings.TrimSpace(p.Repo)
+		if pRepo == "" || wantRepo == "" || strings.EqualFold(pRepo, wantRepo) {
+			return p, true
+		}
+	}
+	return PinnedReleasePR{}, false
 }
 
 // ReadinessReport summarizes whether a Release is safe to deploy and lists human-readable blockers.
@@ -734,10 +795,12 @@ type ReleasePRStatus struct {
 	Number     int    `json:"number"`
 	Title      string `json:"title,omitempty"`
 	URL        string `json:"url,omitempty"`
-	HeadBranch string `json:"head_branch,omitempty"`
-	BaseBranch string `json:"base_branch,omitempty"`
-	HeadSHA    string `json:"head_sha,omitempty"`
-	State      string `json:"state"` // "open" | "merged" | "closed" | "unknown"
+	HeadBranch     string `json:"head_branch,omitempty"`
+	BaseBranch     string `json:"base_branch,omitempty"`
+	HeadSHA        string `json:"head_sha,omitempty"`
+	PinnedHeadSHA  string `json:"pinned_head_sha,omitempty"`
+	HeadSHADrifted bool   `json:"head_sha_drifted,omitempty"`
+	State          string `json:"state"` // "open" | "merged" | "closed" | "unknown"
 	Draft      bool   `json:"draft,omitempty"`
 	Merged     bool   `json:"merged"`
 	Mergeable  *bool  `json:"mergeable,omitempty"`
@@ -771,6 +834,9 @@ func ApplyPRReadinessBlockers(rep *ReadinessReport, prRep *ReleasePRReport) {
 		switch {
 		case pr.Error != "":
 			added = append(added, fmt.Sprintf("포함된 케이스 %s의 PR #%d 상태 조회 실패: %s", pr.CaseID, pr.Number, pr.Error))
+		case pr.HeadSHADrifted:
+			added = append(added, fmt.Sprintf("포함된 케이스 %s의 PR #%d HEAD SHA가 고정 시점(%s)에서 변경(%s)되었습니다 — 재검토 및 병합 대상 재고정 필요",
+				pr.CaseID, pr.Number, pr.PinnedHeadSHA, pr.HeadSHA))
 		case pr.State == "open" && pr.Draft:
 			added = append(added, fmt.Sprintf("포함된 케이스 %s의 PR #%d가 Draft 상태입니다 (머지 필요)", pr.CaseID, pr.Number))
 		case pr.State == "open" && pr.Mergeable != nil && !*pr.Mergeable:
@@ -797,6 +863,8 @@ var (
 	ErrReleaseNotReady         = errors.New("release readiness gate blocked deployment")
 	ErrCandidateSHARequired    = errors.New("production deploy requires non-empty candidate_sha")
 	ErrDeployCandidateMismatch = errors.New("candidate_sha does not match approved deploy decision target")
+	ErrPRHeadSHAMismatch       = errors.New("PR HEAD SHA does not match pinned merge target")
+	ErrPROutOfScope            = errors.New("PR is outside release included cases or target repository scope")
 )
 
 // ValidateRelease checks structural and typed-environment invariants of a Release plan.
