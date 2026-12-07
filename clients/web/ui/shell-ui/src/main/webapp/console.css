@@ -1094,10 +1094,16 @@ md-divider {
 .case-solve-adv-grid {
   margin-top: 10px;
 }
-#nerv-view:has(.case-detail-section:not([hidden]) .case-solve-actions) .case-detail-footer .case-detail-back-btn {
+#nerv-view:has(
+  .case-detail-section:not([hidden]) .autonomous-solve-box .case-solve-actions,
+  .case-detail-section:not([hidden]) details[open] .steering-actions.case-solve-actions
+) .case-detail-footer .case-detail-back-btn {
   display: none;
 }
-#nerv-view:has(.case-detail-section:not([hidden]) .case-solve-actions) .case-detail-footer:not(:has(.case-report-actions)) {
+#nerv-view:has(
+  .case-detail-section:not([hidden]) .autonomous-solve-box .case-solve-actions,
+  .case-detail-section:not([hidden]) details[open] .steering-actions.case-solve-actions
+) .case-detail-footer:not(:has(.case-report-actions)) {
   display: none;
 }
 @media (max-width: 640px) {

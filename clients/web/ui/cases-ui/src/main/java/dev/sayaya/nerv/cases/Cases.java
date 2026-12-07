@@ -1828,12 +1828,17 @@ public class Cases implements EntryPoint {
         });
 
         HTMLElement actions = add(box, "div", "");
-        actions.className = "form-actions steering-actions";
-        actionWithIcon(actions, Labels.t("cases.s143", "즉시 스티어링 적용"),
+        actions.className = "form-actions steering-actions case-solve-actions";
+        HTMLElement inlineBack = actionWithIcon(actions, Labels.t("cases.s022", "목록으로"), () -> Host.go("/cases"), false, Icons.ARROW_LEFT, false);
+        inlineBack.classList.add("case-solve-back-btn");
+
+        HTMLElement steerRight = add(actions, "div", "");
+        steerRight.className = "case-solve-actions-right";
+        actionWithIcon(steerRight, Labels.t("cases.s143", "즉시 스티어링 적용"),
                 () -> submitSteer.accept("interrupt_and_steer"), true, Icons.COMPASS_DRAFTING, false).id = "submit-steer-interrupt-steer";
-        actionWithIcon(actions, Labels.t("cases.s142", "다음 턴에 반영"),
+        actionWithIcon(steerRight, Labels.t("cases.s142", "다음 턴에 반영"),
                 () -> submitSteer.accept("nudge"), false, Icons.PAPER_PLANE, false).id = "submit-steer-nudge";
-        actionWithIcon(actions, Labels.t("cases.s144", "실행 중단"),
+        actionWithIcon(steerRight, Labels.t("cases.s144", "실행 중단"),
                 () -> submitSteer.accept("interrupt"), false, Icons.BAN, false).id = "submit-steer-halt";
 
         cardEl.appendChild(box);
