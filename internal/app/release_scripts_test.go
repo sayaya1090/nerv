@@ -212,3 +212,99 @@ EOF`)
 		t.Fatalf("expected detached script receipt reconciled to passed, reconciled=%v ms=%+v", reconciled, finalDet.TestSchedule[1])
 	}
 }
+
+func TestReconcileAllScriptReceiptsAndAutoPromote(t *testing.T) {
+	ctx := context.Background()
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatalf("jsonl.New: %v", err)
+	}
+	repoDir := t.TempDir()
+	scriptDir := filepath.Join(repoDir, "scripts")
+	if err := os.MkdirAll(scriptDir, 0o755); err != nil {
+		t.Fatalf("mkdir scripts: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(scriptDir, "self-deploy.sh"), []byte("#!/usr/bin/env bash\nexit 0\n"), 0o755); err != nil {
+		t.Fatalf("write self-deploy.sh: %v", err)
+	}
+
+	svc := NewService(st, nil).WithDeploymentTier("hybrid-zones").WithRepos(map[string]string{"demo": repoDir})
+	svc.stateRoot = t.TempDir()
+	svc.WithProjects(map[string]delivery.Project{
+		"st-post": {
+			ProjectID:          "st-post",
+			Name:               "Post-Prod",
+			Zone:               zone.Secure,
+			RepoID:             "demo",
+			DefaultEnvironment: delivery.EnvPostRelease,
+			DefaultStrategy:    delivery.StrategyRolling,
+			DeploymentMode:     "record",
+			Milestones: []delivery.ProjectMilestoneSpec{
+				{MilestoneID: "self-deploy", Title: "Self Deploy", Mode: "script", Script: "scripts/self-deploy.sh", Detached: true},
+			},
+		},
+	})
+
+	const sha = "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
+	rel := delivery.Release{
+		ReleaseID:    "REL-RECONCILE-1",
+		ProjectID:    "st-post",
+		TargetIDs:    []string{"st-post"},
+		TargetRepoID: "demo",
+		Version:      "v1.3.0",
+		Title:        "Reconcile All Test",
+		Zone:         zone.Secure,
+		FreezeDate:   "2026-12-07",
+		ReleaseDate:  "2026-12-08",
+		TestSchedule: []delivery.TestMilestone{
+			{MilestoneID: "self-deploy", StageID: "st-post", Title: "Self Deploy", Script: "scripts/self-deploy.sh", Detached: true, PlannedDate: "2026-12-07", Status: delivery.MilestoneRunning},
+		},
+		Deployment: delivery.DeploymentPlan{
+			Environment:  delivery.EnvPostRelease,
+			Strategy:     delivery.StrategyRolling,
+			CandidateSHA: sha,
+			RollbackRef:  "v1.2.9",
+		},
+	}
+	if _, err := svc.PlanRelease(ctx, rel); err != nil {
+		t.Fatalf("PlanRelease: %v", err)
+	}
+
+	// Write a detached receipt in nerv-self-deploy.sh format (with log_tail & error fields).
+	receiptPath := svc.scriptReceiptPath("REL-RECONCILE-1", "self-deploy")
+	if err := os.MkdirAll(filepath.Dir(receiptPath), 0o700); err != nil {
+		t.Fatalf("mkdir receipts: %v", err)
+	}
+	receiptJSON := `{"release_id":"REL-RECONCILE-1","milestone_id":"self-deploy","candidate_sha":"` + sha + `","status":"passed","summary":"self-deploy passed (version=v1.3.0)","log_tail":"Step 5/5: healthz ok"}`
+	if err := os.WriteFile(receiptPath, []byte(receiptJSON), 0o600); err != nil {
+		t.Fatalf("write receipt: %v", err)
+	}
+
+	// RecoverReleaseTests should reconcile the receipt and auto-promote the post-release stage to released.
+	if err := svc.RecoverReleaseTests(ctx); err != nil {
+		t.Fatalf("RecoverReleaseTests: %v", err)
+	}
+	rels, err := svc.ListReleases(ctx, zone.Secure)
+	if err != nil {
+		t.Fatalf("ListReleases: %v", err)
+	}
+	got := rels["REL-RECONCILE-1"]
+	if got.TestSchedule[0].Status != delivery.MilestonePassed || got.TestSchedule[0].VerifiedSHA != sha {
+		t.Fatalf("expected self-deploy reconciled to passed, got %+v", got.TestSchedule[0])
+	}
+	var hasLogTail bool
+	for _, ev := range got.TestSchedule[0].Evidence {
+		if ev.Name == "output" && strings.Contains(ev.Value, "healthz ok") {
+			hasLogTail = true
+		}
+	}
+	if !hasLogTail {
+		t.Fatalf("expected log_tail captured in output evidence, got %+v", got.TestSchedule[0].Evidence)
+	}
+	if got.StageStates["st-post"] != delivery.ReleaseReleased || got.State != delivery.ReleaseReleased {
+		t.Fatalf("expected post-release stage auto-promoted to released, stage=%q state=%q", got.StageStates["st-post"], got.State)
+	}
+	if _, statErr := os.Stat(receiptPath); !os.IsNotExist(statErr) {
+		t.Fatalf("expected receipt file removed after reconciliation, statErr=%v", statErr)
+	}
+}

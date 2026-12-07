@@ -19,13 +19,16 @@ LAUNCHD_PLIST="${HOME}/Library/LaunchAgents/${LAUNCHD_LABEL}.plist"
 NERV_SERVICE_LABEL="${NERV_SERVICE_LABEL:-dev.sayaya.nerv}"
 NERV_SYSTEMD_UNIT="${NERV_SYSTEMD_UNIT:-nerv.service}"
 NERV_HEALTH_TIMEOUT="${NERV_HEALTH_TIMEOUT:-30}"
+NERV_BIN_DIR="${NERV_BIN_DIR:-}"
+NERV_HEALTH_URL_OPT="${NERV_HEALTH_URL:-}"
+NERV_ENV_FILE="${NERV_ENV_FILE:-}"
 CLEANUP_LOCK_DIR=""
 CLEANUP_RUNNING_FILE=""
 
 usage() {
   cat <<EOF
 Usage:
-  $(basename "$0") run [--dry-run] [--state-dir DIR]
+  $(basename "$0") run [--dry-run] [--state-dir DIR] [--service-label LABEL] [--systemd-unit UNIT] [--bin-dir DIR] [--health-url URL] [--env-file FILE]
   $(basename "$0") --install [--state-dir DIR] [--service-label LABEL] [--systemd-unit UNIT]
   $(basename "$0") --uninstall [--state-dir DIR]
   $(basename "$0") --status [--state-dir DIR]
@@ -34,9 +37,13 @@ Environment overrides:
   NERV_SELF_DEPLOY_DIR     Directory containing self-deploy.trigger.json & receipt (default: \${NERV_STATE_DIR:-~/.nerv}/self-deploy)
   NERV_SERVICE_LABEL       macOS launchd label of the NERV server (default: dev.sayaya.nerv)
   NERV_SYSTEMD_UNIT        Linux systemd --user unit of the NERV server (default: nerv.service)
+  NERV_BIN_DIR             Directory holding installed nerv and nerv-web binaries (default: dirname of nerv binary or ~/.local/bin)
+  NERV_HEALTH_URL          Healthcheck URL override (default: derived from --env-file or http://127.0.0.1:8080/healthz)
+  NERV_ENV_FILE            Optional web.env file used to derive NERV_WEB_ADDR, TLS scheme, and NERV_WEB_BASE_PATH
   NERV_HEALTH_TIMEOUT      Seconds to wait for /healthz after restart (default: 30)
-  NERV_SKIP_UI_BUILD       Set to 1 to skip Gradle assembleConsole during build
-  NERV_BUILD_CMD           Optional custom build command (receives REPO_DIR, BINARY_PATH, BINARY_NEW)
+  NERV_SKIP_UI_BUILD       Set to 1 to always skip Gradle assembleConsole during build
+  NERV_FORCE_UI_BUILD      Set to 1 to force Gradle assembleConsole even when clients/web/ui/ is unchanged
+  NERV_BUILD_CMD           Optional custom build command (receives REPO_DIR, BINARY_PATH, BINARY_NEW, BIN_DIR)
   NERV_RESTART_CMD         Optional custom restart command (overrides launchctl/systemctl)
 EOF
   exit 1
@@ -121,12 +128,46 @@ do_restart() {
   fi
 }
 
+derive_health_url_from_env_file() {
+  local env_file="$1"
+  [[ -n "$env_file" && -f "$env_file" ]] || return 1
+  (
+    set +u
+    set -a
+    # shellcheck disable=SC1090
+    source "$env_file" >/dev/null 2>&1 || exit 1
+    set +a
+    local addr="${NERV_WEB_ADDR:-127.0.0.1:18180}"
+    if [[ "$addr" == :* ]]; then
+      addr="127.0.0.1${addr}"
+    elif [[ "$addr" == 0.0.0.0:* ]]; then
+      addr="127.0.0.1:${addr#0.0.0.0:}"
+    elif [[ "$addr" == \[::\]:* ]]; then
+      addr="127.0.0.1:${addr#\[::\]:}"
+    fi
+    local scheme="http"
+    if [[ -n "${NERV_WEB_TLS_CERT:-}" && -n "${NERV_WEB_TLS_KEY:-}" ]]; then
+      scheme="https"
+    fi
+    local base="${NERV_WEB_BASE_PATH:-}"
+    base="${base%/}"
+    if [[ -n "$base" && "$base" != /* ]]; then
+      base="/${base}"
+    fi
+    printf '%s://%s%s/healthz\n' "$scheme" "$addr" "$base"
+  )
+}
+
 wait_healthz() {
   local url="$1"
   local timeout="${NERV_HEALTH_TIMEOUT}"
   local deadline=$(( $(date +%s) + timeout ))
+  local curl_flags=(-fsS --max-time 2)
+  if [[ "$url" == https://* ]]; then
+    curl_flags=(-fsSk --max-time 2)
+  fi
   while (( $(date +%s) <= deadline )); do
-    if curl -fsS --max-time 2 "$url" >/dev/null 2>&1; then
+    if curl "${curl_flags[@]}" "$url" >/dev/null 2>&1; then
       return 0
     fi
     sleep 1
@@ -172,16 +213,21 @@ run_deploy() {
   fi
   trap 'rm -rf "${CLEANUP_LOCK_DIR:-}" "${CLEANUP_RUNNING_FILE:-}"' EXIT
 
-  local trigger_id release_id milestone_id version candidate_sha repo_dir binary_path health_url
+  local trigger_id release_id milestone_id version candidate_sha rollback_ref repo_dir binary_path health_url
   if [[ "$env_mode" == "1" ]]; then
     trigger_id="${NERV_RELEASE_ID:-direct}-${NERV_MILESTONE_ID:-post-prod-self-deploy}"
     release_id="${NERV_RELEASE_ID:-}"
     milestone_id="${NERV_MILESTONE_ID:-post-prod-self-deploy}"
     version="${NERV_VERSION:-}"
     candidate_sha="${NERV_CANDIDATE_SHA:-}"
+    rollback_ref="${NERV_ROLLBACK_REF:-}"
     repo_dir="${NERV_REPO_DIR:-$(cd "$(dirname "${SELF_SCRIPT}")/.." && pwd)}"
-    binary_path="${NERV_BINARY_PATH:-$(command -v nerv 2>/dev/null || echo "${repo_dir}/nerv")}"
-    health_url="${NERV_HEALTH_URL:-http://127.0.0.1:8080/healthz}"
+    if [[ -n "$NERV_BIN_DIR" ]]; then
+      binary_path="${NERV_BIN_DIR%/}/nerv"
+    else
+      binary_path="${NERV_BINARY_PATH:-$(command -v nerv 2>/dev/null || echo "${HOME}/.local/bin/nerv")}"
+    fi
+    health_url="${NERV_HEALTH_URL_OPT:-}"
   else
     # Consume trigger atomically so WatchPaths will not re-fire in a loop
     if ! mv -f "$trigger_file" "$running_file" 2>/dev/null; then
@@ -192,9 +238,13 @@ run_deploy() {
     milestone_id="$(json_field "$running_file" milestone_id)"
     version="$(json_field "$running_file" version)"
     candidate_sha="$(json_field "$running_file" candidate_sha)"
+    rollback_ref="$(json_field "$running_file" rollback_ref)"
     repo_dir="$(json_field "$running_file" repo_dir)"
     binary_path="$(json_field "$running_file" binary_path)"
-    health_url="$(json_field "$running_file" health_url)"
+    if [[ -n "$NERV_BIN_DIR" ]]; then
+      binary_path="${NERV_BIN_DIR%/}/nerv"
+    fi
+    health_url="${NERV_HEALTH_URL_OPT:-$(json_field "$running_file" health_url)}"
   fi
 
   local started_at
@@ -202,6 +252,9 @@ run_deploy() {
   : > "$run_log"
 
   [[ -z "$milestone_id" ]] && milestone_id="post-prod-self-deploy"
+  if [[ -z "$health_url" && -n "$NERV_ENV_FILE" ]]; then
+    health_url="$(derive_health_url_from_env_file "$NERV_ENV_FILE" || true)"
+  fi
   [[ -z "$health_url" ]] && health_url="http://127.0.0.1:8080/healthz"
 
   log() {
@@ -247,19 +300,43 @@ run_deploy() {
     exit 0
   fi
 
-  # 2. Build console + Go binary into temporary path
+  # 2. Build console (when UI changed) + Go binaries (nerv + nerv-web) into temporary paths
+  local bin_dir
+  bin_dir="$(dirname "$binary_path")"
+  mkdir -p "$bin_dir"
   local binary_new="${binary_path}.new"
   local binary_prev="${binary_path}.prev"
-  rm -f "$binary_new"
+  local build_web="0"
+  local web_binary_path="${bin_dir}/nerv-web"
+  local web_binary_new="${web_binary_path}.new"
+  local web_binary_prev="${web_binary_path}.prev"
+  if [[ -z "${NERV_BUILD_CMD:-}" && -d "${repo_dir}/cmd/nerv-web" && "$binary_path" != "$web_binary_path" ]]; then
+    build_web="1"
+  fi
+  rm -f "$binary_new" "$web_binary_new"
 
-  log "Step 2/5: building new NERV binary -> ${binary_new}"
+  log "Step 2/5: building new NERV binaries (nerv -> ${binary_new}$([[ "$build_web" == "1" ]] && printf ', nerv-web -> %s' "$web_binary_new"))"
   if [[ -n "${NERV_BUILD_CMD:-}" ]]; then
-    if ! REPO_DIR="$repo_dir" BINARY_PATH="$binary_path" BINARY_NEW="$binary_new" bash -c "$NERV_BUILD_CMD" >> "$run_log" 2>&1; then
+    if ! REPO_DIR="$repo_dir" BIN_DIR="$bin_dir" BINARY_PATH="$binary_path" BINARY_NEW="$binary_new" bash -c "$NERV_BUILD_CMD" >> "$run_log" 2>&1; then
       rm -f "$binary_new"
       fail_deploy "custom build command failed" "false" "$actual_sha"
     fi
   else
-    if [[ "${NERV_SKIP_UI_BUILD:-0}" != "1" && -x "${repo_dir}/clients/web/ui/gradlew" ]]; then
+    local need_ui_build="1"
+    if [[ "${NERV_SKIP_UI_BUILD:-0}" == "1" ]]; then
+      need_ui_build="0"
+      log "Skipping GWT web console build (NERV_SKIP_UI_BUILD=1)"
+    elif [[ ! -x "${repo_dir}/clients/web/ui/gradlew" ]]; then
+      need_ui_build="0"
+    elif [[ "${NERV_FORCE_UI_BUILD:-0}" != "1" && -n "$rollback_ref" ]]; then
+      if (cd "$repo_dir" && git rev-parse --verify "${rollback_ref}^{commit}" >/dev/null 2>&1); then
+        if (cd "$repo_dir" && git diff --quiet "${rollback_ref}..HEAD" -- clients/web/ui/); then
+          need_ui_build="0"
+          log "Skipping GWT web console build (no changes under clients/web/ui/ since ${rollback_ref})"
+        fi
+      fi
+    fi
+    if [[ "$need_ui_build" == "1" ]]; then
       log "Building GWT web console (assembleConsole)..."
       if ! (cd "${repo_dir}/clients/web/ui" && ./gradlew --no-daemon assembleConsole) >> "$run_log" 2>&1; then
         fail_deploy "GWT assembleConsole failed" "false" "$actual_sha"
@@ -269,28 +346,58 @@ run_deploy() {
       rm -f "$binary_new"
       fail_deploy "go build ./cmd/nerv failed" "false" "$actual_sha"
     fi
+    if [[ "$build_web" == "1" ]]; then
+      if ! (cd "$repo_dir" && go build -o "$web_binary_new" ./cmd/nerv-web) >> "$run_log" 2>&1; then
+        rm -f "$binary_new" "$web_binary_new"
+        fail_deploy "go build ./cmd/nerv-web failed" "false" "$actual_sha"
+      fi
+    fi
   fi
 
   if [[ ! -x "$binary_new" ]]; then
     fail_deploy "built binary not executable: ${binary_new}" "false" "$actual_sha"
   fi
+  if [[ "$build_web" == "1" && ! -x "$web_binary_new" ]]; then
+    rm -f "$binary_new" "$web_binary_new"
+    fail_deploy "built binary not executable: ${web_binary_new}" "false" "$actual_sha"
+  fi
 
-  # 3. Backup previous binary and atomically swap
-  log "Step 3/5: backing up ${binary_path} -> ${binary_prev} and swapping"
+  # 3. Backup previous binaries and atomically swap
+  log "Step 3/5: backing up previous binaries and swapping atomically"
   local had_prev="0"
   if [[ -f "$binary_path" ]]; then
     cp -p "$binary_path" "$binary_prev"
     had_prev="1"
   fi
+  local had_web_prev="0"
+  if [[ "$build_web" == "1" && -f "$web_binary_path" ]]; then
+    cp -p "$web_binary_path" "$web_binary_prev"
+    had_web_prev="1"
+  fi
   mv -f "$binary_new" "$binary_path"
+  if [[ "$build_web" == "1" ]]; then
+    mv -f "$web_binary_new" "$web_binary_path"
+  fi
 
-  # 4. Independent OS service restart
-  log "Step 4/5: restarting NERV via independent OS service manager"
-  if ! do_restart >> "$run_log" 2>&1; then
+  rollback_binaries() {
+    local restored="0"
     if [[ "$had_prev" == "1" && -f "$binary_prev" ]]; then
       cp -p "$binary_prev" "$binary_path"
+      restored="1"
+    fi
+    if [[ "$build_web" == "1" && "$had_web_prev" == "1" && -f "$web_binary_prev" ]]; then
+      cp -p "$web_binary_prev" "$web_binary_path"
+      restored="1"
+    fi
+    [[ "$restored" == "1" ]]
+  }
+
+  # 4. Independent OS service restart
+  log "Step 4/5: restarting NERV via independent OS service manager (label=${NERV_SERVICE_LABEL})"
+  if ! do_restart >> "$run_log" 2>&1; then
+    if rollback_binaries; then
       do_restart >> "$run_log" 2>&1 || true
-      fail_deploy "service restart failed; rolled back to previous binary" "true" "$actual_sha"
+      fail_deploy "service restart failed; rolled back to previous binaries" "true" "$actual_sha"
     fi
     fail_deploy "service restart failed" "false" "$actual_sha"
   fi
@@ -299,10 +406,9 @@ run_deploy() {
   log "Step 5/5: waiting for healthcheck ${health_url} (timeout=${NERV_HEALTH_TIMEOUT}s)"
   if ! wait_healthz "$health_url"; then
     log "Healthcheck failed at ${health_url}; rolling back!"
-    if [[ "$had_prev" == "1" && -f "$binary_prev" ]]; then
-      cp -p "$binary_prev" "$binary_path"
+    if rollback_binaries; then
       do_restart >> "$run_log" 2>&1 || true
-      fail_deploy "healthcheck failed at ${health_url}; rolled back to previous binary" "true" "$actual_sha"
+      fail_deploy "healthcheck failed at ${health_url}; rolled back to previous binaries" "true" "$actual_sha"
     fi
     fail_deploy "healthcheck failed at ${health_url} (no previous binary to roll back)" "false" "$actual_sha"
   fi
@@ -427,6 +533,9 @@ while [[ $# -gt 0 ]]; do
     --state-dir) SELF_DEPLOY_DIR="${2:-}"; shift 2 ;;
     --service-label) NERV_SERVICE_LABEL="${2:-}"; shift 2 ;;
     --systemd-unit) NERV_SYSTEMD_UNIT="${2:-}"; shift 2 ;;
+    --bin-dir) NERV_BIN_DIR="${2:-}"; shift 2 ;;
+    --health-url) NERV_HEALTH_URL_OPT="${2:-}"; shift 2 ;;
+    --env-file) NERV_ENV_FILE="${2:-}"; shift 2 ;;
     --help|-h) usage ;;
     *) echo "unknown option: $1" >&2; usage ;;
   esac

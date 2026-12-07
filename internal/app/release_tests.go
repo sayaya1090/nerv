@@ -263,14 +263,17 @@ func (s *Service) recordTestDispatch(ctx context.Context, plan delivery.Release,
 	return port.ErrLedgerSeqConflict
 }
 
-// RecoverReleaseTests checks existing CI runs before sending any missing work.
+// RecoverReleaseTests checks existing CI runs and detached script receipts before sending any missing work.
 // Ambiguous sends require an explicit retry by the operator.
 func (s *Service) RecoverReleaseTests(ctx context.Context) error {
+	var failures []error
+	if _, rErr := s.ReconcileAllScriptReceipts(ctx); rErr != nil {
+		failures = append(failures, fmt.Errorf("reconcile script receipts: %w", rErr))
+	}
 	rels, err := s.ListReleases(ctx, zone.Secure)
 	if err != nil {
-		return err
+		return errors.Join(append(failures, err)...)
 	}
-	var failures []error
 	for _, id := range slices.Sorted(maps.Keys(rels)) {
 		r := rels[id]
 		if r.State.CanDeploy() && slices.ContainsFunc(r.TestSchedule, func(m delivery.TestMilestone) bool { return m.Trigger == "dispatch" }) {
