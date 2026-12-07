@@ -507,6 +507,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/judges/diagnose-roles", s.handleDiagnoseRoleGaps)
 	s.mux.HandleFunc("DELETE /api/seats/{seatID}", s.handleDeleteSeat)
 	s.mux.HandleFunc("POST /api/seats/{seatID}/ask", s.handleAskSeat)
+	s.mux.HandleFunc("POST /api/seats/{seatID}/cancel", s.handleCancelSeatRun)
 	s.mux.HandleFunc("POST /api/seats/{seatID}/switch", s.handleSwitchSeat)
 	s.mux.HandleFunc("POST /api/seats/{seatID}/dream", s.handleDreamSeat)
 	s.mux.HandleFunc("DELETE /api/seats/{seatID}/dossier/{entryID}", s.handlePruneDossier)
@@ -4196,6 +4197,61 @@ func (s *Server) handleAskSeat(w http.ResponseWriter, r *http.Request) {
 		s.broadcastSSE(zone.Open)
 	}
 	writeNoStoreJSON(w, http.StatusOK, inq)
+}
+
+func (s *Server) handleCancelSeatRun(w http.ResponseWriter, r *http.Request) {
+	seatID := strings.TrimSpace(r.PathValue("seatID"))
+	if seatID == "" {
+		writeJSONError(w, http.StatusBadRequest, "seatID is required")
+		return
+	}
+	var req struct {
+		RunID     string `json:"run_id,omitempty"`
+		RequestID string `json:"request_id,omitempty"`
+		SessionID string `json:"session_id,omitempty"`
+	}
+	if err := decodeOptionalJSONBody(w, r, &req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if req.RequestID != "" && !workspace.ValidID(req.RequestID) {
+		writeJSONError(w, http.StatusBadRequest, "invalid request_id")
+		return
+	}
+	wsID := strings.TrimSpace(r.Header.Get("X-Nerv-Workspace"))
+	var allowedPrivate string
+	if wsID != "" {
+		ws, ok := s.svc.Workspace(wsID)
+		seats, err := s.svc.ListSeats(r.Context(), zone.Secure)
+		st := seats[seatID]
+		if !(ok && err == nil && st.Zone == zone.Secure && slices.Contains(ws.Seats, seatID)) {
+			writeJSONError(w, http.StatusForbidden, "seat outside workspace")
+			return
+		}
+		allowedPrivate = userDockSessionID(r, wsID)
+	}
+	res, err := s.svc.CancelSeatRun(r.Context(), zone.Secure, app.CancelSeatRunRequest{
+		SeatID:                seatID,
+		RunID:                 req.RunID,
+		RequestID:             req.RequestID,
+		SessionID:             req.SessionID,
+		WorkspaceID:           wsID,
+		AllowedPrivateSession: allowedPrivate,
+	})
+	if err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, app.ErrTierForbidsOpenZone) || errors.Is(err, zone.ErrZoneWriteDownDenied) {
+			status = http.StatusForbidden
+		} else if errors.Is(err, app.ErrInterruptUnconfirmed) {
+			status = http.StatusConflict
+		} else if strings.Contains(err.Error(), "not provisioned") {
+			status = http.StatusNotFound
+		}
+		writeJSONError(w, status, err.Error())
+		return
+	}
+	s.broadcastSSE(zone.Secure)
+	writeNoStoreJSON(w, http.StatusOK, res)
 }
 
 func (s *Server) handlePlanRelease(w http.ResponseWriter, r *http.Request) {

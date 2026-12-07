@@ -86,7 +86,7 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 		s.mux.ServeHTTP(w, r)
 		return
 	}
-	if current.Role != "viewer" && z == zone.Secure && (pattern == "POST /api/releases" || pattern == "POST /api/seats/{seatID}/ask" || pattern == "POST /api/decisions/ask") {
+	if current.Role != "viewer" && z == zone.Secure && (pattern == "POST /api/releases" || pattern == "POST /api/seats/{seatID}/ask" || pattern == "POST /api/seats/{seatID}/cancel" || pattern == "POST /api/decisions/ask") {
 		r.Header.Set("X-Nerv-Workspace", current.ID)
 		if pattern == "POST /api/seats/{seatID}/ask" {
 			r = r.WithContext(app.WithMCPCallerScope(r.Context(), app.MCPCallerScope{
