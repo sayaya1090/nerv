@@ -123,7 +123,7 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 	}
 	if current.Role != "viewer" && (z == zone.Secure || pattern == "POST /api/releases/{releaseID}/tests") {
 		switch pattern {
-		case "POST /api/releases/{releaseID}/tests", "POST /api/releases/{releaseID}/milestones/{milestoneID}", "POST /api/releases/{releaseID}/milestones/{milestoneID}/attachments", "POST /api/releases/{releaseID}/request-deploy", "POST /api/releases/{releaseID}/request-waive", "POST /api/releases/{releaseID}/deploy", "POST /api/releases/{releaseID}/self-deploy", "POST /api/releases/{releaseID}/merge-prs", "POST /api/releases/{releaseID}/rollback", "POST /api/releases/{releaseID}/archive", "PATCH /api/releases/{releaseID}":
+		case "POST /api/releases/{releaseID}/tests", "POST /api/releases/{releaseID}/milestones/{milestoneID}", "POST /api/releases/{releaseID}/milestones/{milestoneID}/attachments", "POST /api/releases/{releaseID}/request-deploy", "POST /api/releases/{releaseID}/request-waive", "POST /api/releases/{releaseID}/deploy", "POST /api/releases/{releaseID}/merge-prs", "POST /api/releases/{releaseID}/rollback", "POST /api/releases/{releaseID}/archive", "PATCH /api/releases/{releaseID}":
 			if pattern == "POST /api/releases/{releaseID}/rollback" && current.Role != "admin" {
 				writeJSONError(w, 403, "workspace administrator required to roll back")
 				return

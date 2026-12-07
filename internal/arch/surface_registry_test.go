@@ -87,7 +87,6 @@ var RegisteredHTTPsurfaces = map[string]SurfaceSpec{
 	"POST /api/releases/{releaseID}/request-deploy":           {Surface: "http", ID: "POST /api/releases/{releaseID}/request-deploy", ZoneScope: "secure_only", AuthRequired: true, Mutates: true},
 	"POST /api/releases/{releaseID}/request-waive":            {Surface: "http", ID: "POST /api/releases/{releaseID}/request-waive", ZoneScope: "secure_only", AuthRequired: true, Mutates: true},
 	"POST /api/releases/{releaseID}/deploy":                   {Surface: "http", ID: "POST /api/releases/{releaseID}/deploy", ZoneScope: "secure_only", AuthRequired: true, Mutates: true},
-	"POST /api/releases/{releaseID}/self-deploy":              {Surface: "http", ID: "POST /api/releases/{releaseID}/self-deploy", ZoneScope: "secure_only", AuthRequired: true, Mutates: true},
 	"POST /api/releases/{releaseID}/merge-prs":                {Surface: "http", ID: "POST /api/releases/{releaseID}/merge-prs", ZoneScope: "secure_only", AuthRequired: true, Mutates: true},
 	"POST /api/releases/{releaseID}/rollback":                 {Surface: "http", ID: "POST /api/releases/{releaseID}/rollback", ZoneScope: "secure_only", AuthRequired: true, Mutates: true},
 	"POST /api/releases/{releaseID}/archive":                  {Surface: "http", ID: "POST /api/releases/{releaseID}/archive", ZoneScope: "secure_only", AuthRequired: true, Mutates: true},
