@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -679,6 +680,15 @@ func (s *Service) SetCaseArchived(ctx context.Context, caseID string, archived b
 		return meta, err
 	}
 	err = s.cascadeArchiveForCase(ctx, c.ID, c.Zone, archived)
+	if archived {
+		if pruner, ok := s.cells.(interface {
+			PruneCaseWorkBranches(context.Context, string) error
+		}); ok {
+			if pErr := pruner.PruneCaseWorkBranches(ctx, c.ID); pErr != nil {
+				log.Printf("warn: prune work branches for archived case %s: %v", c.ID, pErr)
+			}
+		}
+	}
 	s.notifyRuntimeChange(c.Zone)
 	return meta, err
 }

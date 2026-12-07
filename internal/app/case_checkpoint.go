@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"log"
 
 	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
@@ -66,7 +67,9 @@ func (s *Service) acquireCaseWorkspace(ctx context.Context, c *caseflow.Case, se
 			if p, ok := s.cells.(interface {
 				ReleaseCaseWorktree(context.Context, port.Cell) error
 			}); ok && cell.RepoBacked {
-				_ = p.ReleaseCaseWorktree(cleanupCtx, cell)
+				if err := p.ReleaseCaseWorktree(cleanupCtx, cell); err != nil {
+					log.Printf("warn: release case worktree %s (%s): %v", cell.Branch, cell.Path, err)
+				}
 				return
 			}
 			_ = s.cells.Cleanup(cleanupCtx, cell)

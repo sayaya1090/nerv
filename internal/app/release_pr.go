@@ -39,9 +39,10 @@ type MergedPRItem struct {
 	Connector string `json:"connector"`
 	Number    int    `json:"number"`
 	URL       string `json:"url,omitempty"`
-	Merged    bool   `json:"merged"`
-	MergeSHA  string `json:"merge_sha,omitempty"`
-	Error     string `json:"error,omitempty"`
+	Merged        bool   `json:"merged"`
+	MergeSHA      string `json:"merge_sha,omitempty"`
+	BranchDeleted bool   `json:"branch_deleted,omitempty"`
+	Error         string `json:"error,omitempty"`
 }
 
 // MergeReleasePRsResult reports the merged PRs, refreshed candidate_sha, and updated PR status report.
@@ -519,13 +520,24 @@ func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req Mer
 			continue
 		}
 		mergeSHA := strings.TrimSpace(mRes.SHA)
+		branchDeleted := false
+		if mRes.Merged && strings.HasPrefix(strings.TrimSpace(pr.HeadBranch), "nerv/") {
+			if deleter, ok := ops.(interface {
+				DeleteBranch(ctx context.Context, branch string) error
+			}); ok {
+				if dErr := deleter.DeleteBranch(ctx, pr.HeadBranch); dErr == nil {
+					branchDeleted = true
+				}
+			}
+		}
 		mergedItems = append(mergedItems, MergedPRItem{
-			CaseID:    pr.CaseID,
-			Connector: conn.Name(),
-			Number:    pr.Number,
-			URL:       pr.URL,
-			Merged:    mRes.Merged,
-			MergeSHA:  mergeSHA,
+			CaseID:        pr.CaseID,
+			Connector:     conn.Name(),
+			Number:        pr.Number,
+			URL:           pr.URL,
+			Merged:        mRes.Merged,
+			MergeSHA:      mergeSHA,
+			BranchDeleted: branchDeleted,
 		})
 		if candidateTarget {
 			targetMergeSHAs = append(targetMergeSHAs, mergeSHA)

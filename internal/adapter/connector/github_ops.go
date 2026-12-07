@@ -663,3 +663,36 @@ func (g *GitHubConnector) MergePullRequest(ctx context.Context, number int, req 
 	}
 	return out, nil
 }
+
+// DeleteBranch deletes a remote NERV-owned head branch (`nerv/*`) after PR merge.
+// Refuses non-nerv branches (e.g. main/master/develop) fail-closed and treats
+// already-deleted branches (HTTP 404/422) as idempotent success.
+func (g *GitHubConnector) DeleteBranch(ctx context.Context, branch string) error {
+	if !g.prof.AllowOutboundPush {
+		return errors.New("github branch deletion requires allow_outbound_push")
+	}
+	clean := strings.TrimPrefix(strings.TrimSpace(branch), "refs/heads/")
+	if clean == "" || !strings.HasPrefix(clean, "nerv/") || strings.Contains(clean, "..") || strings.ContainsAny(clean, " \t\n\r") {
+		return fmt.Errorf("refusing to delete non-nerv or invalid remote branch %q", branch)
+	}
+	parts := strings.Split(clean, "/")
+	for i, seg := range parts {
+		parts[i] = url.PathEscape(seg)
+	}
+	fullURL := fmt.Sprintf("%s/repos/%s/git/refs/heads/%s", g.prof.APIBaseURL, g.prof.Repo, strings.Join(parts, "/"))
+	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, fullURL, nil)
+	if err != nil {
+		return err
+	}
+	g.applyHeaders(req)
+	resp, err := g.client.Do(req)
+	if err != nil {
+		return sanitizeHTTPError("github", http.MethodDelete, fullURL, err)
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	if (resp.StatusCode >= 200 && resp.StatusCode < 300) || resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusUnprocessableEntity {
+		return nil
+	}
+	return fmt.Errorf("github API DELETE %s failed: HTTP %d", RedactedOrigin(fullURL), resp.StatusCode)
+}
