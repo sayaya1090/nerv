@@ -2009,6 +2009,7 @@ func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
 		PRReport                *delivery.ReleasePRReport           `json:"pr_report,omitempty"`
 		GitOpsReport            *delivery.ReleaseGitOpsReport       `json:"gitops_report,omitempty"`
 		CanaryReport            *delivery.ReleaseCanaryReport       `json:"canary_report,omitempty"`
+		PostDeployVerification  *delivery.PostDeployVerification    `json:"post_deploy_verification,omitempty"`
 		PublishedDocs           []delivery.PublishedDocReceipt      `json:"published_docs,omitempty"`
 		ApprovedWaiveDecisions  map[string]string                   `json:"approved_waive_decisions,omitempty"`
 		CanExportVault          bool                                `json:"can_export_vault,omitempty"`
@@ -2152,6 +2153,10 @@ func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
 				stageReadiness[stID] = stRep
 			}
 		}
+		postDeployVer := rel.PostDeploy
+		if postDeployVer == nil && (rel.State == delivery.ReleaseReleased || len(rel.StageDeployedSHA) > 0) {
+			postDeployVer = delivery.EvaluatePostDeployVerification(rel, "", goRep, canRep)
+		}
 		relArch := relArchiveByID[id]
 		out = append(out, releaseView{
 			Release:                 rel,
@@ -2161,8 +2166,9 @@ func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
 			CIReport:                ciRep,
 			PRReport:                prRep,
 			GitOpsReport:            goRep,
-			CanaryReport:           canRep,
-			PublishedDocs:          relPubDocs,
+			CanaryReport:            canRep,
+			PostDeployVerification:  postDeployVer,
+			PublishedDocs:           relPubDocs,
 			ApprovedWaiveDecisions: approvedWaives,
 			CanExportVault:         z == zone.Secure && hasVaultForRel(rel.Zone),
 			CanPublishWiki:         z == zone.Secure && hasWikiForRel(rel.Zone),
@@ -2322,11 +2328,15 @@ func (s *Server) handleDeployRelease(w http.ResponseWriter, r *http.Request) {
 	if stageID == "" {
 		stageID = strings.TrimSpace(r.URL.Query().Get("stage"))
 	}
-	rel, err := s.svc.DeployReleaseStage(r.Context(), releaseID, strings.TrimSpace(req.CandidateSHA), stageID)
+	rel, err := s.svc.DeployReleaseStageByActor(r.Context(), releaseID, strings.TrimSpace(req.CandidateSHA), stageID, ledger.Actor{Kind: "manager", ID: s.webActorID(r)})
 	if err != nil {
 		status := http.StatusBadRequest
 		switch {
-		case errors.Is(err, app.ErrReleaseFinalized), errors.Is(err, app.ErrInvalidReleaseState):
+		case errors.Is(err, app.ErrReleaseFinalized),
+			errors.Is(err, app.ErrInvalidReleaseState),
+			errors.Is(err, delivery.ErrDeployDecisionReused),
+			errors.Is(err, delivery.ErrStaleRollout),
+			errors.Is(err, delivery.ErrPostDeployUnhealthy):
 			status = http.StatusConflict
 		case strings.Contains(err.Error(), "not found"):
 			status = http.StatusNotFound
@@ -2396,9 +2406,11 @@ func (s *Server) handleMergeReleasePRs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Repo        string `json:"repo,omitempty"`
-		PRNumber    int    `json:"pr_number,omitempty"`
-		MergeMethod string `json:"merge_method,omitempty"`
+		Repo             string            `json:"repo,omitempty"`
+		PRNumber         int               `json:"pr_number,omitempty"`
+		MergeMethod      string            `json:"merge_method,omitempty"`
+		ExpectedHeadSHA  string            `json:"expected_head_sha,omitempty"`
+		ExpectedHeadSHAs map[string]string `json:"expected_head_shas,omitempty"`
 	}
 	if err := decodeOptionalJSONBody(w, r, &req); err != nil {
 		writeJSONDecodeError(w, err)
@@ -2409,15 +2421,20 @@ func (s *Server) handleMergeReleasePRs(w http.ResponseWriter, r *http.Request) {
 		actorID = strings.TrimSpace(sess.grant.Subject)
 	}
 	res, err := s.svc.MergeReleasePRs(r.Context(), releaseID, app.MergeReleasePRsRequest{
-		Repo:        req.Repo,
-		PRNumber:    req.PRNumber,
-		MergeMethod: req.MergeMethod,
-		ActorID:     actorID,
+		Repo:             req.Repo,
+		PRNumber:         req.PRNumber,
+		MergeMethod:      req.MergeMethod,
+		ExpectedHeadSHA:  req.ExpectedHeadSHA,
+		ExpectedHeadSHAs: req.ExpectedHeadSHAs,
+		ActorID:          actorID,
 	})
 	if err != nil {
 		status := http.StatusBadRequest
 		switch {
-		case errors.Is(err, app.ErrReleaseFinalized), errors.Is(err, app.ErrInvalidReleaseState):
+		case errors.Is(err, app.ErrReleaseFinalized),
+			errors.Is(err, app.ErrInvalidReleaseState),
+			errors.Is(err, delivery.ErrPRHeadSHAMismatch),
+			errors.Is(err, delivery.ErrPROutOfScope):
 			status = http.StatusConflict
 		case strings.Contains(err.Error(), "not found"):
 			status = http.StatusNotFound
@@ -2455,7 +2472,9 @@ func (s *Server) handleRollbackRelease(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		status := http.StatusBadRequest
 		switch {
-		case errors.Is(err, app.ErrReleaseFinalized), errors.Is(err, app.ErrInvalidReleaseState):
+		case errors.Is(err, app.ErrReleaseFinalized),
+			errors.Is(err, app.ErrInvalidReleaseState),
+			errors.Is(err, delivery.ErrPostDeployUnhealthy):
 			status = http.StatusConflict
 		case strings.Contains(err.Error(), "not found"):
 			status = http.StatusNotFound
@@ -4212,9 +4231,10 @@ func (s *Server) handlePlanRelease(w http.ResponseWriter, r *http.Request) {
 		ReleaseDate       string                   `json:"release_date,omitempty"`
 		Environment       string                   `json:"environment,omitempty"`
 		Strategy          string                   `json:"strategy,omitempty"`
-		RollbackRef       string                   `json:"rollback_ref,omitempty"`
-		CandidateSHA      string                   `json:"candidate_sha,omitempty"`
-		Connector         string                   `json:"connector,omitempty"`
+		RollbackRef       string                            `json:"rollback_ref,omitempty"`
+		CandidateSHA      string                            `json:"candidate_sha,omitempty"`
+		Candidates        []delivery.ReleaseCandidateTarget `json:"candidates,omitempty"`
+		Connector         string                            `json:"connector,omitempty"`
 		RequiredWorkflows []string                 `json:"required_workflows,omitempty"`
 		WorkflowsCSV      string                   `json:"workflows_csv,omitempty"`
 		GitOpsConnector   string                   `json:"gitops_connector,omitempty"`
@@ -4223,9 +4243,10 @@ func (s *Server) handlePlanRelease(w http.ResponseWriter, r *http.Request) {
 		CanaryWindow      string                   `json:"canary_window,omitempty"`
 		IncludedCases     []string                 `json:"included_cases,omitempty"`
 		CasesCSV          string                   `json:"cases_csv,omitempty"`
-		IncludedIssues    []string                 `json:"included_issues,omitempty"`
-		IssuesCSV         string                   `json:"issues_csv,omitempty"`
-		DeployCaseID      string                   `json:"deploy_case_id,omitempty"`
+		IncludedIssues    []string                   `json:"included_issues,omitempty"`
+		IssuesCSV         string                     `json:"issues_csv,omitempty"`
+		PinnedPRs         []delivery.PinnedReleasePR `json:"pinned_prs,omitempty"`
+		DeployCaseID      string                     `json:"deploy_case_id,omitempty"`
 		DeployDecisionID  string                   `json:"deploy_decision_id,omitempty"`
 		TestPlanReview    *delivery.TestPlanReview `json:"test_plan_review,omitempty"`
 		TestSchedule      []delivery.TestMilestone `json:"test_schedule,omitempty"`
@@ -4331,12 +4352,14 @@ func (s *Server) handlePlanRelease(w http.ResponseWriter, r *http.Request) {
 		ReleaseDate:     relDate,
 		IncludedCases:   incCases,
 		IncludedIssue:   incIssues,
+		PinnedPRs:       delivery.NormalizePinnedReleasePRs(req.PinnedPRs),
 		TestSchedule:    schedule, TestPlanReview: req.TestPlanReview,
 		Deployment: delivery.DeploymentPlan{
 			Environment:       delivery.DeployEnvironment(strings.TrimSpace(req.Environment)),
 			Strategy:          delivery.DeployStrategy(strings.TrimSpace(req.Strategy)),
 			PlannedWindow:     relDate,
 			CandidateSHA:      strings.TrimSpace(req.CandidateSHA),
+			Candidates:        delivery.NormalizeReleaseCandidates(req.Candidates),
 			Connector:         strings.TrimSpace(req.Connector),
 			RequiredWorkflows: wfs,
 			GitOpsConnector:   strings.TrimSpace(req.GitOpsConnector),
@@ -4430,16 +4453,18 @@ func (s *Server) handleUpdateReleasePlan(w http.ResponseWriter, r *http.Request)
 		Title             *string                  `json:"title,omitempty"`
 		FreezeDate        *string                  `json:"freeze_date,omitempty"`
 		ReleaseDate       *string                  `json:"release_date,omitempty"`
-		CandidateSHA      *string                  `json:"candidate_sha,omitempty"`
-		RollbackRef       *string                  `json:"rollback_ref,omitempty"`
+		CandidateSHA      *string                           `json:"candidate_sha,omitempty"`
+		Candidates        []delivery.ReleaseCandidateTarget `json:"candidates,omitempty"`
+		RollbackRef       *string                           `json:"rollback_ref,omitempty"`
 		Connector         *string                  `json:"connector,omitempty"`
 		RequiredWorkflows []string                 `json:"required_workflows,omitempty"`
 		WorkflowsCSV      *string                  `json:"workflows_csv,omitempty"`
 		IncludedCases     []string                 `json:"included_cases,omitempty"`
 		CasesCSV          *string                  `json:"cases_csv,omitempty"`
-		IncludedIssues    []string                 `json:"included_issues,omitempty"`
-		IssuesCSV         *string                  `json:"issues_csv,omitempty"`
-		DeployCaseID      *string                  `json:"deploy_case_id,omitempty"`
+		IncludedIssues    []string                   `json:"included_issues,omitempty"`
+		IssuesCSV         *string                    `json:"issues_csv,omitempty"`
+		PinnedPRs         []delivery.PinnedReleasePR `json:"pinned_prs,omitempty"`
+		DeployCaseID      *string                    `json:"deploy_case_id,omitempty"`
 		ResetFromStage    string                   `json:"reset_from_stage,omitempty"`
 		ResetReason       string                   `json:"reset_reason,omitempty"`
 	}
@@ -4461,6 +4486,10 @@ func (s *Server) handleUpdateReleasePlan(w http.ResponseWriter, r *http.Request)
 		ResetFromStage: req.ResetFromStage,
 		ResetReason:    req.ResetReason,
 	}
+	if req.Candidates != nil {
+		patch.HasCandidates = true
+		patch.Candidates = req.Candidates
+	}
 	if req.WorkflowsCSV != nil {
 		patch.HasWorkflows = true
 		patch.RequiredWorkflows = splitTrimCSV(*req.WorkflowsCSV)
@@ -4481,6 +4510,10 @@ func (s *Server) handleUpdateReleasePlan(w http.ResponseWriter, r *http.Request)
 	} else if req.IncludedIssues != nil {
 		patch.HasIssues = true
 		patch.IncludedIssues = req.IncludedIssues
+	}
+	if req.PinnedPRs != nil {
+		patch.HasPinnedPRs = true
+		patch.PinnedPRs = req.PinnedPRs
 	}
 	updated, err := s.svc.UpdateReleasePlan(r.Context(), releaseID, patch)
 	if err != nil {
@@ -5044,7 +5077,7 @@ func (s *Server) handleRequestReleaseDeploy(w http.ResponseWriter, r *http.Reque
 	}
 	if err := s.svc.RequestDeployApprovalWithCandidate(r.Context(), caseID, decID, releaseID, strings.TrimSpace(req.CandidateSHA)); err != nil {
 		status := http.StatusBadRequest
-		if errors.Is(err, app.ErrReleaseFinalized) {
+		if errors.Is(err, app.ErrReleaseFinalized) || errors.Is(err, delivery.ErrReleaseNotReady) {
 			status = http.StatusConflict
 		} else if strings.Contains(err.Error(), "does not exist") || strings.Contains(err.Error(), "not found") {
 			status = http.StatusNotFound
@@ -5096,7 +5129,7 @@ func (s *Server) handleRequestMilestoneWaive(w http.ResponseWriter, r *http.Requ
 	}
 	if err := s.svc.RequestMilestoneWaive(r.Context(), caseID, decID, releaseID, msID, reason); err != nil {
 		status := http.StatusBadRequest
-		if errors.Is(err, app.ErrReleaseFinalized) {
+		if errors.Is(err, app.ErrReleaseFinalized) || errors.Is(err, delivery.ErrReleaseNotReady) {
 			status = http.StatusConflict
 		} else if strings.Contains(err.Error(), "does not exist") || strings.Contains(err.Error(), "not found") {
 			status = http.StatusNotFound
