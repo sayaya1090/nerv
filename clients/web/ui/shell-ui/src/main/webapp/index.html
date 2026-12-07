@@ -46,10 +46,10 @@
           <span id="dock-drawer-count" class="badge neutral">0</span>
         </div>
         <div class="dock-drawer-actions">
-          <button type="button" id="dock-position" class="dock-icon-btn" title="하단/우측 도킹 위치 전환">우측 도킹</button>
-          <button type="button" id="dock-expand" class="dock-icon-btn" title="크게 보기/기본 크기">크게</button>
-          <button type="button" id="dock-clear" class="dock-icon-btn" title="대화 비우기">비우기</button>
-          <button type="button" id="dock-collapse" class="dock-icon-btn" title="접기">접기</button>
+          <button type="button" id="dock-position" class="dock-icon-btn" aria-label="우측 도킹" title="우측 사이드 패널로 도킹 (본문과 나란히 보기)"></button>
+          <button type="button" id="dock-expand" class="dock-icon-btn" aria-label="크게 보기" title="크게 보기/기본 크기"></button>
+          <button type="button" id="dock-clear" class="dock-icon-btn" aria-label="대화 비우기" title="대화 비우기"></button>
+          <button type="button" id="dock-collapse" class="dock-icon-btn" aria-label="접기" title="대화창 접기"></button>
         </div>
       </header>
       <div id="dock-messages" class="dock-messages" role="log" aria-live="polite"></div>
@@ -68,8 +68,8 @@
       <select id="dock-destination" class="dock-seat" aria-label="메시지 받는 대상" data-i18n-aria-label="dock.destination" hidden></select>
       <form id="dock-form" class="dock-form">
         <textarea id="dock-input" class="dock-input" rows="1" autocomplete="off" placeholder="질문이나 요청 입력..."></textarea>
-        <button type="button" id="dock-stop" class="dock-stop" hidden aria-label="에이전트 실행 중단" title="현재 실행 중인 에이전트 작업을 중단합니다">중단</button>
-        <button type="submit" id="dock-send" class="dock-send">전송</button>
+        <button type="button" id="dock-stop" class="dock-stop" hidden aria-label="중단" title="현재 실행 중인 에이전트 작업을 중단합니다"></button>
+        <button type="submit" id="dock-send" class="dock-send" aria-label="전송" title="전송"></button>
       </form>
     </div>
   </section>

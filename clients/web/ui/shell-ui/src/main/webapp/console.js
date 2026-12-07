@@ -3471,6 +3471,34 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     rootStyle.setProperty("--nerv-dock-clearance", `${Math.max(isMobile ? 140 : 96, clamped)}px`);
   }
 
+  const DOCK_ICONS = {
+    send: '<svg class="dock-btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4 20-7z"/></svg>',
+    queue: '<svg class="dock-btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M12 7v6"/><path d="M9 10h6"/></svg>',
+    stop: '<svg class="dock-btn-svg" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2.5"/></svg>',
+    stopping: '<svg class="dock-btn-svg is-spinning" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.22-8.56"/></svg>',
+    "dock-right": '<svg class="dock-btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M15 3v18"/></svg>',
+    "dock-bottom": '<svg class="dock-btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 15h18"/></svg>',
+    expand: '<svg class="dock-btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>',
+    compress: '<svg class="dock-btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></svg>',
+    clear: '<svg class="dock-btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>',
+    collapse: '<svg class="dock-btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>',
+    code: '<svg class="dock-btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>',
+    doc: '<svg class="dock-btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>',
+    copy: '<svg class="dock-btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
+    check: '<svg class="dock-btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>',
+    report: '<svg class="dock-btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg>'
+  };
+
+  function setDockIconBtn(btn, iconName, label, titleText) {
+    if (!btn) return;
+    if (btn.dataset.icon !== iconName) {
+      btn.innerHTML = DOCK_ICONS[iconName] || "";
+      btn.dataset.icon = iconName;
+    }
+    if (label) btn.setAttribute("aria-label", label);
+    if (titleText || label) btn.title = titleText || label;
+  }
+
   function syncDockPositionClasses() {
     const dock = $("agent-dock");
     const posBtn = $("dock-position");
@@ -3483,8 +3511,12 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     document.body.classList.toggle("dock-side-right", visible && isRight);
     document.body.classList.toggle("dock-collapsed", !dockOpen);
     if (posBtn) {
-      posBtn.textContent = isRight ? "하단 도킹" : "우측 도킹";
-      posBtn.title = isRight ? "하단 고정 도크로 전환" : "우측 사이드 패널로 도킹 (본문과 나란히 보기)";
+      setDockIconBtn(
+        posBtn,
+        isRight ? "dock-bottom" : "dock-right",
+        isRight ? "하단 도킹" : "우측 도킹",
+        isRight ? "하단 고정 도크로 전환" : "우측 사이드 패널로 도킹 (본문과 나란히 보기)"
+      );
     }
     requestAnimationFrame(syncDockClearance);
   }
@@ -4904,19 +4936,20 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         if (msg.caseId && msg.runSession) {
           const steerBtn = document.createElement("button");
           steerBtn.type = "button";
-          steerBtn.className = "dock-mini-btn";
+          steerBtn.className = "dock-mini-btn is-icon-only";
           steerBtn.dataset.steerRun = msg.liveRunId;
-          steerBtn.textContent = t("dock.steer", "추가 지시");
+          setDockIconBtn(steerBtn, "queue", t("dock.steer", "추가 지시"), t("dock.steer", "추가 지시"));
           steerBtn.onclick = () => selectDockDestination(msg.liveRunId);
           headActions.append(steerBtn);
         }
         const stopBtn = document.createElement("button");
         stopBtn.type = "button";
-        stopBtn.className = "dock-mini-btn dock-stop-btn";
+        stopBtn.className = "dock-mini-btn is-icon-only dock-stop-btn";
         if (msg.liveRunId) stopBtn.dataset.stopRun = msg.liveRunId;
         if (msg.requestId) stopBtn.dataset.stopRequest = msg.requestId;
         stopBtn.disabled = Boolean(msg._stopping);
-        stopBtn.textContent = msg._stopping ? t("dock.stopping", "중단 중…") : t("dock.stop", "중단");
+        const stopLabel = msg._stopping ? t("dock.stopping", "중단 중…") : t("dock.stop", "중단");
+        setDockIconBtn(stopBtn, msg._stopping ? "stopping" : "stop", stopLabel, stopLabel);
         stopBtn.onclick = () => stopDockMessage(dockSeatId, msg);
         headActions.append(stopBtn);
         head.append(headActions);
@@ -4934,12 +4967,12 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         actions.className = "dock-msg-actions";
         const sourceBtn = document.createElement("button");
         sourceBtn.type = "button";
-        sourceBtn.className = "dock-mini-btn";
-        sourceBtn.textContent = "원문";
+        sourceBtn.className = "dock-mini-btn is-icon-only";
+        setDockIconBtn(sourceBtn, "code", "원문", "원문 보기");
         let showRaw = false;
         sourceBtn.onclick = () => {
           showRaw = !showRaw;
-          sourceBtn.textContent = showRaw ? "서식" : "원문";
+          setDockIconBtn(sourceBtn, showRaw ? "doc" : "code", showRaw ? "서식" : "원문", showRaw ? "서식 보기" : "원문 보기");
           if (showRaw) {
             body.classList.remove("dock-md");
             body.replaceChildren();
@@ -4953,13 +4986,13 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         };
         const copyBtn = document.createElement("button");
         copyBtn.type = "button";
-        copyBtn.className = "dock-mini-btn";
-        copyBtn.textContent = "복사";
+        copyBtn.className = "dock-mini-btn is-icon-only";
+        setDockIconBtn(copyBtn, "copy", "복사", "응답 복사");
         copyBtn.onclick = async () => {
           try {
             await navigator.clipboard.writeText(parsed.answer || msg.text || "");
-            copyBtn.textContent = "복사됨";
-            setTimeout(() => { copyBtn.textContent = "복사"; }, 1400);
+            setDockIconBtn(copyBtn, "check", "복사됨", "복사됨");
+            setTimeout(() => { setDockIconBtn(copyBtn, "copy", "복사", "응답 복사"); }, 1400);
           } catch {
             showToast("클립보드에 복사하지 못했습니다.");
           }
@@ -4968,8 +5001,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         if (msg.caseId && msg.outputId && !msg.fullReportLoaded) {
           const reportBtn = document.createElement("button");
           reportBtn.type = "button";
-          reportBtn.className = "dock-mini-btn";
-          reportBtn.textContent = t("dock.report", "전체 보고서");
+          reportBtn.className = "dock-mini-btn is-icon-only";
+          const reportLabel = t("dock.report", "전체 보고서");
+          setDockIconBtn(reportBtn, "report", reportLabel, reportLabel);
           reportBtn.onclick = async () => {
             reportBtn.disabled = true;
             const seat = dockSeatId, current = epoch;
@@ -5269,9 +5303,13 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     sel.title = sel.selectedOptions[0]?.textContent || "";
     sel.disabled = Boolean(dockSteerSubmission);
     sel.hidden = options.length === 1;
-    $("dock-send").disabled = Boolean(expired || dockSteerSubmission);
+    const sendBtn = $("dock-send");
+    sendBtn.disabled = Boolean(expired || dockSteerSubmission);
     $("dock-input").readOnly = Boolean(dockSteerSubmission);
-    $("dock-send").textContent = runs.some(r => r.run_id === value) ? t("dock.queue", "지시 등록") : t("dock.send", "전송");
+    const isQueue = runs.some(r => r.run_id === value);
+    const sendLabel = isQueue ? t("dock.queue", "지시 등록") : t("dock.send", "전송");
+    sendBtn.classList.toggle("is-queue", isQueue);
+    setDockIconBtn(sendBtn, isQueue ? "queue" : "send", sendLabel, sendLabel);
     syncDockStopButton();
   }
 
@@ -5296,7 +5334,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const target = findDockStoppableMsg(dockSeatId);
     stopBtn.hidden = !target;
     stopBtn.disabled = Boolean(target?._stopping);
-    stopBtn.textContent = target?._stopping ? t("dock.stopping", "중단 중…") : t("dock.stop", "중단");
+    const label = target?._stopping ? t("dock.stopping", "중단 중…") : t("dock.stop", "중단");
+    setDockIconBtn(stopBtn, target?._stopping ? "stopping" : "stop", label, label);
   }
 
   async function stopDockMessage(seatId, msg) {
@@ -5525,8 +5564,18 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const syncExpandUI = () => {
       if (dockEl) dockEl.classList.toggle("expanded", dockExpanded);
       if (drawer) drawer.classList.toggle("expanded", dockExpanded);
-      if (expandBtn) expandBtn.textContent = dockExpanded ? "기본" : "크게";
+      if (expandBtn) {
+        setDockIconBtn(
+          expandBtn,
+          dockExpanded ? "compress" : "expand",
+          dockExpanded ? "기본 크기" : "크게 보기",
+          dockExpanded ? "기본 크기로 복원" : "크게 보기"
+        );
+      }
     };
+    setDockIconBtn(clearBtn, "clear", "대화 비우기", "대화 비우기");
+    setDockIconBtn(collapse, "collapse", "접기", "대화창 접기");
+    syncExpandUI();
     if (posBtn) posBtn.onclick = () => {
       dockPosition = dockPosition === "right" ? "bottom" : "right";
       localStorage.setItem("nerv.dock.pos", dockPosition);
