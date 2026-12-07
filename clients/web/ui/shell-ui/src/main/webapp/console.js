@@ -4737,17 +4737,19 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     };
   }
 
-  function createDockFold({kind, title, preview, bodyText, failed = false, isMarkdown = false}) {
+  function createDockFold({kind, title, preview, bodyText, failed = false, isMarkdown = false, foldState = null, foldKey = ""}) {
     const det = document.createElement("details");
     det.className = "dock-fold";
     det.dataset.kind = kind;
-    const prefKey = `nerv.dock.fold.${kind}`;
-    const shouldOpen = failed || localStorage.getItem(prefKey) === "open";
+    const hasSaved = Boolean(foldState && foldKey && Object.prototype.hasOwnProperty.call(foldState, foldKey));
+    const shouldOpen = hasSaved ? Boolean(foldState[foldKey]) : Boolean(failed);
     if (shouldOpen) det.open = true;
     let ready = false;
     det.addEventListener("toggle", () => {
       if (!ready) return;
-      localStorage.setItem(prefKey, det.open ? "open" : "shut");
+      if (foldState && foldKey) {
+        foldState[foldKey] = det.open;
+      }
     });
     setTimeout(() => { ready = true; }, 0);
 
@@ -4990,6 +4992,13 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       }
       item.append(head);
 
+      if (!msg._foldState || typeof msg._foldState !== "object") {
+        msg._foldState = Object.create(null);
+      }
+      const foldState = msg._foldState;
+      let thinkingIdx = 0;
+      let toolIdx = 0;
+
       const appendThinkingBlock = (parent, thinkingText) => {
         if (!thinkingText) return;
         const firstLine = thinkingText.split("\n").map(s => s.trim()).find(Boolean) || "";
@@ -4999,7 +5008,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           title: "생각 과정",
           preview: prev,
           bodyText: thinkingText,
-          isMarkdown: true
+          isMarkdown: true,
+          foldState,
+          foldKey: `thinking:${thinkingIdx++}`
         }));
       };
       const appendToolCallsBlock = (parent, lines) => {
@@ -5019,7 +5030,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
             title: tc.name,
             preview,
             bodyText: detailLines.join("\n"),
-            failed: tc.failed
+            failed: tc.failed,
+            foldState,
+            foldKey: `tool:${toolIdx++}`
           }));
         }
         parent.append(toolsWrap);
