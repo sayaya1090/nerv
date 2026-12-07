@@ -4139,7 +4139,7 @@ public class Releases implements EntryPoint {
             String cardStageEnv = cardStageObj != null ? str(cardStageObj, "default_environment").trim() : (dep == null ? "" : str(dep, "environment").trim());
             boolean isProdCardStage = cardStageEnv.isEmpty() || "production".equals(cardStageEnv) || "prod".equals(cardStageEnv);
             boolean deployApprovalRequested = bool(row, "deploy_approval_requested");
-            if (isProdCardStage && !deployApprovalRequested && !isReady && !stageDone && blockedUps.isEmpty() && !isFinalized && !inFlight && !rollbackFailed) {
+            if (isProdCardStage && !deployApprovalRequested && !canDeploy && !isReady && !stageDone && blockedUps.isEmpty() && !isFinalized && !inFlight && !rollbackFailed) {
                 String defCase = dep == null ? "" : str(dep, "deploy_case_id");
                 if (defCase.isEmpty()) {
                     List<JSONValue> inc = values(r, "included_cases");

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/sayaya1090/nerv/internal/app"
+	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 )
@@ -46,5 +47,39 @@ func TestReleaseTargetsOnSharedRepository(t *testing.T) {
 	}
 	if result := s.releaseTargetDefaults(t.Context(), []delivery.Project{p, q}, rels, zone.Open); len(result) != 0 {
 		t.Fatal("repository history visible in open zone")
+	}
+}
+
+func TestIsDeployApprovalRequested_FalseWhenDecisionConsumed(t *testing.T) {
+	const sha = "181bbcedca41ca89e21a1dfdc0a6fec9c7dec93d"
+	rel := delivery.Release{
+		ReleaseID: "REL-DEADLOCK-1",
+		Deployment: delivery.DeploymentPlan{
+			CandidateSHA:     sha,
+			DeployDecisionID: "dec_deploy_REL-DEADLOCK-1",
+		},
+	}
+	unconsumed := map[string]delivery.VerifiedDecision{
+		"dec_deploy_REL-DEADLOCK-1": {
+			DecisionID:     "dec_deploy_REL-DEADLOCK-1",
+			Kind:           string(caseflow.KindDeployApprove),
+			SelectedOption: "approve_deploy",
+			TargetSHA:      sha,
+		},
+	}
+	if !isDeployApprovalRequested(rel, nil, unconsumed) {
+		t.Fatal("expected true for unconsumed matching deploy approval")
+	}
+	consumed := map[string]delivery.VerifiedDecision{
+		"dec_deploy_REL-DEADLOCK-1": {
+			DecisionID:       "dec_deploy_REL-DEADLOCK-1",
+			Kind:             string(caseflow.KindDeployApprove),
+			SelectedOption:   "approve_deploy",
+			TargetSHA:        sha,
+			ConsumedByEntity: "REL-DEADLOCK-1",
+		},
+	}
+	if isDeployApprovalRequested(rel, nil, consumed) {
+		t.Fatal("expected false when deploy approval decision was already consumed (prevents UI deadlock)")
 	}
 }
