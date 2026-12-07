@@ -1910,8 +1910,8 @@ public class Releases implements EntryPoint {
                 }
             }
             kanbanLanesEl = lanes;
-            kanbanLanePending = kanbanLaneWithIcon(lanes, Labels.t("releases.s021", "대기 (Pending)"), "neutral", Icons.CLOCK);
-            kanbanLaneRunning = kanbanLaneWithIcon(lanes, Labels.t("releases.s022", "검증 진행 (Running)"), "active", Icons.GEARS);
+            kanbanLanePending = kanbanLaneWithIcon(lanes, Labels.t("releases.s021", "대기"), "neutral", Icons.CLOCK);
+            kanbanLaneRunning = kanbanLaneWithIcon(lanes, Labels.t("releases.s022", "검증 진행 중"), "active", Icons.GEARS);
             kanbanLanePassed = kanbanLaneWithIcon(lanes, Labels.t("releases.s023", "통과 및 면제"), "done", Icons.CIRCLE_CHECK_SOLID);
             kanbanLaneFailed = kanbanLaneWithIcon(lanes, Labels.t("releases.s024", "실패 및 차단"), "error", Icons.BAN);
             if (canManage) {

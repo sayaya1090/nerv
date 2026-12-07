@@ -148,7 +148,7 @@
   "releases.proj.srcRepoFile": "저장소 파일 참조 (repo_file)",
   "releases.proj.modeAuto": "CI 자동 판정",
   "releases.proj.modeManual": "수동 확인",
-  "releases.proj.selectLabel": "배포 스테이지 선택 (선택 사항)",
+  "releases.proj.selectLabel": "배포 스테이지 (선택)",
   "releases.proj.selectManual": "직접 설정 (스테이지 미선택)",
   "releases.proj.unregisteredHint": "추천 - 미등록 저장소로 배포 스테이지 추가:",
   "releases.proj.recTitle": "자동 추천 설정",

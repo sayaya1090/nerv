@@ -138,7 +138,7 @@ public class Cost implements EntryPoint {
             head.className = "panel-head";
             HTMLElement titles = add(head, "div", "");
             add(titles, "p", "RELEASE APPETITE & COST").className = "eyebrow";
-            add(titles, "h3", Labels.t("cost.s030", "릴리즈별 시간 한도 및 비용 한도 소진 현황"));
+            add(titles, "h3", Labels.t("cost.s030", "릴리즈별 시간·비용 한도 소진 현황"));
             add(head, "span", byRelease.size() + Labels.t("cost.s031", "개 릴리즈")).className = "panel-sub";
 
             HTMLElement grid = add(panel, "div", "");

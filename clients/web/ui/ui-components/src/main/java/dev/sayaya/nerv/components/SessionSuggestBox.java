@@ -309,11 +309,11 @@ public final class SessionSuggestBox {
         if (item == null) return Labels.t("session.defaultTab", "기본 대화");
         String sid = item.sessionId == null ? "" : item.sessionId.trim();
         String t = item.title == null ? "" : item.title.replaceAll("\\s+", " ").trim();
-        String defPrefix = "기본 세션 (default) - ";
+        String defPrefix = "기본 세션 - ";
         if (t.startsWith(defPrefix)) {
             t = t.substring(defPrefix.length()).trim();
         }
-        if (!t.isEmpty() && !t.equals(Labels.t("session.s006", "기본 세션 (default)")) && !"기본 세션 (default)".equals(t)) {
+        if (!t.isEmpty() && !t.equals(Labels.t("session.s006", "기본 세션")) && !"기본 세션".equals(t)) {
             return t;
         }
         if ("default".equals(sid) || sid.isEmpty()) {
@@ -616,7 +616,7 @@ public final class SessionSuggestBox {
             }
         }
         if (!byId.containsKey("default")) {
-            byId.put("default", new SessionItem("default", Labels.t("session.s006", "기본 세션 (default)"), "", "", "", "nerv"));
+            byId.put("default", new SessionItem("default", Labels.t("session.s006", "기본 세션"), "", "", "", "nerv"));
         }
 
         List<SessionItem> ordered = new ArrayList<>(byId.values());
