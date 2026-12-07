@@ -4212,9 +4212,10 @@ func (s *Server) handlePlanRelease(w http.ResponseWriter, r *http.Request) {
 		ReleaseDate       string                   `json:"release_date,omitempty"`
 		Environment       string                   `json:"environment,omitempty"`
 		Strategy          string                   `json:"strategy,omitempty"`
-		RollbackRef       string                   `json:"rollback_ref,omitempty"`
-		CandidateSHA      string                   `json:"candidate_sha,omitempty"`
-		Connector         string                   `json:"connector,omitempty"`
+		RollbackRef       string                            `json:"rollback_ref,omitempty"`
+		CandidateSHA      string                            `json:"candidate_sha,omitempty"`
+		Candidates        []delivery.ReleaseCandidateTarget `json:"candidates,omitempty"`
+		Connector         string                            `json:"connector,omitempty"`
 		RequiredWorkflows []string                 `json:"required_workflows,omitempty"`
 		WorkflowsCSV      string                   `json:"workflows_csv,omitempty"`
 		GitOpsConnector   string                   `json:"gitops_connector,omitempty"`
@@ -4337,6 +4338,7 @@ func (s *Server) handlePlanRelease(w http.ResponseWriter, r *http.Request) {
 			Strategy:          delivery.DeployStrategy(strings.TrimSpace(req.Strategy)),
 			PlannedWindow:     relDate,
 			CandidateSHA:      strings.TrimSpace(req.CandidateSHA),
+			Candidates:        delivery.NormalizeReleaseCandidates(req.Candidates),
 			Connector:         strings.TrimSpace(req.Connector),
 			RequiredWorkflows: wfs,
 			GitOpsConnector:   strings.TrimSpace(req.GitOpsConnector),
@@ -4430,8 +4432,9 @@ func (s *Server) handleUpdateReleasePlan(w http.ResponseWriter, r *http.Request)
 		Title             *string                  `json:"title,omitempty"`
 		FreezeDate        *string                  `json:"freeze_date,omitempty"`
 		ReleaseDate       *string                  `json:"release_date,omitempty"`
-		CandidateSHA      *string                  `json:"candidate_sha,omitempty"`
-		RollbackRef       *string                  `json:"rollback_ref,omitempty"`
+		CandidateSHA      *string                           `json:"candidate_sha,omitempty"`
+		Candidates        []delivery.ReleaseCandidateTarget `json:"candidates,omitempty"`
+		RollbackRef       *string                           `json:"rollback_ref,omitempty"`
 		Connector         *string                  `json:"connector,omitempty"`
 		RequiredWorkflows []string                 `json:"required_workflows,omitempty"`
 		WorkflowsCSV      *string                  `json:"workflows_csv,omitempty"`
@@ -4460,6 +4463,10 @@ func (s *Server) handleUpdateReleasePlan(w http.ResponseWriter, r *http.Request)
 		DeployCaseID:   req.DeployCaseID,
 		ResetFromStage: req.ResetFromStage,
 		ResetReason:    req.ResetReason,
+	}
+	if req.Candidates != nil {
+		patch.HasCandidates = true
+		patch.Candidates = req.Candidates
 	}
 	if req.WorkflowsCSV != nil {
 		patch.HasWorkflows = true
@@ -5044,7 +5051,7 @@ func (s *Server) handleRequestReleaseDeploy(w http.ResponseWriter, r *http.Reque
 	}
 	if err := s.svc.RequestDeployApprovalWithCandidate(r.Context(), caseID, decID, releaseID, strings.TrimSpace(req.CandidateSHA)); err != nil {
 		status := http.StatusBadRequest
-		if errors.Is(err, app.ErrReleaseFinalized) {
+		if errors.Is(err, app.ErrReleaseFinalized) || errors.Is(err, delivery.ErrReleaseNotReady) {
 			status = http.StatusConflict
 		} else if strings.Contains(err.Error(), "does not exist") || strings.Contains(err.Error(), "not found") {
 			status = http.StatusNotFound
@@ -5096,7 +5103,7 @@ func (s *Server) handleRequestMilestoneWaive(w http.ResponseWriter, r *http.Requ
 	}
 	if err := s.svc.RequestMilestoneWaive(r.Context(), caseID, decID, releaseID, msID, reason); err != nil {
 		status := http.StatusBadRequest
-		if errors.Is(err, app.ErrReleaseFinalized) {
+		if errors.Is(err, app.ErrReleaseFinalized) || errors.Is(err, delivery.ErrReleaseNotReady) {
 			status = http.StatusConflict
 		} else if strings.Contains(err.Error(), "does not exist") || strings.Contains(err.Error(), "not found") {
 			status = http.StatusNotFound

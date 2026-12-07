@@ -408,6 +408,10 @@ func (s *Service) PlanRelease(ctx context.Context, rel delivery.Release) (string
 	if rel.State == "" {
 		rel.State = delivery.ReleasePlanning
 	}
+	rel.Deployment.Candidates = delivery.NormalizeReleaseCandidates(rel.Deployment.Candidates)
+	if strings.TrimSpace(rel.Deployment.CandidateSHA) == "" && len(rel.Deployment.Candidates) > 0 {
+		rel.Deployment.CandidateSHA = rel.Deployment.Candidates[0].CommitSHA
+	}
 	if err := s.validateReleaseWorkspace(ctx, rel); err != nil {
 		return "", err
 	}
@@ -472,6 +476,8 @@ type ReleasePlanPatch struct {
 	FreezeDate         *string
 	ReleaseDate        *string
 	CandidateSHA       *string
+	Candidates         []delivery.ReleaseCandidateTarget
+	HasCandidates      bool
 	RollbackRef        *string
 	Connector          *string
 	RequiredWorkflows  []string
@@ -518,13 +524,17 @@ func (s *Service) UpdateReleasePlan(ctx context.Context, releaseID string, patch
 		preservedMilestones := map[string]delivery.TestMilestone{}
 		origCandidateSHA := strings.TrimSpace(cur.Deployment.CandidateSHA)
 		shaChanged := patch.CandidateSHA != nil && strings.TrimSpace(*patch.CandidateSHA) != origCandidateSHA
+		candidatesChanged := patch.HasCandidates && !slices.Equal(
+			delivery.NormalizeReleaseCandidates(patch.Candidates),
+			delivery.NormalizeReleaseCandidates(cur.Deployment.Candidates),
+		)
 		if resetFromStage != "" {
 			resetIdx := slices.Index(cur.TargetIDs, resetFromStage)
 			if resetIdx < 0 {
 				return delivery.Release{}, fmt.Errorf("reset_from_stage %q not found in release stages", resetFromStage)
 			}
 			if resetIdx > 0 {
-				if shaChanged {
+				if shaChanged || candidatesChanged {
 					return delivery.Release{}, errors.New("cannot preserve upstream stage pass state when candidate_sha changes; reset from the first stage")
 				}
 				resetStages = make(map[string]bool, len(cur.TargetIDs)-resetIdx)
@@ -589,6 +599,12 @@ func (s *Service) UpdateReleasePlan(ctx context.Context, releaseID string, patch
 			}
 			cur.Deployment.CandidateSHA = next
 		}
+		if patch.HasCandidates {
+			cur.Deployment.Candidates = delivery.NormalizeReleaseCandidates(patch.Candidates)
+			if patch.CandidateSHA == nil && len(cur.Deployment.Candidates) > 0 && strings.TrimSpace(cur.Deployment.CandidateSHA) == "" {
+				cur.Deployment.CandidateSHA = cur.Deployment.Candidates[0].CommitSHA
+			}
+		}
 		if patch.RollbackRef != nil {
 			if rb := strings.TrimSpace(*patch.RollbackRef); rb != "" {
 				cur.Deployment.RollbackRef = rb
@@ -642,9 +658,23 @@ func (s *Service) UpdateReleasePlan(ctx context.Context, releaseID string, patch
 			cur.StageDeployedSHA = nil
 			cur.TestDispatches = nil
 			for i := range cur.TestSchedule {
+				// In multi-repo candidate updates, preserve repo-scoped milestones whose bound
+				// target repo SHA and artifact did not change; invalidate everything else.
+				if patch.HasCandidates &&
+					len(cur.Deployment.Candidates) > 0 &&
+					cur.TestSchedule[i].Status == delivery.MilestonePassed &&
+					strings.TrimSpace(cur.TestSchedule[i].TargetRepo) != "" {
+					if ok, _ := cur.MilestoneVerificationMatchesCandidate(cur.TestSchedule[i]); ok {
+						continue
+					}
+				}
 				cur.TestSchedule[i].Status = delivery.MilestonePending
 				cur.TestSchedule[i].Evidence = nil
 				cur.TestSchedule[i].VerifiedSHA = ""
+				cur.TestSchedule[i].VerifiedRepo = ""
+				cur.TestSchedule[i].VerifiedEnvironment = ""
+				cur.TestSchedule[i].VerifiedArtifactID = ""
+				cur.TestSchedule[i].VerifiedArtifactDigest = ""
 				cur.TestSchedule[i].CompletedAt = ""
 				cur.TestSchedule[i].ArtifactURI = ""
 				cur.TestSchedule[i].WaiveDecisionID = ""
@@ -886,6 +916,30 @@ func (s *Service) UpdateReleaseMilestoneWithMeta(
 				}
 				if artifactURI != "" {
 					rel.TestSchedule[i].ArtifactURI = artifactURI
+				}
+				if status == delivery.MilestonePassed {
+					if exp, hasExp := rel.ExpectedCandidateForMilestone(rel.TestSchedule[i]); hasExp {
+						rel.TestSchedule[i].VerifiedSHA = exp.CommitSHA
+						rel.TestSchedule[i].VerifiedRepo = exp.Repo
+						rel.TestSchedule[i].VerifiedArtifactID = exp.ArtifactID
+						rel.TestSchedule[i].VerifiedArtifactDigest = exp.ArtifactDigest
+					}
+					verEnv := strings.TrimSpace(rel.TestSchedule[i].Environment)
+					if verEnv == "" && strings.TrimSpace(rel.TestSchedule[i].StageID) != "" {
+						if proj, hasProj := s.GetProject(rel.TestSchedule[i].StageID, rel.Zone); hasProj && proj.DefaultEnvironment != "" {
+							verEnv = string(proj.DefaultEnvironment)
+						}
+					}
+					if verEnv == "" {
+						verEnv = string(rel.Deployment.Environment)
+					}
+					rel.TestSchedule[i].VerifiedEnvironment = verEnv
+				} else {
+					rel.TestSchedule[i].VerifiedSHA = ""
+					rel.TestSchedule[i].VerifiedRepo = ""
+					rel.TestSchedule[i].VerifiedEnvironment = ""
+					rel.TestSchedule[i].VerifiedArtifactID = ""
+					rel.TestSchedule[i].VerifiedArtifactDigest = ""
 				}
 				if status == delivery.MilestonePassed || status == delivery.MilestoneWaived {
 					rel.TestSchedule[i].CompletedAt = time.Now().Format(time.RFC3339)
@@ -1204,14 +1258,35 @@ func (s *Service) RequestDeployApprovalWithCandidate(ctx context.Context, caseID
 		return errors.New("deploy approval was already consumed; request a fresh decision")
 	}
 	pinnedSHA := strings.TrimSpace(candidateSHA)
+	effectiveRel := rel
+	if pinnedSHA != "" && len(effectiveRel.Deployment.Candidates) == 0 {
+		effectiveRel.Deployment.CandidateSHA = pinnedSHA
+	}
+	pinnedBinding := effectiveRel.Deployment.CandidateBindingHash()
+	if pinnedBinding == "" {
+		pinnedBinding = pinnedSHA
+	}
 	if pinnedSHA == "" {
 		pinnedSHA = strings.TrimSpace(rel.Deployment.CandidateSHA)
 	}
-	if rel.Deployment.Environment == delivery.EnvProduction && pinnedSHA == "" {
+	if rel.Deployment.Environment == delivery.EnvProduction && pinnedBinding == "" {
 		return fmt.Errorf("%w: release %q requires candidate_sha before requesting production deploy approval", delivery.ErrCandidateSHARequired, releaseID)
 	}
+	// Block deploy approval requests when passed milestones belong to a stale candidate,
+	// or when a multi-repo candidate snapshot has unverified milestones.
+	for _, m := range effectiveRel.TestSchedule {
+		if m.Status == delivery.MilestonePassed {
+			if ok, reason := effectiveRel.MilestoneVerificationMatchesCandidate(m); !ok {
+				return fmt.Errorf("%w: %s", delivery.ErrReleaseNotReady, reason)
+			}
+			continue
+		}
+		if len(effectiveRel.Deployment.Candidates) > 0 && m.Status != delivery.MilestoneWaived {
+			return fmt.Errorf("%w: 후보 검증 미완료로 배포 승인을 요청할 수 없습니다: %s (%s)", delivery.ErrReleaseNotReady, m.Title, m.Status)
+		}
+	}
 	needPlanUpdate := false
-	if pinnedSHA != "" && rel.Deployment.CandidateSHA != pinnedSHA {
+	if pinnedSHA != "" && len(rel.Deployment.Candidates) == 0 && rel.Deployment.CandidateSHA != pinnedSHA {
 		needPlanUpdate = true
 	}
 	if rel.Deployment.DeployDecisionID != decisionID {
@@ -1225,10 +1300,10 @@ func (s *Service) RequestDeployApprovalWithCandidate(ctx context.Context, caseID
 			if cur.WorkspaceID != "" && targetCase.WorkspaceID != cur.WorkspaceID {
 				return errors.New("approval case outside workspace")
 			}
-			if pinnedSHA != cur.Deployment.CandidateSHA && (cur.ProjectID != "" || cur.TestPlanReview != nil) {
+			if len(cur.Deployment.Candidates) == 0 && pinnedSHA != cur.Deployment.CandidateSHA && (cur.ProjectID != "" || cur.TestPlanReview != nil) {
 				return errors.New("update candidate in release plan before requesting approval")
 			}
-			if pinnedSHA != "" {
+			if len(cur.Deployment.Candidates) == 0 && pinnedSHA != "" {
 				cur.Deployment.CandidateSHA = pinnedSHA
 			}
 			cur.Deployment.DeployDecisionID = decisionID
@@ -1240,14 +1315,21 @@ func (s *Service) RequestDeployApprovalWithCandidate(ctx context.Context, caseID
 	}
 	caseID = cleanCase
 	evLines := []string{fmt.Sprintf("target_release: %s", releaseID)}
-	if pinnedSHA != "" {
-		evLines = append(evLines, fmt.Sprintf("candidate_sha: %s", pinnedSHA))
+	if pinnedBinding != "" {
+		evLines = append(evLines, fmt.Sprintf("candidate_sha: %s", pinnedBinding))
+	}
+	for _, c := range effectiveRel.Deployment.Candidates {
+		line := fmt.Sprintf("candidate_target: %s@%s", c.Repo, c.CommitSHA)
+		if c.ArtifactID != "" {
+			line += " (artifact=" + c.ArtifactID + ")"
+		}
+		evLines = append(evLines, line)
 	}
 	dec := caseflow.DecisionItem{
 		DecisionID:       decisionID,
 		Zone:             zone.Secure,
 		RefID:            releaseID,
-		TargetSHA256:     pinnedSHA,
+		TargetSHA256:     pinnedBinding,
 		CaseID:           caseID,
 		Kind:             caseflow.KindDeployApprove,
 		RiskTier:         caseflow.DefaultRiskTier(caseflow.KindDeployApprove),
@@ -1486,6 +1568,10 @@ func (s *Service) deployRelease(ctx context.Context, releaseID, candidateSHA, ob
 		issues := snap.issuesForZone(rel.Zone)
 		reqSHA := strings.TrimSpace(candidateSHA)
 		if reqSHA != "" {
+			if len(rel.Deployment.Candidates) > 0 && reqSHA != rel.Deployment.CandidateSHA && reqSHA != rel.Deployment.CandidateBindingHash() {
+				return rel, fmt.Errorf("%w: %w (expected=%s, requested=%s)",
+					delivery.ErrReleaseNotReady, delivery.ErrDeployCandidateMismatch, rel.Deployment.CandidateBindingHash(), reqSHA)
+			}
 			if reqSHA != rel.Deployment.CandidateSHA && slices.ContainsFunc(rel.TestSchedule, func(m delivery.TestMilestone) bool { return m.Workflow != "" }) {
 				return rel, delivery.ErrDeployCandidateMismatch
 			}
@@ -1494,12 +1580,14 @@ func (s *Service) deployRelease(ctx context.Context, releaseID, candidateSHA, ob
 				if vd, hasVD := snap.resolved[rel.Deployment.DeployDecisionID]; hasVD {
 					approvedSHA = strings.TrimSpace(vd.TargetSHA)
 				}
-				if approvedSHA != "" && reqSHA != approvedSHA {
+				if approvedSHA != "" && reqSHA != approvedSHA && !(len(rel.Deployment.Candidates) > 0 && rel.Deployment.CandidateBindingHash() == approvedSHA && reqSHA == rel.Deployment.CandidateSHA) {
 					return rel, fmt.Errorf("%w: %w (approved=%s, requested=%s)",
 						delivery.ErrReleaseNotReady, delivery.ErrDeployCandidateMismatch, approvedSHA, reqSHA)
 				}
 			}
-			rel.Deployment.CandidateSHA = reqSHA
+			if len(rel.Deployment.Candidates) == 0 {
+				rel.Deployment.CandidateSHA = reqSHA
+			}
 		}
 		// Resolve target stage and enforce upstream stage completion order before readiness checks.
 		stages := rel.TargetIDs
@@ -1617,13 +1705,13 @@ func (s *Service) deployRelease(ctx context.Context, releaseID, candidateSHA, ob
 			if targetStage != "" {
 				rel.StageStates[targetStage] = delivery.ReleaseReleased
 				if strings.TrimSpace(rel.Deployment.CandidateSHA) != "" {
-					rel.StageDeployedSHA[targetStage] = strings.TrimSpace(rel.Deployment.CandidateSHA)
+					rel.StageDeployedSHA[targetStage] = rel.Deployment.CandidateBindingHash()
 				}
 			} else {
 				for _, st := range stages {
 					rel.StageStates[st] = delivery.ReleaseReleased
 					if strings.TrimSpace(rel.Deployment.CandidateSHA) != "" {
-						rel.StageDeployedSHA[st] = strings.TrimSpace(rel.Deployment.CandidateSHA)
+						rel.StageDeployedSHA[st] = rel.Deployment.CandidateBindingHash()
 					}
 				}
 			}

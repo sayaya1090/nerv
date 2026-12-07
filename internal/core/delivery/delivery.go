@@ -1,10 +1,13 @@
 package delivery
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/url"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -346,9 +349,14 @@ type TestMilestone struct {
 	Workflow     string            `json:"workflow,omitempty"`
 	Environment  string            `json:"environment,omitempty"`
 	TestKind       string            `json:"test_kind,omitempty"`
-	RequiredJobs   map[string]string `json:"required_jobs,omitempty"`
-	WorkflowInputs map[string]string `json:"workflow_inputs,omitempty"`
-	VerifiedSHA    string            `json:"verified_sha,omitempty"`
+	RequiredJobs           map[string]string `json:"required_jobs,omitempty"`
+	WorkflowInputs         map[string]string `json:"workflow_inputs,omitempty"`
+	TargetRepo             string            `json:"target_repo,omitempty"`
+	VerifiedSHA            string            `json:"verified_sha,omitempty"`
+	VerifiedRepo           string            `json:"verified_repo,omitempty"`
+	VerifiedEnvironment    string            `json:"verified_environment,omitempty"`
+	VerifiedArtifactID     string            `json:"verified_artifact_id,omitempty"`
+	VerifiedArtifactDigest string            `json:"verified_artifact_digest,omitempty"`
 
 	MilestoneID     string          `json:"milestone_id"`
 	StageID         string          `json:"stage_id,omitempty"`
@@ -406,13 +414,51 @@ type Rollout struct {
 	RequestedAt     time.Time `json:"requested_at"`
 	Error           string    `json:"error,omitempty"`
 }
+// ReleaseCandidateTarget pins a concrete repository commit and optional build artifact
+// included in a multi-repo or multi-target release candidate snapshot.
+type ReleaseCandidateTarget struct {
+	TargetID       string `json:"target_id,omitempty"`
+	Repo           string `json:"repo"`
+	CommitSHA      string `json:"commit_sha"`
+	ArtifactID     string `json:"artifact_id,omitempty"`
+	ArtifactURI    string `json:"artifact_uri,omitempty"`
+	ArtifactDigest string `json:"artifact_digest,omitempty"`
+}
+
+// NormalizeReleaseCandidates trims fields and drops blank entries.
+func NormalizeReleaseCandidates(in []ReleaseCandidateTarget) []ReleaseCandidateTarget {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]ReleaseCandidateTarget, 0, len(in))
+	for _, c := range in {
+		item := ReleaseCandidateTarget{
+			TargetID:       strings.TrimSpace(c.TargetID),
+			Repo:           strings.TrimSpace(c.Repo),
+			CommitSHA:      strings.TrimSpace(c.CommitSHA),
+			ArtifactID:     strings.TrimSpace(c.ArtifactID),
+			ArtifactURI:    strings.TrimSpace(c.ArtifactURI),
+			ArtifactDigest: strings.TrimSpace(c.ArtifactDigest),
+		}
+		if item.Repo == "" && item.CommitSHA == "" {
+			continue
+		}
+		out = append(out, item)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
 type DeploymentPlan struct {
-	Mode              string            `json:"mode,omitempty"`
-	Rollout           *Rollout          `json:"rollout,omitempty"`
-	Environment       DeployEnvironment `json:"environment"`
-	Strategy          DeployStrategy    `json:"strategy"`
-	PlannedWindow     string            `json:"planned_window"`
-	CandidateSHA      string            `json:"candidate_sha,omitempty"`
+	Mode              string                   `json:"mode,omitempty"`
+	Rollout           *Rollout                 `json:"rollout,omitempty"`
+	Environment       DeployEnvironment        `json:"environment"`
+	Strategy          DeployStrategy           `json:"strategy"`
+	PlannedWindow     string                   `json:"planned_window"`
+	CandidateSHA      string                   `json:"candidate_sha,omitempty"`
+	Candidates        []ReleaseCandidateTarget `json:"candidates,omitempty"`
 	Connector         string            `json:"connector,omitempty"`
 	RequiredWorkflows []string          `json:"required_workflows,omitempty"`
 	GitOpsConnector   string            `json:"gitops_connector,omitempty"`
@@ -853,8 +899,8 @@ func (r Release) StageBlockedByUpstream(stageID string) bool {
 		if r.StageStates == nil || r.StageStates[up] != ReleaseReleased {
 			return true
 		}
-		if r.Deployment.CandidateSHA != "" && r.StageDeployedSHA != nil {
-			if deployedSHA := strings.TrimSpace(r.StageDeployedSHA[up]); deployedSHA != "" && !strings.EqualFold(deployedSHA, r.Deployment.CandidateSHA) {
+		if binding := r.Deployment.CandidateBindingHash(); binding != "" && r.StageDeployedSHA != nil {
+			if deployedSHA := strings.TrimSpace(r.StageDeployedSHA[up]); deployedSHA != "" && !strings.EqualFold(deployedSHA, binding) && !strings.EqualFold(deployedSHA, strings.TrimSpace(r.Deployment.CandidateSHA)) {
 				return true
 			}
 		}
@@ -875,7 +921,8 @@ func (r Release) CheckStageReadiness(stageID string, stageEnv DeployEnvironment,
 	}
 	var reviewBlockers []string
 	if rev := r.TestPlanReview; rev != nil {
-		if rev.CandidateSHA == "" || rev.CandidateSHA != r.Deployment.CandidateSHA || (rev.Baseline != "" && rev.Baseline != r.Deployment.RollbackRef) {
+		binding := r.Deployment.CandidateBindingHash()
+		if rev.CandidateSHA == "" || (rev.CandidateSHA != r.Deployment.CandidateSHA && rev.CandidateSHA != binding) || (rev.Baseline != "" && rev.Baseline != r.Deployment.RollbackRef) {
 			reviewBlockers = append(reviewBlockers, "기준 리비전 또는 후보 커밋이 변경되었습니다. 테스트 계획을 다시 검토하세요.")
 		}
 		covered := map[string]bool{}
@@ -914,12 +961,187 @@ func (r Release) CheckStageReadiness(stageID string, stageEnv DeployEnvironment,
 	return rep
 }
 
+// CandidateForRepo resolves the pinned candidate snapshot entry for a repository and/or stage.
+func (d DeploymentPlan) CandidateForRepo(repo, stageID string) (ReleaseCandidateTarget, bool) {
+	wantRepo := strings.TrimSpace(repo)
+	wantStage := strings.TrimSpace(stageID)
+	if len(d.Candidates) > 0 {
+		if wantRepo != "" && wantStage != "" {
+			for _, c := range d.Candidates {
+				if strings.EqualFold(strings.TrimSpace(c.Repo), wantRepo) && strings.TrimSpace(c.TargetID) == wantStage {
+					return c, true
+				}
+			}
+		}
+		if wantRepo != "" {
+			for _, c := range d.Candidates {
+				if strings.EqualFold(strings.TrimSpace(c.Repo), wantRepo) {
+					return c, true
+				}
+			}
+			return ReleaseCandidateTarget{}, false
+		}
+		if wantStage != "" {
+			for _, c := range d.Candidates {
+				if strings.TrimSpace(c.TargetID) == wantStage {
+					return c, true
+				}
+			}
+		}
+		if len(d.Candidates) == 1 {
+			return d.Candidates[0], true
+		}
+		return ReleaseCandidateTarget{}, false
+	}
+	if sha := strings.TrimSpace(d.CandidateSHA); sha != "" {
+		return ReleaseCandidateTarget{CommitSHA: sha}, true
+	}
+	return ReleaseCandidateTarget{}, false
+}
+
+// CandidateBindingHash returns a deterministic fingerprint representing the exact
+// release candidate snapshot (all target repos, commit SHAs, and artifact identifiers).
+// For legacy single-repo releases without artifact metadata, it returns CandidateSHA directly.
+func (d DeploymentPlan) CandidateBindingHash() string {
+	candidates := NormalizeReleaseCandidates(d.Candidates)
+	if len(candidates) == 0 {
+		return strings.TrimSpace(d.CandidateSHA)
+	}
+	if len(candidates) == 1 &&
+		candidates[0].ArtifactID == "" &&
+		candidates[0].ArtifactURI == "" &&
+		candidates[0].ArtifactDigest == "" &&
+		strings.TrimSpace(d.CandidateSHA) != "" &&
+		strings.EqualFold(candidates[0].CommitSHA, strings.TrimSpace(d.CandidateSHA)) {
+		return strings.TrimSpace(d.CandidateSHA)
+	}
+	sort.Slice(candidates, func(i, j int) bool {
+		ri, rj := strings.ToLower(candidates[i].Repo), strings.ToLower(candidates[j].Repo)
+		if ri != rj {
+			return ri < rj
+		}
+		ti, tj := strings.ToLower(candidates[i].TargetID), strings.ToLower(candidates[j].TargetID)
+		if ti != tj {
+			return ti < tj
+		}
+		return candidates[i].CommitSHA < candidates[j].CommitSHA
+	})
+	var b strings.Builder
+	for _, c := range candidates {
+		fmt.Fprintf(&b, "%s|%s|%s|%s|%s|%s\n",
+			strings.ToLower(c.TargetID),
+			strings.ToLower(c.Repo),
+			strings.ToLower(c.CommitSHA),
+			c.ArtifactID,
+			c.ArtifactURI,
+			strings.ToLower(c.ArtifactDigest),
+		)
+	}
+	sum := sha256.Sum256([]byte(b.String()))
+	return "cand:" + hex.EncodeToString(sum[:16])
+}
+
+// ExpectedCandidateForMilestone returns the candidate target that milestone m is expected
+// to verify. For repo-scoped milestones it resolves that repo's candidate; for release-wide
+// milestones in a multi-repo release it binds to the full release CandidateBindingHash.
+func (r Release) ExpectedCandidateForMilestone(m TestMilestone) (ReleaseCandidateTarget, bool) {
+	if c, ok := r.Deployment.CandidateForRepo(m.TargetRepo, m.StageID); ok {
+		return c, true
+	}
+	if strings.TrimSpace(m.TargetRepo) != "" {
+		return ReleaseCandidateTarget{}, false
+	}
+	if binding := r.Deployment.CandidateBindingHash(); binding != "" {
+		return ReleaseCandidateTarget{CommitSHA: binding}, true
+	}
+	return ReleaseCandidateTarget{}, false
+}
+
+func shortCandidateRef(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return "(없음)"
+	}
+	if len(s) > 16 {
+		return s[:16]
+	}
+	return s
+}
+
+// MilestoneVerificationMatchesCandidate validates that a passed milestone's recorded
+// candidate SHA and artifact identifiers still match the release's current candidate snapshot.
+func (r Release) MilestoneVerificationMatchesCandidate(m TestMilestone) (bool, string) {
+	wantRepo := strings.TrimSpace(m.TargetRepo)
+	exp, hasExp := r.ExpectedCandidateForMilestone(m)
+	expSHA := strings.TrimSpace(exp.CommitSHA)
+	verSHA := strings.TrimSpace(m.VerifiedSHA)
+
+	if wantRepo != "" {
+		if !hasExp || expSHA == "" {
+			return false, fmt.Sprintf("후보 변경으로 재검증 필요: %s (대상 저장소 %s 후보 미지정)", m.Title, wantRepo)
+		}
+		if verSHA == "" || !strings.EqualFold(verSHA, expSHA) {
+			return false, fmt.Sprintf("후보 변경으로 재검증 필요: %s (%s 검증 SHA %s != 현재 후보 %s)",
+				m.Title, exp.Repo, shortCandidateRef(verSHA), shortCandidateRef(expSHA))
+		}
+		if exp.ArtifactID != "" && strings.TrimSpace(m.VerifiedArtifactID) != exp.ArtifactID {
+			return false, fmt.Sprintf("산출물 변경으로 재검증 필요: %s (%s 검증 산출물 %s != 현재 산출물 %s)",
+				m.Title, exp.Repo, shortCandidateRef(m.VerifiedArtifactID), exp.ArtifactID)
+		}
+		if exp.ArtifactDigest != "" && !strings.EqualFold(strings.TrimSpace(m.VerifiedArtifactDigest), exp.ArtifactDigest) {
+			return false, fmt.Sprintf("산출물 다이제스트 변경으로 재검증 필요: %s (%s)", m.Title, exp.Repo)
+		}
+		return true, ""
+	}
+
+	if m.Workflow != "" {
+		if expSHA == "" {
+			expSHA = strings.TrimSpace(r.Deployment.CandidateSHA)
+		}
+		if verSHA == "" || expSHA == "" || !strings.EqualFold(verSHA, expSHA) {
+			return false, fmt.Sprintf("후보 변경으로 재검증 필요: %s (CI 검증 SHA %s != 현재 후보 %s)",
+				m.Title, shortCandidateRef(verSHA), shortCandidateRef(expSHA))
+		}
+		if hasExp && exp.ArtifactID != "" && strings.TrimSpace(m.VerifiedArtifactID) != "" && strings.TrimSpace(m.VerifiedArtifactID) != exp.ArtifactID {
+			return false, fmt.Sprintf("산출물 변경으로 재검증 필요: %s (검증 산출물 %s != 현재 산출물 %s)",
+				m.Title, shortCandidateRef(m.VerifiedArtifactID), exp.ArtifactID)
+		}
+		if hasExp && exp.ArtifactDigest != "" && strings.TrimSpace(m.VerifiedArtifactDigest) != "" && !strings.EqualFold(strings.TrimSpace(m.VerifiedArtifactDigest), exp.ArtifactDigest) {
+			return false, fmt.Sprintf("산출물 다이제스트 변경으로 재검증 필요: %s", m.Title)
+		}
+		return true, ""
+	}
+
+	// Manual milestone without explicit TargetRepo:
+	// - If verified against a recorded SHA/binding, require it to still match the current candidate.
+	// - If structured Candidates are configured on the release, require an explicit candidate binding.
+	if verSHA != "" {
+		if !hasExp || expSHA == "" || !strings.EqualFold(verSHA, expSHA) {
+			return false, fmt.Sprintf("후보 변경으로 재검증 필요: %s (검증 후보 %s != 현재 후보 %s)",
+				m.Title, shortCandidateRef(verSHA), shortCandidateRef(expSHA))
+		}
+		if exp.ArtifactID != "" && strings.TrimSpace(m.VerifiedArtifactID) != exp.ArtifactID {
+			return false, fmt.Sprintf("산출물 변경으로 재검증 필요: %s (검증 산출물 %s != 현재 산출물 %s)",
+				m.Title, shortCandidateRef(m.VerifiedArtifactID), exp.ArtifactID)
+		}
+		if exp.ArtifactDigest != "" && !strings.EqualFold(strings.TrimSpace(m.VerifiedArtifactDigest), exp.ArtifactDigest) {
+			return false, fmt.Sprintf("산출물 다이제스트 변경으로 재검증 필요: %s", m.Title)
+		}
+		return true, ""
+	}
+	if len(r.Deployment.Candidates) > 0 {
+		return false, fmt.Sprintf("후보 바인딩 누락으로 재검증 필요: %s (현재 배포 후보에 대한 검증 기록 없음)", m.Title)
+	}
+	return true, ""
+}
+
 func (r Release) CheckReadiness(issues map[string]Issue, resolvedDecisions map[string]VerifiedDecision) ReadinessReport {
 	rep := ReadinessReport{
 		MilestonesTotal: len(r.TestSchedule),
 	}
 	if rev := r.TestPlanReview; rev != nil {
-		if rev.CandidateSHA == "" || rev.CandidateSHA != r.Deployment.CandidateSHA || (rev.Baseline != "" && rev.Baseline != r.Deployment.RollbackRef) {
+		binding := r.Deployment.CandidateBindingHash()
+		if rev.CandidateSHA == "" || (rev.CandidateSHA != r.Deployment.CandidateSHA && rev.CandidateSHA != binding) || (rev.Baseline != "" && rev.Baseline != r.Deployment.RollbackRef) {
 			rep.Blockers = append(rep.Blockers, "기준 리비전 또는 후보 커밋이 변경되었습니다. 테스트 계획을 다시 검토하세요.")
 		}
 		covered := map[string]bool{}
@@ -935,9 +1157,14 @@ func (r Release) CheckReadiness(issues map[string]Issue, resolvedDecisions map[s
 		}
 	}
 	for _, m := range r.TestSchedule {
-		if m.Status == MilestonePassed && (m.Workflow == "" || m.VerifiedSHA != "" && m.VerifiedSHA == r.Deployment.CandidateSHA) {
-			rep.MilestonesPassed++
-			continue
+		if m.Status == MilestonePassed {
+			if ok, reason := r.MilestoneVerificationMatchesCandidate(m); ok {
+				rep.MilestonesPassed++
+				continue
+			} else {
+				rep.Blockers = append(rep.Blockers, reason)
+				continue
+			}
 		}
 		if m.Status == MilestoneWaived {
 			expectedRef := r.ReleaseID + ":" + m.MilestoneID
@@ -973,7 +1200,7 @@ func (r Release) CheckReadiness(issues map[string]Issue, resolvedDecisions map[s
 		}
 	}
 	if r.Deployment.Environment == EnvProduction {
-		candSHA := strings.TrimSpace(r.Deployment.CandidateSHA)
+		candBinding := r.Deployment.CandidateBindingHash()
 		decID := r.Deployment.DeployDecisionID
 		vd, ok := resolvedDecisions[decID]
 		validDeploy := ok &&
@@ -981,19 +1208,19 @@ func (r Release) CheckReadiness(issues map[string]Issue, resolvedDecisions map[s
 			vd.RefID == r.ReleaseID &&
 			(r.Deployment.DeployCaseID == "" || vd.CaseID == r.Deployment.DeployCaseID) &&
 			vd.SelectedOption == "approve_deploy" &&
-			candSHA != "" &&
+			candBinding != "" &&
 			strings.TrimSpace(vd.TargetSHA) != "" &&
-			strings.TrimSpace(vd.TargetSHA) == candSHA &&
+			strings.TrimSpace(vd.TargetSHA) == candBinding &&
 			(vd.ConsumedByEntity == "" || (vd.ConsumedByEntity == r.ReleaseID && r.State == ReleaseReleased))
 		if !validDeploy {
 			switch {
-			case candSHA == "":
+			case candBinding == "":
 				rep.Blockers = append(rep.Blockers, "관리자 운영 배포 결정 미승인 및 배포 후보 커밋(candidate_sha) 미지정")
 			case ok && vd.Kind == "deploy_approve" && vd.RefID == r.ReleaseID && vd.SelectedOption == "approve_deploy" &&
-				strings.TrimSpace(vd.TargetSHA) != "" && strings.TrimSpace(vd.TargetSHA) != candSHA:
+				strings.TrimSpace(vd.TargetSHA) != "" && strings.TrimSpace(vd.TargetSHA) != candBinding:
 				rep.Blockers = append(rep.Blockers, fmt.Sprintf(
 					"승인된 후보 SHA(%s)와 현재 배포 후보 SHA(%s) 불일치 — 새 후보에 대한 deploy_approve 재승인 필요",
-					strings.TrimSpace(vd.TargetSHA), candSHA,
+					strings.TrimSpace(vd.TargetSHA), candBinding,
 				))
 			default:
 				rep.Blockers = append(rep.Blockers, "관리자 운영 배포 결정(deploy_approve -> approve_deploy, 대상 Release 및 후보 SHA 일치/미사용) 미승인")
@@ -1293,7 +1520,7 @@ func (r *Release) ProjectCIMilestones(report *ReleaseCIReport) {
 			continue
 		}
 		m.Evidence = nil
-		m.Status, m.VerifiedSHA, m.CompletedAt, m.ArtifactURI = MilestonePending, "", "", ""
+		m.Status, m.VerifiedSHA, m.VerifiedRepo, m.VerifiedEnvironment, m.VerifiedArtifactID, m.VerifiedArtifactDigest, m.CompletedAt, m.ArtifactURI = MilestonePending, "", "", "", "", "", "", ""
 		stage := m.StageID
 		trigger := m.Trigger
 		if m.VerifyWith != "" {
@@ -1355,6 +1582,19 @@ func (r *Release) ProjectCIMilestones(report *ReleaseCIReport) {
 				}
 				if m.Status == MilestonePassed {
 					m.VerifiedSHA = check.CommitSHA
+					m.VerifiedRepo = strings.TrimSpace(check.Repo)
+					if env := strings.TrimSpace(m.Environment); env != "" {
+						m.VerifiedEnvironment = env
+					} else {
+						m.VerifiedEnvironment = string(r.Deployment.Environment)
+					}
+					if exp, ok := r.ExpectedCandidateForMilestone(*m); ok {
+						if m.VerifiedRepo == "" {
+							m.VerifiedRepo = exp.Repo
+						}
+						m.VerifiedArtifactID = exp.ArtifactID
+						m.VerifiedArtifactDigest = exp.ArtifactDigest
+					}
 					m.CompletedAt = check.CompletedAt
 				}
 			}
