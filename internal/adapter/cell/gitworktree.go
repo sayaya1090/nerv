@@ -498,12 +498,12 @@ func (p *GitWorktreeProvider) ReleaseCaseWorktree(ctx context.Context, c port.Ce
 	branchHead, _ := p.git(ctx, p.repoRoot, "rev-parse", "--verify", "refs/heads/"+c.Branch)
 	branchHead = strings.TrimSpace(branchHead)
 
-	// Refuse to destroy a worktree that still has uncommitted tracked/staged edits
-	// unless its branch HEAD was already pushed to a remote PR branch.
+	// Refuse to destroy a worktree that still has uncommitted changes (tracked or untracked
+	// non-ignored drafts) unless its branch HEAD was already pushed to a remote PR branch.
 	pushed := p.isBranchHeadPushed(c.Branch, branchHead)
 	if !pushed && c.Path != "" {
-		if trackedDirty, err := p.git(ctx, c.Path, "status", "--porcelain", "--untracked-files=no"); err == nil && strings.TrimSpace(trackedDirty) != "" {
-			return fmt.Errorf("worktree %s has uncommitted tracked changes; keeping recoverable", c.Path)
+		if dirty, err := p.git(ctx, c.Path, "status", "--porcelain"); err == nil && strings.TrimSpace(dirty) != "" {
+			return fmt.Errorf("worktree %s has uncommitted changes; keeping recoverable", c.Path)
 		}
 	}
 

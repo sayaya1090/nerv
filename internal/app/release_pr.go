@@ -27,10 +27,12 @@ var (
 
 // MergeReleasePRsRequest requests merging one or all open Pull Requests belonging to a Release's included cases.
 type MergeReleasePRsRequest struct {
-	Repo        string `json:"repo,omitempty"`
-	PRNumber    int    `json:"pr_number,omitempty"`    // 0 merges all open PRs in the release
-	MergeMethod string `json:"merge_method,omitempty"` // "squash" (default) | "merge" | "rebase"
-	ActorID     string `json:"-"`
+	Repo             string            `json:"repo,omitempty"`
+	PRNumber         int               `json:"pr_number,omitempty"`          // 0 merges all open PRs in the release
+	MergeMethod      string            `json:"merge_method,omitempty"`       // "squash" (default) | "merge" | "rebase"
+	ExpectedHeadSHA  string            `json:"expected_head_sha,omitempty"`  // optional HEAD SHA guard for single-PR merge
+	ExpectedHeadSHAs map[string]string `json:"expected_head_shas,omitempty"` // optional map["owner/repo#num" | "#num"] -> expected HEAD SHA
+	ActorID          string            `json:"-"`
 }
 
 // MergedPRItem summarizes the merge outcome of a single Pull Request.
@@ -211,10 +213,90 @@ func (s *Service) InspectReleasePRs(ctx context.Context, rel delivery.Release) *
 
 // InspectReleasePRsWithCases inspects live Pull Request states in parallel using optional preloaded cases
 // to avoid redundant ledger disk replays across multiple releases.
+// releaseAllowedPRRepos returns the lowercased set of GitHub repository slugs
+// explicitly in scope when rel pins a TargetRepoID (or stage target repos).
+// Returns nil when the release does not restrict target_repo_id (allowing multi-repo case PRs).
+func (s *Service) releaseAllowedPRRepos(rel delivery.Release) map[string]bool {
+	targetRepo := strings.TrimSpace(rel.TargetRepoID)
+	if targetRepo == "" {
+		return nil
+	}
+	snap := s.connectorsSnapshot()
+	allowed := make(map[string]bool)
+	if strings.Contains(targetRepo, "/") {
+		allowed[strings.ToLower(targetRepo)] = true
+	}
+	addConn := func(name string) {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			return
+		}
+		if conn, ok := snap[name]; ok {
+			if target := strings.ToLower(strings.TrimSpace(conn.Target())); target != "" {
+				allowed[target] = true
+			}
+		}
+	}
+	if len(allowed) == 0 {
+		addConn(rel.Deployment.Connector)
+		if strings.TrimSpace(rel.ProjectID) != "" {
+			if proj, ok := s.GetProject(rel.ProjectID, rel.Zone); ok {
+				addConn(proj.CIConnector)
+			}
+		}
+		for _, stID := range rel.TargetIDs {
+			if proj, ok := s.GetProject(stID, rel.Zone); ok {
+				addConn(proj.CIConnector)
+			}
+		}
+	}
+	if len(allowed) == 0 {
+		return nil
+	}
+	return allowed
+}
+
+func shortSHALabel(sha string) string {
+	sha = strings.TrimSpace(sha)
+	if sha == "" {
+		return "(없음)"
+	}
+	if len(sha) > 12 {
+		return sha[:12]
+	}
+	return sha
+}
+
+func lookupExpectedPRHeadSHA(req MergeReleasePRsRequest, pr delivery.ReleasePRStatus, targetCount int) string {
+	if len(req.ExpectedHeadSHAs) > 0 {
+		keys := []string{
+			fmt.Sprintf("%s#%d", strings.ToLower(strings.TrimSpace(pr.Repo)), pr.Number),
+			fmt.Sprintf("%s#%d", strings.TrimSpace(pr.Repo), pr.Number),
+			fmt.Sprintf("#%d", pr.Number),
+			strconv.Itoa(pr.Number),
+		}
+		for _, k := range keys {
+			if v := strings.TrimSpace(req.ExpectedHeadSHAs[k]); v != "" {
+				return v
+			}
+		}
+		for k, v := range req.ExpectedHeadSHAs {
+			if strings.EqualFold(strings.TrimSpace(k), keys[0]) && strings.TrimSpace(v) != "" {
+				return strings.TrimSpace(v)
+			}
+		}
+	}
+	if (req.PRNumber > 0 || targetCount == 1) && strings.TrimSpace(req.ExpectedHeadSHA) != "" {
+		return strings.TrimSpace(req.ExpectedHeadSHA)
+	}
+	return ""
+}
+
 func (s *Service) InspectReleasePRsWithCases(ctx context.Context, rel delivery.Release, preloaded map[string]*caseflow.Case) *delivery.ReleasePRReport {
 	if len(rel.IncludedCases) == 0 {
 		return nil
 	}
+	allowedRepos := s.releaseAllowedPRRepos(rel)
 	type prJob struct {
 		caseID string
 		pr     caseflow.CasePullRequest
@@ -252,6 +334,15 @@ func (s *Service) InspectReleasePRsWithCases(ctx context.Context, rel delivery.R
 			conn, ops, ok := s.resolveGitHubOpsConnector(rel, pr.Connector, pr.Repo)
 			if ok && pr.Repo == "" {
 				pr.Repo = conn.Target()
+			}
+			if len(allowedRepos) > 0 {
+				repoSlug := strings.ToLower(strings.TrimSpace(pr.Repo))
+				if repoSlug == "" && ok {
+					repoSlug = strings.ToLower(strings.TrimSpace(conn.Target()))
+				}
+				if repoSlug != "" && !allowedRepos[repoSlug] {
+					continue
+				}
 			}
 			dedupKey := fmt.Sprintf("%s#%d", strings.ToLower(strings.TrimSpace(pr.Repo)), pr.Number)
 			if pr.Repo == "" {
@@ -321,6 +412,12 @@ func (s *Service) InspectReleasePRsWithCases(ctx context.Context, rel delivery.R
 			st.HeadBranch = firstNonEmptyString(strings.TrimSpace(detail.HeadRef), st.HeadBranch)
 			st.BaseBranch = strings.TrimSpace(detail.BaseRef)
 			st.HeadSHA = firstNonEmptyString(strings.TrimSpace(detail.HeadSHA), st.HeadSHA)
+			if pinned, hasPinned := rel.PinnedPRFor(st.Repo, st.Number); hasPinned {
+				st.PinnedHeadSHA = pinned.HeadSHA
+				if !detail.Merged && st.HeadSHA != "" && pinned.HeadSHA != "" && !strings.EqualFold(st.HeadSHA, pinned.HeadSHA) {
+					st.HeadSHADrifted = true
+				}
+			}
 			st.Draft = detail.Draft
 			st.Merged = detail.Merged
 			if detail.Merged {
@@ -421,6 +518,10 @@ func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req Mer
 	if req.PRNumber < 0 || (req.Repo != "" && req.PRNumber == 0) {
 		return MergeReleasePRsResult{}, errors.New("invalid PR selector")
 	}
+	allowedRepos := s.releaseAllowedPRRepos(rel)
+	if req.Repo != "" && len(allowedRepos) > 0 && !allowedRepos[strings.ToLower(strings.TrimSpace(req.Repo))] {
+		return MergeReleasePRsResult{}, fmt.Errorf("%w: 저장소 %s는 릴리즈 %s의 대상 저장소 범위에 속하지 않습니다", delivery.ErrPROutOfScope, req.Repo, releaseID)
+	}
 	var targets []delivery.ReleasePRStatus
 	for _, pr := range prRep.PullRequests {
 		if req.PRNumber > 0 {
@@ -441,7 +542,7 @@ func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req Mer
 	}
 	if len(targets) == 0 {
 		if req.PRNumber > 0 {
-			return MergeReleasePRsResult{}, fmt.Errorf("PR #%d is not linked to release %s", req.PRNumber, releaseID)
+			return MergeReleasePRsResult{}, fmt.Errorf("%w: PR #%d는 릴리즈 %s의 포함 케이스 또는 대상 저장소 범위에 속하지 않습니다", delivery.ErrPROutOfScope, req.PRNumber, releaseID)
 		}
 		return MergeReleasePRsResult{
 			Release:      rel,
@@ -450,10 +551,33 @@ func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req Mer
 		}, nil
 	}
 
-	// Pre-validate targets before mutating GitHub state.
+	// Pre-validate targets (scope, pinned HEAD SHA lock, mergeability, connector permissions) before mutating GitHub state.
 	for _, pr := range targets {
+		if !slices.Contains(rel.IncludedCases, pr.CaseID) {
+			return MergeReleasePRsResult{}, fmt.Errorf("%w: PR #%d (%s)는 릴리즈 %s의 포함 케이스 범위에 속하지 않습니다", delivery.ErrPROutOfScope, pr.Number, pr.CaseID, releaseID)
+		}
+		if len(allowedRepos) > 0 && !allowedRepos[strings.ToLower(strings.TrimSpace(pr.Repo))] {
+			return MergeReleasePRsResult{}, fmt.Errorf("%w: %s#%d (%s)는 릴리즈 %s의 대상 저장소 범위에 속하지 않습니다", delivery.ErrPROutOfScope, pr.Repo, pr.Number, pr.CaseID, releaseID)
+		}
 		if pr.Merged {
 			continue
+		}
+		if len(rel.PinnedPRs) > 0 {
+			pinned, hasPinned := rel.PinnedPRFor(pr.Repo, pr.Number)
+			if !hasPinned {
+				return MergeReleasePRsResult{}, fmt.Errorf("%w: %s#%d (%s)는 릴리즈 %s의 고정 병합 대상(pinned_prs)에 포함되어 있지 않습니다", delivery.ErrPROutOfScope, pr.Repo, pr.Number, pr.CaseID, releaseID)
+			}
+			if pinned.CaseID != "" && !strings.EqualFold(pinned.CaseID, pr.CaseID) {
+				return MergeReleasePRsResult{}, fmt.Errorf("%w: %s#%d의 고정 케이스(%s)와 현재 케이스(%s)가 일치하지 않습니다", delivery.ErrPROutOfScope, pr.Repo, pr.Number, pinned.CaseID, pr.CaseID)
+			}
+			if strings.TrimSpace(pinned.HeadSHA) == "" || strings.TrimSpace(pr.HeadSHA) == "" || !strings.EqualFold(strings.TrimSpace(pr.HeadSHA), strings.TrimSpace(pinned.HeadSHA)) {
+				return MergeReleasePRsResult{}, fmt.Errorf("%w: %s#%d (%s)의 현재 HEAD SHA(%s)가 고정된 SHA(%s)와 다릅니다 — 추가 커밋을 재검토한 뒤 병합 대상을 재고정하세요",
+					delivery.ErrPRHeadSHAMismatch, pr.Repo, pr.Number, pr.CaseID, shortSHALabel(pr.HeadSHA), shortSHALabel(pinned.HeadSHA))
+			}
+		}
+		if expectedSHA := lookupExpectedPRHeadSHA(req, pr, len(targets)); expectedSHA != "" && !strings.EqualFold(strings.TrimSpace(pr.HeadSHA), expectedSHA) {
+			return MergeReleasePRsResult{}, fmt.Errorf("%w: %s#%d (%s)의 현재 HEAD SHA(%s)가 기대 SHA(%s)와 다릅니다 — 추가 커밋을 재검토한 뒤 다시 시도하세요",
+				delivery.ErrPRHeadSHAMismatch, pr.Repo, pr.Number, pr.CaseID, shortSHALabel(pr.HeadSHA), shortSHALabel(expectedSHA))
 		}
 		if pr.State != "open" {
 			return MergeReleasePRsResult{}, fmt.Errorf("PR #%d (%s) 상태가 open이 아닙니다 (%s)", pr.Number, pr.CaseID, pr.State)
