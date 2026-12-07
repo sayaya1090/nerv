@@ -29,7 +29,8 @@ func TestRetryCaseLearningAfterPublicationFailure(t *testing.T) {
 	}
 	apply := func(d *dossier.RoleDossier) ([]ledger.Event, error) {
 		d.MarkCaseCompleted(nil, 1)
-		return []ledger.Event{{Type: ledger.ReflectionRecorded, Data: json.RawMessage(`{"seat_id":"billing"}`)}}, nil
+		receipt := ledger.Event{Type: ledger.ReflectionRecorded, Data: json.RawMessage(`{"seat_id":"billing"}`)}
+		return []ledger.Event{receipt, receipt, receipt}, nil
 	}
 	if err := st.ApplyCaseLearning(ctx, "billing", zone.Secure, "CASE-1", apply); err == nil {
 		t.Fatal("expected publication failure")
@@ -37,7 +38,7 @@ func TestRetryCaseLearningAfterPublicationFailure(t *testing.T) {
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
-	// Simulate the crash window after a successful append and before clearing pending.
+	// Simulate a crash after one of three identical receipts was appended.
 	_, err = st.AppendGlobal(ctx, zone.Secure, ledger.Event{Type: ledger.ReflectionRecorded, CaseID: "CASE-1", Data: json.RawMessage(`{"seat_id":"billing"}`)})
 	if err != nil {
 		t.Fatal(err)
@@ -58,7 +59,7 @@ func TestRetryCaseLearningAfterPublicationFailure(t *testing.T) {
 		t.Fatal("duplicate or missing learning", err)
 	}
 	history, err := st.ReadGlobal(ctx, zone.Secure, zone.Secure, 0)
-	if err != nil || len(history) != 1 {
+	if err != nil || len(history) != 3 {
 		t.Fatal("duplicate or missing receipt", err)
 	}
 }

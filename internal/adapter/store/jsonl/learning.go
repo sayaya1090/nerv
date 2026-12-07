@@ -127,37 +127,13 @@ func (s *Store) ApplyCaseLearning(ctx context.Context, seatID string, z zone.Zon
 		if len(pending) == 0 {
 			return nil
 		}
-		// A crash after append but before clearing pending leaves existing receipts.
-		// Match by canonical (Type, normalized Data) multiset counts (plus explicit learning_event_id
-		// when supplied) so multiple events of the same ledger.Type for one Seat are neither dropped nor duplicated!
+		// An earlier attempt may have appended receipts before clearing the snapshot.
 		if applied {
 			history, err := s.ReadGlobal(ctx, z, z, 0)
 			if err != nil {
 				return err
 			}
-			recordedCounts := make(map[string]int)
-			for _, ev := range history {
-				if ev.CaseID != caseID {
-					continue
-				}
-				var target struct {
-					SeatID string `json:"seat_id"`
-				}
-				if json.Unmarshal(ev.Data, &target) == nil && target.SeatID == seatID {
-					recordedCounts[learningDedupKey(ev.Type, ev.Data)]++
-				}
-			}
-			seenPending := make(map[string]int)
-			var missing []ledger.Event
-			for _, ev := range pending {
-				key := learningDedupKey(ev.Type, ev.Data)
-				seenPending[key]++
-				if seenPending[key] <= recordedCounts[key] {
-					continue
-				}
-				missing = append(missing, ev)
-			}
-			pending = missing
+			pending = missingLearningReceipts(history, pending, caseID, seatID)
 		}
 		if len(pending) > 0 {
 			if _, err := s.AppendGlobal(ctx, z, pending...); err != nil {
@@ -167,6 +143,31 @@ func (s *Store) ApplyCaseLearning(ctx context.Context, seatID string, z zone.Zon
 		snap.Learning[caseID] = nil
 		return writeSnapshot(path, snap)
 	})
+}
+
+func missingLearningReceipts(history, pending []ledger.Event, caseID, seatID string) []ledger.Event {
+	recordedCounts := make(map[string]int)
+	for _, ev := range history {
+		if ev.CaseID != caseID {
+			continue
+		}
+		var target struct {
+			SeatID string `json:"seat_id"`
+		}
+		if json.Unmarshal(ev.Data, &target) == nil && target.SeatID == seatID {
+			recordedCounts[learningDedupKey(ev.Type, ev.Data)]++
+		}
+	}
+	var missing []ledger.Event
+	for _, ev := range pending {
+		key := learningDedupKey(ev.Type, ev.Data)
+		if recordedCounts[key] > 0 {
+			recordedCounts[key]--
+			continue
+		}
+		missing = append(missing, ev)
+	}
+	return missing
 }
 
 func learningDedupKey(t ledger.Type, raw json.RawMessage) string {
