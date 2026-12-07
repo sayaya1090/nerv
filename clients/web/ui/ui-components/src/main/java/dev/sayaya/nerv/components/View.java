@@ -371,7 +371,7 @@ public class View {
                 {"01", Labels.t("view.s004", "원인 및 해법 조사"), Labels.t("view.s005", "재현 증거 및 근본 원인 파악")},
                 {"02", Labels.t("view.s006", "실행 계획 작성"), Labels.t("view.s007", "작업 및 검증 기준 구성")},
                 {"03", Labels.t("view.s008", "실행 계획 승인 대기"), Labels.t("view.s009", "실행 계획 승인 / 반출 승인 / 결정 요청")},
-                {"04", Labels.t("view.s010", "실행 및 검증"), Labels.t("view.s011", "격리 작업공간 실행 및 검증 작업공간 확인")},
+                {"04", Labels.t("view.s010", "실행 및 검증"), Labels.t("view.s011", "격리 작업공간 실행 및 검증 확인")},
                 {"05", Labels.t("view.s012", "검증 통과 및 종결"), Labels.t("view.s013", "통합 작업공간 병합 및 정본 산출물 등록")}
         };
         List<List<HillPin>> buckets = new ArrayList<>(defs.length);
@@ -445,7 +445,7 @@ public class View {
         HTMLElement eb = add(titles, "p", "STAGE PIPELINE");
         eb.className = "eyebrow";
         add(titles, "h3", Labels.t("view.s002", "단계별 케이스 진행 파이프라인"));
-        HTMLElement sub = add(head, "span", Labels.t("cases.dynPipeSub", "케이스별 에이전트 투두(Todo) 진행 단계 — 항목을 누르면 상세 화면으로 진입합니다"));
+        HTMLElement sub = add(head, "span", Labels.t("cases.dynPipeSub", "케이스별 에이전트 작업 단계 — 항목을 누르면 상세 화면으로 진입합니다"));
         sub.className = "panel-sub";
 
         HTMLElement grid = add(panel, "div", "");
@@ -506,7 +506,7 @@ public class View {
                 else if ("alert".equals(fallbackStep)) Icons.inline(waitPill, Icons.TRIANGLE_EXCLAMATION_SOLID);
                 else if ("active".equals(fallbackStep)) Icons.inline(waitPill, Icons.BOLT);
                 String msg = isDone ? r.stateLabel
-                        : (isAlert ? r.stateLabel : Labels.t("cases.planWait", "담당 에이전트 작업 단계(Todo) 수립 대기"));
+                        : (isAlert ? r.stateLabel : Labels.t("cases.planWait", "담당 에이전트 작업 단계 수립 대기"));
                 waitPill.appendChild(DomGlobal.document.createTextNode(msg));
             }
         }
@@ -517,7 +517,7 @@ public class View {
             boolean done = "verified".equals(state) || "closed".equals(state);
             boolean alert = "at_risk".equals(state) || "blocked_on_decision".equals(state);
             updateStagePill(track, "summary-empty", done ? "done" : alert ? "alert" : "pending",
-                    done ? Labels.t("view.s020", "검증 통과") : Labels.t("cases.planWait", "담당 에이전트 작업 단계(Todo) 수립 대기"));
+                    done ? Labels.t("view.s020", "검증 통과") : Labels.t("cases.planWait", "담당 에이전트 작업 단계 수립 대기"));
         }
         for (int i = 0; i < steps.size(); i++) {
             CaseStepItem item = steps.get(i);
@@ -983,7 +983,7 @@ public class View {
         HTMLElement titleWrap = add(head, "span", "");
         titleWrap.className = "ci-panel-title";
         Icons.inline(titleWrap, Icons.FILE_LINES);
-        titleWrap.appendChild(DomGlobal.document.createTextNode(Labels.t("view.s024", "참조 문서 스냅샷 (미승인 참고본 / 공식 지침 아님)")));
+        titleWrap.appendChild(DomGlobal.document.createTextNode(Labels.t("view.s024", "참조 문서 스냅샷 (미승인 · 공식 지침 아님)")));
 
         for (JSONValue val : docRefs) {
             JSONObject ref = val == null ? null : val.isObject();

@@ -361,7 +361,7 @@ public class Seats implements EntryPoint {
         HTMLElement sum = add(panel, "summary", "");
         sum.className = "form-summary";
         Icons.inline(sum, Icons.SHIELD_CHECK);
-        String summaryTitle = Labels.t("seats.judgeTitle", "판정(Judge) 에이전트");
+        String summaryTitle = Labels.t("seats.judgeTitle", "판정 에이전트");
         if (!judges.isEmpty()) {
             List<String> tags = new ArrayList<>();
             for (JSONObject j : judges) {

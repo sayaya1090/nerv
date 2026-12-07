@@ -65,7 +65,7 @@ public class Settings implements EntryPoint {
                 HTMLElement note = card("VIEWER SESSION", Labels.t("settings.s001", "런타임 설정 및 환경 진단 권한 안내"), Labels.t("settings.s002", "열람 전용"));
                 fieldWithIcon(note, Labels.t("settings.s003", "현재 접속 구역"), zoneStr, Icons.GLOBE);
                 fieldWithIcon(note, Labels.t("settings.s004", "배포 보안 등급"), tierStr, Icons.LOCK);
-                add(note, "p", Labels.t("settings.s005", "언어 및 테마 설정은 모든 세션에서 즉시 변경할 수 있습니다. 런타임 구성 편집과 시스템 환경 진단(Doctor)은 관리자(secure) 토큰 세션에서만 허용됩니다."));
+                add(note, "p", Labels.t("settings.s005", "언어 및 테마 설정은 모든 세션에서 즉시 변경할 수 있습니다. 런타임 구성 편집과 시스템 환경 진단은 관리자 토큰 세션에서만 허용됩니다."));
                 if (isManagerSession) {
                     HTMLElement foot = add(note, "footer", "");
                     actionWithIcon(foot, Labels.t("settings.s052", "Secure 관리자 구역으로 전환"),

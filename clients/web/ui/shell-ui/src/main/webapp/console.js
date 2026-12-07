@@ -1561,7 +1561,7 @@
     }, {
       caseWork: true,
       onResult: res => { if (typeof onResult === "function") onResult(JSON.stringify(res || {})); },
-      doneNotice: t("shell.done.steps_updated", "케이스 진행 단계(Todo)를 갱신했습니다 ({id}).", {id: caseId})
+      doneNotice: t("shell.done.steps_updated", "케이스 작업 단계를 갱신했습니다 ({id}).", {id: caseId})
     });
   }
   function planCaseSteps(caseId, seatId, sessionId, onResult) {
@@ -1573,9 +1573,9 @@
     }, {
       caseWork: true,
       targetPath: "/cases/" + encodeURIComponent(caseId),
-      pendingNotice: t("shell.ops.planning_steps", "리드 에이전트가 투두(Todo) 초안을 작성 중입니다…"),
+      pendingNotice: t("shell.ops.planning_steps", "리드 에이전트가 작업 단계 초안을 작성 중입니다…"),
       onResult: res => { if (typeof onResult === "function") onResult(JSON.stringify(res || {})); },
-      doneNotice: t("shell.done.steps_planned", "리드 에이전트가 투두(Todo) 초안을 생성했습니다 ({id}).", {id: caseId})
+      doneNotice: t("shell.done.steps_planned", "리드 에이전트가 작업 단계 초안을 생성했습니다 ({id}).", {id: caseId})
     });
   }
   function runCase(caseId, targetBranch, sessionId, onResult) {
@@ -2391,8 +2391,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       })
     }, {
       doneNotice: del
-        ? t("shell.done.judge_deleted", "판정(Judge) 에이전트 설정을 제거했습니다 ({zone}).", {zone: cleanZone})
-        : t("shell.done.judge_saved", "판정(Judge) 에이전트를 저장했습니다 ({zone} / {model}).", {zone: cleanZone, model: cleanModel || cleanDel})
+        ? t("shell.done.judge_deleted", "판정 에이전트 설정을 제거했습니다 ({zone}).", {zone: cleanZone})
+        : t("shell.done.judge_saved", "판정 에이전트를 저장했습니다 ({zone} / {model}).", {zone: cleanZone, model: cleanModel || cleanDel})
     });
   }
   async function diagnoseRoleGaps(judgeZone, onDone) {

@@ -1322,12 +1322,12 @@ func (s *Service) BuildSeatSessionsAndMeta(
 		}
 		defSummary := SeatSessionSummary{
 			SessionID: "default",
-			Title:     "기본 세션 (default)",
+			Title:     "기본 세션",
 			Source:    "nerv",
 		}
 		if dm, hasDef := defaultMetaBySeat[sid]; hasDef {
 			if dm.Title != "" {
-				defSummary.Title = "기본 세션 (default) - " + dm.Title
+				defSummary.Title = "기본 세션 - " + dm.Title
 			}
 			defSummary.Preview = dm.Preview
 			defSummary.UpdatedAt = dm.UpdatedAt

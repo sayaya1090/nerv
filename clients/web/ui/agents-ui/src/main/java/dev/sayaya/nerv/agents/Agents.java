@@ -213,7 +213,7 @@ public class Agents implements EntryPoint {
         switch (name) {
             case "connector_sync": return Labels.t("agents.s024", "외부 이슈 및 PR 자동 동기화");
             case "idle_dream": return Labels.t("agents.s025", "업무 기록 수동 정리");
-            case "stale_triage": return Labels.t("agents.s026", "갱신 필요 산출물(Stale) 점검");
+            case "stale_triage": return Labels.t("agents.s026", "갱신 필요 산출물 점검");
             default: return name;
         }
     }

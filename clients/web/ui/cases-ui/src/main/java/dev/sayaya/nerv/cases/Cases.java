@@ -1628,7 +1628,7 @@ public class Cases implements EntryPoint {
         HTMLElement sum = add(box, "summary", "");
         sum.className = "form-summary";
         Icons.inline(sum, Icons.COMPASS_DRAFTING);
-        add(sum, "span", Labels.t("cases.s133", "실행 중 방향 수정 (추가 지시 보내기 / 실행 중단)"));
+        add(sum, "span", Labels.t("cases.s133", "실행 중 방향 수정 (추가 지시 / 중단)"));
         if (!activeRuns.isEmpty()) {
             add(sum, "small", Labels.t("cases.s135", "실행 중 작업 ") + activeRuns.size() + Labels.t("cases.s005", "건"))
                     .setAttribute("data-tone", "active");
@@ -1796,7 +1796,7 @@ public class Cases implements EntryPoint {
         pinCb.id = "steer-pin-dossier";
         pinCb.className = "issue-triage-cb";
         pinRow.appendChild(pinCb);
-        add(pinRow, "span", Labels.t("cases.s141", "이 지시를 선택 좌석의 영구 교정 규칙(Role Dossier)으로도 고정"));
+        add(pinRow, "span", Labels.t("cases.s141", "이 지시를 선택 좌석의 영구 교정 규칙으로도 고정"));
 
         java.util.function.Consumer<String> submitSteer = actionKind -> {
             String msg = fieldValue(dirInput).trim();
@@ -2545,7 +2545,7 @@ public class Cases implements EntryPoint {
         add(box, "h4", Labels.t("cases.s088", "1. 원인 및 해법 조사 (격리 작업공간 읽기 전용)")).className = "settings-subhead";
         if (!invEnabled) {
             HTMLElement hint = add(box, "p", Labels.t("cases.s094",
-                    "웹 실행 엔진 비활성: 실시간 격리 작업공간 조사를 웹에서 구동하려면 nerv-web -enable-execution으로 기동하세요 (실행 계획 승인 요청 및 승인은 즉시 가능)"));
+                    "웹 실행 엔진 비활성: 실시간 격리 작업공간 조사를 웹에서 구동하려면 nerv-web -enable-execution으로 기동하세요 (실행 계획 요청 및 승인은 즉시 가능)"));
             hint.className = "panel-sub";
         }
         HTMLElement invGrid = add(box, "div", "");
@@ -2697,7 +2697,7 @@ public class Cases implements EntryPoint {
         // Task list builder
         HTMLElement taskListHeader = add(box, "div", "");
         taskListHeader.className = "pact-tasks-head";
-        add(taskListHeader, "strong", Labels.t("cases.pactTasksTitle", "실행 작업 (Tasks)"));
+        add(taskListHeader, "strong", Labels.t("cases.pactTasksTitle", "실행 작업"));
         HTMLElement taskListWrap = add(box, "div", "");
         taskListWrap.className = "pact-tasks-list";
 
@@ -3401,7 +3401,7 @@ public class Cases implements EntryPoint {
             nodes.add(new FlowGraph.Node("s0", "ASSIGN", Labels.t("cases.s043", "접수 및 분류"), caseId, Labels.t("cases.s048", "완료"), "done", 0, null));
             String midTone = isDone ? "done" : (alert ? "error" : "active");
             String midBadge = isDone ? Labels.t("cases.s048", "완료") : stateLabel(currentState);
-            nodes.add(new FlowGraph.Node("s1", "AGENT TODO", Labels.t("cases.planWait", "담당 에이전트 작업 단계(Todo) 수립 대기"), currentState, midBadge, midTone, 1, null));
+            nodes.add(new FlowGraph.Node("s1", "AGENT TODO", Labels.t("cases.planWait", "담당 에이전트 작업 단계 수립 대기"), currentState, midBadge, midTone, 1, null));
             nodes.add(new FlowGraph.Node("s2", "FINISH", Labels.t("cases.s009", "검증 완료 및 종결"), "verified", isDone ? Labels.t("cases.s048", "완료") : Labels.t("cases.s049", "예정"), isDone ? "done" : "neutral", 2, null));
             edges.add(new FlowGraph.Edge("s0", "s1", "active", ""));
             edges.add(new FlowGraph.Edge("s1", "s2", isDone ? "active" : "normal", ""));
@@ -3460,7 +3460,7 @@ public class Cases implements EntryPoint {
         HTMLElement panel = FlowGraph.render(
                 root(),
                 "CASE PROGRESS GRAPH",
-                Labels.t("cases.dynGraphTitle", "에이전트 투두(Todo) 진행 단계 그래프"),
+                Labels.t("cases.dynGraphTitle", "에이전트 작업 단계 그래프"),
                 Labels.t("cases.s051", "현재 상태: ") + stateLabel(currentState),
                 "stage-graph",
                 null,
@@ -3475,7 +3475,7 @@ public class Cases implements EntryPoint {
             HTMLElement edSum = add(editor, "summary", "");
             edSum.className = "form-summary";
             Icons.inline(edSum, Icons.COMPASS_DRAFTING);
-            add(edSum, "span", Labels.t("cases.stepsEditSummary", "진행 단계(Todo) 직접 편집 / 변경"));
+            add(edSum, "span", Labels.t("cases.stepsEditSummary", "작업 단계 직접 편집"));
 
             add(editor, "p", Labels.t("cases.stepsEditHint",
                     "한 줄에 하나씩 `- [ ] @에이전트ID 할 일`, `- [-] 진행 중`, `- [x] 완료`, `- [!] 실패` 형식으로 입력하면 단계별로 담당 에이전트를 배정해 실행할 수 있습니다."))
@@ -3499,7 +3499,7 @@ public class Cases implements EntryPoint {
 
             HTMLElement edActions = add(editor, "div", "");
             edActions.className = "form-actions";
-            actionWithIcon(edActions, Labels.t("cases.stepsPlanBtn", "리드 에이전트로 투두 초안 생성"), () -> {
+            actionWithIcon(edActions, Labels.t("cases.stepsPlanBtn", "리드 에이전트로 작업 단계 초안 생성"), () -> {
                 Host.planCaseSteps(caseId, "", "", r -> {});
             }, false, Icons.LIGHTBULB, false).id = "plan-case-steps-btn";
             actionWithIcon(edActions, Labels.t("cases.stepsSaveBtn", "진행 단계 반영"), () -> {
