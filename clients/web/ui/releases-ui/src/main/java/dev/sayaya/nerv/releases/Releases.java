@@ -1957,6 +1957,7 @@ public class Releases implements EntryPoint {
             HTMLElement card = subCardIn(stagingHost, owners.get(i) + " / " + msId,
                     str(m, "title"), badge, tone);
             card.setAttribute("data-milestone-key", cardKey);
+            card.setAttribute("data-milestone-title", str(m, "title"));
             if (stageLocked) card.classList.add("is-stage-locked");
             boolean isManualEditable = canManage && !relFin && !stageLocked && str(m, "workflow").isEmpty();
             if (isManualEditable) {
@@ -3397,9 +3398,19 @@ public class Releases implements EntryPoint {
                 }
 
                 if (selRows.size() > 1) {
+                    List<JSONObject> activeStripRows = new ArrayList<>();
+                    List<JSONObject> finishedStripRows = new ArrayList<>();
+                    for (JSONObject row : selRows) {
+                        String st = str(obj(row, "release"), "state");
+                        if ("released".equals(st) || "rolled_back".equals(st)) {
+                            finishedStripRows.add(row);
+                        } else {
+                            activeStripRows.add(row);
+                        }
+                    }
                     HTMLElement strip = add(detailBox, "div", "");
                     strip.className = "kargo-freight-strip";
-                    for (JSONObject row : selRows) {
+                    java.util.function.Consumer<JSONObject> appendPill = row -> {
                         JSONObject r = obj(row, "release");
                         String rid = str(r, "release_id");
                         String ver = str(r, "version");
@@ -3441,6 +3452,44 @@ public class Releases implements EntryPoint {
                             selectedGraphReleaseId = rid;
                             refreshDetail[0].run();
                         });
+                    };
+                    for (JSONObject row : activeStripRows) appendPill.accept(row);
+                    if (!activeStripRows.isEmpty() && finishedStripRows.size() > 2) {
+                        boolean selectedIsFinished = false;
+                        for (JSONObject fr : finishedStripRows) {
+                            if (selectedGraphReleaseId.equals(str(obj(fr, "release"), "release_id"))) {
+                                selectedIsFinished = true;
+                                break;
+                            }
+                        }
+                        elemental2.dom.HTMLSelectElement histSel = (elemental2.dom.HTMLSelectElement) DomGlobal.document.createElement("select");
+                        histSel.className = "kargo-history-select" + (selectedIsFinished ? " is-selected" : "");
+                        histSel.setAttribute("aria-label", "종료된 과거 릴리즈 선택");
+                        elemental2.dom.HTMLOptionElement ph = (elemental2.dom.HTMLOptionElement) DomGlobal.document.createElement("option");
+                        ph.value = "";
+                        ph.textContent = "종료된 릴리즈 " + finishedStripRows.size() + "건…";
+                        ph.selected = !selectedIsFinished;
+                        histSel.appendChild(ph);
+                        for (JSONObject fr : finishedStripRows) {
+                            JSONObject r = obj(fr, "release");
+                            String rid = str(r, "release_id");
+                            String ver = str(r, "version");
+                            elemental2.dom.HTMLOptionElement opt = (elemental2.dom.HTMLOptionElement) DomGlobal.document.createElement("option");
+                            opt.value = rid;
+                            opt.textContent = (ver.isEmpty() ? rid : ver + " · " + rid) + " (" + releaseStateLabel(str(r, "state")) + ")";
+                            opt.selected = rid.equals(selectedGraphReleaseId);
+                            histSel.appendChild(opt);
+                        }
+                        histSel.addEventListener("change", evt -> {
+                            String nextId = histSel.value;
+                            if (nextId != null && !nextId.isEmpty() && !nextId.equals(selectedGraphReleaseId)) {
+                                selectedGraphReleaseId = nextId;
+                                refreshDetail[0].run();
+                            }
+                        });
+                        strip.appendChild(histSel);
+                    } else {
+                        for (JSONObject row : finishedStripRows) appendPill.accept(row);
                     }
                 }
 
@@ -3883,33 +3932,178 @@ public class Releases implements EntryPoint {
         String relLabel = relId + " (" + str(r, "version") + ")";
         HTMLElement c = cardIn(target, relId + " / " + str(r, "version"),
                 str(r, "title"), cardBadge, tone);
-        c.classList.add(stageAccentClass);
-        if (!str(r, "target_repo_id").isEmpty()) {
-            field(c, Labels.t("releases.target", "릴리즈 저장소"), str(r, "target_repo_id"));
+        c.classList.add(stageAccentClass, "rel-detail-card");
+
+        // 1. Primary & secondary actions at top of card (zero-scroll access)
+        boolean isFinalized = "released".equals(state) || "rolled_back".equals(state);
+        boolean inFlight = "deploying".equals(state) || "rolling_back".equals(state);
+        boolean rollbackFailed = "rollback_failed".equals(state);
+        boolean canEdit = canManage && !isFinalized && !inFlight && !rollbackFailed;
+        boolean canDeploy = canManage && isReady && canEdit && !stageDone && blockedUps.isEmpty();
+        boolean canRollback = canManage && canRevert && ("released".equals(state) || rollbackFailed);
+        boolean canVault = canManage && bool(row, "can_export_vault");
+        boolean canWiki = canManage && bool(row, "can_publish_wiki");
+        if (canEdit || canDeploy || canRollback || canVault || canWiki || (canManage && isFinalized)) {
+            HTMLElement topActions = add(c, "div", "");
+            topActions.className = "rel-detail-top-actions";
+            if (canDeploy) {
+                if (!cardStage.isEmpty()) {
+                    actionWithIcon(topActions, Labels.t("releases.deployStage", "이 스테이지 배포 실행"),
+                            () -> Host.deployReleaseStage(relId, relLabel + " [" + cardStage + "]", cardStage), true, Icons.ROCKET_SOLID, false);
+                } else {
+                    actionWithIcon(topActions, Labels.t("releases.s042", "배포 실행"),
+                            () -> Host.deployRelease(relId, relLabel), true, Icons.ROCKET_SOLID, false);
+                }
+            } else if (canRollback) {
+                actionWithIcon(topActions, Labels.t("releases.s043", "긴급 롤백 실행"),
+                        () -> Host.rollbackRelease(relId, relLabel), false, Icons.ROTATE_LEFT, false);
+            }
+            if (canEdit) {
+                textActionWithIcon(topActions, Labels.t("releases.s110", "계획 수정"), () -> {
+                    hydratedEditReleaseId = "";
+                    Host.go("/releases/" + URL.encodePathSegment(relId) + "/edit");
+                }, Icons.COMPASS_DRAFTING);
+            }
+            if (canManage && isFinalized) {
+                textAction(topActions, isArchived ? "아카이브 해제" : "아카이브", () -> setReleaseArchived(relId, !isArchived));
+            }
+            if (canVault) {
+                textActionWithIcon(topActions, Labels.t("releases.s055", "릴리즈 노트 (Obsidian)"),
+                        () -> Host.publishReleaseDoc(relId, "obsidian", ""), Icons.FILE_LINES);
+            }
+            if (canWiki) {
+                textActionWithIcon(topActions, Labels.t("releases.s056", "릴리즈 노트 (Confluence)"),
+                        () -> Host.publishReleaseDoc(relId, "confluence", ""), Icons.EXTERNAL_LINK);
+            }
         }
-        externalLinks(c, values(row, "external_links"));
-        renderReleasePRGate(c, relId, state, canManage, obj(row, "pr_report"));
-        renderCIReport(c, filterCIReportForStage(obj(row, "ci_report"), r, cardStage, !blockedUps.isEmpty()));
+
+        // 2. Single-row compact summary metric strip (repo · SHA · milestones + mini bar · date)
+        JSONObject dep = obj(r, "deployment");
+        String targetRepo = str(r, "target_repo_id");
+        String candSha = dep == null ? "" : str(dep, "candidate_sha").trim();
+        int msPassed = (int) num(ready, "milestones_passed");
+        int msTotal = (int) num(ready, "milestones_total");
+        String relDate = str(r, "release_date");
+
+        HTMLElement summaryStrip = add(c, "div", "");
+        summaryStrip.className = "rel-summary-strip";
+        if (!targetRepo.isEmpty()) {
+            HTMLElement repoChip = add(summaryStrip, "span", "");
+            repoChip.className = "rel-metric-chip";
+            add(repoChip, "span", Labels.t("releases.target", "저장소")).className = "rel-metric-k";
+            add(repoChip, "strong", targetRepo).className = "rel-metric-v";
+        }
+        if (!candSha.isEmpty()) {
+            String shortSha = candSha.length() > 8 ? candSha.substring(0, 8) : candSha;
+            HTMLElement shaBtn = add(summaryStrip, "button", "");
+            shaBtn.setAttribute("type", "button");
+            shaBtn.className = "rel-metric-chip rel-sha-copy";
+            shaBtn.setAttribute("title", "후보 커밋 SHA 복사: " + candSha);
+            add(shaBtn, "span", "SHA").className = "rel-metric-k";
+            HTMLElement shaCode = add(shaBtn, "code", shortSha);
+            shaCode.className = "rel-metric-v";
+            shaBtn.addEventListener("click", evt -> {
+                try {
+                    DomGlobal.navigator.clipboard.writeText(candSha);
+                    shaCode.textContent = "복사됨";
+                    DomGlobal.setTimeout(args -> shaCode.textContent = shortSha, 1200);
+                } catch (Exception ignored) { }
+            });
+        }
+        HTMLElement msChip = add(summaryStrip, "span", "");
+        msChip.className = "rel-metric-chip rel-metric-progress";
+        add(msChip, "span", Labels.t("releases.s040", "검증 관문")).className = "rel-metric-k";
+        add(msChip, "strong", msPassed + " / " + msTotal).className = "rel-metric-v";
+        HTMLElement miniBar = add(msChip, "span", "");
+        miniBar.className = "rel-mini-bar";
+        HTMLElement miniFill = add(miniBar, "span", "");
+        miniFill.className = "rel-mini-bar-fill";
+        int pct = msTotal > 0 ? Math.min(100, Math.round((msPassed * 100f) / msTotal)) : 0;
+        miniFill.style.setProperty("width", pct + "%");
+        if (!relDate.isEmpty()) {
+            HTMLElement dateChip = add(summaryStrip, "span", "");
+            dateChip.className = "rel-metric-chip";
+            add(dateChip, "span", Labels.t("releases.s041", "일정")).className = "rel-metric-k";
+            add(dateChip, "strong", relDate).className = "rel-metric-v";
+        }
+
+        // 3. Deduplicated external links (omit PR/CI links already shown in PR gate & CI report)
+        JSONObject prReport = obj(row, "pr_report");
+        JSONObject stageCIReport = filterCIReportForStage(obj(row, "ci_report"), r, cardStage, !blockedUps.isEmpty());
+        boolean hasPRGate = prReport != null && !objects(prReport, "pull_requests").isEmpty();
+        boolean hasCIReport = stageCIReport != null && !objects(stageCIReport, "checks").isEmpty();
+        List<JSONValue> filteredLinks = new ArrayList<>();
+        for (JSONValue lv : values(row, "external_links")) {
+            JSONObject lo = lv != null && lv.isObject() != null ? lv.isObject() : null;
+            if (lo == null) continue;
+            String kind = str(lo, "kind");
+            if (hasPRGate && "pr".equals(kind)) continue;
+            if (hasCIReport && "ci".equals(kind)) continue;
+            filteredLinks.add(lv);
+        }
+        if (!filteredLinks.isEmpty()) {
+            externalLinks(c, filteredLinks);
+        }
+
+        // 4. Compact blockers panel (max 3 shown + toggle; clicking jumps to matching kanban milestone)
+        List<String> blockerTexts = new ArrayList<>();
+        for (JSONValue item : values(ready, "blockers")) {
+            if (item != null && item.isString() != null) {
+                String txt = item.isString().stringValue().trim();
+                if (!txt.isEmpty()) blockerTexts.add(txt);
+            }
+        }
+        if (!blockerTexts.isEmpty()) {
+            HTMLElement bPanel = add(c, "div", "");
+            bPanel.className = "rel-blocker-panel";
+            HTMLElement bHead = add(bPanel, "div", "");
+            bHead.className = "rel-blocker-head";
+            add(bHead, "strong", "차단 사유 " + blockerTexts.size() + "건").className = "rel-blocker-title";
+            HTMLElement bList = add(bPanel, "div", "");
+            bList.className = "rel-blocker-list";
+            final int maxVisibleBlockers = 3;
+            List<HTMLElement> extraItems = new ArrayList<>();
+            for (int bi = 0; bi < blockerTexts.size(); bi++) {
+                final String bText = blockerTexts.get(bi);
+                HTMLElement bItem = add(bList, "button", "");
+                bItem.setAttribute("type", "button");
+                bItem.className = "rel-blocker-item";
+                if (bi >= maxVisibleBlockers) {
+                    bItem.setAttribute("hidden", "");
+                    extraItems.add(bItem);
+                }
+                add(bItem, "span", "•").className = "rel-blocker-bullet";
+                add(bItem, "span", bText).className = "rel-blocker-text";
+                add(bItem, "span", "이동 ↗").className = "rel-blocker-jump";
+                bItem.addEventListener("click", evt -> focusMilestoneFromBlocker(relId, bText));
+            }
+            if (!extraItems.isEmpty()) {
+                HTMLElement moreBtn = add(bHead, "button", "외 " + extraItems.size() + "건 더 보기");
+                moreBtn.setAttribute("type", "button");
+                moreBtn.className = "rel-blocker-more-btn";
+                final boolean[] expanded = {false};
+                moreBtn.addEventListener("click", evt -> {
+                    expanded[0] = !expanded[0];
+                    for (HTMLElement ex : extraItems) {
+                        if (expanded[0]) ex.removeAttribute("hidden");
+                        else ex.setAttribute("hidden", "");
+                    }
+                    moreBtn.textContent = expanded[0] ? "접기" : ("외 " + extraItems.size() + "건 더 보기");
+                });
+            }
+        }
+
+        // 5. Progressive-disclosure PR gate, CI, GitOps, Canary, Published Docs
+        renderReleasePRGate(c, relId, state, canManage, prReport);
+        renderCIReport(c, stageCIReport);
         renderGitOpsReport(c, obj(row, "gitops_report"));
-        JSONObject rollout = obj(obj(r, "deployment"), "rollout");
+        JSONObject rollout = obj(dep, "rollout");
         if (rollout != null && !str(rollout, "error").isEmpty()) add(c, "blockquote", str(rollout, "error"));
         renderCanaryReport(c, obj(row, "canary_report"));
         renderPublishedDocs(c, values(row, "published_docs"));
-        String deployStatusText = stageDone ? "배포 완료"
-                : (!blockedUps.isEmpty() ? "선행 스테이지 대기 (" + String.join(", ", blockedUps) + ")"
-                : (isReady ? Labels.t("releases.s009", "준비 완료") : Labels.t("releases.s029", "대기")));
-        field(c, Labels.t("releases.s039", "배포 상태"), deployStatusText);
-        field(c, Labels.t("releases.s040", "검증 관문"), str(ready, "milestones_passed") + " / " + str(ready, "milestones_total"));
-        progress(c, num(ready, "milestones_passed"), num(ready, "milestones_total"));
-        field(c, Labels.t("releases.s041", "릴리즈 일정"), str(r, "release_date"));
-        for (JSONValue item : values(ready, "blockers")) {
-            if (item.isString() != null) add(c, "blockquote", item.isString().stringValue());
-        }
+
+        // 6. Production deploy approval request (auto-open ONLY when all stage milestones passed)
         if (canManage) {
-            boolean isFinalized = "released".equals(state) || "rolled_back".equals(state);
-            boolean inFlight = "deploying".equals(state) || "rolling_back".equals(state);
-            boolean rollbackFailed = "rollback_failed".equals(state);
-            JSONObject dep = obj(r, "deployment");
             JSONObject cardStageObj = cardStage.isEmpty() ? null : stageById.get(cardStage);
             String cardStageEnv = cardStageObj != null ? str(cardStageObj, "default_environment").trim() : (dep == null ? "" : str(dep, "environment").trim());
             boolean isProdCardStage = cardStageEnv.isEmpty() || "production".equals(cardStageEnv) || "prod".equals(cardStageEnv);
@@ -3925,11 +4119,15 @@ public class Releases implements EntryPoint {
 
                 HTMLElement dBox = add(c, "details", "");
                 dBox.className = "inquiry-box deploy-request-box";
-                dBox.setAttribute("open", "");
+                boolean allStageMilestonesPassed = msTotal > 0 && msPassed >= msTotal;
+                if (allStageMilestonesPassed) {
+                    dBox.setAttribute("open", "");
+                }
                 HTMLElement dSum = add(dBox, "summary", "");
                 dSum.className = "form-summary";
                 Icons.inline(dSum, Icons.ROCKET_SOLID);
-                add(dSum, "span", Labels.t("releases.s078", "운영 배포 승인 요청"));
+                add(dSum, "span", Labels.t("releases.s078", "운영 배포 승인 요청")
+                        + (allStageMilestonesPassed ? "" : " (검증 관문 " + msPassed + "/" + msTotal + ")"));
 
                 HTMLElement dGrid = add(dBox, "div", "");
                 dGrid.className = "form-grid";
@@ -3949,43 +4147,34 @@ public class Releases implements EntryPoint {
                 }, true, Icons.ROCKET_SOLID, false);
                 reqBtn.classList.add("request-deploy-btn");
             }
-            boolean canEdit = !isFinalized && !inFlight && !rollbackFailed;
-            boolean canDeploy = isReady && canEdit;
-            boolean canRollback = canRevert && ("released".equals(state) || rollbackFailed);
-            boolean canVault = bool(row, "can_export_vault");
-            boolean canWiki = bool(row, "can_publish_wiki");
-            if (canEdit || canDeploy || canRollback || canVault || canWiki || isFinalized) {
-                divider(c);
-                HTMLElement controls = add(c, "footer", "");
-                controls.className = "rel-detail-footer";
-                if (canEdit) {
-                    textActionWithIcon(controls, Labels.t("releases.s110", "계획 수정"), () -> {
-                        hydratedEditReleaseId = "";
-                        Host.go("/releases/" + URL.encodePathSegment(relId) + "/edit");
-                    }, Icons.COMPASS_DRAFTING);
-                }
-                if (isFinalized) {
-                    textAction(controls, isArchived ? "아카이브 해제" : "아카이브", () -> setReleaseArchived(relId, !isArchived));
-                }
-                if (canVault) {
-                    textActionWithIcon(controls, Labels.t("releases.s055", "릴리즈 노트 (Obsidian)"),
-                            () -> Host.publishReleaseDoc(relId, "obsidian", ""), Icons.FILE_LINES);
-                }
-                if (canWiki) {
-                    textActionWithIcon(controls, Labels.t("releases.s056", "릴리즈 노트 (Confluence)"),
-                            () -> Host.publishReleaseDoc(relId, "confluence", ""), Icons.EXTERNAL_LINK);
-                }
-                if (canDeploy && !stageDone && blockedUps.isEmpty()) {
-                    if (!cardStage.isEmpty()) {
-                        actionWithIcon(controls, Labels.t("releases.deployStage", "이 스테이지 배포 실행"), () -> Host.deployReleaseStage(relId, relLabel + " [" + cardStage + "]", cardStage), true, Icons.ROCKET_SOLID, false);
-                    } else {
-                        actionWithIcon(controls, Labels.t("releases.s042", "배포 실행"), () -> Host.deployRelease(relId, relLabel), true, Icons.ROCKET_SOLID, false);
-                    }
-                } else if (canRollback) {
-                    actionWithIcon(controls, Labels.t("releases.s043", "긴급 롤백 실행"), () -> Host.rollbackRelease(relId, relLabel), false, Icons.ROTATE_LEFT, false);
-                }
+        }
+    }
+
+    private void focusMilestoneFromBlocker(String relId, String blockerText) {
+        if (blockerText == null || blockerText.isEmpty()) return;
+        elemental2.dom.NodeList<Element> cards = DomGlobal.document.querySelectorAll("[data-milestone-key]");
+        HTMLElement matched = null;
+        for (int i = 0; i < cards.length; i++) {
+            HTMLElement el = (HTMLElement) cards.getAt(i);
+            String key = el.getAttribute("data-milestone-key");
+            String title = el.getAttribute("data-milestone-title");
+            if (key == null || !key.startsWith(relId + ":")) continue;
+            String msId = key.substring(relId.length() + 1);
+            if ((!title.isEmpty() && blockerText.contains(title)) || (!msId.isEmpty() && blockerText.contains(msId))) {
+                matched = el;
+                break;
             }
         }
+        if (matched == null && blockerText.contains("PR")) {
+            Element prBox = DomGlobal.document.querySelector(".release-pr-gate-box");
+            if (prBox instanceof HTMLElement) matched = (HTMLElement) prBox;
+        }
+        if (matched == null) return;
+        final HTMLElement targetEl = matched;
+        targetEl.scrollIntoView();
+        targetEl.classList.remove("is-blocker-focus");
+        DomGlobal.setTimeout(args -> targetEl.classList.add("is-blocker-focus"), 10);
+        DomGlobal.setTimeout(args -> targetEl.classList.remove("is-blocker-focus"), 1900);
     }
 
     private void renderReleasePRGate(HTMLElement card, String relId, String relState, boolean canManage, JSONObject prRep) {
@@ -3999,20 +4188,17 @@ public class Releases implements EntryPoint {
         boolean deployable = !"released".equals(relState) && !"rolled_back".equals(relState)
                 && !"deploying".equals(relState) && !"rolling_back".equals(relState);
 
-        HTMLElement box = add(card, "div", "");
-        box.className = "inquiry-box release-pr-gate-box";
-        box.style.setProperty("margin", "8px 0");
-        box.style.setProperty("padding", "10px 12px");
+        HTMLElement box = add(card, "details", "");
+        box.className = "inquiry-box release-pr-gate-box" + (allMerged ? " is-all-merged" : "");
+        if (!allMerged) {
+            box.setAttribute("open", "");
+        }
 
-        HTMLElement head = add(box, "div", "");
-        head.style.setProperty("display", "flex");
-        head.style.setProperty("align-items", "center");
-        head.style.setProperty("justify-content", "space-between");
-        head.style.setProperty("gap", "8px");
-        head.style.setProperty("flex-wrap", "wrap");
+        HTMLElement head = add(box, "summary", "");
+        head.className = "release-pr-gate-summary";
 
         String summaryBadge = allMerged
-                ? Labels.t("releases.prAllMerged", "PR 모두 머지됨") + " (" + mergedCount + "/" + prs.size() + ")"
+                ? "✓ " + Labels.t("releases.prAllMerged", "PR 모두 머지됨") + " (" + mergedCount + "/" + prs.size() + ")"
                 : Labels.t("releases.prOpenCount", "미머지 PR") + " " + openCount + "건"
                     + (conflictCount > 0 ? " · 충돌 " + conflictCount + "건" : "");
         HTMLElement title = add(head, "strong", Labels.t("releases.prGateTitle", "포함 케이스 PR 머지 게이트") + " — " + summaryBadge);
@@ -4024,6 +4210,7 @@ public class Releases implements EntryPoint {
                     () -> Host.mergeReleasePRs(relId, 0, "squash", openCount + "건 일괄 머지"),
                     true, Icons.CODE_BRANCH, false);
             mergeAllBtn.id = "merge-all-prs-btn";
+            mergeAllBtn.addEventListener("click", evt -> evt.stopPropagation());
         }
 
         HTMLElement list = add(box, "div", "");
