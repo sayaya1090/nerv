@@ -769,7 +769,9 @@
         const usage = tail.cache_usage ?? run.cache_usage;
         if (run.latest_output === tail.latest_output && run.output_headline === tail.output_headline &&
             run.tokens_used === used && run.cache_usage?.input_tokens === usage?.input_tokens &&
-            run.cache_usage?.read_tokens === usage?.read_tokens) continue;
+            run.cache_usage?.read_tokens === usage?.read_tokens &&
+            run.cache_usage?.output_tokens === usage?.output_tokens &&
+            run.cache_usage?.last_input_tokens === usage?.last_input_tokens) continue;
         Object.assign(run, {latest_output:tail.latest_output, output_headline:tail.output_headline,
           updated_at:tail.updated_at, tokens_used:used, cache_usage:usage});
         changed = true;
@@ -3292,7 +3294,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const raw = run.latest_output || "";
     const usage = run.cache_usage || msg.cacheUsage;
     if (!fresh && msg.liveOutput === raw && msg.liveHeadline === run.output_headline &&
-        msg.cacheUsage?.input_tokens === usage?.input_tokens && msg.cacheUsage?.read_tokens === usage?.read_tokens) return;
+        msg.cacheUsage?.input_tokens === usage?.input_tokens && msg.cacheUsage?.read_tokens === usage?.read_tokens &&
+        msg.cacheUsage?.output_tokens === usage?.output_tokens &&
+        msg.cacheUsage?.last_input_tokens === usage?.last_input_tokens) return;
     const stream = parseLiveRunStream(raw);
     Object.assign(msg, {liveOutput:raw, liveHeadline:run.output_headline,
       text:stream.text || run.output_headline || (run.case_id ? `${run.case_id} 처리 중입니다...` : "응답을 정리하는 중입니다..."),
@@ -4784,6 +4788,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
 
   function fmtCompactTok(n) {
     const v = Math.max(0, Math.round(Number(n) || 0));
+    if (v >= 1000000) return `${(v / 1000000).toFixed(1).replace(/\.0$/, "")}M`;
     if (v >= 100000) return `${Math.round(v / 1000)}k`;
     if (v >= 10000) return `${(v / 1000).toFixed(1).replace(/\.0$/, "")}k`;
     if (v >= 1000) return `${(v / 1000).toFixed(1)}k`;
@@ -4806,26 +4811,21 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       parts.push(`컨텍스트 ${fmtCompactTok(lastIn)}`);
       if (out > 0) parts.push(`출력 ${fmtCompactTok(out)}`);
       if (cachePct > 0) parts.push(`캐시 ${cachePct}%`);
-    } else if (read > 0) {
-      parts.push(`신규 ${fmtCompactTok(uncached)}`);
-      if (out > 0) parts.push(`출력 ${fmtCompactTok(out)}`);
-      parts.push(`캐시 ${cachePct}%`);
     } else {
-      if (inp > 0) parts.push(`입력 ${fmtCompactTok(inp)}`);
+      if (inp > 0) parts.push(`누적 입력 ${fmtCompactTok(inp)}`);
       if (out > 0) parts.push(`출력 ${fmtCompactTok(out)}`);
+      if (cachePct > 0) parts.push(`캐시 ${cachePct}%`);
     }
 
     const tip = [];
-    if (lastIn > 0) tip.push(`현재 컨텍스트: ${lastIn.toLocaleString()} tok`);
-    if (read > 0) {
-      tip.push(`신규 입력(비캐시): ${uncached.toLocaleString()} tok`);
-      tip.push(`캐시 재사용: ${read.toLocaleString()} tok (${cachePct}%)`);
-    } else if (inp > 0 && lastIn === 0) {
-      tip.push(`입력: ${inp.toLocaleString()} tok`);
-    }
+    if (lastIn > 0) tip.push(`현재 컨텍스트(마지막 스텝): ${lastIn.toLocaleString()} tok`);
     if (out > 0) tip.push(`응답 출력: ${out.toLocaleString()} tok`);
-    if (inp > 0 && lastIn > 0 && inp > lastIn) {
-      tip.push(`전체 스텝 누적 입력: ${inp.toLocaleString()} tok`);
+    if (inp > 0 && (lastIn === 0 || inp > lastIn)) {
+      tip.push(`이번 턴 누적 입력(스텝 합계): ${inp.toLocaleString()} tok`);
+    }
+    if (read > 0) {
+      tip.push(`캐시 재사용: ${read.toLocaleString()} tok (${cachePct}%)`);
+      tip.push(`비캐시 신규 입력(누적): ${uncached.toLocaleString()} tok`);
     }
     return {label: parts.join(" / "), tooltip: tip.join("\n")};
   }

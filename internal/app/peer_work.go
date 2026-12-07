@@ -860,6 +860,10 @@ func (s *Service) withCasePeers(ctx context.Context, c *caseflow.Case, seat arch
 			measuredCache = true
 			cache.InputTokens += out.CacheUsage.InputTokens
 			cache.ReadTokens += out.CacheUsage.ReadTokens
+			cache.OutputTokens += out.CacheUsage.OutputTokens
+			if out.CacheUsage.LastInputTokens > 0 {
+				cache.LastInputTokens = out.CacheUsage.LastInputTokens
+			}
 		}
 		if measuredCache {
 			value := cache

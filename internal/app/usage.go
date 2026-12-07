@@ -119,6 +119,7 @@ func (s *Service) ComputeUsageProjection(ctx context.Context, readerZone zone.Zo
 		}
 		proj.CacheUsage.InputTokens += u.InputTokens
 		proj.CacheUsage.ReadTokens += u.ReadTokens
+		proj.CacheUsage.OutputTokens += u.OutputTokens
 	}
 	seats, err := s.ListSeats(ctx, readerZone)
 	if err != nil {

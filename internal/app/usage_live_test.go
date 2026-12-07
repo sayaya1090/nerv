@@ -107,3 +107,45 @@ func TestUsageProjectionIncludesAutonomousOutputsAndLiveActiveRunTokens(t *testi
 		t.Fatalf("unexpected completed BySeat: %+v", doneProj.BySeat)
 	}
 }
+
+func TestUpdateActiveRunUsageTracksLastInputAndOutputChanges(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	st, err := jsonl.New(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(st, nil)
+	svc.stateRoot = root
+
+	runCtx, finishRun := svc.registerActiveRun(ctx, ActiveRunInfo{
+		RunID:    "run-ctx-1",
+		CaseID:   "CASE-CTX-1",
+		TaskID:   "case_solve",
+		SeatID:   "agy",
+		Delegate: "agy",
+		Zone:     zone.Secure,
+		Mode:     "execute",
+	})
+	defer finishRun()
+
+	port.ReportLiveUsage(runCtx, 50000, &port.CacheUsage{InputTokens: 48000, ReadTokens: 40000, OutputTokens: 200, LastInputTokens: 22000})
+	// Even when InputTokens/ReadTokens stay the same, updated LastInputTokens/OutputTokens must propagate.
+	port.ReportLiveUsage(runCtx, 50000, &port.CacheUsage{InputTokens: 48000, ReadTokens: 40000, OutputTokens: 450, LastInputTokens: 26000})
+
+	runs := svc.ListActiveRuns(zone.Secure)
+	if len(runs) != 1 || runs[0].CacheUsage == nil {
+		t.Fatalf("expected active run with CacheUsage, got %+v", runs)
+	}
+	cu := runs[0].CacheUsage
+	if cu.LastInputTokens != 26000 || cu.OutputTokens != 450 || cu.InputTokens != 48000 {
+		t.Fatalf("unexpected active run CacheUsage: %+v", cu)
+	}
+	proj, err := svc.ComputeUsageProjection(ctx, zone.Secure)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if proj.CacheUsage == nil || proj.CacheUsage.OutputTokens != 450 {
+		t.Fatalf("expected projection OutputTokens=450, got %+v", proj.CacheUsage)
+	}
+}

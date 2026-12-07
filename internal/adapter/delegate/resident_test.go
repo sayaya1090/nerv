@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/sayaya1090/nerv/internal/core/zone"
+	"github.com/sayaya1090/nerv/internal/port"
 	"net"
 	"os"
 	"os/exec"
@@ -71,8 +72,51 @@ func TestAgyUsageStartsAtTurnOffset(t *testing.T) {
 		t.Fatal(err)
 	}
 	usage := agyTranscriptUsage(path, int64(len(old)))
-	if usage == nil || usage.InputTokens != 100 || usage.ReadTokens != 80 {
+	if usage == nil || usage.InputTokens != 100 || usage.ReadTokens != 80 || usage.LastInputTokens != 100 {
 		t.Fatalf("usage = %+v", usage)
+	}
+}
+
+func TestResidentClaudeLiveUsageTracksLastInputAndOutput(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	d := NewCLIDelegate(Config{Harness: "claude", WorkerContext: ctx})
+	defer d.CloseWorkers()
+	home := t.TempDir()
+	start := func(w *consultWorker) error {
+		cmd := exec.Command("sh", "-c", `while IFS= read -r turn; do
+ printf '{"type":"assistant","message":{"id":"m1","usage":{"input_tokens":500,"cache_creation_input_tokens":1500,"cache_read_input_tokens":10000,"output_tokens":120}}}\n'
+ printf '{"type":"assistant","message":{"id":"m2","usage":{"input_tokens":400,"cache_creation_input_tokens":600,"cache_read_input_tokens":14000,"output_tokens":230}}}\n'
+ printf '{"type":"result","result":"ok","usage":{"input_tokens":900,"cache_creation_input_tokens":2100,"cache_read_input_tokens":24000,"output_tokens":350}}\n'
+done`)
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		return d.serveResident(w, cmd, "", home, nil)
+	}
+	var live []*port.CacheUsage
+	turnCtx := port.WithLiveUsage(ctx, func(_ int, cu *port.CacheUsage) {
+		if cu != nil {
+			cp := *cu
+			live = append(live, &cp)
+		}
+	})
+	out, err := d.consultResident(turnCtx, home, [32]byte{}, residentTurn{id: "run-live", prompt: "hello"}, false, start)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(live) < 2 {
+		t.Fatalf("expected >=2 live usage reports, got %d", len(live))
+	}
+	// Step 1: 500+1500+10000 = 12000
+	if live[0].LastInputTokens != 12000 || live[0].OutputTokens != 120 {
+		t.Fatalf("step 1 live usage = %+v", live[0])
+	}
+	// Step 2: cumulative input 27000, last step context 15000, cumulative output 350
+	if live[1].InputTokens != 27000 || live[1].LastInputTokens != 15000 || live[1].OutputTokens != 350 {
+		t.Fatalf("step 2 live usage = %+v", live[1])
+	}
+	// Final output: cumulative input 27000, last step context preserved at 15000 (not 27000), output 350
+	if out.CacheUsage == nil || out.CacheUsage.LastInputTokens != 15000 || out.CacheUsage.OutputTokens != 350 || out.CacheUsage.InputTokens != 27000 {
+		t.Fatalf("final output CacheUsage = %+v", out.CacheUsage)
 	}
 }
 
