@@ -90,7 +90,7 @@
   3. 선행 스테이지(`upstream_targets`)가 지정된 스테이지는 선행 스테이지의 배포가 완료되어야 승격 배포할 수 있습니다.
   4. 배포 스크립트나 워크플로 수정처럼 선행 스테이지와 무관한 변경은 전체 릴리즈 계획을 초기화하지 않고 **CI/스크립트 카드의 재실행**(`POST /api/releases/{releaseID}/tests`) 또는 편집 화면의 **`초기화 시작 스테이지` (`reset_from_stage`)**로 해당 스테이지부터만 부분 재검증할 수 있습니다. 범용 **`script` 모드** 관문은 선행 스테이지 완료로 해당 스테이지가 열릴 때 저장소 상대 경로 스크립트를 자동 실행하며(`NERV_RELEASE_ID`, `NERV_VERSION`, `NERV_STAGE_ID`, `NERV_CANDIDATE_SHA`, `NERV_ROLLBACK_REF`, `NERV_REPO_DIR`, `NERV_MILESTONE_ID`, `NERV_RECEIPT_PATH` 주입), `detached: true` 스크립트는 독립 프로세스 그룹으로 실행해 영수증 파일 기반으로 결과를 반영합니다.
   5. 각 검증 관문 카드(수동 및 CI 자동 모두)는 트렐로형 상세 모달에서 라벨, 마감일, 담당자, 인터랙티브 체크리스트, 댓글, 링크/파일 첨부를 관리할 수 있으며, 첨부 파일 및 CI `publish_artifact` 산출물은 산출물 허브(`/hub`)에 자동 등록됩니다.
-  6. 종결된 릴리즈(`released`/`rolled_back`)를 아카이브(`POST /api/releases/{releaseID}/archive`)하면 연결된 모든 케이스·이슈·피드백이 함께 아카이브(및 복원)되며, 케이스를 아카이브하거나 외부 PR/이슈가 닫히면 연결된 이슈와 피드백도 연쇄 아카이브/`closed`로 정리됩니다.
+  6. 종결된 릴리즈(`released`/`rolled_back`)를 아카이브(`POST /api/releases/{releaseID}/archive`)하면 연결된 모든 케이스·이슈·피드백이 함께 아카이브(및 복원)되며, 미종결 릴리즈(`planning`/`testing`/`ready_for_deploy`)는 연결 케이스·이슈를 유지한 채 단독 아카이브(백그라운드 CI 워처·영수증 정산·자동 승격 제외)할 수 있습니다(`deploying`/`rolling_back`은 차단). 케이스를 아카이브하거나 외부 PR/이슈가 닫히면 연결된 이슈와 피드백도 연쇄 아카이브/`closed`로 정리됩니다.
   7. 케이스의 자동 PR(`nerv/case-*`), `Case.PullRequests`에 기록된 PR, 또는 기존 케이스 ID를 참조하는 PR은 외부 피드백/신규 이슈로 중복 수집되지 않습니다.
 - **GitHub 거버넌스 MCP 도구**:
   - `nerv_github_issue_comment`, `nerv_github_issue_update`, `nerv_github_pr_inspect`, `nerv_github_pr_review`는 워크스페이스 범위와 `allow_outbound_push` 정책 안에서만 동작합니다.

@@ -119,10 +119,34 @@ classDiagram
         +bool ExternallyClosed
     }
 
+    class Workspace {
+        +String ID
+        +String Name
+        +String Description
+        +String[] Repositories
+        +String[] Seats
+        +String[] Connectors
+    }
+
+    class Project {
+        +String ProjectID
+        +String WorkspaceID
+        +String RepoID
+        +Zone Zone
+        +String[] UpstreamTargets
+        +String DefaultEnvironment
+        +String CIConnector
+        +ProjectMilestoneSpec[] Milestones
+    }
+
     class Release {
         +String ReleaseID
+        +String ProjectID
+        +String WorkspaceID
         +String Version
         +ReleaseState State
+        +String[] TargetIDs
+        +Map~String,ReleaseState~ StageStates
         +String FreezeDate
         +String ReleaseDate
         +String[] IncludedCases
@@ -132,6 +156,8 @@ classDiagram
         +CheckReadiness(issues, resolvedDecisions) ReadinessReport
     }
 
+    Workspace "1" --> "*" Project : scopes stages
+    Project "1" --> "*" Release : configures
     ArchetypeSpec "1" <-- "*" Seat : provisions
     Seat "1" *-- "1" RoleDossier : owns
     Seat "1" ..> "1" EndpointProfile : bound to
@@ -248,3 +274,14 @@ classDiagram
     AllowlistExecutor ..|> RunnerExecutor
     CLIDelegate ..|> DelegateAdapter
 ```
+
+---
+
+## 3. 패키지 계층 맵 (2026-12-08 기준)
+
+| 계층 | 패키지 | 핵심 책임 |
+|---|---|---|
+| **Core (`internal/core/*`)** | `archetype`, `caseflow`, `delivery`, `dossier`, `forecast`, `ledger`, `pact`, `telemetry`, `workspace`, `zone` | 외부 의존성 없는 순수 도메인 모델·상태머신·검증·예측·구역 규칙 |
+| **Port (`internal/port`)** | `port.go`, `github.go`, `peer.go`, `remote.go` | `LedgerStore`, `ArtifactStore`, `CellProvider`, `RunnerExecutor`, `DelegateAdapter`, `ExternalConnector`, `RemotePeers` 인터페이스 |
+| **Application (`internal/app`)** | `Service` (`delivery.go`, `archive_cascade.go`, `release_tests.go`, `release_scripts.go`, `case_autonomous.go`, `pipeline.go`, `steering.go`, `issue_seat_ops.go` 등) | 케이스 자율 수행, Pact 실행, 다중 스테이지 릴리즈·자동 승격·스크립트 마일스톤, 연쇄/단독 아카이브, 피어 위임 오케스트레이션 |
+| **Adapter (`internal/adapter/*`)** | `cell`, `config`(`toml.go`, `toml_parse.go`), `connector`, `declass`, `delegate`, `engine`, `nodecatalog`, `peermcp`, `runner`, `store`, `web`(`server.go`, `server_cases.go`, `server_releases.go`, `server_seats.go`, `server_settings.go`, `projects.go`, `workspaces.go`, `handoff.go`, `identity.go`, `stream.go`), `webcred` | Git worktree, TOML 설정, 외부 커넥터 11종, OS 샌드박스/CLI 하네스, mTLS 원격 노드 카탈로그, 피어 MCP, JSONL 저장소, Go BFF + WebSocket 웹 서버 |

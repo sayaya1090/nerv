@@ -421,3 +421,11 @@ NERV가 Jira/GitHub Issues/Confluence 같은 범용 트래커나 위키의 편�
 | **v0.3 — `handbook` 기반 GWT 멀티모듈 웹 콘솔 & Stage 2 몬테카를로 ETA** | - `clients/web/ui`(`nerv-bridge`, `ui-components`, `shell-ui` 외 화면 모듈 8종: `inbox`, `cases`, `hub`, `seats`, `releases`, `agents`, `cost`, `settings`) + `cmd/nerv-web` Go BFF 단일 WebSocket(`/api/stream`) 서빙 (레거시 `/api/events` SSE 제거)<br/>- 다크/라이트 테마, 한/영 언어팩, 실시간 `Doctor` 진단 및 `nerv.toml` 설정 편집, Playwright E2E(`console.cjs`, `demo-smoke.cjs`) 및 몬테카를로 `P50/P85` ETA | **구현 완료** |
 | **v0.4 — MSA 2-루프 자가개선, 경쟁 실행, 11종 외부 거버넌스 및 상시 스케줄러** | - `Stale` 산출물 점검(`nerv hub triage-stale`), Loop 1 자동 채택/폐기 루프, Loop 2 `Expand → Migrate → Contract`(`contract_retire`) 집행기, 상시 백그라운드 스케줄러(`[scheduler]`: `connector_sync`, `idle_dream`, `stale_triage`)<br/>- 정량 지표 경쟁 실행(`fan_out` + `winner_metric`) 및 11종 외부 트래커/CI/GitOps(Argo CD)/카나리(Prometheus)/문서(Confluence/Obsidian 양방향 발행) 연동 | **구현 완료** |
 | **v0.5 — OpenCode 5대 런타임, 단일 바이너리 내장 콘솔, 다중 이슈 종결 및 결정 전 실행 제어** | - `opencode` 5번째 에이전트 런타임 통합(`opencode serve` 샌드박스 사이드카 및 프록시/`auth_env` 인증 분리) 및 `make install` 단일 바이너리(`go:embed`) 웹 콘솔 내장 서빙<br/>- 다중 이슈 일괄 케이스 생성/연결(`open → secure` 교차 케이스 ID 비노출 분리 저장), 에이전트 댓글 기반 이슈/GitLab MR 종결, 담당 에이전트에게 질문(멀티세션) 및 결정 전 추가 지시 보내기/실행 중단(`SteerCase`) | **구현 완료** |
+
+
+---
+
+## 11. 최근 구조 정비 및 아카이브 불변식 (`v0.9.0` 기준)
+
+- **모듈 경계 정비 (`CASE-69`)**: `internal/adapter/config/toml.go`의 대형 파서를 섹션별 메서드(`toml_parse.go`)로 분리하고, `internal/app/delivery.go`의 결정 소비/취소 리플레이를 단일 헬퍼로 통합했으며, `internal/adapter/web/server.go`를 핵심 라우팅/인증(`server.go`)과 도메인별 핸들러(`server_cases.go`, `server_releases.go`, `server_seats.go`, `server_settings.go`)로 분리했습니다.
+- **미종결 릴리즈 단독 아카이브 (`CASE-66`)**: `SetReleaseArchived`는 실제 배포·롤백 진행 중인 `deploying`/`rolling_back` 상태만 차단하며, 미종결 릴리즈(`planning`/`testing`/`ready_for_deploy`)를 아카이브할 때는 후속 릴리즈에 포함될 수 있는 연결 케이스·이슈를 보호하기 위해 연쇄 아카이브를 건너뛰고 해당 릴리즈만 단독 아카이브하며 CI 워처·영수증 정산·자동 승격 대상에서 제외합니다. 종결된 릴리즈(`released`/`rolled_back`)는 기존 연쇄 아카이브를 유지합니다.
