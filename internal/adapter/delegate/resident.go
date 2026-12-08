@@ -334,9 +334,10 @@ func (d *CLIDelegate) serveResident(w *consultWorker, cmd *exec.Cmd, socketDir, 
 		}
 		var raw, native string
 		var needsInput bool
+		var handledLiveQuestion bool
 		var questionText string
 		if d.cfg.Harness == "magi" {
-			raw, native, needsInput, err = daemon.turn(ctx, t.prompt, w.writeSession, emit, t.question, onSubmitted)
+			raw, native, needsInput, handledLiveQuestion, err = daemon.turn(ctx, t.prompt, w.writeSession, emit, t.question, &questionText, onSubmitted)
 		} else {
 			raw, native, needsInput, err = claudeTurn(in, stream, t.prompt, emit, &questionText, onSubmitted)
 		}
@@ -350,8 +351,11 @@ func (d *CLIDelegate) serveResident(w *consultWorker, cmd *exec.Cmd, socketDir, 
 			if d.cfg.Harness == "claude" && out.CacheUsage != nil && lastClaudeStepIn > 0 {
 				out.CacheUsage.LastInputTokens = lastClaudeStepIn
 			}
+			if questionText == "" {
+				questionText = harnessQuestionText(raw)
+			}
 			out.QuestionText = zone.RedactSecrets(questionText, secrets...)
-			out.NeedsUserInput = needsInput || ((t.question == nil || d.cfg.Harness != "magi") && DetectHarnessUserInputRequest(raw))
+			out.NeedsUserInput = needsInput || (!handledLiveQuestion && DetectHarnessUserInputRequest(raw))
 			out.Text = zone.RedactSecrets(out.Text, secrets...)
 			if msg := ExtractHarnessErrorMessage(d.cfg.Harness, raw); msg != "" && out.Text == "" {
 				if msg == errHeadlessCommandDenied.Error() {
