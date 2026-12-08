@@ -92,7 +92,7 @@ func (s *Server) cluster(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, 500, "cannot load agents")
 		return
 	}
-	local := nodecatalog.Node{Zone: z, Online: true}
+	local := nodecatalog.Node{Zone: z, Protocol: "a2a", Online: true}
 	states := s.svc.SeatRuntimeStates(z, s.svc.ListActiveRuns(z))
 	for _, seat := range seats {
 		if seat.Zone == z {

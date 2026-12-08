@@ -541,8 +541,14 @@ func (p *tomlParser) applyDelegateField(key, val string, lineNo int) error {
 		return fmt.Errorf("%s:%d: %w", p.path, lineNo, err)
 	}
 	switch key {
+	case "protocol":
+		dp.Protocol = strings.ToLower(strings.TrimSpace(s))
 	case "binary":
 		dp.Binary = strings.TrimSpace(s)
+	case "a2a_url":
+		dp.A2AURL = strings.TrimSpace(s)
+	case "auth_env":
+		dp.AuthEnv = strings.TrimSpace(s)
 	case "model":
 		dp.Model = strings.TrimSpace(s)
 	case "model_family":

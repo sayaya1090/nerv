@@ -32,10 +32,12 @@ type Handoff struct {
 	PeerPin    string `json:"peer_pin,omitempty"`
 
 	port.RemoteRequest
-	Node string `json:"node"`
+	Node     string `json:"node"`
 	Receipt
-	Actor string `json:"actor,omitempty"`
-	Draft string `json:"draft,omitempty"`
+	A2AState string `json:"a2a_state,omitempty"`
+	Protocol string `json:"protocol,omitempty"`
+	Actor    string `json:"actor,omitempty"`
+	Draft    string `json:"draft,omitempty"`
 }
 type handoffs struct {
 	notify func(zone.Zone)
@@ -259,6 +261,9 @@ func (c *Catalog) Collect(ctx context.Context, node string, task port.RemoteRequ
 		return "", false, err
 	}
 	client.Timeout = 25 * time.Second
+	if res, failed, fallback, err := c.collectA2A(ctx, client, p, task); !fallback {
+		return res, failed, err
+	}
 	var after string
 	for {
 		method, address := "POST", p.URL+handoffRoute
@@ -317,6 +322,8 @@ func (c *Catalog) Inbox(z zone.Zone) []Handoff {
 	for _, j := range c.work.jobs {
 		if j.visible(z, time.Now()) {
 			j.PeerPin = ""
+			j.A2AState = string(HandoffA2AState(j.Status))
+			j.Protocol = "a2a"
 			out = append(out, j)
 		}
 	}

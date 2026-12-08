@@ -132,6 +132,12 @@ public class Inbox implements EntryPoint {
 
         HTMLElement meta = add(c, "div", "");
         meta.className = "handoff-meta";
+        String proto = str(job, "protocol");
+        String a2aState = str(job, "a2a_state");
+        if (!proto.isEmpty()) {
+            HTMLElement prb = add(meta, "span", proto.toUpperCase() + (a2aState.isEmpty() ? "" : " · " + a2aState));
+            prb.className = "badge active";
+        }
         if (!zone.isEmpty()) {
             HTMLElement zb = add(meta, "span", zone);
             zb.className = "badge neutral";
@@ -146,6 +152,7 @@ public class Inbox implements EntryPoint {
         }
 
         field(c, Labels.t("seats.remoteNode", "원격 노드"), node);
+        if (!str(job, "id").isEmpty()) field(c, Labels.t("remote.a2aTaskId", "A2A Task ID"), str(job, "id"));
         if (!project.isEmpty()) field(c, Labels.t("seats.remoteProject", "공유 프로젝트"), project);
         renderMarkdown(c, str(job, "request"));
         if (!str(job, "expected").isEmpty()) {

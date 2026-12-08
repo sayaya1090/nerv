@@ -565,6 +565,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/settings", s.handleGetSettings)
 	s.mux.HandleFunc("POST /api/settings", s.handleSaveSettings)
 	s.mux.HandleFunc("GET /api/doctor", s.handleDoctor)
+	s.mux.HandleFunc("GET /api/a2a/card", s.handleGetA2ACard)
 	s.mux.HandleFunc("POST /api/stream/ticket", s.handleStreamTicket)
 	s.mux.HandleFunc("GET /api/stream", s.handleStream)
 	s.mux.HandleFunc("/", s.handleAssetsOrCleanURL)

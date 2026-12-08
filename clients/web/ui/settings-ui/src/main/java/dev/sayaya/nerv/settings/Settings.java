@@ -471,10 +471,17 @@ public class Settings implements EntryPoint {
                 JSONObject d = dv.isObject();
                 if (d == null) continue;
                 boolean healthy = bool(d, "healthy");
-                HTMLElement c = subCardIn(grid, str(d, "model_family"), str(d, "delegate"),
+                String binPath = str(d, "binary_path");
+                boolean isA2A = "a2a".equalsIgnoreCase(str(d, "model_family"))
+                        || binPath.startsWith("http://") || binPath.startsWith("https://");
+                String familyLabel = isA2A ? "A2A · " + str(d, "model_family") : str(d, "model_family");
+                HTMLElement c = subCardIn(grid, familyLabel, str(d, "delegate"),
                         healthy ? Labels.t("settings.s020", "감지됨") : Labels.t("settings.s021", "미감지"),
                         healthy ? "done" : "neutral");
                 field(c, Labels.t("settings.s022", "버전 / 상태"), str(d, "version"));
+                if (isA2A && !binPath.isEmpty()) {
+                    field(c, Labels.t("settings.a2aEndpoint", "A2A 엔드포인트"), binPath);
+                }
             }
         }
 
@@ -506,6 +513,7 @@ public class Settings implements EntryPoint {
         if (currentTier.isEmpty()) currentTier = persistedTier.isEmpty() ? "hybrid-zones" : persistedTier;
 
         List<JSONObject> repos = cloneList(values(payload, "repos"));
+        List<JSONObject> delegates = cloneList(values(payload, "delegates"));
         List<JSONObject> endpoints = cloneList(values(payload, "endpoints"));
         List<JSONObject> vaults = cloneList(values(payload, "vaults"));
         List<JSONObject> integrations = cloneList(values(payload, "integrations"));
@@ -834,11 +842,102 @@ public class Settings implements EntryPoint {
             }
         }
 
+        divider(panel);
+
+        // 4.5. A2A & Delegate Runtime Section ([delegates.<name>] in nerv.toml)
+        add(panel, "h3", Labels.t("settings.delegatesTitle", "에이전트 런타임 및 A2A 연결 ([delegates.*])")).className = "settings-subhead";
+        add(panel, "p", Labels.t("settings.delegatesSub",
+                "NERV와 에이전트 간 A2A(Agent2Agent) 프로토콜 엔드포인트(a2a_url) 또는 로컬 하네스 오버라이드를 관리합니다.")).className = "panel-sub";
+        HTMLElement delListEl = add(panel, "div", "");
+        delListEl.className = "settings-item-list";
+
+        HTMLElement addDelGrid = add(panel, "div", "");
+        addDelGrid.className = "form-grid settings-add-grid";
+        HTMLElement dName = inputField(addDelGrid, "add-del-name", Labels.t("settings.delName", "에이전트 런타임 이름"), "", "예: a2a-worker 또는 agy", Icons.SERVER);
+        HTMLElement dProto = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
+        dProto.id = "add-del-protocol";
+        dProto.setAttribute("label", Labels.t("settings.delProtocol", "통신 프로토콜"));
+        appendOption(dProto, "a2a", "A2A (Agent2Agent)", true);
+        appendOption(dProto, "cli", "CLI (로컬 하네스)", false);
+        addDelGrid.appendChild(dProto);
+        HTMLElement dUrl = inputField(addDelGrid, "add-del-a2a-url", Labels.t("settings.delA2AUrl", "A2A 엔드포인트 URL (a2a_url)"), "", "http://127.0.0.1:9500", Icons.GLOBE);
+        HTMLElement dAuth = inputField(addDelGrid, "add-del-auth-env", Labels.t("settings.s045", "인증 환경변수 (auth_env)"), "", "NERV_A2A_TOKEN (선택)", Icons.KEY);
+        HTMLElement dModel = inputField(addDelGrid, "add-del-model", Labels.t("settings.delModel", "기본 모델 (선택)"), "", "예: claude-sonnet-4", Icons.LIGHTBULB);
+
+        Runnable[] redrawDels = new Runnable[1];
+        redrawDels[0] = () -> {
+            delListEl.textContent = "";
+            if (delegates.isEmpty()) {
+                add(delListEl, "p", Labels.t("settings.delegatesEmpty", "등록된 사용자 정의 런타임/A2A 연결이 없습니다.")).className = "lane-empty";
+                return;
+            }
+            for (int i = 0; i < delegates.size(); i++) {
+                final int idx = i;
+                JSONObject dp = delegates.get(i);
+                String proto = str(dp, "protocol");
+                String a2aUrl = str(dp, "a2a_url");
+                if (proto.isEmpty() && !a2aUrl.isEmpty()) proto = "a2a";
+                HTMLElement row = add(delListEl, "div", "");
+                row.className = "ci-check-row settings-list-row";
+                HTMLElement left = add(row, "div", "");
+                left.className = "ci-check-main";
+                Icons.inline(left, Icons.SERVER);
+                add(left, "strong", str(dp, "name"));
+                if (!proto.isEmpty()) add(left, "small", proto.toUpperCase()).setAttribute("data-tone", "a2a".equalsIgnoreCase(proto) ? "active" : "neutral");
+                if (!a2aUrl.isEmpty()) add(left, "code", a2aUrl);
+                else if (!str(dp, "binary").isEmpty()) add(left, "code", str(dp, "binary"));
+                if (!str(dp, "model").isEmpty()) add(left, "small", str(dp, "model")).setAttribute("data-tone", "neutral");
+                HTMLElement right = add(row, "div", "");
+                right.className = "ci-check-meta";
+                textActionWithIcon(right, Labels.t("settings.s053", "편집"), () -> {
+                    setFieldValue(dName, str(dp, "name"));
+                    setFieldValue(dProto, "cli".equalsIgnoreCase(str(dp, "protocol")) ? "cli" : "a2a");
+                    setFieldValue(dUrl, str(dp, "a2a_url"));
+                    setFieldValue(dAuth, str(dp, "auth_env"));
+                    setFieldValue(dModel, str(dp, "model"));
+                    dUrl.focus();
+                }, Icons.COMPASS_DRAFTING);
+                textActionWithIcon(right, Labels.t("settings.s034", "제거"), () -> {
+                    delegates.remove(idx);
+                    redrawDels[0].run();
+                }, Icons.TRASH_CAN);
+            }
+        };
+        redrawDels[0].run();
+
+        Runnable commitPendingDel = () -> {
+            String nm = fieldValue(dName).trim();
+            if (nm.isEmpty()) return;
+            JSONObject nd = new JSONObject();
+            nd.put("name", new JSONString(nm));
+            String pr = fieldValue(dProto).trim();
+            if (pr.isEmpty()) pr = "a2a";
+            nd.put("protocol", new JSONString(pr));
+            String u = fieldValue(dUrl).trim();
+            if (!u.isEmpty()) nd.put("a2a_url", new JSONString(u));
+            String ae = fieldValue(dAuth).trim();
+            if (!ae.isEmpty()) nd.put("auth_env", new JSONString(ae));
+            String md = fieldValue(dModel).trim();
+            if (!md.isEmpty()) nd.put("model", new JSONString(md));
+            replaceOrAddByName(delegates, nm, nd);
+            setFieldValue(dName, "");
+            setFieldValue(dUrl, "");
+            setFieldValue(dAuth, "");
+            setFieldValue(dModel, "");
+            redrawDels[0].run();
+        };
+
+        actionWithIcon(addDelGrid, Labels.t("settings.addDelegate", "A2A / 런타임 추가"), () -> {
+            if (fieldValue(dName).trim().isEmpty()) { dName.focus(); return; }
+            commitPendingDel.run();
+        }, false, Icons.PLUS, false).id = "add-del-btn";
+
         HTMLElement saveActions = add(panel, "div", "");
         saveActions.className = "form-actions";
         HTMLElement saveBtn = actionWithIcon(saveActions, Labels.t("settings.s049", "설정 저장 및 즉시 반영"), () -> {
             commitPendingRepo.run();
             commitPendingInt.run();
+            commitPendingDel.run();
             JSONObject out = new JSONObject();
             if (!baseDigest.isEmpty()) out.put("base_digest", new JSONString(baseDigest));
             if (intExplicitlyRemoved[0] && integrations.isEmpty()) {
@@ -853,6 +952,7 @@ public class Settings implements EntryPoint {
             schedOut.put("auto_propose_cases", JSONBoolean.getInstance("true".equals(fieldValue(autoProposeSelect))));
             out.put("scheduler", schedOut);
             out.put("repos", toJsonArray(repos));
+            out.put("delegates", toJsonArray(delegates));
             out.put("vaults", toJsonArray(vaults));
             out.put("integrations", toJsonArray(integrations));
             out.put("endpoints", toJsonArray(endpoints));
