@@ -14,7 +14,11 @@ import (
 	"github.com/sayaya1090/nerv/internal/port"
 )
 
-var _ port.TransactionalRepoCellProvider = (*MultiRepoProvider)(nil)
+var (
+	_ port.TransactionalRepoCellProvider = (*MultiRepoProvider)(nil)
+	_ port.RemoteBranchSyncer            = (*MultiRepoProvider)(nil)
+	_ port.RemoteBranchSyncer            = (*GitWorktreeProvider)(nil)
+)
 
 var ErrRepoNotRegistered = errors.New("repository id is not registered in MultiRepoProvider")
 
@@ -247,4 +251,33 @@ func (m *MultiRepoProvider) PushWorkBranch(ctx context.Context, c port.Cell, rem
 		return err
 	}
 	return p.PushWorkBranch(ctx, c, remoteBranch, token)
+}
+
+func (m *MultiRepoProvider) FetchRemoteBranch(ctx context.Context, repoID, branch, token string) (string, error) {
+	p, _, err := m.ForRepo(repoID)
+	if err != nil {
+		return "", err
+	}
+	return p.FetchRemoteBranch(ctx, repoID, branch, token)
+}
+
+func (m *MultiRepoProvider) AttemptPRBaseMerge(ctx context.Context, repoID, caseID, headBranch, baseBranch, token string) (port.PRConflictMergeResult, error) {
+	p, _, err := m.ForRepo(repoID)
+	if err != nil {
+		return port.PRConflictMergeResult{}, err
+	}
+	return p.AttemptPRBaseMerge(ctx, repoID, caseID, headBranch, baseBranch, token)
+}
+
+func (m *MultiRepoProvider) PrepareConflictWorkCell(ctx context.Context, repoID, caseID, taskID, headBranch, baseBranch, token string) (port.Cell, []string, error) {
+	p, resolvedID, err := m.ForRepo(repoID)
+	if err != nil {
+		return port.Cell{}, nil, err
+	}
+	wc, conflicted, err := p.PrepareConflictWorkCell(ctx, repoID, caseID, taskID, headBranch, baseBranch, token)
+	if err != nil {
+		return port.Cell{}, nil, err
+	}
+	wc.RepoID = resolvedID
+	return wc, conflicted, nil
 }

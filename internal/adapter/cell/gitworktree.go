@@ -611,6 +611,181 @@ func normalizeGitRemoteSlug(raw string) string {
 	return strings.TrimSpace(s)
 }
 
+func validateGitBranchName(branch string) error {
+	branch = strings.TrimSpace(branch)
+	if branch == "" || strings.HasPrefix(branch, "-") || strings.ContainsAny(branch, " \t\n\r~^:?*[\\") || strings.Contains(branch, "..") {
+		return fmt.Errorf("invalid git branch name %q", branch)
+	}
+	return nil
+}
+
+func (p *GitWorktreeProvider) originAuthArgs(ctx context.Context, token string) ([]string, []string, error) {
+	remoteURL, err := p.git(ctx, p.repoRoot, "remote", "get-url", "origin")
+	if err != nil {
+		return nil, nil, fmt.Errorf("resolve origin remote: %w", err)
+	}
+	var args []string
+	var extraSecrets []string
+	tok := strings.TrimSpace(token)
+	if tok != "" && (strings.HasPrefix(strings.ToLower(remoteURL), "https://") || strings.HasPrefix(strings.ToLower(remoteURL), "http://")) {
+		b64 := base64.StdEncoding.EncodeToString([]byte("x-access-token:" + tok))
+		args = append(args, "-c", "http.extraHeader=AUTHORIZATION: basic "+b64)
+		extraSecrets = append(extraSecrets, tok, b64)
+	}
+	return args, extraSecrets, nil
+}
+
+func redactGitErr(err error, secrets []string) error {
+	if err == nil || len(secrets) == 0 {
+		return err
+	}
+	return errors.New(zone.RedactSecrets(err.Error(), secrets...))
+}
+
+// FetchRemoteBranch fetches `origin <branch>` outside the agent sandbox and updates
+// `refs/remotes/origin/<branch>`, returning the resolved remote commit SHA.
+func (p *GitWorktreeProvider) FetchRemoteBranch(ctx context.Context, _ string, branch, token string) (string, error) {
+	branch = strings.TrimSpace(branch)
+	if err := validateGitBranchName(branch); err != nil {
+		return "", err
+	}
+	authArgs, secrets, err := p.originAuthArgs(ctx, token)
+	if err != nil {
+		return "", err
+	}
+	refspec := fmt.Sprintf("+refs/heads/%s:refs/remotes/origin/%s", branch, branch)
+	args := append(append([]string{}, authArgs...), "fetch", "--no-tags", "origin", refspec)
+	if _, err := p.git(ctx, p.repoRoot, args...); err != nil {
+		return "", redactGitErr(err, secrets)
+	}
+	sha, err := p.git(ctx, p.repoRoot, "rev-parse", "--verify", "refs/remotes/origin/"+branch)
+	if err != nil {
+		return "", fmt.Errorf("resolve fetched origin/%s: %w", branch, err)
+	}
+	return sha, nil
+}
+
+// AttemptPRBaseMerge fetches `origin/<baseBranch>` and `origin/<headBranch>`, attempts a clean
+// merge in an ephemeral worktree, and if conflict-free pushes the updated commit to `origin/<headBranch>`.
+// When conflicts occur, it returns AutoMerged=false with the sorted list of conflicted file paths.
+func (p *GitWorktreeProvider) AttemptPRBaseMerge(ctx context.Context, _ string, caseID, headBranch, baseBranch, token string) (port.PRConflictMergeResult, error) {
+	headBranch = strings.TrimSpace(headBranch)
+	baseBranch = strings.TrimSpace(baseBranch)
+	if headBranch == "" || !strings.HasPrefix(headBranch, "nerv/") || validateGitBranchName(headBranch) != nil {
+		return port.PRConflictMergeResult{}, fmt.Errorf("refusing to resolve conflicts on invalid or non-nerv branch %q", headBranch)
+	}
+	if err := validateGitBranchName(baseBranch); err != nil {
+		return port.PRConflictMergeResult{}, err
+	}
+	baseSHA, err := p.FetchRemoteBranch(ctx, "", baseBranch, token)
+	if err != nil {
+		return port.PRConflictMergeResult{}, fmt.Errorf("fetch base branch %s: %w", baseBranch, err)
+	}
+	headSHA, err := p.FetchRemoteBranch(ctx, "", headBranch, token)
+	if err != nil {
+		return port.PRConflictMergeResult{}, fmt.Errorf("fetch head branch %s: %w", headBranch, err)
+	}
+	wc, err := p.CreateWorkCell(ctx, caseID, "conflict-probe", zone.Secure, headSHA)
+	if err != nil {
+		return port.PRConflictMergeResult{}, fmt.Errorf("create conflict probe worktree: %w", err)
+	}
+	defer func() {
+		_ = p.Cleanup(context.WithoutCancel(ctx), wc)
+	}()
+
+	_, mergeErr := p.git(ctx, wc.Path,
+		"-c", "user.name=NERV Coordinator",
+		"-c", "user.email=nerv@local.invalid",
+		"merge", "--no-edit", baseSHA,
+	)
+	if mergeErr == nil {
+		mergedSHA, err := p.git(ctx, wc.Path, "rev-parse", "HEAD")
+		if err != nil {
+			return port.PRConflictMergeResult{}, fmt.Errorf("resolve merged HEAD: %w", err)
+		}
+		wc.HeadSHA = mergedSHA
+		if err := p.PushWorkBranch(ctx, wc, headBranch, token); err != nil {
+			return port.PRConflictMergeResult{}, fmt.Errorf("push auto-merged branch %s: %w", headBranch, err)
+		}
+		return port.PRConflictMergeResult{
+			AutoMerged: true,
+			Pushed:     true,
+			HeadBranch: headBranch,
+			BaseBranch: baseBranch,
+			HeadSHA:    mergedSHA,
+			BaseSHA:    baseSHA,
+		}, nil
+	}
+
+	conflicted, diffErr := p.conflictedFiles(ctx, wc.Path)
+	if diffErr != nil || len(conflicted) == 0 {
+		return port.PRConflictMergeResult{}, fmt.Errorf("merge origin/%s into %s failed: %w", baseBranch, headBranch, mergeErr)
+	}
+	return port.PRConflictMergeResult{
+		AutoMerged:      false,
+		Pushed:          false,
+		HeadBranch:      headBranch,
+		BaseBranch:      baseBranch,
+		HeadSHA:         headSHA,
+		BaseSHA:         baseSHA,
+		ConflictedFiles: conflicted,
+	}, nil
+}
+
+// PrepareConflictWorkCell creates a secure Work Cell checked out at `origin/<headBranch>` with
+// `origin/<baseBranch>` merged in (`--no-commit --no-ff`) so conflict markers and MERGE_HEAD are
+// ready in the worktree for an autonomous agent to resolve and close_worktree.
+func (p *GitWorktreeProvider) PrepareConflictWorkCell(ctx context.Context, _ string, caseID, taskID, headBranch, baseBranch, token string) (port.Cell, []string, error) {
+	headBranch = strings.TrimSpace(headBranch)
+	baseBranch = strings.TrimSpace(baseBranch)
+	if headBranch == "" || !strings.HasPrefix(headBranch, "nerv/") || validateGitBranchName(headBranch) != nil {
+		return port.Cell{}, nil, fmt.Errorf("refusing to prepare conflict worktree on invalid or non-nerv branch %q", headBranch)
+	}
+	if err := validateGitBranchName(baseBranch); err != nil {
+		return port.Cell{}, nil, err
+	}
+	baseSHA, err := p.FetchRemoteBranch(ctx, "", baseBranch, token)
+	if err != nil {
+		return port.Cell{}, nil, fmt.Errorf("fetch base branch %s: %w", baseBranch, err)
+	}
+	headSHA, err := p.FetchRemoteBranch(ctx, "", headBranch, token)
+	if err != nil {
+		return port.Cell{}, nil, fmt.Errorf("fetch head branch %s: %w", headBranch, err)
+	}
+	wc, err := p.CreateWorkCell(ctx, caseID, taskID, zone.Secure, headSHA)
+	if err != nil {
+		return port.Cell{}, nil, fmt.Errorf("create conflict worktree: %w", err)
+	}
+	_, mergeErr := p.git(ctx, wc.Path,
+		"-c", "user.name=NERV Coordinator",
+		"-c", "user.email=nerv@local.invalid",
+		"merge", "--no-commit", "--no-ff", baseSHA,
+	)
+	if mergeErr == nil {
+		return wc, nil, nil
+	}
+	conflicted, diffErr := p.conflictedFiles(ctx, wc.Path)
+	if diffErr != nil || len(conflicted) == 0 {
+		_ = p.Cleanup(context.WithoutCancel(ctx), wc)
+		return port.Cell{}, nil, fmt.Errorf("prepare conflict merge failed: %w", mergeErr)
+	}
+	return wc, conflicted, nil
+}
+
+func (p *GitWorktreeProvider) conflictedFiles(ctx context.Context, dir string) ([]string, error) {
+	out, err := p.git(ctx, dir, "diff", "--name-only", "--diff-filter=U")
+	if err != nil {
+		return nil, err
+	}
+	var files []string
+	for _, line := range strings.Split(out, "\n") {
+		if f := strings.TrimSpace(line); f != "" {
+			files = append(files, f)
+		}
+	}
+	return files, nil
+}
+
 // PushWorkBranch pushes a committed Work Cell SHA to `origin/refs/heads/<remoteBranch>` outside
 // the agent sandbox. When pushing over HTTPS with a connector token, credentials are passed via
 // an ephemeral `http.extraHeader` (never written to `.git/config`) and scrubbed from errors.
@@ -619,28 +794,16 @@ func (p *GitWorktreeProvider) PushWorkBranch(ctx context.Context, c port.Cell, r
 		return ErrNotRepoBackedCell
 	}
 	remoteBranch = strings.TrimSpace(remoteBranch)
-	if remoteBranch == "" || !strings.HasPrefix(remoteBranch, "nerv/") || strings.ContainsAny(remoteBranch, " \t\n\r~^:?*[\\") || strings.Contains(remoteBranch, "..") {
+	if remoteBranch == "" || !strings.HasPrefix(remoteBranch, "nerv/") || validateGitBranchName(remoteBranch) != nil {
 		return fmt.Errorf("refusing to push invalid or non-nerv remote branch %q", remoteBranch)
 	}
-	remoteURL, err := p.git(ctx, p.repoRoot, "remote", "get-url", "origin")
+	authArgs, extraSecrets, err := p.originAuthArgs(ctx, token)
 	if err != nil {
-		return fmt.Errorf("resolve origin remote: %w", err)
+		return err
 	}
-	args := []string{}
-	tok := strings.TrimSpace(token)
-	var extraSecrets []string
-	if tok != "" && (strings.HasPrefix(strings.ToLower(remoteURL), "https://") || strings.HasPrefix(strings.ToLower(remoteURL), "http://")) {
-		b64 := base64.StdEncoding.EncodeToString([]byte("x-access-token:" + tok))
-		args = append(args, "-c", "http.extraHeader=AUTHORIZATION: basic "+b64)
-		extraSecrets = append(extraSecrets, tok, b64)
-	}
-	args = append(args, "push", "--force", "origin", c.HeadSHA+":refs/heads/"+remoteBranch)
+	args := append(append([]string{}, authArgs...), "push", "--force", "origin", c.HeadSHA+":refs/heads/"+remoteBranch)
 	if _, err := p.git(ctx, p.repoRoot, args...); err != nil {
-		msg := err.Error()
-		if len(extraSecrets) > 0 {
-			msg = zone.RedactSecrets(msg, extraSecrets...)
-		}
-		return errors.New(msg)
+		return redactGitErr(err, extraSecrets)
 	}
 	p.recordPushedBranch(c.Branch, c.HeadSHA)
 	return nil

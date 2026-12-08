@@ -878,7 +878,7 @@ func (s *Server) launchSolveGoroutine(c *caseflow.Case, req app.AutonomousSolveR
 		}
 		if fromQueue {
 			if fresh, lErr := s.svc.LoadCase(s.bgCtx, c.ID); lErr == nil && fresh != nil {
-				if fresh.Aborted || fresh.State == caseflow.Verified || fresh.State == caseflow.Closed {
+				if fresh.Aborted || fresh.State == caseflow.Closed || (fresh.State == caseflow.Verified && strings.TrimSpace(req.ConflictHeadBranch) == "") {
 					return
 				}
 				if arch := s.svc.GetCaseArchive(c.ID, zone.Secure, fresh.Zone); arch.Archived {
@@ -1148,6 +1148,67 @@ func (s *Server) handleSolveCase(w http.ResponseWriter, r *http.Request) {
 		resp["queue_position"] = queuePos
 	}
 	writeNoStoreJSON(w, http.StatusAccepted, resp)
+}
+
+func (s *Server) handleResolveCaseConflict(w http.ResponseWriter, r *http.Request) {
+	caseID := strings.TrimSpace(r.PathValue("caseID"))
+	if !s.allowCaseWork(w, r, caseID) {
+		return
+	}
+	if caseID == "" {
+		writeJSONError(w, http.StatusBadRequest, "missing caseID")
+		return
+	}
+	cLoaded, lErr := s.svc.LoadCase(r.Context(), caseID)
+	if lErr != nil || cLoaded == nil {
+		writeJSONError(w, http.StatusNotFound, fmt.Sprintf("케이스 %q를 찾을 수 없습니다", caseID))
+		return
+	}
+	if cLoaded.Zone != zone.Secure {
+		writeJSONError(w, http.StatusForbidden, "PR 충돌 자동 해결은 secure 구역 케이스에서만 지원됩니다")
+		return
+	}
+
+	res, err := s.svc.ResolveCasePRConflict(r.Context(), caseID)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	if res.Status == "auto_merged" {
+		s.broadcastSSE(zone.Secure)
+		writeNoStoreJSON(w, http.StatusOK, res)
+		return
+	}
+
+	// Real merge conflicts detected: delegate conflict resolution to the assigned seat.
+	if !s.svc.HasInvestigationEngine() {
+		writeJSONError(w, http.StatusServiceUnavailable, fmt.Sprintf("병합 충돌 파일 %d건(%s)이 감지되었으나 웹 실행 엔진이 비활성 상태입니다", len(res.ConflictedFiles), strings.Join(res.ConflictedFiles, ", ")))
+		return
+	}
+	if s.bgCtx == nil || s.bgCtx.Err() != nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "서버가 종료 중입니다")
+		return
+	}
+	solveReq := app.AutonomousSolveRequest{
+		CaseID:             caseID,
+		SeatID:             strings.TrimSpace(res.SeatID),
+		TargetBranch:       strings.TrimSpace(res.BaseBranch),
+		Prompt:             res.SolvePrompt,
+		ConflictHeadBranch: res.HeadBranch,
+		ConflictBaseBranch: res.BaseBranch,
+	}
+	requestID, queued, queuePos, accepted := s.enqueueOrDispatchSolve(cLoaded, solveReq)
+	if !accepted {
+		writeJSONError(w, http.StatusConflict, "해당 케이스에서 이미 에이전트 작업이 실행 중이거나 대기열에 등록되어 있습니다")
+		return
+	}
+	res.Status = "delegated"
+	res.RequestID = requestID
+	res.Queued = queued
+	res.QueuePosition = queuePos
+	s.broadcastSSE(zone.Secure)
+	writeNoStoreJSON(w, http.StatusAccepted, res)
 }
 
 func (s *Server) handleArchiveCase(w http.ResponseWriter, r *http.Request) {

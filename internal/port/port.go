@@ -415,6 +415,27 @@ type WorkBranchPusher interface {
 	PushWorkBranch(ctx context.Context, c Cell, remoteBranch, token string) error
 }
 
+// PRConflictMergeResult describes the outcome of attempting to merge a remote base branch
+// into a remote PR head branch outside the agent sandbox.
+type PRConflictMergeResult struct {
+	AutoMerged      bool     `json:"auto_merged"`
+	Pushed          bool     `json:"pushed"`
+	HeadBranch      string   `json:"head_branch"`
+	BaseBranch      string   `json:"base_branch"`
+	HeadSHA         string   `json:"head_sha"`
+	BaseSHA         string   `json:"base_sha"`
+	ConflictedFiles []string `json:"conflicted_files,omitempty"`
+}
+
+// RemoteBranchSyncer is optionally implemented by Git-backed CellProviders to fetch remote
+// branches prior to worktree creation and to execute coordinator-side PR conflict merges
+// outside the agent sandbox.
+type RemoteBranchSyncer interface {
+	FetchRemoteBranch(ctx context.Context, repoID, branch, token string) (string, error)
+	AttemptPRBaseMerge(ctx context.Context, repoID, caseID, headBranch, baseBranch, token string) (PRConflictMergeResult, error)
+	PrepareConflictWorkCell(ctx context.Context, repoID, caseID, taskID, headBranch, baseBranch, token string) (Cell, []string, error)
+}
+
 // ReleaseWorkflowDispatcher starts a configured workflow for a candidate at a named ref.
 type ReleaseWorkflowDispatcher interface {
 	DispatchReleaseWorkflow(ctx context.Context, workflow, ref, sha string, inputs map[string]string) error

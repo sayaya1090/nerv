@@ -469,6 +469,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/cases/{caseID}/archive", s.handleArchiveCase)
 	s.mux.HandleFunc("POST /api/cases/{caseID}/protected-paths/request", s.handleRequestProtectedPaths)
 	s.mux.HandleFunc("POST /api/cases/{caseID}/solve", s.handleSolveCase)
+	s.mux.HandleFunc("POST /api/cases/{caseID}/resolve-conflict", s.handleResolveCaseConflict)
 	s.mux.HandleFunc("POST /api/cases/{caseID}/steps", s.handleUpdateCaseSteps)
 	s.mux.HandleFunc("POST /api/cases/{caseID}/plan-steps", s.handlePlanCaseSteps)
 	s.mux.HandleFunc("POST /api/cases/{caseID}/investigate", s.handleInvestigateCase)

@@ -2917,6 +2917,9 @@ func (s *Service) validateSeatRepoID(repoID string) error {
 }
 
 func (s *Service) createTaskWorkCell(ctx context.Context, repoID, caseID, taskID string, z zone.Zone, baseRef string) (port.Cell, error) {
+	if z == zone.Secure {
+		baseRef = s.syncAutoPRBaseRef(ctx, "", repoID, baseRef)
+	}
 	if repoID != "" {
 		rcp, ok := s.cells.(port.RepoCellProvider)
 		if !ok {

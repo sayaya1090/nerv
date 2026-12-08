@@ -1318,6 +1318,24 @@
     $("confirm-body").textContent = releaseId + "\n" + scope + " (" + method + ") — " + (label || "") + "\n" + t("shell.confirm.merge_prs_desc", "머지 완료 후 최신 커밋 SHA로 candidate_sha를 자동 갱신합니다.");
     openConfirm("shell.confirm.merge_prs_title", "릴리즈 PR 머지 확인", "shell.apply.merge_prs", "PR 머지 실행");
   }
+  function resolveCaseConflict(caseId, label) {
+    const cid = String(caseId || "").trim();
+    if (!cid || submitting || pending || (!manager && !["admin","operator"].includes(workspaceRole)) || zone!=="secure") return;
+    const tag = String(label || cid).trim();
+    return postManagerAction("/api/cases/" + encodeURIComponent(cid) + "/resolve-conflict", {}, {
+      caseWork: true,
+      pendingNotice: tag + " — " + t("releases.prResolveConflictPending", "최신 기본 브랜치를 가져와 PR 병합 충돌 자동 해결을 시도하는 중…"),
+      doneNotice: res => {
+        if (res && res.status === "auto_merged") {
+          return tag + " — " + t("releases.prResolveConflictAutoMerged", "충돌 없이 자동 머지 및 PR 갱신이 완료되었습니다.");
+        }
+        const files = Array.isArray(res && res.conflicted_files) ? res.conflicted_files.length : 0;
+        const suffix = res && res.queued ? t("releases.prResolveConflictQueued", " (대기열 등록됨)") : "";
+        return tag + " — " + (files > 0 ? ("충돌 파일 " + files + "건 감지 · ") : "") + t("releases.prResolveConflictDelegated", "담당 에이전트에게 자동 해결을 위임했습니다") + suffix;
+      },
+      loudRefresh: true
+    });
+  }
   function rollbackRelease(releaseId,label) {
     if (submitting || pending || (!manager && workspaceRole !== "admin") || zone!=="secure") return;
     pending={kind:"rollback", releaseId, reason:"운영 콘솔 긴급 롤백"};
@@ -5970,7 +5988,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     getHazardBar: getScanline,
     setHazardBar: setScanline,
     syncPreferenceControls: applyStaticLabels,
-    resolve, resolveQuick, resolveDirective, prune, deployRelease, deployReleaseStage: deployRelease, mergeReleasePRs, rollbackRelease, archiveRelease,
+    resolve, resolveQuick, resolveDirective, prune, deployRelease, deployReleaseStage: deployRelease, mergeReleasePRs, resolveCaseConflict, rollbackRelease, archiveRelease,
     exportRetro, publishCaseReport, publishReleaseDoc,
     startReleaseTests:id=>postManagerAction("/api/releases/"+encodeURIComponent(id)+"/tests",{},{
       workspaceCreate:Boolean(workspaceID),
