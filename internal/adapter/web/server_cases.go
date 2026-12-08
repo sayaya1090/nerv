@@ -440,7 +440,7 @@ func (s *Server) serveCases(w http.ResponseWriter, r *http.Request, wsScope *wor
 		}
 	}
 	fleetForMatrix, _ := s.svc.ListDelegateStatusesWithOpenCases(r.Context(), z, openCaseIDs)
-	matrix := s.buildSquadMatrixFromLoadedWithFleet(r.Context(), z, loadedForMatrix, fleetForMatrix, activeRunsAll)
+	matrix := s.buildSquadMatrixFromLoadedWithFleet(r.Context(), z, loadedForMatrix, fleetForMatrix, activeRunsAll, wsScope)
 	vaultNames := make([]map[string]any, 0, len(zoneVaults))
 	for _, vc := range zoneVaults {
 		vaultNames = append(vaultNames, map[string]any{"name": vc.Name, "zone": vc.Zone})

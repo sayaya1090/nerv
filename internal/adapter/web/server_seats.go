@@ -725,7 +725,7 @@ func (s *Server) handleAgents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	activeRuns := s.svc.ListActiveRunsWithOpenCases(z, openCaseIDs)
-	matrix := s.buildSquadMatrixFromLoadedWithFleet(r.Context(), z, loadedForMatrix, fleet, activeRuns)
+	matrix := s.buildSquadMatrixFromLoadedWithFleet(r.Context(), z, loadedForMatrix, fleet, activeRuns, nil)
 	caseBudgets := map[string]map[string]float64{}
 	for _, c := range loadedCases {
 		caseBudgets[c.ID] = map[string]float64{"limit": c.Appetite.MaxCostUSD, "spent": c.Appetite.SpentCostUSD}
@@ -833,16 +833,25 @@ func (s *Server) buildSquadMatrix(ctx context.Context, z zone.Zone) squadMatrixV
 		loaded = append(loaded, loadedCaseForMatrix{Case: c, RawPact: rawPact, ByGate: byTaskGate})
 	}
 	fleet, _ := s.svc.ListDelegateStatusesWithOpenCases(ctx, z, openCaseIDs)
-	return s.buildSquadMatrixFromLoadedWithFleet(ctx, z, loaded, fleet, s.svc.ListActiveRuns(z))
+	return s.buildSquadMatrixFromLoadedWithFleet(ctx, z, loaded, fleet, s.svc.ListActiveRuns(z), nil)
 }
 
 func (s *Server) buildSquadMatrixFromLoaded(ctx context.Context, z zone.Zone, loaded []loadedCaseForMatrix) squadMatrixView {
 	fleet, _ := s.svc.ListDelegateStatuses(ctx, z)
-	return s.buildSquadMatrixFromLoadedWithFleet(ctx, z, loaded, fleet, s.svc.ListActiveRuns(z))
+	return s.buildSquadMatrixFromLoadedWithFleet(ctx, z, loaded, fleet, s.svc.ListActiveRuns(z), nil)
 }
 
-func (s *Server) buildSquadMatrixFromLoadedWithFleet(ctx context.Context, z zone.Zone, loaded []loadedCaseForMatrix, fleet []telemetry.DelegateStatus, activeRuns []app.ActiveRunInfo) squadMatrixView {
+func (s *Server) buildSquadMatrixFromLoadedWithFleet(ctx context.Context, z zone.Zone, loaded []loadedCaseForMatrix, fleet []telemetry.DelegateStatus, activeRuns []app.ActiveRunInfo, wsScope *workspace.Workspace) squadMatrixView {
 	seatsMap, _ := s.svc.ListSeats(ctx, z)
+	var allowedSeats map[string]bool
+	if wsScope != nil {
+		allowedSeats = make(map[string]bool, len(wsScope.Seats))
+		for _, sid := range wsScope.Seats {
+			if clean := strings.TrimSpace(sid); clean != "" {
+				allowedSeats[clean] = true
+			}
+		}
+	}
 	agentStateByDel := make(map[string]string, len(fleet))
 	runsByCase := make(map[string][]app.ActiveRunInfo)
 	for _, run := range activeRuns {
@@ -861,6 +870,9 @@ func (s *Server) buildSquadMatrixFromLoadedWithFleet(ctx context.Context, z zone
 	teamIndex := make(map[string]squadTeamCol, len(seatsMap))
 	for _, st := range seatsMap {
 		if z == zone.Open && st.Zone != zone.Open {
+			continue
+		}
+		if allowedSeats != nil && !allowedSeats[st.SeatID] {
 			continue
 		}
 		agState := agentStateByDel[string(st.Zone)+":"+st.Delegate]
@@ -905,6 +917,9 @@ func (s *Server) buildSquadMatrixFromLoadedWithFleet(ctx context.Context, z zone
 			passedTaskCount := 0
 			for _, t := range rawPact.Tasks {
 				if z == zone.Open && t.Zone != zone.Open {
+					continue
+				}
+				if allowedSeats != nil && !allowedSeats[t.Seat] {
 					continue
 				}
 				visibleTaskCount++
@@ -966,6 +981,9 @@ func (s *Server) buildSquadMatrixFromLoadedWithFleet(ctx context.Context, z zone
 			}
 		}
 		for _, run := range runsByCase[c.ID] {
+			if allowedSeats != nil && !allowedSeats[run.SeatID] {
+				continue
+			}
 			if _, ok := teamIndex[run.SeatID]; !ok {
 				teamIndex[run.SeatID] = squadTeamCol{SeatID: run.SeatID, Delegate: run.Delegate, Zone: run.Zone, AgentState: "healthy"}
 			}
