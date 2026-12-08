@@ -34,7 +34,10 @@ const (
 // under `[delegates.<harness>]` in nerv.toml.
 type DelegateProfile struct {
 	Name        string
+	Protocol    string // "" | "cli" | "a2a"
 	Binary      string
+	A2AURL      string // A2A agent base URL when Protocol == "a2a" (e.g. "http://127.0.0.1:9500")
+	AuthEnv     string // optional env var name holding Bearer token for A2A requests (never inline secret)
 	Model       string
 	ModelFamily string
 }
@@ -825,8 +828,17 @@ func FormatTOML(c *Config) string {
 	for _, dName := range delNames {
 		dp := c.Delegates[dName]
 		fmt.Fprintf(&b, "[delegates.%s]\n", dName)
+		if strings.TrimSpace(dp.Protocol) != "" {
+			fmt.Fprintf(&b, "protocol = %s\n", strconv.Quote(strings.TrimSpace(dp.Protocol)))
+		}
 		if strings.TrimSpace(dp.Binary) != "" {
 			fmt.Fprintf(&b, "binary = %s\n", strconv.Quote(strings.TrimSpace(dp.Binary)))
+		}
+		if strings.TrimSpace(dp.A2AURL) != "" {
+			fmt.Fprintf(&b, "a2a_url = %s\n", strconv.Quote(strings.TrimSpace(dp.A2AURL)))
+		}
+		if strings.TrimSpace(dp.AuthEnv) != "" {
+			fmt.Fprintf(&b, "auth_env = %s\n", strconv.Quote(strings.TrimSpace(dp.AuthEnv)))
 		}
 		if strings.TrimSpace(dp.Model) != "" {
 			fmt.Fprintf(&b, "model = %s\n", strconv.Quote(strings.TrimSpace(dp.Model)))

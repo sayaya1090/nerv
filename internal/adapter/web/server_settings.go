@@ -775,7 +775,9 @@ func (s *Server) handleDoctor(w http.ResponseWriter, r *http.Request) {
 	cfgPath := s.effectiveConfigPath()
 	var effTier, tierMode string
 	var cfgViolations []string
+	var loadedCfg *config.Config
 	if cfg, err := config.Load(cfgPath); err == nil && cfg != nil {
+		loadedCfg = cfg
 		t, viols, _ := cfg.ValidateDeploymentTier()
 		effTier = t
 		cfgViolations = viols
@@ -790,6 +792,19 @@ func (s *Server) handleDoctor(w http.ResponseWriter, r *http.Request) {
 	probes := make(map[string]port.DelegateAdapter, len(engine.DefaultHarnesses))
 	for _, h := range engine.DefaultHarnesses {
 		probes[h] = delegate.NewCLIDelegate(delegate.Config{Harness: h})
+	}
+	if loadedCfg != nil {
+		for name, dp := range loadedCfg.Delegates {
+			if strings.EqualFold(strings.TrimSpace(dp.Protocol), "a2a") || strings.TrimSpace(dp.A2AURL) != "" {
+				probes[name] = delegate.NewA2ADelegate(delegate.A2AConfig{
+					Name:        name,
+					BaseURL:     dp.A2AURL,
+					AuthEnv:     dp.AuthEnv,
+					Model:       dp.Model,
+					ModelFamily: dp.ModelFamily,
+				})
+			}
+		}
 	}
 	rep := s.svc.RunDoctor(r.Context(), effTier, tierMode, cfgViolations, probes)
 	writeNoStoreJSON(w, http.StatusOK, rep)

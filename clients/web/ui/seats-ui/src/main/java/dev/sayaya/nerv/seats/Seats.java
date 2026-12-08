@@ -107,7 +107,9 @@ public class Seats implements EntryPoint {
             boolean online=bool(node,"online");
             String project=str(node,"project"), seatZone=str(node,"zone");
             List<JSONValue> seats=values(node,"seats");
-            String summary=!online ? Labels.t("seats.disconnected","연결 안 됨") : seats.isEmpty() ? Labels.t("cluster.empty","이 구역에 표시할 에이전트가 없습니다.") : Labels.t("seats.connected","연결됨");
+            String proto = str(node, "protocol");
+            String summary = !online ? Labels.t("seats.disconnected","연결 안 됨") : seats.isEmpty() ? Labels.t("cluster.empty","이 구역에 표시할 에이전트가 없습니다.") : Labels.t("seats.connected","연결됨");
+            if (online && !proto.isEmpty()) summary = summary + " · " + proto.toUpperCase();
             String headingTone = !online ? "error" : (seats.isEmpty() ? "neutral" : "done");
             panel("remote-node/"+owner, () -> nodeHeading(owner, summary, headingTone), owner, summary);
             if (!online) continue;
@@ -124,6 +126,7 @@ public class Seats implements EntryPoint {
                     c.setAttribute("data-remote-seat",owner+"/"+id);
                     if(!seatZone.isEmpty()) field(c, Labels.t("shell.zone", "보안 구역"), seatZone);
                     field(c,Labels.t("seats.remoteProject","공유 프로젝트"),project);
+                    if(!proto.isEmpty()) field(c, Labels.t("seats.protocol", "통신 프로토콜"), proto.toUpperCase() + (bool(seat, "handoff") ? " · " + Labels.t("seats.a2aHandoffReady", "작업 위임 가능") : ""));
                     if(!str(seat,"role").isEmpty())field(c,Labels.t("seats.responsibility","담당 업무 (R&R)"),str(seat,"role"));
                     if(!str(seat,"environment").isEmpty())field(c,Labels.t("seats.remoteEnvironment","테스트 환경"),str(seat,"environment"));
                 },seat,project,seatZone);
