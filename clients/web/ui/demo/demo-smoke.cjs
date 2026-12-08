@@ -297,7 +297,7 @@ async function run() {
     await manager.locator('details.case-steps-editor summary').click();
     await manager.locator('#case-steps-textarea textarea').fill('[x] 원인 쿼리 경합 확인\n[-] 인덱스 힌트 적용\n[ ] 통합 회귀 검증');
     await manager.locator('#save-case-steps-btn').click();
-    await manager.getByText('진행 단계(Todo)를 갱신했습니다', {exact: false}).first().waitFor();
+    await manager.getByText('작업 단계를 갱신했습니다', {exact: false}).first().waitFor();
     await manager.locator('.case-stage-panel text').filter({hasText: '인덱스 힌트 적용'}).first().waitFor();
     await manager.locator('#run-session-select .session-suggest-field').click();
     assert.equal(await manager.locator('#run-session-select [data-session-value="repro-sess-1"][aria-selected="true"]').count(), 1, 'run session picker must mark repro-sess-1 selected');

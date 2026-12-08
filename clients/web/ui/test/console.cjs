@@ -374,7 +374,7 @@ async function run() {
     // Verify per-case dynamic Todo step editing live against Go server!
     await manager.locator('#case-steps-textarea textarea').fill('[x] 현상 파악 및 재현\n[-] 핵심 수정 적용\n[ ] 회귀 테스트 확인');
     await manager.locator('#save-case-steps-btn').click();
-    await manager.getByText('진행 단계(Todo)를 갱신했습니다', {exact: false}).first().waitFor();
+    await manager.getByText('작업 단계를 갱신했습니다', {exact: false}).first().waitFor();
     await manager.locator('.case-stage-panel text').filter({hasText: '핵심 수정 적용'}).first().waitFor();
     await manager.locator('[data-case-detail="CASE-UI"] .stage-stepper').getByText('2. 핵심 수정 적용', {exact: false}).first().waitFor();
 
