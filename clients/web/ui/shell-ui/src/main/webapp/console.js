@@ -437,11 +437,66 @@
     $("nerv-view").replaceChildren();
     showNotice("");
   }
+  let confirmProgressTimer = 0;
+  function stopConfirmProgress() {
+    if (confirmProgressTimer) {
+      clearInterval(confirmProgressTimer);
+      confirmProgressTimer = 0;
+    }
+    const wrap = $("confirm-progress-wrap");
+    if (wrap) wrap.hidden = true;
+    const lbl = $("confirm-progress-label");
+    if (lbl) lbl.textContent = "";
+    const cancelBtn = $("cancel");
+    if (cancelBtn) cancelBtn.disabled = false;
+    const pageProg = $("page-progress");
+    if (pageProg && !navInFlight) pageProg.hidden = true;
+  }
+  function startConfirmProgress(action) {
+    stopConfirmProgress();
+    const wrap = $("confirm-progress-wrap");
+    const lbl = $("confirm-progress-label");
+    const cancelBtn = $("cancel");
+    const applyLabel = $("apply-label") || $("apply");
+    const pageProg = $("page-progress");
+    if (cancelBtn) cancelBtn.disabled = true;
+    if (pageProg) pageProg.hidden = false;
+    if (wrap) wrap.hidden = false;
+    const kind = action && action.kind ? action.kind : "";
+    if (applyLabel) {
+      if (kind === "merge_release_prs") applyLabel.textContent = t("shell.progress.merging_prs", "PR 머지 중…");
+      else if (kind === "deploy") applyLabel.textContent = t("shell.progress.deploying", "배포 진행 중…");
+      else if (kind === "rollback") applyLabel.textContent = t("shell.progress.rolling_back", "롤백 진행 중…");
+      else applyLabel.textContent = t("shell.progress.working", "진행 중…");
+    }
+    const startedAt = Date.now();
+    const renderTick = () => {
+      if (!lbl) return;
+      const sec = Math.max(0, Math.floor((Date.now() - startedAt) / 1000));
+      let stage;
+      if (kind === "merge_release_prs") {
+        if (sec < 4) stage = t("shell.progress.merge_stage1", "PR 병합 가능 여부 확인 및 GitHub 머지 요청 중…");
+        else if (sec < 12) stage = t("shell.progress.merge_stage2", "포함 PR 순차 머지 및 candidate_sha 갱신 중…");
+        else stage = t("shell.progress.merge_stage3", "원격 브랜치 반영 및 스테이징 CI 트리거 대기 중…");
+      } else if (kind === "deploy") {
+        stage = t("shell.progress.deploy_stage", "배포 스테이지 반영 및 상태 검증 중…");
+      } else if (kind === "rollback") {
+        stage = t("shell.progress.rollback_stage", "롤백 참조 복원 및 상태 기록 중…");
+      } else {
+        stage = t("shell.progress.generic", "서버에서 요청을 처리하고 있습니다…");
+      }
+      lbl.textContent = stage + " (" + sec + "s)";
+    };
+    renderTick();
+    confirmProgressTimer = setInterval(renderTick, 1000);
+  }
   function closeConfirm() {
+    stopConfirmProgress();
     const dlg = $("confirm");
     if (dlg.open) dlg.close();
   }
   function openConfirm(titleKey, titleFallback, applyKey, applyFallback) {
+    stopConfirmProgress();
     const dlg = $("confirm");
     const titleEl = $("confirm-title");
     if (titleEl) titleEl.textContent = t(titleKey, titleFallback);
@@ -2823,6 +2878,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     if (!pending || submitting) return;
     const action=pending, current=epoch;
     submitting=true; $("apply").disabled=true;
+    startConfirmProgress(action);
     try {
       if (action.kind==="prune") {
         await request("/api/seats/"+encodeURIComponent(action.seatId)+"/dossier/"+encodeURIComponent(action.entryId)+"?zone="+encodeURIComponent(action.seatZone),{method:"DELETE"});
@@ -5984,6 +6040,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     if (mobSettingsBtn) mobSettingsBtn.addEventListener("click", openSettings);
     $("refresh").onclick=()=>refresh({silent:false, forceExternalRefresh:true});
     $("cancel").onclick=()=>closeConfirm();
+    $("confirm").addEventListener("cancel", e => { if (submitting) e.preventDefault(); });
     $("confirm").addEventListener("close",()=>{pending=null;});
     $("apply").onclick=submitDecision;
     window.addEventListener("popstate",()=>{
