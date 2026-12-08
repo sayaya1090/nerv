@@ -176,7 +176,8 @@ async function run() {
     await manager.locator('[data-seat-card="billing-api"]').filter({hasText: 'claude-sonnet-4-6'}).first().waitFor();
     await manager.locator('[data-seat-card="billing-api"]').filter({hasText: '이미지 입력 필수'}).first().waitFor();
     const billingCard = manager.locator('[data-seat-card="billing-api"]');
-    assert.equal(await billingCard.locator('.delete-seat-btn').count(), 0, 'list cards must hide deletion');
+    assert.equal(await billingCard.locator('.edit-seat-btn').count(), 1, 'list cards must expose edit button');
+    assert.equal(await billingCard.locator('.delete-seat-btn').count(), 1, 'list cards must expose delete button');
     const desktopSize = manager.viewportSize();
     await manager.setViewportSize({width: 320, height: 800});
     const templateLabel = billingCard.locator(':scope > header > code');
