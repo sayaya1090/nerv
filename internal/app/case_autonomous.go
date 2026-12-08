@@ -43,12 +43,14 @@ type CaseStep struct {
 
 // AutonomousSolveRequest asks the assigned Seat to solve a Case end-to-end without NERV wrapper prompts or manual Pact authoring.
 type AutonomousSolveRequest struct {
-	CaseID       string `json:"case_id"`
-	SeatID       string `json:"seat_id,omitempty"`
-	SessionID    string `json:"session_id,omitempty"`
-	TargetBranch string `json:"target_branch,omitempty"`
-	Prompt       string `json:"prompt,omitempty"`
-	ResetFresh   bool   `json:"reset_fresh,omitempty"`
+	CaseID             string `json:"case_id"`
+	SeatID             string `json:"seat_id,omitempty"`
+	SessionID          string `json:"session_id,omitempty"`
+	TargetBranch       string `json:"target_branch,omitempty"`
+	Prompt             string `json:"prompt,omitempty"`
+	ResetFresh         bool   `json:"reset_fresh,omitempty"`
+	ConflictHeadBranch string `json:"-"`
+	ConflictBaseBranch string `json:"-"`
 }
 
 // AutonomousSolveResult reports the outcome of an autonomous Case execution by its assigned Seat.
@@ -1043,8 +1045,10 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 		_, _ = s.SaveCaseSteps(c.ID, c.Zone, reseeded)
 	}
 
-	if existingSteps := s.ListCaseSteps(c.ID, c.Zone, c.Zone); hasAssignedSteps(existingSteps) {
-		return s.solveCaseBySteps(ctx, c, seats, seat, sessID, req)
+	if strings.TrimSpace(req.ConflictHeadBranch) == "" {
+		if existingSteps := s.ListCaseSteps(c.ID, c.Zone, c.Zone); hasAssignedSteps(existingSteps) {
+			return s.solveCaseBySteps(ctx, c, seats, seat, sessID, req)
+		}
 	}
 
 	if req.Prompt == "" && !resetFresh {
@@ -1126,7 +1130,20 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 	}
 
 	provider := s.writableSessionProvider(seat)
-	workCell, release, checkpoint, err := s.acquireCaseWorkspace(ctx, c, seat, sessID, "case_solve", targetBranch)
+	var (
+		workCell   port.Cell
+		release    func()
+		checkpoint caseCheckpoint
+	)
+	if strings.TrimSpace(req.ConflictHeadBranch) != "" {
+		baseBr := strings.TrimSpace(req.ConflictBaseBranch)
+		if baseBr == "" {
+			baseBr = targetBranch
+		}
+		workCell, release, checkpoint, err = s.acquireConflictCaseWorkspace(ctx, c, seat, sessID, "case_solve", req.ConflictHeadBranch, baseBr)
+	} else {
+		workCell, release, checkpoint, err = s.acquireCaseWorkspace(ctx, c, seat, sessID, "case_solve", targetBranch)
+	}
 	if err != nil {
 		_ = s.RecordCaseAgentOutput(c.Zone, CaseAgentOutputEntry{
 			RunID:          fmt.Sprintf("%s-preflight-%x", c.ID, time.Now().UTC().UnixNano()),

@@ -534,6 +534,9 @@ func (s *Service) createWorkCellForSeat(ctx context.Context, seat archetype.Seat
 	if err := s.validateManagedFolderRepo(seat, seat.RepoID); err != nil {
 		return port.Cell{}, err
 	}
+	if z == zone.Secure {
+		baseRef = s.syncAutoPRBaseRef(ctx, "", seat.RepoID, baseRef)
+	}
 	if rcp, ok := s.cells.(port.RepoCellProvider); ok && strings.TrimSpace(seat.RepoID) != "" {
 		return rcp.CreateWorkCellForRepo(ctx, seat.RepoID, caseID, taskID, z, baseRef)
 	}

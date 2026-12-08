@@ -735,6 +735,23 @@ func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req Mer
 		}
 	}
 
+	// Best-effort background fetch of origin/<default_branch> so subsequent open_worktree calls
+	// immediately see the just-merged commit without waiting on the HTTP response.
+	anyMerged := false
+	for _, it := range mergedItems {
+		if it.Merged {
+			anyMerged = true
+			break
+		}
+	}
+	if anyMerged && strings.TrimSpace(branch) != "" {
+		go func(wsID, repoID, targetBranch string) {
+			bgCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			_ = s.syncAutoPRBaseRef(bgCtx, wsID, repoID, targetBranch)
+		}(rel.WorkspaceID, rel.TargetRepoID, branch)
+	}
+
 	refreshedPRs := s.InspectReleasePRs(ctx, updatedRel)
 	return MergeReleasePRsResult{
 		Release:           updatedRel,

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"strings"
 	"time"
 
@@ -169,4 +170,47 @@ func shortSHA(sha string) string {
 		return sha[:7]
 	}
 	return sha
+}
+
+func isHexCommitSHA(ref string) bool {
+	ref = strings.TrimSpace(ref)
+	if len(ref) != 40 && len(ref) != 64 {
+		return false
+	}
+	for i := 0; i < len(ref); i++ {
+		c := ref[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+			return false
+		}
+	}
+	return true
+}
+
+// syncAutoPRBaseRef fetches `origin/<baseRef>` outside the sandbox when repoID is backed by an
+// auto_pr connector, returning the latest remote commit SHA so new worktrees never branch from
+// a stale local default branch. On offline/network failure it logs a warning and falls back to baseRef.
+func (s *Service) syncAutoPRBaseRef(ctx context.Context, workspaceID, repoID, baseRef string) string {
+	ref := strings.TrimSpace(baseRef)
+	if ref == "" || ref == "HEAD" || isHexCommitSHA(ref) {
+		return baseRef
+	}
+	syncer, ok := s.cells.(port.RemoteBranchSyncer)
+	if !ok {
+		return baseRef
+	}
+	_, prCreator, ok := s.findPRConnectorForRepo(ctx, workspaceID, repoID)
+	if !ok {
+		return baseRef
+	}
+	fetchCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	remoteSHA, err := syncer.FetchRemoteBranch(fetchCtx, repoID, ref, prCreator.PushAuthToken())
+	if err != nil {
+		log.Printf("warn: fetch origin/%s for repo %q failed (falling back to local %s): %v", ref, repoID, ref, err)
+		return baseRef
+	}
+	if strings.TrimSpace(remoteSHA) == "" {
+		return baseRef
+	}
+	return strings.TrimSpace(remoteSHA)
 }

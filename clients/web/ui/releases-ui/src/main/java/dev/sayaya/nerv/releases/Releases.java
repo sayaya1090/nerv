@@ -4253,6 +4253,12 @@ public class Releases implements EntryPoint {
                     true, Icons.CODE_BRANCH, false);
             mergeAllBtn.id = "merge-all-prs-btn";
             mergeAllBtn.addEventListener("click", evt -> evt.stopPropagation());
+        } else if (canManage && deployable && conflictCount > 0) {
+            HTMLElement hint = add(box, "p", Labels.t("releases.prConflictHint",
+                    "병합 충돌이 감지된 PR 옆의 '충돌 자동 해결'을 누르면 최신 기본 브랜치를 자동 병합하거나 담당 에이전트에게 충돌 해소를 즉시 위임합니다."));
+            hint.className = "inquiry-caution";
+            hint.style.setProperty("margin", "6px 0 0");
+            hint.style.setProperty("font-size", "0.78rem");
         }
 
         HTMLElement list = add(box, "div", "");
@@ -4360,6 +4366,14 @@ public class Releases implements EntryPoint {
                         () -> Host.mergeReleasePRs(relId, targetNum, repo, "squash", targetLabel),
                         false, Icons.CODE_BRANCH, false);
                 mergeBtn.id = "merge-pr-" + str(pr, "repo") + "-" + number + "-btn";
+            } else if (canManage && deployable && !merged && "open".equals(prState) && hasConflict && !cid.isEmpty()) {
+                final String conflictCaseId = cid;
+                final String conflictLabel = prLabel + " (" + cid + ")";
+                HTMLElement resolveBtn = actionWithIcon(rowEl,
+                        Labels.t("releases.prResolveConflict", "충돌 자동 해결"),
+                        () -> Host.resolveCaseConflict(conflictCaseId, conflictLabel),
+                        true, Icons.ARROWS_ROTATE, false);
+                resolveBtn.id = "resolve-conflict-" + cid + "-btn";
             }
         }
     }

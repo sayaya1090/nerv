@@ -55,6 +55,8 @@ func (s *Service) acquireCaseWorkspace(ctx context.Context, c *caseflow.Case, se
 	base := branch
 	if k.Head != "" {
 		base = k.Head
+	} else {
+		base = s.syncAutoPRBaseRef(ctx, c.WorkspaceID, seat.RepoID, base)
 	}
 	var cell port.Cell
 	var release func()
