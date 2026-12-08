@@ -172,9 +172,133 @@ func (m *magiConversation) next() (f magiFrame, err error) {
 	}
 	return
 }
-func (m *magiConversation) turn(ctx context.Context, prompt string, writeSession bool, emit func(string), question port.NativeQuestionHandler, onSubmitted func() func()) (string, string, bool, error) {
+func parseMagiOptionItems(raw json.RawMessage) []string {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || string(trimmed) == "null" {
+		return nil
+	}
+	var items []json.RawMessage
+	if json.Unmarshal(trimmed, &items) != nil {
+		return nil
+	}
+	var out []string
+	for _, item := range items {
+		var s string
+		if json.Unmarshal(item, &s) == nil {
+			if clean := strings.TrimSpace(s); clean != "" {
+				out = append(out, clean)
+			}
+			continue
+		}
+		var obj map[string]any
+		if json.Unmarshal(item, &obj) == nil {
+			label, _ := obj["label"].(string)
+			if strings.TrimSpace(label) == "" {
+				label, _ = obj["title"].(string)
+			}
+			if strings.TrimSpace(label) == "" {
+				label, _ = obj["value"].(string)
+			}
+			label = strings.TrimSpace(label)
+			if label == "" {
+				continue
+			}
+			if desc, _ := obj["description"].(string); strings.TrimSpace(desc) != "" {
+				out = append(out, label+" — "+strings.TrimSpace(desc))
+			} else {
+				out = append(out, label)
+			}
+		}
+	}
+	return out
+}
+
+func extractMagiQuestion(dataRaw json.RawMessage) (callID, question string, options []string) {
+	if len(bytes.TrimSpace(dataRaw)) == 0 {
+		return "", "", nil
+	}
+	var d struct {
+		CallID    string          `json:"callId"`
+		CallIDAlt string          `json:"call_id"`
+		ID        string          `json:"id"`
+		Question  string          `json:"question"`
+		Prompt    string          `json:"prompt"`
+		Message   string          `json:"message"`
+		Options   json.RawMessage `json:"options"`
+		Choices   json.RawMessage `json:"choices"`
+		Questions []struct {
+			Question string          `json:"question"`
+			Prompt   string          `json:"prompt"`
+			Options  json.RawMessage `json:"options"`
+			Choices  json.RawMessage `json:"choices"`
+		} `json:"questions"`
+	}
+	if json.Unmarshal(dataRaw, &d) != nil {
+		return "", "", nil
+	}
+	for _, cand := range []string{d.CallID, d.CallIDAlt, d.ID} {
+		if strings.TrimSpace(cand) != "" {
+			callID = strings.TrimSpace(cand)
+			break
+		}
+	}
+	for _, cand := range []string{d.Question, d.Prompt, d.Message} {
+		if strings.TrimSpace(cand) != "" {
+			question = strings.TrimSpace(cand)
+			break
+		}
+	}
+	options = parseMagiOptionItems(d.Options)
+	if len(options) == 0 {
+		options = parseMagiOptionItems(d.Choices)
+	}
+	if len(d.Questions) > 0 {
+		var qLines []string
+		for _, item := range d.Questions {
+			q := strings.TrimSpace(item.Question)
+			if q == "" {
+				q = strings.TrimSpace(item.Prompt)
+			}
+			if q != "" {
+				qLines = append(qLines, q)
+			}
+			if len(options) == 0 {
+				opts := parseMagiOptionItems(item.Options)
+				if len(opts) == 0 {
+					opts = parseMagiOptionItems(item.Choices)
+				}
+				options = append(options, opts...)
+			}
+		}
+		if question == "" && len(qLines) > 0 {
+			question = strings.Join(qLines, "\n")
+		}
+	}
+	return callID, question, options
+}
+
+func formatMagiQuestionText(question string, options []string) string {
+	question = strings.TrimSpace(question)
+	if question == "" {
+		return ""
+	}
+	if len(options) == 0 {
+		return question
+	}
+	var b strings.Builder
+	b.WriteString(question)
+	for _, opt := range options {
+		if clean := strings.TrimSpace(opt); clean != "" {
+			b.WriteString("\n- ")
+			b.WriteString(clean)
+		}
+	}
+	return b.String()
+}
+
+func (m *magiConversation) turn(ctx context.Context, prompt string, writeSession bool, emit func(string), question port.NativeQuestionHandler, questionText *string, onSubmitted func() func()) (string, string, bool, bool, error) {
 	if err := m.call(ctx, "submit", prompt); err != nil {
-		return "", "", false, err
+		return "", "", false, false, err
 	}
 	if onSubmitted != nil {
 		defer onSubmitted()()
@@ -189,10 +313,11 @@ func (m *magiConversation) turn(ctx context.Context, prompt string, writeSession
 	var wire bytes.Buffer
 	started := false
 	needsUserInput := false
+	handledLiveQuestion := false
 	for {
 		f, err := m.next()
 		if err != nil {
-			return "", "", needsUserInput, err
+			return "", "", needsUserInput, handledLiveQuestion, err
 		}
 		if len(f.Event) == 0 {
 			continue
@@ -200,18 +325,13 @@ func (m *magiConversation) turn(ctx context.Context, prompt string, writeSession
 		var ev struct {
 			Seq       int64
 			Type      string
-			SessionID string `json:"sessionId"`
-			Data      struct {
-				Question  string
-				Options   []string
-				Recovered bool
-				Message   string
-				CallID    string `json:"callId"`
-				Name      string `json:"name"`
-			}
+			SessionID string          `json:"sessionId"`
+			CallID    string          `json:"callId"`
+			CallIDAlt string          `json:"call_id"`
+			Data      json.RawMessage `json:"data"`
 		}
 		if err = json.Unmarshal(f.Event, &ev); err != nil {
-			return "", "", needsUserInput, err
+			return "", "", needsUserInput, handledLiveQuestion, err
 		}
 		if ev.SessionID != m.id || (ev.Seq > 0 && ev.Seq <= m.lastSeq) {
 			continue
@@ -225,12 +345,30 @@ func (m *magiConversation) turn(ctx context.Context, prompt string, writeSession
 		if !started {
 			continue
 		}
-		switch ev.Type {
+		var basicData struct {
+			Recovered bool
+			Message   string
+			CallID    string `json:"callId"`
+			CallIDAlt string `json:"call_id"`
+			Name      string `json:"name"`
+		}
+		_ = json.Unmarshal(ev.Data, &basicData)
+		basicCallID := strings.TrimSpace(basicData.CallID)
+		if basicCallID == "" {
+			basicCallID = strings.TrimSpace(basicData.CallIDAlt)
+		}
+		if basicCallID == "" {
+			basicCallID = strings.TrimSpace(ev.CallID)
+		}
+		if basicCallID == "" {
+			basicCallID = strings.TrimSpace(ev.CallIDAlt)
+		}
+		switch strings.ToLower(strings.TrimSpace(ev.Type)) {
 		case "permission.requested":
-			if ev.Data.CallID != "" {
+			if basicCallID != "" {
 				dec := "allow"
 				if !writeSession {
-					switch strings.ToLower(strings.TrimSpace(ev.Data.Name)) {
+					switch strings.ToLower(strings.TrimSpace(basicData.Name)) {
 					case "write", "edit", "multiedit", "coding_task":
 						dec = "deny"
 					}
@@ -238,38 +376,45 @@ func (m *magiConversation) turn(ctx context.Context, prompt string, writeSession
 				_ = m.rpc(ctx, map[string]string{
 					"method":   "permission",
 					"session":  m.id,
-					"callId":   ev.Data.CallID,
+					"callId":   basicCallID,
 					"decision": dec,
 				})
 			}
 			continue
-		case "question.answered":
-			if ev.Data.CallID == currentCall && withdraw != nil {
+		case "question.answered", "question_answered", "user_input.answered":
+			if (basicCallID == "" || basicCallID == currentCall) && withdraw != nil {
 				withdraw()
 				withdraw = nil
 			}
 			continue
-		case "question.requested":
-			if question != nil && ev.Data.CallID != "" {
+		case "question.requested", "question_requested", "user_input.requested", "request_user_input":
+			callID, qText, qOpts := extractMagiQuestion(ev.Data)
+			if callID == "" {
+				callID = basicCallID
+			}
+			if formatted := formatMagiQuestionText(qText, qOpts); formatted != "" && questionText != nil {
+				*questionText = formatted
+			}
+			if question != nil && callID != "" && strings.TrimSpace(qText) != "" {
 				if withdraw != nil {
 					withdraw()
 				}
-				callID := ev.Data.CallID
 				currentCall = callID
-				withdraw, err = question(callID, ev.Data.Question, ev.Data.Options, func(ctx context.Context, answer string) error {
+				withdraw, err = question(callID, qText, qOpts, func(ctx context.Context, answer string) error {
 					return m.rpc(ctx, map[string]string{"method": "answer", "session": m.id, "callId": callID, "answer": answer})
 				})
 				if err != nil {
-					return "", "", false, err
+					return "", "", false, handledLiveQuestion, err
 				}
+				handledLiveQuestion = true
 				continue
 			}
 			needsUserInput = true
-			if ev.Data.CallID != "" {
+			if callID != "" {
 				_ = m.rpc(ctx, map[string]string{
 					"method":  "answer",
 					"session": m.id,
-					"callId":  ev.Data.CallID,
+					"callId":  callID,
 					"answer":  "사용자 확인이 필요합니다. 질문과 선택지를 텍스트 응답으로 정리해 마무리해 주세요.",
 				})
 			}
@@ -278,17 +423,22 @@ func (m *magiConversation) turn(ctx context.Context, prompt string, writeSession
 		emit(string(f.Event))
 		switch ev.Type {
 		case "error", "turn.failed":
-			if !ev.Data.Recovered && ctx.Err() == nil {
-				return "", "", needsUserInput, fmt.Errorf("magi turn: %s", ev.Data.Message)
+			if !basicData.Recovered && ctx.Err() == nil {
+				return "", "", needsUserInput, handledLiveQuestion, fmt.Errorf("magi turn: %s", basicData.Message)
 			}
 		case "part.appended", "turn.finished":
+			if frameRequestsUserInput(f.Event) {
+				if q := harnessQuestionText(string(f.Event)); q != "" && questionText != nil {
+					*questionText = q
+				}
+			}
 			if wire.Len()+len(f.Event)+1 > maxDelegateCaptureBytes {
-				return "", "", needsUserInput, errors.New("magi answer exceeds capture limit")
+				return "", "", needsUserInput, handledLiveQuestion, errors.New("magi answer exceeds capture limit")
 			}
 			wire.Write(f.Event)
 			wire.WriteByte('\n')
 			if ev.Type == "turn.finished" {
-				return wire.String(), m.id, needsUserInput, nil
+				return wire.String(), m.id, needsUserInput, handledLiveQuestion, nil
 			}
 		}
 	}

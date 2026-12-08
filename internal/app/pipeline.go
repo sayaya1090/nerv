@@ -1590,6 +1590,7 @@ func (s *Service) runSinglePactTask(env *pactExecutionEnv, runCtx context.Contex
 					Endpoint:   seatEP,
 					Model:      seat.Model,
 					OnOutput:   func(chunk string) { s.UpdateActiveRunOutput(runID, chunk) },
+					OnQuestion: s.nativeCaseQuestion(&caseflow.Case{ID: p.CaseID, Zone: task.Zone}, seat.SeatID, effectiveSessionID, task.TaskID, runID),
 				})
 				if err == nil && len(task.LocalOutputs) > 0 {
 					outFile := filepath.Join(workCell.Path, filepath.FromSlash(task.LocalOutputs[0]))
@@ -1628,6 +1629,7 @@ func (s *Service) runSinglePactTask(env *pactExecutionEnv, runCtx context.Contex
 					Endpoint:      seatEP,
 					Model:         seat.Model,
 					OnOutput:      func(chunk string) { s.UpdateActiveRunOutput(runID, chunk) },
+					OnQuestion:    s.nativeCaseQuestion(&caseflow.Case{ID: p.CaseID, Zone: task.Zone}, seat.SeatID, effectiveSessionID, task.TaskID, runID),
 				})
 			}
 			wasManagerInterrupt := isInterruptedCtx(attemptCtx, runCtx)

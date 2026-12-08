@@ -258,14 +258,15 @@ func TestMagiQuestionAnswersOriginalCall(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	withdrawn := 0
-	_, _, needs, err := m.turn(ctx, "작업", true, func(string) {}, func(id, question string, options []string, reply func(context.Context, string) error) (func(), error) {
+	var qText string
+	_, _, needs, handledLive, err := m.turn(ctx, "작업", true, func(string) {}, func(id, question string, options []string, reply func(context.Context, string) error) (func(), error) {
 		if id != "c#1" || question != "범위" || len(options) != 2 {
 			t.Fatalf("question %q %q %v", id, question, options)
 		}
 		return func() { withdrawn++ }, reply(ctx, options[1])
-	}, nil)
-	if err != nil || needs || withdrawn != 1 {
-		t.Fatalf("turn: %v, awaiting: %v, withdrawn: %d", err, needs, withdrawn)
+	}, &qText, nil)
+	if err != nil || needs || !handledLive || withdrawn != 1 {
+		t.Fatalf("turn: %v, awaiting: %v, handledLive: %v, withdrawn: %d", err, needs, handledLive, withdrawn)
 	}
 	if first := <-calls; first["method"] != "submit" {
 		t.Fatal(first)

@@ -1467,8 +1467,19 @@ func frameRequestsUserInput(raw []byte) bool {
 					return true
 				}
 			}
+			if tc, ok := part["tool_call"].(map[string]any); ok {
+				if name, _ := tc["name"].(string); isUserQuestionToolName(name) {
+					return true
+				}
+			}
+			if name, _ := part["name"].(string); isUserQuestionToolName(name) {
+				return true
+			}
 		}
 		if toolName, _ := dataMap["tool"].(string); isUserQuestionToolName(toolName) {
+			return true
+		}
+		if name, _ := dataMap["name"].(string); isUserQuestionToolName(name) {
 			return true
 		}
 	}
@@ -1940,7 +1951,7 @@ func harnessQuestionText(raw string) string {
 						}
 					}
 				}
-				for _, key := range []string{"data", "message", "content", "part", "state", "item", "toolCall", "input", "arguments", "questions"} {
+				for _, key := range []string{"data", "message", "content", "part", "state", "item", "toolCall", "tool_call", "input", "arguments", "questions"} {
 					if v, ok := n[key]; ok {
 						walk(v, depth+1)
 					}
