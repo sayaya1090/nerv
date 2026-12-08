@@ -1320,15 +1320,39 @@ md-outlined-card[data-seat-card] > header > code {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-md-outlined-card[data-seat-card] > .delete-seat-btn {
-  align-self: flex-end;
-  margin-top: 12px;
+md-outlined-card[data-seat-card] .delete-seat-btn {
   --md-text-button-label-text-color: var(--md-sys-color-error);
+  --md-text-button-hover-label-text-color: var(--md-sys-color-error);
+  --md-text-button-focus-label-text-color: var(--md-sys-color-error);
+  --md-text-button-pressed-label-text-color: var(--md-sys-color-error);
   --md-text-button-icon-color: var(--md-sys-color-error);
-  --md-text-button-container-height: 28px;
-  --md-text-button-leading-space: 8px;
-  --md-text-button-trailing-space: 8px;
+  --md-text-button-hover-icon-color: var(--md-sys-color-error);
+  --md-text-button-hover-state-layer-color: var(--md-sys-color-error);
+  --md-text-button-pressed-state-layer-color: var(--md-sys-color-error);
+  --md-text-button-container-height: 32px;
+  --md-text-button-leading-space: 10px;
+  --md-text-button-trailing-space: 10px;
   flex: 0 0 auto;
+}
+md-outlined-card[data-seat-card] footer .delete-seat-btn {
+  margin-left: auto;
+}
+details.seat-edit-advanced {
+  grid-column: 1 / -1;
+  border: 1px dashed var(--md-sys-color-outline-variant);
+  border-radius: 10px;
+  padding: 8px 12px;
+  margin-top: 4px;
+}
+details.seat-edit-advanced > summary {
+  cursor: pointer;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--md-sys-color-on-surface-variant);
+  user-select: none;
+}
+details.seat-edit-advanced[open] > summary {
+  margin-bottom: 10px;
 }
 md-outlined-card header code, .subcard header code {
   min-width: 0;
