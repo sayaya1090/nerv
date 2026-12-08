@@ -20,10 +20,11 @@ import (
 // directory. Subscribe once, discard historical frames up to "live", then submit
 // each turn on a separate RPC connection while consuming only its new events.
 type magiConversation struct {
-	socket, id string
-	conn       net.Conn
-	events     *bufio.Scanner
-	lastSeq    int64
+	socket, id        string
+	conn              net.Conn
+	events            *bufio.Scanner
+	lastSeq           int64
+	detachedWorkspace bool
 }
 type magiFrame struct {
 	OK    bool
@@ -75,6 +76,16 @@ func (m *magiConversation) rpc(ctx context.Context, payload map[string]string) e
 func (m *magiConversation) call(ctx context.Context, method, text string) error {
 	return m.rpc(ctx, map[string]string{"method": method, "session": m.id, "text": text})
 }
+func isMagiResumeFallbackErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	low := strings.ToLower(err.Error())
+	return strings.Contains(low, "not a conversation of this workspace") ||
+		strings.Contains(low, "conversation not found") ||
+		strings.Contains(low, "no such conversation")
+}
+
 func openMagiConversation(ctx context.Context, dir, resume string, exit <-chan struct{}) (m magiConversation, err error) {
 	startup, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -100,9 +111,16 @@ func openMagiConversation(ctx context.Context, dir, resume string, exit <-chan s
 		}
 	}
 	if resume != "" && resume != m.id {
+		fresh := m.id
 		m.id = resume
 		if err = m.call(startup, "resume", ""); err != nil {
-			return m, err
+			if isMagiResumeFallbackErr(err) {
+				m.id = fresh
+				m.detachedWorkspace = true
+				err = nil
+			} else {
+				return m, err
+			}
 		}
 	}
 	m.conn, err = (&net.Dialer{}).DialContext(startup, "unix", m.socket)

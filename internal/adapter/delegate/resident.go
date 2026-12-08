@@ -342,7 +342,7 @@ func (d *CLIDelegate) serveResident(w *consultWorker, cmd *exec.Cmd, socketDir, 
 		}
 		var out port.RunOutput
 		if err == nil {
-			if native != "" {
+			if native != "" && !(d.cfg.Harness == "magi" && daemon.detachedWorkspace) {
 				writePersistedNativeSessionID(home, d.cfg.Harness, native)
 			}
 			out.Text, out.TokensUsed = NormalizeHarnessOutput(d.cfg.Harness, raw, false)

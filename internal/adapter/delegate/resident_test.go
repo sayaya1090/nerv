@@ -275,6 +275,61 @@ func TestMagiQuestionAnswersOriginalCall(t *testing.T) {
 	}
 }
 
+func TestOpenMagiConversationFallsBackOnWorkspaceMismatch(t *testing.T) {
+	dir, err := makeMagiRuntimeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	socket := filepath.Join(dir, "daemon-test.sock")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	if err := os.WriteFile(socket+".session", []byte(`{"session":"s_fresh_cell"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var transcriptSession string
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			var payload map[string]string
+			if err := json.NewDecoder(conn).Decode(&payload); err != nil {
+				conn.Close()
+				return
+			}
+			switch payload["method"] {
+			case "resume":
+				_ = json.NewEncoder(conn).Encode(map[string]any{
+					"ok":    false,
+					"error": payload["session"] + " is not a conversation of this workspace",
+				})
+				conn.Close()
+			case "transcript":
+				transcriptSession = payload["session"]
+				_ = json.NewEncoder(conn).Encode(map[string]any{"ok": true, "live": true})
+				// Keep connection open until test closes it.
+			default:
+				conn.Close()
+			}
+		}
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	m, err := openMagiConversation(ctx, dir, "s_consult_other_workspace", make(chan struct{}))
+	if err != nil {
+		t.Fatalf("openMagiConversation unexpected error: %v", err)
+	}
+	defer m.close()
+	if m.id != "s_fresh_cell" || !m.detachedWorkspace || transcriptSession != "s_fresh_cell" {
+		t.Fatalf("got id=%q detached=%v transcript=%q, want s_fresh_cell / true / s_fresh_cell", m.id, m.detachedWorkspace, transcriptSession)
+	}
+}
+
 func TestJudgeQueueCancellationAndRetirement(t *testing.T) {
 	runner := NewAntigravityJudgeRunner(zone.EndpointProfile{}, "", ProxySandboxPolicy{})
 	runner.gate <- struct{}{}
