@@ -934,6 +934,46 @@ func (s *Server) saveWorkspace(w http.ResponseWriter, r *http.Request) {
 	writeNoStoreJSON(w, 200, ws)
 }
 
+// persistRenamedSeatInConfig updates [workspaces.*.seats] in nerv.toml when a seat is renamed
+// so workspace-to-agent bindings survive server restarts.
+func (s *Server) persistRenamedSeatInConfig(oldSeatID, newSeatID string) {
+	if oldSeatID == "" || newSeatID == "" || oldSeatID == newSeatID {
+		return
+	}
+	s.settingsMu.Lock()
+	defer s.settingsMu.Unlock()
+	path := s.effectiveConfigPath()
+	if strings.TrimSpace(path) == "" {
+		return
+	}
+	cfg, err := config.Load(path)
+	if err != nil || cfg == nil || len(cfg.Workspaces) == 0 {
+		return
+	}
+	changed := false
+	for id, ws := range cfg.Workspaces {
+		seats := slices.Clone(ws.Seats)
+		wsChanged := false
+		for i, sid := range seats {
+			if sid == oldSeatID {
+				seats[i] = newSeatID
+				wsChanged = true
+			}
+		}
+		if wsChanged {
+			ws.Seats = seats
+			cfg.Workspaces[id] = ws
+			changed = true
+		}
+	}
+	if !changed {
+		return
+	}
+	if err := config.SaveAtomic(path, cfg); err == nil {
+		s.svc.WithWorkspaces(cfg.Workspaces)
+	}
+}
+
 func (s *Server) workspaceDecisionAllowed(r *http.Request, card caseflow.DecisionItem) bool {
 	id := r.Header.Get("X-Nerv-Workspace")
 	if id == "" {

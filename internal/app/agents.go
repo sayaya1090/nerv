@@ -23,6 +23,7 @@ var ErrDelegateUnavailable = errors.New("assigned delegate is unavailable (quota
 // SeatRoutingUpdate specifies axes to hot-swap on a Seat (Delegate harness, EndpointProfile, Model,
 // boundary Template NewArchetypeID, RequiredCapabilities, and/or custom NewInstructions) while keeping its RoleDossier intact.
 type SeatRoutingUpdate struct {
+	NewSeatID               string
 	NewArchetypeID          archetype.ID
 	NewRequiredCapabilities *[]archetype.Capability
 	NewDelegate             string
@@ -30,6 +31,8 @@ type SeatRoutingUpdate struct {
 	ClearEndpoint           bool
 	NewModel                string
 	ClearModel              bool
+	NewRepoID               *string
+	NewAllowedNamespaces    *[]string
 	NewFolder               *string
 	NewStartDir             *string
 	NewResponsibility       *string
@@ -213,6 +216,24 @@ func (s *Service) SwitchSeatRouting(ctx context.Context, seatID string, seatZone
 	}
 	prevDel, prevEP, prevMod := seat.Delegate, seat.EndpointProfile, seat.Model
 	capsChanged := false
+	renamed := false
+	newSeatID := strings.TrimSpace(upd.NewSeatID)
+	if newSeatID != "" && newSeatID != seatID {
+		for _, ar := range s.ListActiveRuns(zone.Secure) {
+			if ar.SeatID == seatID {
+				return fmt.Errorf("현재 실행 중인 작업이 있는 담당 에이전트(%s)는 종료 후 이름을 변경할 수 있습니다", seatID)
+			}
+		}
+		allSeats, err := s.ListSeats(ctx, zone.Secure)
+		if err != nil {
+			return err
+		}
+		if _, dup := allSeats[newSeatID]; dup {
+			return fmt.Errorf("이미 등록된 에이전트 이름입니다 (%s)", newSeatID)
+		}
+		seat.SeatID = newSeatID
+		renamed = true
+	}
 
 	if upd.NewArchetypeID != "" {
 		spec, ok := archetype.Lookup(upd.NewArchetypeID)
@@ -267,6 +288,24 @@ func (s *Service) SwitchSeatRouting(ctx context.Context, seatID string, seatZone
 		} else {
 			seat.Folder = ""
 			seat.RepoRoot = ""
+		}
+	}
+	if upd.NewRepoID != nil && seat.Folder == "" {
+		cleanRepo := strings.TrimSpace(*upd.NewRepoID)
+		if err := s.validateSeatRepoID(cleanRepo); err != nil {
+			return err
+		}
+		seat.RepoID = cleanRepo
+	}
+	if upd.NewAllowedNamespaces != nil {
+		var cleanNS []string
+		for _, ns := range *upd.NewAllowedNamespaces {
+			if trimmed := strings.TrimSpace(ns); trimmed != "" {
+				cleanNS = append(cleanNS, trimmed)
+			}
+		}
+		if len(cleanNS) > 0 {
+			seat.AllowedNamespaces = cleanNS
 		}
 	}
 	if upd.NewStartDir != nil && seat.Folder == "" {
@@ -351,8 +390,8 @@ func (s *Service) SwitchSeatRouting(ctx context.Context, seatID string, seatZone
 		}
 	}
 
-	swBytes, err := json.Marshal(map[string]any{
-		"seat_id":       seatID,
+	swPayload := map[string]any{
+		"seat_id":       seat.SeatID,
 		"prev_delegate": prevDel,
 		"new_delegate":  seat.Delegate,
 		"prev_endpoint": prevEP,
@@ -361,7 +400,12 @@ func (s *Service) SwitchSeatRouting(ctx context.Context, seatID string, seatZone
 		"new_model":     seat.Model,
 		"reason":        upd.Reason,
 		"decision_id":   upd.DecisionID,
-	})
+	}
+	if renamed {
+		swPayload["prev_seat_id"] = seatID
+		swPayload["new_seat_id"] = seat.SeatID
+	}
+	swBytes, err := json.Marshal(swPayload)
 	if err != nil {
 		return err
 	}
@@ -369,21 +413,51 @@ func (s *Service) SwitchSeatRouting(ctx context.Context, seatID string, seatZone
 	if err != nil {
 		return err
 	}
-	_, err = s.store.AppendGlobal(ctx, seat.Zone,
-		ledger.Event{
+	events := []ledger.Event{
+		{
 			Type:  ledger.SeatDelegateSwitched,
 			Zone:  seat.Zone,
 			Actor: ledger.Actor{Kind: "manager", ID: "local"},
 			Data:  swBytes,
 		},
-		ledger.Event{
+		{
 			Type:  ledger.SeatProvisioned,
 			Zone:  seat.Zone,
 			Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"},
 			Data:  provBytes,
 		},
-	)
-	return err
+	}
+	if renamed {
+		retireBytes, err := json.Marshal(map[string]any{
+			"seat_id": seatID,
+			"zone":    seat.Zone,
+			"reason":  "renamed to " + seat.SeatID,
+		})
+		if err != nil {
+			return err
+		}
+		events = append(events, ledger.Event{
+			Type:  ledger.SeatRetired,
+			Zone:  seat.Zone,
+			Actor: ledger.Actor{Kind: "manager", ID: "local"},
+			Data:  retireBytes,
+		})
+	}
+	if _, err := s.store.AppendGlobal(ctx, seat.Zone, events...); err != nil {
+		return err
+	}
+	if renamed {
+		if s.dossiers != nil {
+			if existing, dErr := s.dossiers.LoadDossier(ctx, seatID, seat.Zone); dErr == nil && existing != nil {
+				migrated := *existing
+				migrated.SeatID = seat.SeatID
+				migrated.ArchetypeID = seat.ArchetypeID
+				_ = s.dossiers.SaveDossier(ctx, &migrated)
+			}
+		}
+		s.renameSeatInWorkspaces(seatID, seat.SeatID)
+	}
+	return nil
 }
 
 func (s *Service) escalateDelegateFailover(

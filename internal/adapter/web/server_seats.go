@@ -524,11 +524,14 @@ func (s *Server) handleSwitchSeat(w http.ResponseWriter, r *http.Request) {
 	}
 	var req struct {
 		Zone                    zone.Zone               `json:"zone,omitempty"`
+		NewSeatID               string                  `json:"new_seat_id,omitempty"`
 		NewArchetypeID          archetype.ID            `json:"new_archetype_id,omitempty"`
 		NewRequiredCapabilities *[]archetype.Capability `json:"new_required_capabilities,omitempty"`
 		NewDelegate             string                  `json:"new_delegate,omitempty"`
 		NewEndpoint             *string                 `json:"new_endpoint,omitempty"`
 		NewModel                *string                 `json:"new_model,omitempty"`
+		NewRepoID               *string                 `json:"new_repo_id,omitempty"`
+		NewAllowedNamespaces    *[]string               `json:"new_allowed_namespaces,omitempty"`
 		NewFolder               *string                 `json:"new_folder,omitempty"`
 		NewStartDir             *string                 `json:"new_start_dir,omitempty"`
 		NewResponsibility       *string                 `json:"new_responsibility,omitempty"`
@@ -569,7 +572,9 @@ func (s *Server) handleSwitchSeat(w http.ResponseWriter, r *http.Request) {
 	if reason == "" {
 		reason = "operator switch via web console"
 	}
+	newSeatID := strings.TrimSpace(req.NewSeatID)
 	if err := s.svc.SwitchSeatRouting(r.Context(), seatID, seatZone, app.SeatRoutingUpdate{
+		NewSeatID:               newSeatID,
 		NewArchetypeID:          req.NewArchetypeID,
 		NewRequiredCapabilities: req.NewRequiredCapabilities,
 		NewDelegate:             strings.TrimSpace(req.NewDelegate),
@@ -577,6 +582,8 @@ func (s *Server) handleSwitchSeat(w http.ResponseWriter, r *http.Request) {
 		ClearEndpoint:           clearEndpoint,
 		NewModel:                newModelStr,
 		ClearModel:              clearModel,
+		NewRepoID:               req.NewRepoID,
+		NewAllowedNamespaces:    req.NewAllowedNamespaces,
 		NewFolder:               req.NewFolder,
 		NewStartDir:             req.NewStartDir,
 		NewResponsibility:       req.NewResponsibility,
@@ -588,6 +595,8 @@ func (s *Server) handleSwitchSeat(w http.ResponseWriter, r *http.Request) {
 			status = http.StatusNotFound
 		} else if errors.Is(err, app.ErrTierForbidsOpenZone) {
 			status = http.StatusForbidden
+		} else if strings.Contains(err.Error(), "이미 등록된 에이전트 이름") || strings.Contains(err.Error(), "실행 중인 작업") {
+			status = http.StatusConflict
 		}
 		writeJSONError(w, status, err.Error())
 		return
@@ -597,7 +606,15 @@ func (s *Server) handleSwitchSeat(w http.ResponseWriter, r *http.Request) {
 	if seatZone == zone.Open {
 		s.broadcastSSE(zone.Open)
 	}
-	writeNoStoreJSON(w, http.StatusOK, map[string]any{"switched": true, "seat_id": seatID})
+	finalSeatID := seatID
+	resp := map[string]any{"switched": true, "seat_id": finalSeatID}
+	if newSeatID != "" && newSeatID != seatID {
+		finalSeatID = newSeatID
+		s.persistRenamedSeatInConfig(seatID, newSeatID)
+		resp["seat_id"] = finalSeatID
+		resp["renamed_from"] = seatID
+	}
+	writeNoStoreJSON(w, http.StatusOK, resp)
 }
 
 func (s *Server) handleDeleteSeat(w http.ResponseWriter, r *http.Request) {

@@ -2469,19 +2469,42 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       doneNotice: res => t("shell.done.seat_provisioned", "담당 에이전트를 등록했습니다 ({id}).", {id: res?.seat_id || seatId})
     });
   }
-  function switchSeat(seatId, seatZone, newDelegate, newEndpoint, newModel, reason, instructions, responsibility, startDir, folder) {
-    return postManagerAction("/api/seats/" + encodeURIComponent(seatId) + "/switch", {
+  function switchSeat(seatId, seatZone, newDelegate, newEndpoint, newModel, reason, instructions, responsibility, startDir, folder, newSeatId, newArchetypeId, newRepoId, newNamespacesCsv) {
+    const cleanNewId = String(newSeatId || "").trim();
+    const cleanArch = String(newArchetypeId || "").trim();
+    const body = {
       zone: String(seatZone || "").trim(),
       new_delegate: String(newDelegate || "").trim(),
       new_endpoint: String(newEndpoint || "").trim(),
+      ...(cleanNewId && cleanNewId !== String(seatId || "").trim() ? {new_seat_id: cleanNewId} : {}),
+      ...(cleanArch ? {new_archetype_id: cleanArch} : {}),
+      ...(newRepoId !== null && newRepoId !== undefined ? {new_repo_id: String(newRepoId).trim()} : {}),
       ...(folder !== null && folder !== undefined ? {new_folder: String(folder).trim()} : {}),
       ...(startDir !== null && startDir !== undefined ? {new_start_dir: String(startDir).trim()} : {}),
       new_responsibility: String(responsibility || "").trim(),
       new_instructions: instructions,
       new_model: String(newModel || "").trim(),
       reason: String(reason || "").trim()
-    }, {
-      doneNotice: t("shell.done.seat_switched", "담당 에이전트 연결 구성을 변경했습니다 ({id}).", {id: seatId})
+    };
+    if (newNamespacesCsv !== null && newNamespacesCsv !== undefined) {
+      const ns = String(newNamespacesCsv).split(",").map(s => s.trim()).filter(Boolean);
+      if (ns.length > 0) body.new_allowed_namespaces = ns;
+    }
+    return postManagerAction("/api/seats/" + encodeURIComponent(seatId) + "/switch", body, {
+      onResult: res => {
+        if (res && res.renamed_from && res.seat_id) {
+          const oldPath = "/seats/" + encodeURIComponent(res.renamed_from);
+          if (location.pathname === oldPath) {
+            history.replaceState(null, "", "/seats/" + encodeURIComponent(res.seat_id));
+          }
+        }
+      },
+      doneNotice: res => {
+        if (res && res.renamed_from && res.seat_id) {
+          return t("shell.done.seat_renamed", "담당 에이전트 이름을 변경하고 구성을 저장했습니다 ({old} → {id}).", {old: res.renamed_from, id: res.seat_id});
+        }
+        return t("shell.done.seat_switched", "담당 에이전트 구성을 변경했습니다 ({id}).", {id: (res && res.seat_id) || seatId});
+      }
     });
   }
   async function loadSeatSessionTranscript(seatId, sessionId, onDone) {
@@ -2806,7 +2829,13 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         if (current===epoch) {await refresh(); if(current===epoch) showNotice(t("shell.done.prune","업무 지침·기록 항목을 삭제했습니다 ({id}).",{id:action.entryId}), false, true, "success");}
       } else if (action.kind==="delete_seat") {
         await request("/api/seats/"+encodeURIComponent(action.seatId)+"?zone="+encodeURIComponent(action.seatZone),{method:"DELETE"});
-        if (current===epoch) {await refresh(); if(current===epoch) showNotice(t("shell.done.seat_deleted","담당 에이전트를 삭제했습니다 ({id}).",{id:action.seatId}), false, true, "success");}
+        if (current===epoch) {
+          if (location.pathname === "/seats/" + encodeURIComponent(action.seatId)) {
+            history.replaceState(null, "", "/seats");
+          }
+          await refresh();
+          if(current===epoch) showNotice(t("shell.done.seat_deleted","담당 에이전트를 삭제했습니다 ({id}).",{id:action.seatId}), false, true, "success");
+        }
       } else if (action.kind==="delete_project") {
         await request("/api/projects/"+encodeURIComponent(action.projectId),{method:"DELETE"});
         if (current===epoch) {await refresh(); if(current===epoch) showNotice(t("shell.done.project_deleted","배포 대상을 삭제했습니다 ({id}).",{id:action.projectId}), false, true, "success");}
