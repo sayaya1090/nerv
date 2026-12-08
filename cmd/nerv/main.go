@@ -104,6 +104,8 @@ func run(args []string) int {
 		return cmdDeclass(dataDir, args[1:])
 	case "decide":
 		return cmdDecide(dataDir, args[1:])
+	case "a2a":
+		return cmdA2A(dataDir, args[1:])
 	case "-v", "--version", "version":
 		return cmdVersion()
 	case "-h", "--help", "help":

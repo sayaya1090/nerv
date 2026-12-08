@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/sayaya1090/nerv/internal/adapter/config"
 	"github.com/sayaya1090/nerv/internal/adapter/delegate"
@@ -55,6 +56,41 @@ func (s *Server) effectiveConfigPath() string {
 type webRepoProfile struct {
 	ID   string `json:"id"`
 	Path string `json:"path"`
+}
+
+type webDelegateProfile struct {
+	Name        string `json:"name"`
+	Protocol    string `json:"protocol,omitempty"`
+	Binary      string `json:"binary,omitempty"`
+	A2AURL      string `json:"a2a_url,omitempty"`
+	AuthEnv     string `json:"auth_env,omitempty"`
+	Model       string `json:"model,omitempty"`
+	ModelFamily string `json:"model_family,omitempty"`
+}
+
+func sortedWebDelegates(delegates map[string]config.DelegateProfile) []webDelegateProfile {
+	if len(delegates) == 0 {
+		return []webDelegateProfile{}
+	}
+	names := make([]string, 0, len(delegates))
+	for k := range delegates {
+		names = append(names, k)
+	}
+	slices.Sort(names)
+	out := make([]webDelegateProfile, 0, len(names))
+	for _, k := range names {
+		dp := delegates[k]
+		out = append(out, webDelegateProfile{
+			Name:        k,
+			Protocol:    dp.Protocol,
+			Binary:      dp.Binary,
+			A2AURL:      dp.A2AURL,
+			AuthEnv:     dp.AuthEnv,
+			Model:       dp.Model,
+			ModelFamily: dp.ModelFamily,
+		})
+	}
+	return out
 }
 
 func sortedWebRepos(repos map[string]string) []webRepoProfile {
@@ -119,6 +155,7 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 		"persisted_tier":   s.svc.PersistedDeploymentTier(),
 		"deployment_tier":  cfg.DeploymentTier,
 		"repos":            sortedWebRepos(cfg.Repos),
+		"delegates":        sortedWebDelegates(cfg.Delegates),
 		"endpoints":        cfg.AllEndpoints(),
 		"integrations":     cfg.AllIntegrations(),
 		"vaults":           cfg.AllVaults(),
@@ -137,6 +174,7 @@ func (s *Server) handleSaveSettings(w http.ResponseWriter, r *http.Request) {
 		AllowClearIntegrations bool                        `json:"allow_clear_integrations,omitempty"`
 		DeploymentTier         string                      `json:"deployment_tier"`
 		Repos                  []webRepoProfile            `json:"repos"`
+		Delegates              []webDelegateProfile        `json:"delegates"`
 		Endpoints              []zone.EndpointProfile      `json:"endpoints"`
 		Integrations           []config.IntegrationProfile `json:"integrations"`
 		Vaults                 []config.VaultProfile       `json:"vaults"`
@@ -203,8 +241,10 @@ func (s *Server) handleSaveSettings(w http.ResponseWriter, r *http.Request) {
 				nextCfg.Integrations[k] = v
 			}
 		}
-		for k, v := range existing.Delegates {
-			nextCfg.Delegates[k] = v
+		if req.Delegates == nil {
+			for k, v := range existing.Delegates {
+				nextCfg.Delegates[k] = v
+			}
 		}
 		for z, jp := range existing.Judges {
 			nextCfg.Judges[z] = jp
@@ -218,6 +258,31 @@ func (s *Server) handleSaveSettings(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			nextCfg.Repos[id] = path
+		}
+	}
+	if req.Delegates != nil {
+		for _, dp := range req.Delegates {
+			name := strings.TrimSpace(dp.Name)
+			if name == "" {
+				continue
+			}
+			a2aURL := strings.TrimSpace(dp.A2AURL)
+			if a2aURL != "" {
+				u, uErr := url.Parse(a2aURL)
+				if uErr != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+					writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("invalid a2a_url for delegate %q", name))
+					return
+				}
+			}
+			nextCfg.Delegates[name] = config.DelegateProfile{
+				Name:        name,
+				Protocol:    strings.ToLower(strings.TrimSpace(dp.Protocol)),
+				Binary:      strings.TrimSpace(dp.Binary),
+				A2AURL:      a2aURL,
+				AuthEnv:     strings.TrimSpace(dp.AuthEnv),
+				Model:       strings.TrimSpace(dp.Model),
+				ModelFamily: strings.TrimSpace(dp.ModelFamily),
+			}
 		}
 	}
 	for _, ep := range req.Endpoints {
@@ -775,7 +840,9 @@ func (s *Server) handleDoctor(w http.ResponseWriter, r *http.Request) {
 	cfgPath := s.effectiveConfigPath()
 	var effTier, tierMode string
 	var cfgViolations []string
+	var loadedCfg *config.Config
 	if cfg, err := config.Load(cfgPath); err == nil && cfg != nil {
+		loadedCfg = cfg
 		t, viols, _ := cfg.ValidateDeploymentTier()
 		effTier = t
 		cfgViolations = viols
@@ -791,6 +858,55 @@ func (s *Server) handleDoctor(w http.ResponseWriter, r *http.Request) {
 	for _, h := range engine.DefaultHarnesses {
 		probes[h] = delegate.NewCLIDelegate(delegate.Config{Harness: h})
 	}
+	if loadedCfg != nil {
+		for name, dp := range loadedCfg.Delegates {
+			if strings.EqualFold(strings.TrimSpace(dp.Protocol), "a2a") || strings.TrimSpace(dp.A2AURL) != "" {
+				probes[name] = delegate.NewA2ADelegate(delegate.A2AConfig{
+					Name:        name,
+					BaseURL:     dp.A2AURL,
+					AuthEnv:     dp.AuthEnv,
+					Model:       dp.Model,
+					ModelFamily: dp.ModelFamily,
+				})
+			}
+		}
+	}
 	rep := s.svc.RunDoctor(r.Context(), effTier, tierMode, cfgViolations, probes)
 	writeNoStoreJSON(w, http.StatusOK, rep)
+}
+
+func (s *Server) handleGetA2ACard(w http.ResponseWriter, r *http.Request) {
+	if s.authenticate(r) != privSecureManager {
+		writeJSONError(w, http.StatusForbidden, "a2a agent card inspection requires secure manager privilege")
+		return
+	}
+	name := strings.TrimSpace(r.URL.Query().Get("delegate"))
+	if name == "" {
+		writeJSONError(w, http.StatusBadRequest, "missing delegate query parameter")
+		return
+	}
+	cfg, err := config.Load(s.effectiveConfigPath())
+	if err != nil {
+		writeJSONError(w, http.StatusNotFound, "runtime configuration unavailable")
+		return
+	}
+	dp, ok := cfg.Delegates[name]
+	if !ok || strings.TrimSpace(dp.A2AURL) == "" {
+		writeJSONError(w, http.StatusNotFound, "a2a delegate not configured")
+		return
+	}
+	del := delegate.NewA2ADelegate(delegate.A2AConfig{
+		Name:        name,
+		BaseURL:     dp.A2AURL,
+		AuthEnv:     dp.AuthEnv,
+		Model:       dp.Model,
+		ModelFamily: dp.ModelFamily,
+		Timeout:     8 * time.Second,
+	})
+	card, err := del.FetchAgentCard(r.Context())
+	if err != nil {
+		writeJSONError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeNoStoreJSON(w, http.StatusOK, map[string]any{"delegate": name, "card": card})
 }

@@ -115,12 +115,18 @@ public class Agents implements EntryPoint {
     private void renderAgent(JSONObject row, String delegateName, Set<String> liveCaseIds, JSONObject budgets) {
         String st = str(row, "state");
         String tone = new String[]{"active", "neutral", "warn", "error"}[laneIndex(st)];
-        HTMLElement c = cardIn(root(), str(row, "model_family"), delegateName, st, tone);
+        String mf = str(row, "model_family");
+        String ep = str(row, "endpoint");
+        boolean isA2A = "a2a".equalsIgnoreCase(mf) || ep.startsWith("http://") || ep.startsWith("https://");
+        HTMLElement c = cardIn(root(), isA2A ? "A2A · " + mf : mf, delegateName, st, tone);
         c.classList.add("kcard");
         c.setAttribute("data-agent-delegate", delegateName);
         String activeCaseDisplay = liveCaseIds.isEmpty()
                 ? str(row, "active_case_id")
                 : String.join(", ", liveCaseIds);
+        if (isA2A) {
+            field(c, Labels.t("agents.protocol", "통신 프로토콜"), "A2A (JSON-RPC / SSE)");
+        }
         field(c, Labels.t("agents.s008", "모델"), str(row, "model"));
         field(c, Labels.t("agents.s009", "엔드포인트"), str(row, "endpoint"));
         field(c, Labels.t("agents.s010", "작업 중인 케이스"), activeCaseDisplay);

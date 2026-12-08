@@ -3444,10 +3444,14 @@ public class Cases implements EntryPoint {
                 nodes.add(new FlowGraph.Node(origin, from, str(handoff, "step"), "", "", "neutral", 0, null));
             }
             String status = str(handoff, "status");
+            String remoteNode = str(handoff, "node");
+            String a2aState = bool(handoff, "failed") ? "failed" : "delivered".equals(status) ? "completed" : "running".equals(status) ? "working" : "submitted";
             String tone = bool(handoff,"failed") ? "error" : "delivered".equals(status) ? "done" : "running".equals(status) ? "active" : "neutral";
             Runnable inspect = () -> {
                 peerDetails.textContent = "";
                 add(peerDetails,"h4",from + " → " + to);
+                field(peerDetails, Labels.t("cases.peerProtocol", "통신 프로토콜"), remoteNode.isEmpty() ? "A2A (" + a2aState + ")" : "A2A · " + remoteNode + " (" + a2aState + ")");
+                if (!id.isEmpty()) field(peerDetails, Labels.t("remote.a2aTaskId", "A2A Task ID"), id);
                 if (!str(handoff,"child_case").isEmpty()) caseLink(peerDetails,str(handoff,"child_case"),str(handoff,"child_case"));
                 renderMarkdown(peerDetails,str(handoff,"request"));
                 field(peerDetails,Labels.t("cases.peerExpected","기대 결과"),str(handoff,"expected"));
@@ -3455,7 +3459,8 @@ public class Cases implements EntryPoint {
                 if (!str(handoff,"revision").isEmpty()) field(peerDetails,Labels.t("cases.peerRevision","작업 기준 커밋"),str(handoff,"revision"));
                 if (!str(handoff,"commit").isEmpty()) field(peerDetails,Labels.t("cases.peerCommit","결과 커밋"),str(handoff,"commit"));
             };
-            nodes.add(new FlowGraph.Node(id, to, str(handoff,"request"), str(handoff,"expected"), Labels.t("cases.peer."+status,status), tone, -1, inspect));
+            String badgeText = Labels.t("cases.peer."+status,status) + (remoteNode.isEmpty() ? "" : " · A2A");
+            nodes.add(new FlowGraph.Node(id, to, str(handoff,"request"), str(handoff,"expected"), badgeText, tone, -1, inspect));
             edges.add(new FlowGraph.Edge(origin, id, "normal", from + " → " + to));
             if (!str(handoff,"result").isEmpty()) {
                 nodes.add(new FlowGraph.Node(id+"-reply", from, str(handoff,"result"), str(handoff,"commit").isEmpty() ? str(handoff,"revision") : str(handoff,"commit"), Labels.t("cases.peer."+status,status), tone, -1, inspect));

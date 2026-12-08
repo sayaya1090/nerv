@@ -45,3 +45,8 @@ flowchart LR
 대화 이력과 프로젝트 메모리는 하네스가 관리한다. NERV는 케이스 결과와 운영자가 고정한 지침을 기록한다. 이 기록은 질문이나 실행 프롬프트에 자동으로 추가하지 않는다. 케이스 검증과 유휴 시간에는 작업 기록을 원칙으로 승격하지 않는다. 기존 기록은 콘솔에서 열람하거나 운영자가 직접 정리할 수 있다.
 
 NERV MCP가 연결된 대화나 케이스에서는 `case_history`의 `query`로 같은 구역의 케이스를 찾고, `case_id`로 상태와 최근 결과를 조회할 수 있다. `seat_instructions`는 현재 좌석의 행동 지침과 운영자가 저장한 교정 규칙을 반환한다. 팀 업무 분장은 세션이 처음 사용되거나 분장 버전이 바뀔 때 전달한다.
+
+## A2A(Agent2Agent) 기반 에이전트 통신 및 위임
+
+- **원격 피어 발견과 위임**: 페어링된 NERV 노드는 mTLS + SHA-256 인증서 피닝 위에서 `GET /.well-known/agent.json` Agent Card로 공개 좌석(`skills`)을 교환하고, `POST /a2a`(`message/send`, `tasks/get`, `tasks/cancel`)로 원격 작업 위임을 주고받습니다. 수신 측 `/inbox` 승인 대기(`pending`) 및 회신 검토(`review`) 단계는 A2A `input-required` 상태로 표현됩니다.
+- **콘솔 가시성**: `/seats` 클러스터 원격 노드·좌석 카드, `/inbox` 원격 작업 요청 카드, `/cases/<CASE-ID>` 작업 단계 그래프의 위임 노드에 `A2A` 프로토콜 배지·태스크 상태·`A2A Task ID`가 함께 표시됩니다.

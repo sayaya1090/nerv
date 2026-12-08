@@ -102,3 +102,6 @@
   - 사용자가 예시 값 입력이나 폼 세팅을 요청하면 먼저 `nerv_workspace_overview`, `nerv_release_overview` 등으로 실제 저장소/에이전트/배포 스테이지/기존 릴리즈 ID·버전을 조회한 뒤, `nerv_ui_guide`의 `fill` 명령으로 텍스트 필드, 드롭다운, 칩 그룹(`#workspace-repos`, `#workspace-seats`, `#new-seat-capabilities`, `#proj-upstream-targets`, `.rel-case-chips` 등), 동적 행(`#proj-milestones` JSON 배열)까지 빠짐없이 채우고 제출 버튼에 `attention`을 띄웁니다. 특히 `/releases/new`에서 새 릴리즈를 제안·입력할 때는 **`#new-rel-id`(기존 릴리즈와 중복되지 않는 ID)와 `#new-rel-version`(다음 SemVer)**을 절대 누락하지 말고 함께 채우세요. 비밀번호나 시크릿 필드는 채우지 않고, 폼을 자동 제출하지 않습니다.
   - 흐름, 아키텍처, 상태 전이 설명에는 `nerv_render_diagram` 또는 Mermaid 코드 블록을 활용합니다.
   - 수정 요청 시 요청한 범위만 변경하고 첫 줄에 한 줄로 요약하며, 배포 확정 등 다음 단계로 자동 진행하지 않습니다.
+- **A2A(Agent2Agent) 프로토콜 지원**:
+  - `nerv.toml`의 `[delegates.<name>]`에서 `protocol = "a2a"`, `a2a_url`, `auth_env`를 지정하면 NERV가 해당 에이전트와 A2A(`/.well-known/agent.json`, `message/stream`, `message/send`, `tasks/cancel`)로 통신하며, `/agents`와 `/settings`(Doctor)에서 A2A 프로토콜·엔드포인트 진단 상태를 확인할 수 있습니다.
+  - 페어링된 원격 노드 간 좌석 발견과 핸드오프는 mTLS 위에서 A2A(`/.well-known/agent.json`, `POST /a2a`)를 기본 사용하며, `/seats`, `/inbox`, `/cases/<CASE-ID>` 화면에 `A2A` 배지·태스크 상태(`input-required`/`working`/`completed`/`failed`)·`A2A Task ID`가 표시됩니다.

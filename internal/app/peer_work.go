@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/sayaya1090/nerv/internal/core/a2a"
 	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/ledger"
@@ -38,8 +39,10 @@ type PeerWork struct {
 	ToSession         string `json:"to_session"`
 	Request           string `json:"request"`
 	Expected          string `json:"expected"`
-	Status            string `json:"status"`
-	Result            string `json:"result,omitempty"`
+	Status            string        `json:"status"`
+	Protocol          string        `json:"protocol,omitempty"`
+	A2AState          a2a.TaskState `json:"a2a_state,omitempty"`
+	Result            string        `json:"result,omitempty"`
 	Failed            bool   `json:"failed,omitempty"`
 	Revision          string `json:"revision,omitempty"`
 	SHA               string `json:"commit,omitempty"`
@@ -57,6 +60,12 @@ func CasePeerWork(events []ledger.Event) []PeerWork {
 		if json.Unmarshal(e.Data, &p) != nil || p.ID == "" {
 			continue
 		}
+		if p.Protocol == "" {
+			p.Protocol = "a2a"
+		}
+		if p.A2AState == "" {
+			p.A2AState = peerWorkA2AState(p.Status, p.Failed)
+		}
 		if i, ok := index[p.ID]; ok {
 			out[i] = p
 		} else {
@@ -65,6 +74,22 @@ func CasePeerWork(events []ledger.Event) []PeerWork {
 		}
 	}
 	return out
+}
+
+func peerWorkA2AState(status string, failed bool) a2a.TaskState {
+	if failed {
+		return a2a.StateFailed
+	}
+	switch status {
+	case "running":
+		return a2a.StateWorking
+	case "delivered", "completed", "done":
+		return a2a.StateCompleted
+	case "canceled":
+		return a2a.StateCanceled
+	default:
+		return a2a.StateSubmitted
+	}
 }
 
 type peerResult struct {

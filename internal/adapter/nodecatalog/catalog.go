@@ -24,6 +24,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/sayaya1090/nerv/internal/core/a2a"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 )
 
@@ -55,17 +56,19 @@ type Peer struct {
 	Publish      []Publication `json:"publish"`
 }
 type config struct {
-	ID     string `json:"id"`
-	Listen string `json:"listen"`
-	CA     string `json:"ca"`
-	Cert   string `json:"cert"`
-	Key    string `json:"key"`
-	Peers  []Peer `json:"peers"`
+	ID                  string `json:"id"`
+	Listen              string `json:"listen"`
+	CA                  string `json:"ca"`
+	Cert                string `json:"cert"`
+	Key                 string `json:"key"`
+	DisableLegacyRoutes bool   `json:"disable_legacy_routes,omitempty"`
+	Peers               []Peer `json:"peers"`
 }
 type Node struct {
 	ID       string    `json:"node_id"`
 	Project  string    `json:"project"`
 	Zone     zone.Zone `json:"zone"`
+	Protocol string    `json:"protocol,omitempty"`
 	Online   bool      `json:"online"`
 	Seats    []Seat    `json:"seats"`
 	LastSeen time.Time `json:"last_seen"`
@@ -171,6 +174,19 @@ func (c *Catalog) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "forbidden", 403)
 		return
 	}
+	if r.URL.Path == a2a.AgentCardPath {
+		c.serveA2ACard(w, r, p)
+		return
+	}
+	if c.work != nil && r.URL.Path == a2a.RPCRoute {
+		c.serveA2ARPC(w, r, p)
+		return
+	}
+	if c.config.DisableLegacyRoutes {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Deprecation", "true")
 	if c.work != nil && r.URL.Path == handoffRoute {
 		c.receive(w, r, p)
 		return
@@ -209,6 +225,9 @@ func (c *Catalog) Nodes(z zone.Zone) []Node {
 }
 
 func fetch(ctx context.Context, client *http.Client, p Peer) ([]Seat, error) {
+	if seats, fallback, err := fetchA2A(ctx, client, p); !fallback {
+		return seats, err
+	}
 	req, err := http.NewRequestWithContext(ctx, "GET", p.URL+route, nil)
 	if err != nil {
 		return nil, err
@@ -268,7 +287,7 @@ func (c *Catalog) syncPeer(ctx context.Context, p Peer, notify func(zone.Zone)) 
 		c.mu.Lock()
 		n := c.nodes[p.ID]
 		changed := n.Online != (err == nil) || !slices.Equal(n.Seats, seats)
-		n.Online, n.Seats = err == nil, seats
+		n.Online, n.Seats, n.Protocol = err == nil, seats, "a2a"
 		if err == nil {
 			n.LastSeen = time.Now().UTC()
 		}

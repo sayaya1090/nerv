@@ -129,29 +129,36 @@ func BuildDelegates(opts Options, cfg *config.Config, primaryRepo string, extraR
 
 	out := make(map[string]port.DelegateAdapter, len(names))
 	for _, name := range names {
-		var binOverride, modelOverride, familyOverride string
+		var dp config.DelegateProfile
 		if cfg != nil {
-			if dp, ok := cfg.Delegates[name]; ok {
-				binOverride = dp.Binary
-				modelOverride = dp.Model
-				familyOverride = dp.ModelFamily
-			}
+			dp = cfg.Delegates[name]
 		}
-		var adapter port.DelegateAdapter = delegate.NewCLIDelegate(delegate.Config{
-			Harness:                name,
-			WorkerContext:          opts.WorkerContext,
-			WorkerChanged:          opts.workerChanged,
-			WorkerDirectoryChanged: opts.workerStateChanged,
-			BinaryOverride:         binOverride,
-			Model:                  modelOverride,
-			ModelFamilyOverride:    familyOverride,
-			Endpoints:              epMap,
-			RepoRoot:               primaryRepo,
-			ExtraRepoRoots:         slices.Clone(extraRepos),
-			StateRoot:              opts.StateDir,
-			DisableOSSandbox:       opts.DisableOSSandbox,
-			IsolateSecureNetwork:   isolateSecNet,
-		})
+		var adapter port.DelegateAdapter
+		if strings.EqualFold(strings.TrimSpace(dp.Protocol), "a2a") || strings.TrimSpace(dp.A2AURL) != "" {
+			adapter = delegate.NewA2ADelegate(delegate.A2AConfig{
+				Name:        name,
+				BaseURL:     dp.A2AURL,
+				AuthEnv:     dp.AuthEnv,
+				Model:       dp.Model,
+				ModelFamily: dp.ModelFamily,
+			})
+		} else {
+			adapter = delegate.NewCLIDelegate(delegate.Config{
+				Harness:                name,
+				WorkerContext:          opts.WorkerContext,
+				WorkerChanged:          opts.workerChanged,
+				WorkerDirectoryChanged: opts.workerStateChanged,
+				BinaryOverride:         dp.Binary,
+				Model:                  dp.Model,
+				ModelFamilyOverride:    dp.ModelFamily,
+				Endpoints:              epMap,
+				RepoRoot:               primaryRepo,
+				ExtraRepoRoots:         slices.Clone(extraRepos),
+				StateRoot:              opts.StateDir,
+				DisableOSSandbox:       opts.DisableOSSandbox,
+				IsolateSecureNetwork:   isolateSecNet,
+			})
+		}
 		if opts.ConsultOnly {
 			adapter = delegate.NewConsultOnlyDelegate(adapter)
 		}
