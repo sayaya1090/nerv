@@ -192,50 +192,22 @@ sequenceDiagram
 | `DELETE /api/projects/{projectID}` | `secure` 관리자 | 프로젝트 삭제 (진행 중인 미종결 릴리즈가 참조 중이면 `409 Conflict` 차단) |
 | `POST /api/projects/{projectID}/validate` | `secure` 관리자 | 저장소·커넥터·마일스톤 규칙 사전 진단 결과 반환 |
 
-### 4.2 화면(UI) 구성 초안
+### 4.2 화면(UI) 구성 (구현 완료)
 
-- **프로젝트 목록 카드**: 프로젝트명, 연결 저장소(`repo_id`), 기본 브랜치, 연결된 CI/GitOps/카나리 커넥터 배지, 마일스톤 모드(`수동` / `CI 자동 검증`), 최근 릴리즈 버전·상태 표시.
-- **프로젝트 등록·편집 폼**:
-  - 기본 정보(ID, 이름, 구역, 저장소 드롭다운, 기본 브랜치, 태그 패턴)
-  - 연동 바인딩(등록된 `[integrations.*]` 중 CI/GitOps/카나리/문서 커넥터 드롭다운 선택, 기본 플래너 좌석 선택)
-  - 마일스톤 정책(`manual` / `project_config` / `repo_file_with_fallback` 선택 + 마일스톤 행 편집기)
-  - **연결 사전 진단** 버튼(저장소·커넥터·설정 파일 유효성 즉시 확인)
-- **릴리즈 생성 폼 개선**:
-  - 최상단에 **프로젝트 선택** 드롭다운 추가 → 선택 즉시 대상 저장소·커넥터·배포 전략·롤백 기준·마일스톤 미리보기가 자동 채워져 수동 입력 항목을 최소화.
-
----
-
-## 5. 단계적 구현 로드맵
-
-1. **1단계 — 프로젝트 관리 기반**:
-   - `internal/adapter/config`: `[projects.<id>]` TOML 파싱·직렬화·유효성 검증
-   - `internal/app`: 프로젝트 CRUD, 사전 진단(`ValidateProject`), 릴리즈 생성 시 프로젝트 기본값 주입
-   - `internal/adapter/web`: `/api/projects` CRUD·진단 엔드포인트 및 구역 격리 테스트
-   - `clients/web/ui`: 프로젝트 관리 UI + 릴리즈 생성 폼의 프로젝트 선택 자동 바인딩
-2. **2단계 — CASE-18 마일스톤 스냅샷 및 자동 판정 엔진**:
-   - 후보 SHA별 불변 마일스톤 스냅샷 고정 및 원장 이벤트 기록
-   - 정규화 CI 결과 JSON 수신 API + 플랫폼·테스트 ID 대조 판정기(누락/`skipped`/구 시도 차단)
-   - 릴리즈 칸반 카드에 플랫폼별 통과 현황(`1/2 통과 · macOS 결과 대기`) 및 근거 표시
-3. **3단계 — CI 어댑터 수집 및 플랫폼 재실행**:
-   - GitHub/GitLab 커넥터의 플랫폼별 잡 조회·아티팩트 수집 및 실패 플랫폼 단위 재실행 API/UI 연동
+- **배포 스테이지 목록 (`/releases/stages`)**: 상단 의존관계 그래프와 하단 스테이지 카드 모두 `upstream_targets` 위상 깊이 → 저장소 → 환경 진행 순으로 정렬되며, 연결 저장소(`repo_id`), 기본 브랜치, CI/GitOps/카나리 커넥터 배지, 마일스톤 모드(`manual` / `ci_auto` / `script`), 최근 릴리즈 버전·상태를 표시합니다.
+- **배포 스테이지 등록·편집 (`/releases/stages/new`, `/releases/stages/:stageId`)**:
+  - 기본 정보(ID, 이름, 구역, 저장소 드롭다운, 선행 스테이지 칩 그룹 — 순환 의존 유발 하위 스테이지 자동 제외, 설명)
+  - 연동 바인딩(CI/GitOps/카나리 커넥터, 기본 계획 에이전트)
+  - 마일스톤 정책(`manual` / `project_config` / `repo_file_with_fallback`) 및 동적 마일스톤 행 편집기(`manual`, `ci_auto` `observe`/`dispatch`, `script` `detached` 지원)
+  - **연결 사전 진단** 버튼(`POST /api/projects/{projectID}/validate`)
+- **새 릴리즈 작성 (`/releases/new`)**:
+  - 상단 배포 스테이지 그래프에서 포함할 스테이지를 선택하면 대상 저장소·커넥터·롤백 기준(직전 배포 태그 또는 커밋 SHA)·마일스톤 목록이 자동 채워집니다.
 
 ---
 
-## 6. 관리자 결정 필요 항목
+## 5. 확정된 설계 결정 및 구현 상태 (`v0.9.0` 기준)
 
-실제 구현(PR 작성) 전에 아래 네 가지 설계 결정을 확정해야 합니다.
-
-1. **프로젝트 설정 저장 위치**
-   - **(권장) A안**: 기존 `[repos]`/`[integrations]`와 동일하게 `nerv.toml`의 `[projects.<id>]`에 저장하고 웹 콘솔에서 원자적 편집·핫리로드
-   - **B안**: `nerv.toml`과 분리해 상태 디렉터리(`state/projects.json` 또는 원장 이벤트)에 저장
-2. **프로젝트 관리 화면(UI) 위치**
-   - **(권장) A안**: `릴리즈` 화면 내 상단 탭/패널(`릴리즈 보드` / `프로젝트 관리`)에 배치해 릴리즈 생성과 한 흐름으로 연결
-   - **B안**: `설정 및 진단` 화면에 배치해 기존 저장소/커넥터 설정과 함께 관리
-   - **C안**: 좌측 내비게이션에 독립 `프로젝트` 메뉴 신설
-3. **마일스톤 자동 검증 규칙 출처 기본 전략**
-   - **(권장) A안**: `repo_file_with_fallback` 지원 — 저장소에 `.nerv/release-milestones.toml`이 있으면 커밋 시점 스냅샷을 우선 사용하고, 없으면 NERV 프로젝트 화면에 등록한 마일스톤 설정을 사용 (저장소 수정 없이도 자동 릴리즈 가능)
-   - **B안**: NERV 프로젝트 관리 화면/설정(`project_config`)에서만 관리 (대상 저장소에 파일 추가 불필요)
-   - **C안**: 저장소 내 `.nerv/release-milestones.toml`(`repo_file`)만 허용
-4. **프로젝트와 저장소 관계 (1차 구현)**
-   - **(권장) A안**: 1 프로젝트 = 1 저장소(`repo_id`)로 단순하게 시작하고 추후 다중 저장소로 확장
-   - **B안**: 처음부터 1 프로젝트 = N 저장소(Polyrepo 번들 릴리즈) 지원
+1. **설정 저장 위치 — 확정·구현 완료**: `nerv.toml`의 `[projects.<id>]` 섹션에 저장하고 웹 콘솔에서 원자적 편집·핫리로드(`internal/adapter/config`, `internal/app`, `internal/adapter/web/projects.go`).
+2. **화면(UI) 위치 — 확정·구현 완료**: `/releases` 하위의 전용 탭(`/releases/stages`)으로 배치해 파이프라인 보드와 한 흐름으로 연결.
+3. **마일스톤 규칙 출처 — 확정·구현 완료**: `project_config`와 `repo_file_with_fallback` 모두 지원하며 `manual`/`ci_auto`/`script` 3종 실행 모드를 제공.
+4. **스테이지와 저장소 관계 — 확정·구현 완료**: 1 스테이지 = 1 `repo_id` 원칙으로 구현하고, 다중 스테이지 승격(`upstream_targets` DAG + 비운영 자동 승격 `AutoPromoteNonProdStages` + 운영 관리자 승인)을 지원.

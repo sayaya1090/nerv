@@ -40,6 +40,8 @@ erDiagram
     Seat ||--o{ Task : "담당 수행"
     Task ||--o{ ArtifactRecord : "실물 산출물 등재"
 
+    Workspace ||--o{ Project : "배포 스테이지 구성 (workspace_id)"
+    Project ||--o{ Release : "스테이지 정책 적용 (project_id)"
     Release ||--|{ TestMilestone : "테스트 일정표 (test_schedule)"
     Release ||--|| DeploymentPlan : "배포 전략, 롤백 기준점"
     TestMilestone }o--o| ArtifactRecord : "검증 증적 연결"
@@ -57,8 +59,9 @@ erDiagram
 | **FR-04** | **보안 구역 및 오염 격리 (`Zone`)** | `EndpointProfile`로 `secure` 바인딩을 검증하고, 외부 오염 입력은 `consult_extract_only` + `nerv-check-strict-extract` 통과 영수증(`untainted_via`) 없이는 `secure` 쓰기 태스크에 주입할 수 없다. | `core/zone`, `core/pact`, `adapter/runner` |
 | **FR-05** | **실물 공유 산출물 생성 (`Artifact Hub`)** | 모든 정본 산출물은 메타데이터뿐 아니라 `.nerv/state/hub/<zone>/<uri>/v<N>/` 아래 실제 열람 가능한 마크다운(`deliverable.md`) 또는 정형 JSON(`output.json`) 파일로 보존하며, `secure → open` 공유는 해시 고정 반출 심사(`@vN.public`)를 거친다. | `adapter/store/jsonl`, `app.ApproveDeclassification` |
 | **FR-06** | **3종 격리실 위상 병합 (`Cell`)** | `Work Cell` → 일회용 `Verify Cell`(허용목록 러너 + 교차 모델 계열 감사) → `Integration Cell`(`--no-ff` 위상 병합 후 전체 러너 재실행)을 통과해야만 대상 브랜치가 전진한다. | `adapter/cell`, `app.ExecutePact` |
-| **FR-07** | **릴리즈, 테스트 일정, 배포 게이트 (`Release`)** | 릴리즈별로 코드 프리즈일, 출시일, 담당 `Seat`가 배정된 테스트 마일스톤(`TestMilestone`), 배포 전략(`canary`/`rolling`/`blue_green`), 롤백 기준점(`rollback_ref`)을 관리한다. 미통과 테스트/미해결 포함 이슈/운영 배포 미승인 중 하나라도 있으면 `CheckReadiness`가 배포를 차단하고 사유서가 포함된 마크다운 산출물을 발행한다. | `core/delivery`, `app.PlanRelease` |
+| **FR-07** | **다중 스테이지 릴리즈, 검증 관문 및 아카이브 (`Release`)** | 배포 스테이지(`delivery.Project`)별 선행 의존(`upstream_targets`), `manual`/`ci_auto`/`script`(로컬 자가배포·`detached` 영수증 정산) 검증 관문, PR 머지 게이트, 롤백 기준점(`rollback_ref`)을 관리한다. 비운영 스테이지는 관문 통과 시 자동 승격하고 운영 스테이지는 관리자 승인 후 배포한다. 종결 릴리즈(`released`/`rolled_back`) 아카이브는 연결 케이스·이슈를 연쇄 아카이브하며, 미종결 릴리즈(`planning`/`testing`/`ready_for_deploy`)는 연결 케이스·이슈를 유지한 채 단독 아카이브할 수 있다(`deploying`/`rolling_back`은 차단). | `core/delivery`, `app.PlanRelease`, `app.SetReleaseArchived` |
 | **FR-08** | **9종 역할 템플릿, 에이전트에게 질문 및 지식 정리 (`Dossier`)** | 백엔드/프론트엔드/아키텍트/SRE/**QA 및 릴리즈(`qa-release`)**/디자이너/리서처/마케터/보안감사 9종 역할 템플릿과 대기 중인 담당 에이전트 대상 멀티세션 질문(`AskSeatDirectly`)을 제공하며, 작업 회고(단기 버퍼 16건)와 지식 정리(`≥2` 케이스 근거 승격, `4,096` 토큰 예산)로 에이전트 지식을 축적한다. | `core/archetype`, `core/dossier`, `app.AskSeatDirectly` |
+| **FR-09** | **워크스페이스 권한 분리 및 원격 피어 협업 (`Workspace` / `NodeCatalog`)** | 워크스페이스 단위로 저장소·담당 에이전트·커넥터·사용자 역할(`admin`/`operator`/`member`/`viewer`)을 격리하고, mTLS 인증서 지문 피닝으로 페어링된 원격 노드 간 좌석 발견 및 `/inbox` 승인·검토 기반 핸드오프를 지원한다. | `core/workspace`, `adapter/nodecatalog`, `adapter/web` |
 
 ---
 

@@ -244,3 +244,11 @@ output_tokens = 4096
 ```
 
 이 값은 해당 모델을 실행할 때 OpenCode에 전달된다. 공급자가 한도를 제공하지 않는 사용자 정의 모델에서는 이 설정으로 자동 압축에 필요한 한도를 알려줄 수 있다.
+
+
+---
+
+## 9. 자가배포(`script` 마일스톤) 및 셀프 호스티드 CI 러너 운영
+
+- **로컬 자가배포 (`scripts/nerv-self-deploy.sh`)**: `nerv-post-prod` 스테이지의 `script` 모드(`detached = true`) 관문은 머지된 `main` 브랜치를 로컬에 반영한 뒤 GWT 콘솔 변경 시 `assembleConsole`을 실행하고 `nerv`·`nerv-web` 바이너리를 임시 경로에 빌드해 `nerv.prev` 백업 후 원자적 교체·OS 서비스 매니저(`launchd`/`systemd`) 독립 재시작·`/healthz` 헬스체크를 수행합니다. 결과는 `NERV_RECEIPT_PATH` 영수증 파일로 기록되어 재시작 후 자동 정산됩니다.
+- **셀프 호스티드 GitHub Actions 러너**: 비공개 저장소의 Actions 무료 분 한도와 무관하게 안정적으로 검증·배포하기 위해 `.github/workflows/*.yml`(`ci.yml`, `console-demo-pages.yml`, `release-notes.yml`, `release-tag.yml`)은 로컬 셀프 호스티드 러너에서 실행되며, 병렬 실행 충돌 방지를 위해 데모 스모크 서버는 임시(ephemeral) localhost 포트를 동적 할당합니다.
