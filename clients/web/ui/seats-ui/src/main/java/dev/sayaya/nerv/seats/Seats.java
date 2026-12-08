@@ -108,8 +108,8 @@ public class Seats implements EntryPoint {
             String project=str(node,"project"), seatZone=str(node,"zone");
             List<JSONValue> seats=values(node,"seats");
             String proto = str(node, "protocol");
-            String summary = !online ? Labels.t("seats.disconnected","연결 안 됨") : seats.isEmpty() ? Labels.t("cluster.empty","이 구역에 표시할 에이전트가 없습니다.") : Labels.t("seats.connected","연결됨");
-            if (online && !proto.isEmpty()) summary = summary + " · " + proto.toUpperCase();
+            String baseSummary = !online ? Labels.t("seats.disconnected","연결 안 됨") : seats.isEmpty() ? Labels.t("cluster.empty","이 구역에 표시할 에이전트가 없습니다.") : Labels.t("seats.connected","연결됨");
+            String summary = (online && !proto.isEmpty()) ? baseSummary + " · " + proto.toUpperCase() : baseSummary;
             String headingTone = !online ? "error" : (seats.isEmpty() ? "neutral" : "done");
             panel("remote-node/"+owner, () -> nodeHeading(owner, summary, headingTone), owner, summary);
             if (!online) continue;

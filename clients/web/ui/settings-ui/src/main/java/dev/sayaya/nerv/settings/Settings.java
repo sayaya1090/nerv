@@ -471,10 +471,17 @@ public class Settings implements EntryPoint {
                 JSONObject d = dv.isObject();
                 if (d == null) continue;
                 boolean healthy = bool(d, "healthy");
-                HTMLElement c = subCardIn(grid, str(d, "model_family"), str(d, "delegate"),
+                String binPath = str(d, "binary_path");
+                boolean isA2A = "a2a".equalsIgnoreCase(str(d, "model_family"))
+                        || binPath.startsWith("http://") || binPath.startsWith("https://");
+                String familyLabel = isA2A ? "A2A · " + str(d, "model_family") : str(d, "model_family");
+                HTMLElement c = subCardIn(grid, familyLabel, str(d, "delegate"),
                         healthy ? Labels.t("settings.s020", "감지됨") : Labels.t("settings.s021", "미감지"),
                         healthy ? "done" : "neutral");
                 field(c, Labels.t("settings.s022", "버전 / 상태"), str(d, "version"));
+                if (isA2A && !binPath.isEmpty()) {
+                    field(c, Labels.t("settings.a2aEndpoint", "A2A 엔드포인트"), binPath);
+                }
             }
         }
 
