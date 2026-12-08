@@ -23,34 +23,32 @@ concurrency:
 
 jobs:
   go-test-core:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, nerv-local]
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
       - name: Run Go tests (cmd, core, port, arch, adapter)
-        run: go test -race -timeout 15m ./cmd/... ./internal/core/... ./internal/port/... ./internal/arch/... ./internal/adapter/...
+        run: |
+          go version
+          go test -race -timeout 15m ./cmd/... ./internal/core/... ./internal/port/... ./internal/arch/... ./internal/adapter/...
 
   go-test-app:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, nerv-local]
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
       - name: Run Go tests (internal/app)
-        run: go test -race -timeout 25m ./internal/app/...
+        run: |
+          go version
+          go test -race -timeout 25m ./internal/app/...
 
   go-test:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, nerv-local]
     needs: [go-test-core, go-test-app]
     steps:
       - name: Verify all Go test shards passed
         run: echo "go-test-core and go-test-app passed"
 
   console-smoke:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, nerv-local]
     defaults:
       run:
         working-directory: clients/web/ui
@@ -58,28 +56,22 @@ jobs:
       DEMO_BASE: /nerv-demo
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "25"
-      - uses: gradle/actions/setup-gradle@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: clients/web/ui/test/package-lock.json
 
       - name: Build console (GWT)
-        run: ./gradlew assembleConsole --no-daemon --console=plain
+        run: |
+          java -version
+          ./gradlew assembleConsole --no-daemon --console=plain
 
       - name: Build static demo
         run: node demo/build-demo.mjs build/console build/demo "$DEMO_BASE"
 
       - name: Smoke test demo in Chromium
         run: |
-          (cd test && npm ci --no-audit --no-fund && npx playwright install --with-deps chromium)
+          (cd test && npm ci --no-audit --no-fund && npx playwright install chromium)
           site="$(mktemp -d)"
           ln -s "$PWD/build/demo" "$site${DEMO_BASE}"
           python3 -m http.server 18571 --bind 127.0.0.1 --directory "$site" &
+          SERVER_PID=$!
+          trap 'kill "$SERVER_PID" 2>/dev/null || true; rm -rf "$site"' EXIT
           for i in $(seq 1 30); do curl -fs "http://127.0.0.1:18571${DEMO_BASE}/" >/dev/null && break; sleep 1; done
           node demo/demo-smoke.cjs "http://127.0.0.1:18571${DEMO_BASE}/"
