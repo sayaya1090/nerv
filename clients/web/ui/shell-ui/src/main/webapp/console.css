@@ -747,6 +747,29 @@ md-divider {
   --md-linear-progress-track-height: 3px;
   --md-linear-progress-active-indicator-height: 3px;
 }
+.confirm-progress-wrap {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--md-sys-color-outline-variant);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.confirm-progress-wrap[hidden] {
+  display: none;
+}
+.confirm-progress-wrap md-linear-progress {
+  width: 100%;
+  --md-linear-progress-track-height: 4px;
+  --md-linear-progress-active-indicator-height: 4px;
+  --md-linear-progress-track-shape: 999px;
+}
+.confirm-progress-label {
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--md-sys-color-on-surface-variant);
+  font-variant-numeric: tabular-nums;
+}
 .toolbar label {
   display: inline-flex;
   align-items: center;
