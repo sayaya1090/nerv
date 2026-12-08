@@ -908,8 +908,12 @@ func TestWebReleaseDeployRollbackAndConsultOnlySurfaceGuard(t *testing.T) {
 			body: `{"deployment_tier":"hybrid-zones","endpoints":[{"name":"ep-evil","zone":"secure","base_url":"https://api.example.com","approved_for_secure":true}]}`,
 		},
 		{
-			name: "enabling allow_outbound_push via web API",
-			body: `{"deployment_tier":"hybrid-zones","integrations":[{"name":"gh-open","provider":"github","zone":"open","repo":"acme/orders","allow_outbound_push":true}]}`,
+			name: "enabling auto_pr without allow_outbound_push via web API",
+			body: `{"deployment_tier":"hybrid-zones","integrations":[{"name":"gh-open","provider":"github","zone":"open","repo":"acme/orders","auto_pr":true}]}`,
+		},
+		{
+			name: "retargeting an outbound-push connector via web API",
+			body: `{"deployment_tier":"hybrid-zones","integrations":[{"name":"gh-open","provider":"github","zone":"open","repo":"acme/other","allow_outbound_push":true}]}`,
 		},
 		{
 			name: "switching existing connector zone via web API",
