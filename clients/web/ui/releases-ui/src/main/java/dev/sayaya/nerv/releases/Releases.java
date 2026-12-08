@@ -1942,6 +1942,9 @@ public class Releases implements EntryPoint {
             String approvedWaiveId = waiveDecIds.get(i);
             String defCase = defaultCaseIds.get(i);
             String status = str(m, "status");
+            boolean isManualMilestone = str(m, "workflow").isEmpty() && str(m, "script").isEmpty();
+            String effectiveStatus = (!stageLocked && !relFin && isManualMilestone && (status.isEmpty() || "pending".equals(status)))
+                    ? "running" : status;
             HTMLElement target;
             String laneKey;
             String tone;
@@ -1949,7 +1952,7 @@ public class Releases implements EntryPoint {
             if (stageLocked) {
                 target = lanePending; laneKey = "pending"; laneCounts[0]++; tone = "neutral"; badge = Labels.t("releases.msLocked", "선행 스테이지 대기");
             } else {
-                switch (status) {
+                switch (effectiveStatus) {
                     case "running":
                         target = laneRunning; laneKey = "running"; laneCounts[1]++; tone = "active"; badge = Labels.t("releases.s025", "진행 중"); break;
                     case "passed":
@@ -1979,7 +1982,7 @@ public class Releases implements EntryPoint {
             if (stageLocked) card.classList.add("is-stage-locked");
             boolean isManualEditable = canManage && !relFin && !stageLocked && str(m, "workflow").isEmpty();
             if (isManualEditable) {
-                final String curStatus = status.isEmpty() ? "pending" : status;
+                final String curStatus = effectiveStatus.isEmpty() ? "pending" : effectiveStatus;
                 card.setAttribute("draggable", "true");
                 card.classList.add("is-draggable");
                 card.addEventListener("dragstart", evt -> {
@@ -2251,16 +2254,16 @@ public class Releases implements EntryPoint {
                     ev.put("url",new JSONString(fieldValue(url).trim()));
                     JSONArray entries = new JSONArray();
                     entries.set(0,ev);
-                    Host.recordTestEvidence(relId,msId,status,"",approvedWaiveId,entries.toString());
+                    Host.recordTestEvidence(relId,msId,effectiveStatus,"",approvedWaiveId,entries.toString());
                 },false);
                 HTMLElement foot = add(card, "footer", "");
                 foot.className = "ms-card-footer";
-                if (!"passed".equals(status)) {
+                if (!"passed".equals(effectiveStatus)) {
                     HTMLElement passBtn = textActionWithIcon(foot, Labels.t("releases.s071", "통과 처리"),
                             () -> Host.updateReleaseMilestone(relId, msId, "passed", "", ""), Icons.CIRCLE_CHECK_SOLID);
                     passBtn.classList.add("ms-pass-btn");
                 }
-                if (!"running".equals(status) && !"passed".equals(status) && !"waived".equals(status)) {
+                if (!"running".equals(effectiveStatus) && !"passed".equals(effectiveStatus) && !"waived".equals(effectiveStatus)) {
                     textActionWithIcon(foot, Labels.t("releases.s072", "진행 시작"),
                             () -> Host.updateReleaseMilestone(relId, msId, "running", "", ""), Icons.GEARS);
                 }
@@ -3320,10 +3323,16 @@ public class Releases implements EntryPoint {
                         HTMLElement gList = add(gateBox, "ul", "");
                         gList.className = "kargo-node-gate-list";
                         boolean stageLockedNode = !blockingUps.isEmpty();
+                        String grState = str(gr, "state").trim();
+                        boolean grFinalized = "deployed".equals(grState) || "rolled_back".equals(grState) || "aborted".equals(grState);
                         for (JSONObject gm : stageGates) {
                             HTMLElement li = add(gList, "li", "");
                             li.className = "kargo-node-gate-item";
                             String gst = str(gm, "status").trim();
+                            boolean gmManual = str(gm, "workflow").isEmpty() && str(gm, "script").isEmpty();
+                            if (!stageLockedNode && !grFinalized && gmManual && (gst.isEmpty() || "pending".equals(gst))) {
+                                gst = "running";
+                            }
                             String gTone = stageLockedNode ? "locked"
                                     : (("passed".equals(gst) || "waived".equals(gst)) ? "done"
                                     : ("failed".equals(gst) ? "error"

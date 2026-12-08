@@ -597,7 +597,7 @@ func (s *Server) handleMenus(w http.ResponseWriter, r *http.Request) {
 	activeReleases := 0
 	if rels, err := s.svc.ListReleases(r.Context(), z); err == nil {
 		for _, rel := range rels {
-			if (z == zone.Secure || rel.Zone == zone.Open) && rel.State.CanDeploy() {
+			if (z == zone.Secure || rel.Zone == zone.Open) && rel.State.CanDeploy() && !s.svc.GetReleaseArchive(rel.ReleaseID, z, rel.Zone).Archived {
 				activeReleases++
 			}
 		}

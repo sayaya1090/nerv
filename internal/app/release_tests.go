@@ -222,11 +222,67 @@ func (s *Service) StartReleaseTestsWithOptions(ctx context.Context, id string, o
 				scriptErrs = append(scriptErrs, sErr)
 			}
 		}
+		if mErr := s.activateUnlockedManualMilestones(ctx, r.ReleaseID, filterStage, filterMilestone); mErr != nil {
+			scriptErrs = append(scriptErrs, mErr)
+		}
 		if len(scriptErrs) > 0 {
 			return errors.Join(scriptErrs...)
 		}
 	}
 	return nil
+}
+
+// activateUnlockedManualMilestones transitions checkable manual milestones (no CI workflow or script,
+// and not blocked by undeployed upstream stages) from pending to running so operators immediately
+// see them in the active verification lane as soon as their stage unlocks.
+func (s *Service) activateUnlockedManualMilestones(ctx context.Context, releaseID, filterStage, filterMilestone string) error {
+	for range 4 {
+		snap, err := s.loadConsistentDeliverySnapshot(ctx)
+		if err != nil {
+			return err
+		}
+		r, ok := snap.releases[releaseID]
+		if !ok || !r.State.CanDeploy() {
+			return nil
+		}
+		changed := false
+		for i := range r.TestSchedule {
+			m := &r.TestSchedule[i]
+			if strings.TrimSpace(m.Workflow) != "" || strings.TrimSpace(m.Script) != "" {
+				continue
+			}
+			if filterStage != "" && m.StageID != filterStage {
+				continue
+			}
+			if filterMilestone != "" && m.MilestoneID != filterMilestone {
+				continue
+			}
+			if m.StageID != "" && r.StageBlockedByUpstream(m.StageID) {
+				continue
+			}
+			if m.Status == "" || m.Status == delivery.MilestonePending {
+				m.Status = delivery.MilestoneRunning
+				changed = true
+			}
+		}
+		if !changed {
+			return nil
+		}
+		raw, err := json.Marshal(r)
+		if err != nil {
+			return err
+		}
+		err = s.appendGlobalIfSeq(ctx, r.Zone, snap.seqByZone[r.Zone], ledger.Event{
+			Type:  ledger.ReleaseTestUpdated,
+			Zone:  r.Zone,
+			Actor: ledger.Actor{Kind: "coordinator", ID: "release-tests"},
+			Data:  raw,
+		})
+		if !errors.Is(err, port.ErrLedgerSeqConflict) {
+			return err
+		}
+	}
+	return port.ErrLedgerSeqConflict
 }
 
 // A reservation is conditional on both the current plan and the prior receipt.
@@ -279,7 +335,14 @@ func (s *Service) RecoverReleaseTests(ctx context.Context) error {
 		if s.GetReleaseArchive(r.ReleaseID, zone.Secure, r.Zone).Archived {
 			continue
 		}
-		if r.State.CanDeploy() && slices.ContainsFunc(r.TestSchedule, func(m delivery.TestMilestone) bool { return m.Trigger == "dispatch" }) {
+		if r.State.CanDeploy() && slices.ContainsFunc(r.TestSchedule, func(m delivery.TestMilestone) bool {
+			if m.Trigger == "dispatch" {
+				return true
+			}
+			isManual := strings.TrimSpace(m.Workflow) == "" && strings.TrimSpace(m.Script) == ""
+			isPending := m.Status == "" || m.Status == delivery.MilestonePending
+			return isManual && isPending && (m.StageID == "" || !r.StageBlockedByUpstream(m.StageID))
+		}) {
 			if err := s.StartReleaseTests(ctx, id, false); err != nil {
 				failures = append(failures, fmt.Errorf("%s: %w", id, err))
 			}
