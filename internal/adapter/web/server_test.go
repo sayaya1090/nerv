@@ -3754,3 +3754,70 @@ sync_mode = "envelope_only"
 		t.Fatalf("expected [integrations.gh] to be removed when allow_clear_integrations=true, got:\n%s", string(clearedBytes))
 	}
 }
+
+func TestReleasesBadgeExcludesArchivedReleases(t *testing.T) {
+	ctx := context.Background()
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := app.NewService(st, declass.New()).WithDeploymentTier("hybrid-zones")
+	srv, err := web.NewServer(svc, st, web.Config{SessionToken: "mgr-tok", OpenToken: "open-tok"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rel := delivery.Release{
+		ReleaseID: "REL-ARCH-BADGE", Version: "v0.8.2", Title: "Archived Testing Release",
+		Zone: zone.Secure, State: delivery.ReleaseTesting, TargetRepoID: "repo-1", ReleaseDate: "2026-12-08",
+		Deployment: delivery.DeploymentPlan{Environment: delivery.EnvStaging, Strategy: delivery.StrategyRolling, RollbackRef: "HEAD~1"},
+	}
+	raw, _ := json.Marshal(rel)
+	if _, err := st.AppendGlobal(ctx, zone.Secure, ledger.Event{
+		Type:  ledger.ReleasePlanned,
+		Zone:  zone.Secure,
+		Actor: ledger.Actor{Kind: "manager", ID: "local"},
+		Data:  raw,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	readReleasesBadge := func() int {
+		t.Helper()
+		req, _ := http.NewRequest(http.MethodGet, "http://127.0.0.1:8570/api/menus?zone=secure", nil)
+		req.Header.Set("X-Nerv-Token", "mgr-tok")
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("GET /api/menus status=%d body=%s", w.Code, w.Body.String())
+		}
+		var resp struct {
+			Menus []web.MenuEntry `json:"menus"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range resp.Menus {
+			if m.ID == "releases" {
+				return m.Badge
+			}
+		}
+		t.Fatal("releases menu missing")
+		return -1
+	}
+
+	if got := readReleasesBadge(); got != 1 {
+		t.Fatalf("expected initial releases badge = 1, got %d", got)
+	}
+	if _, err := svc.SetReleaseArchived(ctx, "REL-ARCH-BADGE", true); err != nil {
+		t.Fatalf("SetReleaseArchived(true): %v", err)
+	}
+	if got := readReleasesBadge(); got != 0 {
+		t.Fatalf("expected releases badge = 0 after archiving non-finalized release, got %d", got)
+	}
+	if _, err := svc.SetReleaseArchived(ctx, "REL-ARCH-BADGE", false); err != nil {
+		t.Fatalf("SetReleaseArchived(false): %v", err)
+	}
+	if got := readReleasesBadge(); got != 1 {
+		t.Fatalf("expected releases badge = 1 after unarchiving, got %d", got)
+	}
+}

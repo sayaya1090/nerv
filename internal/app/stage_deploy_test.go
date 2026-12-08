@@ -615,3 +615,94 @@ func TestAutoPromoteNonProdStages_DoesNotConsumeProdDeployApproval(t *testing.T)
 		t.Fatalf("expected prod deploy decision consumed after prod deploy, got %+v", resolvedAfterProd[decID])
 	}
 }
+
+func TestStartReleaseTests_AutoActivatesUnlockedManualMilestones(t *testing.T) {
+	ctx := context.Background()
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(st, nil).WithDeploymentTier("hybrid-zones")
+	for _, p := range []delivery.Project{
+		{
+			ProjectID: "st-stg", Name: "Staging", Zone: zone.Secure, RepoID: "repo-1",
+			DefaultBranch: "main", DefaultEnvironment: delivery.EnvStaging, DefaultStrategy: delivery.StrategyRolling,
+		},
+		{
+			ProjectID: "st-prod", Name: "Production", Zone: zone.Secure, RepoID: "repo-1",
+			DefaultBranch: "main", DefaultEnvironment: delivery.EnvProduction, DefaultStrategy: delivery.StrategyRolling,
+			UpstreamTargets: []string{"st-stg"},
+		},
+	} {
+		if _, err := svc.UpsertProject(ctx, p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sha := "abcdef1234567890abcdef1234567890abcdef12"
+	rel := delivery.Release{
+		ReleaseID: "REL-MANUAL-AUTO", Version: "v1.0.0", Title: "Manual Milestone Auto-Activation",
+		Zone: zone.Secure, State: delivery.ReleaseTesting, ProjectID: "st-prod",
+		TargetIDs:      []string{"st-stg", "st-prod"},
+		StageUpstreams: map[string][]string{"st-prod": {"st-stg"}},
+		TargetRepoID:   "repo-1", ReleaseDate: "2026-12-10",
+		Deployment: delivery.DeploymentPlan{
+			Environment: delivery.EnvProduction, Strategy: delivery.StrategyRolling,
+			RollbackRef: "HEAD~1", CandidateSHA: sha,
+		},
+		TestSchedule: []delivery.TestMilestone{
+			{MilestoneID: "m-stg-manual", StageID: "st-stg", Title: "Staging Manual QA", OwnerSeat: "qa", PlannedDate: "2026-12-10", Status: delivery.MilestonePending},
+			{MilestoneID: "m-prod-manual", StageID: "st-prod", Title: "Prod Manual Check", OwnerSeat: "qa", PlannedDate: "2026-12-10", Status: delivery.MilestonePending},
+			{MilestoneID: "m-prod-ci", StageID: "st-prod", Title: "Prod CI", Workflow: "ci.yml", Trigger: "push", OwnerSeat: "ci", PlannedDate: "2026-12-10", Status: delivery.MilestonePending},
+		},
+	}
+	raw, _ := json.Marshal(rel)
+	if _, err := svc.store.AppendGlobal(ctx, zone.Secure, ledger.Event{
+		Type:  ledger.ReleasePlanned,
+		Zone:  zone.Secure,
+		Actor: ledger.Actor{Kind: "manager", ID: "local"},
+		Data:  raw,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. StartReleaseTests should move unlocked staging manual milestone to running,
+	//    while keeping upstream-blocked prod milestones in pending.
+	if err := svc.StartReleaseTests(ctx, "REL-MANUAL-AUTO", false); err != nil {
+		t.Fatalf("StartReleaseTests: %v", err)
+	}
+	rels, err := svc.ListReleases(ctx, zone.Secure)
+	if err != nil {
+		t.Fatalf("ListReleases: %v", err)
+	}
+	got := rels["REL-MANUAL-AUTO"]
+	if got.TestSchedule[0].Status != delivery.MilestoneRunning {
+		t.Fatalf("expected unlocked staging manual milestone to become running, got %s", got.TestSchedule[0].Status)
+	}
+	if got.TestSchedule[1].Status != delivery.MilestonePending {
+		t.Fatalf("expected upstream-blocked prod manual milestone to remain pending, got %s", got.TestSchedule[1].Status)
+	}
+	if got.TestSchedule[2].Status != delivery.MilestonePending {
+		t.Fatalf("expected prod CI milestone to remain pending, got %s", got.TestSchedule[2].Status)
+	}
+
+	// 2. Pass staging manual milestone and deploy staging -> prod stage unlocks and
+	//    DeployReleaseStage triggers StartReleaseTests, automatically moving m-prod-manual to running
+	//    while leaving non-manual m-prod-ci untouched.
+	if _, _, err := svc.UpdateReleaseMilestone(ctx, "REL-MANUAL-AUTO", "m-stg-manual", delivery.MilestonePassed, "checked", "", ""); err != nil {
+		t.Fatalf("UpdateReleaseMilestone(m-stg-manual): %v", err)
+	}
+	if _, err := svc.DeployReleaseStage(ctx, "REL-MANUAL-AUTO", sha, "st-stg"); err != nil {
+		t.Fatalf("DeployReleaseStage(st-stg): %v", err)
+	}
+	relsAfterStg, err := svc.ListReleases(ctx, zone.Secure)
+	if err != nil {
+		t.Fatalf("ListReleases after st-stg deploy: %v", err)
+	}
+	gotAfterStg := relsAfterStg["REL-MANUAL-AUTO"]
+	if gotAfterStg.TestSchedule[1].Status != delivery.MilestoneRunning {
+		t.Fatalf("expected prod manual milestone to automatically move to running once st-stg deployed, got %s", gotAfterStg.TestSchedule[1].Status)
+	}
+	if gotAfterStg.TestSchedule[2].Status != delivery.MilestonePending {
+		t.Fatalf("expected non-manual CI milestone to remain pending after st-stg deploy, got %s", gotAfterStg.TestSchedule[2].Status)
+	}
+}
