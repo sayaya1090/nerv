@@ -696,14 +696,58 @@ public class Settings implements EntryPoint {
         HTMLElement iUrl = inputField(addIntGrid, "add-int-url", Labels.t("settings.s043", "API 주소 (api_base_url)"), "", "https://wiki.corp.internal", Icons.GLOBE);
         HTMLElement iTarget = inputField(addIntGrid, "add-int-target", Labels.t("settings.s044", "저장소 / 스페이스 / 앱"), "", "acme/orders-service 또는 OPS", Icons.FOLDER_OPEN);
         HTMLElement iAuth = inputField(addIntGrid, "add-int-auth", Labels.t("settings.s045", "인증 환경변수 (auth_env)"), "", "GITHUB_TOKEN", Icons.KEY);
+        HTMLElement iWebhookEnv = inputField(addIntGrid, "add-int-webhook-env", Labels.t("settings.intWebhookEnv", "웹훅 시크릿 환경변수 (선택)"), "", "GITHUB_WEBHOOK_SECRET", Icons.LOCK);
+
+        HTMLElement iAllowPush = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
+        iAllowPush.id = "add-int-allow-push";
+        iAllowPush.setAttribute("label", Labels.t("settings.intAllowPush", "외부 쓰기 허용 (allow_outbound_push)"));
+        Icons.slot(iAllowPush, "leading-icon", Icons.PAPER_PLANE);
+        appendOption(iAllowPush, "false", Labels.t("settings.intReadOnly", "비허용 (읽기 전용)"), true);
+        appendOption(iAllowPush, "true", Labels.t("settings.intAllowPushOn", "허용 (PR 머지·댓글·브랜치 푸시)"), false);
+        addIntGrid.appendChild(iAllowPush);
+
+        HTMLElement iAutoPR = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
+        iAutoPR.id = "add-int-auto-pr";
+        iAutoPR.setAttribute("label", Labels.t("settings.intAutoPR", "자동 PR 워크플로우 (auto_pr)"));
+        Icons.slot(iAutoPR, "leading-icon", Icons.CODE_BRANCH);
+        appendOption(iAutoPR, "false", Labels.t("settings.intAutoPROff", "비활성 (로컬 통합)"), true);
+        appendOption(iAutoPR, "true", Labels.t("settings.intAutoPROn", "활성 (케이스 완료 시 자동 PR 생성)"), false);
+        addIntGrid.appendChild(iAutoPR);
+
+        Runnable syncProviderOptionsVisibility = () -> {
+            String p = fieldValue(iProv).trim().toLowerCase();
+            boolean isGitHost = "github".equals(p) || "gitlab".equals(p) || p.isEmpty();
+            iAutoPR.style.setProperty("display", isGitHost ? "" : "none");
+            if (!isGitHost) {
+                setFieldValue(iAutoPR, "false");
+            }
+        };
+        syncProviderOptionsVisibility.run();
 
         final boolean[] iProvTouched = new boolean[]{false};
         final boolean[] iZoneTouched = new boolean[]{false};
+        final boolean[] iOptionsTouched = new boolean[]{false};
         final boolean[] intExplicitlyRemoved = new boolean[]{false};
         final String[] loadedIntName = new String[]{""};
         final String baseDigest = str(payload, "config_digest");
-        iProv.addEventListener("change", evt -> iProvTouched[0] = true);
+        final HTMLElement[] addIntBtnRef = new HTMLElement[]{null};
+        iProv.addEventListener("change", evt -> {
+            iProvTouched[0] = true;
+            syncProviderOptionsVisibility.run();
+        });
         iZone.addEventListener("change", evt -> iZoneTouched[0] = true);
+        iAllowPush.addEventListener("change", evt -> {
+            iOptionsTouched[0] = true;
+            if (!"true".equals(fieldValue(iAllowPush))) {
+                setFieldValue(iAutoPR, "false");
+            }
+        });
+        iAutoPR.addEventListener("change", evt -> {
+            iOptionsTouched[0] = true;
+            if ("true".equals(fieldValue(iAutoPR))) {
+                setFieldValue(iAllowPush, "true");
+            }
+        });
 
         Runnable[] redrawInts = new Runnable[1];
         redrawInts[0] = () -> {
@@ -726,6 +770,12 @@ public class Settings implements EntryPoint {
                 Icons.inline(left, Icons.forProvider(prov));
                 add(left, "strong", str(it, "name"));
                 add(left, "small", prov + " / " + str(it, "zone")).setAttribute("data-tone", "active");
+                if (bool(it, "allow_outbound_push")) {
+                    add(left, "small", Labels.t("settings.intPushBadge", "쓰기 허용")).setAttribute("data-tone", "done");
+                }
+                if (bool(it, "auto_pr")) {
+                    add(left, "small", Labels.t("settings.intAutoPRBadge", "자동 PR")).setAttribute("data-tone", "active");
+                }
                 if (!target.isEmpty()) add(left, "code", target);
                 HTMLElement right = add(row, "div", "");
                 right.className = "ci-check-meta";
@@ -738,10 +788,19 @@ public class Settings implements EntryPoint {
                     setFieldValue(iUrl, str(it, "api_base_url"));
                     setFieldValue(iTarget, existingTarget);
                     setFieldValue(iAuth, str(it, "auth_env"));
+                    setFieldValue(iWebhookEnv, str(it, "webhook_secret_env"));
+                    setFieldValue(iAllowPush, bool(it, "allow_outbound_push") ? "true" : "false");
+                    setFieldValue(iAutoPR, bool(it, "auto_pr") ? "true" : "false");
+                    syncProviderOptionsVisibility.run();
                     loadedIntName[0] = str(it, "name");
                     iProvTouched[0] = true;
                     iZoneTouched[0] = true;
-                    iAuth.focus();
+                    iOptionsTouched[0] = true;
+                    if (addIntBtnRef[0] != null) {
+                        addIntBtnRef[0].textContent = Labels.t("settings.intUpdateBtn", "커넥터 변경 적용");
+                        Icons.slot(addIntBtnRef[0], "icon", Icons.CHECK);
+                    }
+                    iAllowPush.focus();
                 }, Icons.COMPASS_DRAFTING);
                 textActionWithIcon(right, Labels.t("settings.s034", "제거"), () -> {
                     integrations.remove(idx);
@@ -787,6 +846,21 @@ public class Settings implements EntryPoint {
                 ni.put("auth_env", new JSONString(""));
             }
 
+            String webhookVal = fieldValue(iWebhookEnv).trim();
+            if (!webhookVal.isEmpty()) {
+                ni.put("webhook_secret_env", new JSONString(webhookVal));
+            } else if (wasLoaded) {
+                ni.put("webhook_secret_env", new JSONString(""));
+            }
+
+            if (prev == null || iOptionsTouched[0] || wasLoaded) {
+                boolean allowPushVal = "true".equals(fieldValue(iAllowPush));
+                boolean autoPRVal = ("github".equals(prov) || "gitlab".equals(prov)) && "true".equals(fieldValue(iAutoPR));
+                if (autoPRVal) allowPushVal = true;
+                ni.put("allow_outbound_push", JSONBoolean.getInstance(allowPushVal));
+                ni.put("auto_pr", JSONBoolean.getInstance(autoPRVal));
+            }
+
             String tgt = fieldValue(iTarget).trim();
             if (!tgt.isEmpty() || wasLoaded) {
                 if ("github".equals(prov) || "gitlab".equals(prov)) {
@@ -803,16 +877,26 @@ public class Settings implements EntryPoint {
             setFieldValue(iUrl, "");
             setFieldValue(iTarget, "");
             setFieldValue(iAuth, "");
+            setFieldValue(iWebhookEnv, "");
+            setFieldValue(iAllowPush, "false");
+            setFieldValue(iAutoPR, "false");
             loadedIntName[0] = "";
             iProvTouched[0] = false;
             iZoneTouched[0] = false;
+            iOptionsTouched[0] = false;
+            if (addIntBtnRef[0] != null) {
+                addIntBtnRef[0].textContent = Labels.t("settings.s046", "커넥터 추가");
+                Icons.slot(addIntBtnRef[0], "icon", Icons.PLUS);
+            }
             redrawInts[0].run();
         };
 
-        actionWithIcon(addIntGrid, Labels.t("settings.s046", "커넥터 추가"), () -> {
+        HTMLElement addIntBtn = actionWithIcon(addIntGrid, Labels.t("settings.s046", "커넥터 추가"), () -> {
             if (fieldValue(iName).trim().isEmpty()) { iName.focus(); return; }
             commitPendingInt.run();
-        }, false, Icons.PLUS, false).id = "add-int-btn";
+        }, false, Icons.PLUS, false);
+        addIntBtn.id = "add-int-btn";
+        addIntBtnRef[0] = addIntBtn;
 
         divider(panel);
 

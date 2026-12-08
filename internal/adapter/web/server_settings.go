@@ -683,22 +683,18 @@ func enforceWebSettingsSecurityPolicy(existing, next *config.Config, allowLoopba
 				return errors.New("binding an unapproved webhook_secret_env credential to connector host via web API is forbidden; configure webhook_secret_env in nerv.toml")
 			}
 			if ip.AutoPR && !ip.AllowOutboundPush {
-				return errors.New("auto_pr requires allow_outbound_push = true in nerv.toml")
+				return errors.New("auto_pr requires allow_outbound_push = true")
 			}
 			if ip.AllowOutboundPush {
-				if !prev.AllowOutboundPush ||
-					strings.TrimSpace(prev.Repo) != strings.TrimSpace(ip.Repo) ||
+				if strings.TrimSpace(prev.Repo) != strings.TrimSpace(ip.Repo) ||
 					strings.TrimSpace(prev.Project) != strings.TrimSpace(ip.Project) ||
 					strings.TrimSpace(prev.App) != strings.TrimSpace(ip.App) {
-					return errors.New("enabling allow_outbound_push or retargeting an outbound-push connector via web API is forbidden")
+					return errors.New("retargeting an outbound-push connector via web API is forbidden")
 				}
 			}
 		} else {
-			if ip.AutoPR {
-				return errors.New("enabling auto_pr on a new connector via web API is forbidden; configure it in nerv.toml")
-			}
-			if ip.AllowOutboundPush {
-				return errors.New("enabling allow_outbound_push via web API is forbidden; configure it in nerv.toml")
+			if ip.AutoPR && !ip.AllowOutboundPush {
+				return errors.New("auto_pr requires allow_outbound_push = true")
 			}
 			if ip.Zone == zone.Secure && !isPrivateSettingsOrigin(ip.APIBaseURL, allowLoopback) {
 				return errors.New("registering a secure-zone connector targeting a public external host via web API is forbidden; configure it in nerv.toml")
