@@ -1607,7 +1607,7 @@ func appendSessionSuffix(host, local string, before os.FileInfo) bool {
 	return err == nil && written == len(tail)
 }
 
-func writeSessionHomeBinding(sessionHome, harness, nativeID string) bool {
+func writeSessionHomeBinding(sessionHome, harness, nativeID, cwd string) bool {
 	if sessionHome == "" || strings.TrimSpace(nativeID) == "" {
 		return false
 	}
@@ -1617,9 +1617,11 @@ func writeSessionHomeBinding(sessionHome, harness, nativeID string) bool {
 	raw, err := json.Marshal(struct {
 		Harness         string `json:"harness"`
 		NativeSessionID string `json:"native_session_id"`
+		Cwd             string `json:"cwd,omitempty"`
 	}{
 		Harness:         harness,
 		NativeSessionID: strings.TrimSpace(nativeID),
+		Cwd:             canonicalRepoPath(cwd),
 	})
 	if err != nil {
 		return false
@@ -1679,9 +1681,25 @@ func (s *Service) StageExistingHarnessSession(ctx context.Context, st archetype.
 	}
 	del := strings.ToLower(strings.TrimSpace(st.Delegate))
 
+	if existing, err := os.ReadFile(filepath.Join(sessionHome, ".nerv-session-binding.json")); err == nil {
+		var b struct {
+			Harness         string `json:"harness"`
+			NativeSessionID string `json:"native_session_id"`
+			Cwd             string `json:"cwd"`
+		}
+		if json.Unmarshal(existing, &b) == nil && b.Harness == del && strings.TrimSpace(b.NativeSessionID) != "" {
+			if boundCwd := canonicalRepoPath(b.Cwd); boundCwd != "" && boundCwd != effWorkdir {
+				// Preserve the live session-home binding created in another cwd (e.g. a case cell)
+				// so CLIDelegate migrates that newer continuation into effWorkdir instead of
+				// clobbering it with an older host snapshot.
+				return true, nil
+			}
+		}
+	}
+
 	stageLog := func(host, local string) (bool, func()) {
 		before, err := os.Stat(host)
-		if err != nil || !importSessionFile(host, local) || !writeSessionHomeBinding(sessionHome, del, cleanSess) {
+		if err != nil || !importSessionFile(host, local) || !writeSessionHomeBinding(sessionHome, del, cleanSess, effWorkdir) {
 			return false, nil
 		}
 		return true, func() {
@@ -1725,7 +1743,7 @@ func (s *Service) StageExistingHarnessSession(ctx context.Context, st archetype.
 		}
 		sandboxPath := filepath.Join(sessionHome, ".magi-data", "projects", encodeWorkdirHyphen(effWorkdir), cleanSess+".jsonl")
 		if effWorkdir != repoPath {
-			if !stageMagiSessionForWorkdir(hostPath, sandboxPath, effWorkdir) || !writeSessionHomeBinding(sessionHome, del, cleanSess) {
+			if !stageMagiSessionForWorkdir(hostPath, sandboxPath, effWorkdir) || !writeSessionHomeBinding(sessionHome, del, cleanSess, effWorkdir) {
 				return false, nil
 			}
 			return true, nil
@@ -1831,7 +1849,7 @@ func (s *Service) StageExistingHarnessSession(ctx context.Context, st archetype.
 			rel := filepath.Join("brain", cleanSess, ".system_generated", "logs", name)
 			importSessionFile(filepath.Join(root, rel), filepath.Join(sbAgyRoot, rel))
 		}
-		return writeSessionHomeBinding(sessionHome, del, cleanSess), nil
+		return writeSessionHomeBinding(sessionHome, del, cleanSess, effWorkdir), nil
 	}
 	return false, nil
 }

@@ -147,7 +147,7 @@ func (d *CLIDelegate) serveOpenCodeTurns(w *consultWorker, home, bin, cwd string
 		for lines.Scan() {
 			line := lines.Text()
 			if id := ExtractNativeSessionID("opencode", line); id != "" && id != bound {
-				writePersistedNativeSessionID(home, "opencode", id)
+				writePersistedNativeSessionID(home, "opencode", id, cwd)
 				bound = id
 			}
 			if strings.Contains(line, `"tokens"`) {
@@ -286,12 +286,14 @@ func (d *CLIDelegate) serveRPCTurns(w *consultWorker, cwd, home string, in io.Wr
 	r := &nativeRPC{input: json.NewEncoder(in), frames: frames}
 	setup, cancel := context.WithTimeout(w.ctx, 60*time.Second)
 	defer cancel()
-	id := readPersistedNativeSessionID(home, d.cfg.Harness)
+	binding, _ := loadNativeSessionBinding(home, d.cfg.Harness)
+	id := binding.NativeSessionID
+	cwdChanged := binding.Cwd != "" && evalOrAbs(binding.Cwd) != evalOrAbs(cwd)
 	var err error
 	if d.cfg.Harness == "codex" {
-		id, err = r.codexSession(setup, cwd, id, w.nativeArgs)
+		id, err = r.codexSession(setup, cwd, id, cwdChanged, w.nativeArgs)
 	} else {
-		id, err = r.acpSession(setup, cwd, id, w.nativeArgs, &w.peers)
+		id, err = r.acpSession(setup, cwd, id, cwdChanged, w.nativeArgs, &w.peers)
 	}
 	if err != nil {
 		msg := err.Error()
@@ -305,7 +307,7 @@ func (d *CLIDelegate) serveRPCTurns(w *consultWorker, cwd, home string, in io.Wr
 	if id == "" {
 		return errors.New("native server returned empty session id")
 	}
-	writePersistedNativeSessionID(home, d.cfg.Harness, id)
+	writePersistedNativeSessionID(home, d.cfg.Harness, id, cwd)
 	cancel()
 	return d.nativeTurns(w, exited, func(ctx context.Context, t residentTurn) (port.RunOutput, error) {
 		var transcript string
@@ -328,7 +330,7 @@ func (d *CLIDelegate) serveRPCTurns(w *consultWorker, cwd, home string, in io.Wr
 		return out, nil
 	})
 }
-func (r *nativeRPC) codexSession(ctx context.Context, cwd, id string, args []string) (string, error) {
+func (r *nativeRPC) codexSession(ctx context.Context, cwd, id string, cwdChanged bool, args []string) (string, error) {
 	if _, err := r.call(ctx, "initialize", map[string]any{"clientInfo": map[string]string{"name": "nerv", "version": "1"}, "capabilities": map[string]bool{"experimentalApi": true}}); err != nil {
 		return "", err
 	}
@@ -345,6 +347,10 @@ func (r *nativeRPC) codexSession(ctx context.Context, cwd, id string, args []str
 		params["threadId"] = id
 	}
 	raw, err := r.call(ctx, method, params)
+	if err != nil && id != "" && (cwdChanged || isCrossWorkspaceResumeErr(err)) {
+		delete(params, "threadId")
+		raw, err = r.call(ctx, "thread/start", params)
+	}
 	if err != nil {
 		return "", err
 	}
@@ -352,7 +358,7 @@ func (r *nativeRPC) codexSession(ctx context.Context, cwd, id string, args []str
 	err = json.Unmarshal(raw, &result)
 	return result.Thread.ID, err
 }
-func (r *nativeRPC) acpSession(ctx context.Context, cwd, id string, args []string, peers *peerMCP) (string, error) {
+func (r *nativeRPC) acpSession(ctx context.Context, cwd, id string, cwdChanged bool, args []string, peers *peerMCP) (string, error) {
 	if _, err := r.call(ctx, "initialize", map[string]any{"protocolVersion": 1, "clientCapabilities": map[string]any{}}); err != nil {
 		return "", err
 	}
@@ -366,6 +372,11 @@ func (r *nativeRPC) acpSession(ctx context.Context, cwd, id string, args []strin
 		params["sessionId"] = id
 	}
 	raw, err := r.call(ctx, method, params)
+	if err != nil && id != "" && (cwdChanged || isCrossWorkspaceResumeErr(err)) {
+		delete(params, "sessionId")
+		id = ""
+		raw, err = r.call(ctx, "session/new", params)
+	}
 	if err != nil {
 		return "", err
 	}
@@ -387,6 +398,19 @@ func (r *nativeRPC) acpSession(ctx context.Context, cwd, id string, args []strin
 		}
 	}
 	return id, nil
+}
+
+func isCrossWorkspaceResumeErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	low := strings.ToLower(err.Error())
+	return strings.Contains(low, "not found") ||
+		strings.Contains(low, "no such") ||
+		strings.Contains(low, "workspace") ||
+		strings.Contains(low, "directory") ||
+		strings.Contains(low, "unknown session") ||
+		strings.Contains(low, "unknown thread")
 }
 
 type nativeUpdate struct {
