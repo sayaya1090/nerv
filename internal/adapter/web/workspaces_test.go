@@ -15,6 +15,7 @@ import (
 
 	"github.com/sayaya1090/nerv/internal/adapter/config"
 	"github.com/sayaya1090/nerv/internal/adapter/declass"
+	"github.com/sayaya1090/nerv/internal/adapter/nodecatalog"
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/app"
 	"github.com/sayaya1090/nerv/internal/core/archetype"
@@ -578,5 +579,210 @@ func TestWorkspaceHubIsolation(t *testing.T) {
 	srv.ServeHTTP(wDeclass, reqDeclass)
 	if wDeclass.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 for cross-workspace declassify, got %d %s", wDeclass.Code, wDeclass.Body.String())
+	}
+}
+
+func TestWorkspaceInboxAndBadgeIsolation(t *testing.T) {
+	ctx := t.Context()
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := app.NewService(st, nil)
+	svc.WithWorkspaces(map[string]workspace.Workspace{
+		"alpha": {ID: "alpha", Name: "Alpha", Seats: []string{"seat-a"}, Repositories: []string{"repo-a"}},
+		"beta":  {ID: "beta", Name: "Beta", Seats: []string{"seat-b"}, Repositories: []string{"repo-b"}},
+	})
+	s, err := NewServer(svc, st, Config{SessionToken: "node-admin-tok", UserFile: filepath.Join(t.TempDir(), "users.json")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	// Seed one pending decision in alpha and one in beta.
+	caseAlpha, err := svc.OpenCaseWithOptions(ctx, app.OpenCaseOptions{WorkspaceID: "alpha", ID: "CASE-ALPHA", Goal: "alpha goal", MaxMinutes: 10, MaxCostUSD: 1, Zone: zone.Secure})
+	if err != nil {
+		t.Fatal(err)
+	}
+	caseBeta, err := svc.OpenCaseWithOptions(ctx, app.OpenCaseOptions{WorkspaceID: "beta", ID: "CASE-BETA", Goal: "beta goal", MaxMinutes: 10, MaxCostUSD: 1, Zone: zone.Secure})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		caseID, decID, headline string
+	}{
+		{caseAlpha.ID, "dec_alpha", "Alpha approval"},
+		{caseBeta.ID, "dec_beta", "Beta approval"},
+	} {
+		if _, err := st.AppendCase(ctx, tc.caseID, ledger.Event{
+			Type:   ledger.DecisionRequested,
+			Zone:   zone.Secure,
+			CaseID: tc.caseID,
+			Actor:  ledger.Actor{Kind: "seat", ID: "agent"},
+			Data:   json.RawMessage(fmt.Sprintf(`{"case_id":%q,"decision_id":%q,"kind":"agent_clarify","headline":%q,"zone":"secure","tried_and_evidence":["checked"],"options":[{"option_id":"ok","label":"OK"}]}`, tc.caseID, tc.decID, tc.headline)),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Seed one remote handoff for alpha and one for beta.
+	handoffDir := t.TempDir()
+	for _, h := range []struct {
+		id, seat, project string
+	}{
+		{"h-alpha", "seat-a", "repo-a"},
+		{"h-beta", "seat-b", "repo-b"},
+	} {
+		job := nodecatalog.Handoff{
+			Node:          "peer",
+			Receipt:       nodecatalog.Receipt{Status: "pending"},
+			RemoteRequest: port.RemoteRequest{ID: h.id, Seat: h.seat, Project: h.project, Zone: zone.Secure, Expires: time.Now().Add(time.Hour)},
+		}
+		raw, err := json.Marshal(job)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(handoffDir, "peer~"+h.id+".json"), raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.nodeCatalog = &nodecatalog.Catalog{}
+	if err := s.nodeCatalog.EnableHandoffs(handoffDir, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	// Member with admin in alpha, viewer in beta, and managed seats for both.
+	g := userGrant{
+		Issuer:         localIssuer,
+		Subject:        "dual-user",
+		Role:           "member",
+		Scope:          zone.Secure,
+		ManagedSeats:   []string{"seat-a", "seat-b"},
+		WorkspaceRoles: map[string]string{"alpha": "admin", "beta": "viewer"},
+	}
+	if err := s.users.update(g, false); err != nil {
+		t.Fatal(err)
+	}
+	s.users.mu.Lock()
+	memberCookie, err := s.users.sessionLocked(ctx, g, time.Now().Add(time.Hour))
+	s.users.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Node admin user with managed seats for both (to test node-wide mode vs workspace mode).
+	adminGrant := userGrant{
+		Issuer:       localIssuer,
+		Subject:      "node-admin",
+		Role:         "admin",
+		Scope:        zone.Secure,
+		ManagedSeats: []string{"seat-a", "seat-b"},
+	}
+	if err := s.users.update(adminGrant, false); err != nil {
+		t.Fatal(err)
+	}
+	s.users.mu.Lock()
+	adminCookie, err := s.users.sessionLocked(ctx, adminGrant, time.Now().Add(time.Hour))
+	s.users.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	getJSON := func(cookie, ws, path string) map[string]any {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "https://localhost"+path, nil)
+		req.Header.Set("Origin", "https://localhost")
+		req.AddCookie(&http.Cookie{Name: "nerv_sso", Value: cookie})
+		if ws != "" {
+			req.Header.Set("X-Nerv-Workspace", ws)
+		}
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("GET %s (ws=%q): %d %s", path, ws, w.Code, w.Body.String())
+		}
+		var out map[string]any
+		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+
+	findBadge := func(menusResp map[string]any, id string) int {
+		t.Helper()
+		menus, _ := menusResp["menus"].([]any)
+		for _, m := range menus {
+			entry, _ := m.(map[string]any)
+			if entry["id"] == id {
+				return int(entry["badge"].(float64))
+			}
+		}
+		t.Fatalf("menu %q not found in %+v", id, menusResp)
+		return -1
+	}
+
+	// 1. Workspace alpha (member admin): only alpha decision + alpha handoff (badge = 2).
+	alphaInbox := getJSON(memberCookie, "alpha", "/api/inbox?zone=secure")
+	alphaMenus := getJSON(memberCookie, "alpha", "/api/menus?zone=secure")
+	if got := findBadge(alphaMenus, "inbox"); got != 2 {
+		t.Fatalf("alpha member inbox badge = %d, want 2 (items=%+v remote=%+v)", got, alphaInbox["items"], alphaInbox["remote_requests"])
+	}
+	alphaItems, _ := alphaInbox["items"].([]any)
+	if len(alphaItems) != 1 || alphaItems[0].(map[string]any)["case_id"] != "CASE-ALPHA" {
+		t.Fatalf("alpha /api/inbox items = %+v, want only CASE-ALPHA", alphaItems)
+	}
+	alphaRemote, _ := alphaInbox["remote_requests"].([]any)
+	if len(alphaRemote) != 1 || alphaRemote[0].(map[string]any)["id"] != "h-alpha" {
+		t.Fatalf("alpha /api/inbox remote_requests = %+v, want only h-alpha", alphaRemote)
+	}
+	alphaRemoteAPI := getJSON(memberCookie, "alpha", "/api/remote-handoffs?zone=secure")
+	alphaRemoteList, _ := alphaRemoteAPI["requests"].([]any)
+	if len(alphaRemoteList) != 1 || alphaRemoteList[0].(map[string]any)["id"] != "h-alpha" {
+		t.Fatalf("alpha /api/remote-handoffs = %+v, want only h-alpha", alphaRemoteList)
+	}
+
+	// 2. Workspace beta (member viewer): only beta decision summary (badge = 1; viewer cannot manage beta handoffs).
+	betaMenus := getJSON(memberCookie, "beta", "/api/menus?zone=secure")
+	if got := findBadge(betaMenus, "inbox"); got != 1 {
+		t.Fatalf("beta viewer inbox badge = %d, want 1 (only CASE-BETA)", got)
+	}
+	betaInbox := getJSON(memberCookie, "beta", "/api/inbox?zone=secure")
+	betaItems, _ := betaInbox["items"].([]any)
+	if len(betaItems) != 1 || betaItems[0].(map[string]any)["case_id"] != "CASE-BETA" {
+		t.Fatalf("beta /api/inbox items = %+v, want only CASE-BETA summary", betaItems)
+	}
+	betaRemote, _ := betaInbox["remote_requests"].([]any)
+	if len(betaRemote) != 0 {
+		t.Fatalf("beta viewer /api/inbox remote_requests = %+v, want empty", betaRemote)
+	}
+
+	// 3. Node admin in workspace alpha: still strictly scoped to alpha (badge = 2, only CASE-ALPHA & h-alpha).
+	adminAlphaMenus := getJSON(adminCookie, "alpha", "/api/menus?zone=secure")
+	if got := findBadge(adminAlphaMenus, "inbox"); got != 2 {
+		t.Fatalf("node-admin in alpha inbox badge = %d, want 2", got)
+	}
+	adminAlphaInbox := getJSON(adminCookie, "alpha", "/api/inbox?zone=secure")
+	adminAlphaItems, _ := adminAlphaInbox["items"].([]any)
+	if len(adminAlphaItems) != 1 || adminAlphaItems[0].(map[string]any)["case_id"] != "CASE-ALPHA" {
+		t.Fatalf("node-admin alpha /api/inbox items = %+v, want only CASE-ALPHA", adminAlphaItems)
+	}
+	adminAlphaRemote, _ := adminAlphaInbox["remote_requests"].([]any)
+	if len(adminAlphaRemote) != 1 || adminAlphaRemote[0].(map[string]any)["id"] != "h-alpha" {
+		t.Fatalf("node-admin alpha /api/inbox remote_requests = %+v, want only h-alpha", adminAlphaRemote)
+	}
+
+	// 4. Node-wide mode (no X-Nerv-Workspace): sees ALL decisions (2) and ALL handoffs (2) => badge = 4.
+	nodeMenus := getJSON(adminCookie, "", "/api/menus?zone=secure")
+	if got := findBadge(nodeMenus, "inbox"); got != 4 {
+		t.Fatalf("node-wide inbox badge = %d, want 4 (2 decisions + 2 handoffs)", got)
+	}
+	nodeInbox := getJSON(adminCookie, "", "/api/inbox?zone=secure")
+	nodeItems, _ := nodeInbox["items"].([]any)
+	if len(nodeItems) != 2 {
+		t.Fatalf("node-wide /api/inbox items = %+v, want 2 items", nodeItems)
+	}
+	nodeRemote, _ := nodeInbox["remote_requests"].([]any)
+	if len(nodeRemote) != 2 {
+		t.Fatalf("node-wide /api/inbox remote_requests = %+v, want 2 handoffs", nodeRemote)
 	}
 }

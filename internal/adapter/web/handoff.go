@@ -45,7 +45,31 @@ func (s *Server) managedHandoffs(r *http.Request, z zone.Zone) []nodecatalog.Han
 	})
 }
 
+func (s *Server) managedHandoffsForWorkspace(r *http.Request, z zone.Zone, workspaceID string) []nodecatalog.Handoff {
+	jobs := s.managedHandoffs(r, z)
+	if workspaceID == "" || len(jobs) == 0 {
+		return jobs
+	}
+	ws, ok := s.svc.Workspace(workspaceID)
+	if !ok {
+		return nil
+	}
+	return slices.DeleteFunc(jobs, func(j nodecatalog.Handoff) bool {
+		if !slices.Contains(ws.Seats, j.Seat) {
+			return true
+		}
+		if j.Project != "" && !slices.Contains(ws.Repositories, j.Project) {
+			return true
+		}
+		return false
+	})
+}
+
 func (s *Server) remoteInbox(w http.ResponseWriter, r *http.Request) {
+	s.remoteInboxForWorkspace(w, r, "")
+}
+
+func (s *Server) remoteInboxForWorkspace(w http.ResponseWriter, r *http.Request, workspaceID string) {
 	if s.nodeCatalog == nil {
 		http.NotFound(w, r)
 		return
@@ -58,7 +82,7 @@ func (s *Server) remoteInbox(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	jobs := s.managedHandoffs(r, z)
+	jobs := s.managedHandoffsForWorkspace(r, z, workspaceID)
 	if r.Method == "GET" {
 		if r.URL.Query().Get("count") == "1" {
 			writeNoStoreJSON(w, 200, map[string]int{"count": len(jobs)})
