@@ -43,7 +43,22 @@ public class Releases implements EntryPoint {
     private boolean showFinalizedMilestones = false;
     private String editingReleaseId = "";
     private String hydratedEditReleaseId = "";
+    private String draftRelId = "";
+    private String draftRelVersion = "";
+    private String draftRelTitle = "";
+    private String draftRelSha = "";
+    private String draftRelDate = "";
+    private String draftRelRollback = "";
     private final Set<String> selectedCases = new LinkedHashSet<>();
+
+    private void clearReleaseDraftInputs() {
+        draftRelId = "";
+        draftRelVersion = "";
+        draftRelTitle = "";
+        draftRelSha = "";
+        draftRelDate = "";
+        draftRelRollback = "";
+    }
     private String selectedRepo = "";
     private String selectedGraphStage = "";
     private String selectedGraphReleaseId = "";
@@ -328,6 +343,7 @@ public class Releases implements EntryPoint {
                 editingReleaseId = routeRelId;
                 if (!routeRelId.equals(hydratedEditReleaseId)) {
                     hydratedEditReleaseId = routeRelId;
+                    clearReleaseDraftInputs();
                     selectedCases.clear();
                     for (JSONObject row : releases) {
                         JSONObject r = obj(row, "release");
@@ -362,6 +378,7 @@ public class Releases implements EntryPoint {
         activeTab = "board";
         editingReleaseId = "";
         hydratedEditReleaseId = "";
+        clearReleaseDraftInputs();
         int visibleRelCount = countVisibleReleases(releases);
         if (canManageTargets || !projects.isEmpty() || canPlan) {
             panel("tabs", () -> renderTabBar(visibleRelCount, projects.size(), canPlan),
@@ -761,6 +778,7 @@ public class Releases implements EntryPoint {
         actionWithIcon(pageHead, Labels.t("releases.backToBoard", "릴리즈 보드"), () -> {
             editingReleaseId = "";
             hydratedEditReleaseId = "";
+            clearReleaseDraftInputs();
             planOpen = false;
             Host.go("/releases");
         }, false, Icons.ARROW_LEFT, false).id = "rel-back-btn";
@@ -1067,13 +1085,13 @@ public class Releases implements EntryPoint {
         HTMLElement grid = add(panel, "div", "");
         grid.className = "form-grid rel-primary-grid";
 
-        String initId = isEditing ? editingReleaseId : nextRelId;
-        String initVer = isEditing ? str(editingRel, "version").trim() : nextVer;
-        String initTitle = isEditing ? str(editingRel, "title").trim() : draftTitle;
-        String initSha = (isEditing && editingDep != null && !str(editingDep, "candidate_sha").trim().isEmpty())
-                ? str(editingDep, "candidate_sha").trim() : defaultHeadSha;
-        String initDate = (isEditing && !str(editingRel, "release_date").trim().isEmpty())
-                ? str(editingRel, "release_date").trim() : todayStr;
+        String initId = isEditing ? editingReleaseId : (!draftRelId.isEmpty() ? draftRelId : nextRelId);
+        String initVer = !draftRelVersion.isEmpty() ? draftRelVersion : (isEditing ? str(editingRel, "version").trim() : nextVer);
+        String initTitle = !draftRelTitle.isEmpty() ? draftRelTitle : (isEditing ? str(editingRel, "title").trim() : draftTitle);
+        String initSha = !draftRelSha.isEmpty() ? draftRelSha : ((isEditing && editingDep != null && !str(editingDep, "candidate_sha").trim().isEmpty())
+                ? str(editingDep, "candidate_sha").trim() : defaultHeadSha);
+        String initDate = !draftRelDate.isEmpty() ? draftRelDate : ((isEditing && !str(editingRel, "release_date").trim().isEmpty())
+                ? str(editingRel, "release_date").trim() : todayStr);
         String initCI = (isEditing && editingDep != null && !str(editingDep, "connector").trim().isEmpty())
                 ? str(editingDep, "connector").trim() : defaultRepoConn;
         String initWf = isEditing && !editingWorkflows.isEmpty()
@@ -1082,34 +1100,42 @@ public class Releases implements EntryPoint {
         String initApp = (isEditing && editingDep != null)
                 ? str(editingDep, "gitops_app").trim()
                 : (selectedProj != null ? str(selectedProj, "gitops_app").trim() : "");
-        String initRb = (isEditing && editingDep != null && !str(editingDep, "rollback_ref").trim().isEmpty())
+        String initRb = !draftRelRollback.isEmpty() ? draftRelRollback : ((isEditing && editingDep != null && !str(editingDep, "rollback_ref").trim().isEmpty())
                 ? str(editingDep, "rollback_ref").trim()
-                : (!projRollbackRef.isEmpty() ? projRollbackRef : "HEAD~1");
+                : (!projRollbackRef.isEmpty() ? projRollbackRef : "HEAD~1"));
 
         HTMLElement idInput = relTextField(grid, "new-rel-id", Labels.t("releases.s058", "릴리즈 ID"), initId.isEmpty() ? "REL-2026.12.15" : initId, Icons.ROCKET_SOLID);
         if (!initId.isEmpty()) setFieldValue(idInput, initId);
         if (isEditing) idInput.setAttribute("disabled", "disabled");
+        idInput.addEventListener("input", evt -> draftRelId = fieldValue(idInput).trim());
+        idInput.addEventListener("change", evt -> draftRelId = fieldValue(idInput).trim());
 
         HTMLElement verWrap = add(grid, "div", "");
         verWrap.className = "rel-version-group";
         HTMLElement verInput = relTextField(verWrap, "new-rel-version", Labels.t("releases.s059", "버전 (SemVer)"), initVer.isEmpty() ? "v0.1.0" : initVer, Icons.CODE_BRANCH);
         if (!initVer.isEmpty()) setFieldValue(verInput, initVer);
+        verInput.addEventListener("input", evt -> draftRelVersion = fieldValue(verInput).trim());
+        verInput.addEventListener("change", evt -> draftRelVersion = fieldValue(verInput).trim());
 
         HTMLElement bumpRow = add(verWrap, "div", "");
         bumpRow.className = "rel-bump-row";
         add(bumpRow, "span", "빠른 올림").className = "rel-bump-label";
-        action(bumpRow, "+Patch", () -> setFieldValue(verInput, bumpSemVer(fieldValue(verInput), 2)), false);
-        action(bumpRow, "+Minor", () -> setFieldValue(verInput, bumpSemVer(fieldValue(verInput), 1)), false);
-        action(bumpRow, "+Major", () -> setFieldValue(verInput, bumpSemVer(fieldValue(verInput), 0)), false);
+        action(bumpRow, "+Patch", () -> { String nv = bumpSemVer(fieldValue(verInput), 2); setFieldValue(verInput, nv); draftRelVersion = nv; }, false);
+        action(bumpRow, "+Minor", () -> { String nv = bumpSemVer(fieldValue(verInput), 1); setFieldValue(verInput, nv); draftRelVersion = nv; }, false);
+        action(bumpRow, "+Major", () -> { String nv = bumpSemVer(fieldValue(verInput), 0); setFieldValue(verInput, nv); draftRelVersion = nv; }, false);
 
         HTMLElement titleInput = relTextField(grid, "new-rel-title", Labels.t("releases.s060", "릴리즈 제목"), "정기 기능 출시 트레인", Icons.COMPASS_DRAFTING);
         titleInput.classList.add("form-span-full");
         if (!initTitle.isEmpty()) setFieldValue(titleInput, initTitle);
+        titleInput.addEventListener("input", evt -> draftRelTitle = fieldValue(titleInput).trim());
+        titleInput.addEventListener("change", evt -> draftRelTitle = fieldValue(titleInput).trim());
 
         HTMLElement shaWrap = add(grid, "div", "");
         shaWrap.className = "rel-sha-group form-span-full";
         HTMLElement shaInput = relTextField(shaWrap, "new-rel-sha", Labels.t("releases.s062", "배포 후보 커밋 SHA (자동: HEAD)"), initSha.isEmpty() ? "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678" : initSha, Icons.SHIELD_CHECK);
         if (!initSha.isEmpty()) setFieldValue(shaInput, initSha);
+        shaInput.addEventListener("input", evt -> draftRelSha = fieldValue(shaInput).trim());
+        shaInput.addEventListener("change", evt -> draftRelSha = fieldValue(shaInput).trim());
         if (repoDef != null) {
             List<JSONObject> commits = objects(repoDef, "commits");
             if (!commits.isEmpty()) {
@@ -1147,6 +1173,8 @@ public class Releases implements EntryPoint {
 
         HTMLElement dateInput = relTextField(advGrid, "new-rel-date", Labels.t("releases.s061", "출시 목표일 (YYYY-MM-DD)"), initDate.isEmpty() ? "2026-12-15" : initDate, Icons.CLOCK);
         if (!initDate.isEmpty()) setFieldValue(dateInput, initDate);
+        dateInput.addEventListener("input", evt -> draftRelDate = fieldValue(dateInput).trim());
+        dateInput.addEventListener("change", evt -> draftRelDate = fieldValue(dateInput).trim());
         HTMLElement ciInput = relTextField(advGrid, "new-rel-connector", Labels.t("releases.s063", "CI 커넥터 이름 (선택)"), initCI.isEmpty() ? "github" : initCI, Icons.EXTERNAL_LINK);
         if (!initCI.isEmpty()) setFieldValue(ciInput, initCI);
         HTMLElement wfInput = relTextField(advGrid, "new-rel-workflows", Labels.t("releases.s064", "필수 CI 워크플로 (쉼표 구분)"), initWf.isEmpty() ? "ci.yml" : initWf, Icons.GEARS);
@@ -1157,6 +1185,8 @@ public class Releases implements EntryPoint {
         if (appInput != null && !initApp.isEmpty()) setFieldValue(appInput, initApp);
         HTMLElement rbInput = relTextField(advGrid, "new-rel-rollback", Labels.t("releases.s066", "롤백 기준 태그/커밋"), "HEAD~1", Icons.ROTATE_LEFT);
         setFieldValue(rbInput, initRb);
+        rbInput.addEventListener("input", evt -> draftRelRollback = fieldValue(rbInput).trim());
+        rbInput.addEventListener("change", evt -> draftRelRollback = fieldValue(rbInput).trim());
         HTMLElement casesInput = relTextField(advGrid, "new-rel-cases", Labels.t("releases.s067", "포함 케이스 ID (쉼표 구분)"), initialCasesCsv.isEmpty() ? "CASE-18" : initialCasesCsv, Icons.FOLDER_OPEN);
         if (!initialCasesCsv.isEmpty()) setFieldValue(casesInput, initialCasesCsv);
         HTMLElement issuesInput = relTextField(advGrid, "new-rel-issues", Labels.t("releases.s068", "포함 이슈 ID (쉼표 구분)"), initialIssuesCsv, Icons.FILE_LINES);
@@ -1338,6 +1368,7 @@ public class Releases implements EntryPoint {
                 editingReleaseId = "";
                 hydratedEditReleaseId = "";
                 planOpen = false;
+                clearReleaseDraftInputs();
                 selectedCases.clear();
                 selectedRepo = "";
                 if (proposal.hasReview()) proposal.addTo(patch);
@@ -1349,6 +1380,7 @@ public class Releases implements EntryPoint {
             action(actions, "수정 취소", () -> {
                 editingReleaseId = "";
                 hydratedEditReleaseId = "";
+                clearReleaseDraftInputs();
                 planOpen = false;
                 selectedCases.clear();
                 selectedRepo = "";
@@ -1415,6 +1447,7 @@ public class Releases implements EntryPoint {
                 if (proposal != null) proposal.addTo(body);
                 appendCustomGatesToPayload(body, null, projects, fieldValue(dateInput).trim());
                 customPlanGates.clear();
+                clearReleaseDraftInputs();
                 planOpen = false;
                 selectedCases.clear();
                 selectedRepo = "";
@@ -1423,6 +1456,7 @@ public class Releases implements EntryPoint {
                 Host.go("/releases");
             }, true, Icons.PLUS, false).id = "submit-new-release";
             action(actions, Labels.t("releases.proj.cancel", "취소"), () -> {
+                clearReleaseDraftInputs();
                 planOpen = false;
                 Host.go("/releases");
             }, false);
