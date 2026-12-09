@@ -1045,7 +1045,8 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 	}
 
 	seatChanged := prevSeatID != "" && seat.SeatID != prevSeatID
-	resetFresh := req.ResetFresh || seatChanged || c.Aborted || c.State == caseflow.Verified || c.State == caseflow.Closed
+	resetSteps := req.ResetFresh || seatChanged || c.Aborted
+	resetFresh := resetSteps || c.State == caseflow.Verified || c.State == caseflow.Closed
 	var sessID string
 	if req.ResetFresh && (strings.TrimSpace(req.SessionID) == "" || strings.TrimSpace(req.SessionID) == prevSessID) {
 		sessID = fmt.Sprintf("session-%x", time.Now().UTC().UnixNano())
@@ -1058,7 +1059,7 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 	if c.Appetite.SpentMinutes >= c.Appetite.MaxMinutes {
 		return s.pauseForCaseTime(ctx, c, seat.SeatID, sessID, 0)
 	}
-	if resetFresh {
+	if resetSteps {
 		reseeded := ExtractAgentTodoSteps(c.Details)
 		if reseeded == nil {
 			reseeded = []CaseStep{}
@@ -1378,6 +1379,7 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 		if execErr == nil {
 			s.markCaseSteeringApplied(c.ID, seat.Zone, runID)
 		}
+		turnWorktreeClosed := s.runWorktreeClosed(runID)
 		finishRun()
 
 		turnMin := int(out.DurationMS / 60000)
@@ -1416,7 +1418,10 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 		assessTurn := func(hasChanges bool) {
 			if !waiting {
 				steps := s.ListCaseSteps(c.ID, c.Zone, c.Zone)
-				waiting, incompleteReason = s.assessCaseTurn(ctx, c, directPrompt, combinedReport, steps, hasChanges, &out)
+				waiting, incompleteReason = s.assessCaseTurn(ctx, c, directPrompt, combinedReport, steps, hasChanges, completionWorkflowContext{
+					WorktreeClosed: turnWorktreeClosed,
+					AutoPREnabled:  usePR,
+				}, &out)
 				if !waiting && incompleteReason == "" {
 					if todoReason := unfinishedTodoReason(steps); todoReason != "" {
 						incompleteReason = todoReason
@@ -1570,7 +1575,7 @@ func (s *Service) solveConsultation(ctx context.Context, c *caseflow.Case, seat 
 		}
 		var verdict port.Judgment
 		if !turn.NeedsUserInput {
-			if v, jErr := evaluateCompletion(ctx, s.judgeFor(c.Zone), c.Goal, request, turn.Findings, result.Steps, false); jErr == nil {
+			if v, jErr := evaluateCompletion(ctx, s.judgeFor(c.Zone), c.Goal, request, turn.Findings, result.Steps, false, completionWorkflowContext{}); jErr == nil {
 				verdict = v
 			}
 		}
@@ -1958,6 +1963,7 @@ func (s *Service) solveCaseBySteps(
 		var out port.RunOutput
 		var excerptText string
 		stepReassigned := false
+		stepWorktreeClosed := false
 		stepOwnedRunIDs := make(map[string]struct{})
 		defer s.releaseSteeringLoopRuns(stepOwnedRunIDs)
 
@@ -2075,6 +2081,7 @@ func (s *Service) solveCaseBySteps(
 				markStepInstDelivered()
 				s.markCaseSteeringApplied(c.ID, stepSeat.Zone, runID)
 			}
+			stepWorktreeClosed = s.runWorktreeClosed(runID)
 			finishRun()
 
 			if len(tampered) > 0 {
@@ -2131,7 +2138,10 @@ func (s *Service) solveCaseBySteps(
 		var incompleteReason string
 		assessTurn := func(changed bool) {
 			if !waiting {
-				waiting, incompleteReason = s.assessCaseTurn(ctx, c, stepPrompt, excerptText, workingSteps[i:i+1], changed, &out)
+				waiting, incompleteReason = s.assessCaseTurn(ctx, c, stepPrompt, excerptText, workingSteps[i:i+1], changed, completionWorkflowContext{
+					WorktreeClosed: stepWorktreeClosed,
+					AutoPREnabled:  stepUsePR,
+				}, &out)
 				if !waiting && incompleteReason == "" {
 					incompleteReason = unfinishedTodoReason(workingSteps[i].Todos)
 				}
