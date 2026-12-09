@@ -91,13 +91,15 @@ func (s *Service) recommendedSeat(ctx context.Context, z zone.Zone, goal string,
 	if len(candidates) == 0 {
 		return "", nil
 	}
-	r, err := judgeRanking(ctx, j, "Choose at most one suitable seat based on capabilities, repository scope and instructions.", goal, candidates, 1)
-	if err != nil {
-		// Fall back to deterministic routing when Judge fails after format retries.
-		return matchByDuty(), nil
+	if len(candidates) == 1 {
+		for id := range candidates {
+			return id, nil
+		}
 	}
-	if len(r.IDs) == 0 {
-		return "", nil
+	r, err := judgeRanking(ctx, j, "Choose at most one suitable seat based on capabilities, repository scope and instructions.", goal, candidates, 1)
+	if err != nil || len(r.IDs) == 0 {
+		// Fall back to deterministic routing when Judge fails or returns no selection.
+		return matchByDuty(), nil
 	}
 	return r.IDs[0], nil
 }

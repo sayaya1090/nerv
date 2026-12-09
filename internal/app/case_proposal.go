@@ -387,9 +387,30 @@ func (s *Service) proposedIssueIDSet(ctx context.Context) (map[string]bool, erro
 }
 
 func (s *Service) pickDefaultSeatForCase(ctx context.Context, z zone.Zone, externalRef, goal string) (string, error) {
-	seats, err := s.ListSeats(ctx, zone.Secure)
-	if err != nil || len(seats) == 0 {
+	return s.pickDefaultSeatForCaseInWorkspace(ctx, "", z, externalRef, goal)
+}
+
+func (s *Service) pickDefaultSeatForCaseInWorkspace(ctx context.Context, workspaceID string, z zone.Zone, externalRef, goal string) (string, error) {
+	allSeats, err := s.ListSeats(ctx, zone.Secure)
+	if err != nil || len(allSeats) == 0 {
 		return "", err
+	}
+	seats := allSeats
+	if wsID := strings.TrimSpace(workspaceID); wsID != "" {
+		ws, ok := s.Workspace(wsID)
+		if !ok || len(ws.Seats) == 0 {
+			return "", nil
+		}
+		filtered := make(map[string]archetype.Seat, len(ws.Seats))
+		for _, sid := range ws.Seats {
+			if st, exists := allSeats[sid]; exists && st.Zone == z {
+				filtered[sid] = st
+			}
+		}
+		if len(filtered) == 0 {
+			return "", nil
+		}
+		seats = filtered
 	}
 	var synth []delivery.Issue
 	if strings.TrimSpace(externalRef) != "" {
@@ -431,6 +452,27 @@ func (s *Service) pickDefaultSeatForCase(ctx context.Context, z zone.Zone, exter
 		}
 	}
 	return s.recommendedSeat(ctx, z, goal, seats, bestID)
+}
+
+// RecommendSeatForCase chooses an eligible seat (and its canonical session) for a case
+// strictly within the case's workspace (when scoped) and security zone.
+func (s *Service) RecommendSeatForCase(ctx context.Context, c *caseflow.Case) (string, string, error) {
+	if c == nil {
+		return "", "", nil
+	}
+	seatID, err := s.pickDefaultSeatForCaseInWorkspace(ctx, c.WorkspaceID, c.Zone, c.ExternalRef, strings.TrimSpace(c.Goal+" "+c.Details))
+	if err != nil || seatID == "" {
+		return "", "", err
+	}
+	seats, err := s.ListSeats(ctx, c.Zone)
+	if err != nil {
+		return "", "", err
+	}
+	st, ok := seats[seatID]
+	if !ok {
+		return "", "", nil
+	}
+	return seatID, s.preferredCaseSession(ctx, c, st), nil
 }
 
 func chooseProposalZoneAndSeat(issues []delivery.Issue, hasSecureIssue bool, seats map[string]archetype.Seat, openAllowed bool) (zone.Zone, string) {

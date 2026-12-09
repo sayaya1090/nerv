@@ -772,11 +772,17 @@ func (s *Server) startAutoInvestigationWithTarget(caseID, targetSeat, targetSess
 	if seatID == "" {
 		seatID = strings.TrimSpace(c.AssignedSeat)
 	}
-	if seatID == "" {
-		return "", false
-	}
 	sessID := strings.TrimSpace(targetSession)
-	if sessID == "" && seatID == strings.TrimSpace(c.AssignedSeat) {
+	if seatID == "" {
+		recSeat, recSess, rErr := s.svc.RecommendSeatForCase(s.bgCtx, c)
+		if rErr != nil || recSeat == "" {
+			return "", false
+		}
+		seatID = recSeat
+		if sessID == "" {
+			sessID = recSess
+		}
+	} else if sessID == "" && seatID == strings.TrimSpace(c.AssignedSeat) {
 		sessID = strings.TrimSpace(c.AssignedSession)
 	}
 	_, _, _, accepted := s.enqueueOrDispatchSolve(c, app.AutonomousSolveRequest{CaseID: c.ID, SeatID: seatID, SessionID: sessID})

@@ -1180,8 +1180,8 @@ func (s *Service) OpenCaseWithOptions(ctx context.Context, opts OpenCaseOptions)
 		} else {
 			c.AssignedSession = s.preferredCaseSession(ctx, c, st)
 		}
-	} else if opts.WorkspaceID == "" {
-		if autoSeat, judgeErr := s.pickDefaultSeatForCase(ctx, z, c.ExternalRef, cleanGoal+" "+cleanDetails); judgeErr != nil {
+	} else {
+		if autoSeat, judgeErr := s.pickDefaultSeatForCaseInWorkspace(ctx, c.WorkspaceID, z, c.ExternalRef, cleanGoal+" "+cleanDetails); judgeErr != nil {
 			return nil, judgeErr
 		} else if autoSeat != "" {
 			c.AssignedSeat = autoSeat
@@ -1192,10 +1192,9 @@ func (s *Service) OpenCaseWithOptions(ctx context.Context, opts OpenCaseOptions)
 				if e != nil {
 					return nil, e
 				}
-				c.AssignedSession = s.PreferredSeatSessionForSeat(ctx, seats[autoSeat])
+				c.AssignedSession = s.preferredCaseSession(ctx, c, seats[autoSeat])
 			}
 		}
-
 	}
 	openData, err := json.Marshal(caseOpenedPayload{
 		WorkspaceID: c.WorkspaceID, ProjectID: c.ProjectID,
@@ -1775,7 +1774,7 @@ func (s *Service) resolveDecisionRecordOnly(ctx context.Context, c *caseflow.Cas
 			}
 			if moveSeat == "" {
 				var err error
-				moveSeat, err = s.pickDefaultSeatForCase(ctx, c.Zone, c.ExternalRef, c.Goal)
+				moveSeat, err = s.pickDefaultSeatForCaseInWorkspace(ctx, c.WorkspaceID, c.Zone, c.ExternalRef, c.Goal)
 				if err != nil {
 					return err
 				}
