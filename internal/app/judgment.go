@@ -23,7 +23,7 @@ func evaluateCompletion(ctx context.Context, j port.JudgmentProvider, goal, requ
 	if j == nil {
 		return port.Judgment{}, nil
 	}
-	r, err := j.Judge(ctx, "Assess whether the requested deliverable is fulfilled. A follow-up offer does not require user input. Use verdict complete, incomplete, or needs_input (only when the user must supply a decision or missing information). Explain what is missing or ask the concrete question.", map[string]any{"goal": goal, "request": request, "result": report, "todos": todos, "repository_change": changed})
+	r, err := j.Judge(ctx, "Assess whether the requested deliverable is fulfilled. A follow-up offer does not require user input. Pre-existing baseline or sandbox-restricted test failures unrelated to the requested change (when clearly reported) do not make a completed implementation incomplete. Use verdict complete, incomplete, or needs_input (only when the user must supply a decision or missing information). Explain what is missing or ask the concrete question.", map[string]any{"goal": goal, "request": request, "result": report, "todos": todos, "repository_change": changed})
 	if err != nil {
 		return r, err
 	}
