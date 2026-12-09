@@ -4200,6 +4200,14 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       el.setAttribute("value", val);
       el.dispatchEvent(new Event("input", {bubbles: true, composed: true}));
       el.dispatchEvent(new Event("change", {bubbles: true, composed: true}));
+      requestAnimationFrame(() => {
+        if (el.isConnected && el.value !== val) {
+          el.value = val;
+          el.setAttribute("value", val);
+          el.dispatchEvent(new Event("input", {bubbles: true, composed: true}));
+          el.dispatchEvent(new Event("change", {bubbles: true, composed: true}));
+        }
+      });
     } else if (tag === "MD-FILTER-CHIP") {
       const cur = isChipSelected(el);
       if (cur !== truthy) {
@@ -4278,6 +4286,73 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     return {ok: true, mayRerender};
   }
 
+  function isGuideChipContainer(el) {
+    if (!el) return false;
+    const tag = String(el.tagName || "").toUpperCase();
+    if (el.hasAttribute("data-guide-json") ||
+        tag === "MD-OUTLINED-SELECT" || tag === "MD-FILLED-SELECT" ||
+        tag === "MD-OUTLINED-TEXT-FIELD" || tag === "MD-FILLED-TEXT-FIELD" ||
+        tag === "MD-FILTER-CHIP" || tag === "MD-CHECKBOX" || tag === "MD-SWITCH" ||
+        tag === "SELECT" || tag === "INPUT" || tag === "TEXTAREA" ||
+        (tag === "BUTTON" && (el.hasAttribute("data-case-id") || el.classList.contains("rel-case-chip") || el.hasAttribute("aria-pressed"))) ||
+        el.isContentEditable) {
+      return false;
+    }
+    return el.querySelectorAll("md-filter-chip, button[data-case-id], button.rel-case-chip").length > 0;
+  }
+
+  function chipIdentityKey(chip, fallbackIdx) {
+    return (
+      chip.getAttribute("data-case-id") ||
+      chip.getAttribute("data-capability") ||
+      chip.getAttribute("data-value") ||
+      chip.getAttribute("value") ||
+      chip.getAttribute("label") ||
+      String(chip.textContent || "").trim() ||
+      `idx:${fallbackIdx}`
+    ).toLowerCase();
+  }
+
+  async function applyGuideChipContainer(selector, rawValue) {
+    const val = rawValue == null ? "" : String(rawValue);
+    const wanted = val.split(",").map(s => s.trim().toLowerCase()).filter(Boolean);
+    const initialContainer = resolveGuideTarget(selector, "");
+    if (!initialContainer) return {ok: false, reason: "missing"};
+    const initialChips = Array.from(initialContainer.querySelectorAll("md-filter-chip, button[data-case-id], button.rel-case-chip"));
+    if (initialChips.length === 0) return {ok: false, reason: "unsupported"};
+
+    const chipKeys = initialChips.map((c, idx) => chipIdentityKey(c, idx));
+    let touched = 0;
+    for (let ci = 0; ci < chipKeys.length; ci++) {
+      const container = await waitForGuideTarget(selector, "", 1500);
+      if (!container) break;
+      const liveChips = Array.from(container.querySelectorAll("md-filter-chip, button[data-case-id], button.rel-case-chip"));
+      const chip = liveChips.find((c, idx) => chipIdentityKey(c, idx) === chipKeys[ci]) || liveChips[ci];
+      if (!chip || chip.disabled || chip.hasAttribute("disabled")) continue;
+      const shouldSelect = wanted.some(tok => chipMatchesToken(chip, tok));
+      if (isChipSelected(chip) !== shouldSelect) {
+        chip.click();
+        if (chip.isConnected && String(chip.tagName || "").toUpperCase() === "MD-FILTER-CHIP" && isChipSelected(chip) !== shouldSelect) {
+          chip.selected = shouldSelect;
+          if (shouldSelect) chip.setAttribute("selected", "");
+          else chip.removeAttribute("selected");
+        }
+        touched++;
+        if (!container.isConnected || !chip.isConnected) {
+          await new Promise(r => setTimeout(r, 90));
+        }
+      }
+    }
+    const finalContainer = resolveGuideTarget(selector, "");
+    if (finalContainer) {
+      finalContainer.classList.remove("dock-filled");
+      void finalContainer.offsetWidth;
+      finalContainer.classList.add("dock-filled");
+      setTimeout(() => finalContainer.classList.remove("dock-filled"), 3000);
+    }
+    return {ok: true, mayRerender: touched > 0, el: finalContainer || initialContainer};
+  }
+
   function normalizeGuideSelector(raw) {
     let s = String(raw || "").trim();
     while (s.length >= 2 && ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'")))) {
@@ -4325,11 +4400,13 @@ Return JSON with title and milestones, a nonempty array of objects with descript
             continue;
           }
           openAncestorDetails(el);
-          const res = applyGuideFillValue(el, val, sel);
+          const res = isGuideChipContainer(el)
+            ? await applyGuideChipContainer(sel, val)
+            : applyGuideFillValue(el, val, sel);
           if (res.ok) {
             totalFilled++;
             dockFilledPath = appPath();
-            lastFilledEl = el;
+            lastFilledEl = res.el || el;
             if (res.mayRerender) {
               await new Promise(r => setTimeout(r, 140));
             }
