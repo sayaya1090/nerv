@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -262,6 +263,23 @@ func (s *Service) RunReleaseScriptMilestone(ctx context.Context, releaseID, mile
 	return updated, recErr
 }
 
+const scriptReceiptWriteGrace = 2 * time.Second
+
+func isInProgressReceiptWrite(receiptPath string, parseErr error) bool {
+	if parseErr != nil {
+		var synErr *json.SyntaxError
+		if !errors.Is(parseErr, io.ErrUnexpectedEOF) &&
+			(!errors.As(parseErr, &synErr) || !strings.Contains(synErr.Error(), "unexpected end of JSON input")) {
+			return false
+		}
+	}
+	info, err := os.Stat(receiptPath)
+	if err != nil {
+		return false
+	}
+	return time.Since(info.ModTime()) < scriptReceiptWriteGrace
+}
+
 // ReconcileScriptReceipt checks NERV_RECEIPT_PATH for a detached script milestone and
 // updates the milestone status to passed/failed when a matching receipt is present.
 func (s *Service) ReconcileScriptReceipt(ctx context.Context, releaseID, milestoneID string) (delivery.Release, bool, error) {
@@ -273,8 +291,18 @@ func (s *Service) ReconcileScriptReceipt(ctx context.Context, releaseID, milesto
 		}
 		return delivery.Release{}, false, err
 	}
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		if isInProgressReceiptWrite(receiptPath, nil) {
+			return delivery.Release{}, false, nil
+		}
+		return delivery.Release{}, false, fmt.Errorf("parse script receipt: unexpected end of JSON input")
+	}
 	var rcpt ScriptMilestoneReceipt
-	if err := json.Unmarshal(raw, &rcpt); err != nil {
+	if err := json.Unmarshal(trimmed, &rcpt); err != nil {
+		if isInProgressReceiptWrite(receiptPath, err) {
+			return delivery.Release{}, false, nil
+		}
 		return delivery.Release{}, false, fmt.Errorf("parse script receipt: %w", err)
 	}
 	if strings.TrimSpace(rcpt.ReleaseID) != "" && rcpt.ReleaseID != strings.TrimSpace(releaseID) {
