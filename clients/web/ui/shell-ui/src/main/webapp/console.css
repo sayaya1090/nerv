@@ -747,6 +747,14 @@ md-divider {
   --md-linear-progress-track-height: 3px;
   --md-linear-progress-active-indicator-height: 3px;
 }
+md-dialog#confirm {
+  --md-divider-color: transparent;
+  --md-divider-thickness: 0px;
+  --md-dialog-divider-color: transparent;
+}
+md-dialog#confirm md-divider {
+  display: none;
+}
 .confirm-progress-wrap {
   margin-top: 14px;
   display: flex;
