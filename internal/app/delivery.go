@@ -782,7 +782,7 @@ func (s *Service) updateExistingReleaseDeploymentCAS(ctx context.Context, releas
 	defer s.releaseMu.Unlock()
 
 	for casAttempt := 0; casAttempt < 3; casAttempt++ {
-		snap, err := s.loadConsistentDeliverySnapshot(ctx)
+		snap, err := s.loadReleaseGlobalSnapshot(ctx)
 		if err != nil {
 			return delivery.Release{}, err
 		}
@@ -841,17 +841,6 @@ func (s *Service) UpdateReleaseMilestoneWithMeta(
 	meta *MilestoneMetaPatch,
 	evidence ...delivery.TestEvidence,
 ) (delivery.Release, string, error) {
-	rels, err := s.ListReleases(ctx, zone.Secure)
-	if err != nil {
-		return delivery.Release{}, "", err
-	}
-	rel, ok := rels[releaseID]
-	if !ok {
-		return delivery.Release{}, "", fmt.Errorf("release %q not found", releaseID)
-	}
-	if !rel.State.CanUpdateMilestones() {
-		return delivery.Release{}, "", fmt.Errorf("%w: %s is %s", ErrReleaseFinalized, releaseID, rel.State)
-	}
 	if !status.Valid() {
 		return delivery.Release{}, "", fmt.Errorf("invalid milestone status %q", status)
 	}
@@ -867,11 +856,19 @@ func (s *Service) UpdateReleaseMilestoneWithMeta(
 	defer s.releaseMu.Unlock()
 
 	for casAttempt := 0; casAttempt < 3; casAttempt++ {
-		snap, snapErr := s.loadConsistentDeliverySnapshot(ctx)
+		var (
+			snap    consistentDeliverySnapshot
+			snapErr error
+		)
+		if status == delivery.MilestoneWaived {
+			snap, snapErr = s.loadConsistentDeliverySnapshot(ctx)
+		} else {
+			snap, snapErr = s.loadReleaseGlobalSnapshot(ctx)
+		}
 		if snapErr != nil {
 			return delivery.Release{}, "", snapErr
 		}
-		rel, ok = snap.releases[releaseID]
+		rel, ok := snap.releases[releaseID]
 		if !ok {
 			return delivery.Release{}, "", fmt.Errorf("release %q not found", releaseID)
 		}
@@ -992,7 +989,7 @@ func (s *Service) UpdateReleaseMilestoneOwner(ctx context.Context, releaseID, mi
 	defer s.releaseMu.Unlock()
 
 	for casAttempt := 0; casAttempt < 3; casAttempt++ {
-		snap, err := s.loadConsistentDeliverySnapshot(ctx)
+		snap, err := s.loadReleaseGlobalSnapshot(ctx)
 		if err != nil {
 			return delivery.Release{}, err
 		}
@@ -1167,7 +1164,7 @@ func (s *Service) UpdateReleaseMilestoneMeta(ctx context.Context, releaseID, mil
 	defer s.releaseMu.Unlock()
 
 	for casAttempt := 0; casAttempt < 3; casAttempt++ {
-		snap, err := s.loadConsistentDeliverySnapshot(ctx)
+		snap, err := s.loadReleaseGlobalSnapshot(ctx)
 		if err != nil {
 			return delivery.Release{}, err
 		}
@@ -1243,11 +1240,11 @@ func (s *Service) RequestDeployApprovalWithCandidate(ctx context.Context, caseID
 	if cErr != nil || targetCase == nil {
 		return fmt.Errorf("case %q does not exist", cleanCase)
 	}
-	rels, err := s.ListReleases(ctx, zone.Secure)
+	snap, err := s.loadReleaseGlobalSnapshot(ctx)
 	if err != nil {
 		return err
 	}
-	rel, exists := rels[releaseID]
+	rel, exists := snap.releases[releaseID]
 	if !exists {
 		return fmt.Errorf("release %q does not exist", releaseID)
 	}
@@ -1257,11 +1254,7 @@ func (s *Service) RequestDeployApprovalWithCandidate(ctx context.Context, caseID
 	if !strings.HasPrefix(decisionID, "dec_") {
 		decisionID = "dec_" + decisionID
 	}
-	decisions, err := s.AllResolvedDecisions(ctx)
-	if err != nil {
-		return err
-	}
-	if decisions[decisionID].ConsumedByEntity != "" {
+	if snap.consumedDeploy[decisionID] {
 		return errors.New("deploy approval was already consumed; request a fresh decision")
 	}
 	pinnedSHA := strings.TrimSpace(candidateSHA)
@@ -2206,6 +2199,46 @@ func (s *Service) NextDeployDecisionID(ctx context.Context, releaseID string) (s
 	return id, nil
 }
 
+// NextDeployDecisionIDForCase picks a fresh deploy approval decision ID for (releaseID, caseID)
+// using only the global release snapshot and the target case ledger, avoiding a full-case scan.
+func (s *Service) NextDeployDecisionIDForCase(ctx context.Context, releaseID, caseID string) (string, error) {
+	snap, err := s.loadReleaseGlobalSnapshot(ctx)
+	if err != nil {
+		return "", err
+	}
+	used := make(map[string]bool, len(snap.consumedDeploy)+4)
+	for id := range snap.consumedDeploy {
+		used[id] = true
+	}
+	if rel, ok := snap.releases[releaseID]; ok && rel.Deployment.DeployDecisionID != "" {
+		if prevCaseID := strings.TrimSpace(rel.Deployment.DeployCaseID); prevCaseID != "" && prevCaseID != strings.TrimSpace(caseID) {
+			if prevCase, cErr := s.LoadCase(ctx, prevCaseID); cErr == nil && prevCase != nil {
+				for did, dec := range prevCase.Decisions {
+					if dec.Resolved {
+						used[did] = true
+					}
+				}
+			}
+		}
+	}
+	if c, cErr := s.LoadCase(ctx, strings.TrimSpace(caseID)); cErr == nil && c != nil {
+		for did, dec := range c.Decisions {
+			if dec.Resolved {
+				used[did] = true
+			}
+		}
+	}
+	base := "dec_deploy_" + releaseID
+	id := base
+	for n := 2; ; n++ {
+		if !used[id] {
+			break
+		}
+		id = fmt.Sprintf("%s_%d", base, n)
+	}
+	return id, nil
+}
+
 // collectCaseResolvedDecisions loads all resolved case decisions alongside the set of open-zone case IDs.
 func (s *Service) collectCaseResolvedDecisions(ctx context.Context) (map[string]delivery.VerifiedDecision, map[string]bool, error) {
 	ids, err := s.store.ListCases(ctx)
@@ -2386,11 +2419,68 @@ func (s *Service) publishReleaseDeliverable(ctx context.Context, rel delivery.Re
 }
 
 type consistentDeliverySnapshot struct {
-	seqByZone map[zone.Zone]int64
-	releases  map[string]delivery.Release
-	allIssues map[string]delivery.Issue
-	openIssue map[string]delivery.Issue
-	resolved  map[string]delivery.VerifiedDecision
+	seqByZone      map[zone.Zone]int64
+	releases       map[string]delivery.Release
+	allIssues      map[string]delivery.Issue
+	openIssue      map[string]delivery.Issue
+	resolved       map[string]delivery.VerifiedDecision
+	consumedDeploy map[string]bool
+}
+
+func (s *Service) isRolloutApprovalConsumed(r delivery.Release) bool {
+	if r.State != delivery.ReleaseDeploying || r.Deployment.Rollout == nil || r.Deployment.DeployDecisionID == "" {
+		return false
+	}
+	env := r.Deployment.Environment
+	if stID := strings.TrimSpace(r.Deployment.Rollout.StageID); stID != "" {
+		if proj, ok := s.GetProject(stID, r.Zone); ok && proj.DefaultEnvironment != "" {
+			env = proj.DefaultEnvironment
+		}
+	}
+	return env == "" || env == delivery.EnvProduction
+}
+
+// loadReleaseGlobalSnapshot reads only the global Open/Secure ledger streams to derive
+// release state, expected CAS sequence numbers, and consumed deploy decision IDs without
+// scanning every case ledger file on disk.
+func (s *Service) loadReleaseGlobalSnapshot(ctx context.Context) (consistentDeliverySnapshot, error) {
+	snap := consistentDeliverySnapshot{
+		seqByZone:      make(map[zone.Zone]int64, 2),
+		releases:       make(map[string]delivery.Release),
+		consumedDeploy: make(map[string]bool),
+	}
+	for _, z := range []zone.Zone{zone.Open, zone.Secure} {
+		evs, err := s.store.ReadGlobal(ctx, zone.Secure, z, 0)
+		if err != nil {
+			return snap, err
+		}
+		if len(evs) > 0 {
+			snap.seqByZone[z] = evs[len(evs)-1].Seq
+		}
+		for _, ev := range evs {
+			switch ev.Type {
+			case ledger.ReleasePlanned, ledger.ReleaseTestUpdated, ledger.ReleaseDeployed, ledger.ReleaseRolledBack:
+				var r delivery.Release
+				if err := json.Unmarshal(ev.Data, &r); err != nil {
+					return snap, err
+				}
+				if !(snap.releases[r.ReleaseID].Zone == zone.Secure && z == zone.Open) {
+					snap.releases[r.ReleaseID] = r
+				}
+				switch ev.Type {
+				case ledger.ReleasePlanned, ledger.ReleaseTestUpdated:
+					if s.isRolloutApprovalConsumed(r) {
+						snap.consumedDeploy[r.Deployment.DeployDecisionID] = true
+					}
+				case ledger.ReleaseDeployed:
+					if releaseConsumedDeployDecision(r) {
+						snap.consumedDeploy[r.Deployment.DeployDecisionID] = true
+					}
+				}
+			}
+		}
+	}
+	return snap, nil
 }
 
 func (cs consistentDeliverySnapshot) issuesForZone(z zone.Zone) map[string]delivery.Issue {
