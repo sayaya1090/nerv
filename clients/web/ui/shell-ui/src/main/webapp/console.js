@@ -438,10 +438,66 @@
     showNotice("");
   }
   let confirmProgressTimer = 0;
+  let activeConfirmProgress = null;
+  function renderConfirmProgressLabel() {
+    const lbl = $("confirm-progress-label");
+    if (!lbl || !activeConfirmProgress) return;
+    const sec = Math.max(0, Math.floor((Date.now() - activeConfirmProgress.startedAt) / 1000));
+    if (activeConfirmProgress.determinate && activeConfirmProgress.total > 0) {
+      const cur = Math.max(0, Math.min(activeConfirmProgress.total, activeConfirmProgress.current));
+      const pct = Math.round((cur / activeConfirmProgress.total) * 100);
+      const stage = activeConfirmProgress.label || t("shell.progress.generic", "서버에서 요청을 처리하고 있습니다…");
+      lbl.textContent = pct + "% (" + cur + "/" + activeConfirmProgress.total + ") · " + stage + " (" + sec + "s)";
+      return;
+    }
+    const kind = activeConfirmProgress.kind || "";
+    let stage;
+    if (kind === "merge_release_prs") {
+      if (sec < 4) stage = t("shell.progress.merge_stage1", "PR 병합 가능 여부 확인 및 GitHub 머지 요청 중…");
+      else if (sec < 12) stage = t("shell.progress.merge_stage2", "포함 PR 순차 머지 및 candidate_sha 갱신 중…");
+      else stage = t("shell.progress.merge_stage3", "원격 브랜치 반영 및 스테이징 CI 트리거 대기 중…");
+    } else if (kind === "deploy") {
+      stage = t("shell.progress.deploy_stage", "배포 스테이지 반영 및 상태 검증 중…");
+    } else if (kind === "rollback") {
+      stage = t("shell.progress.rollback_stage", "롤백 참조 복원 및 상태 기록 중…");
+    } else {
+      stage = t("shell.progress.generic", "서버에서 요청을 처리하고 있습니다…");
+    }
+    lbl.textContent = stage + " (" + sec + "s)";
+  }
+  function updateConfirmProgress(current, total, label) {
+    if (!activeConfirmProgress || !(total > 0)) return;
+    activeConfirmProgress.determinate = true;
+    activeConfirmProgress.current = Math.max(0, Math.min(total, Number(current) || 0));
+    activeConfirmProgress.total = Number(total);
+    if (label) activeConfirmProgress.label = String(label);
+    const bar = $("confirm-progress");
+    if (bar) {
+      bar.removeAttribute("indeterminate");
+      bar.indeterminate = false;
+      bar.value = activeConfirmProgress.current / activeConfirmProgress.total;
+    }
+    renderConfirmProgressLabel();
+  }
+  function receiveOperationProgress(msg) {
+    if (!activeConfirmProgress || !msg) return;
+    if (msg.kind && activeConfirmProgress.kind && msg.kind !== activeConfirmProgress.kind) return;
+    if (msg.target_id && activeConfirmProgress.targetId && msg.target_id !== activeConfirmProgress.targetId) return;
+    if (typeof msg.total === "number" && msg.total > 0) {
+      updateConfirmProgress(msg.current, msg.total, msg.label || "");
+    }
+  }
   function stopConfirmProgress() {
     if (confirmProgressTimer) {
       clearInterval(confirmProgressTimer);
       confirmProgressTimer = 0;
+    }
+    activeConfirmProgress = null;
+    const bar = $("confirm-progress");
+    if (bar) {
+      bar.value = 0;
+      bar.setAttribute("indeterminate", "");
+      bar.indeterminate = true;
     }
     const wrap = $("confirm-progress-wrap");
     if (wrap) wrap.hidden = true;
@@ -455,7 +511,6 @@
   function startConfirmProgress(action) {
     stopConfirmProgress();
     const wrap = $("confirm-progress-wrap");
-    const lbl = $("confirm-progress-label");
     const cancelBtn = $("cancel");
     const applyLabel = $("apply-label") || $("apply");
     const pageProg = $("page-progress");
@@ -463,32 +518,25 @@
     if (pageProg) pageProg.hidden = false;
     if (wrap) wrap.hidden = false;
     const kind = action && action.kind ? action.kind : "";
+    const targetId = action && (action.releaseId || action.caseId || action.id) ? String(action.releaseId || action.caseId || action.id) : "";
+    activeConfirmProgress = {
+      kind,
+      targetId,
+      determinate: false,
+      current: 0,
+      total: 0,
+      label: "",
+      startedAt: Date.now()
+    };
     if (applyLabel) {
       if (kind === "merge_release_prs") applyLabel.textContent = t("shell.progress.merging_prs", "PR 머지 중…");
+      else if (kind === "archive_releases_batch") applyLabel.textContent = t("shell.progress.archiving_batch", "일괄 아카이브 중…");
       else if (kind === "deploy") applyLabel.textContent = t("shell.progress.deploying", "배포 진행 중…");
       else if (kind === "rollback") applyLabel.textContent = t("shell.progress.rolling_back", "롤백 진행 중…");
       else applyLabel.textContent = t("shell.progress.working", "진행 중…");
     }
-    const startedAt = Date.now();
-    const renderTick = () => {
-      if (!lbl) return;
-      const sec = Math.max(0, Math.floor((Date.now() - startedAt) / 1000));
-      let stage;
-      if (kind === "merge_release_prs") {
-        if (sec < 4) stage = t("shell.progress.merge_stage1", "PR 병합 가능 여부 확인 및 GitHub 머지 요청 중…");
-        else if (sec < 12) stage = t("shell.progress.merge_stage2", "포함 PR 순차 머지 및 candidate_sha 갱신 중…");
-        else stage = t("shell.progress.merge_stage3", "원격 브랜치 반영 및 스테이징 CI 트리거 대기 중…");
-      } else if (kind === "deploy") {
-        stage = t("shell.progress.deploy_stage", "배포 스테이지 반영 및 상태 검증 중…");
-      } else if (kind === "rollback") {
-        stage = t("shell.progress.rollback_stage", "롤백 참조 복원 및 상태 기록 중…");
-      } else {
-        stage = t("shell.progress.generic", "서버에서 요청을 처리하고 있습니다…");
-      }
-      lbl.textContent = stage + " (" + sec + "s)";
-    };
-    renderTick();
-    confirmProgressTimer = setInterval(renderTick, 1000);
+    renderConfirmProgressLabel();
+    confirmProgressTimer = setInterval(renderConfirmProgressLabel, 1000);
   }
   function closeConfirm() {
     stopConfirmProgress();
@@ -1186,6 +1234,10 @@
             if (m.stream && typeof m.seq === "number") {
               if (cursors[m.stream] >= m.seq) return;
               cursors[m.stream] = m.seq;
+            }
+            if (m.type === "operation.progress") {
+              receiveOperationProgress(m);
+              return;
             }
             if (m.type === "stream.output" && Array.isArray(m.tails)) {
               receiveOutput(m);
@@ -2758,6 +2810,18 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         : t("shell.done.release_unarchived", "릴리즈({id}) 아카이브를 해제했습니다.", {id: rid})
     });
   }
+  function archiveReleasesBatch(releaseIdsCsv) {
+    const ids = String(releaseIdsCsv || "").split(",").map(s => s.trim()).filter(Boolean);
+    if (ids.length === 0) return;
+    if (ids.length === 1) return archiveRelease(ids[0], true);
+    pending = {kind: "archive_releases_batch", releaseIds: ids};
+    $("confirm-body").textContent = t(
+      "shell.confirm.archive_releases_batch",
+      "릴리즈 {count}건({list})을 순차 아카이브하고 연결된 케이스·이슈·피드백을 함께 정리합니다.",
+      {count: ids.length, list: ids.slice(0, 4).join(", ") + (ids.length > 4 ? " 외 " + (ids.length - 4) + "건" : "")}
+    );
+    openConfirm("shell.confirm.archive_batch.title", "릴리즈 일괄 아카이브", "shell.confirm.archive_batch.apply", "일괄 아카이브");
+  }
   function archiveCompletedCases() {
     return postManagerAction("/api/cases/archive-completed", {zone: String(zone || "secure")}, {
       caseWork: true,
@@ -2914,6 +2978,32 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         const body = action.stageId ? {stage_id: action.stageId} : {};
         const result=await request("/api/releases/"+encodeURIComponent(action.releaseId)+"/deploy",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
         if (current===epoch) {await refresh(); if(current===epoch) showNotice(result.released === false ? t("releases.deploying","배포 반영 확인 중") : (action.stageId ? t("shell.done.deploy_stage","스테이지 배포를 완료했습니다 ({id} / {stage}).",{id:action.releaseId, stage:action.stageId}) : t("shell.done.deploy","릴리즈 배포를 기록했습니다 ({id}).",{id:action.releaseId})), false, true, "success");}
+      } else if (action.kind==="archive_releases_batch") {
+        const ids = Array.isArray(action.releaseIds) ? action.releaseIds : [];
+        const total = ids.length;
+        updateConfirmProgress(0, total, t("shell.progress.archive_batch_start", "릴리즈 {count}건 일괄 아카이브 준비 중…", {count: total}));
+        let archivedCount = 0;
+        for (let idx = 0; idx < total; idx++) {
+          const rid = ids[idx];
+          updateConfirmProgress(idx, total, t("shell.progress.archive_batch_item", "{id} 아카이브 중…", {id: rid}));
+          await request("/api/releases/" + encodeURIComponent(rid) + "/archive", {
+            method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({archived: true})
+          });
+          archivedCount++;
+          updateConfirmProgress(archivedCount, total, t("shell.progress.archive_batch_item_done", "{id} 아카이브 완료", {id: rid}));
+        }
+        try {
+          const raw = localStorage.getItem("nerv.archivedReleases") || "";
+          const set = new Set(raw.split(",").map(s => s.trim()).filter(Boolean));
+          ids.forEach(id => set.add(id));
+          localStorage.setItem("nerv.archivedReleases", Array.from(set).join(","));
+        } catch { /* ignore storage errors */ }
+        if (current===epoch) {
+          await refresh();
+          if (current===epoch) showNotice(t("shell.done.release_archived_batch", "릴리즈 {count}건을 일괄 아카이브했습니다.", {count: archivedCount}), false, true, "success");
+        }
       } else if (action.kind==="merge_release_prs") {
         const body = {merge_method: action.mergeMethod || "squash"};
         if (action.prNumber > 0) { body.pr_number = action.prNumber; body.repo = action.repo; }
@@ -6186,7 +6276,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     getHazardBar: getScanline,
     setHazardBar: setScanline,
     syncPreferenceControls: applyStaticLabels,
-    resolve, resolveQuick, resolveDirective, prune, deployRelease, deployReleaseStage: deployRelease, mergeReleasePRs, resolveCaseConflict, rollbackRelease, archiveRelease,
+    resolve, resolveQuick, resolveDirective, prune, deployRelease, deployReleaseStage: deployRelease, mergeReleasePRs, resolveCaseConflict, rollbackRelease, archiveRelease, archiveReleasesBatch,
     exportRetro, publishCaseReport, publishReleaseDoc,
     startReleaseTests:id=>postManagerAction("/api/releases/"+encodeURIComponent(id)+"/tests",{},{
       workspaceCreate:Boolean(workspaceID),

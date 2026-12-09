@@ -129,26 +129,21 @@ public class Releases implements EntryPoint {
 
     private void archiveReleasesBatch(List<String> relIdsToArchive) {
         if (relIdsToArchive == null || relIdsToArchive.isEmpty()) return;
-        Set<String> cur = loadArchivedReleases();
         List<String> cleanIds = new ArrayList<>();
         for (String id : relIdsToArchive) {
             if (id != null && !id.trim().isEmpty()) {
                 String clean = id.trim();
-                cur.add(clean);
-                serverArchivedReleases.add(clean);
-                cleanIds.add(clean);
-                if (clean.equals(selectedGraphReleaseId)) selectedGraphReleaseId = "";
+                if (!cleanIds.contains(clean)) {
+                    cleanIds.add(clean);
+                }
             }
         }
-        showArchivedReleases = false;
-        try {
-            Storage store = Storage.getLocalStorageIfSupported();
-            if (store != null) store.setItem("nerv.archivedReleases", String.join(",", cur));
-        } catch (Exception ignored) {}
-        for (String clean : cleanIds) {
-            Host.archiveRelease(clean, true);
+        if (cleanIds.isEmpty()) return;
+        if (cleanIds.size() == 1) {
+            setReleaseArchived(cleanIds.get(0), true);
+            return;
         }
-        if (!lastSource.isEmpty()) render(lastSource, lastDetail);
+        Host.archiveReleasesBatch(String.join(",", cleanIds));
     }
 
     private HTMLElement kanbanLanesEl;

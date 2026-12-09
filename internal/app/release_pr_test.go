@@ -226,9 +226,28 @@ func TestReleasePRGateInspectBlockMergeAndUpdateCandidateSHA(t *testing.T) {
 	}
 
 	// 4. MergeReleasePRs merges PR #16 (squash) and automatically updates candidate_sha to mergeSHA.
-	mRes, err := svc.MergeReleasePRs(ctx, rel.ReleaseID, MergeReleasePRsRequest{ActorID: "alice"})
+	var progressEvents []ReleaseProgressEvent
+	mRes, err := svc.MergeReleasePRs(ctx, rel.ReleaseID, MergeReleasePRsRequest{
+		ActorID: "alice",
+		OnProgress: func(ev ReleaseProgressEvent) {
+			progressEvents = append(progressEvents, ev)
+		},
+	})
 	if err != nil {
 		t.Fatalf("MergeReleasePRs failed: %v", err)
+	}
+	if len(progressEvents) < 4 {
+		t.Fatalf("expected >=4 determinate progress events during MergeReleasePRs, got %d (%+v)", len(progressEvents), progressEvents)
+	}
+	prevCur := -1
+	for _, ev := range progressEvents {
+		if ev.ReleaseID != rel.ReleaseID || ev.Total != 3 || ev.Current < prevCur || ev.Current > ev.Total || strings.TrimSpace(ev.Label) == "" {
+			t.Fatalf("invalid progress event: %+v (prev=%d)", ev, prevCur)
+		}
+		prevCur = ev.Current
+	}
+	if progressEvents[len(progressEvents)-1].Current != progressEvents[len(progressEvents)-1].Total {
+		t.Fatalf("expected final progress event to reach 100%%, got %+v", progressEvents[len(progressEvents)-1])
 	}
 	if !mRes.UpdatedSHA || mRes.CandidateSHA != mergeSHA || mRes.Release.Deployment.CandidateSHA != mergeSHA {
 		t.Fatalf("expected candidate_sha updated to %s, got %+v", mergeSHA, mRes)
@@ -443,9 +462,28 @@ func TestMergeReleasePRsAutoDispatchesCITests(t *testing.T) {
 		t.Fatalf("PlanRelease: %v", err)
 	}
 
-	mRes, err := svc.MergeReleasePRs(ctx, rel.ReleaseID, MergeReleasePRsRequest{ActorID: "alice"})
+	var progressEvents []ReleaseProgressEvent
+	mRes, err := svc.MergeReleasePRs(ctx, rel.ReleaseID, MergeReleasePRsRequest{
+		ActorID: "alice",
+		OnProgress: func(ev ReleaseProgressEvent) {
+			progressEvents = append(progressEvents, ev)
+		},
+	})
 	if err != nil {
 		t.Fatalf("MergeReleasePRs failed: %v", err)
+	}
+	if len(progressEvents) < 4 {
+		t.Fatalf("expected >=4 determinate progress events during MergeReleasePRs, got %d (%+v)", len(progressEvents), progressEvents)
+	}
+	prevCur := -1
+	for _, ev := range progressEvents {
+		if ev.ReleaseID != rel.ReleaseID || ev.Total != 3 || ev.Current < prevCur || ev.Current > ev.Total || strings.TrimSpace(ev.Label) == "" {
+			t.Fatalf("invalid progress event: %+v (prev=%d)", ev, prevCur)
+		}
+		prevCur = ev.Current
+	}
+	if progressEvents[len(progressEvents)-1].Current != progressEvents[len(progressEvents)-1].Total {
+		t.Fatalf("expected final progress event to reach 100%%, got %+v", progressEvents[len(progressEvents)-1])
 	}
 	if !mRes.UpdatedSHA || mRes.CandidateSHA != mergeSHA {
 		t.Fatalf("expected UpdatedSHA=true and CandidateSHA=%s, got %+v", mergeSHA, mRes)

@@ -25,14 +25,25 @@ var (
 	githubPRRefRe = regexp.MustCompile(`(?i)^github:([^/\s#]+/[^/\s#]+)#(\d+)$`)
 )
 
+// ReleaseProgressEvent reports real-time step progress for long-running release operations.
+type ReleaseProgressEvent struct {
+	Zone        zone.Zone
+	WorkspaceID string
+	ReleaseID   string
+	Current     int
+	Total       int
+	Label       string
+}
+
 // MergeReleasePRsRequest requests merging one or all open Pull Requests belonging to a Release's included cases.
 type MergeReleasePRsRequest struct {
-	Repo             string            `json:"repo,omitempty"`
-	PRNumber         int               `json:"pr_number,omitempty"`          // 0 merges all open PRs in the release
-	MergeMethod      string            `json:"merge_method,omitempty"`       // "squash" (default) | "merge" | "rebase"
-	ExpectedHeadSHA  string            `json:"expected_head_sha,omitempty"`  // optional HEAD SHA guard for single-PR merge
-	ExpectedHeadSHAs map[string]string `json:"expected_head_shas,omitempty"` // optional map["owner/repo#num" | "#num"] -> expected HEAD SHA
-	ActorID          string            `json:"-"`
+	Repo             string                     `json:"repo,omitempty"`
+	PRNumber         int                        `json:"pr_number,omitempty"`          // 0 merges all open PRs in the release
+	MergeMethod      string                     `json:"merge_method,omitempty"`       // "squash" (default) | "merge" | "rebase"
+	ExpectedHeadSHA  string                     `json:"expected_head_sha,omitempty"`  // optional HEAD SHA guard for single-PR merge
+	ExpectedHeadSHAs map[string]string          `json:"expected_head_shas,omitempty"` // optional map["owner/repo#num" | "#num"] -> expected HEAD SHA
+	ActorID          string                     `json:"-"`
+	OnProgress       func(ReleaseProgressEvent) `json:"-"`
 }
 
 // MergedPRItem summarizes the merge outcome of a single Pull Request.
@@ -610,6 +621,32 @@ func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req Mer
 	if p, ok := s.GetProject(rel.ProjectID, rel.Zone); ok && p.DefaultBranch != "" {
 		branch = p.DefaultBranch
 	}
+	openTargets := 0
+	for _, pr := range targets {
+		if !pr.Merged {
+			openTargets++
+		}
+	}
+	totalSteps := openTargets + 2 // each open PR merge + candidate_sha update + CI check/dispatch
+	doneSteps := 0
+	reportProgress := func(cur int, label string) {
+		if req.OnProgress == nil {
+			return
+		}
+		if cur > totalSteps {
+			cur = totalSteps
+		}
+		req.OnProgress(ReleaseProgressEvent{
+			Zone:        rel.Zone,
+			WorkspaceID: rel.WorkspaceID,
+			ReleaseID:   rel.ReleaseID,
+			Current:     cur,
+			Total:       totalSteps,
+			Label:       label,
+		})
+	}
+	reportProgress(0, fmt.Sprintf("포함 PR %d건 병합 준비 중…", openTargets))
+
 	var targetMergeSHAs []string
 	for _, pr := range targets {
 		candidateTarget := deployConn != nil && deployConn.Provider() == "github" && strings.EqualFold(pr.Repo, deployConn.Target()) && pr.BaseBranch == branch
@@ -619,6 +656,7 @@ func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req Mer
 			}
 			continue
 		}
+		reportProgress(doneSteps, fmt.Sprintf("PR #%d (%s) 머지 중…", pr.Number, pr.CaseID))
 		conn, ops, ok := s.resolveGitHubOpsConnector(rel, pr.Connector, pr.Repo)
 		if !ok {
 			item := MergedPRItem{CaseID: pr.CaseID, Connector: pr.Connector, Number: pr.Number, URL: pr.URL, Error: "connector unavailable"}
@@ -687,10 +725,13 @@ func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req Mer
 				firstErr = errors.Join(firstErr, auditErr)
 			}
 		}
+		doneSteps++
+		reportProgress(doneSteps, fmt.Sprintf("PR #%d (%s) 머지 완료", pr.Number, pr.CaseID))
 	}
 
 	// A retry may follow a successful remote merge and a failed local write.
 	// Only recover a linked merge that is still the deployment branch tip.
+	reportProgress(doneSteps, "대상 브랜치 HEAD 및 candidate_sha 갱신 중…")
 	if len(targetMergeSHAs) > 0 {
 		reader, ok := deployConn.(interface {
 			BranchHead(context.Context, string) (string, error)
@@ -722,10 +763,12 @@ func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req Mer
 		}
 	}
 
+	doneSteps++
 	var dispatchErr string
 	checkTests := latestMergeSHA != "" && latestMergeSHA == updatedRel.Deployment.CandidateSHA &&
 		(strings.TrimSpace(updatedRel.ProjectID) != "" || len(updatedRel.TargetIDs) > 0)
 	if checkTests {
+		reportProgress(doneSteps, "스테이징 CI 검증 워크플로 트리거 중…")
 		if dErr := s.StartReleaseTests(ctx, updatedRel.ReleaseID, false); dErr != nil {
 			dispatchErr = dErr.Error()
 		} else if rels, lErr := s.ListReleases(ctx, updatedRel.Zone); lErr == nil {
@@ -734,6 +777,7 @@ func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req Mer
 			}
 		}
 	}
+	reportProgress(totalSteps, "PR 병합 및 상태 동기화 완료")
 
 	// Best-effort background fetch of origin/<default_branch> so subsequent open_worktree calls
 	// immediately see the just-merged commit without waiting on the HTTP response.
