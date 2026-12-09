@@ -35,9 +35,11 @@ func TestReleaseScriptMilestone_PassFailTraversalAndAutoRunOnUpstreamUnblock(t *
 	}
 	writeScript("pass.sh", `echo "rel=$NERV_RELEASE_ID ver=$NERV_VERSION stage=$NERV_STAGE_ID sha=$NERV_CANDIDATE_SHA rb=$NERV_ROLLBACK_REF arg1=$1"`)
 	writeScript("fail.sh", `echo "boom on $NERV_STAGE_ID" >&2; exit 2`)
-	writeScript("detached.sh", `cat > "$NERV_RECEIPT_PATH" <<EOF
+	writeScript("detached.sh", `tmp="${NERV_RECEIPT_PATH}.tmp.$$"
+cat > "$tmp" <<EOF
 {"release_id":"$NERV_RELEASE_ID","milestone_id":"$NERV_MILESTONE_ID","candidate_sha":"$NERV_CANDIDATE_SHA","status":"passed","summary":"detached ok"}
-EOF`)
+EOF
+mv -f "$tmp" "$NERV_RECEIPT_PATH"`)
 
 	// 1. Path traversal and unsafe script paths MUST be rejected.
 	for _, bad := range []string{"", "../outside.sh", "/etc/passwd", "scripts/ok.sh;id", "scripts/../../a.sh"} {
@@ -306,5 +308,86 @@ func TestReconcileAllScriptReceiptsAndAutoPromote(t *testing.T) {
 	}
 	if _, statErr := os.Stat(receiptPath); !os.IsNotExist(statErr) {
 		t.Fatalf("expected receipt file removed after reconciliation, statErr=%v", statErr)
+	}
+}
+
+func TestReconcileScriptReceipt_DefendsAgainstInProgressWrite(t *testing.T) {
+	ctx := context.Background()
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatalf("jsonl.New: %v", err)
+	}
+	svc := NewService(st, nil).WithDeploymentTier("hybrid-zones")
+	svc.stateRoot = t.TempDir()
+
+	const sha = "cccccccccccccccccccccccccccccccccccccccc"
+	rel := delivery.Release{
+		ReleaseID:    "REL-INPROGRESS-1",
+		TargetRepoID: "demo",
+		Version:      "v1.3.1",
+		Title:        "Receipt In-Progress Defense",
+		Zone:         zone.Secure,
+		FreezeDate:   "2026-12-09",
+		ReleaseDate:  "2026-12-09",
+		TestSchedule: []delivery.TestMilestone{
+			{MilestoneID: "det-ms", Title: "Detached Script", Script: "scripts/det.sh", Detached: true, PlannedDate: "2026-12-09", Status: delivery.MilestoneRunning},
+		},
+		Deployment: delivery.DeploymentPlan{
+			Environment:  delivery.EnvStaging,
+			Strategy:     delivery.StrategyRolling,
+			CandidateSHA: sha,
+			RollbackRef:  "v1.3.0",
+		},
+	}
+	if _, err := svc.PlanRelease(ctx, rel); err != nil {
+		t.Fatalf("PlanRelease: %v", err)
+	}
+
+	receiptPath := svc.scriptReceiptPath("REL-INPROGRESS-1", "det-ms")
+	if err := os.MkdirAll(filepath.Dir(receiptPath), 0o700); err != nil {
+		t.Fatalf("mkdir receipts: %v", err)
+	}
+
+	// 1. Fresh 0-byte file (non-atomic redirect just created it): should defer without error.
+	if err := os.WriteFile(receiptPath, nil, 0o600); err != nil {
+		t.Fatalf("write empty receipt: %v", err)
+	}
+	if _, reconciled, err := svc.ReconcileScriptReceipt(ctx, "REL-INPROGRESS-1", "det-ms"); err != nil || reconciled {
+		t.Fatalf("fresh empty receipt should defer cleanly, got reconciled=%v err=%v", reconciled, err)
+	}
+
+	// 2. Fresh truncated JSON (mid-write): should defer without error.
+	if err := os.WriteFile(receiptPath, []byte(`{"release_id":"REL-INPROGRESS-1","status":"pas`), 0o600); err != nil {
+		t.Fatalf("write partial receipt: %v", err)
+	}
+	if _, reconciled, err := svc.ReconcileScriptReceipt(ctx, "REL-INPROGRESS-1", "det-ms"); err != nil || reconciled {
+		t.Fatalf("fresh truncated receipt should defer cleanly, got reconciled=%v err=%v", reconciled, err)
+	}
+
+	// 3. Stale truncated JSON (older than grace window): should surface parse error.
+	stale := time.Now().Add(-5 * time.Second)
+	if err := os.Chtimes(receiptPath, stale, stale); err != nil {
+		t.Fatalf("chtimes stale receipt: %v", err)
+	}
+	if _, reconciled, err := svc.ReconcileScriptReceipt(ctx, "REL-INPROGRESS-1", "det-ms"); err == nil || reconciled {
+		t.Fatalf("stale truncated receipt must return error, got reconciled=%v err=%v", reconciled, err)
+	}
+
+	// 4. Fresh genuinely malformed JSON (syntax error, not EOF): should surface parse error immediately.
+	if err := os.WriteFile(receiptPath, []byte(`{bad-json}`), 0o600); err != nil {
+		t.Fatalf("write malformed receipt: %v", err)
+	}
+	if _, reconciled, err := svc.ReconcileScriptReceipt(ctx, "REL-INPROGRESS-1", "det-ms"); err == nil || reconciled {
+		t.Fatalf("malformed receipt must return error immediately, got reconciled=%v err=%v", reconciled, err)
+	}
+
+	// 5. Complete valid JSON: reconciles to passed and removes receipt file.
+	valid := `{"release_id":"REL-INPROGRESS-1","milestone_id":"det-ms","candidate_sha":"` + sha + `","status":"passed","summary":"atomic ok"}`
+	if err := os.WriteFile(receiptPath, []byte(valid), 0o600); err != nil {
+		t.Fatalf("write valid receipt: %v", err)
+	}
+	got, reconciled, err := svc.ReconcileScriptReceipt(ctx, "REL-INPROGRESS-1", "det-ms")
+	if err != nil || !reconciled || got.TestSchedule[0].Status != delivery.MilestonePassed {
+		t.Fatalf("expected valid receipt reconciled to passed, reconciled=%v err=%v ms=%+v", reconciled, err, got.TestSchedule[0])
 	}
 }
