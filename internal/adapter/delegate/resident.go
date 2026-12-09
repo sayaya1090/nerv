@@ -200,7 +200,7 @@ func (d *CLIDelegate) serveResident(w *consultWorker, cmd *exec.Cmd, socketDir, 
 	stream.Buffer(make([]byte, 65536), maxDelegateCaptureBytes)
 	var daemon magiConversation
 	if d.cfg.Harness == "magi" {
-		daemon, err = openMagiConversation(w.ctx, socketDir, readPersistedNativeSessionID(home, "magi"), exited)
+		daemon, err = openMagiConversation(w.ctx, socketDir, readPersistedNativeSessionIDForCwd(home, "magi", cmd.Dir), exited)
 		if err != nil {
 			select {
 			case <-exited:
@@ -344,7 +344,7 @@ func (d *CLIDelegate) serveResident(w *consultWorker, cmd *exec.Cmd, socketDir, 
 		var out port.RunOutput
 		if err == nil {
 			if native != "" && !(d.cfg.Harness == "magi" && daemon.detachedWorkspace) {
-				writePersistedNativeSessionID(home, d.cfg.Harness, native)
+				writePersistedNativeSessionID(home, d.cfg.Harness, native, cmd.Dir)
 			}
 			out.Text, out.TokensUsed = NormalizeHarnessOutput(d.cfg.Harness, raw, false)
 			out.CacheUsage = readCacheUsage(d.cfg.Harness, raw)

@@ -588,6 +588,7 @@ func (d *CLIDelegate) resolveEffectiveEndpoint(effectiveZone zone.Zone, reqEP *z
 type persistedHarnessBinding struct {
 	Harness         string `json:"harness"`
 	NativeSessionID string `json:"native_session_id"`
+	Cwd             string `json:"cwd,omitempty"`
 }
 
 func safeSessionPathSegment(raw string) string {
@@ -634,39 +635,41 @@ func (d *CLIDelegate) resolvePersistentSessionHome(effectiveZone zone.Zone, seat
 }
 
 func readPersistedNativeSessionID(sessionHome, harness string) string {
-	id, _ := loadNativeSessionBinding(sessionHome, harness)
-	return id
+	b, _ := loadNativeSessionBinding(sessionHome, harness)
+	return b.NativeSessionID
 }
 
-func loadNativeSessionBinding(sessionHome, harness string) (string, error) {
+func loadNativeSessionBinding(sessionHome, harness string) (persistedHarnessBinding, error) {
 	if sessionHome == "" {
-		return "", nil
+		return persistedHarnessBinding{}, nil
 	}
 	raw, err := os.ReadFile(filepath.Join(sessionHome, ".nerv-session-binding.json"))
 	if errors.Is(err, os.ErrNotExist) {
-		return "", nil
+		return persistedHarnessBinding{}, nil
 	}
 	if err != nil {
-		return "", err
+		return persistedHarnessBinding{}, err
 	}
 	var binding persistedHarnessBinding
 	if err := json.Unmarshal(raw, &binding); err != nil {
-		return "", err
+		return persistedHarnessBinding{}, err
 	}
-	id := strings.TrimSpace(binding.NativeSessionID)
-	if binding.Harness != harness || id == "" {
-		return "", fmt.Errorf("invalid stored session binding for %s", harness)
+	binding.NativeSessionID = strings.TrimSpace(binding.NativeSessionID)
+	binding.Cwd = strings.TrimSpace(binding.Cwd)
+	if binding.Harness != harness || binding.NativeSessionID == "" {
+		return persistedHarnessBinding{}, fmt.Errorf("invalid stored session binding for %s", harness)
 	}
-	return id, nil
+	return binding, nil
 }
 
-func writePersistedNativeSessionID(sessionHome, harness, nativeID string) {
+func writePersistedNativeSessionID(sessionHome, harness, nativeID, cwd string) {
 	if sessionHome == "" || strings.TrimSpace(nativeID) == "" {
 		return
 	}
 	raw, err := json.Marshal(persistedHarnessBinding{
 		Harness:         harness,
 		NativeSessionID: strings.TrimSpace(nativeID),
+		Cwd:             evalOrAbs(cwd),
 	})
 	if err != nil {
 		return
@@ -762,7 +765,7 @@ func (d *CLIDelegate) runProcessWithSession(
 	baseArgv := stripPersistentSessionInhibitors(d.cfg.Harness, argv)
 	resumed := false
 	tryArgv := baseArgv
-	prevNative, bindingErr := loadNativeSessionBinding(sessionHome, d.cfg.Harness)
+	prevNative, bindingErr := prepareSessionHomeForCwd(sessionHome, d.cfg.Harness, cwd)
 	if bindingErr != nil {
 		return port.RunOutput{}, fmt.Errorf("load session %q: %w", sessionID, bindingErr)
 	}
@@ -930,6 +933,9 @@ func (d *CLIDelegate) runProcessInternal(
 		if lockErr = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); lockErr != nil {
 			return port.RunOutput{}, fmt.Errorf("session is in use: %w", lockErr)
 		}
+		// Re-sync after acquiring the exclusive session lock so any final flush from a
+		// retiring resident worker in a different cwd is reflected before launch.
+		_, _ = prepareSessionHomeForCwd(sandboxHome, d.cfg.Harness, cwd)
 		defer scrubEphemeralSessionSecrets(sandboxHome)
 	} else {
 		sandboxHome, err = os.MkdirTemp(rtRoot, "home-*")
@@ -1302,7 +1308,7 @@ func (d *CLIDelegate) runProcessInternal(
 	}
 	if strings.TrimSpace(persistentHome) != "" {
 		if nativeID := ExtractNativeSessionID(d.cfg.Harness, stdout.String()); nativeID != "" {
-			writePersistedNativeSessionID(persistentHome, d.cfg.Harness, nativeID)
+			writePersistedNativeSessionID(persistentHome, d.cfg.Harness, nativeID, cwd)
 		}
 	}
 	return out, nil
