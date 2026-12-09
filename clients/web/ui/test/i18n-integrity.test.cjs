@@ -81,3 +81,58 @@ test('Korean i18n labels prefer natural English terms over awkward transliterati
   }
   assert.deepEqual(offenders, [], `found awkward transliterations in language.ko.json: ${offenders.join('; ')}`);
 });
+
+function scanHardcodedKorean(filePath) {
+  const rel = path.relative(uiRoot, filePath).replace(/\\/g, '/');
+  const isJs = rel.endsWith('.js');
+  const lines = fs.readFileSync(filePath, 'utf8').split('\n');
+  const hits = [];
+  let inBlockComment = false;
+  for (let i = 0; i < lines.length; i++) {
+    const raw = lines[i];
+    const trimmed = raw.trim();
+    if (inBlockComment) {
+      if (trimmed.includes('*/')) inBlockComment = false;
+      continue;
+    }
+    if (trimmed.startsWith('/*')) {
+      if (!trimmed.includes('*/')) inBlockComment = true;
+      continue;
+    }
+    if (trimmed.startsWith('//') || trimmed.startsWith('*')) continue;
+    const code = raw.replace(/\/\/.*$/, '');
+    if (!/[가-힣]/.test(code)) continue;
+    const ctx = [lines[i - 2] || '', lines[i - 1] || '', code].join('\n');
+    if (isJs) {
+      if (/(?:\bt|openConfirm)\s*\(/.test(ctx)) continue;
+    } else {
+      if (/Labels\.t\s*\(/.test(ctx)) continue;
+    }
+    hits.push({ line: i + 1, text: trimmed });
+  }
+  return { rel, hits };
+}
+
+test('no new hardcoded non-i18n Korean UI strings are introduced in Java or console.js', () => {
+  const baselinePath = path.join(__dirname, 'i18n-hardcoded-baseline.json');
+  const baseline = JSON.parse(fs.readFileSync(baselinePath, 'utf8'));
+  const files = [
+    ...walkJavaFiles(uiRoot),
+    path.join(uiRoot, 'shell-ui/src/main/webapp/console.js'),
+  ];
+  const violations = [];
+  for (const f of files) {
+    const { rel, hits } = scanHardcodedKorean(f);
+    const allowed = new Set(baseline[rel] || []);
+    for (const h of hits) {
+      if (!allowed.has(h.text)) {
+        violations.push(`${rel}:${h.line}: ${h.text}`);
+      }
+    }
+  }
+  assert.deepEqual(
+    violations,
+    [],
+    `Found new hardcoded Korean UI strings without Labels.t()/t() — wrap them in i18n and add KO/EN keys:\n  ${violations.slice(0, 20).join('\n  ')}`
+  );
+});

@@ -64,8 +64,23 @@ val mergeI18n = tasks.register("mergeI18n") {
         byLocale.forEach { (loc, m) -> java.io.File(out, "language.$loc.json").writeText(groovy.json.JsonOutput.toJson(m) + "\n", Charsets.UTF_8) }
     }
 }
+val uiUnitTest = tasks.register<Exec>("uiUnitTest") {
+    group = "verification"
+    description = "Run Node UI unit tests (i18n integrity, hardcoded label guard, confirm dedup, scroll chaining, dock UI guide)"
+    workingDir = projectDir
+    val testFiles = fileTree("test") { include("*.test.cjs") }.files.sortedBy { it.name }
+    inputs.files(testFiles)
+    inputs.files(fileTree("test") { include("i18n-hardcoded-baseline.json") })
+    inputs.files(fileTree("shell-ui/src/main/webapp") { include("console.js", "console.css") })
+    inputs.files(i18nDirs.filter { it.isDirectory })
+    inputs.files(subprojects.map { it.file("src/main/java") }.filter { it.isDirectory })
+    commandLine(listOf("node", "--test") + testFiles.map { it.relativeTo(projectDir).path })
+}
+tasks.named("check") {
+    dependsOn(uiUnitTest)
+}
 tasks.register<Sync>("assembleConsole") {
-    dependsOn(mergeI18n)
+    dependsOn(mergeI18n, uiUnitTest)
     from(mergeI18n) { into("i18n") }
     screenProjects.forEach { screen ->
         dependsOn(":${screen}:gwtCompile")
