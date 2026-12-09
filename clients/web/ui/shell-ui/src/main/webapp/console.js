@@ -728,12 +728,14 @@
     }
   }
   let dockGuideExecuting = false;
+  let dockGuideSeq = 0;
   let dockFilledPath = "";
+  const executedDockGuideKeys = new Set();
   function go(path) {
-    if (!zone) return;
+    if (!zone) return Promise.resolve();
     dockFilledPath = "";
     history.pushState(null,"",buildAppURL(path));
-    render();
+    return render();
   }
   function register(id, fn) {
     modules.set(id,fn);
@@ -3332,6 +3334,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         if (msg && !msg.pending && msg.inquiryId === inq.inquiry_id &&
             msg.preview === (inq.error || inq.answer) && msg.status === inq.status) continue;
         const fresh = !msg;
+        const wasPending = Boolean(msg && msg.pending);
         if (fresh) { msg = {role:"assistant"}; thread.push(msg); }
         Object.assign(msg, {
           seatLabel:s.display_name || s.name || id, inquiryId:inq.inquiry_id, status:inq.status,
@@ -3345,6 +3348,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         });
         if (fresh) appendDockMessage(id, msg);
         else replaceDockMessage(id, msg);
+        if (incremental && wasPending && dockSeatId === id && Array.isArray(msg.uiCommands) && msg.uiCommands.length > 0) {
+          maybeExecuteDockUICommands(msg, "");
+        }
         if (incremental && !msg.requestId && (!dockOpen || dockSeatId !== id)) {
           dockUnreadBySeat[id] = (dockUnreadBySeat[id] || 0) + 1;
         }
@@ -4061,14 +4067,14 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     });
   }
 
-  async function waitForGuideTarget(selector, targetId, timeoutMs = 3000) {
+  async function waitForGuideTarget(selector, targetId, timeoutMs = 5000) {
     const start = Date.now();
     while (Date.now() - start < timeoutMs) {
       if (!navInFlight) {
         const el = resolveGuideTarget(selector, targetId);
         if (el) return el;
       }
-      await new Promise(r => setTimeout(r, 120));
+      await new Promise(r => setTimeout(r, 100));
     }
     return resolveGuideTarget(selector, targetId);
   }
@@ -4087,12 +4093,12 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     if (!selector) return;
     // Automatically navigate to the dedicated stage/release form route when filling #proj-* or #new-rel-* fields
     if (/^#proj-/.test(selector) && appPath().startsWith("/releases") && !$("proj-form")) {
-      go("/releases/stages/new");
-      await new Promise(r => setTimeout(r, 220));
+      await Promise.race([Promise.resolve(go("/releases/stages/new")).catch(() => {}), new Promise(r => setTimeout(r, 5000))]);
+      await new Promise(r => setTimeout(r, 120));
     }
     if (/^#new-rel-/.test(selector) && appPath().startsWith("/releases") && !$("submit-new-release")) {
-      go("/releases/new");
-      await new Promise(r => setTimeout(r, 220));
+      await Promise.race([Promise.resolve(go("/releases/new")).catch(() => {}), new Promise(r => setTimeout(r, 5000))]);
+      await new Promise(r => setTimeout(r, 120));
     }
     // Wait for async workspace/user chip sets on /settings to finish hydrating before filling
     if (/^#(workspace-|seat-owners)/.test(selector) && appPath() === "/settings") {
@@ -4286,8 +4292,34 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     return s;
   }
 
+  function normalizeGuideNavPath(raw) {
+    const s = String(raw || "").trim().split(/[?#]/)[0];
+    if (s.length > 1 && s.endsWith("/")) return s.slice(0, -1);
+    return s;
+  }
+
+  function maybeExecuteDockUICommands(msg, requestPath = "") {
+    if (!msg || !Array.isArray(msg.uiCommands) || msg.uiCommands.length === 0) return false;
+    const dedupKey = String(msg.inquiryId || msg.requestId || "").trim();
+    if (dedupKey && executedDockGuideKeys.has(dedupKey)) return false;
+    const hasExplicitNav = msg.uiCommands.some(c => c && c.type === "navigate" && c.path && String(c.path).startsWith("/"));
+    if (!hasExplicitNav && requestPath && normalizeGuideNavPath(appPath()) !== normalizeGuideNavPath(requestPath)) {
+      return false;
+    }
+    if (dedupKey) {
+      executedDockGuideKeys.add(dedupKey);
+      if (executedDockGuideKeys.size > 200) {
+        const oldest = executedDockGuideKeys.values().next().value;
+        if (oldest) executedDockGuideKeys.delete(oldest);
+      }
+    }
+    executeDockUICommands(msg.uiCommands);
+    return true;
+  }
+
   async function executeDockUICommands(commands) {
     if (!Array.isArray(commands) || commands.length === 0) return;
+    const mySeq = ++dockGuideSeq;
     hideGuideOverlay();
     dockGuideExecuting = true;
     let totalFilled = 0;
@@ -4297,17 +4329,18 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     let attentionIdx = 0;
     try {
     for (let i = 0; i < commands.length; i++) {
+      if (mySeq !== dockGuideSeq) return;
       const cmd = commands[i];
       if (!cmd || !cmd.type) continue;
       if (cmd.type === "navigate" && cmd.path && cmd.path.startsWith("/")) {
-        if (cmd.path !== appPath()) {
-          go(cmd.path);
+        if (normalizeGuideNavPath(cmd.path) !== normalizeGuideNavPath(appPath())) {
+          const navPromise = Promise.resolve(go(cmd.path)).catch(() => {});
+          await Promise.race([navPromise, new Promise(r => setTimeout(r, 8000))]);
           const waitStart = Date.now();
-          await new Promise(r => setTimeout(r, 150));
-          while (navInFlight && Date.now() - waitStart < 3000) {
+          while (navInFlight && Date.now() - waitStart < 5000) {
             await new Promise(r => setTimeout(r, 80));
           }
-          await new Promise(r => setTimeout(r, 180));
+          await new Promise(r => requestAnimationFrame(() => setTimeout(r, 120)));
         }
       } else if (cmd.type === "fill") {
         const entries = (cmd.fields && typeof cmd.fields === "object" && Object.keys(cmd.fields).length > 0)
@@ -4384,7 +4417,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       showToast("입력할 항목을 현재 화면에서 찾지 못했습니다. 화면 상태를 확인해 주세요.");
     }
     } finally {
-      dockGuideExecuting = false;
+      if (mySeq === dockGuideSeq) {
+        dockGuideExecuting = false;
+      }
     }
   }
 
@@ -5907,8 +5942,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
             pendingMsg.changeTarget = res.change_target || ctxPayload.focused_id || "";
           }
           replaceDockMessage(targetSeatId, pendingMsg);
-          if (dockSeatId === targetSeatId && pendingMsg.uiCommands && appPath() === ctxPayload.path) {
-            executeDockUICommands(pendingMsg.uiCommands);
+          if (dockSeatId === targetSeatId && pendingMsg.uiCommands) {
+            maybeExecuteDockUICommands(pendingMsg, ctxPayload.path);
           }
           if (dockSeatId === targetSeatId && pendingMsg.changeSummary) {
             dockLastChange = {
