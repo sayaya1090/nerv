@@ -276,3 +276,119 @@ func TestSeatCaseQueueSerializesSameSeatAndRunsOtherSeatsInParallel(t *testing.T
 		t.Fatalf("expected FIFO order on seat-a, got %v", del.orderBySeat["seat-a"])
 	}
 }
+
+func TestSeatQueuePersistsAcrossShutdownAndResumesOnStartup(t *testing.T) {
+	ctx := context.Background()
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	del := newGatedQueueDelegate("codex")
+	gateQ1 := make(chan struct{})
+	del.gates["CASE-Q1"] = gateQ1
+
+	ep := zone.EndpointProfile{Name: "local", Zone: zone.Secure, ApprovedForSecure: true, Harnesses: []string{"codex"}, BaseURL: "https://gw.local/v1", FallbackModel: "m1"}
+	svc := app.NewService(st, declass.New()).
+		WithExecutionEngine(noopCellProvider{root: t.TempDir()}, nil, map[string]port.DelegateAdapter{"codex": del}).
+		WithEndpointAuthAvailability(func(zone.EndpointProfile) bool { return true })
+	svc.WithEndpoints([]zone.EndpointProfile{ep})
+	svc.WithJudges(map[zone.Zone]port.JudgmentProvider{zone.Secure: alwaysCompleteJudge{}})
+
+	if err := svc.ProvisionSeat(ctx, archetype.Seat{
+		SeatID: "seat-a", ArchetypeID: archetype.CodeReadOnly, Zone: zone.Secure,
+		EndpointProfile: "local", Delegate: "codex", Model: "m1", AllowedNamespaces: []string{"services/**"},
+	}, ep); err != nil {
+		t.Fatal(err)
+	}
+
+	srv1, err := web.NewServer(svc, st, web.Config{SessionToken: "mgr-tok", OpenToken: "open-tok"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	doReq := func(srv *web.Server, method, path, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, "http://127.0.0.1"+path, bytes.NewBufferString(body))
+		req.Header.Set("X-Nerv-Token", "mgr-tok")
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		return rec
+	}
+	waitStarted := func(want string) {
+		t.Helper()
+		select {
+		case got := <-del.started:
+			if got != want {
+				t.Fatalf("expected %s to start, got %s", want, got)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("timed out waiting for %s to start", want)
+		}
+	}
+
+	// 1. Start CASE-Q1 (blocked on gateQ1) and enqueue CASE-Q2, CASE-Q3 behind it.
+	if rec := doReq(srv1, http.MethodPost, "/api/cases", `{"case_id":"CASE-Q1","goal":"Q1","zone":"secure","assigned_seat":"seat-a","auto_investigate":true}`); rec.Code != http.StatusCreated {
+		t.Fatalf("create CASE-Q1: %d %s", rec.Code, rec.Body.String())
+	}
+	waitStarted("CASE-Q1")
+	if rec := doReq(srv1, http.MethodPost, "/api/cases", `{"case_id":"CASE-Q2","goal":"Q2","zone":"secure","assigned_seat":"seat-a","auto_investigate":true}`); rec.Code != http.StatusCreated {
+		t.Fatalf("create CASE-Q2: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := doReq(srv1, http.MethodPost, "/api/cases", `{"case_id":"CASE-Q3","goal":"Q3","zone":"secure","assigned_seat":"seat-a","auto_investigate":true}`); rec.Code != http.StatusCreated {
+		t.Fatalf("create CASE-Q3: %d %s", rec.Code, rec.Body.String())
+	}
+	// Also create a manual case (auto_investigate=false) that must NOT be auto-resumed.
+	if rec := doReq(srv1, http.MethodPost, "/api/cases", `{"case_id":"CASE-MANUAL","goal":"Manual","zone":"secure","assigned_seat":"seat-a","auto_investigate":false}`); rec.Code != http.StatusCreated {
+		t.Fatalf("create CASE-MANUAL: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// 2. Shut down srv1 while CASE-Q1 is running and CASE-Q2/CASE-Q3 are queued.
+	srv1.Close()
+
+	// Remove gate so restarted server can complete all resumed cases.
+	del.mu.Lock()
+	delete(del.gates, "CASE-Q1")
+	del.orderBySeat["seat-a"] = nil
+	del.mu.Unlock()
+
+	// 3. Start srv2 and invoke ResumeShutdownPausedCases.
+	srv2, err := web.NewServer(svc, st, web.Config{SessionToken: "mgr-tok", OpenToken: "open-tok"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv2.Close()
+
+	resumed := srv2.ResumeShutdownPausedCases(ctx)
+	if resumed != 3 {
+		t.Fatalf("expected 3 cases resumed (1 running + 2 queued), got %d", resumed)
+	}
+
+	// Wait for CASE-Q1, CASE-Q2, CASE-Q3 to all reach Verified.
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		allDone := true
+		for _, id := range []string{"CASE-Q1", "CASE-Q2", "CASE-Q3"} {
+			c, lErr := svc.LoadCase(ctx, id)
+			if lErr != nil || c == nil || c.State != caseflow.Verified {
+				allDone = false
+				break
+			}
+		}
+		if allDone {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	for _, id := range []string{"CASE-Q1", "CASE-Q2", "CASE-Q3"} {
+		c, lErr := svc.LoadCase(ctx, id)
+		if lErr != nil || c == nil || c.State != caseflow.Verified {
+			t.Fatalf("expected %s to complete as verified after restart resume, got %+v (err=%v)", id, c, lErr)
+		}
+	}
+	// CASE-MANUAL must remain untouched in Investigating.
+	manual, err := svc.LoadCase(ctx, "CASE-MANUAL")
+	if err != nil || manual == nil || manual.State != caseflow.Investigating {
+		t.Fatalf("expected CASE-MANUAL to remain investigating (not auto-resumed), got %+v (err=%v)", manual, err)
+	}
+}

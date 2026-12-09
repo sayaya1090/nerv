@@ -281,6 +281,7 @@ func NewServer(svc *app.Service, store port.LedgerStore, cfg Config) (*Server, e
 			s.wakeFeed(z, true)
 			s.drainIdleSeatQueues()
 		})
+		s.startSeatQueueWatchdog()
 	}
 	s.registerRoutes()
 	return s, nil
@@ -299,12 +300,17 @@ func (s *Server) OpenToken() string {
 // Close cancels background auto-investigation tasks and waits for clean shutdown.
 func (s *Server) Close() {
 	s.caseExecMu.Lock()
+	var stranded []*queuedCaseSolve
+	for _, q := range s.seatQueues {
+		stranded = append(stranded, q...)
+	}
 	if s.bgCancel != nil {
 		s.bgCancel()
 	}
 	clear(s.seatQueues)
 	clear(s.caseQueued)
 	s.caseExecMu.Unlock()
+	s.persistShutdownQueuedCases(stranded)
 	s.bgWG.Wait()
 }
 

@@ -856,7 +856,13 @@ func (s *Server) enqueueOrDispatchSolve(c *caseflow.Case, req app.AutonomousSolv
 		s.seatQueues[seatKey] = append(s.seatQueues[seatKey], item)
 		s.caseQueued[c.ID] = seatKey
 		queuePos = len(s.seatQueues[seatKey])
+		wasSeatRunning := s.seatRunning[seatKey] != ""
 		s.caseExecMu.Unlock()
+		// Close the TOCTOU window where an active run on seatKey finished and ran
+		// drainIdleSeatQueues() between activeSeatSet() and our append under caseExecMu.
+		if !wasSeatRunning && !s.activeSeatSet()[seatKey] {
+			s.drainIdleSeatQueues()
+		}
 		return requestID, true, queuePos, true
 	}
 	s.bgWG.Add(1)
@@ -1038,6 +1044,50 @@ func (s *Server) queuedCasePositions() map[string]int {
 		}
 	}
 	return pos
+}
+
+func (s *Server) persistShutdownQueuedCases(stranded []*queuedCaseSolve) {
+	if s.svc == nil || len(stranded) == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	for _, item := range stranded {
+		if item == nil || item.c == nil {
+			continue
+		}
+		seat := item.req.SeatID
+		if strings.TrimSpace(seat) == "" {
+			seat = item.seatKey
+		}
+		sess := item.req.SessionID
+		if strings.TrimSpace(sess) == "" {
+			sess = item.c.AssignedSession
+		}
+		if err := s.svc.PauseQueuedCaseForShutdown(ctx, item.c.ID, seat, sess); err != nil {
+			log.Printf("persist shutdown-queued case %s: %v", item.c.ID, err)
+		}
+	}
+}
+
+func (s *Server) startSeatQueueWatchdog() {
+	if s.svc == nil || s.bgCtx == nil {
+		return
+	}
+	s.bgWG.Add(1)
+	go func() {
+		defer s.bgWG.Done()
+		ticker := time.NewTicker(10 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-s.bgCtx.Done():
+				return
+			case <-ticker.C:
+				s.drainIdleSeatQueues()
+			}
+		}
+	}()
 }
 
 func (s *Server) acquireCaseExecutionSlot(caseID string) bool {

@@ -85,6 +85,62 @@ func TestResumeShutdownPausedCasesOnStartup(t *testing.T) {
 	}
 }
 
+func TestEnqueueOrDispatchSolve_DrainsWhenActiveSeatBecomesIdle(t *testing.T) {
+	ctx := t.Context()
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ep := zone.EndpointProfile{Name: "local", Zone: zone.Secure, BaseURL: "http://127.0.0.1:11434/v1", ApprovedForSecure: true}
+	dispatched := make(chan port.ExecuteRequest, 4)
+	del := &wsAutoCaseDelegate{
+		onExec: func(req port.ExecuteRequest) {
+			dispatched <- req
+		},
+	}
+	svc := app.NewService(st, declass.New()).
+		WithEndpoints([]zone.EndpointProfile{ep}).
+		WithExecutionEngine(&wsNoopCellProvider{root: t.TempDir()}, nil, map[string]port.DelegateAdapter{"codex": del})
+	if err := svc.ProvisionSeat(ctx, archetype.Seat{
+		SeatID: "agy", Zone: zone.Secure, ArchetypeID: archetype.BackendDev, Delegate: "codex",
+		EndpointProfile: ep.Name, AllowedNamespaces: []string{"services/**"},
+	}, ep); err != nil {
+		t.Fatal(err)
+	}
+	c, err := svc.OpenCase(ctx, "CASE-TOCTOU-1", "drain after race", zone.Secure, 15, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, err := NewServer(svc, st, Config{SessionToken: "mgr-tok", UserFile: filepath.Join(t.TempDir(), "users.json")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+
+	// Seed a queued case while seatRunning is empty (simulating TOCTOU where an external active run
+	// just ended before notify), then verify drainIdleSeatQueues dispatches it immediately.
+	srv.caseExecMu.Lock()
+	srv.seatQueues["agy"] = append(srv.seatQueues["agy"], &queuedCaseSolve{
+		c:         c,
+		req:       app.AutonomousSolveRequest{CaseID: c.ID, SeatID: "agy", SessionID: "default"},
+		seatKey:   "agy",
+		requestID: "req-toctou-1",
+	})
+	srv.caseQueued[c.ID] = "agy"
+	srv.caseExecMu.Unlock()
+
+	srv.drainIdleSeatQueues()
+
+	select {
+	case req := <-dispatched:
+		if !strings.Contains(req.DirectPrompt, c.ID) && !strings.Contains(req.DirectPrompt, "drain after race") {
+			t.Fatalf("expected %s to dispatch, got prompt=%q", c.ID, req.DirectPrompt)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatalf("timed out waiting for %s to drain from idle seat queue", c.ID)
+	}
+}
+
 func TestNodeModeDockConsultIsolatesFromDefaultCaseSession(t *testing.T) {
 	ctx := t.Context()
 	st, err := jsonl.New(t.TempDir())

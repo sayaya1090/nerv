@@ -1557,6 +1557,11 @@ func (s *Service) solveConsultation(ctx context.Context, c *caseflow.Case, seat 
 			return s.pauseForCaseTime(ctx, c, seat.SeatID, session, c.Appetite.MaxMinutes-c.Appetite.SpentMinutes)
 		}
 		if err != nil {
+			if ctx.Err() != nil {
+				bgCtx, bgCancel := context.WithTimeout(context.Background(), 3*time.Second)
+				defer bgCancel()
+				_, _ = s.pauseCaseForShutdown(bgCtx, c, seat.SeatID, session, 0, ShutdownPauseReason, "")
+			}
 			return AutonomousSolveResult{}, err
 		}
 		result := AutonomousSolveResult{CaseID: c.ID, SeatID: seat.SeatID, SessionID: session, Mode: "consult", Output: turn.Findings, ResultingHillState: turn.ResultingHillState, Steps: s.ListCaseSteps(c.ID, c.Zone, c.Zone)}
@@ -2424,8 +2429,55 @@ func (s *Service) RequestProtectedPathsApproval(ctx context.Context, caseID, rea
 // ShutdownPauseReason is recorded on HillMoved when a running case is paused cleanly during server shutdown.
 const ShutdownPauseReason = "서버 종료 또는 요청 취소로 중단됨 — 재개 가능"
 
+// ShutdownQueueReason is recorded on HillMoved when a queued auto-solve case is persisted during server shutdown.
+const ShutdownQueueReason = "서버 종료로 대기열 일시 중단됨 — 재개 가능"
+
+// PauseQueuedCaseForShutdown persists a queued autonomous-solve case into the case ledger during
+// server shutdown so ResumeShutdownPausedCases can safely re-enqueue it on the next startup.
+func (s *Service) PauseQueuedCaseForShutdown(ctx context.Context, caseID, seat, session string) error {
+	c, err := s.LoadCase(ctx, caseID)
+	if err != nil || c == nil {
+		return err
+	}
+	if c.Aborted || c.State == caseflow.Verified || c.State == caseflow.Closed || c.State == caseflow.BlockedOnDecision || hasUnresolvedBlockingDecision(c) {
+		return nil
+	}
+	if s.GetCaseArchive(c.ID, zone.Secure, c.Zone).Archived {
+		return nil
+	}
+	seat = strings.TrimSpace(seat)
+	if seat == "" {
+		seat = strings.TrimSpace(c.AssignedSeat)
+	}
+	if seat == "" {
+		return nil
+	}
+	session = strings.TrimSpace(session)
+	if session == "" {
+		session = strings.TrimSpace(c.AssignedSession)
+	}
+	data, err := json.Marshal(hillMovedPayload{
+		From:            c.State,
+		To:              caseflow.Coordinating,
+		AssignedSeat:    seat,
+		AssignedSession: session,
+		Reason:          ShutdownQueueReason,
+	})
+	if err != nil {
+		return err
+	}
+	_, err = s.store.AppendCase(ctx, c.ID, ledger.Event{
+		Type:   ledger.HillMoved,
+		CaseID: c.ID,
+		Zone:   c.Zone,
+		Actor:  ledger.Actor{Kind: "coordinator", ID: "nerv"},
+		Data:   data,
+	})
+	return err
+}
+
 // ListShutdownPausedCases returns active, non-archived cases whose latest HillMoved transition
-// paused execution due to server shutdown so the web server can auto-resume them on startup.
+// paused execution or queued execution due to server shutdown so the web server can auto-resume them on startup.
 func (s *Service) ListShutdownPausedCases(ctx context.Context) ([]*caseflow.Case, error) {
 	ids, err := s.store.ListCases(ctx)
 	if err != nil {
@@ -2461,7 +2513,8 @@ func (s *Service) ListShutdownPausedCases(ctx context.Context) ([]*caseflow.Case
 		if lastMove == nil {
 			continue
 		}
-		if lastMove.From == caseflow.CellRunning && lastMove.To == caseflow.Coordinating && lastMove.Reason == ShutdownPauseReason {
+		if (lastMove.From == caseflow.CellRunning && lastMove.To == caseflow.Coordinating && lastMove.Reason == ShutdownPauseReason) ||
+			(lastMove.To == caseflow.Coordinating && lastMove.Reason == ShutdownQueueReason) {
 			out = append(out, c)
 		}
 	}
