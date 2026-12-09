@@ -15,6 +15,7 @@ import (
 func readCacheUsage(harness, raw string) *port.CacheUsage {
 	var total *port.CacheUsage
 	var lastClaudeStepIn int
+	var lastMagiStepIn int
 	add := func(input, read, output, lastIn int) {
 		if read < 0 || input < read {
 			return
@@ -52,10 +53,18 @@ func readCacheUsage(harness, raw string) *port.CacheUsage {
 			}
 			Data struct {
 				Usage struct {
-					In, Out, Cached int
-					CacheReported   bool
-				}
-			}
+					In             int  `json:"in"`
+					Out            int  `json:"out"`
+					Cached         int  `json:"cached"`
+					CacheReported  bool `json:"cacheReported"`
+					LastIn         int  `json:"lastIn"`
+					LastInSnake    int  `json:"last_in"`
+					ContextTokens  int  `json:"contextTokens"`
+					ContextTokensS int  `json:"context_tokens"`
+				} `json:"usage"`
+				ContextTokens  int `json:"contextTokens"`
+				ContextTokensS int `json:"context_tokens"`
+			} `json:"data"`
 			Part struct {
 				Tokens struct {
 					Input  int
@@ -94,8 +103,28 @@ func readCacheUsage(harness, raw string) *port.CacheUsage {
 			}
 		case "magi":
 			v := e.Data.Usage
-			if e.Type == "turn.finished" && v.CacheReported {
-				add(v.In, v.Cached, v.Out, v.In)
+			explicitCtx := firstPositiveInt(v.LastIn, v.LastInSnake, v.ContextTokens, v.ContextTokensS, e.Data.ContextTokens, e.Data.ContextTokensS)
+			switch e.Type {
+			case "step.finished", "usage.updated", "turn.usage", "message.finished", "part.appended":
+				stepIn := explicitCtx
+				if stepIn == 0 {
+					stepIn = v.In
+				}
+				if stepIn > 0 {
+					lastMagiStepIn = stepIn
+				}
+			case "turn.finished":
+				if v.CacheReported {
+					lastIn := explicitCtx
+					if lastIn == 0 {
+						lastIn = lastMagiStepIn
+					}
+					if lastIn == 0 {
+						lastIn = v.In
+					}
+					add(v.In, v.Cached, v.Out, lastIn)
+				}
+				lastMagiStepIn = 0
 			}
 		case "opencode":
 			v := e.Part.Tokens
@@ -106,6 +135,15 @@ func readCacheUsage(harness, raw string) *port.CacheUsage {
 		}
 	}
 	return total
+}
+
+func firstPositiveInt(vals ...int) int {
+	for _, v := range vals {
+		if v > 0 {
+			return v
+		}
+	}
+	return 0
 }
 
 func agyTranscript(home, id string) string {

@@ -20,6 +20,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/core/ledger"
 	"github.com/sayaya1090/nerv/internal/core/pact"
+	"github.com/sayaya1090/nerv/internal/core/workspace"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
 )
@@ -122,6 +123,71 @@ func cellHasCommittedChanges(cell port.Cell, changedThisTurn bool) bool {
 	head := strings.TrimSpace(cell.HeadSHA)
 	base := strings.TrimSpace(cell.BaseSHA)
 	return head != "" && base != "" && head != base
+}
+
+const defaultSessionRolloverContextTokens = 160000
+
+// sessionRolloverContextThreshold returns the last-step context token ceiling above which
+// a brand-new case rolls over to a fresh session instead of inheriting an oversized session.
+func sessionRolloverContextThreshold(seat archetype.Seat, ep *zone.EndpointProfile) int {
+	modelName := strings.TrimSpace(seat.Model)
+	if modelName != "" && ep != nil {
+		for _, m := range ep.Models {
+			if strings.EqualFold(strings.TrimSpace(m.Name), modelName) && m.ContextTokens > 0 {
+				t := int(float64(m.ContextTokens) * 0.70)
+				if t < 1024 {
+					t = m.ContextTokens
+				}
+				return t
+			}
+		}
+	}
+	return defaultSessionRolloverContextTokens
+}
+
+func (s *Service) latestSessionContextTokens(ctx context.Context, seat archetype.Seat, sessionID string) int {
+	all, err := s.ListSeatInquiries(ctx, seat.Zone)
+	if err != nil {
+		return 0
+	}
+	turns := all[seat.SeatID]
+	latest := 0
+	for _, turn := range turns {
+		if turn.SessionID != sessionID || turn.CacheUsage == nil {
+			continue
+		}
+		if turn.CacheUsage.LastInputTokens > 0 {
+			latest = turn.CacheUsage.LastInputTokens
+		}
+	}
+	return latest
+}
+
+func (s *Service) maybeRolloverOversizedCaseSession(ctx context.Context, c *caseflow.Case, seat archetype.Seat, sessionID string) (string, bool) {
+	if c == nil || strings.TrimSpace(sessionID) == "" {
+		return sessionID, false
+	}
+	// Never roll over mid-case; only guard when starting a fresh case that has no prior turns yet.
+	if prior, err := s.ListCaseAgentOutputs(ctx, c.ID, c.Zone); err == nil && len(prior) > 0 {
+		return sessionID, false
+	}
+	ep, _ := s.resolveSeatEndpoint(seat.Zone, seat.EndpointProfile)
+	threshold := sessionRolloverContextThreshold(seat, ep)
+	if threshold <= 0 {
+		return sessionID, false
+	}
+	latestCtx := s.latestSessionContextTokens(ctx, seat, sessionID)
+	if latestCtx < threshold {
+		return sessionID, false
+	}
+	if wsID := strings.TrimSpace(c.WorkspaceID); wsID != "" {
+		primary := workspace.SeatSessionID(wsID, seat.SeatID)
+		suffix := fmt.Sprintf("r%x", time.Now().UTC().UnixNano()&0xffffffff)
+		if len(primary)+1+len(suffix) <= 64 {
+			return primary + "-" + suffix, true
+		}
+	}
+	return fmt.Sprintf("session-%x", time.Now().UTC().UnixNano()), true
 }
 
 func combineTurnReports(prior, current string) string {
@@ -1054,6 +1120,11 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 		sessID, err = s.caseRunSession(ctx, req.SessionID, c, seat)
 		if err != nil {
 			return AutonomousSolveResult{}, err
+		}
+		if strings.TrimSpace(req.SessionID) == "" {
+			if rolled, didRoll := s.maybeRolloverOversizedCaseSession(ctx, c, seat, sessID); didRoll {
+				sessID = rolled
+			}
 		}
 	}
 	if c.Appetite.SpentMinutes >= c.Appetite.MaxMinutes {

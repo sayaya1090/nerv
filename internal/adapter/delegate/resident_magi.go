@@ -426,7 +426,7 @@ func (m *magiConversation) turn(ctx context.Context, prompt string, writeSession
 			if !basicData.Recovered && ctx.Err() == nil {
 				return "", "", needsUserInput, handledLiveQuestion, fmt.Errorf("magi turn: %s", basicData.Message)
 			}
-		case "part.appended", "turn.finished":
+		case "part.appended", "step.finished", "usage.updated", "turn.usage", "message.finished", "turn.finished":
 			if frameRequestsUserInput(f.Event) {
 				if q := harnessQuestionText(string(f.Event)); q != "" && questionText != nil {
 					*questionText = q
