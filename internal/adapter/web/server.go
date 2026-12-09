@@ -643,7 +643,7 @@ func (s *Server) handleInbox(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	seats, _ := s.svc.ListSeats(r.Context(), zone.Secure)
-	writeNoStoreJSON(w, http.StatusOK, s.buildInboxPayload(r, zone.Secure, items, items, nil, seats, nil))
+	writeNoStoreJSON(w, http.StatusOK, s.buildInboxPayload(r, zone.Secure, items, items, nil, seats, nil, ""))
 }
 
 // buildInboxPayload constructs the unified GET /api/inbox response used by both the global
@@ -656,9 +656,10 @@ func (s *Server) buildInboxPayload(
 	summaryCards []any,
 	seats map[string]archetype.Seat,
 	preferredOverride map[string]string,
+	workspaceID string,
 ) map[string]any {
 	ctx := r.Context()
-	remote := s.managedHandoffs(r, z)
+	remote := s.managedHandoffsForWorkspace(r, z, workspaceID)
 	allIssues, _ := s.svc.ListIssues(ctx, z)
 	allRels, _ := s.svc.ListReleases(ctx, z)
 	origins := s.svc.ConnectorProviderOrigins(z)

@@ -147,11 +147,11 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 	case r.Method == "POST" && r.URL.Path == "/api/stream/ticket":
 		s.issueStreamTicket(w, r, current.ID)
 	case r.Method == "GET" && r.URL.Path == "/api/menus":
-		inboxBadge := len(s.managedHandoffs(r, z))
+		inboxBadge := len(s.managedHandoffsForWorkspace(r, z, current.ID))
 		if cards, err := s.reviewInbox(r.Context()); err == nil {
 			for _, card := range cards {
 				c, err := s.svc.LoadCase(r.Context(), card.CaseID)
-				if err != nil || c == nil || c.WorkspaceID == "" {
+				if err != nil || c == nil || c.WorkspaceID != current.ID {
 					continue
 				}
 				if _, ok := s.svc.Workspace(c.WorkspaceID); !ok {
@@ -194,7 +194,7 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 		}
 		writeNoStoreJSON(w, 200, map[string]any{"zone": z, "can_operate": current.Role != "viewer", "node_admin": nodeAdmin, "workspace": current, "workspaces": choices, "can_switch_zone": s.authenticate(r) != privOpenOnly, "menus": menus})
 	case r.URL.Path == "/api/remote-handoffs" && (r.Method == "GET" || r.Method == "POST"):
-		s.remoteInbox(w, r)
+		s.remoteInboxForWorkspace(w, r, current.ID)
 	case r.Method == "GET" && r.URL.Path == "/api/settings":
 		writeNoStoreJSON(w, 200, map[string]any{"zone": z, "workspace_id": current.ID, "workspace_role": current.Role, "node_admin": nodeAdmin, "deployment_tier": s.svc.DeploymentTier(), "issuer": s.users.externalIssuer()})
 	case r.Method == "GET" && r.URL.Path == "/api/seats":
@@ -221,7 +221,7 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 				writeJSONError(w, 500, "cannot read workspace case")
 				return
 			}
-			if c == nil || c.WorkspaceID == "" {
+			if c == nil || c.WorkspaceID != current.ID {
 				continue
 			}
 			if _, ok := s.svc.Workspace(c.WorkspaceID); !ok {
@@ -233,7 +233,7 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 			if z == zone.Open && (c.Zone != zone.Open || card.Zone == zone.Secure || card.Kind == caseflow.KindDeclassify) {
 				continue
 			}
-			if current.Role == "admin" && z == zone.Secure && c.WorkspaceID == current.ID && s.workspaceDecisionAllowed(r, card) {
+			if current.Role == "admin" && z == zone.Secure && s.workspaceDecisionAllowed(r, card) {
 				fullCards = append(fullCards, card)
 				continue
 			}
@@ -243,7 +243,7 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 		for id := range wsSeats {
 			preferred[id] = workspace.SeatSessionID(current.ID, id)
 		}
-		writeNoStoreJSON(w, 200, s.buildInboxPayload(r, z, cards, fullCards, summaryCards, wsSeats, preferred))
+		writeNoStoreJSON(w, 200, s.buildInboxPayload(r, z, cards, fullCards, summaryCards, wsSeats, preferred, current.ID))
 	case r.Method == "POST" && r.URL.Path == "/api/workspace/sync-issues":
 		if current.Role == "viewer" {
 			writeJSONError(w, 403, "workspace operator or admin required")
