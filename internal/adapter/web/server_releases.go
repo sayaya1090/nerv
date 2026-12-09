@@ -1025,7 +1025,8 @@ func (s *Server) handleUpdateReleaseMilestone(w http.ResponseWriter, r *http.Req
 		writeJSONError(w, status, err.Error())
 		return
 	}
-	if rel.State.CanDeploy() {
+	reqStatus := delivery.MilestoneStatus(strings.TrimSpace(req.Status))
+	if rel.State.CanDeploy() && (reqStatus == delivery.MilestonePassed || reqStatus == delivery.MilestoneWaived) {
 		if promotedRel, promoted, pErr := s.svc.AutoPromoteNonProdStages(r.Context(), rel.ReleaseID, nil); pErr == nil && len(promoted) > 0 {
 			rel = promotedRel
 			if releaseHasActiveCITests(rel) {
@@ -1353,7 +1354,7 @@ func (s *Server) handleRequestReleaseDeploy(w http.ResponseWriter, r *http.Reque
 	decID := strings.TrimSpace(req.DecisionID)
 	if decID == "" {
 		var err error
-		decID, err = s.svc.NextDeployDecisionID(r.Context(), releaseID)
+		decID, err = s.svc.NextDeployDecisionIDForCase(r.Context(), releaseID, caseID)
 		if err != nil {
 			writeJSONError(w, 500, "cannot read prior release approvals")
 			return

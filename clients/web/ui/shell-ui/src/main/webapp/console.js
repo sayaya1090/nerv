@@ -1497,7 +1497,14 @@
         dockFilledPath = "";
         if (typeof opts.onResult === "function") opts.onResult(res);
         // If more queued actions are waiting, defer refresh until the queue drains so rapid clicks stay responsive.
-        if (managerActionQueue.length === 0) {
+        if (opts.nonBlockingRefresh) {
+          if (managerActionQueue.length === 0) {
+            managerActionNeedsRefresh = false;
+            refresh(opts.loudRefresh ? {} : {silent: true}).catch(() => {});
+          } else {
+            managerActionNeedsRefresh = true;
+          }
+        } else if (managerActionQueue.length === 0) {
           managerActionNeedsRefresh = false;
           await refresh(opts.loudRefresh ? {} : {silent: true});
         } else {
@@ -2443,7 +2450,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       artifact_uri: nextArtifact,
       waive_decision_id: nextWaive
     }, {
-      workspaceCreate:Boolean(workspaceID), queueable: true, refreshOnError: true,
+      workspaceCreate:Boolean(workspaceID), queueable: true, nonBlockingRefresh: true, refreshOnError: true,
       doneNotice: t("shell.done.milestone_updated", "검증 항목 상태를 갱신했습니다 ({ms}: {st}).", {ms: milestoneId, st: status})
     });
   }
@@ -2451,20 +2458,20 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     return postManagerAction("/api/releases/" + encodeURIComponent(releaseId) + "/milestones/" + encodeURIComponent(milestoneId), {
       owner_seat: String(ownerSeat || "").trim()
     }, {
-      workspaceCreate:Boolean(workspaceID), queueable: true, doneNotice: t("shell.done.milestone_owner", "검증 담당자를 지정했습니다 ({ms}).", {ms: milestoneId})
+      workspaceCreate:Boolean(workspaceID), queueable: true, nonBlockingRefresh: true, doneNotice: t("shell.done.milestone_owner", "검증 담당자를 지정했습니다 ({ms}).", {ms: milestoneId})
     });
   }
   function saveMilestoneChecklist(releaseId, milestoneId, checklistJson) {
     return postManagerAction("/api/releases/" + encodeURIComponent(releaseId) + "/milestones/" + encodeURIComponent(milestoneId), {
       checklist: checklistJson ? JSON.parse(checklistJson) : []
     }, {
-      workspaceCreate:Boolean(workspaceID), queueable: true, doneNotice: ""
+      workspaceCreate:Boolean(workspaceID), queueable: true, nonBlockingRefresh: true, doneNotice: ""
     });
   }
   function updateMilestoneMeta(releaseId, milestoneId, patchJson) {
     const body = patchJson ? JSON.parse(patchJson) : {};
     return postManagerAction("/api/releases/" + encodeURIComponent(releaseId) + "/milestones/" + encodeURIComponent(milestoneId), body, {
-      workspaceCreate:Boolean(workspaceID), queueable: true, doneNotice: ""
+      workspaceCreate:Boolean(workspaceID), queueable: true, nonBlockingRefresh: true, doneNotice: ""
     });
   }
   function uploadMilestoneAttachment(releaseId, milestoneId, file, onDone) {
@@ -2497,7 +2504,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       case_id: String(caseId || "").trim(),
       candidate_sha: String(candidateSha || "").trim()
     }, {
-      workspaceCreate:Boolean(workspaceID), doneNotice: res => t("shell.done.deploy_requested", "배포 승인을 요청했습니다 ({id}).", {id: res?.decision_id || releaseId})
+      workspaceCreate:Boolean(workspaceID), nonBlockingRefresh: true, doneNotice: res => t("shell.done.deploy_requested", "배포 승인을 요청했습니다 ({id}).", {id: res?.decision_id || releaseId})
     });
   }
   function requestMilestoneWaive(releaseId, milestoneId, caseId, reason) {
