@@ -45,5 +45,11 @@
   "hub.wikiSearchPlaceholder": "문서 제목, 경로, 케이스 검색...",
   "hub.wikiJumpLineage": "파생 계보 그래프 보기",
   "hub.wikiLineageLabel": "참조 계보",
-  "hub.wikiNoContent": "이 산출물에는 저장된 본문 미리보기가 없습니다."
+  "hub.wikiNoContent": "이 산출물에는 저장된 본문 미리보기가 없습니다.",
+  "hub.wikiLatestOnly": "최신 정본만 보기",
+  "hub.wikiTreeLabel": "산출물 문서 트리",
+  "hub.folder.releases": "릴리즈",
+  "hub.folder.specs": "설계·명세",
+  "hub.folder.services": "서비스",
+  "hub.folder.cases": "케이스"
 }

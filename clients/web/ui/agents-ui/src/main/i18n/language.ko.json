@@ -42,5 +42,6 @@
   "agents.tokenUsage": "사용 토큰",
   "agents.reset": "쿼터 갱신 시각",
   "agents.asOf": "최근 상태 보고",
-  "agents.caseBudget": "케이스 지출 / 예산"
+  "agents.caseBudget": "케이스 지출 / 예산",
+  "agents.protocol": "통신 프로토콜"
 }

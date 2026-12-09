@@ -453,13 +453,13 @@
     const kind = activeConfirmProgress.kind || "";
     let stage;
     if (kind === "merge_release_prs") {
-      if (sec < 4) stage = t("shell.progress.merge_stage1", "PR 병합 가능 여부 확인 및 GitHub 머지 요청 중…");
-      else if (sec < 12) stage = t("shell.progress.merge_stage2", "포함 PR 순차 머지 및 candidate_sha 갱신 중…");
+      if (sec < 4) stage = t("shell.progress.merge_stage1", "PR Merge 가능 여부 확인 및 GitHub 요청 중…");
+      else if (sec < 12) stage = t("shell.progress.merge_stage2", "포함 PR 순차 Merge 및 candidate_sha 갱신 중…");
       else stage = t("shell.progress.merge_stage3", "원격 브랜치 반영 및 스테이징 CI 트리거 대기 중…");
     } else if (kind === "deploy") {
       stage = t("shell.progress.deploy_stage", "배포 스테이지 반영 및 상태 검증 중…");
     } else if (kind === "rollback") {
-      stage = t("shell.progress.rollback_stage", "롤백 참조 복원 및 상태 기록 중…");
+      stage = t("shell.progress.rollback_stage", "Rollback 참조 복원 및 상태 기록 중…");
     } else {
       stage = t("shell.progress.generic", "서버에서 요청을 처리하고 있습니다…");
     }
@@ -529,10 +529,10 @@
       startedAt: Date.now()
     };
     if (applyLabel) {
-      if (kind === "merge_release_prs") applyLabel.textContent = t("shell.progress.merging_prs", "PR 머지 중…");
+      if (kind === "merge_release_prs") applyLabel.textContent = t("shell.progress.merging_prs", "PR Merge 중…");
       else if (kind === "archive_releases_batch") applyLabel.textContent = t("shell.progress.archiving_batch", "일괄 아카이브 중…");
       else if (kind === "deploy") applyLabel.textContent = t("shell.progress.deploying", "배포 진행 중…");
-      else if (kind === "rollback") applyLabel.textContent = t("shell.progress.rolling_back", "롤백 진행 중…");
+      else if (kind === "rollback") applyLabel.textContent = t("shell.progress.rolling_back", "Rollback 진행 중…");
       else applyLabel.textContent = t("shell.progress.working", "진행 중…");
     }
     renderConfirmProgressLabel();
@@ -1429,9 +1429,9 @@
     const num = Number(prNumber) || 0;
     const method = String(mergeMethod || "squash").trim() || "squash";
     pending = {kind:"merge_release_prs", releaseId, prNumber: num, repo, mergeMethod: method};
-    const scope = num > 0 ? (repo + "#" + num) : t("releases.prMergeAllScope", "포함된 모든 미머지 PR");
-    $("confirm-body").textContent = releaseId + "\n" + scope + " (" + method + ") — " + (label || "") + "\n" + t("shell.confirm.merge_prs_desc", "머지 완료 후 최신 커밋 SHA로 candidate_sha를 자동 갱신합니다.");
-    openConfirm("shell.confirm.merge_prs_title", "릴리즈 PR 머지 확인", "shell.apply.merge_prs", "PR 머지 실행");
+    const scope = num > 0 ? (repo + "#" + num) : t("releases.prMergeAllScope", "포함된 모든 Open PR");
+    $("confirm-body").textContent = releaseId + "\n" + scope + " (" + method + ") — " + (label || "") + "\n" + t("shell.confirm.merge_prs_desc", "Merge 완료 후 최신 커밋 SHA로 candidate_sha를 자동 갱신합니다.");
+    openConfirm("shell.confirm.merge_prs_title", "릴리즈 PR Merge 확인", "shell.apply.merge_prs", "PR Merge 실행");
   }
   function resolveCaseConflict(caseId, label) {
     const cid = String(caseId || "").trim();
@@ -1442,7 +1442,7 @@
       pendingNotice: tag + " — " + t("releases.prResolveConflictPending", "최신 기본 브랜치를 가져와 PR 병합 충돌 자동 해결을 시도하는 중…"),
       doneNotice: res => {
         if (res && res.status === "auto_merged") {
-          return tag + " — " + t("releases.prResolveConflictAutoMerged", "충돌 없이 자동 머지 및 PR 갱신이 완료되었습니다.");
+          return tag + " — " + t("releases.prResolveConflictAutoMerged", "충돌 없이 자동 Merge 및 PR 갱신이 완료되었습니다.");
         }
         const files = Array.isArray(res && res.conflicted_files) ? res.conflicted_files.length : 0;
         const suffix = res && res.queued ? t("releases.prResolveConflictQueued", " (대기열 등록됨)") : "";
@@ -1453,7 +1453,7 @@
   }
   function rollbackRelease(releaseId,label) {
     if (submitting || pending || (!manager && workspaceRole !== "admin") || zone!=="secure") return;
-    pending={kind:"rollback", releaseId, reason:"운영 콘솔 긴급 롤백"};
+    pending={kind:"rollback", releaseId, reason:t("shell.rollback.defaultReason", "운영 콘솔 긴급 Rollback")};
     $("confirm-body").textContent=releaseId+"\n"+t("shell.confirm.rollback","배포된 릴리즈를 롤백합니다: ")+label;
     openConfirm("shell.confirm.rollback_title", "긴급 롤백 확인", "shell.apply.rollback", "롤백 실행");
   }
@@ -2486,16 +2486,16 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       .then(async res => {
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
-          toast(data.error || ("파일 업로드 실패 (" + res.status + ")"), true);
+          toast(data.error || t("shell.upload.failed", "파일 업로드 실패 ({status})", {status: res.status}), true);
           if (typeof onDone === "function") onDone(JSON.stringify({__nerv_error: data.error || "upload failed"}));
           return;
         }
-        toast("파일을 첨부했습니다.");
+        toast(t("shell.upload.done", "파일을 첨부했습니다."));
         if (typeof onDone === "function") onDone(JSON.stringify(data));
         refreshCurrentView();
       })
       .catch(err => {
-        toast("파일 업로드 오류: " + (err && err.message || err), true);
+        toast(t("shell.upload.error", "파일 업로드 오류: {err}", {err: (err && err.message) || err}), true);
         if (typeof onDone === "function") onDone(JSON.stringify({__nerv_error: String(err)}));
       });
   }
@@ -3029,8 +3029,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
             const msg = !count && !result.updated_sha
               ? t("shell.done.merge_prs_sync", "PR 병합 상태를 확인했습니다.")
               : result.updated_sha && sha
-              ? t("shell.done.merge_prs_sha", "PR {count}건 머지 완료 · candidate_sha 갱신 ({sha})", {count, sha})
-              : t("shell.done.merge_prs", "PR {count}건 머지를 완료했습니다.", {count});
+              ? t("shell.done.merge_prs_sha", "PR {count}건 Merge 완료 · candidate_sha 갱신 ({sha})", {count, sha})
+              : t("shell.done.merge_prs", "PR {count}건 Merge를 완료했습니다.", {count});
             showNotice(result.test_dispatch_error || msg, !!result.test_dispatch_error, true);
           }
         }
@@ -4077,7 +4077,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       const root = document.createElement("div");
       root.className = `guide-overlay-root style-${style}`;
       root.setAttribute("role", "dialog");
-      root.setAttribute("aria-label", isSeq ? `에이전트 화면 안내 (${stepIndex}/${stepTotal}단계)` : "에이전트 화면 안내");
+      root.setAttribute("aria-label", isSeq ? t("shell.guide.ariaStep", "에이전트 화면 안내 ({step}/{total}단계)", {step: stepIndex, total: stepTotal}) : t("shell.guide.aria", "에이전트 화면 안내"));
 
       const hole = document.createElement("div");
       hole.className = "guide-spotlight-hole";
@@ -4088,12 +4088,12 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       if (isSeq) {
         const stepBadge = document.createElement("div");
         stepBadge.className = "guide-coachmark-step";
-        stepBadge.textContent = `단계 ${stepIndex} / ${stepTotal}`;
+        stepBadge.textContent = t("shell.guide.stepBadge", "단계 {step} / {total}", {step: stepIndex, total: stepTotal});
         card.append(stepBadge);
       }
       const msgEl = document.createElement("div");
       msgEl.className = "guide-coachmark-msg";
-      msgEl.textContent = opts.message || opts.description || "여기를 확인해 주세요.";
+      msgEl.textContent = opts.message || opts.description || t("shell.guide.defaultMsg", "여기를 확인해 주세요.");
 
       const actions = document.createElement("div");
       actions.className = "guide-coachmark-actions";
@@ -4101,14 +4101,14 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         const skipBtn = document.createElement("button");
         skipBtn.type = "button";
         skipBtn.className = "guide-coachmark-skip";
-        skipBtn.textContent = "건너뛰기";
+        skipBtn.textContent = t("shell.guide.skip", "건너뛰기");
         skipBtn.onclick = () => { finish("cancel"); hideGuideOverlay(); };
         actions.append(skipBtn);
       }
       const closeBtn = document.createElement("button");
       closeBtn.type = "button";
       closeBtn.className = "guide-coachmark-close";
-      closeBtn.textContent = isSeq ? (isLast ? "완료" : "다음 →") : "확인";
+      closeBtn.textContent = isSeq ? (isLast ? t("shell.guide.done", "완료") : t("shell.guide.next", "다음 →")) : t("shell.guide.ok", "확인");
       closeBtn.onclick = () => { finish("next"); hideGuideOverlay(); };
       actions.append(closeBtn);
       card.append(msgEl, actions);
@@ -4779,7 +4779,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     backdrop.className = "mermaid-modal-backdrop";
     backdrop.setAttribute("role", "dialog");
     backdrop.setAttribute("aria-modal", "true");
-    backdrop.setAttribute("aria-label", title || "Mermaid 다이어그램 확대 보기");
+    backdrop.setAttribute("aria-label", title || t("shell.mermaid.modalAria", "Mermaid 다이어그램 확대 보기"));
 
     const modal = document.createElement("div");
     modal.className = "mermaid-modal";
@@ -4787,7 +4787,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const head = document.createElement("header");
     head.className = "mermaid-modal-head";
     const heading = document.createElement("strong");
-    heading.textContent = title || "Mermaid 다이어그램";
+    heading.textContent = title || t("shell.mermaid.title", "Mermaid 다이어그램");
 
     const controls = document.createElement("div");
     controls.className = "mermaid-modal-controls";
@@ -4795,30 +4795,30 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     zoomOutBtn.type = "button";
     zoomOutBtn.className = "dock-icon-btn";
     zoomOutBtn.textContent = "−";
-    zoomOutBtn.title = "축소";
+    zoomOutBtn.title = t("shell.mermaid.zoomOut", "축소");
 
     const zoomResetBtn = document.createElement("button");
     zoomResetBtn.type = "button";
     zoomResetBtn.className = "dock-icon-btn";
     zoomResetBtn.textContent = "100%";
-    zoomResetBtn.title = "원래 크기 (100%)";
+    zoomResetBtn.title = t("shell.mermaid.zoomReset", "원래 크기 (100%)");
 
     const zoomFitBtn = document.createElement("button");
     zoomFitBtn.type = "button";
     zoomFitBtn.className = "dock-icon-btn";
-    zoomFitBtn.textContent = "맞춤";
-    zoomFitBtn.title = "화면에 맞추기";
+    zoomFitBtn.textContent = t("shell.mermaid.fit", "맞춤");
+    zoomFitBtn.title = t("shell.mermaid.fitTitle", "화면에 맞추기");
 
     const zoomInBtn = document.createElement("button");
     zoomInBtn.type = "button";
     zoomInBtn.className = "dock-icon-btn";
     zoomInBtn.textContent = "+";
-    zoomInBtn.title = "확대";
+    zoomInBtn.title = t("shell.mermaid.zoomIn", "확대");
 
     const closeBtn = document.createElement("button");
     closeBtn.type = "button";
     closeBtn.className = "dock-icon-btn";
-    closeBtn.textContent = "닫기";
+    closeBtn.textContent = t("shell.mermaid.close", "닫기");
 
     controls.append(zoomOutBtn, zoomResetBtn, zoomFitBtn, zoomInBtn, closeBtn);
     head.append(heading, controls);
@@ -4920,24 +4920,24 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const head = document.createElement("div");
     head.className = "dock-mermaid-head";
     const label = document.createElement("span");
-    label.textContent = title || "Mermaid 다이어그램";
+    label.textContent = title || t("shell.mermaid.title", "Mermaid 다이어그램");
     const headBtns = document.createElement("div");
     headBtns.className = "dock-mermaid-btns";
     const expandBtn = document.createElement("button");
     expandBtn.type = "button";
     expandBtn.className = "dock-mermaid-toggle";
-    expandBtn.textContent = "확대";
+    expandBtn.textContent = t("shell.mermaid.zoomIn", "확대");
     expandBtn.hidden = true;
     const toggleBtn = document.createElement("button");
     toggleBtn.type = "button";
     toggleBtn.className = "dock-mermaid-toggle";
-    toggleBtn.textContent = "코드 보기";
+    toggleBtn.textContent = t("shell.mermaid.viewCode", "코드 보기");
     headBtns.append(expandBtn, toggleBtn);
     head.append(label, headBtns);
 
     const canvas = document.createElement("div");
     canvas.className = "dock-mermaid-canvas";
-    canvas.textContent = "다이어그램을 렌더링하는 중...";
+    canvas.textContent = t("shell.mermaid.rendering", "다이어그램을 렌더링하는 중...");
     let renderedSvg = "";
 
     const pre = document.createElement("pre");
@@ -4951,9 +4951,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       const showSource = pre.hidden;
       pre.hidden = !showSource;
       canvas.hidden = showSource;
-      toggleBtn.textContent = showSource ? "다이어그램 보기" : "코드 보기";
+      toggleBtn.textContent = showSource ? t("shell.mermaid.viewDiagram", "다이어그램 보기") : t("shell.mermaid.viewCode", "코드 보기");
     };
-    const openModal = () => { if (renderedSvg) openMermaidModal(renderedSvg, title || "Mermaid 다이어그램"); };
+    const openModal = () => { if (renderedSvg) openMermaidModal(renderedSvg, title || t("shell.mermaid.title", "Mermaid 다이어그램")); };
     expandBtn.onclick = openModal;
     canvas.onclick = openModal;
 

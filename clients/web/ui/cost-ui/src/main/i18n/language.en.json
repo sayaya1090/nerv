@@ -28,5 +28,8 @@
   "cost.s026": "Time limit used",
   "cost.s027": " min",
   "cost.s028": "waste ",
-  "cost.s029": "Verification passed"
+  "cost.s029": "Verification passed",
+  "cost.s030": "Time & cost budget usage by release",
+  "cost.s031": " releases",
+  "cost.caseCount": "{0} cases"
 }

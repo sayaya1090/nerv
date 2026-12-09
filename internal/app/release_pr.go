@@ -594,17 +594,17 @@ func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req Mer
 			return MergeReleasePRsResult{}, fmt.Errorf("PR #%d (%s) 상태가 open이 아닙니다 (%s)", pr.Number, pr.CaseID, pr.State)
 		}
 		if pr.Draft {
-			return MergeReleasePRsResult{}, fmt.Errorf("PR #%d (%s)는 Draft 상태이므로 머지할 수 없습니다", pr.Number, pr.CaseID)
+			return MergeReleasePRsResult{}, fmt.Errorf("PR #%d (%s)는 Draft 상태이므로 Merge할 수 없습니다", pr.Number, pr.CaseID)
 		}
 		if pr.Mergeable != nil && !*pr.Mergeable {
-			return MergeReleasePRsResult{}, fmt.Errorf("PR #%d (%s)에 병합 충돌이 있어 머지할 수 없습니다", pr.Number, pr.CaseID)
+			return MergeReleasePRsResult{}, fmt.Errorf("PR #%d (%s)에 Merge 충돌이 있어 진행할 수 없습니다", pr.Number, pr.CaseID)
 		}
 		_, ops, ok := s.resolveGitHubOpsConnector(rel, pr.Connector, pr.Repo)
 		if !ok {
 			return MergeReleasePRsResult{}, fmt.Errorf("PR #%d (%s)의 GitHub 커넥터를 찾을 수 없습니다", pr.Number, pr.CaseID)
 		}
 		if !ops.AllowsPublicPush() {
-			return MergeReleasePRsResult{}, fmt.Errorf("커넥터 %q에 외부 쓰기(allow_outbound_push) 권한이 없어 PR #%d를 머지할 수 없습니다", pr.Connector, pr.Number)
+			return MergeReleasePRsResult{}, fmt.Errorf("커넥터 %q에 외부 쓰기(allow_outbound_push) 권한이 없어 PR #%d를 Merge할 수 없습니다", pr.Connector, pr.Number)
 		}
 	}
 
@@ -645,7 +645,7 @@ func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req Mer
 			Label:       label,
 		})
 	}
-	reportProgress(0, fmt.Sprintf("포함 PR %d건 병합 준비 중…", openTargets))
+	reportProgress(0, fmt.Sprintf("포함 PR %d건 Merge 준비 중…", openTargets))
 
 	var targetMergeSHAs []string
 	for _, pr := range targets {
@@ -656,7 +656,7 @@ func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req Mer
 			}
 			continue
 		}
-		reportProgress(doneSteps, fmt.Sprintf("PR #%d (%s) 머지 중…", pr.Number, pr.CaseID))
+		reportProgress(doneSteps, fmt.Sprintf("PR #%d (%s) Merge 중…", pr.Number, pr.CaseID))
 		conn, ops, ok := s.resolveGitHubOpsConnector(rel, pr.Connector, pr.Repo)
 		if !ok {
 			item := MergedPRItem{CaseID: pr.CaseID, Connector: pr.Connector, Number: pr.Number, URL: pr.URL, Error: "connector unavailable"}
@@ -677,7 +677,7 @@ func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req Mer
 			item := MergedPRItem{CaseID: pr.CaseID, Connector: conn.Name(), Number: pr.Number, URL: pr.URL, Error: mErr.Error()}
 			mergedItems = append(mergedItems, item)
 			if firstErr == nil {
-				firstErr = fmt.Errorf("PR #%d 머지 실패: %w", pr.Number, mErr)
+				firstErr = fmt.Errorf("PR #%d Merge 실패: %w", pr.Number, mErr)
 			}
 			continue
 		}
@@ -726,7 +726,7 @@ func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req Mer
 			}
 		}
 		doneSteps++
-		reportProgress(doneSteps, fmt.Sprintf("PR #%d (%s) 머지 완료", pr.Number, pr.CaseID))
+		reportProgress(doneSteps, fmt.Sprintf("PR #%d (%s) Merge 완료", pr.Number, pr.CaseID))
 	}
 
 	// A retry may follow a successful remote merge and a failed local write.
@@ -759,7 +759,7 @@ func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req Mer
 			updatedRel = patched
 			updatedSHA = true
 		} else {
-			firstErr = errors.Join(firstErr, fmt.Errorf("PR 머지는 완료되었으나 candidate_sha 갱신 실패: %w", pErr))
+			firstErr = errors.Join(firstErr, fmt.Errorf("PR Merge는 완료되었으나 candidate_sha 갱신 실패: %w", pErr))
 		}
 	}
 
@@ -777,7 +777,7 @@ func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req Mer
 			}
 		}
 	}
-	reportProgress(totalSteps, "PR 병합 및 상태 동기화 완료")
+	reportProgress(totalSteps, "PR Merge 및 상태 동기화 완료")
 
 	// Best-effort background fetch of origin/<default_branch> so subsequent open_worktree calls
 	// immediately see the just-merged commit without waiting on the HTTP response.

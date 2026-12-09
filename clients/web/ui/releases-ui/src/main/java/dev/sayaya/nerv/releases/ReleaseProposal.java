@@ -91,9 +91,9 @@ final class ReleaseProposal {
         HTMLSelectElement newStepStage = buildStageSelect(defaultStage());
         if (newStepStage != null) addRow.appendChild(newStepStage);
         HTMLElement newStepInput = add(addRow, "md-outlined-text-field", "");
-        newStepInput.setAttribute("label", "새 검증 단계 추가");
-        newStepInput.setAttribute("placeholder", "예: 스테이징 스모크 테스트 및 로그 확인");
-        actionWithIcon(addRow, "단계 추가", () -> {
+        newStepInput.setAttribute("label", Labels.t("releases.prop.addStepLabel", "새 검증 단계 추가"));
+        newStepInput.setAttribute("placeholder", Labels.t("releases.prop.addStepPlaceholder", "예: 스테이징 Smoke 테스트 및 로그 확인"));
+        actionWithIcon(addRow, Labels.t("releases.prop.addStepBtn", "단계 추가"), () -> {
             String v = fieldValue(newStepInput).trim();
             if (v.isEmpty()) { newStepInput.focus(); return; }
             stepItems.add(v);
@@ -194,7 +194,7 @@ final class ReleaseProposal {
         if (list.isEmpty()) return null;
         HTMLSelectElement sel = (HTMLSelectElement) elemental2.dom.DomGlobal.document.createElement("select");
         sel.className = "rel-step-stage";
-        sel.setAttribute("aria-label", "소속 스테이지");
+        sel.setAttribute("aria-label", Labels.t("releases.prop.stageAria", "소속 스테이지"));
         for (String sid : list) {
             HTMLOptionElement opt = (HTMLOptionElement) elemental2.dom.DomGlobal.document.createElement("option");
             opt.value = sid;
@@ -204,7 +204,7 @@ final class ReleaseProposal {
         }
         HTMLOptionElement globalOpt = (HTMLOptionElement) elemental2.dom.DomGlobal.document.createElement("option");
         globalOpt.value = "";
-        globalOpt.text = "공통 (전체)";
+        globalOpt.text = Labels.t("releases.prop.stageGlobal", "공통 (전체)");
         if (currentValue == null || currentValue.isEmpty()) globalOpt.selected = true;
         sel.appendChild(globalOpt);
         return sel;
@@ -255,7 +255,7 @@ final class ReleaseProposal {
             HTMLElement delBtn = add(itemRow, "button", "×");
             delBtn.setAttribute("type", "button");
             delBtn.className = "rel-step-del";
-            delBtn.setAttribute("aria-label", "단계 삭제");
+            delBtn.setAttribute("aria-label", Labels.t("releases.prop.deleteStepAria", "단계 삭제"));
             delBtn.addEventListener("click", evt -> {
                 if (idx >= 0 && idx < stepItems.size()) {
                     stepItems.remove(idx);

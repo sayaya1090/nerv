@@ -918,9 +918,9 @@ public class Releases implements EntryPoint {
             }
 
             String[][] stratPills = new String[][]{
-                    {"rolling", "롤링"},
-                    {"canary", "카나리"},
-                    {"blue_green", "블루-그린"}
+                    {"rolling", "Rolling"},
+                    {"canary", "Canary"},
+                    {"blue_green", "Blue-Green"}
             };
             for (int depth = 1; depth <= maxPlanDepth; depth++) {
                 HTMLElement stCol = add(pCols, "div", "");
@@ -4359,22 +4359,22 @@ public class Releases implements EntryPoint {
         head.className = "release-pr-gate-summary";
 
         String summaryBadge = allMerged
-                ? "✓ " + Labels.t("releases.prAllMerged", "PR 모두 머지됨") + " (" + mergedCount + "/" + prs.size() + ")"
-                : Labels.t("releases.prOpenCount", "미머지 PR") + " " + openCount + "건"
-                    + (conflictCount > 0 ? " · 충돌 " + conflictCount + "건" : "");
-        HTMLElement title = add(head, "strong", Labels.t("releases.prGateTitle", "포함 케이스 PR 머지 게이트") + " — " + summaryBadge);
+                ? "✓ " + Labels.t("releases.prAllMerged", "PR 모두 Merged") + " (" + mergedCount + "/" + prs.size() + ")"
+                : Labels.t("releases.prOpenCount", "Open PR") + " " + openCount + "건"
+                    + (conflictCount > 0 ? " · " + Labels.t("releases.prConflictCount", "충돌") + " " + conflictCount + "건" : "");
+        HTMLElement title = add(head, "strong", Labels.t("releases.prGateTitle", "포함 케이스 PR Merge 게이트") + " — " + summaryBadge);
         title.style.setProperty("font-size", "0.84rem");
 
         if (canManage && deployable && openCount > 0 && conflictCount == 0) {
             HTMLElement mergeAllBtn = actionWithIcon(head,
-                    Labels.t("releases.prMergeAll", "미머지 PR 일괄 머지 + SHA 갱신"),
-                    () -> Host.mergeReleasePRs(relId, 0, "", "squash", openCount + "건 일괄 머지"),
+                    Labels.t("releases.prMergeAll", "Open PR 일괄 Merge + SHA 갱신"),
+                    () -> Host.mergeReleasePRs(relId, 0, "", "squash", Labels.t("releases.prMergeAllLabel", "{0}건 일괄 Merge", String.valueOf(openCount))),
                     true, Icons.CODE_BRANCH, false);
             mergeAllBtn.id = "merge-all-prs-btn";
             mergeAllBtn.addEventListener("click", evt -> evt.stopPropagation());
         } else if (canManage && deployable && conflictCount > 0) {
             HTMLElement hint = add(box, "p", Labels.t("releases.prConflictHint",
-                    "병합 충돌이 감지된 PR 옆의 '충돌 자동 해결'을 누르면 최신 기본 브랜치를 자동 병합하거나 담당 에이전트에게 충돌 해소를 즉시 위임합니다."));
+                    "Merge 충돌이 감지된 PR 옆의 '충돌 자동 해결'을 누르면 최신 기본 브랜치를 자동 Merge하거나 담당 에이전트에게 충돌 해소를 즉시 위임합니다."));
             hint.className = "inquiry-caution";
             hint.style.setProperty("margin", "6px 0 0");
             hint.style.setProperty("font-size", "0.78rem");
@@ -4441,25 +4441,25 @@ public class Releases implements EntryPoint {
             String stateLabel;
             String stateTone;
             if (merged) {
-                stateLabel = "머지 완료";
+                stateLabel = Labels.t("releases.prStateMerged", "Merged");
                 stateTone = "tone-done";
             } else if (!errMsg.isEmpty()) {
-                stateLabel = "조회 오류";
+                stateLabel = Labels.t("releases.prStateError", "조회 오류");
                 stateTone = "tone-error";
             } else if ("open".equals(prState) && hasConflict) {
-                stateLabel = "병합 충돌";
+                stateLabel = Labels.t("releases.prStateConflict", "Merge 충돌");
                 stateTone = "tone-error";
             } else if ("open".equals(prState) && draft) {
                 stateLabel = "Draft";
                 stateTone = "tone-warn";
             } else if ("open".equals(prState)) {
-                stateLabel = "미머지 (open)";
+                stateLabel = Labels.t("releases.prStateOpen", "Open");
                 stateTone = "tone-warn";
             } else if ("closed".equals(prState)) {
-                stateLabel = "미머지 닫힘";
+                stateLabel = Labels.t("releases.prStateClosed", "Closed");
                 stateTone = "tone-error";
             } else {
-                stateLabel = prState.isEmpty() ? "미확인" : prState;
+                stateLabel = prState.isEmpty() ? Labels.t("releases.prStateUnknown", "미확인") : prState;
                 stateTone = "tone-warn";
             }
             HTMLElement stPill = add(left, "span", stateLabel);
@@ -4469,7 +4469,7 @@ public class Releases implements EntryPoint {
             stPill.style.setProperty("font-weight", "600");
 
             if (!merged && !ciStatus.isEmpty() && !"unknown".equals(ciStatus)) {
-                String ciLabel = "CI " + ("passed".equals(ciStatus) ? "통과" : ("failed".equals(ciStatus) ? "실패" : "진행 중"));
+                String ciLabel = "CI " + ("passed".equals(ciStatus) ? Labels.t("releases.ciPassed", "통과") : ("failed".equals(ciStatus) ? Labels.t("releases.ciFailed", "실패") : Labels.t("releases.ciRunning", "진행 중")));
                 if (!ciSummary.isEmpty()) ciLabel += " (" + ciSummary + ")";
                 HTMLElement ciPill = add(left, "span", ciLabel);
                 ciPill.className = "passed".equals(ciStatus) ? "tone-done" : ("failed".equals(ciStatus) ? "tone-error" : "tone-active");
@@ -4479,9 +4479,9 @@ public class Releases implements EntryPoint {
 
             if (canManage && deployable && (merged || ("open".equals(prState) && !draft && !hasConflict))) {
                 final int targetNum = number;
-                final String targetLabel = merged ? Labels.t("releases.prReconcile", "병합 결과 동기화") : cid;
+                final String targetLabel = merged ? Labels.t("releases.prReconcile", "Merge 결과 동기화") : cid;
                 HTMLElement mergeBtn = actionWithIcon(rowEl,
-                        merged ? Labels.t("releases.prReconcile", "병합 결과 동기화") : Labels.t("releases.prMergeOne", "머지 (squash)"),
+                        merged ? Labels.t("releases.prReconcile", "Merge 결과 동기화") : Labels.t("releases.prMergeOne", "Squash Merge"),
                         () -> Host.mergeReleasePRs(relId, targetNum, repo, "squash", targetLabel),
                         false, Icons.CODE_BRANCH, false);
                 mergeBtn.id = "merge-pr-" + str(pr, "repo") + "-" + number + "-btn";

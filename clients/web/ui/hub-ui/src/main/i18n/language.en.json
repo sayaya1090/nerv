@@ -45,5 +45,11 @@
   "hub.wikiSearchPlaceholder": "Search title, path, or case...",
   "hub.wikiJumpLineage": "View lineage graph",
   "hub.wikiLineageLabel": "Lineage",
-  "hub.wikiNoContent": "No content preview is stored for this artifact."
+  "hub.wikiNoContent": "No content preview is stored for this artifact.",
+  "hub.wikiLatestOnly": "Latest canonical only",
+  "hub.wikiTreeLabel": "Artifact document tree",
+  "hub.folder.releases": "Releases",
+  "hub.folder.specs": "Specs",
+  "hub.folder.services": "Services",
+  "hub.folder.cases": "Cases"
 }

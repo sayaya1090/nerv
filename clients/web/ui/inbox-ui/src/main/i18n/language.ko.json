@@ -35,9 +35,9 @@
   "inbox.s034": "주의: 검증되지 않은 에이전트 자유 산문입니다. 승인 여부는 상단 해시와 검증 통과 기록만으로 결정하세요.",
   "inbox.s035": "담당 에이전트",
   "inbox.s036": "담당 에이전트: ",
-  "inbox.s037": "담당 에이전트에게 판단 근거, 영향, 롤백, 대안을 질문하세요…",
+  "inbox.s037": "담당 에이전트에게 판단 근거, 영향, Rollback, 대안을 질문하세요…",
   "inbox.s038": "담당 에이전트에게 보낼 질문",
-  "inbox.s039": "실패 시 롤백과 복구 절차는?",
+  "inbox.s039": "실패 시 Rollback과 복구 절차는?",
   "inbox.s040": "다른 선택지와 핵심 차이는?",
   "inbox.s041": "놓친 부작용이나 선행 조건은?",
   "inbox.s042": "질문 보내기",
@@ -75,5 +75,13 @@
   "inbox.directiveNewSession": "세션 ID 직접 입력",
   "inbox.directiveLabel": "수기 실행 지침",
   "inbox.directivePlaceholder": "지정한 에이전트와 세션에 전달할 구체적인 실행 지침을 입력하세요...",
-  "inbox.directiveSend": "지침 전달 및 실행"
+  "inbox.directiveSend": "지침 전달 및 실행",
+  "remote.status.review": "검토 대기",
+  "remote.status.running": "실행 중",
+  "remote.status.pending": "승인 대기",
+  "remote.expires": "만료",
+  "remote.a2aTaskId": "A2A Task ID",
+  "inbox.agent": "담당 에이전트",
+  "inbox.selectChoice": "선택",
+  "inbox.s066": "보호 경로 쓰기 예외"
 }

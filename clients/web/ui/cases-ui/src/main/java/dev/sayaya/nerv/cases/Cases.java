@@ -2689,10 +2689,10 @@ public class Cases implements EntryPoint {
 
         HTMLElement pactRollbackSelect = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
         pactRollbackSelect.id = "pact-visual-rollback";
-        pactRollbackSelect.setAttribute("label", Labels.t("cases.pactRollback", "롤백 전략"));
+        pactRollbackSelect.setAttribute("label", Labels.t("cases.pactRollback", "Rollback 전략"));
         appendSelectOption(pactRollbackSelect, "instant_git_revert", Labels.t("cases.pactRbGit", "즉시 Git 되돌리기"), true);
         appendSelectOption(pactRollbackSelect, "feature_flag_off", Labels.t("cases.pactRbFlag", "기능 플래그 끄기"), false);
-        appendSelectOption(pactRollbackSelect, "manual_rollback", Labels.t("cases.pactRbManual", "수동 롤백"), false);
+        appendSelectOption(pactRollbackSelect, "manual_rollback", Labels.t("cases.pactRbManual", "수동 Rollback"), false);
         pactMetaGrid.appendChild(pactRollbackSelect);
 
         HTMLElement pactDecInput = textField(pactMetaGrid, Labels.t("cases.s098", "승인 결정 ID (선택)"), "dec_ratify_" + suggestedPactId, Icons.SHIELD_CHECK);

@@ -446,10 +446,10 @@ public class Hub implements EntryPoint {
     }
 
     private static String formatFolderName(String raw) {
-        if ("releases".equals(raw)) return "릴리즈";
-        if ("specs".equals(raw)) return "설계·명세";
-        if ("services".equals(raw)) return "서비스";
-        if ("cases".equals(raw)) return "케이스";
+        if ("releases".equals(raw)) return Labels.t("hub.folder.releases", "릴리즈");
+        if ("specs".equals(raw)) return Labels.t("hub.folder.specs", "설계·명세");
+        if ("services".equals(raw)) return Labels.t("hub.folder.services", "서비스");
+        if ("cases".equals(raw)) return Labels.t("hub.folder.cases", "케이스");
         return raw;
     }
 

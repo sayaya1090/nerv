@@ -156,5 +156,16 @@
   "cases.peerWait": "Waiting for peer results",
   "cases.dynGraphTitle": "Agent Todo Progress Graph",
   "docReader.viewRaw": "View raw",
-  "docReader.viewRendered": "View formatted"
+  "docReader.viewRendered": "View formatted",
+  "session.defaultPrefix": "Default session - ",
+  "agent.state.working": "Working",
+  "agent.state.booting": "Booting",
+  "agent.state.idle": "Idle",
+  "agent.state.stopped": "Stopped",
+  "agent.state.working_tip": "Agent process running (working)",
+  "agent.state.booting_tip": "Agent process starting and initializing",
+  "agent.state.idle_tip": "Agent process resident (idle)",
+  "agent.state.stopped_tip": "Resident process stopped (auto-starts on demand)",
+  "md.toolCalls": "Tool calls ",
+  "md.toolCallsUnit": ""
 }
