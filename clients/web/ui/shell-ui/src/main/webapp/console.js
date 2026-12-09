@@ -3914,8 +3914,66 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     syncAgentDockVisibility();
   }
 
+  function activateAncestorTabPanel(el) {
+    if (!el || !el.isConnected) return false;
+    let activated = false;
+    let cur = el;
+    while (cur && cur !== document.body) {
+      const caseSec = cur.getAttribute?.("data-case-section");
+      if (caseSec) {
+        const tabKey = (caseSec === "issues" || caseSec === "artifacts" || caseSec === "plan") ? "resources" : caseSec;
+        const card = cur.closest?.("[data-case-detail]") || cur.parentElement;
+        const tabBtn = card?.querySelector?.(`[data-case-tab="${tabKey}"]`);
+        if (tabBtn && tabBtn.getAttribute("data-active") !== "true") {
+          const tabBar = tabBtn.closest?.("md-tabs");
+          if (tabBar) {
+            const allTabs = Array.from(tabBar.querySelectorAll("md-primary-tab, md-secondary-tab, [role='tab'], [data-case-tab]"));
+            const idx = allTabs.indexOf(tabBtn);
+            if (idx >= 0) {
+              try { tabBar.activeTabIndex = idx; } catch {}
+              try { tabBar.activeTab = tabBtn; } catch {}
+            }
+          }
+          tabBtn.click();
+          if (tabBar && tabBtn.getAttribute("data-active") !== "true") {
+            tabBar.dispatchEvent(new Event("change", {bubbles: true}));
+          }
+          activated = true;
+        }
+      }
+      if (cur.getAttribute?.("role") === "tabpanel") {
+        let tabBtn = null;
+        if (cur.id) {
+          const esc = typeof CSS !== "undefined" && CSS.escape ? CSS.escape(cur.id) : cur.id.replace(/["\\]/g, "\\$&");
+          tabBtn = document.querySelector(`[role="tab"][aria-controls="${esc}"], md-primary-tab[aria-controls="${esc}"], md-secondary-tab[aria-controls="${esc}"]`);
+        }
+        if (!tabBtn) {
+          const labelledBy = cur.getAttribute("aria-labelledby");
+          if (labelledBy) tabBtn = document.getElementById(labelledBy);
+        }
+        if (tabBtn && tabBtn.getAttribute("aria-selected") !== "true" && tabBtn.getAttribute("data-active") !== "true") {
+          const tabBar = tabBtn.closest?.("md-tabs");
+          if (tabBar) {
+            const allTabs = Array.from(tabBar.querySelectorAll("md-primary-tab, md-secondary-tab, [role='tab']"));
+            const idx = allTabs.indexOf(tabBtn);
+            if (idx >= 0) {
+              try { tabBar.activeTabIndex = idx; } catch {}
+              try { tabBar.activeTab = tabBtn; } catch {}
+            }
+          }
+          tabBtn.click();
+          if (tabBar) tabBar.dispatchEvent(new Event("change", {bubbles: true}));
+          activated = true;
+        }
+      }
+      cur = cur.parentElement;
+    }
+    return activated;
+  }
+
   function revealAndCheckVisible(el) {
     if (!el || !el.isConnected) return null;
+    activateAncestorTabPanel(el);
     let cur = el.parentElement;
     while (cur) {
       if (cur.tagName === "DETAILS" && !cur.open) cur.open = true;
@@ -4216,6 +4274,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   }
 
   function openAncestorDetails(el) {
+    activateAncestorTabPanel(el);
     let cur = el ? el.parentElement : null;
     while (cur) {
       if (String(cur.tagName || "").toUpperCase() === "DETAILS" && !cur.open) {
