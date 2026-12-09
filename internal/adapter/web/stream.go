@@ -279,6 +279,13 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 
 // Project only output for assigned seats and the ticket's case or private conversation.
 func (s *Server) workspaceStreamFrame(ctx context.Context, ticket streamTicket, frame any) any {
+	if event, ok := frame.(map[string]any); ok && event["type"] == "operation.progress" {
+		wsID, _ := event["workspace_id"].(string)
+		if wsID == "" || wsID != ticket.workspace {
+			return nil
+		}
+		return event
+	}
 	if event, ok := frame.(map[string]any); ok && event["type"] == "stream.output" {
 		tails, partial := event["tails"].([]outputTail)
 		if !partial {

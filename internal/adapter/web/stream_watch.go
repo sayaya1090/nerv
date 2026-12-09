@@ -69,6 +69,34 @@ func (s *Server) notifyReleaseCI(z zone.Zone) {
 	}
 }
 
+// notifyOperationProgress pushes a transient operation.progress frame to active
+// stream listeners so long-running confirmation dialogs can render determinate
+// progress bars (current/total + stage label) without writing ledger noise.
+func (s *Server) notifyOperationProgress(z zone.Zone, workspaceID, kind, targetID string, current, total int, label string) {
+	s.subMu.Lock()
+	defer s.subMu.Unlock()
+	feed := s.stream.feeds[z]
+	if feed == nil {
+		return
+	}
+	frame := map[string]any{
+		"type":         "operation.progress",
+		"zone":         z,
+		"workspace_id": workspaceID,
+		"kind":         kind,
+		"target_id":    targetID,
+		"current":      current,
+		"total":        total,
+		"label":        label,
+	}
+	for ch := range feed.listeners {
+		select {
+		case ch <- frame:
+		default:
+		}
+	}
+}
+
 func (s *Server) subscribeStream(z zone.Zone) (<-chan any, func(), error) {
 	s.subMu.Lock()
 	defer s.subMu.Unlock()

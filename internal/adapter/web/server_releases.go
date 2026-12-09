@@ -500,6 +500,12 @@ func (s *Server) handleMergeReleasePRs(w http.ResponseWriter, r *http.Request) {
 		ExpectedHeadSHA:  req.ExpectedHeadSHA,
 		ExpectedHeadSHAs: req.ExpectedHeadSHAs,
 		ActorID:          actorID,
+		OnProgress: func(ev app.ReleaseProgressEvent) {
+			s.notifyOperationProgress(ev.Zone, ev.WorkspaceID, "merge_release_prs", ev.ReleaseID, ev.Current, ev.Total, ev.Label)
+			if ev.Zone == zone.Open {
+				s.notifyOperationProgress(zone.Secure, ev.WorkspaceID, "merge_release_prs", ev.ReleaseID, ev.Current, ev.Total, ev.Label)
+			}
+		},
 	})
 	if err != nil {
 		status := http.StatusBadRequest
