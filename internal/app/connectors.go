@@ -1016,6 +1016,10 @@ func parseWebhookReplayStore(raw []byte, nowUnix int64) (map[string]webhookRepla
 // with ErrWebhookReplayDetected; failed ledger writes call `abort()` to release the `in_flight` lease so
 // provider retries can re-ingest cleanly without losing the event.
 func (s *Service) beginWebhookReplayLease(connectorName string, headers map[string]string, body []byte) (func() error, func(), error) {
+	return s.beginWebhookReplayLeaseWithExtra(connectorName, headers, body, nil)
+}
+
+func (s *Service) beginWebhookReplayLeaseWithExtra(connectorName string, headers map[string]string, body []byte, extraKeys []string) (func() error, func(), error) {
 	nowUnix := time.Now().Unix()
 	leaseToken := fmt.Sprintf("%x", time.Now().UTC().UnixNano())
 
@@ -1027,6 +1031,11 @@ func (s *Service) beginWebhookReplayLease(connectorName string, headers map[stri
 	for _, hName := range []string{"X-GitHub-Delivery", "X-Gitlab-Event-UUID", "X-Nerv-Delivery"} {
 		if id := webhookHeaderCI(headers, hName); id != "" {
 			keys = append(keys, replayKey{key: connectorName + ":id:" + id, exp: nowUnix + webhookDeliveryIDRetentionSec})
+		}
+	}
+	for _, ek := range extraKeys {
+		if clean := strings.TrimSpace(ek); clean != "" {
+			keys = append(keys, replayKey{key: clean, exp: nowUnix + webhookDeliveryIDRetentionSec})
 		}
 	}
 	sigCombined := webhookHeaderCI(headers, "X-Slack-Signature") + "|" +

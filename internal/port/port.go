@@ -359,6 +359,14 @@ type ExternalConnector interface {
 	PushGovernanceStatus(ctx context.Context, status ExternalStatusPush) error
 }
 
+// WebhookSignatureVerifier is optionally implemented by ExternalConnectors that support
+// verifying raw HMAC-SHA256 webhook signatures (`X-Nerv-Signature-256` / `X-Hub-Signature-256`)
+// against their configured `webhook_secret_env` for generic inbound trigger payloads
+// such as `POST /webhooks/{name}/cases`.
+type WebhookSignatureVerifier interface {
+	VerifyWebhookSignature(headers map[string]string, body []byte) error
+}
+
 // CIStatusProvider is optionally implemented by read-only CI-capable ExternalConnectors (GitHub Actions, GitLab CI)
 // to query workflow/pipeline execution results strictly bound to (repository, workflow, candidate_sha).
 type CIStatusProvider interface {

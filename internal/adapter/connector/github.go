@@ -168,6 +168,12 @@ func (g *GitHubConnector) FetchOpenItems(ctx context.Context) ([]port.ExternalIs
 	return issues, prs, nil
 }
 
+// VerifyWebhookSignature verifies `X-Nerv-Signature-256` or `X-Hub-Signature-256`
+// against `os.Getenv(webhook_secret_env)` (fail-closed) for generic inbound triggers.
+func (g *GitHubConnector) VerifyWebhookSignature(headers map[string]string, body []byte) error {
+	return verifyConnectorHMAC(g.prof.WebhookSecretEnv, headers, body)
+}
+
 // VerifyAndParseWebhook verifies `X-Hub-Signature-256` against `os.Getenv(webhook_secret_env)` (fail-closed)
 // and parses GitHub `issues`, `pull_request`, and `ping` events.
 func (g *GitHubConnector) VerifyAndParseWebhook(headers map[string]string, body []byte) ([]port.ExternalIssueEnvelope, []port.ExternalPREnvelope, error) {

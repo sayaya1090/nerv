@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -162,6 +163,20 @@ func SignHMACSHA256(secret string, body []byte) string {
 	mac := hmac.New(sha256.New, []byte(secret))
 	_, _ = mac.Write(body)
 	return "sha256=" + hex.EncodeToString(mac.Sum(nil))
+}
+
+// verifyConnectorHMAC verifies `X-Nerv-Signature-256` or `X-Hub-Signature-256`
+// against `os.Getenv(secretEnv)` in constant time (fail-closed if unset).
+func verifyConnectorHMAC(secretEnv string, headers map[string]string, body []byte) error {
+	secret := ""
+	if envName := strings.TrimSpace(secretEnv); envName != "" {
+		secret = os.Getenv(envName)
+	}
+	sig := headerValueCaseInsensitive(headers, "X-Nerv-Signature-256")
+	if sig == "" {
+		sig = headerValueCaseInsensitive(headers, "X-Hub-Signature-256")
+	}
+	return VerifyHMACSHA256(secret, sig, body)
 }
 
 // ValidateExternalTargetURL ensures connectors use http/https without embedded credentials and never target

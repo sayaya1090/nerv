@@ -252,3 +252,45 @@ output_tokens = 4096
 
 - **로컬 자가배포 (`scripts/nerv-self-deploy.sh`)**: `nerv-post-prod` 스테이지의 `script` 모드(`detached = true`) 관문은 머지된 `main` 브랜치를 로컬에 반영한 뒤 GWT 콘솔 변경 시 `assembleConsole`을 실행하고 `nerv`·`nerv-web` 바이너리를 임시 경로에 빌드해 `nerv.prev` 백업 후 원자적 교체·OS 서비스 매니저(`launchd`/`systemd`) 독립 재시작·`/healthz` 헬스체크를 수행합니다. 결과는 `NERV_RECEIPT_PATH` 영수증 파일로 기록되어 재시작 후 자동 정산됩니다.
 - **셀프 호스티드 GitHub Actions 러너**: 비공개 저장소의 Actions 무료 분 한도와 무관하게 안정적으로 검증·배포하기 위해 `.github/workflows/*.yml`(`ci.yml`, `console-demo-pages.yml`, `release-notes.yml`, `release-tag.yml`)은 로컬 셀프 호스티드 러너에서 실행되며, 병렬 실행 충돌 방지를 위해 데모 스모크 서버는 임시(ephemeral) localhost 포트를 동적 할당합니다.
+
+### 9.1 GitHub Actions 등 외부 CI에서 HMAC 서명 웹훅으로 케이스 생성 트리거
+
+별도 콘솔 세션 토큰 없이도, 커넥터(`[integrations.<name>]`)에 설정된 `webhook_secret_env`의 HMAC-SHA256 서명만으로 케이스를 생성하고 자율 수행을 시작할 수 있습니다.
+
+- **엔드포인트**: `POST /webhooks/<connector-name>/cases` (또는 `POST /webhooks/<connector-name>` + 헤더 `X-Nerv-Event: case.create`)
+- **인증 및 방어**:
+  - `X-Nerv-Signature-256: sha256=<hex>` (또는 `X-Hub-Signature-256`) 상수 시간 검증 (`webhook_secret_env` 미설정 시 fail-closed 거절)
+  - 선택 헤더 `X-Nerv-Timestamp`(±300초 윈도우), `X-Nerv-Delivery`(영속 리플레이 방지)
+  - 커넥터에 연결되지 않은 `workspace_id` 또는 커넥터와 다른 `zone` 요청은 `403 Forbidden`으로 차단
+- **요청 JSON 필드**:
+  - `goal` *(필수)*: 케이스 목표
+  - `details` *(선택)*: 상세 요구사항/실패 로그
+  - `workspace_id` *(선택)*: 커넥터가 단일 워크스페이스에 속한 경우 생략 시 자동 해석
+  - `zone` *(선택)*: 생략 시 커넥터 기본 구역 적용 (다른 구역 지정 불가)
+  - `assigned_seat` *(선택)*: 생략 시 워크스페이스 내 활성 에이전트 자동 추천 배속
+  - `auto_investigate` *(선택, 기본 `true`)*: `true`이면 케이스 생성 즉시 자율 수행(또는 좌석 대기열 적재) 시작
+  - `external_ref` *(선택)*: GitHub Actions 실행 URL 또는 커밋 SHA 등 외부 참조
+  - `idempotency_key` *(선택)*: 동일 키 재호출 시 중복 생성하지 않고 기존 케이스를 `200 OK`(`created: false`)로 반환
+
+```yaml
+- name: Trigger NERV case on failure
+  if: failure()
+  env:
+    NERV_WEBHOOK_URL: http://127.0.0.1:8080/webhooks/github-nerv/cases
+    NERV_WEBHOOK_SECRET: ${{ secrets.NERV_WEBHOOK_SECRET }}
+  run: |
+    PAYLOAD=$(jq -nc \
+      --arg goal "CI 실패 분석: ${{ github.workflow }} #${{ github.run_number }}" \
+      --arg details "Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}\nSHA: ${{ github.sha }}" \
+      --arg ref "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" \
+      --arg idem "gha-${{ github.run_id }}-${{ github.run_attempt }}" \
+      '{goal:$goal, details:$details, external_ref:$ref, idempotency_key:$idem, auto_investigate:true}')
+    SIG="sha256=$(printf '%s' "$PAYLOAD" | openssl dgst -sha256 -hmac "$NERV_WEBHOOK_SECRET" -hex | awk '{print $NF}')"
+    TS="$(date +%s)"
+    curl -fsS -X POST "$NERV_WEBHOOK_URL" \
+      -H "Content-Type: application/json" \
+      -H "X-Nerv-Signature-256: $SIG" \
+      -H "X-Nerv-Timestamp: $TS" \
+      -H "X-Nerv-Delivery: gha-${{ github.run_id }}-${{ github.run_attempt }}" \
+      -d "$PAYLOAD"
+```

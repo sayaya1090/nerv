@@ -158,6 +158,7 @@ type Service struct {
 	evidenceMu            sync.Mutex
 	memEvidenceTokens     map[string]storedEvidenceToken
 	memWebhookNonces      map[string]webhookReplayEntry
+	memWebhookCaseIdem    map[string]webhookCaseIdemEntry
 	harnessSessMu         sync.Mutex
 	harnessFileCache      map[string]cachedHarnessFileMeta
 	harnessListCache      map[string]cachedHarnessSessionList
@@ -224,6 +225,7 @@ func NewService(store port.LedgerStore, declass port.Declassifier) *Service {
 		activeRuns:          make(map[string]activeRunEntry),
 		memEvidenceTokens:   make(map[string]storedEvidenceToken),
 		memWebhookNonces:    make(map[string]webhookReplayEntry),
+		memWebhookCaseIdem:  make(map[string]webhookCaseIdemEntry),
 		harnessFileCache:    make(map[string]cachedHarnessFileMeta),
 		harnessListCache:    make(map[string]cachedHarnessSessionList),
 		endpointAuthAvailable: func(ep zone.EndpointProfile) bool {

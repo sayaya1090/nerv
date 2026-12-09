@@ -567,6 +567,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/connectors", s.handleConnectors)
 	s.mux.HandleFunc("POST /api/connectors/{name}/sync", s.handleConnectorSync)
 	s.mux.HandleFunc("POST /webhooks/{name}", s.handleExternalWebhook)
+	s.mux.HandleFunc("POST /webhooks/{name}/cases", s.handleExternalCaseWebhook)
 	s.mux.HandleFunc("GET /api/telemetry/usage", s.handleTelemetryUsage)
 	s.mux.HandleFunc("GET /api/agents", s.handleAgents)
 	s.mux.HandleFunc("POST /api/scheduler/run", s.handleSchedulerRun)
@@ -1249,6 +1250,10 @@ func (s *Server) handleConnectorSync(w http.ResponseWriter, r *http.Request) {
 // strictly via constant-time HMAC-SHA256 (`X-Hub-Signature-256` / `X-Nerv-Signature-256`) before ingesting
 // Thin Governance Envelopes into the connector's target security Zone.
 func (s *Server) handleExternalWebhook(w http.ResponseWriter, r *http.Request) {
+	if strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Nerv-Event")), "case.create") {
+		s.handleExternalCaseWebhook(w, r)
+		return
+	}
 	name := strings.TrimSpace(r.PathValue("name"))
 	if name == "" {
 		writeJSONError(w, http.StatusBadRequest, "missing connector name")
@@ -1275,6 +1280,46 @@ func (s *Server) handleExternalWebhook(w http.ResponseWriter, r *http.Request) {
 		s.broadcastSSE(zone.Open)
 	}
 	writeNoStoreJSON(w, http.StatusOK, sum)
+}
+
+// handleExternalCaseWebhook authenticates inbound CI/automation case-creation webhooks
+// strictly via constant-time HMAC-SHA256 (`X-Nerv-Signature-256` / `X-Hub-Signature-256`)
+// against the connector's `webhook_secret_env`, enforces workspace/zone boundaries and
+// idempotency_key deduplication, and optionally kicks off autonomous investigation.
+func (s *Server) handleExternalCaseWebhook(w http.ResponseWriter, r *http.Request) {
+	name := strings.TrimSpace(r.PathValue("name"))
+	if name == "" {
+		writeJSONError(w, http.StatusBadRequest, "missing connector name")
+		return
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
+	if err != nil {
+		writeJSONError(w, http.StatusRequestEntityTooLarge, "webhook payload exceeds 1MiB limit")
+		return
+	}
+	headers := make(map[string]string, len(r.Header))
+	for k, vals := range r.Header {
+		if len(vals) > 0 {
+			headers[k] = vals[0]
+		}
+	}
+	res, err := s.svc.HandleExternalCaseWebhook(r.Context(), name, headers, body)
+	if err != nil {
+		writeConnectorError(w, err)
+		return
+	}
+	if res.Created {
+		if res.AutoInvestigate && res.Case != nil {
+			s.startAutoInvestigationIfIdle(res.Case.ID)
+		}
+		s.broadcastSSE(zone.Secure)
+		if res.Case != nil && res.Case.Zone == zone.Open {
+			s.broadcastSSE(zone.Open)
+		}
+		writeNoStoreJSON(w, http.StatusCreated, res)
+		return
+	}
+	writeNoStoreJSON(w, http.StatusOK, res)
 }
 
 const maxWebJSONBodyBytes = 1 << 20 // 1 MiB
@@ -1353,6 +1398,15 @@ func writeConnectorError(w http.ResponseWriter, err error) {
 		errors.Is(err, app.ErrCrossZoneIDCollision):
 		status = http.StatusForbidden
 		msg = "blocked by deployment_tier or zone isolation policy"
+	case errors.Is(err, app.ErrWebhookWorkspaceForbidden):
+		status = http.StatusForbidden
+		msg = "connector is not bound to the requested workspace"
+	case errors.Is(err, app.ErrWebhookZoneForbidden):
+		status = http.StatusForbidden
+		msg = "connector is not allowed to create cases in the requested zone"
+	case errors.Is(err, app.ErrWebhookCaseInvalidPayload):
+		status = http.StatusBadRequest
+		msg = err.Error()
 	}
 	writeJSONError(w, status, msg)
 }

@@ -273,7 +273,7 @@ func TestSurfaceRegistryCompletenessAndAuthInvariants(t *testing.T) {
 		"ProvisionSeat": true, "RetireSeat": true, "SwitchSeatRouting": true, "RecordDelegateStatus": true,
 		"RecordFeedback": true, "OpenIssue": true, "PlanRelease": true, "UpdateReleaseMilestone": true,
 		"RequestDeployApproval": true, "RequestDeployApprovalWithCandidate": true, "RequestMilestoneWaive": true, "DeployRelease": true, "RollbackRelease": true,
-		"PullExternalConnector": true, "PushExternalGovernanceStatus": true, "HandleExternalWebhook": true, "IngestExternalItems": true,
+		"PullExternalConnector": true, "PushExternalGovernanceStatus": true, "HandleExternalWebhook": true, "HandleExternalCaseWebhook": true, "IngestExternalItems": true,
 		"TriggerDreamConsolidation": true, "RunDreamConsolidation": true, "TriageStaleArtifacts": true, "PropagateUpstreamArtifactSupersede": true,
 		"RequestDeclassification": true, "ResolveDecision": true, "ResolveDecisionVerified": true,
 		"RequestPactRatification": true, "RatifyPact": true, "RatifyPactWithDecision": true,
