@@ -668,7 +668,12 @@ final class ReleaseProjects {
                     String otName = str(ot, "name").trim();
                     String otEnv = str(ot, "default_environment").trim();
                     HTMLElement chip = add(chipSet, "md-filter-chip", "");
-                    String lbl = (otName.isEmpty() ? otId : otName) + " (" + otId + (otEnv.isEmpty() ? "" : " / " + otEnv) + ")";
+                    String lbl;
+                    if (otName.isEmpty() || otName.equalsIgnoreCase(otId)) {
+                        lbl = otId + (otEnv.isEmpty() ? "" : " (" + otEnv + ")");
+                    } else {
+                        lbl = otName + " (" + otId + (otEnv.isEmpty() ? "" : " / " + otEnv) + ")";
+                    }
                     chip.setAttribute("label", lbl);
                     chip.setAttribute("data-value", otId);
                     if (selectedUpstreams.contains(otId)) chip.setAttribute("selected", "");

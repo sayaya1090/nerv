@@ -543,6 +543,25 @@
     const dlg = $("confirm");
     if (dlg.open) dlg.close();
   }
+  function formatNamedId(name, id) {
+    const cleanName = String(name || "").trim();
+    const cleanId = String(id || "").trim();
+    if (!cleanName) return cleanId;
+    if (!cleanId) return cleanName;
+    if (cleanName.toLowerCase() === cleanId.toLowerCase()) return cleanName;
+    if (cleanName.toLowerCase().includes("(" + cleanId.toLowerCase() + ")")) return cleanName;
+    return `${cleanName} (${cleanId})`;
+  }
+  function formatConfirmBody(headerId, actionPrefix, label) {
+    const hid = String(headerId || "").trim();
+    const prefix = String(actionPrefix || "");
+    const cleanLabel = String(label || "").trim();
+    if (!cleanLabel) return hid ? `${prefix}${hid}` : prefix.trim();
+    if (!hid || cleanLabel.toLowerCase().includes(hid.toLowerCase())) {
+      return `${prefix}${cleanLabel}`;
+    }
+    return `${hid}\n${prefix}${cleanLabel}`;
+  }
   function openConfirm(titleKey, titleFallback, applyKey, applyFallback) {
     stopConfirmProgress();
     const dlg = $("confirm");
@@ -1400,7 +1419,7 @@
   function prune(seatId,seatZone,entryId,label) {
     if (submitting || pending || !manager) return;
     pending={kind:"prune", seatId, seatZone:seatZone||zone, entryId};
-    $("confirm-body").textContent=seatId+" / "+entryId+"\n"+t("shell.confirm.prune","업무 지침·기록 항목을 삭제합니다: ")+label;
+    $("confirm-body").textContent=formatConfirmBody(seatId+" / "+entryId, t("shell.confirm.prune","업무 지침·기록 항목을 삭제합니다: "), label);
     openConfirm("shell.confirm.prune_title", "업무 지침·기록 원칙 삭제", "shell.apply.prune", "원칙 삭제");
   }
   function deleteSeat(seatId,seatZone) {
@@ -1413,7 +1432,7 @@
     if (submitting || pending || (!manager && workspaceRole !== "admin") || zone!=="secure") return;
     const pid = String(projectId || "").trim();
     if (!pid) return;
-    const display = String(label || "").trim() ? `${label} (${pid})` : pid;
+    const display = formatNamedId(label, pid);
     pending={kind:"delete_project", projectId:pid};
     $("confirm-body").textContent=t("shell.confirm.delete_project","배포 대상을 삭제합니다: ")+display;
     openConfirm("shell.confirm.delete_project_title", "배포 대상 삭제", "shell.apply.delete_project", "배포 대상 삭제");
@@ -1421,7 +1440,7 @@
   function deployRelease(releaseId,label,stageId) {
     if (submitting || pending || (!manager && !["admin","operator"].includes(workspaceRole)) || zone!=="secure") return;
     pending={kind:"deploy", releaseId, stageId: String(stageId || "").trim()};
-    $("confirm-body").textContent=releaseId+"\n"+t("shell.confirm.deploy","배포를 실행합니다: ")+label;
+    $("confirm-body").textContent=formatConfirmBody(releaseId, t("shell.confirm.deploy","배포를 실행합니다: "), label);
     openConfirm("shell.confirm.deploy_title", "배포 실행 확인", "shell.apply.deploy", "배포 실행");
   }
   function mergeReleasePRs(releaseId, prNumber, repo, mergeMethod, label) {
@@ -1430,7 +1449,11 @@
     const method = String(mergeMethod || "squash").trim() || "squash";
     pending = {kind:"merge_release_prs", releaseId, prNumber: num, repo, mergeMethod: method};
     const scope = num > 0 ? (repo + "#" + num) : t("releases.prMergeAllScope", "포함된 모든 Open PR");
-    $("confirm-body").textContent = releaseId + "\n" + scope + " (" + method + ") — " + (label || "") + "\n" + t("shell.confirm.merge_prs_desc", "Merge 완료 후 최신 커밋 SHA로 candidate_sha를 자동 갱신합니다.");
+    const cleanLabel = String(label || "").trim();
+    const detailLine = cleanLabel && cleanLabel !== scope
+      ? `${scope} (${method}) — ${cleanLabel}`
+      : `${scope} (${method})`;
+    $("confirm-body").textContent = releaseId + "\n" + detailLine + "\n" + t("shell.confirm.merge_prs_desc", "Merge 완료 후 최신 커밋 SHA로 candidate_sha를 자동 갱신합니다.");
     openConfirm("shell.confirm.merge_prs_title", "릴리즈 PR Merge 확인", "shell.apply.merge_prs", "PR Merge 실행");
   }
   function resolveCaseConflict(caseId, label) {
@@ -1454,7 +1477,7 @@
   function rollbackRelease(releaseId,label) {
     if (submitting || pending || (!manager && workspaceRole !== "admin") || zone!=="secure") return;
     pending={kind:"rollback", releaseId, reason:t("shell.rollback.defaultReason", "운영 콘솔 긴급 Rollback")};
-    $("confirm-body").textContent=releaseId+"\n"+t("shell.confirm.rollback","배포된 릴리즈를 롤백합니다: ")+label;
+    $("confirm-body").textContent=formatConfirmBody(releaseId, t("shell.confirm.rollback","배포된 릴리즈를 Rollback합니다: "), label);
     openConfirm("shell.confirm.rollback_title", "긴급 롤백 확인", "shell.apply.rollback", "롤백 실행");
   }
   const managerActionQueue = [];
@@ -1858,7 +1881,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   function deleteWorkspaceProject(project, scope) {
     if (submitting || pending || !project?.project_id) return;
     const pid = String(project.project_id).trim();
-    const display = project.name ? `${project.name} (${pid})` : pid;
+    const display = formatNamedId(project.name, pid);
     pending = {kind: "delete_workspace_project", projectId: pid, scope};
     $("confirm-body").textContent = t("projects.confirmDelete", "프로젝트를 삭제할까요?") + "\n" + display;
     openConfirm("projects.delete", "프로젝트 삭제", "projects.delete", "프로젝트 삭제");
@@ -2086,7 +2109,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       const getTargets = makeChipSection(
         "wp-targets",
         t("releases.tab.projects", "배포 대상"),
-        availableTargets.map(target => [target.project_id, `${target.name || target.project_id} (${target.repo_id})`]),
+        availableTargets.map(target => [target.project_id, formatNamedId(target.name || target.project_id, target.repo_id)]),
         p?.deployment_targets,
         t("projects.targetsEmpty", "선택 가능한 배포 대상이 없습니다."),
         assignedOtherNote.length
@@ -2290,7 +2313,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         });
         addMetaRow(t("releases.tab.projects", "배포 대상"), p.deployment_targets || [], (list, tid) => {
           const tgt = targetById.get(tid);
-          const text = tgt ? `${tgt.name || tid} (${tgt.repo_id})` : tid;
+          const text = tgt ? formatNamedId(tgt.name || tid, tgt.repo_id) : tid;
           add(list, "span", text, "wp-tag");
         });
         if ((p.resources || []).length) {
@@ -3847,7 +3870,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const titleEl = $("dock-drawer-seat");
     if (!titleEl) return;
     const selected = dockSeats.find(s => s.seat_id === dockSeatId);
-    titleEl.textContent = selected ? `${selected.name || selected.seat_id} (${selected.seat_id})` : "에이전트 대화";
+    titleEl.textContent = selected ? formatNamedId(selected.name, selected.seat_id) : t("shell.dock.title", "에이전트 대화");
   }
 
   async function refreshDockSeats({incremental = false} = {}) {

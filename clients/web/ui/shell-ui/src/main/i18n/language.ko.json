@@ -358,5 +358,6 @@
   "shell.mermaid.close": "닫기",
   "shell.mermaid.viewCode": "코드 보기",
   "shell.mermaid.rendering": "다이어그램을 렌더링하는 중...",
-  "shell.mermaid.viewDiagram": "다이어그램 보기"
+  "shell.mermaid.viewDiagram": "다이어그램 보기",
+  "shell.dock.title": "에이전트 대화"
 }
