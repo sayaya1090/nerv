@@ -86,6 +86,12 @@ func (w *WebhookConnector) FetchOpenItems(ctx context.Context) ([]port.ExternalI
 	return w.parsePayload(raw)
 }
 
+// VerifyWebhookSignature verifies `X-Nerv-Signature-256` or `X-Hub-Signature-256`
+// against `os.Getenv(webhook_secret_env)` (fail-closed) for generic inbound triggers.
+func (w *WebhookConnector) VerifyWebhookSignature(headers map[string]string, body []byte) error {
+	return verifyConnectorHMAC(w.prof.WebhookSecretEnv, headers, body)
+}
+
 // VerifyAndParseWebhook verifies `X-Nerv-Signature-256` (or `X-Hub-Signature-256`) HMAC-SHA256
 // and parses either generic NERV envelope JSON or Jira issue webhook JSON.
 func (w *WebhookConnector) VerifyAndParseWebhook(headers map[string]string, body []byte) ([]port.ExternalIssueEnvelope, []port.ExternalPREnvelope, error) {

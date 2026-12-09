@@ -133,6 +133,12 @@ func (ic *IncidentConnector) FetchOpenItems(ctx context.Context) ([]port.Externa
 	return out, nil, nil
 }
 
+// VerifyWebhookSignature verifies `X-Nerv-Signature-256` or `X-Hub-Signature-256`
+// against `os.Getenv(webhook_secret_env)` (fail-closed) for generic inbound triggers.
+func (ic *IncidentConnector) VerifyWebhookSignature(headers map[string]string, body []byte) error {
+	return verifyConnectorHMAC(ic.prof.WebhookSecretEnv, headers, body)
+}
+
 // VerifyAndParseWebhook verifies `Sentry-Hook-Signature` or `X-Nerv-Signature-256` (constant-time HMAC-SHA256)
 // fail-closed, and parses Sentry issue alerts or Alertmanager v4 webhook payloads.
 func (ic *IncidentConnector) VerifyAndParseWebhook(headers map[string]string, body []byte) ([]port.ExternalIssueEnvelope, []port.ExternalPREnvelope, error) {

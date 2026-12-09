@@ -169,6 +169,12 @@ func (g *GitLabConnector) FetchOpenItems(ctx context.Context) ([]port.ExternalIs
 	return issues, prs, nil
 }
 
+// VerifyWebhookSignature verifies `X-Nerv-Signature-256` or `X-Hub-Signature-256`
+// against `os.Getenv(webhook_secret_env)` (fail-closed) for generic inbound triggers.
+func (g *GitLabConnector) VerifyWebhookSignature(headers map[string]string, body []byte) error {
+	return verifyConnectorHMAC(g.prof.WebhookSecretEnv, headers, body)
+}
+
 // VerifyAndParseWebhook verifies `X-Gitlab-Token` (constant-time) or `X-Nerv-Signature-256` (HMAC-SHA256)
 // fail-closed, and parses GitLab `Issue Hook` and `Merge Request Hook` payloads.
 func (g *GitLabConnector) VerifyAndParseWebhook(headers map[string]string, body []byte) ([]port.ExternalIssueEnvelope, []port.ExternalPREnvelope, error) {

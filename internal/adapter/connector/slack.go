@@ -59,6 +59,12 @@ func (sc *SlackConnector) FetchOpenItems(context.Context) ([]port.ExternalIssueE
 	return nil, nil, nil
 }
 
+// VerifyWebhookSignature verifies `X-Nerv-Signature-256` or `X-Hub-Signature-256`
+// against `os.Getenv(webhook_secret_env)` (fail-closed) for generic inbound triggers.
+func (sc *SlackConnector) VerifyWebhookSignature(headers map[string]string, body []byte) error {
+	return verifyConnectorHMAC(sc.prof.WebhookSecretEnv, headers, body)
+}
+
 // VerifyAndParseWebhook verifies Slack's `X-Slack-Signature` (`v0=<hex>`) and `X-Slack-Request-Timestamp`
 // (5-minute replay-attack window) against `webhook_secret_env` fail-closed.
 func (sc *SlackConnector) VerifyAndParseWebhook(headers map[string]string, body []byte) ([]port.ExternalIssueEnvelope, []port.ExternalPREnvelope, error) {
