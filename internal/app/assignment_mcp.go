@@ -184,6 +184,12 @@ func (g *peerGroup) worktreeTool(ctx context.Context, method string) (any, error
 	} else {
 		g.closedTreeHash = ""
 	}
+	g.svc.activeRunsMu.Lock()
+	if run, ok := g.svc.activeRuns[g.runID]; ok {
+		run.worktreeClosed = method == "close_worktree"
+		g.svc.activeRuns[g.runID] = run
+	}
+	g.svc.activeRunsMu.Unlock()
 	return map[string]string{"status": status, "case_id": g.c.ID, "worktree": g.cell.Path, "workdir": dir, "branch": g.cell.Branch, "base": g.cell.BaseSHA}, nil
 }
 
