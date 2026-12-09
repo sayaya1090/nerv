@@ -45,6 +45,7 @@ public final class Host {
     public static native void resolveCaseConflict(String caseId, String label);
     public static native void rollbackRelease(String releaseId, String label);
     public static native void archiveRelease(String releaseId, boolean archived);
+    public static native void archiveReleasesBatch(String releaseIdsCsv);
     public static native void exportRetro(String caseId, String label);
     public static native void publishCaseReport(String caseId, String provider, String target);
     public static native void publishReleaseDoc(String releaseId, String provider, String target);

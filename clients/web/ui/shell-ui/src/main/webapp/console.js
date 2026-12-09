@@ -530,6 +530,7 @@
     };
     if (applyLabel) {
       if (kind === "merge_release_prs") applyLabel.textContent = t("shell.progress.merging_prs", "PR 머지 중…");
+      else if (kind === "archive_releases_batch") applyLabel.textContent = t("shell.progress.archiving_batch", "일괄 아카이브 중…");
       else if (kind === "deploy") applyLabel.textContent = t("shell.progress.deploying", "배포 진행 중…");
       else if (kind === "rollback") applyLabel.textContent = t("shell.progress.rolling_back", "롤백 진행 중…");
       else applyLabel.textContent = t("shell.progress.working", "진행 중…");
@@ -2809,6 +2810,18 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         : t("shell.done.release_unarchived", "릴리즈({id}) 아카이브를 해제했습니다.", {id: rid})
     });
   }
+  function archiveReleasesBatch(releaseIdsCsv) {
+    const ids = String(releaseIdsCsv || "").split(",").map(s => s.trim()).filter(Boolean);
+    if (ids.length === 0) return;
+    if (ids.length === 1) return archiveRelease(ids[0], true);
+    pending = {kind: "archive_releases_batch", releaseIds: ids};
+    $("confirm-body").textContent = t(
+      "shell.confirm.archive_releases_batch",
+      "릴리즈 {count}건({list})을 순차 아카이브하고 연결된 케이스·이슈·피드백을 함께 정리합니다.",
+      {count: ids.length, list: ids.slice(0, 4).join(", ") + (ids.length > 4 ? " 외 " + (ids.length - 4) + "건" : "")}
+    );
+    openConfirm("shell.confirm.archive_batch.title", "릴리즈 일괄 아카이브", "shell.confirm.archive_batch.apply", "일괄 아카이브");
+  }
   function archiveCompletedCases() {
     return postManagerAction("/api/cases/archive-completed", {zone: String(zone || "secure")}, {
       caseWork: true,
@@ -2965,6 +2978,32 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         const body = action.stageId ? {stage_id: action.stageId} : {};
         const result=await request("/api/releases/"+encodeURIComponent(action.releaseId)+"/deploy",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
         if (current===epoch) {await refresh(); if(current===epoch) showNotice(result.released === false ? t("releases.deploying","배포 반영 확인 중") : (action.stageId ? t("shell.done.deploy_stage","스테이지 배포를 완료했습니다 ({id} / {stage}).",{id:action.releaseId, stage:action.stageId}) : t("shell.done.deploy","릴리즈 배포를 기록했습니다 ({id}).",{id:action.releaseId})), false, true, "success");}
+      } else if (action.kind==="archive_releases_batch") {
+        const ids = Array.isArray(action.releaseIds) ? action.releaseIds : [];
+        const total = ids.length;
+        updateConfirmProgress(0, total, t("shell.progress.archive_batch_start", "릴리즈 {count}건 일괄 아카이브 준비 중…", {count: total}));
+        let archivedCount = 0;
+        for (let idx = 0; idx < total; idx++) {
+          const rid = ids[idx];
+          updateConfirmProgress(idx, total, t("shell.progress.archive_batch_item", "{id} 아카이브 중…", {id: rid}));
+          await request("/api/releases/" + encodeURIComponent(rid) + "/archive", {
+            method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({archived: true})
+          });
+          archivedCount++;
+          updateConfirmProgress(archivedCount, total, t("shell.progress.archive_batch_item_done", "{id} 아카이브 완료", {id: rid}));
+        }
+        try {
+          const raw = localStorage.getItem("nerv.archivedReleases") || "";
+          const set = new Set(raw.split(",").map(s => s.trim()).filter(Boolean));
+          ids.forEach(id => set.add(id));
+          localStorage.setItem("nerv.archivedReleases", Array.from(set).join(","));
+        } catch { /* ignore storage errors */ }
+        if (current===epoch) {
+          await refresh();
+          if (current===epoch) showNotice(t("shell.done.release_archived_batch", "릴리즈 {count}건을 일괄 아카이브했습니다.", {count: archivedCount}), false, true, "success");
+        }
       } else if (action.kind==="merge_release_prs") {
         const body = {merge_method: action.mergeMethod || "squash"};
         if (action.prNumber > 0) { body.pr_number = action.prNumber; body.repo = action.repo; }
@@ -6237,7 +6276,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     getHazardBar: getScanline,
     setHazardBar: setScanline,
     syncPreferenceControls: applyStaticLabels,
-    resolve, resolveQuick, resolveDirective, prune, deployRelease, deployReleaseStage: deployRelease, mergeReleasePRs, resolveCaseConflict, rollbackRelease, archiveRelease,
+    resolve, resolveQuick, resolveDirective, prune, deployRelease, deployReleaseStage: deployRelease, mergeReleasePRs, resolveCaseConflict, rollbackRelease, archiveRelease, archiveReleasesBatch,
     exportRetro, publishCaseReport, publishReleaseDoc,
     startReleaseTests:id=>postManagerAction("/api/releases/"+encodeURIComponent(id)+"/tests",{},{
       workspaceCreate:Boolean(workspaceID),
