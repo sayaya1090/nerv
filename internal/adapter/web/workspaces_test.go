@@ -786,3 +786,104 @@ func TestWorkspaceInboxAndBadgeIsolation(t *testing.T) {
 		t.Fatalf("node-wide /api/inbox remote_requests = %+v, want 2 handoffs", nodeRemote)
 	}
 }
+
+func TestWorkspaceCaseAutoRecommendsSeatAndStartsAutonomousSolve(t *testing.T) {
+	ctx := t.Context()
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ep := zone.EndpointProfile{Name: "local", Zone: zone.Secure, BaseURL: "http://127.0.0.1:11434/v1", ApprovedForSecure: true}
+	dispatched := make(chan port.ExecuteRequest, 8)
+	del := &wsAutoCaseDelegate{
+		onExec: func(req port.ExecuteRequest) {
+			dispatched <- req
+		},
+	}
+	svc := app.NewService(st, declass.New()).
+		WithEndpoints([]zone.EndpointProfile{ep}).
+		WithExecutionEngine(&wsNoopCellProvider{root: t.TempDir()}, nil, map[string]port.DelegateAdapter{"codex": del})
+	for _, id := range []string{"agy", "api-agent", "web-agent"} {
+		if err := svc.ProvisionSeat(ctx, archetype.Seat{
+			SeatID: id, Zone: zone.Secure, ArchetypeID: archetype.BackendDev, Delegate: "codex",
+			EndpointProfile: ep.Name, AllowedNamespaces: []string{"services/**"},
+		}, ep); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := svc.SaveTeamRoles(ctx, zone.Secure, app.TeamRoles{Text: "api-agent | api server\nweb-agent | web login layout"}); err != nil {
+		t.Fatal(err)
+	}
+	svc.WithWorkspaces(map[string]workspace.Workspace{
+		"nerv":  {ID: "nerv", Name: "NERV", Seats: []string{"agy"}, Repositories: []string{"nerv"}},
+		"multi": {ID: "multi", Name: "Multi", Seats: []string{"api-agent", "web-agent"}, Repositories: []string{"api", "web"}},
+		"empty": {ID: "empty", Name: "Empty", Seats: nil, Repositories: nil},
+	})
+	srv, err := NewServer(svc, st, Config{SessionToken: "mgr-tok", UserFile: filepath.Join(t.TempDir(), "users.json")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+
+	postCase := func(ws, body string) struct {
+		ID              string `json:"id"`
+		AssignedSeat    string `json:"assigned_seat"`
+		AssignedSession string `json:"assigned_session"`
+	} {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/cases?zone=secure", strings.NewReader(body))
+		req.Header.Set("X-Nerv-Token", "mgr-tok")
+		req.Header.Set("X-Nerv-Workspace", ws)
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, req)
+		if w.Code != http.StatusCreated {
+			t.Fatalf("POST /api/cases (ws=%s): %d %s", ws, w.Code, w.Body.String())
+		}
+		var out struct {
+			ID              string `json:"id"`
+			AssignedSeat    string `json:"assigned_seat"`
+			AssignedSession string `json:"assigned_session"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+
+	// 1. Single-seat workspace with empty assigned_seat ("자동 추천 좌석 배속") -> assigns agy & dispatches.
+	c1 := postCase("nerv", `{"goal":"auto assign single seat","assigned_seat":"","auto_investigate":true}`)
+	wantSess1 := workspace.SeatSessionID("nerv", "agy")
+	if c1.AssignedSeat != "agy" || c1.AssignedSession != wantSess1 {
+		t.Fatalf("single-seat auto assign: got seat=%q sess=%q, want agy / %q", c1.AssignedSeat, c1.AssignedSession, wantSess1)
+	}
+	select {
+	case execReq := <-dispatched:
+		if execReq.Task.Seat != "agy" || execReq.Task.SessionID != wantSess1 {
+			t.Fatalf("single-seat dispatch: got seat=%q sess=%q, want agy / %q", execReq.Task.Seat, execReq.Task.SessionID, wantSess1)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatalf("single-seat auto_investigate case %s never dispatched", c1.ID)
+	}
+
+	// 2. Multi-seat workspace with empty assigned_seat and R&R duty match -> picks web-agent within multi.
+	c2 := postCase("multi", `{"goal":"fix web login layout","assigned_seat":"","auto_investigate":true}`)
+	wantSess2 := workspace.SeatSessionID("multi", "web-agent")
+	if c2.AssignedSeat != "web-agent" || c2.AssignedSession != wantSess2 {
+		t.Fatalf("multi-seat auto assign: got seat=%q sess=%q, want web-agent / %q", c2.AssignedSeat, c2.AssignedSession, wantSess2)
+	}
+	select {
+	case execReq := <-dispatched:
+		if execReq.Task.Seat != "web-agent" || execReq.Task.SessionID != wantSess2 {
+			t.Fatalf("multi-seat dispatch: got seat=%q sess=%q, want web-agent / %q", execReq.Task.Seat, execReq.Task.SessionID, wantSess2)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatalf("multi-seat auto_investigate case %s never dispatched", c2.ID)
+	}
+
+	// 3. Workspace with no assigned seats must NOT leak seats from other workspaces.
+	c3 := postCase("empty", `{"goal":"no seats here","assigned_seat":"","auto_investigate":true}`)
+	if c3.AssignedSeat != "" {
+		t.Fatalf("empty workspace leaked seat %q from another workspace", c3.AssignedSeat)
+	}
+}
