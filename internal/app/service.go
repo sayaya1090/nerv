@@ -154,6 +154,7 @@ type Service struct {
 	residentRevision      map[zone.Zone]uint64
 	runtimeNotifyMu       sync.Mutex
 	runtimeNotifyHooks    []func(zone.Zone)
+	uiGuideHooks          []func(UIGuideEvent)
 	evidenceMu            sync.Mutex
 	memEvidenceTokens     map[string]storedEvidenceToken
 	memWebhookNonces      map[string]webhookReplayEntry
@@ -434,6 +435,29 @@ func (s *Service) ResidentSessions(reader zone.Zone) map[string][]string {
 		slices.Sort(ids)
 	}
 	return out
+}
+
+// AddUIGuideHook registers a listener invoked immediately when an agent queues
+// interactive UI guidance commands via nerv_ui_guide.
+func (s *Service) AddUIGuideHook(fn func(UIGuideEvent)) {
+	if fn == nil {
+		return
+	}
+	s.runtimeNotifyMu.Lock()
+	s.uiGuideHooks = append(s.uiGuideHooks, fn)
+	s.runtimeNotifyMu.Unlock()
+}
+
+func (s *Service) emitUIGuide(ev UIGuideEvent) {
+	if len(ev.Commands) == 0 {
+		return
+	}
+	s.runtimeNotifyMu.Lock()
+	hooks := slices.Clone(s.uiGuideHooks)
+	s.runtimeNotifyMu.Unlock()
+	for _, fn := range hooks {
+		fn(ev)
+	}
 }
 
 func (s *Service) CloseWorkers() {

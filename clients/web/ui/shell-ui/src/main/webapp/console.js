@@ -779,6 +779,8 @@
   let dockGuideSeq = 0;
   let dockFilledPath = "";
   const executedDockGuideKeys = new Set();
+  const executedDockGuideCounts = new Map();
+  let dockGuideLiveChain = Promise.resolve();
   function go(path) {
     if (!zone) return Promise.resolve();
     dockFilledPath = "";
@@ -1237,6 +1239,10 @@
             }
             if (m.type === "operation.progress") {
               receiveOperationProgress(m);
+              return;
+            }
+            if (m.type === "dock.ui_guide") {
+              receiveDockUIGuide(m);
               return;
             }
             if (m.type === "stream.output" && Array.isArray(m.tails)) {
@@ -4522,22 +4528,93 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     return s;
   }
 
+  function recordDockGuideKey(key) {
+    if (!key) return;
+    executedDockGuideKeys.add(key);
+    if (executedDockGuideKeys.size > 400) {
+      const oldest = executedDockGuideKeys.values().next().value;
+      if (oldest) executedDockGuideKeys.delete(oldest);
+    }
+  }
+
+  function getExecutedDockGuideCount(keys) {
+    let maxCount = 0;
+    for (const k of keys) {
+      if (!k) continue;
+      const n = executedDockGuideCounts.get(k) || 0;
+      if (n > maxCount) maxCount = n;
+    }
+    return maxCount;
+  }
+
+  function setExecutedDockGuideCount(keys, count) {
+    for (const k of keys) {
+      if (!k) continue;
+      const prev = executedDockGuideCounts.get(k) || 0;
+      if (count > prev) {
+        executedDockGuideCounts.set(k, count);
+        if (executedDockGuideCounts.size > 400) {
+          const oldest = executedDockGuideCounts.keys().next().value;
+          if (oldest) executedDockGuideCounts.delete(oldest);
+        }
+      }
+    }
+  }
+
+  function receiveDockUIGuide(ev) {
+    if (!ev || !Array.isArray(ev.commands) || ev.commands.length === 0) return false;
+    if (String(ev.workspace_id || "") !== String(workspaceID || "")) return false;
+    const seatId = String(ev.seat_id || "").trim();
+    if (!seatId || seatId !== dockSeatId) return false;
+    const interactiveCmds = ev.commands.filter(c => c && c.type && c.type !== "diagram");
+    if (interactiveCmds.length === 0) return false;
+    const reqId = String(ev.request_id || "").trim();
+    const inqId = String(ev.inquiry_id || "").trim();
+    const seq = Number(ev.guide_seq) || 0;
+    const thread = getDockMessages(seatId);
+    const pendingMsg = thread.find(m => m && m.role === "assistant" && m.pending && (
+      (reqId && m.requestId === reqId) ||
+      (inqId && (m.inquiryId === inqId || m.liveRunId === inqId))
+    )) || thread.find(m => {
+      if (!m || m.role !== "assistant" || !m.pending) return false;
+      const sess = String(ev.session_id || "").trim();
+      if (!sess) return true;
+      return sess === dockPrivateSession || sess === dockSessionBySeat[seatId];
+    });
+    if (!pendingMsg) return false;
+    const keys = [reqId, inqId, String(pendingMsg.requestId || "").trim(), String(pendingMsg.inquiryId || "").trim()].filter(Boolean);
+    if (seq > 0) {
+      const batchAnchor = inqId || reqId || String(pendingMsg.requestId || "").trim();
+      const batchKey = batchAnchor ? `${batchAnchor}#seq:${seq}` : "";
+      if (batchKey && executedDockGuideKeys.has(batchKey)) return false;
+      if (batchKey) recordDockGuideKey(batchKey);
+    }
+    const nextCount = getExecutedDockGuideCount(keys) + interactiveCmds.length;
+    setExecutedDockGuideCount(keys, nextCount);
+    dockGuideLiveChain = dockGuideLiveChain
+      .then(() => executeDockUICommands(interactiveCmds))
+      .catch(() => {});
+    return true;
+  }
+
   function maybeExecuteDockUICommands(msg, requestPath = "") {
     if (!msg || !Array.isArray(msg.uiCommands) || msg.uiCommands.length === 0) return false;
-    const dedupKey = String(msg.inquiryId || msg.requestId || "").trim();
-    if (dedupKey && executedDockGuideKeys.has(dedupKey)) return false;
-    const hasExplicitNav = msg.uiCommands.some(c => c && c.type === "navigate" && c.path && String(c.path).startsWith("/"));
+    const interactiveCmds = msg.uiCommands.filter(c => c && c.type && c.type !== "diagram");
+    if (interactiveCmds.length === 0) return false;
+    const keys = [String(msg.inquiryId || "").trim(), String(msg.requestId || "").trim()].filter(Boolean);
+    if (keys.some(k => executedDockGuideKeys.has(k))) return false;
+    const alreadyExecuted = getExecutedDockGuideCount(keys);
+    const remaining = alreadyExecuted > 0 ? interactiveCmds.slice(alreadyExecuted) : interactiveCmds;
+    for (const k of keys) recordDockGuideKey(k);
+    setExecutedDockGuideCount(keys, interactiveCmds.length);
+    if (remaining.length === 0) return false;
+    const hasExplicitNav = remaining.some(c => c && c.type === "navigate" && c.path && String(c.path).startsWith("/"));
     if (!hasExplicitNav && requestPath && normalizeGuideNavPath(appPath()) !== normalizeGuideNavPath(requestPath)) {
       return false;
     }
-    if (dedupKey) {
-      executedDockGuideKeys.add(dedupKey);
-      if (executedDockGuideKeys.size > 200) {
-        const oldest = executedDockGuideKeys.values().next().value;
-        if (oldest) executedDockGuideKeys.delete(oldest);
-      }
-    }
-    executeDockUICommands(msg.uiCommands);
+    dockGuideLiveChain = dockGuideLiveChain
+      .then(() => executeDockUICommands(remaining))
+      .catch(() => {});
     return true;
   }
 

@@ -281,6 +281,9 @@ func NewServer(svc *app.Service, store port.LedgerStore, cfg Config) (*Server, e
 			s.wakeFeed(z, true)
 			s.drainIdleSeatQueues()
 		})
+		svc.AddUIGuideHook(func(ev app.UIGuideEvent) {
+			s.notifyDockUIGuide(ev)
+		})
 		s.startSeatQueueWatchdog()
 	}
 	s.registerRoutes()

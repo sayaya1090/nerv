@@ -264,6 +264,16 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 			if ticket.priv != privSecureManager && s.svc.HasWorkspaces() {
 				return
 			}
+			if event, ok := frame.(map[string]any); ok && event["type"] == "dock.ui_guide" {
+				wsID, _ := event["workspace_id"].(string)
+				sessionID, _ := event["session_id"].(string)
+				if wsID != "" {
+					continue
+				}
+				if strings.HasPrefix(sessionID, "dock-u-") && sessionID != ticket.dockSession {
+					continue
+				}
+			}
 			if env, ok := frame.(StreamEnvelope); ok {
 				if env.Seq <= cursors[env.Stream] {
 					continue
@@ -282,6 +292,22 @@ func (s *Server) workspaceStreamFrame(ctx context.Context, ticket streamTicket, 
 	if event, ok := frame.(map[string]any); ok && event["type"] == "operation.progress" {
 		wsID, _ := event["workspace_id"].(string)
 		if wsID == "" || wsID != ticket.workspace {
+			return nil
+		}
+		return event
+	}
+	if event, ok := frame.(map[string]any); ok && event["type"] == "dock.ui_guide" {
+		ws, exists := s.svc.Workspace(ticket.workspace)
+		if !exists {
+			return nil
+		}
+		wsID, _ := event["workspace_id"].(string)
+		seatID, _ := event["seat_id"].(string)
+		sessionID, _ := event["session_id"].(string)
+		if wsID == "" || wsID != ticket.workspace || !slices.Contains(ws.Seats, seatID) {
+			return nil
+		}
+		if !workspaceRunVisible(ws.ID, ticket.dockSession, wsID, sessionID, seatID, "") {
 			return nil
 		}
 		return event

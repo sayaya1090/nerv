@@ -887,3 +887,77 @@ func TestWorkspaceCaseAutoRecommendsSeatAndStartsAutonomousSolve(t *testing.T) {
 		t.Fatalf("empty workspace leaked seat %q from another workspace", c3.AssignedSeat)
 	}
 }
+
+func TestWorkspaceDockUIGuideStreamIsolation(t *testing.T) {
+	ctx := t.Context()
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := app.NewService(st, nil)
+	svc.WithWorkspaces(map[string]workspace.Workspace{
+		"alpha": {ID: "alpha", Name: "Alpha", Seats: []string{"seat-a"}},
+		"beta":  {ID: "beta", Name: "Beta", Seats: []string{"seat-b"}},
+	})
+	s, err := NewServer(svc, st, Config{SessionToken: "mgr-tok", UserFile: filepath.Join(t.TempDir(), "users.json")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	// Subscribe to secure feed and verify notifyDockUIGuide delivers immediately.
+	ch, unsub, err := s.subscribeStream(zone.Secure)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unsub()
+
+	ev := app.UIGuideEvent{
+		Zone:        zone.Secure,
+		WorkspaceID: "alpha",
+		SeatID:      "seat-a",
+		SessionID:   workspace.SeatSessionID("alpha", "seat-a"),
+		InquiryID:   "inq-1",
+		RequestID:   "req-1",
+		GuideSeq:    1,
+		Commands:    []app.UICommand{{Type: "navigate", Path: "/cases"}},
+	}
+	s.notifyDockUIGuide(ev)
+
+	var rawFrame any
+	select {
+	case rawFrame = <-ch:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for immediate dock.ui_guide frame")
+	}
+
+	// Same workspace + seat -> visible.
+	alphaTicket := streamTicket{zone: zone.Secure, workspace: "alpha", dockSession: "dock-u-alice"}
+	if got := s.workspaceStreamFrame(ctx, alphaTicket, rawFrame); got == nil {
+		t.Fatalf("expected alpha ticket to receive alpha dock.ui_guide frame")
+	}
+	// Different workspace -> blocked.
+	betaTicket := streamTicket{zone: zone.Secure, workspace: "beta", dockSession: "dock-u-bob"}
+	if got := s.workspaceStreamFrame(ctx, betaTicket, rawFrame); got != nil {
+		t.Fatalf("beta ticket leaked alpha dock.ui_guide frame: %+v", got)
+	}
+	// Private dock session isolation within the same workspace.
+	privFrame := map[string]any{
+		"type":         "dock.ui_guide",
+		"zone":         zone.Secure,
+		"workspace_id": "alpha",
+		"seat_id":      "seat-a",
+		"session_id":   "dock-u-bob",
+		"inquiry_id":   "inq-2",
+		"request_id":   "req-2",
+		"guide_seq":    1,
+		"commands":     []app.UICommand{{Type: "navigate", Path: "/settings"}},
+	}
+	if got := s.workspaceStreamFrame(ctx, alphaTicket, privFrame); got != nil {
+		t.Fatalf("alice ticket leaked bob private dock.ui_guide frame: %+v", got)
+	}
+	bobAlphaTicket := streamTicket{zone: zone.Secure, workspace: "alpha", dockSession: "dock-u-bob"}
+	if got := s.workspaceStreamFrame(ctx, bobAlphaTicket, privFrame); got == nil {
+		t.Fatalf("expected bob ticket to receive own private dock.ui_guide frame")
+	}
+}
