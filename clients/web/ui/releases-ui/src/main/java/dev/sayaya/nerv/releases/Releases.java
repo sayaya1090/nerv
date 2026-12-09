@@ -3091,6 +3091,11 @@ public class Releases implements EntryPoint {
         if (!unassignedReleases.isEmpty()) {
             stageReleases.put("__unassigned__", unassignedReleases);
         }
+        // Sort every stage's releases consistently newest-first (active non-archived first, then SemVer / date / ID desc)
+        // so both the top-3 chips and the history dropdown always follow a deterministic newest-first order.
+        for (List<JSONObject> stageList : stageReleases.values()) {
+            stageList.sort((a, b) -> compareReleasesNewestFirst(a, b, archivedIds));
+        }
 
         // Compute topological depth for each Stage using upstream_targets (cycle-safe).
         Map<String, Integer> stageDepth = new LinkedHashMap<>();
@@ -3244,7 +3249,7 @@ public class Releases implements EntryPoint {
 
                 // Live released freight & active candidate freight (stage-aware!)
                 JSONObject liveRow = findLatestReleasedForStage(rows, pid);
-                JSONObject activeRow = findFirstPendingForStage(rows, pid);
+                JSONObject activeRow = findFirstPendingForStage(rows, pid, archivedIds);
                 if (liveRow != null) {
                     JSONObject lr = obj(liveRow, "release");
                     HTMLElement fl = add(node, "div", "");
@@ -3428,20 +3433,20 @@ public class Releases implements EntryPoint {
                     }
                 }
                 if (selectedRow == null) {
-                    selectedRow = findFirstActive(selRows);
+                    selectedRow = findFirstActive(selRows, archivedIds);
                     if (selectedRow == null) selectedRow = selRows.get(0);
                     selectedGraphReleaseId = str(obj(selectedRow, "release"), "release_id");
                 }
 
                 if (selRows.size() > 1) {
-                    List<JSONObject> activeStripRows = new ArrayList<>();
-                    List<JSONObject> finishedStripRows = new ArrayList<>();
-                    for (JSONObject row : selRows) {
-                        String st = str(obj(row, "release"), "state");
-                        if ("released".equals(st) || "rolled_back".equals(st)) {
-                            finishedStripRows.add(row);
+                    final int maxChipCount = 3;
+                    List<JSONObject> chipRows = new ArrayList<>();
+                    List<JSONObject> dropdownRows = new ArrayList<>();
+                    for (int ri = 0; ri < selRows.size(); ri++) {
+                        if (ri < maxChipCount) {
+                            chipRows.add(selRows.get(ri));
                         } else {
-                            activeStripRows.add(row);
+                            dropdownRows.add(selRows.get(ri));
                         }
                     }
                     HTMLElement strip = add(detailBox, "div", "");
@@ -3489,25 +3494,25 @@ public class Releases implements EntryPoint {
                             refreshDetail[0].run();
                         });
                     };
-                    for (JSONObject row : activeStripRows) appendPill.accept(row);
-                    if (!activeStripRows.isEmpty() && finishedStripRows.size() > 2) {
-                        boolean selectedIsFinished = false;
-                        for (JSONObject fr : finishedStripRows) {
-                            if (selectedGraphReleaseId.equals(str(obj(fr, "release"), "release_id"))) {
-                                selectedIsFinished = true;
+                    for (JSONObject row : chipRows) appendPill.accept(row);
+                    if (!dropdownRows.isEmpty()) {
+                        boolean selectedInDropdown = false;
+                        for (JSONObject dr : dropdownRows) {
+                            if (selectedGraphReleaseId.equals(str(obj(dr, "release"), "release_id"))) {
+                                selectedInDropdown = true;
                                 break;
                             }
                         }
                         elemental2.dom.HTMLSelectElement histSel = (elemental2.dom.HTMLSelectElement) DomGlobal.document.createElement("select");
-                        histSel.className = "kargo-history-select" + (selectedIsFinished ? " is-selected" : "");
-                        histSel.setAttribute("aria-label", "종료된 과거 릴리즈 선택");
+                        histSel.className = "kargo-history-select" + (selectedInDropdown ? " is-selected" : "");
+                        histSel.setAttribute("aria-label", "이전 릴리즈 선택");
                         elemental2.dom.HTMLOptionElement ph = (elemental2.dom.HTMLOptionElement) DomGlobal.document.createElement("option");
                         ph.value = "";
-                        ph.textContent = "종료된 릴리즈 " + finishedStripRows.size() + "건…";
-                        ph.selected = !selectedIsFinished;
+                        ph.textContent = "이전 릴리즈 " + dropdownRows.size() + "건…";
+                        ph.selected = !selectedInDropdown;
                         histSel.appendChild(ph);
-                        for (JSONObject fr : finishedStripRows) {
-                            JSONObject r = obj(fr, "release");
+                        for (JSONObject dr : dropdownRows) {
+                            JSONObject r = obj(dr, "release");
                             String rid = str(r, "release_id");
                             String ver = str(r, "version");
                             elemental2.dom.HTMLOptionElement opt = (elemental2.dom.HTMLOptionElement) DomGlobal.document.createElement("option");
@@ -3524,8 +3529,6 @@ public class Releases implements EntryPoint {
                             }
                         });
                         strip.appendChild(histSel);
-                    } else {
-                        for (JSONObject row : finishedStripRows) appendPill.accept(row);
                     }
                 }
 
@@ -3840,22 +3843,100 @@ public class Releases implements EntryPoint {
     }
 
     private JSONObject findFirstPendingForStage(List<JSONObject> rows, String stageId) {
+        return findFirstPendingForStage(rows, stageId, null);
+    }
+
+    private JSONObject findFirstPendingForStage(List<JSONObject> rows, String stageId, Set<String> archivedIds) {
         if (rows == null) return null;
         for (JSONObject row : rows) {
             JSONObject r = obj(row, "release");
+            String rid = str(r, "release_id");
+            if (archivedIds != null && archivedIds.contains(rid)) continue;
             String st = str(r, "state");
             if (!"rolled_back".equals(st) && !isStageReleased(r, stageId)) return row;
         }
         return null;
     }
 
-    private JSONObject findFirstActive(List<JSONObject> rows) {
+    private JSONObject findFirstActive(List<JSONObject> rows, Set<String> archivedIds) {
         if (rows == null) return null;
         for (JSONObject row : rows) {
-            String st = str(obj(row, "release"), "state");
+            JSONObject r = obj(row, "release");
+            String rid = str(r, "release_id");
+            if (archivedIds != null && archivedIds.contains(rid)) continue;
+            String st = str(r, "state");
             if (!"released".equals(st) && !"rolled_back".equals(st)) return row;
         }
         return null;
+    }
+
+    private static int compareReleasesNewestFirst(JSONObject rowA, JSONObject rowB, Set<String> archivedIds) {
+        JSONObject ra = obj(rowA, "release");
+        JSONObject rb = obj(rowB, "release");
+        String idA = str(ra, "release_id");
+        String idB = str(rb, "release_id");
+        String stA = str(ra, "state");
+        String stB = str(rb, "state");
+        boolean archA = bool(rowA, "archived") || (archivedIds != null && archivedIds.contains(idA));
+        boolean archB = bool(rowB, "archived") || (archivedIds != null && archivedIds.contains(idB));
+        boolean activeA = !archA && !"released".equals(stA) && !"rolled_back".equals(stA);
+        boolean activeB = !archB && !"released".equals(stB) && !"rolled_back".equals(stB);
+        if (activeA != activeB) {
+            return activeA ? -1 : 1;
+        }
+        int[] verA = parseSemVerCore(str(ra, "version"));
+        int[] verB = parseSemVerCore(str(rb, "version"));
+        if (verA != null && verB != null) {
+            for (int i = 0; i < 3; i++) {
+                if (verA[i] != verB[i]) {
+                    return Integer.compare(verB[i], verA[i]);
+                }
+            }
+            // Same major.minor.patch: stable release ranks above pre-release (ver[3]: 1=stable, 0=pre-release).
+            if (verA[3] != verB[3]) {
+                return Integer.compare(verB[3], verA[3]);
+            }
+        }
+        String dateA = str(ra, "release_date").trim();
+        String dateB = str(rb, "release_date").trim();
+        int dc = dateB.compareTo(dateA);
+        if (dc != 0) return dc;
+        if (archA != archB) {
+            return archA ? 1 : -1;
+        }
+        return idB.compareTo(idA);
+    }
+
+    private static int[] parseSemVerCore(String raw) {
+        if (raw == null) return null;
+        String s = raw.trim();
+        if (s.startsWith("v") || s.startsWith("V")) s = s.substring(1);
+        if (s.isEmpty()) return null;
+        int stable = 1;
+        int dash = s.indexOf('-');
+        if (dash >= 0) {
+            stable = 0;
+            s = s.substring(0, dash);
+        }
+        int plus = s.indexOf('+');
+        if (plus >= 0) {
+            s = s.substring(0, plus);
+        }
+        String[] parts = s.split("\\.");
+        if (parts.length < 2 || parts.length > 3) return null;
+        int[] out = new int[]{0, 0, 0, stable};
+        for (int i = 0; i < parts.length; i++) {
+            String p = parts[i].trim();
+            if (p.isEmpty()) return null;
+            int val = 0;
+            for (int j = 0; j < p.length(); j++) {
+                char ch = p.charAt(j);
+                if (ch < '0' || ch > '9') return null;
+                val = val * 10 + (ch - '0');
+            }
+            out[i] = val;
+        }
+        return out;
     }
 
     private JSONObject findLatestByState(List<JSONObject> rows, String state) {
