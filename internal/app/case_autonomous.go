@@ -115,6 +115,27 @@ func unfinishedTodoReason(steps []CaseStep) string {
 	return "미완료 투두: " + strings.Join(remaining, ", ")
 }
 
+func cellHasCommittedChanges(cell port.Cell, changedThisTurn bool) bool {
+	if changedThisTurn {
+		return true
+	}
+	head := strings.TrimSpace(cell.HeadSHA)
+	base := strings.TrimSpace(cell.BaseSHA)
+	return head != "" && base != "" && head != base
+}
+
+func combineTurnReports(prior, current string) string {
+	p := strings.TrimSpace(prior)
+	c := strings.TrimSpace(current)
+	if p == "" {
+		return c
+	}
+	if c == "" {
+		return p
+	}
+	return p + "\n\n[후속 턴 결과]\n" + c
+}
+
 func normalizeCaseStepsSlice(in []CaseStep, nowISO string) []CaseStep {
 	if len(in) == 0 {
 		return nil
@@ -1199,6 +1220,7 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 	var minutesElapsed int
 	var waiting bool
 	var incompleteReason string
+	var priorTurnReport string
 	var mergeSHA string
 	var prURL string
 
@@ -1389,12 +1411,17 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 		// Commit & integrate any repository changes produced inside the isolated Work Cell.
 		waiting = out.NeedsUserInput
 		incompleteReason = ""
-		assessTurn := func(changed bool) {
+		todoOnlyIncomplete := false
+		combinedReport := combineTurnReports(priorTurnReport, excerptText)
+		assessTurn := func(hasChanges bool) {
 			if !waiting {
 				steps := s.ListCaseSteps(c.ID, c.Zone, c.Zone)
-				waiting, incompleteReason = s.assessCaseTurn(ctx, c, turnPrompt, excerptText, steps, changed, &out)
+				waiting, incompleteReason = s.assessCaseTurn(ctx, c, directPrompt, combinedReport, steps, hasChanges, &out)
 				if !waiting && incompleteReason == "" {
-					incompleteReason = unfinishedTodoReason(steps)
+					if todoReason := unfinishedTodoReason(steps); todoReason != "" {
+						incompleteReason = todoReason
+						todoOnlyIncomplete = true
+					}
 				}
 			}
 		}
@@ -1407,16 +1434,17 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 			if cErr != nil {
 				return s.escalateAutonomousSolveFailure(ctx, c, seat, sessID, minutesElapsed, fmt.Sprintf("작업공간 커밋 오류: %v", cErr))
 			}
-			assessTurn(changed)
+			hasChanges := cellHasCommittedChanges(committedCell, changed)
+			assessTurn(hasChanges)
 			if (waiting || incompleteReason != "") && changed {
 				if err := checkpoint.record(ctx, s, c, committedCell); err != nil {
 					return AutonomousSolveResult{}, err
 				}
 				workCell = committedCell
 			}
-			if incompleteReason == "" && !waiting && changed && strings.TrimSpace(committedCell.HeadSHA) != "" {
+			if incompleteReason == "" && !waiting && hasChanges && strings.TrimSpace(committedCell.HeadSHA) != "" {
 				if usePR {
-					createdPR, prErr := s.deliverCasePR(ctx, c, seat, sessID, "case_solve", committedCell, targetBranch, excerptText, prConn, prCreator)
+					createdPR, prErr := s.deliverCasePR(ctx, c, seat, sessID, "case_solve", committedCell, targetBranch, combinedReport, prConn, prCreator)
 					if prErr != nil {
 						return s.escalateAutonomousSolveFailure(ctx, c, seat, sessID, minutesElapsed, prErr.Error())
 					}
@@ -1453,7 +1481,12 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 
 		if incompleteReason != "" && !retried && !strings.HasPrefix(incompleteReason, "판정 실패:") {
 			retried = true
-			turnPrompt = "이전 실행 결과에 대한 검토 결과 아직 완료되지 않았습니다:\n" + incompleteReason + "\n\n부족한 부분을 마저 보완해 완료해 주세요."
+			priorTurnReport = combinedReport
+			if todoOnlyIncomplete {
+				turnPrompt = "구현 및 결과 검토는 완료되었으나 NERV 투두 체크리스트에 미완료 항목이 남아 있습니다:\n" + incompleteReason + "\n\n추가 코드 수정이 필요 없다면 실제로 완료된 항목을 update_todos로 모두 done 처리하고(필요 시 close_worktree 호출) 마무리해 주세요."
+			} else {
+				turnPrompt = "이전 실행 결과에 대한 검토 결과 아직 완료되지 않았습니다:\n" + incompleteReason + "\n\n부족한 부분을 마저 보완해 완료해 주세요."
+			}
 			continue
 		}
 		break
@@ -2126,21 +2159,22 @@ func (s *Service) solveCaseBySteps(
 				_, _ = saveProgress()
 				return s.escalateAutonomousSolveFailure(ctx, c, stepSeat, stepSessID, totalMinutes, fmt.Sprintf("작업공간 커밋 오류: %v", cErr))
 			}
-			assessTurn(changed)
+			hasChanges := cellHasCommittedChanges(committedCell, changed)
+			assessTurn(hasChanges)
 			if (waiting || incompleteReason != "") && changed {
 				if err := checkpoint.record(ctx, s, c, committedCell); err != nil {
 					release()
 					return AutonomousSolveResult{}, err
 				}
 			}
-			if !waiting && !changed && condition == "go-test" {
+			if !waiting && !hasChanges && condition == "go-test" {
 				verifyErr := s.checkStepTests(ctx, committedCell, workingSteps[i].StepID)
 				if verifyErr != nil {
 					release()
 					return s.incompleteCaseTurn(ctx, c, stepSeatID, stepSessID, totalMinutes, verifyErr.Error(), out.Text)
 				}
 			}
-			if incompleteReason == "" && !waiting && changed && strings.TrimSpace(committedCell.HeadSHA) != "" {
+			if incompleteReason == "" && !waiting && hasChanges && strings.TrimSpace(committedCell.HeadSHA) != "" {
 				if stepUsePR {
 					if condition == "go-test" || condition == "change+go-test" {
 						if testErr := s.checkStepTests(ctx, committedCell, workingSteps[i].StepID); testErr != nil {
