@@ -156,7 +156,7 @@ public class Cost implements EntryPoint {
                         : ("rolled_back".equals(st) ? "error"
                         : (maxCost > 0 && spentCost > maxCost * 0.85 ? "warn" : "active"));
                 String heading = title.isEmpty() ? rid : (ver.isEmpty() ? title : (ver + " " + title));
-                HTMLElement c = cardIn(grid, rid + " / " + Math.round(num(rr, "case_count")) + "개 케이스", heading, st, tone);
+                HTMLElement c = cardIn(grid, rid + " / " + Labels.t("cost.caseCount", "{0}개 케이스", String.valueOf(Math.round(num(rr, "case_count")))), heading, st, tone);
                 makeCardTitleClickable(c, () -> Host.go("/releases"));
                 field(c, Labels.t("cost.s025", "비용 소진"), "$" + fmtUsd(spentCost) + " / $" + fmtUsd(maxCost));
                 progress(c, spentCost, maxCost > 0 ? maxCost : 1.0);

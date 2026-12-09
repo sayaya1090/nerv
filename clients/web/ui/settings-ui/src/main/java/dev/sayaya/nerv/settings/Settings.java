@@ -49,7 +49,7 @@ public class Settings implements EntryPoint {
         if (!str(payload, "workspace_id").isEmpty()) {
             panel("settings-ws-scope", () -> {
                 HTMLElement scopeBanner = card("WORKSPACE SCOPE",
-                        str(payload, "workspace_id") + " 워크스페이스 설정",
+                        str(payload, "workspace_id") + " " + Labels.t("settings.wsSettingsSuffix", "워크스페이스 설정"),
                         Labels.t("auth.workspace", "워크스페이스"));
                 add(scopeBanner, "p", "현재 선택한 워크스페이스 범위의 설정을 보고 있습니다. 저장소, 커넥터, 워크스페이스 생성과 같은 노드 전체 설정은 아래 '노드 관리'에서 변경할 수 있습니다.");
                 if (bool(payload, "node_admin")) {
@@ -131,14 +131,14 @@ public class Settings implements EntryPoint {
         wsForm.className = "user-form-grid";
         HTMLElement wsEdit = workspaceField(wsForm, "workspace-edit", "select", Labels.t("auth.workspace", "워크스페이스"));
         if (wsEdit.parentElement != null) wsEdit.parentElement.classList.add("form-span-full");
-        HTMLElement wsId = workspaceField(wsForm, "workspace-id", "input", "ID (선택 - 비워두면 자동 생성)");
-        wsId.setAttribute("placeholder", "예: payments (비워두면 자동 생성)");
+        HTMLElement wsId = workspaceField(wsForm, "workspace-id", "input", Labels.t("settings.wsIdLabel", "ID (선택 - 비워두면 자동 생성)"));
+        wsId.setAttribute("placeholder", Labels.t("settings.wsIdPlaceholder", "예: payments (비워두면 자동 생성)"));
         HTMLElement wsName = workspaceField(wsForm, "workspace-name", "input", Labels.t("auth.workspaceName", "이름"));
         wsName.setAttribute("placeholder", "예: 결제 서비스 팀");
         wsName.setAttribute("required", "");
         HTMLElement wsDesc = workspaceField(wsForm, "workspace-description", "textarea", Labels.t("auth.workspaceDescription", "워크스페이스 설명"));
         wsDesc.setAttribute("rows", "3");
-        wsDesc.setAttribute("placeholder", "예: 결제 서비스 팀이 사용하는 저장소와 에이전트 운영 범위");
+        wsDesc.setAttribute("placeholder", Labels.t("settings.wsDescPlaceholder", "예: 결제 서비스 팀이 사용하는 저장소와 에이전트 운영 범위"));
         if (wsDesc.parentElement != null) wsDesc.parentElement.classList.add("form-span-full");
         HTMLElement wsRepos = add(wsForm, "fieldset", "");
         wsRepos.id = "workspace-repos";
@@ -197,7 +197,7 @@ public class Settings implements EntryPoint {
         HTMLElement subjInput = add(subjLabel, "input", "");
         subjInput.id = "user-subject";
         subjInput.setAttribute("maxlength", "255");
-        subjInput.setAttribute("placeholder", "예: alice@acme.example");
+        subjInput.setAttribute("placeholder", Labels.t("settings.userSubjPlaceholder", "예: alice@acme.example"));
         subjInput.setAttribute("required", "required");
 
         HTMLElement roleLabel = add(form, "label", "");
@@ -275,7 +275,7 @@ public class Settings implements EntryPoint {
 
         HTMLElement oidcCallback = add(oidcForm, "md-outlined-text-field", "");
         oidcCallback.id = "oidc-callback";
-        oidcCallback.setAttribute("label", "Callback URL (선택 - 비워두면 자동 설정)");
+        oidcCallback.setAttribute("label", Labels.t("settings.oidcCallbackLabel", "Callback URL (선택 - 비워두면 자동 설정)"));
 
         HTMLElement oidcSecret = add(oidcForm, "md-outlined-text-field", "");
         oidcSecret.id = "oidc-secret";
@@ -539,9 +539,9 @@ public class Settings implements EntryPoint {
         Icons.slot(tierSelect, "leading-icon", Icons.SHIELD_CHECK_SOLID);
         int minRank = tierRank(persistedTier);
         for (String[] td : new String[][]{
-                {"hybrid-zones", "hybrid-zones (사내 secure + 공개 open)"},
-                {"vpc-private", "vpc-private (사내 전용 / open 금지)"},
-                {"airgapped", "airgapped (완전 폐쇄망 / 외부 연동 금지)"}
+                {"hybrid-zones", Labels.t("settings.tierHybrid", "hybrid-zones (사내 secure + 공개 open)")},
+                {"vpc-private", Labels.t("settings.tierVpc", "vpc-private (사내 전용 / open 금지)")},
+                {"airgapped", Labels.t("settings.tierAirgapped", "airgapped (완전 폐쇄망 / 외부 연동 금지)")}
         }) {
             HTMLElement opt = appendOption(tierSelect, td[0], td[1], td[0].equals(currentTier));
             if (tierRank(td[0]) < minRank) opt.setAttribute("disabled", "");
@@ -703,7 +703,7 @@ public class Settings implements EntryPoint {
         iAllowPush.setAttribute("label", Labels.t("settings.intAllowPush", "외부 쓰기 허용 (allow_outbound_push)"));
         Icons.slot(iAllowPush, "leading-icon", Icons.PAPER_PLANE);
         appendOption(iAllowPush, "false", Labels.t("settings.intReadOnly", "비허용 (읽기 전용)"), true);
-        appendOption(iAllowPush, "true", Labels.t("settings.intAllowPushOn", "허용 (PR 머지·댓글·브랜치 푸시)"), false);
+        appendOption(iAllowPush, "true", Labels.t("settings.intAllowPushOn", "허용 (PR Merge · 댓글 · Branch Push)"), false);
         addIntGrid.appendChild(iAllowPush);
 
         HTMLElement iAutoPR = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
@@ -942,7 +942,7 @@ public class Settings implements EntryPoint {
         dProto.id = "add-del-protocol";
         dProto.setAttribute("label", Labels.t("settings.delProtocol", "통신 프로토콜"));
         appendOption(dProto, "a2a", "A2A (Agent2Agent)", true);
-        appendOption(dProto, "cli", "CLI (로컬 하네스)", false);
+        appendOption(dProto, "cli", Labels.t("settings.protoCli", "CLI (로컬 하네스)"), false);
         addDelGrid.appendChild(dProto);
         HTMLElement dUrl = inputField(addDelGrid, "add-del-a2a-url", Labels.t("settings.delA2AUrl", "A2A 엔드포인트 URL (a2a_url)"), "", "http://127.0.0.1:9500", Icons.GLOBE);
         HTMLElement dAuth = inputField(addDelGrid, "add-del-auth-env", Labels.t("settings.s045", "인증 환경변수 (auth_env)"), "", "NERV_A2A_TOKEN (선택)", Icons.KEY);

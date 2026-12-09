@@ -75,5 +75,13 @@
   "inbox.directiveNewSession": "Custom session ID",
   "inbox.directiveLabel": "Execution directive",
   "inbox.directivePlaceholder": "Enter specific instructions for the selected agent and session...",
-  "inbox.directiveSend": "Send directive & run"
+  "inbox.directiveSend": "Send directive & run",
+  "remote.status.review": "Awaiting review",
+  "remote.status.running": "Running",
+  "remote.status.pending": "Pending approval",
+  "remote.expires": "Expires",
+  "remote.a2aTaskId": "A2A Task ID",
+  "inbox.agent": "Assigned seat",
+  "inbox.selectChoice": "Select",
+  "inbox.s066": "Protected path write exception"
 }

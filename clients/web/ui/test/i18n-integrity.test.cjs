@@ -1,0 +1,83 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const uiRoot = path.resolve(__dirname, '..');
+
+function loadMergedLocales() {
+  const ko = {};
+  const en = {};
+  const perModule = [];
+  for (const mod of fs.readdirSync(uiRoot)) {
+    const pKo = path.join(uiRoot, mod, 'src/main/i18n/language.ko.json');
+    const pEn = path.join(uiRoot, mod, 'src/main/i18n/language.en.json');
+    if (!fs.existsSync(pKo) && !fs.existsSync(pEn)) continue;
+    const mKo = fs.existsSync(pKo) ? JSON.parse(fs.readFileSync(pKo, 'utf8')) : {};
+    const mEn = fs.existsSync(pEn) ? JSON.parse(fs.readFileSync(pEn, 'utf8')) : {};
+    perModule.push({ mod, mKo, mEn });
+    Object.assign(ko, mKo);
+    Object.assign(en, mEn);
+  }
+  return { ko, en, perModule };
+}
+
+function walkJavaFiles(dir, out = []) {
+  for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+    const p = path.join(dir, ent.name);
+    if (ent.isDirectory()) walkJavaFiles(p, out);
+    else if (p.endsWith('.java') && p.includes(`${path.sep}src${path.sep}main${path.sep}java${path.sep}`)) {
+      out.push(p);
+    }
+  }
+  return out;
+}
+
+test('language.ko.json and language.en.json maintain 100% key parity across all UI modules', () => {
+  const { perModule } = loadMergedLocales();
+  assert.ok(perModule.length >= 8, 'expected all UI modules to be discovered');
+  for (const { mod, mKo, mEn } of perModule) {
+    const koKeys = Object.keys(mKo).sort();
+    const enKeys = Object.keys(mEn).sort();
+    const missingEn = koKeys.filter((k) => !(k in mEn));
+    const missingKo = enKeys.filter((k) => !(k in mKo));
+    assert.deepEqual(missingEn, [], `${mod}: keys present in ko but missing in en`);
+    assert.deepEqual(missingKo, [], `${mod}: keys present in en but missing in ko`);
+  }
+});
+
+test('all Labels.t() and t() keys used in Java/JS exist in both language.ko.json and language.en.json', () => {
+  const { ko, en } = loadMergedLocales();
+  const files = [
+    ...walkJavaFiles(uiRoot),
+    path.join(uiRoot, 'shell-ui/src/main/webapp/console.js'),
+  ];
+  const missing = [];
+  for (const f of files) {
+    const lines = fs.readFileSync(f, 'utf8').split('\n');
+    for (const line of lines) {
+      if (/^\s*(\/\/|\*|\/\*)/.test(line)) continue;
+      const re = /(?:Labels\.t|\bt)\(\s*"([a-zA-Z0-9_.-]+)"\s*,\s*"([^"]*)"/g;
+      let m;
+      while ((m = re.exec(line)) !== null) {
+        const key = m[1];
+        if (!(key in ko) || !(key in en)) {
+          missing.push(`${key} (${path.relative(uiRoot, f)})`);
+        }
+      }
+    }
+  }
+  assert.deepEqual(missing, [], `i18n keys missing from language.ko/en.json: ${missing.slice(0, 20).join(', ')}`);
+});
+
+test('Korean i18n labels prefer natural English terms over awkward transliterations', () => {
+  const { ko } = loadMergedLocales();
+  const forbidden = /(머지|카나리아|카나리|롤백|스모크|디스패치|프레이트|브랜치 푸시)/;
+  const offenders = [];
+  for (const [k, v] of Object.entries(ko)) {
+    if (typeof v === 'string' && forbidden.test(v)) {
+      offenders.push(`${k}=${v}`);
+    }
+  }
+  assert.deepEqual(offenders, [], `found awkward transliterations in language.ko.json: ${offenders.join('; ')}`);
+});

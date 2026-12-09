@@ -309,7 +309,7 @@ public final class SessionSuggestBox {
         if (item == null) return Labels.t("session.defaultTab", "기본 대화");
         String sid = item.sessionId == null ? "" : item.sessionId.trim();
         String t = item.title == null ? "" : item.title.replaceAll("\\s+", " ").trim();
-        String defPrefix = "기본 세션 - ";
+        String defPrefix = Labels.t("session.defaultPrefix", "기본 세션 - ");
         if (t.startsWith(defPrefix)) {
             t = t.substring(defPrefix.length()).trim();
         }

@@ -346,7 +346,7 @@ final class ReleaseProjects {
             String env = str(p, "default_environment").trim();
             boolean isProd = "production".equals(env) || "prod".equals(env);
             boolean isPost = "post_release".equals(env);
-            String badge = isProd ? "운영 (승인 배포)" : (isPost ? "후처리 (자동 완료)" : "스테이징 (자동 승격)");
+            String badge = isProd ? Labels.t("releases.env.prodBadge", "운영 (승인 배포)") : (isPost ? Labels.t("releases.env.postBadge", "후처리 (자동 완료)") : Labels.t("releases.env.stagingBadge", "스테이징 (자동 승격)"));
             String tone = isProd ? "active" : (isPost ? "warn" : "done");
             int gates = objects(p, "milestones").size();
             String repo = str(p, "repo_id").trim();
@@ -458,7 +458,7 @@ final class ReleaseProjects {
         badges.className = "proj-card-badges";
         boolean isProdCard = "production".equalsIgnoreCase(env) || "prod".equalsIgnoreCase(env);
         boolean isPostCard = "post_release".equalsIgnoreCase(env);
-        HTMLElement envBadge = add(badges, "span", isProdCard ? "운영 (승인 배포)" : (isPostCard ? "후처리 (자동 완료)" : "스테이징 (자동 승격)"));
+        HTMLElement envBadge = add(badges, "span", isProdCard ? Labels.t("releases.env.prodBadge", "운영 (승인 배포)") : (isPostCard ? Labels.t("releases.env.postBadge", "후처리 (자동 완료)") : Labels.t("releases.env.stagingBadge", "스테이징 (자동 승격)")));
         envBadge.className = "badge " + (isProdCard ? "active" : (isPostCard ? "warn" : "neutral"));
         HTMLElement stratBadge = add(badges, "span", strategyLabel(strategy));
         stratBadge.className = "badge neutral";
@@ -726,9 +726,9 @@ final class ReleaseProjects {
         envSelect.id = "proj-env";
         envSelect.setAttribute("label", Labels.t("releases.proj.env", "배포 승인 정책"));
         String[][] envOpts = new String[][]{
-                {"production", "운영 (승인 후 수동 배포)"},
-                {"staging", "스테이징 (관문 통과 시 자동 승격)"},
-                {"post_release", "후처리 (선행 배포 완료 후 관문 통과 시 자동 완료)"}
+                {"production", Labels.t("releases.env.prodOpt", "운영 (승인 후 수동 배포)")},
+                {"staging", Labels.t("releases.env.stagingOpt", "스테이징 (관문 통과 시 자동 승격)")},
+                {"post_release", Labels.t("releases.env.postOpt", "후처리 (선행 배포 완료 후 관문 통과 시 자동 완료)")}
         };
         for (String[] eo : envOpts) {
             HTMLElement opt = add(envSelect, "md-select-option", "");
@@ -843,24 +843,24 @@ final class ReleaseProjects {
             String pl = curState[6];
             String msFileVal = curState[7];
             String msDesc = draftMilestoneSource.startsWith("repo_file")
-                    ? "저장소 파일 (" + (msFileVal.isEmpty() ? ".nerv/release-milestones.toml" : msFileVal) + ")"
-                    : ("검증 항목 " + draftMilestones.size() + "개");
+                    ? Labels.t("releases.proj.msRepoFileShort", "저장소 파일") + " (" + (msFileVal.isEmpty() ? ".nerv/release-milestones.toml" : msFileVal) + ")"
+                    : Labels.t("releases.proj.msCount", "검증 항목 {0}개", String.valueOf(draftMilestones.size()));
 
             recSummaryEl.innerHTML = "";
             boolean hasUpstreams = !selectedUpstreams.isEmpty();
             branchInput.style.setProperty("display", hasUpstreams ? "none" : "");
-            String sourceLabel = hasUpstreams ? "프레이트 상속 (" + String.join(", ", selectedUpstreams) + ")" : (br.isEmpty() ? "main" : br);
-            recPill(recSummaryEl, hasUpstreams ? "배포 소스" : "브랜치", sourceLabel, true);
+            String sourceLabel = hasUpstreams ? Labels.t("releases.proj.freightInherit", "Freight 상속") + " (" + String.join(", ", selectedUpstreams) + ")" : (br.isEmpty() ? "main" : br);
+            recPill(recSummaryEl, hasUpstreams ? Labels.t("releases.proj.deploySource", "배포 소스") : Labels.t("releases.proj.branchShort", "브랜치"), sourceLabel, true);
             boolean isProdSummary = "production".equalsIgnoreCase(env) || "prod".equalsIgnoreCase(env) || env.isEmpty();
             boolean isPostSummary = "post_release".equalsIgnoreCase(env);
-            String envLabel = isProdSummary ? "운영 (승인 배포)" : (isPostSummary ? "후처리 (자동 완료)" : "스테이징 (자동 승격)");
-            String envShort = isProdSummary ? "운영" : (isPostSummary ? "후처리" : "스테이징");
-            recPill(recSummaryEl, "승인 정책 / 전략", envLabel + " / " + strategyLabel(strat), true);
-            recPill(recSummaryEl, "CI", ci.isEmpty() ? "미연결" : ci, !ci.isEmpty());
+            String envLabel = isProdSummary ? Labels.t("releases.env.prodBadge", "운영 (승인 배포)") : (isPostSummary ? Labels.t("releases.env.postBadge", "후처리 (자동 완료)") : Labels.t("releases.env.stagingBadge", "스테이징 (자동 승격)"));
+            String envShort = isProdSummary ? Labels.t("releases.env.prodShort", "운영") : (isPostSummary ? Labels.t("releases.env.postShort", "후처리") : Labels.t("releases.env.stagingShort", "스테이징"));
+            recPill(recSummaryEl, Labels.t("releases.proj.policyStrategy", "승인 정책 / 전략"), envLabel + " / " + strategyLabel(strat), true);
+            recPill(recSummaryEl, "CI", ci.isEmpty() ? Labels.t("releases.proj.unset", "미연결") : ci, !ci.isEmpty());
             if (!goConn.isEmpty()) recPill(recSummaryEl, "GitOps", goConn, true);
-            if (!canConn.isEmpty()) recPill(recSummaryEl, "카나리아", canConn, true);
-            if (!pl.isEmpty()) recPill(recSummaryEl, "에이전트", pl, true);
-            recPill(recSummaryEl, "검증", msDesc, true);
+            if (!canConn.isEmpty()) recPill(recSummaryEl, "Canary", canConn, true);
+            if (!pl.isEmpty()) recPill(recSummaryEl, Labels.t("releases.proj.agentShort", "에이전트"), pl, true);
+            recPill(recSummaryEl, Labels.t("releases.proj.verifyShort", "검증"), msDesc, true);
 
             advSummaryEl.textContent = Labels.t("releases.proj.advToggle", "세부 파이프라인 / 검증 관문 설정")
                     + " (" + sourceLabel

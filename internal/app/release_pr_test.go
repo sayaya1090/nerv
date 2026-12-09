@@ -338,7 +338,7 @@ func TestReleasePRGateBlocksConflictAndDraft(t *testing.T) {
 	if prRep == nil || prRep.ConflictCount != 1 {
 		t.Fatalf("expected ConflictCount=1, got %+v", prRep)
 	}
-	if _, err := svc.MergeReleasePRs(ctx, rel.ReleaseID, MergeReleasePRsRequest{}); err == nil || !strings.Contains(err.Error(), "병합 충돌") {
+	if _, err := svc.MergeReleasePRs(ctx, rel.ReleaseID, MergeReleasePRsRequest{}); err == nil || !strings.Contains(err.Error(), "Merge 충돌") {
 		t.Fatalf("expected conflict error on MergeReleasePRs, got %v", err)
 	}
 }

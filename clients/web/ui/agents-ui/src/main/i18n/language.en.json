@@ -42,5 +42,6 @@
   "agents.tokenUsage": "Tokens used",
   "agents.reset": "Quota reset",
   "agents.asOf": "Last status report",
-  "agents.caseBudget": "Case spend / budget"
+  "agents.caseBudget": "Case spend / budget",
+  "agents.protocol": "Protocol"
 }
