@@ -1577,7 +1577,20 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 						Model:                       st.Model,
 						SkipTreeHashWhenOSSandboxed: repoLabel != "",
 					}
-					var uiCmdCollector uiCommandCollector
+					uiCmdCollector := uiCommandCollector{
+						onAdd: func(seq int, cmds []UICommand) {
+							s.emitUIGuide(UIGuideEvent{
+								Zone:        st.Zone,
+								WorkspaceID: scope.WorkspaceID,
+								SeatID:      st.SeatID,
+								SessionID:   sessID,
+								InquiryID:   inqID,
+								RequestID:   requestID,
+								GuideSeq:    seq,
+								Commands:    cmds,
+							})
+						},
+					}
 					var changeCol mcpChangeCollector
 					var toolMu sync.Mutex
 					var toolBuf strings.Builder

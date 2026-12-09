@@ -36,21 +36,48 @@ type UICommand struct {
 	Fields      map[string]string `json:"fields,omitempty"`      // multi-field selector->value map for fill
 }
 
+// UIGuideEvent is emitted immediately when an agent invokes nerv_ui_guide or nerv_render_diagram
+// so the web console can push interactive UI commands over WebSocket without waiting for turn completion.
+type UIGuideEvent struct {
+	Zone        zone.Zone   `json:"zone"`
+	WorkspaceID string      `json:"workspace_id,omitempty"`
+	SeatID      string      `json:"seat_id"`
+	SessionID   string      `json:"session_id,omitempty"`
+	InquiryID   string      `json:"inquiry_id,omitempty"`
+	RequestID   string      `json:"request_id,omitempty"`
+	GuideSeq    int         `json:"guide_seq"`
+	Commands    []UICommand `json:"commands"`
+}
+
 type uiCommandCollectorKey struct{}
 
 type uiCommandCollector struct {
-	mu   sync.Mutex
-	cmds []UICommand
+	mu    sync.Mutex
+	cmds  []UICommand
+	seq   int
+	onAdd func(seq int, cmds []UICommand)
 }
 
 func (c *uiCommandCollector) add(cmds ...UICommand) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
+	var added []UICommand
 	for _, cmd := range cmds {
 		if len(c.cmds) >= 20 {
 			break
 		}
 		c.cmds = append(c.cmds, cmd)
+		added = append(added, cmd)
+	}
+	var seq int
+	var cb func(int, []UICommand)
+	if len(added) > 0 && c.onAdd != nil {
+		c.seq++
+		seq = c.seq
+		cb = c.onAdd
+	}
+	c.mu.Unlock()
+	if cb != nil {
+		cb(seq, added)
 	}
 }
 

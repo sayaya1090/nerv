@@ -83,7 +83,14 @@ func TestSystemMCPGuideAndOverview(t *testing.T) {
 		t.Fatalf("expected open-zone release write denial, got handled=%v err=%v", handled, err)
 	}
 
-	var col uiCommandCollector
+	var streamedSeqs []int
+	var streamedCounts []int
+	col := uiCommandCollector{
+		onAdd: func(seq int, cmds []UICommand) {
+			streamedSeqs = append(streamedSeqs, seq)
+			streamedCounts = append(streamedCounts, len(cmds))
+		},
+	}
 	guideCtx := withUICommandCollector(ctx, &col)
 	uiRes, handled, err := s.handleSystemMCP(guideCtx, secSeat, "nerv_ui_guide", json.RawMessage(`{"commands":[{"type":"navigate","path":"/releases"},{"type":"attention","target_id":"REL-42","style":"spotlight","message":"여기 차단 사유를 확인하세요."}]}`))
 	if !handled || err != nil {
@@ -91,6 +98,9 @@ func TestSystemMCPGuideAndOverview(t *testing.T) {
 	}
 	if uiRes.(map[string]any)["queued"] != 2 || len(col.snapshot()) != 2 {
 		t.Fatalf("expected 2 queued ui commands, got res=%+v snap=%+v", uiRes, col.snapshot())
+	}
+	if len(streamedSeqs) != 1 || streamedSeqs[0] != 1 || streamedCounts[0] != 2 {
+		t.Fatalf("expected immediate onAdd callback with seq=1 count=2, got seqs=%v counts=%v", streamedSeqs, streamedCounts)
 	}
 	if _, _, err := s.handleSystemMCP(guideCtx, secSeat, "nerv_ui_guide", json.RawMessage(`{"commands":[{"type":"navigate","path":"https://evil.example"}]}`)); err == nil {
 		t.Fatalf("expected external navigate path to be rejected")

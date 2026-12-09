@@ -97,6 +97,37 @@ func (s *Server) notifyOperationProgress(z zone.Zone, workspaceID, kind, targetI
 	}
 }
 
+// notifyDockUIGuide pushes a transient dock.ui_guide frame immediately when an agent
+// calls nerv_ui_guide so the browser can navigate/fill/highlight without waiting for turn end.
+func (s *Server) notifyDockUIGuide(ev app.UIGuideEvent) {
+	if len(ev.Commands) == 0 {
+		return
+	}
+	s.subMu.Lock()
+	defer s.subMu.Unlock()
+	feed := s.stream.feeds[ev.Zone]
+	if feed == nil {
+		return
+	}
+	frame := map[string]any{
+		"type":         "dock.ui_guide",
+		"zone":         ev.Zone,
+		"workspace_id": ev.WorkspaceID,
+		"seat_id":      ev.SeatID,
+		"session_id":   ev.SessionID,
+		"inquiry_id":   ev.InquiryID,
+		"request_id":   ev.RequestID,
+		"guide_seq":    ev.GuideSeq,
+		"commands":     ev.Commands,
+	}
+	for ch := range feed.listeners {
+		select {
+		case ch <- frame:
+		default:
+		}
+	}
+}
+
 func (s *Server) subscribeStream(z zone.Zone) (<-chan any, func(), error) {
 	s.subMu.Lock()
 	defer s.subMu.Unlock()
