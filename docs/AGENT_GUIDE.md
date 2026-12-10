@@ -110,3 +110,6 @@
 - **A2A(Agent2Agent) 프로토콜 지원**:
   - `nerv.toml`의 `[delegates.<name>]`에서 `protocol = "a2a"`, `a2a_url`, `auth_env`를 지정하면 NERV가 해당 에이전트와 A2A(`/.well-known/agent.json`, `message/stream`, `message/send`, `tasks/cancel`)로 통신하며, `/agents`와 `/settings`(Doctor)에서 A2A 프로토콜·엔드포인트 진단 상태를 확인할 수 있습니다.
   - 페어링된 원격 노드 간 좌석 발견과 핸드오프는 mTLS 위에서 A2A(`/.well-known/agent.json`, `POST /a2a`)를 기본 사용하며, `/seats`, `/inbox`, `/cases/<CASE-ID>` 화면에 `A2A` 배지·태스크 상태(`input-required`/`working`/`completed`/`failed`)·`A2A Task ID`가 표시됩니다.
+- **신규 조인 에이전트 작업 프로토콜 온보딩**:
+  - 새로 조인한 좌석이나 새 세션(롤오버 포함)이 처음 케이스 작업(`SolveCaseAutonomously`, `executeCaseStepAutonomously`, `InvestigateCase`)을 수행할 때 `[NERV 시스템 작업 프로토콜 온보딩 - rev N]` 브리핑이 자동으로 1회 주입되며, 세션 홈의 `.nerv-onboarding.json` 영수증으로 중복 주입을 방지합니다.
+  - 온보딩 프로토콜은 사전 확인(`nerv_system_guide`, `seat_instructions`, `get_assignment`, `list_todos`), 작업트리 라이프사이클(`open_worktree` → 수정·검증 → `update_todos`/`submit_result` → `close_worktree`, 직접 `git push`/`gh pr create` 금지), 임의 진행·종결 금지(`ask_operator`, 고위험 승인 MCP 4종), 콘솔 안내(`nerv_ui_guide`) 및 협업 핸드오프(`list_peers` + `request_work`) 규칙을 포함하며 프로토콜 리비전이 올라가거나 세션이 초기화되면 자동으로 다시 숙지합니다.
