@@ -8706,6 +8706,10 @@ body.dock-side-right:not(.dock-collapsed) .desk {
   overscroll-behavior: contain;
   margin-right: var(--nerv-dock-w, 380px);
   padding-bottom: 32px;
+  transition: margin-right 200ms cubic-bezier(0.2, 0.9, 0.2, 1);
+}
+body.dock-resizing .desk {
+  transition: none !important;
 }
 body.dock-side-right:not(.dock-collapsed) .toolbar {
   top: 0;
@@ -8722,6 +8726,22 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
   background: var(--md-sys-color-surface-container-low);
   border-left: 1px solid var(--md-sys-color-outline-variant);
   box-shadow: -4px 0 20px rgba(0, 0, 0, 0.08);
+  transition: width 200ms cubic-bezier(0.2, 0.9, 0.2, 1);
+}
+.agent-dock.pos-right:not(.collapsed).is-opening {
+  animation: dock-panel-expand-left 220ms cubic-bezier(0.2, 0.9, 0.2, 1) both;
+}
+.agent-dock.pos-right:not(.collapsed).is-closing {
+  animation: dock-panel-collapse-right 160ms cubic-bezier(0.4, 0, 1, 1) forwards;
+  pointer-events: none;
+}
+.agent-dock.pos-right:not(.collapsed).is-opening .dock-drawer,
+.agent-dock.pos-right:not(.collapsed).is-closing .dock-drawer {
+  animation: none;
+}
+.agent-dock.resizing {
+  transition: none !important;
+  animation: none !important;
 }
 .agent-dock.pos-right.expanded:not(.collapsed) {
   width: min(560px, 50vw);
@@ -8794,6 +8814,46 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
     margin-right: 0;
   }
 }
+@keyframes dock-drawer-expand-up {
+  from {
+    opacity: 0;
+    transform: translateY(16px) scaleY(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scaleY(1);
+  }
+}
+@keyframes dock-drawer-collapse-down {
+  from {
+    opacity: 1;
+    transform: translateY(0) scaleY(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(14px) scaleY(0.92);
+  }
+}
+@keyframes dock-panel-expand-left {
+  from {
+    opacity: 0;
+    transform: translateX(28px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+@keyframes dock-panel-collapse-right {
+  from {
+    opacity: 1;
+    transform: translateX(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateX(28px);
+  }
+}
 .dock-drawer {
   display: flex;
   flex-direction: column;
@@ -8807,12 +8867,36 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
   -webkit-backdrop-filter: blur(14px);
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.16);
   overflow: hidden;
+  transform-origin: bottom center;
+  transition: height 200ms cubic-bezier(0.2, 0.9, 0.2, 1), opacity 180ms ease;
+}
+.dock-drawer.is-opening {
+  animation: dock-drawer-expand-up 220ms cubic-bezier(0.2, 0.9, 0.2, 1) both;
+}
+.dock-drawer.is-closing {
+  animation: dock-drawer-collapse-down 160ms cubic-bezier(0.4, 0, 1, 1) forwards;
+  pointer-events: none;
 }
 .dock-drawer.expanded {
   height: 76vh;
 }
 .dock-drawer.resizing {
   user-select: none;
+  transition: none !important;
+  animation: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .agent-dock,
+  .agent-dock.pos-right:not(.collapsed),
+  .agent-dock.is-opening,
+  .agent-dock.is-closing,
+  .dock-drawer,
+  .dock-drawer.is-opening,
+  .dock-drawer.is-closing,
+  body.dock-side-right:not(.dock-collapsed) .desk {
+    transition: none !important;
+    animation: none !important;
+  }
 }
 .dock-resize-handle {
   flex: 0 0 auto;
@@ -9687,6 +9771,16 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
     background: transparent;
     border-left: none;
     box-shadow: none;
+  }
+  .agent-dock.pos-right:not(.collapsed).is-opening,
+  .agent-dock.pos-right:not(.collapsed).is-closing {
+    animation: none;
+  }
+  .agent-dock.pos-right:not(.collapsed) .dock-drawer.is-opening {
+    animation: dock-drawer-expand-up 220ms cubic-bezier(0.2, 0.9, 0.2, 1) both;
+  }
+  .agent-dock.pos-right:not(.collapsed) .dock-drawer.is-closing {
+    animation: dock-drawer-collapse-down 160ms cubic-bezier(0.4, 0, 1, 1) forwards;
   }
   .agent-dock.pos-right:not(.collapsed) .dock-drawer {
     flex: 0 0 auto;
