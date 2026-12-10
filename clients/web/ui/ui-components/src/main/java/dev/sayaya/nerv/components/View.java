@@ -230,10 +230,14 @@ public class View {
     }
 
     public static void finishKanban(HTMLElement lanesContainer) {
-        finishKanban(lanesContainer, null);
+        finishKanban(lanesContainer, null, -1);
     }
 
     public static void finishKanban(HTMLElement lanesContainer, int[] counts) {
+        finishKanban(lanesContainer, counts, -1);
+    }
+
+    public static void finishKanban(HTMLElement lanesContainer, int[] counts, int defaultLaneIndex) {
         NodeList<Element> laneEls = lanesContainer.querySelectorAll(".lane");
         List<Carousel.SlideSpec> specs = new ArrayList<>();
         for (int i = 0; i < laneEls.getLength(); i++) {
@@ -253,7 +257,7 @@ public class View {
             specs.add(new Carousel.SlideSpec(title, String.valueOf(n), tone, n > 0));
         }
         if (lanesContainer.parentElement instanceof HTMLElement) {
-            Carousel.enhance((HTMLElement) lanesContainer.parentElement, lanesContainer, ".lane", specs);
+            Carousel.enhance((HTMLElement) lanesContainer.parentElement, lanesContainer, ".lane", specs, defaultLaneIndex);
         }
     }
 
