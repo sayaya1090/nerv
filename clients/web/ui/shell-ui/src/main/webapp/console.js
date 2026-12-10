@@ -3837,14 +3837,56 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     requestAnimationFrame(syncDockClearance);
   }
 
+  let dockAnimTimer = 0;
+  const DOCK_OPEN_ANIM_MS = 230;
+  const DOCK_CLOSE_ANIM_MS = 160;
+
+  function dockPrefersReducedMotion() {
+    try {
+      return Boolean(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function clearDockAnimState(dock, drawer) {
+    if (dockAnimTimer) {
+      clearTimeout(dockAnimTimer);
+      dockAnimTimer = 0;
+    }
+    if (dock) dock.classList.remove("is-opening", "is-closing");
+    if (drawer) drawer.classList.remove("is-opening", "is-closing");
+  }
+
   function setDockDrawerOpen(open) {
-    dockOpen = Boolean(open);
+    const nextOpen = Boolean(open);
+    const dock = $("agent-dock");
     const drawer = $("dock-drawer");
     const toggle = $("dock-toggle");
-    if (drawer) drawer.hidden = !dockOpen;
-    if (toggle) toggle.setAttribute("aria-expanded", String(dockOpen));
-    syncDockPositionClasses();
+    const wasVisible = Boolean(drawer && !drawer.hidden && !drawer.classList.contains("is-closing"));
+
+    dockOpen = nextOpen;
+    clearDockAnimState(dock, drawer);
+
     if (dockOpen) {
+      if (drawer) drawer.hidden = false;
+      if (toggle) toggle.setAttribute("aria-expanded", "true");
+      syncDockPositionClasses();
+      if (!wasVisible && !dockPrefersReducedMotion()) {
+        if (dock) {
+          void dock.offsetWidth;
+          dock.classList.add("is-opening");
+        }
+        if (drawer) {
+          void drawer.offsetWidth;
+          drawer.classList.add("is-opening");
+        }
+        dockAnimTimer = setTimeout(() => {
+          dockAnimTimer = 0;
+          if (dock) dock.classList.remove("is-opening");
+          if (drawer) drawer.classList.remove("is-opening");
+        }, DOCK_OPEN_ANIM_MS);
+      }
       markDockSeatRead(dockSeatId);
       const badge = $("dock-badge");
       if (badge) {
@@ -3853,7 +3895,27 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         badge.hidden = unread === 0;
       }
       scrollDockToBottom(true);
+      return;
     }
+
+    if (toggle) toggle.setAttribute("aria-expanded", "false");
+    if (!drawer || drawer.hidden || dockPrefersReducedMotion()) {
+      if (drawer) drawer.hidden = true;
+      syncDockPositionClasses();
+      return;
+    }
+
+    if (dock) dock.classList.add("is-closing");
+    drawer.classList.add("is-closing");
+    dockAnimTimer = setTimeout(() => {
+      dockAnimTimer = 0;
+      if (dock) dock.classList.remove("is-closing");
+      drawer.classList.remove("is-closing");
+      if (!dockOpen) {
+        drawer.hidden = true;
+        syncDockPositionClasses();
+      }
+    }, DOCK_CLOSE_ANIM_MS);
   }
 
   let dockPinnedToBottom = true;
@@ -6233,6 +6295,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         dockExpanded = false;
         syncExpandUI();
         drawer.classList.add("resizing");
+        if (dockEl) dockEl.classList.add("resizing");
+        document.body.classList.add("dock-resizing");
         const onMove = (clientX, clientY) => {
           if (isRight) {
             const nextW = Math.max(280, Math.min(Math.min(680, Math.round(window.innerWidth * 0.55)), Math.round(startRect.width + (startX - clientX))));
@@ -6246,6 +6310,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         const handleTouchMove = e => { if (e.touches?.[0]) onMove(e.touches[0].clientX, e.touches[0].clientY); };
         const endDrag = () => {
           drawer.classList.remove("resizing");
+          if (dockEl) dockEl.classList.remove("resizing");
+          document.body.classList.remove("dock-resizing");
           if (isRight && dockEl) {
             const finalW = Math.round(dockEl.getBoundingClientRect().width);
             if (finalW >= 280) localStorage.setItem("nerv.dock.width", String(finalW));
