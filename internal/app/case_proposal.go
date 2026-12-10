@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -53,7 +54,33 @@ func (s *Service) ProposeCaseForIssues(ctx context.Context, issueIDs []string) (
 			selected = append(selected, iss)
 		}
 
+		var resolvedWS string
+		wsConsistent := true
+		for _, iss := range selected {
+			w := s.ResolveIssueWorkspaceID(iss)
+			if w == "" {
+				wsConsistent = false
+				break
+			}
+			if resolvedWS == "" {
+				resolvedWS = w
+			} else if resolvedWS != w {
+				wsConsistent = false
+				break
+			}
+		}
+		if !wsConsistent {
+			resolvedWS = ""
+		}
+
 		seats, _ := s.ListSeats(ctx, zone.Secure)
+		if resolvedWS != "" {
+			if ws, ok := s.Workspace(resolvedWS); ok {
+				maps.DeleteFunc(seats, func(id string, _ archetype.Seat) bool {
+					return !slices.Contains(ws.Seats, id)
+				})
+			}
+		}
 		targetZone, suggestedSeat := chooseProposalZoneAndSeat(selected, hasSecureIssue, seats, s.checkZoneAllowedByTier(zone.Open) == nil)
 		if err := s.checkZoneAllowedByTier(targetZone); err != nil {
 			return nil, nil, err
@@ -85,7 +112,8 @@ func (s *Service) ProposeCaseForIssues(ctx context.Context, issueIDs []string) (
 			// P1-3: Only offer merge candidates whose Zone is visible to `targetZone` (never leaking secure Case IDs onto open cards!)
 			// AND into which all selected issues can flow directly.
 			if !c.Aborted && c.State != caseflow.Closed && c.State != caseflow.Verified && c.State != caseflow.Triage &&
-				zone.CanFlowDirect(c.Zone, targetZone) {
+				zone.CanFlowDirect(c.Zone, targetZone) &&
+				(resolvedWS == "" || c.WorkspaceID == resolvedWS) {
 				canMergeAll := true
 				for _, iss := range selected {
 					if !zone.CanFlowDirect(iss.Zone, c.Zone) {
@@ -131,9 +159,12 @@ func (s *Service) ProposeCaseForIssues(ctx context.Context, issueIDs []string) (
 		}
 		c.ExternalRef = strings.TrimSpace(primary.ExternalRef)
 		c.ExternalURL = strings.TrimSpace(primary.ExternalURL)
+		if resolvedWS != "" {
+			c.WorkspaceID = resolvedWS
+		}
 		if suggestedSeat != "" {
 			c.AssignedSeat = suggestedSeat
-			c.AssignedSession = s.PreferredSeatSessionForSeat(ctx, seats[suggestedSeat])
+			c.AssignedSession = s.preferredCaseSession(ctx, c, seats[suggestedSeat])
 		}
 		var mergedPRs []string
 		var mergedPRURLs map[string]string
@@ -143,24 +174,6 @@ func (s *Service) ProposeCaseForIssues(ctx context.Context, issueIDs []string) (
 		}
 		c.ExternalPRRefs = mergedPRs
 		c.ExternalPRURLs = mergedPRURLs
-		var resolvedWS string
-		wsConsistent := true
-		for _, iss := range selected {
-			w := s.ResolveIssueWorkspaceID(iss)
-			if w == "" {
-				wsConsistent = false
-				break
-			}
-			if resolvedWS == "" {
-				resolvedWS = w
-			} else if resolvedWS != w {
-				wsConsistent = false
-				break
-			}
-		}
-		if wsConsistent && resolvedWS != "" {
-			c.WorkspaceID = resolvedWS
-		}
 
 		var evidence []string
 		for _, iss := range selected {
