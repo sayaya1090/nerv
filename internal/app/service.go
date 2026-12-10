@@ -521,6 +521,30 @@ func (s *Service) isEndpointAuthAvailable(ep zone.EndpointProfile) bool {
 	return fn(ep)
 }
 
+// syncCellRepos hot-reloads repository mappings onto any attached MultiRepoProvider
+// (both execution cells and read-only consult cells) when runtime settings change.
+func (s *Service) syncCellRepos(repos map[string]string) error {
+	if len(repos) == 0 {
+		return nil
+	}
+	type repoSyncer interface {
+		SyncRepos(map[string]string) error
+	}
+	if syncer, ok := s.cells.(repoSyncer); ok {
+		if err := syncer.SyncRepos(repos); err != nil {
+			return err
+		}
+	}
+	if s.consultCells != nil && s.consultCells != s.cells {
+		if syncer, ok := s.consultCells.(repoSyncer); ok {
+			if err := syncer.SyncRepos(repos); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // WithRepos registers operator-configured repository IDs (`[repos.<id>]` in nerv.toml) for Seat validation.
 func (s *Service) WithRepos(repos map[string]string) *Service {
 	next := make(map[string]string, len(repos))
@@ -534,6 +558,7 @@ func (s *Service) WithRepos(repos map[string]string) *Service {
 	s.cfgMu.Lock()
 	s.repos = next
 	s.cfgMu.Unlock()
+	_ = s.syncCellRepos(next)
 	return s
 }
 
@@ -661,6 +686,9 @@ func (s *Service) ApplyRuntimeConfig(bundle RuntimeConfigBundle) error {
 		if cleanK != "" && cleanV != "" {
 			newRepos[cleanK] = cleanV
 		}
+	}
+	if err := s.syncCellRepos(newRepos); err != nil {
+		return err
 	}
 
 	s.cfgMu.Lock()

@@ -88,6 +88,60 @@ func (m *MultiRepoProvider) BindFolderRepository(root string) (string, error) {
 	return id, nil
 }
 
+// SyncRepos hot-reloads the configured [repos.*] map in place so newly added or updated
+// repositories from POST /api/settings are immediately usable for worktree creation without
+// restarting the server. Existing folder-* seat bindings are preserved.
+func (m *MultiRepoProvider) SyncRepos(repos map[string]string) error {
+	if len(repos) == 0 {
+		return nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	next := make(map[string]*GitWorktreeProvider, len(repos)+len(m.providers))
+	// Preserve dynamic seat folder bindings (`folder-*`).
+	for k, v := range m.providers {
+		if strings.HasPrefix(k, "folder-") && v != nil {
+			next[k] = v
+		}
+	}
+	var names []string
+	for id, repoPath := range repos {
+		cleanID := strings.TrimSpace(id)
+		cleanPath := strings.TrimSpace(repoPath)
+		if cleanID == "" || cleanPath == "" {
+			continue
+		}
+		absPath, err := evalExistingPath(cleanPath)
+		if err != nil {
+			return fmt.Errorf("repo %q: %w", cleanID, err)
+		}
+		if existing := m.providers[cleanID]; existing != nil && existing.repoRoot == absPath {
+			next[cleanID] = existing
+		} else {
+			gp, err := NewGitWorktreeProvider(absPath, filepath.Join(m.cellsRoot, sanitizeToken(cleanID)))
+			if err != nil {
+				return fmt.Errorf("repo %q: %w", cleanID, err)
+			}
+			next[cleanID] = gp
+		}
+		names = append(names, cleanID)
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	sort.Strings(names)
+	m.providers = next
+	if _, ok := m.providers[m.defaultRepo]; !ok {
+		if _, hasDefault := m.providers["default"]; hasDefault {
+			m.defaultRepo = "default"
+		} else {
+			m.defaultRepo = names[0]
+		}
+	}
+	return nil
+}
+
 // HasRepo reports whether repoID is explicitly registered in m.
 func (m *MultiRepoProvider) HasRepo(repoID string) bool {
 	m.mu.RLock()
@@ -98,15 +152,15 @@ func (m *MultiRepoProvider) HasRepo(repoID string) bool {
 
 // ForRepo resolves the GitWorktreeProvider for repoID (falling back to defaultRepo when empty).
 func (m *MultiRepoProvider) ForRepo(repoID string) (*GitWorktreeProvider, string, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
 	id := strings.TrimSpace(repoID)
 	if id == "" {
 		id = m.defaultRepo
 	}
-	m.mu.RLock()
-	defer m.mu.RUnlock()
 	p, ok := m.providers[id]
 	if !ok {
-		return nil, "", fmt.Errorf("%w: %q", ErrRepoNotRegistered, id)
+		return nil, "", fmt.Errorf("%w: %q (save [repos.%s] in Settings or restart server if nerv.toml was edited directly)", ErrRepoNotRegistered, id, id)
 	}
 	return p, id, nil
 }
