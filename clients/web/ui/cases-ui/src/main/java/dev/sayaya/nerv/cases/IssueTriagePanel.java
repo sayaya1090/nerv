@@ -173,18 +173,16 @@ final class IssueTriagePanel {
                 HTMLElement head = add(row, "div", "");
                 head.className = "issue-triage-head";
 
-                HTMLInputElement cb = (HTMLInputElement) DomGlobal.document.createElement("input");
-                cb.type = "checkbox";
+                HTMLElement cb = add(head, "md-checkbox", "");
                 cb.className = "issue-triage-cb";
                 cb.setAttribute("data-issue-id", iid);
                 cb.setAttribute("aria-label", Labels.t("cases.s132", "이슈 선택: ") + iid);
-                cb.disabled = finalized;
-                cb.checked = !finalized && host.selectedIssueIds.contains(iid);
+                if (finalized) cb.setAttribute("disabled", "");
+                setChecked(cb, !finalized && host.selectedIssueIds.contains(iid));
                 cb.addEventListener("change", evt -> {
-                    if (cb.checked) host.selectedIssueIds.add(iid);
+                    if (isChecked(cb)) host.selectedIssueIds.add(iid);
                     else host.selectedIssueIds.remove(iid);
                 });
-                head.appendChild(cb);
 
                 add(head, "code", iid);
                 HTMLElement stBadge = add(head, "small", status + (sev.isEmpty() ? "" : " / " + sev));
@@ -316,15 +314,13 @@ final class IssueTriagePanel {
                     commentInput.classList.add("form-span-full");
                     commentInput.classList.add("close-issue-comment");
 
-                    final HTMLInputElement pushExtCb;
+                    final HTMLElement pushExtCb;
                     if (!extRef.isEmpty()) {
                         HTMLElement swRow = add(closeBox, "label", "");
                         swRow.className = "switch-row";
-                        pushExtCb = (HTMLInputElement) DomGlobal.document.createElement("input");
-                        pushExtCb.type = "checkbox";
+                        pushExtCb = add(swRow, "md-checkbox", "");
                         pushExtCb.className = "issue-triage-cb close-issue-push-ext";
-                        pushExtCb.checked = hasAnyConnector;
-                        swRow.appendChild(pushExtCb);
+                        setChecked(pushExtCb, hasAnyConnector);
                         add(swRow, "span", Labels.t("cases.s120", "외부 트래커(GitHub 등)에도 댓글 게시 및 이슈 닫기"));
                     } else {
                         pushExtCb = null;
@@ -340,7 +336,7 @@ final class IssueTriagePanel {
                         body.put("resolution", new JSONString(resKind.isEmpty() ? "not_needed" : resKind));
                         String cm = fieldValue(commentInput).trim();
                         if (!cm.isEmpty()) body.put("comment", new JSONString(cm));
-                        body.put("push_external", JSONBoolean.getInstance(pushExtCb != null && pushExtCb.checked));
+                        body.put("push_external", JSONBoolean.getInstance(pushExtCb != null && isChecked(pushExtCb)));
                         host.triageOpen = true;
                         host.selectedIssueIds.remove(iid);
                         Host.closeIssue(iid, body.toString());

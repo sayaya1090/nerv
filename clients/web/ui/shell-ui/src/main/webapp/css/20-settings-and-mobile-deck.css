@@ -1772,55 +1772,26 @@ md-outlined-card.kcard > footer md-filled-tonal-button {
   min-width: 0;
   max-width: 100%;
 }
-.issue-tag-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 24px;
+md-filter-chip.issue-tag-chip {
+  --md-filter-chip-container-height: 28px;
+  --md-filter-chip-label-text-size: var(--md-sys-typescale-label-small-size);
   max-width: 100%;
-  padding: 0 9px;
-  border-radius: var(--md-sys-shape-corner-small);
-  border: 1px solid transparent;
-  font-family: inherit;
-  font-size: var(--md-sys-typescale-label-small-size);
-  line-height: 1;
-  font-weight: 500;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  cursor: pointer;
-  box-sizing: border-box;
-  transition: filter 120ms ease, border-color 120ms ease, background-color 120ms ease;
 }
-.issue-tag-chip:hover {
-  filter: brightness(0.95);
+md-filter-chip.issue-tag-chip[data-tag-tone="primary"] {
+  --md-filter-chip-selected-container-color: var(--md-sys-color-primary-container);
+  --md-filter-chip-selected-label-text-color: var(--md-sys-color-on-primary-container);
 }
-.issue-tag-chip[data-tag-tone="primary"] {
-  background: var(--md-sys-color-primary-container);
-  color: var(--md-sys-color-on-primary-container);
+md-filter-chip.issue-tag-chip[data-tag-tone="secondary"] {
+  --md-filter-chip-selected-container-color: var(--md-sys-color-secondary-container);
+  --md-filter-chip-selected-label-text-color: var(--md-sys-color-on-secondary-container);
 }
-.issue-tag-chip[data-tag-tone="secondary"] {
-  background: var(--md-sys-color-secondary-container);
-  color: var(--md-sys-color-on-secondary-container);
+md-filter-chip.issue-tag-chip[data-tag-tone="warn"] {
+  --md-filter-chip-selected-container-color: var(--md-sys-color-tertiary-container);
+  --md-filter-chip-selected-label-text-color: var(--md-sys-color-on-tertiary-container);
 }
-.issue-tag-chip[data-tag-tone="warn"] {
-  background: var(--md-sys-color-tertiary-container);
-  color: var(--md-sys-color-on-tertiary-container);
-}
-.issue-tag-chip[data-tag-tone="error"] {
-  background: var(--md-sys-color-error-container);
-  color: var(--md-sys-color-on-error-container);
-}
-.issue-tag-chip[data-tag-tone="neutral"] {
-  background: var(--md-sys-color-surface-container-high);
-  color: var(--md-sys-color-on-surface-variant);
-  border-color: var(--md-sys-color-outline-variant);
-}
-.issue-tag-chip.is-selected {
-  background: var(--md-sys-color-primary);
-  color: var(--md-sys-color-on-primary);
-  border-color: var(--md-sys-color-primary);
-  font-weight: 600;
+md-filter-chip.issue-tag-chip[data-tag-tone="error"] {
+  --md-filter-chip-selected-container-color: var(--md-sys-color-error-container);
+  --md-filter-chip-selected-label-text-color: var(--md-sys-color-on-error-container);
 }
 .issue-filter-clear {
   display: inline-flex;

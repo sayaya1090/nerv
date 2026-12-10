@@ -1323,11 +1323,9 @@ public class Cases implements EntryPoint {
 
         HTMLElement pinRow = add(box, "label", "");
         pinRow.className = "switch-row";
-        HTMLInputElement pinCb = (HTMLInputElement) DomGlobal.document.createElement("input");
-        pinCb.type = "checkbox";
+        HTMLElement pinCb = add(pinRow, "md-checkbox", "");
         pinCb.id = "steer-pin-dossier";
         pinCb.className = "issue-triage-cb";
-        pinRow.appendChild(pinCb);
         add(pinRow, "span", Labels.t("cases.s141", "이 지시를 선택 좌석의 영구 교정 규칙으로도 고정"));
 
         java.util.function.Consumer<String> submitSteer = actionKind -> {
@@ -1344,7 +1342,7 @@ public class Cases implements EntryPoint {
             if (!sess.isEmpty()) req.put("session_id", new JSONString(sess));
             steerSessPicker.box.selectExisting(sess);
             if (!msg.isEmpty()) req.put("directive", new JSONString(msg));
-            req.put("pin_to_dossier", JSONBoolean.getInstance(pinCb.checked && !sid.isEmpty() && !msg.isEmpty()));
+            req.put("pin_to_dossier", JSONBoolean.getInstance(isChecked(pinCb) && !sid.isEmpty() && !msg.isEmpty()));
             steerOpen = true;
             Host.steerCase(caseId, req.toString(), r -> {
                 if (msg.equals(fieldValue(dirInput).trim())) setFieldValue(dirInput, "");

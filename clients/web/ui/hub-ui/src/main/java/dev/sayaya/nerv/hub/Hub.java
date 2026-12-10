@@ -232,17 +232,19 @@ public class Hub implements EntryPoint {
             });
         }
 
-        // Quick Search
+        // Quick Search (Material Design 3 outlined text field)
         HTMLElement searchWrap = add(sideBody, "div", "");
         searchWrap.className = "hub-wiki-search-wrap";
-        HTMLInputElement searchInput = (HTMLInputElement) DomGlobal.document.createElement("input");
+        HTMLElement searchInput = add(searchWrap, "md-outlined-text-field", "");
         searchInput.id = "hub-wiki-search";
-        searchInput.type = "search";
+        searchInput.setAttribute("type", "search");
         searchInput.className = "hub-wiki-search";
-        searchInput.placeholder = Labels.t("hub.wikiSearchPlaceholder", "문서 제목, 경로, 케이스 검색...");
-        searchInput.setAttribute("aria-label", Labels.t("hub.wikiSearchPlaceholder", "문서 제목, 경로, 케이스 검색..."));
-        searchInput.value = searchQuery;
-        searchWrap.appendChild(searchInput);
+        String searchLbl = Labels.t("hub.wikiSearchPlaceholder", "문서 제목, 경로, 케이스 검색...");
+        searchInput.setAttribute("label", searchLbl);
+        searchInput.setAttribute("placeholder", searchLbl);
+        searchInput.setAttribute("aria-label", searchLbl);
+        Icons.slot(searchInput, "leading-icon", Icons.MAGNIFYING_GLASS);
+        if (!searchQuery.isEmpty()) setFieldValue(searchInput, searchQuery);
 
         // M3 Status Filter Chips
         HTMLElement filterSet = add(sideBody, "md-chip-set", "");
@@ -340,7 +342,7 @@ public class Hub implements EntryPoint {
         };
 
         searchInput.addEventListener("input", evt -> {
-            searchQuery = searchInput.value == null ? "" : searchInput.value;
+            searchQuery = fieldValue(searchInput);
             refreshWiki[0].run();
         });
 
@@ -535,25 +537,29 @@ public class Hub implements EntryPoint {
         HTMLElement tools = add(topBar, "div", "");
         tools.className = "hub-wiki-tools";
 
-        // Version switcher pills if multiple versions exist
+        // Version switcher chips if multiple versions exist
         List<JSONObject> verList = versionsByBaseZone.get(baseZone);
         if (verList != null && verList.size() > 1) {
-            HTMLElement verWrap = add(tools, "div", "");
+            HTMLElement verWrap = add(tools, "md-chip-set", "");
             verWrap.className = "hub-wiki-ver-pills";
             for (JSONObject vRow : verList) {
                 String vStr = str(vRow, "version");
                 String vKey = rowKey(vRow);
-                HTMLElement vBtn = add(verWrap, "button", "v" + vStr);
-                vBtn.setAttribute("type", "button");
-                vBtn.className = "hub-wiki-ver-pill" + (vKey.equals(rowKey(row)) ? " is-active" : "");
+                boolean activeVer = vKey.equals(rowKey(row));
+                HTMLElement vBtn = add(verWrap, "md-filter-chip", "");
+                vBtn.setAttribute("label", "v" + vStr);
+                vBtn.className = "hub-wiki-ver-pill" + (activeVer ? " is-active" : "");
+                if (activeVer) {
+                    Js.asPropertyMap(vBtn).set("selected", true);
+                    vBtn.setAttribute("selected", "");
+                }
                 vBtn.addEventListener("click", evt -> onSelectKey.accept(vKey));
             }
         }
 
         HTMLElement rawToggleBtn = null;
         if (!content.isEmpty()) {
-            rawToggleBtn = add(tools, "button", Labels.t("docReader.viewRaw", "원문 보기"));
-            rawToggleBtn.setAttribute("type", "button");
+            rawToggleBtn = add(tools, "md-outlined-button", Labels.t("docReader.viewRaw", "원문 보기"));
             rawToggleBtn.className = "doc-reader-toggle hub-wiki-raw-btn";
         }
 
