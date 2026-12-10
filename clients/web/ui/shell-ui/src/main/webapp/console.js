@@ -2435,6 +2435,72 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       doneNotice: res => t("shell.done.release_updated", "릴리즈 계획을 수정했습니다 ({id}).", {id: res?.release?.release_id || releaseId})
     });
   }
+  function applyOptimisticMilestonePatch(row, milestoneId, patch) {
+    const rel = row?.release || row;
+    if (!rel) return false;
+    const sched = Array.isArray(rel.test_schedule) ? rel.test_schedule : [];
+    let changed = false;
+    let targetMilestone = null;
+    for (const m of sched) {
+      if (!m || m.milestone_id !== milestoneId) continue;
+      targetMilestone = m;
+      if (patch.status && m.status !== patch.status) { m.status = patch.status; changed = true; }
+      if (patch.artifact_uri) { m.artifact_uri = patch.artifact_uri; changed = true; }
+      if (patch.waive_decision_id) { m.waive_decision_id = patch.waive_decision_id; changed = true; }
+      if (Array.isArray(patch.checklist)) {
+        m.checklist = patch.checklist.map((item, idx) => ({
+          id: String(item?.id || `chk-${idx + 1}`),
+          label: String(item?.label || ""),
+          checked: Boolean(item?.checked)
+        }));
+        changed = true;
+        const anyChecked = m.checklist.some(it => it.checked);
+        const curStatus = String(m.status || "").trim();
+        if (!String(m.workflow || "").trim() && anyChecked && (!curStatus || curStatus === "pending")) {
+          m.status = "running";
+        }
+      }
+      break;
+    }
+    if (!changed || !targetMilestone) return false;
+    const relProj = String(rel.project_id || "").trim();
+    const targetStage = String(targetMilestone.stage_id || relProj).trim();
+    const isPassed = st => st === "passed" || st === "waived";
+    let allPassed = 0, allTotal = 0, allFailed = 0;
+    let stagePassed = 0, stageTotal = 0, stageFailed = 0;
+    for (const m of sched) {
+      if (!m) continue;
+      const st = String(m.status || "").trim();
+      allTotal++;
+      if (isPassed(st)) allPassed++;
+      else if (st === "failed") allFailed++;
+      const mStage = String(m.stage_id || "").trim();
+      if (targetStage && (mStage === targetStage || (!mStage && targetStage === relProj))) {
+        stageTotal++;
+        if (isPassed(st)) stagePassed++;
+        else if (st === "failed") stageFailed++;
+      }
+    }
+    if (rel.state === "planning" && ["running", "passed", "failed", "waived"].includes(String(targetMilestone.status || "").trim())) {
+      rel.state = "testing";
+    }
+    if (row && typeof row === "object") {
+      if (row.readiness && typeof row.readiness === "object") {
+        row.readiness.milestones_passed = allPassed;
+        row.readiness.milestones_total = allTotal;
+        if (allPassed < allTotal || allFailed > 0) row.readiness.ready = false;
+      }
+      if (targetStage && row.stage_readiness && typeof row.stage_readiness === "object") {
+        const sr = row.stage_readiness[targetStage];
+        if (sr && typeof sr === "object") {
+          sr.milestones_passed = stagePassed;
+          sr.milestones_total = stageTotal;
+          if (stagePassed < stageTotal || stageFailed > 0) sr.ready = false;
+        }
+      }
+    }
+    return true;
+  }
   function optimisticUpdateReleaseMilestone(releaseId, milestoneId, patch) {
     const view = mountedReleases;
     if (!view || view.zone !== zone || $("nerv-view")?.dataset?.screen !== "releases") return;
@@ -2443,14 +2509,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     for (const row of rows) {
       const rel = row?.release || row;
       if (!rel || rel.release_id !== releaseId) continue;
-      const sched = Array.isArray(rel.test_schedule) ? rel.test_schedule : [];
-      for (const m of sched) {
-        if (!m || m.milestone_id !== milestoneId) continue;
-        if (patch.status && m.status !== patch.status) { m.status = patch.status; changed = true; }
-        if (patch.artifact_uri) { m.artifact_uri = patch.artifact_uri; changed = true; }
-        if (patch.waive_decision_id) { m.waive_decision_id = patch.waive_decision_id; changed = true; }
-        break;
-      }
+      changed = applyOptimisticMilestonePatch(row, milestoneId, patch);
       break;
     }
     if (!changed) return;
@@ -2494,10 +2553,15 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     });
   }
   function saveMilestoneChecklist(releaseId, milestoneId, checklistJson) {
+    const items = checklistJson ? JSON.parse(checklistJson) : [];
+    const canAct = Boolean(workspaceID) ? ["operator","admin"].includes(workspaceRole) : (manager && zone === "secure");
+    if (canAct && Array.isArray(items)) {
+      optimisticUpdateReleaseMilestone(releaseId, milestoneId, {checklist: items});
+    }
     return postManagerAction("/api/releases/" + encodeURIComponent(releaseId) + "/milestones/" + encodeURIComponent(milestoneId), {
-      checklist: checklistJson ? JSON.parse(checklistJson) : []
+      checklist: items
     }, {
-      workspaceCreate:Boolean(workspaceID), queueable: true, nonBlockingRefresh: true, doneNotice: ""
+      workspaceCreate:Boolean(workspaceID), queueable: true, nonBlockingRefresh: true, refreshOnError: true, doneNotice: ""
     });
   }
   function updateMilestoneMeta(releaseId, milestoneId, patchJson) {
