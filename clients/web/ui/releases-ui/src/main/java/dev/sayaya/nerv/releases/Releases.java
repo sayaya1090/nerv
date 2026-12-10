@@ -3187,6 +3187,10 @@ public class Releases implements EntryPoint {
             }
         }
 
+        // Prominent Production Gate CTA banner above the pipeline graph when a prod stage is unlocked.
+        HTMLElement gateCtaSlot = add(section, "div", "");
+        gateCtaSlot.className = "kargo-gate-cta-slot";
+
         // Render Kargo-style horizontal DAG canvas.
         HTMLElement graphWrap = add(section, "div", "");
         graphWrap.className = "kargo-graph-wrap";
@@ -3313,12 +3317,19 @@ public class Releases implements EntryPoint {
                             add(candHead, "span", sLbl).className = "badge neutral";
                         }
                     }
+                    String candEnv = proj == null ? "" : str(proj, "default_environment").trim();
+                    boolean isProdCand = "production".equals(candEnv) || "prod".equals(candEnv);
+                    boolean candApprovalReq = bool(activeRow, "deploy_approval_requested");
                     if (!blockingUps.isEmpty()) {
                         add(candHead, "span", "선행 대기: " + String.join(", ", blockingUps)).className = "badge warn";
                     } else if (stageHasFailedGate(ar, pid)) {
                         add(candHead, "span", "검증 실패").className = "badge error";
                     } else if (bool(arReady, "ready")) {
                         add(candHead, "span", "배포 준비 완료").className = "badge done";
+                    } else if (isProdCand && candApprovalReq) {
+                        add(candHead, "span", Labels.t("releases.gate.approvalPending", "승인 대기 중")).className = "badge active";
+                    } else if (isProdCand) {
+                        add(candHead, "span", Labels.t("releases.gate.approvalNeeded", "승인 요청 필요")).className = "badge warn";
                     } else {
                         add(candHead, "span", releaseStateLabel(str(ar, "state"))).className = "badge warn";
                     }
@@ -3385,23 +3396,156 @@ public class Releases implements EntryPoint {
                     }
                 }
 
-                // Micro action footer on stage node (only when ready to deploy this stage)
-                if (canManage && !"__unassigned__".equals(pid)
-                        && activeRow != null && bool(stageReadinessFor(activeRow, pid), "ready") && blockingUps.isEmpty()) {
-                    HTMLElement foot = add(node, "div", "");
-                    foot.className = "kargo-node-actions";
+                // Micro action footer on stage node (deploy when ready, or quick approval CTA on unlocked prod stage)
+                if (!"__unassigned__".equals(pid) && activeRow != null && blockingUps.isEmpty()) {
                     JSONObject ar = obj(activeRow, "release");
+                    JSONObject arReady = stageReadinessFor(activeRow, pid);
                     String arId = str(ar, "release_id");
-                    String arLabel = formatReleaseLabel(arId, str(ar, "version")) + " [" + stageName + "]";
-                    HTMLElement depBtn = add(foot, "button", "이 스테이지 배포");
-                    depBtn.setAttribute("type", "button");
-                    depBtn.className = "kargo-mini-btn is-promote";
-                    depBtn.addEventListener("click", evt -> {
-                        evt.stopPropagation();
-                        Host.deployReleaseStage(arId, arLabel, pid);
-                    });
+                    String arState = str(ar, "state");
+                    boolean arInFlight = "deploying".equals(arState) || "rolling_back".equals(arState);
+                    boolean arFinal = "released".equals(arState) || "rolled_back".equals(arState) || "rollback_failed".equals(arState) || isStageReleased(ar, pid);
+                    boolean isProdNode = "production".equals(env) || "prod".equals(env);
+                    boolean arApprovalReq = bool(activeRow, "deploy_approval_requested");
+                    if (canManage && bool(arReady, "ready")) {
+                        HTMLElement foot = add(node, "div", "");
+                        foot.className = "kargo-node-actions";
+                        String arLabel = formatReleaseLabel(arId, str(ar, "version")) + " [" + stageName + "]";
+                        HTMLElement depBtn = add(foot, "button", Labels.t("releases.gate.deployStageShort", "이 스테이지 배포"));
+                        depBtn.setAttribute("type", "button");
+                        depBtn.className = "kargo-mini-btn is-promote";
+                        depBtn.addEventListener("click", evt -> {
+                            evt.stopPropagation();
+                            Host.deployReleaseStage(arId, arLabel, pid);
+                        });
+                    } else if (isProdNode && !arInFlight && !arFinal && arApprovalReq) {
+                        HTMLElement foot = add(node, "div", "");
+                        foot.className = "kargo-node-actions";
+                        HTMLElement inboxBtn = add(foot, "button", Labels.t("releases.gate.goInboxShort", "수신함 승인 확인"));
+                        inboxBtn.setAttribute("type", "button");
+                        inboxBtn.className = "kargo-mini-btn is-approval";
+                        inboxBtn.addEventListener("click", evt -> {
+                            evt.stopPropagation();
+                            Host.go("/inbox");
+                        });
+                    } else if (canManage && isProdNode && !arInFlight && !arFinal && !arApprovalReq) {
+                        JSONObject arDep = obj(ar, "deployment");
+                        String defCase = arDep == null ? "" : str(arDep, "deploy_case_id");
+                        if (defCase.isEmpty()) {
+                            List<JSONValue> inc = values(ar, "included_cases");
+                            if (!inc.isEmpty() && inc.get(0).isString() != null) defCase = inc.get(0).isString().stringValue();
+                        }
+                        if (defCase.isEmpty() && !cases.isEmpty()) defCase = str(cases.get(0), "case_id");
+                        String defSha = arDep == null ? "" : str(arDep, "candidate_sha");
+                        if (!defCase.isEmpty()) {
+                            HTMLElement foot = add(node, "div", "");
+                            foot.className = "kargo-node-actions";
+                            final String reqCaseId = defCase;
+                            final String reqSha = defSha;
+                            HTMLElement reqBtn = add(foot, "button", Labels.t("releases.gate.requestShort", "배포 승인 요청"));
+                            reqBtn.setAttribute("type", "button");
+                            reqBtn.className = "kargo-mini-btn is-approval";
+                            reqBtn.addEventListener("click", evt -> {
+                                evt.stopPropagation();
+                                Host.requestReleaseDeploy(arId, reqCaseId, reqSha);
+                            });
+                        }
+                    }
                 }
             }
+        }
+
+        // Populate top-of-pipeline Production Gate CTA banner for unlocked production stages
+        for (String pid : stageDepth.keySet()) {
+            if ("__unassigned__".equals(pid)) continue;
+            JSONObject proj = stageById.get(pid);
+            if (proj == null) continue;
+            String pEnv = str(proj, "default_environment").trim();
+            if (!"production".equals(pEnv) && !"prod".equals(pEnv)) continue;
+            List<JSONObject> pRows = stageReleases.get(pid);
+            JSONObject activeRow = findFirstPendingForStage(pRows, pid, archivedIds);
+            if (activeRow == null) continue;
+            JSONObject ar = obj(activeRow, "release");
+            if (ar == null) continue;
+            String arState = str(ar, "state");
+            if ("released".equals(arState) || "rolled_back".equals(arState) || "rollback_failed".equals(arState)
+                    || "deploying".equals(arState) || "rolling_back".equals(arState) || isStageReleased(ar, pid)) {
+                continue;
+            }
+            if (!pendingUpstreamStages(ar, pid, proj).isEmpty()) continue;
+
+            JSONObject arReady = stageReadinessFor(activeRow, pid);
+            String arId = str(ar, "release_id");
+            String arVer = str(ar, "version");
+            String stageName = !str(proj, "name").isEmpty() ? str(proj, "name") : pid;
+            String relDisplay = formatReleaseLabel(arId, arVer);
+            boolean isReady = bool(arReady, "ready");
+            boolean approvalReq = bool(activeRow, "deploy_approval_requested");
+            int msPassed = (int) num(arReady, "milestones_passed");
+            int msTotal = (int) num(arReady, "milestones_total");
+
+            if (!canManage && !approvalReq) continue;
+
+            String bannerTone = isReady ? "done" : (approvalReq ? "active" : "warn");
+            HTMLElement banner = add(gateCtaSlot, "div", "");
+            banner.className = "kargo-gate-cta tone-" + bannerTone;
+            banner.setAttribute("data-gate-stage", pid);
+            banner.setAttribute("data-gate-release", arId);
+
+            HTMLElement info = add(banner, "div", "");
+            info.className = "kargo-gate-cta-info";
+            HTMLElement headline = add(info, "div", "");
+            headline.className = "kargo-gate-cta-title";
+            Icons.inline(headline, isReady ? Icons.ROCKET_SOLID : (approvalReq ? Icons.SHIELD_CHECK : Icons.TRIANGLE_EXCLAMATION));
+            String titleKey = isReady
+                    ? Labels.t("releases.gateCta.readyTitle", "운영 배포 승인 완료 · 배포 실행 가능")
+                    : (approvalReq
+                            ? Labels.t("releases.gateCta.pendingTitle", "운영 배포 승인 대기 중")
+                            : Labels.t("releases.gateCta.requestTitle", "운영 배포 승인 요청 필요"));
+            add(headline, "strong", titleKey);
+            add(headline, "span", stageName).className = "badge " + bannerTone;
+
+            String ctaMetaText = relDisplay + (msTotal > 0 ? " · " + msPassed + "/" + msTotal : "");
+            add(info, "p", ctaMetaText).className = "kargo-gate-cta-sub";
+
+            HTMLElement actions = add(banner, "div", "");
+            actions.className = "kargo-gate-cta-actions";
+            if (isReady && canManage) {
+                String arLabel = relDisplay + " [" + stageName + "]";
+                HTMLElement btn = actionWithIcon(actions, Labels.t("releases.gateCta.deployBtn", "운영 배포 실행"), () ->
+                        Host.deployReleaseStage(arId, arLabel, pid), true, Icons.ROCKET_SOLID, false);
+                btn.id = "release-gate-cta-deploy";
+            } else if (approvalReq) {
+                HTMLElement btn = actionWithIcon(actions, Labels.t("releases.gateCta.inboxBtn", "수신함에서 배포 승인 확인"), () ->
+                        Host.go("/inbox"), true, Icons.SHIELD_CHECK, false);
+                btn.id = "release-gate-cta-inbox";
+            } else if (canManage) {
+                JSONObject arDep = obj(ar, "deployment");
+                String defCase = arDep == null ? "" : str(arDep, "deploy_case_id");
+                if (defCase.isEmpty()) {
+                    List<JSONValue> inc = values(ar, "included_cases");
+                    if (!inc.isEmpty() && inc.get(0).isString() != null) defCase = inc.get(0).isString().stringValue();
+                }
+                if (defCase.isEmpty() && !cases.isEmpty()) defCase = str(cases.get(0), "case_id");
+                String defSha = arDep == null ? "" : str(arDep, "candidate_sha");
+                final String reqCaseId = defCase;
+                final String reqSha = defSha;
+                HTMLElement reqBtn = actionWithIcon(actions, Labels.t("releases.gateCta.requestBtn", "운영 배포 승인 요청"), () -> {
+                    if (!reqCaseId.isEmpty()) {
+                        Host.requestReleaseDeploy(arId, reqCaseId, reqSha);
+                    } else {
+                        HTMLElement nodeEl = stageNodes.get(pid);
+                        if (nodeEl != null) nodeEl.click();
+                    }
+                }, true, Icons.ROCKET_SOLID, false);
+                reqBtn.id = "release-gate-cta-request";
+            }
+            if (!pid.equals(selectedGraphStage)) {
+                actionWithIcon(actions, Labels.t("releases.gateCta.openStageBtn", "운영 스테이지 보기"), () -> {
+                    HTMLElement nodeEl = stageNodes.get(pid);
+                    if (nodeEl != null) nodeEl.click();
+                }, false, Icons.ARROW_RIGHT, false);
+            }
+            break;
         }
 
         final String selectedNodeId = selectedGraphStage.isEmpty() ? "" : ("st:" + selectedGraphStage);
