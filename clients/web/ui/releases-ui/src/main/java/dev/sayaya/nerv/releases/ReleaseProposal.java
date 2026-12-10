@@ -88,7 +88,7 @@ final class ReleaseProposal {
 
         HTMLElement addRow = add(stepsWrap, "div", "");
         addRow.className = "rel-steps-add-row";
-        HTMLSelectElement newStepStage = buildStageSelect(defaultStage());
+        HTMLElement newStepStage = buildStageSelect(defaultStage());
         if (newStepStage != null) addRow.appendChild(newStepStage);
         HTMLElement newStepInput = add(addRow, "md-outlined-text-field", "");
         newStepInput.setAttribute("label", Labels.t("releases.prop.addStepLabel", "새 검증 단계 추가"));
@@ -97,7 +97,7 @@ final class ReleaseProposal {
             String v = fieldValue(newStepInput).trim();
             if (v.isEmpty()) { newStepInput.focus(); return; }
             stepItems.add(v);
-            stageIds.add(newStepStage != null ? newStepStage.value.trim() : defaultStage());
+            stageIds.add(newStepStage != null ? fieldValue(newStepStage).trim() : defaultStage());
             bindings.add("");
             coverage.add("");
             setFieldValue(newStepInput, "");
@@ -189,24 +189,18 @@ final class ReleaseProposal {
         return list.isEmpty() ? "" : list.get(0);
     }
 
-    private HTMLSelectElement buildStageSelect(String currentValue) {
+    private HTMLElement buildStageSelect(String currentValue) {
         List<String> list = availableStages();
         if (list.isEmpty()) return null;
-        HTMLSelectElement sel = (HTMLSelectElement) elemental2.dom.DomGlobal.document.createElement("select");
+        HTMLElement sel = (HTMLElement) elemental2.dom.DomGlobal.document.createElement("md-outlined-select");
         sel.className = "rel-step-stage";
-        sel.setAttribute("aria-label", Labels.t("releases.prop.stageAria", "소속 스테이지"));
+        String stageLbl = Labels.t("releases.prop.stageAria", "소속 스테이지");
+        sel.setAttribute("label", stageLbl);
+        sel.setAttribute("aria-label", stageLbl);
         for (String sid : list) {
-            HTMLOptionElement opt = (HTMLOptionElement) elemental2.dom.DomGlobal.document.createElement("option");
-            opt.value = sid;
-            opt.text = sid;
-            if (sid.equals(currentValue)) opt.selected = true;
-            sel.appendChild(opt);
+            MilestoneDetailModal.mdSelectOption(sel, sid, sid, sid.equals(currentValue));
         }
-        HTMLOptionElement globalOpt = (HTMLOptionElement) elemental2.dom.DomGlobal.document.createElement("option");
-        globalOpt.value = "";
-        globalOpt.text = Labels.t("releases.prop.stageGlobal", "공통 (전체)");
-        if (currentValue == null || currentValue.isEmpty()) globalOpt.selected = true;
-        sel.appendChild(globalOpt);
+        MilestoneDetailModal.mdSelectOption(sel, "", Labels.t("releases.prop.stageGlobal", "공통 (전체)"), currentValue == null || currentValue.isEmpty());
         return sel;
     }
 
@@ -223,39 +217,32 @@ final class ReleaseProposal {
             itemRow.className = "rel-step-row";
             add(itemRow, "span", String.valueOf(i + 1)).className = "rel-step-num";
             while (stageIds.size() <= i) stageIds.add(defaultStage());
-            HTMLSelectElement stSel = buildStageSelect(stageIds.get(i));
+            HTMLElement stSel = buildStageSelect(stageIds.get(i));
             if (stSel != null) {
                 stSel.addEventListener("change", evt -> {
-                    if (idx >= 0 && idx < stageIds.size()) stageIds.set(idx, stSel.value.trim());
+                    if (idx >= 0 && idx < stageIds.size()) stageIds.set(idx, fieldValue(stSel).trim());
                 });
                 itemRow.appendChild(stSel);
             }
-            HTMLInputElement inp = (HTMLInputElement) add(itemRow, "input", "");
-            inp.type = "text";
-            inp.className = "rel-step-input";
-            inp.value = stepItems.get(i);
+            HTMLElement inp = MilestoneDetailModal.mdTextField(itemRow, "", "", stepItems.get(i), "text", "rel-step-input", false);
             inp.addEventListener("input", evt -> {
                 if (idx >= 0 && idx < stepItems.size()) {
-                    stepItems.set(idx, inp.value);
+                    stepItems.set(idx, fieldValue(inp));
                     syncHiddenField();
                 }
             });
             while (coverage.size() <= i) coverage.add("");
-            HTMLInputElement covered = (HTMLInputElement) add(itemRow, "input", "");
-            covered.value = coverage.get(i);
-            covered.placeholder = Labels.t("releases.covers","검증 대상");
-            covered.setAttribute("aria-label", covered.placeholder);
-            covered.addEventListener("input", e -> coverage.set(idx,covered.value));
+            String covLbl = Labels.t("releases.covers", "검증 대상");
+            HTMLElement covered = MilestoneDetailModal.mdTextField(itemRow, "", covLbl, coverage.get(i), "text", "rel-step-meta-input", false);
+            covered.addEventListener("input", e -> coverage.set(idx, fieldValue(covered)));
             while (bindings.size() <= i) bindings.add("");
-            HTMLInputElement binding = (HTMLInputElement) add(itemRow, "input", "");
-            binding.value = bindings.get(i);
-            binding.placeholder = Labels.t("releases.testBinding","자동 검증 항목 ID (선택)");
-            binding.setAttribute("aria-label", binding.placeholder);
-            binding.addEventListener("input", e -> bindings.set(idx, binding.value.trim()));
-            HTMLElement delBtn = add(itemRow, "button", "×");
-            delBtn.setAttribute("type", "button");
+            String bindLbl = Labels.t("releases.testBinding", "자동 검증 항목 ID (선택)");
+            HTMLElement binding = MilestoneDetailModal.mdTextField(itemRow, "", bindLbl, bindings.get(i), "text", "rel-step-meta-input", false);
+            binding.addEventListener("input", e -> bindings.set(idx, fieldValue(binding).trim()));
+            HTMLElement delBtn = add(itemRow, "md-icon-button", "");
             delBtn.className = "rel-step-del";
             delBtn.setAttribute("aria-label", Labels.t("releases.prop.deleteStepAria", "단계 삭제"));
+            Icons.inline(delBtn, Icons.XMARK);
             delBtn.addEventListener("click", evt -> {
                 if (idx >= 0 && idx < stepItems.size()) {
                     stepItems.remove(idx);

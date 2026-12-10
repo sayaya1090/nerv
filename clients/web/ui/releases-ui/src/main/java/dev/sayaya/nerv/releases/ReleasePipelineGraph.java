@@ -1049,32 +1049,31 @@ final class ReleasePipelineGraph {
                                 break;
                             }
                         }
-                        elemental2.dom.HTMLSelectElement histSel = (elemental2.dom.HTMLSelectElement) DomGlobal.document.createElement("select");
+                        HTMLElement histSel = add(strip, "md-outlined-select", "");
                         histSel.className = "kargo-history-select" + (selectedInDropdown ? " is-selected" : "");
-                        histSel.setAttribute("aria-label", "이전 릴리즈 선택");
-                        elemental2.dom.HTMLOptionElement ph = (elemental2.dom.HTMLOptionElement) DomGlobal.document.createElement("option");
-                        ph.value = "";
-                        ph.textContent = "이전 릴리즈 " + dropdownRows.size() + "건…";
-                        ph.selected = !selectedInDropdown;
-                        histSel.appendChild(ph);
+                        String histLbl = Labels.t("releases.graph.historySelect", "이전 릴리즈 선택");
+                        histSel.setAttribute("label", histLbl);
+                        histSel.setAttribute("aria-label", histLbl);
+                        MilestoneDetailModal.mdSelectOption(
+                                histSel,
+                                "",
+                                Labels.t("releases.graph.historyPlaceholder", "이전 릴리즈 ") + dropdownRows.size() + Labels.t("releases.s034", "건") + "…",
+                                !selectedInDropdown
+                        );
                         for (JSONObject dr : dropdownRows) {
                             JSONObject r = obj(dr, "release");
                             String rid = str(r, "release_id");
                             String ver = str(r, "version");
-                            elemental2.dom.HTMLOptionElement opt = (elemental2.dom.HTMLOptionElement) DomGlobal.document.createElement("option");
-                            opt.value = rid;
-                            opt.textContent = (ver.isEmpty() ? rid : ver + " · " + rid) + " (" + host.releaseStateLabel(str(r, "state")) + ")";
-                            opt.selected = rid.equals(host.selectedGraphReleaseId);
-                            histSel.appendChild(opt);
+                            String optLabel = (ver.isEmpty() ? rid : ver + " · " + rid) + " (" + host.releaseStateLabel(str(r, "state")) + ")";
+                            MilestoneDetailModal.mdSelectOption(histSel, rid, optLabel, rid.equals(host.selectedGraphReleaseId));
                         }
                         histSel.addEventListener("change", evt -> {
-                            String nextId = histSel.value;
+                            String nextId = fieldValue(histSel);
                             if (nextId != null && !nextId.isEmpty() && !nextId.equals(host.selectedGraphReleaseId)) {
                                 host.selectedGraphReleaseId = nextId;
                                 refreshDetail[0].run();
                             }
                         });
-                        strip.appendChild(histSel);
                     }
                 }
 

@@ -8752,6 +8752,46 @@ details[open] > .doc-reader-summary,
 }
 .toolbar .wire { margin-inline-end: auto; }
 
+
+/* Material Design 3 overrides for releases-ui milestone modal & inline controls */
+md-dialog.ms-modal-dialog {
+  max-width: min(720px, 94vw);
+  width: min(720px, 94vw);
+  --md-dialog-container-shape: var(--md-sys-shape-corner-large);
+}
+md-outlined-text-field.ms-owner-input,
+md-outlined-select.ms-owner-input,
+md-outlined-text-field.ms-chk-add,
+md-outlined-text-field.proj-chk-edit,
+md-outlined-text-field.rel-step-input,
+md-outlined-text-field.rel-step-meta-input,
+md-outlined-select.rel-step-stage,
+md-outlined-select.kargo-history-select {
+  border: none;
+  padding: 0;
+  background: transparent;
+  box-shadow: none;
+  min-width: 0;
+}
+md-outlined-text-field.ms-owner-input,
+md-outlined-text-field.ms-chk-add,
+md-outlined-text-field.proj-chk-edit {
+  width: 100%;
+}
+md-filter-chip.ms-label-chip {
+  border: none;
+  padding: 0;
+  background: transparent;
+  --md-filter-chip-container-height: 28px;
+}
+md-icon-button.ms-modal-close,
+md-icon-button.ms-chk-del,
+md-icon-button.rel-step-del {
+  border: none;
+  padding: 0;
+  background: transparent;
+  flex: 0 0 auto;
+}
 /* Persistent Agent Copilot Dock */
 .agent-dock {
   position: fixed;

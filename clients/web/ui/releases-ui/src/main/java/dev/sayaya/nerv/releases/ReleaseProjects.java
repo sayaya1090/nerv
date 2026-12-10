@@ -1017,35 +1017,45 @@ final class ReleaseProjects {
                 Runnable[] rebuildLbls = new Runnable[1];
                 rebuildLbls[0] = () -> {
                     lblRow.innerHTML = "";
+                    HTMLElement chipSet = add(lblRow, "md-chip-set", "");
+                    chipSet.className = "ms-modal-label-chips";
                     Set<String> choices = new LinkedHashSet<>(Arrays.asList("보안", "QA", "DB", "성능", "인프라", "긴급"));
                     choices.addAll(m.labels);
                     for (String c : choices) {
                         boolean on = m.labels.contains(c);
-                        HTMLElement chip = add(lblRow, "button", (on ? "✓ " : "+ ") + c);
-                        chip.setAttribute("type", "button");
+                        HTMLElement chip = add(chipSet, "md-filter-chip", "");
+                        chip.setAttribute("label", c);
                         chip.className = "ms-label-chip " + labelColorClass(c) + (on ? " is-active" : " is-inactive");
+                        if (on) {
+                            jsinterop.base.Js.asPropertyMap(chip).set("selected", true);
+                            chip.setAttribute("selected", "");
+                        }
                         chip.addEventListener("click", evt -> {
                             if (m.labels.contains(c)) m.labels.remove(c);
                             else m.labels.add(c);
                             rebuildLbls[0].run();
                         });
                     }
-                    HTMLInputElement customIn = (HTMLInputElement) DomGlobal.document.createElement("input");
-                    customIn.type = "text";
-                    customIn.className = "ms-chk-add ms-label-custom-in";
-                    customIn.placeholder = "+ 라벨 (Enter)";
+                    HTMLElement customIn = MilestoneDetailModal.mdTextField(
+                            lblRow,
+                            "",
+                            Labels.t("releases.ms.shortLabelPlaceholder", "+ 라벨 (Enter)"),
+                            "",
+                            "text",
+                            "ms-chk-add ms-label-custom-in",
+                            false
+                    );
                     customIn.addEventListener("keydown", evt -> {
                         KeyboardEvent ke = (KeyboardEvent) evt;
                         if ("Enter".equals(ke.key)) {
                             ke.preventDefault();
-                            String v = customIn.value == null ? "" : customIn.value.trim();
+                            String v = fieldValue(customIn).trim();
                             if (!v.isEmpty()) {
                                 m.labels.add(v);
                                 rebuildLbls[0].run();
                             }
                         }
                     });
-                    lblRow.appendChild(customIn);
                 };
                 rebuildLbls[0].run();
 
@@ -1071,44 +1081,45 @@ final class ReleaseProjects {
                             HTMLElement item = add(list, "div", "");
                             item.className = "ms-chk-item";
                             add(item, "span", "☐").className = "proj-chk-icon";
-                            HTMLInputElement ed = (HTMLInputElement) DomGlobal.document.createElement("input");
-                            ed.type = "text";
-                            ed.className = "proj-chk-edit";
-                            ed.value = m.checklist.get(ci);
-                            ed.addEventListener("input", evt -> m.checklist.set(cIdx, ed.value == null ? "" : ed.value.trim()));
-                            item.appendChild(ed);
-                            HTMLElement del = add(item, "button", "×");
-                            del.setAttribute("type", "button");
+                            HTMLElement ed = MilestoneDetailModal.mdTextField(item, "", "", m.checklist.get(ci), "text", "proj-chk-edit", false);
+                            ed.addEventListener("input", evt -> m.checklist.set(cIdx, fieldValue(ed).trim()));
+                            HTMLElement del = add(item, "md-icon-button", "");
                             del.className = "ms-chk-del";
+                            del.setAttribute("aria-label", Labels.t("releases.ms.deleteItem", "항목 삭제"));
+                            Icons.inline(del, Icons.XMARK);
                             del.addEventListener("click", evt -> {
                                 m.checklist.remove(cIdx);
                                 rebuildChk[0].run();
                             });
                         }
                     }
-                    HTMLInputElement addIn = (HTMLInputElement) DomGlobal.document.createElement("input");
-                    addIn.type = "text";
-                    addIn.className = "ms-chk-add";
-                    addIn.placeholder = "+ 체크 항목 추가 (Enter)";
+                    HTMLElement addIn = MilestoneDetailModal.mdTextField(
+                            chkListWrap,
+                            "",
+                            Labels.t("releases.ms.addCheckPlaceholder", "+ 체크 항목 추가 (Enter)"),
+                            "",
+                            "text",
+                            "ms-chk-add",
+                            false
+                    );
                     addIn.addEventListener("keydown", evt -> {
                         KeyboardEvent ke = (KeyboardEvent) evt;
                         if ("Enter".equals(ke.key)) {
                             ke.preventDefault();
-                            String v = addIn.value == null ? "" : addIn.value.trim();
+                            String v = fieldValue(addIn).trim();
                             if (!v.isEmpty()) {
                                 m.checklist.add(v);
                                 rebuildChk[0].run();
                             }
                         }
                     });
-                    chkListWrap.appendChild(addIn);
                 };
                 rebuildChk[0].run();
 
                 // 3. Attachments (Runbook / Dashboard links)
                 HTMLElement attSection = add(trelloBox, "div", "");
                 attSection.className = "proj-trello-sec";
-                add(attSection, "span", "첨부 링크 (런북 / 대시보드)").className = "proj-trello-k";
+                add(attSection, "span", Labels.t("releases.ms.attachmentsHint", "첨부 링크 (런북 / 대시보드)")).className = "proj-trello-k";
                 HTMLElement attList = add(attSection, "div", "");
                 attList.className = "ms-att-list";
                 Runnable[] rebuildAtt = new Runnable[1];
@@ -1125,9 +1136,10 @@ final class ReleaseProjects {
                         link.setAttribute("href", u);
                         link.setAttribute("target", "_blank");
                         link.setAttribute("rel", "noopener noreferrer");
-                        HTMLElement del = add(aRow, "button", "×");
-                        del.setAttribute("type", "button");
+                        HTMLElement del = add(aRow, "md-icon-button", "");
                         del.className = "ms-chk-del";
+                        del.setAttribute("aria-label", Labels.t("releases.ms.deleteItem", "항목 삭제"));
+                        Icons.inline(del, Icons.XMARK);
                         del.addEventListener("click", evt -> {
                             m.attachments.remove(aIdx);
                             rebuildAtt[0].run();
@@ -1137,29 +1149,19 @@ final class ReleaseProjects {
                 rebuildAtt[0].run();
                 HTMLElement attForm = add(attSection, "div", "");
                 attForm.className = "ms-att-form";
-                HTMLInputElement attTitleIn = (HTMLInputElement) DomGlobal.document.createElement("input");
-                attTitleIn.type = "text";
-                attTitleIn.className = "ms-owner-input";
-                attTitleIn.placeholder = "제목 (예: 장애 복구 런북)";
-                HTMLInputElement attUrlIn = (HTMLInputElement) DomGlobal.document.createElement("input");
-                attUrlIn.type = "url";
-                attUrlIn.className = "ms-owner-input";
-                attUrlIn.placeholder = "https://...";
-                HTMLElement attAddBtn = add(attForm, "button", "첨부");
-                attAddBtn.setAttribute("type", "button");
+                HTMLElement attTitleIn = MilestoneDetailModal.mdTextField(attForm, "", Labels.t("releases.ms.runbookTitlePlaceholder", "제목 (예: 장애 복구 런북)"), "", "text", "ms-owner-input", false);
+                HTMLElement attUrlIn = MilestoneDetailModal.mdTextField(attForm, "", "https://...", "", "url", "ms-owner-input", false);
+                HTMLElement attAddBtn = add(attForm, "md-filled-tonal-button", Labels.t("releases.ms.attachBtn", "첨부"));
                 attAddBtn.className = "ms-detail-open-btn";
                 attAddBtn.addEventListener("click", evt -> {
-                    String u = attUrlIn.value == null ? "" : attUrlIn.value.trim();
+                    String u = fieldValue(attUrlIn).trim();
                     if (!(u.startsWith("https://") || u.startsWith("http://"))) { attUrlIn.focus(); return; }
-                    String t = attTitleIn.value == null ? "" : attTitleIn.value.trim();
+                    String t = fieldValue(attTitleIn).trim();
                     m.attachments.add(new String[]{t.isEmpty() ? u : t, u});
-                    attTitleIn.value = "";
-                    attUrlIn.value = "";
+                    setFieldValue(attTitleIn, "");
+                    setFieldValue(attUrlIn, "");
                     rebuildAtt[0].run();
                 });
-                attForm.appendChild(attTitleIn);
-                attForm.appendChild(attUrlIn);
-                attForm.appendChild(attAddBtn);
 
                 Runnable syncRowMode = () -> {
                     boolean auto = "ci_auto".equals(m.mode);
