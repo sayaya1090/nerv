@@ -139,6 +139,10 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 	if instForTurn != "" {
 		prompt = instForTurn + "\n\n" + prompt
 	}
+	onboardingForTurn, markOnboardingDelivered := s.nervOnboardingForTurn(seat, sessID, false)
+	if onboardingForTurn != "" {
+		prompt = onboardingForTurn + "\n\n" + prompt
+	}
 	if sessCtx := s.BuildSeatSessionContext(seat.Zone, seat.SeatID, sessID); sessCtx != "" {
 		prompt += "\n\n" + sessCtx
 	}
@@ -175,6 +179,7 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 		if syncBack != nil {
 			syncBack()
 		}
+		markOnboardingDelivered()
 		markInstDelivered()
 		more := turn < maxFollowUpNudgeTurns && !out.NeedsUserInput && s.hasPendingCaseSteering(c.ID, seat.Zone, seat.SeatID, sessID, owned)
 		if req.autonomous || more {

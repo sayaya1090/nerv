@@ -1164,6 +1164,10 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 		}
 	}
 	var sections []string
+	onboardingForTurn, markOnboardingDelivered := s.nervOnboardingForTurn(seat, sessID, req.ResetFresh)
+	if onboardingForTurn != "" {
+		sections = append(sections, onboardingForTurn)
+	}
 	instForTurn, markInstDelivered := s.seatInstructionsForTurn(seat, sessID, req.ResetFresh)
 	if instForTurn != "" {
 		sections = append(sections, instForTurn)
@@ -1415,6 +1419,7 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 		}
 
 		if execErr == nil {
+			markOnboardingDelivered()
 			markInstDelivered()
 		}
 		excerptText = strings.TrimSpace(out.Text)
@@ -2009,6 +2014,10 @@ func (s *Service) solveCaseBySteps(
 		c.State = caseflow.CellRunning
 
 		var sections []string
+		stepOnboardingForTurn, markStepOnboardingDelivered := s.nervOnboardingForTurn(stepSeat, stepSessID, req.ResetFresh)
+		if stepOnboardingForTurn != "" {
+			sections = append(sections, stepOnboardingForTurn)
+		}
 		stepInstForTurn, markStepInstDelivered := s.seatInstructionsForTurn(stepSeat, stepSessID, req.ResetFresh)
 		if stepInstForTurn != "" {
 			sections = append(sections, stepInstForTurn)
@@ -2150,6 +2159,7 @@ func (s *Service) solveCaseBySteps(
 			}
 			interrupted := execCtx.Err() != nil && ctx.Err() == nil
 			if len(tampered) == 0 && execErr == nil {
+				markStepOnboardingDelivered()
 				markStepInstDelivered()
 				s.markCaseSteeringApplied(c.ID, stepSeat.Zone, runID)
 			}
