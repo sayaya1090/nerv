@@ -892,7 +892,7 @@ func (s *Service) buildLinkedCaseContextForSession(ctx context.Context, st arche
 }
 
 func isSubstantiveSessionTurn(turn SeatInquiry) bool {
-	if turn.Source == "security_alert" || turn.Source == "cancelled" || turn.Status == "cancelled" {
+	if turn.Source == "security_alert" || turn.Source == "cancelled" || turn.Status == "cancelled" || turn.Source == "interrupted" || turn.Status == "interrupted" {
 		return false
 	}
 	if (turn.Source == "runtime_unavailable" || turn.Source == "dossier_brief" || turn.Source == "context_brief") && turn.Delegate == "coordinator" {
@@ -1528,6 +1528,7 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 	var mcpChange *mcpChangeRecord
 	var inquiryStatus string
 	var cancelled bool
+	var interrupted bool
 	source := "runtime_unavailable"
 	recordedDelegate := "coordinator"
 
@@ -1707,7 +1708,11 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 						}
 					})
 					if errors.Is(cErr, context.Canceled) || errors.Is(runCtx.Err(), context.Canceled) {
-						cancelled = true
+						if s.isRunUserCancelled(inqID) {
+							cancelled = true
+						} else {
+							interrupted = true
+						}
 					}
 					toolMu.Lock()
 					if tail := strings.TrimSpace(toolBuf.String()); tail != "" {
@@ -1737,6 +1742,16 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 						answer = partial + "\n\n(사용자에 의해 실행이 중단되었습니다.)"
 					} else {
 						answer = "사용자에 의해 실행이 중단되었습니다."
+					}
+				} else if interrupted {
+					inquiryStatus = "interrupted"
+					source = "interrupted"
+					recordedDelegate = st.Delegate
+					consultErrStr = ""
+					if partial := strings.TrimSpace(out.Text); partial != "" {
+						answer = partial + "\n\n(서버 재시작 또는 연결 끊김으로 응답이 중단되었습니다. 다시 요청해 주세요.)"
+					} else {
+						answer = "서버 재시작 또는 연결 끊김으로 응답이 중단되었습니다. 다시 요청해 주세요."
 					}
 				} else if cErr != nil {
 					consultErrStr = cErr.Error()
@@ -1885,8 +1900,10 @@ func (s *Service) CancelSeatRun(ctx context.Context, readerZone zone.Zone, req C
 	var cancelledIDs []string
 
 	s.activeRunsMu.Lock()
-	for _, ent := range s.activeRuns {
+	for runKey, ent := range s.activeRuns {
 		if matches(ent.info) {
+			ent.userCancelled = true
+			s.activeRuns[runKey] = ent
 			toStopLocal = append(toStopLocal, ent)
 			if _, seen := cancelledSet[ent.info.RunID]; !seen {
 				cancelledSet[ent.info.RunID] = struct{}{}

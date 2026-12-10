@@ -101,7 +101,8 @@ func effectiveVisibilityZone(caseZone, itemZone zone.Zone) zone.Zone {
 type activeRunEntry struct {
 	explicitTodos  bool
 	worktreeClosed bool
-	todoLines     todoLineBuffer
+	userCancelled  bool
+	todoLines      todoLineBuffer
 	info          ActiveRunInfo
 	cancel        context.CancelFunc
 	runFile       string
@@ -453,6 +454,7 @@ func (s *Service) registerActiveRun(parent context.Context, info ActiveRunInfo) 
 					return
 				case <-ticker.C:
 					if _, statErr := os.Stat(cPath); statErr == nil {
+						s.markRunUserCancelled(runID)
 						cancel()
 						if len(s.delegates) > 0 && delName != "" && delName != "coordinator" {
 							if del, ok := s.delegates[delName]; ok && del != nil {
@@ -511,6 +513,28 @@ func (s *Service) registerActiveRun(parent context.Context, info ActiveRunInfo) 
 		})
 	}
 	return runCtx, cleanup
+}
+
+func (s *Service) markRunUserCancelled(runID string) {
+	if strings.TrimSpace(runID) == "" {
+		return
+	}
+	s.activeRunsMu.Lock()
+	if ent, ok := s.activeRuns[runID]; ok {
+		ent.userCancelled = true
+		s.activeRuns[runID] = ent
+	}
+	s.activeRunsMu.Unlock()
+}
+
+func (s *Service) isRunUserCancelled(runID string) bool {
+	if strings.TrimSpace(runID) == "" {
+		return false
+	}
+	s.activeRunsMu.Lock()
+	ent, ok := s.activeRuns[runID]
+	s.activeRunsMu.Unlock()
+	return ok && ent.userCancelled
 }
 
 func (s *Service) readCrossProcessActiveRuns() []persistedActiveRun {
