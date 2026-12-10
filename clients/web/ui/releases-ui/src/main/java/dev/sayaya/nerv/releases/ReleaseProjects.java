@@ -1173,7 +1173,7 @@ final class ReleaseProjects {
         if (!isUpdate) {
             repoInput.addEventListener("change", evt -> {
                 String r = fieldValue(repoInput).trim();
-                if (r.isEmpty()) return;
+                if (r.isEmpty() || r.equals(draftRepoId)) return;
                 draftRepoId = r;
 
                 onRerender.run();
