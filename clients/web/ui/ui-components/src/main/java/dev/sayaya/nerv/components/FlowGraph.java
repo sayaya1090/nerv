@@ -15,14 +15,19 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Renders an accessible, deterministic Material Design 3 SVG directed graph (DAG / pipeline flow)
- * using top-to-bottom vertical stage progression so pages scroll naturally without horizontal panning.
+ * Renders an accessible, deterministic Material Design 3 SVG directed graph (DAG / pipeline flow).
+ * Uses left-to-right horizontal stage progression on wide desktop viewports and automatically
+ * switches to top-to-bottom vertical layout on narrow/mobile viewports.
  */
 public final class FlowGraph {
     private static final String SVG_NS = "http://www.w3.org/2000/svg";
+    private static final int HORIZONTAL_MIN_WIDTH = 760;
     private static final int DEFAULT_NODE_W = 228;
     private static final int NODE_H = 68;
     private static final int COL_GAP = 24;
+    private static final int H_COL_GAP = 56;
+    private static final int H_ROW_GAP = 16;
+    private static final int H_HEADER_H = 26;
     private static final int SUBROW_GAP = 16;
     private static final int RANK_GAP = 46;
     private static final int PAD_X = 16;
@@ -110,6 +115,7 @@ public final class FlowGraph {
 
     private static final class Pos {
         int rank;
+        int colInGraph;
         int rowInGraph;
         double x;
         double y;
@@ -189,26 +195,38 @@ public final class FlowGraph {
                 break;
             }
         }
+        final boolean hasHeaders = colHeaders != null && colHeaders.length > 0;
+        int renderedRanksCount = 0;
+        for (int r = 0; r <= maxRank; r++) {
+            List<Node> rNodes = ranks.get(r);
+            if ((rNodes != null && !rNodes.isEmpty()) || hasHeaders) {
+                renderedRanksCount++;
+            }
+        }
         final int baseNodeW = hasAnyChips ? 264 : DEFAULT_NODE_W;
         final int nodeH = hasAnyChips ? 84 : NODE_H;
         final int finalMaxRank = maxRank;
         final int finalMaxNodesInAnyRank = maxNodesInAnyRank;
+        final int finalRenderedRanks = renderedRanksCount;
         final int[] lastSignature = new int[]{-1};
 
         Runnable drawSvg = () -> {
             int availW = measureAvailableWidth(panel, scroll);
+            boolean useHorizontal = availW >= HORIZONTAL_MIN_WIDTH && finalRenderedRanks > 1;
             int maxPerRow = availW < 520
                     ? 1
                     : Math.max(1, (availW - PAD_X * 2 + COL_GAP) / (baseNodeW + COL_GAP));
-            boolean singleColFlow = maxPerRow == 1 || finalMaxNodesInAnyRank == 1;
+            boolean singleColFlow = !useHorizontal && (maxPerRow == 1 || finalMaxNodesInAnyRank == 1);
             int nodeW = singleColFlow
                     ? Math.min(312, Math.max(204, availW - PAD_X * 2 - 12))
                     : baseNodeW;
-            int sig = maxPerRow * 10000 + nodeW;
+            int sig = (useHorizontal ? 1 : 0) * 10000000 + maxPerRow * 10000 + nodeW;
             if (sig == lastSignature[0] && scroll.childElementCount > 0) return;
             lastSignature[0] = sig;
             scroll.textContent = "";
-            Element svg = buildVerticalSvg(heading, svgClass, colHeaders, byId, ranks, finalMaxRank, edges, maxPerRow, nodeW, nodeH);
+            Element svg = useHorizontal
+                    ? buildHorizontalSvg(heading, svgClass, colHeaders, byId, ranks, finalMaxRank, edges, nodeW, nodeH)
+                    : buildVerticalSvg(heading, svgClass, colHeaders, byId, ranks, finalMaxRank, edges, maxPerRow, nodeW, nodeH);
             scroll.appendChild(svg);
         };
 
@@ -328,21 +346,7 @@ public final class FlowGraph {
 
         int height = (int) Math.ceil(curY + PAD_Y);
         String markerPrefix = "nerv-arrow-" + (++markerSeq) + "-";
-
-        Element svg = DomGlobal.document.createElementNS(SVG_NS, "svg");
-        svg.setAttribute("class", "flow-svg flow-vertical " + (svgClass == null ? "" : svgClass));
-        svg.setAttribute("viewBox", "0 0 " + width + " " + height);
-        svg.setAttribute("width", String.valueOf(width));
-        svg.setAttribute("height", String.valueOf(height));
-        svg.setAttribute("role", "img");
-        svg.setAttribute("aria-label", heading);
-
-        Element defs = svgEl("defs");
-        defs.appendChild(arrowMarker(markerPrefix + "normal", "flow-arrow"));
-        defs.appendChild(arrowMarker(markerPrefix + "active", "flow-arrow active"));
-        defs.appendChild(arrowMarker(markerPrefix + "warn", "flow-arrow warn"));
-        defs.appendChild(arrowMarker(markerPrefix + "dashed", "flow-arrow dashed"));
-        svg.appendChild(defs);
+        Element svg = createSvgShell(heading, "flow-vertical", svgClass, width, height, markerPrefix);
 
         for (int i = 0; i < headerBands.size(); i++) {
             double hy = headerBands.get(i)[0];
@@ -427,6 +431,194 @@ public final class FlowGraph {
         }
         svg.appendChild(edgeLayer);
 
+        svg.appendChild(renderNodeLayer(byId, positions, nodeW, nodeH));
+        return svg;
+    }
+
+    private static Element buildHorizontalSvg(
+            String heading,
+            String svgClass,
+            String[] colHeaders,
+            Map<String, Node> byId,
+            Map<Integer, List<Node>> ranks,
+            int maxRank,
+            List<Edge> edges,
+            int nodeW,
+            int nodeH
+    ) {
+        boolean hasHeaders = colHeaders != null && colHeaders.length > 0;
+        List<Integer> activeRanks = new ArrayList<>();
+        int maxNodesInCol = 1;
+        for (int r = 0; r <= maxRank; r++) {
+            List<Node> rNodes = ranks.get(r);
+            if ((rNodes == null || rNodes.isEmpty()) && !hasHeaders) continue;
+            activeRanks.add(r);
+            if (rNodes != null && rNodes.size() > maxNodesInCol) {
+                maxNodesInCol = rNodes.size();
+            }
+        }
+        if (activeRanks.isEmpty()) activeRanks.add(0);
+
+        int colGap = "stage-graph".equals(svgClass) ? 44 : H_COL_GAP;
+        double headerOffset = hasHeaders ? H_HEADER_H : 0;
+        double contentH = maxNodesInCol * nodeH + Math.max(0, maxNodesInCol - 1) * H_ROW_GAP;
+
+        Map<String, Pos> positions = new HashMap<>();
+        double[] colXs = new double[activeRanks.size()];
+        String[] colTitles = new String[activeRanks.size()];
+
+        for (int colIdx = 0; colIdx < activeRanks.size(); colIdx++) {
+            int r = activeRanks.get(colIdx);
+            double colX = PAD_X + colIdx * (nodeW + colGap);
+            colXs[colIdx] = colX;
+            if (hasHeaders) {
+                colTitles[colIdx] = r < colHeaders.length ? colHeaders[r] : (Labels.t("flow.s002", "단계 ") + (r + 1));
+            }
+            List<Node> rNodes = ranks.get(r);
+            if (rNodes == null || rNodes.isEmpty()) continue;
+
+            double colStackH = rNodes.size() * nodeH + Math.max(0, rNodes.size() - 1) * H_ROW_GAP;
+            double startY = PAD_Y + headerOffset + Math.max(0, (contentH - colStackH) / 2.0);
+            for (int idx = 0; idx < rNodes.size(); idx++) {
+                Node n = rNodes.get(idx);
+                Pos p = new Pos();
+                p.rank = r;
+                p.colInGraph = colIdx;
+                p.rowInGraph = idx;
+                p.x = colX;
+                p.y = startY + idx * (nodeH + H_ROW_GAP);
+                positions.put(n.id, p);
+            }
+        }
+
+        boolean hasBypass = false;
+        for (Edge e : edges) {
+            Pos a = positions.get(e.fromId);
+            Pos b = positions.get(e.toId);
+            if (a == null || b == null || e.fromId.equals(e.toId)) continue;
+            boolean forward = a.x + nodeW <= b.x + 1;
+            boolean skipsColSameRow = forward && (b.colInGraph - a.colInGraph > 1) && Math.abs(a.y - b.y) < 14;
+            if (!forward || skipsColSameRow) {
+                hasBypass = true;
+                break;
+            }
+        }
+        int bottomExtra = hasBypass ? 26 : 0;
+        int width = PAD_X * 2 + activeRanks.size() * nodeW + Math.max(0, activeRanks.size() - 1) * colGap;
+        int height = (int) Math.ceil(PAD_Y * 2 + headerOffset + contentH + bottomExtra);
+        String markerPrefix = "nerv-arrow-" + (++markerSeq) + "-";
+        Element svg = createSvgShell(heading, "flow-horizontal", svgClass, width, height, markerPrefix);
+
+        if (hasHeaders) {
+            double hy = PAD_Y + 13;
+            for (int i = 0; i < activeRanks.size(); i++) {
+                double colX = colXs[i];
+                Element rule = svgEl("line");
+                rule.setAttribute("class", "flow-stage-rule");
+                rule.setAttribute("x1", String.valueOf(round(colX)));
+                rule.setAttribute("y1", String.valueOf(round(hy + 6)));
+                rule.setAttribute("x2", String.valueOf(round(colX + nodeW)));
+                rule.setAttribute("y2", String.valueOf(round(hy + 6)));
+                svg.appendChild(rule);
+
+                Element label = svgEl("text");
+                label.setAttribute("class", "flow-col-header");
+                label.setAttribute("x", String.valueOf(round(colX)));
+                label.setAttribute("y", String.valueOf(round(hy)));
+                label.setAttribute("text-anchor", "start");
+                label.textContent = clipToPx(colTitles[i], Math.max(80, nodeW - 4), 6.8, 12.0);
+                svg.appendChild(label);
+            }
+        }
+
+        Element edgeLayer = svgEl("g");
+        edgeLayer.setAttribute("class", "flow-edges");
+        for (Edge e : edges) {
+            Pos a = positions.get(e.fromId);
+            Pos b = positions.get(e.toId);
+            if (a == null || b == null || e.fromId.equals(e.toId)) continue;
+            String styleKey = ("active".equals(e.style) || "warn".equals(e.style) || "dashed".equals(e.style)) ? e.style : "normal";
+            Element path = svgEl("path");
+            path.setAttribute("class", "flow-edge " + styleKey);
+            path.setAttribute("marker-end", "url(#" + markerPrefix + styleKey + ")");
+
+            double x1, y1, x2, y2, labelX, labelY;
+            String d;
+
+            boolean forward = a.x + nodeW <= b.x + 1;
+            boolean skipsColSameRow = forward && (b.colInGraph - a.colInGraph > 1) && Math.abs(a.y - b.y) < 14;
+
+            if (forward && !skipsColSameRow) {
+                x1 = a.x + nodeW;
+                y1 = a.y + nodeH / 2.0;
+                x2 = b.x - 6;
+                y2 = b.y + nodeH / 2.0;
+                double dx = Math.max(20, (x2 - x1) * 0.45);
+                d = "M " + round(x1) + " " + round(y1)
+                        + " C " + round(x1 + dx) + " " + round(y1) + ", "
+                        + round(x2 - dx) + " " + round(y2) + ", "
+                        + round(x2) + " " + round(y2);
+                labelX = (x1 + x2) / 2.0;
+                labelY = (y1 + y2) / 2.0 - 6;
+            } else {
+                // Bottom bypass for long-span horizontal jumps or same-column / backward edges.
+                x1 = a.x + nodeW / 2.0;
+                y1 = a.y + nodeH;
+                x2 = b.x + nodeW / 2.0;
+                y2 = b.y + nodeH + 5;
+                double bypassY = Math.min(height - 6, Math.max(a.y, b.y) + nodeH + 22);
+                d = "M " + round(x1) + " " + round(y1)
+                        + " C " + round(x1) + " " + round(bypassY) + ", "
+                        + round(x2) + " " + round(bypassY) + ", "
+                        + round(x2) + " " + round(y2);
+                labelX = (x1 + x2) / 2.0;
+                labelY = bypassY - 4;
+            }
+            path.setAttribute("d", d);
+            edgeLayer.appendChild(path);
+
+            if (!e.label.isEmpty()) {
+                Element et = svgEl("text");
+                et.setAttribute("class", "flow-edge-label");
+                et.setAttribute("x", String.valueOf(round(labelX)));
+                et.setAttribute("y", String.valueOf(round(labelY)));
+                et.setAttribute("text-anchor", "middle");
+                et.textContent = clip(e.label, 12);
+                edgeLayer.appendChild(et);
+            }
+        }
+        svg.appendChild(edgeLayer);
+
+        svg.appendChild(renderNodeLayer(byId, positions, nodeW, nodeH));
+        return svg;
+    }
+
+    private static Element createSvgShell(
+            String heading,
+            String orientationClass,
+            String svgClass,
+            int width,
+            int height,
+            String markerPrefix
+    ) {
+        Element svg = DomGlobal.document.createElementNS(SVG_NS, "svg");
+        svg.setAttribute("class", "flow-svg " + orientationClass + " " + (svgClass == null ? "" : svgClass));
+        svg.setAttribute("viewBox", "0 0 " + width + " " + height);
+        svg.setAttribute("width", String.valueOf(width));
+        svg.setAttribute("height", String.valueOf(height));
+        svg.setAttribute("role", "img");
+        svg.setAttribute("aria-label", heading);
+
+        Element defs = svgEl("defs");
+        defs.appendChild(arrowMarker(markerPrefix + "normal", "flow-arrow"));
+        defs.appendChild(arrowMarker(markerPrefix + "active", "flow-arrow active"));
+        defs.appendChild(arrowMarker(markerPrefix + "warn", "flow-arrow warn"));
+        defs.appendChild(arrowMarker(markerPrefix + "dashed", "flow-arrow dashed"));
+        svg.appendChild(defs);
+        return svg;
+    }
+
+    private static Element renderNodeLayer(Map<String, Node> byId, Map<String, Pos> positions, int nodeW, int nodeH) {
         Element nodeLayer = svgEl("g");
         nodeLayer.setAttribute("class", "flow-nodes");
         for (Node n : byId.values()) {
@@ -600,8 +792,7 @@ public final class FlowGraph {
             }
             nodeLayer.appendChild(g);
         }
-        svg.appendChild(nodeLayer);
-        return svg;
+        return nodeLayer;
     }
 
     private static int computeDepth(
