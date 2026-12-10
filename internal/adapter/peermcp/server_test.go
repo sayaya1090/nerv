@@ -49,15 +49,16 @@ func TestAuthenticatedConnectionFollowsActiveTurn(t *testing.T) {
 	initRes := request("initialize", 1)
 	instr, _ := initRes["instructions"].(string)
 	toolsRes := request("tools/list", 2)["tools"].([]any)
-	if initRes["serverInfo"] == nil || !strings.Contains(instr, "request_work") || !strings.Contains(strings.ToLower(instr), "handoff") || len(toolsRes) != 27 {
+	if initRes["serverInfo"] == nil || !strings.Contains(instr, "request_work") || !strings.Contains(strings.ToLower(instr), "handoff") || len(toolsRes) != 31 {
 		t.Fatalf("missing discovery or handoff instructions: init=%+v tools=%d", initRes, len(toolsRes))
 	}
 	newTools := map[string]bool{
 		"open_worktree": false, "close_worktree": false, "get_assignment": false,
-		"list_handoffs": false, "ask_operator": false, "submit_result": false,
+		"list_handoffs": false, "ask_operator": false, "request_protected_paths": false, "submit_result": false,
 		"nerv_system_guide": false, "nerv_workspace_overview": false, "nerv_runtime_overview": false,
 		"nerv_case_overview": false, "nerv_release_overview": false, "nerv_hub_overview": false,
 		"nerv_release_update_plan": false, "nerv_release_update_milestone": false,
+		"nerv_release_request_deploy": false, "nerv_release_request_waive": false, "nerv_hub_request_declassify": false,
 		"nerv_ui_guide": false, "nerv_render_diagram": false,
 		"nerv_github_issue_comment": false, "nerv_github_issue_update": false,
 		"nerv_github_pr_inspect": false, "nerv_github_pr_review": false,
@@ -105,5 +106,30 @@ func TestAuthenticatedConnectionFollowsActiveTurn(t *testing.T) {
 	var b [1]byte
 	if n, _ := bad.Read(b[:]); n != 0 {
 		t.Fatal("unauthenticated client received data")
+	}
+}
+
+func TestToolsList_IncludesHighRiskApprovalTools(t *testing.T) {
+	tools := toolsList()
+	if len(tools) != 31 {
+		t.Fatalf("expected 31 MCP tools, got %d", len(tools))
+	}
+	want := map[string]bool{
+		"request_protected_paths":     false,
+		"nerv_release_request_deploy": false,
+		"nerv_release_request_waive":  false,
+		"nerv_hub_request_declassify": false,
+	}
+	for _, raw := range tools {
+		tm, _ := raw.(map[string]any)
+		name, _ := tm["name"].(string)
+		if _, ok := want[name]; ok {
+			want[name] = true
+		}
+	}
+	for name, seen := range want {
+		if !seen {
+			t.Fatalf("missing high-risk approval tool %q in toolsList()", name)
+		}
 	}
 }

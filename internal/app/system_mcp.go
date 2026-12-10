@@ -205,6 +205,15 @@ func (s *Service) handleSystemMCP(ctx context.Context, st archetype.Seat, method
 	case "nerv_release_update_milestone":
 		res, err := s.mcpReleaseUpdateMilestone(ctx, st, args)
 		return res, true, err
+	case "nerv_release_request_deploy":
+		res, err := s.mcpReleaseRequestDeploy(ctx, st, args)
+		return res, true, err
+	case "nerv_release_request_waive":
+		res, err := s.mcpReleaseRequestWaive(ctx, st, args)
+		return res, true, err
+	case "nerv_hub_request_declassify":
+		res, err := s.mcpHubRequestDeclassify(ctx, st, args)
+		return res, true, err
 	case "nerv_ui_guide":
 		res, err := s.mcpUIGuide(ctx, args)
 		return res, true, err
@@ -922,6 +931,183 @@ func (s *Service) mcpReleaseUpdateMilestone(ctx context.Context, st archetype.Se
 		"milestone_id": a.MilestoneID,
 		"status":       status,
 		"release":      updated,
+	}, nil
+}
+
+func (s *Service) mcpReleaseRequestDeploy(ctx context.Context, st archetype.Seat, args json.RawMessage) (any, error) {
+	if st.Zone != zone.Secure {
+		return nil, zone.ErrZoneWriteDownDenied
+	}
+	var a struct {
+		ReleaseID    string `json:"release_id"`
+		CaseID       string `json:"case_id"`
+		CandidateSHA string `json:"candidate_sha"`
+	}
+	if err := json.Unmarshal(args, &a); err != nil {
+		return nil, fmt.Errorf("invalid release deploy approval arguments: %w", err)
+	}
+	relID := strings.TrimSpace(a.ReleaseID)
+	if relID == "" {
+		return nil, errors.New("release_id is required")
+	}
+	wsScope, role, scoped := s.mcpScopedWorkspace(ctx)
+	if scoped && role == "viewer" {
+		return nil, errors.New("viewer role cannot request deployment approval")
+	}
+	rels, err := s.ListReleases(ctx, st.Zone)
+	if err != nil {
+		return nil, err
+	}
+	rel, ok := rels[relID]
+	if !ok || (scoped && rel.WorkspaceID != wsScope.ID) {
+		return nil, fmt.Errorf("release %q not found", relID)
+	}
+	caseID := strings.TrimSpace(a.CaseID)
+	if caseID == "" {
+		caseID = strings.TrimSpace(rel.Deployment.DeployCaseID)
+	}
+	if caseID == "" && len(rel.IncludedCases) > 0 {
+		caseID = strings.TrimSpace(rel.IncludedCases[0])
+	}
+	if caseID == "" {
+		return nil, errors.New("case_id is required (release has no default deploy_case_id or included_cases)")
+	}
+	if scoped {
+		c, cErr := s.LoadCase(ctx, caseID)
+		if cErr != nil || c == nil || c.WorkspaceID != wsScope.ID || c.Zone != zone.Secure {
+			return nil, fmt.Errorf("case %q unavailable in workspace", caseID)
+		}
+	}
+	candidateSHA := strings.TrimSpace(a.CandidateSHA)
+	if candidateSHA == "" {
+		candidateSHA = strings.TrimSpace(rel.Deployment.CandidateSHA)
+	}
+	decID, err := s.NextDeployDecisionIDForCase(ctx, relID, caseID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.RequestDeployApprovalWithCandidate(ctx, caseID, decID, relID, candidateSHA); err != nil {
+		return nil, err
+	}
+	s.notifyRuntimeChange(zone.Secure)
+	recordMCPChange(ctx, relID, fmt.Sprintf("결정 수신함에 릴리즈 %s 운영 배포 승인 요청(%s)을 상정했습니다.", relID, decID), "/inbox")
+	return map[string]any{
+		"requested":     true,
+		"decision_id":   decID,
+		"release_id":    relID,
+		"case_id":       caseID,
+		"candidate_sha": candidateSHA,
+		"inbox_path":    "/inbox",
+	}, nil
+}
+
+func (s *Service) mcpReleaseRequestWaive(ctx context.Context, st archetype.Seat, args json.RawMessage) (any, error) {
+	if st.Zone != zone.Secure {
+		return nil, zone.ErrZoneWriteDownDenied
+	}
+	var a struct {
+		ReleaseID   string `json:"release_id"`
+		MilestoneID string `json:"milestone_id"`
+		Reason      string `json:"reason"`
+		CaseID      string `json:"case_id"`
+	}
+	if err := json.Unmarshal(args, &a); err != nil {
+		return nil, fmt.Errorf("invalid release waive request arguments: %w", err)
+	}
+	relID := strings.TrimSpace(a.ReleaseID)
+	msID := strings.TrimSpace(a.MilestoneID)
+	reason := strings.TrimSpace(a.Reason)
+	if relID == "" || msID == "" || reason == "" {
+		return nil, errors.New("release_id, milestone_id, and reason are required")
+	}
+	wsScope, role, scoped := s.mcpScopedWorkspace(ctx)
+	if scoped && role == "viewer" {
+		return nil, errors.New("viewer role cannot request milestone waive")
+	}
+	rels, err := s.ListReleases(ctx, st.Zone)
+	if err != nil {
+		return nil, err
+	}
+	rel, ok := rels[relID]
+	if !ok || (scoped && rel.WorkspaceID != wsScope.ID) {
+		return nil, fmt.Errorf("release %q not found", relID)
+	}
+	caseID := strings.TrimSpace(a.CaseID)
+	if caseID == "" {
+		caseID = strings.TrimSpace(rel.Deployment.DeployCaseID)
+	}
+	if caseID == "" && len(rel.IncludedCases) > 0 {
+		caseID = strings.TrimSpace(rel.IncludedCases[0])
+	}
+	if caseID == "" {
+		return nil, errors.New("case_id is required (release has no default deploy_case_id or included_cases)")
+	}
+	if scoped {
+		c, cErr := s.LoadCase(ctx, caseID)
+		if cErr != nil || c == nil || c.WorkspaceID != wsScope.ID || c.Zone != zone.Secure {
+			return nil, fmt.Errorf("case %q unavailable in workspace", caseID)
+		}
+	}
+	decID := fmt.Sprintf("dec_waive_%s_%s", relID, msID)
+	if err := s.RequestMilestoneWaive(ctx, caseID, decID, relID, msID, reason); err != nil {
+		return nil, err
+	}
+	s.notifyRuntimeChange(zone.Secure)
+	recordMCPChange(ctx, relID, fmt.Sprintf("결정 수신함에 릴리즈 %s 검증 단계 %s 면제 승인 요청(%s)을 상정했습니다.", relID, msID, decID), "/inbox")
+	return map[string]any{
+		"requested":    true,
+		"decision_id":  decID,
+		"release_id":   relID,
+		"milestone_id": msID,
+		"case_id":      caseID,
+		"inbox_path":   "/inbox",
+	}, nil
+}
+
+func (s *Service) mcpHubRequestDeclassify(ctx context.Context, st archetype.Seat, args json.RawMessage) (any, error) {
+	if st.Zone != zone.Secure {
+		return nil, zone.ErrZoneWriteDownDenied
+	}
+	var a struct {
+		SourceURI  string `json:"source_uri"`
+		Summary    string `json:"summary"`
+		CaseID     string `json:"case_id"`
+		DecisionID string `json:"decision_id"`
+	}
+	if err := json.Unmarshal(args, &a); err != nil {
+		return nil, fmt.Errorf("invalid declassify request arguments: %w", err)
+	}
+	srcURI := strings.TrimSpace(a.SourceURI)
+	summary := strings.TrimSpace(a.Summary)
+	caseID := strings.TrimSpace(a.CaseID)
+	if srcURI == "" || summary == "" || caseID == "" {
+		return nil, errors.New("source_uri, summary, and case_id are required")
+	}
+	wsScope, role, scoped := s.mcpScopedWorkspace(ctx)
+	if scoped && role == "viewer" {
+		return nil, errors.New("viewer role cannot request declassification")
+	}
+	c, cErr := s.LoadCase(ctx, caseID)
+	if cErr != nil || c == nil || c.Zone != zone.Secure || (scoped && c.WorkspaceID != wsScope.ID) {
+		return nil, fmt.Errorf("case %q unavailable", caseID)
+	}
+	decID := strings.TrimSpace(a.DecisionID)
+	if decID == "" {
+		decID = "dec_declass_" + sha256Hex([]byte(caseID+"|"+srcURI+"|"+summary))[:8]
+	}
+	rec, err := s.RequestDeclassification(ctx, caseID, decID, srcURI, summary)
+	if err != nil {
+		return nil, err
+	}
+	s.notifyRuntimeChange(zone.Secure)
+	recordMCPChange(ctx, srcURI, fmt.Sprintf("결정 수신함에 산출물 %s 보안 반출 승인 요청(%s)을 상정했습니다.", srcURI, decID), "/inbox")
+	return map[string]any{
+		"requested":   true,
+		"decision_id": decID,
+		"case_id":     caseID,
+		"source_uri":  srcURI,
+		"record":      rec,
+		"inbox_path":  "/inbox",
 	}, nil
 }
 
