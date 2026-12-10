@@ -3366,11 +3366,13 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           choices("workspace-repos",data.repositories||[],ws?.repositories||[]);
           choices("workspace-seats",seats.map(st=>st.seat_id),ws?.seats||[]);
           choices("workspace-connectors",data.connectors||[],ws?.connectors||[]);
+          if($("workspace-error"))$("workspace-error").textContent="";
         }
         edit.onchange=populate;
         populate();
         $("workspace-form").onsubmit=async event=>{
           event.preventDefault();
+          if($("workspace-error"))$("workspace-error").textContent="";
           const selected=id=>Array.from($(id)?.querySelectorAll("md-filter-chip")||[])
             .filter(el=>el.selected)
             .map(el=>el.dataset.value || el.label || el.getAttribute("label") || "")
@@ -3384,7 +3386,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           }
           const pickedSeats = selected("workspace-seats");
           if (seats.length > 0 && pickedSeats.length === 0) {
-            showToast("워크스페이스에서 사용할 담당 에이전트를 최소 1개 이상 선택해 주세요.");
+            const msg = t("auth.workspaceSeatRequired","워크스페이스에서 사용할 담당 에이전트를 최소 1개 이상 선택해 주세요.");
+            if($("workspace-error"))$("workspace-error").textContent=msg;
+            showToast(msg);
             return;
           }
           try{
@@ -3395,7 +3399,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
             })});
             showToast(t("auth.workspaceSaved","워크스페이스 구성을 저장했습니다."));
             await load();await refresh();
-          }catch(err){if($("user-error"))$("user-error").textContent=err.message;}
+          }catch(err){
+            const msg = err?.message || String(err);
+            if($("workspace-error"))$("workspace-error").textContent=msg;
+            showToast(msg);
+          }
         };
       }
       const ssoOpt=type.querySelector('[value="sso"]');

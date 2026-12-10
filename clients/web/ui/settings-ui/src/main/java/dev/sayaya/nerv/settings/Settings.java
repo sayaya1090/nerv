@@ -152,6 +152,9 @@ public class Settings implements EntryPoint {
         wsConns.id = "workspace-connectors";
         add(wsConns, "legend", Labels.t("auth.connectors", "연결 커넥터 (이슈 동기화 스코핑)"));
         add(wsConns, "div", "");
+        HTMLElement wsErr = add(wsForm, "p", "");
+        wsErr.id = "workspace-error";
+        wsErr.setAttribute("role", "alert");
         HTMLElement wsActions = add(wsForm, "div", "");
         wsActions.className = "form-actions access-form-actions";
         HTMLElement wsSave = add(wsActions, "button", Labels.t("auth.saveWorkspace", "워크스페이스 저장"));

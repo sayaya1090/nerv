@@ -7783,6 +7783,7 @@ details[open] > .doc-reader-summary,
 #user-issuer:empty,
 #oidc-status:empty,
 #user-error:empty,
+#workspace-error:empty,
 #recovery-output:empty {
   display: none;
 }
@@ -7924,7 +7925,8 @@ details[open] > .doc-reader-summary,
 .ws-inline-panel {
   margin-bottom: 16px;
 }
-#user-error {
+#user-error,
+#workspace-error {
   grid-column: 1 / -1;
   margin: 0;
   color: var(--md-sys-color-error);
