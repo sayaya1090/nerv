@@ -76,6 +76,9 @@ final class IssueFilters {
         return group + "\u0000" + value;
     }
     private static void setChipSelected(HTMLElement chip, boolean on) {
+        jsinterop.base.Js.asPropertyMap(chip).set("selected", on);
+        if (on) chip.setAttribute("selected", "");
+        else chip.removeAttribute("selected");
         chip.setAttribute("aria-pressed", on ? "true" : "false");
         if (on) chip.classList.add("is-selected");
         else chip.classList.remove("is-selected");
@@ -96,7 +99,7 @@ final class IssueFilters {
         count.className = "issue-filter-count";
         count.setAttribute("data-tone", "neutral");
 
-        HTMLElement activeBar = add(controls, "div", "");
+        HTMLElement activeBar = add(controls, "md-chip-set", "");
         activeBar.className = "issue-active-filters";
         activeBar.setAttribute("hidden", "");
 
@@ -127,8 +130,8 @@ final class IssueFilters {
                 row.style.display = show ? "" : "none";
                 if (show) visible++;
                 else if (checked.remove(id)) {
-                    HTMLInputElement box = (HTMLInputElement) row.querySelector(".issue-triage-cb");
-                    if (box != null) box.checked = false;
+                    elemental2.dom.Element box = row.querySelector(".issue-triage-cb");
+                    if (box != null) setChecked(box, false);
                 }
                 list.appendChild(row);
             }
@@ -154,18 +157,18 @@ final class IssueFilters {
                 if (wanted == null || wanted.isEmpty()) continue;
                 for (String val : new ArrayList<>(wanted)) {
                     anyActive = true;
-                    HTMLElement pill = add(activeBar, "button", display(group, val) + " \u00d7");
-                    pill.setAttribute("type", "button");
+                    HTMLElement pill = add(activeBar, "md-filter-chip", "");
+                    pill.setAttribute("label", display(group, val) + " \u00d7");
                     pill.className = "issue-tag-chip issue-active-chip is-selected";
                     pill.setAttribute("data-tag-group", group);
                     pill.setAttribute("data-tag-tone", toneFor(group, val));
                     pill.title = label(group) + ": " + display(group, val);
+                    setChipSelected(pill, true);
                     pill.addEventListener("click", evt -> toggleFilter.accept(group, val));
                 }
             }
             if (anyActive) {
-                HTMLElement clearBtn = add(activeBar, "button", Labels.t("cases.issueTag.clearFilters", "필터 초기화"));
-                clearBtn.setAttribute("type", "button");
+                HTMLElement clearBtn = add(activeBar, "md-text-button", Labels.t("cases.issueTag.clearFilters", "필터 초기화"));
                 clearBtn.className = "issue-filter-clear";
                 clearBtn.addEventListener("click", evt -> {
                     for (Set<String> s : selected.values()) s.clear();
@@ -192,11 +195,11 @@ final class IssueFilters {
             HTMLElement section = add(drawerBody, "fieldset", "");
             section.className = "issue-filter-group";
             add(section, "legend", label(group));
-            HTMLElement chipWrap = add(section, "div", "");
+            HTMLElement chipWrap = add(section, "md-chip-set", "");
             chipWrap.className = "issue-filter-chips";
             for (String choice : choices) {
-                HTMLElement chip = add(chipWrap, "button", display(group, choice));
-                chip.setAttribute("type", "button");
+                HTMLElement chip = add(chipWrap, "md-filter-chip", "");
+                chip.setAttribute("label", display(group, choice));
                 chip.className = "issue-tag-chip issue-filter-chip";
                 chip.setAttribute("data-tag-group", group);
                 chip.setAttribute("data-tag-value", choice);
@@ -217,7 +220,7 @@ final class IssueFilters {
                 HTMLElement time = add(meta, "time", label(imported ? "imported" : "posted") + " " + new JsDate(stamp).toLocaleString());
                 time.setAttribute("datetime", stamp);
             }
-            HTMLElement chips = add(meta, "div", "");
+            HTMLElement chips = add(meta, "md-chip-set", "");
             chips.className = "issue-tags";
             boolean hasOtherChips = false;
             for (String group : GROUPS) {
@@ -232,8 +235,8 @@ final class IssueFilters {
             for (String group : GROUPS) {
                 for (String value : tags(issue, group)) {
                     if (hasOtherChips && "handling".equals(group) && "unclassified".equals(value)) continue;
-                    HTMLElement chip = add(chips, "button", display(group, value));
-                    chip.setAttribute("type", "button");
+                    HTMLElement chip = add(chips, "md-filter-chip", "");
+                    chip.setAttribute("label", display(group, value));
                     chip.className = "issue-tag-chip";
                     chip.setAttribute("data-tag-group", group);
                     chip.setAttribute("data-tag-tone", toneFor(group, value));

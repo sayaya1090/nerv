@@ -645,6 +645,22 @@ public class View {
         Js.asPropertyMap(field).set("value", value == null ? "" : value);
     }
 
+    public static boolean isChecked(Element el) {
+        if (el == null) return false;
+        Object v = Js.asPropertyMap(el).get("checked");
+        if (v instanceof Boolean) return (Boolean) v;
+        Object sel = Js.asPropertyMap(el).get("selected");
+        if (sel instanceof Boolean) return (Boolean) sel;
+        return el.hasAttribute("checked") || el.hasAttribute("selected");
+    }
+
+    public static void setChecked(Element el, boolean checked) {
+        if (el == null) return;
+        Js.asPropertyMap(el).set("checked", checked);
+        if (checked) el.setAttribute("checked", "");
+        else el.removeAttribute("checked");
+    }
+
     public static void empty(String message) {
         HTMLElement c = add(root(), "div", "");
         c.className = "empty";

@@ -447,14 +447,12 @@ final class CaseAdvancedOpsPanel {
                 if ("secure".equals(caseZone)) {
                     HTMLElement protLabel = add(tGrid, "label", "");
                     protLabel.className = "pact-protected-toggle form-span-full";
-                    HTMLInputElement protCb = (HTMLInputElement) DomGlobal.document.createElement("input");
-                    protCb.type = "checkbox";
-                    protCb.checked = bool(td, "allow_protected_paths");
+                    HTMLElement protCb = add(protLabel, "md-checkbox", "");
+                    setChecked(protCb, bool(td, "allow_protected_paths"));
                     protCb.addEventListener("change", evt -> {
-                        td.put("allow_protected_paths", JSONBoolean.getInstance(protCb.checked));
+                        td.put("allow_protected_paths", JSONBoolean.getInstance(isChecked(protCb)));
                         syncVisualToJson.run();
                     });
-                    protLabel.appendChild(protCb);
                     add(protLabel, "span", Labels.t("cases.pactAllowProtected", ".github/workflows 등 보호 경로 쓰기 예외 포함 (수신함 고위험 승인 필수)"));
                 }
             }
