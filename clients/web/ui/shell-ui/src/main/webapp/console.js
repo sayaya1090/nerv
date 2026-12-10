@@ -5477,9 +5477,32 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     if (count) count.textContent = String(messages.length);
   }
 
+  function classifyDockAskFailure(err, stoppedByUser) {
+    if (stoppedByUser) {
+      return {
+        status: "cancelled",
+        error: false,
+        text: t("dock.stopped", "사용자에 의해 실행이 중단되었습니다.")
+      };
+    }
+    const msg = String(err?.message || "");
+    if (err?.name === "AbortError" || /failed to fetch|networkerror|load failed|network request failed|connection reset|econnreset|\beof\b/i.test(msg)) {
+      return {
+        status: "interrupted",
+        error: false,
+        text: t("dock.interrupted", "서버 재시작 또는 연결 끊김으로 응답이 중단되었습니다. 다시 시도해 주세요.")
+      };
+    }
+    return {
+      status: "",
+      error: true,
+      text: msg || t("dock.loadFailed", "에이전트 응답을 불러오지 못했습니다.")
+    };
+  }
+
   function buildDockMessageNode(msg) {
     const item = document.createElement("div");
-    item.className = `dock-msg ${msg.role}${msg.pending ? " pending" : ""}${msg.error ? " error" : ""}${msg.status === "cancelled" ? " cancelled" : ""}`;
+    item.className = `dock-msg ${msg.role}${msg.pending ? " pending" : ""}${msg.error ? " error" : ""}${(msg.status === "cancelled" || msg.status === "interrupted") ? " cancelled" : ""}`;
     if (msg.role === "user") {
       if (msg.contextLabel) {
         const ctx = document.createElement("span");
@@ -5517,6 +5540,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         const badge = document.createElement("span");
         badge.className = "dock-status-chip";
         badge.textContent = t("dock.cancelledBadge", "중단됨");
+        meta.append(badge);
+      } else if (msg.status === "interrupted") {
+        const badge = document.createElement("span");
+        badge.className = "dock-status-chip";
+        badge.textContent = t("dock.interruptedBadge", "연결 끊김");
         meta.append(badge);
       }
       head.append(meta);
@@ -6397,14 +6425,10 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           pendingMsg._stopping = false;
           pendingMsg.liveRunId = "";
           pendingMsg.pending = false;
-          if (err?.name === "AbortError" || pendingMsg._stoppedByUser) {
-            pendingMsg.status = "cancelled";
-            pendingMsg.error = false;
-            pendingMsg.text = t("dock.stopped", "사용자에 의해 실행이 중단되었습니다.");
-          } else {
-            pendingMsg.error = true;
-            pendingMsg.text = err?.message || "에이전트 응답을 불러오지 못했습니다.";
-          }
+          const classified = classifyDockAskFailure(err, Boolean(pendingMsg._stoppedByUser));
+          pendingMsg.status = classified.status;
+          pendingMsg.error = classified.error;
+          pendingMsg.text = classified.text;
           replaceDockMessage(targetSeatId, pendingMsg);
         } finally {
           if (currentEpoch === epoch && dockSeatId === targetSeatId) syncDockDestination();
