@@ -568,8 +568,64 @@ func (s *Server) serveCases(w http.ResponseWriter, r *http.Request, wsScope *wor
 		resp["workspace_projects"] = workspaceProjectList(*wsScope, z)
 		resp["can_create_workspace_case"] = wsRole != "viewer"
 		resp["can_sync_workspace_issues"] = wsRole != "viewer" && len(zoneConns) > 0 && s.svc.DeploymentTier() != "airgapped"
+	} else if z == zone.Secure && s.authenticate(r) == privSecureManager {
+		allWS := s.svc.Workspaces()
+		wsOptions := make([]map[string]any, 0, len(allWS))
+		for _, ws := range allWS {
+			wsOptions = append(wsOptions, map[string]any{
+				"workspace_id": ws.ID,
+				"name":         ws.Name,
+				"seats":        ws.Seats,
+			})
+		}
+		resp["workspaces"] = wsOptions
+		resp["can_assign_case_workspace"] = len(wsOptions) > 0
 	}
 	writeNoStoreJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) handleAssignCaseWorkspace(w http.ResponseWriter, r *http.Request) {
+	if s.authenticate(r) != privSecureManager {
+		writeJSONError(w, http.StatusForbidden, "workspace assignment requires node manager session")
+		return
+	}
+	if strings.TrimSpace(r.Header.Get("X-Nerv-Workspace")) != "" {
+		writeJSONError(w, http.StatusForbidden, "workspace assignment requires node-wide manager context")
+		return
+	}
+	caseID := strings.TrimSpace(r.PathValue("caseID"))
+	if caseID == "" {
+		writeJSONError(w, http.StatusBadRequest, "missing caseID")
+		return
+	}
+	var req struct {
+		WorkspaceID string `json:"workspace_id"`
+	}
+	if !decodeRequiredJSONBody(w, r, &req) {
+		return
+	}
+	wsID := strings.TrimSpace(req.WorkspaceID)
+	if wsID == "" {
+		writeJSONError(w, http.StatusBadRequest, "workspace_id is required")
+		return
+	}
+	c, err := s.svc.AssignCaseWorkspace(r.Context(), caseID, wsID)
+	if err != nil {
+		if strings.Contains(err.Error(), "not found") {
+			writeJSONError(w, http.StatusNotFound, err.Error())
+			return
+		}
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.broadcastSSE(zone.Secure)
+	if c.Zone == zone.Open {
+		s.broadcastSSE(zone.Open)
+	}
+	writeNoStoreJSON(w, http.StatusOK, map[string]any{
+		"case":         c,
+		"workspace_id": c.WorkspaceID,
+	})
 }
 
 func (s *Server) handleAttachCaseDoc(w http.ResponseWriter, r *http.Request) {

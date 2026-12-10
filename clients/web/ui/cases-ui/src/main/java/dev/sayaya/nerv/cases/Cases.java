@@ -1321,7 +1321,9 @@ public class Cases implements EntryPoint {
         dynamicStageStepper(track, parseCaseSteps(row), state);
 
         String resolvedDetailSess = resolveCaseSessionTitle(str(row, "assigned_seat"), str(row, "assigned_session"), str(row, "goal"));
-        panelAt(overview, "overview", () -> renderOverviewMetrics(payload, row), resolvedDetailSess, fields(row, "project_id", "details", "assigned_seat", "assigned_session",
+        panelAt(overview, "overview", () -> renderOverviewMetrics(payload, row), resolvedDetailSess,
+                fields(payload, "workspaces", "can_assign_case_workspace"),
+                fields(row, "workspace_id", "project_id", "details", "assigned_seat", "assigned_session",
                 "gates_passed", "gates_total", "appetite", "forecast", "max_retries", "evidence_secured", "pact_id", "gate_tasks", "decisions"));
         List<String> openDecisionIds = new ArrayList<>();
         for (JSONValue item : values(row, "decisions")) {
@@ -1496,6 +1498,8 @@ public class Cases implements EntryPoint {
         }
         HTMLElement metricsGrid = add(root(), "div", "");
         metricsGrid.className = "case-metrics-grid";
+        String caseWsId = str(row, "workspace_id").trim();
+        if (!caseWsId.isEmpty()) field(metricsGrid, Labels.t("cases.workspace", "워크스페이스"), caseWsId);
         if (!str(row,"project_id").isEmpty()) field(metricsGrid, Labels.t("menu.projects","프로젝트"), str(row,"project_id"));
         String detailAssignedSeat = str(row, "assigned_seat");
         String detailAssignedSess = str(row, "assigned_session");
@@ -1536,6 +1540,39 @@ public class Cases implements EntryPoint {
         for (JSONValue item : values(row, "decisions")) {
             JSONObject dec = item.isObject();
             if (dec != null) field(root(), Labels.t("cases.s021", "결정 요청"), str(dec, "headline"));
+        }
+        if (caseWsId.isEmpty() && Host.canManage() && bool(payload, "can_assign_case_workspace")) {
+            List<JSONValue> wsItems = values(payload, "workspaces");
+            if (!wsItems.isEmpty()) {
+                HTMLElement wsBox = add(root(), "div", "");
+                wsBox.id = "case-assign-workspace-box";
+                wsBox.className = "case-workspace-assign-box";
+                HTMLElement wsHint = add(wsBox, "p", Labels.t("cases.workspaceUnassignedHint",
+                        "워크스페이스가 미지정된 케이스입니다. 워크스페이스에 할당하면 해당 워크스페이스의 케이스 목록과 릴리즈에 포함할 수 있습니다."));
+                wsHint.className = "case-workspace-assign-hint";
+                HTMLElement wsRow = add(wsBox, "div", "");
+                wsRow.className = "case-workspace-assign-row";
+                HTMLElement wsSelect = add(wsRow, "md-outlined-select", "");
+                wsSelect.id = "case-assign-workspace-select";
+                wsSelect.setAttribute("label", Labels.t("cases.workspace", "워크스페이스"));
+                boolean first = true;
+                for (JSONValue val : wsItems) {
+                    JSONObject wsObj = val.isObject();
+                    if (wsObj == null) continue;
+                    String optId = str(wsObj, "workspace_id").trim();
+                    if (optId.isEmpty()) continue;
+                    String optName = str(wsObj, "name").trim();
+                    String optLabel = (!optName.isEmpty() && !optName.equals(optId)) ? (optName + " (" + optId + ")") : optId;
+                    appendSelectOption(wsSelect, optId, optLabel, first);
+                    first = false;
+                }
+                final String targetCaseId = str(row, "id");
+                HTMLElement assignBtn = actionWithIcon(wsRow, Labels.t("cases.assignWorkspace", "워크스페이스 할당"), () -> {
+                    String selectedWs = fieldValue(wsSelect).trim();
+                    if (!selectedWs.isEmpty()) Host.assignCaseWorkspace(targetCaseId, selectedWs);
+                }, true, Icons.CHECK, false);
+                assignBtn.id = "case-assign-workspace-btn";
+            }
         }
     }
 

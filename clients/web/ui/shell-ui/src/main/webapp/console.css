@@ -10105,3 +10105,29 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
     justify-self: start;
   }
 }
+
+.case-workspace-assign-box {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px dashed var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface-container-low);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.case-workspace-assign-hint {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--md-sys-color-on-surface-variant);
+}
+.case-workspace-assign-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.case-workspace-assign-row md-outlined-select {
+  min-width: 220px;
+  flex: 1 1 220px;
+}

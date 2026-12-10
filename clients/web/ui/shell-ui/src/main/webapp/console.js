@@ -2812,6 +2812,14 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         : t("shell.done.case_unarchived", "케이스({id}) 아카이브를 해제했습니다.", {id: cid})
     });
   }
+  function assignCaseWorkspace(caseId, workspaceId) {
+    const cid = String(caseId || "").trim();
+    const ws = String(workspaceId || "").trim();
+    if (!cid || !ws) return;
+    return postManagerAction("/api/cases/" + encodeURIComponent(cid) + "/workspace", {workspace_id: ws}, {
+      doneNotice: () => t("shell.done.case_workspace_assigned", "케이스({id})를 워크스페이스({ws})에 할당했습니다.", {id: cid, ws})
+    });
+  }
   function archiveRelease(releaseId, archived = true) {
     const rid = String(releaseId || "").trim();
     if (!rid) return;
@@ -6453,7 +6461,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       workspaceCreate:Boolean(workspaceID)
     }),
     recordTestEvidence:updateReleaseMilestone,
-    createCase, archiveCase, archiveCompletedCases, requestProtectedPaths, solveCase, updateCaseSteps, planCaseSteps, investigateCase, submitCasePact, ratifyCasePact, runCase,
+    createCase, archiveCase, assignCaseWorkspace, archiveCompletedCases, requestProtectedPaths, solveCase, updateCaseSteps, planCaseSteps, investigateCase, submitCasePact, ratifyCasePact, runCase,
     attachCaseDoc, requestDeclassify,
     proposeRelease, planRelease, updateReleasePlan, loadConnectorCI, updateReleaseMilestone, setMilestoneOwner, saveMilestoneChecklist, updateMilestoneMeta, uploadMilestoneAttachment, requestReleaseDeploy, requestMilestoneWaive,
     saveProject, deleteProject, validateProject,

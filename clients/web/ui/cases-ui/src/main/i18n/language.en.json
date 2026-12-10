@@ -299,5 +299,8 @@
   "cases.pactAllowProtected": "Include protected path write exception such as .github/workflows (requires high-risk Inbox approval)",
   "cases.pactTaskAdd": "Add task",
   "cases.peerProtocol": "Protocol",
-  "cases.stepsPlanBtn": "Draft steps with lead agent"
+  "cases.stepsPlanBtn": "Draft steps with lead agent",
+  "cases.workspace": "Workspace",
+  "cases.assignWorkspace": "Assign workspace",
+  "cases.workspaceUnassignedHint": "This case has no workspace assigned. Assign it to a workspace to include it in that workspace's case list and releases."
 }
