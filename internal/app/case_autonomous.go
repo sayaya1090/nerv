@@ -1080,7 +1080,8 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 	var hasSeat bool
 	if targetSeatID != "" {
 		seat, hasSeat = seats[targetSeatID]
-	} else {
+	}
+	if !hasSeat && strings.TrimSpace(req.SeatID) == "" {
 		seatIDs := make([]string, 0, len(seats))
 		for k := range seats {
 			seatIDs = append(seatIDs, k)

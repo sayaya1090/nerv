@@ -1880,9 +1880,19 @@ func (s *Service) resolveDecisionRecordOnly(ctx context.Context, c *caseflow.Cas
 	if c.State != prev {
 		var moveSeat, moveSess string
 		if postAppendProposalAdmit && option == "admit_case" {
-			moveSeat = c.AssignedSeat
+			eligibleSeats, seatsErr := s.caseSeats(ctx, c)
+			if seatsErr != nil {
+				return seatsErr
+			}
+			moveSeat = strings.TrimSpace(c.AssignedSeat)
 			if moveSeat == "" && decItem.CaseProposal != nil {
 				moveSeat = strings.TrimSpace(decItem.CaseProposal.SuggestedSeat)
+			}
+			if moveSeat != "" {
+				if _, ok := eligibleSeats[moveSeat]; !ok {
+					moveSeat = ""
+					c.AssignedSession = ""
+				}
 			}
 			if moveSeat == "" {
 				var err error
@@ -1894,11 +1904,15 @@ func (s *Service) resolveDecisionRecordOnly(ctx context.Context, c *caseflow.Cas
 			if moveSeat != "" {
 				c.AssignedSeat = moveSeat
 				if c.AssignedSession == "" {
-					seats, e := s.ListSeats(ctx, c.Zone)
-					if e != nil {
-						return e
+					if st, ok := eligibleSeats[moveSeat]; ok {
+						c.AssignedSession = s.preferredCaseSession(ctx, c, st)
+					} else {
+						seats, e := s.ListSeats(ctx, c.Zone)
+						if e != nil {
+							return e
+						}
+						c.AssignedSession = s.preferredCaseSession(ctx, c, seats[moveSeat])
 					}
-					c.AssignedSession = s.preferredCaseSession(ctx, c, seats[moveSeat])
 				}
 				moveSess = c.AssignedSession
 			}
