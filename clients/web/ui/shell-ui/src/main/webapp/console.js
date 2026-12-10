@@ -2302,8 +2302,12 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           add(badges, "span", `${t("menu.cases", "케이스")} ${cases.length}`, "badge");
         }
 
-        const desc = add(card, "p", p.description || t("projects.noDescription", "등록된 설명이 없습니다."),
-          "proj-card-desc" + (p.description ? "" : " is-muted"));
+        if (p.description) {
+          const desc = add(card, "div", "", "proj-card-desc");
+          renderMarkdown(desc, p.description);
+        } else {
+          add(card, "p", t("projects.noDescription", "등록된 설명이 없습니다."), "proj-card-desc is-muted");
+        }
 
         const metaWrap = add(card, "div", "", "wp-meta-rows");
         const addMetaRow = (label, items, renderItem) => {
@@ -5278,165 +5282,489 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     parent.append(createMermaidBlock(String(source || ""), String(title || ""), {scrollDock: false}));
   }
 
-  function appendInlineMarkdown(parent, text) {
-    const pattern = /(`[^`\n]+`|\*\*[^*\n]+\*\*|__[^_\n]+__|\*[^*\n]+\*|\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\))/g;
-    let last = 0;
-    let m;
-    while ((m = pattern.exec(text)) !== null) {
-      if (m.index > last) parent.append(document.createTextNode(text.slice(last, m.index)));
-      const tok = m[0];
-      if (tok.startsWith("`")) {
-        const code = document.createElement("code");
-        code.textContent = tok.slice(1, -1);
-        parent.append(code);
-      } else if (tok.startsWith("**") || tok.startsWith("__")) {
-        const strong = document.createElement("strong");
-        strong.textContent = tok.slice(2, -2);
-        parent.append(strong);
-      } else if (tok.startsWith("*")) {
-        const em = document.createElement("em");
-        em.textContent = tok.slice(1, -1);
-        parent.append(em);
-      } else if (m[2] && m[3]) {
-        const a = document.createElement("a");
-        a.href = m[3];
-        a.target = "_blank";
-        a.rel = "noopener noreferrer";
-        a.textContent = m[2];
-        parent.append(a);
-      } else {
-        parent.append(document.createTextNode(tok));
+  function isSafeMarkdownHref(href) {
+    const u = String(href || "").trim();
+    if (!u) return false;
+    if (u.startsWith("/") || u.startsWith("#")) return true;
+    const lower = u.toLowerCase();
+    return lower.startsWith("https://") || lower.startsWith("http://") || lower.startsWith("mailto:");
+  }
+
+  function isToolCallLine(trimmed) {
+    return trimmed.startsWith("[tool] ") || trimmed.startsWith("[tool:fail] ") || trimmed.startsWith("[cmd] ") || trimmed.startsWith("[council]");
+  }
+
+  function splitMdToolLine(line) {
+    let tag = "tool";
+    let rest = line;
+    if (line.startsWith("[tool:fail] ")) {
+      tag = "tool:fail";
+      rest = line.slice(12).trim();
+    } else if (line.startsWith("[tool] ")) {
+      tag = "tool";
+      rest = line.slice(7).trim();
+    } else if (line.startsWith("[cmd] ")) {
+      tag = "cmd";
+      rest = line.slice(6).trim();
+    } else if (line.startsWith("[council")) {
+      const close = line.indexOf("]");
+      if (close > 1) {
+        tag = line.slice(1, close);
+        rest = line.slice(close + 1).trim();
       }
-      last = pattern.lastIndex;
     }
-    if (last < text.length) parent.append(document.createTextNode(text.slice(last)));
+    let name = rest;
+    let detail = "";
+    const pipe = rest.indexOf(" | ");
+    if (pipe > 0) {
+      name = rest.slice(0, pipe).trim();
+      detail = rest.slice(pipe + 3).trim();
+    }
+    return [tag, name, detail];
+  }
+
+  function renderMdToolArgs(parent, rawArgs) {
+    const trimmed = String(rawArgs || "").trim();
+    if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          const keys = Object.keys(parsed);
+          if (keys.length > 0) {
+            const grid = document.createElement("div");
+            grid.className = "md-tool-args-grid";
+            for (const key of keys) {
+              const val = parsed[key];
+              const valStr = typeof val === "string" ? val : JSON.stringify(val);
+              const kEl = document.createElement("span");
+              kEl.className = "md-tool-argk";
+              kEl.textContent = key;
+              const vEl = document.createElement("pre");
+              vEl.className = valStr.includes("\n") || valStr.length > 80 ? "md-tool-argv tall" : "md-tool-argv";
+              vEl.textContent = valStr;
+              grid.append(kEl, vEl);
+            }
+            parent.append(grid);
+            return;
+          }
+        }
+      } catch {}
+    }
+    const pre = document.createElement("pre");
+    pre.className = "md-tool-args";
+    pre.textContent = trimmed;
+    parent.append(pre);
+  }
+
+  function renderMdSingleToolCall(parent, line) {
+    const [tag, name, detail] = splitMdToolLine(line);
+    const details = document.createElement("details");
+    details.className = "md-tool-call";
+    const summary = document.createElement("summary");
+    summary.className = "md-tool-summary";
+    const tagEl = document.createElement("span");
+    tagEl.className = "md-tool-tag";
+    tagEl.textContent = tag;
+    const nameEl = document.createElement("span");
+    nameEl.className = "md-tool-name";
+    nameEl.textContent = name;
+    summary.append(tagEl, nameEl);
+    if (detail) {
+      const prevEl = document.createElement("span");
+      prevEl.className = "md-tool-preview";
+      prevEl.textContent = detail;
+      summary.append(prevEl);
+      const body = document.createElement("div");
+      body.className = "md-tool-body";
+      renderMdToolArgs(body, detail);
+      details.append(summary, body);
+    } else {
+      details.append(summary);
+    }
+    parent.append(details);
+  }
+
+  function renderMdToolCalls(parent, toolLines) {
+    if (!toolLines || toolLines.length === 0) return;
+    if (toolLines.length <= 4) {
+      for (const line of toolLines) renderMdSingleToolCall(parent, line);
+      return;
+    }
+    const details = document.createElement("details");
+    details.className = "md-tool-call";
+    const summary = document.createElement("summary");
+    summary.className = "md-tool-summary";
+    const nameEl = document.createElement("span");
+    nameEl.className = "md-tool-name";
+    nameEl.textContent = `${t("md.toolCalls", "도구 호출 ")}${toolLines.length}${t("md.toolCallsUnit", "건")}`;
+    const previewNames = toolLines.slice(0, 3).map(l => splitMdToolLine(l)[1]).join(", ") + (toolLines.length > 3 ? " ..." : "");
+    const prevEl = document.createElement("span");
+    prevEl.className = "md-tool-preview";
+    prevEl.textContent = previewNames;
+    summary.append(nameEl, prevEl);
+    const body = document.createElement("div");
+    body.className = "md-tool-body";
+    for (const line of toolLines) renderMdSingleToolCall(body, line);
+    details.append(summary, body);
+    parent.append(details);
+  }
+
+  function splitToolCallSegments(raw) {
+    const lines = String(raw || "").replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n");
+    const segments = [];
+    let mdBuf = [];
+    let inFence = false;
+    let i = 0;
+    const flushMd = () => {
+      if (mdBuf.length > 0) {
+        segments.push({ kind: "md", text: mdBuf.join("\n") });
+        mdBuf = [];
+      }
+    };
+    while (i < lines.length) {
+      const line = lines[i];
+      const trimmed = line.trim();
+      if (/^(`{3,}|~{3,})/.test(trimmed)) {
+        inFence = !inFence;
+        mdBuf.push(line);
+        i++;
+        continue;
+      }
+      if (!inFence && isToolCallLine(trimmed)) {
+        flushMd();
+        const toolLines = [];
+        while (i < lines.length) {
+          const tl = lines[i].trim();
+          if (isToolCallLine(tl)) {
+            toolLines.push(tl);
+            i++;
+          } else if (!tl && i + 1 < lines.length && isToolCallLine(lines[i + 1].trim())) {
+            i++;
+          } else {
+            break;
+          }
+        }
+        segments.push({ kind: "tools", lines: toolLines });
+        continue;
+      }
+      mdBuf.push(line);
+      i++;
+    }
+    flushMd();
+    return segments;
+  }
+
+  function renderMarkedInline(parent, tokens) {
+    if (!Array.isArray(tokens)) return;
+    for (const tok of tokens) {
+      if (!tok) continue;
+      switch (tok.type) {
+        case "text":
+          if (Array.isArray(tok.tokens) && tok.tokens.length > 0) {
+            renderMarkedInline(parent, tok.tokens);
+          } else {
+            parent.append(document.createTextNode(tok.text ?? tok.raw ?? ""));
+          }
+          break;
+        case "escape":
+          parent.append(document.createTextNode(tok.text ?? ""));
+          break;
+        case "strong": {
+          const el = document.createElement("strong");
+          if (Array.isArray(tok.tokens) && tok.tokens.length > 0) renderMarkedInline(el, tok.tokens);
+          else el.textContent = tok.text ?? "";
+          parent.append(el);
+          break;
+        }
+        case "em": {
+          const el = document.createElement("em");
+          if (Array.isArray(tok.tokens) && tok.tokens.length > 0) renderMarkedInline(el, tok.tokens);
+          else el.textContent = tok.text ?? "";
+          parent.append(el);
+          break;
+        }
+        case "del": {
+          const el = document.createElement("del");
+          el.className = "md-del";
+          if (Array.isArray(tok.tokens) && tok.tokens.length > 0) renderMarkedInline(el, tok.tokens);
+          else el.textContent = tok.text ?? "";
+          parent.append(el);
+          break;
+        }
+        case "codespan": {
+          const el = document.createElement("code");
+          el.className = "md-inline-code";
+          el.textContent = tok.text ?? "";
+          parent.append(el);
+          break;
+        }
+        case "br":
+          parent.append(document.createElement("br"));
+          break;
+        case "link": {
+          const href = String(tok.href || "").trim();
+          if (isSafeMarkdownHref(href)) {
+            const a = document.createElement("a");
+            a.className = "md-link";
+            a.href = href;
+            if (tok.title) a.title = String(tok.title);
+            if (/^https?:\/\//i.test(href)) {
+              a.target = "_blank";
+              a.rel = "noopener noreferrer";
+            }
+            if (Array.isArray(tok.tokens) && tok.tokens.length > 0) renderMarkedInline(a, tok.tokens);
+            else a.textContent = tok.text || href;
+            parent.append(a);
+          } else if (Array.isArray(tok.tokens) && tok.tokens.length > 0) {
+            renderMarkedInline(parent, tok.tokens);
+          } else {
+            parent.append(document.createTextNode(tok.text || tok.raw || ""));
+          }
+          break;
+        }
+        case "image": {
+          const href = String(tok.href || "").trim();
+          if (isSafeMarkdownHref(href) && !href.toLowerCase().startsWith("mailto:")) {
+            const img = document.createElement("img");
+            img.className = "md-img";
+            img.src = href;
+            img.alt = String(tok.text || "");
+            if (tok.title) img.title = String(tok.title);
+            parent.append(img);
+          } else {
+            parent.append(document.createTextNode(tok.text ? `[${tok.text}]` : ""));
+          }
+          break;
+        }
+        case "checkbox":
+          break;
+        case "html":
+          parent.append(document.createTextNode(tok.raw ?? tok.text ?? ""));
+          break;
+        default:
+          if (Array.isArray(tok.tokens) && tok.tokens.length > 0) {
+            renderMarkedInline(parent, tok.tokens);
+          } else if (tok.text || tok.raw) {
+            parent.append(document.createTextNode(tok.text ?? tok.raw ?? ""));
+          }
+          break;
+      }
+    }
+  }
+
+  function renderMarkedBlocks(parent, tokens, opts = {}) {
+    if (!Array.isArray(tokens)) return;
+    for (const tok of tokens) {
+      if (!tok || tok.type === "space" || tok.type === "def") continue;
+      switch (tok.type) {
+        case "hr": {
+          const hr = document.createElement("hr");
+          hr.className = "md-hr";
+          parent.append(hr);
+          break;
+        }
+        case "heading": {
+          const level = Math.max(1, Math.min(6, Number(tok.depth) || 1));
+          const tag = level <= 2 ? "h3" : (level === 3 ? "h4" : "h5");
+          const h = document.createElement(tag);
+          h.className = "md-heading";
+          h.dataset.level = String(level);
+          if (Array.isArray(tok.tokens) && tok.tokens.length > 0) renderMarkedInline(h, tok.tokens);
+          else h.textContent = tok.text ?? "";
+          parent.append(h);
+          break;
+        }
+        case "code": {
+          const lang = String(tok.lang || "").trim().split(/\s+/)[0] || "";
+          const codeText = String(tok.text || "");
+          if (lang.toLowerCase() === "mermaid" || lang.toLowerCase() === "mmd") {
+            parent.append(createMermaidBlock(codeText, "", { scrollDock: Boolean(opts.scrollDock) }));
+          } else {
+            const pre = document.createElement("pre");
+            pre.className = "md-code-block";
+            if (lang) pre.dataset.lang = lang;
+            const code = document.createElement("code");
+            if (lang) code.dataset.lang = lang;
+            code.textContent = codeText;
+            pre.append(code);
+            parent.append(pre);
+          }
+          break;
+        }
+        case "blockquote": {
+          const bq = document.createElement("blockquote");
+          bq.className = "md-quote";
+          if (Array.isArray(tok.tokens) && tok.tokens.length > 0) {
+            renderMarkedBlocks(bq, tok.tokens, opts);
+          } else {
+            bq.textContent = tok.text ?? "";
+          }
+          parent.append(bq);
+          break;
+        }
+        case "list": {
+          const listEl = document.createElement(tok.ordered ? "ol" : "ul");
+          listEl.className = "md-list";
+          if (tok.ordered && tok.start !== undefined && tok.start !== "" && Number(tok.start) !== 1) {
+            listEl.start = Number(tok.start);
+          }
+          for (const item of tok.items || []) {
+            const li = document.createElement("li");
+            const itemTokens = (item.tokens || []).filter(t => t && t.type !== "checkbox");
+            if (item.task) {
+              li.className = "md-task-item";
+              const cb = document.createElement("input");
+              cb.type = "checkbox";
+              cb.className = "md-task-check";
+              cb.disabled = true;
+              cb.checked = Boolean(item.checked);
+              li.append(cb);
+              const contentWrap = document.createElement("span");
+              contentWrap.className = "md-task-content";
+              renderMarkedListItemTokens(contentWrap, itemTokens, opts);
+              li.append(contentWrap);
+            } else {
+              renderMarkedListItemTokens(li, itemTokens, opts);
+            }
+            listEl.append(li);
+          }
+          parent.append(listEl);
+          break;
+        }
+        case "table": {
+          const wrap = document.createElement("div");
+          wrap.className = "md-table-wrap";
+          const table = document.createElement("table");
+          table.className = "md-table";
+          const aligns = Array.isArray(tok.align) ? tok.align : [];
+          if (Array.isArray(tok.header) && tok.header.length > 0) {
+            const thead = document.createElement("thead");
+            const tr = document.createElement("tr");
+            tok.header.forEach((cell, idx) => {
+              const th = document.createElement("th");
+              if (aligns[idx]) th.dataset.align = aligns[idx];
+              if (cell && Array.isArray(cell.tokens)) renderMarkedInline(th, cell.tokens);
+              else th.textContent = cell?.text ?? "";
+              tr.append(th);
+            });
+            thead.append(tr);
+            table.append(thead);
+          }
+          if (Array.isArray(tok.rows) && tok.rows.length > 0) {
+            const tbody = document.createElement("tbody");
+            for (const row of tok.rows) {
+              const tr = document.createElement("tr");
+              row.forEach((cell, idx) => {
+                const td = document.createElement("td");
+                if (aligns[idx]) td.dataset.align = aligns[idx];
+                if (cell && Array.isArray(cell.tokens)) renderMarkedInline(td, cell.tokens);
+                else td.textContent = cell?.text ?? "";
+                tr.append(td);
+              });
+              tbody.append(tr);
+            }
+            table.append(tbody);
+          }
+          wrap.append(table);
+          parent.append(wrap);
+          break;
+        }
+        case "paragraph": {
+          const p = document.createElement("p");
+          p.className = "md-p";
+          if (Array.isArray(tok.tokens) && tok.tokens.length > 0) renderMarkedInline(p, tok.tokens);
+          else p.textContent = tok.text ?? "";
+          parent.append(p);
+          break;
+        }
+        case "text": {
+          const p = document.createElement("p");
+          p.className = "md-p";
+          if (Array.isArray(tok.tokens) && tok.tokens.length > 0) renderMarkedInline(p, tok.tokens);
+          else p.textContent = tok.text ?? "";
+          parent.append(p);
+          break;
+        }
+        case "html": {
+          const rawHtml = String(tok.raw ?? tok.text ?? "").trim();
+          if (rawHtml) {
+            const p = document.createElement("p");
+            p.className = "md-p";
+            p.textContent = rawHtml;
+            parent.append(p);
+          }
+          break;
+        }
+        default: {
+          if (Array.isArray(tok.tokens) && tok.tokens.length > 0) {
+            renderMarkedBlocks(parent, tok.tokens, opts);
+          } else if (tok.raw && String(tok.raw).trim()) {
+            const p = document.createElement("p");
+            p.className = "md-p";
+            p.textContent = String(tok.raw).trim();
+            parent.append(p);
+          }
+          break;
+        }
+      }
+    }
+  }
+
+  function renderMarkedListItemTokens(li, itemTokens, opts) {
+    for (let idx = 0; idx < itemTokens.length; idx++) {
+      const sub = itemTokens[idx];
+      if (!sub || sub.type === "space") continue;
+      if (sub.type === "text") {
+        if (Array.isArray(sub.tokens) && sub.tokens.length > 0) {
+          renderMarkedInline(li, sub.tokens);
+        } else {
+          li.append(document.createTextNode(sub.text ?? ""));
+        }
+      } else if (sub.type === "paragraph" && itemTokens.length === 1) {
+        if (Array.isArray(sub.tokens) && sub.tokens.length > 0) {
+          renderMarkedInline(li, sub.tokens);
+        } else {
+          li.append(document.createTextNode(sub.text ?? ""));
+        }
+      } else {
+        renderMarkedBlocks(li, [sub], opts);
+      }
+    }
+  }
+
+  function renderMarkdown(container, raw, opts = {}) {
+    if (!container) return;
+    container.replaceChildren();
+    container.classList.add("md-prose");
+    if (opts.className) container.classList.add(opts.className);
+    const text = String(raw || "");
+    if (!text.trim()) return;
+    const lexer = (typeof globalThis !== "undefined" && globalThis.marked && typeof globalThis.marked.lexer === "function")
+      ? globalThis.marked.lexer.bind(globalThis.marked)
+      : (typeof window !== "undefined" && window.marked && typeof window.marked.lexer === "function"
+        ? window.marked.lexer.bind(window.marked)
+        : null);
+    const segments = splitToolCallSegments(text);
+    for (const seg of segments) {
+      if (seg.kind === "tools") {
+        renderMdToolCalls(container, seg.lines);
+        continue;
+      }
+      if (!seg.text.trim()) continue;
+      if (lexer) {
+        const tokens = lexer(seg.text, { gfm: true, breaks: false });
+        renderMarkedBlocks(container, tokens, opts);
+      } else {
+        const p = document.createElement("p");
+        p.className = "md-p";
+        p.textContent = seg.text;
+        container.append(p);
+      }
+    }
   }
 
   function renderDockMarkdown(container, raw) {
-    container.replaceChildren();
-    container.classList.add("dock-md");
-    const lines = String(raw || "").replace(/\r\n/g, "\n").split("\n");
-    let i = 0;
-    while (i < lines.length) {
-      const line = lines[i];
-      if (/^```/.test(line.trim())) {
-        const lang = line.trim().slice(3).trim();
-        const codeLines = [];
-        i++;
-        while (i < lines.length && !/^```/.test(lines[i].trim())) {
-          codeLines.push(lines[i]);
-          i++;
-        }
-        if (i < lines.length) i++;
-        const codeText = codeLines.join("\n");
-        if (lang.toLowerCase() === "mermaid") {
-          container.append(createMermaidBlock(codeText));
-        } else {
-          const pre = document.createElement("pre");
-          const code = document.createElement("code");
-          if (lang) code.dataset.lang = lang;
-          code.textContent = codeText;
-          pre.append(code);
-          container.append(pre);
-        }
-        continue;
-      }
-      if (!line.trim()) { i++; continue; }
-      const hMatch = line.match(/^(#{1,4})\s+(.+)$/);
-      if (hMatch) {
-        const h = document.createElement("h" + Math.min(4, hMatch[1].length + 2));
-        appendInlineMarkdown(h, hMatch[2].trim());
-        container.append(h);
-        i++;
-        continue;
-      }
-      if (/^---+$|^\*\*\*+$/.test(line.trim())) {
-        container.append(document.createElement("hr"));
-        i++;
-        continue;
-      }
-      if (/^\s*>\s?/.test(line)) {
-        const bq = document.createElement("blockquote");
-        const qLines = [];
-        while (i < lines.length && /^\s*>\s?/.test(lines[i])) {
-          qLines.push(lines[i].replace(/^\s*>\s?/, ""));
-          i++;
-        }
-        appendInlineMarkdown(bq, qLines.join("\n"));
-        container.append(bq);
-        continue;
-      }
-      if (line.includes("|") && i + 1 < lines.length && /^\s*\|?(\s*:?-+:?\s*\|)+\s*:?-+:?\s*\|?\s*$/.test(lines[i + 1])) {
-        const splitRow = r => r.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map(c => c.trim());
-        const headers = splitRow(line);
-        i += 2;
-        const table = document.createElement("table");
-        const thead = document.createElement("thead");
-        const htr = document.createElement("tr");
-        for (const hText of headers) {
-          const th = document.createElement("th");
-          appendInlineMarkdown(th, hText);
-          htr.append(th);
-        }
-        thead.append(htr);
-        table.append(thead);
-        const tbody = document.createElement("tbody");
-        while (i < lines.length && lines[i].includes("|") && lines[i].trim() !== "") {
-          const tr = document.createElement("tr");
-          for (const cell of splitRow(lines[i])) {
-            const td = document.createElement("td");
-            appendInlineMarkdown(td, cell);
-            tr.append(td);
-          }
-          tbody.append(tr);
-          i++;
-        }
-        table.append(tbody);
-        container.append(table);
-        continue;
-      }
-      if (/^\s*[-*+]\s+/.test(line)) {
-        const ul = document.createElement("ul");
-        while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i])) {
-          const li = document.createElement("li");
-          appendInlineMarkdown(li, lines[i].replace(/^\s*[-*+]\s+/, ""));
-          ul.append(li);
-          i++;
-        }
-        container.append(ul);
-        continue;
-      }
-      if (/^\s*\d+\.\s+/.test(line)) {
-        const ol = document.createElement("ol");
-        while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
-          const li = document.createElement("li");
-          appendInlineMarkdown(li, lines[i].replace(/^\s*\d+\.\s+/, ""));
-          ol.append(li);
-          i++;
-        }
-        container.append(ol);
-        continue;
-      }
-      const pLines = [];
-      while (
-        i < lines.length &&
-        lines[i].trim() !== "" &&
-        !/^```/.test(lines[i].trim()) &&
-        !/^(#{1,4})\s+/.test(lines[i]) &&
-        !/^\s*[-*+]\s+/.test(lines[i]) &&
-        !/^\s*\d+\.\s+/.test(lines[i]) &&
-        !/^\s*>\s?/.test(lines[i])
-      ) {
-        pLines.push(lines[i]);
-        i++;
-      }
-      const p = document.createElement("p");
-      for (let k = 0; k < pLines.length; k++) {
-        if (k > 0) p.append(document.createElement("br"));
-        appendInlineMarkdown(p, pLines[k]);
-      }
-      container.append(p);
-    }
+    renderMarkdown(container, raw, { className: "dock-md", scrollDock: true });
   }
 
   function splitThinkingFromText(rawText, explicitThinking = "") {
@@ -5614,7 +5942,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       }
       const body = document.createElement("div");
       body.className = "dock-msg-body";
-      body.textContent = msg.text;
+      renderDockMarkdown(body, msg.text);
       item.append(body);
     } else {
       const head = document.createElement("div");
@@ -6712,6 +7040,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     runSchedulerJob, saveSettings, runDoctor,
     steerCase, openCaseSteer, consumeSteerFocusCase,
     triageIssues, proposeIssues, syncWorkspaceIssues, closeIssue, askSeat,
-    ask, inspectEvidence, onEvidenceInvalidated, renderMermaid
+    ask, inspectEvidence, onEvidenceInvalidated, renderMermaid, renderMarkdown
   });
+  window.__nervRenderMarkdown = renderMarkdown;
 })();

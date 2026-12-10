@@ -105,4 +105,5 @@ public final class Host {
     public static native void ask(String caseId, String decisionId, String targetSeat, String sessionId, String question, JsonCallback onDone);
     public static native void setContextFocus(String kind, String id, String label);
     public static native void renderMermaid(elemental2.dom.Element parent, String source, String title);
+    public static native void renderMarkdown(elemental2.dom.Element container, String markdown);
 }

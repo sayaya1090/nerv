@@ -16,7 +16,7 @@
       }
       const body = document.createElement("div");
       body.className = "dock-msg-body";
-      body.textContent = msg.text;
+      renderDockMarkdown(body, msg.text);
       item.append(body);
     } else {
       const head = document.createElement("div");
@@ -1114,6 +1114,7 @@
     runSchedulerJob, saveSettings, runDoctor,
     steerCase, openCaseSteer, consumeSteerFocusCase,
     triageIssues, proposeIssues, syncWorkspaceIssues, closeIssue, askSeat,
-    ask, inspectEvidence, onEvidenceInvalidated, renderMermaid
+    ask, inspectEvidence, onEvidenceInvalidated, renderMermaid, renderMarkdown
   });
+  window.__nervRenderMarkdown = renderMarkdown;
 })();

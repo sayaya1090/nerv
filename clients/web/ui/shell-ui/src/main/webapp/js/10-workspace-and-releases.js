@@ -405,8 +405,12 @@
           add(badges, "span", `${t("menu.cases", "케이스")} ${cases.length}`, "badge");
         }
 
-        const desc = add(card, "p", p.description || t("projects.noDescription", "등록된 설명이 없습니다."),
-          "proj-card-desc" + (p.description ? "" : " is-muted"));
+        if (p.description) {
+          const desc = add(card, "div", "", "proj-card-desc");
+          renderMarkdown(desc, p.description);
+        } else {
+          add(card, "p", t("projects.noDescription", "등록된 설명이 없습니다."), "proj-card-desc is-muted");
+        }
 
         const metaWrap = add(card, "div", "", "wp-meta-rows");
         const addMetaRow = (label, items, renderItem) => {

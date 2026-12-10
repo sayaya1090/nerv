@@ -47,6 +47,7 @@ patch(join(out, "index.html"), [
   ['href="/console.css">', `href="${base}/console.css?v=${ver}"><link rel="stylesheet" href="${base}/demo.css?v=${ver}">`, 1],
   ['src="/vendor/sayaya-ui.js"', `src="${base}/vendor/sayaya-ui.js"`, 1],
   ['src="/vendor/rxjs.umd.min.js"', `src="${base}/vendor/rxjs.umd.min.js"`, 1],
+  ['src="/vendor/marked.umd.js"', `src="${base}/vendor/marked.umd.js"`, 1],
   ['<script defer src="/console.js">', `${mockTag}<script defer src="${base}/console.js?v=${ver}">`, 1],
   ['src="/shell/shell.nocache.js"', `src="${base}/shell/shell.nocache.js?v=${ver}"`, 1],
   ["<title>NERV - 운영 콘솔</title>", "<title>NERV - 운영 콘솔 데모</title>", 1],

@@ -305,14 +305,18 @@ public class Agents implements EntryPoint {
                 HTMLDetailsElement reqExp = (HTMLDetailsElement) DomGlobal.document.createElement("details");
                 reqExp.className = "agent-output-expand agent-request-expand";
                 add(reqExp, "summary", Labels.t("agents.s033", "전달된 요청 전문 펼치기"));
-                add(reqExp, "pre", reqFull).className = "agent-output-full";
+                HTMLElement reqFullBox = add(reqExp, "div", "");
+                reqFullBox.className = "agent-output-full";
+                renderMarkdown(reqFullBox, reqFull);
                 reqBox.appendChild(reqExp);
             }
         }
         if (!text.isEmpty()) {
             add(box, "span", Labels.t("agents.s034", "최근 출력") + ":").className = "agent-io-kicker agent-response-label";
             String tail = tailLines(text, 3);
-            add(box, "pre", tail).className = "agent-output-tail";
+            HTMLElement tailBox = add(box, "div", "");
+            tailBox.className = "agent-output-tail";
+            renderMarkdown(tailBox, tail);
             if (text.length() > tail.length() + 12) {
                 HTMLDetailsElement exp = (HTMLDetailsElement) DomGlobal.document.createElement("details");
                 exp.className = "agent-output-expand";

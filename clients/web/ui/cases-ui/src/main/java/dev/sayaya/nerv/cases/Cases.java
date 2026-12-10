@@ -1014,7 +1014,7 @@ public class Cases implements EntryPoint {
         }
         for (JSONValue item : values(row, "decisions")) {
             JSONObject dec = item.isObject();
-            if (dec != null) field(root(), Labels.t("cases.s021", "결정 요청"), str(dec, "headline"));
+            if (dec != null) fieldMarkdown(root(), Labels.t("cases.s021", "결정 요청"), str(dec, "headline"));
         }
         if (caseWsId.isEmpty() && Host.canManage() && bool(payload, "can_assign_case_workspace")) {
             List<JSONValue> wsItems = values(payload, "workspaces");
@@ -1210,7 +1210,9 @@ public class Cases implements EntryPoint {
                 HTMLElement meta = add(turn, "div", "");
                 meta.className = "inquiry-meta";
                 String targetPrefix = seat.isEmpty() ? "" : ("[" + seat + "] ");
-                add(meta, "div", targetPrefix + (dir.isEmpty() ? Labels.t("cases.s153", "실행 중단") : dir)).className = "inquiry-q";
+                HTMLElement qEl = add(meta, "div", "");
+                qEl.className = "inquiry-q";
+                renderMarkdown(qEl, targetPrefix + (dir.isEmpty() ? Labels.t("cases.s153", "실행 중단") : dir));
 
                 if (!noteSess.isEmpty()) {
                     appendSessionBadge(meta, seat, noteSess, str(row, "goal"));
@@ -1421,7 +1423,9 @@ public class Cases implements EntryPoint {
             HTMLDetailsElement reqExp = (HTMLDetailsElement) DomGlobal.document.createElement("details");
             reqExp.className = "agent-output-expand agent-request-expand";
             add(reqExp, "summary", Labels.t("cases.s168", "전달된 요청 전문 펼치기"));
-            add(reqExp, "pre", cleanPrompt).className = "agent-output-full";
+            HTMLElement reqFullBox = add(reqExp, "div", "");
+            reqFullBox.className = "agent-output-full";
+            renderMarkdown(reqFullBox, cleanPrompt);
             reqBox.appendChild(reqExp);
         }
     }

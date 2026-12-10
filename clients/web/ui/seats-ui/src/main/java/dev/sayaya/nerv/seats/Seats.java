@@ -626,11 +626,11 @@ public class Seats implements EntryPoint {
         }
         String curResp = str(row, "responsibility");
         if (!curResp.isEmpty()) {
-            field(c, Labels.t("seats.responsibility", "담당 업무 (R&R)"), curResp);
+            fieldMarkdown(c, Labels.t("seats.responsibility", "담당 업무 (R&R)"), curResp);
         }
         String curInst = str(row, "instructions");
         if (!curInst.isEmpty()) {
-            field(c, Labels.t("seats.instructions", "행동 지침"), curInst);
+            fieldMarkdown(c, Labels.t("seats.instructions", "행동 지침"), curInst);
         }
         List<String> curNamespaces = new ArrayList<>();
         for (JSONValue item : values(row, "allowed_namespaces")) {
@@ -679,8 +679,10 @@ public class Seats implements EntryPoint {
                     HTMLElement item = add(list, "md-list-item", "");
                     item.className = "dossier-item";
                     Icons.slot(item, "start", pinned ? Icons.THUMBTACK : Icons.COMPASS_DRAFTING);
-                    HTMLElement hl = add(item, "div", (pinned ? Labels.t("seats.s013", "[고정 규칙] ") : Labels.t("seats.s014", "[교정 규칙] ")) + rule);
+                    HTMLElement hl = add(item, "div", "");
+                    hl.className = "dossier-item-md";
                     hl.setAttribute("slot", "headline");
+                    renderMarkdown(hl, (pinned ? Labels.t("seats.s013", "[고정 규칙] ") : Labels.t("seats.s014", "[교정 규칙] ")) + rule);
                     HTMLElement delBtn = add(item, "md-text-button", Labels.t("seats.s015", "원칙 삭제"));
                     delBtn.setAttribute("slot", "end");
                     delBtn.className = "prune-btn";
@@ -696,8 +698,10 @@ public class Seats implements EntryPoint {
                     HTMLElement item = add(list, "md-list-item", "");
                     item.className = "dossier-item";
                     Icons.slot(item, "start", Icons.LIGHTBULB);
-                    HTMLElement hl = add(item, "div", "[" + str(prin, "applies_when") + "] " + claim);
+                    HTMLElement hl = add(item, "div", "");
+                    hl.className = "dossier-item-md";
                     hl.setAttribute("slot", "headline");
+                    renderMarkdown(hl, "[" + str(prin, "applies_when") + "] " + claim);
                     List<JSONValue> evCases = values(prin, "evidence_cases");
                     if (!evCases.isEmpty()) {
                         StringBuilder sb = new StringBuilder();
