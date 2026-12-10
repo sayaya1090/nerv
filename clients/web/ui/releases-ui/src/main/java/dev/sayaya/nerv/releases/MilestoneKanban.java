@@ -1,0 +1,634 @@
+package dev.sayaya.nerv.releases;
+
+import dev.sayaya.nerv.components.Icons;
+import dev.sayaya.nerv.components.Labels;
+
+import com.google.gwt.core.client.EntryPoint;
+import com.google.gwt.http.client.URL;
+import com.google.gwt.json.client.JSONObject;
+import com.google.gwt.json.client.JSONArray;
+import com.google.gwt.json.client.JSONValue;
+import com.google.gwt.storage.client.Storage;
+import dev.sayaya.nerv.bridge.Host;
+import dev.sayaya.nerv.components.FlowGraph;
+import com.google.gwt.json.client.JSONString;
+import elemental2.dom.DOMRect;
+import elemental2.dom.DomGlobal;
+import elemental2.dom.DragEvent;
+import elemental2.dom.Element;
+import elemental2.dom.HTMLDetailsElement;
+import elemental2.dom.HTMLElement;
+import elemental2.dom.HTMLInputElement;
+import elemental2.dom.KeyboardEvent;
+import elemental2.dom.NodeList;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import static dev.sayaya.nerv.components.View.*;
+
+
+final class MilestoneKanban {
+    final Releases host;
+    final MilestoneDetailModal detailModal;
+
+    MilestoneKanban(Releases host, MilestoneDetailModal detailModal) {
+        this.host = host;
+        this.detailModal = detailModal;
+    }
+
+    void clear() {
+        kanbanLanesEl = null;
+        kanbanLanePending = null;
+        kanbanLaneRunning = null;
+        kanbanLanePassed = null;
+        kanbanLaneFailed = null;
+        kanbanCardEls.clear();
+        kanbanCardSigs.clear();
+        kanbanCardLanes.clear();
+    }
+
+    String draggingMsRelId = "";
+    String draggingMsId = "";
+    String draggingMsStatus = "";
+
+    HTMLElement kanbanLanesEl;
+    HTMLElement kanbanLanePending;
+    HTMLElement kanbanLaneRunning;
+    HTMLElement kanbanLanePassed;
+    HTMLElement kanbanLaneFailed;
+    final Map<String, HTMLElement> kanbanCardEls = new LinkedHashMap<>();
+    final Map<String, String> kanbanCardSigs = new LinkedHashMap<>();
+    final Map<String, String> kanbanCardLanes = new LinkedHashMap<>();
+
+
+    void renderOrPatchMilestoneKanban(List<JSONObject> projects, List<JSONObject> releases, List<JSONObject> cases, List<JSONObject> connectors, boolean workspaceTests) {
+        Map<String, JSONObject> projectById = new LinkedHashMap<>();
+        if (projects != null) {
+            for (JSONObject p : projects) {
+                String pid = str(p, "project_id").trim();
+                if (!pid.isEmpty()) projectById.put(pid, p);
+            }
+        }
+        List<JSONObject> allMilestones = new ArrayList<>();
+        List<JSONObject> milestoneRels = new ArrayList<>();
+        List<JSONObject> milestoneRows = new ArrayList<>();
+        List<String> owners = new ArrayList<>();
+        List<String> relIds = new ArrayList<>();
+        List<JSONObject> dispatches = new ArrayList<>();
+        List<Boolean> finalizedFlags = new ArrayList<>();
+        List<String> waiveDecIds = new ArrayList<>();
+        List<String> defaultCaseIds = new ArrayList<>();
+        String fallbackCase = cases.isEmpty() ? "" : str(cases.get(0), "case_id");
+        Set<String> archivedRelIds = host.loadArchivedReleases();
+        int hiddenFinalized = 0;
+        for (JSONObject row : releases) {
+            JSONObject r = obj(row, "release");
+            if (r == null) continue;
+            String rid = str(r, "release_id");
+            String rState = str(r, "state");
+            boolean fin = "released".equals(rState) || "rolled_back".equals(rState);
+            if (archivedRelIds.contains(rid) || (fin && !host.showFinalizedMilestones)) {
+                hiddenFinalized += values(r, "test_schedule").size();
+                continue;
+            }
+            JSONObject dep = obj(r, "deployment");
+            String depCase = dep == null ? "" : str(dep, "deploy_case_id");
+            if (depCase.isEmpty()) {
+                List<JSONValue> inc = values(r, "included_cases");
+                if (!inc.isEmpty() && inc.get(0).isString() != null) depCase = inc.get(0).isString().stringValue();
+            }
+            if (depCase.isEmpty()) depCase = fallbackCase;
+            JSONObject waives = obj(row, "approved_waive_decisions");
+            String relLabel = host.formatReleaseLabel(rid, str(r, "version"));
+            for (JSONValue mv : values(r, "test_schedule")) {
+                if (mv.isObject() != null) {
+                    JSONObject mObj = mv.isObject();
+                    allMilestones.add(mObj);
+                    milestoneRels.add(r);
+                    milestoneRows.add(row);
+                    JSONObject receipts = obj(r,"test_dispatches");
+                    String mStageId = str(mObj, "stage_id").trim();
+                    String mWf = str(mObj, "workflow").trim();
+                    JSONObject dispObj = null;
+                    if (receipts != null && !mWf.isEmpty()) {
+                        if (!mStageId.isEmpty()) dispObj = obj(receipts, mStageId + ":" + mWf);
+                        if (dispObj == null) dispObj = obj(receipts, mWf);
+                    }
+                    dispatches.add(dispObj);
+                    owners.add(relLabel);
+                    relIds.add(rid);
+                    finalizedFlags.add(fin);
+                    waiveDecIds.add(str(waives, str(mObj, "milestone_id")));
+                    defaultCaseIds.add(depCase);
+                }
+            }
+        }
+        if (allMilestones.isEmpty() && hiddenFinalized == 0) {
+            kanbanLanesEl = null;
+            kanbanCardEls.clear();
+            kanbanCardSigs.clear();
+            kanbanCardLanes.clear();
+            return;
+        }
+
+        final int finalHidden = hiddenFinalized;
+        if (allMilestones.isEmpty() && hiddenFinalized > 0) {
+            kanbanLanesEl = null;
+            kanbanCardEls.clear();
+            kanbanCardSigs.clear();
+            kanbanCardLanes.clear();
+            panel("milestones", () -> {
+                HTMLElement bar = add(root(), "div", "");
+                bar.className = "flow-panel rel-archive-bar";
+                add(bar, "span", "진행 중인 검증 항목이 없습니다. (종료된 릴리즈 관문 " + finalHidden + "건 아카이브됨)");
+                action(bar, "종료된 관문 보기", () -> {
+                    host.showFinalizedMilestones = true;
+                    if (!host.lastSource.isEmpty()) host.render(host.lastSource, host.lastDetail);
+                }, false);
+            }, "empty-archived", hiddenFinalized);
+            return;
+        }
+
+        boolean canManage = Host.canManage() || workspaceTests;
+        panel("milestones", () -> {
+            kanbanCardEls.clear();
+            kanbanCardSigs.clear();
+            kanbanCardLanes.clear();
+            HTMLElement lanes = kanbanBoard(
+                    root(),
+                    "TEST MILESTONE KANBAN",
+                    Labels.t("releases.s018", "검증 관문 보드"),
+                    Labels.t("releases.s019", "총 ") + allMilestones.size() + Labels.t("releases.s020", "개 관문"),
+                    "milestone-board"
+            );
+            if (finalHidden > 0 || host.showFinalizedMilestones) {
+                Element panelHead = lanes.parentElement == null ? null : lanes.parentElement.querySelector(".panel-head");
+                if (panelHead != null) {
+                    action(panelHead, host.showFinalizedMilestones ? "종료된 관문 숨기기" : ("종료된 관문 " + finalHidden + "건 보기"), () -> {
+                        host.showFinalizedMilestones = !host.showFinalizedMilestones;
+                        if (!host.lastSource.isEmpty()) host.render(host.lastSource, host.lastDetail);
+                    }, false);
+                }
+            }
+            kanbanLanesEl = lanes;
+            kanbanLanePending = kanbanLaneWithIcon(lanes, Labels.t("releases.s021", "대기"), "neutral", Icons.CLOCK);
+            kanbanLaneRunning = kanbanLaneWithIcon(lanes, Labels.t("releases.s022", "검증 진행 중"), "active", Icons.GEARS);
+            kanbanLanePassed = kanbanLaneWithIcon(lanes, Labels.t("releases.s023", "통과 및 면제"), "done", Icons.CIRCLE_CHECK_SOLID);
+            kanbanLaneFailed = kanbanLaneWithIcon(lanes, Labels.t("releases.s024", "실패 및 차단"), "error", Icons.BAN);
+            if (canManage) {
+                wireKanbanDropLane(kanbanLanePending, "pending");
+                wireKanbanDropLane(kanbanLaneRunning, "running");
+                wireKanbanDropLane(kanbanLanePassed, "passed");
+                wireKanbanDropLane(kanbanLaneFailed, "failed");
+            }
+            finishKanban(lanes, null, 1);
+        }, "board", host.showFinalizedMilestones, finalHidden > 0, canManage, workspaceTests);
+
+        if (kanbanLanesEl == null) return;
+        HTMLElement lanePending = kanbanLanePending;
+        HTMLElement laneRunning = kanbanLaneRunning;
+        HTMLElement lanePassed = kanbanLanePassed;
+        HTMLElement laneFailed = kanbanLaneFailed;
+        Set<String> seenKeys = new LinkedHashSet<>();
+        int[] laneCounts = new int[4];
+        for (int i = 0; i < allMilestones.size(); i++) {
+            JSONObject m = allMilestones.get(i);
+            JSONObject mRel = milestoneRels.get(i);
+            String relId = relIds.get(i);
+            String msId = str(m, "milestone_id");
+            String stageId = str(m, "stage_id").trim();
+            List<String> blockingUps = host.pendingUpstreamStagesForMilestone(mRel, stageId);
+            boolean stageLocked = !blockingUps.isEmpty();
+            boolean relFin = finalizedFlags.get(i);
+            String approvedWaiveId = waiveDecIds.get(i);
+            String defCase = defaultCaseIds.get(i);
+            String status = str(m, "status");
+            boolean isManualMilestone = str(m, "workflow").isEmpty() && str(m, "script").isEmpty();
+            String effectiveStatus = (!stageLocked && !relFin && isManualMilestone && (status.isEmpty() || "pending".equals(status)))
+                    ? "running" : status;
+            HTMLElement target;
+            String laneKey;
+            String tone;
+            String badge;
+            if (stageLocked) {
+                target = lanePending; laneKey = "pending"; laneCounts[0]++; tone = "neutral"; badge = Labels.t("releases.msLocked", "선행 스테이지 대기");
+            } else {
+                switch (effectiveStatus) {
+                    case "running":
+                        target = laneRunning; laneKey = "running"; laneCounts[1]++; tone = "active"; badge = Labels.t("releases.s025", "진행 중"); break;
+                    case "passed":
+                        target = lanePassed; laneKey = "passed"; laneCounts[2]++; tone = "done"; badge = Labels.t("releases.s026", "통과"); break;
+                    case "waived":
+                        target = lanePassed; laneKey = "passed"; laneCounts[2]++; tone = "warn"; badge = Labels.t("releases.s027", "승인 면제"); break;
+                    case "failed":
+                        target = laneFailed; laneKey = "failed"; laneCounts[3]++; tone = "error"; badge = Labels.t("releases.s028", "실패"); break;
+                    default:
+                        target = lanePending; laneKey = "pending"; laneCounts[0]++; tone = "neutral"; badge = Labels.t("releases.s029", "대기"); break;
+                }
+            }
+            String cardKey = relId + ":" + msId;
+            seenKeys.add(cardKey);
+            JSONObject receiptSig = dispatches.get(i);
+            String cardSig = m.toString() + "|" + laneKey + "|" + badge + "|" + stageLocked + "|" + String.join(",", blockingUps)
+                    + "|" + relFin + "|" + approvedWaiveId + "|" + defCase + "|" + owners.get(i) + "|" + (receiptSig == null ? "" : receiptSig.toString());
+            HTMLElement existingEl = kanbanCardEls.get(cardKey);
+            if (existingEl != null && existingEl.isConnected && cardSig.equals(kanbanCardSigs.get(cardKey)) && laneKey.equals(kanbanCardLanes.get(cardKey))) {
+                continue;
+            }
+            HTMLElement stagingHost = (HTMLElement) DomGlobal.document.createElement("div");
+            HTMLElement card = subCardIn(stagingHost, owners.get(i) + " / " + msId,
+                    str(m, "title"), badge, tone);
+            card.setAttribute("data-milestone-key", cardKey);
+            card.setAttribute("data-milestone-title", str(m, "title"));
+            if (stageLocked) card.classList.add("is-stage-locked");
+            boolean isManualEditable = canManage && !relFin && !stageLocked && str(m, "workflow").isEmpty();
+            if (isManualEditable) {
+                final String curStatus = effectiveStatus.isEmpty() ? "pending" : effectiveStatus;
+                card.setAttribute("draggable", "true");
+                card.classList.add("is-draggable");
+                card.addEventListener("dragstart", evt -> {
+                    draggingMsRelId = relId;
+                    draggingMsId = msId;
+                    draggingMsStatus = curStatus;
+                    card.classList.add("is-dragging");
+                    DragEvent de = (DragEvent) evt;
+                    if (de.dataTransfer != null) {
+                        de.dataTransfer.effectAllowed = "move";
+                        de.dataTransfer.setData("text/plain", relId + ":" + msId);
+                    }
+                });
+                card.addEventListener("dragend", evt -> {
+                    draggingMsRelId = "";
+                    draggingMsId = "";
+                    draggingMsStatus = "";
+                    card.classList.remove("is-dragging");
+                    NodeList<Element> dropped = DomGlobal.document.querySelectorAll(".lane.is-drop-target");
+                    for (int di = 0; di < dropped.length; di++) {
+                        dropped.item(di).classList.remove("is-drop-target");
+                    }
+                });
+            }
+            List<String> cardLabels = host.strings(m, "labels");
+            String dueDate = str(m, "due_date").trim();
+            final boolean modalEditable = canManage && !relFin && !stageLocked;
+            {
+                HTMLElement stRow = add(card, "div", "");
+                stRow.className = "ms-stage-row";
+                if (!stageId.isEmpty()) {
+                    HTMLElement stChip = add(stRow, "button", stageId);
+                    stChip.setAttribute("type", "button");
+                    stChip.className = "ms-stage-chip is-link";
+                    stChip.setAttribute("title", "배포 스테이지 편집 화면으로 이동");
+                    stChip.addEventListener("click", evt -> Host.go("/releases/stages/" + URL.encodePathSegment(stageId)));
+                }
+                for (String lbl : cardLabels) {
+                    HTMLElement lc = add(stRow, "span", lbl);
+                    lc.className = "ms-label-chip " + MilestoneDetailModal.labelColorClass(lbl);
+                }
+                if (!dueDate.isEmpty()) {
+                    String dueTone = MilestoneDetailModal.dueDateUrgencyTone(dueDate, "passed".equals(status) || "waived".equals(status));
+                    HTMLElement dc = add(stRow, "span", dueDate);
+                    dc.className = "ms-due-chip " + dueTone;
+                    dc.setAttribute("title", "마감일: " + dueDate);
+                }
+                HTMLElement openModalBtn = add(stRow, "button", modalEditable ? "상세 / 편집" : "상세 보기");
+                openModalBtn.setAttribute("type", "button");
+                openModalBtn.className = "ms-detail-open-btn ms-stage-row-action";
+                openModalBtn.addEventListener("mousedown", evt -> evt.stopPropagation());
+                openModalBtn.addEventListener("click", evt -> {
+                    evt.stopPropagation();
+                    detailModal.openMilestoneDetailModal(relId, msId, stageId, mRel, m, badge, tone, modalEditable);
+                });
+            }
+            if (stageLocked) {
+                HTMLElement lockBanner = add(card, "div", "");
+                lockBanner.className = "ms-lock-banner";
+                Icons.inline(lockBanner, Icons.LOCK);
+                add(lockBanner, "span", "선행 스테이지(" + String.join(", ", blockingUps) + ") 배포 완료 후 검증이 열립니다");
+            }
+            String ownerSeat = str(m, "owner_seat").trim();
+            if (isManualEditable) {
+                HTMLElement ownerRow = add(card, "div", "");
+                ownerRow.className = "ms-owner-row";
+                add(ownerRow, "span", Labels.t("releases.s030", "담당자")).className = "ms-owner-label";
+                HTMLInputElement ownerInput = (HTMLInputElement) DomGlobal.document.createElement("input");
+                ownerInput.type = "text";
+                ownerInput.className = "ms-owner-input";
+                ownerInput.value = ownerSeat;
+                ownerInput.placeholder = "담당자 입력...";
+                ownerInput.setAttribute("aria-label", "담당자");
+                ownerInput.addEventListener("mousedown", evt -> evt.stopPropagation());
+                ownerInput.addEventListener("dragstart", evt -> { evt.preventDefault(); evt.stopPropagation(); });
+                final String[] savedOwner = new String[]{ownerSeat};
+                Runnable commitOwner = () -> {
+                    String next = ownerInput.value == null ? "" : ownerInput.value.trim();
+                    if (!next.equals(savedOwner[0])) {
+                        savedOwner[0] = next;
+                        Host.setMilestoneOwner(relId, msId, next);
+                    }
+                };
+                ownerInput.addEventListener("blur", evt -> commitOwner.run());
+                ownerInput.addEventListener("keydown", evt -> {
+                    KeyboardEvent ke = (KeyboardEvent) evt;
+                    if ("Enter".equals(ke.key)) {
+                        ke.preventDefault();
+                        ownerInput.blur();
+                    }
+                });
+                ownerRow.appendChild(ownerInput);
+            } else if (!ownerSeat.isEmpty()) {
+                host.fieldInternalLink(card, Labels.t("releases.s030", "담당자"), ownerSeat, "/seats/" + URL.encodePathSegment(ownerSeat));
+            }
+            List<JSONObject> checklist = host.objects(m, "checklist");
+            if (!checklist.isEmpty()) {
+                detailModal.renderMilestoneChecklist(card, relId, msId, checklist, modalEditable);
+            }
+            List<JSONObject> comments = host.objects(m, "comments");
+            List<JSONObject> attachments = host.objects(m, "attachments");
+            if (!comments.isEmpty() || !attachments.isEmpty()) {
+                HTMLElement trelloBar = add(card, "div", "");
+                trelloBar.className = "ms-trello-bar";
+                HTMLElement metaCounts = add(trelloBar, "div", "");
+                metaCounts.className = "ms-trello-counts";
+                if (!comments.isEmpty()) {
+                    JSONObject lastComment = comments.get(comments.size() - 1);
+                    String lastPreview = str(lastComment, "body").trim();
+                    HTMLElement cBtn = add(metaCounts, "button", "💬 " + comments.size());
+                    cBtn.setAttribute("type", "button");
+                    cBtn.className = "ms-meta-pill ms-meta-btn";
+                    cBtn.setAttribute("title", lastPreview.isEmpty() ? ("코멘트 " + comments.size() + "건 보기") : lastPreview);
+                    cBtn.addEventListener("mousedown", evt -> evt.stopPropagation());
+                    cBtn.addEventListener("click", evt -> {
+                        evt.stopPropagation();
+                        detailModal.openMilestoneDetailModal(relId, msId, stageId, mRel, m, badge, tone, modalEditable);
+                    });
+                }
+                if (!attachments.isEmpty()) {
+                    int maxInlineAtts = 3;
+                    int shown = Math.min(attachments.size(), maxInlineAtts);
+                    for (int ai = 0; ai < shown; ai++) {
+                        JSONObject att = attachments.get(ai);
+                        String u = str(att, "url").trim();
+                        String title = str(att, "title").trim();
+                        if (title.isEmpty()) title = host.formatExternalLinkLabel(u);
+                        if (title.isEmpty()) title = "첨부파일 " + (ai + 1);
+                        boolean isLocalApi = u.startsWith("/api/releases/") && u.contains("/attachments/");
+                        if (host.isSafeHttpUrl(u) || isLocalApi) {
+                            String href = isLocalApi ? (MilestoneDetailModal.basePathPrefix() + u) : u;
+                            HTMLElement aLink = add(metaCounts, "a", "📎 " + title);
+                            aLink.className = "ms-meta-pill ms-meta-link";
+                            aLink.setAttribute("href", href);
+                            aLink.setAttribute("target", "_blank");
+                            aLink.setAttribute("rel", "noopener noreferrer");
+                            aLink.setAttribute("title", title + " 열기");
+                            aLink.addEventListener("mousedown", evt -> evt.stopPropagation());
+                            aLink.addEventListener("click", evt -> evt.stopPropagation());
+                        } else {
+                            HTMLElement aBtn = add(metaCounts, "button", "📎 " + title);
+                            aBtn.setAttribute("type", "button");
+                            aBtn.className = "ms-meta-pill ms-meta-btn";
+                            aBtn.setAttribute("title", title + " 상세 보기");
+                            aBtn.addEventListener("mousedown", evt -> evt.stopPropagation());
+                            aBtn.addEventListener("click", evt -> {
+                                evt.stopPropagation();
+                                detailModal.openMilestoneDetailModal(relId, msId, stageId, mRel, m, badge, tone, modalEditable);
+                            });
+                        }
+                    }
+                    if (attachments.size() > maxInlineAtts) {
+                        int extra = attachments.size() - maxInlineAtts;
+                        HTMLElement moreBtn = add(metaCounts, "button", "📎 +" + extra);
+                        moreBtn.setAttribute("type", "button");
+                        moreBtn.className = "ms-meta-pill ms-meta-btn";
+                        moreBtn.setAttribute("title", "첨부파일 " + attachments.size() + "건 전체 보기");
+                        moreBtn.addEventListener("mousedown", evt -> evt.stopPropagation());
+                        moreBtn.addEventListener("click", evt -> {
+                            evt.stopPropagation();
+                            detailModal.openMilestoneDetailModal(relId, msId, stageId, mRel, m, badge, tone, modalEditable);
+                        });
+                    }
+                }
+            }
+            field(card, Labels.t("releases.s031", "목표 일정"), str(m, "planned_date"));
+            String artUri = str(m, "artifact_uri").trim();
+            if (!artUri.isEmpty()) {
+                if (host.isSafeHttpUrl(artUri)) {
+                    host.fieldExternalLink(card, Labels.t("releases.s032", "증적 산출물"), host.formatExternalLinkLabel(artUri), artUri);
+                } else {
+                    field(card, Labels.t("releases.s032", "증적 산출물"), artUri);
+                }
+            }
+            List<String> covered = new ArrayList<>();
+            for (JSONValue id : values(m, "covers")) if (id.isString() != null && !id.isString().stringValue().trim().isEmpty()) covered.add(id.isString().stringValue().trim());
+            if (!covered.isEmpty()) {
+                host.fieldCaseLinks(card, Labels.t("releases.covers", "검증 대상"), covered);
+            }
+            for (JSONObject ev : host.objects(m,"evidence")) {
+                field(card,str(ev,"name"),(str(ev,"value")+" "+str(ev,"unit")).trim());
+                String evUrl = str(ev, "url").trim();
+                if (!evUrl.isEmpty()) {
+                    if (host.isSafeHttpUrl(evUrl)) {
+                        host.fieldExternalLink(card, Labels.t("releases.evidenceURL", "보고서 URL"), host.formatExternalLinkLabel(evUrl), evUrl);
+                    } else {
+                        field(card, Labels.t("releases.evidenceURL", "보고서 URL"), evUrl);
+                    }
+                }
+            }
+            if (!str(m,"workflow").isEmpty()) {
+                String wfName = str(m, "workflow").trim();
+                String wfUrl = host.buildWorkflowBlobUrl(milestoneRows.get(i), mRel, connectors, wfName, artUri);
+                if (host.isSafeHttpUrl(wfUrl)) {
+                    host.fieldExternalLink(card, "CI", wfName, wfUrl);
+                } else {
+                    field(card, "CI", wfName);
+                }
+                JSONObject wfInputs = obj(m, "workflow_inputs");
+                if (wfInputs != null && !wfInputs.keySet().isEmpty()) {
+                    String mStageKey = str(m, "stage_id").trim();
+                    if (mStageKey.isEmpty()) mStageKey = str(mRel, "project_id").trim();
+                    JSONObject stageProj = mStageKey.isEmpty() ? null : projectById.get(mStageKey);
+                    Map<String, String> inputVars = MilestoneDetailModal.buildWorkflowInputVars(mRel, stageProj, m);
+                    List<String> kvList = new ArrayList<>();
+                    for (String k : wfInputs.keySet()) {
+                        kvList.add(k + "=" + MilestoneDetailModal.resolveWorkflowInputTemplate(str(wfInputs, k), inputVars));
+                    }
+                    field(card, Labels.t("releases.workflowInputs", "CI 파라미터"), String.join(", ", kvList));
+                }
+                if (!stageLocked) {
+                    JSONObject receipt = dispatches.get(i);
+                    if (receipt != null && !str(receipt,"state").isEmpty()) {
+                        String state = str(receipt,"state");
+                        field(card,Labels.t("releases.dispatchState","CI 실행 요청"),Labels.t("releases.dispatch."+state,state));
+                        String runId = str(receipt, "run_id").trim();
+                        if (!runId.isEmpty()) {
+                            if (host.isSafeHttpUrl(artUri)) {
+                                host.fieldExternalLink(card, "Run ID", "#" + runId, artUri);
+                            } else {
+                                field(card, "Run ID", runId);
+                            }
+                        }
+                    }
+                }
+                if (!str(m,"environment").isEmpty()) field(card, Labels.t("releases.testEnvironment","테스트 환경"),str(m,"environment"));
+                if (!str(m,"test_kind").isEmpty()) field(card, Labels.t("releases.testKind","테스트 종류"),str(m,"test_kind"));
+                if (!stageLocked && !relFin && (canManage || workspaceTests)) {
+                    HTMLElement ciFoot = add(card, "footer", "");
+                    ciFoot.className = "ms-card-footer";
+                    final String targetWf = str(m, "workflow");
+                    final String targetSt = stageId;
+                    textActionWithIcon(ciFoot, Labels.t("releases.rerunWorkflow", "이 워크플로만 재실행"),
+                            () -> Host.rerunReleaseTest(relId, targetSt, targetWf, true), Icons.GEARS);
+                }
+            } else if (!str(m, "script").isEmpty()) {
+                String scriptLabel = str(m, "script") + (bool(m, "detached") ? " (detached)" : "");
+                field(card, Labels.t("releases.scriptPath", "실행 스크립트"), scriptLabel);
+                if (!stageLocked && !relFin && (canManage || workspaceTests)) {
+                    HTMLElement scFoot = add(card, "footer", "");
+                    scFoot.className = "ms-card-footer";
+                    final String targetSt = stageId;
+                    final String targetMs = msId;
+                    textActionWithIcon(scFoot, Labels.t("releases.rerunScript", "스크립트 실행 / 재실행"),
+                            () -> Host.rerunReleaseScript(relId, targetSt, targetMs, true), Icons.GEARS);
+                }
+            } else if (!stageLocked && canManage && !relFin) {
+                HTMLElement evidenceBox = add(card, "details", "");
+                evidenceBox.className = "ms-drawer-box";
+                HTMLElement evSum = add(evidenceBox, "summary", "");
+                evSum.className = "ms-drawer-summary";
+                Icons.inline(evSum, Icons.FILE_LINES);
+                add(evSum, "span", Labels.t("releases.recordEvidence","측정 결과 기록"));
+                HTMLElement evBody = add(evidenceBox, "div", "");
+                evBody.className = "ms-drawer-body";
+                HTMLElement name = ReleasePlanForm.relTextField(evBody,"",Labels.t("releases.metric","측정 항목"),"",Icons.FILE_LINES);
+                HTMLElement value = ReleasePlanForm.relTextField(evBody,"",Labels.t("releases.value","결과값"),"",Icons.FILE_LINES);
+                HTMLElement unit = ReleasePlanForm.relTextField(evBody,"",Labels.t("releases.unit","단위"),"",Icons.FILE_LINES);
+                HTMLElement url = ReleasePlanForm.relTextField(evBody,"",Labels.t("releases.evidenceURL","보고서 URL"),"",Icons.FILE_LINES);
+                HTMLElement evAct = add(evBody, "div", "");
+                evAct.className = "ms-drawer-actions";
+                action(evAct, Labels.t("releases.saveEvidence","결과 저장"), () -> {
+                    if (fieldValue(name).trim().isEmpty()) {name.focus(); return;}
+                    if (fieldValue(value).trim().isEmpty()) {value.focus(); return;}
+                    JSONObject ev = new JSONObject();
+                    ev.put("name",new JSONString(fieldValue(name).trim()));
+                    ev.put("value",new JSONString(fieldValue(value).trim()));
+                    ev.put("unit",new JSONString(fieldValue(unit).trim()));
+                    ev.put("url",new JSONString(fieldValue(url).trim()));
+                    JSONArray entries = new JSONArray();
+                    entries.set(0,ev);
+                    Host.recordTestEvidence(relId,msId,effectiveStatus,"",approvedWaiveId,entries.toString());
+                },false);
+                HTMLElement foot = add(card, "footer", "");
+                foot.className = "ms-card-footer";
+                if (!"passed".equals(effectiveStatus)) {
+                    HTMLElement passBtn = textActionWithIcon(foot, Labels.t("releases.s071", "통과 처리"),
+                            () -> Host.updateReleaseMilestone(relId, msId, "passed", "", ""), Icons.CIRCLE_CHECK_SOLID);
+                    passBtn.classList.add("ms-pass-btn");
+                }
+                if (!"running".equals(effectiveStatus) && !"passed".equals(effectiveStatus) && !"waived".equals(effectiveStatus)) {
+                    textActionWithIcon(foot, Labels.t("releases.s072", "진행 시작"),
+                            () -> Host.updateReleaseMilestone(relId, msId, "running", "", ""), Icons.GEARS);
+                }
+                if (!"failed".equals(status) && !"passed".equals(status) && !"waived".equals(status)) {
+                    HTMLElement failBtn = textActionWithIcon(foot, Labels.t("releases.s073", "실패 처리"),
+                            () -> Host.updateReleaseMilestone(relId, msId, "failed", "", ""), Icons.BAN);
+                    failBtn.classList.add("ms-fail-btn");
+                }
+                if (!approvedWaiveId.isEmpty() && !"waived".equals(status) && !"passed".equals(status)) {
+                    textActionWithIcon(foot, Labels.t("releases.s074", "승인 면제 적용"),
+                            () -> Host.updateReleaseMilestone(relId, msId, "waived", "", approvedWaiveId), Icons.SHIELD_CHECK);
+                }
+                if (!"passed".equals(status) && !"waived".equals(status) && approvedWaiveId.isEmpty()) {
+                    HTMLElement wBox = add(card, "details", "");
+                    wBox.className = "ms-drawer-box waive-request-box";
+                    HTMLElement wSum = add(wBox, "summary", "");
+                    wSum.className = "ms-drawer-summary";
+                    Icons.inline(wSum, Icons.SHIELD_CHECK);
+                    add(wSum, "span", Labels.t("releases.s075", "면제 승인 요청"));
+                    HTMLElement wGrid = add(wBox, "div", "");
+                    wGrid.className = "ms-drawer-body";
+                    HTMLElement wCase = ReleasePlanForm.relTextField(wGrid, "", Labels.t("releases.s069", "배포 주관 케이스 ID"), defCase.isEmpty() ? "CASE-18" : defCase, Icons.FOLDER_OPEN);
+                    if (!defCase.isEmpty()) setFieldValue(wCase, defCase);
+                    HTMLElement wReason = ReleasePlanForm.relTextField(wGrid, "", Labels.t("releases.s076", "면제 사유"), "긴급 보안 핫픽스 우선 배포", Icons.FILE_LINES);
+                    HTMLElement wAct = add(wGrid, "div", "");
+                    wAct.className = "ms-drawer-actions";
+                    actionWithIcon(wAct, Labels.t("releases.s077", "면제 결정 상정"), () -> {
+                        String cid = fieldValue(wCase).trim();
+                        String rsn = fieldValue(wReason).trim();
+                        if (cid.isEmpty()) { wCase.focus(); return; }
+                        if (rsn.isEmpty()) { wReason.focus(); return; }
+                        Host.requestMilestoneWaive(relId, msId, cid, rsn);
+                    }, false, Icons.SHIELD_CHECK, false);
+                }
+            }
+            if (existingEl != null && existingEl.isConnected && laneKey.equals(kanbanCardLanes.get(cardKey)) && existingEl.parentNode != null) {
+                existingEl.parentNode.replaceChild(card, existingEl);
+            } else {
+                if (existingEl != null && existingEl.parentNode != null) {
+                    existingEl.parentNode.removeChild(existingEl);
+                }
+                target.appendChild(card);
+            }
+            kanbanCardEls.put(cardKey, card);
+            kanbanCardSigs.put(cardKey, cardSig);
+            kanbanCardLanes.put(cardKey, laneKey);
+        }
+        List<String> staleCardKeys = new ArrayList<>();
+        for (String existingKey : kanbanCardEls.keySet()) {
+            if (!seenKeys.contains(existingKey)) staleCardKeys.add(existingKey);
+        }
+        for (String staleKey : staleCardKeys) {
+            HTMLElement el = kanbanCardEls.remove(staleKey);
+            if (el != null && el.parentNode != null) el.parentNode.removeChild(el);
+            kanbanCardSigs.remove(staleKey);
+            kanbanCardLanes.remove(staleKey);
+        }
+        if (kanbanLanesEl.parentElement instanceof HTMLElement) {
+            updateBoardCounts(
+                    (HTMLElement) kanbanLanesEl.parentElement,
+                    new HTMLElement[]{lanePending, laneRunning, lanePassed, laneFailed},
+                    laneCounts,
+                    Labels.t("releases.s019", "총 ") + allMilestones.size() + Labels.t("releases.s020", "개 관문")
+            );
+        }
+    }
+
+
+    void wireKanbanDropLane(HTMLElement laneBody, String targetStatus) {
+        if (laneBody == null) return;
+        Element dropZone = laneBody.closest(".lane");
+        if (dropZone == null) dropZone = laneBody;
+        final Element zoneEl = dropZone;
+        zoneEl.addEventListener("dragover", evt -> {
+            if (draggingMsId.isEmpty() || targetStatus.equals(draggingMsStatus)) return;
+            evt.preventDefault();
+            DragEvent de = (DragEvent) evt;
+            if (de.dataTransfer != null) de.dataTransfer.dropEffect = "move";
+            zoneEl.classList.add("is-drop-target");
+        });
+        zoneEl.addEventListener("dragleave", evt -> {
+            DragEvent de = (DragEvent) evt;
+            if (de.relatedTarget instanceof elemental2.dom.Node && zoneEl.contains((elemental2.dom.Node) de.relatedTarget)) {
+                return;
+            }
+            zoneEl.classList.remove("is-drop-target");
+        });
+        zoneEl.addEventListener("drop", evt -> {
+            zoneEl.classList.remove("is-drop-target");
+            if (draggingMsId.isEmpty() || targetStatus.equals(draggingMsStatus)) return;
+            evt.preventDefault();
+            String rId = draggingMsRelId;
+            String mId = draggingMsId;
+            draggingMsRelId = "";
+            draggingMsId = "";
+            draggingMsStatus = "";
+            Host.updateReleaseMilestone(rId, mId, targetStatus, "", "");
+        });
+    }
+
+
+}
