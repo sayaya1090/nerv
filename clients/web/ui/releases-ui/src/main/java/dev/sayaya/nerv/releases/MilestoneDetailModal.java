@@ -395,7 +395,9 @@ final class MilestoneDetailModal {
                 String ts = str(c, "created_at");
                 if (ts.length() > 16) ts = ts.substring(0, 16).replace("T", " ");
                 if (!ts.isEmpty()) add(ch, "span", ts).className = "ms-cmt-time";
-                add(item, "p", str(c, "text")).className = "ms-cmt-text";
+                HTMLElement cmtText = add(item, "div", "");
+                cmtText.className = "ms-cmt-text";
+                renderMarkdown(cmtText, str(c, "text"));
             }
         };
         rebuildCmts[0].run();

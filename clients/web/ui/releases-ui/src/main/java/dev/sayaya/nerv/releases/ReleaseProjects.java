@@ -468,7 +468,9 @@ final class ReleaseProjects {
         }
 
         if (!desc.isEmpty()) {
-            add(card, "p", desc).className = "proj-card-desc";
+            HTMLElement descEl = add(card, "div", "");
+            descEl.className = "proj-card-desc";
+            renderMarkdown(descEl, desc);
         }
 
         HTMLElement pipe = add(card, "div", "");

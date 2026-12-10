@@ -248,7 +248,9 @@ final class IssueTriagePanel {
 
                 if (!resNote.isEmpty()) {
                     String prefix = closedBy.isEmpty() ? "" : ("[" + closedBy + "] ");
-                    add(row, "p", prefix + resNote).className = "issue-resolution-note";
+                    HTMLElement noteEl = add(row, "div", "");
+                    noteEl.className = "issue-resolution-note";
+                    renderMarkdown(noteEl, prefix + resNote);
                 }
 
                 HTMLDetailsElement edit = (HTMLDetailsElement) add(row, "details", "");

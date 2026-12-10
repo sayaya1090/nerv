@@ -3413,15 +3413,64 @@ md-outlined-card .inquiry-send {
 }
 .md-prose .md-list {
   margin: 0;
-  padding-left: 20px;
+  padding-left: 22px;
   display: flex;
   flex-direction: column;
   gap: 4px;
+}
+.md-prose ol.md-list {
+  list-style-type: decimal;
+}
+.md-prose ul.md-list {
+  list-style-type: disc;
+}
+.md-prose .md-list .md-list {
+  margin-top: 4px;
+  padding-left: 20px;
+}
+.md-prose ul.md-list ul.md-list {
+  list-style-type: circle;
+}
+.md-prose .md-list li > .md-p {
+  margin: 0 0 4px;
+}
+.md-prose .md-list li > .md-p:last-child {
+  margin-bottom: 0;
 }
 .md-prose .md-list li[data-depth="1"] { margin-left: 16px; }
 .md-prose .md-list li[data-depth="2"] { margin-left: 32px; }
 .md-prose .md-list li[data-depth="3"] { margin-left: 48px; }
 .md-prose .md-list li[data-depth="4"] { margin-left: 64px; }
+.md-prose .md-task-content {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.field.field-md {
+  align-items: flex-start;
+  flex-direction: column;
+  gap: 4px;
+}
+.field.field-md .field-md-value {
+  width: 100%;
+  min-width: 0;
+}
+.field.field-md .field-md-value .md-prose > :first-child { margin-top: 0; }
+.field.field-md .field-md-value .md-prose > :last-child { margin-bottom: 0; }
+.proj-card-desc .md-prose > :first-child,
+.ms-cmt-text .md-prose > :first-child,
+.inbox-decision-sub .md-prose > :first-child,
+.issue-resolution-note .md-prose > :first-child,
+.inquiry-q .md-prose > :first-child { margin-top: 0; }
+.proj-card-desc .md-prose > :last-child,
+.ms-cmt-text .md-prose > :last-child,
+.inbox-decision-sub .md-prose > :last-child,
+.issue-resolution-note .md-prose > :last-child,
+.inquiry-q .md-prose > :last-child { margin-bottom: 0; }
+.dossier-item-md {
+  min-width: 0;
+}
+.dossier-item-md .md-prose > :first-child { margin-top: 0; }
+.dossier-item-md .md-prose > :last-child { margin-bottom: 0; }
 .md-prose .md-task-item {
   list-style: none;
   margin-left: -18px;

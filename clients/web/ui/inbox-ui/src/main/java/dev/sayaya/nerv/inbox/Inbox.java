@@ -218,8 +218,9 @@ public class Inbox implements EntryPoint {
         c.className = "inbox-card";
         decorateCardBadge(c, decisionKindIcon(kind));
         if (!caseGoal.isEmpty() && !decisionHeadline.isEmpty() && !caseGoal.equals(decisionHeadline)) {
-            HTMLElement subH = add(c, "p", decisionHeadline);
+            HTMLElement subH = add(c, "div", "");
             subH.className = "inbox-decision-sub";
+            renderMarkdown(subH, decisionHeadline);
         }
         if (!caseId.isEmpty()) {
             Element hdrCode = c.querySelector("header > code");
@@ -398,7 +399,11 @@ public class Inbox implements EntryPoint {
             for (JSONValue item : evItems) {
                 String line = humanizeEvidenceLine(item.isString().stringValue());
                 if ("agent_clarify".equals(kind)) renderMarkdown(c, item.isString().stringValue());
-                else if (!line.isEmpty()) add(c, "blockquote", line);
+                else if (!line.isEmpty()) {
+                    HTMLElement bq = add(c, "blockquote", "");
+                    bq.className = "md-quote";
+                    renderMarkdown(bq, line);
+                }
             }
         }
 
