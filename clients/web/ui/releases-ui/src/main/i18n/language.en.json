@@ -248,5 +248,17 @@
   "releases.prResolveConflictPending": "Fetching latest base branch to auto-resolve PR merge conflict…",
   "releases.prResolveConflictAutoMerged": "Auto-merged without conflicts and updated the PR.",
   "releases.prResolveConflictQueued": " (queued)",
-  "releases.prResolveConflictDelegated": "Delegated conflict resolution to assigned seat"
+  "releases.prResolveConflictDelegated": "Delegated conflict resolution to assigned seat",
+  "releases.gate.approvalPending": "Approval pending",
+  "releases.gate.approvalNeeded": "Approval needed",
+  "releases.gate.deployStageShort": "Deploy stage",
+  "releases.gate.goInboxShort": "Review in Inbox",
+  "releases.gate.requestShort": "Request deploy approval",
+  "releases.gateCta.readyTitle": "Production deploy approved · Ready to deploy",
+  "releases.gateCta.pendingTitle": "Awaiting production deploy approval",
+  "releases.gateCta.requestTitle": "Production deploy approval required",
+  "releases.gateCta.deployBtn": "Execute production deploy",
+  "releases.gateCta.inboxBtn": "Review approval in Inbox",
+  "releases.gateCta.requestBtn": "Request deploy approval",
+  "releases.gateCta.openStageBtn": "View production stage"
 }
