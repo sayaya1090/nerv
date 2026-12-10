@@ -84,6 +84,7 @@
 | **문서 근거/회고** | `doc.referenced` | `ref_id`, `provider`(`obsidian`\|`confluence`), `source_name`, `doc_id`, `title`, `decision_id`, `origin_zone`, `authority`(`reference_only` — 승인 지식과 엄격 분리), `reviewed_version`, `reviewed_sha256`, `snapshot_excerpt` |
 | | `retro.exported` | `case_id`, `vault`, `rel_path`, `sha256`, `zone`, `authority`(`retrospective_draft` — 미승인 마크다운 회고 노트 내보내기 기록) |
 | | `case.pr_linked` | `connector`, `repo`, `number`, `url`, `head_branch`, `base_branch`, `head_sha`, `title` (자동 PR 워크플로우로 생성·갱신된 케이스 PR 메타데이터 기록) |
+| | `case.workspace_assigned` | `workspace_id`, `prev_workspace_id`, `assigned_session` (워크스페이스 미지정 케이스에 사후 워크스페이스 귀속 및 세션 정합성 반영) |
 
 ---
 

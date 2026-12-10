@@ -1053,6 +1053,12 @@ type decisionResolvedPayload struct {
 	EvidenceTokenSHA256  string    `json:"evidence_token_sha256,omitempty"`
 }
 
+type caseWorkspaceAssignedPayload struct {
+	WorkspaceID     string `json:"workspace_id"`
+	PrevWorkspaceID string `json:"prev_workspace_id,omitempty"`
+	AssignedSession string `json:"assigned_session,omitempty"`
+}
+
 // OpenCaseOptions configures direct Case creation with optional multi-line Markdown details and explicit Seat/Session binding.
 type OpenCaseOptions struct {
 	ProjectID       string
@@ -1255,6 +1261,86 @@ func (s *Service) OpenCaseWithOptions(ctx context.Context, opts OpenCaseOptions)
 		_, _ = s.SaveCaseSteps(c.ID, c.Zone, initSteps)
 	}
 	return c, nil
+}
+
+// AssignCaseWorkspace binds an unassigned (workspace_id == "") case to a registered workspace.
+// Overwriting an existing different workspace assignment is rejected to preserve workspace isolation.
+func (s *Service) AssignCaseWorkspace(ctx context.Context, caseID, workspaceID string) (*caseflow.Case, error) {
+	caseID = strings.TrimSpace(caseID)
+	workspaceID = strings.TrimSpace(workspaceID)
+	if caseID == "" {
+		return nil, errors.New("case_id is required")
+	}
+	if workspaceID == "" {
+		return nil, errors.New("workspace_id is required")
+	}
+	ws, ok := s.Workspace(workspaceID)
+	if !ok {
+		return nil, fmt.Errorf("unknown workspace %q", workspaceID)
+	}
+
+	s.proposalMu.Lock()
+	defer s.proposalMu.Unlock()
+
+	for attempt := 0; attempt < 5; attempt++ {
+		c, evs, err := s.LoadCaseWithEvents(ctx, caseID)
+		if err != nil {
+			return nil, err
+		}
+		if c.WorkspaceID != "" {
+			if c.WorkspaceID == workspaceID {
+				return c, nil
+			}
+			return nil, fmt.Errorf("case %q is already assigned to workspace %q", caseID, c.WorkspaceID)
+		}
+		var newSession string
+		if seatID := strings.TrimSpace(c.AssignedSeat); seatID != "" {
+			if !slices.Contains(ws.Seats, seatID) {
+				return nil, fmt.Errorf("assigned seat %q is outside workspace %q", seatID, workspaceID)
+			}
+			if seats, sErr := s.ListSeats(ctx, zone.Secure); sErr == nil {
+				if st, exists := seats[seatID]; exists && st.Zone != c.Zone {
+					return nil, fmt.Errorf("assigned seat %q zone %s is incompatible with case zone %s", seatID, st.Zone, c.Zone)
+				}
+			}
+			primary := workspace.SeatSessionID(workspaceID, seatID)
+			curSess := strings.TrimSpace(c.AssignedSession)
+			if curSess == "" || (curSess != primary && !strings.HasPrefix(curSess, primary+"-")) {
+				newSession = primary
+			}
+		}
+		payload, err := json.Marshal(caseWorkspaceAssignedPayload{
+			WorkspaceID:     workspaceID,
+			PrevWorkspaceID: c.WorkspaceID,
+			AssignedSession: newSession,
+		})
+		if err != nil {
+			return nil, err
+		}
+		var lastSeq int64
+		if len(evs) > 0 {
+			lastSeq = evs[len(evs)-1].Seq
+		}
+		err = s.appendCaseIfSeq(ctx, caseID, lastSeq, ledger.Event{
+			Type:   ledger.CaseWorkspaceAssigned,
+			CaseID: caseID,
+			Zone:   c.Zone,
+			Actor:  ledger.Actor{Kind: "manager", ID: "local"},
+			Data:   payload,
+		})
+		if errors.Is(err, port.ErrLedgerSeqConflict) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		c.WorkspaceID = workspaceID
+		if newSession != "" {
+			c.AssignedSession = newSession
+		}
+		return c, nil
+	}
+	return nil, fmt.Errorf("conflict assigning workspace %q to case %q", workspaceID, caseID)
 }
 
 func extractJSONStringField(raw []byte, key string) string {
@@ -2031,6 +2117,20 @@ func (s *Service) LoadCaseWithEvents(ctx context.Context, caseID string) (*casef
 				return nil, nil, err
 			}
 			_ = c.ResolveDecision(p.DecisionID, p.Action, p.ExtendMinutes, p.ExtendCostUSD)
+		case ledger.CaseWorkspaceAssigned:
+			if c == nil {
+				continue
+			}
+			var p caseWorkspaceAssignedPayload
+			if err := json.Unmarshal(ev.Data, &p); err != nil {
+				return nil, nil, err
+			}
+			if wsID := strings.TrimSpace(p.WorkspaceID); wsID != "" {
+				c.WorkspaceID = wsID
+			}
+			if sess := strings.TrimSpace(p.AssignedSession); sess != "" {
+				c.AssignedSession = sess
+			}
 		}
 	}
 	if c == nil {

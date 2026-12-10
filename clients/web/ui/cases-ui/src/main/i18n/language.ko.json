@@ -299,5 +299,8 @@
   "cases.pactAllowProtected": ".github/workflows 등 보호 경로 쓰기 예외 포함 (수신함 고위험 승인 필수)",
   "cases.pactTaskAdd": "작업 추가",
   "cases.peerProtocol": "통신 프로토콜",
-  "cases.stepsPlanBtn": "리드 에이전트로 작업 단계 초안 생성"
+  "cases.stepsPlanBtn": "리드 에이전트로 작업 단계 초안 생성",
+  "cases.workspace": "워크스페이스",
+  "cases.assignWorkspace": "워크스페이스 할당",
+  "cases.workspaceUnassignedHint": "워크스페이스가 미지정된 케이스입니다. 워크스페이스에 할당하면 해당 워크스페이스의 케이스 목록과 릴리즈에 포함할 수 있습니다."
 }
