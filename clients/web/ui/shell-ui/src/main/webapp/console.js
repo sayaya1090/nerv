@@ -1003,7 +1003,8 @@
       const focusCase = motion === "depth-down" ? detail : (motion === "depth-up" ? lastDetail : "");
       const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
 
-      if (opts.livePulse && ((submitting || managerActionQueue.length > 0) || (!panels.size && hasActiveFormInteractionInView()))) {
+      if ((opts.livePulse && ((submitting || managerActionQueue.length > 0) || isGuideFormProtected() || (!panels.size && hasActiveFormInteractionInView()))) ||
+          (opts.silent && isGuideFormProtected())) {
         if (version === page) {
         navInFlight = false;
         hideProgress();
@@ -1019,7 +1020,8 @@
       let swapped = false;
       const commitSwap = () => {
         if (page !== version) return;
-        if (opts.livePulse && ((submitting || managerActionQueue.length > 0) || (!panels.size && hasActiveFormInteractionInView()))) {
+        if ((opts.livePulse && ((submitting || managerActionQueue.length > 0) || isGuideFormProtected() || (!panels.size && hasActiveFormInteractionInView()))) ||
+            (opts.silent && isGuideFormProtected())) {
           queueRefresh(300);
           return;
         }
@@ -1134,9 +1136,13 @@
     $("zone").hidden=!canSwitchZone;
     syncAgentDockVisibility();
   }
-  function hasActiveFormInteractionInView() {
+  function isGuideFormProtected() {
     if (dockGuideExecuting) return true;
-    if (dockFilledPath && dockFilledPath === appPath()) return true;
+    if (dockFilledPath && normalizeGuideNavPath(dockFilledPath) === normalizeGuideNavPath(appPath())) return true;
+    return false;
+  }
+  function hasActiveFormInteractionInView() {
+    if (isGuideFormProtected()) return true;
     const view = $("nerv-view");
     if (!view) return false;
     for (const sel of view.querySelectorAll("md-outlined-select, md-filled-select")) {
@@ -1153,8 +1159,9 @@
   async function refresh(opts = {}) {
     if (!zone) return;
     clearTimeout(refreshTimer); refreshTimer=undefined;
-    if (!opts.livePulse) dockFilledPath = "";
-    if (opts.livePulse && ((submitting || managerActionQueue.length > 0) || (!panels.size && hasActiveFormInteractionInView()))) {
+    if (!opts.livePulse && !opts.silent) dockFilledPath = "";
+    if ((opts.livePulse && ((submitting || managerActionQueue.length > 0) || isGuideFormProtected() || (!panels.size && hasActiveFormInteractionInView()))) ||
+        (opts.silent && isGuideFormProtected())) {
       queueRefresh(300);
       return;
     }
@@ -1164,7 +1171,8 @@
       if (current!==epoch || zone!==reqZone) return;
       applyMenu(data);
       if (!opts.livePulse) refreshDockSeats({incremental:true});
-      if (opts.livePulse && !panels.size && hasActiveFormInteractionInView()) {
+      if ((opts.livePulse && (isGuideFormProtected() || (!panels.size && hasActiveFormInteractionInView()))) ||
+          (opts.silent && isGuideFormProtected())) {
         queueRefresh(300);
         return;
       }
@@ -1529,6 +1537,7 @@
           }
         } else if (managerActionQueue.length === 0) {
           managerActionNeedsRefresh = false;
+          dockFilledPath = "";
           await refresh(opts.loudRefresh ? {} : {silent: true});
         } else {
           managerActionNeedsRefresh = true;
@@ -4309,7 +4318,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
 
   function fillFieldPriority(selector) {
     const s = String(selector || "").toLowerCase();
-    if (/archetype|provider|project|add-int-provider|user-type|rel-case-chips/.test(s)) return 0;
+    if (/archetype|provider|project|proj-repo|new-rel-project|add-int-provider|user-type|rel-case-chips/.test(s)) return 0;
     if (/zone|scope|env|strategy|workspace/.test(s)) return 1;
     if (/capabilities|proj-upstream-targets|workspace-repos|workspace-seats|workspace-connectors|seat-owners/.test(s)) return 2;
     if (/model-select|route/.test(s)) return 3;
@@ -4689,6 +4698,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
               .sort((a, b) => fillFieldPriority(a[0]) - fillFieldPriority(b[0]))
           : (cmd.selector ? [[normalizeGuideSelector(cmd.selector), cmd.value ?? ""]] : []);
         let lastFilledEl = null;
+        let sawRerender = false;
+        const appliedScalarEntries = [];
         for (const [sel, val] of entries) {
           await prepareFillContext(sel);
           const el = await waitForGuideTarget(sel, "");
@@ -4697,18 +4708,39 @@ Return JSON with title and milestones, a nonempty array of objects with descript
             continue;
           }
           openAncestorDetails(el);
-          const res = isGuideChipContainer(el)
+          const chipContainer = isGuideChipContainer(el);
+          const res = chipContainer
             ? await applyGuideChipContainer(sel, val)
             : applyGuideFillValue(el, val, sel);
           if (res.ok) {
             totalFilled++;
             dockFilledPath = appPath();
             lastFilledEl = res.el || el;
+            if (!chipContainer && !el.hasAttribute("data-guide-json") && val != null && String(val) !== "") {
+              appliedScalarEntries.push([sel, val]);
+            }
             if (res.mayRerender) {
+              sawRerender = true;
               await new Promise(r => setTimeout(r, 140));
             }
           } else {
             totalMissed++;
+          }
+        }
+        if (sawRerender && appliedScalarEntries.length > 0 && mySeq === dockGuideSeq) {
+          await new Promise(r => requestAnimationFrame(() => setTimeout(r, 80)));
+          if (mySeq !== dockGuideSeq) return;
+          for (const [sel, val] of appliedScalarEntries) {
+            const curEl = resolveGuideTarget(sel, "");
+            if (!curEl) continue;
+            const curTag = String(curEl.tagName || "").toUpperCase();
+            if (curTag === "MD-OUTLINED-TEXT-FIELD" || curTag === "MD-FILLED-TEXT-FIELD" ||
+                curTag === "INPUT" || curTag === "TEXTAREA") {
+              const curVal = String(curEl.value ?? "");
+              if (curVal !== String(val)) {
+                applyGuideFillValue(curEl, val, sel);
+              }
+            }
           }
         }
         if (lastFilledEl && lastFilledEl.isConnected) {
