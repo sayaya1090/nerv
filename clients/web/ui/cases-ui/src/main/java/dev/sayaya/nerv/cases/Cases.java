@@ -433,6 +433,9 @@ public class Cases implements EntryPoint {
             bulkBtn.id = "archive-completed-cases-btn";
         }
 
+        HTMLElement countEl = add(bar, "span", "");
+        countEl.className = "archive-result-count";
+
         HTMLElement list = add(panel, "div", "");
         list.className = "archived-case-list";
 
@@ -448,7 +451,20 @@ public class Cases implements EntryPoint {
                 String seat = str(row, "assigned_seat");
                 String state = str(row, "state");
                 String extRef = str(row, "external_ref");
-                String blob = (id + " " + goal + " " + details + " " + seat + " " + state + " " + stateLabel(state) + " " + extRef).toLowerCase();
+                String wsId = str(row, "workspace_id");
+                boolean aborted = bool(row, "aborted");
+                StringBuilder prBlob = new StringBuilder();
+                for (JSONValue prv : values(row, "pull_requests")) {
+                    JSONObject pr = prv == null ? null : prv.isObject();
+                    if (pr == null) continue;
+                    prBlob.append(' ').append(str(pr, "number"))
+                            .append(' ').append(str(pr, "title"))
+                            .append(' ').append(str(pr, "branch"))
+                            .append(' ').append(str(pr, "url"));
+                }
+                String blob = (id + " " + goal + " " + details + " " + seat + " " + state + " " + stateLabel(state)
+                        + (aborted ? (" aborted " + Labels.t("cases.s068", "중단됨")) : "")
+                        + " " + extRef + " " + wsId + prBlob.toString()).toLowerCase();
                 boolean match = true;
                 for (String tok : tokens) {
                     if (!tok.isEmpty() && !blob.contains(tok)) {
@@ -486,9 +502,11 @@ public class Cases implements EntryPoint {
                 actionWithIcon(acts, Labels.t("cases.s010", "상세 보기"),
                         () -> Host.go("/cases/" + URL.encodePathSegment(id)), false, Icons.ARROW_RIGHT, true);
             }
+            countEl.textContent = Labels.t("cases.archiveResultCount", "표시 ")
+                    + shown + " / " + archivedRows.size() + Labels.t("cases.s005", "건");
             if (shown == 0) {
                 String emptyMsg = archivedRows.isEmpty()
-                        ? Labels.t("cases.archiveNoMatch", "검색어와 일치하는 아카이브된 케이스가 없습니다.")
+                        ? Labels.t("cases.archiveNoneYet", "아카이브된 케이스가 없습니다.")
                         : Labels.t("cases.archiveNoMatch", "검색어와 일치하는 아카이브된 케이스가 없습니다.");
                 add(list, "p", emptyMsg).className = "agent-output-empty";
             }

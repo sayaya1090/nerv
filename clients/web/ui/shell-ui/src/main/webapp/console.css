@@ -4998,6 +4998,13 @@ md-icon-button.chat-retry-btn {
   min-width: min(100%, 200px);
   max-width: 100%;
 }
+.archive-result-count {
+  font-size: var(--md-sys-typescale-label-medium-size);
+  line-height: var(--md-sys-typescale-label-medium-line-height);
+  color: var(--md-sys-color-on-surface-variant);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
 .archived-case-list {
   display: flex;
   flex-direction: column;

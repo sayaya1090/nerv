@@ -62,6 +62,8 @@ public class Releases implements EntryPoint {
     String selectedRepo = "";
     String selectedGraphStage = "";
     String selectedGraphReleaseId = "";
+    boolean archiveReleasesOpen = false;
+    String archiveReleaseQuery = "";
     final List<ReleasePlanForm.CustomGateDraft> customPlanGates = new ArrayList<>();
     String lastSource = "";
     String lastDetail = "";
@@ -377,6 +379,21 @@ public class Releases implements EntryPoint {
         }
         milestoneKanban.renderOrPatchMilestoneKanban(projects, releases, cases, objects(payload, "connectors"), workspaceTests);
         panel("trace", () -> pipelineGraph.renderTraceabilityGraph(feedbacks, issues, cases, releases), feedbacks, issues, cases, traceReleaseSignature(releases), new ArrayList<>(loadArchivedReleases()));
+
+        Set<String> archivedRelIds = loadArchivedReleases();
+        List<JSONObject> archivedReleaseRows = new ArrayList<>();
+        for (JSONObject row : releases) {
+            JSONObject r = obj(row, "release");
+            if (r == null) continue;
+            if (archivedRelIds.contains(str(r, "release_id").trim())) {
+                archivedReleaseRows.add(row);
+            }
+        }
+        if (!archivedReleaseRows.isEmpty()) {
+            boolean canUnarchive = Host.canManage() || canPlan;
+            panel("archived-releases", () -> renderArchivedReleasesPanel(archivedReleaseRows, canUnarchive),
+                    releaseGraphSignature(archivedReleaseRows), canUnarchive);
+        }
 
         if (!connectorCI.isEmpty()) {
             panel("ci", () -> renderConnectorWorkflowsPanel(connectorCI, false), connectorCI);
@@ -1502,6 +1519,143 @@ public class Releases implements EntryPoint {
         if (rid.isEmpty()) return ver;
         if (ver.isEmpty() || rid.toLowerCase().contains(ver.toLowerCase())) return rid;
         return rid + " (" + ver + ")";
+    }
+
+    void renderArchivedReleasesPanel(List<JSONObject> archivedRows, boolean canUnarchive) {
+        HTMLDetailsElement panel = (HTMLDetailsElement) DomGlobal.document.createElement("details");
+        panel.id = "archived-releases-panel";
+        panel.className = "flow-panel form-panel archived-cases-panel archived-releases-panel";
+        if (archiveReleasesOpen || !archiveReleaseQuery.trim().isEmpty()) {
+            panel.open = true;
+        }
+        panel.addEventListener("toggle", evt -> archiveReleasesOpen = panel.open);
+
+        HTMLElement sum = add(panel, "summary", "");
+        sum.className = "form-summary";
+        Icons.inline(sum, Icons.BOX_ARCHIVE);
+        add(sum, "span", Labels.t("releases.archivedPanelTitle", "아카이브된 릴리즈 (")
+                + archivedRows.size() + Labels.t("releases.s034", "건") + ")");
+
+        HTMLElement bar = add(panel, "div", "");
+        bar.className = "archive-toolbar-row";
+
+        HTMLElement searchField = (HTMLElement) DomGlobal.document.createElement("md-outlined-text-field");
+        searchField.id = "archive-release-search";
+        String searchLabel = Labels.t("releases.archiveSearchLabel", "아카이브된 릴리즈 검색");
+        searchField.setAttribute("label", searchLabel);
+        searchField.setAttribute("aria-label", searchLabel);
+        searchField.setAttribute("placeholder", Labels.t("releases.archiveSearchPlaceholder", "릴리즈 ID, 버전, 제목, 스테이지, 저장소, 커밋 SHA, 포함 케이스로 검색..."));
+        Icons.slot(searchField, "leading-icon", Icons.MAGNIFYING_GLASS);
+        bar.appendChild(searchField);
+        if (!archiveReleaseQuery.isEmpty()) {
+            setFieldValue(searchField, archiveReleaseQuery);
+        }
+
+        HTMLElement countEl = add(bar, "span", "");
+        countEl.className = "archive-result-count";
+
+        HTMLElement list = add(panel, "div", "");
+        list.className = "archived-case-list archived-release-list";
+
+        Runnable redrawList = () -> {
+            while (list.firstChild != null) list.removeChild(list.firstChild);
+            String q = archiveReleaseQuery == null ? "" : archiveReleaseQuery.trim().toLowerCase();
+            String[] tokens = q.isEmpty() ? new String[0] : q.split("\\s+");
+            int shown = 0;
+            for (JSONObject row : archivedRows) {
+                JSONObject r = obj(row, "release");
+                if (r == null) continue;
+                String relId = str(r, "release_id").trim();
+                String version = str(r, "version").trim();
+                String title = str(r, "title").trim();
+                String state = str(r, "state").trim();
+                String projectId = str(r, "project_id").trim();
+                String repoId = str(r, "target_repo_id").trim();
+                String sha = str(r, "candidate_sha").trim();
+                List<String> targetIds = strings(r, "target_ids");
+                List<String> includedCases = strings(r, "included_cases");
+
+                StringBuilder blob = new StringBuilder();
+                blob.append(relId).append(' ')
+                        .append(version).append(' ')
+                        .append(title).append(' ')
+                        .append(state).append(' ')
+                        .append(releaseStateLabel(state)).append(' ')
+                        .append(projectId).append(' ')
+                        .append(repoId).append(' ')
+                        .append(sha).append(' ')
+                        .append(String.join(" ", targetIds)).append(' ')
+                        .append(String.join(" ", includedCases));
+                String haystack = blob.toString().toLowerCase();
+                boolean match = true;
+                for (String tok : tokens) {
+                    if (!tok.isEmpty() && !haystack.contains(tok)) {
+                        match = false;
+                        break;
+                    }
+                }
+                if (!match) continue;
+                shown++;
+
+                HTMLElement item = add(list, "div", "");
+                item.className = "archived-case-item archived-release-item";
+                item.setAttribute("data-archived-release", relId);
+
+                HTMLElement main = add(item, "div", "");
+                main.className = "archived-case-main";
+                HTMLElement head = add(main, "div", "");
+                head.className = "archived-case-head";
+                add(head, "code", relId);
+                if (!version.isEmpty()) {
+                    add(head, "small", version).setAttribute("data-tone", "active");
+                }
+                String stateTone = "released".equals(state) ? "done"
+                        : ("rolled_back".equals(state) || "failed".equals(state) ? "warn" : "neutral");
+                add(head, "small", releaseStateLabel(state)).setAttribute("data-tone", stateTone);
+                String stageLabel = !targetIds.isEmpty() ? String.join(" → ", targetIds) : projectId;
+                if (!stageLabel.isEmpty()) {
+                    add(head, "small", stageLabel).setAttribute("data-tone", "neutral");
+                }
+                if (!repoId.isEmpty()) {
+                    add(head, "small", repoId).setAttribute("data-tone", "neutral");
+                }
+                if (!title.isEmpty()) {
+                    add(main, "strong", title).className = "issue-triage-title";
+                }
+                if (!includedCases.isEmpty()) {
+                    add(main, "span", Labels.t("releases.archiveCasesPrefix", "포함 케이스: ") + String.join(", ", includedCases))
+                            .className = "panel-sub";
+                }
+
+                HTMLElement acts = add(item, "div", "");
+                acts.className = "archived-case-actions";
+                if (canUnarchive) {
+                    HTMLElement unarchBtn = actionWithIcon(acts, Labels.t("releases.unarchive", "아카이브 해제"),
+                            () -> setReleaseArchived(relId, false), false, Icons.ROTATE_LEFT, false);
+                    unarchBtn.classList.add("unarchive-release-btn");
+                }
+                String firstStage = !targetIds.isEmpty() ? targetIds.get(0) : projectId;
+                actionWithIcon(acts, Labels.t("releases.archiveInspect", "상세 보기"), () -> {
+                    showArchivedReleases = true;
+                    selectedGraphReleaseId = relId;
+                    if (!firstStage.isEmpty()) selectedGraphStage = firstStage;
+                    if (!lastSource.isEmpty()) render(lastSource, lastDetail);
+                }, false, Icons.ARROW_RIGHT, true);
+            }
+            countEl.textContent = Labels.t("releases.archiveResultCount", "표시 ")
+                    + shown + " / " + archivedRows.size() + Labels.t("releases.s034", "건");
+            if (shown == 0) {
+                add(list, "p", Labels.t("releases.archiveNoMatch", "검색어와 일치하는 아카이브된 릴리즈가 없습니다."))
+                        .className = "agent-output-empty";
+            }
+        };
+
+        searchField.addEventListener("input", evt -> {
+            archiveReleaseQuery = fieldValue(searchField);
+            redrawList.run();
+        });
+        redrawList.run();
+        root().appendChild(panel);
     }
 
     static String releaseStateLabel(String state) {
