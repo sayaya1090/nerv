@@ -1479,6 +1479,8 @@ func (s *Service) AutoPromoteNonProdStages(ctx context.Context, releaseID string
 		}
 		issues, _ := s.ListIssues(ctx, zone.Secure)
 		resolved, _ := s.AllResolvedDecisions(ctx)
+		var prRep *delivery.ReleasePRReport
+		prChecked := false
 		nextStage := ""
 		for _, stID := range stages {
 			if rel.StageStates != nil && rel.StageStates[stID] == delivery.ReleaseReleased {
@@ -1509,7 +1511,14 @@ func (s *Service) AutoPromoteNonProdStages(ctx context.Context, releaseID string
 				continue
 			}
 			rep := rel.CheckStageReadiness(stID, stageEnv, issues, resolved)
-			if prRep := s.InspectReleasePRs(ctx, rel); prRep != nil {
+			if !rep.Ready {
+				continue
+			}
+			if !prChecked {
+				prRep = s.InspectReleasePRs(ctx, rel)
+				prChecked = true
+			}
+			if prRep != nil {
 				delivery.ApplyPRReadinessBlockers(&rep, prRep)
 			}
 			if !rep.Ready {

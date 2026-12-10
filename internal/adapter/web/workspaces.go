@@ -573,62 +573,83 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-		rows := []map[string]any{}
+		wsRelIDs := make([]string, 0, len(rels))
+		relArchiveByID := make(map[string]app.ReleaseArchiveMeta, len(rels))
+		extTargets := make([]releaseExternalTarget, 0, len(rels))
 		for _, id := range slices.Sorted(maps.Keys(rels)) {
 			rel := rels[id]
-			if rel.WorkspaceID == current.ID {
-				var ciRep *delivery.ReleaseCIReport
-				needsArtifactBackfill := rel.State == delivery.ReleaseReleased &&
-					slices.ContainsFunc(rel.TestSchedule, func(m delivery.TestMilestone) bool {
-						return m.Workflow != "" && strings.TrimSpace(m.PublishArtifact) != "" &&
-							!existingArtifacts["releases/"+rel.ReleaseID+"/"+m.MilestoneID]
-					})
-				if (rel.State.CanDeploy() && slices.ContainsFunc(rel.TestSchedule, func(m delivery.TestMilestone) bool { return m.Workflow != "" })) || needsArtifactBackfill {
-					ciRep, _ = s.svc.InspectCommitCI(r.Context(), rel, rel.Deployment.CandidateSHA, z)
-					if rel.State.CanDeploy() {
-						s.reconcileReleaseCIAndPromote(r.Context(), &rel, ciRep, z)
-					}
-				}
-				waives := map[string]string{}
-				for id, d := range resolved {
-					if mid, ok := strings.CutPrefix(d.RefID, rel.ReleaseID+":"); ok && d.Kind == string(caseflow.KindMilestoneWaive) && d.SelectedOption == "approve_waive" && d.ConsumedByEntity == "" {
-						waives[mid] = id
-					}
-				}
-				prRep := s.svc.InspectReleasePRs(r.Context(), rel)
-				readiness := rel.CheckReadiness(issues, resolved)
-				stageReadiness := s.computeStageReadiness(rel, issues, resolved)
-				if rel.State.CanDeploy() && prRep != nil {
-					delivery.ApplyPRReadinessBlockers(&readiness, prRep)
-					for stID, stRep := range stageReadiness {
-						if rel.StageStates != nil && rel.StageStates[stID] == delivery.ReleaseReleased {
-							continue
-						}
-						delivery.ApplyPRReadinessBlockers(&stRep, prRep)
-						stageReadiness[stID] = stRep
-					}
-				}
-				row := map[string]any{
-					"release":                   rel,
-					"readiness":                 readiness,
-					"stage_readiness":           stageReadiness,
-					"deploy_approval_requested": isDeployApprovalRequested(rel, pendingDeployDecs, resolved),
-					"deploy_approval_approved":  isDeployApprovalApproved(rel, resolved),
-					"approved_waive_decisions":  waives,
-				}
-				if ciRep != nil {
-					row["ci_report"] = ciRep
-				}
-				if prRep != nil {
-					row["pr_report"] = prRep
-				}
-				if relArch := s.svc.GetReleaseArchive(rel.ReleaseID, z, rel.Zone); relArch.Archived {
-					row["archived"] = true
-					row["archived_at"] = relArch.ArchivedAt
-				}
-				rows = append(rows, row)
-
+			if rel.WorkspaceID != current.ID {
+				continue
 			}
+			wsRelIDs = append(wsRelIDs, id)
+			relArch := s.svc.GetReleaseArchive(rel.ReleaseID, z, rel.Zone)
+			relArchiveByID[id] = relArch
+			extTargets = append(extTargets, releaseExternalTarget{
+				Release:  rel,
+				Archived: relArch.Archived,
+			})
+		}
+		asyncMode := r.URL.Query().Get("async") == "1"
+		forceRefresh := r.URL.Query().Get("refresh") == "1"
+		extSnapshots, extRefreshing := s.resolveReleaseExternalSnapshots(r.Context(), z, extTargets, nil, asyncMode, forceRefresh)
+
+		rows := []map[string]any{}
+		for _, id := range wsRelIDs {
+			rel := rels[id]
+			relArch := relArchiveByID[id]
+			extSnap := extSnapshots[rel.ReleaseID]
+			ciRep := extSnap.CIReport
+			prRep := extSnap.PRReport
+
+			if rel.State.CanDeploy() {
+				s.reconcileReleaseCIAndPromote(r.Context(), &rel, ciRep, z)
+			} else if !relArch.Archived && rel.State == delivery.ReleaseReleased && ciRep == nil {
+				needsArtifactBackfill := slices.ContainsFunc(rel.TestSchedule, func(m delivery.TestMilestone) bool {
+					return m.Workflow != "" && strings.TrimSpace(m.PublishArtifact) != "" &&
+						!existingArtifacts["releases/"+rel.ReleaseID+"/"+m.MilestoneID] &&
+						s.markArtifactBackfillAttempted(rel.ReleaseID, m.MilestoneID)
+				})
+				if needsArtifactBackfill {
+					ciRep, _ = s.svc.InspectCommitCI(r.Context(), rel, rel.Deployment.CandidateSHA, z)
+				}
+			}
+			waives := map[string]string{}
+			for decID, d := range resolved {
+				if mid, ok := strings.CutPrefix(d.RefID, rel.ReleaseID+":"); ok && d.Kind == string(caseflow.KindMilestoneWaive) && d.SelectedOption == "approve_waive" && d.ConsumedByEntity == "" {
+					waives[mid] = decID
+				}
+			}
+			readiness := rel.CheckReadiness(issues, resolved)
+			stageReadiness := s.computeStageReadiness(rel, issues, resolved)
+			if rel.State.CanDeploy() && prRep != nil {
+				delivery.ApplyPRReadinessBlockers(&readiness, prRep)
+				for stID, stRep := range stageReadiness {
+					if rel.StageStates != nil && rel.StageStates[stID] == delivery.ReleaseReleased {
+						continue
+					}
+					delivery.ApplyPRReadinessBlockers(&stRep, prRep)
+					stageReadiness[stID] = stRep
+				}
+			}
+			row := map[string]any{
+				"release":                   rel,
+				"readiness":                 readiness,
+				"stage_readiness":           stageReadiness,
+				"deploy_approval_requested": isDeployApprovalRequested(rel, pendingDeployDecs, resolved),
+				"deploy_approval_approved":  isDeployApprovalApproved(rel, resolved),
+				"approved_waive_decisions":  waives,
+			}
+			if ciRep != nil {
+				row["ci_report"] = ciRep
+			}
+			if prRep != nil {
+				row["pr_report"] = prRep
+			}
+			if relArch.Archived {
+				row["archived"] = true
+				row["archived_at"] = relArch.ArchivedAt
+			}
+			rows = append(rows, row)
 		}
 		profiles := slices.DeleteFunc(s.svc.ListProjects(z), func(p delivery.Project) bool { return p.WorkspaceID != current.ID })
 		ws, _ := s.svc.Workspace(current.ID)
@@ -761,6 +782,7 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 		writeNoStoreJSON(w, 200, map[string]any{
 			"zone":                           z,
 			"releases":                       rows,
+			"external_refreshing":            extRefreshing,
 			"projects":                       profiles,
 			"connectors":                     wsConns,
 			"workspaces":                     []workspace.Workspace{ws},
