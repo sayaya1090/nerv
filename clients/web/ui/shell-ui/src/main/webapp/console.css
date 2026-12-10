@@ -4577,6 +4577,8 @@ details.form-panel[open] > summary.form-summary.form-summary-bar::after {
   margin-top: 12px;
   padding-top: 12px;
   border-top: 1px solid var(--md-sys-color-outline-variant);
+  min-width: 0;
+  max-width: 100%;
 }
 .issue-bulk-quick {
   display: flex;
@@ -4584,6 +4586,8 @@ details.form-panel[open] > summary.form-summary.form-summary-bar::after {
   align-items: stretch;
   justify-content: space-between;
   gap: 10px;
+  min-width: 0;
+  max-width: 100%;
 }
 .issue-bulk-quick md-filled-button,
 .issue-bulk-quick md-outlined-button,
@@ -4600,12 +4604,15 @@ details.form-panel[open] > summary.form-summary.form-summary-bar::after {
   flex-wrap: wrap;
   align-items: stretch;
   gap: 8px;
-  flex: 1 1 360px;
+  flex: 1 1 min(100%, 360px);
   justify-content: flex-end;
+  min-width: 0;
+  max-width: 100%;
 }
 .issue-bulk-assign md-outlined-select {
-  flex: 1 1 240px;
-  max-width: 420px;
+  flex: 1 1 min(100%, 240px);
+  width: 100%;
+  max-width: min(100%, 420px);
   min-width: 0;
 }
 .issue-bulk-create {
@@ -4646,10 +4653,14 @@ details.form-panel[open] > summary.form-summary.form-summary-bar::after {
     grid-template-columns: 1fr;
   }
   .issue-bulk-assign {
+    flex: 1 1 100%;
     justify-content: stretch;
   }
   .issue-bulk-assign md-outlined-select {
-    max-width: none;
+    flex: 1 1 100%;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
   }
 }
 .form-panel summary.form-summary::-webkit-details-marker,
@@ -4678,6 +4689,15 @@ md-filled-select,
 md-select-option,
 md-outlined-text-field:not([type="textarea"]) {
   white-space: nowrap;
+}
+md-outlined-select,
+md-filled-select {
+  max-width: 100%;
+  min-width: 0;
+}
+md-select-option [slot="headline"] {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 md-outlined-select::part(menu),
 md-filled-select::part(menu) {

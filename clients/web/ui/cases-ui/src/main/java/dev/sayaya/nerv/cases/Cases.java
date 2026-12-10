@@ -654,8 +654,17 @@ public class Cases implements EntryPoint {
             for (int ci = 0; ci < activeCases.size(); ci++) {
                 JSONObject cr = activeCases.get(ci);
                 String cid = str(cr, "case_id");
+                String cZone = str(cr, "zone");
+                String cGoal = str(cr, "goal").trim();
                 boolean isSel = matchedTarget ? cid.equals(selectedAssignTargetCase) : (ci == 0);
-                appendSelectOption(targetSelect, cid, cid + " [" + str(cr, "zone") + "] - " + str(cr, "goal"), isSel);
+                String fullLabel = cGoal.isEmpty()
+                        ? (cid + " [" + cZone + "]")
+                        : (cid + " [" + cZone + "] - " + cGoal);
+                String shortGoal = truncateOptionLabel(cGoal, 36);
+                String displayLabel = shortGoal.isEmpty()
+                        ? (cid + " [" + cZone + "]")
+                        : (cid + " [" + cZone + "] - " + shortGoal);
+                appendSelectOption(targetSelect, cid, displayLabel, isSel, fullLabel);
             }
             targetSelect.addEventListener("change", evt -> selectedAssignTargetCase = fieldValue(targetSelect).trim());
             assignInline.appendChild(targetSelect);
@@ -3277,11 +3286,25 @@ public class Cases implements EntryPoint {
     }
 
     static void appendSelectOption(HTMLElement select, String val, String headline, boolean selected) {
+        appendSelectOption(select, val, headline, selected, null);
+    }
+
+    static void appendSelectOption(HTMLElement select, String val, String headline, boolean selected, String fullTitle) {
         HTMLElement opt = (HTMLElement) DomGlobal.document.createElement("md-select-option");
         opt.setAttribute("value", val);
         if (selected) opt.setAttribute("selected", "");
+        if (fullTitle != null && !fullTitle.isEmpty()) {
+            opt.setAttribute("title", fullTitle);
+        }
         add(opt, "div", headline).setAttribute("slot", "headline");
         select.appendChild(opt);
+    }
+
+    static String truncateOptionLabel(String text, int maxChars) {
+        if (text == null) return "";
+        String trimmed = text.trim();
+        if (maxChars <= 1 || trimmed.length() <= maxChars) return trimmed;
+        return trimmed.substring(0, maxChars - 1).trim() + "…";
     }
 
     private void populateCaseMetrics(HTMLElement c, JSONObject row, boolean showFullLimits) {
