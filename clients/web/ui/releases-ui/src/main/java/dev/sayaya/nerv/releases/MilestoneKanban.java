@@ -315,18 +315,20 @@ final class MilestoneKanban {
             if (isManualEditable) {
                 HTMLElement ownerRow = add(card, "div", "");
                 ownerRow.className = "ms-owner-row";
-                add(ownerRow, "span", Labels.t("releases.s030", "담당자")).className = "ms-owner-label";
-                HTMLInputElement ownerInput = (HTMLInputElement) DomGlobal.document.createElement("input");
-                ownerInput.type = "text";
-                ownerInput.className = "ms-owner-input";
-                ownerInput.value = ownerSeat;
-                ownerInput.placeholder = "담당자 입력...";
-                ownerInput.setAttribute("aria-label", "담당자");
+                HTMLElement ownerInput = MilestoneDetailModal.mdTextField(
+                        ownerRow,
+                        Labels.t("releases.s030", "담당자"),
+                        Labels.t("releases.ms.ownerInputPlaceholder", "담당자 입력..."),
+                        ownerSeat,
+                        "text",
+                        "ms-owner-input",
+                        false
+                );
                 ownerInput.addEventListener("mousedown", evt -> evt.stopPropagation());
                 ownerInput.addEventListener("dragstart", evt -> { evt.preventDefault(); evt.stopPropagation(); });
                 final String[] savedOwner = new String[]{ownerSeat};
                 Runnable commitOwner = () -> {
-                    String next = ownerInput.value == null ? "" : ownerInput.value.trim();
+                    String next = fieldValue(ownerInput).trim();
                     if (!next.equals(savedOwner[0])) {
                         savedOwner[0] = next;
                         Host.setMilestoneOwner(relId, msId, next);
@@ -340,7 +342,6 @@ final class MilestoneKanban {
                         ownerInput.blur();
                     }
                 });
-                ownerRow.appendChild(ownerInput);
             } else if (!ownerSeat.isEmpty()) {
                 host.fieldInternalLink(card, Labels.t("releases.s030", "담당자"), ownerSeat, "/seats/" + URL.encodePathSegment(ownerSeat));
             }

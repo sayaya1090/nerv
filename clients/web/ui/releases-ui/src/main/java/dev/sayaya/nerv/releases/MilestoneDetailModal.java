@@ -71,26 +71,65 @@ final class MilestoneDetailModal {
         return y + "-" + m + "-" + day;
     }-*/;
 
+    static boolean isMdChecked(Element el) {
+        if (el == null) return false;
+        Object v = jsinterop.base.Js.asPropertyMap(el).get("checked");
+        if (v instanceof Boolean) return (Boolean) v;
+        return el.hasAttribute("checked");
+    }
+
+    static void setMdChecked(Element el, boolean checked) {
+        if (el == null) return;
+        jsinterop.base.Js.asPropertyMap(el).set("checked", checked);
+        if (checked) el.setAttribute("checked", "");
+        else el.removeAttribute("checked");
+    }
+
+    static HTMLElement mdTextField(Element parent, String label, String placeholder, String value, String type, String extraClass, boolean disabled) {
+        HTMLElement tf = add(parent, "md-outlined-text-field", "");
+        if (extraClass != null && !extraClass.isEmpty()) tf.className = extraClass;
+        if (type != null && !type.isEmpty() && !"text".equals(type)) tf.setAttribute("type", type);
+        if (label != null && !label.isEmpty()) {
+            tf.setAttribute("label", label);
+            tf.setAttribute("aria-label", label);
+        } else if (placeholder != null && !placeholder.isEmpty()) {
+            tf.setAttribute("aria-label", placeholder);
+        }
+        if (placeholder != null && !placeholder.isEmpty()) tf.setAttribute("placeholder", placeholder);
+        if (disabled) tf.setAttribute("disabled", "");
+        if (value != null && !value.isEmpty()) setFieldValue(tf, value);
+        return tf;
+    }
+
+    static HTMLElement mdSelectOption(Element select, String value, String label, boolean selected) {
+        HTMLElement opt = add(select, "md-select-option", "");
+        opt.setAttribute("value", value == null ? "" : value);
+        if (selected) {
+            opt.setAttribute("selected", "");
+            jsinterop.base.Js.asPropertyMap(opt).set("selected", true);
+        }
+        add(opt, "div", label == null ? "" : label).setAttribute("slot", "headline");
+        return opt;
+    }
+
     void openMilestoneDetailModal(String relId, String msId, String stageId, JSONObject mRel, JSONObject m, String badgeText, String badgeTone, boolean editable) {
         Element existing = DomGlobal.document.getElementById("ms-detail-modal");
         if (existing != null) existing.remove();
 
-        HTMLElement backdrop = (HTMLElement) DomGlobal.document.createElement("div");
-        backdrop.id = "ms-detail-modal";
-        backdrop.className = "ms-modal-backdrop";
+        HTMLElement dialog = (HTMLElement) DomGlobal.document.createElement("md-dialog");
+        dialog.id = "ms-detail-modal";
+        dialog.className = "ms-modal-dialog";
         Runnable close = () -> {
-            if (backdrop.parentNode != null) backdrop.parentNode.removeChild(backdrop);
+            jsinterop.base.Js.asPropertyMap(dialog).set("open", false);
+            dialog.removeAttribute("open");
+            if (dialog.parentNode != null) dialog.parentNode.removeChild(dialog);
         };
-        backdrop.addEventListener("click", evt -> {
-            if (evt.target == backdrop) close.run();
+        dialog.addEventListener("closed", evt -> {
+            if (dialog.parentNode != null) dialog.parentNode.removeChild(dialog);
         });
 
-        HTMLElement modal = add(backdrop, "div", "");
-        modal.className = "ms-modal";
-        modal.setAttribute("role", "dialog");
-        modal.setAttribute("aria-modal", "true");
-
-        HTMLElement head = add(modal, "header", "");
+        HTMLElement head = add(dialog, "div", "");
+        head.setAttribute("slot", "headline");
         head.className = "ms-modal-head";
         HTMLElement headLeft = add(head, "div", "");
         headLeft.className = "ms-modal-title-wrap";
@@ -100,31 +139,31 @@ final class MilestoneDetailModal {
         add(subMeta, "code", relId + " / " + msId);
         add(subMeta, "span", badgeText).className = "badge " + badgeTone;
         add(headLeft, "h3", str(m, "title").isEmpty() ? msId : str(m, "title"));
-        HTMLElement closeBtn = add(head, "button", "×");
-        closeBtn.setAttribute("type", "button");
+        HTMLElement closeBtn = add(head, "md-icon-button", "×");
         closeBtn.className = "ms-modal-close";
-        closeBtn.setAttribute("aria-label", "닫기");
+        closeBtn.setAttribute("aria-label", Labels.t("releases.ms.close", "닫기"));
         closeBtn.addEventListener("click", evt -> close.run());
 
-        HTMLElement body = add(modal, "div", "");
+        HTMLElement body = add(dialog, "div", "");
+        body.setAttribute("slot", "content");
         body.className = "ms-modal-body";
 
         // 1. Assignee + Due Date row
         HTMLElement metaGrid = add(body, "div", "");
         metaGrid.className = "ms-modal-meta-grid";
-        HTMLElement ownerWrap = add(metaGrid, "label", "");
-        ownerWrap.className = "ms-modal-field";
-        add(ownerWrap, "span", "담당자");
-        HTMLInputElement ownerIn = (HTMLInputElement) DomGlobal.document.createElement("input");
-        ownerIn.type = "text";
-        ownerIn.className = "ms-owner-input";
-        ownerIn.value = str(m, "owner_seat").trim();
-        ownerIn.placeholder = "담당자 이름 또는 에이전트";
-        ownerIn.disabled = !editable;
+        HTMLElement ownerIn = mdTextField(
+                metaGrid,
+                Labels.t("releases.s030", "담당자"),
+                Labels.t("releases.ms.ownerPlaceholder", "담당자 이름 또는 에이전트"),
+                str(m, "owner_seat").trim(),
+                "text",
+                "ms-owner-input",
+                !editable
+        );
         if (editable) {
-            final String[] lastOwner = new String[]{ownerIn.value};
+            final String[] lastOwner = new String[]{str(m, "owner_seat").trim()};
             ownerIn.addEventListener("blur", evt -> {
-                String v = ownerIn.value == null ? "" : ownerIn.value.trim();
+                String v = fieldValue(ownerIn).trim();
                 if (!v.equals(lastOwner[0])) {
                     lastOwner[0] = v;
                     JSONObject p = new JSONObject();
@@ -133,24 +172,23 @@ final class MilestoneDetailModal {
                 }
             });
         }
-        ownerWrap.appendChild(ownerIn);
 
-        HTMLElement dueWrap = add(metaGrid, "label", "");
-        dueWrap.className = "ms-modal-field";
-        add(dueWrap, "span", "마감일");
-        HTMLInputElement dueIn = (HTMLInputElement) DomGlobal.document.createElement("input");
-        dueIn.type = "date";
-        dueIn.className = "ms-owner-input";
-        dueIn.value = str(m, "due_date").trim();
-        dueIn.disabled = !editable;
+        HTMLElement dueIn = mdTextField(
+                metaGrid,
+                Labels.t("releases.ms.dueDate", "마감일"),
+                "",
+                str(m, "due_date").trim(),
+                "date",
+                "ms-owner-input",
+                !editable
+        );
         if (editable) {
             dueIn.addEventListener("change", evt -> {
                 JSONObject p = new JSONObject();
-                p.put("due_date", new JSONString(dueIn.value == null ? "" : dueIn.value.trim()));
+                p.put("due_date", new JSONString(fieldValue(dueIn).trim()));
                 Host.updateMilestoneMeta(relId, msId, p.toString());
             });
         }
-        dueWrap.appendChild(dueIn);
 
         // Stage assignment selector for manual milestones
         if (str(m, "workflow").trim().isEmpty() && mRel != null) {
@@ -158,39 +196,28 @@ final class MilestoneDetailModal {
             String relProj = str(mRel, "project_id").trim();
             if (!relProj.isEmpty() && !relStages.contains(relProj)) relStages.add(relProj);
             if (!relStages.isEmpty()) {
-                HTMLElement stWrap = add(metaGrid, "label", "");
-                stWrap.className = "ms-modal-field";
-                add(stWrap, "span", "소속 스테이지");
-                elemental2.dom.HTMLSelectElement stSel = (elemental2.dom.HTMLSelectElement) DomGlobal.document.createElement("select");
+                HTMLElement stSel = add(metaGrid, "md-outlined-select", "");
                 stSel.className = "ms-owner-input";
-                stSel.disabled = !editable;
+                stSel.setAttribute("label", Labels.t("releases.prop.stageAria", "소속 스테이지"));
+                if (!editable) stSel.setAttribute("disabled", "");
                 for (String sid : relStages) {
-                    elemental2.dom.HTMLOptionElement opt = (elemental2.dom.HTMLOptionElement) DomGlobal.document.createElement("option");
-                    opt.value = sid;
-                    opt.text = sid;
-                    if (sid.equals(stageId)) opt.selected = true;
-                    stSel.appendChild(opt);
+                    mdSelectOption(stSel, sid, sid, sid.equals(stageId));
                 }
-                elemental2.dom.HTMLOptionElement globalOpt = (elemental2.dom.HTMLOptionElement) DomGlobal.document.createElement("option");
-                globalOpt.value = "";
-                globalOpt.text = "공통 (전체)";
-                if (stageId == null || stageId.isEmpty()) globalOpt.selected = true;
-                stSel.appendChild(globalOpt);
+                mdSelectOption(stSel, "", Labels.t("releases.prop.stageGlobal", "공통 (전체)"), stageId == null || stageId.isEmpty());
                 if (editable) {
                     stSel.addEventListener("change", evt -> {
                         JSONObject p = new JSONObject();
-                        p.put("stage_id", new JSONString(stSel.value == null ? "" : stSel.value.trim()));
+                        p.put("stage_id", new JSONString(fieldValue(stSel).trim()));
                         Host.updateMilestoneMeta(relId, msId, p.toString());
                     });
                 }
-                stWrap.appendChild(stSel);
             }
         }
 
         // 2. Labels section (works on BOTH manual and CI-auto!)
         HTMLElement lblSec = add(body, "section", "");
         lblSec.className = "ms-modal-section";
-        add(lblSec, "h4", "라벨");
+        add(lblSec, "h4", Labels.t("releases.ms.labels", "라벨"));
         Set<String> activeLabels = new LinkedHashSet<>(host.strings(m, "labels"));
         HTMLElement lblWrap = add(lblSec, "div", "");
         lblWrap.className = "ms-modal-labels";
@@ -205,14 +232,21 @@ final class MilestoneDetailModal {
         Runnable[] rebuildLabels = new Runnable[1];
         rebuildLabels[0] = () -> {
             lblWrap.innerHTML = "";
+            HTMLElement chipSet = add(lblWrap, "md-chip-set", "");
+            chipSet.className = "ms-modal-label-chips";
             Set<String> allChoices = new LinkedHashSet<>(java.util.Arrays.asList("보안", "QA", "DB", "성능", "인프라", "긴급"));
             allChoices.addAll(activeLabels);
             for (String choice : allChoices) {
                 boolean on = activeLabels.contains(choice);
                 if (!editable && !on) continue;
-                HTMLElement chip = add(lblWrap, "button", (on ? "✓ " : "+ ") + choice);
-                chip.setAttribute("type", "button");
+                HTMLElement chip = add(chipSet, "md-filter-chip", "");
+                chip.setAttribute("label", choice);
                 chip.className = "ms-label-chip " + labelColorClass(choice) + (on ? " is-active" : " is-inactive");
+                if (on) {
+                    jsinterop.base.Js.asPropertyMap(chip).set("selected", true);
+                    chip.setAttribute("selected", "");
+                }
+                if (!editable) chip.setAttribute("disabled", "");
                 if (editable) {
                     chip.addEventListener("click", evt -> {
                         if (activeLabels.contains(choice)) activeLabels.remove(choice);
@@ -223,15 +257,20 @@ final class MilestoneDetailModal {
                 }
             }
             if (editable) {
-                HTMLInputElement customLbl = (HTMLInputElement) DomGlobal.document.createElement("input");
-                customLbl.type = "text";
-                customLbl.className = "ms-chk-add ms-label-custom-in";
-                customLbl.placeholder = "+ 커스텀 라벨 (Enter)";
+                HTMLElement customLbl = mdTextField(
+                        lblWrap,
+                        "",
+                        Labels.t("releases.ms.customLabelPlaceholder", "+ 커스텀 라벨 (Enter)"),
+                        "",
+                        "text",
+                        "ms-chk-add ms-label-custom-in",
+                        false
+                );
                 customLbl.addEventListener("keydown", evt -> {
                     KeyboardEvent ke = (KeyboardEvent) evt;
                     if ("Enter".equals(ke.key)) {
                         ke.preventDefault();
-                        String v = customLbl.value == null ? "" : customLbl.value.trim();
+                        String v = fieldValue(customLbl).trim();
                         if (!v.isEmpty()) {
                             activeLabels.add(v);
                             rebuildLabels[0].run();
@@ -239,7 +278,6 @@ final class MilestoneDetailModal {
                         }
                     }
                 });
-                lblWrap.appendChild(customLbl);
             }
         };
         rebuildLabels[0].run();
@@ -303,9 +341,10 @@ final class MilestoneDetailModal {
                     add(row, "span", "📎 " + t);
                 }
                 if (editable) {
-                    HTMLElement del = add(row, "button", "×");
-                    del.setAttribute("type", "button");
+                    HTMLElement del = add(row, "md-icon-button", "");
                     del.className = "ms-chk-del";
+                    del.setAttribute("aria-label", Labels.t("releases.ms.deleteItem", "항목 삭제"));
+                    Icons.inline(del, Icons.TRASH_CAN);
                     del.addEventListener("click", evt -> {
                         atts.remove(pos);
                         rebuildAtts[0].run();
@@ -318,40 +357,29 @@ final class MilestoneDetailModal {
         if (editable) {
             HTMLElement attForm = add(attSec, "div", "");
             attForm.className = "ms-att-form";
-            HTMLInputElement attTitle = (HTMLInputElement) DomGlobal.document.createElement("input");
-            attTitle.type = "text";
-            attTitle.className = "ms-owner-input";
-            attTitle.placeholder = "링크 제목 (예: 대시보드)";
-            HTMLInputElement attUrl = (HTMLInputElement) DomGlobal.document.createElement("input");
-            attUrl.type = "url";
-            attUrl.className = "ms-owner-input";
-            attUrl.placeholder = "https://...";
-            HTMLElement attBtn = add(attForm, "button", "첨부");
-            attBtn.setAttribute("type", "button");
+            HTMLElement attTitle = mdTextField(attForm, "", Labels.t("releases.ms.attTitlePlaceholder", "링크 제목 (예: 대시보드)"), "", "text", "ms-owner-input", false);
+            HTMLElement attUrl = mdTextField(attForm, "", "https://...", "", "url", "ms-owner-input", false);
+            HTMLElement attBtn = add(attForm, "md-filled-tonal-button", Labels.t("releases.ms.attachBtn", "첨부"));
             attBtn.className = "ms-detail-open-btn";
             attBtn.addEventListener("click", evt -> {
-                String u = attUrl.value == null ? "" : attUrl.value.trim();
+                String u = fieldValue(attUrl).trim();
                 if (!host.isSafeHttpUrl(u)) { attUrl.focus(); return; }
-                String t = attTitle.value == null ? "" : attTitle.value.trim();
+                String t = fieldValue(attTitle).trim();
                 JSONObject na = new JSONObject();
                 na.put("id", new JSONString("att-" + (atts.size() + 1) + "-" + System.currentTimeMillis()));
                 na.put("title", new JSONString(t.isEmpty() ? u : t));
                 na.put("url", new JSONString(u));
                 atts.add(na);
-                attTitle.value = "";
-                attUrl.value = "";
+                setFieldValue(attTitle, "");
+                setFieldValue(attUrl, "");
                 rebuildAtts[0].run();
                 saveAtts.run();
             });
-            attForm.appendChild(attTitle);
-            attForm.appendChild(attUrl);
-            attForm.appendChild(attBtn);
 
             HTMLInputElement fileIn = (HTMLInputElement) DomGlobal.document.createElement("input");
             fileIn.type = "file";
             fileIn.style.setProperty("display", "none");
-            HTMLElement fileBtn = add(attForm, "button", "📁 파일 첨부");
-            fileBtn.setAttribute("type", "button");
+            HTMLElement fileBtn = add(attForm, "md-outlined-button", Labels.t("releases.ms.attachFileBtn", "파일 첨부"));
             fileBtn.className = "ms-detail-open-btn";
             fileBtn.addEventListener("click", evt -> fileIn.click());
             fileIn.addEventListener("change", evt -> {
@@ -376,7 +404,7 @@ final class MilestoneDetailModal {
         // 5. Comments / Activity Log section
         HTMLElement cmtSec = add(body, "section", "");
         cmtSec.className = "ms-modal-section";
-        add(cmtSec, "h4", "코멘트 / 진행 메모");
+        add(cmtSec, "h4", Labels.t("releases.ms.comments", "코멘트 / 진행 메모"));
         List<JSONObject> comments = new ArrayList<>(host.objects(m, "comments"));
         HTMLElement cmtList = add(cmtSec, "div", "");
         cmtList.className = "ms-cmt-list";
@@ -384,7 +412,7 @@ final class MilestoneDetailModal {
         rebuildCmts[0] = () -> {
             cmtList.innerHTML = "";
             if (comments.isEmpty()) {
-                add(cmtList, "span", "작성된 코멘트가 없습니다.").className = "ms-empty-muted";
+                add(cmtList, "span", Labels.t("releases.ms.noComments", "작성된 코멘트가 없습니다.")).className = "ms-empty-muted";
             }
             for (JSONObject c : comments) {
                 HTMLElement item = add(cmtList, "div", "");
@@ -404,22 +432,18 @@ final class MilestoneDetailModal {
         if (editable) {
             HTMLElement cmtForm = add(cmtSec, "div", "");
             cmtForm.className = "ms-cmt-form";
-            HTMLInputElement cmtIn = (HTMLInputElement) DomGlobal.document.createElement("input");
-            cmtIn.type = "text";
-            cmtIn.className = "ms-owner-input";
-            cmtIn.placeholder = "코멘트 또는 진행 메모 입력 (Enter)";
-            HTMLElement cmtBtn = add(cmtForm, "button", "등록");
-            cmtBtn.setAttribute("type", "button");
+            HTMLElement cmtIn = mdTextField(cmtForm, "", Labels.t("releases.ms.commentPlaceholder", "코멘트 또는 진행 메모 입력 (Enter)"), "", "text", "ms-owner-input", false);
+            HTMLElement cmtBtn = add(cmtForm, "md-filled-tonal-button", Labels.t("releases.ms.postCommentBtn", "등록"));
             cmtBtn.className = "ms-detail-open-btn";
             Runnable postComment = () -> {
-                String txt = cmtIn.value == null ? "" : cmtIn.value.trim();
+                String txt = fieldValue(cmtIn).trim();
                 if (txt.isEmpty()) return;
                 JSONObject nc = new JSONObject();
-                nc.put("author", new JSONString("나"));
+                nc.put("author", new JSONString(Labels.t("releases.ms.authorMe", "나")));
                 nc.put("text", new JSONString(txt));
                 nc.put("created_at", new JSONString(currentIsoDate()));
                 comments.add(nc);
-                cmtIn.value = "";
+                setFieldValue(cmtIn, "");
                 rebuildCmts[0].run();
                 JSONObject p = new JSONObject();
                 p.put("add_comment", new JSONString(txt));
@@ -430,11 +454,11 @@ final class MilestoneDetailModal {
                 KeyboardEvent ke = (KeyboardEvent) evt;
                 if ("Enter".equals(ke.key)) { ke.preventDefault(); postComment.run(); }
             });
-            cmtForm.appendChild(cmtIn);
-            cmtForm.appendChild(cmtBtn);
         }
 
-        DomGlobal.document.body.appendChild(backdrop);
+        DomGlobal.document.body.appendChild(dialog);
+        jsinterop.base.Js.asPropertyMap(dialog).set("open", true);
+        dialog.setAttribute("open", "");
     }
 
     void renderMilestoneChecklist(HTMLElement card, String relId, String msId, List<JSONObject> initialItems, boolean editable) {
@@ -480,25 +504,24 @@ final class MilestoneDetailModal {
                     boolean isChecked = bool(it, "checked");
                     HTMLElement row = add(list, "div", "");
                     row.className = "ms-chk-item" + (isChecked ? " is-checked" : "");
-                    HTMLInputElement cb = (HTMLInputElement) DomGlobal.document.createElement("input");
-                    cb.type = "checkbox";
+                    HTMLElement cb = add(row, "md-checkbox", "");
                     cb.className = "ms-chk-box";
-                    cb.checked = isChecked;
-                    cb.disabled = !editable;
+                    setMdChecked(cb, isChecked);
+                    if (!editable) cb.setAttribute("disabled", "");
                     if (editable) {
                         cb.addEventListener("change", evt -> {
-                            it.put("checked", com.google.gwt.json.client.JSONBoolean.getInstance(cb.checked));
+                            it.put("checked", com.google.gwt.json.client.JSONBoolean.getInstance(isMdChecked(cb)));
                             rebuild[0].run();
                             saveAll.run();
                         });
                     }
-                    row.appendChild(cb);
                     HTMLElement lbl = add(row, "span", str(it, "label"));
                     lbl.className = "ms-chk-label";
                     if (editable) {
                         lbl.addEventListener("click", evt -> {
-                            cb.checked = !cb.checked;
-                            it.put("checked", com.google.gwt.json.client.JSONBoolean.getInstance(cb.checked));
+                            boolean nextChecked = !isMdChecked(cb);
+                            setMdChecked(cb, nextChecked);
+                            it.put("checked", com.google.gwt.json.client.JSONBoolean.getInstance(nextChecked));
                             rebuild[0].run();
                             saveAll.run();
                         });
@@ -508,10 +531,11 @@ final class MilestoneDetailModal {
                         add(row, "span", by).className = "ms-chk-by";
                     }
                     if (editable) {
-                        HTMLElement del = add(row, "button", "×");
-                        del.setAttribute("type", "button");
+                        HTMLElement del = add(row, "md-icon-button", "");
                         del.className = "ms-chk-del";
-                        del.setAttribute("title", "항목 삭제");
+                        del.setAttribute("title", Labels.t("releases.ms.deleteItem", "항목 삭제"));
+                        del.setAttribute("aria-label", Labels.t("releases.ms.deleteItem", "항목 삭제"));
+                        Icons.inline(del, Icons.TRASH_CAN);
                         del.addEventListener("click", evt -> {
                             evt.stopPropagation();
                             items.remove(pos);
@@ -522,16 +546,20 @@ final class MilestoneDetailModal {
                 }
             }
             if (editable) {
-                HTMLInputElement addInput = (HTMLInputElement) DomGlobal.document.createElement("input");
-                addInput.type = "text";
-                addInput.className = "ms-chk-add";
-                addInput.placeholder = "+ 체크 항목 추가 (Enter)";
-                addInput.setAttribute("aria-label", "체크 항목 추가");
+                HTMLElement addInput = mdTextField(
+                        box,
+                        "",
+                        Labels.t("releases.ms.addCheckPlaceholder", "+ 체크 항목 추가 (Enter)"),
+                        "",
+                        "text",
+                        "ms-chk-add",
+                        false
+                );
                 addInput.addEventListener("keydown", evt -> {
                     KeyboardEvent ke = (KeyboardEvent) evt;
                     if ("Enter".equals(ke.key)) {
                         ke.preventDefault();
-                        String txt = addInput.value == null ? "" : addInput.value.trim();
+                        String txt = fieldValue(addInput).trim();
                         if (txt.isEmpty()) return;
                         JSONObject next = new JSONObject();
                         next.put("id", new JSONString("chk-" + (items.size() + 1) + "-" + System.currentTimeMillis()));
@@ -542,7 +570,6 @@ final class MilestoneDetailModal {
                         saveAll.run();
                     }
                 });
-                box.appendChild(addInput);
             }
         };
         rebuild[0].run();
