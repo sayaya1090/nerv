@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/ledger"
@@ -76,6 +77,100 @@ func (g *peerGroup) askOperator(ctx context.Context, args json.RawMessage) (any,
 		return map[string]string{"answer": answer}, nil
 	case <-ctx.Done():
 		return nil, ctx.Err()
+	}
+}
+
+func (g *peerGroup) requestProtectedPaths(ctx context.Context, args json.RawMessage) (any, error) {
+	if g.c.Zone != zone.Secure || g.owner.Zone != zone.Secure {
+		return nil, zone.ErrZoneWriteDownDenied
+	}
+	var a struct {
+		Reason string   `json:"reason"`
+		Paths  []string `json:"paths"`
+	}
+	if err := json.Unmarshal(args, &a); err != nil {
+		return nil, fmt.Errorf("invalid request_protected_paths arguments: %w", err)
+	}
+	reason := strings.TrimSpace(a.Reason)
+	if reason == "" || len(reason) > 4096 {
+		return nil, errors.New("reason is required (up to 4096 bytes)")
+	}
+	if len(a.Paths) > 32 {
+		return nil, errors.New("too many paths (max 32)")
+	}
+	var cleanPaths []string
+	for _, p := range a.Paths {
+		if trimmed := strings.TrimSpace(p); trimmed != "" {
+			cleanPaths = append(cleanPaths, trimmed)
+		}
+	}
+	fullReason := reason
+	if len(cleanPaths) > 0 {
+		fullReason = fmt.Sprintf("%s (대상 경로: %s)", reason, strings.Join(cleanPaths, ", "))
+	}
+
+	c, err := g.svc.LoadCase(ctx, g.c.ID)
+	if err != nil {
+		return nil, err
+	}
+	if c.ProtectedPathsAllowed() {
+		return map[string]any{
+			"approved":        true,
+			"already_allowed": true,
+			"case_id":         c.ID,
+		}, nil
+	}
+
+	dec, err := g.svc.RequestProtectedPathsApproval(ctx, g.c.ID, fullReason)
+	if err != nil {
+		return nil, err
+	}
+	if dec.Resolved && dec.IsApprovalOption(dec.SelectedOption) {
+		return map[string]any{
+			"approved":        true,
+			"already_allowed": true,
+			"decision_id":     dec.DecisionID,
+			"action":          dec.SelectedOption,
+			"case_id":         g.c.ID,
+		}, nil
+	}
+	g.svc.notifyRuntimeChange(zone.Secure)
+
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-ticker.C:
+			cur, evs, lErr := g.svc.LoadCaseWithEvents(ctx, g.c.ID)
+			if lErr != nil || cur == nil {
+				continue
+			}
+			d, ok := cur.Decisions[dec.DecisionID]
+			if !ok || !d.Resolved {
+				continue
+			}
+			var note string
+			for i := len(evs) - 1; i >= 0; i-- {
+				if evs[i].Type != ledger.DecisionResolved {
+					continue
+				}
+				var p decisionResolvedPayload
+				if json.Unmarshal(evs[i].Data, &p) == nil && p.DecisionID == dec.DecisionID {
+					note = strings.TrimSpace(p.CorrectionNote)
+					break
+				}
+			}
+			approved := d.IsApprovalOption(d.SelectedOption)
+			return map[string]any{
+				"approved":    approved,
+				"decision_id": d.DecisionID,
+				"action":      d.SelectedOption,
+				"note":        note,
+				"case_id":     g.c.ID,
+			}, nil
+		}
 	}
 }
 

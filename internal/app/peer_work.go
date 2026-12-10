@@ -160,6 +160,10 @@ func (g *peerGroup) tool(ctx context.Context, method string, args json.RawMessag
 		g.mu.Unlock()
 		return g.askOperator(ctx, args)
 	}
+	if method == "request_protected_paths" {
+		g.mu.Unlock()
+		return g.requestProtectedPaths(ctx, args)
+	}
 	defer g.mu.Unlock()
 	switch method {
 	case "open_worktree", "close_worktree":

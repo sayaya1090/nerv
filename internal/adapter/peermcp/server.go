@@ -99,6 +99,7 @@ func toolsList() []any {
 		map[string]any{"name": "get_assignment", "description": "Read the goal, request, working directory, current step, completion condition and steering for this case assignment.", "inputSchema": schema(map[string]any{}, []string{})},
 		map[string]any{"name": "list_handoffs", "description": "Read this case’s persisted outgoing peer requests, linked Todo and child case IDs, status and returned results.", "inputSchema": schema(map[string]any{}, []string{})},
 		map[string]any{"name": "ask_operator", "description": "Ask the operator through the decision inbox and wait for a selected option or free-text answer in this turn.", "inputSchema": schema(map[string]any{"question": text, "options": map[string]any{"type": "array", "items": text}}, []string{"question"})},
+		map[string]any{"name": "request_protected_paths", "description": "Request high-risk operator approval in the decision inbox to write protected repository paths (such as .github/workflows) for this secure-zone case, and wait for the decision in this turn.", "inputSchema": schema(map[string]any{"reason": strField("Why this case needs write access to protected paths."), "paths": strArrayField("Optional list of protected repository paths to modify (e.g. ['.github/workflows/ci.yml']).")}, []string{"reason"})},
 		map[string]any{"name": "submit_result", "description": "Record a report or evidence for this assignment and optional Todo. Include commit or test details in report. Reuse key on retries. Submission does not mark work complete.", "inputSchema": schema(map[string]any{"key": text, "todo_id": text, "report": text}, []string{"key", "report"})},
 		map[string]any{"name": "list_todos", "description": "Read the current assignment’s ordered Todo items, stable IDs and revision.", "inputSchema": schema(map[string]any{}, []string{})},
 		map[string]any{"name": "update_todos", "description": "Save the complete ordered checklist for this assignment. Use the revision from list_todos. Keep IDs for renames and moves, omit IDs for new tasks, and omit withdrawn tasks from the list.", "inputSchema": schema(map[string]any{"revision": map[string]string{"type": "string"}, "items": map[string]any{"type": "array", "items": todo}}, []string{"revision", "items"})},
@@ -178,6 +179,35 @@ func toolsList() []any {
 				"evidence_value": strField("Optional summary or value of the test evidence. Must be paired with evidence_name."),
 				"evidence_url":   strField("Optional HTTP/HTTPS URL to supporting evidence."),
 			}, []string{"release_id", "milestone_id", "status"}),
+		},
+		map[string]any{
+			"name": "nerv_release_request_deploy",
+			"description": "Submit a high-risk production deployment approval card to the decision inbox for a release so the operator only needs to approve once in /inbox. Does not execute deployment directly.",
+			"inputSchema": schema(map[string]any{
+				"release_id":    strField("Required target release ID (e.g. REL-42)."),
+				"case_id":       strField("Optional lead case ID; defaults to the release's deploy_case_id or first included case."),
+				"candidate_sha": strField("Optional candidate commit SHA to lock; defaults to the release's current candidate_sha."),
+			}, []string{"release_id"}),
+		},
+		map[string]any{
+			"name": "nerv_release_request_waive",
+			"description": "Submit a verification milestone waive approval card to the decision inbox for a release so the operator can approve or reject waiving the check in /inbox.",
+			"inputSchema": schema(map[string]any{
+				"release_id":   strField("Required target release ID (e.g. REL-42)."),
+				"milestone_id": strField("Required milestone ID from nerv_release_overview's test_schedule."),
+				"reason":       strField("Required explanation of why waiving this verification milestone is justified."),
+				"case_id":      strField("Optional lead case ID; defaults to the release's deploy_case_id or first included case."),
+			}, []string{"release_id", "milestone_id", "reason"}),
+		},
+		map[string]any{
+			"name": "nerv_hub_request_declassify",
+			"description": "Submit a declassification approval card to the decision inbox to export a secure-zone artifact summary into the open zone.",
+			"inputSchema": schema(map[string]any{
+				"source_uri":  strField("Required secure-zone artifact URI to declassify (e.g. 'specs/design@v1')."),
+				"summary":     strField("Required sanitized summary proposed for open-zone publication."),
+				"case_id":     strField("Required secure-zone case ID associated with this declassification request."),
+				"decision_id": strField("Optional custom decision ID; auto-generated when omitted."),
+			}, []string{"source_uri", "summary", "case_id"}),
 		},
 		map[string]any{
 			"name": "nerv_ui_guide",

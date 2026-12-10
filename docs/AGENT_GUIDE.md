@@ -92,6 +92,11 @@
   5. 각 검증 관문 카드(수동 및 CI 자동 모두)는 트렐로형 상세 모달에서 라벨, 마감일, 담당자, 인터랙티브 체크리스트, 댓글, 링크/파일 첨부를 관리할 수 있으며, 첨부 파일 및 CI `publish_artifact` 산출물은 산출물 허브(`/hub`)에 자동 등록됩니다.
   6. 종결된 릴리즈(`released`/`rolled_back`)를 아카이브(`POST /api/releases/{releaseID}/archive`)하면 연결된 모든 케이스·이슈·피드백이 함께 아카이브(및 복원)되며, 미종결 릴리즈(`planning`/`testing`/`ready_for_deploy`)는 연결 케이스·이슈를 유지한 채 단독 아카이브(백그라운드 CI 워처·영수증 정산·자동 승격 제외)할 수 있습니다(`deploying`/`rolling_back`은 차단). 케이스를 아카이브하거나 외부 PR/이슈가 닫히면 연결된 이슈와 피드백도 연쇄 아카이브/`closed`로 정리됩니다.
   7. 케이스의 자동 PR(`nerv/case-*`), `Case.PullRequests`에 기록된 PR, 또는 기존 케이스 ID를 참조하는 PR은 외부 피드백/신규 이슈로 중복 수집되지 않습니다.
+- **고위험 승인 요청 MCP 도구 (`secure` 구역 전용)**:
+  - `request_protected_paths` (케이스 배정 전용): 작업 중 `.github/workflows` 등 보호 경로 수정이 필요할 때 수신함에 고위험 승인 카드를 올리고 관리자 결정이 내려질 때까지 대기한 뒤 승인 즉시 같은 턴에서 이어서 작업합니다.
+  - `nerv_release_request_deploy`: 운영 배포 승인 카드를 결정 수신함(`/inbox`)에 바로 상정합니다(실제 배포는 관리자 승인 후 수동 실행 유지).
+  - `nerv_release_request_waive`: 검증 마일스톤 면제(`waive`) 승인 카드를 결정 수신함에 상정합니다.
+  - `nerv_hub_request_declassify`: `secure` 산출물의 `open` 구역 보안 반출 승인 카드를 결정 수신함에 상정합니다.
 - **GitHub 거버넌스 MCP 도구**:
   - `nerv_github_issue_comment`, `nerv_github_issue_update`, `nerv_github_pr_inspect`, `nerv_github_pr_review`는 워크스페이스 범위와 `allow_outbound_push` 정책 안에서만 동작합니다.
 - **에이전트 응답 및 UI 가이드 원칙**:
