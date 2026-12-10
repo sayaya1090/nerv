@@ -484,6 +484,356 @@ func (s *Service) selectFanOutProducers(ctx context.Context, z zone.Zone, task p
 // runCompetitiveFanOutTask executes `task.FanOut` (2..3) distinct producer delegates concurrently in isolated
 // Work Cells, runs independent cross-model Verify Cells on each, adopts ONLY the verified candidate with the
 // best quantitative `task.WinnerMetric` (`:min` default or `:max`), and discards losing cells without human diff toil!
+type fanCandidateResult struct {
+	idx          int
+	prodDel      port.DelegateAdapter
+	verDel       port.DelegateAdapter
+	verDel2      port.DelegateAdapter
+	sameModel    bool
+	workCell     port.Cell
+	hasWorkCell  bool
+	runOut       port.RunOutput
+	runnerRes    []port.RunnerResult
+	passedNames  []string
+	verOut       port.RunOutput
+	verOut2      port.RunOutput
+	ver1Passed   bool
+	ver2Passed   bool
+	quorumSplit  bool
+	verified     bool
+	tampered     []string
+	metricVal    float64
+	hasMetric    bool
+	localBlobs   map[string][]byte
+	localProv    map[string][]string
+	untainted    map[string]string
+	publishes    []port.ArtifactRecord
+	untaintedVia string
+	receiptID    string
+	err          error
+}
+
+type fanOutCandidateParams struct {
+	runCtx            context.Context
+	isInterrupted     func(stepCtx, parentRunCtx context.Context) bool
+	p                 pact.Pact
+	task              pact.Task
+	seat              archetype.Seat
+	repoID            string
+	slot              int
+	totalProducers    int
+	prodDel           port.DelegateAdapter
+	defaultVer        port.DelegateAdapter
+	opts              ExecuteOptions
+	verdictSchemaPath string
+	extractSchemaPath string
+	recallPrompt      string
+	taintedMap        map[string]bool
+	stateMu           *sync.Mutex
+	localScratchBlobs map[string][]byte
+	localProvenance   map[string][]string
+	untaintedOutputs  map[string]string
+}
+
+func (s *Service) runFanOutCandidate(cp fanOutCandidateParams) fanCandidateResult {
+	cr := fanCandidateResult{
+		idx:        cp.slot,
+		prodDel:    cp.prodDel,
+		localBlobs: make(map[string][]byte),
+		localProv:  make(map[string][]string),
+		untainted:  make(map[string]string),
+	}
+
+	// Pick a cross-model verifier for this candidate producer.
+	verDel := cp.defaultVer
+	sameModel := cp.prodDel.ModelFamily() == verDel.ModelFamily()
+	if sameModel && !cp.opts.AllowSameModelVerify {
+		if alt, found := s.pickCrossModelVerifier(cp.runCtx, cp.task.Zone, cp.prodDel.ModelFamily()); found {
+			verDel = alt
+			sameModel = false
+		} else {
+			cr.err = fmt.Errorf("%w: fan_out candidate=%s(%s)", ErrSameModelForbidden, cp.prodDel.Name(), cp.prodDel.ModelFamily())
+			return cr
+		}
+	}
+	cr.verDel = verDel
+	cr.sameModel = sameModel
+
+	fanTaskID := fmt.Sprintf("%s-fan%d", cp.task.TaskID, cp.slot+1)
+	wc, cErr := s.createTaskWorkCell(cp.runCtx, cp.repoID, cp.p.CaseID, fanTaskID, cp.task.Zone, cp.opts.TargetBranch)
+	if cErr != nil {
+		cr.err = cErr
+		return cr
+	}
+	cr.workCell = wc
+	cr.hasWorkCell = true
+
+	stagedRes, stageErr := s.stageTaskCellInputs(
+		cp.runCtx, wc.Path, cp.task, cp.taintedMap, cp.stateMu,
+		cp.localScratchBlobs, cp.localProvenance, cp.untaintedOutputs, false,
+	)
+	if stageErr != nil {
+		cr.err = stageErr
+		return cr
+	}
+	staged := stagedRes.summary
+	combinedLineage := stagedRes.combinedLineage
+
+	protectedBefore := snapshotProtectedCellPaths(wc.Path)
+	if !cp.task.AllowProtectedPaths && hasProtectedSnapshotError(protectedBefore) {
+		cr.tampered = []string{"__snapshot_error__"}
+		cr.err = fmt.Errorf("%w: failed to snapshot protected cell paths before fan_out task %s", ErrProtectedPathTampered, cp.task.TaskID)
+		return cr
+	}
+	seatEP, epErr := s.resolveSeatEndpoint(cp.task.Zone, cp.seat.EndpointProfile)
+	if epErr != nil {
+		cr.err = epErr
+		return cr
+	}
+
+	modeLabel := "execute"
+	if cp.task.Mode == pact.ModeConsultExtractOnly {
+		modeLabel = "consult_extract"
+	}
+	reqSummary := strings.TrimSpace(cp.task.Handoff.AnswerAs)
+	if reqSummary == "" {
+		reqSummary = cp.task.TaskID
+	}
+	reqSummary = fmt.Sprintf("[후보 %d/%d %s] %s", cp.slot+1, cp.totalProducers, cp.prodDel.Name(), reqSummary)
+
+	var runID string
+	var runOut port.RunOutput
+	ownedRunIDs := make(map[string]struct{})
+	defer s.releaseSteeringLoopRuns(ownedRunIDs)
+	for candTurn := 0; ; candTurn++ {
+		runID = fmt.Sprintf("%s-%s-fan%d", cp.p.CaseID, cp.task.TaskID, cp.slot+1)
+		if candTurn > 0 {
+			runID = fmt.Sprintf("%s-%s-fan%d-n%d", cp.p.CaseID, cp.task.TaskID, cp.slot+1, candTurn)
+		}
+		ownedRunIDs[runID] = struct{}{}
+		s.registerSteeringLoopRun(runID)
+		claimedSteer, _ := s.claimPendingCaseSteering(cp.p.CaseID, cp.seat.Zone, cp.seat.SeatID, cp.task.SessionID, runID, ownedRunIDs)
+		turnRecall := cp.recallPrompt
+		if claimedSteer != "" {
+			if turnRecall != "" {
+				turnRecall = claimedSteer + "\n\n" + turnRecall
+			} else {
+				turnRecall = claimedSteer
+			}
+		}
+		reqPromptText := fmt.Sprintf("Task: %s [fan_out %d/%d, delegate=%s, metric=%s]\nAnswerAs: %s\nSoThat: %s",
+			cp.task.TaskID, cp.slot+1, cp.totalProducers, cp.prodDel.Name(), cp.task.WinnerMetric, cp.task.Handoff.AnswerAs, cp.task.Handoff.SoThat)
+		if strings.TrimSpace(turnRecall) != "" {
+			reqPromptText += "\n" + strings.TrimSpace(turnRecall)
+		}
+		consultPrompt := ""
+		if cp.task.Mode == pact.ModeConsultExtractOnly {
+			consultPrompt = fmt.Sprintf("Task %s (%s) [fan_out candidate %d/%d]\nInputs: %s\nAnswerAs: %s\nWinnerMetric: %s\nNonGoals: %s",
+				cp.task.TaskID, cp.task.Seat, cp.slot+1, cp.totalProducers, strings.Join(staged, ", "),
+				cp.task.Handoff.AnswerAs, cp.task.WinnerMetric, strings.Join(cp.task.NonGoals, "; "))
+			if turnRecall != "" {
+				consultPrompt += "\n\n" + turnRecall
+			}
+		}
+
+		turnRes := s.runPactProducerTurn(pactProducerTurnParams{
+			runCtx:            cp.runCtx,
+			isInterrupted:     cp.isInterrupted,
+			p:                 cp.p,
+			task:              cp.task,
+			seat:              cp.seat,
+			sessionID:         cp.task.SessionID,
+			prodDel:           cp.prodDel,
+			delegateName:      cp.prodDel.Name(),
+			workCellPath:      wc.Path,
+			runID:             runID,
+			modeLabel:         modeLabel,
+			reqSummary:        reqSummary,
+			reqPromptText:     reqPromptText,
+			consultPrompt:     consultPrompt,
+			recallPrompt:      turnRecall,
+			extractSchemaPath: cp.extractSchemaPath,
+			seatEP:            seatEP,
+			includeOnQuestion: false,
+		})
+		if turnRes.setupErr != nil {
+			cr.err = turnRes.setupErr
+			return cr
+		}
+		accumulateRunOutput(&runOut, turnRes.turnOut)
+		cr.runOut = runOut
+		if turnRes.interrupted {
+			cr.err = ErrManagerInterrupted
+			return cr
+		}
+		if turnRes.runErr != nil {
+			cr.err = turnRes.runErr
+			return cr
+		}
+		if !runOut.NeedsUserInput && candTurn < maxFollowUpNudgeTurns && s.hasPendingCaseSteering(cp.p.CaseID, cp.seat.Zone, cp.seat.SeatID, cp.task.SessionID, ownedRunIDs) {
+			continue
+		}
+		break
+	}
+	s.releaseSteeringLoopRuns(ownedRunIDs)
+
+	if !cp.task.AllowProtectedPaths {
+		if tampered := diffProtectedCellPaths(wc.Path, protectedBefore); len(tampered) > 0 {
+			cr.tampered = tampered
+			cr.err = fmt.Errorf("%w: %s", ErrProtectedPathTampered, strings.Join(tampered, ", "))
+			return cr
+		}
+	}
+
+	// Read local outputs BEFORE CommitWorkCell removes `scratch/`.
+	receiptID := fmt.Sprintf("gate_%s_%s_fan%d_%x", cp.p.CaseID, cp.task.TaskID, cp.slot+1, time.Now().UTC().UnixNano())
+	cr.receiptID = receiptID
+	if cp.task.Mode == pact.ModeConsultExtractOnly && hasStrictExtractRunner(cp.task) {
+		cr.untaintedVia = zone.UntaintStrictExtractPrefix + receiptID
+	}
+	for _, locOut := range cp.task.LocalOutputs {
+		if b, rdErr := os.ReadFile(filepath.Join(wc.Path, filepath.FromSlash(locOut))); rdErr == nil {
+			cr.localBlobs[locOut] = b
+		}
+		if cr.untaintedVia != "" {
+			cr.untainted[locOut] = cr.untaintedVia
+		}
+		cr.localProv[locOut] = combinedLineage
+	}
+
+	if cp.task.Mode == pact.ModeCellExecute && wc.RepoBacked {
+		_ = os.RemoveAll(filepath.Join(wc.Path, "scratch"))
+		wc, _, cErr = s.cells.CommitWorkCell(cp.runCtx, wc, fmt.Sprintf("nerv(%s): %s [fan%d:%s]", cp.p.CaseID, cp.task.TaskID, cp.slot+1, cp.prodDel.Name()))
+		if cErr != nil {
+			cr.err = cErr
+			return cr
+		}
+		cr.workCell = wc
+	}
+
+	vcCell, vErr := s.cells.CreateVerifyCell(cp.runCtx, wc)
+	if vErr != nil {
+		cr.err = vErr
+		return cr
+	}
+	runnerRes, rcErr := s.runners.RunTaskChecks(cp.runCtx, vcCell.Path, cp.task)
+	if cp.isInterrupted(nil, cp.runCtx) {
+		_ = s.cells.Cleanup(context.Background(), vcCell)
+		cr.err = ErrManagerInterrupted
+		return cr
+	}
+	cr.runnerRes = runnerRes
+	allPassed, passedNames := evaluateTaskRunnerResults(runnerRes, len(cp.task.VerifyCmds), rcErr)
+	cr.passedNames = passedNames
+
+	if allPassed {
+		verEP := s.defaultZoneEndpoint(cp.task.Zone)
+		verOut, verInterrupted, vfErr := s.runPactVerifierTurn(
+			cp.runCtx, cp.isInterrupted, cp.p, cp.task, cp.seat.SeatID, verDel,
+			runID+"-verify", fmt.Sprintf("검증 관문 심사 (%s fan%d)", cp.task.TaskID, cp.slot+1),
+			fmt.Sprintf("Verify task %s fan_out candidate %d", cp.task.TaskID, cp.slot+1),
+			vcCell.Path, cp.verdictSchemaPath, verEP,
+		)
+		if verInterrupted {
+			_ = s.cells.Cleanup(context.Background(), vcCell)
+			cr.err = ErrManagerInterrupted
+			return cr
+		}
+		cr.verOut = verOut
+		valid1 := vfErr == nil && verOut.Verdict != nil
+		pass1 := valid1 && verOut.Verdict.Passed
+		cr.ver1Passed = pass1
+		if cp.task.VerifyQuorum == 2 {
+			verDel2, v2SelErr := s.selectSecondVerifier(cp.prodDel, verDel)
+			if v2SelErr != nil {
+				cr.err = v2SelErr
+			} else {
+				cr.verDel2 = verDel2
+				vcCell2, vc2Err := s.cells.CreateVerifyCell(cp.runCtx, wc)
+				if vc2Err != nil {
+					cr.err = vc2Err
+				} else {
+					verOut2, ver2Interrupted, vfErr2 := s.runPactVerifierTurn(
+						cp.runCtx, cp.isInterrupted, cp.p, cp.task, cp.seat.SeatID, verDel2,
+						runID+"-verify2", fmt.Sprintf("검증 관문 2차 심사 (%s fan%d)", cp.task.TaskID, cp.slot+1),
+						fmt.Sprintf("Independent quorum verify #2 for task %s fan_out candidate %d", cp.task.TaskID, cp.slot+1),
+						vcCell2.Path, cp.verdictSchemaPath, verEP,
+					)
+					_ = s.cells.Cleanup(context.Background(), vcCell2)
+					if ver2Interrupted {
+						_ = s.cells.Cleanup(context.Background(), vcCell)
+						cr.err = ErrManagerInterrupted
+						return cr
+					}
+					cr.verOut2 = verOut2
+					valid2 := vfErr2 == nil && verOut2.Verdict != nil
+					pass2 := valid2 && verOut2.Verdict.Passed
+					cr.ver2Passed = pass2
+					if valid1 && valid2 {
+						if pass1 && pass2 {
+							cr.verified = true
+						} else if pass1 != pass2 {
+							cr.quorumSplit = true
+						}
+					} else if vfErr != nil {
+						cr.err = vfErr
+					} else if vfErr2 != nil {
+						cr.err = vfErr2
+					}
+				}
+			}
+		} else if pass1 {
+			cr.verified = true
+		}
+	}
+	_ = s.cells.Cleanup(context.Background(), vcCell)
+
+	if cr.verified || cr.quorumSplit {
+		cr.publishes = collectTaskPublishArtifacts(
+			wc.Path, cp.p, cp.task, cp.seat, cr.receiptID, cr.untaintedVia,
+			combinedLineage, cr.passedNames, cp.prodDel, verDel, sameModel,
+		)
+	}
+	return cr
+}
+
+func resolveFanOutMetrics(metricSpec pact.WinnerMetricSpec, task pact.Task, results []fanCandidateResult) pact.WinnerMetricSpec {
+	resolvedSpec := metricSpec
+	if resolvedSpec.Source == pact.MetricSourceAuto {
+		runnerProbe := pact.WinnerMetricSpec{Source: pact.MetricSourceRunner, Key: resolvedSpec.Key, Maximize: resolvedSpec.Maximize}
+		anyRunnerMeasured := false
+		for _, cr := range results {
+			if cr.verified || cr.quorumSplit {
+				if _, ok := extractMetricFromSource(runnerProbe, nil, nil, cr.runnerRes); ok {
+					anyRunnerMeasured = true
+					break
+				}
+			}
+		}
+		switch {
+		case anyRunnerMeasured:
+			resolvedSpec.Source = pact.MetricSourceRunner
+		case len(task.LocalOutputs) > 0:
+			resolvedSpec.Source = pact.MetricSourceLocalOutput
+			resolvedSpec.Selector = task.LocalOutputs[0]
+		case len(task.PublishArtifacts) > 0:
+			resolvedSpec.Source = pact.MetricSourceArtifact
+			resolvedSpec.Selector = task.PublishArtifacts[0]
+		default:
+			resolvedSpec.Source = pact.MetricSourceRunner
+		}
+	}
+	for i := range results {
+		if results[i].verified || results[i].quorumSplit {
+			if val, ok := extractMetricFromSource(resolvedSpec, results[i].localBlobs, results[i].publishes, results[i].runnerRes); ok {
+				results[i].metricVal = val
+				results[i].hasMetric = true
+			}
+		}
+	}
+	return resolvedSpec
+}
+
 func (s *Service) runCompetitiveFanOutTask(
 	runCtx context.Context,
 	isInterrupted func(stepCtx, parentRunCtx context.Context) bool,
@@ -518,35 +868,6 @@ func (s *Service) runCompetitiveFanOutTask(
 	}
 	maximize := metricSpec.Maximize
 
-	type fanCandidateResult struct {
-		idx          int
-		prodDel      port.DelegateAdapter
-		verDel       port.DelegateAdapter
-		verDel2      port.DelegateAdapter
-		sameModel    bool
-		workCell     port.Cell
-		hasWorkCell  bool
-		runOut       port.RunOutput
-		runnerRes    []port.RunnerResult
-		passedNames  []string
-		verOut       port.RunOutput
-		verOut2      port.RunOutput
-		ver1Passed   bool
-		ver2Passed   bool
-		quorumSplit  bool
-		verified     bool
-		tampered     []string
-		metricVal    float64
-		hasMetric    bool
-		localBlobs   map[string][]byte
-		localProv    map[string][]string
-		untainted    map[string]string
-		publishes    []port.ArtifactRecord
-		untaintedVia string
-		receiptID    string
-		err          error
-	}
-
 	stateMu.Lock()
 	for _, locIn := range append(slices.Clone(task.LocalInputs), task.ImageInputs...) {
 		if untaintedOutputs[locIn] == "" && len(localProvenance[locIn]) > 0 {
@@ -563,443 +884,41 @@ func (s *Service) runCompetitiveFanOutTask(
 	results := make([]fanCandidateResult, len(producers))
 	var wg sync.WaitGroup
 	wg.Add(len(producers))
-
 	for idx, candProd := range producers {
 		go func(slot int, prodDel port.DelegateAdapter) {
 			defer wg.Done()
-			cr := fanCandidateResult{
-				idx:        slot,
-				prodDel:    prodDel,
-				localBlobs: make(map[string][]byte),
-				localProv:  make(map[string][]string),
-				untainted:  make(map[string]string),
-			}
-
-			// Pick a cross-model verifier for this candidate producer!
-			verDel := defaultVer
-			sameModel := prodDel.ModelFamily() == verDel.ModelFamily()
-			if sameModel && !opts.AllowSameModelVerify {
-				if alt, found := s.pickCrossModelVerifier(runCtx, task.Zone, prodDel.ModelFamily()); found {
-					verDel = alt
-					sameModel = false
-				} else {
-					cr.err = fmt.Errorf("%w: fan_out candidate=%s(%s)", ErrSameModelForbidden, prodDel.Name(), prodDel.ModelFamily())
-					results[slot] = cr
-					return
-				}
-			}
-			cr.verDel = verDel
-			cr.sameModel = sameModel
-
-			fanTaskID := fmt.Sprintf("%s-fan%d", task.TaskID, slot+1)
-			wc, cErr := s.createTaskWorkCell(runCtx, repoID, p.CaseID, fanTaskID, task.Zone, opts.TargetBranch)
-			if cErr != nil {
-				cr.err = cErr
-				results[slot] = cr
-				return
-			}
-			cr.workCell = wc
-			cr.hasWorkCell = true
-
-			var staged []string
-			for _, inURI := range task.HubInputs {
-				content, rec, rErr := s.artifacts.ReadContent(runCtx, task.Zone, inURI)
-				if rErr != nil {
-					cr.err = rErr
-					results[slot] = cr
-					return
-				}
-				inRel := filepath.Join("scratch", "hub_inputs", sanitizeArtifactFilename(inURI))
-				inFull := filepath.Join(wc.Path, inRel)
-				if mkErr := os.MkdirAll(filepath.Dir(inFull), 0o700); mkErr != nil {
-					cr.err = mkErr
-					results[slot] = cr
-					return
-				}
-				if len(content) == 0 {
-					content, _ = json.Marshal(rec)
-				}
-				if wrErr := os.WriteFile(inFull, content, 0o600); wrErr != nil {
-					cr.err = wrErr
-					results[slot] = cr
-					return
-				}
-				staged = append(staged, fmt.Sprintf("%s -> %s", inURI, filepath.ToSlash(inRel)))
-			}
-
-			stateMu.Lock()
-			allLocalAndImages := append(slices.Clone(task.LocalInputs), task.ImageInputs...)
-			for _, locIn := range allLocalAndImages {
-				if data, ok := localScratchBlobs[locIn]; ok {
-					dst := filepath.Join(wc.Path, filepath.FromSlash(locIn))
-					_ = os.MkdirAll(filepath.Dir(dst), 0o700)
-					_ = os.WriteFile(dst, data, 0o600)
-					staged = append(staged, locIn)
-				}
-			}
-			combinedLineage := combineLineage(task.HubInputs, allLocalAndImages, localProvenance, untaintedOutputs)
-			stateMu.Unlock()
-
-			protectedBefore := snapshotProtectedCellPaths(wc.Path)
-			if !task.AllowProtectedPaths && hasProtectedSnapshotError(protectedBefore) {
-				cr.tampered = []string{"__snapshot_error__"}
-				cr.err = fmt.Errorf("%w: failed to snapshot protected cell paths before fan_out task %s", ErrProtectedPathTampered, task.TaskID)
-				results[slot] = cr
-				return
-			}
-			seatEP, epErr := s.resolveSeatEndpoint(task.Zone, seat.EndpointProfile)
-			if epErr != nil {
-				cr.err = epErr
-				results[slot] = cr
-				return
-			}
-
-			modeLabel := "execute"
-			if task.Mode == pact.ModeConsultExtractOnly {
-				modeLabel = "consult_extract"
-			}
-			reqSummary := strings.TrimSpace(task.Handoff.AnswerAs)
-			if reqSummary == "" {
-				reqSummary = task.TaskID
-			}
-			reqSummary = fmt.Sprintf("[후보 %d/%d %s] %s", slot+1, len(producers), prodDel.Name(), reqSummary)
-			var runID string
-			var runOut port.RunOutput
-			ownedRunIDs := make(map[string]struct{})
-			defer s.releaseSteeringLoopRuns(ownedRunIDs)
-			for candTurn := 0; ; candTurn++ {
-				runID = fmt.Sprintf("%s-%s-fan%d", p.CaseID, task.TaskID, slot+1)
-				if candTurn > 0 {
-					runID = fmt.Sprintf("%s-%s-fan%d-n%d", p.CaseID, task.TaskID, slot+1, candTurn)
-				}
-				ownedRunIDs[runID] = struct{}{}
-				s.registerSteeringLoopRun(runID)
-				claimedSteer, _ := s.claimPendingCaseSteering(p.CaseID, seat.Zone, seat.SeatID, task.SessionID, runID, ownedRunIDs)
-				turnRecall := recallPrompt
-				if claimedSteer != "" {
-					if turnRecall != "" {
-						turnRecall = claimedSteer + "\n\n" + turnRecall
-					} else {
-						turnRecall = claimedSteer
-					}
-				}
-				reqPromptText := fmt.Sprintf("Task: %s [fan_out %d/%d, delegate=%s, metric=%s]\nAnswerAs: %s\nSoThat: %s",
-					task.TaskID, slot+1, len(producers), prodDel.Name(), task.WinnerMetric, task.Handoff.AnswerAs, task.Handoff.SoThat)
-				if strings.TrimSpace(turnRecall) != "" {
-					reqPromptText += "\n" + strings.TrimSpace(turnRecall)
-				}
-
-				candCtx, finishCandRun := s.registerActiveRun(runCtx, ActiveRunInfo{
-					RunID:          runID,
-					CaseID:         p.CaseID,
-					TaskID:         task.TaskID,
-					SeatID:         seat.SeatID,
-					SessionID:      task.SessionID,
-					Delegate:       prodDel.Name(),
-					Zone:           effectiveVisibilityZone(p.Zone, task.Zone),
-					Mode:           modeLabel,
-					RequestSummary: reqSummary,
-					RequestPrompt:  reqPromptText,
-				})
-				var turnOut port.RunOutput
-				var rErr error
-				if task.Mode == pact.ModeConsultExtractOnly {
-					consultSchema := extractSchemaPath
-					for _, vc := range task.VerifyCmds {
-						if relS, ok := vc.Args["schema"].(string); ok && strings.TrimSpace(relS) != "" {
-							cand := filepath.Join(wc.Path, filepath.FromSlash(relS))
-							if _, stErr := os.Stat(cand); stErr == nil {
-								consultSchema = cand
-								break
-							}
-						}
-					}
-					prompt := fmt.Sprintf("Task %s (%s) [fan_out candidate %d/%d]\nInputs: %s\nAnswerAs: %s\nWinnerMetric: %s\nNonGoals: %s",
-						task.TaskID, task.Seat, slot+1, len(producers), strings.Join(staged, ", "),
-						task.Handoff.AnswerAs, task.WinnerMetric, strings.Join(task.NonGoals, "; "))
-					if turnRecall != "" {
-						prompt += "\n\n" + turnRecall
-					}
-					turnOut, rErr = prodDel.Consult(candCtx, port.ConsultRequest{
-						StartDir: seat.StartDir, SeatID: seat.SeatID, SessionID: task.SessionID,
-						RunID: runID, Workdir: wc.Path, Zone: task.Zone, Prompt: prompt,
-						ImagePaths: slices.Clone(task.ImageInputs),
-						JSONSchema: consultSchema, Endpoint: seatEP, Model: seat.Model,
-						OnOutput: func(chunk string) { s.UpdateActiveRunOutput(runID, chunk) },
-					})
-					if rErr == nil && len(task.LocalOutputs) > 0 {
-						outFile := filepath.Join(wc.Path, filepath.FromSlash(task.LocalOutputs[0]))
-						if mkErr := os.MkdirAll(filepath.Dir(outFile), 0o700); mkErr != nil {
-							rErr = mkErr
-						} else {
-							rErr = os.WriteFile(outFile, []byte(turnOut.Text), 0o600)
-						}
-					}
-				} else {
-					var proj *pact.ProjectedTaskSpec
-					if task.Zone == zone.Open {
-						pr, prErr := pact.ProjectForOpenTask(p, task.TaskID)
-						if prErr != nil {
-							finishCandRun()
-							cr.err = prErr
-							results[slot] = cr
-							return
-						}
-						proj = &pr
-					}
-					turnOut, rErr = prodDel.Execute(candCtx, port.ExecuteRequest{
-						StartDir: seat.StartDir,
-						RunID:    runID, CellPath: wc.Path, Zone: task.Zone, Task: task,
-						ImagePaths:    slices.Clone(task.ImageInputs),
-						ProjectedSpec: proj, RecallContext: turnRecall, Endpoint: seatEP, Model: seat.Model,
-						OnOutput: func(chunk string) { s.UpdateActiveRunOutput(runID, chunk) },
-					})
-				}
-				candInterrupted := isInterrupted(candCtx, runCtx)
-				liveCandTail := s.ActiveRunOutputSnapshot(runID)
-
-				turnStatus := "completed"
-				turnExcerpt := strings.TrimSpace(turnOut.Text)
-				if turnExcerpt == "" {
-					turnExcerpt = strings.TrimSpace(liveCandTail)
-				}
-				if candInterrupted || errors.Is(rErr, ErrManagerInterrupted) {
-					turnStatus = "interrupted"
-				} else if rErr != nil {
-					turnStatus = "failed"
-					if turnExcerpt == "" {
-						turnExcerpt = rErr.Error()
-					}
-				}
-				_ = s.RecordCaseAgentOutput(p.Zone, CaseAgentOutputEntry{
-					RunID:          runID,
-					CaseID:         p.CaseID,
-					TaskID:         task.TaskID,
-					SeatID:         seat.SeatID,
-					SessionID:      task.SessionID,
-					Delegate:       prodDel.Name(),
-					Zone:           task.Zone,
-					Mode:           modeLabel,
-					Status:         turnStatus,
-					RequestSummary: reqSummary,
-					RequestPrompt:  reqPromptText,
-					Excerpt:        turnExcerpt,
-					TokensUsed:     turnOut.TokensUsed,
-					DurationMS:     turnOut.DurationMS,
-				})
-				if rErr == nil && !candInterrupted {
-					s.markCaseSteeringApplied(p.CaseID, seat.Zone, runID)
-				}
-				finishCandRun()
-
-				runOut.Text = turnOut.Text
-				runOut.ModelFamily = turnOut.ModelFamily
-				runOut.NeedsUserInput = turnOut.NeedsUserInput
-				runOut.QuestionText = turnOut.QuestionText
-				runOut.TokensUsed += turnOut.TokensUsed
-				runOut.DurationMS += turnOut.DurationMS
-				if turnOut.CacheUsage != nil {
-					runOut.CacheUsage = turnOut.CacheUsage
-				}
-
-				cr.runOut = runOut
-				if candInterrupted || errors.Is(rErr, ErrManagerInterrupted) {
-					cr.err = ErrManagerInterrupted
-					results[slot] = cr
-					return
-				}
-				if rErr != nil {
-					cr.err = rErr
-					results[slot] = cr
-					return
-				}
-				if !runOut.NeedsUserInput && candTurn < maxFollowUpNudgeTurns && s.hasPendingCaseSteering(p.CaseID, seat.Zone, seat.SeatID, task.SessionID, ownedRunIDs) {
-					continue
-				}
-				break
-			}
-			s.releaseSteeringLoopRuns(ownedRunIDs)
-
-			if !task.AllowProtectedPaths {
-				if tampered := diffProtectedCellPaths(wc.Path, protectedBefore); len(tampered) > 0 {
-					cr.tampered = tampered
-					cr.err = fmt.Errorf("%w: %s", ErrProtectedPathTampered, strings.Join(tampered, ", "))
-					results[slot] = cr
-					return
-				}
-			}
-
-			// Read local outputs BEFORE CommitWorkCell removes `scratch/`!
-			receiptID := fmt.Sprintf("gate_%s_%s_fan%d_%x", p.CaseID, task.TaskID, slot+1, time.Now().UTC().UnixNano())
-			cr.receiptID = receiptID
-			if task.Mode == pact.ModeConsultExtractOnly && hasStrictExtractRunner(task) {
-				cr.untaintedVia = zone.UntaintStrictExtractPrefix + receiptID
-			}
-			for _, locOut := range task.LocalOutputs {
-				if b, rdErr := os.ReadFile(filepath.Join(wc.Path, filepath.FromSlash(locOut))); rdErr == nil {
-					cr.localBlobs[locOut] = b
-				}
-				if cr.untaintedVia != "" {
-					cr.untainted[locOut] = cr.untaintedVia
-				}
-				cr.localProv[locOut] = combinedLineage
-			}
-
-			if task.Mode == pact.ModeCellExecute && wc.RepoBacked {
-				_ = os.RemoveAll(filepath.Join(wc.Path, "scratch"))
-				wc, _, cErr = s.cells.CommitWorkCell(runCtx, wc, fmt.Sprintf("nerv(%s): %s [fan%d:%s]", p.CaseID, task.TaskID, slot+1, prodDel.Name()))
-				if cErr != nil {
-					cr.err = cErr
-					results[slot] = cr
-					return
-				}
-				cr.workCell = wc
-			}
-
-			vcCell, vErr := s.cells.CreateVerifyCell(runCtx, wc)
-			if vErr != nil {
-				cr.err = vErr
-				results[slot] = cr
-				return
-			}
-			runnerRes, rcErr := s.runners.RunTaskChecks(runCtx, vcCell.Path, task)
-			if isInterrupted(nil, runCtx) {
-				_ = s.cells.Cleanup(context.Background(), vcCell)
-				cr.err = ErrManagerInterrupted
-				results[slot] = cr
-				return
-			}
-			cr.runnerRes = runnerRes
-			allPassed := rcErr == nil && len(runnerRes) == len(task.VerifyCmds)
-			for _, rr := range runnerRes {
-				if !rr.Passed {
-					allPassed = false
-				} else {
-					cr.passedNames = append(cr.passedNames, rr.RunnerID)
-				}
-			}
-			if allPassed {
-				verEP := s.defaultZoneEndpoint(task.Zone)
-				verRunID := runID + "-verify"
-				verPrompt := fmt.Sprintf("Verify task %s fan_out candidate %d", task.TaskID, slot+1)
-				verReqSummary := fmt.Sprintf("검증 관문 심사 (%s fan%d)", task.TaskID, slot+1)
-				verCtx, finishVerRun := s.registerActiveRun(runCtx, ActiveRunInfo{
-					RunID:          verRunID,
-					CaseID:         p.CaseID,
-					TaskID:         task.TaskID,
-					SeatID:         seat.SeatID,
-					Delegate:       verDel.Name(),
-					Zone:           effectiveVisibilityZone(p.Zone, task.Zone),
-					Mode:           "verify",
-					RequestSummary: verReqSummary,
-					RequestPrompt:  verPrompt,
-				})
-				verOut, vfErr := verDel.Verify(verCtx, port.VerifyRequest{
-					RunID: verRunID, VerifyCellPath: vcCell.Path, Zone: task.Zone,
-					SchemaPath: verdictSchemaPath, Prompt: verPrompt,
-					Endpoint: verEP,
-					OnOutput: func(chunk string) { s.UpdateActiveRunOutput(verRunID, chunk) },
-				})
-				verInterrupted := isInterrupted(verCtx, runCtx)
-				s.recordVerifierTurnOutput(p.Zone, p.CaseID, task.TaskID, seat.SeatID, verDel.Name(), task.Zone, verRunID, verReqSummary, verPrompt, verOut, vfErr, verInterrupted)
-				finishVerRun()
-				if verInterrupted || errors.Is(vfErr, ErrManagerInterrupted) {
-					_ = s.cells.Cleanup(context.Background(), vcCell)
-					cr.err = ErrManagerInterrupted
-					results[slot] = cr
-					return
-				}
-				cr.verOut = verOut
-				valid1 := vfErr == nil && verOut.Verdict != nil
-				pass1 := valid1 && verOut.Verdict.Passed
-				cr.ver1Passed = pass1
-				if task.VerifyQuorum == 2 {
-					verDel2, v2SelErr := s.selectSecondVerifier(prodDel, verDel)
-					if v2SelErr != nil {
-						cr.err = v2SelErr
-					} else {
-						cr.verDel2 = verDel2
-						vcCell2, vc2Err := s.cells.CreateVerifyCell(runCtx, wc)
-						if vc2Err != nil {
-							cr.err = vc2Err
-						} else {
-							ver2RunID := runID + "-verify2"
-							ver2Prompt := fmt.Sprintf("Independent quorum verify #2 for task %s fan_out candidate %d", task.TaskID, slot+1)
-							ver2ReqSummary := fmt.Sprintf("검증 관문 2차 심사 (%s fan%d)", task.TaskID, slot+1)
-							ver2Ctx, finishVer2Run := s.registerActiveRun(runCtx, ActiveRunInfo{
-								RunID:          ver2RunID,
-								CaseID:         p.CaseID,
-								TaskID:         task.TaskID,
-								SeatID:         seat.SeatID,
-								Delegate:       verDel2.Name(),
-								Zone:           effectiveVisibilityZone(p.Zone, task.Zone),
-								Mode:           "verify",
-								RequestSummary: ver2ReqSummary,
-								RequestPrompt:  ver2Prompt,
-							})
-							verOut2, vfErr2 := verDel2.Verify(ver2Ctx, port.VerifyRequest{
-								RunID: ver2RunID, VerifyCellPath: vcCell2.Path, Zone: task.Zone,
-								SchemaPath: verdictSchemaPath, Prompt: ver2Prompt,
-								Endpoint: verEP,
-								OnOutput: func(chunk string) { s.UpdateActiveRunOutput(ver2RunID, chunk) },
-							})
-							ver2Interrupted := isInterrupted(ver2Ctx, runCtx)
-							s.recordVerifierTurnOutput(p.Zone, p.CaseID, task.TaskID, seat.SeatID, verDel2.Name(), task.Zone, ver2RunID, ver2ReqSummary, ver2Prompt, verOut2, vfErr2, ver2Interrupted)
-							finishVer2Run()
-							_ = s.cells.Cleanup(context.Background(), vcCell2)
-							if ver2Interrupted || errors.Is(vfErr2, ErrManagerInterrupted) {
-								_ = s.cells.Cleanup(context.Background(), vcCell)
-								cr.err = ErrManagerInterrupted
-								results[slot] = cr
-								return
-							}
-							cr.verOut2 = verOut2
-							valid2 := vfErr2 == nil && verOut2.Verdict != nil
-							pass2 := valid2 && verOut2.Verdict.Passed
-							cr.ver2Passed = pass2
-							if valid1 && valid2 {
-								if pass1 && pass2 {
-									cr.verified = true
-								} else if pass1 != pass2 {
-									cr.quorumSplit = true
-								}
-							} else if vfErr != nil {
-								cr.err = vfErr
-							} else if vfErr2 != nil {
-								cr.err = vfErr2
-							}
-						}
-					}
-				} else if pass1 {
-					cr.verified = true
-				}
-			}
-			_ = s.cells.Cleanup(context.Background(), vcCell)
-
-			if cr.verified || cr.quorumSplit {
-				for _, pubURI := range task.PublishArtifacts {
-					baseURI, ver := parseArtifactVersion(pubURI)
-					relPath := filepath.Join("artifacts", baseURI, fmt.Sprintf("v%d", ver), "output.json")
-					payloadBytes, _ := os.ReadFile(filepath.Join(wc.Path, relPath))
-					cr.publishes = append(cr.publishes, port.ArtifactRecord{
-						ArtifactURI: baseURI, Version: ver, SHA256: sha256Hex(payloadBytes),
-						Title: task.Handoff.AnswerAs, Kind: "structured_json", Canonical: true,
-						ProducerSeat: seat.SeatID, ProducerArchetype: string(seat.ArchetypeID),
-						SourceCaseID: p.CaseID, OriginZone: task.Zone, ExternalSourced: task.Zone == zone.Open,
-						UntaintedVia: cr.untaintedVia, DerivedFrom: combinedLineage, Content: string(payloadBytes),
-						GateReceipt: port.GateReceipt{
-							ReceiptID: cr.receiptID, PlaybookID: task.PlaybookID, RunnersPassed: cr.passedNames,
-							ProducerDelegate: prodDel.Name(), ProducerModelFamily: prodDel.ModelFamily(),
-							VerifierDelegate: verDel.Name(), VerifierModelFamily: verDel.ModelFamily(),
-							SameModelVerified: sameModel,
-						},
-					})
-				}
-			}
-			results[slot] = cr
+			results[slot] = s.runFanOutCandidate(fanOutCandidateParams{
+				runCtx:            runCtx,
+				isInterrupted:     isInterrupted,
+				p:                 p,
+				task:              task,
+				seat:              seat,
+				repoID:            repoID,
+				slot:              slot,
+				totalProducers:    len(producers),
+				prodDel:           prodDel,
+				defaultVer:        defaultVer,
+				opts:              opts,
+				verdictSchemaPath: verdictSchemaPath,
+				extractSchemaPath: extractSchemaPath,
+				recallPrompt:      recallPrompt,
+				taintedMap:        taintedMap,
+				stateMu:           stateMu,
+				localScratchBlobs: localScratchBlobs,
+				localProvenance:   localProvenance,
+				untaintedOutputs:  untaintedOutputs,
+			})
 		}(idx, candProd)
 	}
 	wg.Wait()
+
+	cleanupAll := func(ctx context.Context) {
+		for _, cr := range results {
+			if cr.hasWorkCell {
+				_ = s.cells.Cleanup(ctx, cr.workCell)
+			}
+		}
+	}
 
 	fanInterrupted := isInterrupted(nil, runCtx)
 	if !fanInterrupted {
@@ -1011,85 +930,28 @@ func (s *Service) runCompetitiveFanOutTask(
 		}
 	}
 	if fanInterrupted {
-		for _, cr := range results {
-			if cr.hasWorkCell {
-				_ = s.cells.Cleanup(context.Background(), cr.workCell)
-			}
-		}
+		cleanupAll(context.Background())
 		return waveTaskOutcome{}, ErrManagerInterrupted
 	}
 	if runCtx.Err() != nil {
-		for _, cr := range results {
-			if cr.hasWorkCell {
-				_ = s.cells.Cleanup(context.Background(), cr.workCell)
-			}
-		}
+		cleanupAll(context.Background())
 		return waveTaskOutcome{}, runCtx.Err()
 	}
 
-	// Resolve ONE authoritative metric source across ALL candidates so producer outputs NEVER override runner measurements
-	// and candidates are NEVER compared across different sources!
-	resolvedSpec := metricSpec
-	if resolvedSpec.Source == pact.MetricSourceAuto {
-		runnerProbe := pact.WinnerMetricSpec{Source: pact.MetricSourceRunner, Key: resolvedSpec.Key, Maximize: resolvedSpec.Maximize}
-		anyRunnerMeasured := false
-		for _, cr := range results {
-			if cr.verified || cr.quorumSplit {
-				if _, ok := extractMetricFromSource(runnerProbe, nil, nil, cr.runnerRes); ok {
-					anyRunnerMeasured = true
-					break
-				}
-			}
-		}
-		switch {
-		case anyRunnerMeasured:
-			resolvedSpec.Source = pact.MetricSourceRunner
-		case len(task.LocalOutputs) > 0:
-			resolvedSpec.Source = pact.MetricSourceLocalOutput
-			resolvedSpec.Selector = task.LocalOutputs[0]
-		case len(task.PublishArtifacts) > 0:
-			resolvedSpec.Source = pact.MetricSourceArtifact
-			resolvedSpec.Selector = task.PublishArtifacts[0]
-		default:
-			resolvedSpec.Source = pact.MetricSourceRunner
-		}
-	}
-	for i := range results {
-		if results[i].verified || results[i].quorumSplit {
-			if val, ok := extractMetricFromSource(resolvedSpec, results[i].localBlobs, results[i].publishes, results[i].runnerRes); ok {
-				results[i].metricVal = val
-				results[i].hasMetric = true
-			}
-		}
-	}
+	// Resolve ONE authoritative metric source across ALL candidates.
+	resolvedSpec := resolveFanOutMetrics(metricSpec, task, results)
 
-	// Security invariant: if ANY fan_out candidate tampered with protected paths, clean up all cells and abort immediately!
+	// Security invariant: if ANY fan_out candidate tampered with protected paths, clean up all cells and abort immediately.
 	for _, cr := range results {
 		if len(cr.tampered) > 0 || errors.Is(cr.err, ErrProtectedPathTampered) {
-			for _, c := range results {
-				if c.hasWorkCell {
-					_ = s.cells.Cleanup(runCtx, c.workCell)
-				}
-			}
-			gateData, _ := json.Marshal(map[string]any{
-				"receipt_id":        fmt.Sprintf("gate_tamper_%s_%s_%x", p.CaseID, task.TaskID, time.Now().UTC().UnixNano()),
-				"scope":             "task",
-				"task_id":           task.TaskID,
-				"passed":            false,
-				"reason":            "protected_path_tampered",
-				"tampered_paths":    cr.tampered,
-				"producer_delegate": cr.prodDel.Name(),
-			})
-			_, _ = s.store.AppendCase(runCtx, p.CaseID, ledger.Event{
-				Type: ledger.GateEvaluated, CaseID: p.CaseID, Zone: p.Zone,
-				Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: gateData,
-			})
+			cleanupAll(runCtx)
+			s.appendProtectedPathTamperGateEvent(runCtx, p, task.TaskID, cr.prodDel.Name(), cr.tampered)
 			return waveTaskOutcome{}, fmt.Errorf("%w: task %s candidate %s modified %s",
 				ErrProtectedPathTampered, task.TaskID, cr.prodDel.Name(), strings.Join(cr.tampered, ", "))
 		}
 	}
 
-	// Record `cell.completed` for every executed candidate (accurate token & Appetite compute accounting) and pick the quantitative winner!
+	// Record `cell.completed` for every executed candidate and pick the quantitative winner.
 	winnerIdx := -1
 	bestSplitIdx := -1
 	var sumMinutesUsed int
@@ -1100,20 +962,7 @@ func (s *Service) runCompetitiveFanOutTask(
 			sumMinutesUsed += int((cr.runOut.DurationMS + 59999) / 60000)
 		}
 		if cr.hasWorkCell && cr.runOut.TokensUsed >= 0 && (cr.err == nil || cr.quorumSplit) {
-			cellBytes, _ := json.Marshal(map[string]any{
-				"task_id":       task.TaskID,
-				"seat":          task.Seat,
-				"task_class":    task.TaskClass,
-				"mode":          task.Mode,
-				"delegate":      cr.prodDel.Name(),
-				"model_family":  cr.prodDel.ModelFamily(),
-				"duration_ms":   cr.runOut.DurationMS,
-				"tokens_used":   cr.runOut.TokensUsed,
-				"cache_usage":   cr.runOut.CacheUsage,
-				"untainted_via": cr.untaintedVia,
-				"fan_out_slot":  i + 1,
-				"interrupted":   false,
-			})
+			cellBytes := buildCellCompletedPayload(task, cr.prodDel, cr.runOut, cr.untaintedVia, i+1)
 			_, _ = s.store.AppendCase(runCtx, p.CaseID, ledger.Event{
 				Type: ledger.CellCompleted, CaseID: p.CaseID, Zone: p.Zone,
 				Actor: ledger.Actor{Kind: "seat", ID: task.Seat}, Data: cellBytes,
@@ -1150,7 +999,7 @@ func (s *Service) runCompetitiveFanOutTask(
 	}
 
 	// If `verify_quorum == 2` produced a 1:1 split on the only candidate (or on a candidate outperforming any 2/2 winner),
-	// do NOT silently bypass quorum — escalate to `contest` so the manager arbitrates!
+	// escalate to `contest` so the manager arbitrates.
 	escalateSplit := bestSplitIdx != -1 && (winnerIdx == -1 ||
 		(results[bestSplitIdx].hasMetric && ((maximize && results[bestSplitIdx].metricVal > results[winnerIdx].metricVal) ||
 			(!maximize && results[bestSplitIdx].metricVal < results[winnerIdx].metricVal))))
@@ -1158,46 +1007,21 @@ func (s *Service) runCompetitiveFanOutTask(
 		sp := results[bestSplitIdx]
 		decID := fmt.Sprintf("dec_contest_%s_%s", p.CaseID, task.TaskID)
 		candSHA := computeCandidateOutputSHA256(pactDigest, task.TaskID, sp.workCell, sp.localBlobs, sp.publishes)
-		splitGateBytes, _ := json.Marshal(map[string]any{
-			"receipt_id":                   sp.receiptID,
-			"pact_sha256":                  pactDigest,
-			"scope":                        "task",
-			"task_id":                      task.TaskID,
-			"repo_id":                      sp.workCell.RepoID,
-			"base_sha":                     sp.workCell.BaseSHA,
-			"head_sha":                     sp.workCell.HeadSHA,
-			"untainted_via":                sp.untaintedVia,
-			"passed":                       false,
-			"fan_out":                      len(producers),
-			"reason":                       "verify_quorum_split",
-			"contest_decision_id":          decID,
-			"candidate_sha256":             candSHA,
-			"runner_results":               sp.runnerRes,
-			"producer_delegate":            sp.prodDel.Name(),
-			"producer_model_family":        sp.prodDel.ModelFamily(),
-			"verifier_delegate":            sp.verDel.Name(),
-			"verifier_model_family":        sp.verDel.ModelFamily(),
-			"second_verifier_delegate":     sp.verDel2.Name(),
-			"second_verifier_model_family": sp.verDel2.ModelFamily(),
-			"same_model_verified":          sp.sameModel,
-			"local_outputs":                sp.localBlobs,
-			"local_provenance":             sp.localProv,
-			"pending_publishes":            sp.publishes,
-		})
+		splitGateBytes := buildQuorumSplitGatePayload(
+			sp.receiptID, pactDigest, task.TaskID, sp.workCell, sp.untaintedVia, decID, candSHA,
+			sp.runnerRes, sp.prodDel, sp.verDel, sp.verDel2, sp.sameModel,
+			sp.localBlobs, sp.localProv, sp.publishes, len(producers),
+		)
 		_, _ = s.store.AppendCase(runCtx, p.CaseID, ledger.Event{
 			Type: ledger.GateEvaluated, CaseID: p.CaseID, Zone: p.Zone,
 			Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: splitGateBytes,
 		})
 		splitErr := s.escalateVerifySplitContest(runCtx, p, task, decID, candSHA, sp.verDel, sp.verOut, sp.ver1Passed, sp.verDel2, sp.verOut2, sp.ver2Passed)
-		for _, cr := range results {
-			if cr.hasWorkCell {
-				_ = s.cells.Cleanup(runCtx, cr.workCell)
-			}
-		}
+		cleanupAll(runCtx)
 		return waveTaskOutcome{}, splitErr
 	}
 
-	// Clean up all losing/failed candidate Work Cells immediately!
+	// Clean up all losing/failed candidate Work Cells immediately.
 	for i, cr := range results {
 		if i != winnerIdx && cr.hasWorkCell {
 			_ = s.cells.Cleanup(runCtx, cr.workCell)

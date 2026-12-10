@@ -1210,94 +1210,77 @@ func (s *Service) validateAndPreparePactExecution(ctx context.Context, p pact.Pa
 	return env, schemaDir, nil
 }
 
-func (s *Service) runSinglePactTask(env *pactExecutionEnv, runCtx context.Context, task pact.Task) (waveTaskOutcome, error) {
-	p := env.p
-	c := env.c
-	opts := env.opts
-	digest := env.digest
-	seats := env.seats
-	taintedMap := env.taintedMap
-	checkpoints := env.checkpoints
-	verdictSchemaPath := env.verdictSchemaPath
-	extractSchemaPath := env.extractSchemaPath
-	isInterruptedCtx := env.isInterruptedCtx
-	stateMu := env.stateMu
-	localScratchBlobs := env.localScratchBlobs
-	localProvenance := env.localProvenance
-	untaintedOutputs := env.untaintedOutputs
-
-	seat := seats[task.Seat]
-	repoID := effectiveTaskRepoID(task, seat)
-	if err := s.validateManagedFolderRepo(seat, repoID); err != nil {
-		return waveTaskOutcome{}, err
+func (s *Service) resumeTaskFromCheckpoint(runCtx context.Context, p pact.Pact, digest string, task pact.Task, ckpt taskCheckpoint) (waveTaskOutcome, error) {
+	if !ckpt.AlreadyPassedInLedger && ckpt.ContestDecisionID != "" {
+		if err := s.appendHillMove(runCtx, p.CaseID, p.Zone, caseflow.CellRunning, caseflow.GateChecking, "contest accepted "+task.TaskID); err != nil {
+			return waveTaskOutcome{}, err
+		}
+		accPayload := map[string]any{
+			"receipt_id":            fmt.Sprintf("gate_%s_%s_contest_%x", p.CaseID, task.TaskID, time.Now().UTC().UnixNano()),
+			"pact_sha256":           digest,
+			"scope":                 "task",
+			"task_id":               task.TaskID,
+			"repo_id":               ckpt.RepoID,
+			"base_sha":              ckpt.BaseSHA,
+			"head_sha":              ckpt.HeadSHA,
+			"untainted_via":         ckpt.UntaintedVia,
+			"passed":                true,
+			"reason":                "contest_accepted",
+			"contest_decision_id":   ckpt.ContestDecisionID,
+			"runner_results":        ckpt.RunnerResults,
+			"producer_delegate":     ckpt.ProducerDelegate,
+			"producer_model_family": ckpt.ProducerModelFamily,
+			"verifier_delegate":     ckpt.VerifierDelegate,
+			"verifier_model_family": ckpt.VerifierModelFamily,
+			"local_outputs":         ckpt.LocalOutputs,
+			"local_provenance":      ckpt.LocalProvenance,
+			"pending_publishes":     ckpt.PendingPublishes,
+		}
+		accBytes, _ := json.Marshal(accPayload)
+		if _, err := s.store.AppendCase(runCtx, p.CaseID, ledger.Event{
+			Type: ledger.GateEvaluated, CaseID: p.CaseID, Zone: p.Zone,
+			Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: accBytes,
+		}); err != nil {
+			return waveTaskOutcome{}, err
+		}
 	}
-
-	// 0. Idempotent Checkpoint Resume: if this exact (pact_sha256, task_id) already passed its Gate
-	//    in an earlier interrupted run (or had a verify_quorum=2 split verdict explicitly accepted via
-	//    `accept_task_output`), restore its outputs/commit SHA without re-running the Delegate!
-	if ckpt, ok := checkpoints[task.TaskID]; ok {
-		if !ckpt.AlreadyPassedInLedger && ckpt.ContestDecisionID != "" {
-			if err := s.appendHillMove(runCtx, p.CaseID, p.Zone, caseflow.CellRunning, caseflow.GateChecking, "contest accepted "+task.TaskID); err != nil {
-				return waveTaskOutcome{}, err
-			}
-			accPayload := map[string]any{
-				"receipt_id":            fmt.Sprintf("gate_%s_%s_contest_%x", p.CaseID, task.TaskID, time.Now().UTC().UnixNano()),
-				"pact_sha256":           digest,
-				"scope":                 "task",
-				"task_id":               task.TaskID,
-				"repo_id":               ckpt.RepoID,
-				"base_sha":              ckpt.BaseSHA,
-				"head_sha":              ckpt.HeadSHA,
-				"untainted_via":         ckpt.UntaintedVia,
-				"passed":                true,
-				"reason":                "contest_accepted",
-				"contest_decision_id":   ckpt.ContestDecisionID,
-				"runner_results":        ckpt.RunnerResults,
-				"producer_delegate":     ckpt.ProducerDelegate,
-				"producer_model_family": ckpt.ProducerModelFamily,
-				"verifier_delegate":     ckpt.VerifierDelegate,
-				"verifier_model_family": ckpt.VerifierModelFamily,
-				"local_outputs":         ckpt.LocalOutputs,
-				"local_provenance":      ckpt.LocalProvenance,
-				"pending_publishes":     ckpt.PendingPublishes,
-			}
-			accBytes, _ := json.Marshal(accPayload)
-			if _, err := s.store.AppendCase(runCtx, p.CaseID, ledger.Event{
-				Type: ledger.GateEvaluated, CaseID: p.CaseID, Zone: p.Zone,
-				Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: accBytes,
-			}); err != nil {
-				return waveTaskOutcome{}, err
-			}
-		}
-		out := waveTaskOutcome{
-			task:       task,
-			resumed:    true,
-			localBlobs: ckpt.LocalOutputs,
-			localProv:  ckpt.LocalProvenance,
-			untainted:  make(map[string]string),
-			publishes:  ckpt.PendingPublishes,
-		}
-		if ckpt.UntaintedVia != "" {
-			for _, locOut := range task.LocalOutputs {
-				out.untainted[locOut] = ckpt.UntaintedVia
-			}
-		}
-		if task.Mode == pact.ModeCellExecute && task.Zone == zone.Secure && ckpt.HeadSHA != "" {
-			restoredCell := port.Cell{
-				ID:         "resumed-" + task.TaskID,
-				Kind:       port.CellWork,
-				Zone:       zone.Secure,
-				RepoID:     ckpt.RepoID,
-				BaseSHA:    ckpt.BaseSHA,
-				HeadSHA:    ckpt.HeadSHA,
-				RepoBacked: true,
-			}
-			out.workCell = &restoredCell
-		}
-		return out, nil
+	out := waveTaskOutcome{
+		task:       task,
+		resumed:    true,
+		localBlobs: ckpt.LocalOutputs,
+		localProv:  ckpt.LocalProvenance,
+		untainted:  make(map[string]string),
+		publishes:  ckpt.PendingPublishes,
 	}
+	if ckpt.UntaintedVia != "" {
+		for _, locOut := range task.LocalOutputs {
+			out.untainted[locOut] = ckpt.UntaintedVia
+		}
+	}
+	if task.Mode == pact.ModeCellExecute && task.Zone == zone.Secure && ckpt.HeadSHA != "" {
+		restoredCell := port.Cell{
+			ID:         "resumed-" + task.TaskID,
+			Kind:       port.CellWork,
+			Zone:       zone.Secure,
+			RepoID:     ckpt.RepoID,
+			BaseSHA:    ckpt.BaseSHA,
+			HeadSHA:    ckpt.HeadSHA,
+			RepoBacked: true,
+		}
+		out.workCell = &restoredCell
+	}
+	return out, nil
+}
 
-	// Resolve active producer delegate (including Seat hot-swap or failover decision).
+type resolvedTaskDelegates struct {
+	activeDelegateName string
+	prodDel            port.DelegateAdapter
+	verDel             port.DelegateAdapter
+	sameModel          bool
+	rotatedVerifier    string
+}
+
+func (s *Service) resolveTaskDelegates(runCtx context.Context, p pact.Pact, c *caseflow.Case, task pact.Task, seat archetype.Seat, opts ExecuteOptions) (resolvedTaskDelegates, error) {
 	activeDelegateName := task.Delegate
 	if seat.Delegate != "" && seat.Delegate != task.Delegate {
 		activeDelegateName = seat.Delegate
@@ -1309,10 +1292,10 @@ func (s *Service) runSinglePactTask(env *pactExecutionEnv, runCtx context.Contex
 	}
 	prodDel, ok := s.delegates[activeDelegateName]
 	if !ok {
-		return waveTaskOutcome{}, fmt.Errorf("delegate %q is not registered", activeDelegateName)
+		return resolvedTaskDelegates{}, fmt.Errorf("delegate %q is not registered", activeDelegateName)
 	}
 	if err := s.validateTaskDelegateForSeat(task, seat, activeDelegateName); err != nil {
-		return waveTaskOutcome{}, err
+		return resolvedTaskDelegates{}, err
 	}
 
 	explicitVer := opts.VerifierByTask[task.TaskID]
@@ -1327,10 +1310,9 @@ func (s *Service) runSinglePactTask(env *pactExecutionEnv, runCtx context.Contex
 	}
 	verDel, ok := s.delegates[verName]
 	if !ok {
-		return waveTaskOutcome{}, fmt.Errorf("verifier delegate %q is not registered", verName)
+		return resolvedTaskDelegates{}, fmt.Errorf("verifier delegate %q is not registered", verName)
 	}
 
-	// Cross-Model Gate with automatic Verifier Rotation when failover or AutoRotateVerifier caused a collision!
 	var rotatedVerifier string
 	sameModel := prodDel.ModelFamily() == verDel.ModelFamily()
 	if sameModel && !opts.AllowSameModelVerify {
@@ -1343,20 +1325,27 @@ func (s *Service) runSinglePactTask(env *pactExecutionEnv, runCtx context.Contex
 			}
 		}
 		if sameModel {
-			return waveTaskOutcome{}, fmt.Errorf("%w: producer=%s(%s) verifier=%s(%s)",
+			return resolvedTaskDelegates{}, fmt.Errorf("%w: producer=%s(%s) verifier=%s(%s)",
 				ErrSameModelForbidden, prodDel.Name(), prodDel.ModelFamily(), verDel.Name(), verDel.ModelFamily())
 		}
 	}
+	return resolvedTaskDelegates{
+		activeDelegateName: activeDelegateName,
+		prodDel:            prodDel,
+		verDel:             verDel,
+		sameModel:          sameModel,
+		rotatedVerifier:    rotatedVerifier,
+	}, nil
+}
 
-	// Audit cross-zone (open -> secure) artifact reads in the secure global ledger (CONTRACTS.md §1.1)
-	// and track whether any task input carries open-origin or tainted prose so Verifier summaries never launder taint into secure Dossiers!
+func (s *Service) auditTaskHubInputs(runCtx context.Context, p pact.Pact, task pact.Task, taintedMap map[string]bool) (bool, error) {
 	taskSawExternalInput := task.Zone == zone.Open
 	for _, inURI := range task.HubInputs {
 		if taintedMap[inURI] {
 			taskSawExternalInput = true
 		}
 		if rec, found, lErr := s.artifacts.Lookup(runCtx, task.Zone, inURI); lErr != nil {
-			return waveTaskOutcome{}, lErr
+			return false, lErr
 		} else if found {
 			if rec.OriginZone == zone.Open || rec.ExternalSourced {
 				taskSawExternalInput = true
@@ -1380,10 +1369,56 @@ func (s *Service) runSinglePactTask(env *pactExecutionEnv, runCtx context.Contex
 					Type: ledger.ArtifactRead, CaseID: p.CaseID, Zone: zone.Secure,
 					Actor: ledger.Actor{Kind: "seat", ID: task.Seat}, Data: readBytes,
 				}); err != nil {
-					return waveTaskOutcome{}, err
+					return false, err
 				}
 			}
 		}
+	}
+	return taskSawExternalInput, nil
+}
+
+func (s *Service) runSinglePactTask(env *pactExecutionEnv, runCtx context.Context, task pact.Task) (waveTaskOutcome, error) {
+	p := env.p
+	c := env.c
+	opts := env.opts
+	digest := env.digest
+	seats := env.seats
+	taintedMap := env.taintedMap
+	checkpoints := env.checkpoints
+	verdictSchemaPath := env.verdictSchemaPath
+	extractSchemaPath := env.extractSchemaPath
+	isInterruptedCtx := env.isInterruptedCtx
+	stateMu := env.stateMu
+	localScratchBlobs := env.localScratchBlobs
+	localProvenance := env.localProvenance
+	untaintedOutputs := env.untaintedOutputs
+
+	seat := seats[task.Seat]
+	repoID := effectiveTaskRepoID(task, seat)
+	if err := s.validateManagedFolderRepo(seat, repoID); err != nil {
+		return waveTaskOutcome{}, err
+	}
+
+	// 0. Idempotent Checkpoint Resume: restore outputs/commit SHA without re-running the Delegate.
+	if ckpt, ok := checkpoints[task.TaskID]; ok {
+		return s.resumeTaskFromCheckpoint(runCtx, p, digest, task, ckpt)
+	}
+
+	// 1. Resolve producer & cross-model verifier delegates (with seat hot-swap/failover/auto-rotation).
+	delRes, err := s.resolveTaskDelegates(runCtx, p, c, task, seat, opts)
+	if err != nil {
+		return waveTaskOutcome{}, err
+	}
+	activeDelegateName := delRes.activeDelegateName
+	prodDel := delRes.prodDel
+	verDel := delRes.verDel
+	sameModel := delRes.sameModel
+	rotatedVerifier := delRes.rotatedVerifier
+
+	// 2. Audit cross-zone (open -> secure) artifact reads and taint provenance.
+	taskSawExternalInput, err := s.auditTaskHubInputs(runCtx, p, task, taintedMap)
+	if err != nil {
+		return waveTaskOutcome{}, err
 	}
 
 	rawSessionID := strings.TrimSpace(task.SessionID)
@@ -1445,55 +1480,15 @@ func (s *Service) runSinglePactTask(env *pactExecutionEnv, runCtx context.Contex
 			return waveTaskOutcome{}, err
 		}
 
-		var stagedInputSummary []string
-		for _, inURI := range task.HubInputs {
-			content, rec, rErr := s.artifacts.ReadContent(runCtx, task.Zone, inURI)
-			if rErr != nil {
-				_ = s.cells.Cleanup(runCtx, workCell)
-				return waveTaskOutcome{}, rErr
-			}
-			inRel := filepath.Join("scratch", "hub_inputs", sanitizeArtifactFilename(inURI))
-			inFull := filepath.Join(workCell.Path, inRel)
-			if err := os.MkdirAll(filepath.Dir(inFull), 0o700); err != nil {
-				_ = s.cells.Cleanup(runCtx, workCell)
-				return waveTaskOutcome{}, err
-			}
-			if len(content) == 0 {
-				metaBytes, _ := json.Marshal(rec)
-				content = metaBytes
-			}
-			if err := os.WriteFile(inFull, content, 0o600); err != nil {
-				_ = s.cells.Cleanup(runCtx, workCell)
-				return waveTaskOutcome{}, err
-			}
-			stagedInputSummary = append(stagedInputSummary, fmt.Sprintf("%s -> %s", inURI, filepath.ToSlash(inRel)))
+		staged, stageErr := s.stageTaskCellInputs(runCtx, workCell.Path, task, taintedMap, stateMu, localScratchBlobs, localProvenance, untaintedOutputs, true)
+		if stageErr != nil {
+			_ = s.cells.Cleanup(runCtx, workCell)
+			return waveTaskOutcome{}, stageErr
 		}
-
-		stateMu.Lock()
-		for _, locIn := range append(slices.Clone(task.LocalInputs), task.ImageInputs...) {
-			if untaintedOutputs[locIn] == "" && len(localProvenance[locIn]) > 0 {
-				for _, upURI := range localProvenance[locIn] {
-					if taintedMap[upURI] {
-						taskSawExternalInput = true
-					}
-				}
-			}
-			if data, ok := localScratchBlobs[locIn]; ok {
-				dst := filepath.Join(workCell.Path, filepath.FromSlash(locIn))
-				if mkErr := os.MkdirAll(filepath.Dir(dst), 0o700); mkErr != nil {
-					stateMu.Unlock()
-					_ = s.cells.Cleanup(runCtx, workCell)
-					return waveTaskOutcome{}, mkErr
-				}
-				if wrErr := os.WriteFile(dst, data, 0o600); wrErr != nil {
-					stateMu.Unlock()
-					_ = s.cells.Cleanup(runCtx, workCell)
-					return waveTaskOutcome{}, wrErr
-				}
-				stagedInputSummary = append(stagedInputSummary, locIn)
-			}
+		if staged.sawExternal {
+			taskSawExternalInput = true
 		}
-		stateMu.Unlock()
+		stagedInputSummary := staged.summary
 
 		protectedBefore := snapshotProtectedCellPaths(workCell.Path)
 		if !task.AllowProtectedPaths && hasProtectedSnapshotError(protectedBefore) {
@@ -1541,163 +1536,64 @@ func (s *Service) runSinglePactTask(env *pactExecutionEnv, runCtx context.Contex
 			}
 			reqPromptText := strings.Join(reqPromptLines, "\n")
 
-			attemptCtx, finishAttemptRun := s.registerActiveRun(runCtx, ActiveRunInfo{
-				RunID:          runID,
-				CaseID:         p.CaseID,
-				TaskID:         task.TaskID,
-				SeatID:         seat.SeatID,
-				SessionID:      effectiveSessionID,
-				Delegate:       activeDelegateName,
-				Zone:           effectiveVisibilityZone(p.Zone, task.Zone),
-				Mode:           modeLabel,
-				RequestSummary: reqSummary,
-				RequestPrompt:  reqPromptText,
-			})
-			var turnOut port.RunOutput
+			seatEP, epErr := s.resolveSeatEndpoint(task.Zone, seat.EndpointProfile)
+			if epErr != nil {
+				_ = s.cells.Cleanup(runCtx, workCell)
+				return waveTaskOutcome{}, epErr
+			}
+			consultPrompt := ""
 			if task.Mode == pact.ModeConsultExtractOnly {
-				consultSchema := extractSchemaPath
-				for _, vc := range task.VerifyCmds {
-					if relS, ok := vc.Args["schema"].(string); ok && strings.TrimSpace(relS) != "" {
-						cand := filepath.Join(workCell.Path, filepath.FromSlash(relS))
-						if _, stErr := os.Stat(cand); stErr == nil {
-							consultSchema = cand
-							break
-						}
-					}
-				}
-				prompt := fmt.Sprintf("Task %s (%s)\nInputs: %s\nAnswerAs: %s\nNonGoals: %s",
+				consultPrompt = fmt.Sprintf("Task %s (%s)\nInputs: %s\nAnswerAs: %s\nNonGoals: %s",
 					task.TaskID, task.Seat, strings.Join(stagedInputSummary, ", "),
 					task.Handoff.AnswerAs, strings.Join(task.NonGoals, "; "))
 				if turnRecallPrompt != "" {
-					prompt += "\n\n" + turnRecallPrompt
+					consultPrompt += "\n\n" + turnRecallPrompt
 				}
-				seatEP, epErr := s.resolveSeatEndpoint(task.Zone, seat.EndpointProfile)
-				if epErr != nil {
-					finishAttemptRun()
-					_ = s.cells.Cleanup(runCtx, workCell)
-					return waveTaskOutcome{}, epErr
-				}
-				turnOut, err = prodDel.Consult(attemptCtx, port.ConsultRequest{
-					StartDir:   seat.StartDir,
-					RunID:      runID,
-					SeatID:     seat.SeatID,
-					SessionID:  effectiveSessionID,
-					Workdir:    workCell.Path,
-					Zone:       task.Zone,
-					Prompt:     prompt,
-					ImagePaths: slices.Clone(task.ImageInputs),
-					JSONSchema: consultSchema,
-					Endpoint:   seatEP,
-					Model:      seat.Model,
-					OnOutput:   func(chunk string) { s.UpdateActiveRunOutput(runID, chunk) },
-					OnQuestion: s.nativeCaseQuestion(&caseflow.Case{ID: p.CaseID, Zone: task.Zone}, seat.SeatID, effectiveSessionID, task.TaskID, runID),
-				})
-				if err == nil && len(task.LocalOutputs) > 0 {
-					outFile := filepath.Join(workCell.Path, filepath.FromSlash(task.LocalOutputs[0]))
-					if mkErr := os.MkdirAll(filepath.Dir(outFile), 0o700); mkErr != nil {
-						err = mkErr
-					} else {
-						err = os.WriteFile(outFile, []byte(turnOut.Text), 0o600)
-					}
-				}
-			} else {
-				var proj *pact.ProjectedTaskSpec
-				if task.Zone == zone.Open {
-					pr, prErr := pact.ProjectForOpenTask(p, task.TaskID)
-					if prErr != nil {
-						finishAttemptRun()
-						_ = s.cells.Cleanup(runCtx, workCell)
-						return waveTaskOutcome{}, prErr
-					}
-					proj = &pr
-				}
-				seatEP, epErr := s.resolveSeatEndpoint(task.Zone, seat.EndpointProfile)
-				if epErr != nil {
-					finishAttemptRun()
-					_ = s.cells.Cleanup(runCtx, workCell)
-					return waveTaskOutcome{}, epErr
-				}
-				turnOut, err = prodDel.Execute(attemptCtx, port.ExecuteRequest{
-					StartDir:      seat.StartDir,
-					RunID:         runID,
-					CellPath:      workCell.Path,
-					Zone:          task.Zone,
-					Task:          task,
-					ImagePaths:    slices.Clone(task.ImageInputs),
-					ProjectedSpec: proj,
-					RecallContext: turnRecallPrompt,
-					Endpoint:      seatEP,
-					Model:         seat.Model,
-					OnOutput:      func(chunk string) { s.UpdateActiveRunOutput(runID, chunk) },
-					OnQuestion:    s.nativeCaseQuestion(&caseflow.Case{ID: p.CaseID, Zone: task.Zone}, seat.SeatID, effectiveSessionID, task.TaskID, runID),
-				})
 			}
-			wasManagerInterrupt := isInterruptedCtx(attemptCtx, runCtx)
-			liveAttemptTail := s.ActiveRunOutputSnapshot(runID)
 
-			turnStatus := "completed"
-			turnExcerpt := strings.TrimSpace(turnOut.Text)
-			if turnExcerpt == "" {
-				turnExcerpt = strings.TrimSpace(liveAttemptTail)
-			}
-			if wasManagerInterrupt || errors.Is(err, ErrManagerInterrupted) {
-				turnStatus = "interrupted"
-			} else if err != nil {
-				turnStatus = "failed"
-				if turnExcerpt == "" {
-					turnExcerpt = err.Error()
-				}
-			}
-			_ = s.RecordCaseAgentOutput(p.Zone, CaseAgentOutputEntry{
-				RunID:          runID,
-				CaseID:         p.CaseID,
-				TaskID:         task.TaskID,
-				SeatID:         seat.SeatID,
-				SessionID:      effectiveSessionID,
-				Delegate:       activeDelegateName,
-				Zone:           task.Zone,
-				Mode:           modeLabel,
-				Status:         turnStatus,
-				RequestSummary: reqSummary,
-				RequestPrompt:  reqPromptText,
-				Excerpt:        turnExcerpt,
-				TokensUsed:     turnOut.TokensUsed,
-				DurationMS:     turnOut.DurationMS,
+			turnRes := s.runPactProducerTurn(pactProducerTurnParams{
+				runCtx:            runCtx,
+				isInterrupted:     isInterruptedCtx,
+				p:                 p,
+				task:              task,
+				seat:              seat,
+				sessionID:         effectiveSessionID,
+				prodDel:           prodDel,
+				delegateName:      activeDelegateName,
+				workCellPath:      workCell.Path,
+				runID:             runID,
+				modeLabel:         modeLabel,
+				reqSummary:        reqSummary,
+				reqPromptText:     reqPromptText,
+				consultPrompt:     consultPrompt,
+				recallPrompt:      turnRecallPrompt,
+				extractSchemaPath: extractSchemaPath,
+				seatEP:            seatEP,
+				includeOnQuestion: true,
 			})
-			if err == nil && !wasManagerInterrupt {
-				s.markCaseSteeringApplied(p.CaseID, seat.Zone, runID)
+			if turnRes.setupErr != nil {
+				_ = s.cells.Cleanup(runCtx, workCell)
+				return waveTaskOutcome{}, turnRes.setupErr
 			}
-			finishAttemptRun()
+			accumulateRunOutput(&runOut, turnRes.turnOut)
 
-			runOut.Text = turnOut.Text
-			runOut.ModelFamily = turnOut.ModelFamily
-			runOut.NeedsUserInput = turnOut.NeedsUserInput
-			runOut.QuestionText = turnOut.QuestionText
-			runOut.TokensUsed += turnOut.TokensUsed
-			runOut.DurationMS += turnOut.DurationMS
-			if turnOut.CacheUsage != nil {
-				runOut.CacheUsage = turnOut.CacheUsage
-			}
-
-			if wasManagerInterrupt || errors.Is(err, ErrManagerInterrupted) {
+			if turnRes.interrupted {
 				_ = s.cells.Cleanup(context.Background(), workCell)
 				return waveTaskOutcome{}, ErrManagerInterrupted
 			}
-			if err != nil {
+			if turnRes.runErr != nil {
 				_ = s.cells.Cleanup(runCtx, workCell)
 				if runCtx.Err() != nil {
 					return waveTaskOutcome{}, runCtx.Err()
 				}
-				cls := telemetry.ClassifyDelegateError(err.Error())
+				cls := telemetry.ClassifyDelegateError(turnRes.runErr.Error())
 				if !cls.RetryableSameDelegate {
 					tCopy := task
 					tCopy.Delegate = activeDelegateName
-					return waveTaskOutcome{}, s.escalateDelegateFailover(runCtx, p, tCopy, seat.EndpointProfile, seat.Model, prodDel.ModelFamily(), cls, err.Error())
+					return waveTaskOutcome{}, s.escalateDelegateFailover(runCtx, p, tCopy, seat.EndpointProfile, seat.Model, prodDel.ModelFamily(), cls, turnRes.runErr.Error())
 				}
-				return waveTaskOutcome{}, err
+				return waveTaskOutcome{}, turnRes.runErr
 			}
-			// Consume any nudge that arrived during this Pact producer turn in the same
-			// work cell and session before committing and running verification gates.
 			if !runOut.NeedsUserInput && nudgeTurn < maxFollowUpNudgeTurns && s.hasPendingCaseSteering(p.CaseID, seat.Zone, seat.SeatID, effectiveSessionID, ownedRunIDs) {
 				continue
 			}
@@ -1708,19 +1604,7 @@ func (s *Service) runSinglePactTask(env *pactExecutionEnv, runCtx context.Contex
 		if !task.AllowProtectedPaths {
 			if tampered := diffProtectedCellPaths(workCell.Path, protectedBefore); len(tampered) > 0 {
 				_ = s.cells.Cleanup(runCtx, workCell)
-				gateData, _ := json.Marshal(map[string]any{
-					"receipt_id":        fmt.Sprintf("gate_tamper_%s_%s_%x", p.CaseID, task.TaskID, time.Now().UTC().UnixNano()),
-					"scope":             "task",
-					"task_id":           task.TaskID,
-					"passed":            false,
-					"reason":            "protected_path_tampered",
-					"tampered_paths":    tampered,
-					"producer_delegate": prodDel.Name(),
-				})
-				_, _ = s.store.AppendCase(runCtx, p.CaseID, ledger.Event{
-					Type: ledger.GateEvaluated, CaseID: p.CaseID, Zone: p.Zone,
-					Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: gateData,
-				})
+				s.appendProtectedPathTamperGateEvent(runCtx, p, task.TaskID, prodDel.Name(), tampered)
 				return waveTaskOutcome{}, fmt.Errorf("%w: task %s modified %s", ErrProtectedPathTampered, task.TaskID, strings.Join(tampered, ", "))
 			}
 		}
@@ -1756,15 +1640,7 @@ func (s *Service) runSinglePactTask(env *pactExecutionEnv, runCtx context.Contex
 			_ = s.cells.Cleanup(context.Background(), workCell)
 			return waveTaskOutcome{}, runCtx.Err()
 		}
-		allRunnersPassed := runCheckErr == nil && len(runnerRes) == len(task.VerifyCmds)
-		var passedNames []string
-		for _, rr := range runnerRes {
-			if !rr.Passed {
-				allRunnersPassed = false
-			} else {
-				passedNames = append(passedNames, rr.RunnerID)
-			}
-		}
+		allRunnersPassed, passedNames := evaluateTaskRunnerResults(runnerRes, len(task.VerifyCmds), runCheckErr)
 
 		var verOut, verOut2 port.RunOutput
 		var verDel2 port.DelegateAdapter
@@ -1774,33 +1650,14 @@ func (s *Service) runSinglePactTask(env *pactExecutionEnv, runCtx context.Contex
 		isQuorumSplit := false
 		if allRunnersPassed {
 			verEP := s.defaultZoneEndpoint(task.Zone)
-			verRunID := runID + "-verify"
-			verPrompt := fmt.Sprintf("Verify task %s output and runner logs", task.TaskID)
-			verReqSummary := fmt.Sprintf("검증 관문 심사 (%s)", task.TaskID)
-			verCtx, finishVerRun := s.registerActiveRun(runCtx, ActiveRunInfo{
-				RunID:          verRunID,
-				CaseID:         p.CaseID,
-				TaskID:         task.TaskID,
-				SeatID:         seat.SeatID,
-				Delegate:       verDel.Name(),
-				Zone:           effectiveVisibilityZone(p.Zone, task.Zone),
-				Mode:           "verify",
-				RequestSummary: verReqSummary,
-				RequestPrompt:  verPrompt,
-			})
-			verOut, err = verDel.Verify(verCtx, port.VerifyRequest{
-				RunID:          verRunID,
-				VerifyCellPath: verifyCell.Path,
-				Zone:           task.Zone,
-				SchemaPath:     verdictSchemaPath,
-				Prompt:         verPrompt,
-				Endpoint:       verEP,
-				OnOutput:       func(chunk string) { s.UpdateActiveRunOutput(verRunID, chunk) },
-			})
-			verInterrupted := isInterruptedCtx(verCtx, runCtx)
-			s.recordVerifierTurnOutput(p.Zone, p.CaseID, task.TaskID, seat.SeatID, verDel.Name(), task.Zone, verRunID, verReqSummary, verPrompt, verOut, err, verInterrupted)
-			finishVerRun()
-			if verInterrupted || errors.Is(err, ErrManagerInterrupted) {
+			var verInterrupted bool
+			verOut, verInterrupted, err = s.runPactVerifierTurn(
+				runCtx, isInterruptedCtx, p, task, seat.SeatID, verDel,
+				runID+"-verify", fmt.Sprintf("검증 관문 심사 (%s)", task.TaskID),
+				fmt.Sprintf("Verify task %s output and runner logs", task.TaskID),
+				verifyCell.Path, verdictSchemaPath, verEP,
+			)
+			if verInterrupted {
 				_ = s.cells.Cleanup(context.Background(), verifyCell)
 				_ = s.cells.Cleanup(context.Background(), workCell)
 				return waveTaskOutcome{}, ErrManagerInterrupted
@@ -1854,35 +1711,16 @@ func (s *Service) runSinglePactTask(env *pactExecutionEnv, runCtx context.Contex
 					_ = s.cells.Cleanup(context.Background(), workCell)
 					return waveTaskOutcome{}, vc2Err
 				}
-				ver2RunID := runID + "-verify2"
-				ver2Prompt := fmt.Sprintf("Verify task %s output and runner logs (quorum reviewer 2)", task.TaskID)
-				ver2ReqSummary := fmt.Sprintf("검증 관문 2차 심사 (%s)", task.TaskID)
-				ver2Ctx, finishVer2Run := s.registerActiveRun(runCtx, ActiveRunInfo{
-					RunID:          ver2RunID,
-					CaseID:         p.CaseID,
-					TaskID:         task.TaskID,
-					SeatID:         seat.SeatID,
-					Delegate:       verDel2.Name(),
-					Zone:           effectiveVisibilityZone(p.Zone, task.Zone),
-					Mode:           "verify",
-					RequestSummary: ver2ReqSummary,
-					RequestPrompt:  ver2Prompt,
-				})
+				var ver2Interrupted bool
 				var v2Err error
-				verOut2, v2Err = verDel2.Verify(ver2Ctx, port.VerifyRequest{
-					RunID:          ver2RunID,
-					VerifyCellPath: verifyCell2.Path,
-					Zone:           task.Zone,
-					SchemaPath:     verdictSchemaPath,
-					Prompt:         ver2Prompt,
-					Endpoint:       verEP,
-					OnOutput:       func(chunk string) { s.UpdateActiveRunOutput(ver2RunID, chunk) },
-				})
-				ver2Interrupted := isInterruptedCtx(ver2Ctx, runCtx)
-				s.recordVerifierTurnOutput(p.Zone, p.CaseID, task.TaskID, seat.SeatID, verDel2.Name(), task.Zone, ver2RunID, ver2ReqSummary, ver2Prompt, verOut2, v2Err, ver2Interrupted)
-				finishVer2Run()
+				verOut2, ver2Interrupted, v2Err = s.runPactVerifierTurn(
+					runCtx, isInterruptedCtx, p, task, seat.SeatID, verDel2,
+					runID+"-verify2", fmt.Sprintf("검증 관문 2차 심사 (%s)", task.TaskID),
+					fmt.Sprintf("Verify task %s output and runner logs (quorum reviewer 2)", task.TaskID),
+					verifyCell2.Path, verdictSchemaPath, verEP,
+				)
 				_ = s.cells.Cleanup(context.Background(), verifyCell2)
-				if ver2Interrupted || errors.Is(v2Err, ErrManagerInterrupted) {
+				if ver2Interrupted {
 					_ = s.cells.Cleanup(context.Background(), verifyCell)
 					_ = s.cells.Cleanup(context.Background(), workCell)
 					return waveTaskOutcome{}, ErrManagerInterrupted
@@ -1907,7 +1745,6 @@ func (s *Service) runSinglePactTask(env *pactExecutionEnv, runCtx context.Contex
 				} else if !ver2Valid && verFailureReason == "" {
 					verFailureReason = "second_verifier_missing_verdict"
 				}
-				// Escalate a 1:1 `contest` decision ONLY when BOTH verifiers returned valid structured verdicts!
 				if ver1Valid && ver2Valid {
 					if ver1Passed && ver2Passed {
 						verifierPassed = true
@@ -1962,38 +1799,13 @@ func (s *Service) runSinglePactTask(env *pactExecutionEnv, runCtx context.Contex
 			if isQuorumSplit && ver2Passed && verDel2 != nil {
 				recVerDel = verDel2
 			}
-			for _, pubURI := range task.PublishArtifacts {
-				baseURI, ver := parseArtifactVersion(pubURI)
-				relPath := filepath.Join("artifacts", baseURI, fmt.Sprintf("v%d", ver), "output.json")
-				payloadBytes, _ := os.ReadFile(filepath.Join(workCell.Path, relPath))
-				out.publishes = append(out.publishes, port.ArtifactRecord{
-					ArtifactURI:       baseURI,
-					Version:           ver,
-					SHA256:            sha256Hex(payloadBytes),
-					Title:             task.Handoff.AnswerAs,
-					Kind:              "structured_json",
-					Canonical:         true,
-					ProducerSeat:      seat.SeatID,
-					ProducerArchetype: string(seat.ArchetypeID),
-					SourceCaseID:      p.CaseID,
-					OriginZone:        task.Zone,
-					ExternalSourced:   task.Zone == zone.Open,
-					UntaintedVia:      untaintedVia,
-					DerivedFrom:       combinedLineage,
-					Content:           string(payloadBytes),
-					GateReceipt: port.GateReceipt{
-						ReceiptID:           receiptID,
-						PlaybookID:          task.PlaybookID,
-						RunnersPassed:       passedNames,
-						ProducerDelegate:    prodDel.Name(),
-						ProducerModelFamily: prodDel.ModelFamily(),
-						VerifierDelegate:    recVerDel.Name(),
-						VerifierModelFamily: recVerDel.ModelFamily(),
-						SameModelVerified:   sameModel,
-					},
-				})
-			}
+			out.publishes = collectTaskPublishArtifacts(
+				workCell.Path, p, task, seat, receiptID, untaintedVia,
+				combinedLineage, passedNames, prodDel, recVerDel, sameModel,
+			)
 		}
+
+		cellBytes := buildCellCompletedPayload(task, prodDel, runOut, untaintedVia, 0)
 
 		if isQuorumSplit {
 			decID := fmt.Sprintf("dec_contest_%s_%s", p.CaseID, task.TaskID)
@@ -2007,44 +1819,11 @@ func (s *Service) runSinglePactTask(env *pactExecutionEnv, runCtx context.Contex
 				}
 			}
 			candSHA := computeCandidateOutputSHA256(digest, task.TaskID, workCell, out.localBlobs, out.publishes)
-			cellBytes, _ := json.Marshal(map[string]any{
-				"task_id":       task.TaskID,
-				"seat":          task.Seat,
-				"task_class":    task.TaskClass,
-				"mode":          task.Mode,
-				"delegate":      prodDel.Name(),
-				"model_family":  prodDel.ModelFamily(),
-				"duration_ms":   runOut.DurationMS,
-				"tokens_used":   runOut.TokensUsed,
-				"cache_usage":   runOut.CacheUsage,
-				"untainted_via": untaintedVia,
-				"interrupted":   false,
-			})
-			splitGateBytes, _ := json.Marshal(map[string]any{
-				"receipt_id":                   receiptID,
-				"pact_sha256":                  digest,
-				"scope":                        "task",
-				"task_id":                      task.TaskID,
-				"repo_id":                      workCell.RepoID,
-				"base_sha":                     workCell.BaseSHA,
-				"head_sha":                     workCell.HeadSHA,
-				"untainted_via":                untaintedVia,
-				"passed":                       false,
-				"reason":                       "verify_quorum_split",
-				"contest_decision_id":          decID,
-				"candidate_sha256":             candSHA,
-				"runner_results":               runnerRes,
-				"producer_delegate":            prodDel.Name(),
-				"producer_model_family":        prodDel.ModelFamily(),
-				"verifier_delegate":            verDel.Name(),
-				"verifier_model_family":        verDel.ModelFamily(),
-				"second_verifier_delegate":     verDel2.Name(),
-				"second_verifier_model_family": verDel2.ModelFamily(),
-				"same_model_verified":          sameModel,
-				"local_outputs":                out.localBlobs,
-				"local_provenance":             out.localProv,
-				"pending_publishes":            out.publishes,
-			})
+			splitGateBytes := buildQuorumSplitGatePayload(
+				receiptID, digest, task.TaskID, workCell, untaintedVia, decID, candSHA,
+				runnerRes, prodDel, verDel, verDel2, sameModel,
+				out.localBlobs, out.localProv, out.publishes, 0,
+			)
 			if _, err := s.store.AppendCase(runCtx, p.CaseID,
 				ledger.Event{Type: ledger.CellCompleted, CaseID: p.CaseID, Zone: p.Zone, Actor: ledger.Actor{Kind: "seat", ID: task.Seat}, Data: cellBytes},
 				ledger.Event{Type: ledger.GateEvaluated, CaseID: p.CaseID, Zone: p.Zone, Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: splitGateBytes},
@@ -2057,19 +1836,6 @@ func (s *Service) runSinglePactTask(env *pactExecutionEnv, runCtx context.Contex
 			return waveTaskOutcome{}, splitErr
 		}
 
-		cellBytes, _ := json.Marshal(map[string]any{
-			"task_id":       task.TaskID,
-			"seat":          task.Seat,
-			"task_class":    task.TaskClass,
-			"mode":          task.Mode,
-			"delegate":      prodDel.Name(),
-			"model_family":  prodDel.ModelFamily(),
-			"duration_ms":   runOut.DurationMS,
-			"tokens_used":   runOut.TokensUsed,
-			"cache_usage":   runOut.CacheUsage,
-			"untainted_via": untaintedVia,
-			"interrupted":   false,
-		})
 		var citations []string
 		if verOut.Verdict != nil {
 			citations = verOut.Verdict.Citations
@@ -2109,9 +1875,6 @@ func (s *Service) runSinglePactTask(env *pactExecutionEnv, runCtx context.Contex
 			return waveTaskOutcome{}, err
 		}
 
-		if verFailureReason != "" {
-			gatePayload["reason"] = verFailureReason
-		}
 		if allRunnersPassed && verifierPassed {
 			if task.Mode == pact.ModeCellExecute && workCell.RepoBacked {
 				wcCopy := workCell
