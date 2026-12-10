@@ -1108,11 +1108,11 @@ final class ReleasePipelineGraph {
             Element marker = DomGlobal.document.createElementNS(ns, "marker");
             marker.setAttribute("id", "kargo-arrow-" + kind);
             marker.setAttribute("viewBox", "0 0 10 10");
-            marker.setAttribute("refX", "8");
+            marker.setAttribute("refX", "7.5");
             marker.setAttribute("refY", "5");
             marker.setAttribute("markerWidth", "6");
             marker.setAttribute("markerHeight", "6");
-            marker.setAttribute("orient", "auto-start-reverse");
+            marker.setAttribute("orient", "auto");
             Element arrow = DomGlobal.document.createElementNS(ns, "path");
             arrow.setAttribute("d", "M 0 1 L 10 5 L 0 9 z");
             arrow.setAttribute("class", "kargo-arrow-" + kind);
@@ -1131,10 +1131,13 @@ final class ReleasePipelineGraph {
             double y1 = (fr.top - cr.top) + fr.height / 2.0 + canvas.scrollTop;
             double x2 = (tr.left - cr.left) + canvas.scrollLeft - 4;
             double y2 = (tr.top - cr.top) + tr.height / 2.0 + canvas.scrollTop;
-            double dx = Math.max(36, Math.abs(x2 - x1) * 0.45);
+            double spanX = Math.max(12, Math.abs(x2 - x1));
+            double spanY = y2 - y1;
+            double dx = Math.min(spanX * 0.55, Math.max(14, spanX * 0.45));
+            double bendY = Math.abs(spanY) > spanX * 1.1 ? spanY * 0.22 : 0;
             String d = "M " + Math.round(x1) + " " + Math.round(y1)
-                    + " C " + Math.round(x1 + dx) + " " + Math.round(y1)
-                    + ", " + Math.round(x2 - dx) + " " + Math.round(y2)
+                    + " C " + Math.round(x1 + dx) + " " + Math.round(y1 + bendY)
+                    + ", " + Math.round(x2 - dx) + " " + Math.round(y2 - bendY)
                     + ", " + Math.round(x2) + " " + Math.round(y2);
             boolean highlighted = !selectedNodeId.isEmpty() && (selectedNodeId.equals(edge[0]) || selectedNodeId.equals(edge[1]));
             Element path = DomGlobal.document.createElementNS(ns, "path");

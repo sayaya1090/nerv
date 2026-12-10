@@ -292,7 +292,7 @@ public final class FlowGraph {
         }
 
         // Extra right gutter when single-column so long-span bypass edges have room without clipping.
-        int rightExtra = maxRowCols == 1 && edges.size() > 1 ? 20 : 0;
+        int rightExtra = maxRowCols == 1 && edges.size() > 1 ? 28 : 0;
         int width = PAD_X * 2 + maxRowCols * nodeW + (maxRowCols - 1) * COL_GAP + rightExtra;
         double contentCenterW = width - rightExtra;
 
@@ -389,11 +389,14 @@ public final class FlowGraph {
                 x1 = a.x + nodeW / 2.0;
                 y1 = a.y + nodeH;
                 x2 = b.x + nodeW / 2.0;
-                y2 = b.y - 6;
-                double dy = Math.max(18, (y2 - y1) * 0.48);
+                y2 = b.y - 4;
+                double spanY = Math.max(8, y2 - y1);
+                double spanX = x2 - x1;
+                double dy = Math.min(spanY * 0.55, Math.max(12, spanY * 0.45));
+                double bendX = Math.abs(spanX) > spanY * 1.1 ? spanX * 0.22 : 0;
                 d = "M " + round(x1) + " " + round(y1)
-                        + " C " + round(x1) + " " + round(y1 + dy) + ", "
-                        + round(x2) + " " + round(y2 - dy) + ", "
+                        + " C " + round(x1 + bendX) + " " + round(y1 + dy) + ", "
+                        + round(x2 - bendX) + " " + round(y2 - dy) + ", "
                         + round(x2) + " " + round(y2);
                 labelX = (x1 + x2) / 2.0;
                 labelY = (y1 + y2) / 2.0 + 3;
@@ -402,16 +405,26 @@ public final class FlowGraph {
                     anchor = "start";
                 }
             } else {
-                // Side bypass for long-span vertical jumps or same-row / upward edges.
+                // Rounded orthogonal side bypass with a straight horizontal landing segment so the arrowhead aligns cleanly.
                 x1 = a.x + nodeW;
                 y1 = a.y + nodeH / 2.0;
-                x2 = b.x + nodeW + 5;
+                x2 = b.x + nodeW + 4;
                 y2 = b.y + nodeH / 2.0;
-                double sideX = Math.min(width - 4, Math.max(a.x, b.x) + nodeW + 18);
-                d = "M " + round(x1) + " " + round(y1)
-                        + " C " + round(sideX) + " " + round(y1) + ", "
-                        + round(sideX) + " " + round(y2) + ", "
-                        + round(x2) + " " + round(y2);
+                double sideX = Math.min(width - 4, Math.max(a.x, b.x) + nodeW + 24);
+                double dySigned = y2 - y1;
+                double r = Math.min(10, Math.min(Math.abs(dySigned) / 2.0, Math.max(4, (sideX - Math.max(x1, x2)) * 0.6)));
+                if (Math.abs(dySigned) < 4) {
+                    d = "M " + round(x1) + " " + round(y1)
+                            + " L " + round(x2) + " " + round(y2);
+                } else {
+                    double dir = dySigned >= 0 ? 1.0 : -1.0;
+                    d = "M " + round(x1) + " " + round(y1)
+                            + " L " + round(sideX - r) + " " + round(y1)
+                            + " Q " + round(sideX) + " " + round(y1) + ", " + round(sideX) + " " + round(y1 + dir * r)
+                            + " L " + round(sideX) + " " + round(y2 - dir * r)
+                            + " Q " + round(sideX) + " " + round(y2) + ", " + round(sideX - r) + " " + round(y2)
+                            + " L " + round(x2) + " " + round(y2);
+                }
                 labelX = sideX - 4;
                 labelY = (y1 + y2) / 2.0;
                 anchor = "end";
@@ -823,11 +836,11 @@ public final class FlowGraph {
         Element m = svgEl("marker");
         m.setAttribute("id", id);
         m.setAttribute("viewBox", "0 0 10 10");
-        m.setAttribute("refX", "8");
+        m.setAttribute("refX", "7.5");
         m.setAttribute("refY", "5");
         m.setAttribute("markerWidth", "7");
         m.setAttribute("markerHeight", "7");
-        m.setAttribute("orient", "auto-start-reverse");
+        m.setAttribute("orient", "auto");
         Element p = svgEl("path");
         p.setAttribute("d", "M 0 1.5 L 8.5 5 L 0 8.5 z");
         p.setAttribute("class", cls);

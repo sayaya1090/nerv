@@ -263,5 +263,13 @@
   "releases.gateCta.deployBtn": "Execute production deploy",
   "releases.gateCta.inboxBtn": "Review approval in Inbox",
   "releases.gateCta.requestBtn": "Request deploy approval",
-  "releases.gateCta.openStageBtn": "View production stage"
+  "releases.gateCta.openStageBtn": "View production stage",
+  "releases.archivedPanelTitle": "Archived Releases (",
+  "releases.archiveSearchLabel": "Search archived releases",
+  "releases.archiveSearchPlaceholder": "Search by release ID, version, title, stage, repo, commit SHA, or included cases...",
+  "releases.archiveResultCount": "Showing ",
+  "releases.archiveCasesPrefix": "Included cases: ",
+  "releases.unarchive": "Unarchive",
+  "releases.archiveInspect": "View details",
+  "releases.archiveNoMatch": "No archived releases match your search."
 }

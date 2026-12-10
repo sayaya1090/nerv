@@ -302,5 +302,7 @@
   "cases.stepsPlanBtn": "리드 에이전트로 작업 단계 초안 생성",
   "cases.workspace": "워크스페이스",
   "cases.assignWorkspace": "워크스페이스 할당",
-  "cases.workspaceUnassignedHint": "워크스페이스가 미지정된 케이스입니다. 워크스페이스에 할당하면 해당 워크스페이스의 케이스 목록과 릴리즈에 포함할 수 있습니다."
+  "cases.workspaceUnassignedHint": "워크스페이스가 미지정된 케이스입니다. 워크스페이스에 할당하면 해당 워크스페이스의 케이스 목록과 릴리즈에 포함할 수 있습니다.",
+  "cases.archiveResultCount": "표시 ",
+  "cases.archiveNoneYet": "아카이브된 케이스가 없습니다."
 }

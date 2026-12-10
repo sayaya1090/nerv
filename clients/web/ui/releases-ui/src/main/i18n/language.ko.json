@@ -263,5 +263,13 @@
   "releases.gateCta.deployBtn": "운영 배포 실행",
   "releases.gateCta.inboxBtn": "수신함에서 배포 승인 확인",
   "releases.gateCta.requestBtn": "운영 배포 승인 요청",
-  "releases.gateCta.openStageBtn": "운영 스테이지 보기"
+  "releases.gateCta.openStageBtn": "운영 스테이지 보기",
+  "releases.archivedPanelTitle": "아카이브된 릴리즈 (",
+  "releases.archiveSearchLabel": "아카이브된 릴리즈 검색",
+  "releases.archiveSearchPlaceholder": "릴리즈 ID, 버전, 제목, 스테이지, 저장소, 커밋 SHA, 포함 케이스로 검색...",
+  "releases.archiveResultCount": "표시 ",
+  "releases.archiveCasesPrefix": "포함 케이스: ",
+  "releases.unarchive": "아카이브 해제",
+  "releases.archiveInspect": "상세 보기",
+  "releases.archiveNoMatch": "검색어와 일치하는 아카이브된 릴리즈가 없습니다."
 }

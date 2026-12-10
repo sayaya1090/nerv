@@ -302,5 +302,7 @@
   "cases.stepsPlanBtn": "Draft steps with lead agent",
   "cases.workspace": "Workspace",
   "cases.assignWorkspace": "Assign workspace",
-  "cases.workspaceUnassignedHint": "This case has no workspace assigned. Assign it to a workspace to include it in that workspace's case list and releases."
+  "cases.workspaceUnassignedHint": "This case has no workspace assigned. Assign it to a workspace to include it in that workspace's case list and releases.",
+  "cases.archiveResultCount": "Showing ",
+  "cases.archiveNoneYet": "No archived cases yet."
 }
