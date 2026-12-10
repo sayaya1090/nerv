@@ -1949,7 +1949,7 @@ public class Releases implements EntryPoint {
                 wireKanbanDropLane(kanbanLanePassed, "passed");
                 wireKanbanDropLane(kanbanLaneFailed, "failed");
             }
-            finishKanban(lanes);
+            finishKanban(lanes, null, 1);
         }, "board", showFinalizedMilestones, finalHidden > 0, canManage, workspaceTests);
 
         if (kanbanLanesEl == null) return;

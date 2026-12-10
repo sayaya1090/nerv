@@ -892,7 +892,7 @@ public class Cases implements EntryPoint {
                 caseLanes[1] = laneRunning;
                 caseLanes[2] = laneAttention;
                 caseLanes[3] = laneDone;
-                finishKanban(lanes, counts);
+                finishKanban(lanes, counts, 1);
             });
             updateBoardCounts(board, caseLanes, counts, subtitle);
 

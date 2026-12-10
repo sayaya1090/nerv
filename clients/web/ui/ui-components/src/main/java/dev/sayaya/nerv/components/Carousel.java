@@ -6,7 +6,9 @@ import elemental2.dom.HTMLElement;
 import elemental2.dom.NodeList;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import static dev.sayaya.nerv.components.View.add;
 
@@ -30,6 +32,8 @@ public final class Carousel {
         }
     }
 
+    private static final Map<String, Integer> userSelectedIndex = new HashMap<>();
+
     private Carousel() {}
 
     public static void enhance(
@@ -37,6 +41,16 @@ public final class Carousel {
             HTMLElement track,
             String slideSelector,
             List<SlideSpec> specs
+    ) {
+        enhance(section, track, slideSelector, specs, -1);
+    }
+
+    public static void enhance(
+            HTMLElement section,
+            HTMLElement track,
+            String slideSelector,
+            List<SlideSpec> specs,
+            int defaultIndex
     ) {
         if (section == null || track == null || specs == null || specs.size() <= 1) return;
 
@@ -46,13 +60,8 @@ public final class Carousel {
         }
 
         int total = specs.size();
-        int initialIndex = 0;
-        for (int i = 0; i < total; i++) {
-            if (specs.get(i).nonEmpty) {
-                initialIndex = i;
-                break;
-            }
-        }
+        String key = boardKey(section, track);
+        int initialIndex = resolveInitialIndex(specs, defaultIndex, userSelectedIndex.get(key));
 
         HTMLElement chrome = (HTMLElement) DomGlobal.document.createElement("div");
         chrome.className = "carousel-chrome";
@@ -79,7 +88,6 @@ public final class Carousel {
                 cnt.className = "carousel-pill-count";
             }
             pillBtns.add(pill);
-            pill.addEventListener("click", evt -> scrollToSlide(track, slideSelector, idx));
         }
 
         HTMLElement nav = add(chrome, "div", "");
@@ -117,6 +125,7 @@ public final class Carousel {
         modeBtn.setAttribute("aria-pressed", "false");
 
         final int[] activeIdx = new int[]{initialIndex};
+        final boolean[] programmaticScroll = new boolean[]{false};
 
         Runnable syncUi = () -> {
             int cur = Math.max(0, Math.min(total - 1, activeIdx[0]));
@@ -139,15 +148,27 @@ public final class Carousel {
             }
         };
 
+        for (int i = 0; i < total; i++) {
+            final int idx = i;
+            pillBtns.get(i).addEventListener("click", evt -> {
+                activeIdx[0] = idx;
+                rememberSelection(section, key, idx);
+                syncUi.run();
+                scrollToSlide(track, slideSelector, idx);
+            });
+        }
+
         prevBtn.addEventListener("click", evt -> {
             int target = Math.max(0, activeIdx[0] - 1);
             activeIdx[0] = target;
+            rememberSelection(section, key, target);
             syncUi.run();
             scrollToSlide(track, slideSelector, target);
         });
         nextBtn.addEventListener("click", evt -> {
             int target = Math.min(total - 1, activeIdx[0] + 1);
             activeIdx[0] = target;
+            rememberSelection(section, key, target);
             syncUi.run();
             scrollToSlide(track, slideSelector, target);
         });
@@ -182,6 +203,9 @@ public final class Carousel {
             }
             if (best != activeIdx[0]) {
                 activeIdx[0] = best;
+                if (!programmaticScroll[0]) {
+                    rememberSelection(section, key, best);
+                }
                 syncUi.run();
             }
         });
@@ -195,10 +219,44 @@ public final class Carousel {
                 NodeList<Element> slides = track.querySelectorAll(slideSelector);
                 if (jumpTo < slides.getLength()) {
                     HTMLElement target = (HTMLElement) slides.getAt(jumpTo);
+                    programmaticScroll[0] = true;
                     track.scrollLeft = Math.max(0, target.offsetLeft - track.offsetLeft);
+                    DomGlobal.requestAnimationFrame(ts2 -> programmaticScroll[0] = false);
                 }
             });
         }
+    }
+
+    private static String boardKey(HTMLElement section, HTMLElement track) {
+        if (section.id != null && !section.id.isEmpty()) return section.id;
+        String cls = section.className == null ? "" : section.className.trim();
+        String tCls = track.className == null ? "" : track.className.trim();
+        return cls + "|" + tCls;
+    }
+
+    private static void rememberSelection(HTMLElement section, String key, int idx) {
+        if (key != null && !key.isEmpty()) {
+            userSelectedIndex.put(key, idx);
+        }
+        if (section != null) {
+            section.setAttribute("data-carousel-active", String.valueOf(idx));
+        }
+    }
+
+    private static int resolveInitialIndex(List<SlideSpec> specs, int defaultIndex, Integer remembered) {
+        int total = specs.size();
+        if (remembered != null && remembered >= 0 && remembered < total) {
+            return remembered;
+        }
+        if (defaultIndex >= 0 && defaultIndex < total) {
+            return defaultIndex;
+        }
+        for (int i = 0; i < total; i++) {
+            if (specs.get(i).nonEmpty) {
+                return i;
+            }
+        }
+        return 0;
     }
 
     public static void syncCounts(HTMLElement section, List<String> counts) {
