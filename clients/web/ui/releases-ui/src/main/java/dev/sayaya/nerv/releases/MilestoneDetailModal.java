@@ -139,10 +139,9 @@ final class MilestoneDetailModal {
         add(subMeta, "code", relId + " / " + msId);
         add(subMeta, "span", badgeText).className = "badge " + badgeTone;
         add(headLeft, "h3", str(m, "title").isEmpty() ? msId : str(m, "title"));
-        HTMLElement closeBtn = add(head, "md-icon-button", "");
+        HTMLElement closeBtn = add(head, "md-icon-button", "×");
         closeBtn.className = "ms-modal-close";
         closeBtn.setAttribute("aria-label", Labels.t("releases.ms.close", "닫기"));
-        Icons.inline(closeBtn, Icons.XMARK);
         closeBtn.addEventListener("click", evt -> close.run());
 
         HTMLElement body = add(dialog, "div", "");
@@ -345,7 +344,7 @@ final class MilestoneDetailModal {
                     HTMLElement del = add(row, "md-icon-button", "");
                     del.className = "ms-chk-del";
                     del.setAttribute("aria-label", Labels.t("releases.ms.deleteItem", "항목 삭제"));
-                    Icons.inline(del, Icons.XMARK);
+                    Icons.inline(del, Icons.TRASH_CAN);
                     del.addEventListener("click", evt -> {
                         atts.remove(pos);
                         rebuildAtts[0].run();
@@ -536,7 +535,7 @@ final class MilestoneDetailModal {
                         del.className = "ms-chk-del";
                         del.setAttribute("title", Labels.t("releases.ms.deleteItem", "항목 삭제"));
                         del.setAttribute("aria-label", Labels.t("releases.ms.deleteItem", "항목 삭제"));
-                        Icons.inline(del, Icons.XMARK);
+                        Icons.inline(del, Icons.TRASH_CAN);
                         del.addEventListener("click", evt -> {
                             evt.stopPropagation();
                             items.remove(pos);

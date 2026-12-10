@@ -242,7 +242,7 @@ final class ReleaseProposal {
             HTMLElement delBtn = add(itemRow, "md-icon-button", "");
             delBtn.className = "rel-step-del";
             delBtn.setAttribute("aria-label", Labels.t("releases.prop.deleteStepAria", "단계 삭제"));
-            Icons.inline(delBtn, Icons.XMARK);
+            Icons.inline(delBtn, Icons.TRASH_CAN);
             delBtn.addEventListener("click", evt -> {
                 if (idx >= 0 && idx < stepItems.size()) {
                     stepItems.remove(idx);

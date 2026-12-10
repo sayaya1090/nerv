@@ -1086,7 +1086,7 @@ final class ReleaseProjects {
                             HTMLElement del = add(item, "md-icon-button", "");
                             del.className = "ms-chk-del";
                             del.setAttribute("aria-label", Labels.t("releases.ms.deleteItem", "항목 삭제"));
-                            Icons.inline(del, Icons.XMARK);
+                            Icons.inline(del, Icons.TRASH_CAN);
                             del.addEventListener("click", evt -> {
                                 m.checklist.remove(cIdx);
                                 rebuildChk[0].run();
@@ -1139,7 +1139,7 @@ final class ReleaseProjects {
                         HTMLElement del = add(aRow, "md-icon-button", "");
                         del.className = "ms-chk-del";
                         del.setAttribute("aria-label", Labels.t("releases.ms.deleteItem", "항목 삭제"));
-                        Icons.inline(del, Icons.XMARK);
+                        Icons.inline(del, Icons.TRASH_CAN);
                         del.addEventListener("click", evt -> {
                             m.attachments.remove(aIdx);
                             rebuildAtt[0].run();
