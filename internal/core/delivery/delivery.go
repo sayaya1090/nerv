@@ -1852,19 +1852,20 @@ func (r *Release) ProjectCIMilestones(report *ReleaseCIReport) {
 		if stage != "" && r.StageBlockedByUpstream(stage) {
 			continue
 		}
-		if report == nil || report.Error != "" || report.CandidateSHA == "" || report.CandidateSHA != r.Deployment.CandidateSHA || report.Connector != r.Deployment.Connector {
+		if report == nil || report.Error != "" || report.CandidateSHA == "" || !strings.EqualFold(strings.TrimSpace(report.CandidateSHA), strings.TrimSpace(r.Deployment.CandidateSHA)) || report.Connector != r.Deployment.Connector {
 			continue
 		}
 		disp, hasDisp := r.TestDispatchFor(stage, m.Workflow)
-		if r.SharedWorkflow(stage, m.Workflow) && (trigger == "dispatch" || hasDisp) && (!hasDisp || disp.RunID == "" || disp.CandidateSHA != report.CandidateSHA) {
+		dispMatchesSHA := hasDisp && strings.EqualFold(strings.TrimSpace(disp.CandidateSHA), strings.TrimSpace(report.CandidateSHA))
+		if r.SharedWorkflow(stage, m.Workflow) && (trigger == "dispatch" || hasDisp) && (!dispMatchesSHA || disp.RunID == "") {
 			continue
 		}
-		awaitingNewRun := hasDisp && disp.CandidateSHA == report.CandidateSHA && disp.RunID == "" && disp.PreviousRun != ""
+		awaitingNewRun := dispMatchesSHA && disp.RunID == "" && disp.PreviousRun != ""
 		for _, check := range report.Checks {
-			if check.Workflow != m.Workflow || check.CommitSHA != report.CandidateSHA || check.Repo != report.Repo || check.RunID == "" {
+			if check.Workflow != m.Workflow || !strings.EqualFold(strings.TrimSpace(check.CommitSHA), strings.TrimSpace(report.CandidateSHA)) || !strings.EqualFold(strings.TrimSpace(check.Repo), strings.TrimSpace(report.Repo)) || check.RunID == "" {
 				continue
 			}
-			if hasDisp && disp.CandidateSHA == report.CandidateSHA && disp.RunID != "" && check.RunID != disp.RunID {
+			if dispMatchesSHA && disp.RunID != "" && check.RunID != disp.RunID {
 				continue
 			}
 			if awaitingNewRun && check.RunID == disp.PreviousRun {
