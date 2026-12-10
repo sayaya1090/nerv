@@ -1102,29 +1102,44 @@
       const canResetAll = Boolean(data.node_admin);
       const signature = JSON.stringify([placeholder, allLabel, options, Boolean(workspaceID), canResetAll]);
       if (selector.dataset.options !== signature) {
-        const choices = options.map(([id, name]) => new Option(name, id));
+        const makeMdOpt = (value, label, disabled = false) => {
+          const opt = document.createElement("md-select-option");
+          opt.setAttribute("value", value);
+          if (disabled) opt.setAttribute("disabled", "");
+          if (value === workspaceID) {
+            opt.setAttribute("selected", "");
+            opt.selected = true;
+          }
+          const headline = document.createElement("div");
+          headline.setAttribute("slot", "headline");
+          headline.textContent = label;
+          opt.append(headline);
+          return opt;
+        };
+        const choices = options.map(([id, name]) => makeMdOpt(id, name));
         if (canResetAll) {
-          choices.unshift(new Option(workspaceID ? allLabel : placeholder, ""));
+          choices.unshift(makeMdOpt("", workspaceID ? allLabel : placeholder));
         } else if (!workspaceID) {
-          const prompt = new Option(placeholder, "");
-          prompt.disabled = true;
-          choices.unshift(prompt);
+          choices.unshift(makeMdOpt("", placeholder, true));
         }
         selector.replaceChildren(...choices);
         selector.dataset.options = signature;
       }
       selector.hidden = options.length === 0;
-      selector.value=workspaceID;
-      selector.onchange=()=>{
-        workspaceID=selector.value;
-        saveWorkspaceID(workspaceID);
-        let nextPath = null;
-        if(appPath().startsWith("/cases/")) nextPath = "/cases";
-        else if(appPath().startsWith("/releases/")) nextPath = "/releases";
-        syncWorkspaceURL(false, nextPath);
-        evidenceInvalidated?.("*");
-        enter(zone);
-      };
+      selector.value = workspaceID;
+      if (!selector.dataset.bound) {
+        selector.dataset.bound = "1";
+        selector.addEventListener("change", () => {
+          workspaceID = selector.value;
+          saveWorkspaceID(workspaceID);
+          let nextPath = null;
+          if (appPath().startsWith("/cases/")) nextPath = "/cases";
+          else if (appPath().startsWith("/releases/")) nextPath = "/releases";
+          syncWorkspaceURL(false, nextPath);
+          evidenceInvalidated?.("*");
+          enter(zone);
+        });
+      }
     }
     document.documentElement.setAttribute("data-zone", zone || "");
     menus=(data.menus || []).filter(m => Object.hasOwn(endpoints,m.id) && m.path === "/"+m.id);
@@ -1955,17 +1970,21 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     let searchInput = null;
     if (projects.length >= 2) {
       const searchWrap = add(headActions, "div", "", "wp-search-wrap");
-      searchWrap.append(svgIcon(ICON_SEARCH[0], ICON_SEARCH[1], "fa-icon wp-search-icon"));
-      searchInput = add(searchWrap, "input", "", "wp-search-input");
-      searchInput.type = "search";
+      searchInput = add(searchWrap, "md-outlined-text-field", "", "wp-search-input");
+      searchInput.setAttribute("type", "search");
       searchInput.id = "wp-search";
+      const searchLbl = t("projects.searchPlaceholder", "프로젝트 이름, ID, 저장소로 검색…");
+      searchInput.setAttribute("label", searchLbl);
+      searchInput.setAttribute("placeholder", searchLbl);
+      searchInput.setAttribute("aria-label", searchLbl);
+      const sIcon = svgIcon(ICON_SEARCH[0], ICON_SEARCH[1], "fa-icon wp-search-icon");
+      sIcon.setAttribute("slot", "leading-icon");
+      searchInput.append(sIcon);
       searchInput.value = wpUiState.search;
-      searchInput.placeholder = t("projects.searchPlaceholder", "프로젝트 이름, ID, 저장소로 검색…");
-      searchInput.setAttribute("aria-label", t("projects.searchPlaceholder", "프로젝트 이름, ID, 저장소로 검색…"));
-      searchInput.oninput = () => {
+      searchInput.addEventListener("input", () => {
         wpUiState.search = searchInput.value;
         renderCards();
-      };
+      });
     }
 
     const newBtnSlot = add(headActions, "div", "", "wp-new-btn-slot");
@@ -2135,15 +2154,29 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       const resourceRows = add(resBox, "div", "", "wp-resource-list");
       function addResource(connector, ref) {
         const row = add(resourceRows, "div", "", "project-resource-row");
-        const select = add(row, "select", "", "wp-input wp-resource-select");
-        select.setAttribute("aria-label", t("projects.connector", "커넥터"));
-        for (const key of connectors) select.add(new Option(key, key));
-        if (connector && !connectors.includes(connector)) select.add(new Option(connector, connector));
-        if (connector) select.value = connector;
-        const input = add(row, "input", "", "wp-input wp-resource-input");
-        input.setAttribute("aria-label", t("projects.resourceId", "자원 ID"));
-        input.placeholder = t("projects.resourceIdPlaceholder", "예: org/repo 또는 PROJ-KEY");
-        input.required = true;
+        const select = add(row, "md-outlined-select", "", "wp-input wp-resource-select");
+        const connLbl = t("projects.connector", "커넥터");
+        select.setAttribute("label", connLbl);
+        select.setAttribute("aria-label", connLbl);
+        const connChoices = [...connectors];
+        if (connector && !connChoices.includes(connector)) connChoices.push(connector);
+        const chosenConn = connector || connChoices[0] || "";
+        for (const key of connChoices) {
+          const opt = add(select, "md-select-option", "");
+          opt.setAttribute("value", key);
+          if (key === chosenConn) {
+            opt.setAttribute("selected", "");
+            opt.selected = true;
+          }
+          add(opt, "div", key).setAttribute("slot", "headline");
+        }
+        select.value = chosenConn;
+        const input = add(row, "md-outlined-text-field", "", "wp-input wp-resource-input");
+        const resLbl = t("projects.resourceId", "자원 ID");
+        input.setAttribute("label", resLbl);
+        input.setAttribute("aria-label", resLbl);
+        input.setAttribute("placeholder", t("projects.resourceIdPlaceholder", "예: org/repo 또는 PROJ-KEY"));
+        input.setAttribute("required", "");
         input.value = ref || "";
         const removeBtn = add(row, "md-text-button", t("projects.removeResource", "삭제"), "wp-resource-remove");
         removeBtn.type = "button";
@@ -2162,7 +2195,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         addResBtn.append(ic, document.createTextNode(t("projects.addResource", "자원 추가")));
         addResBtn.onclick = () => {
           addResource(connectors[0] || "", "");
-          resourceRows.lastElementChild?.querySelector("input")?.focus?.();
+          resourceRows.lastElementChild?.querySelector(".wp-resource-input")?.focus?.();
         };
       } else if (!resourceRows.children.length) {
         add(resBox, "p", t("projects.resourcesEmpty", "워크스페이스에 연결된 커넥터가 없습니다."), "panel-sub");
@@ -2207,8 +2240,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           repositories: getRepos(),
           resources: Array.from(resourceRows.children)
             .map(row => {
-              const c = row.querySelector("select")?.value?.trim() || "";
-              const r = row.querySelector("input")?.value?.trim() || "";
+              const c = row.querySelector(".wp-resource-select")?.value?.trim() || "";
+              const r = row.querySelector(".wp-resource-input")?.value?.trim() || "";
               return c && r ? `${c}:${r}` : "";
             })
             .filter(Boolean),
@@ -3250,7 +3283,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           await request("/api/settings/oidc",{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify({
             issuer:$("oidc-issuer").value.trim(),client_id:$("oidc-client").value.trim(),
             callback:$("oidc-callback").value.trim() || (location.origin+BASE+"/auth/callback"),
-            client_secret:$("oidc-secret").value,keep_secret:$("keep-secret").checked})});
+            client_secret:$("oidc-secret").value,keep_secret:Boolean($("keep-secret").selected ?? $("keep-secret").checked)})});
           $("oidc-secret").value="";
           showToast(t("auth.savedProvider","공급자를 저장했습니다. 웹 서버 재시작 후 적용됩니다."));
         }catch(err){
@@ -3265,8 +3298,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       if(current!==epoch || !$("oidc-issuer"))return;
       $("oidc-issuer").value=cfg.issuer||""; $("oidc-client").value=cfg.client_id||"";
       $("oidc-callback").value=cfg.callback||location.origin+BASE+"/auth/callback";
-      $("oidc-secret").value=""; $("keep-secret").checked=!!cfg.has_secret;
-      $("keep-secret").disabled=!cfg.has_secret;
+      $("oidc-secret").value="";
+      const keepEl=$("keep-secret");
+      if(keepEl){keepEl.selected=!!cfg.has_secret;keepEl.checked=!!cfg.has_secret;keepEl.disabled=!cfg.has_secret;}
       for(const id of ["oidc-issuer","oidc-client","oidc-callback","oidc-secret","oidc-save"]){
         const el=$(id); if(el)el.disabled=!!cfg.environment_managed;
       }
@@ -3289,17 +3323,28 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       const box=field.querySelector("div");
       box.replaceChildren();
       for(const ws of spaces) {
-        const label=document.createElement("label"), select=document.createElement("select");
-        label.append(document.createTextNode(ws.name));
+        const select=document.createElement("md-outlined-select");
+        select.setAttribute("label", ws.name);
         select.dataset.workspace=ws.workspace_id;
-        select.add(new Option(t("auth.noAccess","접근 없음"),""));
-        for(const role of ["viewer","operator","admin"])select.add(new Option(t("auth."+role,role),role));
-        select.value=selected[ws.workspace_id]||"";
-        label.append(select);box.append(label);
+        const curVal=selected[ws.workspace_id]||"";
+        const appendOpt=(val, lbl)=>{
+          const opt=document.createElement("md-select-option");
+          opt.setAttribute("value", val);
+          if(val===curVal){opt.setAttribute("selected","");opt.selected=true;}
+          const div=document.createElement("div");
+          div.setAttribute("slot","headline");
+          div.textContent=lbl;
+          opt.append(div);
+          select.append(opt);
+        };
+        appendOpt("", t("auth.noAccess","접근 없음"));
+        for(const role of ["viewer","operator","admin"])appendOpt(role, t("auth."+role,role));
+        select.value=curVal;
+        box.append(select);
       }
     }
     function selectedRoles(){
-      return Object.fromEntries(Array.from($("user-workspaces")?.querySelectorAll("select")||[])
+      return Object.fromEntries(Array.from($("user-workspaces")?.querySelectorAll("md-outlined-select, select")||[])
         .filter(el=>el.value).map(el=>[el.dataset.workspace,el.value]));
     }
     function seatOptions(selected=[]) {
@@ -3481,7 +3526,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       if(!form || !role || !scope || !subject || !type)return;
       if(!form.dataset.bound){
         form.dataset.bound="1";
-        role.onchange=setScope;scope.onchange=setScope;
+        role.addEventListener("change", setScope);
+        scope.addEventListener("change", setScope);
         form.onsubmit=async e=>{
           e.preventDefault();
           try {await save({issuer:type.value==="local"?"urn:nerv:local":issuer,subject:subject.value.trim(),role:role.value,scope:scope.value,workspace_roles:role.value==="member"?selectedRoles():undefined,managed_seats:role.value==="viewer"?[]:selectedSeats()},"PUT");}

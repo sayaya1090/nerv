@@ -1,0 +1,37 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+
+const uiRoot = path.resolve(__dirname, "..");
+
+test("Settings.java uses Material Web components for user, membership, OIDC keep-secret, and scanline controls", () => {
+  const settings = fs.readFileSync(path.join(uiRoot, "settings-ui/src/main/java/dev/sayaya/nerv/settings/Settings.java"), "utf8");
+  assert.match(settings, /HTMLElement provider = add\(form,\s*"md-outlined-select"/);
+  assert.match(settings, /HTMLElement subj = add\(form,\s*"md-outlined-text-field"/);
+  assert.match(settings, /HTMLElement role = add\(form,\s*"md-outlined-select"/);
+  assert.match(settings, /HTMLElement typeSelect = add\(form,\s*"md-outlined-select"/);
+  assert.match(settings, /HTMLElement subjInput = add\(form,\s*"md-outlined-text-field"/);
+  assert.match(settings, /HTMLElement roleSelect = add\(form,\s*"md-outlined-select"/);
+  assert.match(settings, /HTMLElement scopeSelect = add\(form,\s*"md-outlined-select"/);
+  assert.match(settings, /HTMLElement keepInput = add\(keepLabel,\s*"md-switch"/);
+  assert.match(settings, /HTMLElement scanlineToggle = add\(scanlineWrap,\s*"md-switch"/);
+  assert.doesNotMatch(settings, /add\(formActions,\s*"button"/);
+  assert.doesNotMatch(settings, /add\(actions,\s*"button"/);
+  assert.doesNotMatch(settings, /add\(wsActions,\s*"button"/);
+});
+
+test("shell-ui uses md-outlined-select for #active-workspace and workspace role/resource controls", () => {
+  const indexHtml = fs.readFileSync(path.join(uiRoot, "shell-ui/src/main/webapp/index.html"), "utf8");
+  const coreJs = fs.readFileSync(path.join(uiRoot, "shell-ui/src/main/webapp/js/00-core-routing-api.js"), "utf8");
+  const authJs = fs.readFileSync(path.join(uiRoot, "shell-ui/src/main/webapp/js/20-settings-auth.js"), "utf8");
+  const wsJs = fs.readFileSync(path.join(uiRoot, "shell-ui/src/main/webapp/js/10-workspace-and-releases.js"), "utf8");
+
+  assert.match(indexHtml, /<md-outlined-select id="active-workspace"/);
+  assert.match(coreJs, /createElement\("md-select-option"\)/);
+  assert.match(authJs, /createElement\("md-outlined-select"\)/);
+  assert.match(authJs, /\$\("keep-secret"\)\.selected/);
+  assert.match(wsJs, /add\(searchWrap,\s*"md-outlined-text-field"/);
+  assert.match(wsJs, /add\(row,\s*"md-outlined-select"/);
+  assert.match(wsJs, /add\(row,\s*"md-outlined-text-field"/);
+});

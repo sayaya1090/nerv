@@ -12,7 +12,7 @@
           await request("/api/settings/oidc",{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify({
             issuer:$("oidc-issuer").value.trim(),client_id:$("oidc-client").value.trim(),
             callback:$("oidc-callback").value.trim() || (location.origin+BASE+"/auth/callback"),
-            client_secret:$("oidc-secret").value,keep_secret:$("keep-secret").checked})});
+            client_secret:$("oidc-secret").value,keep_secret:Boolean($("keep-secret").selected ?? $("keep-secret").checked)})});
           $("oidc-secret").value="";
           showToast(t("auth.savedProvider","공급자를 저장했습니다. 웹 서버 재시작 후 적용됩니다."));
         }catch(err){
@@ -27,8 +27,9 @@
       if(current!==epoch || !$("oidc-issuer"))return;
       $("oidc-issuer").value=cfg.issuer||""; $("oidc-client").value=cfg.client_id||"";
       $("oidc-callback").value=cfg.callback||location.origin+BASE+"/auth/callback";
-      $("oidc-secret").value=""; $("keep-secret").checked=!!cfg.has_secret;
-      $("keep-secret").disabled=!cfg.has_secret;
+      $("oidc-secret").value="";
+      const keepEl=$("keep-secret");
+      if(keepEl){keepEl.selected=!!cfg.has_secret;keepEl.checked=!!cfg.has_secret;keepEl.disabled=!cfg.has_secret;}
       for(const id of ["oidc-issuer","oidc-client","oidc-callback","oidc-secret","oidc-save"]){
         const el=$(id); if(el)el.disabled=!!cfg.environment_managed;
       }
@@ -51,17 +52,28 @@
       const box=field.querySelector("div");
       box.replaceChildren();
       for(const ws of spaces) {
-        const label=document.createElement("label"), select=document.createElement("select");
-        label.append(document.createTextNode(ws.name));
+        const select=document.createElement("md-outlined-select");
+        select.setAttribute("label", ws.name);
         select.dataset.workspace=ws.workspace_id;
-        select.add(new Option(t("auth.noAccess","접근 없음"),""));
-        for(const role of ["viewer","operator","admin"])select.add(new Option(t("auth."+role,role),role));
-        select.value=selected[ws.workspace_id]||"";
-        label.append(select);box.append(label);
+        const curVal=selected[ws.workspace_id]||"";
+        const appendOpt=(val, lbl)=>{
+          const opt=document.createElement("md-select-option");
+          opt.setAttribute("value", val);
+          if(val===curVal){opt.setAttribute("selected","");opt.selected=true;}
+          const div=document.createElement("div");
+          div.setAttribute("slot","headline");
+          div.textContent=lbl;
+          opt.append(div);
+          select.append(opt);
+        };
+        appendOpt("", t("auth.noAccess","접근 없음"));
+        for(const role of ["viewer","operator","admin"])appendOpt(role, t("auth."+role,role));
+        select.value=curVal;
+        box.append(select);
       }
     }
     function selectedRoles(){
-      return Object.fromEntries(Array.from($("user-workspaces")?.querySelectorAll("select")||[])
+      return Object.fromEntries(Array.from($("user-workspaces")?.querySelectorAll("md-outlined-select, select")||[])
         .filter(el=>el.value).map(el=>[el.dataset.workspace,el.value]));
     }
     function seatOptions(selected=[]) {
@@ -243,7 +255,8 @@
       if(!form || !role || !scope || !subject || !type)return;
       if(!form.dataset.bound){
         form.dataset.bound="1";
-        role.onchange=setScope;scope.onchange=setScope;
+        role.addEventListener("change", setScope);
+        scope.addEventListener("change", setScope);
         form.onsubmit=async e=>{
           e.preventDefault();
           try {await save({issuer:type.value==="local"?"urn:nerv:local":issuer,subject:subject.value.trim(),role:role.value,scope:scope.value,workspace_roles:role.value==="member"?selectedRoles():undefined,managed_seats:role.value==="viewer"?[]:selectedSeats()},"PUT");}

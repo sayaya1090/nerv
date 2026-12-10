@@ -170,7 +170,7 @@ async function run() {
     assert.equal(await input.inputValue(), "late case instruction");
     assert.equal(steers.length, 2);
     assert.equal(asks, 2);
-    await page.locator("#active-workspace").selectOption("two");
+    await page.locator("#active-workspace").click().then(() => page.locator('#active-workspace md-select-option[value="two"]').click());
     await page.waitForFunction(() => document.querySelector("#active-workspace").value === "two" && !document.querySelector("#agent-dock").hidden);
     finishAsk({inquiry_id:"mine", answer:"Late private answer", session_id:"session-one"});
     await page.locator("#dock-toggle").click();

@@ -93,26 +93,33 @@ public class Settings implements EntryPoint {
         HTMLElement form = add(card, "form", "");
         form.className = "user-form-grid";
         form.id = "workspace-membership";
-        HTMLElement provider = workspaceField(form, "membership-provider", "select", Labels.t("auth.identity", "로그인 방식"));
-        add(provider, "option", Labels.t("auth.local", "로컬 계정")).setAttribute("value", "urn:nerv:local");
+        HTMLElement provider = add(form, "md-outlined-select", "");
+        provider.id = "membership-provider";
+        provider.setAttribute("label", Labels.t("auth.identity", "로그인 방식"));
+        addMdOption(provider, "urn:nerv:local", Labels.t("auth.local", "로컬 계정"), true);
         String issuer = str(payload, "issuer");
-        if (!issuer.isEmpty()) add(provider, "option", "SSO").setAttribute("value", issuer);
-        HTMLElement subj = workspaceField(form, "membership-subject", "input", Labels.t("auth.subject", "사용자 ID"));
-        subj.setAttribute("placeholder", "예: alice@acme.example");
+        if (!issuer.isEmpty()) addMdOption(provider, issuer, "SSO", false);
+        HTMLElement subj = add(form, "md-outlined-text-field", "");
+        subj.id = "membership-subject";
+        subj.setAttribute("label", Labels.t("auth.subject", "사용자 ID"));
+        subj.setAttribute("placeholder", Labels.t("settings.userSubjPlaceholder", "예: alice@acme.example"));
         subj.setAttribute("required", "");
-        HTMLElement role = workspaceField(form, "membership-role", "select", Labels.t("auth.role", "역할"));
+        HTMLElement role = add(form, "md-outlined-select", "");
+        role.id = "membership-role";
+        role.setAttribute("label", Labels.t("auth.role", "역할"));
+        boolean firstRole = true;
         for (String key : new String[]{"viewer", "operator", "admin"}) {
-            add(role, "option", Labels.t("auth." + key, key)).setAttribute("value", key);
+            addMdOption(role, key, Labels.t("auth." + key, key), firstRole);
+            firstRole = false;
         }
-        add(role, "option", Labels.t("auth.noAccess", "접근 없음")).setAttribute("value", "");
+        addMdOption(role, "", Labels.t("auth.noAccess", "접근 없음"), false);
         HTMLElement status = add(form, "output", "");
         status.id = "membership-status";
         status.className = "panel-sub form-span-full";
         HTMLElement actions = add(form, "div", "");
         actions.className = "form-actions access-form-actions";
-        HTMLElement submit = add(actions, "button", Labels.t("auth.save", "권한 저장"));
+        HTMLElement submit = add(actions, "md-filled-button", Labels.t("auth.save", "권한 저장"));
         submit.setAttribute("type", "submit");
-        submit.className = "dialog-btn-primary";
         Host.manageUsers();
     }
 
@@ -157,9 +164,8 @@ public class Settings implements EntryPoint {
         wsErr.setAttribute("role", "alert");
         HTMLElement wsActions = add(wsForm, "div", "");
         wsActions.className = "form-actions access-form-actions";
-        HTMLElement wsSave = add(wsActions, "button", Labels.t("auth.saveWorkspace", "워크스페이스 저장"));
+        HTMLElement wsSave = add(wsActions, "md-filled-button", Labels.t("auth.saveWorkspace", "워크스페이스 저장"));
         wsSave.setAttribute("type", "submit");
-        wsSave.className = "dialog-btn-primary";
     }
 
     private void renderAccessAndIdentityPanel() {
@@ -186,44 +192,32 @@ public class Settings implements EntryPoint {
         form.id = "user-form";
         form.className = "user-form-grid";
 
-        HTMLElement typeLabel = add(form, "label", "");
-        add(typeLabel, "span", Labels.t("auth.identity", "로그인 방식"));
-        HTMLElement typeSelect = add(typeLabel, "select", "");
+        HTMLElement typeSelect = add(form, "md-outlined-select", "");
         typeSelect.id = "user-type";
-        HTMLElement optLocal = add(typeSelect, "option", Labels.t("auth.local", "로컬 계정"));
-        optLocal.setAttribute("value", "local");
-        HTMLElement optSso = add(typeSelect, "option", "SSO");
-        optSso.setAttribute("value", "sso");
+        typeSelect.setAttribute("label", Labels.t("auth.identity", "로그인 방식"));
+        addMdOption(typeSelect, "local", Labels.t("auth.local", "로컬 계정"), true);
+        addMdOption(typeSelect, "sso", "SSO", false);
 
-        HTMLElement subjLabel = add(form, "label", "");
-        add(subjLabel, "span", Labels.t("auth.subject", "사용자 ID"));
-        HTMLElement subjInput = add(subjLabel, "input", "");
+        HTMLElement subjInput = add(form, "md-outlined-text-field", "");
         subjInput.id = "user-subject";
+        subjInput.setAttribute("label", Labels.t("auth.subject", "사용자 ID"));
         subjInput.setAttribute("maxlength", "255");
         subjInput.setAttribute("placeholder", Labels.t("settings.userSubjPlaceholder", "예: alice@acme.example"));
         subjInput.setAttribute("required", "required");
 
-        HTMLElement roleLabel = add(form, "label", "");
-        add(roleLabel, "span", Labels.t("auth.role", "역할"));
-        HTMLElement roleSelect = add(roleLabel, "select", "");
+        HTMLElement roleSelect = add(form, "md-outlined-select", "");
         roleSelect.id = "user-role";
-        HTMLElement optMember = add(roleSelect, "option", Labels.t("auth.member", "워크스페이스 구성원"));
-        optMember.setAttribute("value", "member");
-        HTMLElement optViewer = add(roleSelect, "option", Labels.t("auth.viewer", "조회자"));
-        optViewer.setAttribute("value", "viewer");
-        HTMLElement optOp = add(roleSelect, "option", Labels.t("auth.operator", "운영자"));
-        optOp.setAttribute("value", "operator");
-        HTMLElement optAdmin = add(roleSelect, "option", Labels.t("auth.admin", "관리자"));
-        optAdmin.setAttribute("value", "admin");
+        roleSelect.setAttribute("label", Labels.t("auth.role", "역할"));
+        addMdOption(roleSelect, "member", Labels.t("auth.member", "워크스페이스 구성원"), true);
+        addMdOption(roleSelect, "viewer", Labels.t("auth.viewer", "조회자"), false);
+        addMdOption(roleSelect, "operator", Labels.t("auth.operator", "운영자"), false);
+        addMdOption(roleSelect, "admin", Labels.t("auth.admin", "관리자"), false);
 
-        HTMLElement scopeLabel = add(form, "label", "");
-        add(scopeLabel, "span", Labels.t("auth.scope", "접근 범위"));
-        HTMLElement scopeSelect = add(scopeLabel, "select", "");
+        HTMLElement scopeSelect = add(form, "md-outlined-select", "");
         scopeSelect.id = "user-scope";
-        HTMLElement optOpen = add(scopeSelect, "option", "open");
-        optOpen.setAttribute("value", "open");
-        HTMLElement optSecure = add(scopeSelect, "option", "secure + open");
-        optSecure.setAttribute("value", "secure");
+        scopeSelect.setAttribute("label", Labels.t("auth.scope", "접근 범위"));
+        addMdOption(scopeSelect, "open", "open", true);
+        addMdOption(scopeSelect, "secure", "secure + open", false);
 
         HTMLElement workspaceRoles = add(form, "fieldset", "");
         workspaceRoles.id = "user-workspaces";
@@ -241,9 +235,8 @@ public class Settings implements EntryPoint {
 
         HTMLElement formActions = add(form, "div", "");
         formActions.className = "form-actions access-form-actions";
-        HTMLElement saveBtn = add(formActions, "button", Labels.t("auth.save", "권한 저장"));
+        HTMLElement saveBtn = add(formActions, "md-filled-button", Labels.t("auth.save", "권한 저장"));
         saveBtn.setAttribute("type", "submit");
-        saveBtn.className = "dialog-btn-primary";
 
         HTMLElement oidcPanel = add(access, "details", "");
         oidcPanel.id = "oidc-panel";
@@ -289,9 +282,8 @@ public class Settings implements EntryPoint {
 
         HTMLElement keepLabel = add(oidcForm, "label", "");
         keepLabel.className = "dialog-check form-span-full";
-        HTMLElement keepInput = add(keepLabel, "input", "");
+        HTMLElement keepInput = add(keepLabel, "md-switch", "");
         keepInput.id = "keep-secret";
-        keepInput.setAttribute("type", "checkbox");
         add(keepLabel, "span", Labels.t("auth.keepSecret", "저장된 시크릿 유지"));
 
         HTMLElement oidcActions = add(oidcForm, "div", "");
@@ -301,6 +293,28 @@ public class Settings implements EntryPoint {
         oidcSave.setAttribute("type", "submit");
 
         Host.manageUsers();
+    }
+
+    private static void addMdOption(HTMLElement select, String value, String text, boolean selected) {
+        HTMLElement opt = add(select, "md-select-option", "");
+        opt.setAttribute("value", value == null ? "" : value);
+        if (selected) {
+            opt.setAttribute("selected", "");
+            jsinterop.base.Js.asPropertyMap(opt).set("selected", true);
+        }
+        add(opt, "div", text == null ? "" : text).setAttribute("slot", "headline");
+    }
+
+    private static boolean isSwitchSelected(HTMLElement sw) {
+        Object v = jsinterop.base.Js.asPropertyMap(sw).get("selected");
+        if (v instanceof Boolean) return (Boolean) v;
+        return sw.hasAttribute("selected");
+    }
+
+    private static void setSwitchSelected(HTMLElement sw, boolean on) {
+        jsinterop.base.Js.asPropertyMap(sw).set("selected", on);
+        if (on) sw.setAttribute("selected", "");
+        else sw.removeAttribute("selected");
     }
 
     private HTMLElement workspaceField(HTMLElement form, String id, String tag, String caption) {
@@ -364,24 +378,21 @@ public class Settings implements EntryPoint {
 
         HTMLElement scanlineWrap = add(grid, "label", "");
         scanlineWrap.className = "theme-control-box scanline-control-box";
-        elemental2.dom.HTMLInputElement scanlineToggle = (elemental2.dom.HTMLInputElement) DomGlobal.document.createElement("input");
+        HTMLElement scanlineToggle = add(scanlineWrap, "md-switch", "");
         scanlineToggle.id = "scanline-toggle";
-        scanlineToggle.type = "checkbox";
         scanlineToggle.className = "scanline-switch";
-        scanlineToggle.setAttribute("role", "switch");
-        scanlineToggle.checked = Host.getScanline();
-        scanlineWrap.appendChild(scanlineToggle);
+        setSwitchSelected(scanlineToggle, Host.getScanline());
         HTMLElement scanlineDesc = add(scanlineWrap, "span", "");
         scanlineDesc.className = "theme-mode-label";
         Runnable updateScanlineDesc = () -> {
-            boolean on = scanlineToggle.checked;
+            boolean on = isSwitchSelected(scanlineToggle);
             scanlineDesc.textContent = on
                     ? Labels.t("settings.scanlineOn", "HUD 스캔라인: 표시")
                     : Labels.t("settings.scanlineOff", "HUD 스캔라인: 숨김");
         };
         updateScanlineDesc.run();
         scanlineToggle.addEventListener("change", evt -> {
-            Host.setScanline(scanlineToggle.checked);
+            Host.setScanline(isSwitchSelected(scanlineToggle));
             updateScanlineDesc.run();
         });
 

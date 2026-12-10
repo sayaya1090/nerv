@@ -1102,29 +1102,44 @@
       const canResetAll = Boolean(data.node_admin);
       const signature = JSON.stringify([placeholder, allLabel, options, Boolean(workspaceID), canResetAll]);
       if (selector.dataset.options !== signature) {
-        const choices = options.map(([id, name]) => new Option(name, id));
+        const makeMdOpt = (value, label, disabled = false) => {
+          const opt = document.createElement("md-select-option");
+          opt.setAttribute("value", value);
+          if (disabled) opt.setAttribute("disabled", "");
+          if (value === workspaceID) {
+            opt.setAttribute("selected", "");
+            opt.selected = true;
+          }
+          const headline = document.createElement("div");
+          headline.setAttribute("slot", "headline");
+          headline.textContent = label;
+          opt.append(headline);
+          return opt;
+        };
+        const choices = options.map(([id, name]) => makeMdOpt(id, name));
         if (canResetAll) {
-          choices.unshift(new Option(workspaceID ? allLabel : placeholder, ""));
+          choices.unshift(makeMdOpt("", workspaceID ? allLabel : placeholder));
         } else if (!workspaceID) {
-          const prompt = new Option(placeholder, "");
-          prompt.disabled = true;
-          choices.unshift(prompt);
+          choices.unshift(makeMdOpt("", placeholder, true));
         }
         selector.replaceChildren(...choices);
         selector.dataset.options = signature;
       }
       selector.hidden = options.length === 0;
-      selector.value=workspaceID;
-      selector.onchange=()=>{
-        workspaceID=selector.value;
-        saveWorkspaceID(workspaceID);
-        let nextPath = null;
-        if(appPath().startsWith("/cases/")) nextPath = "/cases";
-        else if(appPath().startsWith("/releases/")) nextPath = "/releases";
-        syncWorkspaceURL(false, nextPath);
-        evidenceInvalidated?.("*");
-        enter(zone);
-      };
+      selector.value = workspaceID;
+      if (!selector.dataset.bound) {
+        selector.dataset.bound = "1";
+        selector.addEventListener("change", () => {
+          workspaceID = selector.value;
+          saveWorkspaceID(workspaceID);
+          let nextPath = null;
+          if (appPath().startsWith("/cases/")) nextPath = "/cases";
+          else if (appPath().startsWith("/releases/")) nextPath = "/releases";
+          syncWorkspaceURL(false, nextPath);
+          evidenceInvalidated?.("*");
+          enter(zone);
+        });
+      }
     }
     document.documentElement.setAttribute("data-zone", zone || "");
     menus=(data.menus || []).filter(m => Object.hasOwn(endpoints,m.id) && m.path === "/"+m.id);
