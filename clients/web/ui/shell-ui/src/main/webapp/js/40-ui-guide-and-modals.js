@@ -1,0 +1,1351 @@
+  function showGuideOverlay(el, opts = {}) {
+    hideGuideOverlay();
+    const target = revealAndCheckVisible(el);
+    if (!target) return Promise.resolve("next");
+    const style = opts.style || "coachmark";
+    const initRect = target.getBoundingClientRect();
+    const scrollBlock = initRect.height > window.innerHeight * 0.7 ? "start" : "center";
+    target.scrollIntoView({behavior: "auto", block: scrollBlock, inline: "nearest"});
+    if (style === "pulse") {
+      target.classList.remove("dock-highlight");
+      void target.offsetWidth;
+      target.classList.add("dock-highlight");
+      setTimeout(() => target.classList.remove("dock-highlight"), 2400);
+      return Promise.resolve("next");
+    }
+
+    return new Promise(resolve => {
+      let settled = false;
+      const finish = outcome => {
+        if (settled) return;
+        settled = true;
+        resolve(outcome);
+      };
+
+      const stepTotal = Number(opts.stepTotal || 1);
+      const stepIndex = Number(opts.stepIndex || 1);
+      const isSeq = stepTotal > 1;
+      const isLast = stepIndex >= stepTotal;
+
+      const root = document.createElement("div");
+      root.className = `guide-overlay-root style-${style}`;
+      root.setAttribute("role", "dialog");
+      root.setAttribute("aria-label", isSeq ? t("shell.guide.ariaStep", "에이전트 화면 안내 ({step}/{total}단계)", {step: stepIndex, total: stepTotal}) : t("shell.guide.aria", "에이전트 화면 안내"));
+
+      const hole = document.createElement("div");
+      hole.className = "guide-spotlight-hole";
+      root.append(hole);
+
+      const card = document.createElement("div");
+      card.className = "guide-coachmark";
+      if (isSeq) {
+        const stepBadge = document.createElement("div");
+        stepBadge.className = "guide-coachmark-step";
+        stepBadge.textContent = t("shell.guide.stepBadge", "단계 {step} / {total}", {step: stepIndex, total: stepTotal});
+        card.append(stepBadge);
+      }
+      const msgEl = document.createElement("div");
+      msgEl.className = "guide-coachmark-msg";
+      msgEl.textContent = opts.message || opts.description || t("shell.guide.defaultMsg", "여기를 확인해 주세요.");
+
+      const actions = document.createElement("div");
+      actions.className = "guide-coachmark-actions";
+      if (isSeq && !isLast) {
+        const skipBtn = document.createElement("button");
+        skipBtn.type = "button";
+        skipBtn.className = "guide-coachmark-skip";
+        skipBtn.textContent = t("shell.guide.skip", "건너뛰기");
+        skipBtn.onclick = () => { finish("cancel"); hideGuideOverlay(); };
+        actions.append(skipBtn);
+      }
+      const closeBtn = document.createElement("button");
+      closeBtn.type = "button";
+      closeBtn.className = "guide-coachmark-close";
+      closeBtn.textContent = isSeq ? (isLast ? t("shell.guide.done", "완료") : t("shell.guide.next", "다음 →")) : t("shell.guide.ok", "확인");
+      closeBtn.onclick = () => { finish("next"); hideGuideOverlay(); };
+      actions.append(closeBtn);
+      card.append(msgEl, actions);
+      root.append(card);
+
+      let disposed = false;
+      let rafId = 0;
+
+      const positionAll = () => {
+        if (disposed) return;
+        if (!target.isConnected) {
+          finish("next");
+          hideGuideOverlay();
+          return;
+        }
+        const r = target.getBoundingClientRect();
+        if (r.width <= 0 || r.height <= 0) {
+          finish("next");
+          hideGuideOverlay();
+          return;
+        }
+        const pad = 6;
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        const visLeft = Math.max(4, r.left - pad);
+        const visTop = Math.max(4, r.top - pad);
+        const visRight = Math.min(vw - 4, r.right + pad);
+        const visBottom = Math.min(vh - 4, r.bottom + pad);
+        const leftHole = Math.min(vw - 28, visLeft);
+        const topHole = Math.min(vh - 28, visTop);
+        const holeW = Math.max(24, visRight - leftHole);
+        const holeH = Math.max(24, visBottom - topHole);
+        hole.style.left = `${leftHole}px`;
+        hole.style.top = `${topHole}px`;
+        hole.style.width = `${holeW}px`;
+        hole.style.height = `${holeH}px`;
+
+        const margin = 12;
+        const gap = 12;
+        const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), Math.max(lo, hi));
+        const cardW = Math.min(340, vw - margin * 2);
+        card.style.width = `${cardW}px`;
+        card.style.transform = "none";
+        const cardH = Math.min(card.offsetHeight || 160, vh - margin * 2);
+
+        const fitsBottom = r.bottom + gap + cardH <= vh - margin;
+        const fitsTop = r.top - gap - cardH >= margin;
+        const fitsRight = r.right + gap + cardW <= vw - margin;
+        const fitsLeft = r.left - gap - cardW >= margin;
+
+        let cardLeft = clamp(r.left, margin, vw - cardW - margin);
+        let cardTop;
+        if (opts.position === "top" && fitsTop) {
+          cardTop = r.top - gap - cardH;
+        } else if (opts.position === "bottom" && fitsBottom) {
+          cardTop = r.bottom + gap;
+        } else if (opts.position !== "top" && fitsBottom) {
+          cardTop = r.bottom + gap;
+        } else if (opts.position !== "bottom" && fitsTop) {
+          cardTop = r.top - gap - cardH;
+        } else if (fitsRight) {
+          cardLeft = r.right + gap;
+          cardTop = clamp(Math.max(r.top, margin), margin, vh - cardH - margin);
+        } else if (fitsLeft) {
+          cardLeft = r.left - gap - cardW;
+          cardTop = clamp(Math.max(r.top, margin), margin, vh - cardH - margin);
+        } else {
+          // Target spans most of the viewport (e.g., tall stage editor card):
+          // pin the coachmark cleanly inside the visible top-right corner of the target.
+          cardLeft = clamp(Math.min(r.right, vw) - cardW - gap, margin, vw - cardW - margin);
+          cardTop = clamp(Math.max(r.top, 0) + gap, margin, vh - cardH - margin);
+        }
+        card.style.left = `${Math.round(clamp(cardLeft, margin, vw - cardW - margin))}px`;
+        card.style.top = `${Math.round(clamp(cardTop, margin, vh - cardH - margin))}px`;
+      };
+
+      const onKey = e => {
+        if (e.key === "Escape") { finish("cancel"); hideGuideOverlay(); }
+        else if (e.key === "Enter" && isSeq) { e.preventDefault(); finish("next"); hideGuideOverlay(); }
+      };
+      const onOutside = e => { if (e.target === root) { finish("cancel"); hideGuideOverlay(); } };
+      document.body.append(root);
+      positionAll();
+
+      // Track layout settling for 1.5s after route transition or scroll
+      const settleUntil = Date.now() + 1500;
+      const tick = () => {
+        if (disposed) return;
+        positionAll();
+        if (Date.now() < settleUntil) {
+          rafId = requestAnimationFrame(tick);
+        }
+      };
+      rafId = requestAnimationFrame(tick);
+
+      const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(positionAll) : null;
+      if (ro) ro.observe(target);
+      const moRoot = $("nerv-view") || document.body;
+      const mo = typeof MutationObserver !== "undefined" ? new MutationObserver(positionAll) : null;
+      if (mo) mo.observe(moRoot, {childList: true, subtree: true, attributes: true, attributeFilter: ["hidden", "style", "class"]});
+      window.addEventListener("resize", positionAll);
+      window.addEventListener("scroll", positionAll, true);
+      document.addEventListener("keydown", onKey);
+      root.addEventListener("click", onOutside);
+
+      activeGuideCleanup = () => {
+        disposed = true;
+        if (rafId) cancelAnimationFrame(rafId);
+        if (ro) ro.disconnect();
+        if (mo) mo.disconnect();
+        window.removeEventListener("resize", positionAll);
+        window.removeEventListener("scroll", positionAll, true);
+        document.removeEventListener("keydown", onKey);
+        root.remove();
+        finish("cancel");
+      };
+    });
+  }
+
+  async function waitForGuideTarget(selector, targetId, timeoutMs = 5000) {
+    const start = Date.now();
+    while (Date.now() - start < timeoutMs) {
+      if (!navInFlight) {
+        const el = resolveGuideTarget(selector, targetId);
+        if (el) return el;
+      }
+      await new Promise(r => setTimeout(r, 100));
+    }
+    return resolveGuideTarget(selector, targetId);
+  }
+
+  function isSensitiveFillTarget(el, selector = "") {
+    const pattern = /password|passwd|secret|credential|api-key|apikey|private-key|private_key/i;
+    if (pattern.test(selector)) return true;
+    if (!el) return false;
+    const typeAttr = String(el.type || el.getAttribute?.("type") || "").toLowerCase();
+    if (typeAttr === "password") return true;
+    const idName = `${el.id || ""} ${el.name || ""} ${el.getAttribute?.("autocomplete") || ""}`;
+    return pattern.test(idName);
+  }
+
+  async function prepareFillContext(selector) {
+    if (!selector) return;
+    // Automatically navigate to the dedicated stage/release form route when filling #proj-* or #new-rel-* fields
+    if (/^#proj-/.test(selector) && appPath().startsWith("/releases") && !$("proj-form")) {
+      await Promise.race([Promise.resolve(go("/releases/stages/new")).catch(() => {}), new Promise(r => setTimeout(r, 5000))]);
+      await new Promise(r => setTimeout(r, 120));
+    }
+    if (/^#new-rel-/.test(selector) && appPath().startsWith("/releases") && !$("submit-new-release")) {
+      await Promise.race([Promise.resolve(go("/releases/new")).catch(() => {}), new Promise(r => setTimeout(r, 5000))]);
+      await new Promise(r => setTimeout(r, 120));
+    }
+    // Wait for async workspace/user chip sets on /settings to finish hydrating before filling
+    if (/^#(workspace-|seat-owners)/.test(selector) && appPath() === "/settings") {
+      const start = Date.now();
+      while (Date.now() - start < 2500) {
+        const seatsBox = $("workspace-seats");
+        const reposBox = $("workspace-repos");
+        const ready =
+          (seatsBox && seatsBox.querySelector("md-filter-chip, .panel-sub")) ||
+          (reposBox && reposBox.querySelector("md-filter-chip, .panel-sub"));
+        if (ready) break;
+        await new Promise(r => setTimeout(r, 100));
+      }
+    }
+  }
+
+  function fillFieldPriority(selector) {
+    const s = String(selector || "").toLowerCase();
+    if (/archetype|provider|project|proj-repo|new-rel-project|add-int-provider|user-type|rel-case-chips/.test(s)) return 0;
+    if (/zone|scope|env|strategy|workspace/.test(s)) return 1;
+    if (/capabilities|proj-upstream-targets|workspace-repos|workspace-seats|workspace-connectors|seat-owners/.test(s)) return 2;
+    if (/model-select|route/.test(s)) return 3;
+    if (/-model$/.test(s)) return 4;
+    return 2;
+  }
+
+  function openAncestorDetails(el) {
+    activateAncestorTabPanel(el);
+    let cur = el ? el.parentElement : null;
+    while (cur) {
+      if (String(cur.tagName || "").toUpperCase() === "DETAILS" && !cur.open) {
+        cur.open = true;
+      }
+      cur = cur.parentElement;
+    }
+  }
+
+  function matchSelectOption(opts, rawVal, getVal, getLabel) {
+    const val = String(rawVal ?? "").trim();
+    const low = val.toLowerCase();
+    return (
+      opts.find(o => String(getVal(o) ?? "") === val) ||
+      opts.find(o => String(getVal(o) ?? "").toLowerCase() === low) ||
+      opts.find(o => String(getLabel(o) ?? "").trim() === val) ||
+      opts.find(o => String(getLabel(o) ?? "").trim().toLowerCase() === low) ||
+      (low ? opts.find(o => String(getLabel(o) ?? "").toLowerCase().includes(low)) : null) ||
+      null
+    );
+  }
+
+  function isChipSelected(chip) {
+    const tag = String(chip?.tagName || "").toUpperCase();
+    if (tag === "MD-FILTER-CHIP") return Boolean(chip.selected || chip.hasAttribute("selected"));
+    return chip.classList.contains("is-selected") || chip.classList.contains("selected") || chip.getAttribute("aria-pressed") === "true";
+  }
+
+  function chipMatchesToken(chip, tokenLow) {
+    const candidates = [
+      chip.getAttribute("data-capability"),
+      chip.getAttribute("data-case-id"),
+      chip.getAttribute("data-value"),
+      chip.getAttribute("value"),
+      chip.getAttribute("label"),
+      chip.textContent
+    ].filter(Boolean).map(v => String(v).trim().toLowerCase());
+    return candidates.some(c => c === tokenLow || (tokenLow.length >= 2 && c.includes(tokenLow)));
+  }
+
+  function applyGuideFillValue(el, rawValue, selector = "") {
+    if (!el || isSensitiveFillTarget(el, selector)) return {ok: false, reason: "sensitive"};
+    const tag = String(el.tagName || "").toUpperCase();
+    const val = rawValue == null ? "" : String(rawValue);
+    const truthy = rawValue === true || /^(true|1|yes|on)$/i.test(val.trim());
+    let mayRerender = false;
+
+    if (el.hasAttribute("data-guide-json")) {
+      el.setAttribute("data-guide-value", val);
+      el.dispatchEvent(new CustomEvent("nerv-guide-fill", {bubbles: true, detail: {value: val}}));
+      mayRerender = true;
+    } else if (tag === "MD-OUTLINED-SELECT" || tag === "MD-FILLED-SELECT") {
+      const opts = Array.from(el.querySelectorAll("md-select-option"));
+      const matched = matchSelectOption(
+        opts,
+        val,
+        o => o.value ?? o.getAttribute("value") ?? "",
+        o => o.textContent || o.getAttribute("headline") || ""
+      );
+      const nextVal = matched ? (matched.value ?? matched.getAttribute("value") ?? val) : val;
+      const idx = matched ? opts.indexOf(matched) : -1;
+      for (const o of opts) {
+        const oVal = o.value ?? o.getAttribute("value") ?? "";
+        const isSel = oVal === nextVal;
+        o.selected = isSel;
+        if (isSel) o.setAttribute("selected", "");
+        else o.removeAttribute("selected");
+      }
+      if (idx >= 0 && typeof el.selectIndex === "function") {
+        try { el.selectIndex(idx); } catch { /* ignore */ }
+      }
+      el.value = nextVal;
+      el.dispatchEvent(new Event("input", {bubbles: true, composed: true}));
+      el.dispatchEvent(new Event("change", {bubbles: true, composed: true}));
+      mayRerender = true;
+    } else if (tag === "MD-OUTLINED-TEXT-FIELD" || tag === "MD-FILLED-TEXT-FIELD") {
+      el.value = val;
+      el.setAttribute("value", val);
+      el.dispatchEvent(new Event("input", {bubbles: true, composed: true}));
+      el.dispatchEvent(new Event("change", {bubbles: true, composed: true}));
+      requestAnimationFrame(() => {
+        if (el.isConnected && el.value !== val) {
+          el.value = val;
+          el.setAttribute("value", val);
+          el.dispatchEvent(new Event("input", {bubbles: true, composed: true}));
+          el.dispatchEvent(new Event("change", {bubbles: true, composed: true}));
+        }
+      });
+    } else if (tag === "MD-FILTER-CHIP") {
+      const cur = isChipSelected(el);
+      if (cur !== truthy) {
+        el.click();
+        // Fallback if click did not toggle selected property synchronously
+        if (isChipSelected(el) !== truthy) {
+          el.selected = truthy;
+          if (truthy) el.setAttribute("selected", "");
+          else el.removeAttribute("selected");
+          el.dispatchEvent(new Event("change", {bubbles: true, composed: true}));
+        }
+      }
+      mayRerender = true;
+    } else if (tag === "MD-CHECKBOX") {
+      el.checked = truthy;
+      el.dispatchEvent(new Event("input", {bubbles: true, composed: true}));
+      el.dispatchEvent(new Event("change", {bubbles: true, composed: true}));
+    } else if (tag === "MD-SWITCH") {
+      el.selected = truthy;
+      el.dispatchEvent(new Event("input", {bubbles: true, composed: true}));
+      el.dispatchEvent(new Event("change", {bubbles: true, composed: true}));
+    } else if (tag === "SELECT") {
+      const opts = Array.from(el.options || []);
+      const matched = matchSelectOption(opts, val, o => o.value, o => o.textContent || "");
+      el.value = matched ? matched.value : val;
+      el.dispatchEvent(new Event("input", {bubbles: true}));
+      el.dispatchEvent(new Event("change", {bubbles: true}));
+      mayRerender = true;
+    } else if (tag === "INPUT") {
+      const t = String(el.type || "text").toLowerCase();
+      if (t === "checkbox" || t === "radio") {
+        el.checked = truthy;
+      } else {
+        el.value = val;
+      }
+      el.dispatchEvent(new Event("input", {bubbles: true}));
+      el.dispatchEvent(new Event("change", {bubbles: true}));
+    } else if (tag === "TEXTAREA") {
+      el.value = val;
+      el.dispatchEvent(new Event("input", {bubbles: true}));
+      el.dispatchEvent(new Event("change", {bubbles: true}));
+    } else if (tag === "BUTTON" && (el.hasAttribute("data-case-id") || el.classList.contains("rel-case-chip") || el.hasAttribute("aria-pressed"))) {
+      const cur = isChipSelected(el);
+      if (cur !== truthy) {
+        el.click();
+      }
+      mayRerender = true;
+    } else if (el.isContentEditable) {
+      el.textContent = val;
+      el.dispatchEvent(new Event("input", {bubbles: true}));
+    } else {
+      // Chip container / multi-select fieldset (#new-seat-capabilities, #workspace-repos, #workspace-seats, .rel-case-chips, etc.)
+      const chips = Array.from(el.querySelectorAll("md-filter-chip, button[data-case-id], button.rel-case-chip"));
+      if (chips.length === 0) return {ok: false, reason: "unsupported"};
+      const wanted = val.split(",").map(s => s.trim().toLowerCase()).filter(Boolean);
+      let touched = 0;
+      for (const chip of chips) {
+        const shouldSelect = wanted.some(tok => chipMatchesToken(chip, tok));
+        if (isChipSelected(chip) !== shouldSelect) {
+          chip.click();
+          if (String(chip.tagName || "").toUpperCase() === "MD-FILTER-CHIP" && isChipSelected(chip) !== shouldSelect) {
+            chip.selected = shouldSelect;
+            if (shouldSelect) chip.setAttribute("selected", "");
+            else chip.removeAttribute("selected");
+          }
+          touched++;
+        }
+      }
+      mayRerender = touched > 0;
+    }
+
+    el.classList.remove("dock-filled");
+    void el.offsetWidth;
+    el.classList.add("dock-filled");
+    setTimeout(() => el.classList.remove("dock-filled"), 3000);
+    return {ok: true, mayRerender};
+  }
+
+  function isGuideChipContainer(el) {
+    if (!el) return false;
+    const tag = String(el.tagName || "").toUpperCase();
+    if (el.hasAttribute("data-guide-json") ||
+        tag === "MD-OUTLINED-SELECT" || tag === "MD-FILLED-SELECT" ||
+        tag === "MD-OUTLINED-TEXT-FIELD" || tag === "MD-FILLED-TEXT-FIELD" ||
+        tag === "MD-FILTER-CHIP" || tag === "MD-CHECKBOX" || tag === "MD-SWITCH" ||
+        tag === "SELECT" || tag === "INPUT" || tag === "TEXTAREA" ||
+        (tag === "BUTTON" && (el.hasAttribute("data-case-id") || el.classList.contains("rel-case-chip") || el.hasAttribute("aria-pressed"))) ||
+        el.isContentEditable) {
+      return false;
+    }
+    return el.querySelectorAll("md-filter-chip, button[data-case-id], button.rel-case-chip").length > 0;
+  }
+
+  function chipIdentityKey(chip, fallbackIdx) {
+    return (
+      chip.getAttribute("data-case-id") ||
+      chip.getAttribute("data-capability") ||
+      chip.getAttribute("data-value") ||
+      chip.getAttribute("value") ||
+      chip.getAttribute("label") ||
+      String(chip.textContent || "").trim() ||
+      `idx:${fallbackIdx}`
+    ).toLowerCase();
+  }
+
+  async function applyGuideChipContainer(selector, rawValue) {
+    const val = rawValue == null ? "" : String(rawValue);
+    const wanted = val.split(",").map(s => s.trim().toLowerCase()).filter(Boolean);
+    const initialContainer = resolveGuideTarget(selector, "");
+    if (!initialContainer) return {ok: false, reason: "missing"};
+    const initialChips = Array.from(initialContainer.querySelectorAll("md-filter-chip, button[data-case-id], button.rel-case-chip"));
+    if (initialChips.length === 0) return {ok: false, reason: "unsupported"};
+
+    const chipKeys = initialChips.map((c, idx) => chipIdentityKey(c, idx));
+    let touched = 0;
+    for (let ci = 0; ci < chipKeys.length; ci++) {
+      const container = await waitForGuideTarget(selector, "", 1500);
+      if (!container) break;
+      const liveChips = Array.from(container.querySelectorAll("md-filter-chip, button[data-case-id], button.rel-case-chip"));
+      const chip = liveChips.find((c, idx) => chipIdentityKey(c, idx) === chipKeys[ci]) || liveChips[ci];
+      if (!chip || chip.disabled || chip.hasAttribute("disabled")) continue;
+      const shouldSelect = wanted.some(tok => chipMatchesToken(chip, tok));
+      if (isChipSelected(chip) !== shouldSelect) {
+        chip.click();
+        if (chip.isConnected && String(chip.tagName || "").toUpperCase() === "MD-FILTER-CHIP" && isChipSelected(chip) !== shouldSelect) {
+          chip.selected = shouldSelect;
+          if (shouldSelect) chip.setAttribute("selected", "");
+          else chip.removeAttribute("selected");
+        }
+        touched++;
+        if (!container.isConnected || !chip.isConnected) {
+          await new Promise(r => setTimeout(r, 90));
+        }
+      }
+    }
+    const finalContainer = resolveGuideTarget(selector, "");
+    if (finalContainer) {
+      finalContainer.classList.remove("dock-filled");
+      void finalContainer.offsetWidth;
+      finalContainer.classList.add("dock-filled");
+      setTimeout(() => finalContainer.classList.remove("dock-filled"), 3000);
+    }
+    return {ok: true, mayRerender: touched > 0, el: finalContainer || initialContainer};
+  }
+
+  function normalizeGuideSelector(raw) {
+    let s = String(raw || "").trim();
+    while (s.length >= 2 && ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'")))) {
+      s = s.slice(1, -1).trim();
+    }
+    return s;
+  }
+
+  function normalizeGuideNavPath(raw) {
+    const s = String(raw || "").trim().split(/[?#]/)[0];
+    if (s.length > 1 && s.endsWith("/")) return s.slice(0, -1);
+    return s;
+  }
+
+  function recordDockGuideKey(key) {
+    if (!key) return;
+    executedDockGuideKeys.add(key);
+    if (executedDockGuideKeys.size > 400) {
+      const oldest = executedDockGuideKeys.values().next().value;
+      if (oldest) executedDockGuideKeys.delete(oldest);
+    }
+  }
+
+  function getExecutedDockGuideCount(keys) {
+    let maxCount = 0;
+    for (const k of keys) {
+      if (!k) continue;
+      const n = executedDockGuideCounts.get(k) || 0;
+      if (n > maxCount) maxCount = n;
+    }
+    return maxCount;
+  }
+
+  function setExecutedDockGuideCount(keys, count) {
+    for (const k of keys) {
+      if (!k) continue;
+      const prev = executedDockGuideCounts.get(k) || 0;
+      if (count > prev) {
+        executedDockGuideCounts.set(k, count);
+        if (executedDockGuideCounts.size > 400) {
+          const oldest = executedDockGuideCounts.keys().next().value;
+          if (oldest) executedDockGuideCounts.delete(oldest);
+        }
+      }
+    }
+  }
+
+  function receiveDockUIGuide(ev) {
+    if (!ev || !Array.isArray(ev.commands) || ev.commands.length === 0) return false;
+    if (String(ev.workspace_id || "") !== String(workspaceID || "")) return false;
+    const seatId = String(ev.seat_id || "").trim();
+    if (!seatId || seatId !== dockSeatId) return false;
+    const interactiveCmds = ev.commands.filter(c => c && c.type && c.type !== "diagram");
+    if (interactiveCmds.length === 0) return false;
+    const reqId = String(ev.request_id || "").trim();
+    const inqId = String(ev.inquiry_id || "").trim();
+    const seq = Number(ev.guide_seq) || 0;
+    const thread = getDockMessages(seatId);
+    const pendingMsg = thread.find(m => m && m.role === "assistant" && m.pending && (
+      (reqId && m.requestId === reqId) ||
+      (inqId && (m.inquiryId === inqId || m.liveRunId === inqId))
+    )) || thread.find(m => {
+      if (!m || m.role !== "assistant" || !m.pending) return false;
+      const sess = String(ev.session_id || "").trim();
+      if (!sess) return true;
+      return sess === dockPrivateSession || sess === dockSessionBySeat[seatId];
+    });
+    if (!pendingMsg) return false;
+    const keys = [reqId, inqId, String(pendingMsg.requestId || "").trim(), String(pendingMsg.inquiryId || "").trim()].filter(Boolean);
+    if (seq > 0) {
+      const batchAnchor = inqId || reqId || String(pendingMsg.requestId || "").trim();
+      const batchKey = batchAnchor ? `${batchAnchor}#seq:${seq}` : "";
+      if (batchKey && executedDockGuideKeys.has(batchKey)) return false;
+      if (batchKey) recordDockGuideKey(batchKey);
+    }
+    const nextCount = getExecutedDockGuideCount(keys) + interactiveCmds.length;
+    setExecutedDockGuideCount(keys, nextCount);
+    dockGuideLiveChain = dockGuideLiveChain
+      .then(() => executeDockUICommands(interactiveCmds))
+      .catch(() => {});
+    return true;
+  }
+
+  function maybeExecuteDockUICommands(msg, requestPath = "") {
+    if (!msg || !Array.isArray(msg.uiCommands) || msg.uiCommands.length === 0) return false;
+    const interactiveCmds = msg.uiCommands.filter(c => c && c.type && c.type !== "diagram");
+    if (interactiveCmds.length === 0) return false;
+    const keys = [String(msg.inquiryId || "").trim(), String(msg.requestId || "").trim()].filter(Boolean);
+    if (keys.some(k => executedDockGuideKeys.has(k))) return false;
+    const alreadyExecuted = getExecutedDockGuideCount(keys);
+    const remaining = alreadyExecuted > 0 ? interactiveCmds.slice(alreadyExecuted) : interactiveCmds;
+    for (const k of keys) recordDockGuideKey(k);
+    setExecutedDockGuideCount(keys, interactiveCmds.length);
+    if (remaining.length === 0) return false;
+    const hasExplicitNav = remaining.some(c => c && c.type === "navigate" && c.path && String(c.path).startsWith("/"));
+    if (!hasExplicitNav && requestPath && normalizeGuideNavPath(appPath()) !== normalizeGuideNavPath(requestPath)) {
+      return false;
+    }
+    dockGuideLiveChain = dockGuideLiveChain
+      .then(() => executeDockUICommands(remaining))
+      .catch(() => {});
+    return true;
+  }
+
+  async function executeDockUICommands(commands) {
+    if (!Array.isArray(commands) || commands.length === 0) return;
+    const mySeq = ++dockGuideSeq;
+    hideGuideOverlay();
+    dockGuideExecuting = true;
+    let totalFilled = 0;
+    let totalMissed = 0;
+    let hasFollowupFeedback = false;
+    const attentionTotal = commands.filter(c => c && c.type === "attention" && (c.style || "coachmark") !== "pulse").length;
+    let attentionIdx = 0;
+    try {
+    for (let i = 0; i < commands.length; i++) {
+      if (mySeq !== dockGuideSeq) return;
+      const cmd = commands[i];
+      if (!cmd || !cmd.type) continue;
+      if (cmd.type === "navigate" && cmd.path && cmd.path.startsWith("/")) {
+        if (normalizeGuideNavPath(cmd.path) !== normalizeGuideNavPath(appPath())) {
+          const navPromise = Promise.resolve(go(cmd.path)).catch(() => {});
+          await Promise.race([navPromise, new Promise(r => setTimeout(r, 8000))]);
+          const waitStart = Date.now();
+          while (navInFlight && Date.now() - waitStart < 5000) {
+            await new Promise(r => setTimeout(r, 80));
+          }
+          await new Promise(r => requestAnimationFrame(() => setTimeout(r, 120)));
+        }
+      } else if (cmd.type === "fill") {
+        const entries = (cmd.fields && typeof cmd.fields === "object" && Object.keys(cmd.fields).length > 0)
+          ? Object.entries(cmd.fields)
+              .map(([k, v]) => [normalizeGuideSelector(k), v])
+              .filter(([k]) => Boolean(k))
+              .sort((a, b) => fillFieldPriority(a[0]) - fillFieldPriority(b[0]))
+          : (cmd.selector ? [[normalizeGuideSelector(cmd.selector), cmd.value ?? ""]] : []);
+        let lastFilledEl = null;
+        let sawRerender = false;
+        const appliedScalarEntries = [];
+        for (const [sel, val] of entries) {
+          await prepareFillContext(sel);
+          const el = await waitForGuideTarget(sel, "");
+          if (!el) {
+            totalMissed++;
+            continue;
+          }
+          openAncestorDetails(el);
+          const chipContainer = isGuideChipContainer(el);
+          const res = chipContainer
+            ? await applyGuideChipContainer(sel, val)
+            : applyGuideFillValue(el, val, sel);
+          if (res.ok) {
+            totalFilled++;
+            dockFilledPath = appPath();
+            lastFilledEl = res.el || el;
+            if (!chipContainer && !el.hasAttribute("data-guide-json") && val != null && String(val) !== "") {
+              appliedScalarEntries.push([sel, val]);
+            }
+            if (res.mayRerender) {
+              sawRerender = true;
+              await new Promise(r => setTimeout(r, 140));
+            }
+          } else {
+            totalMissed++;
+          }
+        }
+        if (sawRerender && appliedScalarEntries.length > 0 && mySeq === dockGuideSeq) {
+          await new Promise(r => requestAnimationFrame(() => setTimeout(r, 80)));
+          if (mySeq !== dockGuideSeq) return;
+          for (const [sel, val] of appliedScalarEntries) {
+            const curEl = resolveGuideTarget(sel, "");
+            if (!curEl) continue;
+            const curTag = String(curEl.tagName || "").toUpperCase();
+            if (curTag === "MD-OUTLINED-TEXT-FIELD" || curTag === "MD-FILLED-TEXT-FIELD" ||
+                curTag === "INPUT" || curTag === "TEXTAREA") {
+              const curVal = String(curEl.value ?? "");
+              if (curVal !== String(val)) {
+                applyGuideFillValue(curEl, val, sel);
+              }
+            }
+          }
+        }
+        if (lastFilledEl && lastFilledEl.isConnected) {
+          lastFilledEl.scrollIntoView({behavior: "auto", block: "center"});
+        }
+        if (cmd.message) {
+          showToast(cmd.message);
+          hasFollowupFeedback = true;
+        }
+      } else if (cmd.type === "scroll") {
+        const el = await waitForGuideTarget(cmd.selector, cmd.target_id);
+        if (el) el.scrollIntoView({behavior: "auto", block: "center"});
+        else showToast("안내 대상 항목이 현재 화면에 없습니다. 상태가 변경되었을 수 있습니다.");
+      } else if (cmd.type === "highlight") {
+        const el = await waitForGuideTarget(cmd.selector, cmd.target_id);
+        if (el) showGuideOverlay(el, {style: "pulse"});
+        else showToast("강조할 항목이 현재 화면에 없습니다. 상태가 변경되었을 수 있습니다.");
+      } else if (cmd.type === "attention") {
+        hasFollowupFeedback = true;
+        const style = cmd.style || "coachmark";
+        if (style !== "pulse") attentionIdx++;
+        const el = await waitForGuideTarget(cmd.selector, cmd.target_id);
+        if (el) {
+          const outcome = await showGuideOverlay(el, {
+            style,
+            message: cmd.message || cmd.description,
+            position: cmd.position,
+            stepIndex: attentionIdx,
+            stepTotal: attentionTotal
+          });
+          if (attentionTotal > 1 && outcome === "cancel") {
+            break;
+          }
+        } else {
+          const fallbackMsg = cmd.message || cmd.description;
+          showToast(fallbackMsg ? `${fallbackMsg} (현재 화면에서 대상 항목을 찾을 수 없습니다)` : "안내 대상 항목이 현재 화면에 없습니다. 상태가 변경되었을 수 있습니다.");
+        }
+      } else if (cmd.type === "notify" && cmd.message) {
+        hasFollowupFeedback = true;
+        showToast(cmd.message);
+      }
+    }
+    if (totalFilled > 0 && !hasFollowupFeedback) {
+      const suffix = totalMissed > 0 ? ` (${totalMissed}개 항목은 현재 화면에서 찾지 못함)` : "";
+      showToast(`입력 항목 ${totalFilled}개를 채웠습니다. 내용을 확인한 뒤 직접 저장해 주세요.${suffix}`);
+    } else if (totalFilled === 0 && totalMissed > 0 && !hasFollowupFeedback) {
+      showToast("입력할 항목을 현재 화면에서 찾지 못했습니다. 화면 상태를 확인해 주세요.");
+    }
+    } finally {
+      if (mySeq === dockGuideSeq) {
+        dockGuideExecuting = false;
+      }
+    }
+  }
+
+  function highlightTargetOnPage(targetId) {
+    const el = resolveGuideTarget("", targetId);
+    if (!el) return;
+    showGuideOverlay(el, {style: "pulse"});
+  }
+
+  let mermaidLoaderPromise = null;
+  let mermaidRenderSeq = 0;
+
+  function ensureMermaid() {
+    if (window.mermaid) return Promise.resolve(window.mermaid);
+    if (mermaidLoaderPromise) return mermaidLoaderPromise;
+    mermaidLoaderPromise = new Promise((resolve, reject) => {
+      const s = document.createElement("script");
+      s.src = BASE + "/vendor/mermaid.min.js";
+      s.async = true;
+      s.onload = () => {
+        if (window.mermaid) resolve(window.mermaid);
+        else reject(new Error("mermaid unavailable"));
+      };
+      s.onerror = () => reject(new Error("failed to load mermaid"));
+      document.head.append(s);
+    });
+    return mermaidLoaderPromise;
+  }
+
+  function parseSvgNaturalSize(svgEl) {
+    if (!svgEl) return {w: 0, h: 0};
+    const vb = svgEl.getAttribute("viewBox");
+    if (vb) {
+      const parts = vb.trim().split(/[\s,]+/).map(Number);
+      if (parts.length === 4 && parts[2] > 0 && parts[3] > 0) {
+        return {w: parts[2], h: parts[3]};
+      }
+    }
+    const w = parseFloat(svgEl.getAttribute("width")) || 0;
+    const h = parseFloat(svgEl.getAttribute("height")) || 0;
+    return {w, h};
+  }
+
+  function openMermaidModal(svgText, title = "") {
+    if (!svgText) return;
+    const backdrop = document.createElement("div");
+    backdrop.className = "mermaid-modal-backdrop";
+    backdrop.setAttribute("role", "dialog");
+    backdrop.setAttribute("aria-modal", "true");
+    backdrop.setAttribute("aria-label", title || t("shell.mermaid.modalAria", "Mermaid 다이어그램 확대 보기"));
+
+    const modal = document.createElement("div");
+    modal.className = "mermaid-modal";
+
+    const head = document.createElement("header");
+    head.className = "mermaid-modal-head";
+    const heading = document.createElement("strong");
+    heading.textContent = title || t("shell.mermaid.title", "Mermaid 다이어그램");
+
+    const controls = document.createElement("div");
+    controls.className = "mermaid-modal-controls";
+    const zoomOutBtn = document.createElement("button");
+    zoomOutBtn.type = "button";
+    zoomOutBtn.className = "dock-icon-btn";
+    zoomOutBtn.textContent = "−";
+    zoomOutBtn.title = t("shell.mermaid.zoomOut", "축소");
+
+    const zoomResetBtn = document.createElement("button");
+    zoomResetBtn.type = "button";
+    zoomResetBtn.className = "dock-icon-btn";
+    zoomResetBtn.textContent = "100%";
+    zoomResetBtn.title = t("shell.mermaid.zoomReset", "원래 크기 (100%)");
+
+    const zoomFitBtn = document.createElement("button");
+    zoomFitBtn.type = "button";
+    zoomFitBtn.className = "dock-icon-btn";
+    zoomFitBtn.textContent = t("shell.mermaid.fit", "맞춤");
+    zoomFitBtn.title = t("shell.mermaid.fitTitle", "화면에 맞추기");
+
+    const zoomInBtn = document.createElement("button");
+    zoomInBtn.type = "button";
+    zoomInBtn.className = "dock-icon-btn";
+    zoomInBtn.textContent = "+";
+    zoomInBtn.title = t("shell.mermaid.zoomIn", "확대");
+
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "dock-icon-btn";
+    closeBtn.textContent = t("shell.mermaid.close", "닫기");
+
+    controls.append(zoomOutBtn, zoomResetBtn, zoomFitBtn, zoomInBtn, closeBtn);
+    head.append(heading, controls);
+
+    const stage = document.createElement("div");
+    stage.className = "mermaid-modal-stage";
+    const canvas = document.createElement("div");
+    canvas.className = "mermaid-modal-canvas";
+    canvas.innerHTML = svgText;
+    const svgEl = canvas.querySelector("svg");
+    const natural = parseSvgNaturalSize(svgEl);
+    if (svgEl && natural.w > 0 && natural.h > 0) {
+      svgEl.removeAttribute("width");
+      svgEl.removeAttribute("height");
+      svgEl.style.maxWidth = "none";
+      svgEl.style.width = `${Math.round(natural.w)}px`;
+      svgEl.style.height = `${Math.round(natural.h)}px`;
+    }
+    stage.append(canvas);
+
+    modal.append(head, stage);
+    backdrop.append(modal);
+
+    let scale = 1;
+    let panX = 0;
+    let panY = 0;
+    const applyTransform = () => {
+      canvas.style.transform = `translate(${panX}px, ${panY}px) scale(${scale})`;
+      zoomResetBtn.textContent = `${Math.round(scale * 100)}%`;
+    };
+    const setScale = next => {
+      scale = Math.max(0.25, Math.min(4.0, Math.round(next * 100) / 100));
+      applyTransform();
+    };
+    const fitToStage = () => {
+      panX = 0;
+      panY = 0;
+      if (natural.w > 0 && natural.h > 0) {
+        const stageW = Math.max(320, stage.clientWidth - 64);
+        const stageH = Math.max(240, stage.clientHeight - 64);
+        const fit = Math.min(stageW / natural.w, stageH / natural.h, 1.5);
+        scale = Math.max(0.35, Math.min(2.5, Math.round(fit * 100) / 100));
+      } else {
+        scale = 1;
+      }
+      applyTransform();
+    };
+    zoomOutBtn.onclick = () => setScale(scale - 0.2);
+    zoomInBtn.onclick = () => setScale(scale + 0.2);
+    zoomResetBtn.onclick = () => { scale = 1; panX = 0; panY = 0; applyTransform(); };
+    zoomFitBtn.onclick = fitToStage;
+
+    stage.addEventListener("wheel", e => {
+      e.preventDefault();
+      const delta = e.deltaY < 0 ? 0.15 : -0.15;
+      setScale(scale + delta);
+    }, {passive: false});
+
+    let dragging = false;
+    let dragX = 0;
+    let dragY = 0;
+    stage.addEventListener("mousedown", e => {
+      dragging = true;
+      dragX = e.clientX - panX;
+      dragY = e.clientY - panY;
+      stage.classList.add("panning");
+    });
+    const onMove = e => {
+      if (!dragging) return;
+      panX = e.clientX - dragX;
+      panY = e.clientY - dragY;
+      applyTransform();
+    };
+    const onUp = () => {
+      dragging = false;
+      stage.classList.remove("panning");
+    };
+    const close = () => {
+      document.removeEventListener("keydown", onKey);
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+      backdrop.remove();
+    };
+    const onKey = e => { if (e.key === "Escape") close(); };
+    closeBtn.onclick = close;
+    backdrop.addEventListener("click", e => { if (e.target === backdrop) close(); });
+    document.addEventListener("keydown", onKey);
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+
+    document.body.append(backdrop);
+    fitToStage();
+  }
+
+  function createMermaidBlock(source, title = "", opts = {}) {
+    const scrollDock = opts.scrollDock !== false;
+    const wrap = document.createElement("div");
+    wrap.className = "dock-mermaid-wrap";
+    const head = document.createElement("div");
+    head.className = "dock-mermaid-head";
+    const label = document.createElement("span");
+    label.textContent = title || t("shell.mermaid.title", "Mermaid 다이어그램");
+    const headBtns = document.createElement("div");
+    headBtns.className = "dock-mermaid-btns";
+    const expandBtn = document.createElement("button");
+    expandBtn.type = "button";
+    expandBtn.className = "dock-mermaid-toggle";
+    expandBtn.textContent = t("shell.mermaid.zoomIn", "확대");
+    expandBtn.hidden = true;
+    const toggleBtn = document.createElement("button");
+    toggleBtn.type = "button";
+    toggleBtn.className = "dock-mermaid-toggle";
+    toggleBtn.textContent = t("shell.mermaid.viewCode", "코드 보기");
+    headBtns.append(expandBtn, toggleBtn);
+    head.append(label, headBtns);
+
+    const canvas = document.createElement("div");
+    canvas.className = "dock-mermaid-canvas";
+    canvas.textContent = t("shell.mermaid.rendering", "다이어그램을 렌더링하는 중...");
+    let renderedSvg = "";
+
+    const pre = document.createElement("pre");
+    pre.className = "dock-mermaid-source";
+    pre.hidden = true;
+    const code = document.createElement("code");
+    code.textContent = source;
+    pre.append(code);
+
+    toggleBtn.onclick = () => {
+      const showSource = pre.hidden;
+      pre.hidden = !showSource;
+      canvas.hidden = showSource;
+      toggleBtn.textContent = showSource ? t("shell.mermaid.viewDiagram", "다이어그램 보기") : t("shell.mermaid.viewCode", "코드 보기");
+    };
+    const openModal = () => { if (renderedSvg) openMermaidModal(renderedSvg, title || t("shell.mermaid.title", "Mermaid 다이어그램")); };
+    expandBtn.onclick = openModal;
+    canvas.onclick = openModal;
+
+    wrap.append(head, canvas, pre);
+
+    let renderStarted = false;
+    const runRender = () => {
+      if (renderStarted) return;
+      renderStarted = true;
+      let id = "";
+      ensureMermaid()
+        .then(async mmd => {
+          const isDark = document.documentElement.dataset.theme === "dark" ||
+            (!document.documentElement.dataset.theme && window.matchMedia?.("(prefers-color-scheme: dark)")?.matches);
+          const fontFamily = (getComputedStyle(document.documentElement).getPropertyValue("--nerv-font-sans") || "").trim()
+            || 'Inter, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif';
+          mmd.initialize({
+            startOnLoad: false,
+            securityLevel: "strict",
+            suppressErrorRendering: true,
+            theme: isDark ? "dark" : "default",
+            fontFamily,
+            flowchart: { useMaxWidth: false, htmlLabels: true },
+            sequence: { useMaxWidth: false },
+            state: { useMaxWidth: false },
+            class: { useMaxWidth: false },
+            er: { useMaxWidth: false },
+            themeVariables: {
+              fontFamily
+            }
+          });
+          if (typeof mmd.parse === "function") {
+            const valid = await mmd.parse(source, {suppressErrors: true});
+            if (!valid) throw new Error("invalid mermaid syntax");
+          }
+          id = "dock-mmd-" + (++mermaidRenderSeq);
+          const out = await mmd.render(id, source);
+          const svgText = typeof out === "string" ? out : out?.svg || "";
+          if (!svgText || /Syntax error in text/i.test(svgText)) throw new Error("invalid mermaid svg");
+          renderedSvg = svgText;
+          canvas.innerHTML = svgText;
+          const svgEl = canvas.querySelector("svg");
+          const natural = parseSvgNaturalSize(svgEl);
+          if (svgEl && natural.w > 0 && natural.h > 0) {
+            const availW = Math.max(260, (canvas.clientWidth || 340) - 24);
+            const targetW = natural.w <= availW
+              ? Math.round(natural.w)
+              : Math.min(Math.round(natural.w), Math.max(availW, Math.round(natural.w * 0.72)));
+            const targetH = Math.round(targetW * (natural.h / natural.w));
+            svgEl.removeAttribute("width");
+            svgEl.removeAttribute("height");
+            svgEl.style.maxWidth = "none";
+            svgEl.style.width = `${targetW}px`;
+            svgEl.style.height = `${targetH}px`;
+            canvas.classList.toggle("scrollable", targetW > availW);
+          }
+          canvas.classList.add("zoomable");
+          canvas.title = canvas.classList.contains("scrollable")
+            ? "가로 스크롤 또는 클릭하여 크게 보기 (확대/축소 가능)"
+            : "클릭하여 크게 보기 (확대/축소 가능)";
+          expandBtn.hidden = false;
+          if (scrollDock) scrollDockToBottom(false);
+        })
+        .catch(() => {
+          canvas.hidden = true;
+          pre.hidden = false;
+          toggleBtn.hidden = true;
+          if (scrollDock) scrollDockToBottom(false);
+        })
+        .finally(() => {
+          if (id) {
+            document.getElementById("d" + id)?.remove();
+            const orphan = document.getElementById(id);
+            if (orphan && !canvas.contains(orphan)) orphan.remove();
+          }
+        });
+    };
+
+    const scheduleRender = () => {
+      const closedDetails = wrap.closest?.("details:not([open])");
+      if (closedDetails) {
+        const onToggle = () => {
+          if (closedDetails.open) {
+            closedDetails.removeEventListener("toggle", onToggle);
+            scheduleRender();
+          }
+        };
+        closedDetails.addEventListener("toggle", onToggle);
+        return;
+      }
+      runRender();
+    };
+    queueMicrotask(scheduleRender);
+    return wrap;
+  }
+
+  function renderMermaid(parent, source, title = "") {
+    if (!parent) return;
+    parent.append(createMermaidBlock(String(source || ""), String(title || ""), {scrollDock: false}));
+  }
+
+  function appendInlineMarkdown(parent, text) {
+    const pattern = /(`[^`\n]+`|\*\*[^*\n]+\*\*|__[^_\n]+__|\*[^*\n]+\*|\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\))/g;
+    let last = 0;
+    let m;
+    while ((m = pattern.exec(text)) !== null) {
+      if (m.index > last) parent.append(document.createTextNode(text.slice(last, m.index)));
+      const tok = m[0];
+      if (tok.startsWith("`")) {
+        const code = document.createElement("code");
+        code.textContent = tok.slice(1, -1);
+        parent.append(code);
+      } else if (tok.startsWith("**") || tok.startsWith("__")) {
+        const strong = document.createElement("strong");
+        strong.textContent = tok.slice(2, -2);
+        parent.append(strong);
+      } else if (tok.startsWith("*")) {
+        const em = document.createElement("em");
+        em.textContent = tok.slice(1, -1);
+        parent.append(em);
+      } else if (m[2] && m[3]) {
+        const a = document.createElement("a");
+        a.href = m[3];
+        a.target = "_blank";
+        a.rel = "noopener noreferrer";
+        a.textContent = m[2];
+        parent.append(a);
+      } else {
+        parent.append(document.createTextNode(tok));
+      }
+      last = pattern.lastIndex;
+    }
+    if (last < text.length) parent.append(document.createTextNode(text.slice(last)));
+  }
+
+  function renderDockMarkdown(container, raw) {
+    container.replaceChildren();
+    container.classList.add("dock-md");
+    const lines = String(raw || "").replace(/\r\n/g, "\n").split("\n");
+    let i = 0;
+    while (i < lines.length) {
+      const line = lines[i];
+      if (/^```/.test(line.trim())) {
+        const lang = line.trim().slice(3).trim();
+        const codeLines = [];
+        i++;
+        while (i < lines.length && !/^```/.test(lines[i].trim())) {
+          codeLines.push(lines[i]);
+          i++;
+        }
+        if (i < lines.length) i++;
+        const codeText = codeLines.join("\n");
+        if (lang.toLowerCase() === "mermaid") {
+          container.append(createMermaidBlock(codeText));
+        } else {
+          const pre = document.createElement("pre");
+          const code = document.createElement("code");
+          if (lang) code.dataset.lang = lang;
+          code.textContent = codeText;
+          pre.append(code);
+          container.append(pre);
+        }
+        continue;
+      }
+      if (!line.trim()) { i++; continue; }
+      const hMatch = line.match(/^(#{1,4})\s+(.+)$/);
+      if (hMatch) {
+        const h = document.createElement("h" + Math.min(4, hMatch[1].length + 2));
+        appendInlineMarkdown(h, hMatch[2].trim());
+        container.append(h);
+        i++;
+        continue;
+      }
+      if (/^---+$|^\*\*\*+$/.test(line.trim())) {
+        container.append(document.createElement("hr"));
+        i++;
+        continue;
+      }
+      if (/^\s*>\s?/.test(line)) {
+        const bq = document.createElement("blockquote");
+        const qLines = [];
+        while (i < lines.length && /^\s*>\s?/.test(lines[i])) {
+          qLines.push(lines[i].replace(/^\s*>\s?/, ""));
+          i++;
+        }
+        appendInlineMarkdown(bq, qLines.join("\n"));
+        container.append(bq);
+        continue;
+      }
+      if (line.includes("|") && i + 1 < lines.length && /^\s*\|?(\s*:?-+:?\s*\|)+\s*:?-+:?\s*\|?\s*$/.test(lines[i + 1])) {
+        const splitRow = r => r.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map(c => c.trim());
+        const headers = splitRow(line);
+        i += 2;
+        const table = document.createElement("table");
+        const thead = document.createElement("thead");
+        const htr = document.createElement("tr");
+        for (const hText of headers) {
+          const th = document.createElement("th");
+          appendInlineMarkdown(th, hText);
+          htr.append(th);
+        }
+        thead.append(htr);
+        table.append(thead);
+        const tbody = document.createElement("tbody");
+        while (i < lines.length && lines[i].includes("|") && lines[i].trim() !== "") {
+          const tr = document.createElement("tr");
+          for (const cell of splitRow(lines[i])) {
+            const td = document.createElement("td");
+            appendInlineMarkdown(td, cell);
+            tr.append(td);
+          }
+          tbody.append(tr);
+          i++;
+        }
+        table.append(tbody);
+        container.append(table);
+        continue;
+      }
+      if (/^\s*[-*+]\s+/.test(line)) {
+        const ul = document.createElement("ul");
+        while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i])) {
+          const li = document.createElement("li");
+          appendInlineMarkdown(li, lines[i].replace(/^\s*[-*+]\s+/, ""));
+          ul.append(li);
+          i++;
+        }
+        container.append(ul);
+        continue;
+      }
+      if (/^\s*\d+\.\s+/.test(line)) {
+        const ol = document.createElement("ol");
+        while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
+          const li = document.createElement("li");
+          appendInlineMarkdown(li, lines[i].replace(/^\s*\d+\.\s+/, ""));
+          ol.append(li);
+          i++;
+        }
+        container.append(ol);
+        continue;
+      }
+      const pLines = [];
+      while (
+        i < lines.length &&
+        lines[i].trim() !== "" &&
+        !/^```/.test(lines[i].trim()) &&
+        !/^(#{1,4})\s+/.test(lines[i]) &&
+        !/^\s*[-*+]\s+/.test(lines[i]) &&
+        !/^\s*\d+\.\s+/.test(lines[i]) &&
+        !/^\s*>\s?/.test(lines[i])
+      ) {
+        pLines.push(lines[i]);
+        i++;
+      }
+      const p = document.createElement("p");
+      for (let k = 0; k < pLines.length; k++) {
+        if (k > 0) p.append(document.createElement("br"));
+        appendInlineMarkdown(p, pLines[k]);
+      }
+      container.append(p);
+    }
+  }
+
+  function splitThinkingFromText(rawText, explicitThinking = "") {
+    const chunks = [];
+    if (explicitThinking && String(explicitThinking).trim()) {
+      chunks.push(String(explicitThinking).trim());
+    }
+    let cleaned = String(rawText || "");
+    cleaned = cleaned.replace(/<(think|thinking)>([\s\S]*?)<\/\1>/gi, (_, _tag, inner) => {
+      if (inner && inner.trim()) chunks.push(inner.trim());
+      return "";
+    }).trim();
+    return {
+      thinking: chunks.join("\n\n").trim(),
+      answer: cleaned || (chunks.length > 0 ? "" : String(rawText || ""))
+    };
+  }
+
+  function createDockFold({kind, title, preview, bodyText, failed = false, isMarkdown = false, foldState = null, foldKey = ""}) {
+    const det = document.createElement("details");
+    det.className = "dock-fold";
+    det.dataset.kind = kind;
+    const hasSaved = Boolean(foldState && foldKey && Object.prototype.hasOwnProperty.call(foldState, foldKey));
+    const shouldOpen = hasSaved ? Boolean(foldState[foldKey]) : Boolean(failed);
+    if (shouldOpen) det.open = true;
+    let ready = false;
+    det.addEventListener("toggle", () => {
+      if (!ready) return;
+      if (foldState && foldKey) {
+        foldState[foldKey] = det.open;
+      }
+    });
+    setTimeout(() => { ready = true; }, 0);
+
+    const sum = document.createElement("summary");
+    const mk = document.createElement("span");
+    mk.className = `dock-mk ${failed ? "fail" : (kind === "thinking" ? "think" : "ok")}`;
+    mk.setAttribute("aria-hidden", "true");
+    mk.textContent = failed ? "✕" : (kind === "thinking" ? "✦" : "✓");
+    const titleEl = document.createElement("span");
+    titleEl.className = "dock-fold-title";
+    titleEl.textContent = title;
+    sum.append(mk, titleEl);
+    if (preview) {
+      const prevEl = document.createElement("span");
+      prevEl.className = "dock-fold-preview";
+      prevEl.textContent = preview;
+      sum.append(prevEl);
+    }
+    det.append(sum);
+
+    const body = document.createElement("div");
+    body.className = "dock-fold-body";
+    if (isMarkdown) {
+      renderDockMarkdown(body, bodyText);
+    } else {
+      const pre = document.createElement("pre");
+      const code = document.createElement("code");
+      code.textContent = bodyText;
+      pre.append(code);
+      body.append(pre);
+    }
+    det.append(body);
+    return det;
+  }
+
+  function parseToolCallLine(line) {
+    const raw = String(line || "").trim();
+    const failed = raw.startsWith("[tool:fail] ");
+    const cleaned = raw.replace(/^\[(tool:fail|tool|cmd)\]\s*/i, "");
+    const arrowIdx = cleaned.indexOf(" => ");
+    const left = arrowIdx >= 0 ? cleaned.slice(0, arrowIdx).trim() : cleaned;
+    const out = arrowIdx >= 0 ? cleaned.slice(arrowIdx + 4).trim() : "";
+    const spaceIdx = left.indexOf(" ");
+    const name = spaceIdx > 0 ? left.slice(0, spaceIdx) : left;
+    const args = spaceIdx > 0 ? left.slice(spaceIdx + 1).trim() : "";
+    return {name: name || "tool", args, out, failed, raw};
+  }
+
+  function fmtCompactTok(n) {
+    const v = Math.max(0, Math.round(Number(n) || 0));
+    if (v >= 1000000) return `${(v / 1000000).toFixed(1).replace(/\.0$/, "")}M`;
+    if (v >= 100000) return `${Math.round(v / 1000)}k`;
+    if (v >= 10000) return `${(v / 1000).toFixed(1).replace(/\.0$/, "")}k`;
+    if (v >= 1000) return `${(v / 1000).toFixed(1)}k`;
+    return v.toLocaleString();
+  }
+
+  function formatUsageInfo(u) {
+    if (!u || typeof u !== "object") return {label: "", tooltip: ""};
+    const inp = Number(u.input_tokens || u.prompt_tokens || 0);
+    const read = Number(u.read_tokens || u.cache_read_tokens || 0);
+    const out = Number(u.output_tokens || u.completion_tokens || 0);
+    const lastIn = Number(u.last_input_tokens || 0);
+    if (!inp && !out && !lastIn) return {label: "", tooltip: ""};
+
+    const uncached = Math.max(0, inp - read);
+    const cachePct = inp > 0 && read > 0 ? Math.round((read / inp) * 100) : 0;
+
+    const parts = [];
+    if (lastIn > 0) {
+      parts.push(`컨텍스트 ${fmtCompactTok(lastIn)}`);
+      if (out > 0) parts.push(`출력 ${fmtCompactTok(out)}`);
+      if (cachePct > 0) parts.push(`캐시 ${cachePct}%`);
+    } else {
+      if (inp > 0) parts.push(`누적 입력 ${fmtCompactTok(inp)}`);
+      if (out > 0) parts.push(`출력 ${fmtCompactTok(out)}`);
+      if (cachePct > 0) parts.push(`캐시 ${cachePct}%`);
+    }
+
+    const tip = [];
+    if (lastIn > 0) tip.push(`현재 컨텍스트(마지막 스텝): ${lastIn.toLocaleString()} tok`);
+    if (out > 0) tip.push(`응답 출력: ${out.toLocaleString()} tok`);
+    if (inp > 0 && (lastIn === 0 || inp > lastIn)) {
+      tip.push(`이번 턴 누적 입력(스텝 합계): ${inp.toLocaleString()} tok`);
+    }
+    if (read > 0) {
+      tip.push(`캐시 재사용: ${read.toLocaleString()} tok (${cachePct}%)`);
+      tip.push(`비캐시 신규 입력(누적): ${uncached.toLocaleString()} tok`);
+    }
+    return {label: parts.join(" / "), tooltip: tip.join("\n")};
+  }
+
+  function updateDockHeaderCounts() {
+    const badge = $("dock-badge");
+    const count = $("dock-drawer-count");
+    const messages = getDockMessages();
+    if (dockOpen) markDockSeatRead(dockSeatId);
+    if (badge) {
+      const unread = totalUnreadDockCount();
+      badge.textContent = String(unread);
+      badge.hidden = unread === 0;
+    }
+    if (count) count.textContent = String(messages.length);
+  }
+
+  function classifyDockAskFailure(err, stoppedByUser) {
+    if (stoppedByUser) {
+      return {
+        status: "cancelled",
+        error: false,
+        text: t("dock.stopped", "사용자에 의해 실행이 중단되었습니다.")
+      };
+    }
+    const msg = String(err?.message || "");
+    if (err?.name === "AbortError" || /failed to fetch|networkerror|load failed|network request failed|connection reset|econnreset|\beof\b/i.test(msg)) {
+      return {
+        status: "interrupted",
+        error: false,
+        text: t("dock.interrupted", "서버 재시작 또는 연결 끊김으로 응답이 중단되었습니다. 다시 시도해 주세요.")
+      };
+    }
+    return {
+      status: "",
+      error: true,
+      text: msg || t("dock.loadFailed", "에이전트 응답을 불러오지 못했습니다.")
+    };
+  }
+

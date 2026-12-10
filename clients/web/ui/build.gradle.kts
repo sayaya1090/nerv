@@ -64,14 +64,24 @@ val mergeI18n = tasks.register("mergeI18n") {
         byLocale.forEach { (loc, m) -> java.io.File(out, "language.$loc.json").writeText(groovy.json.JsonOutput.toJson(m) + "\n", Charsets.UTF_8) }
     }
 }
+val assembleShellAssets = tasks.register<Exec>("assembleShellAssets") {
+    group = "build"
+    description = "Assemble shell-ui console.js and console.css from modular js/*.js and css/*.css sources"
+    workingDir = projectDir
+    inputs.files(fileTree("shell-ui/src/main/webapp") { include("js/*.js", "css/*.css") })
+    inputs.file("shell-ui/assemble-assets.mjs")
+    outputs.files("shell-ui/src/main/webapp/console.js", "shell-ui/src/main/webapp/console.css")
+    commandLine("node", "shell-ui/assemble-assets.mjs")
+}
 val uiUnitTest = tasks.register<Exec>("uiUnitTest") {
+    dependsOn(assembleShellAssets)
     group = "verification"
     description = "Run Node UI unit tests (i18n integrity, hardcoded label guard, confirm dedup, scroll chaining, dock UI guide)"
     workingDir = projectDir
     val testFiles = fileTree("test") { include("*.test.cjs") }.files.sortedBy { it.name }
     inputs.files(testFiles)
     inputs.files(fileTree("test") { include("i18n-hardcoded-baseline.json") })
-    inputs.files(fileTree("shell-ui/src/main/webapp") { include("console.js", "console.css") })
+    inputs.files(fileTree("shell-ui/src/main/webapp") { include("console.js", "console.css", "js/*.js", "css/*.css") })
     inputs.files(i18nDirs.filter { it.isDirectory })
     inputs.files(subprojects.map { it.file("src/main/java") }.filter { it.isDirectory })
     commandLine(listOf("node", "--test") + testFiles.map { it.relativeTo(projectDir).path })
@@ -80,12 +90,14 @@ tasks.named("check") {
     dependsOn(uiUnitTest)
 }
 tasks.register<Sync>("assembleConsole") {
-    dependsOn(mergeI18n, uiUnitTest)
+    dependsOn(mergeI18n, assembleShellAssets, uiUnitTest)
     from(mergeI18n) { into("i18n") }
     screenProjects.forEach { screen ->
         dependsOn(":${screen}:gwtCompile")
         from(project(":${screen}").layout.buildDirectory.dir("gwt/war")) { include("${modules.getValue(screen).lowercase()}/**") }
     }
-    from("shell-ui/src/main/webapp")
+    from("shell-ui/src/main/webapp") {
+        exclude("js/**", "css/**")
+    }
     into(layout.buildDirectory.dir("console"))
 }

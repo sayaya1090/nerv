@@ -1,0 +1,260 @@
+  async function configureOIDC() {
+    const form=$("oidc-form"), panel=$("oidc-panel"), current=epoch;
+    if(!form)return;
+    if(panel)panel.open=true;
+    if(!form.dataset.bound){
+      form.dataset.bound="1";
+      form.onsubmit=async e=>{
+        e.preventDefault();
+        const oidcStatus=$("oidc-status");
+        if(oidcStatus)oidcStatus.classList.remove("is-error");
+        try {
+          await request("/api/settings/oidc",{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify({
+            issuer:$("oidc-issuer").value.trim(),client_id:$("oidc-client").value.trim(),
+            callback:$("oidc-callback").value.trim() || (location.origin+BASE+"/auth/callback"),
+            client_secret:$("oidc-secret").value,keep_secret:$("keep-secret").checked})});
+          $("oidc-secret").value="";
+          showToast(t("auth.savedProvider","공급자를 저장했습니다. 웹 서버 재시작 후 적용됩니다."));
+        }catch(err){
+          const msg=err?.message || String(err);
+          if(oidcStatus){oidcStatus.textContent=msg;oidcStatus.classList.add("is-error");}
+          showToast(msg);
+        }
+      };
+    }
+    try {
+      const cfg=await request("/api/settings/oidc");
+      if(current!==epoch || !$("oidc-issuer"))return;
+      $("oidc-issuer").value=cfg.issuer||""; $("oidc-client").value=cfg.client_id||"";
+      $("oidc-callback").value=cfg.callback||location.origin+BASE+"/auth/callback";
+      $("oidc-secret").value=""; $("keep-secret").checked=!!cfg.has_secret;
+      $("keep-secret").disabled=!cfg.has_secret;
+      for(const id of ["oidc-issuer","oidc-client","oidc-callback","oidc-secret","oidc-save"]){
+        const el=$(id); if(el)el.disabled=!!cfg.environment_managed;
+      }
+      if($("oidc-status")){
+        $("oidc-status").classList.remove("is-error");
+        $("oidc-status").textContent=cfg.environment_managed?t("auth.env","서버 환경변수에서 관리 중입니다."):t("auth.restart","저장 후 웹 서버를 재시작하면 적용됩니다.");
+      }
+    }catch(err){
+      const msg=err?.message || String(err);
+      if($("oidc-status")){$("oidc-status").textContent=msg;$("oidc-status").classList.add("is-error");}
+      showToast(msg);
+    }
+  }
+  function setupUserManagement() {
+    let issuer="", seats=[], spaces=[];
+    function workspaceOptions(selected={}) {
+      const field=$("user-workspaces");
+      if(!field)return;
+      field.hidden=$("user-role")?.value!=="member";
+      const box=field.querySelector("div");
+      box.replaceChildren();
+      for(const ws of spaces) {
+        const label=document.createElement("label"), select=document.createElement("select");
+        label.append(document.createTextNode(ws.name));
+        select.dataset.workspace=ws.workspace_id;
+        select.add(new Option(t("auth.noAccess","접근 없음"),""));
+        for(const role of ["viewer","operator","admin"])select.add(new Option(t("auth."+role,role),role));
+        select.value=selected[ws.workspace_id]||"";
+        label.append(select);box.append(label);
+      }
+    }
+    function selectedRoles(){
+      return Object.fromEntries(Array.from($("user-workspaces")?.querySelectorAll("select")||[])
+        .filter(el=>el.value).map(el=>[el.dataset.workspace,el.value]));
+    }
+    function seatOptions(selected=[]) {
+      const box=$("seat-owners")?.querySelector("div");
+      const role=$("user-role"), scope=$("user-scope");
+      if(!box || !role || !scope)return;
+      box.replaceChildren();
+      $("seat-owners").hidden=role.value==="viewer";
+      const chipSet=document.createElement("md-chip-set");
+      for(const seat of seats.filter(s=>scope.value==="secure"||s.zone==="open")){
+        const chip=document.createElement("md-filter-chip");
+        chip.setAttribute("label", seat.seat_id);
+        chip.label=seat.seat_id;
+        chip.dataset.seatId=seat.seat_id;
+        chip.selected=selected.includes(seat.seat_id);
+        chipSet.append(chip);
+      }
+      box.append(chipSet);
+    }
+    function selectedSeats(){
+      return Array.from($("seat-owners")?.querySelectorAll("md-filter-chip")||[])
+        .filter(el=>el.selected)
+        .map(el=>el.dataset.seatId || el.label || el.getAttribute("label") || "")
+        .filter(Boolean);
+    }
+    const setScope=()=>{
+      const role=$("user-role"), scope=$("user-scope");
+      if(!role || !scope)return;
+      scope.disabled=role.value==="admin"; if(scope.disabled)scope.value="secure";
+      seatOptions(selectedSeats());workspaceOptions(selectedRoles());
+    };
+    async function load() {
+      const current=epoch;
+      const list=$("user-list"), role=$("user-role"), scope=$("user-scope"), subject=$("user-subject"), type=$("user-type");
+      if(!list || !role || !scope || !subject || !type)return;
+      const [data,agents]=await Promise.all([request("/api/users"),request("/api/seats?zone=secure")]);
+      if(current!==epoch || !$("user-list"))return;
+      spaces=data.workspaces||[];
+      const member=role.querySelector('[value="member"]');
+      if(member){
+        member.disabled=!spaces.length;
+        for(const nodeRole of ["operator","viewer"])role.querySelector('[value="'+nodeRole+'"]').disabled=Boolean(spaces.length);
+        if(!spaces.length && role.value==="member")role.value="viewer";
+        if(spaces.length && ["viewer","operator"].includes(role.value))role.value="member";
+      }
+      workspaceOptions(selectedRoles());
+      issuer=data.issuer||""; seats=Object.values(agents.seats||{});
+      const edit=$("workspace-edit");
+      if(edit) {
+        const previous=edit.value;
+        edit.replaceChildren(new Option(t("auth.newWorkspace","새 워크스페이스"),""),...spaces.map(ws=>new Option(ws.name,ws.workspace_id)));
+        edit.value=previous;
+        function populate(){
+          const ws=spaces.find(ws=>ws.workspace_id===edit.value);
+          $("workspace-id").value=ws?.workspace_id || "";
+          $("workspace-id").readOnly=Boolean(ws);
+          $("workspace-name").value=ws?.name || "";
+          $("workspace-description").value=data.workspace_contexts?.[edit.value]?.description || "";
+          function choices(id,ids,selected){
+            const box=$(id)?.querySelector("div");
+            if(!box)return;
+            box.replaceChildren();
+            if(!ids.length){
+              const empty=document.createElement("span");
+              empty.className="panel-sub";
+              empty.textContent=t("auth.noneAvailable","선택 가능한 항목이 없습니다.");
+              box.append(empty);
+              return;
+            }
+            const chipSet=document.createElement("md-chip-set");
+            for(const key of ids){
+              const chip=document.createElement("md-filter-chip");
+              chip.setAttribute("label", key);
+              chip.label=key;
+              chip.dataset.value=key;
+              chip.selected=selected.includes(key);
+              chipSet.append(chip);
+            }
+            box.append(chipSet);
+          }
+          choices("workspace-repos",data.repositories||[],ws?.repositories||[]);
+          choices("workspace-seats",seats.map(st=>st.seat_id),ws?.seats||[]);
+          choices("workspace-connectors",data.connectors||[],ws?.connectors||[]);
+          if($("workspace-error"))$("workspace-error").textContent="";
+        }
+        edit.onchange=populate;
+        populate();
+        $("workspace-form").onsubmit=async event=>{
+          event.preventDefault();
+          if($("workspace-error"))$("workspace-error").textContent="";
+          const selected=id=>Array.from($(id)?.querySelectorAll("md-filter-chip")||[])
+            .filter(el=>el.selected)
+            .map(el=>el.dataset.value || el.label || el.getAttribute("label") || "")
+            .filter(Boolean);
+          const wsNameVal = $("workspace-name").value.trim();
+          let wsIdVal = $("workspace-id").value.trim();
+          if (!wsIdVal && wsNameVal) {
+            const slug = wsNameVal.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+            wsIdVal = slug || ("ws-" + Date.now().toString(36).slice(-5));
+            $("workspace-id").value = wsIdVal;
+          }
+          const pickedSeats = selected("workspace-seats");
+          if (seats.length > 0 && pickedSeats.length === 0) {
+            const msg = t("auth.workspaceSeatRequired","워크스페이스에서 사용할 담당 에이전트를 최소 1개 이상 선택해 주세요.");
+            if($("workspace-error"))$("workspace-error").textContent=msg;
+            showToast(msg);
+            return;
+          }
+          try{
+            await request("/api/workspaces",{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify({
+              workspace_id:wsIdVal,name:wsNameVal,description:$("workspace-description").value.trim(),
+              repositories:selected("workspace-repos"),seats:pickedSeats,
+              connectors:selected("workspace-connectors")
+            })});
+            showToast(t("auth.workspaceSaved","워크스페이스 구성을 저장했습니다."));
+            await load();await refresh();
+          }catch(err){
+            const msg = err?.message || String(err);
+            if($("workspace-error"))$("workspace-error").textContent=msg;
+            showToast(msg);
+          }
+        };
+      }
+      const ssoOpt=type.querySelector('[value="sso"]');
+      if(ssoOpt)ssoOpt.disabled=!issuer;
+      if($("user-issuer"))$("user-issuer").textContent=issuer;
+      seatOptions(selectedSeats());
+      list.replaceChildren();
+      for(const user of data.users || []) {
+        const row=document.createElement("li"), local=user.issuer==="urn:nerv:local";
+        function button(label,fn){
+          const b=document.createElement("md-text-button");b.textContent=label;b.onclick=async()=>{
+            try{await fn();}catch(err){
+              const msg=err?.message || String(err);
+              if($("user-error"))$("user-error").textContent=msg;
+              showToast(msg);
+            }
+          };row.append(b);
+        }
+        button(user.subject+" · "+(local?t("auth.local","로컬 계정"):"SSO")+" · "+t("auth."+user.role,user.role)+" · "+user.scope,()=>{
+          subject.value=user.subject;type.value=local?"local":"sso";role.value=user.role;scope.value=user.scope;setScope();workspaceOptions(user.workspace_roles||{});seatOptions(user.managed_seats||[]);
+        });
+        if(local)button(t("auth.issueCode","비밀번호 설정 코드 발급"),async()=>{
+          const res=await request("/api/users/recovery",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(user)});
+          if(current===epoch && $("recovery-output"))$("recovery-output").textContent=user.subject+" · "+t("auth.validCode","15분간 유효한 일회용 코드")+" · "+res.code;
+        });
+        button(t("auth.end","세션 종료"),()=>save(user,"POST"));
+        button(t("auth.revoke","접근 회수"),()=>save(user,"DELETE"));
+        list.append(row);
+      }
+    }
+    async function save(user,method) {
+      if($("user-error"))$("user-error").textContent="";
+      if($("recovery-output"))$("recovery-output").textContent="";
+      await request(method==="POST"?"/api/users/end-sessions":"/api/users",{method,headers:{"Content-Type":"application/json"},body:JSON.stringify(user)});
+      if($("user-subject"))$("user-subject").value="";
+      seatOptions();workspaceOptions();await load();
+    }
+    openUserManagement=async ()=>{
+      const membership=$("workspace-membership");
+      if(membership) {
+        membership.onsubmit=async event=>{
+          event.preventDefault();
+          const output=$("membership-status");
+          if(output)output.classList.remove("is-error");
+          try {
+            await request("/api/workspace/membership",{method:"PUT",headers:{"Content-Type":"application/json"},
+              body:JSON.stringify({issuer:$("membership-provider").value,subject:$("membership-subject").value.trim(),role:$("membership-role").value})});
+            if(output)output.textContent=t("auth.membershipSaved","역할을 저장했습니다.");
+          }catch(err){
+            const msg=err?.message || String(err);
+            if(output){output.textContent=msg;output.classList.add("is-error");}
+            showToast(msg);
+          }
+        };
+        return;
+      }
+      const form=$("user-form"), role=$("user-role"), scope=$("user-scope"), subject=$("user-subject"), type=$("user-type");
+      if(!form || !role || !scope || !subject || !type)return;
+      if(!form.dataset.bound){
+        form.dataset.bound="1";
+        role.onchange=setScope;scope.onchange=setScope;
+        form.onsubmit=async e=>{
+          e.preventDefault();
+          try {await save({issuer:type.value==="local"?"urn:nerv:local":issuer,subject:subject.value.trim(),role:role.value,scope:scope.value,workspace_roles:role.value==="member"?selectedRoles():undefined,managed_seats:role.value==="viewer"?[]:selectedSeats()},"PUT");}
+          catch(err){
+            const msg=err?.message || String(err);
+            if($("user-error"))$("user-error").textContent=msg;
+            showToast(msg);
+          }
+        };
+      }
+      if($("user-error"))$("user-error").textContent="";
+      try {await load();}catch(e){if($("user-error"))$("user-error").textContent=e.message;}
+    };
+  }

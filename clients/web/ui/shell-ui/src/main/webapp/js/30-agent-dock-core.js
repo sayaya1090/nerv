@@ -1,0 +1,753 @@
+  let dockSeatId = "";
+  let dockSeats = [];
+  let dockMessagesBySeat = Object.create(null);
+  let dockSessionBySeat = Object.create(null);
+  let dockPrivateSession = "";
+  let dockPrivateSelected = false;
+  let dockCaseBindings = new Map();
+  let dockUnreadBySeat = Object.create(null);
+  let dockOpen = false;
+  let dockFocused = null;
+  let dockLastChange = null;
+  let dockCaseRuns = [];
+  let dockDestination = null;
+  let dockSteerSubmission = null;
+
+  function totalUnreadDockCount() {
+    let total = 0;
+    for (const k of Object.keys(dockUnreadBySeat)) {
+      total += Number(dockUnreadBySeat[k] || 0);
+    }
+    return total;
+  }
+
+  function markDockSeatRead(seatId = dockSeatId) {
+    if (!seatId) return;
+    if (dockUnreadBySeat[seatId]) {
+      dockUnreadBySeat[seatId] = 0;
+    }
+  }
+
+  function getDockMessages(seatId = dockSeatId) {
+    if (!seatId) return [];
+    if (!Array.isArray(dockMessagesBySeat[seatId])) {
+      dockMessagesBySeat[seatId] = [];
+    }
+    return dockMessagesBySeat[seatId];
+  }
+
+  function parseStoredDockQuestion(raw) {
+    const text = String(raw || "").trim();
+    const marker = "\n\n[사용자 요청]\n";
+    const idx = text.indexOf(marker);
+    if (idx === -1) return {text, contextLabel: ""};
+    const header = text.slice(0, idx);
+    const body = text.slice(idx + marker.length).trim();
+    const focusMatch = header.match(/가리키는 항목:\s*([^|\n]+)/);
+    const pageMatch = header.match(/현재 화면:\s*([^(\n|]+)/);
+    const contextLabel = (focusMatch?.[1] || pageMatch?.[1] || "").trim();
+    return {text: body || text, contextLabel};
+  }
+
+  function hydrateDockSeatHistory(inquiriesMap, preferredSessions, incremental = false) {
+    if (!inquiriesMap || typeof inquiriesMap !== "object") return;
+    for (const s of dockSeats) {
+      const id = s.seat_id;
+      const thread = getDockMessages(id);
+      const targetSession = dockSessionBySeat[id] || preferredSessions?.[id];
+      const items = (inquiriesMap[id] || []).filter(it => it && (it.case_id || (targetSession && it.session_id === targetSession) || (dockPrivateSession && it.session_id === dockPrivateSession) || (it.request_id && it.session_id?.startsWith(targetSession + "-"))));
+      for (const inq of items.slice(-20)) {
+        if (!inq.inquiry_id) continue;
+        const matches = m => m.inquiryId === inq.inquiry_id ||
+          (inq.request_id && m.requestId === inq.request_id) ||
+          (inq.run_id && m.liveRunId === inq.run_id);
+        const user = thread.find(m => m.role === "user" && matches(m));
+        if (user && inq.steering_status && user.steeringStatus !== inq.steering_status) {
+          user.steeringStatus = inq.steering_status;
+          replaceDockMessage(id, user);
+        }
+        const audience = dockPrivateSession && !inq.case_id ? (inq.session_id === dockPrivateSession ? t("dock.privateMode","개인 대화") : t("dock.shared","워크스페이스 대화")) : "";
+        const question = inq.case_id ? {text:inq.question} : parseStoredDockQuestion(inq.question);
+        if (!user && question.text) {
+          const msg = {role:"user", inquiryId:inq.inquiry_id, steeringStatus:inq.steering_status, text:question.text, contextLabel:[audience,question.contextLabel || inq.case_id].filter(Boolean).join(" · ")};
+          const response = thread.find(m => m.role === "assistant" && matches(m));
+          if (response) thread.splice(thread.indexOf(response), 0, msg);
+          else thread.push(msg);
+          appendDockMessage(id, msg, response);
+        }
+        // Live output belongs to active_runs. Its matching history entry can precede the final answer.
+        if (inq.status === "running" || !(inq.answer || inq.error)) continue;
+        let msg = thread.find(m => m.role === "assistant" && matches(m));
+        if (msg && !msg.pending && msg.inquiryId === inq.inquiry_id &&
+            msg.preview === (inq.error || inq.answer) && msg.status === inq.status) continue;
+        const fresh = !msg;
+        const wasPending = Boolean(msg && msg.pending);
+        if (fresh) { msg = {role:"assistant"}; thread.push(msg); }
+        Object.assign(msg, {
+          seatLabel:s.display_name || s.name || id, inquiryId:inq.inquiry_id, status:inq.status,
+          text:inq.error || inq.answer, preview:inq.error || inq.answer, pending:false, liveRunId:"",
+          caseId:inq.case_id, outputId:inq.output_id, completedRunId:inq.run_id, thinking:inq.thinking || msg.thinking || "",
+          toolCalls:inq.tool_calls || msg.toolCalls || [],
+          streamBlocks:Array.isArray(inq.stream_blocks) && inq.stream_blocks.length > 0 ? inq.stream_blocks : null,
+          uiCommands:inq.ui_commands || [],
+          changeSummary:inq.change_summary || "", changeTarget:inq.change_target || "", changePath:inq.change_path || "",
+          cacheUsage:inq.cache_usage || msg.cacheUsage, error:Boolean(inq.error)
+        });
+        if (fresh) appendDockMessage(id, msg);
+        else replaceDockMessage(id, msg);
+        if (incremental && wasPending && dockSeatId === id && Array.isArray(msg.uiCommands) && msg.uiCommands.length > 0) {
+          maybeExecuteDockUICommands(msg, "");
+        }
+        if (incremental && !msg.requestId && (!dockOpen || dockSeatId !== id)) {
+          dockUnreadBySeat[id] = (dockUnreadBySeat[id] || 0) + 1;
+        }
+      }
+    }
+  }
+
+  function parseLiveRunStream(rawOutput) {
+    const toolCalls = [];
+    const thinkingLines = [];
+    const textLines = [];
+    const blocks = [];
+    let curKind = "";
+    let curBuf = [];
+    const flushBlock = () => {
+      if (!curKind || curBuf.length === 0) { curKind = ""; curBuf = []; return; }
+      if (curKind === "tool") {
+        blocks.push({kind: "tool", lines: curBuf.slice()});
+      } else if (curKind === "thinking") {
+        const joined = curBuf.join("\n").trim();
+        if (joined) blocks.push({kind: "thinking", text: joined});
+      } else {
+        const joined = curBuf.join("\n").trim();
+        if (joined) blocks.push({kind: "text", text: joined});
+      }
+      curKind = "";
+      curBuf = [];
+    };
+    for (const rawLine of String(rawOutput || "").split("\n")) {
+      const line = rawLine.trim();
+      if (line.startsWith("[tool] ") || line.startsWith("[tool:fail] ") || line.startsWith("[cmd] ")) {
+        toolCalls.push(line);
+        if (curKind !== "tool") { flushBlock(); curKind = "tool"; }
+        if (curBuf[curBuf.length - 1] !== line) curBuf.push(line);
+      } else if (line.startsWith("[thinking] ")) {
+        const tLine = line.slice("[thinking] ".length);
+        thinkingLines.push(tLine);
+        if (curKind !== "thinking") { flushBlock(); curKind = "thinking"; }
+        curBuf.push(tLine);
+      } else {
+        textLines.push(rawLine);
+        if (line === "" && curKind !== "text") continue;
+        if (curKind !== "text") { flushBlock(); curKind = "text"; }
+        curBuf.push(rawLine);
+      }
+    }
+    flushBlock();
+    return {
+      blocks,
+      toolCalls,
+      thinking: thinkingLines.join("\n"),
+      text: textLines.join("\n")
+    };
+  }
+
+  function updateLiveDockMessage(seatId, msg, run, fresh = false) {
+    if (msg.updatedAt && Date.parse(run.updated_at) < Date.parse(msg.updatedAt)) return;
+    if (run.updated_at) msg.updatedAt = run.updated_at;
+    const raw = run.latest_output || "";
+    const usage = run.cache_usage || msg.cacheUsage;
+    if (!fresh && msg.liveOutput === raw && msg.liveHeadline === run.output_headline &&
+        msg.cacheUsage?.input_tokens === usage?.input_tokens && msg.cacheUsage?.read_tokens === usage?.read_tokens &&
+        msg.cacheUsage?.output_tokens === usage?.output_tokens &&
+        msg.cacheUsage?.last_input_tokens === usage?.last_input_tokens) return;
+    const stream = parseLiveRunStream(raw);
+    Object.assign(msg, {liveOutput:raw, liveHeadline:run.output_headline,
+      text:stream.text || run.output_headline || (run.case_id ? `${run.case_id} 처리 중입니다...` : "응답을 정리하는 중입니다..."),
+      toolCalls:stream.toolCalls, thinking:stream.thinking, streamBlocks:stream.blocks, cacheUsage:usage});
+    if (fresh) appendDockMessage(seatId, msg);
+    else replaceDockMessage(seatId, msg);
+  }
+
+  function applyDockLiveTails(tails) {
+    for (const [id, thread] of Object.entries(dockMessagesBySeat)) {
+      for (const msg of thread) {
+        const tail = msg.pending && tails.get(msg.liveRunId);
+        if (tail) updateLiveDockMessage(id, msg, tail);
+      }
+    }
+  }
+
+  function syncDockLiveRuns(activeRuns, preferredSessions) {
+    const runs = activeRuns || [];
+    dockCaseRuns = runs.filter(run => run.case_id && run.session_id);
+    const activeIds = new Set(runs.map(r => r.run_id));
+    for (const seat of dockSeats) {
+      const id = seat.seat_id;
+      const thread = getDockMessages(id);
+      for (let i = thread.length - 1; i >= 0; i--) {
+        const msg = thread[i];
+        if (msg.liveRunId && !msg.requestId && !activeIds.has(msg.liveRunId)) {
+          msg._el?.remove();
+          thread.splice(i, 1);
+        }
+      }
+      const session = dockSessionBySeat[id] || preferredSessions?.[id];
+      for (const run of runs) {
+        if (run.seat_id !== id) continue;
+        if (!run.case_id && (!session || run.session_id !== session) && run.session_id !== dockPrivateSession && !run.session_id?.startsWith(session + "-") &&
+            !(run.request_id && thread.some(m => m.requestId === run.request_id))) continue;
+        let msg = thread.find(m => m.role === "assistant" &&
+          (m.liveRunId === run.run_id || m.completedRunId === run.run_id || (run.request_id && m.requestId === run.request_id)));
+        if (msg && !msg.pending) continue;
+        const fresh = !msg;
+        if (fresh) {
+          msg = {role:"assistant", seatLabel:seat.display_name || seat.name || id, pending:true};
+          thread.push(msg);
+        }
+        msg.liveRunId = run.run_id;
+        msg.caseId = run.case_id || "";
+        msg.runSession = run.session_id;
+        msg.taskId = run.task_id;
+        updateLiveDockMessage(id, msg, run, fresh);
+      }
+    }
+    syncDockStopButton();
+  }
+
+  function currentPageLabel() {
+    const p = appPath();
+    const matched = (menus || []).find(m => m.path === p || (m.path && m.path !== "/" && p.startsWith(m.path + "/")));
+    if (matched?.title) return matched.title;
+    const h = $("heading")?.textContent?.trim();
+    return h || p || "/";
+  }
+
+  function updateDockContextChip() {
+    syncDockDestination();
+    const labelEl = $("dock-context-label");
+    const clearEl = $("dock-context-clear");
+    const boxEl = $("dock-context");
+    if (!labelEl) return;
+    if (dockFocused && dockFocused.id) {
+      const lbl = dockFocused.label && dockFocused.label !== dockFocused.id ? dockFocused.label : "";
+      const shortLbl = lbl.length > 18 ? lbl.slice(0, 17) + "…" : lbl;
+      labelEl.textContent = shortLbl ? `${dockFocused.id} - ${shortLbl}` : dockFocused.id;
+      if (boxEl) boxEl.title = `${dockFocused.id}${lbl ? " - " + lbl : ""} (${currentPageLabel()})`;
+      if (clearEl) clearEl.hidden = false;
+      if (boxEl) boxEl.classList.add("has-focus");
+    } else {
+      const page = currentPageLabel();
+      labelEl.textContent = page;
+      if (boxEl) boxEl.title = `${page} (항목을 선택하면 해당 항목까지 맥락으로 전달합니다)`;
+      if (clearEl) clearEl.hidden = true;
+      if (boxEl) boxEl.classList.remove("has-focus");
+    }
+  }
+
+  function setContextFocus(focus, id, label) {
+    if (typeof focus === "string") {
+      focus = (focus && id) ? {kind: focus, id, label: label || id, path: appPath()} : null;
+    }
+    if (focus && focus.id) {
+      dockFocused = {
+        kind: String(focus.kind || "item"),
+        id: String(focus.id),
+        label: String(focus.label || focus.id),
+        path: String(focus.path || appPath())
+      };
+    } else {
+      dockFocused = null;
+    }
+    updateDockContextChip();
+  }
+
+  function syncDockRouteContext() {
+    hideGuideOverlay();
+    const p = appPath();
+    const caseMatch = p.match(/^\/cases\/([^/?#]+)/);
+    if (caseMatch) {
+      const id = decodeURIComponent(caseMatch[1]);
+      setContextFocus({kind: "case", id, label: id, path: p});
+      return;
+    }
+    const seatMatch = p.match(/^\/seats\/([^/?#]+)/);
+    if (seatMatch) {
+      const id = decodeURIComponent(seatMatch[1]);
+      setContextFocus({kind: "seat", id, label: id, path: p});
+      return;
+    }
+    const stageNewMatch = p.match(/^\/releases\/stages\/new(?:$|[?#])/);
+    if (stageNewMatch) {
+      setContextFocus({kind: "stage", id: "new", label: t("releases.proj.createTitle", "새 배포 스테이지"), path: p});
+      return;
+    }
+    const stageEditMatch = p.match(/^\/releases\/stages\/([^/?#]+)/);
+    if (stageEditMatch) {
+      const id = decodeURIComponent(stageEditMatch[1]);
+      setContextFocus({kind: "stage", id, label: id, path: p});
+      return;
+    }
+    const relNewMatch = p.match(/^\/releases\/new(?:$|[?#])/);
+    if (relNewMatch) {
+      setContextFocus({kind: "release", id: "new", label: t("releases.plan", "새 릴리즈 계획"), path: p});
+      return;
+    }
+    const relEditMatch = p.match(/^\/releases\/([^/?#]+)\/edit(?:$|[?#])/);
+    if (relEditMatch) {
+      const id = decodeURIComponent(relEditMatch[1]);
+      setContextFocus({kind: "release", id, label: id, path: p});
+      return;
+    }
+    if (dockFocused && dockFocused.path && dockFocused.path !== p) {
+      dockFocused = null;
+    }
+    updateDockContextChip();
+  }
+
+  let dockPosition = (localStorage.getItem("nerv.dock.pos") === "right" || localStorage.getItem("nerv.dock.pos") === "left") ? "right" : "bottom";
+
+  function syncDockClearance() {
+    const dock = $("agent-dock");
+    const rootStyle = document.documentElement.style;
+    const isMobile = window.innerWidth <= 760;
+    const isSideRight = document.body.classList.contains("dock-side-right") && !document.body.classList.contains("dock-collapsed") && window.innerWidth > 960;
+    if (!dock || dock.hidden || isSideRight) {
+      rootStyle.setProperty("--nerv-dock-clearance", isMobile ? "96px" : "32px");
+      return;
+    }
+    const rect = dock.getBoundingClientRect();
+    if (rect.height <= 0) {
+      rootStyle.setProperty("--nerv-dock-clearance", isMobile ? "144px" : "96px");
+      return;
+    }
+    const bottomOccupied = Math.max(0, Math.ceil(window.innerHeight - rect.top));
+    const clamped = Math.min(Math.round(window.innerHeight * 0.65), bottomOccupied + 24);
+    rootStyle.setProperty("--nerv-dock-clearance", `${Math.max(isMobile ? 140 : 96, clamped)}px`);
+  }
+
+  const DOCK_ICONS = {
+    send: '<svg class="dock-btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4 20-7z"/></svg>',
+    queue: '<svg class="dock-btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M12 7v6"/><path d="M9 10h6"/></svg>',
+    stop: '<svg class="dock-btn-svg" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2.5"/></svg>',
+    stopping: '<svg class="dock-btn-svg is-spinning" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.22-8.56"/></svg>',
+    "dock-right": '<svg class="dock-btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M15 3v18"/></svg>',
+    "dock-bottom": '<svg class="dock-btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 15h18"/></svg>',
+    expand: '<svg class="dock-btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>',
+    compress: '<svg class="dock-btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></svg>',
+    clear: '<svg class="dock-btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>',
+    collapse: '<svg class="dock-btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>',
+    code: '<svg class="dock-btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>',
+    doc: '<svg class="dock-btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>',
+    copy: '<svg class="dock-btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
+    check: '<svg class="dock-btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>',
+    report: '<svg class="dock-btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg>'
+  };
+
+  function setDockIconBtn(btn, iconName, label, titleText) {
+    if (!btn) return;
+    if (btn.dataset.icon !== iconName) {
+      btn.innerHTML = DOCK_ICONS[iconName] || "";
+      btn.dataset.icon = iconName;
+    }
+    if (label) btn.setAttribute("aria-label", label);
+    if (titleText || label) btn.title = titleText || label;
+  }
+
+  function syncDockPositionClasses() {
+    const dock = $("agent-dock");
+    const posBtn = $("dock-position");
+    const visible = Boolean(dock && !dock.hidden);
+    const isRight = dockPosition === "right";
+    if (dock) {
+      dock.classList.toggle("pos-right", isRight);
+      dock.classList.toggle("collapsed", !dockOpen);
+    }
+    document.body.classList.toggle("dock-side-right", visible && isRight);
+    document.body.classList.toggle("dock-collapsed", !dockOpen);
+    if (posBtn) {
+      setDockIconBtn(
+        posBtn,
+        isRight ? "dock-bottom" : "dock-right",
+        isRight ? "하단 도킹" : "우측 도킹",
+        isRight ? "하단 고정 도크로 전환" : "우측 사이드 패널로 도킹 (본문과 나란히 보기)"
+      );
+    }
+    requestAnimationFrame(syncDockClearance);
+  }
+
+  let dockAnimTimer = 0;
+  const DOCK_OPEN_ANIM_MS = 230;
+  const DOCK_CLOSE_ANIM_MS = 160;
+
+  function dockPrefersReducedMotion() {
+    try {
+      return Boolean(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function clearDockAnimState(dock, drawer) {
+    if (dockAnimTimer) {
+      clearTimeout(dockAnimTimer);
+      dockAnimTimer = 0;
+    }
+    if (dock) dock.classList.remove("is-opening", "is-closing");
+    if (drawer) drawer.classList.remove("is-opening", "is-closing");
+  }
+
+  function setDockDrawerOpen(open) {
+    const nextOpen = Boolean(open);
+    const dock = $("agent-dock");
+    const drawer = $("dock-drawer");
+    const toggle = $("dock-toggle");
+    const wasVisible = Boolean(drawer && !drawer.hidden && !drawer.classList.contains("is-closing"));
+
+    dockOpen = nextOpen;
+    clearDockAnimState(dock, drawer);
+
+    if (dockOpen) {
+      if (drawer) drawer.hidden = false;
+      if (toggle) toggle.setAttribute("aria-expanded", "true");
+      syncDockPositionClasses();
+      if (!wasVisible && !dockPrefersReducedMotion()) {
+        if (dock) {
+          void dock.offsetWidth;
+          dock.classList.add("is-opening");
+        }
+        if (drawer) {
+          void drawer.offsetWidth;
+          drawer.classList.add("is-opening");
+        }
+        dockAnimTimer = setTimeout(() => {
+          dockAnimTimer = 0;
+          if (dock) dock.classList.remove("is-opening");
+          if (drawer) drawer.classList.remove("is-opening");
+        }, DOCK_OPEN_ANIM_MS);
+      }
+      markDockSeatRead(dockSeatId);
+      const badge = $("dock-badge");
+      if (badge) {
+        const unread = totalUnreadDockCount();
+        badge.textContent = String(unread);
+        badge.hidden = unread === 0;
+      }
+      scrollDockToBottom(true);
+      return;
+    }
+
+    if (toggle) toggle.setAttribute("aria-expanded", "false");
+    if (!drawer || drawer.hidden || dockPrefersReducedMotion()) {
+      if (drawer) drawer.hidden = true;
+      syncDockPositionClasses();
+      return;
+    }
+
+    if (dock) dock.classList.add("is-closing");
+    drawer.classList.add("is-closing");
+    dockAnimTimer = setTimeout(() => {
+      dockAnimTimer = 0;
+      if (dock) dock.classList.remove("is-closing");
+      drawer.classList.remove("is-closing");
+      if (!dockOpen) {
+        drawer.hidden = true;
+        syncDockPositionClasses();
+      }
+    }, DOCK_CLOSE_ANIM_MS);
+  }
+
+  let dockPinnedToBottom = true;
+  let dockScrollRaf = 0;
+  let dockSuppressScrollSync = 0;
+
+  function withDockScrollGuard(fn) {
+    dockSuppressScrollSync++;
+    try {
+      fn();
+    } finally {
+      requestAnimationFrame(() => {
+        dockSuppressScrollSync = Math.max(0, dockSuppressScrollSync - 1);
+      });
+    }
+  }
+
+  function syncDockScrollButton() {
+    if (dockSuppressScrollSync > 0) return;
+    const box = $("dock-messages");
+    const btn = $("dock-scroll-bottom");
+    if (!box) return;
+    const gap = box.scrollHeight - box.scrollTop - box.clientHeight;
+    dockPinnedToBottom = gap < 64;
+    if (btn) btn.hidden = gap < 120;
+  }
+
+  function scrollDockToBottom(force = false) {
+    const box = $("dock-messages");
+    if (!box) return;
+    if (!force && !dockPinnedToBottom) return;
+    dockPinnedToBottom = true;
+    const apply = () => {
+      withDockScrollGuard(() => {
+        box.scrollTop = box.scrollHeight;
+      });
+      const btn = $("dock-scroll-bottom");
+      if (btn) btn.hidden = true;
+    };
+    apply();
+    if (dockScrollRaf) cancelAnimationFrame(dockScrollRaf);
+    dockScrollRaf = requestAnimationFrame(() => {
+      apply();
+      dockScrollRaf = requestAnimationFrame(() => {
+        dockScrollRaf = 0;
+        apply();
+      });
+    });
+  }
+
+  function syncAgentDockVisibility() {
+    const dock = $("agent-dock");
+    if (!dock) return;
+    const authed = Boolean(token || externalLogin);
+    const allowed = Boolean(canOperate || manager);
+    const visible = authed && allowed && dockSeats.length > 0 && $("login")?.hidden;
+    dock.hidden = !visible;
+    if (!visible) setDockDrawerOpen(false);
+    else syncDockPositionClasses();
+  }
+
+  let dockFetchEpoch = null;
+  let dockRefreshPending = false;
+  let dockSnapshotTails = null;
+  function resetAgentDock() {
+    clearTimeout(dockLiveRefreshTimer);
+    dockLiveRefreshTimer = 0;
+    dockFetchEpoch = null;
+    dockSnapshotTails = null;
+    dockRefreshPending = false;
+    pendingAsyncCases.clear();
+    resetDockDestination();
+    if ($("dock-input")) $("dock-input").value = "";
+    if ($("dock-send")) $("dock-send").disabled = false;
+    dockSeatId = "";
+    dockSeats = [];
+    dockMessagesBySeat = Object.create(null);
+    dockSessionBySeat = Object.create(null);
+    dockPrivateSession = "";
+    dockCaseBindings.clear();
+    dockUnreadBySeat = Object.create(null);
+    dockFocused = null;
+    dockLastChange = null;
+    dockCaseRuns = [];
+    setDockDrawerOpen(false);
+    const dock = $("agent-dock");
+    if (dock) dock.hidden = true;
+    const msgs = $("dock-messages");
+    if (msgs) msgs.replaceChildren();
+    updateDockContextChip();
+    renderDockMessages();
+  }
+
+  function updateDockSeatTitle() {
+    const titleEl = $("dock-drawer-seat");
+    if (!titleEl) return;
+    const selected = dockSeats.find(s => s.seat_id === dockSeatId);
+    titleEl.textContent = selected ? formatNamedId(selected.name, selected.seat_id) : t("shell.dock.title", "에이전트 대화");
+  }
+
+  async function refreshDockSeats({incremental = false} = {}) {
+    const sel = $("dock-seat");
+    if (!sel || !zone || (!canOperate && !manager)) return;
+    const current = epoch;
+    if (dockFetchEpoch === current) { dockRefreshPending = true; return; }
+    dockFetchEpoch = current;
+    dockSnapshotTails = new Map();
+    try {
+      const data = await request("/api/seats?zone=" + encodeURIComponent(zone));
+      if (current !== epoch) return;
+      dockPrivateSession = data?.private_session || "";
+      const rawSeats = data?.seats;
+      let list = [];
+      if (Array.isArray(rawSeats)) {
+        list = rawSeats;
+      } else if (rawSeats && typeof rawSeats === "object") {
+        list = Object.entries(rawSeats).map(([id, s]) => ({
+          ...(s && typeof s === "object" ? s : {}),
+          seat_id: (s && s.seat_id) || id
+        }));
+      } else if (Array.isArray(data)) {
+        list = data;
+      }
+      const nextSeats = list
+        .filter(s => s && s.seat_id)
+        .sort((a, b) => String(a.seat_id).localeCompare(String(b.seat_id)));
+      const seatsChanged = nextSeats.length !== dockSeats.length ||
+        nextSeats.some((s, i) => s.seat_id !== dockSeats[i]?.seat_id);
+      dockSeats = nextSeats;
+      if (!incremental || seatsChanged) {
+        sel.replaceChildren();
+        for (const s of dockSeats) {
+          const opt = document.createElement("option");
+          opt.value = s.seat_id;
+          const displayName = s.display_name || s.name || "";
+          opt.textContent = displayName && displayName !== s.seat_id ? `${displayName} (${s.seat_id})` : s.seat_id;
+          sel.append(opt);
+        }
+      }
+      if (!dockSeats.some(s => s.seat_id === dockSeatId)) {
+        resetDockDestination();
+        $("dock-input").value = "";
+        dockSeatId = dockSeats[0]?.seat_id || "";
+      }
+      if (dockSeatId) sel.value = dockSeatId;
+      const prefSessions = data?.preferred_sessions && typeof data.preferred_sessions === "object"
+        ? data.preferred_sessions
+        : null;
+      if (prefSessions) {
+        for (const s of dockSeats) {
+          if (!dockSessionBySeat[s.seat_id] && prefSessions[s.seat_id]) {
+            dockSessionBySeat[s.seat_id] = String(prefSessions[s.seat_id]);
+          }
+        }
+      }
+      hydrateDockSeatHistory(data?.inquiries, prefSessions, incremental);
+      syncDockLiveRuns(data?.active_runs, prefSessions);
+      syncDockDestination();
+      applyDockLiveTails(dockSnapshotTails);
+      notifyAsyncCaseStream(data?.active_runs || []);
+      updateDockSeatTitle();
+      if (seatsChanged) renderDockMessages();
+    } catch {
+      if (current === epoch && !incremental) dockSeats = [];
+    } finally {
+      if (current === epoch) {
+        dockFetchEpoch = null;
+        dockSnapshotTails = null;
+        if (dockRefreshPending) {
+          dockRefreshPending = false;
+          queueDockLiveRefresh(0);
+        }
+      }
+    }
+    syncAgentDockVisibility();
+  }
+
+  function activateAncestorTabPanel(el) {
+    if (!el || !el.isConnected) return false;
+    let activated = false;
+    let cur = el;
+    while (cur && cur !== document.body) {
+      const caseSec = cur.getAttribute?.("data-case-section");
+      if (caseSec) {
+        const tabKey = (caseSec === "issues" || caseSec === "artifacts" || caseSec === "plan") ? "resources" : caseSec;
+        const card = cur.closest?.("[data-case-detail]") || cur.parentElement;
+        const tabBtn = card?.querySelector?.(`[data-case-tab="${tabKey}"]`);
+        if (tabBtn && tabBtn.getAttribute("data-active") !== "true") {
+          const tabBar = tabBtn.closest?.("md-tabs");
+          if (tabBar) {
+            const allTabs = Array.from(tabBar.querySelectorAll("md-primary-tab, md-secondary-tab, [role='tab'], [data-case-tab]"));
+            const idx = allTabs.indexOf(tabBtn);
+            if (idx >= 0) {
+              try { tabBar.activeTabIndex = idx; } catch {}
+              try { tabBar.activeTab = tabBtn; } catch {}
+            }
+          }
+          tabBtn.click();
+          if (tabBar && tabBtn.getAttribute("data-active") !== "true") {
+            tabBar.dispatchEvent(new Event("change", {bubbles: true}));
+          }
+          activated = true;
+        }
+      }
+      if (cur.getAttribute?.("role") === "tabpanel") {
+        let tabBtn = null;
+        if (cur.id) {
+          const esc = typeof CSS !== "undefined" && CSS.escape ? CSS.escape(cur.id) : cur.id.replace(/["\\]/g, "\\$&");
+          tabBtn = document.querySelector(`[role="tab"][aria-controls="${esc}"], md-primary-tab[aria-controls="${esc}"], md-secondary-tab[aria-controls="${esc}"]`);
+        }
+        if (!tabBtn) {
+          const labelledBy = cur.getAttribute("aria-labelledby");
+          if (labelledBy) tabBtn = document.getElementById(labelledBy);
+        }
+        if (tabBtn && tabBtn.getAttribute("aria-selected") !== "true" && tabBtn.getAttribute("data-active") !== "true") {
+          const tabBar = tabBtn.closest?.("md-tabs");
+          if (tabBar) {
+            const allTabs = Array.from(tabBar.querySelectorAll("md-primary-tab, md-secondary-tab, [role='tab']"));
+            const idx = allTabs.indexOf(tabBtn);
+            if (idx >= 0) {
+              try { tabBar.activeTabIndex = idx; } catch {}
+              try { tabBar.activeTab = tabBtn; } catch {}
+            }
+          }
+          tabBtn.click();
+          if (tabBar) tabBar.dispatchEvent(new Event("change", {bubbles: true}));
+          activated = true;
+        }
+      }
+      cur = cur.parentElement;
+    }
+    return activated;
+  }
+
+  function revealAndCheckVisible(el) {
+    if (!el || !el.isConnected) return null;
+    activateAncestorTabPanel(el);
+    let cur = el.parentElement;
+    while (cur) {
+      if (cur.tagName === "DETAILS" && !cur.open) cur.open = true;
+      cur = cur.parentElement;
+    }
+    if (el.hasAttribute("data-guide-json")) return el;
+    const r = el.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) return null;
+    return el;
+  }
+
+  function resolveGuideTarget(selector, targetId) {
+    if (selector) {
+      try {
+        const all = document.querySelectorAll(selector);
+        for (const el of all) {
+          const vis = revealAndCheckVisible(el);
+          if (vis) return vis;
+        }
+      } catch { /* ignore invalid selector */ }
+    }
+    if (!targetId) return null;
+    const view = $("nerv-view") || document.body;
+    const escaped = typeof CSS !== "undefined" && CSS.escape ? CSS.escape(targetId) : targetId.replace(/["\\]/g, "\\$&");
+    const direct = view.querySelector(
+      `[data-release-id="${escaped}"], [data-case-id="${escaped}"], [data-issue-id="${escaped}"], [data-handoff="${escaped}"], [data-artifact-ref="${escaped}"], [data-node-id="${escaped}"]`
+    );
+    if (direct) {
+      if (direct.classList?.contains("hub-wiki-tree-item") && !direct.classList.contains("is-selected")) {
+        direct.click();
+      }
+      const vis = revealAndCheckVisible(direct);
+      if (vis) return vis;
+    }
+    const candidates = view.querySelectorAll("md-outlined-card, .kanban-card, tr, .fg-node, article, li");
+    for (const c of candidates) {
+      if ((c.textContent || "").includes(targetId)) {
+        const vis = revealAndCheckVisible(c);
+        if (vis) return vis;
+      }
+    }
+    const projEl = view.querySelector(`[data-project-id="${escaped}"]`);
+    if (projEl) {
+      const vis = revealAndCheckVisible(projEl);
+      if (vis) return vis;
+    }
+    return null;
+  }
+
+  let activeGuideCleanup = null;
+
+  function hideGuideOverlay() {
+    if (activeGuideCleanup) {
+      activeGuideCleanup();
+      activeGuideCleanup = null;
+    }
+  }
+
