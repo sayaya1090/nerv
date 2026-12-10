@@ -31,6 +31,6 @@ test("Cases and Releases mobile kanban boards default to the active running lane
   const casesSrc = readRel("cases-ui/src/main/java/dev/sayaya/nerv/cases/Cases.java");
   assert.match(casesSrc, /caseLanes\[1\] = laneRunning;[\s\S]*?finishKanban\(lanes, counts, 1\);/);
 
-  const releasesSrc = readRel("releases-ui/src/main/java/dev/sayaya/nerv/releases/Releases.java");
+  const releasesSrc = readRel("releases-ui/src/main/java/dev/sayaya/nerv/releases/MilestoneKanban.java");
   assert.match(releasesSrc, /kanbanLaneRunning = kanbanLaneWithIcon[\s\S]*?finishKanban\(lanes, null, 1\);/);
 });
