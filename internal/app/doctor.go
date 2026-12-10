@@ -2,10 +2,12 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -75,7 +77,9 @@ func InspectOSSandbox(effectiveTier string) SandboxDoctorStatus {
 		st.Tool = "bwrap"
 		if p, err := exec.LookPath("bwrap"); err == nil {
 			st.BinaryPath = p
-			st.Available = true
+			avail, detail := checkLinuxBwrapDoctor(p, probeLinuxBwrap)
+			st.Available = avail
+			st.Detail = detail
 		}
 	default:
 		st.Tool = "unsupported"
@@ -92,12 +96,64 @@ func InspectOSSandbox(effectiveTier string) SandboxDoctorStatus {
 		return st
 	}
 	st.Passed = st.Available
-	if st.Available {
-		st.Detail = "커널 격리 도구 사용 가능 (" + st.BinaryPath + ")"
-	} else {
-		st.Detail = st.Tool + " 실행 파일을 찾을 수 없습니다 (기본 fail-closed 차단)"
+	if st.Detail == "" {
+		if st.Available {
+			st.Detail = "커널 격리 도구 사용 가능 (" + st.BinaryPath + ")"
+		} else {
+			st.Detail = st.Tool + " 실행 파일을 찾을 수 없습니다 (기본 fail-closed 차단)"
+		}
 	}
 	return st
+}
+
+const minBubblewrapVersion = "0.5.0"
+
+func checkLinuxBwrapDoctor(bwrapPath string, probe func(string) (string, bool, error)) (bool, string) {
+	ver, _, err := probe(bwrapPath)
+	if err != nil {
+		return false, err.Error()
+	}
+	if ver != "" {
+		return true, fmt.Sprintf("커널 격리 도구 사용 가능 (%s, bubblewrap %s >= %s)", bwrapPath, ver, minBubblewrapVersion)
+	}
+	return true, fmt.Sprintf("커널 격리 도구 사용 가능 (%s, --perms 지원 확인)", bwrapPath)
+}
+
+func probeLinuxBwrap(bwrapBin string) (string, bool, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	out, vErr := exec.CommandContext(ctx, bwrapBin, "--version").CombinedOutput()
+	if vErr == nil {
+		for _, field := range strings.Fields(string(out)) {
+			cand := strings.TrimRight(strings.TrimPrefix(strings.TrimSpace(field), "v"), ",;)")
+			parts := strings.Split(cand, ".")
+			if len(parts) < 2 || len(parts) > 3 {
+				continue
+			}
+			maj, err1 := strconv.Atoi(parts[0])
+			min, err2 := strconv.Atoi(parts[1])
+			if err1 != nil || err2 != nil || maj < 0 || min < 0 {
+				continue
+			}
+			if maj > 0 || (maj == 0 && min >= 5) {
+				return cand, true, nil
+			}
+			return cand, false, fmt.Errorf(
+				"linux bwrap sandbox requires bubblewrap >= %s (for --perms), found %s at %s; upgrade bubblewrap or place bwrap >= %s earlier in PATH",
+				minBubblewrapVersion, cand, bwrapBin, minBubblewrapVersion,
+			)
+		}
+	}
+	helpCtx, helpCancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer helpCancel()
+	helpOut, hErr := exec.CommandContext(helpCtx, bwrapBin, "--help").CombinedOutput()
+	if hErr == nil && strings.Contains(string(helpOut), "--perms") {
+		return "", true, nil
+	}
+	if vErr != nil {
+		return "", false, fmt.Errorf("linux bwrap sandbox probe failed (%s --version): %w", bwrapBin, vErr)
+	}
+	return "", false, fmt.Errorf("linux bwrap sandbox requires bubblewrap >= %s with --perms support (%s)", minBubblewrapVersion, bwrapBin)
 }
 
 // RunDoctor executes live system diagnostics across deployment_tier ledger state, OS sandbox, delegates, vaults, and connectors.
