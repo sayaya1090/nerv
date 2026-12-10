@@ -1564,7 +1564,7 @@ func (s *Server) watchReleaseTests(releaseID string) {
 		}()
 
 		const initialDelay = 5 * time.Second
-		const pollInterval = 15 * time.Second
+		const pollInterval = 30 * time.Second
 		const maxWatch = 30 * time.Minute
 		deadline := time.Now().Add(maxWatch)
 		timer := time.NewTimer(initialDelay)

@@ -35,10 +35,11 @@ type releaseExternalTarget struct {
 }
 
 type releaseExternalCache struct {
-	mu       sync.Mutex
-	ttl      time.Duration
-	entries  map[string]releaseExternalSnapshot
-	inflight map[string]bool
+	mu                sync.Mutex
+	ttl               time.Duration
+	entries           map[string]releaseExternalSnapshot
+	inflight          map[string]bool
+	backfillAttempted map[string]bool
 }
 
 func newReleaseExternalCache(ttl time.Duration) *releaseExternalCache {
@@ -46,10 +47,31 @@ func newReleaseExternalCache(ttl time.Duration) *releaseExternalCache {
 		ttl = defaultReleaseExternalCacheTTL
 	}
 	return &releaseExternalCache{
-		ttl:      ttl,
-		entries:  make(map[string]releaseExternalSnapshot),
-		inflight: make(map[string]bool),
+		ttl:               ttl,
+		entries:           make(map[string]releaseExternalSnapshot),
+		inflight:          make(map[string]bool),
+		backfillAttempted: make(map[string]bool),
 	}
+}
+
+// markArtifactBackfillAttempted returns true only on the first attempt for a
+// (releaseID, milestoneID) pair so finalized releases with unavailable CI artifacts
+// do not re-query GitHub on every /api/releases request.
+func (s *Server) markArtifactBackfillAttempted(releaseID, milestoneID string) bool {
+	if s == nil || s.releaseExtCache == nil {
+		return true
+	}
+	key := releaseID + ":" + milestoneID
+	s.releaseExtCache.mu.Lock()
+	defer s.releaseExtCache.mu.Unlock()
+	if s.releaseExtCache.backfillAttempted == nil {
+		s.releaseExtCache.backfillAttempted = make(map[string]bool)
+	}
+	if s.releaseExtCache.backfillAttempted[key] {
+		return false
+	}
+	s.releaseExtCache.backfillAttempted[key] = true
+	return true
 }
 
 func releaseExternalCacheKey(z zone.Zone, releaseID string) string {
