@@ -758,20 +758,20 @@ async function run() {
     assert.equal(returned,'Reviewed result');
     await usersPage.locator('#open-settings').click();
     await usersPage.locator('#manage-users').click();
-    await usersPage.locator('#user-type').selectOption('sso');
-    await usersPage.locator('#user-subject').fill('tester');
-    await usersPage.locator('#user-role').selectOption('operator');
-    await usersPage.locator('#user-form button').click();
+    await usersPage.locator('#user-type').click().then(() => usersPage.locator('#user-type md-select-option[value="sso"]').click());
+    await usersPage.locator('#user-subject input').fill('tester');
+    await usersPage.locator('#user-role').click().then(() => usersPage.locator('#user-role md-select-option[value="operator"]').click());
+    await usersPage.locator('#user-form md-filled-button[type="submit"]').click();
     await usersPage.locator('#user-list').getByRole('button',{name:'tester · SSO · 운영자 · open'}).click();
-    assert.equal(await usersPage.locator('#user-subject').inputValue(),'tester');
+    assert.equal(await usersPage.locator('#user-subject input').inputValue(),'tester');
     await usersPage.locator('#user-list').getByRole('button',{name:'접근 회수'}).click();
     await usersPage.locator('#user-list li').waitFor({state:'detached'});
     await usersPage.unrouteAll({behavior:'wait'}); await usersPage.close();
 
     const adminPage=await login(tokens.secure_token,'/settings');
     await adminPage.locator('#manage-users').click();
-    await adminPage.locator('#user-subject').fill('local-reviewer');
-    await adminPage.locator('#user-form button').click();
+    await adminPage.locator('#user-subject input').fill('local-reviewer');
+    await adminPage.locator('#user-form md-filled-button[type="submit"]').click();
     await adminPage.getByRole('button',{name:'비밀번호 설정 코드 발급'}).click();
     const output=adminPage.locator('#recovery-output');
     await output.getByText(/local-reviewer/).waitFor();
@@ -1041,7 +1041,7 @@ async function run() {
     assert.equal(await scopePicker.locator("option:checked").innerText(), "워크스페이스 선택");
     await scopePicker.selectOption("alpha");
     await nodeManager.locator("#open-node-settings").click();
-    await nodeManager.waitForFunction(() => document.querySelector("#active-workspace option:checked")?.textContent === "워크스페이스 선택");
+    await nodeManager.waitForFunction(() => document.querySelector("#active-workspace md-select-option[selected]")?.textContent?.trim() === "워크스페이스 선택");
     assert.equal(await scopePicker.inputValue(), "");
     await nodeManager.close();
     const member={issuer:"urn:nerv:local",subject:"workspace-user",role:"member",scope:"secure",workspace_roles:{alpha:"operator",beta:"viewer"}};

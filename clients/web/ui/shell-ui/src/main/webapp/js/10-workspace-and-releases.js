@@ -58,17 +58,21 @@
     let searchInput = null;
     if (projects.length >= 2) {
       const searchWrap = add(headActions, "div", "", "wp-search-wrap");
-      searchWrap.append(svgIcon(ICON_SEARCH[0], ICON_SEARCH[1], "fa-icon wp-search-icon"));
-      searchInput = add(searchWrap, "input", "", "wp-search-input");
-      searchInput.type = "search";
+      searchInput = add(searchWrap, "md-outlined-text-field", "", "wp-search-input");
+      searchInput.setAttribute("type", "search");
       searchInput.id = "wp-search";
+      const searchLbl = t("projects.searchPlaceholder", "프로젝트 이름, ID, 저장소로 검색…");
+      searchInput.setAttribute("label", searchLbl);
+      searchInput.setAttribute("placeholder", searchLbl);
+      searchInput.setAttribute("aria-label", searchLbl);
+      const sIcon = svgIcon(ICON_SEARCH[0], ICON_SEARCH[1], "fa-icon wp-search-icon");
+      sIcon.setAttribute("slot", "leading-icon");
+      searchInput.append(sIcon);
       searchInput.value = wpUiState.search;
-      searchInput.placeholder = t("projects.searchPlaceholder", "프로젝트 이름, ID, 저장소로 검색…");
-      searchInput.setAttribute("aria-label", t("projects.searchPlaceholder", "프로젝트 이름, ID, 저장소로 검색…"));
-      searchInput.oninput = () => {
+      searchInput.addEventListener("input", () => {
         wpUiState.search = searchInput.value;
         renderCards();
-      };
+      });
     }
 
     const newBtnSlot = add(headActions, "div", "", "wp-new-btn-slot");
@@ -238,15 +242,29 @@
       const resourceRows = add(resBox, "div", "", "wp-resource-list");
       function addResource(connector, ref) {
         const row = add(resourceRows, "div", "", "project-resource-row");
-        const select = add(row, "select", "", "wp-input wp-resource-select");
-        select.setAttribute("aria-label", t("projects.connector", "커넥터"));
-        for (const key of connectors) select.add(new Option(key, key));
-        if (connector && !connectors.includes(connector)) select.add(new Option(connector, connector));
-        if (connector) select.value = connector;
-        const input = add(row, "input", "", "wp-input wp-resource-input");
-        input.setAttribute("aria-label", t("projects.resourceId", "자원 ID"));
-        input.placeholder = t("projects.resourceIdPlaceholder", "예: org/repo 또는 PROJ-KEY");
-        input.required = true;
+        const select = add(row, "md-outlined-select", "", "wp-input wp-resource-select");
+        const connLbl = t("projects.connector", "커넥터");
+        select.setAttribute("label", connLbl);
+        select.setAttribute("aria-label", connLbl);
+        const connChoices = [...connectors];
+        if (connector && !connChoices.includes(connector)) connChoices.push(connector);
+        const chosenConn = connector || connChoices[0] || "";
+        for (const key of connChoices) {
+          const opt = add(select, "md-select-option", "");
+          opt.setAttribute("value", key);
+          if (key === chosenConn) {
+            opt.setAttribute("selected", "");
+            opt.selected = true;
+          }
+          add(opt, "div", key).setAttribute("slot", "headline");
+        }
+        select.value = chosenConn;
+        const input = add(row, "md-outlined-text-field", "", "wp-input wp-resource-input");
+        const resLbl = t("projects.resourceId", "자원 ID");
+        input.setAttribute("label", resLbl);
+        input.setAttribute("aria-label", resLbl);
+        input.setAttribute("placeholder", t("projects.resourceIdPlaceholder", "예: org/repo 또는 PROJ-KEY"));
+        input.setAttribute("required", "");
         input.value = ref || "";
         const removeBtn = add(row, "md-text-button", t("projects.removeResource", "삭제"), "wp-resource-remove");
         removeBtn.type = "button";
@@ -265,7 +283,7 @@
         addResBtn.append(ic, document.createTextNode(t("projects.addResource", "자원 추가")));
         addResBtn.onclick = () => {
           addResource(connectors[0] || "", "");
-          resourceRows.lastElementChild?.querySelector("input")?.focus?.();
+          resourceRows.lastElementChild?.querySelector(".wp-resource-input")?.focus?.();
         };
       } else if (!resourceRows.children.length) {
         add(resBox, "p", t("projects.resourcesEmpty", "워크스페이스에 연결된 커넥터가 없습니다."), "panel-sub");
@@ -310,8 +328,8 @@
           repositories: getRepos(),
           resources: Array.from(resourceRows.children)
             .map(row => {
-              const c = row.querySelector("select")?.value?.trim() || "";
-              const r = row.querySelector("input")?.value?.trim() || "";
+              const c = row.querySelector(".wp-resource-select")?.value?.trim() || "";
+              const r = row.querySelector(".wp-resource-input")?.value?.trim() || "";
               return c && r ? `${c}:${r}` : "";
             })
             .filter(Boolean),

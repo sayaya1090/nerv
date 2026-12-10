@@ -6637,6 +6637,27 @@ details.md-tool-call > summary.md-tool-summary:hover {
   word-break: break-word;
 }
 
+
+/* Material Design 3 overrides for settings-ui & shell-ui controls */
+md-outlined-select.workspace-picker {
+  border: none;
+  padding: 0;
+  background: transparent;
+  min-width: 170px;
+  max-width: 240px;
+}
+md-outlined-text-field.wp-search-input,
+md-outlined-select.wp-resource-select,
+md-outlined-text-field.wp-resource-input {
+  border: none;
+  padding: 0;
+  background: transparent;
+  box-shadow: none;
+  min-width: 0;
+}
+md-switch.scanline-switch {
+  flex: 0 0 auto;
+}
 /* Release creation UX: visual case picker, version/commit chips, advanced settings & graph checkboxes (Material Design 3 spacing rhythm) */
 .rel-case-picker {
   margin: 16px 0 20px;
