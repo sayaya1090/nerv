@@ -54,6 +54,9 @@ func (s *Server) NotifyNodeCatalog(z zone.Zone) {
 // active zone stream listeners so /releases refreshes immediately when remote
 // CI status transitions without a ledger append.
 func (s *Server) notifyReleaseCI(z zone.Zone) {
+	if s == nil || s.stream == nil {
+		return
+	}
 	s.subMu.Lock()
 	defer s.subMu.Unlock()
 	feed := s.stream.feeds[z]

@@ -1429,6 +1429,7 @@ func releaseHasActiveCITests(rel delivery.Release) bool {
 	if !rel.State.CanDeploy() {
 		return false
 	}
+	cleanSHA := strings.TrimSpace(rel.Deployment.CandidateSHA)
 	for _, m := range rel.TestSchedule {
 		if strings.TrimSpace(m.Script) != "" && m.Status == delivery.MilestoneRunning {
 			return true
@@ -1439,13 +1440,83 @@ func releaseHasActiveCITests(rel delivery.Release) bool {
 		if m.Status == delivery.MilestoneRunning {
 			return true
 		}
+		if m.StageID != "" && rel.StageBlockedByUpstream(m.StageID) {
+			continue
+		}
 		if m.Status == delivery.MilestonePending {
-			if d, ok := rel.TestDispatchFor(m.StageID, m.Workflow); ok && (d.State == "accepted" || d.State == "sending" || d.State == "observed") && d.CandidateSHA == rel.Deployment.CandidateSHA {
+			if d, ok := rel.TestDispatchFor(m.StageID, m.Workflow); ok && (d.State == "accepted" || d.State == "sending" || d.State == "observed") && strings.EqualFold(strings.TrimSpace(d.CandidateSHA), cleanSHA) {
+				return true
+			}
+		}
+		// Keep watching unblocked observe-mode workflows while pending or failed so manual
+		// GitHub Actions re-runs (attempt 2+) are observed automatically without manual refresh.
+		if m.Trigger == "observe" && cleanSHA != "" && (m.Status == delivery.MilestonePending || m.Status == delivery.MilestoneFailed) {
+			if d, ok := rel.TestDispatchFor(m.StageID, m.Workflow); !ok || strings.EqualFold(strings.TrimSpace(d.CandidateSHA), cleanSHA) {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+func (s *Server) hasPromotableNonProdStage(rel delivery.Release) bool {
+	if !rel.State.CanDeploy() || s.svc == nil {
+		return false
+	}
+	stages := rel.TargetIDs
+	if len(stages) == 0 && strings.TrimSpace(rel.ProjectID) != "" {
+		stages = []string{strings.TrimSpace(rel.ProjectID)}
+	}
+	for _, stID := range stages {
+		if rel.StageStates != nil && rel.StageStates[stID] == delivery.ReleaseReleased {
+			continue
+		}
+		stageEnv := rel.Deployment.Environment
+		if proj, ok := s.svc.GetProject(stID, rel.Zone); ok && proj.DefaultEnvironment != "" {
+			stageEnv = proj.DefaultEnvironment
+		}
+		if stageEnv == delivery.EnvProduction {
+			continue
+		}
+		if rel.StageBlockedByUpstream(stID) {
+			continue
+		}
+		allOK := true
+		for _, m := range rel.TestSchedule {
+			if m.StageID != "" && m.StageID != stID {
+				continue
+			}
+			if m.Status != delivery.MilestonePassed && m.Status != delivery.MilestoneWaived {
+				allOK = false
+				break
+			}
+		}
+		if allOK {
+			return true
+		}
+	}
+	return false
+}
+
+// reconcileReleaseCIAndPromote projects fresh CI results onto rel, triggers non-prod
+// auto-promotion if all stage milestones are now satisfied (unblocking downstream stages),
+// and ensures the background CI watcher is running whenever active/re-runnable CI gates exist.
+func (s *Server) reconcileReleaseCIAndPromote(ctx context.Context, rel *delivery.Release, ciRep *delivery.ReleaseCIReport, z zone.Zone) {
+	if rel == nil || !rel.State.CanDeploy() {
+		return
+	}
+	rel.ProjectCIMilestones(ciRep)
+	if ciRep != nil && ciRep.Error == "" && s.hasPromotableNonProdStage(*rel) {
+		if promotedRel, promoted, pErr := s.svc.AutoPromoteNonProdStages(ctx, rel.ReleaseID, ciRep); pErr == nil && len(promoted) > 0 {
+			*rel = promotedRel
+			rel.ProjectCIMilestones(ciRep)
+			s.invalidateReleaseExternalCache(rel.ReleaseID)
+			s.notifyReleaseCI(z)
+		}
+	}
+	if releaseHasActiveCITests(*rel) {
+		s.watchReleaseTests(rel.ReleaseID)
+	}
 }
 
 func releaseCIMilestoneSignature(rel delivery.Release) string {
@@ -1553,6 +1624,7 @@ func (s *Server) watchReleaseTests(releaseID string) {
 				rel = promotedRel
 				rel.ProjectCIMilestones(rep)
 				lastSig = releaseCIMilestoneSignature(rel)
+				s.invalidateReleaseExternalCache(rel.ReleaseID)
 				s.notifyReleaseCI(zone.Secure)
 				if rel.Zone == zone.Open {
 					s.notifyReleaseCI(zone.Open)
@@ -1561,6 +1633,7 @@ func (s *Server) watchReleaseTests(releaseID string) {
 				sig := releaseCIMilestoneSignature(rel)
 				if sig != lastSig {
 					lastSig = sig
+					s.invalidateReleaseExternalCache(rel.ReleaseID)
 					s.notifyReleaseCI(zone.Secure)
 					if rel.Zone == zone.Open {
 						s.notifyReleaseCI(zone.Open)

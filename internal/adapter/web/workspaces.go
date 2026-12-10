@@ -586,7 +586,7 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 				if (rel.State.CanDeploy() && slices.ContainsFunc(rel.TestSchedule, func(m delivery.TestMilestone) bool { return m.Workflow != "" })) || needsArtifactBackfill {
 					ciRep, _ = s.svc.InspectCommitCI(r.Context(), rel, rel.Deployment.CandidateSHA, z)
 					if rel.State.CanDeploy() {
-						rel.ProjectCIMilestones(ciRep)
+						s.reconcileReleaseCIAndPromote(r.Context(), &rel, ciRep, z)
 					}
 				}
 				waives := map[string]string{}
@@ -613,6 +613,7 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 					"readiness":                 readiness,
 					"stage_readiness":           stageReadiness,
 					"deploy_approval_requested": isDeployApprovalRequested(rel, pendingDeployDecs, resolved),
+					"deploy_approval_approved":  isDeployApprovalApproved(rel, resolved),
 					"approved_waive_decisions":  waives,
 				}
 				if ciRep != nil {

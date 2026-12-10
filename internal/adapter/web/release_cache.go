@@ -2,6 +2,8 @@ package web
 
 import (
 	"context"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -73,6 +75,24 @@ func releaseExternalFingerprint(rel delivery.Release, archived bool) string {
 	b.WriteString(strings.Join(rel.IncludedCases, ","))
 	b.WriteByte('|')
 	b.WriteString(strconv.Itoa(len(rel.TestDispatches)))
+	for _, k := range slices.Sorted(maps.Keys(rel.TestDispatches)) {
+		d := rel.TestDispatches[k]
+		b.WriteByte(',')
+		b.WriteString(k)
+		b.WriteByte('=')
+		b.WriteString(d.State)
+		b.WriteByte(':')
+		b.WriteString(d.RunID)
+		b.WriteByte(':')
+		b.WriteString(d.CandidateSHA)
+	}
+	b.WriteByte('|')
+	for _, st := range slices.Sorted(maps.Keys(rel.StageStates)) {
+		b.WriteString(st)
+		b.WriteByte('=')
+		b.WriteString(string(rel.StageStates[st]))
+		b.WriteByte(',')
+	}
 	b.WriteByte('|')
 	b.WriteString(strings.TrimSpace(rel.Deployment.DeployedAt))
 	return b.String()
@@ -303,6 +323,14 @@ func (s *Server) triggerAsyncReleaseExternalRefresh(
 			cache.entries[releaseExternalCacheKey(z, id)] = snap
 		}
 		cache.mu.Unlock()
+		for _, t := range pending {
+			snap, ok := fetched[t.Release.ReleaseID]
+			if !ok || snap.CIReport == nil || !t.Release.State.CanDeploy() {
+				continue
+			}
+			relCopy := t.Release
+			s.reconcileReleaseCIAndPromote(ctx, &relCopy, snap.CIReport, z)
+		}
 		s.notifyReleaseCI(z)
 	}()
 }

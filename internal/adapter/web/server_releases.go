@@ -110,6 +110,7 @@ func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
 		Readiness               delivery.ReadinessReport            `json:"readiness"`
 		StageReadiness          map[string]delivery.ReadinessReport `json:"stage_readiness,omitempty"`
 		DeployApprovalRequested bool                                `json:"deploy_approval_requested,omitempty"`
+		DeployApprovalApproved  bool                                `json:"deploy_approval_approved,omitempty"`
 		CIReport                *delivery.ReleaseCIReport           `json:"ci_report,omitempty"`
 		PRReport                *delivery.ReleasePRReport           `json:"pr_report,omitempty"`
 		GitOpsReport            *delivery.ReleaseGitOpsReport       `json:"gitops_report,omitempty"`
@@ -207,7 +208,7 @@ func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if rel.State.CanDeploy() {
-			rel.ProjectCIMilestones(ciRep)
+			s.reconcileReleaseCIAndPromote(r.Context(), &rel, ciRep, z)
 		}
 		goRep := extSnap.GitOpsReport
 		if goRep != nil && goRep.AppURL != "" {
@@ -268,6 +269,7 @@ func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
 			Readiness:               readiness,
 			StageReadiness:          stageReadiness,
 			DeployApprovalRequested: isDeployApprovalRequested(rel, pendingDeployDecs, resolved),
+			DeployApprovalApproved:  isDeployApprovalApproved(rel, resolved),
 			CIReport:                ciRep,
 			PRReport:                prRep,
 			GitOpsReport:            goRep,
@@ -1309,6 +1311,19 @@ func (s *Server) pendingDeployDecisionIDs(ctx context.Context, z zone.Zone) map[
 	return out
 }
 
+func isDeployApprovalApproved(rel delivery.Release, resolved map[string]delivery.VerifiedDecision) bool {
+	decID := strings.TrimSpace(rel.Deployment.DeployDecisionID)
+	if decID == "" {
+		return false
+	}
+	if vd, ok := resolved[decID]; ok && vd.Kind == string(caseflow.KindDeployApprove) && vd.SelectedOption == "approve_deploy" &&
+		vd.ConsumedByEntity == "" &&
+		(vd.TargetSHA == "" || strings.EqualFold(strings.TrimSpace(vd.TargetSHA), strings.TrimSpace(rel.Deployment.CandidateSHA))) {
+		return true
+	}
+	return false
+}
+
 func isDeployApprovalRequested(rel delivery.Release, pending map[string]bool, resolved map[string]delivery.VerifiedDecision) bool {
 	decID := strings.TrimSpace(rel.Deployment.DeployDecisionID)
 	if decID == "" {
@@ -1317,12 +1332,7 @@ func isDeployApprovalRequested(rel delivery.Release, pending map[string]bool, re
 	if pending[decID] {
 		return true
 	}
-	if vd, ok := resolved[decID]; ok && vd.Kind == string(caseflow.KindDeployApprove) && vd.SelectedOption == "approve_deploy" &&
-		vd.ConsumedByEntity == "" &&
-		(vd.TargetSHA == "" || vd.TargetSHA == rel.Deployment.CandidateSHA) {
-		return true
-	}
-	return false
+	return isDeployApprovalApproved(rel, resolved)
 }
 
 func (s *Server) handleRequestReleaseDeploy(w http.ResponseWriter, r *http.Request) {

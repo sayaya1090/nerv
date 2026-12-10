@@ -142,6 +142,11 @@ func (s *Service) InspectCommitCI(ctx context.Context, rel delivery.Release, com
 	if len(reqWFs) == 0 {
 		reqWFs = slices.Clone(ciProv.RequiredWorkflows())
 	}
+	for _, m := range rel.TestSchedule {
+		if wf := strings.TrimSpace(m.Workflow); wf != "" && !slices.Contains(reqWFs, wf) {
+			reqWFs = append(reqWFs, wf)
+		}
+	}
 	if pErr := s.enforceConnectorOutboundReadPolicy(conn, rel.Zone); pErr != nil {
 		return &delivery.ReleaseCIReport{
 			Connector:         conn.Name(),
@@ -172,7 +177,7 @@ func (s *Service) InspectCommitCI(ctx context.Context, rel delivery.Release, com
 	if runs, ok := ciProv.(port.ReleaseRunDispatcher); ok {
 		for _, m := range rel.TestSchedule {
 			receipt, found := rel.TestDispatchFor(m.StageID, m.Workflow)
-			if !found || receipt.CandidateSHA != cleanSHA || receipt.RunID == "" || slices.ContainsFunc(checks, func(c delivery.CIWorkflowCheck) bool { return c.Workflow == m.Workflow && c.RunID == receipt.RunID }) {
+			if !found || !strings.EqualFold(strings.TrimSpace(receipt.CandidateSHA), cleanSHA) || receipt.RunID == "" || slices.ContainsFunc(checks, func(c delivery.CIWorkflowCheck) bool { return c.Workflow == m.Workflow && c.RunID == receipt.RunID }) {
 				continue
 			}
 			check, fetchErr := runs.FetchReleaseRun(ctx, m.Workflow, cleanSHA, receipt.RunID)
@@ -181,7 +186,17 @@ func (s *Service) InspectCommitCI(ctx context.Context, rel delivery.Release, com
 				rep.OverallStatus = delivery.CIStatusMissing
 				return rep, nil
 			}
-			checks = append(checks, check)
+			replaced := false
+			for i := range checks {
+				if checks[i].Workflow == m.Workflow && checks[i].RunID == "" && checks[i].Status == delivery.CIStatusMissing {
+					checks[i] = check
+					replaced = true
+					break
+				}
+			}
+			if !replaced {
+				checks = append(checks, check)
+			}
 		}
 		rep.Checks = checks
 	}

@@ -181,7 +181,7 @@ public class Releases implements EntryPoint {
                 rs.put("test_schedule", ms);
                 item.put("release", rs);
             }
-            for (String k : new String[]{"stage_readiness", "readiness", "deploy_approval_requested", "ci_report", "pr_report", "gitops_report", "canary_report", "published_docs", "approved_waive_decisions"}) {
+            for (String k : new String[]{"stage_readiness", "readiness", "deploy_approval_requested", "deploy_approval_approved", "ci_report", "pr_report", "gitops_report", "canary_report", "published_docs", "approved_waive_decisions"}) {
                 if (row.get(k) != null) item.put(k, row.get(k));
             }
             out.set(idx++, item);
@@ -3320,12 +3320,15 @@ public class Releases implements EntryPoint {
                     String candEnv = proj == null ? "" : str(proj, "default_environment").trim();
                     boolean isProdCand = "production".equals(candEnv) || "prod".equals(candEnv);
                     boolean candApprovalReq = bool(activeRow, "deploy_approval_requested");
+                    boolean candApprovalApproved = bool(activeRow, "deploy_approval_approved");
                     if (!blockingUps.isEmpty()) {
                         add(candHead, "span", "선행 대기: " + String.join(", ", blockingUps)).className = "badge warn";
                     } else if (stageHasFailedGate(ar, pid)) {
                         add(candHead, "span", "검증 실패").className = "badge error";
                     } else if (bool(arReady, "ready")) {
                         add(candHead, "span", "배포 준비 완료").className = "badge done";
+                    } else if (isProdCand && candApprovalApproved) {
+                        add(candHead, "span", Labels.t("releases.gate.approvalApproved", "승인 완료 · 관문 대기")).className = "badge warn";
                     } else if (isProdCand && candApprovalReq) {
                         add(candHead, "span", Labels.t("releases.gate.approvalPending", "승인 대기 중")).className = "badge active";
                     } else if (isProdCand) {
@@ -3406,6 +3409,7 @@ public class Releases implements EntryPoint {
                     boolean arFinal = "released".equals(arState) || "rolled_back".equals(arState) || "rollback_failed".equals(arState) || isStageReleased(ar, pid);
                     boolean isProdNode = "production".equals(env) || "prod".equals(env);
                     boolean arApprovalReq = bool(activeRow, "deploy_approval_requested");
+                    boolean arApprovalApproved = bool(activeRow, "deploy_approval_approved");
                     if (canManage && bool(arReady, "ready")) {
                         HTMLElement foot = add(node, "div", "");
                         foot.className = "kargo-node-actions";
@@ -3416,6 +3420,17 @@ public class Releases implements EntryPoint {
                         depBtn.addEventListener("click", evt -> {
                             evt.stopPropagation();
                             Host.deployReleaseStage(arId, arLabel, pid);
+                        });
+                    } else if (isProdNode && !arInFlight && !arFinal && arApprovalApproved) {
+                        HTMLElement foot = add(node, "div", "");
+                        foot.className = "kargo-node-actions";
+                        HTMLElement checkBtn = add(foot, "button", Labels.t("releases.gate.checkGatesShort", "잔여 관문 확인"));
+                        checkBtn.setAttribute("type", "button");
+                        checkBtn.className = "kargo-mini-btn";
+                        checkBtn.addEventListener("click", evt -> {
+                            evt.stopPropagation();
+                            HTMLElement nodeEl = stageNodes.get(pid);
+                            if (nodeEl != null) nodeEl.click();
                         });
                     } else if (isProdNode && !arInFlight && !arFinal && arApprovalReq) {
                         HTMLElement foot = add(node, "div", "");
@@ -3480,12 +3495,14 @@ public class Releases implements EntryPoint {
             String relDisplay = formatReleaseLabel(arId, arVer);
             boolean isReady = bool(arReady, "ready");
             boolean approvalReq = bool(activeRow, "deploy_approval_requested");
+            boolean approvalApproved = bool(activeRow, "deploy_approval_approved");
+            boolean approvalPending = approvalReq && !approvalApproved;
             int msPassed = (int) num(arReady, "milestones_passed");
             int msTotal = (int) num(arReady, "milestones_total");
 
-            if (!canManage && !approvalReq) continue;
+            if (!canManage && !approvalReq && !approvalApproved) continue;
 
-            String bannerTone = isReady ? "done" : (approvalReq ? "active" : "warn");
+            String bannerTone = isReady ? "done" : (approvalPending ? "active" : "warn");
             HTMLElement banner = add(gateCtaSlot, "div", "");
             banner.className = "kargo-gate-cta tone-" + bannerTone;
             banner.setAttribute("data-gate-stage", pid);
@@ -3495,16 +3512,27 @@ public class Releases implements EntryPoint {
             info.className = "kargo-gate-cta-info";
             HTMLElement headline = add(info, "div", "");
             headline.className = "kargo-gate-cta-title";
-            Icons.inline(headline, isReady ? Icons.ROCKET_SOLID : (approvalReq ? Icons.SHIELD_CHECK : Icons.TRIANGLE_EXCLAMATION));
+            Icons.inline(headline, isReady ? Icons.ROCKET_SOLID : (approvalPending ? Icons.SHIELD_CHECK : Icons.TRIANGLE_EXCLAMATION));
             String titleKey = isReady
                     ? Labels.t("releases.gateCta.readyTitle", "운영 배포 승인 완료 · 배포 실행 가능")
-                    : (approvalReq
-                            ? Labels.t("releases.gateCta.pendingTitle", "운영 배포 승인 대기 중")
-                            : Labels.t("releases.gateCta.requestTitle", "운영 배포 승인 요청 필요"));
+                    : (approvalApproved
+                            ? Labels.t("releases.gateCta.approvedBlockedTitle", "운영 배포 승인 완료 · 잔여 관문 미통과")
+                            : (approvalPending
+                                    ? Labels.t("releases.gateCta.pendingTitle", "운영 배포 승인 대기 중")
+                                    : Labels.t("releases.gateCta.requestTitle", "운영 배포 승인 요청 필요")));
             add(headline, "strong", titleKey);
             add(headline, "span", stageName).className = "badge " + bannerTone;
 
             String ctaMetaText = relDisplay + (msTotal > 0 ? " · " + msPassed + "/" + msTotal : "");
+            if (!isReady && approvalApproved && arReady != null) {
+                List<JSONValue> blockers = values(arReady, "blockers");
+                if (!blockers.isEmpty() && blockers.get(0).isString() != null) {
+                    String firstBlocker = blockers.get(0).isString().stringValue().trim();
+                    if (!firstBlocker.isEmpty()) {
+                        ctaMetaText = ctaMetaText + " · " + firstBlocker;
+                    }
+                }
+            }
             add(info, "p", ctaMetaText).className = "kargo-gate-cta-sub";
 
             HTMLElement actions = add(banner, "div", "");
@@ -3514,7 +3542,15 @@ public class Releases implements EntryPoint {
                 HTMLElement btn = actionWithIcon(actions, Labels.t("releases.gateCta.deployBtn", "운영 배포 실행"), () ->
                         Host.deployReleaseStage(arId, arLabel, pid), true, Icons.ROCKET_SOLID, false);
                 btn.id = "release-gate-cta-deploy";
-            } else if (approvalReq) {
+            } else if (approvalApproved) {
+                if (!pid.equals(selectedGraphStage)) {
+                    HTMLElement btn = actionWithIcon(actions, Labels.t("releases.gate.checkGatesShort", "잔여 관문 확인"), () -> {
+                        HTMLElement nodeEl = stageNodes.get(pid);
+                        if (nodeEl != null) nodeEl.click();
+                    }, true, Icons.ARROW_RIGHT, false);
+                    btn.id = "release-gate-cta-gates";
+                }
+            } else if (approvalPending) {
                 HTMLElement btn = actionWithIcon(actions, Labels.t("releases.gateCta.inboxBtn", "수신함에서 배포 승인 확인"), () ->
                         Host.go("/inbox"), true, Icons.SHIELD_CHECK, false);
                 btn.id = "release-gate-cta-inbox";
@@ -3539,7 +3575,7 @@ public class Releases implements EntryPoint {
                 }, true, Icons.ROCKET_SOLID, false);
                 reqBtn.id = "release-gate-cta-request";
             }
-            if (!pid.equals(selectedGraphStage)) {
+            if (!pid.equals(selectedGraphStage) && !approvalApproved) {
                 actionWithIcon(actions, Labels.t("releases.gateCta.openStageBtn", "운영 스테이지 보기"), () -> {
                     HTMLElement nodeEl = stageNodes.get(pid);
                     if (nodeEl != null) nodeEl.click();
