@@ -3240,6 +3240,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       form.dataset.bound="1";
       form.onsubmit=async e=>{
         e.preventDefault();
+        const oidcStatus=$("oidc-status");
+        if(oidcStatus)oidcStatus.classList.remove("is-error");
         try {
           await request("/api/settings/oidc",{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify({
             issuer:$("oidc-issuer").value.trim(),client_id:$("oidc-client").value.trim(),
@@ -3247,7 +3249,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
             client_secret:$("oidc-secret").value,keep_secret:$("keep-secret").checked})});
           $("oidc-secret").value="";
           showToast(t("auth.savedProvider","공급자를 저장했습니다. 웹 서버 재시작 후 적용됩니다."));
-        }catch(err){$("oidc-status").textContent=err.message;}
+        }catch(err){
+          const msg=err?.message || String(err);
+          if(oidcStatus){oidcStatus.textContent=msg;oidcStatus.classList.add("is-error");}
+          showToast(msg);
+        }
       };
     }
     try {
@@ -3260,8 +3266,15 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       for(const id of ["oidc-issuer","oidc-client","oidc-callback","oidc-secret","oidc-save"]){
         const el=$(id); if(el)el.disabled=!!cfg.environment_managed;
       }
-      $("oidc-status").textContent=cfg.environment_managed?t("auth.env","서버 환경변수에서 관리 중입니다."):t("auth.restart","저장 후 웹 서버를 재시작하면 적용됩니다.");
-    }catch(err){if($("oidc-status"))$("oidc-status").textContent=err.message;}
+      if($("oidc-status")){
+        $("oidc-status").classList.remove("is-error");
+        $("oidc-status").textContent=cfg.environment_managed?t("auth.env","서버 환경변수에서 관리 중입니다."):t("auth.restart","저장 후 웹 서버를 재시작하면 적용됩니다.");
+      }
+    }catch(err){
+      const msg=err?.message || String(err);
+      if($("oidc-status")){$("oidc-status").textContent=msg;$("oidc-status").classList.add("is-error");}
+      showToast(msg);
+    }
   }
   function setupUserManagement() {
     let issuer="", seats=[], spaces=[];
@@ -3415,7 +3428,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         const row=document.createElement("li"), local=user.issuer==="urn:nerv:local";
         function button(label,fn){
           const b=document.createElement("md-text-button");b.textContent=label;b.onclick=async()=>{
-            try{await fn();}catch(err){if($("user-error"))$("user-error").textContent=err.message;}
+            try{await fn();}catch(err){
+              const msg=err?.message || String(err);
+              if($("user-error"))$("user-error").textContent=msg;
+              showToast(msg);
+            }
           };row.append(b);
         }
         button(user.subject+" · "+(local?t("auth.local","로컬 계정"):"SSO")+" · "+t("auth."+user.role,user.role)+" · "+user.scope,()=>{
@@ -3443,11 +3460,16 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         membership.onsubmit=async event=>{
           event.preventDefault();
           const output=$("membership-status");
+          if(output)output.classList.remove("is-error");
           try {
             await request("/api/workspace/membership",{method:"PUT",headers:{"Content-Type":"application/json"},
               body:JSON.stringify({issuer:$("membership-provider").value,subject:$("membership-subject").value.trim(),role:$("membership-role").value})});
-            output.textContent=t("auth.membershipSaved","역할을 저장했습니다.");
-          }catch(err){output.textContent=err.message;}
+            if(output)output.textContent=t("auth.membershipSaved","역할을 저장했습니다.");
+          }catch(err){
+            const msg=err?.message || String(err);
+            if(output){output.textContent=msg;output.classList.add("is-error");}
+            showToast(msg);
+          }
         };
         return;
       }
@@ -3459,7 +3481,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         form.onsubmit=async e=>{
           e.preventDefault();
           try {await save({issuer:type.value==="local"?"urn:nerv:local":issuer,subject:subject.value.trim(),role:role.value,scope:scope.value,workspace_roles:role.value==="member"?selectedRoles():undefined,managed_seats:role.value==="viewer"?[]:selectedSeats()},"PUT");}
-          catch(err){if($("user-error"))$("user-error").textContent=err.message;}
+          catch(err){
+            const msg=err?.message || String(err);
+            if($("user-error"))$("user-error").textContent=msg;
+            showToast(msg);
+          }
         };
       }
       if($("user-error"))$("user-error").textContent="";
