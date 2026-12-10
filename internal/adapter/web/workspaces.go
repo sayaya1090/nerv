@@ -6,10 +6,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/sayaya1090/nerv/internal/adapter/config"
 	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/workspace"
 	"io"
+	"log"
 	"maps"
 	"net/http"
 	"net/url"
@@ -948,17 +950,43 @@ func (s *Server) saveWorkspace(w http.ResponseWriter, r *http.Request) {
 	}
 	ws.Projects = cfg.Workspaces[ws.ID].Projects
 	cfg.Workspaces[ws.ID] = ws
+	projectsChanged := false
+	for _, pid := range slices.Sorted(maps.Keys(cfg.Projects)) {
+		p := cfg.Projects[pid]
+		if p.WorkspaceID != ws.ID {
+			continue
+		}
+		if p.RepoID != "" && !slices.Contains(ws.Repositories, p.RepoID) {
+			writeJSONError(w, 400, fmt.Sprintf("deployment target %s uses repository %q which is not in workspace %s repositories", p.ProjectID, p.RepoID, ws.ID))
+			return
+		}
+		if planner := strings.TrimSpace(p.DefaultPlannerSeat); planner != "" && !slices.Contains(ws.Seats, planner) {
+			if _, exists := seats[planner]; !exists {
+				// Clear orphaned planner seat reference left behind by a deleted or renamed agent
+				// so updating workspace seats does not deadlock on stale config.
+				p.DefaultPlannerSeat = ""
+				cfg.Projects[pid] = p
+				projectsChanged = true
+				continue
+			}
+			writeJSONError(w, 400, fmt.Sprintf("deployment target %s uses default_planner_seat %q which is not in workspace %s seats", p.ProjectID, planner, ws.ID))
+			return
+		}
+	}
 	if err = config.SaveAtomic(path, cfg); err != nil {
 		writeJSONError(w, 400, "could not save workspace configuration: "+err.Error())
 		return
 	}
 	s.svc.WithWorkspaces(cfg.Workspaces)
+	if projectsChanged {
+		s.svc.WithProjects(cfg.Projects)
+	}
 	s.broadcastSSE(zone.Secure)
 	writeNoStoreJSON(w, 200, ws)
 }
 
-// persistRenamedSeatInConfig updates [workspaces.*.seats] in nerv.toml when a seat is renamed
-// so workspace-to-agent bindings survive server restarts.
+// persistRenamedSeatInConfig updates [workspaces.*.seats] and [projects.*].default_planner_seat
+// in nerv.toml when a seat is renamed so workspace and deployment stage bindings survive restarts.
 func (s *Server) persistRenamedSeatInConfig(oldSeatID, newSeatID string) {
 	if oldSeatID == "" || newSeatID == "" || oldSeatID == newSeatID {
 		return
@@ -970,17 +998,29 @@ func (s *Server) persistRenamedSeatInConfig(oldSeatID, newSeatID string) {
 		return
 	}
 	cfg, err := config.Load(path)
-	if err != nil || cfg == nil || len(cfg.Workspaces) == 0 {
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			log.Printf("warn: persistRenamedSeatInConfig(%q -> %q) failed to load %s: %v", oldSeatID, newSeatID, path, err)
+		}
+		return
+	}
+	if cfg == nil || (len(cfg.Workspaces) == 0 && len(cfg.Projects) == 0) {
 		return
 	}
 	changed := false
 	for id, ws := range cfg.Workspaces {
-		seats := slices.Clone(ws.Seats)
+		seats := make([]string, 0, len(ws.Seats))
 		wsChanged := false
-		for i, sid := range seats {
+		for _, sid := range ws.Seats {
 			if sid == oldSeatID {
-				seats[i] = newSeatID
 				wsChanged = true
+				if !slices.Contains(seats, newSeatID) {
+					seats = append(seats, newSeatID)
+				}
+				continue
+			}
+			if !slices.Contains(seats, sid) {
+				seats = append(seats, sid)
 			}
 		}
 		if wsChanged {
@@ -989,11 +1029,25 @@ func (s *Server) persistRenamedSeatInConfig(oldSeatID, newSeatID string) {
 			changed = true
 		}
 	}
+	projectsChanged := false
+	for pid, p := range cfg.Projects {
+		if strings.TrimSpace(p.DefaultPlannerSeat) == oldSeatID {
+			p.DefaultPlannerSeat = newSeatID
+			cfg.Projects[pid] = p
+			projectsChanged = true
+			changed = true
+		}
+	}
 	if !changed {
 		return
 	}
-	if err := config.SaveAtomic(path, cfg); err == nil {
-		s.svc.WithWorkspaces(cfg.Workspaces)
+	if err := config.SaveAtomic(path, cfg); err != nil {
+		log.Printf("warn: persistRenamedSeatInConfig(%q -> %q) failed to save %s: %v", oldSeatID, newSeatID, path, err)
+		return
+	}
+	s.svc.WithWorkspaces(cfg.Workspaces)
+	if projectsChanged {
+		s.svc.WithProjects(cfg.Projects)
 	}
 }
 

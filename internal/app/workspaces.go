@@ -73,6 +73,12 @@ func (s *Service) renameSeatInWorkspaces(oldID, newID string) {
 			s.workspaces[id] = ws
 		}
 	}
+	for pid, p := range s.projects {
+		if strings.TrimSpace(p.DefaultPlannerSeat) == oldID {
+			p.DefaultPlannerSeat = newID
+			s.projects[pid] = p
+		}
+	}
 }
 
 func (s *Service) validateReleaseWorkspace(ctx context.Context, rel delivery.Release) error {

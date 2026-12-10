@@ -304,6 +304,7 @@
   "auth.sessionFailed": "Could not verify login session. Check cookie settings and try again.",
   "auth.noneAvailable": "No options available.",
   "auth.workspaceSaved": "Workspace configuration saved.",
+  "auth.workspaceSeatRequired": "Please select at least one agent for this workspace.",
   "shell.done.custom_directive_seat": "Sent custom directive to {seat} ({id}).",
   "shell.done.custom_directive": "Sent custom directive ({id}).",
   "shell.done.agent_clarify_resumed": "Resumed autonomous execution with your answer ({id}).",
