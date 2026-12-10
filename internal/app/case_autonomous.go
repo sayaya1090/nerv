@@ -1023,115 +1023,21 @@ func (s *Service) workspaceProvider(st archetype.Seat) sessionCellProvider {
 // wrapper boilerplate or manual Pact JSON authoring, updating Case Todo steps dynamically as the agent works
 // and integrating verified changes cleanly (or raising a Decision Inbox card only if human attention is needed).
 func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolveRequest) (AutonomousSolveResult, error) {
-	cleanCaseID := strings.TrimSpace(req.CaseID)
-	if cleanCaseID == "" {
-		return AutonomousSolveResult{}, errors.New("case_id is required")
-	}
-	if _, err := normalizeOptionalSessionID(req.SessionID); err != nil {
-		return AutonomousSolveResult{}, err
-	}
-	c, err := s.LoadCase(ctx, cleanCaseID)
+	prep, err := s.prepareAutonomousSolveContext(ctx, req)
 	if err != nil {
 		return AutonomousSolveResult{}, err
 	}
-	if err := s.checkZoneAllowedByTier(c.Zone); err != nil {
-		return AutonomousSolveResult{}, err
-	}
-	if c.ParentCase != "" {
-		return AutonomousSolveResult{}, fmt.Errorf("handoff execution is managed by case %s", c.ParentCase)
-	}
-	// Auto-resolve pending agent-clarify / retries-exhausted decisions when the operator explicitly starts or reassigns
-	// an autonomous solve from the Case detail screen, while keeping governance decisions (declassify/deploy/pact) blocking.
-	for _, d := range c.Decisions {
-		if d.Resolved || !d.BlockingCase {
-			continue
-		}
-		switch d.Kind {
-		case caseflow.KindAgentClarify:
-			_ = s.ResolveDecision(ctx, c.ID, d.DecisionID, "resume_autonomous")
-		case caseflow.KindRetriesExhausted:
-			_ = s.ResolveDecision(ctx, c.ID, d.DecisionID, "retry_autonomous")
-		case caseflow.KindCasePropose:
-			_ = s.ResolveDecision(ctx, c.ID, d.DecisionID, "admit_case")
-		}
-	}
-	c, err = s.LoadCase(ctx, cleanCaseID)
-	if err != nil {
-		return AutonomousSolveResult{}, err
-	}
-	if hasUnresolvedBlockingDecision(c) {
-		return AutonomousSolveResult{}, fmt.Errorf("case %s has an unresolved blocking decision awaiting approval", c.ID)
-	}
-	if s.cells == nil || len(s.delegates) == 0 {
-		return AutonomousSolveResult{}, ErrEngineNotConfigured
-	}
+	c := prep.c
+	seats := prep.seats
+	seat := prep.seat
+	del := prep.del
+	sessID := prep.sessID
+	resetFresh := prep.resetFresh
 
-	seats, err := s.caseSeats(ctx, c)
-	if err != nil {
-		return AutonomousSolveResult{}, err
-	}
-	prevSeatID := strings.TrimSpace(c.AssignedSeat)
-	prevSessID := strings.TrimSpace(c.AssignedSession)
-	targetSeatID := strings.TrimSpace(req.SeatID)
-	if targetSeatID == "" {
-		targetSeatID = prevSeatID
-	}
-	var seat archetype.Seat
-	var hasSeat bool
-	if targetSeatID != "" {
-		seat, hasSeat = seats[targetSeatID]
-	}
-	if !hasSeat && strings.TrimSpace(req.SeatID) == "" {
-		seatIDs := make([]string, 0, len(seats))
-		for k := range seats {
-			seatIDs = append(seatIDs, k)
-		}
-		slices.Sort(seatIDs)
-		for _, k := range seatIDs {
-			cand := seats[k]
-			if cand.Zone == c.Zone {
-				seat = cand
-				hasSeat = true
-				break
-			}
-		}
-	}
-	if !hasSeat {
-		return AutonomousSolveResult{}, fmt.Errorf("no compatible seat provisioned for case %s", c.ID)
-	}
-	if err := s.checkZoneAllowedByTier(seat.Zone); err != nil {
-		return AutonomousSolveResult{}, err
-	}
-	if !zone.CanFlowDirect(c.Zone, seat.Zone) || (seat.Zone == zone.Secure && c.Zone == zone.Open) {
-		return AutonomousSolveResult{}, fmt.Errorf("%w: cannot run %s seat %q on %s case %q",
-			zone.ErrZoneWriteDownDenied, seat.Zone, seat.SeatID, c.Zone, c.ID)
-	}
-	del, ok := s.delegates[seat.Delegate]
-	if !ok {
-		return AutonomousSolveResult{}, fmt.Errorf("delegate %q is not registered", seat.Delegate)
-	}
-
-	seatChanged := prevSeatID != "" && seat.SeatID != prevSeatID
-	resetSteps := req.ResetFresh || seatChanged || c.Aborted
-	resetFresh := resetSteps || c.State == caseflow.Verified || c.State == caseflow.Closed
-	var sessID string
-	if req.ResetFresh && (strings.TrimSpace(req.SessionID) == "" || strings.TrimSpace(req.SessionID) == prevSessID) {
-		sessID = fmt.Sprintf("session-%x", time.Now().UTC().UnixNano())
-	} else {
-		sessID, err = s.caseRunSession(ctx, req.SessionID, c, seat)
-		if err != nil {
-			return AutonomousSolveResult{}, err
-		}
-		if strings.TrimSpace(req.SessionID) == "" {
-			if rolled, didRoll := s.maybeRolloverOversizedCaseSession(ctx, c, seat, sessID); didRoll {
-				sessID = rolled
-			}
-		}
-	}
 	if c.Appetite.SpentMinutes >= c.Appetite.MaxMinutes {
 		return s.pauseForCaseTime(ctx, c, seat.SeatID, sessID, 0)
 	}
-	if resetSteps {
+	if prep.resetSteps {
 		reseeded := ExtractAgentTodoSteps(c.Details)
 		if reseeded == nil {
 			reseeded = []CaseStep{}
@@ -1163,31 +1069,7 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 			coreGoal += "\n(" + ext + ")"
 		}
 	}
-	var sections []string
-	onboardingForTurn, markOnboardingDelivered := s.nervOnboardingForTurn(seat, sessID, req.ResetFresh)
-	if onboardingForTurn != "" {
-		sections = append(sections, onboardingForTurn)
-	}
-	instForTurn, markInstDelivered := s.seatInstructionsForTurn(seat, sessID, req.ResetFresh)
-	if instForTurn != "" {
-		sections = append(sections, instForTurn)
-	}
-	sections = append(sections, coreGoal)
-	if det := strings.TrimSpace(c.Details); det != "" && !strings.Contains(coreGoal, det) {
-		sections = append(sections, "케이스 상세 설명 및 요구사항:\n"+det)
-	}
-	if issueCtx := s.formatLinkedCaseIssueContext(ctx, c, seat.Zone); issueCtx != "" {
-		sections = append(sections, issueCtx)
-	}
-	if !req.ResetFresh {
-		if !s.hasPersistedNativeConsultSession(seat, sessID) {
-			if sessCtx := s.BuildSeatSessionContext(seat.Zone, seat.SeatID, sessID); sessCtx != "" {
-				sections = append(sections, sessCtx)
-			}
-		}
-	}
-	sections = append(sections, "사용자 확인이나 방향 선택이 필요하면 일반 텍스트로만 묻고 종료하지 말고, 가능한 경우 구조화된 질문 도구(ask_user 등)로 구체적인 선택지 2~3개를 제시해 바로 선택받을 수 있게 하세요.")
-	directPrompt := strings.Join(sections, "\n\n")
+	directPrompt, markOnboardingDelivered, markInstDelivered := s.buildAutonomousSolvePrompt(ctx, c, seat, sessID, req.ResetFresh, coreGoal)
 
 	if !s.CanSeatExecuteCaseAutonomously(seat) {
 		qWithIssues := coreGoal
@@ -1265,20 +1147,7 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 	}
 
 	// Move Case into CellRunning with sticky seat + session assignment.
-	moveRunBytes, _ := json.Marshal(hillMovedPayload{
-		From:            c.State,
-		To:              caseflow.CellRunning,
-		AssignedSeat:    seat.SeatID,
-		AssignedSession: sessID,
-		Reason:          "autonomous seat execution started",
-	})
-	_, _ = s.store.AppendCase(ctx, c.ID, ledger.Event{
-		Type:   ledger.HillMoved,
-		CaseID: c.ID,
-		Zone:   c.Zone,
-		Actor:  ledger.Actor{Kind: "coordinator", ID: "nerv"},
-		Data:   moveRunBytes,
-	})
+	_ = s.appendCaseHillMove(ctx, c, c.State, caseflow.CellRunning, 0, seat.SeatID, sessID, "autonomous seat execution started")
 
 	prConn, prCreator, usePR := s.findPRConnectorForRepo(ctx, c.WorkspaceID, seat.RepoID)
 	if usePR {
@@ -1459,11 +1328,7 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 		turnWorktreeClosed := s.runWorktreeClosed(runID)
 		finishRun()
 
-		turnMin := int(out.DurationMS / 60000)
-		if turnMin == 0 && out.DurationMS > 0 {
-			turnMin = 1
-		}
-		minutesElapsed += turnMin
+		minutesElapsed += turnElapsedMinutes(out.DurationMS)
 
 		if fresh, err := s.LoadCase(ctx, c.ID); err != nil {
 			return AutonomousSolveResult{}, err
@@ -1481,13 +1346,11 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 			return s.escalateAutonomousSolveFailure(ctx, c, seat, sessID, minutesElapsed, fmt.Sprintf("에이전트 실행 오류: %v", execErr))
 		}
 
-		// A nudge can arrive after this turn's prompt was built. Give it a turn in
-		// the same checkout and session before accepting or integrating the previous result.
+		// Consume any nudge that arrived after this turn's prompt was built before accepting/integrating.
 		if !out.NeedsUserInput && nudgeTurn < maxFollowUpNudgeTurns && s.hasPendingCaseSteering(c.ID, seat.Zone, seat.SeatID, sessID, ownedRunIDs) {
 			continue
 		}
 
-		// Commit & integrate any repository changes produced inside the isolated Work Cell.
 		waiting = out.NeedsUserInput
 		incompleteReason = ""
 		todoOnlyIncomplete := false
@@ -1525,39 +1388,19 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 				workCell = committedCell
 			}
 			if incompleteReason == "" && !waiting && hasChanges && strings.TrimSpace(committedCell.HeadSHA) != "" {
-				if usePR {
-					createdPR, prErr := s.deliverCasePR(ctx, c, seat, sessID, "case_solve", committedCell, targetBranch, combinedReport, prConn, prCreator)
-					if prErr != nil {
-						return s.escalateAutonomousSolveFailure(ctx, c, seat, sessID, minutesElapsed, prErr.Error())
-					}
-					if checkpoint.Head != "" {
-						if err := checkpoint.record(ctx, s, c, port.Cell{}); err != nil {
-							return AutonomousSolveResult{}, err
-						}
-					}
-					_ = s.cells.Cleanup(context.WithoutCancel(ctx), committedCell)
-					mergeSHA = committedCell.HeadSHA
-					prURL = createdPR.URL
-				} else {
-					integCell, iErr := s.createRepoIntegrationCell(ctx, seat.RepoID, c.ID, targetBranch)
-					if iErr != nil {
-						return s.escalateAutonomousSolveFailure(ctx, c, seat, sessID, minutesElapsed, fmt.Sprintf("통합 작업공간 생성 오류: %v", iErr))
-					}
-					mergedHead, mErr := s.cells.MergeIntoIntegration(ctx, integCell, committedCell.HeadSHA, fmt.Sprintf("nerv(%s): integrate %s", c.ID, seat.SeatID))
-					_ = s.cells.Cleanup(ctx, integCell)
-					if mErr != nil {
-						return s.escalateAutonomousSolveFailure(ctx, c, seat, sessID, minutesElapsed, fmt.Sprintf("브랜치 병합 충돌 또는 오류: %v", mErr))
-					}
-					if aErr := s.advanceRepoBranch(ctx, seat.RepoID, targetBranch, mergedHead); aErr != nil {
-						return s.escalateAutonomousSolveFailure(ctx, c, seat, sessID, minutesElapsed, fmt.Sprintf("대상 브랜치(%s) 반영 오류: %v", targetBranch, aErr))
-					}
-					if checkpoint.Head != "" {
-						if err := checkpoint.record(ctx, s, c, port.Cell{}); err != nil {
-							return AutonomousSolveResult{}, err
-						}
-					}
-					mergeSHA = mergedHead
+				integ := s.integrateAutonomousCommittedCell(
+					ctx, c, seat, sessID, "case_solve", committedCell, &checkpoint,
+					targetBranch, combinedReport, fmt.Sprintf("nerv(%s): integrate %s", c.ID, seat.SeatID),
+					prConn, prCreator, usePR, "",
+				)
+				if integ.fatalErr != nil {
+					return AutonomousSolveResult{}, integ.fatalErr
 				}
+				if integ.escalateMsg != "" {
+					return s.escalateAutonomousSolveFailure(ctx, c, seat, sessID, minutesElapsed, integ.escalateMsg)
+				}
+				mergeSHA = integ.mergeSHA
+				prURL = integ.prURL
 			}
 		}
 
@@ -1578,56 +1421,12 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 		return s.incompleteCaseTurn(ctx, c, seat.SeatID, sessID, minutesElapsed, incompleteReason, excerptText)
 	}
 	if waiting {
-		clarifyText := excerptText
-		if out.QuestionText != "" {
-			clarifyText = out.QuestionText
-		}
-		if err := s.EscalateCaseForAgentClarify(ctx, c.ID, seat.SeatID, sessID, minutesElapsed, clarifyText, caseflow.NativeQuestionRef{NextTurn: true, SessionID: sessID, RunID: runID, StepID: "case_solve"}); err != nil {
-			return AutonomousSolveResult{}, err
-		}
-		return AutonomousSolveResult{
-			CaseID:             c.ID,
-			SeatID:             seat.SeatID,
-			SessionID:          sessID,
-			Mode:               "execute",
-			Output:             out.Text,
-			MergeCommitSHA:     mergeSHA,
-			ResultingHillState: caseflow.BlockedOnDecision,
-			Steps:              s.ListCaseSteps(c.ID, c.Zone, c.Zone),
-		}, nil
+		return s.escalateAutonomousClarify(ctx, c, seat.SeatID, sessID, runID, "case_solve", minutesElapsed, out, excerptText, mergeSHA)
 	}
 	if mergeSHA == "" && strings.TrimSpace(excerptText) == "" {
 		return s.incompleteCaseTurn(ctx, c, seat.SeatID, sessID, minutesElapsed, "최종 답변 또는 브랜치 변경이 필요합니다", out.Text)
 	}
-	doneBytes, _ := json.Marshal(hillMovedPayload{
-		From:            caseflow.CellRunning,
-		To:              caseflow.Verified,
-		SpentMinutes:    minutesElapsed,
-		AssignedSeat:    seat.SeatID,
-		AssignedSession: sessID,
-		Reason:          "autonomous seat execution completed",
-	})
-	if _, err := s.store.AppendCase(ctx, c.ID, ledger.Event{
-		Type:   ledger.HillMoved,
-		CaseID: c.ID,
-		Zone:   c.Zone,
-		Actor:  ledger.Actor{Kind: "coordinator", ID: "nerv"},
-		Data:   doneBytes,
-	}); err != nil {
-		return AutonomousSolveResult{}, err
-	}
-
-	return AutonomousSolveResult{
-		CaseID:             c.ID,
-		SeatID:             seat.SeatID,
-		SessionID:          sessID,
-		Mode:               "execute",
-		Output:             out.Text,
-		MergeCommitSHA:     mergeSHA,
-		PullRequestURL:     prURL,
-		ResultingHillState: caseflow.Verified,
-		Steps:              s.ListCaseSteps(c.ID, c.Zone, c.Zone),
-	}, nil
+	return s.completeAutonomousVerified(ctx, c, seat.SeatID, sessID, minutesElapsed, out.Text, mergeSHA, prURL, "autonomous seat execution completed")
 }
 
 // solveConsultation gives a read-only seat one follow-up turn for an incomplete report.
@@ -1997,47 +1796,20 @@ func (s *Service) solveCaseBySteps(
 			}
 			req.Prompt = answer
 		}
-		moveBytes, _ := json.Marshal(hillMovedPayload{
-			From:            c.State,
-			To:              caseflow.CellRunning,
-			AssignedSeat:    stepSeat.SeatID,
-			AssignedSession: stepSessID,
-			Reason:          fmt.Sprintf("step %d/%d (%s) assigned to %s", i+1, len(workingSteps), workingSteps[i].Title, stepSeat.SeatID),
-		})
-		_, _ = s.store.AppendCase(ctx, c.ID, ledger.Event{
-			Type:   ledger.HillMoved,
-			CaseID: c.ID,
-			Zone:   c.Zone,
-			Actor:  ledger.Actor{Kind: "coordinator", ID: "nerv"},
-			Data:   moveBytes,
-		})
+		_ = s.appendCaseHillMove(ctx, c, c.State, caseflow.CellRunning, 0, stepSeat.SeatID, stepSessID, fmt.Sprintf("step %d/%d (%s) assigned to %s", i+1, len(workingSteps), workingSteps[i].Title, stepSeat.SeatID))
 		c.State = caseflow.CellRunning
 
-		var sections []string
-		stepOnboardingForTurn, markStepOnboardingDelivered := s.nervOnboardingForTurn(stepSeat, stepSessID, req.ResetFresh)
-		if stepOnboardingForTurn != "" {
-			sections = append(sections, stepOnboardingForTurn)
-		}
-		stepInstForTurn, markStepInstDelivered := s.seatInstructionsForTurn(stepSeat, stepSessID, req.ResetFresh)
-		if stepInstForTurn != "" {
-			sections = append(sections, stepInstForTurn)
-		}
-		sections = append(sections, fmt.Sprintf("케이스(%s) 목표: %s", c.ID, strings.TrimSpace(c.Goal)))
-		if det := strings.TrimSpace(c.Details); det != "" {
-			sections = append(sections, "케이스 상세 요구사항:\n"+det)
-		}
-		if prevSummary != "" {
-			sections = append(sections, "이전 단계 완료 요약:\n"+prevSummary)
-		}
-		sections = append(sections, fmt.Sprintf("현재 담당 단계 (%d/%d): %s", i+1, len(workingSteps), workingSteps[i].Title))
-		if extra := strings.TrimSpace(req.Prompt); extra != "" {
-			sections = append(sections, "추가 메모:\n"+extra)
+		extraPrompt := req.Prompt
+		if strings.TrimSpace(extraPrompt) != "" {
 			req.Prompt = ""
 		}
+		prNote := ""
 		if stepUsePR {
-			sections = append(sections, prWorkflowPromptNote(stepPRConn.Name(), stepPRConn.Target(), stepTargetBranch, c.ID))
+			prNote = prWorkflowPromptNote(stepPRConn.Name(), stepPRConn.Target(), stepTargetBranch, c.ID)
 		}
-		baseStepPrompt := strings.Join(sections, "\n\n")
+		baseStepPrompt, markStepOnboardingDelivered, markStepInstDelivered := s.buildAutonomousStepPrompt(
+			c, stepSeat, stepSessID, req.ResetFresh, i, len(workingSteps), workingSteps[i].Title, prevSummary, extraPrompt, prNote,
+		)
 		protectedBefore := snapshotProtectedCellPaths(workCell.Path)
 		var runID string
 		var stepPrompt string
@@ -2088,9 +1860,9 @@ func (s *Service) solveCaseBySteps(
 					Seat:                stepSeat.SeatID,
 					SessionID:           stepSessID,
 					AllowProtectedPaths: c.ProtectedPathsAllowed(),
-					Zone:      stepSeat.Zone,
-					Delegate:  stepSeat.Delegate,
-					Budget:    pact.Budget{MaxMinutes: remaining, MaxTokens: 32000, MaxRetries: 1},
+					Zone:                stepSeat.Zone,
+					Delegate:            stepSeat.Delegate,
+					Budget:              pact.Budget{MaxMinutes: remaining, MaxTokens: 32000, MaxRetries: 1},
 				},
 				MaxCostUSD: c.Appetite.MaxCostUSD,
 				Endpoint:   seatEP,
@@ -2111,11 +1883,7 @@ func (s *Service) solveCaseBySteps(
 				}
 			})
 			liveSnap := s.ActiveRunOutputSnapshot(runID)
-			elapsedMin := int(out.DurationMS / 60000)
-			if elapsedMin == 0 && out.DurationMS > 0 {
-				elapsedMin = 1
-			}
-			totalMinutes += elapsedMin
+			totalMinutes += turnElapsedMinutes(out.DurationMS)
 
 			var tampered []string
 			if !c.ProtectedPathsAllowed() {
@@ -2272,77 +2040,30 @@ func (s *Service) solveCaseBySteps(
 				}
 			}
 			if incompleteReason == "" && !waiting && hasChanges && strings.TrimSpace(committedCell.HeadSHA) != "" {
-				if stepUsePR {
-					if condition == "go-test" || condition == "change+go-test" {
-						if testErr := s.checkStepTests(ctx, committedCell, workingSteps[i].StepID); testErr != nil {
-							saveErr := checkpoint.record(ctx, s, c, committedCell)
-							release()
-							if saveErr != nil {
-								return AutonomousSolveResult{}, saveErr
-							}
-							return s.incompleteCaseTurn(ctx, c, stepSeatID, stepSessID, totalMinutes, testErr.Error(), out.Text)
-						}
-					}
-					createdPR, prErr := s.deliverCasePR(ctx, c, stepSeat, stepSessID, workingSteps[i].StepID, committedCell, stepTargetBranch, excerptText, stepPRConn, stepPRCreator)
-					if prErr != nil {
-						release()
-						workingSteps[i].Status = "failed"
-						_, _ = saveProgress()
-						return s.escalateAutonomousSolveFailure(ctx, c, stepSeat, stepSessID, totalMinutes, prErr.Error())
-					}
-					if checkpoint.Head != "" {
-						if err := checkpoint.record(ctx, s, c, port.Cell{}); err != nil {
-							release()
-							return AutonomousSolveResult{}, err
-						}
-					}
-					_ = s.cells.Cleanup(context.WithoutCancel(ctx), committedCell)
-					stepMergeSHA = committedCell.HeadSHA
-					lastMergeSHA = committedCell.HeadSHA
-					lastPRURL = createdPR.URL
-					prHeadByRepo[stepSeat.RepoID] = committedCell.HeadSHA
-				} else {
-					integCell, iErr := s.createRepoIntegrationCell(ctx, stepSeat.RepoID, c.ID, stepTargetBranch)
-					if iErr != nil {
-						release()
-						workingSteps[i].Status = "failed"
-						_, _ = saveProgress()
-						return s.escalateAutonomousSolveFailure(ctx, c, stepSeat, stepSessID, totalMinutes, fmt.Sprintf("통합 작업공간 생성 오류: %v", iErr))
-					}
-					mergedHead, mErr := s.cells.MergeIntoIntegration(ctx, integCell, committedCell.HeadSHA, fmt.Sprintf("nerv(%s/%s): integrate %s", c.ID, workingSteps[i].StepID, stepSeat.SeatID))
-					_ = s.cells.Cleanup(ctx, integCell)
-					if mErr != nil {
-						release()
-						workingSteps[i].Status = "failed"
-						_, _ = saveProgress()
-						return s.escalateAutonomousSolveFailure(ctx, c, stepSeat, stepSessID, totalMinutes, fmt.Sprintf("브랜치 병합 충돌 또는 오류: %v", mErr))
-					}
-					if condition == "go-test" || condition == "change+go-test" {
-						candidate := committedCell
-						candidate.HeadSHA = mergedHead
-						if testErr := s.checkStepTests(ctx, candidate, workingSteps[i].StepID); testErr != nil {
-							saveErr := checkpoint.record(ctx, s, c, committedCell)
-							release()
-							if saveErr != nil {
-								return AutonomousSolveResult{}, saveErr
-							}
-							return s.incompleteCaseTurn(ctx, c, stepSeatID, stepSessID, totalMinutes, testErr.Error(), out.Text)
-						}
-					}
-					if aErr := s.advanceRepoBranch(ctx, stepSeat.RepoID, stepTargetBranch, mergedHead); aErr != nil {
-						release()
-						workingSteps[i].Status = "failed"
-						_, _ = saveProgress()
-						return s.escalateAutonomousSolveFailure(ctx, c, stepSeat, stepSessID, totalMinutes, fmt.Sprintf("대상 브랜치(%s) 반영 오류: %v", stepTargetBranch, aErr))
-					}
-					if checkpoint.Head != "" {
-						if err := checkpoint.record(ctx, s, c, port.Cell{}); err != nil {
-							release()
-							return AutonomousSolveResult{}, err
-						}
-					}
-					stepMergeSHA = mergedHead
-					lastMergeSHA = mergedHead
+				integ := s.integrateAutonomousCommittedCell(
+					ctx, c, stepSeat, stepSessID, workingSteps[i].StepID, committedCell, &checkpoint,
+					stepTargetBranch, excerptText, fmt.Sprintf("nerv(%s/%s): integrate %s", c.ID, workingSteps[i].StepID, stepSeat.SeatID),
+					stepPRConn, stepPRCreator, stepUsePR, condition,
+				)
+				if integ.fatalErr != nil {
+					release()
+					return AutonomousSolveResult{}, integ.fatalErr
+				}
+				if integ.incompleteMsg != "" {
+					release()
+					return s.incompleteCaseTurn(ctx, c, stepSeatID, stepSessID, totalMinutes, integ.incompleteMsg, out.Text)
+				}
+				if integ.escalateMsg != "" {
+					release()
+					workingSteps[i].Status = "failed"
+					_, _ = saveProgress()
+					return s.escalateAutonomousSolveFailure(ctx, c, stepSeat, stepSessID, totalMinutes, integ.escalateMsg)
+				}
+				stepMergeSHA = integ.mergeSHA
+				lastMergeSHA = integ.mergeSHA
+				if integ.prURL != "" {
+					lastPRURL = integ.prURL
+					prHeadByRepo[stepSeat.RepoID] = integ.mergeSHA
 				}
 			}
 		}
@@ -2352,23 +2073,7 @@ func (s *Service) solveCaseBySteps(
 			return s.incompleteCaseTurn(ctx, c, stepSeatID, stepSessID, totalMinutes, incompleteReason, excerptText)
 		}
 		if waiting {
-			clarifyText := excerptText
-			if out.QuestionText != "" {
-				clarifyText = out.QuestionText
-			}
-			if err := s.EscalateCaseForAgentClarify(ctx, c.ID, stepSeat.SeatID, stepSessID, totalMinutes, clarifyText, caseflow.NativeQuestionRef{NextTurn: true, SessionID: stepSessID, RunID: runID, StepID: workingSteps[i].StepID}); err != nil {
-				return AutonomousSolveResult{}, err
-			}
-			return AutonomousSolveResult{
-				CaseID:             c.ID,
-				SeatID:             stepSeat.SeatID,
-				SessionID:          stepSessID,
-				Mode:               "execute",
-				Output:             out.Text,
-				MergeCommitSHA:     lastMergeSHA,
-				ResultingHillState: caseflow.BlockedOnDecision,
-				Steps:              s.ListCaseSteps(c.ID, c.Zone, c.Zone),
-			}, nil
+			return s.escalateAutonomousClarify(ctx, c, stepSeat.SeatID, stepSessID, runID, workingSteps[i].StepID, totalMinutes, out, excerptText, lastMergeSHA)
 		}
 		if (condition == "go-test" && !(canWrite && (workCell.RepoBacked || stepSeat.Folder != ""))) || (needsChange && stepMergeSHA == "" && !folderChanged) || (condition == "report" && strings.TrimSpace(excerptText) == "") || (condition == "" && strings.TrimSpace(excerptText) == "" && stepMergeSHA == "") {
 			return s.incompleteCaseTurn(ctx, c, stepSeatID, stepSessID, totalMinutes, "단계 완료 조건을 충족하는 결과가 없습니다: "+workingSteps[i].Title, out.Text)
@@ -2383,34 +2088,7 @@ func (s *Service) solveCaseBySteps(
 		}
 	}
 
-	doneBytes, _ := json.Marshal(hillMovedPayload{
-		From:            caseflow.CellRunning,
-		To:              caseflow.Verified,
-		SpentMinutes:    totalMinutes,
-		AssignedSeat:    lastSeatID,
-		AssignedSession: lastSessID,
-		Reason:          "multi-seat step execution completed",
-	})
-	if _, err := s.store.AppendCase(ctx, c.ID, ledger.Event{
-		Type:   ledger.HillMoved,
-		CaseID: c.ID,
-		Zone:   c.Zone,
-		Actor:  ledger.Actor{Kind: "coordinator", ID: "nerv"},
-		Data:   doneBytes,
-	}); err != nil {
-		return AutonomousSolveResult{}, err
-	}
-	return AutonomousSolveResult{
-		CaseID:             c.ID,
-		SeatID:             lastSeatID,
-		SessionID:          lastSessID,
-		Mode:               "execute",
-		Output:             strings.Join(outputs, "\n\n"),
-		MergeCommitSHA:     lastMergeSHA,
-		PullRequestURL:     lastPRURL,
-		ResultingHillState: caseflow.Verified,
-		Steps:              s.ListCaseSteps(c.ID, c.Zone, c.Zone),
-	}, nil
+	return s.completeAutonomousVerified(ctx, c, lastSeatID, lastSessID, totalMinutes, strings.Join(outputs, "\n\n"), lastMergeSHA, lastPRURL, "multi-seat step execution completed")
 }
 
 func (s *Service) checkStepTests(ctx context.Context, source port.Cell, step string) error {
