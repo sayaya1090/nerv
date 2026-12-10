@@ -2445,7 +2445,8 @@ public class Cases implements EntryPoint {
             for (int i = 0; i < compatibleSeats.size(); i++) {
                 JSONObject st = compatibleSeats.get(i);
                 String sid = str(st, "seat_id");
-                appendSelectOption(solveSeatField, sid, sid + " (" + str(st, "delegate") + ")", sid.equals(defaultSeat));
+                String del = str(st, "delegate").trim();
+                appendSelectOption(solveSeatField, sid, del.isEmpty() || del.equalsIgnoreCase(sid) ? sid : (sid + " (" + del + ")"), sid.equals(defaultSeat));
             }
             solveGrid.appendChild(solveSeatField);
         } else {
@@ -2565,7 +2566,8 @@ public class Cases implements EntryPoint {
             for (int i = 0; i < compatibleSeats.size(); i++) {
                 JSONObject st = compatibleSeats.get(i);
                 String sid = str(st, "seat_id");
-                appendSelectOption(seatField, sid, sid + " (" + str(st, "delegate") + ")", sid.equals(defaultSeat));
+                String del = str(st, "delegate").trim();
+                appendSelectOption(seatField, sid, del.isEmpty() || del.equalsIgnoreCase(sid) ? sid : (sid + " (" + del + ")"), sid.equals(defaultSeat));
             }
             invGrid.appendChild(seatField);
         } else {
@@ -2797,7 +2799,7 @@ public class Cases implements EntryPoint {
                         JSONObject st = compatibleSeats.get(si);
                         String sid = str(st, "seat_id");
                         String del = str(st, "delegate");
-                        appendSelectOption(tSeatSelect, sid, sid + " (" + del + ")", sid.equals(curSeatVal) || (curSeatVal.isEmpty() && si == 0));
+                        appendSelectOption(tSeatSelect, sid, del.isEmpty() || del.equalsIgnoreCase(sid) ? sid : (sid + " (" + del + ")"), sid.equals(curSeatVal) || (curSeatVal.isEmpty() && si == 0));
                     }
                 }
                 tSeatSelect.addEventListener("change", evt -> {

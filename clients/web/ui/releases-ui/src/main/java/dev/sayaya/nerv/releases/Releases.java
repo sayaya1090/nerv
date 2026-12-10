@@ -1867,7 +1867,7 @@ public class Releases implements EntryPoint {
             }
             if (depCase.isEmpty()) depCase = fallbackCase;
             JSONObject waives = obj(row, "approved_waive_decisions");
-            String relLabel = rid + " (" + str(r, "version") + ")";
+            String relLabel = formatReleaseLabel(rid, str(r, "version"));
             for (JSONValue mv : values(r, "test_schedule")) {
                 if (mv.isObject() != null) {
                     JSONObject mObj = mv.isObject();
@@ -3392,7 +3392,7 @@ public class Releases implements EntryPoint {
                     foot.className = "kargo-node-actions";
                     JSONObject ar = obj(activeRow, "release");
                     String arId = str(ar, "release_id");
-                    String arLabel = arId + " (" + str(ar, "version") + ") [" + stageName + "]";
+                    String arLabel = formatReleaseLabel(arId, str(ar, "version")) + " [" + stageName + "]";
                     HTMLElement depBtn = add(foot, "button", "이 스테이지 배포");
                     depBtn.setAttribute("type", "button");
                     depBtn.className = "kargo-mini-btn is-promote";
@@ -4074,7 +4074,7 @@ public class Releases implements EntryPoint {
             cardBadge = releaseStateLabel(state);
             stageAccentClass = "card-stage-pending";
         }
-        String relLabel = relId + " (" + str(r, "version") + ")";
+        String relLabel = formatReleaseLabel(relId, str(r, "version"));
         HTMLElement c = cardIn(target, relId + " / " + str(r, "version"),
                 str(r, "title"), cardBadge, tone);
         c.classList.add(stageAccentClass, "rel-detail-card");
@@ -4559,6 +4559,14 @@ public class Releases implements EntryPoint {
             case "triaged": return Labels.t("releases.s047", "분류됨");
             default: return Labels.t("releases.s048", "접수");
         }
+    }
+
+    private static String formatReleaseLabel(String releaseId, String version) {
+        String rid = releaseId == null ? "" : releaseId.trim();
+        String ver = version == null ? "" : version.trim();
+        if (rid.isEmpty()) return ver;
+        if (ver.isEmpty() || rid.toLowerCase().contains(ver.toLowerCase())) return rid;
+        return rid + " (" + ver + ")";
     }
 
     private static String releaseStateLabel(String state) {
