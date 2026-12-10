@@ -81,6 +81,11 @@ flowchart LR
 - [콘솔 접근 제어](docs/CONSOLE_ACCESS.md) — 계정·역할(`admin`/`operator`/`member`/`viewer`), OIDC/비밀번호 로그인, 워크스페이스·구역 경계
 - [웹 콘솔 아키텍처 명세](docs/WEB_UI.md) — `handbook` 기반 GWT 멀티모듈(`nerv-bridge`, `ui-components`, `shell-ui` 외 화면 모듈 8종: `inbox`, `cases`, `hub`, `seats`, `releases`, `agents`, `cost`, `settings`), Go BFF 단일 WebSocket 통합 이벤트 스트림 + `sayaya-rx`, 다크/라이트 테마, 다국어 및 Playwright 검증 규약
 
+### OS 커널 샌드박스 요구사항
+
+- **macOS**: 내장 `/usr/bin/sandbox-exec`
+- **Linux**: `bubblewrap` (`bwrap`) **`>= 0.5.0`** (`--perms` 옵션 필수; Ubuntu 20.04 기본 패키지 `0.4.0`은 미지원이므로 `0.5.0+` 빌드/설치 후 서비스 `PATH` 앞쪽에 배치해야 하며 `nerv doctor`로 사전 확인 가능)
+
 ### Optional judgment connector
 
 An integration with provider `llm_judge` selects an OpenAI-compatible Chat Completions API and model for its zone. It evaluates case and step completion, related-case suggestions, Todo plans, and seat recommendations. Configure at most one judge per zone. Omitting it uses native harness events and existing workflow checks without model calls.

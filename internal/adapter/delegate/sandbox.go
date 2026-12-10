@@ -19,7 +19,9 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/sayaya1090/nerv/internal/adapter/webcred"
@@ -723,6 +725,9 @@ func WrapWithOSSandbox(binPath string, argv []string, spec SandboxSpec) (string,
 		if err != nil {
 			return "", nil, fmt.Errorf("linux bwrap sandbox unavailable: %w", err)
 		}
+		if _, _, err := CheckBwrapSupport(bwrapBin); err != nil {
+			return "", nil, err
+		}
 		bin, args, err := buildLinuxBwrapCommand(bwrapBin, binPath, argv, realWork, realHome, realRunTmp, realAllowedFiles, realDenied, spec)
 		if err != nil || spec.Zone != zone.Open || spec.EnforceOpenProxy {
 			return bin, args, err
@@ -734,15 +739,138 @@ func WrapWithOSSandbox(binPath string, argv []string, spec SandboxSpec) (string,
 	}
 }
 
+// MinBubblewrapVersion is the minimum Linux bubblewrap release required for `--perms`
+// mount permission enforcement (`0111` non-listable traversal masks and `0000` vault lockout).
+const MinBubblewrapVersion = "0.5.0"
+
+type bwrapProbeCacheEntry struct {
+	modTime       time.Time
+	size          int64
+	version       string
+	supportsPerms bool
+	err           error
+}
+
+var (
+	bwrapProbeMu    sync.Mutex
+	bwrapProbeCache = map[string]bwrapProbeCacheEntry{}
+)
+
+// CheckBwrapSupport probes `bwrapBin` (`--version`, falling back to `--help`) and verifies
+// that it supports `--perms` (bubblewrap >= 0.5.0). Results are cached per binary path+stat
+// so repeated sandbox launches incur zero extra subprocess overhead.
+func CheckBwrapSupport(bwrapBin string) (string, bool, error) {
+	bin := strings.TrimSpace(bwrapBin)
+	if bin == "" {
+		return "", false, fmt.Errorf("linux bwrap sandbox unavailable: empty bwrap binary path")
+	}
+	var modTime time.Time
+	var size int64
+	hasStat := false
+	if fi, err := os.Stat(bin); err == nil {
+		modTime = fi.ModTime()
+		size = fi.Size()
+		hasStat = true
+		bwrapProbeMu.Lock()
+		if ent, ok := bwrapProbeCache[bin]; ok && ent.modTime.Equal(modTime) && ent.size == size {
+			bwrapProbeMu.Unlock()
+			return ent.version, ent.supportsPerms, ent.err
+		}
+		bwrapProbeMu.Unlock()
+	}
+
+	ver, supportsPerms, probeErr := probeBwrapBinary(bin)
+	if hasStat {
+		bwrapProbeMu.Lock()
+		bwrapProbeCache[bin] = bwrapProbeCacheEntry{
+			modTime:       modTime,
+			size:          size,
+			version:       ver,
+			supportsPerms: supportsPerms,
+			err:           probeErr,
+		}
+		bwrapProbeMu.Unlock()
+	}
+	return ver, supportsPerms, probeErr
+}
+
+func probeBwrapBinary(bwrapBin string) (string, bool, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	out, vErr := exec.CommandContext(ctx, bwrapBin, "--version").CombinedOutput()
+	if vErr == nil {
+		if maj, min, _, raw, ok := parseBwrapVersion(string(out)); ok {
+			if bwrapVersionSupportsPerms(maj, min) {
+				return raw, true, nil
+			}
+			return raw, false, fmt.Errorf(
+				"linux bwrap sandbox requires bubblewrap >= %s (for --perms), found %s at %s; upgrade bubblewrap or place bwrap >= %s earlier in PATH",
+				MinBubblewrapVersion, raw, bwrapBin, MinBubblewrapVersion,
+			)
+		}
+	}
+	helpCtx, helpCancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer helpCancel()
+	helpOut, hErr := exec.CommandContext(helpCtx, bwrapBin, "--help").CombinedOutput()
+	if hErr == nil && strings.Contains(string(helpOut), "--perms") {
+		return "", true, nil
+	}
+	if vErr != nil {
+		return "", false, fmt.Errorf("linux bwrap sandbox probe failed (%s --version): %w", bwrapBin, vErr)
+	}
+	return "", false, fmt.Errorf(
+		"linux bwrap sandbox requires bubblewrap >= %s with --perms support (%s)",
+		MinBubblewrapVersion, bwrapBin,
+	)
+}
+
+func parseBwrapVersion(output string) (major, minor, patch int, raw string, ok bool) {
+	for _, field := range strings.Fields(output) {
+		cand := strings.TrimPrefix(strings.TrimSpace(field), "v")
+		cand = strings.TrimRight(cand, ",;)")
+		parts := strings.Split(cand, ".")
+		if len(parts) < 2 || len(parts) > 3 {
+			continue
+		}
+		maj, err1 := strconv.Atoi(parts[0])
+		min, err2 := strconv.Atoi(parts[1])
+		if err1 != nil || err2 != nil || maj < 0 || min < 0 {
+			continue
+		}
+		pat := 0
+		if len(parts) == 3 {
+			pStr := parts[2]
+			if idx := strings.IndexAny(pStr, "-+"); idx > 0 {
+				pStr = pStr[:idx]
+			}
+			p, err3 := strconv.Atoi(pStr)
+			if err3 != nil || p < 0 {
+				continue
+			}
+			pat = p
+		}
+		return maj, min, pat, cand, true
+	}
+	return 0, 0, 0, "", false
+}
+
+func bwrapVersionSupportsPerms(major, minor int) bool {
+	return major > 0 || (major == 0 && minor >= 5)
+}
+
 // OSSandboxSupported reports whether the current OS kernel sandbox wrapper (`sandbox-exec` on macOS,
-// `bwrap` on Linux) is available on PATH.
+// `bwrap` >= 0.5.0 on Linux) is available on PATH.
 func OSSandboxSupported() bool {
 	switch runtime.GOOS {
 	case "darwin":
 		_, err := exec.LookPath("sandbox-exec")
 		return err == nil
 	case "linux":
-		_, err := exec.LookPath("bwrap")
+		p, err := exec.LookPath("bwrap")
+		if err != nil {
+			return false
+		}
+		_, _, err = CheckBwrapSupport(p)
 		return err == nil
 	default:
 		return false
