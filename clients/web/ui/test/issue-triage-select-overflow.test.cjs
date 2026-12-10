@@ -6,6 +6,7 @@ const path = require("node:path");
 const uiRoot = path.resolve(__dirname, "..");
 const css = fs.readFileSync(path.join(uiRoot, "shell-ui/src/main/webapp/console.css"), "utf8");
 const casesJava = fs.readFileSync(path.join(uiRoot, "cases-ui/src/main/java/dev/sayaya/nerv/cases/Cases.java"), "utf8");
+const triageJava = fs.readFileSync(path.join(uiRoot, "cases-ui/src/main/java/dev/sayaya/nerv/cases/IssueTriagePanel.java"), "utf8");
 
 test("issue-bulk-assign dropdown and containers enforce max-width: 100% and min-width: 0", () => {
   assert.match(css, /\.issue-bulk-bar\s*\{[\s\S]*?min-width:\s*0;[\s\S]*?max-width:\s*100%;/);
@@ -17,8 +18,8 @@ test("issue-bulk-assign dropdown and containers enforce max-width: 100% and min-
 });
 
 test("Cases.java truncates long goal labels in #assign-target-case while preserving full tooltip title", () => {
-  assert.match(casesJava, /targetSelect\.id = "assign-target-case";/);
-  assert.match(casesJava, /String shortGoal = truncateOptionLabel\(cGoal, 36\);/);
-  assert.match(casesJava, /appendSelectOption\(targetSelect, cid, displayLabel, isSel, fullLabel\);/);
+  assert.match(triageJava, /targetSelect\.id = "assign-target-case";/);
+  assert.match(triageJava, /String shortGoal = (?:host\.)?truncateOptionLabel\(cGoal, 36\);/);
+  assert.match(triageJava, /(?:host\.)?appendSelectOption\(targetSelect, cid, displayLabel, isSel, fullLabel\);/);
   assert.match(casesJava, /static String truncateOptionLabel\(String text, int maxChars\)/);
 });
