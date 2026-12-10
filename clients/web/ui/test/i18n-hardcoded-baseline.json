@@ -1,5 +1,5 @@
 {
-  "cases-ui/src/main/java/dev/sayaya/nerv/cases/Cases.java": [
+  "cases-ui/src/main/java/dev/sayaya/nerv/cases/CaseAdvancedOpsPanel.java": [
     "t0.put(\"non_goals\", new JSONString(\"비호환 스키마 변경 금지\"));",
     ".append(\"        \\\"so_that\\\": \\\"이종 교차 검증 및 통합 병합\\\"\\n\")",
     "+ \"      \\\"non_goals\\\": [\\\"비호환 스키마 변경 금지\\\"],\\n\"",
