@@ -1038,11 +1038,12 @@ async function run() {
     }
     const nodeManager = await login(tokens.secure_token, "/settings");
     const scopePicker = nodeManager.locator("#active-workspace");
-    assert.equal(await scopePicker.locator("option:checked").innerText(), "워크스페이스 선택");
-    await scopePicker.selectOption("alpha");
+    assert.equal((await scopePicker.locator("md-select-option[selected]").innerText()).trim(), "워크스페이스 선택");
+    await scopePicker.click();
+    await scopePicker.locator('md-select-option[value="alpha"]').click();
     await nodeManager.locator("#open-node-settings").click();
     await nodeManager.waitForFunction(() => document.querySelector("#active-workspace md-select-option[selected]")?.textContent?.trim() === "워크스페이스 선택");
-    assert.equal(await scopePicker.inputValue(), "");
+    assert.equal(await scopePicker.evaluate(el => el.value || ""), "");
     await nodeManager.close();
     const member={issuer:"urn:nerv:local",subject:"workspace-user",role:"member",scope:"secure",workspace_roles:{alpha:"operator",beta:"viewer"}};
     assert.equal((await wsPage.request.put(url+"/api/users",{headers:adminHeaders,data:member})).status(),200);
@@ -1054,12 +1055,13 @@ async function run() {
     const picker = wsPage.locator(".workspace-picker:visible");
     await picker.waitFor();
     assert.equal(await picker.evaluate(el => el.nextElementSibling.id), "stream");
-    assert.equal(await picker.inputValue(), "alpha");
+    assert.equal(await picker.evaluate(el => el.value || ""), "alpha");
     const caseGoal=wsPage.locator('#nerv-view md-outlined-text-field input').first();
     await caseGoal.fill("Alpha workspace case");
     await wsPage.locator("#nerv-view").getByText("새 케이스 만들기",{exact:true}).click();
     await wsPage.waitForURL(/cases\/CASE-/);
-    await picker.selectOption("beta");
+    await picker.click();
+    await picker.locator('md-select-option[value="beta"]').click();
     await wsPage.getByText("등록된 케이스가 없습니다.",{exact:true}).first().waitFor();
     assert.equal(await wsPage.locator("#nerv-view").getByText("새 케이스 만들기",{exact:true}).count(),0);
     await wsPage.close();

@@ -206,8 +206,8 @@ async function run() {
     // Multi-issue bundling, active-case assignment, and agent comment + external tracker issue closing:
     await manager.locator(`#railNav .dest[href="${base}/cases"]`).click();
     await manager.locator('details.issue-triage-panel > summary').click();
-    await manager.locator('.issue-triage-cb[data-issue-id="ISS-58"]').check();
-    await manager.locator('.issue-triage-cb[data-issue-id="ISS-59"]').check();
+    await manager.locator('.issue-triage-cb[data-issue-id="ISS-58"]').click();
+    await manager.locator('.issue-triage-cb[data-issue-id="ISS-59"]').click();
     await manager.locator('#bundle-case-id input').fill('CASE-BUNDLE-58');
     await manager.locator('#bundle-case-goal input').fill('유사 주문 타임아웃 및 풀 대기 이슈 통합 해결');
     await manager.locator('#submit-bundle-issues').click();
@@ -215,7 +215,7 @@ async function run() {
     await manager.locator('#nerv-view md-outlined-card', {hasText: 'CASE-BUNDLE-58'}).first().waitFor();
     await manager.locator('#assign-target-case md-select-option[value="CASE-BUNDLE-58"]').waitFor({state: 'attached'});
 
-    await manager.locator('.issue-triage-cb[data-issue-id="ISS-61"]').check();
+    await manager.locator('.issue-triage-cb[data-issue-id="ISS-61"]').click();
     await manager.locator('#assign-target-case').click();
     await manager.locator('#assign-target-case md-select-option[value="CASE-11"]').click();
     await manager.waitForFunction(() => document.getElementById('assign-target-case')?.value === 'CASE-11');
@@ -237,7 +237,7 @@ async function run() {
     await manager.locator('#case-agent-output-feed .agent-request-block').getByText('유사 주문 타임아웃 및 풀 대기 이슈 통합 해결', {exact: false}).first().waitFor();
     await manager.locator('#case-agent-output-feed').getByText('ALTER TABLE', {exact: false}).first().waitFor();
     await manager.locator('.steering-presets md-suggestion-chip').nth(1).click();
-    await manager.locator('#steer-pin-dossier').check();
+    await manager.locator('#steer-pin-dossier').click();
     await manager.locator('#submit-steer-interrupt-steer').click();
     await manager.getByText('실행을 중단하고 새 지시를 적용했습니다 (CASE-BUNDLE-58).').first().waitFor();
     await manager.locator('#case-agent-output-feed').getByText('방향 재정렬 응답', {exact: false}).first().waitFor();
@@ -349,8 +349,8 @@ async function run() {
     await proposedSteps.first().waitFor();
     assert.deepEqual(await proposedSteps.evaluateAll(inputs => inputs.map(input => input.value)), ['저장소 회귀 테스트 실행', '스테이징 배포 검증']);
     assert.equal(await manager.locator('#new-rel-title input').inputValue(), 'orders-service 릴리즈');
-    await proposedSteps.nth(0).fill('통합 테스트 실행');
-    await proposedSteps.nth(1).fill('롤백 리허설 검증');
+    await proposedSteps.nth(0).locator('input').fill('통합 테스트 실행');
+    await proposedSteps.nth(1).locator('input').fill('롤백 리허설 검증');
     await manager.locator('#new-rel-title input').fill('웹 콘솔 계획 출시');
     await manager.locator('#new-rel-sha input').fill('11223344556677889900aabbccddeeff00112233');
     if ((await manager.locator('#new-rel-rollback input').inputValue()).trim() === '') {
