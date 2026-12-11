@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
+	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/core/ledger"
 	"github.com/sayaya1090/nerv/internal/core/zone"
@@ -704,5 +705,177 @@ func TestStartReleaseTests_AutoActivatesUnlockedManualMilestones(t *testing.T) {
 	}
 	if gotAfterStg.TestSchedule[2].Status != delivery.MilestonePending {
 		t.Fatalf("expected non-manual CI milestone to remain pending after st-stg deploy, got %s", gotAfterStg.TestSchedule[2].Status)
+	}
+}
+
+func TestAutoPromoteNonProdStages_AutoRequestsProductionDeployApproval(t *testing.T) {
+	ctx := context.Background()
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(st, nil).WithDeploymentTier("hybrid-zones")
+	if _, err := svc.OpenCase(ctx, "CASE-PROD-AUTO", "운영 배포 자동 승인 요청 검증", zone.Secure, 10, 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.UpsertProject(ctx, delivery.Project{
+		ProjectID:          "nerv-staging",
+		Name:               "Staging",
+		Zone:               zone.Secure,
+		RepoID:             "nerv",
+		DefaultBranch:      "main",
+		DefaultEnvironment: delivery.EnvStaging,
+		DefaultStrategy:    delivery.StrategyRolling,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.UpsertProject(ctx, delivery.Project{
+		ProjectID:          "nerv-prod",
+		Name:               "Production",
+		Zone:               zone.Secure,
+		RepoID:             "nerv",
+		DefaultBranch:      "main",
+		DefaultEnvironment: delivery.EnvProduction,
+		DefaultStrategy:    delivery.StrategyCanary,
+		UpstreamTargets:    []string{"nerv-staging"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	sha1 := "1111111111111111111111111111111111111111"
+	sha2 := "2222222222222222222222222222222222222222"
+	rel := delivery.Release{
+		ReleaseID:      "REL-AUTO-APPROVE",
+		ProjectID:      "nerv-staging",
+		TargetIDs:      []string{"nerv-staging", "nerv-prod"},
+		StageUpstreams: map[string][]string{"nerv-prod": {"nerv-staging"}},
+		Version:        "v1.5.0",
+		Title:          "Auto deploy approval test",
+		Zone:           zone.Secure,
+		State:          delivery.ReleaseTesting,
+		ReleaseDate:    "2026-12-12",
+		IncludedCases:  []string{"CASE-PROD-AUTO"},
+		Deployment: delivery.DeploymentPlan{
+			Environment:  delivery.EnvProduction,
+			Strategy:     delivery.StrategyCanary,
+			CandidateSHA: sha1,
+			RollbackRef:  "v1.4.0",
+			DeployCaseID: "CASE-PROD-AUTO",
+		},
+		TestSchedule: []delivery.TestMilestone{
+			{MilestoneID: "stg-check", StageID: "nerv-staging", Title: "Staging check", Status: delivery.MilestonePassed},
+			{MilestoneID: "prod-check", StageID: "nerv-prod", Title: "Prod check", Status: delivery.MilestonePending},
+		},
+	}
+	raw, _ := json.Marshal(rel)
+	if _, err := svc.store.AppendGlobal(ctx, zone.Secure, ledger.Event{
+		Type:  ledger.ReleasePlanned,
+		Zone:  zone.Secure,
+		Actor: ledger.Actor{Kind: "manager", ID: "local"},
+		Data:  raw,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	countDeployApprove := func() []caseflow.DecisionItem {
+		t.Helper()
+		c, err := svc.LoadCase(ctx, "CASE-PROD-AUTO")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []caseflow.DecisionItem
+		for _, d := range c.Decisions {
+			if d.Kind == caseflow.KindDeployApprove && d.RefID == "REL-AUTO-APPROVE" {
+				out = append(out, d)
+			}
+		}
+		return out
+	}
+
+	// 1. Staging passes & auto-promotes, but prod milestone is still pending -> NO deploy_approve card yet.
+	updated, promoted, err := svc.AutoPromoteNonProdStages(ctx, "REL-AUTO-APPROVE", nil)
+	if err != nil {
+		t.Fatalf("AutoPromoteNonProdStages (prod pending): %v", err)
+	}
+	if len(promoted) != 1 || promoted[0] != "nerv-staging" {
+		t.Fatalf("expected nerv-staging promoted, got %v", promoted)
+	}
+	if updated.StageStates["nerv-staging"] != delivery.ReleaseReleased {
+		t.Fatalf("expected nerv-staging released, got %+v", updated.StageStates)
+	}
+	if decs := countDeployApprove(); len(decs) != 0 {
+		t.Fatalf("expected 0 deploy_approve decisions while prod milestone pending, got %+v", decs)
+	}
+
+	// 2. Pass prod milestone -> AutoPromoteNonProdStages auto-issues exactly 1 deploy_approve card in /inbox.
+	if _, _, err := svc.UpdateReleaseMilestone(ctx, "REL-AUTO-APPROVE", "prod-check", delivery.MilestonePassed, "ok", "", ""); err != nil {
+		t.Fatalf("UpdateReleaseMilestone(prod-check): %v", err)
+	}
+	updated2, promoted2, err := svc.AutoPromoteNonProdStages(ctx, "REL-AUTO-APPROVE", nil)
+	if err != nil {
+		t.Fatalf("AutoPromoteNonProdStages (prod ready): %v", err)
+	}
+	if len(promoted2) != 0 {
+		t.Fatalf("production stage must not auto-promote, got %v", promoted2)
+	}
+	if updated2.Deployment.DeployDecisionID != "dec_deploy_REL-AUTO-APPROVE" {
+		t.Fatalf("expected deploy_decision_id set on release, got %q", updated2.Deployment.DeployDecisionID)
+	}
+	decs := countDeployApprove()
+	if len(decs) != 1 || decs[0].TargetSHA256 != sha1 || decs[0].Resolved {
+		t.Fatalf("expected 1 pending deploy_approve bound to %s, got %+v", sha1, decs)
+	}
+
+	// 3. Re-calling AutoPromoteNonProdStages is idempotent (still 1 decision).
+	if _, _, err := svc.AutoPromoteNonProdStages(ctx, "REL-AUTO-APPROVE", nil); err != nil {
+		t.Fatalf("AutoPromoteNonProdStages (idempotent): %v", err)
+	}
+	if decs := countDeployApprove(); len(decs) != 1 {
+		t.Fatalf("expected idempotent 1 deploy_approve decision, got %d", len(decs))
+	}
+
+	// 4. Operator rejects deploy_approve for sha1 -> re-calling does NOT re-issue for sha1.
+	if err := svc.ResolveDecision(ctx, "CASE-PROD-AUTO", "dec_deploy_REL-AUTO-APPROVE", "reject_deploy"); err != nil {
+		t.Fatalf("ResolveDecision(reject_deploy): %v", err)
+	}
+	if _, _, err := svc.AutoPromoteNonProdStages(ctx, "REL-AUTO-APPROVE", nil); err != nil {
+		t.Fatalf("AutoPromoteNonProdStages (after reject): %v", err)
+	}
+	if decs := countDeployApprove(); len(decs) != 1 {
+		t.Fatalf("expected no re-issue for rejected sha1, got %d", len(decs))
+	}
+
+	// 5. Updating candidate_sha to sha2 and re-verifying milestones auto-issues a fresh deploy_approve bound to sha2!
+	if _, err := svc.UpdateReleasePlan(ctx, "REL-AUTO-APPROVE", ReleasePlanPatch{CandidateSHA: &sha2}); err != nil {
+		t.Fatalf("UpdateReleasePlan(sha2): %v", err)
+	}
+	if _, _, err := svc.UpdateReleaseMilestone(ctx, "REL-AUTO-APPROVE", "stg-check", delivery.MilestonePassed, "ok2", "", ""); err != nil {
+		t.Fatalf("UpdateReleaseMilestone(stg-check sha2): %v", err)
+	}
+	if _, _, err := svc.AutoPromoteNonProdStages(ctx, "REL-AUTO-APPROVE", nil); err != nil {
+		t.Fatalf("AutoPromoteNonProdStages(promote staging sha2): %v", err)
+	}
+	if _, _, err := svc.UpdateReleaseMilestone(ctx, "REL-AUTO-APPROVE", "prod-check", delivery.MilestonePassed, "ok2", "", ""); err != nil {
+		t.Fatalf("UpdateReleaseMilestone(prod-check sha2): %v", err)
+	}
+	updated3, _, err := svc.AutoPromoteNonProdStages(ctx, "REL-AUTO-APPROVE", nil)
+	if err != nil {
+		t.Fatalf("AutoPromoteNonProdStages (sha2): %v", err)
+	}
+	if !strings.HasPrefix(updated3.Deployment.DeployDecisionID, "dec_deploy_REL-AUTO-APPROVE_") {
+		t.Fatalf("expected fresh SHA-scoped deploy_decision_id for sha2, got %q", updated3.Deployment.DeployDecisionID)
+	}
+	decsAfterSha2 := countDeployApprove()
+	if len(decsAfterSha2) != 2 {
+		t.Fatalf("expected 2 total deploy_approve decisions (old rejected sha1 + new pending sha2), got %d", len(decsAfterSha2))
+	}
+	foundSha2 := false
+	for _, d := range decsAfterSha2 {
+		if d.TargetSHA256 == sha2 && !d.Resolved {
+			foundSha2 = true
+		}
+	}
+	if !foundSha2 {
+		t.Fatalf("expected pending deploy_approve bound to sha2, got %+v", decsAfterSha2)
 	}
 }

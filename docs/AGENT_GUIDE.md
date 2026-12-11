@@ -91,7 +91,7 @@
   - 서버 재기동 등으로 실시간 질문 소켓이 닫힌 뒤에도 선택지나 직접 답변을 제출하면 원장에 기록된 답변을 다음 턴 프롬프트에 자동 주입해 같은 세션에서 이어서 실행합니다.
 - **릴리즈 배포 및 승격 규칙**:
   1. 필수 검증 관문(milestone)이 모두 `passed` 또는 수신함에서 승인된 `waived` 상태여야 합니다. 하나라도 `failed`이면 스테이지가 실패로 표시되고 승격이 차단됩니다.
-  2. 비운영(`staging`/`dev`) 및 후처리(`post_release`) 스테이지는 선행 스테이지와 해당 스테이지의 모든 검증 관문이 통과하면 자동 승격/완료(`AutoPromoteNonProdStages`)되며, 운영(`production`) 스테이지는 수신함에서 워크스페이스 관리자 배포 승인과 커밋 SHA 고정 후 수동 배포합니다.
+  2. 비운영(`staging`/`dev`) 및 후처리(`post_release`) 스테이지는 선행 스테이지와 해당 스테이지의 모든 검증 관문이 통과하면 자동 승격/완료(`AutoPromoteNonProdStages`)됩니다. 운영(`production`) 스테이지는 선행 스테이지와 운영 스테이지의 모든 검증 관문이 통과하면 NERV가 결정 수신함(`/inbox`)에 운영 배포 승인 카드(`deploy_approve`)를 자동 발행(동일 후보 SHA 중복 발행 방지)하며, 실제 배포는 워크스페이스 관리자 승인 후 수동 실행합니다.
   3. 선행 스테이지(`upstream_targets`)가 지정된 스테이지는 선행 스테이지의 배포가 완료되어야 승격 배포할 수 있습니다.
   4. 배포 스크립트나 워크플로 수정처럼 선행 스테이지와 무관한 변경은 전체 릴리즈 계획을 초기화하지 않고 **CI/스크립트 카드의 재실행**(`POST /api/releases/{releaseID}/tests`) 또는 편집 화면의 **`초기화 시작 스테이지` (`reset_from_stage`)**로 해당 스테이지부터만 부분 재검증할 수 있습니다. 범용 **`script` 모드** 관문은 선행 스테이지 완료로 해당 스테이지가 열릴 때 저장소 상대 경로 스크립트를 자동 실행하며(`NERV_RELEASE_ID`, `NERV_VERSION`, `NERV_STAGE_ID`, `NERV_CANDIDATE_SHA`, `NERV_ROLLBACK_REF`, `NERV_REPO_DIR`, `NERV_MILESTONE_ID`, `NERV_RECEIPT_PATH` 주입), `detached: true` 스크립트는 독립 프로세스 그룹으로 실행해 영수증 파일 기반으로 결과를 반영합니다.
   5. 각 검증 관문 카드(수동 및 CI 자동 모두)는 트렐로형 상세 모달에서 라벨, 마감일, 담당자, 인터랙티브 체크리스트, 댓글, 링크/파일 첨부를 관리할 수 있으며, 첨부 파일 및 CI `publish_artifact` 산출물은 산출물 허브(`/hub`)에 자동 등록됩니다.

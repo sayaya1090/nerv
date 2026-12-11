@@ -1476,7 +1476,9 @@ func (s *Server) hasPromotableNonProdStage(rel delivery.Release) bool {
 			stageEnv = proj.DefaultEnvironment
 		}
 		if stageEnv == delivery.EnvProduction {
-			continue
+			if strings.TrimSpace(rel.Deployment.CandidateSHA) == "" && len(rel.Deployment.Candidates) == 0 {
+				continue
+			}
 		}
 		if rel.StageBlockedByUpstream(stID) {
 			continue
@@ -1507,7 +1509,8 @@ func (s *Server) reconcileReleaseCIAndPromote(ctx context.Context, rel *delivery
 	}
 	rel.ProjectCIMilestones(ciRep)
 	if ciRep != nil && ciRep.Error == "" && s.hasPromotableNonProdStage(*rel) {
-		if promotedRel, promoted, pErr := s.svc.AutoPromoteNonProdStages(ctx, rel.ReleaseID, ciRep); pErr == nil && len(promoted) > 0 {
+		prevDecID := rel.Deployment.DeployDecisionID
+		if promotedRel, promoted, pErr := s.svc.AutoPromoteNonProdStages(ctx, rel.ReleaseID, ciRep); pErr == nil && (len(promoted) > 0 || promotedRel.Deployment.DeployDecisionID != prevDecID) {
 			*rel = promotedRel
 			rel.ProjectCIMilestones(ciRep)
 			s.invalidateReleaseExternalCache(rel.ReleaseID)
@@ -1618,9 +1621,10 @@ func (s *Server) watchReleaseTests(releaseID string) {
 			}
 			rel.ProjectCIMilestones(rep)
 			promoteCtx, promoteCancel := context.WithTimeout(s.bgCtx, 20*time.Second)
+			prevDecID := rel.Deployment.DeployDecisionID
 			promotedRel, promoted, pErr := s.svc.AutoPromoteNonProdStages(promoteCtx, rel.ReleaseID, rep)
 			promoteCancel()
-			if pErr == nil && len(promoted) > 0 {
+			if pErr == nil && (len(promoted) > 0 || promotedRel.Deployment.DeployDecisionID != prevDecID) {
 				rel = promotedRel
 				rel.ProjectCIMilestones(rep)
 				lastSig = releaseCIMilestoneSignature(rel)
