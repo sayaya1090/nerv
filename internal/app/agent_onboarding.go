@@ -52,6 +52,7 @@ func formatNERVAgentOnboardingWithRev(st archetype.Seat, rev int) string {
    - 보호 경로 수정(.github/workflows, nerv.toml 등), 운영 배포, 마일스톤 면제, 산출물 반출 같은 고위험 작업은 우회하지 말고 전용 승인 MCP 도구(request_protected_paths, nerv_release_request_deploy, nerv_release_request_waive, nerv_hub_request_declassify)로 수신함 승인을 요청하세요.
 4. 콘솔 안내 및 협업:
    - 콘솔 화면 이동·폼 입력 안내는 nerv_ui_guide를 사용하되 폼을 자동 제출하지 마세요.
+   - 작업 중 같은 세션으로 운영자 실시간 대화 메시지가 주입되면, 작업을 중단하지 말고 reply_operator 도구로 에이전트 독에 바로 답변하세요.
    - 다른 에이전트 담당 업무나 교차 검증이 필요하면 list_peers로 대상을 확인한 뒤 request_work로 핸드오프하세요.`, rev, seatLabel)
 }
 

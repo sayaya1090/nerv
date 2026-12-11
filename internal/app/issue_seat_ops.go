@@ -1458,6 +1458,67 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 		}
 	}
 
+	// When an active case run is currently executing on this same seat/session, route browser
+	// Agent Dock messages via SteerInFlight (falling back to turn-boundary steering nudge)
+	// instead of blocking on ErrSeatWorkspaceBusy until the case turn ends.
+	if requestID != "" {
+		if active, ok := s.findActiveCaseRunForSession(st.Zone, st.SeatID, sessID); ok {
+			scope, _ := mcpCallerScopeFrom(ctx)
+			targetSess := strings.TrimSpace(active.SessionID)
+			if targetSess == "" {
+				targetSess = sessID
+			}
+			inFlightDirective := "[운영자 실시간 대화 - reply_operator 도구로 현재 작업을 중단하지 않고 바로 답변할 수 있습니다]\n" + q
+			if runID, injected := s.tryInFlightSteer(ctx, active.CaseID, active.RunID, st.SeatID, targetSess, inFlightDirective); injected {
+				inq := SeatInquiry{
+					WorkspaceID: scope.WorkspaceID,
+					RequestID:   requestID,
+					RunID:       runID,
+					InquiryID:   newRandomInquiryID("chat_" + st.SeatID),
+					SeatID:      st.SeatID,
+					SessionID:   targetSess,
+					Zone:        st.Zone,
+					Delegate:    st.Delegate,
+					Question:    q,
+					Answer:      "실행 중인 세션에 메시지를 전달했습니다. 에이전트가 작업을 이어가며 reply_operator로 바로 답변합니다.",
+					Source:      "in_flight_chat",
+					Status:      "completed",
+					AskedAt:     time.Now().Format(time.RFC3339),
+				}
+				_ = s.appendSeatInquiryRecord(inq)
+				s.notifyRuntimeChange(st.Zone)
+				return inq, nil
+			}
+			if _, steerErr := s.SteerCase(ctx, SteerCaseRequest{
+				CaseID:    active.CaseID,
+				SeatID:    st.SeatID,
+				SessionID: targetSess,
+				RunID:     active.RunID,
+				Action:    "nudge",
+				Directive: inFlightDirective,
+			}); steerErr == nil {
+				inq := SeatInquiry{
+					WorkspaceID: scope.WorkspaceID,
+					RequestID:   requestID,
+					RunID:       active.RunID,
+					InquiryID:   newRandomInquiryID("chat_" + st.SeatID),
+					SeatID:      st.SeatID,
+					SessionID:   targetSess,
+					Zone:        st.Zone,
+					Delegate:    st.Delegate,
+					Question:    q,
+					Answer:      "현재 실행 중인 턴 완료 후 다음 턴에 바로 반영됩니다.",
+					Source:      "steering_queued",
+					Status:      "completed",
+					AskedAt:     time.Now().Format(time.RFC3339),
+				}
+				_ = s.appendSeatInquiryRecord(inq)
+				s.notifyRuntimeChange(st.Zone)
+				return inq, nil
+			}
+		}
+	}
+
 	// A seat can share one writable checkout across its private conversations.
 	// Wait before reading history or acquiring that checkout, keeping the authenticated
 	// session and prompt of each request. Case nudges use a separate execution path.
