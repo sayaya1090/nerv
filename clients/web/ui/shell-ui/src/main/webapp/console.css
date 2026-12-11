@@ -9702,9 +9702,15 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
     display: none;
   }
   #refresh {
+    width: 40px;
     min-width: 40px;
-    --md-outlined-button-leading-space: 10px;
-    --md-outlined-button-trailing-space: 10px;
+    height: 40px;
+    gap: 0;
+    --md-outlined-button-container-height: 40px;
+    --md-outlined-button-leading-space: 32px;
+    --md-outlined-button-trailing-space: 32px;
+    --md-outlined-button-with-leading-icon-leading-space: 0px;
+    --md-outlined-button-with-leading-icon-trailing-space: 0px;
   }
 }
 .dock-head-actions {
