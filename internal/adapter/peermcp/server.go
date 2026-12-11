@@ -201,7 +201,7 @@ func toolsList() []any {
 			}, []string{"release_id", "milestone_id", "reason"}),
 		},
 		map[string]any{
-			"name": "nerv_hub_request_declassify",
+			"name":        "nerv_hub_request_declassify",
 			"description": "Submit a declassification approval card to the decision inbox to export a secure-zone artifact summary into the open zone.",
 			"inputSchema": schema(map[string]any{
 				"source_uri":  strField("Required secure-zone artifact URI to declassify (e.g. 'specs/design@v1')."),
@@ -209,6 +209,22 @@ func toolsList() []any {
 				"case_id":     strField("Required secure-zone case ID associated with this declassification request."),
 				"decision_id": strField("Optional custom decision ID; auto-generated when omitted."),
 			}, []string{"source_uri", "summary", "case_id"}),
+		},
+		map[string]any{
+			"name":        "nerv_hub_publish_artifact",
+			"description": "Publish a markdown or text deliverable directly to the /hub artifact wiki with automatic versioning, SHA-256 integrity, optional case linkage, and derived_from lineage metadata. Publishes strictly into the caller seat's security zone (open-zone publishes must pass secret/declassification scanning).",
+			"inputSchema": schema(map[string]any{
+				"name":         strField("Required artifact URI/path (e.g. 'specs/api-design', 'reports/perf-audit'). Optional '@vN' suffix sets an explicit version; omitting '@vN' auto-increments '@v1', '@v2', etc."),
+				"content":      strField("Required markdown or text body to publish into the /hub wiki."),
+				"title":        strField("Optional human-readable wiki title for the artifact."),
+				"case_id":      strField("Optional case ID (e.g. 'CASE-149') to link this artifact to within the caller's zone and workspace."),
+				"content_type": strField("Optional MIME content type (defaults to 'text/markdown')."),
+				"derived_from": map[string]any{
+					"type":        "array",
+					"description": "Optional list of upstream artifact URIs (e.g. ['specs/api-design@v1']) to record in the /hub lineage graph.",
+					"items":       map[string]any{"type": "string"},
+				},
+			}, []string{"name", "content"}),
 		},
 		map[string]any{
 			"name": "nerv_ui_guide",

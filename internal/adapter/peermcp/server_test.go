@@ -49,7 +49,7 @@ func TestAuthenticatedConnectionFollowsActiveTurn(t *testing.T) {
 	initRes := request("initialize", 1)
 	instr, _ := initRes["instructions"].(string)
 	toolsRes := request("tools/list", 2)["tools"].([]any)
-	if initRes["serverInfo"] == nil || !strings.Contains(instr, "request_work") || !strings.Contains(strings.ToLower(instr), "handoff") || len(toolsRes) != 32 {
+	if initRes["serverInfo"] == nil || !strings.Contains(instr, "request_work") || !strings.Contains(strings.ToLower(instr), "handoff") || len(toolsRes) != 33 {
 		t.Fatalf("missing discovery or handoff instructions: init=%+v tools=%d", initRes, len(toolsRes))
 	}
 	newTools := map[string]bool{
@@ -58,7 +58,8 @@ func TestAuthenticatedConnectionFollowsActiveTurn(t *testing.T) {
 		"nerv_system_guide": false, "nerv_workspace_overview": false, "nerv_runtime_overview": false,
 		"nerv_case_overview": false, "nerv_release_overview": false, "nerv_hub_overview": false,
 		"nerv_release_update_plan": false, "nerv_release_update_milestone": false,
-		"nerv_release_request_deploy": false, "nerv_release_request_waive": false, "nerv_hub_request_declassify": false,
+		"nerv_release_request_deploy": false, "nerv_release_request_waive": false,
+		"nerv_hub_request_declassify": false, "nerv_hub_publish_artifact": false,
 		"nerv_ui_guide": false, "nerv_render_diagram": false,
 		"nerv_github_issue_comment": false, "nerv_github_issue_update": false,
 		"nerv_github_pr_inspect": false, "nerv_github_pr_review": false,
@@ -111,14 +112,15 @@ func TestAuthenticatedConnectionFollowsActiveTurn(t *testing.T) {
 
 func TestToolsList_IncludesHighRiskApprovalTools(t *testing.T) {
 	tools := toolsList()
-	if len(tools) != 32 {
-		t.Fatalf("expected 32 MCP tools, got %d", len(tools))
+	if len(tools) != 33 {
+		t.Fatalf("expected 33 MCP tools, got %d", len(tools))
 	}
 	want := map[string]bool{
 		"request_protected_paths":     false,
 		"nerv_release_request_deploy": false,
 		"nerv_release_request_waive":  false,
 		"nerv_hub_request_declassify": false,
+		"nerv_hub_publish_artifact":   false,
 	}
 	for _, raw := range tools {
 		tm, _ := raw.(map[string]any)
