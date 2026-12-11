@@ -1,0 +1,36 @@
+"use strict";
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+
+const uiRoot = path.resolve(__dirname, "..");
+
+test("Hub.java defaults to #hub-wiki-home folder overview, supports #hub-back-home-btn, and searches markdown content", () => {
+  const hub = fs.readFileSync(
+    path.join(uiRoot, "hub-ui/src/main/java/dev/sayaya/nerv/hub/Hub.java"),
+    "utf8"
+  );
+  assert.match(hub, /readFocusQueryParam\(\)/, "must honor ?focus= deep links");
+  assert.doesNotMatch(hub, /pickDefaultSelection/, "must not auto-select first document on initial /hub entry");
+  assert.match(hub, /homeRoot\.id = "hub-wiki-home";/);
+  assert.match(hub, /homeSearch\.id = "hub-home-search";/);
+  assert.match(hub, /backBtn\.id = "hub-back-home-btn";/);
+  assert.match(hub, /str\(r,\s*"content"\)/, "full-text search must include markdown content");
+  assert.match(hub, /q\.split\("\\\\s\+"\)/, "search must support multi-token AND matching");
+  assert.match(hub, /extractSearchSnippet\(/, "search results must extract matched body snippets");
+  assert.match(hub, /renderHomeFolderCard\(/, "space home must render folder hierarchy cards");
+});
+
+test("console.css styles #hub-wiki-home, .hub-home-grid, .hub-search-result-card, and #hub-back-home-btn", () => {
+  const css = fs.readFileSync(
+    path.join(uiRoot, "shell-ui/src/main/webapp/console.css"),
+    "utf8"
+  );
+  assert.match(css, /\.hub-wiki-home\b/);
+  assert.match(css, /\.hub-home-grid\b/);
+  assert.match(css, /\.hub-search-result-card\b/);
+  assert.match(css, /\.hub-search-snippet\b/);
+  assert.match(css, /#hub-back-home-btn\b/);
+});
