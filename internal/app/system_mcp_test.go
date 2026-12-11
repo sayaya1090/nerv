@@ -4,9 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/sayaya1090/nerv/internal/adapter/declass"
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
@@ -372,5 +375,132 @@ func TestSystemMCPHubOverview(t *testing.T) {
 	wsACtx := WithMCPCallerScope(ctx, MCPCallerScope{WorkspaceID: "ws-a", Role: "operator"})
 	if _, _, err := s.handleSystemMCP(wsACtx, secSeat, "nerv_hub_overview", json.RawMessage(`{"artifact_uri":"specs/ws-b-only"}`)); err == nil {
 		t.Fatalf("expected cross-workspace artifact read to be denied")
+	}
+}
+
+func TestSystemMCPHubPublishArtifact(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	store, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := NewService(store, declass.New())
+	s.artifacts = store
+	s.WithWorkspaces(map[string]workspace.Workspace{
+		"ws-a": {ID: "ws-a", Name: "Alpha", Seats: []string{"magi", "open-scout"}},
+		"ws-b": {ID: "ws-b", Name: "Beta", Seats: []string{"magi"}},
+	})
+	if _, err := s.OpenCaseWithOptions(ctx, OpenCaseOptions{
+		ID: "CASE-A1", Goal: "Alpha 설계", Zone: zone.Secure, WorkspaceID: "ws-a", MaxMinutes: 10, MaxCostUSD: 1,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.OpenCaseWithOptions(ctx, OpenCaseOptions{
+		ID: "CASE-B1", Goal: "Beta 설계", Zone: zone.Secure, WorkspaceID: "ws-b", MaxMinutes: 10, MaxCostUSD: 1,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	secSeat := archetype.Seat{SeatID: "magi", ArchetypeID: "architect", Zone: zone.Secure}
+	openSeat := archetype.Seat{SeatID: "open-scout", ArchetypeID: "researcher", Zone: zone.Open}
+	wsACtx := WithMCPCallerScope(ctx, MCPCallerScope{WorkspaceID: "ws-a", Role: "operator"})
+
+	// 1. Secure publish v1 + readback via nerv_hub_overview
+	pub1, handled, err := s.handleSystemMCP(wsACtx, secSeat, "nerv_hub_publish_artifact", json.RawMessage(`{
+		"name": "specs/api-design",
+		"title": "API 설계서 초안",
+		"case_id": "CASE-A1",
+		"content": "# API Design v1\n\n- endpoint: /api/v1/items"
+	}`))
+	if !handled || err != nil {
+		t.Fatalf("publish v1 failed: handled=%v err=%v", handled, err)
+	}
+	m1 := pub1.(map[string]any)
+	if m1["artifact_uri"] != "specs/api-design@v1" || m1["version"] != 1 || m1["zone"] != "secure" || m1["hub_path"] != "/hub" {
+		t.Fatalf("unexpected v1 publish result: %+v", m1)
+	}
+	if sha, _ := m1["sha256"].(string); len(sha) != 64 {
+		t.Fatalf("expected 64-char sha256, got %q", sha)
+	}
+
+	// 2. Auto-version increment (@v2) + derived_from lineage metadata
+	pub2, handled, err := s.handleSystemMCP(wsACtx, secSeat, "nerv_hub_publish_artifact", json.RawMessage(`{
+		"name": "specs/api-design",
+		"title": "API 설계서 개정판",
+		"case_id": "CASE-A1",
+		"derived_from": ["specs/api-design@v1"],
+		"content": "# API Design v2\n\n- endpoint: /api/v2/items"
+	}`))
+	if !handled || err != nil {
+		t.Fatalf("publish v2 failed: handled=%v err=%v", handled, err)
+	}
+	m2 := pub2.(map[string]any)
+	if m2["artifact_uri"] != "specs/api-design@v2" || m2["version"] != 2 {
+		t.Fatalf("expected auto-incremented @v2, got %+v", m2)
+	}
+
+	// Verify nerv_hub_overview returns latest v2 with content, versions [1,2], and derived_from
+	det, handled, err := s.handleSystemMCP(wsACtx, secSeat, "nerv_hub_overview", json.RawMessage(`{"artifact_uri":"specs/api-design"}`))
+	if !handled || err != nil {
+		t.Fatalf("nerv_hub_overview after publish failed: handled=%v err=%v", handled, err)
+	}
+	detMap := det.(map[string]any)
+	if detMap["version"] != 2 || !strings.Contains(detMap["content"].(string), "API Design v2") {
+		t.Fatalf("expected v2 content from nerv_hub_overview, got %+v", detMap)
+	}
+	if vers, _ := detMap["versions"].([]int); !slices.Equal(vers, []int{1, 2}) {
+		t.Fatalf("expected versions [1 2], got %+v", detMap["versions"])
+	}
+	if derived, _ := detMap["derived_from"].([]string); !slices.Equal(derived, []string{"specs/api-design@v1"}) {
+		t.Fatalf("expected derived_from [specs/api-design@v1], got %+v", detMap["derived_from"])
+	}
+
+	// 3. Open zone publish blocked when content contains secrets
+	if _, _, err := s.handleSystemMCP(ctx, openSeat, "nerv_hub_publish_artifact", json.RawMessage(`{
+		"name": "reports/leak-test",
+		"content": "leaked token ghp_123456789012345678901234567890123456"
+	}`)); !errors.Is(err, zone.ErrZoneWriteDownDenied) {
+		t.Fatalf("expected ErrZoneWriteDownDenied for open-zone secret content, got %v", err)
+	}
+
+	// Clean open zone publish succeeds
+	pubOpen, _, err := s.handleSystemMCP(ctx, openSeat, "nerv_hub_publish_artifact", json.RawMessage(`{
+		"name": "reports/public-summary",
+		"title": "공개 요약",
+		"content": "# Public Summary\n\nSafe markdown content."
+	}`))
+	if err != nil {
+		t.Fatalf("expected clean open-zone publish to succeed, got %v", err)
+	}
+	if pubOpen.(map[string]any)["zone"] != "open" || pubOpen.(map[string]any)["artifact_uri"] != "reports/public-summary@v1" {
+		t.Fatalf("unexpected open publish result: %+v", pubOpen)
+	}
+
+	// 4. Open seat cannot link a secure-zone case
+	if _, _, err := s.handleSystemMCP(ctx, openSeat, "nerv_hub_publish_artifact", json.RawMessage(`{
+		"name": "reports/cross-zone",
+		"case_id": "CASE-A1",
+		"content": "clean text"
+	}`)); !errors.Is(err, zone.ErrZoneWriteDownDenied) {
+		t.Fatalf("expected ErrZoneWriteDownDenied for open seat linking secure case, got %v", err)
+	}
+
+	// 5. Cross-workspace case_id link is denied
+	if _, _, err := s.handleSystemMCP(wsACtx, secSeat, "nerv_hub_publish_artifact", json.RawMessage(`{
+		"name": "specs/cross-ws",
+		"case_id": "CASE-B1",
+		"content": "# cross workspace attempt"
+	}`)); err == nil || !strings.Contains(err.Error(), "unavailable in workspace") {
+		t.Fatalf("expected cross-workspace case_id to be denied, got %v", err)
+	}
+
+	// 6. Viewer role cannot publish
+	viewerCtx := WithMCPCallerScope(ctx, MCPCallerScope{WorkspaceID: "ws-a", Role: "viewer"})
+	if _, _, err := s.handleSystemMCP(viewerCtx, secSeat, "nerv_hub_publish_artifact", json.RawMessage(`{
+		"name": "specs/viewer-denied",
+		"content": "# denied"
+	}`)); err == nil {
+		t.Fatalf("expected viewer role publish to be denied")
 	}
 }

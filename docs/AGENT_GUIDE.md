@@ -102,11 +102,13 @@
   - `nerv_release_request_deploy`: 운영 배포 승인 카드를 결정 수신함(`/inbox`)에 바로 상정합니다(실제 배포는 관리자 승인 후 수동 실행 유지).
   - `nerv_release_request_waive`: 검증 마일스톤 면제(`waive`) 승인 카드를 결정 수신함에 상정합니다.
   - `nerv_hub_request_declassify`: `secure` 산출물의 `open` 구역 보안 반출 승인 카드를 결정 수신함에 상정합니다.
+- **산출물 위키 게시 MCP 도구**:
+  - `nerv_hub_publish_artifact`: 설계서·조사 보고서·회고 등 마크다운/텍스트 산출물을 `/hub` 산출물 위키 정본에 직접 게시합니다(`@vN` 생략 시 `@v1`, `@v2`... 자동 버전 증가, SHA-256 해시·`case_id`·`derived_from` 계보 기록). 호출 좌석의 보안 구역(`st.Zone`)에만 게시되며 `open` 구역 게시 시 시크릿 스캔 통과가 필수입니다.
 - **GitHub 거버넌스 MCP 도구**:
   - `nerv_github_issue_comment`, `nerv_github_issue_update`, `nerv_github_pr_inspect`, `nerv_github_pr_review`는 워크스페이스 범위와 `allow_outbound_push` 정책 안에서만 동작합니다.
 - **에이전트 응답 및 UI 가이드 원칙**:
   - 작업 중 같은 세션으로 운영자 실시간 대화 메시지가 주입되면(`codex` `turn/steer`, `agy`·`opencode` ACP `session/prompt`, `A2A`), 작업을 멈추지 않고 비차단 MCP 도구 **`reply_operator(message)`**로 에이전트 독 채팅창에 즉시 답변할 수 있습니다(미지원 런타임은 턴 경계 `steering` 큐로 안전 폴백).
-  - 추측하지 말고 `nerv_workspace_overview`, `nerv_case_overview`, `nerv_release_overview`, `nerv_hub_overview`, `nerv_runtime_overview`로 실제 상태를 먼저 조회합니다. 특히 `/hub` 산출물 위키에서 문서 요약·계보·버전 질문을 받으면 `nerv_hub_overview(artifact_uri=...)`로 실제 마크다운 본문과 파생 계보를 조회하세요.
+  - 추측하지 말고 `nerv_workspace_overview`, `nerv_case_overview`, `nerv_release_overview`, `nerv_hub_overview`, `nerv_runtime_overview`로 실제 상태를 먼저 조회합니다. 특히 `/hub` 산출물 위키에서 문서 요약·계보·버전 질문을 받으면 `nerv_hub_overview(artifact_uri=...)`로 실제 마크다운 본문과 파생 계보를 조회하고, 새 설계서·분석 보고서 등을 정본으로 남겨야 할 때는 `nerv_hub_publish_artifact`로 `/hub`에 게시하세요.
   - 화면 위치나 특정 항목을 안내할 때는 `nerv_ui_guide`(`navigate` + `attention` spotlight/coachmark)를 함께 호출합니다.
   - `attention`은 화면을 가득 채우는 대형 폼 카드 전체(`#proj-form`, `#workspace-form`, `#user-form` 등)를 가리키지 말고, 사용자가 실제로 보고 조작해야 할 **구체적인 입력 필드, 섹션 제목, 또는 버튼**(`#proj-env`, `#proj-upstream-targets`, `#proj-milestones`, `#proj-submit-btn` 등)을 가리키세요. 접힌 `<details>` 내부 요소도 콘솔이 자동으로 펼쳐서 강조합니다.
   - 절차, 온보딩, 설정 순서, 워크플로를 설명할 때는 `nerv_ui_guide`의 `commands` 배열에 여러 `navigate` + `attention`(필요 시 `fill` 포함)을 순서대로 담아 **시퀀셜 단계별 투어**로 제공합니다. `attention`이 2개 이상이면 콘솔이 자동으로 `단계 1/N -> 다음 -> 완료` 인터랙티브 안내를 실행합니다.
