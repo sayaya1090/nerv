@@ -47,6 +47,48 @@ func (g *peerGroup) assignment(ctx context.Context) (any, error) {
 	return result, nil
 }
 
+func (g *peerGroup) replyOperator(_ context.Context, args json.RawMessage) (any, error) {
+	var in struct {
+		Message string `json:"message"`
+	}
+	if err := json.Unmarshal(args, &in); err != nil {
+		return nil, err
+	}
+	msg := strings.TrimSpace(in.Message)
+	if msg == "" {
+		return nil, errors.New("message is required")
+	}
+	msg = g.svc.redactObservabilityText(msg)
+	sessID := strings.TrimSpace(g.session)
+	if sessID == "" {
+		sessID = "default"
+	}
+	inq := SeatInquiry{
+		WorkspaceID: g.c.WorkspaceID,
+		RunID:       g.runID,
+		InquiryID:   newRandomInquiryID("reply_" + g.owner.SeatID),
+		SeatID:      g.owner.SeatID,
+		SessionID:   sessID,
+		Zone:        g.owner.Zone,
+		Delegate:    g.owner.Delegate,
+		Question:    "",
+		Answer:      msg,
+		Source:      "reply_operator",
+		Status:      "completed",
+		AskedAt:     time.Now().Format(time.RFC3339),
+	}
+	if err := g.svc.appendSeatInquiryRecord(inq); err != nil {
+		return nil, err
+	}
+	g.svc.notifyRuntimeChange(g.owner.Zone)
+	return map[string]any{
+		"delivered":  true,
+		"inquiry_id": inq.InquiryID,
+		"seat_id":    inq.SeatID,
+		"session_id": inq.SessionID,
+	}, nil
+}
+
 func (g *peerGroup) askOperator(ctx context.Context, args json.RawMessage) (any, error) {
 	var a struct {
 		Question string

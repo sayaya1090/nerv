@@ -44,7 +44,7 @@ func (d *CLIDelegate) nativeTurns(w *consultWorker, exited <-chan struct{}, run 
 			stopShutdown := context.AfterFunc(w.ctx, cancel)
 			done := make(chan struct{})
 			ap := &activeProc{cancel: cancel, done: done}
-			if d.cfg.Harness == "codex" {
+			if d.cfg.Harness == "codex" || d.cfg.Harness == "agy" || d.cfg.Harness == "opencode" {
 				steerCh := make(chan steerRequest, 4)
 				t.steerCh = steerCh
 				ap.steer = func(sctx context.Context, directive string) error {
@@ -495,11 +495,20 @@ func (r *nativeRPC) turn(ctx, lifetime context.Context, harness, id string, args
 			sr.reply <- port.ErrInFlightSteerRejected
 			return
 		}
-		steerReqID, sErr := r.send("turn/steer", map[string]any{
-			"threadId":       id,
-			"expectedTurnId": turnID,
-			"input":          []map[string]string{{"type": "text", "text": sr.directive}},
-		}, true)
+		var steerReqID string
+		var sErr error
+		if codex {
+			steerReqID, sErr = r.send("turn/steer", map[string]any{
+				"threadId":       id,
+				"expectedTurnId": turnID,
+				"input":          []map[string]string{{"type": "text", "text": sr.directive}},
+			}, true)
+		} else {
+			steerReqID, sErr = r.send("session/prompt", map[string]any{
+				"sessionId": id,
+				"prompt":    []map[string]string{{"type": "text", "text": sr.directive}},
+			}, true)
+		}
 		if sErr != nil {
 			sr.reply <- fmt.Errorf("%w: %v", port.ErrInFlightSteerRejected, sErr)
 			return
@@ -541,7 +550,7 @@ func (r *nativeRPC) turn(ctx, lifetime context.Context, harness, id string, args
 				return out, err
 			}
 		case sr := <-t.steerCh:
-			if !codex {
+			if !codex && harness != "agy" && harness != "opencode" {
 				sr.reply <- port.ErrInFlightSteerUnsupported
 				continue
 			}
@@ -549,7 +558,7 @@ func (r *nativeRPC) turn(ctx, lifetime context.Context, harness, id string, args
 				sr.reply <- port.ErrInFlightSteerRejected
 				continue
 			}
-			if turnID == "" {
+			if codex && turnID == "" {
 				earlySteers = append(earlySteers, sr)
 				continue
 			}

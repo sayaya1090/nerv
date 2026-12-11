@@ -3605,9 +3605,10 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       const items = (inquiriesMap[id] || []).filter(it => it && (it.case_id || (targetSession && it.session_id === targetSession) || (dockPrivateSession && it.session_id === dockPrivateSession) || (it.request_id && it.session_id?.startsWith(targetSession + "-"))));
       for (const inq of items.slice(-20)) {
         if (!inq.inquiry_id) continue;
+        const isMidTurnReply = inq.source === "reply_operator" || inq.source === "in_flight_chat" || inq.source === "steering_queued";
         const matches = m => m.inquiryId === inq.inquiry_id ||
           (inq.request_id && m.requestId === inq.request_id) ||
-          (inq.run_id && m.liveRunId === inq.run_id);
+          (!isMidTurnReply && inq.run_id && m.liveRunId === inq.run_id);
         const user = thread.find(m => m.role === "user" && matches(m));
         if (user && inq.steering_status && user.steeringStatus !== inq.steering_status) {
           user.steeringStatus = inq.steering_status;

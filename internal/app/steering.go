@@ -1422,6 +1422,29 @@ func (s *Service) resolveTargetRunState(caseID string, caseZone zone.Zone, runID
 	return TargetRunStateUnknown
 }
 
+func (s *Service) findActiveCaseRunForSession(z zone.Zone, seatID, sessionID string) (ActiveRunInfo, bool) {
+	s.activeRunsMu.Lock()
+	defer s.activeRunsMu.Unlock()
+	var matches []ActiveRunInfo
+	for _, ent := range s.activeRuns {
+		info := ent.info
+		if info.Zone != z || info.CaseID == "" || info.Mode == "pipeline" || info.Delegate == "" || info.Delegate == "coordinator" {
+			continue
+		}
+		if info.SeatID != seatID {
+			continue
+		}
+		if sessionID != "" && info.SessionID != "" && info.SessionID != sessionID {
+			continue
+		}
+		matches = append(matches, info)
+	}
+	if len(matches) != 1 {
+		return ActiveRunInfo{}, false
+	}
+	return matches[0], true
+}
+
 func (s *Service) tryInFlightSteer(ctx context.Context, caseID, targetRunID, seatID, sessionID, directive string) (string, bool) {
 	if len(s.delegates) == 0 || strings.TrimSpace(directive) == "" {
 		return "", false
