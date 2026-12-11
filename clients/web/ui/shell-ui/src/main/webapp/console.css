@@ -3709,11 +3709,14 @@ md-outlined-card .inquiry-send {
     grid-template-columns: none;
     grid-auto-flow: column;
     grid-auto-columns: 100%;
+    align-items: start;
+    overflow-y: hidden;
     scroll-snap-type: x mandatory;
     scroll-behavior: smooth;
     overscroll-behavior-x: contain;
     scrollbar-width: none;
     -ms-overflow-style: none;
+    transition: height 180ms ease;
   }
   .lanes::-webkit-scrollbar { display: none; }
   .lane {
@@ -3735,7 +3738,9 @@ md-outlined-card .inquiry-send {
   .kanban-board[data-carousel-mode="stack"] .lanes {
     grid-auto-flow: row;
     grid-template-columns: minmax(0, 1fr);
+    height: auto !important;
     overflow-x: visible;
+    overflow-y: visible;
     scroll-snap-type: none;
   }
   .pipeline-track {
@@ -4393,6 +4398,7 @@ nav md-list-item:hover .nav-icon {
   .kanban-board,
   .squad-matrix,
   #refresh svg.fa-icon,
+  .lanes,
   .theme-toggle svg { transition: none !important; }
 }
 @media (max-width: 760px) {
