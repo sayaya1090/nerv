@@ -359,10 +359,11 @@ func TestDockFollowUpsWhileSeatBusy(t *testing.T) {
 		runtime := &templateTestRuntime{
 			scriptedDelegate: scriptedDelegate{name: "codex", onConsult: func(req port.ConsultRequest) (string, error) {
 				started <- req
-				if req.Prompt == "hold checkout" || strings.HasSuffix(req.Prompt, "first message") {
+				if strings.HasSuffix(req.Prompt, "hold checkout") || strings.HasSuffix(req.Prompt, "first message") {
 					<-gate
 				}
-				return "answer to " + req.Prompt, nil
+				lastLine := req.Prompt[strings.LastIndex(req.Prompt, "\n")+1:]
+				return "answer to " + lastLine, nil
 			}},
 			caps: []archetype.Capability{archetype.CapRepoRead},
 		}
@@ -408,7 +409,7 @@ func TestDockFollowUpsWhileSeatBusy(t *testing.T) {
 		if res := <-checkout; res.err != nil || res.turn.Error != "" {
 			t.Fatalf("checkout owner: %+v", res)
 		}
-		if req := <-started; req.SessionID != "conversation" || req.Prompt != "first message" {
+		if req := <-started; req.SessionID != "conversation" || !strings.HasSuffix(req.Prompt, "first message") {
 			t.Fatalf("first message: %+v", req)
 		}
 		gate <- struct{}{}
@@ -1168,9 +1169,12 @@ printf '{"type":"item.completed","item":{"type":"agent_message","text":"CODEX_AP
 	if err != nil {
 		t.Fatalf("AskSeatDirectly existing magi session failed: %v", err)
 	}
-	wantMagiPrefix := "MAGI_APPENDED cwd=" + realRepoA + " prompt=" + wantWrappedOneLine
-	if !strings.HasPrefix(magiReply.Answer, wantMagiPrefix) || strings.Contains(magiReply.Answer, "기존 터미널 질문 1") {
-		t.Fatalf("expected magi Question #1 to resume in realRepoA with new-message-only wrapper:\ngot:  %q\nwant prefix: %q", magiReply.Answer, wantMagiPrefix)
+	wantMagiPrefix := "MAGI_APPENDED cwd=" + realRepoA + " prompt="
+	if !strings.HasPrefix(magiReply.Answer, wantMagiPrefix) ||
+		!strings.Contains(magiReply.Answer, "[NERV 시스템 작업 프로토콜 온보딩 - rev ") ||
+		!strings.HasSuffix(magiReply.Answer, "||"+wantWrappedOneLine) ||
+		strings.Contains(magiReply.Answer, "기존 터미널 질문 1") {
+		t.Fatalf("expected magi Question #1 to resume in realRepoA with onboarding+instructions+new-message wrapper:\ngot:  %q\nwant prefix: %q suffix: %q", magiReply.Answer, wantMagiPrefix, "||"+wantWrappedOneLine)
 	}
 	syncedMagiRaw, err := os.ReadFile(magiHostFile)
 	if err != nil || !strings.Contains(string(syncedMagiRaw), qText) || !strings.Contains(string(syncedMagiRaw), "기존 터미널 질문 1") {
@@ -1186,7 +1190,7 @@ printf '{"type":"item.completed","item":{"type":"agent_message","text":"CODEX_AP
 
 	// 4. Question #1 on existing claude & codex sessions MUST ALSO resume, append, and sync back to host:
 	clReply, err := svc.AskSeatDirectly(ctx, zone.Secure, "alpha-claude", "cl_existing_1", qText)
-	if err != nil || clReply.Answer != "CLAUDE_APPENDED cwd="+realRepoA+" prompt="+wantWrappedOneLine {
+	if err != nil || !strings.HasPrefix(clReply.Answer, "CLAUDE_APPENDED cwd="+realRepoA+" prompt=") || !strings.Contains(clReply.Answer, "[NERV 시스템 작업 프로토콜 온보딩 - rev ") || !strings.HasSuffix(clReply.Answer, "||"+wantWrappedOneLine) {
 		t.Fatalf("expected claude Question #1 resume+append, got %+v (err=%v)", clReply, err)
 	}
 	syncedClaudeRaw, _ := os.ReadFile(claudeHostFile)
@@ -1195,7 +1199,7 @@ printf '{"type":"item.completed","item":{"type":"agent_message","text":"CODEX_AP
 	}
 
 	cdxReply, err := svc.AskSeatDirectly(ctx, zone.Secure, "alpha-codex", "019a0000-1111-2222-3333-444455556666", qText)
-	if err != nil || cdxReply.Answer != "CODEX_APPENDED cwd="+realRepoA+" prompt="+wantWrappedOneLine {
+	if err != nil || !strings.HasPrefix(cdxReply.Answer, "CODEX_APPENDED cwd="+realRepoA+" prompt=") || !strings.Contains(cdxReply.Answer, "[NERV 시스템 작업 프로토콜 온보딩 - rev ") || !strings.HasSuffix(cdxReply.Answer, "||"+wantWrappedOneLine) {
 		t.Fatalf("expected codex Question #1 resume+append, got %+v (err=%v)", cdxReply, err)
 	}
 	syncedCodexRaw, _ := os.ReadFile(codexHostFile)

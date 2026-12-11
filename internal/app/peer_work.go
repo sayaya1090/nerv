@@ -868,17 +868,23 @@ func (s *Service) withCasePeers(ctx context.Context, c *caseflow.Case, seat arch
 		}
 	}
 
+	onboardingDoneInLoop := strings.Contains(prompt, "[NERV 시스템 작업 프로토콜 온보딩 - rev ")
 	for {
 		turnCtx, end := context.WithCancel(port.WithPeerTools(life, g.tool))
 		turnPrompt := prompt
-		onboardingForTurn, markOnboardingDelivered := s.nervOnboardingForTurn(seat, session, false)
-		if onboardingForTurn != "" {
-			turnPrompt = onboardingForTurn + "\n\n" + turnPrompt
+		markOnboardingDelivered := func() {}
+		if !onboardingDoneInLoop {
+			var onboardingForTurn string
+			onboardingForTurn, markOnboardingDelivered = s.nervOnboardingForTurn(seat, session, false)
+			if onboardingForTurn != "" {
+				turnPrompt = onboardingForTurn + "\n\n" + turnPrompt
+			}
 		}
 		out, err := s.roleTurn(turnCtx, seat, session, turnPrompt, call)
 		end()
 		if err == nil {
 			markOnboardingDelivered()
+			onboardingDoneInLoop = true
 		}
 		g.mu.Lock()
 		sealed := g.closedTreeHash
