@@ -1029,7 +1029,8 @@ func (s *Server) handleUpdateReleaseMilestone(w http.ResponseWriter, r *http.Req
 	}
 	reqStatus := delivery.MilestoneStatus(strings.TrimSpace(req.Status))
 	if rel.State.CanDeploy() && (reqStatus == delivery.MilestonePassed || reqStatus == delivery.MilestoneWaived) {
-		if promotedRel, promoted, pErr := s.svc.AutoPromoteNonProdStages(r.Context(), rel.ReleaseID, nil); pErr == nil && len(promoted) > 0 {
+		prevDecID := rel.Deployment.DeployDecisionID
+		if promotedRel, promoted, pErr := s.svc.AutoPromoteNonProdStages(r.Context(), rel.ReleaseID, nil); pErr == nil && (len(promoted) > 0 || promotedRel.Deployment.DeployDecisionID != prevDecID) {
 			rel = promotedRel
 			if releaseHasActiveCITests(rel) {
 				s.watchReleaseTests(rel.ReleaseID)

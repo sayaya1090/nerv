@@ -1528,6 +1528,10 @@ func (s *Service) AutoPromoteNonProdStages(ctx context.Context, releaseID string
 			break
 		}
 		if nextStage == "" {
+			if updatedRel, autoReq := s.autoRequestProductionDeployApproval(ctx, lastRel, ciReport); autoReq {
+				lastRel = updatedRel
+				s.notifyRuntimeChange(lastRel.Zone)
+			}
 			return lastRel, promoted, nil
 		}
 		updated, err := s.DeployReleaseStage(ctx, releaseID, rel.Deployment.CandidateSHA, nextStage)
@@ -1538,7 +1542,158 @@ func (s *Service) AutoPromoteNonProdStages(ctx context.Context, releaseID string
 		promoted = append(promoted, nextStage)
 		ciReport = nil
 	}
+	if updatedRel, autoReq := s.autoRequestProductionDeployApproval(ctx, lastRel, ciReport); autoReq {
+		lastRel = updatedRel
+		s.notifyRuntimeChange(lastRel.Zone)
+	}
 	return lastRel, promoted, nil
+}
+
+// autoRequestProductionDeployApproval checks whether any unreleased production stage on rel
+// has all upstream stages released and all stage-scoped verification milestones and PR gates
+// satisfied. When ready and no deploy_approve decision has been issued for the current
+// (release_id, candidate_binding) pair yet, it automatically queues a deploy_approve card in /inbox.
+func (s *Service) autoRequestProductionDeployApproval(ctx context.Context, rel delivery.Release, ciReport *delivery.ReleaseCIReport) (delivery.Release, bool) {
+	if !rel.State.CanDeploy() || rel.Zone != zone.Secure || s.GetReleaseArchive(rel.ReleaseID, zone.Secure, rel.Zone).Archived {
+		return rel, false
+	}
+	stages := rel.TargetIDs
+	if len(stages) == 0 && strings.TrimSpace(rel.ProjectID) != "" {
+		stages = []string{strings.TrimSpace(rel.ProjectID)}
+	}
+	if len(stages) == 0 {
+		return rel, false
+	}
+	candBinding := strings.TrimSpace(rel.Deployment.CandidateBindingHash())
+	if candBinding == "" {
+		candBinding = strings.TrimSpace(rel.Deployment.CandidateSHA)
+	}
+	if candBinding == "" {
+		return rel, false
+	}
+	deployCaseID := strings.TrimSpace(rel.Deployment.DeployCaseID)
+	if deployCaseID == "" && len(rel.IncludedCases) > 0 {
+		deployCaseID = strings.TrimSpace(rel.IncludedCases[0])
+	}
+	if deployCaseID == "" {
+		return rel, false
+	}
+
+	checkRel := rel
+	if ciReport != nil {
+		checkRel.ProjectCIMilestones(ciReport)
+	} else if slices.ContainsFunc(checkRel.TestSchedule, func(m delivery.TestMilestone) bool { return m.Workflow != "" }) {
+		if rep, ciErr := s.InspectCommitCI(ctx, checkRel, checkRel.Deployment.CandidateSHA, checkRel.Zone); ciErr == nil && rep != nil {
+			checkRel.ProjectCIMilestones(rep)
+		}
+	}
+
+	issues, _ := s.ListIssues(ctx, zone.Secure)
+	resolved, _ := s.AllResolvedDecisions(ctx)
+	var prRep *delivery.ReleasePRReport
+	prChecked := false
+	prodReady := false
+	for _, stID := range stages {
+		if checkRel.StageStates != nil && checkRel.StageStates[stID] == delivery.ReleaseReleased {
+			continue
+		}
+		stageEnv := checkRel.Deployment.Environment
+		var ups []string
+		if proj, hasProj := s.GetProject(stID, checkRel.Zone); hasProj {
+			if proj.DefaultEnvironment != "" {
+				stageEnv = proj.DefaultEnvironment
+			}
+			ups = proj.UpstreamTargets
+		}
+		if stageEnv != delivery.EnvProduction {
+			continue
+		}
+		if len(ups) == 0 && checkRel.StageUpstreams != nil {
+			ups = checkRel.StageUpstreams[stID]
+		}
+		upBlocked := false
+		for _, up := range ups {
+			if slices.Contains(stages, up) && (checkRel.StageStates == nil || checkRel.StageStates[up] != delivery.ReleaseReleased) {
+				upBlocked = true
+				break
+			}
+		}
+		if upBlocked {
+			continue
+		}
+		// Check all production stage gates excluding deploy_approve itself (by evaluating as EnvStaging).
+		rep := checkRel.CheckStageReadiness(stID, delivery.EnvStaging, issues, resolved)
+		if !rep.Ready {
+			continue
+		}
+		if !prChecked {
+			prRep = s.InspectReleasePRs(ctx, checkRel)
+			prChecked = true
+		}
+		if prRep != nil {
+			delivery.ApplyPRReadinessBlockers(&rep, prRep)
+		}
+		if !rep.Ready {
+			continue
+		}
+		prodReady = true
+		break
+	}
+	if !prodReady {
+		return rel, false
+	}
+
+	c, cErr := s.LoadCase(ctx, deployCaseID)
+	if cErr != nil || c == nil || c.Zone != zone.Secure {
+		return rel, false
+	}
+	if rel.WorkspaceID != "" && c.WorkspaceID != "" && c.WorkspaceID != rel.WorkspaceID {
+		return rel, false
+	}
+
+	// Idempotency & rejection guard: never re-issue for the same (release_id, candidate_binding),
+	// whether pending, approved, or previously rejected. A new candidate_sha gets a fresh card.
+	for _, d := range c.Decisions {
+		if d.Kind == caseflow.KindDeployApprove && d.RefID == rel.ReleaseID && strings.TrimSpace(d.TargetSHA256) == candBinding {
+			return rel, false
+		}
+	}
+	for _, vd := range resolved {
+		if vd.Kind == "deploy_approve" && vd.RefID == rel.ReleaseID && strings.TrimSpace(vd.TargetSHA) == candBinding {
+			return rel, false
+		}
+	}
+
+	decID := "dec_deploy_" + rel.ReleaseID
+	usedID := false
+	for _, d := range c.Decisions {
+		if d.DecisionID == decID {
+			usedID = true
+			break
+		}
+	}
+	if !usedID {
+		if _, exists := resolved[decID]; exists {
+			usedID = true
+		}
+	}
+	if usedID {
+		short := candBinding
+		if len(short) > 8 {
+			short = short[:8]
+		}
+		decID = fmt.Sprintf("dec_deploy_%s_%s", rel.ReleaseID, short)
+	}
+
+	if err := s.RequestDeployApprovalWithCandidate(ctx, deployCaseID, decID, rel.ReleaseID, rel.Deployment.CandidateSHA); err != nil {
+		return rel, false
+	}
+	if rels, lErr := s.ListReleases(ctx, zone.Secure); lErr == nil {
+		if updated, ok := rels[rel.ReleaseID]; ok {
+			return updated, true
+		}
+	}
+	return rel, true
 }
 
 func (s *Service) deployRelease(ctx context.Context, releaseID, candidateSHA, observeID, stageID string) (delivery.Release, error) {
