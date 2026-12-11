@@ -537,24 +537,39 @@ public class Hub implements EntryPoint {
         HTMLElement tools = add(topBar, "div", "");
         tools.className = "hub-wiki-tools";
 
-        // Version switcher chips if multiple versions exist
+        // Version switcher dropdown if multiple versions exist (avoids crowding toolbar with dozens of chips)
         List<JSONObject> verList = versionsByBaseZone.get(baseZone);
         if (verList != null && verList.size() > 1) {
-            HTMLElement verWrap = add(tools, "md-chip-set", "");
-            verWrap.className = "hub-wiki-ver-pills";
+            HTMLElement verSelect = add(tools, "md-outlined-select", "");
+            verSelect.id = "hub-version-select";
+            verSelect.className = "hub-wiki-ver-select";
+            verSelect.setAttribute("label", Labels.t("hub.wikiVersionLabel", "버전"));
+            verSelect.setAttribute("aria-label", Labels.t("hub.wikiVersionLabel", "버전"));
+            String curRowKey = rowKey(row);
             for (JSONObject vRow : verList) {
                 String vStr = str(vRow, "version");
                 String vKey = rowKey(vRow);
-                boolean activeVer = vKey.equals(rowKey(row));
-                HTMLElement vBtn = add(verWrap, "md-filter-chip", "");
-                vBtn.setAttribute("label", "v" + vStr);
-                vBtn.className = "hub-wiki-ver-pill" + (activeVer ? " is-active" : "");
+                boolean activeVer = vKey.equals(curRowKey);
+                boolean isLatestVer = maxV != null && parseVer(vStr) == maxV;
+                String optLabel = isLatestVer
+                        ? ("v" + vStr + " (" + Labels.t("hub.wikiLatestTag", "최신") + ")")
+                        : ("v" + vStr);
+                HTMLElement opt = add(verSelect, "md-select-option", "");
+                opt.setAttribute("value", vKey);
                 if (activeVer) {
-                    Js.asPropertyMap(vBtn).set("selected", true);
-                    vBtn.setAttribute("selected", "");
+                    opt.setAttribute("selected", "");
+                    Js.asPropertyMap(opt).set("selected", true);
                 }
-                vBtn.addEventListener("click", evt -> onSelectKey.accept(vKey));
+                HTMLElement headline = add(opt, "div", optLabel);
+                headline.setAttribute("slot", "headline");
             }
+            setFieldValue(verSelect, curRowKey);
+            verSelect.addEventListener("change", evt -> {
+                String picked = fieldValue(verSelect).trim();
+                if (!picked.isEmpty() && !picked.equals(curRowKey)) {
+                    onSelectKey.accept(picked);
+                }
+            });
         }
 
         HTMLElement rawToggleBtn = null;
@@ -784,6 +799,29 @@ public class Hub implements EntryPoint {
             }
         }
 
+        Map<String, Boolean> connectedIds = new LinkedHashMap<>();
+        for (FlowGraph.Edge e : edges) {
+            connectedIds.put(e.fromId, true);
+            connectedIds.put(e.toId, true);
+        }
+
+        if (edges.isEmpty()) {
+            HTMLElement fold = add(root(), "details", "");
+            fold.id = "lineage-graph";
+            fold.className = "flow-panel hub-lineage-empty";
+            HTMLElement sum = add(fold, "summary", Labels.t("hub.s013", "산출물 저장소 파생 및 반출 계보 그래프"));
+            sum.className = "form-summary";
+            add(fold, "p", Labels.t("hub.wikiNoLineage", "파생(derived_from) 또는 반출 계보가 연결된 산출물이 없습니다.")).className = "panel-sub";
+            return;
+        }
+
+        List<FlowGraph.Node> connectedNodes = new ArrayList<>();
+        for (FlowGraph.Node n : nodes) {
+            if (connectedIds.containsKey(n.id)) {
+                connectedNodes.add(n);
+            }
+        }
+
         FlowGraph.render(
                 root(),
                 "ARTIFACT LINEAGE GRAPH",
@@ -791,7 +829,7 @@ public class Hub implements EntryPoint {
                 Labels.t("hub.s014", "정본 파생(실선) / 비식별 공개 반출(점선)"),
                 "lineage-graph",
                 null,
-                nodes,
+                connectedNodes,
                 edges
         );
     }

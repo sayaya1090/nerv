@@ -2927,25 +2927,16 @@ md-outlined-card.kcard h2 {
   gap: 8px;
   max-width: 100%;
 }
-.hub-wiki-ver-pills {
-  display: inline-flex;
-  gap: 4px;
+.hub-wiki-ver-select,
+#hub-version-select {
+  min-width: 132px;
+  max-width: 200px;
+  --md-outlined-select-text-field-container-height: 36px;
+  --md-outlined-select-text-field-top-space: 6px;
+  --md-outlined-select-text-field-bottom-space: 6px;
 }
-.hub-wiki-ver-pill {
-  padding: 3px 8px;
-  border-radius: 999px;
-  border: 1px solid var(--md-sys-color-outline-variant);
-  background: var(--md-sys-color-surface);
-  color: var(--md-sys-color-on-surface-variant);
-  font-family: var(--nerv-font-mono);
-  font-size: 0.72rem;
-  font-weight: 600;
-  cursor: pointer;
-}
-.hub-wiki-ver-pill.is-active {
-  background: var(--md-sys-color-primary-container);
-  border-color: var(--md-sys-color-primary);
-  color: var(--md-sys-color-on-primary-container);
+.hub-lineage-empty {
+  padding: 12px 16px;
 }
 .hub-wiki-doc-header {
   display: flex;
