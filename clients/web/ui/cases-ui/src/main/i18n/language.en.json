@@ -304,5 +304,9 @@
   "cases.assignWorkspace": "Assign workspace",
   "cases.workspaceUnassignedHint": "This case has no workspace assigned. Assign it to a workspace to include it in that workspace's case list and releases.",
   "cases.archiveResultCount": "Showing ",
-  "cases.archiveNoneYet": "No archived cases yet."
+  "cases.archiveNoneYet": "No archived cases yet.",
+  "cases.autoPrActor": "NERV Auto-PR",
+  "cases.autoPrBadge": "PR created",
+  "cases.assessmentActor": "Completion Judge",
+  "cases.assessmentBadge": "Review"
 }
