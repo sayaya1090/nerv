@@ -113,4 +113,17 @@ func TestFindPRConnectorAndDeliverCasePR(t *testing.T) {
 	if prConn.lastReq.HeadBranch != "nerv/case-99" || prConn.lastReq.BaseBranch != "main" || !strings.Contains(prConn.lastReq.Title, "CASE-99") {
 		t.Fatalf("unexpected PR request: %+v", prConn.lastReq)
 	}
+	var outs []CaseAgentOutputEntry
+	for _, list := range svc.memCaseOutputs {
+		outs = append(outs, list...)
+	}
+	if len(outs) != 1 {
+		t.Fatalf("expected 1 auto_pr output record, got %d: %+v", len(outs), outs)
+	}
+	if outs[0].Mode != "auto_pr" || outs[0].RequestSummary != "" || outs[0].Delegate != "nerv" {
+		t.Fatalf("expected Mode=auto_pr, empty RequestSummary, Delegate=nerv; got %+v", outs[0])
+	}
+	if !strings.Contains(outs[0].Excerpt, created.URL) || !strings.Contains(outs[0].Excerpt, prConn.lastReq.Title) {
+		t.Fatalf("expected auto_pr excerpt to include PR title and URL, got %q", outs[0].Excerpt)
+	}
 }

@@ -1399,8 +1399,10 @@ public class Cases implements EntryPoint {
         if (line.isEmpty() && reqLine.isEmpty() && !recentOutputs.isEmpty()) {
             JSONObject last = recentOutputs.get(recentOutputs.size() - 1).isObject();
             if (last != null) {
-                actor = str(last, "seat_id") + " / " + str(last, "delegate");
-                reqLine = str(last, "request_summary");
+                String lastMode = str(last, "mode");
+                boolean lastAutoPR = "auto_pr".equals(lastMode) || ("nerv".equals(str(last, "delegate")) && str(last, "run_id").contains("-pr-"));
+                actor = lastAutoPR ? Labels.t("cases.autoPrActor", "NERV 자동 PR") : (str(last, "seat_id") + " / " + str(last, "delegate"));
+                reqLine = lastAutoPR ? "" : str(last, "request_summary");
                 line = str(last, "headline");
                 if (line.isEmpty()) line = lastLines(str(last, "excerpt"), 1);
             }
@@ -1565,29 +1567,56 @@ public class Cases implements EntryPoint {
         HTMLElement item = add(root(), "div", "");
         item.className = "agent-output-item";
         String status = str(ro, "status");
+        String mode = str(ro, "mode");
+        boolean isAutoPR = "auto_pr".equals(mode) || ("nerv".equals(str(ro, "delegate")) && str(ro, "run_id").contains("-pr-"));
+        boolean isAssessment = "assessment".equals(mode);
         item.setAttribute("data-output-status", status);
+        item.setAttribute("data-output-kind", isAutoPR ? "auto_pr" : (isAssessment ? "assessment" : "agent"));
 
         HTMLElement meta = add(item, "div", "");
         meta.className = "agent-output-meta";
-        String who = str(ro, "seat_id") + " / " + str(ro, "delegate");
-        if (!str(ro, "task_id").isEmpty()) who += " [" + str(ro, "task_id") + "]";
+        String who;
+        if (isAutoPR) {
+            who = Labels.t("cases.autoPrActor", "NERV 자동 PR");
+        } else if (isAssessment) {
+            who = Labels.t("cases.assessmentActor", "판정 심사 (Judge)");
+        } else {
+            who = str(ro, "seat_id") + " / " + str(ro, "delegate");
+            if (!str(ro, "task_id").isEmpty()) who += " [" + str(ro, "task_id") + "]";
+        }
         add(meta, "strong", who);
         String roSess = str(ro, "session_id");
-        if (!roSess.isEmpty()) {
+        if (!isAutoPR && !roSess.isEmpty()) {
             appendSessionBadge(meta, str(ro, "seat_id"), roSess, "");
         }
 
-        String badgeText = "interrupted".equals(status) ? Labels.t("cases.s161", "실행 중단됨")
-                : ("failed".equals(status) ? Labels.t("cases.s162", "실행 실패") : Labels.t("cases.s160", "실행 완료"));
-        String badgeTone = "interrupted".equals(status) ? "warn" : ("failed".equals(status) ? "error" : "done");
-        if ("incomplete".equals(status)) { badgeText = Labels.t("cases.reviewIncomplete", "보완 필요"); badgeTone = "warn"; }
+        String badgeText;
+        String badgeTone;
+        if (isAutoPR) {
+            badgeText = Labels.t("cases.autoPrBadge", "PR 자동 생성");
+            badgeTone = "done";
+        } else if (isAssessment) {
+            badgeText = "incomplete".equals(status)
+                    ? Labels.t("cases.reviewIncomplete", "보완 필요")
+                    : Labels.t("cases.assessmentBadge", "완료 검토");
+            badgeTone = "incomplete".equals(status) ? "warn" : "neutral";
+        } else {
+            badgeText = "interrupted".equals(status) ? Labels.t("cases.s161", "실행 중단됨")
+                    : ("failed".equals(status) ? Labels.t("cases.s162", "실행 실패") : Labels.t("cases.s160", "실행 완료"));
+            badgeTone = "interrupted".equals(status) ? "warn" : ("failed".equals(status) ? "error" : "done");
+            if ("incomplete".equals(status)) { badgeText = Labels.t("cases.reviewIncomplete", "보완 필요"); badgeTone = "warn"; }
+        }
         add(meta, "small", badgeText).setAttribute("data-tone", badgeTone);
 
-        renderRequestBlock(item, reqSum, reqFull);
-        renderCurrentTaskBlock(item, str(ro, "task_id"), str(ro, "mode"));
+        if (!isAutoPR && !isAssessment) {
+            renderRequestBlock(item, reqSum, reqFull);
+            renderCurrentTaskBlock(item, str(ro, "task_id"), mode);
+        }
         String clean = text == null ? "" : text.trim();
         if (!clean.isEmpty()) {
-            add(item, "span", Labels.t("cases.s165", "최근 출력") + ":").className = "agent-io-kicker agent-response-label";
+            if (!isAutoPR && !isAssessment) {
+                add(item, "span", Labels.t("cases.s165", "최근 출력") + ":").className = "agent-io-kicker agent-response-label";
+            }
             String tail = markdownTail(clean, 3);
             HTMLElement tailEl = add(item, "div", "");
             tailEl.className = "agent-output-tail";

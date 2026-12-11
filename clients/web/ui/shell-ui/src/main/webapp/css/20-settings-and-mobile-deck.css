@@ -1189,6 +1189,12 @@ md-outlined-card.kcard .case-session-pill {
 .agent-output-item[data-live-run="true"] {
   border-left: 3px solid var(--md-sys-color-primary);
 }
+.agent-output-item[data-output-kind="auto_pr"] {
+  border-left: 3px solid var(--nerv-green, #22c55e);
+}
+.agent-output-item[data-output-kind="assessment"] {
+  border-left: 3px solid var(--nerv-amber, #f59e0b);
+}
 .agent-output-meta {
   display: flex;
   align-items: center;

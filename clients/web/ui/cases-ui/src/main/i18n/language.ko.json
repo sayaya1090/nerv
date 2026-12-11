@@ -304,5 +304,9 @@
   "cases.assignWorkspace": "워크스페이스 할당",
   "cases.workspaceUnassignedHint": "워크스페이스가 미지정된 케이스입니다. 워크스페이스에 할당하면 해당 워크스페이스의 케이스 목록과 릴리즈에 포함할 수 있습니다.",
   "cases.archiveResultCount": "표시 ",
-  "cases.archiveNoneYet": "아카이브된 케이스가 없습니다."
+  "cases.archiveNoneYet": "아카이브된 케이스가 없습니다.",
+  "cases.autoPrActor": "NERV 자동 PR",
+  "cases.autoPrBadge": "PR 자동 생성",
+  "cases.assessmentActor": "판정 심사 (Judge)",
+  "cases.assessmentBadge": "완료 검토"
 }

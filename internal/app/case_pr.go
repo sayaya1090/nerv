@@ -155,11 +155,11 @@ func (s *Service) deliverCasePR(
 		SessionID:      sessID,
 		Delegate:       "nerv",
 		Zone:           effectiveVisibilityZone(c.Zone, seat.Zone),
-		Mode:           "execute",
+		Mode:           "auto_pr",
 		Status:         "completed",
-		RequestSummary: title,
+		RequestSummary: "",
 		Headline:       headline,
-		Excerpt:        fmt.Sprintf("%s\nURL: %s\n브랜치: %s -> %s (커밋 %s)", headline, created.URL, remoteBranch, baseBranch, shortSHA(committedCell.HeadSHA)),
+		Excerpt:        fmt.Sprintf("%s\n제목: %s\nURL: %s\n브랜치: %s -> %s (커밋 %s)", headline, title, created.URL, remoteBranch, baseBranch, shortSHA(committedCell.HeadSHA)),
 	})
 	return created, nil
 }
