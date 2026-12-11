@@ -1071,7 +1071,7 @@
     setScanline,
     getHazardBar: getScanline,
     setHazardBar: setScanline,
-    syncPreferenceControls: applyStaticLabels,
+    syncPreferenceControls: () => { applyStaticLabels(); queueMicrotask(applyStaticLabels); },
     resolve, resolveQuick, resolveDirective, prune, deployRelease, deployReleaseStage: deployRelease, mergeReleasePRs, resolveCaseConflict, rollbackRelease, archiveRelease, archiveReleasesBatch,
     exportRetro, publishCaseReport, publishReleaseDoc,
     startReleaseTests:id=>postManagerAction("/api/releases/"+encodeURIComponent(id)+"/tests",{},{

@@ -45,6 +45,7 @@ public class Settings implements EntryPoint {
         String zoneStr = str(payload, "zone");
         String tierStr = str(payload, "deployment_tier");
         panel("settings-display", () -> renderDisplayPreferencesPanel(zoneStr, tierStr), zoneStr, tierStr);
+        Host.syncPreferenceControls();
 
         if (!str(payload, "workspace_id").isEmpty()) {
             panel("settings-ws-scope", () -> {
