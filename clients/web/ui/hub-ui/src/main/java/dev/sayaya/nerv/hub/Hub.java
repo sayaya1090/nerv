@@ -180,8 +180,14 @@ public class Hub implements EntryPoint {
             }
         }
 
-        if (selectedKey.isEmpty() || !byKey.containsKey(selectedKey)) {
-            selectedKey = pickDefaultSelection(rows);
+        String focusRef = readFocusQueryParam();
+        if (!focusRef.isEmpty()) {
+            String mapped = keyByRef.get(focusRef);
+            if (mapped != null) {
+                selectedKey = mapped;
+            }
+        } else if (!selectedKey.isEmpty() && !byKey.containsKey(selectedKey)) {
+            selectedKey = "";
         }
 
         HTMLElement shell = add(root(), "section", "");
@@ -194,8 +200,10 @@ public class Hub implements EntryPoint {
 
         HTMLElement sideHead = add(sidebar, "div", "");
         sideHead.className = "hub-wiki-side-head";
-        HTMLElement spaceTitle = add(sideHead, "div", "");
+        HTMLElement spaceTitle = add(sideHead, "button", "");
+        spaceTitle.setAttribute("type", "button");
         spaceTitle.className = "hub-wiki-space-title";
+        spaceTitle.setAttribute("title", Labels.t("hub.wikiBackHome", "전체 목록으로"));
         Icons.inline(spaceTitle, Icons.FILE_LINES);
         add(spaceTitle, "span", Labels.t("hub.wikiSpace", "산출물 위키"));
         HTMLElement sideHeadRight = add(sideHead, "div", "");
@@ -276,9 +284,18 @@ public class Hub implements EntryPoint {
         canvas.className = "hub-wiki-main";
 
         final Runnable[] refreshWiki = new Runnable[1];
+        spaceTitle.addEventListener("click", evt -> {
+            if (!selectedKey.isEmpty()) {
+                selectedKey = "";
+                refreshWiki[0].run();
+            }
+        });
         refreshWiki[0] = () -> {
             List<JSONObject> visibleRows = filterRows(rows, searchQuery, activeFilters);
-            countPill.textContent = visibleRows.size() + Labels.t("hub.s017", "건");
+            boolean hasFilterOrSearch = !searchQuery.trim().isEmpty() || !activeFilters.isEmpty();
+            countPill.textContent = hasFilterOrSearch
+                    ? (Labels.t("hub.wikiCountShown", "표시") + " " + visibleRows.size() + " / " + Labels.t("hub.wikiCountTotal", "전체") + " " + rows.size() + Labels.t("hub.s017", "건"))
+                    : (rows.size() + Labels.t("hub.s017", "건"));
 
             boolean selVisible = false;
             if (!selectedKey.isEmpty() && byKey.containsKey(selectedKey)) {
@@ -297,8 +314,8 @@ public class Hub implements EntryPoint {
                     }
                 }
             }
-            if (!selVisible && !visibleRows.isEmpty()) {
-                selectedKey = pickDefaultSelection(visibleRows);
+            if (!selVisible) {
+                selectedKey = "";
             }
 
             // Rebuild Page Tree
@@ -323,26 +340,41 @@ public class Hub implements EntryPoint {
                 });
             }
 
-            // Rebuild Document Canvas
-            canvas.innerHTML = "";
-            JSONObject activeDoc = (!visibleRows.isEmpty() && byKey.containsKey(selectedKey))
+            // Rebuild Document Canvas or Space Home
+            JSONObject activeDoc = (!selectedKey.isEmpty() && !visibleRows.isEmpty() && byKey.containsKey(selectedKey))
                     ? byKey.get(selectedKey) : null;
             if (activeDoc == null) {
-                HTMLElement emptyDoc = add(canvas, "div", "");
-                emptyDoc.className = "hub-wiki-empty-doc";
-                add(emptyDoc, "p", Labels.t("hub.s036", "필터 조건에 해당하는 산출물 없음"));
+                renderSpaceHome(canvas, rows, visibleRows, maxVerByKey, searchInput, key -> {
+                    selectedKey = key;
+                    refreshWiki[0].run();
+                    Element wikiEl = DomGlobal.document.getElementById("hub-wiki-root");
+                    if (wikiEl != null) wikiEl.scrollIntoView();
+                }, q -> {
+                    searchQuery = q;
+                    if (!q.equals(fieldValue(searchInput))) {
+                        setFieldValue(searchInput, q);
+                    }
+                    refreshWiki[0].run();
+                });
                 return;
             }
+            canvas.innerHTML = "";
             renderDocumentCanvas(canvas, activeDoc, maxVerByKey, versionsByBaseZone, keyByRef, allowDeclass, defFallbackCase, targetKey -> {
                 selectedKey = targetKey;
                 refreshWiki[0].run();
                 Element wikiEl = DomGlobal.document.getElementById("hub-wiki-root");
                 if (wikiEl != null) wikiEl.scrollIntoView();
+            }, () -> {
+                selectedKey = "";
+                refreshWiki[0].run();
             });
         };
 
         searchInput.addEventListener("input", evt -> {
             searchQuery = fieldValue(searchInput);
+            if (!searchQuery.trim().isEmpty()) {
+                selectedKey = "";
+            }
             refreshWiki[0].run();
         });
 
@@ -367,30 +399,282 @@ public class Hub implements EntryPoint {
         refreshWiki[0].run();
     }
 
-    private static String pickDefaultSelection(List<JSONObject> rows) {
-        if (rows.isEmpty()) return "";
-        for (JSONObject r : rows) {
-            if ("secure".equals(str(r, "origin_zone"))
-                    && !"true".equals(str(r, "tainted"))
-                    && !str(r, "artifact_uri").endsWith(".public")) {
-                return rowKey(r);
+    private static String readFocusQueryParam() {
+        String search = DomGlobal.window.location.search;
+        if (search == null || search.length() <= 1) return "";
+        String raw = search.startsWith("?") ? search.substring(1) : search;
+        for (String pair : raw.split("&")) {
+            int eq = pair.indexOf('=');
+            if (eq <= 0) continue;
+            if ("focus".equals(pair.substring(0, eq))) {
+                try {
+                    return URL.decodeQueryString(pair.substring(eq + 1)).trim();
+                } catch (Exception e) {
+                    return pair.substring(eq + 1).trim();
+                }
             }
         }
-        return rowKey(rows.get(0));
+        return "";
     }
 
     private static List<JSONObject> filterRows(List<JSONObject> rows, String query, Set<String> filters) {
         String q = query == null ? "" : query.trim().toLowerCase();
+        String[] tokens = q.isEmpty() ? new String[0] : q.split("\\s+");
         List<JSONObject> out = new ArrayList<>();
         for (JSONObject r : rows) {
             if (!filters.isEmpty() && !filters.contains(rowBucket(r))) continue;
-            if (!q.isEmpty()) {
-                String hay = (str(r, "title") + " " + str(r, "artifact_uri") + " " + str(r, "source_case_id") + " " + str(r, "producer_seat")).toLowerCase();
-                if (!hay.contains(q)) continue;
+            if (tokens.length > 0) {
+                String hay = (str(r, "title") + " "
+                        + str(r, "artifact_uri") + " "
+                        + str(r, "source_case_id") + " "
+                        + str(r, "producer_seat") + " "
+                        + str(r, "content")).toLowerCase();
+                boolean allMatch = true;
+                for (String tok : tokens) {
+                    if (!tok.isEmpty() && !hay.contains(tok)) {
+                        allMatch = false;
+                        break;
+                    }
+                }
+                if (!allMatch) continue;
             }
             out.add(r);
         }
         return out;
+    }
+
+    private static String extractSearchSnippet(String content, String query) {
+        if (content == null || content.trim().isEmpty()) return "";
+        String flat = content.replace('\r', ' ').replace('\n', ' ').replaceAll("\\s+", " ").trim();
+        if (flat.isEmpty()) return "";
+        String low = flat.toLowerCase();
+        String[] tokens = query == null ? new String[0] : query.trim().toLowerCase().split("\\s+");
+        int hit = -1;
+        for (String tok : tokens) {
+            if (tok.isEmpty()) continue;
+            int idx = low.indexOf(tok);
+            if (idx >= 0 && (hit < 0 || idx < hit)) hit = idx;
+        }
+        int maxLen = 160;
+        if (hit < 0) {
+            return flat.length() <= maxLen ? flat : flat.substring(0, maxLen) + "…";
+        }
+        int start = Math.max(0, hit - 45);
+        int end = Math.min(flat.length(), start + maxLen);
+        String slice = flat.substring(start, end).trim();
+        return (start > 0 ? "…" : "") + slice + (end < flat.length() ? "…" : "");
+    }
+
+    private void renderSpaceHome(
+            HTMLElement canvas,
+            List<JSONObject> allVisibleLatest,
+            List<JSONObject> visibleRows,
+            Map<String, Integer> maxVerByKey,
+            HTMLElement sidebarSearchInput,
+            java.util.function.Consumer<String> onSelectKey,
+            java.util.function.Consumer<String> onSearchChange) {
+
+        canvas.removeAttribute("data-artifact-ref");
+        canvas.removeAttribute("data-artifact-title");
+        Host.setContextFocus("", "", "");
+
+        Element existingHome = canvas.querySelector("#hub-wiki-home");
+        HTMLElement homeRoot;
+        HTMLElement homeSearch;
+        HTMLElement homeCount;
+        HTMLElement resultsHost;
+
+        if (existingHome != null) {
+            homeRoot = (HTMLElement) existingHome;
+            homeSearch = (HTMLElement) homeRoot.querySelector("#hub-home-search");
+            homeCount = (HTMLElement) homeRoot.querySelector(".hub-home-count");
+            resultsHost = (HTMLElement) homeRoot.querySelector("#hub-home-results");
+            if (homeSearch != null && !searchQuery.equals(fieldValue(homeSearch))) {
+                setFieldValue(homeSearch, searchQuery);
+            }
+        } else {
+            canvas.innerHTML = "";
+            homeRoot = add(canvas, "section", "");
+            homeRoot.id = "hub-wiki-home";
+            homeRoot.className = "hub-wiki-home";
+
+            HTMLElement head = add(homeRoot, "header", "");
+            head.className = "hub-home-head";
+            HTMLElement headText = add(head, "div", "");
+            add(headText, "h2", Labels.t("hub.wikiSpace", "산출물 위키")).className = "hub-home-title";
+            add(headText, "p", Labels.t("hub.wikiHomeSubtitle", "폴더별 계층 구조와 최신 정본 문서를 한눈에 탐색하고 본문 내용까지 통합 검색합니다.")).className = "panel-sub";
+            homeCount = add(head, "span", "");
+            homeCount.className = "hub-home-count";
+
+            HTMLElement searchBar = add(homeRoot, "div", "");
+            searchBar.className = "hub-home-search-bar";
+            homeSearch = add(searchBar, "md-outlined-text-field", "");
+            homeSearch.id = "hub-home-search";
+            homeSearch.setAttribute("type", "search");
+            homeSearch.className = "hub-home-search";
+            String ph = Labels.t("hub.wikiHomeSearchPlaceholder", "제목, 경로, 케이스 ID, 마크다운 본문 검색...");
+            homeSearch.setAttribute("label", ph);
+            homeSearch.setAttribute("placeholder", ph);
+            homeSearch.setAttribute("aria-label", ph);
+            Icons.slot(homeSearch, "leading-icon", Icons.MAGNIFYING_GLASS);
+            if (!searchQuery.isEmpty()) setFieldValue(homeSearch, searchQuery);
+            final HTMLElement hsRef = homeSearch;
+            homeSearch.addEventListener("input", evt -> onSearchChange.accept(fieldValue(hsRef)));
+
+            resultsHost = add(homeRoot, "div", "");
+            resultsHost.id = "hub-home-results";
+            resultsHost.className = "hub-home-results";
+        }
+
+        if (homeCount != null) {
+            homeCount.textContent = Labels.t("hub.wikiCountShown", "표시") + " " + visibleRows.size()
+                    + " / " + Labels.t("hub.wikiCountTotal", "전체") + " " + allVisibleLatest.size() + Labels.t("hub.s017", "건");
+        }
+        if (resultsHost == null) return;
+        resultsHost.innerHTML = "";
+
+        if (visibleRows.isEmpty()) {
+            HTMLElement emptyWrap = add(resultsHost, "div", "");
+            emptyWrap.className = "hub-wiki-empty-doc";
+            add(emptyWrap, "p", Labels.t("hub.s036", "필터 조건에 해당하는 산출물 없음"));
+            return;
+        }
+
+        // When user typed a search query, render flat full-text search results with matched body snippets.
+        if (!searchQuery.trim().isEmpty()) {
+            add(resultsHost, "h3", Labels.t("hub.wikiSearchResults", "검색 결과") + " (" + visibleRows.size() + ")").className = "hub-home-section-title";
+            HTMLElement list = add(resultsHost, "div", "");
+            list.className = "hub-search-results";
+            for (JSONObject doc : visibleRows) {
+                String key = rowKey(doc);
+                String uri = str(doc, "artifact_uri");
+                String ver = str(doc, "version");
+                String originZone = str(doc, "origin_zone");
+                Integer maxV = maxVerByKey.get(uri + "|" + originZone);
+                boolean isLatest = maxV == null || parseVer(ver) == maxV;
+                String title = str(doc, "title").trim();
+                if (title.isEmpty()) title = uri;
+
+                HTMLElement item = add(list, "button", "");
+                item.setAttribute("type", "button");
+                item.className = "hub-search-result-card";
+                item.setAttribute("data-artifact-ref", uri + "@v" + ver);
+
+                HTMLElement top = add(item, "div", "");
+                top.className = "hub-search-result-head";
+                add(top, "span", title).className = "hub-search-result-title";
+                add(top, "span", rowBadge(doc, isLatest)).className = "badge " + rowTone(doc, isLatest);
+
+                HTMLElement meta = add(item, "div", "");
+                meta.className = "hub-search-result-meta";
+                add(meta, "code", uri + " @v" + ver);
+                String cid = str(doc, "source_case_id").trim();
+                if (!cid.isEmpty()) add(meta, "span", cid).className = "badge neutral";
+                String seat = str(doc, "producer_seat").trim();
+                if (!seat.isEmpty()) add(meta, "span", seat).className = "hub-search-result-seat";
+
+                String snippet = extractSearchSnippet(str(doc, "content"), searchQuery);
+                if (!snippet.isEmpty()) {
+                    add(item, "p", snippet).className = "hub-search-snippet";
+                }
+                item.addEventListener("click", evt -> onSelectKey.accept(key));
+            }
+            return;
+        }
+
+        // Default Space Home: Folder-grouped hierarchy cards
+        TreeNode rootNode = buildTree(visibleRows);
+        HTMLElement grid = add(resultsHost, "div", "");
+        grid.className = "hub-home-grid";
+
+        for (TreeNode folder : rootNode.children.values()) {
+            renderHomeFolderCard(grid, formatFolderName(folder.name), folder.path, folder, maxVerByKey, onSelectKey);
+        }
+        if (!rootNode.docs.isEmpty()) {
+            TreeNode rootOnly = new TreeNode("", "");
+            rootOnly.docs.addAll(rootNode.docs);
+            renderHomeFolderCard(grid, Labels.t("hub.wikiRootFolder", "일반 문서"), "", rootOnly, maxVerByKey, onSelectKey);
+        }
+    }
+
+    private void renderHomeFolderCard(
+            HTMLElement grid,
+            String folderTitle,
+            String folderPath,
+            TreeNode folderNode,
+            Map<String, Integer> maxVerByKey,
+            java.util.function.Consumer<String> onSelectKey) {
+
+        HTMLElement card = add(grid, "md-outlined-card", "");
+        card.className = "hub-home-folder-card";
+        HTMLElement inner = add(card, "div", "");
+        inner.className = "hub-home-folder-inner";
+
+        HTMLElement head = add(inner, "div", "");
+        head.className = "hub-home-folder-head";
+        HTMLElement titleWrap = add(head, "div", "");
+        titleWrap.className = "hub-home-folder-title-wrap";
+        Icons.inline(titleWrap, Icons.FOLDER_OPEN);
+        add(titleWrap, "h3", folderTitle).className = "hub-home-folder-title";
+        if (!folderPath.isEmpty()) {
+            add(titleWrap, "code", folderPath + "/").className = "hub-home-folder-path";
+        }
+        add(head, "span", folderNode.totalDocs() + Labels.t("hub.s017", "건")).className = "badge neutral";
+
+        HTMLElement docList = add(inner, "div", "");
+        docList.className = "hub-home-doc-list";
+        appendHomeFolderDocs(docList, folderNode, "", maxVerByKey, onSelectKey);
+    }
+
+    private void appendHomeFolderDocs(
+            HTMLElement docList,
+            TreeNode node,
+            String relPrefix,
+            Map<String, Integer> maxVerByKey,
+            java.util.function.Consumer<String> onSelectKey) {
+
+        for (JSONObject doc : node.docs) {
+            String key = rowKey(doc);
+            String uri = str(doc, "artifact_uri");
+            String ver = str(doc, "version");
+            String originZone = str(doc, "origin_zone");
+            Integer maxV = maxVerByKey.get(uri + "|" + originZone);
+            boolean isLatest = maxV == null || parseVer(ver) == maxV;
+            String tone = rowTone(doc, isLatest);
+            String title = str(doc, "title").trim();
+            if (title.isEmpty()) {
+                int slash = uri.lastIndexOf('/');
+                title = slash >= 0 ? uri.substring(slash + 1) : uri;
+            }
+            int derivedCnt = values(doc, "derived_from").size();
+
+            HTMLElement rowBtn = add(docList, "button", "");
+            rowBtn.setAttribute("type", "button");
+            rowBtn.className = "hub-home-doc-row";
+            rowBtn.setAttribute("data-artifact-ref", uri + "@v" + ver);
+
+            HTMLElement dot = add(rowBtn, "span", "");
+            dot.className = "hub-wiki-dot tone-" + tone;
+            HTMLElement textWrap = add(rowBtn, "span", "");
+            textWrap.className = "hub-home-doc-text";
+            if (!relPrefix.isEmpty()) {
+                add(textWrap, "span", relPrefix + " / ").className = "hub-home-doc-prefix";
+            }
+            add(textWrap, "span", title).className = "hub-home-doc-title";
+
+            HTMLElement right = add(rowBtn, "span", "");
+            right.className = "hub-home-doc-right";
+            if (derivedCnt > 0) {
+                add(right, "span", Labels.t("hub.wikiDerivedCount", "파생") + " " + derivedCnt).className = "hub-home-derived-chip";
+            }
+            add(right, "span", "v" + ver).className = "hub-wiki-item-ver";
+
+            rowBtn.addEventListener("click", evt -> onSelectKey.accept(key));
+        }
+        for (TreeNode child : node.children.values()) {
+            String nextPrefix = relPrefix.isEmpty() ? child.name : (relPrefix + "/" + child.name);
+            appendHomeFolderDocs(docList, child, nextPrefix, maxVerByKey, onSelectKey);
+        }
     }
 
     private static TreeNode buildTree(List<JSONObject> rows) {
@@ -448,6 +732,7 @@ public class Hub implements EntryPoint {
     }
 
     private static String formatFolderName(String raw) {
+        if ("docs".equals(raw)) return Labels.t("hub.folder.docs", "개발 문서");
         if ("releases".equals(raw)) return Labels.t("hub.folder.releases", "릴리즈");
         if ("specs".equals(raw)) return Labels.t("hub.folder.specs", "설계·명세");
         if ("services".equals(raw)) return Labels.t("hub.folder.services", "서비스");
@@ -500,7 +785,8 @@ public class Hub implements EntryPoint {
             Map<String, String> keyByRef,
             boolean allowDeclass,
             String fallbackCaseId,
-            java.util.function.Consumer<String> onSelectKey) {
+            java.util.function.Consumer<String> onSelectKey,
+            Runnable onBackHome) {
 
         String uri = str(row, "artifact_uri");
         String ver = str(row, "version");
@@ -526,7 +812,15 @@ public class Hub implements EntryPoint {
 
         HTMLElement crumb = add(topBar, "div", "");
         crumb.className = "hub-wiki-breadcrumb";
-        add(crumb, "span", Labels.t("hub.wikiSpace", "산출물 위키")).className = "hub-wiki-crumb-root";
+        HTMLElement backBtn = add(crumb, "md-text-button", Labels.t("hub.wikiBackHome", "전체 목록으로"));
+        backBtn.id = "hub-back-home-btn";
+        backBtn.className = "hub-back-home-btn";
+        Icons.slot(backBtn, "icon", Icons.ARROW_LEFT);
+        backBtn.addEventListener("click", evt -> onBackHome.run());
+        HTMLElement rootCrumb = add(crumb, "button", Labels.t("hub.wikiSpace", "산출물 위키"));
+        rootCrumb.setAttribute("type", "button");
+        rootCrumb.className = "hub-wiki-crumb-root is-clickable";
+        rootCrumb.addEventListener("click", evt -> onBackHome.run());
         for (String seg : uri.split("/")) {
             String s = seg.trim();
             if (s.isEmpty()) continue;
