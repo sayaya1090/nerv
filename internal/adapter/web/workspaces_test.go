@@ -961,3 +961,130 @@ func TestWorkspaceDockUIGuideStreamIsolation(t *testing.T) {
 		t.Fatalf("expected bob ticket to receive own private dock.ui_guide frame")
 	}
 }
+
+func TestWorkspaceReleaseCIAndAdvancedCaseRoutes(t *testing.T) {
+	ctx := t.Context()
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := app.NewService(st, nil)
+	svc.WithWorkspaces(map[string]workspace.Workspace{
+		"alpha": {ID: "alpha", Name: "Alpha", Connectors: []string{"gh-alpha"}},
+		"beta":  {ID: "beta", Name: "Beta", Connectors: []string{"gh-beta"}},
+	})
+	s, err := NewServer(svc, st, Config{SessionToken: "mgr-tok", UserFile: filepath.Join(t.TempDir(), "users.json")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	cAlpha, err := svc.OpenCaseWithOptions(ctx, app.OpenCaseOptions{
+		ID: "CASE-ALPHA-1", Goal: "alpha case", Zone: zone.Secure, WorkspaceID: "alpha", MaxMinutes: 10, MaxCostUSD: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	relAlpha := delivery.Release{
+		WorkspaceID:  "alpha",
+		Zone:         zone.Secure,
+		ReleaseID:    "REL-ALPHA-1",
+		Version:      "v1.0.0",
+		Title:        "Alpha Release",
+		TestSchedule: []delivery.TestMilestone{{MilestoneID: "check", Status: delivery.MilestonePending}},
+		Deployment:   delivery.DeploymentPlan{RollbackRef: "v0.9.0", CandidateSHA: "abcdef1234", Environment: delivery.EnvStaging},
+	}
+	if _, err := svc.PlanRelease(ctx, relAlpha); err != nil {
+		t.Fatal(err)
+	}
+
+	makeSession := func(sub string, roles map[string]string) string {
+		t.Helper()
+		g := userGrant{Issuer: localIssuer, Subject: sub, Role: "member", Scope: zone.Secure, WorkspaceRoles: roles}
+		if err := s.users.update(g, false); err != nil {
+			t.Fatal(err)
+		}
+		s.users.mu.Lock()
+		tok, err := s.users.sessionLocked(ctx, g, time.Now().Add(time.Hour))
+		s.users.mu.Unlock()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tok
+	}
+	opTok := makeSession("ws-operator", map[string]string{"alpha": "operator", "beta": "operator"})
+	viewerTok := makeSession("ws-viewer", map[string]string{"alpha": "viewer"})
+
+	doReq := func(tok, ws, method, path, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, "https://localhost"+path, strings.NewReader(body))
+		req.Header.Set("Origin", "https://localhost")
+		req.Header.Set("X-Nerv-Workspace", ws)
+		req.AddCookie(&http.Cookie{Name: "nerv_sso", Value: tok})
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, req)
+		return w
+	}
+
+	// 1. GET /api/releases/ci works for both viewer and operator without 403.
+	for _, tc := range []struct {
+		name string
+		tok  string
+	}{
+		{"viewer", viewerTok},
+		{"operator", opTok},
+	} {
+		w := doReq(tc.tok, "alpha", http.MethodGet, "/api/releases/ci?zone=secure", "")
+		if w.Code != http.StatusOK {
+			t.Fatalf("GET /api/releases/ci (%s): want 200, got %d %s", tc.name, w.Code, w.Body.String())
+		}
+		var body map[string]any
+		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+			t.Fatalf("GET /api/releases/ci (%s) invalid JSON: %v", tc.name, err)
+		}
+		if body["zone"] != "secure" {
+			t.Fatalf("GET /api/releases/ci (%s): unexpected body %+v", tc.name, body)
+		}
+	}
+
+	// 2. POST /api/releases/{releaseID}/docs:
+	// viewer -> 403, cross-workspace operator -> 404, owning workspace operator -> reaches handler (not 403/404).
+	if w := doReq(viewerTok, "alpha", http.MethodPost, "/api/releases/"+relAlpha.ReleaseID+"/docs", `{}`); w.Code != http.StatusForbidden {
+		t.Fatalf("viewer POST /api/releases/{id}/docs: want 403, got %d %s", w.Code, w.Body.String())
+	}
+	if w := doReq(opTok, "beta", http.MethodPost, "/api/releases/"+relAlpha.ReleaseID+"/docs", `{}`); w.Code != http.StatusNotFound {
+		t.Fatalf("cross-workspace POST /api/releases/{id}/docs: want 404, got %d %s", w.Code, w.Body.String())
+	}
+	if w := doReq(opTok, "alpha", http.MethodPost, "/api/releases/"+relAlpha.ReleaseID+"/docs", `{}`); w.Code == http.StatusForbidden || w.Code == http.StatusNotFound {
+		t.Fatalf("alpha operator POST /api/releases/{id}/docs should reach handler, got %d %s", w.Code, w.Body.String())
+	}
+
+	// 3. Advanced case mutation endpoints:
+	// viewer -> 403, cross-workspace operator -> 404, owning workspace operator -> reaches handler (not 403/404).
+	caseEndpoints := []struct {
+		suffix string
+		body   string
+	}{
+		{"/docs", `{"provider":"obsidian","vault":"notes","file":"spec.md"}`},
+		{"/retro", `{"provider":"obsidian"}`},
+		{"/resolve-conflict", `{}`},
+		{"/pact/submit", `{"pact":{"pact_id":"PACT-1"}}`},
+		{"/pact/ratify", `{}`},
+	}
+	for _, ep := range caseEndpoints {
+		path := "/api/cases/" + cAlpha.ID + ep.suffix
+		if w := doReq(viewerTok, "alpha", http.MethodPost, path, ep.body); w.Code != http.StatusForbidden {
+			t.Fatalf("viewer POST %s: want 403, got %d %s", path, w.Code, w.Body.String())
+		}
+		if w := doReq(opTok, "beta", http.MethodPost, path, ep.body); w.Code != http.StatusNotFound {
+			t.Fatalf("cross-workspace POST %s: want 404, got %d %s", path, w.Code, w.Body.String())
+		}
+		w := doReq(opTok, "alpha", http.MethodPost, path, ep.body)
+		if w.Code == http.StatusForbidden && strings.Contains(w.Body.String(), "action unavailable for this workspace role") {
+			t.Fatalf("alpha operator POST %s unexpectedly blocked by workspace role guard: %d %s", path, w.Code, w.Body.String())
+		}
+		if w.Code == http.StatusNotFound {
+			t.Fatalf("alpha operator POST %s unexpectedly returned 404: %s", path, w.Body.String())
+		}
+	}
+}

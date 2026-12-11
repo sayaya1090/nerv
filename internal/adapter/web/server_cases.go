@@ -634,6 +634,9 @@ func (s *Server) handleAttachCaseDoc(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "missing caseID")
 		return
 	}
+	if !s.allowCaseWork(w, r, caseID) {
+		return
+	}
 	var req struct {
 		Provider   string `json:"provider"`
 		DecisionID string `json:"decision_id,omitempty"`
@@ -669,6 +672,9 @@ func (s *Server) handleExportCaseRetro(w http.ResponseWriter, r *http.Request) {
 	caseID := strings.TrimSpace(r.PathValue("caseID"))
 	if caseID == "" {
 		writeJSONError(w, http.StatusBadRequest, "missing caseID")
+		return
+	}
+	if !s.allowCaseWork(w, r, caseID) {
 		return
 	}
 	var req struct {
@@ -1576,6 +1582,9 @@ func (s *Server) handleSubmitCasePact(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "missing caseID")
 		return
 	}
+	if !s.allowCaseWork(w, r, caseID) {
+		return
+	}
 	var req struct {
 		Pact       pact.Pact `json:"pact"`
 		DecisionID string    `json:"decision_id,omitempty"`
@@ -1607,6 +1616,9 @@ func (s *Server) handleRatifyCasePact(w http.ResponseWriter, r *http.Request) {
 	caseID := strings.TrimSpace(r.PathValue("caseID"))
 	if caseID == "" {
 		writeJSONError(w, http.StatusBadRequest, "missing caseID")
+		return
+	}
+	if !s.allowCaseWork(w, r, caseID) {
 		return
 	}
 	var req struct {

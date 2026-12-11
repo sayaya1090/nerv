@@ -76,6 +76,8 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 		return
 	case r.Method == "GET" && r.URL.Path == "/api/releases":
 		s.serveWorkspaceReleases(w, r, wc)
+	case r.Method == "GET" && r.URL.Path == "/api/releases/ci":
+		s.serveWorkspaceReleasesCI(w, r, wc)
 	case s.serveWorkspaceProjects(w, r, wc):
 		return
 	case r.Method == "PUT" && r.URL.Path == "/api/workspace/membership" && wc.isAdmin() && s.users != nil:
