@@ -9,6 +9,7 @@ import com.google.gwt.http.client.URL;
 import com.google.gwt.json.client.JSONArray;
 import com.google.gwt.json.client.JSONBoolean;
 import com.google.gwt.json.client.JSONObject;
+import com.google.gwt.json.client.JSONParser;
 import com.google.gwt.json.client.JSONString;
 import com.google.gwt.json.client.JSONValue;
 import dev.sayaya.nerv.bridge.Host;
@@ -303,7 +304,9 @@ final class CaseAdvancedOpsPanel {
         taskListHeader.className = "pact-tasks-head";
         add(taskListHeader, "strong", Labels.t("cases.pactTasksTitle", "실행 작업"));
         HTMLElement taskListWrap = add(box, "div", "");
+        taskListWrap.id = "pact-tasks-list";
         taskListWrap.className = "pact-tasks-list";
+        taskListWrap.setAttribute("data-guide-json", "true");
 
         // Raw JSON textarea kept behind a collapsible toggle for power users & automation compatibility.
         HTMLElement rawBox = add(box, "div", "");
@@ -383,10 +386,12 @@ final class CaseAdvancedOpsPanel {
                 tGrid.className = "form-grid";
 
                 HTMLElement tidInput = host.textField(tGrid, Labels.t("cases.pactTaskId", "작업 ID"), "t" + (ti + 1) + "_impl", Icons.CODE_BRANCH);
+                tidInput.classList.add("pact-task-id");
                 setFieldValue(tidInput, str(td, "task_id"));
                 tidInput.addEventListener("input", evt -> { td.put("task_id", new JSONString(fieldValue(tidInput).trim())); syncVisualToJson.run(); });
 
                 HTMLElement tSeatSelect = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
+                tSeatSelect.className = "pact-task-seat";
                 tSeatSelect.setAttribute("label", Labels.t("cases.pactTaskSeat", "담당 에이전트"));
                 String curSeatVal = str(td, "seat");
                 if (compatibleSeats.isEmpty()) {
@@ -413,6 +418,7 @@ final class CaseAdvancedOpsPanel {
                 tGrid.appendChild(tSeatSelect);
 
                 HTMLElement tClassSelect = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
+                tClassSelect.className = "pact-task-class";
                 tClassSelect.setAttribute("label", Labels.t("cases.pactTaskClass", "작업 유형"));
                 String curCls = str(td, "task_class");
                 host.appendSelectOption(tClassSelect, "patch_small", Labels.t("cases.pactClsPatch", "소규모 패치 (patch_small)"), "patch_small".equals(curCls) || curCls.isEmpty());
@@ -423,6 +429,7 @@ final class CaseAdvancedOpsPanel {
                 tGrid.appendChild(tClassSelect);
 
                 HTMLElement tModeSelect = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
+                tModeSelect.className = "pact-task-mode";
                 tModeSelect.setAttribute("label", Labels.t("cases.pactTaskMode", "실행 모드"));
                 String curMode = str(td, "mode");
                 host.appendSelectOption(tModeSelect, "cell_execute", Labels.t("cases.pactModeExec", "격리 코드 수정 (cell_execute)"), !"read_only".equals(curMode));
@@ -431,16 +438,19 @@ final class CaseAdvancedOpsPanel {
                 tGrid.appendChild(tModeSelect);
 
                 HTMLElement tMinInput = host.textField(tGrid, Labels.t("cases.pactTaskMin", "시간 한도 (분)"), "15", Icons.CLOCK);
+                tMinInput.classList.add("pact-task-min");
                 tMinInput.setAttribute("type", "number");
                 setFieldValue(tMinInput, str(td, "max_minutes").isEmpty() ? "15" : str(td, "max_minutes"));
                 tMinInput.addEventListener("input", evt -> { td.put("max_minutes", new JSONString(fieldValue(tMinInput).trim())); syncVisualToJson.run(); });
 
                 HTMLElement tRunnerInput = host.textField(tGrid, Labels.t("cases.pactTaskVerify", "검증 러너 (선택)"), "go-test", Icons.CIRCLE_CHECK_SOLID);
+                tRunnerInput.classList.add("pact-task-runner");
                 setFieldValue(tRunnerInput, str(td, "verify_runner"));
                 tRunnerInput.addEventListener("input", evt -> { td.put("verify_runner", new JSONString(fieldValue(tRunnerInput).trim())); syncVisualToJson.run(); });
 
                 HTMLElement tNonGoalsInput = host.textField(tGrid, Labels.t("cases.pactTaskNonGoals", "금지 사항 (쉼표 구분)"), "비호환 스키마 변경 금지", Icons.BAN);
                 tNonGoalsInput.classList.add("form-span-full");
+                tNonGoalsInput.classList.add("pact-task-non-goals");
                 setFieldValue(tNonGoalsInput, str(td, "non_goals"));
                 tNonGoalsInput.addEventListener("input", evt -> { td.put("non_goals", new JSONString(fieldValue(tNonGoalsInput))); syncVisualToJson.run(); });
 
@@ -457,6 +467,75 @@ final class CaseAdvancedOpsPanel {
                 }
             }
         };
+
+        taskListWrap.addEventListener("nerv-guide-fill", evt -> {
+            String rawJson = taskListWrap.getAttribute("data-guide-value");
+            if (rawJson == null || rawJson.trim().isEmpty()) return;
+            try {
+                JSONValue parsed = JSONParser.parseStrict(rawJson.trim());
+                JSONArray arr = parsed == null ? null : parsed.isArray();
+                if (arr == null || arr.size() == 0) return;
+                List<JSONObject> nextTasks = new ArrayList<>();
+                for (int i = 0; i < arr.size(); i++) {
+                    JSONObject item = arr.get(i) == null ? null : arr.get(i).isObject();
+                    if (item == null) continue;
+                    JSONObject nt = new JSONObject();
+                    String tid = str(item, "task_id").trim();
+                    if (tid.isEmpty()) tid = "t" + (nextTasks.size() + 1) + "_impl";
+                    String tcls = str(item, "task_class").trim();
+                    if (tcls.isEmpty()) tcls = "patch_small";
+                    String tseat = str(item, "seat").trim();
+                    if (tseat.isEmpty()) tseat = defaultSeat;
+                    String tdel = str(item, "delegate").trim();
+                    if (tdel.isEmpty()) {
+                        for (JSONObject st : compatibleSeats) {
+                            if (tseat.equals(str(st, "seat_id"))) {
+                                tdel = str(st, "delegate");
+                                break;
+                            }
+                        }
+                        if (tdel.isEmpty()) tdel = defaultDel;
+                    }
+                    String tmode = str(item, "mode").trim();
+                    if (tmode.isEmpty()) tmode = str(item, "execution_mode").trim();
+                    if (tmode.isEmpty()) tmode = "cell_execute";
+                    String tmin = str(item, "max_minutes").trim();
+                    if (tmin.isEmpty()) tmin = "15";
+                    String tretry = str(item, "max_retries").trim();
+                    if (tretry.isEmpty()) tretry = "1";
+                    String trunner = str(item, "verify_runner").trim();
+                    String tng = str(item, "non_goals");
+                    if (tng.isEmpty() && item.get("non_goals") != null && item.get("non_goals").isArray() != null) {
+                        JSONArray ngArr = item.get("non_goals").isArray();
+                        List<String> ngParts = new ArrayList<>();
+                        for (int j = 0; j < ngArr.size(); j++) {
+                            if (ngArr.get(j) != null && ngArr.get(j).isString() != null) {
+                                String s = ngArr.get(j).isString().stringValue().trim();
+                                if (!s.isEmpty()) ngParts.add(s);
+                            }
+                        }
+                        tng = String.join(", ", ngParts);
+                    }
+                    nt.put("task_id", new JSONString(tid));
+                    nt.put("task_class", new JSONString(tcls));
+                    nt.put("seat", new JSONString(tseat));
+                    nt.put("delegate", new JSONString(tdel));
+                    nt.put("mode", new JSONString(tmode));
+                    nt.put("max_minutes", new JSONString(tmin));
+                    nt.put("max_retries", new JSONString(tretry));
+                    nt.put("verify_runner", new JSONString(trunner));
+                    nt.put("non_goals", new JSONString(tng));
+                    nt.put("allow_protected_paths", JSONBoolean.getInstance(bool(item, "allow_protected_paths")));
+                    nextTasks.add(nt);
+                }
+                if (!nextTasks.isEmpty()) {
+                    draftTasks.clear();
+                    draftTasks.addAll(nextTasks);
+                    renderTaskCards[0].run();
+                    syncVisualToJson.run();
+                }
+            } catch (Exception ignored) {}
+        });
 
         actionWithIcon(taskListHeader, Labels.t("cases.pactTaskAdd", "작업 추가"), () -> {
             JSONObject nt = new JSONObject();
