@@ -184,13 +184,18 @@ func isWorkspaceCaseMutationPattern(pattern string) bool {
 	case "POST /api/cases",
 		"POST /api/cases/archive-completed",
 		"POST /api/cases/{caseID}/solve",
+		"POST /api/cases/{caseID}/resolve-conflict",
 		"POST /api/cases/{caseID}/steer",
 		"POST /api/cases/{caseID}/archive",
 		"POST /api/cases/{caseID}/protected-paths/request",
 		"POST /api/cases/{caseID}/steps",
 		"POST /api/cases/{caseID}/plan-steps",
 		"POST /api/cases/{caseID}/investigate",
-		"POST /api/cases/{caseID}/run":
+		"POST /api/cases/{caseID}/pact/submit",
+		"POST /api/cases/{caseID}/pact/ratify",
+		"POST /api/cases/{caseID}/run",
+		"POST /api/cases/{caseID}/docs",
+		"POST /api/cases/{caseID}/retro":
 		return true
 	default:
 		return false
@@ -208,6 +213,7 @@ func isWorkspaceReleaseMutationPattern(pattern string) bool {
 		"POST /api/releases/{releaseID}/merge-prs",
 		"POST /api/releases/{releaseID}/rollback",
 		"POST /api/releases/{releaseID}/archive",
+		"POST /api/releases/{releaseID}/docs",
 		"PATCH /api/releases/{releaseID}":
 		return true
 	default:
@@ -620,6 +626,35 @@ func (s *Server) serveWorkspaceHub(w http.ResponseWriter, r *http.Request, wc wo
 	default:
 		return false
 	}
+}
+
+func (s *Server) serveWorkspaceReleasesCI(w http.ResponseWriter, r *http.Request, wc workspaceRequestContext) {
+	z := wc.zone
+	if reconciled, _ := s.svc.ReconcileAllScriptReceipts(r.Context()); len(reconciled) > 0 {
+		s.notifyReleaseCI(zone.Secure)
+		if z == zone.Open {
+			s.notifyReleaseCI(zone.Open)
+		}
+	}
+	allowedConns := map[string]bool{}
+	if ws, ok := s.svc.Workspace(wc.current.ID); ok {
+		for _, cname := range ws.Connectors {
+			if trimmed := strings.TrimSpace(cname); trimmed != "" {
+				allowedConns[trimmed] = true
+			}
+		}
+	}
+	allReports := s.svc.ListConnectorCIReports(r.Context(), z)
+	filtered := make([]delivery.ReleaseCIReport, 0, len(allReports))
+	for _, rep := range allReports {
+		if allowedConns[strings.TrimSpace(rep.Connector)] {
+			filtered = append(filtered, rep)
+		}
+	}
+	writeNoStoreJSON(w, http.StatusOK, map[string]any{
+		"zone":         z,
+		"connector_ci": filtered,
+	})
 }
 
 func (s *Server) serveWorkspaceReleases(w http.ResponseWriter, r *http.Request, wc workspaceRequestContext) {
