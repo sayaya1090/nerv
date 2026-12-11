@@ -283,7 +283,7 @@ final class IssueTriagePanel {
                     cGrid.className = "form-grid";
 
                     HTMLElement seatSelect = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
-                    seatSelect.className = "close-issue-seat";
+                    seatSelect.className = "close-issue-seat issue-close-seat";
                     seatSelect.setAttribute("label", Labels.t("cases.s113", "댓글 작성 좌석 (선택)"));
                     Icons.slot(seatSelect, "leading-icon", Icons.USERS);
                     List<JSONObject> matchingSeats = new ArrayList<>();
@@ -299,7 +299,7 @@ final class IssueTriagePanel {
                     cGrid.appendChild(seatSelect);
 
                     HTMLElement resSelect = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
-                    resSelect.className = "close-issue-resolution";
+                    resSelect.className = "close-issue-resolution issue-close-resolution";
                     resSelect.setAttribute("label", Labels.t("cases.s115", "종결 사유 구분"));
                     Icons.slot(resSelect, "leading-icon", Icons.SHIELD_CHECK);
                     boolean canMarkCompleted = (!activeCase.isEmpty() && verifiedCaseIds.contains(activeCase)) || bool(iss, "externally_verified");
@@ -313,6 +313,7 @@ final class IssueTriagePanel {
                     HTMLElement commentInput = host.textField(cGrid, Labels.t("cases.s119", "종결 안내 댓글 (선택 - 비워두면 에이전트가 자동 작성)"), "", Icons.COMMENT_QUESTION);
                     commentInput.classList.add("form-span-full");
                     commentInput.classList.add("close-issue-comment");
+                    commentInput.classList.add("issue-close-comment");
 
                     final HTMLElement pushExtCb;
                     if (!extRef.isEmpty()) {

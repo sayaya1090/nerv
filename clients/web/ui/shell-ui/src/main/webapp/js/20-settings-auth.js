@@ -53,6 +53,7 @@
       box.replaceChildren();
       for(const ws of spaces) {
         const select=document.createElement("md-outlined-select");
+        select.className="user-workspace-role-select";
         select.setAttribute("label", ws.name);
         select.dataset.workspace=ws.workspace_id;
         const curVal=selected[ws.workspace_id]||"";
@@ -255,7 +256,9 @@
       if(!form || !role || !scope || !subject || !type)return;
       if(!form.dataset.bound){
         form.dataset.bound="1";
+        role.addEventListener("input", setScope);
         role.addEventListener("change", setScope);
+        scope.addEventListener("input", setScope);
         scope.addEventListener("change", setScope);
         form.onsubmit=async e=>{
           e.preventDefault();

@@ -3324,6 +3324,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       box.replaceChildren();
       for(const ws of spaces) {
         const select=document.createElement("md-outlined-select");
+        select.className="user-workspace-role-select";
         select.setAttribute("label", ws.name);
         select.dataset.workspace=ws.workspace_id;
         const curVal=selected[ws.workspace_id]||"";
@@ -3526,7 +3527,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       if(!form || !role || !scope || !subject || !type)return;
       if(!form.dataset.bound){
         form.dataset.bound="1";
+        role.addEventListener("input", setScope);
         role.addEventListener("change", setScope);
+        scope.addEventListener("input", setScope);
         scope.addEventListener("change", setScope);
         form.onsubmit=async e=>{
           e.preventDefault();
@@ -4511,15 +4514,35 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       await Promise.race([Promise.resolve(go("/releases/new")).catch(() => {}), new Promise(r => setTimeout(r, 5000))]);
       await new Promise(r => setTimeout(r, 120));
     }
-    // Wait for async workspace/user chip sets on /settings to finish hydrating before filling
-    if (/^#(workspace-|seat-owners)/.test(selector) && appPath() === "/settings") {
+    // Automatically navigate to /seats and open seat-switch-box when filling a specific seat card
+    const seatCardMatch = selector.match(/\[data-seat-card=["']?([^"'\]]+)["']?\]/);
+    if (seatCardMatch) {
+      if (!appPath().startsWith("/seats")) {
+        await Promise.race([Promise.resolve(go("/seats")).catch(() => {}), new Promise(r => setTimeout(r, 5000))]);
+        await new Promise(r => setTimeout(r, 120));
+      }
+      const cardStart = Date.now();
+      while (Date.now() - cardStart < 2500) {
+        const card = document.querySelector(`[data-seat-card="${seatCardMatch[1]}"]`);
+        if (card) {
+          const editBox = card.querySelector("details.seat-switch-box");
+          if (editBox && !editBox.open) editBox.open = true;
+          break;
+        }
+        await new Promise(r => setTimeout(r, 80));
+      }
+    }
+    // Wait for async workspace/user chip sets and workspace-role selects on /settings to finish hydrating before filling
+    if (/^#(workspace-|seat-owners|user-workspaces)/.test(selector) && appPath() === "/settings") {
       const start = Date.now();
       while (Date.now() - start < 2500) {
         const seatsBox = $("workspace-seats");
         const reposBox = $("workspace-repos");
+        const userWsBox = $("user-workspaces");
         const ready =
           (seatsBox && seatsBox.querySelector("md-filter-chip, .panel-sub")) ||
-          (reposBox && reposBox.querySelector("md-filter-chip, .panel-sub"));
+          (reposBox && reposBox.querySelector("md-filter-chip, .panel-sub")) ||
+          (userWsBox && userWsBox.querySelector("md-outlined-select[data-workspace], select[data-workspace]"));
         if (ready) break;
         await new Promise(r => setTimeout(r, 100));
       }
@@ -4528,11 +4551,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
 
   function fillFieldPriority(selector) {
     const s = String(selector || "").toLowerCase();
-    if (/archetype|provider|project|proj-repo|new-rel-project|add-int-provider|user-type|rel-case-chips/.test(s)) return 0;
+    if (/archetype|provider|delegate|seat-switch-delegate|judge-delegate|new-seat-route|user-role|project|proj-repo|new-rel-project|add-int-provider|user-type|rel-case-chips/.test(s)) return 0;
+    if (/capabilities|proj-upstream-targets|workspace-repos|workspace-seats|workspace-connectors|seat-owners|user-workspaces/.test(s)) return 2;
     if (/zone|scope|env|strategy|workspace/.test(s)) return 1;
-    if (/capabilities|proj-upstream-targets|workspace-repos|workspace-seats|workspace-connectors|seat-owners/.test(s)) return 2;
-    if (/model-select|route/.test(s)) return 3;
-    if (/-model$/.test(s)) return 4;
+    if (/seat-model-select|model-select|route/.test(s)) return 3;
+    if (/seat-custom-model-input|-model$/.test(s)) return 4;
     return 2;
   }
 
@@ -4931,7 +4954,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
             }
             if (res.mayRerender) {
               sawRerender = true;
-              await new Promise(r => setTimeout(r, 140));
+              await new Promise(r => requestAnimationFrame(() => setTimeout(r, 140)));
             }
           } else {
             totalMissed++;

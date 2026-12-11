@@ -775,7 +775,7 @@ public class Inbox implements EntryPoint {
         }
 
         HTMLElement seatSelect = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
-        seatSelect.className = "inquiry-seat";
+        seatSelect.className = "inquiry-seat decision-ask-seat";
         seatSelect.setAttribute("label", Labels.t("inbox.s035", "담당 에이전트"));
         seatSelect.setAttribute("placeholder", Labels.t("inbox.s035", "담당 에이전트"));
         seatSelect.setAttribute("aria-label", Labels.t("inbox.s035", "담당 에이전트"));
@@ -791,7 +791,7 @@ public class Inbox implements EntryPoint {
         }
 
         HTMLElement newSessionInput = (HTMLElement) DomGlobal.document.createElement("md-outlined-text-field");
-        newSessionInput.className = "inquiry-session-input";
+        newSessionInput.className = "inquiry-session-input decision-ask-session";
         newSessionInput.setAttribute("label", Labels.t("inbox.s064", "새 세션 ID"));
         newSessionInput.setAttribute("aria-label", Labels.t("inbox.s064", "새 세션 ID"));
         newSessionInput.setAttribute("placeholder", "s-2");
@@ -799,7 +799,7 @@ public class Inbox implements EntryPoint {
         newSessionInput.setAttribute("hidden", "");
 
         HTMLElement input = (HTMLElement) DomGlobal.document.createElement("md-outlined-text-field");
-        input.className = "inquiry-input agent-prompt-textarea";
+        input.className = "inquiry-input agent-prompt-textarea decision-ask-input";
         input.setAttribute("type", "textarea");
         input.setAttribute("rows", "4");
         input.setAttribute("label", Labels.t("inbox.s038", "담당자에게 보낼 질문"));

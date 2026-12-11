@@ -157,7 +157,7 @@ final class MilestoneDetailModal {
                 Labels.t("releases.ms.ownerPlaceholder", "담당자 이름 또는 에이전트"),
                 str(m, "owner_seat").trim(),
                 "text",
-                "ms-owner-input",
+                "ms-owner-input ms-modal-owner",
                 !editable
         );
         if (editable) {
@@ -179,7 +179,7 @@ final class MilestoneDetailModal {
                 "",
                 str(m, "due_date").trim(),
                 "date",
-                "ms-owner-input",
+                "ms-owner-input ms-modal-due",
                 !editable
         );
         if (editable) {
@@ -263,7 +263,7 @@ final class MilestoneDetailModal {
                         Labels.t("releases.ms.customLabelPlaceholder", "+ 커스텀 라벨 (Enter)"),
                         "",
                         "text",
-                        "ms-chk-add ms-label-custom-in",
+                        "ms-chk-add ms-label-custom-in ms-modal-label",
                         false
                 );
                 customLbl.addEventListener("keydown", evt -> {
@@ -357,8 +357,8 @@ final class MilestoneDetailModal {
         if (editable) {
             HTMLElement attForm = add(attSec, "div", "");
             attForm.className = "ms-att-form";
-            HTMLElement attTitle = mdTextField(attForm, "", Labels.t("releases.ms.attTitlePlaceholder", "링크 제목 (예: 대시보드)"), "", "text", "ms-owner-input", false);
-            HTMLElement attUrl = mdTextField(attForm, "", "https://...", "", "url", "ms-owner-input", false);
+            HTMLElement attTitle = mdTextField(attForm, "", Labels.t("releases.ms.attTitlePlaceholder", "링크 제목 (예: 대시보드)"), "", "text", "ms-owner-input ms-modal-att-title", false);
+            HTMLElement attUrl = mdTextField(attForm, "", "https://...", "", "url", "ms-owner-input ms-modal-att-url", false);
             HTMLElement attBtn = add(attForm, "md-filled-tonal-button", Labels.t("releases.ms.attachBtn", "첨부"));
             attBtn.className = "ms-detail-open-btn";
             attBtn.addEventListener("click", evt -> {
@@ -432,7 +432,7 @@ final class MilestoneDetailModal {
         if (editable) {
             HTMLElement cmtForm = add(cmtSec, "div", "");
             cmtForm.className = "ms-cmt-form";
-            HTMLElement cmtIn = mdTextField(cmtForm, "", Labels.t("releases.ms.commentPlaceholder", "코멘트 또는 진행 메모 입력 (Enter)"), "", "text", "ms-owner-input", false);
+            HTMLElement cmtIn = mdTextField(cmtForm, "", Labels.t("releases.ms.commentPlaceholder", "코멘트 또는 진행 메모 입력 (Enter)"), "", "text", "ms-owner-input ms-modal-comment", false);
             HTMLElement cmtBtn = add(cmtForm, "md-filled-tonal-button", Labels.t("releases.ms.postCommentBtn", "등록"));
             cmtBtn.className = "ms-detail-open-btn";
             Runnable postComment = () -> {
@@ -552,7 +552,7 @@ final class MilestoneDetailModal {
                         Labels.t("releases.ms.addCheckPlaceholder", "+ 체크 항목 추가 (Enter)"),
                         "",
                         "text",
-                        "ms-chk-add",
+                        "ms-chk-add ms-modal-chk-add",
                         false
                 );
                 addInput.addEventListener("keydown", evt -> {

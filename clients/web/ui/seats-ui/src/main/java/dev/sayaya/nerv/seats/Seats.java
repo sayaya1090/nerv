@@ -5,7 +5,9 @@ import dev.sayaya.nerv.components.Labels;
 import dev.sayaya.nerv.components.SessionSuggestBox;
 
 import com.google.gwt.core.client.EntryPoint;
+import com.google.gwt.json.client.JSONArray;
 import com.google.gwt.json.client.JSONObject;
+import com.google.gwt.json.client.JSONParser;
 import com.google.gwt.json.client.JSONValue;
 import dev.sayaya.nerv.bridge.Host;
 import elemental2.dom.DomGlobal;
@@ -204,7 +206,9 @@ public class Seats implements EntryPoint {
                 .className = "panel-sub";
 
         HTMLElement listEl = add(panel, "div", "");
+        listEl.id = "team-roles-list";
         listEl.className = "team-roles-list";
+        listEl.setAttribute("data-guide-json", "true");
 
         Runnable[] redrawRef = new Runnable[1];
         redrawRef[0] = () -> {
@@ -259,6 +263,30 @@ public class Seats implements EntryPoint {
             }
         };
         redrawRef[0].run();
+        listEl.addEventListener("nerv-guide-fill", evt -> {
+            String rawJson = listEl.getAttribute("data-guide-value");
+            if (rawJson == null || rawJson.trim().isEmpty()) return;
+            try {
+                JSONValue parsed = JSONParser.parseStrict(rawJson.trim());
+                JSONArray arr = parsed == null ? null : parsed.isArray();
+                if (arr == null) return;
+                List<String[]> nextRows = new ArrayList<>();
+                for (int i = 0; i < arr.size(); i++) {
+                    JSONObject item = arr.get(i) == null ? null : arr.get(i).isObject();
+                    if (item == null) continue;
+                    String sid = str(item, "seat_id").trim();
+                    if (sid.isEmpty()) sid = str(item, "seat").trim();
+                    String duty = str(item, "duty").replace("|", " ").replace("\r", " ").replace("\n", " ").trim();
+                    if (duty.isEmpty()) duty = str(item, "responsibility").replace("|", " ").replace("\r", " ").replace("\n", " ").trim();
+                    if (!sid.isEmpty() && !duty.isEmpty()) {
+                        nextRows.add(new String[]{sid, duty});
+                    }
+                }
+                rows.clear();
+                rows.addAll(nextRows);
+                redrawRef[0].run();
+            } catch (Exception ignored) {}
+        });
 
         HTMLElement addRow = add(panel, "div", "");
         addRow.className = "team-role-add-row";
@@ -1567,6 +1595,7 @@ public class Seats implements EntryPoint {
         }
 
         HTMLElement delSelect = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
+        delSelect.className = "seat-switch-delegate";
         delSelect.setAttribute("label", Labels.t("seats.s022", "에이전트 런타임"));
         Icons.slot(delSelect, "leading-icon", Icons.GEARS);
         List<String> delegateChoices = new ArrayList<>();
@@ -1598,6 +1627,7 @@ public class Seats implements EntryPoint {
 
         HTMLElement instInput = seatTextField(grid, "", Labels.t("seats.instructions", "행동 지침"), "", Icons.FILE_LINES);
         instInput.classList.add("form-span-full");
+        instInput.classList.add("seat-switch-instructions");
         instInput.setAttribute("type", "textarea");
         instInput.setAttribute("rows", "2");
         instInput.setAttribute("maxlength", "4000");
@@ -1667,6 +1697,7 @@ public class Seats implements EntryPoint {
 
         HTMLElement rsnInput = seatTextField(advGrid, "", Labels.t("seats.s028", "변경 사유"), "에이전트 구성 편집", Icons.FILE_LINES);
         rsnInput.classList.add("form-span-full");
+        rsnInput.classList.add("seat-switch-reason");
 
         HTMLElement act = add(box, "div", "");
         act.className = "form-actions";
@@ -1776,6 +1807,7 @@ public class Seats implements EntryPoint {
         private boolean multiOrPrefixed = false;
         private String currentProvId = "";
         private String currentModVal = "";
+        private int modelSyncGen = 0;
 
         ModelPicker(HTMLElement grid, JSONObject payload, String idPrefix) {
             this.payload = payload;
@@ -1807,6 +1839,7 @@ public class Seats implements EntryPoint {
                 rebuildModels(currentProvId, firstMod, false);
             });
             modelSelect.addEventListener("change", evt -> {
+                modelSyncGen++;
                 currentModVal = fieldValue(modelSelect).trim();
                 syncCustomVisibility();
                 if (CUSTOM_SENTINEL.equals(currentModVal)) {
@@ -1937,8 +1970,13 @@ public class Seats implements EntryPoint {
             appendSeatOption(modelSelect, CUSTOM_SENTINEL, Labels.t("seats.customModel", "직접 입력..."), CUSTOM_SENTINEL.equals(targetVal));
             currentModVal = targetVal;
             setFieldValue(modelSelect, currentModVal);
+            final int gen = ++modelSyncGen;
             final String syncVal = currentModVal;
-            DomGlobal.requestAnimationFrame(ts -> setFieldValue(modelSelect, syncVal));
+            DomGlobal.requestAnimationFrame(ts -> {
+                if (modelSyncGen == gen && syncVal.equals(currentModVal)) {
+                    setFieldValue(modelSelect, syncVal);
+                }
+            });
             syncCustomVisibility();
         }
 
