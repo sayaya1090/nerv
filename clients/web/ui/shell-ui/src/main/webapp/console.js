@@ -3324,6 +3324,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       box.replaceChildren();
       for(const ws of spaces) {
         const select=document.createElement("md-outlined-select");
+        select.className="user-workspace-role-select";
         select.setAttribute("label", ws.name);
         select.dataset.workspace=ws.workspace_id;
         const curVal=selected[ws.workspace_id]||"";
@@ -3526,7 +3527,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       if(!form || !role || !scope || !subject || !type)return;
       if(!form.dataset.bound){
         form.dataset.bound="1";
+        role.addEventListener("input", setScope);
         role.addEventListener("change", setScope);
+        scope.addEventListener("input", setScope);
         scope.addEventListener("change", setScope);
         form.onsubmit=async e=>{
           e.preventDefault();
@@ -4529,15 +4532,17 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         await new Promise(r => setTimeout(r, 80));
       }
     }
-    // Wait for async workspace/user chip sets on /settings to finish hydrating before filling
-    if (/^#(workspace-|seat-owners)/.test(selector) && appPath() === "/settings") {
+    // Wait for async workspace/user chip sets and workspace-role selects on /settings to finish hydrating before filling
+    if (/^#(workspace-|seat-owners|user-workspaces)/.test(selector) && appPath() === "/settings") {
       const start = Date.now();
       while (Date.now() - start < 2500) {
         const seatsBox = $("workspace-seats");
         const reposBox = $("workspace-repos");
+        const userWsBox = $("user-workspaces");
         const ready =
           (seatsBox && seatsBox.querySelector("md-filter-chip, .panel-sub")) ||
-          (reposBox && reposBox.querySelector("md-filter-chip, .panel-sub"));
+          (reposBox && reposBox.querySelector("md-filter-chip, .panel-sub")) ||
+          (userWsBox && userWsBox.querySelector("md-outlined-select[data-workspace], select[data-workspace]"));
         if (ready) break;
         await new Promise(r => setTimeout(r, 100));
       }

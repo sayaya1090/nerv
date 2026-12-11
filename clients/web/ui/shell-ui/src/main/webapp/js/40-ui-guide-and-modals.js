@@ -232,15 +232,17 @@
         await new Promise(r => setTimeout(r, 80));
       }
     }
-    // Wait for async workspace/user chip sets on /settings to finish hydrating before filling
-    if (/^#(workspace-|seat-owners)/.test(selector) && appPath() === "/settings") {
+    // Wait for async workspace/user chip sets and workspace-role selects on /settings to finish hydrating before filling
+    if (/^#(workspace-|seat-owners|user-workspaces)/.test(selector) && appPath() === "/settings") {
       const start = Date.now();
       while (Date.now() - start < 2500) {
         const seatsBox = $("workspace-seats");
         const reposBox = $("workspace-repos");
+        const userWsBox = $("user-workspaces");
         const ready =
           (seatsBox && seatsBox.querySelector("md-filter-chip, .panel-sub")) ||
-          (reposBox && reposBox.querySelector("md-filter-chip, .panel-sub"));
+          (reposBox && reposBox.querySelector("md-filter-chip, .panel-sub")) ||
+          (userWsBox && userWsBox.querySelector("md-outlined-select[data-workspace], select[data-workspace]"));
         if (ready) break;
         await new Promise(r => setTimeout(r, 100));
       }

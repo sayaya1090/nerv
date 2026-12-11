@@ -78,9 +78,22 @@ test('Cases, Releases, Inbox, and Hub expose canonical nerv_ui_guide fill select
   }
 
   const hub = fs.readFileSync(path.join(uiRoot, 'hub-ui/src/main/java/dev/sayaya/nerv/hub/Hub.java'), 'utf8');
-  for (const token of ['declass-case-input', 'declass-summary-input']) {
+  for (const token of ['declass-case-input', 'declass-summary-input', 'submit-declass-btn']) {
     assert.ok(hub.includes(token), `Hub.java must include ${token}`);
   }
+
+  const settingsAuth = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/20-settings-auth.js'), 'utf8');
+  for (const token of [
+    'select.className="user-workspace-role-select"',
+    'select.dataset.workspace=ws.workspace_id',
+    'role.addEventListener("input", setScope)',
+    'role.addEventListener("change", setScope)'
+  ]) {
+    assert.ok(settingsAuth.includes(token), `20-settings-auth.js must include ${token}`);
+  }
+
+  const guideJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/40-ui-guide-and-modals.js'), 'utf8');
+  assert.match(guideJs, /user-workspaces/, 'prepareFillContext must wait for #user-workspaces hydration on /settings');
 
   const guide = fs.readFileSync(path.join(repoRoot, 'docs/AGENT_GUIDE.md'), 'utf8');
   for (const token of [
