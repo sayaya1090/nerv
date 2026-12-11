@@ -1,7 +1,9 @@
 package dev.sayaya.nerv.components;
 
+import dev.sayaya.nerv.bridge.Host;
 import elemental2.dom.DomGlobal;
 import elemental2.dom.Element;
+import elemental2.dom.EventListener;
 import elemental2.dom.HTMLElement;
 import elemental2.dom.NodeList;
 
@@ -127,6 +129,25 @@ public final class Carousel {
         final int[] activeIdx = new int[]{initialIndex};
         final boolean[] programmaticScroll = new boolean[]{false};
 
+        Runnable syncTrackHeight = () -> {
+            if (!track.isConnected) return;
+            boolean stacked = "stack".equals(section.getAttribute("data-carousel-mode"));
+            if (stacked || DomGlobal.window.innerWidth > 760) {
+                track.style.removeProperty("height");
+                track.style.removeProperty("max-height");
+                return;
+            }
+            NodeList<Element> slides = track.querySelectorAll(slideSelector);
+            int cur = Math.max(0, Math.min(total - 1, activeIdx[0]));
+            if (cur < slides.getLength()) {
+                HTMLElement activeSlide = (HTMLElement) slides.getAt(cur);
+                double h = activeSlide.offsetHeight;
+                if (h > 0) {
+                    track.style.setProperty("height", Math.ceil(h + 8) + "px");
+                }
+            }
+        };
+
         Runnable syncUi = () -> {
             int cur = Math.max(0, Math.min(total - 1, activeIdx[0]));
             status.textContent = (cur + 1) + " / " + total;
@@ -135,6 +156,7 @@ public final class Carousel {
             if (cur >= total - 1) nextBtn.setAttribute("disabled", "");
             else nextBtn.removeAttribute("disabled");
 
+            NodeList<Element> slides = track.querySelectorAll(slideSelector);
             for (int i = 0; i < total; i++) {
                 boolean active = i == cur;
                 HTMLElement p = pillBtns.get(i);
@@ -145,7 +167,13 @@ public final class Carousel {
                 HTMLElement d = dotEls.get(i);
                 if (active) d.setAttribute("data-active", "true");
                 else d.removeAttribute("data-active");
+
+                if (i < slides.getLength()) {
+                    slides.getAt(i).setAttribute("data-carousel-active", active ? "true" : "false");
+                }
             }
+            syncTrackHeight.run();
+            DomGlobal.requestAnimationFrame(ts -> syncTrackHeight.run());
         };
 
         for (int i = 0; i < total; i++) {
@@ -184,6 +212,8 @@ public final class Carousel {
                 modeBtn.textContent = Labels.t("carousel.s005", "캐러셀로 접기");
                 modeBtn.setAttribute("aria-pressed", "true");
             }
+            syncTrackHeight.run();
+            DomGlobal.requestAnimationFrame(ts -> syncTrackHeight.run());
         });
 
         track.addEventListener("scroll", evt -> {
@@ -209,6 +239,12 @@ public final class Carousel {
                 syncUi.run();
             }
         });
+
+        track.addEventListener("toggle", e -> DomGlobal.requestAnimationFrame(ts -> syncTrackHeight.run()), true);
+        track.addEventListener("click", e -> DomGlobal.requestAnimationFrame(ts -> syncTrackHeight.run()));
+        EventListener resizeListener = e -> syncTrackHeight.run();
+        DomGlobal.window.addEventListener("resize", resizeListener);
+        Host.onPageCleanup(() -> DomGlobal.window.removeEventListener("resize", resizeListener));
 
         syncUi.run();
 
