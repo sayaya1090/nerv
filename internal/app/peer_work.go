@@ -870,8 +870,16 @@ func (s *Service) withCasePeers(ctx context.Context, c *caseflow.Case, seat arch
 
 	for {
 		turnCtx, end := context.WithCancel(port.WithPeerTools(life, g.tool))
-		out, err := s.roleTurn(turnCtx, seat, session, prompt, call)
+		turnPrompt := prompt
+		onboardingForTurn, markOnboardingDelivered := s.nervOnboardingForTurn(seat, session, false)
+		if onboardingForTurn != "" {
+			turnPrompt = onboardingForTurn + "\n\n" + turnPrompt
+		}
+		out, err := s.roleTurn(turnCtx, seat, session, turnPrompt, call)
 		end()
+		if err == nil {
+			markOnboardingDelivered()
+		}
 		g.mu.Lock()
 		sealed := g.closedTreeHash
 		g.mu.Unlock()

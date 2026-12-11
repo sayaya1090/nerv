@@ -1497,6 +1497,10 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 		return sessionTurns
 	})
 	var contextSections []string
+	onboardingForTurn, markOnboardingDelivered := s.nervOnboardingForTurn(st, sessID, false)
+	if onboardingForTurn != "" {
+		contextSections = append(contextSections, onboardingForTurn)
+	}
 	instForTurn, markInstDelivered := s.seatInstructionsForTurn(st, sessID, false)
 	if instForTurn != "" {
 		contextSections = append(contextSections, instForTurn)
@@ -1776,6 +1780,7 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 					if syncBackHostSess != nil {
 						syncBackHostSess()
 					}
+					markOnboardingDelivered()
 					markInstDelivered()
 					cacheUsage = out.CacheUsage
 					answer = strings.TrimSpace(out.Text)

@@ -2480,6 +2480,10 @@ func (s *Service) AskDecisionOwnerInSession(ctx context.Context, caseID, decisio
 				} else if strings.TrimSpace(briefText) != "" {
 					prompt = briefText + "\n\n" + q
 				}
+				onboardingForTurn, markOnboardingDelivered := s.nervOnboardingForTurn(st, sessID, false)
+				if onboardingForTurn != "" {
+					prompt = onboardingForTurn + "\n\n" + prompt
+				}
 				seatEP, epErr := s.resolveSeatEndpoint(st.Zone, st.EndpointProfile)
 				var out port.RunOutput
 				var cErr error
@@ -2530,6 +2534,7 @@ func (s *Service) AskDecisionOwnerInSession(ctx context.Context, caseID, decisio
 					if syncBackHostSess != nil {
 						syncBackHostSess()
 					}
+					markOnboardingDelivered()
 					answer = strings.TrimSpace(out.Text)
 					source = "delegate_consult"
 					recordedDelegate = st.Delegate
