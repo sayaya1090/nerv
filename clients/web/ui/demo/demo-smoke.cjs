@@ -128,15 +128,18 @@ async function run() {
     assert.equal(emptyBoxSpan, true, '.empty banner in #nerv-view must span full width across multi-column grid');
 
     await manager.locator(`#railNav .dest[href="${base}/hub"]`).click();
-    await manager.locator('svg.flow-svg.lineage-graph .flow-node').first().waitFor();
-    await manager.locator('svg.flow-svg.lineage-graph .flow-edge').first().waitFor({state: 'attached'});
-    assert.ok(await manager.locator('svg.flow-svg.lineage-graph .flow-edge').first().evaluate(edge => edge.getTotalLength() > 0), 'hub lineage edge must have positive path length');
     await manager.locator('#hub-wiki-home').waitFor();
+    await manager.locator('details#lineage-graph.hub-lineage-fold:not([open])').waitFor();
     assert.ok(await manager.locator('.hub-home-folder-card').count() >= 1, 'hub space home must show folder overview cards');
     assert.ok(await manager.locator('.hub-wiki-tree-item').count() >= 1, 'hub wiki sidebar must list artifact pages');
     await manager.locator('.hub-wiki-tree-item[data-artifact-ref="specs/team-plan-features@v1"]').click();
     await manager.locator('.hub-wiki-main .hub-wiki-doc-title').waitFor();
     await manager.locator('#hub-back-home-btn').waitFor();
+    await manager.locator('details#lineage-graph[open] svg.flow-svg.lineage-graph .flow-node').first().waitFor();
+    await manager.locator('details#lineage-graph[open] svg.flow-svg.lineage-graph .flow-edge').first().waitFor({state: 'attached'});
+    assert.ok(await manager.locator('details#lineage-graph[open] svg.flow-svg.lineage-graph .flow-edge').first().evaluate(edge => edge.getTotalLength() > 0), 'hub lineage edge must have positive path length');
+    await manager.locator('#hub-lineage-scope-toggle').waitFor();
+    assert.ok(await manager.locator('.hub-wiki-lineage-bar .lineage-chip').count() >= 1, 'hub document must show bidirectional lineage chips');
     await manager.locator('details.declass-request-box summary').first().click();
     await manager.locator('.declass-summary-input textarea').first().fill('외부 공개용 기능 요약: 팀 멤버 수 기준 단순 과금 구조 안내');
     await manager.locator('.submit-declass-btn').first().click();

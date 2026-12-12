@@ -39,9 +39,16 @@ test("hub-ui uses md-outlined-text-field, md-outlined-select version switcher, m
   assert.match(hub, /add\(verSelect,\s*"md-select-option"/);
   assert.match(hub, /add\(tools,\s*"md-outlined-button"/);
   assert.match(hub, /rawToggleBtn\.className = "doc-reader-toggle hub-wiki-raw-btn";/);
-  assert.match(hub, /connectedNodes/);
+  assert.match(hub, /collectFocusedLineage/);
+  assert.match(hub, /hub-lineage-fold/);
+  assert.match(hub, /hub-lineage-scope-toggle/);
+  assert.match(hub, /derivedByMap/);
+  assert.match(hub, /hub\.wikiLineageUpstream/);
+  assert.match(hub, /hub\.wikiLineageDownstream/);
   assert.doesNotMatch(hub, /createElement\("input"\)/);
   assert.doesNotMatch(hub, /hub-wiki-ver-pill/);
   assert.doesNotMatch(css, /\.hub-wiki-ver-pill\b/, "legacy double-border .hub-wiki-ver-pill rule must be removed from console.css");
   assert.match(css, /#hub-version-select\b/);
+  assert.match(css, /\.hub-lineage-fold\b/);
+  assert.match(css, /\.hub-wiki-lineage-group\b/);
 });

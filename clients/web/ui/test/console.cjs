@@ -663,6 +663,8 @@ async function run() {
     assert.equal(resizeAdds, 0);
     for (let round = 0; round < 3; round++) {
       await manager.locator('#railNav .dest[href="/hub"]').click();
+      await manager.locator('details#lineage-graph.hub-lineage-fold').waitFor();
+      await manager.locator('details#lineage-graph.hub-lineage-fold > summary').click();
       await manager.locator('svg.flow-svg.lineage-graph .flow-node').first().waitFor();
       if (round === 0) {
         const gs=await manager.evaluate(()=>(()=>{const gs=[...document.querySelectorAll('svg.flow-svg')].map(svg=>({cls:svg.getAttribute('class'),vb:svg.viewBox.baseVal.width,w:Math.round(svg.getBoundingClientRect().width),box:Math.round(svg.parentElement.clientWidth)}));return gs;})());
