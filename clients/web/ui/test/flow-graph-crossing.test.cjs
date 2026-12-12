@@ -40,14 +40,6 @@ test("FlowGraph distributes incoming and outgoing ports in zero-crossing target 
   assert.match(css, /svg\.flow-svg\.has-node-focus\s+\.flow-edge\.is-connected/);
 });
 
-<<<<<<< HEAD
-test("FlowGraph assigns horizontal bottom bypass Y lanes with dynamic bottomExtra and straight arrowhead landings", () => {
-  assert.match(flowGraphJava, /static Map<Integer, Integer> assignHorizontalBypassLanes\(/);
-  assert.match(flowGraphJava, /int bottomExtra = horizBypassLaneCount > 0 \? \(22 \+ horizBypassLaneCount \* 14\) : 0;/);
-  assert.match(flowGraphJava, /boolean steepLanding = Math\.abs\(y2 - y1\) > 60 && \(x2 - x1\) > 28;/);
-  assert.match(flowGraphJava, /x1 = a\.x \+ nodeW \* 0\.62;/);
-  assert.match(flowGraphJava, /x2 = b\.x \+ nodeW \* 0\.38;/);
-=======
 test("FlowGraph assigns separate vertical bypass lanes and separates incoming/outgoing right-edge ports on mobile", () => {
   assert.match(flowGraphJava, /static Map<Integer, Integer> assignBypassLanes\(/);
   assert.match(flowGraphJava, /bypassOutBuckets/);
@@ -56,5 +48,12 @@ test("FlowGraph assigns separate vertical bypass lanes and separates incoming/ou
   assert.match(flowGraphJava, /bypassOutY/);
   assert.match(flowGraphJava, /int rightExtra = laneCount > 0 \? \(18 \+ laneCount \* 14\) : 0;/);
   assert.match(flowGraphJava, /!\(isBypass && maxRowCols == 1\)/);
->>>>>>> 37293b928e029c17ebb433ec62a90bd5b072aa64
+});
+
+test("FlowGraph assigns horizontal bottom bypass Y lanes with dynamic bottomExtra and straight arrowhead landings", () => {
+  assert.match(flowGraphJava, /static Map<Integer, Integer> assignHorizontalBypassLanes\(/);
+  assert.match(flowGraphJava, /int bottomExtra = horizBypassLaneCount > 0 \? \(22 \+ horizBypassLaneCount \* 14\) : 0;/);
+  assert.match(flowGraphJava, /boolean steepLanding = Math\.abs\(y2 - y1\) > 60 && \(x2 - x1\) > 28;/);
+  assert.match(flowGraphJava, /x1 = a\.x \+ nodeW \* 0\.62;/);
+  assert.match(flowGraphJava, /x2 = b\.x \+ nodeW \* 0\.38;/);
 });

@@ -780,19 +780,11 @@ public final class FlowGraph {
         return svg;
     }
 
-<<<<<<< HEAD
-    static Map<Integer, Integer> assignHorizontalBypassLanes(
-            List<Integer> bypassIndices,
-            List<Edge> edges,
-            Map<String, Pos> positions,
-            int nodeW) {
-=======
     static Map<Integer, Integer> assignBypassLanes(
             List<Integer> bypassIndices,
             List<Edge> edges,
             Map<String, Pos> positions,
             int nodeH) {
->>>>>>> 37293b928e029c17ebb433ec62a90bd5b072aa64
         Map<Integer, Integer> lanes = new HashMap<>();
         if (bypassIndices == null || bypassIndices.isEmpty()) return lanes;
 
@@ -802,15 +794,6 @@ public final class FlowGraph {
             Pos b1 = positions.get(edges.get(i1).toId);
             Pos a2 = positions.get(edges.get(i2).fromId);
             Pos b2 = positions.get(edges.get(i2).toId);
-<<<<<<< HEAD
-            double span1 = Math.abs(b1.x - a1.x);
-            double span2 = Math.abs(b2.x - a2.x);
-            int c = Double.compare(span1, span2);
-            if (c != 0) return c;
-            return Double.compare(Math.min(a1.x, b1.x), Math.min(a2.x, b2.x));
-        });
-
-=======
             double span1 = Math.abs(b1.y - a1.y);
             double span2 = Math.abs(b2.y - a2.y);
             int c = Double.compare(span1, span2);
@@ -819,27 +802,17 @@ public final class FlowGraph {
         });
 
         // Each lane holds occupied vertical [top, bottom] intervals.
->>>>>>> 37293b928e029c17ebb433ec62a90bd5b072aa64
         List<List<double[]>> laneIntervals = new ArrayList<>();
         for (int idx : sorted) {
             Pos a = positions.get(edges.get(idx).fromId);
             Pos b = positions.get(edges.get(idx).toId);
-<<<<<<< HEAD
-            double left = Math.min(a.x, b.x) + 6.0;
-            double right = Math.max(a.x, b.x) + nodeW - 6.0;
-=======
             double top = Math.min(a.y, b.y) + 6.0;
             double bot = Math.max(a.y, b.y) + nodeH - 6.0;
->>>>>>> 37293b928e029c17ebb433ec62a90bd5b072aa64
             int chosen = -1;
             for (int l = 0; l < laneIntervals.size(); l++) {
                 boolean overlaps = false;
                 for (double[] iv : laneIntervals.get(l)) {
-<<<<<<< HEAD
-                    if (left < iv[1] && right > iv[0]) {
-=======
                     if (top < iv[1] && bot > iv[0]) {
->>>>>>> 37293b928e029c17ebb433ec62a90bd5b072aa64
                         overlaps = true;
                         break;
                     }
@@ -853,11 +826,58 @@ public final class FlowGraph {
                 chosen = laneIntervals.size();
                 laneIntervals.add(new ArrayList<>());
             }
-<<<<<<< HEAD
-            laneIntervals.get(chosen).add(new double[]{left, right});
-=======
             laneIntervals.get(chosen).add(new double[]{top, bot});
->>>>>>> 37293b928e029c17ebb433ec62a90bd5b072aa64
+            lanes.put(idx, chosen);
+        }
+        return lanes;
+    }
+
+    static Map<Integer, Integer> assignHorizontalBypassLanes(
+            List<Integer> bypassIndices,
+            List<Edge> edges,
+            Map<String, Pos> positions,
+            int nodeW) {
+        Map<Integer, Integer> lanes = new HashMap<>();
+        if (bypassIndices == null || bypassIndices.isEmpty()) return lanes;
+
+        List<Integer> sorted = new ArrayList<>(bypassIndices);
+        sorted.sort((i1, i2) -> {
+            Pos a1 = positions.get(edges.get(i1).fromId);
+            Pos b1 = positions.get(edges.get(i1).toId);
+            Pos a2 = positions.get(edges.get(i2).fromId);
+            Pos b2 = positions.get(edges.get(i2).toId);
+            double span1 = Math.abs(b1.x - a1.x);
+            double span2 = Math.abs(b2.x - a2.x);
+            int c = Double.compare(span1, span2);
+            if (c != 0) return c;
+            return Double.compare(Math.min(a1.x, b1.x), Math.min(a2.x, b2.x));
+        });
+
+        List<List<double[]>> laneIntervals = new ArrayList<>();
+        for (int idx : sorted) {
+            Pos a = positions.get(edges.get(idx).fromId);
+            Pos b = positions.get(edges.get(idx).toId);
+            double left = Math.min(a.x, b.x) + 6.0;
+            double right = Math.max(a.x, b.x) + nodeW - 6.0;
+            int chosen = -1;
+            for (int l = 0; l < laneIntervals.size(); l++) {
+                boolean overlaps = false;
+                for (double[] iv : laneIntervals.get(l)) {
+                    if (left < iv[1] && right > iv[0]) {
+                        overlaps = true;
+                        break;
+                    }
+                }
+                if (!overlaps) {
+                    chosen = l;
+                    break;
+                }
+            }
+            if (chosen < 0) {
+                chosen = laneIntervals.size();
+                laneIntervals.add(new ArrayList<>());
+            }
+            laneIntervals.get(chosen).add(new double[]{left, right});
             lanes.put(idx, chosen);
         }
         return lanes;
