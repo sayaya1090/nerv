@@ -589,6 +589,21 @@ func (s *Server) serveWorkspaceHub(w http.ResponseWriter, r *http.Request, wc wo
 	case r.Method == "GET" && r.URL.Path == "/api/open/hub":
 		s.serveHubForZone(w, r, zone.Open, wc.current.ID)
 		return true
+	case r.Method == "POST" && r.URL.Path == "/api/hub/sync-docs":
+		if !wc.canOperate() {
+			writeJSONError(w, http.StatusForbidden, "workspace operator access required")
+			return true
+		}
+		defZone := zone.Open
+		if wc.isSecure() {
+			defZone = zone.Secure
+		}
+		actorID := "operator"
+		if wc.session != nil && strings.TrimSpace(wc.session.grant.Subject) != "" {
+			actorID = strings.TrimSpace(wc.session.grant.Subject)
+		}
+		s.serveHubSyncDocs(w, r, defZone, wc.current.ID, actorID)
+		return true
 	case r.Method == "POST" && r.URL.Path == "/api/declassify":
 		if !wc.canOperate() || !wc.isSecure() {
 			writeJSONError(w, http.StatusForbidden, "workspace operator access in secure zone required")

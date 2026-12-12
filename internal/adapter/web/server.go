@@ -493,6 +493,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/issues/propose", s.handleProposeIssues)
 	s.mux.HandleFunc("POST /api/issues/{issueID}/close", s.handleCloseIssue)
 	s.mux.HandleFunc("GET /api/secure/hub", s.handleSecureHub)
+	s.mux.HandleFunc("POST /api/hub/sync-docs", s.handleHubSyncDocs)
 	s.mux.HandleFunc("GET /api/open/hub", s.handleOpenHub)
 	s.mux.HandleFunc("POST /api/declassify", s.handleRequestDeclassify)
 	s.mux.HandleFunc("GET /api/seats", s.handleSeats)
@@ -979,6 +980,90 @@ func (s *Server) handleSecureHub(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleOpenHub(w http.ResponseWriter, r *http.Request) {
 	// SECURITY INVARIANT (WEB_UI.md §4.3): /api/open/hub reads ONLY ledger/open/global.jsonl!
 	s.serveHubForZone(w, r, zone.Open, "")
+}
+
+func (s *Server) handleHubSyncDocs(w http.ResponseWriter, r *http.Request) {
+	if priv := s.authenticate(r); priv != privSecureManager {
+		writeJSONError(w, http.StatusForbidden, "manager privilege required to sync repository docs to hub")
+		return
+	}
+	s.serveHubSyncDocs(w, r, zone.Secure, "", "operator")
+}
+
+func (s *Server) serveHubSyncDocs(w http.ResponseWriter, r *http.Request, defaultZone zone.Zone, workspaceID, actorID string) {
+	var req struct {
+		RepoID string `json:"repo_id"`
+		Zone   string `json:"zone"`
+	}
+	if r.Body != nil {
+		raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+		if err != nil {
+			writeJSONError(w, http.StatusBadRequest, "cannot read request body")
+			return
+		}
+		if strings.TrimSpace(string(raw)) != "" {
+			if err := json.Unmarshal(raw, &req); err != nil {
+				writeJSONError(w, http.StatusBadRequest, "invalid JSON body")
+				return
+			}
+		}
+	}
+	targetZone := defaultZone
+	if zStr := strings.TrimSpace(req.Zone); zStr != "" {
+		if zStr == string(zone.Open) {
+			targetZone = zone.Open
+		} else if zStr == string(zone.Secure) {
+			if defaultZone != zone.Secure {
+				writeJSONError(w, http.StatusForbidden, "cannot sync into secure zone from open session")
+				return
+			}
+			targetZone = zone.Secure
+		} else {
+			writeJSONError(w, http.StatusBadRequest, "invalid zone")
+			return
+		}
+	}
+
+	var repoIDs []string
+	if rid := strings.TrimSpace(req.RepoID); rid != "" {
+		if workspaceID != "" {
+			ws, ok := s.svc.Workspace(workspaceID)
+			if !ok || !slices.Contains(ws.Repositories, rid) {
+				writeJSONError(w, http.StatusForbidden, "repository outside workspace")
+				return
+			}
+		}
+		repoIDs = []string{rid}
+	} else if workspaceID != "" {
+		if ws, ok := s.svc.Workspace(workspaceID); ok {
+			repoIDs = append(repoIDs, ws.Repositories...)
+		}
+	} else {
+		repoIDs = s.svc.ConfiguredRepoIDs(targetZone)
+	}
+
+	merged := app.HubDocSyncResult{
+		Published: []string{},
+		Skipped:   []string{},
+	}
+	for _, rid := range repoIDs {
+		repoPath := s.svc.ConfiguredRepoPath(targetZone, rid)
+		if repoPath == "" {
+			continue
+		}
+		sub, err := s.svc.SyncRepoDocsToHub(r.Context(), targetZone, workspaceID, repoPath, "", actorID, nil)
+		if err != nil {
+			writeJSONError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if sub.ManifestFound {
+			merged.ManifestFound = true
+		}
+		merged.Published = append(merged.Published, sub.Published...)
+		merged.Skipped = append(merged.Skipped, sub.Skipped...)
+		merged.StaleMarked += sub.StaleMarked
+	}
+	writeNoStoreJSON(w, http.StatusOK, merged)
 }
 
 func (s *Server) workspaceArtifactScope(ctx context.Context, readerZone zone.Zone, workspaceID string) (wsCases, wsReleases, wsSeats map[string]bool) {

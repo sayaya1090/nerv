@@ -789,11 +789,22 @@ func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req Mer
 		}
 	}
 	if anyMerged && strings.TrimSpace(branch) != "" {
-		go func(wsID, repoID, targetBranch string) {
-			bgCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		deployCaseID := strings.TrimSpace(updatedRel.Deployment.DeployCaseID)
+		if deployCaseID == "" && len(updatedRel.IncludedCases) > 0 {
+			deployCaseID = strings.TrimSpace(updatedRel.IncludedCases[0])
+		}
+		go func(relZone zone.Zone, wsID, repoID, targetBranch, caseID string) {
+			bgCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
-			_ = s.syncAutoPRBaseRef(bgCtx, wsID, repoID, targetBranch)
-		}(rel.WorkspaceID, rel.TargetRepoID, branch)
+			fetchedRef := s.syncAutoPRBaseRef(bgCtx, wsID, repoID, targetBranch)
+			if repoPath := s.ConfiguredRepoPath(relZone, repoID); repoPath != "" {
+				gitRef := ""
+				if isHexCommitSHA(fetchedRef) {
+					gitRef = fetchedRef
+				}
+				_, _ = s.SyncRepoDocsToHubAtRef(bgCtx, relZone, wsID, repoPath, gitRef, caseID, "nerv-pr-sync", nil)
+			}
+		}(updatedRel.Zone, updatedRel.WorkspaceID, updatedRel.TargetRepoID, branch, deployCaseID)
 	}
 
 	refreshedPRs := s.InspectReleasePRs(ctx, updatedRel)
