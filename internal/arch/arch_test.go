@@ -393,3 +393,106 @@ func TestWebVendorBundleChecksumLock(t *testing.T) {
 		t.Fatalf("walk vendor directory: %v", wErr)
 	}
 }
+
+// TestHubDocManifestIntegrity enforces that docs/hub-manifest.json stays in 1:1 sync with
+// docs/*.md files on disk, has valid non-cyclic derived_from references, and contains no duplicates.
+func TestHubDocManifestIntegrity(t *testing.T) {
+	root := filepath.Clean(filepath.Join("..", ".."))
+	manifestPath := filepath.Join(root, "docs", "hub-manifest.json")
+	raw, err := os.ReadFile(manifestPath)
+	if err != nil {
+		t.Fatalf("read docs/hub-manifest.json: %v", err)
+	}
+	var manifest struct {
+		Version int `json:"version"`
+		Entries []struct {
+			Path        string   `json:"path"`
+			ArtifactURI string   `json:"artifact_uri"`
+			Title       string   `json:"title"`
+			DerivedFrom []string `json:"derived_from"`
+		} `json:"entries"`
+		Ignore []string `json:"ignore"`
+	}
+	if err := json.Unmarshal(raw, &manifest); err != nil {
+		t.Fatalf("parse docs/hub-manifest.json: %v", err)
+	}
+	if len(manifest.Entries) == 0 {
+		t.Fatal("docs/hub-manifest.json must declare at least one entry")
+	}
+
+	knownPaths := make(map[string]bool, len(manifest.Entries))
+	knownURIs := make(map[string]bool, len(manifest.Entries))
+	depsByURI := make(map[string][]string, len(manifest.Entries))
+	for i, e := range manifest.Entries {
+		p := filepath.ToSlash(filepath.Clean(strings.TrimSpace(e.Path)))
+		uri := strings.TrimSpace(e.ArtifactURI)
+		if p == "" || uri == "" {
+			t.Fatalf("entry[%d] has empty path or artifact_uri: %+v", i, e)
+		}
+		if knownPaths[p] {
+			t.Errorf("duplicate path in docs/hub-manifest.json: %s", p)
+		}
+		if knownURIs[uri] {
+			t.Errorf("duplicate artifact_uri in docs/hub-manifest.json: %s", uri)
+		}
+		knownPaths[p] = true
+		knownURIs[uri] = true
+		depsByURI[uri] = e.DerivedFrom
+
+		diskPath := filepath.Join(root, filepath.FromSlash(p))
+		if info, statErr := os.Stat(diskPath); statErr != nil || info.IsDir() {
+			t.Errorf("manifest entry %s points to missing file %s", uri, p)
+		}
+	}
+
+	ignoredPaths := make(map[string]bool, len(manifest.Ignore))
+	for _, ig := range manifest.Ignore {
+		ignoredPaths[filepath.ToSlash(filepath.Clean(strings.TrimSpace(ig)))] = true
+	}
+
+	// Every top-level docs/*.md must be registered in entries or explicitly listed in ignore.
+	docEntries, err := os.ReadDir(filepath.Join(root, "docs"))
+	if err != nil {
+		t.Fatalf("read docs dir: %v", err)
+	}
+	for _, d := range docEntries {
+		if d.IsDir() || !strings.HasSuffix(d.Name(), ".md") {
+			continue
+		}
+		rel := "docs/" + d.Name()
+		if !knownPaths[rel] && !ignoredPaths[rel] {
+			t.Errorf("unregistered documentation file %q: add it to docs/hub-manifest.json entries or ignore", rel)
+		}
+	}
+
+	// Verify all derived_from references resolve within manifest and contain no cycles.
+	for uri, deps := range depsByURI {
+		for _, dep := range deps {
+			clean := strings.TrimSpace(dep)
+			if !knownURIs[clean] {
+				t.Errorf("manifest entry %q derived_from references unknown artifact_uri %q", uri, clean)
+			}
+		}
+	}
+	state := make(map[string]int, len(depsByURI)) // 0=unvisited, 1=visiting, 2=done
+	var checkCycle func(uri string, stack []string)
+	checkCycle = func(uri string, stack []string) {
+		if state[uri] == 2 {
+			return
+		}
+		if state[uri] == 1 {
+			t.Errorf("cycle detected in docs/hub-manifest.json derived_from: %s -> %s", strings.Join(stack, " -> "), uri)
+			return
+		}
+		state[uri] = 1
+		for _, dep := range depsByURI[uri] {
+			if knownURIs[dep] {
+				checkCycle(dep, append(stack, uri))
+			}
+		}
+		state[uri] = 2
+	}
+	for uri := range depsByURI {
+		checkCycle(uri, nil)
+	}
+}

@@ -2298,6 +2298,26 @@ func (s *Service) publishAndAdvancePactRepos(env *pactExecutionEnv, repoOrder []
 		}
 	}
 
+	// Best-effort sync of manifest-mapped docs/*.md modified by this integration into /hub.
+	if s.artifacts != nil && len(advancedRepos) > 0 {
+		caseWsID := ""
+		if cObj, cErr := s.LoadCase(ctx, p.CaseID); cErr == nil && cObj != nil {
+			caseWsID = cObj.WorkspaceID
+		}
+		for _, rID := range advancedRepos {
+			plan := byRepo[rID]
+			repoPath := s.ConfiguredRepoPath(p.Zone, rID)
+			if repoPath == "" {
+				continue
+			}
+			changed := gitChangedPathsBetween(ctx, repoPath, plan.baseSHA, plan.candidateSHA)
+			if len(changed) == 0 {
+				continue
+			}
+			_, _ = s.SyncRepoDocsToHubAtRef(ctx, p.Zone, caseWsID, repoPath, plan.candidateSHA, p.CaseID, "nerv-integrate-sync", changed)
+		}
+	}
+
 	verMove, _ := json.Marshal(hillMovedPayload{From: caseflow.Integrating, To: caseflow.Verified, Reason: "integration gate passed"})
 	closeMove, _ := json.Marshal(hillMovedPayload{From: caseflow.Verified, To: caseflow.Closed, Reason: "artifacts published and case closed"})
 	plan := planLearning(p, env.order, env.taskByID, env.seats, env.retriedBySeat, env.verifiedNotesByTask, env.taintedNotesByTask)

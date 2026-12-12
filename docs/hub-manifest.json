@@ -1,0 +1,95 @@
+{
+  "version": 1,
+  "entries": [
+    {
+      "path": "docs/REQUIREMENTS.md",
+      "artifact_uri": "docs/requirements",
+      "title": "NERV 시스템 요구사항 명세 (Requirements)"
+    },
+    {
+      "path": "docs/ARCHITECTURE.md",
+      "artifact_uri": "docs/architecture",
+      "title": "NERV 아키텍처 명세 (Architecture Specification)",
+      "derived_from": ["docs/requirements"]
+    },
+    {
+      "path": "docs/CLASS_DIAGRAM.md",
+      "artifact_uri": "docs/class-diagram",
+      "title": "NERV 도메인 모델 및 클래스 다이어그램",
+      "derived_from": ["docs/architecture"]
+    },
+    {
+      "path": "docs/CONTRACTS.md",
+      "artifact_uri": "docs/contracts",
+      "title": "NERV 이벤트 원장·API·계약 명세 (Contracts)",
+      "derived_from": ["docs/architecture"]
+    },
+    {
+      "path": "docs/UX_DESIGN.md",
+      "artifact_uri": "docs/ux-design",
+      "title": "NERV 콘솔 UX 설계 명세",
+      "derived_from": ["docs/requirements"]
+    },
+    {
+      "path": "docs/WEB_UI.md",
+      "artifact_uri": "docs/web-ui",
+      "title": "NERV 웹 콘솔 UI 아키텍처 및 화면 규격",
+      "derived_from": ["docs/ux-design", "docs/contracts"]
+    },
+    {
+      "path": "docs/AGENT_GUIDE.md",
+      "artifact_uri": "docs/agent-guide",
+      "title": "NERV 에이전트 운영 및 UI 가이드 정본",
+      "derived_from": ["docs/web-ui"]
+    },
+    {
+      "path": "docs/CONSOLE_ACCESS.md",
+      "artifact_uri": "docs/console-access",
+      "title": "NERV 콘솔 인증·권한 및 접근 제어 가이드",
+      "derived_from": ["docs/web-ui"]
+    },
+    {
+      "path": "docs/AGENT_COLLABORATION.md",
+      "artifact_uri": "docs/agent-collaboration",
+      "title": "NERV 멀티 에이전트 협업 및 핸드오프 명세",
+      "derived_from": ["docs/architecture"]
+    },
+    {
+      "path": "docs/REMOTE_NODES.md",
+      "artifact_uri": "docs/remote-nodes",
+      "title": "NERV 원격 노드 연결 및 A2A 페더레이션 가이드",
+      "derived_from": ["docs/agent-collaboration"]
+    },
+    {
+      "path": "docs/RELEASE_PROJECTS.md",
+      "artifact_uri": "docs/release-projects",
+      "title": "NERV 배포 스테이지 및 릴리즈 프로젝트 명세",
+      "derived_from": ["docs/architecture"]
+    },
+    {
+      "path": "docs/RELEASE_TEST_MILESTONES.md",
+      "artifact_uri": "docs/release-test-milestones",
+      "title": "NERV 릴리즈 테스트 마일스톤 및 검증 게이트 명세",
+      "derived_from": ["docs/release-projects"]
+    },
+    {
+      "path": "docs/OPERATIONS.md",
+      "artifact_uri": "docs/operations",
+      "title": "NERV 런타임·CLI 운영 및 검증 가이드",
+      "derived_from": ["docs/architecture"]
+    },
+    {
+      "path": "docs/USECASES.md",
+      "artifact_uri": "docs/usecases",
+      "title": "NERV 유스케이스 및 검증 시나리오 목록",
+      "derived_from": ["docs/requirements"]
+    },
+    {
+      "path": "docs/SCENARIOS.md",
+      "artifact_uri": "docs/scenarios",
+      "title": "NERV 종단 간 운영 시나리오 명세",
+      "derived_from": ["docs/usecases"]
+    }
+  ],
+  "ignore": []
+}
