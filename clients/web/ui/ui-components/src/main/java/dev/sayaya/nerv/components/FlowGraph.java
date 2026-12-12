@@ -608,19 +608,30 @@ public final class FlowGraph {
             }
         }
 
-        boolean hasBypass = false;
-        for (Edge e : edges) {
+        Map<String, List<Integer>> horizOutBuckets = new HashMap<>();
+        Map<String, List<Integer>> horizInBuckets = new HashMap<>();
+        List<Integer> horizBypassIndices = new ArrayList<>();
+        for (int i = 0; i < edges.size(); i++) {
+            Edge e = edges.get(i);
             Pos a = positions.get(e.fromId);
             Pos b = positions.get(e.toId);
             if (a == null || b == null || e.fromId.equals(e.toId)) continue;
             boolean forward = a.x + nodeW <= b.x + 1;
             boolean skipsColSameRow = forward && (b.colInGraph - a.colInGraph > 1) && Math.abs(a.y - b.y) < 14;
-            if (!forward || skipsColSameRow) {
-                hasBypass = true;
-                break;
+            if (forward && !skipsColSameRow) {
+                horizOutBuckets.computeIfAbsent(e.fromId, k -> new ArrayList<>()).add(i);
+                horizInBuckets.computeIfAbsent(e.toId, k -> new ArrayList<>()).add(i);
+            } else {
+                horizBypassIndices.add(i);
             }
         }
-        int bottomExtra = hasBypass ? 26 : 0;
+        Map<Integer, Integer> horizBypassLane = assignHorizontalBypassLanes(horizBypassIndices, edges, positions, nodeW);
+        int maxHorizBypassLane = -1;
+        for (Integer lane : horizBypassLane.values()) {
+            if (lane != null && lane > maxHorizBypassLane) maxHorizBypassLane = lane;
+        }
+        int horizBypassLaneCount = maxHorizBypassLane + 1;
+        int bottomExtra = horizBypassLaneCount > 0 ? (22 + horizBypassLaneCount * 14) : 0;
         int width = PAD_X * 2 + activeRanks.size() * nodeW + Math.max(0, activeRanks.size() - 1) * colGap;
         int height = (int) Math.ceil(PAD_Y * 2 + headerOffset + contentH + bottomExtra);
         String markerPrefix = "nerv-arrow-" + (++markerSeq) + "-";
@@ -645,21 +656,6 @@ public final class FlowGraph {
                 label.setAttribute("text-anchor", "start");
                 label.textContent = clipToPx(colTitles[i], Math.max(80, nodeW - 4), 6.8, 12.0);
                 svg.appendChild(label);
-            }
-        }
-
-        Map<String, List<Integer>> horizOutBuckets = new HashMap<>();
-        Map<String, List<Integer>> horizInBuckets = new HashMap<>();
-        for (int i = 0; i < edges.size(); i++) {
-            Edge e = edges.get(i);
-            Pos a = positions.get(e.fromId);
-            Pos b = positions.get(e.toId);
-            if (a == null || b == null || e.fromId.equals(e.toId)) continue;
-            boolean forward = a.x + nodeW <= b.x + 1;
-            boolean skipsColSameRow = forward && (b.colInGraph - a.colInGraph > 1) && Math.abs(a.y - b.y) < 14;
-            if (forward && !skipsColSameRow) {
-                horizOutBuckets.computeIfAbsent(e.fromId, k -> new ArrayList<>()).add(i);
-                horizInBuckets.computeIfAbsent(e.toId, k -> new ArrayList<>()).add(i);
             }
         }
         Map<Integer, Double> horizOutY = new HashMap<>();
@@ -721,28 +717,44 @@ public final class FlowGraph {
                 y1 = horizOutY.containsKey(i) ? horizOutY.get(i) : (a.y + nodeH / 2.0);
                 x2 = b.x - 6;
                 y2 = horizInY.containsKey(i) ? horizInY.get(i) : (b.y + nodeH / 2.0);
-                double dx = Math.max(20, (x2 - x1) * 0.45);
+                boolean steepLanding = Math.abs(y2 - y1) > 60 && (x2 - x1) > 28;
+                double curveEndX = steepLanding ? (x2 - 8.0) : x2;
+                double dx = Math.max(16, (curveEndX - x1) * 0.45);
                 double cx1 = x1 + dx;
-                double cx2 = x2 - dx;
+                double cx2 = curveEndX - dx;
                 d = "M " + round(x1) + " " + round(y1)
                         + " C " + round(cx1) + " " + round(y1) + ", "
                         + round(cx2) + " " + round(y2) + ", "
-                        + round(x2) + " " + round(y2);
+                        + round(curveEndX) + " " + round(y2);
+                if (steepLanding) {
+                    d += " L " + round(x2) + " " + round(y2);
+                }
                 double t = horizLabelT.containsKey(i) ? horizLabelT.get(i) : 0.5;
                 double mt = 1.0 - t;
-                labelX = mt * mt * mt * x1 + 3.0 * mt * mt * t * cx1 + 3.0 * mt * t * t * cx2 + t * t * t * x2;
+                labelX = mt * mt * mt * x1 + 3.0 * mt * mt * t * cx1 + 3.0 * mt * t * t * cx2 + t * t * t * curveEndX;
                 labelY = mt * mt * mt * y1 + 3.0 * mt * mt * t * y1 + 3.0 * mt * t * t * y2 + t * t * t * y2 - 6;
             } else {
-                // Bottom bypass for long-span horizontal jumps or same-column / backward edges.
-                x1 = a.x + nodeW / 2.0;
+                // Rounded orthogonal bottom bypass with dedicated Y lane and straight vertical arrowhead landing.
+                x1 = a.x + nodeW * 0.62;
                 y1 = a.y + nodeH;
-                x2 = b.x + nodeW / 2.0;
+                x2 = b.x + nodeW * 0.38;
                 y2 = b.y + nodeH + 5;
-                double bypassY = Math.min(height - 6, Math.max(a.y, b.y) + nodeH + 22);
-                d = "M " + round(x1) + " " + round(y1)
-                        + " C " + round(x1) + " " + round(bypassY) + ", "
-                        + round(x2) + " " + round(bypassY) + ", "
-                        + round(x2) + " " + round(y2);
+                int lane = horizBypassLane.containsKey(i) ? horizBypassLane.get(i) : 0;
+                double bypassY = Math.min(height - 8, Math.max(a.y, b.y) + nodeH + 20 + lane * 14);
+                double dxSigned = x2 - x1;
+                double r = Math.min(10, Math.min(Math.abs(dxSigned) / 2.0, Math.max(4, (bypassY - Math.max(y1, y2)) * 0.55)));
+                if (Math.abs(dxSigned) < 4) {
+                    d = "M " + round(x1) + " " + round(y1)
+                            + " L " + round(x2) + " " + round(y2);
+                } else {
+                    double dir = dxSigned >= 0 ? 1.0 : -1.0;
+                    d = "M " + round(x1) + " " + round(y1)
+                            + " L " + round(x1) + " " + round(bypassY - r)
+                            + " Q " + round(x1) + " " + round(bypassY) + ", " + round(x1 + dir * r) + " " + round(bypassY)
+                            + " L " + round(x2 - dir * r) + " " + round(bypassY)
+                            + " Q " + round(x2) + " " + round(bypassY) + ", " + round(x2) + " " + round(bypassY - r)
+                            + " L " + round(x2) + " " + round(y2);
+                }
                 labelX = (x1 + x2) / 2.0;
                 labelY = bypassY - 4;
             }
@@ -815,6 +827,57 @@ public final class FlowGraph {
                 laneIntervals.add(new ArrayList<>());
             }
             laneIntervals.get(chosen).add(new double[]{top, bot});
+            lanes.put(idx, chosen);
+        }
+        return lanes;
+    }
+
+    static Map<Integer, Integer> assignHorizontalBypassLanes(
+            List<Integer> bypassIndices,
+            List<Edge> edges,
+            Map<String, Pos> positions,
+            int nodeW) {
+        Map<Integer, Integer> lanes = new HashMap<>();
+        if (bypassIndices == null || bypassIndices.isEmpty()) return lanes;
+
+        List<Integer> sorted = new ArrayList<>(bypassIndices);
+        sorted.sort((i1, i2) -> {
+            Pos a1 = positions.get(edges.get(i1).fromId);
+            Pos b1 = positions.get(edges.get(i1).toId);
+            Pos a2 = positions.get(edges.get(i2).fromId);
+            Pos b2 = positions.get(edges.get(i2).toId);
+            double span1 = Math.abs(b1.x - a1.x);
+            double span2 = Math.abs(b2.x - a2.x);
+            int c = Double.compare(span1, span2);
+            if (c != 0) return c;
+            return Double.compare(Math.min(a1.x, b1.x), Math.min(a2.x, b2.x));
+        });
+
+        List<List<double[]>> laneIntervals = new ArrayList<>();
+        for (int idx : sorted) {
+            Pos a = positions.get(edges.get(idx).fromId);
+            Pos b = positions.get(edges.get(idx).toId);
+            double left = Math.min(a.x, b.x) + 6.0;
+            double right = Math.max(a.x, b.x) + nodeW - 6.0;
+            int chosen = -1;
+            for (int l = 0; l < laneIntervals.size(); l++) {
+                boolean overlaps = false;
+                for (double[] iv : laneIntervals.get(l)) {
+                    if (left < iv[1] && right > iv[0]) {
+                        overlaps = true;
+                        break;
+                    }
+                }
+                if (!overlaps) {
+                    chosen = l;
+                    break;
+                }
+            }
+            if (chosen < 0) {
+                chosen = laneIntervals.size();
+                laneIntervals.add(new ArrayList<>());
+            }
+            laneIntervals.get(chosen).add(new double[]{left, right});
             lanes.put(idx, chosen);
         }
         return lanes;
