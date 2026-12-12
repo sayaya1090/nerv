@@ -297,10 +297,7 @@ public final class FlowGraph {
             }
         }
 
-        // Extra right gutter when single-column so long-span bypass edges have room without clipping.
-        int rightExtra = maxRowCols == 1 && edges.size() > 1 ? 28 : 0;
-        int width = PAD_X * 2 + maxRowCols * nodeW + (maxRowCols - 1) * COL_GAP + rightExtra;
-        double contentCenterW = width - rightExtra;
+        double contentCenterW = PAD_X * 2 + maxRowCols * nodeW + (maxRowCols - 1) * COL_GAP;
 
         Map<String, Pos> positions = new HashMap<>();
         List< double[] > headerBands = new ArrayList<>();
@@ -350,6 +347,36 @@ public final class FlowGraph {
             }
         }
 
+        Map<String, List<Integer>> vertOutBuckets = new HashMap<>();
+        Map<String, List<Integer>> vertInBuckets = new HashMap<>();
+        Map<String, List<Integer>> bypassOutBuckets = new HashMap<>();
+        Map<String, List<Integer>> bypassInBuckets = new HashMap<>();
+        List<Integer> bypassIndices = new ArrayList<>();
+        for (int i = 0; i < edges.size(); i++) {
+            Edge e = edges.get(i);
+            Pos a = positions.get(e.fromId);
+            Pos b = positions.get(e.toId);
+            if (a == null || b == null || e.fromId.equals(e.toId)) continue;
+            boolean downward = a.y + nodeH <= b.y + 1;
+            boolean skipsRowSameCol = downward && (b.rowInGraph - a.rowInGraph > 1) && Math.abs(a.x - b.x) < 14;
+            if (downward && !skipsRowSameCol) {
+                vertOutBuckets.computeIfAbsent(e.fromId, k -> new ArrayList<>()).add(i);
+                vertInBuckets.computeIfAbsent(e.toId, k -> new ArrayList<>()).add(i);
+            } else {
+                bypassIndices.add(i);
+                bypassOutBuckets.computeIfAbsent(e.fromId, k -> new ArrayList<>()).add(i);
+                bypassInBuckets.computeIfAbsent(e.toId, k -> new ArrayList<>()).add(i);
+            }
+        }
+
+        Map<Integer, Integer> bypassLane = assignBypassLanes(bypassIndices, edges, positions, nodeH);
+        int maxBypassLane = -1;
+        for (Integer lane : bypassLane.values()) {
+            if (lane != null && lane > maxBypassLane) maxBypassLane = lane;
+        }
+        int laneCount = maxBypassLane + 1;
+        int rightExtra = laneCount > 0 ? (18 + laneCount * 14) : 0;
+        int width = (int) Math.ceil(contentCenterW) + rightExtra;
         int height = (int) Math.ceil(curY + PAD_Y);
         String markerPrefix = "nerv-arrow-" + (++markerSeq) + "-";
         Element svg = createSvgShell(heading, "flow-vertical", svgClass, width, height, markerPrefix);
@@ -373,22 +400,10 @@ public final class FlowGraph {
             svg.appendChild(label);
         }
 
-        Map<String, List<Integer>> vertOutBuckets = new HashMap<>();
-        Map<String, List<Integer>> vertInBuckets = new HashMap<>();
-        for (int i = 0; i < edges.size(); i++) {
-            Edge e = edges.get(i);
-            Pos a = positions.get(e.fromId);
-            Pos b = positions.get(e.toId);
-            if (a == null || b == null || e.fromId.equals(e.toId)) continue;
-            boolean downward = a.y + nodeH <= b.y + 1;
-            boolean skipsRowSameCol = downward && (b.rowInGraph - a.rowInGraph > 1) && Math.abs(a.x - b.x) < 14;
-            if (downward && !skipsRowSameCol) {
-                vertOutBuckets.computeIfAbsent(e.fromId, k -> new ArrayList<>()).add(i);
-                vertInBuckets.computeIfAbsent(e.toId, k -> new ArrayList<>()).add(i);
-            }
-        }
         Map<Integer, Double> vertOutX = new HashMap<>();
         Map<Integer, Double> vertInX = new HashMap<>();
+        Map<Integer, Double> bypassOutY = new HashMap<>();
+        Map<Integer, Double> bypassInY = new HashMap<>();
         for (Map.Entry<String, List<Integer>> entry : vertOutBuckets.entrySet()) {
             List<Integer> list = entry.getValue();
             list.sort((i1, i2) -> {
@@ -415,6 +430,32 @@ public final class FlowGraph {
                 vertInX.put(list.get(k), b.x + computePortOffset(k, list.size(), nodeW, 24.0));
             }
         }
+        // Separate right-edge ports for bypass edges: incoming in upper half, outgoing in lower half.
+        for (Map.Entry<String, List<Integer>> entry : bypassInBuckets.entrySet()) {
+            List<Integer> list = entry.getValue();
+            list.sort((i1, i2) -> Double.compare(positions.get(edges.get(i1).fromId).y, positions.get(edges.get(i2).fromId).y));
+            Pos b = positions.get(entry.getKey());
+            double topSpan = Math.max(12.0, nodeH * 0.44 - 10.0);
+            for (int k = 0; k < list.size(); k++) {
+                double y = list.size() == 1
+                        ? (b.y + nodeH * 0.30)
+                        : (b.y + 10.0 + computePortOffset(k, list.size(), topSpan, 2.0));
+                bypassInY.put(list.get(k), y);
+            }
+        }
+        for (Map.Entry<String, List<Integer>> entry : bypassOutBuckets.entrySet()) {
+            List<Integer> list = entry.getValue();
+            list.sort((i1, i2) -> Double.compare(positions.get(edges.get(i1).toId).y, positions.get(edges.get(i2).toId).y));
+            Pos a = positions.get(entry.getKey());
+            double botStart = a.y + nodeH * 0.56;
+            double botSpan = Math.max(12.0, nodeH * 0.44 - 10.0);
+            for (int k = 0; k < list.size(); k++) {
+                double y = list.size() == 1
+                        ? (a.y + nodeH * 0.70)
+                        : (botStart + computePortOffset(k, list.size(), botSpan, 2.0));
+                bypassOutY.put(list.get(k), y);
+            }
+        }
 
         Element edgeLayer = svgEl("g");
         edgeLayer.setAttribute("class", "flow-edges");
@@ -433,6 +474,7 @@ public final class FlowGraph {
             double x1, y1, x2, y2, labelX, labelY;
             String anchor = "middle";
             String d;
+            boolean isBypass = false;
 
             boolean downward = a.y + nodeH <= b.y + 1;
             boolean skipsRowSameCol = downward && (b.rowInGraph - a.rowInGraph > 1) && Math.abs(a.x - b.x) < 14;
@@ -457,14 +499,16 @@ public final class FlowGraph {
                     anchor = "start";
                 }
             } else {
-                // Rounded orthogonal side bypass with a straight horizontal landing segment so the arrowhead aligns cleanly.
+                isBypass = true;
+                // Rounded orthogonal side bypass with dedicated non-overlapping lane and separated in/out right-edge ports.
                 x1 = a.x + nodeW;
-                y1 = a.y + nodeH / 2.0;
+                y1 = bypassOutY.containsKey(i) ? bypassOutY.get(i) : (a.y + nodeH * 0.70);
                 x2 = b.x + nodeW + 4;
-                y2 = b.y + nodeH / 2.0;
-                double sideX = Math.min(width - 4, Math.max(a.x, b.x) + nodeW + 24);
+                y2 = bypassInY.containsKey(i) ? bypassInY.get(i) : (b.y + nodeH * 0.30);
+                int lane = bypassLane.containsKey(i) ? bypassLane.get(i) : 0;
+                double sideX = Math.min(width - 6, Math.max(a.x, b.x) + nodeW + 18 + lane * 14);
                 double dySigned = y2 - y1;
-                double r = Math.min(10, Math.min(Math.abs(dySigned) / 2.0, Math.max(4, (sideX - Math.max(x1, x2)) * 0.6)));
+                double r = Math.min(10, Math.min(Math.abs(dySigned) / 2.0, Math.max(4, (sideX - Math.max(x1, x2)) * 0.55)));
                 if (Math.abs(dySigned) < 4) {
                     d = "M " + round(x1) + " " + round(y1)
                             + " L " + round(x2) + " " + round(y2);
@@ -482,9 +526,14 @@ public final class FlowGraph {
                 anchor = "end";
             }
             path.setAttribute("d", d);
+            if (!e.label.isEmpty()) {
+                Element tip = svgEl("title");
+                tip.textContent = e.label;
+                path.appendChild(tip);
+            }
             edgeLayer.appendChild(path);
 
-            if (!e.label.isEmpty()) {
+            if (!e.label.isEmpty() && !(isBypass && maxRowCols == 1)) {
                 Element et = svgEl("text");
                 et.setAttribute("class", "flow-edge-label");
                 et.setAttribute("data-from", e.fromId);
@@ -731,11 +780,19 @@ public final class FlowGraph {
         return svg;
     }
 
+<<<<<<< HEAD
     static Map<Integer, Integer> assignHorizontalBypassLanes(
             List<Integer> bypassIndices,
             List<Edge> edges,
             Map<String, Pos> positions,
             int nodeW) {
+=======
+    static Map<Integer, Integer> assignBypassLanes(
+            List<Integer> bypassIndices,
+            List<Edge> edges,
+            Map<String, Pos> positions,
+            int nodeH) {
+>>>>>>> 37293b928e029c17ebb433ec62a90bd5b072aa64
         Map<Integer, Integer> lanes = new HashMap<>();
         if (bypassIndices == null || bypassIndices.isEmpty()) return lanes;
 
@@ -745,6 +802,7 @@ public final class FlowGraph {
             Pos b1 = positions.get(edges.get(i1).toId);
             Pos a2 = positions.get(edges.get(i2).fromId);
             Pos b2 = positions.get(edges.get(i2).toId);
+<<<<<<< HEAD
             double span1 = Math.abs(b1.x - a1.x);
             double span2 = Math.abs(b2.x - a2.x);
             int c = Double.compare(span1, span2);
@@ -752,17 +810,36 @@ public final class FlowGraph {
             return Double.compare(Math.min(a1.x, b1.x), Math.min(a2.x, b2.x));
         });
 
+=======
+            double span1 = Math.abs(b1.y - a1.y);
+            double span2 = Math.abs(b2.y - a2.y);
+            int c = Double.compare(span1, span2);
+            if (c != 0) return c;
+            return Double.compare(Math.min(a1.y, b1.y), Math.min(a2.y, b2.y));
+        });
+
+        // Each lane holds occupied vertical [top, bottom] intervals.
+>>>>>>> 37293b928e029c17ebb433ec62a90bd5b072aa64
         List<List<double[]>> laneIntervals = new ArrayList<>();
         for (int idx : sorted) {
             Pos a = positions.get(edges.get(idx).fromId);
             Pos b = positions.get(edges.get(idx).toId);
+<<<<<<< HEAD
             double left = Math.min(a.x, b.x) + 6.0;
             double right = Math.max(a.x, b.x) + nodeW - 6.0;
+=======
+            double top = Math.min(a.y, b.y) + 6.0;
+            double bot = Math.max(a.y, b.y) + nodeH - 6.0;
+>>>>>>> 37293b928e029c17ebb433ec62a90bd5b072aa64
             int chosen = -1;
             for (int l = 0; l < laneIntervals.size(); l++) {
                 boolean overlaps = false;
                 for (double[] iv : laneIntervals.get(l)) {
+<<<<<<< HEAD
                     if (left < iv[1] && right > iv[0]) {
+=======
+                    if (top < iv[1] && bot > iv[0]) {
+>>>>>>> 37293b928e029c17ebb433ec62a90bd5b072aa64
                         overlaps = true;
                         break;
                     }
@@ -776,7 +853,11 @@ public final class FlowGraph {
                 chosen = laneIntervals.size();
                 laneIntervals.add(new ArrayList<>());
             }
+<<<<<<< HEAD
             laneIntervals.get(chosen).add(new double[]{left, right});
+=======
+            laneIntervals.get(chosen).add(new double[]{top, bot});
+>>>>>>> 37293b928e029c17ebb433ec62a90bd5b072aa64
             lanes.put(idx, chosen);
         }
         return lanes;
