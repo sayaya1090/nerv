@@ -39,3 +39,11 @@ test("FlowGraph distributes incoming and outgoing ports in zero-crossing target 
   assert.match(css, /svg\.flow-svg\.has-node-focus\s+\.flow-edge:not\(\.is-connected\)/);
   assert.match(css, /svg\.flow-svg\.has-node-focus\s+\.flow-edge\.is-connected/);
 });
+
+test("FlowGraph assigns horizontal bottom bypass Y lanes with dynamic bottomExtra and straight arrowhead landings", () => {
+  assert.match(flowGraphJava, /static Map<Integer, Integer> assignHorizontalBypassLanes\(/);
+  assert.match(flowGraphJava, /int bottomExtra = horizBypassLaneCount > 0 \? \(22 \+ horizBypassLaneCount \* 14\) : 0;/);
+  assert.match(flowGraphJava, /boolean steepLanding = Math\.abs\(y2 - y1\) > 60 && \(x2 - x1\) > 28;/);
+  assert.match(flowGraphJava, /x1 = a\.x \+ nodeW \* 0\.62;/);
+  assert.match(flowGraphJava, /x2 = b\.x \+ nodeW \* 0\.38;/);
+});
