@@ -128,7 +128,9 @@ async function run() {
     assert.equal(emptyBoxSpan, true, '.empty banner in #nerv-view must span full width across multi-column grid');
 
     await manager.locator(`#railNav .dest[href="${base}/hub"]`).click();
-    await manager.locator('svg.flow-svg.lineage-graph .flow-edge').first().waitFor();
+    await manager.locator('svg.flow-svg.lineage-graph .flow-node').first().waitFor();
+    await manager.locator('svg.flow-svg.lineage-graph .flow-edge').first().waitFor({state: 'attached'});
+    assert.ok(await manager.locator('svg.flow-svg.lineage-graph .flow-edge').first().evaluate(edge => edge.getTotalLength() > 0), 'hub lineage edge must have positive path length');
     await manager.locator('#hub-wiki-home').waitFor();
     assert.ok(await manager.locator('.hub-home-folder-card').count() >= 1, 'hub space home must show folder overview cards');
     assert.ok(await manager.locator('.hub-wiki-tree-item').count() >= 1, 'hub wiki sidebar must list artifact pages');
