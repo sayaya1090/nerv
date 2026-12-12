@@ -1615,7 +1615,7 @@ details.form-panel[open] {
   font-size: var(--md-sys-typescale-label-medium-size);
   font-weight: var(--md-sys-typescale-label-medium-weight);
 }
-.flow-edge { fill: none; stroke: var(--md-sys-color-outline); stroke-width: 1.75; }
+.flow-edge { fill: none; stroke: var(--md-sys-color-outline); stroke-width: 1.75; transition: opacity 140ms ease, stroke-width 140ms ease; }
 .flow-edge.active { stroke: var(--md-sys-color-primary); stroke-width: 2.25; }
 .flow-edge.warn { stroke: var(--md-sys-color-tertiary); stroke-width: 2; }
 .flow-edge.dashed { stroke: var(--md-sys-color-tertiary); stroke-dasharray: 5 4; stroke-width: 1.75; }
@@ -1626,6 +1626,24 @@ details.form-panel[open] {
   fill: var(--md-sys-color-on-surface-variant);
   font-family: var(--nerv-font-sans);
   font-size: var(--md-sys-typescale-label-small-size);
+  transition: opacity 140ms ease;
+}
+svg.flow-svg.has-node-focus .flow-edge:not(.is-connected) {
+  opacity: 0.2;
+}
+svg.flow-svg.has-node-focus .flow-edge-label:not(.is-connected) {
+  opacity: 0.18;
+}
+svg.flow-svg.has-node-focus .flow-node:not(.is-connected) {
+  opacity: 0.45;
+}
+svg.flow-svg.has-node-focus .flow-edge.is-connected {
+  stroke-width: 2.4;
+  opacity: 1;
+}
+svg.flow-svg.has-node-focus .flow-edge-label.is-connected {
+  font-weight: 700;
+  opacity: 1;
 }
 .flow-node-box {
   fill: var(--md-sys-color-surface-container-lowest);
