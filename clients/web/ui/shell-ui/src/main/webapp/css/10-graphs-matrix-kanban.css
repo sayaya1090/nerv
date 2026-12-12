@@ -1697,6 +1697,12 @@ button.hub-wiki-space-title:hover {
 .hub-lineage-summary-title {
   font-weight: 600;
 }
+.hub-lineage-summary-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
 .hub-lineage-scope-btn {
   --md-outlined-button-container-height: 32px;
   --md-outlined-button-label-text-size: 0.78rem;
