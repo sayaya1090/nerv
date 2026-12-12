@@ -39,3 +39,13 @@ test("FlowGraph distributes incoming and outgoing ports in zero-crossing target 
   assert.match(css, /svg\.flow-svg\.has-node-focus\s+\.flow-edge:not\(\.is-connected\)/);
   assert.match(css, /svg\.flow-svg\.has-node-focus\s+\.flow-edge\.is-connected/);
 });
+
+test("FlowGraph assigns separate vertical bypass lanes and separates incoming/outgoing right-edge ports on mobile", () => {
+  assert.match(flowGraphJava, /static Map<Integer, Integer> assignBypassLanes\(/);
+  assert.match(flowGraphJava, /bypassOutBuckets/);
+  assert.match(flowGraphJava, /bypassInBuckets/);
+  assert.match(flowGraphJava, /bypassInY/);
+  assert.match(flowGraphJava, /bypassOutY/);
+  assert.match(flowGraphJava, /int rightExtra = laneCount > 0 \? \(18 \+ laneCount \* 14\) : 0;/);
+  assert.match(flowGraphJava, /!\(isBypass && maxRowCols == 1\)/);
+});
