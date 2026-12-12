@@ -97,6 +97,7 @@ func ClassifyDelegateError(errText string) FailureClassification {
 
 	for _, kw := range []string{
 		"hit your limit",
+		"hit your 5-hour limit",
 		"usage limit",
 		"insufficient_quota",
 		"quota exceeded",

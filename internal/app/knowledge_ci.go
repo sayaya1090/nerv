@@ -420,7 +420,7 @@ func (s *Service) HasLatestWorkflowConnectors(readerZone zone.Zone) bool {
 
 // ListConnectorCIReports collects latest workflow status summaries across all CI connectors visible to `readerZone`
 // concurrently with a bounded per-connector timeout so slow external endpoints never compound serially.
-func (s *Service) ListConnectorCIReports(ctx context.Context, readerZone zone.Zone) []delivery.ReleaseCIReport {
+func (s *Service) ListConnectorCIReports(ctx context.Context, readerZone zone.Zone, allowed ...string) []delivery.ReleaseCIReport {
 	if !readerZone.Valid() || s.DeploymentTier() == "airgapped" {
 		return nil
 	}
@@ -430,6 +430,9 @@ func (s *Service) ListConnectorCIReports(ctx context.Context, readerZone zone.Zo
 	}
 	names := make([]string, 0, len(snap))
 	for name, c := range snap {
+		if allowed != nil && !slices.Contains(allowed, name) {
+			continue
+		}
 		if readerZone == zone.Open && c.Zone() != zone.Open {
 			continue
 		}

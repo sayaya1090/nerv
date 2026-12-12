@@ -107,6 +107,15 @@ func TestSyncRepoDocsToHub_PublishIdempotentStaleAndFilter(t *testing.T) {
 		t.Fatal("expected docs/arch@v1 to be marked stale after upstream docs/req@v2 published")
 	}
 
+	other, err := svc.SyncRepoDocsToHub(ctx, zone.Secure, "another-workspace", repoDir, "", "tester", nil)
+	if err != nil || !slices.Equal(other.Published, []string{"docs/req@v3", "docs/arch@v2"}) || other.StaleMarked != 0 {
+		t.Fatalf("second workspace publication: %+v, err=%v", other, err)
+	}
+	again, err := svc.SyncRepoDocsToHub(ctx, zone.Secure, "nerv", repoDir, "", "tester", nil)
+	if err != nil || len(again.Published) != 0 {
+		t.Fatalf("original workspace lost its own versions: %+v err=%v", again, err)
+	}
+
 	// 4. Repository without docs/hub-manifest.json is a clean no-op
 	noManifestDir := t.TempDir()
 	res4, err := svc.SyncRepoDocsToHub(ctx, zone.Secure, "nerv", noManifestDir, "", "tester", nil)

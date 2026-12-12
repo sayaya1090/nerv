@@ -21,6 +21,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/dossier"
 	"github.com/sayaya1090/nerv/internal/core/ledger"
+	"github.com/sayaya1090/nerv/internal/core/telemetry"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
 )
@@ -37,25 +38,27 @@ var nonSessionChars = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
 // ActiveRunInfo describes a live in-flight Delegate subprocess currently executing inside NERV,
 // including a bounded UTF-8 tail of its live normalized output so managers can read progress before steering.
 type ActiveRunInfo struct {
-	WorkspaceID     string           `json:"workspace_id,omitempty"`
-	RequestID       string           `json:"request_id,omitempty"`
-	WaitingForPeers bool             `json:"waiting_for_peers,omitempty"`
-	RunID           string           `json:"run_id"`
-	CaseID          string           `json:"case_id"`
-	TaskID          string           `json:"task_id,omitempty"`
-	SeatID          string           `json:"seat_id"`
-	SessionID       string           `json:"session_id,omitempty"`
-	Delegate        string           `json:"delegate"`
-	Zone            zone.Zone        `json:"zone"`
-	Mode            string           `json:"mode"` // "investigate" | "execute" | "consult_extract"
-	StartedAt       string           `json:"started_at"`
-	UpdatedAt       string           `json:"updated_at,omitempty"`
-	RequestSummary  string           `json:"request_summary,omitempty"`
-	RequestPrompt   string           `json:"request_prompt,omitempty"`
-	OutputHeadline  string           `json:"output_headline,omitempty"`
-	LatestOutput    string           `json:"latest_output,omitempty"`
-	TokensUsed      int              `json:"tokens_used,omitempty"`
-	CacheUsage      *port.CacheUsage `json:"cache_usage,omitempty"`
+	QuotaAtStart    *telemetry.QuotaWindow `json:"last_known_quota_at_start,omitempty"`
+	QuotaObservedAt string                 `json:"quota_observed_at,omitempty"`
+	WorkspaceID     string                 `json:"workspace_id,omitempty"`
+	RequestID       string                 `json:"request_id,omitempty"`
+	WaitingForPeers bool                   `json:"waiting_for_peers,omitempty"`
+	RunID           string                 `json:"run_id"`
+	CaseID          string                 `json:"case_id"`
+	TaskID          string                 `json:"task_id,omitempty"`
+	SeatID          string                 `json:"seat_id"`
+	SessionID       string                 `json:"session_id,omitempty"`
+	Delegate        string                 `json:"delegate"`
+	Zone            zone.Zone              `json:"zone"`
+	Mode            string                 `json:"mode"` // "investigate" | "execute" | "consult_extract"
+	StartedAt       string                 `json:"started_at"`
+	UpdatedAt       string                 `json:"updated_at,omitempty"`
+	RequestSummary  string                 `json:"request_summary,omitempty"`
+	RequestPrompt   string                 `json:"request_prompt,omitempty"`
+	OutputHeadline  string                 `json:"output_headline,omitempty"`
+	LatestOutput    string                 `json:"latest_output,omitempty"`
+	TokensUsed      int                    `json:"tokens_used,omitempty"`
+	CacheUsage      *port.CacheUsage       `json:"cache_usage,omitempty"`
 }
 
 const (
@@ -72,26 +75,30 @@ const (
 // CaseAgentOutputEntry records bounded recent output (and the request sent to the agent) from an investigation,
 // execution, or verification turn on a Case so operators can inspect both request and output before steering.
 type CaseAgentOutputEntry struct {
-	Report         string `json:"report,omitempty"`
-	fullReport     string
-	OutputID       string    `json:"output_id"`
-	RunID          string    `json:"run_id,omitempty"`
-	CaseID         string    `json:"case_id"`
-	TaskID         string    `json:"task_id,omitempty"`
-	SeatID         string    `json:"seat_id"`
-	SessionID      string    `json:"session_id,omitempty"`
-	Delegate       string    `json:"delegate"`
-	Zone           zone.Zone `json:"zone"`
-	Mode           string    `json:"mode"`   // "investigate" | "execute" | "consult_extract" | "verify"
-	Status         string    `json:"status"` // "completed" | "interrupted" | "failed"
-	RequestSummary string    `json:"request_summary,omitempty"`
-	RequestPrompt  string    `json:"request_prompt,omitempty"`
-	Headline       string    `json:"headline"`
-	Excerpt        string    `json:"excerpt"`
-	TokensUsed     int              `json:"tokens_used,omitempty"`
-	CacheUsage     *port.CacheUsage `json:"cache_usage,omitempty"`
-	DurationMS     int64            `json:"duration_ms,omitempty"`
-	CreatedAt      string    `json:"created_at"`
+	RuntimeError    string                 `json:"runtime_error,omitempty"`
+	UsageStatus     string                 `json:"usage_status,omitempty"`
+	QuotaAtStart    *telemetry.QuotaWindow `json:"last_known_quota_at_start,omitempty"`
+	QuotaObservedAt string                 `json:"quota_observed_at,omitempty"`
+	Report          string                 `json:"report,omitempty"`
+	fullReport      string
+	OutputID        string           `json:"output_id"`
+	RunID           string           `json:"run_id,omitempty"`
+	CaseID          string           `json:"case_id"`
+	TaskID          string           `json:"task_id,omitempty"`
+	SeatID          string           `json:"seat_id"`
+	SessionID       string           `json:"session_id,omitempty"`
+	Delegate        string           `json:"delegate"`
+	Zone            zone.Zone        `json:"zone"`
+	Mode            string           `json:"mode"`   // "investigate" | "execute" | "consult_extract" | "verify"
+	Status          string           `json:"status"` // "completed" | "interrupted" | "failed"
+	RequestSummary  string           `json:"request_summary,omitempty"`
+	RequestPrompt   string           `json:"request_prompt,omitempty"`
+	Headline        string           `json:"headline"`
+	Excerpt         string           `json:"excerpt"`
+	TokensUsed      int              `json:"tokens_used,omitempty"`
+	CacheUsage      *port.CacheUsage `json:"cache_usage,omitempty"`
+	DurationMS      int64            `json:"duration_ms,omitempty"`
+	CreatedAt       string           `json:"created_at"`
 }
 
 func effectiveVisibilityZone(caseZone, itemZone zone.Zone) zone.Zone {
@@ -103,12 +110,12 @@ type activeRunEntry struct {
 	worktreeClosed bool
 	userCancelled  bool
 	todoLines      todoLineBuffer
-	info          ActiveRunInfo
-	cancel        context.CancelFunc
-	runFile       string
-	cancelFile    string
-	lastPersistAt time.Time
-	persistTimer  *time.Timer
+	info           ActiveRunInfo
+	cancel         context.CancelFunc
+	runFile        string
+	cancelFile     string
+	lastPersistAt  time.Time
+	persistTimer   *time.Timer
 }
 
 type persistedActiveRun struct {
@@ -176,6 +183,7 @@ type CaseSteeringEntry struct {
 
 // SteerCaseRequest specifies how a manager intervenes on an in-progress Case before a Decision card is reached.
 type SteerCaseRequest struct {
+	queueOnly        bool
 	RequireActiveRun bool   `json:"-"` // The operator selected a live run in the dock.
 	CaseID           string `json:"case_id"`
 	RunID            string `json:"run_id,omitempty"`
@@ -414,6 +422,17 @@ func (s *Service) registerActiveRun(parent context.Context, info ActiveRunInfo) 
 	if info.CaseID != "" && s.store != nil {
 		if c, err := s.LoadCase(parent, info.CaseID); err == nil && c != nil {
 			info.WorkspaceID = c.WorkspaceID
+			if info.SeatID != "" && info.Delegate != "" {
+				statuses, _ := s.ListDelegateStatusesWithOpenCases(parent, info.Zone, map[string]bool{info.CaseID: c.Zone == zone.Open})
+				for _, st := range statuses {
+					if st.Zone == info.Zone && st.Delegate == info.Delegate && st.ActiveSeatID == info.SeatID && st.Quota.RemainingPct >= 0 {
+						q := st.Quota
+						info.QuotaAtStart = &q
+						info.QuotaObservedAt = st.UpdatedAt
+						break
+					}
+				}
+			}
 		}
 	}
 	if info.StartedAt == "" {
@@ -1189,8 +1208,13 @@ func (s *Service) SteerCase(ctx context.Context, req SteerCaseRequest) (SteerCas
 		if targetRunID != "" {
 			targetRunState = s.resolveTargetRunState(c.ID, c.Zone, targetRunID)
 		}
-		if action == "nudge" {
-			if inFlightRunID, ok := s.tryInFlightSteer(ctx, c.ID, targetRunID, chosenSeat.SeatID, sessID, directive); ok {
+		if action == "nudge" && !req.queueOnly {
+			if inFlightRunID, sendErr := s.tryInFlightSteer(ctx, c.ID, targetRunID, chosenSeat.SeatID, sessID, directive); errors.Is(sendErr, port.ErrInFlightSteerUnconfirmed) {
+				deliveryStatus = "unconfirmed"
+				deliveryMode = SteeringModeInFlight
+				deliveredRunID = inFlightRunID
+				agentAck = "하네스에 전송했으며 수신 확인이 지연되고 있습니다."
+			} else if sendErr == nil {
 				ackSource = "in_flight_steer"
 				deliveryStatus = SteeringStatusDelivered
 				deliveryMode = SteeringModeInFlight
@@ -1445,9 +1469,9 @@ func (s *Service) findActiveCaseRunForSession(z zone.Zone, seatID, sessionID str
 	return matches[0], true
 }
 
-func (s *Service) tryInFlightSteer(ctx context.Context, caseID, targetRunID, seatID, sessionID, directive string) (string, bool) {
+func (s *Service) tryInFlightSteer(ctx context.Context, caseID, targetRunID, seatID, sessionID, directive string) (string, error) {
 	if len(s.delegates) == 0 || strings.TrimSpace(directive) == "" {
-		return "", false
+		return "", port.ErrInFlightSteerUnsupported
 	}
 	s.activeRunsMu.Lock()
 	var matches []ActiveRunInfo
@@ -1470,23 +1494,23 @@ func (s *Service) tryInFlightSteer(ctx context.Context, caseID, targetRunID, sea
 	s.activeRunsMu.Unlock()
 	// Only inject directly when the target active run is unambiguous so parallel runs are never disrupted.
 	if len(matches) != 1 {
-		return "", false
+		return "", port.ErrInFlightSteerUnsupported
 	}
 	target := matches[0]
 	del, ok := s.delegates[target.Delegate]
 	if !ok || del == nil {
-		return "", false
+		return "", port.ErrInFlightSteerUnsupported
 	}
 	steerer, ok := del.(port.InFlightSteerer)
 	if !ok {
-		return "", false
+		return "", port.ErrInFlightSteerUnsupported
 	}
 	steerCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	if err := steerer.SteerInFlight(steerCtx, target.RunID, directive); err != nil {
-		return "", false
+		return target.RunID, err
 	}
-	return target.RunID, true
+	return target.RunID, nil
 }
 
 func (s *Service) steeringEntryMatchesRunLocked(e CaseSteeringEntry, ownedRunIDs map[string]struct{}) bool {
@@ -1515,7 +1539,7 @@ func (s *Service) steeringEntryIsPending(e CaseSteeringEntry, currentRunID strin
 	if strings.TrimSpace(e.Directive) == "" {
 		return false
 	}
-	if e.DeliveryStatus == SteeringStatusApplied {
+	if e.DeliveryStatus == SteeringStatusApplied || e.DeliveryStatus == "unconfirmed" {
 		return false
 	}
 	if e.DeliveryStatus == SteeringStatusDelivered && e.DeliveredRunID != "" && e.DeliveredRunID != currentRunID {
@@ -1646,7 +1670,7 @@ func (s *Service) markCaseSteeringApplied(caseID string, targetZone zone.Zone, r
 	s.completedSteerRuns[runID] = now
 	for _, z := range s.zonesForSteeringTarget(targetZone) {
 		for _, e := range s.readCaseSteeringEntriesLocked(z, caseID) {
-			if e.DeliveryStatus == SteeringStatusApplied || e.DeliveredRunID != runID {
+			if e.DeliveryStatus != SteeringStatusDelivered || e.DeliveredRunID != runID {
 				continue
 			}
 			e.DeliveryStatus = SteeringStatusApplied
@@ -1807,7 +1831,29 @@ func (s *Service) RecordCaseAgentOutput(caseZone zone.Zone, entry CaseAgentOutpu
 		return nil
 	}
 	secrets := s.collectRuntimeSecretLiterals()
+	s.activeRunsMu.Lock()
+	live, ok := s.activeRuns[entry.RunID]
+	s.activeRunsMu.Unlock()
+	if ok && live.info.CaseID == entry.CaseID && live.info.SeatID == entry.SeatID {
+		entry.QuotaAtStart, entry.QuotaObservedAt = live.info.QuotaAtStart, live.info.QuotaObservedAt
+		if entry.TokensUsed == 0 {
+			entry.TokensUsed = live.info.TokensUsed
+		}
+		if entry.CacheUsage == nil {
+			entry.CacheUsage = live.info.CacheUsage
+		}
+	}
 	rawExcerpt := strings.TrimSpace(zone.RedactSecrets(entry.Excerpt, secrets...))
+	entry.RuntimeError = strings.TrimSpace(zone.RedactSecrets(entry.RuntimeError, secrets...))
+	if entry.Status == "failed" || entry.Status == "interrupted" {
+		entry.UsageStatus = "unreported"
+		if entry.TokensUsed > 0 || entry.CacheUsage != nil {
+			entry.UsageStatus = "reported_before_stop"
+		}
+		if entry.RuntimeError != "" && !strings.Contains(rawExcerpt, entry.RuntimeError) {
+			rawExcerpt = strings.TrimSpace(rawExcerpt + "\n" + entry.RuntimeError)
+		}
+	}
 	if rawExcerpt == "" && entry.Status != "interrupted" {
 		return nil
 	}

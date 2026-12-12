@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
@@ -147,5 +148,53 @@ func TestUpdateActiveRunUsageTracksLastInputAndOutputChanges(t *testing.T) {
 	}
 	if proj.CacheUsage == nil || proj.CacheUsage.OutputTokens != 450 {
 		t.Fatalf("expected projection OutputTokens=450, got %+v", proj.CacheUsage)
+	}
+}
+
+func TestFailedRunPersistsUsageBeforeQuotaError(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	store, err := jsonl.New(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(store, nil)
+	svc.stateRoot = root
+	const id = "CASE-QUOTA"
+	if _, err := svc.OpenCase(ctx, id, "Review", zone.Secure, 30, 2); err != nil {
+		t.Fatal(err)
+	}
+	runCtx, finish := svc.registerActiveRun(ctx, ActiveRunInfo{RunID: "q1", CaseID: id, SeatID: "reviewer", Delegate: "magi", Zone: zone.Secure})
+	port.ReportLiveUsage(runCtx, 1050, &port.CacheUsage{InputTokens: 1000, ReadTokens: 800, OutputTokens: 50})
+	const failure = "You've hit your 5-hour limit · resets 7:40pm (Asia/Seoul)"
+	entry := CaseAgentOutputEntry{RunID: "q1", CaseID: id, SeatID: "reviewer", Delegate: "magi", Zone: zone.Secure, Mode: "execute", Status: "failed", Excerpt: "Read the release diff", RuntimeError: failure}
+	if err := svc.RecordCaseAgentOutput(zone.Secure, entry); err != nil {
+		t.Fatal(err)
+	}
+	finish()
+	entry.RunID = "q2"
+	if err := svc.RecordCaseAgentOutput(zone.Secure, entry); err != nil {
+		t.Fatal(err)
+	}
+	reopened := NewService(store, nil)
+	reopened.stateRoot = root
+	rows, err := reopened.ListCaseAgentOutputs(ctx, id, zone.Secure)
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("output rows=%v err=%v", rows, err)
+	}
+	for _, row := range rows {
+		if row.RuntimeError != failure || !strings.Contains(row.Excerpt, "Read the release diff") {
+			t.Fatalf("lost failure or progress: %+v", row)
+		}
+		if row.RunID == "q1" && (row.TokensUsed != 1050 || row.CacheUsage == nil || row.CacheUsage.ReadTokens != 800 || row.UsageStatus != "reported_before_stop") {
+			t.Fatalf("lost measured usage: %+v", row)
+		}
+		if row.RunID == "q2" && (row.UsageStatus != "unreported" || row.CacheUsage != nil) {
+			t.Fatalf("invented usage: %+v", row)
+		}
+	}
+	projection, err := reopened.ComputeUsageProjection(ctx, zone.Secure)
+	if err != nil || projection.TotalTokens != 1050 {
+		t.Fatalf("projection=%+v err=%v", projection, err)
 	}
 }

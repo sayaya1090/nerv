@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -161,6 +162,35 @@ func (s *Service) RunReleaseScriptMilestone(ctx context.Context, releaseID, mile
 	if repoDir == "" {
 		return delivery.Release{}, fmt.Errorf("could not resolve local repository directory for release %s", cleanRel)
 	}
+	sourceRepo := repoDir
+	candidate := strings.TrimSpace(rel.Deployment.CandidateSHA)
+	if len(candidate) < 7 || len(candidate) > 64 || strings.Trim(candidate, "0123456789abcdefABCDEF") != "" {
+		return delivery.Release{}, errors.New("script test requires a candidate commit SHA")
+	}
+	resolved, err := exec.CommandContext(ctx, "git", "-C", sourceRepo, "rev-parse", "--verify", "--end-of-options", candidate+"^{commit}").Output()
+	if err != nil {
+		return delivery.Release{}, fmt.Errorf("resolve candidate %s: %w", candidate, err)
+	}
+	commit := strings.TrimSpace(string(resolved))
+	if !delivery.ValidCommitRevision(commit) || !strings.HasPrefix(commit, strings.ToLower(candidate)) {
+		return delivery.Release{}, fmt.Errorf("candidate %s does not identify commit %s", candidate, commit)
+	}
+	repoDir, err = os.MkdirTemp("", "nerv-release-test-*")
+	if err != nil {
+		return delivery.Release{}, err
+	}
+	if out, err := exec.CommandContext(ctx, "git", "-C", sourceRepo, "worktree", "add", "--detach", repoDir, commit).CombinedOutput(); err != nil {
+		os.RemoveAll(repoDir)
+		return delivery.Release{}, fmt.Errorf("checkout candidate %s: %w: %s", candidate, err, out)
+	}
+	cleanup := true
+	defer func() {
+		if cleanup {
+			if out, err := exec.Command("git", "-C", sourceRepo, "worktree", "remove", "--force", repoDir).CombinedOutput(); err != nil {
+				log.Printf("remove test worktree %s: %v: %s", repoDir, err, out)
+			}
+		}
+	}()
 	absScript, err := resolveSafeRepoScript(repoDir, m.Script)
 	if err != nil {
 		return delivery.Release{}, err
@@ -173,8 +203,9 @@ func (s *Service) RunReleaseScriptMilestone(ctx context.Context, releaseID, mile
 	_ = os.Remove(receiptPath)
 
 	// Mark running before executing.
-	runningRel, err := s.recordScriptMilestoneState(ctx, cleanRel, cleanMS, delivery.MilestoneRunning, "", []delivery.TestEvidence{
+	runningRel, err := s.recordScriptMilestoneState(ctx, cleanRel, cleanMS, delivery.MilestoneRunning, candidate, []delivery.TestEvidence{
 		{Name: "script", Value: m.Script + " (running)"},
+		{Name: "receipt_path", Value: receiptPath},
 	})
 	if err != nil {
 		return delivery.Release{}, err
@@ -214,7 +245,11 @@ func (s *Service) RunReleaseScriptMilestone(ctx context.Context, releaseID, mile
 	}
 
 	if m.Detached {
-		cmd := makeCmd(nil)
+		child := makeCmd(nil)
+		// The wrapper owns cleanup even across a NERV restart.
+		args := []string{"-c", `source=$1; work=$2; shift 2; "$@"; rc=$?; cd /; git -C "$source" worktree remove --force "$work"; exit "$rc"`, "nerv-script", sourceRepo, repoDir}
+		cmd := exec.Command("/bin/sh", append(args, child.Args...)...)
+		cmd.Dir, cmd.Env = child.Dir, child.Env
 		setDetachedProcAttr(cmd)
 		logPath := receiptPath + ".log"
 		if lf, lErr := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600); lErr == nil {
@@ -223,16 +258,13 @@ func (s *Service) RunReleaseScriptMilestone(ctx context.Context, releaseID, mile
 			defer lf.Close()
 		}
 		if startErr := cmd.Start(); startErr != nil {
-			return s.recordScriptMilestoneState(ctx, cleanRel, cleanMS, delivery.MilestoneFailed, "", []delivery.TestEvidence{
+			return s.recordScriptMilestoneState(ctx, cleanRel, cleanMS, delivery.MilestoneFailed, candidate, []delivery.TestEvidence{
 				{Name: "script", Value: fmt.Sprintf("detached start failed: %v", startErr)},
 			})
 		}
-		pid := cmd.Process.Pid
+		cleanup = false
 		_ = cmd.Process.Release()
-		return s.recordScriptMilestoneState(ctx, cleanRel, cleanMS, delivery.MilestoneRunning, "", []delivery.TestEvidence{
-			{Name: "script", Value: fmt.Sprintf("%s (detached pid=%d)", m.Script, pid)},
-			{Name: "receipt_path", Value: receiptPath},
-		})
+		return runningRel, nil
 	}
 
 	runCtx, cancel := context.WithTimeout(ctx, 10*time.Minute)
@@ -253,13 +285,13 @@ func (s *Service) RunReleaseScriptMilestone(ctx context.Context, releaseID, mile
 		if outStr != "" {
 			evs = append(evs, delivery.TestEvidence{Name: "output", Value: outStr})
 		}
-		return s.recordScriptMilestoneState(ctx, cleanRel, cleanMS, delivery.MilestoneFailed, "", evs)
+		return s.recordScriptMilestoneState(ctx, cleanRel, cleanMS, delivery.MilestoneFailed, candidate, evs)
 	}
 	evs = append(evs, delivery.TestEvidence{Name: "script", Value: "passed (exit 0)"})
 	if outStr != "" {
 		evs = append(evs, delivery.TestEvidence{Name: "output", Value: outStr})
 	}
-	updated, recErr := s.recordScriptMilestoneState(ctx, cleanRel, cleanMS, delivery.MilestonePassed, strings.TrimSpace(runningRel.Deployment.CandidateSHA), evs)
+	updated, recErr := s.recordScriptMilestoneState(ctx, cleanRel, cleanMS, delivery.MilestonePassed, candidate, evs)
 	return updated, recErr
 }
 
@@ -415,6 +447,9 @@ func (s *Service) recordScriptMilestoneState(ctx context.Context, releaseID, mil
 		}
 		if !rel.State.CanUpdateMilestones() {
 			return delivery.Release{}, fmt.Errorf("%w: %s is %s", ErrReleaseFinalized, releaseID, rel.State)
+		}
+		if !strings.EqualFold(rel.Deployment.CandidateSHA, verifiedSHA) {
+			return delivery.Release{}, errors.New("script result belongs to a different candidate")
 		}
 		found := false
 		for i := range rel.TestSchedule {

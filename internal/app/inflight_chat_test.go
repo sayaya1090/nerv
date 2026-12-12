@@ -15,12 +15,14 @@ import (
 
 type inflightChatDelegate struct {
 	onboardingStubDelegate
+	steerCalls int
 	steerErr   error
 	steerRunID string
 	steerDir   string
 }
 
 func (d *inflightChatDelegate) SteerInFlight(_ context.Context, runID, directive string) error {
+	d.steerCalls++
 	d.steerRunID = runID
 	d.steerDir = directive
 	return d.steerErr
@@ -71,6 +73,13 @@ func TestAskSeatFromDockRoutesToActiveCaseViaSteerInFlight(t *testing.T) {
 	if del.steerRunID != "run-live-1" || !strings.Contains(del.steerDir, "reply_operator") || !strings.Contains(del.steerDir, "지금 어느 단계야?") {
 		t.Fatalf("unexpected SteerInFlight call: run=%q dir=%q", del.steerRunID, del.steerDir)
 	}
+	del.steerErr = port.ErrInFlightSteerUnconfirmed
+	inq, err = svc.AskSeatFromDock(t.Context(), zone.Open, seat.SeatID, "ws-same-1", "다시 확인해", "req-chat-late")
+	entries, listErr := svc.ListCaseSteering(t.Context(), "CASE-CHAT-1", zone.Open)
+	if err != nil || listErr != nil || inq.Status != "unconfirmed" || len(entries) != 0 || del.steerCalls != 2 {
+		t.Fatalf("unconfirmed delivery: inquiry=%+v calls=%d entries=%+v errors=%v/%v", inq, del.steerCalls, entries, err, listErr)
+	}
+
 }
 
 func TestAskSeatFromDockFallsBackToSteeringQueueWhenUnsupported(t *testing.T) {
@@ -114,6 +123,9 @@ func TestAskSeatFromDockFallsBackToSteeringQueueWhenUnsupported(t *testing.T) {
 	inq, err := svc.AskSeatFromDock(context.Background(), zone.Open, seat.SeatID, "ws-same-2", "테스트도 꼭 돌려줘", "req-chat-2")
 	if err != nil {
 		t.Fatalf("AskSeatFromDock fallback: %v", err)
+	}
+	if del.steerCalls != 1 {
+		t.Fatalf("attempted in-flight delivery %d times", del.steerCalls)
 	}
 	if inq.Source != "steering_queued" {
 		t.Fatalf("source = %q, want steering_queued", inq.Source)

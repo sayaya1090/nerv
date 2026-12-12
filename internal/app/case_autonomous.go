@@ -1236,7 +1236,6 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 
 		if !allowProtected {
 			if tampered := diffProtectedCellPaths(workCell.Path, protectedBefore); len(tampered) > 0 {
-				finishRun()
 				reasonMsg := "변조된 보호 경로: " + strings.Join(tampered, ", ")
 				_ = s.RecordCaseAgentOutput(c.Zone, CaseAgentOutputEntry{
 					RunID:          runID,
@@ -1252,13 +1251,16 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 					RequestPrompt:  turnPrompt,
 					Headline:       "보안 경보: 보호 경로 변조 감지 — 작업공간 변경 폐기",
 					Excerpt:        reasonMsg,
+					TokensUsed:     out.TokensUsed,
+					CacheUsage:     out.CacheUsage,
 				})
+				finishRun()
 				escRes, _ := s.escalateAutonomousSolveFailure(ctx, c, seat, sessID, 1, "보호 경로 변조 감지 — "+reasonMsg)
 				return escRes, fmt.Errorf("protected cell paths tampered during autonomous solve: %v", tampered)
 			}
 		}
 
-		if execErr != nil && execCtx.Err() != nil && ctx.Err() == nil {
+		if ctx.Err() != nil || (execErr != nil && execCtx.Err() != nil) {
 			_ = s.RecordCaseAgentOutput(c.Zone, CaseAgentOutputEntry{
 				RunID:          runID,
 				CaseID:         c.ID,
@@ -1269,18 +1271,19 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 				Zone:           seat.Zone,
 				Mode:           "execute",
 				Status:         "interrupted",
+				RuntimeError:   errorMessage(execCtx.Err()),
+				TokensUsed:     out.TokensUsed,
+				CacheUsage:     out.CacheUsage,
 				RequestSummary: coreGoal,
 				RequestPrompt:  turnPrompt,
 				Excerpt:        liveSnap,
 				DurationMS:     time.Since(start).Milliseconds(),
 			})
 			finishRun()
-			return AutonomousSolveResult{}, fmt.Errorf("%w: %v", ErrManagerInterrupted, execErr)
-		}
+			if ctx.Err() == nil {
+				return AutonomousSolveResult{}, fmt.Errorf("%w: %v", ErrManagerInterrupted, execErr)
+			}
 
-		// Graceful server shutdown / parent cancellation: return to Coordinating cleanly instead of polluting Decision Inbox.
-		if ctx.Err() != nil {
-			finishRun()
 			bgCtx, bgCancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer bgCancel()
 			_, _ = s.pauseCaseForShutdown(bgCtx, c, seat.SeatID, sessID, minutesElapsed, ShutdownPauseReason, liveSnap)
@@ -1315,6 +1318,7 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 			Zone:           seat.Zone,
 			Mode:           "execute",
 			Status:         statusStr,
+			RuntimeError:   errorMessage(execErr),
 			RequestSummary: coreGoal,
 			RequestPrompt:  turnPrompt,
 			Excerpt:        excerptText,
@@ -1910,6 +1914,7 @@ func (s *Service) solveCaseBySteps(
 				Zone:           stepSeat.Zone,
 				Mode:           "execute",
 				Status:         statusStr,
+				RuntimeError:   errorMessage(execErr),
 				RequestSummary: workingSteps[i].Title,
 				RequestPrompt:  stepPrompt,
 				Excerpt:        excerptText,
@@ -2829,4 +2834,11 @@ func cleanEphemeralHarnessBookkeeping(cellPath string) {
 	if exec.Command("git", "-C", cellPath, "ls-files", "--error-unmatch", "SESSION_SUMMARY.md").Run() != nil {
 		_ = os.Remove(filepath.Join(cellPath, "SESSION_SUMMARY.md"))
 	}
+}
+
+func errorMessage(err error) string {
+	if err != nil {
+		return err.Error()
+	}
+	return ""
 }

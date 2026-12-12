@@ -14,12 +14,13 @@ import (
 
 // ErrLedgerSeqConflict indicates that a concurrent writer appended to the target stream after expectedLastSeq.
 var (
-	ErrLedgerSeqConflict       = errors.New("ledger stream sequence changed concurrently (compare-and-swap conflict)")
-	ErrNativeResumeUnsupported = errors.New("installed harness does not support native session resume")
-	ErrConsultMutatedTree      = errors.New("read-only Consult/Verify turn mutated files on disk")
+	ErrLedgerSeqConflict        = errors.New("ledger stream sequence changed concurrently (compare-and-swap conflict)")
+	ErrNativeResumeUnsupported  = errors.New("installed harness does not support native session resume")
+	ErrConsultMutatedTree       = errors.New("read-only Consult/Verify turn mutated files on disk")
 	ErrOpenWorkdirInsideRepo    = errors.New("open-zone delegate Workdir cannot reside inside a git repository or RepoRoot (fail-closed)")
 	ErrInvalidWebhookSignature  = errors.New("webhook HMAC-SHA256 signature verification failed or secret not configured")
 	ErrSeatWorkspaceBusy        = errors.New("seat workspace is in use")
+	ErrInFlightSteerUnconfirmed = errors.New("harness delivery acknowledgement unavailable")
 	ErrInFlightSteerUnsupported = errors.New("installed harness does not support in-flight steering")
 	ErrInFlightSteerRejected    = errors.New("active turn cannot accept in-flight steering")
 )

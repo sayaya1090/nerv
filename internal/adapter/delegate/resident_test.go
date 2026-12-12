@@ -385,3 +385,21 @@ func TestRetiringJudgeReapsUnresponsiveWorker(t *testing.T) {
 		t.Fatal("worker was not reaped")
 	}
 }
+
+func TestResidentClaudeReturnsUsageWithQuotaError(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	d := NewCLIDelegate(Config{Harness: "claude", WorkerContext: ctx})
+	defer d.CloseWorkers()
+	home := t.TempDir()
+	out, err := d.consultResident(ctx, home, [32]byte{}, residentTurn{id: "quota", prompt: "review"}, false, func(w *consultWorker) error {
+		cmd := exec.Command("sh", "-c", `read -r turn
+printf '%s\n' '{"type":"assistant","message":{"id":"m","usage":{"input_tokens":20,"cache_read_input_tokens":80,"output_tokens":4}}}' '{"type":"result","is_error":true,"result":"5-hour limit","usage":{}}'
+`)
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		return d.serveResident(w, cmd, "", home, nil)
+	})
+	if err == nil || !strings.Contains(err.Error(), "5-hour limit") || out.TokensUsed != 104 || out.CacheUsage == nil || out.CacheUsage.ReadTokens != 80 {
+		t.Fatalf("out=%+v err=%v", out, err)
+	}
+}

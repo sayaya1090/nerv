@@ -645,27 +645,13 @@ func (s *Server) serveWorkspaceHub(w http.ResponseWriter, r *http.Request, wc wo
 
 func (s *Server) serveWorkspaceReleasesCI(w http.ResponseWriter, r *http.Request, wc workspaceRequestContext) {
 	z := wc.zone
-	if reconciled, _ := s.svc.ReconcileAllScriptReceipts(r.Context()); len(reconciled) > 0 {
-		s.notifyReleaseCI(zone.Secure)
-		if z == zone.Open {
-			s.notifyReleaseCI(zone.Open)
-		}
-	}
-	allowedConns := map[string]bool{}
+	names := []string{}
 	if ws, ok := s.svc.Workspace(wc.current.ID); ok {
-		for _, cname := range ws.Connectors {
-			if trimmed := strings.TrimSpace(cname); trimmed != "" {
-				allowedConns[trimmed] = true
-			}
+		for _, c := range s.svc.WorkspaceConnectors(ws, z) {
+			names = append(names, c.Name)
 		}
 	}
-	allReports := s.svc.ListConnectorCIReports(r.Context(), z)
-	filtered := make([]delivery.ReleaseCIReport, 0, len(allReports))
-	for _, rep := range allReports {
-		if allowedConns[strings.TrimSpace(rep.Connector)] {
-			filtered = append(filtered, rep)
-		}
-	}
+	filtered := s.svc.ListConnectorCIReports(r.Context(), z, names...)
 	writeNoStoreJSON(w, http.StatusOK, map[string]any{
 		"zone":         z,
 		"connector_ci": filtered,

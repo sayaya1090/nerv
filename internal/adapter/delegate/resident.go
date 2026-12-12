@@ -18,6 +18,7 @@ import (
 )
 
 type steerRequest struct {
+	claim     func() bool
 	directive string
 	reply     chan error
 }
@@ -233,6 +234,13 @@ func (d *CLIDelegate) serveResident(w *consultWorker, cmd *exec.Cmd, socketDir, 
 				}
 			}
 		}
+		var transcripts *claudeTranscriptWindow
+		if d.cfg.Harness == "magi" {
+			transcripts = startClaudeTranscriptWindow(home)
+			if transcripts != nil {
+				defer transcripts.home.Close()
+			}
+		}
 		emitted := false
 		type claudeStepUsage struct {
 			total int
@@ -243,7 +251,52 @@ func (d *CLIDelegate) serveResident(w *consultWorker, cmd *exec.Cmd, socketDir, 
 		claudeByMsg := map[string]claudeStepUsage{}
 		claudeSeq := 0
 		lastClaudeStepIn := 0
+		var measured port.RunOutput
+		report := func(tokens int, cache *port.CacheUsage) {
+			if tokens <= 0 {
+				return
+			}
+			measured.TokensUsed = tokens
+			measured.CacheUsage = cache
+			port.ReportLiveUsage(ctx, tokens, cache)
+		}
+		var magiSteps port.CacheUsage
+		allStepCacheKnown := true
 		emit := func(line string) {
+			if d.cfg.Harness == "magi" && strings.Contains(line, `"usage"`) {
+				var ev struct {
+					Type string
+					Data struct {
+						Usage struct {
+							In, Out, Cached int
+							CacheReported   bool
+						}
+					}
+				}
+				if json.Unmarshal([]byte(line), &ev) == nil {
+					u := ev.Data.Usage
+					switch ev.Type {
+					case "step.finished":
+						magiSteps.InputTokens += u.In
+						magiSteps.OutputTokens += u.Out
+						magiSteps.ReadTokens += u.Cached
+						magiSteps.LastInputTokens = u.In
+						allStepCacheKnown = allStepCacheKnown && (u.CacheReported || u.Cached > 0)
+						var cache *port.CacheUsage
+						if allStepCacheKnown {
+							copy := magiSteps
+							cache = &copy
+						}
+						report(magiSteps.InputTokens+magiSteps.OutputTokens, cache)
+					case "usage.updated", "turn.usage", "turn.finished":
+						var cache *port.CacheUsage
+						if u.CacheReported {
+							cache = &port.CacheUsage{InputTokens: u.In, OutputTokens: u.Out, ReadTokens: u.Cached, LastInputTokens: firstPositiveInt(magiSteps.LastInputTokens, u.In)}
+						}
+						report(u.In+u.Out, cache)
+					}
+				}
+			}
 			if d.cfg.Harness == "claude" && strings.Contains(line, `"usage"`) {
 				var ev struct {
 					Type    string `json:"type"`
@@ -300,7 +353,7 @@ func (d *CLIDelegate) serveResident(w *consultWorker, cmd *exec.Cmd, socketDir, 
 									LastInputTokens: lastClaudeStepIn,
 								}
 							}
-							port.ReportLiveUsage(ctx, sumTot, cu)
+							report(sumTot, cu)
 						}
 					case "result":
 						u := ev.Usage
@@ -320,7 +373,7 @@ func (d *CLIDelegate) serveResident(w *consultWorker, cmd *exec.Cmd, socketDir, 
 									LastInputTokens: lastIn,
 								}
 							}
-							port.ReportLiveUsage(ctx, tot, cu)
+							report(tot, cu)
 						}
 					}
 				}
@@ -341,13 +394,19 @@ func (d *CLIDelegate) serveResident(w *consultWorker, cmd *exec.Cmd, socketDir, 
 		} else {
 			raw, native, needsInput, err = claudeTurn(in, stream, t.prompt, emit, &questionText, onSubmitted)
 		}
-		var out port.RunOutput
+		out := measured
 		if err == nil {
 			if native != "" && !(d.cfg.Harness == "magi" && daemon.detachedWorkspace) {
 				writePersistedNativeSessionID(home, d.cfg.Harness, native, cmd.Dir)
 			}
-			out.Text, out.TokensUsed = NormalizeHarnessOutput(d.cfg.Harness, raw, false)
-			out.CacheUsage = readCacheUsage(d.cfg.Harness, raw)
+			text, tokens := NormalizeHarnessOutput(d.cfg.Harness, raw, false)
+			out.Text = text
+			if tokens > 0 {
+				out.TokensUsed = tokens
+			}
+			if cache := readCacheUsage(d.cfg.Harness, raw); cache != nil && (cache.InputTokens > 0 || out.CacheUsage == nil) {
+				out.CacheUsage = cache
+			}
 			if d.cfg.Harness == "claude" && out.CacheUsage != nil && lastClaudeStepIn > 0 {
 				out.CacheUsage.LastInputTokens = lastClaudeStepIn
 			}
@@ -369,6 +428,12 @@ func (d *CLIDelegate) serveResident(w *consultWorker, cmd *exec.Cmd, socketDir, 
 			}
 			if !emitted && t.output != nil && out.Text != "" {
 				t.output(out.Text)
+			}
+		}
+		if transcripts != nil && (err != nil || out.TokensUsed == 0) {
+			if tokens, cache := transcripts.usage(); tokens > 0 && tokens >= out.TokensUsed {
+				out.TokensUsed, out.CacheUsage = tokens, cache
+				port.ReportLiveUsage(ctx, tokens, cache)
 			}
 		}
 		if t.ctx.Err() != nil {
@@ -410,6 +475,7 @@ func claudeTurn(in io.Writer, stream *bufio.Scanner, prompt string, emit func(st
 		}
 		if frame.Type == "result" {
 			if frame.IsError {
+				emit(stream.Text())
 				return "", "", needsInput, fmt.Errorf("claude: %s", frame.Result)
 			}
 			return stream.Text(), frame.SessionID, needsInput, nil

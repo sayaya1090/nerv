@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -94,7 +95,15 @@ mv -f "$tmp" "$NERV_RECEIPT_PATH"`)
 		},
 	})
 
-	const sha = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	var sha string
+	for _, args := range [][]string{{"init", "-q"}, {"add", "."}, {"-c", "user.name=test", "-c", "user.email=test@localhost", "commit", "-qm", "script fixture"}, {"rev-parse", "HEAD"}} {
+		out, err := exec.Command("git", append([]string{"-C", repoDir}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %s", args, out)
+		}
+		sha = strings.TrimSpace(string(out))
+	}
+	writeScript("pass.sh", "exit 99") // uncommitted changes must never run
 	rel := delivery.Release{
 		ReleaseID:    "REL-SCRIPT-1",
 		ProjectID:    "st-stg",

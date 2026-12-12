@@ -411,12 +411,6 @@ func (s *Server) handleReleasesCI(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if reconciled, _ := s.svc.ReconcileAllScriptReceipts(r.Context()); len(reconciled) > 0 {
-		s.notifyReleaseCI(zone.Secure)
-		if z == zone.Open {
-			s.notifyReleaseCI(zone.Open)
-		}
-	}
 	writeNoStoreJSON(w, http.StatusOK, map[string]any{
 		"zone":         z,
 		"connector_ci": s.svc.ListConnectorCIReports(r.Context(), z),

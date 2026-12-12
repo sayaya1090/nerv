@@ -310,6 +310,7 @@ func (m *magiConversation) turn(ctx context.Context, prompt string, writeSession
 			withdraw()
 		}
 	}()
+	var failure error
 	var wire bytes.Buffer
 	started := false
 	needsUserInput := false
@@ -317,7 +318,10 @@ func (m *magiConversation) turn(ctx context.Context, prompt string, writeSession
 	for {
 		f, err := m.next()
 		if err != nil {
-			return "", "", needsUserInput, handledLiveQuestion, err
+			if failure != nil {
+				err = failure
+			}
+			return wire.String(), m.id, needsUserInput, handledLiveQuestion, err
 		}
 		if len(f.Event) == 0 {
 			continue
@@ -424,7 +428,15 @@ func (m *magiConversation) turn(ctx context.Context, prompt string, writeSession
 		switch ev.Type {
 		case "error", "turn.failed":
 			if !basicData.Recovered && ctx.Err() == nil {
-				return "", "", needsUserInput, handledLiveQuestion, fmt.Errorf("magi turn: %s", basicData.Message)
+				if failure == nil {
+					failure = fmt.Errorf("magi turn: %s", basicData.Message)
+					// The provider may emit its accounting frame just after its error.
+					if m.conn == nil {
+						return wire.String(), m.id, needsUserInput, handledLiveQuestion, failure
+					}
+					_ = m.conn.SetReadDeadline(time.Now().Add(time.Second))
+					defer m.conn.SetReadDeadline(time.Time{})
+				}
 			}
 		case "part.appended", "step.finished", "usage.updated", "turn.usage", "message.finished", "turn.finished":
 			if frameRequestsUserInput(f.Event) {
@@ -438,7 +450,7 @@ func (m *magiConversation) turn(ctx context.Context, prompt string, writeSession
 			wire.Write(f.Event)
 			wire.WriteByte('\n')
 			if ev.Type == "turn.finished" {
-				return wire.String(), m.id, needsUserInput, handledLiveQuestion, nil
+				return wire.String(), m.id, needsUserInput, handledLiveQuestion, failure
 			}
 		}
 	}

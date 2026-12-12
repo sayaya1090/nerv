@@ -226,6 +226,9 @@ func (s *Service) PropagateUpstreamArtifactSupersede(ctx context.Context, publis
 	markedAny := false
 
 	for _, cand := range visible {
+		if cand.WorkspaceID != published.WorkspaceID {
+			continue
+		}
 		if cand.Stale || (cand.ArtifactURI == published.ArtifactURI && cand.Version == published.Version) {
 			continue
 		}

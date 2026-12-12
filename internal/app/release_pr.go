@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"maps"
 	"regexp"
 	"slices"
@@ -48,10 +49,10 @@ type MergeReleasePRsRequest struct {
 
 // MergedPRItem summarizes the merge outcome of a single Pull Request.
 type MergedPRItem struct {
-	CaseID    string `json:"case_id"`
-	Connector string `json:"connector"`
-	Number    int    `json:"number"`
-	URL       string `json:"url,omitempty"`
+	CaseID        string `json:"case_id"`
+	Connector     string `json:"connector"`
+	Number        int    `json:"number"`
+	URL           string `json:"url,omitempty"`
 	Merged        bool   `json:"merged"`
 	MergeSHA      string `json:"merge_sha,omitempty"`
 	BranchDeleted bool   `json:"branch_deleted,omitempty"`
@@ -788,7 +789,7 @@ func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req Mer
 			break
 		}
 	}
-	if anyMerged && strings.TrimSpace(branch) != "" {
+	if (anyMerged || latestMergeSHA != "") && strings.TrimSpace(branch) != "" {
 		deployCaseID := strings.TrimSpace(updatedRel.Deployment.DeployCaseID)
 		if deployCaseID == "" && len(updatedRel.IncludedCases) > 0 {
 			deployCaseID = strings.TrimSpace(updatedRel.IncludedCases[0])
@@ -797,12 +798,11 @@ func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req Mer
 			bgCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
 			fetchedRef := s.syncAutoPRBaseRef(bgCtx, wsID, repoID, targetBranch)
-			if repoPath := s.ConfiguredRepoPath(relZone, repoID); repoPath != "" {
-				gitRef := ""
-				if isHexCommitSHA(fetchedRef) {
-					gitRef = fetchedRef
+			if repoPath := s.ConfiguredRepoPath(relZone, repoID); repoPath != "" && isHexCommitSHA(latestMergeSHA) && isHexCommitSHA(fetchedRef) {
+				_, err := s.SyncRepoDocsToHubAtRef(bgCtx, relZone, wsID, repoPath, latestMergeSHA, caseID, "nerv-pr-sync", nil)
+				if err != nil {
+					log.Printf("release %s: sync docs at %s: %v", releaseID, latestMergeSHA, err)
 				}
-				_, _ = s.SyncRepoDocsToHubAtRef(bgCtx, relZone, wsID, repoPath, gitRef, caseID, "nerv-pr-sync", nil)
 			}
 		}(updatedRel.Zone, updatedRel.WorkspaceID, updatedRel.TargetRepoID, branch, deployCaseID)
 	}

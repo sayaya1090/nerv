@@ -241,16 +241,25 @@ func (s *Service) SyncRepoDocsToHubAtRef(
 		}
 	}
 
+	s.hubPublishMu.Lock()
+	defer s.hubPublishMu.Unlock()
+	maxVersion := map[string]int{}
 	latestByURI := make(map[string]port.ArtifactRecord)
-	if existing, lErr := s.artifacts.ListVisible(ctx, targetZone); lErr == nil {
-		for _, rec := range existing {
-			if rec.OriginZone != targetZone {
-				continue
-			}
-			cur, ok := latestByURI[rec.ArtifactURI]
-			if !ok || rec.Version > cur.Version {
-				latestByURI[rec.ArtifactURI] = rec
-			}
+	existing, lErr := s.artifacts.ListVisible(ctx, targetZone)
+	if lErr != nil {
+		return res, lErr
+	}
+	for _, rec := range existing {
+		if rec.OriginZone != targetZone {
+			continue
+		}
+		maxVersion[rec.ArtifactURI] = max(maxVersion[rec.ArtifactURI], rec.Version)
+		if rec.WorkspaceID != workspaceID {
+			continue
+		}
+		cur, ok := latestByURI[rec.ArtifactURI]
+		if !ok || rec.Version > cur.Version {
+			latestByURI[rec.ArtifactURI] = rec
 		}
 	}
 
@@ -307,10 +316,7 @@ func (s *Service) SyncRepoDocsToHubAtRef(
 			derivedFrom = append(derivedFrom, clean)
 		}
 
-		nextVer := 1
-		if latest, ok := latestByURI[entry.ArtifactURI]; ok {
-			nextVer = latest.Version + 1
-		}
+		nextVer := maxVersion[entry.ArtifactURI] + 1
 
 		rec := port.ArtifactRecord{
 			ArtifactURI:  entry.ArtifactURI,
@@ -329,6 +335,7 @@ func (s *Service) SyncRepoDocsToHubAtRef(
 		if err := s.artifacts.Publish(ctx, rec); err != nil {
 			return res, err
 		}
+		maxVersion[entry.ArtifactURI] = nextVer
 		latestByURI[entry.ArtifactURI] = rec
 		res.Published = append(res.Published, fmt.Sprintf("%s@v%d", entry.ArtifactURI, nextVer))
 

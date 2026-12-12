@@ -126,6 +126,7 @@ type Service struct {
 	endpoints             []zone.EndpointProfile
 	scheduler             *Scheduler
 	runnerAllow           map[string]bool
+	hubPublishMu          sync.Mutex
 	archiveMu             sync.Mutex
 	releaseMu             sync.Mutex
 	proposalMu            sync.Mutex

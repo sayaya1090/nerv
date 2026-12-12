@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -49,8 +50,21 @@ func (d *CLIDelegate) nativeTurns(w *consultWorker, exited <-chan struct{}, run 
 				t.steerCh = steerCh
 				ap.steer = func(sctx context.Context, directive string) error {
 					reply := make(chan error, 1)
+					var claimed atomic.Bool
+					claim := func() bool { return claimed.CompareAndSwap(false, true) }
+					unconfirmed := func() error {
+						select {
+						case err := <-reply:
+							return err
+						default:
+						}
+						if claim() {
+							return port.ErrInFlightSteerRejected
+						}
+						return port.ErrInFlightSteerUnconfirmed
+					}
 					select {
-					case steerCh <- steerRequest{directive: directive, reply: reply}:
+					case steerCh <- steerRequest{directive: directive, reply: reply, claim: claim}:
 					case <-done:
 						return port.ErrInFlightSteerRejected
 					case <-sctx.Done():
@@ -60,9 +74,9 @@ func (d *CLIDelegate) nativeTurns(w *consultWorker, exited <-chan struct{}, run 
 					case err := <-reply:
 						return err
 					case <-done:
-						return port.ErrInFlightSteerRejected
+						return unconfirmed()
 					case <-sctx.Done():
-						return sctx.Err()
+						return unconfirmed()
 					}
 				}
 			}
@@ -495,6 +509,9 @@ func (r *nativeRPC) turn(ctx, lifetime context.Context, harness, id string, args
 			sr.reply <- port.ErrInFlightSteerRejected
 			return
 		}
+		if sr.claim != nil && !sr.claim() {
+			return
+		}
 		var steerReqID string
 		var sErr error
 		if codex {
@@ -510,7 +527,7 @@ func (r *nativeRPC) turn(ctx, lifetime context.Context, harness, id string, args
 			}, true)
 		}
 		if sErr != nil {
-			sr.reply <- fmt.Errorf("%w: %v", port.ErrInFlightSteerRejected, sErr)
+			sr.reply <- fmt.Errorf("%w: %v", port.ErrInFlightSteerUnconfirmed, sErr)
 			return
 		}
 		pendingSteers[steerReqID] = sr.reply
@@ -521,7 +538,7 @@ func (r *nativeRPC) turn(ctx, lifetime context.Context, harness, id string, args
 		}
 		earlySteers = nil
 		for idKey, ch := range pendingSteers {
-			ch <- port.ErrInFlightSteerRejected
+			ch <- port.ErrInFlightSteerUnconfirmed
 			delete(pendingSteers, idKey)
 		}
 		if t.steerCh != nil {

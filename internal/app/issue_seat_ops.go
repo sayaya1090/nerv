@@ -69,12 +69,12 @@ type SeatInquiry struct {
 	Thinking      string               `json:"thinking,omitempty"`
 	StreamBlocks  []InquiryStreamBlock `json:"stream_blocks,omitempty"`
 	UICommands    []UICommand          `json:"ui_commands,omitempty"`
-	ChangeTarget  string           `json:"change_target,omitempty"`
-	ChangeSummary string           `json:"change_summary,omitempty"`
-	ChangePath    string           `json:"change_path,omitempty"`
-	Source        string           `json:"source"` // delegate_consult, runtime_unavailable, security_alert, or a historical source
-	Error         string           `json:"error,omitempty"`
-	AskedAt       string           `json:"asked_at"`
+	ChangeTarget  string               `json:"change_target,omitempty"`
+	ChangeSummary string               `json:"change_summary,omitempty"`
+	ChangePath    string               `json:"change_path,omitempty"`
+	Source        string               `json:"source"` // delegate_consult, runtime_unavailable, security_alert, or a historical source
+	Error         string               `json:"error,omitempty"`
+	AskedAt       string               `json:"asked_at"`
 
 	SteeringStatus string `json:"steering_status,omitempty"`
 }
@@ -1469,7 +1469,7 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 				targetSess = sessID
 			}
 			inFlightDirective := "[운영자 실시간 대화 - reply_operator 도구로 현재 작업을 중단하지 않고 바로 답변할 수 있습니다]\n" + q
-			if runID, injected := s.tryInFlightSteer(ctx, active.CaseID, active.RunID, st.SeatID, targetSess, inFlightDirective); injected {
+			if runID, sendErr := s.tryInFlightSteer(ctx, active.CaseID, active.RunID, st.SeatID, targetSess, inFlightDirective); sendErr == nil || errors.Is(sendErr, port.ErrInFlightSteerUnconfirmed) {
 				inq := SeatInquiry{
 					WorkspaceID: scope.WorkspaceID,
 					RequestID:   requestID,
@@ -1485,11 +1485,16 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 					Status:      "completed",
 					AskedAt:     time.Now().Format(time.RFC3339),
 				}
+				if sendErr != nil {
+					inq.Status = "unconfirmed"
+					inq.Answer = "하네스에 전송했으며 수신 확인이 지연되고 있습니다."
+				}
 				_ = s.appendSeatInquiryRecord(inq)
 				s.notifyRuntimeChange(st.Zone)
 				return inq, nil
 			}
 			if _, steerErr := s.SteerCase(ctx, SteerCaseRequest{
+				queueOnly: true,
 				CaseID:    active.CaseID,
 				SeatID:    st.SeatID,
 				SessionID: targetSess,
@@ -1865,7 +1870,7 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 
 	streamBlocks := buildInquiryStreamBlocks(timelineLines, answer)
 	inq := SeatInquiry{
-		WorkspaceID:  scope.WorkspaceID, RequestID: requestID, RunID: inqID,
+		WorkspaceID: scope.WorkspaceID, RequestID: requestID, RunID: inqID,
 		Status:       inquiryStatus,
 		CacheUsage:   cacheUsage,
 		InquiryID:    inqID,

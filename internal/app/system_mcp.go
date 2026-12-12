@@ -1097,7 +1097,7 @@ func (s *Service) mcpHubRequestDeclassify(ctx context.Context, st archetype.Seat
 	}
 	decID := strings.TrimSpace(a.DecisionID)
 	if decID == "" {
-		decID = "dec_declass_" + sha256Hex([]byte(caseID+"|"+srcURI+"|"+summary))[:8]
+		decID = "dec_declass_" + sha256Hex([]byte(caseID + "|" + srcURI + "|" + summary))[:8]
 	}
 	rec, err := s.RequestDeclassification(ctx, caseID, decID, srcURI, summary)
 	if err != nil {
@@ -1197,16 +1197,24 @@ func (s *Service) mcpHubPublishArtifact(ctx context.Context, st archetype.Seat, 
 		}
 	}
 
+	s.hubPublishMu.Lock()
+	defer s.hubPublishMu.Unlock()
 	// Auto-assign the next monotonic version when @vN is omitted.
-	if version == 0 {
-		maxVer := 0
-		if existing, lErr := s.Artifacts().ListVisible(ctx, st.Zone); lErr == nil {
-			for _, rec := range existing {
-				if rec.OriginZone == st.Zone && rec.ArtifactURI == baseURI && rec.Version > maxVer {
-					maxVer = rec.Version
-				}
-			}
+	existing, err := s.Artifacts().ListVisible(ctx, st.Zone)
+	if err != nil {
+		return nil, err
+	}
+	maxVer := 0
+	for _, rec := range existing {
+		if rec.OriginZone != st.Zone || rec.ArtifactURI != baseURI {
+			continue
 		}
+		if version == rec.Version && rec.WorkspaceID != wsID {
+			return nil, fmt.Errorf("artifact version unavailable")
+		}
+		maxVer = max(maxVer, rec.Version)
+	}
+	if version == 0 {
 		version = maxVer + 1
 	}
 
