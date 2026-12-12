@@ -23,3 +23,19 @@ test("FlowGraph clusters connected components, places orphan nodes last, and swe
   assert.match(flowGraphJava, /for \(int r = 1; r <= maxRank; r\+\+\)/);
   assert.match(flowGraphJava, /for \(int r = maxRank - 1; r >= 0; r--\)/);
 });
+
+test("FlowGraph distributes incoming and outgoing ports in zero-crossing target order and highlights edges on node hover", () => {
+  const css = fs.readFileSync(path.join(uiRoot, "shell-ui/src/main/webapp/console.css"), "utf8");
+  assert.match(flowGraphJava, /static double computePortOffset\(/);
+  assert.match(flowGraphJava, /horizOutBuckets/);
+  assert.match(flowGraphJava, /horizInBuckets/);
+  assert.match(flowGraphJava, /vertOutBuckets/);
+  assert.match(flowGraphJava, /vertInBuckets/);
+  assert.match(flowGraphJava, /Double\.compare\(b1\.y,\s*b2\.y\)/);
+  assert.match(flowGraphJava, /Double\.compare\(a1\.y,\s*a2\.y\)/);
+  assert.match(flowGraphJava, /path\.setAttribute\("data-from",\s*e\.fromId\);/);
+  assert.match(flowGraphJava, /path\.setAttribute\("data-to",\s*e\.toId\);/);
+  assert.match(flowGraphJava, /attachNodeHoverHighlight\(svg\);/);
+  assert.match(css, /svg\.flow-svg\.has-node-focus\s+\.flow-edge:not\(\.is-connected\)/);
+  assert.match(css, /svg\.flow-svg\.has-node-focus\s+\.flow-edge\.is-connected/);
+});

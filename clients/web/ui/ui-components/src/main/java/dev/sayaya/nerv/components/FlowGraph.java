@@ -373,15 +373,61 @@ public final class FlowGraph {
             svg.appendChild(label);
         }
 
+        Map<String, List<Integer>> vertOutBuckets = new HashMap<>();
+        Map<String, List<Integer>> vertInBuckets = new HashMap<>();
+        for (int i = 0; i < edges.size(); i++) {
+            Edge e = edges.get(i);
+            Pos a = positions.get(e.fromId);
+            Pos b = positions.get(e.toId);
+            if (a == null || b == null || e.fromId.equals(e.toId)) continue;
+            boolean downward = a.y + nodeH <= b.y + 1;
+            boolean skipsRowSameCol = downward && (b.rowInGraph - a.rowInGraph > 1) && Math.abs(a.x - b.x) < 14;
+            if (downward && !skipsRowSameCol) {
+                vertOutBuckets.computeIfAbsent(e.fromId, k -> new ArrayList<>()).add(i);
+                vertInBuckets.computeIfAbsent(e.toId, k -> new ArrayList<>()).add(i);
+            }
+        }
+        Map<Integer, Double> vertOutX = new HashMap<>();
+        Map<Integer, Double> vertInX = new HashMap<>();
+        for (Map.Entry<String, List<Integer>> entry : vertOutBuckets.entrySet()) {
+            List<Integer> list = entry.getValue();
+            list.sort((i1, i2) -> {
+                Pos b1 = positions.get(edges.get(i1).toId);
+                Pos b2 = positions.get(edges.get(i2).toId);
+                int c = Double.compare(b1.x, b2.x);
+                return c != 0 ? c : Double.compare(b1.y, b2.y);
+            });
+            Pos a = positions.get(entry.getKey());
+            for (int k = 0; k < list.size(); k++) {
+                vertOutX.put(list.get(k), a.x + computePortOffset(k, list.size(), nodeW, 24.0));
+            }
+        }
+        for (Map.Entry<String, List<Integer>> entry : vertInBuckets.entrySet()) {
+            List<Integer> list = entry.getValue();
+            list.sort((i1, i2) -> {
+                Pos a1 = positions.get(edges.get(i1).fromId);
+                Pos a2 = positions.get(edges.get(i2).fromId);
+                int c = Double.compare(a1.x, a2.x);
+                return c != 0 ? c : Double.compare(a1.y, a2.y);
+            });
+            Pos b = positions.get(entry.getKey());
+            for (int k = 0; k < list.size(); k++) {
+                vertInX.put(list.get(k), b.x + computePortOffset(k, list.size(), nodeW, 24.0));
+            }
+        }
+
         Element edgeLayer = svgEl("g");
         edgeLayer.setAttribute("class", "flow-edges");
-        for (Edge e : edges) {
+        for (int i = 0; i < edges.size(); i++) {
+            Edge e = edges.get(i);
             Pos a = positions.get(e.fromId);
             Pos b = positions.get(e.toId);
             if (a == null || b == null || e.fromId.equals(e.toId)) continue;
             String styleKey = ("active".equals(e.style) || "warn".equals(e.style) || "dashed".equals(e.style)) ? e.style : "normal";
             Element path = svgEl("path");
             path.setAttribute("class", "flow-edge " + styleKey);
+            path.setAttribute("data-from", e.fromId);
+            path.setAttribute("data-to", e.toId);
             path.setAttribute("marker-end", "url(#" + markerPrefix + styleKey + ")");
 
             double x1, y1, x2, y2, labelX, labelY;
@@ -392,9 +438,9 @@ public final class FlowGraph {
             boolean skipsRowSameCol = downward && (b.rowInGraph - a.rowInGraph > 1) && Math.abs(a.x - b.x) < 14;
 
             if (downward && !skipsRowSameCol) {
-                x1 = a.x + nodeW / 2.0;
+                x1 = vertOutX.containsKey(i) ? vertOutX.get(i) : (a.x + nodeW / 2.0);
                 y1 = a.y + nodeH;
-                x2 = b.x + nodeW / 2.0;
+                x2 = vertInX.containsKey(i) ? vertInX.get(i) : (b.x + nodeW / 2.0);
                 y2 = b.y - 4;
                 double spanY = Math.max(8, y2 - y1);
                 double spanX = x2 - x1;
@@ -441,6 +487,8 @@ public final class FlowGraph {
             if (!e.label.isEmpty()) {
                 Element et = svgEl("text");
                 et.setAttribute("class", "flow-edge-label");
+                et.setAttribute("data-from", e.fromId);
+                et.setAttribute("data-to", e.toId);
                 et.setAttribute("x", String.valueOf(round(labelX)));
                 et.setAttribute("y", String.valueOf(round(labelY)));
                 et.setAttribute("text-anchor", anchor);
@@ -451,6 +499,7 @@ public final class FlowGraph {
         svg.appendChild(edgeLayer);
 
         svg.appendChild(renderNodeLayer(byId, positions, nodeW, nodeH));
+        attachNodeHoverHighlight(svg);
         return svg;
     }
 
@@ -550,15 +599,66 @@ public final class FlowGraph {
             }
         }
 
+        Map<String, List<Integer>> horizOutBuckets = new HashMap<>();
+        Map<String, List<Integer>> horizInBuckets = new HashMap<>();
+        for (int i = 0; i < edges.size(); i++) {
+            Edge e = edges.get(i);
+            Pos a = positions.get(e.fromId);
+            Pos b = positions.get(e.toId);
+            if (a == null || b == null || e.fromId.equals(e.toId)) continue;
+            boolean forward = a.x + nodeW <= b.x + 1;
+            boolean skipsColSameRow = forward && (b.colInGraph - a.colInGraph > 1) && Math.abs(a.y - b.y) < 14;
+            if (forward && !skipsColSameRow) {
+                horizOutBuckets.computeIfAbsent(e.fromId, k -> new ArrayList<>()).add(i);
+                horizInBuckets.computeIfAbsent(e.toId, k -> new ArrayList<>()).add(i);
+            }
+        }
+        Map<Integer, Double> horizOutY = new HashMap<>();
+        Map<Integer, Double> horizInY = new HashMap<>();
+        Map<Integer, Double> horizLabelT = new HashMap<>();
+        for (Map.Entry<String, List<Integer>> entry : horizOutBuckets.entrySet()) {
+            List<Integer> list = entry.getValue();
+            list.sort((i1, i2) -> {
+                Pos b1 = positions.get(edges.get(i1).toId);
+                Pos b2 = positions.get(edges.get(i2).toId);
+                int c = Double.compare(b1.y, b2.y);
+                return c != 0 ? c : Double.compare(b1.x, b2.x);
+            });
+            Pos a = positions.get(entry.getKey());
+            for (int k = 0; k < list.size(); k++) {
+                int edgeIdx = list.get(k);
+                horizOutY.put(edgeIdx, a.y + computePortOffset(k, list.size(), nodeH, 14.0));
+                if (list.size() > 1) {
+                    horizLabelT.put(edgeIdx, 0.36 + 0.28 * ((double) k / (double) (list.size() - 1)));
+                }
+            }
+        }
+        for (Map.Entry<String, List<Integer>> entry : horizInBuckets.entrySet()) {
+            List<Integer> list = entry.getValue();
+            list.sort((i1, i2) -> {
+                Pos a1 = positions.get(edges.get(i1).fromId);
+                Pos a2 = positions.get(edges.get(i2).fromId);
+                int c = Double.compare(a1.y, a2.y);
+                return c != 0 ? c : Double.compare(a1.x, a2.x);
+            });
+            Pos b = positions.get(entry.getKey());
+            for (int k = 0; k < list.size(); k++) {
+                horizInY.put(list.get(k), b.y + computePortOffset(k, list.size(), nodeH, 14.0));
+            }
+        }
+
         Element edgeLayer = svgEl("g");
         edgeLayer.setAttribute("class", "flow-edges");
-        for (Edge e : edges) {
+        for (int i = 0; i < edges.size(); i++) {
+            Edge e = edges.get(i);
             Pos a = positions.get(e.fromId);
             Pos b = positions.get(e.toId);
             if (a == null || b == null || e.fromId.equals(e.toId)) continue;
             String styleKey = ("active".equals(e.style) || "warn".equals(e.style) || "dashed".equals(e.style)) ? e.style : "normal";
             Element path = svgEl("path");
             path.setAttribute("class", "flow-edge " + styleKey);
+            path.setAttribute("data-from", e.fromId);
+            path.setAttribute("data-to", e.toId);
             path.setAttribute("marker-end", "url(#" + markerPrefix + styleKey + ")");
 
             double x1, y1, x2, y2, labelX, labelY;
@@ -569,16 +669,20 @@ public final class FlowGraph {
 
             if (forward && !skipsColSameRow) {
                 x1 = a.x + nodeW;
-                y1 = a.y + nodeH / 2.0;
+                y1 = horizOutY.containsKey(i) ? horizOutY.get(i) : (a.y + nodeH / 2.0);
                 x2 = b.x - 6;
-                y2 = b.y + nodeH / 2.0;
+                y2 = horizInY.containsKey(i) ? horizInY.get(i) : (b.y + nodeH / 2.0);
                 double dx = Math.max(20, (x2 - x1) * 0.45);
+                double cx1 = x1 + dx;
+                double cx2 = x2 - dx;
                 d = "M " + round(x1) + " " + round(y1)
-                        + " C " + round(x1 + dx) + " " + round(y1) + ", "
-                        + round(x2 - dx) + " " + round(y2) + ", "
+                        + " C " + round(cx1) + " " + round(y1) + ", "
+                        + round(cx2) + " " + round(y2) + ", "
                         + round(x2) + " " + round(y2);
-                labelX = (x1 + x2) / 2.0;
-                labelY = (y1 + y2) / 2.0 - 6;
+                double t = horizLabelT.containsKey(i) ? horizLabelT.get(i) : 0.5;
+                double mt = 1.0 - t;
+                labelX = mt * mt * mt * x1 + 3.0 * mt * mt * t * cx1 + 3.0 * mt * t * t * cx2 + t * t * t * x2;
+                labelY = mt * mt * mt * y1 + 3.0 * mt * mt * t * y1 + 3.0 * mt * t * t * y2 + t * t * t * y2 - 6;
             } else {
                 // Bottom bypass for long-span horizontal jumps or same-column / backward edges.
                 x1 = a.x + nodeW / 2.0;
@@ -599,6 +703,8 @@ public final class FlowGraph {
             if (!e.label.isEmpty()) {
                 Element et = svgEl("text");
                 et.setAttribute("class", "flow-edge-label");
+                et.setAttribute("data-from", e.fromId);
+                et.setAttribute("data-to", e.toId);
                 et.setAttribute("x", String.valueOf(round(labelX)));
                 et.setAttribute("y", String.valueOf(round(labelY)));
                 et.setAttribute("text-anchor", "middle");
@@ -609,7 +715,68 @@ public final class FlowGraph {
         svg.appendChild(edgeLayer);
 
         svg.appendChild(renderNodeLayer(byId, positions, nodeW, nodeH));
+        attachNodeHoverHighlight(svg);
         return svg;
+    }
+
+    static double computePortOffset(int index, int count, double span, double margin) {
+        if (count <= 1) return span / 2.0;
+        double safeMargin = Math.min(margin, span * 0.35);
+        double usable = Math.max(8.0, span - 2.0 * safeMargin);
+        return safeMargin + usable * ((double) index / (double) (count - 1));
+    }
+
+    private static void attachNodeHoverHighlight(Element svg) {
+        if (svg == null) return;
+        elemental2.dom.NodeList<Element> nodeEls = svg.querySelectorAll(".flow-node[data-node-id]");
+        if (nodeEls == null || nodeEls.length == 0) return;
+
+        Runnable clearFocus = () -> {
+            svg.classList.remove("has-node-focus");
+            elemental2.dom.NodeList<Element> active = svg.querySelectorAll(".is-connected");
+            for (int i = 0; i < active.length; i++) {
+                Element el = active.item(i);
+                if (el != null) el.classList.remove("is-connected");
+            }
+        };
+
+        for (int i = 0; i < nodeEls.length; i++) {
+            Element nodeEl = nodeEls.item(i);
+            if (nodeEl == null) continue;
+            final String nodeId = nodeEl.getAttribute("data-node-id");
+            if (nodeId == null || nodeId.isEmpty()) continue;
+
+            Runnable applyFocus = () -> {
+                clearFocus.run();
+                svg.classList.add("has-node-focus");
+                Set<String> connectedNodes = new HashSet<>();
+                connectedNodes.add(nodeId);
+
+                elemental2.dom.NodeList<Element> edgeEls = svg.querySelectorAll(".flow-edge[data-from], .flow-edge-label[data-from]");
+                for (int j = 0; j < edgeEls.length; j++) {
+                    Element edgeEl = edgeEls.item(j);
+                    if (edgeEl == null) continue;
+                    String from = edgeEl.getAttribute("data-from");
+                    String to = edgeEl.getAttribute("data-to");
+                    if (nodeId.equals(from) || nodeId.equals(to)) {
+                        edgeEl.classList.add("is-connected");
+                        if (from != null && !from.isEmpty()) connectedNodes.add(from);
+                        if (to != null && !to.isEmpty()) connectedNodes.add(to);
+                    }
+                }
+                for (int j = 0; j < nodeEls.length; j++) {
+                    Element cand = nodeEls.item(j);
+                    if (cand != null && connectedNodes.contains(cand.getAttribute("data-node-id"))) {
+                        cand.classList.add("is-connected");
+                    }
+                }
+            };
+
+            nodeEl.addEventListener("mouseenter", evt -> applyFocus.run());
+            nodeEl.addEventListener("focusin", evt -> applyFocus.run());
+            nodeEl.addEventListener("mouseleave", evt -> clearFocus.run());
+            nodeEl.addEventListener("focusout", evt -> clearFocus.run());
+        }
     }
 
     private static Element createSvgShell(
