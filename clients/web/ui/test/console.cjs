@@ -664,6 +664,11 @@ async function run() {
     for (let round = 0; round < 3; round++) {
       await manager.locator('#railNav .dest[href="/hub"]').click();
       await manager.locator('svg.flow-svg.lineage-graph .flow-node').first().waitFor();
+      if (round === 0) {
+        const gs=await manager.evaluate(()=>(()=>{const gs=[...document.querySelectorAll('svg.flow-svg')].map(svg=>({cls:svg.getAttribute('class'),vb:svg.viewBox.baseVal.width,w:Math.round(svg.getBoundingClientRect().width),box:Math.round(svg.parentElement.clientWidth)}));return gs;})());
+        assert(gs.some(g=>g.vb<g.box-40),'hub lineage: need a graph narrower than its panel to test upscaling: '+JSON.stringify(gs));
+        assert(gs.every(g=>g.w<=g.vb+1),'hub lineage: flow graph upscaled beyond its drawn size: '+JSON.stringify(gs));
+      }
       await manager.locator('#railNav .dest[href="/inbox"]').click();
       await manager.locator('#nerv-view[data-screen="inbox"]').waitFor();
     }
@@ -680,17 +685,18 @@ async function run() {
     assert.equal(await manager.locator('#railNav .dest').count(),0);
     releaseMenu();
     await manager.locator('#railNav .dest[href="/hub"]').click();
-    await manager.locator('svg.flow-svg.lineage-graph .flow-node').first().waitFor();
-    { const gs=await manager.evaluate(()=>(()=>{const gs=[...document.querySelectorAll('svg.flow-svg')].map(svg=>({cls:svg.getAttribute('class'),vb:svg.viewBox.baseVal.width,w:Math.round(svg.getBoundingClientRect().width),box:Math.round(svg.parentElement.clientWidth)}));return gs;})());
-      assert(gs.some(g=>g.vb<g.box-40),'hub lineage: need a graph narrower than its panel to test upscaling: '+JSON.stringify(gs));
-      assert(gs.every(g=>g.w<=g.vb+1),'hub lineage: flow graph upscaled beyond its drawn size: '+JSON.stringify(gs)); }
+    await manager.locator('#hub-wiki-home').waitFor();
+    await manager.locator('details#lineage-graph.hub-lineage-empty').waitFor();
     assert.ok(await manager.locator('.hub-wiki-tree-item').count() >= 1, 'hub wiki sidebar must list artifact pages');
     assert.equal(await manager.locator('.hub-filters md-filter-chip').count(), 3, 'hub wiki must provide M3 filter chips');
+    await manager.locator('.hub-wiki-tree-item').first().click();
     await manager.getByText('정본 내용 고정됨',{exact:true}).waitFor();
     assert(!(await manager.locator('#nerv-view').innerText()).includes(hash('공개 요약')), 'raw SHA-256 hex must not be displayed on hub cards');
     await manager.locator('.hub-wiki-body .md-prose').getByText('공개 요약',{exact:true}).waitFor();
     await manager.locator('.hub-wiki-main .doc-reader-toggle').click();
     await manager.locator('.hub-wiki-body pre.doc-reader-raw').getByText('공개 요약',{exact:true}).waitFor();
+    await manager.locator('#hub-back-home-btn').click();
+    await manager.locator('#hub-wiki-home').waitFor();
     assert.equal(readFileSync(join(state,'hub/open/test/sample.public/v1/deliverable.md'),'utf8'),'공개 요약');
     await manager.locator('#railNav .dest[href="/inbox"]').waitFor({state:'detached'});
 

@@ -129,8 +129,12 @@ async function run() {
 
     await manager.locator(`#railNav .dest[href="${base}/hub"]`).click();
     await manager.locator('svg.flow-svg.lineage-graph .flow-edge').first().waitFor();
+    await manager.locator('#hub-wiki-home').waitFor();
+    assert.ok(await manager.locator('.hub-home-folder-card').count() >= 1, 'hub space home must show folder overview cards');
     assert.ok(await manager.locator('.hub-wiki-tree-item').count() >= 1, 'hub wiki sidebar must list artifact pages');
+    await manager.locator('.hub-wiki-tree-item[data-artifact-ref="specs/team-plan-features@v1"]').click();
     await manager.locator('.hub-wiki-main .hub-wiki-doc-title').waitFor();
+    await manager.locator('#hub-back-home-btn').waitFor();
     await manager.locator('details.declass-request-box summary').first().click();
     await manager.locator('.declass-summary-input textarea').first().fill('외부 공개용 기능 요약: 팀 멤버 수 기준 단순 과금 구조 안내');
     await manager.locator('.submit-declass-btn').first().click();
