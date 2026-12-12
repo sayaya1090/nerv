@@ -29,6 +29,8 @@ import static dev.sayaya.nerv.components.View.*;
 public class Hub implements EntryPoint {
     private boolean showAllVersions = false;
     private boolean showFullLineage = false;
+    private boolean showReleaseLineage = false;
+    private boolean lineageExpandedOnce = false;
     private boolean mobileTreeOpen = false;
     private String selectedKey = "";
     private String searchQuery = "";
@@ -314,6 +316,7 @@ public class Hub implements EntryPoint {
             if (!selectedKey.isEmpty()) {
                 selectedKey = "";
                 showFullLineage = false;
+                lineageExpandedOnce = false;
                 refreshWiki[0].run();
             }
         });
@@ -1244,11 +1247,23 @@ public class Hub implements EntryPoint {
         }
 
         Map<String, Boolean> allConnectedIds = new LinkedHashMap<>();
+        Map<String, Boolean> nonReleaseConnectedIds = new LinkedHashMap<>();
+        int releaseOnlyEdgeCount = 0;
         for (FlowGraph.Edge e : allEdges) {
             allConnectedIds.put(e.fromId, true);
             allConnectedIds.put(e.toId, true);
+            if (isReleaseOnlyEdge(e)) {
+                releaseOnlyEdgeCount++;
+            } else {
+                nonReleaseConnectedIds.put(e.fromId, true);
+                nonReleaseConnectedIds.put(e.toId, true);
+            }
         }
-        int totalConnectedCount = allConnectedIds.size();
+        int totalConnectedCount = showReleaseLineage ? allConnectedIds.size() : nonReleaseConnectedIds.size();
+        if (totalConnectedCount == 0) {
+            totalConnectedCount = allConnectedIds.size();
+        }
+        final int hiddenReleaseEdges = releaseOnlyEdgeCount;
 
         boolean focusedMode = !activeFocusId.isEmpty() && !showFullLineage;
         List<FlowGraph.Node> displayNodes = new ArrayList<>();
@@ -1269,9 +1284,17 @@ public class Hub implements EntryPoint {
                 }
             }
         } else {
-            displayEdges.addAll(allEdges);
+            Set<String> visibleConnected = new HashSet<>();
+            for (FlowGraph.Edge e : allEdges) {
+                if (!showReleaseLineage && isReleaseOnlyEdge(e)) {
+                    continue;
+                }
+                displayEdges.add(e);
+                visibleConnected.add(e.fromId);
+                visibleConnected.add(e.toId);
+            }
             for (FlowGraph.Node n : allNodes) {
-                if (allConnectedIds.containsKey(n.id)) {
+                if (visibleConnected.contains(n.id)) {
                     displayNodes.add(n);
                 }
             }
@@ -1284,7 +1307,9 @@ public class Hub implements EntryPoint {
             HTMLElement sum = add(fold, "summary", "");
             sum.className = "form-summary hub-lineage-summary";
             add(sum, "span", Labels.t("hub.wikiLineageFocusEmptyTitle", "현재 문서 계보 (연결 없음)")).className = "hub-lineage-summary-title";
-            HTMLElement scopeBtn = add(sum, "md-outlined-button",
+            HTMLElement actions = add(sum, "div", "");
+            actions.className = "hub-lineage-summary-actions";
+            HTMLElement scopeBtn = add(actions, "md-outlined-button",
                     Labels.t("hub.wikiLineageShowAll", "전체 계보 보기") + " (" + totalConnectedCount + Labels.t("hub.s017", "건") + ")");
             scopeBtn.id = "hub-lineage-scope-toggle";
             scopeBtn.className = "hub-lineage-scope-btn";
@@ -1292,16 +1317,44 @@ public class Hub implements EntryPoint {
                 evt.preventDefault();
                 evt.stopPropagation();
                 showFullLineage = true;
+                lineageExpandedOnce = true;
                 if (refreshLineageRef != null) refreshLineageRef.run();
             });
             add(fold, "p", Labels.t("hub.wikiLineageFocusEmpty", "현재 선택한 문서에는 연결된 파생 또는 반출 계보가 없습니다.")).className = "panel-sub";
             return;
         }
 
+        if (!focusedMode && displayEdges.isEmpty() && hiddenReleaseEdges > 0) {
+            HTMLElement fold = add(host, "details", "");
+            fold.id = "lineage-graph";
+            fold.className = "flow-panel hub-lineage-fold hub-lineage-empty";
+            if (lineageExpandedOnce) {
+                fold.setAttribute("open", "");
+            }
+            HTMLElement sum = add(fold, "summary", "");
+            sum.className = "form-summary hub-lineage-summary";
+            add(sum, "span", Labels.t("hub.s013", "산출물 저장소 파생 및 반출 계보 그래프") + " (0" + Labels.t("hub.s017", "건") + ")").className = "hub-lineage-summary-title";
+            HTMLElement actions = add(sum, "div", "");
+            actions.className = "hub-lineage-summary-actions";
+            HTMLElement relBtn = add(actions, "md-outlined-button",
+                    Labels.t("hub.wikiLineageShowReleases", "릴리즈 계보 포함") + " (" + hiddenReleaseEdges + Labels.t("hub.s017", "건") + ")");
+            relBtn.id = "hub-lineage-releases-toggle";
+            relBtn.className = "hub-lineage-scope-btn";
+            relBtn.addEventListener("click", evt -> {
+                evt.preventDefault();
+                evt.stopPropagation();
+                showReleaseLineage = true;
+                lineageExpandedOnce = true;
+                if (refreshLineageRef != null) refreshLineageRef.run();
+            });
+            add(fold, "p", Labels.t("hub.wikiLineageReleasesHiddenOnly", "릴리즈 자동 생성 계보만 존재합니다. 상단 버튼으로 포함해 볼 수 있습니다.")).className = "panel-sub";
+            return;
+        }
+
         HTMLElement fold = add(host, "details", "");
         fold.id = "lineage-graph";
         fold.className = "flow-panel hub-lineage-fold";
-        boolean openByDefault = focusedMode || showFullLineage;
+        boolean openByDefault = focusedMode || showFullLineage || lineageExpandedOnce;
         if (openByDefault) {
             fold.setAttribute("open", "");
         }
@@ -1313,19 +1366,40 @@ public class Hub implements EntryPoint {
                 : (Labels.t("hub.s013", "산출물 저장소 파생 및 반출 계보 그래프") + " (" + displayNodes.size() + Labels.t("hub.s017", "건") + ")");
         add(sum, "span", summaryLabel).className = "hub-lineage-summary-title";
 
-        if (!activeFocusId.isEmpty()) {
-            String toggleText = focusedMode
-                    ? (Labels.t("hub.wikiLineageShowAll", "전체 계보 보기") + " (" + totalConnectedCount + Labels.t("hub.s017", "건") + ")")
-                    : Labels.t("hub.wikiLineageShowFocus", "현재 문서 계보만 보기");
-            HTMLElement scopeBtn = add(sum, "md-outlined-button", toggleText);
-            scopeBtn.id = "hub-lineage-scope-toggle";
-            scopeBtn.className = "hub-lineage-scope-btn";
-            scopeBtn.addEventListener("click", evt -> {
-                evt.preventDefault();
-                evt.stopPropagation();
-                showFullLineage = !showFullLineage;
-                if (refreshLineageRef != null) refreshLineageRef.run();
-            });
+        boolean showRelToggle = !focusedMode && hiddenReleaseEdges > 0;
+        if (showRelToggle || !activeFocusId.isEmpty()) {
+            HTMLElement actions = add(sum, "div", "");
+            actions.className = "hub-lineage-summary-actions";
+            if (showRelToggle) {
+                String relToggleText = showReleaseLineage
+                        ? Labels.t("hub.wikiLineageHideReleases", "릴리즈 계보 숨김")
+                        : (Labels.t("hub.wikiLineageShowReleases", "릴리즈 계보 포함") + " (" + hiddenReleaseEdges + Labels.t("hub.s017", "건") + ")");
+                HTMLElement relBtn = add(actions, "md-outlined-button", relToggleText);
+                relBtn.id = "hub-lineage-releases-toggle";
+                relBtn.className = "hub-lineage-scope-btn";
+                relBtn.addEventListener("click", evt -> {
+                    evt.preventDefault();
+                    evt.stopPropagation();
+                    showReleaseLineage = !showReleaseLineage;
+                    lineageExpandedOnce = true;
+                    if (refreshLineageRef != null) refreshLineageRef.run();
+                });
+            }
+            if (!activeFocusId.isEmpty()) {
+                String toggleText = focusedMode
+                        ? (Labels.t("hub.wikiLineageShowAll", "전체 계보 보기") + " (" + totalConnectedCount + Labels.t("hub.s017", "건") + ")")
+                        : Labels.t("hub.wikiLineageShowFocus", "현재 문서 계보만 보기");
+                HTMLElement scopeBtn = add(actions, "md-outlined-button", toggleText);
+                scopeBtn.id = "hub-lineage-scope-toggle";
+                scopeBtn.className = "hub-lineage-scope-btn";
+                scopeBtn.addEventListener("click", evt -> {
+                    evt.preventDefault();
+                    evt.stopPropagation();
+                    showFullLineage = !showFullLineage;
+                    lineageExpandedOnce = true;
+                    if (refreshLineageRef != null) refreshLineageRef.run();
+                });
+            }
         }
 
         HTMLElement graphBody = add(fold, "div", "");
@@ -1359,6 +1433,13 @@ public class Hub implements EntryPoint {
                 }
             });
         }
+    }
+
+    private static boolean isReleaseOnlyEdge(FlowGraph.Edge e) {
+        return e != null
+                && e.fromId.startsWith("releases/")
+                && e.toId.startsWith("releases/")
+                && !"dashed".equals(e.style);
     }
 
     private static String resolveRef(String raw, Map<String, Boolean> knownIds, Map<String, String> latestByBase) {

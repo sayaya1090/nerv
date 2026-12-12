@@ -42,6 +42,9 @@ test("hub-ui uses md-outlined-text-field, md-outlined-select version switcher, m
   assert.match(hub, /collectFocusedLineage/);
   assert.match(hub, /hub-lineage-fold/);
   assert.match(hub, /hub-lineage-scope-toggle/);
+  assert.match(hub, /hub-lineage-releases-toggle/);
+  assert.match(hub, /showReleaseLineage/);
+  assert.match(hub, /isReleaseOnlyEdge/);
   assert.match(hub, /derivedByMap/);
   assert.match(hub, /hub\.wikiLineageUpstream/);
   assert.match(hub, /hub\.wikiLineageDownstream/);
