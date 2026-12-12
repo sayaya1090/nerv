@@ -28,6 +28,7 @@ import static dev.sayaya.nerv.components.View.*;
 
 public class Hub implements EntryPoint {
     private boolean showAllVersions = false;
+    private boolean showFullLineage = false;
     private boolean mobileTreeOpen = false;
     private String selectedKey = "";
     private String searchQuery = "";
@@ -35,6 +36,7 @@ public class Hub implements EntryPoint {
     private String lastSource = "";
     private String lastDetail = "";
     private Runnable refreshWikiRef = null;
+    private Runnable refreshLineageRef = null;
 
     private static final class TreeNode {
         final String name;
@@ -140,7 +142,7 @@ public class Hub implements EntryPoint {
         }
         panel("wiki", () -> renderWikiWorkspace(allRows, rows, payload, maxVerByKey, versionsByBaseZone, hiddenOld),
                 fields(payload, "artifacts", "deployment_tier"), casesSig, showAllVersions);
-        panel("lineage", () -> renderLineageGraph(rows, maxVerByKey), lineageSig, showAllVersions);
+        panel("lineage", () -> renderLineageHost(rows, maxVerByKey), lineageSig, showAllVersions);
     }
 
     private void renderWikiWorkspace(
@@ -167,16 +169,35 @@ public class Hub implements EntryPoint {
 
         Map<String, JSONObject> byKey = new LinkedHashMap<>();
         Map<String, String> keyByRef = new LinkedHashMap<>();
+        Map<String, String> latestRefByBase = new LinkedHashMap<>();
+        Map<String, Boolean> knownRefs = new LinkedHashMap<>();
         for (JSONObject row : allRows) {
             String k = rowKey(row);
             String uri = str(row, "artifact_uri");
             String ver = str(row, "version");
+            String fullRef = uri + "@v" + ver;
             byKey.put(k, row);
-            keyByRef.put(uri + "@v" + ver, k);
+            keyByRef.put(fullRef, k);
+            knownRefs.put(fullRef, true);
             String baseZone = uri + "|" + str(row, "origin_zone");
             Integer maxV = maxVerByKey.get(baseZone);
             if (maxV == null || parseVer(ver) == maxV || !keyByRef.containsKey(uri)) {
                 keyByRef.put(uri, k);
+                latestRefByBase.put(uri, fullRef);
+            }
+        }
+        Map<String, List<String>> derivedByMap = new LinkedHashMap<>();
+        for (JSONObject row : rows) {
+            String childRef = str(row, "artifact_uri") + "@v" + str(row, "version");
+            for (JSONValue item : values(row, "derived_from")) {
+                if (item.isString() == null) continue;
+                String parentRef = resolveRef(item.isString().stringValue(), knownRefs, latestRefByBase);
+                addUniqueRef(derivedByMap, parentRef, childRef);
+            }
+            String declassSrc = str(row, "declassified_from_uri");
+            if (!declassSrc.isEmpty()) {
+                String parentRef = resolveRef(declassSrc, knownRefs, latestRefByBase);
+                addUniqueRef(derivedByMap, parentRef, childRef);
             }
         }
 
@@ -275,8 +296,13 @@ public class Hub implements EntryPoint {
         jumpLineage.className = "hub-wiki-jump-btn";
         Icons.inline(jumpLineage, Icons.CODE_BRANCH);
         jumpLineage.addEventListener("click", evt -> {
-            Element lg = DomGlobal.document.querySelector("svg.lineage-graph");
-            if (lg != null) lg.scrollIntoView();
+            Element lg = DomGlobal.document.getElementById("lineage-graph");
+            if (lg != null) {
+                if ("DETAILS".equalsIgnoreCase(lg.tagName) && !lg.hasAttribute("open")) {
+                    lg.setAttribute("open", "");
+                }
+                lg.scrollIntoView();
+            }
         });
 
         // --- Right Document Canvas (Confluence-style Reader) ---
@@ -287,6 +313,7 @@ public class Hub implements EntryPoint {
         spaceTitle.addEventListener("click", evt -> {
             if (!selectedKey.isEmpty()) {
                 selectedKey = "";
+                showFullLineage = false;
                 refreshWiki[0].run();
             }
         });
@@ -327,6 +354,7 @@ public class Hub implements EntryPoint {
                 TreeNode rootNode = buildTree(visibleRows);
                 renderTreeChildren(treeHost, rootNode, maxVerByKey, 0, key -> {
                     selectedKey = key;
+                    showFullLineage = false;
                     if (DomGlobal.window.innerWidth <= 900 && mobileTreeOpen) {
                         mobileTreeOpen = false;
                         sidebar.classList.remove("is-mobile-open");
@@ -346,6 +374,7 @@ public class Hub implements EntryPoint {
             if (activeDoc == null) {
                 renderSpaceHome(canvas, rows, visibleRows, maxVerByKey, searchInput, key -> {
                     selectedKey = key;
+                    showFullLineage = false;
                     refreshWiki[0].run();
                     Element wikiEl = DomGlobal.document.getElementById("hub-wiki-root");
                     if (wikiEl != null) wikiEl.scrollIntoView();
@@ -356,18 +385,22 @@ public class Hub implements EntryPoint {
                     }
                     refreshWiki[0].run();
                 });
+                if (refreshLineageRef != null) refreshLineageRef.run();
                 return;
             }
             canvas.innerHTML = "";
-            renderDocumentCanvas(canvas, activeDoc, maxVerByKey, versionsByBaseZone, keyByRef, allowDeclass, defFallbackCase, targetKey -> {
+            renderDocumentCanvas(canvas, activeDoc, maxVerByKey, versionsByBaseZone, keyByRef, derivedByMap, allowDeclass, defFallbackCase, targetKey -> {
                 selectedKey = targetKey;
+                showFullLineage = false;
                 refreshWiki[0].run();
                 Element wikiEl = DomGlobal.document.getElementById("hub-wiki-root");
                 if (wikiEl != null) wikiEl.scrollIntoView();
             }, () -> {
                 selectedKey = "";
+                showFullLineage = false;
                 refreshWiki[0].run();
             });
+            if (refreshLineageRef != null) refreshLineageRef.run();
         };
 
         searchInput.addEventListener("input", evt -> {
@@ -783,6 +816,7 @@ public class Hub implements EntryPoint {
             Map<String, Integer> maxVerByKey,
             Map<String, List<JSONObject>> versionsByBaseZone,
             Map<String, String> keyByRef,
+            Map<String, List<String>> derivedByMap,
             boolean allowDeclass,
             String fallbackCaseId,
             java.util.function.Consumer<String> onSelectKey,
@@ -912,22 +946,42 @@ public class Hub implements EntryPoint {
             addBylineItem(byline, Labels.t("hub.s030", "무결성 검증"), Labels.t("hub.s031", "정본 내용 고정됨"), null);
         }
 
-        // 4. Lineage Chips (clickable navigation between Wiki pages)
+        // 4. Bidirectional Lineage Chips (upstream derived_from + downstream derived_by)
         List<JSONValue> lineage = values(row, "derived_from");
         String declassSrc = str(row, "declassified_from_uri");
-        if (!lineage.isEmpty() || !declassSrc.isEmpty()) {
+        List<String> derivedBy = derivedByMap.get(fullKey);
+        if ((derivedBy == null || derivedBy.isEmpty()) && derivedByMap.containsKey(uri)) {
+            derivedBy = derivedByMap.get(uri);
+        }
+        boolean hasUpstream = !lineage.isEmpty() || !declassSrc.isEmpty();
+        boolean hasDownstream = derivedBy != null && !derivedBy.isEmpty();
+        if (hasUpstream || hasDownstream) {
             HTMLElement linBar = add(canvas, "div", "");
             linBar.className = "hub-wiki-lineage-bar";
-            add(linBar, "span", Labels.t("hub.wikiLineageLabel", "참조 계보")).className = "hub-wiki-lineage-label";
-            HTMLElement chips = add(linBar, "md-chip-set", "");
-            chips.className = "chips";
-            if (!declassSrc.isEmpty()) {
-                appendWikiLineageChip(chips, Labels.t("hub.s032", "반출 원본: ") + declassSrc, declassSrc, keyByRef, onSelectKey);
+            if (hasUpstream) {
+                HTMLElement upGroup = add(linBar, "div", "");
+                upGroup.className = "hub-wiki-lineage-group";
+                add(upGroup, "span", Labels.t("hub.wikiLineageUpstream", "상위 참조")).className = "hub-wiki-lineage-label";
+                HTMLElement chips = add(upGroup, "md-chip-set", "");
+                chips.className = "chips";
+                if (!declassSrc.isEmpty()) {
+                    appendWikiLineageChip(chips, Labels.t("hub.s032", "반출 원본: ") + declassSrc, declassSrc, keyByRef, onSelectKey);
+                }
+                for (JSONValue item : lineage) {
+                    if (item.isString() != null) {
+                        String ref = item.isString().stringValue();
+                        appendWikiLineageChip(chips, ref, ref, keyByRef, onSelectKey);
+                    }
+                }
             }
-            for (JSONValue item : lineage) {
-                if (item.isString() != null) {
-                    String ref = item.isString().stringValue();
-                    appendWikiLineageChip(chips, ref, ref, keyByRef, onSelectKey);
+            if (hasDownstream) {
+                HTMLElement downGroup = add(linBar, "div", "");
+                downGroup.className = "hub-wiki-lineage-group";
+                add(downGroup, "span", Labels.t("hub.wikiLineageDownstream", "하위 파생")).className = "hub-wiki-lineage-label";
+                HTMLElement chips = add(downGroup, "md-chip-set", "");
+                chips.className = "chips";
+                for (String childRef : derivedBy) {
+                    appendWikiLineageChip(chips, childRef, childRef, keyByRef, onSelectKey);
                 }
             }
         }
@@ -1040,12 +1094,67 @@ public class Hub implements EntryPoint {
         });
     }
 
-    private void renderLineageGraph(List<JSONObject> rows, Map<String, Integer> maxVerByKey) {
-        Map<String, String> latestByBase = new LinkedHashMap<>();
-        List<FlowGraph.Node> nodes = new ArrayList<>();
-        List<FlowGraph.Edge> edges = new ArrayList<>();
-        Map<String, Boolean> knownIds = new LinkedHashMap<>();
+    private static void addUniqueRef(Map<String, List<String>> map, String key, String value) {
+        if (key == null || key.isEmpty() || value == null || value.isEmpty() || key.equals(value)) return;
+        List<String> list = map.get(key);
+        if (list == null) {
+            list = new ArrayList<>();
+            map.put(key, list);
+        }
+        if (!list.contains(value)) {
+            list.add(value);
+        }
+    }
 
+    private static Set<String> collectFocusedLineage(
+            String focusId,
+            Map<String, List<String>> parentsOf,
+            Map<String, List<String>> childrenOf) {
+        Set<String> out = new HashSet<>();
+        if (focusId == null || focusId.isEmpty()) return out;
+        out.add(focusId);
+
+        List<String> upQueue = new ArrayList<>();
+        upQueue.add(focusId);
+        for (int i = 0; i < upQueue.size(); i++) {
+            String cur = upQueue.get(i);
+            List<String> parents = parentsOf.get(cur);
+            if (parents == null) continue;
+            for (String p : parents) {
+                if (out.add(p)) upQueue.add(p);
+            }
+        }
+
+        List<String> downQueue = new ArrayList<>();
+        downQueue.add(focusId);
+        for (int i = 0; i < downQueue.size(); i++) {
+            String cur = downQueue.get(i);
+            List<String> children = childrenOf.get(cur);
+            if (children == null) continue;
+            for (String c : children) {
+                if (out.add(c)) downQueue.add(c);
+            }
+        }
+        return out;
+    }
+
+    private void renderLineageHost(List<JSONObject> rows, Map<String, Integer> maxVerByKey) {
+        HTMLElement host = add(root(), "div", "");
+        host.id = "hub-lineage-host";
+        host.className = "hub-lineage-host";
+        refreshLineageRef = () -> renderLineageGraph(host, rows, maxVerByKey);
+        refreshLineageRef.run();
+    }
+
+    private void renderLineageGraph(HTMLElement host, List<JSONObject> rows, Map<String, Integer> maxVerByKey) {
+        host.innerHTML = "";
+        Map<String, String> latestByBase = new LinkedHashMap<>();
+        List<FlowGraph.Node> allNodes = new ArrayList<>();
+        List<FlowGraph.Edge> allEdges = new ArrayList<>();
+        Map<String, Boolean> knownIds = new LinkedHashMap<>();
+        Map<String, String> keyBySelKey = new LinkedHashMap<>();
+
+        String focusedNodeId = "";
         for (JSONObject row : rows) {
             String uri = str(row, "artifact_uri");
             String ver = str(row, "version");
@@ -1053,23 +1162,50 @@ public class Hub implements EntryPoint {
             String selKey = rowKey(row);
             latestByBase.put(uri, key);
             knownIds.put(key, true);
+            keyBySelKey.put(selKey, key);
+            if (selKey.equals(selectedKey)) {
+                focusedNodeId = key;
+            }
+        }
+        if (focusedNodeId.isEmpty() && !selectedKey.isEmpty()) {
+            int pipe = selectedKey.indexOf('|');
+            String refPart = pipe > 0 ? selectedKey.substring(0, pipe) : selectedKey;
+            int atV = refPart.lastIndexOf("@v");
+            String baseUri = atV > 0 ? refPart.substring(0, atV) : refPart;
+            if (knownIds.containsKey(refPart)) {
+                focusedNodeId = refPart;
+            } else if (latestByBase.containsKey(baseUri)) {
+                focusedNodeId = latestByBase.get(baseUri);
+            }
+        }
+        final String activeFocusId = focusedNodeId;
 
+        for (JSONObject row : rows) {
+            String uri = str(row, "artifact_uri");
+            String ver = str(row, "version");
+            String key = uri + "@v" + ver;
+            String selKey = rowKey(row);
             String zone = str(row, "origin_zone");
             Integer maxV = maxVerByKey.get(uri + "|" + zone);
             boolean isLatest = maxV == null || parseVer(ver) == maxV;
-            String badge = rowBadge(row, isLatest);
-            String tone = rowTone(row, isLatest);
+            String badge = key.equals(activeFocusId)
+                    ? Labels.t("hub.wikiLineageCurrent", "현재 문서")
+                    : rowBadge(row, isLatest);
+            String tone = key.equals(activeFocusId) ? "active" : rowTone(row, isLatest);
             String caseId = str(row, "source_case_id");
             String meta = str(row, "producer_seat") + (caseId.isEmpty() ? "" : " / " + caseId);
             Runnable onClick = () -> {
                 selectedKey = selKey;
+                showFullLineage = false;
                 if (refreshWikiRef != null) refreshWikiRef.run();
                 Element wikiEl = DomGlobal.document.getElementById("hub-wiki-root");
                 if (wikiEl != null) wikiEl.scrollIntoView();
             };
-            nodes.add(new FlowGraph.Node(key, key, str(row, "title"), meta, badge, tone, -1, onClick));
+            allNodes.add(new FlowGraph.Node(key, key, str(row, "title"), meta, badge, tone, -1, onClick));
         }
 
+        Map<String, List<String>> parentsOf = new LinkedHashMap<>();
+        Map<String, List<String>> childrenOf = new LinkedHashMap<>();
         for (JSONObject row : rows) {
             String targetKey = str(row, "artifact_uri") + "@v" + str(row, "version");
             for (JSONValue item : values(row, "derived_from")) {
@@ -1078,29 +1214,27 @@ public class Hub implements EntryPoint {
                 String resolved = resolveRef(rawRef, knownIds, latestByBase);
                 if (!knownIds.containsKey(resolved)) {
                     knownIds.put(resolved, true);
-                    nodes.add(new FlowGraph.Node(resolved, resolved, Labels.t("hub.s007", "상위 참조 산출물"), "", Labels.t("hub.s008", "참조"), "neutral", -1, null));
+                    allNodes.add(new FlowGraph.Node(resolved, resolved, Labels.t("hub.s007", "상위 참조 산출물"), "", Labels.t("hub.s008", "참조"), "neutral", -1, null));
                 }
-                edges.add(new FlowGraph.Edge(resolved, targetKey, "normal", Labels.t("hub.s009", "파생")));
+                allEdges.add(new FlowGraph.Edge(resolved, targetKey, "normal", Labels.t("hub.s009", "파생")));
+                addUniqueRef(parentsOf, targetKey, resolved);
+                addUniqueRef(childrenOf, resolved, targetKey);
             }
             String declassSrc = str(row, "declassified_from_uri");
             if (!declassSrc.isEmpty()) {
                 String resolved = resolveRef(declassSrc, knownIds, latestByBase);
                 if (!knownIds.containsKey(resolved)) {
                     knownIds.put(resolved, true);
-                    nodes.add(new FlowGraph.Node(resolved, resolved, Labels.t("hub.s010", "반출 원본 산출물"), "secure", Labels.t("hub.s011", "원본"), "done", -1, null));
+                    allNodes.add(new FlowGraph.Node(resolved, resolved, Labels.t("hub.s010", "반출 원본 산출물"), "secure", Labels.t("hub.s011", "원본"), "done", -1, null));
                 }
-                edges.add(new FlowGraph.Edge(resolved, targetKey, "dashed", Labels.t("hub.s012", "반출 승인")));
+                allEdges.add(new FlowGraph.Edge(resolved, targetKey, "dashed", Labels.t("hub.s012", "반출 승인")));
+                addUniqueRef(parentsOf, targetKey, resolved);
+                addUniqueRef(childrenOf, resolved, targetKey);
             }
         }
 
-        Map<String, Boolean> connectedIds = new LinkedHashMap<>();
-        for (FlowGraph.Edge e : edges) {
-            connectedIds.put(e.fromId, true);
-            connectedIds.put(e.toId, true);
-        }
-
-        if (edges.isEmpty()) {
-            HTMLElement fold = add(root(), "details", "");
+        if (allEdges.isEmpty()) {
+            HTMLElement fold = add(host, "details", "");
             fold.id = "lineage-graph";
             fold.className = "flow-panel hub-lineage-empty";
             HTMLElement sum = add(fold, "summary", Labels.t("hub.s013", "산출물 저장소 파생 및 반출 계보 그래프"));
@@ -1109,23 +1243,122 @@ public class Hub implements EntryPoint {
             return;
         }
 
-        List<FlowGraph.Node> connectedNodes = new ArrayList<>();
-        for (FlowGraph.Node n : nodes) {
-            if (connectedIds.containsKey(n.id)) {
-                connectedNodes.add(n);
+        Map<String, Boolean> allConnectedIds = new LinkedHashMap<>();
+        for (FlowGraph.Edge e : allEdges) {
+            allConnectedIds.put(e.fromId, true);
+            allConnectedIds.put(e.toId, true);
+        }
+        int totalConnectedCount = allConnectedIds.size();
+
+        boolean focusedMode = !activeFocusId.isEmpty() && !showFullLineage;
+        List<FlowGraph.Node> displayNodes = new ArrayList<>();
+        List<FlowGraph.Edge> displayEdges = new ArrayList<>();
+        if (focusedMode) {
+            Set<String> focusIds = collectFocusedLineage(activeFocusId, parentsOf, childrenOf);
+            Set<String> activeConnected = new HashSet<>();
+            for (FlowGraph.Edge e : allEdges) {
+                if (focusIds.contains(e.fromId) && focusIds.contains(e.toId)) {
+                    displayEdges.add(e);
+                    activeConnected.add(e.fromId);
+                    activeConnected.add(e.toId);
+                }
+            }
+            for (FlowGraph.Node n : allNodes) {
+                if (activeConnected.contains(n.id)) {
+                    displayNodes.add(n);
+                }
+            }
+        } else {
+            displayEdges.addAll(allEdges);
+            for (FlowGraph.Node n : allNodes) {
+                if (allConnectedIds.containsKey(n.id)) {
+                    displayNodes.add(n);
+                }
             }
         }
 
-        FlowGraph.render(
-                root(),
-                "ARTIFACT LINEAGE GRAPH",
-                Labels.t("hub.s013", "산출물 파생 및 반출 계보 그래프"),
-                Labels.t("hub.s014", "정본 파생(실선) / 비식별 공개 반출(점선)"),
-                "lineage-graph",
-                null,
-                connectedNodes,
-                edges
-        );
+        if (focusedMode && displayEdges.isEmpty()) {
+            HTMLElement fold = add(host, "details", "");
+            fold.id = "lineage-graph";
+            fold.className = "flow-panel hub-lineage-fold hub-lineage-empty";
+            HTMLElement sum = add(fold, "summary", "");
+            sum.className = "form-summary hub-lineage-summary";
+            add(sum, "span", Labels.t("hub.wikiLineageFocusEmptyTitle", "현재 문서 계보 (연결 없음)")).className = "hub-lineage-summary-title";
+            HTMLElement scopeBtn = add(sum, "md-outlined-button",
+                    Labels.t("hub.wikiLineageShowAll", "전체 계보 보기") + " (" + totalConnectedCount + Labels.t("hub.s017", "건") + ")");
+            scopeBtn.id = "hub-lineage-scope-toggle";
+            scopeBtn.className = "hub-lineage-scope-btn";
+            scopeBtn.addEventListener("click", evt -> {
+                evt.preventDefault();
+                evt.stopPropagation();
+                showFullLineage = true;
+                if (refreshLineageRef != null) refreshLineageRef.run();
+            });
+            add(fold, "p", Labels.t("hub.wikiLineageFocusEmpty", "현재 선택한 문서에는 연결된 파생 또는 반출 계보가 없습니다.")).className = "panel-sub";
+            return;
+        }
+
+        HTMLElement fold = add(host, "details", "");
+        fold.id = "lineage-graph";
+        fold.className = "flow-panel hub-lineage-fold";
+        boolean openByDefault = focusedMode || showFullLineage;
+        if (openByDefault) {
+            fold.setAttribute("open", "");
+        }
+
+        HTMLElement sum = add(fold, "summary", "");
+        sum.className = "form-summary hub-lineage-summary";
+        String summaryLabel = focusedMode
+                ? (Labels.t("hub.wikiLineageFocusTitle", "현재 문서 파생 및 반출 계보") + " (" + displayNodes.size() + Labels.t("hub.s017", "건") + ")")
+                : (Labels.t("hub.s013", "산출물 저장소 파생 및 반출 계보 그래프") + " (" + displayNodes.size() + Labels.t("hub.s017", "건") + ")");
+        add(sum, "span", summaryLabel).className = "hub-lineage-summary-title";
+
+        if (!activeFocusId.isEmpty()) {
+            String toggleText = focusedMode
+                    ? (Labels.t("hub.wikiLineageShowAll", "전체 계보 보기") + " (" + totalConnectedCount + Labels.t("hub.s017", "건") + ")")
+                    : Labels.t("hub.wikiLineageShowFocus", "현재 문서 계보만 보기");
+            HTMLElement scopeBtn = add(sum, "md-outlined-button", toggleText);
+            scopeBtn.id = "hub-lineage-scope-toggle";
+            scopeBtn.className = "hub-lineage-scope-btn";
+            scopeBtn.addEventListener("click", evt -> {
+                evt.preventDefault();
+                evt.stopPropagation();
+                showFullLineage = !showFullLineage;
+                if (refreshLineageRef != null) refreshLineageRef.run();
+            });
+        }
+
+        HTMLElement graphBody = add(fold, "div", "");
+        graphBody.className = "hub-lineage-fold-body";
+        final boolean[] rendered = new boolean[]{false};
+        final List<FlowGraph.Node> finalNodes = displayNodes;
+        final List<FlowGraph.Edge> finalEdges = displayEdges;
+        final String graphTitle = focusedMode
+                ? Labels.t("hub.wikiLineageFocusTitle", "현재 문서 파생 및 반출 계보")
+                : Labels.t("hub.s013", "산출물 파생 및 반출 계보 그래프");
+        Runnable mountGraph = () -> {
+            if (rendered[0]) return;
+            rendered[0] = true;
+            FlowGraph.render(
+                    graphBody,
+                    "ARTIFACT LINEAGE GRAPH",
+                    graphTitle,
+                    Labels.t("hub.s014", "정본 파생(실선) / 비식별 공개 반출(점선)"),
+                    "lineage-graph",
+                    null,
+                    finalNodes,
+                    finalEdges
+            );
+        };
+        if (openByDefault) {
+            mountGraph.run();
+        } else {
+            fold.addEventListener("toggle", evt -> {
+                if (fold.hasAttribute("open")) {
+                    mountGraph.run();
+                }
+            });
+        }
     }
 
     private static String resolveRef(String raw, Map<String, Boolean> knownIds, Map<String, String> latestByBase) {

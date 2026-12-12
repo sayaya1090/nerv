@@ -1666,13 +1666,52 @@ button.hub-wiki-space-title:hover {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 10px 16px;
   max-width: 840px;
+}
+.hub-wiki-lineage-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
 }
 .hub-wiki-lineage-label {
   font-size: 0.76rem;
   font-weight: 600;
   color: var(--md-sys-color-on-surface-variant);
+}
+.hub-lineage-host {
+  width: 100%;
+  min-width: 0;
+}
+.hub-lineage-fold {
+  margin-top: 12px;
+}
+.hub-lineage-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.hub-lineage-summary-title {
+  font-weight: 600;
+}
+.hub-lineage-scope-btn {
+  --md-outlined-button-container-height: 32px;
+  --md-outlined-button-label-text-size: 0.78rem;
+  --md-outlined-button-leading-space: 12px;
+  --md-outlined-button-trailing-space: 12px;
+}
+.hub-lineage-fold-body {
+  margin-top: 10px;
+}
+.hub-lineage-fold-body > .flow-panel {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  box-shadow: none;
+  background: transparent;
 }
 .hub-wiki-body {
   max-width: 840px;
