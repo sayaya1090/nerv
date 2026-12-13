@@ -878,9 +878,14 @@ func (s *Server) handleResolveDecision(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusConflict, "decision is no longer in the inbox")
 		return
 	}
-	if r.Header.Get("X-Nerv-Workspace") != "" && (!s.workspaceDecisionAllowed(r, *card) || req.Directive != "" || req.SeatID != "" || req.SessionID != "" || !slices.ContainsFunc(card.Options, func(o caseflow.DecisionOption) bool { return o.OptionID == req.Option })) {
-		writeJSONError(w, 403, "decision unavailable")
-		return
+	if r.Header.Get("X-Nerv-Workspace") != "" {
+		optAllowed := slices.ContainsFunc(card.Options, func(o caseflow.DecisionOption) bool { return o.OptionID == req.Option }) ||
+			slices.Contains(card.SystemActions, req.Option) ||
+			(req.Option == "answer_text" && card.NativeQuestion != nil)
+		if !s.workspaceDecisionAllowed(r, *card) || req.Directive != "" || req.SeatID != "" || req.SessionID != "" || !optAllowed {
+			writeJSONError(w, 403, "decision unavailable")
+			return
+		}
 	}
 	targetSeat := strings.TrimSpace(req.SeatID)
 	targetSess := strings.TrimSpace(req.SessionID)

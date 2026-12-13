@@ -19,6 +19,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/app"
 	"github.com/sayaya1090/nerv/internal/core/archetype"
+	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/core/ledger"
 	"github.com/sayaya1090/nerv/internal/core/workspace"
@@ -1086,5 +1087,102 @@ func TestWorkspaceReleaseCIAndAdvancedCaseRoutes(t *testing.T) {
 		if w.Code == http.StatusNotFound {
 			t.Fatalf("alpha operator POST %s unexpectedly returned 404: %s", path, w.Body.String())
 		}
+	}
+}
+
+func TestWorkspaceDecisionSystemActionsAllowed(t *testing.T) {
+	ctx := context.Background()
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := app.NewService(st, nil)
+	svc.WithWorkspaces(map[string]workspace.Workspace{
+		"alpha": {ID: "alpha", Name: "Alpha"},
+		"beta":  {ID: "beta", Name: "Beta"},
+	})
+	c, err := svc.OpenCaseWithOptions(ctx, app.OpenCaseOptions{
+		WorkspaceID: "alpha",
+		ID:          "CASE-ABORT-WS",
+		Goal:        "Budget tripped case",
+		Zone:        zone.Secure,
+		MaxMinutes:  30,
+		MaxCostUSD:  1.0,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dec := caseflow.DecisionItem{
+		DecisionID:       "dec_time_abort_ws",
+		CaseID:           c.ID,
+		Zone:             zone.Secure,
+		RefID:            "autonomous_time",
+		Kind:             caseflow.KindBudgetTripped,
+		RiskTier:         "low",
+		BlockingCase:     true,
+		Headline:         "Time budget exhausted",
+		BlockingImpact:   "Waiting for manager decision",
+		TriedAndEvidence: []string{"Spent 30m / 30m"},
+		Options:          []caseflow.DecisionOption{{OptionID: "extend_15m", Label: "Extend 15m"}},
+		SystemActions:    []string{"defer", "abort_case"},
+	}
+	decBytes, err := json.Marshal(dec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.AppendCase(ctx, c.ID, ledger.Event{
+		Type:   ledger.DecisionRequested,
+		CaseID: c.ID,
+		Zone:   zone.Secure,
+		Data:   decBytes,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s, err := NewServer(svc, st, Config{SessionToken: "mgr"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	call := func(ws, method, path, body string, want int) map[string]any {
+		t.Helper()
+		req := httptest.NewRequest(method, "https://localhost"+path, strings.NewReader(body))
+		req.Header.Set("Origin", "https://localhost")
+		req.Header.Set("X-Nerv-Token", "mgr")
+		req.Header.Set("X-Nerv-Workspace", ws)
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, req)
+		if w.Code != want {
+			t.Fatalf("%s %s %s: want %d, got %d %s", ws, method, path, want, w.Code, w.Body.String())
+		}
+		var v map[string]any
+		if err := json.Unmarshal(w.Body.Bytes(), &v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+
+	inbox := call("alpha", http.MethodGet, "/api/inbox", "", http.StatusOK)
+	snap := inbox["snapshot_token"].(string)
+	base := fmt.Sprintf(`"case_id":%q,"decision_id":%q,"snapshot_token":%q`, c.ID, dec.DecisionID, snap)
+
+	// Disallowed option stays blocked in workspace mode.
+	call("alpha", http.MethodPost, "/api/decisions/resolve", "{"+base+`,"option":"bogus_opt"}`, http.StatusForbidden)
+	// Cross-workspace abort stays blocked.
+	call("beta", http.MethodPost, "/api/decisions/resolve", "{"+base+`,"option":"abort_case"}`, http.StatusForbidden)
+	// System action "defer" is allowed for the owning workspace.
+	call("alpha", http.MethodPost, "/api/decisions/resolve", "{"+base+`,"option":"defer"}`, http.StatusOK)
+	// System action "abort_case" is allowed and aborts/closes the case.
+	inbox = call("alpha", http.MethodGet, "/api/inbox", "", http.StatusOK)
+	snap = inbox["snapshot_token"].(string)
+	base = fmt.Sprintf(`"case_id":%q,"decision_id":%q,"snapshot_token":%q`, c.ID, dec.DecisionID, snap)
+	call("alpha", http.MethodPost, "/api/decisions/resolve", "{"+base+`,"option":"abort_case"}`, http.StatusOK)
+
+	loaded, err := svc.LoadCase(ctx, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !loaded.Aborted || loaded.State != caseflow.Closed {
+		t.Fatalf("expected case aborted+closed, got aborted=%v state=%s", loaded.Aborted, loaded.State)
 	}
 }
