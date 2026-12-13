@@ -159,12 +159,14 @@
     if (run.updated_at) msg.updatedAt = run.updated_at;
     const raw = run.latest_output || "";
     const usage = run.cache_usage || msg.cacheUsage;
+    const used = Number(run.tokens_used ?? msg.tokensUsed ?? 0);
     if (!fresh && msg.liveOutput === raw && msg.liveHeadline === run.output_headline &&
+        Number(msg.tokensUsed || 0) === used &&
         msg.cacheUsage?.input_tokens === usage?.input_tokens && msg.cacheUsage?.read_tokens === usage?.read_tokens &&
         msg.cacheUsage?.output_tokens === usage?.output_tokens &&
         msg.cacheUsage?.last_input_tokens === usage?.last_input_tokens) return;
     const stream = parseLiveRunStream(raw);
-    Object.assign(msg, {liveOutput:raw, liveHeadline:run.output_headline,
+    Object.assign(msg, {liveOutput:raw, liveHeadline:run.output_headline, tokensUsed:used,
       text:stream.text || run.output_headline || (run.case_id ? `${run.case_id} 처리 중입니다...` : "응답을 정리하는 중입니다..."),
       toolCalls:stream.toolCalls, thinking:stream.thinking, streamBlocks:stream.blocks, cacheUsage:usage});
     if (fresh) appendDockMessage(seatId, msg);
