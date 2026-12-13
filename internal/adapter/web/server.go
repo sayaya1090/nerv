@@ -685,9 +685,11 @@ func (s *Server) buildInboxPayload(
 	gitopsByDec := make(map[string]*delivery.ReleaseGitOpsReport)
 	canaryByDec := make(map[string]*delivery.ReleaseCanaryReport)
 	docRefsByDec := make(map[string][]delivery.DocReference)
+	contextsByDec := make(map[string]inboxDecisionContext)
 	eventsByCase := make(map[string][]ledger.Event)
 	inquiriesByCase := make(map[string][]app.DecisionInquiry)
 	docsByCase := make(map[string][]delivery.DocReference)
+	caseCache := make(map[string]*caseflow.Case)
 	for _, it := range fullCards {
 		evs, loaded := eventsByCase[it.CaseID]
 		if !loaded {
@@ -696,6 +698,7 @@ func (s *Server) buildInboxPayload(
 			inquiriesByCase[it.CaseID] = app.ExtractDecisionInquiries(evs)
 			docsByCase[it.CaseID], _ = s.svc.ListCaseDocReferences(ctx, it.CaseID, z, true)
 			if cObj, lErr := s.svc.LoadCase(ctx, it.CaseID); lErr == nil && cObj != nil {
+				caseCache[it.CaseID] = cObj
 				if strings.TrimSpace(cObj.Goal) != "" {
 					caseGoals[it.CaseID] = strings.TrimSpace(cObj.Goal)
 				}
@@ -707,6 +710,9 @@ func (s *Server) buildInboxPayload(
 					caseLinksByCase[it.CaseID] = links
 				}
 			}
+		}
+		if dc, ok := s.buildInboxDecisionContext(ctx, z, it, caseCache[it.CaseID], allRels, caseCache); ok {
+			contextsByDec[it.DecisionID] = dc
 		}
 		assigneesByDec[it.DecisionID] = app.ResolveDecisionAssignees(it, seats, evs)
 		for _, inq := range inquiriesByCase[it.CaseID] {
@@ -757,6 +763,7 @@ func (s *Server) buildInboxPayload(
 		"gitops_reports":      gitopsByDec,
 		"canary_reports":      canaryByDec,
 		"doc_refs":            docRefsByDec,
+		"decision_contexts":   contextsByDec,
 	}
 	if preferredOverride != nil {
 		payload["preferred_sessions"] = preferredOverride

@@ -9017,6 +9017,114 @@ md-icon-button.rel-step-del {
   background: transparent;
   flex: 0 0 auto;
 }
+
+.inbox-context-brief {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  margin: 10px 0 12px;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: var(--md-sys-shape-corner-small, 4px);
+  background: var(--md-sys-color-surface-container-low);
+}
+.inbox-ctx-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.inbox-ctx-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--md-sys-color-on-surface);
+}
+.inbox-ctx-label {
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--md-sys-color-on-surface-variant);
+  margin-bottom: 4px;
+}
+.inbox-ctx-release {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.inbox-ctx-release-meta,
+.inbox-ctx-stages,
+.inbox-ctx-prs,
+.inbox-ctx-paths {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.inbox-ctx-chip,
+.inbox-ctx-stage-chip,
+.inbox-ctx-path-chip {
+  font-family: var(--nerv-font-mono);
+  font-size: 0.76rem;
+  padding: 2px 7px;
+  border-radius: var(--md-sys-shape-corner-extra-small, 4px);
+  background: var(--md-sys-color-surface-container);
+  color: var(--md-sys-color-on-surface);
+  font-variant-numeric: tabular-nums;
+}
+.inbox-ctx-stage-chip.is-passed {
+  background: var(--md-sys-color-primary-container);
+  color: var(--md-sys-color-on-primary-container);
+}
+.inbox-ctx-path-chip {
+  background: var(--md-sys-color-error-container);
+  color: var(--md-sys-color-on-error-container);
+}
+.inbox-ctx-cases {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.inbox-ctx-case-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 0.82rem;
+}
+.inbox-ctx-case-goal {
+  color: var(--md-sys-color-on-surface);
+}
+.inbox-ctx-details .inbox-ctx-md {
+  font-size: 0.84rem;
+  color: var(--md-sys-color-on-surface);
+  max-height: 220px;
+  overflow-y: auto;
+  padding: 6px 8px;
+  border-radius: var(--md-sys-shape-corner-extra-small, 4px);
+  background: var(--md-sys-color-surface-container-lowest);
+}
+.inbox-ctx-todo-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 0.8rem;
+}
+.inbox-ctx-todo-item.is-done {
+  color: var(--md-sys-color-on-surface-variant);
+}
+.inbox-ctx-latest-text {
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--md-sys-color-on-surface-variant);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 /* Persistent Agent Copilot Dock */
 .agent-dock {
   position: fixed;

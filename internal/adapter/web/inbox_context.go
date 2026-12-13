@@ -1,0 +1,267 @@
+package web
+
+import (
+	"context"
+	"strings"
+
+	"github.com/sayaya1090/nerv/internal/core/caseflow"
+	"github.com/sayaya1090/nerv/internal/core/delivery"
+	"github.com/sayaya1090/nerv/internal/core/zone"
+)
+
+type inboxDecisionContext struct {
+	CaseDetails    string                    `json:"case_details,omitempty"`
+	Todos          []inboxTodoItem           `json:"todos,omitempty"`
+	PullRequests   []inboxPRItem             `json:"pull_requests,omitempty"`
+	LatestSummary  string                    `json:"latest_summary,omitempty"`
+	ProtectedPaths []string                  `json:"protected_paths,omitempty"`
+	Release        *inboxReleaseContextBrief `json:"release,omitempty"`
+}
+
+type inboxTodoItem struct {
+	Title  string `json:"title"`
+	Status string `json:"status"`
+}
+
+type inboxPRItem struct {
+	Number int    `json:"number,omitempty"`
+	Repo   string `json:"repo,omitempty"`
+	Title  string `json:"title,omitempty"`
+	URL    string `json:"url,omitempty"`
+}
+
+type inboxReleaseContextBrief struct {
+	ReleaseID      string                     `json:"release_id"`
+	Version        string                     `json:"version,omitempty"`
+	Title          string                     `json:"title,omitempty"`
+	CandidateSHA   string                     `json:"candidate_sha,omitempty"`
+	RollbackRef    string                     `json:"rollback_ref,omitempty"`
+	IncludedCases  []inboxReleaseCaseBrief    `json:"included_cases,omitempty"`
+	StageSummaries []inboxReleaseStageSummary `json:"stage_summaries,omitempty"`
+}
+
+type inboxReleaseCaseBrief struct {
+	CaseID       string        `json:"case_id"`
+	Goal         string        `json:"goal,omitempty"`
+	State        string        `json:"state,omitempty"`
+	PullRequests []inboxPRItem `json:"pull_requests,omitempty"`
+}
+
+type inboxReleaseStageSummary struct {
+	StageID string `json:"stage_id"`
+	State   string `json:"state,omitempty"`
+	Passed  int    `json:"passed"`
+	Total   int    `json:"total"`
+}
+
+func truncateRunes(s string, maxRunes int) string {
+	s = strings.TrimSpace(s)
+	if s == "" || maxRunes <= 0 {
+		return s
+	}
+	r := []rune(s)
+	if len(r) <= maxRunes {
+		return s
+	}
+	return strings.TrimSpace(string(r[:maxRunes])) + "…"
+}
+
+func extractCasePRItems(c *caseflow.Case) []inboxPRItem {
+	if c == nil {
+		return nil
+	}
+	out := make([]inboxPRItem, 0, len(c.PullRequests))
+	seen := make(map[string]struct{}, len(c.PullRequests))
+	for _, pr := range c.PullRequests {
+		key := pr.URL
+		if key == "" && pr.Number > 0 {
+			key = pr.Repo + "#" + strings.TrimSpace(pr.HeadBranch)
+		}
+		if key != "" {
+			if _, dup := seen[key]; dup {
+				continue
+			}
+			seen[key] = struct{}{}
+		}
+		out = append(out, inboxPRItem{
+			Number: pr.Number,
+			Repo:   strings.TrimSpace(pr.Repo),
+			Title:  strings.TrimSpace(pr.Title),
+			URL:    strings.TrimSpace(pr.URL),
+		})
+	}
+	if len(out) == 0 && len(c.ExternalPRRefs) > 0 {
+		for _, ref := range c.ExternalPRRefs {
+			ref = strings.TrimSpace(ref)
+			if ref == "" {
+				continue
+			}
+			u := strings.TrimSpace(c.ExternalPRURLs[ref])
+			out = append(out, inboxPRItem{Title: ref, URL: u})
+		}
+	}
+	return out
+}
+
+func extractProtectedPathHints(it caseflow.DecisionItem) []string {
+	if it.Kind != caseflow.KindProtectedPaths {
+		return nil
+	}
+	candidates := []string{".github/workflows", ".git", ".nerv", "nerv.toml", "AGENTS.md", "CLAUDE.md"}
+	combined := strings.Join(append([]string{it.BlockingImpact, it.RefID}, it.TriedAndEvidence...), "\n")
+	var found []string
+	for _, p := range candidates {
+		if strings.Contains(combined, p) {
+			found = append(found, p)
+		}
+	}
+	return found
+}
+
+func (s *Server) buildInboxDecisionContext(
+	ctx context.Context,
+	z zone.Zone,
+	it caseflow.DecisionItem,
+	cObj *caseflow.Case,
+	allRels map[string]delivery.Release,
+	caseCache map[string]*caseflow.Case,
+) (inboxDecisionContext, bool) {
+	var dc inboxDecisionContext
+
+	if cObj != nil && (z == zone.Secure || cObj.Zone == z) {
+		dc.CaseDetails = truncateRunes(cObj.Details, 600)
+		dc.PullRequests = extractCasePRItems(cObj)
+
+		steps := s.svc.ListCaseSteps(cObj.ID, z, cObj.Zone)
+		for _, st := range steps {
+			if len(st.Todos) > 0 {
+				for _, td := range st.Todos {
+					if title := strings.TrimSpace(td.Title); title != "" {
+						dc.Todos = append(dc.Todos, inboxTodoItem{Title: title, Status: td.Status})
+					}
+					if len(dc.Todos) >= 10 {
+						break
+					}
+				}
+			} else if title := strings.TrimSpace(st.Title); title != "" {
+				dc.Todos = append(dc.Todos, inboxTodoItem{Title: title, Status: st.Status})
+			}
+			if len(dc.Todos) >= 10 {
+				break
+			}
+		}
+
+		if outputs, err := s.svc.ListCaseAgentOutputs(ctx, cObj.ID, z); err == nil && len(outputs) > 0 {
+			latest := outputs[len(outputs)-1]
+			parts := make([]string, 0, 2)
+			if h := strings.TrimSpace(latest.Headline); h != "" {
+				parts = append(parts, h)
+			}
+			if ex := strings.TrimSpace(latest.Excerpt); ex != "" && ex != strings.TrimSpace(latest.Headline) {
+				parts = append(parts, ex)
+			}
+			dc.LatestSummary = truncateRunes(strings.Join(parts, " — "), 360)
+		}
+	}
+
+	dc.ProtectedPaths = extractProtectedPathHints(it)
+
+	if it.Kind == caseflow.KindDeployApprove || it.Kind == caseflow.KindMilestoneWaive {
+		relID := strings.TrimSpace(it.RefID)
+		if idx := strings.IndexByte(relID, ':'); idx > 0 {
+			relID = strings.TrimSpace(relID[:idx])
+		}
+		if rel, ok := allRels[relID]; ok && (z == zone.Secure || rel.Zone == z) {
+			candSHA := strings.TrimSpace(it.TargetSHA256)
+			if candSHA == "" {
+				candSHA = strings.TrimSpace(rel.Deployment.CandidateSHA)
+			}
+			rb := &inboxReleaseContextBrief{
+				ReleaseID:    rel.ReleaseID,
+				Version:      strings.TrimSpace(rel.Version),
+				Title:        strings.TrimSpace(rel.Title),
+				CandidateSHA: candSHA,
+				RollbackRef:  strings.TrimSpace(rel.Deployment.RollbackRef),
+			}
+			for _, cid := range rel.IncludedCases {
+				cid = strings.TrimSpace(cid)
+				if cid == "" {
+					continue
+				}
+				inc, cached := caseCache[cid]
+				if !cached {
+					if loaded, lErr := s.svc.LoadCase(ctx, cid); lErr == nil {
+						inc = loaded
+					}
+					caseCache[cid] = inc
+				}
+				if inc != nil && z == zone.Open && inc.Zone == zone.Secure {
+					continue
+				}
+				brief := inboxReleaseCaseBrief{CaseID: cid}
+				if inc != nil {
+					brief.Goal = strings.TrimSpace(inc.Goal)
+					brief.State = string(inc.State)
+					brief.PullRequests = extractCasePRItems(inc)
+				}
+				rb.IncludedCases = append(rb.IncludedCases, brief)
+			}
+			rb.StageSummaries = buildReleaseStageSummaries(rel)
+			dc.Release = rb
+		}
+	}
+
+	hasAny := dc.CaseDetails != "" || len(dc.Todos) > 0 || len(dc.PullRequests) > 0 ||
+		dc.LatestSummary != "" || len(dc.ProtectedPaths) > 0 || dc.Release != nil
+	return dc, hasAny
+}
+
+func buildReleaseStageSummaries(rel delivery.Release) []inboxReleaseStageSummary {
+	type counts struct {
+		passed int
+		total  int
+	}
+	byStage := make(map[string]*counts)
+	order := make([]string, 0, len(rel.TargetIDs)+2)
+	addStage := func(id string) {
+		if id == "" {
+			return
+		}
+		if _, exists := byStage[id]; !exists {
+			byStage[id] = &counts{}
+			order = append(order, id)
+		}
+	}
+	for _, tid := range rel.TargetIDs {
+		addStage(strings.TrimSpace(tid))
+	}
+	defaultStage := strings.TrimSpace(rel.ProjectID)
+	if defaultStage == "" {
+		defaultStage = "release"
+	}
+	for _, ms := range rel.TestSchedule {
+		sid := strings.TrimSpace(ms.StageID)
+		if sid == "" {
+			sid = defaultStage
+		}
+		addStage(sid)
+		byStage[sid].total++
+		if ms.Status == delivery.MilestonePassed || ms.Status == delivery.MilestoneWaived {
+			byStage[sid].passed++
+		}
+	}
+	if len(order) == 0 {
+		return nil
+	}
+	out := make([]inboxReleaseStageSummary, 0, len(order))
+	for _, sid := range order {
+		c := byStage[sid]
+		out = append(out, inboxReleaseStageSummary{
+			StageID: sid,
+			State:   string(rel.StageStates[sid]),
+			Passed:  c.passed,
+			Total:   c.total,
+		})
+	}
+	return out
+}
