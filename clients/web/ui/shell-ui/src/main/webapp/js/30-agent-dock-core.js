@@ -478,6 +478,38 @@
     }, DOCK_CLOSE_ANIM_MS);
   }
 
+  function isDockOverlayCoveringViewport() {
+    if (!dockOpen) return false;
+    const dock = $("agent-dock");
+    const drawer = $("dock-drawer");
+    if (!dock || !drawer || drawer.hidden || drawer.classList.contains("is-closing")) return false;
+    const isNarrowViewport = Boolean(window.matchMedia && window.matchMedia("(max-width: 960px)").matches);
+    const isSideDockedDesktop = dock.classList.contains("pos-right") && !isNarrowViewport;
+    return !isSideDockedDesktop;
+  }
+
+  async function collapseOverlayDockForGuide() {
+    if (!isDockOverlayCoveringViewport()) return false;
+    setDockDrawerOpen(false);
+    if (!dockPrefersReducedMotion()) {
+      await new Promise(r => setTimeout(r, DOCK_CLOSE_ANIM_MS + 20));
+    }
+    return true;
+  }
+
+  function restoreDockAfterGuide() {
+    if (dockOpen) return;
+    const active = document.activeElement;
+    const tag = String(active?.tagName || "").toUpperCase();
+    const editingForm = Boolean(active && (
+      tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" ||
+      tag === "MD-OUTLINED-TEXT-FIELD" || tag === "MD-FILLED-TEXT-FIELD" ||
+      tag === "MD-OUTLINED-SELECT" || active.isContentEditable
+    ));
+    if (editingForm) return;
+    setDockDrawerOpen(true);
+  }
+
   let dockPinnedToBottom = true;
   let dockScrollRaf = 0;
   let dockSuppressScrollSync = 0;
