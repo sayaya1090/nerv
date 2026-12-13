@@ -12,8 +12,15 @@ import (
 func TestPrepareMagiRuntimeWithOptions_DisabledToolsByZoneAndMode(t *testing.T) {
 	ep := zone.EndpointProfile{Name: "local", Zone: zone.Open, BaseURL: "http://127.0.0.1:11434/v1"}
 
-	// 1. Open zone write turn: base disabled tools only.
+	// Open write turns clear any restrictions left in a previously generated config.
 	sbOpenWrite := t.TempDir()
+	configDir := filepath.Join(sbOpenWrite, ".magi-cfg")
+	if err := os.Mkdir(configDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(configDir, "config.toml"), []byte(`disabled_tools = ["todowrite"]`), 0600); err != nil {
+		t.Fatal(err)
+	}
 	_, _, _, err := PrepareMagiRuntimeWithOptions(sbOpenWrite, zone.Open, ep, true, false, "", "", []string{"-p", "-", "-permission", "allow"}, nil)
 	if err != nil {
 		t.Fatalf("PrepareMagiRuntimeWithOptions(open write): %v", err)
@@ -23,14 +30,8 @@ func TestPrepareMagiRuntimeWithOptions_DisabledToolsByZoneAndMode(t *testing.T) 
 		t.Fatalf("read open write config.toml: %v", err)
 	}
 	cfgOpenWrite := string(rawOpenWrite)
-	wantOpenWrite := `disabled_tools = ["todowrite", "schedule", "label", "mermaid"]`
-	if !strings.Contains(cfgOpenWrite, wantOpenWrite) {
-		t.Fatalf("expected %s in open write config.toml, got:\n%s", wantOpenWrite, cfgOpenWrite)
-	}
-	for _, mustKeep := range []string{`"read"`, `"write"`, `"edit"`, `"bash"`, `"ask_user"`, `"webfetch"`, `"websearch"`} {
-		if strings.Contains(cfgOpenWrite, mustKeep) {
-			t.Fatalf("did not expect %s to be disabled in open write turn:\n%s", mustKeep, cfgOpenWrite)
-		}
+	if strings.Contains(cfgOpenWrite, "disabled_tools") {
+		t.Fatalf("unexpected tool restrictions in open write config: %s", cfgOpenWrite)
 	}
 
 	// 2. Secure zone write turn: base + webfetch + websearch (keeps write/edit/multiedit/coding_task).
@@ -44,7 +45,7 @@ func TestPrepareMagiRuntimeWithOptions_DisabledToolsByZoneAndMode(t *testing.T) 
 		t.Fatalf("read secure write config.toml: %v", err)
 	}
 	cfgSecWrite := string(rawSecWrite)
-	wantSecWrite := `disabled_tools = ["todowrite", "schedule", "label", "mermaid", "webfetch", "websearch"]`
+	wantSecWrite := `disabled_tools = ["webfetch", "websearch"]`
 	if !strings.Contains(cfgSecWrite, wantSecWrite) {
 		t.Fatalf("expected %s in secure write config.toml, got:\n%s", wantSecWrite, cfgSecWrite)
 	}
@@ -60,7 +61,7 @@ func TestPrepareMagiRuntimeWithOptions_DisabledToolsByZoneAndMode(t *testing.T) 
 		t.Fatalf("read secure consult config.toml: %v", err)
 	}
 	cfgSecConsult := string(rawSecConsult)
-	wantSecConsult := `disabled_tools = ["todowrite", "schedule", "label", "mermaid", "write", "edit", "multiedit", "coding_task", "webfetch", "websearch"]`
+	wantSecConsult := `disabled_tools = ["write", "edit", "multiedit", "coding_task", "webfetch", "websearch"]`
 	if !strings.Contains(cfgSecConsult, wantSecConsult) {
 		t.Fatalf("expected %s in secure consult config.toml, got:\n%s", wantSecConsult, cfgSecConsult)
 	}
@@ -73,7 +74,7 @@ func TestBuildMagiSandboxConfigTOML_MergesExistingDisabledToolsWithoutDuplicateK
 	if strings.Count(outSingle, "disabled_tools =") != 1 {
 		t.Fatalf("expected exactly one disabled_tools key, got:\n%s", outSingle)
 	}
-	wantSingle := `disabled_tools = ["custom_tool", "TodoWrite", "schedule", "label", "mermaid"]`
+	wantSingle := `disabled_tools = ["custom_tool", "TodoWrite"]`
 	if !strings.Contains(outSingle, wantSingle) {
 		t.Fatalf("expected merged single-line %s, got:\n%s", wantSingle, outSingle)
 	}
@@ -84,7 +85,7 @@ func TestBuildMagiSandboxConfigTOML_MergesExistingDisabledToolsWithoutDuplicateK
 	if strings.Count(outMulti, "disabled_tools =") != 1 {
 		t.Fatalf("expected exactly one disabled_tools key for multi-line merge, got:\n%s", outMulti)
 	}
-	wantMulti := `disabled_tools = ["custom_multi", "SCHEDULE", "todowrite", "label", "mermaid", "webfetch", "websearch"]`
+	wantMulti := `disabled_tools = ["custom_multi", "SCHEDULE", "webfetch", "websearch"]`
 	if !strings.Contains(outMulti, wantMulti) {
 		t.Fatalf("expected merged multi-line %s, got:\n%s", wantMulti, outMulti)
 	}

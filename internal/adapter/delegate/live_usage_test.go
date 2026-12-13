@@ -68,3 +68,17 @@ func TestLiveUsageTracker_MultiStepAcrossHarnesses(t *testing.T) {
 		}
 	})
 }
+
+func TestMagiCacheUnreportedAndExplicitMiss(t *testing.T) {
+	tr := newLiveUsageTracker("magi")
+	for _, kind := range []string{"step.finished", "turn.finished"} {
+		total, cache, ok := tr.FeedLine(`{"type":"` + kind + `","data":{"usage":{"in":20,"out":2}}}`)
+		if !ok || total != 22 || cache != nil {
+			t.Fatalf("%s total=%d cache=%+v", kind, total, cache)
+		}
+	}
+	_, cache, _ := tr.FeedLine(`{"type":"turn.finished","data":{"usage":{"in":20,"cacheReported":true,"cached":0}}}`)
+	if cache == nil || cache.ReadTokens != 0 {
+		t.Fatalf("expected a measured miss, got %+v", cache)
+	}
+}

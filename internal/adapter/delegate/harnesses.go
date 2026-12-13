@@ -253,10 +253,8 @@ func PrepareMagiRuntimeWithOptions(
 			backendModel,
 			nervMagiDisabledTools(effectiveZone, isReadOnlyConsult),
 		)
-		if cfgContent != "" {
-			if wErr := os.WriteFile(filepath.Join(cfgDir, "config.toml"), []byte(cfgContent), 0o600); wErr != nil {
-				return nil, nil, nil, fmt.Errorf("write magi config.toml: %w", wErr)
-			}
+		if wErr := os.WriteFile(filepath.Join(cfgDir, "config.toml"), []byte(cfgContent), 0o600); wErr != nil {
+			return nil, nil, nil, fmt.Errorf("write magi config.toml: %w", wErr)
 		}
 		if isReadOnlyConsult {
 			adjustedEnv = append(adjustedEnv, "MAGI_WORKFLOW=false")
@@ -411,7 +409,7 @@ func extractAndRewriteMagiModelArg(argv []string) (rewritten []string, providerP
 }
 
 func nervMagiDisabledTools(effectiveZone zone.Zone, isReadOnlyConsult bool) []string {
-	tools := []string{"todowrite", "schedule", "label", "mermaid"}
+	var tools []string
 	if isReadOnlyConsult {
 		tools = append(tools, "write", "edit", "multiedit", "coding_task")
 	}

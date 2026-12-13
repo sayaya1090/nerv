@@ -227,6 +227,11 @@ func turnElapsedMinutes(durationMS int64) int {
 }
 
 func (s *Service) appendCaseHillMove(ctx context.Context, c *caseflow.Case, from, to caseflow.HillState, spentMinutes int, seatID, sessID, reason string) error {
+	_, err := s.store.AppendCase(ctx, c.ID, hillMoveEvent(c, from, to, spentMinutes, seatID, sessID, reason))
+	return err
+}
+
+func hillMoveEvent(c *caseflow.Case, from, to caseflow.HillState, spentMinutes int, seatID, sessID, reason string) ledger.Event {
 	payload := hillMovedPayload{
 		From:            from,
 		To:              to,
@@ -236,14 +241,13 @@ func (s *Service) appendCaseHillMove(ctx context.Context, c *caseflow.Case, from
 		Reason:          reason,
 	}
 	data, _ := json.Marshal(payload)
-	_, err := s.store.AppendCase(ctx, c.ID, ledger.Event{
+	return ledger.Event{
 		Type:   ledger.HillMoved,
 		CaseID: c.ID,
 		Zone:   c.Zone,
 		Actor:  ledger.Actor{Kind: "coordinator", ID: "nerv"},
 		Data:   data,
-	})
-	return err
+	}
 }
 
 type autonomousIntegrationResult struct {
@@ -368,7 +372,14 @@ func (s *Service) completeAutonomousVerified(
 	spentMinutes int,
 	outputText, mergeSHA, prURL, reason string,
 ) (AutonomousSolveResult, error) {
-	if err := s.appendCaseHillMove(ctx, c, caseflow.CellRunning, caseflow.Verified, spentMinutes, seatID, sessID, reason); err != nil {
+	checkpoint, seq, err := s.pendingCaseCheckpoint(ctx, c.ID)
+	if err != nil {
+		return AutonomousSolveResult{}, err
+	}
+	if checkpoint.Head != "" {
+		return s.escalateAutonomousSolveFailure(ctx, c, archetype.Seat{SeatID: seatID}, sessID, spentMinutes, fmt.Sprintf("미통합 작업 체크포인트(%s, %s, %s)가 남아 있어 verified 전이를 차단했습니다", checkpoint.Step, checkpoint.Seat, shortSHA(checkpoint.Head)))
+	}
+	if err := s.appendCaseIfSeq(ctx, c.ID, seq, hillMoveEvent(c, caseflow.CellRunning, caseflow.Verified, spentMinutes, seatID, sessID, reason)); err != nil {
 		return AutonomousSolveResult{}, err
 	}
 	return AutonomousSolveResult{

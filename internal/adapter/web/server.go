@@ -674,6 +674,15 @@ func (s *Server) buildInboxPayload(
 	remote := s.managedHandoffsForWorkspace(r, z, workspaceID)
 	allIssues, _ := s.svc.ListIssues(ctx, z)
 	allRels, _ := s.svc.ListReleases(ctx, z)
+	if workspaceID != "" {
+		scoped := make(map[string]delivery.Release)
+		for id, rel := range allRels {
+			if rel.WorkspaceID == workspaceID {
+				scoped[id] = rel
+			}
+		}
+		allRels = scoped
+	}
 	origins := s.svc.ConnectorProviderOrigins(z)
 	inquiriesByDec := make(map[string][]app.DecisionInquiry)
 	assigneesByDec := make(map[string][]string)
@@ -711,7 +720,7 @@ func (s *Server) buildInboxPayload(
 				}
 			}
 		}
-		if dc, ok := s.buildInboxDecisionContext(ctx, z, it, caseCache[it.CaseID], allRels, caseCache); ok {
+		if dc, ok := s.buildInboxDecisionContext(ctx, z, workspaceID, it, caseCache[it.CaseID], allRels, caseCache); ok {
 			contextsByDec[it.DecisionID] = dc
 		}
 		assigneesByDec[it.DecisionID] = app.ResolveDecisionAssignees(it, seats, evs)
@@ -730,6 +739,13 @@ func (s *Server) buildInboxPayload(
 				candSHA := strings.TrimSpace(it.TargetSHA256)
 				if candSHA == "" {
 					candSHA = strings.TrimSpace(rel.Deployment.CandidateSHA)
+				}
+				if strings.HasPrefix(candSHA, "cand:") {
+					if candSHA == rel.Deployment.CandidateBindingHash() {
+						candSHA = rel.Deployment.CandidateSHA
+					} else {
+						candSHA = ""
+					}
 				}
 				if ciRep, ciErr := s.svc.InspectCommitCI(ctx, rel, candSHA, z); ciErr == nil && ciRep != nil {
 					ciByDec[it.DecisionID] = ciRep

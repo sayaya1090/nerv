@@ -165,9 +165,9 @@ func TestSolveCaseAutonomously_TimeExhaustedAfterCloseWorktreeCheckpointsAndInte
 	}
 
 	// Verify durable checkpoint was persisted with WorktreeClosed=true.
-	cp, hasPending := svc.hasUnintegratedCaseCheckpoint(ctx, caseID)
-	if !hasPending || strings.TrimSpace(cp.Head) == "" {
-		t.Fatalf("expected unintegrated checkpoint after time exhaustion, got (%+v, %v)", cp, hasPending)
+	cp, _, readErr := svc.pendingCaseCheckpoint(ctx, caseID)
+	if readErr != nil || strings.TrimSpace(cp.Head) == "" {
+		t.Fatalf("expected unintegrated checkpoint after time exhaustion, got (%+v, %v)", cp, readErr)
 	}
 	if !cp.WorktreeClosed {
 		t.Fatalf("expected checkpoint to preserve WorktreeClosed=true from Turn 1, got %+v", cp)
@@ -223,7 +223,7 @@ func TestSolveCaseAutonomously_TimeExhaustedAfterCloseWorktreeCheckpointsAndInte
 	if err != nil || strings.TrimSpace(string(out)) != "from-turn-1" {
 		t.Fatalf("expected main:services/case163.txt to contain Turn 1 edits, got (%q, %v)", string(out), err)
 	}
-	if cpAfter, stillPending := svc.hasUnintegratedCaseCheckpoint(ctx, caseID); stillPending {
+	if cpAfter, _, readErr := svc.pendingCaseCheckpoint(ctx, caseID); readErr != nil || cpAfter.Head != "" {
 		t.Fatalf("expected checkpoint to be cleared after integration, still found %+v", cpAfter)
 	}
 }
@@ -278,9 +278,9 @@ func TestSolveCaseAutonomously_ShutdownInterruptCheckpointsDirtyWorktree(t *test
 		t.Fatalf("expected context.Canceled error on shutdown")
 	}
 
-	cp, hasPending := svc.hasUnintegratedCaseCheckpoint(context.Background(), caseID)
-	if !hasPending || strings.TrimSpace(cp.Head) == "" {
-		t.Fatalf("expected dirty worktree to be checkpointed on shutdown cancel, got (%+v, %v)", cp, hasPending)
+	cp, _, readErr := svc.pendingCaseCheckpoint(context.Background(), caseID)
+	if readErr != nil || strings.TrimSpace(cp.Head) == "" {
+		t.Fatalf("expected dirty worktree to be checkpointed on shutdown cancel, got (%+v, %v)", cp, readErr)
 	}
 }
 
@@ -352,5 +352,21 @@ func TestSolveCaseAutonomously_BlocksVerifiedWhenUnintegratedCheckpointRemains(t
 	}
 	if res.ResultingHillState != caseflow.BlockedOnDecision {
 		t.Fatalf("expected BlockedOnDecision escalation, got %s", res.ResultingHillState)
+	}
+}
+
+func TestVerifiedWithPullRequestChecksOtherAssignments(t *testing.T) {
+	svc, _ := setupCheckpointTestEnv(t, &reportOnlyDelegate{}, &strictWorktreeJudge{})
+	c, err := svc.OpenCase(t.Context(), "CASE-PARTIAL", "review", zone.Secure, 30, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := caseCheckpoint{Step: "first", Seat: "previous", Session: "old", Repo: "default", Branch: "main"}
+	if err := key.record(t.Context(), svc, c, port.Cell{HeadSHA: "abcd1234"}); err != nil {
+		t.Fatal(err)
+	}
+	result, err := svc.completeAutonomousVerified(t.Context(), c, "magi", "new", 1, "done", "deadbeef", "https://example.org/pr/1", "done")
+	if err == nil || result.ResultingHillState != caseflow.BlockedOnDecision {
+		t.Fatalf("result=%+v err=%v", result, err)
 	}
 }

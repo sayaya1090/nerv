@@ -139,29 +139,35 @@ type NativeQuestionRef struct {
 	CallID    string `json:"call_id"`
 }
 
+type ApprovalCandidate struct {
+	Repo      string `json:"repo"`
+	CommitSHA string `json:"commit_sha"`
+}
+
 // DecisionItem is a structured card in the Manager Decision Inbox.
 type DecisionItem struct {
-	NativeQuestion   *NativeQuestionRef `json:"native_question,omitempty"`
-	DecisionID       string             `json:"decision_id"`
-	Zone             zone.Zone          `json:"zone,omitempty"`
-	RefID            string             `json:"ref_id,omitempty"`
-	TargetSHA256     string             `json:"target_sha256,omitempty"`
-	Declassify       *DeclassifySpec    `json:"declassify,omitempty"`
-	CaseProposal     *CaseProposalSpec  `json:"case_proposal,omitempty"`
-	CaseID           string             `json:"case_id"`
-	Kind             DecisionKind       `json:"kind"`
-	RiskTier         RiskTier           `json:"risk_tier,omitempty"`
-	EvidenceViewed   bool               `json:"evidence_viewed,omitempty"`
-	BlockingCase     bool               `json:"blocking_case"`
-	Headline         string             `json:"headline"`
-	BlockingImpact   string             `json:"blocking_impact"`
-	TriedAndEvidence []string           `json:"tried_and_evidence"`
-	Options          []DecisionOption   `json:"options"`
-	ApproveOptions   []string           `json:"approve_options,omitempty"`
-	SystemActions    []string           `json:"system_actions"`
-	Recommendation   string             `json:"recommendation"`
-	Resolved         bool               `json:"resolved"`
-	SelectedOption   string             `json:"selected_option,omitempty"`
+	CandidateTargets []ApprovalCandidate `json:"candidate_targets,omitempty"`
+	NativeQuestion   *NativeQuestionRef  `json:"native_question,omitempty"`
+	DecisionID       string              `json:"decision_id"`
+	Zone             zone.Zone           `json:"zone,omitempty"`
+	RefID            string              `json:"ref_id,omitempty"`
+	TargetSHA256     string              `json:"target_sha256,omitempty"`
+	Declassify       *DeclassifySpec     `json:"declassify,omitempty"`
+	CaseProposal     *CaseProposalSpec   `json:"case_proposal,omitempty"`
+	CaseID           string              `json:"case_id"`
+	Kind             DecisionKind        `json:"kind"`
+	RiskTier         RiskTier            `json:"risk_tier,omitempty"`
+	EvidenceViewed   bool                `json:"evidence_viewed,omitempty"`
+	BlockingCase     bool                `json:"blocking_case"`
+	Headline         string              `json:"headline"`
+	BlockingImpact   string              `json:"blocking_impact"`
+	TriedAndEvidence []string            `json:"tried_and_evidence"`
+	Options          []DecisionOption    `json:"options"`
+	ApproveOptions   []string            `json:"approve_options,omitempty"`
+	SystemActions    []string            `json:"system_actions"`
+	Recommendation   string              `json:"recommendation"`
+	Resolved         bool                `json:"resolved"`
+	SelectedOption   string              `json:"selected_option,omitempty"`
 }
 
 // EffectiveRiskTier returns d.RiskTier when explicitly set, or DefaultRiskTier(d.Kind) otherwise.

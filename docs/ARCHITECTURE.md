@@ -436,10 +436,9 @@ NERV가 Jira/GitHub Issues/Confluence 같은 범용 트래커나 위키의 편�
 
 - **자율 수행 비정상 종료 자동 체크포인트 및 무통합 `verified` 차단 가드 (`CASE-166`, `internal/app/case_autonomous.go`, `case_checkpoint.go`)**:
   - `workCell.RepoBacked` 자율 수행에서 시간 예산 초과(`errCaseTimeExhausted`), 중단/종료(`pauseCaseForShutdown`), 실패 에스컬레이션(`escalateAutonomousSolveFailure`)으로 반환하기 직전 `checkpointDirtyWorkCell`이 `context.WithoutCancel` 기반 짧은 타임아웃으로 임시 하네스 파일 정리 → `CommitWorkCell` → `ledger.CellCheckpoint` 기록을 보장합니다(`close_worktree` 직후 시간 초과 시에도 커밋·체크포인트 누락 차단).
-  - 재개 턴이나 완료 판정 시 `hasUnintegratedCaseCheckpoint`가 미통합 체크포인트 또는 워크트리 커밋 잔존을 감지하면 변경 없음으로 오인한 무통합 `verified` 전환을 원천 차단하고 통합/PR 생성 경로를 강제합니다.
+  - 재개 턴이나 완료 판정 시 `pendingCaseCheckpoint`가 미통합 체크포인트 또는 워크트리 커밋 잔존을 감지하면 변경 없음으로 오인한 무통합 `verified` 전환을 원천 차단하고 통합/PR 생성 경로를 강제합니다.
 - **Magi 샌드박스 `config.toml` `disabled_tools` 자동 주입 (`CASE-168`, `internal/adapter/delegate/harnesses.go`)**:
-  - `PrepareMagiRuntimeWithOptions` → `buildMagiSandboxConfigTOMLWithOptions`가 `.magi-cfg/config.toml`에 `disabled_tools`를 자동 주입해 NERV MCP와 충돌하거나 샌드박스에서 무의미한 내장 툴을 LLM 도구 목록에서 제거합니다.
-  - 기본 항상 제외(`todowrite`, `schedule`, `label`, `mermaid`), 읽기 전용 상담(`isReadOnlyConsult`) 추가 제외(`write`, `edit`, `multiedit`, `coding_task`), 보안 구역(`secure`) 추가 제외(`webfetch`, `websearch`)를 적용하며 호스트 `baseTOML`에 기존 `disabled_tools`가 있으면 대소문자 무시 병합으로 중복 키를 방지합니다.
+  - 하네스의 도구 설정을 유지하며 읽기 전용 턴에서는 쓰기 도구를, 보안 구역에서는 웹 탐색 도구를 제한합니다.
 - **5개 하네스(Magi·Claude·Codex·OpenCode·AGY) 공통 스트림 정규화 및 실시간 사용량 (`CASE-170`, `171`, `174`, `175`, `176`, `177`, `179`)**:
   - **컨텍스트 압축 (`CASE-170`)**: 5개 하네스의 압축 시작/완료 이벤트를 `[compaction:start]` / `[compaction:done]`으로 정규화하고 `ActiveRunInfo.Compacting`·`CompactionNote`를 `/api/stream`으로 실시간 전파합니다.
   - **서브에이전트 진행 (`CASE-171`)**: Magi(`spawn`/`spawn_all`), Claude(`Task`/`Agent`), AGY(`invoke_subagent`) 이벤트를 `[subagent:start|done|fail] <role> | <detail>`로 정규화합니다.

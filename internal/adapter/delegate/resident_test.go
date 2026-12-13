@@ -38,14 +38,14 @@ func TestResidentConsultReusesChildAndReapsOnClose(t *testing.T) {
 		cmd := exec.Command("sh", "-c", `n=0
 while IFS= read -r turn; do
  n=$((n+1))
- printf '{"type":"result","result":"%s/%s","usage":{"input_tokens":2,"cache_read_input_tokens":3}}\n' "$$" "$n"
+ printf '{"type":"result","result":"authentication required example %s/%s","usage":{"input_tokens":2,"cache_read_input_tokens":3}}\n' "$$" "$n"
 done`)
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 		return d.serveResident(w, cmd, "", home, nil)
 	}
 	var pid string
 	for _, n := range []string{"1", "2"} {
-		out, err := d.consultResident(ctx, home, [32]byte{}, residentTurn{id: "run", prompt: "hello"}, false, start)
+		out, err := d.consultResident(ctx, home, [32]byte{}, residentTurn{id: "run", prompt: "hello"}, true, start)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -407,18 +407,15 @@ printf '%s\n' '{"type":"assistant","message":{"id":"m","usage":{"input_tokens":2
 func TestIsAntigravityAuthFailure(t *testing.T) {
 	for _, msg := range []string{
 		"oauth2: token expired and refresh token is not set",
-		`status 502: {"error":{"message":"agy did not take the message — the session died; try again"}}`,
 		"Print mode: not logged in and no controlling terminal",
 		"session/load: Authentication required",
 	} {
-		if !isAntigravityAuthFailure(errors.New(msg), "") {
+		if !isAntigravityAuthFailure(errors.New(msg)) {
 			t.Fatalf("expected auth failure detection for err %q", msg)
 		}
-		if !isAntigravityAuthFailure(nil, msg) {
-			t.Fatalf("expected auth failure detection for text %q", msg)
-		}
+
 	}
-	if isAntigravityAuthFailure(errors.New("5-hour limit"), "normal output") {
+	if isAntigravityAuthFailure(nil) || isAntigravityAuthFailure(errors.New("5-hour limit")) {
 		t.Fatal("unrelated error must not be treated as antigravity auth failure")
 	}
 }

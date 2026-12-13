@@ -632,6 +632,16 @@ public class Inbox implements EntryPoint {
                 shaPill.className = "inbox-ctx-chip";
                 shaPill.title = candSha;
             }
+            String binding = str(relObj, "candidate_binding");
+            if (!binding.isEmpty()) {
+                add(relMeta, "code", Labels.t("inbox.ctx.binding", "후보 묶음 지문") + " · " + binding).className = "inbox-ctx-chip";
+            }
+            for (JSONValue value : values(relObj, "candidate_targets")) {
+                JSONObject target = value.isObject();
+                if (target != null) {
+                    add(relMeta, "code", str(target, "repo") + " → " + str(target, "commit_sha")).className = "inbox-ctx-chip";
+                }
+            }
             if (!rollbackRef.isEmpty()) {
                 HTMLElement rbPill = add(relMeta, "code", Labels.t("inbox.ctx.rollback", "Rollback 기준") + ": " + rollbackRef);
                 rbPill.className = "inbox-ctx-chip";

@@ -85,7 +85,7 @@ func (t *liveUsageTracker) feedMagi(line string) (int, *port.CacheUsage, bool) {
 		if u.In > 0 {
 			t.magiSteps.LastInputTokens = u.In
 		}
-		t.magiAllCacheKnown = t.magiAllCacheKnown && (u.CacheReported || u.Cached > 0 || u.In > 0)
+		t.magiAllCacheKnown = t.magiAllCacheKnown && (u.CacheReported || u.Cached > 0)
 		var cache *port.CacheUsage
 		if t.magiAllCacheKnown {
 			cp := t.magiSteps
@@ -98,7 +98,7 @@ func (t *liveUsageTracker) feedMagi(line string) (int, *port.CacheUsage, bool) {
 			return 0, nil, false
 		}
 		var cache *port.CacheUsage
-		if u.CacheReported || u.Cached > 0 || u.In > 0 {
+		if u.CacheReported || u.Cached > 0 {
 			cache = &port.CacheUsage{
 				InputTokens:     u.In,
 				OutputTokens:    u.Out,

@@ -109,6 +109,14 @@ func TestCandidateBinding_MultiRepoEndToEndInvalidatesStaleVerificationAndApprov
 	if err := svc.RequestDeployApproval(ctx, "CASE-CAND-1", "dec_dep_v1", "REL-CAND-1"); err != nil {
 		t.Fatalf("RequestDeployApproval v1 failed: %v", err)
 	}
+	c, err := svc.LoadCase(ctx, "CASE-CAND-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pinned := c.Decisions["dec_dep_v1"].CandidateTargets
+	if len(pinned) != 2 || pinned[0].Repo != "frontend" || pinned[0].CommitSHA != shaF1 || pinned[1].Repo != "backend" || pinned[1].CommitSHA != shaB1 {
+		t.Fatalf("approval targets were not pinned to the decision: %+v", pinned)
+	}
 	if err := svc.ResolveDecision(ctx, "CASE-CAND-1", "dec_dep_v1", "approve_deploy"); err != nil {
 		t.Fatalf("ResolveDecision v1 failed: %v", err)
 	}

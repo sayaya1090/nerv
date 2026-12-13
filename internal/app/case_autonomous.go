@@ -1439,15 +1439,6 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 	if mergeSHA == "" && strings.TrimSpace(excerptText) == "" {
 		return s.incompleteCaseTurn(ctx, c, seat.SeatID, sessID, minutesElapsed, "최종 답변 또는 브랜치 변경이 필요합니다", out.Text)
 	}
-	if strings.TrimSpace(mergeSHA) == "" && strings.TrimSpace(prURL) == "" {
-		if unintegrated, hasPending := s.hasUnintegratedCaseCheckpoint(ctx, c.ID); hasPending || strings.TrimSpace(checkpoint.Head) != "" {
-			headRef := strings.TrimSpace(checkpoint.Head)
-			if headRef == "" {
-				headRef = strings.TrimSpace(unintegrated.Head)
-			}
-			return s.escalateAutonomousSolveFailure(ctx, c, seat, sessID, minutesElapsed, fmt.Sprintf("미통합 작업 체크포인트(%s)가 남아 있어 verified 전이를 차단했습니다 — 재시도하여 브랜치 통합 또는 PR 생성을 완료해 주세요", shortSHA(headRef)))
-		}
-	}
 	return s.completeAutonomousVerified(ctx, c, seat.SeatID, sessID, minutesElapsed, out.Text, mergeSHA, prURL, "autonomous seat execution completed")
 }
 
@@ -2122,11 +2113,6 @@ func (s *Service) solveCaseBySteps(
 		}
 	}
 
-	if strings.TrimSpace(lastMergeSHA) == "" && strings.TrimSpace(lastPRURL) == "" {
-		if unintegrated, hasPending := s.hasUnintegratedCaseCheckpoint(ctx, c.ID); hasPending {
-			return s.escalateAutonomousSolveFailure(ctx, c, archetype.Seat{SeatID: lastSeatID}, lastSessID, totalMinutes, fmt.Sprintf("미통합 작업 체크포인트(%s)가 남아 있어 verified 전이를 차단했습니다 — 재시도하여 브랜치 통합 또는 PR 생성을 완료해 주세요", shortSHA(unintegrated.Head)))
-		}
-	}
 	return s.completeAutonomousVerified(ctx, c, lastSeatID, lastSessID, totalMinutes, strings.Join(outputs, "\n\n"), lastMergeSHA, lastPRURL, "multi-seat step execution completed")
 }
 

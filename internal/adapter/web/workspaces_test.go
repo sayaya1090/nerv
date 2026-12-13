@@ -1186,3 +1186,33 @@ func TestWorkspaceDecisionSystemActionsAllowed(t *testing.T) {
 		t.Fatalf("expected case aborted+closed, got aborted=%v state=%s", loaded.Aborted, loaded.State)
 	}
 }
+
+func TestWorkspaceApprovalBriefUsesPinnedTargetsAndVisibleCases(t *testing.T) {
+	store, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := Server{svc: app.NewService(store, nil)}
+	rel := delivery.Release{ReleaseID: "REL", WorkspaceID: "alpha", Zone: zone.Secure, IncludedCases: []string{"one", "two", "missing"}, Deployment: delivery.DeploymentPlan{CandidateSHA: "new-head"}}
+	cases := map[string]*caseflow.Case{"one": {ID: "one", WorkspaceID: "alpha", Zone: zone.Secure}, "two": {ID: "two", WorkspaceID: "beta", Zone: zone.Secure}}
+	item := caseflow.DecisionItem{Kind: caseflow.KindDeployApprove, RefID: "REL", TargetSHA256: "cand:old", TriedAndEvidence: []string{"candidate_target: backend@123abc (artifact=test)"}}
+	build := func() *inboxReleaseContextBrief {
+		dc, _ := s.buildInboxDecisionContext(t.Context(), zone.Secure, "alpha", item, nil, map[string]delivery.Release{"REL": rel}, cases)
+		return dc.Release
+	}
+	for _, structured := range []bool{false, true} {
+		want := "123abc"
+		if structured {
+			want = "456def"
+			item.CandidateTargets = []caseflow.ApprovalCandidate{{Repo: "backend", CommitSHA: want}}
+		}
+		b := build()
+		if b == nil || b.CandidateSHA != "" || b.CandidateBinding != "cand:old" || len(b.CandidateTargets) != 1 || b.CandidateTargets[0].CommitSHA != want || len(b.IncludedCases) != 1 || b.IncludedCases[0].CaseID != "one" {
+			t.Fatalf("brief=%+v", b)
+		}
+	}
+	rel.WorkspaceID = "beta"
+	if b := build(); b != nil {
+		t.Fatalf("foreign release visible: %+v", b)
+	}
+}

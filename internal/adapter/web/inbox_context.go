@@ -31,13 +31,15 @@ type inboxPRItem struct {
 }
 
 type inboxReleaseContextBrief struct {
-	ReleaseID      string                     `json:"release_id"`
-	Version        string                     `json:"version,omitempty"`
-	Title          string                     `json:"title,omitempty"`
-	CandidateSHA   string                     `json:"candidate_sha,omitempty"`
-	RollbackRef    string                     `json:"rollback_ref,omitempty"`
-	IncludedCases  []inboxReleaseCaseBrief    `json:"included_cases,omitempty"`
-	StageSummaries []inboxReleaseStageSummary `json:"stage_summaries,omitempty"`
+	ReleaseID        string                       `json:"release_id"`
+	Version          string                       `json:"version,omitempty"`
+	Title            string                       `json:"title,omitempty"`
+	CandidateTargets []caseflow.ApprovalCandidate `json:"candidate_targets,omitempty"`
+	CandidateBinding string                       `json:"candidate_binding,omitempty"`
+	CandidateSHA     string                       `json:"candidate_sha,omitempty"`
+	RollbackRef      string                       `json:"rollback_ref,omitempty"`
+	IncludedCases    []inboxReleaseCaseBrief      `json:"included_cases,omitempty"`
+	StageSummaries   []inboxReleaseStageSummary   `json:"stage_summaries,omitempty"`
 }
 
 type inboxReleaseCaseBrief struct {
@@ -121,6 +123,7 @@ func extractProtectedPathHints(it caseflow.DecisionItem) []string {
 func (s *Server) buildInboxDecisionContext(
 	ctx context.Context,
 	z zone.Zone,
+	workspaceID string,
 	it caseflow.DecisionItem,
 	cObj *caseflow.Case,
 	allRels map[string]delivery.Release,
@@ -128,7 +131,7 @@ func (s *Server) buildInboxDecisionContext(
 ) (inboxDecisionContext, bool) {
 	var dc inboxDecisionContext
 
-	if cObj != nil && (z == zone.Secure || cObj.Zone == z) {
+	if cObj != nil && (workspaceID == "" || cObj.WorkspaceID == workspaceID) && (z == zone.Secure || cObj.Zone == z) {
 		dc.CaseDetails = truncateRunes(cObj.Details, 600)
 		dc.PullRequests = extractCasePRItems(cObj)
 
@@ -171,7 +174,7 @@ func (s *Server) buildInboxDecisionContext(
 		if idx := strings.IndexByte(relID, ':'); idx > 0 {
 			relID = strings.TrimSpace(relID[:idx])
 		}
-		if rel, ok := allRels[relID]; ok && (z == zone.Secure || rel.Zone == z) {
+		if rel, ok := allRels[relID]; ok && (workspaceID == "" || rel.WorkspaceID == workspaceID) && (z == zone.Secure || rel.Zone == z) {
 			candSHA := strings.TrimSpace(it.TargetSHA256)
 			if candSHA == "" {
 				candSHA = strings.TrimSpace(rel.Deployment.CandidateSHA)
@@ -182,6 +185,23 @@ func (s *Server) buildInboxDecisionContext(
 				Title:        strings.TrimSpace(rel.Title),
 				CandidateSHA: candSHA,
 				RollbackRef:  strings.TrimSpace(rel.Deployment.RollbackRef),
+			}
+			rb.CandidateTargets = it.CandidateTargets
+			if strings.HasPrefix(candSHA, "cand:") {
+				rb.CandidateSHA = ""
+				rb.CandidateBinding = candSHA
+				if len(rb.CandidateTargets) == 0 {
+					// Older decisions persisted the pinned targets only in evidence.
+					for _, line := range it.TriedAndEvidence {
+						if raw, ok := strings.CutPrefix(line, "candidate_target: "); ok {
+							target, _, _ := strings.Cut(raw, " (artifact=")
+							i := strings.LastIndexByte(target, '@')
+							if i > 0 && i+1 < len(target) {
+								rb.CandidateTargets = append(rb.CandidateTargets, caseflow.ApprovalCandidate{Repo: target[:i], CommitSHA: target[i+1:]})
+							}
+						}
+					}
+				}
 			}
 			for _, cid := range rel.IncludedCases {
 				cid = strings.TrimSpace(cid)
@@ -195,16 +215,12 @@ func (s *Server) buildInboxDecisionContext(
 					}
 					caseCache[cid] = inc
 				}
-				if inc != nil && z == zone.Open && inc.Zone == zone.Secure {
+				if inc == nil || (workspaceID != "" && inc.WorkspaceID != workspaceID) || (z == zone.Open && inc.Zone != z) {
 					continue
 				}
-				brief := inboxReleaseCaseBrief{CaseID: cid}
-				if inc != nil {
-					brief.Goal = strings.TrimSpace(inc.Goal)
-					brief.State = string(inc.State)
-					brief.PullRequests = extractCasePRItems(inc)
-				}
-				rb.IncludedCases = append(rb.IncludedCases, brief)
+				rb.IncludedCases = append(rb.IncludedCases, inboxReleaseCaseBrief{
+					CaseID: cid, Goal: strings.TrimSpace(inc.Goal), State: string(inc.State), PullRequests: extractCasePRItems(inc),
+				})
 			}
 			rb.StageSummaries = buildReleaseStageSummaries(rel)
 			dc.Release = rb

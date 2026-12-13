@@ -1316,9 +1316,15 @@ func (s *Service) RequestDeployApprovalWithCandidate(ctx context.Context, caseID
 	caseID = cleanCase
 	evLines := []string{fmt.Sprintf("target_release: %s", releaseID)}
 	if pinnedBinding != "" {
-		evLines = append(evLines, fmt.Sprintf("candidate_sha: %s", pinnedBinding))
+		label := "candidate_sha"
+		if strings.HasPrefix(pinnedBinding, "cand:") {
+			label = "candidate_binding"
+		}
+		evLines = append(evLines, label+": "+pinnedBinding)
 	}
+	var targets []caseflow.ApprovalCandidate
 	for _, c := range effectiveRel.Deployment.Candidates {
+		targets = append(targets, caseflow.ApprovalCandidate{Repo: c.Repo, CommitSHA: c.CommitSHA})
 		line := fmt.Sprintf("candidate_target: %s@%s", c.Repo, c.CommitSHA)
 		if c.ArtifactID != "" {
 			line += " (artifact=" + c.ArtifactID + ")"
@@ -1330,6 +1336,7 @@ func (s *Service) RequestDeployApprovalWithCandidate(ctx context.Context, caseID
 		Zone:             zone.Secure,
 		RefID:            releaseID,
 		TargetSHA256:     pinnedBinding,
+		CandidateTargets: targets,
 		CaseID:           caseID,
 		Kind:             caseflow.KindDeployApprove,
 		RiskTier:         caseflow.DefaultRiskTier(caseflow.KindDeployApprove),

@@ -86,6 +86,7 @@
   "inbox.s066": "Protected path write exception",
   "inbox.ctx.title": "Decision Context Brief",
   "inbox.ctx.viewReleases": "Open releases",
+  "inbox.ctx.binding": "Candidate snapshot fingerprint",
   "inbox.ctx.candidate": "Candidate SHA",
   "inbox.ctx.rollback": "Rollback ref",
   "inbox.ctx.stages": "Stage gates",

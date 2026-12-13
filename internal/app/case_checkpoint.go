@@ -72,25 +72,26 @@ func (s *Service) checkpointDirtyWorkCell(
 	return committedCell, true
 }
 
-// hasUnintegratedCaseCheckpoint reports whether the case still has any unintegrated
-// ledger.CellCheckpoint with a non-empty Head SHA.
-func (s *Service) hasUnintegratedCaseCheckpoint(ctx context.Context, caseID string) (caseCheckpoint, bool) {
+// pendingCaseCheckpoint returns the outstanding checkpoint and the ledger revision inspected.
+func (s *Service) pendingCaseCheckpoint(ctx context.Context, caseID string) (caseCheckpoint, int64, error) {
 	evs, err := s.store.ReadCase(ctx, caseID, 0)
 	if err != nil {
-		return caseCheckpoint{}, false
+		return caseCheckpoint{}, 0, err
 	}
 	type ckptKey struct {
 		step, seat, session, repo, branch string
 	}
 	latest := make(map[ckptKey]caseCheckpoint)
 	var order []ckptKey
+	var seq int64
 	for _, ev := range evs {
+		seq = ev.Seq
 		if ev.Type != ledger.CellCheckpoint {
 			continue
 		}
 		var cp caseCheckpoint
 		if err := json.Unmarshal(ev.Data, &cp); err != nil {
-			continue
+			return caseCheckpoint{}, 0, err
 		}
 		key := ckptKey{step: cp.Step, seat: cp.Seat, session: cp.Session, repo: cp.Repo, branch: cp.Branch}
 		if _, seen := latest[key]; !seen {
@@ -101,10 +102,10 @@ func (s *Service) hasUnintegratedCaseCheckpoint(ctx context.Context, caseID stri
 	for i := len(order) - 1; i >= 0; i-- {
 		cp := latest[order[i]]
 		if strings.TrimSpace(cp.Head) != "" {
-			return cp, true
+			return cp, seq, nil
 		}
 	}
-	return caseCheckpoint{}, false
+	return caseCheckpoint{}, seq, nil
 }
 
 func (s *Service) acquireCaseWorkspace(ctx context.Context, c *caseflow.Case, seat archetype.Seat, session, step, branch string) (port.Cell, func(), caseCheckpoint, error) {
