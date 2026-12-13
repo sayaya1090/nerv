@@ -34,6 +34,16 @@ func newLiveUsageTracker(harness string) *liveUsageTracker {
 	}
 }
 
+// LastClaudeInputTokens returns the last observed Claude per-step input token count
+// (including cache creation + cache read) so resident post-turn normalization can preserve
+// accurate context-window sizing.
+func (t *liveUsageTracker) LastClaudeInputTokens() int {
+	if t == nil {
+		return 0
+	}
+	return t.lastClaudeStepIn
+}
+
 // FeedLine inspects one raw JSONL line from a harness stream and returns updated
 // (totalTokens, cacheUsage, true) whenever step-level usage advances.
 func (t *liveUsageTracker) FeedLine(rawLine string) (int, *port.CacheUsage, bool) {

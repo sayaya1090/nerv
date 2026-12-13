@@ -2,6 +2,7 @@ package delegate
 
 import (
 	"bytes"
+	"context"
 	"testing"
 
 	"github.com/sayaya1090/nerv/internal/port"
@@ -80,5 +81,73 @@ func TestMagiCacheUnreportedAndExplicitMiss(t *testing.T) {
 	_, cache, _ := tr.FeedLine(`{"type":"turn.finished","data":{"usage":{"in":20,"cacheReported":true,"cached":0}}}`)
 	if cache == nil || cache.ReadTokens != 0 {
 		t.Fatalf("expected a measured miss, got %+v", cache)
+	}
+}
+
+func TestResidentAndOneShotUsageAggregationParity(t *testing.T) {
+	cases := []struct {
+		name    string
+		harness string
+		lines   []string
+	}{
+		{
+			name:    "magi multi-step and turn.finished",
+			harness: "magi",
+			lines: []string{
+				`{"type":"step.finished","data":{"usage":{"in":12000,"out":300,"cached":8000,"cacheReported":true}}}`,
+				`{"type":"step.finished","data":{"usage":{"in":18000,"out":450,"cached":14000,"cacheReported":true}}}`,
+				`{"type":"turn.finished","data":{"usage":{"in":30000,"out":750,"cached":22000,"cacheReported":true}}}`,
+			},
+		},
+		{
+			name:    "claude assistant duplicate message.id deduplication and result",
+			harness: "claude",
+			lines: []string{
+				`{"type":"assistant","message":{"id":"msg_1","usage":{"input_tokens":1000,"cache_creation_input_tokens":2000,"cache_read_input_tokens":7000,"output_tokens":100}}}`,
+				`{"type":"assistant","message":{"id":"msg_1","usage":{"input_tokens":1000,"cache_creation_input_tokens":2000,"cache_read_input_tokens":7000,"output_tokens":250}}}`,
+				`{"type":"assistant","message":{"id":"msg_2","usage":{"input_tokens":500,"cache_creation_input_tokens":500,"cache_read_input_tokens":14000,"output_tokens":300}}}`,
+				`{"type":"result","usage":{"input_tokens":1500,"cache_creation_input_tokens":2500,"cache_read_input_tokens":21000,"output_tokens":550}}`,
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// 1. One-shot CLI streamTapWriter path
+			var buf bytes.Buffer
+			var oneshotTokens int
+			var oneshotCache *port.CacheUsage
+			tap := newStreamTapWriter(&buf, nil, nil).withLiveUsage(tc.harness, func(tokens int, cu *port.CacheUsage) {
+				oneshotTokens = tokens
+				if cu != nil {
+					cp := *cu
+					oneshotCache = &cp
+				} else {
+					oneshotCache = nil
+				}
+			})
+			for _, ln := range tc.lines {
+				_, _ = tap.Write([]byte(ln + "\n"))
+			}
+			tap.flush()
+
+			// 2. Resident emitter path
+			var residentMeasured port.RunOutput
+			var residentEmitted bool
+			_, emit := newResidentStreamEmitter(context.Background(), tc.harness, nil, nil, &residentEmitted, &residentMeasured)
+			for _, ln := range tc.lines {
+				emit(ln)
+			}
+
+			if residentMeasured.TokensUsed != oneshotTokens {
+				t.Fatalf("TokensUsed mismatch: resident=%d oneshot=%d", residentMeasured.TokensUsed, oneshotTokens)
+			}
+			if (residentMeasured.CacheUsage == nil) != (oneshotCache == nil) {
+				t.Fatalf("CacheUsage nilness mismatch: resident=%+v oneshot=%+v", residentMeasured.CacheUsage, oneshotCache)
+			}
+			if residentMeasured.CacheUsage != nil && *residentMeasured.CacheUsage != *oneshotCache {
+				t.Fatalf("CacheUsage mismatch: resident=%+v oneshot=%+v", *residentMeasured.CacheUsage, *oneshotCache)
+			}
+		})
 	}
 }
