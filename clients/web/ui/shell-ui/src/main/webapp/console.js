@@ -453,18 +453,26 @@
       dispose(panel.cleanups);
       panels.delete(key);
       const el = primaryPanelElement(panel.nodes);
-      if (livePanelMotion && el && isAnimatableCard(el) && el.isConnected) {
+      const prevRect = panelPrevRects.get(key)?.rect || (el && el.isConnected ? el.getBoundingClientRect() : null);
+      if (livePanelMotion && el && isAnimatableCard(el) && prevRect && prevRect.width > 0 && prevRect.height > 0 && document.body) {
         cancelLeavingPanel(key);
-        el.classList.remove("nerv-card-entering", "nerv-card-updated", "nerv-card-flip");
-        el.classList.add("nerv-card-leaving");
-        el.setAttribute("aria-hidden", "true");
+        const ghost = document.createElement("div");
+        ghost.className = "nerv-card-leaving-ghost nerv-card-leaving";
+        ghost.setAttribute("aria-hidden", "true");
+        ghost.style.top = `${prevRect.top}px`;
+        ghost.style.left = `${prevRect.left}px`;
+        ghost.style.width = `${prevRect.width}px`;
+        ghost.style.height = `${prevRect.height}px`;
+        const clone = el.cloneNode(true);
+        if (clone && clone.classList) clone.classList.remove("nerv-card-entering", "nerv-card-updated", "nerv-card-flip");
+        ghost.append(clone);
+        document.body.append(ghost);
         const finishLeave = () => cancelLeavingPanel(key);
         const timer = setTimeout(finishLeave, 190);
-        leavingPanels.set(key, {nodes: panel.nodes, timer});
-        el.addEventListener("animationend", finishLeave, {once: true});
-      } else {
-        for (const node of panel.nodes) node.remove();
+        leavingPanels.set(key, {nodes: [ghost], timer});
+        ghost.addEventListener("animationend", finishLeave, {once: true});
       }
+      for (const node of panel.nodes) node.remove();
     }
     const cursors = new Map();
     for (const key of visitedPanels) {

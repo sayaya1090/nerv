@@ -14,6 +14,7 @@ test('console.css defines card enter/leave/update/FLIP animations with prefers-r
   assert.match(css, /@keyframes nerv-card-leave\s*\{/);
   assert.match(css, /@keyframes nerv-card-update-pulse\s*\{/);
   assert.match(css, /\.nerv-card-entering\s*\{[^}]*nerv-card-enter/);
+  assert.match(css, /\.nerv-card-leaving-ghost\s*\{[^}]*position:\s*fixed;/);
   assert.match(css, /\.nerv-card-leaving\s*\{[^}]*nerv-card-leave/);
   assert.match(css, /\.nerv-card-updated\s*\{[^}]*nerv-card-update-pulse/);
   assert.match(css, /\.nerv-card-flip\s*\{[^}]*transition:\s*transform 240ms/);
@@ -27,7 +28,8 @@ test('console.js and View.java wire panel enter/leave/updated lifecycle and Kanb
   );
   assert.match(js, /livePanelMotion = panels\.size > 0 && !isReducedMotion\(\)/);
   assert.match(js, /cancelLeavingPanel\(key\)/);
-  assert.match(js, /el\.classList\.add\("nerv-card-leaving"\)/);
+  assert.match(js, /ghost\.className = "nerv-card-leaving-ghost nerv-card-leaving"/);
+  assert.match(js, /document\.body\.append\(ghost\)/);
   assert.match(js, /applyTransientClass\(el, "nerv-card-entering", 220\)/);
   assert.match(js, /applyTransientClass\(el, "nerv-card-updated", 650\)/);
   assert.match(js, /el\.classList\.add\("nerv-card-flip"\)/);
