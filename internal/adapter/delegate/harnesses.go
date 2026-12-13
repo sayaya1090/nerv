@@ -14,6 +14,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/pelletier/go-toml/v2"
+
 	"github.com/sayaya1090/nerv/internal/core/zone"
 )
 
@@ -441,48 +443,26 @@ func mergeDisabledTools(existing, extra []string) []string {
 	return out
 }
 
-// extractTOMLStringArrayItems extracts quoted string elements from a TOML array snippet.
-func extractTOMLStringArrayItems(raw string) []string {
-	var items []string
-	var buf strings.Builder
-	var quote byte
-	escaped := false
-	inComment := false
-	for i := 0; i < len(raw); i++ {
-		ch := raw[i]
-		if inComment {
-			if ch == '\n' {
-				inComment = false
-			}
-			continue
-		}
-		if quote != 0 {
-			if quote == '"' && escaped {
-				buf.WriteByte(ch)
-				escaped = false
-				continue
-			}
-			if quote == '"' && ch == '\\' {
-				escaped = true
-				continue
-			}
-			if ch == quote {
-				items = append(items, buf.String())
-				buf.Reset()
-				quote = 0
-				continue
-			}
-			buf.WriteByte(ch)
-			continue
-		}
-		switch ch {
-		case '#':
-			inComment = true
-		case '"', '\'':
-			quote = ch
-		}
+// parseBaseTOMLDisabledTools extracts top-level `disabled_tools` from a host Magi config.toml
+// using go-toml/v2 so quotes, escapes, inline comments, and multi-line arrays are handled per spec.
+func parseBaseTOMLDisabledTools(baseTOML string) []string {
+	if strings.TrimSpace(baseTOML) == "" {
+		return nil
 	}
-	return items
+	var doc struct {
+		DisabledTools []string `toml:"disabled_tools"`
+	}
+	if err := toml.Unmarshal([]byte(baseTOML), &doc); err != nil {
+		return nil
+	}
+	return doc.DisabledTools
+}
+
+func isCompleteTOMLDisabledToolsAssignment(rawVal string) bool {
+	var probe struct {
+		DisabledTools []string `toml:"disabled_tools"`
+	}
+	return toml.Unmarshal([]byte("disabled_tools = "+rawVal), &probe) == nil
 }
 
 func formatTOMLStringArray(items []string) string {
@@ -514,6 +494,9 @@ func buildMagiSandboxConfigTOMLWithOptions(baseTOML string, disableNestedSandbox
 	}
 	var filtered []string
 	var existingDisabled []string
+	if len(disabledTools) > 0 {
+		existingDisabled = parseBaseTOMLDisabledTools(baseTOML)
+	}
 	inDisabledToolsArray := false
 	var disabledToolsBuf strings.Builder
 	currentSection := ""
@@ -535,8 +518,7 @@ func buildMagiSandboxConfigTOMLWithOptions(baseTOML string, disableNestedSandbox
 		if inDisabledToolsArray {
 			disabledToolsBuf.WriteByte('\n')
 			disabledToolsBuf.WriteString(line)
-			if strings.Contains(trimmed, "]") {
-				existingDisabled = append(existingDisabled, extractTOMLStringArrayItems(disabledToolsBuf.String())...)
+			if isCompleteTOMLDisabledToolsAssignment(disabledToolsBuf.String()) {
 				disabledToolsBuf.Reset()
 				inDisabledToolsArray = false
 			}
@@ -579,21 +561,16 @@ func buildMagiSandboxConfigTOMLWithOptions(baseTOML string, disableNestedSandbox
 					continue
 				}
 				if len(disabledTools) > 0 && cleanKey == "disabled_tools" {
-					if strings.Contains(val, "[") && !strings.Contains(val, "]") {
+					if !isCompleteTOMLDisabledToolsAssignment(val) {
 						inDisabledToolsArray = true
 						disabledToolsBuf.Reset()
 						disabledToolsBuf.WriteString(val)
-					} else {
-						existingDisabled = append(existingDisabled, extractTOMLStringArrayItems(val)...)
 					}
 					continue
 				}
 			}
 		}
 		filtered = append(filtered, line)
-	}
-	if inDisabledToolsArray {
-		existingDisabled = append(existingDisabled, extractTOMLStringArrayItems(disabledToolsBuf.String())...)
 	}
 	if len(disabledTools) > 0 {
 		merged := mergeDisabledTools(existingDisabled, disabledTools)

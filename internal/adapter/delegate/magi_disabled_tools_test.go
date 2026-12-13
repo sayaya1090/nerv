@@ -3,8 +3,11 @@ package delegate
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/pelletier/go-toml/v2"
 
 	"github.com/sayaya1090/nerv/internal/core/zone"
 )
@@ -90,5 +93,66 @@ func TestBuildMagiSandboxConfigTOML_MergesExistingDisabledToolsWithoutDuplicateK
 	}
 	if !strings.Contains(outMulti, `model = "m2"`) {
 		t.Fatalf("expected remaining host config keys preserved, got:\n%s", outMulti)
+	}
+
+	// Multi-line array with literal single-quoted strings, bracket inside comment, and case-insensitive duplicate.
+	baseTricky := "disabled_tools = [\n  'custom_literal', # keep ] inside comment\n  \"TodoWrite\",\n]\nmodel = \"m3\"\n"
+	outTricky := buildMagiSandboxConfigTOMLWithOptions(baseTricky, false, false, false, "", "", nervMagiDisabledTools(zone.Open, false))
+	var parsed struct {
+		DisabledTools []string `toml:"disabled_tools"`
+		Model         string   `toml:"model"`
+	}
+	if err := toml.Unmarshal([]byte(outTricky), &parsed); err != nil {
+		t.Fatalf("merged TOML must unmarshal cleanly, err=%v\n%s", err, outTricky)
+	}
+	wantTricky := []string{"custom_literal", "TodoWrite", "schedule", "label", "mermaid"}
+	if !slices.Equal(parsed.DisabledTools, wantTricky) {
+		t.Fatalf("parsed disabled_tools = %v, want %v\n%s", parsed.DisabledTools, wantTricky, outTricky)
+	}
+	if parsed.Model != "m3" {
+		t.Fatalf("expected model=m3 preserved, got %q", parsed.Model)
+	}
+}
+
+func TestNervMagiDisabledToolsPolicyMatrix(t *testing.T) {
+	cases := []struct {
+		name     string
+		zone     zone.Zone
+		readOnly bool
+		want     []string
+	}{
+		{
+			name:     "open write",
+			zone:     zone.Open,
+			readOnly: false,
+			want:     []string{"todowrite", "schedule", "label", "mermaid"},
+		},
+		{
+			name:     "open read-only consult",
+			zone:     zone.Open,
+			readOnly: true,
+			want:     []string{"todowrite", "schedule", "label", "mermaid", "write", "edit", "multiedit", "coding_task"},
+		},
+		{
+			name:     "secure write",
+			zone:     zone.Secure,
+			readOnly: false,
+			want:     []string{"todowrite", "schedule", "label", "mermaid", "webfetch", "websearch"},
+		},
+		{
+			name:     "secure read-only consult",
+			zone:     zone.Secure,
+			readOnly: true,
+			want:     []string{"todowrite", "schedule", "label", "mermaid", "write", "edit", "multiedit", "coding_task", "webfetch", "websearch"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := nervMagiDisabledTools(tc.zone, tc.readOnly)
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("nervMagiDisabledTools(%q, %v) = %v, want %v", tc.zone, tc.readOnly, got, tc.want)
+			}
+		})
 	}
 }
