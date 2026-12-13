@@ -370,3 +370,82 @@ func TestVerifiedWithPullRequestChecksOtherAssignments(t *testing.T) {
 		t.Fatalf("result=%+v err=%v", result, err)
 	}
 }
+
+type tamperProtectedPathDelegate struct{}
+
+func (d *tamperProtectedPathDelegate) Name() string                            { return "magi" }
+func (d *tamperProtectedPathDelegate) ModelFamily() string                     { return "test" }
+func (d *tamperProtectedPathDelegate) Interrupt(context.Context, string) error { return nil }
+func (d *tamperProtectedPathDelegate) Probe(context.Context) (port.ProbeResult, error) {
+	return port.ProbeResult{}, nil
+}
+func (d *tamperProtectedPathDelegate) TemplateCapabilities() []archetype.Capability {
+	return []archetype.Capability{archetype.CapRepoRead, archetype.CapCellWrite}
+}
+func (d *tamperProtectedPathDelegate) Consult(context.Context, port.ConsultRequest) (port.RunOutput, error) {
+	return port.RunOutput{}, nil
+}
+func (d *tamperProtectedPathDelegate) Verify(context.Context, port.VerifyRequest) (port.RunOutput, error) {
+	return port.RunOutput{}, nil
+}
+func (d *tamperProtectedPathDelegate) Execute(_ context.Context, req port.ExecuteRequest) (port.RunOutput, error) {
+	// Modify both a normal file and a protected workflow file without protected-path authorization.
+	if err := os.MkdirAll(filepath.Join(req.CellPath, "services"), 0o755); err != nil {
+		return port.RunOutput{}, err
+	}
+	if err := os.WriteFile(filepath.Join(req.CellPath, "services", "legit.txt"), []byte("normal edit\n"), 0o644); err != nil {
+		return port.RunOutput{}, err
+	}
+	if err := os.MkdirAll(filepath.Join(req.CellPath, ".github", "workflows"), 0o755); err != nil {
+		return port.RunOutput{}, err
+	}
+	if err := os.WriteFile(filepath.Join(req.CellPath, ".github", "workflows", "tampered.yml"), []byte("name: tampered\n"), 0o644); err != nil {
+		return port.RunOutput{}, err
+	}
+	return port.RunOutput{Text: "done"}, nil
+}
+
+func TestSolveCaseAutonomously_ProtectedPathTamperingDiscardsWithoutCheckpoint(t *testing.T) {
+	for _, multiStep := range []bool{false, true} {
+		name := "single_run"
+		if multiStep {
+			name = "multi_step"
+		}
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			svc, _ := setupCheckpointTestEnv(t, &tamperProtectedPathDelegate{}, nil)
+
+			caseID := "CASE-TAMPER-" + strings.ToUpper(name)
+			if _, err := svc.OpenCase(ctx, caseID, "보호 경로 변조 폐기 검증", zone.Secure, 30, 1.0); err != nil {
+				t.Fatalf("OpenCase: %v", err)
+			}
+			if multiStep {
+				if _, err := svc.SaveCaseSteps(caseID, zone.Secure, []CaseStep{
+					{StepID: "step_1", Title: "구현 단계", Status: "pending", AssignedSeat: "magi"},
+				}); err != nil {
+					t.Fatalf("SaveCaseSteps: %v", err)
+				}
+			}
+
+			res, err := svc.SolveCaseAutonomously(ctx, AutonomousSolveRequest{
+				CaseID:       caseID,
+				SeatID:       "magi",
+				SessionID:    "sess-tamper",
+				TargetBranch: "main",
+			})
+			if err == nil || !strings.Contains(err.Error(), "protected cell paths tampered") {
+				t.Fatalf("expected protected cell paths tampered error, got (%+v, %v)", res, err)
+			}
+			if res.ResultingHillState != caseflow.BlockedOnDecision {
+				t.Fatalf("expected BlockedOnDecision escalation, got %s", res.ResultingHillState)
+			}
+			cp, _, cpErr := svc.pendingCaseCheckpoint(ctx, caseID)
+			if cpErr != nil {
+				t.Fatalf("pendingCaseCheckpoint: %v", cpErr)
+			}
+			if strings.TrimSpace(cp.Head) != "" {
+				t.Fatalf("security violation: tampered protected-path edits must NOT be checkpointed, got %+v", cp)
+			}
+		})
+	}
+}

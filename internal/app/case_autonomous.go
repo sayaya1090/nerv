@@ -1234,6 +1234,7 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 		})
 		liveSnap := s.ActiveRunOutputSnapshot(runID)
 
+		checkpointCommitMsg := fmt.Sprintf("nerv(%s): checkpoint %s", c.ID, compactOneLineTitle(c.Goal, 56))
 		if !allowProtected {
 			if tampered := diffProtectedCellPaths(workCell.Path, protectedBefore); len(tampered) > 0 {
 				reasonMsg := "변조된 보호 경로: " + strings.Join(tampered, ", ")
@@ -1255,8 +1256,19 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 					CacheUsage:     out.CacheUsage,
 				})
 				finishRun()
-				escRes, _ := s.escalateAutonomousSolveFailure(ctx, c, seat, sessID, 1, "보호 경로 변조 감지 — "+reasonMsg)
-				return escRes, fmt.Errorf("protected cell paths tampered during autonomous solve: %v", tampered)
+				return s.finalizeHaltedTurn(ctx, turnHaltRequest{
+					Reason:         turnHaltProtectedTampered,
+					Case:           c,
+					Seat:           seat,
+					SessionID:      sessID,
+					WorkCell:       workCell,
+					Checkpoint:     &checkpoint,
+					CanWrite:       true,
+					CommitMessage:  checkpointCommitMsg,
+					MinutesElapsed: 1,
+					FailureMessage: "보호 경로 변조 감지 — " + reasonMsg,
+					ReturnErr:      fmt.Errorf("protected cell paths tampered during autonomous solve: %v", tampered),
+				})
 			}
 		}
 
@@ -1281,15 +1293,24 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 				DurationMS:     time.Since(start).Milliseconds(),
 			})
 			finishRun()
-			workCell, _ = s.checkpointDirtyWorkCell(ctx, c, workCell, &checkpoint, interruptedWorktreeClosed, fmt.Sprintf("nerv(%s): checkpoint %s", c.ID, compactOneLineTitle(c.Goal, 56)))
+			reason := turnHaltShutdown
 			if ctx.Err() == nil {
-				return AutonomousSolveResult{}, fmt.Errorf("%w: %v", ErrManagerInterrupted, execErr)
+				reason = turnHaltManagerInterrupt
 			}
-
-			bgCtx, bgCancel := context.WithTimeout(context.Background(), 3*time.Second)
-			defer bgCancel()
-			_, _ = s.pauseCaseForShutdown(bgCtx, c, seat.SeatID, sessID, minutesElapsed, ShutdownPauseReason, liveSnap)
-			return AutonomousSolveResult{}, ctx.Err()
+			return s.finalizeHaltedTurn(ctx, turnHaltRequest{
+				Reason:         reason,
+				Case:           c,
+				Seat:           seat,
+				SessionID:      sessID,
+				WorkCell:       workCell,
+				Checkpoint:     &checkpoint,
+				CanWrite:       true,
+				WorktreeClosed: interruptedWorktreeClosed,
+				CommitMessage:  checkpointCommitMsg,
+				MinutesElapsed: minutesElapsed,
+				LiveSnapshot:   liveSnap,
+				ExecErr:        execErr,
+			})
 		}
 
 		if execErr == nil {
@@ -1339,22 +1360,53 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 		if fresh, err := s.LoadCase(ctx, c.ID); err != nil {
 			return AutonomousSolveResult{}, err
 		} else if fresh.Aborted || hasUnresolvedBlockingDecision(fresh) {
-			if !fresh.Aborted {
-				workCell, _ = s.checkpointDirtyWorkCell(ctx, c, workCell, &checkpoint, turnWorktreeClosed, fmt.Sprintf("nerv(%s): checkpoint %s", c.ID, compactOneLineTitle(c.Goal, 56)))
-			}
-			return AutonomousSolveResult{CaseID: c.ID, SeatID: seat.SeatID, SessionID: sessID, Mode: "execute", Output: out.Text, ResultingHillState: fresh.State, Steps: s.ListCaseSteps(c.ID, c.Zone, c.Zone)}, nil
+			return s.finalizeHaltedTurn(ctx, turnHaltRequest{
+				Reason:         turnHaltCaseBlockedOrAborted,
+				Case:           c,
+				FreshCase:      fresh,
+				Seat:           seat,
+				SessionID:      sessID,
+				WorkCell:       workCell,
+				Checkpoint:     &checkpoint,
+				CanWrite:       true,
+				WorktreeClosed: turnWorktreeClosed,
+				CommitMessage:  checkpointCommitMsg,
+				OutputText:     out.Text,
+			})
 		}
 		if execErr != nil {
 			if errors.Is(execErr, errCaseTimeExhausted) {
-				workCell, _ = s.checkpointDirtyWorkCell(ctx, c, workCell, &checkpoint, turnWorktreeClosed, fmt.Sprintf("nerv(%s): checkpoint %s", c.ID, compactOneLineTitle(c.Goal, 56)))
-				return s.pauseForCaseTime(ctx, c, seat.SeatID, sessID, maxMin)
+				return s.finalizeHaltedTurn(ctx, turnHaltRequest{
+					Reason:         turnHaltTimeExhausted,
+					Case:           c,
+					Seat:           seat,
+					SessionID:      sessID,
+					WorkCell:       workCell,
+					Checkpoint:     &checkpoint,
+					CanWrite:       true,
+					WorktreeClosed: turnWorktreeClosed,
+					CommitMessage:  checkpointCommitMsg,
+					TimePauseSpent: maxMin,
+				})
 			}
 			if !retried && seat.Delegate == "agy" && strings.Contains(execErr.Error(), "oauth2: token expired") {
 				retried = true
 				continue
 			}
-			workCell, _ = s.checkpointDirtyWorkCell(ctx, c, workCell, &checkpoint, turnWorktreeClosed, fmt.Sprintf("nerv(%s): checkpoint %s", c.ID, compactOneLineTitle(c.Goal, 56)))
-			return s.escalateAutonomousSolveFailure(ctx, c, seat, sessID, minutesElapsed, fmt.Sprintf("에이전트 실행 오류: %v", execErr))
+			return s.finalizeHaltedTurn(ctx, turnHaltRequest{
+				Reason:         turnHaltExecFailed,
+				Case:           c,
+				Seat:           seat,
+				SessionID:      sessID,
+				WorkCell:       workCell,
+				Checkpoint:     &checkpoint,
+				CanWrite:       true,
+				WorktreeClosed: turnWorktreeClosed,
+				CommitMessage:  checkpointCommitMsg,
+				MinutesElapsed: minutesElapsed,
+				FailureMessage: fmt.Sprintf("에이전트 실행 오류: %v", execErr),
+				ExecErr:        execErr,
+			})
 		}
 
 		// Consume any nudge that arrived after this turn's prompt was built before accepting/integrating.
@@ -1948,51 +2000,97 @@ func (s *Service) solveCaseBySteps(
 			stepWorktreeClosed = s.runWorktreeClosed(runID)
 			finishRun()
 
+			stepCheckpointMsg := fmt.Sprintf("nerv(%s/%s): checkpoint %s", c.ID, workingSteps[i].StepID, compactOneLineTitle(workingSteps[i].Title, 48))
 			if len(tampered) > 0 {
-				release()
-				workingSteps[i].Status = "failed"
-				_, _ = saveProgress()
-				escRes, _ := s.escalateAutonomousSolveFailure(ctx, c, stepSeat, stepSessID, totalMinutes, "보호 경로 변조 감지: "+strings.Join(tampered, ", "))
-				return escRes, fmt.Errorf("protected cell paths tampered during step %s: %v", workingSteps[i].StepID, tampered)
+				return s.finalizeHaltedTurn(ctx, turnHaltRequest{
+					Reason:         turnHaltProtectedTampered,
+					Case:           c,
+					Seat:           stepSeat,
+					SessionID:      stepSessID,
+					WorkCell:       workCell,
+					Checkpoint:     &checkpoint,
+					CanWrite:       canWrite,
+					WorktreeClosed: stepWorktreeClosed,
+					CommitMessage:  stepCheckpointMsg,
+					MinutesElapsed: totalMinutes,
+					FailureMessage: "보호 경로 변조 감지: " + strings.Join(tampered, ", "),
+					ReturnErr:      fmt.Errorf("protected cell paths tampered during step %s: %v", workingSteps[i].StepID, tampered),
+					BeforeReturn: func() {
+						release()
+						workingSteps[i].Status = "failed"
+						_, _ = saveProgress()
+					},
+				})
 			}
 			if ctx.Err() != nil {
-				if canWrite && workCell.RepoBacked {
-					workCell, _ = s.checkpointDirtyWorkCell(ctx, c, workCell, &checkpoint, stepWorktreeClosed, fmt.Sprintf("nerv(%s/%s): checkpoint %s", c.ID, workingSteps[i].StepID, compactOneLineTitle(workingSteps[i].Title, 48)))
-				}
-				release()
-				bgCtx, bgCancel := context.WithTimeout(context.Background(), 3*time.Second)
-				defer bgCancel()
-				_, _ = s.pauseCaseForShutdown(bgCtx, c, stepSeatID, stepSessID, totalMinutes, ShutdownPauseReason, liveSnap)
-				return AutonomousSolveResult{}, ctx.Err()
+				return s.finalizeHaltedTurn(ctx, turnHaltRequest{
+					Reason:         turnHaltShutdown,
+					Case:           c,
+					Seat:           stepSeat,
+					SessionID:      stepSessID,
+					WorkCell:       workCell,
+					Checkpoint:     &checkpoint,
+					CanWrite:       canWrite,
+					WorktreeClosed: stepWorktreeClosed,
+					CommitMessage:  stepCheckpointMsg,
+					MinutesElapsed: totalMinutes,
+					LiveSnapshot:   liveSnap,
+					BeforeReturn:   release,
+				})
 			}
 			if fresh, err := s.LoadCase(ctx, c.ID); err != nil {
 				release()
 				return AutonomousSolveResult{}, err
 			} else if fresh.Aborted || hasUnresolvedBlockingDecision(fresh) {
-				if !fresh.Aborted && canWrite && workCell.RepoBacked {
-					workCell, _ = s.checkpointDirtyWorkCell(ctx, c, workCell, &checkpoint, stepWorktreeClosed, fmt.Sprintf("nerv(%s/%s): checkpoint %s", c.ID, workingSteps[i].StepID, compactOneLineTitle(workingSteps[i].Title, 48)))
-				}
-				release()
-				return AutonomousSolveResult{CaseID: c.ID, SeatID: stepSeatID, SessionID: stepSessID, Mode: "execute", Output: out.Text, ResultingHillState: fresh.State, Steps: s.ListCaseSteps(c.ID, c.Zone, c.Zone)}, nil
+				return s.finalizeHaltedTurn(ctx, turnHaltRequest{
+					Reason:         turnHaltCaseBlockedOrAborted,
+					Case:           c,
+					FreshCase:      fresh,
+					Seat:           stepSeat,
+					SessionID:      stepSessID,
+					WorkCell:       workCell,
+					Checkpoint:     &checkpoint,
+					CanWrite:       canWrite,
+					WorktreeClosed: stepWorktreeClosed,
+					CommitMessage:  stepCheckpointMsg,
+					OutputText:     out.Text,
+					BeforeReturn:   release,
+				})
 			}
 			if !stillAssigned {
 				stepReassigned = true
 				break
 			}
 			if execErr != nil {
-				if canWrite && workCell.RepoBacked {
-					workCell, _ = s.checkpointDirtyWorkCell(ctx, c, workCell, &checkpoint, stepWorktreeClosed, fmt.Sprintf("nerv(%s/%s): checkpoint %s", c.ID, workingSteps[i].StepID, compactOneLineTitle(workingSteps[i].Title, 48)))
+				reason := turnHaltExecFailed
+				beforeRet := func() {
+					release()
+					workingSteps[i].Status = "failed"
+					_, _ = saveProgress()
 				}
-				release()
 				if interrupted {
-					return AutonomousSolveResult{}, fmt.Errorf("%w: %v", ErrManagerInterrupted, execErr)
+					reason = turnHaltManagerInterrupt
+					beforeRet = release
+				} else if errors.Is(execErr, errCaseTimeExhausted) {
+					reason = turnHaltTimeExhausted
+					beforeRet = release
 				}
-				if errors.Is(execErr, errCaseTimeExhausted) {
-					return s.pauseForCaseTime(ctx, c, stepSeatID, stepSessID, c.Appetite.MaxMinutes-c.Appetite.SpentMinutes)
-				}
-				workingSteps[i].Status = "failed"
-				_, _ = saveProgress()
-				return s.escalateAutonomousSolveFailure(ctx, c, stepSeat, stepSessID, totalMinutes, fmt.Sprintf("단계 %d(%s) 실행 오류: %v", i+1, stepSeat.SeatID, execErr))
+				return s.finalizeHaltedTurn(ctx, turnHaltRequest{
+					Reason:         reason,
+					Case:           c,
+					Seat:           stepSeat,
+					SessionID:      stepSessID,
+					WorkCell:       workCell,
+					Checkpoint:     &checkpoint,
+					CanWrite:       canWrite,
+					WorktreeClosed: stepWorktreeClosed,
+					CommitMessage:  stepCheckpointMsg,
+					MinutesElapsed: totalMinutes,
+					TimePauseSpent: c.Appetite.MaxMinutes - c.Appetite.SpentMinutes,
+					FailureMessage: fmt.Sprintf("단계 %d(%s) 실행 오류: %v", i+1, stepSeat.SeatID, execErr),
+					ExecErr:        execErr,
+					BeforeReturn:   beforeRet,
+				})
 			}
 			// A nudge can arrive during any step (including the final step). Consume it in the
 			// same checkout and session before committing, merging, or finalizing the step.
