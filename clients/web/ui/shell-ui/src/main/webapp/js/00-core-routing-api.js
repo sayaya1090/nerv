@@ -424,6 +424,16 @@
     const timer = setTimeout(done, fallbackMs);
     el.addEventListener("animationend", done, {once: true});
   }
+  if (typeof document !== "undefined" && document.addEventListener) {
+    document.addEventListener("click", evt => {
+      if (isReducedMotion()) return;
+      const summary = evt.target && evt.target.closest ? evt.target.closest("summary") : null;
+      const details = summary && summary.parentElement && summary.parentElement.tagName === "DETAILS" ? summary.parentElement : null;
+      if (!details || details.open) return;
+      details.classList.add("nerv-details-opening");
+      setTimeout(() => details.classList.remove("nerv-details-opening"), 220);
+    }, true);
+  }
 
   // Each renderer owns complete nodes and their event handlers. Preserve them while
   // its inputs match, including when another panel in the same view changes.

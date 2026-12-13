@@ -4641,10 +4641,10 @@ html[data-transition="depth-up"]::view-transition-new(root) { animation-name: ne
 .stepper-pill[data-step="alert"] {
   transition: background-color 180ms ease, border-color 180ms ease;
 }
-details.doc-reader[open] > pre,
-details.doc-reader[open] > .doc-reader-body,
-details.evidence-gate[open] > blockquote,
-details.inquiry-collapse[open] > .inquiry-thread {
+details.nerv-details-opening.doc-reader[open] > pre,
+details.nerv-details-opening.doc-reader[open] > .doc-reader-body,
+details.nerv-details-opening.evidence-gate[open] > blockquote,
+details.nerv-details-opening.inquiry-collapse[open] > .inquiry-thread {
   animation: nerv-details-open 200ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 #confirm[open] {
@@ -9195,7 +9195,7 @@ md-icon-button.rel-step-del {
   from { opacity: 0; transform: translateY(6px); }
   to { opacity: 1; transform: none; }
 }
-.rel-pipe-detail {
+.rel-pipe-detail.is-entering {
   animation: rel-pipe-detail-enter 180ms cubic-bezier(0.2, 0, 0, 1) backwards;
 }
 @keyframes nerv-badge-pop {
@@ -9206,7 +9206,7 @@ md-icon-button.rel-step-del {
 .nerv-badge-pop {
   animation: nerv-badge-pop 220ms cubic-bezier(0.2, 0, 0, 1);
 }
-details[open] > :not(summary) {
+details.nerv-details-opening[open] > :not(summary) {
   animation: nerv-details-open 180ms cubic-bezier(0.2, 0, 0, 1) backwards;
 }
 @media (prefers-reduced-motion: reduce) {
@@ -9216,9 +9216,9 @@ details[open] > :not(summary) {
   .rel-pipe-edge {
     transition: none !important;
   }
-  .rel-pipe-detail,
+  .rel-pipe-detail.is-entering,
   .nerv-badge-pop,
-  details[open] > :not(summary) {
+  details.nerv-details-opening[open] > :not(summary) {
     animation: none !important;
   }
 }
@@ -9461,10 +9461,7 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
     transform: none;
   }
 }
-.dock-msg,
-.dock-fold,
-.dock-subagent-row,
-.dock-compaction-row {
+.dock-msg.is-entering {
   animation: dock-item-enter 160ms cubic-bezier(0.2, 0, 0, 1) backwards;
 }
 .dock-drawer.expanded {
@@ -9483,10 +9480,7 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
   .dock-drawer,
   .dock-drawer.is-opening,
   .dock-drawer.is-closing,
-  .dock-msg,
-  .dock-fold,
-  .dock-subagent-row,
-  .dock-compaction-row,
+  .dock-msg.is-entering,
   body.dock-side-right:not(.dock-collapsed) .desk {
     transition: none !important;
     animation: none !important;

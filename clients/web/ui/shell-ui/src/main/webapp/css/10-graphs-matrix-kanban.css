@@ -3089,10 +3089,10 @@ html[data-transition="depth-up"]::view-transition-new(root) { animation-name: ne
 .stepper-pill[data-step="alert"] {
   transition: background-color 180ms ease, border-color 180ms ease;
 }
-details.doc-reader[open] > pre,
-details.doc-reader[open] > .doc-reader-body,
-details.evidence-gate[open] > blockquote,
-details.inquiry-collapse[open] > .inquiry-thread {
+details.nerv-details-opening.doc-reader[open] > pre,
+details.nerv-details-opening.doc-reader[open] > .doc-reader-body,
+details.nerv-details-opening.evidence-gate[open] > blockquote,
+details.nerv-details-opening.inquiry-collapse[open] > .inquiry-thread {
   animation: nerv-details-open 200ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 #confirm[open] {

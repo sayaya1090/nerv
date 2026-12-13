@@ -424,6 +424,16 @@
     const timer = setTimeout(done, fallbackMs);
     el.addEventListener("animationend", done, {once: true});
   }
+  if (typeof document !== "undefined" && document.addEventListener) {
+    document.addEventListener("click", evt => {
+      if (isReducedMotion()) return;
+      const summary = evt.target && evt.target.closest ? evt.target.closest("summary") : null;
+      const details = summary && summary.parentElement && summary.parentElement.tagName === "DETAILS" ? summary.parentElement : null;
+      if (!details || details.open) return;
+      details.classList.add("nerv-details-opening");
+      setTimeout(() => details.classList.remove("nerv-details-opening"), 220);
+    }, true);
+  }
 
   // Each renderer owns complete nodes and their event handlers. Preserve them while
   // its inputs match, including when another panel in the same view changes.
@@ -6685,7 +6695,12 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const prevScrollHeight = box.scrollHeight;
     withDockScrollGuard(() => {
       box.querySelector(".dock-empty")?.remove();
-      box.insertBefore(buildDockMessageNode(msg), before?._el?.parentNode === box ? before._el : null);
+      const node = buildDockMessageNode(msg);
+      if (!dockPrefersReducedMotion()) {
+        node.classList.add("is-entering");
+        setTimeout(() => node.classList.remove("is-entering"), 200);
+      }
+      box.insertBefore(node, before?._el?.parentNode === box ? before._el : null);
       if (!wasPinned && before) {
         const delta = box.scrollHeight - prevScrollHeight;
         box.scrollTop = prevScrollTop + (delta > 0 ? delta : 0);

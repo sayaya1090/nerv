@@ -336,7 +336,12 @@
     const prevScrollHeight = box.scrollHeight;
     withDockScrollGuard(() => {
       box.querySelector(".dock-empty")?.remove();
-      box.insertBefore(buildDockMessageNode(msg), before?._el?.parentNode === box ? before._el : null);
+      const node = buildDockMessageNode(msg);
+      if (!dockPrefersReducedMotion()) {
+        node.classList.add("is-entering");
+        setTimeout(() => node.classList.remove("is-entering"), 200);
+      }
+      box.insertBefore(node, before?._el?.parentNode === box ? before._el : null);
       if (!wasPinned && before) {
         const delta = box.scrollHeight - prevScrollHeight;
         box.scrollTop = prevScrollTop + (delta > 0 ? delta : 0);
