@@ -154,6 +154,8 @@
   "cases.peerCommit": "Result commit",
   "cases.peer.uncertain": "Confirmation needed",
   "cases.peerWait": "Waiting for peer results",
+  "cases.compacting": "Compacting context",
+  "cases.compacted": "Context compacted",
   "cases.dynGraphTitle": "Agent Todo Progress Graph",
   "docReader.viewRaw": "View raw",
   "docReader.viewRendered": "View formatted",

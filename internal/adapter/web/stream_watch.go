@@ -315,6 +315,8 @@ type outputTail struct {
 	RunID                          string           `json:"run_id"`
 	LatestOutput                   string           `json:"latest_output"`
 	OutputHeadline                 string           `json:"output_headline"`
+	Compacting                     bool             `json:"compacting,omitempty"`
+	CompactionNote                 string           `json:"compaction_note,omitempty"`
 	UpdatedAt                      string           `json:"updated_at"`
 }
 
@@ -327,16 +329,17 @@ func runtimeFrame(z zone.Zone, old, next []app.ActiveRunInfo, historyChanged boo
 	for i, run := range next {
 		prev := old[i]
 		prev.LatestOutput, prev.OutputHeadline, prev.UpdatedAt = run.LatestOutput, run.OutputHeadline, run.UpdatedAt
+		prev.Compacting, prev.CompactionNote = run.Compacting, run.CompactionNote
 		prev.TokensUsed, prev.CacheUsage = run.TokensUsed, run.CacheUsage
 		if prev != run {
 			return frame
 		}
 		before := old[i]
 		sameUsage := before.CacheUsage == run.CacheUsage || (before.CacheUsage != nil && run.CacheUsage != nil && *before.CacheUsage == *run.CacheUsage)
-		if sameUsage && before.TokensUsed == run.TokensUsed && before.LatestOutput == run.LatestOutput && before.OutputHeadline == run.OutputHeadline && before.UpdatedAt == run.UpdatedAt {
+		if sameUsage && before.TokensUsed == run.TokensUsed && before.LatestOutput == run.LatestOutput && before.OutputHeadline == run.OutputHeadline && before.Compacting == run.Compacting && before.CompactionNote == run.CompactionNote && before.UpdatedAt == run.UpdatedAt {
 			continue
 		}
-		tails = append(tails, outputTail{RunID: run.RunID, CaseID: run.CaseID, LatestOutput: run.LatestOutput, OutputHeadline: run.OutputHeadline, UpdatedAt: run.UpdatedAt, workspaceID: run.WorkspaceID, seatID: run.SeatID, sessionID: run.SessionID, CacheUsage: run.CacheUsage, TokensUsed: run.TokensUsed})
+		tails = append(tails, outputTail{RunID: run.RunID, CaseID: run.CaseID, LatestOutput: run.LatestOutput, OutputHeadline: run.OutputHeadline, Compacting: run.Compacting, CompactionNote: run.CompactionNote, UpdatedAt: run.UpdatedAt, workspaceID: run.WorkspaceID, seatID: run.SeatID, sessionID: run.SessionID, CacheUsage: run.CacheUsage, TokensUsed: run.TokensUsed})
 	}
 	if len(tails) == 0 {
 		return nil

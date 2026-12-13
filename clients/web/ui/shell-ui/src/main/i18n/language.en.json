@@ -20,6 +20,8 @@
   "dock.queue": "Queue instruction",
   "dock.report": "Full report",
   "dock.reportMissing": "This report is unavailable.",
+  "dock.compacting": "Compacting context",
+  "dock.compacted": "Context compacted",
   "dock.runEnded": "The selected run has ended.",
   "dock.registered": "Instruction queued",
   "dock.delivered": "Delivered to agent",

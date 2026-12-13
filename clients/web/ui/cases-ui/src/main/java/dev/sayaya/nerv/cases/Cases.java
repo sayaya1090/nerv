@@ -1490,7 +1490,7 @@ public class Cases implements EntryPoint {
             String key = str(ar, "run_id");
             String arSessTitle = resolveCaseSessionTitle(str(ar, "seat_id"), str(ar, "session_id"), "");
             HTMLElement item = panelAt(outputList, "live/" + (key.isEmpty() ? i : key), () -> renderLiveOutput(ar, reqSum, reqFull),
-                    fields(ar, "seat_id", "delegate", "task_id", "session_id", "mode","waiting_for_peers"), arSessTitle, reqSum, reqFull);
+                    fields(ar, "seat_id", "delegate", "task_id", "session_id", "mode", "waiting_for_peers", "compacting", "compaction_note"), arSessTitle, reqSum, reqFull);
             updateLiveOutput(item, rawOut);
         }
 
@@ -1532,7 +1532,14 @@ public class Cases implements EntryPoint {
         if (!arSess.isEmpty()) {
             appendSessionBadge(meta, str(ar, "seat_id"), arSess, "");
         }
-        add(meta, "small", bool(ar,"waiting_for_peers") ? Labels.t("cases.peerWait","동료 응답 대기") : Labels.t("cases.s159", "실시간 출력 중")).setAttribute("data-tone", "active");
+        if (bool(ar, "compacting")) {
+            HTMLElement badge = add(meta, "small", "↯ " + Labels.t("cases.compacting", "컨텍스트 압축 중"));
+            badge.setAttribute("data-tone", "warn");
+            String note = str(ar, "compaction_note");
+            if (!note.isEmpty()) badge.title = note;
+        } else {
+            add(meta, "small", bool(ar, "waiting_for_peers") ? Labels.t("cases.peerWait", "동료 응답 대기") : Labels.t("cases.s159", "실시간 출력 중")).setAttribute("data-tone", "active");
+        }
 
         renderRequestBlock(item, reqSum, reqFull);
         renderCurrentTaskBlock(item, str(ar, "task_id"), str(ar, "mode"));
