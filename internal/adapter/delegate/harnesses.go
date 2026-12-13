@@ -188,7 +188,6 @@ func PrepareMagiRuntimeWithOptions(
 	allowedLocalURL, proxyToken string,
 	argv, childEnv []string,
 ) (adjustedArgv []string, adjustedEnv []string, allowedReadSubpaths []string, err error) {
-	_ = effectiveZone
 	adjustedArgv = slices.Clone(argv)
 	adjustedEnv = slices.Clone(childEnv)
 	isReadOnlyConsult := false
@@ -245,7 +244,15 @@ func PrepareMagiRuntimeWithOptions(
 			baseCfg = readHostMagiConfigTOML()
 			stageHostMagiPluginsAndData(cfgDir, dataDir, &adjustedEnv, &allowedReadSubpaths)
 		}
-		cfgContent := buildMagiSandboxConfigTOMLWithOptions(baseCfg, outerOSSandboxActive && runtime.GOOS == "darwin", isReadOnlyConsult, isReadOnlyConsult && outerOSSandboxActive, providerPlugin, backendModel)
+		cfgContent := buildMagiSandboxConfigTOMLWithOptions(
+			baseCfg,
+			outerOSSandboxActive && runtime.GOOS == "darwin",
+			isReadOnlyConsult,
+			isReadOnlyConsult && outerOSSandboxActive,
+			providerPlugin,
+			backendModel,
+			nervMagiDisabledTools(effectiveZone, isReadOnlyConsult),
+		)
 		if cfgContent != "" {
 			if wErr := os.WriteFile(filepath.Join(cfgDir, "config.toml"), []byte(cfgContent), 0o600); wErr != nil {
 				return nil, nil, nil, fmt.Errorf("write magi config.toml: %w", wErr)
@@ -403,15 +410,98 @@ func extractAndRewriteMagiModelArg(argv []string) (rewritten []string, providerP
 	return rewritten, providerPlugin, backendModel
 }
 
+func nervMagiDisabledTools(effectiveZone zone.Zone, isReadOnlyConsult bool) []string {
+	tools := []string{"todowrite", "schedule", "label", "mermaid"}
+	if isReadOnlyConsult {
+		tools = append(tools, "write", "edit", "multiedit", "coding_task")
+	}
+	if effectiveZone == zone.Secure {
+		tools = append(tools, "webfetch", "websearch")
+	}
+	return tools
+}
+
+func mergeDisabledTools(existing, extra []string) []string {
+	seen := make(map[string]struct{}, len(existing)+len(extra))
+	out := make([]string, 0, len(existing)+len(extra))
+	for _, list := range [][]string{existing, extra} {
+		for _, item := range list {
+			trimmed := strings.TrimSpace(item)
+			if trimmed == "" {
+				continue
+			}
+			key := strings.ToLower(trimmed)
+			if _, ok := seen[key]; ok {
+				continue
+			}
+			seen[key] = struct{}{}
+			out = append(out, trimmed)
+		}
+	}
+	return out
+}
+
+// extractTOMLStringArrayItems extracts quoted string elements from a TOML array snippet.
+func extractTOMLStringArrayItems(raw string) []string {
+	var items []string
+	var buf strings.Builder
+	var quote byte
+	escaped := false
+	inComment := false
+	for i := 0; i < len(raw); i++ {
+		ch := raw[i]
+		if inComment {
+			if ch == '\n' {
+				inComment = false
+			}
+			continue
+		}
+		if quote != 0 {
+			if quote == '"' && escaped {
+				buf.WriteByte(ch)
+				escaped = false
+				continue
+			}
+			if quote == '"' && ch == '\\' {
+				escaped = true
+				continue
+			}
+			if ch == quote {
+				items = append(items, buf.String())
+				buf.Reset()
+				quote = 0
+				continue
+			}
+			buf.WriteByte(ch)
+			continue
+		}
+		switch ch {
+		case '#':
+			inComment = true
+		case '"', '\'':
+			quote = ch
+		}
+	}
+	return items
+}
+
+func formatTOMLStringArray(items []string) string {
+	parts := make([]string, len(items))
+	for i, item := range items {
+		parts[i] = fmt.Sprintf("%q", item)
+	}
+	return "[" + strings.Join(parts, ", ") + "]"
+}
+
 func buildMagiSandboxConfigTOML(baseTOML string, disableNestedSandbox, disableCouncil bool) string {
 	return buildMagiSandboxConfigTOMLWithProvider(baseTOML, disableNestedSandbox, disableCouncil, "", "")
 }
 
 func buildMagiSandboxConfigTOMLWithProvider(baseTOML string, disableNestedSandbox, disableCouncil bool, providerPlugin, backendModel string) string {
-	return buildMagiSandboxConfigTOMLWithOptions(baseTOML, disableNestedSandbox, disableCouncil, false, providerPlugin, backendModel)
+	return buildMagiSandboxConfigTOMLWithOptions(baseTOML, disableNestedSandbox, disableCouncil, false, providerPlugin, backendModel, nervMagiDisabledTools("", disableCouncil))
 }
 
-func buildMagiSandboxConfigTOMLWithOptions(baseTOML string, disableNestedSandbox, disableCouncil, denyWriteTools bool, providerPlugin, backendModel string) string {
+func buildMagiSandboxConfigTOMLWithOptions(baseTOML string, disableNestedSandbox, disableCouncil, denyWriteTools bool, providerPlugin, backendModel string, disabledTools []string) string {
 	var topLines []string
 	if disableNestedSandbox {
 		topLines = append(topLines, `sandbox = "full"`)
@@ -423,6 +513,9 @@ func buildMagiSandboxConfigTOMLWithOptions(baseTOML string, disableNestedSandbox
 		topLines = append(topLines, fmt.Sprintf("model = %q", backendModel))
 	}
 	var filtered []string
+	var existingDisabled []string
+	inDisabledToolsArray := false
+	var disabledToolsBuf strings.Builder
 	currentSection := ""
 	hasCouncil := false
 	shouldSkipSection := func(sec string) bool {
@@ -439,6 +532,16 @@ func buildMagiSandboxConfigTOMLWithOptions(baseTOML string, disableNestedSandbox
 	}
 	for _, line := range strings.Split(baseTOML, "\n") {
 		trimmed := strings.TrimSpace(line)
+		if inDisabledToolsArray {
+			disabledToolsBuf.WriteByte('\n')
+			disabledToolsBuf.WriteString(line)
+			if strings.Contains(trimmed, "]") {
+				existingDisabled = append(existingDisabled, extractTOMLStringArrayItems(disabledToolsBuf.String())...)
+				disabledToolsBuf.Reset()
+				inDisabledToolsArray = false
+			}
+			continue
+		}
 		if strings.HasPrefix(trimmed, "[") && strings.HasSuffix(trimmed, "]") {
 			currentSection = trimmed
 			if shouldSkipSection(currentSection) {
@@ -463,7 +566,7 @@ func buildMagiSandboxConfigTOMLWithOptions(baseTOML string, disableNestedSandbox
 			}
 		}
 		if currentSection == "" && !strings.HasPrefix(trimmed, "#") && !strings.HasPrefix(trimmed, "[") {
-			key, _, hasEq := strings.Cut(trimmed, "=")
+			key, val, hasEq := strings.Cut(trimmed, "=")
 			if hasEq {
 				cleanKey := strings.TrimSpace(key)
 				if disableNestedSandbox && cleanKey == "sandbox" {
@@ -475,9 +578,28 @@ func buildMagiSandboxConfigTOMLWithOptions(baseTOML string, disableNestedSandbox
 				if providerPlugin != "" && cleanKey == "model" {
 					continue
 				}
+				if len(disabledTools) > 0 && cleanKey == "disabled_tools" {
+					if strings.Contains(val, "[") && !strings.Contains(val, "]") {
+						inDisabledToolsArray = true
+						disabledToolsBuf.Reset()
+						disabledToolsBuf.WriteString(val)
+					} else {
+						existingDisabled = append(existingDisabled, extractTOMLStringArrayItems(val)...)
+					}
+					continue
+				}
 			}
 		}
 		filtered = append(filtered, line)
+	}
+	if inDisabledToolsArray {
+		existingDisabled = append(existingDisabled, extractTOMLStringArrayItems(disabledToolsBuf.String())...)
+	}
+	if len(disabledTools) > 0 {
+		merged := mergeDisabledTools(existingDisabled, disabledTools)
+		if len(merged) > 0 {
+			topLines = append(topLines, "disabled_tools = "+formatTOMLStringArray(merged))
+		}
 	}
 	body := strings.TrimSpace(strings.Join(filtered, "\n"))
 	var out strings.Builder

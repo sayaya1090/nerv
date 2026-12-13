@@ -154,6 +154,8 @@
   "cases.peerCommit": "결과 커밋",
   "cases.peer.uncertain": "결과 확인 필요",
   "cases.peerWait": "동료 응답 대기",
+  "cases.compacting": "컨텍스트 압축 중",
+  "cases.compacted": "컨텍스트 압축 완료",
   "cases.subagentRunning": "서브에이전트",
   "cases.subagentDone": "서브에이전트 완료",
   "cases.subagentFail": "서브에이전트 실패",

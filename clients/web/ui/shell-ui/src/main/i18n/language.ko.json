@@ -20,6 +20,8 @@
   "dock.queue": "지시 등록",
   "dock.report": "전체 보고서",
   "dock.reportMissing": "이 보고서를 불러올 수 없습니다.",
+  "dock.compacting": "컨텍스트 압축 중",
+  "dock.compacted": "컨텍스트 압축 완료",
   "dock.subagentRunning": "서브에이전트 실행",
   "dock.subagentDone": "서브에이전트 완료",
   "dock.subagentFail": "서브에이전트 실패",

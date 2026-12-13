@@ -1574,14 +1574,59 @@ func normalizeAgentStreamLine(raw string) string {
 		return strings.TrimRight(raw, "\r\n")
 	}
 	tp, _ := obj["type"].(string)
-	if tp == "step_start" || tp == "step_finish" || tp == "system" || tp == "ping" {
+	tpLower := strings.ToLower(strings.TrimSpace(tp))
+	if tpLower == "step_start" || tpLower == "step_finish" || tpLower == "ping" {
 		return ""
 	}
-	// Magi `-output json` wraps event payloads inside `data` (`part.appended`, `tool.started`, `council.*`).
+	// Claude Code stream-json emits `system` frames for compaction status & boundary markers.
+	if tpLower == "system" {
+		subLower := strings.ToLower(jsonStringField(obj, "subtype"))
+		statusLower := strings.ToLower(jsonStringField(obj, "status"))
+		if subLower == "compact_boundary" || subLower == "compaction" {
+			meta, _ := obj["compact_metadata"].(map[string]any)
+			pre := jsonIntField(meta, "pre_tokens", "tokens_before", "tokensBefore")
+			if pre == 0 {
+				pre = jsonIntField(obj, "pre_tokens", "tokens_before", "tokensBefore")
+			}
+			post := jsonIntField(meta, "post_tokens", "tokens_after", "tokensAfter")
+			trigger := jsonStringField(meta, "trigger", "reason")
+			return formatCompactionDone(pre, post, trigger)
+		}
+		if statusLower == "compacting" || subLower == "compacting" || subLower == "compaction_started" {
+			return formatCompactionStart(jsonStringField(obj, "trigger", "reason", "message"))
+		}
+		return ""
+	}
+	// Generic top-level compaction events across Codex, OpenCode, Claude, and AGY (skip when wrapped in Magi `data`).
+	if _, hasDataMap := obj["data"].(map[string]any); !hasDataMap {
+		switch tpLower {
+		case "compaction.started", "compaction_started", "session.compacting", "context.compacting":
+			return formatCompactionStart(jsonStringField(obj, "trigger", "reason", "message"))
+		case "context_compacted", "compaction.completed", "compaction_completed", "session.compacted", "context_summary", "context.compacted":
+			before := jsonIntField(obj, "tokens_before", "tokensBefore", "pre_tokens")
+			after := jsonIntField(obj, "tokens_after", "tokensAfter", "post_tokens")
+			return formatCompactionDone(before, after, jsonStringField(obj, "trigger", "reason"))
+		}
+		if strings.EqualFold(jsonStringField(obj, "status"), "compacting") {
+			return formatCompactionStart(jsonStringField(obj, "trigger", "reason", "message"))
+		}
+	}
+	// Magi `-output json` wraps event payloads inside `data` (`part.appended`, `tool.started`, `compaction`, `council.*`).
 	if dataMap, ok := obj["data"].(map[string]any); ok {
-		switch tp {
+		switch tpLower {
 		case "todos.changed":
 			return nativeTodoSnapshot(dataMap["todos"])
+		case "compaction.started", "compaction_started", "compaction.running":
+			return formatCompactionStart(jsonStringField(dataMap, "trigger", "reason", "message"))
+		case "compaction", "compaction.completed", "compaction.finished", "compaction_completed":
+			before := jsonIntField(dataMap, "tokensBefore", "tokens_before", "pre_tokens")
+			after := jsonIntField(dataMap, "tokensAfter", "tokens_after", "post_tokens")
+			return formatCompactionDone(before, after, jsonStringField(dataMap, "trigger", "reason"))
+		case "status":
+			if strings.EqualFold(jsonStringField(dataMap, "status", "state"), "compacting") {
+				return formatCompactionStart(jsonStringField(dataMap, "message", "detail"))
+			}
+			return ""
 		case "part.appended":
 			role, _ := dataMap["role"].(string)
 			if part, ok := dataMap["part"].(map[string]any); ok {
@@ -1594,13 +1639,11 @@ func normalizeAgentStreamLine(raw string) string {
 				if kind == "tool-call" {
 					if tc, ok := part["toolCall"].(map[string]any); ok {
 						if name, _ := tc["name"].(string); strings.TrimSpace(name) != "" {
-							if line, ok := formatSubagentToolCall(name, tc["args"]); ok {
+							rawArgs := firstNonNilField(tc, "args", "input", "arguments")
+							if line, ok := formatSubagentToolCall(name, rawArgs); ok {
 								return line
 							}
-							if line, ok := formatSubagentToolCall(name, tc["input"]); ok {
-								return line
-							}
-							return "[tool] " + strings.TrimSpace(name)
+							return formatToolCallLine("[tool] ", name, rawArgs)
 						}
 					}
 				}
@@ -1608,10 +1651,11 @@ func normalizeAgentStreamLine(raw string) string {
 			return ""
 		case "tool.started":
 			if toolName, _ := dataMap["tool"].(string); strings.TrimSpace(toolName) != "" {
-				if line, ok := formatSubagentToolCall(toolName, dataMap["args"]); ok {
+				rawArgs := firstNonNilField(dataMap, "args", "input", "arguments")
+				if line, ok := formatSubagentToolCall(toolName, rawArgs); ok {
 					return line
 				}
-				return "[tool] " + strings.TrimSpace(toolName)
+				return formatToolCallLine("[tool] ", toolName, rawArgs)
 			}
 			return ""
 		case "child.started", "subagent.started", "spawn.started":
@@ -1658,6 +1702,21 @@ func normalizeAgentStreamLine(raw string) string {
 	}
 	if part, ok := obj["part"].(map[string]any); ok {
 		partType, _ := part["type"].(string)
+		if strings.EqualFold(partType, "compaction") {
+			partStatus := strings.ToLower(jsonStringField(part, "status", "state"))
+			if partStatus == "running" || partStatus == "started" || partStatus == "compacting" || partStatus == "pending" {
+				return formatCompactionStart(jsonStringField(part, "trigger", "reason"))
+			}
+			before := jsonIntField(part, "tokens_before", "tokensBefore", "pre_tokens")
+			after := jsonIntField(part, "tokens_after", "tokensAfter", "post_tokens")
+			detail := jsonStringField(part, "trigger", "reason")
+			if detail == "" {
+				if autoVal, ok := part["auto"].(bool); ok && autoVal {
+					detail = "auto"
+				}
+			}
+			return formatCompactionDone(before, after, detail)
+		}
 		if name, _ := part["tool"].(string); strings.TrimSpace(name) != "" {
 			state, _ := part["state"].(map[string]any)
 			if strings.EqualFold(name, "todowrite") && state != nil && state["status"] == "completed" {
@@ -1699,12 +1758,7 @@ func normalizeAgentStreamLine(raw string) string {
 			var argsStr, outStr string
 			if state != nil {
 				if inp, exists := state["input"]; exists && inp != nil {
-					if b, err := json.Marshal(inp); err == nil {
-						s := strings.TrimSpace(string(b))
-						if s != "" && s != "{}" && s != "null" {
-							argsStr = truncateStreamField(s, 160)
-						}
-					}
+					argsStr = formatToolArgsJSON(inp, defaultToolArgsMaxBytes)
 				}
 				if rawOut, _ := state["output"].(string); strings.TrimSpace(rawOut) != "" {
 					outStr = truncateStreamField(rawOut, 220)
@@ -1714,7 +1768,7 @@ func normalizeAgentStreamLine(raw string) string {
 			}
 			line := prefix + strings.TrimSpace(name)
 			if argsStr != "" {
-				line += " " + argsStr
+				line += " | " + argsStr
 			}
 			if outStr != "" {
 				line += " => " + outStr
@@ -1752,7 +1806,7 @@ func normalizeAgentStreamLine(raw string) string {
 							parts = append(parts, line)
 							continue
 						}
-						parts = append(parts, "[tool] "+strings.TrimSpace(name))
+						parts = append(parts, formatToolCallLine("[tool] ", name, cm["input"]))
 					}
 				}
 			}
@@ -1762,8 +1816,17 @@ func normalizeAgentStreamLine(raw string) string {
 		}
 	}
 	if item, ok := obj["item"].(map[string]any); ok {
-		if item["type"] == "todo_list" {
+		itemType := strings.ToLower(jsonStringField(item, "type"))
+		if itemType == "todo_list" {
 			return nativeTodoSnapshot(item["items"])
+		}
+		if itemType == "compaction" || itemType == "context_compaction" {
+			if tpLower == "item.started" {
+				return formatCompactionStart(jsonStringField(item, "trigger", "reason"))
+			}
+			before := jsonIntField(item, "tokens_before", "tokensBefore", "pre_tokens")
+			after := jsonIntField(item, "tokens_after", "tokensAfter", "post_tokens")
+			return formatCompactionDone(before, after, jsonStringField(item, "trigger", "reason"))
 		}
 		if txt, _ := item["text"].(string); strings.TrimSpace(txt) != "" {
 			return strings.TrimSpace(txt)
@@ -1774,7 +1837,11 @@ func normalizeAgentStreamLine(raw string) string {
 	}
 	for _, k := range []string{"text", "result", "answer", "output", "summary", "message"} {
 		if s, ok := obj[k].(string); ok && strings.TrimSpace(s) != "" {
-			return strings.TrimSpace(s)
+			trimmedVal := strings.TrimSpace(s)
+			if strings.Contains(trimmedVal, "<CONTEXT_SUMMARY>") {
+				return formatCompactionDone(0, 0, "context summary")
+			}
+			return trimmedVal
 		}
 	}
 	if tp != "" {

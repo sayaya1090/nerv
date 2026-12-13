@@ -154,6 +154,8 @@
   "cases.peerCommit": "Result commit",
   "cases.peer.uncertain": "Confirmation needed",
   "cases.peerWait": "Waiting for peer results",
+  "cases.compacting": "Compacting context",
+  "cases.compacted": "Context compacted",
   "cases.subagentRunning": "Subagent",
   "cases.subagentDone": "Subagent done",
   "cases.subagentFail": "Subagent failed",

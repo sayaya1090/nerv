@@ -1301,6 +1301,14 @@ public class View {
         } else if (line.startsWith("[cmd] ")) {
             tag = "cmd";
             rest = line.substring(6).trim();
+        } else if (line.startsWith("[compaction:start]")) {
+            tag = "compaction";
+            String extra = line.substring(18).trim();
+            rest = "↯ " + Labels.t("cases.compacting", "컨텍스트 압축 중") + (extra.isEmpty() ? "" : " | " + extra);
+        } else if (line.startsWith("[compaction:done]")) {
+            tag = "compaction";
+            String extra = line.substring(17).trim();
+            rest = "↯ " + Labels.t("cases.compacted", "컨텍스트 압축 완료") + (extra.isEmpty() ? "" : " | " + extra);
         } else if (line.startsWith("[subagent:start]")) {
             tag = Labels.t("cases.subagentRunning", "서브에이전트");
             rest = line.substring(16).trim();
