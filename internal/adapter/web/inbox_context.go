@@ -175,33 +175,15 @@ func (s *Server) buildInboxDecisionContext(
 			relID = strings.TrimSpace(relID[:idx])
 		}
 		if rel, ok := allRels[relID]; ok && (workspaceID == "" || rel.WorkspaceID == workspaceID) && (z == zone.Secure || rel.Zone == z) {
-			candSHA := strings.TrimSpace(it.TargetSHA256)
-			if candSHA == "" {
-				candSHA = strings.TrimSpace(rel.Deployment.CandidateSHA)
-			}
+			cand := resolveInboxDeployCandidate(it, rel)
 			rb := &inboxReleaseContextBrief{
-				ReleaseID:    rel.ReleaseID,
-				Version:      strings.TrimSpace(rel.Version),
-				Title:        strings.TrimSpace(rel.Title),
-				CandidateSHA: candSHA,
-				RollbackRef:  strings.TrimSpace(rel.Deployment.RollbackRef),
-			}
-			rb.CandidateTargets = it.CandidateTargets
-			if strings.HasPrefix(candSHA, "cand:") {
-				rb.CandidateSHA = ""
-				rb.CandidateBinding = candSHA
-				if len(rb.CandidateTargets) == 0 {
-					// Older decisions persisted the pinned targets only in evidence.
-					for _, line := range it.TriedAndEvidence {
-						if raw, ok := strings.CutPrefix(line, "candidate_target: "); ok {
-							target, _, _ := strings.Cut(raw, " (artifact=")
-							i := strings.LastIndexByte(target, '@')
-							if i > 0 && i+1 < len(target) {
-								rb.CandidateTargets = append(rb.CandidateTargets, caseflow.ApprovalCandidate{Repo: target[:i], CommitSHA: target[i+1:]})
-							}
-						}
-					}
-				}
+				ReleaseID:        rel.ReleaseID,
+				Version:          strings.TrimSpace(rel.Version),
+				Title:            strings.TrimSpace(rel.Title),
+				CandidateSHA:     cand.CandidateSHA,
+				CandidateBinding: cand.CandidateBinding,
+				CandidateTargets: cand.CandidateTargets,
+				RollbackRef:      strings.TrimSpace(rel.Deployment.RollbackRef),
 			}
 			for _, cid := range rel.IncludedCases {
 				cid = strings.TrimSpace(cid)
@@ -280,4 +262,64 @@ func buildReleaseStageSummaries(rel delivery.Release) []inboxReleaseStageSummary
 		})
 	}
 	return out
+}
+
+// resolvedInboxDeployCandidate unifies deploy candidate resolution for both the
+// Inbox decision context brief and the CI report lookup so both always target
+// the exact same commit SHA, multi-repo candidate targets, and binding digest.
+type resolvedInboxDeployCandidate struct {
+	CandidateSHA     string
+	CandidateBinding string
+	CandidateTargets []caseflow.ApprovalCandidate
+	CICommitSHA      string
+	CanInspectCI     bool
+}
+
+func resolveInboxDeployCandidate(it caseflow.DecisionItem, rel delivery.Release) resolvedInboxDeployCandidate {
+	raw := strings.TrimSpace(it.TargetSHA256)
+	if raw == "" {
+		raw = strings.TrimSpace(rel.Deployment.CandidateSHA)
+	}
+	res := resolvedInboxDeployCandidate{
+		CandidateTargets: append([]caseflow.ApprovalCandidate(nil), it.CandidateTargets...),
+	}
+	if strings.HasPrefix(raw, "cand:") {
+		res.CandidateBinding = raw
+		if len(res.CandidateTargets) == 0 {
+			res.CandidateTargets = parseLegacyCandidateTargetsFromEvidence(it.TriedAndEvidence)
+		}
+		if raw == rel.Deployment.CandidateBindingHash() {
+			ciSHA := strings.TrimSpace(rel.Deployment.CandidateSHA)
+			if ciSHA != "" && !strings.HasPrefix(ciSHA, "cand:") {
+				res.CICommitSHA = ciSHA
+				res.CanInspectCI = true
+			}
+		}
+		return res
+	}
+	res.CandidateSHA = raw
+	if raw != "" {
+		res.CICommitSHA = raw
+		res.CanInspectCI = true
+	}
+	return res
+}
+
+func parseLegacyCandidateTargetsFromEvidence(lines []string) []caseflow.ApprovalCandidate {
+	var targets []caseflow.ApprovalCandidate
+	for _, line := range lines {
+		raw, ok := strings.CutPrefix(line, "candidate_target: ")
+		if !ok {
+			continue
+		}
+		target, _, _ := strings.Cut(raw, " (artifact=")
+		i := strings.LastIndexByte(target, '@')
+		if i > 0 && i+1 < len(target) {
+			targets = append(targets, caseflow.ApprovalCandidate{
+				Repo:      target[:i],
+				CommitSHA: target[i+1:],
+			})
+		}
+	}
+	return targets
 }
