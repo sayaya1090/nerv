@@ -176,17 +176,29 @@
         toolsWrap.className = "dock-tools-list";
         for (const line of lines) {
           const tc = parseToolCallLine(line);
-          const previewSrc = tc.args || tc.out || "";
-          const preview = previewSrc.length > 60 ? previewSrc.slice(0, 59) + "…" : previewSrc;
-          const detailLines = [];
-          if (tc.args) detailLines.push(`[요청] ${tc.args}`);
-          if (tc.out) detailLines.push(`[결과] ${tc.out}`);
-          if (detailLines.length === 0) detailLines.push(tc.raw);
+          const previewSrc = summarizeToolArgsPreview(tc.args) || tc.out || "";
+          const preview = previewSrc.length > 68 ? previewSrc.slice(0, 67) + "…" : previewSrc;
           toolsWrap.append(createDockFold({
             kind: tc.failed ? "failed" : "tool",
             title: tc.name,
             preview,
-            bodyText: detailLines.join("\n"),
+            renderBody: (bodyEl) => {
+              if (tc.args) {
+                renderMdToolArgs(bodyEl, tc.args);
+              }
+              if (tc.out) {
+                const resEl = document.createElement("pre");
+                resEl.className = "md-tool-args";
+                resEl.textContent = tc.out;
+                bodyEl.append(resEl);
+              }
+              if (!tc.args && !tc.out) {
+                const rawEl = document.createElement("pre");
+                rawEl.className = "md-tool-args";
+                rawEl.textContent = tc.raw;
+                bodyEl.append(rawEl);
+              }
+            },
             failed: tc.failed,
             foldState,
             foldKey: `tool:${toolIdx++}`

@@ -5871,7 +5871,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     };
   }
 
-  function createDockFold({kind, title, preview, bodyText, failed = false, isMarkdown = false, foldState = null, foldKey = ""}) {
+  function createDockFold({kind, title, preview, bodyText, failed = false, isMarkdown = false, renderBody = null, foldState = null, foldKey = ""}) {
     const det = document.createElement("details");
     det.className = "dock-fold";
     det.dataset.kind = kind;
@@ -5906,7 +5906,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
 
     const body = document.createElement("div");
     body.className = "dock-fold-body";
-    if (isMarkdown) {
+    if (typeof renderBody === "function") {
+      renderBody(body);
+    } else if (isMarkdown) {
       renderDockMarkdown(body, bodyText);
     } else {
       const pre = document.createElement("pre");
@@ -5926,10 +5928,46 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const arrowIdx = cleaned.indexOf(" => ");
     const left = arrowIdx >= 0 ? cleaned.slice(0, arrowIdx).trim() : cleaned;
     const out = arrowIdx >= 0 ? cleaned.slice(arrowIdx + 4).trim() : "";
-    const spaceIdx = left.indexOf(" ");
-    const name = spaceIdx > 0 ? left.slice(0, spaceIdx) : left;
-    const args = spaceIdx > 0 ? left.slice(spaceIdx + 1).trim() : "";
+    const pipeIdx = left.indexOf(" | ");
+    let name = left;
+    let args = "";
+    if (pipeIdx > 0) {
+      name = left.slice(0, pipeIdx).trim();
+      args = left.slice(pipeIdx + 3).trim();
+    } else {
+      const spaceIdx = left.indexOf(" ");
+      if (spaceIdx > 0) {
+        name = left.slice(0, spaceIdx).trim();
+        args = left.slice(spaceIdx + 1).trim();
+      }
+    }
     return {name: name || "tool", args, out, failed, raw};
+  }
+
+  function summarizeToolArgsPreview(rawArgs) {
+    const trimmed = String(rawArgs || "").trim();
+    if (!trimmed) return "";
+    if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          const priority = ["path", "Path", "file_path", "filePath", "command", "CommandLine", "cmd", "query", "pattern", "url", "case_id", "artifact_uri", "release_id", "toolSummary"];
+          for (const key of priority) {
+            if (Object.prototype.hasOwnProperty.call(parsed, key) && parsed[key] != null && String(parsed[key]).trim() !== "") {
+              const v = typeof parsed[key] === "string" ? parsed[key] : JSON.stringify(parsed[key]);
+              return `${key}: ${v}`;
+            }
+          }
+          const keys = Object.keys(parsed);
+          if (keys.length > 0) {
+            const firstKey = keys[0];
+            const v = typeof parsed[firstKey] === "string" ? parsed[firstKey] : JSON.stringify(parsed[firstKey]);
+            return `${firstKey}: ${v}`;
+          }
+        }
+      } catch {}
+    }
+    return trimmed;
   }
 
   function fmtCompactTok(n) {
@@ -6190,17 +6228,29 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         toolsWrap.className = "dock-tools-list";
         for (const line of lines) {
           const tc = parseToolCallLine(line);
-          const previewSrc = tc.args || tc.out || "";
-          const preview = previewSrc.length > 60 ? previewSrc.slice(0, 59) + "…" : previewSrc;
-          const detailLines = [];
-          if (tc.args) detailLines.push(`[요청] ${tc.args}`);
-          if (tc.out) detailLines.push(`[결과] ${tc.out}`);
-          if (detailLines.length === 0) detailLines.push(tc.raw);
+          const previewSrc = summarizeToolArgsPreview(tc.args) || tc.out || "";
+          const preview = previewSrc.length > 68 ? previewSrc.slice(0, 67) + "…" : previewSrc;
           toolsWrap.append(createDockFold({
             kind: tc.failed ? "failed" : "tool",
             title: tc.name,
             preview,
-            bodyText: detailLines.join("\n"),
+            renderBody: (bodyEl) => {
+              if (tc.args) {
+                renderMdToolArgs(bodyEl, tc.args);
+              }
+              if (tc.out) {
+                const resEl = document.createElement("pre");
+                resEl.className = "md-tool-args";
+                resEl.textContent = tc.out;
+                bodyEl.append(resEl);
+              }
+              if (!tc.args && !tc.out) {
+                const rawEl = document.createElement("pre");
+                rawEl.className = "md-tool-args";
+                rawEl.textContent = tc.raw;
+                bodyEl.append(rawEl);
+              }
+            },
             failed: tc.failed,
             foldState,
             foldKey: `tool:${toolIdx++}`
