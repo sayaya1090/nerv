@@ -57,6 +57,8 @@ type ActiveRunInfo struct {
 	RequestPrompt   string                 `json:"request_prompt,omitempty"`
 	OutputHeadline  string                 `json:"output_headline,omitempty"`
 	LatestOutput    string                 `json:"latest_output,omitempty"`
+	Compacting      bool                   `json:"compacting,omitempty"`
+	CompactionNote  string                 `json:"compaction_note,omitempty"`
 	TokensUsed      int                    `json:"tokens_used,omitempty"`
 	CacheUsage      *port.CacheUsage       `json:"cache_usage,omitempty"`
 }
@@ -680,6 +682,29 @@ func (b *todoLineBuffer) feed(chunk string) []string {
 	return records
 }
 
+// applyCompactionChunkState updates ActiveRunInfo.Compacting and CompactionNote from normalized
+// `[compaction:start]` / `[compaction:done]` stream lines and clears Compacting once normal output resumes.
+func applyCompactionChunkState(info *ActiveRunInfo, chunk string) {
+	for _, rawLine := range strings.Split(chunk, "\n") {
+		line := strings.TrimSpace(rawLine)
+		if line == "" {
+			continue
+		}
+		switch {
+		case strings.HasPrefix(line, "[compaction:start]"):
+			info.Compacting = true
+			info.CompactionNote = strings.TrimSpace(strings.TrimPrefix(line, "[compaction:start]"))
+		case strings.HasPrefix(line, "[compaction:done]"):
+			info.Compacting = false
+			info.CompactionNote = strings.TrimSpace(strings.TrimPrefix(line, "[compaction:done]"))
+		default:
+			if info.Compacting {
+				info.Compacting = false
+			}
+		}
+	}
+}
+
 // UpdateActiveRunOutput appends a normalized live output chunk onto a running Delegate's tail buffer,
 // scrubbing secrets across chunk boundaries and coalescing on-disk `active-runs` writes to avoid per-line I/O amplification.
 func (s *Service) UpdateActiveRunOutput(runID, chunk string) {
@@ -699,6 +724,7 @@ func (s *Service) UpdateActiveRunOutput(runID, chunk string) {
 		if ent.info.CaseID != "" && ent.info.Mode != "peer" {
 			records = ent.todoLines.feed(chunk)
 		}
+		applyCompactionChunkState(&ent.info, chunk)
 		combined := zone.RedactSecrets(ent.info.LatestOutput+chunk, secrets...)
 		ent.info.LatestOutput = trimUTF8Tail(combined, maxAgentOutputExcerptBytes)
 		if hl := extractLastNonEmptyLine(ent.info.LatestOutput, maxAgentOutputHeadlineRunes); hl != "" {
@@ -774,6 +800,14 @@ func (s *Service) UpdateActiveRunUsage(runID string, tokensUsed int, cache *port
 				c.ReadTokens > prev.ReadTokens ||
 				c.OutputTokens > prev.OutputTokens ||
 				(c.LastInputTokens > 0 && c.LastInputTokens != prev.LastInputTokens) {
+				if ent.info.Delegate == "agy" && prev != nil && prev.LastInputTokens >= 8000 && c.LastInputTokens > 0 && float64(c.LastInputTokens) <= float64(prev.LastInputTokens)*0.60 {
+					pct := int(float64(prev.LastInputTokens-c.LastInputTokens)*100.0/float64(prev.LastInputTokens) + 0.5)
+					note := fmt.Sprintf("%dk → %dk (-%d%%) · auto", (prev.LastInputTokens+500)/1000, (c.LastInputTokens+500)/1000, pct)
+					ent.info.Compacting = false
+					ent.info.CompactionNote = note
+					line := "[compaction:done] " + note + "\n"
+					ent.info.LatestOutput = trimUTF8Tail(ent.info.LatestOutput+line, maxAgentOutputExcerptBytes)
+				}
 				ent.info.CacheUsage = &c
 				changed = true
 			}

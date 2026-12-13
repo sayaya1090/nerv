@@ -675,6 +675,10 @@ func (r *nativeRPC) turn(ctx, lifetime context.Context, harness, id string, args
 			case "item/agentMessage/delta":
 				emit(ev.Delta)
 			case "item/started":
+				if itemType := strings.ToLower(strings.TrimSpace(ev.Item.Type)); itemType == "compaction" || itemType == "context_compaction" {
+					emit(formatCompactionStart("") + "\n")
+					continue
+				}
 				if cmd := strings.TrimSpace(ev.Item.Command); cmd != "" {
 					emit("[cmd] " + cmd + "\n")
 				} else {
@@ -694,6 +698,7 @@ func (r *nativeRPC) turn(ctx, lifetime context.Context, harness, id string, args
 					}
 				}
 			case "item/completed":
+				itemType := strings.ToLower(strings.TrimSpace(ev.Item.Type))
 				exitCode := 0
 				if ev.Item.ExitCode != nil {
 					exitCode = *ev.Item.ExitCode
@@ -701,7 +706,9 @@ func (r *nativeRPC) turn(ctx, lifetime context.Context, harness, id string, args
 					exitCode = *ev.Item.ExitCodeCamel
 				}
 				stLower := strings.ToLower(strings.TrimSpace(ev.Item.Status))
-				if exitCode != 0 || stLower == "failed" || stLower == "error" || strings.TrimSpace(ev.Item.Error) != "" {
+				if itemType == "compaction" || itemType == "context_compaction" {
+					emit(formatCompactionDone(0, 0, "") + "\n")
+				} else if exitCode != 0 || stLower == "failed" || stLower == "error" || strings.TrimSpace(ev.Item.Error) != "" {
 					name := strings.TrimSpace(ev.Item.Command)
 					if name == "" {
 						name = strings.TrimSpace(ev.Item.Tool)
@@ -726,8 +733,16 @@ func (r *nativeRPC) turn(ctx, lifetime context.Context, harness, id string, args
 				} else if ev.Item.Type == "agentMessage" && ev.Item.Text != "" {
 					out.Text = zone.RedactSecrets(ev.Item.Text, secrets...)
 				}
+			case "thread/compacted", "context/compacted", "thread/contextCompacted":
+				emit(formatCompactionDone(0, 0, "") + "\n")
+			case "thread/compacting", "context/compacting":
+				emit(formatCompactionStart("") + "\n")
 			case "thread/tokenUsage/updated":
 				u := ev.TokenUsage.Last
+				prevLastIn := 0
+				if out.CacheUsage != nil {
+					prevLastIn = out.CacheUsage.LastInputTokens
+				}
 				out.TokensUsed += u.TotalTokens
 				if out.CacheUsage == nil {
 					out.CacheUsage = &port.CacheUsage{}
@@ -741,6 +756,9 @@ func (r *nativeRPC) turn(ctx, lifetime context.Context, harness, id string, args
 				out.CacheUsage.OutputTokens += outTok
 				if u.InputTokens > 0 {
 					out.CacheUsage.LastInputTokens = u.InputTokens
+					if line, dropped := detectCompactionDrop(prevLastIn, u.InputTokens); dropped {
+						emit(line + "\n")
+					}
 				}
 				port.ReportLiveUsage(ctx, out.TokensUsed, out.CacheUsage)
 			case "turn/plan/updated":
@@ -808,6 +826,10 @@ func (r *nativeRPC) turn(ctx, lifetime context.Context, harness, id string, args
 					}
 					raw, _ := json.Marshal(map[string]any{"todos": rows})
 					emit(string(raw) + "\n")
+				case "compaction_started", "compacting", "context_compacting":
+					emit(formatCompactionStart("") + "\n")
+				case "compaction_completed", "compacted", "session_compacted", "context_compacted":
+					emit(formatCompactionDone(0, 0, "") + "\n")
 				}
 			default:
 				if len(m.ID) > 0 {
@@ -821,15 +843,7 @@ func (r *nativeRPC) turn(ctx, lifetime context.Context, harness, id string, args
 }
 
 func compactToolArgs(raw json.RawMessage) string {
-	trimmed := strings.TrimSpace(string(raw))
-	if trimmed == "" || trimmed == "null" || trimmed == "{}" || trimmed == "[]" {
-		return ""
-	}
-	trimmed = strings.NewReplacer("\r", " ", "\n", " ").Replace(trimmed)
-	if len(trimmed) > 240 {
-		trimmed = trimmed[:240] + "…"
-	}
-	return trimmed
+	return formatToolArgsJSON(raw, defaultToolArgsMaxBytes)
 }
 
 func extractUpdateText(raw json.RawMessage) string {
