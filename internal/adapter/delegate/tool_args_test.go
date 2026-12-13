@@ -59,3 +59,34 @@ func TestFormatToolArgsJSON_CapsAt2048BytesOnUTF8Boundary(t *testing.T) {
 		t.Fatalf("expected bounded length <= %d, got %d", defaultToolArgsMaxBytes+len("…"), len(got))
 	}
 }
+
+func TestFormatToolCallAndCmd_FlattensMultilineQuotesAndMalformedJSON(t *testing.T) {
+	// 1. Multi-line [cmd] with single-quoted python script must stay on a single line.
+	cmdLine := normalizeAgentStreamLine(`{"type":"item.started","item":{"type":"command_execution","command":"python3 -c 'import os\nprint(1)'"}}`)
+	if strings.ContainsAny(cmdLine, "\r\n") {
+		t.Fatalf("expected single-line [cmd], got %q", cmdLine)
+	}
+	if cmdLine != "[cmd] python3 -c 'import os print(1)'" {
+		t.Fatalf("unexpected [cmd] line: %q", cmdLine)
+	}
+
+	// 2. Malformed JSON starting with '{' and ending with '}' must still flatten raw newlines.
+	malformed := formatToolArgsJSON("{command: 'echo a\necho b'}", defaultToolArgsMaxBytes)
+	if strings.ContainsAny(malformed, "\r\n") {
+		t.Fatalf("expected malformed JSON fallback to flatten newlines, got %q", malformed)
+	}
+	if malformed != "{command: 'echo a echo b'}" {
+		t.Fatalf("unexpected malformed JSON fallback: %q", malformed)
+	}
+
+	// 3. Tool call line with multiline title/name and single-quoted args stays single line.
+	tcLine := formatToolCallLine("[tool] ", "Run command:\npython3 -c 'x'", map[string]any{
+		"command": "git commit -m 'line1\nline2'",
+	})
+	if strings.ContainsAny(tcLine, "\r\n") {
+		t.Fatalf("expected single-line tool call, got %q", tcLine)
+	}
+	if !strings.HasPrefix(tcLine, "[tool] Run command: python3 -c 'x' | ") {
+		t.Fatalf("unexpected tool call line prefix: %q", tcLine)
+	}
+}

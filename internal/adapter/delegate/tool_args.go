@@ -8,6 +8,14 @@ import (
 
 const defaultToolArgsMaxBytes = 2048
 
+var singleLineReplacer = strings.NewReplacer("\r\n", " ", "\r", " ", "\n", " ")
+
+// formatSingleLineText flattens CR/LF newlines into spaces so line-oriented stream frames
+// ([tool], [cmd], etc.) never leak continuation lines outside their fold box.
+func formatSingleLineText(s string) string {
+	return strings.TrimSpace(singleLineReplacer.Replace(strings.TrimSpace(s)))
+}
+
 // formatToolArgsJSON serializes tool call arguments into a single-line, UTF-8 safe string
 // bounded to maxBytes (default 2048B) so live dock foldouts can inspect full parameters
 // without breaking line-oriented stream framing.
@@ -37,15 +45,19 @@ func formatToolArgsJSON(raw any, maxBytes int) string {
 		return ""
 	}
 	// Compact valid JSON to a single line without collapsing spaces inside string values.
+	// If compaction fails (e.g. malformed/truncated JSON), always flatten CR/LF as fallback.
+	compacted := false
 	if (strings.HasPrefix(s, "{") && strings.HasSuffix(s, "}")) || (strings.HasPrefix(s, "[") && strings.HasSuffix(s, "]")) {
 		var buf bytes.Buffer
 		if json.Compact(&buf, []byte(s)) == nil {
 			s = buf.String()
+			compacted = true
 		}
-	} else {
-		s = strings.NewReplacer("\r\n", " ", "\r", " ", "\n", " ").Replace(s)
 	}
-	if s == "{}" || s == "[]" || s == "null" {
+	if !compacted {
+		s = formatSingleLineText(s)
+	}
+	if s == "" || s == "{}" || s == "[]" || s == "null" {
 		return ""
 	}
 	if len(s) > maxBytes {
@@ -71,7 +83,7 @@ func firstNonNilField(m map[string]any, keys ...string) any {
 }
 
 func formatToolCallLine(prefix, name string, rawArgs any) string {
-	cleanName := strings.TrimSpace(name)
+	cleanName := formatSingleLineText(name)
 	if cleanName == "" {
 		return ""
 	}

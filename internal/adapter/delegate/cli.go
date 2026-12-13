@@ -1952,8 +1952,8 @@ func normalizeAgentStreamLine(raw string) string {
 		if txt, _ := item["text"].(string); strings.TrimSpace(txt) != "" {
 			return strings.TrimSpace(txt)
 		}
-		if cmdStr, _ := item["command"].(string); strings.TrimSpace(cmdStr) != "" {
-			return "[cmd] " + strings.TrimSpace(cmdStr)
+		if cmdStr, _ := item["command"].(string); formatSingleLineText(cmdStr) != "" {
+			return "[cmd] " + formatSingleLineText(cmdStr)
 		}
 	}
 	for _, k := range []string{"text", "result", "answer", "output", "summary", "message"} {

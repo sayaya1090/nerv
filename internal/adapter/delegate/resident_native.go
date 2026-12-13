@@ -683,25 +683,23 @@ func (r *nativeRPC) turn(ctx, lifetime context.Context, harness, id string, args
 					emit(formatCompactionStart("") + "\n")
 					continue
 				}
-				if cmd := strings.TrimSpace(ev.Item.Command); cmd != "" {
+				if cmd := formatSingleLineText(ev.Item.Command); cmd != "" {
 					emit("[cmd] " + cmd + "\n")
 				} else {
-					tn := strings.TrimSpace(ev.Item.Tool)
+					tn := formatSingleLineText(ev.Item.Tool)
 					if tn == "" {
-						tn = strings.TrimSpace(ev.Item.Name)
+						tn = formatSingleLineText(ev.Item.Name)
 					}
 					if tn != "" {
 						if line, ok := formatSubagentToolCall(tn, ev.Item.Arguments); ok {
 							emit(line + "\n")
 							continue
 						}
-						if ev.Item.Server != "" {
-							tn = ev.Item.Server + "/" + tn
+						if srv := formatSingleLineText(ev.Item.Server); srv != "" {
+							tn = srv + "/" + tn
 						}
-						if argSum := compactToolArgs(ev.Item.Arguments); argSum != "" {
-							emit("[tool] " + tn + " | " + argSum + "\n")
-						} else {
-							emit("[tool] " + tn + "\n")
+						if line := formatToolCallLine("[tool] ", tn, ev.Item.Arguments); line != "" {
+							emit(line + "\n")
 						}
 					}
 				}
@@ -830,12 +828,11 @@ func (r *nativeRPC) turn(ctx, lifetime context.Context, harness, id string, args
 						fallbackText = cur
 					}
 					text = &cappedBuffer{limit: maxDelegateCaptureBytes}
-					if line, ok := formatSubagentToolCall(strings.TrimSpace(ev.Update.Title), ev.Update.RawInput); ok {
+					title := formatSingleLineText(ev.Update.Title)
+					if line, ok := formatSubagentToolCall(title, ev.Update.RawInput); ok {
 						emit(line + "\n")
-					} else if argSum := compactToolArgs(ev.Update.RawInput); argSum != "" {
-						emit("[tool] " + strings.TrimSpace(ev.Update.Title) + " | " + argSum + "\n")
-					} else {
-						emit("[tool] " + strings.TrimSpace(ev.Update.Title) + "\n")
+					} else if line := formatToolCallLine("[tool] ", title, ev.Update.RawInput); line != "" {
+						emit(line + "\n")
 					}
 				case "plan":
 					rows := make([]map[string]string, 0, len(ev.Update.Entries))

@@ -468,12 +468,20 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
   background: var(--md-sys-color-surface-container-lowest);
   font-size: 0.8rem;
   max-height: 240px;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
   overflow-y: auto;
+  overflow-x: auto;
 }
 .dock-fold-body pre {
   margin: 0;
   white-space: pre-wrap;
   word-break: break-word;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
   font-family: var(--nerv-font-mono);
   font-size: 0.76rem;
 }
