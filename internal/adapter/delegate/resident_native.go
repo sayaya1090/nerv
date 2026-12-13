@@ -670,6 +670,10 @@ func (r *nativeRPC) turn(ctx, lifetime context.Context, harness, id string, args
 			switch m.Method {
 			case "item/agentMessage/delta":
 				emit(ev.Delta)
+			case "item/reasoning/summaryTextDelta", "item/reasoning/textDelta":
+				if tl := formatThinkingLine(ev.Delta); tl != "" {
+					emit(tl + "\n")
+				}
 			case "item/started":
 				if cmd := strings.TrimSpace(ev.Item.Command); cmd != "" {
 					emit("[cmd] " + cmd + "\n")
@@ -690,7 +694,11 @@ func (r *nativeRPC) turn(ctx, lifetime context.Context, harness, id string, args
 					}
 				}
 			case "item/completed":
-				if ev.Item.Type == "agentMessage" && ev.Item.Text != "" {
+				if strings.EqualFold(ev.Item.Type, "reasoning") && strings.TrimSpace(ev.Item.Text) != "" {
+					if tl := formatThinkingLine(ev.Item.Text); tl != "" {
+						emit(tl + "\n")
+					}
+				} else if ev.Item.Type == "agentMessage" && ev.Item.Text != "" {
 					out.Text = zone.RedactSecrets(ev.Item.Text, secrets...)
 				}
 			case "thread/tokenUsage/updated":
@@ -758,6 +766,10 @@ func (r *nativeRPC) turn(ctx, lifetime context.Context, harness, id string, args
 					chunk := extractUpdateText(ev.Update.Content)
 					text.Write([]byte(chunk))
 					emit(chunk)
+				case "agent_thought_chunk":
+					if tl := formatThinkingLine(extractUpdateText(ev.Update.Content)); tl != "" {
+						emit(tl + "\n")
+					}
 				case "tool_call":
 					if cur := strings.TrimSpace(text.String()); cur != "" {
 						fallbackText = cur
