@@ -1268,6 +1268,18 @@ func (s *Server) serveHubForZone(w http.ResponseWriter, r *http.Request, readerZ
 			DeclassifiedFromURI: declassSrc,
 		})
 	}
+	slices.SortStableFunc(out, func(a, b hubItem) int {
+		if !a.PublishedAt.Equal(b.PublishedAt) {
+			if a.PublishedAt.After(b.PublishedAt) {
+				return -1
+			}
+			return 1
+		}
+		if a.Version != b.Version {
+			return b.Version - a.Version
+		}
+		return strings.Compare(b.ArtifactURI, a.ArtifactURI)
+	})
 	resp := map[string]any{"zone": readerZone, "artifacts": out}
 	if readerZone == zone.Secure {
 		var secCases []string
