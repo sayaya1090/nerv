@@ -16,6 +16,7 @@ import elemental2.dom.DOMRect;
 import elemental2.dom.DomGlobal;
 import elemental2.dom.DragEvent;
 import elemental2.dom.Element;
+import elemental2.dom.EventListener;
 import elemental2.dom.HTMLDetailsElement;
 import elemental2.dom.HTMLElement;
 import elemental2.dom.HTMLInputElement;
@@ -923,6 +924,22 @@ final class ReleasePipelineGraph {
 
         final String selectedNodeId = host.selectedGraphStage.isEmpty() ? "" : ("st:" + host.selectedGraphStage);
         DomGlobal.requestAnimationFrame(ts -> drawPipelineEdges(canvas, edges, selectedNodeId));
+        final double[] resizeTimer = new double[]{0};
+        final EventListener resizeListener = evt -> {
+            if (!canvas.isConnected) return;
+            if (resizeTimer[0] != 0) DomGlobal.clearTimeout(resizeTimer[0]);
+            resizeTimer[0] = DomGlobal.setTimeout(args -> {
+                resizeTimer[0] = 0;
+                if (canvas.isConnected) {
+                    drawPipelineEdges(canvas, edges, host.selectedGraphStage.isEmpty() ? "" : ("st:" + host.selectedGraphStage));
+                }
+            }, 90);
+        };
+        DomGlobal.window.addEventListener("resize", resizeListener);
+        Host.onPageCleanup(() -> {
+            if (resizeTimer[0] != 0) DomGlobal.clearTimeout(resizeTimer[0]);
+            DomGlobal.window.removeEventListener("resize", resizeListener);
+        });
 
         final int finalArchivedCount = archivedCount;
         // Selected Stage Detail Panel directly below the graph (re-rendered in-place without redrawing the whole page!)
@@ -1120,24 +1137,54 @@ final class ReleasePipelineGraph {
         }
         svg.appendChild(defs);
 
+        boolean verticalViewport = DomGlobal.window.innerWidth <= 768;
+        int verticalBypassIdx = 0;
         for (String[] edge : edges) {
             Element fromEl = canvas.querySelector("[data-node-id=\"" + edge[0] + "\"]");
             Element toEl = canvas.querySelector("[data-node-id=\"" + edge[1] + "\"]");
             if (fromEl == null || toEl == null) continue;
             DOMRect fr = fromEl.getBoundingClientRect();
             DOMRect tr = toEl.getBoundingClientRect();
-            double x1 = (fr.right - cr.left) + canvas.scrollLeft;
-            double y1 = (fr.top - cr.top) + fr.height / 2.0 + canvas.scrollTop;
-            double x2 = (tr.left - cr.left) + canvas.scrollLeft - 4;
-            double y2 = (tr.top - cr.top) + tr.height / 2.0 + canvas.scrollTop;
-            double spanX = Math.max(12, Math.abs(x2 - x1));
-            double spanY = y2 - y1;
-            double dx = Math.min(spanX * 0.55, Math.max(14, spanX * 0.45));
-            double bendY = Math.abs(spanY) > spanX * 1.1 ? spanY * 0.22 : 0;
-            String d = "M " + Math.round(x1) + " " + Math.round(y1)
-                    + " C " + Math.round(x1 + dx) + " " + Math.round(y1 + bendY)
-                    + ", " + Math.round(x2 - dx) + " " + Math.round(y2 - bendY)
-                    + ", " + Math.round(x2) + " " + Math.round(y2);
+            boolean isVertical = verticalViewport || tr.top >= fr.bottom - 4;
+            String d;
+            if (isVertical) {
+                double x1 = (fr.left - cr.left) + fr.width / 2.0 + canvas.scrollLeft;
+                double y1 = (fr.bottom - cr.top) + canvas.scrollTop;
+                double x2 = (tr.left - cr.left) + tr.width / 2.0 + canvas.scrollLeft;
+                double y2 = (tr.top - cr.top) + canvas.scrollTop - 4;
+                double gapY = y2 - y1;
+                if (gapY > 96) {
+                    double rx1 = (fr.right - cr.left) + canvas.scrollLeft;
+                    double ry1 = (fr.top - cr.top) + fr.height / 2.0 + canvas.scrollTop;
+                    double rx2 = (tr.right - cr.left) + canvas.scrollLeft + 4;
+                    double ry2 = (tr.top - cr.top) + tr.height / 2.0 + canvas.scrollTop;
+                    double gutterX = Math.max(rx1, rx2) + 12 + (verticalBypassIdx * 8);
+                    verticalBypassIdx++;
+                    d = "M " + Math.round(rx1) + " " + Math.round(ry1)
+                            + " C " + Math.round(gutterX) + " " + Math.round(ry1)
+                            + ", " + Math.round(gutterX) + " " + Math.round(ry2)
+                            + ", " + Math.round(rx2) + " " + Math.round(ry2);
+                } else {
+                    double dy = Math.max(10, Math.min(28, Math.abs(gapY) * 0.45));
+                    d = "M " + Math.round(x1) + " " + Math.round(y1)
+                            + " C " + Math.round(x1) + " " + Math.round(y1 + dy)
+                            + ", " + Math.round(x2) + " " + Math.round(y2 - dy)
+                            + ", " + Math.round(x2) + " " + Math.round(y2);
+                }
+            } else {
+                double x1 = (fr.right - cr.left) + canvas.scrollLeft;
+                double y1 = (fr.top - cr.top) + fr.height / 2.0 + canvas.scrollTop;
+                double x2 = (tr.left - cr.left) + canvas.scrollLeft - 4;
+                double y2 = (tr.top - cr.top) + tr.height / 2.0 + canvas.scrollTop;
+                double spanX = Math.max(12, Math.abs(x2 - x1));
+                double spanY = y2 - y1;
+                double dx = Math.min(spanX * 0.55, Math.max(14, spanX * 0.45));
+                double bendY = Math.abs(spanY) > spanX * 1.1 ? spanY * 0.22 : 0;
+                d = "M " + Math.round(x1) + " " + Math.round(y1)
+                        + " C " + Math.round(x1 + dx) + " " + Math.round(y1 + bendY)
+                        + ", " + Math.round(x2 - dx) + " " + Math.round(y2 - bendY)
+                        + ", " + Math.round(x2) + " " + Math.round(y2);
+            }
             boolean highlighted = !selectedNodeId.isEmpty() && (selectedNodeId.equals(edge[0]) || selectedNodeId.equals(edge[1]));
             Element path = DomGlobal.document.createElementNS(ns, "path");
             path.setAttribute("d", d);
