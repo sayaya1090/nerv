@@ -1679,6 +1679,32 @@ func normalizeAgentStreamLine(raw string) string {
 						}
 					}
 				}
+				if kind == "tool-result" {
+					tr, _ := part["toolResult"].(map[string]any)
+					if tr == nil {
+						tr = part
+					}
+					errMsg := toolFailMapString(tr, "error", "err")
+					exitCode, _ := toolFailMapInt(tr, "exitCode", "exit_code")
+					isErr := toolFailMapBool(tr, "isError", "is_error", "failed") || errMsg != "" || exitCode != 0
+					if isErr {
+						name := toolFailMapString(tr, "name", "tool", "toolName")
+						if name == "" {
+							name = toolFailMapString(part, "name", "tool")
+						}
+						detail := errMsg
+						if detail == "" {
+							detail = extractToolResultText(tr["output"])
+						}
+						if detail == "" {
+							detail = extractToolResultText(tr["content"])
+						}
+						if detail == "" {
+							detail = toolFailMapString(tr, "text", "message")
+						}
+						return formatToolFailLine(name, exitCode, detail)
+					}
+				}
 			}
 			return ""
 		case "tool.started":
@@ -1688,6 +1714,23 @@ func normalizeAgentStreamLine(raw string) string {
 					return line
 				}
 				return formatToolCallLine("[tool] ", toolName, rawArgs)
+			}
+			return ""
+		case "tool.finished", "tool.failed", "tool.error":
+			errMsg := toolFailMapString(dataMap, "error", "err", "message")
+			exitCode, _ := toolFailMapInt(dataMap, "exitCode", "exit_code")
+			status := strings.ToLower(toolFailMapString(dataMap, "status"))
+			failed := tp == "tool.failed" || tp == "tool.error" ||
+				toolFailMapBool(dataMap, "failed", "isError", "is_error") ||
+				status == "failed" || status == "error" ||
+				errMsg != "" || exitCode != 0
+			if failed {
+				name := toolFailMapString(dataMap, "tool", "name", "command")
+				detail := errMsg
+				if detail == "" {
+					detail = extractToolResultText(dataMap["output"])
+				}
+				return formatToolFailLine(name, exitCode, detail)
 			}
 			return ""
 		case "child.started", "subagent.started", "spawn.started":
@@ -1831,6 +1874,12 @@ func normalizeAgentStreamLine(raw string) string {
 			for _, c := range content {
 				if cm, ok := c.(map[string]any); ok {
 					cType, _ := cm["type"].(string)
+					if strings.EqualFold(cType, "tool_result") && toolFailMapBool(cm, "is_error", "isError") {
+						name := toolFailMapString(cm, "name", "tool_name", "tool_use_id")
+						detail := extractToolResultText(cm["content"])
+						parts = append(parts, formatToolFailLine(name, 0, detail))
+						continue
+					}
 					if strings.EqualFold(cType, "thinking") || strings.EqualFold(cType, "reasoning") {
 						thinking, _ := cm["thinking"].(string)
 						if strings.TrimSpace(thinking) == "" {
@@ -1882,6 +1931,17 @@ func normalizeAgentStreamLine(raw string) string {
 				return line
 			}
 			return ""
+		}
+		exitCode, hasExit := toolFailMapInt(item, "exit_code", "exitCode")
+		itemStatus := strings.ToLower(toolFailMapString(item, "status"))
+		itemErr := toolFailMapString(item, "error", "err")
+		if (hasExit && exitCode != 0) || itemStatus == "failed" || itemStatus == "error" || itemErr != "" {
+			name := toolFailMapString(item, "command", "tool", "name", "type")
+			detail := itemErr
+			if detail == "" {
+				detail = toolFailMapString(item, "aggregated_output", "output", "text")
+			}
+			return formatToolFailLine(name, exitCode, detail)
 		}
 		if txt, _ := item["text"].(string); strings.TrimSpace(txt) != "" {
 			return strings.TrimSpace(txt)

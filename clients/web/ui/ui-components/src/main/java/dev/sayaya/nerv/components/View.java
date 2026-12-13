@@ -1295,7 +1295,10 @@ public class View {
     private static String[] splitToolLine(String line) {
         String tag = "tool";
         String rest = line;
-        if (line.startsWith("[tool] ")) {
+        if (line.startsWith("[tool:fail] ")) {
+            tag = "tool:fail";
+            rest = line.substring(12).trim();
+        } else if (line.startsWith("[tool] ")) {
             tag = "tool";
             rest = line.substring(7).trim();
         } else if (line.startsWith("[cmd] ")) {
