@@ -1552,7 +1552,7 @@
     };
   }
 
-  function createDockFold({kind, title, preview, bodyText, failed = false, isMarkdown = false, foldState = null, foldKey = ""}) {
+  function createDockFold({kind, title, preview, bodyText, failed = false, isMarkdown = false, renderBody = null, foldState = null, foldKey = ""}) {
     const det = document.createElement("details");
     det.className = "dock-fold";
     det.dataset.kind = kind;
@@ -1587,7 +1587,9 @@
 
     const body = document.createElement("div");
     body.className = "dock-fold-body";
-    if (isMarkdown) {
+    if (typeof renderBody === "function") {
+      renderBody(body);
+    } else if (isMarkdown) {
       renderDockMarkdown(body, bodyText);
     } else {
       const pre = document.createElement("pre");
@@ -1607,10 +1609,46 @@
     const arrowIdx = cleaned.indexOf(" => ");
     const left = arrowIdx >= 0 ? cleaned.slice(0, arrowIdx).trim() : cleaned;
     const out = arrowIdx >= 0 ? cleaned.slice(arrowIdx + 4).trim() : "";
-    const spaceIdx = left.indexOf(" ");
-    const name = spaceIdx > 0 ? left.slice(0, spaceIdx) : left;
-    const args = spaceIdx > 0 ? left.slice(spaceIdx + 1).trim() : "";
+    const pipeIdx = left.indexOf(" | ");
+    let name = left;
+    let args = "";
+    if (pipeIdx > 0) {
+      name = left.slice(0, pipeIdx).trim();
+      args = left.slice(pipeIdx + 3).trim();
+    } else {
+      const spaceIdx = left.indexOf(" ");
+      if (spaceIdx > 0) {
+        name = left.slice(0, spaceIdx).trim();
+        args = left.slice(spaceIdx + 1).trim();
+      }
+    }
     return {name: name || "tool", args, out, failed, raw};
+  }
+
+  function summarizeToolArgsPreview(rawArgs) {
+    const trimmed = String(rawArgs || "").trim();
+    if (!trimmed) return "";
+    if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          const priority = ["path", "Path", "file_path", "filePath", "command", "CommandLine", "cmd", "query", "pattern", "url", "case_id", "artifact_uri", "release_id", "toolSummary"];
+          for (const key of priority) {
+            if (Object.prototype.hasOwnProperty.call(parsed, key) && parsed[key] != null && String(parsed[key]).trim() !== "") {
+              const v = typeof parsed[key] === "string" ? parsed[key] : JSON.stringify(parsed[key]);
+              return `${key}: ${v}`;
+            }
+          }
+          const keys = Object.keys(parsed);
+          if (keys.length > 0) {
+            const firstKey = keys[0];
+            const v = typeof parsed[firstKey] === "string" ? parsed[firstKey] : JSON.stringify(parsed[firstKey]);
+            return `${firstKey}: ${v}`;
+          }
+        }
+      } catch {}
+    }
+    return trimmed;
   }
 
   function fmtCompactTok(n) {

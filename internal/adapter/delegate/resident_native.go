@@ -788,15 +788,7 @@ func (r *nativeRPC) turn(ctx, lifetime context.Context, harness, id string, args
 }
 
 func compactToolArgs(raw json.RawMessage) string {
-	trimmed := strings.TrimSpace(string(raw))
-	if trimmed == "" || trimmed == "null" || trimmed == "{}" || trimmed == "[]" {
-		return ""
-	}
-	trimmed = strings.NewReplacer("\r", " ", "\n", " ").Replace(trimmed)
-	if len(trimmed) > 240 {
-		trimmed = trimmed[:240] + "…"
-	}
-	return trimmed
+	return formatToolArgsJSON(raw, defaultToolArgsMaxBytes)
 }
 
 func extractUpdateText(raw json.RawMessage) string {

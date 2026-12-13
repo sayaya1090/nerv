@@ -1594,7 +1594,8 @@ func normalizeAgentStreamLine(raw string) string {
 				if kind == "tool-call" {
 					if tc, ok := part["toolCall"].(map[string]any); ok {
 						if name, _ := tc["name"].(string); strings.TrimSpace(name) != "" {
-							return "[tool] " + strings.TrimSpace(name)
+							rawArgs := firstNonNilField(tc, "args", "input", "arguments")
+							return formatToolCallLine("[tool] ", name, rawArgs)
 						}
 					}
 				}
@@ -1602,7 +1603,8 @@ func normalizeAgentStreamLine(raw string) string {
 			return ""
 		case "tool.started":
 			if toolName, _ := dataMap["tool"].(string); strings.TrimSpace(toolName) != "" {
-				return "[tool] " + strings.TrimSpace(toolName)
+				rawArgs := firstNonNilField(dataMap, "args", "input", "arguments")
+				return formatToolCallLine("[tool] ", toolName, rawArgs)
 			}
 			return ""
 		case "council.convened":
@@ -1649,12 +1651,7 @@ func normalizeAgentStreamLine(raw string) string {
 			var argsStr, outStr string
 			if state != nil {
 				if inp, exists := state["input"]; exists && inp != nil {
-					if b, err := json.Marshal(inp); err == nil {
-						s := strings.TrimSpace(string(b))
-						if s != "" && s != "{}" && s != "null" {
-							argsStr = truncateStreamField(s, 160)
-						}
-					}
+					argsStr = formatToolArgsJSON(inp, defaultToolArgsMaxBytes)
 				}
 				if rawOut, _ := state["output"].(string); strings.TrimSpace(rawOut) != "" {
 					outStr = truncateStreamField(rawOut, 220)
@@ -1664,7 +1661,7 @@ func normalizeAgentStreamLine(raw string) string {
 			}
 			line := prefix + strings.TrimSpace(name)
 			if argsStr != "" {
-				line += " " + argsStr
+				line += " | " + argsStr
 			}
 			if outStr != "" {
 				line += " => " + outStr
@@ -1698,7 +1695,7 @@ func normalizeAgentStreamLine(raw string) string {
 								continue
 							}
 						}
-						parts = append(parts, "[tool] "+strings.TrimSpace(name))
+						parts = append(parts, formatToolCallLine("[tool] ", name, cm["input"]))
 					}
 				}
 			}
