@@ -1,0 +1,41 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const uiRoot = path.resolve(__dirname, '..');
+
+test('console.css defines card enter/leave/update/FLIP animations with prefers-reduced-motion guard', () => {
+  const css = fs.readFileSync(
+    path.join(uiRoot, 'shell-ui/src/main/webapp/console.css'),
+    'utf8'
+  );
+  assert.match(css, /@keyframes nerv-card-enter\s*\{/);
+  assert.match(css, /@keyframes nerv-card-leave\s*\{/);
+  assert.match(css, /@keyframes nerv-card-update-pulse\s*\{/);
+  assert.match(css, /\.nerv-card-entering\s*\{[^}]*nerv-card-enter/);
+  assert.match(css, /\.nerv-card-leaving\s*\{[^}]*nerv-card-leave/);
+  assert.match(css, /\.nerv-card-updated\s*\{[^}]*nerv-card-update-pulse/);
+  assert.match(css, /\.nerv-card-flip\s*\{[^}]*transition:\s*transform 240ms/);
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\)\s*\{[\s\S]*?\.nerv-card-entering,[\s\S]*?\.nerv-card-flip/);
+});
+
+test('console.js and View.java wire panel enter/leave/updated lifecycle and Kanban FLIP transitions', () => {
+  const js = fs.readFileSync(
+    path.join(uiRoot, 'shell-ui/src/main/webapp/console.js'),
+    'utf8'
+  );
+  assert.match(js, /livePanelMotion = panels\.size > 0 && !isReducedMotion\(\)/);
+  assert.match(js, /cancelLeavingPanel\(key\)/);
+  assert.match(js, /el\.classList\.add\("nerv-card-leaving"\)/);
+  assert.match(js, /applyTransientClass\(el, "nerv-card-entering", 220\)/);
+  assert.match(js, /applyTransientClass\(el, "nerv-card-updated", 650\)/);
+  assert.match(js, /el\.classList\.add\("nerv-card-flip"\)/);
+
+  const viewJava = fs.readFileSync(
+    path.join(uiRoot, 'ui-components/src/main/java/dev/sayaya/nerv/components/View.java'),
+    'utf8'
+  );
+  assert.match(viewJava, /mounted\.setAttribute\("data-panel-key", key\)/);
+  assert.match(viewJava, /c\.setAttribute\("data-card-id", id\)/);
+});
