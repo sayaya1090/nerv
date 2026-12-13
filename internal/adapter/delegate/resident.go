@@ -250,149 +250,8 @@ func (d *CLIDelegate) serveResident(w *consultWorker, cmd *exec.Cmd, socketDir, 
 			}
 		}
 		emitted := false
-		type claudeStepUsage struct {
-			total int
-			in    int
-			read  int
-			out   int
-		}
-		claudeByMsg := map[string]claudeStepUsage{}
-		claudeSeq := 0
-		lastClaudeStepIn := 0
 		var measured port.RunOutput
-		report := func(tokens int, cache *port.CacheUsage) {
-			if tokens <= 0 {
-				return
-			}
-			measured.TokensUsed = tokens
-			measured.CacheUsage = cache
-			port.ReportLiveUsage(ctx, tokens, cache)
-		}
-		var magiSteps port.CacheUsage
-		allStepCacheKnown := true
-		emit := func(line string) {
-			if d.cfg.Harness == "magi" && strings.Contains(line, `"usage"`) {
-				var ev struct {
-					Type string
-					Data struct {
-						Usage struct {
-							In, Out, Cached int
-							CacheReported   bool
-						}
-					}
-				}
-				if json.Unmarshal([]byte(line), &ev) == nil {
-					u := ev.Data.Usage
-					switch ev.Type {
-					case "step.finished":
-						magiSteps.InputTokens += u.In
-						magiSteps.OutputTokens += u.Out
-						magiSteps.ReadTokens += u.Cached
-						magiSteps.LastInputTokens = u.In
-						allStepCacheKnown = allStepCacheKnown && (u.CacheReported || u.Cached > 0)
-						var cache *port.CacheUsage
-						if allStepCacheKnown {
-							copy := magiSteps
-							cache = &copy
-						}
-						report(magiSteps.InputTokens+magiSteps.OutputTokens, cache)
-					case "usage.updated", "turn.usage", "turn.finished":
-						var cache *port.CacheUsage
-						if u.CacheReported {
-							cache = &port.CacheUsage{InputTokens: u.In, OutputTokens: u.Out, ReadTokens: u.Cached, LastInputTokens: firstPositiveInt(magiSteps.LastInputTokens, u.In)}
-						}
-						report(u.In+u.Out, cache)
-					}
-				}
-			}
-			if d.cfg.Harness == "claude" && strings.Contains(line, `"usage"`) {
-				var ev struct {
-					Type    string `json:"type"`
-					Message struct {
-						ID    string `json:"id"`
-						Usage struct {
-							InputTokens              int `json:"input_tokens"`
-							CacheCreationInputTokens int `json:"cache_creation_input_tokens"`
-							CacheReadInputTokens     int `json:"cache_read_input_tokens"`
-							OutputTokens             int `json:"output_tokens"`
-						} `json:"usage"`
-					} `json:"message"`
-					Usage struct {
-						InputTokens              int `json:"input_tokens"`
-						CacheCreationInputTokens int `json:"cache_creation_input_tokens"`
-						CacheReadInputTokens     int `json:"cache_read_input_tokens"`
-						OutputTokens             int `json:"output_tokens"`
-					} `json:"usage"`
-				}
-				if json.Unmarshal([]byte(line), &ev) == nil {
-					switch ev.Type {
-					case "assistant":
-						u := ev.Message.Usage
-						stepIn := u.InputTokens + u.CacheCreationInputTokens + u.CacheReadInputTokens
-						tot := stepIn + u.OutputTokens
-						if tot > 0 {
-							key := ev.Message.ID
-							if key == "" {
-								claudeSeq++
-								key = fmt.Sprintf("anon-%d", claudeSeq)
-							}
-							claudeByMsg[key] = claudeStepUsage{
-								total: tot,
-								in:    stepIn,
-								read:  u.CacheReadInputTokens,
-								out:   u.OutputTokens,
-							}
-							if stepIn > 0 {
-								lastClaudeStepIn = stepIn
-							}
-							var sumTot, sumIn, sumRead, sumOut int
-							for _, s := range claudeByMsg {
-								sumTot += s.total
-								sumIn += s.in
-								sumRead += s.read
-								sumOut += s.out
-							}
-							var cu *port.CacheUsage
-							if sumIn > 0 {
-								cu = &port.CacheUsage{
-									InputTokens:     sumIn,
-									ReadTokens:      sumRead,
-									OutputTokens:    sumOut,
-									LastInputTokens: lastClaudeStepIn,
-								}
-							}
-							report(sumTot, cu)
-						}
-					case "result":
-						u := ev.Usage
-						in := u.InputTokens + u.CacheCreationInputTokens + u.CacheReadInputTokens
-						tot := in + u.OutputTokens
-						if tot > 0 {
-							var cu *port.CacheUsage
-							if in > 0 {
-								lastIn := lastClaudeStepIn
-								if lastIn == 0 {
-									lastIn = in
-								}
-								cu = &port.CacheUsage{
-									InputTokens:     in,
-									ReadTokens:      u.CacheReadInputTokens,
-									OutputTokens:    u.OutputTokens,
-									LastInputTokens: lastIn,
-								}
-							}
-							report(tot, cu)
-						}
-					}
-				}
-			}
-			if t.output != nil {
-				if normalized := normalizeAgentStreamLine(line); normalized != "" {
-					t.output(zone.RedactSecrets(normalized, secrets...) + "\n")
-					emitted = true
-				}
-			}
-		}
+		usageTracker, emit := newResidentStreamEmitter(ctx, d.cfg.Harness, secrets, t.output, &emitted, &measured)
 		var raw, native string
 		var needsInput bool
 		var handledLiveQuestion bool
@@ -415,8 +274,8 @@ func (d *CLIDelegate) serveResident(w *consultWorker, cmd *exec.Cmd, socketDir, 
 			if cache := readCacheUsage(d.cfg.Harness, raw); cache != nil && (cache.InputTokens > 0 || out.CacheUsage == nil) {
 				out.CacheUsage = cache
 			}
-			if d.cfg.Harness == "claude" && out.CacheUsage != nil && lastClaudeStepIn > 0 {
-				out.CacheUsage.LastInputTokens = lastClaudeStepIn
+			if d.cfg.Harness == "claude" && out.CacheUsage != nil && usageTracker.LastClaudeInputTokens() > 0 {
+				out.CacheUsage.LastInputTokens = usageTracker.LastClaudeInputTokens()
 			}
 			if questionText == "" {
 				questionText = harnessQuestionText(raw)
@@ -451,6 +310,37 @@ func (d *CLIDelegate) serveResident(w *consultWorker, cmd *exec.Cmd, socketDir, 
 		}
 		return out, err
 	})
+}
+
+// newResidentStreamEmitter wires the shared liveUsageTracker into a resident harness line
+// callback so Magi step summation and Claude message.id deduplication stay identical to one-shot CLI streams.
+func newResidentStreamEmitter(
+	ctx context.Context,
+	harness string,
+	secrets []string,
+	output func(string),
+	emitted *bool,
+	measured *port.RunOutput,
+) (*liveUsageTracker, func(string)) {
+	tracker := newLiveUsageTracker(harness)
+	emit := func(line string) {
+		if tokens, cache, ok := tracker.FeedLine(line); ok && tokens > 0 {
+			if measured != nil {
+				measured.TokensUsed = tokens
+				measured.CacheUsage = cache
+			}
+			port.ReportLiveUsage(ctx, tokens, cache)
+		}
+		if output != nil {
+			if normalized := normalizeAgentStreamLine(line); normalized != "" {
+				output(zone.RedactSecrets(normalized, secrets...) + "\n")
+				if emitted != nil {
+					*emitted = true
+				}
+			}
+		}
+	}
+	return tracker, emit
 }
 
 func claudeTurn(in io.Writer, stream *bufio.Scanner, prompt string, emit func(string), questionText *string, onSubmitted func() func()) (string, string, bool, error) {
