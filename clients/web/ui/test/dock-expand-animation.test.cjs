@@ -16,7 +16,9 @@ test("console.css defines expand/collapse animations for bottom, right-docked, a
   assert.match(css, /\.dock-drawer\.is-closing\s*\{[\s\S]*?animation:\s*dock-drawer-collapse-down/);
   assert.match(css, /\.agent-dock\.pos-right:not\(\.collapsed\)\.is-opening\s*\{[\s\S]*?animation:\s*dock-panel-expand-left/);
   assert.match(css, /\.agent-dock\.pos-right:not\(\.collapsed\)\.is-closing\s*\{[\s\S]*?animation:\s*dock-panel-collapse-right/);
-  assert.match(css, /\.agent-dock\.pos-right:not\(\.collapsed\) \.dock-drawer\.is-opening\s*\{[\s\S]*?animation:\s*dock-drawer-expand-up/);
+  assert.match(css, /@keyframes dock-sheet-slide-up\s*\{/);
+  assert.match(css, /@keyframes dock-sheet-slide-down\s*\{/);
+  assert.match(css, /\.agent-dock:not\(\.collapsed\)\.is-opening,\s*\.agent-dock\.pos-right:not\(\.collapsed\)\.is-opening\s*\{[\s\S]*?animation:\s*dock-sheet-slide-up/);
 });
 
 test("console.css disables dock transitions/animations during resize drag and under prefers-reduced-motion", () => {
