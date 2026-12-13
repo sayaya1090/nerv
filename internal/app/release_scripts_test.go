@@ -209,18 +209,25 @@ mv -f "$tmp" "$NERV_RECEIPT_PATH"`)
 	}
 	var reconciled bool
 	var finalDet delivery.Release
-	for range 20 {
+	deadline := time.Now().Add(5 * time.Second)
+	for {
 		finalDet, reconciled, err = svc.ReconcileScriptReceipt(ctx, "REL-SCRIPT-FAIL", "det-ms")
 		if err != nil {
 			t.Fatalf("ReconcileScriptReceipt: %v", err)
 		}
-		if reconciled {
+		if reconciled || time.Now().After(deadline) {
 			break
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	if !reconciled || finalDet.TestSchedule[1].Status != delivery.MilestonePassed || finalDet.TestSchedule[1].VerifiedSHA != sha {
-		t.Fatalf("expected detached script receipt reconciled to passed, reconciled=%v ms=%+v", reconciled, finalDet.TestSchedule[1])
+	if !reconciled {
+		t.Fatalf("expected detached script receipt reconciled to passed within 5s, got reconciled=false")
+	}
+	if len(finalDet.TestSchedule) < 2 {
+		t.Fatalf("expected at least 2 milestones in reconciled release, got %d", len(finalDet.TestSchedule))
+	}
+	if finalDet.TestSchedule[1].Status != delivery.MilestonePassed || finalDet.TestSchedule[1].VerifiedSHA != sha {
+		t.Fatalf("expected detached script receipt reconciled to passed, ms=%+v", finalDet.TestSchedule[1])
 	}
 }
 
