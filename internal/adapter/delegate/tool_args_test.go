@@ -23,6 +23,11 @@ func TestNormalizeAgentStreamLine_PreservesToolCallParametersAcrossHarnesses(t *
 			want: `[tool] bash | {"command":"go test ./..."}`,
 		},
 		{
+			name: "magi tool.started without args suppressed to avoid duplicate after part.appended",
+			line: `{"type":"tool.started","data":{"callId":"c1","tool":"read"}}`,
+			want: ``,
+		},
+		{
 			name: "claude tool_use preserves input",
 			line: `{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Edit","input":{"file_path":"a.go","old_string":"x","new_string":"y"}}]}}`,
 			want: `[tool] Edit | {"file_path":"a.go","new_string":"y","old_string":"x"}`,
