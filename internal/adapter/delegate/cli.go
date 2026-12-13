@@ -1222,7 +1222,9 @@ func (d *CLIDelegate) runProcessInternal(
 	}
 	stdout := &cappedBuffer{limit: maxDelegateCaptureBytes}
 	stderr := &cappedBuffer{limit: maxDelegateCaptureBytes}
-	tap := newStreamTapWriter(stdout, redactSecrets, onOutput)
+	tap := newStreamTapWriter(stdout, redactSecrets, onOutput).withLiveUsage(d.cfg.Harness, func(tokens int, cache *port.CacheUsage) {
+		port.ReportLiveUsage(ctx, tokens, cache)
+	})
 	cmd.Stdout = tap
 	cmd.Stderr = stderr
 
@@ -1351,6 +1353,8 @@ type streamTapWriter struct {
 	buf           io.Writer
 	redactSecrets []string
 	onOutput      func(string)
+	usageTracker  *liveUsageTracker
+	onUsage       func(int, *port.CacheUsage)
 	lineBuf       string
 }
 
@@ -1368,9 +1372,17 @@ func newStreamTapWriter(buf io.Writer, redactSecrets []string, onOutput func(str
 	}
 }
 
+func (w *streamTapWriter) withLiveUsage(harness string, onUsage func(int, *port.CacheUsage)) *streamTapWriter {
+	if onUsage != nil {
+		w.usageTracker = newLiveUsageTracker(harness)
+		w.onUsage = onUsage
+	}
+	return w
+}
+
 func (w *streamTapWriter) Write(p []byte) (int, error) {
 	n, err := w.buf.Write(p)
-	if w.onOutput == nil || len(p) == 0 {
+	if (w.onOutput == nil && w.onUsage == nil) || len(p) == 0 {
 		return n, err
 	}
 	w.lineBuf += string(p)
@@ -1383,22 +1395,24 @@ func (w *streamTapWriter) Write(p []byte) (int, error) {
 		w.lineBuf = w.lineBuf[idx+1:]
 		w.emitLine(rawLine, true)
 	}
-	trimmed := strings.TrimSpace(w.lineBuf)
-	if len(w.lineBuf) > maxStreamLineBytes {
-		// Hard upper bound even for lines starting with `{` so malformed/huge single-line JSON never grows unboundedly.
-		emitNow, holdTail := zone.SplitSafeRedactionWindow(w.lineBuf, streamChunkHoldBytes)
-		w.emitChunk(emitNow)
-		w.lineBuf = holdTail
-	} else if len(w.lineBuf) > 1024 && !strings.HasPrefix(trimmed, "{") {
-		emitNow, holdTail := zone.SplitSafeRedactionWindow(w.lineBuf, streamChunkHoldBytes)
-		w.emitChunk(emitNow)
-		w.lineBuf = holdTail
+	if w.onOutput != nil {
+		trimmed := strings.TrimSpace(w.lineBuf)
+		if len(w.lineBuf) > maxStreamLineBytes {
+			// Hard upper bound even for lines starting with `{` so malformed/huge single-line JSON never grows unboundedly.
+			emitNow, holdTail := zone.SplitSafeRedactionWindow(w.lineBuf, streamChunkHoldBytes)
+			w.emitChunk(emitNow)
+			w.lineBuf = holdTail
+		} else if len(w.lineBuf) > 1024 && !strings.HasPrefix(trimmed, "{") {
+			emitNow, holdTail := zone.SplitSafeRedactionWindow(w.lineBuf, streamChunkHoldBytes)
+			w.emitChunk(emitNow)
+			w.lineBuf = holdTail
+		}
 	}
 	return n, err
 }
 
 func (w *streamTapWriter) flush() {
-	if w.onOutput == nil || strings.TrimSpace(w.lineBuf) == "" {
+	if (w.onOutput == nil && w.onUsage == nil) || strings.TrimSpace(w.lineBuf) == "" {
 		w.lineBuf = ""
 		return
 	}
@@ -1407,7 +1421,7 @@ func (w *streamTapWriter) flush() {
 }
 
 func (w *streamTapWriter) emitChunk(rawChunk string) {
-	if strings.TrimSpace(rawChunk) == "" {
+	if w.onOutput == nil || strings.TrimSpace(rawChunk) == "" {
 		return
 	}
 	redacted := zone.RedactSecrets(rawChunk, w.redactSecrets...)
@@ -1415,6 +1429,14 @@ func (w *streamTapWriter) emitChunk(rawChunk string) {
 }
 
 func (w *streamTapWriter) emitLine(rawLine string, withNewline bool) {
+	if w.usageTracker != nil && w.onUsage != nil {
+		if tokens, cache, ok := w.usageTracker.FeedLine(rawLine); ok {
+			w.onUsage(tokens, cache)
+		}
+	}
+	if w.onOutput == nil {
+		return
+	}
 	norm := normalizeAgentStreamLine(rawLine)
 	if norm == "" {
 		return
