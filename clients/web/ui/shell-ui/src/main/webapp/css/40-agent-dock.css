@@ -122,7 +122,7 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
   margin-top: 4px;
   padding: 2px 4px;
   border: 1px solid var(--md-sys-color-outline-variant);
-  border-radius: var(--md-sys-shape-corner-full);
+  border-radius: 22px;
   background: var(--md-sys-color-surface-container-low);
 }
 .agent-dock.pos-right.collapsed {
@@ -842,11 +842,11 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
 }
 .dock-bar {
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   gap: 8px;
   padding: 8px 10px;
   border: 1px solid var(--md-sys-color-outline-variant);
-  border-radius: var(--md-sys-shape-corner-full);
+  border-radius: 26px;
   background: color-mix(in srgb, var(--md-sys-color-surface-container-low) 96%, transparent);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
@@ -948,7 +948,7 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
   flex: 1 1 auto;
   min-width: 0;
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   gap: 8px;
 }
 .dock-input {
