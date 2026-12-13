@@ -4,7 +4,7 @@
 
 ## 콘솔 전용 화면과 URL
 
-- `/releases` : Kargo 스타일 승격 파이프라인 보드 (`소스 저장소 -> 1단계 스테이지 -> 2단계 스테이지`), 마일스톤 칸반, 추적 그래프
+- `/releases` : 릴리즈 승격 파이프라인 보드 (`소스 저장소 -> 1단계 스테이지 -> 2단계 스테이지`), 마일스톤 칸반, 추적 그래프
 - `/releases/new` : 새 릴리즈 계획 작성 전용 화면 (대상 스테이지 그래프 선택 및 직전 배포 태그/커밋 SHA 기반 `#new-rel-rollback` 자동 채움 포함)
 - `/releases/:releaseId/edit` : 릴리즈 계획 수정 전용 화면
 - `/releases/stages` : 배포 스테이지 목록 (상단 의존관계 그래프와 하단 스테이지 카드 모두 `upstream_targets` 위상 깊이 → 저장소 → 환경 진행 순으로 정렬)
@@ -84,7 +84,7 @@ flowchart LR
 | 기본 | `name` | `string` | 화면 표시 이름 |
 | 기본 | `zone` | `secure` \| `open` | 프로젝트 보안 구역 (기본값 `secure`) |
 | 저장소 | `repo_id` | `string` | 기존 `[repos.<id>]` 참조 (1차는 1:1 매핑, 추후 다중 저장소 확장 가능) |
-| 저장소 | `default_branch` | `string` | 릴리즈 기준 브랜치 (미지정 시 저장소 기본 브랜치 자동 감지; 선행 스테이지가 있는 하위 스테이지는 상위 프레이트 커밋을 상속하며 `nerv-freight-<sha[:12]>` 불변 태그로 고정하므로 편집 폼에서 숨김) |
+| 저장소 | `default_branch` | `string` | 릴리즈 기준 브랜치 (미지정 시 저장소 기본 브랜치 자동 감지; 선행 스테이지가 있는 하위 스테이지는 상위 후보 커밋을 상속하며 `nerv-candidate-<sha[:12]>` 불변 태그로 고정하므로 편집 폼에서 숨김) |
 | 저장소 | `version_scheme` | `semver` \| `calver` | 버전 제안 규칙 (기본값 `semver`) |
 | 저장소 | `tag_pattern` | `string` | 릴리즈 태그 형식 (예: `v{version}`) |
 | 연동 | `ci_connector` | `string` | CI 조회·아티팩트 수집·재실행에 사용할 커넥터 이름 (`github` / `gitlab`) |

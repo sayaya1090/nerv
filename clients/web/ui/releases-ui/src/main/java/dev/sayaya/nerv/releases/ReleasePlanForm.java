@@ -355,34 +355,34 @@ final class ReleasePlanForm {
             }
 
             HTMLElement pGraphWrap = add(projBar, "div", "");
-            pGraphWrap.className = "kargo-graph-wrap is-plan-preview";
+            pGraphWrap.className = "rel-pipe-wrap is-plan-preview";
             HTMLElement pCanvas = add(pGraphWrap, "div", "");
-            pCanvas.className = "kargo-graph-canvas";
+            pCanvas.className = "rel-pipe-canvas";
             HTMLElement pCols = add(pCanvas, "div", "");
-            pCols.className = "kargo-columns";
+            pCols.className = "rel-pipe-columns";
 
             JSONObject pRepoHeads = obj(payload, "repo_heads");
             if (!planRepos.isEmpty()) {
                 HTMLElement whCol = add(pCols, "div", "");
-                whCol.className = "kargo-col kargo-plan-col";
-                add(whCol, "div", Labels.t("releases.graph.sourceCol", "소스 저장소")).className = "kargo-col-head";
+                whCol.className = "rel-pipe-col rel-pipe-plan-col";
+                add(whCol, "div", Labels.t("releases.graph.sourceCol", "소스 저장소")).className = "rel-pipe-col-head";
                 for (String repo : planRepos) {
                     JSONObject rdef = pRepoHeads == null ? null : obj(pRepoHeads, repo);
                     String br = rdef == null || str(rdef, "default_branch").isEmpty() ? "main" : str(rdef, "default_branch");
                     String sha = rdef == null ? "" : str(rdef, "short_sha");
                     HTMLElement whNode = add(whCol, "div", "");
-                    whNode.className = "kargo-node kargo-warehouse";
+                    whNode.className = "rel-pipe-node rel-pipe-source";
                     whNode.setAttribute("data-node-id", "p-wh:" + repo);
                     HTMLElement top = add(whNode, "div", "");
-                    top.className = "kargo-node-top";
+                    top.className = "rel-pipe-node-top";
                     Icons.inline(top, Icons.CODE_BRANCH);
-                    add(top, "strong", repo).className = "kargo-node-title";
+                    add(top, "strong", repo).className = "rel-pipe-node-title";
                     add(top, "span", br).className = "badge neutral";
                     if (!sha.isEmpty()) {
                         HTMLElement fl = add(whNode, "div", "");
-                        fl.className = "kargo-freight-line";
-                        add(fl, "span", "HEAD").className = "kargo-freight-k";
-                        add(fl, "code", sha).className = "kargo-sha";
+                        fl.className = "rel-pipe-cand-line";
+                        add(fl, "span", "HEAD").className = "rel-pipe-cand-k";
+                        add(fl, "code", sha).className = "rel-pipe-sha";
                     }
                 }
             }
@@ -394,8 +394,8 @@ final class ReleasePlanForm {
             };
             for (int depth = 1; depth <= maxPlanDepth; depth++) {
                 HTMLElement stCol = add(pCols, "div", "");
-                stCol.className = "kargo-col kargo-plan-col";
-                add(stCol, "div", maxPlanDepth == 1 ? Labels.t("releases.graph.targetCol", "배포 스테이지") : (depth + "단계 스테이지")).className = "kargo-col-head";
+                stCol.className = "rel-pipe-col rel-pipe-plan-col";
+                add(stCol, "div", maxPlanDepth == 1 ? Labels.t("releases.graph.targetCol", "배포 스테이지") : (depth + "단계 스테이지")).className = "rel-pipe-col-head";
                 for (Map.Entry<String, Integer> ent : planDepth.entrySet()) {
                     if (ent.getValue() != depth) continue;
                     String pid = ent.getKey();
@@ -408,7 +408,7 @@ final class ReleasePlanForm {
                     boolean repoMismatch = !lockedRepo.isEmpty() && !prepo.isEmpty() && !lockedRepo.equals(prepo);
 
                     HTMLElement node = add(stCol, "div", "");
-                    node.className = "kargo-node kargo-stage kargo-plan-node"
+                    node.className = "rel-pipe-node rel-pipe-stage rel-pipe-plan-node"
                             + (isSel ? " is-selected tone-active" : " tone-neutral")
                             + (repoMismatch ? " is-disabled" : "");
                     node.setAttribute("data-node-id", "p-st:" + pid);
@@ -435,9 +435,9 @@ final class ReleasePlanForm {
                     }
 
                     HTMLElement top = add(node, "div", "");
-                    top.className = "kargo-node-top";
+                    top.className = "rel-pipe-node-top";
                     add(top, "span", isSel ? "✓" : "○").className = "rel-case-chip-check";
-                    add(top, "strong", pname.isEmpty() ? pid : pname).className = "kargo-node-title";
+                    add(top, "strong", pname.isEmpty() ? pid : pname).className = "rel-pipe-node-title";
                     if (!penv.isEmpty()) {
                         boolean isProdEnv = "production".equals(penv) || "prod".equals(penv);
                         boolean isPostEnv = "post_release".equals(penv);
@@ -449,11 +449,11 @@ final class ReleasePlanForm {
                     if (isSel && host.stageSupportsStrategy(p)) {
                         String curStrat = host.planStageStrategies.getOrDefault(pid, "rolling");
                         HTMLElement sRow = add(node, "div", "");
-                        sRow.className = "kargo-strat-pills";
+                        sRow.className = "rel-pipe-strat-pills";
                         for (String[] sp : stratPills) {
                             HTMLElement pill = add(sRow, "button", sp[1]);
                             pill.setAttribute("type", "button");
-                            pill.className = "kargo-strat-pill" + (sp[0].equals(curStrat) ? " is-active" : "");
+                            pill.className = "rel-pipe-strat-pill" + (sp[0].equals(curStrat) ? " is-active" : "");
                             pill.addEventListener("click", evt -> {
                                 evt.stopPropagation();
                                 host.planStageStrategies.put(pid, sp[0]);
@@ -462,14 +462,14 @@ final class ReleasePlanForm {
                             });
                         }
                     } else if (isSel) {
-                        add(node, "span", "이번 릴리즈에 포함됨").className = "kargo-node-sub";
+                        add(node, "span", "이번 릴리즈에 포함됨").className = "rel-pipe-node-sub";
                     } else {
-                        add(node, "span", "클릭하여 이 릴리즈에 포함").className = "kargo-node-sub";
+                        add(node, "span", "클릭하여 이 릴리즈에 포함").className = "rel-pipe-node-sub";
                     }
                 }
             }
             final String hlPlanNode = host.selectedProjectId.isEmpty() ? "" : ("p-st:" + host.selectedProjectId);
-            DomGlobal.requestAnimationFrame(ts -> host.pipelineGraph.drawKargoEdges(pCanvas, planEdges, hlPlanNode));
+            DomGlobal.requestAnimationFrame(ts -> host.pipelineGraph.drawPipelineEdges(pCanvas, planEdges, hlPlanNode));
         }
 
         // Interactive visual case picker grouped/locked by project (repo_id).

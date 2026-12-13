@@ -391,7 +391,7 @@ final class ReleasePipelineGraph {
         }
 
         HTMLElement section = add(root(), "section", "");
-        section.className = "flow-panel kargo-pipeline-panel";
+        section.className = "flow-panel rel-pipe-panel";
         HTMLElement head = add(section, "div", "");
         head.className = "panel-head";
         add(head, "p", "RELEASE PIPELINE GRAPH").className = "panel-kicker";
@@ -526,43 +526,43 @@ final class ReleasePipelineGraph {
 
         // Prominent Production Gate CTA banner above the pipeline graph when a prod stage is unlocked.
         HTMLElement gateCtaSlot = add(section, "div", "");
-        gateCtaSlot.className = "kargo-gate-cta-slot";
+        gateCtaSlot.className = "rel-pipe-gate-cta-slot";
 
-        // Render Kargo-style horizontal DAG canvas.
+        // Render Release pipeline horizontal DAG canvas.
         HTMLElement graphWrap = add(section, "div", "");
-        graphWrap.className = "kargo-graph-wrap";
+        graphWrap.className = "rel-pipe-wrap";
         HTMLElement canvas = add(graphWrap, "div", "");
-        canvas.className = "kargo-graph-canvas";
+        canvas.className = "rel-pipe-canvas";
         HTMLElement cols = add(canvas, "div", "");
-        cols.className = "kargo-columns";
+        cols.className = "rel-pipe-columns";
 
         JSONObject repoHeads = obj(payload, "repo_heads");
         if (!repoSet.isEmpty()) {
             HTMLElement whCol = add(cols, "div", "");
-            whCol.className = "kargo-col";
-            add(whCol, "div", Labels.t("releases.graph.sourceCol", "소스 저장소")).className = "kargo-col-head";
+            whCol.className = "rel-pipe-col";
+            add(whCol, "div", Labels.t("releases.graph.sourceCol", "소스 저장소")).className = "rel-pipe-col-head";
             for (String repo : repoSet) {
                 JSONObject rdef = repoHeads == null ? null : obj(repoHeads, repo);
                 String branch = rdef == null || str(rdef, "default_branch").isEmpty() ? "main" : str(rdef, "default_branch");
                 String shortSha = rdef == null ? "" : str(rdef, "short_sha");
                 HTMLElement node = add(whCol, "div", "");
-                node.className = "kargo-node kargo-warehouse";
+                node.className = "rel-pipe-node rel-pipe-source";
                 node.setAttribute("data-node-id", "wh:" + repo);
                 HTMLElement top = add(node, "div", "");
-                top.className = "kargo-node-top";
+                top.className = "rel-pipe-node-top";
                 Icons.inline(top, Icons.CODE_BRANCH);
-                add(top, "strong", repo).className = "kargo-node-title";
+                add(top, "strong", repo).className = "rel-pipe-node-title";
                 add(top, "span", branch).className = "badge neutral";
                 if (!shortSha.isEmpty()) {
                     HTMLElement commitLine = add(node, "div", "");
-                    commitLine.className = "kargo-freight-line";
-                    add(commitLine, "span", "HEAD").className = "kargo-freight-k";
-                    add(commitLine, "code", shortSha).className = "kargo-sha";
+                    commitLine.className = "rel-pipe-cand-line";
+                    add(commitLine, "span", "HEAD").className = "rel-pipe-cand-k";
+                    add(commitLine, "code", shortSha).className = "rel-pipe-sha";
                     List<JSONObject> cms = rdef == null ? new ArrayList<>() : host.objects(rdef, "commits");
                     if (!cms.isEmpty()) {
                         String subj = str(cms.get(0), "subject");
                         if (subj.length() > 34) subj = subj.substring(0, 34) + "...";
-                        add(node, "p", subj).className = "kargo-node-sub";
+                        add(node, "p", subj).className = "rel-pipe-node-sub";
                     }
                 }
             }
@@ -570,13 +570,13 @@ final class ReleasePipelineGraph {
 
         Map<String, HTMLElement> stageNodes = new LinkedHashMap<>();
         HTMLElement detailHost = add(section, "div", "");
-        detailHost.className = "kargo-detail-host";
+        detailHost.className = "rel-pipe-detail-host";
         Runnable[] refreshDetail = new Runnable[1];
 
         for (int depth = 1; depth <= maxDepth; depth++) {
             HTMLElement stCol = add(cols, "div", "");
-            stCol.className = "kargo-col";
-            add(stCol, "div", maxDepth == 1 ? Labels.t("releases.graph.targetCol", "배포 스테이지") : (depth + "단계 스테이지")).className = "kargo-col-head";
+            stCol.className = "rel-pipe-col";
+            add(stCol, "div", maxDepth == 1 ? Labels.t("releases.graph.targetCol", "배포 스테이지") : (depth + "단계 스테이지")).className = "rel-pipe-col-head";
             for (Map.Entry<String, Integer> ent : stageDepth.entrySet()) {
                 if (ent.getValue() != depth) continue;
                 String pid = ent.getKey();
@@ -586,7 +586,7 @@ final class ReleasePipelineGraph {
                 boolean isSel = pid.equals(host.selectedGraphStage);
 
                 HTMLElement node = add(stCol, "div", "");
-                node.className = "kargo-node kargo-stage tone-" + tone + (isSel ? " is-selected" : "");
+                node.className = "rel-pipe-node rel-pipe-stage tone-" + tone + (isSel ? " is-selected" : "");
                 node.setAttribute("data-node-id", "st:" + pid);
                 stageNodes.put(pid, node);
                 node.addEventListener("click", evt -> {
@@ -597,17 +597,17 @@ final class ReleasePipelineGraph {
                         if (pid.equals(ne.getKey())) ne.getValue().classList.add("is-selected");
                         else ne.getValue().classList.remove("is-selected");
                     }
-                    drawKargoEdges(canvas, edges, "st:" + pid);
+                    drawPipelineEdges(canvas, edges, "st:" + pid);
                     if (refreshDetail[0] != null) refreshDetail[0].run();
                 });
 
                 HTMLElement top = add(node, "div", "");
-                top.className = "kargo-node-top";
-                add(top, "span", "").className = "kargo-status-dot tone-" + tone;
+                top.className = "rel-pipe-node-top";
+                add(top, "span", "").className = "rel-pipe-status-dot tone-" + tone;
                 String stageName = "__unassigned__".equals(pid)
                         ? "미지정 배포 대상"
                         : (proj != null && !str(proj, "name").isEmpty() ? str(proj, "name") : pid);
-                add(top, "strong", stageName).className = "kargo-node-title";
+                add(top, "strong", stageName).className = "rel-pipe-node-title";
                 String env = proj == null ? "" : str(proj, "default_environment").trim();
                 if (!env.isEmpty()) {
                     boolean isProdEnv = "production".equals(env) || "prod".equals(env);
@@ -617,22 +617,22 @@ final class ReleasePipelineGraph {
                     eb.setAttribute("title", isProdEnv ? "결정 수신함의 관리자 승인 및 커밋 SHA 일치 후 수동 배포" : (isPostEnv ? "선행 운영 배포 완료 후 후처리 관문 통과 시 자동 완료" : "검증 관문 통과 시 자동 배포 후 다음 스테이지로 승격"));
                 }
 
-                // Live released freight & active candidate freight (stage-aware!)
+                // Live released candidate & active candidate candidate (stage-aware!)
                 JSONObject liveRow = host.findLatestReleasedForStage(rows, pid);
                 JSONObject activeRow = host.findFirstPendingForStage(rows, pid, archivedIds);
                 if (liveRow != null) {
                     JSONObject lr = obj(liveRow, "release");
                     HTMLElement fl = add(node, "div", "");
-                    fl.className = "kargo-freight-line is-live";
+                    fl.className = "rel-pipe-cand-line is-live";
                     add(fl, "span", "✓ 배포 완료").className = "badge done";
-                    add(fl, "strong", str(lr, "version")).className = "kargo-ver";
+                    add(fl, "strong", str(lr, "version")).className = "rel-pipe-ver";
                     String sha = str(obj(lr, "deployment"), "candidate_sha");
                     if (sha.length() > 7) sha = sha.substring(0, 7);
-                    if (!sha.isEmpty()) add(fl, "code", sha).className = "kargo-sha";
+                    if (!sha.isEmpty()) add(fl, "code", sha).className = "rel-pipe-sha";
                 } else {
                     HTMLElement fl = add(node, "div", "");
-                    fl.className = "kargo-freight-line is-muted";
-                    add(fl, "span", "현재 배포").className = "kargo-freight-k";
+                    fl.className = "rel-pipe-cand-line is-muted";
+                    add(fl, "span", "현재 배포").className = "rel-pipe-cand-k";
                     add(fl, "span", "미배포");
                 }
 
@@ -642,10 +642,10 @@ final class ReleasePipelineGraph {
                     JSONObject arReady = host.stageReadinessFor(activeRow, pid);
                     blockingUps = host.pendingUpstreamStages(ar, pid, proj);
                     HTMLElement cand = add(node, "div", "");
-                    cand.className = "kargo-candidate";
+                    cand.className = "rel-pipe-candidate";
                     HTMLElement candHead = add(cand, "div", "");
-                    candHead.className = "kargo-candidate-head";
-                    add(candHead, "span", str(ar, "version")).className = "kargo-ver";
+                    candHead.className = "rel-pipe-candidate-head";
+                    add(candHead, "span", str(ar, "version")).className = "rel-pipe-ver";
                     if (host.stageSupportsStrategy(proj)) {
                         JSONObject stStrats = obj(ar, "stage_strategies");
                         String stStrat = stStrats != null && !str(stStrats, pid).isEmpty() ? str(stStrats, pid) : str(obj(ar, "deployment"), "strategy");
@@ -676,7 +676,7 @@ final class ReleasePipelineGraph {
                     int passed = (int) num(arReady, "milestones_passed");
                     int total = (int) num(arReady, "milestones_total");
                     if (total > 0) {
-                        add(candHead, "span", passed + "/" + total).className = "kargo-ms-ratio";
+                        add(candHead, "span", passed + "/" + total).className = "rel-pipe-ms-ratio";
                         progress(cand, passed, total);
                     }
                 }
@@ -699,20 +699,20 @@ final class ReleasePipelineGraph {
                     }
                     if (!stageGates.isEmpty()) {
                         HTMLElement gateBox = add(node, "details", "");
-                        gateBox.className = "kargo-node-gates";
+                        gateBox.className = "rel-pipe-node-gates";
                         gateBox.addEventListener("click", evt -> evt.stopPropagation());
                         gateBox.addEventListener("toggle", evt -> DomGlobal.requestAnimationFrame(ts ->
-                                drawKargoEdges(canvas, edges, host.selectedGraphStage.isEmpty() ? "" : ("st:" + host.selectedGraphStage))));
+                                drawPipelineEdges(canvas, edges, host.selectedGraphStage.isEmpty() ? "" : ("st:" + host.selectedGraphStage))));
                         HTMLElement gSum = add(gateBox, "summary", "검증 항목 " + stageGates.size() + "개 (" + gatePassed + "/" + stageGates.size() + ")");
-                        gSum.className = "kargo-node-gates-sum";
+                        gSum.className = "rel-pipe-node-gates-sum";
                         HTMLElement gList = add(gateBox, "ul", "");
-                        gList.className = "kargo-node-gate-list";
+                        gList.className = "rel-pipe-node-gate-list";
                         boolean stageLockedNode = !blockingUps.isEmpty();
                         String grState = str(gr, "state").trim();
                         boolean grFinalized = "deployed".equals(grState) || "rolled_back".equals(grState) || "aborted".equals(grState);
                         for (JSONObject gm : stageGates) {
                             HTMLElement li = add(gList, "li", "");
-                            li.className = "kargo-node-gate-item";
+                            li.className = "rel-pipe-node-gate-item";
                             String gst = str(gm, "status").trim();
                             boolean gmManual = str(gm, "workflow").isEmpty() && str(gm, "script").isEmpty();
                             if (!stageLockedNode && !grFinalized && gmManual && (gst.isEmpty() || "pending".equals(gst))) {
@@ -727,11 +727,11 @@ final class ReleasePipelineGraph {
                                     : ("waived".equals(gst) ? "면제"
                                     : ("failed".equals(gst) ? "실패"
                                     : ("running".equals(gst) ? "진행중" : "대기"))));
-                            add(li, "span", "").className = "kargo-gate-dot tone-" + gTone;
+                            add(li, "span", "").className = "rel-pipe-gate-dot tone-" + gTone;
                             String gTitle = str(gm, "title").trim();
                             if (gTitle.isEmpty()) gTitle = str(gm, "milestone_id").trim();
-                            add(li, "span", gTitle).className = "kargo-gate-name";
-                            add(li, "span", gLbl).className = "kargo-gate-st tone-" + gTone;
+                            add(li, "span", gTitle).className = "rel-pipe-gate-name";
+                            add(li, "span", gLbl).className = "rel-pipe-gate-st tone-" + gTone;
                         }
                     }
                 }
@@ -749,21 +749,21 @@ final class ReleasePipelineGraph {
                     boolean arApprovalApproved = bool(activeRow, "deploy_approval_approved");
                     if (canManage && bool(arReady, "ready")) {
                         HTMLElement foot = add(node, "div", "");
-                        foot.className = "kargo-node-actions";
+                        foot.className = "rel-pipe-node-actions";
                         String arLabel = host.formatReleaseLabel(arId, str(ar, "version")) + " [" + stageName + "]";
                         HTMLElement depBtn = add(foot, "button", Labels.t("releases.gate.deployStageShort", "이 스테이지 배포"));
                         depBtn.setAttribute("type", "button");
-                        depBtn.className = "kargo-mini-btn is-promote";
+                        depBtn.className = "rel-pipe-mini-btn is-promote";
                         depBtn.addEventListener("click", evt -> {
                             evt.stopPropagation();
                             Host.deployReleaseStage(arId, arLabel, pid);
                         });
                     } else if (isProdNode && !arInFlight && !arFinal && arApprovalApproved) {
                         HTMLElement foot = add(node, "div", "");
-                        foot.className = "kargo-node-actions";
+                        foot.className = "rel-pipe-node-actions";
                         HTMLElement checkBtn = add(foot, "button", Labels.t("releases.gate.checkGatesShort", "잔여 관문 확인"));
                         checkBtn.setAttribute("type", "button");
-                        checkBtn.className = "kargo-mini-btn";
+                        checkBtn.className = "rel-pipe-mini-btn";
                         checkBtn.addEventListener("click", evt -> {
                             evt.stopPropagation();
                             HTMLElement nodeEl = stageNodes.get(pid);
@@ -771,10 +771,10 @@ final class ReleasePipelineGraph {
                         });
                     } else if (isProdNode && !arInFlight && !arFinal && arApprovalReq) {
                         HTMLElement foot = add(node, "div", "");
-                        foot.className = "kargo-node-actions";
+                        foot.className = "rel-pipe-node-actions";
                         HTMLElement inboxBtn = add(foot, "button", Labels.t("releases.gate.goInboxShort", "수신함 승인 확인"));
                         inboxBtn.setAttribute("type", "button");
-                        inboxBtn.className = "kargo-mini-btn is-approval";
+                        inboxBtn.className = "rel-pipe-mini-btn is-approval";
                         inboxBtn.addEventListener("click", evt -> {
                             evt.stopPropagation();
                             Host.go("/inbox");
@@ -790,12 +790,12 @@ final class ReleasePipelineGraph {
                         String defSha = arDep == null ? "" : str(arDep, "candidate_sha");
                         if (!defCase.isEmpty()) {
                             HTMLElement foot = add(node, "div", "");
-                            foot.className = "kargo-node-actions";
+                            foot.className = "rel-pipe-node-actions";
                             final String reqCaseId = defCase;
                             final String reqSha = defSha;
                             HTMLElement reqBtn = add(foot, "button", Labels.t("releases.gate.requestShort", "배포 승인 요청"));
                             reqBtn.setAttribute("type", "button");
-                            reqBtn.className = "kargo-mini-btn is-approval";
+                            reqBtn.className = "rel-pipe-mini-btn is-approval";
                             reqBtn.addEventListener("click", evt -> {
                                 evt.stopPropagation();
                                 Host.requestReleaseDeploy(arId, reqCaseId, reqSha);
@@ -841,14 +841,14 @@ final class ReleasePipelineGraph {
 
             String bannerTone = isReady ? "done" : (approvalPending ? "active" : "warn");
             HTMLElement banner = add(gateCtaSlot, "div", "");
-            banner.className = "kargo-gate-cta tone-" + bannerTone;
+            banner.className = "rel-pipe-gate-cta tone-" + bannerTone;
             banner.setAttribute("data-gate-stage", pid);
             banner.setAttribute("data-gate-release", arId);
 
             HTMLElement info = add(banner, "div", "");
-            info.className = "kargo-gate-cta-info";
+            info.className = "rel-pipe-gate-cta-info";
             HTMLElement headline = add(info, "div", "");
-            headline.className = "kargo-gate-cta-title";
+            headline.className = "rel-pipe-gate-cta-title";
             Icons.inline(headline, isReady ? Icons.ROCKET_SOLID : (approvalPending ? Icons.SHIELD_CHECK : Icons.TRIANGLE_EXCLAMATION));
             String titleKey = isReady
                     ? Labels.t("releases.gateCta.readyTitle", "운영 배포 승인 완료 · 배포 실행 가능")
@@ -870,10 +870,10 @@ final class ReleasePipelineGraph {
                     }
                 }
             }
-            add(info, "p", ctaMetaText).className = "kargo-gate-cta-sub";
+            add(info, "p", ctaMetaText).className = "rel-pipe-gate-cta-sub";
 
             HTMLElement actions = add(banner, "div", "");
-            actions.className = "kargo-gate-cta-actions";
+            actions.className = "rel-pipe-gate-cta-actions";
             if (isReady && canManage) {
                 String arLabel = relDisplay + " [" + stageName + "]";
                 HTMLElement btn = actionWithIcon(actions, Labels.t("releases.gateCta.deployBtn", "운영 배포 실행"), () ->
@@ -922,7 +922,7 @@ final class ReleasePipelineGraph {
         }
 
         final String selectedNodeId = host.selectedGraphStage.isEmpty() ? "" : ("st:" + host.selectedGraphStage);
-        DomGlobal.requestAnimationFrame(ts -> drawKargoEdges(canvas, edges, selectedNodeId));
+        DomGlobal.requestAnimationFrame(ts -> drawPipelineEdges(canvas, edges, selectedNodeId));
 
         final int finalArchivedCount = archivedCount;
         // Selected Stage Detail Panel directly below the graph (re-rendered in-place without redrawing the whole page!)
@@ -932,15 +932,15 @@ final class ReleasePipelineGraph {
             JSONObject selProj = stageById.get(host.selectedGraphStage);
             List<JSONObject> selRows = stageReleases.get(host.selectedGraphStage);
             HTMLElement detailBox = add(detailHost, "div", "");
-            detailBox.className = "kargo-detail";
+            detailBox.className = "rel-pipe-detail";
 
             HTMLElement detailHead = add(detailBox, "div", "");
-            detailHead.className = "kargo-detail-head";
+            detailHead.className = "rel-pipe-detail-head";
             String selTitle = "__unassigned__".equals(host.selectedGraphStage)
                     ? "미지정 배포 스테이지"
                     : (selProj != null && !str(selProj, "name").isEmpty() ? str(selProj, "name") : host.selectedGraphStage);
             HTMLElement dhLeft = add(detailHead, "div", "");
-            dhLeft.className = "kargo-detail-title";
+            dhLeft.className = "rel-pipe-detail-title";
             add(dhLeft, "h3", selTitle);
             if (selProj != null) {
                 String repo = str(selProj, "repo_id");
@@ -950,7 +950,7 @@ final class ReleasePipelineGraph {
             if (selRows.isEmpty()) {
                 if (finalArchivedCount == 0 || host.showArchivedReleases) {
                     HTMLElement emptyNote = add(detailBox, "p", "이 스테이지에 등록된 릴리즈가 아직 없습니다. 상단의 새 릴리즈 계획 패널에서 릴리즈를 등록해 보세요.");
-                    emptyNote.className = "kargo-detail-empty";
+                    emptyNote.className = "rel-pipe-detail-empty";
                 } else {
                     detailHost.innerHTML = "";
                 }
@@ -996,7 +996,7 @@ final class ReleasePipelineGraph {
                         }
                     }
                     HTMLElement strip = add(detailBox, "div", "");
-                    strip.className = "kargo-freight-strip";
+                    strip.className = "rel-pipe-cand-strip";
                     java.util.function.Consumer<JSONObject> appendPill = row -> {
                         JSONObject r = obj(row, "release");
                         String rid = str(r, "release_id");
@@ -1009,9 +1009,9 @@ final class ReleasePipelineGraph {
                         boolean active = rid.equals(host.selectedGraphReleaseId);
                         HTMLElement pill = add(strip, "button", "");
                         pill.setAttribute("type", "button");
-                        pill.className = "kargo-freight-pill" + (active ? " is-selected" : "");
+                        pill.className = "rel-pipe-cand-pill" + (active ? " is-selected" : "");
                         add(pill, "strong", ver.isEmpty() ? rid : ver);
-                        add(pill, "span", rid).className = "kargo-freight-id";
+                        add(pill, "span", rid).className = "rel-pipe-cand-id";
                         String pillLabel;
                         String pillTone;
                         if ("rolled_back".equals(st) || "rollback_failed".equals(st)) {
@@ -1050,7 +1050,7 @@ final class ReleasePipelineGraph {
                             }
                         }
                         HTMLElement histSel = add(strip, "md-outlined-select", "");
-                        histSel.className = "kargo-history-select" + (selectedInDropdown ? " is-selected" : "");
+                        histSel.className = "rel-pipe-history-select" + (selectedInDropdown ? " is-selected" : "");
                         String histLbl = Labels.t("releases.graph.historySelect", "이전 릴리즈 선택");
                         histSel.setAttribute("label", histLbl);
                         histSel.setAttribute("aria-label", histLbl);
@@ -1078,7 +1078,7 @@ final class ReleasePipelineGraph {
                 }
 
                 HTMLElement cardHost = add(detailBox, "div", "");
-                cardHost.className = "kargo-detail-card-host";
+                cardHost.className = "rel-pipe-detail-card-host";
                 host.renderReleaseDetailCard(cardHost, selectedRow, cases, stageById, canManage, canRevert, archivedIds);
             }
         };
@@ -1086,9 +1086,9 @@ final class ReleasePipelineGraph {
     }
 
 
-    void drawKargoEdges(HTMLElement canvas, List<String[]> edges, String selectedNodeId) {
+    void drawPipelineEdges(HTMLElement canvas, List<String[]> edges, String selectedNodeId) {
         if (canvas == null || !canvas.isConnected) return;
-        Element oldSvg = canvas.querySelector("svg.kargo-edges");
+        Element oldSvg = canvas.querySelector("svg.rel-pipe-edges");
         if (oldSvg != null) oldSvg.remove();
         if (edges == null || edges.isEmpty()) return;
 
@@ -1097,7 +1097,7 @@ final class ReleasePipelineGraph {
         double h = Math.max(canvas.scrollHeight, cr.height);
         String ns = "http://www.w3.org/2000/svg";
         Element svg = DomGlobal.document.createElementNS(ns, "svg");
-        svg.setAttribute("class", "kargo-edges");
+        svg.setAttribute("class", "rel-pipe-edges");
         svg.setAttribute("width", String.valueOf((int) Math.ceil(w)));
         svg.setAttribute("height", String.valueOf((int) Math.ceil(h)));
         svg.setAttribute("viewBox", "0 0 " + (int) Math.ceil(w) + " " + (int) Math.ceil(h));
@@ -1105,7 +1105,7 @@ final class ReleasePipelineGraph {
         Element defs = DomGlobal.document.createElementNS(ns, "defs");
         for (String kind : new String[]{"default", "active"}) {
             Element marker = DomGlobal.document.createElementNS(ns, "marker");
-            marker.setAttribute("id", "kargo-arrow-" + kind);
+            marker.setAttribute("id", "rel-pipe-arrow-" + kind);
             marker.setAttribute("viewBox", "0 0 10 10");
             marker.setAttribute("refX", "7.5");
             marker.setAttribute("refY", "5");
@@ -1114,7 +1114,7 @@ final class ReleasePipelineGraph {
             marker.setAttribute("orient", "auto");
             Element arrow = DomGlobal.document.createElementNS(ns, "path");
             arrow.setAttribute("d", "M 0 1 L 10 5 L 0 9 z");
-            arrow.setAttribute("class", "kargo-arrow-" + kind);
+            arrow.setAttribute("class", "rel-pipe-arrow-" + kind);
             marker.appendChild(arrow);
             defs.appendChild(marker);
         }
@@ -1141,8 +1141,8 @@ final class ReleasePipelineGraph {
             boolean highlighted = !selectedNodeId.isEmpty() && (selectedNodeId.equals(edge[0]) || selectedNodeId.equals(edge[1]));
             Element path = DomGlobal.document.createElementNS(ns, "path");
             path.setAttribute("d", d);
-            path.setAttribute("class", "kargo-edge" + (highlighted ? " is-highlighted" : ""));
-            path.setAttribute("marker-end", "url(#kargo-arrow-" + (highlighted ? "active" : "default") + ")");
+            path.setAttribute("class", "rel-pipe-edge" + (highlighted ? " is-highlighted" : ""));
+            path.setAttribute("marker-end", "url(#rel-pipe-arrow-" + (highlighted ? "active" : "default") + ")");
             svg.appendChild(path);
         }
         canvas.insertBefore(svg, canvas.firstChild);

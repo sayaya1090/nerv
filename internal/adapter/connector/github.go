@@ -1086,12 +1086,12 @@ func (g *GitHubConnector) DispatchReleaseRun(ctx context.Context, workflow, bran
 	return g.dispatchRelease(ctx, workflow, branch, sha, inputs, true)
 }
 
-func (g *GitHubConnector) ensureFreightTag(ctx context.Context, sha string) (string, error) {
+func (g *GitHubConnector) ensureCandidateTag(ctx context.Context, sha string) (string, error) {
 	cleanSHA := strings.TrimSpace(sha)
 	if !delivery.ValidCommitRevision(cleanSHA) {
 		return "", errors.New("workflow ref no longer matches candidate SHA")
 	}
-	tag := "nerv-freight-" + strings.ToLower(cleanSHA[:12])
+	tag := "nerv-candidate-" + strings.ToLower(cleanSHA[:12])
 	var existing struct {
 		Object struct {
 			SHA string `json:"sha"`
@@ -1099,7 +1099,7 @@ func (g *GitHubConnector) ensureFreightTag(ctx context.Context, sha string) (str
 	}
 	if _, err := g.doGETPage(ctx, fmt.Sprintf("%s/repos/%s/git/ref/tags/%s", g.prof.APIBaseURL, g.prof.Repo, url.PathEscape(tag)), &existing); err == nil && existing.Object.SHA != "" {
 		if !strings.EqualFold(existing.Object.SHA, cleanSHA) {
-			return "", fmt.Errorf("freight tag %s points to unexpected SHA", tag)
+			return "", fmt.Errorf("candidate tag %s points to unexpected SHA", tag)
 		}
 		return tag, nil
 	}
@@ -1107,7 +1107,7 @@ func (g *GitHubConnector) ensureFreightTag(ctx context.Context, sha string) (str
 		"ref": "refs/tags/" + tag,
 		"sha": cleanSHA,
 	}); err != nil {
-		return "", fmt.Errorf("pin freight tag %s: %w", tag, err)
+		return "", fmt.Errorf("pin candidate tag %s: %w", tag, err)
 	}
 	return tag, nil
 }
@@ -1126,10 +1126,10 @@ func (g *GitHubConnector) dispatchRelease(ctx context.Context, workflow, branch,
 	ref := branch
 	var commit struct{ SHA string }
 	if _, err := g.doGETPage(ctx, fmt.Sprintf("%s/repos/%s/commits/%s", g.prof.APIBaseURL, g.prof.Repo, url.PathEscape(branch)), &commit); err != nil || !strings.EqualFold(commit.SHA, sha) {
-		// When the moving branch head has advanced past the release freight SHA
+		// When the moving branch head has advanced past the release candidate SHA
 		// (e.g. while promoting from staging to production), pin and dispatch an
-		// immutable freight tag pointing strictly to the inherited candidate SHA.
-		tag, tagErr := g.ensureFreightTag(ctx, sha)
+		// immutable candidate tag pointing strictly to the inherited candidate SHA.
+		tag, tagErr := g.ensureCandidateTag(ctx, sha)
 		if tagErr != nil {
 			if err != nil {
 				return "", err

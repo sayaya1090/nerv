@@ -856,7 +856,7 @@ final class ReleaseProjects {
             recSummaryEl.innerHTML = "";
             boolean hasUpstreams = !selectedUpstreams.isEmpty();
             branchInput.style.setProperty("display", hasUpstreams ? "none" : "");
-            String sourceLabel = hasUpstreams ? Labels.t("releases.proj.freightInherit", "Freight 상속") + " (" + String.join(", ", selectedUpstreams) + ")" : (br.isEmpty() ? "main" : br);
+            String sourceLabel = hasUpstreams ? Labels.t("releases.proj.candidateInherit", "선행 후보 상속") + " (" + String.join(", ", selectedUpstreams) + ")" : (br.isEmpty() ? "main" : br);
             recPill(recSummaryEl, hasUpstreams ? Labels.t("releases.proj.deploySource", "배포 소스") : Labels.t("releases.proj.branchShort", "브랜치"), sourceLabel, true);
             boolean isProdSummary = "production".equalsIgnoreCase(env) || "prod".equalsIgnoreCase(env) || env.isEmpty();
             boolean isPostSummary = "post_release".equalsIgnoreCase(env);

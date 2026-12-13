@@ -358,10 +358,10 @@
   flex: 1 1 220px;
 }
 
-.kargo-gate-cta-slot:empty {
+.rel-pipe-gate-cta-slot:empty {
   display: none;
 }
-.kargo-gate-cta {
+.rel-pipe-gate-cta {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -374,41 +374,41 @@
   border: 1px solid var(--md-sys-color-outline-variant);
   border-left: 4px solid var(--md-sys-color-primary);
 }
-.kargo-gate-cta.tone-warn {
+.rel-pipe-gate-cta.tone-warn {
   border-left-color: var(--nerv-warn, #d97706);
 }
-.kargo-gate-cta.tone-active {
+.rel-pipe-gate-cta.tone-active {
   border-left-color: var(--md-sys-color-primary);
 }
-.kargo-gate-cta.tone-done {
+.rel-pipe-gate-cta.tone-done {
   border-left-color: var(--nerv-ok, #16a34a);
 }
-.kargo-gate-cta-info {
+.rel-pipe-gate-cta-info {
   display: flex;
   flex-direction: column;
   gap: 4px;
   min-width: 220px;
   flex: 1 1 280px;
 }
-.kargo-gate-cta-title {
+.rel-pipe-gate-cta-title {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   font-size: 0.95rem;
 }
-.kargo-gate-cta-sub {
+.rel-pipe-gate-cta-sub {
   margin: 0;
   font-size: 0.84rem;
   color: var(--md-sys-color-on-surface-variant);
 }
-.kargo-gate-cta-actions {
+.rel-pipe-gate-cta-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
-.kargo-mini-btn.is-approval {
+.rel-pipe-mini-btn.is-approval {
   background: var(--md-sys-color-primary-container);
   color: var(--md-sys-color-on-primary-container);
   border-color: transparent;

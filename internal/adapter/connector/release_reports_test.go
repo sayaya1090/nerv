@@ -146,10 +146,10 @@ func TestStageDispatchReturnsQueryableRun(t *testing.T) {
 	}
 }
 
-func TestGitHubDispatchUsesImmutableFreightTagWhenBranchAdvances(t *testing.T) {
-	freightSHA := "e23b0bb883ecde93c0539fd051d609add76d4930"
+func TestGitHubDispatchUsesImmutableCandidateTagWhenBranchAdvances(t *testing.T) {
+	candidateSHA := "e23b0bb883ecde93c0539fd051d609add76d4930"
 	newerMainSHA := "6dcf43a000000000000000000000000000000000"
-	expectedTag := "nerv-freight-e23b0bb883ec"
+	expectedTag := "nerv-candidate-e23b0bb883ec"
 	var createdRef, createdSHA, dispatchedRef string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -184,14 +184,14 @@ func TestGitHubDispatchUsesImmutableFreightTagWhenBranchAdvances(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := gh.DispatchReleaseWorkflow(t.Context(), "deploy.yml", "main", freightSHA, nil); err != nil {
+	if err := gh.DispatchReleaseWorkflow(t.Context(), "deploy.yml", "main", candidateSHA, nil); err != nil {
 		t.Fatalf("DispatchReleaseWorkflow failed: %v", err)
 	}
-	if createdRef != "refs/tags/"+expectedTag || createdSHA != freightSHA {
-		t.Fatalf("expected freight tag refs/tags/%s -> %s, got %s -> %s", expectedTag, freightSHA, createdRef, createdSHA)
+	if createdRef != "refs/tags/"+expectedTag || createdSHA != candidateSHA {
+		t.Fatalf("expected candidate tag refs/tags/%s -> %s, got %s -> %s", expectedTag, candidateSHA, createdRef, createdSHA)
 	}
 	if dispatchedRef != expectedTag {
-		t.Fatalf("expected workflow dispatched on freight tag %s, got %s", expectedTag, dispatchedRef)
+		t.Fatalf("expected workflow dispatched on candidate tag %s, got %s", expectedTag, dispatchedRef)
 	}
 }
 

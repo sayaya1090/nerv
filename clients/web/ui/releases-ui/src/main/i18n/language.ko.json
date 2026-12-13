@@ -182,7 +182,7 @@
   "releases.env.postOpt": "후처리 (선행 배포 완료 후 관문 통과 시 자동 완료)",
   "releases.proj.msRepoFileShort": "저장소 파일",
   "releases.proj.msCount": "검증 항목 {0}개",
-  "releases.proj.freightInherit": "Freight 상속",
+  "releases.proj.candidateInherit": "선행 후보 상속",
   "releases.proj.deploySource": "배포 소스",
   "releases.proj.branchShort": "브랜치",
   "releases.env.prodShort": "운영",
