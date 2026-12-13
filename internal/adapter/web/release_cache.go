@@ -197,11 +197,48 @@ func (s *Server) invalidateReleaseExternalCache(releaseID string) {
 	s.releaseExtCache.mu.Lock()
 	defer s.releaseExtCache.mu.Unlock()
 	if id == "" {
-		clear(s.releaseExtCache.entries)
+		for k, entry := range s.releaseExtCache.entries {
+			entry.FetchedAt = time.Time{}
+			s.releaseExtCache.entries[k] = entry
+		}
 		return
 	}
-	delete(s.releaseExtCache.entries, releaseExternalCacheKey(zone.Secure, id))
-	delete(s.releaseExtCache.entries, releaseExternalCacheKey(zone.Open, id))
+	for _, z := range []zone.Zone{zone.Secure, zone.Open} {
+		k := releaseExternalCacheKey(z, id)
+		if entry, ok := s.releaseExtCache.entries[k]; ok {
+			entry.FetchedAt = time.Time{}
+			s.releaseExtCache.entries[k] = entry
+		}
+	}
+}
+
+// updateReleaseExternalCIReport updates the cached CIReport in-place while marking the entry
+// stale so async=1 callers immediately observe the latest CI state without flickering through a nil snapshot.
+func (s *Server) updateReleaseExternalCIReport(releaseID string, rep *delivery.ReleaseCIReport) {
+	if s == nil || s.releaseExtCache == nil {
+		return
+	}
+	id := strings.TrimSpace(releaseID)
+	if id == "" {
+		return
+	}
+	s.releaseExtCache.mu.Lock()
+	defer s.releaseExtCache.mu.Unlock()
+	for _, z := range []zone.Zone{zone.Secure, zone.Open} {
+		k := releaseExternalCacheKey(z, id)
+		entry, ok := s.releaseExtCache.entries[k]
+		if !ok {
+			if rep == nil {
+				continue
+			}
+			entry = releaseExternalSnapshot{}
+		}
+		if rep != nil {
+			entry.CIReport = rep
+		}
+		entry.FetchedAt = time.Time{}
+		s.releaseExtCache.entries[k] = entry
+	}
 }
 
 func (s *Server) resolveReleaseExternalSnapshots(
