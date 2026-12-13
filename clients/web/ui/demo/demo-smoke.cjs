@@ -32,9 +32,8 @@ async function run() {
 
     const declassCard = manager.locator('#nerv-view md-outlined-card', {hasText: 'dec_20261128_002'});
     const approveBtn = declassCard.getByText('(권장) 개방 구역에 게시 승인', {exact: true});
-    assert.notEqual(await approveBtn.getAttribute('disabled'), null, 'demo high-risk approval must start disabled');
-    await declassCard.locator('details.evidence-gate summary').click();
-    await declassCard.locator('md-filled-button:not([disabled])').filter({hasText: '(권장) 개방 구역에 게시 승인'}).waitFor();
+    assert.notEqual(await declassCard.locator('details.evidence-gate').getAttribute('open'), null, 'demo high-risk evidence gate must start open');
+    assert.equal(await approveBtn.getAttribute('disabled'), null, 'demo high-risk approval must start enabled');
     await approveBtn.click();
     await manager.locator('#apply').click();
     await manager.getByText('산출물을 개방 구역에 게시했습니다.').waitFor();

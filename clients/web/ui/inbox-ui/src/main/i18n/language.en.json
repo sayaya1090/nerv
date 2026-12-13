@@ -11,7 +11,7 @@
   "inbox.s010": "Approval snapshot pinned",
   "inbox.s011": "Evidence reviewed - one-time approval token issued (",
   "inbox.s012": " items)",
-  "inbox.s013": "High-risk decision request — review evidence before approving (",
+  "inbox.s013": "High-risk decision — evidence (auto-mints one-time token on approval, ",
   "inbox.s014": "Checking evidence - requesting a one-time approval token…",
   "inbox.s015": "Token request failed — press again to retry (",
   "inbox.s016": "Reissue one-time approval token",
