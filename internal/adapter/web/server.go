@@ -736,19 +736,11 @@ func (s *Server) buildInboxPayload(
 		}
 		if it.Kind == caseflow.KindDeployApprove && strings.TrimSpace(it.RefID) != "" {
 			if rel, ok := allRels[strings.TrimSpace(it.RefID)]; ok {
-				candSHA := strings.TrimSpace(it.TargetSHA256)
-				if candSHA == "" {
-					candSHA = strings.TrimSpace(rel.Deployment.CandidateSHA)
-				}
-				if strings.HasPrefix(candSHA, "cand:") {
-					if candSHA == rel.Deployment.CandidateBindingHash() {
-						candSHA = rel.Deployment.CandidateSHA
-					} else {
-						candSHA = ""
+				cand := resolveInboxDeployCandidate(it, rel)
+				if cand.CanInspectCI {
+					if ciRep, ciErr := s.svc.InspectCommitCI(ctx, rel, cand.CICommitSHA, z); ciErr == nil && ciRep != nil {
+						ciByDec[it.DecisionID] = ciRep
 					}
-				}
-				if ciRep, ciErr := s.svc.InspectCommitCI(ctx, rel, candSHA, z); ciErr == nil && ciRep != nil {
-					ciByDec[it.DecisionID] = ciRep
 				}
 				if goRep, goErr := s.svc.InspectAppGitOps(ctx, rel, z); goErr == nil && goRep != nil {
 					gitopsByDec[it.DecisionID] = goRep
