@@ -3815,7 +3815,25 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       curKind = "";
       curBuf = [];
     };
-    for (const rawLine of String(rawOutput || "").split("\n")) {
+    const splitLines = [];
+    let inFence = false;
+    for (const ln of String(rawOutput || "").replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n")) {
+      if (/^(`{3,}|~{3,})/.test(ln.trim())) {
+        inFence = !inFence;
+        splitLines.push(ln);
+        continue;
+      }
+      if (!inFence) {
+        const unglued = ln.replace(
+          /([^\n])(\[(?:tool:fail|tool|cmd|thinking)\]\s|\[(?:subagent:(?:start|done|fail)|compaction:(?:start|done))\])/g,
+          "$1\n$2"
+        );
+        for (const sub of unglued.split("\n")) splitLines.push(sub);
+      } else {
+        splitLines.push(ln);
+      }
+    }
+    for (const rawLine of splitLines) {
       const line = rawLine.trim();
       if (line.startsWith("[tool] ") || line.startsWith("[tool:fail] ") || line.startsWith("[cmd] ")) {
         toolCalls.push(line);
@@ -5697,7 +5715,25 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   }
 
   function splitToolCallSegments(raw) {
-    const lines = String(raw || "").replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n");
+    const rawLines = String(raw || "").replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n");
+    const lines = [];
+    let fenceScan = false;
+    for (const rl of rawLines) {
+      if (/^(`{3,}|~{3,})/.test(rl.trim())) {
+        fenceScan = !fenceScan;
+        lines.push(rl);
+        continue;
+      }
+      if (!fenceScan) {
+        const unglued = rl.replace(
+          /([^\n])(\[(?:tool:fail|tool|cmd)\]\s)/g,
+          "$1\n$2"
+        );
+        for (const sub of unglued.split("\n")) lines.push(sub);
+      } else {
+        lines.push(rl);
+      }
+    }
     const segments = [];
     let mdBuf = [];
     let inFence = false;
