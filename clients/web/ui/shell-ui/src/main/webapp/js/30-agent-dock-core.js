@@ -398,8 +398,8 @@
   }
 
   let dockAnimTimer = 0;
-  const DOCK_OPEN_ANIM_MS = 230;
-  const DOCK_CLOSE_ANIM_MS = 160;
+  const DOCK_OPEN_ANIM_MS = 350;
+  const DOCK_CLOSE_ANIM_MS = 260;
 
   function dockPrefersReducedMotion() {
     try {
