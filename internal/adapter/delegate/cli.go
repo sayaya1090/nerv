@@ -1222,7 +1222,9 @@ func (d *CLIDelegate) runProcessInternal(
 	}
 	stdout := &cappedBuffer{limit: maxDelegateCaptureBytes}
 	stderr := &cappedBuffer{limit: maxDelegateCaptureBytes}
-	tap := newStreamTapWriter(stdout, redactSecrets, onOutput)
+	tap := newStreamTapWriter(stdout, redactSecrets, onOutput).withLiveUsage(d.cfg.Harness, func(tokens int, cache *port.CacheUsage) {
+		port.ReportLiveUsage(ctx, tokens, cache)
+	})
 	cmd.Stdout = tap
 	cmd.Stderr = stderr
 
@@ -1351,6 +1353,8 @@ type streamTapWriter struct {
 	buf           io.Writer
 	redactSecrets []string
 	onOutput      func(string)
+	usageTracker  *liveUsageTracker
+	onUsage       func(int, *port.CacheUsage)
 	lineBuf       string
 }
 
@@ -1368,9 +1372,17 @@ func newStreamTapWriter(buf io.Writer, redactSecrets []string, onOutput func(str
 	}
 }
 
+func (w *streamTapWriter) withLiveUsage(harness string, onUsage func(int, *port.CacheUsage)) *streamTapWriter {
+	if onUsage != nil {
+		w.usageTracker = newLiveUsageTracker(harness)
+		w.onUsage = onUsage
+	}
+	return w
+}
+
 func (w *streamTapWriter) Write(p []byte) (int, error) {
 	n, err := w.buf.Write(p)
-	if w.onOutput == nil || len(p) == 0 {
+	if (w.onOutput == nil && w.onUsage == nil) || len(p) == 0 {
 		return n, err
 	}
 	w.lineBuf += string(p)
@@ -1383,22 +1395,24 @@ func (w *streamTapWriter) Write(p []byte) (int, error) {
 		w.lineBuf = w.lineBuf[idx+1:]
 		w.emitLine(rawLine, true)
 	}
-	trimmed := strings.TrimSpace(w.lineBuf)
-	if len(w.lineBuf) > maxStreamLineBytes {
-		// Hard upper bound even for lines starting with `{` so malformed/huge single-line JSON never grows unboundedly.
-		emitNow, holdTail := zone.SplitSafeRedactionWindow(w.lineBuf, streamChunkHoldBytes)
-		w.emitChunk(emitNow)
-		w.lineBuf = holdTail
-	} else if len(w.lineBuf) > 1024 && !strings.HasPrefix(trimmed, "{") {
-		emitNow, holdTail := zone.SplitSafeRedactionWindow(w.lineBuf, streamChunkHoldBytes)
-		w.emitChunk(emitNow)
-		w.lineBuf = holdTail
+	if w.onOutput != nil {
+		trimmed := strings.TrimSpace(w.lineBuf)
+		if len(w.lineBuf) > maxStreamLineBytes {
+			// Hard upper bound even for lines starting with `{` so malformed/huge single-line JSON never grows unboundedly.
+			emitNow, holdTail := zone.SplitSafeRedactionWindow(w.lineBuf, streamChunkHoldBytes)
+			w.emitChunk(emitNow)
+			w.lineBuf = holdTail
+		} else if len(w.lineBuf) > 1024 && !strings.HasPrefix(trimmed, "{") {
+			emitNow, holdTail := zone.SplitSafeRedactionWindow(w.lineBuf, streamChunkHoldBytes)
+			w.emitChunk(emitNow)
+			w.lineBuf = holdTail
+		}
 	}
 	return n, err
 }
 
 func (w *streamTapWriter) flush() {
-	if w.onOutput == nil || strings.TrimSpace(w.lineBuf) == "" {
+	if (w.onOutput == nil && w.onUsage == nil) || strings.TrimSpace(w.lineBuf) == "" {
 		w.lineBuf = ""
 		return
 	}
@@ -1407,7 +1421,7 @@ func (w *streamTapWriter) flush() {
 }
 
 func (w *streamTapWriter) emitChunk(rawChunk string) {
-	if strings.TrimSpace(rawChunk) == "" {
+	if w.onOutput == nil || strings.TrimSpace(rawChunk) == "" {
 		return
 	}
 	redacted := zone.RedactSecrets(rawChunk, w.redactSecrets...)
@@ -1415,6 +1429,14 @@ func (w *streamTapWriter) emitChunk(rawChunk string) {
 }
 
 func (w *streamTapWriter) emitLine(rawLine string, withNewline bool) {
+	if w.usageTracker != nil && w.onUsage != nil {
+		if tokens, cache, ok := w.usageTracker.FeedLine(rawLine); ok {
+			w.onUsage(tokens, cache)
+		}
+	}
+	if w.onOutput == nil {
+		return
+	}
 	norm := normalizeAgentStreamLine(rawLine)
 	if norm == "" {
 		return
@@ -1631,6 +1653,16 @@ func normalizeAgentStreamLine(raw string) string {
 			role, _ := dataMap["role"].(string)
 			if part, ok := dataMap["part"].(map[string]any); ok {
 				kind, _ := part["kind"].(string)
+				if strings.EqualFold(kind, "reasoning") || strings.EqualFold(kind, "thinking") {
+					txt, _ := part["text"].(string)
+					if strings.TrimSpace(txt) == "" {
+						txt, _ = part["thinking"].(string)
+					}
+					if line := formatThinkingLine(txt); line != "" {
+						return line
+					}
+					return ""
+				}
 				if role == "assistant" && (kind == "" || kind == "text") {
 					if txt, _ := part["text"].(string); strings.TrimSpace(txt) != "" {
 						return strings.TrimSpace(txt)
@@ -1640,6 +1672,9 @@ func normalizeAgentStreamLine(raw string) string {
 					if tc, ok := part["toolCall"].(map[string]any); ok {
 						if name, _ := tc["name"].(string); strings.TrimSpace(name) != "" {
 							rawArgs := firstNonNilField(tc, "args", "input", "arguments")
+							if line, ok := formatSubagentToolCall(name, rawArgs); ok {
+								return line
+							}
 							return formatToolCallLine("[tool] ", name, rawArgs)
 						}
 					}
@@ -1675,6 +1710,9 @@ func normalizeAgentStreamLine(raw string) string {
 		case "tool.started":
 			if toolName, _ := dataMap["tool"].(string); strings.TrimSpace(toolName) != "" {
 				rawArgs := firstNonNilField(dataMap, "args", "input", "arguments")
+				if line, ok := formatSubagentToolCall(toolName, rawArgs); ok {
+					return line
+				}
 				return formatToolCallLine("[tool] ", toolName, rawArgs)
 			}
 			return ""
@@ -1695,6 +1733,23 @@ func normalizeAgentStreamLine(raw string) string {
 				return formatToolFailLine(name, exitCode, detail)
 			}
 			return ""
+		case "child.started", "subagent.started", "spawn.started":
+			role := subagentMapString(dataMap, "role", "name", "agent", "session", "child")
+			detail := subagentMapString(dataMap, "task", "prompt", "goal", "description", "title")
+			return formatSubagentLine("start", role, detail)
+		case "child.finished", "child.completed", "subagent.finished", "subagent.completed", "spawn.finished":
+			role := subagentMapString(dataMap, "role", "name", "agent", "session", "child")
+			errMsg := subagentMapString(dataMap, "err", "error", "failure")
+			failed, _ := dataMap["failed"].(bool)
+			if failed || errMsg != "" {
+				return formatSubagentLine("fail", role, errMsg)
+			}
+			summary := subagentMapString(dataMap, "summary", "text", "result", "output", "title")
+			return formatSubagentLine("done", role, summary)
+		case "child.failed", "subagent.failed", "spawn.failed":
+			role := subagentMapString(dataMap, "role", "name", "agent", "session", "child")
+			errMsg := subagentMapString(dataMap, "err", "error", "message", "failure")
+			return formatSubagentLine("fail", role, errMsg)
 		case "council.convened":
 			return "[council] consensus review started"
 		case "council.verdict":
@@ -1745,6 +1800,30 @@ func normalizeAgentStreamLine(raw string) string {
 					return snap
 				}
 			}
+			if isSubagentToolName(name) {
+				var inp any
+				var st, outStr, errStr string
+				if state != nil {
+					inp = state["input"]
+					st, _ = state["status"].(string)
+					outStr, _ = state["output"].(string)
+					errStr, _ = state["error"].(string)
+				}
+				switch strings.ToLower(strings.TrimSpace(st)) {
+				case "error", "failed":
+					if line, ok := formatSubagentToolResult(name, inp, true, errStr); ok {
+						return line
+					}
+				case "completed", "done":
+					if line, ok := formatSubagentToolResult(name, inp, false, outStr); ok {
+						return line
+					}
+				default:
+					if line, ok := formatSubagentToolCall(name, inp); ok {
+						return line
+					}
+				}
+			}
 			prefix := "[tool] "
 			if state != nil {
 				if st, _ := state["status"].(string); strings.EqualFold(st, "error") || strings.EqualFold(st, "failed") {
@@ -1772,13 +1851,19 @@ func normalizeAgentStreamLine(raw string) string {
 			return line
 		}
 		if txt, _ := part["text"].(string); strings.TrimSpace(txt) != "" {
-			if strings.EqualFold(partType, "reasoning") {
-				return "[thinking] " + truncateStreamField(txt, 240)
+			if strings.EqualFold(partType, "reasoning") || strings.EqualFold(partType, "thinking") {
+				return formatThinkingLine(txt)
 			}
 			return strings.TrimSpace(txt)
 		}
 	}
 	if delta, ok := obj["delta"].(map[string]any); ok {
+		deltaType, _ := delta["type"].(string)
+		if thinking, _ := delta["thinking"].(string); strings.TrimSpace(thinking) != "" || strings.EqualFold(deltaType, "thinking_delta") {
+			if line := formatThinkingLine(thinking); line != "" {
+				return line
+			}
+		}
 		if txt, _ := delta["text"].(string); strings.TrimSpace(txt) != "" {
 			return strings.TrimSpace(txt)
 		}
@@ -1795,6 +1880,16 @@ func normalizeAgentStreamLine(raw string) string {
 						parts = append(parts, formatToolFailLine(name, 0, detail))
 						continue
 					}
+					if strings.EqualFold(cType, "thinking") || strings.EqualFold(cType, "reasoning") {
+						thinking, _ := cm["thinking"].(string)
+						if strings.TrimSpace(thinking) == "" {
+							thinking, _ = cm["text"].(string)
+						}
+						if line := formatThinkingLine(thinking); line != "" {
+							parts = append(parts, line)
+						}
+						continue
+					}
 					if txt, _ := cm["text"].(string); strings.TrimSpace(txt) != "" {
 						parts = append(parts, strings.TrimSpace(txt))
 					} else if name, _ := cm["name"].(string); strings.TrimSpace(name) != "" {
@@ -1804,6 +1899,10 @@ func normalizeAgentStreamLine(raw string) string {
 								parts = append(parts, snap)
 								continue
 							}
+						}
+						if line, ok := formatSubagentToolCall(name, cm["input"]); ok {
+							parts = append(parts, line)
+							continue
 						}
 						parts = append(parts, formatToolCallLine("[tool] ", name, cm["input"]))
 					}
@@ -1826,6 +1925,12 @@ func normalizeAgentStreamLine(raw string) string {
 			before := jsonIntField(item, "tokens_before", "tokensBefore", "pre_tokens")
 			after := jsonIntField(item, "tokens_after", "tokensAfter", "post_tokens")
 			return formatCompactionDone(before, after, jsonStringField(item, "trigger", "reason"))
+		}
+		if itemType == "reasoning" || itemType == "thinking" {
+			if line := formatThinkingLine(extractCodexReasoningText(item)); line != "" {
+				return line
+			}
+			return ""
 		}
 		exitCode, hasExit := toolFailMapInt(item, "exit_code", "exitCode")
 		itemStatus := strings.ToLower(toolFailMapString(item, "status"))

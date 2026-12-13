@@ -1312,6 +1312,15 @@ public class View {
             tag = "compaction";
             String extra = line.substring(17).trim();
             rest = "↯ " + Labels.t("cases.compacted", "컨텍스트 압축 완료") + (extra.isEmpty() ? "" : " | " + extra);
+        } else if (line.startsWith("[subagent:start]")) {
+            tag = Labels.t("cases.subagentRunning", "서브에이전트");
+            rest = line.substring(16).trim();
+        } else if (line.startsWith("[subagent:done]")) {
+            tag = Labels.t("cases.subagentDone", "서브에이전트 완료");
+            rest = line.substring(15).trim();
+        } else if (line.startsWith("[subagent:fail]")) {
+            tag = Labels.t("cases.subagentFail", "서브에이전트 실패");
+            rest = line.substring(15).trim();
         } else if (line.startsWith("[council")) {
             int close = line.indexOf(']');
             if (close > 1) {

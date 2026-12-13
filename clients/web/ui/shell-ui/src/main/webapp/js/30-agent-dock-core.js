@@ -138,6 +138,15 @@
         const active = line.startsWith("[compaction:start]");
         const detail = line.slice(active ? "[compaction:start]".length : "[compaction:done]".length).trim();
         blocks.push({kind: "compaction", active, detail});
+      } else if (line.startsWith("[subagent:start]") || line.startsWith("[subagent:done]") || line.startsWith("[subagent:fail]")) {
+        flushBlock();
+        const status = line.startsWith("[subagent:start]") ? "running" : (line.startsWith("[subagent:fail]") ? "fail" : "done");
+        const prefixLen = status === "running" ? "[subagent:start]".length : (status === "fail" ? "[subagent:fail]".length : "[subagent:done]".length);
+        const rest = line.slice(prefixLen).trim();
+        const pipe = rest.indexOf(" | ");
+        const role = (pipe > 0 ? rest.slice(0, pipe) : rest).trim() || "subagent";
+        const detail = pipe > 0 ? rest.slice(pipe + 3).trim() : "";
+        blocks.push({kind: "subagent", status, role, detail});
       } else if (line.startsWith("[thinking] ")) {
         const tLine = line.slice("[thinking] ".length);
         thinkingLines.push(tLine);
@@ -164,15 +173,17 @@
     if (run.updated_at) msg.updatedAt = run.updated_at;
     const raw = run.latest_output || "";
     const usage = run.cache_usage || msg.cacheUsage;
+    const used = Number(run.tokens_used ?? msg.tokensUsed ?? 0);
     const compacting = Boolean(run.compacting);
     const compactionNote = run.compaction_note || "";
     if (!fresh && msg.liveOutput === raw && msg.liveHeadline === run.output_headline &&
+        Number(msg.tokensUsed || 0) === used &&
         Boolean(msg.compacting) === compacting && (msg.compactionNote || "") === compactionNote &&
         msg.cacheUsage?.input_tokens === usage?.input_tokens && msg.cacheUsage?.read_tokens === usage?.read_tokens &&
         msg.cacheUsage?.output_tokens === usage?.output_tokens &&
         msg.cacheUsage?.last_input_tokens === usage?.last_input_tokens) return;
     const stream = parseLiveRunStream(raw);
-    Object.assign(msg, {liveOutput:raw, liveHeadline:run.output_headline, compacting, compactionNote,
+    Object.assign(msg, {liveOutput:raw, liveHeadline:run.output_headline, tokensUsed:used, compacting, compactionNote,
       text:stream.text || run.output_headline || (run.case_id ? `${run.case_id} 처리 중입니다...` : "응답을 정리하는 중입니다..."),
       toolCalls:stream.toolCalls, thinking:stream.thinking, streamBlocks:stream.blocks, cacheUsage:usage});
     if (fresh) appendDockMessage(seatId, msg);
