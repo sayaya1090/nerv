@@ -10,6 +10,7 @@ import com.google.gwt.json.client.JSONObject;
 import com.google.gwt.json.client.JSONValue;
 import dev.sayaya.nerv.bridge.Host;
 import dev.sayaya.nerv.components.FlowGraph;
+import elemental2.core.JsDate;
 import elemental2.dom.DomGlobal;
 import elemental2.dom.Element;
 import elemental2.dom.HTMLElement;
@@ -56,12 +57,60 @@ public class Hub implements EntryPoint {
             for (TreeNode child : children.values()) count += child.totalDocs();
             return count;
         }
+
+        double latestPublishedAtMs() {
+            double latest = 0;
+            for (JSONObject doc : docs) {
+                double ms = publishedAtMs(doc);
+                if (ms > latest) latest = ms;
+            }
+            for (TreeNode child : children.values()) {
+                double ms = child.latestPublishedAtMs();
+                if (ms > latest) latest = ms;
+            }
+            return latest;
+        }
+
+        void sortByRecent() {
+            Collections.sort(docs, Hub::compareDocsByRecent);
+            if (!children.isEmpty()) {
+                List<Map.Entry<String, TreeNode>> entries = new ArrayList<>(children.entrySet());
+                for (Map.Entry<String, TreeNode> entry : entries) {
+                    entry.getValue().sortByRecent();
+                }
+                Collections.sort(entries, (a, b) -> {
+                    int tsCmp = Double.compare(b.getValue().latestPublishedAtMs(), a.getValue().latestPublishedAtMs());
+                    if (tsCmp != 0) return tsCmp;
+                    return b.getKey().compareTo(a.getKey());
+                });
+                children.clear();
+                for (Map.Entry<String, TreeNode> entry : entries) {
+                    children.put(entry.getKey(), entry.getValue());
+                }
+            }
+        }
     }
 
     public void onModuleLoad() { Host.register("hub", this::render); }
 
     private static int parseVer(String v) {
         try { return Integer.parseInt(v == null ? "0" : v.trim()); } catch (Exception e) { return 0; }
+    }
+
+    private static double publishedAtMs(JSONObject row) {
+        if (row == null) return 0;
+        String ts = str(row, "published_at").trim();
+        if (ts.isEmpty()) return 0;
+        double ms = JsDate.parse(ts);
+        return Double.isNaN(ms) ? 0 : ms;
+    }
+
+    private static int compareDocsByRecent(JSONObject a, JSONObject b) {
+        int tsCmp = Double.compare(publishedAtMs(b), publishedAtMs(a));
+        if (tsCmp != 0) return tsCmp;
+        int verCmp = Integer.compare(parseVer(str(b, "version")), parseVer(str(a, "version")));
+        if (verCmp != 0) return verCmp;
+        return str(b, "artifact_uri").compareTo(str(a, "artifact_uri"));
     }
 
     private static String rowKey(JSONObject row) {
@@ -132,6 +181,7 @@ public class Hub implements EntryPoint {
             }
             rows.add(row);
         }
+        Collections.sort(rows, Hub::compareDocsByRecent);
         final int hiddenOld = supersededCount;
 
         JSONArray lineageSig = new JSONArray();
@@ -734,6 +784,7 @@ public class Hub implements EntryPoint {
             }
             cur.docs.add(row);
         }
+        root.sortByRecent();
         return root;
     }
 

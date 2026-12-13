@@ -21,6 +21,10 @@ test("Hub.java defaults to #hub-wiki-home folder overview, supports #hub-back-ho
   assert.match(hub, /q\.split\("\\\\s\+"\)/, "search must support multi-token AND matching");
   assert.match(hub, /extractSearchSnippet\(/, "search results must extract matched body snippets");
   assert.match(hub, /renderHomeFolderCard\(/, "space home must render folder hierarchy cards");
+  assert.match(hub, /publishedAtMs\(JSONObject row\)/, "must parse published_at timestamps for recency sorting");
+  assert.match(hub, /compareDocsByRecent\(JSONObject a, JSONObject b\)/, "must compare artifacts newest-first");
+  assert.match(hub, /Collections\.sort\(rows,\s*Hub::compareDocsByRecent\)/, "must sort artifact list newest-first");
+  assert.match(hub, /root\.sortByRecent\(\)/, "must sort wiki tree folders and docs newest-first");
 });
 
 test("console.css styles #hub-wiki-home, .hub-home-grid, .hub-search-result-card, and #hub-back-home-btn", () => {

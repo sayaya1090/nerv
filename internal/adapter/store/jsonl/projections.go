@@ -134,6 +134,9 @@ func (s *Store) ListVisible(ctx context.Context, readerZone zone.Zone) ([]port.A
 				if err := json.Unmarshal(ev.Data, &rec); err != nil {
 					return nil, err
 				}
+				if rec.PublishedAt.IsZero() && !ev.TS.IsZero() {
+					rec.PublishedAt = ev.TS
+				}
 				out = append(out, rec)
 			case ledger.ArtifactStaleMarked:
 				var p struct {

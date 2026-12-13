@@ -3,6 +3,7 @@ package port
 import (
 	"context"
 	"errors"
+	"time"
 	"github.com/sayaya1090/nerv/internal/core/archetype"
 
 	"github.com/sayaya1090/nerv/internal/core/delivery"
@@ -244,6 +245,7 @@ type ArtifactRecord struct {
 	DerivedFrom             []string    `json:"derived_from"`
 	Stale                   bool        `json:"stale"`
 	Content                 string      `json:"content,omitempty"`
+	PublishedAt             time.Time   `json:"published_at,omitempty"`
 	GateReceipt             GateReceipt `json:"gate_receipt"`
 }
 
