@@ -79,18 +79,25 @@ func SanitizeAntigravityKeyringSecret(raw string) (sanitizedSecret string, acces
 }
 
 func fetchHostAntigravityKeyringSecret(ctx context.Context) (string, error) {
-	if runtime.GOOS != "darwin" {
-		return "", fmt.Errorf("host antigravity keyring extraction requires darwin (GOOS=%s)", runtime.GOOS)
-	}
-	secBin, err := exec.LookPath("/usr/bin/security")
-	if err != nil {
-		return "", err
-	}
 	hostHome, err := os.UserHomeDir()
 	if err != nil || strings.TrimSpace(hostHome) == "" {
 		return "", errors.New("cannot resolve coordinator host home directory")
 	}
+	tokenFile := filepath.Join(hostHome, ".gemini", "antigravity-cli", "antigravity-oauth-token")
 	readOnce := func() (string, error) {
+		// agy 1.5.30+ stores OAuth credentials in ~/.gemini/antigravity-cli/antigravity-oauth-token.
+		if rawBytes, fErr := os.ReadFile(tokenFile); fErr == nil {
+			if trimmed := strings.TrimSpace(string(rawBytes)); trimmed != "" {
+				return trimmed, nil
+			}
+		}
+		if runtime.GOOS != "darwin" {
+			return "", fmt.Errorf("read host antigravity OAuth token file %s: not found (GOOS=%s)", tokenFile, runtime.GOOS)
+		}
+		secBin, lErr := exec.LookPath("/usr/bin/security")
+		if lErr != nil {
+			return "", lErr
+		}
 		qCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
 		cmd := exec.CommandContext(qCtx, secBin, "find-generic-password", "-s", "gemini", "-a", "antigravity", "-w")
@@ -279,6 +286,20 @@ func stageEphemeralAntigravityOAuthWithMode(
 	}
 
 	realHome := evalOrAbs(sandboxHome)
+	// agy 1.5.30+ stores raw JSON in ~/.gemini/antigravity-cli/antigravity-oauth-token (instead of
+	// macOS Keychain go-keyring-base64). When the host credential came from that file format, stage
+	// the refresh_token-stripped JSON into the same path inside sandboxHome (scrubbed on exit).
+	if strings.HasPrefix(strings.TrimSpace(raw), "{") {
+		if after, ok := strings.CutPrefix(sanitizedSecret, goKeyringBase64Prefix); ok {
+			if cleanJSON, dErr := base64.StdEncoding.DecodeString(strings.TrimSpace(after)); dErr == nil {
+				tokDir := filepath.Join(realHome, ".gemini", "antigravity-cli")
+				if os.MkdirAll(tokDir, 0o700) == nil {
+					_ = os.WriteFile(filepath.Join(tokDir, "antigravity-oauth-token"), cleanJSON, 0o600)
+				}
+			}
+		}
+	}
+
 	kcDir := filepath.Join(realHome, "Library", "Keychains")
 	if mkErr := os.MkdirAll(kcDir, 0o700); mkErr != nil {
 		return "", settingsPath, mkErr

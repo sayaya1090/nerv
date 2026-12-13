@@ -695,6 +695,7 @@ func scrubEphemeralSessionSecrets(sessionHome string) {
 		return
 	}
 	_ = os.RemoveAll(filepath.Join(sessionHome, "Library", "Keychains"))
+	_ = os.Remove(filepath.Join(sessionHome, ".gemini", "antigravity-cli", "antigravity-oauth-token"))
 	_ = os.Remove(filepath.Join(sessionHome, ".codex", "config.toml"))
 	_ = os.Remove(filepath.Join(sessionHome, ".codex", "auth.json"))
 	_ = os.Remove(filepath.Join(sessionHome, ".claude.json"))
