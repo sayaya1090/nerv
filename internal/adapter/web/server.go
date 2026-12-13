@@ -1598,7 +1598,7 @@ func (s *Server) reconcileReleaseCIAndPromote(ctx context.Context, rel *delivery
 		if promotedRel, promoted, pErr := s.svc.AutoPromoteNonProdStages(ctx, rel.ReleaseID, ciRep); pErr == nil && (len(promoted) > 0 || promotedRel.Deployment.DeployDecisionID != prevDecID) {
 			*rel = promotedRel
 			rel.ProjectCIMilestones(ciRep)
-			s.invalidateReleaseExternalCache(rel.ReleaseID)
+			s.updateReleaseExternalCIReport(rel.ReleaseID, ciRep)
 			s.notifyReleaseCI(z)
 		}
 	}
@@ -1713,7 +1713,7 @@ func (s *Server) watchReleaseTests(releaseID string) {
 				rel = promotedRel
 				rel.ProjectCIMilestones(rep)
 				lastSig = releaseCIMilestoneSignature(rel)
-				s.invalidateReleaseExternalCache(rel.ReleaseID)
+				s.updateReleaseExternalCIReport(rel.ReleaseID, rep)
 				s.notifyReleaseCI(zone.Secure)
 				if rel.Zone == zone.Open {
 					s.notifyReleaseCI(zone.Open)
@@ -1722,7 +1722,7 @@ func (s *Server) watchReleaseTests(releaseID string) {
 				sig := releaseCIMilestoneSignature(rel)
 				if sig != lastSig {
 					lastSig = sig
-					s.invalidateReleaseExternalCache(rel.ReleaseID)
+					s.updateReleaseExternalCIReport(rel.ReleaseID, rep)
 					s.notifyReleaseCI(zone.Secure)
 					if rel.Zone == zone.Open {
 						s.notifyReleaseCI(zone.Open)
