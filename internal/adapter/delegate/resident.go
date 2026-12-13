@@ -99,7 +99,7 @@ func (d *CLIDelegate) consultResident(ctx context.Context, home string, signatur
 		case w.turns <- turn:
 			// The worker owns cancellation and will never replay a submitted turn.
 			r := <-turn.reply
-			if d.cfg.Harness == "agy" && ((r.err != nil && strings.Contains(r.err.Error(), "oauth2: token expired")) || strings.Contains(r.out.Text, "oauth2: token expired")) {
+			if (d.cfg.Harness == "agy" || rotateOAuth) && isAntigravityAuthFailure(r.err, r.out.Text) {
 				w.stop()
 			}
 			return r.out, r.err
@@ -111,6 +111,17 @@ func (d *CLIDelegate) consultResident(ctx context.Context, home string, signatur
 			}
 		}
 	}
+}
+
+func isAntigravityAuthFailure(err error, text string) bool {
+	check := func(s string) bool {
+		low := strings.ToLower(s)
+		return strings.Contains(low, "oauth2: token expired") ||
+			strings.Contains(low, "agy did not take the message") ||
+			strings.Contains(low, "not logged in") ||
+			strings.Contains(low, "authentication required")
+	}
+	return (err != nil && check(err.Error())) || check(text)
 }
 
 func (d *CLIDelegate) CloseWorkers() {

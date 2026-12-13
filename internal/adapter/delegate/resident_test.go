@@ -403,3 +403,22 @@ printf '%s\n' '{"type":"assistant","message":{"id":"m","usage":{"input_tokens":2
 		t.Fatalf("out=%+v err=%v", out, err)
 	}
 }
+
+func TestIsAntigravityAuthFailure(t *testing.T) {
+	for _, msg := range []string{
+		"oauth2: token expired and refresh token is not set",
+		`status 502: {"error":{"message":"agy did not take the message — the session died; try again"}}`,
+		"Print mode: not logged in and no controlling terminal",
+		"session/load: Authentication required",
+	} {
+		if !isAntigravityAuthFailure(errors.New(msg), "") {
+			t.Fatalf("expected auth failure detection for err %q", msg)
+		}
+		if !isAntigravityAuthFailure(nil, msg) {
+			t.Fatalf("expected auth failure detection for text %q", msg)
+		}
+	}
+	if isAntigravityAuthFailure(errors.New("5-hour limit"), "normal output") {
+		t.Fatal("unrelated error must not be treated as antigravity auth failure")
+	}
+}

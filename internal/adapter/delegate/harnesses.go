@@ -1287,6 +1287,11 @@ func StageMagiAntigravityWrapper(
 	}
 	accessTok, settingsPath, err := stageEphemeralAntigravityOAuthWithMode(ctx, sandboxHome, agyEP, false, readOnly, nil)
 	if err != nil {
+		// Retry once in case a concurrent scrub or transient keychain busy state raced with startup.
+		accessTok, settingsPath, err = stageEphemeralAntigravityOAuthWithMode(ctx, sandboxHome, agyEP, false, readOnly, nil)
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "warn: stage antigravity oauth for magi (%s): %v\n", sandboxHome, err)
 		return adjustedEnv, ""
 	}
 	adjustedEnv = stripAgyGatewayEnvVars(adjustedEnv)

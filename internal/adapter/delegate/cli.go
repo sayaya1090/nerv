@@ -800,7 +800,8 @@ func (d *CLIDelegate) runProcessWithSession(
 				}
 				workerArgs = sessionArgs
 			}
-			rotateOAuth := d.cfg.Harness == "agy" && (ep.Name == "" && ep.BaseURL == "" || isAntigravityOAuthEndpoint(ep))
+			rotateOAuth := (d.cfg.Harness == "agy" && (ep.Name == "" && ep.BaseURL == "" || isAntigravityOAuthEndpoint(ep))) ||
+				(d.cfg.Harness == "magi" && MagiUsesAntigravityProvider(baseArgv))
 			signature, e := json.Marshal([]any{sessionHome, workdir, cwd, ep, readOnly, allowProtectedWrites, sessionArgs, os.Getenv(ep.AuthEnv), d.effectiveDeniedReadPaths(workdir, effectiveZone)})
 			if e != nil {
 				return port.RunOutput{}, e
