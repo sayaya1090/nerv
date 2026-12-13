@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"log"
+	"strings"
+	"time"
 
 	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
@@ -14,23 +16,95 @@ import (
 // A paused step can own edits that have not been integrated. Only a matching assignment
 // resumes that checkpoint, even when a different case uses the same resident session.
 type caseCheckpoint struct {
-	Step    string `json:"step"`
-	Seat    string `json:"seat"`
-	Session string `json:"session"`
-	Repo    string `json:"repo"`
-	Branch  string `json:"branch"`
-	Base    string `json:"base,omitempty"`
-	Head    string `json:"head,omitempty"`
+	Step           string `json:"step"`
+	Seat           string `json:"seat"`
+	Session        string `json:"session"`
+	Repo           string `json:"repo"`
+	Branch         string `json:"branch"`
+	Base           string `json:"base,omitempty"`
+	Head           string `json:"head,omitempty"`
+	WorktreeClosed bool   `json:"worktree_closed,omitempty"`
 }
 
-func (k caseCheckpoint) record(ctx context.Context, s *Service, c *caseflow.Case, cell port.Cell) error {
-	k.Head, k.Base = cell.HeadSHA, cell.BaseSHA
+func (k *caseCheckpoint) record(ctx context.Context, s *Service, c *caseflow.Case, cell port.Cell) error {
+	k.Head, k.Base = strings.TrimSpace(cell.HeadSHA), strings.TrimSpace(cell.BaseSHA)
+	if k.Head == "" {
+		k.WorktreeClosed = false
+	}
 	data, err := json.Marshal(k)
 	if err != nil {
 		return err
 	}
 	_, err = s.store.AppendCase(ctx, c.ID, ledger.Event{Type: ledger.CellCheckpoint, CaseID: c.ID, Zone: c.Zone, Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: data})
 	return err
+}
+
+// checkpointDirtyWorkCell commits any uncommitted edits in a repo-backed work cell and
+// persists a durable ledger.CellCheckpoint before pausing, interrupting, or failing a turn.
+// Using WithoutCancel ensures work is preserved even when the turn context timed out or was cancelled.
+func (s *Service) checkpointDirtyWorkCell(
+	ctx context.Context,
+	c *caseflow.Case,
+	workCell port.Cell,
+	checkpoint *caseCheckpoint,
+	worktreeClosed bool,
+	commitMsg string,
+) (port.Cell, bool) {
+	if !workCell.RepoBacked || s.cells == nil || checkpoint == nil {
+		return workCell, false
+	}
+	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+	defer cancel()
+	cleanEphemeralHarnessBookkeeping(workCell.Path)
+	committedCell, changed, cErr := s.cells.CommitWorkCell(saveCtx, workCell, commitMsg)
+	if cErr != nil {
+		log.Printf("warn: checkpoint commit work cell for %s (%s): %v", c.ID, workCell.Path, cErr)
+		return workCell, false
+	}
+	if !cellHasCommittedChanges(committedCell, changed) || strings.TrimSpace(committedCell.HeadSHA) == "" {
+		return committedCell, false
+	}
+	prevHead := strings.TrimSpace(checkpoint.Head)
+	checkpoint.WorktreeClosed = worktreeClosed || (checkpoint.WorktreeClosed && prevHead != "" && strings.TrimSpace(committedCell.HeadSHA) == prevHead)
+	if err := checkpoint.record(saveCtx, s, c, committedCell); err != nil {
+		log.Printf("warn: record cell checkpoint for %s (%s): %v", c.ID, committedCell.HeadSHA, err)
+	}
+	return committedCell, true
+}
+
+// hasUnintegratedCaseCheckpoint reports whether the case still has any unintegrated
+// ledger.CellCheckpoint with a non-empty Head SHA.
+func (s *Service) hasUnintegratedCaseCheckpoint(ctx context.Context, caseID string) (caseCheckpoint, bool) {
+	evs, err := s.store.ReadCase(ctx, caseID, 0)
+	if err != nil {
+		return caseCheckpoint{}, false
+	}
+	type ckptKey struct {
+		step, seat, session, repo, branch string
+	}
+	latest := make(map[ckptKey]caseCheckpoint)
+	var order []ckptKey
+	for _, ev := range evs {
+		if ev.Type != ledger.CellCheckpoint {
+			continue
+		}
+		var cp caseCheckpoint
+		if err := json.Unmarshal(ev.Data, &cp); err != nil {
+			continue
+		}
+		key := ckptKey{step: cp.Step, seat: cp.Seat, session: cp.Session, repo: cp.Repo, branch: cp.Branch}
+		if _, seen := latest[key]; !seen {
+			order = append(order, key)
+		}
+		latest[key] = cp
+	}
+	for i := len(order) - 1; i >= 0; i-- {
+		cp := latest[order[i]]
+		if strings.TrimSpace(cp.Head) != "" {
+			return cp, true
+		}
+	}
+	return caseCheckpoint{}, false
 }
 
 func (s *Service) acquireCaseWorkspace(ctx context.Context, c *caseflow.Case, seat archetype.Seat, session, step, branch string) (port.Cell, func(), caseCheckpoint, error) {
@@ -79,6 +153,9 @@ func (s *Service) acquireCaseWorkspace(ctx context.Context, c *caseflow.Case, se
 	}
 	if k.Head != "" && err == nil {
 		cell.BaseSHA = k.Base
+		if strings.TrimSpace(cell.HeadSHA) == "" {
+			cell.HeadSHA = k.Head
+		}
 	}
 	return cell, release, k, err
 }

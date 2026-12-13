@@ -281,6 +281,7 @@ func (s *Service) integrateAutonomousCommittedCell(
 		}
 		createdPR, prErr := s.deliverCasePR(ctx, c, seat, sessID, stepID, committedCell, targetBranch, reportText, prConn, prCreator)
 		if prErr != nil {
+			_ = checkpoint.record(context.WithoutCancel(ctx), s, c, committedCell)
 			return autonomousIntegrationResult{escalateMsg: prErr.Error()}
 		}
 		if checkpoint.Head != "" {
@@ -297,11 +298,13 @@ func (s *Service) integrateAutonomousCommittedCell(
 
 	integCell, iErr := s.createRepoIntegrationCell(ctx, seat.RepoID, c.ID, targetBranch)
 	if iErr != nil {
+		_ = checkpoint.record(context.WithoutCancel(ctx), s, c, committedCell)
 		return autonomousIntegrationResult{escalateMsg: fmt.Sprintf("통합 작업공간 생성 오류: %v", iErr)}
 	}
 	mergedHead, mErr := s.cells.MergeIntoIntegration(ctx, integCell, committedCell.HeadSHA, mergeCommitMsg)
 	_ = s.cells.Cleanup(ctx, integCell)
 	if mErr != nil {
+		_ = checkpoint.record(context.WithoutCancel(ctx), s, c, committedCell)
 		return autonomousIntegrationResult{escalateMsg: fmt.Sprintf("브랜치 병합 충돌 또는 오류: %v", mErr)}
 	}
 	if needStepTests {
@@ -315,6 +318,7 @@ func (s *Service) integrateAutonomousCommittedCell(
 		}
 	}
 	if aErr := s.advanceRepoBranch(ctx, seat.RepoID, targetBranch, mergedHead); aErr != nil {
+		_ = checkpoint.record(context.WithoutCancel(ctx), s, c, committedCell)
 		return autonomousIntegrationResult{escalateMsg: fmt.Sprintf("대상 브랜치(%s) 반영 오류: %v", targetBranch, aErr)}
 	}
 	if checkpoint.Head != "" {
