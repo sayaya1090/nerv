@@ -435,6 +435,10 @@ type nativeUpdate struct {
 	}
 	Item struct {
 		Type, Text, Phase, Command, Name, Tool, Server string
+		Status, Error, Output                          string
+		AggregatedOutput                               string `json:"aggregated_output"`
+		ExitCode                                       *int   `json:"exit_code"`
+		ExitCodeCamel                                  *int   `json:"exitCode"`
 		Arguments                                      json.RawMessage
 	}
 	TokenUsage struct {
@@ -690,7 +694,36 @@ func (r *nativeRPC) turn(ctx, lifetime context.Context, harness, id string, args
 					}
 				}
 			case "item/completed":
-				if ev.Item.Type == "agentMessage" && ev.Item.Text != "" {
+				exitCode := 0
+				if ev.Item.ExitCode != nil {
+					exitCode = *ev.Item.ExitCode
+				} else if ev.Item.ExitCodeCamel != nil {
+					exitCode = *ev.Item.ExitCodeCamel
+				}
+				stLower := strings.ToLower(strings.TrimSpace(ev.Item.Status))
+				if exitCode != 0 || stLower == "failed" || stLower == "error" || strings.TrimSpace(ev.Item.Error) != "" {
+					name := strings.TrimSpace(ev.Item.Command)
+					if name == "" {
+						name = strings.TrimSpace(ev.Item.Tool)
+					}
+					if name == "" {
+						name = strings.TrimSpace(ev.Item.Name)
+					}
+					if name == "" {
+						name = strings.TrimSpace(ev.Item.Type)
+					}
+					detail := strings.TrimSpace(ev.Item.Error)
+					if detail == "" {
+						detail = strings.TrimSpace(ev.Item.AggregatedOutput)
+					}
+					if detail == "" {
+						detail = strings.TrimSpace(ev.Item.Output)
+					}
+					if detail == "" {
+						detail = strings.TrimSpace(ev.Item.Text)
+					}
+					emit(formatToolFailLine(name, exitCode, detail) + "\n")
+				} else if ev.Item.Type == "agentMessage" && ev.Item.Text != "" {
 					out.Text = zone.RedactSecrets(ev.Item.Text, secrets...)
 				}
 			case "thread/tokenUsage/updated":
