@@ -24,6 +24,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Consumer;
 
 import static dev.sayaya.nerv.components.View.*;
 
@@ -31,7 +32,7 @@ public class Inbox implements EntryPoint {
     // Expire client-cached tokens 10 minutes before the server's 2-hour TTL so operators can re-mint seamlessly.
     private static final double EVIDENCE_TOKEN_MAX_AGE_MS = 110.0 * 60.0 * 1000.0;
 
-    private final Set<String> expandedEvidenceGates = new HashSet<>();
+    private final Set<String> collapsedEvidenceGates = new HashSet<>();
     private final Set<String> failedEvidenceGates = new HashSet<>();
     private final Map<String, String> evidenceTokens = new HashMap<>();
     private final Map<String, Double> evidenceTokenMintedAtMs = new HashMap<>();
@@ -65,13 +66,13 @@ public class Inbox implements EntryPoint {
         if ("*".equals(cardKey)) {
             evidenceTokens.clear();
             evidenceTokenMintedAtMs.clear();
-            expandedEvidenceGates.clear();
+            collapsedEvidenceGates.clear();
             failedEvidenceGates.clear();
             return;
         }
         evidenceTokens.remove(cardKey);
         evidenceTokenMintedAtMs.remove(cardKey);
-        expandedEvidenceGates.remove(cardKey);
+        collapsedEvidenceGates.remove(cardKey);
         failedEvidenceGates.remove(cardKey);
     }
 
@@ -94,7 +95,7 @@ public class Inbox implements EntryPoint {
         }
         evidenceTokens.keySet().retainAll(activeKeys);
         evidenceTokenMintedAtMs.keySet().retainAll(activeKeys);
-        expandedEvidenceGates.retainAll(activeKeys);
+        collapsedEvidenceGates.retainAll(activeKeys);
         failedEvidenceGates.retainAll(activeKeys);
         expandedInquiries.retainAll(activeKeys);
         draftQuestions.keySet().retainAll(activeKeys);
@@ -304,7 +305,8 @@ public class Inbox implements EntryPoint {
         }
 
         // High-risk unresolved approvals require a server-issued one-time `evidence_token` minted by
-        // `POST /api/decisions/evidence` when the manager opens `<details class="evidence-gate">`.
+        // `POST /api/decisions/evidence`. Keep `<details class="evidence-gate">` open by default so
+        // operators see the evidence immediately, keep approval buttons enabled, and auto-mint on click.
         boolean freshTok = hasFreshToken(cardKey);
         if (!freshTok) {
             evidenceTokens.remove(cardKey);
@@ -314,56 +316,66 @@ public class Inbox implements EntryPoint {
         boolean[] requesting = new boolean[]{false};
         List<HTMLElement> gatedApprovalButtons = new ArrayList<>();
         HTMLDetailsElement[] evGateHolder = new HTMLDetailsElement[]{null};
-        Runnable[] mintRunner = new Runnable[]{null};
+        Element[] gateIconHolder = new Element[]{null};
+        HTMLElement[] gateTextHolder = new HTMLElement[]{null};
 
         List<JSONValue> evItems = values(row, "tried_and_evidence");
+        Consumer<Runnable> requestTokenAndThen = onReady -> {
+            if (requesting[0]) return;
+            requesting[0] = true;
+            tokenReady[0] = false;
+            failedEvidenceGates.remove(cardKey);
+            for (HTMLElement b : gatedApprovalButtons) b.setAttribute("disabled", "");
+            if (gateIconHolder[0] != null) Icons.update(gateIconHolder[0], Icons.ARROWS_ROTATE);
+            if (gateTextHolder[0] != null) {
+                gateTextHolder[0].textContent = Labels.t("inbox.s014", "검증 근거 확인 중 - 일회용 승인 토큰 발급 요청…");
+            }
+            Host.inspectEvidence(caseId, id, tok -> {
+                requesting[0] = false;
+                for (HTMLElement b : gatedApprovalButtons) b.removeAttribute("disabled");
+                if (tok == null || tok.isEmpty()) {
+                    tokenReady[0] = false;
+                    failedEvidenceGates.add(cardKey);
+                    if (gateIconHolder[0] != null) Icons.update(gateIconHolder[0], Icons.TRIANGLE_EXCLAMATION_SOLID);
+                    if (gateTextHolder[0] != null) {
+                        gateTextHolder[0].textContent = Labels.t("inbox.s015", "승인 토큰 발급 실패 — 다시 눌러 재시도 (") + evItems.size() + Labels.t("inbox.s012", "건)");
+                    }
+                    return;
+                }
+                failedEvidenceGates.remove(cardKey);
+                evidenceTokens.put(cardKey, tok);
+                evidenceTokenMintedAtMs.put(cardKey, JsDate.now());
+                tokenReady[0] = true;
+                if (gateIconHolder[0] != null) Icons.update(gateIconHolder[0], Icons.SHIELD_CHECK_SOLID);
+                if (gateTextHolder[0] != null) {
+                    gateTextHolder[0].textContent = Labels.t("inbox.s011", "검증 근거 열람 완료 - 일회용 승인 토큰 발급됨 (") + evItems.size() + Labels.t("inbox.s012", "건)");
+                }
+                if (onReady != null) onReady.run();
+            });
+        };
+
         if (highRisk && !alreadyResolved && !evItems.isEmpty()) {
             HTMLDetailsElement evGate = (HTMLDetailsElement) DomGlobal.document.createElement("details");
             evGateHolder[0] = evGate;
             evGate.className = "doc-reader evidence-gate";
-            boolean wasExpanded = expandedEvidenceGates.contains(cardKey);
+            boolean defaultOpen = !collapsedEvidenceGates.contains(cardKey);
             boolean hadFailedMint = failedEvidenceGates.contains(cardKey) && !tokenReady[0];
-            if (wasExpanded) evGate.open = true;
+            if (defaultOpen) evGate.open = true;
             HTMLElement gateSummary = add(evGate, "summary", "");
             Element gateIcon = Icons.inline(gateSummary,
-                    tokenReady[0] ? Icons.SHIELD_CHECK_SOLID : (hadFailedMint ? Icons.TRIANGLE_EXCLAMATION_SOLID : Icons.LOCK));
+                    tokenReady[0] ? Icons.SHIELD_CHECK_SOLID : (hadFailedMint ? Icons.TRIANGLE_EXCLAMATION_SOLID : Icons.SHIELD_CHECK));
+            gateIconHolder[0] = gateIcon;
             HTMLElement gateText = add(gateSummary, "span",
                     tokenReady[0]
                             ? Labels.t("inbox.s011", "검증 근거 열람 완료 - 일회용 승인 토큰 발급됨 (") + evItems.size() + Labels.t("inbox.s012", "건)")
                             : (hadFailedMint
                                     ? Labels.t("inbox.s015", "승인 토큰 발급 실패 — 다시 눌러 재시도 (") + evItems.size() + Labels.t("inbox.s012", "건)")
-                                    : Labels.t("inbox.s013", "고위험 결정 — 승인 전 검증 근거 열람 필수 (") + evItems.size() + Labels.t("inbox.s012", "건)")));
+                                    : Labels.t("inbox.s013", "고위험 결정 — 검증 근거 (승인 시 일회용 토큰 자동 발급, ") + evItems.size() + Labels.t("inbox.s012", "건)")));
+            gateTextHolder[0] = gateText;
             for (JSONValue item : evItems) {
                 String line = humanizeEvidenceLine(item.isString().stringValue());
                 if (!line.isEmpty()) add(evGate, "blockquote", line);
             }
-            Runnable requestNewToken = () -> {
-                if (requesting[0]) return;
-                requesting[0] = true;
-                tokenReady[0] = false;
-                failedEvidenceGates.remove(cardKey);
-                for (HTMLElement b : gatedApprovalButtons) b.setAttribute("disabled", "");
-                Icons.update(gateIcon, Icons.ARROWS_ROTATE);
-                gateText.textContent = Labels.t("inbox.s014", "검증 근거 확인 중 - 일회용 승인 토큰 발급 요청…");
-                Host.inspectEvidence(caseId, id, tok -> {
-                    requesting[0] = false;
-                    if (tok == null || tok.isEmpty()) {
-                        tokenReady[0] = false;
-                        failedEvidenceGates.add(cardKey);
-                        Icons.update(gateIcon, Icons.TRIANGLE_EXCLAMATION_SOLID);
-                        gateText.textContent = Labels.t("inbox.s015", "승인 토큰 발급 실패 — 다시 눌러 재시도 (") + evItems.size() + Labels.t("inbox.s012", "건)");
-                        return;
-                    }
-                    failedEvidenceGates.remove(cardKey);
-                    evidenceTokens.put(cardKey, tok);
-                    evidenceTokenMintedAtMs.put(cardKey, JsDate.now());
-                    tokenReady[0] = true;
-                    Icons.update(gateIcon, Icons.SHIELD_CHECK_SOLID);
-                    gateText.textContent = Labels.t("inbox.s011", "검증 근거 열람 완료 - 일회용 승인 토큰 발급됨 (") + evItems.size() + Labels.t("inbox.s012", "건)");
-                    for (HTMLElement b : gatedApprovalButtons) b.removeAttribute("disabled");
-                });
-            };
-            mintRunner[0] = requestNewToken;
 
             HTMLElement reissueBtn = add(evGate, "md-outlined-button", Labels.t("inbox.s016", "일회용 승인 토큰 재발급"));
             reissueBtn.className = "reissue-token";
@@ -372,28 +384,21 @@ public class Inbox implements EntryPoint {
                 evidenceTokens.remove(cardKey);
                 evidenceTokenMintedAtMs.remove(cardKey);
                 failedEvidenceGates.remove(cardKey);
-                requestNewToken.run();
+                requestTokenAndThen.accept(null);
             });
 
-            boolean[] ignoreInitialToggle = new boolean[]{wasExpanded};
+            boolean[] ignoreInitialToggle = new boolean[]{defaultOpen};
             evGate.addEventListener("toggle", evt -> {
                 if (ignoreInitialToggle[0]) {
                     ignoreInitialToggle[0] = false;
                     if (evGate.open) return;
                 }
                 if (evGate.open) {
-                    expandedEvidenceGates.add(cardKey);
-                    if (!hasFreshToken(cardKey)) {
-                        requestNewToken.run();
-                    }
+                    collapsedEvidenceGates.remove(cardKey);
                 } else {
-                    expandedEvidenceGates.remove(cardKey);
-                    failedEvidenceGates.remove(cardKey);
+                    collapsedEvidenceGates.add(cardKey);
                 }
             });
-            if (wasExpanded && !tokenReady[0] && !hadFailedMint) {
-                requestNewToken.run();
-            }
             c.appendChild(evGate);
         } else {
             for (JSONValue item : evItems) {
@@ -491,16 +496,20 @@ public class Inbox implements EntryPoint {
             }
             if (highRisk && isApproval && !alreadyResolved) {
                 gatedApprovalButtons.add(btn);
-                if (!tokenReady[0]) {
-                    btn.setAttribute("disabled", "");
-                }
             }
             boolean quickConfirm = ("case_propose".equals(kind) && ("admit_case".equals(key) || key.startsWith("merge_case:")))
                     || ("agent_clarify".equals(kind) && ("resume_autonomous".equals(key) || "complete_without_changes".equals(key)));
             btn.addEventListener("click", evt -> {
-                if (highRisk && isApproval && !alreadyResolved && !hasFreshToken(cardKey)) {
-                    if (evGateHolder[0] != null) evGateHolder[0].open = true;
-                    if (mintRunner[0] != null) mintRunner[0].run();
+                if (highRisk && isApproval && !alreadyResolved) {
+                    String confirmLabel = buildHighRiskConfirmLabel(label, str(row, "ref_id"), evItems);
+                    Runnable openConfirm = () -> Host.resolve(caseId, id, key, confirmLabel, snapshot, evidenceTokens.getOrDefault(cardKey, ""));
+                    if (!hasFreshToken(cardKey)) {
+                        if (evGateHolder[0] != null) evGateHolder[0].open = true;
+                        collapsedEvidenceGates.remove(cardKey);
+                        requestTokenAndThen.accept(openConfirm);
+                        return;
+                    }
+                    openConfirm.run();
                     return;
                 }
                 if (quickConfirm) {
@@ -534,6 +543,26 @@ public class Inbox implements EntryPoint {
                 }
             }
         }
+    }
+
+    private String buildHighRiskConfirmLabel(String label, String refId, List<JSONValue> evItems) {
+        StringBuilder sb = new StringBuilder(label != null ? label : "");
+        if (refId != null && !refId.trim().isEmpty()) {
+            sb.append("\n").append(Labels.t("inbox.s004", "검토 대상")).append(": ").append(refId.trim());
+        }
+        int shown = 0;
+        if (evItems != null) {
+            for (JSONValue item : evItems) {
+                if (item == null || item.isString() == null) continue;
+                String line = humanizeEvidenceLine(item.isString().stringValue()).trim();
+                if (line.isEmpty()) continue;
+                if (shown == 0) sb.append("\n");
+                sb.append("\n• ").append(line);
+                shown++;
+                if (shown >= 4) break;
+            }
+        }
+        return sb.toString();
     }
 
     private void renderManualDirectiveBox(
