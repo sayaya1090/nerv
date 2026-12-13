@@ -1261,6 +1261,7 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 		}
 
 		if ctx.Err() != nil || (execErr != nil && execCtx.Err() != nil) {
+			interruptedWorktreeClosed := s.runWorktreeClosed(runID)
 			_ = s.RecordCaseAgentOutput(c.Zone, CaseAgentOutputEntry{
 				RunID:          runID,
 				CaseID:         c.ID,
@@ -1280,6 +1281,7 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 				DurationMS:     time.Since(start).Milliseconds(),
 			})
 			finishRun()
+			workCell, _ = s.checkpointDirtyWorkCell(ctx, c, workCell, &checkpoint, interruptedWorktreeClosed, fmt.Sprintf("nerv(%s): checkpoint %s", c.ID, compactOneLineTitle(c.Goal, 56)))
 			if ctx.Err() == nil {
 				return AutonomousSolveResult{}, fmt.Errorf("%w: %v", ErrManagerInterrupted, execErr)
 			}
@@ -1337,16 +1339,21 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 		if fresh, err := s.LoadCase(ctx, c.ID); err != nil {
 			return AutonomousSolveResult{}, err
 		} else if fresh.Aborted || hasUnresolvedBlockingDecision(fresh) {
+			if !fresh.Aborted {
+				workCell, _ = s.checkpointDirtyWorkCell(ctx, c, workCell, &checkpoint, turnWorktreeClosed, fmt.Sprintf("nerv(%s): checkpoint %s", c.ID, compactOneLineTitle(c.Goal, 56)))
+			}
 			return AutonomousSolveResult{CaseID: c.ID, SeatID: seat.SeatID, SessionID: sessID, Mode: "execute", Output: out.Text, ResultingHillState: fresh.State, Steps: s.ListCaseSteps(c.ID, c.Zone, c.Zone)}, nil
 		}
 		if execErr != nil {
 			if errors.Is(execErr, errCaseTimeExhausted) {
+				workCell, _ = s.checkpointDirtyWorkCell(ctx, c, workCell, &checkpoint, turnWorktreeClosed, fmt.Sprintf("nerv(%s): checkpoint %s", c.ID, compactOneLineTitle(c.Goal, 56)))
 				return s.pauseForCaseTime(ctx, c, seat.SeatID, sessID, maxMin)
 			}
 			if !retried && seat.Delegate == "agy" && strings.Contains(execErr.Error(), "oauth2: token expired") {
 				retried = true
 				continue
 			}
+			workCell, _ = s.checkpointDirtyWorkCell(ctx, c, workCell, &checkpoint, turnWorktreeClosed, fmt.Sprintf("nerv(%s): checkpoint %s", c.ID, compactOneLineTitle(c.Goal, 56)))
 			return s.escalateAutonomousSolveFailure(ctx, c, seat, sessID, minutesElapsed, fmt.Sprintf("에이전트 실행 오류: %v", execErr))
 		}
 
@@ -1359,11 +1366,11 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 		incompleteReason = ""
 		todoOnlyIncomplete := false
 		combinedReport := combineTurnReports(priorTurnReport, excerptText)
-		assessTurn := func(hasChanges bool) {
+		assessTurn := func(hasChanges, worktreeClosed bool) {
 			if !waiting {
 				steps := s.ListCaseSteps(c.ID, c.Zone, c.Zone)
 				waiting, incompleteReason = s.assessCaseTurn(ctx, c, directPrompt, combinedReport, steps, hasChanges, completionWorkflowContext{
-					WorktreeClosed: turnWorktreeClosed,
+					WorktreeClosed: worktreeClosed,
 					AutoPREnabled:  usePR,
 				}, &out)
 				if !waiting && incompleteReason == "" {
@@ -1375,7 +1382,7 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 			}
 		}
 		if !workCell.RepoBacked {
-			assessTurn(false)
+			assessTurn(false, turnWorktreeClosed)
 		}
 		if workCell.RepoBacked {
 			cleanEphemeralHarnessBookkeeping(workCell.Path)
@@ -1384,8 +1391,10 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 				return s.escalateAutonomousSolveFailure(ctx, c, seat, sessID, minutesElapsed, fmt.Sprintf("작업공간 커밋 오류: %v", cErr))
 			}
 			hasChanges := cellHasCommittedChanges(committedCell, changed)
-			assessTurn(hasChanges)
-			if (waiting || incompleteReason != "") && changed {
+			effectiveWorktreeClosed := turnWorktreeClosed || (checkpoint.WorktreeClosed && strings.TrimSpace(checkpoint.Head) != "" && strings.TrimSpace(committedCell.HeadSHA) == strings.TrimSpace(checkpoint.Head))
+			assessTurn(hasChanges, effectiveWorktreeClosed)
+			if (waiting || incompleteReason != "") && hasChanges {
+				checkpoint.WorktreeClosed = effectiveWorktreeClosed
 				if err := checkpoint.record(ctx, s, c, committedCell); err != nil {
 					return AutonomousSolveResult{}, err
 				}
@@ -1429,6 +1438,15 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 	}
 	if mergeSHA == "" && strings.TrimSpace(excerptText) == "" {
 		return s.incompleteCaseTurn(ctx, c, seat.SeatID, sessID, minutesElapsed, "최종 답변 또는 브랜치 변경이 필요합니다", out.Text)
+	}
+	if strings.TrimSpace(mergeSHA) == "" && strings.TrimSpace(prURL) == "" {
+		if unintegrated, hasPending := s.hasUnintegratedCaseCheckpoint(ctx, c.ID); hasPending || strings.TrimSpace(checkpoint.Head) != "" {
+			headRef := strings.TrimSpace(checkpoint.Head)
+			if headRef == "" {
+				headRef = strings.TrimSpace(unintegrated.Head)
+			}
+			return s.escalateAutonomousSolveFailure(ctx, c, seat, sessID, minutesElapsed, fmt.Sprintf("미통합 작업 체크포인트(%s)가 남아 있어 verified 전이를 차단했습니다 — 재시도하여 브랜치 통합 또는 PR 생성을 완료해 주세요", shortSHA(headRef)))
+		}
 	}
 	return s.completeAutonomousVerified(ctx, c, seat.SeatID, sessID, minutesElapsed, out.Text, mergeSHA, prURL, "autonomous seat execution completed")
 }
@@ -1947,6 +1965,9 @@ func (s *Service) solveCaseBySteps(
 				return escRes, fmt.Errorf("protected cell paths tampered during step %s: %v", workingSteps[i].StepID, tampered)
 			}
 			if ctx.Err() != nil {
+				if canWrite && workCell.RepoBacked {
+					workCell, _ = s.checkpointDirtyWorkCell(ctx, c, workCell, &checkpoint, stepWorktreeClosed, fmt.Sprintf("nerv(%s/%s): checkpoint %s", c.ID, workingSteps[i].StepID, compactOneLineTitle(workingSteps[i].Title, 48)))
+				}
 				release()
 				bgCtx, bgCancel := context.WithTimeout(context.Background(), 3*time.Second)
 				defer bgCancel()
@@ -1957,6 +1978,9 @@ func (s *Service) solveCaseBySteps(
 				release()
 				return AutonomousSolveResult{}, err
 			} else if fresh.Aborted || hasUnresolvedBlockingDecision(fresh) {
+				if !fresh.Aborted && canWrite && workCell.RepoBacked {
+					workCell, _ = s.checkpointDirtyWorkCell(ctx, c, workCell, &checkpoint, stepWorktreeClosed, fmt.Sprintf("nerv(%s/%s): checkpoint %s", c.ID, workingSteps[i].StepID, compactOneLineTitle(workingSteps[i].Title, 48)))
+				}
 				release()
 				return AutonomousSolveResult{CaseID: c.ID, SeatID: stepSeatID, SessionID: stepSessID, Mode: "execute", Output: out.Text, ResultingHillState: fresh.State, Steps: s.ListCaseSteps(c.ID, c.Zone, c.Zone)}, nil
 			}
@@ -1965,6 +1989,9 @@ func (s *Service) solveCaseBySteps(
 				break
 			}
 			if execErr != nil {
+				if canWrite && workCell.RepoBacked {
+					workCell, _ = s.checkpointDirtyWorkCell(ctx, c, workCell, &checkpoint, stepWorktreeClosed, fmt.Sprintf("nerv(%s/%s): checkpoint %s", c.ID, workingSteps[i].StepID, compactOneLineTitle(workingSteps[i].Title, 48)))
+				}
 				release()
 				if interrupted {
 					return AutonomousSolveResult{}, fmt.Errorf("%w: %v", ErrManagerInterrupted, execErr)
@@ -1991,10 +2018,10 @@ func (s *Service) solveCaseBySteps(
 
 		waiting := out.NeedsUserInput
 		var incompleteReason string
-		assessTurn := func(changed bool) {
+		assessTurn := func(changed, worktreeClosed bool) {
 			if !waiting {
 				waiting, incompleteReason = s.assessCaseTurn(ctx, c, stepPrompt, excerptText, workingSteps[i:i+1], changed, completionWorkflowContext{
-					WorktreeClosed: stepWorktreeClosed,
+					WorktreeClosed: worktreeClosed,
 					AutoPREnabled:  stepUsePR,
 				}, &out)
 				if !waiting && incompleteReason == "" {
@@ -2012,7 +2039,7 @@ func (s *Service) solveCaseBySteps(
 			folderChanged = after != folderBefore
 		}
 		if !(canWrite && workCell.RepoBacked) {
-			assessTurn(folderChanged)
+			assessTurn(folderChanged, stepWorktreeClosed)
 			if stepSeat.Folder != "" && !waiting && incompleteReason == "" && (condition == "go-test" || condition == "change+go-test") {
 				if err := s.runStepTests(ctx, workCell, workingSteps[i].StepID); err != nil {
 					incompleteReason = err.Error()
@@ -2030,8 +2057,10 @@ func (s *Service) solveCaseBySteps(
 				return s.escalateAutonomousSolveFailure(ctx, c, stepSeat, stepSessID, totalMinutes, fmt.Sprintf("작업공간 커밋 오류: %v", cErr))
 			}
 			hasChanges := cellHasCommittedChanges(committedCell, changed)
-			assessTurn(hasChanges)
-			if (waiting || incompleteReason != "") && changed {
+			effectiveWorktreeClosed := stepWorktreeClosed || (checkpoint.WorktreeClosed && strings.TrimSpace(checkpoint.Head) != "" && strings.TrimSpace(committedCell.HeadSHA) == strings.TrimSpace(checkpoint.Head))
+			assessTurn(hasChanges, effectiveWorktreeClosed)
+			if (waiting || incompleteReason != "") && hasChanges {
+				checkpoint.WorktreeClosed = effectiveWorktreeClosed
 				if err := checkpoint.record(ctx, s, c, committedCell); err != nil {
 					release()
 					return AutonomousSolveResult{}, err
@@ -2093,6 +2122,11 @@ func (s *Service) solveCaseBySteps(
 		}
 	}
 
+	if strings.TrimSpace(lastMergeSHA) == "" && strings.TrimSpace(lastPRURL) == "" {
+		if unintegrated, hasPending := s.hasUnintegratedCaseCheckpoint(ctx, c.ID); hasPending {
+			return s.escalateAutonomousSolveFailure(ctx, c, archetype.Seat{SeatID: lastSeatID}, lastSessID, totalMinutes, fmt.Sprintf("미통합 작업 체크포인트(%s)가 남아 있어 verified 전이를 차단했습니다 — 재시도하여 브랜치 통합 또는 PR 생성을 완료해 주세요", shortSHA(unintegrated.Head)))
+		}
+	}
 	return s.completeAutonomousVerified(ctx, c, lastSeatID, lastSessID, totalMinutes, strings.Join(outputs, "\n\n"), lastMergeSHA, lastPRURL, "multi-seat step execution completed")
 }
 
