@@ -68,6 +68,13 @@
         setDockIconBtn(stopBtn, msg._stopping ? "stopping" : "stop", stopLabel, stopLabel);
         stopBtn.onclick = () => stopDockMessage(dockSeatId, msg);
         headActions.append(stopBtn);
+        if (msg.compacting) {
+          const compactBadge = document.createElement("span");
+          compactBadge.className = "dock-compacting-badge";
+          compactBadge.textContent = "↯ " + t("dock.compacting", "컨텍스트 압축 중");
+          if (msg.compactionNote) compactBadge.title = msg.compactionNote;
+          head.append(compactBadge);
+        }
         head.append(headActions);
       }
 
@@ -196,6 +203,14 @@
             appendThinkingBlock(item, blk.text);
           } else if (blk.kind === "tool") {
             appendToolCallsBlock(item, blk.lines);
+          } else if (blk.kind === "compaction") {
+            const row = document.createElement("div");
+            row.className = "dock-compaction-row" + (blk.active ? " is-active" : "");
+            const label = blk.active
+              ? t("dock.compacting", "컨텍스트 압축 중")
+              : t("dock.compacted", "컨텍스트 압축 완료");
+            row.textContent = blk.detail ? `↯ ${label} (${blk.detail})` : `↯ ${label}`;
+            item.append(row);
           } else if (blk.kind === "text" && blk.text) {
             const segBody = document.createElement("div");
             segBody.className = "dock-msg-body";
