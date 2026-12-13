@@ -34,6 +34,7 @@ import static dev.sayaya.nerv.components.View.*;
 
 final class ReleasePipelineGraph {
     final Releases host;
+    private String lastDetailStage = "";
 
     ReleasePipelineGraph(Releases host) {
         this.host = host;
@@ -932,7 +933,9 @@ final class ReleasePipelineGraph {
             JSONObject selProj = stageById.get(host.selectedGraphStage);
             List<JSONObject> selRows = stageReleases.get(host.selectedGraphStage);
             HTMLElement detailBox = add(detailHost, "div", "");
-            detailBox.className = "rel-pipe-detail";
+            boolean stageChanged = !lastDetailStage.isEmpty() && !lastDetailStage.equals(host.selectedGraphStage);
+            lastDetailStage = host.selectedGraphStage;
+            detailBox.className = stageChanged ? "rel-pipe-detail is-entering" : "rel-pipe-detail";
 
             HTMLElement detailHead = add(detailBox, "div", "");
             detailHead.className = "rel-pipe-detail-head";

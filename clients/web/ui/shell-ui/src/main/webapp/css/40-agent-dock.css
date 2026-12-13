@@ -237,10 +237,7 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
     transform: none;
   }
 }
-.dock-msg,
-.dock-fold,
-.dock-subagent-row,
-.dock-compaction-row {
+.dock-msg.is-entering {
   animation: dock-item-enter 160ms cubic-bezier(0.2, 0, 0, 1) backwards;
 }
 .dock-drawer.expanded {
@@ -259,10 +256,7 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
   .dock-drawer,
   .dock-drawer.is-opening,
   .dock-drawer.is-closing,
-  .dock-msg,
-  .dock-fold,
-  .dock-subagent-row,
-  .dock-compaction-row,
+  .dock-msg.is-entering,
   body.dock-side-right:not(.dock-collapsed) .desk {
     transition: none !important;
     animation: none !important;
