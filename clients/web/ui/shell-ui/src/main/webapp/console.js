@@ -4166,6 +4166,38 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     }, DOCK_CLOSE_ANIM_MS);
   }
 
+  function isDockOverlayCoveringViewport() {
+    if (!dockOpen) return false;
+    const dock = $("agent-dock");
+    const drawer = $("dock-drawer");
+    if (!dock || !drawer || drawer.hidden || drawer.classList.contains("is-closing")) return false;
+    const isNarrowViewport = Boolean(window.matchMedia && window.matchMedia("(max-width: 960px)").matches);
+    const isSideDockedDesktop = dock.classList.contains("pos-right") && !isNarrowViewport;
+    return !isSideDockedDesktop;
+  }
+
+  async function collapseOverlayDockForGuide() {
+    if (!isDockOverlayCoveringViewport()) return false;
+    setDockDrawerOpen(false);
+    if (!dockPrefersReducedMotion()) {
+      await new Promise(r => setTimeout(r, DOCK_CLOSE_ANIM_MS + 20));
+    }
+    return true;
+  }
+
+  function restoreDockAfterGuide() {
+    if (dockOpen) return;
+    const active = document.activeElement;
+    const tag = String(active?.tagName || "").toUpperCase();
+    const editingForm = Boolean(active && (
+      tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" ||
+      tag === "MD-OUTLINED-TEXT-FIELD" || tag === "MD-FILLED-TEXT-FIELD" ||
+      tag === "MD-OUTLINED-SELECT" || active.isContentEditable
+    ));
+    if (editingForm) return;
+    setDockDrawerOpen(true);
+  }
+
   let dockPinnedToBottom = true;
   let dockScrollRaf = 0;
   let dockSuppressScrollSync = 0;
@@ -5068,8 +5100,15 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     let totalMissed = 0;
     let hasFollowupFeedback = false;
     const attentionTotal = commands.filter(c => c && c.type === "attention" && (c.style || "coachmark") !== "pulse").length;
+    const hasVisualGuideCmd = commands.some(c => c && (c.type === "fill" || c.type === "attention" || c.type === "highlight" || c.type === "scroll"));
+    const hasFillCmd = commands.some(c => c && c.type === "fill");
+    let dockAutoCollapsed = false;
     let attentionIdx = 0;
     try {
+    if (hasVisualGuideCmd) {
+      dockAutoCollapsed = await collapseOverlayDockForGuide();
+      if (mySeq !== dockGuideSeq) return;
+    }
     for (let i = 0; i < commands.length; i++) {
       if (mySeq !== dockGuideSeq) return;
       const cmd = commands[i];
@@ -5186,6 +5225,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     } finally {
       if (mySeq === dockGuideSeq) {
         dockGuideExecuting = false;
+        if (dockAutoCollapsed && !hasFillCmd && totalFilled === 0) {
+          restoreDockAfterGuide();
+        }
       }
     }
   }

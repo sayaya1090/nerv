@@ -607,8 +607,15 @@
     let totalMissed = 0;
     let hasFollowupFeedback = false;
     const attentionTotal = commands.filter(c => c && c.type === "attention" && (c.style || "coachmark") !== "pulse").length;
+    const hasVisualGuideCmd = commands.some(c => c && (c.type === "fill" || c.type === "attention" || c.type === "highlight" || c.type === "scroll"));
+    const hasFillCmd = commands.some(c => c && c.type === "fill");
+    let dockAutoCollapsed = false;
     let attentionIdx = 0;
     try {
+    if (hasVisualGuideCmd) {
+      dockAutoCollapsed = await collapseOverlayDockForGuide();
+      if (mySeq !== dockGuideSeq) return;
+    }
     for (let i = 0; i < commands.length; i++) {
       if (mySeq !== dockGuideSeq) return;
       const cmd = commands[i];
@@ -725,6 +732,9 @@
     } finally {
       if (mySeq === dockGuideSeq) {
         dockGuideExecuting = false;
+        if (dockAutoCollapsed && !hasFillCmd && totalFilled === 0) {
+          restoreDockAfterGuide();
+        }
       }
     }
   }
