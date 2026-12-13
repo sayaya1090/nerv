@@ -83,5 +83,16 @@
   "remote.a2aTaskId": "A2A Task ID",
   "inbox.agent": "Assigned seat",
   "inbox.selectChoice": "Select",
-  "inbox.s066": "Protected path write exception"
+  "inbox.s066": "Protected path write exception",
+  "inbox.ctx.title": "Decision Context Brief",
+  "inbox.ctx.viewReleases": "Open releases",
+  "inbox.ctx.candidate": "Candidate SHA",
+  "inbox.ctx.rollback": "Rollback ref",
+  "inbox.ctx.stages": "Stage gates",
+  "inbox.ctx.includedCases": "Included cases",
+  "inbox.ctx.protectedPaths": "Protected paths",
+  "inbox.ctx.background": "Case background",
+  "inbox.ctx.todos": "Work progress",
+  "inbox.ctx.prs": "Linked PRs",
+  "inbox.ctx.latest": "Latest agent summary"
 }
