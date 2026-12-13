@@ -4525,7 +4525,7 @@ blockquote { background: var(--md-sys-color-surface-container); border-left-colo
 }
 @keyframes nerv-details-open {
   from { opacity: 0; transform: translateY(-6px); }
-  to { opacity: 1; transform: translateY(0); }
+  to { opacity: 1; transform: none; }
 }
 @keyframes nerv-dialog-in {
   from { opacity: 0; transform: scale(0.94) translateY(8px); }
@@ -4645,7 +4645,7 @@ details.doc-reader[open] > pre,
 details.doc-reader[open] > .doc-reader-body,
 details.evidence-gate[open] > blockquote,
 details.inquiry-collapse[open] > .inquiry-thread {
-  animation: nerv-details-open 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: nerv-details-open 200ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 #confirm[open] {
   animation: nerv-dialog-in 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
@@ -9193,10 +9193,10 @@ md-icon-button.rel-step-del {
 }
 @keyframes rel-pipe-detail-enter {
   from { opacity: 0; transform: translateY(6px); }
-  to { opacity: 1; transform: translateY(0); }
+  to { opacity: 1; transform: none; }
 }
 .rel-pipe-detail {
-  animation: rel-pipe-detail-enter 180ms cubic-bezier(0.2, 0, 0, 1) both;
+  animation: rel-pipe-detail-enter 180ms cubic-bezier(0.2, 0, 0, 1) backwards;
 }
 @keyframes nerv-badge-pop {
   0% { transform: scale(1); }
@@ -9207,7 +9207,7 @@ md-icon-button.rel-step-del {
   animation: nerv-badge-pop 220ms cubic-bezier(0.2, 0, 0, 1);
 }
 details[open] > :not(summary) {
-  animation: nerv-details-open 180ms cubic-bezier(0.2, 0, 0, 1) both;
+  animation: nerv-details-open 180ms cubic-bezier(0.2, 0, 0, 1) backwards;
 }
 @media (prefers-reduced-motion: reduce) {
   .rel-pipe-stage,
@@ -9458,14 +9458,14 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
   }
   to {
     opacity: 1;
-    transform: translateY(0);
+    transform: none;
   }
 }
 .dock-msg,
 .dock-fold,
 .dock-subagent-row,
 .dock-compaction-row {
-  animation: dock-item-enter 160ms cubic-bezier(0.2, 0, 0, 1) both;
+  animation: dock-item-enter 160ms cubic-bezier(0.2, 0, 0, 1) backwards;
 }
 .dock-drawer.expanded {
   height: 76vh;
