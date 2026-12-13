@@ -302,7 +302,7 @@ output_tokens = 4096
 - **자율 수행 중단·시간 초과 시 자동 체크포인트 복구 (`CASE-166`)**:
   - 자율 수행이 시간 예산 초과나 서버 재기동/중단으로 멈추면 `checkpointDirtyWorkCell`이 작업트리의 변경분을 자동 커밋하고 `ledger.CellCheckpoint`를 남깁니다. 재개 시 동일 체크포인트에서 이어서 진행되며, 미통합 체크포인트가 남아 있으면 변경 없음 `verified` 처리가 차단되므로 코드 변경이 워크트리에 고립되는 장애를 예방합니다.
 - **Magi 샌드박스 내장 툴 격리 (`CASE-168`)**:
-  - Magi의 샌드박스 설정에는 운영자가 선택한 도구 제한과 읽기 전용 턴의 쓰기 제한, 보안 구역의 웹 접근 제한을 함께 적용합니다.
+  - NERV가 Magi 하네스를 기동할 때 샌드박스 `.magi-cfg/config.toml`에 `disabled_tools`(`todowrite`, `schedule`, `label`, `mermaid`; 읽기 전용 턴의 쓰기 툴; `secure` 구역의 `webfetch`/`websearch`)를 자동 병합합니다. 호스트 `config.toml`에 운영자가 지정한 `disabled_tools` 항목이 있더라도 대소문자 무시 병합으로 보존됩니다.
 - **실시간 도크 관측성 및 턴 중간 컨텍스트 게이지 (`CASE-170`, `171`, `174`, `175`, `176`, `177`, `179`)**:
   - 5개 하네스의 컨텍스트 압축(`[compaction:start|done]`, `ActiveRunInfo.Compacting`), 서브에이전트(`[subagent:start|done|fail]`), 추론(`[thinking]`), 도구 실패(`[tool:fail]`), 2,048B 툴콜 파라미터(시크릿 마스킹 포함, Magi `tool.started` 중복 억제)와 스텝별 실시간 사용량(`liveUsageTracker`)이 턴 도중 실시간 도크와 케이스 타임라인에 반영됩니다.
 - **릴리즈 스테이지 카드 무깜빡임 캐시 운용 (`CASE-178`)**:
