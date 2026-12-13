@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log"
 	"strings"
 	"time"
@@ -159,4 +160,93 @@ func (s *Service) acquireCaseWorkspace(ctx context.Context, c *caseflow.Case, se
 		}
 	}
 	return cell, release, k, err
+}
+
+// turnHaltReason classifies every non-happy-path exit from single-run or multi-step
+// autonomous case execution so checkpoint persistence vs discard policy lives in one place.
+type turnHaltReason int
+
+const (
+	turnHaltProtectedTampered    turnHaltReason = iota // Security invariant: discard worktree, NEVER checkpoint.
+	turnHaltShutdown                                   // Context cancelled/shutdown: checkpoint if writable, pauseCaseForShutdown.
+	turnHaltManagerInterrupt                           // Operator interrupted turn: checkpoint if writable, return ErrManagerInterrupted.
+	turnHaltCaseBlockedOrAborted                       // Blocking decision (checkpoint) vs aborted case (discard).
+	turnHaltTimeExhausted                              // Case time budget exhausted: checkpoint if writable, pauseForCaseTime.
+	turnHaltExecFailed                                 // Generic turn execution error: checkpoint if writable, escalate failure.
+)
+
+type turnHaltRequest struct {
+	Reason         turnHaltReason
+	Case           *caseflow.Case
+	FreshCase      *caseflow.Case
+	Seat           archetype.Seat
+	SessionID      string
+	WorkCell       port.Cell
+	Checkpoint     *caseCheckpoint
+	CanWrite       bool
+	WorktreeClosed bool
+	CommitMessage  string
+	MinutesElapsed int
+	TimePauseSpent int
+	LiveSnapshot   string
+	OutputText     string
+	ExecErr        error
+	FailureMessage string
+	ReturnErr      error
+	BeforeReturn   func()
+}
+
+// finalizeHaltedTurn is the single decision point for all halted/failed autonomous turns
+// across both single-run and multi-step execution. It enforces which halt reasons preserve
+// a durable ledger.CellCheckpoint vs which MUST discard uncommitted worktree edits
+// (protected path tampering and aborted cases).
+func (s *Service) finalizeHaltedTurn(ctx context.Context, req turnHaltRequest) (AutonomousSolveResult, error) {
+	shouldCheckpoint := req.CanWrite && req.WorkCell.RepoBacked
+	switch req.Reason {
+	case turnHaltProtectedTampered:
+		// Security invariant: tampered protected-path edits must never be committed or checkpointed.
+		shouldCheckpoint = false
+	case turnHaltCaseBlockedOrAborted:
+		if req.FreshCase != nil && req.FreshCase.Aborted {
+			shouldCheckpoint = false
+		}
+	}
+	if shouldCheckpoint {
+		req.WorkCell, _ = s.checkpointDirtyWorkCell(ctx, req.Case, req.WorkCell, req.Checkpoint, req.WorktreeClosed, req.CommitMessage)
+	}
+	if req.BeforeReturn != nil {
+		req.BeforeReturn()
+	}
+	switch req.Reason {
+	case turnHaltProtectedTampered:
+		escRes, _ := s.escalateAutonomousSolveFailure(ctx, req.Case, req.Seat, req.SessionID, req.MinutesElapsed, req.FailureMessage)
+		return escRes, req.ReturnErr
+	case turnHaltManagerInterrupt:
+		return AutonomousSolveResult{}, fmt.Errorf("%w: %v", ErrManagerInterrupted, req.ExecErr)
+	case turnHaltShutdown:
+		bgCtx, bgCancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer bgCancel()
+		_, _ = s.pauseCaseForShutdown(bgCtx, req.Case, req.Seat.SeatID, req.SessionID, req.MinutesElapsed, ShutdownPauseReason, req.LiveSnapshot)
+		return AutonomousSolveResult{}, ctx.Err()
+	case turnHaltCaseBlockedOrAborted:
+		state := req.Case.State
+		if req.FreshCase != nil {
+			state = req.FreshCase.State
+		}
+		return AutonomousSolveResult{
+			CaseID:             req.Case.ID,
+			SeatID:             req.Seat.SeatID,
+			SessionID:          req.SessionID,
+			Mode:               "execute",
+			Output:             req.OutputText,
+			ResultingHillState: state,
+			Steps:              s.ListCaseSteps(req.Case.ID, req.Case.Zone, req.Case.Zone),
+		}, nil
+	case turnHaltTimeExhausted:
+		return s.pauseForCaseTime(ctx, req.Case, req.Seat.SeatID, req.SessionID, req.TimePauseSpent)
+	case turnHaltExecFailed:
+		return s.escalateAutonomousSolveFailure(ctx, req.Case, req.Seat, req.SessionID, req.MinutesElapsed, req.FailureMessage)
+	default:
+		return AutonomousSolveResult{}, req.ExecErr
+	}
 }
