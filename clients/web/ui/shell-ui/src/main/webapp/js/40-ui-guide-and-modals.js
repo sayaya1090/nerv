@@ -1060,7 +1060,7 @@
   }
 
   function isToolCallLine(trimmed) {
-    return trimmed.startsWith("[tool] ") || trimmed.startsWith("[tool:fail] ") || trimmed.startsWith("[cmd] ") || trimmed.startsWith("[council]");
+    return trimmed.startsWith("[tool] ") || trimmed.startsWith("[tool:fail] ") || trimmed.startsWith("[cmd] ") || trimmed.startsWith("[council]") || trimmed.startsWith("[compaction:");
   }
 
   function splitMdToolLine(line) {
@@ -1075,6 +1075,12 @@
     } else if (line.startsWith("[cmd] ")) {
       tag = "cmd";
       rest = line.slice(6).trim();
+    } else if (line.startsWith("[compaction:start]")) {
+      tag = "compaction";
+      rest = "↯ " + t("dock.compacting", "컨텍스트 압축 중") + (line.slice(18).trim() ? " | " + line.slice(18).trim() : "");
+    } else if (line.startsWith("[compaction:done]")) {
+      tag = "compaction";
+      rest = "↯ " + t("dock.compacted", "컨텍스트 압축 완료") + (line.slice(17).trim() ? " | " + line.slice(17).trim() : "");
     } else if (line.startsWith("[council")) {
       const close = line.indexOf("]");
       if (close > 1) {

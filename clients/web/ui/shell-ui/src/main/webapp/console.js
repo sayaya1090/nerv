@@ -893,12 +893,16 @@
         if (!tail || Date.parse(run.updated_at) > Date.parse(tail.updated_at)) continue;
         const used = tail.tokens_used ?? run.tokens_used;
         const usage = tail.cache_usage ?? run.cache_usage;
+        const compacting = Boolean(tail.compacting);
+        const compactionNote = tail.compaction_note || "";
         if (run.latest_output === tail.latest_output && run.output_headline === tail.output_headline &&
+            Boolean(run.compacting) === compacting && (run.compaction_note || "") === compactionNote &&
             run.tokens_used === used && run.cache_usage?.input_tokens === usage?.input_tokens &&
             run.cache_usage?.read_tokens === usage?.read_tokens &&
             run.cache_usage?.output_tokens === usage?.output_tokens &&
             run.cache_usage?.last_input_tokens === usage?.last_input_tokens) continue;
         Object.assign(run, {latest_output:tail.latest_output, output_headline:tail.output_headline,
+          compacting, compaction_note:compactionNote,
           updated_at:tail.updated_at, tokens_used:used, cache_usage:usage});
         changed = true;
       }
@@ -3680,6 +3684,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         toolCalls.push(line);
         if (curKind !== "tool") { flushBlock(); curKind = "tool"; }
         if (curBuf[curBuf.length - 1] !== line) curBuf.push(line);
+      } else if (line.startsWith("[compaction:start]") || line.startsWith("[compaction:done]")) {
+        flushBlock();
+        const active = line.startsWith("[compaction:start]");
+        const detail = line.slice(active ? "[compaction:start]".length : "[compaction:done]".length).trim();
+        blocks.push({kind: "compaction", active, detail});
       } else if (line.startsWith("[thinking] ")) {
         const tLine = line.slice("[thinking] ".length);
         thinkingLines.push(tLine);
@@ -3706,12 +3715,15 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     if (run.updated_at) msg.updatedAt = run.updated_at;
     const raw = run.latest_output || "";
     const usage = run.cache_usage || msg.cacheUsage;
+    const compacting = Boolean(run.compacting);
+    const compactionNote = run.compaction_note || "";
     if (!fresh && msg.liveOutput === raw && msg.liveHeadline === run.output_headline &&
+        Boolean(msg.compacting) === compacting && (msg.compactionNote || "") === compactionNote &&
         msg.cacheUsage?.input_tokens === usage?.input_tokens && msg.cacheUsage?.read_tokens === usage?.read_tokens &&
         msg.cacheUsage?.output_tokens === usage?.output_tokens &&
         msg.cacheUsage?.last_input_tokens === usage?.last_input_tokens) return;
     const stream = parseLiveRunStream(raw);
-    Object.assign(msg, {liveOutput:raw, liveHeadline:run.output_headline,
+    Object.assign(msg, {liveOutput:raw, liveHeadline:run.output_headline, compacting, compactionNote,
       text:stream.text || run.output_headline || (run.case_id ? `${run.case_id} 처리 중입니다...` : "응답을 정리하는 중입니다..."),
       toolCalls:stream.toolCalls, thinking:stream.thinking, streamBlocks:stream.blocks, cacheUsage:usage});
     if (fresh) appendDockMessage(seatId, msg);
@@ -5361,7 +5373,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   }
 
   function isToolCallLine(trimmed) {
-    return trimmed.startsWith("[tool] ") || trimmed.startsWith("[tool:fail] ") || trimmed.startsWith("[cmd] ") || trimmed.startsWith("[council]");
+    return trimmed.startsWith("[tool] ") || trimmed.startsWith("[tool:fail] ") || trimmed.startsWith("[cmd] ") || trimmed.startsWith("[council]") || trimmed.startsWith("[compaction:");
   }
 
   function splitMdToolLine(line) {
@@ -5376,6 +5388,12 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     } else if (line.startsWith("[cmd] ")) {
       tag = "cmd";
       rest = line.slice(6).trim();
+    } else if (line.startsWith("[compaction:start]")) {
+      tag = "compaction";
+      rest = "↯ " + t("dock.compacting", "컨텍스트 압축 중") + (line.slice(18).trim() ? " | " + line.slice(18).trim() : "");
+    } else if (line.startsWith("[compaction:done]")) {
+      tag = "compaction";
+      rest = "↯ " + t("dock.compacted", "컨텍스트 압축 완료") + (line.slice(17).trim() ? " | " + line.slice(17).trim() : "");
     } else if (line.startsWith("[council")) {
       const close = line.indexOf("]");
       if (close > 1) {
@@ -6064,6 +6082,13 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         setDockIconBtn(stopBtn, msg._stopping ? "stopping" : "stop", stopLabel, stopLabel);
         stopBtn.onclick = () => stopDockMessage(dockSeatId, msg);
         headActions.append(stopBtn);
+        if (msg.compacting) {
+          const compactBadge = document.createElement("span");
+          compactBadge.className = "dock-compacting-badge";
+          compactBadge.textContent = "↯ " + t("dock.compacting", "컨텍스트 압축 중");
+          if (msg.compactionNote) compactBadge.title = msg.compactionNote;
+          head.append(compactBadge);
+        }
         head.append(headActions);
       }
 
@@ -6192,6 +6217,14 @@ Return JSON with title and milestones, a nonempty array of objects with descript
             appendThinkingBlock(item, blk.text);
           } else if (blk.kind === "tool") {
             appendToolCallsBlock(item, blk.lines);
+          } else if (blk.kind === "compaction") {
+            const row = document.createElement("div");
+            row.className = "dock-compaction-row" + (blk.active ? " is-active" : "");
+            const label = blk.active
+              ? t("dock.compacting", "컨텍스트 압축 중")
+              : t("dock.compacted", "컨텍스트 압축 완료");
+            row.textContent = blk.detail ? `↯ ${label} (${blk.detail})` : `↯ ${label}`;
+            item.append(row);
           } else if (blk.kind === "text" && blk.text) {
             const segBody = document.createElement("div");
             segBody.className = "dock-msg-body";
