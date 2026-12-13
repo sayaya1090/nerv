@@ -1711,6 +1711,11 @@ func normalizeAgentStreamLine(raw string) string {
 		case "tool.started":
 			if toolName, _ := dataMap["tool"].(string); strings.TrimSpace(toolName) != "" {
 				rawArgs := firstNonNilField(dataMap, "args", "input", "arguments")
+				if rawArgs == nil {
+					// Magi emits `tool.started` (callId+tool only, no args) immediately after
+					// `part.appended(tool-call)` which already carries full JSON args.
+					return ""
+				}
 				if line, ok := formatSubagentToolCall(toolName, rawArgs); ok {
 					return line
 				}
