@@ -3689,6 +3689,15 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         const active = line.startsWith("[compaction:start]");
         const detail = line.slice(active ? "[compaction:start]".length : "[compaction:done]".length).trim();
         blocks.push({kind: "compaction", active, detail});
+      } else if (line.startsWith("[subagent:start]") || line.startsWith("[subagent:done]") || line.startsWith("[subagent:fail]")) {
+        flushBlock();
+        const status = line.startsWith("[subagent:start]") ? "running" : (line.startsWith("[subagent:fail]") ? "fail" : "done");
+        const prefixLen = status === "running" ? "[subagent:start]".length : (status === "fail" ? "[subagent:fail]".length : "[subagent:done]".length);
+        const rest = line.slice(prefixLen).trim();
+        const pipe = rest.indexOf(" | ");
+        const role = (pipe > 0 ? rest.slice(0, pipe) : rest).trim() || "subagent";
+        const detail = pipe > 0 ? rest.slice(pipe + 3).trim() : "";
+        blocks.push({kind: "subagent", status, role, detail});
       } else if (line.startsWith("[thinking] ")) {
         const tLine = line.slice("[thinking] ".length);
         thinkingLines.push(tLine);
@@ -5373,7 +5382,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   }
 
   function isToolCallLine(trimmed) {
-    return trimmed.startsWith("[tool] ") || trimmed.startsWith("[tool:fail] ") || trimmed.startsWith("[cmd] ") || trimmed.startsWith("[council]") || trimmed.startsWith("[compaction:");
+    return trimmed.startsWith("[tool] ") || trimmed.startsWith("[tool:fail] ") || trimmed.startsWith("[cmd] ") || trimmed.startsWith("[council]") || trimmed.startsWith("[compaction:") || trimmed.startsWith("[subagent:");
   }
 
   function splitMdToolLine(line) {
@@ -5394,6 +5403,15 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     } else if (line.startsWith("[compaction:done]")) {
       tag = "compaction";
       rest = "↯ " + t("dock.compacted", "컨텍스트 압축 완료") + (line.slice(17).trim() ? " | " + line.slice(17).trim() : "");
+    } else if (line.startsWith("[subagent:start]")) {
+      tag = "subagent";
+      rest = line.slice(16).trim();
+    } else if (line.startsWith("[subagent:done]")) {
+      tag = "subagent:done";
+      rest = line.slice(15).trim();
+    } else if (line.startsWith("[subagent:fail]")) {
+      tag = "subagent:fail";
+      rest = line.slice(15).trim();
     } else if (line.startsWith("[council")) {
       const close = line.indexOf("]");
       if (close > 1) {
@@ -6274,6 +6292,26 @@ Return JSON with title and milestones, a nonempty array of objects with descript
               ? t("dock.compacting", "컨텍스트 압축 중")
               : t("dock.compacted", "컨텍스트 압축 완료");
             row.textContent = blk.detail ? `↯ ${label} (${blk.detail})` : `↯ ${label}`;
+            item.append(row);
+          } else if (blk.kind === "subagent") {
+            const row = document.createElement("div");
+            const st = blk.status === "fail" ? "fail" : (blk.status === "done" ? "done" : "running");
+            row.className = `dock-subagent-row is-${st}`;
+            const badge = document.createElement("span");
+            badge.className = "dock-subagent-badge";
+            badge.textContent = st === "fail"
+              ? t("dock.subagentFail", "서브에이전트 실패")
+              : (st === "done" ? t("dock.subagentDone", "서브에이전트 완료") : t("dock.subagentRunning", "서브에이전트 실행"));
+            const roleEl = document.createElement("strong");
+            roleEl.className = "dock-subagent-role";
+            roleEl.textContent = blk.role || "subagent";
+            row.append(badge, roleEl);
+            if (blk.detail) {
+              const detEl = document.createElement("span");
+              detEl.className = "dock-subagent-detail";
+              detEl.textContent = blk.detail;
+              row.append(detEl);
+            }
             item.append(row);
           } else if (blk.kind === "text" && blk.text) {
             const segBody = document.createElement("div");

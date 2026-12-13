@@ -1640,6 +1640,9 @@ func normalizeAgentStreamLine(raw string) string {
 					if tc, ok := part["toolCall"].(map[string]any); ok {
 						if name, _ := tc["name"].(string); strings.TrimSpace(name) != "" {
 							rawArgs := firstNonNilField(tc, "args", "input", "arguments")
+							if line, ok := formatSubagentToolCall(name, rawArgs); ok {
+								return line
+							}
 							return formatToolCallLine("[tool] ", name, rawArgs)
 						}
 					}
@@ -1649,9 +1652,29 @@ func normalizeAgentStreamLine(raw string) string {
 		case "tool.started":
 			if toolName, _ := dataMap["tool"].(string); strings.TrimSpace(toolName) != "" {
 				rawArgs := firstNonNilField(dataMap, "args", "input", "arguments")
+				if line, ok := formatSubagentToolCall(toolName, rawArgs); ok {
+					return line
+				}
 				return formatToolCallLine("[tool] ", toolName, rawArgs)
 			}
 			return ""
+		case "child.started", "subagent.started", "spawn.started":
+			role := subagentMapString(dataMap, "role", "name", "agent", "session", "child")
+			detail := subagentMapString(dataMap, "task", "prompt", "goal", "description", "title")
+			return formatSubagentLine("start", role, detail)
+		case "child.finished", "child.completed", "subagent.finished", "subagent.completed", "spawn.finished":
+			role := subagentMapString(dataMap, "role", "name", "agent", "session", "child")
+			errMsg := subagentMapString(dataMap, "err", "error", "failure")
+			failed, _ := dataMap["failed"].(bool)
+			if failed || errMsg != "" {
+				return formatSubagentLine("fail", role, errMsg)
+			}
+			summary := subagentMapString(dataMap, "summary", "text", "result", "output", "title")
+			return formatSubagentLine("done", role, summary)
+		case "child.failed", "subagent.failed", "spawn.failed":
+			role := subagentMapString(dataMap, "role", "name", "agent", "session", "child")
+			errMsg := subagentMapString(dataMap, "err", "error", "message", "failure")
+			return formatSubagentLine("fail", role, errMsg)
 		case "council.convened":
 			return "[council] consensus review started"
 		case "council.verdict":
@@ -1700,6 +1723,30 @@ func normalizeAgentStreamLine(raw string) string {
 				input, _ := state["input"].(map[string]any)
 				if snap := nativeTodoSnapshot(input["todos"]); snap != "" {
 					return snap
+				}
+			}
+			if isSubagentToolName(name) {
+				var inp any
+				var st, outStr, errStr string
+				if state != nil {
+					inp = state["input"]
+					st, _ = state["status"].(string)
+					outStr, _ = state["output"].(string)
+					errStr, _ = state["error"].(string)
+				}
+				switch strings.ToLower(strings.TrimSpace(st)) {
+				case "error", "failed":
+					if line, ok := formatSubagentToolResult(name, inp, true, errStr); ok {
+						return line
+					}
+				case "completed", "done":
+					if line, ok := formatSubagentToolResult(name, inp, false, outStr); ok {
+						return line
+					}
+				default:
+					if line, ok := formatSubagentToolCall(name, inp); ok {
+						return line
+					}
 				}
 			}
 			prefix := "[tool] "
@@ -1754,6 +1801,10 @@ func normalizeAgentStreamLine(raw string) string {
 								parts = append(parts, snap)
 								continue
 							}
+						}
+						if line, ok := formatSubagentToolCall(name, cm["input"]); ok {
+							parts = append(parts, line)
+							continue
 						}
 						parts = append(parts, formatToolCallLine("[tool] ", name, cm["input"]))
 					}

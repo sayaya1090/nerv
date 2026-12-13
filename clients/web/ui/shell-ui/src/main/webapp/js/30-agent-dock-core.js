@@ -138,6 +138,15 @@
         const active = line.startsWith("[compaction:start]");
         const detail = line.slice(active ? "[compaction:start]".length : "[compaction:done]".length).trim();
         blocks.push({kind: "compaction", active, detail});
+      } else if (line.startsWith("[subagent:start]") || line.startsWith("[subagent:done]") || line.startsWith("[subagent:fail]")) {
+        flushBlock();
+        const status = line.startsWith("[subagent:start]") ? "running" : (line.startsWith("[subagent:fail]") ? "fail" : "done");
+        const prefixLen = status === "running" ? "[subagent:start]".length : (status === "fail" ? "[subagent:fail]".length : "[subagent:done]".length);
+        const rest = line.slice(prefixLen).trim();
+        const pipe = rest.indexOf(" | ");
+        const role = (pipe > 0 ? rest.slice(0, pipe) : rest).trim() || "subagent";
+        const detail = pipe > 0 ? rest.slice(pipe + 3).trim() : "";
+        blocks.push({kind: "subagent", status, role, detail});
       } else if (line.startsWith("[thinking] ")) {
         const tLine = line.slice("[thinking] ".length);
         thinkingLines.push(tLine);

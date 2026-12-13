@@ -9539,6 +9539,44 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.62; }
 }
+.dock-subagent-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 5px 0;
+  padding: 5px 10px;
+  border-radius: 10px;
+  font-size: 0.78rem;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface-container-low);
+}
+.dock-subagent-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  background: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+}
+.dock-subagent-row.is-running .dock-subagent-badge {
+  background: var(--md-sys-color-primary-container);
+  color: var(--md-sys-color-on-primary-container);
+}
+.dock-subagent-row.is-fail .dock-subagent-badge {
+  background: var(--md-sys-color-error-container);
+  color: var(--md-sys-color-on-error-container);
+}
+.dock-subagent-role {
+  font-weight: 600;
+  color: var(--md-sys-color-on-surface);
+}
+.dock-subagent-detail {
+  color: var(--md-sys-color-on-surface-variant);
+  word-break: break-word;
+}
 .dock-empty {
   color: var(--md-sys-color-on-surface-variant);
   font-size: 0.85rem;

@@ -1060,7 +1060,7 @@
   }
 
   function isToolCallLine(trimmed) {
-    return trimmed.startsWith("[tool] ") || trimmed.startsWith("[tool:fail] ") || trimmed.startsWith("[cmd] ") || trimmed.startsWith("[council]") || trimmed.startsWith("[compaction:");
+    return trimmed.startsWith("[tool] ") || trimmed.startsWith("[tool:fail] ") || trimmed.startsWith("[cmd] ") || trimmed.startsWith("[council]") || trimmed.startsWith("[compaction:") || trimmed.startsWith("[subagent:");
   }
 
   function splitMdToolLine(line) {
@@ -1081,6 +1081,15 @@
     } else if (line.startsWith("[compaction:done]")) {
       tag = "compaction";
       rest = "↯ " + t("dock.compacted", "컨텍스트 압축 완료") + (line.slice(17).trim() ? " | " + line.slice(17).trim() : "");
+    } else if (line.startsWith("[subagent:start]")) {
+      tag = "subagent";
+      rest = line.slice(16).trim();
+    } else if (line.startsWith("[subagent:done]")) {
+      tag = "subagent:done";
+      rest = line.slice(15).trim();
+    } else if (line.startsWith("[subagent:fail]")) {
+      tag = "subagent:fail";
+      rest = line.slice(15).trim();
     } else if (line.startsWith("[council")) {
       const close = line.indexOf("]");
       if (close > 1) {
