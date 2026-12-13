@@ -5944,8 +5944,43 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   function parseToolCallLine(line) {
     const raw = String(line || "").trim();
     const failed = raw.startsWith("[tool:fail] ");
+    const isCmd = /^\[cmd\]\s*/i.test(raw);
     const cleaned = raw.replace(/^\[(tool:fail|tool|cmd)\]\s*/i, "");
-    const arrowIdx = cleaned.indexOf(" => ");
+    let arrowIdx = -1;
+    if (!isCmd) {
+      let depth = 0;
+      let inDoubleQuote = false;
+      let escaped = false;
+      for (let i = 0; i < cleaned.length; i++) {
+        const ch = cleaned[i];
+        if (inDoubleQuote) {
+          if (escaped) {
+            escaped = false;
+          } else if (ch === "\\") {
+            escaped = true;
+          } else if (ch === "\"") {
+            inDoubleQuote = false;
+          }
+          continue;
+        }
+        if (ch === "\"") {
+          inDoubleQuote = true;
+          continue;
+        }
+        if (ch === "{" || ch === "[") {
+          depth++;
+          continue;
+        }
+        if (ch === "}" || ch === "]") {
+          if (depth > 0) depth--;
+          continue;
+        }
+        if (depth === 0 && cleaned.startsWith(" => ", i)) {
+          arrowIdx = i;
+          break;
+        }
+      }
+    }
     const left = arrowIdx >= 0 ? cleaned.slice(0, arrowIdx).trim() : cleaned;
     const out = arrowIdx >= 0 ? cleaned.slice(arrowIdx + 4).trim() : "";
     const pipeIdx = left.indexOf(" | ");

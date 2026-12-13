@@ -83,5 +83,16 @@
   "remote.a2aTaskId": "A2A Task ID",
   "inbox.agent": "담당 에이전트",
   "inbox.selectChoice": "선택",
-  "inbox.s066": "보호 경로 쓰기 예외"
+  "inbox.s066": "보호 경로 쓰기 예외",
+  "inbox.ctx.title": "승인 컨텍스트 브리핑",
+  "inbox.ctx.viewReleases": "릴리즈 보드 보기",
+  "inbox.ctx.candidate": "후보 SHA",
+  "inbox.ctx.rollback": "Rollback 기준",
+  "inbox.ctx.stages": "스테이지 관문",
+  "inbox.ctx.includedCases": "포함된 케이스",
+  "inbox.ctx.protectedPaths": "요청 보호 경로",
+  "inbox.ctx.background": "케이스 배경",
+  "inbox.ctx.todos": "작업 진행 현황",
+  "inbox.ctx.prs": "연결 PR",
+  "inbox.ctx.latest": "최근 에이전트 작업 요약"
 }

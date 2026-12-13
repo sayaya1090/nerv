@@ -86,7 +86,7 @@ public class Inbox implements EntryPoint {
             String cardKey = caseId + "/" + id;
             activeKeys.add(cardKey);
             JSONObject inputs = fields(payload, "seat_sessions", "seat_session_meta", "preferred_sessions", "seat_runtime_states", "snapshot_token");
-            for (String name : new String[]{"inquiries", "assignees", "ci_reports", "gitops_reports", "canary_reports", "doc_refs", "case_links", "case_sessions","case_seats"}) {
+            for (String name : new String[]{"inquiries", "assignees", "ci_reports", "gitops_reports", "canary_reports", "doc_refs", "decision_contexts", "case_links", "case_sessions","case_seats"}) {
                 JSONObject map = obj(payload, name);
                 String key = name.equals("case_links") || name.equals("case_sessions") || name.equals("case_seats") ? caseId : id;
                 if (map != null && map.get(key) != null) inputs.put(name, map.get(key));
@@ -273,6 +273,11 @@ public class Inbox implements EntryPoint {
             val.className = "inbox-summary-agent-val";
             add(val, "strong", assignedSeat);
             appendAgentStatusBadge(val, payload, assignedSeat, assignedSess);
+        }
+
+        JSONObject decisionContextsMap = obj(payload, "decision_contexts");
+        if (decisionContextsMap != null) {
+            renderDecisionContextBrief(c, obj(decisionContextsMap, id), kind);
         }
 
         JSONObject review = obj(row, "declassify");
@@ -563,6 +568,193 @@ public class Inbox implements EntryPoint {
             }
         }
         return sb.toString();
+    }
+
+    private static int jsonInt(JSONObject o, String key) {
+        if (o == null || o.get(key) == null || o.get(key).isNumber() == null) return 0;
+        return (int) Math.round(o.get(key).isNumber().doubleValue());
+    }
+
+    private void renderDecisionContextBrief(HTMLElement parent, JSONObject ctxObj, String kind) {
+        if (ctxObj == null) return;
+        JSONObject relObj = obj(ctxObj, "release");
+        String caseDetails = str(ctxObj, "case_details").trim();
+        List<JSONValue> todos = values(ctxObj, "todos");
+        List<JSONValue> prs = values(ctxObj, "pull_requests");
+        List<JSONValue> protectedPaths = values(ctxObj, "protected_paths");
+        String latestSummary = str(ctxObj, "latest_summary").trim();
+        if (relObj == null && caseDetails.isEmpty() && todos.isEmpty() && prs.isEmpty()
+                && protectedPaths.isEmpty() && latestSummary.isEmpty()) {
+            return;
+        }
+
+        HTMLElement brief = add(parent, "section", "");
+        brief.className = "inbox-context-brief";
+        HTMLElement hdr = add(brief, "div", "");
+        hdr.className = "inbox-ctx-header";
+        HTMLElement titleWrap = add(hdr, "span", "");
+        titleWrap.className = "inbox-ctx-title";
+        Icons.inline(titleWrap, Icons.COMPASS_DRAFTING);
+        titleWrap.appendChild(DomGlobal.document.createTextNode(Labels.t("inbox.ctx.title", "승인 컨텍스트 브리핑")));
+
+        if (relObj != null) {
+            HTMLElement relLink = add(hdr, "md-text-button", Labels.t("inbox.ctx.viewReleases", "릴리즈 보드 보기"));
+            relLink.className = "inbox-ctx-rel-link";
+            Icons.slot(relLink, "icon", Icons.ROCKET_SOLID);
+            relLink.addEventListener("click", evt -> Host.go("/releases"));
+
+            HTMLElement relBox = add(brief, "div", "");
+            relBox.className = "inbox-ctx-release";
+            String relId = str(relObj, "release_id").trim();
+            String relVer = str(relObj, "version").trim();
+            String relTitle = str(relObj, "title").trim();
+            String candSha = str(relObj, "candidate_sha").trim();
+            String rollbackRef = str(relObj, "rollback_ref").trim();
+
+            HTMLElement relMeta = add(relBox, "div", "");
+            relMeta.className = "inbox-ctx-release-meta";
+            StringBuilder relLabel = new StringBuilder();
+            if (!relVer.isEmpty()) relLabel.append(relVer);
+            if (!relId.isEmpty() && !relId.equals(relVer)) {
+                if (relLabel.length() > 0) relLabel.append(" · ");
+                relLabel.append(relId);
+            }
+            if (!relTitle.isEmpty()) {
+                if (relLabel.length() > 0) relLabel.append(" — ");
+                relLabel.append(relTitle);
+            }
+            if (relLabel.length() > 0) {
+                add(relMeta, "strong", relLabel.toString());
+            }
+            if (!candSha.isEmpty()) {
+                String shortSha = candSha.length() > 10 ? candSha.substring(0, 10) : candSha;
+                HTMLElement shaPill = add(relMeta, "code", Labels.t("inbox.ctx.candidate", "후보 SHA") + ": " + shortSha);
+                shaPill.className = "inbox-ctx-chip";
+                shaPill.title = candSha;
+            }
+            if (!rollbackRef.isEmpty()) {
+                HTMLElement rbPill = add(relMeta, "code", Labels.t("inbox.ctx.rollback", "Rollback 기준") + ": " + rollbackRef);
+                rbPill.className = "inbox-ctx-chip";
+            }
+
+            List<JSONValue> stages = values(relObj, "stage_summaries");
+            if (!stages.isEmpty()) {
+                HTMLElement stageRow = add(relBox, "div", "");
+                stageRow.className = "inbox-ctx-stages";
+                add(stageRow, "span", Labels.t("inbox.ctx.stages", "스테이지 관문")).className = "inbox-ctx-label";
+                for (JSONValue sv : stages) {
+                    JSONObject st = sv.isObject();
+                    if (st == null) continue;
+                    String sid = str(st, "stage_id").trim();
+                    int passed = jsonInt(st, "passed");
+                    int total = jsonInt(st, "total");
+                    HTMLElement chip = add(stageRow, "span", sid + " " + passed + "/" + total);
+                    chip.className = (total > 0 && passed >= total) ? "inbox-ctx-stage-chip is-passed" : "inbox-ctx-stage-chip";
+                }
+            }
+
+            List<JSONValue> incCases = values(relObj, "included_cases");
+            if (!incCases.isEmpty()) {
+                HTMLElement casesWrap = add(relBox, "div", "");
+                casesWrap.className = "inbox-ctx-cases";
+                add(casesWrap, "div", Labels.t("inbox.ctx.includedCases", "포함된 케이스") + " (" + incCases.size() + ")").className = "inbox-ctx-label";
+                for (JSONValue cv : incCases) {
+                    JSONObject inc = cv.isObject();
+                    if (inc == null) continue;
+                    String cid = str(inc, "case_id").trim();
+                    String goal = str(inc, "goal").trim();
+                    HTMLElement row = add(casesWrap, "div", "");
+                    row.className = "inbox-ctx-case-row";
+                    HTMLElement codeLink = add(row, "code", cid);
+                    codeLink.className = "card-link-code";
+                    codeLink.setAttribute("role", "link");
+                    codeLink.setAttribute("tabindex", "0");
+                    codeLink.addEventListener("click", evt -> Host.go("/cases/" + URL.encodePathSegment(cid)));
+                    if (!goal.isEmpty()) {
+                        add(row, "span", goal).className = "inbox-ctx-case-goal";
+                    }
+                    List<JSONValue> incPrs = values(inc, "pull_requests");
+                    for (JSONValue pv : incPrs) {
+                        appendContextPrLink(row, pv.isObject());
+                    }
+                }
+            }
+        }
+
+        if (!protectedPaths.isEmpty()) {
+            HTMLElement pathWrap = add(brief, "div", "");
+            pathWrap.className = "inbox-ctx-paths";
+            add(pathWrap, "span", Labels.t("inbox.ctx.protectedPaths", "요청 보호 경로")).className = "inbox-ctx-label";
+            for (JSONValue pv : protectedPaths) {
+                if (pv.isString() == null) continue;
+                String p = pv.isString().stringValue().trim();
+                if (!p.isEmpty()) add(pathWrap, "code", p).className = "inbox-ctx-path-chip";
+            }
+        }
+
+        if (!caseDetails.isEmpty()) {
+            HTMLElement detWrap = add(brief, "div", "");
+            detWrap.className = "inbox-ctx-details";
+            add(detWrap, "div", Labels.t("inbox.ctx.background", "케이스 배경")).className = "inbox-ctx-label";
+            HTMLElement mdBody = add(detWrap, "div", "");
+            mdBody.className = "inbox-ctx-md";
+            renderMarkdown(mdBody, caseDetails);
+        }
+
+        if (!todos.isEmpty()) {
+            int doneCount = 0;
+            for (JSONValue tv : todos) {
+                JSONObject td = tv.isObject();
+                if (td != null && "done".equals(str(td, "status"))) doneCount++;
+            }
+            HTMLElement todoWrap = add(brief, "div", "");
+            todoWrap.className = "inbox-ctx-todos";
+            add(todoWrap, "div", Labels.t("inbox.ctx.todos", "작업 진행 현황") + " (" + doneCount + "/" + todos.size() + ")").className = "inbox-ctx-label";
+            HTMLElement ul = add(todoWrap, "ul", "");
+            ul.className = "inbox-ctx-todo-list";
+            for (JSONValue tv : todos) {
+                JSONObject td = tv.isObject();
+                if (td == null) continue;
+                String st = str(td, "status");
+                String mark = "done".equals(st) ? "✓ " : ("in_progress".equals(st) ? "▸ " : "○ ");
+                HTMLElement li = add(ul, "li", mark + str(td, "title"));
+                li.className = "inbox-ctx-todo-item is-" + (st.isEmpty() ? "pending" : st);
+            }
+        }
+
+        if (!prs.isEmpty()) {
+            HTMLElement prWrap = add(brief, "div", "");
+            prWrap.className = "inbox-ctx-prs";
+            add(prWrap, "span", Labels.t("inbox.ctx.prs", "연결 PR")).className = "inbox-ctx-label";
+            for (JSONValue pv : prs) {
+                appendContextPrLink(prWrap, pv.isObject());
+            }
+        }
+
+        if (!latestSummary.isEmpty()) {
+            HTMLElement latWrap = add(brief, "div", "");
+            latWrap.className = "inbox-ctx-latest";
+            add(latWrap, "div", Labels.t("inbox.ctx.latest", "최근 에이전트 작업 요약")).className = "inbox-ctx-label";
+            add(latWrap, "p", latestSummary).className = "inbox-ctx-latest-text";
+        }
+    }
+
+    private void appendContextPrLink(HTMLElement parent, JSONObject pr) {
+        if (pr == null) return;
+        int num = jsonInt(pr, "number");
+        String title = str(pr, "title").trim();
+        String url = str(pr, "url").trim();
+        String label = num > 0 ? ("PR #" + num + (title.isEmpty() ? "" : " " + title)) : title;
+        if (label.isEmpty()) return;
+        if (!url.isEmpty() && (url.startsWith("https://") || url.startsWith("http://"))) {
+            HTMLElement a = add(parent, "a", "↗ " + label);
+            a.className = "ext-link inbox-ctx-pr-link";
+            a.setAttribute("href", url);
+            a.setAttribute("target", "_blank");
+            a.setAttribute("rel", "noopener noreferrer");
+        } else {
+            add(parent, "code", label).className = "inbox-ctx-chip";
+        }
     }
 
     private void renderManualDirectiveBox(

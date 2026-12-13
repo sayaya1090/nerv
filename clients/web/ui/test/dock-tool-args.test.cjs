@@ -29,6 +29,19 @@ test('parseToolCallLine and summarizeToolArgsPreview strip pipe separator and ex
   assert.equal(spaced.out, 'FAIL');
   assert.equal(spaced.failed, true);
   assert.equal(ctx.summarizeToolArgsPreview(spaced.args), 'command: go test ./...');
+
+  // JSON arguments containing single quotes and JS arrow (" => ") must NOT be split inside JSON.
+  const arrowInJson = ctx.parseToolCallLine(`[tool] bash | {"command":"node -e 'arr.map(x => x + 1)'"} => ok`);
+  assert.equal(arrowInJson.name, 'bash');
+  assert.equal(arrowInJson.args, `{"command":"node -e 'arr.map(x => x + 1)'"}`);
+  assert.equal(arrowInJson.out, 'ok');
+  assert.equal(ctx.summarizeToolArgsPreview(arrowInJson.args), `command: node -e 'arr.map(x => x + 1)'`);
+
+  // [cmd] lines with single quotes and " => " must preserve the full command without splitting.
+  const cmdArrow = ctx.parseToolCallLine(`[cmd] node -e 'const f = x => x * 2'`);
+  assert.equal(cmdArrow.name, 'node');
+  assert.equal(cmdArrow.args, `-e 'const f = x => x * 2'`);
+  assert.equal(cmdArrow.out, '');
 });
 
 test('console.js renders expanded dock tool calls via renderMdToolArgs', () => {

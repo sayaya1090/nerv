@@ -429,3 +429,22 @@ NERV가 Jira/GitHub Issues/Confluence 같은 범용 트래커나 위키의 편�
 
 - **모듈 경계 정비 (`CASE-69`)**: `internal/adapter/config/toml.go`의 대형 파서를 섹션별 메서드(`toml_parse.go`)로 분리하고, `internal/app/delivery.go`의 결정 소비/취소 리플레이를 단일 헬퍼로 통합했으며, `internal/adapter/web/server.go`를 핵심 라우팅/인증(`server.go`)과 도메인별 핸들러(`server_cases.go`, `server_releases.go`, `server_seats.go`, `server_settings.go`)로 분리했습니다.
 - **미종결 릴리즈 단독 아카이브 (`CASE-66`)**: `SetReleaseArchived`는 실제 배포·롤백 진행 중인 `deploying`/`rolling_back` 상태만 차단하며, 미종결 릴리즈(`planning`/`testing`/`ready_for_deploy`)를 아카이브할 때는 후속 릴리즈에 포함될 수 있는 연결 케이스·이슈를 보호하기 위해 연쇄 아카이브를 건너뛰고 해당 릴리즈만 단독 아카이브하며 CI 워처·영수증 정산·자동 승격 대상에서 제외합니다. 종결된 릴리즈(`released`/`rolled_back`)는 기존 연쇄 아카이브를 유지합니다.
+
+---
+
+## 12. 자율 수행 체크포인트 불변식·하네스 스트림 정규화 및 릴리즈 캐시 고도화 (`v0.10.19`~`v0.10.23`)
+
+- **자율 수행 비정상 종료 자동 체크포인트 및 무통합 `verified` 차단 가드 (`CASE-166`, `internal/app/case_autonomous.go`, `case_checkpoint.go`)**:
+  - `workCell.RepoBacked` 자율 수행에서 시간 예산 초과(`errCaseTimeExhausted`), 중단/종료(`pauseCaseForShutdown`), 실패 에스컬레이션(`escalateAutonomousSolveFailure`)으로 반환하기 직전 `checkpointDirtyWorkCell`이 `context.WithoutCancel` 기반 짧은 타임아웃으로 임시 하네스 파일 정리 → `CommitWorkCell` → `ledger.CellCheckpoint` 기록을 보장합니다(`close_worktree` 직후 시간 초과 시에도 커밋·체크포인트 누락 차단).
+  - 재개 턴이나 완료 판정 시 `hasUnintegratedCaseCheckpoint`가 미통합 체크포인트 또는 워크트리 커밋 잔존을 감지하면 변경 없음으로 오인한 무통합 `verified` 전환을 원천 차단하고 통합/PR 생성 경로를 강제합니다.
+- **Magi 샌드박스 `config.toml` `disabled_tools` 자동 주입 (`CASE-168`, `internal/adapter/delegate/harnesses.go`)**:
+  - `PrepareMagiRuntimeWithOptions` → `buildMagiSandboxConfigTOMLWithOptions`가 `.magi-cfg/config.toml`에 `disabled_tools`를 자동 주입해 NERV MCP와 충돌하거나 샌드박스에서 무의미한 내장 툴을 LLM 도구 목록에서 제거합니다.
+  - 기본 항상 제외(`todowrite`, `schedule`, `label`, `mermaid`), 읽기 전용 상담(`isReadOnlyConsult`) 추가 제외(`write`, `edit`, `multiedit`, `coding_task`), 보안 구역(`secure`) 추가 제외(`webfetch`, `websearch`)를 적용하며 호스트 `baseTOML`에 기존 `disabled_tools`가 있으면 대소문자 무시 병합으로 중복 키를 방지합니다.
+- **5개 하네스(Magi·Claude·Codex·OpenCode·AGY) 공통 스트림 정규화 및 실시간 사용량 (`CASE-170`, `171`, `174`, `175`, `176`, `177`, `179`)**:
+  - **컨텍스트 압축 (`CASE-170`)**: 5개 하네스의 압축 시작/완료 이벤트를 `[compaction:start]` / `[compaction:done]`으로 정규화하고 `ActiveRunInfo.Compacting`·`CompactionNote`를 `/api/stream`으로 실시간 전파합니다.
+  - **서브에이전트 진행 (`CASE-171`)**: Magi(`spawn`/`spawn_all`), Claude(`Task`/`Agent`), AGY(`invoke_subagent`) 이벤트를 `[subagent:start|done|fail] <role> | <detail>`로 정규화합니다.
+  - **추론·도구 실패 통일 (`CASE-174`, `CASE-175`)**: 5개 하네스 추론 이벤트를 `[thinking] ` 접두사로, Magi·Claude·Codex·OpenCode의 도구 오류 및 비정상 종료코드를 `[tool:fail] ` 접두사로 통일하고 웹 타임라인(`View.java`, `40-ui-guide-and-modals.js`)과 동기화합니다.
+  - **스텝별 실시간 컨텍스트 사용량 (`CASE-176`)**: `cli.go` 스트리밍 루프에 `liveUsageTracker`를 도입해 Magi·Claude·OpenCode·Codex 스텝 usage를 누적 즉시 `port.ReportLiveUsage`로 보고합니다.
+  - **툴콜 파라미터 보존 및 중복 억제 (`CASE-177`, `CASE-179`)**: `formatToolArgsJSON`(2,048B UTF-8 안전 절단, `zone.RedactSecrets` 마스킹)으로 전 하네스 툴콜 파라미터를 `[tool] <name> | <json>`으로 보존하고, 선행 `part.appended(tool-call)`과 중복되는 Magi의 파라미터 없는 `tool.started` 이벤트는 억제합니다.
+- **릴리즈 외부 CI/PR 캐시 stale-while-revalidate 유지 (`CASE-178`, `internal/adapter/web/release_cache.go`, `server.go`)**:
+  - `invalidateReleaseExternalCache`가 캐시 엔트리를 `delete`/`clear`하는 대신 `FetchedAt = time.Time{}`로 만료 표시해 `GET /api/releases?async=1` 요청 시 빈 스냅샷 대신 직전 캐시를 유지하며 백그라운드 갱신을 수행합니다. `watchReleaseTests`도 최신 `ReleaseCIReport` 확보 시 `updateReleaseExternalCIReport`로 캐시를 인플레이스 갱신해 스테이지 카드 깜빡임을 제거합니다.
