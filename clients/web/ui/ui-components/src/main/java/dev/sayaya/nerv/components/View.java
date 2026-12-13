@@ -94,10 +94,14 @@ public class View {
         for (int i = 0; i < inputs.length; i++) {
             signature.set(i, inputs[i] == null ? JSONNull.getInstance() : new JSONString(inputs[i].toString()));
         }
-        return dev.sayaya.nerv.bridge.Host.renderPanel(parent, key, signature.toString(), staging -> {
+        HTMLElement mounted = dev.sayaya.nerv.bridge.Host.renderPanel(parent, key, signature.toString(), staging -> {
             panelRoot = staging;
             try { draw.run(); } finally { panelRoot = null; }
         });
+        if (mounted != null && key != null && !key.isEmpty()) {
+            mounted.setAttribute("data-panel-key", key);
+        }
+        return mounted;
     }
 
     public static JSONObject fields(JSONObject source, String... keys) {
@@ -158,6 +162,7 @@ public class View {
     public static HTMLElement cardIn(Element parent, String id, String title, String status, String tone) {
         HTMLElement c = add(parent, "md-outlined-card", "");
         c.className = parent != root() ? "nerv-card kcard" : "nerv-card";
+        if (id != null && !id.isEmpty()) c.setAttribute("data-card-id", id);
         HTMLElement line = add(c, "header", "");
         add(line, "code", id);
         if (!status.isEmpty()) {
@@ -171,6 +176,7 @@ public class View {
     public static HTMLElement subCardIn(Element parent, String id, String title, String status, String tone) {
         HTMLElement c = add(parent, "md-filled-card", "");
         c.className = "kcard subcard";
+        if (id != null && !id.isEmpty()) c.setAttribute("data-card-id", id);
         HTMLElement line = add(c, "header", "");
         add(line, "code", id);
         if (!status.isEmpty()) {

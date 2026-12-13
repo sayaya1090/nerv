@@ -607,8 +607,15 @@
     let totalMissed = 0;
     let hasFollowupFeedback = false;
     const attentionTotal = commands.filter(c => c && c.type === "attention" && (c.style || "coachmark") !== "pulse").length;
+    const hasVisualGuideCmd = commands.some(c => c && (c.type === "fill" || c.type === "attention" || c.type === "highlight" || c.type === "scroll"));
+    const hasFillCmd = commands.some(c => c && c.type === "fill");
+    let dockAutoCollapsed = false;
     let attentionIdx = 0;
     try {
+    if (hasVisualGuideCmd) {
+      dockAutoCollapsed = await collapseOverlayDockForGuide();
+      if (mySeq !== dockGuideSeq) return;
+    }
     for (let i = 0; i < commands.length; i++) {
       if (mySeq !== dockGuideSeq) return;
       const cmd = commands[i];
@@ -725,6 +732,9 @@
     } finally {
       if (mySeq === dockGuideSeq) {
         dockGuideExecuting = false;
+        if (dockAutoCollapsed && !hasFillCmd && totalFilled === 0) {
+          restoreDockAfterGuide();
+        }
       }
     }
   }
@@ -1194,7 +1204,25 @@
   }
 
   function splitToolCallSegments(raw) {
-    const lines = String(raw || "").replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n");
+    const rawLines = String(raw || "").replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n");
+    const lines = [];
+    let fenceScan = false;
+    for (const rl of rawLines) {
+      if (/^(`{3,}|~{3,})/.test(rl.trim())) {
+        fenceScan = !fenceScan;
+        lines.push(rl);
+        continue;
+      }
+      if (!fenceScan) {
+        const unglued = rl.replace(
+          /([^\n])(\[(?:tool:fail|tool|cmd)\]\s)/g,
+          "$1\n$2"
+        );
+        for (const sub of unglued.split("\n")) lines.push(sub);
+      } else {
+        lines.push(rl);
+      }
+    }
     const segments = [];
     let mdBuf = [];
     let inFence = false;

@@ -127,7 +127,25 @@
       curKind = "";
       curBuf = [];
     };
-    for (const rawLine of String(rawOutput || "").split("\n")) {
+    const splitLines = [];
+    let inFence = false;
+    for (const ln of String(rawOutput || "").replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n")) {
+      if (/^(`{3,}|~{3,})/.test(ln.trim())) {
+        inFence = !inFence;
+        splitLines.push(ln);
+        continue;
+      }
+      if (!inFence) {
+        const unglued = ln.replace(
+          /([^\n])(\[(?:tool:fail|tool|cmd|thinking)\]\s|\[(?:subagent:(?:start|done|fail)|compaction:(?:start|done))\])/g,
+          "$1\n$2"
+        );
+        for (const sub of unglued.split("\n")) splitLines.push(sub);
+      } else {
+        splitLines.push(ln);
+      }
+    }
+    for (const rawLine of splitLines) {
       const line = rawLine.trim();
       if (line.startsWith("[tool] ") || line.startsWith("[tool:fail] ") || line.startsWith("[cmd] ")) {
         toolCalls.push(line);
@@ -398,8 +416,8 @@
   }
 
   let dockAnimTimer = 0;
-  const DOCK_OPEN_ANIM_MS = 230;
-  const DOCK_CLOSE_ANIM_MS = 160;
+  const DOCK_OPEN_ANIM_MS = 350;
+  const DOCK_CLOSE_ANIM_MS = 260;
 
   function dockPrefersReducedMotion() {
     try {
@@ -476,6 +494,38 @@
         syncDockPositionClasses();
       }
     }, DOCK_CLOSE_ANIM_MS);
+  }
+
+  function isDockOverlayCoveringViewport() {
+    if (!dockOpen) return false;
+    const dock = $("agent-dock");
+    const drawer = $("dock-drawer");
+    if (!dock || !drawer || drawer.hidden || drawer.classList.contains("is-closing")) return false;
+    const isNarrowViewport = Boolean(window.matchMedia && window.matchMedia("(max-width: 960px)").matches);
+    const isSideDockedDesktop = dock.classList.contains("pos-right") && !isNarrowViewport;
+    return !isSideDockedDesktop;
+  }
+
+  async function collapseOverlayDockForGuide() {
+    if (!isDockOverlayCoveringViewport()) return false;
+    setDockDrawerOpen(false);
+    if (!dockPrefersReducedMotion()) {
+      await new Promise(r => setTimeout(r, DOCK_CLOSE_ANIM_MS + 20));
+    }
+    return true;
+  }
+
+  function restoreDockAfterGuide() {
+    if (dockOpen) return;
+    const active = document.activeElement;
+    const tag = String(active?.tagName || "").toUpperCase();
+    const editingForm = Boolean(active && (
+      tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" ||
+      tag === "MD-OUTLINED-TEXT-FIELD" || tag === "MD-FILLED-TEXT-FIELD" ||
+      tag === "MD-OUTLINED-SELECT" || active.isContentEditable
+    ));
+    if (editingForm) return;
+    setDockDrawerOpen(true);
   }
 
   let dockPinnedToBottom = true;

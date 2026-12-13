@@ -4531,6 +4531,43 @@ blockquote { background: var(--md-sys-color-surface-container); border-left-colo
   from { opacity: 0; transform: scale(0.94) translateY(8px); }
   to { opacity: 1; transform: scale(1) translateY(0); }
 }
+@keyframes nerv-card-enter {
+  from { opacity: 0; transform: translateY(8px) scale(0.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes nerv-card-leave {
+  from { opacity: 1; transform: scale(1); }
+  to { opacity: 0; transform: scale(0.96); }
+}
+@keyframes nerv-card-update-pulse {
+  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--md-sys-color-primary) 42%, transparent); }
+  35% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--md-sys-color-primary) 34%, transparent); }
+  100% { box-shadow: 0 0 0 0 transparent; }
+}
+.nerv-card-entering {
+  animation: nerv-card-enter 180ms cubic-bezier(0.2, 0, 0, 1) both;
+}
+.nerv-card-leaving {
+  pointer-events: none;
+  animation: nerv-card-leave 160ms cubic-bezier(0.4, 0, 1, 1) forwards;
+}
+.nerv-card-updated {
+  animation: nerv-card-update-pulse 600ms cubic-bezier(0.2, 0, 0, 1);
+}
+.nerv-card-flip {
+  transition: transform 240ms cubic-bezier(0.2, 0, 0, 1);
+  will-change: transform;
+}
+@media (prefers-reduced-motion: reduce) {
+  .nerv-card-entering,
+  .nerv-card-leaving,
+  .nerv-card-updated {
+    animation: none !important;
+  }
+  .nerv-card-flip {
+    transition: none !important;
+  }
+}
 html[data-transition="depth-down"]::view-transition-old(root) { animation-name: nerv-depth-down-out; }
 html[data-transition="depth-down"]::view-transition-new(root) { animation-name: nerv-depth-down-in; }
 html[data-transition="depth-up"]::view-transition-old(root) { animation-name: nerv-depth-up-out; }
@@ -9130,6 +9167,47 @@ md-icon-button.rel-step-del {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+/* Micro-transitions: release pipeline stages/detail, rail badge pop, and details reveal */
+.rel-pipe-stage,
+.rel-pipe-status-dot,
+.rel-pipe-cand-pill {
+  transition: background-color 220ms ease, border-color 220ms ease, color 220ms ease, box-shadow 220ms ease;
+}
+.rel-pipe-edge {
+  transition: stroke 220ms ease, opacity 220ms ease, stroke-width 220ms ease;
+}
+@keyframes rel-pipe-detail-enter {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.rel-pipe-detail {
+  animation: rel-pipe-detail-enter 180ms cubic-bezier(0.2, 0, 0, 1) both;
+}
+@keyframes nerv-badge-pop {
+  0% { transform: scale(1); }
+  45% { transform: scale(1.14); }
+  100% { transform: scale(1); }
+}
+.nerv-badge-pop {
+  animation: nerv-badge-pop 220ms cubic-bezier(0.2, 0, 0, 1);
+}
+details[open] > :not(summary) {
+  animation: nerv-details-open 180ms cubic-bezier(0.2, 0, 0, 1) both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .rel-pipe-stage,
+  .rel-pipe-status-dot,
+  .rel-pipe-cand-pill,
+  .rel-pipe-edge {
+    transition: none !important;
+  }
+  .rel-pipe-detail,
+  .nerv-badge-pop,
+  details[open] > :not(summary) {
+    animation: none !important;
+  }
+}
 /* Persistent Agent Copilot Dock */
 .agent-dock {
   position: fixed;
@@ -9191,10 +9269,10 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
   transition: width 200ms cubic-bezier(0.2, 0.9, 0.2, 1);
 }
 .agent-dock.pos-right:not(.collapsed).is-opening {
-  animation: dock-panel-expand-left 220ms cubic-bezier(0.2, 0.9, 0.2, 1) both;
+  animation: dock-panel-expand-left 340ms cubic-bezier(0.2, 0, 0, 1) both;
 }
 .agent-dock.pos-right:not(.collapsed).is-closing {
-  animation: dock-panel-collapse-right 160ms cubic-bezier(0.4, 0, 1, 1) forwards;
+  animation: dock-panel-collapse-right 260ms cubic-bezier(0.4, 0, 1, 1) forwards;
   pointer-events: none;
 }
 .agent-dock.pos-right:not(.collapsed).is-opening .dock-drawer,
@@ -9353,11 +9431,27 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
   transition: height 200ms cubic-bezier(0.2, 0.9, 0.2, 1), opacity 180ms ease;
 }
 .dock-drawer.is-opening {
-  animation: dock-drawer-expand-up 220ms cubic-bezier(0.2, 0.9, 0.2, 1) both;
+  animation: dock-drawer-expand-up 340ms cubic-bezier(0.2, 0, 0, 1) both;
 }
 .dock-drawer.is-closing {
-  animation: dock-drawer-collapse-down 160ms cubic-bezier(0.4, 0, 1, 1) forwards;
+  animation: dock-drawer-collapse-down 260ms cubic-bezier(0.4, 0, 1, 1) forwards;
   pointer-events: none;
+}
+@keyframes dock-item-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.dock-msg,
+.dock-fold,
+.dock-subagent-row,
+.dock-compaction-row {
+  animation: dock-item-enter 160ms cubic-bezier(0.2, 0, 0, 1) both;
 }
 .dock-drawer.expanded {
   height: 76vh;
@@ -9375,6 +9469,10 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
   .dock-drawer,
   .dock-drawer.is-opening,
   .dock-drawer.is-closing,
+  .dock-msg,
+  .dock-fold,
+  .dock-subagent-row,
+  .dock-compaction-row,
   body.dock-side-right:not(.dock-collapsed) .desk {
     transition: none !important;
     animation: none !important;

@@ -363,13 +363,56 @@
   let mountedRoute = "", lastBody = "";
   let mountedOutput, fetchingOutput, mountedReleases;
   const panels = new Map();
+  const leavingPanels = new Map();
   let visitedPanels, deferEditingPanel, panelDeferred;
+  let livePanelMotion = false;
+  let panelPrevRects = new Map();
+  let panelEntering = new Set();
+  let panelUpdated = new Set();
+  let panelMoved = new Set();
   let editRetry = new AbortController();
+
+  function isReducedMotion() {
+    return Boolean(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+  }
+  function primaryPanelElement(nodes) {
+    for (const n of nodes || []) {
+      if (n && n.nodeType === 1) return n;
+    }
+    return null;
+  }
+  function isAnimatableCard(el) {
+    if (!el || el.nodeType !== 1 || typeof el.matches !== "function") return false;
+    return el.matches("md-outlined-card, md-filled-card, .nerv-card, .kcard, .inbox-card, .handoff-card, .agent-card, .seat-card");
+  }
+  function cancelLeavingPanel(key) {
+    const entry = leavingPanels.get(key);
+    if (!entry) return;
+    clearTimeout(entry.timer);
+    leavingPanels.delete(key);
+    for (const n of entry.nodes) n.remove();
+  }
+  function clearLeavingPanels() {
+    for (const key of Array.from(leavingPanels.keys())) cancelLeavingPanel(key);
+  }
+  function applyTransientClass(el, cls, fallbackMs) {
+    if (!el || !el.classList) return;
+    el.classList.remove(cls);
+    void el.offsetWidth;
+    el.classList.add(cls);
+    const done = () => {
+      clearTimeout(timer);
+      el.classList.remove(cls);
+    };
+    const timer = setTimeout(done, fallbackMs);
+    el.addEventListener("animationend", done, {once: true});
+  }
 
   // Each renderer owns complete nodes and their event handlers. Preserve them while
   // its inputs match, including when another panel in the same view changes.
   function renderPanel(parent, key, inputs, mount) {
     visitedPanels.add(key);
+    cancelLeavingPanel(key);
     const panel = panels.get(key);
     if (panel && panel.parent === parent && panel.inputs === inputs) return panel.nodes[0] || null;
     if (panel && deferEditingPanel && panel.nodes.some(node => node.contains(document.activeElement) && hasActiveFormInteractionInView())) {
@@ -383,6 +426,13 @@
     catch (err) { dispose(cleanups); throw err; }
     finally { cleanupScope = pageCleanups; }
     const nodes = Array.from(staging.childNodes);
+    const primaryEl = primaryPanelElement(nodes);
+    if (primaryEl && key) primaryEl.dataset.panelKey = key;
+    if (livePanelMotion) {
+      if (!panel) panelEntering.add(key);
+      else if (panel.parent !== parent) panelMoved.add(key);
+      else panelUpdated.add(key);
+    }
     const before = panel?.parent === parent ? panel.nodes.find(n => n.parentNode === parent) : null;
     for (const node of nodes) parent.insertBefore(node, before || null);
     if (panel) {
@@ -401,24 +451,89 @@
     for (const [key, panel] of panels) {
       if (visitedPanels.has(key)) continue;
       dispose(panel.cleanups);
-      for (const node of panel.nodes) node.remove();
       panels.delete(key);
+      const el = primaryPanelElement(panel.nodes);
+      if (livePanelMotion && el && isAnimatableCard(el) && el.isConnected) {
+        cancelLeavingPanel(key);
+        el.classList.remove("nerv-card-entering", "nerv-card-updated", "nerv-card-flip");
+        el.classList.add("nerv-card-leaving");
+        el.setAttribute("aria-hidden", "true");
+        const finishLeave = () => cancelLeavingPanel(key);
+        const timer = setTimeout(finishLeave, 190);
+        leavingPanels.set(key, {nodes: panel.nodes, timer});
+        el.addEventListener("animationend", finishLeave, {once: true});
+      } else {
+        for (const node of panel.nodes) node.remove();
+      }
     }
     const cursors = new Map();
     for (const key of visitedPanels) {
       const {parent, nodes} = panels.get(key);
       let cursor = cursors.has(parent) ? cursors.get(parent) : parent.firstChild;
+      while (cursor && cursor.nodeType === 1 && cursor.classList.contains("nerv-card-leaving")) {
+        cursor = cursor.nextSibling;
+      }
       for (const node of nodes) {
         if (node !== cursor) parent.insertBefore(node, cursor);
         cursor = node.nextSibling;
+        while (cursor && cursor.nodeType === 1 && cursor.classList.contains("nerv-card-leaving")) {
+          cursor = cursor.nextSibling;
+        }
       }
       cursors.set(parent, cursor);
     }
+    if (livePanelMotion) {
+      for (const key of panelEntering) {
+        const cur = panels.get(key);
+        const el = cur ? primaryPanelElement(cur.nodes) : null;
+        if (el && isAnimatableCard(el)) applyTransientClass(el, "nerv-card-entering", 220);
+      }
+      for (const key of panelUpdated) {
+        const cur = panels.get(key);
+        const el = cur ? primaryPanelElement(cur.nodes) : null;
+        if (el && isAnimatableCard(el)) applyTransientClass(el, "nerv-card-updated", 650);
+      }
+      for (const [key, prev] of panelPrevRects) {
+        const cur = panels.get(key);
+        if (!cur) continue;
+        const el = primaryPanelElement(cur.nodes);
+        if (!el || !isAnimatableCard(el) || !el.isConnected) continue;
+        const inKanban = Boolean(el.closest && el.closest(".lane-body, .lanes"));
+        if (!panelMoved.has(key) && !inKanban) continue;
+        const nextRect = el.getBoundingClientRect();
+        const dx = prev.rect.left - nextRect.left;
+        const dy = prev.rect.top - nextRect.top;
+        if (prev.rect.width > 0 && nextRect.width > 0 && (Math.abs(dx) > 4 || Math.abs(dy) > 4)) {
+          el.classList.remove("nerv-card-flip");
+          el.style.transition = "none";
+          el.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
+          void el.offsetWidth;
+          requestAnimationFrame(() => {
+            if (!el.isConnected) return;
+            el.classList.add("nerv-card-flip");
+            el.style.transition = "";
+            el.style.transform = "";
+            const clearFlip = () => {
+              clearTimeout(t);
+              el.classList.remove("nerv-card-flip");
+            };
+            const t = setTimeout(clearFlip, 280);
+            el.addEventListener("transitionend", clearFlip, {once: true});
+          });
+        }
+      }
+    }
+    livePanelMotion = false;
+    panelPrevRects = new Map();
+    panelEntering = new Set();
+    panelUpdated = new Set();
+    panelMoved = new Set();
   }
   function onPageCleanup(fn) {
     if (typeof fn === "function") cleanupScope.push(fn);
   }
   function runPageCleanups() {
+    clearLeavingPanels();
     for (const panel of panels.values()) dispose(panel.cleanups);
     panels.clear();
     editRetry.abort();
@@ -647,11 +762,20 @@
     const currentId = menuPath()?.id;
     const layout = JSON.stringify([lang, zone, currentId, menus.map(m => [m.id, m.path, m.title])]);
     if (layout === menuLayout) {
+      const reduced = Boolean(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
       menus.forEach((menu, idx) => {
         const badge = menu.badge > 99 ? "99+" : String(menu.badge || "");
         for (const item of [railNav.children[idx], railBar?.children[idx]]) {
-          if (item && item.badgeValue !== badge) item.badgeValue = badge;
+          const prevBadge = item ? String(item.badgeValue || "") : "";
+          const badgeChanged = Boolean(item && prevBadge !== badge);
+          if (badgeChanged) item.badgeValue = badge;
           if (item && Boolean(item.showBadge) !== (menu.badge > 0)) item.showBadge = menu.badge > 0;
+          if (badgeChanged && menu.badge > 0 && !reduced && item.classList) {
+            item.classList.remove("nerv-badge-pop");
+            void item.offsetWidth;
+            item.classList.add("nerv-badge-pop");
+            setTimeout(() => item.classList.remove("nerv-badge-pop"), 240);
+          }
         }
       });
       return;
@@ -859,6 +983,19 @@
   function drawSnapshot(draw, source, detail, preserveEdit) {
     editRetry.abort();
     editRetry = new AbortController();
+    livePanelMotion = panels.size > 0 && !isReducedMotion();
+    panelPrevRects = new Map();
+    panelEntering = new Set();
+    panelUpdated = new Set();
+    panelMoved = new Set();
+    if (livePanelMotion) {
+      for (const [key, panel] of panels) {
+        const el = primaryPanelElement(panel.nodes);
+        if (el && isAnimatableCard(el) && el.isConnected) {
+          panelPrevRects.set(key, {rect: el.getBoundingClientRect(), parent: panel.parent});
+        }
+      }
+    }
     visitedPanels = new Set();
     deferEditingPanel = preserveEdit;
     panelDeferred = false;

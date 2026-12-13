@@ -90,3 +90,21 @@ func TestFormatToolCallAndCmd_FlattensMultilineQuotesAndMalformedJSON(t *testing
 		t.Fatalf("unexpected tool call line prefix: %q", tcLine)
 	}
 }
+
+func TestNativeStreamEmitter_SeparatesStructuredMarkersFromPrecedingText(t *testing.T) {
+	var buf strings.Builder
+	emit, emitStructured := newNativeStreamEmitter(func(s string) {
+		buf.WriteString(s)
+	}, nil)
+
+	emit("작업을 시작합니다.")
+	emitStructured(`[tool] Run update_steps | {"steps":[]}`)
+	emitStructured(`[thinking] 다음 파일 확인`)
+	emit("완료했습니다.\n")
+	emitStructured(`[compaction:done] 10k -> 3k`)
+
+	want := "작업을 시작합니다.\n[tool] Run update_steps | {\"steps\":[]}\n[thinking] 다음 파일 확인\n완료했습니다.\n[compaction:done] 10k -> 3k\n"
+	if buf.String() != want {
+		t.Fatalf("native stream output mismatch:\ngot:  %q\nwant: %q", buf.String(), want)
+	}
+}
