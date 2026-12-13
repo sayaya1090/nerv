@@ -395,6 +395,23 @@
   function clearLeavingPanels() {
     for (const key of Array.from(leavingPanels.keys())) cancelLeavingPanel(key);
   }
+  function stripGhostIdentity(root) {
+    if (!root || root.nodeType !== 1) return;
+    const stack = [root];
+    while (stack.length) {
+      const node = stack.pop();
+      if (!node || node.nodeType !== 1) continue;
+      if (node.attributes) {
+        for (const attr of Array.from(node.attributes)) {
+          const name = attr.name.toLowerCase();
+          if (name === "id" || name === "name" || name.startsWith("data-")) {
+            node.removeAttribute(attr.name);
+          }
+        }
+      }
+      for (const child of node.children || []) stack.push(child);
+    }
+  }
   function applyTransientClass(el, cls, fallbackMs) {
     if (!el || !el.classList) return;
     el.classList.remove(cls);
@@ -459,12 +476,14 @@
         const ghost = document.createElement("div");
         ghost.className = "nerv-card-leaving-ghost nerv-card-leaving";
         ghost.setAttribute("aria-hidden", "true");
+        ghost.inert = true;
         ghost.style.top = `${prevRect.top}px`;
         ghost.style.left = `${prevRect.left}px`;
         ghost.style.width = `${prevRect.width}px`;
         ghost.style.height = `${prevRect.height}px`;
         const clone = el.cloneNode(true);
         if (clone && clone.classList) clone.classList.remove("nerv-card-entering", "nerv-card-updated", "nerv-card-flip");
+        stripGhostIdentity(clone);
         ghost.append(clone);
         document.body.append(ghost);
         const finishLeave = () => cancelLeavingPanel(key);
