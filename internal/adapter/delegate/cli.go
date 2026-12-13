@@ -1631,6 +1631,16 @@ func normalizeAgentStreamLine(raw string) string {
 			role, _ := dataMap["role"].(string)
 			if part, ok := dataMap["part"].(map[string]any); ok {
 				kind, _ := part["kind"].(string)
+				if strings.EqualFold(kind, "reasoning") || strings.EqualFold(kind, "thinking") {
+					txt, _ := part["text"].(string)
+					if strings.TrimSpace(txt) == "" {
+						txt, _ = part["thinking"].(string)
+					}
+					if line := formatThinkingLine(txt); line != "" {
+						return line
+					}
+					return ""
+				}
 				if role == "assistant" && (kind == "" || kind == "text") {
 					if txt, _ := part["text"].(string); strings.TrimSpace(txt) != "" {
 						return strings.TrimSpace(txt)
@@ -1776,13 +1786,19 @@ func normalizeAgentStreamLine(raw string) string {
 			return line
 		}
 		if txt, _ := part["text"].(string); strings.TrimSpace(txt) != "" {
-			if strings.EqualFold(partType, "reasoning") {
-				return "[thinking] " + truncateStreamField(txt, 240)
+			if strings.EqualFold(partType, "reasoning") || strings.EqualFold(partType, "thinking") {
+				return formatThinkingLine(txt)
 			}
 			return strings.TrimSpace(txt)
 		}
 	}
 	if delta, ok := obj["delta"].(map[string]any); ok {
+		deltaType, _ := delta["type"].(string)
+		if thinking, _ := delta["thinking"].(string); strings.TrimSpace(thinking) != "" || strings.EqualFold(deltaType, "thinking_delta") {
+			if line := formatThinkingLine(thinking); line != "" {
+				return line
+			}
+		}
 		if txt, _ := delta["text"].(string); strings.TrimSpace(txt) != "" {
 			return strings.TrimSpace(txt)
 		}
@@ -1792,6 +1808,17 @@ func normalizeAgentStreamLine(raw string) string {
 			var parts []string
 			for _, c := range content {
 				if cm, ok := c.(map[string]any); ok {
+					cType, _ := cm["type"].(string)
+					if strings.EqualFold(cType, "thinking") || strings.EqualFold(cType, "reasoning") {
+						thinking, _ := cm["thinking"].(string)
+						if strings.TrimSpace(thinking) == "" {
+							thinking, _ = cm["text"].(string)
+						}
+						if line := formatThinkingLine(thinking); line != "" {
+							parts = append(parts, line)
+						}
+						continue
+					}
 					if txt, _ := cm["text"].(string); strings.TrimSpace(txt) != "" {
 						parts = append(parts, strings.TrimSpace(txt))
 					} else if name, _ := cm["name"].(string); strings.TrimSpace(name) != "" {
@@ -1827,6 +1854,12 @@ func normalizeAgentStreamLine(raw string) string {
 			before := jsonIntField(item, "tokens_before", "tokensBefore", "pre_tokens")
 			after := jsonIntField(item, "tokens_after", "tokensAfter", "post_tokens")
 			return formatCompactionDone(before, after, jsonStringField(item, "trigger", "reason"))
+		}
+		if itemType == "reasoning" || itemType == "thinking" {
+			if line := formatThinkingLine(extractCodexReasoningText(item)); line != "" {
+				return line
+			}
+			return ""
 		}
 		if txt, _ := item["text"].(string); strings.TrimSpace(txt) != "" {
 			return strings.TrimSpace(txt)
