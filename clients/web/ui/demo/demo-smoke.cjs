@@ -334,11 +334,11 @@ async function run() {
     await manager.locator('.ci-status-panel').first().waitFor();
     await manager.locator('.connector-workflows-panel').first().waitFor();
     await manager.locator('.gitops-panel').first().waitFor();
-    const unassignedStage = manager.locator('.kargo-stage', {hasText: 'REL-2026.11.25'});
+    const unassignedStage = manager.locator('.rel-pipe-stage', {hasText: 'REL-2026.11.25'});
     if (await unassignedStage.count()) {
       await unassignedStage.first().click();
     }
-    const rel1125Pill = manager.locator('.kargo-freight-pill', {hasText: 'REL-2026.11.25'});
+    const rel1125Pill = manager.locator('.rel-pipe-cand-pill', {hasText: 'REL-2026.11.25'});
     if (await rel1125Pill.count()) {
       await rel1125Pill.first().click();
     }
@@ -374,11 +374,11 @@ async function run() {
       await manager.getByText('검증 항목 상태를 갱신했습니다', {exact: false}).first().waitFor();
     }
     await manager.waitForTimeout(350);
-    const ordersStageNode = manager.locator('.kargo-stage[data-node-id="st:orders-api"]');
+    const ordersStageNode = manager.locator('.rel-pipe-stage[data-node-id="st:orders-api"]');
     if (await ordersStageNode.count()) {
       await ordersStageNode.first().click();
     }
-    const rel20Pill = manager.locator('.kargo-freight-pill', {hasText: 'REL-2026.12.20'});
+    const rel20Pill = manager.locator('.rel-pipe-cand-pill', {hasText: 'REL-2026.12.20'});
     if (await rel20Pill.count()) {
       await rel20Pill.first().click();
     }
@@ -390,7 +390,7 @@ async function run() {
     await newRelCard.locator('.request-deploy-btn').click();
     await manager.getByText('배포 승인을 요청했습니다', {exact: false}).first().waitFor();
     assert.equal(await manager.locator('.milestone-board .lane').count(), 4);
-    assert.ok(await manager.locator('.kargo-graph-wrap .kargo-stage').count() >= 1);
+    assert.ok(await manager.locator('.rel-pipe-wrap .rel-pipe-stage').count() >= 1);
 
     // Runtimes & Background Scheduler:
     await manager.locator(`#railNav .dest[href="${base}/agents"]`).click();

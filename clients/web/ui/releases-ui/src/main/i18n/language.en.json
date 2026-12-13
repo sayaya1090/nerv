@@ -182,7 +182,7 @@
   "releases.env.postOpt": "Post-release (Auto-complete after upstream deploy & gates)",
   "releases.proj.msRepoFileShort": "Repo file",
   "releases.proj.msCount": "{0} verification checks",
-  "releases.proj.freightInherit": "Inherit Freight",
+  "releases.proj.candidateInherit": "Inherit candidate",
   "releases.proj.deploySource": "Deploy source",
   "releases.proj.branchShort": "Branch",
   "releases.env.prodShort": "Prod",
