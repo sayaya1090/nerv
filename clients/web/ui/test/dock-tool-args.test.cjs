@@ -60,7 +60,7 @@ test('parseLiveRunStream splits glued [tool]/[thinking] markers without breaking
 
   const glued = `확인하겠습니다.[tool] Run update_steps | {"steps":[{"status":"in_progress"}]}\n\`\`\`\nexample.[tool] inside fence\n\`\`\``;
   const parsed = ctx.parseLiveRunStream(glued);
-  assert.deepEqual(parsed.toolCalls, ['[tool] Run update_steps | {"steps":[{"status":"in_progress"}]}']);
+  assert.deepEqual(Array.from(parsed.toolCalls), ['[tool] Run update_steps | {"steps":[{"status":"in_progress"}]}']);
   assert.equal(parsed.blocks[0].kind, 'text');
   assert.equal(parsed.blocks[0].text, '확인하겠습니다.');
   assert.equal(parsed.blocks[1].kind, 'tool');
