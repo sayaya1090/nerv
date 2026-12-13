@@ -1194,7 +1194,25 @@
   }
 
   function splitToolCallSegments(raw) {
-    const lines = String(raw || "").replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n");
+    const rawLines = String(raw || "").replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n");
+    const lines = [];
+    let fenceScan = false;
+    for (const rl of rawLines) {
+      if (/^(`{3,}|~{3,})/.test(rl.trim())) {
+        fenceScan = !fenceScan;
+        lines.push(rl);
+        continue;
+      }
+      if (!fenceScan) {
+        const unglued = rl.replace(
+          /([^\n])(\[(?:tool:fail|tool|cmd)\]\s)/g,
+          "$1\n$2"
+        );
+        for (const sub of unglued.split("\n")) lines.push(sub);
+      } else {
+        lines.push(rl);
+      }
+    }
     const segments = [];
     let mdBuf = [];
     let inFence = false;

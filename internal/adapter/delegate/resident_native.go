@@ -501,11 +501,7 @@ func (r *nativeRPC) turn(ctx, lifetime context.Context, harness, id string, args
 	}
 	text := &cappedBuffer{limit: maxDelegateCaptureBytes}
 	fallbackText := ""
-	emit := func(s string) {
-		if t.output != nil && s != "" {
-			t.output(zone.RedactSecrets(s, secrets...))
-		}
-	}
+	emit, emitStructuredLine := newNativeStreamEmitter(t.output, secrets)
 	pendingSteers := make(map[string]chan error)
 	var earlySteers []steerRequest
 	sendSteer := func(sr steerRequest) {
@@ -676,15 +672,15 @@ func (r *nativeRPC) turn(ctx, lifetime context.Context, harness, id string, args
 				emit(ev.Delta)
 			case "item/reasoning/summaryTextDelta", "item/reasoning/textDelta":
 				if tl := formatThinkingLine(ev.Delta); tl != "" {
-					emit(tl + "\n")
+					emitStructuredLine(tl)
 				}
 			case "item/started":
 				if itemType := strings.ToLower(strings.TrimSpace(ev.Item.Type)); itemType == "compaction" || itemType == "context_compaction" {
-					emit(formatCompactionStart("") + "\n")
+					emitStructuredLine(formatCompactionStart(""))
 					continue
 				}
 				if cmd := formatSingleLineText(ev.Item.Command); cmd != "" {
-					emit("[cmd] " + cmd + "\n")
+					emitStructuredLine("[cmd] " + cmd)
 				} else {
 					tn := formatSingleLineText(ev.Item.Tool)
 					if tn == "" {
@@ -692,14 +688,14 @@ func (r *nativeRPC) turn(ctx, lifetime context.Context, harness, id string, args
 					}
 					if tn != "" {
 						if line, ok := formatSubagentToolCall(tn, ev.Item.Arguments); ok {
-							emit(line + "\n")
+							emitStructuredLine(line)
 							continue
 						}
 						if srv := formatSingleLineText(ev.Item.Server); srv != "" {
 							tn = srv + "/" + tn
 						}
 						if line := formatToolCallLine("[tool] ", tn, ev.Item.Arguments); line != "" {
-							emit(line + "\n")
+							emitStructuredLine(line)
 						}
 					}
 				}
@@ -713,7 +709,7 @@ func (r *nativeRPC) turn(ctx, lifetime context.Context, harness, id string, args
 				}
 				stLower := strings.ToLower(strings.TrimSpace(ev.Item.Status))
 				if itemType == "compaction" || itemType == "context_compaction" {
-					emit(formatCompactionDone(0, 0, "") + "\n")
+					emitStructuredLine(formatCompactionDone(0, 0, ""))
 				} else if exitCode != 0 || stLower == "failed" || stLower == "error" || strings.TrimSpace(ev.Item.Error) != "" {
 					name := strings.TrimSpace(ev.Item.Command)
 					if name == "" {
@@ -735,18 +731,18 @@ func (r *nativeRPC) turn(ctx, lifetime context.Context, harness, id string, args
 					if detail == "" {
 						detail = strings.TrimSpace(ev.Item.Text)
 					}
-					emit(formatToolFailLine(name, exitCode, detail) + "\n")
+					emitStructuredLine(formatToolFailLine(name, exitCode, detail))
 				} else if itemType == "reasoning" && strings.TrimSpace(ev.Item.Text) != "" {
 					if tl := formatThinkingLine(ev.Item.Text); tl != "" {
-						emit(tl + "\n")
+						emitStructuredLine(tl)
 					}
 				} else if ev.Item.Type == "agentMessage" && ev.Item.Text != "" {
 					out.Text = zone.RedactSecrets(ev.Item.Text, secrets...)
 				}
 			case "thread/compacted", "context/compacted", "thread/contextCompacted":
-				emit(formatCompactionDone(0, 0, "") + "\n")
+				emitStructuredLine(formatCompactionDone(0, 0, ""))
 			case "thread/compacting", "context/compacting":
-				emit(formatCompactionStart("") + "\n")
+				emitStructuredLine(formatCompactionStart(""))
 			case "thread/tokenUsage/updated":
 				u := ev.TokenUsage.Last
 				prevLastIn := 0
@@ -821,7 +817,7 @@ func (r *nativeRPC) turn(ctx, lifetime context.Context, harness, id string, args
 					emit(chunk)
 				case "agent_thought_chunk":
 					if tl := formatThinkingLine(extractUpdateText(ev.Update.Content)); tl != "" {
-						emit(tl + "\n")
+						emitStructuredLine(tl)
 					}
 				case "tool_call":
 					if cur := strings.TrimSpace(text.String()); cur != "" {
@@ -830,9 +826,9 @@ func (r *nativeRPC) turn(ctx, lifetime context.Context, harness, id string, args
 					text = &cappedBuffer{limit: maxDelegateCaptureBytes}
 					title := formatSingleLineText(ev.Update.Title)
 					if line, ok := formatSubagentToolCall(title, ev.Update.RawInput); ok {
-						emit(line + "\n")
+						emitStructuredLine(line)
 					} else if line := formatToolCallLine("[tool] ", title, ev.Update.RawInput); line != "" {
-						emit(line + "\n")
+						emitStructuredLine(line)
 					}
 				case "plan":
 					rows := make([]map[string]string, 0, len(ev.Update.Entries))
@@ -840,11 +836,11 @@ func (r *nativeRPC) turn(ctx, lifetime context.Context, harness, id string, args
 						rows = append(rows, map[string]string{"content": e.Content, "status": e.Status})
 					}
 					raw, _ := json.Marshal(map[string]any{"todos": rows})
-					emit(string(raw) + "\n")
+					emitStructuredLine(string(raw))
 				case "compaction_started", "compacting", "context_compacting":
-					emit(formatCompactionStart("") + "\n")
+					emitStructuredLine(formatCompactionStart(""))
 				case "compaction_completed", "compacted", "session_compacted", "context_compacted":
-					emit(formatCompactionDone(0, 0, "") + "\n")
+					emitStructuredLine(formatCompactionDone(0, 0, ""))
 				}
 			default:
 				if len(m.ID) > 0 {
@@ -855,6 +851,30 @@ func (r *nativeRPC) turn(ctx, lifetime context.Context, harness, id string, args
 			}
 		}
 	}
+}
+
+// newNativeStreamEmitter returns (emitRaw, emitStructuredLine) so structured markers
+// ([tool], [cmd], [thinking], [subagent:*], [compaction:*], {"todos":...}) always begin
+// on a fresh line even when immediately preceded by a text delta without a trailing newline.
+func newNativeStreamEmitter(output func(string), secrets []string) (func(string), func(string)) {
+	endedWithNewline := true
+	emit := func(s string) {
+		if output != nil && s != "" {
+			redacted := zone.RedactSecrets(s, secrets...)
+			output(redacted)
+			endedWithNewline = strings.HasSuffix(redacted, "\n")
+		}
+	}
+	emitStructuredLine := func(line string) {
+		if line == "" {
+			return
+		}
+		if !endedWithNewline {
+			emit("\n")
+		}
+		emit(line + "\n")
+	}
+	return emit, emitStructuredLine
 }
 
 func compactToolArgs(raw json.RawMessage) string {

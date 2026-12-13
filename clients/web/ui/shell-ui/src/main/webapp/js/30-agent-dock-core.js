@@ -127,7 +127,25 @@
       curKind = "";
       curBuf = [];
     };
-    for (const rawLine of String(rawOutput || "").split("\n")) {
+    const splitLines = [];
+    let inFence = false;
+    for (const ln of String(rawOutput || "").replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n")) {
+      if (/^(`{3,}|~{3,})/.test(ln.trim())) {
+        inFence = !inFence;
+        splitLines.push(ln);
+        continue;
+      }
+      if (!inFence) {
+        const unglued = ln.replace(
+          /([^\n])(\[(?:tool:fail|tool|cmd|thinking)\]\s|\[(?:subagent:(?:start|done|fail)|compaction:(?:start|done))\])/g,
+          "$1\n$2"
+        );
+        for (const sub of unglued.split("\n")) splitLines.push(sub);
+      } else {
+        splitLines.push(ln);
+      }
+    }
+    for (const rawLine of splitLines) {
       const line = rawLine.trim();
       if (line.startsWith("[tool] ") || line.startsWith("[tool:fail] ") || line.startsWith("[cmd] ")) {
         toolCalls.push(line);

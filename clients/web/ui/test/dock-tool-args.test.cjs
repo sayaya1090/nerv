@@ -49,3 +49,21 @@ test('console.js renders expanded dock tool calls via renderMdToolArgs', () => {
   assert.match(js, /summarizeToolArgsPreview\(tc\.args\)/);
   assert.match(js, /renderBody:\s*\(bodyEl\)\s*=>\s*\{[\s\S]*?renderMdToolArgs\(bodyEl,\s*tc\.args\)/);
 });
+
+test('parseLiveRunStream splits glued [tool]/[thinking] markers without breaking fenced code blocks', () => {
+  const src = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/30-agent-dock-core.js'), 'utf8');
+  const m = src.match(/function parseLiveRunStream\(rawOutput\)\s*\{[\s\S]*?\n  \}/);
+  assert.ok(m, 'parseLiveRunStream must exist');
+
+  const ctx = {};
+  vm.runInNewContext(`${m[0]}\nthis.parseLiveRunStream = parseLiveRunStream;`, ctx);
+
+  const glued = `확인하겠습니다.[tool] Run update_steps | {"steps":[{"status":"in_progress"}]}\n\`\`\`\nexample.[tool] inside fence\n\`\`\``;
+  const parsed = ctx.parseLiveRunStream(glued);
+  assert.deepEqual(parsed.toolCalls, ['[tool] Run update_steps | {"steps":[{"status":"in_progress"}]}']);
+  assert.equal(parsed.blocks[0].kind, 'text');
+  assert.equal(parsed.blocks[0].text, '확인하겠습니다.');
+  assert.equal(parsed.blocks[1].kind, 'tool');
+  assert.equal(parsed.blocks[2].kind, 'text');
+  assert.match(parsed.blocks[2].text, /example\.\[tool\] inside fence/);
+});
