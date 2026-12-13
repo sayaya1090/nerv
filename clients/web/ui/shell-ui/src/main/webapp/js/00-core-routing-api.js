@@ -647,11 +647,20 @@
     const currentId = menuPath()?.id;
     const layout = JSON.stringify([lang, zone, currentId, menus.map(m => [m.id, m.path, m.title])]);
     if (layout === menuLayout) {
+      const reduced = Boolean(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
       menus.forEach((menu, idx) => {
         const badge = menu.badge > 99 ? "99+" : String(menu.badge || "");
         for (const item of [railNav.children[idx], railBar?.children[idx]]) {
-          if (item && item.badgeValue !== badge) item.badgeValue = badge;
+          const prevBadge = item ? String(item.badgeValue || "") : "";
+          const badgeChanged = Boolean(item && prevBadge !== badge);
+          if (badgeChanged) item.badgeValue = badge;
           if (item && Boolean(item.showBadge) !== (menu.badge > 0)) item.showBadge = menu.badge > 0;
+          if (badgeChanged && menu.badge > 0 && !reduced && item.classList) {
+            item.classList.remove("nerv-badge-pop");
+            void item.offsetWidth;
+            item.classList.add("nerv-badge-pop");
+            setTimeout(() => item.classList.remove("nerv-badge-pop"), 240);
+          }
         }
       });
       return;
