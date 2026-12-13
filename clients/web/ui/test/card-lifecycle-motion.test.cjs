@@ -29,6 +29,10 @@ test('console.js and View.java wire panel enter/leave/updated lifecycle and Kanb
   assert.match(js, /livePanelMotion = panels\.size > 0 && !isReducedMotion\(\)/);
   assert.match(js, /cancelLeavingPanel\(key\)/);
   assert.match(js, /ghost\.className = "nerv-card-leaving-ghost nerv-card-leaving"/);
+  assert.match(js, /ghost\.inert = true;/);
+  assert.match(js, /function stripGhostIdentity\(root\)/);
+  assert.match(js, /name === "id" \|\| name === "name" \|\| name\.startsWith\("data-"\)/);
+  assert.match(js, /stripGhostIdentity\(clone\);/);
   assert.match(js, /document\.body\.append\(ghost\)/);
   assert.match(js, /applyTransientClass\(el, "nerv-card-entering", 220\)/);
   assert.match(js, /applyTransientClass\(el, "nerv-card-updated", 650\)/);
