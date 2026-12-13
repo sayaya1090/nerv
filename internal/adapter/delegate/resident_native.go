@@ -679,6 +679,10 @@ func (r *nativeRPC) turn(ctx, lifetime context.Context, harness, id string, args
 						tn = strings.TrimSpace(ev.Item.Name)
 					}
 					if tn != "" {
+						if line, ok := formatSubagentToolCall(tn, ev.Item.Arguments); ok {
+							emit(line + "\n")
+							continue
+						}
 						if ev.Item.Server != "" {
 							tn = ev.Item.Server + "/" + tn
 						}
@@ -763,7 +767,9 @@ func (r *nativeRPC) turn(ctx, lifetime context.Context, harness, id string, args
 						fallbackText = cur
 					}
 					text = &cappedBuffer{limit: maxDelegateCaptureBytes}
-					if argSum := compactToolArgs(ev.Update.RawInput); argSum != "" {
+					if line, ok := formatSubagentToolCall(strings.TrimSpace(ev.Update.Title), ev.Update.RawInput); ok {
+						emit(line + "\n")
+					} else if argSum := compactToolArgs(ev.Update.RawInput); argSum != "" {
 						emit("[tool] " + strings.TrimSpace(ev.Update.Title) + " | " + argSum + "\n")
 					} else {
 						emit("[tool] " + strings.TrimSpace(ev.Update.Title) + "\n")

@@ -1060,7 +1060,7 @@
   }
 
   function isToolCallLine(trimmed) {
-    return trimmed.startsWith("[tool] ") || trimmed.startsWith("[tool:fail] ") || trimmed.startsWith("[cmd] ") || trimmed.startsWith("[council]");
+    return trimmed.startsWith("[tool] ") || trimmed.startsWith("[tool:fail] ") || trimmed.startsWith("[cmd] ") || trimmed.startsWith("[council]") || trimmed.startsWith("[subagent:");
   }
 
   function splitMdToolLine(line) {
@@ -1075,6 +1075,15 @@
     } else if (line.startsWith("[cmd] ")) {
       tag = "cmd";
       rest = line.slice(6).trim();
+    } else if (line.startsWith("[subagent:start]")) {
+      tag = "subagent";
+      rest = line.slice(16).trim();
+    } else if (line.startsWith("[subagent:done]")) {
+      tag = "subagent:done";
+      rest = line.slice(15).trim();
+    } else if (line.startsWith("[subagent:fail]")) {
+      tag = "subagent:fail";
+      rest = line.slice(15).trim();
     } else if (line.startsWith("[council")) {
       const close = line.indexOf("]");
       if (close > 1) {

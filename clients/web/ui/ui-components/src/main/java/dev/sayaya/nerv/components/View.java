@@ -1301,6 +1301,15 @@ public class View {
         } else if (line.startsWith("[cmd] ")) {
             tag = "cmd";
             rest = line.substring(6).trim();
+        } else if (line.startsWith("[subagent:start]")) {
+            tag = Labels.t("cases.subagentRunning", "서브에이전트");
+            rest = line.substring(16).trim();
+        } else if (line.startsWith("[subagent:done]")) {
+            tag = Labels.t("cases.subagentDone", "서브에이전트 완료");
+            rest = line.substring(15).trim();
+        } else if (line.startsWith("[subagent:fail]")) {
+            tag = Labels.t("cases.subagentFail", "서브에이전트 실패");
+            rest = line.substring(15).trim();
         } else if (line.startsWith("[council")) {
             int close = line.indexOf(']');
             if (close > 1) {

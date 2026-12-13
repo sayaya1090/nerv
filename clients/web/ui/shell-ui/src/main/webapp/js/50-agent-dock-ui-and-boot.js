@@ -196,6 +196,26 @@
             appendThinkingBlock(item, blk.text);
           } else if (blk.kind === "tool") {
             appendToolCallsBlock(item, blk.lines);
+          } else if (blk.kind === "subagent") {
+            const row = document.createElement("div");
+            const st = blk.status === "fail" ? "fail" : (blk.status === "done" ? "done" : "running");
+            row.className = `dock-subagent-row is-${st}`;
+            const badge = document.createElement("span");
+            badge.className = "dock-subagent-badge";
+            badge.textContent = st === "fail"
+              ? t("dock.subagentFail", "서브에이전트 실패")
+              : (st === "done" ? t("dock.subagentDone", "서브에이전트 완료") : t("dock.subagentRunning", "서브에이전트 실행"));
+            const roleEl = document.createElement("strong");
+            roleEl.className = "dock-subagent-role";
+            roleEl.textContent = blk.role || "subagent";
+            row.append(badge, roleEl);
+            if (blk.detail) {
+              const detEl = document.createElement("span");
+              detEl.className = "dock-subagent-detail";
+              detEl.textContent = blk.detail;
+              row.append(detEl);
+            }
+            item.append(row);
           } else if (blk.kind === "text" && blk.text) {
             const segBody = document.createElement("div");
             segBody.className = "dock-msg-body";
