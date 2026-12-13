@@ -2048,6 +2048,11 @@ details.md-tool-call > summary.md-tool-summary:hover {
   font-size: 12px;
   white-space: pre-wrap;
   word-break: break-word;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  overflow-x: auto;
 }
 
 
