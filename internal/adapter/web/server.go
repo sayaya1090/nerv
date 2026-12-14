@@ -572,6 +572,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /webhooks/{name}/cases", s.handleExternalCaseWebhook)
 	s.mux.HandleFunc("GET /api/telemetry/usage", s.handleTelemetryUsage)
 	s.mux.HandleFunc("GET /api/telemetry/org-coupling", s.handleTelemetryOrgCoupling)
+	s.registerOrgOptimizationRoutes()
 	s.mux.HandleFunc("GET /api/agents", s.handleAgents)
 	s.mux.HandleFunc("POST /api/scheduler/run", s.handleSchedulerRun)
 	s.mux.HandleFunc("GET /api/settings/oidc", s.oidcSettings)
@@ -757,11 +758,17 @@ func (s *Server) buildInboxPayload(
 		visibleItems = append(visibleItems, card)
 	}
 	visibleItems = append(visibleItems, summaryCards...)
+	orgProposals, _ := s.svc.ListOrgProposals(ctx, z, workspaceID, false)
+	if orgProposals == nil {
+		orgProposals = []app.OrgProposal{}
+	}
 	payload := map[string]any{
-		"snapshot_token":      webInboxSnapshot(snapshotSource),
-		"remote_requests":     remote,
-		"items":               visibleItems,
-		"inquiries":           inquiriesByDec,
+		"snapshot_token":            webInboxSnapshot(snapshotSource),
+		"remote_requests":           remote,
+		"items":                     visibleItems,
+		"org_proposals":             orgProposals,
+		"can_approve_org_proposals": s.authenticate(r) == privSecureManager,
+		"inquiries":                 inquiriesByDec,
 		"assignees":           assigneesByDec,
 		"seat_runtime_states": s.seatRuntimeStatesForRequest(r, z, seats, s.svc.ListActiveRuns(z)),
 		"case_sessions":       caseSessionsByCase,

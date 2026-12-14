@@ -82,6 +82,8 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 		s.serveWorkspaceOrgCoupling(w, r, wc)
 	case s.serveWorkspaceProjects(w, r, wc):
 		return
+	case s.serveWorkspaceOrgOpt(w, r, wc):
+		return
 	case r.Method == "PUT" && r.URL.Path == "/api/workspace/membership" && wc.isAdmin() && s.users != nil:
 		s.serveWorkspaceMembership(w, r, wc)
 	default:

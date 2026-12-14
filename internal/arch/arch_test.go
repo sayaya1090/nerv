@@ -78,7 +78,7 @@ func TestContractsEventVocabularyParity(t *testing.T) {
 	}
 	doc := string(b)
 
-	reRow := regexp.MustCompile("(?m)^\\|[^|]*\\|\\s*`([a-z]+\\.[a-z_]+)`\\s*\\|")
+	reRow := regexp.MustCompile("(?m)^\\|[^|]*\\|\\s*`([a-z]+(?:\\.[a-z_]+)+)`\\s*\\|")
 	matches := reRow.FindAllStringSubmatch(doc, -1)
 	if len(matches) == 0 {
 		t.Fatal("vocab scanner self-check failed: found 0 event rows in docs/CONTRACTS.md")

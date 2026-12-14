@@ -6392,6 +6392,54 @@ md-outlined-card[data-seat-card] {
   display: flex;
   flex-direction: column;
 }
+.org-opt-result {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 10px;
+}
+.org-opt-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.org-opt-alts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 8px;
+}
+.org-opt-alt-card {
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface-container-lowest);
+  padding: 10px;
+  border-radius: var(--md-sys-shape-corner-small, 4px);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.org-opt-alt-card.is-recommended {
+  border-color: var(--md-sys-color-primary);
+}
+.org-opt-alt-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.org-opt-counter {
+  font-size: 12px;
+  color: var(--md-sys-color-on-surface-variant);
+}
+.org-proposal-details {
+  margin-top: 8px;
+}
+.org-role-delta {
+  margin-top: 6px;
+  padding: 8px;
+  border-left: 2px solid var(--md-sys-color-outline-variant);
+  font-size: 12px;
+}
 .seat-instructions-field {
   align-items: flex-start;
 }

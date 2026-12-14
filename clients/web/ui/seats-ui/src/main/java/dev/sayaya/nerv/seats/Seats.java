@@ -29,6 +29,7 @@ public class Seats implements EntryPoint {
     private boolean addOpen = false;
     private boolean judgeOpen = false;
     private JSONObject lastRoleGapDiagnosis = null;
+    private JSONObject lastOrgOptDiagnosis = null;
     private boolean rolesOpen = false;
     private boolean askOpen = false;
     private String pendingEditSeatId = "";
@@ -597,6 +598,85 @@ public class Seats implements EntryPoint {
                 if (parsed != null && !str(parsed, "summary").isEmpty()) {
                     lastRoleGapDiagnosis = parsed;
                     renderDiagBox.run();
+                }
+            });
+        });
+
+        HTMLElement orgOptBox = add(panel, "div", "");
+        orgOptBox.className = "org-opt-result";
+        Runnable renderOrgOptBox = () -> {
+            orgOptBox.innerHTML = "";
+            if (lastOrgOptDiagnosis == null) return;
+            HTMLElement head = add(orgOptBox, "div", "");
+            head.className = "org-opt-head";
+            add(head, "strong", Labels.t("seats.orgOptTitle", "에이전트 구성 최적화 분석"));
+            int samples = (int) num(lastOrgOptDiagnosis, "sample_cases");
+            HTMLElement sampleChip = add(head, "span", Labels.t("seats.orgOptSamples", "관측 완료 케이스") + ": " + samples);
+            sampleChip.className = "badge";
+            String summaryText = str(lastOrgOptDiagnosis, "summary");
+            if (!summaryText.isEmpty()) {
+                add(orgOptBox, "p", summaryText).className = "org-opt-summary";
+            }
+            HTMLElement altGrid = add(orgOptBox, "div", "");
+            altGrid.className = "org-opt-alts";
+            for (JSONValue av : values(lastOrgOptDiagnosis, "alternatives")) {
+                JSONObject alt = av.isObject();
+                if (alt == null) continue;
+                HTMLElement ac = add(altGrid, "div", "");
+                ac.className = "org-opt-alt-card" + (bool(alt, "recommended") ? " is-recommended" : "");
+                HTMLElement ah = add(ac, "div", "");
+                ah.className = "org-opt-alt-head";
+                add(ah, "strong", str(alt, "option"));
+                if (bool(alt, "recommended")) {
+                    HTMLElement rb = add(ah, "span", Labels.t("seats.orgOptRecommended", "권장"));
+                    rb.className = "badge active";
+                }
+                add(ac, "p", str(alt, "summary"));
+                String ben = str(alt, "expected_benefit");
+                if (!ben.isEmpty()) add(ac, "small", Labels.t("seats.orgOptBenefit", "기대 효과") + ": " + ben);
+                String cost = str(alt, "expected_cost");
+                if (!cost.isEmpty()) add(ac, "small", Labels.t("seats.orgOptCost", "예상 비용") + ": " + cost);
+            }
+            List<JSONValue> counters = values(lastOrgOptDiagnosis, "counter_evidence");
+            if (!counters.isEmpty()) {
+                HTMLElement ce = add(orgOptBox, "div", "");
+                ce.className = "org-opt-counter";
+                add(ce, "strong", Labels.t("seats.orgOptCounter", "반대 근거 / 주의"));
+                for (JSONValue cv : counters) {
+                    if (cv.isString() != null) add(ce, "div", "• " + cv.isString().stringValue());
+                }
+            }
+            JSONObject draft = obj(lastOrgOptDiagnosis, "draft_proposal");
+            if (draft != null) {
+                HTMLElement propBtn = add(orgOptBox, "md-filled-button", Labels.t("seats.orgOptPropose", "수신함에 제안 올리기"));
+                propBtn.className = "org-opt-propose-btn";
+                propBtn.addEventListener("click", ev -> {
+                    propBtn.setAttribute("disabled", "");
+                    Host.submitOrgProposal(draft.toString(), resJson -> {
+                        propBtn.removeAttribute("disabled");
+                        JSONObject res = parse(resJson);
+                        if (res != null && !str(res, "proposal_id").isEmpty()) {
+                            propBtn.textContent = Labels.t("seats.orgOptProposed", "수신함에 제안이 등록되었습니다");
+                        }
+                    });
+                });
+            }
+        };
+        renderOrgOptBox.run();
+
+        HTMLElement orgOptBtn = add(actions, "md-outlined-button", Labels.t("seats.orgOptDiagnose", "구성 최적화 진단 (3대안 비교)"));
+        orgOptBtn.id = "diagnose-org-opt-btn";
+        orgOptBtn.addEventListener("click", evt -> {
+            String curZone = fieldValue(zoneSelect).trim();
+            if (curZone.isEmpty()) curZone = "secure";
+            orgOptBtn.setAttribute("disabled", "");
+            judgeOpen = true;
+            Host.diagnoseOrgOptimization("{\"zone\":\"" + curZone + "\"}", json -> {
+                orgOptBtn.removeAttribute("disabled");
+                JSONObject parsed = parse(json);
+                if (parsed != null && !str(parsed, "snapshot_id").isEmpty()) {
+                    lastOrgOptDiagnosis = parsed;
+                    renderOrgOptBox.run();
                 }
             });
         });
