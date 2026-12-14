@@ -187,7 +187,7 @@ func (s *Service) ExecuteApprovedOrgProposal(ctx context.Context, z zone.Zone, p
 	if approvedVersion > 0 && prop.Approval.ApprovedVersion != approvedVersion {
 		return OrgProvisionRecord{}, fmt.Errorf("%w: requested version %d != approved version %d", ErrStaleProposalApproval, approvedVersion, prop.Approval.ApprovedVersion)
 	}
-	recomputedHash := computeOrgConfigHash(prop.ProposedConfig)
+	recomputedHash := ComputeOrgConfigHash(prop.ProposedConfig)
 	if recomputedHash != prop.Approval.ApprovedHash {
 		return OrgProvisionRecord{}, fmt.Errorf("%w: proposal config hash drifted from approved hash", ErrStaleProposalApproval)
 	}

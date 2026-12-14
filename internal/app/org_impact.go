@@ -241,6 +241,58 @@ func (s *Service) EvaluateOrgImpact(ctx context.Context, req OrgImpactRequest) (
 	beforeAcc := newImpactPeriodAccumulator(beforeStart, beforeEnd)
 	afterAcc := newImpactPeriodAccumulator(afterStart, afterEnd)
 
+	// Build confirmed (repo_id, area) -> case_id index from ComputeOrgCoupling (0 LLM calls)
+	// so before/after impact evaluation strictly compares cases in the same target area.
+	confirmedCaseAreas := map[string]map[string]bool{}
+	confirmedCaseRepos := map[string]map[string]bool{}
+	if target.RepoID != "" || target.AreaKey != "" {
+		couplingWindow := windowDays*2 + 2
+		if couplingWindow > 365 {
+			couplingWindow = 365
+		}
+		var repoFilter []string
+		if target.RepoID != "" {
+			repoFilter = []string{target.RepoID}
+		}
+		if snap, cErr := s.ComputeOrgCoupling(ctx, OrgCouplingRequest{
+			Zone:        req.Zone,
+			WorkspaceID: wsID,
+			RepoIDs:     repoFilter,
+			WindowDays:  couplingWindow,
+			Now:         afterEnd,
+		}); cErr == nil {
+			for _, dom := range snap.Domains {
+				for _, cid := range dom.CaseRefs {
+					if confirmedCaseAreas[cid] == nil {
+						confirmedCaseAreas[cid] = map[string]bool{}
+					}
+					if confirmedCaseRepos[cid] == nil {
+						confirmedCaseRepos[cid] = map[string]bool{}
+					}
+					if dom.RepoID != "" {
+						confirmedCaseRepos[cid][dom.RepoID] = true
+					}
+					if dom.Area != "" {
+						confirmedCaseAreas[cid][dom.Area] = true
+						if dom.RepoID != "" {
+							confirmedCaseAreas[cid][dom.RepoID+":"+dom.Area] = true
+						}
+					}
+					if dom.DomainID != "" {
+						confirmedCaseAreas[cid][dom.DomainID] = true
+					}
+				}
+			}
+		}
+	}
+
+	s.cfgMu.RLock()
+	repoBoundaries := make(map[string][]string, len(s.repoBoundaries))
+	for k, v := range s.repoBoundaries {
+		repoBoundaries[k] = slices.Clone(v)
+	}
+	s.cfgMu.RUnlock()
+
 	caseIDs, err := s.store.ListCases(ctx)
 	if err != nil {
 		return OrgImpactReport{}, err
@@ -257,14 +309,13 @@ func (s *Service) EvaluateOrgImpact(ctx context.Context, req OrgImpactRequest) (
 		if err != nil {
 			continue
 		}
-		obs := observeCaseForImpact(c, events)
+		obs := observeCaseForImpact(c, events, repoBoundaries)
 		if wsID != "" {
 			if !caseBelongsToWorkspaceStrict(c, obs.repoIDs, wsID, allowedSeats, allowedRepos) {
 				continue
 			}
 		}
-		// Match area/repo when the provisioning specifies a repo scope.
-		if target.RepoID != "" && len(obs.repoIDs) > 0 && !slices.Contains(obs.repoIDs, target.RepoID) {
+		if !caseMatchesImpactTarget(target, c, obs, confirmedCaseRepos[cid], confirmedCaseAreas[cid]) {
 			continue
 		}
 		if obs.anchorTS.IsZero() {
@@ -444,6 +495,7 @@ func caseBelongsToWorkspaceStrict(c *caseflow.Case, repoIDs []string, wsID strin
 type caseImpactObs struct {
 	caseID                string
 	repoIDs               []string
+	areas                 []string
 	anchorTS              time.Time
 	completed             bool
 	hasWait               bool
@@ -462,7 +514,62 @@ type caseImpactObs struct {
 	harnesses             []string
 }
 
-func observeCaseForImpact(c *caseflow.Case, events []ledger.Event) caseImpactObs {
+func caseMatchesImpactTarget(target *OrgImpactProvisionSummary, c *caseflow.Case, obs caseImpactObs, confirmedRepos, confirmedAreas map[string]bool) bool {
+	if target == nil {
+		return true
+	}
+	wantRepo := strings.TrimSpace(target.RepoID)
+	wantArea := strings.TrimSpace(target.AreaKey)
+	if wantRepo != "" {
+		hasAnyRepo := len(obs.repoIDs) > 0 || len(confirmedRepos) > 0
+		if hasAnyRepo && !slices.Contains(obs.repoIDs, wantRepo) && !confirmedRepos[wantRepo] {
+			return false
+		}
+	}
+	if wantArea == "" {
+		return true
+	}
+	// Strip optional "repo:" prefix for canonical area comparison.
+	wantAreaBare := wantArea
+	if _, after, ok := strings.Cut(wantArea, ":"); ok && strings.TrimSpace(after) != "" {
+		wantAreaBare = strings.TrimSpace(after)
+	}
+	matchesArea := func(candidate string) bool {
+		clean := strings.TrimSpace(candidate)
+		if clean == "" {
+			return false
+		}
+		if clean == wantArea || clean == wantAreaBare {
+			return true
+		}
+		if _, after, ok := strings.Cut(clean, ":"); ok && strings.TrimSpace(after) == wantAreaBare {
+			return true
+		}
+		if wantRepo != "" && clean == wantRepo+":"+wantAreaBare {
+			return true
+		}
+		return false
+	}
+	hasAnyArea := len(confirmedAreas) > 0 || len(obs.areas) > 0
+	for a := range confirmedAreas {
+		if matchesArea(a) {
+			return true
+		}
+	}
+	for _, a := range obs.areas {
+		if matchesArea(a) {
+			return true
+		}
+	}
+	if hasAnyArea {
+		// Case has known area(s) that do NOT match target.AreaKey -> strictly exclude unrelated domain work.
+		return false
+	}
+	// If no area metadata exists on the case, allow only if explicitly handled by the provisioned seat.
+	return target.SeatID != "" && strings.TrimSpace(c.AssignedSeat) == strings.TrimSpace(target.SeatID)
+}
+
+func observeCaseForImpact(c *caseflow.Case, events []ledger.Event, repoBoundaries map[string][]string) caseImpactObs {
 	obs := caseImpactObs{
 		caseID:     c.ID,
 		completed:  c.State == caseflow.Verified || c.State == caseflow.Closed,
@@ -470,9 +577,23 @@ func observeCaseForImpact(c *caseflow.Case, events []ledger.Event) caseImpactObs
 		maxMinutes: c.Appetite.MaxMinutes,
 	}
 	repoSet := map[string]bool{}
+	areaSet := map[string]bool{}
 	for _, pr := range c.PullRequests {
 		if rid := strings.TrimSpace(pr.Repo); rid != "" {
 			repoSet[rid] = true
+		}
+	}
+	addAreaPath := func(repoID, rawPath string) {
+		p := strings.TrimSpace(rawPath)
+		if p == "" {
+			return
+		}
+		area := ClassifyRepoArea(p, repoBoundaries[strings.TrimSpace(repoID)])
+		if area != "" {
+			areaSet[area] = true
+			if strings.TrimSpace(repoID) != "" {
+				areaSet[strings.TrimSpace(repoID)+":"+area] = true
+			}
 		}
 	}
 	var openedAt time.Time
@@ -495,11 +616,23 @@ func observeCaseForImpact(c *caseflow.Case, events []ledger.Event) caseImpactObs
 				openedAt = ts
 			}
 			var openMeta struct {
-				RepoID string `json:"repo_id"`
+				RepoID  string   `json:"repo_id"`
+				AreaKey string   `json:"area_key"`
+				Files   []string `json:"files"`
 			}
 			if err := json.Unmarshal(ev.Data, &openMeta); err == nil {
-				if rid := strings.TrimSpace(openMeta.RepoID); rid != "" {
+				rid := strings.TrimSpace(openMeta.RepoID)
+				if rid != "" {
 					repoSet[rid] = true
+				}
+				if ak := strings.TrimSpace(openMeta.AreaKey); ak != "" {
+					areaSet[ak] = true
+					if rid != "" && !strings.Contains(ak, ":") {
+						areaSet[rid+":"+ak] = true
+					}
+				}
+				for _, f := range openMeta.Files {
+					addAreaPath(rid, f)
 				}
 			}
 		case ledger.CaseClosed:
@@ -615,6 +748,10 @@ func observeCaseForImpact(c *caseflow.Case, events []ledger.Event) caseImpactObs
 		obs.repoIDs = append(obs.repoIDs, r)
 	}
 	slices.Sort(obs.repoIDs)
+	for a := range areaSet {
+		obs.areas = append(obs.areas, a)
+	}
+	slices.Sort(obs.areas)
 	for m := range modelSet {
 		obs.models = append(obs.models, m)
 	}
