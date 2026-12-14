@@ -29,6 +29,9 @@ public class Seats implements EntryPoint {
     private boolean addOpen = false;
     private boolean judgeOpen = false;
     private JSONObject lastRoleGapDiagnosis = null;
+    private JSONObject lastOrgImpact = null;
+    private String lastOrgImpactKey = "";
+    private JSONObject lastOrgOptDiagnosis = null;
     private boolean rolesOpen = false;
     private boolean askOpen = false;
     private String pendingEditSeatId = "";
@@ -90,6 +93,8 @@ public class Seats implements EntryPoint {
             panel("judge", () -> renderJudgePanel(payload), fields(payload, "judges", "native_routes", "runtime_providers", "deployment_tier"));
             panel("provision", () -> renderProvisionSeatPanel(payload), fields(payload, "repos", "templates", "native_routes", "template_routes", "runtime_providers"));
         }
+        String impactScopeKey = str(payload, "zone") + "|" + str(payload, "workspace_id");
+        panel("org-impact", () -> renderOrgImpactPanel(impactScopeKey), impactScopeKey, lastOrgImpact);
         String localNode=str(payload,"local_node");
         if (!localNode.isEmpty() || !values(payload,"remote_nodes").isEmpty()) {
             panel("local-node", () -> nodeHeading(Labels.t("cluster.local","이 노드"), localNode, "active"), localNode);
@@ -597,6 +602,85 @@ public class Seats implements EntryPoint {
                 if (parsed != null && !str(parsed, "summary").isEmpty()) {
                     lastRoleGapDiagnosis = parsed;
                     renderDiagBox.run();
+                }
+            });
+        });
+
+        HTMLElement orgOptBox = add(panel, "div", "");
+        orgOptBox.className = "org-opt-result";
+        Runnable renderOrgOptBox = () -> {
+            orgOptBox.innerHTML = "";
+            if (lastOrgOptDiagnosis == null) return;
+            HTMLElement head = add(orgOptBox, "div", "");
+            head.className = "org-opt-head";
+            add(head, "strong", Labels.t("seats.orgOptTitle", "에이전트 구성 최적화 분석"));
+            int samples = (int) num(lastOrgOptDiagnosis, "sample_cases");
+            HTMLElement sampleChip = add(head, "span", Labels.t("seats.orgOptSamples", "관측 완료 케이스") + ": " + samples);
+            sampleChip.className = "badge";
+            String summaryText = str(lastOrgOptDiagnosis, "summary");
+            if (!summaryText.isEmpty()) {
+                add(orgOptBox, "p", summaryText).className = "org-opt-summary";
+            }
+            HTMLElement altGrid = add(orgOptBox, "div", "");
+            altGrid.className = "org-opt-alts";
+            for (JSONValue av : values(lastOrgOptDiagnosis, "alternatives")) {
+                JSONObject alt = av.isObject();
+                if (alt == null) continue;
+                HTMLElement ac = add(altGrid, "div", "");
+                ac.className = "org-opt-alt-card" + (bool(alt, "recommended") ? " is-recommended" : "");
+                HTMLElement ah = add(ac, "div", "");
+                ah.className = "org-opt-alt-head";
+                add(ah, "strong", str(alt, "option"));
+                if (bool(alt, "recommended")) {
+                    HTMLElement rb = add(ah, "span", Labels.t("seats.orgOptRecommended", "권장"));
+                    rb.className = "badge active";
+                }
+                add(ac, "p", str(alt, "summary"));
+                String ben = str(alt, "expected_benefit");
+                if (!ben.isEmpty()) add(ac, "small", Labels.t("seats.orgOptBenefit", "기대 효과") + ": " + ben);
+                String cost = str(alt, "expected_cost");
+                if (!cost.isEmpty()) add(ac, "small", Labels.t("seats.orgOptCost", "예상 비용") + ": " + cost);
+            }
+            List<JSONValue> counters = values(lastOrgOptDiagnosis, "counter_evidence");
+            if (!counters.isEmpty()) {
+                HTMLElement ce = add(orgOptBox, "div", "");
+                ce.className = "org-opt-counter";
+                add(ce, "strong", Labels.t("seats.orgOptCounter", "반대 근거 / 주의"));
+                for (JSONValue cv : counters) {
+                    if (cv.isString() != null) add(ce, "div", "• " + cv.isString().stringValue());
+                }
+            }
+            JSONObject draft = obj(lastOrgOptDiagnosis, "draft_proposal");
+            if (draft != null) {
+                HTMLElement propBtn = add(orgOptBox, "md-filled-button", Labels.t("seats.orgOptPropose", "수신함에 제안 올리기"));
+                propBtn.className = "org-opt-propose-btn";
+                propBtn.addEventListener("click", ev -> {
+                    propBtn.setAttribute("disabled", "");
+                    Host.submitOrgProposal(draft.toString(), resJson -> {
+                        propBtn.removeAttribute("disabled");
+                        JSONObject res = parse(resJson);
+                        if (res != null && !str(res, "proposal_id").isEmpty()) {
+                            propBtn.textContent = Labels.t("seats.orgOptProposed", "수신함에 제안이 등록되었습니다");
+                        }
+                    });
+                });
+            }
+        };
+        renderOrgOptBox.run();
+
+        HTMLElement orgOptBtn = add(actions, "md-outlined-button", Labels.t("seats.orgOptDiagnose", "구성 최적화 진단 (3대안 비교)"));
+        orgOptBtn.id = "diagnose-org-opt-btn";
+        orgOptBtn.addEventListener("click", evt -> {
+            String curZone = fieldValue(zoneSelect).trim();
+            if (curZone.isEmpty()) curZone = "secure";
+            orgOptBtn.setAttribute("disabled", "");
+            judgeOpen = true;
+            Host.diagnoseOrgOptimization("{\"zone\":\"" + curZone + "\"}", json -> {
+                orgOptBtn.removeAttribute("disabled");
+                JSONObject parsed = parse(json);
+                if (parsed != null && !str(parsed, "snapshot_id").isEmpty()) {
+                    lastOrgOptDiagnosis = parsed;
+                    renderOrgOptBox.run();
                 }
             });
         });
@@ -2256,6 +2340,185 @@ public class Seats implements EntryPoint {
         }
         add(opt, "div", headline).setAttribute("slot", "headline");
         select.appendChild(opt);
+    }
+
+    private void renderOrgImpactPanel(String scopeKey) {
+        HTMLElement section = add(root(), "section", "");
+        section.className = "flow-panel org-impact-panel";
+        HTMLElement head = add(section, "header", "");
+        head.className = "panel-head";
+        HTMLElement titles = add(head, "div", "");
+        add(titles, "p", "ORG IMPACT EVALUATION").className = "eyebrow";
+        add(titles, "h3", Labels.t("seats.impactTitle", "구성 변경 적용 전후 효과 평가"));
+
+        HTMLElement actions = add(head, "div", "");
+        actions.className = "org-impact-actions";
+        HTMLElement refreshBtn = add(actions, "md-outlined-button", Labels.t("seats.impactRefresh", "효과 다시 평가"));
+        refreshBtn.className = "org-impact-refresh-btn";
+        Icons.slot(refreshBtn, "icon", Icons.ARROWS_ROTATE);
+
+        HTMLElement body = add(section, "div", "");
+        body.className = "org-impact-body";
+
+        Runnable fetchImpact = () -> Host.loadOrgImpact("", 30, json -> {
+            lastOrgImpactKey = scopeKey;
+            lastOrgImpact = parse(json);
+            renderOrgImpactBody(body, lastOrgImpact);
+        });
+        refreshBtn.addEventListener("click", e -> fetchImpact.run());
+
+        if (!scopeKey.equals(lastOrgImpactKey) || lastOrgImpact == null) {
+            renderOrgImpactBody(body, null);
+            fetchImpact.run();
+        } else {
+            renderOrgImpactBody(body, lastOrgImpact);
+        }
+    }
+
+    private void renderOrgImpactBody(HTMLElement body, JSONObject data) {
+        body.innerHTML = "";
+        if (data == null || data.size() == 0) {
+            add(body, "p", Labels.t("seats.impactEmpty", "완료된 프로비저닝 이력이 아직 없어 전후 효과를 비교할 수 없습니다.")).className = "org-impact-empty";
+            return;
+        }
+        String verdict = str(data, "verdict");
+        String rec = str(data, "recommendation");
+        String recSummary = str(data, "recommendation_summary");
+        JSONObject target = obj(data, "target_provision");
+        JSONObject before = obj(data, "before");
+        JSONObject after = obj(data, "after");
+        JSONObject delta = obj(data, "delta");
+        List<JSONValue> confounders = values(data, "confounders");
+        List<JSONValue> specSessions = values(data, "specialized_sessions");
+
+        HTMLElement metaRow = add(body, "div", "");
+        metaRow.className = "org-impact-meta";
+        String tone = "improved".equals(verdict) ? "done"
+                : ("degraded".equals(verdict) ? "error"
+                : ("inconclusive".equals(verdict) ? "warn" : "neutral"));
+        String verdictLbl = "improved".equals(verdict) ? Labels.t("seats.impactVerdictImproved", "효과 개선")
+                : ("degraded".equals(verdict) ? Labels.t("seats.impactVerdictDegraded", "지표 악화")
+                : ("inconclusive".equals(verdict) ? Labels.t("seats.impactVerdictInconclusive", "효과 불명확")
+                : Labels.t("seats.impactVerdictNoProvision", "비교 대상 없음")));
+        HTMLElement vBadge = add(metaRow, "small", verdictLbl);
+        vBadge.setAttribute("data-tone", tone);
+        if (target != null && !str(target, "seat_id").isEmpty()) {
+            add(metaRow, "span", str(target, "seat_id") + " · " + str(target, "provision_id")).className = "panel-sub";
+        }
+        if (!recSummary.isEmpty()) {
+            HTMLElement recBox = add(body, "div", recSummary);
+            recBox.className = "org-impact-rec";
+            recBox.setAttribute("data-recommendation", rec);
+            recBox.setAttribute("data-tone", "review_keep_or_reassign".equals(rec) ? "warn" : tone);
+        }
+
+        if (before != null && after != null) {
+            HTMLElement grid = add(body, "div", "");
+            grid.className = "org-impact-grid";
+            impactMetricCell(grid, Labels.t("seats.impactWait", "평균 실행 대기"),
+                    fmtImpactMs(before, "avg_exec_wait_ms"), fmtImpactMs(after, "avg_exec_wait_ms"),
+                    fmtImpactDeltaPct(delta, "avg_exec_wait_delta_pct"));
+            impactMetricCell(grid, Labels.t("seats.impactCost", "완료당 비용"),
+                    fmtImpactUsd(before, "cost_per_completed_case_usd"), fmtImpactUsd(after, "cost_per_completed_case_usd"),
+                    fmtImpactDeltaPct(delta, "cost_per_completed_case_delta_pct"));
+            impactMetricCell(grid, Labels.t("seats.impactTokens", "완료당 토큰"),
+                    fmtImpactNum(before, "tokens_per_completed_case"), fmtImpactNum(after, "tokens_per_completed_case"),
+                    fmtImpactDeltaPct(delta, "tokens_per_completed_case_delta_pct"));
+            impactMetricCell(grid, Labels.t("seats.impactRework", "재작업률"),
+                    fmtImpactPct(before, "rework_rate"), fmtImpactPct(after, "rework_rate"),
+                    fmtImpactPctDelta(delta, "rework_rate_delta"));
+            impactMetricCell(grid, Labels.t("seats.impactHandoffs", "경계 간 왕복"),
+                    fmtImpactNum(before, "handoff_round_trips"), fmtImpactNum(after, "handoff_round_trips"),
+                    fmtImpactIntDelta(delta, "handoff_round_trips_delta"));
+            impactMetricCell(grid, Labels.t("seats.impactInterventions", "운영자 개입"),
+                    fmtImpactNum(before, "operator_interventions"), fmtImpactNum(after, "operator_interventions"),
+                    fmtImpactIntDelta(delta, "operator_interventions_delta"));
+        }
+
+        if (!confounders.isEmpty()) {
+            HTMLElement cfWrap = add(body, "div", "");
+            cfWrap.className = "org-impact-confounders";
+            add(cfWrap, "strong", Labels.t("seats.impactConfounders", "해석 시 유의할 교란 요인")).className = "org-impact-subhead";
+            for (JSONValue cv : confounders) {
+                JSONObject cf = cv == null ? null : cv.isObject();
+                if (cf == null) continue;
+                HTMLElement item = add(cfWrap, "div", str(cf, "summary"));
+                item.className = "org-impact-confounder";
+                item.setAttribute("data-kind", str(cf, "kind"));
+                item.setAttribute("data-severity", str(cf, "severity"));
+            }
+        }
+
+        if (!specSessions.isEmpty()) {
+            HTMLElement ssWrap = add(body, "div", "");
+            ssWrap.className = "org-impact-sessions";
+            add(ssWrap, "strong", Labels.t("seats.impactSpecialized", "하네스 전문 세션 요약 (선택 연동)")).className = "org-impact-subhead";
+            for (JSONValue sv : specSessions) {
+                JSONObject ss = sv == null ? null : sv.isObject();
+                if (ss == null) continue;
+                String line = str(ss, "topic") + " · " + Math.round(num(ss, "reuse_count")) + "x";
+                if (!str(ss, "scope").isEmpty()) line += " · " + str(ss, "scope");
+                add(ssWrap, "span", line).className = "org-impact-session-chip";
+            }
+        }
+    }
+
+    private static void impactMetricCell(HTMLElement grid, String label, String beforeVal, String afterVal, String deltaVal) {
+        HTMLElement cell = add(grid, "div", "");
+        cell.className = "inbox-summary-cell org-impact-metric";
+        add(cell, "span", label);
+        add(cell, "strong", beforeVal + " → " + afterVal);
+        if (!deltaVal.isEmpty()) {
+            add(cell, "small", deltaVal).className = "org-impact-delta";
+        }
+    }
+
+    private static boolean hasNum(JSONObject o, String key) {
+        return o != null && o.containsKey(key) && o.get(key) != null && o.get(key).isNumber() != null;
+    }
+
+    private static String fmtImpactMs(JSONObject o, String key) {
+        if (!hasNum(o, key)) return "—";
+        double ms = o.get(key).isNumber().doubleValue();
+        if (ms >= 1000.0) return (Math.round(ms / 100.0) / 10.0) + "s";
+        return Math.round(ms) + "ms";
+    }
+
+    private static String fmtImpactUsd(JSONObject o, String key) {
+        if (!hasNum(o, key)) return "—";
+        double v = o.get(key).isNumber().doubleValue();
+        long cents = Math.round(v * 100.0);
+        long whole = cents / 100;
+        long rem = Math.abs(cents % 100);
+        return "$" + whole + "." + (rem < 10 ? "0" + rem : String.valueOf(rem));
+    }
+
+    private static String fmtImpactNum(JSONObject o, String key) {
+        if (!hasNum(o, key)) return "—";
+        return String.valueOf(Math.round(o.get(key).isNumber().doubleValue()));
+    }
+
+    private static String fmtImpactPct(JSONObject o, String key) {
+        if (!hasNum(o, key)) return "—";
+        return Math.round(o.get(key).isNumber().doubleValue() * 100.0) + "%";
+    }
+
+    private static String fmtImpactDeltaPct(JSONObject o, String key) {
+        if (!hasNum(o, key)) return "";
+        long p = Math.round(o.get(key).isNumber().doubleValue() * 100.0);
+        return (p > 0 ? "+" : "") + p + "%";
+    }
+
+    private static String fmtImpactPctDelta(JSONObject o, String key) {
+        if (!hasNum(o, key)) return "";
+        long p = Math.round(o.get(key).isNumber().doubleValue() * 100.0);
+        return (p > 0 ? "+" : "") + p + "%p";
+    }
+
+    private static String fmtImpactIntDelta(JSONObject o, String key) {
+        if (!hasNum(o, key)) return "";
+        long v = Math.round(o.get(key).isNumber().doubleValue());
+        return (v > 0 ? "+" : "") + v;
     }
 
     private static void setChipSelected(HTMLElement chip, boolean selected) {

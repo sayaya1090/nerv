@@ -165,6 +165,7 @@ type Service struct {
 	harnessSessMu         sync.Mutex
 	harnessFileCache      map[string]cachedHarnessFileMeta
 	harnessListCache      map[string]cachedHarnessSessionList
+	specializedStats      port.SpecializedSessionStatsProvider
 	persistedTier         string
 	endpointAuthAvailable func(zone.EndpointProfile) bool
 }

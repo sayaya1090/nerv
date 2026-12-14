@@ -63,6 +63,8 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 		})
 	case r.Method == "GET" && r.URL.Path == "/api/seats":
 		s.handleWorkspaceSeats(w, r, wc.current, wc.zone)
+	case r.Method == "GET" && r.URL.Path == "/api/telemetry/org-impact":
+		s.serveWorkspaceOrgImpact(w, r, wc.current.ID, wc.zone)
 	case r.Method == "GET" && r.URL.Path == "/api/inbox":
 		s.serveWorkspaceInbox(w, r, wc)
 	case r.Method == "POST" && r.URL.Path == "/api/workspace/sync-issues":
@@ -81,6 +83,8 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 	case r.Method == "GET" && r.URL.Path == "/api/telemetry/org-coupling":
 		s.serveWorkspaceOrgCoupling(w, r, wc)
 	case s.serveWorkspaceProjects(w, r, wc):
+		return
+	case s.serveWorkspaceOrgOpt(w, r, wc):
 		return
 	case r.Method == "PUT" && r.URL.Path == "/api/workspace/membership" && wc.isAdmin() && s.users != nil:
 		s.serveWorkspaceMembership(w, r, wc)

@@ -95,5 +95,21 @@
   "inbox.ctx.background": "케이스 배경",
   "inbox.ctx.todos": "작업 진행 현황",
   "inbox.ctx.prs": "연결 PR",
-  "inbox.ctx.latest": "최근 에이전트 작업 요약"
+  "inbox.ctx.latest": "최근 에이전트 작업 요약",
+  "inbox.orgProp.badge": "에이전트 구성 제안",
+  "inbox.orgProp.needsEdit": "편집 필요",
+  "inbox.orgProp.alternatives": "3대안 비교",
+  "inbox.orgProp.evidenceCases": "근거 케이스",
+  "inbox.orgProp.addedCost": "예상 추가 비용",
+  "inbox.orgProp.details": "적용 전후 역할표 및 구성 변경안 상세",
+  "inbox.orgProp.roleBefore": "변경 전 R&R",
+  "inbox.orgProp.roleAfter": "변경 후 R&R",
+  "inbox.orgProp.approve": "생성/변경 승인",
+  "inbox.orgProp.defer": "보류",
+  "inbox.orgProp.reject": "기각",
+  "inbox.orgProp.editSeatId": "에이전트 ID",
+  "inbox.orgProp.editEndpoint": "엔드포인트 프로필",
+  "inbox.orgProp.editResponsibility": "담당 업무 (R&R)",
+  "inbox.orgProp.editInstructions": "행동 지침",
+  "inbox.orgProp.saveEdit": "구성 수정 저장"
 }
