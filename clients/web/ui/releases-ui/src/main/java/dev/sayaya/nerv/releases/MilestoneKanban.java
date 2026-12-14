@@ -275,6 +275,8 @@ final class MilestoneKanban {
             }
             List<String> cardLabels = host.strings(m, "labels");
             String dueDate = str(m, "due_date").trim();
+            String msMode = str(m, "mode").trim();
+            String verificationCaseId = str(m, "verification_case_id").trim();
             final boolean modalEditable = canManage && !relFin && !stageLocked;
             {
                 HTMLElement stRow = add(card, "div", "");
@@ -285,6 +287,21 @@ final class MilestoneKanban {
                     stChip.className = "ms-stage-chip is-link";
                     stChip.setAttribute("title", "배포 스테이지 편집 화면으로 이동");
                     stChip.addEventListener("click", evt -> Host.go("/releases/stages/" + URL.encodePathSegment(stageId)));
+                }
+                if ("agent_auto".equals(msMode)) {
+                    HTMLElement agentBadge = add(stRow, "span", Labels.t("releases.ms.agentAutoBadge", "에이전트 자동"));
+                    agentBadge.className = "badge active";
+                }
+                if (!verificationCaseId.isEmpty()) {
+                    HTMLElement vcBtn = add(stRow, "button", Labels.t("releases.ms.verifyCaseLink", "검증 케이스") + " " + verificationCaseId);
+                    vcBtn.setAttribute("type", "button");
+                    vcBtn.className = "ms-stage-chip is-link ms-verify-case-link";
+                    vcBtn.setAttribute("data-verification-case-id", verificationCaseId);
+                    vcBtn.addEventListener("mousedown", evt -> evt.stopPropagation());
+                    vcBtn.addEventListener("click", evt -> {
+                        evt.stopPropagation();
+                        Host.go("/cases/" + URL.encodePathSegment(verificationCaseId));
+                    });
                 }
                 for (String lbl : cardLabels) {
                     HTMLElement lc = add(stRow, "span", lbl);

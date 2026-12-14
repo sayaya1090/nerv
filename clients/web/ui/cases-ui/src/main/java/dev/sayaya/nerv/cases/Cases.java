@@ -536,9 +536,20 @@ public class Cases implements EntryPoint {
         String cardAssignedSess = str(row, "assigned_session");
         boolean cardQueued = bool(row, "queued");
         int cardQueuePos = (int) num(row, "queue_position");
-        if (!activeRuns.isEmpty() || cardQueued || !steerNotes.isEmpty() || !cardAssignedSeat.isEmpty()) {
+        JSONObject cardVerifyTarget = obj(row, "verification_target");
+        String cardVerifyRel = cardVerifyTarget == null ? "" : str(cardVerifyTarget, "release_id").trim();
+        String cardVerifyMs = cardVerifyTarget == null ? "" : str(cardVerifyTarget, "milestone_id").trim();
+        if (!activeRuns.isEmpty() || cardQueued || !steerNotes.isEmpty() || !cardAssignedSeat.isEmpty() || !cardVerifyRel.isEmpty()) {
             HTMLElement pills = add(c, "div", "");
             pills.className = "case-steer-pills";
+            if (!cardVerifyRel.isEmpty()) {
+                HTMLElement vtPill = add(pills, "small", "");
+                vtPill.className = "case-verify-target-pill";
+                vtPill.setAttribute("data-tone", "active");
+                Icons.inline(vtPill, Icons.SHIELD_CHECK);
+                String vtLabel = Labels.t("cases.verifyTargetBadge", "릴리즈 검증") + " · " + cardVerifyRel + (cardVerifyMs.isEmpty() ? "" : (" / " + cardVerifyMs));
+                add(vtPill, "span", vtLabel).className = "pill-text";
+            }
             if (!cardAssignedSeat.isEmpty()) {
                 HTMLElement assignPill = add(pills, "small", "");
                 assignPill.className = "case-seat-pill";
@@ -761,6 +772,20 @@ public class Cases implements EntryPoint {
             HTMLElement c = card(id, str(row, "goal"), stateLabel(state));
             c.setAttribute("data-case-detail", id);
             detailCard = c;
+            JSONObject detailVerifyTarget = obj(row, "verification_target");
+            String detailVerifyRel = detailVerifyTarget == null ? "" : str(detailVerifyTarget, "release_id").trim();
+            if (!detailVerifyRel.isEmpty()) {
+                String detailVerifyMs = str(detailVerifyTarget, "milestone_id").trim();
+                HTMLElement vBanner = add(c, "div", "");
+                vBanner.className = "case-verify-banner";
+                add(vBanner, "span", Labels.t("cases.verifyTargetBadge", "릴리즈 검증")).className = "badge active";
+                add(vBanner, "code", detailVerifyRel + (detailVerifyMs.isEmpty() ? "" : (" / " + detailVerifyMs)));
+                add(vBanner, "span", Labels.t("cases.verifyTargetReadOnly", "읽기 전용 자동 검증 케이스 (릴리즈 포함 불가)")).className = "case-verify-note";
+                HTMLElement relLinkBtn = add(vBanner, "button", Labels.t("cases.verifyTargetOpenRelease", "릴리즈 보기"));
+                relLinkBtn.setAttribute("type", "button");
+                relLinkBtn.className = "ms-stage-chip is-link";
+                relLinkBtn.addEventListener("click", evt -> Host.go("/releases"));
+            }
             HTMLElement stage = add(c, "div", "");
             stage.className = "case-stage-summary";
             HTMLElement tabBar = add(c, "md-tabs", "");

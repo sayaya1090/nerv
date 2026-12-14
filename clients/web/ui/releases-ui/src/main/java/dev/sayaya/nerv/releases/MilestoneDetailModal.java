@@ -141,6 +141,20 @@ final class MilestoneDetailModal {
         if (!stageId.isEmpty()) add(subMeta, "span", stageId).className = "ms-stage-chip";
         add(subMeta, "code", relId + " / " + msId);
         add(subMeta, "span", badgeText).className = "badge " + badgeTone;
+        if ("agent_auto".equals(str(m, "mode").trim())) {
+            add(subMeta, "span", Labels.t("releases.ms.agentAutoBadge", "에이전트 자동")).className = "badge active";
+        }
+        String verificationCaseId = str(m, "verification_case_id").trim();
+        if (!verificationCaseId.isEmpty()) {
+            HTMLElement vcLink = add(subMeta, "button", Labels.t("releases.ms.verifyCaseLink", "검증 케이스") + " " + verificationCaseId);
+            vcLink.setAttribute("type", "button");
+            vcLink.className = "ms-stage-chip is-link ms-verify-case-link";
+            vcLink.setAttribute("data-verification-case-id", verificationCaseId);
+            vcLink.addEventListener("click", evt -> {
+                close.run();
+                Host.go("/cases/" + URL.encodePathSegment(verificationCaseId));
+            });
+        }
         add(headLeft, "h3", str(m, "title").isEmpty() ? msId : str(m, "title"));
         HTMLElement closeBtn = add(head, "md-icon-button", "×");
         closeBtn.className = "ms-modal-close";

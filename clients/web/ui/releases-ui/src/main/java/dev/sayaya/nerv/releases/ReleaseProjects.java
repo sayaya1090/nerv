@@ -506,9 +506,16 @@ final class ReleaseProjects {
                 String mode = str(ms, "mode").trim();
                 JSONObject platforms = obj(ms, "platforms");
                 int pCount = platforms == null ? 0 : platforms.keySet().size();
-                String label = mt + ("ci_auto".equals(mode) ? " · CI" : ("script".equals(mode) ? " · 스크립트" : " · 수동")) + (pCount > 0 ? " (" + pCount + " OS)" : "");
+                String modeSuffix = "ci_auto".equals(mode)
+                        ? " · CI"
+                        : ("script".equals(mode)
+                        ? (" · " + Labels.t("releases.proj.modeScriptShort", "스크립트"))
+                        : ("agent_auto".equals(mode)
+                        ? (" · " + Labels.t("releases.proj.modeAgentShort", "에이전트"))
+                        : (" · " + Labels.t("releases.proj.modeManualShort", "수동"))));
+                String label = mt + modeSuffix + (pCount > 0 ? " (" + pCount + " OS)" : "");
                 HTMLElement pill = add(msBox, "span", label);
-                pill.className = "badge " + (("ci_auto".equals(mode) || "script".equals(mode)) ? "done" : "neutral");
+                pill.className = "badge " + (("ci_auto".equals(mode) || "script".equals(mode)) ? "done" : ("agent_auto".equals(mode) ? "active" : "neutral"));
             }
         }
 
@@ -904,7 +911,7 @@ final class ReleaseProjects {
                 HTMLElement mTitleEl = textField(top, "", Labels.t("releases.proj.msTitle", "검증 항목 이름"), "예: 크로스 플랫폼 E2E", m.title);
                 mTitleEl.addEventListener("input", e -> m.title = fieldValue(mTitleEl).trim());
 
-                HTMLElement mModeEl = selectField(top, "", Labels.t("releases.proj.msMode", "방식"), m.mode, Arrays.asList("ci_auto", "script", "manual"), false);
+                HTMLElement mModeEl = selectField(top, "", Labels.t("releases.proj.msMode", "방식"), m.mode, Arrays.asList("ci_auto", "script", "agent_auto", "manual"), false);
 
                 HTMLElement rmBtn = action(top, Labels.t("releases.proj.msRemove", "삭제"), () -> {
                     draftMilestones.remove(idx);
@@ -1163,11 +1170,16 @@ final class ReleaseProjects {
                     rebuildAtt[0].run();
                 });
 
+                HTMLElement agentSub = add(row, "p", Labels.t("releases.proj.agentAutoHint", "스테이지 진입 시 담당 에이전트(미지정 시 교차 검증 시트)로 읽기 전용 검증 케이스가 자동 생성·실행되며, 체크리스트 통과 시 자동 아카이브됩니다."));
+                agentSub.className = "proj-agent-auto-hint";
+
                 Runnable syncRowMode = () -> {
                     boolean auto = "ci_auto".equals(m.mode);
                     boolean isScript = "script".equals(m.mode);
+                    boolean isAgentAuto = "agent_auto".equals(m.mode);
                     sub.style.setProperty("display", auto ? "" : "none");
                     scriptSub.style.setProperty("display", isScript ? "" : "none");
+                    agentSub.style.setProperty("display", isAgentAuto ? "" : "none");
                 };
                 mModeEl.addEventListener("change", e -> {
                     m.mode = fieldValue(mModeEl).trim();
@@ -1597,6 +1609,7 @@ final class ReleaseProjects {
         if ("repo_file".equals(v)) return Labels.t("releases.proj.srcRepoFile", "저장소 파일 참조 (repo_file)");
         if ("ci_auto".equals(v)) return Labels.t("releases.proj.modeAuto", "CI 자동 판정");
         if ("script".equals(v)) return Labels.t("releases.proj.modeScript", "로컬 스크립트 실행");
+        if ("agent_auto".equals(v)) return Labels.t("releases.proj.modeAgentAuto", "에이전트 자동 검증");
         if ("manual".equals(v)) return Labels.t("releases.proj.modeManual", "수동 확인");
         if ("sync".equals(v)) return Labels.t("releases.proj.scriptSync", "동기 실행 (종료 코드 판정)");
         if ("detached".equals(v)) return Labels.t("releases.proj.scriptDetached", "독립 실행 (detached · 재시작 허용)");

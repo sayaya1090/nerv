@@ -308,5 +308,8 @@
   "cases.autoPrActor": "NERV 자동 PR",
   "cases.autoPrBadge": "PR 자동 생성",
   "cases.assessmentActor": "판정 심사 (Judge)",
-  "cases.assessmentBadge": "완료 검토"
+  "cases.assessmentBadge": "완료 검토",
+  "cases.verifyTargetBadge": "릴리즈 검증",
+  "cases.verifyTargetReadOnly": "읽기 전용 자동 검증 케이스 (릴리즈 포함 불가)",
+  "cases.verifyTargetOpenRelease": "릴리즈 보기"
 }

@@ -292,5 +292,12 @@
   "releases.ms.authorMe": "Me",
   "releases.ms.addCheckPlaceholder": "+ Add checklist item (Enter)",
   "releases.graph.historySelect": "Select previous release",
-  "releases.graph.historyPlaceholder": "Previous releases "
+  "releases.graph.historyPlaceholder": "Previous releases ",
+  "releases.proj.modeAgentAuto": "Agent auto-verify",
+  "releases.proj.modeAgentShort": "Agent",
+  "releases.proj.modeScriptShort": "Script",
+  "releases.proj.modeManualShort": "Manual",
+  "releases.proj.agentAutoHint": "Automatically spawns and runs a read-only cross-verification case when this stage starts, and auto-archives it once the checklist passes.",
+  "releases.ms.agentAutoBadge": "Agent auto",
+  "releases.ms.verifyCaseLink": "Verify case"
 }
