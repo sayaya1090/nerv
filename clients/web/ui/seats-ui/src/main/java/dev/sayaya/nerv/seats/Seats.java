@@ -29,6 +29,7 @@ public class Seats implements EntryPoint {
     private boolean addOpen = false;
     private boolean judgeOpen = false;
     private JSONObject lastRoleGapDiagnosis = null;
+    private JSONObject lastOrgOptDiagnosis = null;
     private boolean rolesOpen = false;
     private boolean askOpen = false;
     private String pendingEditSeatId = "";
@@ -601,6 +602,85 @@ public class Seats implements EntryPoint {
             });
         });
 
+        HTMLElement orgOptBox = add(panel, "div", "");
+        orgOptBox.className = "org-opt-result";
+        Runnable renderOrgOptBox = () -> {
+            orgOptBox.innerHTML = "";
+            if (lastOrgOptDiagnosis == null) return;
+            HTMLElement head = add(orgOptBox, "div", "");
+            head.className = "org-opt-head";
+            add(head, "strong", Labels.t("seats.orgOptTitle", "에이전트 구성 최적화 분석"));
+            int samples = (int) num(lastOrgOptDiagnosis, "sample_cases");
+            HTMLElement sampleChip = add(head, "span", Labels.t("seats.orgOptSamples", "관측 완료 케이스") + ": " + samples);
+            sampleChip.className = "badge";
+            String summaryText = str(lastOrgOptDiagnosis, "summary");
+            if (!summaryText.isEmpty()) {
+                add(orgOptBox, "p", summaryText).className = "org-opt-summary";
+            }
+            HTMLElement altGrid = add(orgOptBox, "div", "");
+            altGrid.className = "org-opt-alts";
+            for (JSONValue av : values(lastOrgOptDiagnosis, "alternatives")) {
+                JSONObject alt = av.isObject();
+                if (alt == null) continue;
+                HTMLElement ac = add(altGrid, "div", "");
+                ac.className = "org-opt-alt-card" + (bool(alt, "recommended") ? " is-recommended" : "");
+                HTMLElement ah = add(ac, "div", "");
+                ah.className = "org-opt-alt-head";
+                add(ah, "strong", str(alt, "option"));
+                if (bool(alt, "recommended")) {
+                    HTMLElement rb = add(ah, "span", Labels.t("seats.orgOptRecommended", "권장"));
+                    rb.className = "badge active";
+                }
+                add(ac, "p", str(alt, "summary"));
+                String ben = str(alt, "expected_benefit");
+                if (!ben.isEmpty()) add(ac, "small", Labels.t("seats.orgOptBenefit", "기대 효과") + ": " + ben);
+                String cost = str(alt, "expected_cost");
+                if (!cost.isEmpty()) add(ac, "small", Labels.t("seats.orgOptCost", "예상 비용") + ": " + cost);
+            }
+            List<JSONValue> counters = values(lastOrgOptDiagnosis, "counter_evidence");
+            if (!counters.isEmpty()) {
+                HTMLElement ce = add(orgOptBox, "div", "");
+                ce.className = "org-opt-counter";
+                add(ce, "strong", Labels.t("seats.orgOptCounter", "반대 근거 / 주의"));
+                for (JSONValue cv : counters) {
+                    if (cv.isString() != null) add(ce, "div", "• " + cv.isString().stringValue());
+                }
+            }
+            JSONObject draft = obj(lastOrgOptDiagnosis, "draft_proposal");
+            if (draft != null) {
+                HTMLElement propBtn = add(orgOptBox, "md-filled-button", Labels.t("seats.orgOptPropose", "수신함에 제안 올리기"));
+                propBtn.className = "org-opt-propose-btn";
+                propBtn.addEventListener("click", ev -> {
+                    propBtn.setAttribute("disabled", "");
+                    Host.submitOrgProposal(draft.toString(), resJson -> {
+                        propBtn.removeAttribute("disabled");
+                        JSONObject res = parse(resJson);
+                        if (res != null && !str(res, "proposal_id").isEmpty()) {
+                            propBtn.textContent = Labels.t("seats.orgOptProposed", "수신함에 제안이 등록되었습니다");
+                        }
+                    });
+                });
+            }
+        };
+        renderOrgOptBox.run();
+
+        HTMLElement orgOptBtn = add(actions, "md-outlined-button", Labels.t("seats.orgOptDiagnose", "구성 최적화 진단 (3대안 비교)"));
+        orgOptBtn.id = "diagnose-org-opt-btn";
+        orgOptBtn.addEventListener("click", evt -> {
+            String curZone = fieldValue(zoneSelect).trim();
+            if (curZone.isEmpty()) curZone = "secure";
+            orgOptBtn.setAttribute("disabled", "");
+            judgeOpen = true;
+            Host.diagnoseOrgOptimization("{\"zone\":\"" + curZone + "\"}", json -> {
+                orgOptBtn.removeAttribute("disabled");
+                JSONObject parsed = parse(json);
+                if (parsed != null && !str(parsed, "snapshot_id").isEmpty()) {
+                    lastOrgOptDiagnosis = parsed;
+                    renderOrgOptBox.run();
+                }
+            });
+        });
+
         root().appendChild(panel);
     }
 
@@ -610,6 +690,47 @@ public class Seats implements EntryPoint {
         if (selected) opt.setAttribute("selected", "");
         add(opt, "div", label).setAttribute("slot", "headline");
         select.appendChild(opt);
+    }
+
+    private static boolean shouldClampInstructions(String markdown) {
+        if (markdown == null) return false;
+        String trimmed = markdown.trim();
+        if (trimmed.length() > 120) return true;
+        int newlines = 0;
+        for (int i = 0; i < trimmed.length(); i++) {
+            if (trimmed.charAt(i) == '\n') {
+                newlines++;
+                if (newlines >= 2) return true;
+            }
+        }
+        return false;
+    }
+
+    private static void renderSeatInstructionsPreview(HTMLElement parent, String markdown) {
+        if (markdown == null || markdown.trim().isEmpty()) return;
+        HTMLElement row = add(parent, "div", "");
+        row.className = "field field-md seat-instructions-field";
+        HTMLElement lbl = add(row, "span", "");
+        lbl.className = "field-label";
+        lbl.appendChild(DomGlobal.document.createTextNode(Labels.t("seats.instructions", "행동 지침")));
+        HTMLElement val = add(row, "div", "");
+        val.className = "field-md-value seat-instructions-preview";
+        renderMarkdown(val, markdown);
+        if (shouldClampInstructions(markdown)) {
+            val.classList.add("is-clamped");
+            String expandLabel = Labels.t("seats.instructionsExpand", "지침 더 보기");
+            String collapseLabel = Labels.t("seats.instructionsCollapse", "접기");
+            HTMLElement toggle = add(row, "md-text-button", expandLabel);
+            toggle.className = "seat-instructions-toggle";
+            toggle.setAttribute("type", "button");
+            toggle.setAttribute("aria-expanded", "false");
+            toggle.addEventListener("click", ev -> {
+                ev.stopPropagation();
+                boolean clamped = val.classList.toggle("is-clamped");
+                toggle.setAttribute("aria-expanded", clamped ? "false" : "true");
+                toggle.textContent = clamped ? expandLabel : collapseLabel;
+            });
+        }
     }
 
     private void renderSeatCard(JSONObject payload, JSONObject row, JSONObject dossiers, String seatId, String seatZone, boolean canManage, boolean inDetail) {
@@ -658,7 +779,11 @@ public class Seats implements EntryPoint {
         }
         String curInst = str(row, "instructions");
         if (!curInst.isEmpty()) {
-            fieldMarkdown(c, Labels.t("seats.instructions", "행동 지침"), curInst);
+            if (inDetail) {
+                fieldMarkdown(c, Labels.t("seats.instructions", "행동 지침"), curInst);
+            } else {
+                renderSeatInstructionsPreview(c, curInst);
+            }
         }
         List<String> curNamespaces = new ArrayList<>();
         for (JSONValue item : values(row, "allowed_namespaces")) {
@@ -832,9 +957,54 @@ public class Seats implements EntryPoint {
 
         ModelPicker modelPicker = new ModelPicker(grid, payload, "new-seat");
 
-        HTMLElement startDir = seatTextField(grid, "new-seat-start-dir", Labels.t("seats.folder", "시작 폴더"), "~/projects/…", Icons.FOLDER_OPEN);
-        HTMLElement repoHint = add(grid, "div", "");
+        HTMLElement locationSection = add(grid, "div", "");
+        locationSection.id = "new-seat-location-mode";
+        locationSection.className = "seat-location-mode form-span-full";
+        HTMLElement modeHead = add(locationSection, "div", "");
+        modeHead.className = "seat-location-mode-head";
+        add(modeHead, "span", Labels.t("seats.locationModeLabel", "작업 위치 방식")).className = "seat-location-mode-label";
+        HTMLElement modeChips = add(modeHead, "md-chip-set", "");
+        modeChips.className = "seat-location-mode-chips";
+        List<JSONValue> provReposList = values(payload, "repos");
+        final boolean[] useRepoMode = new boolean[]{!provReposList.isEmpty()};
+        HTMLElement repoModeChip = add(modeChips, "md-filter-chip", "");
+        repoModeChip.id = "new-seat-mode-repo";
+        repoModeChip.setAttribute("label", Labels.t("seats.locationModeRepo", "등록된 저장소"));
+        repoModeChip.setAttribute("data-location-mode", "repo");
+        HTMLElement folderModeChip = add(modeChips, "md-filter-chip", "");
+        folderModeChip.id = "new-seat-mode-folder";
+        folderModeChip.setAttribute("label", Labels.t("seats.locationModeFolder", "일반 로컬 폴더"));
+        folderModeChip.setAttribute("data-location-mode", "folder");
+
+        HTMLElement modeHint = add(locationSection, "div", "");
+        modeHint.className = "seat-location-mode-hint";
+        modeHint.setAttribute("aria-live", "polite");
+
+        HTMLElement repoGroup = add(locationSection, "div", "");
+        repoGroup.className = "seat-location-group seat-location-repo-fields form-grid";
+        HTMLElement provRepoSelect = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
+        provRepoSelect.id = "new-seat-repo";
+        provRepoSelect.setAttribute("label", Labels.t("seats.s004", "저장소"));
+        provRepoSelect.setAttribute("aria-label", Labels.t("seats.s004", "저장소"));
+        Icons.slot(provRepoSelect, "leading-icon", Icons.CODE_BRANCH);
+        appendSeatOption(provRepoSelect, "", Labels.t("seats.defaultRepo", "기본 저장소"), provReposList.isEmpty());
+        boolean firstProvRepo = true;
+        for (JSONValue rv : provReposList) {
+            String rid = rv.isString() != null ? rv.isString().stringValue() : (rv.isObject() != null ? str(rv.isObject(), "id") : "");
+            if (!rid.isEmpty()) {
+                appendSeatOption(provRepoSelect, rid, rid, firstProvRepo);
+                firstProvRepo = false;
+            }
+        }
+        repoGroup.appendChild(provRepoSelect);
+        HTMLElement provRepoStartDir = seatTextField(repoGroup, "new-seat-repo-start-dir", Labels.t("seats.startDir", "작업 시작 위치 (저장소 기준)"), "services/orders", Icons.FOLDER_OPEN);
+
+        HTMLElement folderGroup = add(locationSection, "div", "");
+        folderGroup.className = "seat-location-group seat-location-folder-fields form-grid";
+        HTMLElement startDir = seatTextField(folderGroup, "new-seat-start-dir", Labels.t("seats.folder", "시작 폴더"), "~/projects/…", Icons.FOLDER_OPEN);
+        HTMLElement repoHint = add(folderGroup, "div", "");
         repoHint.id = "new-seat-repository";
+        repoHint.className = "panel-sub";
         repoHint.setAttribute("aria-live", "polite");
         String emptyFolder = Labels.t("seats.privateFolder", "에이전트 전용 폴더 사용");
         repoHint.textContent = emptyFolder;
@@ -849,6 +1019,24 @@ public class Seats implements EntryPoint {
                 });
             }, 250);
         });
+
+        Runnable syncProvLocationMode = () -> {
+            boolean repoActive = useRepoMode[0];
+            setChipSelected(repoModeChip, repoActive);
+            setChipSelected(folderModeChip, !repoActive);
+            if (repoActive) {
+                repoGroup.removeAttribute("hidden");
+                folderGroup.setAttribute("hidden", "");
+                modeHint.textContent = Labels.t("seats.locationModeRepoHint", "등록된 저장소 기준 격리 워크트리·PR 자동화·원격 핸드오프를 지원합니다.");
+            } else {
+                repoGroup.setAttribute("hidden", "");
+                folderGroup.removeAttribute("hidden");
+                modeHint.textContent = Labels.t("seats.locationModeFolderHint", "일반 로컬 폴더에서 작업합니다. 저장소와 폴더는 동시에 지정할 수 없습니다.");
+            }
+        };
+        repoModeChip.addEventListener("click", e -> { useRepoMode[0] = true; syncProvLocationMode.run(); });
+        folderModeChip.addEventListener("click", e -> { useRepoMode[0] = false; syncProvLocationMode.run(); });
+        syncProvLocationMode.run();
 
         HTMLElement capChipsWrap = add(grid, "div", "");
         capChipsWrap.id = "new-seat-capabilities";
@@ -896,6 +1084,10 @@ public class Seats implements EntryPoint {
             String chosenZone = str(choice, "zone");
 
             String reqCapsCsv = String.join(",", selectedCaps);
+            boolean secureChoice = "secure".equals(chosenZone);
+            String chosenRepoId = (secureChoice && useRepoMode[0]) ? fieldValue(provRepoSelect).trim() : "";
+            String chosenStartDir = (secureChoice && useRepoMode[0]) ? fieldValue(provRepoStartDir).trim() : "";
+            String chosenFolder = (secureChoice && !useRepoMode[0]) ? fieldValue(startDir).trim() : "";
             addOpen = false;
             Host.provisionSeat(
                     sid,
@@ -906,10 +1098,11 @@ public class Seats implements EntryPoint {
                     modelPicker.selectedModelValue(),
                     ns,
                     fieldValue(instructions),
-                    "",
+                    chosenRepoId,
                     reqCapsCsv,
                     fieldValue(respInput),
-                    "secure".equals(chosenZone) ? fieldValue(startDir) : ""
+                    chosenStartDir,
+                    chosenFolder
             );
         }, true, Icons.PLUS, false);
         submit.id = "submit-new-seat";
@@ -992,18 +1185,15 @@ public class Seats implements EntryPoint {
             if (!matches.isEmpty()) {
                 setFieldValue(routeSelect, "0");
                 String firstZone = str(matches.get(0), "zone");
-                if ("secure".equals(firstZone)) startDir.removeAttribute("hidden");
-                else startDir.setAttribute("hidden", "");
+                if ("secure".equals(firstZone)) locationSection.removeAttribute("hidden");
+                else locationSection.setAttribute("hidden", "");
                 modelPicker.bindDelegate(str(matches.get(0), "delegate"), "");
-                if ("secure".equals(firstZone)) repoHint.removeAttribute("hidden");
-                else repoHint.setAttribute("hidden", "");
                 capHint.removeAttribute("data-tone");
                 capHint.textContent = summaryText;
                 submit.removeAttribute("disabled");
             } else {
-                startDir.setAttribute("hidden", "");
+                locationSection.setAttribute("hidden", "");
                 modelPicker.bindDelegate("", "");
-                repoHint.setAttribute("hidden", "");
                 capHint.setAttribute("data-tone", "warn");
                 String missingReason = diagnoseMissingRouteReason(payload, targetDefaultZone, selectedCaps);
                 capHint.textContent = summaryText.isEmpty() ? missingReason : (summaryText + " — " + missingReason);
@@ -1020,18 +1210,12 @@ public class Seats implements EntryPoint {
             int idx = 0;
             try { idx = Integer.parseInt(fieldValue(routeSelect).trim()); } catch (NumberFormatException ignored) {}
             if (idx >= 0 && idx < matches.size()) {
-                if ("secure".equals(str(matches.get(idx), "zone"))) startDir.removeAttribute("hidden");
-                else startDir.setAttribute("hidden", "");
+                if ("secure".equals(str(matches.get(idx), "zone"))) locationSection.removeAttribute("hidden");
+                else locationSection.setAttribute("hidden", "");
                 modelPicker.bindDelegate(str(matches.get(idx), "delegate"), "");
-                if ("secure".equals(str(matches.get(idx), "zone"))) {
-                    repoHint.removeAttribute("hidden");
-                } else {
-                    repoHint.setAttribute("hidden", "");
-                }
             } else {
-                startDir.setAttribute("hidden", "");
+                locationSection.setAttribute("hidden", "");
                 modelPicker.bindDelegate("", "");
-                repoHint.setAttribute("hidden", "");
             }
         });
         rebuildCapabilityChips.run();
@@ -1640,36 +1824,59 @@ public class Seats implements EntryPoint {
         advGrid.className = "form-grid";
 
         final boolean isSecureSeat = "secure".equals(seatZone);
+        final boolean[] switchRepoMode = new boolean[]{curFolder == null || curFolder.trim().isEmpty()};
         final HTMLElement repoSelect;
+        final HTMLElement folderInput;
+        final HTMLElement startDirInput;
         List<JSONValue> reposList = values(payload, "repos");
-        if (isSecureSeat && !reposList.isEmpty()) {
-            repoSelect = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
-            repoSelect.setAttribute("label", Labels.t("seats.s004", "저장소"));
-            repoSelect.className = "seat-switch-repo";
-            Icons.slot(repoSelect, "leading-icon", Icons.CODE_BRANCH);
-            appendSeatOption(repoSelect, "", Labels.t("seats.defaultRepo", "기본 저장소"), curRepoId == null || curRepoId.isEmpty());
-            for (JSONValue rv : reposList) {
-                String rid = rv.isString() != null ? rv.isString().stringValue() : (rv.isObject() != null ? str(rv.isObject(), "id") : "");
-                if (!rid.isEmpty()) {
-                    appendSeatOption(repoSelect, rid, rid, rid.equals(curRepoId));
+
+        if (isSecureSeat) {
+            HTMLElement swLocSection = add(advGrid, "div", "");
+            swLocSection.className = "seat-location-mode seat-switch-location-mode form-span-full";
+            HTMLElement swModeHead = add(swLocSection, "div", "");
+            swModeHead.className = "seat-location-mode-head";
+            add(swModeHead, "span", Labels.t("seats.locationModeLabel", "작업 위치 방식")).className = "seat-location-mode-label";
+            HTMLElement swModeChips = add(swModeHead, "md-chip-set", "");
+            swModeChips.className = "seat-location-mode-chips";
+            HTMLElement swRepoChip = add(swModeChips, "md-filter-chip", "");
+            swRepoChip.setAttribute("label", Labels.t("seats.locationModeRepo", "등록된 저장소"));
+            swRepoChip.setAttribute("data-location-mode", "repo");
+            HTMLElement swFolderChip = add(swModeChips, "md-filter-chip", "");
+            swFolderChip.setAttribute("label", Labels.t("seats.locationModeFolder", "일반 로컬 폴더"));
+            swFolderChip.setAttribute("data-location-mode", "folder");
+
+            HTMLElement swModeHint = add(swLocSection, "div", "");
+            swModeHint.className = "seat-location-mode-hint";
+            swModeHint.setAttribute("aria-live", "polite");
+
+            HTMLElement swRepoGroup = add(swLocSection, "div", "");
+            swRepoGroup.className = "seat-location-group seat-location-repo-fields form-grid";
+            if (!reposList.isEmpty()) {
+                repoSelect = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
+                repoSelect.setAttribute("label", Labels.t("seats.s004", "저장소"));
+                repoSelect.className = "seat-switch-repo";
+                Icons.slot(repoSelect, "leading-icon", Icons.CODE_BRANCH);
+                appendSeatOption(repoSelect, "", Labels.t("seats.defaultRepo", "기본 저장소"), curRepoId == null || curRepoId.isEmpty());
+                for (JSONValue rv : reposList) {
+                    String rid = rv.isString() != null ? rv.isString().stringValue() : (rv.isObject() != null ? str(rv.isObject(), "id") : "");
+                    if (!rid.isEmpty()) {
+                        appendSeatOption(repoSelect, rid, rid, rid.equals(curRepoId));
+                    }
                 }
+                swRepoGroup.appendChild(repoSelect);
+            } else {
+                repoSelect = null;
             }
-            advGrid.appendChild(repoSelect);
-        } else {
-            repoSelect = null;
-        }
+            startDirInput = seatTextField(swRepoGroup, "", Labels.t("seats.startDir", "작업 시작 위치 (저장소 기준)"), "services/orders", Icons.FOLDER_OPEN);
+            startDirInput.classList.add("seat-switch-start-dir");
+            setFieldValue(startDirInput, curStartDir);
 
-        HTMLElement nsInput = seatTextField(advGrid, "", Labels.t("seats.s005", "담당 범위") + " (쉼표 구분)", "services/**, docs/**", Icons.FOLDER_OPEN);
-        nsInput.classList.add("seat-switch-namespaces");
-        setFieldValue(nsInput, curNamespacesCsv);
-
-        final HTMLElement folderInput = isSecureSeat
-                ? seatTextField(advGrid, "", Labels.t("seats.folder", "시작 폴더"), "~/projects/…", Icons.FOLDER_OPEN)
-                : null;
-        if (folderInput != null) {
+            HTMLElement swFolderGroup = add(swLocSection, "div", "");
+            swFolderGroup.className = "seat-location-group seat-location-folder-fields form-grid";
+            folderInput = seatTextField(swFolderGroup, "", Labels.t("seats.folder", "시작 폴더"), "~/projects/…", Icons.FOLDER_OPEN);
             folderInput.classList.add("seat-switch-folder");
             setFieldValue(folderInput, curFolder);
-            HTMLElement folderHint = add(advGrid, "div", "");
+            HTMLElement folderHint = add(swFolderGroup, "div", "");
             folderHint.className = "panel-sub";
             folderHint.setAttribute("aria-live", "polite");
             String emptyHint = Labels.t("seats.privateFolder", "에이전트 전용 폴더 사용");
@@ -1685,15 +1892,34 @@ public class Seats implements EntryPoint {
                     });
                 }, 250);
             });
+
+            Runnable syncSwitchLocationMode = () -> {
+                boolean repoActive = switchRepoMode[0];
+                setChipSelected(swRepoChip, repoActive);
+                setChipSelected(swFolderChip, !repoActive);
+                if (repoActive) {
+                    swRepoGroup.removeAttribute("hidden");
+                    swFolderGroup.setAttribute("hidden", "");
+                    swModeHint.textContent = Labels.t("seats.locationModeRepoHint", "등록된 저장소 기준 격리 워크트리·PR 자동화·원격 핸드오프를 지원합니다.");
+                } else {
+                    swRepoGroup.setAttribute("hidden", "");
+                    swFolderGroup.removeAttribute("hidden");
+                    swModeHint.textContent = Labels.t("seats.locationModeFolderHint", "일반 로컬 폴더에서 작업합니다. 저장소와 폴더는 동시에 지정할 수 없습니다.");
+                }
+            };
+            swRepoChip.addEventListener("click", e -> { switchRepoMode[0] = true; syncSwitchLocationMode.run(); });
+            swFolderChip.addEventListener("click", e -> { switchRepoMode[0] = false; syncSwitchLocationMode.run(); });
+            syncSwitchLocationMode.run();
+        } else {
+            repoSelect = null;
+            folderInput = null;
+            startDirInput = null;
         }
-        final HTMLElement startDirInput = isSecureSeat
-                ? seatTextField(advGrid, "", Labels.t("seats.startDir", "작업 시작 위치 (저장소 기준)"), "services/orders", Icons.FOLDER_OPEN)
-                : null;
-        if (startDirInput != null) {
-            startDirInput.classList.add("form-span-full");
-            startDirInput.classList.add("seat-switch-start-dir");
-            setFieldValue(startDirInput, curStartDir);
-        }
+
+        HTMLElement nsInput = seatTextField(advGrid, "", Labels.t("seats.s005", "담당 범위") + " (쉼표 구분)", "services/**, docs/**", Icons.FOLDER_OPEN);
+        nsInput.classList.add("form-span-full");
+        nsInput.classList.add("seat-switch-namespaces");
+        setFieldValue(nsInput, curNamespacesCsv);
 
         HTMLElement rsnInput = seatTextField(advGrid, "", Labels.t("seats.s028", "변경 사유"), "에이전트 구성 편집", Icons.FILE_LINES);
         rsnInput.classList.add("form-span-full");
@@ -1702,9 +1928,9 @@ public class Seats implements EntryPoint {
         HTMLElement act = add(box, "div", "");
         act.className = "form-actions";
         HTMLElement swBtn = actionWithIcon(act, Labels.t("seats.s029", "편집 내용 저장"), () -> {
-            String nextStartDir = startDirInput != null ? fieldValue(startDirInput) : null;
-            String nextFolder = folderInput != null ? fieldValue(folderInput) : null;
-            String nextRepo = repoSelect != null ? fieldValue(repoSelect) : null;
+            String nextStartDir = isSecureSeat ? (switchRepoMode[0] && startDirInput != null ? fieldValue(startDirInput) : "") : null;
+            String nextFolder = isSecureSeat ? (!switchRepoMode[0] && folderInput != null ? fieldValue(folderInput) : "") : null;
+            String nextRepo = isSecureSeat ? (switchRepoMode[0] && repoSelect != null ? fieldValue(repoSelect) : "") : null;
             Host.switchSeat(seatId, seatZone, fieldValue(delSelect), "", modPicker.selectedModelValue(), fieldValue(rsnInput), fieldValue(instInput), fieldValue(respInput), nextStartDir, nextFolder, fieldValue(idInput), fieldValue(archSelect), nextRepo, fieldValue(nsInput));
         }, true, Icons.CHECK, false);
         swBtn.classList.add("switch-seat-btn");
@@ -2067,5 +2293,11 @@ public class Seats implements EntryPoint {
         }
         add(opt, "div", headline).setAttribute("slot", "headline");
         select.appendChild(opt);
+    }
+
+    private static void setChipSelected(HTMLElement chip, boolean selected) {
+        if (selected) chip.setAttribute("selected", "");
+        else chip.removeAttribute("selected");
+        Js.asPropertyMap(chip).set("selected", selected);
     }
 }

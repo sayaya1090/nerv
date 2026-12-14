@@ -786,15 +786,76 @@
       }
     }
   }
+  async function diagnoseOrgOptimization(bodyJson, onDone) {
+    const current = epoch;
+    try {
+      const res = await request("/api/org-optimization/diagnose", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: String(bodyJson || "{}")
+      });
+      if (current === epoch && typeof onDone === "function") {
+        onDone(JSON.stringify(res || {}));
+      }
+    } catch (err) {
+      if (current === epoch) {
+        fail(err);
+        if (typeof onDone === "function") onDone("{}");
+      }
+    }
+  }
+  async function submitOrgProposal(bodyJson, onDone) {
+    const current = epoch;
+    try {
+      const res = await request("/api/org-optimization/proposals", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: String(bodyJson || "{}")
+      });
+      if (current === epoch) {
+        showToast(res?.title || res?.proposal_id || "OK", {level: "success", timeout: 4000});
+        if (typeof onDone === "function") onDone(JSON.stringify(res || {}));
+      }
+    } catch (err) {
+      if (current === epoch) {
+        fail(err);
+        if (typeof onDone === "function") onDone("{}");
+      }
+    }
+  }
+  async function decideOrgProposal(proposalId, bodyJson, onDone) {
+    const pid = encodeURIComponent(String(proposalId || "").trim());
+    if (!pid) return;
+    const current = epoch;
+    try {
+      const res = await request(`/api/org-optimization/proposals/${pid}/decide`, {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: String(bodyJson || "{}")
+      });
+      if (current === epoch) {
+        if (typeof onDone === "function") onDone(JSON.stringify(res || {}));
+        refresh(true);
+      }
+    } catch (err) {
+      if (current === epoch) {
+        fail(err);
+        if (typeof onDone === "function") onDone("{}");
+      }
+    }
+  }
   async function inspectSeatFolder(path, callback) {
     try {
       const data = await request("/api/seat-folder?path=" + encodeURIComponent(path));
       callback(data.repo_root ? t("seats.s004", "저장소") + " · " + data.repo_root : t("seats.noRepository", "연결된 저장소 없음"));
     } catch (err) { callback(err.message); }
   }
-  function provisionSeat(seatId, archetypeId, seatZone, delegate, endpointProfile, model, namespacesCsv, instructions, repoId, requiredCapabilitiesCsv, responsibility, startDir) {
+  function provisionSeat(seatId, archetypeId, seatZone, delegate, endpointProfile, model, namespacesCsv, instructions, repoId, requiredCapabilitiesCsv, responsibility, startDir, folder) {
     const ns = String(namespacesCsv || "").split(",").map(s => s.trim()).filter(Boolean);
     const reqCaps = String(requiredCapabilitiesCsv || "").split(",").map(s => s.trim()).filter(Boolean);
+    const cleanRepo = String(repoId || "").trim();
+    const cleanStartDir = String(startDir || "").trim();
+    const cleanFolder = String(folder || "").trim();
     return postManagerAction("/api/seats", {
       seat_id: String(seatId || "").trim(),
       archetype_id: String(archetypeId || "").trim(),
@@ -802,9 +863,9 @@
       delegate: String(delegate || "").trim(),
       endpoint_profile: String(endpointProfile || "").trim(),
       model: String(model || "").trim(),
-      repo_id: String(repoId || "").trim(),
+      repo_id: cleanFolder ? "" : cleanRepo,
       required_capabilities: reqCaps,
-      ...(seatZone === "secure" ? {folder: String(startDir || "").trim()} : {}),
+      ...(seatZone === "secure" ? (cleanFolder ? {folder: cleanFolder} : (cleanStartDir ? {start_dir: cleanStartDir} : {})) : {}),
       responsibility: String(responsibility || "").trim(),
       instructions: String(instructions || "").trim(),
       allowed_namespaces: ns

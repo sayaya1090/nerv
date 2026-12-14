@@ -571,6 +571,8 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /webhooks/{name}", s.handleExternalWebhook)
 	s.mux.HandleFunc("POST /webhooks/{name}/cases", s.handleExternalCaseWebhook)
 	s.mux.HandleFunc("GET /api/telemetry/usage", s.handleTelemetryUsage)
+	s.mux.HandleFunc("GET /api/telemetry/org-coupling", s.handleTelemetryOrgCoupling)
+	s.registerOrgOptimizationRoutes()
 	s.registerOrgProvisionRoutes()
 	s.mux.HandleFunc("GET /api/agents", s.handleAgents)
 	s.mux.HandleFunc("POST /api/scheduler/run", s.handleSchedulerRun)
@@ -757,16 +759,22 @@ func (s *Server) buildInboxPayload(
 		visibleItems = append(visibleItems, card)
 	}
 	visibleItems = append(visibleItems, summaryCards...)
+	orgProposals, _ := s.svc.ListOrgProposals(ctx, z, workspaceID, false)
+	if orgProposals == nil {
+		orgProposals = []app.OrgProposal{}
+	}
 	orgProvisions, _ := s.svc.ListOrgProvisions(ctx, z)
 	if orgProvisions == nil {
 		orgProvisions = []app.OrgProvisionRecord{}
 	}
 	payload := map[string]any{
-		"snapshot_token":      webInboxSnapshot(snapshotSource),
-		"remote_requests":     remote,
-		"items":               visibleItems,
-		"org_provisions":      orgProvisions,
-		"inquiries":           inquiriesByDec,
+		"snapshot_token":            webInboxSnapshot(snapshotSource),
+		"remote_requests":           remote,
+		"items":                     visibleItems,
+		"org_proposals":             orgProposals,
+		"org_provisions":            orgProvisions,
+		"can_approve_org_proposals": s.authenticate(r) == privSecureManager,
+		"inquiries":                 inquiriesByDec,
 		"assignees":           assigneesByDec,
 		"seat_runtime_states": s.seatRuntimeStatesForRequest(r, z, seats, s.svc.ListActiveRuns(z)),
 		"case_sessions":       caseSessionsByCase,
@@ -1546,6 +1554,46 @@ func (s *Server) handleTelemetryUsage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeNoStoreJSON(w, http.StatusOK, proj)
+}
+
+func (s *Server) handleTelemetryOrgCoupling(w http.ResponseWriter, r *http.Request) {
+	z, ok := s.authorizeZoneParam(w, r)
+	if !ok {
+		return
+	}
+	q := r.URL.Query()
+	wsID := strings.TrimSpace(q.Get("workspace_id"))
+	if wsID == "" {
+		wsID = strings.TrimSpace(q.Get("ws"))
+	}
+	var repoIDs []string
+	for _, raw := range q["repo_id"] {
+		for _, part := range strings.Split(raw, ",") {
+			if clean := strings.TrimSpace(part); clean != "" {
+				repoIDs = append(repoIDs, clean)
+			}
+		}
+	}
+	windowDays := 0
+	if rawWin := strings.TrimSpace(q.Get("window_days")); rawWin != "" {
+		n, err := parseNonNegInt(rawWin)
+		if err != nil {
+			writeJSONError(w, http.StatusBadRequest, "window_days must be a non-negative integer")
+			return
+		}
+		windowDays = n
+	}
+	snap, err := s.svc.ComputeOrgCoupling(r.Context(), app.OrgCouplingQuery{
+		Zone:        z,
+		WorkspaceID: wsID,
+		RepoIDs:     repoIDs,
+		WindowDays:  windowDays,
+	})
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeNoStoreJSON(w, http.StatusOK, snap)
 }
 
 func releaseHasActiveCITests(rel delivery.Release) bool {
