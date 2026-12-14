@@ -17,6 +17,7 @@ test('console.js and console.css wire compaction badge and timeline rows', () =>
   assert.match(js, /t\("dock\.compacting"/);
   assert.match(js, /t\("dock\.compacted"/);
   assert.match(css, /\.dock-compacting-badge\s*\{/);
+  assert.match(css, /\.dock-compacting-badge\s*\{[^}]*border-radius:\s*8px;/s);
   assert.match(css, /\.dock-compaction-row\s*\{/);
   assert.match(css, /@keyframes nerv-compacting-pulse/);
 });
