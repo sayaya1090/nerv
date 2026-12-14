@@ -571,6 +571,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /webhooks/{name}", s.handleExternalWebhook)
 	s.mux.HandleFunc("POST /webhooks/{name}/cases", s.handleExternalCaseWebhook)
 	s.mux.HandleFunc("GET /api/telemetry/usage", s.handleTelemetryUsage)
+	s.mux.HandleFunc("GET /api/telemetry/org-impact", s.handleTelemetryOrgImpact)
 	s.mux.HandleFunc("GET /api/agents", s.handleAgents)
 	s.mux.HandleFunc("POST /api/scheduler/run", s.handleSchedulerRun)
 	s.mux.HandleFunc("GET /api/settings/oidc", s.oidcSettings)

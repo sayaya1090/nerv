@@ -99,5 +99,20 @@
   "seats.seatId": "에이전트 이름 (ID)",
   "seats.archetype": "역할 템플릿",
   "seats.responsibilityOpt": "담당 업무 (R&R, 선택)",
-  "seats.editAdvanced": "고급 설정 (저장소·담당 범위·폴더·변경 사유)"
+  "seats.editAdvanced": "고급 설정 (저장소·담당 범위·폴더·변경 사유)",
+  "seats.impactTitle": "구성 변경 적용 전후 효과 평가",
+  "seats.impactRefresh": "효과 다시 평가",
+  "seats.impactWait": "평균 실행 대기",
+  "seats.impactCost": "완료당 비용",
+  "seats.impactTokens": "완료당 토큰",
+  "seats.impactRework": "재작업률",
+  "seats.impactHandoffs": "경계 간 왕복",
+  "seats.impactInterventions": "운영자 개입",
+  "seats.impactConfounders": "해석 시 유의할 교란 요인",
+  "seats.impactSpecialized": "하네스 전문 세션 요약 (선택 연동)",
+  "seats.impactEmpty": "완료된 프로비저닝 이력이 아직 없어 전후 효과를 비교할 수 없습니다.",
+  "seats.impactVerdictImproved": "효과 개선",
+  "seats.impactVerdictDegraded": "지표 악화",
+  "seats.impactVerdictInconclusive": "효과 불명확",
+  "seats.impactVerdictNoProvision": "비교 대상 없음"
 }
