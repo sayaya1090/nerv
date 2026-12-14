@@ -38,3 +38,18 @@ test("MilestoneKanban, ReleaseProjects, ReleaseProposal, and ReleasePipelineGrap
   assert.match(graph, /add\(strip,\s*"md-outlined-select"/);
   assert.doesNotMatch(graph, /createElement\("select"\)/);
 });
+
+test("Release Material text/select fields reset legacy fixed height and hydrate initial value attribute", () => {
+  const css = fs.readFileSync(path.join(uiRoot, "shell-ui/src/main/webapp/console.css"), "utf8");
+  assert.match(
+    css,
+    /md-outlined-text-field\.ms-owner-input,[\s\S]*?md-outlined-text-field\.proj-chk-edit,[\s\S]*?md-outlined-select\.rel-step-stage,[\s\S]*?\{[^}]*height:\s*auto;/
+  );
+  assert.match(
+    css,
+    /md-outlined-text-field\.ms-owner-input,\s*md-outlined-text-field\.ms-chk-add,\s*md-outlined-text-field\.proj-chk-edit\s*\{[^}]*--md-outlined-text-field-top-space:\s*8px;[^}]*--md-outlined-text-field-bottom-space:\s*8px;/
+  );
+
+  const modal = fs.readFileSync(path.join(uiRoot, "releases-ui/src/main/java/dev/sayaya/nerv/releases/MilestoneDetailModal.java"), "utf8");
+  assert.match(modal, /tf\.setAttribute\("value",\s*value\);\s*setFieldValue\(tf,\s*value\);/);
+});

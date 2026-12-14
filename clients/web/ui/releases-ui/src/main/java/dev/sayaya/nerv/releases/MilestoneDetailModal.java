@@ -97,7 +97,10 @@ final class MilestoneDetailModal {
         }
         if (placeholder != null && !placeholder.isEmpty()) tf.setAttribute("placeholder", placeholder);
         if (disabled) tf.setAttribute("disabled", "");
-        if (value != null && !value.isEmpty()) setFieldValue(tf, value);
+        if (value != null && !value.isEmpty()) {
+            tf.setAttribute("value", value);
+            setFieldValue(tf, value);
+        }
         return tf;
     }
 
