@@ -56,8 +56,8 @@ func TestRemoteHandoffWorkspaceScope_NonRepoSeatDiscoveryAndConsultFailClosed(t 
 	folderDir := t.TempDir()
 	svc := NewService(st, declass.New()).
 		WithEndpoints([]zone.EndpointProfile{{Name: "ep-sec", Zone: zone.Secure, ApprovedForSecure: true}}).
-		WithEndpointAuthAvailability(func(zone.EndpointProfile) bool { return true }).
-		WithDelegates(map[string]port.DelegateAdapter{"codex": &stubConsultDelegate{}})
+		WithEndpointAuthAvailability(func(zone.EndpointProfile) bool { return true })
+	svc.WithExecutionEngine(nil, nil, map[string]port.DelegateAdapter{"codex": &stubConsultDelegate{}})
 	svc.stateRoot = t.TempDir()
 	svc.WithWorkspaces(map[string]workspace.Workspace{
 		"ws-design": {ID: "ws-design", Seats: []string{"design-local"}},
@@ -72,7 +72,7 @@ func TestRemoteHandoffWorkspaceScope_NonRepoSeatDiscoveryAndConsultFailClosed(t 
 		Delegate:          "codex",
 		EndpointProfile:   "ep-sec",
 		Folder:            folderDir,
-		AllowedNamespaces: []string{"docs/**"},
+		AllowedNamespaces: []string{"services/**"},
 		Responsibility:    "Architecture and design docs",
 	}
 	if err := svc.ProvisionSeat(ctx, designSeat, zone.EndpointProfile{Name: "ep-sec", Zone: zone.Secure, ApprovedForSecure: true}); err != nil {
@@ -112,15 +112,17 @@ func TestRemoteHandoffWorkspaceScope_NonRepoSeatDiscoveryAndConsultFailClosed(t 
 	if err != nil {
 		t.Fatalf("OpenCaseWithOptions: %v", err)
 	}
-	seats, err := svc.ListSeats(ctx, zone.Secure)
-	if err != nil {
-		t.Fatalf("ListSeats: %v", err)
+	g := &peerGroup{
+		svc:     svc,
+		c:       c,
+		owner:   designSeat,
+		step:    "case_solve",
+		session: "default",
+		ctx:     ctx,
+		results: make(chan peerResult, 8),
 	}
-	g := newPeerGroup(ctx, svc, c, seats, designSeat, "default", "case_solve", false)
-	defer g.close()
-	tool := g.tool(ctx)
 
-	rawPeers, err := tool(ctx, "list_peers", nil)
+	rawPeers, err := g.tool(ctx, "list_peers", nil)
 	if err != nil {
 		t.Fatalf("list_peers: %v", err)
 	}
@@ -139,10 +141,10 @@ func TestRemoteHandoffWorkspaceScope_NonRepoSeatDiscoveryAndConsultFailClosed(t 
 		"request":  "Review design doc",
 		"expected": "Summary",
 	})
-	if _, err := tool(ctx, "request_work", reqArgs); err != nil {
+	if _, err := g.tool(ctx, "request_work", reqArgs); err != nil {
 		t.Fatalf("request_work via workspace scope: %v", err)
 	}
-	g.wait()
+	g.wg.Wait()
 	if len(remote.collected) != 1 || remote.collected[0].Project != "ws-design" {
 		t.Fatalf("expected remote Collect with Project=ws-design, got %+v", remote.collected)
 	}
