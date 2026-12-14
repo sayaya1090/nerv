@@ -401,6 +401,28 @@ func (s *Service) readSecureCrossZoneIssueBindings() (map[string]string, error) 
 }
 
 // PlanRelease records a new Release plan & test schedule atomically via CAS and publishes its initial Markdown deliverable to Artifact Hub.
+var (
+	ErrVerificationCaseNotReleasable    = errors.New("verification case cannot be included in release included_cases")
+	ErrVerificationMilestoneScopeDenied = errors.New("verification case may only update its own bound release milestone")
+)
+
+func (s *Service) validateIncludedCasesNotVerification(ctx context.Context, caseIDs []string) error {
+	for _, rawID := range caseIDs {
+		cid := strings.TrimSpace(rawID)
+		if cid == "" {
+			continue
+		}
+		c, err := s.LoadCase(ctx, cid)
+		if err != nil || c == nil {
+			continue
+		}
+		if c.VerificationTarget != nil {
+			return fmt.Errorf("%w: %s (target=%s:%s)", ErrVerificationCaseNotReleasable, cid, c.VerificationTarget.ReleaseID, c.VerificationTarget.MilestoneID)
+		}
+	}
+	return nil
+}
+
 func (s *Service) PlanRelease(ctx context.Context, rel delivery.Release) (string, error) {
 	if len(rel.StageRollouts) > 0 || len(rel.DeploymentReceipts) > 0 || rel.Deployment.RollbackSHA != "" || rel.Deployment.Rollout != nil || rel.State == delivery.ReleaseDeploying || rel.State == delivery.ReleaseRollingBack || rel.State == delivery.ReleaseDeployFailed || rel.State == delivery.ReleaseRollbackFailed {
 		return "", errors.New("deployment operations are created by the release executor")
@@ -414,6 +436,9 @@ func (s *Service) PlanRelease(ctx context.Context, rel delivery.Release) (string
 		rel.Deployment.CandidateSHA = rel.Deployment.Candidates[0].CommitSHA
 	}
 	if err := s.validateReleaseWorkspace(ctx, rel); err != nil {
+		return "", err
+	}
+	if err := s.validateIncludedCasesNotVerification(ctx, rel.IncludedCases); err != nil {
 		return "", err
 	}
 	if err := delivery.ValidateRelease(rel); err != nil {
@@ -636,6 +661,9 @@ func (s *Service) UpdateReleasePlan(ctx context.Context, releaseID string, patch
 			}
 		}
 		if patch.HasCases {
+			if err := s.validateIncludedCasesNotVerification(ctx, patch.IncludedCases); err != nil {
+				return delivery.Release{}, err
+			}
 			cur.IncludedCases = slices.Clone(patch.IncludedCases)
 			if len(cur.IncludedCases) > 0 && strings.TrimSpace(cur.Deployment.DeployCaseID) == "" {
 				cur.Deployment.DeployCaseID = cur.IncludedCases[0]
@@ -889,6 +917,7 @@ func (s *Service) UpdateReleaseMilestoneWithMeta(
 		}
 
 		found := false
+		linkedVerificationCaseID := ""
 		for i := range rel.TestSchedule {
 			if rel.TestSchedule[i].MilestoneID == milestoneID {
 				if rel.TestSchedule[i].StageID != "" && rel.StageBlockedByUpstream(rel.TestSchedule[i].StageID) {
@@ -950,6 +979,7 @@ func (s *Service) UpdateReleaseMilestoneWithMeta(
 				} else {
 					rel.TestSchedule[i].CompletedAt = ""
 				}
+				linkedVerificationCaseID = strings.TrimSpace(rel.TestSchedule[i].VerificationCaseID)
 				found = true
 				break
 			}
@@ -975,6 +1005,11 @@ func (s *Service) UpdateReleaseMilestoneWithMeta(
 			return delivery.Release{}, "", appErr
 		}
 		uri, err := s.publishReleaseDeliverable(ctx, rel)
+		if err == nil && status == delivery.MilestonePassed && linkedVerificationCaseID != "" {
+			if vc, vErr := s.LoadCase(ctx, linkedVerificationCaseID); vErr == nil && vc != nil && vc.VerificationTarget != nil {
+				_, _ = s.persistCaseArchive(vc, true)
+			}
+		}
 		return rel, uri, err
 	}
 	return delivery.Release{}, "", port.ErrLedgerSeqConflict

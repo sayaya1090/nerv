@@ -1042,9 +1042,10 @@ func (s *Service) ConfiguredRepoPath(readerZone zone.Zone, repoID string) string
 }
 
 type caseOpenedPayload struct {
-	ProjectID       string            `json:"project_id,omitempty"`
-	WorkspaceID     string            `json:"workspace_id,omitempty"`
-	ParentCase      string            `json:"parent_case,omitempty"`
+	ProjectID          string                       `json:"project_id,omitempty"`
+	WorkspaceID        string                       `json:"workspace_id,omitempty"`
+	VerificationTarget *caseflow.VerificationTarget `json:"verification_target,omitempty"`
+	ParentCase         string                       `json:"parent_case,omitempty"`
 	Goal            string            `json:"goal"`
 	Details         string            `json:"details,omitempty"`
 	AssignedSeat    string            `json:"assigned_seat,omitempty"`
@@ -1090,9 +1091,10 @@ type caseWorkspaceAssignedPayload struct {
 
 // OpenCaseOptions configures direct Case creation with optional multi-line Markdown details and explicit Seat/Session binding.
 type OpenCaseOptions struct {
-	ProjectID       string
-	WorkspaceID     string
-	ID              string
+	ProjectID          string
+	WorkspaceID        string
+	VerificationTarget *caseflow.VerificationTarget
+	ID                 string
 	AutoGenerateID  bool
 	Goal            string
 	Details         string
@@ -1217,6 +1219,16 @@ func (s *Service) OpenCaseWithOptions(ctx context.Context, opts OpenCaseOptions)
 	}
 	c.Details = cleanDetails
 	c.ExternalRef = strings.TrimSpace(opts.ExternalRef)
+	if opts.VerificationTarget != nil {
+		vt := *opts.VerificationTarget
+		vt.ReleaseID = strings.TrimSpace(vt.ReleaseID)
+		vt.StageID = strings.TrimSpace(vt.StageID)
+		vt.MilestoneID = strings.TrimSpace(vt.MilestoneID)
+		vt.CandidateSHA = strings.TrimSpace(vt.CandidateSHA)
+		if vt.ReleaseID != "" && vt.MilestoneID != "" {
+			c.VerificationTarget = &vt
+		}
+	}
 
 	explicitSeat := strings.TrimSpace(opts.AssignedSeat)
 	explicitSess, sessErr := normalizeOptionalSessionID(opts.AssignedSession)
@@ -1259,7 +1271,8 @@ func (s *Service) OpenCaseWithOptions(ctx context.Context, opts OpenCaseOptions)
 	}
 	openData, err := json.Marshal(caseOpenedPayload{
 		WorkspaceID: c.WorkspaceID, ProjectID: c.ProjectID,
-		Goal:            cleanGoal,
+		VerificationTarget: c.VerificationTarget,
+		Goal:               cleanGoal,
 		Details:         c.Details,
 		AssignedSeat:    c.AssignedSeat,
 		AssignedSession: c.AssignedSession,
@@ -1998,6 +2011,7 @@ func (s *Service) LoadCaseWithEvents(ctx context.Context, caseID string) (*casef
 			}
 			c.WorkspaceID = p.WorkspaceID
 			c.ProjectID = p.ProjectID
+			c.VerificationTarget = p.VerificationTarget
 			c.ParentCase = p.ParentCase
 			c.Details = p.Details
 			c.AssignedSeat = p.AssignedSeat
