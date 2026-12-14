@@ -12,13 +12,18 @@ test('console.js and console.css wire compaction badge and timeline rows', () =>
   assert.match(js, /\[compaction:done\]/);
   assert.match(js, /dock-compacting-badge/);
   assert.match(js, /dock-compaction-row/);
-  assert.match(js, /compactLabel\s*\+\s*" · "\s*\+\s*msg\.compactionNote/);
+  assert.match(js, /renderDockCompactionCard/);
+  assert.match(js, /dock-compaction-progress-fill/);
+  assert.match(js, /dock-compaction-before/);
+  assert.match(js, /dock-compaction-after/);
   assert.match(js, /prev\.kind\s*===\s*"compaction"\s*&&\s*prev\.active/);
   assert.match(js, /t\("dock\.compacting"/);
   assert.match(js, /t\("dock\.compacted"/);
   assert.match(css, /\.dock-compacting-badge\s*\{/);
   assert.match(css, /\.dock-compacting-badge\s*\{[^}]*border-radius:\s*8px;/s);
-  assert.match(css, /\.dock-compaction-row\s*\{/);
+  assert.match(css, /\.dock-compaction-row\s*\{[^}]*border-radius:\s*10px;/s);
+  assert.match(css, /\.dock-compaction-before\s*\{/);
+  assert.match(css, /\.dock-compaction-after\s*\{/);
   assert.match(css, /@keyframes nerv-compacting-pulse/);
 });
 

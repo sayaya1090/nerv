@@ -22,6 +22,7 @@
   "dock.reportMissing": "This report is unavailable.",
   "dock.compacting": "Compacting context",
   "dock.compacted": "Context compacted",
+  "dock.compaction_chars": "{n} chars",
   "dock.subagentRunning": "Subagent running",
   "dock.subagentDone": "Subagent done",
   "dock.subagentFail": "Subagent failed",

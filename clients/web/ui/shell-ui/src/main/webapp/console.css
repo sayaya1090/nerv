@@ -10133,40 +10133,141 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
 .dock-compacting-badge {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   max-width: 100%;
-  padding: 3px 8px;
+  padding: 2px 8px;
   border-radius: 8px;
   font-size: 0.72rem;
   line-height: 1.35;
   font-weight: 600;
-  color: var(--md-sys-color-on-tertiary-container, #4e3400);
-  background: var(--md-sys-color-tertiary-container, #ffdea6);
-  border: 1px solid color-mix(in srgb, var(--md-sys-color-tertiary, #b06d00) 35%, transparent);
-  animation: nerv-compacting-pulse 1.6s ease-in-out infinite;
+  font-variant-numeric: tabular-nums;
+  color: var(--md-sys-color-primary);
+  background: color-mix(in srgb, var(--md-sys-color-primary) 12%, var(--md-sys-color-surface-container-high));
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-primary) 28%, transparent);
 }
 .dock-compaction-row {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin: 8px 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  font-size: 0.78rem;
+  color: var(--md-sys-color-on-surface);
+  background: var(--md-sys-color-surface-container-low);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-left: 3px solid var(--md-sys-color-tertiary, #116e3a);
+  font-variant-numeric: tabular-nums;
+}
+.dock-compaction-row.is-active {
+  border-left-color: var(--md-sys-color-primary);
+  background: color-mix(in srgb, var(--md-sys-color-primary) 6%, var(--md-sys-color-surface-container-low));
+}
+.dock-compaction-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+}
+.dock-compaction-title {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  margin: 6px 0;
-  padding: 4px 10px;
-  border-radius: 999px;
-  font-size: 0.76rem;
-  font-weight: 500;
-  color: var(--md-sys-color-on-surface-variant);
-  background: var(--md-sys-color-surface-container-high);
-  border: 1px solid var(--md-sys-color-outline-variant);
+  font-weight: 600;
+  color: var(--md-sys-color-on-surface);
 }
-.dock-compaction-row.is-active {
-  color: var(--md-sys-color-on-tertiary-container, #4e3400);
-  background: var(--md-sys-color-tertiary-container, #ffdea6);
-  border-color: color-mix(in srgb, var(--md-sys-color-tertiary, #b06d00) 35%, transparent);
-  animation: nerv-compacting-pulse 1.6s ease-in-out infinite;
+.dock-compaction-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--md-sys-color-primary);
+  animation: nerv-compacting-pulse 1.5s ease-in-out infinite;
+  flex: 0 0 auto;
+}
+.dock-compaction-meta {
+  font-size: 0.72rem;
+  color: var(--md-sys-color-on-surface-variant);
+}
+.dock-compaction-delta {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 6px;
+  font-size: 0.71rem;
+  font-weight: 700;
+  color: var(--nerv-ok, #116e3a);
+  background: color-mix(in srgb, var(--nerv-ok, #116e3a) 14%, transparent);
+}
+.dock-compaction-progress {
+  position: relative;
+  height: 5px;
+  width: 100%;
+  border-radius: 999px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--md-sys-color-outline-variant) 55%, transparent);
+}
+.dock-compaction-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--md-sys-color-primary), color-mix(in srgb, var(--md-sys-color-primary) 65%, #fff));
+  transition: width 240ms cubic-bezier(0.2, 0, 0, 1);
+}
+.dock-compaction-progress.is-indeterminate .dock-compaction-progress-fill {
+  width: 38%;
+  animation: nerv-compacting-slide 1.4s ease-in-out infinite;
+}
+.dock-compaction-meter {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.dock-compaction-track {
+  position: relative;
+  height: 7px;
+  width: 100%;
+  border-radius: 999px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--md-sys-color-outline-variant) 45%, transparent);
+}
+.dock-compaction-before {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--md-sys-color-on-surface-variant) 28%, transparent);
+}
+.dock-compaction-after {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 999px;
+  background: var(--nerv-ok, #116e3a);
+}
+.dock-compaction-meter-labels {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 10px;
+  font-size: 0.72rem;
+  color: var(--md-sys-color-on-surface-variant);
+}
+.dock-compaction-meter-labels strong {
+  color: var(--md-sys-color-on-surface);
+  font-weight: 600;
 }
 @keyframes nerv-compacting-pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.62; }
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.85); }
+}
+@keyframes nerv-compacting-slide {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(300%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dock-compaction-dot,
+  .dock-compaction-progress.is-indeterminate .dock-compaction-progress-fill {
+    animation: none;
+  }
 }
 .dock-subagent-row {
   display: flex;
