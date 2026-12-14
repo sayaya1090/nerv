@@ -963,7 +963,10 @@ public class Seats implements EntryPoint {
         }
         if (canManage) {
             HTMLElement foot = add(c, "footer", "");
-            HTMLElement editSeatBtn = actionWithIcon(foot, Labels.t("seats.edit", "에이전트 편집"), () -> {
+            foot.className = "seat-card-footer";
+            HTMLElement primaryActions = add(foot, "div", "");
+            primaryActions.className = "seat-card-primary-actions";
+            HTMLElement editSeatBtn = actionWithIcon(primaryActions, Labels.t("seats.edit", "에이전트 편집"), () -> {
                 if (!inDetail) {
                     pendingEditSeatId = seatId;
                     Host.go("/seats/" + com.google.gwt.http.client.URL.encodePathSegment(seatId));
@@ -977,7 +980,7 @@ public class Seats implements EntryPoint {
                 }
             }, false, Icons.GEARS, false);
             editSeatBtn.classList.add("edit-seat-btn");
-            HTMLElement dreamBtn = actionWithIcon(foot, Labels.t("seats.s030", "업무 기록 정리"),
+            HTMLElement dreamBtn = actionWithIcon(primaryActions, Labels.t("seats.s030", "업무 기록 정리"),
                     () -> Host.dreamSeat(seatId, seatZone), false, Icons.LIGHTBULB, false);
             dreamBtn.classList.add("dream-seat-btn");
             HTMLElement delSeatBtn = add(foot, "md-text-button", Labels.t("seats.delete", "에이전트 삭제"));

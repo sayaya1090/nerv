@@ -1349,6 +1349,22 @@ md-outlined-card[data-seat-card] > header > code {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+md-outlined-card[data-seat-card] > footer.seat-card-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant) 75%, transparent);
+}
+md-outlined-card[data-seat-card] .seat-card-primary-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
 md-outlined-card[data-seat-card] .delete-seat-btn {
   --md-text-button-label-text-color: var(--md-sys-color-error);
   --md-text-button-hover-label-text-color: var(--md-sys-color-error);
@@ -1358,13 +1374,11 @@ md-outlined-card[data-seat-card] .delete-seat-btn {
   --md-text-button-hover-icon-color: var(--md-sys-color-error);
   --md-text-button-hover-state-layer-color: var(--md-sys-color-error);
   --md-text-button-pressed-state-layer-color: var(--md-sys-color-error);
-  --md-text-button-container-height: 32px;
-  --md-text-button-leading-space: 10px;
-  --md-text-button-trailing-space: 10px;
+  --md-text-button-container-height: 40px;
+  --md-text-button-leading-space: 12px;
+  --md-text-button-trailing-space: 14px;
   flex: 0 0 auto;
-}
-md-outlined-card[data-seat-card] footer .delete-seat-btn {
-  margin-left: auto;
+  margin-left: 0;
 }
 details.seat-edit-advanced {
   grid-column: 1 / -1;
