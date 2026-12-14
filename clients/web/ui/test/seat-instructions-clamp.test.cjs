@@ -55,7 +55,7 @@ test("console.css defines 3-line clamp max-height, fade overlay, and compact tog
   );
 });
 
-test("CASE-221: seat card footer separates primary actions from delete button with divider and matching height", () => {
+test("CASE-223: seat card places delete icon button in header and keeps 2 primary actions in footer", () => {
   const seatsJava = fs.readFileSync(
     path.join(uiRoot, "seats-ui/src/main/java/dev/sayaya/nerv/seats/Seats.java"),
     "utf8"
@@ -64,9 +64,10 @@ test("CASE-221: seat card footer separates primary actions from delete button wi
     path.join(uiRoot, "shell-ui/src/main/webapp/console.css"),
     "utf8"
   );
+  assert.match(seatsJava, /add\(headEl,\s*"md-icon-button"/);
+  assert.match(seatsJava, /delSeatBtn\.className\s*=\s*"delete-seat-btn"/);
   assert.match(seatsJava, /foot\.className\s*=\s*"seat-card-footer"/);
-  assert.match(seatsJava, /primaryActions\.className\s*=\s*"seat-card-primary-actions"/);
-  assert.match(css, /md-outlined-card\[data-seat-card\]\s*>\s*footer\.seat-card-footer\s*\{[^}]*justify-content:\s*space-between;[^}]*border-top:/s);
-  assert.match(css, /md-outlined-card\[data-seat-card\]\s*\.delete-seat-btn\s*\{[^}]*--md-text-button-container-height:\s*40px;[^}]*margin-left:\s*0;/s);
-  assert.doesNotMatch(css, /md-outlined-card\[data-seat-card\]\s+footer\s+\.delete-seat-btn\s*\{[^}]*margin-left:\s*auto;/s);
+  assert.doesNotMatch(seatsJava, /seat-card-primary-actions/);
+  assert.match(css, /md-outlined-card\[data-seat-card\]\s*>\s*header\s+\.delete-seat-btn\s*\{[^}]*margin-left:\s*auto;/s);
+  assert.match(css, /md-outlined-card\[data-seat-card\]\s*>\s*footer\.seat-card-footer\s*\{[^}]*margin-top:\s*auto;[^}]*border-top:/s);
 });
