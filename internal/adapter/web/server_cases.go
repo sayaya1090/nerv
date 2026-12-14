@@ -708,11 +708,52 @@ func (s *Server) handleExportCaseRetro(w http.ResponseWriter, r *http.Request) {
 	writeNoStoreJSON(w, http.StatusOK, map[string]any{"retro": receipt})
 }
 
+const caseIdempotencyTTL = 10 * time.Minute
+
+func (s *Server) lookupCaseIdempotency(scopeKey string) string {
+	s.caseIdemMu.Lock()
+	defer s.caseIdemMu.Unlock()
+	if s.caseIdem == nil {
+		return ""
+	}
+	now := time.Now()
+	ent, ok := s.caseIdem[scopeKey]
+	if !ok {
+		return ""
+	}
+	if now.After(ent.expiresAt) {
+		delete(s.caseIdem, scopeKey)
+		return ""
+	}
+	return ent.caseID
+}
+
+func (s *Server) rememberCaseIdempotency(scopeKey, caseID string) {
+	if scopeKey == "" || caseID == "" {
+		return
+	}
+	s.caseIdemMu.Lock()
+	defer s.caseIdemMu.Unlock()
+	if s.caseIdem == nil {
+		s.caseIdem = make(map[string]caseIdemEntry)
+	}
+	now := time.Now()
+	if len(s.caseIdem) >= 512 {
+		for k, v := range s.caseIdem {
+			if now.After(v.expiresAt) {
+				delete(s.caseIdem, k)
+			}
+		}
+	}
+	s.caseIdem[scopeKey] = caseIdemEntry{caseID: caseID, expiresAt: now.Add(caseIdempotencyTTL)}
+}
+
 func (s *Server) handleCreateCase(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		WorkspaceID     string    `json:"workspace_id,omitempty"`
 		ProjectID       string    `json:"project_id,omitempty"`
 		CaseID          string    `json:"case_id"`
+		IdempotencyKey  string    `json:"idempotency_key,omitempty"`
 		Goal            string    `json:"goal"`
 		Details         string    `json:"details,omitempty"`
 		AssignedSeat    string    `json:"assigned_seat,omitempty"`
@@ -749,6 +790,17 @@ func (s *Server) handleCreateCase(w http.ResponseWriter, r *http.Request) {
 	}
 	if z == "" {
 		z = zone.Secure
+	}
+	idemKey := strings.TrimSpace(req.IdempotencyKey)
+	idemScopeKey := ""
+	if idemKey != "" {
+		idemScopeKey = string(z) + "\x00" + wsID + "\x00" + idemKey
+		if existingID := s.lookupCaseIdempotency(idemScopeKey); existingID != "" {
+			if existing, err := s.svc.LoadCase(r.Context(), existingID); err == nil && existing != nil {
+				writeNoStoreJSON(w, http.StatusOK, existing)
+				return
+			}
+		}
 	}
 	maxMin := req.MaxMinutes
 	if maxMin <= 0 {
@@ -792,6 +844,9 @@ func (s *Server) handleCreateCase(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSONError(w, status, err.Error())
 		return
+	}
+	if idemScopeKey != "" {
+		s.rememberCaseIdempotency(idemScopeKey, c.ID)
 	}
 	if req.AutoInvestigate {
 		s.startAutoInvestigationIfIdle(c.ID)
