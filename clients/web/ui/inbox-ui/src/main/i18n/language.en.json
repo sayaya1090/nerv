@@ -95,5 +95,21 @@
   "inbox.ctx.background": "Case background",
   "inbox.ctx.todos": "Work progress",
   "inbox.ctx.prs": "Linked PRs",
-  "inbox.ctx.latest": "Latest agent summary"
+  "inbox.ctx.latest": "Latest agent summary",
+  "inbox.orgProp.badge": "Org optimization proposal",
+  "inbox.orgProp.needsEdit": "Needs edit",
+  "inbox.orgProp.alternatives": "3-option comparison",
+  "inbox.orgProp.evidenceCases": "Evidence cases",
+  "inbox.orgProp.addedCost": "Estimated added cost",
+  "inbox.orgProp.details": "Before/after R&R diff and config details",
+  "inbox.orgProp.roleBefore": "Before R&R",
+  "inbox.orgProp.roleAfter": "After R&R",
+  "inbox.orgProp.approve": "Approve change",
+  "inbox.orgProp.defer": "Defer",
+  "inbox.orgProp.reject": "Reject",
+  "inbox.orgProp.editSeatId": "Agent ID",
+  "inbox.orgProp.editEndpoint": "Endpoint profile",
+  "inbox.orgProp.editResponsibility": "Responsibilities (R&R)",
+  "inbox.orgProp.editInstructions": "Agent instructions",
+  "inbox.orgProp.saveEdit": "Save config edits"
 }

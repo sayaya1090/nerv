@@ -80,13 +80,63 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 		s.serveWorkspaceReleases(w, r, wc)
 	case r.Method == "GET" && r.URL.Path == "/api/releases/ci":
 		s.serveWorkspaceReleasesCI(w, r, wc)
+	case r.Method == "GET" && r.URL.Path == "/api/telemetry/org-coupling":
+		s.serveWorkspaceOrgCoupling(w, r, wc)
 	case s.serveWorkspaceProjects(w, r, wc):
+		return
+	case s.serveWorkspaceOrgOpt(w, r, wc):
 		return
 	case r.Method == "PUT" && r.URL.Path == "/api/workspace/membership" && wc.isAdmin() && s.users != nil:
 		s.serveWorkspaceMembership(w, r, wc)
 	default:
 		writeJSONError(w, 403, "action unavailable for this workspace role")
 	}
+}
+
+func (s *Server) serveWorkspaceOrgCoupling(w http.ResponseWriter, r *http.Request, wc workspaceRequestContext) {
+	q := r.URL.Query()
+	var repoIDs []string
+	for _, raw := range q["repo_id"] {
+		for _, part := range strings.Split(raw, ",") {
+			if clean := strings.TrimSpace(part); clean != "" {
+				repoIDs = append(repoIDs, clean)
+			}
+		}
+	}
+	windowDays := 0
+	if rawWin := strings.TrimSpace(q.Get("window_days")); rawWin != "" {
+		n, err := parseNonNegInt(rawWin)
+		if err != nil {
+			writeJSONError(w, http.StatusBadRequest, "window_days must be a non-negative integer")
+			return
+		}
+		windowDays = n
+	}
+	snap, err := s.svc.ComputeOrgCoupling(r.Context(), app.OrgCouplingQuery{
+		Zone:        wc.zone,
+		WorkspaceID: wc.current.ID,
+		RepoIDs:     repoIDs,
+		WindowDays:  windowDays,
+	})
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeNoStoreJSON(w, http.StatusOK, snap)
+}
+
+func parseNonNegInt(raw string) (int, error) {
+	if raw == "" {
+		return 0, nil
+	}
+	n := 0
+	for i := 0; i < len(raw); i++ {
+		if raw[i] < '0' || raw[i] > '9' {
+			return 0, fmt.Errorf("invalid integer")
+		}
+		n = n*10 + int(raw[i]-'0')
+	}
+	return n, nil
 }
 
 func (s *Server) saveWorkspace(w http.ResponseWriter, r *http.Request) {

@@ -121,6 +121,8 @@ type Service struct {
 	judges                map[zone.Zone]port.JudgmentProvider
 	vaults                map[string]VaultConfig
 	repos                 map[string]string
+	repoModuleBoundaries  map[string][]string
+	orgOptPolicy          OrgOptimizationPolicy
 	workspaces            map[string]workspace.Workspace
 	projects              map[string]delivery.Project
 	endpoints             []zone.EndpointProfile
@@ -561,6 +563,40 @@ func (s *Service) WithRepos(repos map[string]string) *Service {
 	s.repos = next
 	s.cfgMu.Unlock()
 	_ = s.syncCellRepos(next)
+	return s
+}
+
+// WithRepoModuleBoundaries registers operator-declared module boundary prefixes per repository
+// (`[repos.<id>].module_boundaries` in nerv.toml) for deterministic org coupling classification.
+func (s *Service) WithRepoModuleBoundaries(bounds map[string][]string) *Service {
+	next := make(map[string][]string, len(bounds))
+	for repoID, list := range bounds {
+		cleanRepo := strings.TrimSpace(repoID)
+		if cleanRepo == "" || len(list) == 0 {
+			continue
+		}
+		cleaned := make([]string, 0, len(list))
+		for _, item := range list {
+			b := normalizeRepoRelPath(item)
+			if b != "" && b != "." {
+				cleaned = append(cleaned, b)
+			}
+		}
+		if len(cleaned) > 0 {
+			next[cleanRepo] = cleaned
+		}
+	}
+	s.cfgMu.Lock()
+	s.repoModuleBoundaries = next
+	s.cfgMu.Unlock()
+	return s
+}
+
+// WithOrgOptimizationPolicy registers optional `[org_optimization]` policy defaults on the service.
+func (s *Service) WithOrgOptimizationPolicy(policy OrgOptimizationPolicy) *Service {
+	s.cfgMu.Lock()
+	s.orgOptPolicy = policy
+	s.cfgMu.Unlock()
 	return s
 }
 
@@ -2125,7 +2161,32 @@ func (s *Service) LoadCaseWithEvents(ctx context.Context, caseID string) (*casef
 					sameRepo := pr.Repo != "" && strings.EqualFold(previous.Repo, pr.Repo)
 					sameConnector := (previous.Repo == "" || pr.Repo == "") && pr.Connector != "" && previous.Connector == pr.Connector
 					if previous.Number == pr.Number && (sameRepo || sameConnector) {
-						c.PullRequests[i] = pr
+						merged := pr
+						if merged.Connector == "" {
+							merged.Connector = previous.Connector
+						}
+						if merged.Repo == "" {
+							merged.Repo = previous.Repo
+						}
+						if merged.URL == "" {
+							merged.URL = previous.URL
+						}
+						if merged.HeadBranch == "" {
+							merged.HeadBranch = previous.HeadBranch
+						}
+						if merged.BaseBranch == "" {
+							merged.BaseBranch = previous.BaseBranch
+						}
+						if merged.HeadSHA == "" {
+							merged.HeadSHA = previous.HeadSHA
+						}
+						if merged.MergeSHA == "" {
+							merged.MergeSHA = previous.MergeSHA
+						}
+						if merged.Title == "" {
+							merged.Title = previous.Title
+						}
+						c.PullRequests[i] = merged
 						updated = true
 						break
 					}
