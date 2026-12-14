@@ -61,6 +61,8 @@
   "seats.s047": "새 세션 ID",
   "seats.route": "실행 구성",
   "seats.instructions": "행동 지침",
+  "seats.instructionsExpand": "지침 더 보기",
+  "seats.instructionsCollapse": "접기",
   "seats.requiredCaps": "필수 능력",
   "seats.cap.vision_input": "이미지 입력 필수",
   "seats.cap.external_publish": "외부 채널 게시",
@@ -138,5 +140,10 @@
   "seats.impactVerdictImproved": "효과 개선",
   "seats.impactVerdictDegraded": "지표 악화",
   "seats.impactVerdictInconclusive": "효과 불명확",
-  "seats.impactVerdictNoProvision": "비교 대상 없음"
+  "seats.impactVerdictNoProvision": "비교 대상 없음",
+  "seats.locationModeLabel": "작업 위치 방식",
+  "seats.locationModeRepo": "등록된 저장소",
+  "seats.locationModeFolder": "일반 로컬 폴더",
+  "seats.locationModeRepoHint": "등록된 저장소 기준 격리 워크트리·PR 자동화·원격 핸드오프를 지원합니다.",
+  "seats.locationModeFolderHint": "일반 로컬 폴더에서 작업합니다. 저장소와 폴더는 동시에 지정할 수 없습니다."
 }
