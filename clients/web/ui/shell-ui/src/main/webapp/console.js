@@ -2940,9 +2940,12 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       callback(data.repo_root ? t("seats.s004", "저장소") + " · " + data.repo_root : t("seats.noRepository", "연결된 저장소 없음"));
     } catch (err) { callback(err.message); }
   }
-  function provisionSeat(seatId, archetypeId, seatZone, delegate, endpointProfile, model, namespacesCsv, instructions, repoId, requiredCapabilitiesCsv, responsibility, startDir) {
+  function provisionSeat(seatId, archetypeId, seatZone, delegate, endpointProfile, model, namespacesCsv, instructions, repoId, requiredCapabilitiesCsv, responsibility, startDir, folder) {
     const ns = String(namespacesCsv || "").split(",").map(s => s.trim()).filter(Boolean);
     const reqCaps = String(requiredCapabilitiesCsv || "").split(",").map(s => s.trim()).filter(Boolean);
+    const cleanRepo = String(repoId || "").trim();
+    const cleanStartDir = String(startDir || "").trim();
+    const cleanFolder = String(folder || "").trim();
     return postManagerAction("/api/seats", {
       seat_id: String(seatId || "").trim(),
       archetype_id: String(archetypeId || "").trim(),
@@ -2950,9 +2953,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       delegate: String(delegate || "").trim(),
       endpoint_profile: String(endpointProfile || "").trim(),
       model: String(model || "").trim(),
-      repo_id: String(repoId || "").trim(),
+      repo_id: cleanFolder ? "" : cleanRepo,
       required_capabilities: reqCaps,
-      ...(seatZone === "secure" ? {folder: String(startDir || "").trim()} : {}),
+      ...(seatZone === "secure" ? (cleanFolder ? {folder: cleanFolder} : (cleanStartDir ? {start_dir: cleanStartDir} : {})) : {}),
       responsibility: String(responsibility || "").trim(),
       instructions: String(instructions || "").trim(),
       allowed_namespaces: ns
