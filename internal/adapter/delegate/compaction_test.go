@@ -17,6 +17,21 @@ func TestNormalizeAgentStreamLine_CompactionAcrossHarnesses(t *testing.T) {
 			want: `[compaction:start] auto`,
 		},
 		{
+			name: "magi tool.progress compact with structured progress",
+			line: `{"type":"tool.progress","data":{"callId":"compact","name":"compact","text":"compacting the conversation — summary part 1/3 · 420 chars received · 6s elapsed","progress":{"done":0,"total":3,"chars":420,"elapsedMs":6000}}}`,
+			want: `[compaction:start] part 1/3 · 420 chars · 6s`,
+		},
+		{
+			name: "magi tool.progress compact text fallback",
+			line: `{"type":"tool.progress","data":{"name":"compact","text":"compacting the conversation"}}`,
+			want: `[compaction:start] compacting the conversation`,
+		},
+		{
+			name: "magi tool.progress non-compact ignored",
+			line: `{"type":"tool.progress","data":{"name":"wait_for","text":"still waiting"}}`,
+			want: ``,
+		},
+		{
 			name: "magi compaction completed with reduction",
 			line: `{"type":"compaction","data":{"tokensBefore":128000,"tokensAfter":34000}}`,
 			want: `[compaction:done] 128k → 34k (-73%)`,

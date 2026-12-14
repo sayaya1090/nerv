@@ -71,7 +71,10 @@
         if (msg.compacting) {
           const compactBadge = document.createElement("span");
           compactBadge.className = "dock-compacting-badge";
-          compactBadge.textContent = "↯ " + t("dock.compacting", "컨텍스트 압축 중");
+          const compactLabel = t("dock.compacting", "컨텍스트 압축 중");
+          compactBadge.textContent = msg.compactionNote
+            ? "↯ " + compactLabel + " · " + msg.compactionNote
+            : "↯ " + compactLabel;
           if (msg.compactionNote) compactBadge.title = msg.compactionNote;
           head.append(compactBadge);
         }

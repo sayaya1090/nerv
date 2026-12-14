@@ -12,6 +12,8 @@ test('console.js and console.css wire compaction badge and timeline rows', () =>
   assert.match(js, /\[compaction:done\]/);
   assert.match(js, /dock-compacting-badge/);
   assert.match(js, /dock-compaction-row/);
+  assert.match(js, /compactLabel\s*\+\s*" · "\s*\+\s*msg\.compactionNote/);
+  assert.match(js, /prev\.kind\s*===\s*"compaction"\s*&&\s*prev\.active/);
   assert.match(js, /t\("dock\.compacting"/);
   assert.match(js, /t\("dock\.compacted"/);
   assert.match(css, /\.dock-compacting-badge\s*\{/);

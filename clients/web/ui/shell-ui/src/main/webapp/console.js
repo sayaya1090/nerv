@@ -4028,7 +4028,12 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         flushBlock();
         const active = line.startsWith("[compaction:start]");
         const detail = line.slice(active ? "[compaction:start]".length : "[compaction:done]".length).trim();
-        blocks.push({kind: "compaction", active, detail});
+        const prev = blocks[blocks.length - 1];
+        if (active && prev && prev.kind === "compaction" && prev.active) {
+          prev.detail = detail;
+        } else {
+          blocks.push({kind: "compaction", active, detail});
+        }
       } else if (line.startsWith("[subagent:start]") || line.startsWith("[subagent:done]") || line.startsWith("[subagent:fail]")) {
         flushBlock();
         const status = line.startsWith("[subagent:start]") ? "running" : (line.startsWith("[subagent:fail]") ? "fail" : "done");
@@ -6578,7 +6583,10 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         if (msg.compacting) {
           const compactBadge = document.createElement("span");
           compactBadge.className = "dock-compacting-badge";
-          compactBadge.textContent = "↯ " + t("dock.compacting", "컨텍스트 압축 중");
+          const compactLabel = t("dock.compacting", "컨텍스트 압축 중");
+          compactBadge.textContent = msg.compactionNote
+            ? "↯ " + compactLabel + " · " + msg.compactionNote
+            : "↯ " + compactLabel;
           if (msg.compactionNote) compactBadge.title = msg.compactionNote;
           head.append(compactBadge);
         }

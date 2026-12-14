@@ -20,6 +20,35 @@ func formatCompactionStart(detail string) string {
 	return compactionStartPrefix + " " + d
 }
 
+// formatCompactionProgress formats a Magi `tool.progress` (name="compact") payload into a concise
+// `[compaction:start]` progress line containing summary part, received chars, and elapsed seconds.
+func formatCompactionProgress(dataMap map[string]any) string {
+	if progress, ok := dataMap["progress"].(map[string]any); ok {
+		done := jsonIntField(progress, "done")
+		total := jsonIntField(progress, "total")
+		chars := jsonIntField(progress, "chars")
+		elapsedMs := jsonIntField(progress, "elapsedMs", "elapsed_ms")
+		var parts []string
+		if total > 0 {
+			part := done + 1
+			if part > total {
+				part = total
+			}
+			parts = append(parts, fmt.Sprintf("part %d/%d", part, total))
+		}
+		if chars > 0 {
+			parts = append(parts, fmt.Sprintf("%d chars", chars))
+		}
+		if elapsedMs >= 1000 {
+			parts = append(parts, fmt.Sprintf("%ds", elapsedMs/1000))
+		}
+		if len(parts) > 0 {
+			return formatCompactionStart(strings.Join(parts, " · "))
+		}
+	}
+	return formatCompactionStart(jsonStringField(dataMap, "text", "message", "detail"))
+}
+
 // formatCompactionDone formats a normalized live-stream line indicating context compaction finished,
 // optionally including before/after token counts and reduction percentage.
 func formatCompactionDone(tokensBefore, tokensAfter int, detail string) string {
