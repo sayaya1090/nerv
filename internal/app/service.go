@@ -1215,6 +1215,9 @@ func (s *Service) OpenCaseWithOptions(ctx context.Context, opts OpenCaseOptions)
 	if err := s.checkZoneAllowedByTier(z); err != nil {
 		return nil, err
 	}
+	if assigned := strings.TrimSpace(opts.AssignedSeat); assigned != "" && s.IsSeatProvisionIncomplete(ctx, z, assigned) {
+		return nil, fmt.Errorf("%w: %s", ErrSeatProvisionIncomplete, assigned)
+	}
 	cleanDetails := strings.TrimSpace(strings.ReplaceAll(opts.Details, "\r\n", "\n"))
 	if len(cleanDetails) > 65536 {
 		var db strings.Builder

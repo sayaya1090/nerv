@@ -1030,6 +1030,9 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 	c := prep.c
 	seats := prep.seats
 	seat := prep.seat
+	if s.IsSeatProvisionIncomplete(ctx, c.Zone, seat.SeatID) {
+		return AutonomousSolveResult{}, fmt.Errorf("%w: %s", ErrSeatProvisionIncomplete, seat.SeatID)
+	}
 	del := prep.del
 	sessID := prep.sessID
 	resetFresh := prep.resetFresh

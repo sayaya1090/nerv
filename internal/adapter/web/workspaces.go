@@ -82,6 +82,8 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 		s.serveWorkspaceReleasesCI(w, r, wc)
 	case r.Method == "GET" && r.URL.Path == "/api/telemetry/org-coupling":
 		s.serveWorkspaceOrgCoupling(w, r, wc)
+	case r.Method == "GET" && r.URL.Path == "/api/telemetry/org-impact":
+		s.serveWorkspaceOrgImpact(w, r, wc.current.ID, wc.zone)
 	case s.serveWorkspaceProjects(w, r, wc):
 		return
 	case s.serveWorkspaceOrgOpt(w, r, wc):

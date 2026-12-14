@@ -219,7 +219,7 @@ func (g *peerGroup) tool(ctx context.Context, method string, args json.RawMessag
 		peers := []map[string]any{}
 		for _, id := range slices.Sorted(maps.Keys(seats)) {
 			st := seats[id]
-			if eligible(st) {
+			if eligible(st) && !g.svc.IsSeatProvisionIncomplete(ctx, st.Zone, id) {
 				peers = append(peers, map[string]any{"seat": id, "repo": st.RepoID, "responsibilities": roster.duties(id), "scope": st.AllowedNamespaces, "instructions": st.Instructions, "capabilities": st.EffectiveRequiredCapabilities(), "tools": st.ToolPresets, "running": busy[id]})
 			}
 		}
@@ -246,6 +246,9 @@ func (g *peerGroup) tool(ctx context.Context, method string, args json.RawMessag
 			return nil, errors.New("supply a stable key, seat, request and expected result")
 		}
 		st, ok := seats[a.Seat]
+		if ok && g.svc.IsSeatProvisionIncomplete(ctx, st.Zone, a.Seat) {
+			return nil, fmt.Errorf("%w: %s", ErrSeatProvisionIncomplete, a.Seat)
+		}
 		if a.Node == "" && (!ok || !eligible(st)) {
 			return nil, errors.New("peer is unavailable for this case")
 		}

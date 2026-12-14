@@ -32,6 +32,8 @@ public class Seats implements EntryPoint {
     private JSONObject lastOrgImpact = null;
     private String lastOrgImpactKey = "";
     private JSONObject lastOrgOptDiagnosis = null;
+    private JSONObject lastOrgImpact = null;
+    private String lastOrgImpactKey = "";
     private boolean rolesOpen = false;
     private boolean askOpen = false;
     private String pendingEditSeatId = "";

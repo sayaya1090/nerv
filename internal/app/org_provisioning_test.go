@@ -150,7 +150,9 @@ func TestOrgProvision_CrashRecoveryAfterEveryStepAndDoubleApproval(t *testing.T)
 				t.Fatalf("expected seat to be marked incomplete before recovery completes")
 			}
 
-			// Concurrent double-approval / recovery calls after restart
+			// Concurrent double-approval / recovery calls after restart (past crashed instance's lease)
+			recoverReq := baseReq
+			recoverReq.Now = baseReq.Now.Add(10 * time.Minute)
 			var wg sync.WaitGroup
 			errs := make([]error, 2)
 			recs := make([]OrgProvisionRecord, 2)
@@ -158,7 +160,7 @@ func TestOrgProvision_CrashRecoveryAfterEveryStepAndDoubleApproval(t *testing.T)
 				wg.Add(1)
 				go func(idx int) {
 					defer wg.Done()
-					recs[idx], errs[idx] = svc2.ExecuteOrRecoverOrgProvision(ctx, baseReq)
+					recs[idx], errs[idx] = svc2.ExecuteOrRecoverOrgProvision(ctx, recoverReq)
 				}(i)
 			}
 			wg.Wait()
