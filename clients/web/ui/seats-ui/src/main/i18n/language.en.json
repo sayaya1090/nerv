@@ -56,6 +56,8 @@
   "seats.s047": "New session ID",
   "seats.route": "Runtime configuration",
   "seats.instructions": "Agent instructions",
+  "seats.instructionsExpand": "Show more instructions",
+  "seats.instructionsCollapse": "Show less",
   "seats.requiredCaps": "Required capabilities",
   "seats.cap.vision_input": "Vision input required",
   "seats.cap.external_publish": "External publishing",
@@ -102,5 +104,10 @@
   "seats.editAdvanced": "Advanced settings (repo · namespaces · folder · reason)",
   "seats.remotePublishTitle": "Remote node publication",
   "seats.remotePublished": "Published remotely",
-  "seats.remotePrivate": "Local only (private)"
+  "seats.remotePrivate": "Local only (private)",
+  "seats.locationModeLabel": "Workspace location mode",
+  "seats.locationModeRepo": "Registered repository",
+  "seats.locationModeFolder": "Local folder",
+  "seats.locationModeRepoHint": "Supports isolated worktrees, automated PRs, and remote handoffs from a registered repository.",
+  "seats.locationModeFolderHint": "Works in a local folder. Repository and local folder modes are mutually exclusive."
 }

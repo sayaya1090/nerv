@@ -87,7 +87,7 @@ public final class Host {
     public static native void requestReleaseDeploy(String releaseId, String caseId, String candidateSha);
     public static native void requestMilestoneWaive(String releaseId, String milestoneId, String caseId, String reason);
     public static native void inspectSeatFolder(String path, TokenCallback callback);
-    public static native void provisionSeat(String seatId, String archetypeId, String zone, String delegate, String endpointProfile, String model, String namespacesCsv, String instructions, String repoId, String requiredCapabilitiesCsv, String responsibility, String startDir);
+    public static native void provisionSeat(String seatId, String archetypeId, String zone, String delegate, String endpointProfile, String model, String namespacesCsv, String instructions, String repoId, String requiredCapabilitiesCsv, String responsibility, String startDir, String folder);
     public static native void saveTeamRoles(String zone, double revision, String text);
     public static native void saveJudge(String zone, String delegate, String model, String issueFeaturesCsv, boolean delete);
     public static native void diagnoseRoleGaps(String zone, JsonCallback onDone);

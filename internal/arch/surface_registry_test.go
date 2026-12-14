@@ -106,6 +106,7 @@ var RegisteredHTTPsurfaces = map[string]SurfaceSpec{
 	"POST /webhooks/{name}":                                   {Surface: "http", ID: "POST /webhooks/{name}", ZoneScope: "zone_param", AuthRequired: true, Mutates: true},
 	"POST /webhooks/{name}/cases":                             {Surface: "http", ID: "POST /webhooks/{name}/cases", ZoneScope: "zone_param", AuthRequired: true, Mutates: true},
 	"GET /api/telemetry/usage":                                {Surface: "http", ID: "GET /api/telemetry/usage", ZoneScope: "zone_param", AuthRequired: true, Mutates: false},
+	"GET /api/telemetry/org-coupling":                         {Surface: "http", ID: "GET /api/telemetry/org-coupling", ZoneScope: "zone_param", AuthRequired: true, Mutates: false},
 	"GET /api/agents":                                         {Surface: "http", ID: "GET /api/agents", ZoneScope: "zone_param", AuthRequired: true, Mutates: false},
 	"POST /api/scheduler/run":                                 {Surface: "http", ID: "POST /api/scheduler/run", ZoneScope: "secure_only", AuthRequired: true, Mutates: true},
 	"GET /api/settings":                                       {Surface: "http", ID: "GET /api/settings", ZoneScope: "zone_param", AuthRequired: true, Mutates: false},
