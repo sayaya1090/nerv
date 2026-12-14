@@ -47,3 +47,17 @@ test("CASE-218: KO/EN i18n keys for peer pairing and remote publish are symmetri
     assert.deepEqual(Object.keys(ko).sort(), Object.keys(en).sort(), `${mod} KO/EN keys must match`);
   }
 });
+
+test("CASE-222: demo-mock.js provides enabled peer catalog, pairing APIs, and seats configured_peers", () => {
+  const demoJs = read("demo/demo-mock.js");
+  assert.match(demoJs, /const configuredPeers\s*=/);
+  assert.match(demoJs, /path === "\/api\/peers"/);
+  assert.match(demoJs, /enabled:\s*true/);
+  assert.match(demoJs, /path === "\/api\/peers\/invite"/);
+  assert.match(demoJs, /nerv-peer-v1:/);
+  assert.match(demoJs, /path === "\/api\/peers\/register"/);
+  assert.match(demoJs, /create_workspace/);
+  assert.match(demoJs, /\\\/api\\\/peers\\\/\(\[\^\/\]\+\)\\\/publish/);
+  assert.match(demoJs, /method === "DELETE" && peerDelMatch/);
+  assert.match(demoJs, /configured_peers:/);
+});

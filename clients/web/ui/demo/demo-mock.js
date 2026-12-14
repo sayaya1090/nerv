@@ -626,10 +626,43 @@
         enabled: true
       }
     ];
+    const configuredPeers = [
+      {
+        id: "node-tokyo-qa",
+        url: "https://tokyo-qa.nerv.internal:18443",
+        cert_sha256: "9f8e7d6c5b4a3210fedcba9876543210fedcba9876543210fedcba9876543210",
+        zone: "secure",
+        project: "orders-service",
+        send_handoffs: true,
+        publish: [
+          {seat: "orders-api", role: "주문 API 구현 및 성능 회귀 대응", handoff: true}
+        ]
+      },
+      {
+        id: "node-eu-sec",
+        url: "https://eu-sec.nerv.internal:18443",
+        cert_sha256: "4b3c2d1e0f9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c",
+        zone: "secure",
+        project: "billing-platform",
+        send_handoffs: true,
+        publish: [
+          {seat: "platform-architect", role: "보안·권한 경계 아키텍처 검토", handoff: true}
+        ]
+      },
+      {
+        id: "node-open-docs",
+        url: "https://open-docs.nerv.internal:18443",
+        cert_sha256: "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f809",
+        zone: "open",
+        project: "market-intel",
+        send_handoffs: false,
+        publish: []
+      }
+    ];
     return {
       cases, decisions, inquiries: {}, seatInquiries: {}, caseSteering: {}, caseOutputs, evidenceTokens: {}, docRefs, publishedDocs,
       artifacts, seats, dossiers, feedbacks, issues, releases, projects, agents, settings, schedulerStatus,
-      remoteNodes, remoteHandoffs, usersIssuer, users
+      remoteNodes, configuredPeers, remoteHandoffs, usersIssuer, users
     };
   }
 
@@ -3048,6 +3081,117 @@
       if (method === "POST" && swSeatMatch) return switchDemoSeat(decodeURIComponent(swSeatMatch[1]), body);
       const drSeatMatch = /^\/api\/seats\/([^/]+)\/dream$/.exec(path);
       if (method === "POST" && drSeatMatch) return dreamDemoSeat(decodeURIComponent(drSeatMatch[1]));
+      if (method === "POST" && path === "/api/peers/invite") {
+        const z = String(body.zone || "secure").trim() || "secure";
+        const project = String(body.project || "").trim() || (state.settings?.workspaces?.[0]?.id || "orders-service");
+        const advUrl = String(body.advertise_url || "").trim() || "https://seoul-hq.nerv.internal:18443";
+        const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
+        const payloadObj = {
+          v: 1,
+          node_id: "node-seoul-hq",
+          url: advUrl,
+          cert_sha256: "7f4e9a2c1b8d6034e5a19f02c8b7d4e61234567890abcdef1234567890abcdef",
+          zone: z,
+          project,
+          pairing_token: "demo_tok_" + Math.random().toString(36).slice(2, 12),
+          expires_at: expiresAt
+        };
+        const rawJson = JSON.stringify(payloadObj);
+        const b64 = (typeof btoa === "function"
+          ? btoa(unescape(encodeURIComponent(rawJson)))
+          : Buffer.from(rawJson, "utf8").toString("base64"))
+          .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+        return json(200, {
+          invite_key: "nerv-peer-v1:" + b64,
+          node_id: payloadObj.node_id,
+          url: payloadObj.url,
+          cert_sha256: payloadObj.cert_sha256,
+          zone: z,
+          project,
+          expires_at: expiresAt
+        });
+      }
+      if (method === "POST" && path === "/api/peers/register") {
+        const rawKey = String(body.invite_key || "").trim();
+        if (!rawKey) return json(400, {error: "invite_key is required"});
+        let parsed = null;
+        if (rawKey.startsWith("nerv-peer-v1:")) {
+          try {
+            const b64 = rawKey.slice("nerv-peer-v1:".length).replace(/-/g, "+").replace(/_/g, "/");
+            const padded = b64 + "=".repeat((4 - (b64.length % 4)) % 4);
+            const decoded = typeof atob === "function"
+              ? decodeURIComponent(escape(atob(padded)))
+              : Buffer.from(padded, "base64").toString("utf8");
+            parsed = JSON.parse(decoded);
+          } catch (_) {
+            parsed = null;
+          }
+        }
+        state.configuredPeers ||= [];
+        const peerId = String(parsed?.node_id || ("node-paired-" + (state.configuredPeers.length + 1))).trim();
+        const peerZone = String(parsed?.zone || "secure").trim() || "secure";
+        const peerProject = String(parsed?.project || "orders-service").trim() || "orders-service";
+        const peerUrl = String(parsed?.url || ("https://" + peerId + ".nerv.internal:18443")).trim();
+        const peerPin = String(parsed?.cert_sha256 || "3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d").trim();
+        const sendHandoffs = body.send_handoffs !== false;
+        const existingIdx = state.configuredPeers.findIndex(p => p.id === peerId);
+        const peerEntry = {
+          id: peerId,
+          url: peerUrl,
+          cert_sha256: peerPin,
+          zone: peerZone,
+          project: peerProject,
+          send_handoffs: sendHandoffs,
+          publish: existingIdx >= 0 ? (state.configuredPeers[existingIdx].publish || []) : []
+        };
+        if (existingIdx >= 0) state.configuredPeers[existingIdx] = peerEntry;
+        else state.configuredPeers.push(peerEntry);
+        state.remoteNodes ||= [];
+        if (!state.remoteNodes.some(n => n.node_id === peerId)) {
+          state.remoteNodes.push({node_id: peerId, project: peerProject, zone: peerZone, online: true, seats: []});
+        }
+        let createdWorkspace = false;
+        if (body.create_workspace && peerProject) {
+          state.settings ||= {};
+          state.settings.workspaces ||= [];
+          if (!state.settings.workspaces.some(w => (w.id || w.workspace_id) === peerProject)) {
+            state.settings.workspaces.push({id: peerProject, name: peerProject, repositories: [], seats: [], connectors: []});
+            createdWorkspace = true;
+          }
+        }
+        return json(200, {paired: true, peer: peerEntry, created_workspace: createdWorkspace});
+      }
+      const peerPubMatch = /^\/api\/peers\/([^/]+)\/publish$/.exec(path);
+      if (method === "PUT" && peerPubMatch) {
+        const pid = decodeURIComponent(peerPubMatch[1]);
+        state.configuredPeers ||= [];
+        const peer = state.configuredPeers.find(p => p.id === pid);
+        if (!peer) return json(404, {error: "peer not found"});
+        peer.publish ||= [];
+        if (body.toggle_seat && typeof body.toggle_seat === "object") {
+          const seat = String(body.toggle_seat.seat || "").trim();
+          const enabled = Boolean(body.toggle_seat.enabled);
+          const roleText = String(body.toggle_seat.role || seat).trim();
+          const handoff = body.toggle_seat.handoff !== false;
+          if (!seat) return json(400, {error: "seat is required"});
+          peer.publish = peer.publish.filter(x => x.seat !== seat);
+          if (enabled) peer.publish.push({seat, role: roleText, handoff});
+        } else if (Array.isArray(body.publish)) {
+          peer.publish = body.publish.map(x => ({
+            seat: String(x.seat || "").trim(),
+            role: String(x.role || x.seat || "").trim(),
+            handoff: x.handoff !== false
+          })).filter(x => x.seat);
+        }
+        return json(200, {ok: true, peer});
+      }
+      const peerDelMatch = /^\/api\/peers\/([^/]+)$/.exec(path);
+      if (method === "DELETE" && peerDelMatch) {
+        const pid = decodeURIComponent(peerDelMatch[1]);
+        state.configuredPeers = (state.configuredPeers || []).filter(p => p.id !== pid);
+        state.remoteNodes = (state.remoteNodes || []).filter(n => n.node_id !== pid);
+        return json(200, {ok: true, deleted: pid});
+      }
       if (method === "POST" && path === "/api/scheduler/run") return runDemoScheduler(body);
       if (method === "POST" && path === "/api/settings") return saveDemoSettings(body);
       if (method === "POST" && path === "/api/decisions/ask") return askDecision(body);
@@ -3070,6 +3214,19 @@
     if (path === "/api/doctor") {
       if (role !== "manager") return json(403, {error: "doctor diagnostics require secure manager privilege"});
       return json(200, doctorReport());
+    }
+    if (path === "/api/peers") {
+      if (role !== "manager") return json(403, {error: "peer catalog requires secure manager privilege"});
+      const wsIds = (state.settings?.workspaces || []).map(w => w.id || w.workspace_id).filter(Boolean);
+      const seatIds = (state.seats || []).map(s => s.seat_id).filter(Boolean);
+      return json(200, {
+        enabled: true,
+        local_node: "node-seoul-hq",
+        local_cert_sha256: "7f4e9a2c1b8d6034e5a19f02c8b7d4e61234567890abcdef1234567890abcdef",
+        workspaces: wsIds.length ? wsIds : ["orders-service", "billing-platform"],
+        seats: seatIds,
+        peers: state.configuredPeers || []
+      });
     }
     function buildDemoSeatMetaList(seat) {
       const sid = seat.seat_id;
@@ -3280,6 +3437,7 @@
         return json(200, {
           zone: z,
           local_node: "node-seoul-hq", remote_nodes: remoteNodesFor(z),
+          configured_peers: role === "manager" ? (state.configuredPeers || []) : [],
           deployment_tier: state.settings.deployment_tier,
           endpoints: (state.settings.endpoints || []).map(e => e.name),
           endpoint_profiles: (state.settings.endpoints || [])
