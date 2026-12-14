@@ -17,7 +17,11 @@
 - 릴리즈는 `target_ids`(포함 스테이지 목록), `stage_states`(스테이지별 배포 상태), `stage_strategies`(GitOps/카나리 커넥터 연결 시 스테이지별 전략)를 보관한다.
 - `DeployReleaseStage`는 지정한 스테이지의 모든 선행 스테이지가 배포 완료(`released`)되었는지 검증한 뒤 스테이지별 배포를 진행한다.
 - 비운영(`staging`/`dev`) 스테이지는 선행 스테이지 완료 및 해당 스테이지의 모든 검증 관문 통과 시 `AutoPromoteNonProdStages`로 자동 승격되며, 운영(`production`) 스테이지는 수신함 관리자 승인 후 수동 배포한다.
-- 스테이지 검증 관문(`ProjectMilestoneSpec`)은 수동(`manual`), CI 자동(`ci_auto`), 로컬 스크립트(`script`) 세 가지 실행 모드를 지원한다. 모든 모드에 `labels`, `checklist`, `attachments`(링크/런북)를 템플릿으로 선언할 수 있으며, CI 자동(`dispatch`) 관문에는 `{version}`, `{stage_id}`, `{candidate_sha}` 등 치환 변수를 쓰는 `workflow_inputs`를 지정할 수 있다.
+- 스테이지 검증 관문(`ProjectMilestoneSpec`)은 수동(`manual`), CI 자동(`ci_auto`), 로컬 스크립트(`script`), 에이전트 자동 검증(`agent_auto`) 네 가지 실행 모드를 지원한다. 모든 모드에 `labels`, `checklist`, `attachments`(링크/런북)를 템플릿으로 선언할 수 있으며, CI 자동(`dispatch`) 관문에는 `{version}`, `{stage_id}`, `{candidate_sha}` 등 치환 변수를 쓰는 `workflow_inputs`를 지정할 수 있다.
+- **에이전트 자동 검증(`agent_auto`) 마일스톤 모드 (`CASE-204`, `CASE-206`)**:
+  - `mode = "agent_auto"`로 선언된 체크리스트 마일스톤은 해당 스테이지가 활성화(`testing` 진입 또는 선행 스테이지 통과)될 때 NERV가 **읽기 전용 검증 전용 케이스**(`case.verification_target: {release_id, stage_id, milestone_id, candidate_sha}`, 마일스톤 `verification_case_id`)를 자동 생성·연결해 비동기 실행한다.
+  - 담당 시트(`owner_seat`)를 지정하지 않으면 포함 케이스의 주 작성 시트와 다른 시트를 우선으로 **교차 검증 시트**를 자동 선택한다.
+  - 검증 전용 케이스는 ① `included_cases` 혼입 차단(`ErrVerificationCaseNotReleasable`, `/releases/new` UI에서도 자동 제외), ② 동일 `(release_id, milestone_id, candidate_sha)` 멱등 생성 및 `passed` 시 자동 아카이브(`failed` 시 원인 분석용 활성 유지), ③ 읽기 전용 `Consult` 강제(쓰기 워크트리·커밋·자동 PR 차단), ④ 바인딩된 `(release_id, milestone_id)` 스코프 제한(`nerv_release_update_milestone`의 `checklist`/`comment`/`report` 확장 지원) 4대 시스템 하드 제약으로 보호된다.
 - **범용 로컬 스크립트(`script`) 마일스톤 모드**:
   - `mode = "script"`, `script`(저장소 루트 기준 상대 경로, `..`·절대경로·셸 메타문자 차단), `script_args`(선택 인자 배열), `detached`(`true` 시 독립 프로세스 그룹으로 실행)를 `nerv.toml`과 스테이지 편집 UI(`방식` 드롭다운 바로 아래)에서 설정한다.
   - 선행 스테이지 완료로 해당 스테이지가 언블록되면(`StartReleaseTests` / `DeployReleaseStage` 이후) 중복 실행 없이 자동 실행되며, `NERV_RELEASE_ID`, `NERV_VERSION`, `NERV_STAGE_ID`, `NERV_CANDIDATE_SHA`, `NERV_ROLLBACK_REF`, `NERV_REPO_DIR`, `NERV_MILESTONE_ID`, `NERV_RECEIPT_PATH` 환경변수를 주입한다.
@@ -25,7 +29,7 @@
 - **후처리 자동 태그 및 GitHub Release (`release-tag.yml`)**: `post_release` 스테이지의 `release-tag-announce` 관문을 `ci_auto`(`workflow = "release-tag.yml"`, `trigger = "dispatch"`)로 연결하면 대상 커밋 SHA에 `v{version}` Git 태그를 멱등 생성·푸시하고 릴리즈 노트를 본문으로 GitHub Release를 자동 게시한다. 이후 새 릴리즈 작성(`/releases/new`) 시 `release_targets`와 UI가 직전 배포 태그(없으면 직전 배포 커밋 SHA)로 롤백 기준을 자동 채운다.
 - 릴리즈 계획 수정(`PATCH /api/releases/{releaseID}`) 시 `reset_from_stage`와 `reset_reason`을 지정하면 선행 스테이지의 통과 이력과 체크리스트를 유지한 채 선택한 스테이지부터만 재검증할 수 있으며, `POST /api/releases/{releaseID}/tests` (`stage_id`, `workflow`, `milestone_id`, `force`)로 개별 워크플로나 `script` 관문만 강제 재실행할 수 있다.
 - GitOps나 카나리 커넥터가 설정되지 않은 환경에서는 롤링/카나리/블루-그린 전략 선택 UI와 배지를 숨겨 배포 스크립트와의 혼선을 줄인다.
-- 에이전트 독(`nerv_ui_guide` `fill`)은 `#proj-upstream-targets` 선행 스테이지 칩과 `#proj-milestones` JSON 동적 행 입력(`mode`: `ci_auto`|`script`|`manual`, `script`, `script_args`, `detached`, `workflow_inputs`, `publish_artifact`, `labels`, `checklist`, `attachments` 포함)을 모두 지원한다.
+- 에이전트 독(`nerv_ui_guide` `fill`)은 `#proj-upstream-targets` 선행 스테이지 칩과 `#proj-milestones` JSON 동적 행 입력(`mode`: `ci_auto`|`script`|`agent_auto`|`manual`, `script`, `script_args`, `detached`, `workflow_inputs`, `publish_artifact`, `labels`, `checklist`, `attachments` 포함)을 모두 지원한다.
 
 ## 배포 실행 방식 (`sync` vs `record`)
 
@@ -194,14 +198,15 @@ sequenceDiagram
 
 ### 4.2 화면(UI) 구성 (구현 완료)
 
-- **배포 스테이지 목록 (`/releases/stages`)**: 상단 의존관계 그래프와 하단 스테이지 카드 모두 `upstream_targets` 위상 깊이 → 저장소 → 환경 진행 순으로 정렬되며, 연결 저장소(`repo_id`), 기본 브랜치, CI/GitOps/카나리 커넥터 배지, 마일스톤 모드(`manual` / `ci_auto` / `script`), 최근 릴리즈 버전·상태를 표시합니다.
+- **배포 스테이지 목록 (`/releases/stages`)**: 상단 의존관계 그래프(`.rel-pipe-*`)와 하단 스테이지 카드 모두 `upstream_targets` 위상 깊이 → 저장소 → 환경 진행 순으로 정렬되며, 연결 저장소(`repo_id`), 기본 브랜치(하위 스테이지는 `선행 후보 상속`), CI/GitOps/카나리 커넥터 배지, 마일스톤 모드(`manual` / `ci_auto` / `script` / `agent_auto`), 최근 릴리즈 버전·상태를 표시합니다.
 - **배포 스테이지 등록·편집 (`/releases/stages/new`, `/releases/stages/:stageId`)**:
   - 기본 정보(ID, 이름, 구역, 저장소 드롭다운, 선행 스테이지 칩 그룹 — 순환 의존 유발 하위 스테이지 자동 제외, 설명)
   - 연동 바인딩(CI/GitOps/카나리 커넥터, 기본 계획 에이전트)
-  - 마일스톤 정책(`manual` / `project_config` / `repo_file_with_fallback`) 및 동적 마일스톤 행 편집기(`manual`, `ci_auto` `observe`/`dispatch`, `script` `detached` 지원)
+  - 마일스톤 정책(`manual` / `project_config` / `repo_file_with_fallback`) 및 동적 마일스톤 행 편집기(`manual`, `ci_auto` `observe`/`dispatch`, `script` `detached`, `agent_auto` 읽기 전용 교차 검증 케이스 자동 생성 안내 지원)
   - **연결 사전 진단** 버튼(`POST /api/projects/{projectID}/validate`)
-- **새 릴리즈 작성 (`/releases/new`)**:
-  - 상단 배포 스테이지 그래프에서 포함할 스테이지를 선택하면 대상 저장소·커넥터·롤백 기준(직전 배포 태그 또는 커밋 SHA)·마일스톤 목록이 자동 채워집니다.
+- **새 릴리즈 작성 (`/releases/new`) & 양방향 검증 케이스 연동 (`/releases` ↔ `/cases`)**:
+  - 상단 배포 스테이지 그래프에서 포함할 스테이지를 선택하면 대상 저장소·커넥터·롤백 기준(직전 배포 태그 또는 커밋 SHA)·마일스톤 목록이 자동 채워지며, 포함 케이스 선택 목록에서는 `verification_target`이 있는 검증 전용 케이스가 자동 제외됩니다.
+  - `/releases` 마일스톤 칸반 카드와 상세 모달 상단에는 `agent_auto` 배지와 **`검증 케이스 CASE-xxx` 바로가기 링크**(`.ms-verify-case-link` → `/cases/<verification_case_id>`)가 표시되며, `/cases` 칸반 카드와 상세 화면에는 **`릴리즈 검증` 배지·소속 릴리즈/마일스톤 정보·`/releases` 바로가기 배너**(`.case-verify-banner`)가 양방향으로 연결됩니다.
 
 ---
 
@@ -209,5 +214,5 @@ sequenceDiagram
 
 1. **설정 저장 위치 — 확정·구현 완료**: `nerv.toml`의 `[projects.<id>]` 섹션에 저장하고 웹 콘솔에서 원자적 편집·핫리로드(`internal/adapter/config`, `internal/app`, `internal/adapter/web/projects.go`).
 2. **화면(UI) 위치 — 확정·구현 완료**: `/releases` 하위의 전용 탭(`/releases/stages`)으로 배치해 파이프라인 보드와 한 흐름으로 연결.
-3. **마일스톤 규칙 출처 — 확정·구현 완료**: `project_config`와 `repo_file_with_fallback` 모두 지원하며 `manual`/`ci_auto`/`script` 3종 실행 모드를 제공.
+3. **마일스톤 규칙 출처 — 확정·구현 완료**: `project_config`와 `repo_file_with_fallback` 모두 지원하며 `manual`/`ci_auto`/`script`/`agent_auto` 4종 실행 모드를 제공.
 4. **스테이지와 저장소 관계 — 확정·구현 완료**: 1 스테이지 = 1 `repo_id` 원칙으로 구현하고, 다중 스테이지 승격(`upstream_targets` DAG + 비운영 자동 승격 `AutoPromoteNonProdStages` + 운영 관리자 승인)을 지원.

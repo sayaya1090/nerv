@@ -448,3 +448,24 @@ NERV가 Jira/GitHub Issues/Confluence 같은 범용 트래커나 위키의 편�
   - **툴콜 파라미터 보존 및 중복 억제 (`CASE-177`, `CASE-179`)**: `formatToolArgsJSON`(2,048B UTF-8 안전 절단, `zone.RedactSecrets` 마스킹)으로 전 하네스 툴콜 파라미터를 `[tool] <name> | <json>`으로 보존하고, 선행 `part.appended(tool-call)`과 중복되는 Magi의 파라미터 없는 `tool.started` 이벤트는 억제합니다.
 - **릴리즈 외부 CI/PR 캐시 stale-while-revalidate 유지 (`CASE-178`, `internal/adapter/web/release_cache.go`, `server.go`)**:
   - `invalidateReleaseExternalCache`가 캐시 엔트리를 `delete`/`clear`하는 대신 `FetchedAt = time.Time{}`로 만료 표시해 `GET /api/releases?async=1` 요청 시 빈 스냅샷 대신 직전 캐시를 유지하며 백그라운드 갱신을 수행합니다. `watchReleaseTests`도 최신 `ReleaseCIReport` 확보 시 `updateReleaseExternalCIReport`로 캐시를 인플레이스 갱신해 스테이지 카드 깜빡임을 제거합니다.
+
+---
+
+## 13. 실행 엔진 단일화·스트림 경계·릴리즈 자동 검증 하드 제약 (`v0.10.24`~`v0.10.29` & `CASE-204`)
+
+- **상주·원샷 공통 실시간 사용량 추적 (`CASE-185`, `internal/adapter/delegate/`)**:
+  - `cli.go` 원샷 경로와 `resident_native.go` 상주(AGY ACP·Codex JSON-RPC) 경로가 공통 `liveUsageTracker`를 공유해, 스텝별 실시간 컨텍스트·캐시 토큰 사용량이 실행 방식에 관계없이 일관되게 `port.ReportLiveUsage`로 집계·전파됩니다.
+- **중단 체크포인트 단일화 및 보호 경로 변조 폐기 불변식 (`CASE-186`, `internal/app/case_checkpoint.go`, `case_autonomous.go`)**:
+  - 시간 예산 초과·중단·실패 에스컬레이션 종료 경로를 단일 헬퍼 `finalizeHaltedTurn`으로 통합해 미커밋 변경 체크포인트 보존을 일관되게 보장하되, 보호 경로 변조(`ErrProtectedPathTampered`)가 감지된 경우에는 변경을 체크포인트로 보존하지 않고 즉시 폐기하는 불변식을 강제합니다.
+- **수신함 배포 후보 단일 해석 (`CASE-187`, `internal/app/delivery.go`, `internal/adapter/web/`)**:
+  - 결정 수신함의 `deploy_approve` 카드 컨텍스트 조립(`decision_contexts`)과 실제 운영 배포 승인/실행 경로가 단일 헬퍼 `resolveInboxDeployCandidate`를 공유해, 화면에 표시된 후보 SHA·스테이지 정보와 실제 배포 대상이 어긋나는 불일치를 원천 차단합니다.
+- **Magi `disabled_tools` `go-toml/v2` 구조화 병합 (`CASE-188`, `internal/adapter/delegate/harnesses.go`)**:
+  - `.magi-cfg/config.toml`의 `disabled_tools` 주입을 문자열 치환 대신 `github.com/pelletier/go-toml/v2` 파싱·병합·재직렬화로 전환해, 멀티라인 배열·주석·중첩 테이블이 포함된 기존 호스트 설정에서도 구문 손상이나 중복 키 없이 안전하게 병합합니다.
+- **상주 스트림 개행 경계 보장 (`CASE-194`, `internal/adapter/delegate/resident_native.go`)**:
+  - `newNativeStreamEmitter`가 AGY ACP(`agent_message_chunk`)와 Codex JSON-RPC(`item/agentMessage/delta`) 텍스트 델타 직후 `[tool]`, `[tool:fail]`, `[cmd]`, `[thinking]`, `[subagent:*]`, `[compaction:*]` 등 구조화 마커를 방출할 때 직전 출력이 `\n`으로 끝나지 않았으면 반드시 `\n`을 선행 삽입해 원시 툴콜 JSON이 일반 본문으로 누수되는 현상을 차단합니다(프론트엔드 `parseLiveRunStream`의 방어 분리와 이중 보장).
+- **릴리즈 자동 검증(`agent_auto`) 전용 케이스 4대 시스템 하드 제약 (`CASE-204`, `internal/core/delivery/`, `internal/core/caseflow/`, `internal/app/release_agent_verify.go`, `system_mcp.go`)**:
+  - `delivery.TestMilestone`(`Mode: "agent_auto"`, `VerificationCaseID`)과 `caseflow.Case`(`VerificationTarget: {ReleaseID, StageID, MilestoneID, CandidateSHA}`)를 도입해 체크리스트 마일스톤을 1급 검증 전용 케이스로 자동 생성·실행(미지정 시 포함 케이스 주 작성 시트와 다른 교차 검증 시트 우선 선택)하며 다음 4대 불변식을 백엔드에서 강제합니다:
+    1. **`included_cases` 혼입 차단**: `PlanRelease`/`UpdateReleasePlan`에서 `VerificationTarget != nil` 케이스 포함 시 `ErrVerificationCaseNotReleasable` 거부.
+    2. **멱등 생성 & 통과 시 자동 아카이브**: 동일 `(release_id, milestone_id, candidate_sha)`의 활성/통과 검증 케이스 중복 생성을 막고, `UpdateReleaseMilestoneWithMeta`에서 마일스톤이 `passed`로 전이되면 연결 검증 케이스를 자동 아카이브(`failed` 시 활성 유지).
+    3. **읽기 전용 `Consult` 강제**: `SolveCaseAutonomously`가 `VerificationTarget != nil` 케이스를 `solveConsultation` 경로로 고정해 쓰기 워크트리(`open_worktree`)·자동 커밋·자동 PR을 차단하고 파일 변조 시 `ErrConsultMutatedTree`로 실패 처리.
+    4. **마일스톤 쓰기 스코프 제한**: `MCPCallerScope.VerificationTarget`으로 `nerv_release_update_milestone`(`checklist`/`comment`/`report` 확장 지원) 호출을 바인딩된 `(release_id, milestone_id)`로 한정하고 스코프 외 호출은 `ErrVerificationMilestoneScopeDenied`로 거부.

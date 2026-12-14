@@ -135,3 +135,9 @@ PR #128에서는 “실행 중 받은 지시가 같은 작업 폴더의 후속 �
 - **CI 파라미터 (`workflow_inputs`)**: `dispatch` 모드의 CI 검증 관문에 `workflow_inputs`를 지정하면 릴리즈 트리거 시 `{version}`, `{release_id}`, `{stage_id}`, `{candidate_sha}`, `{branch}`, `{last_deployed_tag}` 등 18종 내장 변수가 자동 치환되어 GitHub Actions / GitLab CI 입력으로 전달된다.
 - **검증 카드 협업 기능 (수동/자동 공통)**: 각 검증 관문 카드는 라벨(`labels`), 마감일(`due_date`), 담당자(`owner_seat`), 인터랙티브 체크리스트(`checklist`), 댓글(`comments`), 외부 링크 및 인증 파일 첨부(`POST /api/releases/{releaseID}/milestones/{milestoneID}/attachments`, `GET .../attachments/{fileID}`)를 지원한다. 수동 관문에서 첫 체크리스트 항목을 체크하면 상태가 `pending`에서 `running`으로 자동 전환된다.
 - **부분 재검증 및 워크플로 단위 재실행**: 배포 스크립트나 워크플로 수정처럼 선행 스테이지와 무관한 변경은 전체 릴리즈 계획을 초기화하지 않고 `POST /api/releases/{releaseID}/tests` (`stage_id`, `workflow`, `force`)로 개별 워크플로만 재실행하거나, 릴리즈 편집 시 `reset_from_stage`를 지정해 선택한 스테이지부터만 재검증할 수 있다.
+
+### 에이전트 자동 검증 (`agent_auto`) 체크 마일스톤 (`CASE-204`, `CASE-206`)
+
+- **실행 흐름**: `mode = "agent_auto"` 마일스톤은 스테이지가 활성화(`testing` 진입 또는 선행 스테이지 통과)될 때 `StartReleaseTestsWithOptions`가 담당 시트(`owner_seat`, 미지정 시 포함 케이스 주 작성 시트와 다른 교차 검증 시트 우선 선택)로 읽기 전용 검증 전용 케이스(`case.verification_target`, 마일스톤 `verification_case_id`)를 멱등 생성·연결해 실행한다.
+- **MCP 체크리스트 갱신**: 검증 에이전트는 읽기 전용(`Consult`) 환경에서 릴리즈 버전·후보 SHA·포함 케이스·체크리스트 항목을 점검한 뒤 `nerv_release_update_milestone`에 `checklist: [{"id": "<item_id>", "checked": true|false}]`, `comment`/`report`, 최종 `status`(`passed`/`failed`)를 기록한다. 마일스톤이 `passed`로 전이되면 연결된 검증 케이스는 자동 아카이브되며(`failed` 시 원인 분석용으로 활성 유지), 검증 케이스는 `included_cases` 혼입(`ErrVerificationCaseNotReleasable`), 쓰기 워크트리/자동 PR, 스코프 외 마일스톤 수정(`ErrVerificationMilestoneScopeDenied`)이 시스템 차원에서 차단된다.
+- **콘솔 양방향 연동**: `/releases/stages` 편집 화면에서 `agent_auto` 모드와 체크리스트 템플릿을 설정하고, `/releases` 마일스톤 카드·상세 모달의 `검증 케이스` 링크(`.ms-verify-case-link`)와 `/cases` 검증 케이스의 `릴리즈 검증` 배지·`/releases` 바로가기 배너(`.case-verify-banner`)로 실시간 실행 로그와 릴리즈 보드를 한 번에 오간다. `/releases/new` 포함 케이스 선택기에서는 검증 전용 케이스가 자동 제외된다.
