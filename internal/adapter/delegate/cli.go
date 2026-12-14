@@ -695,6 +695,7 @@ func scrubEphemeralSessionSecrets(sessionHome string) {
 		return
 	}
 	_ = os.RemoveAll(filepath.Join(sessionHome, "Library", "Keychains"))
+	_ = os.Remove(filepath.Join(sessionHome, ".gemini", "antigravity-unified-session"))
 	_ = os.Remove(filepath.Join(sessionHome, ".gemini", "antigravity-cli", "antigravity-oauth-token"))
 	_ = os.Remove(filepath.Join(sessionHome, ".codex", "config.toml"))
 	_ = os.Remove(filepath.Join(sessionHome, ".codex", "auth.json"))
@@ -1063,6 +1064,9 @@ func (d *CLIDelegate) runProcessInternal(
 			execArgv, childEnv, allowedReadSubpaths, err = PrepareMagiRuntimeWithOptions(sandboxHome, effectiveZone, effectiveEP, !d.cfg.DisableOSSandbox, nativeHarnessAuth, magiEndpointURL, proxy.ProxyToken, execArgv, childEnv)
 			if err != nil {
 				return port.RunOutput{}, err
+			}
+			if persistentHome != "" && workspaceSessionName.MatchString(filepath.Base(persistentHome)) {
+				childEnv = append(childEnv, "MAGI_READER_STATS=1")
 			}
 			if usesAgyPlugin {
 				childEnv, extraRedactSecret = StageMagiAntigravityWrapper(ctx, sandboxHome, readOnly, !d.cfg.DisableOSSandbox, childEnv)

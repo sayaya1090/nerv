@@ -726,6 +726,23 @@ func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req Mer
 				firstErr = errors.Join(firstErr, auditErr)
 			}
 		}
+		if mergeSHA != "" && strings.TrimSpace(pr.CaseID) != "" {
+			if prPatch, mErr := json.Marshal(caseflow.CasePullRequest{
+				Connector: strings.TrimSpace(conn.Name()),
+				Repo:      strings.TrimSpace(pr.Repo),
+				Number:    pr.Number,
+				URL:       strings.TrimSpace(pr.URL),
+				MergeSHA:  mergeSHA,
+			}); mErr == nil {
+				_, _ = s.store.AppendCase(ctx, pr.CaseID, ledger.Event{
+					Type:   ledger.CasePRLinked,
+					CaseID: pr.CaseID,
+					Zone:   rel.Zone,
+					Actor:  ledger.Actor{Kind: "manager", ID: actorID},
+					Data:   prPatch,
+				})
+			}
+		}
 		doneSteps++
 		reportProgress(doneSteps, fmt.Sprintf("PR #%d (%s) Merge 완료", pr.Number, pr.CaseID))
 	}

@@ -164,6 +164,12 @@ func main() {
 			fmt.Fprintf(os.Stderr, "nerv-web: %v\n", rErr)
 			os.Exit(1)
 		}
+		svc.WithRepoModuleBoundaries(cfg.RepoModuleBoundaries).WithOrgOptimizationPolicy(app.OrgOptimizationPolicy{
+			WindowDays:        cfg.OrgOptimization.WindowDays,
+			MinSamples:        cfg.OrgOptimization.MinSamples,
+			DeferCooldownDays: cfg.OrgOptimization.DeferCooldownDays,
+			DeferCooldownSet:  cfg.OrgOptimization.DeferCooldownSet,
+		})
 		if *disableDelegates {
 			if wErr := engine.WireConnectors(svc, cfg, allowLoopback); wErr != nil {
 				fmt.Fprintf(os.Stderr, "nerv-web: wire connectors: %v\n", wErr)
@@ -303,6 +309,7 @@ func main() {
 	svc.Scheduler().Start(schedCtx, srv.NotifyZone)
 	go srv.MonitorReleaseRollouts(schedCtx)
 	srv.ResumeShutdownPausedCases(schedCtx)
+	go srv.StartOrgProvisionRecoveryLoop(schedCtx, 30*time.Second)
 	defer svc.CloseWorkers()
 	defer svc.Scheduler().Stop()
 	defer srv.Close()

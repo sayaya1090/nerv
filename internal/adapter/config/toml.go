@@ -104,19 +104,30 @@ type SchedulerProfile struct {
 	AutoProposeCases bool   `json:"auto_propose_cases,omitempty"`
 }
 
+// OrgOptimizationProfile configures optional policy defaults for deterministic org coupling
+// observation and seat optimization proposals (`[org_optimization]` in nerv.toml).
+type OrgOptimizationProfile struct {
+	WindowDays        int  `json:"window_days,omitempty"`
+	MinSamples        int  `json:"min_samples,omitempty"`
+	DeferCooldownDays int  `json:"defer_cooldown_days,omitempty"`
+	DeferCooldownSet  bool `json:"-"`
+}
+
 // Config holds operator-authorized deployment tier, endpoint profiles, repository roots, delegate overrides,
 // external tracker/CI/runbook/GitOps/canary connectors, local Markdown vaults, and background scheduler settings loaded from nerv.toml.
 type Config struct {
-	DeploymentTier string
-	Endpoints      map[string]zone.EndpointProfile
-	Repos          map[string]string
-	Workspaces     map[string]workspace.Workspace
-	Projects       map[string]delivery.Project
-	Delegates      map[string]DelegateProfile
-	Judges         map[zone.Zone]JudgeProfile
-	Integrations   map[string]IntegrationProfile
-	Vaults         map[string]VaultProfile
-	Scheduler      SchedulerProfile
+	DeploymentTier       string
+	Endpoints            map[string]zone.EndpointProfile
+	Repos                map[string]string
+	RepoModuleBoundaries map[string][]string
+	Workspaces           map[string]workspace.Workspace
+	Projects             map[string]delivery.Project
+	Delegates            map[string]DelegateProfile
+	Judges               map[zone.Zone]JudgeProfile
+	Integrations         map[string]IntegrationProfile
+	Vaults               map[string]VaultProfile
+	Scheduler            SchedulerProfile
+	OrgOptimization      OrgOptimizationProfile
 }
 
 // Load parses a minimal TOML configuration defining [endpoints.<name>], [repos.<id>], [delegates.<name>],
@@ -134,10 +145,25 @@ func loadReader(r io.Reader, path string) (*Config, error) {
 	p := newTOMLParser(path)
 	sc := bufio.NewScanner(r)
 	lineNo := 0
+	var pendingLine string
+	pendingStart := 0
 	for sc.Scan() {
 		lineNo++
 		line := strings.TrimSpace(stripTOMLComment(sc.Text()))
 		if line == "" {
+			continue
+		}
+		if pendingLine != "" {
+			pendingLine = pendingLine + " " + line
+			if !hasUnclosedTOMLBracket(pendingLine) {
+				full := pendingLine
+				start := pendingStart
+				pendingLine = ""
+				pendingStart = 0
+				if err := p.applyKeyValue(full, start); err != nil {
+					return nil, err
+				}
+			}
 			continue
 		}
 		if strings.HasPrefix(line, "[[") && strings.HasSuffix(line, "]]") {
@@ -152,9 +178,17 @@ func loadReader(r io.Reader, path string) (*Config, error) {
 			}
 			continue
 		}
+		if strings.Contains(line, "=") && hasUnclosedTOMLBracket(line) {
+			pendingLine = line
+			pendingStart = lineNo
+			continue
+		}
 		if err := p.applyKeyValue(line, lineNo); err != nil {
 			return nil, err
 		}
+	}
+	if pendingLine != "" {
+		return nil, fmt.Errorf("%s:%d: unclosed TOML array bracket", path, pendingStart)
 	}
 	if err := sc.Err(); err != nil {
 		return nil, err
@@ -163,6 +197,38 @@ func loadReader(r io.Reader, path string) (*Config, error) {
 		return nil, err
 	}
 	return p.cfg, nil
+}
+
+func hasUnclosedTOMLBracket(s string) bool {
+	depth := 0
+	inQuote := false
+	escaped := false
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		if escaped {
+			escaped = false
+			continue
+		}
+		if inQuote {
+			if ch == '\\' {
+				escaped = true
+			} else if ch == '"' {
+				inQuote = false
+			}
+			continue
+		}
+		switch ch {
+		case '"':
+			inQuote = true
+		case '[':
+			depth++
+		case ']':
+			if depth > 0 {
+				depth--
+			}
+		}
+	}
+	return depth > 0
 }
 
 // ValidateDeploymentTier evaluates c against its declared `deployment_tier` (or infers the effective tier
@@ -659,7 +725,11 @@ func FormatTOML(c *Config) string {
 	}
 	slices.Sort(repoNames)
 	for _, rName := range repoNames {
-		fmt.Fprintf(&b, "[repos.%s]\npath = %s\n\n", rName, strconv.Quote(strings.TrimSpace(c.Repos[rName])))
+		fmt.Fprintf(&b, "[repos.%s]\npath = %s\n", rName, strconv.Quote(strings.TrimSpace(c.Repos[rName])))
+		if bounds := c.RepoModuleBoundaries[rName]; len(bounds) > 0 {
+			fmt.Fprintf(&b, "module_boundaries = %s\n", quoteStringSliceTOML(bounds))
+		}
+		b.WriteString("\n")
 	}
 	for _, id := range slices.Sorted(maps.Keys(c.Workspaces)) {
 		ws := c.Workspaces[id]
@@ -949,6 +1019,19 @@ func FormatTOML(c *Config) string {
 			z = zone.Secure
 		}
 		fmt.Fprintf(&b, "zone = %s\n\n", strconv.Quote(string(z)))
+	}
+	if c.OrgOptimization.WindowDays > 0 || c.OrgOptimization.MinSamples > 0 || c.OrgOptimization.DeferCooldownDays > 0 || c.OrgOptimization.DeferCooldownSet {
+		b.WriteString("[org_optimization]\n")
+		if c.OrgOptimization.WindowDays > 0 {
+			fmt.Fprintf(&b, "window_days = %d\n", c.OrgOptimization.WindowDays)
+		}
+		if c.OrgOptimization.MinSamples > 0 {
+			fmt.Fprintf(&b, "min_samples = %d\n", c.OrgOptimization.MinSamples)
+		}
+		if c.OrgOptimization.DeferCooldownDays > 0 || c.OrgOptimization.DeferCooldownSet {
+			fmt.Fprintf(&b, "defer_cooldown_days = %d\n", c.OrgOptimization.DeferCooldownDays)
+		}
+		b.WriteString("\n")
 	}
 	return b.String()
 }

@@ -756,6 +756,25 @@
         : t("shell.done.judge_saved", "판정 에이전트를 저장했습니다 ({zone} / {model}).", {zone: cleanZone, model: cleanModel || cleanDel})
     });
   }
+  async function loadOrgImpact(provisionId, windowDays, onDone) {
+    const cleanZone = String(zone || "secure").trim() || "secure";
+    const params = new URLSearchParams();
+    params.set("zone", cleanZone);
+    if (workspaceID) params.set("workspace_id", String(workspaceID));
+    if (provisionId) params.set("provision_id", String(provisionId).trim());
+    if (windowDays && Number(windowDays) > 0) params.set("window_days", String(Math.round(Number(windowDays))));
+    const current = epoch;
+    try {
+      const res = await request("/api/telemetry/org-impact?" + params.toString(), {method: "GET"});
+      if (current === epoch && typeof onDone === "function") {
+        onDone(JSON.stringify(res || {}));
+      }
+    } catch (err) {
+      if (current === epoch && typeof onDone === "function") {
+        onDone("{}");
+      }
+    }
+  }
   async function diagnoseRoleGaps(judgeZone, onDone) {
     if (!manager) {
       if (typeof onDone === "function") onDone("{}");
@@ -778,6 +797,85 @@
           {level: "success", timeout: 4500}
         );
         if (typeof onDone === "function") onDone(JSON.stringify(res || {}));
+      }
+    } catch (err) {
+      if (current === epoch) {
+        fail(err);
+        if (typeof onDone === "function") onDone("{}");
+      }
+    }
+  }
+  async function diagnoseOrgOptimization(bodyJson, onDone) {
+    const current = epoch;
+    try {
+      const res = await request("/api/org-optimization/diagnose", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: String(bodyJson || "{}")
+      });
+      if (current === epoch && typeof onDone === "function") {
+        onDone(JSON.stringify(res || {}));
+      }
+    } catch (err) {
+      if (current === epoch) {
+        fail(err);
+        if (typeof onDone === "function") onDone("{}");
+      }
+    }
+  }
+  async function submitOrgProposal(bodyJson, onDone) {
+    const current = epoch;
+    try {
+      const res = await request("/api/org-optimization/proposals", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: String(bodyJson || "{}")
+      });
+      if (current === epoch) {
+        showToast(res?.title || res?.proposal_id || "OK", {level: "success", timeout: 4000});
+        if (typeof onDone === "function") onDone(JSON.stringify(res || {}));
+      }
+    } catch (err) {
+      if (current === epoch) {
+        fail(err);
+        if (typeof onDone === "function") onDone("{}");
+      }
+    }
+  }
+  async function decideOrgProposal(proposalId, bodyJson, onDone) {
+    const pid = encodeURIComponent(String(proposalId || "").trim());
+    if (!pid) return;
+    const current = epoch;
+    try {
+      const res = await request(`/api/org-optimization/proposals/${pid}/decide`, {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: String(bodyJson || "{}")
+      });
+      if (current === epoch) {
+        if (typeof onDone === "function") onDone(JSON.stringify(res || {}));
+        refresh(true);
+      }
+    } catch (err) {
+      if (current === epoch) {
+        fail(err);
+        if (typeof onDone === "function") onDone("{}");
+      }
+    }
+  }
+  async function provisionOrgProposal(proposalId, bodyJson, onDone) {
+    const pid = encodeURIComponent(String(proposalId || "").trim());
+    if (!pid) return;
+    const current = epoch;
+    try {
+      const res = await request(`/api/org-optimization/proposals/${pid}/provision`, {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: String(bodyJson || "{}")
+      });
+      if (current === epoch) {
+        if (typeof onDone === "function") onDone(JSON.stringify(res || {}));
+        refresh(true);
       }
     } catch (err) {
       if (current === epoch) {

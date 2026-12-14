@@ -15,6 +15,9 @@ import java.util.List;
 import static dev.sayaya.nerv.components.View.*;
 
 public class Cost implements EntryPoint {
+    private JSONObject lastOrgImpact = null;
+    private String lastOrgImpactScope = "";
+
     @Override
     public void onModuleLoad() {
         Host.register("cost", this::render);
@@ -42,6 +45,9 @@ public class Cost implements EntryPoint {
 
         JSONObject cache = obj(payload, "cache_usage");
         panel("summary", () -> renderSummaryPanel(totalTokens, retryWaste, totalCost, firstPassRate, aq, cache), totalTokens, retryWaste, totalCost, firstPassRate, aq, cache);
+
+        String impactScope = str(payload, "zone");
+        panel("orgImpactSummary", () -> renderOrgImpactSummaryPanel(impactScope), impactScope, lastOrgImpact);
 
         if (bySeat.isEmpty() && byDelegate.isEmpty() && activeCases.isEmpty() && byRelease.isEmpty()) {
             panel("empty", () -> empty(Labels.t("cost.s001", "집계된 실행 비용 및 토큰 기록이 없습니다.")));
@@ -244,5 +250,78 @@ public class Cost implements EntryPoint {
     private static String pct(double ratio) {
         long p = Math.round(ratio * 100.0);
         return p + "%";
+    }
+
+    private void renderOrgImpactSummaryPanel(String scopeKey) {
+        HTMLElement section = add(root(), "section", "");
+        section.className = "flow-panel cost-section cost-org-impact-panel";
+        HTMLElement head = add(section, "header", "");
+        head.className = "panel-head";
+        HTMLElement titles = add(head, "div", "");
+        add(titles, "p", "ORG OPTIMIZATION COST EFFICIENCY").className = "eyebrow";
+        add(titles, "h3", Labels.t("cost.orgImpactTitle", "에이전트 구성 변경 전후 비용 효율 요약"));
+
+        HTMLElement openSeatsBtn = add(head, "md-outlined-button", Labels.t("cost.orgImpactOpenSeats", "에이전트 화면에서 상세 평가 보기"));
+        openSeatsBtn.className = "cost-org-impact-seats-btn";
+        openSeatsBtn.addEventListener("click", e -> Host.go("/seats"));
+
+        HTMLElement body = add(section, "div", "");
+        body.className = "cost-org-impact-body";
+
+        if (!scopeKey.equals(lastOrgImpactScope) || lastOrgImpact == null) {
+            renderCostOrgImpactBody(body, null);
+            Host.loadOrgImpact("", 30, json -> {
+                lastOrgImpactScope = scopeKey;
+                lastOrgImpact = parse(json);
+                renderCostOrgImpactBody(body, lastOrgImpact);
+            });
+        } else {
+            renderCostOrgImpactBody(body, lastOrgImpact);
+        }
+    }
+
+    private void renderCostOrgImpactBody(HTMLElement body, JSONObject data) {
+        body.innerHTML = "";
+        if (data == null || data.size() == 0 || obj(data, "target_provision") == null) {
+            add(body, "p", Labels.t("cost.orgImpactEmpty", "완료된 에이전트 구성 변경 이력이 없어 전후 비용 비교가 아직 없습니다.")).className = "org-impact-empty";
+            return;
+        }
+        JSONObject before = obj(data, "before");
+        JSONObject after = obj(data, "after");
+        JSONObject delta = obj(data, "delta");
+        List<JSONValue> confounders = values(data, "confounders");
+        String rec = str(data, "recommendation");
+
+        HTMLElement strip = add(body, "div", "");
+        strip.className = "inbox-summary-grid kpi-strip";
+        String costBefore = hasNumber(before, "cost_per_completed_case_usd") ? "$" + fmtUsd(before.get("cost_per_completed_case_usd").isNumber().doubleValue()) : "—";
+        String costAfter = hasNumber(after, "cost_per_completed_case_usd") ? "$" + fmtUsd(after.get("cost_per_completed_case_usd").isNumber().doubleValue()) : "—";
+        String costDelta = hasNumber(delta, "cost_per_completed_case_delta_pct") ? " (" + fmtSignedPct(delta.get("cost_per_completed_case_delta_pct").isNumber().doubleValue()) + ")" : "";
+        kpiCell(strip, Labels.t("cost.orgImpactCostPerCase", "완료당 비용 (전 → 후)"), costBefore + " → " + costAfter + costDelta, Icons.BOLT);
+
+        String tokBefore = hasNumber(before, "tokens_per_completed_case") ? fmtInt(before.get("tokens_per_completed_case").isNumber().doubleValue()) : "—";
+        String tokAfter = hasNumber(after, "tokens_per_completed_case") ? fmtInt(after.get("tokens_per_completed_case").isNumber().doubleValue()) : "—";
+        String tokDelta = hasNumber(delta, "tokens_per_completed_case_delta_pct") ? " (" + fmtSignedPct(delta.get("tokens_per_completed_case_delta_pct").isNumber().doubleValue()) + ")" : "";
+        kpiCell(strip, Labels.t("cost.orgImpactTokensPerCase", "완료당 토큰 (전 → 후)"), tokBefore + " → " + tokAfter + tokDelta, Icons.CHART_COLUMN);
+
+        long bSamples = before != null ? Math.round(num(before, "completed_cases")) : 0;
+        long aSamples = after != null ? Math.round(num(after, "completed_cases")) : 0;
+        kpiCell(strip, Labels.t("cost.orgImpactSamples", "비교 표본 (전 / 후)"), bSamples + " / " + aSamples, Icons.CIRCLE_CHECK_SOLID);
+
+        String statusVal = "review_keep_or_reassign".equals(rec)
+                ? Labels.t("cost.orgImpactReview", "현행 유지·재배치 재검토 권고")
+                : Labels.t("cost.orgImpactImproved", "비용·효율 개선");
+        kpiCell(strip, Labels.t("cost.orgImpactConfounders", "교란 요인 경고"),
+                confounders.size() + " · " + statusVal,
+                confounders.isEmpty() ? Icons.SHIELD_CHECK_SOLID : Icons.TRIANGLE_EXCLAMATION_SOLID);
+    }
+
+    private static boolean hasNumber(JSONObject o, String key) {
+        return o != null && o.containsKey(key) && o.get(key) != null && o.get(key).isNumber() != null;
+    }
+
+    private static String fmtSignedPct(double ratio) {
+        long p = Math.round(ratio * 100.0);
+        return (p > 0 ? "+" : "") + p + "%";
     }
 }

@@ -23,14 +23,15 @@ type tomlParser struct {
 func newTOMLParser(path string) *tomlParser {
 	return &tomlParser{
 		cfg: &Config{
-			Endpoints:    make(map[string]zone.EndpointProfile),
-			Repos:        make(map[string]string),
-			Workspaces:   make(map[string]workspace.Workspace),
-			Projects:     make(map[string]delivery.Project),
-			Delegates:    make(map[string]DelegateProfile),
-			Judges:       make(map[zone.Zone]JudgeProfile),
-			Integrations: make(map[string]IntegrationProfile),
-			Vaults:       make(map[string]VaultProfile),
+			Endpoints:            make(map[string]zone.EndpointProfile),
+			Repos:                make(map[string]string),
+			RepoModuleBoundaries: make(map[string][]string),
+			Workspaces:           make(map[string]workspace.Workspace),
+			Projects:             make(map[string]delivery.Project),
+			Delegates:            make(map[string]DelegateProfile),
+			Judges:               make(map[zone.Zone]JudgeProfile),
+			Integrations:         make(map[string]IntegrationProfile),
+			Vaults:               make(map[string]VaultProfile),
 		},
 		path: path,
 	}
@@ -71,6 +72,11 @@ func (p *tomlParser) enterTable(sec string, lineNo int) error {
 		p.kind = "scheduler"
 		p.section = "scheduler"
 		p.cfg.Scheduler.Enabled = true
+		return nil
+	}
+	if sec == "org_optimization" {
+		p.kind = "org_optimization"
+		p.section = "org_optimization"
 		return nil
 	}
 	if epRest, ok := strings.CutPrefix(sec, "endpoints."); ok && strings.TrimSpace(epRest) != "" {
@@ -283,6 +289,8 @@ func (p *tomlParser) applyKeyValue(line string, lineNo int) error {
 		return p.applyDelegateField(key, val, lineNo)
 	case "scheduler":
 		return p.applySchedulerField(key, val, lineNo)
+	case "org_optimization":
+		return p.applyOrgOptimizationField(key, val, lineNo)
 	case "integration_metric":
 		return p.applyIntegrationMetricField(key, val, lineNo)
 	case "endpoint_model":
@@ -348,12 +356,41 @@ func (p *tomlParser) applyWorkspaceField(key, val string, lineNo int) error {
 }
 
 func (p *tomlParser) applyRepoField(key, val string, lineNo int) error {
-	if key == "path" {
+	switch key {
+	case "path":
 		s, err := unquoteString(val)
 		if err != nil {
 			return fmt.Errorf("%s:%d: %w", p.path, lineNo, err)
 		}
 		p.cfg.Repos[p.section] = s
+	case "module_boundaries":
+		arr, err := parseCasePreservingArray(val)
+		if err != nil {
+			return fmt.Errorf("%s:%d: %w", p.path, lineNo, err)
+		}
+		if p.cfg.RepoModuleBoundaries == nil {
+			p.cfg.RepoModuleBoundaries = make(map[string][]string)
+		}
+		p.cfg.RepoModuleBoundaries[p.section] = arr
+	}
+	return nil
+}
+
+func (p *tomlParser) applyOrgOptimizationField(key, val string, lineNo int) error {
+	n, err := strconv.Atoi(strings.TrimSpace(val))
+	if err != nil || n < 0 {
+		return fmt.Errorf("%s:%d: org_optimization.%s must be a non-negative integer", p.path, lineNo, key)
+	}
+	switch key {
+	case "window_days":
+		p.cfg.OrgOptimization.WindowDays = n
+	case "min_samples":
+		p.cfg.OrgOptimization.MinSamples = n
+	case "defer_cooldown_days":
+		p.cfg.OrgOptimization.DeferCooldownDays = n
+		p.cfg.OrgOptimization.DeferCooldownSet = true
+	default:
+		return fmt.Errorf("%s:%d: unknown org_optimization field %q", p.path, lineNo, key)
 	}
 	return nil
 }

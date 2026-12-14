@@ -112,9 +112,268 @@ public class Inbox implements EntryPoint {
             panel("handoff/" + hKey, () -> renderHandoff(job, hKey), job);
         }
         draftHandoffReports.keySet().retainAll(activeHandoffKeys);
-        if (activeKeys.isEmpty() && handoffs.isEmpty()) {
+        List<JSONValue> orgProposals = values(payload, "org_proposals");
+        boolean canApproveOrg = bool(payload, "can_approve_org_proposals");
+        for (JSONValue value : orgProposals) {
+            JSONObject prop = value.isObject();
+            if (prop == null) continue;
+            String pid = str(prop, "proposal_id");
+            if (pid.isEmpty()) continue;
+            panel("org_proposal/" + pid, () -> renderOrgProposal(prop, pid, canApproveOrg), prop, canApproveOrg);
+        }
+        List<JSONObject> incompleteProvisions = new ArrayList<>();
+        for (JSONValue value : values(payload, "org_provisions")) {
+            JSONObject prov = value.isObject();
+            if (prov == null) continue;
+            if (!"completed".equals(str(prov, "state"))) {
+                incompleteProvisions.add(prov);
+            }
+        }
+        for (JSONObject prov : incompleteProvisions) {
+            String provId = str(prov, "provision_id");
+            if (provId.isEmpty()) continue;
+            panel("org_provision/" + provId, () -> renderOrgProvision(prov, provId, canApproveOrg), prov, canApproveOrg);
+        }
+        if (activeKeys.isEmpty() && handoffs.isEmpty() && orgProposals.isEmpty() && incompleteProvisions.isEmpty()) {
             panel("empty", () -> empty(detail.isEmpty() ? Labels.t("inbox.s021", "대기 중인 결정이 없습니다.") : Labels.t("inbox.s022", "이 구역에서 해당 항목을 찾을 수 없습니다.")));
         }
+    }
+
+    private void renderOrgProvision(JSONObject prov, String provId, boolean canApprove) {
+        String seatId = str(prov, "seat_id");
+        String propId = str(prov, "proposal_id");
+        String state = str(prov, "state");
+        String failedStep = str(prov, "failed_step");
+        String lastErr = str(prov, "last_error");
+        int approvedVer = (int) num(prov, "approved_version");
+        String provZone = str(prov, "zone");
+        if (provZone.isEmpty()) provZone = "secure";
+        final String finalZone = provZone;
+        String badgeLabel = "failed".equals(state)
+                ? Labels.t("inbox.orgProv.failed", "프로비저닝 실패")
+                : Labels.t("inbox.orgProv.inProgress", "프로비저닝 진행/복구 대기");
+        String tone = "failed".equals(state) ? "error" : "warn";
+        HTMLElement c = cardIn(root(), Labels.t("inbox.orgProv.badge", "에이전트 프로비저닝 복구"),
+                seatId.isEmpty() ? provId : seatId + " (" + propId + " · v" + approvedVer + ")", badgeLabel, tone);
+        c.setAttribute("data-org-provision-id", provId);
+        c.classList.add("org-provision-card");
+        if (!failedStep.isEmpty()) {
+            field(c, Labels.t("inbox.orgProv.failedStep", "실패 단계"), failedStep);
+        }
+        if (!lastErr.isEmpty()) {
+            field(c, Labels.t("inbox.orgProv.error", "오류 사유"), lastErr);
+        }
+        if (canApprove && !propId.isEmpty()) {
+            HTMLElement footer = add(c, "footer", "");
+            HTMLElement retryBtn = add(footer, "md-filled-tonal-button", Labels.t("inbox.orgProv.retry", "프로비저닝 재시도"));
+            retryBtn.className = "org-provision-retry-btn";
+            retryBtn.addEventListener("click", ev -> {
+                String body = "{\"zone\":\"" + finalZone + "\",\"approved_version\":" + approvedVer + "}";
+                Host.provisionOrgProposal(propId, body, r -> {});
+            });
+        }
+    }
+
+    private void renderOrgProposal(JSONObject prop, String pid, boolean canApprove) {
+        String title = str(prop, "title");
+        if (title.isEmpty()) title = pid;
+        String state = str(prop, "state");
+        int ver = (int) num(prop, "version");
+        String badgeLabel = "needs_edit".equals(state)
+                ? Labels.t("inbox.orgProp.needsEdit", "편집 필요") + " · v" + ver
+                : Labels.t("inbox.orgProp.badge", "에이전트 구성 제안") + " · v" + ver;
+        String tone = "needs_edit".equals(state) ? "warn" : "active";
+        HTMLElement c = cardIn(root(), Labels.t("inbox.orgProp.badge", "에이전트 구성 제안"), title, badgeLabel, tone);
+        c.setAttribute("data-org-proposal-id", pid);
+        c.classList.add("org-proposal-card");
+
+        String rationale = str(prop, "rationale");
+        if (!rationale.isEmpty()) {
+            add(c, "p", rationale).className = "org-proposal-rationale";
+        }
+        List<JSONValue> alts = values(prop, "alternatives");
+        if (!alts.isEmpty()) {
+            HTMLElement altWrap = add(c, "div", "");
+            altWrap.className = "org-opt-alts";
+            for (JSONValue av : alts) {
+                JSONObject alt = av.isObject();
+                if (alt == null) continue;
+                HTMLElement ac = add(altWrap, "div", "");
+                ac.className = "org-opt-alt-card" + (bool(alt, "recommended") ? " is-recommended" : "");
+                add(ac, "strong", str(alt, "option"));
+                add(ac, "p", str(alt, "summary"));
+            }
+        }
+        List<String> evRefs = new ArrayList<>();
+        for (JSONValue rv : values(prop, "evidence_case_refs")) {
+            if (rv.isString() != null && !rv.isString().stringValue().isEmpty()) evRefs.add(rv.isString().stringValue());
+        }
+        if (!evRefs.isEmpty()) {
+            field(c, Labels.t("inbox.orgProp.evidenceCases", "근거 케이스"), String.join(", ", evRefs));
+        }
+        String addedCost = str(prop, "estimated_added_cost");
+        if (!addedCost.isEmpty()) {
+            field(c, Labels.t("inbox.orgProp.addedCost", "예상 추가 비용"), addedCost);
+        }
+
+        JSONObject cfg = obj(prop, "proposed_config");
+        if (cfg != null) {
+            JSONObject scope = obj(prop, "scope");
+            HTMLElement specGrid = (HTMLElement) DomGlobal.document.createElement("div");
+            specGrid.className = "org-proposal-spec-grid";
+            java.util.function.BiConsumer<String, String> addSpec = (label, val) -> {
+                String clean = val == null ? "" : val.trim();
+                if (clean.isEmpty()) return;
+                HTMLElement cell = add(specGrid, "div", "");
+                cell.className = "org-proposal-spec-item";
+                add(cell, "span", label);
+                add(cell, "strong", clean);
+            };
+            addSpec.accept(Labels.t("inbox.target_node", "대상 노드"), str(prop, "target_node"));
+            addSpec.accept(Labels.t("inbox.zone", "보안 구역"), str(scope, "zone"));
+            {
+                List<String> items = new ArrayList<>();
+                for (JSONValue item : values(cfg, "workspace_ids")) {
+                    if (item.isString() != null && !item.isString().stringValue().trim().isEmpty()) {
+                        items.add(item.isString().stringValue().trim());
+                    }
+                }
+                if (items.isEmpty() && scope != null) {
+                    String scopeWs = str(scope, "workspace_id").trim();
+                    if (!scopeWs.isEmpty()) items.add(scopeWs);
+                }
+                if (!items.isEmpty()) addSpec.accept(Labels.t("inbox.workspace_ids", "워크스페이스"), String.join(", ", items));
+            }
+            String repo = str(cfg, "repo_id").trim();
+            if (repo.isEmpty() && scope != null) {
+                List<JSONValue> repos = values(scope, "repo_ids");
+                if (repos.size() == 1 && repos.get(0).isString() != null) repo = repos.get(0).isString().stringValue().trim();
+            }
+            addSpec.accept(Labels.t("inbox.repo_id", "저장소"), repo);
+            addSpec.accept(Labels.t("inbox.area_key", "담당 영역"), str(cfg, "area_key"));
+            addSpec.accept(Labels.t("inbox.folder", "실행 폴더"), str(cfg, "folder"));
+            addSpec.accept(Labels.t("inbox.start_dir", "시작 위치"), str(cfg, "start_dir"));
+            if ("provision_seat".equals(str(prop, "action_kind"))) {
+                String template = str(cfg, "archetype_id").trim();
+                addSpec.accept(Labels.t("inbox.archetype_id", "권한 템플릿"), template.isEmpty() ? "backend-dev" : template);
+                List<String> namespaces = new ArrayList<>();
+                for (JSONValue item : values(cfg, "allowed_namespaces")) {
+                    if (item.isString() != null && !item.isString().stringValue().trim().isEmpty()) {
+                        namespaces.add(item.isString().stringValue().trim());
+                    }
+                }
+                if (!namespaces.isEmpty()) {
+                    addSpec.accept(Labels.t("inbox.namespace", "허용 경로"), String.join(", ", namespaces));
+                } else {
+                    String seatIdVal = str(cfg, "seat_id").trim();
+                    if (!seatIdVal.isEmpty()) {
+                        addSpec.accept(Labels.t("inbox.namespace", "허용 경로"), "services/" + seatIdVal + "/**");
+                    }
+                }
+            }
+            addSpec.accept(Labels.t("inbox.delegate", "하네스"), str(cfg, "delegate"));
+            addSpec.accept(Labels.t("inbox.model", "모델"), str(cfg, "model"));
+            {
+                List<String> items = new ArrayList<>();
+                for (JSONValue item : values(cfg, "reference_cases")) {
+                    if (item.isString() != null && !item.isString().stringValue().trim().isEmpty()) {
+                        items.add(item.isString().stringValue().trim());
+                    }
+                }
+                if (!items.isEmpty()) addSpec.accept(Labels.t("inbox.reference_cases", "참조 케이스"), String.join(", ", items));
+            }
+            {
+                List<String> items = new ArrayList<>();
+                for (JSONValue item : values(cfg, "reference_artifacts")) {
+                    if (item.isString() != null && !item.isString().stringValue().trim().isEmpty()) {
+                        items.add(item.isString().stringValue().trim());
+                    }
+                }
+                if (!items.isEmpty()) addSpec.accept(Labels.t("inbox.reference_artifacts", "참조 문서"), String.join(", ", items));
+            }
+            if (specGrid.childElementCount > 0) {
+                c.appendChild(specGrid);
+            }
+        }
+
+        HTMLDetailsElement det = (HTMLDetailsElement) DomGlobal.document.createElement("details");
+        det.className = "org-proposal-details";
+        if (canApprove || "needs_edit".equals(state)) det.open = true;
+        add(det, "summary", Labels.t("inbox.orgProp.details", "적용 전후 역할표 및 구성 변경안 상세"));
+        if (cfg != null) {
+            for (JSONValue rv : values(cfg, "updated_existing_roles")) {
+                JSONObject rd = rv.isObject();
+                if (rd == null) continue;
+                HTMLElement row = add(det, "div", "");
+                row.className = "org-role-delta";
+                add(row, "strong", str(rd, "seat_id"));
+                add(row, "div", Labels.t("inbox.orgProp.roleBefore", "변경 전 R&R") + ": " + str(rd, "before"));
+                add(row, "div", Labels.t("inbox.orgProp.roleAfter", "변경 후 R&R") + ": " + str(rd, "after"));
+            }
+            HTMLElement editForm = add(det, "div", "");
+            editForm.className = "org-proposal-edit-form";
+            HTMLElement seatIdIn = add(editForm, "md-outlined-text-field", "");
+            seatIdIn.className = "org-edit-seat-id";
+            seatIdIn.setAttribute("label", Labels.t("inbox.orgProp.editSeatId", "에이전트 ID"));
+            setFieldValue(seatIdIn, str(cfg, "seat_id"));
+            HTMLElement epIn = add(editForm, "md-outlined-text-field", "");
+            epIn.className = "org-edit-endpoint";
+            epIn.setAttribute("label", Labels.t("inbox.orgProp.editEndpoint", "엔드포인트 프로필"));
+            setFieldValue(epIn, str(cfg, "endpoint_profile"));
+            HTMLElement respIn = add(editForm, "md-outlined-text-field", "");
+            respIn.className = "org-edit-responsibility";
+            respIn.setAttribute("label", Labels.t("inbox.orgProp.editResponsibility", "담당 업무 (R&R)"));
+            setFieldValue(respIn, str(cfg, "responsibility"));
+            HTMLElement instIn = add(editForm, "md-outlined-text-field", "");
+            instIn.className = "org-edit-instructions";
+            instIn.setAttribute("label", Labels.t("inbox.orgProp.editInstructions", "행동 지침"));
+            setFieldValue(instIn, str(cfg, "instructions"));
+            HTMLElement saveBtn = add(editForm, "md-filled-tonal-button", Labels.t("inbox.orgProp.saveEdit", "구성 수정 저장"));
+            saveBtn.className = "org-proposal-save-edit-btn";
+            saveBtn.addEventListener("click", ev -> {
+                cfg.put("seat_id", new com.google.gwt.json.client.JSONString(fieldValue(seatIdIn).trim()));
+                cfg.put("endpoint_profile", new com.google.gwt.json.client.JSONString(fieldValue(epIn).trim()));
+                cfg.put("responsibility", new com.google.gwt.json.client.JSONString(fieldValue(respIn).trim()));
+                cfg.put("instructions", new com.google.gwt.json.client.JSONString(fieldValue(instIn).trim()));
+                prop.put("proposed_config", cfg);
+                Host.submitOrgProposal(prop.toString(), r -> {});
+            });
+        }
+        c.appendChild(det);
+
+        HTMLElement footer = add(c, "footer", "");
+        String cfgHash = str(prop, "config_hash");
+        String targetNode = str(prop, "target_node");
+        String propZone = str(obj(prop, "scope"), "zone");
+        if (propZone.isEmpty()) propZone = "secure";
+        final String finalZone = propZone;
+
+        if (canApprove) {
+            HTMLElement approveBtn = add(footer, "md-filled-button", Labels.t("inbox.orgProp.approve", "생성/변경 승인"));
+            approveBtn.className = "org-proposal-approve-btn";
+            if ("needs_edit".equals(state)) {
+                approveBtn.setAttribute("disabled", "");
+            }
+            approveBtn.addEventListener("click", ev -> {
+                String body = "{\"zone\":\"" + finalZone + "\",\"action\":\"approve\",\"expected_version\":" + ver
+                        + ",\"expected_config_hash\":\"" + cfgHash + "\",\"target_node\":\"" + targetNode + "\"}";
+                Host.decideOrgProposal(pid, body, r -> {});
+            });
+        }
+
+        HTMLElement deferBtn = add(footer, "md-outlined-button", Labels.t("inbox.orgProp.defer", "보류"));
+        deferBtn.className = "org-proposal-defer-btn";
+        deferBtn.addEventListener("click", ev -> {
+            String body = "{\"zone\":\"" + finalZone + "\",\"action\":\"defer\",\"expected_version\":" + ver + "}";
+            Host.decideOrgProposal(pid, body, r -> {});
+        });
+
+        HTMLElement rejectBtn = add(footer, "md-text-button", Labels.t("inbox.orgProp.reject", "기각"));
+        rejectBtn.className = "org-proposal-reject-btn";
+        rejectBtn.addEventListener("click", ev -> {
+            String body = "{\"zone\":\"" + finalZone + "\",\"action\":\"reject\",\"expected_version\":" + ver + "}";
+            Host.decideOrgProposal(pid, body, r -> {});
+        });
     }
 
     private void renderHandoff(JSONObject job, String hKey) {

@@ -403,6 +403,7 @@ func WireExecution(svc *app.Service, opts Options, cfg *config.Config) error {
 	opts.workerChanged = svc.SetResidentSession
 	opts.workerStateChanged = svc.SetResidentDirectoryState
 	delegates := BuildDelegates(opts, cfg, primary, extra)
+	wireMagiStats(svc, opts, cfg)
 	svc.WithExecutionEngine(cells, runners, delegates)
 	return nil
 }
@@ -422,6 +423,7 @@ func WireWebConsult(svc *app.Service, opts Options, cfg *config.Config) error {
 	opts.workerChanged = svc.SetResidentSession
 	opts.workerStateChanged = svc.SetResidentDirectoryState
 	delegates := BuildDelegates(opts, cfg, primary, extra)
+	wireMagiStats(svc, opts, cfg)
 	svc.WithExecutionEngine(nil, nil, delegates)
 	if cells, _, _, cErr := BuildCellProvider(opts, cfg); cErr == nil && cells != nil {
 		svc.WithConsultCells(cells)
@@ -445,4 +447,17 @@ func findGitTopOrDir(start string) string {
 		}
 		cur = parent
 	}
+}
+
+func wireMagiStats(svc *app.Service, opts Options, cfg *config.Config) {
+	if opts.StateDir == "" {
+		return
+	}
+	if cfg != nil {
+		dp := cfg.Delegates["magi"]
+		if strings.EqualFold(strings.TrimSpace(dp.Protocol), "a2a") || strings.TrimSpace(dp.A2AURL) != "" {
+			return
+		}
+	}
+	svc.WithSpecializedSessionStatsProvider(delegate.MagiStats{StateRoot: opts.StateDir})
 }

@@ -78,6 +78,72 @@ func SanitizeAntigravityKeyringSecret(raw string) (sanitizedSecret string, acces
 	return encoded, tokStr, parsedExp, nil
 }
 
+// A unified sign-in supersedes legacy credentials, which may belong to another account.
+// Only the coordinator reads this marker. The child uses its own isolated keychain.
+func antigravityKeychainAccount(home string) string {
+	if runtime.GOOS == "darwin" {
+		if info, err := os.Lstat(filepath.Join(home, ".gemini", "antigravity-unified-session")); err == nil && info.Mode().IsRegular() {
+			return "antigravity-unified"
+		}
+	}
+	return "antigravity"
+}
+
+// Keep the sandbox marker in sync with the sanitized credential on every launch,
+// including when a persistent session switches back to a legacy login.
+func stageAgyAccount(home, sanitized string) (string, error) {
+	raw, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(sanitized, goKeyringBase64Prefix))
+	if err != nil {
+		return "", err
+	}
+	var meta struct {
+		Unified bool `json:"unified"`
+	}
+	if err = json.Unmarshal(raw, &meta); err != nil {
+		return "", err
+	}
+	root, err := os.OpenRoot(home)
+	if err != nil {
+		return "", err
+	}
+	defer root.Close()
+	const marker = ".gemini/antigravity-unified-session"
+	if err = root.Remove(marker); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	if !meta.Unified {
+		return "antigravity", nil
+	}
+	f, err := root.OpenFile(marker, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return "", err
+	}
+	return "antigravity-unified", f.Close()
+}
+
+// ACP 1.5.30 treats a missing refresh field as signed out in unified mode.
+// Never delegate renewal: this constant has no authority. NERV rotates the worker.
+func unifiedAccessOnly(clean string) (string, error) {
+	b, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(clean, goKeyringBase64Prefix))
+	if err != nil {
+		return "", err
+	}
+	var fields map[string]any
+	if err = json.Unmarshal(b, &fields); err != nil {
+		return "", err
+	}
+	tok, ok := fields["token"].(map[string]any)
+	if !ok {
+		return "", errors.New("missing unified token")
+	}
+	tok["refresh_token"] = "unavailable"
+	b, err = json.Marshal(fields)
+	if err != nil {
+		return "", err
+	}
+	return goKeyringBase64Prefix + base64.StdEncoding.EncodeToString(b), nil
+}
+
 func fetchHostAntigravityKeyringSecret(ctx context.Context) (string, error) {
 	hostHome, err := os.UserHomeDir()
 	if err != nil || strings.TrimSpace(hostHome) == "" {
@@ -85,10 +151,13 @@ func fetchHostAntigravityKeyringSecret(ctx context.Context) (string, error) {
 	}
 	tokenFile := filepath.Join(hostHome, ".gemini", "antigravity-cli", "antigravity-oauth-token")
 	readOnce := func() (string, error) {
+		account := antigravityKeychainAccount(hostHome)
 		// agy 1.5.30+ stores OAuth credentials in ~/.gemini/antigravity-cli/antigravity-oauth-token.
-		if rawBytes, fErr := os.ReadFile(tokenFile); fErr == nil {
-			if trimmed := strings.TrimSpace(string(rawBytes)); trimmed != "" {
-				return trimmed, nil
+		if account == "antigravity" {
+			if rawBytes, fErr := os.ReadFile(tokenFile); fErr == nil {
+				if trimmed := strings.TrimSpace(string(rawBytes)); trimmed != "" {
+					return trimmed, nil
+				}
 			}
 		}
 		if runtime.GOOS != "darwin" {
@@ -100,7 +169,7 @@ func fetchHostAntigravityKeyringSecret(ctx context.Context) (string, error) {
 		}
 		qCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
-		cmd := exec.CommandContext(qCtx, secBin, "find-generic-password", "-s", "gemini", "-a", "antigravity", "-w")
+		cmd := exec.CommandContext(qCtx, secBin, "find-generic-password", "-s", "gemini", "-a", account, "-w")
 		cmd.Env = []string{
 			"HOME=" + hostHome,
 			"PATH=/usr/bin:/bin:/usr/sbin:/sbin",
@@ -300,6 +369,16 @@ func stageEphemeralAntigravityOAuthWithMode(
 		}
 	}
 
+	account, err := stageAgyAccount(realHome, sanitizedSecret)
+	if err != nil {
+		return "", settingsPath, fmt.Errorf("stage antigravity login mode: %w", err)
+	}
+	if account == "antigravity-unified" {
+		sanitizedSecret, err = unifiedAccessOnly(sanitizedSecret)
+		if err != nil {
+			return "", settingsPath, err
+		}
+	}
 	kcDir := filepath.Join(realHome, "Library", "Keychains")
 	if mkErr := os.MkdirAll(kcDir, 0o700); mkErr != nil {
 		return "", settingsPath, mkErr
@@ -317,7 +396,7 @@ func stageEphemeralAntigravityOAuthWithMode(
 			quoteSecurityBatchArg(kcPath),
 		)
 	}
-	fmt.Fprintf(&batch, "add-generic-password -U -s gemini -a antigravity -w %s %s\n",
+	fmt.Fprintf(&batch, "add-generic-password -U -s gemini -a %s -w %s %s\n", account,
 		quoteSecurityBatchArg(sanitizedSecret),
 		quoteSecurityBatchArg(kcPath),
 	)

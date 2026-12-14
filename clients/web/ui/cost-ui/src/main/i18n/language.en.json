@@ -31,5 +31,14 @@
   "cost.s029": "Verification passed",
   "cost.s030": "Time & cost budget usage by release",
   "cost.s031": " releases",
-  "cost.caseCount": "{0} cases"
+  "cost.caseCount": "{0} cases",
+  "cost.orgImpactTitle": "Before/after agent org change cost efficiency",
+  "cost.orgImpactOpenSeats": "View full evaluation in Agents",
+  "cost.orgImpactCostPerCase": "Cost per completed case (before → after)",
+  "cost.orgImpactTokensPerCase": "Tokens per completed case (before → after)",
+  "cost.orgImpactSamples": "Comparable samples (before / after)",
+  "cost.orgImpactConfounders": "Confounder warnings",
+  "cost.orgImpactEmpty": "No completed agent provisioning yet to compare before/after cost efficiency.",
+  "cost.orgImpactReview": "Review keep or reassign",
+  "cost.orgImpactImproved": "Efficiency improved"
 }
