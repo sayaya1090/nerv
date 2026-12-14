@@ -38,6 +38,11 @@ const (
 	ReleaseDocPublished     Type = "release.doc_published"
 	ReleasePRMerged         Type = "release.pr_merged"
 	RuntimeConfigured       Type = "runtime.configured"
+	OrgProposalCreated      Type = "org.proposal.created"
+	OrgProposalRevised      Type = "org.proposal.revised"
+	OrgProposalApproved     Type = "org.proposal.approved"
+	OrgProposalDeferred     Type = "org.proposal.deferred"
+	OrgProposalRejected     Type = "org.proposal.rejected"
 )
 
 // Case ledger fact event vocabulary (must match docs/CONTRACTS.md §1.2).
@@ -75,6 +80,7 @@ func GlobalFactTypes() []Type {
 		FeedbackRecorded, IssueOpened, IssueUpdated, IssueHandlingSet,
 		ReleasePlanned, ReleaseTestUpdated, ReleaseDeployed, ReleaseRolledBack, ReleaseDocPublished, ReleasePRMerged,
 		RuntimeConfigured,
+		OrgProposalCreated, OrgProposalRevised, OrgProposalApproved, OrgProposalDeferred, OrgProposalRejected,
 	}
 }
 

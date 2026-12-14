@@ -2876,6 +2876,64 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       }
     }
   }
+  async function diagnoseOrgOptimization(bodyJson, onDone) {
+    const current = epoch;
+    try {
+      const res = await request("/api/org-optimization/diagnose", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: String(bodyJson || "{}")
+      });
+      if (current === epoch && typeof onDone === "function") {
+        onDone(JSON.stringify(res || {}));
+      }
+    } catch (err) {
+      if (current === epoch) {
+        fail(err);
+        if (typeof onDone === "function") onDone("{}");
+      }
+    }
+  }
+  async function submitOrgProposal(bodyJson, onDone) {
+    const current = epoch;
+    try {
+      const res = await request("/api/org-optimization/proposals", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: String(bodyJson || "{}")
+      });
+      if (current === epoch) {
+        showToast(res?.title || res?.proposal_id || "OK", {level: "success", timeout: 4000});
+        if (typeof onDone === "function") onDone(JSON.stringify(res || {}));
+      }
+    } catch (err) {
+      if (current === epoch) {
+        fail(err);
+        if (typeof onDone === "function") onDone("{}");
+      }
+    }
+  }
+  async function decideOrgProposal(proposalId, bodyJson, onDone) {
+    const pid = encodeURIComponent(String(proposalId || "").trim());
+    if (!pid) return;
+    const current = epoch;
+    try {
+      const res = await request(`/api/org-optimization/proposals/${pid}/decide`, {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: String(bodyJson || "{}")
+      });
+      if (current === epoch) {
+        if (typeof onDone === "function") onDone(JSON.stringify(res || {}));
+        refresh(true);
+      }
+    } catch (err) {
+      if (current === epoch) {
+        fail(err);
+        if (typeof onDone === "function") onDone("{}");
+      }
+    }
+  }
   async function inspectSeatFolder(path, callback) {
     try {
       const data = await request("/api/seat-folder?path=" + encodeURIComponent(path));
@@ -7521,7 +7579,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     attachCaseDoc, requestDeclassify,
     proposeRelease, planRelease, updateReleasePlan, loadConnectorCI, updateReleaseMilestone, setMilestoneOwner, saveMilestoneChecklist, updateMilestoneMeta, uploadMilestoneAttachment, requestReleaseDeploy, requestMilestoneWaive,
     saveProject, deleteProject, validateProject,
-    inspectSeatFolder, provisionSeat, saveTeamRoles, saveJudge, diagnoseRoleGaps, switchSeat, deleteSeat, loadSeatSessionTranscript, searchSeatSessions, dreamSeat,
+    inspectSeatFolder, provisionSeat, saveTeamRoles, saveJudge, diagnoseRoleGaps, diagnoseOrgOptimization, submitOrgProposal, decideOrgProposal, switchSeat, deleteSeat, loadSeatSessionTranscript, searchSeatSessions, dreamSeat,
     runSchedulerJob, saveSettings, runDoctor,
     steerCase, openCaseSteer, consumeSteerFocusCase,
     triageIssues, proposeIssues, syncWorkspaceIssues, closeIssue, askSeat,

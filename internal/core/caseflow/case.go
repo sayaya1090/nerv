@@ -289,6 +289,7 @@ type CasePullRequest struct {
 	HeadBranch string `json:"head_branch,omitempty"`
 	BaseBranch string `json:"base_branch,omitempty"`
 	HeadSHA    string `json:"head_sha,omitempty"`
+	MergeSHA   string `json:"merge_sha,omitempty"`
 	Title      string `json:"title,omitempty"`
 }
 
