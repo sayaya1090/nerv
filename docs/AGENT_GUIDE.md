@@ -135,3 +135,10 @@
   - **시간 초과·중단 시 자동 체크포인트 (`CASE-166`)**: 자율 수행 중 시간 예산 초과·중단·실패가 발생해도 NERV가 작업트리의 미커밋 변경을 자동으로 체크포인트(`ledger.CellCheckpoint`)로 저장하며, 미통합 체크포인트가 남아 있는 상태에서는 변경 없음 `verified` 처리를 차단하고 통합/PR 경로를 강제합니다.
   - **Magi 샌드박스 `disabled_tools` 자동 주입 (`CASE-168`)**: Magi 하네스 실행 시 `.magi-cfg/config.toml`에 `todowrite`·`schedule`·`label`·`mermaid`(읽기 전용 시 쓰기 툴, `secure` 구역 시 `webfetch`/`websearch` 추가)가 자동 비활성화되므로, 작업 목록 관리는 항상 NERV MCP `update_todos`를 사용합니다.
   - **통합 실시간 스트림 마커 (`CASE-170`, `171`, `174`, `175`, `176`, `177`, `179`)**: 5개 하네스(Magi·Claude·Codex·OpenCode·AGY)의 출력은 `[compaction:start|done]`, `[subagent:start|done|fail]`, `[thinking]`, `[tool:fail]`, `[tool] <name> | <json>`(2,048B 파라미터 보존, Magi `tool.started` 중복 억제) 및 스텝별 실시간 컨텍스트 사용량으로 정규화되어 에이전트 독과 케이스 타임라인에 즉시 반영됩니다.
+
+### 에이전트 구성 최적화 (결합도 관측 · 3대안 진단 · 승인 프로비저닝 · 전후 효과 평가)
+`docs/ORG_OPTIMIZATION.md` 기준의 4단계 파이프라인을 통해 에이전트 팀 구성 개선을 제안·검증·평가합니다:
+- **결합도·부하 관측 (`GET /api/telemetry/org-coupling`)**: LLM 호출 0회의 결정론적 집계로 모듈 경계(`module_boundaries`, 최장 경로 일치)별 비대칭 동시 변경률, 핸드오프 왕복, 대기 시간·토큰·비용을 조회합니다.
+- **3대안 진단·제안 (`POST /api/org-optimization/diagnose`, `GET/POST /api/org-optimization/proposals`, `/inbox`)**: 현행 유지·기존 좌석 복수 세션(`multi_session`)·독립 좌석 생성 3대안을 비교해 구역 전역 원장(`org.proposal.*`)에 저장하고, `/seats`에서 진단을 실행하며 `/inbox`에서 구성 편집·승인·보류·기각을 처리합니다.
+- **로컬 프로비저닝·크래시 복구 (`POST /api/org-optimization/proposals/{proposalID}/provision`, `org.provision.*`)**: 노드 관리자 승인 버전에 결합해 사전 검사 → 예약·등록 → 배정·역할 반영 → 초기화·활성화 4단계를 멱등 실행하며, 원격 노드 직접 등록은 거부합니다.
+- **적용 전후 효과 평가 (`GET /api/telemetry/org-impact`)**: 완료된 프로비저닝(`org.provision.completed`) 기준 시각 전후의 평균 실행 대기, 완료당 비용·토큰, 재작업률, 경계 간 왕복, 운영자 개입을 비교(결측치 `null` 유지)하고 모델·물량·표본 교란 요인을 표시합니다. 효과가 불명확하거나 악화되면 `review_keep_or_reassign`을 권고하며, `/seats` 상세 평가 패널과 `/cost` 비용 효율 요약에서 동일 집계 결과를 확인할 수 있습니다. 하네스가 `SpecializedSessionStatsProvider`를 지원하면 허용된 요약 메타데이터만 선택적으로 포함합니다.

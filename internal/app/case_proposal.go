@@ -408,7 +408,16 @@ func (s *Service) pickDefaultSeatForCaseInWorkspace(ctx context.Context, workspa
 	if err != nil || len(allSeats) == 0 {
 		return "", err
 	}
-	seats := allSeats
+	activeSeats := make(map[string]archetype.Seat, len(allSeats))
+	for sid, st := range allSeats {
+		if !s.IsSeatProvisionIncomplete(ctx, st.Zone, sid) {
+			activeSeats[sid] = st
+		}
+	}
+	if len(activeSeats) == 0 {
+		return "", nil
+	}
+	seats := activeSeats
 	if wsID := strings.TrimSpace(workspaceID); wsID != "" {
 		ws, ok := s.Workspace(wsID)
 		if !ok || len(ws.Seats) == 0 {
@@ -416,7 +425,7 @@ func (s *Service) pickDefaultSeatForCaseInWorkspace(ctx context.Context, workspa
 		}
 		filtered := make(map[string]archetype.Seat, len(ws.Seats))
 		for _, sid := range ws.Seats {
-			if st, exists := allSeats[sid]; exists && st.Zone == z {
+			if st, exists := activeSeats[sid]; exists && st.Zone == z {
 				filtered[sid] = st
 			}
 		}

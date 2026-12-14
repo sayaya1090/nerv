@@ -60,6 +60,16 @@
 | | `release.doc_published` | 대상 문서 구역 원장 (`entity_kind: "release"`, `entity_id`, `provider`: `obsidian`\|`confluence`, `source_name`, `doc_id`, `version`, `url`, `rel_path`, `sha256`, `authority: "release_notes_draft"`, `preserved_existing`) |
 | | `release.pr_merged` | `release_id`, `case_id`, `connector`, `repo`, `pr_number`, `pr_url`, `merge_method`, `merge_sha`, `merged` (릴리즈 준비 단계에서 포함 케이스 PR을 머지하고 감사 기록을 남김) |
 | **런타임 구성 감사** | `runtime.configured` | **`secure` 전역 원장** (`deployment_tier`, `config_sha256`, `scheduler_enabled`, `changed_sections[]` — 웹 설정 저장 감사 기록) |
+| **에이전트 조직 최적화 제안** | `org.proposal.created` | 해당 구역 전역 원장 (`proposal_id`, `version: 1`, `scope`, `snapshot_id`, `action_kind`, `alternatives[]`, `proposed_config`, `config_hash`, `target_node`) |
+| | `org.proposal.revised` | 해당 구역 전역 원장 (`proposal_id`, `version`, `snapshot_id`, `proposed_config`, `config_hash`, `state`) |
+| | `org.proposal.approved` | 해당 구역 전역 원장 (`proposal_id`, `approved_by`, `approved_at`, `approved_version`, `approved_hash`, `target_node`) |
+| | `org.proposal.deferred` | 해당 구역 전역 원장 (`proposal_id`, `defer_until`, `decision_reason`) |
+| | `org.proposal.rejected` | 해당 구역 전역 원장 (`proposal_id`, `decision_reason`) |
+| **에이전트 조직 프로비저닝** | `org.provision.started` | 해당 구역 전역 원장 (`provision_id`, `proposal_id`, `approved_version`, `approved_hash`, `target_node`, `correlation_id`, `owner_instance_id`, `lease_until` — `AppendGlobalIfSeq` CAS 선점 및 실행권 lease) |
+| | `org.provision.step_started` | 해당 구역 전역 원장 (`provision_id`, `step`, `idempotency_key`) |
+| | `org.provision.step_completed` | 해당 구역 전역 원장 (`provision_id`, `step`, `idempotency_key`, `evidence`) |
+| | `org.provision.failed` | 해당 구역 전역 원장 (`provision_id`, `step`, `error`, `applied_changes[]`, `recoverable`) |
+| | `org.provision.completed` | 해당 구역 전역 원장 (`provision_id`, `proposal_id`, `seat_id`, `workspace_ids[]`, `repo_id`, `area_key`, `applied_at`, `team_roles_revision`, `notified_once`) |
 
 ### 1.2 케이스 원장(`cases/<id>/events.jsonl`) 확정 사실 이벤트
 

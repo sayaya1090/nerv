@@ -1445,6 +1445,9 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 	if !exists || (readerZone == zone.Open && st.Zone != zone.Open) {
 		return SeatInquiry{}, fmt.Errorf("seat %q is not provisioned", cleanSeatID)
 	}
+	if s.IsSeatProvisionIncomplete(ctx, st.Zone, cleanSeatID) {
+		return SeatInquiry{}, fmt.Errorf("%w: %s", ErrSeatProvisionIncomplete, cleanSeatID)
+	}
 	if project != "" && (st.RepoID != project || st.Zone != readerZone) {
 		return SeatInquiry{}, errors.New("remote seat scope changed")
 	}
