@@ -159,12 +159,19 @@ auto_propose_cases = true
 path = "../team-vault"
 zone = "secure"
 
-# 다중 저장소(Polyrepo) MSA 환경일 때 서비스별 Git 루트 등록 (선택)
+# 다중 저장소(Polyrepo) MSA 환경일 때 서비스별 Git 루트 및 모듈 경계 등록 (선택)
 [repos.orders]
 path = "../orders-service"
+module_boundaries = ["internal/app", "internal/adapter", "internal/adapter/web"]
 
 [repos.payments]
 path = "../payments-service"
+
+# 선택: 에이전트 구성 최적화 관측·진단 정책 (기본값: window_days=30, min_samples=10, defer_cooldown_days=14; 0일 명시 지정 지원)
+[org_optimization]
+window_days = 30
+min_samples = 10
+defer_cooldown_days = 14
 ```
 
 ---
@@ -307,3 +314,19 @@ output_tokens = 4096
   - 5개 하네스의 컨텍스트 압축(`[compaction:start|done]`, `ActiveRunInfo.Compacting`), 서브에이전트(`[subagent:start|done|fail]`), 추론(`[thinking]`), 도구 실패(`[tool:fail]`), 2,048B 툴콜 파라미터(시크릿 마스킹 포함, Magi `tool.started` 중복 억제)와 스텝별 실시간 사용량(`liveUsageTracker`)이 턴 도중 실시간 도크와 케이스 타임라인에 반영됩니다.
 - **릴리즈 스테이지 카드 무깜빡임 캐시 운용 (`CASE-178`)**:
   - `invalidateReleaseExternalCache`는 캐시 삭제 대신 만료 표시(`FetchedAt = time.Time{}`)로 stale-while-revalidate를 유지하고, `watchReleaseTests`는 최신 CI 리포트를 `updateReleaseExternalCIReport`로 인플레이스 반영하므로 `nerv-staging` 등 릴리즈 스테이지 카드가 `대기 ↔ 통과`로 깜빡이지 않습니다.
+
+---
+
+## 11. 에이전트 구성 최적화, 크래시 복구 프로비저닝 및 원격 노드 페어링 (`v0.10.24`~`v0.10.30`)
+
+- **에이전트 구성 최적화 관측·진단·효과 평가 및 MAGI 전문 세션 통계 (`CASE-209`~`213`, `219`)**:
+  - `[repos.<id>].module_boundaries`와 `[org_optimization]`(`window_days`, `min_samples`, `defer_cooldown_days` — `0`일 명시적 지원) 정책을 기준으로 결합도·부하 관측(`GET /api/telemetry/org-coupling`), 3대안 비교 진단·전역 원장 제안(`org.proposal.*`), 동일 업무 영역(`repo_id`, `area_key`) 기준 적용 전후 효과 평가(`GET /api/telemetry/org-impact`)를 수행합니다.
+  - MAGI 하네스 실행 시 전문 세션 통계 활성화 환경변수와 `wireMagiStats()`를 연동해 허용된 요약 메타데이터(영역별 재사용 횟수 등)만 진단·효과 평가에 반영하며, 원본 대화·인증 정보·KV 캐시는 절대 수집하거나 노출하지 않습니다.
+- **전역 원장 기반 4단계 크래시 복구 프로비저닝 및 주기적 자동 복구 (`CASE-211`, `213`, `219`)**:
+  - 수신함에서 노드 관리자가 신규 좌석 제안을 승인하면 서버가 `global.jsonl`의 `org.proposal.approved` 원장 스냅샷을 직접 복원·검증해 로컬 4단계 멱등 프로비저닝(`preflight` → `reserve_register` → `assign_roles` → `init_activate`)을 실행합니다(`org.provision.*`, 원격 노드 직접 등록은 거부).
+  - 각 단계는 `AppendGlobalIfSeq` CAS로 실행권(`owner_instance_id`, `lease_until`)을 선점·갱신하고 백그라운드 하트비트로 유지하며, 실행권 상실 시 즉시 작업을 중단하고 원장 기록을 차단합니다. 또한 `init_activate` 완료 전 좌석은 대화·케이스 배정·동료 목록에서 Fail-Closed로 차단되며, `nerv-web`은 기동 시 1회 및 주기적 백그라운드 복구 루프를 통해 장애로 중단되었거나 승인 직후 미시작된 프로비저닝을 자동 복구합니다. 워크스페이스 좌석 배정은 `nerv.toml`에 원자적으로 영속화됩니다.
+- **1회용 초대 키 원격 노드 양방향 자동 페어링 및 워크스페이스 스코프 핸드오프 (`CASE-214`, `216`, `218`)**:
+  - `--node-catalog` 활성 노드에서는 `nodes.json`을 수동 편집하지 않고 `/settings`에서 노드 관리자가 1회용 단기 초대 키(`nerv-peer-v1:...`, 10분 TTL·1회 소진)를 발급(`POST /api/peers/invite`)하고 상대 노드에서 등록(`POST /api/peers/register` → 핀 검증된 `POST /api/peers/pair`)하면 양방향 mTLS 신뢰가 `nodes.json`과 런타임 카탈로그에 즉시 반영됩니다(상대 측에 스코프 워크스페이스가 없을 때는 명시적 `create_workspace` 선택 시에만 생성).
+  - 원격 핸드오프 스코프는 저장소 ID(`repo_id`)뿐 아니라 소속 워크스페이스 ID까지 지원해 비저장소 일반 폴더 에이전트도 동일 워크스페이스 범위에서 원격 협업할 수 있으며, 에이전트별 원격 공개는 기본 비공개(Fail-Closed)로 `/seats` 토글에서 제어합니다. 원격 핸드오프 수신함(`/inbox`, `/api/remote-handoffs`)은 개별 `ManagedSeats` 담당자 외에 해당 구역의 노드 관리자(`privSecureManager` / `admin`)도 조회·승인할 수 있습니다.
+- **릴리즈 `agent_auto` 자동 검증 마일스톤 및 Gemini 통합 로그인 (`CASE-206`, `219`)**:
+  - 릴리즈 스테이지에 `agent_auto` 테스트 마일스톤을 배치하면 지정 좌석이 검증 전용 케이스를 자동 수행·판정하며, 해당 검증 케이스는 차기 릴리즈 계획 후보에서 자동 제외됩니다. AGY/Gemini 하네스는 통합 OAuth 로그인 경로(`agy_oauth.go`)를 지원합니다.
