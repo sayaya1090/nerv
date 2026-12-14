@@ -164,6 +164,11 @@ func main() {
 			fmt.Fprintf(os.Stderr, "nerv-web: %v\n", rErr)
 			os.Exit(1)
 		}
+		svc.WithRepoModuleBoundaries(cfg.RepoModuleBoundaries).WithOrgOptimizationPolicy(app.OrgOptimizationPolicy{
+			WindowDays:        cfg.OrgOptimization.WindowDays,
+			MinSamples:        cfg.OrgOptimization.MinSamples,
+			DeferCooldownDays: cfg.OrgOptimization.DeferCooldownDays,
+		})
 		if *disableDelegates {
 			if wErr := engine.WireConnectors(svc, cfg, allowLoopback); wErr != nil {
 				fmt.Fprintf(os.Stderr, "nerv-web: wire connectors: %v\n", wErr)
