@@ -804,6 +804,49 @@ public class Seats implements EntryPoint {
 
         final HTMLDetailsElement[] editBoxRef = new HTMLDetailsElement[]{null};
         if (canManage) {
+            List<JSONValue> cfgPeers = values(payload, "configured_peers");
+            if (!cfgPeers.isEmpty()) {
+                HTMLElement pubBar = add(c, "div", "");
+                pubBar.className = "seat-remote-publish-bar";
+                add(pubBar, "span", Labels.t("seats.remotePublishTitle", "원격 노드 공개")).className = "seat-remote-publish-label";
+                HTMLElement chipSet = add(pubBar, "md-chip-set", "");
+                for (JSONValue pv : cfgPeers) {
+                    JSONObject p = pv == null ? null : pv.isObject();
+                    if (p == null) continue;
+                    String peerId = str(p, "id");
+                    if (peerId.isEmpty()) continue;
+                    boolean isPublished = false;
+                    for (JSONValue pubV : values(p, "publish")) {
+                        JSONObject pubO = pubV == null ? null : pubV.isObject();
+                        if (pubO != null && seatId.equals(str(pubO, "seat"))) {
+                            isPublished = true;
+                            break;
+                        }
+                    }
+                    HTMLElement chip = add(chipSet, "md-filter-chip", "");
+                    chip.className = "seat-remote-publish-chip";
+                    chip.setAttribute("data-peer-id", peerId);
+                    chip.setAttribute("label", peerId + " · " + (isPublished
+                            ? Labels.t("seats.remotePublished", "원격 공개 중")
+                            : Labels.t("seats.remotePrivate", "로컬 전용 (비공개)")));
+                    if (isPublished) {
+                        chip.setAttribute("selected", "");
+                        Js.asPropertyMap(chip).set("selected", true);
+                    }
+                    final boolean curPublished = isPublished;
+                    final String roleForPub = curResp.isEmpty() ? seatId : curResp;
+                    chip.addEventListener("click", evt -> {
+                        JSONObject bodyObj = new JSONObject();
+                        JSONObject tog = new JSONObject();
+                        tog.put("seat", new com.google.gwt.json.client.JSONString(seatId));
+                        tog.put("enabled", com.google.gwt.json.client.JSONBoolean.getInstance(!curPublished));
+                        tog.put("role", new com.google.gwt.json.client.JSONString(roleForPub));
+                        tog.put("handoff", com.google.gwt.json.client.JSONBoolean.getInstance(true));
+                        bodyObj.put("toggle_seat", tog);
+                        Host.updatePeerPublish(peerId, bodyObj.toString(), rj -> {});
+                    });
+                }
+            }
             boolean autoOpenEdit = inDetail && seatId.equals(pendingEditSeatId);
             if (autoOpenEdit) pendingEditSeatId = "";
             editBoxRef[0] = renderSeatSwitchBox(c, payload, seatId, archId, seatZone, str(row, "delegate"), str(row, "endpoint_profile"), str(row, "model"), str(row, "repo_id"), String.join(", ", curNamespaces), str(row, "folder"), str(row, "start_dir"), curResp, curInst, seatReqCaps, autoOpenEdit);
