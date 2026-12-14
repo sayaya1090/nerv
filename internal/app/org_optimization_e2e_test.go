@@ -114,8 +114,17 @@ func appendE2ECase(t *testing.T, store *jsonl.Store, cid, wsID, repoID, seatID, 
 		})
 	}
 	_, _ = store.AppendCase(ctx, cid, ledger.Event{
+		Type: ledger.HillMoved, Zone: zone.Secure, TS: openedAt.Add(2*time.Minute + 30*time.Second),
+		Actor: ledger.Actor{Kind: "coordinator", ID: "coord"}, Data: json.RawMessage(`{"to":"verified"}`),
+	})
+	closeData, _ := json.Marshal(map[string]any{
+		"resolution":       "verified",
+		"repo_id":          repoID,
+		"merge_commit_sha": mergeSHA,
+	})
+	_, _ = store.AppendCase(ctx, cid, ledger.Event{
 		Type: ledger.CaseClosed, Zone: zone.Secure, TS: openedAt.Add(3 * time.Minute),
-		Actor: ledger.Actor{Kind: "coordinator", ID: "coord"}, Data: json.RawMessage(`{"state":"verified"}`),
+		Actor: ledger.Actor{Kind: "coordinator", ID: "coord"}, Data: closeData,
 	})
 }
 
@@ -132,9 +141,9 @@ func TestOrgOptimizationEndToEnd_ObserveDiagnoseApproveCrashRecoverAndSameAreaIm
 	newSvc := func(instanceID string) *Service {
 		s := NewService(store, nil)
 		s.instanceID = instanceID
-		s.WithStateRoot(stateRoot)
+		s.stateRoot = stateRoot
 		s.WithRepos(map[string]string{"nerv": repoDir})
-		s.WithRepoBoundaries(map[string][]string{"nerv": {"clients/web", "internal/backend"}})
+		s.WithRepoModuleBoundaries(map[string][]string{"nerv": {"clients/web", "internal/backend"}})
 		s.WithWorkspaces(map[string]workspace.Workspace{
 			"ws-nerv": {ID: "ws-nerv", Repositories: []string{"nerv"}, Seats: []string{"seat-core"}},
 		})
@@ -147,13 +156,13 @@ func TestOrgOptimizationEndToEnd_ObserveDiagnoseApproveCrashRecoverAndSameAreaIm
 	svc1 := newSvc("inst-1")
 	if err := svc1.ProvisionSeat(ctx, archetype.Seat{
 		SeatID:            "seat-core",
-		ArchetypeID:       archetype.Implementer,
+		ArchetypeID:       archetype.BackendDev,
 		Zone:              zone.Secure,
 		Delegate:          "magi",
 		EndpointProfile:   "ep-secure",
 		Model:             "gemini-2.5",
 		RepoID:            "nerv",
-		AllowedNamespaces: []string{"**"},
+		AllowedNamespaces: []string{"services/core/**"},
 		Responsibility:    "Full-stack core and web",
 	}, zone.EndpointProfile{Name: "ep-secure", Zone: zone.Secure, ApprovedForSecure: true}); err != nil {
 		t.Fatalf("ProvisionSeat seat-core: %v", err)
@@ -199,23 +208,31 @@ func TestOrgOptimizationEndToEnd_ObserveDiagnoseApproveCrashRecoverAndSameAreaIm
 	newSeatID := diag.DraftProposal.ProposedConfig.SeatID
 
 	// Submit proposal and approve it in global.jsonl.
-	prop, err := svc1.CreateOrReviseOrgProposal(ctx, OrgProposalCreateRequest{
-		Zone:                zone.Secure,
+	prop, err := svc1.CreateOrReviseOrgProposal(ctx, CreateOrgProposalRequest{
 		ExpectedWorkspaceID: "ws-nerv",
-		Proposal:            *diag.DraftProposal,
-		Actor:               "admin-1",
+		Scope:               diag.DraftProposal.Scope,
+		SnapshotID:          diag.DraftProposal.SnapshotID,
+		ActionKind:          diag.DraftProposal.ActionKind,
+		Title:               diag.DraftProposal.Title,
+		Rationale:           diag.DraftProposal.Rationale,
+		Alternatives:        diag.DraftProposal.Alternatives,
+		CounterEvidence:     diag.DraftProposal.CounterEvidence,
+		EvidenceCaseRefs:    diag.DraftProposal.EvidenceCaseRefs,
+		ProposedConfig:      diag.DraftProposal.ProposedConfig,
+		TargetNode:          localNode,
+		CreatedBy:           "admin-1",
 		Now:                 baseTS,
 	})
 	if err != nil {
 		t.Fatalf("CreateOrReviseOrgProposal: %v", err)
 	}
-	approved, err := svc1.DecideOrgProposal(ctx, OrgProposalDecisionRequest{
+	approved, err := svc1.DecideOrgProposal(ctx, DecideOrgProposalRequest{
 		Zone:                zone.Secure,
 		ProposalID:          prop.ProposalID,
 		ExpectedWorkspaceID: "ws-nerv",
 		Action:              "approve",
 		ExpectedVersion:     prop.Version,
-		ExpectedHash:        prop.ConfigHash,
+		ExpectedConfigHash:  prop.ConfigHash,
 		TargetNode:          localNode,
 		Actor:               "admin-1",
 		Now:                 baseTS,

@@ -878,6 +878,23 @@ func (s *Service) ListOrgProposals(ctx context.Context, readerZone zone.Zone, wo
 
 // DecideOrgProposal records approve, defer, or reject on an org proposal via AppendGlobalIfSeq CAS.
 // Enforces workspace ownership, terminal-state transition guards, and version/hash/node binding.
+func (s *Service) GetOrgProposal(ctx context.Context, readerZone zone.Zone, proposalID string) (OrgProposal, error) {
+	cleanID := strings.TrimSpace(proposalID)
+	if cleanID == "" {
+		return OrgProposal{}, ErrOrgProposalNotFound
+	}
+	list, err := s.ListOrgProposals(ctx, readerZone, "", true)
+	if err != nil {
+		return OrgProposal{}, err
+	}
+	for _, p := range list {
+		if p.ProposalID == cleanID {
+			return p, nil
+		}
+	}
+	return OrgProposal{}, ErrOrgProposalNotFound
+}
+
 func (s *Service) DecideOrgProposal(ctx context.Context, req DecideOrgProposalRequest) (OrgProposal, error) {
 	if !req.Zone.Valid() {
 		return OrgProposal{}, zone.ErrInvalidZone

@@ -254,7 +254,7 @@ func (s *Service) EvaluateOrgImpact(ctx context.Context, req OrgImpactRequest) (
 		if target.RepoID != "" {
 			repoFilter = []string{target.RepoID}
 		}
-		if snap, cErr := s.ComputeOrgCoupling(ctx, OrgCouplingRequest{
+		if snap, cErr := s.ComputeOrgCoupling(ctx, OrgCouplingQuery{
 			Zone:        req.Zone,
 			WorkspaceID: wsID,
 			RepoIDs:     repoFilter,
@@ -287,8 +287,8 @@ func (s *Service) EvaluateOrgImpact(ctx context.Context, req OrgImpactRequest) (
 	}
 
 	s.cfgMu.RLock()
-	repoBoundaries := make(map[string][]string, len(s.repoBoundaries))
-	for k, v := range s.repoBoundaries {
+	repoBoundaries := make(map[string][]string, len(s.repoModuleBoundaries))
+	for k, v := range s.repoModuleBoundaries {
 		repoBoundaries[k] = slices.Clone(v)
 	}
 	s.cfgMu.RUnlock()

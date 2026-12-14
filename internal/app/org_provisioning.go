@@ -216,7 +216,7 @@ func (s *Service) provisionRequestFromProposal(prop OrgProposal, actor string, h
 	areaKey := strings.TrimSpace(cfg.AreaKey)
 	if areaKey == "" && strings.TrimSpace(cfg.StartDir) != "" {
 		s.cfgMu.RLock()
-		bounds := s.repoBoundaries[repoID]
+		bounds := s.repoModuleBoundaries[repoID]
 		s.cfgMu.RUnlock()
 		areaKey = ClassifyRepoArea(strings.TrimSpace(cfg.StartDir), bounds)
 	}
@@ -226,7 +226,7 @@ func (s *Service) provisionRequestFromProposal(prop OrgProposal, actor string, h
 	}
 	archID := strings.TrimSpace(cfg.ArchetypeID)
 	if archID == "" {
-		archID = string(archetype.Implementer)
+		archID = string(archetype.BackendDev)
 	}
 	return OrgProvisionRequest{
 		ProposalID:           prop.ProposalID,
@@ -362,7 +362,7 @@ func (s *Service) ExecuteOrRecoverOrgProvision(ctx context.Context, req OrgProvi
 	areaKey := strings.TrimSpace(req.AreaKey)
 	if areaKey == "" && strings.TrimSpace(req.StartDir) != "" {
 		s.cfgMu.RLock()
-		bounds := s.repoBoundaries[strings.TrimSpace(req.RepoID)]
+		bounds := s.repoModuleBoundaries[strings.TrimSpace(req.RepoID)]
 		s.cfgMu.RUnlock()
 		areaKey = ClassifyRepoArea(strings.TrimSpace(req.StartDir), bounds)
 	}
