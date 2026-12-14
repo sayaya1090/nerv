@@ -571,6 +571,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /webhooks/{name}", s.handleExternalWebhook)
 	s.mux.HandleFunc("POST /webhooks/{name}/cases", s.handleExternalCaseWebhook)
 	s.mux.HandleFunc("GET /api/telemetry/usage", s.handleTelemetryUsage)
+	s.registerOrgProvisionRoutes()
 	s.mux.HandleFunc("GET /api/agents", s.handleAgents)
 	s.mux.HandleFunc("POST /api/scheduler/run", s.handleSchedulerRun)
 	s.mux.HandleFunc("GET /api/settings/oidc", s.oidcSettings)
@@ -756,10 +757,15 @@ func (s *Server) buildInboxPayload(
 		visibleItems = append(visibleItems, card)
 	}
 	visibleItems = append(visibleItems, summaryCards...)
+	orgProvisions, _ := s.svc.ListOrgProvisions(ctx, z)
+	if orgProvisions == nil {
+		orgProvisions = []app.OrgProvisionRecord{}
+	}
 	payload := map[string]any{
 		"snapshot_token":      webInboxSnapshot(snapshotSource),
 		"remote_requests":     remote,
 		"items":               visibleItems,
+		"org_provisions":      orgProvisions,
 		"inquiries":           inquiriesByDec,
 		"assignees":           assigneesByDec,
 		"seat_runtime_states": s.seatRuntimeStatesForRequest(r, z, seats, s.svc.ListActiveRuns(z)),
