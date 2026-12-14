@@ -308,5 +308,8 @@
   "cases.autoPrActor": "NERV Auto-PR",
   "cases.autoPrBadge": "PR created",
   "cases.assessmentActor": "Completion Judge",
-  "cases.assessmentBadge": "Review"
+  "cases.assessmentBadge": "Review",
+  "cases.verifyTargetBadge": "Release Verify",
+  "cases.verifyTargetReadOnly": "Read-only auto verification case (excluded from release included_cases)",
+  "cases.verifyTargetOpenRelease": "Open Releases"
 }

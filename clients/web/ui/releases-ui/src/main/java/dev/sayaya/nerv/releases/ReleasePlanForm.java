@@ -120,6 +120,9 @@ final class ReleasePlanForm {
         for (JSONObject c : cases) {
             String cid = str(c, "case_id");
             caseById.put(cid, c);
+            JSONObject verifyTarget = obj(c, "verification_target");
+            boolean isVerificationCase = verifyTarget != null && !str(verifyTarget, "release_id").trim().isEmpty();
+            if (isVerificationCase) continue;
             if (editingIncludedCases.contains(cid) || (!bool(c, "released") && !bool(c, "archived"))) {
                 selectableCases.add(c);
             }

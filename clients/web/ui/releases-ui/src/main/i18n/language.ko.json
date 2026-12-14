@@ -292,5 +292,12 @@
   "releases.ms.authorMe": "나",
   "releases.ms.addCheckPlaceholder": "+ 체크 항목 추가 (Enter)",
   "releases.graph.historySelect": "이전 릴리즈 선택",
-  "releases.graph.historyPlaceholder": "이전 릴리즈 "
+  "releases.graph.historyPlaceholder": "이전 릴리즈 ",
+  "releases.proj.modeAgentAuto": "에이전트 자동 검증",
+  "releases.proj.modeAgentShort": "에이전트",
+  "releases.proj.modeScriptShort": "스크립트",
+  "releases.proj.modeManualShort": "수동",
+  "releases.proj.agentAutoHint": "스테이지 진입 시 담당 에이전트(미지정 시 교차 검증 시트)로 읽기 전용 검증 케이스가 자동 생성·실행되며, 체크리스트 통과 시 자동 아카이브됩니다.",
+  "releases.ms.agentAutoBadge": "에이전트 자동",
+  "releases.ms.verifyCaseLink": "검증 케이스"
 }
