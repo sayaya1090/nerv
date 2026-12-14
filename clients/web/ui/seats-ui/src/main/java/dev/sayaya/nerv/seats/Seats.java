@@ -29,6 +29,8 @@ public class Seats implements EntryPoint {
     private boolean addOpen = false;
     private boolean judgeOpen = false;
     private JSONObject lastRoleGapDiagnosis = null;
+    private JSONObject lastOrgImpact = null;
+    private String lastOrgImpactKey = "";
     private JSONObject lastOrgOptDiagnosis = null;
     private JSONObject lastOrgImpact = null;
     private String lastOrgImpactKey = "";
