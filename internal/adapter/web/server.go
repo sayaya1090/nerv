@@ -104,6 +104,11 @@ const (
 // Server serves NERV's zone-aware REST API, WebSocket event stream (`/api/stream`), and GWT static assets
 // enforcing Host-header DNS-rebinding checks, mandatory token auth across ALL `/api/*` routes,
 // zone-bound token privileges, mandatory snapshot tokens, and symlink-safe static serving.
+type caseIdemEntry struct {
+	caseID    string
+	expiresAt time.Time
+}
+
 type Server struct {
 	oidcFile             string
 	envOIDC              bool
@@ -113,6 +118,8 @@ type Server struct {
 	svc                  *app.Service
 	store                port.LedgerStore
 	secureToken          string
+	caseIdemMu           sync.Mutex
+	caseIdem             map[string]caseIdemEntry
 	openToken            string
 	allowedHosts         map[string]bool
 	explicitAllowedHosts map[string]bool

@@ -958,6 +958,34 @@
   let dockGuideExecuting = false;
   let dockGuideSeq = 0;
   let dockFilledPath = "";
+  const dockTabId = (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function")
+    ? crypto.randomUUID()
+    : ("tab_" + Date.now() + "_" + Math.random().toString(36).slice(2, 8));
+  let dockActiveGuideKey = "";
+  let dockLastGuideAnchor = "";
+  const dockGuideChannel = (typeof BroadcastChannel === "function") ? new BroadcastChannel("nerv-ui-guide") : null;
+  if (dockGuideChannel) {
+    dockGuideChannel.onmessage = (evt) => {
+      const m = evt && evt.data;
+      if (!m || m.tabId === dockTabId) return;
+      if (m.type === "guide_claim" && m.key) {
+        if (typeof recordDockGuideKey === "function") recordDockGuideKey(m.key);
+        if (dockActiveGuideKey === m.key && typeof hideGuideOverlay === "function") {
+          dockGuideSeq++;
+          hideGuideOverlay();
+          dockActiveGuideKey = "";
+        }
+      } else if (m.type === "guide_submitted") {
+        if (m.key && typeof recordDockGuideKey === "function") recordDockGuideKey(m.key);
+        if ((!m.key || dockActiveGuideKey === m.key) && typeof hideGuideOverlay === "function") {
+          dockGuideSeq++;
+          hideGuideOverlay();
+        }
+        if (!m.key || dockActiveGuideKey === m.key) dockActiveGuideKey = "";
+        if (!m.path || dockFilledPath === m.path) dockFilledPath = "";
+      }
+    };
+  }
   const executedDockGuideKeys = new Set();
   const executedDockGuideCounts = new Map();
   let dockGuideLiveChain = Promise.resolve();
@@ -1825,9 +1853,13 @@
     const cleanSess = String(sessionId || "").trim();
     const cleanExtRef = String(extRef || "").trim();
     const targetZone = String(caseZone || "secure").trim();
+    const guideIdemKey = (dockActiveGuideKey && (!dockFilledPath || dockFilledPath === "/cases"))
+      ? ("guide:" + dockActiveGuideKey)
+      : "";
     return postManagerAction("/api/cases?zone=" + encodeURIComponent(targetZone), {
       ...(projectId ? {project_id: projectId} : {}),
       ...(cleanId ? {case_id: cleanId} : {}),
+      ...(guideIdemKey ? {idempotency_key: guideIdemKey} : {}),
       goal: String(goal || "").trim(),
       ...(cleanDetails ? {details: cleanDetails} : {}),
       ...(cleanSeat ? {assigned_seat: cleanSeat} : {}),
@@ -1839,7 +1871,14 @@
       auto_investigate: true
     }, {
       workspaceCreate: Boolean(workspaceID),
-      afterRefresh: res => go("/cases/" + encodeURIComponent(res?.case_id || cleanId)),
+      afterRefresh: res => {
+        if (dockGuideChannel && dockActiveGuideKey) {
+          try { dockGuideChannel.postMessage({type: "guide_submitted", tabId: dockTabId, key: dockActiveGuideKey, path: "/cases"}); } catch (_) {}
+        }
+        dockActiveGuideKey = "";
+        dockFilledPath = "";
+        return go("/cases/" + encodeURIComponent(res?.case_id || cleanId));
+      },
       doneNotice: res => t("shell.done.case_created", "새 케이스를 개설했습니다 ({id}).", {id: res?.case_id || cleanId})
     });
   }

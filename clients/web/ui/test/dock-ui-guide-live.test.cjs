@@ -104,6 +104,42 @@ async function main() {
 
   await dockGuideLiveChain;
   assert.strictEqual(executedBatches.length, 3);
+
+  // 7. Hidden/background tab ignores live guides and does not queue delayed replay.
+  global.document = { hidden: true, visibilityState: "hidden" };
+  threads.agy = [{ role: "assistant", requestId: "req-bg", inquiryId: "", pending: true }];
+  assert.strictEqual(receiveDockUIGuide({
+    workspace_id: "nerv", seat_id: "agy", session_id: "ws-nerv-agy",
+    request_id: "req-bg", inquiry_id: "inq-bg", guide_seq: 1, commands: b1
+  }), false, "hidden tab must drop live guide without queuing");
+  assert.strictEqual(maybeExecuteDockUICommands({ requestId: "req-bg", inquiryId: "inq-bg", uiCommands: b1 }, "/inbox"), false, "hidden tab must not replay dropped guide on final response");
+
+  // 8. Visible tab drops stale events (>60s old).
+  global.document = { hidden: false, visibilityState: "visible" };
+  threads.agy = [{ role: "assistant", requestId: "req-stale", inquiryId: "", pending: true }];
+  const oldTs = new Date(Date.now() - 120000).toISOString();
+  assert.strictEqual(receiveDockUIGuide({
+    workspace_id: "nerv", seat_id: "agy", session_id: "ws-nerv-agy",
+    request_id: "req-stale", inquiry_id: "inq-stale", guide_seq: 1, ts: oldTs, commands: b1
+  }), false, "stale guide event must be ignored");
+
+  // 9. Another tab already claimed the same guide anchor in localStorage -> skipped.
+  const store = new Map();
+  global.localStorage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => { store.set(k, String(v)); }
+  };
+  store.set("nerv.ui_guide.claim.inq-claimed", JSON.stringify({ tabId: "other-tab", ts: Date.now() }));
+  threads.agy = [{ role: "assistant", requestId: "req-claimed", inquiryId: "", pending: true }];
+  assert.strictEqual(receiveDockUIGuide({
+    workspace_id: "nerv", seat_id: "agy", session_id: "ws-nerv-agy",
+    request_id: "req-claimed", inquiry_id: "inq-claimed", guide_seq: 1, commands: b1
+  }), false, "guide already claimed by another tab must be skipped");
+
+  delete global.document;
+  delete global.localStorage;
+  await dockGuideLiveChain;
+  assert.strictEqual(executedBatches.length, 3, "dropped/stale/claimed guides must not execute");
   console.log("dock-ui-guide-live.test.cjs: PASS");
 }
 

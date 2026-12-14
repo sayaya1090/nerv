@@ -958,6 +958,34 @@
   let dockGuideExecuting = false;
   let dockGuideSeq = 0;
   let dockFilledPath = "";
+  const dockTabId = (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function")
+    ? crypto.randomUUID()
+    : ("tab_" + Date.now() + "_" + Math.random().toString(36).slice(2, 8));
+  let dockActiveGuideKey = "";
+  let dockLastGuideAnchor = "";
+  const dockGuideChannel = (typeof BroadcastChannel === "function") ? new BroadcastChannel("nerv-ui-guide") : null;
+  if (dockGuideChannel) {
+    dockGuideChannel.onmessage = (evt) => {
+      const m = evt && evt.data;
+      if (!m || m.tabId === dockTabId) return;
+      if (m.type === "guide_claim" && m.key) {
+        if (typeof recordDockGuideKey === "function") recordDockGuideKey(m.key);
+        if (dockActiveGuideKey === m.key && typeof hideGuideOverlay === "function") {
+          dockGuideSeq++;
+          hideGuideOverlay();
+          dockActiveGuideKey = "";
+        }
+      } else if (m.type === "guide_submitted") {
+        if (m.key && typeof recordDockGuideKey === "function") recordDockGuideKey(m.key);
+        if ((!m.key || dockActiveGuideKey === m.key) && typeof hideGuideOverlay === "function") {
+          dockGuideSeq++;
+          hideGuideOverlay();
+        }
+        if (!m.key || dockActiveGuideKey === m.key) dockActiveGuideKey = "";
+        if (!m.path || dockFilledPath === m.path) dockFilledPath = "";
+      }
+    };
+  }
   const executedDockGuideKeys = new Set();
   const executedDockGuideCounts = new Map();
   let dockGuideLiveChain = Promise.resolve();
@@ -1825,9 +1853,13 @@
     const cleanSess = String(sessionId || "").trim();
     const cleanExtRef = String(extRef || "").trim();
     const targetZone = String(caseZone || "secure").trim();
+    const guideIdemKey = (dockActiveGuideKey && (!dockFilledPath || dockFilledPath === "/cases"))
+      ? ("guide:" + dockActiveGuideKey)
+      : "";
     return postManagerAction("/api/cases?zone=" + encodeURIComponent(targetZone), {
       ...(projectId ? {project_id: projectId} : {}),
       ...(cleanId ? {case_id: cleanId} : {}),
+      ...(guideIdemKey ? {idempotency_key: guideIdemKey} : {}),
       goal: String(goal || "").trim(),
       ...(cleanDetails ? {details: cleanDetails} : {}),
       ...(cleanSeat ? {assigned_seat: cleanSeat} : {}),
@@ -1839,7 +1871,14 @@
       auto_investigate: true
     }, {
       workspaceCreate: Boolean(workspaceID),
-      afterRefresh: res => go("/cases/" + encodeURIComponent(res?.case_id || cleanId)),
+      afterRefresh: res => {
+        if (dockGuideChannel && dockActiveGuideKey) {
+          try { dockGuideChannel.postMessage({type: "guide_submitted", tabId: dockTabId, key: dockActiveGuideKey, path: "/cases"}); } catch (_) {}
+        }
+        dockActiveGuideKey = "";
+        dockFilledPath = "";
+        return go("/cases/" + encodeURIComponent(res?.case_id || cleanId));
+      },
       doneNotice: res => t("shell.done.case_created", "새 케이스를 개설했습니다 ({id}).", {id: res?.case_id || cleanId})
     });
   }
@@ -5242,6 +5281,45 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     }
   }
 
+  const DOCK_GUIDE_STALE_TTL_MS = 60 * 1000;
+  const DOCK_GUIDE_CLAIM_TTL_MS = 120 * 1000;
+
+  function isDockGuideTabVisible() {
+    if (typeof document === "undefined") return true;
+    return !document.hidden && document.visibilityState !== "hidden";
+  }
+
+  function isDockGuideEventStale(ev) {
+    const rawTs = ev && (ev.ts || ev.created_at);
+    if (!rawTs) return false;
+    const parsed = Date.parse(rawTs);
+    return Number.isFinite(parsed) && (Date.now() - parsed) > DOCK_GUIDE_STALE_TTL_MS;
+  }
+
+  function claimDockGuideAnchor(anchor) {
+    const clean = String(anchor || "").trim();
+    if (!clean) return true;
+    const myTab = typeof dockTabId !== "undefined" ? dockTabId : "single";
+    const storageKey = "nerv.ui_guide.claim." + clean;
+    if (typeof localStorage !== "undefined") {
+      try {
+        const raw = localStorage.getItem(storageKey);
+        if (raw) {
+          const prev = JSON.parse(raw);
+          if (prev && prev.tabId && prev.tabId !== myTab && (Date.now() - Number(prev.ts || 0)) < DOCK_GUIDE_CLAIM_TTL_MS) {
+            return false;
+          }
+        }
+        localStorage.setItem(storageKey, JSON.stringify({tabId: myTab, ts: Date.now()}));
+      } catch (_) {}
+    }
+    if (typeof dockGuideChannel !== "undefined" && dockGuideChannel) {
+      try { dockGuideChannel.postMessage({type: "guide_claim", tabId: myTab, key: clean}); } catch (_) {}
+    }
+    if (typeof dockActiveGuideKey !== "undefined") dockActiveGuideKey = clean;
+    return true;
+  }
+
   function receiveDockUIGuide(ev) {
     if (!ev || !Array.isArray(ev.commands) || ev.commands.length === 0) return false;
     if (String(ev.workspace_id || "") !== String(workspaceID || "")) return false;
@@ -5264,16 +5342,34 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     });
     if (!pendingMsg) return false;
     const keys = [reqId, inqId, String(pendingMsg.requestId || "").trim(), String(pendingMsg.inquiryId || "").trim()].filter(Boolean);
-    if (seq > 0) {
-      const batchAnchor = inqId || reqId || String(pendingMsg.requestId || "").trim();
-      const batchKey = batchAnchor ? `${batchAnchor}#seq:${seq}` : "";
-      if (batchKey && executedDockGuideKeys.has(batchKey)) return false;
-      if (batchKey) recordDockGuideKey(batchKey);
-    }
+    const batchAnchor = inqId || reqId || String(pendingMsg.requestId || "").trim();
+    const batchKey = (seq > 0 && batchAnchor) ? `${batchAnchor}#seq:${seq}` : "";
+    if (batchKey && executedDockGuideKeys.has(batchKey)) return false;
+    if (batchKey) recordDockGuideKey(batchKey);
     const nextCount = getExecutedDockGuideCount(keys) + interactiveCmds.length;
     setExecutedDockGuideCount(keys, nextCount);
+    // Do not queue guides in hidden/background tabs or replay stale events after tab restore.
+    if (!isDockGuideTabVisible() || isDockGuideEventStale(ev)) {
+      if (batchAnchor) recordDockGuideKey(batchAnchor);
+      return false;
+    }
+    if (!claimDockGuideAnchor(batchAnchor)) {
+      if (batchAnchor) recordDockGuideKey(batchAnchor);
+      return false;
+    }
+    const prevAnchor = typeof dockLastGuideAnchor !== "undefined" ? dockLastGuideAnchor : "";
+    const sameTurnBatch = Boolean(batchAnchor && prevAnchor && batchAnchor === prevAnchor);
+    if (typeof dockLastGuideAnchor !== "undefined") dockLastGuideAnchor = batchAnchor;
+    if (!sameTurnBatch) {
+      if (typeof dockGuideSeq !== "undefined") dockGuideSeq++;
+      if (typeof hideGuideOverlay === "function") hideGuideOverlay();
+    }
+    const scheduledSeq = typeof dockGuideSeq !== "undefined" ? dockGuideSeq : 0;
     dockGuideLiveChain = dockGuideLiveChain
-      .then(() => executeDockUICommands(interactiveCmds))
+      .then(() => {
+        if (scheduledSeq && typeof dockGuideSeq !== "undefined" && scheduledSeq !== dockGuideSeq) return;
+        return executeDockUICommands(interactiveCmds);
+      })
       .catch(() => {});
     return true;
   }
@@ -5289,12 +5385,26 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     for (const k of keys) recordDockGuideKey(k);
     setExecutedDockGuideCount(keys, interactiveCmds.length);
     if (remaining.length === 0) return false;
+    if (!isDockGuideTabVisible()) return false;
+    const anchor = keys[0] || "";
+    if (!claimDockGuideAnchor(anchor)) return false;
     const hasExplicitNav = remaining.some(c => c && c.type === "navigate" && c.path && String(c.path).startsWith("/"));
     if (!hasExplicitNav && requestPath && normalizeGuideNavPath(appPath()) !== normalizeGuideNavPath(requestPath)) {
       return false;
     }
+    const prevAnchor = typeof dockLastGuideAnchor !== "undefined" ? dockLastGuideAnchor : "";
+    const sameTurnBatch = Boolean(anchor && prevAnchor && anchor === prevAnchor);
+    if (typeof dockLastGuideAnchor !== "undefined") dockLastGuideAnchor = anchor;
+    if (!sameTurnBatch) {
+      if (typeof dockGuideSeq !== "undefined") dockGuideSeq++;
+      if (typeof hideGuideOverlay === "function") hideGuideOverlay();
+    }
+    const scheduledSeq = typeof dockGuideSeq !== "undefined" ? dockGuideSeq : 0;
     dockGuideLiveChain = dockGuideLiveChain
-      .then(() => executeDockUICommands(remaining))
+      .then(() => {
+        if (scheduledSeq && typeof dockGuideSeq !== "undefined" && scheduledSeq !== dockGuideSeq) return;
+        return executeDockUICommands(remaining);
+      })
       .catch(() => {});
     return true;
   }
