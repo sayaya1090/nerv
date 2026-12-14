@@ -102,5 +102,20 @@
   "settings.delA2AUrl": "A2A endpoint URL (a2a_url)",
   "settings.delModel": "Default model (optional)",
   "settings.delegatesEmpty": "No custom runtimes or A2A connections configured.",
-  "settings.addDelegate": "Add A2A / runtime"
+  "settings.addDelegate": "Add A2A / runtime",
+  "settings.peersTitle": "Remote node pairing & publication",
+  "settings.peersSub": "Establish mutual mTLS trust between two NERV nodes with a single-use invite key and manage published agents per peer.",
+  "settings.peersDisabled": "Remote node catalog (--node-catalog) is not enabled on this node.",
+  "settings.peersInviteScope": "Shared scope (workspace / project)",
+  "settings.peersInviteUrl": "Local public HTTPS URL (optional)",
+  "settings.peersInviteBtn": "Issue one-time invite key",
+  "settings.peersCopyBtn": "Copy key",
+  "settings.peersRegisterKey": "Peer invite key (nerv-peer-v1:...)",
+  "settings.peersLocalUrl": "Local HTTPS URL (optional)",
+  "settings.peersSendHandoffs": "Allow sending remote handoffs",
+  "settings.peersCreateWorkspace": "Create missing local workspace explicitly",
+  "settings.peersRegisterBtn": "Pair bidirectionally",
+  "settings.peersEmpty": "No remote peer nodes paired yet.",
+  "settings.peersDeleteBtn": "Disconnect",
+  "settings.peersPublishLabel": "Published agents (private by default)"
 }

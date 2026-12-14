@@ -93,13 +93,18 @@ func (s *Server) handleSeats(w http.ResponseWriter, r *http.Request) {
 	seatSessions, seatSessionMeta := s.svc.BuildSeatSessionsAndMeta(r.Context(), z, seats, inquiries, activeRuns, nil, nil)
 	var remote []nodecatalog.Node
 	var localNode string
+	var configuredPeers []nodecatalog.Peer
 	if s.nodeCatalog != nil {
 		localNode = s.nodeCatalog.LocalID()
 		remote = s.nodeCatalog.Nodes(z)
+		if s.authenticate(r) == privSecureManager {
+			configuredPeers = s.nodeCatalog.ListPeers()
+		}
 	}
 	writeNoStoreJSON(w, http.StatusOK, map[string]any{
 		"zone":              z,
 		"remote_nodes":      remote,
+		"configured_peers":  configuredPeers,
 		"local_node":        localNode,
 		"deployment_tier":   s.svc.DeploymentTier(),
 		"templates":         archetype.All(),

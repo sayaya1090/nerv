@@ -79,6 +79,7 @@ public class Settings implements EntryPoint {
         panel("settings-runtime", () -> renderRuntimeConfigEditor(payload),
                 fields(payload, "config_path", "persisted_tier", "deployment_tier", "scheduler", "repos", "vaults", "integrations", "endpoints", "workspace_id"));
         panel("settings-workspaces", this::renderWorkspaceConfigPanel, "ws", canManage);
+        panel("settings-peers", this::renderPeerPairingPanel, "peers", canManage);
         panel("settings-access", this::renderAccessAndIdentityPanel, "access", canManage);
         panel("settings-doctor", this::renderDoctorPanel, "doctor", canManage);
     }
@@ -1143,5 +1144,169 @@ public class Settings implements EntryPoint {
         if ("vpc-private".equals(tier)) return 2;
         if ("hybrid-zones".equals(tier)) return 1;
         return 0;
+    }
+
+    private void renderPeerPairingPanel() {
+        HTMLElement section = add(root(), "section", "");
+        section.className = "flow-panel peer-pairing-panel";
+        section.id = "peer-pairing-panel";
+        HTMLElement header = add(section, "header", "");
+        header.className = "panel-head";
+        HTMLElement titles = add(header, "div", "");
+        add(titles, "p", "REMOTE PEER PAIRING").className = "eyebrow";
+        add(titles, "h3", Labels.t("settings.peersTitle", "원격 노드 페어링 및 공개 관리"));
+        add(section, "p", Labels.t("settings.peersSub", "1회용 초대 키로 두 NERV 노드 간 양방향 mTLS 신뢰를 자동 완성하고 피어별 공개 에이전트를 제어합니다.")).className = "panel-sub";
+
+        HTMLElement body = add(section, "div", "");
+        body.className = "peer-pairing-body";
+
+        Runnable[] reloadRef = new Runnable[]{null};
+        reloadRef[0] = () -> Host.loadPeers(json -> {
+            body.innerHTML = "";
+            JSONObject data = parse(json);
+            if (!bool(data, "enabled")) {
+                add(body, "p", Labels.t("settings.peersDisabled", "이 노드는 원격 노드 카탈로그(--node-catalog)가 비활성화되어 있습니다.")).className = "panel-sub";
+                return;
+            }
+            String localNode = str(data, "local_node");
+            String localPin = str(data, "local_cert_sha256");
+            if (!localNode.isEmpty()) {
+                add(body, "div", localNode + " · " + (localPin.length() > 16 ? localPin.substring(0, 16) + "…" : localPin)).className = "panel-sub";
+            }
+
+            HTMLElement grid = add(body, "div", "");
+            grid.className = "peer-section-grid";
+
+            // 1. Invite box
+            HTMLElement invBox = add(grid, "div", "");
+            invBox.className = "peer-box";
+            HTMLElement scopeInput = add(invBox, "md-outlined-text-field", "");
+            scopeInput.id = "peer-invite-scope";
+            scopeInput.setAttribute("label", Labels.t("settings.peersInviteScope", "공유 스코프 (워크스페이스/프로젝트)"));
+            List<JSONValue> wsList = values(data, "workspaces");
+            if (!wsList.isEmpty() && wsList.get(0).isString() != null) {
+                setFieldValue(scopeInput, wsList.get(0).isString().stringValue());
+            }
+            HTMLElement advUrlInput = add(invBox, "md-outlined-text-field", "");
+            advUrlInput.id = "peer-invite-url";
+            advUrlInput.setAttribute("label", Labels.t("settings.peersInviteUrl", "내 노드 공개 HTTPS URL (선택)"));
+            HTMLElement inviteOut = add(invBox, "div", "");
+            inviteOut.id = "peer-invite-output";
+            inviteOut.className = "peer-invite-output";
+            inviteOut.setAttribute("hidden", "");
+            HTMLElement invActions = add(invBox, "div", "");
+            invActions.className = "form-actions";
+            HTMLElement invBtn = actionWithIcon(invActions, Labels.t("settings.peersInviteBtn", "1회용 초대 키 발급"), () -> {
+                JSONObject req = new JSONObject();
+                req.put("zone", new JSONString("secure"));
+                req.put("project", new JSONString(fieldValue(scopeInput).trim()));
+                req.put("advertise_url", new JSONString(fieldValue(advUrlInput).trim()));
+                Host.createPeerInvite(req.toString(), resJson -> {
+                    JSONObject res = parse(resJson);
+                    String key = str(res, "invite_key");
+                    if (!key.isEmpty()) {
+                        inviteOut.textContent = key;
+                        inviteOut.removeAttribute("hidden");
+                    }
+                });
+            }, true, Icons.KEY, false);
+            invBtn.id = "peer-invite-btn";
+
+            // 2. Register box
+            HTMLElement regBox = add(grid, "div", "");
+            regBox.className = "peer-box";
+            HTMLElement keyInput = add(regBox, "md-outlined-text-field", "");
+            keyInput.id = "peer-register-key";
+            keyInput.setAttribute("label", Labels.t("settings.peersRegisterKey", "상대 노드 초대 키 (nerv-peer-v1:...)"));
+            HTMLElement localUrlInput = add(regBox, "md-outlined-text-field", "");
+            localUrlInput.id = "peer-register-local-url";
+            localUrlInput.setAttribute("label", Labels.t("settings.peersLocalUrl", "내 노드 HTTPS URL (선택)"));
+
+            HTMLElement sendRow = add(regBox, "label", "");
+            sendRow.className = "check-row";
+            HTMLElement sendChk = add(sendRow, "md-checkbox", "");
+            sendChk.id = "peer-register-send-handoffs";
+            sendChk.setAttribute("checked", "");
+            add(sendRow, "span", Labels.t("settings.peersSendHandoffs", "원격 핸드오프 송신 허용"));
+
+            HTMLElement wsRow = add(regBox, "label", "");
+            wsRow.className = "check-row";
+            HTMLElement createWsChk = add(wsRow, "md-checkbox", "");
+            createWsChk.id = "peer-register-create-ws";
+            add(wsRow, "span", Labels.t("settings.peersCreateWorkspace", "로컬에 없는 워크스페이스 함께 생성"));
+
+            HTMLElement regActions = add(regBox, "div", "");
+            regActions.className = "form-actions";
+            HTMLElement regBtn = actionWithIcon(regActions, Labels.t("settings.peersRegisterBtn", "초대 키로 양방향 연결"), () -> {
+                JSONObject req = new JSONObject();
+                req.put("invite_key", new JSONString(fieldValue(keyInput).trim()));
+                req.put("local_url", new JSONString(fieldValue(localUrlInput).trim()));
+                req.put("send_handoffs", JSONBoolean.getInstance(isChecked(sendChk)));
+                req.put("create_workspace", JSONBoolean.getInstance(isChecked(createWsChk)));
+                Host.registerPeerInvite(req.toString(), resJson -> {
+                    JSONObject res = parse(resJson);
+                    if (bool(res, "paired") && reloadRef[0] != null) reloadRef[0].run();
+                });
+            }, true, Icons.GLOBE, false);
+            regBtn.id = "peer-register-btn";
+
+            // 3. Connected peer cards with per-seat publish toggles
+            HTMLElement listWrap = add(body, "div", "");
+            listWrap.className = "peer-card-list";
+            List<JSONValue> peers = values(data, "peers");
+            List<JSONValue> seatList = values(data, "seats");
+            if (peers.isEmpty()) {
+                add(listWrap, "p", Labels.t("settings.peersEmpty", "연결된 원격 노드가 없습니다.")).className = "panel-sub";
+                return;
+            }
+            for (JSONValue pv : peers) {
+                JSONObject p = pv == null ? null : pv.isObject();
+                if (p == null) continue;
+                String pid = str(p, "id");
+                HTMLElement row = add(listWrap, "div", "");
+                row.className = "peer-card-row";
+                HTMLElement rowHead = add(row, "div", "");
+                rowHead.className = "peer-card-head";
+                add(rowHead, "strong", pid + " · " + str(p, "project") + " (" + str(p, "zone") + ")");
+                HTMLElement delBtn = add(rowHead, "md-text-button", Labels.t("settings.peersDeleteBtn", "연결 해제"));
+                delBtn.className = "peer-delete-btn";
+                delBtn.addEventListener("click", e -> Host.deletePeer(pid, rj -> {
+                    if (reloadRef[0] != null) reloadRef[0].run();
+                }));
+
+                if (!seatList.isEmpty()) {
+                    HTMLElement pubRow = add(row, "div", "");
+                    pubRow.className = "seat-remote-publish-bar";
+                    add(pubRow, "span", Labels.t("settings.peersPublishLabel", "공개 에이전트 (기본 비공개)")).className = "seat-remote-publish-label";
+                    HTMLElement chips = add(pubRow, "md-chip-set", "");
+                    List<JSONValue> curPubs = values(p, "publish");
+                    for (JSONValue sv : seatList) {
+                        if (sv.isString() == null) continue;
+                        String sid = sv.isString().stringValue();
+                        boolean published = false;
+                        for (JSONValue cpv : curPubs) {
+                            JSONObject cp = cpv == null ? null : cpv.isObject();
+                            if (cp != null && sid.equals(str(cp, "seat"))) { published = true; break; }
+                        }
+                        HTMLElement chip = add(chips, "md-filter-chip", "");
+                        chip.setAttribute("label", sid);
+                        if (published) chip.setAttribute("selected", "");
+                        final boolean wasPub = published;
+                        chip.addEventListener("click", e -> {
+                            JSONObject bodyObj = new JSONObject();
+                            JSONObject tog = new JSONObject();
+                            tog.put("seat", new JSONString(sid));
+                            tog.put("enabled", JSONBoolean.getInstance(!wasPub));
+                            tog.put("handoff", JSONBoolean.getInstance(true));
+                            bodyObj.put("toggle_seat", tog);
+                            Host.updatePeerPublish(pid, bodyObj.toString(), rj -> {
+                                if (reloadRef[0] != null) reloadRef[0].run();
+                            });
+                        });
+                    }
+                }
+            }
+        });
+        reloadRef[0].run();
     }
 }

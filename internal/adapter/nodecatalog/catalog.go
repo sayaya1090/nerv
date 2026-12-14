@@ -80,13 +80,16 @@ type advertisement struct {
 	Seats   []Seat    `json:"seats"`
 }
 type Catalog struct {
-	work   *handoffs
-	config config
-	tls    *tls.Config
-	byCert map[string]Peer
-	local  func(context.Context, Peer) ([]Seat, error)
-	mu     sync.RWMutex
-	nodes  map[string]Node
+	work            *handoffs
+	config          config
+	configPath      string
+	localCertSHA256 string
+	tls             *tls.Config
+	byCert          map[string]Peer
+	invites         map[string]pairingInvite
+	local           func(context.Context, Peer) ([]Seat, error)
+	mu              sync.RWMutex
+	nodes           map[string]Node
 }
 
 func fingerprint(c *x509.Certificate) string {
@@ -128,7 +131,16 @@ func Load(path string, local func(context.Context, Peer) ([]Seat, error)) (*Cata
 	if !roots.AppendCertsFromPEM(pem) {
 		return nil, errors.New("invalid node CA")
 	}
-	c := &Catalog{config: cfg, byCert: map[string]Peer{}, nodes: map[string]Node{}, local: local, tls: &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: roots, ClientCAs: roots, Certificates: []tls.Certificate{pair}, ClientAuth: tls.RequireAndVerifyClientCert}}
+	c := &Catalog{
+		config:          cfg,
+		configPath:      path,
+		localCertSHA256: fingerprint(leaf),
+		byCert:          map[string]Peer{},
+		invites:         map[string]pairingInvite{},
+		nodes:           map[string]Node{},
+		local:           local,
+		tls:             &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: roots, ClientCAs: roots, Certificates: []tls.Certificate{pair}, ClientAuth: tls.RequireAndVerifyClientCert},
+	}
 	for _, p := range cfg.Peers {
 		u, err := url.Parse(p.URL)
 		pin, e := hex.DecodeString(p.CertSHA256)
@@ -169,7 +181,9 @@ func (c *Catalog) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "forbidden", 403)
 		return
 	}
+	c.mu.RLock()
 	p, ok := c.byCert[fingerprint(r.TLS.VerifiedChains[0][0])]
+	c.mu.RUnlock()
 	if !ok {
 		http.Error(w, "forbidden", 403)
 		return

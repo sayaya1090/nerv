@@ -109,6 +109,7 @@ type Server struct {
 	envOIDC              bool
 	users                *nodeUsers
 	nodeCatalog          *nodecatalog.Catalog
+	peerPairClient       *http.Client
 	svc                  *app.Service
 	store                port.LedgerStore
 	secureToken          string
@@ -401,6 +402,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.mux.ServeHTTP(w, r)
 		return
 	}
+	// Remote peer pairing authenticates via its single-use cryptographic pairing_token.
+	if r.Method == http.MethodPost && r.URL.Path == "/api/peers/pair" {
+		s.mux.ServeHTTP(w, r)
+		return
+	}
 	if strings.HasPrefix(r.URL.Path, "/api/") {
 		session := s.externalSession(r)
 		if session != nil {
@@ -467,6 +473,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/cluster", s.cluster)
 	s.mux.HandleFunc("GET /api/remote-handoffs", s.remoteInbox)
 	s.mux.HandleFunc("POST /api/remote-handoffs", s.remoteInbox)
+	s.registerPeerRoutes()
 	s.mux.HandleFunc("GET /api/menus", s.handleMenus)
 	s.mux.HandleFunc("GET /api/inbox", s.handleInbox)
 	s.mux.HandleFunc("POST /api/decisions/ask", s.handleAskDecision)
