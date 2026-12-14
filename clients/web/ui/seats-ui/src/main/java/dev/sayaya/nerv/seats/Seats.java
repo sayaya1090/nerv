@@ -786,6 +786,18 @@ public class Seats implements EntryPoint {
         HTMLElement headEl = (HTMLElement) c.querySelector("header");
         if (headEl != null) {
             appendAgentStatusBadge(headEl, payload, seatId, "");
+            if (canManage) {
+                HTMLElement delSeatBtn = add(headEl, "md-icon-button", "");
+                delSeatBtn.className = "delete-seat-btn";
+                String delLabel = Labels.t("seats.delete", "에이전트 삭제");
+                delSeatBtn.setAttribute("title", delLabel);
+                delSeatBtn.setAttribute("aria-label", delLabel);
+                Icons.inline(delSeatBtn, Icons.TRASH_CAN);
+                delSeatBtn.addEventListener("click", evt -> {
+                    evt.stopPropagation();
+                    Host.deleteSeat(seatId, seatZone);
+                });
+            }
         }
         String curDel = str(row, "delegate");
         field(c, Labels.t("seats.s001", "에이전트 런타임"), curDel);
@@ -964,9 +976,7 @@ public class Seats implements EntryPoint {
         if (canManage) {
             HTMLElement foot = add(c, "footer", "");
             foot.className = "seat-card-footer";
-            HTMLElement primaryActions = add(foot, "div", "");
-            primaryActions.className = "seat-card-primary-actions";
-            HTMLElement editSeatBtn = actionWithIcon(primaryActions, Labels.t("seats.edit", "에이전트 편집"), () -> {
+            HTMLElement editSeatBtn = actionWithIcon(foot, Labels.t("seats.edit", "에이전트 편집"), () -> {
                 if (!inDetail) {
                     pendingEditSeatId = seatId;
                     Host.go("/seats/" + com.google.gwt.http.client.URL.encodePathSegment(seatId));
@@ -980,13 +990,9 @@ public class Seats implements EntryPoint {
                 }
             }, false, Icons.GEARS, false);
             editSeatBtn.classList.add("edit-seat-btn");
-            HTMLElement dreamBtn = actionWithIcon(primaryActions, Labels.t("seats.s030", "업무 기록 정리"),
+            HTMLElement dreamBtn = actionWithIcon(foot, Labels.t("seats.s030", "업무 기록 정리"),
                     () -> Host.dreamSeat(seatId, seatZone), false, Icons.LIGHTBULB, false);
             dreamBtn.classList.add("dream-seat-btn");
-            HTMLElement delSeatBtn = add(foot, "md-text-button", Labels.t("seats.delete", "에이전트 삭제"));
-            delSeatBtn.className = "delete-seat-btn";
-            Icons.slot(delSeatBtn, "icon", Icons.TRASH_CAN);
-            delSeatBtn.addEventListener("click", evt -> Host.deleteSeat(seatId, seatZone));
         }
     }
 
