@@ -56,6 +56,8 @@
   "seats.s047": "New session ID",
   "seats.route": "Runtime configuration",
   "seats.instructions": "Agent instructions",
+  "seats.instructionsExpand": "Show more instructions",
+  "seats.instructionsCollapse": "Show less",
   "seats.requiredCaps": "Required capabilities",
   "seats.cap.vision_input": "Vision input required",
   "seats.cap.external_publish": "External publishing",

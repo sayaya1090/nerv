@@ -612,6 +612,47 @@ public class Seats implements EntryPoint {
         select.appendChild(opt);
     }
 
+    private static boolean shouldClampInstructions(String markdown) {
+        if (markdown == null) return false;
+        String trimmed = markdown.trim();
+        if (trimmed.length() > 120) return true;
+        int newlines = 0;
+        for (int i = 0; i < trimmed.length(); i++) {
+            if (trimmed.charAt(i) == '\n') {
+                newlines++;
+                if (newlines >= 2) return true;
+            }
+        }
+        return false;
+    }
+
+    private static void renderSeatInstructionsPreview(HTMLElement parent, String markdown) {
+        if (markdown == null || markdown.trim().isEmpty()) return;
+        HTMLElement row = add(parent, "div", "");
+        row.className = "field field-md seat-instructions-field";
+        HTMLElement lbl = add(row, "span", "");
+        lbl.className = "field-label";
+        lbl.appendChild(DomGlobal.document.createTextNode(Labels.t("seats.instructions", "행동 지침")));
+        HTMLElement val = add(row, "div", "");
+        val.className = "field-md-value seat-instructions-preview";
+        renderMarkdown(val, markdown);
+        if (shouldClampInstructions(markdown)) {
+            val.classList.add("is-clamped");
+            String expandLabel = Labels.t("seats.instructionsExpand", "지침 더 보기");
+            String collapseLabel = Labels.t("seats.instructionsCollapse", "접기");
+            HTMLElement toggle = add(row, "md-text-button", expandLabel);
+            toggle.className = "seat-instructions-toggle";
+            toggle.setAttribute("type", "button");
+            toggle.setAttribute("aria-expanded", "false");
+            toggle.addEventListener("click", ev -> {
+                ev.stopPropagation();
+                boolean clamped = val.classList.toggle("is-clamped");
+                toggle.setAttribute("aria-expanded", clamped ? "false" : "true");
+                toggle.textContent = clamped ? expandLabel : collapseLabel;
+            });
+        }
+    }
+
     private void renderSeatCard(JSONObject payload, JSONObject row, JSONObject dossiers, String seatId, String seatZone, boolean canManage, boolean inDetail) {
         String archId = str(row, "archetype_id");
         HTMLElement c = card(archId, seatId, seatZone);
@@ -658,7 +699,11 @@ public class Seats implements EntryPoint {
         }
         String curInst = str(row, "instructions");
         if (!curInst.isEmpty()) {
-            fieldMarkdown(c, Labels.t("seats.instructions", "행동 지침"), curInst);
+            if (inDetail) {
+                fieldMarkdown(c, Labels.t("seats.instructions", "행동 지침"), curInst);
+            } else {
+                renderSeatInstructionsPreview(c, curInst);
+            }
         }
         List<String> curNamespaces = new ArrayList<>();
         for (JSONValue item : values(row, "allowed_namespaces")) {
