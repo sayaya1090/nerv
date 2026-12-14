@@ -1,28 +1,37 @@
 package delegate
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/sayaya1090/nerv/internal/core/workspace"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
 )
 
 // Real native clients, a local model fixture, and the normal OS sandbox.
+// Set NERV_TEST_RESIDENT_CLI=1 and NERV_TEST_OMC to the absolute oh-my-codemate package path for memory checks.
 func TestResidentLocalProvider(t *testing.T) {
 	if os.Getenv("NERV_TEST_RESIDENT_CLI") != "1" {
 		t.Skip("requires installed native clients and OS sandbox")
 	}
 	for _, h := range []string{"codex", "opencode", "agy", "claude", "magi"} {
 		t.Run(h, func(t *testing.T) {
-			var block atomic.Bool
+			var observed atomic.Bool
+			var block, recalled, personal, project, leaked, caseRecall atomic.Bool
 			entered := make(chan struct{}, 1)
 			release := make(chan struct{})
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -34,6 +43,27 @@ func TestResidentLocalProvider(t *testing.T) {
 				if !(strings.HasSuffix(r.URL.Path, "/messages") || strings.HasSuffix(r.URL.Path, "/responses") || strings.HasSuffix(r.URL.Path, "/chat/completions")) {
 					http.NotFound(w, r)
 					return
+				}
+				body, _ := io.ReadAll(r.Body)
+				if bytes.Contains(body, []byte(recallMarker)) && bytes.Contains(body, []byte("followup-8368")) {
+					recalled.Store(true)
+				}
+				if bytes.Contains(body, []byte("followup-8368")) {
+					if bytes.Contains(body, []byte(personalMark)) {
+						personal.Store(true)
+					}
+					if bytes.Contains(body, []byte(projectMark)) {
+						project.Store(true)
+					}
+				}
+				if bytes.Contains(body, []byte("other-scope-384")) {
+					observed.Store(true)
+				}
+				if bytes.Contains(body, []byte("other-scope-384")) && (bytes.Contains(body, []byte(recallMarker)) || bytes.Contains(body, []byte(personalMark))) {
+					leaked.Store(true)
+				}
+				if bytes.Contains(body, []byte("case-next-834")) && bytes.Contains(body, []byte(recallMarker)) {
+					caseRecall.Store(true)
 				}
 				if block.Load() {
 					select {
@@ -81,7 +111,7 @@ func TestResidentLocalProvider(t *testing.T) {
 			}})
 			defer d.CloseWorkers()
 			ep := zone.EndpointProfile{Name: "fixture", Zone: zone.Secure, BaseURL: srv.URL + "/v1", FallbackModel: "fixture", ApprovedForSecure: true}
-			req := port.ConsultRequest{RunID: "test", SeatID: "seat", SessionID: "test-session", Workdir: wd, Zone: zone.Secure, Endpoint: &ep, Model: "fixture", Prompt: "Reply PONG"}
+			req := port.ConsultRequest{RunID: "test", SeatID: "seat", SessionID: workspace.SeatSessionID("demo", "seat"), Workdir: wd, Zone: zone.Secure, Endpoint: &ep, Model: "fixture", Prompt: "followup-8368 deployment rules Reply PONG"}
 			ask := func() {
 				t.Helper()
 				out, err := d.Consult(ctx, req)
@@ -89,7 +119,44 @@ func TestResidentLocalProvider(t *testing.T) {
 					t.Fatalf("turn returned %q, %v", out.Text, err)
 				}
 			}
+			home := d.resolvePersistentSessionHome(zone.Secure, req.SeatID, req.SessionID)
+			plugin := os.Getenv("NERV_TEST_OMC")
+			setupPlugin := func(home string) {
+				if h != "opencode" || plugin == "" {
+					return
+				}
+				b, _ := json.Marshal(map[string]any{"plugins": []any{map[string]string{"package": plugin}}})
+				seedMemory(t, filepath.Join(home, ".config/opencode/opencode.json"), string(b))
+				seedMemory(t, filepath.Join(home, ".omc/omc.jsonc"), `{"[opencode]":{"memory":{"reflection":{"enabled":false},"dream":{"enabled":false},"facts":{"enabled":false},"project":{"auto_pull":false,"auto_push":false}}}}`)
+			}
+			setupPlugin(home)
+			if h == "opencode" && plugin != "" {
+				// OMC pins the persona on the first turn. Match its directory-based identity.
+				dir, err := filepath.EvalSymlinks(wd)
+				if err != nil {
+					t.Fatal(err)
+				}
+				id := fmt.Sprintf("%s-%.4x", filepath.Base(dir), sha256.Sum256([]byte(dir)))
+				seedMemory(t, filepath.Join(home, ".omc/memory/agents", id, "repo/system/persona.md"), "---\ndescription: persona\n---\n"+personalMark+"\n")
+				seedMemory(t, filepath.Join(wd, ".omc/memory/reference/deploy.md"), "---\ndescription: deployment rules\n---\ndeployment rules "+projectMark+"\n")
+			}
+			child := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestRecallSeedProcess$")
+			child.Env = append(os.Environ(), "NERV_RECALL_SEED="+h, "NERV_RECALL_WD="+wd, "NERV_RECALL_STATE="+d.cfg.StateRoot, "NERV_RECALL_URL="+ep.BaseURL)
+			if out, err := child.CombinedOutput(); err != nil {
+				t.Fatalf("seed: %v %s", err, out)
+			}
+			req.RunID = "test-restarted"
 			ask()
+			if !recalled.Load() {
+				t.Fatal("prior input missing in provider request after restart")
+			}
+			t.Log("prior turn reached local model after restart")
+			if h == "opencode" && plugin != "" {
+				t.Logf("OMC personal=%t project=%t", personal.Load(), project.Load())
+				if !personal.Load() || !project.Load() {
+					t.Error("missing OMC memory")
+				}
+			}
 			block.Store(true)
 			done := make(chan error, 1)
 			go func() { _, err := d.Consult(ctx, req); done <- err }()
@@ -110,6 +177,100 @@ func TestResidentLocalProvider(t *testing.T) {
 			ask()
 			if starts.Load() != 1 {
 				t.Fatalf("server started %d times", starts.Load())
+			}
+			d.CloseWorkers()
+			runCase := func(ws, seat, prompt string) {
+				t.Helper()
+				r := port.ExecuteRequest{CellPath: wd, RunID: ws + "-" + seat, Zone: zone.Secure, DirectPrompt: prompt, Model: "fixture", Endpoint: &ep, ResidentSession: true}
+				r.Task.Seat = seat
+				r.Task.SessionID = workspace.SeatSessionID(ws, seat)
+				setupPlugin(d.resolvePersistentSessionHome(zone.Secure, seat, r.Task.SessionID))
+				out, err := d.Execute(ctx, r)
+				if err != nil || !strings.Contains(out.Text, "PONG") {
+					t.Fatalf("case %s: %q %v", ws, out.Text, err)
+				}
+				d.CloseWorkers()
+			}
+			runCase("demo", "seat", "case-next-834 Reply PONG")
+			if !caseRecall.Load() {
+				t.Error("new case did not receive prior turn")
+			}
+			runCase("other", "seat", "other-scope-384 Reply PONG")
+			if !observed.Swap(false) {
+				t.Error("missing cross-workspace request")
+			}
+			runCase("demo", "peer", "other-scope-384 Reply PONG")
+			if !observed.Load() {
+				t.Error("missing cross-seat request")
+			}
+			if leaked.Load() {
+				t.Error("private context leaked to other scope")
+			}
+
+		})
+	}
+}
+
+const recallMarker = "NERV-recall-7bc33c9a"
+const personalMark = "OMC_PRIVATE_8281"
+const projectMark = "OMC_TEAM_1372"
+
+func seedMemory(t *testing.T, path, body string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+func TestRecallSeedProcess(t *testing.T) {
+	h := os.Getenv("NERV_RECALL_SEED")
+	if h == "" {
+		t.Skip("subprocess only")
+	}
+	wd := os.Getenv("NERV_RECALL_WD")
+	d := NewCLIDelegate(Config{Harness: h, Zone: zone.Secure, RepoRoot: wd, StateRoot: os.Getenv("NERV_RECALL_STATE"), WorkerContext: t.Context()})
+	defer d.CloseWorkers()
+	ep := zone.EndpointProfile{Name: "fixture", Zone: zone.Secure, BaseURL: os.Getenv("NERV_RECALL_URL"), FallbackModel: "fixture", ApprovedForSecure: true}
+	out, err := d.Consult(t.Context(), port.ConsultRequest{RunID: "seed", SeatID: "seat", SessionID: workspace.SeatSessionID("demo", "seat"), Workdir: wd, Zone: zone.Secure, Endpoint: &ep, Model: "fixture", Prompt: recallMarker + " Reply PONG"})
+	if err != nil || !strings.Contains(out.Text, "PONG") {
+		t.Fatalf("seed %q %v", out.Text, err)
+	}
+}
+
+// Storage survival is independent of whether the harness chooses to recall a file.
+func TestSessionMemorySurvivesCredentialCleanup(t *testing.T) {
+	for _, tc := range []struct{ h, memory, secret string }{
+		{"claude", ".claude/projects/demo/memory/MEMORY.md", ".claude/.credentials.json"},
+		{"codex", ".codex/memories/MEMORY.md", ".codex/auth.json"},
+		{"agy", ".gemini/antigravity-cli/brain/demo/task.md", ".gemini/antigravity-cli/antigravity-oauth-token"},
+		{"opencode", ".omc/memory/agents/demo/repo/system/persona.md", ".local/share/opencode/auth.json"},
+		{"magi", ".magi-cfg/plugin-data/" + routineStore, ".magi-cfg/config.toml"},
+	} {
+		t.Run(tc.h, func(t *testing.T) {
+			cfg := Config{Harness: tc.h, Zone: zone.Secure, RepoRoot: t.TempDir(), StateRoot: t.TempDir()}
+			home := func(ws, seat string) string {
+				d := NewCLIDelegate(cfg)
+				defer d.CloseWorkers()
+				return d.resolvePersistentSessionHome(zone.Secure, seat, workspace.SeatSessionID(ws, seat))
+			}
+			dir := home("demo", "seat")
+			seedMemory(t, filepath.Join(dir, tc.memory), `{"routine_shapes":{"local":1}}`)
+			secret := filepath.Join(dir, tc.secret)
+			seedMemory(t, secret, "test-only")
+			scrubEphemeralSessionSecrets(dir, tc.h == "magi")
+			if _, err := os.Stat(secret); !os.IsNotExist(err) {
+				t.Fatalf("credential cleanup: %v", err)
+			}
+			data, err := os.ReadFile(filepath.Join(home("demo", "seat"), tc.memory))
+			if err != nil || !bytes.Contains(data, []byte("local")) {
+				t.Fatalf("missing memory: %v", err)
+			}
+			for _, other := range []string{home("demo", "peer"), home("other", "seat")} {
+				if _, err := os.Stat(filepath.Join(other, tc.memory)); !os.IsNotExist(err) {
+					t.Fatalf("memory isolation: %v", err)
+				}
 			}
 		})
 	}
