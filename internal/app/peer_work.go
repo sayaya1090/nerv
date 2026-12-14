@@ -223,9 +223,17 @@ func (g *peerGroup) tool(ctx context.Context, method string, args json.RawMessag
 				peers = append(peers, map[string]any{"seat": id, "repo": st.RepoID, "responsibilities": roster.duties(id), "scope": st.AllowedNamespaces, "instructions": st.Instructions, "capabilities": st.EffectiveRequiredCapabilities(), "tools": st.ToolPresets, "running": busy[id]})
 			}
 		}
-		if remote := g.svc.remotePeers; remote != nil && g.remoteRepositoryAllowed() {
-			for _, st := range remote.RemoteSeats(g.c.Zone, g.owner.RepoID) {
-				peers = append(peers, map[string]any{"node": st.Node, "seat": st.Seat, "responsibilities": st.Role, "environment": st.Environment, "approval_required": true})
+		if remote := g.svc.remotePeers; remote != nil {
+			seenRemote := map[string]bool{}
+			for _, scopeKey := range g.remoteScopeKeys() {
+				for _, st := range remote.RemoteSeats(g.c.Zone, scopeKey) {
+					key := st.Node + "\x00" + st.Seat
+					if seenRemote[key] {
+						continue
+					}
+					seenRemote[key] = true
+					peers = append(peers, map[string]any{"node": st.Node, "seat": st.Seat, "responsibilities": st.Role, "environment": st.Environment, "scope": scopeKey, "approval_required": true})
+				}
 			}
 		}
 		return peers, nil
@@ -250,13 +258,21 @@ func (g *peerGroup) tool(ctx context.Context, method string, args json.RawMessag
 		id := fmt.Sprintf("peer-%x", sha256.Sum256([]byte(strings.Join([]string{g.c.ID, g.step, g.owner.SeatID, g.session, a.Key}, "\x00"))))[:37]
 		p := PeerWork{ChildCase: "CASE-" + id, ID: id, Step: g.step, From: g.owner.SeatID, FromSession: g.session, To: st.SeatID, Repo: st.RepoID, Request: g.svc.redactObservabilityText(a.Request), Expected: g.svc.redactObservabilityText(a.Expected), Status: "queued"}
 		if a.Node != "" {
-			if !g.remoteRepositoryAllowed() {
+			scopeKeys := g.remoteScopeKeys()
+			if len(scopeKeys) == 0 {
 				return nil, errors.New("remote repository outside workspace")
 			}
+			matchedScope := ""
 			if g.svc.remotePeers != nil {
-				for _, candidate := range g.svc.remotePeers.RemoteSeats(g.c.Zone, g.owner.RepoID) {
-					if candidate.Node == a.Node && candidate.Seat == a.Seat {
-						p.RemoteFingerprint = candidate.Fingerprint
+				for _, scopeKey := range scopeKeys {
+					for _, candidate := range g.svc.remotePeers.RemoteSeats(g.c.Zone, scopeKey) {
+						if candidate.Node == a.Node && candidate.Seat == a.Seat {
+							p.RemoteFingerprint = candidate.Fingerprint
+							matchedScope = scopeKey
+							break
+						}
+					}
+					if p.RemoteFingerprint != "" {
 						break
 					}
 				}
@@ -271,7 +287,7 @@ func (g *peerGroup) tool(ctx context.Context, method string, args json.RawMessag
 			}
 			p.Node = a.Node
 			p.To = a.Seat
-			p.Repo = g.owner.RepoID
+			p.Repo = matchedScope
 			p.Status = "remote_pending"
 			p.ChildCase = ""
 			p.Expires = deadline.UTC().Format(time.RFC3339Nano)
@@ -974,7 +990,7 @@ func (g *peerGroup) launchRemote(p PeerWork) {
 	go func() {
 		defer g.wg.Done()
 		deadline, err := time.Parse(time.RFC3339Nano, p.Expires)
-		if err == nil && g.svc.remotePeers != nil && p.Repo == g.owner.RepoID {
+		if err == nil && g.svc.remotePeers != nil && slices.Contains(g.remoteScopeKeys(), p.Repo) {
 			task := port.RemoteRequest{Fingerprint: p.RemoteFingerprint, ID: p.ID, Parent: g.c.ID, Seat: p.To, Zone: g.c.Zone, Project: p.Repo, Request: p.Request, Expected: p.Expected, Expires: deadline}
 			p.Result, p.Failed, err = g.svc.remotePeers.Collect(g.ctx, p.Node, task)
 		} else {
@@ -997,10 +1013,40 @@ func (g *peerGroup) launchRemote(p PeerWork) {
 	}()
 }
 
-func (g *peerGroup) remoteRepositoryAllowed() bool {
-	if g.c.WorkspaceID == "" {
-		return true
+func (g *peerGroup) remoteScopeKeys() []string {
+	var keys []string
+	addKey := func(k string) {
+		clean := strings.TrimSpace(k)
+		if clean != "" && !slices.Contains(keys, clean) {
+			keys = append(keys, clean)
+		}
 	}
-	ws, ok := g.svc.Workspace(g.c.WorkspaceID)
-	return ok && slices.Contains(ws.Repositories, g.owner.RepoID)
+	if wsID := strings.TrimSpace(g.c.WorkspaceID); wsID != "" {
+		ws, ok := g.svc.Workspace(wsID)
+		if !ok {
+			return nil
+		}
+		repoAllowed := g.owner.RepoID != "" && slices.Contains(ws.Repositories, g.owner.RepoID)
+		seatAllowed := slices.Contains(ws.Seats, g.owner.SeatID)
+		if repoAllowed {
+			addKey(g.owner.RepoID)
+		}
+		if seatAllowed || repoAllowed {
+			addKey(ws.ID)
+		}
+		return keys
+	}
+	if g.owner.RepoID != "" {
+		addKey(g.owner.RepoID)
+	}
+	for _, ws := range g.svc.Workspaces() {
+		if slices.Contains(ws.Seats, g.owner.SeatID) {
+			addKey(ws.ID)
+		}
+	}
+	return keys
+}
+
+func (g *peerGroup) remoteRepositoryAllowed() bool {
+	return len(g.remoteScopeKeys()) > 0
 }

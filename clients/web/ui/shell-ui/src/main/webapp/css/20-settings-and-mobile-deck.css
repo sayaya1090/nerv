@@ -1563,6 +1563,40 @@ md-outlined-card[data-seat-card] {
   border-left: 2px solid var(--md-sys-color-outline-variant);
   font-size: 12px;
 }
+.seat-instructions-field {
+  align-items: flex-start;
+}
+.seat-instructions-preview {
+  width: 100%;
+  position: relative;
+}
+.seat-instructions-preview.is-clamped {
+  max-height: 4.8em;
+  overflow: hidden;
+  position: relative;
+}
+.seat-instructions-preview.is-clamped::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1.9em;
+  pointer-events: none;
+  background: linear-gradient(
+    to bottom,
+    transparent,
+    var(--md-outlined-card-container-color, var(--md-sys-color-surface-container-low)) 88%
+  );
+}
+md-text-button.seat-instructions-toggle {
+  margin-top: 2px;
+  align-self: flex-start;
+  --md-text-button-container-height: 28px;
+  --md-text-button-leading-space: 6px;
+  --md-text-button-trailing-space: 6px;
+  --md-text-button-label-text-size: 12px;
+}
 md-outlined-card[data-seat-card] > footer {
   margin-top: auto;
   padding-top: 16px;
@@ -2194,4 +2228,38 @@ md-switch.scanline-switch {
   margin: 0;
   color: var(--md-sys-color-on-surface-variant);
   font-size: var(--md-sys-typescale-body-medium-size);
+}
+
+/* Exclusive repository vs local folder location mode (/seats register & edit) */
+.seat-location-mode {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--md-sys-shape-corner-small);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface-container-low);
+}
+.seat-location-mode-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.seat-location-mode-label {
+  font-size: var(--md-sys-typescale-label-medium-size);
+  font-weight: 600;
+  color: var(--md-sys-color-on-surface-variant);
+}
+.seat-location-mode-chips {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.seat-location-mode-hint {
+  font-size: var(--md-sys-typescale-body-small-size);
+  color: var(--md-sys-color-on-surface-variant);
+}
+.seat-location-group[hidden] {
+  display: none !important;
 }

@@ -1402,6 +1402,23 @@ func (s *Service) AskSeatDirectly(ctx context.Context, readerZone zone.Zone, sea
 	return s.askSeat(ctx, readerZone, seatID, sessionID, question, "", "")
 }
 
+// SeatMatchesRemoteScope reports whether `st` is authorized to serve remote handoffs for `(z, scopeKey)`.
+// It accepts either a legacy exact repository match (`st.RepoID == scopeKey`) or a configured workspace scope
+// that explicitly contains `st.SeatID` (supporting non-repository/local-folder seats and multi-repo workspaces).
+func (s *Service) SeatMatchesRemoteScope(st archetype.Seat, z zone.Zone, scopeKey string) bool {
+	cleanScope := strings.TrimSpace(scopeKey)
+	if cleanScope == "" || st.Zone != z {
+		return false
+	}
+	if st.RepoID != "" && st.RepoID == cleanScope {
+		return true
+	}
+	if ws, ok := s.Workspace(cleanScope); ok && slices.Contains(ws.Seats, st.SeatID) {
+		return true
+	}
+	return false
+}
+
 // ConsultPublishedSeat checks the exact approved route against the seat used by this turn.
 func (s *Service) ConsultPublishedSeat(ctx context.Context, task port.RemoteRequest) (string, error) {
 	if task.Project == "" {
@@ -1448,7 +1465,7 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 	if s.IsSeatProvisionIncomplete(ctx, st.Zone, cleanSeatID) {
 		return SeatInquiry{}, fmt.Errorf("%w: %s", ErrSeatProvisionIncomplete, cleanSeatID)
 	}
-	if project != "" && (st.RepoID != project || st.Zone != readerZone) {
+	if project != "" && !s.SeatMatchesRemoteScope(st, readerZone, project) {
 		return SeatInquiry{}, errors.New("remote seat scope changed")
 	}
 	if err := s.checkZoneAllowedByTier(st.Zone); err != nil {

@@ -223,6 +223,7 @@ func TestDiagnoseOrgOptimization_CouplingDrivenSplitVsMultiSession(t *testing.T)
 	repoDir := initTestGitRepoForOrgCoupling(t)
 	shaIDE1 := commitFilesInRepo(t, repoDir, "ide 1", map[string]string{"ide/integration/a.go": "package ide\n"})
 	shaIDE2 := commitFilesInRepo(t, repoDir, "ide 2", map[string]string{"ide/integration/b.go": "package ide\n"})
+	shaIDE3 := commitFilesInRepo(t, repoDir, "ide 3", map[string]string{"ide/integration/c.go": "package ide\n"})
 	shaCore1 := commitFilesInRepo(t, repoDir, "core 1", map[string]string{"internal/app/x.go": "package app\n"})
 
 	svc := NewService(st, declass.New()).
@@ -246,14 +247,15 @@ func TestDiagnoseOrgOptimization_CouplingDrivenSplitVsMultiSession(t *testing.T)
 	}
 	addCase("CASE-IDE-1", shaIDE1, 0)
 	addCase("CASE-IDE-2", shaIDE2, 2*time.Minute)
+	addCase("CASE-IDE-3", shaIDE3, 3*time.Minute)
 	addCase("CASE-CORE-1", shaCore1, 4*time.Minute)
 
 	res, err := svc.DiagnoseOrgOptimization(ctx, OrgDiagnosisRequest{NodeID: "node-1", Zone: zone.Secure, Now: baseTS.Add(time.Hour)})
 	if err != nil {
 		t.Fatalf("DiagnoseOrgOptimization: %v", err)
 	}
-	if res.Coupling == nil || res.Coupling.ConfirmedCaseSamples != 3 {
-		t.Fatalf("expected integrated ComputeOrgCoupling snapshot with 3 samples, got %+v", res.Coupling)
+	if res.Coupling == nil || res.Coupling.ConfirmedCaseSamples != 4 {
+		t.Fatalf("expected integrated ComputeOrgCoupling snapshot with 4 samples, got %+v", res.Coupling)
 	}
 	if res.RecommendedAction != OrgActionProvisionSeat {
 		t.Fatalf("RecommendedAction = %q, want %q for isolated ide/integration domain", res.RecommendedAction, OrgActionProvisionSeat)
