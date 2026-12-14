@@ -227,7 +227,7 @@ func main() {
 			var public []nodecatalog.Seat
 			for _, entry := range p.Publish {
 				st, ok := seats[entry.Seat]
-				if ok && st.Zone == p.Zone && st.RepoID == p.Project {
+				if ok && svc.SeatMatchesRemoteScope(st, p.Zone, p.Project) {
 					state := runtime[entry.Seat]
 					public = append(public, nodecatalog.Seat{Handoff: entry.Handoff, ID: entry.Seat, Role: entry.Role, Environment: entry.Environment, Busy: state.ActiveRuns > 0 || state.State == "working"})
 				}
