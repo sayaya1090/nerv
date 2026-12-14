@@ -65,6 +65,11 @@
 | | `org.proposal.approved` | 해당 구역 전역 원장 (`proposal_id`, `approved_by`, `approved_at`, `approved_version`, `approved_hash`, `target_node`) |
 | | `org.proposal.deferred` | 해당 구역 전역 원장 (`proposal_id`, `defer_until`, `decision_reason`) |
 | | `org.proposal.rejected` | 해당 구역 전역 원장 (`proposal_id`, `decision_reason`) |
+| **에이전트 조직 프로비저닝** | `org.provision.started` | 해당 구역 전역 원장 (`provision_id`, `proposal_id`, `approved_version`, `approved_hash`, `target_node`, `correlation_id` — `AppendGlobalIfSeq` CAS 선점) |
+| | `org.provision.step_started` | 해당 구역 전역 원장 (`provision_id`, `step`, `idempotency_key`) |
+| | `org.provision.step_completed` | 해당 구역 전역 원장 (`provision_id`, `step`, `idempotency_key`, `evidence`) |
+| | `org.provision.failed` | 해당 구역 전역 원장 (`provision_id`, `step`, `error`, `applied_changes[]`, `recoverable`) |
+| | `org.provision.completed` | 해당 구역 전역 원장 (`provision_id`, `proposal_id`, `seat_id`, `workspace_ids[]`, `team_roles_revision`, `notified_once`) |
 
 ### 1.2 케이스 원장(`cases/<id>/events.jsonl`) 확정 사실 이벤트
 

@@ -573,6 +573,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/telemetry/usage", s.handleTelemetryUsage)
 	s.mux.HandleFunc("GET /api/telemetry/org-coupling", s.handleTelemetryOrgCoupling)
 	s.registerOrgOptimizationRoutes()
+	s.registerOrgProvisionRoutes()
 	s.mux.HandleFunc("GET /api/agents", s.handleAgents)
 	s.mux.HandleFunc("POST /api/scheduler/run", s.handleSchedulerRun)
 	s.mux.HandleFunc("GET /api/settings/oidc", s.oidcSettings)
@@ -762,11 +763,16 @@ func (s *Server) buildInboxPayload(
 	if orgProposals == nil {
 		orgProposals = []app.OrgProposal{}
 	}
+	orgProvisions, _ := s.svc.ListOrgProvisions(ctx, z)
+	if orgProvisions == nil {
+		orgProvisions = []app.OrgProvisionRecord{}
+	}
 	payload := map[string]any{
 		"snapshot_token":            webInboxSnapshot(snapshotSource),
 		"remote_requests":           remote,
 		"items":                     visibleItems,
 		"org_proposals":             orgProposals,
+		"org_provisions":            orgProvisions,
 		"can_approve_org_proposals": s.authenticate(r) == privSecureManager,
 		"inquiries":                 inquiriesByDec,
 		"assignees":           assigneesByDec,
