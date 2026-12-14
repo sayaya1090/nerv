@@ -2082,6 +2082,7 @@ md-outlined-text-field.rel-step-input,
 md-outlined-text-field.rel-step-meta-input,
 md-outlined-select.rel-step-stage,
 md-outlined-select.rel-pipe-history-select {
+  height: auto;
   border: none;
   padding: 0;
   background: transparent;
@@ -2092,6 +2093,8 @@ md-outlined-text-field.ms-owner-input,
 md-outlined-text-field.ms-chk-add,
 md-outlined-text-field.proj-chk-edit {
   width: 100%;
+  --md-outlined-text-field-top-space: 8px;
+  --md-outlined-text-field-bottom-space: 8px;
 }
 md-filter-chip.ms-label-chip {
   border: none;
