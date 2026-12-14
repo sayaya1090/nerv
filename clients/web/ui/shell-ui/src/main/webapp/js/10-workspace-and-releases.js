@@ -756,6 +756,53 @@
         : t("shell.done.judge_saved", "판정 에이전트를 저장했습니다 ({zone} / {model}).", {zone: cleanZone, model: cleanModel || cleanDel})
     });
   }
+  async function loadPeers(onDone) {
+    try {
+      const res = await request("/api/peers", {method: "GET"});
+      if (typeof onDone === "function") onDone(JSON.stringify(res || {}));
+    } catch (err) {
+      if (typeof onDone === "function") onDone(JSON.stringify({enabled: false, error: err?.message || String(err)}));
+    }
+  }
+  async function createPeerInvite(bodyJson, onDone) {
+    try {
+      const res = await request("/api/peers/invite", {method: "POST", headers: {"Content-Type": "application/json"}, body: bodyJson || "{}"});
+      if (typeof onDone === "function") onDone(JSON.stringify(res || {}));
+    } catch (err) {
+      fail(err);
+      if (typeof onDone === "function") onDone(JSON.stringify({error: err?.message || String(err)}));
+    }
+  }
+  async function registerPeerInvite(bodyJson, onDone) {
+    try {
+      const res = await request("/api/peers/register", {method: "POST", headers: {"Content-Type": "application/json"}, body: bodyJson || "{}"});
+      await refresh();
+      if (typeof onDone === "function") onDone(JSON.stringify(res || {}));
+    } catch (err) {
+      fail(err);
+      if (typeof onDone === "function") onDone(JSON.stringify({error: err?.message || String(err)}));
+    }
+  }
+  async function updatePeerPublish(peerId, bodyJson, onDone) {
+    try {
+      const res = await request("/api/peers/" + encodeURIComponent(String(peerId || "")) + "/publish", {method: "PUT", headers: {"Content-Type": "application/json"}, body: bodyJson || "{}"});
+      await refresh();
+      if (typeof onDone === "function") onDone(JSON.stringify(res || {}));
+    } catch (err) {
+      fail(err);
+      if (typeof onDone === "function") onDone(JSON.stringify({error: err?.message || String(err)}));
+    }
+  }
+  async function deletePeer(peerId, onDone) {
+    try {
+      const res = await request("/api/peers/" + encodeURIComponent(String(peerId || "")), {method: "DELETE"});
+      await refresh();
+      if (typeof onDone === "function") onDone(JSON.stringify(res || {}));
+    } catch (err) {
+      fail(err);
+      if (typeof onDone === "function") onDone(JSON.stringify({error: err?.message || String(err)}));
+    }
+  }
   async function diagnoseRoleGaps(judgeZone, onDone) {
     if (!manager) {
       if (typeof onDone === "function") onDone("{}");
