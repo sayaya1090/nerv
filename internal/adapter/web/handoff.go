@@ -29,15 +29,18 @@ func (s *Server) managedHandoffs(r *http.Request, z zone.Zone) []nodecatalog.Han
 		if grant.Role != "member" {
 			return false
 		}
-		// The peer protocol identifies a repository and a seat. Ambiguous bindings
-		// need an explicit workspace on the wire before they can be authorized.
+		// Match explicit workspace scope key directly first; otherwise resolve unambiguous repository binding.
 		var bound string
-		for _, ws := range s.svc.Workspaces() {
-			if slices.Contains(ws.Seats, j.Seat) && slices.Contains(ws.Repositories, j.Project) {
-				if bound != "" {
-					return true
+		if ws, ok := s.svc.Workspace(j.Project); ok && slices.Contains(ws.Seats, j.Seat) {
+			bound = ws.ID
+		} else {
+			for _, ws := range s.svc.Workspaces() {
+				if slices.Contains(ws.Seats, j.Seat) && slices.Contains(ws.Repositories, j.Project) {
+					if bound != "" {
+						return true
+					}
+					bound = ws.ID
 				}
-				bound = ws.ID
 			}
 		}
 		role := grant.WorkspaceRoles[bound]
@@ -58,7 +61,7 @@ func (s *Server) managedHandoffsForWorkspace(r *http.Request, z zone.Zone, works
 		if !slices.Contains(ws.Seats, j.Seat) {
 			return true
 		}
-		if j.Project != "" && !slices.Contains(ws.Repositories, j.Project) {
+		if j.Project != "" && j.Project != ws.ID && !slices.Contains(ws.Repositories, j.Project) {
 			return true
 		}
 		return false
