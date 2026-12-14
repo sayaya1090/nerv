@@ -690,7 +690,7 @@ func writeSessionMetadata(path string, data []byte) {
 	}
 }
 
-func scrubEphemeralSessionSecrets(sessionHome string) {
+func scrubEphemeralSessionSecrets(sessionHome string, keepLearning bool) {
 	if sessionHome == "" {
 		return
 	}
@@ -703,8 +703,7 @@ func scrubEphemeralSessionSecrets(sessionHome string) {
 	_ = os.Remove(filepath.Join(sessionHome, ".claude", "settings.json"))
 	_ = os.Remove(filepath.Join(sessionHome, ".claude", ".credentials.json"))
 	_ = os.Remove(filepath.Join(sessionHome, ".local", "share", "opencode", "auth.json"))
-	_ = os.RemoveAll(filepath.Join(sessionHome, ".magi-cfg", "plugin-data"))
-	_ = os.RemoveAll(filepath.Join(sessionHome, ".magi-data", "plugin-data"))
+	scrubPluginStores(sessionHome, keepLearning)
 	_ = os.Remove(filepath.Join(sessionHome, ".magi-cfg", "config.toml"))
 }
 
@@ -939,7 +938,12 @@ func (d *CLIDelegate) runProcessInternal(
 		// Re-sync after acquiring the exclusive session lock so any final flush from a
 		// retiring resident worker in a different cwd is reflected before launch.
 		_, _ = prepareSessionHomeForCwd(sandboxHome, d.cfg.Harness, cwd)
-		defer scrubEphemeralSessionSecrets(sandboxHome)
+		keepLearning := d.cfg.Harness == "magi" && workspaceSessionName.MatchString(filepath.Base(persistentHome))
+		defer scrubEphemeralSessionSecrets(sandboxHome, keepLearning)
+		// A crashed worker may have left provider state in the session home.
+		if keepLearning {
+			scrubPluginStores(sandboxHome, true)
+		}
 	} else {
 		sandboxHome, err = os.MkdirTemp(rtRoot, "home-*")
 		if err != nil {

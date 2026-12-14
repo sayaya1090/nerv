@@ -313,7 +313,9 @@ func stageHostMagiPluginsAndData(cfgDir, dataDir string, adjustedEnv, allowedRea
 			for _, dst := range []string{filepath.Join(cfgDir, "plugin-data"), filepath.Join(dataDir, "plugin-data")} {
 				_ = os.MkdirAll(dst, 0o700)
 				for _, ent := range entries {
-					if ent.IsDir() {
+					// Routine observations and approvals belong to this session.
+					// Never seed or overwrite them from the operator's store.
+					if !ent.Type().IsRegular() || strings.HasPrefix(strings.ToLower(ent.Name()), "dummy-plug.json") {
 						continue
 					}
 					if b, rErr := os.ReadFile(filepath.Join(pd, ent.Name())); rErr == nil {

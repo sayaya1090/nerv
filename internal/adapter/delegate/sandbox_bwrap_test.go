@@ -306,7 +306,7 @@ func TestMagiProviderSelectionAndSubCLICredentialStaging(t *testing.T) {
 			t.Fatalf("expected %s staged in sandboxHome for magi: %v", rel, err)
 		}
 	}
-	scrubEphemeralSessionSecrets(sandboxHome)
+	scrubEphemeralSessionSecrets(sandboxHome, false)
 	for _, rel := range []string{
 		".codex/config.toml",
 		".codex/auth.json",
