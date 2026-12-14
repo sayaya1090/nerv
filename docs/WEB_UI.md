@@ -2,7 +2,7 @@
 
 [↑ 프로젝트 README](../README.md) | [← 요구사항 정의서](REQUIREMENTS.md) | [← 아키텍처 명세](ARCHITECTURE.md) | [← 인간 중심 UX 설계](UX_DESIGN.md) | [핵심 유스케이스 →](USECASES.md) | [데이터/산출물/직군 계약 →](CONTRACTS.md) | [운영 가이드 →](OPERATIONS.md)
 
-> **웹 콘솔 아키텍처 명세 (2026-11-29).** 본 문서는 `handbook` 프로젝트에서 정립하고 `magi/clients/web/ui`에서 단일 바이너리 Go BFF와 결합해 검증한 **Java/GWT 멀티모듈 마이크로 프론트엔드 프레임워크**를 NERV 관리자 웹 콘솔(`clients/web/ui` + `cmd/nerv-web`, `go:embed` 단일 바이너리 내장 지원)에 구현한 구조와 불변식을 정의합니다.
+> **웹 콘솔 아키텍처 명세 (2026-12-14, v0.10.30 현행화).** 본 문서는 `handbook` 프로젝트에서 정립하고 `magi/clients/web/ui`에서 단일 바이너리 Go BFF와 결합해 검증한 **Java/GWT 멀티모듈 마이크로 프론트엔드 프레임워크**를 NERV 관리자 웹 콘솔(`clients/web/ui` + `cmd/nerv-web`, `go:embed` 단일 바이너리 내장 지원)에 구현한 구조와 불변식을 정의합니다.
 
 ---
 
@@ -52,14 +52,14 @@ nerv/
     ├── nerv-bridge/             # [라이브러리] window 전역 브리지 계약 (WindowRenderBridge, Live, Labels 등)
     ├── ui-components/           # [라이브러리] 공용 MD3 빌더(View), Font Awesome Pro+ SVG 아이콘(Icons), 파이프라인/격자/외부 링크 칩
     ├── shell-ui/                # [화면/셸] index.html, favicon.svg, vendor/fontawesome/, console.css, console.js(단일 WebSocket, rxjs 허브, 라우터)
-    ├── inbox-ui/                # [화면] 결정 수신함 (결정 요청 카드, 판단 근거 게이트, 에이전트에게 질문, CI/GitOps/카나리/문서 스냅샷)
+    ├── inbox-ui/                # [화면] 결정 수신함 (결정 요청 카드, 판단 근거 게이트, 원격 핸드오프, 조직 구성 최적화 제안·프로비저닝 복구 카드)
     ├── cases-ui/                # [화면] 케이스 (새 케이스 만들기, 선택한 이슈로 케이스 만들기/기존 케이스에 연결, 진행 단계 칸반, 상세 6개 탭 및 실행 제어)
     ├── hub-ui/                  # [화면] 산출물 저장소 (정본 산출물 파생 및 개방 구역 반출 계보 그래프 + 상태 칸반 + 문서 리더)
-    ├── seats-ui/                # [화면] 담당 에이전트 (담당 에이전트 등록, 에이전트에게 질문, 에이전트 지식 열람/원칙 삭제 및 에이전트 지식 정리)
+    ├── seats-ui/                # [화면] 담당 에이전트 (배타적 2택 작업 위치 등록·편집, 원격 공개 토글, 구성 최적화 3대안 진단·전후 효과 평가, 질문·지식 정리)
     ├── releases-ui/             # [화면] 릴리즈 및 배포 (추적 그래프, 비동기 GitHub 워크플로/CI/Argo CD/Prometheus 패널, 배포 승인 요청/배포 실행/롤백)
     ├── agents-ui/               # [화면] 런타임 상태 (에이전트 런타임 가용성, 추가 지시 보내기/실행 중단, 스케줄러, 케이스×담당 에이전트 격자)
-    ├── cost-ui/                 # [화면] 비용 및 승인 품질 (구역별 토큰 소비, 재시도 낭비, 1차 검증 관문 통과율, 심사 품질 관제)
-    ├── settings-ui/             # [화면] 설정 및 진단 (표시 언어/테마 설정 + 실시간 시스템 환경 진단(Doctor) + nerv.toml 무중단 편집기)
+    ├── cost-ui/                 # [화면] 비용 및 승인 품질 (구역별 토큰 소비, 재시도 낭비, 1차 검증 관문 통과율, 심사 품질, 구성 변경 전후 비용 효율 요약)
+    ├── settings-ui/             # [화면] 설정 및 진단 (표시 언어/테마 설정 + 시스템 환경 진단(Doctor) + nerv.toml 편집기 + 1회용 초대 키 원격 노드 페어링)
     ├── demo/                    # [정적 데모] 빌드 산출물 복사본에 가짜 API와 시뮬레이터를 주입하는 스크립트(build-demo.mjs)
     └── test/                    # [검증] Playwright 브라우저 회귀 스위트(console.cjs)
 ```
@@ -255,6 +255,10 @@ flowchart LR
   - `declassify` (`secure → open` 반출 심사): 원본과 공개본의 64자리 원시 `SHA-256` 해시는 서버가 내부 고정/대조하고 화면에는 `무결성 고정됨` 상태와 원본 URI, 게시 위치, 공개 파생본 전문(`pre`, `textContent` 전용)만 깔끔하게 제시합니다. 고위험(`risk_tier=high`) 승인은 관리자가 검증 근거 게이트(`details.evidence-gate`)를 열람해 서버로부터 일회용 열람 토큰(`POST /api/decisions/evidence` → `evtok_*`)을 발급받아야만 활성화되며, 화면 진입 시 근거 게이트를 기본 펼침 처리하고 자동으로 `evtok_*`를 발급해 불필요한 클릭 마찰을 줄입니다(`CASE-182`).
   - **자족적 맥락 브리핑 (`decision_contexts`, `CASE-183`)**: 수신함 결정 카드는 별도 화면으로 이동하지 않고도 판단할 수 있도록 서버가 조립한 연관 맥락(`decision_contexts`: 케이스 목표·단계·보호 경로, 릴리즈 버전·스테이지·후보 SHA·포함 케이스·마일스톤 통과 현황, 반출 대상 산출물 요약 등)을 카드 내부에 구조화 브리핑으로 함께 표시합니다.
 - **조작 분리와 결정 전 담당자 질의 (`decision.inquired`), 외부 자료 연결**: 카드 고유 선택지(`approve_options` 허용목록 기반)와 하단 공통 제어 버튼(`결정 보류`, `케이스 중단`)을 분리하며, 케이스 헤더에는 연관된 외부 이슈/PR 링크(`.ext-links` / `a.ext-link`, `↗ GitHub #142` 등, `target="_blank" rel="noopener noreferrer"`)를 함께 표시해 원본 티켓/코드 변경을 새 탭에서 바로 대조할 수 있습니다. 선택지 위에는 **결정 전 담당자 질의 스레드(`.inquiry-box`, `참고용, 승인 근거 아님`)**를 배치하며, 에이전트 자유 산문 답변(`delegate_consult`)은 `에이전트 답변, 검증 안 됨` 경고 배지와 함께 고위험 카드에서 기본 접힘(`details.inquiry-collapse`) 상태로 격리됩니다.
+- **원격 핸드오프 및 조직 구성 최적화 제안·프로비저닝 복구 카드 (`CASE-210`, `213`, `214`, `219`)**:
+  - **원격 핸드오프 승인 (`CASE-214`)**: 개별 `ManagedSeats` 담당자뿐 아니라 해당 구역의 노드 관리자(`privSecureManager` / `admin`)도 `/inbox`와 `/api/remote-handoffs`에서 원격 핸드오프 카드를 조회·승인할 수 있습니다(워크스페이스 필터·구역 격리 유지).
+  - **조직 구성 최적화 제안 카드 (`.org-proposal-card`)**: 전역 원장 `org.proposal.*` 제안을 수신함에 렌더링하며, 승인 전 확인해야 할 실행 경로·권한·모델·워크스페이스·허용 경로(`proposed_config.allowed_namespaces` 우선, 미지정 시 `services/<seat_id>/**`)를 2~3열 컴팩트 메타 그리드(`.org-proposal-spec-grid` / `.org-proposal-spec-item`)로 표시합니다. 접이식 상세(`.org-proposal-details`)에서 기존 좌석 R&R 변경 diff와 인라인 구성 편집 폼(`.org-proposal-edit-form` → `.org-proposal-save-edit-btn`)을 제공하며, 노드 관리자(`can_approve_org_proposals`)가 승인(`.org-proposal-approve-btn`)하면 서버가 승인 원장 스냅샷을 복원해 로컬 프로비저닝을 자동 실행합니다(보류 `.org-proposal-defer-btn` · 거부 `.org-proposal-reject-btn` 지원).
+  - **미완료 프로비저닝 복구 카드 (`.org-provision-card`)**: `/api/inbox`가 현재 워크스페이스 범위로 격리된 최소 DTO(`org_provisions`, 민감 스냅샷 전문 제외)를 반환하며, 실패·미완료 프로비저닝에 대해 노드 관리자 전용 재시도 버튼(`.org-provision-retry-btn`, `POST /api/org-optimization/proposals/{proposalID}/provision`)을 제공합니다.
 
 ### 4.2 `cases-ui` / `agents-ui` — 단계 파이프라인, 스쿼드×팀 2차원 격자, 칸반, 계층 전환 모션
 
@@ -290,19 +294,26 @@ flowchart LR
 - **`FlowGraph` 교차 최소화·우회 레인 분리 및 호버 강조 (`CASE-162`, `CASE-164`, `CASE-165`)**: 공통 `FlowGraph` 컴포넌트는 다중 연결 노드의 입·출력 포트를 상대 노드 좌표 순으로 정렬·분산해 선 교차를 최소화하고, 노드 호버/포커스 시 연결된 엣지와 인접 노드만 강조(`.flow-edge-active` / `.flow-node-dim`)합니다. 모바일 세로 1열 배치(`<= 760px`)에서는 우회 엣지를 세로 구간 greedy 패킹(`assignBypassLanes`)으로 서로 다른 X 레인에 분리하고 우측 변 상·하반부로 도착/출발 포트를 분리하며 반복 라벨을 생략합니다. 데스크톱 가로 배치에서도 하단 우회 엣지를 가로 구간 패킹(`assignHorizontalBypassLanes`)과 동적 하단 여백(`bottomExtra`), 라운드 직각 수직 착지 및 급경사 일반 곡선 끝점 직선 착지로 정돈해 화살표 머리 급꺾임을 방지합니다.
 - **`releases-ui` 릴리즈 파이프라인 그래프(`.rel-pipe-*`), 모바일 세로 배치, `agent_auto` 양방향 연동 및 배포 관문 제어 (`CASE-190`, `201`, `206`)**: 릴리즈 승격 파이프라인 그래프(`.rel-pipe-columns`, `ReleasePipelineGraph.java`)는 데스크톱에서 가로 단계 흐름을, 모바일(`<= 768px`)에서는 세로 1열 배치(`flex-direction: column`)와 하단→상단 큐빅 베지에 연결선(건너뛰는 단계는 우측 여백 우회선, 리사이즈 시 자동 재계산)을 제공합니다. `1. 피드백 수렴 ↓ 2. 이슈 추적 ↓ 3. 해결 케이스 ↓ 4. 릴리즈 트레인` 4단계 세로 추적 그래프(`trace-graph`), 테스트 마일스톤 관문 칸반(`agent_auto` 배지 및 `.ms-verify-case-link` 검증 케이스 바로가기 포함), 릴리즈 단계별 칸반을 함께 표시합니다. `secure` 관리자 세션에서는 신규 릴리즈 계획 수립(`POST /api/releases`, 검증 전용 케이스 자동 제외), 마일스톤 상태 갱신(`POST /api/releases/{id}/milestones/{ms}`) 및 면제 승인 요청(`POST /api/releases/{id}/request-waive`), 후보 SHA 고정 배포 승인 카드 상정(`POST /api/releases/{id}/request-deploy`), 관문 통과 릴리즈의 운영 배포(`POST /api/releases/{releaseID}/deploy`)와 긴급 롤백(`POST /api/releases/{releaseID}/rollback`) 조작을 웹에서 전 주기 수행합니다.
 
-### 4.5 `cost-ui` 및 `settings-ui` — 비용/승인 품질 관제와 시스템 진단 및 런타임 설정
+### 4.4 `seats-ui` — 담당 에이전트 현황, 구성 최적화 진단·효과 평가, 질문 및 지식 관리
 
-- **`cost-ui` (`/cost`)**: 원장 스키마 추가 없이 `cell.completed`, `gate.evaluated`, `decision.*`를 구역 범위 내에서 집계하는 `GET /api/telemetry/usage`(`UsageProjection`)를 시각화합니다. 총 소비 토큰, 재시도 낭비 토큰(`retry_waste_tokens`), 1차 관문 통과율(`first_pass_gate_rate`), 좌석/하네스/케이스별 예산 소진 현황과 고무도장 승인 품질 경보(`approval_quality.rubber_stamp_warning`)를 한 화면에서 점검합니다.
-- **`settings-ui` (`/settings`)**: 상단 툴바에서 개인 표시 환경 컨트롤을 분리해, 상단 툴바에는 실시간 연결 상태와 보안 구역(`Secure` / `Open`) 선택기만 남기고 좌측 하단 레일(`#open-settings`, 모바일은 상단 아이콘 버튼 `#mobile-settings`)을 통해 전용 설정 화면으로 진입합니다. 모든 세션에서 표시 언어(`#lang`)와 다크/라이트 테마(`#theme`)를 즉시 전환할 수 있으며, `secure` 관리자 세션에서는 실시간 시스템 환경 진단(`GET /api/doctor`: `deployment_tier`, OS 커널 샌드박스 `sandbox-exec`/`bwrap`, 5대 CLI 하네스, Vault, 커넥터)과 `nerv.toml` 런타임 설정 편집 및 무중단 반영(`GET/POST /api/settings`)을 지원합니다.
-
-### 4.4 `seats-ui` — 담당 에이전트 현황, 에이전트에게 질문 및 에이전트 지식 관리
-
-- **담당 에이전트 열람, 등록, 3축 전환, 에이전트 지식 정리**: `seats-ui`는 열람 구역에서 접근 가능한 담당 에이전트의 역할 템플릿(`Archetype`), 배정 런타임/모델 연결 프로필, 허용 네임스페이스 현황을 카드 형태로 표시하며, `secure` 관리자 세션에서는 담당 에이전트 등록(`POST /api/seats`), 3축 라우팅 전환(`POST /api/seats/{seatId}/switch`), 에이전트 지식 정리(`POST /api/seats/{seatId}/dream`)를 웹 화면에서 바로 실행합니다.
+- **담당 에이전트 열람, 배타적 2택 작업 위치 등록·편집, 3축 전환, 지식 정리 (`CASE-208`, `215`)**:
+  - `seats-ui`는 열람 구역에서 접근 가능한 담당 에이전트의 역할 템플릿(`Archetype`), 배정 런타임/모델 연결 프로필, 허용 네임스페이스 현황을 카드 형태로 표시하며, `secure` 관리자 세션에서는 담당 에이전트 등록(`POST /api/seats`), 3축 라우팅 전환(`POST /api/seats/{seatId}/switch`), 에이전트 지식 정리(`POST /api/seats/{seatId}/dream`)를 웹 화면에서 바로 실행합니다.
+  - **행동 지침 3줄 미리보기·더 보기 토글 (`CASE-208`)**: 목록 카드의 긴 행동 지침은 `.seat-instructions-preview.is-clamped`로 3줄까지 접어 불필요한 카드 여백을 해소하고 더 보기/접기 토글을 제공하며, 상세 화면(`/seats/<id>`)에서는 전문 마크다운을 그대로 표시합니다.
+  - **배타적 2택 작업 위치 모드 (`CASE-215`)**: 등록 폼(`#new-seat-location-mode`)과 편집 폼(`.seat-switch-location-mode`) 모두 **「등록된 저장소(`repo_id` + `start_dir`)」** vs **「일반 로컬 폴더(`folder`)」** 2택 필터 칩 토글(`.seat-location-mode`)로 작업 위치를 명확히 분리해 제출 시 반대편 필드를 비워 충돌을 방지합니다.
+  - **에이전트별 원격 노드 공개 토글 (`CASE-218`)**: 원격 피어가 연결된 경우 각 좌석 카드에 `.seat-remote-publish-bar` / `.seat-remote-publish-chip` 토글을 표시해 기본 비공개(Fail-Closed) 원칙 아래 노드 관리자가 에이전트별 원격 공개 여부를 즉시 전환할 수 있습니다.
+- **에이전트 구성 최적화 3대안 진단 및 적용 전후 효과 평가 (`CASE-210`, `212`, `213`, `219`)**:
+  - **3대안 비교 진단 (`#diagnose-org-opt-btn`)**: 결합도·부하 관측기 기반 3대안(현행 유지 `keep` / 멀티세션 `multi_session` / 신규 좌석 생성 `provision_seat`) 비교 카드(`.org-opt-alts` / `.org-opt-alt-card`)와 함께, 결합도·대기·재작업·다중 도메인 부담·영역별 MAGI 재사용 등 판단 근거 요인과 부호 배지(`.org-opt-factors` / `.org-opt-factor-row` / `.org-opt-factor-score[data-sign="pos|neg|zero"]`), 반증 사례(`.org-opt-counter`)를 투명하게 표시하고 수신함 제안 제출(`.org-opt-propose-btn`)로 바로 연결합니다.
+  - **적용 전후 효과 평가 패널 (`.org-impact-panel`)**: `GET /api/telemetry/org-impact`를 조회해 완료된 프로비저닝(`org.provision.completed`) 기준 동일 업무 영역(`repo_id`, `area_key`)의 적용 전·후 지표(평균 대기 시간, 완료당 비용/토큰, 재작업률, 경계 간 왕복, 운영자 개입)와 교란 요인(`confounders`) 경고, 선택적 하네스(MAGI 전문 세션) 재사용 요약 및 권고(`reader_advice`)를 시각화합니다.
 - **담당 에이전트에게 질문 (`POST /api/seats/{seatId}/ask`)**: 진행 중인 케이스의 추가 지시 보내기/실행 중단이 `/cases`와 `/agents`에 배치된 것과 역할을 나누어, `/seats`에는 케이스 개설 전 사전 브리핑이나 대기 중인 담당 에이전트와의 주제별 질의응답을 위한 **에이전트에게 질문 패널**을 둡니다. 세션 ID별로 독립된 대화 스레드를 전환하거나 새 세션을 열어 읽기 전용 격리 환경에서 질문할 수 있습니다.
 - **`Role Dossier` 숙성/감사 뷰**:
   - 토큰 예산 게이지(`활성 토큰 / 4,096 토큰`), 항목당 상한(`256 토큰`), 에피소드 버퍼(`최대 16건`, 드림 트리거 `5건`) 표시
   - `standing_corrections`(관리자 고정 원칙 및 `declassified_from` 출처 배지), `semantic_principles`(`applies_when` 조건 및 근거 케이스 포함), 단기 리플렉션 에피소드 버퍼 열람
   - 잘못 학습된 원칙/교정을 관리자가 즉시 삭제(`DELETE /api/seats/{seatId}/dossier/{entryId}` → 전역 원장에 `dossier.pruned` 기록)
+
+### 4.5 `cost-ui` 및 `settings-ui` — 비용/승인 품질 관제와 시스템 진단, 원격 페어링 및 런타임 설정
+
+- **`cost-ui` (`/cost`)**: 원장 스키마 추가 없이 `cell.completed`, `gate.evaluated`, `decision.*`를 구역 범위 내에서 집계하는 `GET /api/telemetry/usage`(`UsageProjection`)를 시각화합니다. 총 소비 토큰, 재시도 낭비 토큰(`retry_waste_tokens`), 1차 관문 통과율(`first_pass_gate_rate`), 좌석/하네스/케이스별 예산 소진 현황과 고무도장 승인 품질 경보(`approval_quality.rubber_stamp_warning`)를 한 화면에서 점검합니다. 또한 `GET /api/telemetry/org-impact`를 공유하는 **에이전트 구성 변경 전후 비용 효율 요약 패널(`.cost-org-impact-panel`, `CASE-212`, `219`)**에서 완료당 비용·토큰 전/후 변화, 비교 표본, 교란 요인 경고를 요약 표시하고 `/seats` 상세 평가 패널로 바로 이동(`.cost-org-impact-seats-btn`)할 수 있습니다.
+- **`settings-ui` (`/settings`)**: 상단 툴바에서 개인 표시 환경 컨트롤을 분리해, 상단 툴바에는 실시간 연결 상태와 보안 구역(`Secure` / `Open`) 선택기만 남기고 좌측 하단 레일(`#open-settings`, 모바일은 상단 아이콘 버튼 `#mobile-settings`)을 통해 전용 설정 화면으로 진입합니다. 모든 세션에서 표시 언어(`#lang`)와 다크/라이트 테마(`#theme`)를 즉시 전환할 수 있으며, `secure` 관리자 세션에서는 실시간 시스템 환경 진단(`GET /api/doctor`: `deployment_tier`, OS 커널 샌드박스 `sandbox-exec`/`bwrap`, 5대 CLI 하네스, Vault, 커넥터), `nerv.toml` 런타임 설정 편집 및 무중단 반영(`GET/POST /api/settings`), 그리고 노드 관리자 전용 **원격 노드 페어링 및 공개 관리 패널(`#peer-pairing-panel`, `CASE-218`)**을 지원합니다. 페어링 패널에서는 1회용 단기 초대 키(`nerv-peer-v1:...`) 발급(`#peer-invite-btn`, `POST /api/peers/invite`), 초대 키 붙여넣기 등록(`#peer-register-key`, `POST /api/peers/register`, 원격 핸드오프 송신 허용 `#peer-register-send-handoffs` 및 미존재 워크스페이스 명시적 자동 생성 `#peer-register-create-ws` 체크박스 포함)을 통해 양방향 mTLS 신뢰를 자동 완성하고 연결된 피어 목록·공개 에이전트·피어 삭제를 관리합니다.
 
 ---
 
