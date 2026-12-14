@@ -6953,6 +6953,40 @@ md-outlined-text-field.wp-resource-input {
 md-switch.scanline-switch {
   flex: 0 0 auto;
 }
+
+/* Exclusive repository vs local folder location mode (/seats register & edit) */
+.seat-location-mode {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--md-sys-shape-corner-small);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface-container-low);
+}
+.seat-location-mode-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.seat-location-mode-label {
+  font-size: var(--md-sys-typescale-label-medium-size);
+  font-weight: 600;
+  color: var(--md-sys-color-on-surface-variant);
+}
+.seat-location-mode-chips {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.seat-location-mode-hint {
+  font-size: var(--md-sys-typescale-body-small-size);
+  color: var(--md-sys-color-on-surface-variant);
+}
+.seat-location-group[hidden] {
+  display: none !important;
+}
 /* Release creation UX: visual case picker, version/commit chips, advanced settings & graph checkboxes (Material Design 3 spacing rhythm) */
 .rel-case-picker {
   margin: 16px 0 20px;
