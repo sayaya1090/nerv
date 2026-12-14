@@ -56,6 +56,8 @@
   "seats.s047": "새 세션 ID",
   "seats.route": "실행 구성",
   "seats.instructions": "행동 지침",
+  "seats.instructionsExpand": "지침 더 보기",
+  "seats.instructionsCollapse": "접기",
   "seats.requiredCaps": "필수 능력",
   "seats.cap.vision_input": "이미지 입력 필수",
   "seats.cap.external_publish": "외부 채널 게시",
