@@ -129,6 +129,28 @@ type InFlightSteerer interface {
 	SteerInFlight(ctx context.Context, runID, directive string) error
 }
 
+// SpecializedSessionStat holds strictly permitted summary metadata exported by a harness
+// (e.g. MAGI specialized sessions) for organization optimization observation.
+// Raw transcripts, personal sessions, credentials, and KV cache must never be included.
+type SpecializedSessionStat struct {
+	Harness      string   `json:"harness,omitempty"`
+	SessionKey   string   `json:"session_key,omitempty"`
+	SeatID       string   `json:"seat_id,omitempty"`
+	Topic        string   `json:"topic"`
+	ReuseCount   int      `json:"reuse_count"`
+	Scope        string   `json:"scope,omitempty"`
+	TokensUsed   int      `json:"tokens_used,omitempty"`
+	CostUSD      *float64 `json:"cost_usd,omitempty"`
+	EvidenceRefs []string `json:"evidence_refs,omitempty"`
+}
+
+// SpecializedSessionStatsProvider is optionally implemented by harnesses (e.g. MAGI)
+// that can export permitted specialized-session summary metadata without exposing raw
+// transcripts, personal sessions, credentials, or KV cache.
+type SpecializedSessionStatsProvider interface {
+	ListSpecializedSessionStats(ctx context.Context, z zone.Zone, seatIDs []string, since, until time.Time) ([]SpecializedSessionStat, error)
+}
+
 // DelegateAdapter wraps a native agent harness (magi, agy, claude, codex) behind 5 operations.
 type DelegateAdapter interface {
 	Name() string
