@@ -432,17 +432,22 @@ func (s *Service) ResolveReleaseDefaultsFromProject(ctx context.Context, project
 		for _, spec := range st.Milestones {
 			pos := slices.IndexFunc(rel.TestSchedule, func(m delivery.TestMilestone) bool { return m.MilestoneID == spec.MilestoneID })
 			if pos < 0 {
-				if supplied && spec.Mode != "ci_auto" && spec.Mode != "script" {
+				if supplied && spec.Mode != "ci_auto" && spec.Mode != "script" && spec.Mode != "agent_auto" {
 					continue
 				}
 				ownerSeat := st.DefaultPlannerSeat
 				if ownerSeat == "" {
 					ownerSeat = p.DefaultPlannerSeat
 				}
-				rel.TestSchedule = append(rel.TestSchedule, delivery.TestMilestone{MilestoneID: spec.MilestoneID, StageID: st.ProjectID, Title: spec.Title, OwnerSeat: ownerSeat, PlannedDate: relDate, Status: delivery.MilestonePending})
+				rel.TestSchedule = append(rel.TestSchedule, delivery.TestMilestone{MilestoneID: spec.MilestoneID, StageID: st.ProjectID, Mode: spec.Mode, Title: spec.Title, OwnerSeat: ownerSeat, PlannedDate: relDate, Status: delivery.MilestonePending})
 				pos = len(rel.TestSchedule) - 1
-			} else if rel.TestSchedule[pos].StageID == "" {
-				rel.TestSchedule[pos].StageID = st.ProjectID
+			} else {
+				if rel.TestSchedule[pos].StageID == "" {
+					rel.TestSchedule[pos].StageID = st.ProjectID
+				}
+				if rel.TestSchedule[pos].Mode == "" && spec.Mode != "" {
+					rel.TestSchedule[pos].Mode = spec.Mode
+				}
 			}
 			if len(rel.TestSchedule[pos].Labels) == 0 && len(spec.Labels) > 0 {
 				rel.TestSchedule[pos].Labels = slices.Clone(spec.Labels)

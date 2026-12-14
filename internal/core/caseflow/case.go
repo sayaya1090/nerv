@@ -292,11 +292,20 @@ type CasePullRequest struct {
 	Title      string `json:"title,omitempty"`
 }
 
+// VerificationTarget binds a read-only release verification Case to a specific release milestone.
+type VerificationTarget struct {
+	ReleaseID    string `json:"release_id"`
+	StageID      string `json:"stage_id,omitempty"`
+	MilestoneID  string `json:"milestone_id"`
+	CandidateSHA string `json:"candidate_sha,omitempty"`
+}
+
 type Case struct {
-	ProjectID       string                  `json:"project_id,omitempty"`
-	WorkspaceID     string                  `json:"workspace_id,omitempty"`
-	HandoffResult   *HandoffResult          `json:"handoff_result,omitempty"`
-	ParentCase      string                  `json:"parent_case,omitempty"`
+	ProjectID          string                  `json:"project_id,omitempty"`
+	WorkspaceID        string                  `json:"workspace_id,omitempty"`
+	HandoffResult      *HandoffResult          `json:"handoff_result,omitempty"`
+	VerificationTarget *VerificationTarget     `json:"verification_target,omitempty"`
+	ParentCase         string                  `json:"parent_case,omitempty"`
 	ID              string                  `json:"case_id"`
 	Goal            string                  `json:"goal"`
 	Details         string                  `json:"details,omitempty"`

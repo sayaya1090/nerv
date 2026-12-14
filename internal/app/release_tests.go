@@ -222,6 +222,23 @@ func (s *Service) StartReleaseTestsWithOptions(ctx context.Context, id string, o
 				scriptErrs = append(scriptErrs, sErr)
 			}
 		}
+		for _, m := range r.TestSchedule {
+			if m.Mode != "agent_auto" || strings.TrimSpace(m.Workflow) != "" || strings.TrimSpace(m.Script) != "" {
+				continue
+			}
+			if filterStage != "" && m.StageID != filterStage {
+				continue
+			}
+			if filterMilestone != "" && m.MilestoneID != filterMilestone {
+				continue
+			}
+			if m.StageID != "" && r.StageBlockedByUpstream(m.StageID) {
+				continue
+			}
+			if _, _, vErr := s.RunReleaseAgentVerificationMilestone(ctx, r.ReleaseID, m.MilestoneID, opts.Force || opts.Retry); vErr != nil {
+				scriptErrs = append(scriptErrs, vErr)
+			}
+		}
 		if mErr := s.activateUnlockedManualMilestones(ctx, r.ReleaseID, filterStage, filterMilestone); mErr != nil {
 			scriptErrs = append(scriptErrs, mErr)
 		}
@@ -248,7 +265,7 @@ func (s *Service) activateUnlockedManualMilestones(ctx context.Context, releaseI
 		changed := false
 		for i := range r.TestSchedule {
 			m := &r.TestSchedule[i]
-			if strings.TrimSpace(m.Workflow) != "" || strings.TrimSpace(m.Script) != "" {
+			if strings.TrimSpace(m.Workflow) != "" || strings.TrimSpace(m.Script) != "" || m.Mode == "agent_auto" {
 				continue
 			}
 			if filterStage != "" && m.StageID != filterStage {

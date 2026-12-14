@@ -361,9 +361,11 @@ type TestMilestone struct {
 	VerifiedArtifactID     string            `json:"verified_artifact_id,omitempty"`
 	VerifiedArtifactDigest string            `json:"verified_artifact_digest,omitempty"`
 
-	MilestoneID     string          `json:"milestone_id"`
-	StageID         string          `json:"stage_id,omitempty"`
-	Title           string          `json:"title"`
+	MilestoneID        string          `json:"milestone_id"`
+	StageID            string          `json:"stage_id,omitempty"`
+	Mode               string          `json:"mode,omitempty"` // "manual" | "ci_auto" | "script" | "agent_auto"
+	VerificationCaseID string          `json:"verification_case_id,omitempty"`
+	Title              string          `json:"title"`
 	OwnerSeat       string          `json:"owner_seat,omitempty"`
 	PlannedDate     string          `json:"planned_date"`
 	CompletedAt     string          `json:"completed_at,omitempty"`

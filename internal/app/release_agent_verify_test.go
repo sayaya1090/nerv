@@ -1,0 +1,303 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
+	"github.com/sayaya1090/nerv/internal/core/archetype"
+	"github.com/sayaya1090/nerv/internal/core/delivery"
+	"github.com/sayaya1090/nerv/internal/core/zone"
+	"github.com/sayaya1090/nerv/internal/port"
+)
+
+type spyCellProvider struct {
+	dir             string
+	workCellCreated int
+	commitCalled    int
+}
+
+func (c *spyCellProvider) CreateWorkCell(_ context.Context, _, _ string, _ zone.Zone, _ string) (port.Cell, error) {
+	c.workCellCreated++
+	return port.Cell{Path: c.dir}, nil
+}
+func (c *spyCellProvider) CommitWorkCell(_ context.Context, cell port.Cell, _ string) (port.Cell, bool, error) {
+	c.commitCalled++
+	return cell, false, nil
+}
+func (c *spyCellProvider) CreateVerifyCell(_ context.Context, _ port.Cell) (port.Cell, error) {
+	return port.Cell{Path: c.dir}, nil
+}
+func (c *spyCellProvider) CreateIntegrationCell(_ context.Context, _, _ string) (port.Cell, error) {
+	return port.Cell{Path: c.dir}, nil
+}
+func (c *spyCellProvider) MergeIntoIntegration(_ context.Context, _ port.Cell, _, _ string) (string, error) {
+	return "", nil
+}
+func (c *spyCellProvider) AdvanceBranch(_ context.Context, _, _ string) error { return nil }
+func (c *spyCellProvider) TreeHash(_ context.Context, _ string) (string, error) {
+	return "tree-unchanged", nil
+}
+func (c *spyCellProvider) Cleanup(_ context.Context, _ port.Cell) error { return nil }
+
+type spyConsultDelegate struct {
+	consultCalled int
+	executeCalled int
+	lastMode      string
+}
+
+func (d *spyConsultDelegate) Name() string        { return "spy" }
+func (d *spyConsultDelegate) ModelFamily() string { return "spy" }
+func (d *spyConsultDelegate) Probe(_ context.Context) (port.ProbeResult, error) {
+	return port.ProbeResult{Delegate: "spy"}, nil
+}
+func (d *spyConsultDelegate) Consult(_ context.Context, _ port.ConsultRequest) (port.RunOutput, error) {
+	d.consultCalled++
+	d.lastMode = "consult"
+	return port.RunOutput{Text: "verified checklist items read-only"}, nil
+}
+func (d *spyConsultDelegate) Execute(_ context.Context, _ port.ExecuteRequest) (port.RunOutput, error) {
+	d.executeCalled++
+	d.lastMode = "execute"
+	return port.RunOutput{Text: "should not execute"}, nil
+}
+func (d *spyConsultDelegate) Verify(_ context.Context, _ port.VerifyRequest) (port.RunOutput, error) {
+	return port.RunOutput{Text: "ok"}, nil
+}
+func (d *spyConsultDelegate) Interrupt(_ context.Context, _ string) error { return nil }
+
+func TestReleaseAgentVerification_FourHardConstraintsAndMCPChecklist(t *testing.T) {
+	ctx := context.Background()
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(st, nil)
+	svc.stateRoot = t.TempDir()
+
+	// Provision two seats so cross-verification prefers the non-author seat ("qa-reviewer").
+	ep := zone.EndpointProfile{Name: "local", Zone: zone.Secure, ApprovedForSecure: true}
+	if err := svc.ProvisionSeat(ctx, archetype.Seat{
+		SeatID: "dev-author", ArchetypeID: archetype.BackendDev, Zone: zone.Secure,
+		EndpointProfile: "local", Delegate: "spy", AllowedNamespaces: []string{"services/**"},
+	}, ep); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.ProvisionSeat(ctx, archetype.Seat{
+		SeatID: "qa-reviewer", ArchetypeID: archetype.BackendDev, Zone: zone.Secure,
+		EndpointProfile: "local", Delegate: "spy", AllowedNamespaces: []string{"services/**"},
+	}, ep); err != nil {
+		t.Fatal(err)
+	}
+
+	// Open a regular feature case authored by dev-author.
+	if _, err := svc.OpenCaseWithOptions(ctx, OpenCaseOptions{
+		ID: "CASE-FEAT-1", Goal: "Feature work", Zone: zone.Secure,
+		AssignedSeat: "dev-author", MaxMinutes: 30, MaxCostUSD: 5,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Validate ProjectMilestoneSpec supports mode: "agent_auto".
+	proj := delivery.Project{
+		ProjectID:          "st-stg",
+		Name:               "Staging",
+		Zone:               zone.Secure,
+		RepoID:             "nerv",
+		DefaultEnvironment: delivery.EnvStaging,
+		DefaultStrategy:    delivery.StrategyRolling,
+		Milestones: []delivery.ProjectMilestoneSpec{
+			{
+				MilestoneID: "sec-check",
+				Title:       "보안 구역 회귀 점검",
+				Mode:        "agent_auto",
+				Checklist:   []string{"secure/open 격리 확인", "권한 경계 확인"},
+			},
+		},
+	}
+	if err := delivery.ValidateProject(proj); err != nil {
+		t.Fatalf("ValidateProject failed for agent_auto: %v", err)
+	}
+	svc.WithProjects(map[string]delivery.Project{"st-stg": proj})
+
+	sha := "1111111111111111111111111111111111111111"
+	rel := delivery.Release{
+		ReleaseID:     "REL-AGENT-1",
+		ProjectID:     "st-stg",
+		TargetIDs:     []string{"st-stg"},
+		TargetRepoID:  "nerv",
+		Version:       "v1.0.0",
+		Title:         "Agent Auto Verify Release",
+		Zone:          zone.Secure,
+		FreezeDate:    "2026-12-14",
+		ReleaseDate:   "2026-12-14",
+		IncludedCases: []string{"CASE-FEAT-1"},
+		TestSchedule: []delivery.TestMilestone{
+			{
+				MilestoneID: "sec-check",
+				StageID:     "st-stg",
+				Mode:        "agent_auto",
+				Title:       "보안 구역 회귀 점검",
+				PlannedDate: "2026-12-14",
+				Status:      delivery.MilestonePending,
+				Checklist: []delivery.ChecklistItem{
+					{ID: "chk-1", Label: "secure/open 격리 확인"},
+					{ID: "chk-2", Label: "권한 경계 확인"},
+				},
+			},
+			{
+				MilestoneID: "other-ms",
+				StageID:     "st-stg",
+				Mode:        "manual",
+				Title:       "기타 수동 점검",
+				PlannedDate: "2026-12-14",
+				Status:      delivery.MilestonePending,
+			},
+		},
+		Deployment: delivery.DeploymentPlan{
+			Environment:  delivery.EnvStaging,
+			Strategy:     delivery.StrategyRolling,
+			CandidateSHA: sha,
+			RollbackRef:  "v0.9.9",
+		},
+	}
+	if _, err := svc.PlanRelease(ctx, rel); err != nil {
+		t.Fatalf("PlanRelease: %v", err)
+	}
+
+	// Trigger StartReleaseTestsWithOptions -> creates verification case with cross-verification seat ("qa-reviewer").
+	if err := svc.StartReleaseTestsWithOptions(ctx, "REL-AGENT-1", ReleaseTestStartOptions{}); err != nil {
+		t.Fatalf("StartReleaseTestsWithOptions: %v", err)
+	}
+	rels, err := svc.ListReleases(ctx, zone.Secure)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotRel := rels["REL-AGENT-1"]
+	vcID := gotRel.TestSchedule[0].VerificationCaseID
+	if vcID == "" {
+		t.Fatalf("expected verification_case_id bound on agent_auto milestone, got %+v", gotRel.TestSchedule[0])
+	}
+	if gotRel.TestSchedule[0].Status != delivery.MilestoneRunning {
+		t.Fatalf("expected milestone status=running, got %s", gotRel.TestSchedule[0].Status)
+	}
+	if gotRel.TestSchedule[0].OwnerSeat != "qa-reviewer" {
+		t.Fatalf("expected cross-verification seat qa-reviewer, got %q", gotRel.TestSchedule[0].OwnerSeat)
+	}
+	vc, err := svc.LoadCase(ctx, vcID)
+	if err != nil {
+		t.Fatalf("LoadCase(%s): %v", vcID, err)
+	}
+	if vc.VerificationTarget == nil || vc.VerificationTarget.ReleaseID != "REL-AGENT-1" || vc.VerificationTarget.MilestoneID != "sec-check" || vc.VerificationTarget.CandidateSHA != sha {
+		t.Fatalf("unexpected verification_target on case: %+v", vc.VerificationTarget)
+	}
+
+	// Hard Constraint 2 (Idempotency): re-running RunReleaseTests without force does NOT duplicate the case.
+	_, sameVCID, err := svc.RunReleaseAgentVerificationMilestone(ctx, "REL-AGENT-1", "sec-check", false)
+	if err != nil {
+		t.Fatalf("idempotent RunReleaseAgentVerificationMilestone: %v", err)
+	}
+	if sameVCID != vcID {
+		t.Fatalf("expected idempotent verification_case_id %s, got %s", vcID, sameVCID)
+	}
+
+	// Hard Constraint 1: Verification case MUST be rejected from release included_cases (PlanRelease & UpdateReleasePlan).
+	_, err = svc.UpdateReleasePlan(ctx, "REL-AGENT-1", ReleasePlanPatch{
+		IncludedCases: []string{"CASE-FEAT-1", vcID},
+		HasCases:      true,
+	})
+	if !errors.Is(err, ErrVerificationCaseNotReleasable) {
+		t.Fatalf("expected ErrVerificationCaseNotReleasable from UpdateReleasePlan, got %v", err)
+	}
+	badRel := rel
+	badRel.ReleaseID = "REL-AGENT-BAD"
+	badRel.IncludedCases = []string{vcID}
+	if _, err := svc.PlanRelease(ctx, badRel); !errors.Is(err, ErrVerificationCaseNotReleasable) {
+		t.Fatalf("expected ErrVerificationCaseNotReleasable from PlanRelease, got %v", err)
+	}
+
+	// Hard Constraint 3: SolveCaseAutonomously on a verification case MUST run strictly in Consult mode
+	// even though qa-reviewer is a BackendDev seat capable of autonomous write execution!
+	spy := &spyConsultDelegate{}
+	spyCells := &spyCellProvider{dir: t.TempDir()}
+	svc.WithExecutionEngine(spyCells, nil, map[string]port.DelegateAdapter{"spy": spy})
+	res, err := svc.SolveCaseAutonomously(ctx, AutonomousSolveRequest{CaseID: vcID, SeatID: "qa-reviewer"})
+	if err != nil {
+		t.Fatalf("SolveCaseAutonomously on verification case: %v", err)
+	}
+	if res.Mode != "consult" || spy.consultCalled == 0 || spy.executeCalled != 0 {
+		t.Fatalf("expected strict consult-only execution (consult=%d execute=%d mode=%q)", spy.consultCalled, spy.executeCalled, res.Mode)
+	}
+	if spyCells.commitCalled != 0 {
+		t.Fatalf("expected zero commits for read-only verification case (commit=%d)", spyCells.commitCalled)
+	}
+
+	// Hard Constraint 4: MCP nerv_release_update_milestone rejects out-of-scope milestone updates
+	// when called from a verification case caller scope.
+	qaSeat := archetype.Seat{SeatID: "qa-reviewer", Zone: zone.Secure}
+	scopedCtx := WithMCPCallerScope(ctx, MCPCallerScope{
+		Role:               "operator",
+		CaseID:             vcID,
+		VerificationTarget: vc.VerificationTarget,
+	})
+	badArgs, _ := json.Marshal(map[string]any{
+		"release_id":   "REL-AGENT-1",
+		"milestone_id": "other-ms",
+		"status":       "passed",
+	})
+	if _, _, err := svc.handleSystemMCP(scopedCtx, qaSeat, "nerv_release_update_milestone", badArgs); !errors.Is(err, ErrVerificationMilestoneScopeDenied) {
+		t.Fatalf("expected ErrVerificationMilestoneScopeDenied for other milestone, got %v", err)
+	}
+
+	// Valid MCP call: updates individual checklist items + comment/report + status=failed (keeps case active/unarchived).
+	failArgs, _ := json.Marshal(map[string]any{
+		"release_id":   "REL-AGENT-1",
+		"milestone_id": "sec-check",
+		"status":       "failed",
+		"checklist": []map[string]any{
+			{"id": "chk-1", "checked": true},
+			{"id": "chk-2", "checked": false},
+		},
+		"comment": "권한 경계 테스트 1건 누락",
+	})
+	if _, _, err := svc.handleSystemMCP(scopedCtx, qaSeat, "nerv_release_update_milestone", failArgs); err != nil {
+		t.Fatalf("mcpReleaseUpdateMilestone failed: %v", err)
+	}
+	if svc.GetCaseArchive(vcID, zone.Secure, zone.Secure).Archived {
+		t.Fatalf("expected verification case to remain unarchived when milestone status=failed")
+	}
+
+	// Valid MCP call: all checklist items checked + report + status=passed -> auto-archives verification case!
+	passArgs, _ := json.Marshal(map[string]any{
+		"release_id":     "REL-AGENT-1",
+		"milestone_id":   "sec-check",
+		"status":         "passed",
+		"checklist":      []map[string]any{{"id": "chk-1", "checked": true}, {"id": "chk-2", "checked": true}},
+		"report":         "모든 보안 구역 격리 및 권한 경계 항목 통과",
+		"evidence_name":  "QA 검증 보고",
+		"evidence_value": "2/2 체크리스트 통과",
+	})
+	if _, _, err := svc.handleSystemMCP(scopedCtx, qaSeat, "nerv_release_update_milestone", passArgs); err != nil {
+		t.Fatalf("mcpReleaseUpdateMilestone passed: %v", err)
+	}
+	rels, _ = svc.ListReleases(ctx, zone.Secure)
+	finalMS := rels["REL-AGENT-1"].TestSchedule[0]
+	if finalMS.Status != delivery.MilestonePassed {
+		t.Fatalf("expected sec-check status=passed, got %s", finalMS.Status)
+	}
+	if len(finalMS.Checklist) != 2 || !finalMS.Checklist[0].Checked || !finalMS.Checklist[1].Checked {
+		t.Fatalf("expected both checklist items checked, got %+v", finalMS.Checklist)
+	}
+	if len(finalMS.Comments) < 2 || !strings.Contains(finalMS.Comments[len(finalMS.Comments)-1].Text, "모든 보안 구역 격리") {
+		t.Fatalf("expected verification report comment recorded, got %+v", finalMS.Comments)
+	}
+	if len(finalMS.Evidence) == 0 || finalMS.Evidence[0].Name != "QA 검증 보고" {
+		t.Fatalf("expected evidence recorded alongside status transition, got %+v", finalMS.Evidence)
+	}
+	if !svc.GetCaseArchive(vcID, zone.Secure, zone.Secure).Archived {
+		t.Fatalf("expected verification case %s to be auto-archived when milestone passed", vcID)
+	}
+}

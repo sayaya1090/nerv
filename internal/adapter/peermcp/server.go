@@ -170,11 +170,27 @@ func toolsList() []any {
 		},
 		map[string]any{
 			"name": "nerv_release_update_milestone",
-			"description": "Record or update a release verification milestone's status (pending, running, passed, failed) and optional test evidence. Call ONLY when the operator explicitly asks to update a verification check or record manual test evidence. Inspect the release with nerv_release_overview first to get the exact milestone_id. Note: 'waived' status cannot be set directly because it requires operator approval in the inbox.",
+			"description": "Record or update a release verification milestone's status (pending, running, passed, failed), individual checklist item states, comments/report, and optional test evidence. Call ONLY when the operator explicitly asks or when running inside a bound release verification case. Inspect the release with nerv_release_overview first to get the exact milestone_id and checklist IDs. Note: 'waived' status cannot be set directly because it requires operator approval in the inbox.",
 			"inputSchema": schema(map[string]any{
 				"release_id":     strField("Required target release ID (e.g. REL-42)."),
 				"milestone_id":   strField("Required milestone ID from nerv_release_overview's test_schedule."),
 				"status":         enumField([]string{"pending", "running", "passed", "failed"}, "New verification status for the milestone."),
+				"checklist": map[string]any{
+					"type":        "array",
+					"description": "Optional list of checklist item updates ({id, checked, label?}) merged by id into the milestone checklist.",
+					"items": map[string]any{
+						"type": "object",
+						"properties": map[string]any{
+							"id":      strField("Checklist item ID (e.g. 'chk-1')."),
+							"checked": map[string]any{"type": "boolean", "description": "Whether the checklist item passed verification."},
+							"label":   strField("Optional label when adding a new checklist item."),
+						},
+						"required":             []string{"id", "checked"},
+						"additionalProperties": false,
+					},
+				},
+				"comment":        strField("Optional verification comment or failure rationale appended to the milestone."),
+				"report":         strField("Optional markdown verification report summary appended to the milestone."),
 				"artifact_uri":   strField("Optional link or URI to the verification artifact or CI run."),
 				"evidence_name":  strField("Optional short label for test evidence (e.g. 'QA report' or 'CI log'). Must be paired with evidence_value."),
 				"evidence_value": strField("Optional summary or value of the test evidence. Must be paired with evidence_name."),

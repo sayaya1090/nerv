@@ -1045,7 +1045,7 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 		_, _ = s.SaveCaseSteps(c.ID, c.Zone, reseeded)
 	}
 
-	if strings.TrimSpace(req.ConflictHeadBranch) == "" {
+	if c.VerificationTarget == nil && strings.TrimSpace(req.ConflictHeadBranch) == "" {
 		if existingSteps := s.ListCaseSteps(c.ID, c.Zone, c.Zone); hasAssignedSteps(existingSteps) {
 			return s.solveCaseBySteps(ctx, c, seats, seat, sessID, req)
 		}
@@ -1053,7 +1053,7 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 
 	if req.Prompt == "" && !resetFresh {
 		step := "case_solve"
-		if !s.CanSeatExecuteCaseAutonomously(seat) {
+		if c.VerificationTarget != nil || !s.CanSeatExecuteCaseAutonomously(seat) {
 			step = "uphill_consult"
 		}
 		req.Prompt, err = s.pendingTurnAnswer(ctx, c, seat.SeatID, sessID, step)
@@ -1071,7 +1071,9 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 	}
 	directPrompt, markOnboardingDelivered, markInstDelivered := s.buildAutonomousSolvePrompt(ctx, c, seat, sessID, req.ResetFresh, coreGoal)
 
-	if !s.CanSeatExecuteCaseAutonomously(seat) {
+	// Hard Constraint 3: Release verification cases MUST run strictly read-only (Consult mode)
+	// with zero write worktrees, zero git commits, and zero auto-PR creation.
+	if c.VerificationTarget != nil || !s.CanSeatExecuteCaseAutonomously(seat) {
 		qWithIssues := coreGoal
 		if det := strings.TrimSpace(c.Details); det != "" && !strings.Contains(qWithIssues, det) {
 			qWithIssues += "\n\n케이스 상세 설명 및 요구사항:\n" + det
@@ -1079,7 +1081,17 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 		if issueCtx := s.formatLinkedCaseIssueContext(ctx, c, seat.Zone); issueCtx != "" {
 			qWithIssues += "\n\n" + issueCtx
 		}
-		return s.solveConsultation(ctx, c, seat, sessID, qWithIssues)
+		consultCtx := ctx
+		if c.VerificationTarget != nil {
+			vtCopy := *c.VerificationTarget
+			consultCtx = WithMCPCallerScope(ctx, MCPCallerScope{
+				WorkspaceID:        c.WorkspaceID,
+				Role:               "operator",
+				CaseID:             c.ID,
+				VerificationTarget: &vtCopy,
+			})
+		}
+		return s.solveConsultation(consultCtx, c, seat, sessID, qWithIssues)
 	}
 
 	seat, err = s.caseWorktreeSeat(ctx, seat)
