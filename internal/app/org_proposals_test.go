@@ -2,8 +2,14 @@ package app
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"github.com/sayaya1090/nerv/internal/adapter/delegate"
+	"github.com/sayaya1090/nerv/internal/core/workspace"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -232,6 +238,7 @@ func TestDiagnoseOrgOptimization_CouplingDrivenSplitVsMultiSession(t *testing.T)
 		WithOrgOptimizationPolicy(OrgOptimizationPolicy{WindowDays: 30, MinSamples: 3, DeferCooldownDays: 10}).
 		WithEndpoints([]zone.EndpointProfile{{Name: "local", Zone: zone.Secure, ApprovedForSecure: true}})
 
+	svc.WithWorkspaces(map[string]workspace.Workspace{"team": {ID: "team", Repositories: []string{"nerv"}, Seats: []string{"core-dev"}}})
 	baseTS := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
 	seatRaw, _ := json.Marshal(archetype.Seat{
 		SeatID: "core-dev", ArchetypeID: archetype.CodeReadWrite, Zone: zone.Secure,
@@ -240,17 +247,41 @@ func TestDiagnoseOrgOptimization_CouplingDrivenSplitVsMultiSession(t *testing.T)
 	_, _ = st.AppendGlobal(ctx, zone.Secure, ledger.Event{Type: ledger.SeatProvisioned, Zone: zone.Secure, TS: baseTS, Data: seatRaw})
 
 	addCase := func(cid, sha string, off time.Duration) {
-		openRaw, _ := json.Marshal(map[string]any{"case_id": cid, "goal": cid, "zone": "secure", "assigned_seat": "core-dev", "max_minutes": 30, "max_cost_usd": 5.0})
+		openRaw, _ := json.Marshal(map[string]any{"case_id": cid, "workspace_id": "team", "goal": cid, "zone": "secure", "assigned_seat": "core-dev", "max_minutes": 30, "max_cost_usd": 5.0})
 		_, _ = st.AppendCase(ctx, cid, ledger.Event{Type: ledger.CaseOpened, Zone: zone.Secure, CaseID: cid, TS: baseTS.Add(off), Data: openRaw})
 		closeRaw, _ := json.Marshal(map[string]any{"to": "verified", "merge_commit_sha": sha})
 		_, _ = st.AppendCase(ctx, cid, ledger.Event{Type: ledger.HillMoved, Zone: zone.Secure, CaseID: cid, TS: baseTS.Add(off + time.Minute), Data: closeRaw})
 	}
 	addCase("CASE-IDE-1", shaIDE1, 0)
 	addCase("CASE-IDE-2", shaIDE2, 2*time.Minute)
-	addCase("CASE-IDE-3", shaIDE3, 3*time.Minute)
 	addCase("CASE-CORE-1", shaCore1, 4*time.Minute)
 
-	res, err := svc.DiagnoseOrgOptimization(ctx, OrgDiagnosisRequest{NodeID: "node-1", Zone: zone.Secure, Now: baseTS.Add(time.Hour)})
+	// 1. Per-domain min_samples guard: only 2 cases in ide/integration (< min_samples=3) MUST stay keep.
+	resUnder, err := svc.DiagnoseOrgOptimization(ctx, OrgDiagnosisRequest{WorkspaceID: "team", NodeID: "node-1", Zone: zone.Secure, Now: baseTS.Add(time.Hour)})
+	if err != nil {
+		t.Fatalf("DiagnoseOrgOptimization (under domain min_samples): %v", err)
+	}
+	if resUnder.RecommendedAction != OrgActionKeep {
+		t.Fatalf("expected %q when target domain has < min_samples, got %q", OrgActionKeep, resUnder.RecommendedAction)
+	}
+
+	// 2. Add 3rd isolated ide/integration case WITHOUT contention: low coupling alone MUST NOT trigger seat creation.
+	addCase("CASE-IDE-3", shaIDE3, 6*time.Minute)
+	resNoLoad, err := svc.DiagnoseOrgOptimization(ctx, OrgDiagnosisRequest{WorkspaceID: "team", NodeID: "node-1", Zone: zone.Secure, Now: baseTS.Add(time.Hour)})
+	if err != nil {
+		t.Fatalf("DiagnoseOrgOptimization (no contention): %v", err)
+	}
+	if resNoLoad.RecommendedAction != OrgActionKeep {
+		t.Fatalf("expected %q when isolated domain has no contention/wait/retry, got %q", OrgActionKeep, resNoLoad.RecommendedAction)
+	}
+
+	// 3. Add contention (retried task on core-dev): isolated domain with >= min_samples + contention recommends provision_seat.
+	attempt1, _ := json.Marshal(map[string]any{"seat_id": "core-dev", "run_id": "run-ide-3-a", "task_id": "task-ide-3", "status": "failed"})
+	attempt2, _ := json.Marshal(map[string]any{"seat_id": "core-dev", "run_id": "run-ide-3-b", "task_id": "task-ide-3", "status": "completed"})
+	_, _ = st.AppendCase(ctx, "CASE-IDE-3", ledger.Event{Type: ledger.CellCompleted, Zone: zone.Secure, CaseID: "CASE-IDE-3", TS: baseTS.Add(6*time.Minute + 15*time.Second), Data: attempt1})
+	_, _ = st.AppendCase(ctx, "CASE-IDE-3", ledger.Event{Type: ledger.CellCompleted, Zone: zone.Secure, CaseID: "CASE-IDE-3", TS: baseTS.Add(6*time.Minute + 30*time.Second), Data: attempt2})
+
+	res, err := svc.DiagnoseOrgOptimization(ctx, OrgDiagnosisRequest{WorkspaceID: "team", NodeID: "node-1", Zone: zone.Secure, Now: baseTS.Add(time.Hour)})
 	if err != nil {
 		t.Fatalf("DiagnoseOrgOptimization: %v", err)
 	}
@@ -258,17 +289,87 @@ func TestDiagnoseOrgOptimization_CouplingDrivenSplitVsMultiSession(t *testing.T)
 		t.Fatalf("expected integrated ComputeOrgCoupling snapshot with 4 samples, got %+v", res.Coupling)
 	}
 	if res.RecommendedAction != OrgActionProvisionSeat {
-		t.Fatalf("RecommendedAction = %q, want %q for isolated ide/integration domain", res.RecommendedAction, OrgActionProvisionSeat)
+		t.Fatalf("RecommendedAction = %q, want %q for isolated ide/integration domain with contention", res.RecommendedAction, OrgActionProvisionSeat)
+	}
+	if len(res.DecisionFactors) == 0 {
+		t.Fatalf("expected non-empty transparent DecisionFactors in diagnosis result")
 	}
 	if res.DraftProposal == nil || res.DraftProposal.ProposedConfig.SeatID != "ide-integration" || res.DraftProposal.ProposedConfig.StartDir != "ide/integration" {
 		t.Fatalf("expected domain-derived seat_id=ide-integration start_dir=ide/integration, got %+v", res.DraftProposal)
+	}
+
+	areaID := func(path string) string {
+		data, _ := json.Marshal([]string{canonicalRepoPath(repoDir), path})
+		return fmt.Sprintf("%x", sha256.Sum256(data))[:24]
+	}
+	// 4. Area-scoped MAGI specialized session stats:
+	//    High reuse in an UNRELATED area (clients/web) MUST NOT suppress splitting ide/integration.
+	state := t.TempDir()
+	dir := filepath.Join(state, "session-homes", "secure", "magi-core-dev", workspace.SeatSessionID("team", "core-dev"), ".magi-data", "reader-stats-v1")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	writeRun := func(n int, area string) {
+		run := fmt.Sprintf("%024x", n)
+		raw, _ := json.Marshal(map[string]any{"version": 1, "key": "aaaaaaaaaaaaaaaaaaaaaaaa", "topic": "bbbbbbbbbbbbbbbbbbbbbbbb", "run": run, "at": baseTS, "reused": n > 0, "areas": []string{areaID(area)}})
+		if err := os.WriteFile(filepath.Join(dir, run+".json"), raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	svc.WithSpecializedSessionStatsProvider(delegate.MagiStats{StateRoot: state})
+	writeRun(0, "ide/integration")
+	for n := 1; n <= 9; n++ {
+		writeRun(n, "clients/web")
+	}
+	resUnrelatedMagi, err := svc.DiagnoseOrgOptimization(ctx, OrgDiagnosisRequest{WorkspaceID: "team", NodeID: "node-1", Zone: zone.Secure, Now: baseTS.Add(time.Hour)})
+	if err != nil || resUnrelatedMagi.RecommendedAction != OrgActionProvisionSeat {
+		t.Fatalf("unrelated clients/web MAGI reuse must not suppress ide/integration split: got %q err=%v", resUnrelatedMagi.RecommendedAction, err)
+	}
+
+	//    High reuse in ide/integration ITSELF weighs multi_session and records magi_area_reuse factor.
+	for n := 10; n <= 18; n++ {
+		writeRun(n, "ide/integration")
+	}
+	resSameAreaMagi, err := svc.DiagnoseOrgOptimization(ctx, OrgDiagnosisRequest{WorkspaceID: "team", NodeID: "node-1", Zone: zone.Secure, Now: baseTS.Add(time.Hour)})
+	if err != nil || resSameAreaMagi.RecommendedAction != OrgActionMultiSession {
+		t.Fatalf("same-area ide/integration MAGI reuse should favor multi_session: got %q err=%v", resSameAreaMagi.RecommendedAction, err)
+	}
+	hasMagiFactor := false
+	for _, f := range resSameAreaMagi.DecisionFactors {
+		if f.Metric == "magi_area_reuse" {
+			hasMagiFactor = true
+		}
+	}
+	if !hasMagiFactor {
+		t.Fatalf("expected magi_area_reuse in DecisionFactors, got %+v", resSameAreaMagi.DecisionFactors)
+	}
+
+	// 5. Explicit 0-day defer_cooldown_days policy MUST leave DeferUntil nil (never coerced to 14 days).
+	svc.WithOrgOptimizationPolicy(OrgOptimizationPolicy{WindowDays: 30, MinSamples: 3, DeferCooldownDays: 0, DeferCooldownSet: true})
+	zeroProp, err := svc.CreateOrReviseOrgProposal(ctx, CreateOrgProposalRequest{
+		Scope:          OrgProposalScope{NodeID: "node-1", Zone: zone.Secure},
+		ActionKind:     OrgActionProvisionSeat,
+		ProposedConfig: OrgSeatChangeConfig{SeatID: "zero-cooldown-seat", Zone: zone.Secure, EndpointProfile: "local"},
+		Now:            baseTS.Add(2 * time.Hour),
+	})
+	if err != nil {
+		t.Fatalf("create zeroProp: %v", err)
+	}
+	deferredZero, err := svc.DecideOrgProposal(ctx, DecideOrgProposalRequest{
+		Zone: zone.Secure, ProposalID: zeroProp.ProposalID, Action: "defer", ExpectedVersion: zeroProp.Version, Now: baseTS.Add(2*time.Hour + time.Minute),
+	})
+	if err != nil {
+		t.Fatalf("defer with 0-day policy: %v", err)
+	}
+	if deferredZero.DeferUntil != nil {
+		t.Fatalf("expected DeferUntil=nil when defer_cooldown_days=0, got %v", deferredZero.DeferUntil)
 	}
 
 	// Verify Judge multi_session verdict is preserved as OrgActionMultiSession (NOT collapsed to keep)
 	svc.WithJudges(map[zone.Zone]port.JudgmentProvider{
 		zone.Secure: &stubOrgJudge{resp: port.Judgment{Verdict: "multi_session", Reason: "Use parallel sessions"}},
 	})
-	resMS, err := svc.DiagnoseOrgOptimization(ctx, OrgDiagnosisRequest{NodeID: "node-1", Zone: zone.Secure, Now: baseTS.Add(time.Hour)})
+	resMS, err := svc.DiagnoseOrgOptimization(ctx, OrgDiagnosisRequest{WorkspaceID: "team", NodeID: "node-1", Zone: zone.Secure, Now: baseTS.Add(time.Hour)})
 	if err != nil || resMS.RecommendedAction != OrgActionMultiSession {
 		t.Fatalf("expected RecommendedAction=%q, got %q (err=%v)", OrgActionMultiSession, resMS.RecommendedAction, err)
 	}

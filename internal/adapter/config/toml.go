@@ -107,9 +107,10 @@ type SchedulerProfile struct {
 // OrgOptimizationProfile configures optional policy defaults for deterministic org coupling
 // observation and seat optimization proposals (`[org_optimization]` in nerv.toml).
 type OrgOptimizationProfile struct {
-	WindowDays        int `json:"window_days,omitempty"`
-	MinSamples        int `json:"min_samples,omitempty"`
-	DeferCooldownDays int `json:"defer_cooldown_days,omitempty"`
+	WindowDays        int  `json:"window_days,omitempty"`
+	MinSamples        int  `json:"min_samples,omitempty"`
+	DeferCooldownDays int  `json:"defer_cooldown_days,omitempty"`
+	DeferCooldownSet  bool `json:"-"`
 }
 
 // Config holds operator-authorized deployment tier, endpoint profiles, repository roots, delegate overrides,
@@ -1019,7 +1020,7 @@ func FormatTOML(c *Config) string {
 		}
 		fmt.Fprintf(&b, "zone = %s\n\n", strconv.Quote(string(z)))
 	}
-	if c.OrgOptimization.WindowDays > 0 || c.OrgOptimization.MinSamples > 0 || c.OrgOptimization.DeferCooldownDays > 0 {
+	if c.OrgOptimization.WindowDays > 0 || c.OrgOptimization.MinSamples > 0 || c.OrgOptimization.DeferCooldownDays > 0 || c.OrgOptimization.DeferCooldownSet {
 		b.WriteString("[org_optimization]\n")
 		if c.OrgOptimization.WindowDays > 0 {
 			fmt.Fprintf(&b, "window_days = %d\n", c.OrgOptimization.WindowDays)
@@ -1027,7 +1028,7 @@ func FormatTOML(c *Config) string {
 		if c.OrgOptimization.MinSamples > 0 {
 			fmt.Fprintf(&b, "min_samples = %d\n", c.OrgOptimization.MinSamples)
 		}
-		if c.OrgOptimization.DeferCooldownDays > 0 {
+		if c.OrgOptimization.DeferCooldownDays > 0 || c.OrgOptimization.DeferCooldownSet {
 			fmt.Fprintf(&b, "defer_cooldown_days = %d\n", c.OrgOptimization.DeferCooldownDays)
 		}
 		b.WriteString("\n")

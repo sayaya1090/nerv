@@ -10,6 +10,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/sayaya1090/nerv/internal/core/archetype"
@@ -20,13 +21,14 @@ import (
 )
 
 var (
-	ErrRemoteNodeProvisionDenied  = errors.New("direct provisioning on a remote node is denied; review and apply on the target node")
-	ErrProvisionConfigConflict    = errors.New("external configuration changed since approval; re-approval required without overwriting")
-	ErrProvisionSeatIDConflict    = errors.New("seat ID already exists under a different owner or proposal")
-	ErrProvisionInProgress        = errors.New("provisioning is already in progress for this proposal")
-	ErrOrgProposalNotApproved     = errors.New("organization proposal is not in approved state")
-	ErrSeatProvisionIncomplete    = errors.New("seat provisioning is incomplete and cannot be used until activation succeeds")
-	ErrProvisionWorkspaceNotFound = errors.New("target workspace does not exist")
+	ErrRemoteNodeProvisionDenied   = errors.New("direct provisioning on a remote node is denied; review and apply on the target node")
+	ErrProvisionConfigConflict     = errors.New("external configuration changed since approval; re-approval required without overwriting")
+	ErrProvisionSeatIDConflict     = errors.New("seat ID already exists under a different owner or proposal")
+	ErrProvisionInProgress         = errors.New("provisioning is already in progress for this proposal")
+	ErrOrgProposalNotApproved      = errors.New("organization proposal is not in approved state")
+	ErrOrgProposalNotProvisionable = errors.New("organization proposal action_kind is not provision_seat")
+	ErrSeatProvisionIncomplete     = errors.New("seat provisioning is incomplete and cannot be used until activation succeeds")
+	ErrProvisionWorkspaceNotFound  = errors.New("target workspace does not exist")
 )
 
 const (
@@ -110,9 +112,9 @@ type OrgProvisionRequest struct {
 	LeaseDuration             time.Duration            `json:"-"`
 
 	// Optional hooks for persistence/notification/testing.
-	PersistWorkspaceSeat func(ctx context.Context, workspaceID, seatID string) error `json:"-"`
+	PersistWorkspaceSeat func(ctx context.Context, workspaceID, seatID string) error          `json:"-"`
 	NotifyRoleChange     func(ctx context.Context, z zone.Zone, seatID, summary string) error `json:"-"`
-	AfterStepHook        func(step string) error `json:"-"`
+	AfterStepHook        func(step string) error                                              `json:"-"`
 }
 
 // OrgProvisionRecord is the replayed state of a single provisioning execution in global.jsonl.
@@ -183,6 +185,9 @@ func (s *Service) ExecuteApprovedOrgProposal(ctx context.Context, z zone.Zone, p
 	}
 	if prop.State != OrgProposalStateApproved || prop.Approval == nil {
 		return OrgProvisionRecord{}, fmt.Errorf("%w: state=%q", ErrOrgProposalNotApproved, prop.State)
+	}
+	if prop.ActionKind != OrgActionProvisionSeat {
+		return OrgProvisionRecord{}, fmt.Errorf("%w: action_kind=%q", ErrOrgProposalNotProvisionable, prop.ActionKind)
 	}
 	if approvedVersion > 0 && prop.Approval.ApprovedVersion != approvedVersion {
 		return OrgProvisionRecord{}, fmt.Errorf("%w: requested version %d != approved version %d", ErrStaleProposalApproval, approvedVersion, prop.Approval.ApprovedVersion)
@@ -270,9 +275,14 @@ func (s *Service) RecoverIncompleteOrgProvisions(ctx context.Context, hooks OrgP
 	for _, z := range []zone.Zone{zone.Secure, zone.Open} {
 		list, err := s.ListOrgProvisions(ctx, z)
 		if err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
 			continue
 		}
+		seenApproved := make(map[string]bool, len(list))
 		for _, rec := range list {
+			seenApproved[fmt.Sprintf("%s:v%d", rec.ProposalID, rec.ApprovedVersion)] = true
 			if rec.State == OrgProvisionStateCompleted || !rec.Recoverable {
 				continue
 			}
@@ -317,6 +327,40 @@ func (s *Service) RecoverIncompleteOrgProvisions(ctx context.Context, hooks OrgP
 			} else {
 				out, rErr = s.ExecuteApprovedOrgProposal(ctx, rec.Zone, rec.ProposalID, rec.ApprovedVersion, "startup-recovery", hooks)
 			}
+			if rErr != nil && firstErr == nil {
+				firstErr = rErr
+			}
+			if out.ProvisionID != "" {
+				recovered = append(recovered, out)
+			}
+		}
+
+		// Also recover approved provision_seat proposals that have never started provisioning
+		// (e.g. crash between org.proposal.approved and org.provision.started).
+		proposals, pErr := s.ListOrgProposals(ctx, z, "", true)
+		if pErr != nil {
+			if firstErr == nil {
+				firstErr = pErr
+			}
+			continue
+		}
+		localNode := localProvisionNodeID("")
+		for _, prop := range proposals {
+			if prop.State != OrgProposalStateApproved || prop.ActionKind != OrgActionProvisionSeat || prop.Approval == nil {
+				continue
+			}
+			key := fmt.Sprintf("%s:v%d", prop.ProposalID, prop.Approval.ApprovedVersion)
+			if seenApproved[key] {
+				continue
+			}
+			targetNode := strings.TrimSpace(prop.TargetNode)
+			if strings.TrimSpace(prop.Approval.TargetNode) != "" {
+				targetNode = strings.TrimSpace(prop.Approval.TargetNode)
+			}
+			if targetNode != "" && targetNode != localNode {
+				continue
+			}
+			out, rErr := s.ExecuteApprovedOrgProposal(ctx, z, prop.ProposalID, prop.Approval.ApprovedVersion, "startup-recovery", hooks)
 			if rErr != nil && firstErr == nil {
 				firstErr = rErr
 			}
@@ -475,6 +519,34 @@ func (s *Service) ExecuteOrRecoverOrgProvision(ctx context.Context, req OrgProvi
 		}
 	}
 
+	// A former owner must never publish progress after takeover. Recheck the
+	// lease and commit against the same ledger sequence, including terminal writes.
+	ctx, cancelWork := context.WithCancelCause(ctx)
+	defer cancelWork(nil)
+	clockNow := func() time.Time {
+		if !req.Now.IsZero() {
+			return now
+		}
+		return time.Now().UTC()
+	}
+	appendOwned := func(ev ledger.Event) error {
+		for attempt := 0; attempt < 4; attempt++ {
+			if err := context.Cause(ctx); err != nil {
+				return err
+			}
+			latest, seq, err := s.replayOrgProvisionLocked(ctx, req.Zone, provID)
+			if err != nil {
+				return err
+			}
+			if latest == nil || latest.State != OrgProvisionStateStarted || latest.OwnerInstanceID != ownerID || !clockNow().Before(latest.LeaseUntil) {
+				return ErrProvisionInProgress
+			}
+			if err = s.appendGlobalCAS(ctx, req.Zone, seq, ev); !errors.Is(err, port.ErrLedgerSeqConflict) {
+				return err
+			}
+		}
+		return ErrProvisionInProgress
+	}
 	failStep := func(step string, stepErr error, recoverable bool) (OrgProvisionRecord, error) {
 		rec.State = OrgProvisionStateFailed
 		rec.FailedStep = step
@@ -489,28 +561,96 @@ func (s *Service) ExecuteOrRecoverOrgProvision(ctx context.Context, req OrgProvi
 			"applied_changes": rec.AppliedChanges,
 			"recoverable":     recoverable,
 		})
-		_, _ = s.store.AppendGlobal(ctx, req.Zone, ledger.Event{
+		if err := appendOwned(ledger.Event{
 			Type: ledger.OrgProvisionFailed,
 			Zone: req.Zone,
 			TS:   now,
 			Data: raw,
-		})
+		}); err != nil {
+			return *rec, errors.Join(stepErr, err)
+		}
 		return *rec, stepErr
 	}
 
+	var leaseMu sync.Mutex
+	renewLeaseCAS := func(step, idemKey string) error {
+		leaseMu.Lock()
+		defer leaseMu.Unlock()
+		for attempt := 0; attempt < 4; attempt++ {
+			latest, curSeq, rErr := s.replayOrgProvisionLocked(ctx, req.Zone, provID)
+			if rErr != nil {
+				return rErr
+			}
+			if latest == nil || latest.State != OrgProvisionStateStarted || latest.OwnerInstanceID != ownerID || !clockNow().Before(latest.LeaseUntil) {
+				return ErrProvisionInProgress
+			}
+			stepTS := now
+			if req.Now.IsZero() {
+				stepTS = time.Now().UTC()
+			}
+			nextLease := stepTS.Add(leaseDur)
+			raw, _ := json.Marshal(map[string]any{
+				"provision_id":      rec.ProvisionID,
+				"step":              step,
+				"idempotency_key":   idemKey,
+				"owner_instance_id": ownerID,
+				"lease_until":       nextLease,
+			})
+			err := s.appendGlobalCAS(ctx, req.Zone, curSeq, ledger.Event{
+				Type: ledger.OrgProvisionStepStarted,
+				Zone: req.Zone,
+				TS:   stepTS,
+				Data: raw,
+			})
+			if err == nil {
+				rec.OwnerInstanceID = ownerID
+				rec.LeaseUntil = nextLease
+				rec.UpdatedAt = stepTS
+				return nil
+			}
+			if !errors.Is(err, port.ErrLedgerSeqConflict) {
+				return err
+			}
+		}
+		return ErrProvisionInProgress
+	}
+
+	startStepHeartbeat := func(step, idemKey string) func() {
+		hbInterval := leaseDur / 3
+		if hbInterval < 25*time.Millisecond {
+			hbInterval = 25 * time.Millisecond
+		}
+		stopCh := make(chan struct{})
+		doneCh := make(chan struct{})
+		go func() {
+			defer close(doneCh)
+			ticker := time.NewTicker(hbInterval)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-stopCh:
+					return
+				case <-ticker.C:
+					if err := renewLeaseCAS(step, idemKey+":heartbeat"); err != nil {
+						cancelWork(err)
+						return
+					}
+				}
+			}
+		}()
+		var once sync.Once
+		return func() {
+			once.Do(func() {
+				close(stopCh)
+				<-doneCh
+			})
+		}
+	}
+
 	recordStepStarted := func(step, idemKey string) error {
-		raw, _ := json.Marshal(map[string]any{
-			"provision_id":    rec.ProvisionID,
-			"step":            step,
-			"idempotency_key": idemKey,
-		})
-		_, err := s.store.AppendGlobal(ctx, req.Zone, ledger.Event{
-			Type: ledger.OrgProvisionStepStarted,
-			Zone: req.Zone,
-			TS:   now,
-			Data: raw,
-		})
-		return err
+		return renewLeaseCAS(step, idemKey)
 	}
 
 	recordStepCompleted := func(step, idemKey, evidence string, appliedChange string) error {
@@ -532,7 +672,7 @@ func (s *Service) ExecuteOrRecoverOrgProvision(ctx context.Context, req OrgProvi
 			"notified_once":       rec.NotifiedOnce,
 			"default_session_id":  rec.DefaultSessionID,
 		})
-		_, err := s.store.AppendGlobal(ctx, req.Zone, ledger.Event{
+		err := appendOwned(ledger.Event{
 			Type: ledger.OrgProvisionStepCompleted,
 			Zone: req.Zone,
 			TS:   now,
@@ -547,8 +687,14 @@ func (s *Service) ExecuteOrRecoverOrgProvision(ctx context.Context, req OrgProvi
 		if err := recordStepStarted(OrgProvisionStepPreflight, idem); err != nil {
 			return *rec, err
 		}
-		if err := s.runProvisionPreflight(ctx, req, corrID); err != nil {
-			return failStep(OrgProvisionStepPreflight, err, !errors.Is(err, ErrProvisionConfigConflict) && !errors.Is(err, ErrProvisionSeatIDConflict))
+		stopHB := startStepHeartbeat(OrgProvisionStepPreflight, idem)
+		preErr := s.runProvisionPreflight(ctx, req, corrID)
+		stopHB()
+		if cause := context.Cause(ctx); cause != nil {
+			return *rec, cause
+		}
+		if preErr != nil {
+			return failStep(OrgProvisionStepPreflight, preErr, !errors.Is(preErr, ErrProvisionConfigConflict) && !errors.Is(preErr, ErrProvisionSeatIDConflict))
 		}
 		if err := recordStepCompleted(OrgProvisionStepPreflight, idem, "preflight_ok", ""); err != nil {
 			return *rec, err
@@ -566,7 +712,12 @@ func (s *Service) ExecuteOrRecoverOrgProvision(ctx context.Context, req OrgProvi
 		if err := recordStepStarted(OrgProvisionStepReserveRegister, idem); err != nil {
 			return *rec, err
 		}
+		stopHB := startStepHeartbeat(OrgProvisionStepReserveRegister, idem)
 		evid, err := s.runProvisionReserveRegister(ctx, req, corrID)
+		stopHB()
+		if cause := context.Cause(ctx); cause != nil {
+			return *rec, cause
+		}
 		if err != nil {
 			return failStep(OrgProvisionStepReserveRegister, err, !errors.Is(err, ErrProvisionSeatIDConflict))
 		}
@@ -590,7 +741,12 @@ func (s *Service) ExecuteOrRecoverOrgProvision(ctx context.Context, req OrgProvi
 		if err := recordStepStarted(OrgProvisionStepAssignRoles, idem); err != nil {
 			return *rec, err
 		}
+		stopHB := startStepHeartbeat(OrgProvisionStepAssignRoles, idem)
 		evid, err := s.runProvisionAssignRoles(ctx, req, rec)
+		stopHB()
+		if cause := context.Cause(ctx); cause != nil {
+			return *rec, cause
+		}
 		if err != nil {
 			return failStep(OrgProvisionStepAssignRoles, err, !errors.Is(err, ErrProvisionWorkspaceNotFound))
 		}
@@ -610,8 +766,14 @@ func (s *Service) ExecuteOrRecoverOrgProvision(ctx context.Context, req OrgProvi
 		if err := recordStepStarted(OrgProvisionStepInitActivate, idem); err != nil {
 			return *rec, err
 		}
-		if err := s.runProvisionInitActivate(ctx, req, rec); err != nil {
-			return failStep(OrgProvisionStepInitActivate, err, true)
+		stopHB := startStepHeartbeat(OrgProvisionStepInitActivate, idem)
+		actErr := s.runProvisionInitActivate(ctx, req, rec)
+		stopHB()
+		if cause := context.Cause(ctx); cause != nil {
+			return *rec, cause
+		}
+		if actErr != nil {
+			return failStep(OrgProvisionStepInitActivate, actErr, true)
 		}
 		if err := recordStepCompleted(OrgProvisionStepInitActivate, idem, "activated:"+rec.DefaultSessionID, "activated:"+req.SeatID); err != nil {
 			return *rec, err
@@ -628,13 +790,13 @@ func (s *Service) ExecuteOrRecoverOrgProvision(ctx context.Context, req OrgProvi
 	rec.FailedStep = ""
 	rec.LastError = ""
 	rec.Recoverable = false
-	rec.AppliedAt = now
-	rec.UpdatedAt = now
+	rec.AppliedAt = clockNow()
+	rec.UpdatedAt = rec.AppliedAt
 	compRaw, _ := json.Marshal(rec)
-	if _, err := s.store.AppendGlobal(ctx, req.Zone, ledger.Event{
+	if err := appendOwned(ledger.Event{
 		Type: ledger.OrgProvisionCompleted,
 		Zone: req.Zone,
-		TS:   now,
+		TS:   rec.AppliedAt,
 		Data: compRaw,
 	}); err != nil {
 		return *rec, err
@@ -754,6 +916,9 @@ func (s *Service) runProvisionReserveRegister(ctx context.Context, req OrgProvis
 		Responsibility:    strings.TrimSpace(req.Responsibility),
 		Instructions:      inst,
 	}
+	if err := context.Cause(ctx); err != nil {
+		return "", err
+	}
 	if err := s.ProvisionSeat(ctx, seat, ep); err != nil {
 		return "", err
 	}
@@ -806,6 +971,9 @@ func (s *Service) runProvisionAssignRoles(ctx context.Context, req OrgProvisionR
 		if req.PersistWorkspaceSeat != nil {
 			for _, wsID := range req.WorkspaceIDs {
 				if cleanWS := strings.TrimSpace(wsID); cleanWS != "" {
+					if err := context.Cause(ctx); err != nil {
+						return "", err
+					}
 					if err := req.PersistWorkspaceSeat(ctx, cleanWS, req.SeatID); err != nil {
 						return "", err
 					}
@@ -852,6 +1020,9 @@ func (s *Service) runProvisionAssignRoles(ctx context.Context, req OrgProvisionR
 				Revision: curRoles.Revision,
 				Text:     strings.Join(lines, "\n"),
 			}
+			if err := context.Cause(ctx); err != nil {
+				return "", err
+			}
 			if err := s.SaveTeamRoles(ctx, req.Zone, nextRoles); err != nil {
 				return "", err
 			}
@@ -866,6 +1037,9 @@ func (s *Service) runProvisionAssignRoles(ctx context.Context, req OrgProvisionR
 	// 3. Emit role-change notification at most once across crash/recovery cycles.
 	if !rec.NotifiedOnce && req.NotifyRoleChange != nil {
 		summary := fmt.Sprintf("Provisioned seat %s (%s)", req.SeatID, strings.TrimSpace(req.Responsibility))
+		if err := context.Cause(ctx); err != nil {
+			return "", err
+		}
 		if err := req.NotifyRoleChange(ctx, req.Zone, req.SeatID, summary); err != nil {
 			return "", err
 		}
@@ -952,20 +1126,40 @@ func (s *Service) ListOrgProvisions(ctx context.Context, readerZone zone.Zone) (
 	return out, nil
 }
 
-// IsSeatProvisionIncomplete reports whether seatID has an unfinished (started/failed) provisioning record,
-// blocking conversation, case assignment, autonomous execution, auto-assignment, and peer discovery until activation completes.
+// IsSeatProvisionIncomplete reports whether seatID has an unfinished (started/failed) provisioning record
+// owned by the same provisioning correlation ID, blocking conversation, case assignment, autonomous execution,
+// auto-assignment, and peer discovery until activation completes.
+// Pre-existing healthy seats with a different (or absent) correlation ID are NOT blocked if a conflicting proposal fails.
+// Ledger/seat read errors fail closed (return true).
 func (s *Service) IsSeatProvisionIncomplete(ctx context.Context, z zone.Zone, seatID string) bool {
-	if !z.Valid() || strings.TrimSpace(seatID) == "" {
+	cleanSeat := strings.TrimSpace(seatID)
+	if !z.Valid() || cleanSeat == "" {
 		return false
 	}
 	byID, _, err := s.replayAllOrgProvisionsLocked(ctx, z)
 	if err != nil {
+		return true
+	}
+	var pending []OrgProvisionRecord
+	for _, r := range byID {
+		if r.SeatID == cleanSeat && r.State != OrgProvisionStateCompleted {
+			pending = append(pending, r)
+		}
+	}
+	if len(pending) == 0 {
 		return false
 	}
-	for _, r := range byID {
-		if r.SeatID == strings.TrimSpace(seatID) && r.State != OrgProvisionStateCompleted {
-			return true
+	seats, err := s.ListSeats(ctx, z)
+	if err != nil {
+		return true
+	}
+	existing, exists := seats[cleanSeat]
+	for _, r := range pending {
+		if exists && r.CorrelationID != "" && !seatMatchesCorrelation(existing, r.CorrelationID) {
+			// A different healthy seat already occupies this seat_id; do not block it due to a colliding proposal.
+			continue
 		}
+		return true
 	}
 	return false
 }
@@ -977,8 +1171,7 @@ func (s *Service) appendGlobalCAS(ctx context.Context, z zone.Zone, expectedLast
 		_, err := casStore.AppendGlobalIfSeq(ctx, z, expectedLastSeq, ev)
 		return err
 	}
-	_, err := s.store.AppendGlobal(ctx, z, ev)
-	return err
+	return errors.New("provisioning requires atomic global ledger writes")
 }
 
 func (s *Service) replayOrgProvisionLocked(ctx context.Context, z zone.Zone, provID string) (*OrgProvisionRecord, int64, error) {
@@ -1027,6 +1220,24 @@ func (s *Service) replayAllOrgProvisionsLocked(ctx context.Context, z zone.Zone)
 					r.CompletedSteps = make(map[string]string)
 				}
 				byID[r.ProvisionID] = r
+			}
+		case ledger.OrgProvisionStepStarted:
+			var ss struct {
+				ProvisionID     string    `json:"provision_id"`
+				OwnerInstanceID string    `json:"owner_instance_id"`
+				LeaseUntil      time.Time `json:"lease_until"`
+			}
+			if json.Unmarshal(ev.Data, &ss) == nil && ss.ProvisionID != "" {
+				if r, ok := byID[ss.ProvisionID]; ok {
+					if ss.OwnerInstanceID != "" {
+						r.OwnerInstanceID = ss.OwnerInstanceID
+					}
+					if !ss.LeaseUntil.IsZero() {
+						r.LeaseUntil = ss.LeaseUntil
+					}
+					r.UpdatedAt = ev.TS
+					byID[ss.ProvisionID] = r
+				}
 			}
 		case ledger.OrgProvisionStepCompleted:
 			var sc struct {

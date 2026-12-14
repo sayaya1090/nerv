@@ -910,6 +910,27 @@
       }
     }
   }
+  async function provisionOrgProposal(proposalId, bodyJson, onDone) {
+    const pid = encodeURIComponent(String(proposalId || "").trim());
+    if (!pid) return;
+    const current = epoch;
+    try {
+      const res = await request(`/api/org-optimization/proposals/${pid}/provision`, {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: String(bodyJson || "{}")
+      });
+      if (current === epoch) {
+        if (typeof onDone === "function") onDone(JSON.stringify(res || {}));
+        refresh(true);
+      }
+    } catch (err) {
+      if (current === epoch) {
+        fail(err);
+        if (typeof onDone === "function") onDone("{}");
+      }
+    }
+  }
   async function inspectSeatFolder(path, callback) {
     try {
       const data = await request("/api/seat-folder?path=" + encodeURIComponent(path));

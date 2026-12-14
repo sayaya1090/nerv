@@ -1554,6 +1554,87 @@ md-outlined-card[data-seat-card] {
   font-size: 12px;
   color: var(--md-sys-color-on-surface-variant);
 }
+.org-opt-factors {
+  margin-top: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: 10px;
+  background: var(--md-sys-color-surface-container-low);
+  font-size: 12px;
+}
+.org-opt-factors > summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--md-sys-color-on-surface);
+}
+.org-opt-factor-guide {
+  margin: 6px 0 8px;
+  color: var(--md-sys-color-on-surface-variant);
+}
+.org-opt-factor-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.org-opt-factor-row {
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--md-sys-color-surface);
+  border: 1px solid var(--md-sys-color-outline-variant);
+}
+.org-opt-factor-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.org-opt-factor-score {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  background: var(--md-sys-color-surface-container-high);
+  color: var(--md-sys-color-on-surface-variant);
+}
+.org-opt-factor-score[data-sign="pos"] {
+  background: var(--md-sys-color-primary-container);
+  color: var(--md-sys-color-on-primary-container);
+}
+.org-opt-factor-score[data-sign="neg"] {
+  background: var(--md-sys-color-tertiary-container, var(--md-sys-color-secondary-container));
+  color: var(--md-sys-color-on-tertiary-container, var(--md-sys-color-on-secondary-container));
+}
+.org-opt-factor-detail {
+  margin-top: 2px;
+  color: var(--md-sys-color-on-surface-variant);
+}
+.org-proposal-spec-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: 8px;
+  margin-top: 10px;
+  padding: 10px;
+  border-radius: 10px;
+  background: var(--md-sys-color-surface-container-low);
+  border: 1px solid var(--md-sys-color-outline-variant);
+}
+.org-proposal-spec-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.org-proposal-spec-item > span {
+  font-size: 11px;
+  color: var(--md-sys-color-on-surface-variant);
+}
+.org-proposal-spec-item > strong {
+  font-size: 12px;
+  color: var(--md-sys-color-on-surface);
+  word-break: break-word;
+}
 .org-proposal-details {
   margin-top: 8px;
 }

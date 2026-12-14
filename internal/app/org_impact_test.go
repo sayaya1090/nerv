@@ -18,7 +18,7 @@ type stubSpecializedSessionStatsProvider struct {
 	err  error
 }
 
-func (p *stubSpecializedSessionStatsProvider) ListSpecializedSessionStats(_ context.Context, _ zone.Zone, _ []string, _, _ time.Time) ([]port.SpecializedSessionStat, error) {
+func (p *stubSpecializedSessionStatsProvider) ListSpecializedSessionStats(_ context.Context, _ zone.Zone, _ string, _ []string, _, _ time.Time) ([]port.SpecializedSessionStat, error) {
 	if p.err != nil {
 		return nil, p.err
 	}
@@ -249,5 +249,33 @@ func TestEvaluateOrgImpact_ConfoundersDegradedAndNilPreserving(t *testing.T) {
 		if !kinds[want] {
 			t.Fatalf("expected confounder %q, got %+v", want, rep.Confounders)
 		}
+	}
+}
+
+func TestReaderAdviceRequiresEvidence(t *testing.T) {
+	rows := []port.SpecializedSessionStat{{Harness: "magi", SeatID: "a", RunCount: 5, ReuseCount: 4, CreationCount: 1}}
+	if got := readerAdvice(rows, 3, nil); got != "multi" {
+		t.Fatal(got)
+	}
+	delta := &OrgImpactDelta{AvgExecWaitDeltaMS: floatPtr(-10), CostPerCompletedDeltaUSD: floatPtr(-2)}
+	if got := readerAdvice(rows, 3, delta); got != "keep" {
+		t.Fatal(got)
+	}
+	delta.AvgExecWaitDeltaMS = floatPtr(10)
+	if got := readerAdvice(rows, 3, delta); got != "review" {
+		t.Fatal(got)
+	}
+	rows[0].InterruptedCount = 3
+	if got := readerAdvice(rows, 3, delta); got != "" {
+		t.Fatal(got)
+	}
+	r := port.SpecializedSessionStat{Harness: "magi", SeatID: "a", RunCount: 1, CreationCount: 1, Areas: []string{"area"}}
+	rows = []port.SpecializedSessionStat{r, r, r}
+	if got := readerAdvice(rows, 3, nil); got != "search" {
+		t.Fatal(got)
+	}
+	rows[0].SeatID = "b"
+	if got := readerAdvice(rows, 3, nil); got != "" {
+		t.Fatal(got)
 	}
 }

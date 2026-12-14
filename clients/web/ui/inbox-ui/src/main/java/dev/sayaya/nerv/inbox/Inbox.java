@@ -121,8 +121,56 @@ public class Inbox implements EntryPoint {
             if (pid.isEmpty()) continue;
             panel("org_proposal/" + pid, () -> renderOrgProposal(prop, pid, canApproveOrg), prop, canApproveOrg);
         }
-        if (activeKeys.isEmpty() && handoffs.isEmpty() && orgProposals.isEmpty()) {
+        List<JSONObject> incompleteProvisions = new ArrayList<>();
+        for (JSONValue value : values(payload, "org_provisions")) {
+            JSONObject prov = value.isObject();
+            if (prov == null) continue;
+            if (!"completed".equals(str(prov, "state"))) {
+                incompleteProvisions.add(prov);
+            }
+        }
+        for (JSONObject prov : incompleteProvisions) {
+            String provId = str(prov, "provision_id");
+            if (provId.isEmpty()) continue;
+            panel("org_provision/" + provId, () -> renderOrgProvision(prov, provId, canApproveOrg), prov, canApproveOrg);
+        }
+        if (activeKeys.isEmpty() && handoffs.isEmpty() && orgProposals.isEmpty() && incompleteProvisions.isEmpty()) {
             panel("empty", () -> empty(detail.isEmpty() ? Labels.t("inbox.s021", "대기 중인 결정이 없습니다.") : Labels.t("inbox.s022", "이 구역에서 해당 항목을 찾을 수 없습니다.")));
+        }
+    }
+
+    private void renderOrgProvision(JSONObject prov, String provId, boolean canApprove) {
+        String seatId = str(prov, "seat_id");
+        String propId = str(prov, "proposal_id");
+        String state = str(prov, "state");
+        String failedStep = str(prov, "failed_step");
+        String lastErr = str(prov, "last_error");
+        int approvedVer = (int) num(prov, "approved_version");
+        String provZone = str(prov, "zone");
+        if (provZone.isEmpty()) provZone = "secure";
+        final String finalZone = provZone;
+        String badgeLabel = "failed".equals(state)
+                ? Labels.t("inbox.orgProv.failed", "프로비저닝 실패")
+                : Labels.t("inbox.orgProv.inProgress", "프로비저닝 진행/복구 대기");
+        String tone = "failed".equals(state) ? "error" : "warn";
+        HTMLElement c = cardIn(root(), Labels.t("inbox.orgProv.badge", "에이전트 프로비저닝 복구"),
+                seatId.isEmpty() ? provId : seatId + " (" + propId + " · v" + approvedVer + ")", badgeLabel, tone);
+        c.setAttribute("data-org-provision-id", provId);
+        c.classList.add("org-provision-card");
+        if (!failedStep.isEmpty()) {
+            field(c, Labels.t("inbox.orgProv.failedStep", "실패 단계"), failedStep);
+        }
+        if (!lastErr.isEmpty()) {
+            field(c, Labels.t("inbox.orgProv.error", "오류 사유"), lastErr);
+        }
+        if (canApprove && !propId.isEmpty()) {
+            HTMLElement footer = add(c, "footer", "");
+            HTMLElement retryBtn = add(footer, "md-filled-tonal-button", Labels.t("inbox.orgProv.retry", "프로비저닝 재시도"));
+            retryBtn.className = "org-provision-retry-btn";
+            retryBtn.addEventListener("click", ev -> {
+                String body = "{\"zone\":\"" + finalZone + "\",\"approved_version\":" + approvedVer + "}";
+                Host.provisionOrgProposal(propId, body, r -> {});
+            });
         }
     }
 
@@ -168,11 +216,90 @@ public class Inbox implements EntryPoint {
             field(c, Labels.t("inbox.orgProp.addedCost", "예상 추가 비용"), addedCost);
         }
 
+        JSONObject cfg = obj(prop, "proposed_config");
+        if (cfg != null) {
+            JSONObject scope = obj(prop, "scope");
+            HTMLElement specGrid = (HTMLElement) DomGlobal.document.createElement("div");
+            specGrid.className = "org-proposal-spec-grid";
+            java.util.function.BiConsumer<String, String> addSpec = (label, val) -> {
+                String clean = val == null ? "" : val.trim();
+                if (clean.isEmpty()) return;
+                HTMLElement cell = add(specGrid, "div", "");
+                cell.className = "org-proposal-spec-item";
+                add(cell, "span", label);
+                add(cell, "strong", clean);
+            };
+            addSpec.accept(Labels.t("inbox.target_node", "대상 노드"), str(prop, "target_node"));
+            addSpec.accept(Labels.t("inbox.zone", "보안 구역"), str(scope, "zone"));
+            {
+                List<String> items = new ArrayList<>();
+                for (JSONValue item : values(cfg, "workspace_ids")) {
+                    if (item.isString() != null && !item.isString().stringValue().trim().isEmpty()) {
+                        items.add(item.isString().stringValue().trim());
+                    }
+                }
+                if (items.isEmpty() && scope != null) {
+                    String scopeWs = str(scope, "workspace_id").trim();
+                    if (!scopeWs.isEmpty()) items.add(scopeWs);
+                }
+                if (!items.isEmpty()) addSpec.accept(Labels.t("inbox.workspace_ids", "워크스페이스"), String.join(", ", items));
+            }
+            String repo = str(cfg, "repo_id").trim();
+            if (repo.isEmpty() && scope != null) {
+                List<JSONValue> repos = values(scope, "repo_ids");
+                if (repos.size() == 1 && repos.get(0).isString() != null) repo = repos.get(0).isString().stringValue().trim();
+            }
+            addSpec.accept(Labels.t("inbox.repo_id", "저장소"), repo);
+            addSpec.accept(Labels.t("inbox.area_key", "담당 영역"), str(cfg, "area_key"));
+            addSpec.accept(Labels.t("inbox.folder", "실행 폴더"), str(cfg, "folder"));
+            addSpec.accept(Labels.t("inbox.start_dir", "시작 위치"), str(cfg, "start_dir"));
+            if ("provision_seat".equals(str(prop, "action_kind"))) {
+                String template = str(cfg, "archetype_id").trim();
+                addSpec.accept(Labels.t("inbox.archetype_id", "권한 템플릿"), template.isEmpty() ? "backend-dev" : template);
+                List<String> namespaces = new ArrayList<>();
+                for (JSONValue item : values(cfg, "allowed_namespaces")) {
+                    if (item.isString() != null && !item.isString().stringValue().trim().isEmpty()) {
+                        namespaces.add(item.isString().stringValue().trim());
+                    }
+                }
+                if (!namespaces.isEmpty()) {
+                    addSpec.accept(Labels.t("inbox.namespace", "허용 경로"), String.join(", ", namespaces));
+                } else {
+                    String seatIdVal = str(cfg, "seat_id").trim();
+                    if (!seatIdVal.isEmpty()) {
+                        addSpec.accept(Labels.t("inbox.namespace", "허용 경로"), "services/" + seatIdVal + "/**");
+                    }
+                }
+            }
+            addSpec.accept(Labels.t("inbox.delegate", "하네스"), str(cfg, "delegate"));
+            addSpec.accept(Labels.t("inbox.model", "모델"), str(cfg, "model"));
+            {
+                List<String> items = new ArrayList<>();
+                for (JSONValue item : values(cfg, "reference_cases")) {
+                    if (item.isString() != null && !item.isString().stringValue().trim().isEmpty()) {
+                        items.add(item.isString().stringValue().trim());
+                    }
+                }
+                if (!items.isEmpty()) addSpec.accept(Labels.t("inbox.reference_cases", "참조 케이스"), String.join(", ", items));
+            }
+            {
+                List<String> items = new ArrayList<>();
+                for (JSONValue item : values(cfg, "reference_artifacts")) {
+                    if (item.isString() != null && !item.isString().stringValue().trim().isEmpty()) {
+                        items.add(item.isString().stringValue().trim());
+                    }
+                }
+                if (!items.isEmpty()) addSpec.accept(Labels.t("inbox.reference_artifacts", "참조 문서"), String.join(", ", items));
+            }
+            if (specGrid.childElementCount > 0) {
+                c.appendChild(specGrid);
+            }
+        }
+
         HTMLDetailsElement det = (HTMLDetailsElement) DomGlobal.document.createElement("details");
         det.className = "org-proposal-details";
-        if ("needs_edit".equals(state)) det.open = true;
+        if (canApprove || "needs_edit".equals(state)) det.open = true;
         add(det, "summary", Labels.t("inbox.orgProp.details", "적용 전후 역할표 및 구성 변경안 상세"));
-        JSONObject cfg = obj(prop, "proposed_config");
         if (cfg != null) {
             for (JSONValue rv : values(cfg, "updated_existing_roles")) {
                 JSONObject rd = rv.isObject();

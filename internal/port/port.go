@@ -3,8 +3,8 @@ package port
 import (
 	"context"
 	"errors"
-	"time"
 	"github.com/sayaya1090/nerv/internal/core/archetype"
+	"time"
 
 	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/core/dossier"
@@ -133,22 +133,33 @@ type InFlightSteerer interface {
 // (e.g. MAGI specialized sessions) for organization optimization observation.
 // Raw transcripts, personal sessions, credentials, and KV cache must never be included.
 type SpecializedSessionStat struct {
-	Harness      string   `json:"harness,omitempty"`
-	SessionKey   string   `json:"session_key,omitempty"`
-	SeatID       string   `json:"seat_id,omitempty"`
-	Topic        string   `json:"topic"`
-	ReuseCount   int      `json:"reuse_count"`
-	Scope        string   `json:"scope,omitempty"`
-	TokensUsed   int      `json:"tokens_used,omitempty"`
-	CostUSD      *float64 `json:"cost_usd,omitempty"`
-	EvidenceRefs []string `json:"evidence_refs,omitempty"`
+	// AreaRuns is local to diagnosis. Count each turn once even when it touched several matching directories.
+	AreaRuns         []SpecializedAreaRun `json:"-"`
+	Harness          string               `json:"harness,omitempty"`
+	SessionKey       string               `json:"session_key,omitempty"`
+	SeatID           string               `json:"seat_id,omitempty"`
+	Topic            string               `json:"topic"`
+	RunCount         int                  `json:"run_count"`
+	CreationCount    int                  `json:"creation_count"`
+	InterruptedCount int                  `json:"interrupted_count"`
+	Areas            []string             `json:"areas,omitempty"`
+	ReuseCount       int                  `json:"reuse_count"`
+	Scope            string               `json:"scope,omitempty"`
+	TokensUsed       int                  `json:"tokens_used,omitempty"`
+	CostUSD          *float64             `json:"cost_usd,omitempty"`
+	EvidenceRefs     []string             `json:"evidence_refs,omitempty"`
+}
+
+type SpecializedAreaRun struct {
+	Areas               []string
+	Reused, Interrupted bool
 }
 
 // SpecializedSessionStatsProvider is optionally implemented by harnesses (e.g. MAGI)
 // that can export permitted specialized-session summary metadata without exposing raw
 // transcripts, personal sessions, credentials, or KV cache.
 type SpecializedSessionStatsProvider interface {
-	ListSpecializedSessionStats(ctx context.Context, z zone.Zone, seatIDs []string, since, until time.Time) ([]SpecializedSessionStat, error)
+	ListSpecializedSessionStats(ctx context.Context, z zone.Zone, workspaceID string, seatIDs []string, since, until time.Time) ([]SpecializedSessionStat, error)
 }
 
 // DelegateAdapter wraps a native agent harness (magi, agy, claude, codex) behind 5 operations.

@@ -14,6 +14,10 @@ test("Seats.java exposes 3-alternative org optimization diagnosis and Inbox subm
   assert.match(seats, /Host\.diagnoseOrgOptimization/);
   assert.match(seats, /Host\.submitOrgProposal/);
   assert.match(seats, /org-opt-alts/);
+  assert.match(seats, /org-opt-factors/);
+  assert.match(seats, /org-opt-factor-score/);
+  assert.match(seats, /seats\.factorFavorSplit/);
+  for (const key of ["decision_factors", "impact", "observed", "favors"]) assert.ok(seats.includes('"' + key + '"'));
   assert.match(seats, /org-opt-propose-btn/);
 });
 
@@ -22,6 +26,8 @@ test("Inbox.java renders global org_proposals with bound approve/defer/reject ac
     path.join(uiRoot, "inbox-ui/src/main/java/dev/sayaya/nerv/inbox/Inbox.java"),
     "utf8"
   );
+  for (const key of ["workspace_ids", "repo_id", "archetype_id", "start_dir", "allowed_namespaces", "reference_artifacts", "delegate", "model"]) assert.ok(inbox.includes('"' + key + '"'));
+  assert.match(inbox, /org-proposal-spec-grid/);
   assert.match(inbox, /values\(payload,\s*"org_proposals"\)/);
   assert.match(inbox, /can_approve_org_proposals/);
   assert.match(inbox, /data-org-proposal-id/);

@@ -27,9 +27,10 @@ const orgCouplingAggregationVersion = "org_coupling_v1"
 // OrgOptimizationPolicy holds optional `[org_optimization]` policy defaults loaded from nerv.toml.
 // Zero values indicate no configured policy default (manual diagnosis remains supported without hardcoded thresholds).
 type OrgOptimizationPolicy struct {
-	WindowDays        int `json:"window_days,omitempty"`
-	MinSamples        int `json:"min_samples,omitempty"`
-	DeferCooldownDays int `json:"defer_cooldown_days,omitempty"`
+	WindowDays        int  `json:"window_days,omitempty"`
+	MinSamples        int  `json:"min_samples,omitempty"`
+	DeferCooldownDays int  `json:"defer_cooldown_days,omitempty"`
+	DeferCooldownSet  bool `json:"-"`
 }
 
 // OrgCouplingQuery specifies the deterministic observation scope for ComputeOrgCoupling.
@@ -50,12 +51,13 @@ type OrgExcludedCase struct {
 
 // OrgDomainSummary summarizes confirmed case activity within a single (repo_id, area) domain.
 type OrgDomainSummary struct {
-	DomainID  string         `json:"domain_id"`
-	RepoID    string         `json:"repo_id"`
-	Area      string         `json:"area"`
-	CaseCount int            `json:"case_count"`
-	CaseRefs  []string       `json:"case_refs"`
-	Seats     map[string]int `json:"seats,omitempty"`
+	directories []string       // Local inputs to MAGI area hashes. Never serialized.
+	DomainID    string         `json:"domain_id"`
+	RepoID      string         `json:"repo_id"`
+	Area        string         `json:"area"`
+	CaseCount   int            `json:"case_count"`
+	CaseRefs    []string       `json:"case_refs"`
+	Seats       map[string]int `json:"seats,omitempty"`
 }
 
 // OrgCouplingPair captures asymmetric directional co-change ratios between two domains:
@@ -399,6 +401,7 @@ func (s *Service) ComputeOrgCoupling(ctx context.Context, q OrgCouplingQuery) (O
 	domainCases := make(map[string]map[string]bool)
 	domainRepo := make(map[string]string)
 	domainArea := make(map[string]string)
+	domainDirs := map[string]map[string]bool{}
 	domainSeatCounts := make(map[string]map[string]int)
 	pairCases := make(map[[2]string]map[string]bool)
 
@@ -888,6 +891,15 @@ func (s *Service) ComputeOrgCoupling(ctx context.Context, q OrgCouplingQuery) (O
 			caseDomains[domID] = true
 			domainRepo[domID] = rid
 			domainArea[domID] = area
+			if domainDirs[domID] == nil {
+				domainDirs[domID] = map[string]bool{}
+			}
+			for dir := filepath.Dir(relPath); dir != "." && dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
+				if dir != area && !strings.HasPrefix(dir, area+"/") {
+					break
+				}
+				domainDirs[domID][dir] = true
+			}
 		}
 
 		confirmedRefs = append(confirmedRefs, cid)
@@ -921,12 +933,13 @@ func (s *Service) ComputeOrgCoupling(ctx context.Context, q OrgCouplingQuery) (O
 	domains := make([]OrgDomainSummary, 0, len(domainCases))
 	for domID, cset := range domainCases {
 		domains = append(domains, OrgDomainSummary{
-			DomainID:  domID,
-			RepoID:    domainRepo[domID],
-			Area:      domainArea[domID],
-			CaseCount: len(cset),
-			CaseRefs:  sortedKeys(cset),
-			Seats:     domainSeatCounts[domID],
+			DomainID:    domID,
+			RepoID:      domainRepo[domID],
+			Area:        domainArea[domID],
+			directories: sortedKeys(domainDirs[domID]),
+			CaseCount:   len(cset),
+			CaseRefs:    sortedKeys(cset),
+			Seats:       domainSeatCounts[domID],
 		})
 	}
 	slices.SortFunc(domains, func(a, b OrgDomainSummary) int {

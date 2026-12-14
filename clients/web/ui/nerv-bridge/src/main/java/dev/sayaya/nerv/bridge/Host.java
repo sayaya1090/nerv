@@ -95,7 +95,7 @@ public final class Host {
     public static native void diagnoseOrgOptimization(String bodyJson, JsonCallback onDone);
     public static native void submitOrgProposal(String bodyJson, JsonCallback onDone);
     public static native void decideOrgProposal(String proposalId, String bodyJson, JsonCallback onDone);
-    public static native void loadOrgImpact(String provisionId, int windowDays, JsonCallback onDone);
+    public static native void provisionOrgProposal(String proposalId, String bodyJson, JsonCallback onDone);
     public static native void switchSeat(String seatId, String zone, String newDelegate, String newEndpoint, String newModel, String reason, String instructions, String responsibility, String startDir, String folder, String newSeatId, String newArchetypeId, String newRepoId, String newNamespacesCsv);
     public static native void deleteSeat(String seatId, String zone);
     public static native void loadSeatSessionTranscript(String seatId, String sessionId, JsonCallback onDone);

@@ -46,4 +46,24 @@ defer_cooldown_days = 14
 	if rt.OrgOptimization != cfg.OrgOptimization {
 		t.Fatalf("round-trip OrgOptimization = %+v, want %+v", rt.OrgOptimization, cfg.OrgOptimization)
 	}
+
+	// Explicit defer_cooldown_days = 0 MUST be preserved across parse & round-trip (never omitted or coerced to 14).
+	zeroRaw := `
+[org_optimization]
+defer_cooldown_days = 0
+`
+	zeroCfg, err := loadReader(strings.NewReader(zeroRaw), "zero.toml")
+	if err != nil {
+		t.Fatalf("loadReader zero: %v", err)
+	}
+	if !zeroCfg.OrgOptimization.DeferCooldownSet || zeroCfg.OrgOptimization.DeferCooldownDays != 0 {
+		t.Fatalf("expected DeferCooldownSet=true DeferCooldownDays=0, got %+v", zeroCfg.OrgOptimization)
+	}
+	zeroRT, err := ValidateRoundTrip(zeroCfg)
+	if err != nil {
+		t.Fatalf("ValidateRoundTrip zero: %v", err)
+	}
+	if !zeroRT.OrgOptimization.DeferCooldownSet || zeroRT.OrgOptimization.DeferCooldownDays != 0 {
+		t.Fatalf("round-trip lost explicit defer_cooldown_days = 0: %+v", zeroRT.OrgOptimization)
+	}
 }

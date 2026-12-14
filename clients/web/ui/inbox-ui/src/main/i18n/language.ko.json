@@ -1,4 +1,17 @@
 {
+  "inbox.namespace": "허용 경로",
+  "inbox.target_node": "대상 노드",
+  "inbox.zone": "보안 구역",
+  "inbox.workspace_ids": "워크스페이스",
+  "inbox.repo_id": "저장소",
+  "inbox.area_key": "담당 영역",
+  "inbox.folder": "실행 폴더",
+  "inbox.start_dir": "시작 위치",
+  "inbox.archetype_id": "권한 템플릿",
+  "inbox.delegate": "하네스",
+  "inbox.model": "모델",
+  "inbox.reference_cases": "참조 케이스",
+  "inbox.reference_artifacts": "참조 문서",
   "inbox.s001": "결정 유형",
   "inbox.s002": "위험 등급",
   "inbox.s003": "보류 시 영향",
@@ -111,5 +124,11 @@
   "inbox.orgProp.editEndpoint": "엔드포인트 프로필",
   "inbox.orgProp.editResponsibility": "담당 업무 (R&R)",
   "inbox.orgProp.editInstructions": "행동 지침",
-  "inbox.orgProp.saveEdit": "구성 수정 저장"
+  "inbox.orgProp.saveEdit": "구성 수정 저장",
+  "inbox.orgProv.badge": "에이전트 프로비저닝 복구",
+  "inbox.orgProv.failed": "프로비저닝 실패",
+  "inbox.orgProv.inProgress": "프로비저닝 진행/복구 대기",
+  "inbox.orgProv.failedStep": "실패 단계",
+  "inbox.orgProv.error": "오류 사유",
+  "inbox.orgProv.retry": "프로비저닝 재시도"
 }

@@ -41,6 +41,13 @@ func (s *Server) serveWorkspaceOrgOpt(w http.ResponseWriter, r *http.Request, wc
 		}
 		s.handleOrgOptDecideProposalScoped(w, r, wc.zone, wc.current.ID, propID, wc.nodeAdmin)
 		return true
+	case r.Method == http.MethodPost && strings.HasPrefix(p, "/api/org-optimization/proposals/") && strings.HasSuffix(p, "/provision"):
+		propID := strings.TrimSuffix(strings.TrimPrefix(p, "/api/org-optimization/proposals/"), "/provision")
+		s.handleOrgOptProvisionScoped(w, r, wc.zone, wc.current.ID, propID, wc.nodeAdmin)
+		return true
+	case r.Method == http.MethodGet && p == "/api/org-optimization/provisions":
+		s.handleOrgOptListProvisionsScoped(w, r, wc.zone, wc.current.ID)
+		return true
 	}
 	return false
 }
@@ -186,7 +193,7 @@ func (s *Server) handleOrgOptDecideProposalScoped(w http.ResponseWriter, r *http
 		ExpectedVersion    int    `json:"expected_version"`
 		ExpectedConfigHash string `json:"expected_config_hash"`
 		TargetNode         string `json:"target_node"`
-		CooldownDays       int    `json:"cooldown_days"`
+		CooldownDays       *int   `json:"cooldown_days"`
 	}
 	if !decodeRequiredJSONBody(w, r, &body) {
 		return
@@ -201,6 +208,12 @@ func (s *Server) handleOrgOptDecideProposalScoped(w http.ResponseWriter, r *http
 		return
 	}
 	actor := s.webActorID(r)
+	cooldownDays := 0
+	cooldownSet := false
+	if body.CooldownDays != nil {
+		cooldownDays = *body.CooldownDays
+		cooldownSet = true
+	}
 	decided, err := s.svc.DecideOrgProposal(r.Context(), app.DecideOrgProposalRequest{
 		Zone:                z,
 		ExpectedWorkspaceID: forcedWorkspaceID,
@@ -211,7 +224,8 @@ func (s *Server) handleOrgOptDecideProposalScoped(w http.ResponseWriter, r *http
 		ExpectedVersion:     body.ExpectedVersion,
 		ExpectedConfigHash:  body.ExpectedConfigHash,
 		TargetNode:          body.TargetNode,
-		CooldownDays:        body.CooldownDays,
+		CooldownDays:        cooldownDays,
+		CooldownDaysSet:     cooldownSet,
 	})
 	if err != nil {
 		status := http.StatusBadRequest
@@ -226,5 +240,24 @@ func (s *Server) handleOrgOptDecideProposalScoped(w http.ResponseWriter, r *http
 		writeJSONError(w, status, err.Error())
 		return
 	}
-	writeNoStoreJSON(w, http.StatusOK, decided)
+	resp := struct {
+		app.OrgProposal
+		Provision      *app.OrgProvisionRecord `json:"provision,omitempty"`
+		ProvisionError string                  `json:"provision_error,omitempty"`
+	}{
+		OrgProposal: decided,
+	}
+	// When an admin approves a local provision_seat proposal from /inbox, immediately trigger
+	// the ledger-backed 4-step provisioning pipeline instead of leaving it unstarted.
+	if action == "approve" && decided.ActionKind == app.OrgActionProvisionSeat {
+		provRec, pErr := s.svc.ExecuteApprovedOrgProposal(r.Context(), z, decided.ProposalID, decided.Version, actor, s.orgProvisionHooks())
+		if provRec.ProvisionID != "" {
+			resp.Provision = &provRec
+		}
+		if pErr != nil {
+			resp.ProvisionError = pErr.Error()
+		}
+	}
+	s.broadcastSSE(z)
+	writeNoStoreJSON(w, http.StatusOK, resp)
 }

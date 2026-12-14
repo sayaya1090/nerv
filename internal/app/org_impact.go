@@ -16,12 +16,12 @@ import (
 )
 
 const (
-	orgImpactVersion                = "org-impact-v1"
-	orgProvisionCompletedEventType  = "org.provision.completed"
-	defaultOrgImpactWindowDays      = 30
-	defaultOrgImpactMinSamples      = 3
-	orgImpactVolumeShiftThreshold   = 0.50
-	orgImpactDifficultyShiftThresh  = 0.50
+	orgImpactVersion               = "org-impact-v1"
+	orgProvisionCompletedEventType = "org.provision.completed"
+	defaultOrgImpactWindowDays     = 30
+	defaultOrgImpactMinSamples     = 3
+	orgImpactVolumeShiftThreshold  = 0.50
+	orgImpactDifficultyShiftThresh = 0.50
 )
 
 // WithSpecializedSessionStatsProvider registers an optional harness provider (e.g. MAGI)
@@ -95,23 +95,24 @@ type OrgImpactConfounder struct {
 
 // OrgImpactReport is the deterministic, 0-LLM output of GET /api/telemetry/org-impact.
 type OrgImpactReport struct {
-	Version                        string                        `json:"version"`
-	Zone                           zone.Zone                     `json:"zone"`
-	WorkspaceID                    string                        `json:"workspace_id,omitempty"`
-	WindowDays                     int                           `json:"window_days"`
-	EvaluatedAt                    time.Time                     `json:"evaluated_at"`
-	LLMCalls                       int                           `json:"llm_calls"`
-	TargetProvision                *OrgImpactProvisionSummary    `json:"target_provision,omitempty"`
-	Provisions                     []OrgImpactProvisionSummary   `json:"provisions"`
-	Before                         *OrgImpactMetrics             `json:"before,omitempty"`
-	After                          *OrgImpactMetrics             `json:"after,omitempty"`
-	Delta                          *OrgImpactDelta               `json:"delta,omitempty"`
-	Confounders                    []OrgImpactConfounder         `json:"confounders"`
-	Verdict                        string                        `json:"verdict"`        // improved | inconclusive | degraded | no_provision
-	Recommendation                 string                        `json:"recommendation"` // keep_current | review_keep_or_reassign | no_action
-	RecommendationSummary          string                        `json:"recommendation_summary"`
-	SpecializedStatsSupported      bool                          `json:"specialized_session_stats_supported"`
-	SpecializedSessions            []port.SpecializedSessionStat `json:"specialized_sessions"`
+	Version                   string                        `json:"version"`
+	Zone                      zone.Zone                     `json:"zone"`
+	WorkspaceID               string                        `json:"workspace_id,omitempty"`
+	WindowDays                int                           `json:"window_days"`
+	EvaluatedAt               time.Time                     `json:"evaluated_at"`
+	LLMCalls                  int                           `json:"llm_calls"`
+	TargetProvision           *OrgImpactProvisionSummary    `json:"target_provision,omitempty"`
+	Provisions                []OrgImpactProvisionSummary   `json:"provisions"`
+	Before                    *OrgImpactMetrics             `json:"before,omitempty"`
+	After                     *OrgImpactMetrics             `json:"after,omitempty"`
+	Delta                     *OrgImpactDelta               `json:"delta,omitempty"`
+	Confounders               []OrgImpactConfounder         `json:"confounders"`
+	Verdict                   string                        `json:"verdict"`        // improved | inconclusive | degraded | no_provision
+	Recommendation            string                        `json:"recommendation"` // keep_current | review_keep_or_reassign | no_action
+	RecommendationSummary     string                        `json:"recommendation_summary"`
+	ReaderAdvice              string                        `json:"reader_advice,omitempty"`
+	SpecializedStatsSupported bool                          `json:"specialized_session_stats_supported"`
+	SpecializedSessions       []port.SpecializedSessionStat `json:"specialized_sessions"`
 }
 
 type provisionCompletedEventData struct {
@@ -219,9 +220,10 @@ func (s *Service) EvaluateOrgImpact(ctx context.Context, req OrgImpactRequest) (
 			statsSeats = append(statsSeats, sid)
 		}
 	}
-	supported, specStats := s.collectSpecializedSessionStats(ctx, req.Zone, statsSeats, statsSince, statsUntil)
+	supported, specStats := s.collectSpecializedSessionStats(ctx, req.Zone, wsID, statsSeats, statsSince, statsUntil)
 	report.SpecializedStatsSupported = supported
 	report.SpecializedSessions = specStats
+	report.ReaderAdvice = readerAdvice(specStats, minSamples, nil)
 
 	if target == nil {
 		report.RecommendationSummary = "완료된 에이전트 구성 변경(프로비저닝) 이력이 아직 없어 전후 효과를 비교할 수 없습니다."
@@ -339,6 +341,16 @@ func (s *Service) EvaluateOrgImpact(ctx context.Context, req OrgImpactRequest) (
 	report.Delta = &delta
 	report.Confounders = confounders
 	report.Verdict = verdict
+	if len(confounders) == 0 && beforeMetrics.CompletedCases >= minSamples && afterMetrics.CompletedCases >= minSamples && !afterStart.Before(statsSince) && afterEnd.Equal(statsUntil) {
+		// Compare the same after period and seat. The visible rolling totals
+		// may include observations from before the provision.
+		if target.SeatID != "" {
+			_, recent := s.collectSpecializedSessionStats(ctx, req.Zone, wsID, []string{target.SeatID}, afterStart, afterEnd)
+			if advice := readerAdvice(recent, minSamples, &delta); advice != "" {
+				report.ReaderAdvice = advice
+			}
+		}
+	}
 	report.Recommendation = rec
 	report.RecommendationSummary = summary
 	return report, nil
@@ -413,7 +425,7 @@ func (s *Service) loadCompletedOrgProvisions(ctx context.Context, readerZone zon
 	return out
 }
 
-func (s *Service) collectSpecializedSessionStats(ctx context.Context, z zone.Zone, seatIDs []string, since, until time.Time) (bool, []port.SpecializedSessionStat) {
+func (s *Service) collectSpecializedSessionStats(ctx context.Context, z zone.Zone, wsID string, seatIDs []string, since, until time.Time) (bool, []port.SpecializedSessionStat) {
 	s.cfgMu.RLock()
 	explicit := s.specializedStats
 	delegates := make([]port.DelegateAdapter, 0, len(s.delegates))
@@ -435,15 +447,17 @@ func (s *Service) collectSpecializedSessionStats(ctx context.Context, z zone.Zon
 		return false, []port.SpecializedSessionStat{}
 	}
 
+	supported := false
 	out := []port.SpecializedSessionStat{}
 	for _, p := range providers {
-		rows, err := p.ListSpecializedSessionStats(ctx, z, seatIDs, since, until)
+		rows, err := p.ListSpecializedSessionStats(ctx, z, wsID, seatIDs, since, until)
 		if err != nil {
 			continue
 		}
+		supported = true
 		for _, r := range rows {
 			topic := strings.TrimSpace(r.Topic)
-			if topic == "" {
+			if topic == "" || (len(seatIDs) > 0 && !slices.Contains(seatIDs, strings.TrimSpace(r.SeatID))) {
 				continue
 			}
 			cleanRefs := make([]string, 0, len(r.EvidenceRefs))
@@ -453,15 +467,20 @@ func (s *Service) collectSpecializedSessionStats(ctx context.Context, z zone.Zon
 				}
 			}
 			out = append(out, port.SpecializedSessionStat{
-				Harness:      strings.TrimSpace(r.Harness),
-				SessionKey:   strings.TrimSpace(r.SessionKey),
-				SeatID:       strings.TrimSpace(r.SeatID),
-				Topic:        topic,
-				ReuseCount:   r.ReuseCount,
-				Scope:        strings.TrimSpace(r.Scope),
-				TokensUsed:   r.TokensUsed,
-				CostUSD:      r.CostUSD,
-				EvidenceRefs: cleanRefs,
+				Harness:          strings.TrimSpace(r.Harness),
+				SessionKey:       strings.TrimSpace(r.SessionKey),
+				SeatID:           strings.TrimSpace(r.SeatID),
+				Topic:            topic,
+				RunCount:         r.RunCount,
+				CreationCount:    r.CreationCount,
+				InterruptedCount: r.InterruptedCount,
+				Areas:            r.Areas,
+				AreaRuns:         r.AreaRuns,
+				ReuseCount:       r.ReuseCount,
+				Scope:            strings.TrimSpace(r.Scope),
+				TokensUsed:       r.TokensUsed,
+				CostUSD:          r.CostUSD,
+				EvidenceRefs:     cleanRefs,
 			})
 		}
 	}
@@ -474,7 +493,7 @@ func (s *Service) collectSpecializedSessionStats(ctx context.Context, z zone.Zon
 		}
 		return strings.Compare(a.Topic, b.Topic)
 	})
-	return true, out
+	return supported, out
 }
 
 func caseBelongsToWorkspaceStrict(c *caseflow.Case, repoIDs []string, wsID string, allowedSeats, allowedRepos map[string]bool) bool {
@@ -1054,3 +1073,49 @@ func classifyImpactVerdict(before, after OrgImpactMetrics, delta OrgImpactDelta,
 
 func round2(v float64) float64 { return math.Round(v*100) / 100 }
 func round4(v float64) float64 { return math.Round(v*10000) / 10000 }
+
+// Keep reader advice separate from the provisioning verdict. Directory overlap
+// is a reason to check retrieval, never proof of independent change boundaries.
+func readerAdvice(rows []port.SpecializedSessionStat, minSamples int, delta *OrgImpactDelta) string {
+	runs, reused, interrupted := 0, 0, 0
+	starts := map[string]int{}
+	repeated := false
+	threshold := max(3, minSamples)
+	for _, r := range rows {
+		if r.Harness != "magi" || r.RunCount == 0 {
+			continue
+		}
+		runs += r.RunCount
+		reused += r.ReuseCount
+		interrupted += r.InterruptedCount
+		if r.CreationCount > 0 && r.InterruptedCount == 0 {
+			for _, area := range r.Areas {
+				key := r.SeatID + ":" + area
+				starts[key]++
+				if starts[key] >= threshold {
+					repeated = true
+				}
+			}
+		}
+	}
+	if runs-interrupted < threshold || interrupted*2 >= runs {
+		return ""
+	}
+	if reused*4 <= runs && repeated {
+		return "search"
+	}
+	frequent := (reused-interrupted)*2 >= runs
+	if delta != nil && delta.AvgExecWaitDeltaMS != nil {
+		wait := *delta.AvgExecWaitDeltaMS
+		if frequent && wait < 0 && delta.CostPerCompletedDeltaUSD != nil && *delta.CostPerCompletedDeltaUSD < 0 {
+			return "keep"
+		}
+		if wait > 0 && (repeated || frequent) {
+			return "review"
+		}
+	}
+	if frequent {
+		return "multi"
+	}
+	return ""
+}

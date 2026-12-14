@@ -388,6 +388,7 @@ func (p *tomlParser) applyOrgOptimizationField(key, val string, lineNo int) erro
 		p.cfg.OrgOptimization.MinSamples = n
 	case "defer_cooldown_days":
 		p.cfg.OrgOptimization.DeferCooldownDays = n
+		p.cfg.OrgOptimization.DeferCooldownSet = true
 	default:
 		return fmt.Errorf("%s:%d: unknown org_optimization field %q", p.path, lineNo, key)
 	}

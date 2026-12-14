@@ -168,6 +168,7 @@ func main() {
 			WindowDays:        cfg.OrgOptimization.WindowDays,
 			MinSamples:        cfg.OrgOptimization.MinSamples,
 			DeferCooldownDays: cfg.OrgOptimization.DeferCooldownDays,
+			DeferCooldownSet:  cfg.OrgOptimization.DeferCooldownSet,
 		})
 		if *disableDelegates {
 			if wErr := engine.WireConnectors(svc, cfg, allowLoopback); wErr != nil {
@@ -308,7 +309,7 @@ func main() {
 	svc.Scheduler().Start(schedCtx, srv.NotifyZone)
 	go srv.MonitorReleaseRollouts(schedCtx)
 	srv.ResumeShutdownPausedCases(schedCtx)
-	srv.RecoverPendingOrgProvisions(schedCtx)
+	go srv.StartOrgProvisionRecoveryLoop(schedCtx, 30*time.Second)
 	defer svc.CloseWorkers()
 	defer svc.Scheduler().Stop()
 	defer srv.Close()

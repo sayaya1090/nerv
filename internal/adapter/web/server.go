@@ -771,10 +771,7 @@ func (s *Server) buildInboxPayload(
 	if orgProposals == nil {
 		orgProposals = []app.OrgProposal{}
 	}
-	orgProvisions, _ := s.svc.ListOrgProvisions(ctx, z)
-	if orgProvisions == nil {
-		orgProvisions = []app.OrgProvisionRecord{}
-	}
+	orgProvisions := s.inboxOrgProvisionsForWorkspace(ctx, z, workspaceID)
 	payload := map[string]any{
 		"snapshot_token":            webInboxSnapshot(snapshotSource),
 		"remote_requests":           remote,

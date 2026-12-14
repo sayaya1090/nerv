@@ -1,4 +1,17 @@
 {
+  "inbox.namespace": "Allowed paths",
+  "inbox.target_node": "Target node",
+  "inbox.zone": "Zone",
+  "inbox.workspace_ids": "Workspaces",
+  "inbox.repo_id": "Repository",
+  "inbox.area_key": "Area",
+  "inbox.folder": "Folder",
+  "inbox.start_dir": "Start directory",
+  "inbox.archetype_id": "Permission template",
+  "inbox.delegate": "Harness",
+  "inbox.model": "Model",
+  "inbox.reference_cases": "Reference cases",
+  "inbox.reference_artifacts": "Reference documents",
   "inbox.s001": "Decision type",
   "inbox.s002": "Risk tier",
   "inbox.s003": "Impact if deferred",
@@ -111,5 +124,11 @@
   "inbox.orgProp.editEndpoint": "Endpoint profile",
   "inbox.orgProp.editResponsibility": "Responsibilities (R&R)",
   "inbox.orgProp.editInstructions": "Agent instructions",
-  "inbox.orgProp.saveEdit": "Save config edits"
+  "inbox.orgProp.saveEdit": "Save config edits",
+  "inbox.orgProv.badge": "Agent provisioning recovery",
+  "inbox.orgProv.failed": "Provisioning failed",
+  "inbox.orgProv.inProgress": "Provisioning pending recovery",
+  "inbox.orgProv.failedStep": "Failed step",
+  "inbox.orgProv.error": "Error details",
+  "inbox.orgProv.retry": "Retry provisioning"
 }

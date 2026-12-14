@@ -29,8 +29,6 @@ public class Seats implements EntryPoint {
     private boolean addOpen = false;
     private boolean judgeOpen = false;
     private JSONObject lastRoleGapDiagnosis = null;
-    private JSONObject lastOrgImpact = null;
-    private String lastOrgImpactKey = "";
     private JSONObject lastOrgOptDiagnosis = null;
     private JSONObject lastOrgImpact = null;
     private String lastOrgImpactKey = "";
@@ -642,6 +640,43 @@ public class Seats implements EntryPoint {
                 if (!ben.isEmpty()) add(ac, "small", Labels.t("seats.orgOptBenefit", "기대 효과") + ": " + ben);
                 String cost = str(alt, "expected_cost");
                 if (!cost.isEmpty()) add(ac, "small", Labels.t("seats.orgOptCost", "예상 비용") + ": " + cost);
+            }
+            List<JSONValue> factors = values(lastOrgOptDiagnosis, "decision_factors");
+            if (!factors.isEmpty()) {
+                HTMLElement details = add(orgOptBox, "details", "");
+                details.className = "org-opt-factors";
+                add(details, "summary", Labels.t("seats.factors", "추천 근거와 점수"));
+                add(details, "p", Labels.t("seats.factorGuide", "양수는 분리, 음수는 멀티세션에 유리합니다. 부하가 낮으면 현행 유지를 우선합니다.")).className = "org-opt-factor-guide";
+                HTMLElement factorList = add(details, "div", "");
+                factorList.className = "org-opt-factor-list";
+                for (JSONValue value : factors) {
+                    JSONObject factor = value.isObject();
+                    if (factor == null) continue;
+                    double impact = num(factor, "impact");
+                    String domainId = str(factor, "domain_id").trim();
+                    String seatId = str(factor, "seat_id").trim();
+                    List<String> headParts = new ArrayList<>();
+                    if (!domainId.isEmpty()) headParts.add(domainId);
+                    if (!seatId.isEmpty()) headParts.add(seatId);
+                    String headTitle = headParts.isEmpty() ? str(factor, "metric") : String.join(" · ", headParts);
+                    String favorsRaw = str(factor, "favors").trim();
+                    String favorsLabel = "provision_seat".equals(favorsRaw)
+                            ? Labels.t("seats.factorFavorSplit", "독립 좌석 분리")
+                            : ("multi_session".equals(favorsRaw)
+                            ? Labels.t("seats.factorFavorMulti", "멀티세션")
+                            : ("keep".equals(favorsRaw)
+                            ? Labels.t("seats.factorFavorKeep", "현행 유지")
+                            : favorsRaw));
+                    HTMLElement row = add(factorList, "div", "");
+                    row.className = "org-opt-factor-row";
+                    HTMLElement factorHead = add(row, "div", "");
+                    factorHead.className = "org-opt-factor-head";
+                    add(factorHead, "strong", headTitle);
+                    HTMLElement score = add(factorHead, "span", (impact > 0 ? "+" : "") + impact);
+                    score.className = "org-opt-factor-score";
+                    score.setAttribute("data-sign", impact > 0 ? "pos" : (impact < 0 ? "neg" : "zero"));
+                    add(row, "div", str(factor, "observed") + " → " + favorsLabel).className = "org-opt-factor-detail";
+                }
             }
             List<JSONValue> counters = values(lastOrgOptDiagnosis, "counter_evidence");
             if (!counters.isEmpty()) {
@@ -2455,10 +2490,21 @@ public class Seats implements EntryPoint {
             HTMLElement ssWrap = add(body, "div", "");
             ssWrap.className = "org-impact-sessions";
             add(ssWrap, "strong", Labels.t("seats.impactSpecialized", "하네스 전문 세션 요약 (선택 연동)")).className = "org-impact-subhead";
+            String advice = str(data, "reader_advice");
+            if ("keep".equals(advice)) add(ssWrap, "div", Labels.t("seats.readerKeep", "재사용이 많고 완료당 비용과 대기가 줄었습니다. 현행 유지를 권합니다.")).className = "org-impact-rec";
+            if ("search".equals(advice)) add(ssWrap, "div", Labels.t("seats.readerSearch", "같은 영역에 새 조사가 반복됩니다. 기존 세션 검색과 재사용을 점검하세요.")).className = "org-impact-rec";
+            if ("review".equals(advice)) add(ssWrap, "div", Labels.t("seats.readerReview", "반복 수요와 대기 증가가 관측됩니다. 좌석 분리 전에 업무 결합도와 권한 요건을 확인하세요.")).className = "org-impact-rec";
+            if ("multi".equals(advice)) add(ssWrap, "div", Labels.t("seats.readerMulti", "기존 전문 세션을 자주 재사용하고 있습니다. 멀티세션을 유지하며 결과를 점검하세요.")).className = "org-impact-rec";
             for (JSONValue sv : specSessions) {
                 JSONObject ss = sv == null ? null : sv.isObject();
                 if (ss == null) continue;
-                String line = str(ss, "topic") + " · " + Math.round(num(ss, "reuse_count")) + "x";
+                String line = str(ss, "seat_id") + " · " + str(ss, "topic");
+                line += " · " + Labels.t("seats.readerRuns", "실행") + " " + fmtImpactNum(ss, "run_count");
+                line += " · " + Labels.t("seats.readerCreated", "생성") + " " + fmtImpactNum(ss, "creation_count");
+                line += " · " + Labels.t("seats.readerReused", "재사용") + " " + fmtImpactNum(ss, "reuse_count");
+                line += " · " + Labels.t("seats.readerInterrupted", "중단") + " " + fmtImpactNum(ss, "interrupted_count");
+                line += " · " + Labels.t("seats.readerTokens", "토큰") + " " + fmtImpactNum(ss, "tokens_used");
+                line += " · " + Labels.t("seats.readerEstimate", "예상 비용") + " " + readerCost(ss);
                 if (!str(ss, "scope").isEmpty()) line += " · " + str(ss, "scope");
                 add(ssWrap, "span", line).className = "org-impact-session-chip";
             }
@@ -2484,6 +2530,14 @@ public class Seats implements EntryPoint {
         double ms = o.get(key).isNumber().doubleValue();
         if (ms >= 1000.0) return (Math.round(ms / 100.0) / 10.0) + "s";
         return Math.round(ms) + "ms";
+    }
+
+    private static String readerCost(JSONObject ss) {
+        if (!hasNum(ss, "cost_usd")) return "—";
+        double usd = num(ss, "cost_usd");
+        if (usd >= 0.01 || usd == 0) return fmtImpactUsd(ss, "cost_usd");
+        long micro = Math.round(usd * 1000000);
+        return micro == 0 ? "<$0.000001" : "$0." + String.valueOf(1000000 + micro).substring(1);
     }
 
     private static String fmtImpactUsd(JSONObject o, String key) {
