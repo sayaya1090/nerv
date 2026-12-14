@@ -79,6 +79,7 @@
 | 커넥터 추가 (`[integrations.*]`) | `/settings` | `#add-int-provider` (드롭다운), `#add-int-name`, `#add-int-url`, `#add-int-target`, `#add-int-auth` | `#add-int-btn` |
 | 사용자 계정 추가 | `/settings` | `#user-type` (드롭다운), `#user-subject`, `#user-role` (드롭다운), `#user-scope` (드롭다운), `#seat-owners` (담당 에이전트 칩 그룹), `#user-workspaces md-outlined-select[data-workspace="<WS-ID>"]` (워크스페이스별 역할 드롭다운, `#user-role`=`member` 시 노출) | `#user-form` |
 | OIDC 로그인 설정 | `/settings` | `#oidc-issuer`, `#oidc-client`, `#oidc-callback` (주의: `#oidc-secret`은 민감 필드로 자동 입력 금지) | `#oidc-save` |
+| 원격 노드 자동 페어링 (`nodes.json`) | `/settings` | `#peer-pairing-panel` (초대 키 발급·복사 / `nerv-peer-v1:...` 초대 키 붙여넣기 등록·미존재 워크스페이스 생성 확인 체크박스·피어별 공개 좌석 관리) | (초대 키 발급 / 등록 / 삭제 버튼) |
 | 화면 표시 (HUD 스캔라인 토글) | `/settings` | `#scanline-toggle` (체크박스 스위치: `true`/`false`) | (즉시 적용) |
 
 ## 4. 핵심 워크플로 및 차단 규칙
@@ -125,9 +126,11 @@
   - 사용자가 예시 값 입력이나 폼 세팅을 요청하면 먼저 `nerv_workspace_overview`, `nerv_release_overview` 등으로 실제 저장소/에이전트/배포 스테이지/기존 릴리즈 ID·버전을 조회한 뒤, `nerv_ui_guide`의 `fill` 명령으로 텍스트 필드, 드롭다운, 칩 그룹(`#workspace-repos`, `#workspace-seats`, `#new-seat-capabilities`, `#proj-upstream-targets`, `.rel-case-chips` 등), 동적 행(`#proj-milestones` JSON 배열)까지 빠짐없이 채우고 제출 버튼에 `attention`을 띄웁니다. 특히 `/releases/new`에서 새 릴리즈를 제안·입력할 때는 **`#new-rel-id`(기존 릴리즈와 중복되지 않는 ID)와 `#new-rel-version`(다음 SemVer)**을 절대 누락하지 말고 함께 채우세요. 비밀번호나 시크릿 필드는 채우지 않고, 폼을 자동 제출하지 않습니다.
   - 흐름, 아키텍처, 상태 전이 설명에는 `nerv_render_diagram` 또는 Mermaid 코드 블록을 활용합니다.
   - 수정 요청 시 요청한 범위만 변경하고 첫 줄에 한 줄로 요약하며, 배포 확정 등 다음 단계로 자동 진행하지 않습니다.
-- **A2A(Agent2Agent) 프로토콜 지원**:
+- **A2A(Agent2Agent) 및 원격 노드 페어링·핸드오프 (`CASE-214`, `216`, `217`, `218`)**:
   - `nerv.toml`의 `[delegates.<name>]`에서 `protocol = "a2a"`, `a2a_url`, `auth_env`를 지정하면 NERV가 해당 에이전트와 A2A(`/.well-known/agent.json`, `message/stream`, `message/send`, `tasks/cancel`)로 통신하며, `/agents`와 `/settings`(Doctor)에서 A2A 프로토콜·엔드포인트 진단 상태를 확인할 수 있습니다.
-  - 페어링된 원격 노드 간 좌석 발견과 핸드오프는 mTLS 위에서 A2A(`/.well-known/agent.json`, `POST /a2a`)를 기본 사용하며, `/seats`, `/inbox`, `/cases/<CASE-ID>` 화면에 `A2A` 배지·태스크 상태(`input-required`/`working`/`completed`/`failed`)·`A2A Task ID`가 표시됩니다.
+  - `/settings` 원격 노드 관리 패널(`#peer-pairing-panel`)에서 **1회용 단기 초대 키 발급**(`POST /api/peers/invite`, `nerv-peer-v1:...`) → 등록 측 **원클릭 페어링**(`POST /api/peers/register` → 초대 측 `POST /api/peers/pair`)으로 양방향 mTLS 신뢰를 자동 완성하며(로컬 미존재 워크스페이스는 Fail-Closed, 명시적 `create_workspace: true` 선택 시 생성), `/seats`의 에이전트별 **원격 공개 토글**(`.seat-remote-publish-bar`, `PUT /api/peers/{peerID}/publish`)은 기본 비공개(Fail-Closed)입니다.
+  - 페어링된 원격 노드 간 좌석 발견(`list_peers`)과 핸드오프(`request_work`)는 mTLS 위에서 A2A(`/.well-known/agent.json`, `POST /a2a`)를 기본 사용하며, `repo_id`뿐 아니라 **워크스페이스 스코프**도 지원해 비저장소 일반 폴더 에이전트도 동일 워크스페이스 범위에서 원격 협업할 수 있습니다(`SeatMatchesRemoteScope`). 노드 관리자(`privSecureManager` / `admin`)는 `ManagedSeats` 개별 지정 없이도 구역 내 원격 핸드오프 수신함 조회·승인이 가능합니다.
+  - `/seats` 에이전트 등록·편집 폼은 작업 위치를 **등록된 저장소(`repo_id` + `start_dir`)** vs **일반 로컬 폴더(`folder`)** 배타적 2택 모드로 분리하며(`CASE-215`), 목록 카드의 긴 행동 지침은 3줄 미리보기 + 더 보기/접기 토글(상세 화면에서는 전문 유지)로 표시됩니다(`CASE-208`).
 - **신규 조인 에이전트 작업 프로토콜 온보딩**:
   - 새로 조인한 좌석이나 새 세션(롤오버 포함)이 처음 턴을 수행할 때 — 에이전트 독 채팅·직접 질문·원격 상담(`AskSeatFromDock`·`AskSeatDirectly`·`ConsultPublishedSeat`), 타 에이전트 협업 핸드오프(`peer_work`), 결정 질문(`AskDecisionOwnerInSession`), 케이스 자율 수행·조사(`SolveCaseAutonomously`, `executeCaseStepAutonomously`, `InvestigateCase`)를 포함한 모든 진입점에서 `[NERV 시스템 작업 프로토콜 온보딩 - rev N]` 브리핑이 자동으로 1회 주입되며, 세션 홈의 `.nerv-onboarding.json` 영수증으로 동일 세션 내 후속 턴 중복 주입을 방지합니다.
   - 온보딩 프로토콜은 사전 확인(`nerv_system_guide`, `seat_instructions`, `get_assignment`, `list_todos`), 작업트리 라이프사이클(`open_worktree` → 수정·검증 → `update_todos`/`submit_result` → `close_worktree`, 직접 `git push`/`gh pr create` 금지), 임의 진행·종결 금지(`ask_operator`, 고위험 승인 MCP 4종), 콘솔 안내(`nerv_ui_guide`) 및 협업 핸드오프(`list_peers` + `request_work`) 규칙을 포함하며 프로토콜 리비전이 올라가거나 세션이 초기화되면 자동으로 다시 숙지합니다.
@@ -136,9 +139,9 @@
   - **Magi 샌드박스 `disabled_tools` 자동 주입 (`CASE-168`)**: Magi 하네스 실행 시 `.magi-cfg/config.toml`에 `todowrite`·`schedule`·`label`·`mermaid`(읽기 전용 시 쓰기 툴, `secure` 구역 시 `webfetch`/`websearch` 추가)가 자동 비활성화되므로, 작업 목록 관리는 항상 NERV MCP `update_todos`를 사용합니다.
   - **통합 실시간 스트림 마커 (`CASE-170`, `171`, `174`, `175`, `176`, `177`, `179`)**: 5개 하네스(Magi·Claude·Codex·OpenCode·AGY)의 출력은 `[compaction:start|done]`, `[subagent:start|done|fail]`, `[thinking]`, `[tool:fail]`, `[tool] <name> | <json>`(2,048B 파라미터 보존, Magi `tool.started` 중복 억제) 및 스텝별 실시간 컨텍스트 사용량으로 정규화되어 에이전트 독과 케이스 타임라인에 즉시 반영됩니다.
 
-### 에이전트 구성 최적화 (결합도 관측 · 3대안 진단 · 승인 프로비저닝 · 전후 효과 평가)
+### 에이전트 구성 최적화 (결합도 관측 · 3대안 진단 · 승인 프로비저닝 · 전후 효과 평가, `CASE-219`)
 `docs/ORG_OPTIMIZATION.md` 기준의 4단계 파이프라인을 통해 에이전트 팀 구성 개선을 제안·검증·평가합니다:
 - **결합도·부하 관측 (`GET /api/telemetry/org-coupling`)**: LLM 호출 0회의 결정론적 집계로 모듈 경계(`module_boundaries`, 최장 경로 일치)별 비대칭 동시 변경률, 핸드오프 왕복, 대기 시간·토큰·비용을 조회합니다.
-- **3대안 진단·제안 (`POST /api/org-optimization/diagnose`, `GET/POST /api/org-optimization/proposals`, `/inbox`)**: 현행 유지·기존 좌석 복수 세션(`multi_session`)·독립 좌석 생성 3대안을 비교해 구역 전역 원장(`org.proposal.*`)에 저장하고, `/seats`에서 진단을 실행하며 `/inbox`에서 구성 편집·승인·보류·기각을 처리합니다.
-- **로컬 프로비저닝·크래시 복구 (`POST /api/org-optimization/proposals/{proposalID}/provision`, `org.provision.*`)**: 노드 관리자 승인 버전에 결합해 사전 검사 → 예약·등록 → 배정·역할 반영 → 초기화·활성화 4단계를 멱등 실행하며, 원격 노드 직접 등록은 거부합니다.
-- **적용 전후 효과 평가 (`GET /api/telemetry/org-impact`)**: 완료된 프로비저닝(`org.provision.completed`) 기준 시각 전후의 평균 실행 대기, 완료당 비용·토큰, 재작업률, 경계 간 왕복, 운영자 개입을 비교(결측치 `null` 유지)하고 모델·물량·표본 교란 요인을 표시합니다. 효과가 불명확하거나 악화되면 `review_keep_or_reassign`을 권고하며, `/seats` 상세 평가 패널과 `/cost` 비용 효율 요약에서 동일 집계 결과를 확인할 수 있습니다. 하네스가 `SpecializedSessionStatsProvider`를 지원하면 허용된 요약 메타데이터만 선택적으로 포함합니다.
+- **3대안 진단·제안 (`POST /api/org-optimization/diagnose`, `GET/POST /api/org-optimization/proposals`, `/inbox`)**: 현행 유지·기존 좌석 복수 세션(`multi_session`)·독립 좌석 생성 3대안을 영역별 최소 표본(`min_samples`), 관측 근거·점수(`decision_factors`), 영역 단위 MAGI 전문 세션 재사용 통계와 함께 비교해 구역 전역 원장(`org.proposal.*`)에 저장합니다(`defer_cooldown_days = 0` 명시 설정 지원). `/seats`에서 진단을 실행하고 `/inbox`에서 승인 전 구성 상세 그리드 확인·편집·승인·보류·기각을 처리합니다.
+- **승인 직결 로컬 프로비저닝·크래시 복구 (`POST /api/org-optimization/proposals/{proposalID}/provision`, `org.provision.*`)**: 노드 관리자가 `/inbox`에서 `provision_seat` 제안을 승인(`decide: approve`)하면 즉시 사전 검사 → 예약·등록 → 배정·역할 반영 → 초기화·활성화 4단계를 원장 승인 스냅샷 기준으로 자동 실행합니다(원격 노드 직접 등록 거부, 비-생성 제안 거부). 단계별 CAS 실행권(lease) 갱신·하트비트, 30초 주기 백그라운드 복구 루프(승인 직후 미시작 포함), 상관 ID 기반 미완료 좌석 차단(`IsSeatProvisionIncomplete`, 원장 조회 오류 Fail-Closed), 워크스페이스 격리·최소 DTO 기반 `/inbox` 실패 복구 재시도 카드를 지원합니다.
+- **적용 전후 효과 평가 (`GET /api/telemetry/org-impact`)**: 완료된 프로비저닝(`org.provision.completed`의 `repo_id`·`area_key`)과 동일 업무 영역 케이스를 기준으로 적용 전후 평균 실행 대기, 완료당 비용·토큰, 재작업률, 경계 간 왕복, 운영자 개입을 비교(결측치 `null` 유지)하고 모델·물량·표본 교란 요인을 표시합니다. 효과가 불명확하거나 악화되면 `review_keep_or_reassign`을 권고하며, `/seats` 상세 평가 패널과 `/cost` 비용 효율 요약에서 동일 집계 결과를 확인할 수 있습니다. 하네스가 `SpecializedSessionStatsProvider`(예: MAGI 전문 세션 통계)를 지원하면 영역·실행별 요약 메타데이터와 `reader_advice`를 선택적으로 포함합니다.
