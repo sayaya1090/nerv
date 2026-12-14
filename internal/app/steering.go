@@ -705,6 +705,32 @@ func applyCompactionChunkState(info *ActiveRunInfo, chunk string) {
 	}
 }
 
+// mergeCompactionProgressOutput replaces the trailing `[compaction:start]` line in-place when
+// periodic compaction progress updates arrive (e.g. Magi 2s `tool.progress`), preventing log spam.
+func mergeCompactionProgressOutput(existing, chunk string) string {
+	trimmed := strings.TrimSpace(chunk)
+	if !strings.HasPrefix(trimmed, "[compaction:start]") || strings.Contains(trimmed, "\n") {
+		return existing + chunk
+	}
+	withoutTrailingNL := strings.TrimRight(existing, "\r\n")
+	if withoutTrailingNL == "" {
+		return existing + chunk
+	}
+	lastNL := strings.LastIndex(withoutTrailingNL, "\n")
+	lastLine := strings.TrimSpace(withoutTrailingNL[lastNL+1:])
+	if !strings.HasPrefix(lastLine, "[compaction:start]") {
+		return existing + chunk
+	}
+	trailing := "\n"
+	if !strings.HasSuffix(chunk, "\n") {
+		trailing = ""
+	}
+	if lastNL < 0 {
+		return trimmed + trailing
+	}
+	return withoutTrailingNL[:lastNL+1] + trimmed + trailing
+}
+
 // UpdateActiveRunOutput appends a normalized live output chunk onto a running Delegate's tail buffer,
 // scrubbing secrets across chunk boundaries and coalescing on-disk `active-runs` writes to avoid per-line I/O amplification.
 func (s *Service) UpdateActiveRunOutput(runID, chunk string) {
@@ -725,7 +751,7 @@ func (s *Service) UpdateActiveRunOutput(runID, chunk string) {
 			records = ent.todoLines.feed(chunk)
 		}
 		applyCompactionChunkState(&ent.info, chunk)
-		combined := zone.RedactSecrets(ent.info.LatestOutput+chunk, secrets...)
+		combined := zone.RedactSecrets(mergeCompactionProgressOutput(ent.info.LatestOutput, chunk), secrets...)
 		ent.info.LatestOutput = trimUTF8Tail(combined, maxAgentOutputExcerptBytes)
 		if hl := extractLastNonEmptyLine(ent.info.LatestOutput, maxAgentOutputHeadlineRunes); hl != "" {
 			ent.info.OutputHeadline = hl

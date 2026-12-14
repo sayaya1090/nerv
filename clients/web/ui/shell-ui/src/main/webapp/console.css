@@ -10124,9 +10124,11 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 2px 8px;
-  border-radius: 999px;
+  max-width: 100%;
+  padding: 3px 8px;
+  border-radius: 8px;
   font-size: 0.72rem;
+  line-height: 1.35;
   font-weight: 600;
   color: var(--md-sys-color-on-tertiary-container, #4e3400);
   background: var(--md-sys-color-tertiary-container, #ffdea6);

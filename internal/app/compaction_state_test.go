@@ -61,6 +61,21 @@ func TestActiveRunCompactionStateTransitions(t *testing.T) {
 	if lookup().Compacting {
 		t.Fatal("expected Compacting=false once normal output resumed")
 	}
+
+	// 4. Periodic Magi tool.progress compaction updates refresh CompactionNote in-place without log spam.
+	svc.UpdateActiveRunOutput("run-compact-1", "[compaction:start] part 1/3 · 120 chars · 2s\n")
+	svc.UpdateActiveRunOutput("run-compact-1", "[compaction:start] part 1/3 · 420 chars · 4s\n")
+	svc.UpdateActiveRunOutput("run-compact-1", "[compaction:start] part 2/3 · 880 chars · 8s\n")
+	r = lookup()
+	if !r.Compacting || r.CompactionNote != "part 2/3 · 880 chars · 8s" {
+		t.Fatalf("expected Compacting=true with latest progress note, got (%v, %q)", r.Compacting, r.CompactionNote)
+	}
+	if strings.Contains(r.LatestOutput, "part 1/3") {
+		t.Fatalf("expected prior compaction progress lines to be replaced in-place, got %q", r.LatestOutput)
+	}
+	if strings.Count(r.LatestOutput, "[compaction:start] part 2/3 · 880 chars · 8s") != 1 {
+		t.Fatalf("expected exactly one latest compaction progress line, got %q", r.LatestOutput)
+	}
 }
 
 func TestUpdateActiveRunUsage_AGYImplicitCompactionDrop(t *testing.T) {

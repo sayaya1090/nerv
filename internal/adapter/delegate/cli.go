@@ -1646,6 +1646,11 @@ func normalizeAgentStreamLine(raw string) string {
 			return nativeTodoSnapshot(dataMap["todos"])
 		case "compaction.started", "compaction_started", "compaction.running":
 			return formatCompactionStart(jsonStringField(dataMap, "trigger", "reason", "message"))
+		case "tool.progress":
+			if strings.EqualFold(jsonStringField(dataMap, "name", "tool"), "compact") {
+				return formatCompactionProgress(dataMap)
+			}
+			return ""
 		case "compaction", "compaction.completed", "compaction.finished", "compaction_completed":
 			before := jsonIntField(dataMap, "tokensBefore", "tokens_before", "pre_tokens")
 			after := jsonIntField(dataMap, "tokensAfter", "tokens_after", "post_tokens")

@@ -155,7 +155,12 @@
         flushBlock();
         const active = line.startsWith("[compaction:start]");
         const detail = line.slice(active ? "[compaction:start]".length : "[compaction:done]".length).trim();
-        blocks.push({kind: "compaction", active, detail});
+        const prev = blocks[blocks.length - 1];
+        if (active && prev && prev.kind === "compaction" && prev.active) {
+          prev.detail = detail;
+        } else {
+          blocks.push({kind: "compaction", active, detail});
+        }
       } else if (line.startsWith("[subagent:start]") || line.startsWith("[subagent:done]") || line.startsWith("[subagent:fail]")) {
         flushBlock();
         const status = line.startsWith("[subagent:start]") ? "running" : (line.startsWith("[subagent:fail]") ? "fail" : "done");
