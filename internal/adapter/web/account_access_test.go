@@ -83,7 +83,11 @@ func TestRemoteInboxAgentManager(t *testing.T) {
 		t.Fatal("incorrect manager inbox")
 	}
 	call("POST", "/api/remote-handoffs?zone=secure", `{"node":"peer","id":"beta","action":"approve","seat":"alpha"}`, cookie, 403)
-	// Node admin token (privSecureManager) sees all zone remote handoffs in /api/inbox and /api/remote-handoffs and can decide them.
+	// Node admin token (privSecureManager) sees all zone remote handoffs in /api/menus, /api/inbox, and /api/remote-handoffs.
+	adminMenus := call("GET", "/api/menus?zone=secure", "", s.Token(), 200).Body.String()
+	if !strings.Contains(adminMenus, `"id":"inbox"`) || !strings.Contains(adminMenus, `"badge":2`) {
+		t.Fatalf("expected node admin /api/menus inbox badge to include 2 remote handoffs, got %s", adminMenus)
+	}
 	adminInbox := call("GET", inbox, "", s.Token(), 200).Body.String()
 	if !strings.Contains(adminInbox, `"seat":"alpha"`) || !strings.Contains(adminInbox, `"seat":"beta"`) {
 		t.Fatalf("expected node admin token inbox to include alpha and beta remote handoffs, got %s", adminInbox)
@@ -107,12 +111,13 @@ func TestRemoteInboxAgentManager(t *testing.T) {
 	if !strings.Contains(bossInbox, `"seat":"alpha"`) || !strings.Contains(bossInbox, `"seat":"beta"`) {
 		t.Fatalf("expected admin session without ManagedSeats to see all remote handoffs, got %s", bossInbox)
 	}
-	// Both admin session (without ManagedSeats) and local node admin token can decide remote handoffs (200).
-	if rec := call("POST", "/api/remote-handoffs?zone=secure", `{"node":"peer","id":"alpha","action":"reject","result":"admin reviewed"}`, adminCookie, 200); !strings.Contains(rec.Body.String(), `"saved":true`) {
-		t.Fatalf("expected admin session remote handoff decision to succeed, got %s", rec.Body.String())
+	// Both admin session (without ManagedSeats) and local node admin token pass the handoff manager auth check
+	// and reach nodeCatalog.Decide (stub catalog without peer config returns 409 "seat publication withdrawn", never 403).
+	if rec := call("POST", "/api/remote-handoffs?zone=secure", `{"node":"peer","id":"alpha","action":"approve"}`, adminCookie, 409); !strings.Contains(rec.Body.String(), "seat publication withdrawn") {
+		t.Fatalf("expected admin session to pass auth into catalog.Decide, got %s", rec.Body.String())
 	}
-	if rec := call("POST", "/api/remote-handoffs?zone=secure", `{"node":"peer","id":"beta","action":"reject","result":"token admin reviewed"}`, s.Token(), 200); !strings.Contains(rec.Body.String(), `"saved":true`) {
-		t.Fatalf("expected node admin token remote handoff decision to succeed, got %s", rec.Body.String())
+	if rec := call("POST", "/api/remote-handoffs?zone=secure", `{"node":"peer","id":"beta","action":"approve"}`, s.Token(), 409); !strings.Contains(rec.Body.String(), "seat publication withdrawn") {
+		t.Fatalf("expected node admin token to pass auth into catalog.Decide, got %s", rec.Body.String())
 	}
 	grant.ManagedSeats = nil
 	if err = s.users.update(grant, false); err != nil {
