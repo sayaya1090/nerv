@@ -152,9 +152,7 @@ func TestUpdateActiveRunOutput_PreservesAbove3KBAndTrimsOnLineBoundary(t *testin
 
 	// Exceed maxLiveRunOutputBytes (64KB) and verify trimming aligns to a clean line boundary.
 	line := "[tool] inspect_module_step_line_payload_0123456789abcdef\n"
-	for i := 0; i < 1400; i++ {
-		svc.UpdateActiveRunOutput("run-long-stream", line)
-	}
+	svc.UpdateActiveRunOutput("run-long-stream", strings.Repeat(line, 1400))
 	trimmed := lookupOutput()
 	if len(trimmed) > maxLiveRunOutputBytes {
 		t.Fatalf("expected LatestOutput <= %d bytes, got %d", maxLiveRunOutputBytes, len(trimmed))
