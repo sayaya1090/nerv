@@ -10836,8 +10836,10 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
 }
 .dock-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-end;
   gap: 8px;
+  row-gap: 6px;
   padding: 8px 10px;
   border: 1px solid var(--md-sys-color-outline-variant);
   border-radius: 26px;
@@ -10946,7 +10948,7 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
   gap: 8px;
 }
 .dock-input {
-  flex: 1 1 auto;
+  flex: 1 1 0;
   min-width: 0;
   min-height: 36px;
   max-height: 140px;
