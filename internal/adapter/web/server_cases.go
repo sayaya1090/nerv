@@ -1030,6 +1030,7 @@ func (s *Server) launchSolveGoroutine(c *caseflow.Case, req app.AutonomousSolveR
 				log.Printf("record solve error for %s (%s): %v", c.ID, requestID, writeErr)
 			}
 		}
+		s.invalidateReleaseExternalCacheForCase(c.ID)
 		s.broadcastSSE(zone.Secure)
 		if c.Zone == zone.Open {
 			s.broadcastSSE(zone.Open)
@@ -1349,6 +1350,7 @@ func (s *Server) handleResolveCaseConflict(w http.ResponseWriter, r *http.Reques
 	}
 
 	if res.Status == "auto_merged" {
+		s.invalidateReleaseExternalCacheForCase(caseID)
 		s.broadcastSSE(zone.Secure)
 		writeNoStoreJSON(w, http.StatusOK, res)
 		return

@@ -16,17 +16,19 @@ import (
 
 const (
 	defaultReleaseExternalCacheTTL    = 45 * time.Second
+	pendingPRMergeableCacheTTL        = 4 * time.Second
 	releaseExternalRefreshTimeout     = 25 * time.Second
 	releaseExternalMaxConcurrentRels  = 4
 )
 
 type releaseExternalSnapshot struct {
-	Fingerprint  string
-	FetchedAt    time.Time
-	CIReport     *delivery.ReleaseCIReport
-	PRReport     *delivery.ReleasePRReport
-	GitOpsReport *delivery.ReleaseGitOpsReport
-	CanaryReport *delivery.ReleaseCanaryReport
+	Fingerprint   string
+	FetchedAt     time.Time
+	IncludedCases []string
+	CIReport      *delivery.ReleaseCIReport
+	PRReport      *delivery.ReleasePRReport
+	GitOpsReport  *delivery.ReleaseGitOpsReport
+	CanaryReport  *delivery.ReleaseCanaryReport
 }
 
 type releaseExternalTarget struct {
@@ -142,8 +144,9 @@ func releaseExternalProbes(rel delivery.Release, archived bool) (wantCI, wantPR,
 func (s *Server) fetchReleaseExternalSnapshot(ctx context.Context, z zone.Zone, target releaseExternalTarget, preloaded map[string]*caseflow.Case) releaseExternalSnapshot {
 	rel := target.Release
 	snap := releaseExternalSnapshot{
-		Fingerprint: releaseExternalFingerprint(rel, target.Archived),
-		FetchedAt:   time.Now().UTC(),
+		Fingerprint:   releaseExternalFingerprint(rel, target.Archived),
+		FetchedAt:     time.Now().UTC(),
+		IncludedCases: slices.Clone(rel.IncludedCases),
 	}
 	wantCI, wantPR, wantGitOps, wantCanary := releaseExternalProbes(rel, target.Archived)
 	if !wantCI && !wantPR && !wantGitOps && !wantCanary {
@@ -187,6 +190,52 @@ func (s *Server) fetchReleaseExternalSnapshot(ctx context.Context, z zone.Zone, 
 	}
 	wg.Wait()
 	return snap
+}
+
+func releaseExternalSnapshotHasPendingPRMergeable(snap releaseExternalSnapshot) bool {
+	if snap.PRReport == nil {
+		return false
+	}
+	for _, pr := range snap.PRReport.PullRequests {
+		if strings.EqualFold(strings.TrimSpace(pr.State), "open") && !pr.Merged && pr.Mergeable == nil {
+			return true
+		}
+	}
+	return false
+}
+
+func releaseExternalSnapshotReferencesCase(snap releaseExternalSnapshot, caseID string) bool {
+	if slices.Contains(snap.IncludedCases, caseID) {
+		return true
+	}
+	if snap.PRReport != nil {
+		for _, pr := range snap.PRReport.PullRequests {
+			if strings.TrimSpace(pr.CaseID) == caseID {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// invalidateReleaseExternalCacheForCase marks cached external snapshots stale for any
+// release referencing caseID (e.g., right after PR conflict resolution or auto-PR push).
+func (s *Server) invalidateReleaseExternalCacheForCase(caseID string) {
+	if s == nil || s.releaseExtCache == nil {
+		return
+	}
+	cid := strings.TrimSpace(caseID)
+	if cid == "" {
+		return
+	}
+	s.releaseExtCache.mu.Lock()
+	defer s.releaseExtCache.mu.Unlock()
+	for k, entry := range s.releaseExtCache.entries {
+		if releaseExternalSnapshotReferencesCase(entry, cid) {
+			entry.FetchedAt = time.Time{}
+			s.releaseExtCache.entries[k] = entry
+		}
+	}
 }
 
 func (s *Server) invalidateReleaseExternalCache(releaseID string) {
@@ -269,7 +318,11 @@ func (s *Server) resolveReleaseExternalSnapshots(
 		key := releaseExternalCacheKey(z, t.Release.ReleaseID)
 		fp := releaseExternalFingerprint(t.Release, t.Archived)
 		entry, ok := cache.entries[key]
-		if !forceRefresh && ok && entry.Fingerprint == fp && now.Sub(entry.FetchedAt) < cache.ttl {
+		effectiveTTL := cache.ttl
+		if ok && releaseExternalSnapshotHasPendingPRMergeable(entry) && pendingPRMergeableCacheTTL < effectiveTTL {
+			effectiveTTL = pendingPRMergeableCacheTTL
+		}
+		if !forceRefresh && ok && entry.Fingerprint == fp && now.Sub(entry.FetchedAt) < effectiveTTL {
 			result[t.Release.ReleaseID] = entry
 			continue
 		}
