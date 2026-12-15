@@ -192,9 +192,36 @@ func PrepareMagiRuntimeWithOptions(
 	allowedLocalURL, proxyToken string,
 	argv, childEnv []string,
 ) (adjustedArgv []string, adjustedEnv []string, allowedReadSubpaths []string, err error) {
+	return PrepareMagiRuntimeForMode(
+		sandboxHome,
+		effectiveZone,
+		effectiveEP,
+		outerOSSandboxActive,
+		nativeHarnessAuth,
+		false,
+		allowedLocalURL,
+		proxyToken,
+		argv,
+		childEnv,
+	)
+}
+
+// PrepareMagiRuntimeForMode configures `magi` inside `sandboxHome` with an explicit `readOnly`
+// signal (in addition to `-permission deny` detection) so read-only Consult / Agent Dock turns
+// unconditionally disable council, workflow, write tools, and headless `ask_user`.
+func PrepareMagiRuntimeForMode(
+	sandboxHome string,
+	effectiveZone zone.Zone,
+	effectiveEP zone.EndpointProfile,
+	outerOSSandboxActive bool,
+	nativeHarnessAuth bool,
+	readOnly bool,
+	allowedLocalURL, proxyToken string,
+	argv, childEnv []string,
+) (adjustedArgv []string, adjustedEnv []string, allowedReadSubpaths []string, err error) {
 	adjustedArgv = slices.Clone(argv)
 	adjustedEnv = slices.Clone(childEnv)
-	isReadOnlyConsult := false
+	isReadOnlyConsult := readOnly
 	for i := 0; i+1 < len(adjustedArgv); i++ {
 		if adjustedArgv[i] == "-permission" && adjustedArgv[i+1] == "deny" {
 			isReadOnlyConsult = true
@@ -419,7 +446,7 @@ func extractAndRewriteMagiModelArg(argv []string) (rewritten []string, providerP
 func nervMagiDisabledTools(effectiveZone zone.Zone, isReadOnlyConsult bool) []string {
 	tools := []string{"todowrite", "schedule", "label", "mermaid"}
 	if isReadOnlyConsult {
-		tools = append(tools, "write", "edit", "multiedit", "coding_task")
+		tools = append(tools, "write", "edit", "multiedit", "coding_task", "ask_user")
 	}
 	if effectiveZone == zone.Secure {
 		tools = append(tools, "webfetch", "websearch")
@@ -485,6 +512,56 @@ func buildMagiSandboxConfigTOMLWithProvider(baseTOML string, disableNestedSandbo
 	return buildMagiSandboxConfigTOMLWithOptions(baseTOML, disableNestedSandbox, disableCouncil, false, providerPlugin, backendModel, nervMagiDisabledTools("", disableCouncil))
 }
 
+// parseTOMLSectionHeader normalizes a TOML table/array-of-tables header line
+// (stripping trailing `# ...` comments and inner whitespace), returning "" if not a header.
+func parseTOMLSectionHeader(trimmed string) string {
+	if !strings.HasPrefix(trimmed, "[") {
+		return ""
+	}
+	// Strip trailing inline comment outside quotes.
+	noComment := trimmed
+	inDouble, inSingle := false, false
+	for i := 0; i < len(trimmed); i++ {
+		ch := trimmed[i]
+		if ch == '"' && !inSingle && (i == 0 || trimmed[i-1] != '\\') {
+			inDouble = !inDouble
+		} else if ch == '\'' && !inDouble {
+			inSingle = !inSingle
+		} else if ch == '#' && !inDouble && !inSingle {
+			noComment = strings.TrimSpace(trimmed[:i])
+			break
+		}
+	}
+	if strings.HasPrefix(noComment, "[[") && strings.HasSuffix(noComment, "]]") {
+		inner := strings.TrimSpace(noComment[2 : len(noComment)-2])
+		if inner == "" {
+			return ""
+		}
+		return "[[" + inner + "]]"
+	}
+	if strings.HasPrefix(noComment, "[") && strings.HasSuffix(noComment, "]") {
+		inner := strings.TrimSpace(noComment[1 : len(noComment)-1])
+		if inner == "" {
+			return ""
+		}
+		return "[" + inner + "]"
+	}
+	return ""
+}
+
+func isCouncilTOMLSection(sec string) bool {
+	if sec == "[council]" {
+		return true
+	}
+	if strings.HasPrefix(sec, "[council.") && strings.HasSuffix(sec, "]") {
+		return true
+	}
+	if strings.HasPrefix(sec, "[[council.") && strings.HasSuffix(sec, "]]") {
+		return true
+	}
+	return false
+}
+
 func buildMagiSandboxConfigTOMLWithOptions(baseTOML string, disableNestedSandbox, disableCouncil, denyWriteTools bool, providerPlugin, backendModel string, disabledTools []string) string {
 	var topLines []string
 	if disableNestedSandbox {
@@ -504,8 +581,10 @@ func buildMagiSandboxConfigTOMLWithOptions(baseTOML string, disableNestedSandbox
 	inDisabledToolsArray := false
 	var disabledToolsBuf strings.Builder
 	currentSection := ""
-	hasCouncil := false
 	shouldSkipSection := func(sec string) bool {
+		if disableCouncil && isCouncilTOMLSection(sec) {
+			return true
+		}
 		if providerPlugin != "" {
 			switch sec {
 			case "[plugins.claudecode]", "[plugins.codex]", "[plugins.antigravity]":
@@ -528,28 +607,14 @@ func buildMagiSandboxConfigTOMLWithOptions(baseTOML string, disableNestedSandbox
 			}
 			continue
 		}
-		if strings.HasPrefix(trimmed, "[") && strings.HasSuffix(trimmed, "]") {
-			currentSection = trimmed
+		if sec := parseTOMLSectionHeader(trimmed); sec != "" {
+			currentSection = sec
 			if shouldSkipSection(currentSection) {
-				continue
-			}
-			if currentSection == "[council]" {
-				hasCouncil = true
-				filtered = append(filtered, line)
-				if disableCouncil {
-					filtered = append(filtered, "enabled = false")
-				}
 				continue
 			}
 		}
 		if shouldSkipSection(currentSection) {
 			continue
-		}
-		if currentSection == "[council]" && disableCouncil {
-			key, _, hasEq := strings.Cut(trimmed, "=")
-			if hasEq && strings.TrimSpace(key) == "enabled" {
-				continue
-			}
 		}
 		if currentSection == "" && !strings.HasPrefix(trimmed, "#") && !strings.HasPrefix(trimmed, "[") {
 			key, val, hasEq := strings.Cut(trimmed, "=")
@@ -595,7 +660,7 @@ func buildMagiSandboxConfigTOMLWithOptions(baseTOML string, disableNestedSandbox
 		out.WriteString(body)
 		out.WriteByte('\n')
 	}
-	if disableCouncil && !hasCouncil {
+	if disableCouncil {
 		if out.Len() > 0 {
 			out.WriteByte('\n')
 		}
