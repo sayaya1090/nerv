@@ -65,6 +65,7 @@ type ActiveRunInfo struct {
 
 const (
 	maxAgentOutputExcerptBytes   = 3072
+	maxLiveRunOutputBytes        = 64 * 1024
 	maxAgentOutputHeadlineRunes  = 160
 	maxRecentCaseOutputs         = 10
 	maxStoredCaseOutputsOnDisk   = 32
@@ -752,7 +753,7 @@ func (s *Service) UpdateActiveRunOutput(runID, chunk string) {
 		}
 		applyCompactionChunkState(&ent.info, chunk)
 		combined := zone.RedactSecrets(mergeCompactionProgressOutput(ent.info.LatestOutput, chunk), secrets...)
-		ent.info.LatestOutput = trimUTF8Tail(combined, maxAgentOutputExcerptBytes)
+		ent.info.LatestOutput = trimUTF8TailOnLineBoundary(combined, maxLiveRunOutputBytes)
 		if hl := extractLastNonEmptyLine(ent.info.LatestOutput, maxAgentOutputHeadlineRunes); hl != "" {
 			ent.info.OutputHeadline = hl
 		}
@@ -832,7 +833,7 @@ func (s *Service) UpdateActiveRunUsage(runID string, tokensUsed int, cache *port
 					ent.info.Compacting = false
 					ent.info.CompactionNote = note
 					line := "[compaction:done] " + note + "\n"
-					ent.info.LatestOutput = trimUTF8Tail(ent.info.LatestOutput+line, maxAgentOutputExcerptBytes)
+					ent.info.LatestOutput = trimUTF8TailOnLineBoundary(ent.info.LatestOutput+line, maxLiveRunOutputBytes)
 				}
 				ent.info.CacheUsage = &c
 				changed = true
@@ -891,6 +892,21 @@ func (s *Service) ActiveRunOutputSnapshot(runID string) string {
 		return ent.info.LatestOutput
 	}
 	return ""
+}
+
+func trimUTF8TailOnLineBoundary(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	cut := len(s) - maxBytes
+	for cut < len(s) && !utf8.RuneStart(s[cut]) {
+		cut++
+	}
+	trimmed := s[cut:]
+	if nl := strings.IndexByte(trimmed, '\n'); nl >= 0 && nl+1 < len(trimmed) {
+		return trimmed[nl+1:]
+	}
+	return trimmed
 }
 
 func trimUTF8Tail(s string, maxBytes int) string {

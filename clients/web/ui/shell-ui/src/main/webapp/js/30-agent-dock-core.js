@@ -145,9 +145,15 @@
         splitLines.push(ln);
       }
     }
+    const finishActiveCompactions = () => {
+      for (const b of blocks) {
+        if (b.kind === "compaction" && b.active) b.active = false;
+      }
+    };
     for (const rawLine of splitLines) {
       const line = rawLine.trim();
       if (line.startsWith("[tool] ") || line.startsWith("[tool:fail] ") || line.startsWith("[cmd] ")) {
+        finishActiveCompactions();
         toolCalls.push(line);
         if (curKind !== "tool") { flushBlock(); curKind = "tool"; }
         if (curBuf[curBuf.length - 1] !== line) curBuf.push(line);
@@ -156,12 +162,28 @@
         const active = line.startsWith("[compaction:start]");
         const detail = line.slice(active ? "[compaction:start]".length : "[compaction:done]".length).trim();
         const prev = blocks[blocks.length - 1];
-        if (active && prev && prev.kind === "compaction" && prev.active) {
-          prev.detail = detail;
+        if (active) {
+          if (prev && prev.kind === "compaction" && prev.active) {
+            prev.detail = detail;
+          } else {
+            finishActiveCompactions();
+            blocks.push({kind: "compaction", active: true, detail});
+          }
         } else {
-          blocks.push({kind: "compaction", active, detail});
+          let merged = false;
+          for (let i = blocks.length - 1; i >= 0; i--) {
+            if (blocks[i].kind === "compaction" && blocks[i].active) {
+              blocks[i].active = false;
+              if (detail) blocks[i].detail = detail;
+              merged = true;
+              break;
+            }
+          }
+          finishActiveCompactions();
+          if (!merged) blocks.push({kind: "compaction", active: false, detail});
         }
       } else if (line.startsWith("[subagent:start]") || line.startsWith("[subagent:done]") || line.startsWith("[subagent:fail]")) {
+        finishActiveCompactions();
         flushBlock();
         const status = line.startsWith("[subagent:start]") ? "running" : (line.startsWith("[subagent:fail]") ? "fail" : "done");
         const prefixLen = status === "running" ? "[subagent:start]".length : (status === "fail" ? "[subagent:fail]".length : "[subagent:done]".length);
@@ -171,6 +193,7 @@
         const detail = pipe > 0 ? rest.slice(pipe + 3).trim() : "";
         blocks.push({kind: "subagent", status, role, detail});
       } else if (line.startsWith("[thinking] ")) {
+        finishActiveCompactions();
         const tLine = line.slice("[thinking] ".length);
         thinkingLines.push(tLine);
         if (curKind !== "thinking") { flushBlock(); curKind = "thinking"; }
@@ -178,6 +201,7 @@
       } else {
         textLines.push(rawLine);
         if (line === "" && curKind !== "text") continue;
+        if (line !== "") finishActiveCompactions();
         if (curKind !== "text") { flushBlock(); curKind = "text"; }
         curBuf.push(rawLine);
       }

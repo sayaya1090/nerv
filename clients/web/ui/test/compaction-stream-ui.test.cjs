@@ -47,3 +47,34 @@ test('Cases.java, View.java, and i18n JSON declare symmetric compaction labels',
     }
   }
 });
+
+test('CASE-249: parseLiveRunStream allows at most one active compaction spinner and closes prior ones on output or done', () => {
+  const src = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/30-agent-dock-core.js'), 'utf8');
+  const start = src.indexOf('function parseLiveRunStream(');
+  const end = src.indexOf('function updateLiveDockMessage(');
+  assert.ok(start > 0 && end > start, 'parseLiveRunStream function must exist');
+  const parseLiveRunStream = new Function(`${src.slice(start, end)}\nreturn parseLiveRunStream;`)();
+
+  const midStream = [
+    '[compaction:start] part 1/2 · 120 chars · 2s',
+    '[tool] read foo.go',
+    '[compaction:start] part 2/2 · 400 chars · 6s',
+    '[thinking] analyzing diff',
+    '[compaction:start] part 1/3 · 80 chars · 2s',
+  ].join('\n');
+  const mid = parseLiveRunStream(midStream);
+  const midCompactions = mid.blocks.filter(b => b.kind === 'compaction');
+  assert.equal(midCompactions.length, 3);
+  assert.equal(midCompactions.filter(b => b.active).length, 1, 'at most one compaction block may remain active');
+  assert.equal(midCompactions[2].active, true);
+
+  const doneStream = midStream + '\n[compaction:done] 120k → 30k (-75%)';
+  const done = parseLiveRunStream(doneStream);
+  const doneCompactions = done.blocks.filter(b => b.kind === 'compaction');
+  assert.equal(doneCompactions.length, 3, 'compaction:done should update the active compaction block in-place');
+  assert.equal(doneCompactions.filter(b => b.active).length, 0, 'no active compaction spinner may remain after done');
+  assert.equal(doneCompactions[2].detail, '120k → 30k (-75%)');
+
+  const uiSrc = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/50-agent-dock-ui-and-boot.js'), 'utf8');
+  assert.match(uiSrc, /Boolean\(blk\.active && msg\.pending\)/);
+});

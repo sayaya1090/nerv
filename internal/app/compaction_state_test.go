@@ -110,3 +110,54 @@ func TestUpdateActiveRunUsage_AGYImplicitCompactionDrop(t *testing.T) {
 		t.Fatalf("expected implicit AGY compaction line in LatestOutput, got %q", found.LatestOutput)
 	}
 }
+
+func TestUpdateActiveRunOutput_PreservesAbove3KBAndTrimsOnLineBoundary(t *testing.T) {
+	st, err := jsonl.New(filepath.Join(t.TempDir(), "state"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(st, nil)
+	_, finish := svc.registerActiveRun(context.Background(), ActiveRunInfo{
+		RunID:    "run-long-stream",
+		CaseID:   "CASE-249",
+		SeatID:   "magi-neon",
+		Delegate: "magi",
+		Zone:     zone.Secure,
+		Mode:     "consult",
+	})
+	defer finish()
+
+	lookupOutput := func() string {
+		t.Helper()
+		for _, r := range svc.ListActiveRuns(zone.Secure) {
+			if r.RunID == "run-long-stream" {
+				return r.LatestOutput
+			}
+		}
+		t.Fatal("active run not found")
+		return ""
+	}
+
+	firstTool := "[tool] read internal/app/steering.go\n"
+	svc.UpdateActiveRunOutput("run-long-stream", firstTool)
+	// Append ~12KB of output (well past the legacy 3KB excerpt cap).
+	chunk := strings.Repeat("한글 스트림 응답 라인 테스트입니다.\n", 20)
+	for i := 0; i < 12; i++ {
+		svc.UpdateActiveRunOutput("run-long-stream", chunk)
+	}
+	got := lookupOutput()
+	if !strings.HasPrefix(got, firstTool) {
+		t.Fatalf("expected 12KB live stream to preserve leading tool call without 3KB truncation, got prefix %q (len=%d)", got[:min(80, len(got))], len(got))
+	}
+
+	// Exceed maxLiveRunOutputBytes (64KB) and verify trimming aligns to a clean line boundary.
+	line := "[tool] inspect_module_step_line_payload_0123456789abcdef\n"
+	svc.UpdateActiveRunOutput("run-long-stream", strings.Repeat(line, 1400))
+	trimmed := lookupOutput()
+	if len(trimmed) > maxLiveRunOutputBytes {
+		t.Fatalf("expected LatestOutput <= %d bytes, got %d", maxLiveRunOutputBytes, len(trimmed))
+	}
+	if !strings.HasPrefix(trimmed, "[tool] ") {
+		t.Fatalf("expected tail trim to start on a clean line boundary, got prefix %q", trimmed[:min(60, len(trimmed))])
+	}
+}

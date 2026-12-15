@@ -358,7 +358,8 @@
           } else if (blk.kind === "tool") {
             appendToolCallsBlock(item, blk.lines);
           } else if (blk.kind === "compaction") {
-            item.append(renderDockCompactionCard(blk.active, blk.detail || "", dockSeatId));
+            const isActiveCompaction = Boolean(blk.active && msg.pending);
+            item.append(renderDockCompactionCard(isActiveCompaction, blk.detail || "", dockSeatId));
           } else if (blk.kind === "subagent") {
             const row = document.createElement("div");
             const st = blk.status === "fail" ? "fail" : (blk.status === "done" ? "done" : "running");
