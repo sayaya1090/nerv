@@ -311,5 +311,8 @@
   "cases.assessmentBadge": "Review",
   "cases.verifyTargetBadge": "Release Verify",
   "cases.verifyTargetReadOnly": "Read-only auto verification case (excluded from release included_cases)",
-  "cases.verifyTargetOpenRelease": "Open Releases"
+  "cases.verifyTargetOpenRelease": "Open Releases",
+  "cases.issueTag.autoShort": "Auto",
+  "cases.issueExcerptMore": "Show more",
+  "cases.issueExcerptLess": "Show less"
 }
