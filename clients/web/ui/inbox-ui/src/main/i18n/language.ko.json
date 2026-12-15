@@ -94,6 +94,8 @@
   "remote.status.pending": "승인 대기",
   "remote.expires": "만료",
   "remote.a2aTaskId": "A2A Task ID",
+  "remote.caseId": "실행 케이스",
+  "remote.viewCase": "케이스 보기",
   "inbox.agent": "담당 에이전트",
   "inbox.selectChoice": "선택",
   "inbox.s066": "보호 경로 쓰기 예외",

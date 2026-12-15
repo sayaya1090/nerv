@@ -1082,6 +1082,7 @@ type caseOpenedPayload struct {
 	ProjectID          string                       `json:"project_id,omitempty"`
 	WorkspaceID        string                       `json:"workspace_id,omitempty"`
 	VerificationTarget *caseflow.VerificationTarget `json:"verification_target,omitempty"`
+	RemoteHandoff      *caseflow.RemoteHandoffRef   `json:"remote_handoff,omitempty"`
 	ParentCase         string                       `json:"parent_case,omitempty"`
 	Goal            string            `json:"goal"`
 	Details         string            `json:"details,omitempty"`
@@ -1131,6 +1132,7 @@ type OpenCaseOptions struct {
 	ProjectID          string
 	WorkspaceID        string
 	VerificationTarget *caseflow.VerificationTarget
+	RemoteHandoff      *caseflow.RemoteHandoffRef
 	ID                 string
 	AutoGenerateID  bool
 	Goal            string
@@ -1269,6 +1271,16 @@ func (s *Service) OpenCaseWithOptions(ctx context.Context, opts OpenCaseOptions)
 			c.VerificationTarget = &vt
 		}
 	}
+	if opts.RemoteHandoff != nil {
+		rh := *opts.RemoteHandoff
+		rh.Node = strings.TrimSpace(rh.Node)
+		rh.HandoffID = strings.TrimSpace(rh.HandoffID)
+		rh.ParentCase = strings.TrimSpace(rh.ParentCase)
+		rh.Project = strings.TrimSpace(rh.Project)
+		if rh.HandoffID != "" {
+			c.RemoteHandoff = &rh
+		}
+	}
 
 	explicitSeat := strings.TrimSpace(opts.AssignedSeat)
 	explicitSess, sessErr := normalizeOptionalSessionID(opts.AssignedSession)
@@ -1312,6 +1324,7 @@ func (s *Service) OpenCaseWithOptions(ctx context.Context, opts OpenCaseOptions)
 	openData, err := json.Marshal(caseOpenedPayload{
 		WorkspaceID: c.WorkspaceID, ProjectID: c.ProjectID,
 		VerificationTarget: c.VerificationTarget,
+		RemoteHandoff:      c.RemoteHandoff,
 		Goal:               cleanGoal,
 		Details:         c.Details,
 		AssignedSeat:    c.AssignedSeat,
@@ -2052,6 +2065,7 @@ func (s *Service) LoadCaseWithEvents(ctx context.Context, caseID string) (*casef
 			c.WorkspaceID = p.WorkspaceID
 			c.ProjectID = p.ProjectID
 			c.VerificationTarget = p.VerificationTarget
+			c.RemoteHandoff = p.RemoteHandoff
 			c.ParentCase = p.ParentCase
 			c.Details = p.Details
 			c.AssignedSeat = p.AssignedSeat

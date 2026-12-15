@@ -94,6 +94,8 @@
   "remote.status.pending": "Pending approval",
   "remote.expires": "Expires",
   "remote.a2aTaskId": "A2A Task ID",
+  "remote.caseId": "Execution case",
+  "remote.viewCase": "View case",
   "inbox.agent": "Assigned seat",
   "inbox.selectChoice": "Select",
   "inbox.s066": "Protected path write exception",

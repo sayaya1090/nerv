@@ -301,11 +301,21 @@ type VerificationTarget struct {
 	CandidateSHA string `json:"candidate_sha,omitempty"`
 }
 
+// RemoteHandoffRef binds a read-only Case created on a remote node to an incoming
+// remote handoff request approved in the remote /inbox.
+type RemoteHandoffRef struct {
+	Node       string `json:"node,omitempty"`
+	HandoffID  string `json:"handoff_id"`
+	ParentCase string `json:"parent_case,omitempty"`
+	Project    string `json:"project,omitempty"`
+}
+
 type Case struct {
 	ProjectID          string                  `json:"project_id,omitempty"`
 	WorkspaceID        string                  `json:"workspace_id,omitempty"`
 	HandoffResult      *HandoffResult          `json:"handoff_result,omitempty"`
 	VerificationTarget *VerificationTarget     `json:"verification_target,omitempty"`
+	RemoteHandoff      *RemoteHandoffRef       `json:"remote_handoff,omitempty"`
 	ParentCase         string                  `json:"parent_case,omitempty"`
 	ID              string                  `json:"case_id"`
 	Goal            string                  `json:"goal"`
