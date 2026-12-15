@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -37,20 +38,22 @@ type turnResult struct {
 	err error
 }
 type consultWorker struct {
-	peers        peerMCP
-	retire       chan struct{}
-	serverExited <-chan struct{}
-	nativeArgs   []string
-	writeSession bool
-	setRunning   func(bool)
-	setState     func(string)
-	ctx          context.Context
-	stop         context.CancelFunc
-	signature    [32]byte
-	startedAt    time.Time
-	turns        chan residentTurn
-	done         chan struct{}
-	err          error // published by closing done after process cleanup
+	peers         peerMCP
+	retire        chan struct{}
+	serverExited  <-chan struct{}
+	nativeArgs    []string
+	writeSession  bool
+	setRunning    func(bool)
+	setState      func(string)
+	syncCreds     func(force bool)
+	forceCredSync atomic.Bool
+	ctx           context.Context
+	stop          context.CancelFunc
+	signature     [32]byte
+	startedAt     time.Time
+	turns         chan residentTurn
+	done          chan struct{}
+	err           error // published by closing done after process cleanup
 }
 
 func (d *CLIDelegate) consultResident(ctx context.Context, home string, signature [32]byte, turn residentTurn, rotateOAuth bool, start func(*consultWorker) error) (port.RunOutput, error) {
@@ -117,8 +120,24 @@ func isAntigravityAuthFailure(err error) bool {
 	if err == nil {
 		return false
 	}
-	low := strings.ToLower(err.Error())
-	return strings.Contains(low, "oauth2: token expired") || strings.Contains(low, "not logged in") || strings.Contains(low, "authentication required")
+	return isNativeHarnessAuthFailureText(err.Error())
+}
+
+// isNativeHarnessAuthFailureText detects authentication expiry/login errors emitted either as
+// a worker error or inside streamed sub-process output (e.g., Magi council members printing
+// "Not logged in · Please run /login").
+func isNativeHarnessAuthFailureText(s string) bool {
+	if strings.TrimSpace(s) == "" {
+		return false
+	}
+	low := strings.ToLower(s)
+	return strings.Contains(low, "oauth2: token expired") ||
+		strings.Contains(low, "not logged in") ||
+		strings.Contains(low, "please run /login") ||
+		strings.Contains(low, "authentication required") ||
+		strings.Contains(low, "authentication expired") ||
+		strings.Contains(low, "token has expired") ||
+		strings.Contains(low, "invalid_grant")
 }
 
 func (d *CLIDelegate) CloseWorkers() {

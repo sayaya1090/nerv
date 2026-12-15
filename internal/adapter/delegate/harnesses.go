@@ -3,6 +3,7 @@ package delegate
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/pelletier/go-toml/v2"
@@ -640,14 +642,42 @@ func buildMagiSandboxConfigTOMLWithOptions(baseTOML string, disableNestedSandbox
 	return out.String()
 }
 
+// nativeCredentialSyncState tracks SHA-256 content hashes of staged files and ephemeral keychain secrets
+// so pre-turn resynchronization skips redundant writes when host credentials have not changed.
+type nativeCredentialSyncState struct {
+	mu              sync.Mutex
+	fileHashes      map[string][32]byte
+	keychainHash    [32]byte
+	hasKeychainHash bool
+}
+
+func newNativeCredentialSyncState() *nativeCredentialSyncState {
+	return &nativeCredentialSyncState{
+		fileHashes: make(map[string][32]byte),
+	}
+}
+
+var (
+	userHomeDirForCredSync                = os.UserHomeDir
+	readHostClaudeKeychainSecretFunc      = readHostClaudeKeychainSecret
+	writeEphemeralClaudeKeychainSecretFn  = writeEphemeralClaudeKeychainSecret
+	enableKeychainSyncForPlatform         = func() bool { return runtime.GOOS == "darwin" }
+)
+
 // StageNativeHarnessCredentials copies only the active harness's own local config/auth files into `sandboxHome`
 // (`0600`, scrubbed on exit) when a `secure`-zone Seat runs without a NERV `endpoint_profile`, allowing the CLI
 // to use its native host login/config without exposing other harnesses' or cloud/SSH secrets.
 func StageNativeHarnessCredentials(harness, sandboxHome string) (allowHostKeychain bool) {
+	return syncNativeHarnessCredentials(harness, sandboxHome, nil, true)
+}
+
+// syncNativeHarnessCredentials stages or refreshes only the active harness's native credentials into `sandboxHome`.
+// When `state != nil` and `force == false`, unchanged files and unchanged macOS Keychain secrets are skipped via SHA-256 comparison.
+func syncNativeHarnessCredentials(harness, sandboxHome string, state *nativeCredentialSyncState, force bool) (allowHostKeychain bool) {
 	if strings.TrimSpace(sandboxHome) == "" {
 		return false
 	}
-	home, err := os.UserHomeDir()
+	home, err := userHomeDirForCredSync()
 	if err != nil || home == "" {
 		return false
 	}
@@ -656,8 +686,23 @@ func StageNativeHarnessCredentials(harness, sandboxHome string) (allowHostKeycha
 		if rErr != nil {
 			return
 		}
+		sum := sha256.Sum256(raw)
+		if state != nil && !force {
+			state.mu.Lock()
+			prev, seen := state.fileHashes[dst]
+			state.mu.Unlock()
+			if seen && prev == sum {
+				if _, stErr := os.Stat(dst); stErr == nil {
+					return
+				}
+			}
+		}
 		if os.MkdirAll(filepath.Dir(dst), 0o700) == nil {
-			_ = os.WriteFile(dst, raw, 0o600)
+			if os.WriteFile(dst, raw, 0o600) == nil && state != nil {
+				state.mu.Lock()
+				state.fileHashes[dst] = sum
+				state.mu.Unlock()
+			}
 		}
 	}
 	stageCodex := func() {
@@ -668,8 +713,8 @@ func StageNativeHarnessCredentials(harness, sandboxHome string) (allowHostKeycha
 		copyFile0600(filepath.Join(home, ".claude.json"), filepath.Join(sandboxHome, ".claude.json"))
 		copyFile0600(filepath.Join(home, ".claude", "settings.json"), filepath.Join(sandboxHome, ".claude", "settings.json"))
 		copyFile0600(filepath.Join(home, ".claude", ".credentials.json"), filepath.Join(sandboxHome, ".claude", ".credentials.json"))
-		if runtime.GOOS == "darwin" {
-			stageEphemeralClaudeKeychainCredentials(home, sandboxHome)
+		if enableKeychainSyncForPlatform() {
+			syncEphemeralClaudeKeychainCredentials(home, sandboxHome, state, force)
 		}
 		return false
 	}
@@ -696,9 +741,56 @@ func StageNativeHarnessCredentials(harness, sandboxHome string) (allowHostKeycha
 // so `claude` (directly or via `magi`'s `claudecode` plugin) resolves `$HOME/Library/Keychains/login.keychain-db` while keeping
 // the host's `/Users/<user>/Library/Keychains` directory kernel-blocked inside Seatbelt.
 func stageEphemeralClaudeKeychainCredentials(hostHome, sandboxHome string) {
+	syncEphemeralClaudeKeychainCredentials(hostHome, sandboxHome, nil, true)
+}
+
+func syncEphemeralClaudeKeychainCredentials(hostHome, sandboxHome string, state *nativeCredentialSyncState, force bool) {
+	secret, ok := readHostClaudeKeychainSecretFunc(hostHome, sandboxHome)
+	if !ok || strings.TrimSpace(secret) == "" {
+		return
+	}
+	sum := sha256.Sum256([]byte(secret))
+	if state != nil && !force {
+		state.mu.Lock()
+		same := state.hasKeychainHash && state.keychainHash == sum
+		state.mu.Unlock()
+		if same {
+			return
+		}
+	}
+	if err := writeEphemeralClaudeKeychainSecretFn(hostHome, sandboxHome, secret); err == nil && state != nil {
+		state.mu.Lock()
+		state.keychainHash = sum
+		state.hasKeychainHash = true
+		state.mu.Unlock()
+	}
+}
+
+func readHostClaudeKeychainSecret(hostHome, sandboxHome string) (string, bool) {
 	secBin, err := exec.LookPath("/usr/bin/security")
 	if err != nil {
-		return
+		return "", false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	readCmd := exec.CommandContext(ctx, secBin, "find-generic-password", "-s", "Claude Code-credentials", "-w")
+	readCmd.Env = buildMinimalCoordinatorAuthEnv(hostHome, sandboxHome, "")
+	rawSecret, err := readCmd.Output()
+	if err != nil {
+		return "", false
+	}
+	secret := strings.TrimRight(string(rawSecret), "\r\n")
+	if strings.TrimSpace(secret) == "" {
+		return "", false
+	}
+	return secret, true
+}
+
+func writeEphemeralClaudeKeychainSecret(hostHome, sandboxHome, secret string) error {
+	secBin, err := exec.LookPath("/usr/bin/security")
+	if err != nil {
+		return err
 	}
 	acct := strings.TrimSpace(os.Getenv("USER"))
 	if cur, uErr := user.Current(); uErr == nil && strings.TrimSpace(cur.Username) != "" {
@@ -711,21 +803,10 @@ func stageEphemeralClaudeKeychainCredentials(hostHome, sandboxHome string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	readCmd := exec.CommandContext(ctx, secBin, "find-generic-password", "-s", "Claude Code-credentials", "-w")
-	readCmd.Env = buildMinimalCoordinatorAuthEnv(hostHome, sandboxHome, "")
-	rawSecret, err := readCmd.Output()
-	if err != nil {
-		return
-	}
-	secret := strings.TrimRight(string(rawSecret), "\r\n")
-	if strings.TrimSpace(secret) == "" {
-		return
-	}
-
 	realHome := evalOrAbs(sandboxHome)
 	kcDir := filepath.Join(realHome, "Library", "Keychains")
-	if os.MkdirAll(kcDir, 0o700) != nil {
-		return
+	if err := os.MkdirAll(kcDir, 0o700); err != nil {
+		return err
 	}
 	kcPath := filepath.Join(kcDir, "login.keychain-db")
 	var batch strings.Builder
@@ -758,7 +839,7 @@ func stageEphemeralClaudeKeychainCredentials(hostHome, sandboxHome string) {
 		"LOGNAME=" + acct,
 	}
 	stageCmd.Stdin = strings.NewReader(batch.String())
-	_ = stageCmd.Run()
+	return stageCmd.Run()
 }
 
 // NormalizeHarnessOutput extracts clean assistant text and token counts from each native CLI's

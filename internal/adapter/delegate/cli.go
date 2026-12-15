@@ -1023,7 +1023,15 @@ func (d *CLIDelegate) runProcessInternal(
 	childEnv := BuildSanitizedEnv(os.Environ(), sandboxHome, sandboxTmp, effectiveZone, effectiveEP, allowedLocalURL, proxy.ProxyToken, d.cfg.PassEnvPrefixes)
 	if nativeHarnessBin {
 		if nativeHarnessAuth {
-			allowHostKeychainRead = StageNativeHarnessCredentials(d.cfg.Harness, sandboxHome)
+			credSyncState := newNativeCredentialSyncState()
+			allowHostKeychainRead = syncNativeHarnessCredentials(d.cfg.Harness, sandboxHome, credSyncState, true)
+			if len(resident) > 0 && resident[0] != nil {
+				harnessName := d.cfg.Harness
+				sbHome := sandboxHome
+				resident[0].syncCreds = func(force bool) {
+					_ = syncNativeHarnessCredentials(harnessName, sbHome, credSyncState, force)
+				}
+			}
 		}
 		switch d.cfg.Harness {
 		case "codex":
