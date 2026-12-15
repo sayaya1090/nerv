@@ -738,12 +738,23 @@ func (s *Service) GetCaseArchive(caseID string, readerZone, caseZone zone.Zone) 
 
 const stalledRunRecoveryReason = "recovered stranded cell_running case after server restart"
 
-// CanArchiveCase includes idle, unassigned at-risk cases in individual archiving.
+// CanArchiveCase allows archiving finalized/interrupted cases, idle (no active run)
+// verification cases (regardless of seat assignment), idle coordinating cases, and
+// idle unassigned at-risk cases.
 func CanArchiveCase(c *caseflow.Case, hasActiveRun bool) bool {
-	if c.State == caseflow.AtRisk && strings.TrimSpace(c.AssignedSeat) == "" {
-		return !hasActiveRun
+	if c == nil || hasActiveRun {
+		return false
 	}
-	return c.Aborted || c.Interrupted || c.State == caseflow.Verified || c.State == caseflow.Closed
+	if c.Aborted || c.Interrupted || c.State == caseflow.Verified || c.State == caseflow.Closed {
+		return true
+	}
+	if c.VerificationTarget != nil {
+		return true
+	}
+	if c.State == caseflow.Coordinating {
+		return true
+	}
+	return c.State == caseflow.AtRisk && strings.TrimSpace(c.AssignedSeat) == ""
 }
 
 // SetCaseArchived changes the reversible archive flag without changing the case ledger.
@@ -784,12 +795,9 @@ func (s *Service) SetCaseArchived(ctx context.Context, caseID string, archived b
 
 func (s *Service) validateCaseArchive(c *caseflow.Case, archived bool) error {
 	if archived {
-		hasRun := false
-		if c.State == caseflow.AtRisk && strings.TrimSpace(c.AssignedSeat) == "" {
-			hasRun = slices.ContainsFunc(s.ListActiveRuns(zone.Secure), func(run ActiveRunInfo) bool { return run.CaseID == c.ID })
-		}
+		hasRun := slices.ContainsFunc(s.ListActiveRuns(zone.Secure), func(run ActiveRunInfo) bool { return run.CaseID == c.ID })
 		if !CanArchiveCase(c, hasRun) {
-			return errors.New("archive requires a finalized or interrupted case, or an unassigned at-risk case with no active run")
+			return errors.New("archive requires a non-running finalized, interrupted, verification, coordinating, or at-risk case")
 		}
 	}
 	return nil
