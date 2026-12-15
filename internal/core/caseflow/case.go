@@ -466,6 +466,9 @@ func (c *Case) ResolveDecision(decisionID, actionOrOption string, extendMinutes 
 			break
 		}
 	}
+	if !validOpt && d.Kind == KindBudgetTripped && extendMinutes > 0 {
+		validOpt = true
+	}
 	if !validOpt {
 		return fmt.Errorf("unknown option %q for decision %q", actionOrOption, decisionID)
 	}

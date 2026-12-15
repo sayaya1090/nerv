@@ -223,9 +223,32 @@ public class Cases implements EntryPoint {
         detailsInput.id = "new-case-details";
         detailsInput.classList.add("form-span-full");
 
+        HTMLElement budgetRow = add(grid, "div", "");
+        budgetRow.className = "case-budget-field form-span-full";
+        HTMLElement minInput = textField(budgetRow, Labels.t("cases.s076", "시간 한도 (분)"), "45", Icons.CLOCK);
+        minInput.id = "new-case-minutes";
+        setFieldValue(minInput, "45");
+        HTMLElement presetBar = add(budgetRow, "div", "");
+        presetBar.id = "new-case-minutes-presets";
+        presetBar.className = "case-budget-presets";
+        String[][] minPresets = new String[][]{
+                {"45", Labels.t("cases.budgetPreset45m", "45분")},
+                {"120", Labels.t("cases.budgetPreset2h", "2시간 (120분)")},
+                {"240", Labels.t("cases.budgetPreset4h", "4시간 (240분)")},
+                {"480", Labels.t("cases.budgetPreset8h", "8시간 (480분)")}
+        };
+        for (String[] preset : minPresets) {
+            final String presetVal = preset[0];
+            HTMLElement pBtn = add(presetBar, "button", preset[1]);
+            pBtn.setAttribute("type", "button");
+            pBtn.setAttribute("data-minutes", presetVal);
+            pBtn.className = "case-budget-preset-btn";
+            pBtn.addEventListener("click", evt -> setFieldValue(minInput, presetVal));
+        }
+
         HTMLDetailsElement advPanel = (HTMLDetailsElement) DomGlobal.document.createElement("details");
         advPanel.className = "rel-advanced form-span-full";
-        HTMLElement advSum = add(advPanel, "summary", Labels.t("cases.advanced", "고급 설정 (케이스 ID, 세션, 보안 구역, 이슈 참조, 시간/비용 한도)"));
+        HTMLElement advSum = add(advPanel, "summary", Labels.t("cases.advanced", "고급 설정 (케이스 ID, 세션, 보안 구역, 이슈 참조, 비용 한도)"));
         advSum.className = "rel-advanced-summary";
         HTMLElement advGrid = add(advPanel, "div", "");
         advGrid.className = "form-grid";
@@ -255,10 +278,6 @@ public class Cases implements EntryPoint {
 
         HTMLElement extInput = textField(advGrid, Labels.t("cases.s075", "연결된 이슈 참조 (선택)"), "github:acme/orders-service#155", Icons.CODE_BRANCH);
         extInput.id = "new-case-ext";
-
-        HTMLElement minInput = textField(advGrid, Labels.t("cases.s076", "시간 한도 (분)"), "45", Icons.CLOCK);
-        minInput.id = "new-case-minutes";
-        setFieldValue(minInput, "45");
 
         HTMLElement costInput = textField(advGrid, Labels.t("cases.s077", "비용 한도 (USD)"), "2.0", Icons.BOLT);
         costInput.id = "new-case-cost";
@@ -2201,12 +2220,37 @@ public class Cases implements EntryPoint {
     void populateCaseMetrics(HTMLElement c, JSONObject row, boolean showFullLimits) {
         fieldWithIcon(c, Labels.t("cases.s023", "검증 관문"), str(row, "gates_passed") + " / " + str(row, "gates_total"), Icons.SHIELD_CHECK);
         JSONObject budget = obj(row, "appetite");
+        String caseState = str(row, "state");
+        boolean isFinal = "verified".equals(caseState) || "closed".equals(caseState) || bool(row, "aborted");
         if (budget != null) {
             double spentMin = num(budget, "spent_minutes");
             double maxMin = num(budget, "max_minutes");
             fieldWithIcon(c, Labels.t("cases.s024", "시간 한도"), str(budget, "spent_minutes") + " / " + str(budget, "max_minutes") + Labels.t("cases.s025", "분"), Icons.CLOCK);
             if (spentMin > 0) {
                 progress(c, spentMin, maxMin);
+            }
+            if (showFullLimits && !isFinal && Host.canOperate()) {
+                String cid = str(row, "case_id");
+                if (!cid.isEmpty()) {
+                    HTMLElement extBar = add(c, "div", "");
+                    extBar.className = "case-budget-extend-bar";
+                    add(extBar, "span", Labels.t("cases.budgetExtendLabel", "시간 연장")).className = "case-budget-extend-label";
+                    int[] addOpts = new int[]{30, 60, 180, 360};
+                    String[] addLabels = new String[]{
+                            Labels.t("cases.budgetExtend30m", "+30분"),
+                            Labels.t("cases.budgetExtend1h", "+1시간"),
+                            Labels.t("cases.budgetExtend3h", "+3시간"),
+                            Labels.t("cases.budgetExtend6h", "+6시간")
+                    };
+                    for (int i = 0; i < addOpts.length; i++) {
+                        final int addMin = addOpts[i];
+                        HTMLElement btn = add(extBar, "button", addLabels[i]);
+                        btn.setAttribute("type", "button");
+                        btn.setAttribute("data-extend-minutes", String.valueOf(addMin));
+                        btn.className = "case-budget-preset-btn";
+                        btn.addEventListener("click", evt -> Host.extendCaseBudget(cid, addMin));
+                    }
+                }
             }
             if (showFullLimits) {
                 String spentUsd = str(budget, "spent_cost_usd").isEmpty() ? "0" : str(budget, "spent_cost_usd");
@@ -2219,8 +2263,6 @@ public class Cases implements EntryPoint {
         }
         JSONObject fc = obj(row, "forecast");
         JSONObject eta = obj(fc, "eta");
-        String caseState = str(row, "state");
-        boolean isFinal = "verified".equals(caseState) || "closed".equals(caseState) || bool(row, "aborted");
         if (eta != null && !isFinal) {
             String p50 = str(eta, "p50_minutes"), p85 = str(eta, "p85_minutes");
             if (!p50.isEmpty() && !p85.isEmpty()) {

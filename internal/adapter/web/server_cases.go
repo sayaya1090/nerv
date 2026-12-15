@@ -1384,6 +1384,44 @@ func (s *Server) handleResolveCaseConflict(w http.ResponseWriter, r *http.Reques
 	writeNoStoreJSON(w, http.StatusAccepted, res)
 }
 
+func isBudgetExtendOption(option string) bool {
+	_, ok := app.ParseExtendMinutesOption(option)
+	return ok
+}
+
+func (s *Server) handleExtendCaseBudget(w http.ResponseWriter, r *http.Request) {
+	caseID := strings.TrimSpace(r.PathValue("caseID"))
+	if !s.allowCaseWork(w, r, caseID) {
+		return
+	}
+	if caseID == "" {
+		writeJSONError(w, http.StatusBadRequest, "missing caseID")
+		return
+	}
+	var req struct {
+		AddMinutes int `json:"add_minutes"`
+	}
+	if !decodeRequiredJSONBody(w, r, &req) {
+		return
+	}
+	updated, err := s.svc.ExtendCaseBudget(r.Context(), caseID, req.AddMinutes)
+	if err != nil {
+		status := http.StatusBadRequest
+		if strings.Contains(err.Error(), "not found") {
+			status = http.StatusNotFound
+		}
+		writeJSONError(w, status, err.Error())
+		return
+	}
+	s.broadcastSSE(zone.Secure)
+	s.broadcastSSE(zone.Open)
+	writeNoStoreJSON(w, http.StatusOK, map[string]any{
+		"case_id":       updated.ID,
+		"max_minutes":   updated.Appetite.MaxMinutes,
+		"spent_minutes": updated.Appetite.SpentMinutes,
+	})
+}
+
 func (s *Server) handleArchiveCase(w http.ResponseWriter, r *http.Request) {
 	caseID := strings.TrimSpace(r.PathValue("caseID"))
 	if !s.allowCaseWork(w, r, caseID) {
