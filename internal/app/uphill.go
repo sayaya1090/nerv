@@ -37,6 +37,7 @@ type InvestigateRequest struct {
 // InvestigateResult reports the outcome, recalled memory tokens, and resulting HillState of an Uphill turn.
 type InvestigateResult struct {
 	NeedsUserInput     bool               `json:"needs_user_input,omitempty"`
+	AwaitingRemotePeer bool               `json:"awaiting_remote_peer,omitempty"`
 	CaseID             string             `json:"case_id"`
 	SeatID             string             `json:"seat_id"`
 	SessionID          string             `json:"session_id,omitempty"`
@@ -202,9 +203,20 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 				return InvestigateResult{CaseID: c.ID, SeatID: seat.SeatID, SessionID: sessID, RunID: runID, Findings: out.Text, ResultingHillState: fresh.State}, nil
 			}
 		}
-		if !more || (c.Appetite.MaxMinutes > 0 && c.Appetite.SpentMinutes+int((elapsedMS+59999)/60000) >= c.Appetite.MaxMinutes) {
+		if !more || out.AwaitingRemotePeer || (c.Appetite.MaxMinutes > 0 && c.Appetite.SpentMinutes+int((elapsedMS+59999)/60000) >= c.Appetite.MaxMinutes) {
 			break
 		}
+	}
+	if out.AwaitingRemotePeer {
+		return InvestigateResult{
+			CaseID:             c.ID,
+			SeatID:             seat.SeatID,
+			SessionID:          sessID,
+			RunID:              runID,
+			Findings:           out.Text,
+			ResultingHillState: c.State,
+			AwaitingRemotePeer: true,
+		}, nil
 	}
 	prevState := c.State
 	if strings.TrimSpace(req.EvidenceRef) != "" {

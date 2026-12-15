@@ -25,6 +25,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/adapter/web"
 	"github.com/sayaya1090/nerv/internal/adapter/webcred"
 	"github.com/sayaya1090/nerv/internal/app"
+	"github.com/sayaya1090/nerv/internal/port"
 )
 
 var (
@@ -248,7 +249,22 @@ func main() {
 			fmt.Fprintln(os.Stderr, "remote handoffs:", err)
 			os.Exit(1)
 		}
+		directory.SetRemoteReplyHandler(func(ctx context.Context, reply port.RemoteReply) {
+			_, _ = svc.HandleRemoteHandoffReply(ctx, reply)
+		})
 		svc.ConfigureRemotePeers(directory)
+		go func() {
+			ticker := time.NewTicker(20 * time.Second)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-schedCtx.Done():
+					return
+				case <-ticker.C:
+					_ = svc.PollPendingRemoteHandoffs(schedCtx)
+				}
+			}
+		}()
 
 	}
 	var provider web.IdentityProvider

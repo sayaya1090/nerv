@@ -406,6 +406,73 @@ func (c *Catalog) submitA2A(ctx context.Context, client *http.Client, p Peer, ta
 	}
 }
 
+func (c *Catalog) pollA2A(ctx context.Context, client *http.Client, p Peer, task port.RemoteRequest) (port.RemoteReply, bool, bool, error) {
+	params, err := json.Marshal(a2a.TaskQueryParams{
+		ID:       task.ID,
+		Metadata: map[string]any{},
+	})
+	if err != nil {
+		return port.RemoteReply{}, false, false, err
+	}
+	rpcReq := a2a.RPCRequest{JSONRPC: "2.0", ID: task.ID, Method: a2a.MethodTasksGet, Params: params}
+	body, _ := json.Marshal(rpcReq)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.URL+a2a.RPCRoute, bytes.NewReader(body))
+	if err != nil {
+		return port.RemoteReply{}, false, false, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := client.Do(req)
+	if err != nil {
+		return port.RemoteReply{}, false, false, err
+	}
+	b, e := io.ReadAll(io.LimitReader(resp.Body, 2*maxBody+1))
+	resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return port.RemoteReply{}, false, true, nil
+	}
+	if resp.StatusCode != http.StatusOK {
+		return port.RemoteReply{}, false, false, fmt.Errorf("remote node poll refused (%d)", resp.StatusCode)
+	}
+	var rpcResp a2a.RPCResponse
+	if e != nil || len(b) > 2*maxBody || json.Unmarshal(b, &rpcResp) != nil {
+		return port.RemoteReply{}, false, false, errors.New("invalid a2a receipt")
+	}
+	if rpcResp.Error != nil {
+		return port.RemoteReply{}, false, false, rpcResp.Error
+	}
+	var t a2a.Task
+	if err := json.Unmarshal(rpcResp.Result, &t); err != nil {
+		return port.RemoteReply{}, false, false, errors.New("invalid a2a task")
+	}
+	nervStatus, _ := t.Metadata["nerv_status"].(string)
+	base := port.RemoteReply{
+		Node:    p.ID,
+		ID:      task.ID,
+		Parent:  task.Parent,
+		Seat:    task.Seat,
+		Project: task.Project,
+		Zone:    task.Zone,
+	}
+	switch t.Status.State {
+	case a2a.StateCompleted:
+		base.Status = "returned"
+		base.Result = a2a.ExtractTaskText(t)
+		return base, true, false, nil
+	case a2a.StateRejected, a2a.StateCanceled, a2a.StateFailed:
+		if nervStatus == "" {
+			nervStatus = string(t.Status.State)
+		}
+		base.Status = nervStatus
+		base.Result = "Remote handoff: " + nervStatus
+		base.Failed = true
+		return base, true, false, nil
+	case a2a.StateSubmitted, a2a.StateWorking, a2a.StateInputRequired:
+		return port.RemoteReply{}, false, false, nil
+	default:
+		return port.RemoteReply{}, false, false, errors.New("unknown remote a2a state")
+	}
+}
+
 func (c *Catalog) collectA2A(ctx context.Context, client *http.Client, p Peer, task port.RemoteRequest) (string, bool, bool, error) {
 	var after string
 	for {

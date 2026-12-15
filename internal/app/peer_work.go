@@ -108,6 +108,7 @@ type peerGroup struct {
 	mu                   sync.Mutex
 	closed               bool
 	pending              int
+	remotePending        int
 	wg                   sync.WaitGroup
 	results              chan peerResult
 }
@@ -339,10 +340,15 @@ func (g *peerGroup) tool(ctx context.Context, method string, args json.RawMessag
 		baseID := fmt.Sprintf("peer-%x", sha256.Sum256([]byte(strings.Join([]string{g.c.ID, g.step, g.owner.SeatID, g.session, a.Key}, "\x00"))))[:37]
 		p := PeerWork{ChildCase: "CASE-" + baseID, ID: baseID, Step: g.step, From: g.owner.SeatID, FromSession: g.session, To: st.SeatID, Repo: st.RepoID, Request: g.svc.redactObservabilityText(a.Request), Expected: g.svc.redactObservabilityText(a.Expected), Status: "queued"}
 		if a.Node != "" {
-			deadline, _ := g.ctx.Deadline()
-			limit := time.Now().Add(23 * time.Hour)
-			if deadline.IsZero() || deadline.After(limit) {
-				deadline = limit
+			var deadline time.Time
+			if g.usesAsyncRemote() {
+				deadline = time.Now().Add(24 * time.Hour)
+			} else {
+				deadline, _ = g.ctx.Deadline()
+				limit := time.Now().Add(23 * time.Hour)
+				if deadline.IsZero() || deadline.After(limit) {
+					deadline = limit
+				}
 			}
 			p.RemoteFingerprint = remoteMatched.Fingerprint
 			p.Node = a.Node
@@ -456,7 +462,11 @@ func (g *peerGroup) tool(ctx context.Context, method string, args json.RawMessag
 			}
 			if created {
 				g.recordRemoteObservability(saved, "accepted", fmt.Sprintf("원격 핸드오프 접수 확인 (%s/%s, status=%s, scope=%s) — 원격 수신함 승인 및 회신 대기 중", saved.Node, saved.To, remoteStatus, saved.Repo))
-				g.launchRemote(p)
+				if g.usesAsyncRemote() {
+					g.remotePending++
+				} else {
+					g.launchRemote(p)
+				}
 			}
 			existing, err := existingPeerRequest(saved, p)
 			if err != nil {
@@ -921,7 +931,13 @@ func (s *Service) withCasePeers(ctx context.Context, c *caseflow.Case, seat arch
 		}
 		switch p.Status {
 		case "remote_pending":
-			g.launchRemote(p)
+			if g.usesAsyncRemote() {
+				g.mu.Lock()
+				g.remotePending++
+				g.mu.Unlock()
+			} else {
+				g.launchRemote(p)
+			}
 		case "queued":
 			seats, e := s.ListSeats(life, c.Zone)
 			if e != nil {
@@ -1081,8 +1097,12 @@ func (s *Service) withCasePeers(ctx context.Context, c *caseflow.Case, seat arch
 		}
 		g.mu.Lock()
 		pending := g.pending
+		remotePending := g.remotePending
 		g.mu.Unlock()
 		if pending == 0 && len(recovered) == 0 || out.NeedsUserInput {
+			if pending == 0 && len(recovered) == 0 && remotePending > 0 && !out.NeedsUserInput {
+				out.AwaitingRemotePeer = true
+			}
 			return out, nil
 		}
 		setWaiting(true)
@@ -1114,6 +1134,225 @@ func (s *Service) withCasePeers(ctx context.Context, c *caseflow.Case, seat arch
 
 // ConfigureRemotePeers is called at server startup before accepting assignments.
 func (s *Service) ConfigureRemotePeers(peers port.RemotePeers) { s.remotePeers = peers }
+
+// SetRemoteResumeCallback overrides how a case is resumed after an asynchronous
+// remote handoff reply arrives (defaults to launching SolveCaseAutonomously).
+func (s *Service) SetRemoteResumeCallback(fn func(caseID, seatID, sessionID string)) {
+	s.peerMu.Lock()
+	s.remoteResumeFn = fn
+	s.peerMu.Unlock()
+}
+
+func (g *peerGroup) usesAsyncRemote() bool {
+	if g == nil || g.svc == nil || g.svc.remotePeers == nil {
+		return false
+	}
+	_, hasSubmit := g.svc.remotePeers.(port.RemoteSubmitter)
+	_, hasPoll := g.svc.remotePeers.(port.RemotePoller)
+	return hasSubmit && hasPoll
+}
+
+// HandleRemoteHandoffReply ingests an asynchronous remote handoff reply (either from
+// B->A mTLS callback push or from the non-blocking Poll fallback), updates the case
+// ledger idempotently via CAS, and automatically resumes the waiting case.
+func (s *Service) HandleRemoteHandoffReply(ctx context.Context, reply port.RemoteReply) (bool, error) {
+	caseID := strings.TrimSpace(reply.Parent)
+	if caseID == "" || strings.TrimSpace(reply.ID) == "" || strings.TrimSpace(reply.Node) == "" {
+		return false, errors.New("incomplete remote reply identity")
+	}
+	c, err := s.LoadCase(ctx, caseID)
+	if err != nil || c == nil {
+		return false, fmt.Errorf("load case %s for remote reply: %w", caseID, err)
+	}
+	if reply.Zone != "" && c.Zone != reply.Zone {
+		return false, errors.New("remote reply zone mismatch")
+	}
+	var updated PeerWork
+	changed := false
+	for {
+		events, err := s.store.ReadCase(ctx, c.ID, 0)
+		if err != nil {
+			return false, err
+		}
+		var current *PeerWork
+		for _, pw := range CasePeerWork(events) {
+			if pw.ID == reply.ID && pw.Node == reply.Node {
+				cp := pw
+				current = &cp
+				break
+			}
+		}
+		if current == nil || current.Status != "remote_pending" {
+			return false, nil
+		}
+		next := *current
+		next.Status = "returned"
+		next.Failed = reply.Failed || reply.Status != "returned"
+		resText := strings.TrimSpace(reply.Result)
+		if resText == "" && next.Failed {
+			resText = "Remote handoff: " + reply.Status
+		}
+		next.Result = s.redactObservabilityText(resText)
+		next.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+		raw, err := json.Marshal(next)
+		if err != nil {
+			return false, err
+		}
+		var lastSeq int64
+		if len(events) > 0 {
+			lastSeq = events[len(events)-1].Seq
+		}
+		ev := ledger.Event{
+			Type:   ledger.PeerWorkUpdated,
+			CaseID: c.ID,
+			Zone:   c.Zone,
+			Actor:  ledger.Actor{Kind: "peer", ID: reply.Node},
+			Data:   raw,
+		}
+		if err := s.appendCaseIfSeq(ctx, c.ID, lastSeq, ev); err != nil {
+			if errors.Is(err, port.ErrLedgerSeqConflict) && ctx.Err() == nil {
+				continue
+			}
+			return false, err
+		}
+		updated = next
+		changed = true
+		break
+	}
+	if !changed {
+		return false, nil
+	}
+	obsStatus := "completed"
+	excerpt := fmt.Sprintf("원격 핸드오프 회신 수신 (%s/%s): %s", updated.Node, updated.To, updated.Result)
+	if updated.Failed {
+		obsStatus = "failed"
+		excerpt = fmt.Sprintf("원격 핸드오프 실패/거절 수신 (%s/%s): %s", updated.Node, updated.To, updated.Result)
+	}
+	_ = s.RecordCaseAgentOutput(c.Zone, CaseAgentOutputEntry{
+		RunID:          updated.ID,
+		CaseID:         c.ID,
+		TaskID:         updated.Step,
+		SeatID:         updated.From,
+		SessionID:      updated.FromSession,
+		Zone:           c.Zone,
+		Mode:           "remote_handoff",
+		Status:         obsStatus,
+		RequestSummary: fmt.Sprintf("%s/%s: %s", updated.Node, updated.To, updated.Request),
+		Excerpt:        excerpt,
+	})
+	s.notifyRuntimeChange(c.Zone)
+	s.resumeCaseAfterRemoteReply(c, updated)
+	return true, nil
+}
+
+func (s *Service) resumeCaseAfterRemoteReply(c *caseflow.Case, pw PeerWork) {
+	if c == nil || c.Aborted || c.State == caseflow.Closed || c.State == caseflow.Verified {
+		return
+	}
+	seatID := strings.TrimSpace(pw.From)
+	if seatID == "" {
+		seatID = strings.TrimSpace(c.AssignedSeat)
+	}
+	sessID := strings.TrimSpace(pw.FromSession)
+	if sessID == "" {
+		sessID = strings.TrimSpace(c.AssignedSession)
+	}
+	s.peerMu.Lock()
+	cb := s.remoteResumeFn
+	s.peerMu.Unlock()
+	if cb != nil {
+		cb(c.ID, seatID, sessID)
+		return
+	}
+	if seatID == "" || len(s.delegates) == 0 {
+		return
+	}
+	caseID := c.ID
+	go func() {
+		runCtx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+		defer cancel()
+		_, _ = s.SolveCaseAutonomously(runCtx, AutonomousSolveRequest{
+			CaseID:    caseID,
+			SeatID:    seatID,
+			SessionID: sessID,
+		})
+	}()
+}
+
+// PollPendingRemoteHandoffs performs a lightweight, lock-free scan of cases with
+// remote_pending handoffs and checks their status via RemotePoller.Poll as a
+// fallback when inbound mTLS callback Push cannot reach this node (e.g. behind NAT).
+func (s *Service) PollPendingRemoteHandoffs(ctx context.Context) int {
+	poller, ok := s.remotePeers.(port.RemotePoller)
+	if !ok || s.store == nil {
+		return 0
+	}
+	caseIDs, err := s.store.ListCases(ctx)
+	if err != nil {
+		return 0
+	}
+	resumed := 0
+	now := time.Now()
+	for _, cid := range caseIDs {
+		if ctx.Err() != nil {
+			break
+		}
+		events, err := s.store.ReadCase(ctx, cid, 0)
+		if err != nil {
+			continue
+		}
+		var pendingRemotes []PeerWork
+		for _, pw := range CasePeerWork(events) {
+			if pw.Status == "remote_pending" && pw.Node != "" {
+				pendingRemotes = append(pendingRemotes, pw)
+			}
+		}
+		if len(pendingRemotes) == 0 {
+			continue
+		}
+		c, err := s.LoadCase(ctx, cid)
+		if err != nil || c == nil || c.Aborted || c.State == caseflow.Closed || c.State == caseflow.Verified {
+			continue
+		}
+		for _, pw := range pendingRemotes {
+			deadline, _ := time.Parse(time.RFC3339Nano, pw.Expires)
+			if !deadline.IsZero() && now.After(deadline) {
+				if applied, _ := s.HandleRemoteHandoffReply(ctx, port.RemoteReply{
+					Node:    pw.Node,
+					ID:      pw.ID,
+					Parent:  c.ID,
+					Seat:    pw.To,
+					Project: pw.Repo,
+					Zone:    c.Zone,
+					Status:  "expired",
+					Result:  "Remote handoff: expired",
+					Failed:  true,
+				}); applied {
+					resumed++
+				}
+				continue
+			}
+			task := port.RemoteRequest{
+				Fingerprint: pw.RemoteFingerprint,
+				ID:          pw.ID,
+				Parent:      c.ID,
+				Seat:        pw.To,
+				Zone:        c.Zone,
+				Project:     pw.Repo,
+				Request:     pw.Request,
+				Expected:    pw.Expected,
+				Expires:     deadline,
+			}
+			reply, done, pErr := poller.Poll(ctx, pw.Node, task)
+			if pErr == nil && done {
+				if applied, _ := s.HandleRemoteHandoffReply(ctx, reply); applied {
+					resumed++
+				}
+			}
+		}
+	}
+	return resumed
+}
 
 func (g *peerGroup) launchRemote(p PeerWork) {
 	g.pending++
@@ -1163,7 +1402,7 @@ func buildRemotePeerWorkResponse(p PeerWork, remoteStatus, resolvedFrom string) 
 	if strings.TrimSpace(remoteStatus) == "" {
 		remoteStatus = "pending"
 	}
-	nextAction := "원격 노드에 정상 접수되었습니다(원격 수신함 승인 대기). 지금 턴을 종료하고 결과 회신을 기다리세요. 결과 수신 전 마일스톤을 완료 처리하거나 같은 요청을 반복 호출하지 마세요."
+	nextAction := "원격 노드에 정상 접수되었습니다(원격 수신함 승인 대기). 이 케이스에서 지금 독립적으로 처리할 수 있는 남은 작업이 있다면 먼저 마저 수행한 뒤 턴을 종료하세요. 턴이 끝나면 케이스가 대기 상태로 전환되고 좌석 락이 반납되며, 원격 회신이 도착하면 자동으로 재개됩니다."
 	if p.Status == "returned" {
 		if p.Failed {
 			nextAction = "원격 요청이 실패했습니다. 실패 원인을 확인하고 필요 시 같은 key로 재시도하세요."

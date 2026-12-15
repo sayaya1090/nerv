@@ -110,8 +110,9 @@ type RunOutput struct {
 	ModelFamily    string         `json:"model_family"`
 	TokensUsed     int            `json:"tokens_used"`
 	DurationMS     int64          `json:"duration_ms"`
-	NeedsUserInput bool           `json:"needs_user_input,omitempty"`
-	Verdict        *VerifyVerdict `json:"verdict,omitempty"`
+	NeedsUserInput     bool           `json:"needs_user_input,omitempty"`
+	AwaitingRemotePeer bool           `json:"awaiting_remote_peer,omitempty"`
+	Verdict            *VerifyVerdict `json:"verdict,omitempty"`
 }
 
 // TemplateRuntime reports the capabilities supported by the installed CLI harness for Seat provisioning and task routing.

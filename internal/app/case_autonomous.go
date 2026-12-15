@@ -1534,7 +1534,7 @@ func (s *Service) solveConsultation(ctx context.Context, c *caseflow.Case, seat 
 			return AutonomousSolveResult{}, err
 		}
 		result := AutonomousSolveResult{CaseID: c.ID, SeatID: seat.SeatID, SessionID: session, Mode: "consult", Output: turn.Findings, ResultingHillState: turn.ResultingHillState, Steps: s.ListCaseSteps(c.ID, c.Zone, c.Zone)}
-		if turn.ResultingHillState == caseflow.BlockedOnDecision || turn.ResultingHillState == caseflow.Closed {
+		if turn.AwaitingRemotePeer || turn.ResultingHillState == caseflow.BlockedOnDecision || turn.ResultingHillState == caseflow.Closed {
 			return result, nil
 		}
 		var verdict port.Judgment

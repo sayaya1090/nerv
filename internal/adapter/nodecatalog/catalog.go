@@ -26,6 +26,7 @@ import (
 
 	"github.com/sayaya1090/nerv/internal/core/a2a"
 	"github.com/sayaya1090/nerv/internal/core/zone"
+	"github.com/sayaya1090/nerv/internal/port"
 )
 
 const route = "/node/v1/seats"
@@ -88,6 +89,7 @@ type Catalog struct {
 	byCert          map[string]Peer
 	invites         map[string]pairingInvite
 	local           func(context.Context, Peer) ([]Seat, error)
+	onReply         func(context.Context, port.RemoteReply)
 	mu              sync.RWMutex
 	nodes           map[string]Node
 }
@@ -199,6 +201,10 @@ func (c *Catalog) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if c.work != nil && r.URL.Path == a2a.RPCRoute {
 		c.serveA2ARPC(w, r, p)
+		return
+	}
+	if r.URL.Path == handoffCallbackRoute {
+		c.receiveCallback(w, r, p)
 		return
 	}
 	if c.config.DisableLegacyRoutes {
