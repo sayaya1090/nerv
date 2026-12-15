@@ -91,6 +91,9 @@ func (d *CLIDelegate) nativeTurns(w *consultWorker, exited <-chan struct{}, run 
 				}
 			})
 			unbind := w.peers.server.Bind(ctx)
+			if w.refreshOAuth != nil {
+				w.refreshOAuth(ctx)
+			}
 			if w.syncCreds != nil {
 				w.syncCreds(w.forceCredSync.Swap(false))
 			}

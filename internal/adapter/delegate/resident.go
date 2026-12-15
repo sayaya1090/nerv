@@ -47,6 +47,7 @@ type consultWorker struct {
 	setState      func(string)
 	syncCreds     func(force bool)
 	forceCredSync atomic.Bool
+	refreshOAuth  func(context.Context)
 	ctx           context.Context
 	stop          context.CancelFunc
 	signature     [32]byte
@@ -59,6 +60,7 @@ type consultWorker struct {
 func (d *CLIDelegate) consultResident(ctx context.Context, home string, signature [32]byte, turn residentTurn, rotateOAuth bool, start func(*consultWorker) error) (port.RunOutput, error) {
 	turn.ctx = ctx
 	turn.reply = make(chan turnResult, 1)
+	retriedAuth := false
 	for {
 		if err := ctx.Err(); err != nil {
 			return port.RunOutput{}, err
@@ -104,6 +106,16 @@ func (d *CLIDelegate) consultResident(ctx context.Context, home string, signatur
 			r := <-turn.reply
 			if (d.cfg.Harness == "agy" || rotateOAuth) && isAntigravityAuthFailure(r.err) {
 				w.stop()
+				if !retriedAuth && ctx.Err() == nil && d.cfg.WorkerContext.Err() == nil && strings.TrimSpace(r.out.Text) == "" {
+					retriedAuth = true
+					select {
+					case <-w.done:
+						turn.reply = make(chan turnResult, 1)
+						continue
+					case <-ctx.Done():
+						return port.RunOutput{}, ctx.Err()
+					}
+				}
 			}
 			return r.out, r.err
 		case <-ctx.Done():
@@ -134,6 +146,7 @@ func isNativeHarnessAuthFailureText(s string) bool {
 	return strings.Contains(low, "oauth2: token expired") ||
 		strings.Contains(low, "not logged in") ||
 		strings.Contains(low, "please run /login") ||
+		strings.Contains(low, "please log back in") ||
 		strings.Contains(low, "authentication required") ||
 		strings.Contains(low, "authentication expired") ||
 		strings.Contains(low, "token has expired") ||
