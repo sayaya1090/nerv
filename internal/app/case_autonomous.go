@@ -2513,10 +2513,10 @@ func (s *Service) pauseForCaseTime(ctx context.Context, c *caseflow.Case, seat, 
 		Headline:         fmt.Sprintf("케이스 %s 실행 시간 예산 소진", c.ID),
 		BlockingImpact:   "시간을 연장하면 기존 담당 세션에서 작업을 재개합니다",
 		TriedAndEvidence: []string{fmt.Sprintf("누적 사용 %d분 / 승인된 시간 %d분", fresh.Appetite.SpentMinutes+spent, fresh.Appetite.MaxMinutes)},
-		Options:          []caseflow.DecisionOption{{OptionID: "extend_15m", Label: "시간 예산 15분 연장 후 재개", ExpectedOutcome: "연장된 시간으로 작업을 이어갑니다", Risk: "추가 실행 시간 사용"}},
-		ApproveOptions:   []string{"extend_15m"},
+		Options:          budgetExtensionDecisionOptions(),
+		ApproveOptions:   budgetExtensionApproveOptions(),
 		SystemActions:    []string{"defer", "abort_case"},
-		Recommendation:   "extend_15m",
+		Recommendation:   "extend_60m",
 	}
 	card, _ := json.Marshal(decision)
 	move, _ := json.Marshal(hillMovedPayload{From: fresh.State, To: caseflow.BlockedOnDecision, ResumeTarget: caseflow.Coordinating, SpentMinutes: spent, AssignedSeat: seat, AssignedSession: session, Reason: errCaseTimeExhausted.Error()})

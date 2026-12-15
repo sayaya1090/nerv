@@ -9603,6 +9603,44 @@ details.nerv-details-opening[open] > :not(summary) {
   }
 }
 
+/* CASE-242: Long-running case time budget presets & proactive extension bar */
+.case-budget-field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.case-budget-presets,
+.case-budget-extend-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.case-budget-extend-bar {
+  margin-top: 6px;
+}
+.case-budget-extend-label {
+  font-size: 12px;
+  color: var(--muted);
+  margin-right: 2px;
+}
+.case-budget-preset-btn {
+  appearance: none;
+  border: 1px solid var(--border);
+  background: var(--surface-2, rgba(255, 255, 255, 0.04));
+  color: var(--text);
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+.case-budget-preset-btn:hover {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
 /* CASE-244: Issue triage card body excerpt preview & inline handling chips */
 .issue-triage-excerpt-wrap {
   display: flex;

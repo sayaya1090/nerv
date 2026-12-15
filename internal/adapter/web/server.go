@@ -490,6 +490,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/cases", s.handleCreateCase)
 	s.mux.HandleFunc("POST /api/cases/archive-completed", s.handleArchiveCompletedCases)
 	s.mux.HandleFunc("POST /api/cases/{caseID}/archive", s.handleArchiveCase)
+	s.mux.HandleFunc("POST /api/cases/{caseID}/extend-budget", s.handleExtendCaseBudget)
 	s.mux.HandleFunc("POST /api/cases/{caseID}/workspace", s.handleAssignCaseWorkspace)
 	s.mux.HandleFunc("POST /api/cases/{caseID}/protected-paths/request", s.handleRequestProtectedPaths)
 	s.mux.HandleFunc("POST /api/cases/{caseID}/solve", s.handleSolveCase)
@@ -991,7 +992,7 @@ func (s *Server) handleResolveDecision(w http.ResponseWriter, r *http.Request) {
 	shouldDispatch := req.Option == "custom_directive" ||
 		(card.Kind == caseflow.KindCasePropose && req.Option == "admit_case") ||
 		(card.Kind == caseflow.KindRetriesExhausted && req.Option == "retry_autonomous") ||
-		(card.Kind == caseflow.KindBudgetTripped && card.RefID == "autonomous_time" && req.Option == "extend_15m") ||
+		(card.Kind == caseflow.KindBudgetTripped && card.RefID == "autonomous_time" && isBudgetExtendOption(req.Option)) ||
 		(card.Kind == caseflow.KindProtectedPaths && card.IsApprovalOption(req.Option)) ||
 		(card.Kind == caseflow.KindAgentClarify && (req.Option == "resume_autonomous" || (strings.HasPrefix(req.Option, "answer_") && card.NativeQuestion != nil && (card.NativeQuestion.NextTurn || !wasLiveQuestion))))
 	if shouldDispatch {
