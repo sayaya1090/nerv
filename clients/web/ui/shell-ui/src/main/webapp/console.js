@@ -6620,6 +6620,144 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     };
   }
 
+  function parseCompactTok(raw) {
+    const m = /^(\d+(?:\.\d+)?)([kKmM])?$/.exec(String(raw || "").trim());
+    if (!m) return 0;
+    const n = parseFloat(m[1]);
+    if (!Number.isFinite(n) || n <= 0) return 0;
+    const u = (m[2] || "").toLowerCase();
+    if (u === "m") return Math.round(n * 1000000);
+    if (u === "k") return Math.round(n * 1000);
+    return Math.round(n);
+  }
+
+  function resolveCompactionContextLimit(seatId) {
+    const seat = (typeof dockSeats !== "undefined" && Array.isArray(dockSeats))
+      ? dockSeats.find(s => s && s.seat_id === seatId)
+      : null;
+    const explicit = Number(seat?.context_tokens || seat?.context_window || 0);
+    if (explicit > 0) return explicit;
+    const model = String(seat?.model || "").toLowerCase();
+    if (!model) return 0;
+    if (model.includes("gemini")) return 1000000;
+    if (model.includes("claude") || model.includes("gpt-5") || model.includes("codex") || model.includes("o3") || model.includes("o4")) return 200000;
+    if (model.includes("gpt-4") || model.includes("qwen") || model.includes("deepseek")) return 128000;
+    return 0;
+  }
+
+  function renderDockCompactionCard(active, detail, seatId) {
+    const row = document.createElement("div");
+    row.className = "dock-compaction-row" + (active ? " is-active" : " is-done");
+    const head = document.createElement("div");
+    head.className = "dock-compaction-head";
+    const title = document.createElement("span");
+    title.className = "dock-compaction-title";
+    if (active) {
+      const dot = document.createElement("span");
+      dot.className = "dock-compaction-dot";
+      title.append(dot);
+    }
+    const labelText = active
+      ? t("dock.compacting", "컨텍스트 압축 중")
+      : t("dock.compacted", "컨텍스트 압축 완료");
+    title.append(document.createTextNode(active ? labelText : "✓ " + labelText));
+    head.append(title);
+
+    const cleanDetail = String(detail || "").trim();
+    if (active) {
+      const pm = /part\s+(\d+)\/(\d+)/i.exec(cleanDetail);
+      const cm = /(\d+)\s*chars/i.exec(cleanDetail);
+      const em = /(\d+)s\b/i.exec(cleanDetail);
+      const metaParts = [];
+      let pct = 0;
+      if (pm) {
+        const part = Math.max(1, parseInt(pm[1], 10) || 1);
+        const total = Math.max(part, parseInt(pm[2], 10) || part);
+        pct = Math.max(8, Math.min(100, Math.round((part / total) * 100)));
+        metaParts.push(`${part}/${total}`);
+      }
+      if (cm) metaParts.push(t("dock.compaction_chars", "{n}자", {n: Number(cm[1]).toLocaleString()}));
+      if (em) metaParts.push(`${em[1]}s`);
+      const meta = document.createElement("span");
+      meta.className = "dock-compaction-meta";
+      meta.textContent = metaParts.length > 0 ? metaParts.join(" · ") : cleanDetail;
+      if (meta.textContent) head.append(meta);
+      row.append(head);
+
+      const prog = document.createElement("div");
+      prog.className = "dock-compaction-progress" + (pct > 0 ? "" : " is-indeterminate");
+      const fill = document.createElement("div");
+      fill.className = "dock-compaction-progress-fill";
+      if (pct > 0) fill.style.width = `${pct}%`;
+      prog.append(fill);
+      row.append(prog);
+      return row;
+    }
+
+    const dm = /(\d+(?:\.\d+)?[kKmM]?)\s*(?:→|->)\s*(\d+(?:\.\d+)?[kKmM]?)(?:\s*\((-?\d+%)\))?/.exec(cleanDetail);
+    if (dm) {
+      const beforeTok = parseCompactTok(dm[1]);
+      const afterTok = parseCompactTok(dm[2]);
+      const pctBadge = dm[3] || (beforeTok > 0 && afterTok > 0 && beforeTok > afterTok
+        ? `-${Math.round(((beforeTok - afterTok) / beforeTok) * 100)}%`
+        : "");
+      if (pctBadge) {
+        const delta = document.createElement("span");
+        delta.className = "dock-compaction-delta";
+        delta.textContent = pctBadge;
+        head.append(delta);
+      }
+      row.append(head);
+
+      if (beforeTok > 0 && afterTok > 0) {
+        const limit = resolveCompactionContextLimit(seatId);
+        const hasWindow = limit >= beforeTok;
+        const denom = hasWindow ? limit : Math.max(beforeTok, afterTok);
+        const beforePct = Math.max(2, Math.min(100, Math.round((beforeTok / denom) * 100)));
+        const afterPct = Math.max(2, Math.min(100, Math.round((afterTok / denom) * 100)));
+
+        const meter = document.createElement("div");
+        meter.className = "dock-compaction-meter";
+        const track = document.createElement("div");
+        track.className = "dock-compaction-track";
+        const bBar = document.createElement("div");
+        bBar.className = "dock-compaction-before";
+        bBar.style.width = `${beforePct}%`;
+        const aBar = document.createElement("div");
+        aBar.className = "dock-compaction-after";
+        aBar.style.width = `${afterPct}%`;
+        track.append(bBar, aBar);
+
+        const labels = document.createElement("div");
+        labels.className = "dock-compaction-meter-labels";
+        const left = document.createElement("span");
+        const beforeStrong = document.createElement("strong");
+        beforeStrong.textContent = hasWindow ? `${dm[1]} (${beforePct}%)` : dm[1];
+        const afterStrong = document.createElement("strong");
+        afterStrong.textContent = hasWindow ? `${dm[2]} (${afterPct}%)` : dm[2];
+        left.append(document.createTextNode("Before "), beforeStrong, document.createTextNode(" → After "), afterStrong);
+        labels.append(left);
+        if (hasWindow) {
+          const right = document.createElement("span");
+          right.textContent = `Window ${fmtCompactTok(limit)}`;
+          labels.append(right);
+        }
+        meter.append(track, labels);
+        row.append(meter);
+      }
+      return row;
+    }
+
+    if (cleanDetail) {
+      const meta = document.createElement("span");
+      meta.className = "dock-compaction-meta";
+      meta.textContent = cleanDetail;
+      head.append(meta);
+    }
+    row.append(head);
+    return row;
+  }
+
   function buildDockMessageNode(msg) {
     const item = document.createElement("div");
     item.className = `dock-msg ${msg.role}${msg.pending ? " pending" : ""}${msg.error ? " error" : ""}${(msg.status === "cancelled" || msg.status === "interrupted") ? " cancelled" : ""}`;
@@ -6694,8 +6832,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           const compactBadge = document.createElement("span");
           compactBadge.className = "dock-compacting-badge";
           const compactLabel = t("dock.compacting", "컨텍스트 압축 중");
-          compactBadge.textContent = msg.compactionNote
-            ? "↯ " + compactLabel + " · " + msg.compactionNote
+          const partMatch = /part\s+(\d+\/\d+)/i.exec(msg.compactionNote || "");
+          compactBadge.textContent = partMatch
+            ? "↯ " + compactLabel + " " + partMatch[1]
             : "↯ " + compactLabel;
           if (msg.compactionNote) compactBadge.title = msg.compactionNote;
           head.append(compactBadge);
@@ -6841,13 +6980,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           } else if (blk.kind === "tool") {
             appendToolCallsBlock(item, blk.lines);
           } else if (blk.kind === "compaction") {
-            const row = document.createElement("div");
-            row.className = "dock-compaction-row" + (blk.active ? " is-active" : "");
-            const label = blk.active
-              ? t("dock.compacting", "컨텍스트 압축 중")
-              : t("dock.compacted", "컨텍스트 압축 완료");
-            row.textContent = blk.detail ? `↯ ${label} (${blk.detail})` : `↯ ${label}`;
-            item.append(row);
+            item.append(renderDockCompactionCard(blk.active, blk.detail || "", dockSeatId));
           } else if (blk.kind === "subagent") {
             const row = document.createElement("div");
             const st = blk.status === "fail" ? "fail" : (blk.status === "done" ? "done" : "running");
