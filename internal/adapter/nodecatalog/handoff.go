@@ -243,16 +243,91 @@ func (c *Catalog) watchReceipt(w http.ResponseWriter, r *http.Request, p Peer) {
 	writeReceipt(w, job)
 }
 
-func (c *Catalog) Collect(ctx context.Context, node string, task port.RemoteRequest) (string, bool, error) {
-	var p Peer
-	for _, peer := range c.config.Peers {
-		if peer.SendHandoffs && strings.EqualFold(peer.CertSHA256, task.Fingerprint) && peer.ID == node && peer.Zone == task.Zone && peer.Project == task.Project {
-			p = peer
-			break
+func (c *Catalog) findHandoffPeer(node string, task port.RemoteRequest) (Peer, error) {
+	c.mu.RLock()
+	peers := append([]Peer(nil), c.config.Peers...)
+	c.mu.RUnlock()
+	var matchedID bool
+	for _, peer := range peers {
+		if peer.ID != node {
+			continue
 		}
+		matchedID = true
+		if !peer.SendHandoffs {
+			return Peer{}, fmt.Errorf("remote peer %s has send_handoffs disabled", node)
+		}
+		if peer.Zone != task.Zone || peer.Project != task.Project {
+			continue
+		}
+		if task.Fingerprint != "" && !strings.EqualFold(peer.CertSHA256, task.Fingerprint) {
+			continue
+		}
+		return peer, nil
 	}
-	if p.ID == "" {
-		return "", false, errors.New("remote peer is no longer paired for this scope")
+	if matchedID {
+		return Peer{}, fmt.Errorf("remote peer %s is not paired for zone=%s scope=%s", node, task.Zone, task.Project)
+	}
+	return Peer{}, fmt.Errorf("remote peer %s is no longer paired for this scope", node)
+}
+
+// Submit synchronously sends the handoff request to the remote node and verifies
+// that it was accepted (e.g., pending in remote inbox) before returning.
+func (c *Catalog) Submit(ctx context.Context, node string, task port.RemoteRequest) (port.RemoteSubmitResult, error) {
+	p, err := c.findHandoffPeer(node, task)
+	if err != nil {
+		return port.RemoteSubmitResult{}, err
+	}
+	client, tr := c.peerClient(p)
+	defer tr.CloseIdleConnections()
+	client.Timeout = 15 * time.Second
+	if res, fallback, err := c.submitA2A(ctx, client, p, task); !fallback {
+		return res, err
+	}
+	data, err := json.Marshal(task)
+	if err != nil {
+		return port.RemoteSubmitResult{}, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.URL+handoffRoute, bytes.NewReader(data))
+	if err != nil {
+		return port.RemoteSubmitResult{}, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := client.Do(req)
+	if err != nil {
+		return port.RemoteSubmitResult{}, fmt.Errorf("failed to reach remote node %s (%s): %w", p.ID, p.URL, err)
+	}
+	b, e := io.ReadAll(io.LimitReader(resp.Body, 2*maxBody+1))
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		detail := strings.TrimSpace(string(b))
+		if len(detail) > 256 {
+			detail = detail[:256]
+		}
+		if detail != "" {
+			return port.RemoteSubmitResult{}, fmt.Errorf("remote node %s refused handoff (HTTP %d: %s)", p.ID, resp.StatusCode, detail)
+		}
+		return port.RemoteSubmitResult{}, fmt.Errorf("remote node %s refused handoff (HTTP %d)", p.ID, resp.StatusCode)
+	}
+	var reply Receipt
+	if e != nil || len(b) > 2*maxBody || decode(b, &reply) != nil {
+		return port.RemoteSubmitResult{}, errors.New("invalid remote receipt")
+	}
+	switch reply.Status {
+	case "returned":
+		return port.RemoteSubmitResult{Status: "returned", Result: reply.Result}, nil
+	case "pending", "running", "review":
+		return port.RemoteSubmitResult{Status: reply.Status}, nil
+	case "rejected", "expired", "uncertain", "failed":
+		return port.RemoteSubmitResult{Status: reply.Status, Failed: true}, fmt.Errorf("remote node %s handoff %s", p.ID, reply.Status)
+	default:
+		return port.RemoteSubmitResult{}, errors.New("unknown remote state")
+	}
+}
+
+func (c *Catalog) Collect(ctx context.Context, node string, task port.RemoteRequest) (string, bool, error) {
+	p, err := c.findHandoffPeer(node, task)
+	if err != nil {
+		return "", false, err
 	}
 	client, tr := c.peerClient(p)
 	defer tr.CloseIdleConnections()

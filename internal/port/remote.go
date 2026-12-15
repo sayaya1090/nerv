@@ -24,3 +24,17 @@ type RemotePeers interface {
 	RemoteSeats(zone.Zone, string) []RemoteSeat
 	Collect(context.Context, string, RemoteRequest) (string, bool, error)
 }
+
+// RemoteSubmitResult reports the immediate receipt from the remote node after
+// synchronously submitting a handoff request.
+type RemoteSubmitResult struct {
+	Status string
+	Result string
+	Failed bool
+}
+
+// RemoteSubmitter is an optional extension of RemotePeers that performs synchronous
+// initial handoff submission and receipt verification before background result polling.
+type RemoteSubmitter interface {
+	Submit(ctx context.Context, node string, task RemoteRequest) (RemoteSubmitResult, error)
+}

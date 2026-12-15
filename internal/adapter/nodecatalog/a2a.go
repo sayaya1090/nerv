@@ -337,6 +337,75 @@ func fetchA2A(ctx context.Context, client *http.Client, p Peer) ([]Seat, bool, e
 	return seats, false, nil
 }
 
+func (c *Catalog) submitA2A(ctx context.Context, client *http.Client, p Peer, task port.RemoteRequest) (port.RemoteSubmitResult, bool, error) {
+	params, err := json.Marshal(a2a.MessageSendParams{
+		Message: a2a.Message{
+			Role:      "user",
+			Parts:     []a2a.Part{a2a.TextPart(task.Request)},
+			TaskID:    task.ID,
+			ContextID: task.Parent,
+		},
+		Metadata: map[string]any{"nerv_request": task},
+	})
+	if err != nil {
+		return port.RemoteSubmitResult{}, false, err
+	}
+	rpcReq := a2a.RPCRequest{JSONRPC: "2.0", ID: task.ID, Method: a2a.MethodMessageSend, Params: params}
+	body, _ := json.Marshal(rpcReq)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.URL+a2a.RPCRoute, bytes.NewReader(body))
+	if err != nil {
+		return port.RemoteSubmitResult{}, false, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := client.Do(req)
+	if err != nil {
+		return port.RemoteSubmitResult{}, false, fmt.Errorf("failed to reach remote node %s (%s): %w", p.ID, p.URL, err)
+	}
+	b, e := io.ReadAll(io.LimitReader(resp.Body, 2*maxBody+1))
+	resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return port.RemoteSubmitResult{}, true, nil
+	}
+	if resp.StatusCode != http.StatusOK {
+		detail := strings.TrimSpace(string(b))
+		if len(detail) > 256 {
+			detail = detail[:256]
+		}
+		if detail != "" {
+			return port.RemoteSubmitResult{}, false, fmt.Errorf("remote node %s refused handoff (HTTP %d: %s)", p.ID, resp.StatusCode, detail)
+		}
+		return port.RemoteSubmitResult{}, false, fmt.Errorf("remote node %s refused handoff (HTTP %d)", p.ID, resp.StatusCode)
+	}
+	var rpcResp a2a.RPCResponse
+	if e != nil || len(b) > 2*maxBody || json.Unmarshal(b, &rpcResp) != nil {
+		return port.RemoteSubmitResult{}, false, errors.New("invalid a2a receipt")
+	}
+	if rpcResp.Error != nil {
+		return port.RemoteSubmitResult{}, false, fmt.Errorf("remote node %s rejected handoff: %s", p.ID, rpcResp.Error.Message)
+	}
+	var t a2a.Task
+	if err := json.Unmarshal(rpcResp.Result, &t); err != nil {
+		return port.RemoteSubmitResult{}, false, errors.New("invalid a2a task")
+	}
+	nervStatus, _ := t.Metadata["nerv_status"].(string)
+	switch t.Status.State {
+	case a2a.StateCompleted:
+		return port.RemoteSubmitResult{Status: "returned", Result: a2a.ExtractTaskText(t)}, false, nil
+	case a2a.StateRejected, a2a.StateCanceled, a2a.StateFailed:
+		if nervStatus == "" {
+			nervStatus = string(t.Status.State)
+		}
+		return port.RemoteSubmitResult{Status: nervStatus, Failed: true}, false, fmt.Errorf("remote node %s handoff %s", p.ID, nervStatus)
+	case a2a.StateSubmitted, a2a.StateWorking, a2a.StateInputRequired:
+		if nervStatus == "" {
+			nervStatus = "pending"
+		}
+		return port.RemoteSubmitResult{Status: nervStatus}, false, nil
+	default:
+		return port.RemoteSubmitResult{}, false, errors.New("unknown remote a2a state")
+	}
+}
+
 func (c *Catalog) collectA2A(ctx context.Context, client *http.Client, p Peer, task port.RemoteRequest) (string, bool, bool, error) {
 	var after string
 	for {
