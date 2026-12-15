@@ -18,6 +18,8 @@ import (
 func (s *Server) registerPeerRoutes() {
 	s.mux.HandleFunc("GET /api/peers", s.handleListPeers)
 	s.mux.HandleFunc("POST /api/peers/invite", s.handleCreatePeerInvite)
+	// Note: Standard remote pairing hits POST /api/peers/pair directly on the nodecatalog mTLS HTTPS listener.
+	// This console route is retained for backward compatibility when the web console itself serves HTTPS.
 	s.mux.HandleFunc("POST /api/peers/pair", s.handleAcceptPeerPairing)
 	s.mux.HandleFunc("POST /api/peers/register", s.handleRegisterPeerWithInvite)
 	s.mux.HandleFunc("PUT /api/peers/{peerID}/publish", s.handleUpdatePeerPublish)
