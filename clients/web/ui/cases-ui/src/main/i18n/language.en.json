@@ -335,5 +335,19 @@
   "cases.bulkModeCreateBtn": "Create case immediately",
   "cases.bulkSelectPrompt": "0 selected — check one or more issues above to enable bulk actions.",
   "cases.bulkSelectedPrefix": "Selected ",
-  "cases.bulkSelectedSuffix": " issue(s) — choose an action below."
+  "cases.bulkSelectedSuffix": " issue(s) — choose an action below.",
+  "cases.bulkSelectedLabel": "Selected issues",
+  "cases.bulkClearSelected": "Clear all",
+  "cases.bulkRemoveSelected": "Remove selection: ",
+  "cases.issueSearchLabel": "Search issues",
+  "cases.issueSearchPlaceholder": "Search ID, title, or body...",
+  "cases.issueFilterUnassigned": "Unassigned only",
+  "cases.issueToggleCompact": "Compact view",
+  "cases.issueSelectPage": "Select all on page",
+  "cases.issueUnselectPage": "Clear page selection",
+  "cases.issuePagePrev": "Prev",
+  "cases.issuePageNext": "Next",
+  "cases.issuePageLabel": "Page",
+  "cases.issuePageTotal": "Total ",
+  "cases.issuePageSizeLabel": "Per page"
 }
