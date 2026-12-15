@@ -216,6 +216,30 @@ final class IssueTriagePanel {
                 }
 
                 add(row, "strong", title).className = "issue-triage-title";
+                String issueBody = str(iss, "body").trim();
+                if (!issueBody.isEmpty()) {
+                    boolean needsClamp = issueBody.length() > 180 || issueBody.split("\n", -1).length > 3;
+                    HTMLElement excerptWrap = add(row, "div", "");
+                    excerptWrap.className = "issue-triage-excerpt-wrap";
+                    HTMLElement excerpt = add(excerptWrap, "div", "");
+                    excerpt.className = "issue-triage-excerpt" + (needsClamp ? " is-clamped" : "");
+                    renderMarkdown(excerpt, issueBody);
+                    if (needsClamp) {
+                        HTMLElement toggleBtn = add(excerptWrap, "button", Labels.t("cases.issueExcerptMore", "더 보기"));
+                        toggleBtn.setAttribute("type", "button");
+                        toggleBtn.className = "issue-triage-excerpt-toggle";
+                        toggleBtn.addEventListener("click", evt -> {
+                            boolean clamped = excerpt.classList.contains("is-clamped");
+                            if (clamped) {
+                                excerpt.classList.remove("is-clamped");
+                                toggleBtn.textContent = Labels.t("cases.issueExcerptLess", "접기");
+                            } else {
+                                excerpt.classList.add("is-clamped");
+                                toggleBtn.textContent = Labels.t("cases.issueExcerptMore", "더 보기");
+                            }
+                        });
+                    }
+                }
                 externalLinks(row, values(iss, "external_links"));
 
                 if (!issueComments.isEmpty()) {
@@ -251,24 +275,43 @@ final class IssueTriagePanel {
                     renderMarkdown(noteEl, prefix + resNote);
                 }
 
-                HTMLDetailsElement edit = (HTMLDetailsElement) add(row, "details", "");
-                add(edit, "summary", Labels.t("cases.issueTag.edit", "처리 유형 지정"));
-                HTMLElement choice = add(edit, "md-outlined-select", "");
-                choice.setAttribute("label", Labels.t("cases.issueTag.handling", "처리 유형"));
-                String override = str(iss, "handling_override");
-                host.appendSelectOption(choice, "", Labels.t("cases.issueTag.auto", "자동 분류 사용"), override.isEmpty());
-                for (String type : new String[]{"defect", "environment", "enhancement", "question", "other", "unclassified"}) {
-                    host.appendSelectOption(choice, type, Labels.t("cases.issueTag." + type, type), override.equals(type));
+                String override = str(iss, "handling_override").trim();
+                HTMLElement handlingBar = add(row, "div", "");
+                handlingBar.className = "issue-handling-bar";
+                handlingBar.setAttribute("role", "group");
+                handlingBar.setAttribute("aria-label", Labels.t("cases.issueTag.handling", "처리 유형"));
+                add(handlingBar, "span", Labels.t("cases.issueTag.handling", "처리 유형")).className = "issue-handling-label";
+                HTMLElement handlingChips = add(handlingBar, "div", "");
+                handlingChips.className = "issue-handling-chips";
+                String[][] handlingChoices = new String[][]{
+                        {"", Labels.t("cases.issueTag.autoShort", "자동")},
+                        {"defect", Labels.t("cases.issueTag.defect", "결함 수정")},
+                        {"environment", Labels.t("cases.issueTag.environment", "설치·환경 문제")},
+                        {"enhancement", Labels.t("cases.issueTag.enhancement", "개선 제안")},
+                        {"question", Labels.t("cases.issueTag.question", "질문·사용법")},
+                        {"other", Labels.t("cases.issueTag.other", "기타")},
+                        {"unclassified", Labels.t("cases.issueTag.unclassified", "미분류")}
+                };
+                for (String[] choiceOpt : handlingChoices) {
+                    final String val = choiceOpt[0];
+                    boolean active = override.equals(val);
+                    HTMLElement chip = add(handlingChips, "button", choiceOpt[1]);
+                    chip.setAttribute("type", "button");
+                    chip.setAttribute("data-handling", val);
+                    chip.setAttribute("aria-pressed", active ? "true" : "false");
+                    chip.className = "issue-handling-chip" + (active ? " is-active" : "");
+                    chip.addEventListener("click", evt -> {
+                        if (override.equals(val)) return;
+                        host.triageOpen = true;
+                        JSONObject body = new JSONObject();
+                        body.put("mode", new JSONString("set_handling"));
+                        body.put("handling", new JSONString(val));
+                        JSONArray ids = new JSONArray();
+                        ids.set(0, new JSONString(iid));
+                        body.put("issue_ids", ids);
+                        Host.triageIssues(body.toString());
+                    });
                 }
-                choice.addEventListener("change", evt -> {
-                    JSONObject body = new JSONObject();
-                    body.put("mode", new JSONString("set_handling"));
-                    body.put("handling", new JSONString(fieldValue(choice)));
-                    JSONArray ids = new JSONArray();
-                    ids.set(0, new JSONString(iid));
-                    body.put("issue_ids", ids);
-                    Host.triageIssues(body.toString());
-                });
                 if (!finalized) {
                     HTMLDetailsElement closeBox = (HTMLDetailsElement) DomGlobal.document.createElement("details");
                     closeBox.className = "inquiry-box close-issue-box";

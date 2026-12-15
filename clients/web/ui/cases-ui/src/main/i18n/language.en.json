@@ -320,5 +320,8 @@
   "cases.budgetExtend30m": "+30m",
   "cases.budgetExtend1h": "+1h",
   "cases.budgetExtend3h": "+3h",
-  "cases.budgetExtend6h": "+6h"
+  "cases.budgetExtend6h": "+6h",
+  "cases.issueTag.autoShort": "Auto",
+  "cases.issueExcerptMore": "Show more",
+  "cases.issueExcerptLess": "Show less"
 }

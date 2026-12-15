@@ -9640,6 +9640,89 @@ details.nerv-details-opening[open] > :not(summary) {
   border-color: var(--accent);
   background: color-mix(in srgb, var(--accent) 14%, transparent);
 }
+
+/* CASE-244: Issue triage card body excerpt preview & inline handling chips */
+.issue-triage-excerpt-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  margin-top: 4px;
+}
+.issue-triage-excerpt {
+  width: 100%;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--muted);
+  position: relative;
+}
+.issue-triage-excerpt p:first-child {
+  margin-top: 0;
+}
+.issue-triage-excerpt p:last-child {
+  margin-bottom: 0;
+}
+.issue-triage-excerpt.is-clamped {
+  max-height: calc(1.5em * 3 + 4px);
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(180deg, #000 58%, transparent 100%);
+  mask-image: linear-gradient(180deg, #000 58%, transparent 100%);
+}
+.issue-triage-excerpt-toggle {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 500;
+  padding: 2px 0;
+  cursor: pointer;
+}
+.issue-triage-excerpt-toggle:hover {
+  text-decoration: underline;
+}
+.issue-handling-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--border);
+}
+.issue-handling-label {
+  font-size: 12px;
+  color: var(--muted);
+  font-weight: 500;
+  margin-right: 2px;
+}
+.issue-handling-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.issue-handling-chip {
+  appearance: none;
+  border: 1px solid var(--border);
+  background: var(--surface-2, rgba(255, 255, 255, 0.04));
+  color: var(--muted);
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+.issue-handling-chip:hover {
+  border-color: var(--accent);
+  color: var(--text);
+}
+.issue-handling-chip.is-active {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--text);
+  font-weight: 600;
+}
 /* Persistent Agent Copilot Dock */
 .agent-dock {
   position: fixed;
