@@ -200,6 +200,7 @@ final class IssueTriagePanel {
                     add(head, "small", Labels.t("cases.issueCommentsBadge", "댓글 ") + issueComments.size() + Labels.t("cases.s005", "건"))
                             .setAttribute("data-tone", "neutral");
                 }
+                externalLinks(head, values(iss, "external_links"));
                 if (!finalized) {
                     HTMLElement quickDel = add(head, "md-text-button", Labels.t("cases.quickDismissIssue", "제거"));
                     quickDel.className = "quick-close-issue-btn";
@@ -218,7 +219,7 @@ final class IssueTriagePanel {
                 add(row, "strong", title).className = "issue-triage-title";
                 String issueBody = str(iss, "body").trim();
                 if (!issueBody.isEmpty()) {
-                    boolean needsClamp = issueBody.length() > 180 || issueBody.split("\n", -1).length > 3;
+                    boolean needsClamp = issueBody.length() > 320 || issueBody.split("\n", -1).length > 5;
                     HTMLElement excerptWrap = add(row, "div", "");
                     excerptWrap.className = "issue-triage-excerpt-wrap";
                     HTMLElement excerpt = add(excerptWrap, "div", "");
@@ -240,7 +241,6 @@ final class IssueTriagePanel {
                         });
                     }
                 }
-                externalLinks(row, values(iss, "external_links"));
 
                 if (!issueComments.isEmpty()) {
                     HTMLDetailsElement commentsBox = (HTMLDetailsElement) add(row, "details", "");
@@ -314,16 +314,19 @@ final class IssueTriagePanel {
                 }
                 if (!finalized) {
                     HTMLDetailsElement closeBox = (HTMLDetailsElement) DomGlobal.document.createElement("details");
-                    closeBox.className = "inquiry-box close-issue-box";
+                    closeBox.className = "close-issue-box";
                     closeBox.setAttribute("data-close-issue", iid);
 
                     HTMLElement cSum = add(closeBox, "summary", "");
-                    cSum.className = "form-summary";
+                    cSum.className = "close-issue-summary";
                     Icons.inline(cSum, Icons.CIRCLE_CHECK);
                     add(cSum, "span", Labels.t("cases.s112", "에이전트 댓글 작성 및 이슈 종결"));
 
-                    HTMLElement cGrid = add(closeBox, "div", "");
-                    cGrid.className = "form-grid";
+                    HTMLElement cBody = add(closeBox, "div", "");
+                    cBody.className = "close-issue-body";
+
+                    HTMLElement cGrid = add(cBody, "div", "");
+                    cGrid.className = "form-grid close-issue-grid";
 
                     HTMLElement seatSelect = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
                     seatSelect.className = "close-issue-seat issue-close-seat";
@@ -358,10 +361,13 @@ final class IssueTriagePanel {
                     commentInput.classList.add("close-issue-comment");
                     commentInput.classList.add("issue-close-comment");
 
+                    HTMLElement cFooter = add(cBody, "div", "");
+                    cFooter.className = "close-issue-footer";
+
                     final HTMLElement pushExtCb;
                     if (!extRef.isEmpty()) {
-                        HTMLElement swRow = add(closeBox, "label", "");
-                        swRow.className = "switch-row";
+                        HTMLElement swRow = add(cFooter, "label", "");
+                        swRow.className = "switch-row close-issue-ext-toggle";
                         pushExtCb = add(swRow, "md-checkbox", "");
                         pushExtCb.className = "issue-triage-cb close-issue-push-ext";
                         setChecked(pushExtCb, hasAnyConnector);
@@ -370,8 +376,8 @@ final class IssueTriagePanel {
                         pushExtCb = null;
                     }
 
-                    HTMLElement cAct = add(closeBox, "div", "");
-                    cAct.className = "form-actions";
+                    HTMLElement cAct = add(cFooter, "div", "");
+                    cAct.className = "form-actions close-issue-actions";
                     HTMLElement closeBtn = actionWithIcon(cAct, Labels.t("cases.s121", "댓글 작성 및 이슈 닫기"), () -> {
                         JSONObject body = new JSONObject();
                         String chosenSeat = fieldValue(seatSelect).trim();
