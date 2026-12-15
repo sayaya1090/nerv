@@ -1074,6 +1074,25 @@ func (d *CLIDelegate) runProcessInternal(
 			}
 			if usesAgyPlugin {
 				childEnv, extraRedactSecret = StageMagiAntigravityWrapper(ctx, sandboxHome, readOnly, !d.cfg.DisableOSSandbox, childEnv)
+				if len(resident) > 0 && resident[0] != nil {
+					sbHome := sandboxHome
+					ro := readOnly
+					var oauthMu sync.Mutex
+					lastRefreshed := time.Now()
+					resident[0].refreshOAuth = func(rctx context.Context) {
+						oauthMu.Lock()
+						due := time.Since(lastRefreshed) >= magiAntigravityOAuthRefreshInterval
+						oauthMu.Unlock()
+						if !due {
+							return
+						}
+						if _, rErr := refreshMagiAntigravityOAuthFunc(rctx, sbHome, ro); rErr == nil {
+							oauthMu.Lock()
+							lastRefreshed = time.Now()
+							oauthMu.Unlock()
+						}
+					}
+				}
 			}
 		}
 	}

@@ -1245,6 +1245,31 @@ func MagiUsesAntigravityProvider(argv []string) bool {
 	return false
 }
 
+var (
+	magiAntigravityOAuthRefreshInterval = 15 * time.Minute
+	refreshMagiAntigravityOAuthFunc     = RefreshMagiAntigravityOAuth
+)
+
+// RefreshMagiAntigravityOAuth refreshes the ephemeral Antigravity OAuth settings file
+// inside `sandboxHome` so a long-lived resident `magi` daemon's `agy` wrapper reads a fresh token.
+func RefreshMagiAntigravityOAuth(ctx context.Context, sandboxHome string, readOnly bool) (string, error) {
+	if strings.TrimSpace(sandboxHome) == "" {
+		return "", nil
+	}
+	agyEP := zone.EndpointProfile{
+		Name:              "native-gemini-oauth",
+		Zone:              zone.Secure,
+		BaseURL:           "https://daily-cloudcode-pa.googleapis.com",
+		AuthMode:          zone.AuthModeGeminiOAuth,
+		ApprovedForSecure: true,
+	}
+	accessTok, _, err := stageEphemeralAntigravityOAuthWithMode(ctx, sandboxHome, agyEP, false, readOnly, nil)
+	if err != nil {
+		accessTok, _, err = stageEphemeralAntigravityOAuthWithMode(ctx, sandboxHome, agyEP, false, readOnly, nil)
+	}
+	return accessTok, err
+}
+
 // StageMagiAntigravityWrapper stages a short-lived CloudCode OAuth token and a sandbox-friendly `agy` wrapper
 // script on `PATH` inside `sandboxHome` when a `magi` Seat explicitly selects the `antigravity` provider plugin.
 func StageMagiAntigravityWrapper(
