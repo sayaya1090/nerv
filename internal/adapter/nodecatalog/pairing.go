@@ -386,6 +386,60 @@ func (c *Catalog) PairWithRemote(ctx context.Context, bundle PairingInviteBundle
 	return peer, nil
 }
 
+const pairingRoute = "/api/peers/pair"
+
+// TLSConfig returns a clone of the node catalog's mTLS configuration.
+func (c *Catalog) TLSConfig() *tls.Config {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if c.tls == nil {
+		return nil
+	}
+	return c.tls.Clone()
+}
+
+// servePairing handles POST /api/peers/pair directly on the nodecatalog mTLS HTTPS listener,
+// eliminating the need for an extra HTTPS reverse proxy in front of the HTTP web console.
+// The registering node's verified mTLS client certificate fingerprint must match req.CertSHA256.
+func (c *Catalog) servePairing(w http.ResponseWriter, r *http.Request, clientCertPin string) {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, 32*1024))
+	if err != nil {
+		http.Error(w, "invalid request body", http.StatusBadRequest)
+		return
+	}
+	var req PairingRequest
+	if err := decode(body, &req); err != nil {
+		http.Error(w, "invalid pairing payload", http.StatusBadRequest)
+		return
+	}
+	if !strings.EqualFold(strings.TrimSpace(req.CertSHA256), clientCertPin) {
+		http.Error(w, "client certificate fingerprint mismatch", http.StatusForbidden)
+		return
+	}
+	peer, err := c.AcceptPairing(req, time.Now().UTC())
+	if err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, ErrPairingTokenInvalid) || errors.Is(err, ErrPairingTokenExpired) {
+			status = http.StatusForbidden
+		}
+		http.Error(w, err.Error(), status)
+		return
+	}
+	nodeID, _, _ := c.LocalInfo()
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"paired":     true,
+		"peer":       peer,
+		"local_node": nodeID,
+	})
+}
+
 func validatePeerURL(raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {

@@ -181,8 +181,13 @@ func (c *Catalog) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "forbidden", 403)
 		return
 	}
+	clientCertPin := fingerprint(r.TLS.VerifiedChains[0][0])
+	if r.URL.Path == pairingRoute {
+		c.servePairing(w, r, clientCertPin)
+		return
+	}
 	c.mu.RLock()
-	p, ok := c.byCert[fingerprint(r.TLS.VerifiedChains[0][0])]
+	p, ok := c.byCert[clientCertPin]
 	c.mu.RUnlock()
 	if !ok {
 		http.Error(w, "forbidden", 403)
