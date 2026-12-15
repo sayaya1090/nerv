@@ -1177,7 +1177,7 @@ func (s *Service) ExtendCaseBudget(ctx context.Context, caseID string, addMinute
 		ExtendMinutes: addMinutes,
 		Reason:        fmt.Sprintf("시간 예산 +%d분 사전 연장", addMinutes),
 	})
-	var expectedSeq uint64
+	var expectedSeq int64
 	if len(evs) > 0 {
 		expectedSeq = evs[len(evs)-1].Seq
 	}
