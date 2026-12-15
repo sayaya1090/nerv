@@ -114,6 +114,7 @@ final class ReleasePipelineGraph {
             }
         }
 
+        Set<String> seenEdges = new LinkedHashSet<>();
         for (JSONObject fb : feedbacks) {
             String rawFid = str(fb, "feedback_id");
             String linkedIss = str(fb, "linked_issue_id");
@@ -144,7 +145,7 @@ final class ReleasePipelineGraph {
             ).withChips(fbChips));
             knownNodes.put(fid, true);
             if (!linkedIss.isEmpty()) {
-                edges.add(new FlowGraph.Edge(fid, "iss:" + linkedIss, tainted ? "dashed" : "normal", ""));
+                addUniqueEdge(edges, seenEdges, fid, "iss:" + linkedIss, tainted ? "dashed" : "normal", "");
             }
         }
 
@@ -221,7 +222,7 @@ final class ReleasePipelineGraph {
 
             for (JSONValue fref : values(iss, "feedback_ids")) {
                 if (fref.isString() != null) {
-                    edges.add(new FlowGraph.Edge("fb:" + fref.isString().stringValue(), nid, tainted ? "dashed" : "normal", ""));
+                    addUniqueEdge(edges, seenEdges, "fb:" + fref.isString().stringValue(), nid, tainted ? "dashed" : "normal", "");
                 }
             }
             String activeCase = str(iss, "active_case_id");
@@ -230,12 +231,12 @@ final class ReleasePipelineGraph {
             boolean relHidden = !targetRel.isEmpty() && archivedRelIds.contains(targetRel);
             if (!activeCase.isEmpty() && !caseHidden) {
                 ensureCaseNode(activeCase, caseById, placedCases, knownNodes, nodes);
-                edges.add(new FlowGraph.Edge(nid, "case:" + activeCase, "active", ""));
+                addUniqueEdge(edges, seenEdges, nid, "case:" + activeCase, "active", "");
                 if (!targetRel.isEmpty() && !relHidden) {
-                    edges.add(new FlowGraph.Edge("case:" + activeCase, "rel:" + targetRel, "active", ""));
+                    addUniqueEdge(edges, seenEdges, "case:" + activeCase, "rel:" + targetRel, "active", "");
                 }
             } else if (!targetRel.isEmpty() && !relHidden) {
-                edges.add(new FlowGraph.Edge(nid, "rel:" + targetRel, "normal", ""));
+                addUniqueEdge(edges, seenEdges, nid, "rel:" + targetRel, "normal", "");
             }
         }
 
@@ -273,13 +274,13 @@ final class ReleasePipelineGraph {
                 String cid = cref.isString().stringValue();
                 if (archivedCaseIds.contains(cid)) continue;
                 ensureCaseNode(cid, caseById, placedCases, knownNodes, nodes);
-                edges.add(new FlowGraph.Edge("case:" + cid, nid, "active", ""));
+                addUniqueEdge(edges, seenEdges, "case:" + cid, nid, "active", "");
             }
             for (JSONValue iref : values(r, "included_issues")) {
                 if (iref.isString() == null) continue;
                 String iid = iref.isString().stringValue();
                 if (knownNodes.containsKey("iss:" + iid)) {
-                    edges.add(new FlowGraph.Edge("iss:" + iid, nid, "normal", ""));
+                    addUniqueEdge(edges, seenEdges, "iss:" + iid, nid, "normal", "");
                 }
             }
         }
@@ -1198,5 +1199,10 @@ final class ReleasePipelineGraph {
         canvas.insertBefore(svg, canvas.firstChild);
     }
 
-
+    private static void addUniqueEdge(List<FlowGraph.Edge> edges, Set<String> seenEdges, String from, String to, String style, String label) {
+        if (from == null || from.isEmpty() || to == null || to.isEmpty() || from.equals(to)) return;
+        if (seenEdges.add(from + "->" + to)) {
+            edges.add(new FlowGraph.Edge(from, to, style, label));
+        }
+    }
 }

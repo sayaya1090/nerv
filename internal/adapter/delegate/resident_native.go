@@ -94,10 +94,25 @@ func (d *CLIDelegate) nativeTurns(w *consultWorker, exited <-chan struct{}, run 
 			if w.refreshOAuth != nil {
 				w.refreshOAuth(ctx)
 			}
+			if w.syncCreds != nil {
+				w.syncCreds(w.forceCredSync.Swap(false))
+			}
+			origOutput := t.output
+			t.output = func(line string) {
+				if isNativeHarnessAuthFailureText(line) {
+					w.forceCredSync.Store(true)
+				}
+				if origOutput != nil {
+					origOutput(line)
+				}
+			}
 			if w.setState != nil {
 				w.setState("working")
 			}
 			out, err := run(ctx, t)
+			if (err != nil && isNativeHarnessAuthFailureText(err.Error())) || isNativeHarnessAuthFailureText(out.Text) {
+				w.forceCredSync.Store(true)
+			}
 			if w.setState != nil {
 				w.setState("idle")
 			}

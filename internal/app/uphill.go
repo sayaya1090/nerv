@@ -245,12 +245,10 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 			Headline:         fmt.Sprintf("케이스 %s 오르막 조사 예산(Appetite) 100%% 소진", c.ID),
 			BlockingImpact:   "서킷 브레이커 발동 — 관리자 연장 또는 중단 결정 대기",
 			TriedAndEvidence: []string{fmt.Sprintf("누적 소요 %d/%d분", c.Appetite.SpentMinutes, c.Appetite.MaxMinutes)},
-			Options: []caseflow.DecisionOption{
-				{OptionID: "extend_15m", Label: "(권장) 15분 예산 연장 후 조사 재개", ExpectedOutcome: "직전 오르막 단계 복귀", Risk: "추가 시간 소모"},
-			},
-			ApproveOptions: []string{"extend_15m"},
+			Options:        budgetExtensionDecisionOptions(),
+			ApproveOptions: budgetExtensionApproveOptions(),
 			SystemActions:  []string{"defer", "abort_case"},
-			Recommendation: "extend_15m",
+			Recommendation: "extend_60m",
 		}
 		decBytes, _ := json.Marshal(dec)
 		_, _ = s.store.AppendCase(ctx, c.ID, ledger.Event{

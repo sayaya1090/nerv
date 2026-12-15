@@ -13,6 +13,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Queue;
@@ -135,7 +136,7 @@ public final class FlowGraph {
             String svgClass,
             String[] colHeaders,
             List<Node> nodes,
-            List<Edge> edges
+            List<Edge> rawEdges
     ) {
         HTMLElement panel = View.add(parent, "section", "");
         panel.className = "stage-graph".equals(svgClass) ? "flow-panel case-stage-panel" : "flow-panel";
@@ -162,6 +163,17 @@ public final class FlowGraph {
         for (Node n : nodes) {
             if (!n.id.isEmpty() && !byId.containsKey(n.id)) {
                 byId.put(n.id, n);
+            }
+        }
+
+        final List<Edge> edges = new ArrayList<>();
+        Set<String> seenEdgeKeys = new LinkedHashSet<>();
+        if (rawEdges != null) {
+            for (Edge e : rawEdges) {
+                if (e == null || e.fromId.isEmpty() || e.toId.isEmpty() || e.fromId.equals(e.toId)) continue;
+                if (seenEdgeKeys.add(e.fromId + "\u0000" + e.toId)) {
+                    edges.add(e);
+                }
             }
         }
 

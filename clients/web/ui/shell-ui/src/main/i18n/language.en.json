@@ -141,6 +141,7 @@
   "shell.toast.view_reply": "View",
   "shell.error.ask_failed": "Failed to send question to assigned agent ({id}): {err}",
   "shell.done.case_archived": "Archived case ({id}).",
+  "shell.done.case_budget_extended": "Extended time limit for case ({id}) by +{mins}m.",
   "shell.done.case_workspace_assigned": "Assigned case ({id}) to workspace ({ws}).",
   "shell.done.case_unarchived": "Restored archived case ({id}).",
   "shell.done.cases_archived_bulk": "Archived {n} completed/closed case(s).",
