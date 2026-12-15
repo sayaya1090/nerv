@@ -187,6 +187,7 @@ func isWorkspaceCaseMutationPattern(pattern string) bool {
 		"POST /api/cases/{caseID}/resolve-conflict",
 		"POST /api/cases/{caseID}/steer",
 		"POST /api/cases/{caseID}/archive",
+		"POST /api/cases/{caseID}/extend-budget",
 		"POST /api/cases/{caseID}/protected-paths/request",
 		"POST /api/cases/{caseID}/steps",
 		"POST /api/cases/{caseID}/plan-steps",
