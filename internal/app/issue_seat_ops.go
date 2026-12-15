@@ -1533,7 +1533,7 @@ func (s *Service) ConsultPublishedSeat(ctx context.Context, task port.RemoteRequ
 		meta.OnCaseCreated(vc.ID)
 	}
 
-	if (s.cells != nil || st.Folder != "") && len(s.delegates) > 0 {
+	if s.cells != nil && len(s.delegates) > 0 {
 		res, sErr := s.SolveCaseAutonomously(ctx, AutonomousSolveRequest{
 			CaseID:    vc.ID,
 			SeatID:    st.SeatID,

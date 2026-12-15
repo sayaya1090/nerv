@@ -21,7 +21,10 @@ import (
 	"github.com/sayaya1090/nerv/internal/port"
 )
 
-const handoffRoute = "/node/v1/handoffs"
+const (
+	handoffRoute         = "/node/v1/handoffs"
+	handoffCallbackRoute = "/node/v1/handoffs/callback"
+)
 
 type Receipt struct {
 	Status string `json:"status"`
@@ -445,15 +448,16 @@ func (c *Catalog) Decide(ctx context.Context, z zone.Zone, node, id, action, act
 	}
 	j.Actor = actor
 	err := h.save(j)
-	finalized := j
+	savedJob := j
 	onFinalize := h.onFinalize
 	h.mu.Unlock()
 	if err != nil {
 		return err
 	}
 	if action == "release" || action == "reject" {
+		c.pushReplyAsync(p, savedJob)
 		if onFinalize != nil {
-			onFinalize(ctx, finalized, action)
+			onFinalize(ctx, savedJob, action)
 		}
 		return nil
 	}
@@ -481,7 +485,6 @@ func (c *Catalog) Decide(ctx context.Context, z zone.Zone, node, id, action, act
 	})
 	answer, runErr := h.run(runCtx, j.RemoteRequest)
 	h.mu.Lock()
-	defer h.mu.Unlock()
 	if cur, exists := h.jobs[key]; exists {
 		j = cur
 	}
@@ -491,7 +494,180 @@ func (c *Catalog) Decide(ctx context.Context, z zone.Zone, node, id, action, act
 		j.Status = "failed"
 		j.Draft = runErr.Error()
 	}
-	return h.save(j)
+	err = h.save(j)
+	finalJob := j
+	h.mu.Unlock()
+	if err == nil && finalJob.Status == "failed" {
+		c.pushReplyAsync(p, finalJob)
+	}
+	return err
+}
+
+// SetRemoteReplyHandler installs the handler invoked when a remote node pushes
+// back a completed/rejected/failed handoff reply via POST /node/v1/handoffs/callback.
+func (c *Catalog) SetRemoteReplyHandler(f func(context.Context, port.RemoteReply)) {
+	c.mu.Lock()
+	c.onReply = f
+	c.mu.Unlock()
+}
+
+func (c *Catalog) receiveCallback(w http.ResponseWriter, r *http.Request, p Peer) {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", "POST")
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	data, err := io.ReadAll(io.LimitReader(r.Body, 2*maxBody+1))
+	if err != nil || len(data) > 2*maxBody {
+		http.Error(w, "invalid callback body", http.StatusBadRequest)
+		return
+	}
+	var reply port.RemoteReply
+	if err := decode(data, &reply); err != nil {
+		http.Error(w, "invalid callback json", http.StatusBadRequest)
+		return
+	}
+	if !identifier.MatchString(reply.ID) || strings.TrimSpace(reply.Parent) == "" || len(reply.Parent) > 256 ||
+		reply.Zone != p.Zone || reply.Project != p.Project {
+		http.Error(w, "callback scope mismatch", http.StatusForbidden)
+		return
+	}
+	switch reply.Status {
+	case "returned", "rejected", "failed", "expired", "uncertain":
+	default:
+		http.Error(w, "invalid terminal status", http.StatusBadRequest)
+		return
+	}
+	// Bind Node strictly to the authenticated mTLS peer identity.
+	reply.Node = p.ID
+	if reply.Status != "returned" {
+		reply.Failed = true
+		if strings.TrimSpace(reply.Result) == "" {
+			reply.Result = "Remote handoff: " + reply.Status
+		}
+	}
+	c.mu.RLock()
+	handler := c.onReply
+	c.mu.RUnlock()
+	if handler != nil {
+		handler(r.Context(), reply)
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(map[string]bool{"ok": true})
+}
+
+func (c *Catalog) pushReplyAsync(p Peer, j Handoff) {
+	if strings.TrimSpace(p.URL) == "" {
+		return
+	}
+	reply := port.RemoteReply{
+		Node:    c.config.ID,
+		ID:      j.ID,
+		Parent:  j.Parent,
+		Seat:    j.Seat,
+		Project: j.Project,
+		Zone:    j.Zone,
+		Status:  j.Status,
+		Result:  j.Result,
+		Failed:  j.Status != "returned",
+	}
+	if reply.Failed && strings.TrimSpace(reply.Result) == "" {
+		if strings.TrimSpace(j.Draft) != "" {
+			reply.Result = "Remote handoff: " + j.Status + " (" + strings.TrimSpace(j.Draft) + ")"
+		} else {
+			reply.Result = "Remote handoff: " + j.Status
+		}
+	}
+	payload, err := json.Marshal(reply)
+	if err != nil {
+		return
+	}
+	go func() {
+		client, tr := c.peerClient(p)
+		defer tr.CloseIdleConnections()
+		client.Timeout = 10 * time.Second
+		for attempt := 0; attempt < 3; attempt++ {
+			if attempt > 0 {
+				time.Sleep(time.Duration(attempt) * 2 * time.Second)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.URL+handoffCallbackRoute, bytes.NewReader(payload))
+			if err != nil {
+				cancel()
+				return
+			}
+			req.Header.Set("Content-Type", "application/json")
+			resp, err := client.Do(req)
+			cancel()
+			if err == nil {
+				_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+				resp.Body.Close()
+				if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+					return
+				}
+				if resp.StatusCode >= 400 && resp.StatusCode < 500 {
+					return
+				}
+			}
+		}
+	}()
+}
+
+// Poll performs a single non-blocking status check for an already-submitted remote handoff.
+// Returns (reply, true, nil) once the remote handoff has reached a terminal state, or
+// (zero, false, nil) if it is still pending/running/awaiting review.
+func (c *Catalog) Poll(ctx context.Context, node string, task port.RemoteRequest) (port.RemoteReply, bool, error) {
+	p, err := c.findHandoffPeer(node, task)
+	if err != nil {
+		return port.RemoteReply{}, false, err
+	}
+	client, tr := c.peerClient(p)
+	defer tr.CloseIdleConnections()
+	client.Timeout = 10 * time.Second
+	if reply, done, fallback, err := c.pollA2A(ctx, client, p, task); !fallback {
+		return reply, done, err
+	}
+	address := p.URL + handoffRoute + "?id=" + url.QueryEscape(task.ID)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
+	if err != nil {
+		return port.RemoteReply{}, false, err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return port.RemoteReply{}, false, err
+	}
+	b, e := io.ReadAll(io.LimitReader(resp.Body, 2*maxBody+1))
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return port.RemoteReply{}, false, fmt.Errorf("remote node poll refused (%d)", resp.StatusCode)
+	}
+	var reply Receipt
+	if e != nil || len(b) > 2*maxBody || decode(b, &reply) != nil {
+		return port.RemoteReply{}, false, errors.New("invalid remote receipt")
+	}
+	base := port.RemoteReply{
+		Node:    p.ID,
+		ID:      task.ID,
+		Parent:  task.Parent,
+		Seat:    task.Seat,
+		Project: task.Project,
+		Zone:    task.Zone,
+		Status:  reply.Status,
+	}
+	switch reply.Status {
+	case "returned":
+		base.Result = reply.Result
+		return base, true, nil
+	case "rejected", "expired", "uncertain", "failed":
+		base.Result = "Remote handoff: " + reply.Status
+		base.Failed = true
+		return base, true, nil
+	case "pending", "running", "review":
+		return port.RemoteReply{}, false, nil
+	default:
+		return port.RemoteReply{}, false, errors.New("unknown remote state")
+	}
 }
 
 // SetHandoffFinalized registers a callback invoked after a remote handoff is

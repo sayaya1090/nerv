@@ -313,7 +313,7 @@ func buildReleaseVerificationPromptWithPeers(rel delivery.Release, ms delivery.T
 		b.WriteString("1. (선택) `list_peers`로 최신 원격 에이전트 상태를 확인하세요. 요청에 에이전트 이름이 모호하게 적혀 있으면 위 R&R과 `environment`를 보고 가장 적합한 `node`/`seat`를 고르세요.\n")
 		fmt.Fprintf(&b, "2. `request_work`를 1회 호출하세요. 예시:\n   `{\"key\": %q, \"node\": %q, \"seat\": %q, \"request\": \"릴리즈 %s (%s) 마일스톤 %s 스테이징 검증 수행 및 결과 보고\", \"expected\": \"체크리스트 항목별 통과/실패 여부 및 실행 근거\"}`\n",
 			exampleKey, first.Node, first.Seat, rel.ReleaseID, rel.Version, ms.MilestoneID)
-		b.WriteString("3. `request_work` 응답에 `\"accepted\": true`가 확인되면 **즉시 현재 턴을 종료하고 원격 운영자 승인 및 결과 회신을 기다리세요.** 결과를 받기 전에는 같은 요청을 반복 호출하거나 `nerv_release_update_milestone`으로 임의 완료 처리하지 마세요. 실패 에러가 반환되면 사유를 확인해 재시도하거나 실패 근거를 보고하세요.\n")
+		b.WriteString("3. `request_work` 응답에 `\"accepted\": true`가 확인되면 이 케이스에서 독립적으로 점검할 남은 항목이 있다면 먼저 마저 수행한 뒤 **턴을 종료하세요.** 턴 종료 후 좌석 락이 즉시 반납되며, 원격 운영자 승인 및 결과 회신이 도착하면 케이스가 자동으로 재개됩니다. 결과를 받기 전에는 같은 요청을 반복 호출하거나 `nerv_release_update_milestone`으로 임의 완료 처리하지 마세요. 실패 에러가 반환되면 사유를 확인해 재시도하거나 실패 근거를 보고하세요.\n")
 	}
 	b.WriteString("\n### 수행 규약\n")
 	b.WriteString("1. 본 케이스는 **저장소 파일 수정만 금지되는 읽기 전용 검증 실행 케이스**입니다. 저장소 파일을 수정하거나 커밋/PR을 만들지 마세요.\n")

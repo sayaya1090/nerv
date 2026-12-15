@@ -100,6 +100,7 @@ type RuntimeConfigBundle struct {
 // and Downhill Cell execution & topological Integration Cell merges.
 type Service struct {
 	remotePeers           port.RemotePeers
+	remoteResumeFn        func(caseID, seatID, sessionID string)
 	peerMu                sync.Mutex
 	peerDependencies      map[string]map[string]int
 	liveQuestions         sync.Map // decision ID -> *liveQuestion
