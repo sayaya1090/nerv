@@ -5,25 +5,45 @@ const path = require('node:path');
 
 const root = path.resolve(__dirname, '..', '..', '..', '..');
 const panelPath = path.join(root, 'clients/web/ui/cases-ui/src/main/java/dev/sayaya/nerv/cases/IssueTriagePanel.java');
+const cssSourcePath = path.join(root, 'clients/web/ui/shell-ui/src/main/webapp/css/30-releases-and-cases.css');
 const cssPath = path.join(root, 'clients/web/ui/shell-ui/src/main/webapp/console.css');
 
-test('CASE-244: IssueTriagePanel renders 3-line clamped markdown body excerpt with expand/collapse toggle', () => {
+test('CASE-244/247: IssueTriagePanel renders expanded clamped markdown body excerpt and moves external links into header', () => {
     const src = fs.readFileSync(panelPath, 'utf8');
     assert.match(src, /String issueBody = str\(iss, "body"\)\.trim\(\);/);
+    assert.match(src, /issueBody\.length\(\) > 320 \|\| issueBody\.split\("\\n", -1\)\.length > 5/);
     assert.match(src, /excerpt\.className = "issue-triage-excerpt" \+ \(needsClamp \? " is-clamped" : ""\);/);
     assert.match(src, /renderMarkdown\(excerpt, issueBody\);/);
     assert.match(src, /toggleBtn\.className = "issue-triage-excerpt-toggle";/);
+    assert.match(src, /externalLinks\(head, values\(iss, "external_links"\)\);/);
+    assert.doesNotMatch(src, /externalLinks\(row, values\(iss, "external_links"\)\);/);
 });
 
-test('CASE-244: IssueTriagePanel replaces raw details select with inline one-click handling chip bar', () => {
+test('CASE-244/247: IssueTriagePanel uses inline handling chips with MD3 primary inversion and compact close accordion', () => {
     const src = fs.readFileSync(panelPath, 'utf8');
     assert.doesNotMatch(src, /cases\.issueTag\.edit/, 'raw <details> 처리 유형 지정 wrapper must be removed');
     assert.match(src, /handlingBar\.className = "issue-handling-bar";/);
     assert.match(src, /chip\.className = "issue-handling-chip" \+ \(active \? " is-active" : ""\);/);
     assert.match(src, /body\.put\("mode", new JSONString\("set_handling"\)\);/);
+    assert.match(src, /closeBox\.className = "close-issue-box";/);
+    assert.match(src, /cSum\.className = "close-issue-summary";/);
+    assert.match(src, /cBody\.className = "close-issue-body";/);
+    assert.match(src, /cFooter\.className = "close-issue-footer";/);
 
-    const css = fs.readFileSync(cssPath, 'utf8');
-    assert.match(css, /\.issue-triage-excerpt\.is-clamped/);
-    assert.match(css, /\.issue-handling-bar/);
-    assert.match(css, /\.issue-handling-chip\.is-active/);
+    for (const file of [cssSourcePath, cssPath]) {
+        const css = fs.readFileSync(file, 'utf8');
+        assert.doesNotMatch(
+            css,
+            /var\(--(?:accent|border|muted|text|surface-2)\b/,
+            `${path.basename(file)} must not reference undefined CSS custom properties`
+        );
+        assert.match(css, /\.issue-triage-head \.ext-links\s*\{/);
+        assert.match(css, /\.issue-triage-excerpt\.is-clamped\s*\{[^}]*calc\(1\.48em \* 7 \+ 8px\)[^}]*82%/s);
+        assert.match(
+            css,
+            /\.issue-handling-chip\.is-active\s*\{[^}]*var\(--md-sys-color-primary\)[^}]*var\(--md-sys-color-on-primary\)/s
+        );
+        assert.match(css, /\.close-issue-box\s*\{/);
+        assert.match(css, /\.close-issue-footer\s*\{/);
+    }
 });

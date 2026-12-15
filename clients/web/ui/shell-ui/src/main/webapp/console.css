@@ -9621,60 +9621,83 @@ details.nerv-details-opening[open] > :not(summary) {
 }
 .case-budget-extend-label {
   font-size: 12px;
-  color: var(--muted);
+  color: var(--md-sys-color-on-surface-variant);
   margin-right: 2px;
 }
 .case-budget-preset-btn {
   appearance: none;
-  border: 1px solid var(--border);
-  background: var(--surface-2, rgba(255, 255, 255, 0.04));
-  color: var(--text);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface-container-low);
+  color: var(--md-sys-color-on-surface);
   border-radius: 999px;
   padding: 4px 10px;
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
-  transition: background-color 140ms ease, border-color 140ms ease;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
 }
 .case-budget-preset-btn:hover {
-  border-color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  border-color: var(--md-sys-color-primary);
+  color: var(--md-sys-color-primary);
+  background: color-mix(in srgb, var(--md-sys-color-primary) 12%, var(--md-sys-color-surface-container-low));
 }
 
-/* CASE-244: Issue triage card body excerpt preview & inline handling chips */
+/* CASE-244 / CASE-247: Issue triage card layout, MD3 tokens, body excerpt preview & compact close accordion */
+.issue-triage-head .ext-links {
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
 .issue-triage-excerpt-wrap {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: 4px;
-  margin-top: 4px;
+  margin-top: 2px;
+  padding: 8px 12px;
+  border-radius: var(--md-sys-shape-corner-small, 8px);
+  background: var(--md-sys-color-surface-container-low);
 }
 .issue-triage-excerpt {
   width: 100%;
-  font-size: 13px;
-  line-height: 1.5;
-  color: var(--muted);
+  font-size: 0.78rem;
+  line-height: 1.48;
+  color: var(--md-sys-color-on-surface-variant);
   position: relative;
 }
-.issue-triage-excerpt p:first-child {
+.issue-triage-excerpt :is(h1, h2, h3, h4) {
+  font-size: 0.84rem;
+  line-height: 1.35;
+  margin: 4px 0 2px;
+  color: var(--md-sys-color-on-surface);
+}
+.issue-triage-excerpt :is(p, ul, ol, pre, blockquote) {
+  margin: 3px 0;
+}
+.issue-triage-excerpt :is(ul, ol) {
+  padding-left: 18px;
+}
+.issue-triage-excerpt > :first-child {
   margin-top: 0;
 }
-.issue-triage-excerpt p:last-child {
+.issue-triage-excerpt > :last-child {
   margin-bottom: 0;
 }
 .issue-triage-excerpt.is-clamped {
-  max-height: calc(1.5em * 3 + 4px);
+  max-height: calc(1.48em * 7 + 8px);
   overflow: hidden;
-  -webkit-mask-image: linear-gradient(180deg, #000 58%, transparent 100%);
-  mask-image: linear-gradient(180deg, #000 58%, transparent 100%);
+  -webkit-mask-image: linear-gradient(180deg, #000 82%, transparent 100%);
+  mask-image: linear-gradient(180deg, #000 82%, transparent 100%);
 }
 .issue-triage-excerpt-toggle {
   appearance: none;
   border: none;
   background: transparent;
-  color: var(--accent);
+  color: var(--md-sys-color-primary);
   font-size: 12px;
-  font-weight: 500;
+  font-weight: 600;
   padding: 2px 0;
   cursor: pointer;
 }
@@ -9686,13 +9709,13 @@ details.nerv-details-opening[open] > :not(summary) {
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  margin-top: 6px;
+  margin-top: 4px;
   padding-top: 6px;
-  border-top: 1px dashed var(--border);
+  border-top: 1px dashed var(--md-sys-color-outline-variant);
 }
 .issue-handling-label {
   font-size: 12px;
-  color: var(--muted);
+  color: var(--md-sys-color-on-surface-variant);
   font-weight: 500;
   margin-right: 2px;
 }
@@ -9703,9 +9726,9 @@ details.nerv-details-opening[open] > :not(summary) {
 }
 .issue-handling-chip {
   appearance: none;
-  border: 1px solid var(--border);
-  background: var(--surface-2, rgba(255, 255, 255, 0.04));
-  color: var(--muted);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface-container-low);
+  color: var(--md-sys-color-on-surface-variant);
   border-radius: 999px;
   padding: 3px 10px;
   font-size: 12px;
@@ -9714,14 +9737,64 @@ details.nerv-details-opening[open] > :not(summary) {
   transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
 }
 .issue-handling-chip:hover {
-  border-color: var(--accent);
-  color: var(--text);
+  border-color: var(--md-sys-color-primary);
+  color: var(--md-sys-color-primary);
+  background: color-mix(in srgb, var(--md-sys-color-primary) 10%, var(--md-sys-color-surface-container-low));
 }
 .issue-handling-chip.is-active {
-  border-color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 18%, transparent);
-  color: var(--text);
+  border-color: var(--md-sys-color-primary);
+  background: var(--md-sys-color-primary);
+  color: var(--md-sys-color-on-primary);
   font-weight: 600;
+}
+.close-issue-box {
+  margin-top: 4px;
+  padding: 0;
+  border-radius: var(--md-sys-shape-corner-small, 8px);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface-container-low);
+  overflow: hidden;
+}
+.close-issue-box[open] {
+  border-color: color-mix(in srgb, var(--md-sys-color-primary) 40%, var(--md-sys-color-outline-variant));
+}
+.close-issue-box > summary.close-issue-summary {
+  min-height: 34px;
+  padding: 6px 12px;
+  font-size: 0.82rem;
+  font-weight: 500;
+  color: var(--md-sys-color-on-surface-variant);
+  border-radius: 0;
+}
+.close-issue-box[open] > summary.close-issue-summary {
+  color: var(--md-sys-color-on-surface);
+  border-bottom: 1px solid var(--md-sys-color-outline-variant);
+  margin-bottom: 0;
+}
+.close-issue-body {
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.close-issue-grid {
+  margin: 0;
+}
+.close-issue-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--md-sys-color-outline-variant);
+}
+.close-issue-ext-toggle {
+  margin: 0;
+  font-size: 0.82rem;
+}
+.close-issue-actions {
+  margin: 0 0 0 auto;
 }
 /* Persistent Agent Copilot Dock */
 .agent-dock {
