@@ -84,6 +84,9 @@ final class IssueFilters {
         else chip.classList.remove("is-selected");
     }
     void bind(HTMLElement controls, HTMLElement list, List<JSONObject> issues, Map<String, HTMLElement> rows, Set<String> checked) {
+        bind(controls, list, issues, rows, checked, null);
+    }
+    void bind(HTMLElement controls, HTMLElement list, List<JSONObject> issues, Map<String, HTMLElement> rows, Set<String> checked, Runnable onSelectionChange) {
         Map<String, List<HTMLElement>> chipButtonsByKey = new HashMap<>();
 
         HTMLElement toolbar = add(controls, "div", "");
@@ -123,6 +126,7 @@ final class IssueFilters {
         Runnable apply = () -> {
             issues.sort(this::compare);
             int visible = 0;
+            boolean selectionChanged = false;
             for (JSONObject issue : issues) {
                 String id = str(issue, "issue_id");
                 HTMLElement row = rows.get(id);
@@ -130,11 +134,13 @@ final class IssueFilters {
                 row.style.display = show ? "" : "none";
                 if (show) visible++;
                 else if (checked.remove(id)) {
+                    selectionChanged = true;
                     elemental2.dom.Element box = row.querySelector(".issue-triage-cb");
                     if (box != null) setChecked(box, false);
                 }
                 list.appendChild(row);
             }
+            if (selectionChanged && onSelectionChange != null) onSelectionChange.run();
             count.textContent = visible + " / " + issues.size();
 
             // Sync toggle state on every filter chip and issue tag chip

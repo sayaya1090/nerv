@@ -43,6 +43,7 @@ public class Cases implements EntryPoint {
     boolean archiveOpen = false;
     String archiveQuery = "";
     String selectedAssignTargetCase = "";
+    String selectedBulkMode = "propose";
     final Set<String> selectedIssueIds = new LinkedHashSet<>();
     final Map<String, String> lastFindingsByCase = new HashMap<>();
     final Map<String, String> activeTabByCase = new HashMap<>();
@@ -2200,21 +2201,39 @@ public class Cases implements EntryPoint {
     }
 
     static void appendSelectOption(HTMLElement select, String val, String headline, boolean selected, String fullTitle) {
+        appendSelectOption(select, val, headline, selected, fullTitle, null);
+    }
+
+    static void appendSelectOption(HTMLElement select, String val, String headline, boolean selected, String fullTitle, String displayText) {
         HTMLElement opt = (HTMLElement) DomGlobal.document.createElement("md-select-option");
         opt.setAttribute("value", val);
         if (selected) opt.setAttribute("selected", "");
         if (fullTitle != null && !fullTitle.isEmpty()) {
             opt.setAttribute("title", fullTitle);
         }
+        if (displayText != null && !displayText.isEmpty()) {
+            opt.setAttribute("display-text", displayText);
+        }
         add(opt, "div", headline).setAttribute("slot", "headline");
         select.appendChild(opt);
     }
 
-    static String truncateOptionLabel(String text, int maxChars) {
+    static String truncateOptionLabel(String text, int maxCols) {
         if (text == null) return "";
         String trimmed = text.trim();
-        if (maxChars <= 1 || trimmed.length() <= maxChars) return trimmed;
-        return trimmed.substring(0, maxChars - 1).trim() + "…";
+        if (maxCols <= 2 || trimmed.isEmpty()) return trimmed;
+        int cols = 0;
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < trimmed.length(); i++) {
+            char ch = trimmed.charAt(i);
+            int w = ch > 0x7f ? 2 : 1;
+            if (cols + w > maxCols - 1) {
+                return sb.toString().trim() + "…";
+            }
+            sb.append(ch);
+            cols += w;
+        }
+        return trimmed;
     }
 
     void populateCaseMetrics(HTMLElement c, JSONObject row, boolean showFullLimits) {

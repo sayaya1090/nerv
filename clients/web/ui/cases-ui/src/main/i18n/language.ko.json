@@ -323,5 +323,17 @@
   "cases.budgetExtend6h": "+6시간",
   "cases.issueTag.autoShort": "자동",
   "cases.issueExcerptMore": "더 보기",
-  "cases.issueExcerptLess": "접기"
+  "cases.issueExcerptLess": "접기",
+  "cases.bulkModeLabel": "선택 이슈 처리 방식",
+  "cases.bulkModePropose": "수신함에 초안 제안",
+  "cases.bulkModeProposeDesc": "코디네이터가 선택한 이슈를 분석해 목표·배경 초안을 작성하고 결정 수신함(/inbox)에 승인 대기 카드로 올립니다.",
+  "cases.bulkModeProposeBtn": "수신함에 초안 제안 올리기",
+  "cases.bulkModeAssign": "기존 케이스에 연결",
+  "cases.bulkModeAssignDesc": "선택한 이슈를 이미 진행 중인 기존 케이스에 병합합니다.",
+  "cases.bulkModeCreate": "즉시 케이스 생성",
+  "cases.bulkModeCreateDesc": "수신함을 거치지 않고 직접 목표를 입력해 바로 새 케이스를 생성합니다.",
+  "cases.bulkModeCreateBtn": "즉시 케이스 생성",
+  "cases.bulkSelectPrompt": "0건 선택됨 — 아래 작업을 실행하려면 위 이슈를 먼저 체크하세요.",
+  "cases.bulkSelectedPrefix": "선택된 이슈 ",
+  "cases.bulkSelectedSuffix": "건 — 아래에서 처리 방식을 선택하세요."
 }

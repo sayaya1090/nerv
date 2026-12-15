@@ -323,5 +323,17 @@
   "cases.budgetExtend6h": "+6h",
   "cases.issueTag.autoShort": "Auto",
   "cases.issueExcerptMore": "Show more",
-  "cases.issueExcerptLess": "Show less"
+  "cases.issueExcerptLess": "Show less",
+  "cases.bulkModeLabel": "Bulk action mode",
+  "cases.bulkModePropose": "Propose to Inbox",
+  "cases.bulkModeProposeDesc": "The coordinator analyzes selected issues and submits a draft case proposal to the Decision Inbox (/inbox) for review.",
+  "cases.bulkModeProposeBtn": "Propose draft to Inbox",
+  "cases.bulkModeAssign": "Link to existing case",
+  "cases.bulkModeAssignDesc": "Attach selected issues to an already active case.",
+  "cases.bulkModeCreate": "Create case now",
+  "cases.bulkModeCreateDesc": "Skip the Inbox and immediately open a new case with your goal.",
+  "cases.bulkModeCreateBtn": "Create case immediately",
+  "cases.bulkSelectPrompt": "0 selected — check one or more issues above to enable bulk actions.",
+  "cases.bulkSelectedPrefix": "Selected ",
+  "cases.bulkSelectedSuffix": " issue(s) — choose an action below."
 }
