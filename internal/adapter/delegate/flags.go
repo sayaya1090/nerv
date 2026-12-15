@@ -109,7 +109,10 @@ func BuildConsultArgsWithModel(harness, workdir, jsonSchemaPath, model string) (
 	var args []string
 	switch harness {
 	case "agy":
-		args = []string{"--mode", "plan", "--disable-slash-commands", "--sandbox", "--output-format", "json"}
+		// Use --mode auto with --sandbox (plus NERV's OS read-only sandbox and ErrConsultMutatedTree
+		// tree-hash guard) instead of --mode plan so read-only verification agents do not refuse
+		// read-only checks or MCP tool calls (request_work, nerv_release_update_milestone).
+		args = []string{"--mode", "auto", "--disable-slash-commands", "--sandbox", "--output-format", "json"}
 		if model != "" {
 			args = append(args, "--model", model)
 		}
@@ -117,7 +120,10 @@ func BuildConsultArgsWithModel(harness, workdir, jsonSchemaPath, model string) (
 			args = append(args, "--json-schema", jsonSchemaPath)
 		}
 	case "claude":
-		args = []string{"-p", "--restricted", "--permission-mode", "plan", "--permission-prompts", "none", "--strict-mcp-config"}
+		// Use --restricted + --permission-mode default (with OS read-only sandbox and tree-hash
+		// verification) instead of --permission-mode plan so Claude does not refuse MCP tool calls
+		// during read-only verification runs.
+		args = []string{"-p", "--restricted", "--permission-mode", "default", "--permission-prompts", "none", "--strict-mcp-config"}
 		if model != "" {
 			args = append(args, "--model", model)
 		}

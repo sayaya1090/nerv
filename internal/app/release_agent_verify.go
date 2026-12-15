@@ -78,16 +78,20 @@ func (s *Service) RunReleaseAgentVerificationMilestone(ctx context.Context, rele
 	}
 	remotePeers := s.remoteVerificationPeers(rel, seatObj)
 	prompt := buildReleaseVerificationPromptWithPeers(rel, ms, remotePeers)
+	// Isolate verification cases into a dedicated session ID so single-seat workspaces
+	// never collide with the operator's active Agent Dock "default" session.
+	verifySession := normalizePeerWorkKey("verify-"+ms.MilestoneID, rel.ReleaseID, chosenSeat, candSHA+"-"+time.Now().UTC().Format("150405.000"))
 
 	vc, err := s.OpenCaseWithOptions(ctx, OpenCaseOptions{
-		AutoGenerateID: true,
-		WorkspaceID:    rel.WorkspaceID,
-		Zone:           rel.Zone,
-		Goal:           goal,
-		Details:        prompt,
-		AssignedSeat:   chosenSeat,
-		MaxMinutes:     30,
-		MaxCostUSD:     3.0,
+		AutoGenerateID:  true,
+		WorkspaceID:     rel.WorkspaceID,
+		Zone:            rel.Zone,
+		Goal:            goal,
+		Details:         prompt,
+		AssignedSeat:    chosenSeat,
+		AssignedSession: verifySession,
+		MaxMinutes:      30,
+		MaxCostUSD:      3.0,
 		VerificationTarget: &caseflow.VerificationTarget{
 			ReleaseID:    rel.ReleaseID,
 			StageID:      ms.StageID,
@@ -109,12 +113,14 @@ func (s *Service) RunReleaseAgentVerificationMilestone(ctx context.Context, rele
 		if _, hasDel := s.delegates[seatObj.Delegate]; hasDel {
 			caseID := vc.ID
 			seatID := chosenSeat
+			sessID := verifySession
 			go func() {
 				runCtx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 				defer cancel()
 				_, _ = s.SolveCaseAutonomously(runCtx, AutonomousSolveRequest{
-					CaseID: caseID,
-					SeatID: seatID,
+					CaseID:    caseID,
+					SeatID:    seatID,
+					SessionID: sessID,
 				})
 			}()
 		}
@@ -310,8 +316,9 @@ func buildReleaseVerificationPromptWithPeers(rel delivery.Release, ms delivery.T
 		b.WriteString("3. `request_work` 응답에 `\"accepted\": true`가 확인되면 **즉시 현재 턴을 종료하고 원격 운영자 승인 및 결과 회신을 기다리세요.** 결과를 받기 전에는 같은 요청을 반복 호출하거나 `nerv_release_update_milestone`으로 임의 완료 처리하지 마세요. 실패 에러가 반환되면 사유를 확인해 재시도하거나 실패 근거를 보고하세요.\n")
 	}
 	b.WriteString("\n### 수행 규약\n")
-	b.WriteString("1. 본 케이스는 **읽기 전용 검증 케이스**입니다. 저장소 파일을 수정하거나 커밋/PR을 만들지 마세요.\n")
-	b.WriteString("2. 위 체크리스트 각 항목을 코드·테스트·환경 근거로 점검하세요.\n")
-	fmt.Fprintf(&b, "3. 검증이 끝나면 반드시 `nerv_release_update_milestone` MCP 도구를 호출해 `release_id=%q`, `milestone_id=%q`, 항목별 `checklist` (`[{id, checked}]`), 근거 `comment`/`report`, 최종 `status` (`passed` 또는 `failed`)를 기록하세요.\n", rel.ReleaseID, ms.MilestoneID)
+	b.WriteString("1. 본 케이스는 **저장소 파일 수정만 금지되는 읽기 전용 검증 실행 케이스**입니다. 저장소 파일을 수정하거나 커밋/PR을 만들지 마세요.\n")
+	b.WriteString("2. 하네스가 Plan Mode 안내를 표시하더라도 계획만 세우고 멈추지 말고, 실제 읽기 전용 점검·원격 `request_work`·`nerv_release_update_milestone` 기록을 반드시 수행하세요.\n")
+	b.WriteString("3. 위 체크리스트 각 항목을 코드·테스트·환경 근거로 점검하세요.\n")
+	fmt.Fprintf(&b, "4. 검증이 끝나면 반드시 `nerv_release_update_milestone` MCP 도구를 호출해 `release_id=%q`, `milestone_id=%q`, 항목별 `checklist` (`[{id, checked}]`), 근거 `comment`/`report`, 최종 `status` (`passed` 또는 `failed`)를 기록하세요.\n", rel.ReleaseID, ms.MilestoneID)
 	return b.String()
 }
