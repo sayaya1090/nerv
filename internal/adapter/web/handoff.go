@@ -7,6 +7,7 @@ import (
 
 	"github.com/sayaya1090/nerv/internal/adapter/nodecatalog"
 	"github.com/sayaya1090/nerv/internal/core/zone"
+	"github.com/sayaya1090/nerv/internal/port"
 )
 
 func (s *Server) isNodeAdminForHandoffs(r *http.Request, z zone.Zone) bool {
@@ -127,7 +128,8 @@ func (s *Server) remoteInboxForWorkspace(w http.ResponseWriter, r *http.Request,
 		writeJSONError(w, 403, "target agent manager required")
 		return
 	}
-	if err := s.nodeCatalog.Decide(s.bgCtx, z, req.Node, req.ID, req.Action, s.webActorID(r), req.Result); err != nil {
+	decideCtx := port.WithRemoteHandoffWorkspaceHint(s.bgCtx, workspaceID)
+	if err := s.nodeCatalog.Decide(decideCtx, z, req.Node, req.ID, req.Action, s.webActorID(r), req.Result); err != nil {
 		writeJSONError(w, 409, err.Error())
 		return
 	}

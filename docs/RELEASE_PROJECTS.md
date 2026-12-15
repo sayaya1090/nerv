@@ -5,15 +5,16 @@
 ## 콘솔 전용 화면과 URL
 
 - `/releases` : 릴리즈 승격 파이프라인 보드 (`소스 저장소 -> 1단계 스테이지 -> 2단계 스테이지`), 마일스톤 칸반, 추적 그래프
-- `/releases/new` : 새 릴리즈 계획 작성 전용 화면 (대상 스테이지 그래프 선택 및 직전 배포 태그/커밋 SHA 기반 `#new-rel-rollback` 자동 채움 포함)
+- `/releases/new` : 새 릴리즈 계획 작성 전용 화면 (대상 스테이지 그래프 선택, 선택한 스테이지의 `repo_id`로 `target_repo_id`·포함 케이스 칩 자동 잠금 및 직전 배포 태그/커밋 SHA 기반 `#new-rel-rollback` 자동 채움 포함)
 - `/releases/:releaseId/edit` : 릴리즈 계획 수정 전용 화면
 - `/releases/stages` : 배포 스테이지 목록 (상단 의존관계 그래프와 하단 스테이지 카드 모두 `upstream_targets` 위상 깊이 → 저장소 → 환경 진행 순으로 정렬)
-- `/releases/stages/new` : 새 배포 스테이지 등록 전용 화면
-- `/releases/stages/:stageId` : 배포 스테이지 편집 전용 화면 (순환 의존을 유발하는 하위 스테이지는 선행 스테이지 선택에서 자동 제외)
+- `/releases/stages/new` : 새 배포 스테이지 등록 전용 화면 (워크스페이스 등록 저장소 기본 선택 및 동일 `repo_id` 선행 스테이지만 선택 허용)
+- `/releases/stages/:stageId` : 배포 스테이지 편집 전용 화면 (순환 의존을 유발하는 하위 스테이지 및 타 저장소 스테이지는 선행 스테이지 선택에서 자동 제외)
 
 ## 순차 승격과 다중 스테이지 릴리즈
 
-- 각 스테이지에 `upstream_targets`를 지정해 선행 스테이지 의존성 DAG를 구성한다. 저장 시 백엔드(`UpsertProject`)가 순환 의존을 검증하며, 편집 UI에서도 하위 스테이지는 선택 목록에서 제외한다.
+- 각 스테이지에 `upstream_targets`를 지정해 선행 스테이지 의존성 DAG를 구성한다. 저장 시 백엔드(`UpsertProject`)가 순환 의존을 검증하며, 등록/편집 UI에서도 하위 스테이지와 다른 저장소(`repo_id`)의 스테이지는 선행 스테이지 선택에서 자동 제외한다(`CASE-236`).
+- 릴리즈 생성(`/releases/new`) 시 배포 스테이지가 선택되면 `target_repo_id`와 포함 케이스 칩(`.rel-case-chips`)이 선택한 스테이지의 `repo_id`로 즉시 동기화·잠금되어 저장소 불일치를 UI에서 원천 차단하며, 서버(`ApplyProjectToRelease`)도 스테이지와 릴리즈에 서로 다른 비어 있지 않은 `repo_id`가 지정된 경우 구체적 저장소·대상 ID와 함께 거부한다(`CASE-236`).
 - 릴리즈는 `target_ids`(포함 스테이지 목록), `stage_states`(스테이지별 배포 상태), `stage_strategies`(GitOps/카나리 커넥터 연결 시 스테이지별 전략)를 보관한다.
 - `DeployReleaseStage`는 지정한 스테이지의 모든 선행 스테이지가 배포 완료(`released`)되었는지 검증한 뒤 스테이지별 배포를 진행한다.
 - 비운영(`staging`/`dev`) 스테이지는 선행 스테이지 완료 및 해당 스테이지의 모든 검증 관문 통과 시 `AutoPromoteNonProdStages`로 자동 승격되며, 운영(`production`) 스테이지는 수신함 관리자 승인 후 수동 배포한다.
@@ -21,7 +22,7 @@
 - **에이전트 자동 검증(`agent_auto`) 마일스톤 모드 (`CASE-204`, `CASE-206`)**:
   - `mode = "agent_auto"`로 선언된 체크리스트 마일스톤은 해당 스테이지가 활성화(`testing` 진입 또는 선행 스테이지 통과)될 때 NERV가 **읽기 전용 검증 전용 케이스**(`case.verification_target: {release_id, stage_id, milestone_id, candidate_sha}`, 마일스톤 `verification_case_id`)를 자동 생성·연결해 비동기 실행한다.
   - 담당 시트(`owner_seat`)를 지정하지 않으면 포함 케이스의 주 작성 시트와 다른 시트를 우선으로 **교차 검증 시트**를 자동 선택한다.
-  - 검증 전용 케이스는 ① `included_cases` 혼입 차단(`ErrVerificationCaseNotReleasable`, `/releases/new` UI에서도 자동 제외), ② 동일 `(release_id, milestone_id, candidate_sha)` 멱등 생성 및 `passed` 시 자동 아카이브(`failed` 시 원인 분석용 활성 유지), ③ 읽기 전용 `Consult` 강제(쓰기 워크트리·커밋·자동 PR 차단), ④ 바인딩된 `(release_id, milestone_id)` 스코프 제한(`nerv_release_update_milestone`의 `checklist`/`comment`/`report` 확장 지원) 4대 시스템 하드 제약으로 보호된다.
+  - 검증 전용 케이스는 ① `included_cases` 혼입 차단(`ErrVerificationCaseNotReleasable`, `/releases/new` UI에서도 자동 제외), ② 동일 `(release_id, milestone_id, candidate_sha)` 멱등 생성(`failed` 마일스톤은 재실행 허용) 및 `passed` 시 자동 아카이브(실행 중이 아닌 실패·정체 검증 케이스는 수동 아카이브 가능, `CASE-232`), ③ 독 `default` 세션과 분리된 전용 세션(`verify-...`) 격리·좌석 작업 공간 락(`ErrSeatWorkspaceBusy`) 지수 백오프 대기 및 읽기 전용 `Consult` 강제(쓰기 워크트리·커밋·자동 PR 차단, `CASE-233`), ④ 바인딩된 `(release_id, milestone_id)` 스코프 제한(`nerv_release_update_milestone`의 `checklist`/`comment`/`report` 확장 지원) 4대 시스템 하드 제약으로 보호된다.
 - **범용 로컬 스크립트(`script`) 마일스톤 모드**:
   - `mode = "script"`, `script`(저장소 루트 기준 상대 경로, `..`·절대경로·셸 메타문자 차단), `script_args`(선택 인자 배열), `detached`(`true` 시 독립 프로세스 그룹으로 실행)를 `nerv.toml`과 스테이지 편집 UI(`방식` 드롭다운 바로 아래)에서 설정한다.
   - 선행 스테이지 완료로 해당 스테이지가 언블록되면(`StartReleaseTests` / `DeployReleaseStage` 이후) 중복 실행 없이 자동 실행되며, `NERV_RELEASE_ID`, `NERV_VERSION`, `NERV_STAGE_ID`, `NERV_CANDIDATE_SHA`, `NERV_ROLLBACK_REF`, `NERV_REPO_DIR`, `NERV_MILESTONE_ID`, `NERV_RECEIPT_PATH` 환경변수를 주입한다.

@@ -657,14 +657,52 @@ final class ReleaseProjects {
         List<JSONObject> allStages = objects(payload, "projects");
         Set<String> blockedByCycle = isUpdate ? collectDescendantStages(initId, allStages) : Collections.emptySet();
         selectedUpstreams.removeAll(blockedByCycle);
+        final Map<String, String> targetRepoById = new LinkedHashMap<>();
         List<JSONObject> otherTargets = new ArrayList<>();
         for (JSONObject p : allStages) {
             String otherId = str(p, "project_id").trim();
             if (otherId.isEmpty()) continue;
+            targetRepoById.put(otherId, str(p, "repo_id").trim());
             if (isUpdate && (otherId.equals(initId) || blockedByCycle.contains(otherId))) continue;
             otherTargets.add(p);
         }
         final Runnable[] syncUpstreamRef = new Runnable[1];
+        final Map<String, HTMLElement> upstreamChipById = new LinkedHashMap<>();
+        final HTMLElement[] upstreamRepoHintRef = new HTMLElement[1];
+        Runnable syncUpstreamsForRepo = () -> {
+            String curRepo = fieldValue(repoInput).trim();
+            int hiddenCount = 0;
+            boolean changed = false;
+            for (Map.Entry<String, HTMLElement> entry : upstreamChipById.entrySet()) {
+                String otId = entry.getKey();
+                HTMLElement chip = entry.getValue();
+                String otRepo = targetRepoById.getOrDefault(otId, "");
+                boolean compatible = curRepo.isEmpty() || otRepo.isEmpty() || curRepo.equals(otRepo);
+                chip.style.setProperty("display", compatible ? "" : "none");
+                if (!compatible) {
+                    hiddenCount++;
+                    if (selectedUpstreams.remove(otId)) {
+                        changed = true;
+                    }
+                    chip.removeAttribute("selected");
+                    jsinterop.base.Js.asPropertyMap(chip).set("selected", false);
+                }
+            }
+            if (upstreamRepoHintRef[0] != null) {
+                if (hiddenCount > 0 && !curRepo.isEmpty()) {
+                    upstreamRepoHintRef[0].textContent = Labels.t(
+                            "releases.proj.upstreamRepoExcludedHint",
+                            "다른 저장소의 스테이지 {0}개는 선택한 저장소({1})와 달라 선행 스테이지에서 제외됩니다.",
+                            String.valueOf(hiddenCount),
+                            curRepo
+                    );
+                    upstreamRepoHintRef[0].removeAttribute("hidden");
+                } else {
+                    upstreamRepoHintRef[0].setAttribute("hidden", "");
+                }
+            }
+            if (changed && syncUpstreamRef[0] != null) syncUpstreamRef[0].run();
+        };
         if (!otherTargets.isEmpty() || !blockedByCycle.isEmpty()) {
             HTMLElement upWrap = add(basicGrid, "div", "");
             upWrap.className = "proj-field-with-chips form-span-full";
@@ -685,13 +723,20 @@ final class ReleaseProjects {
                     }
                     chip.setAttribute("label", lbl);
                     chip.setAttribute("data-value", otId);
+                    chip.setAttribute("data-repo-id", str(ot, "repo_id").trim());
                     if (selectedUpstreams.contains(otId)) chip.setAttribute("selected", "");
                     chip.addEventListener("click", evt -> {
                         if (selectedUpstreams.contains(otId)) selectedUpstreams.remove(otId);
                         else selectedUpstreams.add(otId);
                         if (syncUpstreamRef[0] != null) syncUpstreamRef[0].run();
                     });
+                    upstreamChipById.put(otId, chip);
                 }
+                HTMLElement repoHint = add(upWrap, "p", "");
+                repoHint.className = "proj-form-hint";
+                repoHint.setAttribute("hidden", "");
+                upstreamRepoHintRef[0] = repoHint;
+                syncUpstreamsForRepo.run();
             }
             if (!blockedByCycle.isEmpty()) {
                 add(upWrap, "p", "하위 스테이지(" + String.join(", ", blockedByCycle) + ")는 순환 의존 방지를 위해 선행 스테이지 선택에서 제외됩니다.").className = "proj-form-hint";
@@ -1190,16 +1235,17 @@ final class ReleaseProjects {
             refreshSummary.run();
         };
 
-        // Changing repo on create re-runs auto-recommendations cleanly!
-        if (!isUpdate) {
-            repoInput.addEventListener("change", evt -> {
+        // Changing repo filters compatible upstream stages and (on create) re-runs auto-recommendations cleanly!
+        repoInput.addEventListener("change", evt -> {
+            syncUpstreamsForRepo.run();
+            if (!isUpdate) {
                 String r = fieldValue(repoInput).trim();
                 if (r.isEmpty() || r.equals(draftRepoId)) return;
                 draftRepoId = r;
-
                 onRerender.run();
-            });
-        }
+            }
+        });
+        repoInput.addEventListener("input", evt -> syncUpstreamsForRepo.run());
 
         HTMLElement[] watched = new HTMLElement[] { branchInput, envSelect, stratSelect, ciInput, gitOpsInput, canaryInput, plannerInput, msFileInput };
         for (int wi = 0; wi < watched.length; wi++) {
@@ -1366,7 +1412,8 @@ final class ReleaseProjects {
                 JSONArray upArr = new JSONArray();
                 int upIdx = 0;
                 for (String u : selectedUpstreams) {
-                    if (!u.isEmpty() && !u.equals(pid)) {
+                    String uRepo = targetRepoById.getOrDefault(u, "");
+                    if (!u.isEmpty() && !u.equals(pid) && (uRepo.isEmpty() || repo.isEmpty() || repo.equals(uRepo))) {
                         upArr.set(upIdx++, new JSONString(u));
                     }
                 }

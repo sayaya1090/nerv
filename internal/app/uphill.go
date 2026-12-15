@@ -92,7 +92,7 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 	if hasUnresolvedBlockingDecision(c) {
 		return InvestigateResult{}, fmt.Errorf("%w: case %s has an unresolved blocking decision awaiting approval", ErrNotInUphillState, c.ID)
 	}
-	if s.cells == nil || len(s.delegates) == 0 {
+	if (s.cells == nil && seat.Folder == "") || len(s.delegates) == 0 {
 		return InvestigateResult{}, ErrEngineNotConfigured
 	}
 	del, ok := s.delegates[seat.Delegate]

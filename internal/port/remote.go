@@ -58,3 +58,31 @@ type RemoteReply struct {
 type RemotePoller interface {
 	Poll(ctx context.Context, node string, task RemoteRequest) (RemoteReply, bool, error)
 }
+
+// RemoteHandoffContext carries caller metadata and lifecycle callbacks when a remote node
+// executes an approved incoming handoff as a dedicated read-only Case.
+type RemoteHandoffContext struct {
+	Node          string
+	WorkspaceHint string
+	OnCaseCreated func(caseID string)
+}
+
+type remoteHandoffCtxKey struct{}
+
+func WithRemoteHandoffContext(ctx context.Context, meta RemoteHandoffContext) context.Context {
+	return context.WithValue(ctx, remoteHandoffCtxKey{}, meta)
+}
+
+func WithRemoteHandoffWorkspaceHint(ctx context.Context, workspaceID string) context.Context {
+	cur := RemoteHandoffContextFrom(ctx)
+	cur.WorkspaceHint = workspaceID
+	return context.WithValue(ctx, remoteHandoffCtxKey{}, cur)
+}
+
+func RemoteHandoffContextFrom(ctx context.Context) RemoteHandoffContext {
+	if ctx == nil {
+		return RemoteHandoffContext{}
+	}
+	meta, _ := ctx.Value(remoteHandoffCtxKey{}).(RemoteHandoffContext)
+	return meta
+}

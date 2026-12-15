@@ -748,7 +748,7 @@ func CanArchiveCase(c *caseflow.Case, hasActiveRun bool) bool {
 	if c.Aborted || c.Interrupted || c.State == caseflow.Verified || c.State == caseflow.Closed {
 		return true
 	}
-	if c.VerificationTarget != nil {
+	if c.VerificationTarget != nil || c.RemoteHandoff != nil {
 		return true
 	}
 	if c.State == caseflow.Coordinating {
@@ -1056,7 +1056,7 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 		_, _ = s.SaveCaseSteps(c.ID, c.Zone, reseeded)
 	}
 
-	if c.VerificationTarget == nil && strings.TrimSpace(req.ConflictHeadBranch) == "" {
+	if c.VerificationTarget == nil && c.RemoteHandoff == nil && strings.TrimSpace(req.ConflictHeadBranch) == "" {
 		if existingSteps := s.ListCaseSteps(c.ID, c.Zone, c.Zone); hasAssignedSteps(existingSteps) {
 			return s.solveCaseBySteps(ctx, c, seats, seat, sessID, req)
 		}
@@ -1064,7 +1064,7 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 
 	if req.Prompt == "" && !resetFresh {
 		step := "case_solve"
-		if c.VerificationTarget != nil || !s.CanSeatExecuteCaseAutonomously(seat) {
+		if c.VerificationTarget != nil || c.RemoteHandoff != nil || !s.CanSeatExecuteCaseAutonomously(seat) {
 			step = "uphill_consult"
 		}
 		req.Prompt, err = s.pendingTurnAnswer(ctx, c, seat.SeatID, sessID, step)
@@ -1084,7 +1084,7 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 
 	// Hard Constraint 3: Release verification cases MUST run strictly read-only (Consult mode)
 	// with zero write worktrees, zero git commits, and zero auto-PR creation.
-	if c.VerificationTarget != nil || !s.CanSeatExecuteCaseAutonomously(seat) {
+	if c.VerificationTarget != nil || c.RemoteHandoff != nil || !s.CanSeatExecuteCaseAutonomously(seat) {
 		qWithIssues := coreGoal
 		if det := strings.TrimSpace(c.Details); det != "" && !strings.Contains(qWithIssues, det) {
 			qWithIssues += "\n\n케이스 상세 설명 및 요구사항:\n" + det

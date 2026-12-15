@@ -41,10 +41,12 @@ type Handoff struct {
 	Protocol string `json:"protocol,omitempty"`
 	Actor    string `json:"actor,omitempty"`
 	Draft    string `json:"draft,omitempty"`
+	CaseID   string `json:"case_id,omitempty"`
 }
 type handoffs struct {
-	notify func(zone.Zone)
-	mu     sync.Mutex
+	notify     func(zone.Zone)
+	onFinalize func(context.Context, Handoff, string)
+	mu         sync.Mutex
 	dir    string
 	wake   map[string]chan struct{}
 	jobs   map[string]Handoff
@@ -447,12 +449,16 @@ func (c *Catalog) Decide(ctx context.Context, z zone.Zone, node, id, action, act
 	j.Actor = actor
 	err := h.save(j)
 	savedJob := j
+	onFinalize := h.onFinalize
 	h.mu.Unlock()
 	if err != nil {
 		return err
 	}
 	if action == "release" || action == "reject" {
 		c.pushReplyAsync(p, savedJob)
+		if onFinalize != nil {
+			onFinalize(ctx, savedJob, action)
+		}
 		return nil
 	}
 	if action != "approve" {
@@ -460,8 +466,28 @@ func (c *Catalog) Decide(ctx context.Context, z zone.Zone, node, id, action, act
 	}
 	runCtx, cancel := context.WithDeadline(ctx, j.Expires)
 	defer cancel()
+	existingMeta := port.RemoteHandoffContextFrom(ctx)
+	runCtx = port.WithRemoteHandoffContext(runCtx, port.RemoteHandoffContext{
+		Node:          j.Node,
+		WorkspaceHint: existingMeta.WorkspaceHint,
+		OnCaseCreated: func(caseID string) {
+			clean := strings.TrimSpace(caseID)
+			if clean == "" {
+				return
+			}
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			if cur, exists := h.jobs[key]; exists {
+				cur.CaseID = clean
+				_ = h.save(cur)
+			}
+		},
+	})
 	answer, runErr := h.run(runCtx, j.RemoteRequest)
 	h.mu.Lock()
+	if cur, exists := h.jobs[key]; exists {
+		j = cur
+	}
 	j.Status = "review"
 	j.Draft = answer
 	if runErr != nil {
@@ -641,6 +667,16 @@ func (c *Catalog) Poll(ctx context.Context, node string, task port.RemoteRequest
 		return port.RemoteReply{}, false, nil
 	default:
 		return port.RemoteReply{}, false, errors.New("unknown remote state")
+	}
+}
+
+// SetHandoffFinalized registers a callback invoked after a remote handoff is
+// released or rejected (e.g., to auto-archive the linked remote Case).
+func (c *Catalog) SetHandoffFinalized(f func(context.Context, Handoff, string)) {
+	if c.work != nil {
+		c.work.mu.Lock()
+		c.work.onFinalize = f
+		c.work.mu.Unlock()
 	}
 }
 

@@ -252,6 +252,11 @@ func main() {
 		directory.SetRemoteReplyHandler(func(ctx context.Context, reply port.RemoteReply) {
 			_, _ = svc.HandleRemoteHandoffReply(ctx, reply)
 		})
+		directory.SetHandoffFinalized(func(ctx context.Context, h nodecatalog.Handoff, action string) {
+			if (action == "release" || action == "reject") && strings.TrimSpace(h.CaseID) != "" {
+				_, _ = svc.SetCaseArchived(ctx, h.CaseID, true)
+			}
+		})
 		svc.ConfigureRemotePeers(directory)
 		go func() {
 			ticker := time.NewTicker(20 * time.Second)

@@ -419,6 +419,9 @@ func (s *Service) validateIncludedCasesNotVerification(ctx context.Context, case
 		if c.VerificationTarget != nil {
 			return fmt.Errorf("%w: %s (target=%s:%s)", ErrVerificationCaseNotReleasable, cid, c.VerificationTarget.ReleaseID, c.VerificationTarget.MilestoneID)
 		}
+		if c.RemoteHandoff != nil {
+			return fmt.Errorf("%w: %s (remote_handoff=%s:%s)", ErrVerificationCaseNotReleasable, cid, c.RemoteHandoff.Node, c.RemoteHandoff.HandoffID)
+		}
 	}
 	return nil
 }

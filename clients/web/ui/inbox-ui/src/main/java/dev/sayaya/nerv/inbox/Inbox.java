@@ -411,9 +411,11 @@ public class Inbox implements EntryPoint {
             eb.className = "badge neutral";
         }
 
+        String localCaseId = str(job, "case_id");
         field(c, Labels.t("seats.remoteNode", "원격 노드"), node);
         if (!str(job, "id").isEmpty()) field(c, Labels.t("remote.a2aTaskId", "A2A Task ID"), str(job, "id"));
         if (!project.isEmpty()) field(c, Labels.t("seats.remoteProject", "공유 프로젝트"), project);
+        if (!localCaseId.isEmpty()) field(c, Labels.t("remote.caseId", "실행 케이스"), localCaseId);
         renderMarkdown(c, str(job, "request"));
         if (!str(job, "expected").isEmpty()) {
             field(c, Labels.t("cases.peerExpected", "기대 결과"), str(job, "expected"));
@@ -421,6 +423,13 @@ public class Inbox implements EntryPoint {
         if ("running".equals(state)) {
             HTMLElement runNote = add(c, "p", Labels.t("remote.running", "에이전트 실행 중"));
             runNote.className = "inquiry-caution";
+            if (!localCaseId.isEmpty()) {
+                divider(c);
+                HTMLElement foot = add(c, "footer", "");
+                HTMLElement viewBtn = actionWithIcon(foot, Labels.t("remote.viewCase", "케이스 보기"),
+                        () -> Host.go("/cases/" + URL.encodePathSegment(localCaseId)), false, Icons.ARROW_RIGHT, true);
+                viewBtn.classList.add("handoff-case-btn");
+            }
             return;
         }
         if ("review".equals(state)) {
@@ -439,6 +448,11 @@ public class Inbox implements EntryPoint {
                 draftHandoffReports.remove(hKey);
                 Host.decideHandoff(node, id, "release", text);
             }, true, Icons.CIRCLE_CHECK_SOLID, false);
+            if (!localCaseId.isEmpty()) {
+                HTMLElement viewBtn = actionWithIcon(foot, Labels.t("remote.viewCase", "케이스 보기"),
+                        () -> Host.go("/cases/" + URL.encodePathSegment(localCaseId)), false, Icons.ARROW_RIGHT, true);
+                viewBtn.classList.add("handoff-case-btn");
+            }
             actionWithIcon(foot, Labels.t("remote.reject", "거절"), () -> {
                 draftHandoffReports.remove(hKey);
                 Host.decideHandoff(node, id, "reject", "");
