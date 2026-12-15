@@ -248,6 +248,11 @@ func main() {
 			fmt.Fprintln(os.Stderr, "remote handoffs:", err)
 			os.Exit(1)
 		}
+		directory.SetHandoffFinalized(func(ctx context.Context, h nodecatalog.Handoff, action string) {
+			if (action == "release" || action == "reject") && strings.TrimSpace(h.CaseID) != "" {
+				_, _ = svc.SetCaseArchived(ctx, h.CaseID, true)
+			}
+		})
 		svc.ConfigureRemotePeers(directory)
 
 	}

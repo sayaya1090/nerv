@@ -123,6 +123,9 @@ final class ReleasePlanForm {
             JSONObject verifyTarget = obj(c, "verification_target");
             boolean isVerificationCase = verifyTarget != null && !str(verifyTarget, "release_id").trim().isEmpty();
             if (isVerificationCase) continue;
+            JSONObject remoteHandoff = obj(c, "remote_handoff");
+            boolean isRemoteHandoffCase = remoteHandoff != null && !str(remoteHandoff, "handoff_id").trim().isEmpty();
+            if (isRemoteHandoffCase) continue;
             if (editingIncludedCases.contains(cid) || (!bool(c, "released") && !bool(c, "archived"))) {
                 selectableCases.add(c);
             }
