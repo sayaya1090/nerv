@@ -396,8 +396,8 @@ func (s *Service) ResolveReleaseDefaultsFromProject(ctx context.Context, project
 			rel.Deployment.RollbackRef = ref
 		}
 	}
-	if rel.TargetRepoID != p.RepoID {
-		return errors.New("selected repository does not match deployment target")
+	if strings.TrimSpace(p.RepoID) != "" && strings.TrimSpace(rel.TargetRepoID) != "" && rel.TargetRepoID != p.RepoID {
+		return fmt.Errorf("selected repository %q does not match deployment target %q (repo %q)", rel.TargetRepoID, p.ProjectID, p.RepoID)
 	}
 
 	// Expand rel.TargetIDs to automatically include all transitive upstream stages

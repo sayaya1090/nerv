@@ -299,5 +299,9 @@
   "releases.proj.modeManualShort": "Manual",
   "releases.proj.agentAutoHint": "Automatically spawns and runs a read-only cross-verification case when this stage starts, and auto-archives it once the checklist passes.",
   "releases.ms.agentAutoBadge": "Agent auto",
-  "releases.ms.verifyCaseLink": "Verify case"
+  "releases.ms.verifyCaseLink": "Verify case",
+  "releases.plan.repoDefault": "(default)",
+  "releases.plan.stageRepoLockHint": "Only cases from the selected deployment stage repository ({0}) can be included",
+  "releases.plan.caseRepoLockHint": "Only cases from the same repository ({0}) can be bundled together",
+  "releases.proj.upstreamRepoExcludedHint": "{0} stage(s) from other repositories are excluded because they do not match the selected repository ({1})."
 }

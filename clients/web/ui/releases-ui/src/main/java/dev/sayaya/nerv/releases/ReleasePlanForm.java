@@ -142,16 +142,23 @@ final class ReleasePlanForm {
         }
 
         // Resolve active project repo from selected project, selected cases, editing release, or fallback to first available repo.
-        String activeRepo = selectedProj != null ? str(selectedProj, "repo_id").trim() : "";
-        if (activeRepo.isEmpty()) activeRepo = host.selectedRepo;
-        if (activeRepo.isEmpty() && isEditing) {
-            activeRepo = str(editingRel, "target_repo_id").trim();
-        }
-        if (activeRepo.isEmpty() && !selectableCases.isEmpty()) {
-            activeRepo = str(selectableCases.get(0), "repo_id").trim();
-        }
-        if (activeRepo.isEmpty() && repoHeads != null && !repoHeads.keySet().isEmpty()) {
-            activeRepo = repoHeads.keySet().iterator().next();
+        String activeRepo;
+        if (selectedProj != null) {
+            // When a deployment stage is selected, target_repo_id MUST strictly follow the stage's repo_id
+            // (never fall back to host.selectedRepo / case repo / repoHeads which can mismatch the stage).
+            activeRepo = str(selectedProj, "repo_id").trim();
+            host.selectedRepo = activeRepo;
+        } else {
+            activeRepo = host.selectedRepo;
+            if (activeRepo.isEmpty() && isEditing) {
+                activeRepo = str(editingRel, "target_repo_id").trim();
+            }
+            if (activeRepo.isEmpty() && !selectableCases.isEmpty()) {
+                activeRepo = str(selectableCases.get(0), "repo_id").trim();
+            }
+            if (activeRepo.isEmpty() && repoHeads != null && !repoHeads.keySet().isEmpty()) {
+                activeRepo = repoHeads.keySet().iterator().next();
+            }
         }
         JSONObject repoDef = (repoHeads != null && !activeRepo.isEmpty()) ? obj(repoHeads, activeRepo) : null;
         JSONObject targetDefaults = selectedProj == null ? null : obj(obj(payload,"release_targets"), host.selectedProjectId);
@@ -271,6 +278,7 @@ final class ReleasePlanForm {
             selBadge.style.setProperty("margin-left", "8px");
         }
 
+        String stageLockedRepo = selectedProj == null ? "" : str(selectedProj, "repo_id").trim();
         if (isEditing) {
             HTMLElement notice = add(panel, "p",
                     "계획을 수정해 저장하면 '계획 및 코드 프리즈' 단계로 되돌아가며 검증 관문과 배포 승인을 다시 받아야 합니다.");
@@ -315,6 +323,20 @@ final class ReleasePlanForm {
             }
             selectedProj = enabledTargets.get(host.selectedProjectId);
             String lockedRepo = selectedProj == null ? "" : str(selectedProj, "repo_id").trim();
+            stageLockedRepo = lockedRepo;
+            // Sync activeRepo and host.selectedRepo strictly to the resolved deployment stage.
+            if (selectedProj != null) {
+                activeRepo = lockedRepo;
+                host.selectedRepo = lockedRepo;
+                if (!lockedRepo.isEmpty() && !host.selectedCases.isEmpty()) {
+                    host.selectedCases.removeIf(cid -> {
+                        JSONObject cObj = caseById.get(cid);
+                        if (cObj == null) return false;
+                        String cr = str(cObj, "repo_id").trim();
+                        return !cr.isEmpty() && !lockedRepo.equals(cr);
+                    });
+                }
+            }
 
             boolean anyPlanStrategy = false;
             for (JSONObject p : enabledTargets.values()) {
@@ -431,6 +453,17 @@ final class ReleasePlanForm {
                                 host.addStageWithUpstreams(pid, enabledTargets, host.selectedTargetIds);
                                 if (host.selectedProjectId.isEmpty()) host.selectedProjectId = pid;
                             }
+                            JSONObject nextProj = enabledTargets.get(host.selectedProjectId);
+                            String nextRepo = nextProj == null ? "" : str(nextProj, "repo_id").trim();
+                            host.selectedRepo = nextRepo;
+                            if (!nextRepo.isEmpty() && !host.selectedCases.isEmpty()) {
+                                host.selectedCases.removeIf(cid -> {
+                                    JSONObject cObj = caseById.get(cid);
+                                    if (cObj == null) return false;
+                                    String cr = str(cObj, "repo_id").trim();
+                                    return !cr.isEmpty() && !nextRepo.equals(cr);
+                                });
+                            }
                             if (!host.lastSource.isEmpty()) host.render(host.lastSource, host.lastDetail);
                         });
                     } else {
@@ -484,21 +517,31 @@ final class ReleasePlanForm {
             add(pickerHead, "span", Labels.t("releases.s101", "포함할 케이스 선택 (같은 저장소만 묶을 수 있습니다)")).className = "rel-picker-label";
 
             // Quick "select all unreleased in repo" buttons per distinct repo
+            final String defaultRepoBucket = Labels.t("releases.plan.repoDefault", "(기본)");
             Map<String, List<String>> byRepo = new LinkedHashMap<>();
             for (JSONObject c : selectableCases) {
                 String r = str(c, "repo_id").trim();
-                String key = r.isEmpty() ? "(기본)" : r;
+                String key = r.isEmpty() ? defaultRepoBucket : r;
                 byRepo.computeIfAbsent(key, k -> new ArrayList<>()).add(str(c, "case_id"));
             }
+            final String lockedStageRepoFinal = stageLockedRepo;
+            final String effectiveRepoLock = !lockedStageRepoFinal.isEmpty() ? lockedStageRepoFinal : host.selectedRepo;
             HTMLElement quickBtns = add(pickerHead, "div", "");
             quickBtns.className = "rel-picker-actions";
             for (Map.Entry<String, List<String>> entry : byRepo.entrySet()) {
                 final String repoKey = entry.getKey();
                 final List<String> repoCaseIds = entry.getValue();
+                if (!lockedStageRepoFinal.isEmpty() && !defaultRepoBucket.equals(repoKey) && !lockedStageRepoFinal.equals(repoKey)) {
+                    continue;
+                }
                 action(quickBtns, repoKey + " 전체 (" + repoCaseIds.size() + ")", () -> {
                     host.selectedCases.clear();
                     host.selectedCases.addAll(repoCaseIds);
-                    host.recomputeSelectedRepo(caseById);
+                    if (!lockedStageRepoFinal.isEmpty()) {
+                        host.selectedRepo = lockedStageRepoFinal;
+                    } else {
+                        host.recomputeSelectedRepo(caseById);
+                    }
                     host.planOpen = true;
                     if (!host.lastSource.isEmpty()) host.render(host.lastSource, host.lastDetail);
                 }, false);
@@ -506,7 +549,7 @@ final class ReleasePlanForm {
             if (!host.selectedCases.isEmpty()) {
                 action(quickBtns, Labels.t("releases.s102", "선택 해제"), () -> {
                     host.selectedCases.clear();
-                    host.selectedRepo = "";
+                    host.selectedRepo = lockedStageRepoFinal;
                     host.planOpen = true;
                     if (!host.lastSource.isEmpty()) host.render(host.lastSource, host.lastDetail);
                 }, false);
@@ -520,7 +563,7 @@ final class ReleasePlanForm {
                 String goal = str(c, "goal").trim();
                 String state = str(c, "state");
                 boolean isSel = host.selectedCases.contains(cid);
-                boolean disabled = !host.selectedRepo.isEmpty() && !cRepo.isEmpty() && !host.selectedRepo.equals(cRepo);
+                boolean disabled = !effectiveRepoLock.isEmpty() && !cRepo.isEmpty() && !effectiveRepoLock.equals(cRepo);
 
                 HTMLElement chip = add(chipGrid, "button", "");
                 chip.setAttribute("type", "button");
@@ -528,7 +571,9 @@ final class ReleasePlanForm {
                 chip.className = "rel-case-chip" + (isSel ? " is-selected" : "") + (disabled ? " is-disabled" : "");
                 if (disabled) {
                     chip.setAttribute("disabled", "disabled");
-                    chip.setAttribute("title", "선택한 케이스(" + host.selectedRepo + ")와 같은 저장소만 함께 묶을 수 있습니다");
+                    chip.setAttribute("title", !lockedStageRepoFinal.isEmpty()
+                            ? Labels.t("releases.plan.stageRepoLockHint", "선택한 배포 스테이지 저장소({0})와 같은 저장소의 케이스만 포함할 수 있습니다", lockedStageRepoFinal)
+                            : Labels.t("releases.plan.caseRepoLockHint", "선택한 케이스({0})와 같은 저장소만 함께 묶을 수 있습니다", effectiveRepoLock));
                 }
                 add(chip, "span", isSel ? "✓" : "○").className = "rel-case-chip-check";
                 add(chip, "strong", cid);
