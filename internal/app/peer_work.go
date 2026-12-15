@@ -220,21 +220,42 @@ func (g *peerGroup) tool(ctx context.Context, method string, args json.RawMessag
 		for _, id := range slices.Sorted(maps.Keys(seats)) {
 			st := seats[id]
 			if eligible(st) && !g.svc.IsSeatProvisionIncomplete(ctx, st.Zone, id) {
-				peers = append(peers, map[string]any{"seat": id, "repo": st.RepoID, "responsibilities": roster.duties(id), "scope": st.AllowedNamespaces, "instructions": st.Instructions, "capabilities": st.EffectiveRequiredCapabilities(), "tools": st.ToolPresets, "running": busy[id]})
+				peers = append(peers, map[string]any{
+					"type":             "local",
+					"seat":             id,
+					"repo":             st.RepoID,
+					"responsibilities": roster.duties(id),
+					"scope":            st.AllowedNamespaces,
+					"instructions":     st.Instructions,
+					"capabilities":     st.EffectiveRequiredCapabilities(),
+					"tools":            st.ToolPresets,
+					"running":          busy[id],
+					"call_example": map[string]any{
+						"key":      normalizePeerWorkKey("peer-"+id, "", id, ""),
+						"seat":     id,
+						"request":  "<구체적 작업 요청>",
+						"expected": "<기대 결과>",
+					},
+				})
 			}
 		}
-		if remote := g.svc.remotePeers; remote != nil {
-			seenRemote := map[string]bool{}
-			for _, scopeKey := range g.remoteScopeKeys() {
-				for _, st := range remote.RemoteSeats(g.c.Zone, scopeKey) {
-					key := st.Node + "\x00" + st.Seat
-					if seenRemote[key] {
-						continue
-					}
-					seenRemote[key] = true
-					peers = append(peers, map[string]any{"node": st.Node, "seat": st.Seat, "responsibilities": st.Role, "environment": st.Environment, "scope": scopeKey, "approval_required": true})
-				}
-			}
+		for _, cand := range g.collectRemoteCandidates() {
+			peers = append(peers, map[string]any{
+				"type":              "remote",
+				"node":              cand.Node,
+				"seat":              cand.Seat,
+				"responsibilities":  cand.Role,
+				"environment":       cand.Environment,
+				"scope":             cand.Scope,
+				"approval_required": true,
+				"call_example": map[string]any{
+					"key":      normalizePeerWorkKey("remote-"+cand.Seat, cand.Node, cand.Seat, ""),
+					"node":     cand.Node,
+					"seat":     cand.Seat,
+					"request":  "<구체적 작업/검증 요청>",
+					"expected": "<기대 결과 및 검증 근거>",
+				},
+			})
 		}
 		return peers, nil
 	case "request_work":
@@ -242,52 +263,91 @@ func (g *peerGroup) tool(ctx context.Context, method string, args json.RawMessag
 			Key, Node, Seat, Request, Expected string
 			TodoID                             string `json:"todo_id"`
 		}
-		if json.Unmarshal(args, &a) != nil || !validSessionIDPattern.MatchString(a.Key) || strings.TrimSpace(a.Request) == "" || strings.TrimSpace(a.Expected) == "" || len(a.Request)+len(a.Expected) > 32768 {
-			return nil, errors.New("supply a stable key, seat, request and expected result")
+		if json.Unmarshal(args, &a) != nil {
+			return nil, errors.New("invalid JSON arguments for request_work; supply seat and request (and node for remote peers)")
 		}
-		st, ok := seats[a.Seat]
-		if ok && g.svc.IsSeatProvisionIncomplete(ctx, st.Zone, a.Seat) {
-			return nil, fmt.Errorf("%w: %s", ErrSeatProvisionIncomplete, a.Seat)
+		a.Node = strings.TrimSpace(a.Node)
+		a.Seat = strings.TrimSpace(a.Seat)
+		a.Request = strings.TrimSpace(a.Request)
+		a.Expected = strings.TrimSpace(a.Expected)
+		if a.Expected == "" {
+			a.Expected = "작업 완료 결과 및 검증 근거 요약"
 		}
-		if a.Node == "" && (!ok || !eligible(st)) {
-			return nil, errors.New("peer is unavailable for this case")
+		if a.Request == "" {
+			return nil, errors.New("request 필드가 비어 있습니다. 대상 에이전트가 수행할 구체적 작업 내용을 입력하세요.")
 		}
-		if g.c.Zone == zone.Open && g.svc.declass != nil && !g.svc.declass.Scan(a.Request+"\n"+a.Expected).Passed {
-			return nil, zone.ErrZoneWriteDownDenied
+		if len(a.Request)+len(a.Expected) > 32768 {
+			return nil, errors.New("request and expected exceed maximum length (32768 bytes)")
 		}
-		id := fmt.Sprintf("peer-%x", sha256.Sum256([]byte(strings.Join([]string{g.c.ID, g.step, g.owner.SeatID, g.session, a.Key}, "\x00"))))[:37]
-		p := PeerWork{ChildCase: "CASE-" + id, ID: id, Step: g.step, From: g.owner.SeatID, FromSession: g.session, To: st.SeatID, Repo: st.RepoID, Request: g.svc.redactObservabilityText(a.Request), Expected: g.svc.redactObservabilityText(a.Expected), Status: "queued"}
-		if a.Node != "" {
+
+		remoteCandidates := g.collectRemoteCandidates()
+		localEligible := []string{}
+		for _, sid := range slices.Sorted(maps.Keys(seats)) {
+			if eligible(seats[sid]) && !g.svc.IsSeatProvisionIncomplete(ctx, seats[sid].Zone, sid) {
+				localEligible = append(localEligible, sid)
+			}
+		}
+		if a.Seat == "" {
+			return nil, fmt.Errorf("seat 필드가 비어 있습니다. %s", formatPeerCandidatesHint(localEligible, remoteCandidates))
+		}
+
+		var (
+			st            archetype.Seat
+			ok            bool
+			remoteMatched remoteSeatCandidate
+			resolvedFrom  string
+		)
+		if a.Node == "" {
+			st, ok = seats[a.Seat]
+			if ok && g.svc.IsSeatProvisionIncomplete(ctx, st.Zone, a.Seat) {
+				return nil, fmt.Errorf("%w: %s", ErrSeatProvisionIncomplete, a.Seat)
+			}
+			if !ok || !eligible(st) {
+				if matched, resFrom, cands := resolveRemotePeerCandidate(remoteCandidates, "", a.Seat); matched.Node != "" {
+					a.Node = matched.Node
+					a.Seat = matched.Seat
+					remoteMatched = matched
+					resolvedFrom = resFrom
+				} else if len(cands) > 0 {
+					return nil, fmt.Errorf("요청한 대상(%q)과 정확히 일치하는 단일 에이전트를 특정할 수 없습니다. %s", a.Seat, formatPeerCandidatesHint(localEligible, cands))
+				} else {
+					return nil, fmt.Errorf("peer %q is unavailable for this case. %s", a.Seat, formatPeerCandidatesHint(localEligible, remoteCandidates))
+				}
+			}
+		} else {
 			scopeKeys := g.remoteScopeKeys()
 			if len(scopeKeys) == 0 {
 				return nil, errors.New("remote repository outside workspace")
 			}
-			matchedScope := ""
-			if g.svc.remotePeers != nil {
-				for _, scopeKey := range scopeKeys {
-					for _, candidate := range g.svc.remotePeers.RemoteSeats(g.c.Zone, scopeKey) {
-						if candidate.Node == a.Node && candidate.Seat == a.Seat {
-							p.RemoteFingerprint = candidate.Fingerprint
-							matchedScope = scopeKey
-							break
-						}
-					}
-					if p.RemoteFingerprint != "" {
-						break
-					}
+			matched, resFrom, cands := resolveRemotePeerCandidate(remoteCandidates, a.Node, a.Seat)
+			if matched.Node == "" {
+				if len(cands) > 0 {
+					return nil, fmt.Errorf("원격 노드(%s)에서 대상(%q)을 특정할 수 없습니다. %s", a.Node, a.Seat, formatPeerCandidatesHint(nil, cands))
 				}
+				return nil, fmt.Errorf("remote seat %q on node %q is not available in this project and zone. %s", a.Seat, a.Node, formatPeerCandidatesHint(nil, remoteCandidates))
 			}
-			if p.RemoteFingerprint == "" {
-				return nil, errors.New("remote seat is not available in this project and zone")
-			}
+			a.Node = matched.Node
+			a.Seat = matched.Seat
+			remoteMatched = matched
+			resolvedFrom = resFrom
+		}
+
+		if g.c.Zone == zone.Open && g.svc.declass != nil && !g.svc.declass.Scan(a.Request+"\n"+a.Expected).Passed {
+			return nil, zone.ErrZoneWriteDownDenied
+		}
+		a.Key = normalizePeerWorkKey(a.Key, a.Node, a.Seat, a.Request)
+		baseID := fmt.Sprintf("peer-%x", sha256.Sum256([]byte(strings.Join([]string{g.c.ID, g.step, g.owner.SeatID, g.session, a.Key}, "\x00"))))[:37]
+		p := PeerWork{ChildCase: "CASE-" + baseID, ID: baseID, Step: g.step, From: g.owner.SeatID, FromSession: g.session, To: st.SeatID, Repo: st.RepoID, Request: g.svc.redactObservabilityText(a.Request), Expected: g.svc.redactObservabilityText(a.Expected), Status: "queued"}
+		if a.Node != "" {
 			deadline, _ := g.ctx.Deadline()
 			limit := time.Now().Add(23 * time.Hour)
 			if deadline.IsZero() || deadline.After(limit) {
 				deadline = limit
 			}
+			p.RemoteFingerprint = remoteMatched.Fingerprint
 			p.Node = a.Node
 			p.To = a.Seat
-			p.Repo = matchedScope
+			p.Repo = remoteMatched.Scope
 			p.Status = "remote_pending"
 			p.ChildCase = ""
 			p.Expires = deadline.UTC().Format(time.RFC3339Nano)
@@ -318,20 +378,91 @@ func (g *peerGroup) tool(ctx context.Context, method string, args json.RawMessag
 		if err != nil {
 			return nil, err
 		}
+		var latestAttempt *PeerWork
+		attemptCount := 0
 		for _, old := range CasePeerWork(events) {
-			if old.ID == p.ID {
-				return existingPeerRequest(old, p)
+			if old.ID == baseID || strings.HasPrefix(old.ID, baseID+"-r") {
+				attemptCount++
+				cp := old
+				latestAttempt = &cp
+			}
+		}
+		if latestAttempt != nil {
+			if !latestAttempt.Failed && latestAttempt.Status != "uncertain" {
+				existing, err := existingPeerRequest(*latestAttempt, p)
+				if err != nil {
+					return nil, err
+				}
+				if existing.Node != "" {
+					return buildRemotePeerWorkResponse(existing, "pending", resolvedFrom), nil
+				}
+				return existing, nil
+			}
+			// Previous attempt failed or became uncertain: allow clean retry with a fresh attempt ID.
+			p.ID = fmt.Sprintf("%s-r%d", baseID, attemptCount+1)
+			if p.ChildCase != "" {
+				p.ChildCase = "CASE-" + p.ID
 			}
 		}
 		if p.Node != "" {
+			remoteStatus := "pending"
+			if submitter, ok := g.svc.remotePeers.(port.RemoteSubmitter); ok {
+				deadline, _ := time.Parse(time.RFC3339Nano, p.Expires)
+				task := port.RemoteRequest{
+					Fingerprint: p.RemoteFingerprint,
+					ID:          p.ID,
+					Parent:      g.c.ID,
+					Seat:        p.To,
+					Zone:        g.c.Zone,
+					Project:     p.Repo,
+					Request:     p.Request,
+					Expected:    p.Expected,
+					Expires:     deadline,
+				}
+				subRes, subErr := submitter.Submit(ctx, p.Node, task)
+				if subErr != nil {
+					g.recordRemoteObservability(p, "failed", fmt.Sprintf("원격 핸드오프 접수 실패 (%s/%s): %v", p.Node, p.To, subErr))
+					return nil, fmt.Errorf("원격 핸드오프 접수 실패 (%s/%s): %w — 원격 노드 연결·페어링(send_handoffs)·워크스페이스 스코프를 확인하세요", p.Node, p.To, subErr)
+				}
+				if strings.TrimSpace(subRes.Status) != "" {
+					remoteStatus = subRes.Status
+				}
+				if subRes.Status == "returned" {
+					p.Status = "returned"
+					p.Result = g.svc.redactObservabilityText(subRes.Result)
+					p.Failed = subRes.Failed
+					saved, created, err := g.record(ctx, p, "")
+					if err != nil {
+						return nil, err
+					}
+					if created {
+						g.recordRemoteObservability(saved, "completed", fmt.Sprintf("원격 핸드오프 즉시 완료 (%s/%s): %s", saved.Node, saved.To, saved.Result))
+						g.pending++
+						g.wg.Add(1)
+						go func(pw PeerWork) {
+							defer g.wg.Done()
+							select {
+							case g.results <- peerResult{pw, nil}:
+							case <-g.ctx.Done():
+							}
+						}(saved)
+					}
+					return buildRemotePeerWorkResponse(saved, remoteStatus, resolvedFrom), nil
+				}
+			}
 			saved, created, err := g.record(ctx, p, "")
 			if err != nil {
 				return nil, err
 			}
 			if created {
+				g.recordRemoteObservability(saved, "accepted", fmt.Sprintf("원격 핸드오프 접수 확인 (%s/%s, status=%s, scope=%s) — 원격 수신함 승인 및 회신 대기 중", saved.Node, saved.To, remoteStatus, saved.Repo))
 				g.launchRemote(p)
 			}
-			return existingPeerRequest(saved, p)
+			existing, err := existingPeerRequest(saved, p)
+			if err != nil {
+				return nil, err
+			}
+			return buildRemotePeerWorkResponse(existing, remoteStatus, resolvedFrom), nil
 		}
 		// A reply is the child turn's final output. Never open a new case back
 		// to a waiting ancestor, including after restarting the coordinator.
@@ -1005,12 +1136,324 @@ func (g *peerGroup) launchRemote(p PeerWork) {
 		}
 		p.Status = "returned"
 		p.Result = g.svc.redactObservabilityText(p.Result)
+		if p.Failed {
+			g.recordRemoteObservability(p, "failed", fmt.Sprintf("원격 핸드오프 실패 (%s/%s): %s", p.Node, p.To, p.Result))
+		} else {
+			g.recordRemoteObservability(p, "completed", fmt.Sprintf("원격 핸드오프 결과 수신 (%s/%s): %s", p.Node, p.To, p.Result))
+		}
 		saved, _, err := g.record(g.ctx, p, "remote_pending")
 		select {
 		case g.results <- peerResult{saved, err}:
 		case <-g.ctx.Done():
 		}
 	}()
+}
+
+type remotePeerWorkResponse struct {
+	PeerWork
+	Accepted         bool   `json:"accepted"`
+	RemoteStatus     string `json:"remote_status"`
+	ApprovalRequired bool   `json:"approval_required"`
+	Project          string `json:"project,omitempty"`
+	ResolvedFrom     string `json:"resolved_from,omitempty"`
+	NextAction       string `json:"next_action"`
+}
+
+func buildRemotePeerWorkResponse(p PeerWork, remoteStatus, resolvedFrom string) remotePeerWorkResponse {
+	if strings.TrimSpace(remoteStatus) == "" {
+		remoteStatus = "pending"
+	}
+	nextAction := "원격 노드에 정상 접수되었습니다(원격 수신함 승인 대기). 지금 턴을 종료하고 결과 회신을 기다리세요. 결과 수신 전 마일스톤을 완료 처리하거나 같은 요청을 반복 호출하지 마세요."
+	if p.Status == "returned" {
+		if p.Failed {
+			nextAction = "원격 요청이 실패했습니다. 실패 원인을 확인하고 필요 시 같은 key로 재시도하세요."
+		} else {
+			nextAction = "원격 노드가 즉시 결과를 반환했습니다. 결과 내용을 반영해 작업을 마무리하세요."
+		}
+	}
+	return remotePeerWorkResponse{
+		PeerWork:         p,
+		Accepted:         !p.Failed,
+		RemoteStatus:     remoteStatus,
+		ApprovalRequired: true,
+		Project:          p.Repo,
+		ResolvedFrom:     resolvedFrom,
+		NextAction:       nextAction,
+	}
+}
+
+func (g *peerGroup) recordRemoteObservability(p PeerWork, status, excerpt string) {
+	if g == nil || g.svc == nil || g.c == nil {
+		return
+	}
+	_ = g.svc.RecordCaseAgentOutput(g.c.Zone, CaseAgentOutputEntry{
+		RunID:          p.ID,
+		CaseID:         g.c.ID,
+		TaskID:         p.Step,
+		SeatID:         g.owner.SeatID,
+		SessionID:      g.session,
+		Zone:           g.c.Zone,
+		Mode:           "remote_handoff",
+		Status:         status,
+		RequestSummary: fmt.Sprintf("%s/%s: %s", p.Node, p.To, p.Request),
+		Excerpt:        g.svc.redactObservabilityText(excerpt),
+	})
+}
+
+type remoteSeatCandidate struct {
+	port.RemoteSeat
+	Scope string
+}
+
+func (g *peerGroup) collectRemoteCandidates() []remoteSeatCandidate {
+	remote := g.svc.remotePeers
+	if remote == nil {
+		return nil
+	}
+	var out []remoteSeatCandidate
+	seen := map[string]bool{}
+	for _, scopeKey := range g.remoteScopeKeys() {
+		for _, st := range remote.RemoteSeats(g.c.Zone, scopeKey) {
+			k := st.Node + "\x00" + st.Seat
+			if seen[k] {
+				continue
+			}
+			seen[k] = true
+			out = append(out, remoteSeatCandidate{RemoteSeat: st, Scope: scopeKey})
+		}
+	}
+	return out
+}
+
+func normalizePeerWorkKey(rawKey, node, seat, req string) string {
+	clean := strings.TrimSpace(rawKey)
+	if clean != "" && validSessionIDPattern.MatchString(clean) {
+		return clean
+	}
+	var b strings.Builder
+	lastDash := false
+	stripped := false
+	for _, r := range clean {
+		switch {
+		case (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '.' || r == '_' || r == '-':
+			b.WriteRune(r)
+			lastDash = false
+		default:
+			stripped = true
+			if b.Len() > 0 && !lastDash {
+				b.WriteByte('-')
+				lastDash = true
+			}
+		}
+	}
+	slug := strings.Trim(b.String(), "-._")
+	seed := clean
+	if seed == "" {
+		seed = strings.Join([]string{node, seat, req}, "\x00")
+	}
+	sum := fmt.Sprintf("%x", sha256.Sum256([]byte(seed)))
+	if slug == "" {
+		return "req-" + sum[:8]
+	}
+	if len(slug) > 40 {
+		slug = strings.TrimRight(slug[:40], "-._")
+	}
+	if stripped {
+		slug = slug + "-" + sum[:6]
+	}
+	if !validSessionIDPattern.MatchString(slug) {
+		return "req-" + sum[:8]
+	}
+	return slug
+}
+
+var peerQueryAliases = map[string][]string{
+	"스테이징": {"staging", "stage"},
+	"staging": {"스테이징", "stage"},
+	"stage": {"staging", "스테이징"},
+	"검증": {"verify", "verification", "qa", "test"},
+	"verify": {"검증", "verification", "qa"},
+	"qa": {"검증", "verify", "test", "quality"},
+	"운영": {"prod", "production"},
+	"프로덕션": {"prod", "production"},
+	"prod": {"production", "운영", "프로덕션"},
+	"production": {"prod", "운영", "프로덕션"},
+	"배포": {"deploy", "deployment", "release"},
+	"deploy": {"배포", "deployment", "release"},
+	"보안": {"security", "sec"},
+	"security": {"보안", "sec"},
+}
+
+var peerQueryStopWords = map[string]bool{
+	"agent": true, "에이전트": true, "seat": true, "좌석": true,
+	"담당": true, "원격": true, "remote": true, "node": true, "노드": true, "peer": true,
+}
+
+func tokenizePeerQuery(q string) []string {
+	raw := strings.FieldsFunc(strings.ToLower(strings.TrimSpace(q)), func(r rune) bool {
+		switch r {
+		case ' ', '\t', '\n', '\r', '-', '_', '/', ',', ':', '(', ')', '[', ']', '.', '·':
+			return true
+		default:
+			return false
+		}
+	})
+	var meaningful []string
+	for _, tok := range raw {
+		if tok == "" {
+			continue
+		}
+		if !peerQueryStopWords[tok] {
+			meaningful = append(meaningful, tok)
+		}
+	}
+	if len(meaningful) > 0 {
+		return meaningful
+	}
+	return raw
+}
+
+func scoreRemotePeerCandidate(c remoteSeatCandidate, query string) int {
+	q := strings.ToLower(strings.TrimSpace(query))
+	if q == "" {
+		return 0
+	}
+	seatL := strings.ToLower(c.Seat)
+	envL := strings.ToLower(c.Environment)
+	roleL := strings.ToLower(c.Role)
+	nodeL := strings.ToLower(c.Node)
+
+	score := 0
+	if seatL == q {
+		score += 30
+	}
+	if envL != "" && envL == q {
+		score += 12
+	}
+	if strings.Contains(seatL, q) {
+		score += 8
+	}
+	if envL != "" && strings.Contains(envL, q) {
+		score += 7
+	}
+	if roleL != "" && strings.Contains(roleL, q) {
+		score += 6
+	}
+	if strings.Contains(nodeL, q) {
+		score += 4
+	}
+	for _, tok := range tokenizePeerQuery(q) {
+		variants := append([]string{tok}, peerQueryAliases[tok]...)
+		matchedTok := false
+		for _, v := range variants {
+			switch {
+			case envL != "" && (envL == v || strings.Contains(envL, v)):
+				score += 5
+				matchedTok = true
+			case strings.Contains(seatL, v):
+				score += 5
+				matchedTok = true
+			case roleL != "" && strings.Contains(roleL, v):
+				score += 4
+				matchedTok = true
+			case strings.Contains(nodeL, v):
+				score += 3
+				matchedTok = true
+			}
+			if matchedTok {
+				break
+			}
+		}
+	}
+	return score
+}
+
+func resolveRemotePeerCandidate(candidates []remoteSeatCandidate, nodeHint, seatQuery string) (remoteSeatCandidate, string, []remoteSeatCandidate) {
+	filtered := candidates
+	if nodeHint != "" {
+		filtered = nil
+		for _, c := range candidates {
+			if strings.EqualFold(c.Node, nodeHint) {
+				filtered = append(filtered, c)
+			}
+		}
+	}
+	if len(filtered) == 0 {
+		return remoteSeatCandidate{}, "", nil
+	}
+	// 1. Exact seat match (case-sensitive first, then case-insensitive).
+	var exact []remoteSeatCandidate
+	for _, c := range filtered {
+		if c.Seat == seatQuery {
+			exact = append(exact, c)
+		}
+	}
+	if len(exact) == 0 {
+		for _, c := range filtered {
+			if strings.EqualFold(c.Seat, seatQuery) {
+				exact = append(exact, c)
+			}
+		}
+	}
+	if len(exact) == 1 {
+		resFrom := ""
+		if nodeHint == "" {
+			resFrom = "auto_node:" + exact[0].Node
+		} else if exact[0].Seat != seatQuery {
+			resFrom = fmt.Sprintf("case_match(%q->%s)", seatQuery, exact[0].Seat)
+		}
+		return exact[0], resFrom, nil
+	}
+	if len(exact) > 1 {
+		return remoteSeatCandidate{}, "", exact
+	}
+	// 2. Fuzzy R&R / environment / seat / node token match.
+	bestScore := 0
+	var best []remoteSeatCandidate
+	for _, c := range filtered {
+		sc := scoreRemotePeerCandidate(c, seatQuery)
+		if sc <= 0 {
+			continue
+		}
+		if sc > bestScore {
+			bestScore = sc
+			best = []remoteSeatCandidate{c}
+		} else if sc == bestScore {
+			best = append(best, c)
+		}
+	}
+	if len(best) == 1 {
+		return best[0], fmt.Sprintf("rr_match(%q->%s/%s)", seatQuery, best[0].Node, best[0].Seat), nil
+	}
+	if len(best) > 1 {
+		return remoteSeatCandidate{}, "", best
+	}
+	return remoteSeatCandidate{}, "", filtered
+}
+
+func formatPeerCandidatesHint(localPeers []string, remotes []remoteSeatCandidate) string {
+	var parts []string
+	if len(localPeers) > 0 {
+		parts = append(parts, "로컬 에이전트: ["+strings.Join(localPeers, ", ")+"]")
+	}
+	if len(remotes) > 0 {
+		var rList []string
+		for _, r := range remotes {
+			meta := fmt.Sprintf("node=%s, seat=%s", r.Node, r.Seat)
+			if r.Environment != "" {
+				meta += ", env=" + r.Environment
+			}
+			if r.Role != "" {
+				meta += ", R&R=" + r.Role
+			}
+			rList = append(rList, "{"+meta+"}")
+		}
+		parts = append(parts, "원격 에이전트: ["+strings.Join(rList, "; ")+"]")
+	}
+	if len(parts) == 0 {
+		return "현재 스코프에서 호출 가능한 동료/원격 에이전트가 없습니다. list_peers로 상태를 확인하세요."
+	}
+	return "가용 후보 — " + strings.Join(parts, " | ")
 }
 
 func (g *peerGroup) remoteScopeKeys() []string {

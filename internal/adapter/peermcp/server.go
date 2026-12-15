@@ -79,7 +79,14 @@ func toolsList() []any {
 		return map[string]any{"type": "object", "properties": properties, "required": required, "additionalProperties": false}
 	}
 	props := map[string]any{}
-	for k, d := range map[string]string{"node": "For a remote seat only, copy its node from list_peers. Its operator must approve the request and release the result.", "key": "Stable idempotency key for this handoff; reuse for retries", "seat": "Target seat from list_peers", "todo_id": "Optional stable NERV todo ID when known; omit for a step-level handoff", "request": "Self-contained task, evidence, relevant repo and revision", "expected": "Result the owner needs"} {
+	for k, d := range map[string]string{
+		"node":     "Remote node ID from list_peers (optional if seat uniquely matches a single online remote peer or R&R/environment). Remote requests are synchronously verified for receipt and wait for remote inbox approval.",
+		"key":      "Stable idempotency key for this handoff (auto-normalized if omitted or containing spaces); reuse the same key to retry a failed handoff",
+		"seat":     "Target seat ID from list_peers (or a clear R&R/environment description such as 'staging' when uniquely matching a remote peer)",
+		"todo_id":  "Optional stable NERV todo ID when known; omit for a step-level handoff",
+		"request":  "Self-contained task, evidence, relevant repo and revision",
+		"expected": "Result the owner needs (defaults to a summary if omitted)",
+	} {
 		props[k] = map[string]string{"type": "string", "description": d}
 	}
 	todo := schema(map[string]any{"id": map[string]string{"type": "string"}, "title": map[string]string{"type": "string"}, "status": map[string]any{"type": "string", "enum": []string{"pending", "in_progress", "done", "failed", "skipped"}}}, []string{"title", "status"})
@@ -108,7 +115,7 @@ func toolsList() []any {
 		map[string]any{"name": "seat_instructions", "description": "Read this seat's configured instructions and explicit operator corrections.", "inputSchema": schema(map[string]any{}, []string{})},
 		map[string]any{"name": "team_roles", "description": "Read current team responsibilities (R&R) for this zone to see which teammate agent owns each area.", "inputSchema": schema(map[string]any{}, []string{})},
 		map[string]any{"name": "list_peers", "description": "List eligible teammate agents (seats) you can hand off or delegate work to when a task belongs to another agent's responsibility, tools, or independent verification.", "inputSchema": schema(map[string]any{}, []string{})},
-		map[string]any{"name": "request_work", "description": "Hand off (delegate) a task to another teammate agent's session via NERV. Use after checking team_roles/list_peers when work belongs to another agent's R&R. Continue independent work or end the current turn to receive results. To report back on an assigned handoff, return your final answer; request_work creates another assignment.", "inputSchema": schema(props, []string{"key", "seat", "request", "expected"})},
+		map[string]any{"name": "request_work", "description": "Hand off (delegate) a task to a local or remote teammate agent via NERV. Check list_peers first (use call_example for remote nodes). For remote peers, NERV synchronously verifies remote node receipt before returning accepted=true; if delivery fails, an error is returned immediately. After accepted=true, end the current turn and wait for the remote operator's approval and returned result before completing milestones. Failed handoffs can be retried with the same key.", "inputSchema": schema(props, []string{"seat", "request"})},
 		map[string]any{
 			"name":        "nerv_system_guide",
 			"description": "Read NERV's live embedded development documentation (docs/AGENT_GUIDE.md and docs/*.md) — the single source of truth for NERV's architecture, standard Korean/English glossary, console screens, canonical CSS selectors, release/case/access workflows, and blocking rules. Call with topic ('all', 'releases', 'cases', 'settings', 'access', 'architecture', 'ui') or request a specific doc filename (e.g. doc='RELEASE_PROJECTS.md', 'CONSOLE_ACCESS.md', 'WEB_UI.md') from available_docs.",

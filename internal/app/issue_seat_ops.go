@@ -1757,6 +1757,9 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 							}
 							return s.TeamRoles(st.Zone)
 						}
+						if method == "list_peers" || method == "request_work" {
+							return nil, errors.New("peer assignments require a case: 원격/동료 작업 위임(list_peers/request_work)은 케이스 실행 컨텍스트에서만 가능합니다. 해당 케이스 화면에서 실행·재개하거나 케이스 지시(steer)를 통해 요청해 주세요.")
+						}
 						return nil, errors.New("peer assignments require a case")
 					})
 					captureOutput := func(chunk string) {

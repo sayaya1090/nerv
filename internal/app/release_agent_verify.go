@@ -54,7 +54,8 @@ func (s *Service) RunReleaseAgentVerificationMilestone(ctx context.Context, rele
 	candSHA := strings.TrimSpace(rel.Deployment.CandidateSHA)
 	// Hard Constraint 2 (Idempotency): Do not create duplicate verification cases for the same
 	// (release_id, milestone_id, candidate_sha) when an active or passed verification case exists.
-	if !force && strings.TrimSpace(ms.VerificationCaseID) != "" {
+	// Allow re-running when the milestone previously failed so operators/automation can retry cleanly.
+	if !force && ms.Status != delivery.MilestoneFailed && strings.TrimSpace(ms.VerificationCaseID) != "" {
 		if ms.Status == delivery.MilestonePassed && (candSHA == "" || ms.VerifiedSHA == candSHA) {
 			return rel, ms.VerificationCaseID, nil
 		}
@@ -75,7 +76,8 @@ func (s *Service) RunReleaseAgentVerificationMilestone(ctx context.Context, rele
 	if strings.TrimSpace(rel.Version) == "" {
 		goal = fmt.Sprintf("[%s] %s 검증 (%s)", rel.ReleaseID, strings.TrimSpace(ms.Title), ms.MilestoneID)
 	}
-	prompt := buildReleaseVerificationPrompt(rel, ms)
+	remotePeers := s.remoteVerificationPeers(rel, seatObj)
+	prompt := buildReleaseVerificationPromptWithPeers(rel, ms, remotePeers)
 
 	vc, err := s.OpenCaseWithOptions(ctx, OpenCaseOptions{
 		AutoGenerateID: true,
@@ -223,7 +225,46 @@ func (s *Service) pickVerificationSeatForRelease(ctx context.Context, rel delive
 	return "", archetype.Seat{}, fmt.Errorf("no provisioned %s seat available for agent_auto milestone %q", rel.Zone, ms.MilestoneID)
 }
 
+func (s *Service) remoteVerificationPeers(rel delivery.Release, seat archetype.Seat) []port.RemoteSeat {
+	if s.remotePeers == nil {
+		return nil
+	}
+	var scopes []string
+	addScope := func(k string) {
+		k = strings.TrimSpace(k)
+		if k != "" && !slices.Contains(scopes, k) {
+			scopes = append(scopes, k)
+		}
+	}
+	if wsID := strings.TrimSpace(rel.WorkspaceID); wsID != "" {
+		addScope(wsID)
+		if ws, ok := s.Workspace(wsID); ok {
+			for _, repoID := range ws.Repositories {
+				addScope(repoID)
+			}
+		}
+	}
+	addScope(seat.RepoID)
+	var out []port.RemoteSeat
+	seen := map[string]bool{}
+	for _, scope := range scopes {
+		for _, rs := range s.remotePeers.RemoteSeats(rel.Zone, scope) {
+			k := rs.Node + "\x00" + rs.Seat
+			if seen[k] {
+				continue
+			}
+			seen[k] = true
+			out = append(out, rs)
+		}
+	}
+	return out
+}
+
 func buildReleaseVerificationPrompt(rel delivery.Release, ms delivery.TestMilestone) string {
+	return buildReleaseVerificationPromptWithPeers(rel, ms, nil)
+}
+
+func buildReleaseVerificationPromptWithPeers(rel delivery.Release, ms delivery.TestMilestone, remotePeers []port.RemoteSeat) string {
 	var b strings.Builder
 	b.WriteString("## 릴리즈 자동 검증 지시 (읽기 전용)\n")
 	fmt.Fprintf(&b, "- 릴리즈: `%s` (%s) — %s\n", rel.ReleaseID, rel.Version, rel.Title)
@@ -246,6 +287,27 @@ func buildReleaseVerificationPrompt(rel delivery.Release, ms delivery.TestMilest
 			}
 			fmt.Fprintf(&b, "- %s `%s`: %s\n", mark, item.ID, item.Label)
 		}
+	}
+	if len(remotePeers) > 0 {
+		b.WriteString("\n### 원격 검증 에이전트 위임 절차 (스테이징/원격 환경 점검 시)\n")
+		b.WriteString("현재 구역·워크스페이스에 온라인 원격 에이전트가 연결되어 있습니다. 원격 환경(스테이징 등)에서 실행·점검이 필요하면 아래 목록의 R&R과 환경을 보고 적합한 대상을 선택해 `request_work`로 위임하세요.\n")
+		for _, rp := range remotePeers {
+			fmt.Fprintf(&b, "- `node`: `%s`, `seat`: `%s`", rp.Node, rp.Seat)
+			if strings.TrimSpace(rp.Environment) != "" {
+				fmt.Fprintf(&b, ", `environment`: `%s`", rp.Environment)
+			}
+			if strings.TrimSpace(rp.Role) != "" {
+				fmt.Fprintf(&b, ", `R&R`: %s", rp.Role)
+			}
+			b.WriteByte('\n')
+		}
+		first := remotePeers[0]
+		exampleKey := normalizePeerWorkKey("verify-"+ms.MilestoneID+"-"+first.Seat, first.Node, first.Seat, ms.Title)
+		b.WriteString("\n**단계별 실행 방법 (그대로 따라 하세요):**\n")
+		b.WriteString("1. (선택) `list_peers`로 최신 원격 에이전트 상태를 확인하세요. 요청에 에이전트 이름이 모호하게 적혀 있으면 위 R&R과 `environment`를 보고 가장 적합한 `node`/`seat`를 고르세요.\n")
+		fmt.Fprintf(&b, "2. `request_work`를 1회 호출하세요. 예시:\n   `{\"key\": %q, \"node\": %q, \"seat\": %q, \"request\": \"릴리즈 %s (%s) 마일스톤 %s 스테이징 검증 수행 및 결과 보고\", \"expected\": \"체크리스트 항목별 통과/실패 여부 및 실행 근거\"}`\n",
+			exampleKey, first.Node, first.Seat, rel.ReleaseID, rel.Version, ms.MilestoneID)
+		b.WriteString("3. `request_work` 응답에 `\"accepted\": true`가 확인되면 **즉시 현재 턴을 종료하고 원격 운영자 승인 및 결과 회신을 기다리세요.** 결과를 받기 전에는 같은 요청을 반복 호출하거나 `nerv_release_update_milestone`으로 임의 완료 처리하지 마세요. 실패 에러가 반환되면 사유를 확인해 재시도하거나 실패 근거를 보고하세요.\n")
 	}
 	b.WriteString("\n### 수행 규약\n")
 	b.WriteString("1. 본 케이스는 **읽기 전용 검증 케이스**입니다. 저장소 파일을 수정하거나 커밋/PR을 만들지 마세요.\n")

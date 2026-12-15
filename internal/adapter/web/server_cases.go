@@ -1480,7 +1480,8 @@ func (s *Server) handleArchiveCompletedCases(w http.ResponseWriter, r *http.Requ
 			if targetZone == zone.Open && c.Zone != zone.Open {
 				continue
 			}
-			if s.svc.GetCaseArchive(c.ID, targetZone, c.Zone).Archived || !app.CanArchiveCase(c, false) {
+			finalized := c.State == caseflow.Verified || c.State == caseflow.Closed || c.Aborted
+			if !finalized || s.svc.GetCaseArchive(c.ID, targetZone, c.Zone).Archived {
 				continue
 			}
 			if _, aErr := s.svc.SetCaseArchived(r.Context(), c.ID, true); aErr == nil {
