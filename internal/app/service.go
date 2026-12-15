@@ -1108,7 +1108,90 @@ type hillMovedPayload struct {
 	ResumeTarget    caseflow.HillState      `json:"resume_target,omitempty"`
 	SpentMinutes    int                     `json:"spent_minutes,omitempty"`
 	SpentCostUSD    float64                 `json:"spent_cost_usd,omitempty"`
+	ExtendMinutes   int                     `json:"extend_minutes,omitempty"`
 	Reason          string                  `json:"reason,omitempty"`
+}
+
+// MaxBudgetExtendMinutes caps a single manual or decision-driven time budget extension (24 hours).
+const MaxBudgetExtendMinutes = 1440
+
+// ParseExtendMinutesOption parses budget extension options of the form "extend_<N>m"
+// (e.g., "extend_15m", "extend_30m", "extend_60m", "extend_180m", "extend_360m").
+func ParseExtendMinutesOption(option string) (int, bool) {
+	if !strings.HasPrefix(option, "extend_") || !strings.HasSuffix(option, "m") {
+		return 0, false
+	}
+	numStr := strings.TrimSuffix(strings.TrimPrefix(option, "extend_"), "m")
+	if numStr == "" {
+		return 0, false
+	}
+	minutes := 0
+	for _, ch := range numStr {
+		if ch < '0' || ch > '9' {
+			return 0, false
+		}
+		minutes = minutes*10 + int(ch-'0')
+		if minutes > MaxBudgetExtendMinutes {
+			return 0, false
+		}
+	}
+	if minutes <= 0 {
+		return 0, false
+	}
+	return minutes, true
+}
+
+func budgetExtensionDecisionOptions() []caseflow.DecisionOption {
+	return []caseflow.DecisionOption{
+		{OptionID: "extend_30m", Label: "시간 예산 30분 연장 후 재개", ExpectedOutcome: "30분 추가 후 작업을 이어갑니다", Risk: "추가 실행 시간 사용"},
+		{OptionID: "extend_60m", Label: "(권장) 시간 예산 1시간(60분) 연장 후 재개", ExpectedOutcome: "1시간 추가 후 작업을 이어갑니다", Risk: "추가 실행 시간 사용"},
+		{OptionID: "extend_180m", Label: "시간 예산 3시간(180분) 연장 후 재개", ExpectedOutcome: "장시간 벤치마크·검증 작업을 이어갑니다", Risk: "장시간 실행 자원 사용"},
+		{OptionID: "extend_360m", Label: "시간 예산 6시간(360분) 연장 후 재개", ExpectedOutcome: "대규모 장시간 작업을 이어갑니다", Risk: "장시간 실행 자원 사용"},
+	}
+}
+
+func budgetExtensionApproveOptions() []string {
+	return []string{"extend_30m", "extend_60m", "extend_180m", "extend_360m"}
+}
+
+// ExtendCaseBudget proactively increases a non-terminal Case's MaxMinutes time budget
+// and persists the extension to the case ledger.
+func (s *Service) ExtendCaseBudget(ctx context.Context, caseID string, addMinutes int) (*caseflow.Case, error) {
+	cid := strings.TrimSpace(caseID)
+	if cid == "" {
+		return nil, errors.New("case_id is required")
+	}
+	if addMinutes <= 0 || addMinutes > MaxBudgetExtendMinutes {
+		return nil, fmt.Errorf("extend_minutes must be between 1 and %d", MaxBudgetExtendMinutes)
+	}
+	c, evs, err := s.LoadCaseWithEvents(ctx, cid)
+	if err != nil {
+		return nil, err
+	}
+	if c.Aborted || c.State == caseflow.Verified || c.State == caseflow.Closed {
+		return nil, fmt.Errorf("cannot extend budget of finished case %s (%s)", cid, c.State)
+	}
+	payload, _ := json.Marshal(hillMovedPayload{
+		From:          c.State,
+		To:            c.State,
+		ExtendMinutes: addMinutes,
+		Reason:        fmt.Sprintf("시간 예산 +%d분 사전 연장", addMinutes),
+	})
+	var expectedSeq uint64
+	if len(evs) > 0 {
+		expectedSeq = evs[len(evs)-1].Seq
+	}
+	if err := s.appendCaseIfSeq(ctx, cid, expectedSeq, ledger.Event{
+		Type:   ledger.HillMoved,
+		CaseID: cid,
+		Zone:   c.Zone,
+		Actor:  ledger.Actor{Kind: "operator", ID: "console"},
+		Data:   payload,
+	}); err != nil {
+		return nil, err
+	}
+	c.Appetite.MaxMinutes += addMinutes
+	return c, nil
 }
 
 type decisionResolvedPayload struct {
@@ -1864,15 +1947,9 @@ func (s *Service) resolveDecisionRecordOnly(ctx context.Context, c *caseflow.Cas
 	}
 	prev := c.State
 	extendMinutes := 0
-	if decItem.Kind == caseflow.KindBudgetTripped && strings.HasPrefix(option, "extend_") && strings.HasSuffix(option, "m") {
-		numStr := strings.TrimSuffix(strings.TrimPrefix(option, "extend_"), "m")
-		for _, ch := range numStr {
-			if ch >= '0' && ch <= '9' {
-				extendMinutes = extendMinutes*10 + int(ch-'0')
-			} else {
-				extendMinutes = 0
-				break
-			}
+	if decItem.Kind == caseflow.KindBudgetTripped {
+		if mins, ok := ParseExtendMinutesOption(option); ok {
+			extendMinutes = mins
 		}
 	}
 	if err := c.ResolveDecision(decisionID, option, extendMinutes, 0); err != nil {
@@ -2110,6 +2187,9 @@ func (s *Service) LoadCaseWithEvents(ctx context.Context, caseID string) (*casef
 			}
 			if p.SpentCostUSD > 0 {
 				c.Appetite.SpentCostUSD += p.SpentCostUSD
+			}
+			if p.ExtendMinutes > 0 {
+				c.Appetite.MaxMinutes += p.ExtendMinutes
 			}
 		case ledger.EvidenceRecorded:
 			if c != nil {

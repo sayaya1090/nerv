@@ -311,5 +311,14 @@
   "cases.assessmentBadge": "Review",
   "cases.verifyTargetBadge": "Release Verify",
   "cases.verifyTargetReadOnly": "Read-only auto verification case (excluded from release included_cases)",
-  "cases.verifyTargetOpenRelease": "Open Releases"
+  "cases.verifyTargetOpenRelease": "Open Releases",
+  "cases.budgetPreset45m": "45m",
+  "cases.budgetPreset2h": "2h (120m)",
+  "cases.budgetPreset4h": "4h (240m)",
+  "cases.budgetPreset8h": "8h (480m)",
+  "cases.budgetExtendLabel": "Extend time",
+  "cases.budgetExtend30m": "+30m",
+  "cases.budgetExtend1h": "+1h",
+  "cases.budgetExtend3h": "+3h",
+  "cases.budgetExtend6h": "+6h"
 }

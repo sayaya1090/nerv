@@ -1181,6 +1181,15 @@
         : t("shell.done.case_unarchived", "케이스({id}) 아카이브를 해제했습니다.", {id: cid})
     });
   }
+  function extendCaseBudget(caseId, addMinutes) {
+    const cid = String(caseId || "").trim();
+    const mins = Number(addMinutes) || 0;
+    if (!cid || mins <= 0) return;
+    return postManagerAction("/api/cases/" + encodeURIComponent(cid) + "/extend-budget", {add_minutes: mins}, {
+      caseWork: true,
+      doneNotice: () => t("shell.done.case_budget_extended", "케이스({id}) 시간 한도를 +{mins}분 연장했습니다.", {id: cid, mins})
+    });
+  }
   function assignCaseWorkspace(caseId, workspaceId) {
     const cid = String(caseId || "").trim();
     const ws = String(workspaceId || "").trim();
