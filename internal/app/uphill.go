@@ -103,6 +103,17 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 	var release func()
 	if p := s.workspaceProvider(seat); (p != nil || seat.Folder != "") && len(req.HubInputs) == 0 && req.BaseRef == "" {
 		workCell, release, err = s.acquireSeatCell(ctx, p, seat, "", false)
+		// Wait gracefully when another turn (e.g. Agent Dock chat on a single-seat workspace
+		// or shared folder lock) is currently holding the seat workspace, rather than failing
+		// immediately with ErrSeatWorkspaceBusy.
+		for delay := 100 * time.Millisecond; errors.Is(err, port.ErrSeatWorkspaceBusy); delay = min(delay*2, time.Second) {
+			select {
+			case <-ctx.Done():
+				return InvestigateResult{}, ctx.Err()
+			case <-time.After(delay):
+				workCell, release, err = s.acquireSeatCell(ctx, p, seat, "", false)
+			}
+		}
 	} else {
 		workCell, err = s.createWorkCellForSeat(ctx, seat, req.CaseID, "uphill", seat.Zone, req.BaseRef)
 		release = func() { _ = s.cells.Cleanup(ctx, workCell) }
