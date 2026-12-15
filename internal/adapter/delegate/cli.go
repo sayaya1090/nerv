@@ -1065,7 +1065,7 @@ func (d *CLIDelegate) runProcessInternal(
 				magiEndpointURL = ""
 			}
 			usesAgyPlugin := nativeHarnessAuth && MagiUsesAntigravityProvider(execArgv)
-			execArgv, childEnv, allowedReadSubpaths, err = PrepareMagiRuntimeWithOptions(sandboxHome, effectiveZone, effectiveEP, !d.cfg.DisableOSSandbox, nativeHarnessAuth, magiEndpointURL, proxy.ProxyToken, execArgv, childEnv)
+			execArgv, childEnv, allowedReadSubpaths, err = PrepareMagiRuntimeForMode(sandboxHome, effectiveZone, effectiveEP, !d.cfg.DisableOSSandbox, nativeHarnessAuth, readOnly, magiEndpointURL, proxy.ProxyToken, execArgv, childEnv)
 			if err != nil {
 				return port.RunOutput{}, err
 			}

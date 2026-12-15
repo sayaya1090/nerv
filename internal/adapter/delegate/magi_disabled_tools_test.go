@@ -52,7 +52,7 @@ func TestPrepareMagiRuntimeWithOptions_DisabledToolsByZoneAndMode(t *testing.T) 
 		t.Fatalf("expected %s in secure write config.toml, got:\n%s", wantSecWrite, cfgSecWrite)
 	}
 
-	// 3. Secure zone read-only consult turn: base + write/edit/multiedit/coding_task + webfetch/websearch.
+	// 3. Secure zone read-only consult turn: base + write/edit/multiedit/coding_task/ask_user + webfetch/websearch.
 	sbSecConsult := t.TempDir()
 	_, _, _, err = PrepareMagiRuntimeWithOptions(sbSecConsult, zone.Secure, ep, true, false, "", "", []string{"-p", "-", "-permission", "deny"}, nil)
 	if err != nil {
@@ -63,7 +63,7 @@ func TestPrepareMagiRuntimeWithOptions_DisabledToolsByZoneAndMode(t *testing.T) 
 		t.Fatalf("read secure consult config.toml: %v", err)
 	}
 	cfgSecConsult := string(rawSecConsult)
-	wantSecConsult := `disabled_tools = ["todowrite", "schedule", "label", "mermaid", "write", "edit", "multiedit", "coding_task", "webfetch", "websearch"]`
+	wantSecConsult := `disabled_tools = ["todowrite", "schedule", "label", "mermaid", "write", "edit", "multiedit", "coding_task", "ask_user", "webfetch", "websearch"]`
 	if !strings.Contains(cfgSecConsult, wantSecConsult) {
 		t.Fatalf("expected %s in secure consult config.toml, got:\n%s", wantSecConsult, cfgSecConsult)
 	}
@@ -131,7 +131,7 @@ func TestNervMagiDisabledToolsPolicyMatrix(t *testing.T) {
 			name:     "open read-only consult",
 			zone:     zone.Open,
 			readOnly: true,
-			want:     []string{"todowrite", "schedule", "label", "mermaid", "write", "edit", "multiedit", "coding_task"},
+			want:     []string{"todowrite", "schedule", "label", "mermaid", "write", "edit", "multiedit", "coding_task", "ask_user"},
 		},
 		{
 			name:     "secure write",
@@ -143,7 +143,7 @@ func TestNervMagiDisabledToolsPolicyMatrix(t *testing.T) {
 			name:     "secure read-only consult",
 			zone:     zone.Secure,
 			readOnly: true,
-			want:     []string{"todowrite", "schedule", "label", "mermaid", "write", "edit", "multiedit", "coding_task", "webfetch", "websearch"},
+			want:     []string{"todowrite", "schedule", "label", "mermaid", "write", "edit", "multiedit", "coding_task", "ask_user", "webfetch", "websearch"},
 		},
 	}
 
@@ -154,5 +154,99 @@ func TestNervMagiDisabledToolsPolicyMatrix(t *testing.T) {
 				t.Fatalf("nervMagiDisabledTools(%q, %v) = %v, want %v", tc.zone, tc.readOnly, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestBuildMagiSandboxConfigTOML_DisableCouncilStripsCommentedAndSubSections(t *testing.T) {
+	base := `
+model = "claude-sonnet"
+
+[ council ] # host council enabled
+enabled = true
+quorum = 2
+
+[[council.members]]
+name = "melchior"
+model = "claude"
+
+[council.chair]
+model = "gpt-5"
+
+[other]
+keep = true
+`
+	// 1. Read-only consult (disableCouncil=true): strips [council] + subsections and emits clean [council] enabled = false + ask_user disabled.
+	consultOut := buildMagiSandboxConfigTOMLWithOptions(base, false, true, false, "", "", nervMagiDisabledTools(zone.Secure, true))
+	var consultDoc struct {
+		DisabledTools []string `toml:"disabled_tools"`
+		Council       struct {
+			Enabled bool `toml:"enabled"`
+			Members []struct {
+				Name string `toml:"name"`
+			} `toml:"members"`
+		} `toml:"council"`
+		Other struct {
+			Keep bool `toml:"keep"`
+		} `toml:"other"`
+	}
+	if err := toml.Unmarshal([]byte(consultOut), &consultDoc); err != nil {
+		t.Fatalf("consult config.toml must parse cleanly: %v\n%s", err, consultOut)
+	}
+	if consultDoc.Council.Enabled {
+		t.Fatalf("expected council.enabled=false in consult mode, got true:\n%s", consultOut)
+	}
+	if len(consultDoc.Council.Members) != 0 {
+		t.Fatalf("expected council subsections stripped in consult mode, got %v:\n%s", consultDoc.Council.Members, consultOut)
+	}
+	if !consultDoc.Other.Keep {
+		t.Fatalf("expected unrelated [other] section preserved:\n%s", consultOut)
+	}
+	if !slices.Contains(consultDoc.DisabledTools, "ask_user") {
+		t.Fatalf("expected ask_user disabled in consult mode, got %v", consultDoc.DisabledTools)
+	}
+
+	// 2. Write / Execute mode (disableCouncil=false): preserves host council & keeps ask_user enabled.
+	writeOut := buildMagiSandboxConfigTOMLWithOptions(base, false, false, false, "", "", nervMagiDisabledTools(zone.Secure, false))
+	var writeDoc struct {
+		DisabledTools []string `toml:"disabled_tools"`
+		Council       struct {
+			Enabled bool `toml:"enabled"`
+			Members []struct {
+				Name string `toml:"name"`
+			} `toml:"members"`
+		} `toml:"council"`
+	}
+	if err := toml.Unmarshal([]byte(writeOut), &writeDoc); err != nil {
+		t.Fatalf("write config.toml must parse cleanly: %v\n%s", err, writeOut)
+	}
+	if !writeDoc.Council.Enabled || len(writeDoc.Council.Members) != 1 {
+		t.Fatalf("expected host council preserved in write mode, got enabled=%v members=%v\n%s", writeDoc.Council.Enabled, writeDoc.Council.Members, writeOut)
+	}
+	if slices.Contains(writeDoc.DisabledTools, "ask_user") {
+		t.Fatalf("did not expect ask_user disabled in write mode, got %v", writeDoc.DisabledTools)
+	}
+}
+
+func TestPrepareMagiRuntimeForMode_ExplicitReadOnlyDisablesCouncilAndAskUserWithoutPermissionDenyFlag(t *testing.T) {
+	ep := zone.EndpointProfile{Name: "local", Zone: zone.Secure, BaseURL: "http://127.0.0.1:11434/v1"}
+	sb := t.TempDir()
+	// Even when argv does not include `-permission deny` (e.g., rewritten resident args), readOnly=true must enforce consult mode.
+	_, env, _, err := PrepareMagiRuntimeForMode(sb, zone.Secure, ep, true, false, true, "", "", []string{"-daemon", "-client-owned"}, nil)
+	if err != nil {
+		t.Fatalf("PrepareMagiRuntimeForMode: %v", err)
+	}
+	raw, err := os.ReadFile(filepath.Join(sb, ".magi-cfg", "config.toml"))
+	if err != nil {
+		t.Fatalf("read config.toml: %v", err)
+	}
+	cfg := string(raw)
+	if !strings.Contains(cfg, "[council]\nenabled = false") {
+		t.Fatalf("expected [council] enabled = false in config.toml, got:\n%s", cfg)
+	}
+	if !strings.Contains(cfg, `"ask_user"`) {
+		t.Fatalf("expected ask_user in disabled_tools, got:\n%s", cfg)
+	}
+	if !slices.Contains(env, "MAGI_WORKFLOW=false") {
+		t.Fatalf("expected MAGI_WORKFLOW=false in env, got %v", env)
 	}
 }
