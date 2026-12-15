@@ -58,17 +58,83 @@ details.form-panel[open] > summary.form-summary.form-summary-bar::after {
   min-width: 0;
   max-width: 100%;
 }
-.issue-bulk-quick {
+.issue-bulk-status {
+  font-size: 0.82rem;
+  font-weight: 500;
+  padding: 6px 10px;
+  border-radius: var(--md-sys-shape-corner-small, 8px);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface-container-low);
+  color: var(--md-sys-color-on-surface-variant);
+}
+.issue-bulk-status.is-active {
+  border-color: color-mix(in srgb, var(--md-sys-color-primary) 45%, var(--md-sys-color-outline-variant));
+  background: color-mix(in srgb, var(--md-sys-color-primary) 10%, var(--md-sys-color-surface-container-low));
+  color: var(--md-sys-color-on-surface);
+  font-weight: 600;
+}
+.issue-bulk-mode-bar {
   display: flex;
   flex-wrap: wrap;
-  align-items: stretch;
-  justify-content: space-between;
+  gap: 6px;
+}
+.issue-bulk-mode-chip {
+  appearance: none;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface-container-low);
+  color: var(--md-sys-color-on-surface-variant);
+  border-radius: 999px;
+  padding: 6px 14px;
+  font-size: 0.82rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+.issue-bulk-mode-chip:hover {
+  border-color: var(--md-sys-color-primary);
+  color: var(--md-sys-color-primary);
+}
+.issue-bulk-mode-chip.is-active {
+  border-color: var(--md-sys-color-primary);
+  background: var(--md-sys-color-primary);
+  color: var(--md-sys-color-on-primary);
+  font-weight: 600;
+}
+.issue-bulk-panel {
+  display: flex;
+  flex-direction: column;
   gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--md-sys-shape-corner-small, 8px);
+  background: var(--md-sys-color-surface-container);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  min-width: 0;
+  max-width: 100%;
+}
+.issue-bulk-panel[hidden] {
+  display: none !important;
+}
+.issue-bulk-mode-desc {
+  margin: 0;
+  font-size: 0.82rem;
+  line-height: 1.45;
+  color: var(--md-sys-color-on-surface-variant);
+}
+.issue-bulk-panel-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.issue-bulk-quick {
   min-width: 0;
   max-width: 100%;
 }
 .issue-bulk-quick md-filled-button,
 .issue-bulk-quick md-outlined-button,
+.issue-bulk-assign-row md-filled-button,
+.issue-bulk-assign-row md-outlined-button,
 .issue-bulk-create-row md-filled-button,
 .issue-bulk-create-row md-outlined-button {
   --md-filled-button-container-height: 56px;
@@ -78,33 +144,30 @@ details.form-panel[open] > summary.form-summary.form-summary-bar::after {
   align-self: stretch;
 }
 .issue-bulk-assign {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: stretch;
+  min-width: 0;
+  max-width: 100%;
+}
+.issue-bulk-assign-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: 8px;
-  flex: 1 1 min(100%, 360px);
-  justify-content: flex-end;
+  align-items: stretch;
   min-width: 0;
   max-width: 100%;
 }
 .issue-bulk-assign md-outlined-select {
-  flex: 1 1 min(100%, 240px);
   width: 100%;
-  max-width: min(100%, 420px);
+  max-width: 100%;
   min-width: 0;
 }
 .issue-bulk-create {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 10px 12px;
-  border-radius: var(--md-sys-shape-corner-small);
-  background: var(--md-sys-color-surface-container);
-  border: 1px solid var(--md-sys-color-outline-variant);
+  gap: 10px;
 }
 .issue-bulk-create-row {
   display: grid;
-  grid-template-columns: minmax(140px, 190px) minmax(220px, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: 8px;
   align-items: stretch;
 }
@@ -127,15 +190,11 @@ details.form-panel[open] > summary.form-summary.form-summary-bar::after {
   color: var(--md-sys-color-on-surface);
 }
 @media (max-width: 820px) {
-  .issue-bulk-create-row {
+  .issue-bulk-create-row,
+  .issue-bulk-assign-row {
     grid-template-columns: 1fr;
   }
-  .issue-bulk-assign {
-    flex: 1 1 100%;
-    justify-content: stretch;
-  }
   .issue-bulk-assign md-outlined-select {
-    flex: 1 1 100%;
     width: 100%;
     max-width: 100%;
     min-width: 0;

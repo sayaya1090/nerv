@@ -25,6 +25,7 @@ import jsinterop.base.Js;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -118,6 +119,7 @@ final class IssueTriagePanel {
         HTMLElement list = add(panel, "div", "");
         list.className = "issue-triage-list";
 
+        final Runnable[] syncBulkRef = new Runnable[]{null};
         final Runnable[] renderRowsRef = new Runnable[]{null};
         renderRowsRef[0] = () -> {
             controls.textContent = "";
@@ -182,6 +184,7 @@ final class IssueTriagePanel {
                 cb.addEventListener("change", evt -> {
                     if (isChecked(cb)) host.selectedIssueIds.add(iid);
                     else host.selectedIssueIds.remove(iid);
+                    if (syncBulkRef[0] != null) syncBulkRef[0].run();
                 });
 
                 add(head, "code", iid);
@@ -395,7 +398,9 @@ final class IssueTriagePanel {
                     row.appendChild(closeBox);
                 }
             }
-            host.issueFilters.bind(controls, list, displayIssues, issueRows, host.selectedIssueIds);
+            host.issueFilters.bind(controls, list, displayIssues, issueRows, host.selectedIssueIds, () -> {
+                if (syncBulkRef[0] != null) syncBulkRef[0].run();
+            });
         };
         renderRowsRef[0].run();
         boolean canOperateTriage = Host.canManage() || bool(payload, "can_create_workspace_case");
@@ -403,38 +408,6 @@ final class IssueTriagePanel {
             root().appendChild(panel);
             return;
         }
-        HTMLElement bulkBar = add(panel, "div", "");
-        bulkBar.className = "issue-bulk-bar";
-
-        // Row 1: 1-click Auto-propose + inline Assign to existing case
-        HTMLElement quickRow = add(bulkBar, "div", "");
-        quickRow.className = "issue-bulk-quick";
-
-        HTMLElement proposeBtn = actionWithIcon(quickRow, Labels.t("cases.s183", "결정 수신함에 케이스 제안 올리기"), () -> {
-            JSONObject body = new JSONObject();
-            if (host.selectedIssueIds.isEmpty() && host.issueFilters.active()) {
-                for (JSONObject issue : issues) {
-                    String id = str(issue, "issue_id");
-                    if (!"none".equals(issueRows.get(id).style.display) && presentAssignable.contains(id)
-                            && str(issue, "active_case_id").isEmpty()) {
-                        host.selectedIssueIds.add(id);
-                    }
-                }
-                if (host.selectedIssueIds.isEmpty()) return;
-            }
-            if (!host.selectedIssueIds.isEmpty()) {
-                JSONArray idsArr = new JSONArray();
-                int idx = 0;
-                for (String selId : host.selectedIssueIds) idsArr.set(idx++, new JSONString(selId));
-                body.put("issue_ids", idsArr);
-                host.selectedIssueIds.clear();
-            }
-            host.triageOpen = true;
-            Host.proposeIssues(body.toString());
-        }, true, Icons.LIGHTBULB, false);
-        proposeBtn.id = "submit-propose-issues";
-        proposeBtn.setAttribute("title", Labels.t("cases.s182", "체크한 이슈가 있으면 묶어서 한 건으로 제안하고, 없으면 미연결 이슈 전체를 결정 수신함에 제안합니다."));
-
         List<JSONObject> activeCases = new ArrayList<>();
         for (JSONObject cr : caseRows) {
             String st = str(cr, "state");
@@ -442,12 +415,67 @@ final class IssueTriagePanel {
                 activeCases.add(cr);
             }
         }
+        String activeMode = host.selectedBulkMode == null ? "propose" : host.selectedBulkMode;
+        if ("assign".equals(activeMode) && activeCases.isEmpty()) activeMode = "propose";
+        if (!"propose".equals(activeMode) && !"assign".equals(activeMode) && !"create".equals(activeMode)) {
+            activeMode = "propose";
+        }
+        host.selectedBulkMode = activeMode;
+
+        HTMLElement bulkBar = add(panel, "div", "");
+        bulkBar.className = "issue-bulk-bar";
+
+        HTMLElement bulkStatus = add(bulkBar, "div", "");
+        bulkStatus.className = "issue-bulk-status";
+
+        HTMLElement modeBar = add(bulkBar, "div", "");
+        modeBar.className = "issue-bulk-mode-bar";
+        modeBar.setAttribute("role", "tablist");
+        modeBar.setAttribute("aria-label", Labels.t("cases.bulkModeLabel", "선택 이슈 처리 방식"));
+
+        Map<String, HTMLElement> modeChips = new LinkedHashMap<>();
+        Map<String, HTMLElement> modePanels = new LinkedHashMap<>();
+
+        // Mode 1: Propose case draft to Decision Inbox
+        HTMLElement proposePanel = add(bulkBar, "div", "");
+        proposePanel.className = "issue-bulk-panel issue-bulk-quick";
+        proposePanel.setAttribute("data-bulk-panel", "propose");
+        add(proposePanel, "p", Labels.t("cases.bulkModeProposeDesc",
+                "코디네이터가 선택한 이슈를 분석해 목표·배경 초안을 작성하고 결정 수신함(/inbox)에 승인 대기 카드로 올립니다."))
+                .className = "issue-bulk-mode-desc";
+        HTMLElement proposeActions = add(proposePanel, "div", "");
+        proposeActions.className = "issue-bulk-panel-actions";
+        HTMLElement proposeBtn = actionWithIcon(proposeActions, Labels.t("cases.bulkModeProposeBtn", "수신함에 초안 제안 올리기"), () -> {
+            if (host.selectedIssueIds.isEmpty()) return;
+            JSONObject body = new JSONObject();
+            JSONArray idsArr = new JSONArray();
+            int idx = 0;
+            for (String selId : host.selectedIssueIds) idsArr.set(idx++, new JSONString(selId));
+            body.put("issue_ids", idsArr);
+            host.selectedIssueIds.clear();
+            host.triageOpen = true;
+            Host.proposeIssues(body.toString());
+        }, true, Icons.LIGHTBULB, false);
+        proposeBtn.id = "submit-propose-issues";
+        proposeBtn.setAttribute("title", Labels.t("cases.s182", "체크한 이슈가 있으면 묶어서 한 건으로 제안하고, 없으면 미연결 이슈 전체를 결정 수신함에 제안합니다."));
+        modePanels.put("propose", proposePanel);
+
+        // Mode 2: Assign selected issues to an existing case
+        final HTMLElement[] assignBtnHolder = new HTMLElement[]{null};
         if (!activeCases.isEmpty()) {
-            HTMLElement assignInline = add(quickRow, "div", "");
-            assignInline.className = "issue-bulk-assign";
+            HTMLElement assignPanel = add(bulkBar, "div", "");
+            assignPanel.className = "issue-bulk-panel issue-bulk-assign";
+            assignPanel.setAttribute("data-bulk-panel", "assign");
+            add(assignPanel, "p", Labels.t("cases.bulkModeAssignDesc",
+                    "선택한 이슈를 이미 진행 중인 기존 케이스에 병합합니다."))
+                    .className = "issue-bulk-mode-desc";
+
+            HTMLElement assignRow = add(assignPanel, "div", "");
+            assignRow.className = "issue-bulk-assign-row";
 
             HTMLElement targetSelect = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
             targetSelect.id = "assign-target-case";
+            targetSelect.setAttribute("clamp-menu-width", "");
             targetSelect.setAttribute("label", Labels.t("cases.s128", "연결할 기존 케이스"));
             Icons.slot(targetSelect, "leading-icon", Icons.DIAGRAM_PROJECT);
             boolean matchedTarget = false;
@@ -457,6 +485,8 @@ final class IssueTriagePanel {
                     break;
                 }
             }
+            Map<String, String> fullLabelsByCase = new LinkedHashMap<>();
+            String initialTitle = "";
             for (int ci = 0; ci < activeCases.size(); ci++) {
                 JSONObject cr = activeCases.get(ci);
                 String cid = str(cr, "case_id");
@@ -466,16 +496,24 @@ final class IssueTriagePanel {
                 String fullLabel = cGoal.isEmpty()
                         ? (cid + " [" + cZone + "]")
                         : (cid + " [" + cZone + "] - " + cGoal);
-                String shortGoal = host.truncateOptionLabel(cGoal, 36);
-                String displayLabel = shortGoal.isEmpty()
-                        ? (cid + " [" + cZone + "]")
-                        : (cid + " [" + cZone + "] - " + shortGoal);
-                host.appendSelectOption(targetSelect, cid, displayLabel, isSel, fullLabel);
+                String shortGoal = host.truncateOptionLabel(cGoal, 28);
+                String displayText = shortGoal.isEmpty()
+                        ? cid
+                        : (cid + " · " + shortGoal);
+                fullLabelsByCase.put(cid, fullLabel);
+                if (isSel) initialTitle = fullLabel;
+                host.appendSelectOption(targetSelect, cid, fullLabel, isSel, fullLabel, displayText);
             }
-            targetSelect.addEventListener("change", evt -> host.selectedAssignTargetCase = fieldValue(targetSelect).trim());
-            assignInline.appendChild(targetSelect);
+            if (!initialTitle.isEmpty()) targetSelect.setAttribute("title", initialTitle);
+            targetSelect.addEventListener("change", evt -> {
+                String picked = fieldValue(targetSelect).trim();
+                host.selectedAssignTargetCase = picked;
+                String full = fullLabelsByCase.get(picked);
+                if (full != null) targetSelect.setAttribute("title", full);
+            });
+            assignRow.appendChild(targetSelect);
 
-            actionWithIcon(assignInline, Labels.t("cases.s129", "기존 케이스에 연결"), () -> {
+            HTMLElement assignBtn = actionWithIcon(assignRow, Labels.t("cases.s129", "기존 케이스에 연결"), () -> {
                 if (host.selectedIssueIds.isEmpty()) return;
                 String targetCid = fieldValue(targetSelect).trim();
                 if (targetCid.isEmpty()) return;
@@ -489,19 +527,22 @@ final class IssueTriagePanel {
                 host.selectedIssueIds.clear();
                 host.triageOpen = true;
                 Host.triageIssues(body.toString());
-            }, false, Icons.ARROW_RIGHT, false).id = "submit-assign-issues";
+            }, true, Icons.ARROW_RIGHT, false);
+            assignBtn.id = "submit-assign-issues";
+            assignBtnHolder[0] = assignBtn;
+            modePanels.put("assign", assignPanel);
         }
 
-        // Row 2: Compact inline "Create new case from selected issues" + collapsible advanced options
+        // Mode 3: Create new case immediately from selected issues
         HTMLElement bundleBox = add(bulkBar, "div", "");
-        bundleBox.className = "issue-bulk-create";
+        bundleBox.className = "issue-bulk-panel issue-bulk-create";
+        bundleBox.setAttribute("data-bulk-panel", "create");
+        add(bundleBox, "p", Labels.t("cases.bulkModeCreateDesc",
+                "수신함을 거치지 않고 직접 목표를 입력해 바로 새 케이스를 생성합니다."))
+                .className = "issue-bulk-mode-desc";
 
         HTMLElement bPrimary = add(bundleBox, "div", "");
         bPrimary.className = "issue-bulk-create-row";
-
-        HTMLElement bCaseId = host.textField(bPrimary, Labels.t("cases.s200", "케이스 ID (선택)"),
-                host.suggestNextCaseId(payload), Icons.FOLDER_OPEN);
-        bCaseId.id = "bundle-case-id";
 
         HTMLElement bGoal = host.textField(bPrimary, Labels.t("cases.s124", "선택한 이슈로 새 케이스 만들기 — 해결 목표"),
                 Labels.t("cases.s125", "예: 주문 목록 타임아웃 및 지연 관련 유사 이슈 통합 해결"), Icons.COMPASS_DRAFTING);
@@ -509,10 +550,14 @@ final class IssueTriagePanel {
 
         HTMLDetailsElement bMore = (HTMLDetailsElement) DomGlobal.document.createElement("details");
         bMore.className = "issue-bulk-more";
-        add(bMore, "summary", Labels.t("cases.bulkMoreOptions", "세부 옵션 (구역 · 담당 에이전트 · 세션 · 상세 배경)"));
+        add(bMore, "summary", Labels.t("cases.bulkMoreOptions", "세부 옵션 (케이스 ID · 구역 · 담당 에이전트 · 세션 · 상세 배경)"));
 
         HTMLElement bForm = add(bMore, "div", "");
         bForm.className = "form-grid";
+
+        HTMLElement bCaseId = host.textField(bForm, Labels.t("cases.s200", "케이스 ID (선택)"),
+                host.suggestNextCaseId(payload), Icons.FOLDER_OPEN);
+        bCaseId.id = "bundle-case-id";
 
         HTMLElement bZone = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
         bZone.id = "bundle-case-zone";
@@ -593,7 +638,7 @@ final class IssueTriagePanel {
         bDetails.id = "bundle-case-details";
         bDetails.classList.add("form-span-full");
 
-        actionWithIcon(bPrimary, Labels.t("cases.s126", "선택한 이슈로 케이스 만들기"), () -> {
+        HTMLElement bundleBtn = actionWithIcon(bPrimary, Labels.t("cases.bulkModeCreateBtn", "즉시 케이스 생성"), () -> {
             if (host.selectedIssueIds.isEmpty()) return;
             String cid = fieldValue(bCaseId).trim();
             String goal = fieldValue(bGoal).trim();
@@ -618,9 +663,61 @@ final class IssueTriagePanel {
             host.selectedIssueIds.clear();
             host.triageOpen = true;
             Host.triageIssues(body.toString());
-        }, true, Icons.PLUS, false).id = "submit-bundle-issues";
+        }, true, Icons.PLUS, false);
+        bundleBtn.id = "submit-bundle-issues";
 
         bundleBox.appendChild(bMore);
+        modePanels.put("create", bundleBox);
+
+        Runnable applyBulkMode = () -> {
+            String cur = host.selectedBulkMode;
+            for (Map.Entry<String, HTMLElement> e : modeChips.entrySet()) {
+                boolean on = e.getKey().equals(cur);
+                e.getValue().className = "issue-bulk-mode-chip" + (on ? " is-active" : "");
+                e.getValue().setAttribute("aria-selected", on ? "true" : "false");
+            }
+            for (Map.Entry<String, HTMLElement> e : modePanels.entrySet()) {
+                if (e.getKey().equals(cur)) e.getValue().removeAttribute("hidden");
+                else e.getValue().setAttribute("hidden", "");
+            }
+        };
+
+        List<String[]> modeDefs = new ArrayList<>();
+        modeDefs.add(new String[]{"propose", Labels.t("cases.bulkModePropose", "수신함에 초안 제안")});
+        if (!activeCases.isEmpty()) {
+            modeDefs.add(new String[]{"assign", Labels.t("cases.bulkModeAssign", "기존 케이스에 연결")});
+        }
+        modeDefs.add(new String[]{"create", Labels.t("cases.bulkModeCreate", "즉시 케이스 생성")});
+        for (String[] def : modeDefs) {
+            final String modeKey = def[0];
+            HTMLElement chip = add(modeBar, "button", def[1]);
+            chip.setAttribute("type", "button");
+            chip.setAttribute("role", "tab");
+            chip.setAttribute("data-bulk-mode", modeKey);
+            chip.className = "issue-bulk-mode-chip";
+            chip.addEventListener("click", evt -> {
+                host.selectedBulkMode = modeKey;
+                applyBulkMode.run();
+            });
+            modeChips.put(modeKey, chip);
+        }
+        applyBulkMode.run();
+
+        Runnable syncBulkSelectionState = () -> {
+            int count = host.selectedIssueIds.size();
+            boolean hasSelection = count > 0;
+            bulkStatus.className = "issue-bulk-status " + (hasSelection ? "is-active" : "is-empty");
+            bulkStatus.textContent = hasSelection
+                    ? Labels.t("cases.bulkSelectedPrefix", "선택된 이슈 ") + count + Labels.t("cases.bulkSelectedSuffix", "건 — 아래에서 처리 방식을 선택하세요.")
+                    : Labels.t("cases.bulkSelectPrompt", "0건 선택됨 — 아래 작업을 실행하려면 위 이슈를 먼저 체크하세요.");
+            for (HTMLElement btn : new HTMLElement[]{proposeBtn, assignBtnHolder[0], bundleBtn}) {
+                if (btn == null) continue;
+                if (hasSelection) btn.removeAttribute("disabled");
+                else btn.setAttribute("disabled", "");
+            }
+        };
+        syncBulkRef[0] = syncBulkSelectionState;
+        syncBulkSelectionState.run();
 
         root().appendChild(panel);
     }
