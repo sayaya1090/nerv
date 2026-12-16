@@ -504,3 +504,103 @@ func TestSystemMCPHubPublishArtifact(t *testing.T) {
 		t.Fatalf("expected viewer role publish to be denied")
 	}
 }
+
+func TestSystemMCPGuide_TOCAndSectionSlicing(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	store, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := NewService(store, nil)
+	secSeat := archetype.Seat{SeatID: "magi", Zone: zone.Secure}
+
+	// 1. toc_only=true returns headings metadata without document body.
+	tocRes, handled, err := s.handleSystemMCP(ctx, secSeat, "nerv_system_guide", json.RawMessage(`{"doc":"AGENT_GUIDE.md","toc_only":true}`))
+	if !handled || err != nil {
+		t.Fatalf("toc_only lookup failed: handled=%v err=%v", handled, err)
+	}
+	tocMap := tocRes.(map[string]any)
+	if _, hasContent := tocMap["content"]; hasContent {
+		t.Fatalf("expected toc_only response to omit content")
+	}
+	toc, _ := tocMap["toc"].([]docHeading)
+	if len(toc) < 3 {
+		t.Fatalf("expected multiple headings in AGENT_GUIDE.md toc, got %d", len(toc))
+	}
+	totalBytes, _ := tocMap["total_bytes"].(int)
+	if totalBytes <= 0 || tocMap["total_lines"].(int) <= 0 {
+		t.Fatalf("expected positive total_bytes/total_lines, got %+v", tocMap)
+	}
+
+	// Pick a level-2+ heading to test targeted section slicing.
+	var targetHeading docHeading
+	for _, h := range toc {
+		if h.Level >= 2 {
+			targetHeading = h
+			break
+		}
+	}
+	if targetHeading.Title == "" {
+		targetHeading = toc[len(toc)-1]
+	}
+
+	// 2. section query extracts only matching section(s) — much smaller than full doc.
+	secArgs, _ := json.Marshal(map[string]any{"doc": "AGENT_GUIDE.md", "section": targetHeading.Title})
+	secRes, handled, err := s.handleSystemMCP(ctx, secSeat, "nerv_system_guide", secArgs)
+	if !handled || err != nil {
+		t.Fatalf("section lookup failed: handled=%v err=%v", handled, err)
+	}
+	secMap := secRes.(map[string]any)
+	secContent, _ := secMap["content"].(string)
+	matched, _ := secMap["matched_sections"].([]docHeading)
+	if len(matched) == 0 || !strings.Contains(secContent, targetHeading.Title) {
+		t.Fatalf("expected matched section %q in content, got matched=%+v", targetHeading.Title, matched)
+	}
+	if len(secContent) >= totalBytes {
+		t.Fatalf("expected sliced section (%d bytes) to be smaller than full doc (%d bytes)", len(secContent), totalBytes)
+	}
+
+	// 3. Unmatched section returns empty content plus fallback toc & hint.
+	missRes, handled, err := s.handleSystemMCP(ctx, secSeat, "nerv_system_guide", json.RawMessage(`{"doc":"AGENT_GUIDE.md","section":"__nonexistent_heading_xyz__"}`))
+	if !handled || err != nil {
+		t.Fatalf("unmatched section lookup failed: handled=%v err=%v", handled, err)
+	}
+	missMap := missRes.(map[string]any)
+	if missMap["content"].(string) != "" || len(missMap["toc"].([]docHeading)) == 0 || missMap["hint"] == "" {
+		t.Fatalf("expected empty content + fallback toc/hint on section miss, got %+v", missMap)
+	}
+
+	// 4. Line range slicing (defaults to AGENT_GUIDE.md when doc omitted).
+	lineRes, handled, err := s.handleSystemMCP(ctx, secSeat, "nerv_system_guide", json.RawMessage(`{"start_line":1,"end_line":10}`))
+	if !handled || err != nil {
+		t.Fatalf("line slice lookup failed: handled=%v err=%v", handled, err)
+	}
+	lineMap := lineRes.(map[string]any)
+	if lineMap["doc"] != "AGENT_GUIDE.md" || lineMap["start_line"] != 1 || lineMap["end_line"] != 10 {
+		t.Fatalf("unexpected line slice metadata: %+v", lineMap)
+	}
+	if gotLines := strings.Split(lineMap["content"].(string), "\n"); len(gotLines) != 10 {
+		t.Fatalf("expected 10 lines from start_line=1..end_line=10, got %d", len(gotLines))
+	}
+
+	// 5. Backward-compatible {"doc": "..."} still returns content plus toc & hint for long docs.
+	fullRes, handled, err := s.handleSystemMCP(ctx, secSeat, "nerv_system_guide", json.RawMessage(`{"doc":"AGENT_GUIDE.md"}`))
+	if !handled || err != nil {
+		t.Fatalf("full doc lookup failed: handled=%v err=%v", handled, err)
+	}
+	fullMap := fullRes.(map[string]any)
+	if fullMap["content"].(string) == "" || len(fullMap["toc"].([]docHeading)) == 0 {
+		t.Fatalf("expected content and toc in full doc response")
+	}
+	if totalBytes > 8192 && fullMap["hint"] == nil {
+		t.Fatalf("expected hint for long document (>8KB)")
+	}
+
+	// 6. parseMarkdownTOC ignores '#' comments inside fenced code blocks.
+	sample := "# Title\n\n```bash\n# not a heading\n## also not a heading\n```\n\n## Real Section\nbody\n"
+	parsed, _ := parseMarkdownTOC(sample)
+	if len(parsed) != 2 || parsed[0].Title != "Title" || parsed[1].Title != "Real Section" {
+		t.Fatalf("expected fenced code comments to be ignored by parseMarkdownTOC, got %+v", parsed)
+	}
+}

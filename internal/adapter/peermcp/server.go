@@ -119,10 +119,14 @@ func toolsList() []any {
 		map[string]any{"name": "request_work", "description": "Hand off (delegate) a task to a local or remote teammate agent via NERV. Check list_peers first (use call_example for remote nodes). For remote peers, NERV synchronously verifies remote node receipt before returning accepted=true; if delivery fails, an error is returned immediately. After accepted=true, end the current turn and wait for the remote operator's approval and returned result before completing milestones. Failed handoffs can be retried with the same key.", "inputSchema": schema(props, []string{"seat", "request"})},
 		map[string]any{
 			"name":        "nerv_system_guide",
-			"description": "Read NERV's live embedded development documentation (docs/AGENT_GUIDE.md and docs/*.md) — the single source of truth for NERV's architecture, standard Korean/English glossary, console screens, canonical CSS selectors, release/case/access workflows, and blocking rules. Call with topic ('all', 'releases', 'cases', 'settings', 'access', 'architecture', 'ui') or request a specific doc filename (e.g. doc='RELEASE_PROJECTS.md', 'CONSOLE_ACCESS.md', 'WEB_UI.md') from available_docs.",
+			"description": "Read NERV's live embedded development documentation (docs/AGENT_GUIDE.md and docs/*.md) — the single source of truth for NERV's architecture, standard Korean/English glossary, console screens, canonical CSS selectors, release/case/access workflows, and blocking rules. For long docs, use toc_only=true to inspect headings first, then section='<heading>' or start_line/end_line to read only the needed part without bloating context.",
 			"inputSchema": schema(map[string]any{
-				"topic": enumField([]string{"all", "releases", "cases", "settings", "access", "architecture", "ui"}, "Optional topic bundle to load AGENT_GUIDE.md plus related development docs."),
-				"doc":   strField("Optional exact Markdown filename under docs/ (e.g. 'AGENT_GUIDE.md', 'RELEASE_PROJECTS.md', 'CONSOLE_ACCESS.md', 'ARCHITECTURE.md') to read directly."),
+				"topic":      enumField([]string{"all", "releases", "cases", "settings", "access", "architecture", "ui"}, "Optional topic bundle to load AGENT_GUIDE.md plus related development docs."),
+				"doc":        strField("Optional exact Markdown filename under docs/ (e.g. 'AGENT_GUIDE.md', 'RELEASE_PROJECTS.md', 'CONSOLE_ACCESS.md', 'ARCHITECTURE.md') to read directly. Defaults to 'AGENT_GUIDE.md' when toc_only, section, or start_line/end_line is set."),
+				"toc_only":   map[string]any{"type": "boolean", "description": "Optional. When true, return only the Markdown heading table of contents (level, title, start_line, end_line, bytes) without the document body."},
+				"section":    strField("Optional case-insensitive heading keyword to extract only matching Markdown section(s) from doc."),
+				"start_line": map[string]any{"type": "integer", "description": "Optional 1-based start line for reading a line slice of doc."},
+				"end_line":   map[string]any{"type": "integer", "description": "Optional 1-based inclusive end line for reading a line slice of doc (defaults to start_line+199 when omitted)."},
 			}, []string{}),
 			"annotations": readOnly(),
 		},
