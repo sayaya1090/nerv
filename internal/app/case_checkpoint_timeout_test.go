@@ -438,3 +438,143 @@ func TestSolveCaseAutonomously_ProtectedPathTamperingDiscardsWithoutCheckpoint(t
 		})
 	}
 }
+
+type reassignCheckpointDelegate struct {
+	turns            int
+	sawInheritedFile bool
+}
+
+func (d *reassignCheckpointDelegate) Name() string        { return "magi" }
+func (d *reassignCheckpointDelegate) ModelFamily() string { return "stub" }
+func (d *reassignCheckpointDelegate) Probe(context.Context) (port.ProbeResult, error) {
+	return port.ProbeResult{}, nil
+}
+func (d *reassignCheckpointDelegate) Interrupt(context.Context, string) error { return nil }
+func (d *reassignCheckpointDelegate) TemplateCapabilities() []archetype.Capability {
+	return []archetype.Capability{archetype.CapRepoRead, archetype.CapCellWrite}
+}
+func (d *reassignCheckpointDelegate) Consult(context.Context, port.ConsultRequest) (port.RunOutput, error) {
+	return port.RunOutput{}, nil
+}
+func (d *reassignCheckpointDelegate) Verify(context.Context, port.VerifyRequest) (port.RunOutput, error) {
+	return port.RunOutput{}, nil
+}
+func (d *reassignCheckpointDelegate) Execute(_ context.Context, req port.ExecuteRequest) (port.RunOutput, error) {
+	d.turns++
+	if d.turns == 1 {
+		if err := os.MkdirAll(filepath.Join(req.CellPath, "services"), 0o755); err != nil {
+			return port.RunOutput{}, err
+		}
+		if err := os.WriteFile(filepath.Join(req.CellPath, "services", "from_magi.txt"), []byte("checkpoint-from-magi\n"), 0o644); err != nil {
+			return port.RunOutput{}, err
+		}
+		return port.RunOutput{}, errCaseTimeExhausted
+	}
+	// Reassigned seat (magi-neon) should inherit magi's checkpointed file in its worktree.
+	if raw, err := os.ReadFile(filepath.Join(req.CellPath, "services", "from_magi.txt")); err == nil && strings.TrimSpace(string(raw)) == "checkpoint-from-magi" {
+		d.sawInheritedFile = true
+	}
+	if err := os.MkdirAll(filepath.Join(req.CellPath, "services"), 0o755); err != nil {
+		return port.RunOutput{}, err
+	}
+	if err := os.WriteFile(filepath.Join(req.CellPath, "services", "from_neon.txt"), []byte("finished-by-neon\n"), 0o644); err != nil {
+		return port.RunOutput{}, err
+	}
+	return port.RunOutput{Text: "재배정된 좌석에서 이전 체크포인트 인계 후 구현 및 검증 완료"}, nil
+}
+
+func TestSolveCaseAutonomously_ReassignedSeatInheritsAndClearsPriorCheckpoint(t *testing.T) {
+	ctx := context.Background()
+	del := &reassignCheckpointDelegate{}
+	judge := &strictWorktreeJudge{}
+	svc, repo := setupCheckpointTestEnv(t, del, judge)
+
+	ep := zone.EndpointProfile{Name: "local", Zone: zone.Secure, Harnesses: []string{"magi"}, BaseURL: "http://127.0.0.1:11434/v1", FallbackModel: "m1", ApprovedForSecure: true}
+	if err := svc.ProvisionSeat(ctx, archetype.Seat{
+		SeatID:            "magi-neon",
+		ArchetypeID:       archetype.CodeReadWrite,
+		Zone:              zone.Secure,
+		RepoID:            "default",
+		Delegate:          "magi",
+		EndpointProfile:   "local",
+		Model:             "m1",
+		AllowedNamespaces: []string{"services/**"},
+	}, ep); err != nil {
+		t.Fatalf("ProvisionSeat(magi-neon): %v", err)
+	}
+
+	const caseID = "CASE-REASSIGN-CKPT-233"
+	if _, err := svc.OpenCase(ctx, caseID, "좌석 재배정 시 이전 체크포인트 인계 및 클리어 검증", zone.Secure, 30, 1.0); err != nil {
+		t.Fatalf("OpenCase: %v", err)
+	}
+
+	// Turn 1: original seat `magi` leaves a pending checkpoint after time exhaustion.
+	res1, err := svc.SolveCaseAutonomously(ctx, AutonomousSolveRequest{
+		CaseID:       caseID,
+		SeatID:       "magi",
+		SessionID:    "sess-old-magi",
+		TargetBranch: "main",
+	})
+	if err != nil {
+		t.Fatalf("Turn 1 SolveCaseAutonomously: %v", err)
+	}
+	if res1.ResultingHillState != caseflow.BlockedOnDecision {
+		t.Fatalf("expected Turn 1 BlockedOnDecision, got %s", res1.ResultingHillState)
+	}
+	cp1, _, err := svc.pendingCaseCheckpoint(ctx, caseID)
+	if err != nil || cp1.Head == "" || cp1.Seat != "magi" {
+		t.Fatalf("expected pending checkpoint for magi, got (%+v, %v)", cp1, err)
+	}
+
+	// Resolve blocking time-budget decision before reassigning.
+	loaded, err := svc.LoadCase(ctx, caseID)
+	if err != nil {
+		t.Fatalf("LoadCase: %v", err)
+	}
+	var timeDecID string
+	for _, d := range loaded.Decisions {
+		if !d.Resolved && d.BlockingCase {
+			timeDecID = d.DecisionID
+			break
+		}
+	}
+	if timeDecID == "" {
+		t.Fatal("expected blocking time decision after Turn 1")
+	}
+	if err := svc.ResolveDecision(ctx, caseID, timeDecID, "extend_15m"); err != nil {
+		t.Fatalf("ResolveDecision: %v", err)
+	}
+
+	// Turn 2: reassigned to `magi-neon` with a different session -> must inherit, integrate, clear old checkpoint, and reach Verified.
+	res2, err := svc.SolveCaseAutonomously(ctx, AutonomousSolveRequest{
+		CaseID:       caseID,
+		SeatID:       "magi-neon",
+		SessionID:    "sess-new-neon",
+		TargetBranch: "main",
+	})
+	if err != nil {
+		t.Fatalf("Turn 2 SolveCaseAutonomously: %v", err)
+	}
+	if !del.sawInheritedFile {
+		t.Fatal("expected reassigned seat magi-neon to inherit magi's checkpointed file in its worktree")
+	}
+	if res2.ResultingHillState != caseflow.Verified {
+		t.Fatalf("expected Verified after reassigned integration, got %s (output=%q)", res2.ResultingHillState, res2.Output)
+	}
+	if cpAfter, _, err := svc.pendingCaseCheckpoint(ctx, caseID); err != nil || cpAfter.Head != "" {
+		t.Fatalf("expected all checkpoints for (case_solve, default, main) to be cleared, still found %+v (err=%v)", cpAfter, err)
+	}
+
+	// Both original seat's checkpointed file and reassigned seat's new file must be on main.
+	for _, want := range []struct {
+		file, body string
+	}{
+		{"services/from_magi.txt", "checkpoint-from-magi"},
+		{"services/from_neon.txt", "finished-by-neon"},
+	} {
+		out, err := exec.Command("git", "-C", repo, "show", "main:"+want.file).CombinedOutput()
+		if err != nil || strings.TrimSpace(string(out)) != want.body {
+			t.Fatalf("expected main:%s=%q, got (%q, %v)", want.file, want.body, string(out), err)
+		}
+	}
+}

@@ -66,11 +66,12 @@ func (s *Service) checkpointDirtyWorkCell(
 	return committedCell, true
 }
 
-// pendingCaseCheckpoint returns the outstanding checkpoint and the ledger revision inspected.
-func (s *Service) pendingCaseCheckpoint(ctx context.Context, caseID string) (caseCheckpoint, int64, error) {
+// listPendingCaseCheckpoints returns all outstanding (Head != "") checkpoints for caseID
+// in chronological order of their key's first appearance, along with the latest ledger seq inspected.
+func (s *Service) listPendingCaseCheckpoints(ctx context.Context, caseID string) ([]caseCheckpoint, int64, error) {
 	evs, err := s.store.ReadCase(ctx, caseID, 0)
 	if err != nil {
-		return caseCheckpoint{}, 0, err
+		return nil, 0, err
 	}
 	type ckptKey struct {
 		step, seat, session, repo, branch string
@@ -85,7 +86,7 @@ func (s *Service) pendingCaseCheckpoint(ctx context.Context, caseID string) (cas
 		}
 		var cp caseCheckpoint
 		if err := json.Unmarshal(ev.Data, &cp); err != nil {
-			return caseCheckpoint{}, 0, err
+			return nil, 0, err
 		}
 		key := ckptKey{step: cp.Step, seat: cp.Seat, session: cp.Session, repo: cp.Repo, branch: cp.Branch}
 		if _, seen := latest[key]; !seen {
@@ -93,32 +94,72 @@ func (s *Service) pendingCaseCheckpoint(ctx context.Context, caseID string) (cas
 		}
 		latest[key] = cp
 	}
-	for i := len(order) - 1; i >= 0; i-- {
-		cp := latest[order[i]]
+	var pending []caseCheckpoint
+	for _, key := range order {
+		cp := latest[key]
 		if strings.TrimSpace(cp.Head) != "" {
-			return cp, seq, nil
+			pending = append(pending, cp)
 		}
+	}
+	return pending, seq, nil
+}
+
+// pendingCaseCheckpoint returns the most recent outstanding checkpoint and the ledger revision inspected.
+func (s *Service) pendingCaseCheckpoint(ctx context.Context, caseID string) (caseCheckpoint, int64, error) {
+	pending, seq, err := s.listPendingCaseCheckpoints(ctx, caseID)
+	if err != nil {
+		return caseCheckpoint{}, 0, err
+	}
+	if len(pending) > 0 {
+		return pending[len(pending)-1], seq, nil
 	}
 	return caseCheckpoint{}, seq, nil
 }
 
+// clearCaseCheckpointsForScope clears all pending checkpoints for caseID matching (step, repo, branch),
+// including superseded checkpoints left behind by previous seats or sessions after reassignment.
+func (s *Service) clearCaseCheckpointsForScope(ctx context.Context, c *caseflow.Case, step, repo, branch string) error {
+	pending, _, err := s.listPendingCaseCheckpoints(ctx, c.ID)
+	if err != nil {
+		return err
+	}
+	for _, cp := range pending {
+		if cp.Step == step && cp.Repo == repo && cp.Branch == branch {
+			cleared := cp
+			if err := cleared.record(ctx, s, c, port.Cell{}); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 func (s *Service) acquireCaseWorkspace(ctx context.Context, c *caseflow.Case, seat archetype.Seat, session, step, branch string) (port.Cell, func(), caseCheckpoint, error) {
 	k := caseCheckpoint{Step: step, Seat: seat.SeatID, Session: session, Repo: seat.RepoID, Branch: branch}
-	evs, err := s.store.ReadCase(ctx, c.ID, 0)
+	pending, _, err := s.listPendingCaseCheckpoints(ctx, c.ID)
 	if err != nil {
 		return port.Cell{}, nil, k, err
 	}
-	for i := len(evs) - 1; i >= 0; i-- {
-		if evs[i].Type != ledger.CellCheckpoint {
-			continue
-		}
-		var cp caseCheckpoint
-		if err := json.Unmarshal(evs[i].Data, &cp); err != nil {
-			return port.Cell{}, nil, k, err
-		}
+	inheritedFromOtherSeat := false
+	for i := len(pending) - 1; i >= 0; i-- {
+		cp := pending[i]
 		if cp.Step == step && cp.Seat == k.Seat && cp.Session == session && cp.Branch == branch && cp.Repo == k.Repo {
 			k = cp
 			break
+		}
+	}
+	// If this (seat, session) has no pending checkpoint of its own, inherit the most recent
+	// pending checkpoint for the same (step, repo, branch) left by a prior seat/session so
+	// reassigned work seamlessly continues from uncommitted progress.
+	if k.Head == "" {
+		for i := len(pending) - 1; i >= 0; i-- {
+			cp := pending[i]
+			if cp.Step == step && cp.Branch == branch && cp.Repo == k.Repo {
+				k.Base = cp.Base
+				k.Head = cp.Head
+				inheritedFromOtherSeat = true
+				break
+			}
 		}
 	}
 	base := branch
@@ -133,6 +174,13 @@ func (s *Service) acquireCaseWorkspace(ctx context.Context, c *caseflow.Case, se
 		cell, release, err = s.directSeatFolder(seat)
 	} else {
 		cell, err = s.createWorkCellForSeat(ctx, seat, c.ID, step, seat.Zone, base)
+		if err != nil && inheritedFromOtherSeat {
+			log.Printf("warn: acquireCaseWorkspace(%s): inherited checkpoint %s unavailable (%v); falling back to %s", c.ID, shortSHA(k.Head), err, branch)
+			k.Base = ""
+			k.Head = ""
+			fallbackBase := s.syncAutoPRBaseRef(ctx, c.WorkspaceID, seat.RepoID, branch)
+			cell, err = s.createWorkCellForSeat(ctx, seat, c.ID, step, seat.Zone, fallbackBase)
+		}
 		release = func() {
 			cleanupCtx := context.WithoutCancel(ctx)
 			if p, ok := s.cells.(interface {
