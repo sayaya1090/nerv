@@ -29,8 +29,7 @@ jobs:
       - name: Run Go tests (cmd, core, port, arch, adapter)
         run: |
           go version
-          PARALLEL="$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 8)"
-          go test -race -parallel "$PARALLEL" -timeout 15m ./cmd/... ./internal/core/... ./internal/port/... ./internal/arch/... ./internal/adapter/...
+          go test -race -parallel 4 -timeout 15m ./cmd/... ./internal/core/... ./internal/port/... ./internal/arch/... ./internal/adapter/...
 
   go-test-app:
     runs-on: [self-hosted, nerv-local]
@@ -39,8 +38,7 @@ jobs:
       - name: Run Go tests (internal/app)
         run: |
           go version
-          PARALLEL="$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 8)"
-          go test -race -parallel "$PARALLEL" -timeout 25m ./internal/app/...
+          go test -race -parallel 4 -timeout 25m ./internal/app/...
 
   go-test:
     runs-on: [self-hosted, nerv-local]
