@@ -290,11 +290,10 @@ func (s *Service) integrateAutonomousCommittedCell(
 			_ = checkpoint.record(context.WithoutCancel(ctx), s, c, committedCell)
 			return autonomousIntegrationResult{escalateMsg: prErr.Error()}
 		}
-		if checkpoint.Head != "" {
-			if err := checkpoint.record(ctx, s, c, port.Cell{}); err != nil {
-				return autonomousIntegrationResult{fatalErr: err}
-			}
+		if err := s.clearCaseCheckpointsForScope(ctx, c, checkpoint.Step, checkpoint.Repo, checkpoint.Branch); err != nil {
+			return autonomousIntegrationResult{fatalErr: err}
 		}
+		checkpoint.Head, checkpoint.Base = "", ""
 		_ = s.cells.Cleanup(context.WithoutCancel(ctx), committedCell)
 		return autonomousIntegrationResult{
 			mergeSHA: committedCell.HeadSHA,
@@ -327,11 +326,10 @@ func (s *Service) integrateAutonomousCommittedCell(
 		_ = checkpoint.record(context.WithoutCancel(ctx), s, c, committedCell)
 		return autonomousIntegrationResult{escalateMsg: fmt.Sprintf("대상 브랜치(%s) 반영 오류: %v", targetBranch, aErr)}
 	}
-	if checkpoint.Head != "" {
-		if err := checkpoint.record(ctx, s, c, port.Cell{}); err != nil {
-			return autonomousIntegrationResult{fatalErr: err}
-		}
+	if err := s.clearCaseCheckpointsForScope(ctx, c, checkpoint.Step, checkpoint.Repo, checkpoint.Branch); err != nil {
+		return autonomousIntegrationResult{fatalErr: err}
 	}
+	checkpoint.Head, checkpoint.Base = "", ""
 	return autonomousIntegrationResult{mergeSHA: mergedHead}
 }
 
