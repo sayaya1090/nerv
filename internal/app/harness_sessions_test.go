@@ -1171,10 +1171,10 @@ printf '{"type":"item.completed","item":{"type":"agent_message","text":"CODEX_AP
 	}
 	wantMagiPrefix := "MAGI_APPENDED cwd=" + realRepoA + " prompt="
 	if !strings.HasPrefix(magiReply.Answer, wantMagiPrefix) ||
-		!strings.Contains(magiReply.Answer, "[NERV 시스템 작업 프로토콜 온보딩 - rev ") ||
-		!strings.HasSuffix(magiReply.Answer, "||"+wantWrappedOneLine) ||
+		strings.Contains(magiReply.Answer, "[NERV 시스템 작업 프로토콜 온보딩 - rev ") ||
+		!strings.HasSuffix(magiReply.Answer, wantWrappedOneLine) ||
 		strings.Contains(magiReply.Answer, "기존 터미널 질문 1") {
-		t.Fatalf("expected magi Question #1 to resume in realRepoA with onboarding+instructions+new-message wrapper:\ngot:  %q\nwant prefix: %q suffix: %q", magiReply.Answer, wantMagiPrefix, "||"+wantWrappedOneLine)
+		t.Fatalf("expected magi Question #1 to resume in realRepoA with instructions+new-message wrapper (no user-prompt onboarding):\ngot:  %q\nwant prefix: %q suffix: %q", magiReply.Answer, wantMagiPrefix, wantWrappedOneLine)
 	}
 	syncedMagiRaw, err := os.ReadFile(magiHostFile)
 	if err != nil || !strings.Contains(string(syncedMagiRaw), qText) || !strings.Contains(string(syncedMagiRaw), "기존 터미널 질문 1") {
@@ -1190,8 +1190,8 @@ printf '{"type":"item.completed","item":{"type":"agent_message","text":"CODEX_AP
 
 	// 4. Question #1 on existing claude & codex sessions MUST ALSO resume, append, and sync back to host:
 	clReply, err := svc.AskSeatDirectly(ctx, zone.Secure, "alpha-claude", "cl_existing_1", qText)
-	if err != nil || !strings.HasPrefix(clReply.Answer, "CLAUDE_APPENDED cwd="+realRepoA+" prompt=") || !strings.Contains(clReply.Answer, "[NERV 시스템 작업 프로토콜 온보딩 - rev ") || !strings.HasSuffix(clReply.Answer, "||"+wantWrappedOneLine) {
-		t.Fatalf("expected claude Question #1 resume+append, got %+v (err=%v)", clReply, err)
+	if err != nil || !strings.HasPrefix(clReply.Answer, "CLAUDE_APPENDED cwd="+realRepoA+" prompt=") || strings.Contains(clReply.Answer, "[NERV 시스템 작업 프로토콜 온보딩 - rev ") || !strings.HasSuffix(clReply.Answer, wantWrappedOneLine) {
+		t.Fatalf("expected claude Question #1 resume+append without user-prompt onboarding, got %+v (err=%v)", clReply, err)
 	}
 	syncedClaudeRaw, _ := os.ReadFile(claudeHostFile)
 	if !strings.Contains(string(syncedClaudeRaw), qText) || !strings.Contains(string(syncedClaudeRaw), "클로드 기존 질문") {
@@ -1199,8 +1199,8 @@ printf '{"type":"item.completed","item":{"type":"agent_message","text":"CODEX_AP
 	}
 
 	cdxReply, err := svc.AskSeatDirectly(ctx, zone.Secure, "alpha-codex", "019a0000-1111-2222-3333-444455556666", qText)
-	if err != nil || !strings.HasPrefix(cdxReply.Answer, "CODEX_APPENDED cwd="+realRepoA+" prompt=") || !strings.Contains(cdxReply.Answer, "[NERV 시스템 작업 프로토콜 온보딩 - rev ") || !strings.HasSuffix(cdxReply.Answer, "||"+wantWrappedOneLine) {
-		t.Fatalf("expected codex Question #1 resume+append, got %+v (err=%v)", cdxReply, err)
+	if err != nil || !strings.HasPrefix(cdxReply.Answer, "CODEX_APPENDED cwd="+realRepoA+" prompt=") || strings.Contains(cdxReply.Answer, "[NERV 시스템 작업 프로토콜 온보딩 - rev ") || !strings.HasSuffix(cdxReply.Answer, wantWrappedOneLine) {
+		t.Fatalf("expected codex Question #1 resume+append without user-prompt onboarding, got %+v (err=%v)", cdxReply, err)
 	}
 	syncedCodexRaw, _ := os.ReadFile(codexHostFile)
 	if !strings.Contains(string(syncedCodexRaw), qText) || !strings.Contains(string(syncedCodexRaw), "코덱스 기존 질문") {
