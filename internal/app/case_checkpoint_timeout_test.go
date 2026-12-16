@@ -450,6 +450,9 @@ func (d *reassignCheckpointDelegate) Probe(context.Context) (port.ProbeResult, e
 	return port.ProbeResult{}, nil
 }
 func (d *reassignCheckpointDelegate) Interrupt(context.Context, string) error { return nil }
+func (d *reassignCheckpointDelegate) TemplateCapabilities() []archetype.Capability {
+	return []archetype.Capability{archetype.CapRepoRead, archetype.CapCellWrite}
+}
 func (d *reassignCheckpointDelegate) Consult(context.Context, port.ConsultRequest) (port.RunOutput, error) {
 	return port.RunOutput{}, nil
 }
