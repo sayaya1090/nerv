@@ -86,11 +86,25 @@ func DefaultModelFamily(harness string) string {
 	}
 }
 
+var forbiddenPlanModeFlags = []string{
+	"--mode",
+	"--permission-mode",
+	"--agent",
+}
+
 func AssertSafeArgs(argv []string) error {
-	for _, arg := range argv {
+	for i, arg := range argv {
 		for _, bad := range forbiddenFlags {
 			if arg == bad || strings.HasPrefix(arg, bad+"=") {
 				return fmt.Errorf("%w: %q", ErrForbiddenFlag, arg)
+			}
+		}
+		for _, pf := range forbiddenPlanModeFlags {
+			if strings.EqualFold(arg, pf+"=plan") {
+				return fmt.Errorf("%w: %q (harness plan mode is disabled; NERV enforces read-only via OS sandbox)", ErrForbiddenFlag, arg)
+			}
+			if arg == pf && i+1 < len(argv) && strings.EqualFold(argv[i+1], "plan") {
+				return fmt.Errorf("%w: %q %q (harness plan mode is disabled; NERV enforces read-only via OS sandbox)", ErrForbiddenFlag, arg, argv[i+1])
 			}
 		}
 	}
@@ -150,7 +164,10 @@ func BuildConsultArgsWithModel(harness, workdir, jsonSchemaPath, model string) (
 			args = append(args, "-model", model)
 		}
 	case "opencode":
-		args = []string{"run", "--standalone", "--archived", "--agent", "plan", "--format", "json"}
+		// Use --agent build (with NERV's OS read-only sandbox and ErrConsultMutatedTree
+		// tree-hash guard) instead of --agent plan so resident OpenCode sessions do not
+		// imprint plan-mode refusals into conversation history across Consult -> Execute.
+		args = []string{"run", "--standalone", "--archived", "--agent", "build", "--format", "json"}
 		if model != "" {
 			args = append(args, "--model", model)
 		}

@@ -592,17 +592,18 @@ type persistedHarnessBinding struct {
 	LastMode        string `json:"last_mode,omitempty"`
 }
 
-const executionModeTransitionNotice = "[NERV 실행 모드 전환] 이전 상담(plan/읽기 전용) 모드가 종료되고 쓰기 가능한 실행(build/execute) 모드로 전환되었습니다. 이전 대화의 plan 모드 제약은 모두 해제되었으므로 파일 수정·명령 실행·테스트 도구를 정상 호출해 작업을 완수하세요."
+const executionModeTransitionNotice = "[NERV 실행 모드 전환] 이전 읽기 전용 상담이 종료되고 쓰기 가능한 작업트리 실행(execute) 모드로 전환되었습니다. 파일 수정·명령 실행·테스트 도구를 정상 호출해 작업을 완수하세요."
 
 func sessionModeLabel(readOnly bool) string {
 	if readOnly {
-		return "plan"
+		return "consult"
 	}
 	return "execute"
 }
 
 func applyExecutionModeTransitionPrompt(prompt, prevMode string, resumed, readOnly bool) string {
-	if !resumed || readOnly || strings.TrimSpace(prevMode) != "plan" {
+	prev := strings.TrimSpace(prevMode)
+	if !resumed || readOnly || (prev != "consult" && prev != "plan") {
 		return prompt
 	}
 	if strings.Contains(prompt, "[NERV 실행 모드 전환]") {
