@@ -1646,13 +1646,13 @@
     }
   }
   function prune(seatId,seatZone,entryId,label) {
-    if (submitting || pending || !manager) return;
+    if (submitting || pending || (!manager && workspaceRole !== "admin") || zone!=="secure") return;
     pending={kind:"prune", seatId, seatZone:seatZone||zone, entryId};
     $("confirm-body").textContent=formatConfirmBody(seatId+" / "+entryId, t("shell.confirm.prune","업무 지침·기록 항목을 삭제합니다: "), label);
     openConfirm("shell.confirm.prune_title", "업무 지침·기록 원칙 삭제", "shell.apply.prune", "원칙 삭제");
   }
   function deleteSeat(seatId,seatZone) {
-    if (submitting || pending || !manager || zone!=="secure") return;
+    if (submitting || pending || (!manager && workspaceRole !== "admin") || zone!=="secure") return;
     pending={kind:"delete_seat", seatId, seatZone:seatZone||zone};
     $("confirm-body").textContent=t("shell.confirm.delete_seat","등록된 담당 에이전트를 삭제합니다: ")+seatId;
     openConfirm("shell.confirm.delete_seat_title", "담당 에이전트 삭제", "shell.apply.delete_seat", "에이전트 삭제");

@@ -55,7 +55,9 @@ public class Seats implements EntryPoint {
     private void render(String source, String detail) {
         JSONObject payload = parse(source);
         JSONObject dossiers = obj(payload, "dossiers");
-        boolean canManage = Host.canManage();
+        boolean canManageNode = Host.canManage();
+        boolean canManageSeats = canManageNode || bool(payload, "can_manage_workspace_seats");
+        boolean canOperateSeats = canManageSeats || bool(payload, "can_operate_workspace_seats");
         if (!detail.isEmpty()) {
             JSONObject targetRow = null;
             for (JSONValue value : values(payload, "seats")) {
@@ -85,12 +87,14 @@ public class Seats implements EntryPoint {
                 add(crumb, "strong", seatId).className = "crumb-current";
                 appendAgentStatusBadge(crumb, payload, seatId, "");
             }, seatId, seatRuntimeState);
-            panel("seat-detail/" + seatId, () -> renderSeatCard(payload, seatRow, dossiers, seatId, seatZone, canManage, true),
+            panel("seat-detail/" + seatId, () -> renderSeatCard(payload, seatRow, dossiers, seatId, seatZone, canManageSeats, canOperateSeats, true),
                     seatRow, obj(dossiers, seatId), payload.get("native_routes"), payload.get("runtime_providers"), seatRuntimeState, str(obj(obj(payload,"seat_runtime_states"),seatId),"workdir"));
             return;
         }
-        if (canManage) {
+        if (canManageNode) {
             panel("judge", () -> renderJudgePanel(payload), fields(payload, "judges", "native_routes", "runtime_providers", "deployment_tier"));
+        }
+        if (canManageSeats) {
             panel("provision", () -> renderProvisionSeatPanel(payload), fields(payload, "repos", "templates", "native_routes", "template_routes", "runtime_providers"));
         }
         String impactScopeKey = str(payload, "zone") + "|" + str(payload, "workspace_id");
@@ -105,7 +109,7 @@ public class Seats implements EntryPoint {
             if (row == null) continue;
             seatCards++;
             String seatId = str(row, "seat_id"), seatZone = str(row, "zone");
-            panel("seat/" + seatId, () -> renderSeatCard(payload, row, dossiers, seatId, seatZone, canManage, false),
+            panel("seat/" + seatId, () -> renderSeatCard(payload, row, dossiers, seatId, seatZone, canManageSeats, canOperateSeats, false),
                     row, obj(dossiers, seatId), payload.get("native_routes"), payload.get("runtime_providers"), resolveSeatRuntimeState(payload, seatId, ""));
         }
         for (JSONValue value : values(payload, "remote_nodes")) {
@@ -774,7 +778,7 @@ public class Seats implements EntryPoint {
         }
     }
 
-    private void renderSeatCard(JSONObject payload, JSONObject row, JSONObject dossiers, String seatId, String seatZone, boolean canManage, boolean inDetail) {
+    private void renderSeatCard(JSONObject payload, JSONObject row, JSONObject dossiers, String seatId, String seatZone, boolean canManage, boolean canOperate, boolean inDetail) {
         String archId = str(row, "archetype_id");
         HTMLElement c = card(archId, seatId, seatZone);
         c.setAttribute("data-seat-card", seatId);
@@ -932,11 +936,13 @@ public class Seats implements EntryPoint {
                     hl.className = "dossier-item-md";
                     hl.setAttribute("slot", "headline");
                     renderMarkdown(hl, (pinned ? Labels.t("seats.s013", "[고정 규칙] ") : Labels.t("seats.s014", "[교정 규칙] ")) + rule);
-                    HTMLElement delBtn = add(item, "md-text-button", Labels.t("seats.s015", "원칙 삭제"));
-                    delBtn.setAttribute("slot", "end");
-                    delBtn.className = "prune-btn";
-                    Icons.slot(delBtn, "icon", Icons.TRASH_CAN);
-                    delBtn.addEventListener("click", evt -> Host.prune(seatId, seatZone, entryId, rule));
+                    if (canManage) {
+                        HTMLElement delBtn = add(item, "md-text-button", Labels.t("seats.s015", "원칙 삭제"));
+                        delBtn.setAttribute("slot", "end");
+                        delBtn.className = "prune-btn";
+                        Icons.slot(delBtn, "icon", Icons.TRASH_CAN);
+                        delBtn.addEventListener("click", evt -> Host.prune(seatId, seatZone, entryId, rule));
+                    }
                 }
                 for (JSONValue pv : principles) {
                     JSONObject prin = pv.isObject();
@@ -965,34 +971,40 @@ public class Seats implements EntryPoint {
                             sup.setAttribute("slot", "supporting-text");
                         }
                     }
-                    HTMLElement delBtn = add(item, "md-text-button", Labels.t("seats.s015", "원칙 삭제"));
-                    delBtn.setAttribute("slot", "end");
-                    delBtn.className = "prune-btn";
-                    Icons.slot(delBtn, "icon", Icons.TRASH_CAN);
-                    delBtn.addEventListener("click", evt -> Host.prune(seatId, seatZone, entryId, claim));
+                    if (canManage) {
+                        HTMLElement delBtn = add(item, "md-text-button", Labels.t("seats.s015", "원칙 삭제"));
+                        delBtn.setAttribute("slot", "end");
+                        delBtn.className = "prune-btn";
+                        Icons.slot(delBtn, "icon", Icons.TRASH_CAN);
+                        delBtn.addEventListener("click", evt -> Host.prune(seatId, seatZone, entryId, claim));
+                    }
                 }
             }
         }
-        if (canManage) {
+        if (canManage || canOperate) {
             HTMLElement foot = add(c, "footer", "");
             foot.className = "seat-card-footer";
-            HTMLElement editSeatBtn = actionWithIcon(foot, Labels.t("seats.edit", "에이전트 편집"), () -> {
-                if (!inDetail) {
-                    pendingEditSeatId = seatId;
-                    Host.go("/seats/" + com.google.gwt.http.client.URL.encodePathSegment(seatId));
-                    return;
-                }
-                if (editBoxRef[0] != null) {
-                    editBoxRef[0].open = true;
-                    editBoxRef[0].scrollIntoView();
-                    elemental2.dom.Element idEl = editBoxRef[0].querySelector(".seat-switch-id");
-                    if (idEl instanceof HTMLElement) ((HTMLElement) idEl).focus();
-                }
-            }, false, Icons.GEARS, false);
-            editSeatBtn.classList.add("edit-seat-btn");
-            HTMLElement dreamBtn = actionWithIcon(foot, Labels.t("seats.s030", "업무 기록 정리"),
-                    () -> Host.dreamSeat(seatId, seatZone), false, Icons.LIGHTBULB, false);
-            dreamBtn.classList.add("dream-seat-btn");
+            if (canManage) {
+                HTMLElement editSeatBtn = actionWithIcon(foot, Labels.t("seats.edit", "에이전트 편집"), () -> {
+                    if (!inDetail) {
+                        pendingEditSeatId = seatId;
+                        Host.go("/seats/" + com.google.gwt.http.client.URL.encodePathSegment(seatId));
+                        return;
+                    }
+                    if (editBoxRef[0] != null) {
+                        editBoxRef[0].open = true;
+                        editBoxRef[0].scrollIntoView();
+                        elemental2.dom.Element idEl = editBoxRef[0].querySelector(".seat-switch-id");
+                        if (idEl instanceof HTMLElement) ((HTMLElement) idEl).focus();
+                    }
+                }, false, Icons.GEARS, false);
+                editSeatBtn.classList.add("edit-seat-btn");
+            }
+            if (canOperate) {
+                HTMLElement dreamBtn = actionWithIcon(foot, Labels.t("seats.s030", "업무 기록 정리"),
+                        () -> Host.dreamSeat(seatId, seatZone), false, Icons.LIGHTBULB, false);
+                dreamBtn.classList.add("dream-seat-btn");
+            }
         }
     }
 

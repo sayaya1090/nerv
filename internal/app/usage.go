@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
@@ -11,6 +12,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/core/ledger"
 	"github.com/sayaya1090/nerv/internal/core/pact"
 	"github.com/sayaya1090/nerv/internal/core/telemetry"
+	"github.com/sayaya1090/nerv/internal/core/workspace"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
 )
@@ -99,8 +101,27 @@ type UsageProjection struct {
 // ComputeUsageProjection projects `cell.completed`, `gate.evaluated`, and `decision.*` events without adding
 // any new ledger event schema, strictly omitting `secure` Cases, Seats, tasks, and decisions when `readerZone == zone.Open`.
 func (s *Service) ComputeUsageProjection(ctx context.Context, readerZone zone.Zone) (UsageProjection, error) {
+	return s.computeUsageProjection(ctx, readerZone, nil)
+}
+
+// ComputeUsageProjectionForWorkspace projects usage, token burn, and approval quality strictly
+// scoped to a single workspace's cases, releases, and assigned seats.
+func (s *Service) ComputeUsageProjectionForWorkspace(ctx context.Context, readerZone zone.Zone, ws *workspace.Workspace) (UsageProjection, error) {
+	return s.computeUsageProjection(ctx, readerZone, ws)
+}
+
+func (s *Service) computeUsageProjection(ctx context.Context, readerZone zone.Zone, ws *workspace.Workspace) (UsageProjection, error) {
 	if !readerZone.Valid() {
 		return UsageProjection{}, zone.ErrInvalidZone
+	}
+	var allowedSeats map[string]bool
+	if ws != nil {
+		allowedSeats = make(map[string]bool, len(ws.Seats))
+		for _, sid := range ws.Seats {
+			if clean := strings.TrimSpace(sid); clean != "" {
+				allowedSeats[clean] = true
+			}
+		}
 	}
 	proj := UsageProjection{
 		Zone:       readerZone,
@@ -130,6 +151,9 @@ func (s *Service) ComputeUsageProjection(ctx context.Context, readerZone zone.Zo
 	relsByID, rErr := s.ListReleases(ctx, readerZone)
 	if rErr == nil {
 		for _, rel := range relsByID {
+			if ws != nil && rel.WorkspaceID != ws.ID {
+				continue
+			}
 			if rel.State == delivery.ReleaseRolledBack {
 				for _, cid := range rel.IncludedCases {
 					rolledBackCases[cid] = true
@@ -146,7 +170,13 @@ func (s *Service) ComputeUsageProjection(ctx context.Context, readerZone zone.Zo
 		if readerZone == zone.Open && st.Zone != zone.Open {
 			continue
 		}
+		if allowedSeats != nil && !allowedSeats[id] {
+			continue
+		}
 		for _, turn := range s.readSeatInquiriesForSeat(st.Zone, id) {
+			if ws != nil && turn.WorkspaceID != ws.ID {
+				continue
+			}
 			addCacheUsage(turn.CacheUsage)
 		}
 		seatAgg[id] = &SeatUsageRow{SeatID: id, Zone: st.Zone}
@@ -176,6 +206,9 @@ func (s *Service) ComputeUsageProjection(ctx context.Context, readerZone zone.Zo
 			return proj, err
 		}
 		if readerZone == zone.Open && c.Zone != zone.Open {
+			continue
+		}
+		if ws != nil && c.WorkspaceID != ws.ID {
 			continue
 		}
 		evs, err := s.store.ReadCase(ctx, cid, 0)
@@ -563,6 +596,14 @@ func (s *Service) ComputeUsageProjection(ctx context.Context, readerZone zone.Zo
 
 	// Include live in-flight token consumption from active runs so `/cost` updates in real time.
 	for _, ar := range s.ListActiveRuns(readerZone) {
+		if ws != nil {
+			if ar.WorkspaceID != ws.ID {
+				continue
+			}
+			if ar.SeatID != "" && !allowedSeats[ar.SeatID] {
+				continue
+			}
+		}
 		if ar.RunID != "" && recordedRunIDs[ar.RunID] {
 			continue
 		}
@@ -651,6 +692,9 @@ func (s *Service) ComputeUsageProjection(ctx context.Context, readerZone zone.Zo
 		for _, rid := range relKeys {
 			rel := relsByID[rid]
 			if readerZone == zone.Open && rel.Zone != zone.Open {
+				continue
+			}
+			if ws != nil && rel.WorkspaceID != ws.ID {
 				continue
 			}
 			rr := ReleaseUsageRow{

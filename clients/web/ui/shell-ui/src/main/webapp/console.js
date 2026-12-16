@@ -1646,13 +1646,13 @@
     }
   }
   function prune(seatId,seatZone,entryId,label) {
-    if (submitting || pending || !manager) return;
+    if (submitting || pending || (!manager && workspaceRole !== "admin") || zone!=="secure") return;
     pending={kind:"prune", seatId, seatZone:seatZone||zone, entryId};
     $("confirm-body").textContent=formatConfirmBody(seatId+" / "+entryId, t("shell.confirm.prune","업무 지침·기록 항목을 삭제합니다: "), label);
     openConfirm("shell.confirm.prune_title", "업무 지침·기록 원칙 삭제", "shell.apply.prune", "원칙 삭제");
   }
   function deleteSeat(seatId,seatZone) {
-    if (submitting || pending || !manager || zone!=="secure") return;
+    if (submitting || pending || (!manager && workspaceRole !== "admin") || zone!=="secure") return;
     pending={kind:"delete_seat", seatId, seatZone:seatZone||zone};
     $("confirm-body").textContent=t("shell.confirm.delete_seat","등록된 담당 에이전트를 삭제합니다: ")+seatId;
     openConfirm("shell.confirm.delete_seat_title", "담당 에이전트 삭제", "shell.apply.delete_seat", "에이전트 삭제");
@@ -3086,6 +3086,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       instructions: String(instructions || "").trim(),
       allowed_namespaces: ns
     }, {
+      workspaceAdmin: Boolean(workspaceID),
       doneNotice: res => t("shell.done.seat_provisioned", "담당 에이전트를 등록했습니다 ({id}).", {id: res?.seat_id || seatId})
     });
   }
@@ -3111,6 +3112,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       if (ns.length > 0) body.new_allowed_namespaces = ns;
     }
     return postManagerAction("/api/seats/" + encodeURIComponent(seatId) + "/switch", body, {
+      workspaceAdmin: Boolean(workspaceID),
       onResult: res => {
         if (res && res.renamed_from && res.seat_id) {
           const oldPath = "/seats/" + encodeURIComponent(res.renamed_from);
@@ -3128,7 +3130,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     });
   }
   async function loadSeatSessionTranscript(seatId, sessionId, onDone) {
-    if (!manager || zone !== "secure") {
+    if ((!manager && !workspaceID) || zone !== "secure") {
       if (typeof onDone === "function") onDone("{}");
       return;
     }
@@ -3165,6 +3167,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     return postManagerAction("/api/seats/" + encodeURIComponent(seatId) + "/dream", {
       zone: String(seatZone || "").trim()
     }, {
+      caseWork: true,
       pendingNotice: t("shell.ops.dreaming", "에이전트({id}) 지식 정리를 실행하는 중…", {id: seatId}),
       doneNotice: t("shell.done.seat_dream", "업무 기록을 정리했습니다 ({id}).", {id: seatId})
     });

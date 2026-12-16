@@ -152,6 +152,7 @@ public class Agents implements EntryPoint {
 
     private void renderRunPanels(HTMLElement parent, String key, JSONObject payload, JSONObject row,
                                  String delegate, String zone, List<JSONObject> runs) {
+        boolean canOperate = Host.canManage() || bool(payload, "can_operate_workspace_agents");
         JSONObject recent = obj(payload, "recent_outputs");
         if (runs.size() <= 1) {
             JSONObject run = runs.isEmpty() ? null : runs.get(0);
@@ -159,14 +160,14 @@ public class Agents implements EntryPoint {
                     run, obj(recent, zone + ":" + delegate), obj(recent, delegate));
             String runCase = str(run, "case_id");
             String caseId = runCase.isEmpty() ? str(row, "active_case_id") : runCase;
-            if (Host.canManage() && !caseId.isEmpty()) panelAt(parent, key + "/actions",
+            if (canOperate && !caseId.isEmpty()) panelAt(parent, key + "/actions",
                     () -> appendCaseActionFooter(root(), caseId, false), caseId);
         } else {
             for (int i = 0; i < runs.size(); i++) {
                 JSONObject run = runs.get(i);
                 String runId = str(run, "run_id");
                 panelAt(parent, key + "/run/" + (runId.isEmpty() ? i : runId),
-                        () -> renderAgentRecentOutput(root(), delegate, zone, run, null, Host.canManage()), run);
+                        () -> renderAgentRecentOutput(root(), delegate, zone, run, null, canOperate), run);
             }
         }
     }
