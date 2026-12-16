@@ -789,29 +789,42 @@ func TestNudgeRunIDDisambiguatesParallelRunsOnSameSeatAndSession(t *testing.T) {
 	fan2Ready := make(chan string, 1)
 	releaseFan2 := make(chan struct{})
 	releaseFan1 := make(chan struct{})
+	var closeFan1Once, closeFan2Once sync.Once
+	closeFan1 := func() { closeFan1Once.Do(func() { close(releaseFan1) }) }
+	closeFan2 := func() { closeFan2Once.Do(func() { close(releaseFan2) }) }
+	defer closeFan1()
+	defer closeFan2()
 	var mu sync.Mutex
 	var fan1Turns, fan2Turns []port.ExecuteRequest
 
-	prod1.execFn = func(_ context.Context, req port.ExecuteRequest) (port.RunOutput, error) {
+	prod1.execFn = func(runCtx context.Context, req port.ExecuteRequest) (port.RunOutput, error) {
 		mu.Lock()
 		fan1Turns = append(fan1Turns, req)
 		n := len(fan1Turns)
 		mu.Unlock()
 		if n == 1 {
 			fan1Ready <- req.RunID
-			<-releaseFan1
+			select {
+			case <-releaseFan1:
+			case <-runCtx.Done():
+				return port.RunOutput{}, runCtx.Err()
+			}
 		}
 		_ = os.WriteFile(filepath.Join(req.CellPath, "services", "fan1.txt"), []byte(fmt.Sprintf("turn-%d", n)), 0o600)
 		return port.RunOutput{Text: fmt.Sprintf("fan1 turn %d", n), ModelFamily: "openai-gpt"}, nil
 	}
-	prod2.execFn = func(_ context.Context, req port.ExecuteRequest) (port.RunOutput, error) {
+	prod2.execFn = func(runCtx context.Context, req port.ExecuteRequest) (port.RunOutput, error) {
 		mu.Lock()
 		fan2Turns = append(fan2Turns, req)
 		n := len(fan2Turns)
 		mu.Unlock()
 		if n == 1 {
 			fan2Ready <- req.RunID
-			<-releaseFan2
+			select {
+			case <-releaseFan2:
+			case <-runCtx.Done():
+				return port.RunOutput{}, runCtx.Err()
+			}
 		}
 		_ = os.WriteFile(filepath.Join(req.CellPath, "services", "fan2.txt"), []byte(fmt.Sprintf("turn-%d", n)), 0o600)
 		return port.RunOutput{Text: fmt.Sprintf("fan2 turn %d", n), ModelFamily: "google-gemini"}, nil
@@ -826,17 +839,29 @@ func TestNudgeRunIDDisambiguatesParallelRunsOnSameSeatAndSession(t *testing.T) {
 		donePact <- err
 	}()
 
-	fan1RunID = <-fan1Ready
-	<-fan2Ready
+	waitReady := func(name string, ch <-chan string) string {
+		t.Helper()
+		select {
+		case id := <-ch:
+			return id
+		case err := <-donePact:
+			t.Fatalf("ExecutePact exited before %s became ready: %v", name, err)
+		case <-ctx.Done():
+			t.Fatalf("timed out waiting for %s ready: %v", name, ctx.Err())
+		}
+		return ""
+	}
+	fan1RunID = waitReady("fan1", fan1Ready)
+	_ = waitReady("fan2", fan2Ready)
 	// Both fan1 and fan2 are running concurrently on the exact same (case_id, seat_id, session_id).
 	steerRes, steerErr = svc.SteerCase(ctx, app.SteerCaseRequest{
 		CaseID: c.ID, RunID: fan1RunID, SeatID: "dev", SessionID: "sess-par-1",
 		Action: "nudge", Directive: "only for fan1 candidate",
 	})
 	// Let fan2 finish FIRST to prove fan2 does NOT steal fan1's run_id-targeted nudge.
-	close(releaseFan2)
+	closeFan2()
 	time.Sleep(60 * time.Millisecond)
-	close(releaseFan1)
+	closeFan1()
 
 	if err := <-donePact; err != nil {
 		t.Fatalf("ExecutePact: %v", err)

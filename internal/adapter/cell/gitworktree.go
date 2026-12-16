@@ -42,6 +42,7 @@ type GitWorktreeProvider struct {
 	cellsRoot        string
 	openCellsRoot    string
 	seq              atomic.Uint64
+	gitMu            sync.Mutex // serializes shared repoRoot .git/worktrees and ref mutations
 	pushedMu         sync.Mutex
 	pushedBranchSHAs map[string]string
 }
@@ -170,6 +171,8 @@ func (p *GitWorktreeProvider) CreateWorkCell(ctx context.Context, caseID, taskID
 	if strings.TrimSpace(baseRef) == "" {
 		baseRef = "HEAD"
 	}
+	p.gitMu.Lock()
+	defer p.gitMu.Unlock()
 	baseSHA, err := p.git(ctx, p.repoRoot, "rev-parse", "--verify", baseRef)
 	if err != nil {
 		return port.Cell{}, fmt.Errorf("resolve baseRef %q: %w", baseRef, err)
@@ -229,8 +232,11 @@ func (p *GitWorktreeProvider) CommitWorkCell(ctx context.Context, c port.Cell, m
 	}
 	// Pin a durable checkpoint ref (`refs/nerv/checkpoints/<cellID>`) that is never deleted by Cleanup
 	// so commitSHA survives `git gc --prune=now` if a later task fails and ExecutePact resumes!
-	if _, err := p.git(ctx, p.repoRoot, "update-ref", "refs/nerv/checkpoints/"+c.ID, head); err != nil {
-		return c, false, fmt.Errorf("pin checkpoint ref: %w", err)
+	p.gitMu.Lock()
+	_, refErr := p.git(ctx, p.repoRoot, "update-ref", "refs/nerv/checkpoints/"+c.ID, head)
+	p.gitMu.Unlock()
+	if refErr != nil {
+		return c, false, fmt.Errorf("pin checkpoint ref: %w", refErr)
 	}
 	c.HeadSHA = head
 	return c, true, nil
@@ -268,8 +274,11 @@ func (p *GitWorktreeProvider) CreateVerifyCell(ctx context.Context, source port.
 	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 		return port.Cell{}, err
 	}
-	if _, err := p.git(ctx, p.repoRoot, "worktree", "add", "--detach", dst, commitSHA); err != nil {
-		return port.Cell{}, fmt.Errorf("create verify cell worktree: %w", err)
+	p.gitMu.Lock()
+	_, addErr := p.git(ctx, p.repoRoot, "worktree", "add", "--detach", dst, commitSHA)
+	p.gitMu.Unlock()
+	if addErr != nil {
+		return port.Cell{}, fmt.Errorf("create verify cell worktree: %w", addErr)
 	}
 	// Also copy untracked scratch local_outputs (e.g., consult_extract_only outputs under scratch/) if present.
 	scratchSrc := filepath.Join(source.Path, "scratch")
@@ -295,6 +304,8 @@ func (p *GitWorktreeProvider) CreateIntegrationCell(ctx context.Context, caseID,
 	if strings.TrimSpace(targetBranch) == "" {
 		targetBranch = "main"
 	}
+	p.gitMu.Lock()
+	defer p.gitMu.Unlock()
 	baseSHA, err := p.git(ctx, p.repoRoot, "rev-parse", "--verify", "refs/heads/"+targetBranch)
 	if err != nil {
 		return port.Cell{}, fmt.Errorf("resolve target branch %q: %w", targetBranch, err)
@@ -371,6 +382,8 @@ func (p *GitWorktreeProvider) CheckFastForward(ctx context.Context, targetBranch
 // When targetBranch is checked out, ResetBranch verifies a clean working tree and uses `reset --keep`
 // (NEVER `reset --hard`) so concurrent uncommitted user edits can never be destroyed!
 func (p *GitWorktreeProvider) ResetBranch(ctx context.Context, targetBranch, expectedCurrentSHA, restoreSHA string) error {
+	p.gitMu.Lock()
+	defer p.gitMu.Unlock()
 	ref := "refs/heads/" + targetBranch
 	checkedOut, _ := p.git(ctx, p.repoRoot, "symbolic-ref", "-q", "HEAD")
 	if checkedOut == ref {
@@ -398,6 +411,8 @@ func (p *GitWorktreeProvider) ResetBranch(ctx context.Context, targetBranch, exp
 // AdvanceBranch atomically advances refs/heads/<targetBranch> to commitSHA ONLY if commitSHA is a
 // descendant of the current branch tip (preserving compare-and-swap fast-forward safety).
 func (p *GitWorktreeProvider) AdvanceBranch(ctx context.Context, targetBranch, commitSHA string) error {
+	p.gitMu.Lock()
+	defer p.gitMu.Unlock()
 	currSHA, err := p.CheckFastForward(ctx, targetBranch, commitSHA)
 	if err != nil {
 		return err
@@ -474,6 +489,8 @@ func (p *GitWorktreeProvider) TreeHash(_ context.Context, dir string) (string, e
 // PruneCaseCheckpoints deletes temporary `refs/nerv/checkpoints/<caseID>-*` refs once a Case closes
 // so completed cases never accumulate unbounded git refs over long-lived repository history.
 func (p *GitWorktreeProvider) PruneCaseCheckpoints(ctx context.Context, caseID string) error {
+	p.gitMu.Lock()
+	defer p.gitMu.Unlock()
 	prefix := "refs/nerv/checkpoints/" + sanitizeToken(caseID) + "-"
 	out, err := p.git(ctx, p.repoRoot, "for-each-ref", "--format=%(refname)", prefix)
 	if err != nil || strings.TrimSpace(out) == "" {
@@ -495,6 +512,8 @@ func (p *GitWorktreeProvider) ReleaseCaseWorktree(ctx context.Context, c port.Ce
 	if !c.RepoBacked || c.Kind != port.CellWork || !strings.HasPrefix(c.Branch, "nerv/work/") {
 		return errors.New("not a case worktree")
 	}
+	p.gitMu.Lock()
+	defer p.gitMu.Unlock()
 	branchHead, _ := p.git(ctx, p.repoRoot, "rev-parse", "--verify", "refs/heads/"+c.Branch)
 	branchHead = strings.TrimSpace(branchHead)
 
@@ -565,6 +584,8 @@ func (p *GitWorktreeProvider) clearPushedBranch(branch string) {
 // PruneCaseWorkBranches prunes stale git worktree metadata and removes any leftover
 // non-checked-out `nerv/work/<caseID>-*` branches for a completed or archived case.
 func (p *GitWorktreeProvider) PruneCaseWorkBranches(ctx context.Context, caseID string) error {
+	p.gitMu.Lock()
+	defer p.gitMu.Unlock()
 	_, _ = p.git(ctx, p.repoRoot, "worktree", "prune")
 	cleanID := sanitizeToken(caseID)
 	if cleanID == "" {
@@ -654,6 +675,8 @@ func (p *GitWorktreeProvider) FetchRemoteBranch(ctx context.Context, _ string, b
 		return "", err
 	}
 	refspec := fmt.Sprintf("+refs/heads/%s:refs/remotes/origin/%s", branch, branch)
+	p.gitMu.Lock()
+	defer p.gitMu.Unlock()
 	args := append(append([]string{}, authArgs...), "fetch", "--no-tags", "origin", refspec)
 	if _, err := p.git(ctx, p.repoRoot, args...); err != nil {
 		return "", redactGitErr(err, secrets)
@@ -815,11 +838,13 @@ func (p *GitWorktreeProvider) Cleanup(ctx context.Context, c port.Cell) error {
 		return nil
 	}
 	if c.RepoBacked {
+		p.gitMu.Lock()
 		_, _ = p.git(ctx, p.repoRoot, "worktree", "remove", "--force", c.Path)
 		_, _ = p.git(ctx, p.repoRoot, "worktree", "prune")
 		if c.Kind == port.CellWork && strings.HasPrefix(c.Branch, "nerv/work/") {
 			_, _ = p.git(ctx, p.repoRoot, "branch", "-D", c.Branch)
 		}
+		p.gitMu.Unlock()
 	}
 	return os.RemoveAll(c.Path)
 }
