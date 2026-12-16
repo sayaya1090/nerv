@@ -71,6 +71,7 @@ type ExecuteOptions struct {
 // ExecuteSummary reports the verified result of a completed ExecutePact pipeline run.
 type ExecuteSummary struct {
 	LearningError      string            `json:"learning_error,omitempty"`
+	IssueSyncError     string            `json:"issue_sync_error,omitempty"`
 	CaseID             string            `json:"case_id"`
 	ExecutionOrder     []string          `json:"execution_order"`
 	ResumedTasks       []string          `json:"resumed_tasks,omitempty"`
@@ -2333,8 +2334,9 @@ func (s *Service) publishAndAdvancePactRepos(env *pactExecutionEnv, repoOrder []
 		ledger.Event{Type: ledger.CaseClosed, CaseID: p.CaseID, Zone: p.Zone, Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: closeData},
 	)
 	var learningError string
+	var issueSyncError string
 	if err == nil {
-		s.markLinkedIssuesVerified(ctx, p.CaseID, "")
+		issueSyncError = s.syncLinkedIssuesAfterCaseVerified(ctx, &caseflow.Case{ID: p.CaseID, Zone: p.Zone}, "", "", "")
 		s.pruneCaseCheckpoints(ctx, p.CaseID)
 		if learningErr := s.applyLearning(ctx, p.CaseID, plan); learningErr != nil {
 			learningError = learningErr.Error()
@@ -2349,6 +2351,7 @@ func (s *Service) publishAndAdvancePactRepos(env *pactExecutionEnv, repoOrder []
 	}
 	return ExecuteSummary{
 		LearningError:      learningError,
+		IssueSyncError:     issueSyncError,
 		CaseID:             p.CaseID,
 		ExecutionOrder:     env.order,
 		ResumedTasks:       env.resumedTasks,

@@ -1769,6 +1769,11 @@ func (s *Service) resolveDecisionWithProvenance(ctx context.Context, c *caseflow
 			EvidenceTokenSHA256:  tokenSHA,
 		})
 	}
+	if option == "retry_issue_sync" && hasDecisionOption(decItem, "retry_issue_sync") {
+		if err := s.syncLinkedIssuesForCaseOnly(ctx, c); err != nil {
+			return err
+		}
+	}
 	return s.resolveDecisionRecordOnly(ctx, c, caseID, decisionID, option, evVerification, tokenSHA)
 }
 

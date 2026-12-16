@@ -504,6 +504,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/cases/{caseID}/steer", s.handleSteerCase)
 	s.mux.HandleFunc("POST /api/cases/{caseID}/docs", s.handleAttachCaseDoc)
 	s.mux.HandleFunc("POST /api/cases/{caseID}/retro", s.handleExportCaseRetro)
+	s.mux.HandleFunc("POST /api/cases/{caseID}/sync-issues", s.handleSyncCaseIssues)
 	s.mux.HandleFunc("POST /api/issues/triage", s.handleTriageIssues)
 	s.mux.HandleFunc("POST /api/issues/propose", s.handleProposeIssues)
 	s.mux.HandleFunc("POST /api/issues/{issueID}/close", s.handleCloseIssue)
