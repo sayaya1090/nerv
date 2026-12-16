@@ -41,6 +41,15 @@ final class IssueTriagePanel {
         this.host = host;
     }
 
+    static boolean isFinalizedIssueStatus(JSONObject iss) {
+        if (iss == null) return false;
+        String st = str(iss, "status");
+        if ("wontfix".equals(st) || "released".equals(st) || "closed".equals(st) || "verified".equals(st)) {
+            return true;
+        }
+        return !str(iss, "resolution_kind").trim().isEmpty();
+    }
+
     void renderIssueTriagePanel(JSONObject payload, List<JSONObject> caseRows) {
         List<JSONObject> issues = new ArrayList<>();
         int activeIssues = 0;
@@ -49,9 +58,8 @@ final class IssueTriagePanel {
             JSONObject iss = v.isObject();
             if (iss == null || bool(iss, "archived")) continue;
             issues.add(iss);
-            String st = str(iss, "status");
             String iid = str(iss, "issue_id");
-            boolean finalized = "wontfix".equals(st) || "released".equals(st);
+            boolean finalized = isFinalizedIssueStatus(iss);
             if (!finalized) {
                 activeIssues++;
                 presentAssignable.add(iid);
@@ -152,8 +160,7 @@ final class IssueTriagePanel {
             }
             List<JSONObject> displayIssues = new ArrayList<>();
             for (JSONObject iss : issues) {
-                String st = str(iss, "status");
-                boolean finalized = "wontfix".equals(st) || "released".equals(st) || "closed".equals(st);
+                boolean finalized = isFinalizedIssueStatus(iss);
                 if (finalized && !host.showClosedIssues) continue;
                 displayIssues.add(iss);
             }
@@ -172,7 +179,7 @@ final class IssueTriagePanel {
                 String resNote = str(iss, "resolution_note");
                 String closedBy = str(iss, "closed_by_seat");
                 boolean tainted = bool(iss, "tainted");
-                boolean finalized = "wontfix".equals(status) || "released".equals(status) || "closed".equals(status);
+                boolean finalized = isFinalizedIssueStatus(iss);
 
                 HTMLElement row = add(list, "div", "");
                 row.className = "issue-triage-row";

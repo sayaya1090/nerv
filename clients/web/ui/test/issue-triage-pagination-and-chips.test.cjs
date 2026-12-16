@@ -13,7 +13,7 @@ test('CASE-250: IssueFilters provides pagination, search, unassigned filter, com
   assert.match(casesJava, /int issuePage = 0;/);
   assert.match(casesJava, /int issuePageSize = 10;/);
   assert.match(casesJava, /String issueSearchQuery = "";/);
-  assert.match(casesJava, /boolean issueUnassignedOnly = false;/);
+  assert.match(casesJava, /boolean issueUnassignedOnly = true;/);
   assert.match(casesJava, /boolean issueCompactView = false;/);
 
   assert.match(filtersJava, /searchField\.id = "issue-triage-search";/);
@@ -51,4 +51,11 @@ test('CASE-252: IssueTriagePanel applies optimistic dismiss and defers markdown 
   assert.match(filtersJava, /hydrateDeferredMarkdown\(row\);/);
   assert.match(filtersJava, /el\.setAttribute\("data-md-rendered", "1"\);/);
   assert.match(css, /\.issue-triage-row\.is-dismissing\s*\{[\s\S]*?pointer-events:\s*none;/);
+});
+
+test('CASE-253: verified and resolved issues are treated as finalized and hidden from default triage list', () => {
+  assert.match(triageJava, /static boolean isFinalizedIssueStatus\(JSONObject iss\)/);
+  assert.match(triageJava, /"wontfix"\.equals\(st\) \|\| "released"\.equals\(st\) \|\| "closed"\.equals\(st\) \|\| "verified"\.equals\(st\)/);
+  assert.match(triageJava, /!str\(iss, "resolution_kind"\)\.trim\(\)\.isEmpty\(\)/);
+  assert.match(filtersJava, /IssueTriagePanel\.isFinalizedIssueStatus\(iss\)/);
 });

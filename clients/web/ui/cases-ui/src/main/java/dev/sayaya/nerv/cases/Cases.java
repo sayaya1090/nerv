@@ -47,7 +47,7 @@ public class Cases implements EntryPoint {
     int issuePage = 0;
     int issuePageSize = 10;
     String issueSearchQuery = "";
-    boolean issueUnassignedOnly = false;
+    boolean issueUnassignedOnly = true;
     boolean issueCompactView = false;
     final Set<String> selectedIssueIds = new LinkedHashSet<>();
     final Map<String, String> lastFindingsByCase = new HashMap<>();
