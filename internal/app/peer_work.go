@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"maps"
+	"os"
 	"os/exec"
 	"slices"
 	"strings"
@@ -1233,30 +1234,126 @@ func (s *Service) HandleRemoteHandoffReply(ctx context.Context, reply port.Remot
 	return true, nil
 }
 
+const (
+	remoteResumeInitialBackoff = 10 * time.Second
+	remoteResumeMaxBackoff     = 5 * time.Minute
+	remoteResumeMaxAttempts    = 5
+)
+
 type pendingRemoteResume struct {
-	caseID    string
-	seatID    string
-	sessionID string
-	lastErr   string
-	failedAt  time.Time
-	attempts  int
+	caseID      string
+	seatID      string
+	sessionID   string
+	lastErr     string
+	failedAt    time.Time
+	nextRetryAt time.Time
+	attempts    int
+	inFlight    bool
+}
+
+func (s *Service) remoteResumeNowLocked() time.Time {
+	if s.remoteResumeNowFn != nil {
+		return s.remoteResumeNowFn()
+	}
+	return time.Now()
+}
+
+func remoteResumeBackoff(attempts int) time.Duration {
+	if attempts <= 1 {
+		return remoteResumeInitialBackoff
+	}
+	d := remoteResumeInitialBackoff
+	for i := 1; i < attempts; i++ {
+		if d >= remoteResumeMaxBackoff/2 {
+			return remoteResumeMaxBackoff
+		}
+		d *= 2
+	}
+	if d > remoteResumeMaxBackoff {
+		return remoteResumeMaxBackoff
+	}
+	return d
+}
+
+func isPermanentRemoteResumeError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, ErrCaseFinalized) ||
+		errors.Is(err, zone.ErrInvalidZone) ||
+		errors.Is(err, zone.ErrZoneWriteDownDenied) ||
+		errors.Is(err, os.ErrNotExist) ||
+		errors.Is(err, os.ErrPermission) {
+		return true
+	}
+	msg := strings.ToLower(err.Error())
+	for _, needle := range []string{
+		"unknown seat",
+		"not registered",
+		"delegate not configured",
+		"no delegate",
+		"invalid seat",
+		"already verified",
+		"already closed",
+		"case aborted",
+		"zone mismatch",
+	} {
+		if strings.Contains(msg, needle) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Service) escalateRemoteResumeFailure(ctx context.Context, caseID, seatID, sessID string, attempts int, cause error, permanent bool) {
+	if s.store == nil || strings.TrimSpace(caseID) == "" {
+		return
+	}
+	c, err := s.LoadCase(ctx, caseID)
+	if err != nil || c == nil || c.Aborted || c.State == caseflow.Closed || c.State == caseflow.Verified || hasUnresolvedBlockingDecision(c) {
+		return
+	}
+	var reason string
+	if permanent {
+		reason = fmt.Sprintf("원격 핸드오프 회신 후 자동 재개가 영구 오류로 중단되었습니다 (시도 %d회): %v", attempts, cause)
+	} else {
+		reason = fmt.Sprintf("원격 핸드오프 회신 후 자동 재개가 최대 재시도 한도(%d회)에 도달해 중단되었습니다: %v", attempts, cause)
+	}
+	_, _ = s.escalateAutonomousSolveFailure(ctx, c, archetype.Seat{SeatID: seatID}, sessID, 0, reason)
+	s.notifyRuntimeChange(c.Zone)
 }
 
 func (s *Service) recordFailedRemoteResume(caseID, seatID, sessID string, err error) {
+	if err == nil {
+		return
+	}
+	permanent := isPermanentRemoteResumeError(err)
+
 	s.peerMu.Lock()
-	defer s.peerMu.Unlock()
 	if s.pendingRemoteResumes == nil {
 		s.pendingRemoteResumes = make(map[string]pendingRemoteResume)
 	}
 	prev := s.pendingRemoteResumes[caseID]
-	s.pendingRemoteResumes[caseID] = pendingRemoteResume{
-		caseID:    caseID,
-		seatID:    seatID,
-		sessionID: sessID,
-		lastErr:   err.Error(),
-		failedAt:  time.Now(),
-		attempts:  prev.attempts + 1,
+	attempts := prev.attempts + 1
+	if permanent || attempts >= remoteResumeMaxAttempts {
+		delete(s.pendingRemoteResumes, caseID)
+		s.peerMu.Unlock()
+		s.escalateRemoteResumeFailure(context.Background(), caseID, seatID, sessID, attempts, err, permanent)
+		return
 	}
+	now := s.remoteResumeNowLocked()
+	backoff := remoteResumeBackoff(attempts)
+	s.pendingRemoteResumes[caseID] = pendingRemoteResume{
+		caseID:      caseID,
+		seatID:      seatID,
+		sessionID:   sessID,
+		lastErr:     err.Error(),
+		failedAt:    now,
+		nextRetryAt: now.Add(backoff),
+		attempts:    attempts,
+		inFlight:    false,
+	}
+	s.peerMu.Unlock()
 }
 
 func (s *Service) clearPendingRemoteResume(caseID string) {
@@ -1274,21 +1371,44 @@ func (s *Service) retryPendingRemoteResumes(ctx context.Context) int {
 		s.peerMu.Unlock()
 		return 0
 	}
-	pending := make([]pendingRemoteResume, 0, len(s.pendingRemoteResumes))
+	now := s.remoteResumeNowLocked()
+	due := make([]pendingRemoteResume, 0, len(s.pendingRemoteResumes))
 	for cid, ent := range s.pendingRemoteResumes {
-		pending = append(pending, ent)
-		delete(s.pendingRemoteResumes, cid)
+		if ent.inFlight {
+			continue
+		}
+		if !ent.nextRetryAt.IsZero() && now.Before(ent.nextRetryAt) {
+			continue
+		}
+		// Keep the entry in pendingRemoteResumes (marked inFlight) so attempts are preserved if retry fails again.
+		ent.inFlight = true
+		s.pendingRemoteResumes[cid] = ent
+		due = append(due, ent)
 	}
 	s.peerMu.Unlock()
 
 	retried := 0
-	for _, ent := range pending {
+	for _, ent := range due {
 		if ctx.Err() != nil {
-			s.recordFailedRemoteResume(ent.caseID, ent.seatID, ent.sessionID, ctx.Err())
+			s.peerMu.Lock()
+			if cur, ok := s.pendingRemoteResumes[ent.caseID]; ok && cur.inFlight {
+				cur.inFlight = false
+				s.pendingRemoteResumes[ent.caseID] = cur
+			}
+			s.peerMu.Unlock()
 			continue
 		}
 		c, err := s.LoadCase(ctx, ent.caseID)
-		if err != nil || c == nil || c.Aborted || c.State == caseflow.Closed || c.State == caseflow.Verified {
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				s.clearPendingRemoteResume(ent.caseID)
+			} else {
+				s.recordFailedRemoteResume(ent.caseID, ent.seatID, ent.sessionID, err)
+			}
+			continue
+		}
+		if c == nil || c.Aborted || c.State == caseflow.Closed || c.State == caseflow.Verified || hasUnresolvedBlockingDecision(c) {
+			s.clearPendingRemoteResume(ent.caseID)
 			continue
 		}
 		s.resumeCaseAfterRemoteReply(c, PeerWork{From: ent.seatID, FromSession: ent.sessionID})
@@ -1299,6 +1419,9 @@ func (s *Service) retryPendingRemoteResumes(ctx context.Context) int {
 
 func (s *Service) resumeCaseAfterRemoteReply(c *caseflow.Case, pw PeerWork) {
 	if c == nil || c.Aborted || c.State == caseflow.Closed || c.State == caseflow.Verified {
+		if c != nil {
+			s.clearPendingRemoteResume(c.ID)
+		}
 		return
 	}
 	seatID := strings.TrimSpace(pw.From)
@@ -1314,9 +1437,21 @@ func (s *Service) resumeCaseAfterRemoteReply(c *caseflow.Case, pw PeerWork) {
 	s.peerMu.Unlock()
 	if cb != nil {
 		cb(c.ID, seatID, sessID)
+		// Clear only if callback did not record a new failure (which sets inFlight=false).
+		s.peerMu.Lock()
+		if cur, ok := s.pendingRemoteResumes[c.ID]; ok && cur.inFlight {
+			delete(s.pendingRemoteResumes, c.ID)
+		}
+		s.peerMu.Unlock()
 		return
 	}
 	if seatID == "" || len(s.delegates) == 0 {
+		s.peerMu.Lock()
+		if cur, ok := s.pendingRemoteResumes[c.ID]; ok && cur.inFlight {
+			cur.inFlight = false
+			s.pendingRemoteResumes[c.ID] = cur
+		}
+		s.peerMu.Unlock()
 		return
 	}
 	caseID := c.ID
@@ -1340,7 +1475,7 @@ func (s *Service) resumeCaseAfterRemoteReply(c *caseflow.Case, pw PeerWork) {
 				Mode:           "remote_handoff",
 				Status:         "failed",
 				RuntimeError:   err.Error(),
-				RequestSummary: "원격 핸드오프 회신 후 자동 재개 실패 (후속 폴링에서 재시도 예정)",
+				RequestSummary: "원격 핸드오프 회신 후 자동 재개 실패 (백오프 후 재시도 또는 수신함 전환)",
 				Excerpt:        err.Error(),
 			})
 			s.notifyRuntimeChange(caseZone)
