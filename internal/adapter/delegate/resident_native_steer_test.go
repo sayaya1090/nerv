@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"strings"
 	"testing"
 	"time"
 
@@ -289,6 +290,52 @@ func TestACPSteerInFlightForAgy(t *testing.T) {
 	})
 	if err := <-turnErr; err != nil {
 		t.Fatalf("%s: turn failed: %v", harness, err)
+	}
+}
+
+func TestConsultPlanToExecuteModeTransitionPromptAndPersistence(t *testing.T) {
+	home := t.TempDir()
+	cwd := t.TempDir()
+
+	writePersistedNativeSessionID(home, "opencode", "oc-sess-1", cwd)
+	updatePersistedSessionMode(home, "opencode", true)
+
+	b1, err := loadNativeSessionBinding(home, "opencode")
+	if err != nil {
+		t.Fatalf("loadNativeSessionBinding after plan: %v", err)
+	}
+	if b1.LastMode != "plan" {
+		t.Fatalf("expected last_mode=plan, got %+v", b1)
+	}
+
+	// Updating cwd/session ID must preserve last_mode until an execute turn completes.
+	writePersistedNativeSessionID(home, "opencode", "oc-sess-1", cwd)
+	b2, err := loadNativeSessionBinding(home, "opencode")
+	if err != nil || b2.LastMode != "plan" {
+		t.Fatalf("expected writePersistedNativeSessionID to preserve last_mode=plan, got (%+v, %v)", b2, err)
+	}
+
+	// Resuming a prior plan session into writable execute mode must prepend transition notice.
+	got := applyExecutionModeTransitionPrompt("실제 코드 수정 진행해", b2.LastMode, true, false)
+	if !strings.Contains(got, "[NERV 실행 모드 전환]") || !strings.Contains(got, "실제 코드 수정 진행해") {
+		t.Fatalf("expected execution mode transition banner, got %q", got)
+	}
+	// Consult (readOnly=true), fresh session (resumed=false), or prior execute mode must NOT prepend it.
+	if same := applyExecutionModeTransitionPrompt("질문", "plan", true, true); same != "질문" {
+		t.Fatalf("readOnly consult should not get execute transition banner: %q", same)
+	}
+	if same := applyExecutionModeTransitionPrompt("작업", "plan", false, false); same != "작업" {
+		t.Fatalf("non-resumed turn should not get transition banner: %q", same)
+	}
+	if same := applyExecutionModeTransitionPrompt("후속", "execute", true, false); same != "후속" {
+		t.Fatalf("execute->execute turn should not get transition banner: %q", same)
+	}
+
+	// After execute turn finishes, last_mode updates to "execute".
+	updatePersistedSessionMode(home, "opencode", false)
+	b3, err := loadNativeSessionBinding(home, "opencode")
+	if err != nil || b3.LastMode != "execute" {
+		t.Fatalf("expected last_mode=execute after execute turn, got (%+v, %v)", b3, err)
 	}
 }
 

@@ -21,6 +21,8 @@ type liveQuestion struct {
 	answer       func(context.Context, string) error
 }
 
+// hasOpenLiveQuestion reports whether an unanswered in-memory live question
+// (e.g. MCP ask_operator or native question) is currently open for the given case or run.
 func (s *Service) hasOpenLiveQuestion(caseID, runID string) bool {
 	cleanCase := strings.TrimSpace(caseID)
 	cleanRun := strings.TrimSpace(runID)
@@ -31,7 +33,7 @@ func (s *Service) hasOpenLiveQuestion(caseID, runID string) bool {
 			return true
 		}
 		q.mu.Lock()
-		active := !q.closed
+		active := !q.closed && !q.sent
 		qCase := q.caseID
 		qRun := q.runID
 		q.mu.Unlock()

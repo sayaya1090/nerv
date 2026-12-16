@@ -446,6 +446,11 @@ func (r *nativeRPC) acpSession(ctx context.Context, cwd, id string, cwdChanged b
 			if _, err = r.call(ctx, "session/set_config_option", map[string]string{"sessionId": id, "configId": opt.key, "value": value}); err != nil {
 				return "", err
 			}
+			if opt.key == "mode" {
+				// Best-effort ACP session/set_mode for harnesses (such as OpenCode ACP) that track
+				// active agent/mode separately from session/set_config_option across session/load.
+				_, _ = r.call(ctx, "session/set_mode", map[string]string{"sessionId": id, "modeId": value})
+			}
 		}
 	}
 	return id, nil
@@ -621,6 +626,8 @@ func (r *nativeRPC) turn(ctx, lifetime context.Context, harness, id string, args
 				sr.reply <- port.ErrInFlightSteerUnsupported
 				continue
 			}
+			// OpenCode ACP serializes one session/prompt per session; only allow in-flight
+			// steering when the server advertises the _session/steering extension.
 			if harness == "opencode" && !r.acpSteering {
 				sr.reply <- port.ErrInFlightSteerUnsupported
 				continue
