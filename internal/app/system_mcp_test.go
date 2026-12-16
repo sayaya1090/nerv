@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -12,7 +13,9 @@ import (
 	"github.com/sayaya1090/nerv/internal/adapter/declass"
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/core/archetype"
+	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
+	"github.com/sayaya1090/nerv/internal/core/ledger"
 	"github.com/sayaya1090/nerv/internal/core/workspace"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
@@ -502,5 +505,155 @@ func TestSystemMCPHubPublishArtifact(t *testing.T) {
 		"content": "# denied"
 	}`)); err == nil {
 		t.Fatalf("expected viewer role publish to be denied")
+	}
+}
+
+func TestSystemMCPCaseOverview_LightweightOutputsAndPendingDecisionsFilter(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	store, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := NewService(store, nil)
+	if _, err := s.OpenCase(ctx, "CASE-SLIM-1", "경량 응답 및 미결 결정 필터 검증", zone.Secure, 10, 1); err != nil {
+		t.Fatal(err)
+	}
+
+	// Add 1 resolved decision and 1 pending (unresolved) decision.
+	actor := ledger.Actor{Kind: "coordinator", ID: "nerv"}
+	for _, dec := range []caseflow.DecisionItem{
+		{
+			DecisionID:       "dec_resolved",
+			CaseID:           "CASE-SLIM-1",
+			Zone:             zone.Secure,
+			Kind:             caseflow.KindAgentClarify,
+			RiskTier:         caseflow.RiskLow,
+			BlockingCase:     true,
+			Headline:         "Already resolved decision",
+			TriedAndEvidence: []string{"checked logs"},
+			Options: []caseflow.DecisionOption{
+				{OptionID: "opt-1", Label: "Approve", ExpectedOutcome: "Proceed"},
+				{OptionID: "opt-2", Label: "Reject", ExpectedOutcome: "Stop"},
+			},
+			SystemActions:  []string{"defer", "abort_case"},
+			Recommendation: "opt-1",
+		},
+		{
+			DecisionID:       "dec_pending",
+			CaseID:           "CASE-SLIM-1",
+			Zone:             zone.Secure,
+			Kind:             caseflow.KindAgentClarify,
+			RiskTier:         caseflow.RiskLow,
+			BlockingCase:     true,
+			Headline:         "Still waiting decision",
+			TriedAndEvidence: []string{"checked logs"},
+			Options: []caseflow.DecisionOption{
+				{OptionID: "opt-1", Label: "Approve", ExpectedOutcome: "Proceed"},
+				{OptionID: "opt-2", Label: "Reject", ExpectedOutcome: "Stop"},
+			},
+			SystemActions:  []string{"defer", "abort_case"},
+			Recommendation: "opt-1",
+		},
+	} {
+		raw, _ := json.Marshal(dec)
+		if _, err := store.AppendCase(ctx, "CASE-SLIM-1", ledger.Event{
+			Type:   ledger.DecisionRequested,
+			CaseID: "CASE-SLIM-1",
+			Zone:   zone.Secure,
+			Actor:  actor,
+			Data:   raw,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.ResolveDecision(ctx, "CASE-SLIM-1", "dec_resolved", "opt-1"); err != nil {
+		t.Fatalf("ResolveDecision failed: %v", err)
+	}
+
+	// Record 7 large outputs on CASE-SLIM-1.
+	largeMarker := "LARGE_EXCERPT_BODY_SHOULD_NOT_APPEAR_BY_DEFAULT"
+	for i := 1; i <= 7; i++ {
+		if err := s.RecordCaseAgentOutput(zone.Secure, CaseAgentOutputEntry{
+			OutputID:      fmt.Sprintf("out-%d", i),
+			RunID:         fmt.Sprintf("run-%d", i),
+			CaseID:        "CASE-SLIM-1",
+			SeatID:        "magi",
+			Delegate:      "codex",
+			Zone:          zone.Secure,
+			Mode:          "execute",
+			Status:        "completed",
+			RequestPrompt: strings.Repeat("P", 1024),
+			Headline:      fmt.Sprintf("Turn %d completed", i),
+			Excerpt:       largeMarker + strings.Repeat("X", 2048),
+			CreatedAt:     time.Now().UTC().Format(time.RFC3339),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	secSeat := archetype.Seat{SeatID: "magi", Zone: zone.Secure}
+
+	// 1. Default single-case detail: pending_decisions has ONLY DEC-PENDING; recent_outputs is omitted.
+	detailRaw, handled, err := s.handleSystemMCP(ctx, secSeat, "nerv_case_overview", json.RawMessage(`{"case_id":"CASE-SLIM-1"}`))
+	if !handled || err != nil {
+		t.Fatalf("nerv_case_overview default detail failed: handled=%v err=%v", handled, err)
+	}
+	detailMap := detailRaw.(map[string]any)
+	pending, _ := detailMap["pending_decisions"].([]caseflow.DecisionItem)
+	if len(pending) != 1 || pending[0].DecisionID != "dec_pending" {
+		t.Fatalf("expected only dec_pending in pending_decisions, got %+v", pending)
+	}
+	if detailMap["resolved_decision_count"] != 1 {
+		t.Fatalf("expected resolved_decision_count=1, got %+v", detailMap["resolved_decision_count"])
+	}
+	if _, hasResolved := detailMap["resolved_decisions"]; hasResolved {
+		t.Fatalf("expected resolved_decisions to be omitted by default")
+	}
+	if _, hasFullOutputs := detailMap["recent_outputs"]; hasFullOutputs {
+		t.Fatalf("expected recent_outputs to be omitted by default")
+	}
+	if detailMap["recent_output_count"] != 7 {
+		t.Fatalf("expected recent_output_count=7, got %+v", detailMap["recent_output_count"])
+	}
+	summaries, _ := detailMap["recent_output_summaries"].([]caseOutputSummary)
+	if len(summaries) != 5 || summaries[0].OutputID != "out-3" || summaries[4].OutputID != "out-7" {
+		t.Fatalf("expected last 5 compact output summaries (out-3..out-7), got %+v", summaries)
+	}
+	encodedDefault, _ := json.Marshal(detailMap)
+	if strings.Contains(string(encodedDefault), largeMarker) {
+		t.Fatalf("default nerv_case_overview response leaked full output excerpt")
+	}
+
+	// 2. List mode: pending_decisions on case summary also filters out resolved decisions.
+	listRaw, handled, err := s.handleSystemMCP(ctx, secSeat, "nerv_case_overview", nil)
+	if !handled || err != nil {
+		t.Fatalf("nerv_case_overview list failed: handled=%v err=%v", handled, err)
+	}
+	listJSON, _ := json.Marshal(listRaw)
+	if strings.Contains(string(listJSON), "dec_resolved") || !strings.Contains(string(listJSON), "dec_pending") {
+		t.Fatalf("expected list pending_decisions to contain only dec_pending, got %s", string(listJSON))
+	}
+
+	// 3. Explicit opt-in: include_outputs=true & include_resolved_decisions=true return full details.
+	fullRaw, handled, err := s.handleSystemMCP(ctx, secSeat, "nerv_case_overview", json.RawMessage(`{"case_id":"CASE-SLIM-1","include_outputs":true,"include_resolved_decisions":true}`))
+	if !handled || err != nil {
+		t.Fatalf("nerv_case_overview full opt-in failed: handled=%v err=%v", handled, err)
+	}
+	fullMap := fullRaw.(map[string]any)
+	fullOutputs, _ := fullMap["recent_outputs"].([]CaseAgentOutputEntry)
+	if len(fullOutputs) != 7 {
+		t.Fatalf("expected 7 full recent_outputs when include_outputs=true, got %d", len(fullOutputs))
+	}
+	if _, hasSummaries := fullMap["recent_output_summaries"]; hasSummaries {
+		t.Fatalf("expected recent_output_summaries to be omitted when include_outputs=true")
+	}
+	resolved, _ := fullMap["resolved_decisions"].([]caseflow.DecisionItem)
+	if len(resolved) != 1 || resolved[0].DecisionID != "dec_resolved" {
+		t.Fatalf("expected dec_resolved in resolved_decisions when include_resolved_decisions=true, got %+v", resolved)
+	}
+	encodedFull, _ := json.Marshal(fullMap)
+	if !strings.Contains(string(encodedFull), largeMarker) {
+		t.Fatalf("expected full excerpt in response when include_outputs=true")
 	}
 }

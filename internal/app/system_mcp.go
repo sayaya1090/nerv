@@ -509,12 +509,37 @@ func (s *Service) mcpRuntimeOverview(ctx context.Context, st archetype.Seat, arg
 	return out, nil
 }
 
+func splitCaseDecisions(decisions map[string]caseflow.DecisionItem) (pending, resolved []caseflow.DecisionItem) {
+	for _, d := range decisions {
+		if d.Resolved {
+			resolved = append(resolved, d)
+		} else {
+			pending = append(pending, d)
+		}
+	}
+	slices.SortFunc(pending, func(a, b caseflow.DecisionItem) int { return strings.Compare(a.DecisionID, b.DecisionID) })
+	slices.SortFunc(resolved, func(a, b caseflow.DecisionItem) int { return strings.Compare(a.DecisionID, b.DecisionID) })
+	return pending, resolved
+}
+
+type caseOutputSummary struct {
+	OutputID  string `json:"output_id"`
+	RunID     string `json:"run_id,omitempty"`
+	SeatID    string `json:"seat_id"`
+	Mode      string `json:"mode"`
+	Status    string `json:"status"`
+	Headline  string `json:"headline"`
+	CreatedAt string `json:"created_at"`
+}
+
 func (s *Service) mcpCaseOverview(ctx context.Context, st archetype.Seat, args json.RawMessage) (any, error) {
 	var a struct {
-		CaseID      string `json:"case_id"`
-		IssueID     string `json:"issue_id"`
-		WorkspaceID string `json:"workspace_id"`
-		Query       string `json:"query"`
+		CaseID                   string `json:"case_id"`
+		IssueID                  string `json:"issue_id"`
+		WorkspaceID              string `json:"workspace_id"`
+		Query                    string `json:"query"`
+		IncludeOutputs           bool   `json:"include_outputs"`
+		IncludeResolvedDecisions bool   `json:"include_resolved_decisions"`
 	}
 	if len(args) > 0 {
 		_ = json.Unmarshal(args, &a)
@@ -561,13 +586,7 @@ func (s *Service) mcpCaseOverview(ctx context.Context, st archetype.Seat, args j
 		}
 		steps := s.ListCaseSteps(c.ID, z, c.Zone)
 		outputs, _ := s.ListCaseAgentOutputs(ctx, c.ID, z)
-		if len(outputs) > 10 {
-			outputs = outputs[len(outputs)-10:]
-		}
-		var pending []caseflow.DecisionItem
-		for _, d := range c.Decisions {
-			pending = append(pending, d)
-		}
+		pending, resolved := splitCaseDecisions(c.Decisions)
 		var linkedIssues []delivery.Issue
 		if allIssues, iErr := s.ListIssues(ctx, z); iErr == nil {
 			for _, iss := range allIssues {
@@ -578,20 +597,50 @@ func (s *Service) mcpCaseOverview(ctx context.Context, st archetype.Seat, args j
 			slices.SortFunc(linkedIssues, func(a, b delivery.Issue) int { return strings.Compare(a.IssueID, b.IssueID) })
 		}
 		res := map[string]any{
-			"case_id":           c.ID,
-			"workspace_id":      c.WorkspaceID,
-			"zone":              string(c.Zone),
-			"goal":              c.Goal,
-			"details":           c.Details,
-			"assigned_seat":     c.AssignedSeat,
-			"state":             c.State,
-			"interrupted":       c.Interrupted,
-			"aborted":           c.Aborted,
-			"archived":          s.GetCaseArchive(c.ID, z, c.Zone).Archived,
-			"pending_decisions": pending,
-			"linked_issues":     linkedIssues,
-			"steps":             steps,
-			"recent_outputs":    outputs,
+			"case_id":             c.ID,
+			"workspace_id":        c.WorkspaceID,
+			"zone":                string(c.Zone),
+			"goal":                c.Goal,
+			"details":             c.Details,
+			"assigned_seat":       c.AssignedSeat,
+			"state":               c.State,
+			"interrupted":         c.Interrupted,
+			"aborted":             c.Aborted,
+			"archived":            s.GetCaseArchive(c.ID, z, c.Zone).Archived,
+			"pending_decisions":   pending,
+			"linked_issues":       linkedIssues,
+			"steps":               steps,
+			"recent_output_count": len(outputs),
+		}
+		if len(resolved) > 0 {
+			res["resolved_decision_count"] = len(resolved)
+			if a.IncludeResolvedDecisions {
+				res["resolved_decisions"] = resolved
+			}
+		}
+		if a.IncludeOutputs {
+			if len(outputs) > 10 {
+				outputs = outputs[len(outputs)-10:]
+			}
+			res["recent_outputs"] = outputs
+		} else if len(outputs) > 0 {
+			tail := outputs
+			if len(tail) > 5 {
+				tail = tail[len(tail)-5:]
+			}
+			summaries := make([]caseOutputSummary, 0, len(tail))
+			for _, o := range tail {
+				summaries = append(summaries, caseOutputSummary{
+					OutputID:  o.OutputID,
+					RunID:     o.RunID,
+					SeatID:    o.SeatID,
+					Mode:      o.Mode,
+					Status:    o.Status,
+					Headline:  o.Headline,
+					CreatedAt: o.CreatedAt,
+				})
+			}
+			res["recent_output_summaries"] = summaries
 		}
 		if len(c.PullRequests) > 0 {
 			res["pull_requests"] = c.PullRequests
@@ -636,10 +685,7 @@ func (s *Service) mcpCaseOverview(ctx context.Context, st archetype.Seat, args j
 		if q != "" && !strings.Contains(strings.ToLower(c.ID+" "+c.Goal), q) {
 			continue
 		}
-		var pending []caseflow.DecisionItem
-		for _, d := range c.Decisions {
-			pending = append(pending, d)
-		}
+		pending, _ := splitCaseDecisions(c.Decisions)
 		out = append(out, caseSummary{
 			CaseID:           c.ID,
 			WorkspaceID:      c.WorkspaceID,
