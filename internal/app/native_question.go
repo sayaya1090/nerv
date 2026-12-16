@@ -14,15 +14,50 @@ import (
 
 type liveQuestion struct {
 	mu           sync.Mutex
+	caseID       string
+	runID        string
 	closed, sent bool
 	choices      map[string]string
 	answer       func(context.Context, string) error
 }
 
+func (s *Service) hasOpenLiveQuestion(caseID, runID string) bool {
+	cleanCase := strings.TrimSpace(caseID)
+	cleanRun := strings.TrimSpace(runID)
+	found := false
+	s.liveQuestions.Range(func(_, value any) bool {
+		q, ok := value.(*liveQuestion)
+		if !ok || q == nil {
+			return true
+		}
+		q.mu.Lock()
+		active := !q.closed
+		qCase := q.caseID
+		qRun := q.runID
+		q.mu.Unlock()
+		if !active {
+			return true
+		}
+		if cleanRun != "" && qRun != "" {
+			if qRun == cleanRun {
+				found = true
+				return false
+			}
+			return true
+		}
+		if cleanCase != "" && qCase == cleanCase {
+			found = true
+			return false
+		}
+		return true
+	})
+	return found
+}
+
 func (s *Service) nativeCaseQuestion(c *caseflow.Case, seat, session, step, run string) port.NativeQuestionHandler {
 	return func(callID, question string, options []string, answer func(context.Context, string) error) (func(), error) {
 		id := "dec_question_" + sha256Hex([]byte(run+"\x00"+callID))
-		q := &liveQuestion{choices: make(map[string]string), answer: answer}
+		q := &liveQuestion{caseID: c.ID, runID: run, choices: make(map[string]string), answer: answer}
 		headline := s.redactObservabilityText(question)
 		card := caseflow.DecisionItem{
 			DecisionID: id, Kind: caseflow.KindAgentClarify, CaseID: c.ID, Zone: c.Zone, RefID: seat,
