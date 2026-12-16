@@ -6,7 +6,97 @@
   "use strict";
   const BASE = (document.currentScript?.dataset.base || "").replace(/\/+$/, "");
   const DEMO_VERSION = (document.currentScript?.dataset.version || "").trim();
+  const WASM_URL = (document.currentScript?.dataset.wasm || "").trim();
   const TOKENS = {"demo-manager": "manager", "demo-viewer": "viewer"};
+
+  // Go Core WASM 엔진 로더 (실패/미지원 시 기존 JS 로직으로 무중단 폴백)
+  function wasmCore() {
+    return globalThis.__nervCoreWasm && globalThis.__nervCoreWasm.ready ? globalThis.__nervCoreWasm : null;
+  }
+  async function loadCoreWasm() {
+    if (!WASM_URL || typeof globalThis.Go !== "function" || typeof WebAssembly !== "object") {
+      return {enabled: false, engine: "js-fallback"};
+    }
+    try {
+      const go = new globalThis.Go();
+      let result;
+      if (typeof WebAssembly.instantiateStreaming === "function") {
+        try {
+          result = await WebAssembly.instantiateStreaming(fetch(WASM_URL), go.importObject);
+        } catch {
+          const resp = await fetch(WASM_URL);
+          if (!resp.ok) throw new Error("wasm fetch " + resp.status);
+          result = await WebAssembly.instantiate(await resp.arrayBuffer(), go.importObject);
+        }
+      } else {
+        const resp = await fetch(WASM_URL);
+        if (!resp.ok) throw new Error("wasm fetch " + resp.status);
+        result = await WebAssembly.instantiate(await resp.arrayBuffer(), go.importObject);
+      }
+      go.run(result.instance).catch(() => {});
+      for (let i = 0; i < 40 && !wasmCore(); i++) {
+        await new Promise(r => setTimeout(r, 5));
+      }
+      return wasmCore() ? {enabled: true, engine: "go-wasm"} : {enabled: false, engine: "js-fallback"};
+    } catch {
+      return {enabled: false, engine: "js-fallback"};
+    }
+  }
+  window.__nervWasmReady = loadCoreWasm();
+
+  function wasmEvaluateReleaseReadiness(release, issues, resolvedDecisions, stageId, stageEnv) {
+    const core = wasmCore();
+    if (!core || typeof core.evaluateReleaseReadiness !== "function") return null;
+    try {
+      const payload = {release, issues: issues || {}, resolved_decisions: resolvedDecisions || {}};
+      if (stageId) payload.stage_id = stageId;
+      if (stageEnv) payload.stage_env = stageEnv;
+      const out = JSON.parse(core.evaluateReleaseReadiness(JSON.stringify(payload)));
+      if (!out || out.error) return null;
+      return out;
+    } catch {
+      return null;
+    }
+  }
+  function wasmCheckZoneFlow(src, dst, text) {
+    const core = wasmCore();
+    if (!core || typeof core.checkZoneFlow !== "function") return null;
+    try {
+      const out = JSON.parse(core.checkZoneFlow(JSON.stringify({src, dst, text: text || ""})));
+      return out && !out.error ? out : null;
+    } catch {
+      return null;
+    }
+  }
+  function wasmRedactSecrets(text) {
+    const core = wasmCore();
+    if (!core || typeof core.redactSecrets !== "function") return null;
+    try {
+      return String(core.redactSecrets(String(text || "")));
+    } catch {
+      return null;
+    }
+  }
+  function wasmComputeApprovalQuality(samples) {
+    const core = wasmCore();
+    if (!core || typeof core.computeApprovalQuality !== "function") return null;
+    try {
+      const out = JSON.parse(core.computeApprovalQuality(JSON.stringify(samples || [])));
+      return out && !out.error ? out : null;
+    } catch {
+      return null;
+    }
+  }
+  function wasmValidateCaseTransition(from, to, action) {
+    const core = wasmCore();
+    if (!core || typeof core.validateCaseTransition !== "function") return null;
+    try {
+      const out = JSON.parse(core.validateCaseTransition(JSON.stringify({from, to: to || "", action: action || ""})));
+      return out && !out.error ? out : null;
+    } catch {
+      return null;
+    }
+  }
 
   window.__nervBase = BASE;
   window.__nervPath = () => {
@@ -1308,31 +1398,69 @@
     return json(200, {pruned: true, seat_id: seatId, removed_id: entryId});
   }
 
+  function buildDemoWasmIssuesMap() {
+    const map = {};
+    for (const iss of (state.issues || [])) {
+      if (iss && iss.issue_id) map[iss.issue_id] = iss;
+    }
+    return map;
+  }
+  function buildDemoWasmDecisionsMap() {
+    const map = {};
+    for (const d of (state.decisions || [])) {
+      if (!d || !d.decision_id || !d.resolved) continue;
+      map[d.decision_id] = {
+        decision_id: d.decision_id,
+        kind: d.kind,
+        ref_id: d.ref_id || "",
+        target_sha256: d.target_sha256 || "",
+        selected_option: d.selected_option || "",
+        resolved: Boolean(d.resolved),
+        consumed_by_deploy: Boolean(d.consumed_by_deploy),
+      };
+    }
+    return map;
+  }
+
   function recomputeDemoReleaseReadiness(row) {
     const r = row.release;
     const schedule = r.test_schedule || [];
     const passed = schedule.filter(m => m.status === "passed" || m.status === "waived").length;
-    const blockers = [];
-    for (const m of schedule) {
-      if (m.status !== "passed" && m.status !== "waived") {
-        blockers.push(`테스트 일정 미통과: ${m.title} (${m.status}, 담당: ${m.owner_seat}, 예정: ${m.planned_date})`);
+    const wasmRep = wasmEvaluateReleaseReadiness(r, buildDemoWasmIssuesMap(), buildDemoWasmDecisionsMap());
+    let blockers;
+    if (wasmRep) {
+      blockers = Array.isArray(wasmRep.blockers) ? wasmRep.blockers : [];
+      row.readiness = {
+        ready: Boolean(wasmRep.ready),
+        milestones_passed: Number(wasmRep.milestones_passed) || 0,
+        milestones_total: Number(wasmRep.milestones_total) || schedule.length,
+        blockers,
+        engine: "go-wasm",
+      };
+    } else {
+      blockers = [];
+      for (const m of schedule) {
+        if (m.status !== "passed" && m.status !== "waived") {
+          blockers.push(`테스트 일정 미통과: ${m.title} (${m.status}, 담당: ${m.owner_seat}, 예정: ${m.planned_date})`);
+        }
       }
+      const env = r.deployment?.environment || "production";
+      if (env === "production") {
+        const approvedDeploy = state.decisions.find(d =>
+          d.kind === "deploy_approve" && d.ref_id === r.release_id && d.resolved && d.selected_option === "approve_deploy" && !d.consumed_by_deploy
+        );
+        if (!approvedDeploy) {
+          blockers.push("관리자 운영 배포 결정(deploy_approve -> approve_deploy, 대상 Release 일치 및 미사용) 미승인");
+        }
+      }
+      row.readiness = {
+        ready: blockers.length === 0,
+        milestones_passed: passed,
+        milestones_total: schedule.length,
+        blockers
+      };
     }
     const env = r.deployment?.environment || "production";
-    if (env === "production") {
-      const approvedDeploy = state.decisions.find(d =>
-        d.kind === "deploy_approve" && d.ref_id === r.release_id && d.resolved && d.selected_option === "approve_deploy" && !d.consumed_by_deploy
-      );
-      if (!approvedDeploy) {
-        blockers.push("관리자 운영 배포 결정(deploy_approve -> approve_deploy, 대상 Release 일치 및 미사용) 미승인");
-      }
-    }
-    row.readiness = {
-      ready: blockers.length === 0,
-      milestones_passed: passed,
-      milestones_total: schedule.length,
-      blockers
-    };
     const stageIds = Array.isArray(r.stages) && r.stages.length > 0 ? r.stages : (r.project_id ? [r.project_id] : []);
     if (stageIds.length > 0) {
       r.stage_states = r.stage_states || {};
@@ -1842,7 +1970,9 @@
     const summary = String(body.summary || "").trim();
     if (!cid || !srcUri || !summary) return json(400, {error: "case_id, source_uri, and summary are required"});
     const findings = [];
-    if (/(sk-[A-Za-z0-9_-]{12,}|AKIA[0-9A-Z]{12,}|ghp_[A-Za-z0-9]{16,}|Bearer\s+[A-Za-z0-9._-]{12,})/.test(summary)) {
+    const wasmZone = wasmCheckZoneFlow("secure", "open", summary);
+    if (/(sk-[A-Za-z0-9_-]{12,}|AKIA[0-9A-Z]{12,}|ghp_[A-Za-z0-9]{16,}|Bearer\s+[A-Za-z0-9._-]{12,})/.test(summary) ||
+        (wasmZone && wasmZone.redacted && wasmZone.redacted !== summary)) {
       findings.push("secret_token_pattern");
     }
     if (/\.(internal|corp|lan)\b/i.test(summary) || /\b(10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+)\b/.test(summary)) {
