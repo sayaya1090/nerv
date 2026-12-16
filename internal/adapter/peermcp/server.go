@@ -100,19 +100,22 @@ func toolsList() []any {
 	strArrayField := func(desc string) map[string]any {
 		return map[string]any{"type": "array", "items": text, "description": desc}
 	}
+	readOnly := func() map[string]any {
+		return map[string]any{"readOnlyHint": true}
+	}
 	return []any{
-		map[string]any{"name": "get_assignment", "description": "Read the goal, request, assigned working directory (worktree, branch, base), current step, completion condition and steering for this case assignment.", "inputSchema": schema(map[string]any{}, []string{})},
-		map[string]any{"name": "list_handoffs", "description": "Read this case’s persisted outgoing peer requests, linked Todo and child case IDs, status and returned results.", "inputSchema": schema(map[string]any{}, []string{})},
+		map[string]any{"name": "get_assignment", "description": "Read the goal, request, assigned working directory (worktree, branch, base), current step, completion condition and steering for this case assignment.", "inputSchema": schema(map[string]any{}, []string{}), "annotations": readOnly()},
+		map[string]any{"name": "list_handoffs", "description": "Read this case’s persisted outgoing peer requests, linked Todo and child case IDs, status and returned results.", "inputSchema": schema(map[string]any{}, []string{}), "annotations": readOnly()},
 		map[string]any{"name": "ask_operator", "description": "Ask the operator through the decision inbox and wait for a selected option or free-text answer in this turn.", "inputSchema": schema(map[string]any{"question": text, "options": map[string]any{"type": "array", "items": text}}, []string{"question"})},
 		map[string]any{"name": "reply_operator", "description": "Send a non-blocking mid-turn reply directly to the operator's Agent Dock chat without pausing or ending the current work turn. Use this to answer live operator messages injected while working on a case.", "inputSchema": schema(map[string]any{"message": strField("Concise reply message to display immediately in the operator's Agent Dock chat.")}, []string{"message"})},
 		map[string]any{"name": "request_protected_paths", "description": "Request high-risk operator approval in the decision inbox to write protected repository paths (such as .github/workflows) for this secure-zone case, and wait for the decision in this turn.", "inputSchema": schema(map[string]any{"reason": strField("Why this case needs write access to protected paths."), "paths": strArrayField("Optional list of protected repository paths to modify (e.g. ['.github/workflows/ci.yml']).")}, []string{"reason"})},
 		map[string]any{"name": "submit_result", "description": "Record a report or evidence for this assignment and optional Todo. Include commit or test details in report. Reuse key on retries. Submission does not mark work complete.", "inputSchema": schema(map[string]any{"key": text, "todo_id": text, "report": text}, []string{"key", "report"})},
-		map[string]any{"name": "list_todos", "description": "Read the current assignment’s ordered Todo items, stable IDs and revision.", "inputSchema": schema(map[string]any{}, []string{})},
+		map[string]any{"name": "list_todos", "description": "Read the current assignment’s ordered Todo items, stable IDs and revision.", "inputSchema": schema(map[string]any{}, []string{}), "annotations": readOnly()},
 		map[string]any{"name": "update_todos", "description": "Save the complete ordered checklist for this assignment. Use the revision from list_todos. Keep IDs for renames and moves, omit IDs for new tasks, and omit withdrawn tasks from the list.", "inputSchema": schema(map[string]any{"revision": map[string]string{"type": "string"}, "items": map[string]any{"type": "array", "items": todo}}, []string{"revision", "items"})},
-		map[string]any{"name": "case_history", "description": "Find case IDs and goals in this zone, or read recorded results by case_id. Optional query filters IDs and goals.", "inputSchema": schema(map[string]any{"case_id": map[string]string{"type": "string"}, "query": map[string]string{"type": "string"}}, []string{})},
-		map[string]any{"name": "seat_instructions", "description": "Read this seat's configured instructions and explicit operator corrections.", "inputSchema": schema(map[string]any{}, []string{})},
-		map[string]any{"name": "team_roles", "description": "Read current team responsibilities (R&R) for this zone to see which teammate agent owns each area.", "inputSchema": schema(map[string]any{}, []string{})},
-		map[string]any{"name": "list_peers", "description": "List eligible teammate agents (seats) you can hand off or delegate work to when a task belongs to another agent's responsibility, tools, or independent verification.", "inputSchema": schema(map[string]any{}, []string{})},
+		map[string]any{"name": "case_history", "description": "Find case IDs and goals in this zone, or read recorded results by case_id. Optional query filters IDs and goals.", "inputSchema": schema(map[string]any{"case_id": map[string]string{"type": "string"}, "query": map[string]string{"type": "string"}}, []string{}), "annotations": readOnly()},
+		map[string]any{"name": "seat_instructions", "description": "Read this seat's configured instructions and explicit operator corrections.", "inputSchema": schema(map[string]any{}, []string{}), "annotations": readOnly()},
+		map[string]any{"name": "team_roles", "description": "Read current team responsibilities (R&R) for this zone to see which teammate agent owns each area.", "inputSchema": schema(map[string]any{}, []string{}), "annotations": readOnly()},
+		map[string]any{"name": "list_peers", "description": "List eligible teammate agents (seats) you can hand off or delegate work to when a task belongs to another agent's responsibility, tools, or independent verification.", "inputSchema": schema(map[string]any{}, []string{}), "annotations": readOnly()},
 		map[string]any{"name": "request_work", "description": "Hand off (delegate) a task to a local or remote teammate agent via NERV. Check list_peers first (use call_example for remote nodes). For remote peers, NERV synchronously verifies remote node receipt before returning accepted=true; if delivery fails, an error is returned immediately. After accepted=true, end the current turn and wait for the remote operator's approval and returned result before completing milestones. Failed handoffs can be retried with the same key.", "inputSchema": schema(props, []string{"seat", "request"})},
 		map[string]any{
 			"name":        "nerv_system_guide",
@@ -121,21 +124,24 @@ func toolsList() []any {
 				"topic": enumField([]string{"all", "releases", "cases", "settings", "access", "architecture", "ui"}, "Optional topic bundle to load AGENT_GUIDE.md plus related development docs."),
 				"doc":   strField("Optional exact Markdown filename under docs/ (e.g. 'AGENT_GUIDE.md', 'RELEASE_PROJECTS.md', 'CONSOLE_ACCESS.md', 'ARCHITECTURE.md') to read directly."),
 			}, []string{}),
+			"annotations": readOnly(),
 		},
 		map[string]any{
-			"name": "nerv_workspace_overview",
+			"name":        "nerv_workspace_overview",
 			"description": "Inspect accessible workspaces, projects, repositories, connectors, deployment targets, agents and team responsibilities.",
 			"inputSchema": schema(map[string]any{}, []string{}),
+			"annotations": readOnly(),
 		},
 		map[string]any{
-			"name": "nerv_runtime_overview",
+			"name":        "nerv_runtime_overview",
 			"description": "Inspect current agent runs, scheduler status, usage, vaults or health. The section argument selects the relevant data.",
 			"inputSchema": schema(map[string]any{
 				"section": enumField([]string{"all", "runs", "scheduler", "cost", "vaults", "doctor"}, "Optional section filter: 'all' (default), 'runs', 'scheduler', 'cost', 'vaults', or 'doctor'."),
 			}, []string{}),
+			"annotations": readOnly(),
 		},
 		map[string]any{
-			"name": "nerv_case_overview",
+			"name":        "nerv_case_overview",
 			"description": "List cases and synced issues, or inspect a case and its linked issues, decisions, steps and recent output by ID.",
 			"inputSchema": schema(map[string]any{
 				"case_id":      strField("Exact case ID (e.g. CASE-18) to inspect in full detail including linked issues, Todo steps, pending decisions, and recent outputs."),
@@ -143,22 +149,25 @@ func toolsList() []any {
 				"workspace_id": strField("Optional workspace ID to filter cases and synced external issues to that workspace scope."),
 				"query":        strField("Optional case-insensitive substring filter applied to case IDs/goals and external issue titles/refs/repos."),
 			}, []string{}),
+			"annotations": readOnly(),
 		},
 		map[string]any{
-			"name": "nerv_release_overview",
+			"name":        "nerv_release_overview",
 			"description": "Inspect release readiness, blockers, verification milestones, candidate revision and included changes. Omit release_id to list targets and releases.",
 			"inputSchema": schema(map[string]any{
 				"release_id": strField("Exact release ID (e.g. REL-42) to inspect in full detail including readiness blockers and test schedule. Omit to list all releases in the current zone."),
 			}, []string{}),
+			"annotations": readOnly(),
 		},
 		map[string]any{
-			"name": "nerv_hub_overview",
+			"name":        "nerv_hub_overview",
 			"description": "List published artifacts in the /hub artifact wiki or inspect a specific artifact's metadata, lineage (derived_from), taint/stale status, versions, and Markdown content.",
 			"inputSchema": schema(map[string]any{
 				"artifact_uri": strField("Optional artifact URI (e.g. 'specs/team-plan-features' or 'specs/team-plan-features@v1') to inspect full metadata, lineage, and Markdown content."),
 				"workspace_id": strField("Optional workspace ID to filter artifacts to that workspace scope."),
 				"query":        strField("Optional case-insensitive substring filter applied to artifact URIs, titles, source cases, and producer seats."),
 			}, []string{}),
+			"annotations": readOnly(),
 		},
 		map[string]any{
 			"name": "nerv_release_update_plan",
@@ -315,6 +324,7 @@ func toolsList() []any {
 				"connector": strField("Optional GitHub connector name (auto-resolved when unambiguous)."),
 				"number":    map[string]any{"type": "integer", "description": "Target pull request number."},
 			}, []string{"number"}),
+			"annotations": readOnly(),
 		},
 		map[string]any{
 			"name":        "nerv_github_pr_review",
