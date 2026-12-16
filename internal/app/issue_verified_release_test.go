@@ -2,8 +2,10 @@ package app
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
@@ -164,5 +166,209 @@ func TestCloseExternalIssueOnRelease_PostsCommentAndCloses(t *testing.T) {
 		if !strings.Contains(p.CommentBody, want) || !strings.Contains(note, want) {
 			t.Fatalf("expected release close comment to contain %q, got %q", want, p.CommentBody)
 		}
+	}
+}
+
+type faultyIssueLedgerStore struct {
+	port.LedgerStore
+	failReadGlobal   atomic.Bool
+	failAppendGlobal atomic.Bool
+}
+
+func (f *faultyIssueLedgerStore) ReadGlobal(ctx context.Context, readerZone, streamZone zone.Zone, fromSeq int64) ([]ledger.Event, error) {
+	if f.failReadGlobal.Load() {
+		return nil, errors.New("injected delivery read failure")
+	}
+	return f.LedgerStore.ReadGlobal(ctx, readerZone, streamZone, fromSeq)
+}
+
+func (f *faultyIssueLedgerStore) AppendGlobal(ctx context.Context, streamZone zone.Zone, events ...ledger.Event) ([]int64, error) {
+	if f.failAppendGlobal.Load() {
+		return nil, errors.New("injected delivery write failure")
+	}
+	return f.LedgerStore.AppendGlobal(ctx, streamZone, events...)
+}
+
+func TestCompleteAutonomousVerified_SurfacesIssueListFailureAndRetriesViaInboxDecision(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	baseStore, err := jsonl.New(filepath.Join(t.TempDir(), "state"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := &faultyIssueLedgerStore{LedgerStore: baseStore}
+	svc := NewService(st, nil)
+
+	c, err := svc.OpenCase(ctx, "CASE-SYNC-LIST-258", "이슈 조회 실패 노출 및 재시도 검증", zone.Secure, 30, 1.0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	iss := delivery.Issue{
+		IssueID:      "ISS-LIST-258",
+		Title:        "Linked issue for list failure test",
+		Kind:         "bug",
+		Severity:     delivery.SeverityMedium,
+		Status:       delivery.IssueInCase,
+		Zone:         zone.Secure,
+		ActiveCaseID: c.ID,
+	}
+	if err := svc.UpdateIssue(ctx, iss); err != nil {
+		t.Fatal(err)
+	}
+
+	// Inject delivery read failure so ListIssues inside markLinkedIssuesVerified fails.
+	st.failReadGlobal.Store(true)
+	prURL := "https://github.com/sayaya1090/nerv/pull/2581"
+	res, err := svc.completeAutonomousVerified(ctx, c, "magi", "sess-258", 5, "done", "sha123", prURL, "verified")
+	if err != nil {
+		t.Fatalf("completeAutonomousVerified should keep case verified even when issue sync fails: %v", err)
+	}
+	if res.ResultingHillState != caseflow.Verified {
+		t.Fatalf("expected Verified state, got %s", res.ResultingHillState)
+	}
+	if !strings.Contains(res.IssueSyncError, "injected delivery read failure") {
+		t.Fatalf("expected IssueSyncError to surface list failure, got %q", res.IssueSyncError)
+	}
+
+	// Operator-visible case output must record the failure.
+	outputs, err := svc.ListCaseAgentOutputs(ctx, c.ID, zone.Secure)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundOutput := false
+	for _, o := range outputs {
+		if o.Mode == "issue_sync" && o.Status == "failed" && strings.Contains(o.RuntimeError, "injected delivery read failure") {
+			foundOutput = true
+			break
+		}
+	}
+	if !foundOutput {
+		t.Fatalf("expected failed issue_sync case output visible to operator, got %+v", outputs)
+	}
+
+	// Non-blocking Inbox decision with retry_issue_sync must be recorded.
+	loaded, err := svc.LoadCase(ctx, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var syncDecID string
+	for _, d := range loaded.Decisions {
+		if !d.Resolved && !d.BlockingCase && hasDecisionOption(d, "retry_issue_sync") && strings.Contains(strings.Join(d.TriedAndEvidence, " "), "injected delivery read failure") {
+			syncDecID = d.DecisionID
+			break
+		}
+	}
+	if syncDecID == "" {
+		t.Fatalf("expected unresolved non-blocking retry_issue_sync Inbox decision, got %+v", loaded.Decisions)
+	}
+
+	// Recover delivery store and retry ONLY issue sync via Inbox decision (no work/PR repeat).
+	st.failReadGlobal.Store(false)
+	if err := svc.ResolveDecision(ctx, c.ID, syncDecID, "retry_issue_sync"); err != nil {
+		t.Fatalf("ResolveDecision(retry_issue_sync): %v", err)
+	}
+
+	after, err := svc.ListIssues(ctx, zone.Secure)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := after[iss.IssueID]
+	if got.Status != delivery.IssueVerified {
+		t.Fatalf("expected issue status %q after sync retry, got %q", delivery.IssueVerified, got.Status)
+	}
+	if got.ExternalPRURLs["github:sayaya1090/nerv#2581"] != prURL {
+		t.Fatalf("expected PR URL %q attached after sync retry, got %#v", prURL, got.ExternalPRURLs)
+	}
+	reloaded, err := svc.LoadCase(ctx, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reloaded.Decisions[syncDecID].Resolved {
+		t.Fatal("expected retry_issue_sync decision to be marked resolved after sync succeeded")
+	}
+}
+
+func TestCompleteAutonomousVerified_SurfacesIssueUpdateRetryFailureAndRetriesSyncOnly(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	baseStore, err := jsonl.New(filepath.Join(t.TempDir(), "state"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := &faultyIssueLedgerStore{LedgerStore: baseStore}
+	svc := NewService(st, nil)
+
+	c, err := svc.OpenCase(ctx, "CASE-SYNC-WRITE-258", "이슈 저장 재시도 실패 노출 및 단독 재시도 검증", zone.Secure, 30, 1.0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	iss := delivery.Issue{
+		IssueID:      "ISS-WRITE-258",
+		Title:        "Linked issue for write retry failure test",
+		Kind:         "bug",
+		Severity:     delivery.SeverityMedium,
+		Status:       delivery.IssueInCase,
+		Zone:         zone.Secure,
+		ActiveCaseID: c.ID,
+	}
+	if err := svc.UpdateIssue(ctx, iss); err != nil {
+		t.Fatal(err)
+	}
+
+	// Inject persistent delivery write failure so both UpdateIssue and its internal retry fail.
+	st.failAppendGlobal.Store(true)
+	prURL := "https://github.com/sayaya1090/nerv/pull/2582"
+	res, err := svc.completeAutonomousVerified(ctx, c, "magi", "sess-258w", 5, "done", "sha456", prURL, "verified")
+	if err != nil {
+		t.Fatalf("completeAutonomousVerified: %v", err)
+	}
+	if !strings.Contains(res.IssueSyncError, "ISS-WRITE-258") || !strings.Contains(res.IssueSyncError, "injected delivery write failure") {
+		t.Fatalf("expected IssueSyncError with issue ID and write error, got %q", res.IssueSyncError)
+	}
+
+	loaded, err := svc.LoadCase(ctx, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var syncDecID string
+	for _, d := range loaded.Decisions {
+		if !d.Resolved && hasDecisionOption(d, "retry_issue_sync") {
+			syncDecID = d.DecisionID
+			break
+		}
+	}
+	if syncDecID == "" {
+		t.Fatalf("expected open retry_issue_sync decision on write failure, got %+v", loaded.Decisions)
+	}
+
+	// While delivery write is still failing, retrying via ResolveDecision must fail and keep decision open.
+	if err := svc.ResolveDecision(ctx, c.ID, syncDecID, "retry_issue_sync"); err == nil {
+		t.Fatal("expected retry_issue_sync to return error while delivery writes still fail")
+	}
+	stillOpen, err := svc.LoadCase(ctx, c.ID)
+	if err != nil || stillOpen.Decisions[syncDecID].Resolved {
+		t.Fatalf("expected retry_issue_sync decision to remain unresolved after failed retry (err=%v)", err)
+	}
+
+	// Recover delivery write and retry via standalone SyncLinkedIssuesForVerifiedCase (no agent/PR repeat).
+	st.failAppendGlobal.Store(false)
+	if err := svc.SyncLinkedIssuesForVerifiedCase(ctx, c.ID); err != nil {
+		t.Fatalf("SyncLinkedIssuesForVerifiedCase: %v", err)
+	}
+
+	after, err := svc.ListIssues(ctx, zone.Secure)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := after[iss.IssueID]
+	if got.Status != delivery.IssueVerified || got.ExternalPRURLs["github:sayaya1090/nerv#2582"] != prURL {
+		t.Fatalf("expected verified issue with PR link after standalone sync retry, got %+v", got)
+	}
+	finalCase, err := svc.LoadCase(ctx, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !finalCase.Decisions[syncDecID].Resolved {
+		t.Fatal("expected standalone SyncLinkedIssuesForVerifiedCase to auto-resolve open retry_issue_sync decision")
 	}
 }

@@ -1424,6 +1424,33 @@ func (s *Server) handleExtendCaseBudget(w http.ResponseWriter, r *http.Request) 
 	})
 }
 
+func (s *Server) handleSyncCaseIssues(w http.ResponseWriter, r *http.Request) {
+	caseID := strings.TrimSpace(r.PathValue("caseID"))
+	if !s.allowCaseWork(w, r, caseID) {
+		return
+	}
+	if caseID == "" {
+		writeJSONError(w, http.StatusBadRequest, "missing caseID")
+		return
+	}
+	if err := s.svc.SyncLinkedIssuesForVerifiedCase(r.Context(), caseID); err != nil {
+		status := http.StatusInternalServerError
+		if strings.Contains(err.Error(), "not found") {
+			status = http.StatusNotFound
+		} else if strings.Contains(err.Error(), "requires verified or closed case") {
+			status = http.StatusConflict
+		}
+		writeJSONError(w, status, err.Error())
+		return
+	}
+	s.broadcastSSE(zone.Secure)
+	s.broadcastSSE(zone.Open)
+	writeNoStoreJSON(w, http.StatusOK, map[string]any{
+		"case_id": caseID,
+		"synced":  true,
+	})
+}
+
 func (s *Server) handleArchiveCase(w http.ResponseWriter, r *http.Request) {
 	caseID := strings.TrimSpace(r.PathValue("caseID"))
 	if !s.allowCaseWork(w, r, caseID) {
