@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/sayaya1090/nerv/internal/core/archetype"
@@ -20,6 +21,7 @@ type fakeGitHubOpsConnector struct {
 	commented string
 	pinned    *bool
 	reviewEv  string
+	prFiles   []port.GitHubPRFile
 }
 
 func (f *fakeGitHubOpsConnector) Name() string           { return f.name }
@@ -64,7 +66,9 @@ func (f *fakeGitHubOpsConnector) SetIssuePinned(_ context.Context, number int, p
 	return port.GitHubIssueResult{Number: number, Pinned: &p}, nil
 }
 func (f *fakeGitHubOpsConnector) GetPullRequestDetail(_ context.Context, number int) (port.GitHubPRDetail, error) {
-	return port.GitHubPRDetail{Number: number, Title: "PR Title", State: "open"}, nil
+	files := make([]port.GitHubPRFile, len(f.prFiles))
+	copy(files, f.prFiles)
+	return port.GitHubPRDetail{Number: number, Title: "PR Title", State: "open", Files: files}, nil
 }
 func (f *fakeGitHubOpsConnector) SubmitPRReview(_ context.Context, _ int, req port.GitHubPRReviewRequest) (port.GitHubPRReviewEntry, error) {
 	f.reviewEv = req.Event
@@ -139,5 +143,82 @@ func TestSystemMCPGitHubToolsAndSecurityGuards(t *testing.T) {
 	// 5. Open-zone seat MUST be denied write-down to secure connector.
 	if _, _, err := svc.handleSystemMCP(wsCtx, openSeat, "nerv_github_issue_comment", json.RawMessage(`{"number":12,"body":"nope"}`)); !errors.Is(err, zone.ErrZoneWriteDownDenied) {
 		t.Fatalf("expected ErrZoneWriteDownDenied for open seat, got %v", err)
+	}
+}
+
+func TestSystemMCPGitHubPRInspect_DefaultOmitsPatchAndOptInReturnsDiff(t *testing.T) {
+	patchA := "@@ -1,3 +1,5 @@\n+DIFF_BODY_FOR_FILE_A\n"
+	patchB := "@@ -10,2 +10,4 @@\n+DIFF_BODY_FOR_FILE_B\n"
+	gh := &fakeGitHubOpsConnector{
+		name:      "gh-nerv",
+		target:    "sayaya1090/nerv",
+		z:         zone.Secure,
+		allowPush: true,
+		prFiles: []port.GitHubPRFile{
+			{Filename: "internal/app/system_mcp_github.go", Status: "modified", Additions: 20, Deletions: 5, Changes: 25, Patch: patchA},
+			{Filename: "internal/adapter/peermcp/server.go", Status: "modified", Additions: 4, Deletions: 2, Changes: 6, Patch: patchB},
+		},
+	}
+	svc := &Service{
+		connectors: map[string]port.ExternalConnector{"gh-nerv": gh},
+		workspaces: map[string]workspace.Workspace{
+			"nerv": {ID: "nerv", Name: "NERV", Connectors: []string{"gh-nerv"}},
+		},
+	}
+	secSeat := archetype.Seat{SeatID: "magi", Zone: zone.Secure}
+	wsCtx := WithMCPCallerScope(context.Background(), MCPCallerScope{WorkspaceID: "nerv", Role: "viewer"})
+
+	// 1. Default call omits patch bodies while keeping file metadata.
+	defRaw, handled, err := svc.handleSystemMCP(wsCtx, secSeat, "nerv_github_pr_inspect", json.RawMessage(`{"number":42}`))
+	if !handled || err != nil {
+		t.Fatalf("default nerv_github_pr_inspect failed: handled=%v err=%v", handled, err)
+	}
+	defMap := defRaw.(map[string]any)
+	if defMap["patches_omitted"] != true || defMap["total_files"] != 2 {
+		t.Fatalf("expected patches_omitted=true and total_files=2, got %+v", defMap)
+	}
+	defPR := defMap["pr"].(port.GitHubPRDetail)
+	if len(defPR.Files) != 2 || defPR.Files[0].Additions != 20 || defPR.Files[0].Patch != "" || defPR.Files[1].Patch != "" {
+		t.Fatalf("expected metadata without patch in default call, got %+v", defPR.Files)
+	}
+	defJSON, _ := json.Marshal(defMap)
+	if strings.Contains(string(defJSON), "DIFF_BODY_FOR_FILE_") {
+		t.Fatalf("default nerv_github_pr_inspect leaked patch body into JSON")
+	}
+
+	// 2. include_patch=true returns full patches for all files.
+	fullRaw, handled, err := svc.handleSystemMCP(wsCtx, secSeat, "nerv_github_pr_inspect", json.RawMessage(`{"number":42,"include_patch":true}`))
+	if !handled || err != nil {
+		t.Fatalf("include_patch=true failed: handled=%v err=%v", handled, err)
+	}
+	fullMap := fullRaw.(map[string]any)
+	if _, omitted := fullMap["patches_omitted"]; omitted {
+		t.Fatalf("expected patches_omitted to be absent when include_patch=true")
+	}
+	fullPR := fullMap["pr"].(port.GitHubPRDetail)
+	if len(fullPR.Files) != 2 || fullPR.Files[0].Patch != patchA || fullPR.Files[1].Patch != patchB {
+		t.Fatalf("expected full patches when include_patch=true, got %+v", fullPR.Files)
+	}
+
+	// 3. files filter narrows changed files and includes patch by default.
+	fltRaw, handled, err := svc.handleSystemMCP(wsCtx, secSeat, "nerv_github_pr_inspect", json.RawMessage(`{"number":42,"files":["system_mcp_github.go"]}`))
+	if !handled || err != nil {
+		t.Fatalf("files filter call failed: handled=%v err=%v", handled, err)
+	}
+	fltMap := fltRaw.(map[string]any)
+	fltPR := fltMap["pr"].(port.GitHubPRDetail)
+	if fltMap["total_files"] != 2 || len(fltPR.Files) != 1 || fltPR.Files[0].Filename != "internal/app/system_mcp_github.go" || fltPR.Files[0].Patch != patchA {
+		t.Fatalf("expected only system_mcp_github.go with patch, got %+v", fltPR.Files)
+	}
+
+	// 4. files filter + include_patch=false narrows files without patch.
+	fltNoPatchRaw, handled, err := svc.handleSystemMCP(wsCtx, secSeat, "nerv_github_pr_inspect", json.RawMessage(`{"number":42,"files":["server.go"],"include_patch":false}`))
+	if !handled || err != nil {
+		t.Fatalf("files filter + include_patch=false failed: handled=%v err=%v", handled, err)
+	}
+	fltNoPatchMap := fltNoPatchRaw.(map[string]any)
+	fltNoPatchPR := fltNoPatchMap["pr"].(port.GitHubPRDetail)
+	if fltNoPatchMap["patches_omitted"] != true || len(fltNoPatchPR.Files) != 1 || fltNoPatchPR.Files[0].Patch != "" {
+		t.Fatalf("expected server.go metadata without patch, got %+v", fltNoPatchMap)
 	}
 }
