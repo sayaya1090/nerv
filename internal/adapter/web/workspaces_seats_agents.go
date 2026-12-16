@@ -297,6 +297,10 @@ func (s *Server) serveWorkspaceSeatActions(w http.ResponseWriter, r *http.Reques
 			writeJSONError(w, http.StatusNotFound, "agent outside workspace")
 			return true
 		}
+		if s.isSeatSharedAcrossWorkspaces(ws.ID, seatID) {
+			writeJSONError(w, http.StatusConflict, "다른 워크스페이스와 공유 중인 에이전트는 변경할 수 없습니다 (shared seat cannot be modified from workspace)")
+			return true
+		}
 		rawBody, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 		if err != nil {
 			writeJSONError(w, http.StatusBadRequest, "invalid request body")
@@ -305,12 +309,23 @@ func (s *Server) serveWorkspaceSeatActions(w http.ResponseWriter, r *http.Reques
 		r.Body = io.NopCloser(bytes.NewReader(rawBody))
 		var peek struct {
 			NewRepoID *string `json:"new_repo_id,omitempty"`
+			NewFolder *string `json:"new_folder,omitempty"`
 		}
-		if len(bytes.TrimSpace(rawBody)) > 0 && json.Unmarshal(rawBody, &peek) == nil && peek.NewRepoID != nil {
-			cleanRepo := strings.TrimSpace(*peek.NewRepoID)
-			if cleanRepo != "" && !slices.Contains(ws.Repositories, cleanRepo) {
-				writeJSONError(w, http.StatusForbidden, "repository outside workspace")
-				return true
+		if len(bytes.TrimSpace(rawBody)) > 0 && json.Unmarshal(rawBody, &peek) == nil {
+			if peek.NewFolder != nil {
+				cleanFolder := strings.TrimSpace(*peek.NewFolder)
+				hasRepo := peek.NewRepoID != nil && strings.TrimSpace(*peek.NewRepoID) != ""
+				if cleanFolder != "" || !hasRepo {
+					writeJSONError(w, http.StatusForbidden, "workspace administrators must bind seats to workspace repositories rather than host folders")
+					return true
+				}
+			}
+			if peek.NewRepoID != nil {
+				cleanRepo := strings.TrimSpace(*peek.NewRepoID)
+				if cleanRepo != "" && !slices.Contains(ws.Repositories, cleanRepo) {
+					writeJSONError(w, http.StatusForbidden, "repository outside workspace")
+					return true
+				}
 			}
 		}
 		s.mux.ServeHTTP(w, r)
@@ -334,6 +349,10 @@ func (s *Server) serveWorkspaceSeatActions(w http.ResponseWriter, r *http.Reques
 			writeJSONError(w, http.StatusNotFound, "agent outside workspace")
 			return true
 		}
+		if s.isSeatSharedAcrossWorkspaces(ws.ID, seatID) {
+			writeJSONError(w, http.StatusConflict, "다른 워크스페이스와 공유 중인 에이전트의 도시에 기록은 삭제할 수 없습니다 (shared seat dossier cannot be modified from workspace)")
+			return true
+		}
 		s.mux.ServeHTTP(w, r)
 		return true
 
@@ -355,11 +374,9 @@ func (s *Server) serveWorkspaceSeatActions(w http.ResponseWriter, r *http.Reques
 			writeJSONError(w, http.StatusNotFound, "agent outside workspace")
 			return true
 		}
-		for _, other := range s.svc.Workspaces() {
-			if other.ID != ws.ID && slices.Contains(other.Seats, seatID) {
-				writeJSONError(w, http.StatusConflict, "다른 워크스페이스와 공유 중인 에이전트는 삭제할 수 없습니다 (shared seat cannot be deleted from workspace)")
-				return true
-			}
+		if s.isSeatSharedAcrossWorkspaces(ws.ID, seatID) {
+			writeJSONError(w, http.StatusConflict, "다른 워크스페이스와 공유 중인 에이전트는 삭제할 수 없습니다 (shared seat cannot be deleted from workspace)")
+			return true
 		}
 		rawZone := strings.TrimSpace(r.URL.Query().Get("zone"))
 		var seatZone zone.Zone
@@ -382,7 +399,10 @@ func (s *Server) serveWorkspaceSeatActions(w http.ResponseWriter, r *http.Reques
 			writeJSONError(w, status, err.Error())
 			return true
 		}
-		s.removeSeatFromWorkspaceConfig(ws.ID, seatID)
+		if err := s.removeSeatFromWorkspaceConfig(ws.ID, seatID); err != nil {
+			writeJSONError(w, http.StatusInternalServerError, "seat retired but could not persist workspace configuration: "+err.Error())
+			return true
+		}
 		syncZones := []zone.Zone{zone.Secure, zone.Open}
 		if seatZone.Valid() {
 			syncZones = []zone.Zone{seatZone}
@@ -414,14 +434,47 @@ func parseSeatPathSegment(escapedPath string, idx int) (string, bool) {
 	return strings.TrimSpace(val), true
 }
 
-func (s *Server) addSeatToWorkspaceConfig(wsID, seatID string) {
+func (s *Server) isSeatSharedAcrossWorkspaces(wsID, seatID string) bool {
+	for _, other := range s.svc.Workspaces() {
+		if other.ID != wsID && slices.Contains(other.Seats, seatID) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) addSeatToWorkspaceConfig(wsID, seatID string) error {
 	wsID = strings.TrimSpace(wsID)
 	seatID = strings.TrimSpace(seatID)
 	if wsID == "" || seatID == "" {
-		return
+		return nil
 	}
 	s.settingsMu.Lock()
 	defer s.settingsMu.Unlock()
+
+	path := strings.TrimSpace(s.effectiveConfigPath())
+	if path != "" {
+		cfg, err := config.Load(path)
+		if err != nil {
+			if !errors.Is(err, os.ErrNotExist) {
+				log.Printf("warn: addSeatToWorkspaceConfig(%q, %q) failed to load %s: %v", wsID, seatID, path, err)
+				return err
+			}
+		} else if cfg != nil && cfg.Workspaces != nil {
+			if ws, ok := cfg.Workspaces[wsID]; ok {
+				if !slices.Contains(ws.Seats, seatID) {
+					ws.Seats = append(ws.Seats, seatID)
+					cfg.Workspaces[wsID] = ws
+					if err := config.SaveAtomic(path, cfg); err != nil {
+						log.Printf("warn: addSeatToWorkspaceConfig(%q, %q) failed to save %s: %v", wsID, seatID, path, err)
+						return err
+					}
+				}
+				s.svc.WithWorkspaces(cfg.Workspaces)
+				return nil
+			}
+		}
+	}
 
 	wsMap := make(map[string]workspace.Workspace)
 	for _, w := range s.svc.Workspaces() {
@@ -434,42 +487,50 @@ func (s *Server) addSeatToWorkspaceConfig(wsID, seatID string) {
 			s.svc.WithWorkspaces(wsMap)
 		}
 	}
-
-	path := strings.TrimSpace(s.effectiveConfigPath())
-	if path == "" {
-		return
-	}
-	cfg, err := config.Load(path)
-	if err != nil {
-		if !errors.Is(err, os.ErrNotExist) {
-			log.Printf("warn: addSeatToWorkspaceConfig(%q, %q) failed to load %s: %v", wsID, seatID, path, err)
-		}
-		return
-	}
-	if cfg == nil || cfg.Workspaces == nil {
-		return
-	}
-	ws, ok := cfg.Workspaces[wsID]
-	if !ok || slices.Contains(ws.Seats, seatID) {
-		return
-	}
-	ws.Seats = append(ws.Seats, seatID)
-	cfg.Workspaces[wsID] = ws
-	if err := config.SaveAtomic(path, cfg); err != nil {
-		log.Printf("warn: addSeatToWorkspaceConfig(%q, %q) failed to save %s: %v", wsID, seatID, path, err)
-		return
-	}
-	s.svc.WithWorkspaces(cfg.Workspaces)
+	return nil
 }
 
-func (s *Server) removeSeatFromWorkspaceConfig(wsID, seatID string) {
+func (s *Server) removeSeatFromWorkspaceConfig(wsID, seatID string) error {
 	wsID = strings.TrimSpace(wsID)
 	seatID = strings.TrimSpace(seatID)
 	if wsID == "" || seatID == "" {
-		return
+		return nil
 	}
 	s.settingsMu.Lock()
 	defer s.settingsMu.Unlock()
+
+	path := strings.TrimSpace(s.effectiveConfigPath())
+	if path != "" {
+		cfg, err := config.Load(path)
+		if err != nil {
+			if !errors.Is(err, os.ErrNotExist) {
+				log.Printf("warn: removeSeatFromWorkspaceConfig(%q, %q) failed to load %s: %v", wsID, seatID, path, err)
+				return err
+			}
+		} else if cfg != nil && cfg.Workspaces != nil {
+			if ws, ok := cfg.Workspaces[wsID]; ok && slices.Contains(ws.Seats, seatID) {
+				ws.Seats = slices.DeleteFunc(slices.Clone(ws.Seats), func(id string) bool { return id == seatID })
+				cfg.Workspaces[wsID] = ws
+				projectsChanged := false
+				for pid, p := range cfg.Projects {
+					if p.WorkspaceID == wsID && strings.TrimSpace(p.DefaultPlannerSeat) == seatID {
+						p.DefaultPlannerSeat = ""
+						cfg.Projects[pid] = p
+						projectsChanged = true
+					}
+				}
+				if err := config.SaveAtomic(path, cfg); err != nil {
+					log.Printf("warn: removeSeatFromWorkspaceConfig(%q, %q) failed to save %s: %v", wsID, seatID, path, err)
+					return err
+				}
+				s.svc.WithWorkspaces(cfg.Workspaces)
+				if projectsChanged {
+					s.svc.WithProjects(cfg.Projects)
+				}
+				return nil
+			}
+		}
+	}
 
 	wsMap := make(map[string]workspace.Workspace)
 	for _, w := range s.svc.Workspaces() {
@@ -480,43 +541,7 @@ func (s *Server) removeSeatFromWorkspaceConfig(wsID, seatID string) {
 		wsMap[wsID] = ws
 		s.svc.WithWorkspaces(wsMap)
 	}
-
-	path := strings.TrimSpace(s.effectiveConfigPath())
-	if path == "" {
-		return
-	}
-	cfg, err := config.Load(path)
-	if err != nil {
-		if !errors.Is(err, os.ErrNotExist) {
-			log.Printf("warn: removeSeatFromWorkspaceConfig(%q, %q) failed to load %s: %v", wsID, seatID, path, err)
-		}
-		return
-	}
-	if cfg == nil || cfg.Workspaces == nil {
-		return
-	}
-	ws, ok := cfg.Workspaces[wsID]
-	if !ok || !slices.Contains(ws.Seats, seatID) {
-		return
-	}
-	ws.Seats = slices.DeleteFunc(slices.Clone(ws.Seats), func(id string) bool { return id == seatID })
-	cfg.Workspaces[wsID] = ws
-	projectsChanged := false
-	for pid, p := range cfg.Projects {
-		if p.WorkspaceID == wsID && strings.TrimSpace(p.DefaultPlannerSeat) == seatID {
-			p.DefaultPlannerSeat = ""
-			cfg.Projects[pid] = p
-			projectsChanged = true
-		}
-	}
-	if err := config.SaveAtomic(path, cfg); err != nil {
-		log.Printf("warn: removeSeatFromWorkspaceConfig(%q, %q) failed to save %s: %v", wsID, seatID, path, err)
-		return
-	}
-	s.svc.WithWorkspaces(cfg.Workspaces)
-	if projectsChanged {
-		s.svc.WithProjects(cfg.Projects)
-	}
+	return nil
 }
 
 func (s *Server) handleWorkspaceAgents(w http.ResponseWriter, r *http.Request, wc workspaceRequestContext) {

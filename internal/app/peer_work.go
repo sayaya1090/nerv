@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"maps"
 	"os/exec"
 	"slices"
@@ -1230,6 +1231,70 @@ func (s *Service) HandleRemoteHandoffReply(ctx context.Context, reply port.Remot
 	return true, nil
 }
 
+type pendingRemoteResume struct {
+	caseID    string
+	seatID    string
+	sessionID string
+	lastErr   string
+	failedAt  time.Time
+	attempts  int
+}
+
+func (s *Service) recordFailedRemoteResume(caseID, seatID, sessID string, err error) {
+	s.peerMu.Lock()
+	defer s.peerMu.Unlock()
+	if s.pendingRemoteResumes == nil {
+		s.pendingRemoteResumes = make(map[string]pendingRemoteResume)
+	}
+	prev := s.pendingRemoteResumes[caseID]
+	s.pendingRemoteResumes[caseID] = pendingRemoteResume{
+		caseID:    caseID,
+		seatID:    seatID,
+		sessionID: sessID,
+		lastErr:   err.Error(),
+		failedAt:  time.Now(),
+		attempts:  prev.attempts + 1,
+	}
+}
+
+func (s *Service) clearPendingRemoteResume(caseID string) {
+	s.peerMu.Lock()
+	defer s.peerMu.Unlock()
+	delete(s.pendingRemoteResumes, caseID)
+}
+
+func (s *Service) retryPendingRemoteResumes(ctx context.Context) int {
+	if s.store == nil {
+		return 0
+	}
+	s.peerMu.Lock()
+	if len(s.pendingRemoteResumes) == 0 {
+		s.peerMu.Unlock()
+		return 0
+	}
+	pending := make([]pendingRemoteResume, 0, len(s.pendingRemoteResumes))
+	for cid, ent := range s.pendingRemoteResumes {
+		pending = append(pending, ent)
+		delete(s.pendingRemoteResumes, cid)
+	}
+	s.peerMu.Unlock()
+
+	retried := 0
+	for _, ent := range pending {
+		if ctx.Err() != nil {
+			s.recordFailedRemoteResume(ent.caseID, ent.seatID, ent.sessionID, ctx.Err())
+			continue
+		}
+		c, err := s.LoadCase(ctx, ent.caseID)
+		if err != nil || c == nil || c.Aborted || c.State == caseflow.Closed || c.State == caseflow.Verified {
+			continue
+		}
+		s.resumeCaseAfterRemoteReply(c, PeerWork{From: ent.seatID, FromSession: ent.sessionID})
+		retried++
+	}
+	return retried
+}
+
 func (s *Service) resumeCaseAfterRemoteReply(c *caseflow.Case, pw PeerWork) {
 	if c == nil || c.Aborted || c.State == caseflow.Closed || c.State == caseflow.Verified {
 		return
@@ -1253,30 +1318,50 @@ func (s *Service) resumeCaseAfterRemoteReply(c *caseflow.Case, pw PeerWork) {
 		return
 	}
 	caseID := c.ID
+	caseZone := c.Zone
 	go func() {
 		runCtx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 		defer cancel()
-		_, _ = s.SolveCaseAutonomously(runCtx, AutonomousSolveRequest{
+		if _, err := s.SolveCaseAutonomously(runCtx, AutonomousSolveRequest{
 			CaseID:    caseID,
 			SeatID:    seatID,
 			SessionID: sessID,
-		})
+		}); err != nil {
+			log.Printf("warn: auto-resume case %s after remote handoff reply failed: %v", caseID, err)
+			s.recordFailedRemoteResume(caseID, seatID, sessID, err)
+			_ = s.RecordCaseAgentOutput(caseZone, CaseAgentOutputEntry{
+				CaseID:         caseID,
+				TaskID:         "remote_handoff_resume",
+				SeatID:         seatID,
+				SessionID:      sessID,
+				Zone:           caseZone,
+				Mode:           "remote_handoff",
+				Status:         "failed",
+				RuntimeError:   err.Error(),
+				RequestSummary: "원격 핸드오프 회신 후 자동 재개 실패 (후속 폴링에서 재시도 예정)",
+				Excerpt:        err.Error(),
+			})
+			s.notifyRuntimeChange(caseZone)
+			return
+		}
+		s.clearPendingRemoteResume(caseID)
 	}()
 }
 
 // PollPendingRemoteHandoffs performs a lightweight, lock-free scan of cases with
 // remote_pending handoffs and checks their status via RemotePoller.Poll as a
 // fallback when inbound mTLS callback Push cannot reach this node (e.g. behind NAT).
+// It also retries any parent cases whose previous post-reply auto-resume failed.
 func (s *Service) PollPendingRemoteHandoffs(ctx context.Context) int {
+	resumed := s.retryPendingRemoteResumes(ctx)
 	poller, ok := s.remotePeers.(port.RemotePoller)
 	if !ok || s.store == nil {
-		return 0
+		return resumed
 	}
 	caseIDs, err := s.store.ListCases(ctx)
 	if err != nil {
-		return 0
+		return resumed
 	}
-	resumed := 0
 	now := time.Now()
 	for _, cid := range caseIDs {
 		if ctx.Err() != nil {
