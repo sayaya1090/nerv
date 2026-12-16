@@ -116,14 +116,21 @@ final class IssueTriagePanel {
         HTMLElement controls = add(panel, "div", "");
         controls.className = "issue-filter-controls";
         Map<String, HTMLElement> issueRows = new HashMap<>();
+        Map<String, String> issueTitles = new HashMap<>();
+        for (JSONObject iss : issues) {
+            issueTitles.put(str(iss, "issue_id"), str(iss, "title"));
+        }
         HTMLElement list = add(panel, "div", "");
         list.className = "issue-triage-list";
+        HTMLElement paginationSlot = add(panel, "div", "");
+        paginationSlot.className = "issue-pagination-slot";
 
         final Runnable[] syncBulkRef = new Runnable[]{null};
         final Runnable[] renderRowsRef = new Runnable[]{null};
         renderRowsRef[0] = () -> {
             controls.textContent = "";
             list.textContent = "";
+            paginationSlot.textContent = "";
             issueRows.clear();
             if (toggleClosedWrap != null) {
                 toggleClosedWrap.textContent = "";
@@ -398,7 +405,7 @@ final class IssueTriagePanel {
                     row.appendChild(closeBox);
                 }
             }
-            host.issueFilters.bind(controls, list, displayIssues, issueRows, host.selectedIssueIds, () -> {
+            host.issueFilters.bind(host, controls, list, paginationSlot, displayIssues, issueRows, host.selectedIssueIds, () -> {
                 if (syncBulkRef[0] != null) syncBulkRef[0].run();
             });
         };
@@ -677,8 +684,15 @@ final class IssueTriagePanel {
                 e.getValue().setAttribute("aria-selected", on ? "true" : "false");
             }
             for (Map.Entry<String, HTMLElement> e : modePanels.entrySet()) {
-                if (e.getKey().equals(cur)) e.getValue().removeAttribute("hidden");
-                else e.getValue().setAttribute("hidden", "");
+                if (e.getKey().equals(cur)) {
+                    e.getValue().removeAttribute("hidden");
+                    e.getValue().classList.remove("is-entering");
+                    final HTMLElement activePanel = e.getValue();
+                    DomGlobal.requestAnimationFrame(ts -> activePanel.classList.add("is-entering"));
+                } else {
+                    e.getValue().setAttribute("hidden", "");
+                    e.getValue().classList.remove("is-entering");
+                }
             }
         };
 
@@ -707,9 +721,52 @@ final class IssueTriagePanel {
             int count = host.selectedIssueIds.size();
             boolean hasSelection = count > 0;
             bulkStatus.className = "issue-bulk-status " + (hasSelection ? "is-active" : "is-empty");
-            bulkStatus.textContent = hasSelection
-                    ? Labels.t("cases.bulkSelectedPrefix", "선택된 이슈 ") + count + Labels.t("cases.bulkSelectedSuffix", "건 — 아래에서 처리 방식을 선택하세요.")
-                    : Labels.t("cases.bulkSelectPrompt", "0건 선택됨 — 아래 작업을 실행하려면 위 이슈를 먼저 체크하세요.");
+            bulkStatus.textContent = "";
+            if (!hasSelection) {
+                add(bulkStatus, "span", Labels.t("cases.bulkSelectPrompt", "0건 선택됨 — 아래 작업을 실행하려면 위 이슈를 먼저 체크하세요."))
+                        .className = "issue-bulk-empty-hint";
+            } else {
+                HTMLElement headRow = add(bulkStatus, "div", "");
+                headRow.className = "issue-selected-head";
+                add(headRow, "span", Labels.t("cases.bulkSelectedLabel", "선택된 이슈") + " (" + count + ")")
+                        .className = "issue-selected-count";
+                HTMLElement clearAllBtn = add(headRow, "button", Labels.t("cases.bulkClearSelected", "전체 해제"));
+                clearAllBtn.setAttribute("type", "button");
+                clearAllBtn.className = "issue-selected-clear-btn";
+                clearAllBtn.addEventListener("click", evt -> {
+                    host.selectedIssueIds.clear();
+                    for (HTMLElement r : issueRows.values()) {
+                        elemental2.dom.Element cbEl = r.querySelector(".issue-triage-cb");
+                        if (cbEl != null) setChecked(cbEl, false);
+                    }
+                    if (syncBulkRef[0] != null) syncBulkRef[0].run();
+                });
+
+                HTMLElement chipWrap = add(bulkStatus, "div", "");
+                chipWrap.className = "issue-selected-chips";
+                for (String selId : new ArrayList<>(host.selectedIssueIds)) {
+                    final String targetId = selId;
+                    HTMLElement chip = add(chipWrap, "span", "");
+                    chip.className = "issue-selected-chip";
+                    chip.setAttribute("data-selected-issue", targetId);
+                    String t = issueTitles.getOrDefault(targetId, "");
+                    chip.setAttribute("title", t.isEmpty() ? targetId : (targetId + " — " + t));
+                    add(chip, "code", targetId);
+                    HTMLElement rmBtn = add(chip, "button", "×");
+                    rmBtn.setAttribute("type", "button");
+                    rmBtn.className = "issue-selected-chip-remove";
+                    rmBtn.setAttribute("aria-label", Labels.t("cases.bulkRemoveSelected", "선택 해제: ") + targetId);
+                    rmBtn.addEventListener("click", evt -> {
+                        host.selectedIssueIds.remove(targetId);
+                        HTMLElement r = issueRows.get(targetId);
+                        if (r != null) {
+                            elemental2.dom.Element cbEl = r.querySelector(".issue-triage-cb");
+                            if (cbEl != null) setChecked(cbEl, false);
+                        }
+                        if (syncBulkRef[0] != null) syncBulkRef[0].run();
+                    });
+                }
+            }
             for (HTMLElement btn : new HTMLElement[]{proposeBtn, assignBtnHolder[0], bundleBtn}) {
                 if (btn == null) continue;
                 if (hasSelection) btn.removeAttribute("disabled");

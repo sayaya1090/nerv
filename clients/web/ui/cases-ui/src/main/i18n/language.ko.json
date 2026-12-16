@@ -335,5 +335,19 @@
   "cases.bulkModeCreateBtn": "즉시 케이스 생성",
   "cases.bulkSelectPrompt": "0건 선택됨 — 아래 작업을 실행하려면 위 이슈를 먼저 체크하세요.",
   "cases.bulkSelectedPrefix": "선택된 이슈 ",
-  "cases.bulkSelectedSuffix": "건 — 아래에서 처리 방식을 선택하세요."
+  "cases.bulkSelectedSuffix": "건 — 아래에서 처리 방식을 선택하세요.",
+  "cases.bulkSelectedLabel": "선택된 이슈",
+  "cases.bulkClearSelected": "전체 해제",
+  "cases.bulkRemoveSelected": "선택 해제: ",
+  "cases.issueSearchLabel": "이슈 검색",
+  "cases.issueSearchPlaceholder": "ID · 제목 · 본문 검색...",
+  "cases.issueFilterUnassigned": "미연결 이슈만",
+  "cases.issueToggleCompact": "컴팩트 보기",
+  "cases.issueSelectPage": "현재 페이지 전체 선택",
+  "cases.issueUnselectPage": "현재 페이지 선택 해제",
+  "cases.issuePagePrev": "이전",
+  "cases.issuePageNext": "다음",
+  "cases.issuePageLabel": "페이지",
+  "cases.issuePageTotal": "총 ",
+  "cases.issuePageSizeLabel": "표시"
 }

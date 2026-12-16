@@ -44,6 +44,11 @@ public class Cases implements EntryPoint {
     String archiveQuery = "";
     String selectedAssignTargetCase = "";
     String selectedBulkMode = "propose";
+    int issuePage = 0;
+    int issuePageSize = 10;
+    String issueSearchQuery = "";
+    boolean issueUnassignedOnly = false;
+    boolean issueCompactView = false;
     final Set<String> selectedIssueIds = new LinkedHashSet<>();
     final Map<String, String> lastFindingsByCase = new HashMap<>();
     final Map<String, String> activeTabByCase = new HashMap<>();

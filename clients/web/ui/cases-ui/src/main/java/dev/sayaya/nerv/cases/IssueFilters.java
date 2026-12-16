@@ -2,8 +2,10 @@ package dev.sayaya.nerv.cases;
 
 import com.google.gwt.json.client.JSONObject;
 import com.google.gwt.json.client.JSONValue;
+import dev.sayaya.nerv.components.Icons;
 import dev.sayaya.nerv.components.Labels;
 import elemental2.core.JsDate;
+import elemental2.dom.DomGlobal;
 import elemental2.dom.HTMLElement;
 import elemental2.dom.HTMLDetailsElement;
 import elemental2.dom.HTMLInputElement;
@@ -84,13 +86,28 @@ final class IssueFilters {
         else chip.classList.remove("is-selected");
     }
     void bind(HTMLElement controls, HTMLElement list, List<JSONObject> issues, Map<String, HTMLElement> rows, Set<String> checked) {
-        bind(controls, list, issues, rows, checked, null);
+        bind(null, controls, list, null, issues, rows, checked, null);
     }
     void bind(HTMLElement controls, HTMLElement list, List<JSONObject> issues, Map<String, HTMLElement> rows, Set<String> checked, Runnable onSelectionChange) {
+        bind(null, controls, list, null, issues, rows, checked, onSelectionChange);
+    }
+    void bind(Cases host, HTMLElement controls, HTMLElement list, HTMLElement paginationSlot, List<JSONObject> issues, Map<String, HTMLElement> rows, Set<String> checked, Runnable onSelectionChange) {
         Map<String, List<HTMLElement>> chipButtonsByKey = new HashMap<>();
 
         HTMLElement toolbar = add(controls, "div", "");
         toolbar.className = "issue-filter-toolbar";
+
+        HTMLElement searchField = (HTMLElement) DomGlobal.document.createElement("md-outlined-text-field");
+        searchField.id = "issue-triage-search";
+        searchField.className = "issue-triage-search";
+        searchField.setAttribute("type", "search");
+        searchField.setAttribute("label", Labels.t("cases.issueSearchLabel", "이슈 검색"));
+        searchField.setAttribute("placeholder", Labels.t("cases.issueSearchPlaceholder", "ID · 제목 · 본문 검색..."));
+        Icons.slot(searchField, "leading-icon", Icons.MAGNIFYING_GLASS);
+        if (host != null && host.issueSearchQuery != null && !host.issueSearchQuery.isEmpty()) {
+            setFieldValue(searchField, host.issueSearchQuery);
+        }
+        toolbar.appendChild(searchField);
 
         HTMLElement sort = add(toolbar, "md-outlined-select", "");
         sort.className = "issue-filter-sort";
@@ -98,7 +115,26 @@ final class IssueFilters {
         Cases.appendSelectOption(sort, "new", label("newest"), !oldestFirst);
         Cases.appendSelectOption(sort, "old", label("oldest"), oldestFirst);
 
-        HTMLElement count = add(toolbar, "small", "");
+        HTMLElement toolbarActions = add(toolbar, "div", "");
+        toolbarActions.className = "issue-toolbar-actions";
+
+        HTMLElement unassignedBtn = add(toolbarActions, "md-filter-chip", "");
+        unassignedBtn.id = "issue-filter-unassigned";
+        unassignedBtn.setAttribute("label", Labels.t("cases.issueFilterUnassigned", "미연결 이슈만"));
+        unassignedBtn.className = "issue-toolbar-chip";
+        setChipSelected(unassignedBtn, host != null && host.issueUnassignedOnly);
+
+        HTMLElement compactBtn = add(toolbarActions, "md-filter-chip", "");
+        compactBtn.id = "issue-toggle-compact";
+        compactBtn.setAttribute("label", Labels.t("cases.issueToggleCompact", "컴팩트 보기"));
+        compactBtn.className = "issue-toolbar-chip";
+        setChipSelected(compactBtn, host != null && host.issueCompactView);
+
+        HTMLElement selectPageBtn = add(toolbarActions, "md-outlined-button", Labels.t("cases.issueSelectPage", "현재 페이지 전체 선택"));
+        selectPageBtn.id = "issue-select-page-btn";
+        selectPageBtn.className = "issue-toolbar-chip issue-select-page-btn";
+
+        HTMLElement count = add(toolbarActions, "small", "");
         count.className = "issue-filter-count";
         count.setAttribute("data-tone", "neutral");
 
@@ -115,33 +151,156 @@ final class IssueFilters {
         HTMLElement drawerBody = add(filters, "div", "");
         drawerBody.className = "issue-filter-groups";
 
-        final Runnable[] applyRef = new Runnable[]{null};
+        final List<JSONObject> currentPageIssues = new ArrayList<>();
+        final java.util.function.Consumer<Boolean>[] applyRef = new java.util.function.Consumer[]{null};
+
+        Runnable syncCompactClass = () -> {
+            boolean compact = host != null && host.issueCompactView;
+            if (compact) list.classList.add("is-compact");
+            else list.classList.remove("is-compact");
+            setChipSelected(compactBtn, compact);
+        };
+        syncCompactClass.run();
+
+        Runnable syncSelectPageBtn = () -> {
+            int selectableOnPage = 0;
+            int selectedOnPage = 0;
+            for (JSONObject iss : currentPageIssues) {
+                String st = str(iss, "status");
+                boolean finalized = "wontfix".equals(st) || "released".equals(st) || "closed".equals(st);
+                if (finalized) continue;
+                selectableOnPage++;
+                if (checked.contains(str(iss, "issue_id"))) selectedOnPage++;
+            }
+            if (selectableOnPage == 0) {
+                selectPageBtn.setAttribute("disabled", "");
+                selectPageBtn.textContent = Labels.t("cases.issueSelectPage", "현재 페이지 전체 선택");
+            } else {
+                selectPageBtn.removeAttribute("disabled");
+                boolean allSelected = selectedOnPage == selectableOnPage;
+                selectPageBtn.textContent = allSelected
+                        ? Labels.t("cases.issueUnselectPage", "현재 페이지 선택 해제")
+                        : Labels.t("cases.issueSelectPage", "현재 페이지 전체 선택");
+                if (allSelected) selectPageBtn.classList.add("is-active");
+                else selectPageBtn.classList.remove("is-active");
+            }
+        };
+
         java.util.function.BiConsumer<String, String> toggleFilter = (group, value) -> {
             Set<String> wanted = selected.computeIfAbsent(group, k -> new LinkedHashSet<>());
             if (wanted.contains(value)) wanted.remove(value);
             else wanted.add(value);
-            if (applyRef[0] != null) applyRef[0].run();
+            if (host != null) host.issuePage = 0;
+            if (applyRef[0] != null) applyRef[0].accept(true);
         };
 
-        Runnable apply = () -> {
+        java.util.function.Consumer<Boolean> apply = (animatePage) -> {
             issues.sort(this::compare);
-            int visible = 0;
-            boolean selectionChanged = false;
+            String query = (host != null && host.issueSearchQuery != null) ? host.issueSearchQuery.trim().toLowerCase() : "";
+            boolean unassignedOnly = host != null && host.issueUnassignedOnly;
+            List<JSONObject> matched = new ArrayList<>();
+            for (JSONObject issue : issues) {
+                if (!matches(issue)) continue;
+                if (unassignedOnly && !str(issue, "active_case_id").isEmpty()) continue;
+                if (!query.isEmpty()) {
+                    String hay = (str(issue, "issue_id") + " " + str(issue, "title") + " "
+                            + str(issue, "body") + " " + str(issue, "external_ref")).toLowerCase();
+                    if (!hay.contains(query)) continue;
+                }
+                matched.add(issue);
+            }
+
+            int pageSize = (host != null && host.issuePageSize > 0) ? host.issuePageSize : 10;
+            int totalMatched = matched.size();
+            int totalPages = Math.max(1, (totalMatched + pageSize - 1) / pageSize);
+            int curPage = host != null ? host.issuePage : 0;
+            if (curPage >= totalPages) curPage = totalPages - 1;
+            if (curPage < 0) curPage = 0;
+            if (host != null) host.issuePage = curPage;
+
+            int startIdx = curPage * pageSize;
+            int endIdx = Math.min(totalMatched, startIdx + pageSize);
+            Set<String> pageIds = new HashSet<>();
+            currentPageIssues.clear();
+            for (int i = startIdx; i < endIdx; i++) {
+                JSONObject iss = matched.get(i);
+                currentPageIssues.add(iss);
+                pageIds.add(str(iss, "issue_id"));
+            }
+
             for (JSONObject issue : issues) {
                 String id = str(issue, "issue_id");
                 HTMLElement row = rows.get(id);
-                boolean show = matches(issue);
+                boolean show = pageIds.contains(id);
                 row.style.display = show ? "" : "none";
-                if (show) visible++;
-                else if (checked.remove(id)) {
-                    selectionChanged = true;
+                if (show) {
                     elemental2.dom.Element box = row.querySelector(".issue-triage-cb");
-                    if (box != null) setChecked(box, false);
+                    if (box != null) setChecked(box, checked.contains(id));
                 }
                 list.appendChild(row);
             }
-            if (selectionChanged && onSelectionChange != null) onSelectionChange.run();
-            count.textContent = visible + " / " + issues.size();
+            if (Boolean.TRUE.equals(animatePage)) {
+                list.classList.remove("is-page-entering");
+                DomGlobal.requestAnimationFrame(ts -> list.classList.add("is-page-entering"));
+            }
+            count.textContent = totalMatched + " / " + issues.size();
+            syncSelectPageBtn.run();
+
+            if (paginationSlot != null) {
+                paginationSlot.textContent = "";
+                if (totalMatched > 0) {
+                    HTMLElement bar = add(paginationSlot, "div", "");
+                    bar.className = "issue-pagination-bar";
+
+                    HTMLElement nav = add(bar, "div", "");
+                    nav.className = "issue-pagination-nav";
+
+                    HTMLElement prevBtn = add(nav, "md-outlined-button", Labels.t("cases.issuePagePrev", "이전"));
+                    prevBtn.id = "issue-page-prev";
+                    prevBtn.className = "issue-page-btn";
+                    if (curPage <= 0) prevBtn.setAttribute("disabled", "");
+                    prevBtn.addEventListener("click", evt -> {
+                        if (host != null && host.issuePage > 0) {
+                            host.issuePage--;
+                            if (applyRef[0] != null) applyRef[0].accept(true);
+                        }
+                    });
+
+                    HTMLElement info = add(nav, "span",
+                            (curPage + 1) + " / " + totalPages + " " + Labels.t("cases.issuePageLabel", "페이지")
+                                    + " · " + Labels.t("cases.issuePageTotal", "총 ") + totalMatched + Labels.t("cases.s005", "건"));
+                    info.className = "issue-pagination-info";
+
+                    HTMLElement nextBtn = add(nav, "md-outlined-button", Labels.t("cases.issuePageNext", "다음"));
+                    nextBtn.id = "issue-page-next";
+                    nextBtn.className = "issue-page-btn";
+                    if (curPage + 1 >= totalPages) nextBtn.setAttribute("disabled", "");
+                    nextBtn.addEventListener("click", evt -> {
+                        if (host != null && host.issuePage + 1 < totalPages) {
+                            host.issuePage++;
+                            if (applyRef[0] != null) applyRef[0].accept(true);
+                        }
+                    });
+
+                    HTMLElement sizeWrap = add(bar, "div", "");
+                    sizeWrap.className = "issue-page-sizes";
+                    add(sizeWrap, "span", Labels.t("cases.issuePageSizeLabel", "표시")).className = "issue-page-size-label";
+                    for (int sz : new int[]{10, 20, 50}) {
+                        final int chosenSize = sz;
+                        HTMLElement szBtn = add(sizeWrap, "md-filter-chip", "");
+                        szBtn.setAttribute("label", sz + Labels.t("cases.s005", "건"));
+                        szBtn.className = "issue-page-size-chip" + (pageSize == sz ? " is-active" : "");
+                        setChipSelected(szBtn, pageSize == sz);
+                        szBtn.addEventListener("click", evt -> {
+                            if (host != null && host.issuePageSize != chosenSize) {
+                                host.issuePageSize = chosenSize;
+                                host.issuePage = 0;
+                                if (applyRef[0] != null) applyRef[0].accept(true);
+                            }
+                        });
+                    }
+                }
+            }
 
             // Sync toggle state on every filter chip and issue tag chip
             for (Map.Entry<String, List<HTMLElement>> entry : chipButtonsByKey.entrySet()) {
@@ -178,7 +337,8 @@ final class IssueFilters {
                 clearBtn.className = "issue-filter-clear";
                 clearBtn.addEventListener("click", evt -> {
                     for (Set<String> s : selected.values()) s.clear();
-                    if (applyRef[0] != null) applyRef[0].run();
+                    if (host != null) host.issuePage = 0;
+                    if (applyRef[0] != null) applyRef[0].accept(true);
                 });
                 activeBar.removeAttribute("hidden");
             } else {
@@ -187,9 +347,56 @@ final class IssueFilters {
         };
         applyRef[0] = apply;
 
+        searchField.addEventListener("input", evt -> {
+            if (host != null) {
+                host.issueSearchQuery = fieldValue(searchField);
+                host.issuePage = 0;
+            }
+            apply.accept(false);
+        });
+        unassignedBtn.addEventListener("click", evt -> {
+            if (host != null) {
+                host.issueUnassignedOnly = !host.issueUnassignedOnly;
+                host.issuePage = 0;
+                setChipSelected(unassignedBtn, host.issueUnassignedOnly);
+            }
+            apply.accept(true);
+        });
+        compactBtn.addEventListener("click", evt -> {
+            if (host != null) {
+                host.issueCompactView = !host.issueCompactView;
+            }
+            syncCompactClass.run();
+        });
+        selectPageBtn.addEventListener("click", evt -> {
+            List<String> selectable = new ArrayList<>();
+            boolean allSelected = true;
+            for (JSONObject iss : currentPageIssues) {
+                String st = str(iss, "status");
+                boolean finalized = "wontfix".equals(st) || "released".equals(st) || "closed".equals(st);
+                if (finalized) continue;
+                String id = str(iss, "issue_id");
+                selectable.add(id);
+                if (!checked.contains(id)) allSelected = false;
+            }
+            if (selectable.isEmpty()) return;
+            for (String id : selectable) {
+                if (allSelected) checked.remove(id);
+                else checked.add(id);
+                HTMLElement row = rows.get(id);
+                if (row != null) {
+                    elemental2.dom.Element box = row.querySelector(".issue-triage-cb");
+                    if (box != null) setChecked(box, !allSelected);
+                }
+            }
+            syncSelectPageBtn.run();
+            if (onSelectionChange != null) onSelectionChange.run();
+        });
+
         sort.addEventListener("change", e -> {
             oldestFirst = "old".equals(fieldValue(sort));
-            apply.run();
+            if (host != null) host.issuePage = 0;
+            apply.accept(true);
         });
 
         for (String group : GROUPS) {
@@ -252,6 +459,6 @@ final class IssueFilters {
                 }
             }
         }
-        apply.run();
+        apply.accept(false);
     }
 }
