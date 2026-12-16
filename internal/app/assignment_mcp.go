@@ -25,10 +25,28 @@ func (g *peerGroup) assignment(ctx context.Context) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	mode := g.svc.activeRunMode(g.runID)
+	if mode == "" {
+		if g.step == "uphill_consult" || !g.cell.RepoBacked {
+			mode = "consult"
+		} else {
+			mode = "execute"
+		}
+	}
 	result := map[string]any{
-		"case_id": c.ID, "goal": c.Goal, "details": c.Details, "request": g.request,
-		"seat": g.owner.SeatID, "session": g.session, "task_id": g.step, "workdir": dir,
-		"steering": g.svc.FormatCaseSteeringPromptForSession(c.ID, c.Zone, g.owner.SeatID, g.session),
+		"case_id":                 c.ID,
+		"goal":                    c.Goal,
+		"details":                 c.Details,
+		"request":                 g.request,
+		"seat":                    g.owner.SeatID,
+		"session":                 g.session,
+		"task_id":                 g.step,
+		"workdir":                 dir,
+		"mode":                    mode,
+		"hill_state":              string(c.State),
+		"protected_paths_allowed": c.ProtectedPathsAllowed(),
+		"protected_paths_pending": c.HasPendingProtectedPathsRequest(),
+		"steering":                g.svc.FormatCaseSteeringPromptForSession(c.ID, c.Zone, g.owner.SeatID, g.session),
 	}
 	if g.cell.RepoBacked && strings.TrimSpace(g.cell.Path) != "" {
 		result["worktree"] = g.cell.Path
@@ -46,6 +64,19 @@ func (g *peerGroup) assignment(ctx context.Context) (any, error) {
 		}
 	}
 	return result, nil
+}
+
+func (s *Service) activeRunMode(runID string) string {
+	id := strings.TrimSpace(runID)
+	if s == nil || id == "" {
+		return ""
+	}
+	s.activeRunsMu.Lock()
+	defer s.activeRunsMu.Unlock()
+	if ent, ok := s.activeRuns[id]; ok {
+		return strings.TrimSpace(ent.info.Mode)
+	}
+	return ""
 }
 
 func (g *peerGroup) replyOperator(_ context.Context, args json.RawMessage) (any, error) {
