@@ -361,3 +361,86 @@ func TestPollPendingRemoteHandoffsFallbackResumesCase(t *testing.T) {
 		t.Fatalf("expected PollPendingRemoteHandoffs to resume %s (n=1), got n=%d resumedID=%q", c.ID, n, resumedID)
 	}
 }
+
+func TestAsyncRemoteHandoffDeadlineLeavesClockSkewMargin(t *testing.T) {
+	ctx := t.Context()
+	store, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(store, nil)
+	svc.stateRoot = t.TempDir()
+	svc.WithWorkspaces(map[string]workspace.Workspace{
+		"ws-nerv": {ID: "ws-nerv", Name: "NERV", Seats: []string{"owner"}},
+	})
+	remote := &fakeAsyncRemotePeers{
+		seatsByScope: map[string][]port.RemoteSeat{
+			"ws-nerv": {{Node: "node-staging", Seat: "staging-qa", Role: "QA", Environment: "staging", Fingerprint: "fp-stg"}},
+		},
+		pollReplies: map[string]port.RemoteReply{},
+	}
+	svc.ConfigureRemotePeers(remote)
+
+	ep := zone.EndpointProfile{Name: "local", Zone: zone.Secure, ApprovedForSecure: true}
+	if err := svc.ProvisionSeat(ctx, archetype.Seat{
+		SeatID:            "owner",
+		ArchetypeID:       archetype.BackendDev,
+		Zone:              zone.Secure,
+		EndpointProfile:   "local",
+		Delegate:          "async-spy",
+		Folder:            t.TempDir(),
+		AllowedNamespaces: []string{"services/**"},
+	}, ep); err != nil {
+		t.Fatal(err)
+	}
+	del := &asyncRemoteTestDelegate{
+		consultFunc: func(callCtx context.Context, req port.ConsultRequest) (port.RunOutput, error) {
+			tool := port.CasePeerTools(callCtx)
+			args, _ := json.Marshal(map[string]any{
+				"key":      "ttl-check",
+				"node":     "node-staging",
+				"seat":     "staging-qa",
+				"request":  "verify ttl margin",
+				"expected": "ok",
+			})
+			if _, err := tool(callCtx, "request_work", args); err != nil {
+				return port.RunOutput{}, err
+			}
+			return port.RunOutput{Text: "submitted"}, nil
+		},
+	}
+	svc.WithExecutionEngine(&spyCellProvider{dir: t.TempDir()}, nil, map[string]port.DelegateAdapter{"async-spy": del})
+
+	c, err := svc.OpenCaseWithOptions(ctx, OpenCaseOptions{
+		AutoGenerateID: true,
+		WorkspaceID:    "ws-nerv",
+		Zone:           zone.Secure,
+		Goal:           "CASE-TTL-MARGIN",
+		AssignedSeat:   "owner",
+		MaxMinutes:     30,
+		MaxCostUSD:     2,
+		VerificationTarget: &caseflow.VerificationTarget{
+			ReleaseID:   "REL-TTL",
+			MilestoneID: "ms-ttl",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := time.Now()
+	if _, err := svc.SolveCaseAutonomously(ctx, AutonomousSolveRequest{CaseID: c.ID, SeatID: "owner"}); err != nil {
+		t.Fatal(err)
+	}
+	after := time.Now()
+
+	remote.mu.Lock()
+	submitted := append([]port.RemoteRequest(nil), remote.submitted...)
+	remote.mu.Unlock()
+	if len(submitted) != 1 {
+		t.Fatalf("expected 1 submitted remote request, got %d", len(submitted))
+	}
+	exp := submitted[0].Expires
+	if exp.After(after.Add(23*time.Hour)) || exp.Before(before.Add(22*time.Hour+55*time.Minute)) {
+		t.Fatalf("expected async remote handoff Expires around +23h (<= 23h for clock-skew margin), got %v (now=%v)", exp, after)
+	}
+}

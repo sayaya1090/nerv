@@ -340,7 +340,9 @@ func (g *peerGroup) tool(ctx context.Context, method string, args json.RawMessag
 		if a.Node != "" {
 			var deadline time.Time
 			if g.usesAsyncRemote() {
-				deadline = time.Now().Add(24 * time.Hour)
+				// Leave a 1h buffer below the receiver's 24h TTL cap so minor cross-host
+				// clock skew never triggers an "expires exceeds 24h limit" rejection.
+				deadline = time.Now().Add(23 * time.Hour)
 			} else {
 				deadline, _ = g.ctx.Deadline()
 				limit := time.Now().Add(23 * time.Hour)

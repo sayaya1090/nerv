@@ -161,11 +161,8 @@ func (c *Catalog) handleA2AMessageSend(w http.ResponseWriter, r *http.Request, p
 		writeNodeA2AError(w, rpcReq.ID, a2a.ErrCodeInvalidParams, "missing nerv_request metadata")
 		return
 	}
-	if !identifier.MatchString(task.ID) || !identifier.MatchString(task.Seat) ||
-		strings.TrimSpace(task.Request) == "" || strings.TrimSpace(task.Expected) == "" ||
-		len(task.Request)+len(task.Expected) > 32768 || task.Parent == "" || len(task.Parent) > 256 ||
-		task.Expires.After(time.Now().Add(24*time.Hour)) {
-		writeNodeA2AError(w, rpcReq.ID, a2a.ErrCodeInvalidParams, "invalid request")
+	if msg := validateRemoteRequest(task, time.Now()); msg != "" {
+		writeNodeA2AError(w, rpcReq.ID, a2a.ErrCodeInvalidParams, msg)
 		return
 	}
 	if !c.permitted(r.Context(), p, task) {
