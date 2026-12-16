@@ -2226,6 +2226,76 @@ func (s *Service) CaseAgentOutputsForLoaded(c *caseflow.Case, readerZone zone.Zo
 	return combined
 }
 
+// MergeCaseActiveRuns combines active runs directly on caseID with active runs on any
+// linked handoff child cases, preserving order and deduplicating by RunID.
+func MergeCaseActiveRuns(caseID string, childCaseIDs []string, runsByCase map[string][]ActiveRunInfo) []ActiveRunInfo {
+	own := runsByCase[caseID]
+	if len(childCaseIDs) == 0 {
+		return own
+	}
+	var merged []ActiveRunInfo
+	seen := make(map[string]bool, len(own)+len(childCaseIDs))
+	appendRuns := func(runs []ActiveRunInfo) {
+		for _, r := range runs {
+			if r.RunID != "" {
+				if seen[r.RunID] {
+					continue
+				}
+				seen[r.RunID] = true
+			}
+			merged = append(merged, r)
+		}
+	}
+	appendRuns(own)
+	for _, childID := range childCaseIDs {
+		if childID == "" || childID == caseID {
+			continue
+		}
+		appendRuns(runsByCase[childID])
+	}
+	return merged
+}
+
+// CaseAgentOutputsWithPeers returns recent agent turn outputs for case c merged with
+// outputs from its linked handoff child cases, deduplicated and ordered by CreatedAt.
+func (s *Service) CaseAgentOutputsWithPeers(c *caseflow.Case, children []*caseflow.Case, readerZone zone.Zone, activeRuns []ActiveRunInfo) []CaseAgentOutputEntry {
+	own := s.CaseAgentOutputsForLoaded(c, readerZone, activeRuns)
+	if len(children) == 0 {
+		return own
+	}
+	combined := make([]CaseAgentOutputEntry, 0, len(own)+len(children)*2)
+	seen := make(map[string]bool, len(own)+len(children)*2)
+	appendEntry := func(item CaseAgentOutputEntry) {
+		key := item.OutputID
+		if key == "" {
+			key = item.CaseID + ":" + item.RunID + ":" + item.CreatedAt
+		}
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		combined = append(combined, item)
+	}
+	for _, item := range own {
+		appendEntry(item)
+	}
+	for _, child := range children {
+		if child == nil || (c != nil && child.ID == c.ID) {
+			continue
+		}
+		for _, item := range s.CaseAgentOutputsForLoaded(child, readerZone, activeRuns) {
+			appendEntry(item)
+		}
+	}
+	slices.SortFunc(combined, func(a, b CaseAgentOutputEntry) int {
+		return strings.Compare(a.CreatedAt, b.CreatedAt)
+	})
+	if len(combined) > maxRecentCaseOutputs {
+		combined = combined[len(combined)-maxRecentCaseOutputs:]
+	}
+	return combined
+}
+
 // LatestDelegateOutputs returns the most recent completed/interrupted output entry per "<zone>:<delegate>"
 // visible to readerZone, loading each Case ledger at most once.
 func (s *Service) LatestDelegateOutputs(ctx context.Context, readerZone zone.Zone) map[string]CaseAgentOutputEntry {

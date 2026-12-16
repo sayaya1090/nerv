@@ -10,6 +10,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/app"
 	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
+	"github.com/sayaya1090/nerv/internal/core/workspace"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
 	"os"
@@ -119,6 +120,9 @@ func TestParallelPeerWorkReturnsToOriginalSession(t *testing.T) {
 		return port.RunOutput{Text: "검증 보고서"}, nil
 	}
 	svc.WithExecutionEngine(cells, &stepTestRunner{}, map[string]port.DelegateAdapter{"magi": adapter})
+	svc.WithWorkspaces(map[string]workspace.Workspace{
+		"ws-peer": {ID: "ws-peer", Name: "Peer WS", Repositories: []string{"billing"}, Seats: []string{"owner", "peer-b"}},
+	})
 	ep := zone.EndpointProfile{Name: "corp", Zone: zone.Secure, Harnesses: []string{"magi"}, BaseURL: "http://127.0.0.1:8080/v1", FallbackModel: "m1", ApprovedForSecure: true}
 	svc.WithEndpoints([]zone.EndpointProfile{ep})
 	for _, id := range []string{"owner", "peer-b", "peer-c"} {
@@ -222,6 +226,9 @@ func TestRemotePeerReturnsOnceToOriginalSession(t *testing.T) {
 		return port.RunOutput{Text: "verification report complete"}, nil
 	}
 	svc.WithExecutionEngine(cells, &stepTestRunner{}, map[string]port.DelegateAdapter{"magi": adapter})
+	svc.WithWorkspaces(map[string]workspace.Workspace{
+		"ws-peer": {ID: "ws-peer", Name: "Peer WS", Repositories: []string{"billing"}, Seats: []string{"owner", "peer-b"}},
+	})
 	ep := zone.EndpointProfile{Name: "corp", Zone: zone.Secure, Harnesses: []string{"magi"}, BaseURL: "http://127.0.0.1:8080/v1", FallbackModel: "m1", ApprovedForSecure: true}
 	svc.WithEndpoints([]zone.EndpointProfile{ep})
 	ctx := t.Context()
@@ -242,5 +249,190 @@ func TestRemotePeerReturnsOnceToOriginalSession(t *testing.T) {
 	jobs := app.CasePeerWork(evs)
 	if len(jobs) != 1 || jobs[0].Node != "test-lab" || jobs[0].Status != "delivered" || jobs[0].ChildCase != "" || remote.calls != 1 || calls != 2 {
 		t.Fatalf("handoff %+v calls %d/%d", jobs, remote.calls, calls)
+	}
+}
+
+func TestPeerWorkLiveProgressProjectedInDockAndParentCaseOverview(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	repo, _ := initBillingRepo(t)
+	store, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cells, err := cell.NewMultiRepoProvider(map[string]string{"billing": repo}, "billing", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := app.NewService(store, declass.New()).
+		WithHomeDir(t.TempDir()).
+		WithRepos(map[string]string{"billing": repo}).
+		WithEndpointAuthAvailability(func(zone.EndpointProfile) bool { return true })
+
+	peerStreaming := make(chan struct{})
+	releasePeer := make(chan struct{})
+	ownerCalls := 0
+	adapter := &peerTestDelegate{multiSeatStepFakeDelegate: multiSeatStepFakeDelegate{delegate: "magi"}}
+	adapter.run = func(runCtx context.Context, r port.ExecuteRequest) (port.RunOutput, error) {
+		if r.Task.Seat == "peer-b" {
+			if r.OnOutput != nil {
+				r.OnOutput("[tool] read_file main.go\n분석 진행 중입니다")
+			}
+			close(peerStreaming)
+			select {
+			case <-releasePeer:
+			case <-runCtx.Done():
+				return port.RunOutput{}, runCtx.Err()
+			}
+			return port.RunOutput{Text: "핸드오프 최종 완료 결과", TokensUsed: 120, DurationMS: 30}, nil
+		}
+		ownerCalls++
+		if ownerCalls == 1 {
+			tool := port.CasePeerTools(runCtx)
+			args, _ := json.Marshal(map[string]string{
+				"key":      "check-main",
+				"seat":     "peer-b",
+				"request":  "main.go 점검",
+				"expected": "점검 결과 요약",
+			})
+			if _, err := tool(runCtx, "request_work", args); err != nil {
+				return port.RunOutput{}, err
+			}
+		}
+		return port.RunOutput{Text: "부모 케이스 완료", TokensUsed: 80, DurationMS: 20}, nil
+	}
+	svc.WithExecutionEngine(cells, &stepTestRunner{}, map[string]port.DelegateAdapter{"magi": adapter})
+	svc.WithWorkspaces(map[string]workspace.Workspace{
+		"ws-peer": {ID: "ws-peer", Name: "Peer WS", Repositories: []string{"billing"}, Seats: []string{"owner", "peer-b"}},
+	})
+	ep := zone.EndpointProfile{Name: "corp", Zone: zone.Secure, Harnesses: []string{"magi"}, BaseURL: "http://127.0.0.1:8080/v1", FallbackModel: "m1", ApprovedForSecure: true}
+	svc.WithEndpoints([]zone.EndpointProfile{ep})
+	for _, seatID := range []string{"owner", "peer-b"} {
+		if err := svc.ProvisionSeat(ctx, archetype.Seat{
+			SeatID: seatID, ArchetypeID: archetype.CodeReadWrite, Zone: zone.Secure,
+			RepoID: "billing", Delegate: "magi", EndpointProfile: "corp", Model: "m1",
+			AllowedNamespaces: []string{"services/**"},
+		}, ep); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c, err := svc.OpenCaseWithOptions(ctx, app.OpenCaseOptions{
+		ID: "CASE-PEER-LIVE", WorkspaceID: "ws-peer", Goal: "핸드오프 실시간 표시 검증",
+		AssignedSeat: "owner", AssignedSession: "owner-session", Zone: zone.Secure,
+		MaxMinutes: 3, MaxCostUSD: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	solveErrCh := make(chan error, 1)
+	go func() {
+		_, sErr := svc.SolveCaseAutonomously(ctx, app.AutonomousSolveRequest{CaseID: c.ID})
+		solveErrCh <- sErr
+	}()
+
+	select {
+	case <-peerStreaming:
+	case sErr := <-solveErrCh:
+		t.Fatalf("solve exited before peer started streaming: %v", sErr)
+	case <-ctx.Done():
+		t.Fatal("timed out waiting for peer live stream")
+	}
+
+	// 1. Active peer run must carry WorkspaceID and live output.
+	activeRuns := svc.ListActiveRuns(zone.Secure)
+	var peerRun *app.ActiveRunInfo
+	for i := range activeRuns {
+		if activeRuns[i].Mode == "peer" && activeRuns[i].SeatID == "peer-b" {
+			peerRun = &activeRuns[i]
+			break
+		}
+	}
+	if peerRun == nil {
+		t.Fatalf("expected active peer run for peer-b, got %+v", activeRuns)
+	}
+	if peerRun.WorkspaceID != "ws-peer" {
+		t.Fatalf("expected peer active run WorkspaceID=ws-peer, got %q", peerRun.WorkspaceID)
+	}
+	if !strings.Contains(peerRun.LatestOutput, "[tool] read_file main.go") {
+		t.Fatalf("expected peer active run live output, got %q", peerRun.LatestOutput)
+	}
+
+	// 2. Dock projection (ListSeatInquiries) must merge live peer output while status == "running".
+	inqs, err := svc.ListSeatInquiries(ctx, zone.Secure)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var foundLiveDock bool
+	for _, inq := range inqs["peer-b"] {
+		if inq.Status == "running" && strings.Contains(inq.Answer, "[tool] read_file main.go") {
+			foundLiveDock = true
+			if inq.Delegate != "magi" {
+				t.Fatalf("expected merged delegate=magi on running peer inquiry, got %+v", inq)
+			}
+			break
+		}
+	}
+	if !foundLiveDock {
+		t.Fatalf("expected Dock inquiry for peer-b to include live peer output while running, got %+v", inqs["peer-b"])
+	}
+
+	// 3. Parent case active_runs aggregation (MergeCaseActiveRuns) must include the running child peer run.
+	evs, err := store.ReadCase(ctx, c.ID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var childIDs []string
+	for _, pw := range app.CasePeerWork(evs) {
+		if pw.ChildCase != "" {
+			childIDs = append(childIDs, pw.ChildCase)
+		}
+	}
+	runsByCase := make(map[string][]app.ActiveRunInfo)
+	for _, ar := range activeRuns {
+		runsByCase[ar.CaseID] = append(runsByCase[ar.CaseID], ar)
+	}
+	parentRuns := app.MergeCaseActiveRuns(c.ID, childIDs, runsByCase)
+	var foundParentLivePeer bool
+	for _, ar := range parentRuns {
+		if ar.Mode == "peer" && ar.SeatID == "peer-b" && strings.Contains(ar.LatestOutput, "[tool] read_file main.go") {
+			foundParentLivePeer = true
+			break
+		}
+	}
+	if !foundParentLivePeer {
+		t.Fatalf("expected parent case merged active_runs to include live peer run, got %+v", parentRuns)
+	}
+
+	// Release peer and wait for autonomous solve completion.
+	close(releasePeer)
+	if sErr := <-solveErrCh; sErr != nil {
+		t.Fatalf("SolveCaseAutonomously failed: %v", sErr)
+	}
+
+	// 4. After completion, CaseAgentOutputsWithPeers for parent must include peer-b's completed output.
+	parentLoaded, err := svc.LoadCase(ctx, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var childCases []*caseflow.Case
+	for _, cid := range childIDs {
+		ch, chErr := svc.LoadCase(ctx, cid)
+		if chErr != nil {
+			t.Fatal(chErr)
+		}
+		childCases = append(childCases, ch)
+	}
+	ovOutputs := svc.CaseAgentOutputsWithPeers(parentLoaded, childCases, zone.Secure, nil)
+	var foundPeerCompleted bool
+	for _, ro := range ovOutputs {
+		if ro.Mode == "peer" && ro.SeatID == "peer-b" && strings.Contains(ro.Excerpt, "핸드오프 최종 완료 결과") {
+			foundPeerCompleted = true
+			break
+		}
+	}
+	if !foundPeerCompleted {
+		t.Fatalf("expected parent case outputs with peers to include completed peer output, got %+v", ovOutputs)
 	}
 }

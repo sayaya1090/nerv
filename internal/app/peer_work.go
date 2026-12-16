@@ -747,7 +747,7 @@ func (g *peerGroup) runPeer(st archetype.Seat, p PeerWork) peerResult {
 			if claimedSteer != "" {
 				turnPrompt += "\n\n" + claimedSteer
 			}
-			runCtx, finish := s.registerActiveRun(ctx, ActiveRunInfo{RunID: turnRunID, CaseID: c.ID, TaskID: p.ID, SeatID: st.SeatID, SessionID: p.ToSession, Delegate: st.Delegate, Zone: c.Zone, Mode: "peer", RequestSummary: p.Request, RequestPrompt: turnPrompt})
+			runCtx, finish := s.registerActiveRun(ctx, ActiveRunInfo{WorkspaceID: firstNonEmptyStr(c.WorkspaceID, g.c.WorkspaceID), RunID: turnRunID, CaseID: c.ID, TaskID: p.ID, SeatID: st.SeatID, SessionID: p.ToSession, Delegate: st.Delegate, Zone: c.Zone, Mode: "peer", RequestSummary: p.Request, RequestPrompt: turnPrompt})
 			outFn := func(chunk string) {
 				s.UpdateActiveRunOutput(turnRunID, chunk)
 				todoMu.Lock()

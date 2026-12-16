@@ -2271,7 +2271,41 @@ func (s *Service) SeatInquiriesForRuns(ctx context.Context, readerZone zone.Zone
 				if p.Node != "" {
 					source = p.Node + "/" + p.To
 				} else {
-					appendCaseTurn(SeatInquiry{WorkspaceID: c.WorkspaceID, CaseID: firstNonEmptyStr(p.ChildCase, id), InquiryID: p.ID, RunID: p.ID, AskedAt: p.UpdatedAt, Zone: c.Zone, SeatID: p.To, SessionID: p.ToSession, Question: p.Request + "\n" + p.Expected, Answer: p.Result, Status: p.Status})
+					inq := SeatInquiry{
+						WorkspaceID: c.WorkspaceID,
+						CaseID:      firstNonEmptyStr(p.ChildCase, id),
+						InquiryID:   p.ID,
+						RunID:       p.ID,
+						AskedAt:     p.UpdatedAt,
+						Zone:        c.Zone,
+						SeatID:      p.To,
+						SessionID:   p.ToSession,
+						Question:    p.Request + "\n" + p.Expected,
+						Answer:      p.Result,
+						Status:      p.Status,
+					}
+					if p.Status == "running" {
+						if ar, ok := activePeerRunFor(active, p.ID); ok {
+							inq.RunID = ar.RunID
+							inq.Delegate = firstNonEmptyStr(ar.Delegate, inq.Delegate)
+							inq.CacheUsage = ar.CacheUsage
+							live := firstNonEmptyStr(ar.LatestOutput, ar.OutputHeadline)
+							if note := strings.TrimSpace(ar.CompactionNote); note != "" {
+								if live != "" {
+									live += "\n" + note
+								} else {
+									live = note
+								}
+							}
+							if live != "" {
+								inq.Answer = live
+							}
+							if inq.AskedAt == "" {
+								inq.AskedAt = ar.StartedAt
+							}
+						}
+					}
+					appendCaseTurn(inq)
 				}
 				if p.Status == "delivering" || p.Status == "delivered" {
 					appendCaseTurn(SeatInquiry{WorkspaceID: c.WorkspaceID, CaseID: id, InquiryID: p.ID + "-reply", RunID: p.ID + "-reply", AskedAt: p.UpdatedAt, Zone: c.Zone, SeatID: p.From, SessionID: p.FromSession, Question: source + " → " + p.From, Answer: p.Result, Status: p.Status})
@@ -2303,6 +2337,25 @@ func (s *Service) SeatInquiriesForRuns(ctx context.Context, readerZone zone.Zone
 		})
 	}
 	return out, nil
+}
+
+func activePeerRunFor(active []ActiveRunInfo, peerID string) (ActiveRunInfo, bool) {
+	var best ActiveRunInfo
+	found := false
+	prefix := peerID + "-n"
+	for _, r := range active {
+		if r.Mode != "peer" {
+			continue
+		}
+		if r.RunID != peerID && r.TaskID != peerID && !strings.HasPrefix(r.RunID, prefix) {
+			continue
+		}
+		if !found || r.StartedAt >= best.StartedAt {
+			best = r
+			found = true
+		}
+	}
+	return best, found
 }
 
 func sanitizeSeatFilename(seatID string) string {
