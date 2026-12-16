@@ -179,9 +179,7 @@ final class IssueFilters {
             int selectableOnPage = 0;
             int selectedOnPage = 0;
             for (JSONObject iss : currentPageIssues) {
-                String st = str(iss, "status");
-                boolean finalized = "wontfix".equals(st) || "released".equals(st) || "closed".equals(st);
-                if (finalized) continue;
+                if (IssueTriagePanel.isFinalizedIssueStatus(iss)) continue;
                 selectableOnPage++;
                 if (checked.contains(str(iss, "issue_id"))) selectedOnPage++;
             }
@@ -386,9 +384,7 @@ final class IssueFilters {
             List<String> selectable = new ArrayList<>();
             boolean allSelected = true;
             for (JSONObject iss : currentPageIssues) {
-                String st = str(iss, "status");
-                boolean finalized = "wontfix".equals(st) || "released".equals(st) || "closed".equals(st);
-                if (finalized) continue;
+                if (IssueTriagePanel.isFinalizedIssueStatus(iss)) continue;
                 String id = str(iss, "issue_id");
                 selectable.add(id);
                 if (!checked.contains(id)) allSelected = false;
