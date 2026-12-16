@@ -1409,24 +1409,38 @@ func RefreshMagiAntigravityOAuth(ctx context.Context, sandboxHome string, readOn
 		AuthMode:          zone.AuthModeGeminiOAuth,
 		ApprovedForSecure: true,
 	}
-	accessTok, _, err := stageEphemeralAntigravityOAuthWithMode(ctx, sandboxHome, agyEP, false, readOnly, nil)
-	if err != nil {
-		accessTok, _, err = stageEphemeralAntigravityOAuthWithMode(ctx, sandboxHome, agyEP, false, readOnly, nil)
+	accessTok, _, err := defaultAgyOAuth.stage(ctx, sandboxHome, agyEP, false, readOnly, true, nil)
+	if err != nil && !isNonRetryableAntigravityOAuthError(err) {
+		accessTok, _, err = defaultAgyOAuth.stage(ctx, sandboxHome, agyEP, false, readOnly, false, nil)
 	}
 	return accessTok, err
 }
 
 // StageMagiAntigravityWrapper stages a short-lived CloudCode OAuth token and a sandbox-friendly `agy` wrapper
 // script on `PATH` inside `sandboxHome` when a `magi` Seat explicitly selects the `antigravity` provider plugin.
+// It fails closed and returns an error whenever required OAuth credentials or the wrapper cannot be staged.
 func StageMagiAntigravityWrapper(
 	ctx context.Context,
 	sandboxHome string,
 	readOnly, outerOSSandboxActive bool,
 	childEnv []string,
-) (adjustedEnv []string, extraRedactSecret string) {
+) (adjustedEnv []string, extraRedactSecret string, err error) {
+	return stageMagiAntigravityWrapperWithCoordinator(ctx, defaultAgyOAuth, sandboxHome, readOnly, outerOSSandboxActive, childEnv)
+}
+
+func stageMagiAntigravityWrapperWithCoordinator(
+	ctx context.Context,
+	coord *antigravityOAuthCoordinator,
+	sandboxHome string,
+	readOnly, outerOSSandboxActive bool,
+	childEnv []string,
+) (adjustedEnv []string, extraRedactSecret string, err error) {
 	adjustedEnv = slices.Clone(childEnv)
 	if strings.TrimSpace(sandboxHome) == "" {
-		return adjustedEnv, ""
+		return nil, "", fmt.Errorf("stage antigravity oauth for magi: sandboxHome is required")
+	}
+	if coord == nil {
+		coord = defaultAgyOAuth
 	}
 	agyEP := zone.EndpointProfile{
 		Name:              "native-gemini-oauth",
@@ -1435,14 +1449,13 @@ func StageMagiAntigravityWrapper(
 		AuthMode:          zone.AuthModeGeminiOAuth,
 		ApprovedForSecure: true,
 	}
-	accessTok, settingsPath, err := stageEphemeralAntigravityOAuthWithMode(ctx, sandboxHome, agyEP, false, readOnly, nil)
-	if err != nil {
-		// Retry once in case a concurrent scrub or transient keychain busy state raced with startup.
-		accessTok, settingsPath, err = stageEphemeralAntigravityOAuthWithMode(ctx, sandboxHome, agyEP, false, readOnly, nil)
+	accessTok, settingsPath, stErr := coord.stage(ctx, sandboxHome, agyEP, false, readOnly, false, nil)
+	if stErr != nil && !isNonRetryableAntigravityOAuthError(stErr) {
+		// Retry once ONLY on transient staging errors (never on denied/cancelled/timeout/not-found/expired).
+		accessTok, settingsPath, stErr = coord.stage(ctx, sandboxHome, agyEP, false, readOnly, false, nil)
 	}
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "warn: stage antigravity oauth for magi (%s): %v\n", sandboxHome, err)
-		return adjustedEnv, ""
+	if stErr != nil {
+		return nil, "", fmt.Errorf("stage antigravity oauth for magi: %w", stErr)
 	}
 	adjustedEnv = stripAgyGatewayEnvVars(adjustedEnv)
 	realAgy := ""
@@ -1458,11 +1471,11 @@ func StageMagiAntigravityWrapper(
 		}
 	}
 	if realAgy == "" {
-		return adjustedEnv, accessTok
+		return nil, accessTok, fmt.Errorf("stage antigravity wrapper for magi: agy binary not found on PATH")
 	}
 	binDir := filepath.Join(sandboxHome, ".magi-bin")
-	if os.MkdirAll(binDir, 0o700) != nil {
-		return adjustedEnv, accessTok
+	if mkErr := os.MkdirAll(binDir, 0o700); mkErr != nil {
+		return nil, accessTok, fmt.Errorf("stage antigravity wrapper dir: %w", mkErr)
 	}
 	stripSandbox := "0"
 	if outerOSSandboxActive && runtime.GOOS == "darwin" {
@@ -1498,8 +1511,8 @@ if [ "$NEEDS_SETTINGS" = "1" ] && [ -n "$SETTINGS" ]; then
 fi
 exec "$REAL_AGY" "$@"
 `, realAgy, settingsPath, stripSandbox)
-	if os.WriteFile(filepath.Join(binDir, "agy"), []byte(script), 0o700) != nil {
-		return adjustedEnv, accessTok
+	if wErr := os.WriteFile(filepath.Join(binDir, "agy"), []byte(script), 0o700); wErr != nil {
+		return nil, accessTok, fmt.Errorf("write antigravity wrapper script: %w", wErr)
 	}
 	replacedPath := false
 	for i, kv := range adjustedEnv {
@@ -1512,7 +1525,7 @@ exec "$REAL_AGY" "$@"
 	if !replacedPath {
 		adjustedEnv = append(adjustedEnv, "PATH="+binDir)
 	}
-	return adjustedEnv, accessTok
+	return adjustedEnv, accessTok, nil
 }
 
 // InjectNativeResumeArg attaches the native resume flag (`--conversation` for `agy`, `-session` for `magi`)
