@@ -42,6 +42,7 @@ type PeerWork struct {
 	Request           string `json:"request"`
 	Expected          string `json:"expected"`
 	Status            string        `json:"status"`
+	ResumePending     bool          `json:"resume_pending,omitempty"`
 	Protocol          string        `json:"protocol,omitempty"`
 	A2AState          a2a.TaskState `json:"a2a_state,omitempty"`
 	Result            string        `json:"result,omitempty"`
@@ -1176,6 +1177,7 @@ func (s *Service) HandleRemoteHandoffReply(ctx context.Context, reply port.Remot
 		}
 		next := *current
 		next.Status = "returned"
+		next.ResumePending = !c.Aborted && c.State != caseflow.Closed && c.State != caseflow.Verified
 		next.Failed = reply.Failed || reply.Status != "returned"
 		resText := strings.TrimSpace(reply.Result)
 		if resText == "" && next.Failed {
@@ -1338,6 +1340,7 @@ func (s *Service) recordFailedRemoteResume(caseID, seatID, sessID string, err er
 	if permanent || attempts >= remoteResumeMaxAttempts {
 		delete(s.pendingRemoteResumes, caseID)
 		s.peerMu.Unlock()
+		_ = s.clearRemoteResumePendingInLedger(context.Background(), caseID)
 		s.escalateRemoteResumeFailure(context.Background(), caseID, seatID, sessID, attempts, err, permanent)
 		return
 	}
@@ -1362,67 +1365,154 @@ func (s *Service) clearPendingRemoteResume(caseID string) {
 	delete(s.pendingRemoteResumes, caseID)
 }
 
+func (s *Service) clearRemoteResumePendingInLedger(ctx context.Context, caseID string) error {
+	if s.store == nil || strings.TrimSpace(caseID) == "" {
+		return nil
+	}
+	for {
+		events, err := s.store.ReadCase(ctx, caseID, 0)
+		if err != nil {
+			return err
+		}
+		var pending []PeerWork
+		for _, pw := range CasePeerWork(events) {
+			if pw.Node != "" && pw.Status == "returned" && pw.ResumePending {
+				pending = append(pending, pw)
+			}
+		}
+		if len(pending) == 0 {
+			return nil
+		}
+		var lastSeq int64
+		var caseZone zone.Zone
+		if len(events) > 0 {
+			lastSeq = events[len(events)-1].Seq
+			caseZone = events[0].Zone
+		}
+		pw := pending[0]
+		pw.ResumePending = false
+		pw.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+		raw, err := json.Marshal(pw)
+		if err != nil {
+			return err
+		}
+		ev := ledger.Event{
+			Type:   ledger.PeerWorkUpdated,
+			CaseID: caseID,
+			Zone:   caseZone,
+			Actor:  ledger.Actor{Kind: "coordinator", ID: "nerv"},
+			Data:   raw,
+		}
+		if err := s.appendCaseIfSeq(ctx, caseID, lastSeq, ev); err != nil {
+			if errors.Is(err, port.ErrLedgerSeqConflict) && ctx.Err() == nil {
+				continue
+			}
+			return err
+		}
+		if len(pending) == 1 {
+			return nil
+		}
+	}
+}
+
 func (s *Service) retryPendingRemoteResumes(ctx context.Context) int {
 	if s.store == nil {
 		return 0
 	}
+	candidates := make(map[string]pendingRemoteResume)
+	skippedInMem := make(map[string]bool)
+	var order []string
+
 	s.peerMu.Lock()
-	if len(s.pendingRemoteResumes) == 0 {
-		s.peerMu.Unlock()
-		return 0
-	}
 	now := s.remoteResumeNowLocked()
-	due := make([]pendingRemoteResume, 0, len(s.pendingRemoteResumes))
 	for cid, ent := range s.pendingRemoteResumes {
-		if ent.inFlight {
+		skippedInMem[cid] = true
+		if s.remoteResumeInFlight[cid] {
 			continue
 		}
 		if !ent.nextRetryAt.IsZero() && now.Before(ent.nextRetryAt) {
 			continue
 		}
-		// Keep the entry in pendingRemoteResumes (marked inFlight) so attempts are preserved if retry fails again.
-		ent.inFlight = true
-		s.pendingRemoteResumes[cid] = ent
-		due = append(due, ent)
+		candidates[cid] = ent
+		order = append(order, cid)
 	}
 	s.peerMu.Unlock()
 
-	retried := 0
-	for _, ent := range due {
-		if ctx.Err() != nil {
-			s.peerMu.Lock()
-			if cur, ok := s.pendingRemoteResumes[ent.caseID]; ok && cur.inFlight {
-				cur.inFlight = false
-				s.pendingRemoteResumes[ent.caseID] = cur
+	// Recover durable resume_pending handoffs from the case ledger so server restarts
+	// never lose post-reply auto-resume retries.
+	if caseIDs, err := s.store.ListCases(ctx); err == nil {
+		for _, cid := range caseIDs {
+			if ctx.Err() != nil {
+				break
 			}
+			if skippedInMem[cid] {
+				continue
+			}
+			s.peerMu.Lock()
+			inFlight := s.remoteResumeInFlight[cid]
 			s.peerMu.Unlock()
-			continue
+			if inFlight {
+				continue
+			}
+			events, err := s.store.ReadCase(ctx, cid, 0)
+			if err != nil {
+				continue
+			}
+			var pendingPW *PeerWork
+			for _, pw := range CasePeerWork(events) {
+				if pw.Node != "" && pw.Status == "returned" && pw.ResumePending {
+					cp := pw
+					pendingPW = &cp
+				}
+			}
+			if pendingPW != nil {
+				candidates[cid] = pendingRemoteResume{
+					caseID:    cid,
+					seatID:    pendingPW.From,
+					sessionID: pendingPW.FromSession,
+				}
+				order = append(order, cid)
+			}
 		}
+	}
+
+	retried := 0
+	for _, cid := range order {
+		if ctx.Err() != nil {
+			break
+		}
+		ent := candidates[cid]
 		c, err := s.LoadCase(ctx, ent.caseID)
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) {
 				s.clearPendingRemoteResume(ent.caseID)
-			} else {
-				s.recordFailedRemoteResume(ent.caseID, ent.seatID, ent.sessionID, err)
 			}
+			// Transient lookup errors preserve pendingRemoteResumes and ledger resume_pending for the next poll.
 			continue
 		}
-		if c == nil || c.Aborted || c.State == caseflow.Closed || c.State == caseflow.Verified || hasUnresolvedBlockingDecision(c) {
+		if c == nil {
+			continue
+		}
+		if c.Aborted || c.State == caseflow.Closed || c.State == caseflow.Verified || hasUnresolvedBlockingDecision(c) {
 			s.clearPendingRemoteResume(ent.caseID)
+			_ = s.clearRemoteResumePendingInLedger(ctx, ent.caseID)
 			continue
 		}
-		s.resumeCaseAfterRemoteReply(c, PeerWork{From: ent.seatID, FromSession: ent.sessionID})
-		retried++
+		if s.resumeCaseAfterRemoteReply(c, PeerWork{From: ent.seatID, FromSession: ent.sessionID}) {
+			retried++
+		}
 	}
 	return retried
 }
 
-func (s *Service) resumeCaseAfterRemoteReply(c *caseflow.Case, pw PeerWork) {
-	if c == nil || c.Aborted || c.State == caseflow.Closed || c.State == caseflow.Verified {
-		if c != nil {
-			s.clearPendingRemoteResume(c.ID)
-		}
-		return
+func (s *Service) resumeCaseAfterRemoteReply(c *caseflow.Case, pw PeerWork) bool {
+	if c == nil {
+		return false
+	}
+	if c.Aborted || c.State == caseflow.Closed || c.State == caseflow.Verified {
+		s.clearPendingRemoteResume(c.ID)
+		_ = s.clearRemoteResumePendingInLedger(context.Background(), c.ID)
+		return false
 	}
 	seatID := strings.TrimSpace(pw.From)
 	if seatID == "" {
@@ -1432,31 +1522,53 @@ func (s *Service) resumeCaseAfterRemoteReply(c *caseflow.Case, pw PeerWork) {
 	if sessID == "" {
 		sessID = strings.TrimSpace(c.AssignedSession)
 	}
-	s.peerMu.Lock()
-	cb := s.remoteResumeFn
-	s.peerMu.Unlock()
-	if cb != nil {
-		cb(c.ID, seatID, sessID)
-		// Clear only if callback did not record a new failure (which sets inFlight=false).
-		s.peerMu.Lock()
-		if cur, ok := s.pendingRemoteResumes[c.ID]; ok && cur.inFlight {
-			delete(s.pendingRemoteResumes, c.ID)
-		}
-		s.peerMu.Unlock()
-		return
-	}
-	if seatID == "" || len(s.delegates) == 0 {
-		s.peerMu.Lock()
-		if cur, ok := s.pendingRemoteResumes[c.ID]; ok && cur.inFlight {
-			cur.inFlight = false
-			s.pendingRemoteResumes[c.ID] = cur
-		}
-		s.peerMu.Unlock()
-		return
-	}
 	caseID := c.ID
 	caseZone := c.Zone
+
+	s.peerMu.Lock()
+	if s.remoteResumeInFlight[caseID] {
+		s.peerMu.Unlock()
+		return false
+	}
+	cb := s.remoteResumeFn
+	if cb == nil && (seatID == "" || len(s.delegates) == 0) {
+		s.peerMu.Unlock()
+		return false
+	}
+	if s.remoteResumeInFlight == nil {
+		s.remoteResumeInFlight = make(map[string]bool)
+	}
+	// Keep pendingRemoteResumes[caseID] intact while in-flight so retry failures preserve prev.attempts.
+	s.remoteResumeInFlight[caseID] = true
+	prevAttempts := s.pendingRemoteResumes[caseID].attempts
+	s.peerMu.Unlock()
+
+	if cb != nil {
+		defer func() {
+			s.peerMu.Lock()
+			delete(s.remoteResumeInFlight, caseID)
+			s.peerMu.Unlock()
+		}()
+		cb(caseID, seatID, sessID)
+		s.peerMu.Lock()
+		cur, stillPending := s.pendingRemoteResumes[caseID]
+		failedDuringCallback := stillPending && cur.attempts > prevAttempts
+		if !failedDuringCallback {
+			delete(s.pendingRemoteResumes, caseID)
+		}
+		s.peerMu.Unlock()
+		if !failedDuringCallback {
+			_ = s.clearRemoteResumePendingInLedger(context.Background(), caseID)
+		}
+		return true
+	}
+
 	go func() {
+		defer func() {
+			s.peerMu.Lock()
+			delete(s.remoteResumeInFlight, caseID)
+			s.peerMu.Unlock()
+		}()
 		runCtx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 		defer cancel()
 		if _, err := s.SolveCaseAutonomously(runCtx, AutonomousSolveRequest{
@@ -1482,7 +1594,9 @@ func (s *Service) resumeCaseAfterRemoteReply(c *caseflow.Case, pw PeerWork) {
 			return
 		}
 		s.clearPendingRemoteResume(caseID)
+		_ = s.clearRemoteResumePendingInLedger(context.Background(), caseID)
 	}()
+	return true
 }
 
 // PollPendingRemoteHandoffs performs a lightweight, lock-free scan of cases with

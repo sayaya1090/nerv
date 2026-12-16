@@ -630,4 +630,153 @@ func TestOpenCodeACPSteerInFlightExtensionAndFallback(t *testing.T) {
 			t.Fatalf("turn failed: %v", err)
 		}
 	})
+
+	t.Run("unconfirmed_on_null_empty_or_malformed_result", func(t *testing.T) {
+		clientR, serverW := io.Pipe()
+		serverR, clientW := io.Pipe()
+		defer clientR.Close()
+		defer serverW.Close()
+		defer serverR.Close()
+		defer clientW.Close()
+
+		type steerCase struct {
+			name    string
+			result  any
+			wantErr error
+		}
+		cases := []steerCase{
+			{name: "null_result", result: nil, wantErr: port.ErrInFlightSteerUnconfirmed},
+			{name: "empty_object", result: map[string]any{}, wantErr: port.ErrInFlightSteerUnconfirmed},
+			{name: "empty_outcome", result: map[string]any{"outcome": ""}, wantErr: port.ErrInFlightSteerUnconfirmed},
+			{name: "string_result", result: "injected", wantErr: port.ErrInFlightSteerUnconfirmed},
+			{name: "array_result", result: []string{"injected"}, wantErr: port.ErrInFlightSteerUnconfirmed},
+			{name: "non_string_outcome", result: map[string]any{"outcome": 123}, wantErr: port.ErrInFlightSteerUnconfirmed},
+			{name: "explicit_rejected", result: map[string]any{"outcome": "promptRequired", "reason": "noRunningTurn"}, wantErr: port.ErrInFlightSteerRejected},
+			{name: "explicit_injected", result: map[string]any{"outcome": "injected"}, wantErr: nil},
+		}
+
+		initialSeen := make(chan json.RawMessage, 1)
+		go func() {
+			sc := bufio.NewScanner(serverR)
+			enc := json.NewEncoder(serverW)
+			idx := 0
+			for sc.Scan() {
+				var req struct {
+					ID     json.RawMessage `json:"id"`
+					Method string          `json:"method"`
+				}
+				if err := json.Unmarshal(sc.Bytes(), &req); err != nil {
+					return
+				}
+				switch req.Method {
+				case "initialize":
+					_ = enc.Encode(map[string]any{
+						"jsonrpc": "2.0",
+						"id":      req.ID,
+						"result": map[string]any{
+							"protocolVersion": 1,
+							"_meta":           map[string]any{"steering": map[string]any{"supported": true}},
+						},
+					})
+				case "session/new":
+					_ = enc.Encode(map[string]any{
+						"jsonrpc": "2.0",
+						"id":      req.ID,
+						"result":  map[string]any{"sessionId": "sess-oc-strict"},
+					})
+				case "session/prompt":
+					initialSeen <- req.ID
+				case "_session/steering":
+					res := cases[idx].result
+					idx++
+					_ = enc.Encode(map[string]any{
+						"jsonrpc": "2.0",
+						"id":      req.ID,
+						"result":  res,
+					})
+				}
+			}
+		}()
+
+		framesCh := make(chan rpcMessage, 16)
+		rpc := &nativeRPC{input: json.NewEncoder(clientW), frames: framesCh}
+		go func() {
+			defer close(framesCh)
+			sc := bufio.NewScanner(clientR)
+			for sc.Scan() {
+				var m rpcMessage
+				if json.Unmarshal(sc.Bytes(), &m) == nil {
+					framesCh <- m
+				}
+			}
+		}()
+
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		sessID, err := rpc.acpSession(ctx, t.TempDir(), "", false, nil, &peerMCP{})
+		if err != nil || sessID != "sess-oc-strict" || !rpc.acpSteering {
+			t.Fatalf("acpSession failed: sess=%q acpSteering=%v err=%v", sessID, rpc.acpSteering, err)
+		}
+
+		d := &CLIDelegate{
+			cfg:   Config{Harness: "opencode", InterruptGrace: time.Second},
+			procs: make(map[string]*activeProc),
+		}
+		done := make(chan struct{})
+		steerCh := make(chan steerRequest, 16)
+		runID := "run-opencode-strict-1"
+		d.procs[runID] = &activeProc{
+			done: done,
+			steer: func(sctx context.Context, directive string) error {
+				reply := make(chan error, 1)
+				select {
+				case steerCh <- steerRequest{directive: directive, reply: reply}:
+				case <-done:
+					return port.ErrInFlightSteerRejected
+				case <-sctx.Done():
+					return sctx.Err()
+				}
+				select {
+				case err := <-reply:
+					return err
+				case <-done:
+					return port.ErrInFlightSteerRejected
+				case <-sctx.Done():
+					return sctx.Err()
+				}
+			},
+		}
+
+		turnErr := make(chan error, 1)
+		go func() {
+			_, err := rpc.turn(ctx, ctx, "opencode", sessID, nil, residentTurn{
+				id:      runID,
+				prompt:  "initial task",
+				steerCh: steerCh,
+			}, nil)
+			close(done)
+			turnErr <- err
+		}()
+
+		initialID := <-initialSeen
+		for _, tc := range cases {
+			err := d.SteerInFlight(ctx, runID, tc.name)
+			if tc.wantErr == nil {
+				if err != nil {
+					t.Fatalf("%s: expected nil error, got %v", tc.name, err)
+				}
+			} else if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("%s: expected %v, got %v", tc.name, tc.wantErr, err)
+			}
+		}
+
+		_ = json.NewEncoder(serverW).Encode(map[string]any{
+			"jsonrpc": "2.0",
+			"id":      initialID,
+			"result":  map[string]any{"stopReason": "end_turn"},
+		})
+		if err := <-turnErr; err != nil {
+			t.Fatalf("turn failed: %v", err)
+		}
+	})
 }

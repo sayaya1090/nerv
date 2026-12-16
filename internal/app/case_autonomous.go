@@ -63,6 +63,7 @@ type AutonomousSolveResult struct {
 	Output             string             `json:"output"`
 	MergeCommitSHA     string             `json:"merge_commit_sha,omitempty"`
 	PullRequestURL     string             `json:"pull_request_url,omitempty"`
+	IssueSyncError     string             `json:"issue_sync_error,omitempty"`
 	ResultingHillState caseflow.HillState `json:"resulting_hill_state"`
 	Steps              []CaseStep         `json:"steps,omitempty"`
 }
@@ -1582,7 +1583,7 @@ func (s *Service) solveConsultation(ctx context.Context, c *caseflow.Case, seat 
 			return AutonomousSolveResult{}, err
 		}
 		if next == caseflow.Verified {
-			s.markLinkedIssuesVerified(ctx, c.ID, "")
+			result.IssueSyncError = s.syncLinkedIssuesAfterCaseVerified(ctx, c, seat.SeatID, session, "")
 		}
 		result.ResultingHillState = next
 		return result, nil

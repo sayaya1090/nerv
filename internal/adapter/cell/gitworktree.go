@@ -832,6 +832,32 @@ func (p *GitWorktreeProvider) PushWorkBranch(ctx context.Context, c port.Cell, r
 	return nil
 }
 
+// IsAncestor reports whether ancestorSHA is an ancestor of (or equal to) descendantSHA in the repository.
+// Exit code 1 from `git merge-base --is-ancestor` returns (false, nil); other git errors are returned.
+func (p *GitWorktreeProvider) IsAncestor(ctx context.Context, _ string, ancestorSHA, descendantSHA string) (bool, error) {
+	anc := strings.TrimSpace(ancestorSHA)
+	desc := strings.TrimSpace(descendantSHA)
+	if anc == "" || desc == "" {
+		return false, nil
+	}
+	if anc == desc {
+		return true, nil
+	}
+	cmd := exec.CommandContext(ctx, "git", "merge-base", "--is-ancestor", anc, desc)
+	cmd.Dir = p.repoRoot
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	if err == nil {
+		return true, nil
+	}
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
+		return false, nil
+	}
+	return false, fmt.Errorf("git merge-base --is-ancestor %s %s: %w (%s)", anc, desc, err, strings.TrimSpace(stderr.String()))
+}
+
 // Cleanup removes an ephemeral cell worktree (and temporary work branch if applicable) or scratch directory.
 func (p *GitWorktreeProvider) Cleanup(ctx context.Context, c port.Cell) error {
 	if c.Path == "" {

@@ -290,7 +290,7 @@ func (s *Service) integrateAutonomousCommittedCell(
 			_ = checkpoint.record(context.WithoutCancel(ctx), s, c, committedCell)
 			return autonomousIntegrationResult{escalateMsg: prErr.Error()}
 		}
-		if err := s.clearCaseCheckpointsForScope(ctx, c, checkpoint.Step, checkpoint.Repo, checkpoint.Branch); err != nil {
+		if err := s.clearCaseCheckpointsForScope(ctx, c, *checkpoint, committedCell.HeadSHA); err != nil {
 			return autonomousIntegrationResult{fatalErr: err}
 		}
 		checkpoint.Head, checkpoint.Base = "", ""
@@ -326,7 +326,7 @@ func (s *Service) integrateAutonomousCommittedCell(
 		_ = checkpoint.record(context.WithoutCancel(ctx), s, c, committedCell)
 		return autonomousIntegrationResult{escalateMsg: fmt.Sprintf("대상 브랜치(%s) 반영 오류: %v", targetBranch, aErr)}
 	}
-	if err := s.clearCaseCheckpointsForScope(ctx, c, checkpoint.Step, checkpoint.Repo, checkpoint.Branch); err != nil {
+	if err := s.clearCaseCheckpointsForScope(ctx, c, *checkpoint, mergedHead); err != nil {
 		return autonomousIntegrationResult{fatalErr: err}
 	}
 	checkpoint.Head, checkpoint.Base = "", ""
@@ -382,7 +382,7 @@ func (s *Service) completeAutonomousVerified(
 	if err := s.appendCaseIfSeq(ctx, c.ID, seq, hillMoveEvent(c, caseflow.CellRunning, caseflow.Verified, spentMinutes, seatID, sessID, reason)); err != nil {
 		return AutonomousSolveResult{}, err
 	}
-	s.markLinkedIssuesVerified(ctx, c.ID, prURL)
+	issueSyncErr := s.syncLinkedIssuesAfterCaseVerified(ctx, c, seatID, sessID, prURL)
 	return AutonomousSolveResult{
 		CaseID:             c.ID,
 		SeatID:             seatID,
@@ -391,6 +391,7 @@ func (s *Service) completeAutonomousVerified(
 		Output:             outputText,
 		MergeCommitSHA:     mergeSHA,
 		PullRequestURL:     prURL,
+		IssueSyncError:     issueSyncErr,
 		ResultingHillState: caseflow.Verified,
 		Steps:              s.ListCaseSteps(c.ID, c.Zone, c.Zone),
 	}, nil
@@ -474,4 +475,183 @@ func (s *Service) markLinkedIssuesVerified(ctx context.Context, caseID, prURL st
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// syncLinkedIssuesAfterCaseVerified runs markLinkedIssuesVerified after a case reaches Verified/Closed
+// and surfaces any final error to the operator via case output history and a non-blocking Inbox decision
+// so linked-issue sync can be retried without repeating completed work or PR creation.
+func (s *Service) syncLinkedIssuesAfterCaseVerified(ctx context.Context, c *caseflow.Case, seatID, sessID, prURL string) string {
+	if c == nil || strings.TrimSpace(c.ID) == "" {
+		return ""
+	}
+	err := s.markLinkedIssuesVerified(ctx, c.ID, prURL)
+	if err == nil {
+		return ""
+	}
+	s.recordLinkedIssueSyncFailure(ctx, c, seatID, sessID, prURL, err)
+	return err.Error()
+}
+
+func (s *Service) recordLinkedIssueSyncFailure(ctx context.Context, c *caseflow.Case, seatID, sessID, prURL string, syncErr error) {
+	if c == nil || syncErr == nil {
+		return
+	}
+	errText := s.redactObservabilityText(syncErr.Error())
+	cleanPR := strings.TrimSpace(prURL)
+	_ = s.RecordCaseAgentOutput(c.Zone, CaseAgentOutputEntry{
+		CaseID:         c.ID,
+		TaskID:         "linked_issue_sync",
+		SeatID:         seatID,
+		SessionID:      sessID,
+		Zone:           c.Zone,
+		Mode:           "issue_sync",
+		Status:         "failed",
+		RuntimeError:   errText,
+		RequestSummary: "케이스 완료 후 연결 이슈 verified/PR 동기화 실패",
+		Excerpt:        fmt.Sprintf("연결 이슈 동기화에 실패했습니다(완료된 작업·PR은 유지됨): %s", errText),
+	})
+
+	// Avoid duplicating an already-open retry_issue_sync Inbox decision on the same case.
+	hasOpenSyncDecision := false
+	if loaded, err := s.LoadCase(ctx, c.ID); err == nil && loaded != nil {
+		for _, d := range loaded.Decisions {
+			if !d.Resolved && hasDecisionOption(d, "retry_issue_sync") {
+				hasOpenSyncDecision = true
+				break
+			}
+		}
+	}
+	if !hasOpenSyncDecision && s.store != nil {
+		evidence := []string{errText}
+		if cleanPR != "" {
+			evidence = append(evidence, "연결 대상 PR: "+cleanPR)
+		}
+		dec := caseflow.DecisionItem{
+			DecisionID:       fmt.Sprintf("dec_issue_sync_%s_%x", strings.ToLower(sanitizeSeatFilename(c.ID)), time.Now().UTC().UnixNano()),
+			Zone:             c.Zone,
+			CaseID:           c.ID,
+			RefID:            cleanPR,
+			Kind:             caseflow.KindRetriesExhausted,
+			RiskTier:         caseflow.RiskLow,
+			BlockingCase:     false,
+			Headline:         fmt.Sprintf("케이스 %s 완료 후 연결 이슈 동기화 실패", c.ID),
+			BlockingImpact:   "케이스와 PR은 완료되었으나 연결 이슈의 verified/PR 반영에 실패해 릴리즈가 차단될 수 있습니다",
+			TriedAndEvidence: evidence,
+			Options: []caseflow.DecisionOption{
+				{
+					OptionID:        "retry_issue_sync",
+					Label:           "(권장) 연결 이슈 동기화만 재시도",
+					ExpectedOutcome: "완료된 코드·PR을 다시 실행하지 않고 누락된 연결 이슈의 verified 상태와 PR 링크만 갱신합니다",
+					Risk:            "없음 (이슈 메타데이터만 갱신)",
+				},
+			},
+			ApproveOptions: []string{"retry_issue_sync"},
+			SystemActions:  []string{"defer"},
+			Recommendation: "retry_issue_sync",
+		}
+		if decBytes, mErr := json.Marshal(dec); mErr == nil {
+			_, _ = s.store.AppendCase(ctx, c.ID, ledger.Event{
+				Type:   ledger.DecisionRequested,
+				CaseID: c.ID,
+				Zone:   c.Zone,
+				Actor:  ledger.Actor{Kind: "coordinator", ID: "nerv"},
+				Data:   decBytes,
+			})
+		}
+	}
+	s.notifyRuntimeChange(c.Zone)
+}
+
+func hasDecisionOption(d caseflow.DecisionItem, optionID string) bool {
+	for _, opt := range d.Options {
+		if opt.OptionID == optionID {
+			return true
+		}
+	}
+	return false
+}
+
+// syncLinkedIssuesForCaseOnly retries ONLY linked-issue verified status and PR URL linking
+// for an already Verified/Closed case, without repeating agent execution or PR creation.
+func (s *Service) syncLinkedIssuesForCaseOnly(ctx context.Context, c *caseflow.Case) error {
+	if c == nil {
+		return errors.New("case is required")
+	}
+	if c.Aborted || (c.State != caseflow.Verified && c.State != caseflow.Closed) {
+		return fmt.Errorf("case %s is in state %s; linked issue sync retry requires verified or closed case", c.ID, c.State)
+	}
+	prURLs := make([]string, 0, len(c.PullRequests)+1)
+	seenPR := make(map[string]bool)
+	addPR := func(u string) {
+		u = strings.TrimSpace(u)
+		if u == "" || seenPR[u] {
+			return
+		}
+		seenPR[u] = true
+		prURLs = append(prURLs, u)
+	}
+	for _, pr := range c.PullRequests {
+		addPR(pr.URL)
+	}
+	for _, d := range c.Decisions {
+		if hasDecisionOption(d, "retry_issue_sync") && (strings.HasPrefix(d.RefID, "https://") || strings.HasPrefix(d.RefID, "http://")) {
+			addPR(d.RefID)
+		}
+	}
+	if len(prURLs) == 0 {
+		if err := s.markLinkedIssuesVerified(ctx, c.ID, ""); err != nil {
+			s.recordLinkedIssueSyncFailure(ctx, c, c.AssignedSeat, c.AssignedSession, "", err)
+			return err
+		}
+	} else {
+		var errs []error
+		for _, u := range prURLs {
+			if err := s.markLinkedIssuesVerified(ctx, c.ID, u); err != nil {
+				errs = append(errs, err)
+			}
+		}
+		if err := errors.Join(errs...); err != nil {
+			s.recordLinkedIssueSyncFailure(ctx, c, c.AssignedSeat, c.AssignedSession, prURLs[len(prURLs)-1], err)
+			return err
+		}
+	}
+	_ = s.RecordCaseAgentOutput(c.Zone, CaseAgentOutputEntry{
+		CaseID:         c.ID,
+		TaskID:         "linked_issue_sync",
+		SeatID:         c.AssignedSeat,
+		SessionID:      c.AssignedSession,
+		Zone:           c.Zone,
+		Mode:           "issue_sync",
+		Status:         "completed",
+		RequestSummary: "연결 이슈 verified/PR 동기화 재시도 완료",
+		Excerpt:        "완료된 케이스의 연결 이슈 상태와 PR 링크를 정상 동기화했습니다.",
+	})
+	s.notifyRuntimeChange(c.Zone)
+	return nil
+}
+
+// SyncLinkedIssuesForVerifiedCase retries ONLY linked-issue verified/PR synchronization for an
+// already Verified or Closed case without repeating completed work or PR creation, and resolves
+// any open retry_issue_sync Inbox decision once synchronization succeeds.
+func (s *Service) SyncLinkedIssuesForVerifiedCase(ctx context.Context, caseID string) error {
+	cid := strings.TrimSpace(caseID)
+	if cid == "" {
+		return errors.New("case_id is required")
+	}
+	c, err := s.LoadCase(ctx, cid)
+	if err != nil {
+		return err
+	}
+	if c == nil {
+		return fmt.Errorf("case %q not found", cid)
+	}
+	if err := s.syncLinkedIssuesForCaseOnly(ctx, c); err != nil {
+		return err
+	}
+	for _, d := range c.Decisions {
+		if !d.Resolved && hasDecisionOption(d, "retry_issue_sync") {
+			_ = s.resolveDecisionRecordOnly(ctx, c, c.ID, d.DecisionID, "retry_issue_sync", "self_reported_programmatic", "")
+		}
+	}
+	return nil
 }

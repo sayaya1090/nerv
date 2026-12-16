@@ -275,6 +275,14 @@ func (m *MultiRepoProvider) PruneCaseCheckpoints(ctx context.Context, caseID str
 	return nil
 }
 
+func (m *MultiRepoProvider) IsAncestor(ctx context.Context, repoID, ancestorSHA, descendantSHA string) (bool, error) {
+	p, _, err := m.ForRepo(repoID)
+	if err != nil {
+		return false, err
+	}
+	return p.IsAncestor(ctx, repoID, ancestorSHA, descendantSHA)
+}
+
 func (m *MultiRepoProvider) Cleanup(ctx context.Context, c port.Cell) error {
 	p, _, err := m.ForRepo(c.RepoID)
 	if err != nil {

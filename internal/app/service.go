@@ -103,6 +103,7 @@ type Service struct {
 	remoteResumeFn        func(caseID, seatID, sessionID string)
 	remoteResumeNowFn     func() time.Time
 	pendingRemoteResumes  map[string]pendingRemoteResume
+	remoteResumeInFlight  map[string]bool
 	peerMu                sync.Mutex
 	peerDependencies      map[string]map[string]int
 	liveQuestions         sync.Map // decision ID -> *liveQuestion
@@ -1769,6 +1770,11 @@ func (s *Service) resolveDecisionWithProvenance(ctx context.Context, c *caseflow
 			EvidenceVerification: evVerification,
 			EvidenceTokenSHA256:  tokenSHA,
 		})
+	}
+	if option == "retry_issue_sync" && hasDecisionOption(decItem, "retry_issue_sync") {
+		if err := s.syncLinkedIssuesForCaseOnly(ctx, c); err != nil {
+			return err
+		}
 	}
 	return s.resolveDecisionRecordOnly(ctx, c, caseID, decisionID, option, evVerification, tokenSHA)
 }

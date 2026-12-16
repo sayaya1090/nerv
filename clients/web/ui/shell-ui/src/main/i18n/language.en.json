@@ -29,6 +29,7 @@
   "dock.runEnded": "The selected run has ended.",
   "dock.registered": "Instruction queued",
   "dock.delivered": "Delivered to agent",
+  "dock.unconfirmed": "Receipt unconfirmed",
   "dock.applied": "Turn with instruction completed",
   "releases.dispatch.sending": "Sending",
   "releases.dispatch.accepted": "Accepted by CI",
