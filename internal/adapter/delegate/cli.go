@@ -589,6 +589,29 @@ type persistedHarnessBinding struct {
 	Harness         string `json:"harness"`
 	NativeSessionID string `json:"native_session_id"`
 	Cwd             string `json:"cwd,omitempty"`
+	LastMode        string `json:"last_mode,omitempty"`
+}
+
+const executionModeTransitionNotice = "[NERV 실행 모드 전환] 이전 상담(plan/읽기 전용) 모드가 종료되고 쓰기 가능한 실행(build/execute) 모드로 전환되었습니다. 이전 대화의 plan 모드 제약은 모두 해제되었으므로 파일 수정·명령 실행·테스트 도구를 정상 호출해 작업을 완수하세요."
+
+func sessionModeLabel(readOnly bool) string {
+	if readOnly {
+		return "plan"
+	}
+	return "execute"
+}
+
+func applyExecutionModeTransitionPrompt(prompt, prevMode string, resumed, readOnly bool) string {
+	if !resumed || readOnly || strings.TrimSpace(prevMode) != "plan" {
+		return prompt
+	}
+	if strings.Contains(prompt, "[NERV 실행 모드 전환]") {
+		return prompt
+	}
+	if strings.TrimSpace(prompt) == "" {
+		return executionModeTransitionNotice
+	}
+	return executionModeTransitionNotice + "\n\n" + prompt
 }
 
 func safeSessionPathSegment(raw string) string {
@@ -666,11 +689,37 @@ func writePersistedNativeSessionID(sessionHome, harness, nativeID, cwd string) {
 	if sessionHome == "" || strings.TrimSpace(nativeID) == "" {
 		return
 	}
+	var lastMode string
+	if prev, err := loadNativeSessionBinding(sessionHome, harness); err == nil {
+		lastMode = strings.TrimSpace(prev.LastMode)
+	}
 	raw, err := json.Marshal(persistedHarnessBinding{
 		Harness:         harness,
 		NativeSessionID: strings.TrimSpace(nativeID),
 		Cwd:             evalOrAbs(cwd),
+		LastMode:        lastMode,
 	})
+	if err != nil {
+		return
+	}
+	p := filepath.Join(sessionHome, ".nerv-session-binding.json")
+	writeSessionMetadata(p, raw)
+}
+
+func updatePersistedSessionMode(sessionHome, harness string, readOnly bool) {
+	if sessionHome == "" || strings.TrimSpace(harness) == "" {
+		return
+	}
+	prev, err := loadNativeSessionBinding(sessionHome, harness)
+	if err != nil || prev.NativeSessionID == "" {
+		return
+	}
+	mode := sessionModeLabel(readOnly)
+	if prev.LastMode == mode {
+		return
+	}
+	prev.LastMode = mode
+	raw, err := json.Marshal(prev)
 	if err != nil {
 		return
 	}
@@ -777,6 +826,9 @@ func (d *CLIDelegate) runProcessWithSession(
 			return port.RunOutput{}, fmt.Errorf("cannot resume bound %s session %q", d.cfg.Harness, sessionID)
 		}
 		resumed = true
+		if prevBinding, bErr := loadNativeSessionBinding(sessionHome, d.cfg.Harness); bErr == nil {
+			stdinText = applyExecutionModeTransitionPrompt(stdinText, prevBinding.LastMode, resumed, readOnly)
+		}
 	}
 	writeSession := !readOnly && residentWrite
 	if d.cfg.WorkerContext != nil && (readOnly || writeSession) && schemaFile == "" {
@@ -807,7 +859,7 @@ func (d *CLIDelegate) runProcessWithSession(
 			if e != nil {
 				return port.RunOutput{}, e
 			}
-			return d.consultResident(ctx, filepath.Dir(sessionHome), sha256.Sum256(signature), turn, rotateOAuth, func(w *consultWorker) error {
+			out, rErr := d.consultResident(ctx, filepath.Dir(sessionHome), sha256.Sum256(signature), turn, rotateOAuth, func(w *consultWorker) error {
 				w.writeSession = writeSession
 				if d.cfg.WorkerChanged != nil {
 					w.setRunning = func(running bool) { d.cfg.WorkerChanged(effectiveZone, seatID, sessionID, running) }
@@ -827,6 +879,10 @@ func (d *CLIDelegate) runProcessWithSession(
 				_, err := d.runProcessInternal(w.ctx, "", sessionHome, workdir, cwd, reqZone, reqEP, readOnly, allowProtectedWrites, "", workerArgs, "", nil, w)
 				return err
 			})
+			if rErr == nil {
+				updatePersistedSessionMode(sessionHome, d.cfg.Harness, readOnly)
+			}
+			return out, rErr
 		}
 	}
 	d.mu.Lock()
@@ -861,6 +917,9 @@ func (d *CLIDelegate) runProcessWithSession(
 	out, err := d.runProcessInternal(ctx, runID, sessionHome, workdir, cwd, reqZone, reqEP, readOnly, allowProtectedWrites, schemaFile, tryArgv, stdinText, onOutput)
 	if errors.Is(err, port.ErrNativeResumeUnsupported) && fingerprint != "" {
 		writeSessionMetadata(marker, []byte(fingerprint))
+	}
+	if err == nil {
+		updatePersistedSessionMode(sessionHome, d.cfg.Harness, readOnly)
 	}
 	return out, err
 }

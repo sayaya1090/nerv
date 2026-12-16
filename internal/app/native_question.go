@@ -14,15 +14,42 @@ import (
 
 type liveQuestion struct {
 	mu           sync.Mutex
+	caseID       string
+	runID        string
 	closed, sent bool
 	choices      map[string]string
 	answer       func(context.Context, string) error
 }
 
+// hasOpenLiveQuestionForCaseOrRun reports whether an unanswered in-memory live question
+// (e.g. MCP ask_operator or native question) is currently open for the given case or run.
+func (s *Service) hasOpenLiveQuestionForCaseOrRun(caseID, runID string) bool {
+	cleanCase := strings.TrimSpace(caseID)
+	cleanRun := strings.TrimSpace(runID)
+	found := false
+	s.liveQuestions.Range(func(_, v any) bool {
+		q, ok := v.(*liveQuestion)
+		if !ok || q == nil {
+			return true
+		}
+		q.mu.Lock()
+		open := !q.closed && !q.sent
+		cMatch := cleanCase != "" && q.caseID == cleanCase
+		rMatch := cleanRun != "" && q.runID == cleanRun
+		q.mu.Unlock()
+		if open && (cMatch || rMatch) {
+			found = true
+			return false
+		}
+		return true
+	})
+	return found
+}
+
 func (s *Service) nativeCaseQuestion(c *caseflow.Case, seat, session, step, run string) port.NativeQuestionHandler {
 	return func(callID, question string, options []string, answer func(context.Context, string) error) (func(), error) {
 		id := "dec_question_" + sha256Hex([]byte(run+"\x00"+callID))
-		q := &liveQuestion{choices: make(map[string]string), answer: answer}
+		q := &liveQuestion{caseID: c.ID, runID: run, choices: make(map[string]string), answer: answer}
 		headline := s.redactObservabilityText(question)
 		card := caseflow.DecisionItem{
 			DecisionID: id, Kind: caseflow.KindAgentClarify, CaseID: c.ID, Zone: c.Zone, RefID: seat,

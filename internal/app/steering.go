@@ -1572,6 +1572,9 @@ func (s *Service) tryInFlightSteer(ctx context.Context, caseID, targetRunID, sea
 		return "", port.ErrInFlightSteerUnsupported
 	}
 	target := matches[0]
+	if s.hasOpenLiveQuestionForCaseOrRun(caseID, target.RunID) {
+		return target.RunID, port.ErrInFlightSteerRejected
+	}
 	del, ok := s.delegates[target.Delegate]
 	if !ok || del == nil {
 		return "", port.ErrInFlightSteerUnsupported
