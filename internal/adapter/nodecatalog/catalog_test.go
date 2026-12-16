@@ -26,6 +26,7 @@ import (
 )
 
 func TestPeerDirectory(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	write := func(name string, data []byte) {
 		t.Helper()

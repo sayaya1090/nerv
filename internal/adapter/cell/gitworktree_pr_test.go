@@ -12,6 +12,7 @@ import (
 )
 
 func TestNormalizeGitRemoteSlug(t *testing.T) {
+	t.Parallel()
 	cases := map[string]string{
 		"https://github.com/sayaya1090/nerv.git":          "sayaya1090/nerv",
 		"https://github.com/sayaya1090/nerv":              "sayaya1090/nerv",
@@ -26,6 +27,7 @@ func TestNormalizeGitRemoteSlug(t *testing.T) {
 }
 
 func TestPushWorkBranchPushesToBareOriginAndRejectsNonNervBranch(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	tmp := t.TempDir()
 	bare := filepath.Join(tmp, "origin.git")

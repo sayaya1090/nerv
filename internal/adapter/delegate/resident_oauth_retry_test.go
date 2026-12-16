@@ -12,6 +12,7 @@ import (
 )
 
 func TestIsAntigravityAuthFailure_MatchesAuthenticationExpired(t *testing.T) {
+	t.Parallel()
 	positives := []string{
 		"magi turn: provider stream: agy turn ERROR: Authentication expired. Please log back in.",
 		"Authentication expired",
@@ -38,6 +39,7 @@ func TestIsAntigravityAuthFailure_MatchesAuthenticationExpired(t *testing.T) {
 }
 
 func TestConsultResident_RetriesOnceAfterAntigravityAuthExpired(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
@@ -81,6 +83,7 @@ func TestConsultResident_RetriesOnceAfterAntigravityAuthExpired(t *testing.T) {
 }
 
 func TestConsultResident_StopsAfterSingleAuthRetry(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
@@ -117,6 +120,7 @@ func TestConsultResident_StopsAfterSingleAuthRetry(t *testing.T) {
 }
 
 func TestNativeTurns_CallsRefreshOAuthBeforeEachTurn(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 

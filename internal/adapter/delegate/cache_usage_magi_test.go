@@ -9,6 +9,7 @@ import (
 )
 
 func TestReadCacheUsage_MagiSeparatesCumulativeAndLastStepContext(t *testing.T) {
+	t.Parallel()
 	// 1. Multi-step stream: step.finished reports per-step input, turn.finished reports cumulative input.
 	multiStep := "" +
 		`{"type":"step.finished","data":{"usage":{"in":40000,"out":500,"cached":30000}}}` + "\n" +
@@ -41,6 +42,7 @@ func TestReadCacheUsage_MagiSeparatesCumulativeAndLastStepContext(t *testing.T) 
 }
 
 func TestMagiClaudeTranscriptWindowCountsOnlyNewRequests(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	dir := filepath.Join(home, ".claude", "projects", "magi")
 	if err := os.MkdirAll(dir, 0700); err != nil {

@@ -88,6 +88,7 @@ func initBillingRepo(t *testing.T) (string, string) {
 import "testing"
 
 func TestMaxTeamSeats(t *testing.T) {
+	t.Parallel()
 	if MaxTeamSeats() <= 0 {
 		t.Fatal("invalid max seats")
 	}
@@ -108,6 +109,7 @@ func shaHex(s string) string {
 }
 
 func TestEndToEndMixedZonePipelineAndIntegrationRollback(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repoDir, initialMainSHA := initBillingRepo(t)
 	stateDir := t.TempDir()
@@ -547,6 +549,7 @@ func TestMaxTeamSeats(t *testing.T) {
 }
 
 func TestQuotaExhaustionShortCircuitAndSeamlessFailover(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repoDir, initialMainSHA := initBillingRepo(t)
 	stateDir := t.TempDir()
@@ -672,6 +675,7 @@ func TestQuotaExhaustionShortCircuitAndSeamlessFailover(t *testing.T) {
 }
 
 func TestSessionBindingInInvestigateAndExecutePact(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repoDir, _ := initBillingRepo(t)
 	stateDir := t.TempDir()
@@ -854,6 +858,7 @@ func TestSessionBindingInInvestigateAndExecutePact(t *testing.T) {
 }
 
 func TestAskSeatAndDecisionInquiryRunInsideSeatProjectWorktree(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	billingRepo, _ := initBillingRepo(t)
 	otherRepo, _ := initBillingRepo(t)

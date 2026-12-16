@@ -23,6 +23,7 @@ func makeShortTestSocketDir(t *testing.T) string {
 }
 
 func TestMagiTurnHandlesObjectOptionsAndQuestionsArray(t *testing.T) {
+	t.Parallel()
 	dir := makeShortTestSocketDir(t)
 	socket := filepath.Join(dir, "d.sock")
 	listener, err := net.Listen("unix", socket)
@@ -85,6 +86,7 @@ func TestMagiTurnHandlesObjectOptionsAndQuestionsArray(t *testing.T) {
 }
 
 func TestMagiTurnAskUserToolCallWithoutLiveEventPreservesNeedsUserInput(t *testing.T) {
+	t.Parallel()
 	dir := makeShortTestSocketDir(t)
 	socket := filepath.Join(dir, "d.sock")
 	listener, err := net.Listen("unix", socket)
@@ -133,6 +135,7 @@ func TestMagiTurnAskUserToolCallWithoutLiveEventPreservesNeedsUserInput(t *testi
 }
 
 func TestMagiTurnQuestionRequestedWithoutHandlerCapturesQuestionText(t *testing.T) {
+	t.Parallel()
 	dir := makeShortTestSocketDir(t)
 	socket := filepath.Join(dir, "d.sock")
 	listener, err := net.Listen("unix", socket)

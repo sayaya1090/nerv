@@ -70,6 +70,7 @@ func (d *spyConsultDelegate) Verify(_ context.Context, _ port.VerifyRequest) (po
 func (d *spyConsultDelegate) Interrupt(_ context.Context, _ string) error { return nil }
 
 func TestReleaseAgentVerification_FourHardConstraintsAndMCPChecklist(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := jsonl.New(t.TempDir())
 	if err != nil {

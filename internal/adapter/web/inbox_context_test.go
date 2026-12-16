@@ -18,6 +18,7 @@ import (
 )
 
 func TestInboxDecisionContexts_PopulatesCaseAndReleaseBriefAndEnforcesZone(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := jsonl.New(t.TempDir())
 	if err != nil {

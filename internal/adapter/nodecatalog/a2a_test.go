@@ -16,6 +16,7 @@ import (
 )
 
 func TestHandoffA2AStateMapping(t *testing.T) {
+	t.Parallel()
 	cases := map[string]a2a.TaskState{
 		"pending":   a2a.StateInputRequired,
 		"review":    a2a.StateInputRequired,
@@ -35,6 +36,7 @@ func TestHandoffA2AStateMapping(t *testing.T) {
 }
 
 func TestValidateRemoteRequestClockSkewAndDetailedErrors(t *testing.T) {
+	t.Parallel()
 	cat := &Catalog{
 		local: func(context.Context, Peer) ([]Seat, error) {
 			return []Seat{{ID: "tester", Handoff: true}}, nil

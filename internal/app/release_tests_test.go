@@ -49,6 +49,7 @@ func (c *labCI) DispatchReleaseWorkflow(_ context.Context, _ string, _ string, _
 }
 
 func TestReleaseCandidateRequiresUserDefinedJobs(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, err := jsonl.New(t.TempDir())
 	if err != nil {
@@ -145,6 +146,7 @@ func TestReleaseCandidateRequiresUserDefinedJobs(t *testing.T) {
 }
 
 func TestRepoTestPolicyUsesCandidateTree(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	git := func(args ...string) string {
 		t.Helper()
@@ -183,6 +185,7 @@ func TestRepoTestPolicyUsesCandidateTree(t *testing.T) {
 }
 
 func TestReviewedReleaseScopeChanges(t *testing.T) {
+	t.Parallel()
 	r := delivery.Release{
 		Deployment:     delivery.DeploymentPlan{CandidateSHA: "A", RollbackRef: "base", Environment: delivery.EnvStaging},
 		TestPlanReview: &delivery.TestPlanReview{CandidateSHA: "A", Baseline: "base"},

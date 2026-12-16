@@ -38,6 +38,7 @@ import (
 )
 
 func TestWebBFFZoneIsolationCSRFTokenSnapshotAndSSE(t *testing.T) {
+	t.Parallel()
 	// 0. Loopback listen address validator rejects 0.0.0.0 and wildcard binds!
 	if web.IsLoopbackListenAddr("0.0.0.0:18180") || web.IsLoopbackListenAddr(":18180") {
 		t.Fatal("expected IsLoopbackListenAddr to reject wildcard/0.0.0.0 bind")
@@ -272,6 +273,7 @@ func TestWebBFFZoneIsolationCSRFTokenSnapshotAndSSE(t *testing.T) {
 }
 
 func TestWebBFFGraphAndKanbanPayloadsRespectZoneIsolation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := jsonl.New(t.TempDir())
 	if err != nil {
@@ -501,6 +503,7 @@ func (s *spyConsultDelegate) Verify(context.Context, port.VerifyRequest) (port.R
 func (s *spyConsultDelegate) Interrupt(context.Context, string) error { return nil }
 
 func TestAskDecisionOwnerScratchCellRecallTaintFilterAndMutatedTreeEscalation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := jsonl.New(t.TempDir())
 	if err != nil {
@@ -1443,6 +1446,7 @@ func (d *blockingSteerDelegate) Interrupt(_ context.Context, runID string) error
 }
 
 func TestMidFlightSteerInterruptsLiveRunPinsDossierAndInjectsPrompt(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := jsonl.New(t.TempDir())
 	if err != nil {
@@ -2017,6 +2021,7 @@ func (d *r10StageBlockingDelegate) Interrupt(_ context.Context, runID string) er
 }
 
 func TestReviewRound10_CrossProcessInterruptFullPipelineCancelBlockingDecisionAndFlock(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	stateDir := t.TempDir()
 	st, err := jsonl.New(stateDir)
@@ -2486,6 +2491,7 @@ func (c *countingLedgerStore) getReadCaseCount() int {
 }
 
 func TestCaseAndAgentViewsSingleReadPerCaseAndAtomicRunIDHandoff(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	stateDir := t.TempDir()
 	rawStore, err := jsonl.New(stateDir)
@@ -2650,6 +2656,7 @@ func TestCaseAndAgentViewsSingleReadPerCaseAndAtomicRunIDHandoff(t *testing.T) {
 }
 
 func TestReviewRound11_LiveStreamOutputClosedCaseCASExternalSandboxVerifierHistoryAndSubpathGateway(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	stateDir := t.TempDir()
 	st, err := jsonl.New(stateDir)
@@ -3423,6 +3430,7 @@ func TestMagiReview_SecretRedactionBoundedInterruptFailClosedVisibilityFanOutAnd
 }
 
 func TestMenusCaseBadgeExcludesArchivedCases(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := jsonl.New(t.TempDir())
 	if err != nil {
@@ -3544,6 +3552,7 @@ func TestMenusCaseBadgeExcludesArchivedCases(t *testing.T) {
 }
 
 func TestAsyncSolveRecordsDispatchFailure(t *testing.T) {
+	t.Parallel()
 	st, err := jsonl.New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -3590,6 +3599,7 @@ func (d *nudgedSolveDelegate) Execute(_ context.Context, req port.ExecuteRequest
 }
 
 func TestNudgeDuringAutonomousExecutionGetsAnotherTurn(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, err := jsonl.New(t.TempDir())
 	if err != nil {
@@ -3667,6 +3677,7 @@ func TestNudgeDuringAutonomousExecutionGetsAnotherTurn(t *testing.T) {
 }
 
 func TestSaveSettingsPreservesIntegrationsAndEnforcesDigestLock(t *testing.T) {
+	t.Parallel()
 	stateDir := t.TempDir()
 	cfgPath := filepath.Join(stateDir, "nerv.toml")
 	initialTOML := `deployment_tier = "hybrid-zones"
@@ -3756,6 +3767,7 @@ sync_mode = "envelope_only"
 }
 
 func TestReleasesBadgeExcludesArchivedReleases(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := jsonl.New(t.TempDir())
 	if err != nil {

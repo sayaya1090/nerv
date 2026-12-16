@@ -57,6 +57,7 @@ func makeWebPeerCerts(t *testing.T, dir string) (caPath, certA, keyA, certB, key
 }
 
 func TestPeerPairingHTTP_BidirectionalAutoPairWorkspaceGuardAndPublishToggle(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	caPath, certA, keyA, certB, keyB := makeWebPeerCerts(t, dir)
 

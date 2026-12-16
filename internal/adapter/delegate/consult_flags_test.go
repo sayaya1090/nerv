@@ -6,6 +6,7 @@ import (
 )
 
 func TestBuildConsultArgsWithModelAvoidsPlanModeRefusalForAgyAndClaude(t *testing.T) {
+	t.Parallel()
 	agyArgs, err := BuildConsultArgsWithModel("agy", "/tmp/work", "", "gemini-3.1-pro")
 	if err != nil {
 		t.Fatalf("BuildConsultArgsWithModel(agy): %v", err)

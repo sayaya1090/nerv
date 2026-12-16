@@ -124,6 +124,7 @@ func (alwaysCompleteJudge) Judge(context.Context, string, any) (port.Judgment, e
 }
 
 func TestSeatCaseQueueSerializesSameSeatAndRunsOtherSeatsInParallel(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := jsonl.New(t.TempDir())
 	if err != nil {
@@ -278,6 +279,7 @@ func TestSeatCaseQueueSerializesSameSeatAndRunsOtherSeatsInParallel(t *testing.T
 }
 
 func TestSeatQueuePersistsAcrossShutdownAndResumesOnStartup(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := jsonl.New(t.TempDir())
 	if err != nil {

@@ -13,6 +13,7 @@ import (
 )
 
 func TestLiveOpenCodeEndpointAndNative(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("NERV_LIVE_OPENCODE") != "1" {
 		t.Skip("set NERV_LIVE_OPENCODE=1")
 	}

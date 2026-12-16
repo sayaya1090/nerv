@@ -24,6 +24,7 @@ func (c *countingCIConnector) FetchCommitCIStatus(ctx context.Context, sha strin
 }
 
 func TestWorkspaceReleases_SkipsArchivedAndReleasedExternalCallsAndCachesActive(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := jsonl.New(t.TempDir())
 	if err != nil {
@@ -113,6 +114,7 @@ func TestWorkspaceReleases_SkipsArchivedAndReleasedExternalCallsAndCachesActive(
 }
 
 func TestMarkArtifactBackfillAttempted_OnlyOncePerMilestone(t *testing.T) {
+	t.Parallel()
 	srv := &Server{
 		releaseExtCache: newReleaseExternalCache(defaultReleaseExternalCacheTTL),
 	}

@@ -7,6 +7,7 @@ import (
 )
 
 func TestCheckLinuxBwrapDoctor(t *testing.T) {
+	t.Parallel()
 	avail, detail := checkLinuxBwrapDoctor("/usr/bin/bwrap", func(string) (string, bool, error) {
 		return "0.4.0", false, errors.New("linux bwrap sandbox requires bubblewrap >= 0.5.0 (for --perms), found 0.4.0 at /usr/bin/bwrap")
 	})

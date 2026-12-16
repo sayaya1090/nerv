@@ -7,6 +7,7 @@ import (
 )
 
 func TestSessionSyncPreservesConcurrentHostTurn(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	host, local := filepath.Join(dir, "host"), filepath.Join(dir, "local")
 	write := func(p, s string) {

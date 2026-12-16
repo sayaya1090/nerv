@@ -8,6 +8,7 @@ import (
 )
 
 func TestParseBwrapVersionAndPermsSupport(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		out        string
 		wantRaw    string
@@ -42,6 +43,7 @@ func writeFakeBwrap(t *testing.T, script string) string {
 }
 
 func TestCheckBwrapSupport_RejectsOldVersionWithActionableError(t *testing.T) {
+	t.Parallel()
 	bin := writeFakeBwrap(t, `if [ "$1" = "--version" ]; then echo "bubblewrap 0.4.0"; exit 0; fi; exit 1`)
 	ver, ok, err := CheckBwrapSupport(bin)
 	if ok || err == nil {
@@ -57,6 +59,7 @@ func TestCheckBwrapSupport_RejectsOldVersionWithActionableError(t *testing.T) {
 }
 
 func TestCheckBwrapSupport_AcceptsModernVersionAndHelpFallback(t *testing.T) {
+	t.Parallel()
 	modern := writeFakeBwrap(t, `if [ "$1" = "--version" ]; then echo "bubblewrap 0.11.0"; exit 0; fi; exit 1`)
 	ver, ok, err := CheckBwrapSupport(modern)
 	if err != nil || !ok || ver != "0.11.0" {

@@ -42,6 +42,7 @@ func (s *stubDispatchCIConnector) FetchReleaseRun(_ context.Context, workflow, s
 }
 
 func TestInspectCommitCI_IncludesScheduleWorkflowsAndReplacesMissingDispatchRun(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := jsonl.New(t.TempDir())
 	if err != nil {

@@ -48,6 +48,7 @@ func setupBareAndClone(t *testing.T) (bareDir, localDir, peerDir string) {
 }
 
 func TestFetchRemoteBranchAndLatestOriginBranching(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	_, localDir, peerDir := setupBareAndClone(t)
 
@@ -90,6 +91,7 @@ func TestFetchRemoteBranchAndLatestOriginBranching(t *testing.T) {
 }
 
 func TestAttemptPRBaseMergeAutoMergesAndPushes(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	bareDir, localDir, peerDir := setupBareAndClone(t)
 
@@ -138,6 +140,7 @@ func TestAttemptPRBaseMergeAutoMergesAndPushes(t *testing.T) {
 }
 
 func TestAttemptPRBaseMergeDetectsConflictAndPrepareConflictWorkCell(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	bareDir, localDir, peerDir := setupBareAndClone(t)
 

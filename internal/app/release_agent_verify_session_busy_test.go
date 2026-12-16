@@ -15,6 +15,7 @@ import (
 )
 
 func TestInvestigateCaseWaitsForBusySeatFolderLock(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	store, err := jsonl.New(t.TempDir())
 	if err != nil {
@@ -95,6 +96,7 @@ func TestInvestigateCaseWaitsForBusySeatFolderLock(t *testing.T) {
 }
 
 func TestRunReleaseAgentVerificationMilestoneIsolatesSessionAndPrompt(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	store, err := jsonl.New(t.TempDir())
 	if err != nil {

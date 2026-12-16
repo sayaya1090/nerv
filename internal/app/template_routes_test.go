@@ -34,6 +34,7 @@ type templateTestRuntime struct {
 func (r *templateTestRuntime) TemplateCapabilities() []archetype.Capability { return r.caps }
 
 func TestTemplateRoutesMultiModelVisionConsultOnlyAndLifecycleEnforcement(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := jsonl.New(filepath.Join(t.TempDir(), "state"))
 	if err != nil {
@@ -336,6 +337,7 @@ func TestTemplateRoutesMultiModelVisionConsultOnlyAndLifecycleEnforcement(t *tes
 }
 
 func TestExecutePactEnforcesResolvedDelegateFailoverAndFanOutVisionInputs(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repoDir, _ := initBillingRepo(t)
 	if err := os.MkdirAll(filepath.Join(repoDir, "screens"), 0o700); err != nil {
@@ -580,6 +582,7 @@ func TestExecutePactEnforcesResolvedDelegateFailoverAndFanOutVisionInputs(t *tes
 }
 
 func TestProfileFreeNativeSeatProvisionAndSwitch(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := jsonl.New(filepath.Join(t.TempDir(), "state"))
 	if err != nil {

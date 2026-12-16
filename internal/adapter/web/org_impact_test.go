@@ -17,6 +17,7 @@ import (
 )
 
 func TestHandleTelemetryOrgImpact_AuthValidationAndJSON(t *testing.T) {
+	t.Parallel()
 	store, err := jsonl.New(t.TempDir())
 	if err != nil {
 		t.Fatalf("jsonl.New: %v", err)

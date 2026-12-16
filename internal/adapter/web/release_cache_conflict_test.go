@@ -10,6 +10,7 @@ import (
 )
 
 func TestInvalidateReleaseExternalCacheForCase_SelectiveInvalidation(t *testing.T) {
+	t.Parallel()
 	now := time.Now().UTC()
 	srv := &Server{
 		releaseExtCache: newReleaseExternalCache(45 * time.Second),
@@ -48,6 +49,7 @@ func TestInvalidateReleaseExternalCacheForCase_SelectiveInvalidation(t *testing.
 }
 
 func TestResolveReleaseExternalSnapshots_ShortTTLWhenOpenPRMergeableIsNil(t *testing.T) {
+	t.Parallel()
 	relPending := delivery.Release{
 		ReleaseID:     "REL-PENDING",
 		State:         delivery.ReleasePlanning,

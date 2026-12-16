@@ -25,6 +25,7 @@ func initTestGitRepo(t *testing.T) string {
 }
 
 func TestMultiRepoProvider_SyncReposHotReloadAndPreserveFolderBindings(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repoA := initTestGitRepo(t)
 	repoB := initTestGitRepo(t)

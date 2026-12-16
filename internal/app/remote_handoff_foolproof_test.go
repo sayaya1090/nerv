@@ -110,6 +110,7 @@ func newTestPeerGroup(t *testing.T, remote port.RemotePeers) (*Service, *peerGro
 }
 
 func TestRemoteRequestWorkSyncSubmitFailureBlocksFalseSuccess(t *testing.T) {
+	t.Parallel()
 	remote := &fakeSubmitRemotePeers{
 		seatsByScope: map[string][]port.RemoteSeat{
 			"ws-nerv": {{Node: "node-staging", Seat: "staging-qa", Role: "스테이징 배포 및 통합 검증", Environment: "staging", Fingerprint: "fp-1"}},
@@ -140,6 +141,7 @@ func TestRemoteRequestWorkSyncSubmitFailureBlocksFalseSuccess(t *testing.T) {
 }
 
 func TestRemoteRequestWorkFoolproofAndRRMatching(t *testing.T) {
+	t.Parallel()
 	doneCh := make(chan struct{})
 	remote := &fakeSubmitRemotePeers{
 		seatsByScope: map[string][]port.RemoteSeat{
@@ -202,6 +204,7 @@ func TestRemoteRequestWorkFoolproofAndRRMatching(t *testing.T) {
 }
 
 func TestRemoteRequestWorkRetryAfterFailureWithSameKey(t *testing.T) {
+	t.Parallel()
 	remote := &fakeSubmitRemotePeers{
 		seatsByScope: map[string][]port.RemoteSeat{
 			"ws-nerv": {{Node: "node-staging", Seat: "staging-qa", Role: "스테이징 검증", Environment: "staging", Fingerprint: "fp-1"}},
@@ -257,6 +260,7 @@ func TestRemoteRequestWorkRetryAfterFailureWithSameKey(t *testing.T) {
 }
 
 func TestReleaseVerificationPromptIncludesRemotePeersAndAllowsFailedRetry(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	store, err := jsonl.New(t.TempDir())
 	if err != nil {

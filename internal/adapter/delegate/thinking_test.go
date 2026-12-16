@@ -3,6 +3,7 @@ package delegate
 import "testing"
 
 func TestNormalizeAgentStreamLine_ThinkingAcrossHarnesses(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		line string

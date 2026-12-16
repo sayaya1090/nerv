@@ -27,6 +27,7 @@ import (
 )
 
 func TestStrictRatifyAllowlistReleaseSingleUseAndFailoverErrorAtomicity(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := jsonl.New(t.TempDir())
 	if err != nil {
@@ -196,6 +197,7 @@ func TestStrictRatifyAllowlistReleaseSingleUseAndFailoverErrorAtomicity(t *testi
 }
 
 func TestProtectedPathGateDualVerifyQuorumAndFanOutValidation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repoDir, _ := initBillingRepo(t)
 	st, err := jsonl.New(t.TempDir())
@@ -446,6 +448,7 @@ func TestProtectedPathGateDualVerifyQuorumAndFanOutValidation(t *testing.T) {
 }
 
 func TestCrossProcessEvidenceTokenLockingAndDeploymentTierZoneEnforcement(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	sharedDir := t.TempDir()
 
@@ -625,6 +628,7 @@ func TestCrossProcessEvidenceTokenLockingAndDeploymentTierZoneEnforcement(t *tes
 }
 
 func TestVerifierFailoverPreservesProducerSeatAndSwitchesTaskVerifier(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := jsonl.New(t.TempDir())
 	if err != nil {

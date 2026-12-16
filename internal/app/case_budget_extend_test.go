@@ -12,6 +12,7 @@ import (
 )
 
 func TestParseExtendMinutesOption_AndBounds(t *testing.T) {
+	t.Parallel()
 	valid := map[string]int{
 		"extend_15m":   15,
 		"extend_30m":   30,
@@ -35,6 +36,7 @@ func TestParseExtendMinutesOption_AndBounds(t *testing.T) {
 }
 
 func TestPauseForCaseTime_MultiOptionsAndBackwardCompatExtend15m(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store, err := jsonl.New(filepath.Join(t.TempDir(), "state"))
 	if err != nil {
@@ -117,6 +119,7 @@ func TestPauseForCaseTime_MultiOptionsAndBackwardCompatExtend15m(t *testing.T) {
 }
 
 func TestExtendCaseBudget_PersistsAndValidatesBounds(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store, err := jsonl.New(filepath.Join(t.TempDir(), "state"))
 	if err != nil {

@@ -210,7 +210,10 @@ func (s *Service) DiscoverHarnessSessions(ctx context.Context, st archetype.Seat
 	return sanitized
 }
 
-func magiDataRoots() []string {
+func (s *Service) magiDataRoots() []string {
+	if s != nil && s.homeDir != "" {
+		return []string{filepath.Join(s.homeDir, ".magi")}
+	}
 	var roots []string
 	if d := strings.TrimSpace(os.Getenv("MAGI_DATA_DIR")); d != "" {
 		roots = append(roots, d)
@@ -218,7 +221,7 @@ func magiDataRoots() []string {
 	if cacheBase, err := os.UserCacheDir(); err == nil && strings.TrimSpace(cacheBase) != "" {
 		roots = append(roots, filepath.Join(cacheBase, "magi"))
 	}
-	if home, err := os.UserHomeDir(); err == nil && strings.TrimSpace(home) != "" {
+	if home, err := s.userHomeDir(); err == nil && strings.TrimSpace(home) != "" {
 		roots = append(roots, filepath.Join(home, ".magi"))
 	}
 	return roots
@@ -231,7 +234,7 @@ func (s *Service) discoverMagiSessions(repoPath string) []SeatSessionSummary {
 	}
 	var candidateDirs []magiScanDir
 	enc := encodeWorkdirHyphen(repoPath)
-	for _, r := range magiDataRoots() {
+	for _, r := range s.magiDataRoots() {
 		candidateDirs = append(candidateDirs,
 			magiScanDir{path: filepath.Join(r, "projects", enc), shared: false},
 			magiScanDir{path: filepath.Join(r, "sessions"), shared: true},
@@ -363,11 +366,14 @@ func (s *Service) inspectMagiSessionFile(path, fallbackID string) cachedHarnessF
 	return res
 }
 
-func codexHomeDir() string {
+func (s *Service) codexHomeDir() string {
+	if s != nil && s.homeDir != "" {
+		return filepath.Join(s.homeDir, ".codex")
+	}
 	if d := strings.TrimSpace(os.Getenv("CODEX_HOME")); d != "" {
 		return d
 	}
-	home, err := os.UserHomeDir()
+	home, err := s.userHomeDir()
 	if err != nil || strings.TrimSpace(home) == "" {
 		return ""
 	}
@@ -375,7 +381,7 @@ func codexHomeDir() string {
 }
 
 func (s *Service) discoverCodexSessions(repoPath string) []SeatSessionSummary {
-	cdxHome := codexHomeDir()
+	cdxHome := s.codexHomeDir()
 	if cdxHome == "" {
 		return nil
 	}
@@ -523,11 +529,14 @@ func (s *Service) inspectCodexSessionFile(path string) cachedHarnessFileMeta {
 	return res
 }
 
-func claudeConfigDir() string {
+func (s *Service) claudeConfigDir() string {
+	if s != nil && s.homeDir != "" {
+		return filepath.Join(s.homeDir, ".claude")
+	}
 	if d := strings.TrimSpace(os.Getenv("CLAUDE_CONFIG_DIR")); d != "" {
 		return d
 	}
-	home, err := os.UserHomeDir()
+	home, err := s.userHomeDir()
 	if err != nil || strings.TrimSpace(home) == "" {
 		return ""
 	}
@@ -535,7 +544,7 @@ func claudeConfigDir() string {
 }
 
 func (s *Service) discoverClaudeSessions(repoPath string) []SeatSessionSummary {
-	root := claudeConfigDir()
+	root := s.claudeConfigDir()
 	if root == "" {
 		return nil
 	}
@@ -649,11 +658,14 @@ func (s *Service) inspectClaudeSessionFile(path, fallbackID string) cachedHarnes
 	return res
 }
 
-func agyDataDir() string {
+func (s *Service) agyDataDir() string {
+	if s != nil && s.homeDir != "" {
+		return filepath.Join(s.homeDir, ".gemini", "antigravity-cli")
+	}
 	if d := strings.TrimSpace(os.Getenv("AGY_DATA_DIR")); d != "" {
 		return d
 	}
-	home, err := os.UserHomeDir()
+	home, err := s.userHomeDir()
 	if err != nil || strings.TrimSpace(home) == "" {
 		return ""
 	}
@@ -723,7 +735,7 @@ func querySQLiteJSON(parentCtx context.Context, dbPath, query string) ([]byte, e
 }
 
 func (s *Service) discoverAgySessions(ctx context.Context, repoPath string) []SeatSessionSummary {
-	root := agyDataDir()
+	root := s.agyDataDir()
 	if root == "" {
 		return nil
 	}
@@ -762,14 +774,17 @@ func (s *Service) discoverAgySessions(ctx context.Context, repoPath string) []Se
 	return out
 }
 
-func opencodeDataDir() string {
+func (s *Service) opencodeDataDir() string {
+	if s != nil && s.homeDir != "" {
+		return filepath.Join(s.homeDir, ".local", "share", "opencode")
+	}
 	if d := strings.TrimSpace(os.Getenv("OPENCODE_DATA_DIR")); d != "" {
 		return d
 	}
 	if xdg := strings.TrimSpace(os.Getenv("XDG_DATA_HOME")); xdg != "" {
 		return filepath.Join(xdg, "opencode")
 	}
-	home, err := os.UserHomeDir()
+	home, err := s.userHomeDir()
 	if err != nil || strings.TrimSpace(home) == "" {
 		return ""
 	}
@@ -777,7 +792,7 @@ func opencodeDataDir() string {
 }
 
 func (s *Service) discoverOpenCodeSessions(ctx context.Context, repoPath string) []SeatSessionSummary {
-	root := opencodeDataDir()
+	root := s.opencodeDataDir()
 	if root == "" {
 		return nil
 	}
@@ -937,7 +952,7 @@ func (s *Service) loadMagiSessionTurns(st archetype.Seat, repoPath, sessionID st
 	enc := encodeWorkdirHyphen(repoPath)
 	var targetPath string
 	var fromShared bool
-	for _, r := range magiDataRoots() {
+	for _, r := range s.magiDataRoots() {
 		projCand := filepath.Join(r, "projects", enc, sessionID+".jsonl")
 		if _, err := os.Stat(projCand); err == nil {
 			meta := s.inspectMagiSessionFile(projCand, sessionID)
@@ -1058,7 +1073,7 @@ func (s *Service) loadMagiSessionTurns(st archetype.Seat, repoPath, sessionID st
 }
 
 func (s *Service) loadCodexSessionTurns(st archetype.Seat, repoPath, sessionID string, maxTurns int) []SeatInquiry {
-	cdxHome := codexHomeDir()
+	cdxHome := s.codexHomeDir()
 	if cdxHome == "" {
 		return nil
 	}
@@ -1151,7 +1166,7 @@ func (s *Service) loadCodexSessionTurns(st archetype.Seat, repoPath, sessionID s
 }
 
 func (s *Service) loadClaudeSessionTurns(st archetype.Seat, repoPath, sessionID string, maxTurns int) []SeatInquiry {
-	root := claudeConfigDir()
+	root := s.claudeConfigDir()
 	if root == "" {
 		return nil
 	}
@@ -1260,7 +1275,7 @@ func extractAgyUserRequest(raw, source string) string {
 }
 
 func (s *Service) loadAgySessionTurns(st archetype.Seat, repoPath, sessionID string, maxTurns int) []SeatInquiry {
-	root := agyDataDir()
+	root := s.agyDataDir()
 	if root == "" || !validSessionIDPattern.MatchString(sessionID) {
 		return nil
 	}
@@ -1720,7 +1735,7 @@ func (s *Service) StageExistingHarnessSession(ctx context.Context, st archetype.
 	case "magi":
 		encRepo := encodeWorkdirHyphen(repoPath)
 		var hostPath string
-		for _, r := range magiDataRoots() {
+		for _, r := range s.magiDataRoots() {
 			projCand := filepath.Join(r, "projects", encRepo, cleanSess+".jsonl")
 			if _, err := os.Stat(projCand); err == nil {
 				meta := s.inspectMagiSessionFile(projCand, cleanSess)
@@ -1751,7 +1766,7 @@ func (s *Service) StageExistingHarnessSession(ctx context.Context, st archetype.
 		return stageLog(hostPath, sandboxPath)
 
 	case "claude":
-		root := claudeConfigDir()
+		root := s.claudeConfigDir()
 		if root == "" {
 			return false, nil
 		}
@@ -1764,7 +1779,7 @@ func (s *Service) StageExistingHarnessSession(ctx context.Context, st archetype.
 		return stageLog(hostPath, sandboxPath)
 
 	case "codex":
-		cdxHome := codexHomeDir()
+		cdxHome := s.codexHomeDir()
 		if cdxHome == "" {
 			return false, nil
 		}
@@ -1791,7 +1806,7 @@ func (s *Service) StageExistingHarnessSession(ctx context.Context, st archetype.
 		if s.hasPersistedNativeConsultSession(st, cleanSess) {
 			return true, nil
 		}
-		root := agyDataDir()
+		root := s.agyDataDir()
 		if root == "" {
 			return false, nil
 		}

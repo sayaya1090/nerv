@@ -19,6 +19,7 @@ import (
 )
 
 func TestNervOnboardingSkippedForMCPHarnesses(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	st, err := jsonl.New(root)
 	if err != nil {
@@ -43,6 +44,7 @@ func TestNervOnboardingSkippedForMCPHarnesses(t *testing.T) {
 }
 
 func TestNervOnboardingFallbackForNonMCPDelegates(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	st, err := jsonl.New(root)
 	if err != nil {
@@ -112,6 +114,7 @@ func (j *stubCompletionJudge) Judge(_ context.Context, instruction string, _ any
 }
 
 func TestEvaluateCompletionEnforcesNervWorkProtocolGuidance(t *testing.T) {
+	t.Parallel()
 	j := &stubCompletionJudge{verdict: "incomplete"}
 	out, err := evaluateCompletion(
 		context.Background(),
@@ -191,6 +194,7 @@ func writeSimulatedSessionBinding(t *testing.T, svc *Service, seat archetype.Sea
 }
 
 func TestNervOnboardingAskSeatDockFallbackAndMCPSkip(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	st, err := jsonl.New(root)
 	if err != nil {
@@ -268,6 +272,7 @@ func TestNervOnboardingAskSeatDockFallbackAndMCPSkip(t *testing.T) {
 }
 
 func TestNervOnboardingAskDecisionOwnerFallbackAndMCPSkip(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	st, err := jsonl.New(root)
 	if err != nil {
@@ -349,6 +354,7 @@ func TestNervOnboardingAskDecisionOwnerFallbackAndMCPSkip(t *testing.T) {
 }
 
 func TestNervOnboardingPeerWorkFallbackAndMCPSkip(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	st, err := jsonl.New(root)
 	if err != nil {

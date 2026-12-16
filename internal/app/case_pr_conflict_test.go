@@ -54,6 +54,7 @@ func (f *fakeConflictSyncCellProvider) PrepareConflictWorkCell(_ context.Context
 }
 
 func TestSyncAutoPRBaseRefFetchesOrFallsBack(t *testing.T) {
+	t.Parallel()
 	remoteSHA := "1111111111111111111111111111111111111111"
 	cellProv := &fakeConflictSyncCellProvider{
 		fakePRCellProvider: fakePRCellProvider{slug: "sayaya1090/nerv"},
@@ -98,6 +99,7 @@ func TestSyncAutoPRBaseRefFetchesOrFallsBack(t *testing.T) {
 }
 
 func TestResolveCasePRConflictAutoMergeAndConflictDelegation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := jsonl.New(t.TempDir())
 	if err != nil {

@@ -82,6 +82,7 @@ func (j *recordingCompletionJudge) Judge(_ context.Context, _ string, raw any) (
 }
 
 func TestSolveCaseAutonomously_RetryAfterTodoOnlyPreservesCommittedChangesAndReport(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	root := t.TempDir()
 	repo := filepath.Join(root, "repo")

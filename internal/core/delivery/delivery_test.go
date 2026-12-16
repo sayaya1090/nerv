@@ -9,6 +9,7 @@ import (
 )
 
 func TestFeedbackTaintIssueLifecycleAndReleaseReadiness(t *testing.T) {
+	t.Parallel()
 	// 1. External customer feedback is tainted AND propagates taint onto the linked Issue!
 	fb := delivery.Feedback{
 		FeedbackID: "fb_20261128_01",
@@ -138,6 +139,7 @@ func TestFeedbackTaintIssueLifecycleAndReleaseReadiness(t *testing.T) {
 }
 
 func TestProjectIssuesForZoneUnifiesListAndReleaseVisibility(t *testing.T) {
+	t.Parallel()
 	raw := map[string]delivery.Issue{
 		// 1) open -> open Case & open Release: visible in both open and secure
 		"ISS-OPEN-OPEN": {
@@ -211,6 +213,7 @@ func TestProjectIssuesForZoneUnifiesListAndReleaseVisibility(t *testing.T) {
 }
 
 func TestProjectCIMilestones_SkipsStalePreviousRunAfterRerun(t *testing.T) {
+	t.Parallel()
 	rel := delivery.Release{
 		ReleaseID:    "REL-CI-1",
 		TargetRepoID: "repo-1",
@@ -267,6 +270,7 @@ func TestProjectCIMilestones_SkipsStalePreviousRunAfterRerun(t *testing.T) {
 }
 
 func TestStageBlockedByUpstream_ChecksDeployedSHA(t *testing.T) {
+	t.Parallel()
 	rel := delivery.Release{
 		ReleaseID:      "REL-SHA-1",
 		TargetIDs:      []string{"st-stg", "st-prod"},
@@ -287,6 +291,7 @@ func TestStageBlockedByUpstream_ChecksDeployedSHA(t *testing.T) {
 }
 
 func TestCheckStageReadiness_DoesNotDuplicateUntaggedAcrossStages(t *testing.T) {
+	t.Parallel()
 	rel := delivery.Release{
 		ReleaseID: "REL-STAGE-COUNT",
 		ProjectID: "st-prod",
@@ -307,6 +312,7 @@ func TestCheckStageReadiness_DoesNotDuplicateUntaggedAcrossStages(t *testing.T) 
 }
 
 func TestCheckStageReadiness_EvaluatesTestPlanReviewAcrossFullRelease(t *testing.T) {
+	t.Parallel()
 	sha := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	rel := delivery.Release{
 		ReleaseID:      "REL-REVIEW-MULTI",

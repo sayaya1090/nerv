@@ -31,6 +31,7 @@ func (j *stubOrgJudge) Judge(context.Context, string, any) (port.Judgment, error
 }
 
 func TestOrgProposals_LifecycleGuardsAndJudgeOptionality(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := jsonl.New(t.TempDir())
 	if err != nil {
@@ -221,6 +222,7 @@ func TestOrgProposals_LifecycleGuardsAndJudgeOptionality(t *testing.T) {
 }
 
 func TestDiagnoseOrgOptimization_CouplingDrivenSplitVsMultiSession(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := jsonl.New(t.TempDir())
 	if err != nil {

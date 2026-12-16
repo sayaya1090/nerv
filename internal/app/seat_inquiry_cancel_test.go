@@ -46,6 +46,7 @@ func (d *blockingCancelTestDelegate) Verify(context.Context, port.VerifyRequest)
 func (d *blockingCancelTestDelegate) Interrupt(context.Context, string) error { return nil }
 
 func TestAskSeat_DistinguishesUserCancelVsServerRestartInterrupt(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store, err := jsonl.New(t.TempDir())
 	if err != nil {

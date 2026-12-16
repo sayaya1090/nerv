@@ -5,6 +5,7 @@ import (
 )
 
 func TestBuildInquiryStreamBlocksInterleavesToolsAndText(t *testing.T) {
+	t.Parallel()
 	timeline := []string{
 		"[thinking] 코드를 먼저 확인해야 함",
 		"먼저 관련 파일을 읽어 보겠습니다.",

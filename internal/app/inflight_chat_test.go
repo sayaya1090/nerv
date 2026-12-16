@@ -29,6 +29,7 @@ func (d *inflightChatDelegate) SteerInFlight(_ context.Context, runID, directive
 }
 
 func TestAskSeatFromDockRoutesToActiveCaseViaSteerInFlight(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	st, err := jsonl.New(root)
 	if err != nil {
@@ -83,6 +84,7 @@ func TestAskSeatFromDockRoutesToActiveCaseViaSteerInFlight(t *testing.T) {
 }
 
 func TestAskSeatFromDockFallsBackToSteeringQueueWhenUnsupported(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	st, err := jsonl.New(root)
 	if err != nil {
@@ -137,6 +139,7 @@ func TestAskSeatFromDockFallsBackToSteeringQueueWhenUnsupported(t *testing.T) {
 }
 
 func TestReplyOperatorMCPNonBlockingAndRecordsDockInquiry(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	st, err := jsonl.New(root)
 	if err != nil {

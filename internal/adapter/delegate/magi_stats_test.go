@@ -14,6 +14,7 @@ import (
 )
 
 func TestMagiStatsIsolationAndRotation(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	m := MagiStats{StateRoot: root}
 	since := time.Now().UTC().Truncate(time.Second)

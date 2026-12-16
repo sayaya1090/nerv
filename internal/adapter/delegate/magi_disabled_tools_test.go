@@ -13,6 +13,7 @@ import (
 )
 
 func TestPrepareMagiRuntimeWithOptions_DisabledToolsByZoneAndMode(t *testing.T) {
+	t.Parallel()
 	ep := zone.EndpointProfile{Name: "local", Zone: zone.Open, BaseURL: "http://127.0.0.1:11434/v1"}
 
 	// 1. Open zone write turn: base disabled tools only.
@@ -70,6 +71,7 @@ func TestPrepareMagiRuntimeWithOptions_DisabledToolsByZoneAndMode(t *testing.T) 
 }
 
 func TestBuildMagiSandboxConfigTOML_MergesExistingDisabledToolsWithoutDuplicateKeys(t *testing.T) {
+	t.Parallel()
 	// Single-line existing disabled_tools with case-insensitive duplicate ("TodoWrite").
 	baseSingle := "model = \"m1\"\ndisabled_tools = [\"custom_tool\", \"TodoWrite\"]\nbase_url = \"http://localhost:11434/v1\"\n"
 	outSingle := buildMagiSandboxConfigTOMLWithOptions(baseSingle, false, false, false, "", "", nervMagiDisabledTools(zone.Open, false))
@@ -115,6 +117,7 @@ func TestBuildMagiSandboxConfigTOML_MergesExistingDisabledToolsWithoutDuplicateK
 }
 
 func TestNervMagiDisabledToolsPolicyMatrix(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name     string
 		zone     zone.Zone
@@ -158,6 +161,7 @@ func TestNervMagiDisabledToolsPolicyMatrix(t *testing.T) {
 }
 
 func TestBuildMagiSandboxConfigTOML_DisableCouncilStripsCommentedAndSubSections(t *testing.T) {
+	t.Parallel()
 	base := `
 model = "claude-sonnet"
 
@@ -228,6 +232,7 @@ keep = true
 }
 
 func TestPrepareMagiRuntimeForMode_ExplicitReadOnlyDisablesCouncilAndAskUserWithoutPermissionDenyFlag(t *testing.T) {
+	t.Parallel()
 	ep := zone.EndpointProfile{Name: "local", Zone: zone.Secure, BaseURL: "http://127.0.0.1:11434/v1"}
 	sb := t.TempDir()
 	// Even when argv does not include `-permission deny` (e.g., rewritten resident args), readOnly=true must enforce consult mode.

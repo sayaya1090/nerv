@@ -25,6 +25,7 @@ import (
 )
 
 func TestCheckpointResumeParallelWavesAndVerifierAutoRotation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	ordersRepo, _ := initBillingRepo(t)
 	paymentsRepo, _ := initBillingRepo(t)
@@ -193,6 +194,7 @@ func TestCheckpointResumeParallelWavesAndVerifierAutoRotation(t *testing.T) {
 }
 
 func TestCaseRecordsStayOutOfHarnessMemory(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repoDir, _ := initBillingRepo(t)
 	store, err := jsonl.New(t.TempDir())

@@ -43,6 +43,7 @@ func initTestRepoWithOrigin(t *testing.T) (repoDir string) {
 }
 
 func TestReleaseCaseWorktreeRemovesUntrackedBuildArtifactsAndPushedBranch(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo := initTestRepoWithOrigin(t)
 	cellsRoot := filepath.Join(t.TempDir(), "cells")
@@ -93,6 +94,7 @@ func TestReleaseCaseWorktreeRemovesUntrackedBuildArtifactsAndPushedBranch(t *tes
 }
 
 func TestReleaseCaseWorktreePreservesUnpushedCommitsAndPrunesOnArchive(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo := initTestRepoWithOrigin(t)
 	cellsRoot := filepath.Join(t.TempDir(), "cells")

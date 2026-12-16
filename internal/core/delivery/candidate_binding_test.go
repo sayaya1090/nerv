@@ -9,6 +9,7 @@ import (
 )
 
 func TestCandidateBinding_MultiRepoSnapshotAndArtifactInvalidation(t *testing.T) {
+	t.Parallel()
 	shaF1 := "1111111111111111111111111111111111111111"
 	shaB1 := "2222222222222222222222222222222222222222"
 	shaB2 := "3333333333333333333333333333333333333333"
@@ -139,6 +140,7 @@ func TestCandidateBinding_MultiRepoSnapshotAndArtifactInvalidation(t *testing.T)
 }
 
 func TestProjectCIMilestones_RecordsRepoEnvironmentAndArtifact(t *testing.T) {
+	t.Parallel()
 	sha := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	rel := delivery.Release{
 		ReleaseID: "REL-CI-BIND",

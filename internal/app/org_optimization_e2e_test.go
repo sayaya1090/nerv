@@ -129,6 +129,7 @@ func appendE2ECase(t *testing.T, store *jsonl.Store, cid, wsID, repoID, seatID, 
 }
 
 func TestOrgOptimizationEndToEnd_ObserveDiagnoseApproveCrashRecoverAndSameAreaImpact(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	stateRoot := t.TempDir()
 	store, err := jsonl.New(stateRoot)

@@ -43,6 +43,7 @@ func appTestClosedEvents(caseID string) []ledger.Event {
 }
 
 func TestCIStatusStrictSHAMatchAndInProgressRerunPriority(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	const candSHA = "aaaaaaaabbbbbbbbccccccccddddddddeeeeeeee"
 	const otherBranchSHA = "ffffffff11111111222222223333333344444444"
@@ -212,6 +213,7 @@ func TestCIStatusStrictSHAMatchAndInProgressRerunPriority(t *testing.T) {
 }
 
 func TestVaultMarkdownAndConfluenceDriftSeparationAndRetroExport(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	var confVersion atomic.Int32
 	confVersion.Store(12)

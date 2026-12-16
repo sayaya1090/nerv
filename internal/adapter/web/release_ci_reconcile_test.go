@@ -39,6 +39,7 @@ func (s *stubWebCIConnector) FetchCommitCIStatus(context.Context, string, []stri
 }
 
 func TestReleaseHasActiveCITests_ObserveFailedAndPending(t *testing.T) {
+	t.Parallel()
 	const sha = "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2"
 	rel := delivery.Release{
 		ReleaseID: "REL-OBS-1",
@@ -81,6 +82,7 @@ func TestReleaseHasActiveCITests_ObserveFailedAndPending(t *testing.T) {
 }
 
 func TestReleaseExternalFingerprint_TracksDispatchAndStageChanges(t *testing.T) {
+	t.Parallel()
 	const sha = "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2"
 	rel := delivery.Release{
 		ReleaseID:  "REL-FP-1",
@@ -116,6 +118,7 @@ func TestReleaseExternalFingerprint_TracksDispatchAndStageChanges(t *testing.T) 
 }
 
 func TestIsDeployApprovalApproved_DistinguishesPendingVsApproved(t *testing.T) {
+	t.Parallel()
 	const sha = "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2"
 	rel := delivery.Release{
 		ReleaseID: "REL-BANNER-1",
@@ -166,6 +169,7 @@ func TestIsDeployApprovalApproved_DistinguishesPendingVsApproved(t *testing.T) {
 }
 
 func TestReconcileReleaseCIAndPromote_ObserveRerunUnblocksProdDispatch(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := jsonl.New(t.TempDir())
 	if err != nil {

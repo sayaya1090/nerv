@@ -13,6 +13,7 @@ import (
 )
 
 func TestInvalidateReleaseExternalCache_PreservesStaleSnapshotForAsyncRefresh(t *testing.T) {
+	t.Parallel()
 	st, err := jsonl.New(filepath.Join(t.TempDir(), "state"))
 	if err != nil {
 		t.Fatal(err)

@@ -18,6 +18,7 @@ import (
 )
 
 func TestPinnedRolloutRecoveryAndRollback(t *testing.T) {
+	t.Parallel()
 	var mu sync.Mutex
 	calls := 0
 	id, revision, phase := "", "", "Running"
@@ -204,6 +205,7 @@ func (*rolloutCI) EndpointOrigin() string { return "http://ci.internal" }
 func (*rolloutCI) Zone() zone.Zone        { return zone.Secure }
 
 func TestStageRolloutTracksActualAppsAcrossRestart(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	candidate := strings.Repeat("a", 40)
 	before := map[string]string{"east": strings.Repeat("b", 40), "west": strings.Repeat("c", 40)}

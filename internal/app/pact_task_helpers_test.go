@@ -24,6 +24,7 @@ func (d stubHelperDelegate) Name() string        { return d.name }
 func (d stubHelperDelegate) ModelFamily() string { return d.family }
 
 func TestPactTaskHelpers_SchemaRunnersAccumulateAndPayloads(t *testing.T) {
+	t.Parallel()
 	cellDir := t.TempDir()
 	customSchema := filepath.Join(cellDir, "schemas", "extract.json")
 	if err := os.MkdirAll(filepath.Dir(customSchema), 0o700); err != nil {
@@ -124,6 +125,7 @@ func TestPactTaskHelpers_SchemaRunnersAccumulateAndPayloads(t *testing.T) {
 }
 
 func TestStageTaskCellInputs_LocalBlobsAndTaintPropagation(t *testing.T) {
+	t.Parallel()
 	cellDir := t.TempDir()
 	svc := NewService(nil, nil)
 	var mu sync.Mutex

@@ -107,6 +107,7 @@ type Service struct {
 	liveQuestions         sync.Map // decision ID -> *liveQuestion
 	store                 port.LedgerStore
 	stateRoot             string
+	homeDir               string
 	instanceID            string
 	cfgMu                 sync.RWMutex
 	deploymentTier        string
@@ -552,6 +553,20 @@ func (s *Service) syncCellRepos(repos map[string]string) error {
 }
 
 // WithRepos registers operator-configured repository IDs (`[repos.<id>]` in nerv.toml) for Seat validation.
+// WithHomeDir overrides the host home directory used when resolving harness session
+// data directories (e.g., for isolated parallel tests without mutating process HOME).
+func (s *Service) WithHomeDir(dir string) *Service {
+	s.homeDir = strings.TrimSpace(dir)
+	return s
+}
+
+func (s *Service) userHomeDir() (string, error) {
+	if s != nil && s.homeDir != "" {
+		return s.homeDir, nil
+	}
+	return os.UserHomeDir()
+}
+
 func (s *Service) WithRepos(repos map[string]string) *Service {
 	next := make(map[string]string, len(repos))
 	for k, v := range repos {

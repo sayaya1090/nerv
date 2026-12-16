@@ -12,6 +12,7 @@ import (
 )
 
 func TestGitWorktreeProviderTreeHashDetectsMutation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo := t.TempDir()
 	for _, args := range [][]string{
@@ -60,6 +61,7 @@ func TestGitWorktreeProviderTreeHashDetectsMutation(t *testing.T) {
 }
 
 func TestRepoLocalCellsRootPlacesOpenCellsOutsideGitRepo(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo := t.TempDir()
 	for _, args := range [][]string{

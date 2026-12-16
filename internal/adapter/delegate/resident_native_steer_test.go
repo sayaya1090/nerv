@@ -14,6 +14,7 @@ import (
 )
 
 func TestCodexTurnSteerRPC(t *testing.T) {
+	t.Parallel()
 	clientR, serverW := io.Pipe()
 	serverR, clientW := io.Pipe()
 	defer clientR.Close()
@@ -160,6 +161,7 @@ func TestCodexTurnSteerRPC(t *testing.T) {
 }
 
 func TestACPSteerInFlightForAgy(t *testing.T) {
+	t.Parallel()
 	harness := "agy"
 	clientR, serverW := io.Pipe()
 	serverR, clientW := io.Pipe()
@@ -294,6 +296,7 @@ func TestACPSteerInFlightForAgy(t *testing.T) {
 }
 
 func TestConsultPlanToExecuteModeTransitionPromptAndPersistence(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	cwd := t.TempDir()
 
@@ -340,6 +343,7 @@ func TestConsultPlanToExecuteModeTransitionPromptAndPersistence(t *testing.T) {
 }
 
 func TestOpenCodeACPSteerInFlightExtensionAndFallback(t *testing.T) {
+	t.Parallel()
 	t.Run("supported_uses_session_steering_never_second_prompt", func(t *testing.T) {
 		clientR, serverW := io.Pipe()
 		serverR, clientW := io.Pipe()

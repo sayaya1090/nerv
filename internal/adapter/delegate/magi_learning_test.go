@@ -82,6 +82,7 @@ func TestMagiLearningSurvivesRestartWithoutHostOrProviderState(t *testing.T) {
 }
 
 func TestMagiLearningRejectsLinksAndCorruptData(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	external := t.TempDir()
 	target := filepath.Join(external, "other.json")

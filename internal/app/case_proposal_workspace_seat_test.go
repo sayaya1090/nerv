@@ -13,6 +13,7 @@ import (
 )
 
 func TestProposeCaseForIssues_RestrictsSuggestedSeatToWorkspaceSeats(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := jsonl.New(t.TempDir())
 	if err != nil {
@@ -104,6 +105,7 @@ func TestProposeCaseForIssues_RestrictsSuggestedSeatToWorkspaceSeats(t *testing.
 }
 
 func TestAdmitCase_FallsBackToWorkspaceSeatWhenProposalSeatRemoved(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := jsonl.New(t.TempDir())
 	if err != nil {

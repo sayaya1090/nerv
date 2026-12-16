@@ -79,6 +79,7 @@ func commitFilesInRepo(t *testing.T, dir, msg string, files map[string]string) s
 }
 
 func TestClassifyRepoArea_LongestPrefixAndDepthTwoFallback(t *testing.T) {
+	t.Parallel()
 	bounds := []string{"internal/app", "internal/adapter", "internal/adapter/web"}
 	cases := []struct {
 		path string
@@ -99,6 +100,7 @@ func TestClassifyRepoArea_LongestPrefixAndDepthTwoFallback(t *testing.T) {
 }
 
 func TestComputeOrgCoupling_AcceptanceCriteria(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := jsonl.New(t.TempDir())
 	if err != nil {
@@ -345,6 +347,7 @@ func (c *stubOrgPRConnector) GetPullRequestDetail(_ context.Context, number int)
 }
 
 func TestComputeOrgCoupling_ProductionLedgerMappingEmptyWorkspaceAndPartialCoverage(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := jsonl.New(t.TempDir())
 	if err != nil {

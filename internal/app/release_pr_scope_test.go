@@ -18,6 +18,7 @@ func (f *fakeReleasePRConnector) BranchHead(context.Context, string) (string, er
 }
 
 func TestReleasePRRepositoryScopeAndRecovery(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store, err := jsonl.New(t.TempDir())
 	if err != nil {

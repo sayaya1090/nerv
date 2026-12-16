@@ -14,6 +14,7 @@ import (
 )
 
 func TestSeatWorkspaceAdoptsPreferredCheckoutAndSerializesSessions(t *testing.T) {
+	t.Parallel()
 	repo, cells := t.TempDir(), t.TempDir()
 	git := func(args ...string) {
 		t.Helper()

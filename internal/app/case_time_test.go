@@ -17,6 +17,7 @@ import (
 )
 
 func TestExhaustedCaseRequiresTimeExtensionBeforeAnotherTurn(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	store, err := jsonl.New(t.TempDir())
 	if err != nil {
@@ -80,6 +81,7 @@ func TestExhaustedCaseRequiresTimeExtensionBeforeAnotherTurn(t *testing.T) {
 }
 
 func TestCaseTimeDeadlineIsDistinctFromHarnessTimeout(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		store, err := jsonl.New(t.TempDir())
 		if err != nil {

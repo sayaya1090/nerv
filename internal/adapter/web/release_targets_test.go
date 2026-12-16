@@ -12,6 +12,7 @@ import (
 )
 
 func TestReleaseTargetsOnSharedRepository(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	git := func(args ...string) string {
 		t.Helper()
@@ -51,6 +52,7 @@ func TestReleaseTargetsOnSharedRepository(t *testing.T) {
 }
 
 func TestIsDeployApprovalRequested_FalseWhenDecisionConsumed(t *testing.T) {
+	t.Parallel()
 	const sha = "181bbcedca41ca89e21a1dfdc0a6fec9c7dec93d"
 	rel := delivery.Release{
 		ReleaseID: "REL-DEADLOCK-1",

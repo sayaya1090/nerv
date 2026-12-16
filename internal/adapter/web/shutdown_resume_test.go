@@ -20,6 +20,7 @@ import (
 )
 
 func TestResumeShutdownPausedCasesOnStartup(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, err := jsonl.New(t.TempDir())
 	if err != nil {
@@ -86,6 +87,7 @@ func TestResumeShutdownPausedCasesOnStartup(t *testing.T) {
 }
 
 func TestEnqueueOrDispatchSolve_DrainsWhenActiveSeatBecomesIdle(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, err := jsonl.New(t.TempDir())
 	if err != nil {
@@ -142,6 +144,7 @@ func TestEnqueueOrDispatchSolve_DrainsWhenActiveSeatBecomesIdle(t *testing.T) {
 }
 
 func TestNodeModeDockConsultIsolatesFromDefaultCaseSession(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, err := jsonl.New(t.TempDir())
 	if err != nil {
@@ -191,6 +194,7 @@ func TestNodeModeDockConsultIsolatesFromDefaultCaseSession(t *testing.T) {
 }
 
 func TestClosedLiveQuestionAnswerFallsBackToNextTurnResume(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, err := jsonl.New(t.TempDir())
 	if err != nil {
@@ -292,6 +296,7 @@ func TestClosedLiveQuestionAnswerFallsBackToNextTurnResume(t *testing.T) {
 }
 
 func TestAutonomousProtectedPathsHighRiskApprovalFlow(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, err := jsonl.New(t.TempDir())
 	if err != nil {

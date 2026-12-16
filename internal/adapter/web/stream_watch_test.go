@@ -16,6 +16,7 @@ import (
 )
 
 func TestRuntimeFrameOnlyPushesMatchingRunTails(t *testing.T) {
+	t.Parallel()
 	old := []app.ActiveRunInfo{{RunID: "run-1", CaseID: "case-1", RequestPrompt: "original request"}}
 	next := append([]app.ActiveRunInfo(nil), old...)
 	next[0].LatestOutput = "new output"
@@ -34,6 +35,7 @@ func TestRuntimeFrameOnlyPushesMatchingRunTails(t *testing.T) {
 }
 
 func TestWorkspaceRunOutputProjection(t *testing.T) {
+	t.Parallel()
 	req := httptest.NewRequest("GET", "/", nil)
 	member := func(subject string) *http.Request {
 		return req.WithContext(context.WithValue(req.Context(), identityKey{}, &loginSession{grant: userGrant{Issuer: "test", Subject: subject}}))
@@ -72,6 +74,7 @@ func TestWorkspaceRunOutputProjection(t *testing.T) {
 
 // CLI workers and the web server can be separate processes sharing the state directory.
 func TestSteeringOnlyChangeWakesDockHistory(t *testing.T) {
+	t.Parallel()
 	store, err := jsonl.New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -111,6 +114,7 @@ func TestSteeringOnlyChangeWakesDockHistory(t *testing.T) {
 }
 
 func TestStageReceiptKeepsPendingCIWatch(t *testing.T) {
+	t.Parallel()
 	rel := delivery.Release{State: delivery.ReleaseTesting, Deployment: delivery.DeploymentPlan{CandidateSHA: "a"}, TestSchedule: []delivery.TestMilestone{{StageID: "prod", Workflow: "ci.yml", Status: delivery.MilestonePending}}, TestDispatches: map[string]delivery.TestDispatch{"prod:ci.yml": {CandidateSHA: "a", State: "accepted", RunID: "42"}}}
 	if !releaseHasActiveCITests(rel) {
 		t.Fatal("CI watcher exited before stage run appeared")

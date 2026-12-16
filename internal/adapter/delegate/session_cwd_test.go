@@ -14,6 +14,7 @@ import (
 )
 
 func TestPrepareSessionHomeForCwd_ClaudeMigratesConsultToCaseCellAndBack(t *testing.T) {
+	t.Parallel()
 	sessionHome := t.TempDir()
 	repoRoot := evalOrAbs(t.TempDir())
 	cellBase := t.TempDir()
@@ -85,6 +86,7 @@ func TestPrepareSessionHomeForCwd_ClaudeMigratesConsultToCaseCellAndBack(t *test
 }
 
 func TestPrepareSessionHomeForCwd_MagiRewritesWorkdirIncludingLegacyBinding(t *testing.T) {
+	t.Parallel()
 	sessionHome := t.TempDir()
 	repoRoot := evalOrAbs(t.TempDir())
 	workCell := evalOrAbs(t.TempDir())
@@ -140,6 +142,7 @@ func TestPrepareSessionHomeForCwd_MagiRewritesWorkdirIncludingLegacyBinding(t *t
 }
 
 func TestPrepareSessionHomeForCwd_DropsUnmigratableCrossCwdBinding(t *testing.T) {
+	t.Parallel()
 	sessionHome := t.TempDir()
 	repoRoot := evalOrAbs(t.TempDir())
 	workCell := evalOrAbs(t.TempDir())
@@ -155,6 +158,7 @@ func TestPrepareSessionHomeForCwd_DropsUnmigratableCrossCwdBinding(t *testing.T)
 }
 
 func TestCLIDelegate_ConsultRepoRootThenExecuteCaseCellResumesClaudeCleanly(t *testing.T) {
+	t.Parallel()
 	stateRoot := t.TempDir()
 	repoRoot := evalOrAbs(t.TempDir())
 	workCell := evalOrAbs(t.TempDir())
@@ -250,6 +254,7 @@ func mustJSON(t *testing.T, v any) string {
 }
 
 func TestPrepareSessionHomeForCwd_ReverseCaseCellDeletedThenConsultRepoRoot(t *testing.T) {
+	t.Parallel()
 	// Reverse direction: case_solve runs FIRST in a per-case worktree cell, the cell is then
 	// deleted by ReleaseCaseWorktree, and a subsequent Consult runs in repoRoot.
 	repoRoot := evalOrAbs(t.TempDir())
@@ -328,6 +333,7 @@ func TestPrepareSessionHomeForCwd_ReverseCaseCellDeletedThenConsultRepoRoot(t *t
 }
 
 func TestNativeRPC_CrossCwdResumeFallback(t *testing.T) {
+	t.Parallel()
 	// 1. Codex: thread/resume fails on cross-cwd transition -> falls back to thread/start.
 	{
 		pr, pw, err := os.Pipe()

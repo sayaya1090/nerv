@@ -220,6 +220,7 @@ func TestModelFlagsDefaultSandboxReadDenyAndEgressProxy(t *testing.T) {
 }
 
 func TestOpenZoneConsultRejectsRepoWorkdirFailClosed(t *testing.T) {
+	t.Parallel()
 	fakeRepo := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(fakeRepo, ".git"), 0o700); err != nil {
 		t.Fatal(err)
@@ -266,6 +267,7 @@ func TestOpenZoneConsultRejectsRepoWorkdirFailClosed(t *testing.T) {
 }
 
 func TestOpenAllowedDomainsWithEmptyBaseURLEnforcesAllowlistProxy(t *testing.T) {
+	t.Parallel()
 	// P1 regression: declaring allowed_domains WITHOUT base_url (relying on CLI's built-in endpoint)
 	// MUST still start StartOpenDomainAllowlistProxy and inject HTTP_PROXY/HTTPS_PROXY!
 	ep := zone.EndpointProfile{
@@ -305,6 +307,7 @@ func TestOpenAllowedDomainsWithEmptyBaseURLEnforcesAllowlistProxy(t *testing.T) 
 }
 
 func TestOpenCodeInlineConfigAuthEnvAndProxySeparation(t *testing.T) {
+	t.Parallel()
 	// 1. Direct open endpoint with auth_env MUST reference {env:<auth_env>} instead of "nerv-local":
 	cfgDirect, argvDirect := delegate.BuildOpenCodeInlineConfig(
 		"https://openrouter.example/api/v1", "", zone.EndpointProfile{AuthEnv: "OPENROUTER_API_KEY", Models: []zone.EndpointModel{{Name: "qwen-coder", ContextTokens: 32768, OutputTokens: 4096}}},
@@ -501,6 +504,7 @@ func TestSecureProxyDestinationConfinementAndZeroHostOAuthStaging(t *testing.T) 
 }
 
 func TestOpenCodexAllowedDomainsOnlyOmitsProviderBaseURLOverride(t *testing.T) {
+	t.Parallel()
 	// P2-1 regression: open-zone Codex with allowed_domains only and empty base_url uses a forward proxy
 	// (HTTP_PROXY/HTTPS_PROXY). PrepareCodexRuntime via CLIDelegate MUST NOT write the local forward proxy
 	// address as `[model_providers.nerv].base_url` (which caused Codex to hit the proxy itself and get HTTP 400)!
@@ -685,6 +689,7 @@ func TestSecureProxyHostOAuthOptInOnlyAndSecondaryDomainCredentialIsolation(t *t
 }
 
 func TestAppendImageInputArgsOnlyAllowsSupportedHarnesses(t *testing.T) {
+	t.Parallel()
 	cdxArgs, err := delegate.AppendImageInputArgs("codex", []string{"exec", "--json"}, []string{"/tmp/ui.png"})
 	if err != nil {
 		t.Fatalf("expected codex image attachment to succeed, got %v", err)
@@ -1028,6 +1033,7 @@ func TestAgyGatewayEnvScrubbingAndCoordinatorAntigravityOAuthShim(t *testing.T) 
 }
 
 func TestPersistentSessionHomeNativeResumeSecretScrubAndSiblingIsolation(t *testing.T) {
+	t.Parallel()
 	// 1. Unit assertions for native session ID extraction & resume flag injection:
 	if got := delegate.ExtractNativeSessionID("agy", `{"type":"init","conversation_id":"conv-uuid-777"}`); got != "conv-uuid-777" {
 		t.Fatalf("expected agy conversation_id extraction, got %q", got)
@@ -1126,6 +1132,7 @@ func TestPersistentSessionHomeNativeResumeSecretScrubAndSiblingIsolation(t *test
 }
 
 func TestInjectNativeResumeArgCodexAndOpenCodeFlagOrdering(t *testing.T) {
+	t.Parallel()
 	cdxBase, err := delegate.BuildConsultArgsWithModel("codex", "/repo/path", "", "gpt-5.4")
 	if err != nil {
 		t.Fatalf("BuildConsultArgsWithModel codex: %v", err)
@@ -1161,6 +1168,7 @@ func TestInjectNativeResumeArgCodexAndOpenCodeFlagOrdering(t *testing.T) {
 }
 
 func TestNormalizeOutputDropsPreToolNarration(t *testing.T) {
+	t.Parallel()
 	ocRaw := strings.Join([]string{
 		`{"type":"text","part":{"id":"p1","type":"text","text":"먼저 이슈를 조회해 보겠습니다."}}`,
 		`{"type":"tool_use","part":{"id":"t1","type":"tool","tool":"nerv_case_overview"}}`,

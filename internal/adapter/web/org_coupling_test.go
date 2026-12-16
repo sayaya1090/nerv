@@ -12,6 +12,7 @@ import (
 )
 
 func TestHandleTelemetryOrgCoupling_AuthAndValidation(t *testing.T) {
+	t.Parallel()
 	st, err := jsonl.New(t.TempDir())
 	if err != nil {
 		t.Fatalf("open store: %v", err)
