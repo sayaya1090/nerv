@@ -28,3 +28,14 @@ test('CASE-243: FlowGraph deduplicates identical (fromId, toId) edges before lay
         /Set<String> seenEdgeKeys = new LinkedHashSet<>\(\);[\s\S]*?if \(seenEdgeKeys\.add\(e\.fromId \+ "\\u0000" \+ e\.toId\)\) \{\s*edges\.add\(e\);\s*\}/
     );
 });
+
+test('CASE-NERV-250: ReleasePipelineGraph omits redundant issue->release direct edge when issue already routes via visible case', () => {
+    const src = fs.readFileSync(pipelineGraphPath, 'utf8');
+    assert.match(src, /Map<String, String> issueVisibleCase = new LinkedHashMap<>\(\);/);
+    assert.match(src, /issueVisibleCase\.put\(iid, activeCase\);/);
+    assert.match(
+        src,
+        /for \(JSONValue iref : values\(r, "included_issues"\)\) \{[\s\S]*?String viaCase = issueVisibleCase\.get\(iid\);[\s\S]*?if \(viaCase != null && hasEdge\(seenEdges, "case:" \+ viaCase, nid\)\) \{\s*continue;\s*\}[\s\S]*?addUniqueEdge\(edges, seenEdges, "iss:" \+ iid, nid, "normal", ""\);/
+    );
+    assert.match(src, /private static boolean hasEdge\(Set<String> seenEdges, String from, String to\)/);
+});
