@@ -1590,6 +1590,9 @@ func (s *Service) solveConsultation(ctx context.Context, c *caseflow.Case, seat 
 		if _, err := s.store.AppendCase(ctx, c.ID, ledger.Event{Type: ledger.HillMoved, CaseID: c.ID, Zone: c.Zone, Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: data}); err != nil {
 			return AutonomousSolveResult{}, err
 		}
+		if next == caseflow.Verified {
+			s.markLinkedIssuesVerified(ctx, c.ID, "")
+		}
 		result.ResultingHillState = next
 		return result, nil
 	}

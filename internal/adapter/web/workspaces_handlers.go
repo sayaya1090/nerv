@@ -735,8 +735,9 @@ func (s *Server) serveWorkspaceReleases(w http.ResponseWriter, r *http.Request, 
 				waives[mid] = decID
 			}
 		}
-		readiness := rel.CheckReadiness(issues, resolved)
-		stageReadiness := s.computeStageReadiness(rel, issues, resolved)
+		effectiveIssues := s.svc.EffectiveIssuesForReadiness(r.Context(), rel, issues)
+		readiness := rel.CheckReadiness(effectiveIssues, resolved)
+		stageReadiness := s.computeStageReadiness(rel, effectiveIssues, resolved)
 		if rel.State.CanDeploy() && prRep != nil {
 			delivery.ApplyPRReadinessBlockers(&readiness, prRep)
 			for stID, stRep := range stageReadiness {

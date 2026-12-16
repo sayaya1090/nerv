@@ -13,7 +13,7 @@ test('CASE-244/247: IssueTriagePanel renders expanded clamped markdown body exce
     assert.match(src, /String issueBody = str\(iss, "body"\)\.trim\(\);/);
     assert.match(src, /issueBody\.length\(\) > 320 \|\| issueBody\.split\("\\n", -1\)\.length > 5/);
     assert.match(src, /excerpt\.className = "issue-triage-excerpt" \+ \(needsClamp \? " is-clamped" : ""\);/);
-    assert.match(src, /renderMarkdown\(excerpt, issueBody\);/);
+    assert.match(src, /excerpt\.setAttribute\("data-raw-md", issueBody\);/);
     assert.match(src, /toggleBtn\.className = "issue-triage-excerpt-toggle";/);
     assert.match(src, /externalLinks\(head, values\(iss, "external_links"\)\);/);
     assert.doesNotMatch(src, /externalLinks\(row, values\(iss, "external_links"\)\);/);

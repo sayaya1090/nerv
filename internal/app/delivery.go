@@ -1939,15 +1939,16 @@ func (s *Service) deployReleaseByActor(ctx context.Context, releaseID, candidate
 				}
 				rel.ProjectCIMilestones(report)
 			}
+			effectiveIssues := s.EffectiveIssuesForReadiness(ctx, rel, issues)
 			var rep delivery.ReadinessReport
 			if targetStage != "" {
 				stageEnv := rel.Deployment.Environment
 				if proj, ok := s.GetProject(targetStage, rel.Zone); ok && proj.DefaultEnvironment != "" {
 					stageEnv = proj.DefaultEnvironment
 				}
-				rep = rel.CheckStageReadiness(targetStage, stageEnv, issues, snap.resolved)
+				rep = rel.CheckStageReadiness(targetStage, stageEnv, effectiveIssues, snap.resolved)
 			} else {
-				rep = rel.CheckReadiness(issues, snap.resolved)
+				rep = rel.CheckReadiness(effectiveIssues, snap.resolved)
 			}
 			if prRep := s.InspectReleasePRs(ctx, rel); prRep != nil {
 				delivery.ApplyPRReadinessBlockers(&rep, prRep)
@@ -2068,9 +2069,27 @@ func (s *Service) deployReleaseByActor(ctx context.Context, releaseID, candidate
 			return delivery.Release{}, appErr
 		}
 		if allStagesReleased {
+			releasedSet := make(map[string]struct{}, len(rel.IncludedIssue))
 			for _, iid := range rel.IncludedIssue {
-				if iss, hasIss := issues[iid]; hasIss && (iss.Status == delivery.IssueVerified || iss.Status == delivery.IssueScheduled) {
+				releasedSet[iid] = struct{}{}
+			}
+			for iid, iss := range issues {
+				if _, listed := releasedSet[iid]; !listed && strings.TrimSpace(iss.ActiveCaseID) != "" && slices.Contains(rel.IncludedCases, strings.TrimSpace(iss.ActiveCaseID)) {
+					releasedSet[iid] = struct{}{}
+				}
+			}
+			for iid := range releasedSet {
+				iss, hasIss := issues[iid]
+				if !hasIss {
+					continue
+				}
+				if iss.Status == delivery.IssueVerified || iss.Status == delivery.IssueScheduled || iss.Status == delivery.IssueInCase {
 					iss.Status = delivery.IssueReleased
+					if note, closedExt := s.closeExternalIssueOnRelease(ctx, rel, iss); closedExt && note != "" {
+						iss.ResolutionKind = "released"
+						iss.ResolutionNote = note
+						iss.ClosedBySeat = "nerv-release"
+					}
 					_ = s.UpdateIssue(ctx, iss)
 				}
 			}
@@ -2084,6 +2103,76 @@ func (s *Service) deployReleaseByActor(ctx context.Context, releaseID, candidate
 		return rel, nil
 	}
 	return delivery.Release{}, port.ErrLedgerSeqConflict
+}
+
+// closeExternalIssueOnRelease posts a release completion comment and closes the linked external tracker issue
+// when a release finishes, respecting outbound connector policy, zone direction, and declassification scanning.
+func (s *Service) closeExternalIssueOnRelease(ctx context.Context, rel delivery.Release, iss delivery.Issue) (string, bool) {
+	targetRef := strings.TrimSpace(iss.ExternalRef)
+	if targetRef == "" {
+		return "", false
+	}
+	conn, err := s.resolveConnectorForIssueClose(iss, "")
+	if err != nil {
+		return "", false
+	}
+	if err := s.checkOutboundConnectorPolicy(conn); err != nil {
+		return "", false
+	}
+	if !zone.CanFlowDirect(iss.Zone, conn.Zone()) {
+		return "", false
+	}
+	closer, canClose := conn.(externalIssueCloser)
+	if !canClose || !closer.SupportsIssueClose(targetRef) {
+		return "", false
+	}
+	var lines []string
+	ver := strings.TrimSpace(rel.Version)
+	if ver == "" {
+		ver = rel.ReleaseID
+	}
+	lines = append(lines, fmt.Sprintf("릴리즈 `%s` (%s)에 반영되어 배포가 완료되었습니다.", ver, rel.ReleaseID))
+	if title := strings.TrimSpace(rel.Title); title != "" {
+		lines = append(lines, fmt.Sprintf("- 릴리즈 내용: %s", title))
+	}
+	if cid := strings.TrimSpace(iss.ActiveCaseID); cid != "" {
+		lines = append(lines, fmt.Sprintf("- 해결 케이스: `%s`", cid))
+	}
+	if len(iss.ExternalPRURLs) > 0 {
+		prURLs := make([]string, 0, len(iss.ExternalPRURLs))
+		for _, u := range iss.ExternalPRURLs {
+			if trimmed := strings.TrimSpace(u); trimmed != "" {
+				prURLs = append(prURLs, trimmed)
+			}
+		}
+		slices.Sort(prURLs)
+		if len(prURLs) > 0 {
+			lines = append(lines, fmt.Sprintf("- 관련 PR: %s", strings.Join(prURLs, ", ")))
+		}
+	}
+	if sha := shortSHA(rel.Deployment.CandidateSHA); sha != "" {
+		lines = append(lines, fmt.Sprintf("- 배포 커밋: `%s`", sha))
+	}
+	commentBody := strings.Join(lines, "\n")
+	if s.declass != nil {
+		if scan := s.declass.Scan(commentBody); !scan.Passed {
+			return "", false
+		}
+	}
+	if err := conn.PushGovernanceStatus(ctx, port.ExternalStatusPush{
+		TargetRef:      targetRef,
+		EntityKind:     "issue",
+		EntityID:       iss.IssueID,
+		SourceZone:     iss.Zone,
+		State:          string(delivery.IssueReleased),
+		Summary:        fmt.Sprintf("릴리즈 %s 반영 완료", ver),
+		CommentBody:    commentBody,
+		CloseIssue:     true,
+		MergeCommitSHA: strings.TrimSpace(rel.Deployment.CandidateSHA),
+	}); err != nil {
+		return "", false
+	}
+	return commentBody, true
 }
 
 // VerifyReleasePostDeploy compares live GitOps sync/health and Prometheus canary telemetry
@@ -2304,14 +2393,53 @@ func (s *Service) ExportReleaseDeliverable(ctx context.Context, releaseID, outPa
 	if err != nil {
 		return delivery.ReadinessReport{}, err
 	}
-	md := delivery.RenderReleaseMarkdown(rel, issues, resolved)
+	effectiveIssues := s.EffectiveIssuesForReadiness(ctx, rel, issues)
+	md := delivery.RenderReleaseMarkdown(rel, effectiveIssues, resolved)
 	if err := os.MkdirAll(filepath.Dir(outPath), 0o700); err != nil {
 		return delivery.ReadinessReport{}, err
 	}
 	if err := os.WriteFile(outPath, []byte(md), 0o600); err != nil {
 		return delivery.ReadinessReport{}, err
 	}
-	return rel.CheckReadiness(issues, resolved), nil
+	return rel.CheckReadiness(effectiveIssues, resolved), nil
+}
+
+// EffectiveIssuesForReadiness returns an issue map where any included issue still marked
+// open/triaged/in_case whose linked ActiveCaseID is already Verified/Closed (and included in the release)
+// is treated as IssueVerified so historical or race-window stale issue statuses never block deployment.
+func (s *Service) EffectiveIssuesForReadiness(ctx context.Context, rel delivery.Release, issues map[string]delivery.Issue) map[string]delivery.Issue {
+	if len(rel.IncludedIssue) == 0 || len(issues) == 0 {
+		return issues
+	}
+	var cloned map[string]delivery.Issue
+	for _, issID := range rel.IncludedIssue {
+		iss, ok := issues[issID]
+		if !ok {
+			continue
+		}
+		if iss.Status != delivery.IssueInCase && iss.Status != delivery.IssueTriaged && iss.Status != delivery.IssueOpen {
+			continue
+		}
+		cid := strings.TrimSpace(iss.ActiveCaseID)
+		if cid == "" || !slices.Contains(rel.IncludedCases, cid) {
+			continue
+		}
+		if !s.isCaseClosedOrVerified(ctx, cid) {
+			continue
+		}
+		if cloned == nil {
+			cloned = make(map[string]delivery.Issue, len(issues))
+			for k, v := range issues {
+				cloned[k] = v
+			}
+		}
+		iss.Status = delivery.IssueVerified
+		cloned[issID] = iss
+	}
+	if cloned != nil {
+		return cloned
+	}
+	return issues
 }
 
 // ListReleases reconstructs all Releases visible to readerZone, protecting secure entries from open overwrites.

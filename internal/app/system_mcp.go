@@ -751,7 +751,8 @@ func (s *Service) mcpReleaseOverview(ctx context.Context, st archetype.Seat, arg
 		if !ok || (scoped && rel.WorkspaceID != wsScope.ID) {
 			return nil, fmt.Errorf("release %q not found", relID)
 		}
-		readiness := rel.CheckReadiness(issues, resolved)
+		effectiveIssues := s.EffectiveIssuesForReadiness(ctx, rel, issues)
+		readiness := rel.CheckReadiness(effectiveIssues, resolved)
 		prRep := s.InspectReleasePRs(ctx, rel)
 		if rel.State.CanDeploy() && prRep != nil {
 			delivery.ApplyPRReadinessBlockers(&readiness, prRep)
@@ -789,7 +790,8 @@ func (s *Service) mcpReleaseOverview(ctx context.Context, st archetype.Seat, arg
 		if scoped && rel.WorkspaceID != wsScope.ID {
 			continue
 		}
-		rep := rel.CheckReadiness(issues, resolved)
+		effectiveIssues := s.EffectiveIssuesForReadiness(ctx, rel, issues)
+		rep := rel.CheckReadiness(effectiveIssues, resolved)
 		list = append(list, releaseSummary{
 			ReleaseID:      rel.ReleaseID,
 			ProjectID:      rel.ProjectID,

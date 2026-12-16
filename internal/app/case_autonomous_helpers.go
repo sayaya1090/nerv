@@ -11,6 +11,7 @@ import (
 
 	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
+	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/core/ledger"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
@@ -382,6 +383,7 @@ func (s *Service) completeAutonomousVerified(
 	if err := s.appendCaseIfSeq(ctx, c.ID, seq, hillMoveEvent(c, caseflow.CellRunning, caseflow.Verified, spentMinutes, seatID, sessID, reason)); err != nil {
 		return AutonomousSolveResult{}, err
 	}
+	s.markLinkedIssuesVerified(ctx, c.ID, prURL)
 	return AutonomousSolveResult{
 		CaseID:             c.ID,
 		SeatID:             seatID,
@@ -393,4 +395,75 @@ func (s *Service) completeAutonomousVerified(
 		ResultingHillState: caseflow.Verified,
 		Steps:              s.ListCaseSteps(c.ID, c.Zone, c.Zone),
 	}, nil
+}
+
+// githubPRRefFromURL converts a GitHub pull request URL (`https://github.com/owner/repo/pull/123`)
+// into NERV's canonical external ref (`github:owner/repo#123`).
+func githubPRRefFromURL(prURL string) string {
+	trimmed := strings.TrimSpace(prURL)
+	if trimmed == "" {
+		return ""
+	}
+	const marker = "github.com/"
+	idx := strings.Index(trimmed, marker)
+	if idx < 0 {
+		return ""
+	}
+	rest := strings.Trim(trimmed[idx+len(marker):], "/")
+	parts := strings.Split(rest, "/")
+	if len(parts) < 4 || parts[2] != "pull" {
+		return ""
+	}
+	num := strings.TrimSpace(parts[3])
+	if parts[0] == "" || parts[1] == "" || num == "" {
+		return ""
+	}
+	return "github:" + parts[0] + "/" + parts[1] + "#" + num
+}
+
+// markLinkedIssuesVerified advances issues actively linked to caseID from open/triaged/in_case to verified
+// once the case reaches Verified/Closed, and attaches the case's PR URL/ref onto the issue automatically.
+func (s *Service) markLinkedIssuesVerified(ctx context.Context, caseID, prURL string) {
+	cid := strings.TrimSpace(caseID)
+	if cid == "" {
+		return
+	}
+	allIssues, err := s.ListIssues(ctx, zone.Secure)
+	if err != nil {
+		return
+	}
+	cleanPRURL := strings.TrimSpace(prURL)
+	prRef := githubPRRefFromURL(cleanPRURL)
+	for _, iss := range allIssues {
+		if strings.TrimSpace(iss.ActiveCaseID) != cid {
+			continue
+		}
+		updated := iss
+		changed := false
+		switch updated.Status {
+		case delivery.IssueOpen, delivery.IssueTriaged, delivery.IssueInCase:
+			updated.Status = delivery.IssueVerified
+			changed = true
+		}
+		if cleanPRURL != "" {
+			refKey := prRef
+			if refKey == "" {
+				refKey = cleanPRURL
+			}
+			if !slices.Contains(updated.ExternalPRRefs, refKey) {
+				updated.ExternalPRRefs = append(updated.ExternalPRRefs, refKey)
+				changed = true
+			}
+			if updated.ExternalPRURLs == nil {
+				updated.ExternalPRURLs = make(map[string]string)
+			}
+			if updated.ExternalPRURLs[refKey] != cleanPRURL {
+				updated.ExternalPRURLs[refKey] = cleanPRURL
+				changed = true
+			}
+		}
+		if changed {
+			_ = s.UpdateIssue(ctx, updated)
+		}
+	}
 }
