@@ -9883,7 +9883,12 @@ details.nerv-details-opening[open] > :not(summary) {
   --md-outlined-button-trailing-space: 12px;
 }
 .issue-triage-row {
-  transition: padding 160ms ease, gap 160ms ease, background-color 160ms ease;
+  transition: padding 160ms ease, gap 160ms ease, background-color 160ms ease, opacity 150ms ease, transform 150ms ease;
+}
+.issue-triage-row.is-dismissing {
+  opacity: 0.35;
+  transform: scale(0.985);
+  pointer-events: none;
 }
 .issue-triage-list.is-compact {
   gap: 6px;

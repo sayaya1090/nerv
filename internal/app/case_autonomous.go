@@ -1591,7 +1591,7 @@ func (s *Service) solveConsultation(ctx context.Context, c *caseflow.Case, seat 
 			return AutonomousSolveResult{}, err
 		}
 		if next == caseflow.Verified {
-			s.markLinkedIssuesVerified(ctx, c.ID)
+			s.markLinkedIssuesVerified(ctx, c.ID, "")
 		}
 		result.ResultingHillState = next
 		return result, nil

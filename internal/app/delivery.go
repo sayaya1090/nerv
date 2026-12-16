@@ -2069,9 +2069,27 @@ func (s *Service) deployReleaseByActor(ctx context.Context, releaseID, candidate
 			return delivery.Release{}, appErr
 		}
 		if allStagesReleased {
+			releasedSet := make(map[string]struct{}, len(rel.IncludedIssue))
 			for _, iid := range rel.IncludedIssue {
-				if iss, hasIss := issues[iid]; hasIss && (iss.Status == delivery.IssueVerified || iss.Status == delivery.IssueScheduled) {
+				releasedSet[iid] = struct{}{}
+			}
+			for iid, iss := range issues {
+				if _, listed := releasedSet[iid]; !listed && strings.TrimSpace(iss.ActiveCaseID) != "" && slices.Contains(rel.IncludedCases, strings.TrimSpace(iss.ActiveCaseID)) {
+					releasedSet[iid] = struct{}{}
+				}
+			}
+			for iid := range releasedSet {
+				iss, hasIss := issues[iid]
+				if !hasIss {
+					continue
+				}
+				if iss.Status == delivery.IssueVerified || iss.Status == delivery.IssueScheduled || iss.Status == delivery.IssueInCase {
 					iss.Status = delivery.IssueReleased
+					if note, closedExt := s.closeExternalIssueOnRelease(ctx, rel, iss); closedExt && note != "" {
+						iss.ResolutionKind = "released"
+						iss.ResolutionNote = note
+						iss.ClosedBySeat = "nerv-release"
+					}
 					_ = s.UpdateIssue(ctx, iss)
 				}
 			}
@@ -2085,6 +2103,76 @@ func (s *Service) deployReleaseByActor(ctx context.Context, releaseID, candidate
 		return rel, nil
 	}
 	return delivery.Release{}, port.ErrLedgerSeqConflict
+}
+
+// closeExternalIssueOnRelease posts a release completion comment and closes the linked external tracker issue
+// when a release finishes, respecting outbound connector policy, zone direction, and declassification scanning.
+func (s *Service) closeExternalIssueOnRelease(ctx context.Context, rel delivery.Release, iss delivery.Issue) (string, bool) {
+	targetRef := strings.TrimSpace(iss.ExternalRef)
+	if targetRef == "" {
+		return "", false
+	}
+	conn, err := s.resolveConnectorForIssueClose(iss, "")
+	if err != nil {
+		return "", false
+	}
+	if err := s.checkOutboundConnectorPolicy(conn); err != nil {
+		return "", false
+	}
+	if !zone.CanFlowDirect(iss.Zone, conn.Zone()) {
+		return "", false
+	}
+	closer, canClose := conn.(externalIssueCloser)
+	if !canClose || !closer.SupportsIssueClose(targetRef) {
+		return "", false
+	}
+	var lines []string
+	ver := strings.TrimSpace(rel.Version)
+	if ver == "" {
+		ver = rel.ReleaseID
+	}
+	lines = append(lines, fmt.Sprintf("릴리즈 `%s` (%s)에 반영되어 배포가 완료되었습니다.", ver, rel.ReleaseID))
+	if title := strings.TrimSpace(rel.Title); title != "" {
+		lines = append(lines, fmt.Sprintf("- 릴리즈 내용: %s", title))
+	}
+	if cid := strings.TrimSpace(iss.ActiveCaseID); cid != "" {
+		lines = append(lines, fmt.Sprintf("- 해결 케이스: `%s`", cid))
+	}
+	if len(iss.ExternalPRURLs) > 0 {
+		prURLs := make([]string, 0, len(iss.ExternalPRURLs))
+		for _, u := range iss.ExternalPRURLs {
+			if trimmed := strings.TrimSpace(u); trimmed != "" {
+				prURLs = append(prURLs, trimmed)
+			}
+		}
+		slices.Sort(prURLs)
+		if len(prURLs) > 0 {
+			lines = append(lines, fmt.Sprintf("- 관련 PR: %s", strings.Join(prURLs, ", ")))
+		}
+	}
+	if sha := shortSHA(rel.Deployment.CandidateSHA); sha != "" {
+		lines = append(lines, fmt.Sprintf("- 배포 커밋: `%s`", sha))
+	}
+	commentBody := strings.Join(lines, "\n")
+	if s.declass != nil {
+		if scan := s.declass.Scan(commentBody); !scan.Passed {
+			return "", false
+		}
+	}
+	if err := conn.PushGovernanceStatus(ctx, port.ExternalStatusPush{
+		TargetRef:      targetRef,
+		EntityKind:     "issue",
+		EntityID:       iss.IssueID,
+		SourceZone:     iss.Zone,
+		State:          string(delivery.IssueReleased),
+		Summary:        fmt.Sprintf("릴리즈 %s 반영 완료", ver),
+		CommentBody:    commentBody,
+		CloseIssue:     true,
+		MergeCommitSHA: strings.TrimSpace(rel.Deployment.CandidateSHA),
+	}); err != nil {
+		return "", false
+	}
+	return commentBody, true
 }
 
 // VerifyReleasePostDeploy compares live GitOps sync/health and Prometheus canary telemetry

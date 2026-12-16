@@ -42,3 +42,13 @@ test('CASE-250: IssueTriagePanel renders selected issue ID chips with remove/cle
   assert.match(css, /\.issue-bulk-panel\.is-entering\s*\{[\s\S]*?animation:\s*issue-panel-fade-in/);
   assert.match(css, /@media \(prefers-reduced-motion: reduce\)\s*\{[\s\S]*?\.issue-triage-list\.is-page-entering[\s\S]*?animation:\s*none !important;/);
 });
+
+test('CASE-252: IssueTriagePanel applies optimistic dismiss and defers markdown rendering to visible page rows', () => {
+  assert.match(triageJava, /quickDel\.setAttribute\("disabled", ""\);/);
+  assert.match(triageJava, /row\.classList\.add\("is-dismissing"\);/);
+  assert.match(triageJava, /excerpt\.setAttribute\("data-raw-md", issueBody\);/);
+  assert.match(triageJava, /commentBody\.setAttribute\("data-raw-md", str\(cm, "body"\)\);/);
+  assert.match(filtersJava, /hydrateDeferredMarkdown\(row\);/);
+  assert.match(filtersJava, /el\.setAttribute\("data-md-rendered", "1"\);/);
+  assert.match(css, /\.issue-triage-row\.is-dismissing\s*\{[\s\S]*?pointer-events:\s*none;/);
+});

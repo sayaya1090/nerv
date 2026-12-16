@@ -217,11 +217,15 @@ final class IssueTriagePanel {
                     quickDel.style.setProperty("margin-left", "auto");
                     Icons.slot(quickDel, "icon", Icons.TRASH_CAN);
                     quickDel.addEventListener("click", evt -> {
+                        if (quickDel.hasAttribute("disabled")) return;
+                        quickDel.setAttribute("disabled", "");
+                        row.classList.add("is-dismissing");
                         JSONObject body = new JSONObject();
                         body.put("resolution", new JSONString("not_needed"));
                         body.put("push_external", JSONBoolean.getInstance(false));
                         host.triageOpen = true;
                         host.selectedIssueIds.remove(iid);
+                        if (syncBulkRef[0] != null) syncBulkRef[0].run();
                         Host.closeIssue(iid, body.toString());
                     });
                 }
@@ -234,7 +238,7 @@ final class IssueTriagePanel {
                     excerptWrap.className = "issue-triage-excerpt-wrap";
                     HTMLElement excerpt = add(excerptWrap, "div", "");
                     excerpt.className = "issue-triage-excerpt" + (needsClamp ? " is-clamped" : "");
-                    renderMarkdown(excerpt, issueBody);
+                    excerpt.setAttribute("data-raw-md", issueBody);
                     if (needsClamp) {
                         HTMLElement toggleBtn = add(excerptWrap, "button", Labels.t("cases.issueExcerptMore", "더 보기"));
                         toggleBtn.setAttribute("type", "button");
@@ -274,7 +278,7 @@ final class IssueTriagePanel {
                         }
                         HTMLElement commentBody = add(item, "div", "");
                         commentBody.className = "issue-comment-body";
-                        renderMarkdown(commentBody, str(cm, "body"));
+                        commentBody.setAttribute("data-raw-md", str(cm, "body"));
                     }
                 }
 

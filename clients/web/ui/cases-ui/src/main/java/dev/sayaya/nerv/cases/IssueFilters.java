@@ -77,6 +77,19 @@ final class IssueFilters {
     private static String chipKey(String group, String value) {
         return group + "\u0000" + value;
     }
+    private static void hydrateDeferredMarkdown(HTMLElement row) {
+        elemental2.dom.NodeList<elemental2.dom.Element> nodes = row.querySelectorAll("[data-raw-md]:not([data-md-rendered='1'])");
+        for (int i = 0; i < nodes.length; i++) {
+            elemental2.dom.Element el = nodes.item(i);
+            if (el == null) continue;
+            String raw = el.getAttribute("data-raw-md");
+            el.setAttribute("data-md-rendered", "1");
+            if (raw != null && !raw.isEmpty()) {
+                renderMarkdown(el, raw);
+            }
+        }
+    }
+
     private static void setChipSelected(HTMLElement chip, boolean on) {
         jsinterop.base.Js.asPropertyMap(chip).set("selected", on);
         if (on) chip.setAttribute("selected", "");
@@ -236,6 +249,7 @@ final class IssueFilters {
                 if (show) {
                     elemental2.dom.Element box = row.querySelector(".issue-triage-cb");
                     if (box != null) setChecked(box, checked.contains(id));
+                    hydrateDeferredMarkdown(row);
                 }
                 list.appendChild(row);
             }
