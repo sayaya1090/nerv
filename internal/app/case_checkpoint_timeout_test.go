@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/sayaya1090/nerv/internal/adapter/cell"
@@ -582,5 +583,361 @@ func TestSolveCaseAutonomously_ReassignedSeatInheritsAndClearsPriorCheckpoint(t 
 		if err != nil || strings.TrimSpace(string(out)) != want.body {
 			t.Fatalf("expected main:%s=%q, got (%q, %v)", want.file, want.body, string(out), err)
 		}
+	}
+}
+
+func TestPendingCaseCheckpoint_SelectsLatestLedgerSeqOverFirstAppearance(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	svc, _ := setupCheckpointTestEnv(t, &reassignCheckpointDelegate{}, &strictWorktreeJudge{})
+
+	const caseID = "CASE-CKPT-SEQ-254"
+	c, err := svc.OpenCase(ctx, caseID, "마지막 원장 순번 기준 체크포인트 선택", zone.Secure, 30, 1.0)
+	if err != nil {
+		t.Fatalf("OpenCase: %v", err)
+	}
+
+	cpA := caseCheckpoint{Step: "case_solve", Seat: "seat-a", Session: "sess-a", Repo: "default", Branch: "main"}
+	cpB := caseCheckpoint{Step: "case_solve", Seat: "seat-b", Session: "sess-b", Repo: "default", Branch: "main"}
+
+	// Record A1 -> B1 -> A2 on the same (step, repo, branch).
+	if err := cpA.record(ctx, svc, c, port.Cell{BaseSHA: "base0", HeadSHA: "aaa1111111111111111111111111111111111111"}); err != nil {
+		t.Fatalf("record A1: %v", err)
+	}
+	if err := cpB.record(ctx, svc, c, port.Cell{BaseSHA: "base0", HeadSHA: "bbb1111111111111111111111111111111111111"}); err != nil {
+		t.Fatalf("record B1: %v", err)
+	}
+	if err := cpA.record(ctx, svc, c, port.Cell{BaseSHA: "base0", HeadSHA: "aaa2222222222222222222222222222222222222"}); err != nil {
+		t.Fatalf("record A2: %v", err)
+	}
+
+	pending, _, err := svc.listPendingCaseCheckpoints(ctx, caseID)
+	if err != nil {
+		t.Fatalf("listPendingCaseCheckpoints: %v", err)
+	}
+	if len(pending) != 2 {
+		t.Fatalf("expected 2 pending checkpoints, got %d (%+v)", len(pending), pending)
+	}
+	if pending[0].Head != "bbb1111111111111111111111111111111111111" || pending[1].Head != "aaa2222222222222222222222222222222222222" {
+		t.Fatalf("expected ascending last-seq order [B1, A2], got [%s, %s]", pending[0].Head, pending[1].Head)
+	}
+
+	latest, _, err := svc.pendingCaseCheckpoint(ctx, caseID)
+	if err != nil {
+		t.Fatalf("pendingCaseCheckpoint: %v", err)
+	}
+	if latest.Seat != "seat-a" || latest.Head != "aaa2222222222222222222222222222222222222" {
+		t.Fatalf("expected latest checkpoint A2, got %+v", latest)
+	}
+}
+
+type abacHandoffDelegate struct {
+	mu       sync.Mutex
+	turn     int
+	observed []string
+}
+
+func (d *abacHandoffDelegate) Name() string        { return "magi" }
+func (d *abacHandoffDelegate) ModelFamily() string { return "stub" }
+func (d *abacHandoffDelegate) Probe(context.Context) (port.ProbeResult, error) {
+	return port.ProbeResult{}, nil
+}
+func (d *abacHandoffDelegate) Interrupt(context.Context, string) error { return nil }
+func (d *abacHandoffDelegate) TemplateCapabilities() []archetype.Capability {
+	return []archetype.Capability{archetype.CapRepoRead, archetype.CapCellWrite}
+}
+func (d *abacHandoffDelegate) Consult(context.Context, port.ConsultRequest) (port.RunOutput, error) {
+	return port.RunOutput{}, nil
+}
+func (d *abacHandoffDelegate) Verify(context.Context, port.VerifyRequest) (port.RunOutput, error) {
+	return port.RunOutput{}, nil
+}
+func (d *abacHandoffDelegate) Execute(_ context.Context, req port.ExecuteRequest) (port.RunOutput, error) {
+	d.mu.Lock()
+	d.turn++
+	turn := d.turn
+	d.mu.Unlock()
+
+	chainPath := filepath.Join(req.CellPath, "services", "chain.txt")
+	prevBytes, _ := os.ReadFile(chainPath)
+	prev := strings.TrimSpace(string(prevBytes))
+
+	d.mu.Lock()
+	d.observed = append(d.observed, prev)
+	d.mu.Unlock()
+
+	if err := os.MkdirAll(filepath.Dir(chainPath), 0o755); err != nil {
+		return port.RunOutput{}, err
+	}
+	appendLine := func(line string) error {
+		next := line + "\n"
+		if prev != "" {
+			next = prev + "\n" + line + "\n"
+		}
+		return os.WriteFile(chainPath, []byte(next), 0o644)
+	}
+	switch turn {
+	case 1: // A1
+		if err := appendLine("a1"); err != nil {
+			return port.RunOutput{}, err
+		}
+		return port.RunOutput{}, errCaseTimeExhausted
+	case 2: // B1
+		if err := appendLine("b1"); err != nil {
+			return port.RunOutput{}, err
+		}
+		return port.RunOutput{}, errCaseTimeExhausted
+	case 3: // A2
+		if err := appendLine("a2"); err != nil {
+			return port.RunOutput{}, err
+		}
+		return port.RunOutput{}, errCaseTimeExhausted
+	default: // C1 (final)
+		if err := appendLine("c1"); err != nil {
+			return port.RunOutput{}, err
+		}
+		return port.RunOutput{Text: "A->B->A->C 인계 체인 완료 및 검증 통과"}, nil
+	}
+}
+
+func TestSolveCaseAutonomously_ReassignmentABACIntegratesLatestA2(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	del := &abacHandoffDelegate{}
+	judge := &strictWorktreeJudge{}
+	svc, repo := setupCheckpointTestEnv(t, del, judge)
+
+	ep := zone.EndpointProfile{Name: "local", Zone: zone.Secure, Harnesses: []string{"magi"}, BaseURL: "http://127.0.0.1:11434/v1", FallbackModel: "m1", ApprovedForSecure: true}
+	for _, seatID := range []string{"seat-b", "seat-c"} {
+		if err := svc.ProvisionSeat(ctx, archetype.Seat{
+			SeatID:            seatID,
+			ArchetypeID:       archetype.CodeReadWrite,
+			Zone:              zone.Secure,
+			RepoID:            "default",
+			Delegate:          "magi",
+			EndpointProfile:   "local",
+			Model:             "m1",
+			AllowedNamespaces: []string{"services/**"},
+		}, ep); err != nil {
+			t.Fatalf("ProvisionSeat(%s): %v", seatID, err)
+		}
+	}
+
+	const caseID = "CASE-ABAC-HANDOFF-254"
+	if _, err := svc.OpenCase(ctx, caseID, "A->B->A->C 재배정 시 A2 인계 및 통합 검증", zone.Secure, 30, 1.0); err != nil {
+		t.Fatalf("OpenCase: %v", err)
+	}
+
+	resolveBlockingTime := func(turnLabel string) {
+		t.Helper()
+		loaded, err := svc.LoadCase(ctx, caseID)
+		if err != nil {
+			t.Fatalf("%s LoadCase: %v", turnLabel, err)
+		}
+		for _, d := range loaded.Decisions {
+			if !d.Resolved && d.BlockingCase {
+				if err := svc.ResolveDecision(ctx, caseID, d.DecisionID, "extend_15m"); err != nil {
+					t.Fatalf("%s ResolveDecision: %v", turnLabel, err)
+				}
+				return
+			}
+		}
+		t.Fatalf("%s expected blocking time decision", turnLabel)
+	}
+
+	// Turn 1: A writes a1 and pauses.
+	res1, err := svc.SolveCaseAutonomously(ctx, AutonomousSolveRequest{CaseID: caseID, SeatID: "magi", SessionID: "sess-a", TargetBranch: "main"})
+	if err != nil || res1.ResultingHillState != caseflow.BlockedOnDecision {
+		t.Fatalf("Turn 1 (A1) failed: state=%s err=%v", res1.ResultingHillState, err)
+	}
+	resolveBlockingTime("Turn 1")
+
+	// Turn 2: B inherits a1, writes b1 and pauses.
+	res2, err := svc.SolveCaseAutonomously(ctx, AutonomousSolveRequest{CaseID: caseID, SeatID: "seat-b", SessionID: "sess-b", TargetBranch: "main"})
+	if err != nil || res2.ResultingHillState != caseflow.BlockedOnDecision {
+		t.Fatalf("Turn 2 (B1) failed: state=%s err=%v", res2.ResultingHillState, err)
+	}
+	resolveBlockingTime("Turn 2")
+
+	// Turn 3: A resumes (same seat & session as Turn 1) -> must inherit B1 (NOT stale A1), write a2, and pause.
+	res3, err := svc.SolveCaseAutonomously(ctx, AutonomousSolveRequest{CaseID: caseID, SeatID: "magi", SessionID: "sess-a", TargetBranch: "main"})
+	if err != nil || res3.ResultingHillState != caseflow.BlockedOnDecision {
+		t.Fatalf("Turn 3 (A2) failed: state=%s err=%v", res3.ResultingHillState, err)
+	}
+	resolveBlockingTime("Turn 3")
+
+	// Turn 4: C takes over -> must inherit A2 (NOT stale B1), write c1, integrate to main, and reach Verified.
+	res4, err := svc.SolveCaseAutonomously(ctx, AutonomousSolveRequest{CaseID: caseID, SeatID: "seat-c", SessionID: "sess-c", TargetBranch: "main"})
+	if err != nil {
+		t.Fatalf("Turn 4 (C1) SolveCaseAutonomously: %v", err)
+	}
+	if res4.ResultingHillState != caseflow.Verified {
+		t.Fatalf("expected Verified after C1 integration, got %s (output=%q)", res4.ResultingHillState, res4.Output)
+	}
+
+	wantObserved := []string{"", "a1", "a1\nb1", "a1\nb1\na2"}
+	if len(del.observed) != len(wantObserved) {
+		t.Fatalf("observed turns=%v, want %v", del.observed, wantObserved)
+	}
+	for i, want := range wantObserved {
+		if del.observed[i] != want {
+			t.Fatalf("turn %d observed chain=%q, want %q", i+1, del.observed[i], want)
+		}
+	}
+
+	out, err := exec.Command("git", "-C", repo, "show", "main:services/chain.txt").CombinedOutput()
+	if err != nil || strings.TrimSpace(string(out)) != "a1\nb1\na2\nc1" {
+		t.Fatalf("expected main:services/chain.txt to contain a1/b1/a2/c1, got (%q, %v)", string(out), err)
+	}
+	if cpAfter, _, err := svc.pendingCaseCheckpoint(ctx, caseID); err != nil || cpAfter.Head != "" {
+		t.Fatalf("expected all ancestor checkpoints cleared after integration, got %+v (err=%v)", cpAfter, err)
+	}
+}
+
+func TestSolveCaseAutonomously_CheckpointRestoreFailurePreservesOriginalAndNotifiesOperator(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	del := &abacHandoffDelegate{}
+	judge := &strictWorktreeJudge{}
+	svc, _ := setupCheckpointTestEnv(t, del, judge)
+
+	ep := zone.EndpointProfile{Name: "local", Zone: zone.Secure, Harnesses: []string{"magi"}, BaseURL: "http://127.0.0.1:11434/v1", FallbackModel: "m1", ApprovedForSecure: true}
+	if err := svc.ProvisionSeat(ctx, archetype.Seat{
+		SeatID:            "seat-c",
+		ArchetypeID:       archetype.CodeReadWrite,
+		Zone:              zone.Secure,
+		RepoID:            "default",
+		Delegate:          "magi",
+		EndpointProfile:   "local",
+		Model:             "m1",
+		AllowedNamespaces: []string{"services/**"},
+	}, ep); err != nil {
+		t.Fatalf("ProvisionSeat(seat-c): %v", err)
+	}
+
+	const caseID = "CASE-RESTORE-FAIL-254"
+	c, err := svc.OpenCase(ctx, caseID, "체크포인트 복원 실패 시 원본 보존 및 운영자 알림", zone.Secure, 30, 1.0)
+	if err != nil {
+		t.Fatalf("OpenCase: %v", err)
+	}
+
+	const missingSHA = "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
+	orig := caseCheckpoint{Step: "case_solve", Seat: "magi", Session: "sess-a", Repo: "default", Branch: "main"}
+	if err := orig.record(ctx, svc, c, port.Cell{BaseSHA: "1111111111111111111111111111111111111111", HeadSHA: missingSHA}); err != nil {
+		t.Fatalf("record missing checkpoint: %v", err)
+	}
+
+	res, err := svc.SolveCaseAutonomously(ctx, AutonomousSolveRequest{
+		CaseID:       caseID,
+		SeatID:       "seat-c",
+		SessionID:    "sess-c",
+		TargetBranch: "main",
+	})
+	if err == nil || !strings.Contains(err.Error(), "미통합 작업 체크포인트") {
+		t.Fatalf("expected checkpoint restore failure error, got (%+v, %v)", res, err)
+	}
+	if del.turn != 0 {
+		t.Fatalf("expected delegate NOT to run when checkpoint restore fails (no fallback to main), ran %d times", del.turn)
+	}
+	if res.ResultingHillState != caseflow.BlockedOnDecision {
+		t.Fatalf("expected BlockedOnDecision to notify operator, got %s", res.ResultingHillState)
+	}
+	// Original checkpoint must still be preserved untouched in the ledger.
+	preserved, _, err := svc.pendingCaseCheckpoint(ctx, caseID)
+	if err != nil {
+		t.Fatalf("pendingCaseCheckpoint: %v", err)
+	}
+	if preserved.Head != missingSHA || preserved.Seat != "magi" {
+		t.Fatalf("expected original checkpoint (%s, magi) preserved, got %+v", missingSHA, preserved)
+	}
+	// Operator blocking decision must exist with checkpoint restore context.
+	loaded, err := svc.LoadCase(ctx, caseID)
+	if err != nil {
+		t.Fatalf("LoadCase: %v", err)
+	}
+	notified := false
+	for _, d := range loaded.Decisions {
+		combined := d.Headline + " " + d.BlockingImpact + " " + strings.Join(d.TriedAndEvidence, " ")
+		if !d.Resolved && d.BlockingCase && strings.Contains(combined, "미통합 작업 체크포인트") {
+			notified = true
+			break
+		}
+	}
+	if !notified {
+		t.Fatalf("expected unresolved blocking operator decision mentioning checkpoint restore failure, got %+v", loaded.Decisions)
+	}
+}
+
+func TestClearCaseCheckpointsForScope_PreservesUnintegratedDivergentCheckpoint(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	svc, repo := setupCheckpointTestEnv(t, &reassignCheckpointDelegate{}, &strictWorktreeJudge{})
+
+	const caseID = "CASE-DIVERGENT-CKPT-254"
+	c, err := svc.OpenCase(ctx, caseID, "통합에 포함되지 않은 체크포인트 자동 해제 방지", zone.Secure, 30, 1.0)
+	if err != nil {
+		t.Fatalf("OpenCase: %v", err)
+	}
+
+	mainHeadOut, err := exec.Command("git", "-C", repo, "rev-parse", "main").CombinedOutput()
+	if err != nil {
+		t.Fatalf("rev-parse main: %v (%s)", err, string(mainHeadOut))
+	}
+	baseSHA := strings.TrimSpace(string(mainHeadOut))
+
+	// Create two divergent commits from main: B1 (integrated) and A2 (NOT included in B1).
+	makeCommit := func(branchName, fileName, content string) string {
+		t.Helper()
+		wt := filepath.Join(t.TempDir(), branchName)
+		if out, err := exec.Command("git", "-C", repo, "worktree", "add", "-b", branchName, wt, baseSHA).CombinedOutput(); err != nil {
+			t.Fatalf("worktree add %s: %v (%s)", branchName, err, string(out))
+		}
+		defer func() {
+			_ = exec.Command("git", "-C", repo, "worktree", "remove", "--force", wt).Run()
+		}()
+		if err := os.WriteFile(filepath.Join(wt, fileName), []byte(content), 0o644); err != nil {
+			t.Fatalf("write %s: %v", fileName, err)
+		}
+		for _, args := range [][]string{
+			{"add", fileName},
+			{"-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-m", "commit " + branchName},
+		} {
+			if out, err := exec.Command("git", append([]string{"-C", wt}, args...)...).CombinedOutput(); err != nil {
+				t.Fatalf("git %v: %v (%s)", args, err, string(out))
+			}
+		}
+		shaOut, err := exec.Command("git", "-C", wt, "rev-parse", "HEAD").CombinedOutput()
+		if err != nil {
+			t.Fatalf("rev-parse %s: %v (%s)", branchName, err, string(shaOut))
+		}
+		return strings.TrimSpace(string(shaOut))
+	}
+
+	shaB1 := makeCommit("ckpt-b1", "b1.txt", "from-b1\n")
+	shaA2 := makeCommit("ckpt-a2", "a2.txt", "from-a2\n")
+
+	cpB1 := caseCheckpoint{Step: "case_solve", Seat: "seat-b", Session: "sess-b", Repo: "default", Branch: "main"}
+	cpA2 := caseCheckpoint{Step: "case_solve", Seat: "magi", Session: "sess-a", Repo: "default", Branch: "main"}
+	if err := cpB1.record(ctx, svc, c, port.Cell{BaseSHA: baseSHA, HeadSHA: shaB1}); err != nil {
+		t.Fatalf("record B1: %v", err)
+	}
+	if err := cpA2.record(ctx, svc, c, port.Cell{BaseSHA: baseSHA, HeadSHA: shaA2}); err != nil {
+		t.Fatalf("record A2: %v", err)
+	}
+
+	// Integrating only B1 must clear B1 but MUST NOT clear divergent A2.
+	if err := svc.clearCaseCheckpointsForScope(ctx, c, cpB1, shaB1); err != nil {
+		t.Fatalf("clearCaseCheckpointsForScope: %v", err)
+	}
+
+	pending, _, err := svc.listPendingCaseCheckpoints(ctx, caseID)
+	if err != nil {
+		t.Fatalf("listPendingCaseCheckpoints: %v", err)
+	}
+	if len(pending) != 1 {
+		t.Fatalf("expected 1 unintegrated checkpoint (A2) remaining, got %d (%+v)", len(pending), pending)
+	}
+	if pending[0].Seat != "magi" || pending[0].Head != shaA2 {
+		t.Fatalf("expected divergent A2 (%s) to remain pending, got %+v", shaA2, pending[0])
 	}
 }
