@@ -149,6 +149,7 @@ final class ReleasePipelineGraph {
             }
         }
 
+        Map<String, String> issueVisibleCase = new LinkedHashMap<>();
         for (JSONObject iss : issues) {
             String iid = str(iss, "issue_id");
             if (hiddenIssues.containsKey(iid)) continue;
@@ -230,6 +231,7 @@ final class ReleasePipelineGraph {
             boolean caseHidden = !activeCase.isEmpty() && archivedCaseIds.contains(activeCase);
             boolean relHidden = !targetRel.isEmpty() && archivedRelIds.contains(targetRel);
             if (!activeCase.isEmpty() && !caseHidden) {
+                issueVisibleCase.put(iid, activeCase);
                 ensureCaseNode(activeCase, caseById, placedCases, knownNodes, nodes);
                 addUniqueEdge(edges, seenEdges, nid, "case:" + activeCase, "active", "");
                 if (!targetRel.isEmpty() && !relHidden) {
@@ -279,9 +281,12 @@ final class ReleasePipelineGraph {
             for (JSONValue iref : values(r, "included_issues")) {
                 if (iref.isString() == null) continue;
                 String iid = iref.isString().stringValue();
-                if (knownNodes.containsKey("iss:" + iid)) {
-                    addUniqueEdge(edges, seenEdges, "iss:" + iid, nid, "normal", "");
+                if (!knownNodes.containsKey("iss:" + iid)) continue;
+                String viaCase = issueVisibleCase.get(iid);
+                if (viaCase != null && hasEdge(seenEdges, "case:" + viaCase, nid)) {
+                    continue;
                 }
+                addUniqueEdge(edges, seenEdges, "iss:" + iid, nid, "normal", "");
             }
         }
 
@@ -1197,6 +1202,11 @@ final class ReleasePipelineGraph {
             svg.appendChild(path);
         }
         canvas.insertBefore(svg, canvas.firstChild);
+    }
+
+    private static boolean hasEdge(Set<String> seenEdges, String from, String to) {
+        if (from == null || from.isEmpty() || to == null || to.isEmpty()) return false;
+        return seenEdges.contains(from + "->" + to);
     }
 
     private static void addUniqueEdge(List<FlowGraph.Edge> edges, Set<String> seenEdges, String from, String to, String style, String label) {
