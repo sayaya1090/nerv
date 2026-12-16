@@ -440,6 +440,9 @@ func (r *nativeRPC) acpSession(ctx context.Context, cwd, id string, cwdChanged b
 	}
 	for _, opt := range []struct{ key, flag string }{{"mode", "--agent"}, {"mode", "--mode"}, {"model", "--model"}} {
 		if value := firstArg(args, opt.flag); value != "" {
+			if opt.key == "mode" && strings.EqualFold(value, "plan") {
+				continue
+			}
 			if opt.flag == "--mode" && value == "auto" {
 				value = "accept-edits"
 			}

@@ -35,8 +35,8 @@ func TestModelFlagsDefaultSandboxReadDenyAndEgressProxy(t *testing.T) {
 		t.Fatalf("expected --model and --verbose on claude execute, got %v err=%v", claudeArgs, err)
 	}
 	ocConsult, err := delegate.BuildConsultArgsWithModel("opencode", "/tmp", "/tmp/schema.json", "ollama/qwen2.5-coder:32b#high")
-	if err != nil || !slices.Contains(ocConsult, "plan") || !slices.Contains(ocConsult, "--model") {
-		t.Fatalf("expected plan + --model on opencode consult, got %v err=%v", ocConsult, err)
+	if err != nil || slices.Contains(ocConsult, "plan") || !slices.Contains(ocConsult, "build") || slices.Contains(ocConsult, "--auto") || !slices.Contains(ocConsult, "--model") {
+		t.Fatalf("expected build (no plan/--auto) + --model on opencode consult, got %v err=%v", ocConsult, err)
 	}
 	ocExec, err := delegate.BuildExecuteArgsWithModel("opencode", "/tmp", 1.0, 5, "openai/gpt-5")
 	if err != nil || !slices.Contains(ocExec, "build") || !slices.Contains(ocExec, "--auto") {

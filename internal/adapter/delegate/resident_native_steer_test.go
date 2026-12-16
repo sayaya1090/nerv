@@ -305,29 +305,32 @@ func TestConsultPlanToExecuteModeTransitionPromptAndPersistence(t *testing.T) {
 
 	b1, err := loadNativeSessionBinding(home, "opencode")
 	if err != nil {
-		t.Fatalf("loadNativeSessionBinding after plan: %v", err)
+		t.Fatalf("loadNativeSessionBinding after consult: %v", err)
 	}
-	if b1.LastMode != "plan" {
-		t.Fatalf("expected last_mode=plan, got %+v", b1)
+	if b1.LastMode != "consult" {
+		t.Fatalf("expected last_mode=consult, got %+v", b1)
 	}
 
 	// Updating cwd/session ID must preserve last_mode until an execute turn completes.
 	writePersistedNativeSessionID(home, "opencode", "oc-sess-1", cwd)
 	b2, err := loadNativeSessionBinding(home, "opencode")
-	if err != nil || b2.LastMode != "plan" {
-		t.Fatalf("expected writePersistedNativeSessionID to preserve last_mode=plan, got (%+v, %v)", b2, err)
+	if err != nil || b2.LastMode != "consult" {
+		t.Fatalf("expected writePersistedNativeSessionID to preserve last_mode=consult, got (%+v, %v)", b2, err)
 	}
 
-	// Resuming a prior plan session into writable execute mode must prepend transition notice.
+	// Resuming a prior consult (or legacy plan) session into writable execute mode must prepend transition notice.
 	got := applyExecutionModeTransitionPrompt("실제 코드 수정 진행해", b2.LastMode, true, false)
 	if !strings.Contains(got, "[NERV 실행 모드 전환]") || !strings.Contains(got, "실제 코드 수정 진행해") {
 		t.Fatalf("expected execution mode transition banner, got %q", got)
 	}
+	if legacy := applyExecutionModeTransitionPrompt("실제 코드 수정 진행해", "plan", true, false); !strings.Contains(legacy, "[NERV 실행 모드 전환]") {
+		t.Fatalf("expected legacy plan->execute transition banner, got %q", legacy)
+	}
 	// Consult (readOnly=true), fresh session (resumed=false), or prior execute mode must NOT prepend it.
-	if same := applyExecutionModeTransitionPrompt("질문", "plan", true, true); same != "질문" {
+	if same := applyExecutionModeTransitionPrompt("질문", "consult", true, true); same != "질문" {
 		t.Fatalf("readOnly consult should not get execute transition banner: %q", same)
 	}
-	if same := applyExecutionModeTransitionPrompt("작업", "plan", false, false); same != "작업" {
+	if same := applyExecutionModeTransitionPrompt("작업", "consult", false, false); same != "작업" {
 		t.Fatalf("non-resumed turn should not get transition banner: %q", same)
 	}
 	if same := applyExecutionModeTransitionPrompt("후속", "execute", true, false); same != "후속" {
