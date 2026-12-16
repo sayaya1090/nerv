@@ -797,7 +797,7 @@ func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req Mer
 	}
 	reportProgress(totalSteps, "PR Merge 및 상태 동기화 완료")
 
-	// Best-effort background fetch of origin/<default_branch> so subsequent open_worktree calls
+	// Best-effort background fetch of origin/<default_branch> so subsequent managed worktree cells
 	// immediately see the just-merged commit without waiting on the HTTP response.
 	anyMerged := false
 	for _, it := range mergedItems {

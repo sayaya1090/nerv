@@ -20,8 +20,7 @@ func (s *Service) judgeFor(z zone.Zone) port.JudgmentProvider {
 }
 
 type completionWorkflowContext struct {
-	WorktreeClosed bool
-	AutoPREnabled  bool
+	AutoPREnabled bool
 }
 
 func evaluateCompletion(ctx context.Context, j port.JudgmentProvider, goal, request, report string, todos []CaseStep, changed bool, wf completionWorkflowContext) (port.Judgment, error) {
@@ -31,9 +30,8 @@ func evaluateCompletion(ctx context.Context, j port.JudgmentProvider, goal, requ
 	r, err := j.Judge(ctx,
 		"Assess whether the requested deliverable is fulfilled. A follow-up offer does not require user input. "+
 			"Pre-existing baseline or sandbox-restricted test failures unrelated to the requested change (when clearly reported) do not make a completed implementation incomplete. "+
+			"NERV harness automatically manages, commits, and closes the Git worktree after the agent turn ends; never mark a turn incomplete for worktree closing or committing. "+
 			"When auto_pr is true, NERV creates the commit, pushes the branch, and opens the pull request AFTER the agent turn ends; never mark a turn incomplete because a PR number or PR URL is not yet created. "+
-			"When worktree_closed is true, close_worktree has already succeeded for this turn; never ask the agent to call or re-verify close_worktree. "+
-			"When repository_change is true and worktree_closed is false, the agent has not finished NERV's worktree protocol yet—mark incomplete and remind it to call close_worktree after verification. "+
 			"Do not mark complete if required todos remain pending/in_progress or if the agent stopped on an unresolved blocker without requesting operator input via ask_operator. "+
 			"Use verdict complete, incomplete, or needs_input (only when the user must supply a decision or missing information). Explain what is missing or ask the concrete question.",
 		map[string]any{
@@ -42,7 +40,6 @@ func evaluateCompletion(ctx context.Context, j port.JudgmentProvider, goal, requ
 			"result":            report,
 			"todos":             todos,
 			"repository_change": changed,
-			"worktree_closed":   wf.WorktreeClosed,
 			"auto_pr":           wf.AutoPREnabled,
 		},
 	)

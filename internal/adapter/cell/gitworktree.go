@@ -734,7 +734,7 @@ func (p *GitWorktreeProvider) AttemptPRBaseMerge(ctx context.Context, _ string, 
 
 // PrepareConflictWorkCell creates a secure Work Cell checked out at `origin/<headBranch>` with
 // `origin/<baseBranch>` merged in (`--no-commit --no-ff`) so conflict markers and MERGE_HEAD are
-// ready in the worktree for an autonomous agent to resolve and close_worktree.
+// ready in the worktree for an autonomous agent to resolve before harness auto-commit.
 func (p *GitWorktreeProvider) PrepareConflictWorkCell(ctx context.Context, _ string, caseID, taskID, headBranch, baseBranch, token string) (port.Cell, []string, error) {
 	headBranch = strings.TrimSpace(headBranch)
 	baseBranch = strings.TrimSpace(baseBranch)

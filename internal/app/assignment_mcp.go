@@ -1,19 +1,11 @@
 package app
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"io/fs"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -37,6 +29,15 @@ func (g *peerGroup) assignment(ctx context.Context) (any, error) {
 		"case_id": c.ID, "goal": c.Goal, "details": c.Details, "request": g.request,
 		"seat": g.owner.SeatID, "session": g.session, "task_id": g.step, "workdir": dir,
 		"steering": g.svc.FormatCaseSteeringPromptForSession(c.ID, c.Zone, g.owner.SeatID, g.session),
+	}
+	if g.cell.RepoBacked && strings.TrimSpace(g.cell.Path) != "" {
+		result["worktree"] = g.cell.Path
+		if strings.TrimSpace(g.cell.Branch) != "" {
+			result["branch"] = g.cell.Branch
+		}
+		if strings.TrimSpace(g.cell.BaseSHA) != "" {
+			result["base"] = g.cell.BaseSHA
+		}
 	}
 	for _, st := range g.svc.ListCaseSteps(c.ID, c.Zone, c.Zone) {
 		if st.StepID == g.step {
@@ -295,111 +296,4 @@ func (g *peerGroup) submitResult(ctx context.Context, args json.RawMessage) (any
 		g.svc.notifyRuntimeChange(g.c.Zone)
 		return map[string]string{"result_id": id}, nil
 	}
-}
-
-// The runtime opens the case worktree before launching the harness so its cwd
-// and sandbox refer to the checkout from the first instruction. A tool call
-// attaches to that same checkout. Git cleanup runs after normal integration.
-func (g *peerGroup) worktreeTool(ctx context.Context, method string) (any, error) {
-	if !g.cell.RepoBacked || g.cell.Zone != zone.Secure || !strings.HasPrefix(g.cell.Branch, "nerv/work/") {
-		return nil, errors.New("this assignment has no managed Git worktree")
-	}
-	dir, err := archetype.ResolveStartDir(g.cell.Path, g.owner.StartDir)
-	if err != nil {
-		return nil, err
-	}
-	status := "open"
-	if method == "close_worktree" {
-		if g.closedTreeHash == "" {
-			hash, err := g.svc.worktreeSealHash(ctx, g.cell.Path)
-			if err != nil {
-				return nil, err
-			}
-			g.closedTreeHash = hash
-		}
-		status = "closed_for_edits"
-	} else {
-		g.closedTreeHash = ""
-	}
-	g.svc.activeRunsMu.Lock()
-	if run, ok := g.svc.activeRuns[g.runID]; ok {
-		run.worktreeClosed = method == "close_worktree"
-		g.svc.activeRuns[g.runID] = run
-	}
-	g.svc.activeRunsMu.Unlock()
-	return map[string]string{"status": status, "case_id": g.c.ID, "worktree": g.cell.Path, "workdir": dir, "branch": g.cell.Branch, "base": g.cell.BaseSHA}, nil
-}
-
-// worktreeSealHash hashes Git-visible working tree state (HEAD + tracked changes + non-ignored
-// untracked files) so background writes to .gitignore-d build/daemon artifacts (e.g. Gradle daemon
-// logs under build/ or .gradle/) do not trigger false-positive post-close_worktree failures.
-func (s *Service) worktreeSealHash(ctx context.Context, dir string) (string, error) {
-	headCmd := exec.CommandContext(ctx, "git", "-C", dir, "rev-parse", "HEAD")
-	headOut, headErr := headCmd.Output()
-	if headErr != nil {
-		if s != nil && s.cells != nil {
-			return s.cells.TreeHash(ctx, dir)
-		}
-		return "", headErr
-	}
-	statusCmd := exec.CommandContext(ctx, "git", "-C", dir, "status", "--porcelain=v1", "-z", "--untracked-files=all")
-	statusOut, err := statusCmd.Output()
-	if err != nil {
-		return "", err
-	}
-	h := sha256.New()
-	fmt.Fprintf(h, "head:%s\n", strings.TrimSpace(string(headOut)))
-	h.Write(statusOut)
-	h.Write([]byte{'\n'})
-
-	// Parse NUL-delimited porcelain entries and hash the contents/mode of every changed or untracked path.
-	tokens := bytes.Split(statusOut, []byte{0})
-	var paths []string
-	for i := 0; i < len(tokens); i++ {
-		tok := tokens[i]
-		if len(tok) < 4 {
-			continue
-		}
-		xy := string(tok[:2])
-		rel := string(tok[3:])
-		paths = append(paths, rel)
-		if xy[0] == 'R' || xy[0] == 'C' || xy[1] == 'R' || xy[1] == 'C' {
-			i++ // skip original path in rename/copy pair
-		}
-	}
-	slices.Sort(paths)
-	for _, rel := range paths {
-		full := filepath.Join(dir, filepath.FromSlash(rel))
-		info, lErr := os.Lstat(full)
-		if lErr != nil {
-			if os.IsNotExist(lErr) {
-				fmt.Fprintf(h, "deleted:%s\n", rel)
-				continue
-			}
-			return "", lErr
-		}
-		fmt.Fprintf(h, "file:%s:mode:%o\n", rel, info.Mode()&fs.ModePerm)
-		if info.Mode()&os.ModeSymlink != 0 {
-			target, rErr := os.Readlink(full)
-			if rErr != nil {
-				return "", rErr
-			}
-			fmt.Fprintf(h, "symlink:%s\n", target)
-			continue
-		}
-		if info.IsDir() {
-			continue
-		}
-		f, oErr := os.Open(full)
-		if oErr != nil {
-			return "", oErr
-		}
-		_, cErr := io.Copy(h, f)
-		f.Close()
-		if cErr != nil {
-			return "", cErr
-		}
-		h.Write([]byte{'\n'})
-	}
-	return hex.EncodeToString(h.Sum(nil)), nil
 }

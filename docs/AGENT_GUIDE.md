@@ -103,7 +103,7 @@
      - 검증 전용 케이스는 오작동·무한 루프를 막기 위해 **4대 시스템 하드 제약**으로 강제됩니다:
        1. **`included_cases` 혼입 차단**: `PlanRelease`/`UpdateReleasePlan`은 `verification_target != nil`인 케이스를 릴리즈 `included_cases`에 넣는 요청을 `ErrVerificationCaseNotReleasable`로 거부하며 `/releases/new` UI에서도 자동 제외합니다.
        2. **멱등 생성 & 통과 시 자동 아카이브**: 동일 `(release_id, milestone_id, candidate_sha)`에 활성 또는 통과된 `verification_case_id`가 이미 있으면 중복 생성하지 않습니다. 마일스톤이 `passed`로 전이되면 연결된 검증 케이스를 자동 아카이브하며(`failed` 시 원인 분석용으로 활성 유지).
-       3. **읽기 전용 `Consult` 강제 (워크트리·수정·자동 PR 차단)**: `verification_target != nil`인 케이스는 자율 수행 시 쓰기 워크트리(`open_worktree`)·자동 커밋·자동 PR 생성을 원천 비활성화하고 읽기 전용(`Consult`) 모드로만 실행합니다(파일 변조 시 `ErrConsultMutatedTree` 차단).
+       3. **읽기 전용 `Consult` 강제 (워크트리·수정·자동 PR 차단)**: `verification_target != nil`인 케이스는 자율 수행 시 쓰기 워크트리·자동 커밋·자동 PR 생성을 원천 비활성화하고 읽기 전용(`Consult`) 모드로만 실행합니다(파일 변조 시 `ErrConsultMutatedTree` 차단).
        4. **바인딩된 마일스톤 쓰기 스코프 제한**: 검증 케이스 컨텍스트에서 `nerv_release_update_milestone` 호출 시 자신에게 연결된 `(release_id, milestone_id)`만 갱신할 수 있으며 스코프 외 호출은 `ErrVerificationMilestoneScopeDenied`로 거부됩니다(`waived` 및 운영 배포 승인은 기존 `/inbox` 게이트 유지).
      - **검증 에이전트 `nerv_release_update_milestone` 호출 규약**:
        - 검증 에이전트는 대상 릴리즈·후보 SHA·포함 케이스·체크리스트를 읽기 전용으로 점검한 뒤, `nerv_release_update_milestone`에 `checklist: [{"id": "<item_id>", "checked": true|false}]`, `comment`/`report`(검증 근거·요약), 최종 `status`(`"passed"` 또는 `"failed"`)를 전달해 항목별 체크박스와 마일스톤 결과를 갱신합니다.
@@ -134,7 +134,7 @@
 - **신규 조인 에이전트 작업 프로토콜 온보딩**:
   - MAGI 더미플러그는 같은 작업공간의 같은 좌석 세션에서 프로세스가 다시 시작돼도 반복 횟수, 호출 순서, 의존성 그래프와 읽기 후보를 이어서 학습합니다. 세션 홈이 바뀌면 새로 관측합니다. 개인 MAGI의 더미플러그 저장소는 복사하지 않습니다. 종료 시 인증 정보, 실행 승인, 자동 개선 위임, 원문 스크립트는 정리합니다. 이미 삭제된 관측은 복구하지 않습니다.
   - 새로 조인한 좌석이나 새 세션(롤오버 포함)이 처음 턴을 수행할 때 — 에이전트 독 채팅·직접 질문·원격 상담(`AskSeatFromDock`·`AskSeatDirectly`·`ConsultPublishedSeat`), 타 에이전트 협업 핸드오프(`peer_work`), 결정 질문(`AskDecisionOwnerInSession`), 케이스 자율 수행·조사(`SolveCaseAutonomously`, `executeCaseStepAutonomously`, `InvestigateCase`)를 포함한 모든 진입점에서 `[NERV 시스템 작업 프로토콜 온보딩 - rev N]` 브리핑이 자동으로 1회 주입되며, 세션 홈의 `.nerv-onboarding.json` 영수증으로 동일 세션 내 후속 턴 중복 주입을 방지합니다.
-  - 온보딩 프로토콜은 사전 확인(`nerv_system_guide`, `seat_instructions`, `get_assignment`, `list_todos`), 작업트리 라이프사이클(`open_worktree` → 수정·검증 → `update_todos`/`submit_result` → `close_worktree`, 직접 `git push`/`gh pr create` 금지), 임의 진행·종결 금지(`ask_operator`, 고위험 승인 MCP 4종), 콘솔 안내(`nerv_ui_guide`) 및 협업 핸드오프(`list_peers` + `request_work`) 규칙을 포함하며 프로토콜 리비전이 올라가거나 세션이 초기화되면 자동으로 다시 숙지합니다.
+  - 온보딩 프로토콜은 사전 확인(`nerv_system_guide`, `seat_instructions`, `get_assignment`, `list_todos`), 하네스 자동 작업트리 라이프사이클(`get_assignment` 경로 확인 → 수정·검증 → `update_todos`/`submit_result` → 완료 보고, 커밋·마감·PR은 하네스 자동 처리 및 직접 `git push`/`gh pr create` 금지), 임의 진행·종결 금지(`ask_operator`, 고위험 승인 MCP 4종), 콘솔 안내(`nerv_ui_guide`) 및 협업 핸드오프(`list_peers` + `request_work`) 규칙을 포함하며 프로토콜 리비전이 올라가거나 세션이 초기화되면 자동으로 다시 숙지합니다.
 - **자율 수행 체크포인트 복구, Magi 툴 제어 및 공통 스트림 규약 (`v0.10.19`~`v0.10.23`)**:
   - **시간 초과·중단 시 자동 체크포인트 (`CASE-166`)**: 자율 수행 중 시간 예산 초과·중단·실패가 발생해도 NERV가 작업트리의 미커밋 변경을 자동으로 체크포인트(`ledger.CellCheckpoint`)로 저장하며, 미통합 체크포인트가 남아 있는 상태에서는 변경 없음 `verified` 처리를 차단하고 통합/PR 경로를 강제합니다.
   - **Magi 샌드박스 `disabled_tools` 자동 주입 (`CASE-168`)**: Magi 하네스 실행 시 `.magi-cfg/config.toml`에 `todowrite`·`schedule`·`label`·`mermaid`(읽기 전용 시 쓰기 툴, `secure` 구역 시 `webfetch`/`websearch` 추가)가 자동 비활성화되므로, 작업 목록 관리는 항상 NERV MCP `update_todos`를 사용합니다.

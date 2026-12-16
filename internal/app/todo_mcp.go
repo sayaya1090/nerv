@@ -152,9 +152,3 @@ func (s *Service) runHasExplicitTodos(runID string) bool {
 	defer s.activeRunsMu.Unlock()
 	return s.activeRuns[runID].explicitTodos
 }
-
-func (s *Service) runWorktreeClosed(runID string) bool {
-	s.activeRunsMu.Lock()
-	defer s.activeRunsMu.Unlock()
-	return s.activeRuns[runID].worktreeClosed
-}

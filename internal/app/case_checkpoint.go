@@ -22,16 +22,12 @@ type caseCheckpoint struct {
 	Session        string `json:"session"`
 	Repo           string `json:"repo"`
 	Branch         string `json:"branch"`
-	Base           string `json:"base,omitempty"`
-	Head           string `json:"head,omitempty"`
-	WorktreeClosed bool   `json:"worktree_closed,omitempty"`
+	Base    string `json:"base,omitempty"`
+	Head    string `json:"head,omitempty"`
 }
 
 func (k *caseCheckpoint) record(ctx context.Context, s *Service, c *caseflow.Case, cell port.Cell) error {
 	k.Head, k.Base = strings.TrimSpace(cell.HeadSHA), strings.TrimSpace(cell.BaseSHA)
-	if k.Head == "" {
-		k.WorktreeClosed = false
-	}
 	data, err := json.Marshal(k)
 	if err != nil {
 		return err
@@ -48,7 +44,6 @@ func (s *Service) checkpointDirtyWorkCell(
 	c *caseflow.Case,
 	workCell port.Cell,
 	checkpoint *caseCheckpoint,
-	worktreeClosed bool,
 	commitMsg string,
 ) (port.Cell, bool) {
 	if !workCell.RepoBacked || s.cells == nil || checkpoint == nil {
@@ -65,8 +60,6 @@ func (s *Service) checkpointDirtyWorkCell(
 	if !cellHasCommittedChanges(committedCell, changed) || strings.TrimSpace(committedCell.HeadSHA) == "" {
 		return committedCell, false
 	}
-	prevHead := strings.TrimSpace(checkpoint.Head)
-	checkpoint.WorktreeClosed = worktreeClosed || (checkpoint.WorktreeClosed && prevHead != "" && strings.TrimSpace(committedCell.HeadSHA) == prevHead)
 	if err := checkpoint.record(saveCtx, s, c, committedCell); err != nil {
 		log.Printf("warn: record cell checkpoint for %s (%s): %v", c.ID, committedCell.HeadSHA, err)
 	}
@@ -184,7 +177,6 @@ type turnHaltRequest struct {
 	WorkCell       port.Cell
 	Checkpoint     *caseCheckpoint
 	CanWrite       bool
-	WorktreeClosed bool
 	CommitMessage  string
 	MinutesElapsed int
 	TimePauseSpent int
@@ -212,7 +204,7 @@ func (s *Service) finalizeHaltedTurn(ctx context.Context, req turnHaltRequest) (
 		}
 	}
 	if shouldCheckpoint {
-		req.WorkCell, _ = s.checkpointDirtyWorkCell(ctx, req.Case, req.WorkCell, req.Checkpoint, req.WorktreeClosed, req.CommitMessage)
+		req.WorkCell, _ = s.checkpointDirtyWorkCell(ctx, req.Case, req.WorkCell, req.Checkpoint, req.CommitMessage)
 	}
 	if req.BeforeReturn != nil {
 		req.BeforeReturn()

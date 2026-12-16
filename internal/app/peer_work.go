@@ -103,7 +103,6 @@ type peerGroup struct {
 	step, session, runID string
 	request              string
 	cell                 port.Cell
-	closedTreeHash       string
 	ctx                  context.Context
 	mu                   sync.Mutex
 	closed               bool
@@ -171,8 +170,6 @@ func (g *peerGroup) tool(ctx context.Context, method string, args json.RawMessag
 	}
 	defer g.mu.Unlock()
 	switch method {
-	case "open_worktree", "close_worktree":
-		return g.worktreeTool(ctx, method)
 	case "get_assignment":
 		return g.assignment(ctx)
 	case "list_handoffs":
@@ -1055,18 +1052,6 @@ func (s *Service) withCasePeers(ctx context.Context, c *caseflow.Case, seat arch
 		if err == nil {
 			markOnboardingDelivered()
 			onboardingDoneInLoop = true
-		}
-		g.mu.Lock()
-		sealed := g.closedTreeHash
-		g.mu.Unlock()
-		if err == nil && sealed != "" {
-			hash, e := s.worktreeSealHash(ctx, cell.Path)
-			if e != nil {
-				return out, e
-			}
-			if hash != sealed {
-				return out, errors.New("worktree changed after close_worktree")
-			}
 		}
 		duration += out.DurationMS
 		out.DurationMS = duration
