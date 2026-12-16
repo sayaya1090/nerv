@@ -1037,6 +1037,114 @@ func TestNudgeBatchLimitLeavesOverflowRegisteredUntilNextTurn(t *testing.T) {
 	}
 }
 
+func TestNudgeSteerDuringOpenLiveNativeQuestionFallsBackToNextTurn(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	store, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ep := zone.EndpointProfile{Name: "local", Zone: zone.Secure, BaseURL: "http://127.0.0.1:11434/v1", ApprovedForSecure: true}
+	rec := &steerRecordingDelegate{name: "opencode"}
+	del := &steerInFlightDelegate{steerRecordingDelegate: rec}
+	svc := app.NewService(store, declass.New()).
+		WithEndpoints([]zone.EndpointProfile{ep}).
+		WithEndpointAuthAvailability(func(zone.EndpointProfile) bool { return true }).
+		WithExecutionEngine(&noopSteerCellProvider{root: t.TempDir()}, nil, map[string]port.DelegateAdapter{"opencode": del})
+
+	if err := svc.ProvisionSeat(ctx, archetype.Seat{
+		SeatID: "dev", Zone: zone.Secure, ArchetypeID: archetype.BackendDev, Delegate: "opencode",
+		EndpointProfile: ep.Name, AllowedNamespaces: []string{"services/**"},
+	}, ep); err != nil {
+		t.Fatal(err)
+	}
+	c, err := svc.OpenCase(ctx, "CASE-LIVEQ-STEER", "live question blocks in-flight steer", zone.Secure, 30, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var steerRes app.SteerCaseResult
+	var receivedAnswer string
+	rec.execFn = func(runCtx context.Context, req port.ExecuteRequest) (port.RunOutput, error) {
+		if len(rec.execCalls) == 1 {
+			if req.OnQuestion == nil {
+				return port.RunOutput{}, errors.New("expected OnQuestion handler")
+			}
+			ansCh := make(chan string, 1)
+			withdraw, qErr := req.OnQuestion("call-live-1", "Which mode should I use?", []string{"Option A", "Option B"}, func(_ context.Context, answer string) error {
+				ansCh <- answer
+				return nil
+			})
+			if qErr != nil {
+				return port.RunOutput{}, qErr
+			}
+			defer withdraw()
+
+			// Nudge arriving while ask_operator live question is open must NOT call SteerInFlight;
+			// it must safely register for the next turn boundary.
+			var sErr error
+			steerRes, sErr = svc.SteerCase(runCtx, app.SteerCaseRequest{
+				CaseID: c.ID, SeatID: "dev", SessionID: req.Task.SessionID, RunID: req.RunID,
+				Action: "nudge", Directive: "also verify edge cases",
+			})
+			if sErr != nil {
+				return port.RunOutput{}, sErr
+			}
+
+			loaded, lErr := svc.LoadCase(runCtx, c.ID)
+			if lErr != nil {
+				return port.RunOutput{}, lErr
+			}
+			var decID string
+			for id, d := range loaded.Decisions {
+				if d.NativeQuestion != nil && !d.Resolved {
+					decID = id
+					break
+				}
+			}
+			if decID == "" {
+				return port.RunOutput{}, errors.New("expected open native question decision")
+			}
+			if err := svc.AnswerNativeQuestion(runCtx, c.ID, decID, "Option A"); err != nil {
+				return port.RunOutput{}, err
+			}
+			select {
+			case receivedAnswer = <-ansCh:
+			case <-runCtx.Done():
+				return port.RunOutput{}, runCtx.Err()
+			}
+			return port.RunOutput{Text: "turn 1 done with " + receivedAnswer, ModelFamily: "opencode-multi"}, nil
+		}
+		return port.RunOutput{Text: "turn 2 consumed queued steering", ModelFamily: "opencode-multi"}, nil
+	}
+
+	res, err := svc.SolveCaseAutonomously(ctx, app.AutonomousSolveRequest{CaseID: c.ID, SeatID: "dev", SessionID: "sess-liveq-1"})
+	if err != nil || res.ResultingHillState != caseflow.Verified {
+		t.Fatalf("solve: %+v err=%v", res, err)
+	}
+	if receivedAnswer != "Option A" {
+		t.Fatalf("expected live question answer 'Option A', got %q", receivedAnswer)
+	}
+	if len(rec.steerCalls) != 0 {
+		t.Fatalf("expected 0 SteerInFlight calls while live question open, got %+v", rec.steerCalls)
+	}
+	if steerRes.DeliveryStatus != app.SteeringStatusRegistered || steerRes.DeliveryMode != app.SteeringModeNextTurn {
+		t.Fatalf("expected next_turn fallback during open live question, got %+v", steerRes)
+	}
+	if len(rec.execCalls) != 2 {
+		t.Fatalf("expected 2 turns (turn 1 with answer + turn 2 consuming queued nudge), got %d", len(rec.execCalls))
+	}
+	if !strings.Contains(rec.execCalls[1].DirectPrompt, "also verify edge cases") {
+		t.Fatalf("turn 2 prompt missing queued steering directive: %s", rec.execCalls[1].DirectPrompt)
+	}
+	entries, err := svc.ListCaseSteering(ctx, c.ID, zone.Secure)
+	if err != nil || len(entries) != 1 || entries[0].DeliveryStatus != app.SteeringStatusApplied {
+		t.Fatalf("expected queued steering entry to be applied after turn 2, got %+v err=%v", entries, err)
+	}
+}
+
 type noopSteerCellProvider struct{ root string }
 
 func (p *noopSteerCellProvider) CreateWorkCell(_ context.Context, caseID, taskID string, z zone.Zone, _ string) (port.Cell, error) {
