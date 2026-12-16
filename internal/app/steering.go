@@ -1572,7 +1572,9 @@ func (s *Service) tryInFlightSteer(ctx context.Context, caseID, targetRunID, sea
 		return "", port.ErrInFlightSteerUnsupported
 	}
 	target := matches[0]
-	if s.hasOpenLiveQuestionForCaseOrRun(caseID, target.RunID) {
+	// Never race in-flight steering against an open native ask_operator question on the target run;
+	// reject cleanly so SteerCase queues the directive for the next turn boundary.
+	if s.hasOpenLiveQuestion(caseID, target.RunID) {
 		return target.RunID, port.ErrInFlightSteerRejected
 	}
 	del, ok := s.delegates[target.Delegate]

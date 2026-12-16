@@ -21,23 +21,33 @@ type liveQuestion struct {
 	answer       func(context.Context, string) error
 }
 
-// hasOpenLiveQuestionForCaseOrRun reports whether an unanswered in-memory live question
+// hasOpenLiveQuestion reports whether an unanswered in-memory live question
 // (e.g. MCP ask_operator or native question) is currently open for the given case or run.
-func (s *Service) hasOpenLiveQuestionForCaseOrRun(caseID, runID string) bool {
+func (s *Service) hasOpenLiveQuestion(caseID, runID string) bool {
 	cleanCase := strings.TrimSpace(caseID)
 	cleanRun := strings.TrimSpace(runID)
 	found := false
-	s.liveQuestions.Range(func(_, v any) bool {
-		q, ok := v.(*liveQuestion)
+	s.liveQuestions.Range(func(_, value any) bool {
+		q, ok := value.(*liveQuestion)
 		if !ok || q == nil {
 			return true
 		}
 		q.mu.Lock()
-		open := !q.closed && !q.sent
-		cMatch := cleanCase != "" && q.caseID == cleanCase
-		rMatch := cleanRun != "" && q.runID == cleanRun
+		active := !q.closed && !q.sent
+		qCase := q.caseID
+		qRun := q.runID
 		q.mu.Unlock()
-		if open && (cMatch || rMatch) {
+		if !active {
+			return true
+		}
+		if cleanRun != "" && qRun != "" {
+			if qRun == cleanRun {
+				found = true
+				return false
+			}
+			return true
+		}
+		if cleanCase != "" && qCase == cleanCase {
 			found = true
 			return false
 		}

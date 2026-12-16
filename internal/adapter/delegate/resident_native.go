@@ -233,9 +233,10 @@ type rpcMessage struct {
 }
 
 type nativeRPC struct {
-	input  *json.Encoder
-	frames <-chan rpcMessage
-	next   int
+	input       *json.Encoder
+	frames      <-chan rpcMessage
+	next        int
+	acpSteering bool
 }
 
 func (r *nativeRPC) send(method string, params any, request bool) (string, error) {
@@ -391,8 +392,26 @@ func (r *nativeRPC) codexSession(ctx context.Context, cwd, id string, cwdChanged
 	return result.Thread.ID, err
 }
 func (r *nativeRPC) acpSession(ctx context.Context, cwd, id string, cwdChanged bool, args []string, peers *peerMCP) (string, error) {
-	if _, err := r.call(ctx, "initialize", map[string]any{"protocolVersion": 1, "clientCapabilities": map[string]any{}}); err != nil {
+	initRaw, err := r.call(ctx, "initialize", map[string]any{"protocolVersion": 1, "clientCapabilities": map[string]any{}})
+	if err != nil {
 		return "", err
+	}
+	var initRes struct {
+		Meta struct {
+			Steering struct {
+				Supported bool `json:"supported"`
+			} `json:"steering"`
+		} `json:"_meta"`
+		AgentCapabilities struct {
+			Meta struct {
+				Steering struct {
+					Supported bool `json:"supported"`
+				} `json:"steering"`
+			} `json:"_meta"`
+		} `json:"agentCapabilities"`
+	}
+	if json.Unmarshal(initRaw, &initRes) == nil && (initRes.Meta.Steering.Supported || initRes.AgentCapabilities.Meta.Steering.Supported) {
+		r.acpSteering = true
 	}
 	params := map[string]any{"cwd": cwd, "mcpServers": []any{}}
 	if peers.command != "" {
@@ -525,7 +544,11 @@ func (r *nativeRPC) turn(ctx, lifetime context.Context, harness, id string, args
 	text := &cappedBuffer{limit: maxDelegateCaptureBytes}
 	fallbackText := ""
 	emit, emitStructuredLine := newNativeStreamEmitter(t.output, secrets)
-	pendingSteers := make(map[string]chan error)
+	type pendingSteer struct {
+		reply          chan error
+		steeringMethod bool
+	}
+	pendingSteers := make(map[string]pendingSteer)
 	var earlySteers []steerRequest
 	sendSteer := func(sr steerRequest) {
 		if cancelled {
@@ -537,11 +560,20 @@ func (r *nativeRPC) turn(ctx, lifetime context.Context, harness, id string, args
 		}
 		var steerReqID string
 		var sErr error
+		useACPSteering := false
 		if codex {
 			steerReqID, sErr = r.send("turn/steer", map[string]any{
 				"threadId":       id,
 				"expectedTurnId": turnID,
 				"input":          []map[string]string{{"type": "text", "text": sr.directive}},
+			}, true)
+		} else if harness == "opencode" {
+			// OpenCode ACP rejects concurrent session/prompt requests; use its advertised
+			// _session/steering extension to inject into the active session loop safely.
+			useACPSteering = true
+			steerReqID, sErr = r.send("_session/steering", map[string]any{
+				"sessionId": id,
+				"prompt":    []map[string]string{{"type": "text", "text": sr.directive}},
 			}, true)
 		} else {
 			steerReqID, sErr = r.send("session/prompt", map[string]any{
@@ -553,15 +585,15 @@ func (r *nativeRPC) turn(ctx, lifetime context.Context, harness, id string, args
 			sr.reply <- fmt.Errorf("%w: %v", port.ErrInFlightSteerUnconfirmed, sErr)
 			return
 		}
-		pendingSteers[steerReqID] = sr.reply
+		pendingSteers[steerReqID] = pendingSteer{reply: sr.reply, steeringMethod: useACPSteering}
 	}
 	defer func() {
 		for _, sr := range earlySteers {
 			sr.reply <- port.ErrInFlightSteerRejected
 		}
 		earlySteers = nil
-		for idKey, ch := range pendingSteers {
-			ch <- port.ErrInFlightSteerUnconfirmed
+		for idKey, ps := range pendingSteers {
+			ps.reply <- port.ErrInFlightSteerUnconfirmed
 			delete(pendingSteers, idKey)
 		}
 		if t.steerCh != nil {
@@ -590,10 +622,13 @@ func (r *nativeRPC) turn(ctx, lifetime context.Context, harness, id string, args
 				return out, err
 			}
 		case sr := <-t.steerCh:
-			// OpenCode ACP serializes one session/prompt per session; sending a second prompt while
-			// a turn (especially one blocked on MCP ask_operator) is active stalls both requests.
-			// Fall back to turn-boundary steering queue for opencode.
-			if !codex && harness != "agy" {
+			if !codex && harness != "agy" && harness != "opencode" {
+				sr.reply <- port.ErrInFlightSteerUnsupported
+				continue
+			}
+			// OpenCode ACP serializes one session/prompt per session; only allow in-flight
+			// steering when the server advertises the _session/steering extension.
+			if harness == "opencode" && !r.acpSteering {
 				sr.reply <- port.ErrInFlightSteerUnsupported
 				continue
 			}
@@ -611,12 +646,26 @@ func (r *nativeRPC) turn(ctx, lifetime context.Context, harness, id string, args
 				return out, io.ErrUnexpectedEOF
 			}
 			if m.Method == "" {
-				if reply, ok := pendingSteers[string(m.ID)]; ok {
+				if ps, ok := pendingSteers[string(m.ID)]; ok {
 					delete(pendingSteers, string(m.ID))
 					if m.Error != nil {
-						reply <- fmt.Errorf("%w: %s", port.ErrInFlightSteerRejected, m.Error.Message)
+						ps.reply <- fmt.Errorf("%w: %s", port.ErrInFlightSteerRejected, m.Error.Message)
+					} else if ps.steeringMethod {
+						var steerRes struct {
+							Outcome string `json:"outcome"`
+							Reason  string `json:"reason"`
+						}
+						if err := json.Unmarshal(m.Result, &steerRes); err == nil && steerRes.Outcome != "" && steerRes.Outcome != "injected" {
+							reason := steerRes.Outcome
+							if steerRes.Reason != "" {
+								reason += ": " + steerRes.Reason
+							}
+							ps.reply <- fmt.Errorf("%w: %s", port.ErrInFlightSteerRejected, reason)
+						} else {
+							ps.reply <- nil
+						}
 					} else {
-						reply <- nil
+						ps.reply <- nil
 					}
 					continue
 				}
