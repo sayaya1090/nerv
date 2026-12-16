@@ -897,8 +897,8 @@ func TestAskSeatAndDecisionInquiryRunInsideSeatProjectWorktree(t *testing.T) {
 				sawBillingGoInOpenSeatAsk = hasBilling == nil
 				return "open scratch ok", nil
 			}
-			if strings.HasSuffix(req.Prompt, "\n\n안녕 테스트 메시지") &&
-				strings.Contains(req.Prompt, "[NERV 시스템 작업 프로토콜 온보딩 - rev ") &&
+			if strings.TrimSpace(req.Prompt) == "안녕 테스트 메시지" &&
+				!strings.Contains(req.Prompt, "[NERV 시스템 작업 프로토콜 온보딩") &&
 				!strings.Contains(req.Prompt, "CASE-WS-1") {
 				sawVerbatimDefaultAsk = true
 				return "원문 수신 완료", nil
