@@ -82,6 +82,8 @@ func TestNervOnboardingFallbackForNonMCPDelegates(t *testing.T) {
 		"nerv_ui_guide",
 		"list_peers",
 		"request_work",
+		"반복 호출하지 마세요",
+		"온디맨드",
 	} {
 		if !strings.Contains(got1, want) {
 			t.Fatalf("turn 1: expected onboarding briefing to mention %q", want)

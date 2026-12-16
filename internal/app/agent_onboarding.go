@@ -15,7 +15,7 @@ import (
 
 // nervOnboardingProtocolRevision is incremented whenever the standard NERV agent
 // working protocol changes so active persisted sessions receive the updated rules once.
-const nervOnboardingProtocolRevision = 2
+const nervOnboardingProtocolRevision = 3
 
 const nervOnboardingMarkerFile = ".nerv-onboarding.json"
 
@@ -42,7 +42,9 @@ func formatNERVAgentOnboardingWithRev(st archetype.Seat, rev int) string {
 	}
 	return fmt.Sprintf(`[NERV 시스템 작업 프로토콜 온보딩 - rev %d]
 당신(%s)은 NERV 오케스트레이션 시스템 위에서 작업하는 에이전트입니다. 임의로 절차를 건너뛰거나 작업을 종결하지 말고 아래 규칙을 먼저 숙지한 뒤 진행하세요.
-1. 사전 확인: 필요 시 nerv MCP의 nerv_system_guide(아키텍처·화면·워크플로우 정본), seat_instructions(좌석 지침·운영자 교정), get_assignment, list_todos로 배정과 규칙을 먼저 확인하세요.
+1. 사전 확인 (동적 상태 vs 온디맨드 참조 분리):
+   - 새 케이스 시작 시 get_assignment와 list_todos로 현재 배정·작업트리·할 일 목록을 확인하세요.
+   - nerv_system_guide(아키텍처·화면·워크플로우 문서)와 seat_instructions(좌석 지침·운영자 교정)는 이미 이 세션에서 조회했거나 시스템 프롬프트에 포함된 경우 매 턴·매 케이스마다 반복 호출하지 마세요. 규칙·새 화면·특정 셀렉터가 불명확하거나 좌석 지침 변경 알림이 있을 때만 온디맨드로 조회하세요.
 2. 케이스 작업 라이프사이클:
    - Git 작업트리의 생성·커밋·마감·정리는 NERV 하네스가 자동으로 관리합니다. 할당된 작업트리 경로(workdir·worktree·branch·base)는 get_assignment로 확인하고 그 경로에서만 수정·테스트하세요.
    - 진행 단계는 update_todos로 갱신하고, 완료 보고 및 검증 증적은 submit_result로 기록하세요.
