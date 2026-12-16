@@ -290,7 +290,7 @@ func (s *Service) integrateAutonomousCommittedCell(
 			_ = checkpoint.record(context.WithoutCancel(ctx), s, c, committedCell)
 			return autonomousIntegrationResult{escalateMsg: prErr.Error()}
 		}
-		if err := s.clearCaseCheckpointsForScope(ctx, c, checkpoint.Step, checkpoint.Repo, checkpoint.Branch); err != nil {
+		if err := s.clearCaseCheckpointsForScope(ctx, c, *checkpoint, committedCell.HeadSHA); err != nil {
 			return autonomousIntegrationResult{fatalErr: err}
 		}
 		checkpoint.Head, checkpoint.Base = "", ""
@@ -326,7 +326,7 @@ func (s *Service) integrateAutonomousCommittedCell(
 		_ = checkpoint.record(context.WithoutCancel(ctx), s, c, committedCell)
 		return autonomousIntegrationResult{escalateMsg: fmt.Sprintf("대상 브랜치(%s) 반영 오류: %v", targetBranch, aErr)}
 	}
-	if err := s.clearCaseCheckpointsForScope(ctx, c, checkpoint.Step, checkpoint.Repo, checkpoint.Branch); err != nil {
+	if err := s.clearCaseCheckpointsForScope(ctx, c, *checkpoint, mergedHead); err != nil {
 		return autonomousIntegrationResult{fatalErr: err}
 	}
 	checkpoint.Head, checkpoint.Base = "", ""
