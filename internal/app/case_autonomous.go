@@ -1296,7 +1296,6 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 		}
 
 		if ctx.Err() != nil || (execErr != nil && execCtx.Err() != nil) {
-			interruptedWorktreeClosed := s.runWorktreeClosed(runID)
 			_ = s.RecordCaseAgentOutput(c.Zone, CaseAgentOutputEntry{
 				RunID:          runID,
 				CaseID:         c.ID,
@@ -1328,7 +1327,6 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 				WorkCell:       workCell,
 				Checkpoint:     &checkpoint,
 				CanWrite:       true,
-				WorktreeClosed: interruptedWorktreeClosed,
 				CommitMessage:  checkpointCommitMsg,
 				MinutesElapsed: minutesElapsed,
 				LiveSnapshot:   liveSnap,
@@ -1375,7 +1373,6 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 		if execErr == nil {
 			s.markCaseSteeringApplied(c.ID, seat.Zone, runID)
 		}
-		turnWorktreeClosed := s.runWorktreeClosed(runID)
 		finishRun()
 
 		minutesElapsed += turnElapsedMinutes(out.DurationMS)
@@ -1392,7 +1389,6 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 				WorkCell:       workCell,
 				Checkpoint:     &checkpoint,
 				CanWrite:       true,
-				WorktreeClosed: turnWorktreeClosed,
 				CommitMessage:  checkpointCommitMsg,
 				OutputText:     out.Text,
 			})
@@ -1407,7 +1403,6 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 					WorkCell:       workCell,
 					Checkpoint:     &checkpoint,
 					CanWrite:       true,
-					WorktreeClosed: turnWorktreeClosed,
 					CommitMessage:  checkpointCommitMsg,
 					TimePauseSpent: maxMin,
 				})
@@ -1424,7 +1419,6 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 				WorkCell:       workCell,
 				Checkpoint:     &checkpoint,
 				CanWrite:       true,
-				WorktreeClosed: turnWorktreeClosed,
 				CommitMessage:  checkpointCommitMsg,
 				MinutesElapsed: minutesElapsed,
 				FailureMessage: fmt.Sprintf("에이전트 실행 오류: %v", execErr),
@@ -1441,12 +1435,11 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 		incompleteReason = ""
 		todoOnlyIncomplete := false
 		combinedReport := combineTurnReports(priorTurnReport, excerptText)
-		assessTurn := func(hasChanges, worktreeClosed bool) {
+		assessTurn := func(hasChanges bool) {
 			if !waiting {
 				steps := s.ListCaseSteps(c.ID, c.Zone, c.Zone)
 				waiting, incompleteReason = s.assessCaseTurn(ctx, c, directPrompt, combinedReport, steps, hasChanges, completionWorkflowContext{
-					WorktreeClosed: worktreeClosed,
-					AutoPREnabled:  usePR,
+					AutoPREnabled: usePR,
 				}, &out)
 				if !waiting && incompleteReason == "" {
 					if todoReason := unfinishedTodoReason(steps); todoReason != "" {
@@ -1457,7 +1450,7 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 			}
 		}
 		if !workCell.RepoBacked {
-			assessTurn(false, turnWorktreeClosed)
+			assessTurn(false)
 		}
 		if workCell.RepoBacked {
 			cleanEphemeralHarnessBookkeeping(workCell.Path)
@@ -1466,10 +1459,8 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 				return s.escalateAutonomousSolveFailure(ctx, c, seat, sessID, minutesElapsed, fmt.Sprintf("작업공간 커밋 오류: %v", cErr))
 			}
 			hasChanges := cellHasCommittedChanges(committedCell, changed)
-			effectiveWorktreeClosed := turnWorktreeClosed || (checkpoint.WorktreeClosed && strings.TrimSpace(checkpoint.Head) != "" && strings.TrimSpace(committedCell.HeadSHA) == strings.TrimSpace(checkpoint.Head))
-			assessTurn(hasChanges, effectiveWorktreeClosed)
+			assessTurn(hasChanges)
 			if (waiting || incompleteReason != "") && hasChanges {
-				checkpoint.WorktreeClosed = effectiveWorktreeClosed
 				if err := checkpoint.record(ctx, s, c, committedCell); err != nil {
 					return AutonomousSolveResult{}, err
 				}
@@ -1496,7 +1487,7 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 			retried = true
 			priorTurnReport = combinedReport
 			if todoOnlyIncomplete {
-				turnPrompt = "구현 및 결과 검토는 완료되었으나 NERV 투두 체크리스트에 미완료 항목이 남아 있습니다:\n" + incompleteReason + "\n\n추가 코드 수정이 필요 없다면 실제로 완료된 항목을 update_todos로 모두 done 처리하고(필요 시 close_worktree 호출) 마무리해 주세요."
+				turnPrompt = "구현 및 결과 검토는 완료되었으나 NERV 투두 체크리스트에 미완료 항목이 남아 있습니다:\n" + incompleteReason + "\n\n추가 코드 수정이 필요 없다면 실제로 완료된 항목을 update_todos로 모두 done 처리하고 마무리해 주세요."
 			} else {
 				turnPrompt = "이전 실행 결과에 대한 검토 결과 아직 완료되지 않았습니다:\n" + incompleteReason + "\n\n부족한 부분을 마저 보완해 완료해 주세요."
 			}
@@ -1907,7 +1898,6 @@ func (s *Service) solveCaseBySteps(
 		var out port.RunOutput
 		var excerptText string
 		stepReassigned := false
-		stepWorktreeClosed := false
 		stepOwnedRunIDs := make(map[string]struct{})
 		defer s.releaseSteeringLoopRuns(stepOwnedRunIDs)
 
@@ -2023,7 +2013,6 @@ func (s *Service) solveCaseBySteps(
 				markStepInstDelivered()
 				s.markCaseSteeringApplied(c.ID, stepSeat.Zone, runID)
 			}
-			stepWorktreeClosed = s.runWorktreeClosed(runID)
 			finishRun()
 
 			stepCheckpointMsg := fmt.Sprintf("nerv(%s/%s): checkpoint %s", c.ID, workingSteps[i].StepID, compactOneLineTitle(workingSteps[i].Title, 48))
@@ -2036,7 +2025,6 @@ func (s *Service) solveCaseBySteps(
 					WorkCell:       workCell,
 					Checkpoint:     &checkpoint,
 					CanWrite:       canWrite,
-					WorktreeClosed: stepWorktreeClosed,
 					CommitMessage:  stepCheckpointMsg,
 					MinutesElapsed: totalMinutes,
 					FailureMessage: "보호 경로 변조 감지: " + strings.Join(tampered, ", "),
@@ -2057,7 +2045,6 @@ func (s *Service) solveCaseBySteps(
 					WorkCell:       workCell,
 					Checkpoint:     &checkpoint,
 					CanWrite:       canWrite,
-					WorktreeClosed: stepWorktreeClosed,
 					CommitMessage:  stepCheckpointMsg,
 					MinutesElapsed: totalMinutes,
 					LiveSnapshot:   liveSnap,
@@ -2077,7 +2064,6 @@ func (s *Service) solveCaseBySteps(
 					WorkCell:       workCell,
 					Checkpoint:     &checkpoint,
 					CanWrite:       canWrite,
-					WorktreeClosed: stepWorktreeClosed,
 					CommitMessage:  stepCheckpointMsg,
 					OutputText:     out.Text,
 					BeforeReturn:   release,
@@ -2109,7 +2095,6 @@ func (s *Service) solveCaseBySteps(
 					WorkCell:       workCell,
 					Checkpoint:     &checkpoint,
 					CanWrite:       canWrite,
-					WorktreeClosed: stepWorktreeClosed,
 					CommitMessage:  stepCheckpointMsg,
 					MinutesElapsed: totalMinutes,
 					TimePauseSpent: c.Appetite.MaxMinutes - c.Appetite.SpentMinutes,
@@ -2133,11 +2118,10 @@ func (s *Service) solveCaseBySteps(
 
 		waiting := out.NeedsUserInput
 		var incompleteReason string
-		assessTurn := func(changed, worktreeClosed bool) {
+		assessTurn := func(changed bool) {
 			if !waiting {
 				waiting, incompleteReason = s.assessCaseTurn(ctx, c, stepPrompt, excerptText, workingSteps[i:i+1], changed, completionWorkflowContext{
-					WorktreeClosed: worktreeClosed,
-					AutoPREnabled:  stepUsePR,
+					AutoPREnabled: stepUsePR,
 				}, &out)
 				if !waiting && incompleteReason == "" {
 					incompleteReason = unfinishedTodoReason(workingSteps[i].Todos)
@@ -2154,7 +2138,7 @@ func (s *Service) solveCaseBySteps(
 			folderChanged = after != folderBefore
 		}
 		if !(canWrite && workCell.RepoBacked) {
-			assessTurn(folderChanged, stepWorktreeClosed)
+			assessTurn(folderChanged)
 			if stepSeat.Folder != "" && !waiting && incompleteReason == "" && (condition == "go-test" || condition == "change+go-test") {
 				if err := s.runStepTests(ctx, workCell, workingSteps[i].StepID); err != nil {
 					incompleteReason = err.Error()
@@ -2172,10 +2156,8 @@ func (s *Service) solveCaseBySteps(
 				return s.escalateAutonomousSolveFailure(ctx, c, stepSeat, stepSessID, totalMinutes, fmt.Sprintf("작업공간 커밋 오류: %v", cErr))
 			}
 			hasChanges := cellHasCommittedChanges(committedCell, changed)
-			effectiveWorktreeClosed := stepWorktreeClosed || (checkpoint.WorktreeClosed && strings.TrimSpace(checkpoint.Head) != "" && strings.TrimSpace(committedCell.HeadSHA) == strings.TrimSpace(checkpoint.Head))
-			assessTurn(hasChanges, effectiveWorktreeClosed)
+			assessTurn(hasChanges)
 			if (waiting || incompleteReason != "") && hasChanges {
-				checkpoint.WorktreeClosed = effectiveWorktreeClosed
 				if err := checkpoint.record(ctx, s, c, committedCell); err != nil {
 					release()
 					return AutonomousSolveResult{}, err

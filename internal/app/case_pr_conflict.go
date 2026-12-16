@@ -195,10 +195,10 @@ func buildPRConflictSolvePrompt(c *caseflow.Case, pr caseflow.CasePullRequest, h
 		fmt.Fprintf(&b, "- `%s`\n", f)
 	}
 	fmt.Fprintf(&b, "\n수행 절차:\n")
-	fmt.Fprintf(&b, "1. `open_worktree`로 현재 작업트리 경로를 확인하고, 위 충돌 파일들의 `<<<<<<<` / `=======` / `>>>>>>>` 마커를 모두 해소하세요.\n")
+	fmt.Fprintf(&b, "1. `get_assignment`로 현재 작업트리 경로(`workdir`·`worktree`)를 확인하고, 위 충돌 파일들의 `<<<<<<<` / `=======` / `>>>>>>>` 마커를 모두 해소하세요.\n")
 	fmt.Fprintf(&b, "2. 선행 머지된 `origin/%s`의 변경 사항과 본 케이스(`%s`)의 변경 의도를 모두 보존하도록 정리하세요.\n", baseBranch, c.ID)
 	fmt.Fprintf(&b, "3. 관련 빌드·테스트 및 `git diff --check`로 충돌 마커 잔존 여부를 검증하세요.\n")
-	fmt.Fprintf(&b, "4. 검증이 끝나면 `close_worktree`를 호출해 마감하세요. NERV 코디네이터가 병합 커밋을 생성하고 `%s` 브랜치로 자동 푸시해 PR을 갱신합니다.\n", headBranch)
+	fmt.Fprintf(&b, "4. 검증이 끝나면 그대로 완료 보고하세요. NERV 하네스가 병합 커밋을 생성하고 `%s` 브랜치로 자동 푸시해 PR을 갱신합니다.\n", headBranch)
 	return b.String()
 }
 

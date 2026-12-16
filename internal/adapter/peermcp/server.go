@@ -101,9 +101,7 @@ func toolsList() []any {
 		return map[string]any{"type": "array", "items": text, "description": desc}
 	}
 	return []any{
-		map[string]any{"name": "open_worktree", "description": "For Git case work, open the preallocated case checkout and use the returned workdir for edits and tests. Repeated calls reuse the checkout.", "inputSchema": schema(map[string]any{}, []string{})},
-		map[string]any{"name": "close_worktree", "description": "Finish editing the current Git case checkout after tests. NERV handles commit, integration and cleanup after the turn returns. Reopen before further edits.", "inputSchema": schema(map[string]any{}, []string{})},
-		map[string]any{"name": "get_assignment", "description": "Read the goal, request, working directory, current step, completion condition and steering for this case assignment.", "inputSchema": schema(map[string]any{}, []string{})},
+		map[string]any{"name": "get_assignment", "description": "Read the goal, request, assigned working directory (worktree, branch, base), current step, completion condition and steering for this case assignment.", "inputSchema": schema(map[string]any{}, []string{})},
 		map[string]any{"name": "list_handoffs", "description": "Read this case’s persisted outgoing peer requests, linked Todo and child case IDs, status and returned results.", "inputSchema": schema(map[string]any{}, []string{})},
 		map[string]any{"name": "ask_operator", "description": "Ask the operator through the decision inbox and wait for a selected option or free-text answer in this turn.", "inputSchema": schema(map[string]any{"question": text, "options": map[string]any{"type": "array", "items": text}}, []string{"question"})},
 		map[string]any{"name": "reply_operator", "description": "Send a non-blocking mid-turn reply directly to the operator's Agent Dock chat without pausing or ending the current work turn. Use this to answer live operator messages injected while working on a case.", "inputSchema": schema(map[string]any{"message": strField("Concise reply message to display immediately in the operator's Agent Dock chat.")}, []string{"message"})},
@@ -369,7 +367,7 @@ func (s *Server) serve(c io.ReadWriter) {
 				"protocolVersion": version,
 				"capabilities":    map[string]any{"tools": map[string]any{}},
 				"serverInfo":      map[string]string{"name": "nerv", "version": "1"},
-				"instructions": "NERV exposes console data, UI guidance and scoped release operations. Git case assignments use open_worktree and close_worktree. For a peer handoff, discover teammates with team_roles/list_peers and delegate with request_work.",
+				"instructions": "NERV exposes console data, UI guidance and scoped release operations. NERV automatically manages Git worktrees (open, commit, integrate and cleanup); read your assigned workspace path with get_assignment. For a peer handoff, discover teammates with team_roles/list_peers and delegate with request_work.",
 			}
 		case "ping":
 			result = map[string]any{}

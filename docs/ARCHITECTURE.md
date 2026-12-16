@@ -435,7 +435,7 @@ NERV가 Jira/GitHub Issues/Confluence 같은 범용 트래커나 위키의 편�
 ## 12. 자율 수행 체크포인트 불변식·하네스 스트림 정규화 및 릴리즈 캐시 고도화 (`v0.10.19`~`v0.10.23`)
 
 - **자율 수행 비정상 종료 자동 체크포인트 및 무통합 `verified` 차단 가드 (`CASE-166`, `internal/app/case_autonomous.go`, `case_checkpoint.go`)**:
-  - `workCell.RepoBacked` 자율 수행에서 시간 예산 초과(`errCaseTimeExhausted`), 중단/종료(`pauseCaseForShutdown`), 실패 에스컬레이션(`escalateAutonomousSolveFailure`)으로 반환하기 직전 `checkpointDirtyWorkCell`이 `context.WithoutCancel` 기반 짧은 타임아웃으로 임시 하네스 파일 정리 → `CommitWorkCell` → `ledger.CellCheckpoint` 기록을 보장합니다(`close_worktree` 직후 시간 초과 시에도 커밋·체크포인트 누락 차단).
+  - `workCell.RepoBacked` 자율 수행에서 시간 예산 초과(`errCaseTimeExhausted`), 중단/종료(`pauseCaseForShutdown`), 실패 에스컬레이션(`escalateAutonomousSolveFailure`)으로 반환하기 직전 `checkpointDirtyWorkCell`이 `context.WithoutCancel` 기반 짧은 타임아웃으로 임시 하네스 파일 정리 → `CommitWorkCell` → `ledger.CellCheckpoint` 기록을 보장합니다(턴 종료 직전 시간 초과 시에도 커밋·체크포인트 누락 차단).
   - 재개 턴이나 완료 판정 시 `pendingCaseCheckpoint`가 미통합 체크포인트 또는 워크트리 커밋 잔존을 감지하면 변경 없음으로 오인한 무통합 `verified` 전환을 원천 차단하고 통합/PR 생성 경로를 강제합니다.
 - **Magi 샌드박스 `config.toml` `disabled_tools` 자동 주입 (`CASE-168`, `internal/adapter/delegate/harnesses.go`)**:
   - `PrepareMagiRuntimeWithOptions` → `buildMagiSandboxConfigTOMLWithOptions`가 `.magi-cfg/config.toml`에 `disabled_tools`를 자동 주입해 NERV MCP와 충돌하거나 샌드박스에서 무의미한 내장 툴을 LLM 도구 목록에서 제거합니다.
@@ -467,5 +467,5 @@ NERV가 Jira/GitHub Issues/Confluence 같은 범용 트래커나 위키의 편�
   - `delivery.TestMilestone`(`Mode: "agent_auto"`, `VerificationCaseID`)과 `caseflow.Case`(`VerificationTarget: {ReleaseID, StageID, MilestoneID, CandidateSHA}`)를 도입해 체크리스트 마일스톤을 1급 검증 전용 케이스로 자동 생성·실행(미지정 시 포함 케이스 주 작성 시트와 다른 교차 검증 시트 우선 선택)하며 다음 4대 불변식을 백엔드에서 강제합니다:
     1. **`included_cases` 혼입 차단**: `PlanRelease`/`UpdateReleasePlan`에서 `VerificationTarget != nil` 케이스 포함 시 `ErrVerificationCaseNotReleasable` 거부.
     2. **멱등 생성 & 통과 시 자동 아카이브**: 동일 `(release_id, milestone_id, candidate_sha)`의 활성/통과 검증 케이스 중복 생성을 막고, `UpdateReleaseMilestoneWithMeta`에서 마일스톤이 `passed`로 전이되면 연결 검증 케이스를 자동 아카이브(`failed` 시 활성 유지).
-    3. **읽기 전용 `Consult` 강제**: `SolveCaseAutonomously`가 `VerificationTarget != nil` 케이스를 `solveConsultation` 경로로 고정해 쓰기 워크트리(`open_worktree`)·자동 커밋·자동 PR을 차단하고 파일 변조 시 `ErrConsultMutatedTree`로 실패 처리.
+    3. **읽기 전용 `Consult` 강제**: `SolveCaseAutonomously`가 `VerificationTarget != nil` 케이스를 `solveConsultation` 경로로 고정해 쓰기 워크트리·자동 커밋·자동 PR을 차단하고 파일 변조 시 `ErrConsultMutatedTree`로 실패 처리.
     4. **마일스톤 쓰기 스코프 제한**: `MCPCallerScope.VerificationTarget`으로 `nerv_release_update_milestone`(`checklist`/`comment`/`report` 확장 지원) 호출을 바인딩된 `(release_id, milestone_id)`로 한정하고 스코프 외 호출은 `ErrVerificationMilestoneScopeDenied`로 거부.

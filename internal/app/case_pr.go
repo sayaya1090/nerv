@@ -57,8 +57,8 @@ func prWorkflowPromptNote(connName, repoSlug, baseBranch, caseID string) string 
 	return fmt.Sprintf(
 		"[NERV 자동 PR 워크플로우 안내]\n"+
 			"이 저장소(%s, 커넥터: %s)는 NERV 자동 PR 워크플로우가 활성화되어 있습니다.\n"+
-			"코드 수정과 테스트 검증을 마친 뒤 `close_worktree`를 호출해 작업을 마무리하면, "+
-			"NERV 코디네이터가 샌드박스 밖에서 커밋, 원격 브랜치(`%s`) 푸시, `%s` 대상 PR 생성까지 자동으로 처리합니다.\n"+
+			"할당된 작업트리 경로는 `get_assignment`로 확인하고, 코드 수정과 테스트 검증이 끝나면 그대로 완료 보고하세요. "+
+			"NERV 하네스가 턴 종료 후 작업트리 마감·커밋·원격 브랜치(`%s`) 푸시·`%s` 대상 PR 생성까지 자동으로 처리합니다.\n"+
 			"에이전트가 직접 `git push`, `gh pr create`를 실행하거나 로컬 토큰 파일에 접근하지 마세요. "+
 			"PR 생성은 턴 종료 후 NERV가 수행하므로 PR 미생성은 미완료 사유가 아닙니다.",
 		repoSlug, connName, casePRBranchName(caseID), baseBranch,

@@ -15,7 +15,7 @@ import (
 
 // nervOnboardingProtocolRevision is incremented whenever the standard NERV agent
 // working protocol changes so active persisted sessions receive the updated rules once.
-const nervOnboardingProtocolRevision = 1
+const nervOnboardingProtocolRevision = 2
 
 const nervOnboardingMarkerFile = ".nerv-onboarding.json"
 
@@ -44,9 +44,9 @@ func formatNERVAgentOnboardingWithRev(st archetype.Seat, rev int) string {
 당신(%s)은 NERV 오케스트레이션 시스템 위에서 작업하는 에이전트입니다. 임의로 절차를 건너뛰거나 작업을 종결하지 말고 아래 규칙을 먼저 숙지한 뒤 진행하세요.
 1. 사전 확인: 필요 시 nerv MCP의 nerv_system_guide(아키텍처·화면·워크플로우 정본), seat_instructions(좌석 지침·운영자 교정), get_assignment, list_todos로 배정과 규칙을 먼저 확인하세요.
 2. 케이스 작업 라이프사이클:
-   - Git 코드 수정 작업은 반드시 open_worktree로 할당된 작업트리를 열어 그 경로에서만 수정·테스트하세요.
+   - Git 작업트리의 생성·커밋·마감·정리는 NERV 하네스가 자동으로 관리합니다. 할당된 작업트리 경로(`workdir`·`worktree`·`branch`·`base`)는 `get_assignment`로 확인하고 그 경로에서만 수정·테스트하세요.
    - 진행 단계는 update_todos로 갱신하고, 완료 보고 및 검증 증적은 submit_result로 기록하세요.
-   - 수정과 테스트 검증이 끝나면 반드시 close_worktree로 마감하세요. 이후 커밋·브랜치 푸시·PR 생성은 NERV 자동 PR 워크플로우가 처리하므로 에이전트가 직접 git push 또는 gh pr create를 실행하지 마세요.
+   - 수정과 테스트 검증이 끝나면 그대로 완료 보고하세요. 이후 커밋·브랜치 푸시·PR 생성은 NERV 자동 PR 워크플로우가 처리하므로 에이전트가 직접 git push 또는 gh pr create를 실행하지 마세요.
 3. 임의 진행·임의 종결 금지:
    - 요구사항이 모호하거나 방향 선택·외부 차단 사유가 발생하면 임의로 추측해 끝내지 말고 ask_operator(또는 구조화된 질문 도구)로 구체적 선택지 2~3개를 제시해 운영자 확인을 받으세요.
    - 보호 경로 수정(.github/workflows, nerv.toml 등), 운영 배포, 마일스톤 면제, 산출물 반출 같은 고위험 작업은 우회하지 말고 전용 승인 MCP 도구(request_protected_paths, nerv_release_request_deploy, nerv_release_request_waive, nerv_hub_request_declassify)로 수신함 승인을 요청하세요.

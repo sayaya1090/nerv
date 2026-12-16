@@ -109,9 +109,8 @@ func effectiveVisibilityZone(caseZone, itemZone zone.Zone) zone.Zone {
 }
 
 type activeRunEntry struct {
-	explicitTodos  bool
-	worktreeClosed bool
-	userCancelled  bool
+	explicitTodos bool
+	userCancelled bool
 	todoLines      todoLineBuffer
 	info           ActiveRunInfo
 	cancel         context.CancelFunc
