@@ -100,6 +100,7 @@ func (p *autoPRCellProvider) PushWorkBranch(context.Context, port.Cell, string, 
 }
 
 func TestSolveCaseAutonomously_JudgeReceivesAutoPRContextAndHarnessWorktree(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	root := t.TempDir()
 	repo := initTempGitRepo(t, root)
@@ -199,6 +200,7 @@ func TestSolveCaseAutonomously_JudgeReceivesAutoPRContextAndHarnessWorktree(t *t
 }
 
 func TestSolveCaseAutonomously_VerifiedCaseRerunPreservesTodoIDs(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	root := t.TempDir()
 	repo := initTempGitRepo(t, root)

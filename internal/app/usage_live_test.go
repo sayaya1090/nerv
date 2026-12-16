@@ -12,6 +12,7 @@ import (
 )
 
 func TestUsageProjectionIncludesAutonomousOutputsAndLiveActiveRunTokens(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	root := t.TempDir()
 	st, err := jsonl.New(root)
@@ -110,6 +111,7 @@ func TestUsageProjectionIncludesAutonomousOutputsAndLiveActiveRunTokens(t *testi
 }
 
 func TestUpdateActiveRunUsageTracksLastInputAndOutputChanges(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	root := t.TempDir()
 	st, err := jsonl.New(root)
@@ -152,6 +154,7 @@ func TestUpdateActiveRunUsageTracksLastInputAndOutputChanges(t *testing.T) {
 }
 
 func TestFailedRunPersistsUsageBeforeQuotaError(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	root := t.TempDir()
 	store, err := jsonl.New(root)

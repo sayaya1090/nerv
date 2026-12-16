@@ -12,6 +12,7 @@ import (
 )
 
 func TestSyncNativeHarnessCredentials_HashSkipAndRefresh(t *testing.T) {
+	t.Parallel()
 	hostHome := t.TempDir()
 	sandboxHome := t.TempDir()
 
@@ -115,6 +116,7 @@ func TestSyncNativeHarnessCredentials_HashSkipAndRefresh(t *testing.T) {
 }
 
 func TestNativeTurns_PreTurnCredSyncAndAuthFailureForcesNextSync(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 

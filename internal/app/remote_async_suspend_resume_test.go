@@ -75,6 +75,7 @@ func (d *asyncRemoteTestDelegate) ModelFamily() string                     { ret
 func (d *asyncRemoteTestDelegate) Name() string                            { return "async-spy" }
 
 func TestRemoteHandoffReleasesSeatLockForOtherCasesAndAutoResumesOnReply(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	store, err := jsonl.New(t.TempDir())
 	if err != nil {
@@ -267,6 +268,7 @@ func TestRemoteHandoffReleasesSeatLockForOtherCasesAndAutoResumesOnReply(t *test
 }
 
 func TestPollPendingRemoteHandoffsFallbackResumesCase(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	store, err := jsonl.New(t.TempDir())
 	if err != nil {
@@ -363,6 +365,7 @@ func TestPollPendingRemoteHandoffsFallbackResumesCase(t *testing.T) {
 }
 
 func TestAsyncRemoteHandoffDeadlineLeavesClockSkewMargin(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	store, err := jsonl.New(t.TempDir())
 	if err != nil {

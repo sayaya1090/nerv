@@ -7,6 +7,7 @@ import (
 )
 
 func TestProjectCIMilestones_DispatchObservedAndCaseInsensitive(t *testing.T) {
+	t.Parallel()
 	const sha = "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2"
 	rel := delivery.Release{
 		ReleaseID: "REL-v0.43.0",

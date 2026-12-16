@@ -13,6 +13,7 @@ import (
 )
 
 func TestCandidateBinding_MultiRepoEndToEndInvalidatesStaleVerificationAndApproval(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := jsonl.New(t.TempDir())
 	if err != nil {

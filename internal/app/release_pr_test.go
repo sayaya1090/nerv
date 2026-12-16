@@ -117,6 +117,7 @@ func (f *fakeReleasePRConnector) DispatchReleaseWorkflow(_ context.Context, work
 func boolPtr(v bool) *bool { return &v }
 
 func TestReleasePRGateInspectBlockMergeAndUpdateCandidateSHA(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := jsonl.New(t.TempDir())
 	if err != nil {
@@ -274,6 +275,7 @@ func TestReleasePRGateInspectBlockMergeAndUpdateCandidateSHA(t *testing.T) {
 }
 
 func TestReleasePRGateBlocksConflictAndDraft(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := jsonl.New(t.TempDir())
 	if err != nil {
@@ -344,6 +346,7 @@ func TestReleasePRGateBlocksConflictAndDraft(t *testing.T) {
 }
 
 func TestMergeReleasePRsAutoDispatchesCITests(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := jsonl.New(t.TempDir())
 	if err != nil {
@@ -512,6 +515,7 @@ func TestMergeReleasePRsAutoDispatchesCITests(t *testing.T) {
 }
 
 func TestMergeReleasePRs_BlocksOnHeadSHADriftAndMergesAfterRepin(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := jsonl.New(t.TempDir())
 	if err != nil {
@@ -653,6 +657,7 @@ func TestMergeReleasePRs_BlocksOnHeadSHADriftAndMergesAfterRepin(t *testing.T) {
 }
 
 func TestMergeReleasePRs_BlocksOutOfScopeRepoAndUnincludedCasePRs(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := jsonl.New(t.TempDir())
 	if err != nil {

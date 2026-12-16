@@ -16,6 +16,7 @@ import (
 )
 
 func TestSolveCaseAutonomously_RolloverOversizedContextSession(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	root := t.TempDir()
 	repo := initTempGitRepo(t, root)

@@ -48,6 +48,7 @@ func (*stubConsultDelegate) Verify(context.Context, port.VerifyRequest) (port.Ru
 func (*stubConsultDelegate) Interrupt(context.Context, string) error { return nil }
 
 func TestRemoteHandoffWorkspaceScope_NonRepoSeatDiscoveryAndConsultFailClosed(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := jsonl.New(t.TempDir())
 	if err != nil {

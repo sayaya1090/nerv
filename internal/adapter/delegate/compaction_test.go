@@ -6,6 +6,7 @@ import (
 )
 
 func TestNormalizeAgentStreamLine_CompactionAcrossHarnesses(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		line string
@@ -99,6 +100,7 @@ func TestNormalizeAgentStreamLine_CompactionAcrossHarnesses(t *testing.T) {
 }
 
 func TestDetectCompactionDrop_AGYImplicitCompaction(t *testing.T) {
+	t.Parallel()
 	line, ok := detectCompactionDrop(128000, 34000)
 	if !ok || !strings.Contains(line, "[compaction:done]") || !strings.Contains(line, "128k → 34k (-73%)") {
 		t.Fatalf("expected implicit compaction drop line, got (%q, %v)", line, ok)

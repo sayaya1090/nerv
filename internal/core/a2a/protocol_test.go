@@ -6,6 +6,7 @@ import (
 )
 
 func TestValidateAgentCardAndTaskHelpers(t *testing.T) {
+	t.Parallel()
 	if err := ValidateAgentCard(AgentCard{}); err == nil {
 		t.Fatal("expected error for empty AgentCard")
 	}

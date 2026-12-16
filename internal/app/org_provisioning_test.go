@@ -37,6 +37,7 @@ func setupOrgProvisionService(t *testing.T, stateDir, repoDir string) (*Service,
 }
 
 func TestOrgProvision_RemoteNodeDeniedAndConfigConflict(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	stateDir := t.TempDir()
 	repoDir := t.TempDir()
@@ -83,6 +84,7 @@ func TestOrgProvision_RemoteNodeDeniedAndConfigConflict(t *testing.T) {
 }
 
 func TestOrgProvision_CrashRecoveryAfterEveryStepAndDoubleApproval(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	steps := []string{
 		OrgProvisionStepPreflight,
@@ -215,6 +217,7 @@ func TestOrgProvision_CrashRecoveryAfterEveryStepAndDoubleApproval(t *testing.T)
 }
 
 func TestOrgProvision_CollisionDoesNotBlockPreExistingHealthySeatAndNonProvisionRejected(t *testing.T) {
+	// Real-time 90ms heartbeat lease test; keep sequential to avoid scheduler jitter flakes.
 	ctx := context.Background()
 	st, err := jsonl.New(t.TempDir())
 	if err != nil {
@@ -357,6 +360,7 @@ func TestOrgProvision_CollisionDoesNotBlockPreExistingHealthySeatAndNonProvision
 }
 
 func TestOrgProvisionLostLeaseCancelsStep(t *testing.T) {
+	// Real-time lease cancellation test; keep sequential to avoid scheduler jitter flakes.
 	svc, st := setupOrgProvisionService(t, t.TempDir(), t.TempDir())
 	ctx := t.Context()
 	req := OrgProvisionRequest{Zone: zone.Secure, ProposalID: "lost", ApprovedVersion: 1, SeatID: "lease-seat", ArchetypeID: string(archetype.BackendDev), Delegate: "codex", EndpointProfile: "local", WorkspaceIDs: []string{"ws-main"}, LeaseDuration: 300 * time.Millisecond}

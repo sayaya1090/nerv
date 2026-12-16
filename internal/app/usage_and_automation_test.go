@@ -101,6 +101,7 @@ func gitCommitAll(t *testing.T, repo, msg string) {
 }
 
 func TestUsageProjectionZoneIsolationAndApprovalQuality(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := jsonl.New(t.TempDir())
 	if err != nil {
@@ -199,6 +200,7 @@ func TestUsageProjectionZoneIsolationAndApprovalQuality(t *testing.T) {
 }
 
 func TestFanOutWinnerAdoptionPhaseCRetireStaleTriageAndDream(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repoDir := initGitRepoForAppTest(t)
 	if err := os.WriteFile(filepath.Join(repoDir, "go.mod"), []byte("module example.com/fanout\n\ngo 1.22\n"), 0o600); err != nil {

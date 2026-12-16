@@ -24,6 +24,7 @@ func (c *countingCaseReadStore) ReadCase(ctx context.Context, caseID string, fro
 }
 
 func TestReleaseMilestoneAndDeployApprovalAvoidFullCaseScan(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	rawStore, err := jsonl.New(t.TempDir())
 	if err != nil {

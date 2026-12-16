@@ -137,6 +137,7 @@ func TestReviewRound4_WebhookRetryAfterLedgerFailureAndReopenedIssueBlocksReleas
 }
 
 func TestReviewRound4_FanOutRunnerMetricAuthorityAndSplitOrderIndependence(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repoDir, _ := initBillingRepo(t)
 	st, err := jsonl.New(t.TempDir())

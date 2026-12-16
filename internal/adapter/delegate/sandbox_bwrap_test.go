@@ -12,6 +12,7 @@ import (
 )
 
 func TestLinuxBwrapAlwaysUnsharesNetworkInSecureZone(t *testing.T) {
+	t.Parallel()
 	work := t.TempDir()
 	home := t.TempDir()
 	runTmp := t.TempDir()
@@ -140,6 +141,7 @@ func TestLinuxBwrapOpenZoneMasksEntireHostHomeEvenWhenWorkdirIsUnderHome(t *test
 }
 
 func TestSecureCloudHarnessesConstrainedToEgressProxyOnDarwinAndLinux(t *testing.T) {
+	t.Parallel()
 	// P1-1 & P1-3 regression: approved remote HTTPS endpoints on agy / claude / magi / codex MUST always
 	// launch StartEndpointEgressProxy so:
 	//   - macOS Seatbelt permits ONLY localhost:<proxyPort> (NEVER *:443 or localhost:*)
@@ -214,6 +216,7 @@ func TestSecureCloudHarnessesConstrainedToEgressProxyOnDarwinAndLinux(t *testing
 }
 
 func TestSecureHybridDefaultAllowsPublicInternetWhileIsolatingSecrets(t *testing.T) {
+	t.Parallel()
 	work := t.TempDir()
 	home := t.TempDir()
 	runTmp := t.TempDir()

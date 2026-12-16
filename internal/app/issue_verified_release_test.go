@@ -41,6 +41,7 @@ func (s *stubReleaseCloseConnector) EndpointOrigin() string { return "http://127
 func (s *stubReleaseCloseConnector) AllowsPublicPush() bool { return false }
 
 func TestMarkLinkedIssuesVerified_LinksPRAndUnblocksReadiness(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := jsonl.New(filepath.Join(t.TempDir(), "state"))
 	if err != nil {
@@ -118,6 +119,7 @@ func TestMarkLinkedIssuesVerified_LinksPRAndUnblocksReadiness(t *testing.T) {
 }
 
 func TestCloseExternalIssueOnRelease_PostsCommentAndCloses(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := jsonl.New(filepath.Join(t.TempDir(), "state"))
 	if err != nil {

@@ -115,6 +115,7 @@ func appendProvisionCompleted(t *testing.T, store *jsonl.Store, z zone.Zone, pro
 func floatPtr(v float64) *float64 { return &v }
 
 func TestEvaluateOrgImpact_BeforeAfterImprovementAndSpecializedStats(t *testing.T) {
+	t.Parallel()
 	store, err := jsonl.New(t.TempDir())
 	if err != nil {
 		t.Fatalf("jsonl.New: %v", err)
@@ -204,6 +205,7 @@ func TestEvaluateOrgImpact_BeforeAfterImprovementAndSpecializedStats(t *testing.
 }
 
 func TestEvaluateOrgImpact_ConfoundersDegradedAndNilPreserving(t *testing.T) {
+	t.Parallel()
 	store, err := jsonl.New(t.TempDir())
 	if err != nil {
 		t.Fatalf("jsonl.New: %v", err)
@@ -253,6 +255,7 @@ func TestEvaluateOrgImpact_ConfoundersDegradedAndNilPreserving(t *testing.T) {
 }
 
 func TestReaderAdviceRequiresEvidence(t *testing.T) {
+	t.Parallel()
 	rows := []port.SpecializedSessionStat{{Harness: "magi", SeatID: "a", RunCount: 5, ReuseCount: 4, CreationCount: 1}}
 	if got := readerAdvice(rows, 3, nil); got != "multi" {
 		t.Fatal(got)

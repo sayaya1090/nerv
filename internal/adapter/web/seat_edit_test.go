@@ -20,6 +20,7 @@ import (
 )
 
 func TestSeatRenameEditAndDeleteViaWebAPI(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := jsonl.New(t.TempDir())
 	if err != nil {
@@ -149,6 +150,7 @@ func TestSeatRenameEditAndDeleteViaWebAPI(t *testing.T) {
 }
 
 func TestSeatRenamePersistsProjectPlannerAndSaveWorkspaceOrphanCleanup(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := jsonl.New(t.TempDir())
 	if err != nil {

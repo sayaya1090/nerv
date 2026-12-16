@@ -40,6 +40,7 @@ func (webWsAssignStubDelegate) Verify(context.Context, port.VerifyRequest) (port
 func (webWsAssignStubDelegate) Interrupt(context.Context, string) error { return nil }
 
 func TestAssignCaseWorkspaceAPI_AuthScopeAndReplay(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store, err := jsonl.New(t.TempDir())
 	if err != nil {

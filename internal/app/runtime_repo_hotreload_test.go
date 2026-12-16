@@ -26,6 +26,7 @@ func initHotReloadGitRepo(t *testing.T) string {
 }
 
 func TestApplyRuntimeConfig_HotReloadsMultiRepoProvider(t *testing.T) {
+	t.Parallel()
 	st, err := jsonl.New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)

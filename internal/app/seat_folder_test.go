@@ -13,6 +13,7 @@ import (
 )
 
 func TestSeatFolderBinding(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	state, err := jsonl.New(t.TempDir())
 	if err != nil {

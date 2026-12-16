@@ -93,7 +93,7 @@ func (d *steerInFlightDelegate) SteerInFlight(ctx context.Context, runID, direct
 }
 
 func TestNudgeConsumedInLastTodoStepSameSessionAndWorkspace(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
@@ -108,7 +108,7 @@ func TestNudgeConsumedInLastTodoStepSameSessionAndWorkspace(t *testing.T) {
 	}
 	ep := zone.EndpointProfile{Name: "local", Zone: zone.Secure, BaseURL: "http://127.0.0.1:11434/v1", ApprovedForSecure: true}
 	del := &steerRecordingDelegate{name: "magi"}
-	svc := app.NewService(store, declass.New()).
+	svc := app.NewService(store, declass.New()).WithHomeDir(t.TempDir()).
 		WithRepos(map[string]string{"billing": repo}).
 		WithEndpoints([]zone.EndpointProfile{ep}).
 		WithEndpointAuthAvailability(func(zone.EndpointProfile) bool { return true }).
@@ -183,7 +183,7 @@ func TestNudgeConsumedInLastTodoStepSameSessionAndWorkspace(t *testing.T) {
 }
 
 func TestNudgeConsumedInPactSameSessionAndWorkspace(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
@@ -199,7 +199,7 @@ func TestNudgeConsumedInPactSameSessionAndWorkspace(t *testing.T) {
 	ep := zone.EndpointProfile{Name: "local", Zone: zone.Secure, BaseURL: "http://127.0.0.1:11434/v1", ApprovedForSecure: true}
 	prod := &steerRecordingDelegate{name: "codex", family: "openai-gpt"}
 	ver := &steerRecordingDelegate{name: "claude", family: "anthropic-claude"}
-	svc := app.NewService(store, declass.New()).
+	svc := app.NewService(store, declass.New()).WithHomeDir(t.TempDir()).
 		WithRepos(map[string]string{"billing": repo}).
 		WithEndpoints([]zone.EndpointProfile{ep}).
 		WithEndpointAuthAvailability(func(zone.EndpointProfile) bool { return true }).
@@ -288,7 +288,7 @@ func TestNudgeConsumedInPactSameSessionAndWorkspace(t *testing.T) {
 }
 
 func TestNudgeConsumedInPeerWorkWithoutInterruptingParallelPeer(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
@@ -303,7 +303,7 @@ func TestNudgeConsumedInPeerWorkWithoutInterruptingParallelPeer(t *testing.T) {
 	}
 	ep := zone.EndpointProfile{Name: "local", Zone: zone.Secure, BaseURL: "http://127.0.0.1:11434/v1", ApprovedForSecure: true}
 	del := &steerRecordingDelegate{name: "magi"}
-	svc := app.NewService(store, declass.New()).
+	svc := app.NewService(store, declass.New()).WithHomeDir(t.TempDir()).
 		WithRepos(map[string]string{"billing": repo}).
 		WithEndpoints([]zone.EndpointProfile{ep}).
 		WithEndpointAuthAvailability(func(zone.EndpointProfile) bool { return true }).
@@ -415,7 +415,7 @@ func TestNudgeConsumedInPeerWorkWithoutInterruptingParallelPeer(t *testing.T) {
 }
 
 func TestNudgeInFlightDeliveryAndNoDuplicateFollowUp(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
@@ -426,7 +426,7 @@ func TestNudgeInFlightDeliveryAndNoDuplicateFollowUp(t *testing.T) {
 	ep := zone.EndpointProfile{Name: "local", Zone: zone.Secure, BaseURL: "http://127.0.0.1:11434/v1", ApprovedForSecure: true}
 	rec := &steerRecordingDelegate{name: "codex"}
 	del := &steerInFlightDelegate{steerRecordingDelegate: rec}
-	svc := app.NewService(store, declass.New()).
+	svc := app.NewService(store, declass.New()).WithHomeDir(t.TempDir()).
 		WithEndpoints([]zone.EndpointProfile{ep}).
 		WithEndpointAuthAvailability(func(zone.EndpointProfile) bool { return true }).
 		WithExecutionEngine(&noopSteerCellProvider{root: t.TempDir()}, nil, map[string]port.DelegateAdapter{"codex": del})
@@ -475,6 +475,7 @@ func TestNudgeInFlightDeliveryAndNoDuplicateFollowUp(t *testing.T) {
 }
 
 func TestInvestigationConsumesDockInstructionBeforeReturning(t *testing.T) {
+	t.Parallel()
 	st, err := jsonl.New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -514,7 +515,7 @@ func TestInvestigationConsumesDockInstructionBeforeReturning(t *testing.T) {
 }
 
 func TestNudgeRaceBetweenCompletionAndArrival(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
@@ -529,7 +530,7 @@ func TestNudgeRaceBetweenCompletionAndArrival(t *testing.T) {
 		return port.ErrInFlightSteerRejected
 	}
 	del := &steerInFlightDelegate{steerRecordingDelegate: rec}
-	svc := app.NewService(store, declass.New()).
+	svc := app.NewService(store, declass.New()).WithHomeDir(t.TempDir()).
 		WithEndpoints([]zone.EndpointProfile{ep}).
 		WithEndpointAuthAvailability(func(zone.EndpointProfile) bool { return true }).
 		WithExecutionEngine(&noopSteerCellProvider{root: t.TempDir()}, nil, map[string]port.DelegateAdapter{"codex": del})
@@ -634,7 +635,7 @@ func TestNudgeRaceBetweenCompletionAndArrival(t *testing.T) {
 }
 
 func TestNudgePersistsAcrossRestartAndNoLoss(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
@@ -713,7 +714,7 @@ func TestNudgePersistsAcrossRestartAndNoLoss(t *testing.T) {
 }
 
 func TestNudgeRunIDDisambiguatesParallelRunsOnSameSeatAndSession(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
@@ -730,7 +731,7 @@ func TestNudgeRunIDDisambiguatesParallelRunsOnSameSeatAndSession(t *testing.T) {
 	prod1 := &steerRecordingDelegate{name: "codex", family: "openai-gpt"}
 	prod2 := &steerRecordingDelegate{name: "agy", family: "google-gemini"}
 	ver := &steerRecordingDelegate{name: "claude", family: "anthropic-claude"}
-	svc := app.NewService(store, declass.New()).
+	svc := app.NewService(store, declass.New()).WithHomeDir(t.TempDir()).
 		WithRepos(map[string]string{"billing": repo}).
 		WithEndpoints([]zone.EndpointProfile{ep}).
 		WithEndpointAuthAvailability(func(zone.EndpointProfile) bool { return true }).
@@ -888,7 +889,7 @@ func TestNudgeRunIDDisambiguatesParallelRunsOnSameSeatAndSession(t *testing.T) {
 }
 
 func TestNudgeWithCompletedRunIDTracksOutcomeAndRecoversOnNextTurn(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
@@ -903,7 +904,7 @@ func TestNudgeWithCompletedRunIDTracksOutcomeAndRecoversOnNextTurn(t *testing.T)
 	}
 	ep := zone.EndpointProfile{Name: "local", Zone: zone.Secure, BaseURL: "http://127.0.0.1:11434/v1", ApprovedForSecure: true}
 	del := &steerRecordingDelegate{name: "magi"}
-	svc := app.NewService(store, declass.New()).
+	svc := app.NewService(store, declass.New()).WithHomeDir(t.TempDir()).
 		WithRepos(map[string]string{"billing": repo}).
 		WithEndpoints([]zone.EndpointProfile{ep}).
 		WithEndpointAuthAvailability(func(zone.EndpointProfile) bool { return true }).
@@ -968,7 +969,7 @@ func TestNudgeWithCompletedRunIDTracksOutcomeAndRecoversOnNextTurn(t *testing.T)
 }
 
 func TestNudgeBatchLimitLeavesOverflowRegisteredUntilNextTurn(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
@@ -978,7 +979,7 @@ func TestNudgeBatchLimitLeavesOverflowRegisteredUntilNextTurn(t *testing.T) {
 	}
 	ep := zone.EndpointProfile{Name: "local", Zone: zone.Secure, BaseURL: "http://127.0.0.1:11434/v1", ApprovedForSecure: true}
 	del := &steerRecordingDelegate{name: "codex"}
-	svc := app.NewService(store, declass.New()).
+	svc := app.NewService(store, declass.New()).WithHomeDir(t.TempDir()).
 		WithEndpoints([]zone.EndpointProfile{ep}).
 		WithEndpointAuthAvailability(func(zone.EndpointProfile) bool { return true }).
 		WithExecutionEngine(&noopSteerCellProvider{root: t.TempDir()}, nil, map[string]port.DelegateAdapter{"codex": del})
@@ -1063,7 +1064,7 @@ func TestNudgeBatchLimitLeavesOverflowRegisteredUntilNextTurn(t *testing.T) {
 }
 
 func TestNudgeSteerDuringOpenLiveNativeQuestionFallsBackToNextTurn(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
@@ -1074,7 +1075,7 @@ func TestNudgeSteerDuringOpenLiveNativeQuestionFallsBackToNextTurn(t *testing.T)
 	ep := zone.EndpointProfile{Name: "local", Zone: zone.Secure, BaseURL: "http://127.0.0.1:11434/v1", ApprovedForSecure: true}
 	rec := &steerRecordingDelegate{name: "opencode"}
 	del := &steerInFlightDelegate{steerRecordingDelegate: rec}
-	svc := app.NewService(store, declass.New()).
+	svc := app.NewService(store, declass.New()).WithHomeDir(t.TempDir()).
 		WithEndpoints([]zone.EndpointProfile{ep}).
 		WithEndpointAuthAvailability(func(zone.EndpointProfile) bool { return true }).
 		WithExecutionEngine(&noopSteerCellProvider{root: t.TempDir()}, nil, map[string]port.DelegateAdapter{"opencode": del})

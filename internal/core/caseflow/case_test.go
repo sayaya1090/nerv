@@ -11,6 +11,7 @@ import (
 )
 
 func TestCaseHistoryResumeAndNonBlockingDecision(t *testing.T) {
+	t.Parallel()
 	c, err := caseflow.New("CASE-18", "팀 요금제 출시", zone.Secure, 40, 5.0)
 	if err != nil {
 		t.Fatal(err)
@@ -78,6 +79,7 @@ func TestCaseHistoryResumeAndNonBlockingDecision(t *testing.T) {
 }
 
 func TestZoneAndDossierInvariants(t *testing.T) {
+	t.Parallel()
 	pubProfile := zone.EndpointProfile{Name: "public-api", Zone: zone.Open, ApprovedForSecure: false}
 	secSeat := archetype.Seat{
 		SeatID: "orders-api", ArchetypeID: archetype.BackendDev,

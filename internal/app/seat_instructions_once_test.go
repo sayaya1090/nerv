@@ -11,6 +11,7 @@ import (
 )
 
 func TestSeatInstructionsInjectedOncePerPersistedSessionAndOnUpdate(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	st, err := jsonl.New(root)
 	if err != nil {

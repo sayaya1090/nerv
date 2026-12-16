@@ -151,6 +151,7 @@ func collect(conn *websocket.Conn, wait time.Duration, pred func(web.StreamEnvel
 }
 
 func TestStreamDeliversCaseLedgerChangesFromOtherWriters(t *testing.T) {
+	t.Parallel()
 	f := newStreamFixture(t, 0)
 	f.openCase("CASE-S1", zone.Secure)
 	conn := f.connect(f.srv.Token(), "secure", nil)
@@ -180,6 +181,7 @@ func TestStreamDeliversCaseLedgerChangesFromOtherWriters(t *testing.T) {
 }
 
 func TestStreamOpenViewerNeverReceivesSecureOrDecisionEvents(t *testing.T) {
+	t.Parallel()
 	f := newStreamFixture(t, 0)
 	f.openCase("CASE-SEC", zone.Secure)
 	f.openCase("CASE-OPN", zone.Open)
@@ -209,6 +211,7 @@ func TestStreamOpenViewerNeverReceivesSecureOrDecisionEvents(t *testing.T) {
 }
 
 func TestStreamRejectsBadOriginReusedAndExpiredTickets(t *testing.T) {
+	t.Parallel()
 	f := newStreamFixture(t, 80*time.Millisecond)
 
 	_, tk := f.ticket(f.srv.Token(), "secure")
@@ -241,6 +244,7 @@ func TestStreamRejectsBadOriginReusedAndExpiredTickets(t *testing.T) {
 }
 
 func TestStreamResumeReplaysMissedEvents(t *testing.T) {
+	t.Parallel()
 	f := newStreamFixture(t, 0)
 	f.openCase("CASE-R", zone.Secure)
 	conn := f.connect(f.srv.Token(), "secure", nil)
@@ -311,6 +315,7 @@ func (f *streamFixture) appendCase(id string, z zone.Zone, typ ledger.Type, data
 // Review P1 (88bb72f): REST hides secure tasks inside an open case (projectPactForZone); the stream must apply the
 // same task visibility instead of trusting the case zone alone.
 func TestStreamOpenViewerNeverReceivesSecureTaskEventsInsideOpenCase(t *testing.T) {
+	t.Parallel()
 	f := newStreamFixture(t, 0)
 	f.openCase("CASE-MIX", zone.Open)
 	f.appendCase("CASE-MIX", zone.Open, ledger.PactDrafted, map[string]any{"pact_id": "pact_mix", "pact": map[string]any{
@@ -347,6 +352,7 @@ func TestStreamOpenViewerNeverReceivesSecureTaskEventsInsideOpenCase(t *testing.
 // client-frame limit and the server closes the socket before stream.ready. Clients must then fall back to an empty
 // resume (+ REST resync), which this test shows the server accepts.
 func TestStreamOversizedResumeIsRejectedButEmptyResumeRecovers(t *testing.T) {
+	t.Parallel()
 	f := newStreamFixture(t, 0)
 	for i := 0; i < 260; i++ {
 		f.openCase(fmt.Sprintf("CASE-BULK-%04d", i), zone.Secure)
@@ -381,6 +387,7 @@ func TestStreamOversizedResumeIsRejectedButEmptyResumeRecovers(t *testing.T) {
 }
 
 func TestIdleConnectionsDoNotReadLedgers(t *testing.T) {
+	t.Parallel()
 	st, err := jsonl.New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -411,6 +418,7 @@ func TestIdleConnectionsDoNotReadLedgers(t *testing.T) {
 }
 
 func TestResidentSessionChangesWakeSeatView(t *testing.T) {
+	t.Parallel()
 	f := newStreamFixture(t, time.Minute)
 	conn := f.connect(f.srv.Token(), "secure", nil)
 	for _, live := range []bool{true, false} {

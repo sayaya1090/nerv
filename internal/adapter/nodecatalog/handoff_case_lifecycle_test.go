@@ -14,6 +14,7 @@ import (
 )
 
 func TestCatalogDecideTracksCaseIDAndInvokesFinalizedCallback(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	caPath, certAPath, keyAPath, certBPath, keyBPath := makePairingTestCerts(t, dir)
 

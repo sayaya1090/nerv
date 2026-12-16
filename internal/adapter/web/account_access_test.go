@@ -19,6 +19,7 @@ import (
 )
 
 func TestRemoteInboxAgentManager(t *testing.T) {
+	t.Parallel()
 	store, err := jsonl.New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -144,6 +145,7 @@ func TestRemoteInboxAgentManager(t *testing.T) {
 }
 
 func TestStoredProviderSettings(t *testing.T) {
+	t.Parallel()
 	store, err := jsonl.New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -183,6 +185,7 @@ func TestStoredProviderSettings(t *testing.T) {
 }
 
 func TestLocalPasswordCookieSecureMatchesTransport(t *testing.T) {
+	t.Parallel()
 	store, err := jsonl.New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)

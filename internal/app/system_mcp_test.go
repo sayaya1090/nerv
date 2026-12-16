@@ -22,6 +22,7 @@ import (
 )
 
 func TestSystemMCPGuideAndOverview(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	store, err := jsonl.New(t.TempDir())
@@ -167,6 +168,7 @@ func TestSystemMCPGuideAndOverview(t *testing.T) {
 }
 
 func TestSystemMCPWorkspaceScopeEnforcement(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	store, err := jsonl.New(t.TempDir())
@@ -292,6 +294,7 @@ func (st *stubMCPArtifactStore) ReadContent(_ context.Context, readerZone zone.Z
 }
 
 func TestSystemMCPHubOverview(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	store, err := jsonl.New(t.TempDir())
@@ -382,6 +385,7 @@ func TestSystemMCPHubOverview(t *testing.T) {
 }
 
 func TestSystemMCPHubPublishArtifact(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	store, err := jsonl.New(t.TempDir())
@@ -509,6 +513,7 @@ func TestSystemMCPHubPublishArtifact(t *testing.T) {
 }
 
 func TestSystemMCPCaseOverview_LightweightOutputsAndPendingDecisionsFilter(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	store, err := jsonl.New(t.TempDir())
@@ -659,6 +664,7 @@ func TestSystemMCPCaseOverview_LightweightOutputsAndPendingDecisionsFilter(t *te
 }
 
 func TestSystemMCPGuide_TOCAndSectionSlicing(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	store, err := jsonl.New(t.TempDir())

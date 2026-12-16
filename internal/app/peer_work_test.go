@@ -29,7 +29,7 @@ func (d *peerTestDelegate) Execute(ctx context.Context, req port.ExecuteRequest)
 }
 
 func TestParallelPeerWorkReturnsToOriginalSession(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	repo, _ := initBillingRepo(t)
@@ -41,7 +41,7 @@ func TestParallelPeerWorkReturnsToOriginalSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc := app.NewService(store, declass.New()).WithRepos(map[string]string{"billing": repo}).WithEndpointAuthAvailability(func(zone.EndpointProfile) bool { return true })
+	svc := app.NewService(store, declass.New()).WithHomeDir(t.TempDir()).WithRepos(map[string]string{"billing": repo}).WithEndpointAuthAvailability(func(zone.EndpointProfile) bool { return true })
 	peerReady := make(chan string, 2)
 	release := make(chan struct{})
 	received := map[string]int{}
@@ -184,7 +184,7 @@ func (r *remoteReport) Collect(ctx context.Context, node string, t port.RemoteRe
 	return "approved report", false, nil
 }
 func TestRemotePeerReturnsOnceToOriginalSession(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	t.Parallel()
 	repo, _ := initBillingRepo(t)
 	store, err := jsonl.New(t.TempDir())
 	if err != nil {
@@ -194,7 +194,7 @@ func TestRemotePeerReturnsOnceToOriginalSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc := app.NewService(store, declass.New()).WithRepos(map[string]string{"billing": repo}).WithEndpointAuthAvailability(func(zone.EndpointProfile) bool { return true })
+	svc := app.NewService(store, declass.New()).WithHomeDir(t.TempDir()).WithRepos(map[string]string{"billing": repo}).WithEndpointAuthAvailability(func(zone.EndpointProfile) bool { return true })
 	remote := &remoteReport{}
 	svc.ConfigureRemotePeers(remote)
 	calls := 0

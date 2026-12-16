@@ -70,6 +70,7 @@ func (d *blockingConsultDelegate) interruptedIDs() []string {
 }
 
 func TestDockCancelActiveConsultAndFollowUp(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, err := jsonl.New(t.TempDir())
 	if err != nil {
@@ -210,6 +211,7 @@ func TestDockCancelActiveConsultAndFollowUp(t *testing.T) {
 }
 
 func TestDockCancelWorkspaceAuthorizationAndPrivateSessionIsolation(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, err := jsonl.New(t.TempDir())
 	if err != nil {

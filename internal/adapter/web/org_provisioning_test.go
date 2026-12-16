@@ -21,6 +21,7 @@ import (
 )
 
 func TestOrgProvisionHTTP_LedgerBackedRBACRemoteGuardAndTOMLPersistence(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	stateDir := t.TempDir()
 	st, err := jsonl.New(stateDir)
@@ -235,6 +236,7 @@ func TestOrgProvisionHTTP_LedgerBackedRBACRemoteGuardAndTOMLPersistence(t *testi
 }
 
 func TestOrgProvisionHTTP_WorkspaceIsolationMinimalInboxDTOAndWorkspaceRetryRoute(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := jsonl.New(t.TempDir())
 	if err != nil {

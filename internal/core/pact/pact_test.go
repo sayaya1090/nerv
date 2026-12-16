@@ -140,6 +140,7 @@ func validSamplePact() pact.Pact {
 }
 
 func TestValidatePactAndSecurityGuards(t *testing.T) {
+	t.Parallel()
 	tainted := map[string]bool{"market/competitor-pricing@v2": true}
 
 	// 0. strict_extract on t0 clears taint on scratch/extracted_seat_limits.json so t1_spec succeeds!

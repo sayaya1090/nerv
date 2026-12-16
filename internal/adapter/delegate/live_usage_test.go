@@ -9,6 +9,7 @@ import (
 )
 
 func TestLiveUsageTracker_MultiStepAcrossHarnesses(t *testing.T) {
+	t.Parallel()
 	t.Run("magi step.finished accumulates and tracks last_input_tokens", func(t *testing.T) {
 		tr := newLiveUsageTracker("magi")
 		tot1, cu1, ok1 := tr.FeedLine(`{"type":"step.finished","data":{"usage":{"in":12000,"out":300,"cached":8000,"cacheReported":true}}}`)
@@ -71,6 +72,7 @@ func TestLiveUsageTracker_MultiStepAcrossHarnesses(t *testing.T) {
 }
 
 func TestMagiCacheUnreportedAndExplicitMiss(t *testing.T) {
+	t.Parallel()
 	tr := newLiveUsageTracker("magi")
 	for _, kind := range []string{"step.finished", "turn.finished"} {
 		total, cache, ok := tr.FeedLine(`{"type":"` + kind + `","data":{"usage":{"in":20,"out":2}}}`)
@@ -85,6 +87,7 @@ func TestMagiCacheUnreportedAndExplicitMiss(t *testing.T) {
 }
 
 func TestResidentAndOneShotUsageAggregationParity(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name    string
 		harness string

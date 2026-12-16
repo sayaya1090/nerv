@@ -161,6 +161,7 @@ func TestSecurityReviewRound2_ConnectorTaintOutboundReplaySSRFAndRedaction(t *te
 }
 
 func TestSecurityReviewRound2_PersistedTierContestTokenRollbackAuditAndProtectedPaths(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	stateDir := t.TempDir()
 	st, err := jsonl.New(stateDir)
@@ -294,6 +295,7 @@ func TestSecurityReviewRound2_PersistedTierContestTokenRollbackAuditAndProtected
 }
 
 func TestSecurityReviewRound2_FanOutVerifyQuorumSplitProtectedTamperAndUsageAttribution(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repoDir, _ := initBillingRepo(t)
 	st, err := jsonl.New(t.TempDir())

@@ -12,6 +12,7 @@ import (
 )
 
 func TestActiveRunCompactionStateTransitions(t *testing.T) {
+	t.Parallel()
 	st, err := jsonl.New(filepath.Join(t.TempDir(), "state"))
 	if err != nil {
 		t.Fatal(err)
@@ -79,6 +80,7 @@ func TestActiveRunCompactionStateTransitions(t *testing.T) {
 }
 
 func TestUpdateActiveRunUsage_AGYImplicitCompactionDrop(t *testing.T) {
+	t.Parallel()
 	st, err := jsonl.New(filepath.Join(t.TempDir(), "state"))
 	if err != nil {
 		t.Fatal(err)
@@ -112,6 +114,7 @@ func TestUpdateActiveRunUsage_AGYImplicitCompactionDrop(t *testing.T) {
 }
 
 func TestUpdateActiveRunOutput_PreservesAbove3KBAndTrimsOnLineBoundary(t *testing.T) {
+	t.Parallel()
 	st, err := jsonl.New(filepath.Join(t.TempDir(), "state"))
 	if err != nil {
 		t.Fatal(err)

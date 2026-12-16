@@ -15,6 +15,7 @@ import (
 )
 
 func TestDeployReleaseStageEnforcesUpstreamOrderAndSequentialPromotion(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := jsonl.New(t.TempDir())
 	if err != nil {
@@ -116,6 +117,7 @@ func TestDeployReleaseStageEnforcesUpstreamOrderAndSequentialPromotion(t *testin
 }
 
 func TestStageMilestoneGatingBlocksDownstreamCIUntilUpstreamReleased(t *testing.T) {
+	t.Parallel()
 	rel := delivery.Release{
 		ReleaseID:      "REL-GATE-1",
 		TargetIDs:      []string{"nerv-staging", "nerv-prod"},
@@ -163,6 +165,7 @@ func TestStageMilestoneGatingBlocksDownstreamCIUntilUpstreamReleased(t *testing.
 }
 
 func TestAutoPromoteNonProdStagesSkipsProduction(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := jsonl.New(t.TempDir())
 	if err != nil {
@@ -268,6 +271,7 @@ func TestAutoPromoteNonProdStagesSkipsProduction(t *testing.T) {
 }
 
 func TestUpdateReleasePlan_ResetFromStagePreservesUpstream(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := jsonl.New(t.TempDir())
 	if err != nil {
@@ -362,6 +366,7 @@ func TestUpdateReleasePlan_ResetFromStagePreservesUpstream(t *testing.T) {
 }
 
 func TestUpdateReleaseMilestoneWithMeta_AtomicRejection(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := jsonl.New(t.TempDir())
 	if err != nil {
@@ -414,6 +419,7 @@ func TestUpdateReleaseMilestoneWithMeta_AtomicRejection(t *testing.T) {
 }
 
 func TestUpdateReleasePlan_ClearsAndFiltersStageRollouts(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := jsonl.New(t.TempDir())
 	if err != nil {
@@ -484,6 +490,7 @@ func TestUpdateReleasePlan_ClearsAndFiltersStageRollouts(t *testing.T) {
 }
 
 func TestRollbackRelease_RejectsDuplicateWhileRollingBack(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := jsonl.New(t.TempDir())
 	if err != nil {
@@ -513,6 +520,7 @@ func TestRollbackRelease_RejectsDuplicateWhileRollingBack(t *testing.T) {
 }
 
 func TestAutoPromoteNonProdStages_DoesNotConsumeProdDeployApproval(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := jsonl.New(t.TempDir())
 	if err != nil {
@@ -618,6 +626,7 @@ func TestAutoPromoteNonProdStages_DoesNotConsumeProdDeployApproval(t *testing.T)
 }
 
 func TestStartReleaseTests_AutoActivatesUnlockedManualMilestones(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := jsonl.New(t.TempDir())
 	if err != nil {
@@ -709,6 +718,7 @@ func TestStartReleaseTests_AutoActivatesUnlockedManualMilestones(t *testing.T) {
 }
 
 func TestAutoPromoteNonProdStages_AutoRequestsProductionDeployApproval(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := jsonl.New(t.TempDir())
 	if err != nil {

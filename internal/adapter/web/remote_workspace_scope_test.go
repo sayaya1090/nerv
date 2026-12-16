@@ -20,6 +20,7 @@ import (
 )
 
 func TestRemoteHandoffWorkspaceScopeInboxIsolation(t *testing.T) {
+	t.Parallel()
 	store, err := jsonl.New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)

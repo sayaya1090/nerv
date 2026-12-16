@@ -35,6 +35,7 @@ func (c *backfillConnector) FetchIssueByRef(_ context.Context, ref string) (port
 }
 
 func TestClosedIssueBackfillRotatesPastErrorsAfterRestart(t *testing.T) {
+	t.Parallel()
 	store, err := jsonl.New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -86,6 +87,7 @@ func (c *prBackfillConnector) FetchPRByRef(_ context.Context, ref string) (port.
 }
 
 func TestClosedAndMergedPRBackfillReconcilesIssueStatus(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	store, err := jsonl.New(t.TempDir())
 	if err != nil {
@@ -175,6 +177,7 @@ func TestClosedAndMergedPRBackfillReconcilesIssueStatus(t *testing.T) {
 }
 
 func TestCaseOwnedPRsNotCollectedAsFeedback(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	store, err := jsonl.New(t.TempDir())
 	if err != nil {

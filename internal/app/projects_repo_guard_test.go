@@ -10,6 +10,7 @@ import (
 )
 
 func TestResolveReleaseDefaultsFromProject_RepoGuard(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	svc := &Service{
 		projects: map[string]delivery.Project{

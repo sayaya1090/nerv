@@ -8,6 +8,7 @@ import (
 )
 
 func TestResolveInboxDeployCandidate(t *testing.T) {
+	t.Parallel()
 	t.Run("single repo pinned SHA resolves identically for brief and CI", func(t *testing.T) {
 		rel := delivery.Release{
 			ReleaseID: "REL-1",

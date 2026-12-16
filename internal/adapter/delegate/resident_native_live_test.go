@@ -25,6 +25,7 @@ import (
 // Real native clients, a local model fixture, and the normal OS sandbox.
 // Set NERV_TEST_RESIDENT_CLI=1 and NERV_TEST_OMC to the absolute oh-my-codemate package path for memory checks.
 func TestResidentLocalProvider(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("NERV_TEST_RESIDENT_CLI") != "1" {
 		t.Skip("requires installed native clients and OS sandbox")
 	}
@@ -225,6 +226,7 @@ func seedMemory(t *testing.T, path, body string) {
 	}
 }
 func TestRecallSeedProcess(t *testing.T) {
+	t.Parallel()
 	h := os.Getenv("NERV_RECALL_SEED")
 	if h == "" {
 		t.Skip("subprocess only")
@@ -241,6 +243,7 @@ func TestRecallSeedProcess(t *testing.T) {
 
 // Storage survival is independent of whether the harness chooses to recall a file.
 func TestSessionMemorySurvivesCredentialCleanup(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ h, memory, secret string }{
 		{"claude", ".claude/projects/demo/memory/MEMORY.md", ".claude/.credentials.json"},
 		{"codex", ".codex/memories/MEMORY.md", ".codex/auth.json"},

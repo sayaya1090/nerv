@@ -67,6 +67,7 @@ func (f *fakePRConnector) CreatePullRequest(_ context.Context, req port.CreatePR
 }
 
 func TestFindPRConnectorAndDeliverCasePR(t *testing.T) {
+	t.Parallel()
 	cellProv := &fakePRCellProvider{slug: "sayaya1090/nerv"}
 	prConn := &fakePRConnector{
 		name:      "github-nerv",

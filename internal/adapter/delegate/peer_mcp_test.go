@@ -9,6 +9,7 @@ import (
 )
 
 func TestHarnessMCPServerNameMigration(t *testing.T) {
+	t.Parallel()
 	p := peerMCP{command: "/bin/nerv", socket: "/tmp/example", token: "test"}
 	if p.acp().(map[string]any)["name"] != "nerv" {
 		t.Fatal("wrong ACP server name")

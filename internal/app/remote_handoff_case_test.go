@@ -14,6 +14,7 @@ import (
 )
 
 func TestConsultPublishedSeatCreatesDedicatedRemoteCaseAndBlocksRelease(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	store, err := jsonl.New(t.TempDir())
 	if err != nil {

@@ -1249,6 +1249,7 @@ func (f *needsInputFakeDelegate) TemplateCapabilities() []archetype.Capability {
 func (f *needsInputFakeDelegate) SupportsResidentExecution() bool { return true }
 
 func TestAutonomousSolveNoDiffCompletionAndNeedsUserInput(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	tmp := t.TempDir()
 	repoDir, _ := initBillingRepo(t)
@@ -1368,6 +1369,7 @@ func (r *stepTestRunner) RunTaskChecks(_ context.Context, dir string, task pact.
 }
 
 func TestPlanCaseStepsAndMultiSeatStepExecution(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	tmp := t.TempDir()
 	repoDir, _ := initBillingRepo(t)
@@ -1596,6 +1598,7 @@ func TestPlanCaseStepsAndMultiSeatStepExecution(t *testing.T) {
 }
 
 func TestAssignedStepsUseEachRepositoryDefaultBranch(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	leadRepo, _ := initBillingRepo(t)
 	workerRepo, _ := initBillingRepo(t)
@@ -1663,6 +1666,7 @@ func (j *consultReviewJudge) Judge(context.Context, string, any) (port.Judgment,
 	return port.Judgment{Verdict: "incomplete", Reason: "Include the missing result."}, nil
 }
 func TestReadOnlyReviewKeepsIncompleteReason(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo, _ := initBillingRepo(t)
 	st, err := jsonl.New(t.TempDir())
@@ -1712,6 +1716,7 @@ type lifecycleReviewJudge struct {
 func (j *lifecycleReviewJudge) CloseWorkers() { j.closed++ }
 
 func TestJudgeReplacementAndShutdown(t *testing.T) {
+	t.Parallel()
 	st, err := jsonl.New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)

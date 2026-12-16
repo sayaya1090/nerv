@@ -10,6 +10,7 @@ import (
 )
 
 func TestStreamedChecklistCompletesOriginalSteps(t *testing.T) {
+	t.Parallel()
 	s := NewService(nil, nil)
 	const id = "case-stream"
 	_, finish := s.registerActiveRun(t.Context(), ActiveRunInfo{RunID: "stream", CaseID: id, Zone: zone.Secure})
@@ -41,6 +42,7 @@ func TestStreamedChecklistCompletesOriginalSteps(t *testing.T) {
 }
 
 func TestNativeTodoEventBetweenTextDeltas(t *testing.T) {
+	t.Parallel()
 	var lines todoLineBuffer
 	lines.feed("- [ ] 2.")
 	event := `{"todos":[]}`
@@ -53,6 +55,7 @@ func TestNativeTodoEventBetweenTextDeltas(t *testing.T) {
 }
 
 func TestFinalReportPreservesCompletionAfterNativeSnapshot(t *testing.T) {
+	t.Parallel()
 	steps, snapshot := extractTodoUpdate("- [ ] superseded\n" + `{"todos":[{"id":"native","content":"2. 검증","status":"pending"}]}` + "\n- [x] 검증")
 	if !snapshot || len(steps) != 1 || steps[0].StepID != "native" || unfinishedTodoReason(steps) != "" {
 		t.Fatalf("final report reverted the streamed completion: %+v", steps)
@@ -60,6 +63,7 @@ func TestFinalReportPreservesCompletionAfterNativeSnapshot(t *testing.T) {
 }
 
 func TestPlanRevisionsAndScopedMCP(t *testing.T) {
+	t.Parallel()
 	s := NewService(nil, nil)
 	s.stateRoot = t.TempDir()
 	const id = "CASE-REV"
@@ -107,6 +111,7 @@ func TestPlanRevisionsAndScopedMCP(t *testing.T) {
 }
 
 func TestAssignedStepMCPEditsOnlyOwnChecklist(t *testing.T) {
+	t.Parallel()
 	s := NewService(nil, nil)
 	g := peerGroup{svc: s, c: &caseflow.Case{ID: "CASE-TEAM", Zone: zone.Secure}, owner: archetype.Seat{SeatID: "worker"}, session: "native", step: "parent"}
 	_, err := s.SaveCaseSteps(g.c.ID, zone.Secure, []CaseStep{

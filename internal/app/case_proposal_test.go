@@ -20,6 +20,7 @@ import (
 )
 
 func TestCaseProposalAutoSyncAdmitMergeAndDismiss(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := jsonl.New(t.TempDir())
 	if err != nil {
@@ -226,6 +227,7 @@ func (f *failIssueUpdateOnceStore) AppendGlobal(ctx context.Context, targetZone 
 }
 
 func TestCaseProposalZoneIsolationConflictRetryAndConcurrency(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	rawStore, err := jsonl.New(t.TempDir())
 	if err != nil {

@@ -50,6 +50,7 @@ func (s *stubDeliverableConnector) FetchReleaseArtifact(_ context.Context, _ del
 }
 
 func TestInspectCommitCIPublishesArtifactWithoutRequiredJobs(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := jsonl.New(t.TempDir())
 	if err != nil {

@@ -7,6 +7,7 @@ import (
 )
 
 func TestNormalizeAgentStreamLine_PreservesToolCallParametersAcrossHarnesses(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		line string
@@ -50,6 +51,7 @@ func TestNormalizeAgentStreamLine_PreservesToolCallParametersAcrossHarnesses(t *
 }
 
 func TestFormatToolArgsJSON_CapsAt2048BytesOnUTF8Boundary(t *testing.T) {
+	t.Parallel()
 	raw := json.RawMessage(`{"content":"` + strings.Repeat("가", 1000) + `"}`)
 	got := compactToolArgs(raw)
 	if !strings.HasSuffix(got, "…") {
@@ -61,6 +63,7 @@ func TestFormatToolArgsJSON_CapsAt2048BytesOnUTF8Boundary(t *testing.T) {
 }
 
 func TestFormatToolCallAndCmd_FlattensMultilineQuotesAndMalformedJSON(t *testing.T) {
+	t.Parallel()
 	// 1. Multi-line [cmd] with single-quoted python script must stay on a single line.
 	cmdLine := normalizeAgentStreamLine(`{"type":"item.started","item":{"type":"command_execution","command":"python3 -c 'import os\nprint(1)'"}}`)
 	if strings.ContainsAny(cmdLine, "\r\n") {
@@ -92,6 +95,7 @@ func TestFormatToolCallAndCmd_FlattensMultilineQuotesAndMalformedJSON(t *testing
 }
 
 func TestNativeStreamEmitter_SeparatesStructuredMarkersFromPrecedingText(t *testing.T) {
+	t.Parallel()
 	var buf strings.Builder
 	emit, emitStructured := newNativeStreamEmitter(func(s string) {
 		buf.WriteString(s)

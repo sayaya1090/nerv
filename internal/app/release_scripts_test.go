@@ -16,6 +16,7 @@ import (
 )
 
 func TestReleaseScriptMilestone_PassFailTraversalAndAutoRunOnUpstreamUnblock(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := jsonl.New(t.TempDir())
 	if err != nil {
@@ -232,6 +233,7 @@ mv -f "$tmp" "$NERV_RECEIPT_PATH"`)
 }
 
 func TestReconcileAllScriptReceiptsAndAutoPromote(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := jsonl.New(t.TempDir())
 	if err != nil {
@@ -328,6 +330,7 @@ func TestReconcileAllScriptReceiptsAndAutoPromote(t *testing.T) {
 }
 
 func TestReconcileScriptReceipt_DefendsAgainstInProgressWrite(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := jsonl.New(t.TempDir())
 	if err != nil {

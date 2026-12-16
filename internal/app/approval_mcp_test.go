@@ -18,6 +18,7 @@ import (
 )
 
 func TestApprovalMCPTools_ReleaseDeployWaiveAndDeclassify(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store, err := jsonl.New(t.TempDir())
 	if err != nil {
@@ -171,6 +172,7 @@ func TestApprovalMCPTools_ReleaseDeployWaiveAndDeclassify(t *testing.T) {
 }
 
 func TestPeerMCP_RequestProtectedPaths_WaitApproveAndReuse(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store, err := jsonl.New(t.TempDir())
 	if err != nil {

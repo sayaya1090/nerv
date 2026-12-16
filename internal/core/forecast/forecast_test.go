@@ -10,6 +10,7 @@ import (
 )
 
 func TestForecastPriorityAndMonteCarlo(t *testing.T) {
+	t.Parallel()
 	c, err := caseflow.New("CASE-11", "주문 지연 개선", zone.Secure, 40, 2.0)
 	if err != nil {
 		t.Fatal(err)

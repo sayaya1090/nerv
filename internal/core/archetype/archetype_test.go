@@ -9,6 +9,7 @@ import (
 )
 
 func TestBoundaryTemplatesAndRequiredCapabilitiesValidation(t *testing.T) {
+	t.Parallel()
 	secMultiModelEP := zone.EndpointProfile{
 		Name:              "corp-gateway",
 		Zone:              zone.Secure,

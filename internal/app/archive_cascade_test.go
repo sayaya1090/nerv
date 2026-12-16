@@ -24,6 +24,7 @@ func mustJSONArchive(t *testing.T, v any) []byte {
 }
 
 func TestSetCaseArchivedCascadesToIssuesAndFeedbacks(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store, err := jsonl.New(t.TempDir())
 	if err != nil {
@@ -140,6 +141,7 @@ func TestSetCaseArchivedCascadesToIssuesAndFeedbacks(t *testing.T) {
 }
 
 func TestSetReleaseArchivedCascadesToCasesIssuesAndFeedbacks(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store, err := jsonl.New(t.TempDir())
 	if err != nil {

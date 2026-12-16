@@ -14,6 +14,7 @@ import (
 )
 
 func TestSyncRepoDocsToHub_PublishIdempotentStaleAndFilter(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := jsonl.New(t.TempDir())
 	if err != nil {

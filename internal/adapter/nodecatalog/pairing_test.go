@@ -77,6 +77,7 @@ func makePairingTestCerts(t *testing.T, dir string) (caPath, certAPath, keyAPath
 }
 
 func TestPairingInviteSingleUseExpiryAndAtomicPeerPersistence(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	caPath, certA, keyA, certB, keyB := makePairingTestCerts(t, dir)
 
@@ -177,6 +178,7 @@ func TestPairingInviteSingleUseExpiryAndAtomicPeerPersistence(t *testing.T) {
 }
 
 func TestCatalogDirectMTLSPairingAndCertSpoofRejection(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	caPath, certA, keyA, certB, keyB := makePairingTestCerts(t, dir)
 

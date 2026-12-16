@@ -13,11 +13,11 @@ import (
 )
 
 func TestRoleDeltaFollowsInstanceAcrossRestart(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
-	t.Setenv("HOME", t.TempDir())
 	st := archetype.Seat{SeatID: "lead", Zone: zone.Secure}
 	service := func() *Service {
-		s := NewService(nil, nil)
+		s := NewService(nil, nil).WithHomeDir(t.TempDir())
 		s.stateRoot = root
 		s.SetResidentSession(st.Zone, st.SeatID, "main", true)
 		return s

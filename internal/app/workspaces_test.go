@@ -8,6 +8,7 @@ import (
 )
 
 func TestWorkspaceIssueResolution(t *testing.T) {
+	t.Parallel()
 	svc := &Service{}
 	svc.WithWorkspaces(map[string]workspace.Workspace{
 		"commerce": {

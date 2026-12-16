@@ -35,6 +35,7 @@ func (wsAssignStubDelegate) Verify(context.Context, port.VerifyRequest) (port.Ru
 func (wsAssignStubDelegate) Interrupt(context.Context, string) error { return nil }
 
 func TestAssignCaseWorkspace_LifecycleAndReleaseInclusion(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store, err := jsonl.New(t.TempDir())
 	if err != nil {

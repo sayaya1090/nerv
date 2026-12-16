@@ -7,6 +7,7 @@ import (
 )
 
 func TestComputeApprovalQualityDetectsRubberStamping(t *testing.T) {
+	t.Parallel()
 	metrics := telemetry.ComputeApprovalQuality([]telemetry.DecisionAuditSample{
 		{DecisionID: "dec_1", Kind: "declassify", RiskTier: "high", DurationMS: 1200, AcceptedRecommendation: true, FollowedByIncident: true},
 		{DecisionID: "dec_2", Kind: "pact_ratify", RiskTier: "medium", DurationMS: 9000, AcceptedRecommendation: true},

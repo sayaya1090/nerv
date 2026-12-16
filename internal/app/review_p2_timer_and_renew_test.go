@@ -17,6 +17,7 @@ import (
 )
 
 func TestActiveRunDelayedPersistNeverResurrectsCompletedRun(t *testing.T) {
+	t.Parallel()
 	// P2-2 regression: when UpdateActiveRunOutput schedules a delayed persistTimer (or flushes concurrently)
 	// and cleanup() runs immediately afterward, the timer goroutine MUST NEVER recreate `<stateRoot>/active-runs/<runID>.json`
 	// or leave the completed run visible in ListActiveRuns!
@@ -71,6 +72,7 @@ func TestActiveRunDelayedPersistNeverResurrectsCompletedRun(t *testing.T) {
 }
 
 func TestNervHTTPSRenewBatchPropagatesFailureWithoutFalseOK(t *testing.T) {
+	t.Parallel()
 	// P2-3 regression: in `nerv-https-renew.sh renew` batch mode, `issue_or_renew_domain ... || rc=$?`
 	// previously disabled Bash `set -e` inside the function, causing failed acme.sh/certbot/copy commands
 	// to print `[ok]` and exit 0! Verify both failing-domain and mixed batch runs exit non-zero and NEVER print `[ok]` for a failed domain.

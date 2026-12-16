@@ -38,6 +38,7 @@ func (d wsSeatStubDelegate) Verify(context.Context, port.VerifyRequest) (port.Ru
 }
 
 func TestWorkspaceSeatsAgentsAndUsageScoping(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store, err := jsonl.New(t.TempDir())
 	if err != nil {

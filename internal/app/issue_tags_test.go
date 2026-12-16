@@ -23,6 +23,7 @@ func (j *taggingJudge) Judge(context.Context, string, any) (port.Judgment, error
 	return port.Judgment{Verdict: "defect", IDs: []string{"feature:Chat", "repo:web"}, Reason: "reported regression"}, nil
 }
 func TestIssueImportTaggingTimeAndReplay(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := jsonl.New(t.TempDir())
 	if err != nil {
@@ -74,6 +75,7 @@ func TestIssueImportTaggingTimeAndReplay(t *testing.T) {
 }
 
 func TestIssueCommentsIngestMergeAndTagging(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := jsonl.New(t.TempDir())
 	if err != nil {

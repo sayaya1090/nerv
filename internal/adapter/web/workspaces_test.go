@@ -28,6 +28,7 @@ import (
 )
 
 func TestWorkspaceRolesAreScopedAndRevocable(t *testing.T) {
+	t.Parallel()
 	store, err := jsonl.New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -103,6 +104,7 @@ func TestWorkspaceRolesAreScopedAndRevocable(t *testing.T) {
 }
 
 func TestWorkspaceReleaseApprovalLifecycle(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, err := jsonl.New(t.TempDir())
 	if err != nil {
@@ -169,6 +171,7 @@ func TestWorkspaceReleaseApprovalLifecycle(t *testing.T) {
 }
 
 func TestWorkspaceProjectManagement(t *testing.T) {
+	t.Parallel()
 	st, err := jsonl.New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -221,6 +224,7 @@ func TestWorkspaceProjectManagement(t *testing.T) {
 }
 
 func TestWorkspaceDockBindsQuestionToItsOrigin(t *testing.T) {
+	t.Parallel()
 	store, err := jsonl.New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -419,6 +423,7 @@ func (p *wsNoopCellProvider) TreeHash(_ context.Context, _ string) (string, erro
 func (p *wsNoopCellProvider) Cleanup(_ context.Context, _ port.Cell) error { return nil }
 
 func TestWorkspaceCaseCreateAutoInvestigatesInDockSession(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, err := jsonl.New(t.TempDir())
 	if err != nil {
@@ -505,6 +510,7 @@ func TestWorkspaceCaseCreateAutoInvestigatesInDockSession(t *testing.T) {
 }
 
 func TestWorkspaceHubIsolation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := jsonl.New(t.TempDir())
 	if err != nil {
@@ -584,6 +590,7 @@ func TestWorkspaceHubIsolation(t *testing.T) {
 }
 
 func TestWorkspaceInboxAndBadgeIsolation(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, err := jsonl.New(t.TempDir())
 	if err != nil {
@@ -789,6 +796,7 @@ func TestWorkspaceInboxAndBadgeIsolation(t *testing.T) {
 }
 
 func TestWorkspaceCaseAutoRecommendsSeatAndStartsAutonomousSolve(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, err := jsonl.New(t.TempDir())
 	if err != nil {
@@ -890,6 +898,7 @@ func TestWorkspaceCaseAutoRecommendsSeatAndStartsAutonomousSolve(t *testing.T) {
 }
 
 func TestWorkspaceDockUIGuideStreamIsolation(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, err := jsonl.New(t.TempDir())
 	if err != nil {
@@ -964,6 +973,7 @@ func TestWorkspaceDockUIGuideStreamIsolation(t *testing.T) {
 }
 
 func TestWorkspaceReleaseCIAndAdvancedCaseRoutes(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, err := jsonl.New(t.TempDir())
 	if err != nil {
@@ -1091,6 +1101,7 @@ func TestWorkspaceReleaseCIAndAdvancedCaseRoutes(t *testing.T) {
 }
 
 func TestWorkspaceDecisionSystemActionsAllowed(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := jsonl.New(t.TempDir())
 	if err != nil {
@@ -1188,6 +1199,7 @@ func TestWorkspaceDecisionSystemActionsAllowed(t *testing.T) {
 }
 
 func TestWorkspaceApprovalBriefUsesPinnedTargetsAndVisibleCases(t *testing.T) {
+	t.Parallel()
 	store, err := jsonl.New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)

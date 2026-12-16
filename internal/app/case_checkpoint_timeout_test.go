@@ -132,6 +132,7 @@ func setupCheckpointTestEnv(t *testing.T, del port.DelegateAdapter, judge port.J
 }
 
 func TestSolveCaseAutonomously_TimeExhaustedAfterCloseWorktreeCheckpointsAndIntegratesOnResume(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	del := &timeoutThenReportDelegate{}
 	judge := &strictWorktreeJudge{}
@@ -248,6 +249,7 @@ func (d *cancelMidTurnDelegate) Execute(_ context.Context, req port.ExecuteReque
 }
 
 func TestSolveCaseAutonomously_ShutdownInterruptCheckpointsDirtyWorktree(t *testing.T) {
+	t.Parallel()
 	runCtx, cancel := context.WithCancel(context.Background())
 	del := &cancelMidTurnDelegate{cancel: cancel}
 	svc, _ := setupCheckpointTestEnv(t, del, nil)
@@ -295,6 +297,7 @@ func (d *reportOnlyDelegate) Execute(_ context.Context, _ port.ExecuteRequest) (
 }
 
 func TestSolveCaseAutonomously_BlocksVerifiedWhenUnintegratedCheckpointRemains(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	del := &reportOnlyDelegate{}
 	judge := &strictWorktreeJudge{}
@@ -345,6 +348,7 @@ func TestSolveCaseAutonomously_BlocksVerifiedWhenUnintegratedCheckpointRemains(t
 }
 
 func TestVerifiedWithPullRequestChecksOtherAssignments(t *testing.T) {
+	t.Parallel()
 	svc, _ := setupCheckpointTestEnv(t, &reportOnlyDelegate{}, &strictWorktreeJudge{})
 	c, err := svc.OpenCase(t.Context(), "CASE-PARTIAL", "review", zone.Secure, 30, 1)
 	if err != nil {
@@ -395,6 +399,7 @@ func (d *tamperProtectedPathDelegate) Execute(_ context.Context, req port.Execut
 }
 
 func TestSolveCaseAutonomously_ProtectedPathTamperingDiscardsWithoutCheckpoint(t *testing.T) {
+	t.Parallel()
 	for _, multiStep := range []bool{false, true} {
 		name := "single_run"
 		if multiStep {
@@ -484,6 +489,7 @@ func (d *reassignCheckpointDelegate) Execute(_ context.Context, req port.Execute
 }
 
 func TestSolveCaseAutonomously_ReassignedSeatInheritsAndClearsPriorCheckpoint(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	del := &reassignCheckpointDelegate{}
 	judge := &strictWorktreeJudge{}

@@ -85,6 +85,7 @@ func (f *fakeGitHubOpsConnector) MergePullRequest(_ context.Context, _ int, _ po
 }
 
 func TestSystemMCPGitHubToolsAndSecurityGuards(t *testing.T) {
+	t.Parallel()
 	ghA := &fakeGitHubOpsConnector{name: "gh-nerv", target: "sayaya1090/nerv", z: zone.Secure, allowPush: true}
 	ghB := &fakeGitHubOpsConnector{name: "gh-other", target: "sayaya1090/other", z: zone.Secure, allowPush: true}
 	svc := &Service{
@@ -147,6 +148,7 @@ func TestSystemMCPGitHubToolsAndSecurityGuards(t *testing.T) {
 }
 
 func TestSystemMCPGitHubPRInspect_DefaultOmitsPatchAndOptInReturnsDiff(t *testing.T) {
+	t.Parallel()
 	patchA := "@@ -1,3 +1,5 @@\n+DIFF_BODY_FOR_FILE_A\n"
 	patchB := "@@ -10,2 +10,4 @@\n+DIFF_BODY_FOR_FILE_B\n"
 	gh := &fakeGitHubOpsConnector{

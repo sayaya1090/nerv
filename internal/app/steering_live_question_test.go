@@ -38,6 +38,7 @@ func (d *spyInFlightSteerDelegate) SteerInFlight(context.Context, string, string
 }
 
 func TestLiveQuestionGuardsInFlightSteerAndDeliversAnswerCleanly(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := jsonl.New(t.TempDir())
 	if err != nil {

@@ -29,7 +29,8 @@ jobs:
       - name: Run Go tests (cmd, core, port, arch, adapter)
         run: |
           go version
-          go test -race -timeout 15m ./cmd/... ./internal/core/... ./internal/port/... ./internal/arch/... ./internal/adapter/...
+          PARALLEL="$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 8)"
+          go test -race -parallel "$PARALLEL" -timeout 15m ./cmd/... ./internal/core/... ./internal/port/... ./internal/arch/... ./internal/adapter/...
 
   go-test-app:
     runs-on: [self-hosted, nerv-local]
@@ -38,7 +39,8 @@ jobs:
       - name: Run Go tests (internal/app)
         run: |
           go version
-          go test -race -timeout 25m ./internal/app/...
+          PARALLEL="$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 8)"
+          go test -race -parallel "$PARALLEL" -timeout 25m ./internal/app/...
 
   go-test:
     runs-on: [self-hosted, nerv-local]
@@ -60,14 +62,24 @@ jobs:
       - name: Build console (GWT)
         run: |
           java -version
-          ./gradlew assembleConsole --no-daemon --console=plain
+          ./gradlew assembleConsole --no-daemon --build-cache --console=plain
 
       - name: Build static demo
         run: node demo/build-demo.mjs build/console build/demo "$DEMO_BASE"
 
       - name: Smoke test demo in Chromium
         run: |
-          (cd test && npm ci --no-audit --no-fund && npx playwright install chromium)
+          (
+            cd test
+            LOCK_SHA="$(shasum -a 256 package-lock.json 2>/dev/null | awk '{print $1}' || sha256sum package-lock.json | awk '{print $1}')"
+            if [ ! -d node_modules ] || [ "$(cat node_modules/.nerv-lock.sha256 2>/dev/null || true)" != "$LOCK_SHA" ]; then
+              npm ci --no-audit --no-fund --prefer-offline
+              printf '%s\n' "$LOCK_SHA" > node_modules/.nerv-lock.sha256
+            fi
+            if ! node -e "const fs=require('fs'),{chromium}=require('playwright'); process.exit(fs.existsSync(chromium.executablePath())?0:1)" 2>/dev/null; then
+              npx playwright install chromium
+            fi
+          )
           site="$(mktemp -d)"
           ln -s "$PWD/build/demo" "$site${DEMO_BASE}"
           PORT="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')"

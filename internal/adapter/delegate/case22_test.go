@@ -11,6 +11,7 @@ import (
 )
 
 func TestCacheUsageTracksLastInputAndOutputSeparately(t *testing.T) {
+	t.Parallel()
 	// Claude multi-step stream: step 1 has 30k input, step 2 has 40k input; result sums to 70k.
 	claudeRaw := strings.Join([]string{
 		`{"type":"assistant","message":{"usage":{"input_tokens":2000,"cache_creation_input_tokens":0,"cache_read_input_tokens":28000}}}`,
@@ -54,6 +55,7 @@ func TestCacheUsageTracksLastInputAndOutputSeparately(t *testing.T) {
 }
 
 func TestResidentNativeACPPopulatesLastInputAndOutputTokens(t *testing.T) {
+	t.Parallel()
 	frames := make(chan rpcMessage, 8)
 	var written bytes.Buffer
 	rpc := &nativeRPC{input: json.NewEncoder(&written), frames: frames}

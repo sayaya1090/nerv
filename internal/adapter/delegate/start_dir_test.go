@@ -11,6 +11,7 @@ import (
 )
 
 func TestSeatStartDirRunsHarnessInsideWorkspace(t *testing.T) {
+	t.Parallel()
 	repo := t.TempDir()
 	sub := filepath.Join(repo, "services", "payment")
 	if err := os.MkdirAll(sub, 0700); err != nil {

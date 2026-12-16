@@ -5,6 +5,7 @@ import (
 )
 
 func TestNormalizeAgentStreamLine_SubagentEventsAcrossHarnesses(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		line string

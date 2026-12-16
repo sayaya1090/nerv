@@ -10,6 +10,7 @@ import (
 )
 
 func TestAgyUnifiedAccountSwitch(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS != "darwin" {
 		t.Skip("macOS Keychain")
 	}
@@ -36,6 +37,7 @@ func TestAgyUnifiedAccountSwitch(t *testing.T) {
 	}
 }
 func TestAgyUnifiedAccessOnly(t *testing.T) {
+	t.Parallel()
 	clean, _, _, err := SanitizeAntigravityKeyringSecret(`{"unified":true,"token":{"access_token":"short","refresh_token":"private"}}`)
 	if err != nil {
 		t.Fatal(err)

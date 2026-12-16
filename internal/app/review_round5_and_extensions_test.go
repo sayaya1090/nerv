@@ -28,6 +28,7 @@ import (
 )
 
 func TestReviewRound5_AllSixFindingsAndAuditFixes(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	stateDir := t.TempDir()
 	st, err := jsonl.New(stateDir)
@@ -252,6 +253,7 @@ func TestReviewRound5_AllSixFindingsAndAuditFixes(t *testing.T) {
 }
 
 func TestArgoCDPrometheusOutboundPublishAndScheduler(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := jsonl.New(t.TempDir())
 	if err != nil {
@@ -424,6 +426,7 @@ func TestArgoCDPrometheusOutboundPublishAndScheduler(t *testing.T) {
 }
 
 func TestReviewRound6_CanaryCompletenessAmbiguitySchedulerToggleAndConcurrency(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	// 1. Canary completeness & multi-series ambiguity checks:

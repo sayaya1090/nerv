@@ -19,6 +19,7 @@ import (
 )
 
 func TestStreamTapPublishesCodexTodo(t *testing.T) {
+	t.Parallel()
 	var display strings.Builder
 	var raw bytes.Buffer
 	tap := newStreamTapWriter(&raw, []string{"private-value"}, func(s string) { display.WriteString(s) })
@@ -29,6 +30,7 @@ func TestStreamTapPublishesCodexTodo(t *testing.T) {
 }
 
 func TestResidentConsultReusesChildAndReapsOnClose(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	d := NewCLIDelegate(Config{Harness: "claude", WorkerContext: ctx})
@@ -65,6 +67,7 @@ done`)
 }
 
 func TestAgyUsageStartsAtTurnOffset(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "transcript.jsonl")
 	old := "{\"step_index\":1,\"input_tokens\":1000,\"cache_read_tokens\":0}\n"
 	step := "{\"step_index\":2,\"input_tokens\":20,\"cache_read_tokens\":80}\n"
@@ -78,6 +81,7 @@ func TestAgyUsageStartsAtTurnOffset(t *testing.T) {
 }
 
 func TestResidentClaudeLiveUsageTracksLastInputAndOutput(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	d := NewCLIDelegate(Config{Harness: "claude", WorkerContext: ctx})
@@ -121,6 +125,7 @@ done`)
 }
 
 func TestACPStreamsToolAndText(t *testing.T) {
+	t.Parallel()
 	frames := make(chan rpcMessage, 3)
 	frames <- rpcMessage{Method: "session/update", Params: json.RawMessage(`{"sessionId":"s","update":{"sessionUpdate":"tool_call","title":"go test ./..."}}`)}
 	frames <- rpcMessage{Method: "session/update", Params: json.RawMessage(`{"sessionId":"s","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"완료했습니다."}}}`)}
@@ -134,6 +139,7 @@ func TestACPStreamsToolAndText(t *testing.T) {
 }
 
 func TestMagiOSSandboxedConsultAllowsReadCommandsWhileDenyingWriteTools(t *testing.T) {
+	t.Parallel()
 	sbHome := t.TempDir()
 	baseArgv, err := BuildConsultArgsWithModel("magi", "/repo", "", "")
 	if err != nil {
@@ -157,6 +163,7 @@ func TestMagiOSSandboxedConsultAllowsReadCommandsWhileDenyingWriteTools(t *testi
 }
 
 func TestDetectHarnessUserInputRequestAllFiveHarnesses(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		raw  string
@@ -206,6 +213,7 @@ func TestDetectHarnessUserInputRequestAllFiveHarnesses(t *testing.T) {
 }
 
 func TestSupportsResidentExecutionIncludesCodexAndOpenCode(t *testing.T) {
+	t.Parallel()
 	stateRoot := t.TempDir()
 	for _, harness := range []string{"codex", "opencode"} {
 		d := NewCLIDelegate(Config{Harness: harness, StateRoot: stateRoot})
@@ -220,6 +228,7 @@ func TestSupportsResidentExecutionIncludesCodexAndOpenCode(t *testing.T) {
 }
 
 func TestMagiQuestionAnswersOriginalCall(t *testing.T) {
+	t.Parallel()
 	dir, err := makeMagiRuntimeDir()
 	if err != nil {
 		t.Fatal(err)
@@ -277,6 +286,7 @@ func TestMagiQuestionAnswersOriginalCall(t *testing.T) {
 }
 
 func TestOpenMagiConversationFallsBackOnWorkspaceMismatch(t *testing.T) {
+	t.Parallel()
 	dir, err := makeMagiRuntimeDir()
 	if err != nil {
 		t.Fatal(err)
@@ -332,6 +342,7 @@ func TestOpenMagiConversationFallsBackOnWorkspaceMismatch(t *testing.T) {
 }
 
 func TestJudgeQueueCancellationAndRetirement(t *testing.T) {
+	t.Parallel()
 	runner := NewAntigravityJudgeRunner(zone.EndpointProfile{}, "", ProxySandboxPolicy{})
 	runner.gate <- struct{}{}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
@@ -347,6 +358,7 @@ func TestJudgeQueueCancellationAndRetirement(t *testing.T) {
 }
 
 func TestRetiringJudgeReapsUnresponsiveWorker(t *testing.T) {
+	t.Parallel()
 	runner := NewAntigravityJudgeRunner(zone.EndpointProfile{}, "", ProxySandboxPolicy{})
 	cmd := exec.Command("sh", "-c", `read -r turn; touch "$1"; exec sleep 30`, "sh", filepath.Join(t.TempDir(), "received"))
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -387,6 +399,7 @@ func TestRetiringJudgeReapsUnresponsiveWorker(t *testing.T) {
 }
 
 func TestResidentClaudeReturnsUsageWithQuotaError(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	d := NewCLIDelegate(Config{Harness: "claude", WorkerContext: ctx})
@@ -405,6 +418,7 @@ printf '%s\n' '{"type":"assistant","message":{"id":"m","usage":{"input_tokens":2
 }
 
 func TestIsAntigravityAuthFailure(t *testing.T) {
+	t.Parallel()
 	for _, msg := range []string{
 		"oauth2: token expired and refresh token is not set",
 		"Print mode: not logged in and no controlling terminal",
