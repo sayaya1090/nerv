@@ -101,6 +101,7 @@ type RuntimeConfigBundle struct {
 type Service struct {
 	remotePeers           port.RemotePeers
 	remoteResumeFn        func(caseID, seatID, sessionID string)
+	remoteResumeNowFn     func() time.Time
 	pendingRemoteResumes  map[string]pendingRemoteResume
 	remoteResumeInFlight  map[string]bool
 	peerMu                sync.Mutex
