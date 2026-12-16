@@ -323,10 +323,12 @@ func toolsList() []any {
 		},
 		map[string]any{
 			"name":        "nerv_github_pr_inspect",
-			"description": "Inspect a GitHub pull request in detail: metadata, changed files with diff patches, existing reviews, and inline review comments.",
+			"description": "Inspect a GitHub pull request: metadata, changed file list (without diff patches by default to save context), existing reviews, and inline review comments. Pass include_patch=true or files=['path'] when diff patches are needed.",
 			"inputSchema": schema(map[string]any{
-				"connector": strField("Optional GitHub connector name (auto-resolved when unambiguous)."),
-				"number":    map[string]any{"type": "integer", "description": "Target pull request number."},
+				"connector":     strField("Optional GitHub connector name (auto-resolved when unambiguous)."),
+				"number":        map[string]any{"type": "integer", "description": "Target pull request number."},
+				"include_patch": map[string]any{"type": "boolean", "description": "Optional. When true, include diff patch bodies for changed files. Defaults to false (or true when files filter is supplied)."},
+				"files":         strArrayField("Optional list of file paths or path substrings to filter changed files (implies include_patch=true unless include_patch=false is explicitly set)."),
 			}, []string{"number"}),
 			"annotations": readOnly(),
 		},
