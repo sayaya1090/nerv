@@ -122,6 +122,14 @@ func (s *Server) serveCases(w http.ResponseWriter, r *http.Request, wsScope *wor
 	for _, ar := range activeRunsAll {
 		activeRunsByCase[ar.CaseID] = append(activeRunsByCase[ar.CaseID], ar)
 	}
+	preloadedByID := make(map[string]*caseflow.Case, len(preloaded))
+	childrenByParent := make(map[string][]*caseflow.Case)
+	for _, pc := range preloaded {
+		preloadedByID[pc.c.ID] = pc.c
+		if pc.c.ParentCase != "" && pc.c.ParentCase != pc.c.ID {
+			childrenByParent[pc.c.ParentCase] = append(childrenByParent[pc.c.ParentCase], pc.c)
+		}
+	}
 	queuedPositions := s.queuedCasePositions()
 	zoneIssues, _ := s.svc.ListIssuesWithOpenCases(r.Context(), z, openCaseIDs)
 	origins := s.svc.ConnectorProviderOrigins(z)
@@ -368,17 +376,46 @@ func (s *Server) serveCases(w http.ResponseWriter, r *http.Request, wsScope *wor
 		if z == zone.Secure {
 			steeringNotes = s.svc.CaseSteeringForLoaded(&cCopy, z)
 		}
-		caseActiveRuns := activeRunsByCase[cCopy.ID]
-		recentOutputs := s.svc.CaseAgentOutputsForLoaded(&cCopy, z, caseActiveRuns)
-		if z == zone.Open && len(recentOutputs) > 0 && rawPact != nil {
-			openTasks := openVisibleTaskIDs(rawPact)
-			var filteredOuts []app.CaseAgentOutputEntry
-			for _, ro := range recentOutputs {
-				if ro.Zone == zone.Open && (ro.TaskID == "" || openTasks[ro.TaskID]) {
-					filteredOuts = append(filteredOuts, ro)
-				}
+		peerWork := app.CasePeerWork(pc.evs)
+		var childCaseIDs []string
+		var childCases []*caseflow.Case
+		seenChild := make(map[string]bool)
+		addChild := func(childID string) {
+			if childID == "" || childID == cCopy.ID || seenChild[childID] {
+				return
 			}
-			recentOutputs = filteredOuts
+			seenChild[childID] = true
+			childCaseIDs = append(childCaseIDs, childID)
+			if ch, ok := preloadedByID[childID]; ok {
+				childCases = append(childCases, ch)
+			}
+		}
+		for _, ch := range childrenByParent[cCopy.ID] {
+			addChild(ch.ID)
+		}
+		for _, pw := range peerWork {
+			addChild(pw.ChildCase)
+		}
+		ownActiveRuns := activeRunsByCase[cCopy.ID]
+		caseActiveRuns := app.MergeCaseActiveRuns(cCopy.ID, childCaseIDs, activeRunsByCase)
+		ownRecentOutputs := s.svc.CaseAgentOutputsForLoaded(&cCopy, z, ownActiveRuns)
+		recentOutputs := s.svc.CaseAgentOutputsWithPeers(&cCopy, childCases, z, caseActiveRuns)
+		if z == zone.Open && rawPact != nil {
+			openTasks := openVisibleTaskIDs(rawPact)
+			filterOpen := func(in []app.CaseAgentOutputEntry) []app.CaseAgentOutputEntry {
+				if len(in) == 0 {
+					return in
+				}
+				var out []app.CaseAgentOutputEntry
+				for _, ro := range in {
+					if ro.Zone == zone.Open && (ro.TaskID == "" || openTasks[ro.TaskID] || ro.Mode == "peer") {
+						out = append(out, ro)
+					}
+				}
+				return out
+			}
+			ownRecentOutputs = filterOpen(ownRecentOutputs)
+			recentOutputs = filterOpen(recentOutputs)
 		}
 		maxRetries := 2
 		for _, vt := range visibleTasks {
@@ -387,7 +424,7 @@ func (s *Server) serveCases(w http.ResponseWriter, r *http.Request, wsScope *wor
 			}
 		}
 		allSteeringNotes = append(allSteeringNotes, steeringNotes...)
-		allRecentOutputs = append(allRecentOutputs, recentOutputs...)
+		allRecentOutputs = append(allRecentOutputs, ownRecentOutputs...)
 		var submissions []app.AssignmentResult
 		if r.URL.Query().Get("report_case") == cCopy.ID {
 			submissions = app.AssignmentResults(pc.evs)
@@ -416,7 +453,7 @@ func (s *Server) serveCases(w http.ResponseWriter, r *http.Request, wsScope *wor
 			Steps:                 steps,
 			RemovedSteps:          removedSteps,
 			SubmittedResults:      submissions,
-			PeerWork:              app.CasePeerWork(pc.evs),
+			PeerWork:              peerWork,
 			CanArchive:            app.CanArchiveCase(c, len(caseActiveRuns) > 0),
 			Archived:              archMeta.Archived,
 			ArchivedAt:            archMeta.ArchivedAt,

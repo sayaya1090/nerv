@@ -755,7 +755,7 @@ func (s *Service) mcpCaseOverview(ctx context.Context, st archetype.Seat, args j
 	}
 	caseID := strings.TrimSpace(a.CaseID)
 	if caseID != "" {
-		c, err := s.LoadCase(ctx, caseID)
+		c, evs, err := s.LoadCaseWithEvents(ctx, caseID)
 		if err != nil {
 			return nil, err
 		}
@@ -766,7 +766,29 @@ func (s *Service) mcpCaseOverview(ctx context.Context, st archetype.Seat, args j
 			return nil, fmt.Errorf("case %q not found", caseID)
 		}
 		steps := s.ListCaseSteps(c.ID, z, c.Zone)
-		outputs, _ := s.ListCaseAgentOutputs(ctx, c.ID, z)
+		peerWork := CasePeerWork(evs)
+		var childIDs []string
+		var childCases []*caseflow.Case
+		seenChild := make(map[string]bool)
+		for _, pw := range peerWork {
+			if pw.ChildCase == "" || pw.ChildCase == c.ID || seenChild[pw.ChildCase] {
+				continue
+			}
+			seenChild[pw.ChildCase] = true
+			childIDs = append(childIDs, pw.ChildCase)
+			if ch, chErr := s.LoadCase(ctx, pw.ChildCase); chErr == nil && ch != nil && zone.CanFlowDirect(ch.Zone, z) && (!scoped || ch.WorkspaceID == wsScope.ID) {
+				childCases = append(childCases, ch)
+			}
+		}
+		activeByCase := make(map[string][]ActiveRunInfo)
+		for _, ar := range s.ListActiveRuns(z) {
+			if scoped && ar.WorkspaceID != "" && ar.WorkspaceID != wsScope.ID {
+				continue
+			}
+			activeByCase[ar.CaseID] = append(activeByCase[ar.CaseID], ar)
+		}
+		caseActiveRuns := MergeCaseActiveRuns(c.ID, childIDs, activeByCase)
+		outputs := s.CaseAgentOutputsWithPeers(c, childCases, z, caseActiveRuns)
 		pending, resolved := splitCaseDecisions(c.Decisions)
 		var linkedIssues []delivery.Issue
 		if allIssues, iErr := s.ListIssues(ctx, z); iErr == nil {
@@ -792,6 +814,9 @@ func (s *Service) mcpCaseOverview(ctx context.Context, st archetype.Seat, args j
 			"linked_issues":       linkedIssues,
 			"steps":               steps,
 			"recent_output_count": len(outputs),
+		}
+		if len(caseActiveRuns) > 0 {
+			res["active_runs"] = caseActiveRuns
 		}
 		if len(resolved) > 0 {
 			res["resolved_decision_count"] = len(resolved)
