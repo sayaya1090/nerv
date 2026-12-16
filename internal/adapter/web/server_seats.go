@@ -332,7 +332,24 @@ func (s *Server) handleAskSeat(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if len(ctxLines) > 0 {
+			focusedCaseID := strings.TrimSpace(req.CaseID)
+			if focusedCaseID == "" && strings.EqualFold(strings.TrimSpace(req.Context.FocusedKind), "case") {
+				focusedCaseID = strings.TrimSpace(req.Context.FocusedID)
+			}
+			if focusedCaseID == "" {
+				if rest, ok := strings.CutPrefix(strings.TrimSpace(req.Context.Path), "/cases/"); ok {
+					focusedCaseID = strings.TrimSpace(strings.SplitN(rest, "/", 2)[0])
+				}
+			}
+			var permSnap app.TurnPermissionSnapshot
+			if focusedCaseID != "" {
+				permSnap = s.svc.CaseTurnPermissionSnapshot(askCtx, focusedCaseID, nil, "consult", false)
+			} else {
+				permSnap = app.TurnPermissionSnapshot{Mode: "consult", CanWriteWorktree: false}
+			}
+			permLine := app.FormatTurnPermissionSnapshot(permSnap)
 			question = "[콘솔 맥락]\n" + strings.Join(ctxLines, " | ") +
+				"\n" + permLine +
 				"\n\n[사용자 요청]\n" + question
 		}
 	}

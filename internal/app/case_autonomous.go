@@ -1213,6 +1213,8 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 		} else if claimedSteer != "" {
 			turnPrompt = coreGoal + "\n\n" + claimedSteer
 		}
+		permHeader := s.formatCaseTurnPermissionHeader(ctx, c, "execute", true)
+		turnPrompt = permHeader + "\n\n" + turnPrompt
 		execCtx, finishRun := s.registerActiveRun(ctx, ActiveRunInfo{
 			RunID:          runID,
 			CaseID:         c.ID,
@@ -1928,6 +1930,11 @@ func (s *Service) solveCaseBySteps(
 				RequestPrompt:  stepPrompt,
 			})
 
+			stepMode := "consult"
+			if canWrite {
+				stepMode = "execute"
+			}
+			stepPrompt = s.formatCaseTurnPermissionHeader(ctx, c, stepMode, canWrite) + "\n\n" + stepPrompt
 			execReq := port.ExecuteRequest{
 				OnQuestion:      s.nativeCaseQuestion(c, stepSeatID, stepSessID, workingSteps[i].StepID, runID),
 				ResidentSession: provider != nil,
