@@ -7243,6 +7243,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     switch (status) {
       case "applied": return t("dock.applied", "지시를 받은 턴 완료");
       case "delivered": return t("dock.delivered", "에이전트에 전달됨");
+      case "unconfirmed": return t("dock.unconfirmed", "수신 미확인");
       default: return t("dock.registered", "지시 접수");
     }
   }

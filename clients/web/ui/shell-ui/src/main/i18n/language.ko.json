@@ -29,6 +29,7 @@
   "dock.runEnded": "선택한 실행이 종료되었습니다.",
   "dock.registered": "지시 접수",
   "dock.delivered": "에이전트에 전달됨",
+  "dock.unconfirmed": "수신 미확인",
   "dock.applied": "지시를 받은 턴 완료",
   "releases.dispatch.sending": "전송 중",
   "releases.dispatch.accepted": "CI 접수",
