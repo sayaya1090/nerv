@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 
 	"github.com/sayaya1090/nerv/internal/core/zone"
@@ -57,7 +58,15 @@ func (p *GitWorktreeProvider) AcquireSeatWorkspace(ctx context.Context, repo, se
 		}
 		return port.Cell{}, nil, err
 	}
-	release := func() { lock.Close() }
+	var releaseOnce sync.Once
+	release := func() {
+		releaseOnce.Do(func() {
+			// Explicitly unlock before closing so a sibling goroutine's concurrent fork/exec
+			// cannot keep the kernel flock alive across lock.Close() before O_CLOEXEC runs.
+			_ = syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
+			_ = lock.Close()
+		})
+	}
 	failed := func(err error) (port.Cell, func(), error) { release(); return port.Cell{}, nil, err }
 	if base == "" {
 		base = "HEAD"
@@ -67,7 +76,10 @@ func (p *GitWorktreeProvider) AcquireSeatWorkspace(ctx context.Context, repo, se
 		return failed(err)
 	}
 	if _, err = os.Lstat(dir); os.IsNotExist(err) {
-		if _, err = p.git(ctx, p.repoRoot, "worktree", "add", "--detach", dir, sha); err != nil {
+		p.gitMu.Lock()
+		_, err = p.git(ctx, p.repoRoot, "worktree", "add", "--detach", dir, sha)
+		p.gitMu.Unlock()
+		if err != nil {
 			return failed(err)
 		}
 	} else if err != nil {

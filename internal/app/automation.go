@@ -971,13 +971,17 @@ func (s *Service) runCompetitiveFanOutTask(
 				Actor: ledger.Actor{Kind: "seat", ID: task.Seat}, Data: cellBytes,
 			})
 		}
-		contenderSummary = append(contenderSummary, map[string]any{
+		entry := map[string]any{
 			"delegate":     cr.prodDel.Name(),
 			"verified":     cr.verified,
 			"quorum_split": cr.quorumSplit,
 			"has_metric":   cr.hasMetric,
 			"metric":       cr.metricVal,
-		})
+		}
+		if cr.err != nil {
+			entry["error"] = cr.err.Error()
+		}
+		contenderSummary = append(contenderSummary, entry)
 		if cr.verified && cr.hasMetric {
 			if winnerIdx == -1 {
 				winnerIdx = i

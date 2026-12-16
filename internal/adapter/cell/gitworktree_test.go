@@ -175,6 +175,19 @@ func TestGitWorktreeProvider_ConcurrentCreateCommitCleanup(t *testing.T) {
 					errCh <- fmt.Errorf("worker %d round %d CommitWorkCell: changed=%v err=%w", workerID, r, changed, cmErr)
 					return
 				}
+				for v := 0; v < 2; v++ {
+					vc, vErr := prov.CreateVerifyCell(ctx, wc)
+					if vErr != nil {
+						_ = prov.Cleanup(ctx, wc)
+						errCh <- fmt.Errorf("worker %d round %d CreateVerifyCell #%d: %w", workerID, r, v+1, vErr)
+						return
+					}
+					if vClErr := prov.Cleanup(ctx, vc); vClErr != nil {
+						_ = prov.Cleanup(ctx, wc)
+						errCh <- fmt.Errorf("worker %d round %d Cleanup verify #%d: %w", workerID, r, v+1, vClErr)
+						return
+					}
+				}
 				if clErr := prov.Cleanup(ctx, wc); clErr != nil {
 					errCh <- fmt.Errorf("worker %d round %d Cleanup: %w", workerID, r, clErr)
 					return

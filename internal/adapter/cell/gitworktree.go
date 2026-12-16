@@ -205,6 +205,9 @@ func (p *GitWorktreeProvider) CommitWorkCell(ctx context.Context, c port.Cell, m
 	if !c.RepoBacked {
 		return c, false, nil
 	}
+	p.gitMu.Lock()
+	defer p.gitMu.Unlock()
+
 	status, err := p.git(ctx, c.Path, "status", "--porcelain")
 	if err != nil {
 		return c, false, err
@@ -232,10 +235,7 @@ func (p *GitWorktreeProvider) CommitWorkCell(ctx context.Context, c port.Cell, m
 	}
 	// Pin a durable checkpoint ref (`refs/nerv/checkpoints/<cellID>`) that is never deleted by Cleanup
 	// so commitSHA survives `git gc --prune=now` if a later task fails and ExecutePact resumes!
-	p.gitMu.Lock()
-	_, refErr := p.git(ctx, p.repoRoot, "update-ref", "refs/nerv/checkpoints/"+c.ID, head)
-	p.gitMu.Unlock()
-	if refErr != nil {
+	if _, refErr := p.git(ctx, p.repoRoot, "update-ref", "refs/nerv/checkpoints/"+c.ID, head); refErr != nil {
 		return c, false, fmt.Errorf("pin checkpoint ref: %w", refErr)
 	}
 	c.HeadSHA = head

@@ -67,3 +67,52 @@ func TestSeatWorkspaceAdoptsPreferredCheckoutAndSerializesSessions(t *testing.T)
 		t.Fatal("peer shares writable checkout")
 	}
 }
+
+func TestSeatWorkspaceReleaseUnlocksUnderConcurrentForks(t *testing.T) {
+	t.Parallel()
+	repo, cells := t.TempDir(), t.TempDir()
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = repo
+		if b, e := cmd.CombinedOutput(); e != nil {
+			t.Fatalf("git: %s: %v", b, e)
+		}
+	}
+	git("init", "-b", "main")
+	git("-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-m", "init")
+	provider, err := cell.NewGitWorktreeProvider(repo, cells)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	stop := make(chan struct{})
+	doneForks := make(chan struct{})
+	go func() {
+		defer close(doneForks)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				cmd := exec.Command("git", "rev-parse", "HEAD")
+				cmd.Dir = repo
+				_ = cmd.Run()
+			}
+		}
+	}()
+	defer func() {
+		close(stop)
+		<-doneForks
+	}()
+
+	for i := 0; i < 8; i++ {
+		_, release, acqErr := provider.AcquireSessionCell(t.Context(), "billing", "dev", fmt.Sprintf("sess-%d", i), "", false)
+		if acqErr != nil {
+			t.Fatalf("iteration %d acquire failed: %v", i, acqErr)
+		}
+		// Calling release twice must be idempotent (sync.Once) and must unlock immediately via LOCK_UN.
+		release()
+		release()
+	}
+}
