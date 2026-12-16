@@ -276,4 +276,27 @@ func TestInitializeInstructionsIncludesGlobalProtocol(t *testing.T) {
 			t.Errorf("initialize instructions must not reference removed tool %q", forbidden)
 		}
 	}
+	if !strings.Contains(instr, "Do NOT re-call nerv_system_guide or seat_instructions") {
+		t.Errorf("initialize instructions must instruct agents not to re-call nerv_system_guide or seat_instructions every turn/case: %q", instr)
+	}
+}
+
+func TestToolsList_OnDemandNoRepeatDescriptions(t *testing.T) {
+	tools := toolsList()
+	descs := make(map[string]string, len(tools))
+	for _, raw := range tools {
+		tm, _ := raw.(map[string]any)
+		name, _ := tm["name"].(string)
+		desc, _ := tm["description"].(string)
+		descs[name] = desc
+	}
+	for _, name := range []string{"nerv_system_guide", "seat_instructions"} {
+		desc := strings.ToLower(descs[name])
+		if !strings.Contains(desc, "on-demand only") || !strings.Contains(desc, "do not re-call") {
+			t.Errorf("tool %q description must warn against repeated calls within the same session: %q", name, descs[name])
+		}
+	}
+	if strings.Contains(strings.ToLower(descs["nerv_system_guide"]), "single source of truth") {
+		t.Errorf("nerv_system_guide description should not over-emphasize 'single source of truth': %q", descs["nerv_system_guide"])
+	}
 }
