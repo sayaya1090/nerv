@@ -382,6 +382,7 @@ func (s *Service) completeAutonomousVerified(
 	if err := s.appendCaseIfSeq(ctx, c.ID, seq, hillMoveEvent(c, caseflow.CellRunning, caseflow.Verified, spentMinutes, seatID, sessID, reason)); err != nil {
 		return AutonomousSolveResult{}, err
 	}
+	s.markLinkedIssuesVerified(ctx, c.ID)
 	return AutonomousSolveResult{
 		CaseID:             c.ID,
 		SeatID:             seatID,
@@ -393,4 +394,28 @@ func (s *Service) completeAutonomousVerified(
 		ResultingHillState: caseflow.Verified,
 		Steps:              s.ListCaseSteps(c.ID, c.Zone, c.Zone),
 	}, nil
+}
+
+// markLinkedIssuesVerified advances issues actively linked to caseID from open/triaged/in_case to verified
+// once the case reaches Verified/Closed so release readiness is not blocked on stale `in_case` issue status.
+func (s *Service) markLinkedIssuesVerified(ctx context.Context, caseID string) {
+	cid := strings.TrimSpace(caseID)
+	if cid == "" {
+		return
+	}
+	allIssues, err := s.ListIssues(ctx, zone.Secure)
+	if err != nil {
+		return
+	}
+	for _, iss := range allIssues {
+		if strings.TrimSpace(iss.ActiveCaseID) != cid {
+			continue
+		}
+		switch iss.Status {
+		case delivery.IssueOpen, delivery.IssueTriaged, delivery.IssueInCase:
+			updated := iss
+			updated.Status = delivery.IssueVerified
+			_ = s.UpdateIssue(ctx, updated)
+		}
+	}
 }

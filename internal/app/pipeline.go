@@ -2334,6 +2334,7 @@ func (s *Service) publishAndAdvancePactRepos(env *pactExecutionEnv, repoOrder []
 	)
 	var learningError string
 	if err == nil {
+		s.markLinkedIssuesVerified(ctx, p.CaseID)
 		s.pruneCaseCheckpoints(ctx, p.CaseID)
 		if learningErr := s.applyLearning(ctx, p.CaseID, plan); learningErr != nil {
 			learningError = learningErr.Error()

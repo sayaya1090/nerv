@@ -1939,15 +1939,16 @@ func (s *Service) deployReleaseByActor(ctx context.Context, releaseID, candidate
 				}
 				rel.ProjectCIMilestones(report)
 			}
+			effectiveIssues := s.EffectiveIssuesForReadiness(ctx, rel, issues)
 			var rep delivery.ReadinessReport
 			if targetStage != "" {
 				stageEnv := rel.Deployment.Environment
 				if proj, ok := s.GetProject(targetStage, rel.Zone); ok && proj.DefaultEnvironment != "" {
 					stageEnv = proj.DefaultEnvironment
 				}
-				rep = rel.CheckStageReadiness(targetStage, stageEnv, issues, snap.resolved)
+				rep = rel.CheckStageReadiness(targetStage, stageEnv, effectiveIssues, snap.resolved)
 			} else {
-				rep = rel.CheckReadiness(issues, snap.resolved)
+				rep = rel.CheckReadiness(effectiveIssues, snap.resolved)
 			}
 			if prRep := s.InspectReleasePRs(ctx, rel); prRep != nil {
 				delivery.ApplyPRReadinessBlockers(&rep, prRep)
@@ -2304,14 +2305,53 @@ func (s *Service) ExportReleaseDeliverable(ctx context.Context, releaseID, outPa
 	if err != nil {
 		return delivery.ReadinessReport{}, err
 	}
-	md := delivery.RenderReleaseMarkdown(rel, issues, resolved)
+	effectiveIssues := s.EffectiveIssuesForReadiness(ctx, rel, issues)
+	md := delivery.RenderReleaseMarkdown(rel, effectiveIssues, resolved)
 	if err := os.MkdirAll(filepath.Dir(outPath), 0o700); err != nil {
 		return delivery.ReadinessReport{}, err
 	}
 	if err := os.WriteFile(outPath, []byte(md), 0o600); err != nil {
 		return delivery.ReadinessReport{}, err
 	}
-	return rel.CheckReadiness(issues, resolved), nil
+	return rel.CheckReadiness(effectiveIssues, resolved), nil
+}
+
+// EffectiveIssuesForReadiness returns an issue map where any included issue still marked
+// open/triaged/in_case whose linked ActiveCaseID is already Verified/Closed (and included in the release)
+// is treated as IssueVerified so historical or race-window stale issue statuses never block deployment.
+func (s *Service) EffectiveIssuesForReadiness(ctx context.Context, rel delivery.Release, issues map[string]delivery.Issue) map[string]delivery.Issue {
+	if len(rel.IncludedIssue) == 0 || len(issues) == 0 {
+		return issues
+	}
+	var cloned map[string]delivery.Issue
+	for _, issID := range rel.IncludedIssue {
+		iss, ok := issues[issID]
+		if !ok {
+			continue
+		}
+		if iss.Status != delivery.IssueInCase && iss.Status != delivery.IssueTriaged && iss.Status != delivery.IssueOpen {
+			continue
+		}
+		cid := strings.TrimSpace(iss.ActiveCaseID)
+		if cid == "" || !slices.Contains(rel.IncludedCases, cid) {
+			continue
+		}
+		if !s.isCaseClosedOrVerified(ctx, cid) {
+			continue
+		}
+		if cloned == nil {
+			cloned = make(map[string]delivery.Issue, len(issues))
+			for k, v := range issues {
+				cloned[k] = v
+			}
+		}
+		iss.Status = delivery.IssueVerified
+		cloned[issID] = iss
+	}
+	if cloned != nil {
+		return cloned
+	}
+	return issues
 }
 
 // ListReleases reconstructs all Releases visible to readerZone, protecting secure entries from open overwrites.
