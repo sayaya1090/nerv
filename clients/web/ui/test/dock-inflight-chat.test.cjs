@@ -13,3 +13,13 @@ test('30-agent-dock-core.js isolates reply_operator and in_flight_chat bubbles f
   assert.match(js, /inq\.source === "steering_queued"/, 'must handle steering_queued source');
   assert.match(js, /!isMidTurnReply && inq\.run_id && m\.liveRunId === inq\.run_id/, 'must not overwrite active liveRunId bubble on mid-turn replies');
 });
+
+test('50-agent-dock-ui-and-boot.js and console.js render unconfirmed steering label', () => {
+  for (const rel of [
+    'shell-ui/src/main/webapp/js/50-agent-dock-ui-and-boot.js',
+    'shell-ui/src/main/webapp/console.js',
+  ]) {
+    const js = fs.readFileSync(path.join(uiRoot, rel), 'utf8');
+    assert.match(js, /case "unconfirmed": return t\("dock\.unconfirmed", "수신 미확인"\);/, `${rel} must map unconfirmed steering status to dock.unconfirmed`);
+  }
+});

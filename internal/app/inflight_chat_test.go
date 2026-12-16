@@ -172,3 +172,118 @@ func TestReplyOperatorMCPNonBlockingAndRecordsDockInquiry(t *testing.T) {
 		t.Fatalf("unexpected recorded reply_operator inquiry: %+v", inqs)
 	}
 }
+
+func TestSteerCaseAndDock_UnconfirmedDoesNotDuplicateWhileRejectedAndUnsupportedQueueNextTurn(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	root := t.TempDir()
+	st, err := jsonl.New(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	del := &inflightChatDelegate{onboardingStubDelegate: onboardingStubDelegate{name: "opencode"}}
+	svc := NewService(st, nil).WithExecutionEngine(nil, nil, map[string]port.DelegateAdapter{"opencode": del})
+	seat := archetype.Seat{
+		SeatID:            "oc-worker",
+		ArchetypeID:       archetype.GrowthMarketer,
+		Zone:              zone.Open,
+		EndpointProfile:   "stub-ep",
+		Delegate:          "opencode",
+		AllowedNamespaces: []string{"marketing/**"},
+	}
+	registerOnboardingTestSeat(t, svc, seat)
+	if _, err := svc.OpenCase(ctx, "CASE-OC-255", "OpenCode 스티어링 상태 분기 검증", zone.Open, 30, 1.0); err != nil {
+		t.Fatal(err)
+	}
+
+	svc.activeRunsMu.Lock()
+	svc.activeRuns["run-oc-255"] = activeRunEntry{
+		info: ActiveRunInfo{
+			RunID:     "run-oc-255",
+			CaseID:    "CASE-OC-255",
+			SeatID:    seat.SeatID,
+			SessionID: "sess-oc-255",
+			Delegate:  "opencode",
+			Zone:      zone.Open,
+			Mode:      "execute",
+		},
+	}
+	svc.activeRunsMu.Unlock()
+
+	// 1. Unconfirmed (e.g. null / empty / malformed _session/steering result):
+	//    - SteerCase marks delivery_status="unconfirmed" and does NOT queue for next turn.
+	//    - AskSeatFromDock marks status="unconfirmed" and does NOT enqueue a duplicate steering entry.
+	del.steerErr = port.ErrInFlightSteerUnconfirmed
+	steerRes, err := svc.SteerCase(ctx, SteerCaseRequest{
+		CaseID:    "CASE-OC-255",
+		RunID:     "run-oc-255",
+		SeatID:    seat.SeatID,
+		SessionID: "sess-oc-255",
+		Action:    "nudge",
+		Directive: "null 응답 테스트",
+	})
+	if err != nil {
+		t.Fatalf("SteerCase(unconfirmed): %v", err)
+	}
+	if steerRes.DeliveryStatus != "unconfirmed" || steerRes.DeliveryMode != SteeringModeInFlight {
+		t.Fatalf("expected unconfirmed/in_flight, got status=%q mode=%q", steerRes.DeliveryStatus, steerRes.DeliveryMode)
+	}
+	owned := map[string]struct{}{"run-oc-255": {}}
+	if svc.hasPendingCaseSteering("CASE-OC-255", zone.Open, seat.SeatID, "sess-oc-255", owned) {
+		t.Fatal("unconfirmed steering must NOT be re-sent as pending on next turn")
+	}
+
+	inq, err := svc.AskSeatFromDock(ctx, zone.Open, seat.SeatID, "sess-oc-255", "도크 미확인 메시지", "req-oc-unconfirmed")
+	if err != nil {
+		t.Fatalf("AskSeatFromDock(unconfirmed): %v", err)
+	}
+	if inq.Status != "unconfirmed" || inq.Source != "in_flight_chat" {
+		t.Fatalf("expected unconfirmed in_flight_chat, got %+v", inq)
+	}
+	entries, err := svc.ListCaseSteering(ctx, "CASE-OC-255", zone.Open)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("expected no duplicate steering entry queued on unconfirmed dock send, got %d (%+v, err=%v)", len(entries), entries, err)
+	}
+
+	// 2. Explicit rejection (e.g. promptRequired / RPC error): falls back to next turn.
+	del.steerErr = port.ErrInFlightSteerRejected
+	rejRes, err := svc.SteerCase(ctx, SteerCaseRequest{
+		CaseID:    "CASE-OC-255",
+		RunID:     "run-oc-255",
+		SeatID:    seat.SeatID,
+		SessionID: "sess-oc-255",
+		Action:    "nudge",
+		Directive: "명시적 거절 후 다음 턴 반영",
+	})
+	if err != nil {
+		t.Fatalf("SteerCase(rejected): %v", err)
+	}
+	if rejRes.DeliveryStatus != SteeringStatusRegistered || rejRes.DeliveryMode != SteeringModeNextTurn {
+		t.Fatalf("expected registered/next_turn on explicit rejection, got status=%q mode=%q", rejRes.DeliveryStatus, rejRes.DeliveryMode)
+	}
+	if !svc.hasPendingCaseSteering("CASE-OC-255", zone.Open, seat.SeatID, "sess-oc-255", owned) {
+		t.Fatal("explicitly rejected steering must be queued for next turn")
+	}
+
+	inqRej, err := svc.AskSeatFromDock(ctx, zone.Open, seat.SeatID, "sess-oc-255", "도크 거절 폴백", "req-oc-rejected")
+	if err != nil || inqRej.Source != "steering_queued" {
+		t.Fatalf("expected steering_queued on rejected dock send, got %+v (err=%v)", inqRej, err)
+	}
+
+	// 3. Unsupported: falls back to next turn.
+	del.steerErr = port.ErrInFlightSteerUnsupported
+	unsupRes, err := svc.SteerCase(ctx, SteerCaseRequest{
+		CaseID:    "CASE-OC-255",
+		RunID:     "run-oc-255",
+		SeatID:    seat.SeatID,
+		SessionID: "sess-oc-255",
+		Action:    "nudge",
+		Directive: "미지원 시 다음 턴 반영",
+	})
+	if err != nil {
+		t.Fatalf("SteerCase(unsupported): %v", err)
+	}
+	if unsupRes.DeliveryStatus != SteeringStatusRegistered || unsupRes.DeliveryMode != SteeringModeNextTurn {
+		t.Fatalf("expected registered/next_turn on unsupported, got status=%q mode=%q", unsupRes.DeliveryStatus, unsupRes.DeliveryMode)
+	}
+}

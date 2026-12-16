@@ -651,19 +651,7 @@ func (r *nativeRPC) turn(ctx, lifetime context.Context, harness, id string, args
 					if m.Error != nil {
 						ps.reply <- fmt.Errorf("%w: %s", port.ErrInFlightSteerRejected, m.Error.Message)
 					} else if ps.steeringMethod {
-						var steerRes struct {
-							Outcome string `json:"outcome"`
-							Reason  string `json:"reason"`
-						}
-						if err := json.Unmarshal(m.Result, &steerRes); err == nil && steerRes.Outcome != "" && steerRes.Outcome != "injected" {
-							reason := steerRes.Outcome
-							if steerRes.Reason != "" {
-								reason += ": " + steerRes.Reason
-							}
-							ps.reply <- fmt.Errorf("%w: %s", port.ErrInFlightSteerRejected, reason)
-						} else {
-							ps.reply <- nil
-						}
+						ps.reply <- parseOpenCodeSteeringResult(m.Result)
 					} else {
 						ps.reply <- nil
 					}
@@ -979,4 +967,35 @@ func extractUpdateText(raw json.RawMessage) string {
 		}
 	}
 	return ""
+}
+
+// parseOpenCodeSteeringResult strictly validates the JSON-RPC result of OpenCode's
+// `_session/steering` extension. Only an explicit `{"outcome":"injected"}` counts as
+// confirmed delivery; null, empty objects, missing outcomes, or malformed payloads
+// return ErrInFlightSteerUnconfirmed so callers mark receipt unconfirmed without
+// duplicate re-sending, while explicit non-injected outcomes return ErrInFlightSteerRejected.
+func parseOpenCodeSteeringResult(raw json.RawMessage) error {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return fmt.Errorf("%w: empty or null _session/steering result", port.ErrInFlightSteerUnconfirmed)
+	}
+	var steerRes struct {
+		Outcome string `json:"outcome"`
+		Reason  string `json:"reason"`
+	}
+	if err := json.Unmarshal(raw, &steerRes); err != nil {
+		return fmt.Errorf("%w: malformed _session/steering result", port.ErrInFlightSteerUnconfirmed)
+	}
+	outcome := strings.TrimSpace(steerRes.Outcome)
+	if outcome == "" {
+		return fmt.Errorf("%w: missing _session/steering outcome", port.ErrInFlightSteerUnconfirmed)
+	}
+	if outcome == "injected" {
+		return nil
+	}
+	reason := outcome
+	if r := strings.TrimSpace(steerRes.Reason); r != "" {
+		reason += ": " + r
+	}
+	return fmt.Errorf("%w: %s", port.ErrInFlightSteerRejected, reason)
 }
