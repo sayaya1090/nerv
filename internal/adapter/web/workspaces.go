@@ -62,7 +62,13 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 			"issuer":          s.users.externalIssuer(),
 		})
 	case r.Method == "GET" && r.URL.Path == "/api/seats":
-		s.handleWorkspaceSeats(w, r, wc.current, wc.zone)
+		s.handleWorkspaceSeats(w, r, wc)
+	case s.serveWorkspaceSeatActions(w, r, wc):
+		return
+	case r.Method == "GET" && r.URL.Path == "/api/agents":
+		s.handleWorkspaceAgents(w, r, wc)
+	case r.Method == "GET" && r.URL.Path == "/api/telemetry/usage":
+		s.handleWorkspaceTelemetryUsage(w, r, wc)
 	case r.Method == "GET" && r.URL.Path == "/api/telemetry/org-impact":
 		s.serveWorkspaceOrgImpact(w, r, wc.current.ID, wc.zone)
 	case r.Method == "GET" && r.URL.Path == "/api/inbox":
@@ -255,6 +261,34 @@ func (s *Server) persistRenamedSeatInConfig(oldSeatID, newSeatID string) {
 	}
 	s.settingsMu.Lock()
 	defer s.settingsMu.Unlock()
+
+	wsMap := make(map[string]workspace.Workspace)
+	memChanged := false
+	for _, ws := range s.svc.Workspaces() {
+		seats := make([]string, 0, len(ws.Seats))
+		wsChanged := false
+		for _, sid := range ws.Seats {
+			if sid == oldSeatID {
+				wsChanged = true
+				if !slices.Contains(seats, newSeatID) {
+					seats = append(seats, newSeatID)
+				}
+				continue
+			}
+			if !slices.Contains(seats, sid) {
+				seats = append(seats, sid)
+			}
+		}
+		if wsChanged {
+			ws.Seats = seats
+			memChanged = true
+		}
+		wsMap[ws.ID] = ws
+	}
+	if memChanged {
+		s.svc.WithWorkspaces(wsMap)
+	}
+
 	path := s.effectiveConfigPath()
 	if strings.TrimSpace(path) == "" {
 		return
@@ -399,80 +433,6 @@ func userDockSessionID(r *http.Request, workspaceID string) string {
 	}
 	sum := sha256.Sum256([]byte(workspaceID + "\x00" + identity))
 	return "dock-u-" + hex.EncodeToString(sum[:16])
-}
-
-func (s *Server) handleWorkspaceSeats(w http.ResponseWriter, r *http.Request, current workspaceChoice, z zone.Zone) {
-	ws, ok := s.svc.Workspace(current.ID)
-	if !ok {
-		writeJSONError(w, 404, "workspace not found")
-		return
-	}
-	allSeats, err := s.svc.ListSeats(r.Context(), z)
-	if err != nil {
-		writeJSONError(w, 500, "cannot read workspace seats")
-		return
-	}
-	filteredSeats := make(map[string]archetype.Seat)
-	for id, st := range allSeats {
-		if z == zone.Open && st.Zone != zone.Open {
-			continue
-		}
-		if slices.Contains(ws.Seats, id) {
-			filteredSeats[id] = st
-		}
-	}
-	activeRuns := s.svc.ListActiveRuns(z)
-	allInquiries, _ := s.svc.SeatInquiriesForRuns(r.Context(), z, activeRuns)
-	preferred := make(map[string]string, len(filteredSeats))
-	filteredInquiries := make(map[string][]app.SeatInquiry, len(filteredSeats))
-	prefSess := userDockSessionID(r, current.ID)
-	caseAccess := make(map[string]bool)
-	for id := range filteredSeats {
-		preferred[id] = workspace.SeatSessionID(current.ID, id)
-		var visible []app.SeatInquiry
-		for _, inq := range allInquiries[id] {
-			if inq.WorkspaceID != current.ID {
-				continue
-			}
-			if cid := strings.TrimSpace(inq.CaseID); cid != "" {
-				allowed, checked := caseAccess[cid]
-				if !checked {
-					c, lErr := s.svc.LoadCase(r.Context(), cid)
-					allowed = lErr == nil && c != nil && c.WorkspaceID == current.ID && zone.CanFlowDirect(c.Zone, z)
-					caseAccess[cid] = allowed
-				}
-				if !allowed {
-					continue
-				}
-			}
-			if inq.CaseID == "" && !workspaceRunVisible(current.ID, prefSess, inq.WorkspaceID, inq.SessionID, id, "") {
-				continue
-			}
-			visible = append(visible, inq)
-		}
-		if len(visible) > 0 {
-			filteredInquiries[id] = visible
-		}
-	}
-	var visibleRuns []app.ActiveRunInfo
-	for _, run := range activeRuns {
-		if _, ok := filteredSeats[run.SeatID]; !ok {
-			continue
-		}
-		if !workspaceRunVisible(current.ID, prefSess, run.WorkspaceID, run.SessionID, run.SeatID, run.CaseID) {
-			continue
-		}
-		visibleRuns = append(visibleRuns, run)
-	}
-	writeNoStoreJSON(w, http.StatusOK, map[string]any{
-		"zone":               z,
-		"workspace_id":       current.ID,
-		"seats":              filteredSeats,
-		"preferred_sessions": preferred,
-		"private_session":    prefSess,
-		"active_runs":        visibleRuns,
-		"inquiries":          filteredInquiries,
-	})
 }
 
 func (s *Server) seatRuntimeStatesForRequest(r *http.Request, z zone.Zone, seats map[string]archetype.Seat, runs []app.ActiveRunInfo) map[string]app.SeatRuntimeState {

@@ -423,6 +423,10 @@ func (s *Server) handleSeatFolder(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleProvisionSeat(w http.ResponseWriter, r *http.Request) {
+	s.provisionSeat(w, r, nil)
+}
+
+func (s *Server) provisionSeat(w http.ResponseWriter, r *http.Request, wsScope *workspace.Workspace) {
 	var req struct {
 		Folder               *string                `json:"folder,omitempty"`
 		StartDir             string                 `json:"start_dir,omitempty"`
@@ -505,6 +509,12 @@ func (s *Server) handleProvisionSeat(w http.ResponseWriter, r *http.Request) {
 		seat.Folder = strings.TrimSpace(*req.Folder)
 		seat.DedicatedFolder = seat.Folder == ""
 	}
+	if wsScope != nil {
+		if seat.RepoID != "" && !slices.Contains(wsScope.Repositories, seat.RepoID) {
+			writeJSONError(w, http.StatusForbidden, "repository outside workspace")
+			return
+		}
+	}
 	if err := s.svc.ProvisionSeat(r.Context(), seat, ep); err != nil {
 		status := http.StatusBadRequest
 		if errors.Is(err, app.ErrTierForbidsOpenZone) {
@@ -512,6 +522,9 @@ func (s *Server) handleProvisionSeat(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSONError(w, status, err.Error())
 		return
+	}
+	if wsScope != nil {
+		s.addSeatToWorkspaceConfig(wsScope.ID, seat.SeatID)
 	}
 	_, _, _ = s.svc.SyncTeamRolesFromSeats(r.Context(), seat.Zone)
 	s.broadcastSSE(zone.Secure)

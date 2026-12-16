@@ -255,7 +255,10 @@ func (s *Server) serveWorkspaceMenus(w http.ResponseWriter, r *http.Request, wc 
 		{ID: "inbox", Title: "결정 수신함", Path: "/inbox", Badge: inboxBadge},
 		{ID: "cases", Title: "케이스", Path: "/cases", Badge: caseBadge},
 		{ID: "releases", Title: "릴리즈 및 배포", Path: "/releases", Badge: releaseBadge},
+		{ID: "seats", Title: "에이전트 및 팀", Path: "/seats"},
+		{ID: "agents", Title: "런타임 및 활동", Path: "/agents"},
 		{ID: "hub", Title: "산출물 저장소", Path: "/hub"},
+		{ID: "cost", Title: "비용 및 승인 품질", Path: "/cost"},
 	}
 	writeNoStoreJSON(w, 200, map[string]any{
 		"zone":            wc.zone,

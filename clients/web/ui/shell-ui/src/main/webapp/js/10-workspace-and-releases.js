@@ -957,6 +957,7 @@
       instructions: String(instructions || "").trim(),
       allowed_namespaces: ns
     }, {
+      workspaceAdmin: Boolean(workspaceID),
       doneNotice: res => t("shell.done.seat_provisioned", "담당 에이전트를 등록했습니다 ({id}).", {id: res?.seat_id || seatId})
     });
   }
@@ -982,6 +983,7 @@
       if (ns.length > 0) body.new_allowed_namespaces = ns;
     }
     return postManagerAction("/api/seats/" + encodeURIComponent(seatId) + "/switch", body, {
+      workspaceAdmin: Boolean(workspaceID),
       onResult: res => {
         if (res && res.renamed_from && res.seat_id) {
           const oldPath = "/seats/" + encodeURIComponent(res.renamed_from);
@@ -999,7 +1001,7 @@
     });
   }
   async function loadSeatSessionTranscript(seatId, sessionId, onDone) {
-    if (!manager || zone !== "secure") {
+    if ((!manager && !workspaceID) || zone !== "secure") {
       if (typeof onDone === "function") onDone("{}");
       return;
     }
@@ -1036,6 +1038,7 @@
     return postManagerAction("/api/seats/" + encodeURIComponent(seatId) + "/dream", {
       zone: String(seatZone || "").trim()
     }, {
+      caseWork: true,
       pendingNotice: t("shell.ops.dreaming", "에이전트({id}) 지식 정리를 실행하는 중…", {id: seatId}),
       doneNotice: t("shell.done.seat_dream", "업무 기록을 정리했습니다 ({id}).", {id: seatId})
     });
