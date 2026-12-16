@@ -998,7 +998,10 @@ func (d *CLIDelegate) runProcessInternal(
 		// retiring resident worker in a different cwd is reflected before launch.
 		_, _ = prepareSessionHomeForCwd(sandboxHome, d.cfg.Harness, cwd)
 		keepLearning := d.cfg.Harness == "magi" && workspaceSessionName.MatchString(filepath.Base(persistentHome))
-		defer scrubEphemeralSessionSecrets(sandboxHome, keepLearning)
+		releaseHomeLease := acquireSandboxHomeLease(sandboxHome)
+		defer releaseHomeLease(func() {
+			scrubEphemeralSessionSecrets(sandboxHome, keepLearning)
+		})
 		// A crashed worker may have left provider state in the session home.
 		if keepLearning {
 			scrubPluginStores(sandboxHome, true)
@@ -1140,7 +1143,10 @@ func (d *CLIDelegate) runProcessInternal(
 				childEnv = append(childEnv, "MAGI_READER_STATS=1")
 			}
 			if usesAgyPlugin {
-				childEnv, extraRedactSecret = StageMagiAntigravityWrapper(ctx, sandboxHome, readOnly, !d.cfg.DisableOSSandbox, childEnv)
+				childEnv, extraRedactSecret, err = StageMagiAntigravityWrapper(ctx, sandboxHome, readOnly, !d.cfg.DisableOSSandbox, childEnv)
+				if err != nil {
+					return port.RunOutput{}, err
+				}
 				if len(resident) > 0 && resident[0] != nil {
 					sbHome := sandboxHome
 					ro := readOnly

@@ -571,6 +571,16 @@ func hasDecisionOption(d caseflow.DecisionItem, optionID string) bool {
 	return false
 }
 
+func (s *Service) latestProtectedPathsAllowed(ctx context.Context, caseID string, fallback bool) bool {
+	if s.store == nil || strings.TrimSpace(caseID) == "" {
+		return fallback
+	}
+	if fresh, err := s.LoadCase(ctx, caseID); err == nil && fresh != nil {
+		return fresh.ProtectedPathsAllowed()
+	}
+	return fallback
+}
+
 // syncLinkedIssuesForCaseOnly retries ONLY linked-issue verified status and PR URL linking
 // for an already Verified/Closed case, without repeating agent execution or PR creation.
 func (s *Service) syncLinkedIssuesForCaseOnly(ctx context.Context, c *caseflow.Case) error {

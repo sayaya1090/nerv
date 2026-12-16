@@ -1178,6 +1178,7 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 		directPrompt += "\n\n" + prWorkflowPromptNote(prConn.Name(), prConn.Target(), targetBranch, c.ID)
 	}
 	allowProtected := c.ProtectedPathsAllowed()
+	protectedNoticeInjected := allowProtected
 	if allowProtected {
 		directPrompt += "\n\n[Protected Paths Approved] 관리자 고위험 승인으로 이 케이스의 자율 수행에서 .github/workflows 등 보호 경로 쓰기가 허용되었습니다."
 	}
@@ -1198,6 +1199,10 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 	defer s.releaseSteeringLoopRuns(ownedRunIDs)
 	retried := false
 	for nudgeTurn := 0; ; nudgeTurn++ {
+		allowProtected = s.latestProtectedPathsAllowed(ctx, c.ID, allowProtected)
+		turnAllowProtected := allowProtected
+		protectedJustApproved := allowProtected && !protectedNoticeInjected
+
 		runID = fmt.Sprintf("%s-solve-%s-%x", c.ID, seat.SeatID, time.Now().UTC().UnixNano())
 		ownedRunIDs[runID] = struct{}{}
 		s.registerSteeringLoopRun(runID)
@@ -1207,11 +1212,23 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 		}
 		if nudgeTurn == 0 {
 			turnPrompt = directPrompt
+			if protectedJustApproved {
+				turnPrompt += "\n\n[Protected Paths Approved] 관리자 고위험 승인으로 이 케이스의 자율 수행에서 .github/workflows 등 보호 경로 쓰기가 허용되었습니다."
+				protectedNoticeInjected = true
+			}
 			if claimedSteer != "" {
 				turnPrompt += "\n\n" + claimedSteer
 			}
-		} else if claimedSteer != "" {
-			turnPrompt = coreGoal + "\n\n" + claimedSteer
+		} else {
+			if claimedSteer != "" {
+				turnPrompt = coreGoal + "\n\n" + claimedSteer
+			} else if protectedJustApproved {
+				turnPrompt = coreGoal
+			}
+			if protectedJustApproved {
+				turnPrompt += "\n\n[Protected Paths Approved] 관리자 고위험 승인으로 .github/workflows 등 보호 경로 쓰기가 허용되어 작업 샌드박스가 갱신되었습니다. 보호 경로 수정을 포함한 남은 작업을 완료하세요."
+				protectedNoticeInjected = true
+			}
 		}
 		permHeader := s.formatCaseTurnPermissionHeader(ctx, c, "execute", true)
 		turnPrompt = permHeader + "\n\n" + turnPrompt
@@ -1261,6 +1278,7 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 		liveSnap := s.ActiveRunOutputSnapshot(runID)
 
 		checkpointCommitMsg := fmt.Sprintf("nerv(%s): checkpoint %s", c.ID, compactOneLineTitle(c.Goal, 56))
+		allowProtected = s.latestProtectedPathsAllowed(ctx, c.ID, allowProtected)
 		if !allowProtected {
 			if tampered := diffProtectedCellPaths(workCell.Path, protectedBefore); len(tampered) > 0 {
 				reasonMsg := "변조된 보호 경로: " + strings.Join(tampered, ", ")
@@ -1431,6 +1449,13 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 
 		// Consume any nudge that arrived after this turn's prompt was built before accepting/integrating.
 		if !out.NeedsUserInput && nudgeTurn < maxFollowUpNudgeTurns && s.hasPendingCaseSteering(c.ID, seat.Zone, seat.SeatID, sessID, ownedRunIDs) {
+			continue
+		}
+		// If protected paths were approved mid-turn while this turn ran under a restricted OS sandbox
+		// and no protected path edits have landed yet, run a follow-up turn so the resident worker
+		// rebinds with AllowProtectedWrites=true and completes the previously blocked edits.
+		if !out.NeedsUserInput && nudgeTurn < maxFollowUpNudgeTurns && !turnAllowProtected && allowProtected && len(diffProtectedCellPaths(workCell.Path, protectedBefore)) == 0 {
+			priorTurnReport = combineTurnReports(priorTurnReport, excerptText)
 			continue
 		}
 
@@ -1935,6 +1960,7 @@ func (s *Service) solveCaseBySteps(
 				stepMode = "execute"
 			}
 			stepPrompt = s.formatCaseTurnPermissionHeader(ctx, c, stepMode, canWrite) + "\n\n" + stepPrompt
+			stepAllowProtected := s.latestProtectedPathsAllowed(ctx, c.ID, c.ProtectedPathsAllowed())
 			execReq := port.ExecuteRequest{
 				OnQuestion:      s.nativeCaseQuestion(c, stepSeatID, stepSessID, workingSteps[i].StepID, runID),
 				ResidentSession: provider != nil,
@@ -1948,7 +1974,7 @@ func (s *Service) solveCaseBySteps(
 					TaskClass:           pact.TaskPatchSmall,
 					Seat:                stepSeat.SeatID,
 					SessionID:           stepSessID,
-					AllowProtectedPaths: c.ProtectedPathsAllowed(),
+					AllowProtectedPaths: stepAllowProtected,
 					Zone:                stepSeat.Zone,
 					Delegate:            stepSeat.Delegate,
 					Budget:              pact.Budget{MaxMinutes: remaining, MaxTokens: 32000, MaxRetries: 1},
@@ -1974,8 +2000,9 @@ func (s *Service) solveCaseBySteps(
 			liveSnap := s.ActiveRunOutputSnapshot(runID)
 			totalMinutes += turnElapsedMinutes(out.DurationMS)
 
+			stepAllowProtected = s.latestProtectedPathsAllowed(ctx, c.ID, stepAllowProtected)
 			var tampered []string
-			if !c.ProtectedPathsAllowed() {
+			if !stepAllowProtected {
 				tampered = diffProtectedCellPaths(workCell.Path, protectedBefore)
 			}
 			excerptText = strings.TrimSpace(out.Text)
