@@ -216,6 +216,8 @@ async function run() {
     await manager.locator('details.issue-triage-panel > summary').click();
     await manager.locator('.issue-triage-cb[data-issue-id="ISS-58"]').click();
     await manager.locator('.issue-triage-cb[data-issue-id="ISS-59"]').click();
+    await manager.locator('button[data-bulk-mode="create"]').click();
+    await manager.locator('details.issue-bulk-more > summary').click();
     await manager.locator('#bundle-case-id input').fill('CASE-BUNDLE-58');
     await manager.locator('#bundle-case-goal input').fill('유사 주문 타임아웃 및 풀 대기 이슈 통합 해결');
     await manager.locator('#submit-bundle-issues').click();
@@ -224,6 +226,7 @@ async function run() {
     await manager.locator('#assign-target-case md-select-option[value="CASE-BUNDLE-58"]').waitFor({state: 'attached'});
 
     await manager.locator('.issue-triage-cb[data-issue-id="ISS-61"]').click();
+    await manager.locator('button[data-bulk-mode="assign"]').click();
     await manager.locator('#assign-target-case').click();
     await manager.locator('#assign-target-case md-select-option[value="CASE-11"]').click();
     await manager.waitForFunction(() => document.getElementById('assign-target-case')?.value === 'CASE-11');

@@ -639,6 +639,8 @@ async function run() {
     execFileSync(cli, ['issue', 'new', '-id', 'ISS-PROP-1', '-title', '웹훅 재시도 대기열 정체 조사', '-ext-ref', 'github:acme/orders-service#77'], {cwd: state, env});
     await manager.locator('#railNav .dest[href="/cases"]').click();
     await manager.locator('details.issue-triage-panel > summary').click();
+    await manager.locator('.issue-triage-cb[data-issue-id="ISS-PROP-1"]').click();
+    await manager.locator('button[data-bulk-mode="propose"]').click();
     await manager.locator('#submit-propose-issues').click();
     await manager.getByText('케이스 제안을 결정 수신함에 올렸습니다.', {exact: false}).first().waitFor();
     await manager.locator('#railNav .dest[href="/inbox"]').click();
