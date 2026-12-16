@@ -241,8 +241,10 @@ func (s *Service) mcpGitHubIssueUpdate(ctx context.Context, st archetype.Seat, a
 
 func (s *Service) mcpGitHubPRInspect(ctx context.Context, st archetype.Seat, args json.RawMessage) (any, error) {
 	var a struct {
-		Connector string `json:"connector"`
-		Number    int    `json:"number"`
+		Connector    string   `json:"connector"`
+		Number       int      `json:"number"`
+		IncludePatch *bool    `json:"include_patch"`
+		Files        []string `json:"files"`
 	}
 	if err := json.Unmarshal(args, &a); err != nil {
 		return nil, fmt.Errorf("invalid arguments: %w", err)
@@ -255,11 +257,56 @@ func (s *Service) mcpGitHubPRInspect(ctx context.Context, st archetype.Seat, arg
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{
-		"connector": conn.Name(),
-		"repo":      conn.Target(),
-		"pr":        detail,
-	}, nil
+
+	var filters []string
+	for _, f := range a.Files {
+		if trimmed := strings.TrimSpace(f); trimmed != "" {
+			filters = append(filters, trimmed)
+		}
+	}
+	includePatch := len(filters) > 0
+	if a.IncludePatch != nil {
+		includePatch = *a.IncludePatch
+	}
+
+	totalFiles := len(detail.Files)
+	patchesOmitted := false
+	if len(detail.Files) > 0 {
+		outFiles := make([]port.GitHubPRFile, 0, len(detail.Files))
+		for _, f := range detail.Files {
+			if len(filters) > 0 && !matchesPRFileFilter(f.Filename, filters) {
+				continue
+			}
+			if !includePatch && f.Patch != "" {
+				patchesOmitted = true
+				f.Patch = ""
+			}
+			outFiles = append(outFiles, f)
+		}
+		detail.Files = outFiles
+	}
+
+	res := map[string]any{
+		"connector":   conn.Name(),
+		"repo":        conn.Target(),
+		"pr":          detail,
+		"total_files": totalFiles,
+	}
+	if patchesOmitted {
+		res["patches_omitted"] = true
+		res["hint"] = "File patches omitted by default to save context; pass include_patch=true or files=[\"path\"] to fetch diffs."
+	}
+	return res, nil
+}
+
+func matchesPRFileFilter(filename string, filters []string) bool {
+	lowerName := strings.ToLower(filename)
+	for _, flt := range filters {
+		if filename == flt || strings.Contains(lowerName, strings.ToLower(flt)) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Service) mcpGitHubPRReview(ctx context.Context, st archetype.Seat, args json.RawMessage) (any, error) {

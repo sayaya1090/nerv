@@ -138,3 +138,77 @@ func TestToolsList_IncludesHighRiskApprovalTools(t *testing.T) {
 		}
 	}
 }
+
+func TestToolsList_ReadOnlyHintAnnotations(t *testing.T) {
+	wantReadOnly := map[string]bool{
+		// Pure read-only assignment/session tools
+		"get_assignment":    true,
+		"list_handoffs":     true,
+		"list_todos":        true,
+		"case_history":      true,
+		"seat_instructions": true,
+		"team_roles":        true,
+		"list_peers":        true,
+		// Pure read-only system/overview/inspect tools
+		"nerv_system_guide":       true,
+		"nerv_workspace_overview": true,
+		"nerv_runtime_overview":   true,
+		"nerv_case_overview":      true,
+		"nerv_release_overview":   true,
+		"nerv_hub_overview":       true,
+		"nerv_github_pr_inspect":  true,
+
+		// Mutating, approval-requesting, or UI side-effect tools must NOT declare readOnlyHint: true
+		"ask_operator":                  false,
+		"reply_operator":                false,
+		"request_protected_paths":       false,
+		"submit_result":                 false,
+		"update_todos":                  false,
+		"request_work":                  false,
+		"nerv_release_update_plan":      false,
+		"nerv_release_update_milestone": false,
+		"nerv_release_request_deploy":   false,
+		"nerv_release_request_waive":    false,
+		"nerv_hub_request_declassify":   false,
+		"nerv_hub_publish_artifact":     false,
+		"nerv_ui_guide":                 false,
+		"nerv_render_diagram":           false,
+		"nerv_github_issue_comment":     false,
+		"nerv_github_issue_update":      false,
+		"nerv_github_pr_review":         false,
+	}
+
+	raw, err := json.Marshal(map[string]any{"tools": toolsList()})
+	if err != nil {
+		t.Fatalf("marshal toolsList: %v", err)
+	}
+	var payload struct {
+		Tools []struct {
+			Name        string `json:"name"`
+			Annotations *struct {
+				ReadOnlyHint bool `json:"readOnlyHint"`
+			} `json:"annotations"`
+		} `json:"tools"`
+	}
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		t.Fatalf("unmarshal toolsList: %v", err)
+	}
+
+	seen := make(map[string]bool, len(payload.Tools))
+	for _, tool := range payload.Tools {
+		seen[tool.Name] = true
+		expectRO, known := wantReadOnly[tool.Name]
+		if !known {
+			t.Fatalf("unclassified MCP tool %q in toolsList(): classify readOnlyHint expectation explicitly", tool.Name)
+		}
+		gotRO := tool.Annotations != nil && tool.Annotations.ReadOnlyHint
+		if gotRO != expectRO {
+			t.Errorf("tool %q: annotations.readOnlyHint = %v, want %v", tool.Name, gotRO, expectRO)
+		}
+	}
+	for name := range wantReadOnly {
+		if !seen[name] {
+			t.Errorf("expected tool %q missing from toolsList()", name)
+		}
+	}
+}

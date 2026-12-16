@@ -141,6 +141,32 @@ func (c *Catalog) permitted(ctx context.Context, p Peer, task port.RemoteRequest
 	seats, err := c.local(ctx, p)
 	return err == nil && slices.ContainsFunc(seats, func(s Seat) bool { return s.ID == task.Seat && s.Handoff })
 }
+const (
+	maxHandoffTTL       = 24 * time.Hour
+	maxHandoffClockSkew = 5 * time.Minute
+)
+
+func validateRemoteRequest(task port.RemoteRequest, now time.Time) string {
+	switch {
+	case !identifier.MatchString(task.ID):
+		return "invalid request: invalid id"
+	case !identifier.MatchString(task.Seat):
+		return "invalid request: invalid seat"
+	case strings.TrimSpace(task.Request) == "":
+		return "invalid request: empty request"
+	case strings.TrimSpace(task.Expected) == "":
+		return "invalid request: empty expected"
+	case len(task.Request)+len(task.Expected) > 32768:
+		return "invalid request: payload exceeds 32768 bytes"
+	case task.Parent == "" || len(task.Parent) > 256:
+		return "invalid request: invalid parent"
+	case task.Expires.After(now.Add(maxHandoffTTL + maxHandoffClockSkew)):
+		return "invalid request: expires exceeds 24h limit"
+	default:
+		return ""
+	}
+}
+
 func (c *Catalog) receive(w http.ResponseWriter, r *http.Request, p Peer) {
 	if r.Method == "GET" {
 		c.watchReceipt(w, r, p)
@@ -152,8 +178,12 @@ func (c *Catalog) receive(w http.ResponseWriter, r *http.Request, p Peer) {
 	}
 	var task port.RemoteRequest
 	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
-	if err != nil || decode(data, &task) != nil || !identifier.MatchString(task.ID) || !identifier.MatchString(task.Seat) || strings.TrimSpace(task.Request) == "" || strings.TrimSpace(task.Expected) == "" || len(task.Request)+len(task.Expected) > 32768 || task.Parent == "" || len(task.Parent) > 256 || task.Expires.After(time.Now().Add(24*time.Hour)) {
-		http.Error(w, "invalid request", 400)
+	if err != nil || decode(data, &task) != nil {
+		http.Error(w, "invalid request: malformed payload", 400)
+		return
+	}
+	if msg := validateRemoteRequest(task, time.Now()); msg != "" {
+		http.Error(w, msg, 400)
 		return
 	}
 	if !c.permitted(r.Context(), p, task) {
