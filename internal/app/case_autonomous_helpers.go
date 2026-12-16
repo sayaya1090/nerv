@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"slices"
 	"strings"
 	"time"
@@ -423,17 +424,19 @@ func githubPRRefFromURL(prURL string) string {
 
 // markLinkedIssuesVerified advances issues actively linked to caseID from open/triaged/in_case to verified
 // once the case reaches Verified/Closed, and attaches the case's PR URL/ref onto the issue automatically.
-func (s *Service) markLinkedIssuesVerified(ctx context.Context, caseID, prURL string) {
+func (s *Service) markLinkedIssuesVerified(ctx context.Context, caseID, prURL string) error {
 	cid := strings.TrimSpace(caseID)
 	if cid == "" {
-		return
+		return nil
 	}
 	allIssues, err := s.ListIssues(ctx, zone.Secure)
 	if err != nil {
-		return
+		log.Printf("warn: markLinkedIssuesVerified(%s): list issues failed: %v", cid, err)
+		return err
 	}
 	cleanPRURL := strings.TrimSpace(prURL)
 	prRef := githubPRRefFromURL(cleanPRURL)
+	var errs []error
 	for _, iss := range allIssues {
 		if strings.TrimSpace(iss.ActiveCaseID) != cid {
 			continue
@@ -463,7 +466,14 @@ func (s *Service) markLinkedIssuesVerified(ctx context.Context, caseID, prURL st
 			}
 		}
 		if changed {
-			_ = s.UpdateIssue(ctx, updated)
+			if uErr := s.UpdateIssue(ctx, updated); uErr != nil {
+				// Retry once on transient failure before logging and collecting the error.
+				if retryErr := s.UpdateIssue(ctx, updated); retryErr != nil {
+					log.Printf("warn: markLinkedIssuesVerified(%s): update issue %s failed: %v", cid, updated.IssueID, retryErr)
+					errs = append(errs, fmt.Errorf("issue %s: %w", updated.IssueID, retryErr))
+				}
+			}
 		}
 	}
+	return errors.Join(errs...)
 }

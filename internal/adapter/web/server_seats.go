@@ -510,6 +510,10 @@ func (s *Server) provisionSeat(w http.ResponseWriter, r *http.Request, wsScope *
 		seat.DedicatedFolder = seat.Folder == ""
 	}
 	if wsScope != nil {
+		if seat.Folder != "" || seat.DedicatedFolder {
+			writeJSONError(w, http.StatusForbidden, "workspace administrators must bind seats to workspace repositories rather than host folders")
+			return
+		}
 		if seat.RepoID != "" && !slices.Contains(wsScope.Repositories, seat.RepoID) {
 			writeJSONError(w, http.StatusForbidden, "repository outside workspace")
 			return
@@ -524,7 +528,11 @@ func (s *Server) provisionSeat(w http.ResponseWriter, r *http.Request, wsScope *
 		return
 	}
 	if wsScope != nil {
-		s.addSeatToWorkspaceConfig(wsScope.ID, seat.SeatID)
+		if err := s.addSeatToWorkspaceConfig(wsScope.ID, seat.SeatID); err != nil {
+			_ = s.svc.RetireSeat(r.Context(), seat.SeatID, seat.Zone, "rollback seat after workspace config save failure")
+			writeJSONError(w, http.StatusInternalServerError, "could not persist seat into workspace configuration: "+err.Error())
+			return
+		}
 	}
 	_, _, _ = s.svc.SyncTeamRolesFromSeats(r.Context(), seat.Zone)
 	s.broadcastSSE(zone.Secure)

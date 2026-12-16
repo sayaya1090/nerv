@@ -206,8 +206,11 @@ func TestWorkspaceSeatsAgentsAndUsageScoping(t *testing.T) {
 	call(operatorTok, "POST", "/api/seats", `{"seat_id":"op-new","archetype_id":"backend-dev","zone":"secure","repo_id":"repo-a"}`, 403)
 	call(operatorTok, "DELETE", "/api/seats/exclusive-a?zone=secure", "", 403)
 
-	// 4. Admin permissions: create seat (auto-enrolled in ws-a), switch within ws-a repos, block shared delete, allow exclusive delete.
+	// 4. Admin permissions: create seat (auto-enrolled in ws-a), block folder bypass, switch within ws-a repos, block shared mutation/delete, allow exclusive delete.
 	call(adminTok, "POST", "/api/seats", `{"seat_id":"bad-repo-seat","archetype_id":"backend-dev","zone":"secure","repo_id":"repo-b","delegate":"codex","endpoint_profile":"local-gw","model":"m1","allowed_namespaces":["services/a/**"]}`, 403)
+	// P1: workspace admin cannot bypass repository scoping via host folder or dedicated folder.
+	call(adminTok, "POST", "/api/seats", `{"seat_id":"folder-bypass","archetype_id":"backend-dev","zone":"secure","folder":"`+repoB+`","delegate":"codex","endpoint_profile":"local-gw","model":"m1","allowed_namespaces":["services/a/**"]}`, 403)
+	call(adminTok, "POST", "/api/seats", `{"seat_id":"dedicated-bypass","archetype_id":"backend-dev","zone":"secure","folder":"","delegate":"codex","endpoint_profile":"local-gw","model":"m1","allowed_namespaces":["services/a/**"]}`, 403)
 	call(adminTok, "POST", "/api/seats", `{"seat_id":"ws-a-new","archetype_id":"backend-dev","zone":"secure","repo_id":"repo-a","delegate":"codex","endpoint_profile":"local-gw","model":"m1","allowed_namespaces":["services/a/**"]}`, 201)
 
 	// Newly created seat must be automatically enrolled in ws-a.
@@ -216,10 +219,14 @@ func TestWorkspaceSeatsAgentsAndUsageScoping(t *testing.T) {
 		t.Fatalf("expected newly created seat ws-a-new to be enrolled in ws-a, got %+v", wsAfterCreate.Seats)
 	}
 	call(adminTok, "POST", "/api/seats/ws-a-new/switch", `{"zone":"secure","new_repo_id":"repo-b"}`, 403)
-	call(adminTok, "POST", "/api/seats/ws-a-new/switch", `{"zone":"secure","new_instructions":"updated by ws admin"}`, 200)
+	call(adminTok, "POST", "/api/seats/ws-a-new/switch", `{"zone":"secure","new_folder":"`+repoB+`"}`, 403)
+	call(adminTok, "POST", "/api/seats/ws-a-new/switch", `{"zone":"secure","new_folder":""}`, 403)
+	call(adminTok, "POST", "/api/seats/ws-a-new/switch", `{"zone":"secure","new_repo_id":"repo-a","new_folder":"","new_instructions":"updated by ws admin"}`, 200)
 	call(adminTok, "POST", "/api/seats/exclusive-b/switch", `{"zone":"secure","new_instructions":"cross-ws"}`, 404)
 
-	// Shared seat deletion MUST be blocked with 409 Conflict.
+	// P1: Shared seat mutation (switch, dossier prune) and deletion MUST all be blocked with 409 Conflict.
+	call(adminTok, "POST", "/api/seats/shared-seat/switch", `{"zone":"secure","new_instructions":"hijack shared seat"}`, 409)
+	call(adminTok, "DELETE", "/api/seats/shared-seat/dossier/any-entry?zone=secure", "", 409)
 	call(adminTok, "DELETE", "/api/seats/shared-seat?zone=secure", "", 409)
 	// Exclusive seat deletion succeeds and removes seat from ws-a.
 	call(adminTok, "DELETE", "/api/seats/ws-a-new?zone=secure", "", 200)
@@ -227,6 +234,18 @@ func TestWorkspaceSeatsAgentsAndUsageScoping(t *testing.T) {
 	if slices.Contains(wsAfterDelete.Seats, "ws-a-new") {
 		t.Fatalf("expected deleted seat ws-a-new to be removed from ws-a, got %+v", wsAfterDelete.Seats)
 	}
+
+	// P2: Config persistence failure during workspace seat creation returns 500 and rolls back seat.
+	s.configPath = t.TempDir() // directory path cannot be loaded/saved as nerv.toml
+	call(adminTok, "POST", "/api/seats", `{"seat_id":"ws-a-rollback","archetype_id":"backend-dev","zone":"secure","repo_id":"repo-a","delegate":"codex","endpoint_profile":"local-gw","model":"m1","allowed_namespaces":["services/a/**"]}`, 500)
+	seatsAfterFail, err := svc.ListSeats(ctx, zone.Secure)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, leaked := seatsAfterFail["ws-a-rollback"]; leaked {
+		t.Fatal("expected seat ws-a-rollback to be rolled back after workspace config save failure")
+	}
+	s.configPath = ""
 
 	// 5. Workspace /api/agents isolation & role flags.
 	agentsViewerBody := call(viewerTok, "GET", "/api/agents?zone=secure", "", 200)

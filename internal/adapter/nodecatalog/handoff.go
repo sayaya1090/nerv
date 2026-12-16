@@ -207,6 +207,9 @@ func writeReceipt(w http.ResponseWriter, j Handoff) {
 	if time.Now().After(j.Expires) && res.Status != "returned" && res.Status != "rejected" {
 		res = Receipt{Status: "expired"}
 	}
+	if res.Status != "returned" {
+		res.Result = ""
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(res)
@@ -572,12 +575,10 @@ func (c *Catalog) pushReplyAsync(p Peer, j Handoff) {
 		Result:  j.Result,
 		Failed:  j.Status != "returned",
 	}
-	if reply.Failed && strings.TrimSpace(reply.Result) == "" {
-		if strings.TrimSpace(j.Draft) != "" {
-			reply.Result = "Remote handoff: " + j.Status + " (" + strings.TrimSpace(j.Draft) + ")"
-		} else {
-			reply.Result = "Remote handoff: " + j.Status
-		}
+	// Never expose unapproved drafts or internal execution error strings to remote peers
+	// when a handoff is rejected, failed, or otherwise not explicitly returned.
+	if reply.Failed {
+		reply.Result = "Remote handoff: " + j.Status
 	}
 	payload, err := json.Marshal(reply)
 	if err != nil {
