@@ -2,9 +2,11 @@ package cell_test
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sync"
 	"testing"
 
 	"github.com/sayaya1090/nerv/internal/adapter/cell"
@@ -113,5 +115,74 @@ func TestRepoLocalCellsRootPlacesOpenCellsOutsideGitRepo(t *testing.T) {
 			}
 			cur = parent
 		}
+	}
+}
+
+func TestGitWorktreeProvider_ConcurrentCreateCommitCleanup(t *testing.T) {
+	ctx := context.Background()
+	repo := t.TempDir()
+	for _, args := range [][]string{
+		{"init", "-b", "main"},
+		{"config", "user.name", "Test"},
+		{"config", "user.email", "test@local.invalid"},
+	} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = repo
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v (%s)", args, err, string(out))
+		}
+	}
+	if err := os.WriteFile(filepath.Join(repo, "README.md"), []byte("init\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"add", "-A"}, {"commit", "-m", "init"}} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = repo
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v (%s)", args, err, string(out))
+		}
+	}
+
+	prov, err := cell.NewGitWorktreeProvider(repo, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const workers = 8
+	const rounds = 2
+	errCh := make(chan error, workers*rounds)
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for w := 0; w < workers; w++ {
+		go func(workerID int) {
+			defer wg.Done()
+			for r := 0; r < rounds; r++ {
+				wc, cErr := prov.CreateWorkCell(ctx, fmt.Sprintf("CASE-CONC-%d", workerID), fmt.Sprintf("t%d", r), zone.Secure, "main")
+				if cErr != nil {
+					errCh <- fmt.Errorf("worker %d round %d CreateWorkCell: %w", workerID, r, cErr)
+					return
+				}
+				if wErr := os.WriteFile(filepath.Join(wc.Path, fmt.Sprintf("w%d_r%d.txt", workerID, r)), []byte("ok\n"), 0o600); wErr != nil {
+					_ = prov.Cleanup(ctx, wc)
+					errCh <- fmt.Errorf("worker %d round %d write: %w", workerID, r, wErr)
+					return
+				}
+				wc, changed, cmErr := prov.CommitWorkCell(ctx, wc, fmt.Sprintf("worker %d round %d", workerID, r))
+				if cmErr != nil || !changed {
+					_ = prov.Cleanup(ctx, wc)
+					errCh <- fmt.Errorf("worker %d round %d CommitWorkCell: changed=%v err=%w", workerID, r, changed, cmErr)
+					return
+				}
+				if clErr := prov.Cleanup(ctx, wc); clErr != nil {
+					errCh <- fmt.Errorf("worker %d round %d Cleanup: %w", workerID, r, clErr)
+					return
+				}
+			}
+		}(w)
+	}
+	wg.Wait()
+	close(errCh)
+	for e := range errCh {
+		t.Fatal(e)
 	}
 }
