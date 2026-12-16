@@ -1345,7 +1345,7 @@ func TestWebReleaseDeployRollbackAndConsultOnlySurfaceGuard(t *testing.T) {
 		t.Fatal(err)
 	}
 	rAsk2.Body.Close()
-	if want := "[콘솔 맥락]\n현재 화면: 케이스 (/cases)\n\n[사용자 요청]\n별도 세션 아키텍처 점검 질문"; dockTurn.Question != want {
+	if want := "[콘솔 맥락]\n현재 화면: 케이스 (/cases)\n[현재 권한] 모드: consult(읽기 전용) | 작업트리 쓰기: 불가 | 보호 경로 쓰기: 불가 (이 턴의 최신 기준)\n\n[사용자 요청]\n별도 세션 아키텍처 점검 질문"; dockTurn.Question != want {
 		t.Fatalf("unexpected dock question: %q", dockTurn.Question)
 	}
 	if rAsk1.StatusCode != http.StatusOK || rAsk2.StatusCode != http.StatusOK {

@@ -182,6 +182,8 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 		} else if steering == "" {
 			break
 		}
+		permHeader := s.formatCaseTurnPermissionHeader(ctx, c, "plan", false)
+		message = permHeader + "\n\n" + message
 		runID = nextID
 		out, err = s.runInvestigationTurn(ctx, req, c, seat, sessID, runID, workCell, seatEP, del, message)
 		if err != nil {
