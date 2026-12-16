@@ -89,27 +89,31 @@ func TestSeatFolderBinding(t *testing.T) {
 			if tc.root != "" {
 				if tc.id == "linked" {
 					// A seat can name a directory that does not exist at the target revision.
-					if _, err := group.tool(ctx, "open_worktree", nil); err == nil {
-						t.Fatal("opened missing start directory")
+					if _, err := group.tool(ctx, "get_assignment", nil); err == nil {
+						t.Fatal("resolved missing start directory")
 					}
 				} else {
-					for _, name := range []string{"open_worktree", "open_worktree", "close_worktree", "close_worktree"} {
-						if _, err := group.tool(ctx, name, nil); err != nil {
-							t.Fatal(err)
-						}
+					raw, err := group.tool(ctx, "get_assignment", nil)
+					if err != nil {
+						t.Fatal(err)
 					}
-					if group.closedTreeHash == "" {
-						t.Fatal("close did not seal workspace")
-					}
-					if _, err := group.tool(ctx, "open_worktree", nil); err != nil || group.closedTreeHash != "" {
-						t.Fatal("reopen failed", err)
+					res, _ := raw.(map[string]any)
+					if res["worktree"] != wc.Path || res["branch"] != wc.Branch || res["workdir"] != wc.Path {
+						t.Fatalf("unexpected get_assignment worktree info: %+v", res)
 					}
 					if err := os.WriteFile(filepath.Join(wc.Path, "pending.txt"), []byte("draft"), 0600); err != nil {
 						t.Fatal(err)
 					}
 				}
-			} else if _, err := group.tool(ctx, "open_worktree", nil); err == nil {
-				t.Fatal("opened a non-repository")
+			} else {
+				raw, err := group.tool(ctx, "get_assignment", nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				res, _ := raw.(map[string]any)
+				if _, hasWT := res["worktree"]; hasWT {
+					t.Fatalf("non-repository assignment should not expose worktree: %+v", res)
+				}
 			}
 			release()
 			if tc.id == "unregistered" {
@@ -135,60 +139,5 @@ func TestSeatFolderBinding(t *testing.T) {
 	}
 	if _, err := svc.InspectSeatFolder(ctx, filepath.Join(plain, "missing")); err == nil {
 		t.Fatal("missing path accepted")
-	}
-}
-
-func TestWorktreeSealHashIgnoresGitIgnoredBuildArtifacts(t *testing.T) {
-	ctx := t.Context()
-	repo := t.TempDir()
-	run := func(args ...string) {
-		t.Helper()
-		cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v (%s)", args, err, string(out))
-		}
-	}
-	run("init", "-b", "main")
-	run("config", "user.name", "Test")
-	run("config", "user.email", "test@local.invalid")
-	if err := os.WriteFile(filepath.Join(repo, ".gitignore"), []byte("build/\n.gradle/\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(repo, "app.txt"), []byte("v1\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	run("add", ".gitignore", "app.txt")
-	run("commit", "-m", "init")
-
-	svc := NewService(nil, nil)
-	h1, err := svc.worktreeSealHash(ctx, repo)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Background Gradle daemon log under .gitignore-d build/ must NOT invalidate the seal.
-	daemonLog := filepath.Join(repo, "build", "check", "gradle", "daemon.out.log")
-	if err := os.MkdirAll(filepath.Dir(daemonLog), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(daemonLog, []byte("daemon flushed\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	h2, err := svc.worktreeSealHash(ctx, repo)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if h1 != h2 {
-		t.Fatalf("git-ignored build artifact mutated worktreeSealHash: %s != %s", h1, h2)
-	}
-	// Modifying a tracked file MUST invalidate the seal.
-	if err := os.WriteFile(filepath.Join(repo, "app.txt"), []byte("v2\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	h3, err := svc.worktreeSealHash(ctx, repo)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if h3 == h1 {
-		t.Fatal("tracked file edit did not change worktreeSealHash")
 	}
 }

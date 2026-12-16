@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -98,7 +99,7 @@ func (p *autoPRCellProvider) PushWorkBranch(context.Context, port.Cell, string, 
 	return nil
 }
 
-func TestSolveCaseAutonomously_JudgeReceivesWorktreeClosedAndAutoPRContext(t *testing.T) {
+func TestSolveCaseAutonomously_JudgeReceivesAutoPRContextAndHarnessWorktree(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()
 	repo := initTempGitRepo(t, root)
@@ -136,16 +137,18 @@ func TestSolveCaseAutonomously_JudgeReceivesWorktreeClosedAndAutoPRContext(t *te
 			if peerTool == nil {
 				t.Fatalf("expected peer tool dispatcher in context")
 			}
-			if _, err := peerTool(callCtx, "open_worktree", json.RawMessage(`{}`)); err != nil {
+			rawAssign, err := peerTool(callCtx, "get_assignment", json.RawMessage(`{}`))
+			if err != nil {
 				return port.RunOutput{}, err
+			}
+			assignMap, _ := rawAssign.(map[string]any)
+			if strings.TrimSpace(fmt.Sprint(assignMap["worktree"])) == "" || strings.TrimSpace(fmt.Sprint(assignMap["branch"])) == "" {
+				return port.RunOutput{}, fmt.Errorf("expected get_assignment to include worktree and branch, got %+v", assignMap)
 			}
 			if err := os.WriteFile(filepath.Join(req.CellPath, "README.md"), []byte("updated\n"), 0o644); err != nil {
 				return port.RunOutput{}, err
 			}
-			if _, err := peerTool(callCtx, "close_worktree", json.RawMessage(`{}`)); err != nil {
-				return port.RunOutput{}, err
-			}
-			return port.RunOutput{Text: "수정 및 close_worktree 마감 완료"}, nil
+			return port.RunOutput{Text: "수정 및 검증 완료"}, nil
 		},
 	}
 
@@ -184,14 +187,14 @@ func TestSolveCaseAutonomously_JudgeReceivesWorktreeClosedAndAutoPRContext(t *te
 	if len(judge.evidences) != 1 {
 		t.Fatalf("expected 1 completion judge call, got %d", len(judge.evidences))
 	}
-	if closed, _ := judge.evidences[0]["worktree_closed"].(bool); !closed {
-		t.Fatalf("expected worktree_closed=true in judge evidence, got %+v", judge.evidences[0])
+	if _, hasLegacy := judge.evidences[0]["worktree_closed"]; hasLegacy {
+		t.Fatalf("did not expect legacy worktree_closed in judge evidence, got %+v", judge.evidences[0])
 	}
 	if autoPR, _ := judge.evidences[0]["auto_pr"].(bool); !autoPR {
 		t.Fatalf("expected auto_pr=true in judge evidence, got %+v", judge.evidences[0])
 	}
-	if !strings.Contains(judge.instructions[0], "auto_pr") || !strings.Contains(judge.instructions[0], "worktree_closed") {
-		t.Fatalf("expected judge instruction to document auto_pr and worktree_closed guards, got: %s", judge.instructions[0])
+	if !strings.Contains(judge.instructions[0], "auto_pr") || !strings.Contains(judge.instructions[0], "automatically manages") {
+		t.Fatalf("expected judge instruction to document auto_pr and harness-managed worktree, got: %s", judge.instructions[0])
 	}
 }
 

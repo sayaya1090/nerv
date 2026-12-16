@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -38,7 +39,7 @@ func TestNervOnboardingInjectedOncePerSessionRolloverAndRevisionBump(t *testing.
 
 	// 1. First turn for a newly joined seat MUST inject the NERV onboarding briefing.
 	got1, mark1 := svc.nervOnboardingForTurn(seat, sessID, false)
-	if !strings.Contains(got1, "[NERV 시스템 작업 프로토콜 온보딩 - rev 1]") {
+	if !strings.Contains(got1, fmt.Sprintf("[NERV 시스템 작업 프로토콜 온보딩 - rev %d]", nervOnboardingProtocolRevision)) {
 		t.Fatalf("turn 1: expected onboarding header, got %q", got1)
 	}
 	for _, want := range []string{
@@ -46,10 +47,8 @@ func TestNervOnboardingInjectedOncePerSessionRolloverAndRevisionBump(t *testing.
 		"seat_instructions",
 		"get_assignment",
 		"list_todos",
-		"open_worktree",
 		"update_todos",
 		"submit_result",
-		"close_worktree",
 		"git push",
 		"gh pr create",
 		"ask_operator",
@@ -98,7 +97,7 @@ func TestNervOnboardingInjectedOncePerSessionRolloverAndRevisionBump(t *testing.
 	// 4. Protocol revision bump MUST re-inject once, then skip again on the next turn.
 	nextRev := nervOnboardingProtocolRevision + 1
 	got3, mark3 := svc.nervOnboardingForTurnWithRev(seat, sessID, false, nextRev)
-	if !strings.Contains(got3, "[NERV 시스템 작업 프로토콜 온보딩 - rev 2]") {
+	if !strings.Contains(got3, fmt.Sprintf("[NERV 시스템 작업 프로토콜 온보딩 - rev %d]", nextRev)) {
 		t.Fatalf("turn 3 (rev bump): expected updated onboarding briefing, got %q", got3)
 	}
 	mark3()
@@ -110,7 +109,7 @@ func TestNervOnboardingInjectedOncePerSessionRolloverAndRevisionBump(t *testing.
 
 	// 5. Fresh session rollover (resetFresh=true) MUST re-inject onboarding even when receipt matches.
 	got5, _ := svc.nervOnboardingForTurnWithRev(seat, sessID, true, nextRev)
-	if !strings.Contains(got5, "[NERV 시스템 작업 프로토콜 온보딩 - rev 2]") {
+	if !strings.Contains(got5, fmt.Sprintf("[NERV 시스템 작업 프로토콜 온보딩 - rev %d]", nextRev)) {
 		t.Fatalf("turn 5 (resetFresh): expected onboarding re-injected on session rollover, got %q", got5)
 	}
 }
@@ -135,7 +134,7 @@ func TestEvaluateCompletionEnforcesNervWorkProtocolGuidance(t *testing.T) {
 		"edited file",
 		[]CaseStep{{StepID: "t1", Title: "verify", Status: "pending"}},
 		true,
-		completionWorkflowContext{WorktreeClosed: false, AutoPREnabled: true},
+		completionWorkflowContext{AutoPREnabled: true},
 	)
 	if err != nil {
 		t.Fatalf("evaluateCompletion: %v", err)
@@ -143,7 +142,7 @@ func TestEvaluateCompletionEnforcesNervWorkProtocolGuidance(t *testing.T) {
 	if out.Verdict != "incomplete" {
 		t.Fatalf("verdict = %q, want incomplete", out.Verdict)
 	}
-	for _, want := range []string{"close_worktree", "ask_operator", "pending/in_progress"} {
+	for _, want := range []string{"automatically manages", "ask_operator", "pending/in_progress"} {
 		if !strings.Contains(j.lastInstruction, want) {
 			t.Fatalf("expected judge instruction to include %q, got:\n%s", want, j.lastInstruction)
 		}
@@ -236,7 +235,7 @@ func TestNervOnboardingAskSeatDockInjectedOnceAndRetriesOnError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AskSeatFromDock turn 1 returned unexpected error: %v", err)
 	}
-	if len(del.prompts) != 1 || !strings.Contains(del.prompts[0], "[NERV 시스템 작업 프로토콜 온보딩 - rev 1]") {
+	if len(del.prompts) != 1 || !strings.Contains(del.prompts[0], fmt.Sprintf("[NERV 시스템 작업 프로토콜 온보딩 - rev %d]", nervOnboardingProtocolRevision)) {
 		t.Fatalf("turn 1: expected onboarding briefing in dock prompt, got %v", del.prompts)
 	}
 	if _, ok := svc.SeatOnboardingStatus(seat, sessID); ok {
@@ -251,10 +250,10 @@ func TestNervOnboardingAskSeatDockInjectedOnceAndRetriesOnError(t *testing.T) {
 	if inq2.Source != "delegate_consult" {
 		t.Fatalf("turn 2 source = %q, want delegate_consult (err=%q)", inq2.Source, inq2.Error)
 	}
-	if len(del.prompts) != 2 || !strings.Contains(del.prompts[1], "[NERV 시스템 작업 프로토콜 온보딩 - rev 1]") {
+	if len(del.prompts) != 2 || !strings.Contains(del.prompts[1], fmt.Sprintf("[NERV 시스템 작업 프로토콜 온보딩 - rev %d]", nervOnboardingProtocolRevision)) {
 		t.Fatalf("turn 2: expected onboarding briefing on retry, got %q", del.prompts[1])
 	}
-	if strings.Index(del.prompts[1], "[NERV 시스템 작업 프로토콜 온보딩 - rev 1]") > strings.Index(del.prompts[1], seat.Instructions) {
+	if strings.Index(del.prompts[1], fmt.Sprintf("[NERV 시스템 작업 프로토콜 온보딩 - rev %d]", nervOnboardingProtocolRevision)) > strings.Index(del.prompts[1], seat.Instructions) {
 		t.Fatalf("turn 2: expected onboarding briefing before seat instructions")
 	}
 	if _, ok := svc.SeatOnboardingStatus(seat, sessID); !ok {
@@ -266,7 +265,7 @@ func TestNervOnboardingAskSeatDockInjectedOnceAndRetriesOnError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AskSeatFromDock turn 3: %v", err)
 	}
-	if len(del.prompts) != 3 || strings.Contains(del.prompts[2], "[NERV 시스템 작업 프로토콜 온보딩 - rev 1]") {
+	if len(del.prompts) != 3 || strings.Contains(del.prompts[2], fmt.Sprintf("[NERV 시스템 작업 프로토콜 온보딩 - rev %d]", nervOnboardingProtocolRevision)) {
 		t.Fatalf("turn 3: expected onboarding skipped on subsequent dock turn, got %q", del.prompts[2])
 	}
 
@@ -337,7 +336,7 @@ func TestNervOnboardingAskDecisionOwnerInjectedOnce(t *testing.T) {
 	if inq1.Source != "delegate_consult" {
 		t.Fatalf("turn 1 source = %q, want delegate_consult (err=%q)", inq1.Source, inq1.Error)
 	}
-	if len(del.prompts) != 1 || !strings.Contains(del.prompts[0], "[NERV 시스템 작업 프로토콜 온보딩 - rev 1]") {
+	if len(del.prompts) != 1 || !strings.Contains(del.prompts[0], fmt.Sprintf("[NERV 시스템 작업 프로토콜 온보딩 - rev %d]", nervOnboardingProtocolRevision)) {
 		t.Fatalf("turn 1: expected onboarding in decision inquiry prompt, got %v", del.prompts)
 	}
 
@@ -346,7 +345,7 @@ func TestNervOnboardingAskDecisionOwnerInjectedOnce(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AskDecisionOwnerInSession turn 2: %v", err)
 	}
-	if len(del.prompts) != 2 || strings.Contains(del.prompts[1], "[NERV 시스템 작업 프로토콜 온보딩 - rev 1]") {
+	if len(del.prompts) != 2 || strings.Contains(del.prompts[1], fmt.Sprintf("[NERV 시스템 작업 프로토콜 온보딩 - rev %d]", nervOnboardingProtocolRevision)) {
 		t.Fatalf("turn 2: expected onboarding skipped on subsequent decision inquiry, got %q", del.prompts[1])
 	}
 }
@@ -378,7 +377,7 @@ func TestNervOnboardingPeerWorkInjectedOnce(t *testing.T) {
 	if _, err := svc.withCasePeers(context.Background(), c, seat, sessID, "step-1", "run-1", cell, "do peer work", call); err != nil {
 		t.Fatalf("withCasePeers turn 1: %v", err)
 	}
-	if len(prompts) != 1 || !strings.Contains(prompts[0], "[NERV 시스템 작업 프로토콜 온보딩 - rev 1]") {
+	if len(prompts) != 1 || !strings.Contains(prompts[0], fmt.Sprintf("[NERV 시스템 작업 프로토콜 온보딩 - rev %d]", nervOnboardingProtocolRevision)) {
 		t.Fatalf("turn 1: expected onboarding in peer work prompt, got %v", prompts)
 	}
 
@@ -386,7 +385,7 @@ func TestNervOnboardingPeerWorkInjectedOnce(t *testing.T) {
 	if _, err := svc.withCasePeers(context.Background(), c, seat, sessID, "step-2", "run-2", cell, "follow-up peer work", call); err != nil {
 		t.Fatalf("withCasePeers turn 2: %v", err)
 	}
-	if len(prompts) != 2 || strings.Contains(prompts[1], "[NERV 시스템 작업 프로토콜 온보딩 - rev 1]") {
+	if len(prompts) != 2 || strings.Contains(prompts[1], fmt.Sprintf("[NERV 시스템 작업 프로토콜 온보딩 - rev %d]", nervOnboardingProtocolRevision)) {
 		t.Fatalf("turn 2: expected onboarding skipped on subsequent peer turn, got %q", prompts[1])
 	}
 }

@@ -44,7 +44,7 @@ func formatNERVAgentOnboardingWithRev(st archetype.Seat, rev int) string {
 당신(%s)은 NERV 오케스트레이션 시스템 위에서 작업하는 에이전트입니다. 임의로 절차를 건너뛰거나 작업을 종결하지 말고 아래 규칙을 먼저 숙지한 뒤 진행하세요.
 1. 사전 확인: 필요 시 nerv MCP의 nerv_system_guide(아키텍처·화면·워크플로우 정본), seat_instructions(좌석 지침·운영자 교정), get_assignment, list_todos로 배정과 규칙을 먼저 확인하세요.
 2. 케이스 작업 라이프사이클:
-   - Git 작업트리의 생성·커밋·마감·정리는 NERV 하네스가 자동으로 관리합니다. 할당된 작업트리 경로(`workdir`·`worktree`·`branch`·`base`)는 `get_assignment`로 확인하고 그 경로에서만 수정·테스트하세요.
+   - Git 작업트리의 생성·커밋·마감·정리는 NERV 하네스가 자동으로 관리합니다. 할당된 작업트리 경로(workdir·worktree·branch·base)는 get_assignment로 확인하고 그 경로에서만 수정·테스트하세요.
    - 진행 단계는 update_todos로 갱신하고, 완료 보고 및 검증 증적은 submit_result로 기록하세요.
    - 수정과 테스트 검증이 끝나면 그대로 완료 보고하세요. 이후 커밋·브랜치 푸시·PR 생성은 NERV 자동 PR 워크플로우가 처리하므로 에이전트가 직접 git push 또는 gh pr create를 실행하지 마세요.
 3. 임의 진행·임의 종결 금지:

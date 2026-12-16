@@ -49,12 +49,12 @@ func TestAuthenticatedConnectionFollowsActiveTurn(t *testing.T) {
 	initRes := request("initialize", 1)
 	instr, _ := initRes["instructions"].(string)
 	toolsRes := request("tools/list", 2)["tools"].([]any)
-	if initRes["serverInfo"] == nil || !strings.Contains(instr, "request_work") || !strings.Contains(strings.ToLower(instr), "handoff") || len(toolsRes) != 33 {
+	if initRes["serverInfo"] == nil || !strings.Contains(instr, "request_work") || !strings.Contains(strings.ToLower(instr), "handoff") || !strings.Contains(instr, "get_assignment") || len(toolsRes) != 31 {
 		t.Fatalf("missing discovery or handoff instructions: init=%+v tools=%d", initRes, len(toolsRes))
 	}
 	newTools := map[string]bool{
-		"open_worktree": false, "close_worktree": false, "get_assignment": false,
-		"list_handoffs": false, "ask_operator": false, "reply_operator": false, "request_protected_paths": false, "submit_result": false,
+		"get_assignment": false,
+		"list_handoffs":  false, "ask_operator": false, "reply_operator": false, "request_protected_paths": false, "submit_result": false,
 		"nerv_system_guide": false, "nerv_workspace_overview": false, "nerv_runtime_overview": false,
 		"nerv_case_overview": false, "nerv_release_overview": false, "nerv_hub_overview": false,
 		"nerv_release_update_plan": false, "nerv_release_update_milestone": false,
@@ -68,6 +68,9 @@ func TestAuthenticatedConnectionFollowsActiveTurn(t *testing.T) {
 	for _, rawTool := range toolsRes {
 		tm, _ := rawTool.(map[string]any)
 		name, _ := tm["name"].(string)
+		if strings.HasSuffix(name, "_worktree") {
+			t.Fatalf("removed worktree tool %q must not be exposed", name)
+		}
 		if _, expected := newTools[name]; expected {
 			newTools[name] = true
 		}
@@ -112,8 +115,8 @@ func TestAuthenticatedConnectionFollowsActiveTurn(t *testing.T) {
 
 func TestToolsList_IncludesHighRiskApprovalTools(t *testing.T) {
 	tools := toolsList()
-	if len(tools) != 33 {
-		t.Fatalf("expected 33 MCP tools, got %d", len(tools))
+	if len(tools) != 31 {
+		t.Fatalf("expected 31 MCP tools, got %d", len(tools))
 	}
 	want := map[string]bool{
 		"request_protected_paths":     false,

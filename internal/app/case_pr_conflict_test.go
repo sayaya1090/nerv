@@ -182,7 +182,7 @@ func TestResolveCasePRConflictAutoMergeAndConflictDelegation(t *testing.T) {
 	if len(res2.ConflictedFiles) != 1 || res2.ConflictedFiles[0] != "docs/ARCHITECTURE.md" {
 		t.Fatalf("unexpected ConflictedFiles: %v", res2.ConflictedFiles)
 	}
-	if !strings.Contains(res2.SolvePrompt, "docs/ARCHITECTURE.md") || !strings.Contains(res2.SolvePrompt, "close_worktree") {
-		t.Fatalf("expected SolvePrompt to mention conflicted file and close_worktree, got:\n%s", res2.SolvePrompt)
+	if !strings.Contains(res2.SolvePrompt, "docs/ARCHITECTURE.md") || !strings.Contains(res2.SolvePrompt, "get_assignment") {
+		t.Fatalf("expected SolvePrompt to mention conflicted file and get_assignment, got:\n%s", res2.SolvePrompt)
 	}
 }

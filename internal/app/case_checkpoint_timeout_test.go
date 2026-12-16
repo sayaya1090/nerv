@@ -40,12 +40,12 @@ func (d *timeoutThenReportDelegate) Verify(context.Context, port.VerifyRequest) 
 func (d *timeoutThenReportDelegate) Execute(ctx context.Context, req port.ExecuteRequest) (port.RunOutput, error) {
 	d.turns++
 	if d.turns == 1 {
-		// Turn 1: opens worktree, edits code, calls close_worktree, then hits case time budget exhaustion.
+		// Turn 1: inspects assignment path, edits code, then hits case time budget exhaustion.
 		peerTool := port.CasePeerTools(ctx)
 		if peerTool == nil {
 			return port.RunOutput{}, context.DeadlineExceeded
 		}
-		if _, err := peerTool(ctx, "open_worktree", json.RawMessage(`{}`)); err != nil {
+		if _, err := peerTool(ctx, "get_assignment", json.RawMessage(`{}`)); err != nil {
 			return port.RunOutput{}, err
 		}
 		if err := os.MkdirAll(filepath.Join(req.CellPath, "services"), 0o755); err != nil {
@@ -54,12 +54,9 @@ func (d *timeoutThenReportDelegate) Execute(ctx context.Context, req port.Execut
 		if err := os.WriteFile(filepath.Join(req.CellPath, "services", "case163.txt"), []byte("from-turn-1\n"), 0o644); err != nil {
 			return port.RunOutput{}, err
 		}
-		if _, err := peerTool(ctx, "close_worktree", json.RawMessage(`{}`)); err != nil {
-			return port.RunOutput{}, err
-		}
 		return port.RunOutput{}, errCaseTimeExhausted
 	}
-	// Turn 2 (resume): resident session remembers Turn 1 finished, outputs report only without editing or calling close_worktree again.
+	// Turn 2 (resume): resident session remembers Turn 1 finished, outputs report only without editing again.
 	return port.RunOutput{Text: "이전 턴에서 수정 및 검증을 마쳤습니다. 완료 보고드립니다."}, nil
 }
 
@@ -73,11 +70,6 @@ func (j *strictWorktreeJudge) Judge(_ context.Context, _ string, raw any) (port.
 		return port.Judgment{IDs: []string{"magi"}}, nil
 	}
 	j.calls = append(j.calls, evidence)
-	changed, _ := evidence["repository_change"].(bool)
-	closed, _ := evidence["worktree_closed"].(bool)
-	if changed && !closed {
-		return port.Judgment{Verdict: "incomplete", Reason: "close_worktree가 완료되지 않았습니다"}, nil
-	}
 	return port.Judgment{Verdict: "complete"}, nil
 }
 
@@ -150,7 +142,7 @@ func TestSolveCaseAutonomously_TimeExhaustedAfterCloseWorktreeCheckpointsAndInte
 		t.Fatalf("OpenCase: %v", err)
 	}
 
-	// Turn 1: edits file, calls close_worktree, then hits errCaseTimeExhausted.
+	// Turn 1: edits file, then hits errCaseTimeExhausted.
 	res1, err := svc.SolveCaseAutonomously(ctx, AutonomousSolveRequest{
 		CaseID:       caseID,
 		SeatID:       "magi",
@@ -164,13 +156,10 @@ func TestSolveCaseAutonomously_TimeExhaustedAfterCloseWorktreeCheckpointsAndInte
 		t.Fatalf("expected Turn 1 to pause at BlockedOnDecision, got %s", res1.ResultingHillState)
 	}
 
-	// Verify durable checkpoint was persisted with WorktreeClosed=true.
+	// Verify durable checkpoint was persisted with committed HEAD.
 	cp, _, readErr := svc.pendingCaseCheckpoint(ctx, caseID)
 	if readErr != nil || strings.TrimSpace(cp.Head) == "" {
 		t.Fatalf("expected unintegrated checkpoint after time exhaustion, got (%+v, %v)", cp, readErr)
-	}
-	if !cp.WorktreeClosed {
-		t.Fatalf("expected checkpoint to preserve WorktreeClosed=true from Turn 1, got %+v", cp)
 	}
 
 	// Operator extends time budget via decision card before Turn 2 resumes.
@@ -214,8 +203,8 @@ func TestSolveCaseAutonomously_TimeExhaustedAfterCloseWorktreeCheckpointsAndInte
 	if changed, _ := judge.calls[0]["repository_change"].(bool); !changed {
 		t.Fatalf("expected judge repository_change=true on Turn 2, got %+v", judge.calls[0])
 	}
-	if closed, _ := judge.calls[0]["worktree_closed"].(bool); !closed {
-		t.Fatalf("expected judge worktree_closed=true carried from Turn 1 checkpoint, got %+v", judge.calls[0])
+	if _, hasLegacy := judge.calls[0]["worktree_closed"]; hasLegacy {
+		t.Fatalf("did not expect legacy worktree_closed field in judge evidence, got %+v", judge.calls[0])
 	}
 
 	// Verify Turn 1's file actually landed on main and checkpoint was cleared.
