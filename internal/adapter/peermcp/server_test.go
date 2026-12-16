@@ -212,3 +212,68 @@ func TestToolsList_ReadOnlyHintAnnotations(t *testing.T) {
 		}
 	}
 }
+
+func TestInitializeInstructionsIncludesGlobalProtocol(t *testing.T) {
+	c1, c2 := net.Pipe()
+	defer c1.Close()
+	defer c2.Close()
+
+	var s Server
+	go s.serve(c2)
+
+	c1.SetDeadline(time.Now().Add(3 * time.Second))
+	enc, dec := json.NewEncoder(c1), json.NewDecoder(c1)
+	if err := enc.Encode(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      1,
+		"method":  "initialize",
+		"params":  map[string]any{"protocolVersion": "2025-11-25"},
+	}); err != nil {
+		t.Fatalf("encode initialize: %v", err)
+	}
+	var resp struct {
+		Result struct {
+			Instructions string `json:"instructions"`
+		} `json:"result"`
+	}
+	if err := dec.Decode(&resp); err != nil {
+		t.Fatalf("decode initialize: %v", err)
+	}
+	instr := resp.Result.Instructions
+	if instr != InitializeInstructions {
+		t.Fatalf("initialize instructions mismatch: got %q", instr)
+	}
+	if lines := strings.Split(strings.TrimSpace(instr), "\n"); len(lines) > 15 {
+		t.Fatalf("initialize instructions must stay concise (<= 15 lines for KV cache), got %d lines", len(lines))
+	}
+	for _, want := range []string{
+		"get_assignment",
+		"seat_instructions",
+		"list_todos",
+		"nerv_system_guide",
+		"update_todos",
+		"submit_result",
+		"git push",
+		"gh pr create",
+		"ask_operator",
+		"request_protected_paths",
+		"nerv_release_request_deploy",
+		"nerv_release_request_waive",
+		"nerv_hub_request_declassify",
+		"nerv_hub_publish_artifact",
+		"nerv_ui_guide",
+		"reply_operator",
+		"team_roles",
+		"list_peers",
+		"request_work",
+	} {
+		if !strings.Contains(instr, want) {
+			t.Errorf("initialize instructions missing required protocol reference %q", want)
+		}
+	}
+	for _, forbidden := range []string{"open_worktree", "close_worktree"} {
+		if strings.Contains(instr, forbidden) {
+			t.Errorf("initialize instructions must not reference removed tool %q", forbidden)
+		}
+	}
+}

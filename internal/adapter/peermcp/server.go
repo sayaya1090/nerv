@@ -359,6 +359,16 @@ func toolsList() []any {
 		},
 	}
 }
+// InitializeInstructions is returned in the MCP `initialize` response so MCP clients
+// (MAGI, Claude Code, AGY, Codex, OpenCode) pin the global NERV working protocol in
+// their fixed system prompt where it survives context compaction and stays KV-cache friendly.
+const InitializeInstructions = `NERV Agent Working Protocol:
+1. Context & discovery: Use nerv MCP tools (get_assignment, seat_instructions, list_todos, nerv_system_guide with toc_only/section for docs) before acting.
+2. Worktree & Git lifecycle: NERV automatically manages Git worktrees (open, commit, integrate, cleanup, push, PR). Read your assigned worktree/workdir/branch/base via get_assignment, edit and test only there, and never run git push or gh pr create directly.
+3. Progress & evidence: Track steps with update_todos and record reports/verification evidence with submit_result.
+4. No silent guessing or bypassing: When requirements are ambiguous or blocked, ask the operator via ask_operator with 2-3 concrete options. For high-risk actions (protected paths like .github/workflows or nerv.toml, prod deploy, milestone waive, declassification), request inbox approval via request_protected_paths, nerv_release_request_deploy, nerv_release_request_waive, or nerv_hub_request_declassify.
+5. Deliverables, UI & handoffs: Publish persistent docs/reports via nerv_hub_publish_artifact; guide console views/forms with nerv_ui_guide without auto-submitting; answer mid-turn operator dock messages via reply_operator without stopping work; discover teammates via team_roles/list_peers and delegate handoffs via request_work.`
+
 func (s *Server) serve(c io.ReadWriter) {
 	lines := bufio.NewScanner(c)
 	lines.Buffer(make([]byte, 4096), 1<<20)
@@ -385,7 +395,7 @@ func (s *Server) serve(c io.ReadWriter) {
 				"protocolVersion": version,
 				"capabilities":    map[string]any{"tools": map[string]any{}},
 				"serverInfo":      map[string]string{"name": "nerv", "version": "1"},
-				"instructions": "NERV exposes console data, UI guidance and scoped release operations. NERV automatically manages Git worktrees (open, commit, integrate and cleanup); read your assigned workspace path with get_assignment. For a peer handoff, discover teammates with team_roles/list_peers and delegate with request_work.",
+				"instructions":    InitializeInstructions,
 			}
 		case "ping":
 			result = map[string]any{}

@@ -57,15 +57,31 @@ func formatNERVAgentOnboardingWithRev(st archetype.Seat, rev int) string {
    - 다른 에이전트 담당 업무나 교차 검증이 필요하면 list_peers로 대상을 확인한 뒤 request_work로 핸드오프하세요.`, rev, seatLabel)
 }
 
-// nervOnboardingForTurn returns the NERV working protocol onboarding briefing when
-// it has not yet been delivered to the persisted native session (or when resetFresh
-// is true, or when the protocol revision/content has changed).
+// harnessUsesMCPInstructions reports whether the seat's delegate harness attaches
+// the NERV peer MCP server and pins MCP `initialize` `instructions` into its fixed
+// system prompt (making first-turn user-prompt onboarding unnecessary).
+func harnessUsesMCPInstructions(delegate string) bool {
+	switch strings.ToLower(strings.TrimSpace(delegate)) {
+	case "magi", "claude", "agy", "codex", "opencode":
+		return true
+	default:
+		return false
+	}
+}
+
+// nervOnboardingForTurn returns the fallback NERV working protocol onboarding briefing
+// for non-MCP harnesses that do not receive MCP `initialize` `instructions`.
+// MCP-attached harnesses (magi, claude, agy, codex, opencode) receive the protocol via
+// peermcp's fixed system-prompt instructions, so this returns "" for them.
 // Callers must invoke markDelivered() only after the delegate turn completes cleanly.
 func (s *Service) nervOnboardingForTurn(st archetype.Seat, sessionID string, resetFresh bool) (string, func()) {
 	return s.nervOnboardingForTurnWithRev(st, sessionID, resetFresh, nervOnboardingProtocolRevision)
 }
 
 func (s *Service) nervOnboardingForTurnWithRev(st archetype.Seat, sessionID string, resetFresh bool, rev int) (string, func()) {
+	if harnessUsesMCPInstructions(st.Delegate) {
+		return "", func() {}
+	}
 	briefing := strings.TrimSpace(formatNERVAgentOnboardingWithRev(st, rev))
 	if briefing == "" {
 		return "", func() {}
