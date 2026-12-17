@@ -84,6 +84,36 @@ func readPersistedNativeSessionIDForCwd(sessionHome, harness, cwd string) string
 	return id
 }
 
+// peekNativeSessionIDForCwd resolves the resumable native session ID without mutating or deleting
+// any session files on disk. Used before acquiring the exclusive worker lock / retiring a live
+// resident worker so stale copies are never unlinked while an active daemon is still writing.
+func peekNativeSessionIDForCwd(sessionHome, harness, cwd string) (string, error) {
+	binding, err := loadNativeSessionBinding(sessionHome, harness)
+	if err != nil || binding.NativeSessionID == "" {
+		return "", err
+	}
+	if harness != "magi" {
+		return prepareSessionHomeForCwd(sessionHome, harness, cwd)
+	}
+	targetCwd := evalOrAbs(cwd)
+	if targetCwd == "" {
+		return binding.NativeSessionID, nil
+	}
+	boundCwd := evalOrAbs(binding.Cwd)
+	cwdChanged := boundCwd != "" && boundCwd != targetCwd
+	candidates := collectMagiSessionCandidates(sessionHome, binding.NativeSessionID, boundCwd, targetCwd)
+	if len(candidates) == 0 {
+		if cwdChanged {
+			return "", nil
+		}
+		return binding.NativeSessionID, nil
+	}
+	if pickNewestMagiSessionFile(candidates) == "" {
+		return "", fmt.Errorf("magi session %q has no valid session.created header across %d file(s)", binding.NativeSessionID, len(candidates))
+	}
+	return binding.NativeSessionID, nil
+}
+
 func syncClaudeSessionHomeForCwd(sessionHome, nativeID, boundCwd, targetCwd string, cwdChanged bool) string {
 	projRoot := filepath.Join(sessionHome, ".claude", "projects")
 	primaryEnc := encodeClaudeWorkdirHyphen(targetCwd)
@@ -147,7 +177,7 @@ func findClaudeSessionSource(projRoot, nativeID, boundCwd, primaryDst, altDst st
 	return pickNewestRegularFile(matches, primaryDst, altDst)
 }
 
-func syncMagiSessionHomeForCwd(sessionHome, nativeID, boundCwd, targetCwd string, cwdChanged bool) (string, error) {
+func collectMagiSessionCandidates(sessionHome, nativeID, boundCwd, targetCwd string) []string {
 	magiRoot := filepath.Join(sessionHome, ".magi-data")
 	projRoot := filepath.Join(magiRoot, "projects")
 	dst := filepath.Join(projRoot, encodeSessionWorkdirHyphen(targetCwd), nativeID+".jsonl")
@@ -170,7 +200,16 @@ func syncMagiSessionHomeForCwd(sessionHome, nativeID, boundCwd, targetCwd string
 		addCand(p)
 	}
 	addCand(shared)
+	return candidates
+}
 
+func syncMagiSessionHomeForCwd(sessionHome, nativeID, boundCwd, targetCwd string, cwdChanged bool) (string, error) {
+	magiRoot := filepath.Join(sessionHome, ".magi-data")
+	projRoot := filepath.Join(magiRoot, "projects")
+	dst := filepath.Join(projRoot, encodeSessionWorkdirHyphen(targetCwd), nativeID+".jsonl")
+	shared := filepath.Join(magiRoot, "sessions", nativeID+".jsonl")
+
+	candidates := collectMagiSessionCandidates(sessionHome, nativeID, boundCwd, targetCwd)
 	if len(candidates) == 0 {
 		if cwdChanged {
 			return "", nil
@@ -180,13 +219,10 @@ func syncMagiSessionHomeForCwd(sessionHome, nativeID, boundCwd, targetCwd string
 
 	best := pickNewestMagiSessionFile(candidates)
 	if best == "" {
-		if cwdChanged {
-			return "", nil
-		}
-		return nativeID, nil
+		return "", fmt.Errorf("magi session %q has no valid session.created header across %d candidate file(s); refusing to overwrite or delete", nativeID, len(candidates))
 	}
 
-	// Ensure dst contains the newest history with session.created.data.workdir == targetCwd.
+	// Ensure dst contains the newest valid history with session.created.data.workdir == targetCwd.
 	if best != dst {
 		if !copyMagiSessionRewritingWorkdir(best, dst, targetCwd) {
 			return "", fmt.Errorf("failed to relocate magi session %q from %s to %s (original preserved)", nativeID, best, dst)
@@ -197,7 +233,8 @@ func syncMagiSessionHomeForCwd(sessionHome, nativeID, boundCwd, targetCwd string
 		}
 	}
 
-	// Verify dst on disk before removing any duplicate project copies.
+	// Strictly verify dst has a valid session.created header with workdir == targetCwd
+	// before removing any duplicate project copies or orphan tail files.
 	if err := verifyMagiSessionFileWorkdir(dst, targetCwd); err != nil {
 		return "", fmt.Errorf("magi session %q workdir verification failed at %s: %w", nativeID, dst, err)
 	}
@@ -210,8 +247,8 @@ func syncMagiSessionHomeForCwd(sessionHome, nativeID, boundCwd, targetCwd string
 		}
 	}
 
-	// Remove all other duplicate project copies of nativeID so Magi's directory-order JSONL index
-	// deterministically resolves to dst regardless of lexical directory ordering.
+	// Remove all other duplicate project copies (including orphan headerless tail files) of nativeID
+	// so Magi's directory-order JSONL index deterministically resolves to dst.
 	for _, p := range candidates {
 		if p == dst || p == shared {
 			continue
@@ -226,10 +263,28 @@ func syncMagiSessionHomeForCwd(sessionHome, nativeID, boundCwd, targetCwd string
 }
 
 type magiSessionFileRank struct {
-	maxSeq  int64
-	lines   int
-	modTime time.Time
-	size    int64
+	hasValidHeader bool
+	maxSeq         int64
+	lines          int
+	modTime        time.Time
+	size           int64
+}
+
+func isValidMagiSessionCreatedHeader(line []byte) bool {
+	trimmed := bytes.TrimSpace(line)
+	if len(trimmed) == 0 {
+		return false
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(trimmed, &doc); err != nil {
+		return false
+	}
+	t, _ := doc["type"].(string)
+	if t != "session.created" {
+		return false
+	}
+	_, ok := doc["data"].(map[string]any)
+	return ok
 }
 
 func inspectMagiSessionFile(path string) (magiSessionFileRank, bool) {
@@ -248,10 +303,19 @@ func inspectMagiSessionFile(path string) (magiSessionFileRank, bool) {
 	}
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 64*1024), 16*1024*1024)
+	sawFirstNonEmpty := false
 	for sc.Scan() {
 		line := bytes.TrimSpace(sc.Bytes())
 		if len(line) == 0 {
 			continue
+		}
+		if !sawFirstNonEmpty {
+			sawFirstNonEmpty = true
+			if !isValidMagiSessionCreatedHeader(line) {
+				// Reject headerless/corrupt tail files so they can never outrank or overwrite a valid session.
+				return magiSessionFileRank{}, false
+			}
+			rank.hasValidHeader = true
 		}
 		rank.lines++
 		var ev struct {
@@ -260,6 +324,9 @@ func inspectMagiSessionFile(path string) (magiSessionFileRank, bool) {
 		if json.Unmarshal(line, &ev) == nil && ev.Seq > rank.maxSeq {
 			rank.maxSeq = ev.Seq
 		}
+	}
+	if !rank.hasValidHeader {
+		return magiSessionFileRank{}, false
 	}
 	return rank, true
 }
@@ -326,21 +393,24 @@ func verifyMagiSessionFileWorkdir(path, expectedCwd string) error {
 	}
 	trimmed := bytes.TrimSpace(first)
 	if len(trimmed) == 0 {
-		return nil
+		return fmt.Errorf("empty magi session file %s (missing session.created header)", path)
 	}
 	var doc map[string]any
 	if err := json.Unmarshal(trimmed, &doc); err != nil {
-		return nil
+		return fmt.Errorf("invalid JSON header in %s: %w", path, err)
 	}
 	if t, _ := doc["type"].(string); t != "session.created" {
-		return nil
+		return fmt.Errorf("invalid magi session header type %q in %s (want session.created)", t, path)
 	}
 	data, ok := doc["data"].(map[string]any)
 	if !ok {
-		return nil
+		return fmt.Errorf("missing data object in session.created header in %s", path)
 	}
 	cur, _ := data["workdir"].(string)
-	if cur != "" && evalOrAbs(cur) != evalOrAbs(expectedCwd) {
+	if strings.TrimSpace(cur) == "" {
+		return fmt.Errorf("missing workdir in session.created header in %s", path)
+	}
+	if evalOrAbs(cur) != evalOrAbs(expectedCwd) {
 		return fmt.Errorf("session.created workdir=%q does not match expected %q", cur, expectedCwd)
 	}
 	return nil
@@ -441,6 +511,9 @@ func copyMagiSessionRewritingWorkdir(src, dst, targetCwd string) bool {
 	r := bufio.NewReader(in)
 	first, rErr := r.ReadBytes('\n')
 	if rErr != nil && rErr != io.EOF {
+		return false
+	}
+	if !isValidMagiSessionCreatedHeader(first) {
 		return false
 	}
 	rewritten, _ := rewriteMagiSessionCreatedWorkdir(first, targetCwd)

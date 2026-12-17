@@ -410,3 +410,134 @@ func TestNativeRPC_CrossCwdResumeFallback(t *testing.T) {
 		}
 	}
 }
+
+func TestPrepareSessionHomeForCwd_MagiRejectsHeaderlessTailFileAndPreservesValidSession(t *testing.T) {
+	t.Parallel()
+	sessionHome := t.TempDir()
+	base := evalOrAbs(t.TempDir())
+	oldDir := filepath.Join(base, "old-cwd")
+	newDir := filepath.Join(base, "new-cwd")
+	for _, d := range []string{oldDir, newDir} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	const nativeID = "s_magi_header_guard_288"
+	projRoot := filepath.Join(sessionHome, ".magi-data", "projects")
+	validPath := filepath.Join(projRoot, encodeSessionWorkdirHyphen(oldDir), nativeID+".jsonl")
+	tailPath := filepath.Join(projRoot, encodeSessionWorkdirHyphen(newDir), nativeID+".jsonl")
+	for _, p := range []string{validPath, tailPath} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Valid session file with seq 1..100 starting with session.created header.
+	validContent := `{"seq":1,"sessionId":"` + nativeID + `","type":"session.created","data":{"workdir":` + mustJSON(t, oldDir) + `}}` + "\n" +
+		`{"seq":100,"sessionId":"` + nativeID + `","type":"part.appended","data":{"text":"valid-history-seq-100"}}` + "\n"
+	if err := os.WriteFile(validPath, []byte(validContent), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Corrupt/headerless tail file with higher seq (101..105) starting with part.appended (no session.created!).
+	tailContent := `{"seq":101,"sessionId":"` + nativeID + `","type":"part.appended","data":{"text":"orphan-tail-101"}}` + "\n" +
+		`{"seq":105,"sessionId":"` + nativeID + `","type":"council.verdict","data":{"text":"orphan-tail-105"}}` + "\n"
+	if err := os.WriteFile(tailPath, []byte(tailContent), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	writePersistedNativeSessionID(sessionHome, "magi", nativeID, oldDir)
+
+	// Relocating to newDir must choose validPath (seq 1..100), rewrite workdir=newDir,
+	// overwrite the corrupt tail at tailPath, and never select the headerless tail file!
+	gotID, err := prepareSessionHomeForCwd(sessionHome, "magi", newDir)
+	if err != nil || gotID != nativeID {
+		t.Fatalf("prepareSessionHomeForCwd got (%q, %v), want %q", gotID, err, nativeID)
+	}
+	raw, err := os.ReadFile(tailPath)
+	if err != nil {
+		t.Fatalf("read canonical target: %v", err)
+	}
+	if !strings.Contains(string(raw), "valid-history-seq-100") || strings.Contains(string(raw), "orphan-tail-105") {
+		t.Fatalf("expected valid session preserved instead of headerless tail, got:\n%s", string(raw))
+	}
+	if err := verifyMagiSessionFileWorkdir(tailPath, newDir); err != nil {
+		t.Fatalf("expected valid session.created header with workdir=%q: %v", newDir, err)
+	}
+	matches, _ := filepath.Glob(filepath.Join(projRoot, "*", nativeID+".jsonl"))
+	if len(matches) != 1 || matches[0] != tailPath {
+		t.Fatalf("expected single canonical file at %s, got %v", tailPath, matches)
+	}
+}
+
+func TestPrepareSessionHomeForCwd_MagiFailsClosedWhenOnlyHeaderlessTailExists(t *testing.T) {
+	t.Parallel()
+	sessionHome := t.TempDir()
+	base := evalOrAbs(t.TempDir())
+	oldDir := filepath.Join(base, "old-cwd")
+	newDir := filepath.Join(base, "new-cwd")
+	for _, d := range []string{oldDir, newDir} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	const nativeID = "s_magi_tail_only_288"
+	projRoot := filepath.Join(sessionHome, ".magi-data", "projects")
+	tailPath := filepath.Join(projRoot, encodeSessionWorkdirHyphen(oldDir), nativeID+".jsonl")
+	if err := os.MkdirAll(filepath.Dir(tailPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	tailContent := `{"seq":7258,"sessionId":"` + nativeID + `","type":"part.appended","data":{"text":"orphan-only"}}` + "\n"
+	if err := os.WriteFile(tailPath, []byte(tailContent), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	writePersistedNativeSessionID(sessionHome, "magi", nativeID, oldDir)
+
+	id, err := prepareSessionHomeForCwd(sessionHome, "magi", newDir)
+	if err == nil || id != "" {
+		t.Fatalf("expected fail-closed error when only headerless tail exists, got id=%q err=%v", id, err)
+	}
+	// Corrupt file must NOT be silently deleted when no valid copy exists.
+	if raw, rErr := os.ReadFile(tailPath); rErr != nil || string(raw) != tailContent {
+		t.Fatalf("expected existing file preserved on fail-closed error, err=%v raw=%q", rErr, string(raw))
+	}
+}
+
+func TestPeekNativeSessionIDForCwd_MagiDoesNotMutateOrDeleteBeforeLock(t *testing.T) {
+	t.Parallel()
+	sessionHome := t.TempDir()
+	base := evalOrAbs(t.TempDir())
+	oldDir := filepath.Join(base, "old-cwd")
+	newDir := filepath.Join(base, "new-cwd")
+	for _, d := range []string{oldDir, newDir} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	const nativeID = "s_magi_peek_288"
+	projRoot := filepath.Join(sessionHome, ".magi-data", "projects")
+	oldPath := filepath.Join(projRoot, encodeSessionWorkdirHyphen(oldDir), nativeID+".jsonl")
+	newPath := filepath.Join(projRoot, encodeSessionWorkdirHyphen(newDir), nativeID+".jsonl")
+	if err := os.MkdirAll(filepath.Dir(oldPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	validContent := `{"seq":1,"sessionId":"` + nativeID + `","type":"session.created","data":{"workdir":` + mustJSON(t, oldDir) + `}}` + "\n"
+	if err := os.WriteFile(oldPath, []byte(validContent), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	writePersistedNativeSessionID(sessionHome, "magi", nativeID, oldDir)
+
+	gotID, err := peekNativeSessionIDForCwd(sessionHome, "magi", newDir)
+	if err != nil || gotID != nativeID {
+		t.Fatalf("peekNativeSessionIDForCwd got (%q, %v), want %q", gotID, err, nativeID)
+	}
+	// Must NOT delete oldPath or create newPath before acquiring .nerv-worker.lock!
+	if !fileIsRegular(oldPath) {
+		t.Fatalf("peekNativeSessionIDForCwd must not delete active old session file %s", oldPath)
+	}
+	if fileIsRegular(newPath) {
+		t.Fatalf("peekNativeSessionIDForCwd must not relocate session file %s before lock", newPath)
+	}
+}
