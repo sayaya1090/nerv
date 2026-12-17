@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -46,6 +47,9 @@ type GitHubConnector struct {
 	etagCache      map[string]ghETagEntry
 	rateLimitUntil time.Time
 	nowFn          func() time.Time
+	issuesSince    string
+	syncStateDir   string
+	sinceLoaded    bool
 }
 
 // NewGitHubConnector validates prof (`owner/repo`, URL SSRF policy) and constructs a GitHubConnector.
@@ -87,6 +91,24 @@ func (g *GitHubConnector) SupportsIssueClose(targetRef string) bool {
 	return err == nil
 }
 
+// SupportsIncrementalIssueSync reports that GitHubConnector uses `state=all&since=...` + ETag
+// incremental polling so closed/modified issues are detected without periodic full backfill.
+func (g *GitHubConnector) SupportsIncrementalIssueSync() bool { return true }
+
+// SetSyncStateDir configures an optional directory where the incremental `since` cursor is persisted.
+func (g *GitHubConnector) SetSyncStateDir(dir string) {
+	dir = strings.TrimSpace(dir)
+	if dir == "" {
+		return
+	}
+	g.cacheMu.Lock()
+	if g.syncStateDir != dir {
+		g.syncStateDir = dir
+		g.sinceLoaded = false
+	}
+	g.cacheMu.Unlock()
+}
+
 type ghLabel struct {
 	Name string `json:"name"`
 }
@@ -97,6 +119,7 @@ type ghUser struct {
 
 type ghIssue struct {
 	CreatedAt   string    `json:"created_at"`
+	UpdatedAt   string    `json:"updated_at"`
 	Number      int       `json:"number"`
 	Title       string    `json:"title"`
 	Body        string    `json:"body"`
@@ -135,54 +158,86 @@ type ghPull struct {
 	} `json:"base"`
 }
 
-// FetchOpenItems fetches all open GitHub Issues (excluding PR entries on `/issues`) and open Pull Requests
-// across paginated API responses, automatically cross-linking `#N` issue references in PR titles/bodies.
+// FetchOpenItems fetches open GitHub Issues (on initial pull) or incremental changes since the last
+// successful sync (`state=all&since=...` + ETag) and open Pull Requests (with ETag conditional GET).
 func (g *GitHubConnector) FetchOpenItems(ctx context.Context) ([]port.ExternalIssueEnvelope, []port.ExternalPREnvelope, error) {
+	return g.FetchOpenItemsWithSkip(ctx, nil)
+}
+
+// FetchOpenItemsWithSkip performs incremental GitHub issue/PR polling and skips comment fetches and
+// envelope emission for any issue where skipIssue(externalRef, state) returns true.
+func (g *GitHubConnector) FetchOpenItemsWithSkip(ctx context.Context, skipIssue func(extRef, state string) bool) ([]port.ExternalIssueEnvelope, []port.ExternalPREnvelope, error) {
 	const perPage = 100
-	issuesBase := fmt.Sprintf("%s/repos/%s/issues?state=open&per_page=%d", g.prof.APIBaseURL, g.prof.Repo, perPage)
+	pollStarted := g.now().UTC()
+	since := g.getIssuesSince()
+	incremental := since != ""
+
+	var issuesBase string
+	if incremental {
+		issuesBase = fmt.Sprintf("%s/repos/%s/issues?state=all&since=%s&sort=updated&direction=asc&per_page=%d",
+			g.prof.APIBaseURL, g.prof.Repo, url.QueryEscape(since), perPage)
+	} else {
+		issuesBase = fmt.Sprintf("%s/repos/%s/issues?state=open&per_page=%d", g.prof.APIBaseURL, g.prof.Repo, perPage)
+	}
 	if len(g.prof.Labels) > 0 {
 		issuesBase += "&labels=" + url.QueryEscape(strings.Join(g.prof.Labels, ","))
 	}
-	rawIssues, err := g.fetchAllIssues(ctx, issuesBase, perPage)
+	rawIssues, issuesNotModified, err := g.fetchAllIssuesConditional(ctx, issuesBase, perPage)
 	if err != nil {
 		return nil, nil, err
 	}
 
 	pullsBase := fmt.Sprintf("%s/repos/%s/pulls?state=open&per_page=%d", g.prof.APIBaseURL, g.prof.Repo, perPage)
-	rawPulls, err := g.fetchAllPulls(ctx, pullsBase, perPage)
+	rawPulls, pullsNotModified, err := g.fetchAllPullsConditional(ctx, pullsBase, perPage)
 	if err != nil {
 		return nil, nil, err
 	}
 
 	prsByIssueRef := make(map[string][]string)
-	prs := make([]port.ExternalPREnvelope, 0, len(rawPulls))
-	for _, pr := range rawPulls {
-		env := g.mapPull(pr)
-		for _, linked := range env.LinkedIssueRefs {
-			prsByIssueRef[linked] = append(prsByIssueRef[linked], env.ExternalRef)
+	var prs []port.ExternalPREnvelope
+	if !pullsNotModified {
+		prs = make([]port.ExternalPREnvelope, 0, len(rawPulls))
+		for _, pr := range rawPulls {
+			env := g.mapPull(pr)
+			for _, linked := range env.LinkedIssueRefs {
+				prsByIssueRef[linked] = append(prsByIssueRef[linked], env.ExternalRef)
+			}
+			prs = append(prs, env)
 		}
-		prs = append(prs, env)
 	}
 
 	var issues []port.ExternalIssueEnvelope
-	for _, gi := range rawIssues {
-		if gi.PullRequest != nil || gi.Number <= 0 {
-			continue
-		}
-		env := g.mapIssue(gi)
-		if gi.Comments == 0 {
-			env.CommentsSynced = true
-		} else if gi.Comments > 0 {
-			if comments, cErr := g.fetchIssueComments(ctx, gi.Number); cErr == nil {
-				env.Comments = comments
-				env.CommentsSynced = true
+	if !issuesNotModified {
+		for _, gi := range rawIssues {
+			if gi.PullRequest != nil || gi.Number <= 0 {
+				continue
 			}
+			env := g.mapIssue(gi)
+			if skipIssue != nil && skipIssue(env.ExternalRef, env.State) {
+				continue
+			}
+			if gi.Comments == 0 {
+				env.CommentsSynced = true
+			} else if gi.Comments > 0 {
+				if comments, cErr := g.fetchIssueComments(ctx, gi.Number); cErr == nil {
+					env.Comments = comments
+					env.CommentsSynced = true
+				}
+			}
+			if linked := prsByIssueRef[env.ExternalRef]; len(linked) > 0 {
+				slices.Sort(linked)
+				env.LinkedPRRefs = slices.Compact(linked)
+			}
+			issues = append(issues, env)
 		}
-		if linked := prsByIssueRef[env.ExternalRef]; len(linked) > 0 {
-			slices.Sort(linked)
-			env.LinkedPRRefs = slices.Compact(linked)
+	}
+
+	if !incremental {
+		g.setIssuesSince(nextGitHubIssuesSince(rawIssues, pollStarted, ""))
+	} else if !issuesNotModified && len(rawIssues) > 0 {
+		if nextSince := nextGitHubIssuesSince(rawIssues, pollStarted, since); nextSince != "" && nextSince != since {
+			g.setIssuesSince(nextSince)
 		}
-		issues = append(issues, env)
 	}
 	return issues, prs, nil
 }
@@ -530,15 +585,18 @@ func (g *GitHubConnector) applyHeaders(req *http.Request) {
 	}
 }
 
-func (g *GitHubConnector) fetchAllIssues(ctx context.Context, baseURL string, perPage int) ([]ghIssue, error) {
+func (g *GitHubConnector) fetchAllIssuesConditional(ctx context.Context, baseURL string, perPage int) ([]ghIssue, bool, error) {
 	var all []ghIssue
 	seen := make(map[int]bool)
 	nextURL := baseURL + "&page=1"
 	for page := 1; page <= maxConnectorSyncPages && nextURL != ""; page++ {
 		var batch []ghIssue
-		linkNext, err := g.doGETPage(ctx, nextURL, &batch)
+		linkNext, notModified, err := g.doGETPageConditional(ctx, nextURL, &batch)
 		if err != nil {
-			return nil, err
+			return nil, false, err
+		}
+		if page == 1 && notModified {
+			return nil, true, nil
 		}
 		added := 0
 		for _, it := range batch {
@@ -557,18 +615,21 @@ func (g *GitHubConnector) fetchAllIssues(ctx context.Context, baseURL string, pe
 		}
 		nextURL = fmt.Sprintf("%s&page=%d", baseURL, page+1)
 	}
-	return all, nil
+	return all, false, nil
 }
 
-func (g *GitHubConnector) fetchAllPulls(ctx context.Context, baseURL string, perPage int) ([]ghPull, error) {
+func (g *GitHubConnector) fetchAllPullsConditional(ctx context.Context, baseURL string, perPage int) ([]ghPull, bool, error) {
 	var all []ghPull
 	seen := make(map[int]bool)
 	nextURL := baseURL + "&page=1"
 	for page := 1; page <= maxConnectorSyncPages && nextURL != ""; page++ {
 		var batch []ghPull
-		linkNext, err := g.doGETPage(ctx, nextURL, &batch)
+		linkNext, notModified, err := g.doGETPageConditional(ctx, nextURL, &batch)
 		if err != nil {
-			return nil, err
+			return nil, false, err
+		}
+		if page == 1 && notModified {
+			return nil, true, nil
 		}
 		added := 0
 		for _, it := range batch {
@@ -587,7 +648,88 @@ func (g *GitHubConnector) fetchAllPulls(ctx context.Context, baseURL string, per
 		}
 		nextURL = fmt.Sprintf("%s&page=%d", baseURL, page+1)
 	}
-	return all, nil
+	return all, false, nil
+}
+
+func safeSyncCursorFileName(name string) string {
+	var b strings.Builder
+	for _, r := range strings.TrimSpace(name) {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte('_')
+		}
+	}
+	if b.Len() == 0 {
+		return "github"
+	}
+	return b.String()
+}
+
+func (g *GitHubConnector) getIssuesSince() string {
+	g.cacheMu.Lock()
+	defer g.cacheMu.Unlock()
+	if g.issuesSince == "" && !g.sinceLoaded && g.syncStateDir != "" {
+		g.sinceLoaded = true
+		p := filepath.Join(g.syncStateDir, "github-since-"+safeSyncCursorFileName(g.prof.Name)+".cursor")
+		if raw, err := os.ReadFile(p); err == nil {
+			if ts := strings.TrimSpace(string(raw)); ts != "" {
+				if _, pErr := time.Parse(time.RFC3339, ts); pErr == nil {
+					g.issuesSince = ts
+				}
+			}
+		}
+	}
+	return g.issuesSince
+}
+
+func (g *GitHubConnector) setIssuesSince(ts string) {
+	ts = strings.TrimSpace(ts)
+	if ts == "" {
+		return
+	}
+	g.cacheMu.Lock()
+	g.issuesSince = ts
+	g.sinceLoaded = true
+	dir := g.syncStateDir
+	g.cacheMu.Unlock()
+
+	if dir != "" && os.MkdirAll(dir, 0700) == nil {
+		p := filepath.Join(dir, "github-since-"+safeSyncCursorFileName(g.prof.Name)+".cursor")
+		if f, err := os.CreateTemp(dir, ".gh-since-*"); err == nil {
+			tmp := f.Name()
+			_, wErr := f.WriteString(ts)
+			cErr := f.Close()
+			if wErr == nil && cErr == nil {
+				_ = os.Rename(tmp, p)
+			} else {
+				_ = os.Remove(tmp)
+			}
+		}
+	}
+}
+
+func nextGitHubIssuesSince(issues []ghIssue, fallback time.Time, prev string) string {
+	var maxTime time.Time
+	if prev != "" {
+		if t, err := time.Parse(time.RFC3339, prev); err == nil {
+			maxTime = t.UTC()
+		}
+	}
+	for _, gi := range issues {
+		if ts := strings.TrimSpace(gi.UpdatedAt); ts != "" {
+			if t, err := time.Parse(time.RFC3339, ts); err == nil {
+				t = t.UTC()
+				if t.After(maxTime) {
+					maxTime = t
+				}
+			}
+		}
+	}
+	if maxTime.IsZero() {
+		return fallback.UTC().Format(time.RFC3339)
+	}
+	return maxTime.UTC().Format(time.RFC3339)
 }
 
 func (g *GitHubConnector) now() time.Time {
@@ -685,13 +827,18 @@ func (g *GitHubConnector) recordRateLimit(resp *http.Response, now time.Time) {
 }
 
 func (g *GitHubConnector) doGETPage(ctx context.Context, fullURL string, dst any) (string, error) {
+	nextLink, _, err := g.doGETPageConditional(ctx, fullURL, dst)
+	return nextLink, err
+}
+
+func (g *GitHubConnector) doGETPageConditional(ctx context.Context, fullURL string, dst any) (string, bool, error) {
 	now := g.now()
 	if until := g.rateLimitResetUntil(); now.Before(until) {
-		return "", fmt.Errorf("github API GET %s skipped: rate limit exceeded until %s", RedactedOrigin(fullURL), until.UTC().Format(time.RFC3339))
+		return "", false, fmt.Errorf("github API GET %s skipped: rate limit exceeded until %s", RedactedOrigin(fullURL), until.UTC().Format(time.RFC3339))
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fullURL, nil)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	g.applyHeaders(req)
 	cached, hasCached := g.getCachedETag(fullURL)
@@ -700,26 +847,26 @@ func (g *GitHubConnector) doGETPage(ctx context.Context, fullURL string, dst any
 	}
 	resp, err := g.client.Do(req)
 	if err != nil {
-		return "", sanitizeHTTPError("github", http.MethodGet, fullURL, err)
+		return "", false, sanitizeHTTPError("github", http.MethodGet, fullURL, err)
 	}
 	defer resp.Body.Close()
 	g.recordRateLimit(resp, now)
 	if resp.StatusCode == http.StatusNotModified && hasCached {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxConnectorResponseBytes))
 		if err := json.Unmarshal(cached.body, dst); err != nil {
-			return "", err
+			return "", false, err
 		}
-		return cached.nextLink, nil
+		return cached.nextLink, true, nil
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxConnectorResponseBytes))
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		if until := g.rateLimitResetUntil(); now.Before(until) {
-			return "", fmt.Errorf("github API GET %s failed: HTTP %d (rate limit resets at %s)", RedactedOrigin(fullURL), resp.StatusCode, until.UTC().Format(time.RFC3339))
+			return "", false, fmt.Errorf("github API GET %s failed: HTTP %d (rate limit resets at %s)", RedactedOrigin(fullURL), resp.StatusCode, until.UTC().Format(time.RFC3339))
 		}
-		return "", fmt.Errorf("github API GET %s failed: HTTP %d", RedactedOrigin(fullURL), resp.StatusCode)
+		return "", false, fmt.Errorf("github API GET %s failed: HTTP %d", RedactedOrigin(fullURL), resp.StatusCode)
 	}
 	nextLink := parseSameOriginLinkNext(resp.Header.Get("Link"), g.prof.APIBaseURL)
 	if etag := strings.TrimSpace(resp.Header.Get("ETag")); etag != "" {
@@ -731,9 +878,9 @@ func (g *GitHubConnector) doGETPage(ctx context.Context, fullURL string, dst any
 		})
 	}
 	if err := json.Unmarshal(raw, dst); err != nil {
-		return "", err
+		return "", false, err
 	}
-	return nextLink, nil
+	return nextLink, false, nil
 }
 
 func (g *GitHubConnector) doPOST(ctx context.Context, fullURL string, payload any) error {

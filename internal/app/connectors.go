@@ -142,6 +142,34 @@ func (s *Service) resolveConnector(name string) (port.ExternalConnector, error) 
 	return conn, nil
 }
 
+func isTerminalOrLinkedIssue(iss delivery.Issue) bool {
+	if strings.TrimSpace(iss.ActiveCaseID) != "" {
+		return true
+	}
+	switch iss.Status {
+	case delivery.IssueClosed, delivery.IssueReleased, delivery.IssueWontFix, delivery.IssueVerified:
+		return true
+	}
+	return false
+}
+
+func shouldSkipExistingIssueSync(prev delivery.Issue, incomingState string) bool {
+	if strings.TrimSpace(prev.ActiveCaseID) != "" {
+		return true
+	}
+	switch prev.Status {
+	case delivery.IssueClosed, delivery.IssueReleased, delivery.IssueWontFix:
+		return true
+	case delivery.IssueVerified:
+		// Preserve security invariant: externally-verified issues explicitly reopened remotely
+		// (`state == "open"`) must revert from verified so they cannot slip into a release.
+		if !strings.EqualFold(strings.TrimSpace(incomingState), "open") {
+			return true
+		}
+	}
+	return false
+}
+
 // PullExternalConnector fetches open Issues and PRs from a registered connector and ingests them
 // as Thin Governance Envelopes within the connector's security Zone.
 func (s *Service) PullExternalConnector(ctx context.Context, name string) (SyncSummary, error) {
@@ -149,19 +177,57 @@ func (s *Service) PullExternalConnector(ctx context.Context, name string) (SyncS
 	if err != nil {
 		return SyncSummary{}, err
 	}
-	issues, prs, err := conn.FetchOpenItems(ctx)
+	if s.stateRoot != "" {
+		if stateful, ok := conn.(interface{ SetSyncStateDir(string) }); ok {
+			stateful.SetSyncStateDir(filepath.Join(s.stateRoot, "issue-sync"))
+		}
+	}
+
+	existingByExtRef := make(map[string]delivery.Issue)
+	existing, listErr := s.ListIssues(ctx, conn.Zone())
+	if listErr == nil {
+		for _, iss := range existing {
+			if ref := strings.TrimSpace(iss.ExternalRef); ref != "" {
+				existingByExtRef[ref] = iss
+			}
+		}
+	}
+
+	var (
+		issues []port.ExternalIssueEnvelope
+		prs    []port.ExternalPREnvelope
+	)
+	if skipFetcher, ok := conn.(interface {
+		FetchOpenItemsWithSkip(context.Context, func(extRef, state string) bool) ([]port.ExternalIssueEnvelope, []port.ExternalPREnvelope, error)
+	}); ok {
+		skipFn := func(extRef, state string) bool {
+			prev, exists := existingByExtRef[strings.TrimSpace(extRef)]
+			if !exists {
+				return false
+			}
+			return shouldSkipExistingIssueSync(prev, state)
+		}
+		issues, prs, err = skipFetcher.FetchOpenItemsWithSkip(ctx, skipFn)
+	} else {
+		issues, prs, err = conn.FetchOpenItems(ctx)
+	}
 	if err != nil {
 		return SyncSummary{}, err
 	}
-	// Also refresh already-tracked issues and PR-backed issues for this connector that were omitted
-	// from open-only polling (for example issues/PRs closed or merged remotely).
+
+	// Connectors with incremental `state=all&since=...` sync already receive closed/modified issues
+	// without periodic per-issue backfill lookups.
+	incrementalSync := false
+	if inc, ok := conn.(interface{ SupportsIncrementalIssueSync() bool }); ok && inc.SupportsIncrementalIssueSync() {
+		incrementalSync = true
+	}
 	singleFetcher, hasIssueFetcher := conn.(interface {
 		FetchIssueByRef(context.Context, string) (port.ExternalIssueEnvelope, bool, error)
 	})
 	prFetcher, hasPRFetcher := conn.(interface {
 		FetchPRByRef(context.Context, string) (port.ExternalPREnvelope, bool, error)
 	})
-	if hasIssueFetcher || hasPRFetcher {
+	if !incrementalSync && (hasIssueFetcher || hasPRFetcher) && listErr == nil {
 		seen := make(map[string]bool, len(issues)+len(prs))
 		for _, ei := range issues {
 			seen[strings.TrimSpace(ei.ExternalRef)] = true
@@ -169,33 +235,34 @@ func (s *Service) PullExternalConnector(ctx context.Context, name string) (SyncS
 		for _, pr := range prs {
 			seen[strings.TrimSpace(pr.ExternalRef)] = true
 		}
-		if existing, lErr := s.ListIssues(ctx, conn.Zone()); lErr == nil {
-			var refs []string
-			for _, iss := range existing {
-				extRef := strings.TrimSpace(iss.ExternalRef)
-				if extRef == "" || seen[extRef] {
-					continue
-				}
-				if iss.SourceConnector != "" && iss.SourceConnector != conn.Name() {
-					continue
-				}
-				refs = append(refs, extRef)
-				seen[extRef] = true
+		var refs []string
+		for _, iss := range existing {
+			if isTerminalOrLinkedIssue(iss) {
+				continue
 			}
-			for _, ref := range s.nextIssueBackfill(conn.Name(), refs) {
-				if err := ctx.Err(); err != nil {
-					return SyncSummary{}, err
+			extRef := strings.TrimSpace(iss.ExternalRef)
+			if extRef == "" || seen[extRef] {
+				continue
+			}
+			if iss.SourceConnector != "" && iss.SourceConnector != conn.Name() {
+				continue
+			}
+			refs = append(refs, extRef)
+			seen[extRef] = true
+		}
+		for _, ref := range s.nextIssueBackfill(conn.Name(), refs) {
+			if err := ctx.Err(); err != nil {
+				return SyncSummary{}, err
+			}
+			if hasIssueFetcher {
+				if env, found, err := singleFetcher.FetchIssueByRef(ctx, ref); err == nil && found {
+					issues = append(issues, env)
+					continue
 				}
-				if hasIssueFetcher {
-					if env, found, err := singleFetcher.FetchIssueByRef(ctx, ref); err == nil && found {
-						issues = append(issues, env)
-						continue
-					}
-				}
-				if hasPRFetcher {
-					if prEnv, found, err := prFetcher.FetchPRByRef(ctx, ref); err == nil && found {
-						prs = append(prs, prEnv)
-					}
+			}
+			if hasPRFetcher {
+				if prEnv, found, err := prFetcher.FetchPRByRef(ctx, ref); err == nil && found {
+					prs = append(prs, prEnv)
 				}
 			}
 		}
@@ -346,6 +413,9 @@ func (s *Service) IngestExternalItems(
 		if prev, exists := byExtRef[extRef]; exists {
 			if prev.Zone != connZone {
 				return sum, fmt.Errorf("%w: external_ref %s already bound in zone %s", ErrCrossZoneIDCollision, extRef, prev.Zone)
+			}
+			if shouldSkipExistingIssueSync(prev, ei.State) {
+				continue
 			}
 			updated := prev
 			updated.Title = ei.Title
