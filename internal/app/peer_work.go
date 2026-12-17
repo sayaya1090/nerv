@@ -769,7 +769,15 @@ func (g *peerGroup) runPeer(st archetype.Seat, p PeerWork) peerResult {
 				finish()
 				return errors.New("peer modified a protected path")
 			}
-			if turnOut.TokensUsed > 0 || turnOut.DurationMS > 0 || turnOut.CacheUsage != nil || strings.TrimSpace(turnOut.Text) != "" {
+			liveTail := strings.TrimSpace(s.ActiveRunOutputSnapshot(turnRunID))
+			excerpt := strings.TrimSpace(turnOut.Text)
+			if excerpt == "" {
+				excerpt = liveTail
+			}
+			if excerpt == "" && err != nil {
+				excerpt = err.Error()
+			}
+			if turnOut.TokensUsed > 0 || turnOut.DurationMS > 0 || turnOut.CacheUsage != nil || excerpt != "" || err != nil {
 				peerStatus := "completed"
 				if err != nil {
 					peerStatus = "failed"
@@ -788,7 +796,7 @@ func (g *peerGroup) runPeer(st archetype.Seat, p PeerWork) peerResult {
 					Status:         peerStatus,
 					RequestSummary: p.Request,
 					RequestPrompt:  turnPrompt,
-					Excerpt:        strings.TrimSpace(turnOut.Text),
+					Excerpt:        excerpt,
 					TokensUsed:     turnOut.TokensUsed,
 					CacheUsage:     turnOut.CacheUsage,
 					DurationMS:     turnOut.DurationMS,

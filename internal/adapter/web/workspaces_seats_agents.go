@@ -103,15 +103,34 @@ func (s *Server) handleWorkspaceSeats(w http.ResponseWriter, r *http.Request, wc
 			filteredInquiries[id] = visible
 		}
 	}
+	type externalActiveRun struct {
+		RunID          string `json:"run_id"`
+		WorkspaceID    string `json:"workspace_id,omitempty"`
+		CaseID         string `json:"case_id"`
+		SeatID         string `json:"seat_id"`
+		Mode           string `json:"mode"`
+		RequestSummary string `json:"request_summary,omitempty"`
+	}
 	var visibleRuns []app.ActiveRunInfo
+	var otherWorkspaceRuns []externalActiveRun
 	for _, run := range activeRuns {
-		if _, ok := filteredSeats[run.SeatID]; !ok {
+		if _, ok := filteredSeats[run.SeatID]; ok && workspaceRunVisible(wc.current.ID, prefSess, run.WorkspaceID, run.SessionID, run.SeatID, run.CaseID) {
+			visibleRuns = append(visibleRuns, run)
 			continue
 		}
-		if !workspaceRunVisible(wc.current.ID, prefSess, run.WorkspaceID, run.SessionID, run.SeatID, run.CaseID) {
-			continue
+		if run.CaseID != "" && run.WorkspaceID != wc.current.ID && (run.Mode == "peer" || run.TaskID == "uphill_consult") {
+			canSeeOther := wc.nodeAdmin || (run.WorkspaceID != "" && wc.session != nil && validWorkspaceRole(wc.session.grant.WorkspaceRoles[run.WorkspaceID]))
+			if canSeeOther {
+				otherWorkspaceRuns = append(otherWorkspaceRuns, externalActiveRun{
+					RunID:          run.RunID,
+					WorkspaceID:    run.WorkspaceID,
+					CaseID:         run.CaseID,
+					SeatID:         run.SeatID,
+					Mode:           run.Mode,
+					RequestSummary: run.RequestSummary,
+				})
+			}
 		}
-		visibleRuns = append(visibleRuns, run)
 	}
 
 	rawSessions, rawSessionMeta := s.svc.BuildSeatSessionsAndMeta(r.Context(), z, filteredSeats, filteredInquiries, visibleRuns, nil, nil)
@@ -163,6 +182,7 @@ func (s *Server) handleWorkspaceSeats(w http.ResponseWriter, r *http.Request, wc
 		"private_session":             prefSess,
 		"seat_runtime_states":         s.seatRuntimeStatesForRequest(r, z, filteredSeats, visibleRuns),
 		"active_runs":                 visibleRuns,
+		"other_workspace_runs":        otherWorkspaceRuns,
 		"dossiers":                    dossiers,
 		"inquiries":                   filteredInquiries,
 	})

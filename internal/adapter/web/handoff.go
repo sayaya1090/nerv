@@ -117,6 +117,11 @@ func (s *Server) remoteInboxForWorkspace(w http.ResponseWriter, r *http.Request,
 			writeNoStoreJSON(w, 200, map[string]int{"count": len(jobs)})
 			return
 		}
+		for i := range jobs {
+			if jobs[i].WorkspaceID == "" {
+				jobs[i].WorkspaceID = s.svc.ResolveHandoffWorkspaceID(r.Context(), z, jobs[i].Seat, jobs[i].Project, jobs[i].CaseID)
+			}
+		}
 		writeNoStoreJSON(w, 200, map[string]any{"requests": jobs})
 		return
 	}

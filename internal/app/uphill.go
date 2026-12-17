@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/sayaya1090/nerv/internal/core/archetype"
@@ -301,6 +302,25 @@ func (s *Service) runInvestigationTurn(ctx context.Context, req InvestigateReque
 	if req.autonomous {
 		handleQuestion = s.nativeCaseQuestion(c, seat.SeatID, sessID, "uphill_consult", runID)
 	}
+	var todoMu sync.Mutex
+	var todoLines todoLineBuffer
+	secrets := s.collectRuntimeSecretLiterals()
+	onOutput := func(chunk string) {
+		s.UpdateActiveRunOutput(runID, chunk)
+		todoMu.Lock()
+		defer todoMu.Unlock()
+		for _, record := range todoLines.feed(chunk) {
+			update, snapshot := extractTodoUpdate(zone.RedactSecrets(record, secrets...))
+			if snapshot || len(update) > 0 {
+				_, _ = s.editCaseSteps(c.ID, c.Zone, func(current []CaseStep) []CaseStep {
+					if s.runHasExplicitTodos(runID) {
+						return current
+					}
+					return mergeTodoUpdate(current, update, snapshot)
+				})
+			}
+		}
+	}
 	consult := func(callCtx context.Context, message string) (port.RunOutput, error) {
 		return del.Consult(callCtx, port.ConsultRequest{StartDir: seat.StartDir, OnQuestion: handleQuestion,
 			RunID:     runID,
@@ -311,7 +331,7 @@ func (s *Service) runInvestigationTurn(ctx context.Context, req InvestigateReque
 			Prompt:    message,
 			Endpoint:  seatEP,
 			Model:     seat.Model,
-			OnOutput:  func(chunk string) { s.UpdateActiveRunOutput(runID, chunk) },
+			OnOutput:  onOutput,
 		})
 	}
 	var out port.RunOutput
