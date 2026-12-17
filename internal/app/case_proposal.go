@@ -21,6 +21,12 @@ import (
 // for one or more unlinked Issues so the operator can confirm Case creation with a single click (`admit_case`),
 // merge into an active Case (`merge_case:<ID>`), or close as not needed (`close_wontfix`).
 func (s *Service) ProposeCaseForIssues(ctx context.Context, issueIDs []string) (*caseflow.Case, *caseflow.DecisionItem, error) {
+	return s.ProposeCaseForIssuesInWorkspace(ctx, issueIDs, "")
+}
+
+// ProposeCaseForIssuesInWorkspace behaves like ProposeCaseForIssues while honoring an explicit
+// operator workspace context (`workspaceID`) when provided and valid.
+func (s *Service) ProposeCaseForIssuesInWorkspace(ctx context.Context, issueIDs []string, workspaceID string) (*caseflow.Case, *caseflow.DecisionItem, error) {
 	cleanIDs, err := normalizeIssueIDList(issueIDs)
 	if err != nil {
 		return nil, nil, err
@@ -55,22 +61,29 @@ func (s *Service) ProposeCaseForIssues(ctx context.Context, issueIDs []string) (
 		}
 
 		var resolvedWS string
-		wsConsistent := true
-		for _, iss := range selected {
-			w := s.ResolveIssueWorkspaceID(iss)
-			if w == "" {
-				wsConsistent = false
-				break
-			}
-			if resolvedWS == "" {
-				resolvedWS = w
-			} else if resolvedWS != w {
-				wsConsistent = false
-				break
+		if explicitWS := strings.TrimSpace(workspaceID); explicitWS != "" {
+			if _, ok := s.Workspace(explicitWS); ok {
+				resolvedWS = explicitWS
 			}
 		}
-		if !wsConsistent {
-			resolvedWS = ""
+		if resolvedWS == "" {
+			wsConsistent := true
+			for _, iss := range selected {
+				w := s.ResolveIssueWorkspaceID(iss)
+				if w == "" {
+					wsConsistent = false
+					break
+				}
+				if resolvedWS == "" {
+					resolvedWS = w
+				} else if resolvedWS != w {
+					wsConsistent = false
+					break
+				}
+			}
+			if !wsConsistent {
+				resolvedWS = ""
+			}
 		}
 
 		seats, _ := s.ListSeats(ctx, zone.Secure)
