@@ -601,12 +601,12 @@ func serveAntigravityOpenAIShim(w http.ResponseWriter, r *http.Request, relPath 
 			writeOpenAIShimError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		replyText, promptToks, completionToks, err := runSandboxedAgyModelCompletion(r, ep, resolvedModel, prompt, policy)
+		modelRes, err := runSandboxedAgyModelCompletion(r, ep, resolvedModel, prompt, policy)
 		if err != nil {
 			writeOpenAIShimError(w, http.StatusBadGateway, err.Error())
 			return
 		}
-		calls, prose := splitAntigravityToolCalls(replyText, allowedTools, callMarker)
+		calls, prose := splitAntigravityToolCalls(modelRes.Response, allowedTools, callMarker)
 		if (choiceMode == "required" || choiceMode == "forced") && len(calls) == 0 {
 			writeOpenAIShimError(w, http.StatusBadGateway, fmt.Sprintf("model response omitted required tool call (tool_choice=%s)", choiceMode))
 			return
@@ -620,9 +620,9 @@ func serveAntigravityOpenAIShim(w http.ResponseWriter, r *http.Request, relPath 
 			}
 		}
 		if req.Stream {
-			writeAntigravityShimSSE(w, resolvedModel, prose, calls, promptToks, completionToks)
+			writeAntigravityShimSSE(w, resolvedModel, modelRes.Reasoning, prose, calls, modelRes.InputTokens, modelRes.OutputTokens, modelRes.CacheReadTokens)
 		} else {
-			writeAntigravityShimJSON(w, resolvedModel, prose, calls, promptToks, completionToks)
+			writeAntigravityShimJSON(w, resolvedModel, modelRes.Reasoning, prose, calls, modelRes.InputTokens, modelRes.OutputTokens, modelRes.CacheReadTokens)
 		}
 		return
 	default:
@@ -952,14 +952,22 @@ func renderAntigravityShimPrompt(req openAIChatRequest) (string, map[string]bool
 	return full, allowedTools, callMarker, choiceMode, forcedName, nil
 }
 
+type agyModelResult struct {
+	Response        string
+	Reasoning       string
+	ConversationID  string
+	InputTokens     int
+	OutputTokens    int
+	CacheReadTokens int
+}
+
 func runSandboxedAgyModelCompletion(
 	r *http.Request,
 	ep zone.EndpointProfile,
 	model, prompt string,
 	policy ProxySandboxPolicy,
-) (string, int, int, error) {
-	reply, _, inTok, outTok, _, err := runSandboxedAgyModelCompletionWithSession(r.Context(), ep, model, prompt, policy, "", "", "")
-	return reply, inTok, outTok, err
+) (agyModelResult, error) {
+	return runSandboxedAgyModelCompletionWithSession(r.Context(), ep, model, prompt, policy, "", "", "")
 }
 
 func runSandboxedAgyModelCompletionWithSession(
@@ -968,27 +976,27 @@ func runSandboxedAgyModelCompletionWithSession(
 	model, prompt string,
 	policy ProxySandboxPolicy,
 	fixedHome, fixedWorkdir, resumeConvID string,
-) (string, string, int, int, int, error) {
+) (agyModelResult, error) {
 	agyBin, err := resolveHostAgyBinary(policy.AgyBinOverride)
 	if err != nil {
-		return "", "", 0, 0, 0, err
+		return agyModelResult{}, err
 	}
 	rtRoot, err := NervRuntimeTempRoot()
 	if err != nil {
-		return "", "", 0, 0, 0, err
+		return agyModelResult{}, err
 	}
 	modelHome := fixedHome
 	if modelHome == "" {
 		modelHome, err = os.MkdirTemp(rtRoot, "agy-mhome-*")
 		if err != nil {
-			return "", "", 0, 0, 0, err
+			return agyModelResult{}, err
 		}
 		defer os.RemoveAll(modelHome)
 	}
 
 	modelTmp, err := os.MkdirTemp(rtRoot, "agy-mtmp-*")
 	if err != nil {
-		return "", "", 0, 0, 0, err
+		return agyModelResult{}, err
 	}
 	defer os.RemoveAll(modelTmp)
 
@@ -996,7 +1004,7 @@ func runSandboxedAgyModelCompletionWithSession(
 	if modelWorkdir == "" {
 		modelWorkdir, err = os.MkdirTemp(rtRoot, "agy-mwork-*")
 		if err != nil {
-			return "", "", 0, 0, 0, err
+			return agyModelResult{}, err
 		}
 		defer os.RemoveAll(modelWorkdir)
 	}
@@ -1005,7 +1013,7 @@ func runSandboxedAgyModelCompletionWithSession(
 	// before staging into `modelHome` — the model process NEVER receives host `HOME` or `refresh_token`.
 	accessTok, settingsPath, err := StageEphemeralAntigravityOAuth(ctx, modelHome, ep, true, policy.OAuthFetcher)
 	if err != nil {
-		return "", "", 0, 0, 0, fmt.Errorf("stage ephemeral antigravity OAuth token: %w", err)
+		return agyModelResult{}, fmt.Errorf("stage ephemeral antigravity OAuth token: %w", err)
 	}
 
 	// Step 2 (Network confinement): dedicated CONNECT-only egress proxy restricted to `daily-cloudcode-pa.googleapis.com:443`
@@ -1015,7 +1023,7 @@ func runSandboxedAgyModelCompletionWithSession(
 	connectEP.AuthMode = zone.AuthModeNone
 	connectProxy, err := startEndpointEgressProxy(connectEP, nil, ProxySandboxPolicy{EnforceOSSandbox: false})
 	if err != nil {
-		return "", "", 0, 0, 0, fmt.Errorf("start model egress proxy: %w", err)
+		return agyModelResult{}, fmt.Errorf("start model egress proxy: %w", err)
 	}
 	defer connectProxy.Close()
 
@@ -1028,7 +1036,7 @@ func runSandboxedAgyModelCompletionWithSession(
 
 	args := []string{
 		"--disable-slash-commands",
-		"--output-format", "json",
+		"--output-format", "stream-json",
 		"--model", model,
 	}
 	if strings.TrimSpace(resumeConvID) != "" {
@@ -1076,7 +1084,7 @@ func runSandboxedAgyModelCompletionWithSession(
 		}
 		execBin, execArgs, err = WrapWithOSSandbox(agyBin, args, sbSpec)
 		if err != nil {
-			return "", "", 0, 0, 0, err
+			return agyModelResult{}, err
 		}
 	}
 
@@ -1089,7 +1097,7 @@ func runSandboxedAgyModelCompletionWithSession(
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Start(); err != nil {
-		return "", "", 0, 0, 0, fmt.Errorf("start sandboxed agy model process: %w", err)
+		return agyModelResult{}, fmt.Errorf("start sandboxed agy model process: %w", err)
 	}
 	done := make(chan struct{})
 	go func() {
@@ -1114,31 +1122,297 @@ func runSandboxedAgyModelCompletionWithSession(
 	if waitErr != nil {
 		errMsg := zone.RedactSecrets(strings.TrimSpace(stderr.String()), redact...)
 		if errMsg != "" {
-			return "", "", 0, 0, 0, fmt.Errorf("sandboxed agy model process failed: %w (%s)", waitErr, errMsg)
+			return agyModelResult{}, fmt.Errorf("sandboxed agy model process failed: %w (%s)", waitErr, errMsg)
 		}
-		return "", "", 0, 0, 0, fmt.Errorf("sandboxed agy model process failed: %w", waitErr)
+		return agyModelResult{}, fmt.Errorf("sandboxed agy model process failed: %w", waitErr)
 	}
 
 	raw := zone.RedactSecrets(strings.TrimSpace(stdout.String()), redact...)
-	var envDoc struct {
-		ConversationID string `json:"conversation_id"`
-		Status         string `json:"status"`
-		Response       string `json:"response"`
-		Error          string `json:"error"`
-		Usage          struct {
-			InputTokens     int `json:"input_tokens"`
-			OutputTokens    int `json:"output_tokens"`
-			CacheReadTokens int `json:"cache_read_tokens"`
-		} `json:"usage"`
+	res, parseErr := parseAgyModelStdout(raw)
+	if parseErr != nil {
+		return agyModelResult{}, parseErr
 	}
-	if json.Unmarshal([]byte(raw), &envDoc) == nil && (envDoc.Status != "" || envDoc.Response != "") {
-		if envDoc.Status != "" && envDoc.Status != "SUCCESS" && strings.TrimSpace(envDoc.Response) == "" {
-			return "", "", 0, 0, 0, fmt.Errorf("agy status %s: %s", envDoc.Status, envDoc.Error)
+	res.Response = zone.RedactSecrets(res.Response, redact...)
+	res.Reasoning = zone.RedactSecrets(res.Reasoning, redact...)
+	return res, nil
+}
+
+func rawJSONStringField(m map[string]any, keys ...string) string {
+	if m == nil {
+		return ""
+	}
+	for _, k := range keys {
+		if raw, ok := m[k]; ok {
+			if s, ok := raw.(string); ok && s != "" {
+				return s
+			}
 		}
-		return envDoc.Response, strings.TrimSpace(envDoc.ConversationID), envDoc.Usage.InputTokens, envDoc.Usage.OutputTokens, envDoc.Usage.CacheReadTokens, nil
 	}
-	text, total := NormalizeAgyOutput(raw, false)
-	return text, "", total, 0, 0, nil
+	return ""
+}
+
+func extractAgyThinkingValue(v any) string {
+	switch tv := v.(type) {
+	case string:
+		return tv
+	case []any:
+		var parts []string
+		for _, item := range tv {
+			if s := strings.TrimSpace(extractAgyThinkingValue(item)); s != "" {
+				parts = append(parts, s)
+			}
+		}
+		return strings.Join(parts, "\n")
+	case map[string]any:
+		return rawJSONStringField(tv, "thinking", "thought", "reasoning", "reasoning_content", "text", "content")
+	default:
+		return ""
+	}
+}
+
+func applyAgyUsageMap(res *agyModelResult, u map[string]any) {
+	if res == nil || u == nil {
+		return
+	}
+	if v := jsonIntField(u, "input_tokens", "prompt_tokens"); v > 0 {
+		res.InputTokens = v
+	}
+	if v := jsonIntField(u, "output_tokens", "completion_tokens"); v > 0 {
+		res.OutputTokens = v
+	}
+	if v := jsonIntField(u, "cache_read_tokens", "cache_read_input_tokens", "cached_tokens"); v > 0 {
+		res.CacheReadTokens = v
+	}
+	if details, ok := u["prompt_tokens_details"].(map[string]any); ok {
+		if v := jsonIntField(details, "cached_tokens", "cache_read_tokens"); v > 0 {
+			res.CacheReadTokens = v
+		}
+	}
+}
+
+func appendReasoningChunk(dst *strings.Builder, chunk string, isDelta bool) {
+	if chunk == "" {
+		return
+	}
+	if !isDelta && dst.Len() > 0 {
+		cur := dst.String()
+		if !strings.HasSuffix(cur, "\n") && !strings.HasPrefix(chunk, "\n") {
+			dst.WriteByte('\n')
+		}
+	}
+	dst.WriteString(chunk)
+}
+
+// parseAgyModelStdout parses both `agy --output-format stream-json` NDJSON event streams
+// and legacy single-object `--output-format json` responses, extracting assistant prose,
+// thinking/reasoning content, conversation_id, and token usage (including cache_read_tokens).
+func parseAgyModelStdout(raw string) (agyModelResult, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return agyModelResult{}, nil
+	}
+
+	var res agyModelResult
+	var streamedText strings.Builder
+	var streamedReasoning strings.Builder
+	var parsedAnyJSON bool
+	var finalStatus, finalErr string
+
+	applyResultDoc := func(doc map[string]any) {
+		if cid := jsonStringField(doc, "conversation_id", "session_id"); cid != "" {
+			res.ConversationID = cid
+		}
+		if u, ok := doc["usage"].(map[string]any); ok {
+			applyAgyUsageMap(&res, u)
+		}
+		if u, ok := doc["stats"].(map[string]any); ok {
+			applyAgyUsageMap(&res, u)
+		}
+		if st := jsonStringField(doc, "status"); st != "" {
+			finalStatus = st
+		}
+		if em := jsonStringField(doc, "error"); em != "" {
+			finalErr = em
+		}
+		if resp, ok := doc["response"].(string); ok && resp != "" {
+			res.Response = resp
+		} else if respStr, ok := doc["result"].(string); ok && respStr != "" {
+			res.Response = respStr
+		}
+		for _, k := range []string{"thinking", "thought", "reasoning", "reasoning_content", "thoughts"} {
+			if rawVal, exists := doc[k]; exists {
+				appendReasoningChunk(&streamedReasoning, extractAgyThinkingValue(rawVal), false)
+			}
+		}
+	}
+
+	processObj := func(doc map[string]any) {
+		parsedAnyJSON = true
+		if cid := jsonStringField(doc, "conversation_id", "session_id"); cid != "" {
+			res.ConversationID = cid
+		}
+		if u, ok := doc["usage"].(map[string]any); ok {
+			applyAgyUsageMap(&res, u)
+		}
+		if u, ok := doc["stats"].(map[string]any); ok {
+			applyAgyUsageMap(&res, u)
+		}
+
+		ev := strings.ToLower(jsonStringField(doc, "event"))
+		tp := strings.ToLower(jsonStringField(doc, "type"))
+
+		if ev == "result" || tp == "result" {
+			if inner, ok := doc["result"].(map[string]any); ok {
+				applyResultDoc(inner)
+			}
+			applyResultDoc(doc)
+			return
+		}
+
+		// Legacy single-object `--output-format json` envelope (no event/type discriminator).
+		if ev == "" && tp == "" {
+			if _, hasResp := doc["response"]; hasResp || jsonStringField(doc, "status") != "" {
+				applyResultDoc(doc)
+				return
+			}
+		}
+
+		if ev == "thinking" || ev == "thought" || ev == "reasoning" || ev == "thinking_delta" || ev == "reasoning_delta" ||
+			tp == "thinking" || tp == "thought" || tp == "reasoning" || tp == "thinking_delta" || tp == "reasoning_delta" {
+			isDelta := strings.HasSuffix(ev, "_delta") || strings.HasSuffix(tp, "_delta")
+			if d, ok := doc["delta"].(map[string]any); ok {
+				chunk := rawJSONStringField(d, "thinking", "thought", "reasoning", "reasoning_content", "text", "content")
+				appendReasoningChunk(&streamedReasoning, chunk, true)
+				return
+			}
+			if dStr, ok := doc["delta"].(string); ok && dStr != "" {
+				appendReasoningChunk(&streamedReasoning, dStr, true)
+				return
+			}
+			for _, k := range []string{"thinking", "thought", "reasoning", "reasoning_content", "thoughts", "text", "content"} {
+				if rawVal, exists := doc[k]; exists {
+					if chunk := extractAgyThinkingValue(rawVal); chunk != "" {
+						appendReasoningChunk(&streamedReasoning, chunk, isDelta)
+						return
+					}
+				}
+			}
+			return
+		}
+
+		if delta, ok := doc["delta"].(map[string]any); ok {
+			dt := strings.ToLower(jsonStringField(delta, "type"))
+			if dt == "thinking_delta" || dt == "reasoning_delta" || dt == "thinking" || dt == "thought" || dt == "reasoning" {
+				chunk := rawJSONStringField(delta, "thinking", "thought", "reasoning", "reasoning_content", "text", "content")
+				appendReasoningChunk(&streamedReasoning, chunk, true)
+				return
+			}
+			if chunk := rawJSONStringField(delta, "thinking", "thought", "reasoning", "reasoning_content"); chunk != "" {
+				appendReasoningChunk(&streamedReasoning, chunk, true)
+			}
+			if txt := rawJSONStringField(delta, "text", "content"); txt != "" {
+				streamedText.WriteString(txt)
+			}
+			return
+		}
+
+		if part, ok := doc["part"].(map[string]any); ok {
+			pt := strings.ToLower(jsonStringField(part, "type", "kind"))
+			if pt == "thinking" || pt == "thought" || pt == "reasoning" {
+				chunk := rawJSONStringField(part, "thinking", "thought", "reasoning", "reasoning_content", "text", "content")
+				appendReasoningChunk(&streamedReasoning, chunk, false)
+				return
+			}
+			if pt == "text" || pt == "" {
+				if txt := rawJSONStringField(part, "text"); txt != "" {
+					streamedText.WriteString(txt)
+				}
+			}
+			return
+		}
+
+		if msg, ok := doc["message"].(map[string]any); ok {
+			role := strings.ToLower(jsonStringField(msg, "role"))
+			if role == "user" || role == "system" {
+				return
+			}
+			if u, ok := msg["usage"].(map[string]any); ok {
+				applyAgyUsageMap(&res, u)
+			}
+			for _, k := range []string{"thinking", "thought", "reasoning", "reasoning_content", "thoughts"} {
+				if rawVal, exists := msg[k]; exists {
+					appendReasoningChunk(&streamedReasoning, extractAgyThinkingValue(rawVal), false)
+				}
+			}
+			switch content := msg["content"].(type) {
+			case []any:
+				for _, item := range content {
+					cm, ok := item.(map[string]any)
+					if !ok {
+						continue
+					}
+					ct := strings.ToLower(jsonStringField(cm, "type"))
+					if ct == "thinking" || ct == "thought" || ct == "reasoning" {
+						chunk := rawJSONStringField(cm, "thinking", "thought", "reasoning", "reasoning_content", "text", "content")
+						appendReasoningChunk(&streamedReasoning, chunk, false)
+					} else if ct == "text" || ct == "" {
+						if txt := rawJSONStringField(cm, "text"); txt != "" {
+							streamedText.WriteString(txt)
+						}
+					}
+				}
+			case string:
+				if content != "" {
+					streamedText.WriteString(content)
+				}
+			}
+			return
+		}
+
+		if ev == "text" || tp == "text" || ev == "assistant" || tp == "assistant" || ev == "message" || tp == "message" {
+			role := strings.ToLower(jsonStringField(doc, "role"))
+			if role == "user" || role == "system" {
+				return
+			}
+			if txt := rawJSONStringField(doc, "text", "content"); txt != "" {
+				streamedText.WriteString(txt)
+			}
+		}
+	}
+
+	// First try single JSON object (handles multi-line pretty-printed single JSON as well as compact single JSON).
+	var singleDoc map[string]any
+	if json.Unmarshal([]byte(raw), &singleDoc) == nil && singleDoc != nil {
+		processObj(singleDoc)
+	} else {
+		sc := bufio.NewScanner(strings.NewReader(raw))
+		sc.Buffer(make([]byte, 64*1024), 4*1024*1024)
+		for sc.Scan() {
+			line := strings.TrimSpace(sc.Text())
+			if line == "" || !strings.HasPrefix(line, "{") {
+				continue
+			}
+			var doc map[string]any
+			if json.Unmarshal([]byte(line), &doc) != nil || doc == nil {
+				continue
+			}
+			processObj(doc)
+		}
+	}
+
+	if !parsedAnyJSON {
+		text, total := NormalizeAgyOutput(raw, false)
+		return agyModelResult{Response: text, InputTokens: total}, nil
+	}
+
+	if res.Response == "" {
+		res.Response = streamedText.String()
+	}
+	res.Reasoning = strings.TrimSpace(streamedReasoning.String())
+	if finalStatus != "" && finalStatus != "SUCCESS" && strings.TrimSpace(res.Response) == "" {
+		return agyModelResult{}, fmt.Errorf("agy status %s: %s", finalStatus, finalErr)
+	}
+	return res, nil
 }
 
 func stripAgyGatewayEnvVars(env []string) []string {
@@ -1374,7 +1648,21 @@ func newToolCallID() string {
 	return "call_agy_" + hex.EncodeToString(b[:])
 }
 
-func writeAntigravityShimSSE(w http.ResponseWriter, model, prose string, calls []parsedToolCall, promptToks, completionToks int) {
+func buildAntigravityShimUsage(promptToks, completionToks, cacheReadToks int) map[string]any {
+	usage := map[string]any{
+		"prompt_tokens":     promptToks,
+		"completion_tokens": completionToks,
+		"total_tokens":      promptToks + completionToks,
+	}
+	if cacheReadToks > 0 {
+		usage["prompt_tokens_details"] = map[string]any{
+			"cached_tokens": cacheReadToks,
+		}
+	}
+	return usage
+}
+
+func writeAntigravityShimSSE(w http.ResponseWriter, model, reasoning, prose string, calls []parsedToolCall, promptToks, completionToks, cacheReadToks int) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	flusher, _ := w.(http.Flusher)
@@ -1390,9 +1678,22 @@ func writeAntigravityShimSSE(w http.ResponseWriter, model, prose string, calls [
 	}
 
 	sentRole := false
-	if prose != "" {
-		delta := map[string]any{"role": "assistant", "content": prose}
+	if reasoning != "" {
+		delta := map[string]any{"role": "assistant", "reasoning_content": reasoning}
 		sentRole = true
+		writeChunk(map[string]any{
+			"id":      "chatcmpl_agy",
+			"object":  "chat.completion.chunk",
+			"model":   model,
+			"choices": []map[string]any{{"index": 0, "delta": delta, "finish_reason": nil}},
+		})
+	}
+	if prose != "" {
+		delta := map[string]any{"content": prose}
+		if !sentRole {
+			delta["role"] = "assistant"
+			sentRole = true
+		}
 		writeChunk(map[string]any{
 			"id":      "chatcmpl_agy",
 			"object":  "chat.completion.chunk",
@@ -1445,11 +1746,7 @@ func writeAntigravityShimSSE(w http.ResponseWriter, model, prose string, calls [
 		"object":  "chat.completion.chunk",
 		"model":   model,
 		"choices": []any{},
-		"usage": map[string]int{
-			"prompt_tokens":     promptToks,
-			"completion_tokens": completionToks,
-			"total_tokens":      promptToks + completionToks,
-		},
+		"usage":   buildAntigravityShimUsage(promptToks, completionToks, cacheReadToks),
 	})
 	_, _ = w.Write([]byte("data: [DONE]\n\n"))
 	if flusher != nil {
@@ -1457,10 +1754,13 @@ func writeAntigravityShimSSE(w http.ResponseWriter, model, prose string, calls [
 	}
 }
 
-func writeAntigravityShimJSON(w http.ResponseWriter, model, prose string, calls []parsedToolCall, promptToks, completionToks int) {
+func writeAntigravityShimJSON(w http.ResponseWriter, model, reasoning, prose string, calls []parsedToolCall, promptToks, completionToks, cacheReadToks int) {
 	msg := map[string]any{
 		"role":    "assistant",
 		"content": prose,
+	}
+	if reasoning != "" {
+		msg["reasoning_content"] = reasoning
 	}
 	finishReason := "stop"
 	if len(calls) > 0 {
@@ -1484,11 +1784,7 @@ func writeAntigravityShimJSON(w http.ResponseWriter, model, prose string, calls 
 		"object":  "chat.completion",
 		"model":   model,
 		"choices": []map[string]any{{"index": 0, "message": msg, "finish_reason": finishReason}},
-		"usage": map[string]int{
-			"prompt_tokens":     promptToks,
-			"completion_tokens": completionToks,
-			"total_tokens":      promptToks + completionToks,
-		},
+		"usage":   buildAntigravityShimUsage(promptToks, completionToks, cacheReadToks),
 	})
 }
 
