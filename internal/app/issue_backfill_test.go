@@ -47,7 +47,7 @@ func TestClosedIssueBackfillRotatesPastErrorsAfterRestart(t *testing.T) {
 	s := service()
 	for i := 0; i < 21; i++ {
 		ref := fmt.Sprintf("issue-%02d", i)
-		err := s.OpenIssue(t.Context(), delivery.Issue{IssueID: ref, Title: ref, ExternalRef: ref, Zone: zone.Secure, Severity: delivery.SeverityLow, Status: delivery.IssueReleased, SourceConnector: "inbound", Comments: []delivery.IssueComment{{ID: "removed", Body: "before"}}})
+		err := s.OpenIssue(t.Context(), delivery.Issue{IssueID: ref, Title: ref, ExternalRef: ref, Zone: zone.Secure, Severity: delivery.SeverityLow, Status: delivery.IssueOpen, SourceConnector: "inbound", Comments: []delivery.IssueComment{{ID: "removed", Body: "before"}}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -62,7 +62,7 @@ func TestClosedIssueBackfillRotatesPastErrorsAfterRestart(t *testing.T) {
 		}
 	}
 	issues, err := s.ListIssues(t.Context(), zone.Secure)
-	if err != nil || issues["issue-20"].Status != delivery.IssueReleased || len(issues["issue-20"].Comments) != 0 || len(issues["issue-19"].Comments) != 1 {
+	if err != nil || issues["issue-20"].Status != delivery.IssueVerified || len(issues["issue-20"].Comments) != 0 || len(issues["issue-19"].Comments) != 1 {
 		t.Fatalf("deleted comments or failed requests handled incorrectly: %v %+v", err, issues["issue-20"])
 	}
 }
