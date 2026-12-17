@@ -816,7 +816,7 @@ func (d *CLIDelegate) runProcessWithSession(
 	baseArgv := stripPersistentSessionInhibitors(d.cfg.Harness, argv)
 	resumed := false
 	tryArgv := baseArgv
-	prevNative, bindingErr := prepareSessionHomeForCwd(sessionHome, d.cfg.Harness, cwd)
+	prevNative, bindingErr := peekNativeSessionIDForCwd(sessionHome, d.cfg.Harness, cwd)
 	if bindingErr != nil {
 		return port.RunOutput{}, fmt.Errorf("load session %q: %w", sessionID, bindingErr)
 	}

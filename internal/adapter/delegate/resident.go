@@ -241,9 +241,14 @@ func (d *CLIDelegate) serveResident(w *consultWorker, cmd *exec.Cmd, socketDir, 
 	stream.Buffer(make([]byte, 65536), maxDelegateCaptureBytes)
 	var daemon magiConversation
 	if d.cfg.Harness == "magi" {
-		resumeID, prepErr := prepareSessionHomeForCwd(home, "magi", cmd.Dir)
-		if prepErr != nil {
-			return fmt.Errorf("magi session prepare: %w", prepErr)
+		// Session relocation and stale-copy cleanup already ran under .nerv-worker.lock before
+		// cmd.Start() in runProcessInternal; read the bound ID without mutating files while
+		// the newly launched magi daemon is active.
+		var resumeID string
+		if binding, bErr := loadNativeSessionBinding(home, "magi"); bErr != nil {
+			return fmt.Errorf("magi session binding: %w", bErr)
+		} else {
+			resumeID = binding.NativeSessionID
 		}
 		daemon, err = openMagiConversationForWorkdir(w.ctx, socketDir, resumeID, cmd.Dir, exited)
 		if err != nil {
