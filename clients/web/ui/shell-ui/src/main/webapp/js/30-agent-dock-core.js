@@ -1,4 +1,5 @@
   let dockSeatId = "";
+  let pendingDockSeatTarget = "";
   let dockSeats = [];
   let dockMessagesBySeat = Object.create(null);
   let dockSessionBySeat = Object.create(null);
@@ -694,6 +695,15 @@
           sel.append(opt);
         }
       }
+      let autoOpenDock = false;
+      if (pendingDockSeatTarget && dockSeats.some(s => s.seat_id === pendingDockSeatTarget)) {
+        if (dockSeatId !== pendingDockSeatTarget) {
+          dockSeatId = pendingDockSeatTarget;
+          seatsChanged = true;
+        }
+        pendingDockSeatTarget = "";
+        autoOpenDock = true;
+      }
       if (!dockSeats.some(s => s.seat_id === dockSeatId)) {
         resetDockDestination();
         $("dock-input").value = "";
@@ -712,11 +722,13 @@
       }
       hydrateDockSeatHistory(data?.inquiries, prefSessions, incremental);
       syncDockLiveRuns(data?.active_runs, prefSessions);
+      renderDockOtherWorkspaceBanner(data?.other_workspace_runs || []);
       syncDockDestination();
       applyDockLiveTails(dockSnapshotTails);
       notifyAsyncCaseStream(data?.active_runs || []);
       updateDockSeatTitle();
       if (seatsChanged) renderDockMessages();
+      if (autoOpenDock) setDockOpen(true);
     } catch {
       if (current === epoch && !incremental) dockSeats = [];
     } finally {
@@ -730,6 +742,101 @@
       }
     }
     syncAgentDockVisibility();
+  }
+
+  function renderDockOtherWorkspaceBanner(runs) {
+    const drawer = $("dock-drawer");
+    const list = $("dock-messages");
+    if (!drawer || !list) return;
+    let banner = $("dock-other-ws-banner");
+    const items = Array.isArray(runs) ? runs.filter(r => r && r.case_id && r.seat_id) : [];
+    if (items.length === 0) {
+      banner?.remove();
+      return;
+    }
+    if (!banner) {
+      banner = document.createElement("div");
+      banner.id = "dock-other-ws-banner";
+      banner.className = "dock-other-ws-banner";
+      banner.style.cssText = "display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 10px;border-bottom:1px solid var(--border-subtle,rgba(128,128,128,.2));font-size:12px;background:var(--surface-2,rgba(128,128,128,.08));";
+      drawer.insertBefore(banner, list);
+    }
+    banner.replaceChildren();
+    const label = document.createElement("span");
+    label.textContent = t("dock.otherWsRunning", "다른 워크스페이스에서 실행 중:");
+    label.style.opacity = "0.85";
+    banner.appendChild(label);
+    for (const run of items) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "btn-chip";
+      btn.style.cssText = "cursor:pointer;padding:2px 8px;border-radius:999px;border:1px solid var(--accent,#3b82f6);background:transparent;color:inherit;font-size:12px;";
+      const wsLabel = run.workspace_id || t("shell.allWorkspaces", "노드 전체");
+      btn.textContent = `[${wsLabel}] ${run.seat_id} · ${run.case_id}`;
+      btn.title = run.request_summary || run.case_id;
+      btn.onclick = () => openHandoffDock(run.workspace_id || "", run.seat_id, run.case_id);
+      banner.appendChild(btn);
+    }
+  }
+
+  let preferredCaseTab = null;
+
+  function openHandoffCase(targetWS, caseId, focusRunsTab) {
+    const cid = String(caseId || "").trim();
+    if (focusRunsTab && cid) {
+      preferredCaseTab = { caseId: cid, tab: "runs" };
+    }
+    const targetPath = cid ? "/cases/" + encodeURIComponent(cid) : "/cases";
+    const nextWS = targetWS == null ? workspaceID : String(targetWS);
+    if (nextWS !== workspaceID) {
+      workspaceID = nextWS;
+      saveWorkspaceID(workspaceID);
+      syncWorkspaceURL(false, targetPath);
+      evidenceInvalidated?.("*");
+      enter(zone);
+      return;
+    }
+    go(targetPath);
+  }
+
+  function openHandoffDock(targetWS, seatId, caseId) {
+    const sid = String(seatId || "").trim();
+    const cid = String(caseId || "").trim();
+    const nextWS = targetWS == null ? workspaceID : String(targetWS);
+    if (sid) pendingDockSeatTarget = sid;
+    if (nextWS !== workspaceID) {
+      const targetPath = cid ? "/cases/" + encodeURIComponent(cid) : appPath();
+      if (cid) preferredCaseTab = { caseId: cid, tab: "runs" };
+      workspaceID = nextWS;
+      saveWorkspaceID(workspaceID);
+      syncWorkspaceURL(false, targetPath);
+      evidenceInvalidated?.("*");
+      enter(zone);
+      return;
+    }
+    if (sid && dockSeats.some(s => s.seat_id === sid)) {
+      pendingDockSeatTarget = "";
+      if (dockSeatId !== sid) {
+        dockSeatId = sid;
+        const sel = $("dock-seat");
+        if (sel) sel.value = sid;
+        updateDockSeatTitle();
+        renderDockMessages();
+      }
+      setDockOpen(true);
+      return;
+    }
+    setDockOpen(true);
+    loadDockSeats(zone, { incremental: true });
+  }
+
+  function consumePreferredCaseTab(caseId) {
+    if (preferredCaseTab && preferredCaseTab.caseId === String(caseId || "")) {
+      const tab = preferredCaseTab.tab;
+      preferredCaseTab = null;
+      return tab;
+    }
+    return "";
   }
 
   function activateAncestorTabPanel(el) {

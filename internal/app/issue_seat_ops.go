@@ -1420,6 +1420,20 @@ func (s *Service) SeatMatchesRemoteScope(st archetype.Seat, z zone.Zone, scopeKe
 }
 
 // ConsultPublishedSeat checks the exact approved route against the seat used by this turn.
+// ResolveHandoffWorkspaceID returns the workspace ID owning a remote handoff's local case
+// (falling back to seat/project scope matching before the local case is created).
+func (s *Service) ResolveHandoffWorkspaceID(ctx context.Context, _ zone.Zone, seatID, project, caseID string) string {
+	if cid := strings.TrimSpace(caseID); cid != "" {
+		if c, err := s.LoadCase(ctx, cid); err == nil && c != nil && strings.TrimSpace(c.WorkspaceID) != "" {
+			return strings.TrimSpace(c.WorkspaceID)
+		}
+	}
+	if sid := strings.TrimSpace(seatID); sid != "" {
+		return s.resolveRemoteHandoffWorkspace(archetype.Seat{SeatID: sid}, project, "")
+	}
+	return ""
+}
+
 func (s *Service) resolveRemoteHandoffWorkspace(st archetype.Seat, project, workspaceHint string) string {
 	cleanProj := strings.TrimSpace(project)
 	if cleanProj != "" {
@@ -1549,8 +1563,52 @@ func (s *Service) ConsultPublishedSeat(ctx context.Context, task port.RemoteRequ
 		return out, nil
 	}
 
-	// Fallback when no cell provider is configured (e.g., lightweight unit tests).
-	answer, err := s.askSeat(ctx, task.Zone, task.Seat, sessID, task.Request+"\n\n"+task.Expected, task.Project, "")
+	// Fallback when no cell provider is configured (e.g., lightweight unit tests or non-repo nodes).
+	fallbackRunID := fmt.Sprintf("%s-remote-%x", vc.ID, time.Now().UTC().UnixNano())
+	fallbackPrompt := task.Request + "\n\n" + task.Expected
+	fallbackCtx, finishFallback := s.registerActiveRun(ctx, ActiveRunInfo{
+		WorkspaceID:    wsID,
+		RunID:          fallbackRunID,
+		CaseID:         vc.ID,
+		TaskID:         "uphill_consult",
+		SeatID:         st.SeatID,
+		SessionID:      sessID,
+		Delegate:       st.Delegate,
+		Zone:           effectiveVisibilityZone(vc.Zone, st.Zone),
+		Mode:           "investigate",
+		RequestSummary: task.Request,
+		RequestPrompt:  fallbackPrompt,
+	})
+	answer, err := s.askSeat(fallbackCtx, task.Zone, task.Seat, sessID, fallbackPrompt, task.Project, "")
+	outStatus := "completed"
+	outText := strings.TrimSpace(answer.Answer)
+	if err != nil {
+		outStatus = "failed"
+		if outText == "" {
+			outText = err.Error()
+		}
+	} else if answer.Source != "delegate_consult" || answer.Error != "" {
+		outStatus = "failed"
+		if outText == "" {
+			outText = firstNonEmptyStr(answer.Error, "remote agent consultation failed")
+		}
+	}
+	_ = s.RecordCaseAgentOutput(vc.Zone, CaseAgentOutputEntry{
+		RunID:          fallbackRunID,
+		CaseID:         vc.ID,
+		TaskID:         "uphill_consult",
+		SeatID:         st.SeatID,
+		SessionID:      sessID,
+		Delegate:       firstNonEmptyStr(answer.Delegate, st.Delegate),
+		Zone:           st.Zone,
+		Mode:           "investigate",
+		Status:         outStatus,
+		RequestSummary: task.Request,
+		RequestPrompt:  fallbackPrompt,
+		Excerpt:        outText,
+		CacheUsage:     answer.CacheUsage,
+	})
+	finishFallback()
 	if err != nil {
 		return "", err
 	}

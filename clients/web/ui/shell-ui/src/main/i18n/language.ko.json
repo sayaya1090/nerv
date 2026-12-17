@@ -372,5 +372,7 @@
   "shell.mermaid.viewCode": "코드 보기",
   "shell.mermaid.rendering": "다이어그램을 렌더링하는 중...",
   "shell.mermaid.viewDiagram": "다이어그램 보기",
-  "shell.dock.title": "에이전트 대화"
+  "shell.dock.title": "에이전트 대화",
+  "dock.otherWsRunning": "다른 워크스페이스에서 실행 중:",
+  "shell.allWorkspaces": "노드 전체"
 }

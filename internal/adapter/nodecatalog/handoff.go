@@ -40,8 +40,9 @@ type Handoff struct {
 	A2AState string `json:"a2a_state,omitempty"`
 	Protocol string `json:"protocol,omitempty"`
 	Actor    string `json:"actor,omitempty"`
-	Draft    string `json:"draft,omitempty"`
-	CaseID   string `json:"case_id,omitempty"`
+	Draft       string `json:"draft,omitempty"`
+	CaseID      string `json:"case_id,omitempty"`
+	WorkspaceID string `json:"workspace_id,omitempty"`
 }
 type handoffs struct {
 	notify     func(zone.Zone)

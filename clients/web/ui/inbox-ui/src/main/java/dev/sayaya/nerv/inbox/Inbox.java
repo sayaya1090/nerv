@@ -412,9 +412,20 @@ public class Inbox implements EntryPoint {
         }
 
         String localCaseId = str(job, "case_id");
+        String seatId = str(job, "seat");
+        String targetWorkspace = str(job, "workspace_id");
+        if (!targetWorkspace.isEmpty()) {
+            HTMLElement wsb = add(meta, "span", Labels.t("remote.workspace", "워크스페이스") + ": " + targetWorkspace);
+            wsb.className = "badge neutral";
+        }
+        if (!seatId.isEmpty()) {
+            HTMLElement sb = add(meta, "span", Labels.t("remote.seat", "좌석") + ": " + seatId);
+            sb.className = "badge neutral";
+        }
         field(c, Labels.t("seats.remoteNode", "원격 노드"), node);
         if (!str(job, "id").isEmpty()) field(c, Labels.t("remote.a2aTaskId", "A2A Task ID"), str(job, "id"));
         if (!project.isEmpty()) field(c, Labels.t("seats.remoteProject", "공유 프로젝트"), project);
+        if (!targetWorkspace.isEmpty()) field(c, Labels.t("remote.workspace", "대상 워크스페이스"), targetWorkspace);
         if (!localCaseId.isEmpty()) field(c, Labels.t("remote.caseId", "실행 케이스"), localCaseId);
         renderMarkdown(c, str(job, "request"));
         if (!str(job, "expected").isEmpty()) {
@@ -423,12 +434,19 @@ public class Inbox implements EntryPoint {
         if ("running".equals(state)) {
             HTMLElement runNote = add(c, "p", Labels.t("remote.running", "에이전트 실행 중"));
             runNote.className = "inquiry-caution";
-            if (!localCaseId.isEmpty()) {
+            if (!localCaseId.isEmpty() || !seatId.isEmpty()) {
                 divider(c);
                 HTMLElement foot = add(c, "footer", "");
-                HTMLElement viewBtn = actionWithIcon(foot, Labels.t("remote.viewCase", "케이스 보기"),
-                        () -> Host.go("/cases/" + URL.encodePathSegment(localCaseId)), false, Icons.ARROW_RIGHT, true);
-                viewBtn.classList.add("handoff-case-btn");
+                if (!localCaseId.isEmpty()) {
+                    HTMLElement viewBtn = actionWithIcon(foot, Labels.t("remote.viewCase", "케이스 보기"),
+                            () -> Host.openHandoffCase(targetWorkspace, localCaseId, true), false, Icons.ARROW_RIGHT, true);
+                    viewBtn.classList.add("handoff-case-btn");
+                }
+                if (!seatId.isEmpty()) {
+                    HTMLElement dockBtn = actionWithIcon(foot, Labels.t("remote.viewDock", "독에서 실시간 보기"),
+                            () -> Host.openHandoffDock(targetWorkspace, seatId, localCaseId), true, Icons.COMMENT_QUESTION, false);
+                    dockBtn.classList.add("handoff-dock-btn");
+                }
             }
             return;
         }
@@ -450,7 +468,7 @@ public class Inbox implements EntryPoint {
             }, true, Icons.CIRCLE_CHECK_SOLID, false);
             if (!localCaseId.isEmpty()) {
                 HTMLElement viewBtn = actionWithIcon(foot, Labels.t("remote.viewCase", "케이스 보기"),
-                        () -> Host.go("/cases/" + URL.encodePathSegment(localCaseId)), false, Icons.ARROW_RIGHT, true);
+                        () -> Host.openHandoffCase(targetWorkspace, localCaseId, true), false, Icons.ARROW_RIGHT, true);
                 viewBtn.classList.add("handoff-case-btn");
             }
             actionWithIcon(foot, Labels.t("remote.reject", "거절"), () -> {

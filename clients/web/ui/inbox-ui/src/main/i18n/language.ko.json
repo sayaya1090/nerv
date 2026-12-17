@@ -132,5 +132,8 @@
   "inbox.orgProv.inProgress": "프로비저닝 진행/복구 대기",
   "inbox.orgProv.failedStep": "실패 단계",
   "inbox.orgProv.error": "오류 사유",
-  "inbox.orgProv.retry": "프로비저닝 재시도"
+  "inbox.orgProv.retry": "프로비저닝 재시도",
+  "remote.workspace": "대상 워크스페이스",
+  "remote.seat": "담당 에이전트",
+  "remote.viewDock": "독에서 실시간 보기"
 }
