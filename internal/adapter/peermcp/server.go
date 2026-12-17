@@ -89,6 +89,15 @@ func toolsList() []any {
 	} {
 		props[k] = map[string]string{"type": "string", "description": d}
 	}
+	props["kind"] = map[string]any{
+		"type":        "string",
+		"enum":        []string{"verify", "implement", "consult"},
+		"description": "Optional handoff kind: 'verify' or 'implement' requires verification evidence (or emits evidence_missing warning); 'consult' is a lightweight opinion/question without forced evidence format.",
+	}
+	props["evidence_required"] = map[string]any{
+		"type":        "boolean",
+		"description": "Optional explicit flag requiring concrete verification evidence in the reply (overrides default for omitted kind).",
+	}
 	todo := schema(map[string]any{"id": map[string]string{"type": "string"}, "title": map[string]string{"type": "string"}, "status": map[string]any{"type": "string", "enum": []string{"pending", "in_progress", "done", "failed", "skipped"}}}, []string{"title", "status"})
 	text := map[string]string{"type": "string"}
 	strField := func(desc string) map[string]string {

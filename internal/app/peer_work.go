@@ -25,31 +25,48 @@ import (
 	"github.com/sayaya1090/nerv/internal/port"
 )
 
+// PeerObservedEvidence carries an objective, bounded, secret-redacted execution summary
+// observed directly by NERV while the peer agent executed a handoff.
+type PeerObservedEvidence struct {
+	ChildCase    string   `json:"child_case,omitempty"`
+	BaseRevision string   `json:"base_revision,omitempty"`
+	CommitSHA    string   `json:"commit_sha,omitempty"`
+	DiffStat     string   `json:"diff_stat,omitempty"`
+	ToolCalls    []string `json:"tool_calls,omitempty"`
+	OutputSample string   `json:"output_sample,omitempty"`
+	Truncated    bool     `json:"truncated,omitempty"`
+}
+
 // PeerWork is the case ledger's handoff record. All projections share the same ID.
 type PeerWork struct {
-	RemoteFingerprint string `json:"remote_fingerprint,omitempty"`
-	Node              string `json:"node,omitempty"`
-	Expires           string `json:"expires,omitempty"`
-	ChildCase         string `json:"child_case,omitempty"`
-	ID                string `json:"id"`
-	UpdatedAt         string `json:"updated_at"`
-	TodoID            string `json:"todo_id,omitempty"`
-	Step              string `json:"step"`
-	From              string `json:"from"`
-	FromSession       string `json:"from_session"`
-	To                string `json:"to"`
-	ToSession         string `json:"to_session"`
-	Request           string `json:"request"`
-	Expected          string `json:"expected"`
-	Status            string        `json:"status"`
-	ResumePending     bool          `json:"resume_pending,omitempty"`
-	Protocol          string        `json:"protocol,omitempty"`
-	A2AState          a2a.TaskState `json:"a2a_state,omitempty"`
-	Result            string        `json:"result,omitempty"`
-	Failed            bool   `json:"failed,omitempty"`
-	Revision          string `json:"revision,omitempty"`
-	SHA               string `json:"commit,omitempty"`
-	Repo              string `json:"repo,omitempty"`
+	RemoteFingerprint string                `json:"remote_fingerprint,omitempty"`
+	Node              string                `json:"node,omitempty"`
+	Expires           string                `json:"expires,omitempty"`
+	ChildCase         string                `json:"child_case,omitempty"`
+	ID                string                `json:"id"`
+	UpdatedAt         string                `json:"updated_at"`
+	TodoID            string                `json:"todo_id,omitempty"`
+	Step              string                `json:"step"`
+	From              string                `json:"from"`
+	FromSession       string                `json:"from_session"`
+	To                string                `json:"to"`
+	ToSession         string                `json:"to_session"`
+	Kind              string                `json:"kind,omitempty"`
+	EvidenceRequired  bool                  `json:"evidence_required,omitempty"`
+	Request           string                `json:"request"`
+	Expected          string                `json:"expected"`
+	Status            string                `json:"status"`
+	ResumePending     bool                  `json:"resume_pending,omitempty"`
+	Protocol          string                `json:"protocol,omitempty"`
+	A2AState          a2a.TaskState         `json:"a2a_state,omitempty"`
+	Result            string                `json:"result,omitempty"`
+	Failed            bool                  `json:"failed,omitempty"`
+	EvidenceMissing   bool                  `json:"evidence_missing,omitempty"`
+	EvidenceWarning   string                `json:"evidence_warning,omitempty"`
+	Observed          *PeerObservedEvidence `json:"observed,omitempty"`
+	Revision          string                `json:"revision,omitempty"`
+	SHA               string                `json:"commit,omitempty"`
+	Repo              string                `json:"repo,omitempty"`
 }
 
 func CasePeerWork(events []ledger.Event) []PeerWork {
@@ -261,8 +278,9 @@ func (g *peerGroup) tool(ctx context.Context, method string, args json.RawMessag
 		return peers, nil
 	case "request_work":
 		var a struct {
-			Key, Node, Seat, Request, Expected string
-			TodoID                             string `json:"todo_id"`
+			Key, Node, Seat, Request, Expected, Kind string
+			TodoID                                   string `json:"todo_id"`
+			EvidenceRequired                         bool   `json:"evidence_required"`
 		}
 		if json.Unmarshal(args, &a) != nil {
 			return nil, errors.New("invalid JSON arguments for request_work; supply seat and request (and node for remote peers)")
@@ -271,6 +289,10 @@ func (g *peerGroup) tool(ctx context.Context, method string, args json.RawMessag
 		a.Seat = strings.TrimSpace(a.Seat)
 		a.Request = strings.TrimSpace(a.Request)
 		a.Expected = strings.TrimSpace(a.Expected)
+		a.Kind = strings.ToLower(strings.TrimSpace(a.Kind))
+		if a.Kind != "" && a.Kind != "verify" && a.Kind != "implement" && a.Kind != "consult" {
+			return nil, fmt.Errorf("invalid kind %q for request_work (allowed: verify, implement, consult)", a.Kind)
+		}
 		if a.Expected == "" {
 			a.Expected = "작업 완료 결과 및 검증 근거 요약"
 		}
@@ -338,7 +360,7 @@ func (g *peerGroup) tool(ctx context.Context, method string, args json.RawMessag
 		}
 		a.Key = normalizePeerWorkKey(a.Key, a.Node, a.Seat, a.Request)
 		baseID := fmt.Sprintf("peer-%x", sha256.Sum256([]byte(strings.Join([]string{g.c.ID, g.step, g.owner.SeatID, g.session, a.Key}, "\x00"))))[:37]
-		p := PeerWork{ChildCase: "CASE-" + baseID, ID: baseID, Step: g.step, From: g.owner.SeatID, FromSession: g.session, To: st.SeatID, Repo: st.RepoID, Request: g.svc.redactObservabilityText(a.Request), Expected: g.svc.redactObservabilityText(a.Expected), Status: "queued"}
+		p := PeerWork{ChildCase: "CASE-" + baseID, ID: baseID, Step: g.step, From: g.owner.SeatID, FromSession: g.session, To: st.SeatID, Repo: st.RepoID, Kind: a.Kind, EvidenceRequired: a.EvidenceRequired, Request: g.svc.redactObservabilityText(a.Request), Expected: g.svc.redactObservabilityText(a.Expected), Status: "queued"}
 		if a.Node != "" {
 			var deadline time.Time
 			if g.usesAsyncRemote() {
@@ -706,11 +728,12 @@ func (g *peerGroup) runPeer(st archetype.Seat, p PeerWork) peerResult {
 		if err := g.moveChild(ctx, p, caseflow.CellRunning); err != nil {
 			return err
 		}
-		basePrompt := fmt.Sprintf("케이스 %s - %s의 협업 요청 (원래 케이스 %s)\n%s\n\n기대 결과\n%s\n\n최종 답변에 결과를 작성하세요. NERV가 요청자의 원래 세션에 전달합니다.", c.ID, p.From, g.c.ID, p.Request, p.Expected)
+		basePrompt := BuildPeerHandoffPrompt(c.ID, g.c.ID, p)
 		_, syncBack := s.StageExistingHarnessSession(ctx, st, p.ToSession, wc.Path)
 		var todoMu sync.Mutex
 		var lines todoLineBuffer
 		var todos []CaseStep
+		var observedChunks strings.Builder
 		observe := func(text string) {
 			update, snapshot := extractTodoUpdate(text)
 			if snapshot || len(update) > 0 {
@@ -752,6 +775,14 @@ func (g *peerGroup) runPeer(st archetype.Seat, p PeerWork) peerResult {
 				s.UpdateActiveRunOutput(turnRunID, chunk)
 				todoMu.Lock()
 				defer todoMu.Unlock()
+				if observedChunks.Len() < maxLiveRunOutputBytes {
+					rem := maxLiveRunOutputBytes - observedChunks.Len()
+					if len(chunk) > rem {
+						observedChunks.WriteString(chunk[:rem])
+					} else {
+						observedChunks.WriteString(chunk)
+					}
+				}
 				for _, record := range lines.feed(chunk) {
 					observe(zone.RedactSecrets(record, secrets...))
 				}
@@ -874,6 +905,18 @@ func (g *peerGroup) runPeer(st archetype.Seat, p PeerWork) peerResult {
 		if p.Result == "" && p.SHA == "" {
 			return errors.New("peer returned no result")
 		}
+		var diffStat string
+		if p.Revision != "" && p.SHA != "" && p.Revision != p.SHA && wc.RepoBacked && wc.Path != "" {
+			if rawDiff, dErr := exec.CommandContext(ctx, "git", "-C", wc.Path, "diff", "--stat", p.Revision+".."+p.SHA).Output(); dErr == nil {
+				diffStat = strings.TrimSpace(string(rawDiff))
+			}
+		}
+		todoMu.Lock()
+		streamSnapshot := observedChunks.String()
+		todoMu.Unlock()
+		p.Observed = BuildPeerObservedEvidence(p.ChildCase, p.Revision, p.SHA, diffStat, streamSnapshot, func(raw string) string {
+			return s.redactObservabilityText(zone.RedactSecrets(raw, secrets...))
+		})
 		return nil
 	}
 	if err := run(); err != nil {
@@ -882,6 +925,7 @@ func (g *peerGroup) runPeer(st archetype.Seat, p PeerWork) peerResult {
 	}
 	p.Status = "returned"
 	p.Result = g.svc.redactObservabilityText(p.Result)
+	EvaluatePeerEvidence(&p)
 	ctx = context.WithoutCancel(ctx)
 	state := caseflow.Verified
 	if p.Failed {
@@ -1184,6 +1228,9 @@ func (s *Service) HandleRemoteHandoffReply(ctx context.Context, reply port.Remot
 			resText = "Remote handoff: " + reply.Status
 		}
 		next.Result = s.redactObservabilityText(resText)
+		if !next.Failed {
+			EvaluatePeerEvidence(&next)
+		}
 		next.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
 		raw, err := json.Marshal(next)
 		if err != nil {
@@ -1696,6 +1743,9 @@ func (g *peerGroup) launchRemote(p PeerWork) {
 		}
 		p.Status = "returned"
 		p.Result = g.svc.redactObservabilityText(p.Result)
+		if !p.Failed {
+			EvaluatePeerEvidence(&p)
+		}
 		if p.Failed {
 			g.recordRemoteObservability(p, "failed", fmt.Sprintf("원격 핸드오프 실패 (%s/%s): %s", p.Node, p.To, p.Result))
 		} else {
@@ -2052,4 +2102,216 @@ func (g *peerGroup) remoteScopeKeys() []string {
 
 func (g *peerGroup) remoteRepositoryAllowed() bool {
 	return len(g.remoteScopeKeys()) > 0
+}
+
+const (
+	maxPeerObservedEvidenceBytes = 3584
+	maxPeerObservedToolCalls     = 20
+	maxPeerObservedToolLineBytes = 180
+	maxPeerObservedDiffStatBytes = 1200
+)
+
+const standardPeerReplyTemplate = `[표준 회신 형식]
+최종 답변은 아래 4개 섹션으로 작성하세요(해당 없는 항목은 '해당 없음'으로 간략 표기):
+### 결론 (Conclusion)
+- 최종 상태 (완료 / 부분 완료 / 차단) 및 핵심 요약
+### 변경·산출물 (Changes)
+- 수정 파일·커밋·산출물 경로
+### 검증 증빙 (Evidence)
+- 실행한 명령어 및 핵심 출력 원문 발췌 (요약이 아닌 실제 PASS/FAIL·수치·오류 줄)
+### 제약·미검증 사항 (Limitations)
+- 미실행 검증이나 환경 제약`
+
+// BuildPeerHandoffPrompt constructs the delegation prompt for the receiving peer agent.
+// Consult-only requests remain lightweight; all other requests include the 4-section evidence template.
+func BuildPeerHandoffPrompt(childCaseID, parentCaseID string, p PeerWork) string {
+	header := fmt.Sprintf("케이스 %s - %s의 협업 요청 (원래 케이스 %s)\n%s\n\n기대 결과\n%s",
+		childCaseID, p.From, parentCaseID, p.Request, p.Expected)
+	if strings.EqualFold(strings.TrimSpace(p.Kind), "consult") && !p.EvidenceRequired {
+		return header + "\n\n최종 답변에 결과를 작성하세요. NERV가 요청자의 원래 세션에 전달합니다."
+	}
+	return header + "\n\n" + standardPeerReplyTemplate + "\n\n최종 답변에 결과를 작성하세요. NERV가 요청자의 원래 세션에 전달합니다."
+}
+
+// BuildPeerObservedEvidence extracts a bounded, secret-redacted objective execution summary
+// (tool calls, diff stat, key output lines, and child case reference) from a peer run.
+func BuildPeerObservedEvidence(childCase, baseRev, commitSHA, diffStat, rawStream string, redact func(string) string) *PeerObservedEvidence {
+	if redact == nil {
+		redact = func(s string) string { return s }
+	}
+	obs := &PeerObservedEvidence{
+		ChildCase:    strings.TrimSpace(childCase),
+		BaseRevision: strings.TrimSpace(baseRev),
+		CommitSHA:    strings.TrimSpace(commitSHA),
+	}
+	if ds := strings.TrimSpace(redact(diffStat)); ds != "" {
+		if len(ds) > maxPeerObservedDiffStatBytes {
+			ds = trimUTF8Head(ds, maxPeerObservedDiffStatBytes) + "\n...(truncated)"
+			obs.Truncated = true
+		}
+		obs.DiffStat = ds
+	}
+
+	var toolCalls []string
+	var keyLines []string
+	var tailLines []string
+	seenTools := make(map[string]bool)
+	for _, rawLine := range strings.Split(strings.ReplaceAll(rawStream, "\r\n", "\n"), "\n") {
+		line := strings.TrimSpace(redact(rawLine))
+		if line == "" {
+			continue
+		}
+		// Skip internal todo JSON snapshots from output evidence.
+		if strings.HasPrefix(line, `{"todos":`) || strings.HasPrefix(line, `{"plan":`) {
+			continue
+		}
+		if strings.HasPrefix(line, "[tool] ") || strings.HasPrefix(line, "[subagent:") {
+			entry := trimUTF8Head(line, maxPeerObservedToolLineBytes)
+			if len(entry) < len(line) {
+				obs.Truncated = true
+			}
+			if !seenTools[entry] {
+				if len(toolCalls) < maxPeerObservedToolCalls {
+					seenTools[entry] = true
+					toolCalls = append(toolCalls, entry)
+				} else {
+					obs.Truncated = true
+				}
+			}
+			continue
+		}
+		if strings.HasPrefix(line, "[thinking] ") {
+			continue
+		}
+		low := strings.ToLower(line)
+		if strings.Contains(low, "pass") || strings.Contains(low, "fail") ||
+			strings.HasPrefix(low, "ok ") || strings.HasPrefix(low, "ok\t") ||
+			strings.Contains(low, "error") || strings.Contains(low, "exit ") ||
+			strings.Contains(low, "assert") {
+			keyLines = append(keyLines, trimUTF8Head(line, 240))
+		}
+		tailLines = append(tailLines, trimUTF8Head(line, 240))
+		if len(tailLines) > 12 {
+			tailLines = tailLines[len(tailLines)-12:]
+		}
+	}
+	obs.ToolCalls = toolCalls
+
+	var sampleLines []string
+	if len(keyLines) > 0 {
+		if len(keyLines) > 12 {
+			keyLines = keyLines[len(keyLines)-12:]
+			obs.Truncated = true
+		}
+		sampleLines = keyLines
+	} else if len(tailLines) > 0 {
+		sampleLines = tailLines
+	}
+	if len(sampleLines) > 0 {
+		obs.OutputSample = strings.Join(sampleLines, "\n")
+	}
+
+	// Enforce overall serialized JSON size cap (<= maxPeerObservedEvidenceBytes).
+	for {
+		encoded, err := json.Marshal(obs)
+		if err != nil || len(encoded) <= maxPeerObservedEvidenceBytes {
+			break
+		}
+		obs.Truncated = true
+		if len(obs.OutputSample) > 256 {
+			obs.OutputSample = trimUTF8Head(obs.OutputSample, len(obs.OutputSample)/2) + "\n...(truncated)"
+			continue
+		}
+		if obs.OutputSample != "" {
+			obs.OutputSample = ""
+			continue
+		}
+		if len(obs.DiffStat) > 256 {
+			obs.DiffStat = trimUTF8Head(obs.DiffStat, len(obs.DiffStat)/2) + "\n...(truncated)"
+			continue
+		}
+		if len(obs.ToolCalls) > 4 {
+			obs.ToolCalls = obs.ToolCalls[:len(obs.ToolCalls)/2]
+			continue
+		}
+		break
+	}
+
+	if obs.ChildCase == "" && obs.BaseRevision == "" && obs.CommitSHA == "" &&
+		obs.DiffStat == "" && len(obs.ToolCalls) == 0 && obs.OutputSample == "" {
+		return nil
+	}
+	return obs
+}
+
+func peerRequiresEvidence(p PeerWork) bool {
+	if p.EvidenceRequired {
+		return true
+	}
+	switch strings.ToLower(strings.TrimSpace(p.Kind)) {
+	case "verify", "implement":
+		return true
+	default:
+		return false
+	}
+}
+
+func hasPeerEvidenceSection(result string) bool {
+	trimmed := strings.TrimSpace(result)
+	if trimmed == "" {
+		return false
+	}
+	lines := strings.Split(strings.ReplaceAll(trimmed, "\r\n", "\n"), "\n")
+	inEvidence := false
+	for _, raw := range lines {
+		line := strings.TrimSpace(raw)
+		low := strings.ToLower(line)
+		if strings.HasPrefix(line, "#") || strings.HasPrefix(line, "**") {
+			if strings.Contains(line, "검증 증빙") || strings.Contains(low, "evidence") {
+				inEvidence = true
+				continue
+			}
+			if inEvidence {
+				break
+			}
+		}
+		if inEvidence && line != "" {
+			clean := strings.Trim(strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(line, "-"), "*")), "` ")
+			cleanLow := strings.ToLower(clean)
+			if clean != "" && clean != "해당 없음" && clean != "없음" && cleanLow != "n/a" && cleanLow != "none" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func hasObservedExecutionEvidence(obs *PeerObservedEvidence) bool {
+	if obs == nil {
+		return false
+	}
+	return len(obs.ToolCalls) > 0 ||
+		strings.TrimSpace(obs.DiffStat) != "" ||
+		strings.TrimSpace(obs.CommitSHA) != "" ||
+		strings.TrimSpace(obs.OutputSample) != ""
+}
+
+// EvaluatePeerEvidence checks whether a completed handoff that requires verification evidence
+// includes either a substantive Evidence section or NERV-observed execution artifacts.
+func EvaluatePeerEvidence(p *PeerWork) {
+	if p == nil || p.Failed || !peerRequiresEvidence(*p) {
+		if p != nil {
+			p.EvidenceMissing = false
+			p.EvidenceWarning = ""
+		}
+		return
+	}
+	if hasPeerEvidenceSection(p.Result) || hasObservedExecutionEvidence(p.Observed) {
+		p.EvidenceMissing = false
+		p.EvidenceWarning = ""
+		return
+	}
+	p.EvidenceMissing = true
+	reasonKind := firstNonEmptyStr(strings.TrimSpace(p.Kind), "evidence_required")
+	p.EvidenceWarning = fmt.Sprintf("요청 유형(%s)에 대한 검증 증빙 섹션 및 NERV 관측 실행이력이 비어 있습니다. 필요 시 구체적 실행 증빙을 보완 요청하세요.", reasonKind)
 }
