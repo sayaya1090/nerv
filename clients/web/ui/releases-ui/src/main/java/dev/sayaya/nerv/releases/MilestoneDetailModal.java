@@ -231,6 +231,27 @@ final class MilestoneDetailModal {
             }
         }
 
+        // 1.5 CI Failure summary & log excerpt (when failed/cancelled)
+        String failureSummary = str(m, "failure_summary").trim();
+        String failureLog = str(m, "failure_log").trim();
+        if (!failureSummary.isEmpty() || !failureLog.isEmpty()) {
+            HTMLElement failSec = add(body, "section", "");
+            failSec.className = "ms-modal-section ms-failure-section";
+            add(failSec, "h4", Labels.t("releases.ms.failureLogTitle", "CI 실패 로그"));
+            if (!failureSummary.isEmpty()) {
+                HTMLElement sumEl = add(failSec, "p", failureSummary);
+                sumEl.className = "ms-failure-summary";
+            }
+            if (!failureLog.isEmpty()) {
+                HTMLElement details = add(failSec, "details", "");
+                details.className = "ms-failure-details";
+                details.setAttribute("open", "");
+                add(details, "summary", Labels.t("releases.ms.failureLogToggle", "에러 로그 발췌 보기/접기"));
+                HTMLElement pre = add(details, "pre", failureLog);
+                pre.className = "ms-failure-log";
+            }
+        }
+
         // 2. Labels section (works on BOTH manual and CI-auto!)
         HTMLElement lblSec = add(body, "section", "");
         lblSec.className = "ms-modal-section";

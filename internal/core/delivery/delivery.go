@@ -373,6 +373,8 @@ type TestMilestone struct {
 	WaiveDecisionID string          `json:"waive_decision_id,omitempty"` // required when Status == waived
 	ArtifactURI     string          `json:"artifact_uri,omitempty"`
 	Note            string          `json:"note,omitempty"`
+	FailureSummary  string          `json:"failure_summary,omitempty"`
+	FailureLog      string          `json:"failure_log,omitempty"`
 }
 
 // DeployEnvironment strictly enumerates deployment targets so typos like "prod" never bypass production gates!
@@ -510,6 +512,8 @@ type CIWorkflowCheck struct {
 	RunURL         string                    `json:"run_url,omitempty"`
 	ReportEvidence map[string][]TestEvidence `json:"report_evidence,omitempty"`
 	Jobs           map[string]bool           `json:"jobs,omitempty"`
+	FailureSummary string                    `json:"failure_summary,omitempty"`
+	FailureLog     string                    `json:"failure_log,omitempty"`
 }
 
 // ReleaseCIReport aggregates required workflow checks for a Release's pinned candidate_sha.
@@ -1839,7 +1843,7 @@ func (r *Release) ProjectCIMilestones(report *ReleaseCIReport) {
 			continue
 		}
 		m.Evidence = nil
-		m.Status, m.VerifiedSHA, m.VerifiedRepo, m.VerifiedEnvironment, m.VerifiedArtifactID, m.VerifiedArtifactDigest, m.CompletedAt, m.ArtifactURI = MilestonePending, "", "", "", "", "", "", ""
+		m.Status, m.VerifiedSHA, m.VerifiedRepo, m.VerifiedEnvironment, m.VerifiedArtifactID, m.VerifiedArtifactDigest, m.CompletedAt, m.ArtifactURI, m.FailureSummary, m.FailureLog = MilestonePending, "", "", "", "", "", "", "", "", ""
 		stage := m.StageID
 		trigger := m.Trigger
 		if m.VerifyWith != "" {
@@ -1880,6 +1884,8 @@ func (r *Release) ProjectCIMilestones(report *ReleaseCIReport) {
 				m.Status = MilestoneRunning
 			case CIStatusFailed, CIStatusCancelled:
 				m.Status = MilestoneFailed
+				m.FailureSummary = check.FailureSummary
+				m.FailureLog = check.FailureLog
 			case CIStatusPassed:
 				m.Status = MilestonePassed
 				for _, job := range m.RequiredJobs {
