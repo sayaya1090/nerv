@@ -1146,21 +1146,39 @@
     });
   }
   function syncWorkspaceIssues() {
-    if (!workspaceID) return runSchedulerJob("connector_sync");
-    return postManagerAction("/api/workspace/sync-issues", {}, {
-      workspaceCreate: true,
-      pendingNotice: t("shell.ops.syncing_ws_issues", "워크스페이스 소속 저장소의 외부 이슈를 동기화하는 중…"),
-      doneNotice: res => {
-        const synced = res?.synced || 0;
-        const opened = res?.opened || 0;
-        const updated = res?.updated || 0;
-        const proposed = res?.proposed || 0;
-        if (proposed > 0) {
-          return t("shell.done.ws_issues_synced_proposed", "커넥터 {s}개 동기화 완료 (신규 {o}건, 갱신 {u}건, 케이스 제안 {p}건)", {s: synced, o: opened, u: updated, p: proposed});
+    const clearOptimisticSyncBtn = () => {
+      const btn = document.getElementById("sync-issues-btn");
+      if (!btn || btn.getAttribute("data-optimistic-sync") !== "true") return;
+      btn.removeAttribute("data-optimistic-sync");
+      btn.removeAttribute("disabled");
+      btn.removeAttribute("aria-busy");
+      const idleLabel = btn.getAttribute("data-idle-label");
+      if (idleLabel) {
+        for (const node of btn.childNodes) {
+          if (node.nodeType === 3) {
+            node.textContent = idleLabel;
+            break;
+          }
         }
-        return t("shell.done.ws_issues_synced", "커넥터 {s}개 동기화 완료 (신규 {o}건, 갱신 {u}건)", {s: synced, o: opened, u: updated});
       }
-    });
+    };
+    const p = !workspaceID
+      ? runSchedulerJob("connector_sync")
+      : postManagerAction("/api/workspace/sync-issues", {}, {
+        workspaceCreate: true,
+        pendingNotice: t("shell.ops.syncing_ws_issues", "워크스페이스 소속 저장소의 외부 이슈를 동기화하는 중…"),
+        doneNotice: res => {
+          const synced = res?.synced || 0;
+          const opened = res?.opened || 0;
+          const updated = res?.updated || 0;
+          const proposed = res?.proposed || 0;
+          if (proposed > 0) {
+            return t("shell.done.ws_issues_synced_proposed", "커넥터 {s}개 동기화 완료 (신규 {o}건, 갱신 {u}건, 케이스 제안 {p}건)", {s: synced, o: opened, u: updated, p: proposed});
+          }
+          return t("shell.done.ws_issues_synced", "커넥터 {s}개 동기화 완료 (신규 {o}건, 갱신 {u}건)", {s: synced, o: opened, u: updated});
+        }
+      });
+    return Promise.resolve(p).finally(clearOptimisticSyncBtn);
   }
   function closeIssue(issueId, bodyJson) {
     const iid = String(issueId || "").trim();

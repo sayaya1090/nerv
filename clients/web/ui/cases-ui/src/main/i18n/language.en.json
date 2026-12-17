@@ -251,6 +251,7 @@
   "cases.createPanelTitle": "Create new case",
   "cases.advanced": "Advanced settings (Case ID, session, zone, external ref, budget)",
   "cases.syncIssuesNow": "Sync external issues now",
+  "cases.syncIssuesRunning": "Syncing external issues...",
   "cases.noSyncedIssuesYet": "No synced external issues yet. Use the button above to pull issues from workspace repositories.",
   "cases.hideClosedIssues": "Hide closed issues (",
   "cases.showClosedIssues": "Show closed issues (",

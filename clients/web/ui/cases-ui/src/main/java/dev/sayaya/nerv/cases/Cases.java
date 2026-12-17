@@ -78,7 +78,7 @@ public class Cases implements EntryPoint {
             for (JSONObject row : rows) {
                 if (!bool(row, "aborted")) targets.set(targets.size(), fields(row, "case_id", "zone", "goal"));
             }
-            panel("triage", () -> issueTriagePanel.renderIssueTriagePanel(payload, rows), targets, fields(payload, "issues", "seats", "deployment_tier", "connectors", "can_sync_workspace_issues", "can_create_workspace_case"));
+            panel("triage", () -> issueTriagePanel.renderIssueTriagePanel(payload, rows), targets, fields(payload, "issues", "seats", "deployment_tier", "connectors", "can_sync_workspace_issues", "can_create_workspace_case", "issues_syncing", "issues_syncing_connectors"));
         }
 
         if (rows.isEmpty()) {

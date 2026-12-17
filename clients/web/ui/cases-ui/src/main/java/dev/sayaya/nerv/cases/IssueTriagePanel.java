@@ -101,9 +101,34 @@ final class IssueTriagePanel {
         sumActions.addEventListener("click", evt -> evt.stopPropagation());
 
         if (canSyncWsIssues || (hasAnyConnector && !"airgapped".equals(tier) && !payload.containsKey("can_create_workspace_case"))) {
-            HTMLElement syncBtn = actionWithIcon(sumActions, Labels.t("cases.syncIssuesNow", "외부 이슈 지금 동기화"),
-                    Host::syncWorkspaceIssues, false, Icons.ARROWS_ROTATE, false);
+            boolean issuesSyncing = bool(payload, "issues_syncing");
+            String syncLabel = issuesSyncing
+                    ? Labels.t("cases.syncIssuesRunning", "외부 이슈 동기화 중...")
+                    : Labels.t("cases.syncIssuesNow", "외부 이슈 지금 동기화");
+            final HTMLElement[] syncBtnRef = new HTMLElement[1];
+            HTMLElement syncBtn = actionWithIcon(sumActions, syncLabel, () -> {
+                HTMLElement btn = syncBtnRef[0];
+                if (btn != null && btn.hasAttribute("disabled")) return;
+                if (btn != null) {
+                    btn.setAttribute("disabled", "");
+                    btn.setAttribute("aria-busy", "true");
+                    btn.setAttribute("data-optimistic-sync", "true");
+                    btn.setAttribute("data-idle-label", Labels.t("cases.syncIssuesNow", "외부 이슈 지금 동기화"));
+                    for (int i = 0; i < btn.childNodes.length; i++) {
+                        if (btn.childNodes.getAt(i).nodeType == 3) {
+                            btn.childNodes.getAt(i).textContent = Labels.t("cases.syncIssuesRunning", "외부 이슈 동기화 중...");
+                            break;
+                        }
+                    }
+                }
+                Host.syncWorkspaceIssues();
+            }, false, Icons.ARROWS_ROTATE, false);
+            syncBtnRef[0] = syncBtn;
             syncBtn.id = "sync-issues-btn";
+            if (issuesSyncing) {
+                syncBtn.setAttribute("disabled", "");
+                syncBtn.setAttribute("aria-busy", "true");
+            }
             syncBtn.addEventListener("click", evt -> {
                 evt.preventDefault();
                 evt.stopPropagation();
