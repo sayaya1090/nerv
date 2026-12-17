@@ -233,10 +233,8 @@ func TestProposeCaseForIssuesInWorkspace_PreservesExplicitWorkspaceAndSourceRepo
 			Connectors:   []string{"github-magi"},
 		},
 	})
-	prof := zone.EndpointProfile{
-		Name: "sec-ep", Provider: "anthropic", BaseURL: "https://api.anthropic.com",
-		Model: "claude-sonnet-4-6", AllowedZones: []zone.Zone{zone.Secure},
-	}
+	prof := zone.EndpointProfile{Name: "corp-sec", Zone: zone.Secure, BaseURL: "http://127.0.0.1:11434/v1", ApprovedForSecure: true}
+	svc.WithEndpoints([]zone.EndpointProfile{prof})
 	for _, s := range []struct {
 		id, repo string
 	}{
@@ -250,7 +248,7 @@ func TestProposeCaseForIssuesInWorkspace_PreservesExplicitWorkspaceAndSourceRepo
 			Zone:              zone.Secure,
 			RepoID:            s.repo,
 			EndpointProfile:   prof.Name,
-			AllowedNamespaces: []string{"**"},
+			AllowedNamespaces: []string{"services/" + s.repo + "/**"},
 		}, prof); err != nil {
 			t.Fatalf("ProvisionSeat %s: %v", s.id, err)
 		}

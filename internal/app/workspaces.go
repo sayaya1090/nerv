@@ -223,6 +223,11 @@ func (s *Service) ResolveIssueWorkspaceID(iss delivery.Issue) string {
 	if !ambiguous {
 		return matched
 	}
+	// Only disambiguate via SourceRepo / SourceConnector when ambiguity stems from multi-repo
+	// AI target_repos tags (not an explicit OwnerSeat conflict across workspaces).
+	if len(iss.Tags.TargetRepos) <= 1 || strings.TrimSpace(iss.OwnerSeat) != "" {
+		return ""
+	}
 	if sr := strings.TrimSpace(iss.SourceRepo); sr != "" {
 		var byRepo string
 		repoAmb := false
