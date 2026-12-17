@@ -12,7 +12,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -337,6 +336,8 @@ func (s *Service) IngestExternalItems(
 		}
 	}
 
+	var pendingIssueUpdates []delivery.Issue
+	var autoProposeUpdatedIDs []string
 	for _, ei := range extIssues {
 		extRef := strings.TrimSpace(ei.ExternalRef)
 		if extRef == "" || strings.TrimSpace(ei.Title) == "" {
@@ -373,9 +374,7 @@ func (s *Service) IngestExternalItems(
 			}
 			s.tagImportedIssue(ctx, &updated, ei, connectorName)
 			if !equalIssueEnvelope(prev, updated) {
-				if err := s.UpdateIssue(ctx, updated); err != nil {
-					return sum, err
-				}
+				pendingIssueUpdates = append(pendingIssueUpdates, updated)
 				if added := len(updated.ExternalPRRefs) - len(prev.ExternalPRRefs); added > 0 {
 					sum.PRsLinked += added
 				}
@@ -384,7 +383,7 @@ func (s *Service) IngestExternalItems(
 				sum.IssuesUpdated++
 				sum.SyncedIssueID = append(sum.SyncedIssueID, updated.IssueID)
 				if s.AutoProposeCasesEnabled() && strings.TrimSpace(updated.ActiveCaseID) == "" && updated.Status == delivery.IssueOpen {
-					s.autoProposeIssueIfEligible(ctx, updated.IssueID)
+					autoProposeUpdatedIDs = append(autoProposeUpdatedIDs, updated.IssueID)
 				}
 			}
 			continue
@@ -462,8 +461,17 @@ func (s *Service) IngestExternalItems(
 		sum.PRsLinked += len(newIss.ExternalPRRefs)
 		sum.SyncedIssueID = append(sum.SyncedIssueID, issID)
 	}
+	if len(pendingIssueUpdates) > 0 {
+		if err := s.UpdateIssuesBatch(ctx, pendingIssueUpdates); err != nil {
+			return sum, err
+		}
+		for _, issID := range autoProposeUpdatedIDs {
+			s.autoProposeIssueIfEligible(ctx, issID)
+		}
+	}
 
 	var casePRs casePRIndex
+	var pendingPRUpdates []delivery.Issue
 	for _, pr := range extPRs {
 		prRef := strings.TrimSpace(pr.ExternalRef)
 		if prRef == "" {
@@ -502,9 +510,7 @@ func (s *Service) IngestExternalItems(
 				iss.ExternalPRURLs = nextPRURLs
 				iss.Status = nextStatus
 				iss.ExternallyVerified = nextExtVer
-				if err := s.UpdateIssue(ctx, iss); err != nil {
-					return sum, err
-				}
+				pendingPRUpdates = append(pendingPRUpdates, iss)
 				allIssues[issID] = iss
 				if iss.ExternalRef != "" {
 					byExtRef[iss.ExternalRef] = iss
@@ -550,9 +556,7 @@ func (s *Service) IngestExternalItems(
 					}
 				}
 				if !equalIssueEnvelope(prev, updated) {
-					if err := s.UpdateIssue(ctx, updated); err != nil {
-						return sum, err
-					}
+					pendingPRUpdates = append(pendingPRUpdates, updated)
 					allIssues[updated.IssueID] = updated
 					byExtRef[prRef] = updated
 					sum.PRsLinked++
@@ -618,6 +622,11 @@ func (s *Service) IngestExternalItems(
 				sum.PRsLinked++
 				sum.SyncedIssueID = append(sum.SyncedIssueID, issID)
 			}
+		}
+	}
+	if len(pendingPRUpdates) > 0 {
+		if err := s.UpdateIssuesBatch(ctx, pendingPRUpdates); err != nil {
+			return sum, err
 		}
 	}
 
@@ -774,7 +783,11 @@ func mergeUniqueStrings(base, extra []string) []string {
 		}
 	}
 	slices.Sort(out)
-	return slices.Compact(out)
+	out = slices.Compact(out)
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 func convertIssueComments(in []port.ExternalIssueComment) []delivery.IssueComment {
@@ -836,8 +849,17 @@ func mergeIssueComments(prev []delivery.IssueComment, incoming []port.ExternalIs
 	return conv
 }
 
+func equalIssueTags(a, b delivery.IssueTags) bool {
+	return a.Handling == b.Handling &&
+		slices.Equal(a.Labels, b.Labels) &&
+		slices.Equal(a.Features, b.Features) &&
+		slices.Equal(a.TargetRepos, b.TargetRepos) &&
+		slices.Equal(a.ErrorCodes, b.ErrorCodes) &&
+		slices.Equal(a.Attachments, b.Attachments)
+}
+
 func equalIssueEnvelope(a, b delivery.Issue) bool {
-	return a.SourceConnector == b.SourceConnector && a.SourceRepo == b.SourceRepo && a.SourceCreatedAt == b.SourceCreatedAt && a.ClassificationKey == b.ClassificationKey && reflect.DeepEqual(a.Tags, b.Tags) && a.Title == b.Title &&
+	return a.SourceConnector == b.SourceConnector && a.SourceRepo == b.SourceRepo && a.SourceCreatedAt == b.SourceCreatedAt && a.ClassificationKey == b.ClassificationKey && equalIssueTags(a.Tags, b.Tags) && a.Title == b.Title &&
 		a.Body == b.Body &&
 		slices.Equal(a.Comments, b.Comments) &&
 		a.Status == b.Status &&

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -161,6 +162,12 @@ func (s *Service) UpdateIssuesBatch(ctx context.Context, batch []delivery.Issue)
 		if pErr != nil {
 			return pErr
 		}
+		if prev, exists := existing[iss.IssueID]; exists && equalPersistedIssue(prev, toPersist) {
+			if iss.Zone == zone.Open && secCaseBind != "" {
+				secBindings[iss.IssueID] = secCaseBind
+			}
+			continue
+		}
 		b, mErr := json.Marshal(toPersist)
 		if mErr != nil {
 			return mErr
@@ -214,6 +221,104 @@ func (s *Service) ListIssues(ctx context.Context, readerZone zone.Zone) (map[str
 	return s.ListIssuesWithOpenCases(ctx, readerZone, nil)
 }
 
+type zoneIssueCache struct {
+	lastSeq        int64
+	rawIssues      map[string]delivery.Issue
+	openReleaseIDs map[string]bool
+}
+
+func cloneIssue(iss delivery.Issue) delivery.Issue {
+	iss.FeedbackIDs = slices.Clone(iss.FeedbackIDs)
+	iss.ExternalPRRefs = slices.Clone(iss.ExternalPRRefs)
+	iss.ExternalPRURLs = maps.Clone(iss.ExternalPRURLs)
+	iss.Comments = slices.Clone(iss.Comments)
+	iss.Tags.Labels = slices.Clone(iss.Tags.Labels)
+	iss.Tags.Features = slices.Clone(iss.Tags.Features)
+	iss.Tags.TargetRepos = slices.Clone(iss.Tags.TargetRepos)
+	iss.Tags.ErrorCodes = slices.Clone(iss.Tags.ErrorCodes)
+	iss.Tags.Attachments = slices.Clone(iss.Tags.Attachments)
+	return iss
+}
+
+func equalPersistedIssue(a, b delivery.Issue) bool {
+	return equalIssueEnvelope(a, b) &&
+		a.IssueID == b.IssueID &&
+		a.Zone == b.Zone &&
+		a.Kind == b.Kind &&
+		a.Severity == b.Severity &&
+		a.ActiveCaseID == b.ActiveCaseID &&
+		a.TargetReleaseID == b.TargetReleaseID &&
+		a.UntaintedVia == b.UntaintedVia &&
+		a.ResolutionKind == b.ResolutionKind &&
+		a.ResolutionNote == b.ResolutionNote &&
+		a.ClosedBySeat == b.ClosedBySeat &&
+		a.CreatedAt == b.CreatedAt &&
+		slices.Equal(a.FeedbackIDs, b.FeedbackIDs)
+}
+
+func (s *Service) syncZoneIssueCache(ctx context.Context, readerZone, targetZone zone.Zone) (map[string]delivery.Issue, map[string]bool, error) {
+	s.issueCacheMu.Lock()
+	defer s.issueCacheMu.Unlock()
+
+	if s.issueCache == nil {
+		s.issueCache = make(map[zone.Zone]*zoneIssueCache)
+	}
+	cache := s.issueCache[targetZone]
+	if cache == nil {
+		cache = &zoneIssueCache{
+			rawIssues:      make(map[string]delivery.Issue),
+			openReleaseIDs: make(map[string]bool),
+		}
+		s.issueCache[targetZone] = cache
+	}
+	evs, err := s.store.ReadGlobal(ctx, readerZone, targetZone, cache.lastSeq)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, ev := range evs {
+		if ev.Seq > 0 && ev.Seq <= cache.lastSeq {
+			continue
+		}
+		switch ev.Type {
+		case ledger.IssueHandlingSet:
+			var change issueHandlingChange
+			if err := json.Unmarshal(ev.Data, &change); err != nil {
+				return nil, nil, err
+			}
+			if iss, ok := cache.rawIssues[change.IssueID]; ok && iss.Zone == targetZone {
+				iss.HandlingOverride = change.Handling
+				cache.rawIssues[iss.IssueID] = iss
+			}
+		case ledger.IssueOpened, ledger.IssueUpdated:
+			var iss delivery.Issue
+			if err := json.Unmarshal(ev.Data, &iss); err != nil {
+				return nil, nil, err
+			}
+			iss.HandlingOverride = cache.rawIssues[iss.IssueID].HandlingOverride
+			cache.rawIssues[iss.IssueID] = iss
+		case ledger.ReleasePlanned, ledger.ReleaseTestUpdated, ledger.ReleaseDeployed, ledger.ReleaseRolledBack:
+			if targetZone == zone.Open {
+				var rel delivery.Release
+				if json.Unmarshal(ev.Data, &rel) == nil && rel.Zone == zone.Open && rel.ReleaseID != "" {
+					cache.openReleaseIDs[rel.ReleaseID] = true
+				}
+			}
+		}
+		if ev.Seq > cache.lastSeq {
+			cache.lastSeq = ev.Seq
+		}
+	}
+	issuesOut := make(map[string]delivery.Issue, len(cache.rawIssues))
+	for id, iss := range cache.rawIssues {
+		issuesOut[id] = cloneIssue(iss)
+	}
+	var openRelOut map[string]bool
+	if len(cache.openReleaseIDs) > 0 {
+		openRelOut = maps.Clone(cache.openReleaseIDs)
+	}
+	return issuesOut, openRelOut, nil
+}
+
 // ListIssuesWithOpenCases reconstructs all tracked Issues visible to readerZone, reusing a precomputed
 // `openCases` set when non-nil to avoid re-reading every Case ledger during multi-panel BFF queries.
 func (s *Service) ListIssuesWithOpenCases(ctx context.Context, readerZone zone.Zone, openCases map[string]bool) (map[string]delivery.Issue, error) {
@@ -225,39 +330,18 @@ func (s *Service) ListIssuesWithOpenCases(ctx context.Context, readerZone zone.Z
 	rawIssues := make(map[string]delivery.Issue)
 	openReleaseIDs := make(map[string]bool)
 	for _, z := range zones {
-		evs, err := s.store.ReadGlobal(ctx, readerZone, z, 0)
+		zIssues, zOpenRels, err := s.syncZoneIssueCache(ctx, readerZone, z)
 		if err != nil {
 			return nil, err
 		}
-		for _, ev := range evs {
-			switch ev.Type {
-			case ledger.IssueHandlingSet:
-				var change issueHandlingChange
-				if err := json.Unmarshal(ev.Data, &change); err != nil {
-					return nil, err
-				}
-				if iss, ok := rawIssues[change.IssueID]; ok && iss.Zone == z {
-					iss.HandlingOverride = change.Handling
-					rawIssues[iss.IssueID] = iss
-				}
-			case ledger.IssueOpened, ledger.IssueUpdated:
-				var iss delivery.Issue
-				if err := json.Unmarshal(ev.Data, &iss); err != nil {
-					return nil, err
-				}
-				iss.HandlingOverride = rawIssues[iss.IssueID].HandlingOverride
-				if prev, exists := rawIssues[iss.IssueID]; exists && prev.Zone == zone.Secure && z == zone.Open {
-					continue
-				}
-				rawIssues[iss.IssueID] = iss
-			case ledger.ReleasePlanned, ledger.ReleaseTestUpdated, ledger.ReleaseDeployed, ledger.ReleaseRolledBack:
-				if z == zone.Open {
-					var rel delivery.Release
-					if json.Unmarshal(ev.Data, &rel) == nil && rel.Zone == zone.Open && rel.ReleaseID != "" {
-						openReleaseIDs[rel.ReleaseID] = true
-					}
-				}
+		for id, iss := range zIssues {
+			if prev, exists := rawIssues[id]; exists && prev.Zone == zone.Secure && z == zone.Open {
+				continue
 			}
+			rawIssues[id] = iss
+		}
+		for relID := range zOpenRels {
+			openReleaseIDs[relID] = true
 		}
 	}
 	if readerZone == zone.Open {
