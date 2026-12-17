@@ -43,7 +43,9 @@ func observedIssueTags(text string, ei port.ExternalIssueEnvelope) delivery.Issu
 	}
 	codes = append(codes, systemIssueCode.FindAllString(text, -1)...)
 	for _, name := range ei.Attachments {
-		attachments = append(attachments, taggedFile(name, false))
+		if tag := taggedFile(name, false); tag != "" {
+			attachments = append(attachments, tag)
+		}
 	}
 	for _, m := range issueLinks.FindAllStringSubmatch(text, -1) {
 		raw := m[2]
@@ -54,7 +56,9 @@ func observedIssueTags(text string, ei port.ExternalIssueEnvelope) delivery.Issu
 		if err != nil {
 			continue
 		}
-		attachments = append(attachments, taggedFile(u.Path, m[1] == "!"))
+		if tag := taggedFile(u.Path, m[1] == "!"); tag != "" {
+			attachments = append(attachments, tag)
+		}
 		parts := strings.Split(strings.Trim(u.Path, "/"), "/")
 		if (u.Hostname() == "github.com" || u.Hostname() == "gitlab.com") && len(parts) == 2 && parts[0] != "user-attachments" {
 			attachments = append(attachments, "repository_link")
@@ -139,18 +143,24 @@ func (s *Service) tagImportedIssue(ctx context.Context, iss *delivery.Issue, ei 
 	}
 	keyBytes, _ := json.Marshal([]any{"issue-tags-v1", model, data})
 	key := fmt.Sprintf("%x", sha256.Sum256(keyBytes))
-	if iss.ClassificationKey == key {
+	prevKey := iss.ClassificationKey
+	if prevKey == key {
 		iss.Tags.Handling, iss.Tags.Features, iss.Tags.TargetRepos = old.Handling, old.Features, old.TargetRepos
 		return
 	}
-	iss.ClassificationKey = ""
+	restorePrevious := func() {
+		iss.ClassificationKey = prevKey
+		iss.Tags.Handling, iss.Tags.Features, iss.Tags.TargetRepos = old.Handling, old.Features, old.TargetRepos
+	}
 	r, err := j.Judge(ctx, "Classify this issue. verdict must be defect (broken expected behavior), environment (installation or configuration problem), enhancement (requested improvement), question (usage inquiry), other (understood, outside these types), or unclassified (insufficient evidence). In ids return only relevant catalog entries, prefixed feature: or repo:. Leave unsupported assignments empty.", data)
 	if err != nil {
+		restorePrevious()
 		return
 	}
 	switch r.Verdict {
 	case "defect", "environment", "enhancement", "question", "other", "unclassified":
 	default:
+		restorePrevious()
 		return
 	}
 	var chosenFeatures, chosenRepos []string
@@ -162,6 +172,7 @@ func (s *Service) tagImportedIssue(ctx context.Context, iss *delivery.Issue, ei 
 		case kind == "repo" && slices.Contains(repos, name):
 			chosenRepos = append(chosenRepos, name)
 		default:
+			restorePrevious()
 			return
 		}
 	}

@@ -107,6 +107,8 @@ type Service struct {
 	peerMu                sync.Mutex
 	peerDependencies      map[string]map[string]int
 	liveQuestions         sync.Map // decision ID -> *liveQuestion
+	issueCacheMu          sync.Mutex
+	issueCache            map[zone.Zone]*zoneIssueCache
 	store                 port.LedgerStore
 	stateRoot             string
 	homeDir               string
