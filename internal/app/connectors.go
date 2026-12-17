@@ -169,6 +169,73 @@ func shouldSkipExistingIssueSync(prev delivery.Issue, incomingState string) bool
 	return false
 }
 
+// SyncingConnectors returns the sorted names of connectors currently executing PullExternalConnector
+// that are visible to readerZone (`open` sees only `open` connectors; `secure` sees both).
+func (s *Service) SyncingConnectors(readerZone zone.Zone) []string {
+	s.syncingMu.Lock()
+	defer s.syncingMu.Unlock()
+	if len(s.syncingConnectors) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(s.syncingConnectors))
+	for name, z := range s.syncingConnectors {
+		if readerZone == zone.Open && z != zone.Open {
+			continue
+		}
+		out = append(out, name)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// IsConnectorSyncing reports whether any of the specified connectors (or any connector visible to
+// readerZone when names is empty) is currently running PullExternalConnector.
+func (s *Service) IsConnectorSyncing(readerZone zone.Zone, names ...string) bool {
+	s.syncingMu.Lock()
+	defer s.syncingMu.Unlock()
+	if len(s.syncingConnectors) == 0 {
+		return false
+	}
+	if len(names) == 0 {
+		for _, z := range s.syncingConnectors {
+			if readerZone == zone.Open && z != zone.Open {
+				continue
+			}
+			return true
+		}
+		return false
+	}
+	for _, name := range names {
+		if z, ok := s.syncingConnectors[name]; ok {
+			if readerZone == zone.Open && z != zone.Open {
+				continue
+			}
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Service) beginConnectorSync(name string, z zone.Zone) (release func(), alreadyRunning bool) {
+	s.syncingMu.Lock()
+	if s.syncingConnectors == nil {
+		s.syncingConnectors = make(map[string]zone.Zone)
+	}
+	if _, exists := s.syncingConnectors[name]; exists {
+		s.syncingMu.Unlock()
+		return func() {}, true
+	}
+	s.syncingConnectors[name] = z
+	s.syncingMu.Unlock()
+	s.notifyRuntimeChange(z)
+	return func() {
+		s.syncingMu.Lock()
+		delete(s.syncingConnectors, name)
+		s.syncingMu.Unlock()
+		s.notifyRuntimeChange(z)
+	}, false
+}
+
 // PullExternalConnector fetches open Issues and PRs from a registered connector and ingests them
 // as Thin Governance Envelopes within the connector's security Zone.
 func (s *Service) PullExternalConnector(ctx context.Context, name string) (SyncSummary, error) {
@@ -176,6 +243,11 @@ func (s *Service) PullExternalConnector(ctx context.Context, name string) (SyncS
 	if err != nil {
 		return SyncSummary{}, err
 	}
+	releaseSync, alreadyRunning := s.beginConnectorSync(conn.Name(), conn.Zone())
+	if alreadyRunning {
+		return SyncSummary{Zone: conn.Zone()}, nil
+	}
+	defer releaseSync()
 	if s.stateRoot != "" {
 		if stateful, ok := conn.(interface{ SetSyncStateDir(string) }); ok {
 			stateful.SetSyncStateDir(filepath.Join(s.stateRoot, "issue-sync"))

@@ -580,22 +580,44 @@ func (s *Server) serveCases(w http.ResponseWriter, r *http.Request, wsScope *wor
 			}
 		}
 	}
+	syncingAll := s.svc.SyncingConnectors(z)
+	var syncingScoped []string
+	if len(syncingAll) > 0 {
+		if wsScope != nil {
+			allowed := make(map[string]bool, len(zoneConns))
+			for _, c := range zoneConns {
+				allowed[c.Name] = true
+			}
+			for _, name := range syncingAll {
+				if allowed[name] {
+					syncingScoped = append(syncingScoped, name)
+				}
+			}
+		} else {
+			syncingScoped = syncingAll
+		}
+	}
+	if syncingScoped == nil {
+		syncingScoped = []string{}
+	}
 	resp := map[string]any{
-		"zone":                  z,
-		"deployment_tier":       s.svc.DeploymentTier(),
-		"investigate_enabled":   z == zone.Secure && s.svc.HasInvestigationEngine(),
-		"execution_enabled":     z == zone.Secure && s.svc.HasExecutionEngine(),
-		"cases":                 cases,
-		"issues":                issList,
-		"squad_matrix":          matrix,
-		"seats":                 seatList,
-		"seat_sessions":         seatSessions,
-		"seat_session_meta":     seatSessionMeta,
-		"preferred_sessions":    preferred,
-		"seat_runtime_states":   s.seatRuntimeStatesForRequest(r, z, seatsMapForSessions, activeRunsAll),
-		"repo_default_branches": s.svc.RepoDefaultBranches(z),
-		"vaults":                vaultNames,
-		"connectors":            zoneConns,
+		"zone":                      z,
+		"deployment_tier":           s.svc.DeploymentTier(),
+		"investigate_enabled":       z == zone.Secure && s.svc.HasInvestigationEngine(),
+		"execution_enabled":         z == zone.Secure && s.svc.HasExecutionEngine(),
+		"cases":                     cases,
+		"issues":                    issList,
+		"squad_matrix":              matrix,
+		"seats":                     seatList,
+		"seat_sessions":             seatSessions,
+		"seat_session_meta":         seatSessionMeta,
+		"preferred_sessions":        preferred,
+		"seat_runtime_states":       s.seatRuntimeStatesForRequest(r, z, seatsMapForSessions, activeRunsAll),
+		"repo_default_branches":     s.svc.RepoDefaultBranches(z),
+		"vaults":                    vaultNames,
+		"connectors":                zoneConns,
+		"issues_syncing":            len(syncingScoped) > 0,
+		"issues_syncing_connectors": syncingScoped,
 	}
 	if wsScope != nil {
 		if workspaceSeatIDs == nil {

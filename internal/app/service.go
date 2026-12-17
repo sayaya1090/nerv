@@ -125,6 +125,8 @@ type Service struct {
 	connectors            map[string]port.ExternalConnector
 	backfillMu            sync.Mutex
 	backfillAfter         map[string]string
+	syncingMu             sync.Mutex
+	syncingConnectors     map[string]zone.Zone
 	judges                map[zone.Zone]port.JudgmentProvider
 	vaults                map[string]VaultConfig
 	repos                 map[string]string

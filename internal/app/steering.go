@@ -320,6 +320,9 @@ func (s *Service) RuntimeHistoryFingerprint(ctx context.Context, readerZone zone
 			}
 		}
 	}
+	for _, name := range s.SyncingConnectors(readerZone) {
+		fmt.Fprintf(&b, "syncing:%s\n", name)
+	}
 	return sha256Hex([]byte(b.String()))
 }
 
