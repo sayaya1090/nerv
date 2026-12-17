@@ -363,7 +363,7 @@ func (s *Server) serveWorkspaceSyncIssues(w http.ResponseWriter, r *http.Request
 				if iss.Status != delivery.IssueOpen && iss.Status != delivery.IssueTriaged {
 					continue
 				}
-				if c, _, pErr := s.svc.ProposeCaseForIssues(r.Context(), []string{iid}); pErr == nil && c != nil {
+				if c, _, pErr := s.svc.ProposeCaseForIssuesInWorkspace(r.Context(), []string{iid}, ws.ID); pErr == nil && c != nil {
 					proposedCount++
 				}
 			}
@@ -430,7 +430,7 @@ func (s *Server) handleWorkspaceIssuesPropose(w http.ResponseWriter, r *http.Req
 		cleanIDs = append(cleanIDs, id)
 	}
 	if len(cleanIDs) > 0 {
-		c, dec, pErr := s.svc.ProposeCaseForIssues(r.Context(), cleanIDs)
+		c, dec, pErr := s.svc.ProposeCaseForIssuesInWorkspace(r.Context(), cleanIDs, ws.ID)
 		if pErr != nil {
 			writeJSONError(w, 400, pErr.Error())
 			return
@@ -454,7 +454,7 @@ func (s *Server) handleWorkspaceIssuesPropose(w http.ResponseWriter, r *http.Req
 		if iss.Status != delivery.IssueOpen && iss.Status != delivery.IssueTriaged {
 			continue
 		}
-		if c, _, pErr := s.svc.ProposeCaseForIssues(r.Context(), []string{iid}); pErr == nil && c != nil {
+		if c, _, pErr := s.svc.ProposeCaseForIssuesInWorkspace(r.Context(), []string{iid}, ws.ID); pErr == nil && c != nil {
 			created = append(created, c.ID)
 		}
 	}

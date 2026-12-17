@@ -7,6 +7,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/adapter/declass"
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/core/archetype"
+	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/core/workspace"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
@@ -202,5 +203,111 @@ func TestAdmitCase_FallsBackToWorkspaceSeatWhenProposalSeatRemoved(t *testing.T)
 	}
 	if reloaded.AssignedSeat != otherSeat {
 		t.Fatalf("expected admit_case to fall back to remaining workspace seat %q, got %q", otherSeat, reloaded.AssignedSeat)
+	}
+}
+
+func TestProposeCaseForIssuesInWorkspace_PreservesExplicitWorkspaceAndSourceRepoFallback(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(st, declass.New()).WithRepos(map[string]string{
+		"nerv": t.TempDir(),
+		"magi": t.TempDir(),
+	})
+	svc.WithWorkspaces(map[string]workspace.Workspace{
+		"nerv": {
+			ID:           "nerv",
+			Name:         "NERV",
+			Repositories: []string{"nerv"},
+			Seats:        []string{"nerv-seat"},
+			Connectors:   []string{"github-nerv"},
+		},
+		"magi": {
+			ID:           "magi",
+			Name:         "MAGI",
+			Repositories: []string{"magi"},
+			Seats:        []string{"magi-seat"},
+			Connectors:   []string{"github-magi"},
+		},
+	})
+	prof := zone.EndpointProfile{Name: "corp-sec", Zone: zone.Secure, BaseURL: "http://127.0.0.1:11434/v1", ApprovedForSecure: true}
+	svc.WithEndpoints([]zone.EndpointProfile{prof})
+	for _, s := range []struct {
+		id, repo string
+	}{
+		{"nerv-seat", "nerv"},
+		{"magi-seat", "magi"},
+	} {
+		if err := svc.ProvisionSeat(ctx, archetype.Seat{
+			SeatID:            s.id,
+			ArchetypeID:       archetype.BackendDev,
+			Delegate:          "agy",
+			Zone:              zone.Secure,
+			RepoID:            s.repo,
+			EndpointProfile:   prof.Name,
+			AllowedNamespaces: []string{"services/" + s.repo + "/**"},
+		}, prof); err != nil {
+			t.Fatalf("ProvisionSeat %s: %v", s.id, err)
+		}
+	}
+
+	// 1. Multi-repo tagged issue with NO source_repo (genuinely ambiguous across magi & nerv):
+	//    explicit workspaceID="nerv" MUST set WorkspaceID="nerv" and restrict seat recommendation to nerv-seat!
+	ambiguous := delivery.Issue{
+		IssueID:  "ISS-MULTI-AMB",
+		Title:    "Cross-repo issue without source_repo",
+		Zone:     zone.Secure,
+		Severity: delivery.SeverityMedium,
+		Status:   delivery.IssueOpen,
+		Tags:     delivery.IssueTags{TargetRepos: []string{"magi", "nerv"}},
+	}
+	if err := svc.OpenIssue(ctx, ambiguous); err != nil {
+		t.Fatal(err)
+	}
+	if got := svc.ResolveIssueWorkspaceID(ambiguous); got != "" {
+		t.Fatalf("expected ambiguous issue without source_repo to resolve to empty, got %q", got)
+	}
+	c1, dec1, err := svc.ProposeCaseForIssuesInWorkspace(ctx, []string{"ISS-MULTI-AMB"}, "nerv")
+	if err != nil {
+		t.Fatalf("ProposeCaseForIssuesInWorkspace: %v", err)
+	}
+	if c1.WorkspaceID != "nerv" {
+		t.Fatalf("expected explicit workspaceID=nerv on proposed case, got %q", c1.WorkspaceID)
+	}
+	if dec1.CaseProposal == nil || dec1.CaseProposal.SuggestedSeat != "nerv-seat" {
+		t.Fatalf("expected suggested seat restricted to nerv-seat, got %+v", dec1.CaseProposal)
+	}
+
+	// 2. Multi-repo tagged issue (["magi", "nerv"]) originating from source_repo="sayaya1090/nerv":
+	//    ResolveIssueWorkspaceID MUST fall back to unique SourceRepo owner "nerv" even without explicit workspaceID!
+	fromNerv := delivery.Issue{
+		IssueID:         "ISS-MULTI-NERV",
+		Title:           "NERV issue mentioning MAGI",
+		Zone:            zone.Secure,
+		Severity:        delivery.SeverityMedium,
+		Status:          delivery.IssueOpen,
+		ExternalRef:     "github:sayaya1090/nerv#291",
+		SourceRepo:      "sayaya1090/nerv",
+		SourceConnector: "github-nerv",
+		Tags:            delivery.IssueTags{TargetRepos: []string{"magi", "nerv"}},
+	}
+	if err := svc.OpenIssue(ctx, fromNerv); err != nil {
+		t.Fatal(err)
+	}
+	if got := svc.ResolveIssueWorkspaceID(fromNerv); got != "nerv" {
+		t.Fatalf("expected ResolveIssueWorkspaceID fallback to nerv via SourceRepo, got %q", got)
+	}
+	c2, dec2, err := svc.ProposeCaseForIssues(ctx, []string{"ISS-MULTI-NERV"})
+	if err != nil {
+		t.Fatalf("ProposeCaseForIssues: %v", err)
+	}
+	if c2.WorkspaceID != "nerv" {
+		t.Fatalf("expected auto-proposed case WorkspaceID=nerv, got %q", c2.WorkspaceID)
+	}
+	if dec2.CaseProposal == nil || dec2.CaseProposal.SuggestedSeat != "nerv-seat" {
+		t.Fatalf("expected suggested seat nerv-seat, got %+v", dec2.CaseProposal)
 	}
 }

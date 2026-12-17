@@ -204,15 +204,73 @@ func (s *Service) IssueBelongsToWorkspace(iss delivery.Issue, ws workspace.Works
 }
 
 // ResolveIssueWorkspaceID returns the unique workspace ID owning iss, or "" when unowned or ambiguous.
+// When an issue matches multiple workspaces (e.g. multi-repo target_repos tags like ["magi", "nerv"]),
+// it falls back to matching uniquely by SourceRepo, then SourceConnector, so issues originating from
+// a repository owned by a single workspace resolve deterministically to that workspace.
 func (s *Service) ResolveIssueWorkspaceID(iss delivery.Issue) string {
+	allWS := s.Workspaces()
 	var matched string
-	for _, ws := range s.Workspaces() {
+	ambiguous := false
+	for _, ws := range allWS {
 		if s.IssueBelongsToWorkspace(iss, ws) {
 			if matched != "" {
-				return "" // ambiguous across multiple workspaces
+				ambiguous = true
+				break
 			}
 			matched = ws.ID
 		}
 	}
-	return matched
+	if !ambiguous {
+		return matched
+	}
+	// Only disambiguate via SourceRepo / SourceConnector when ambiguity stems from multi-repo
+	// AI target_repos tags (not an explicit OwnerSeat conflict across workspaces).
+	if len(iss.Tags.TargetRepos) <= 1 || strings.TrimSpace(iss.OwnerSeat) != "" {
+		return ""
+	}
+	if sr := strings.TrimSpace(iss.SourceRepo); sr != "" {
+		var byRepo string
+		repoAmb := false
+		for _, ws := range allWS {
+			for _, repoID := range ws.Repositories {
+				if repoMatchesTarget(repoID, sr) {
+					if byRepo != "" && byRepo != ws.ID {
+						repoAmb = true
+						break
+					}
+					byRepo = ws.ID
+					break
+				}
+			}
+			if repoAmb {
+				break
+			}
+		}
+		if !repoAmb && byRepo != "" {
+			return byRepo
+		}
+	}
+	if sc := strings.TrimSpace(iss.SourceConnector); sc != "" {
+		var byConn string
+		connAmb := false
+		for _, ws := range allWS {
+			for _, c := range s.WorkspaceConnectors(ws, zone.Secure) {
+				if c.Name == sc {
+					if byConn != "" && byConn != ws.ID {
+						connAmb = true
+						break
+					}
+					byConn = ws.ID
+					break
+				}
+			}
+			if connAmb {
+				break
+			}
+		}
+		if !connAmb && byConn != "" {
+			return byConn
+		}
+	}
+	return ""
 }
