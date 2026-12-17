@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -166,9 +167,52 @@ func (d *CLIDelegate) CloseWorkers() {
 	}
 }
 
+// CloseWorkersForHome stops and waits for any resident worker bound to targetHome
+// (or a subdirectory of targetHome), returning the number of stopped workers.
+func (d *CLIDelegate) CloseWorkersForHome(targetHome string) int {
+	cleanTarget := filepath.Clean(strings.TrimSpace(targetHome))
+	if cleanTarget == "" || cleanTarget == "." {
+		return 0
+	}
+	prefix := cleanTarget + string(filepath.Separator)
+	d.mu.Lock()
+	var pending []*consultWorker
+	for h, w := range d.workers {
+		cleanH := filepath.Clean(h)
+		if cleanH == cleanTarget || strings.HasPrefix(cleanH, prefix) {
+			w.stop()
+			pending = append(pending, w)
+		}
+	}
+	d.mu.Unlock()
+	for _, w := range pending {
+		<-w.done
+	}
+	return len(pending)
+}
+
+// ResetOAuthCache clears cached short-lived OAuth credentials and denial cooldowns
+// so the next turn re-stages fresh credentials from the host keychain.
+func (d *CLIDelegate) ResetOAuthCache() {
+	ResetAntigravityOAuthCache()
+}
+
 func (c *consultOnlyDelegate) CloseWorkers() {
 	if closer, ok := c.inner.(interface{ CloseWorkers() }); ok {
 		closer.CloseWorkers()
+	}
+}
+
+func (c *consultOnlyDelegate) CloseWorkersForHome(targetHome string) int {
+	if closer, ok := c.inner.(interface{ CloseWorkersForHome(string) int }); ok {
+		return closer.CloseWorkersForHome(targetHome)
+	}
+	return 0
+}
+
+func (c *consultOnlyDelegate) ResetOAuthCache() {
+	if resetter, ok := c.inner.(interface{ ResetOAuthCache() }); ok {
+		resetter.ResetOAuthCache()
 	}
 }
 

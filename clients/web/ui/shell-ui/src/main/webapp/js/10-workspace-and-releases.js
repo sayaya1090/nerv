@@ -1378,6 +1378,12 @@
           await refresh();
           if(current===epoch) showNotice(t("shell.done.seat_deleted","담당 에이전트를 삭제했습니다 ({id}).",{id:action.seatId}), false, true, "success");
         }
+      } else if (action.kind==="restart_seat") {
+        await request("/api/seats/"+encodeURIComponent(action.seatId)+"/restart",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({zone:action.seatZone})});
+        if (current===epoch) {
+          await refresh();
+          if(current===epoch) showNotice(t("shell.done.seat_restart","에이전트 프로세스를 재부팅했습니다 ({id}). 다음 턴에 새 프로세스로 기동됩니다.",{id:action.seatId}), false, true, "success");
+        }
       } else if (action.kind==="delete_project") {
         await request("/api/projects/"+encodeURIComponent(action.projectId),{method:"DELETE"});
         if (current===epoch) {await refresh(); if(current===epoch) showNotice(t("shell.done.project_deleted","배포 대상을 삭제했습니다 ({id}).",{id:action.projectId}), false, true, "success");}

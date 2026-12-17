@@ -105,6 +105,7 @@ public final class Host {
     public static native void loadSeatSessionTranscript(String seatId, String sessionId, JsonCallback onDone);
     public static native void searchSeatSessions(String seatId, String query, JsonCallback onDone);
     public static native void dreamSeat(String seatId, String zone);
+    public static native void restartSeat(String seatId, String zone, boolean busy);
     public static native void runSchedulerJob(String job);
     public static native void saveSettings(String settingsJson);
     public static native void runDoctor(JsonCallback onResult);

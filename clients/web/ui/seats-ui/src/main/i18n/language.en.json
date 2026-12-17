@@ -101,6 +101,7 @@
   "seats.diagSuggestedLabel": "Suggested roles (click to pre-fill agent form):",
   "seats.diagnoseRoles": "Diagnose role gaps",
   "seats.edit": "Edit agent",
+  "seats.restart": "Restart",
   "seats.responsibilityRequired": "Responsibilities (R&R, required)",
   "seats.responsibilityPlaceholder": "e.g. Backend API design, release verification, frontend UI",
   "seats.seatId": "Agent name (ID)",

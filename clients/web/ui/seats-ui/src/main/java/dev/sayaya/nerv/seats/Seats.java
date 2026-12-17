@@ -1004,6 +1004,22 @@ public class Seats implements EntryPoint {
                 HTMLElement dreamBtn = actionWithIcon(foot, Labels.t("seats.s030", "업무 기록 정리"),
                         () -> Host.dreamSeat(seatId, seatZone), false, Icons.LIGHTBULB, false);
                 dreamBtn.classList.add("dream-seat-btn");
+                String rtState = resolveSeatRuntimeState(payload, seatId, "");
+                boolean seatBusy = "busy".equals(rtState) || "running".equals(rtState) || "working".equals(rtState) || "booting".equals(rtState);
+                final HTMLElement[] restartBtnRef = new HTMLElement[1];
+                HTMLElement restartBtn = actionWithIcon(foot, Labels.t("seats.restart", "재부팅"), () -> {
+                    if (restartBtnRef[0] != null && restartBtnRef[0].hasAttribute("disabled")) return;
+                    if (!seatBusy && restartBtnRef[0] != null) {
+                        restartBtnRef[0].setAttribute("disabled", "");
+                        DomGlobal.setTimeout(args -> {
+                            if (restartBtnRef[0] != null) restartBtnRef[0].removeAttribute("disabled");
+                        }, 2000);
+                    }
+                    Host.restartSeat(seatId, seatZone, seatBusy);
+                }, false, Icons.ARROWS_ROTATE, false);
+                restartBtnRef[0] = restartBtn;
+                restartBtn.classList.add("restart-seat-btn");
+                restartBtn.setAttribute("data-seat-restart", seatId);
             }
         }
     }

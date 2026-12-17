@@ -101,6 +101,7 @@
   "seats.diagSuggestedLabel": "추천 추가 역할 (클릭 시 에이전트 등록 폼에 자동 입력):",
   "seats.diagnoseRoles": "팀 빈 역할 진단",
   "seats.edit": "에이전트 편집",
+  "seats.restart": "재부팅",
   "seats.responsibilityRequired": "담당 업무 (R&R, 필수)",
   "seats.responsibilityPlaceholder": "예: 백엔드 API 설계, 릴리즈 검증, 프론트엔드 UI",
   "seats.seatId": "에이전트 이름 (ID)",

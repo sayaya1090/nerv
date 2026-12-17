@@ -1657,6 +1657,27 @@
     $("confirm-body").textContent=t("shell.confirm.delete_seat","등록된 담당 에이전트를 삭제합니다: ")+seatId;
     openConfirm("shell.confirm.delete_seat_title", "담당 에이전트 삭제", "shell.apply.delete_seat", "에이전트 삭제");
   }
+  const restartingSeats = new Set();
+  function restartSeat(seatId, seatZone, busy) {
+    const sid = String(seatId || "").trim();
+    if (!sid || submitting || pending || (!manager && !["admin","operator"].includes(workspaceRole)) || zone !== "secure") return;
+    if (restartingSeats.has(sid)) return;
+    const sz = String(seatZone || zone || "").trim();
+    if (busy) {
+      pending = {kind: "restart_seat", seatId: sid, seatZone: sz};
+      $("confirm-body").textContent = t("shell.confirm.restart_seat", "현재 작업이 진행 중인 에이전트({id})의 상주 프로세스를 재부팅합니다. 진행 중인 작업은 취소되며 대화 기록과 메모리는 유지됩니다.", {id: sid});
+      openConfirm("shell.confirm.restart_seat_title", "에이전트 재부팅", "shell.apply.restart_seat", "재부팅");
+      return;
+    }
+    restartingSeats.add(sid);
+    Promise.resolve(postManagerAction("/api/seats/" + encodeURIComponent(sid) + "/restart", {
+      zone: sz
+    }, {
+      caseWork: true,
+      pendingNotice: t("shell.ops.restarting", "에이전트({id}) 상주 프로세스를 재부팅하는 중…", {id: sid}),
+      doneNotice: t("shell.done.seat_restart", "에이전트 프로세스를 재부팅했습니다 ({id}). 다음 턴에 새 프로세스로 기동됩니다.", {id: sid})
+    })).finally(() => restartingSeats.delete(sid));
+  }
   function deleteProject(projectId, label) {
     if (submitting || pending || (!manager && workspaceRole !== "admin") || zone!=="secure") return;
     const pid = String(projectId || "").trim();
@@ -3506,6 +3527,12 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           }
           await refresh();
           if(current===epoch) showNotice(t("shell.done.seat_deleted","담당 에이전트를 삭제했습니다 ({id}).",{id:action.seatId}), false, true, "success");
+        }
+      } else if (action.kind==="restart_seat") {
+        await request("/api/seats/"+encodeURIComponent(action.seatId)+"/restart",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({zone:action.seatZone})});
+        if (current===epoch) {
+          await refresh();
+          if(current===epoch) showNotice(t("shell.done.seat_restart","에이전트 프로세스를 재부팅했습니다 ({id}). 다음 턴에 새 프로세스로 기동됩니다.",{id:action.seatId}), false, true, "success");
         }
       } else if (action.kind==="delete_project") {
         await request("/api/projects/"+encodeURIComponent(action.projectId),{method:"DELETE"});
@@ -8083,7 +8110,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     attachCaseDoc, requestDeclassify,
     proposeRelease, planRelease, updateReleasePlan, loadConnectorCI, updateReleaseMilestone, setMilestoneOwner, saveMilestoneChecklist, updateMilestoneMeta, uploadMilestoneAttachment, requestReleaseDeploy, requestMilestoneWaive,
     saveProject, deleteProject, validateProject,
-    inspectSeatFolder, provisionSeat, saveTeamRoles, saveJudge, diagnoseRoleGaps, diagnoseOrgOptimization, submitOrgProposal, decideOrgProposal, provisionOrgProposal, loadOrgImpact, loadPeers, createPeerInvite, registerPeerInvite, updatePeerPublish, deletePeer, switchSeat, deleteSeat, loadSeatSessionTranscript, searchSeatSessions, dreamSeat,
+    inspectSeatFolder, provisionSeat, saveTeamRoles, saveJudge, diagnoseRoleGaps, diagnoseOrgOptimization, submitOrgProposal, decideOrgProposal, provisionOrgProposal, loadOrgImpact, loadPeers, createPeerInvite, registerPeerInvite, updatePeerPublish, deletePeer, switchSeat, deleteSeat, loadSeatSessionTranscript, searchSeatSessions, dreamSeat, restartSeat,
     runSchedulerJob, saveSettings, runDoctor,
     steerCase, openCaseSteer, consumeSteerFocusCase,
     triageIssues, proposeIssues, syncWorkspaceIssues, closeIssue, askSeat,

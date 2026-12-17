@@ -728,6 +728,40 @@ func (s *Server) handleDreamSeat(w http.ResponseWriter, r *http.Request) {
 	writeNoStoreJSON(w, http.StatusOK, map[string]any{"consolidated": true, "seats": sums})
 }
 
+func (s *Server) handleRestartSeat(w http.ResponseWriter, r *http.Request) {
+	seatID := strings.TrimSpace(r.PathValue("seatID"))
+	if seatID == "" {
+		writeJSONError(w, http.StatusBadRequest, "missing seatID")
+		return
+	}
+	var req struct {
+		Zone zone.Zone `json:"zone,omitempty"`
+	}
+	if err := decodeOptionalJSONBody(w, r, &req); err != nil {
+		writeJSONDecodeError(w, err)
+		return
+	}
+	res, err := s.svc.RestartSeat(r.Context(), zone.Secure, app.RestartSeatRequest{
+		SeatID: seatID,
+		Zone:   req.Zone,
+	})
+	if err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, app.ErrTierForbidsOpenZone) || errors.Is(err, zone.ErrZoneWriteDownDenied) {
+			status = http.StatusForbidden
+		} else if strings.Contains(err.Error(), "not provisioned") {
+			status = http.StatusNotFound
+		}
+		writeJSONError(w, status, err.Error())
+		return
+	}
+	s.broadcastSSE(zone.Secure)
+	if res.Zone == zone.Open {
+		s.broadcastSSE(zone.Open)
+	}
+	writeNoStoreJSON(w, http.StatusOK, res)
+}
+
 func (s *Server) handleAgents(w http.ResponseWriter, r *http.Request) {
 	z, ok := s.authorizeZoneParam(w, r)
 	if !ok {
