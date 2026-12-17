@@ -20,6 +20,106 @@ import (
 	"github.com/sayaya1090/nerv/internal/port"
 )
 
+var (
+	// ErrReleaseRemoteFetchFailed indicates fetching the configured remote target branch failed
+	// (distinct from ErrReleaseCandidateMismatch where the remote was reachable but did not contain the candidate SHA).
+	ErrReleaseRemoteFetchFailed = errors.New("release remote fetch failed")
+	// ErrReleaseCandidateMismatch indicates the candidate SHA is missing from or not an ancestor of
+	// the fetched remote target branch.
+	ErrReleaseCandidateMismatch = errors.New("release candidate SHA mismatch")
+)
+
+func (s *Service) resolveReleaseRepoID(rel delivery.Release, stageID string) string {
+	if strings.TrimSpace(stageID) != "" {
+		if proj, ok := s.GetProject(stageID, rel.Zone); ok && strings.TrimSpace(proj.RepoID) != "" {
+			return strings.TrimSpace(proj.RepoID)
+		}
+	}
+	if strings.TrimSpace(rel.TargetRepoID) != "" {
+		return strings.TrimSpace(rel.TargetRepoID)
+	}
+	if strings.TrimSpace(rel.ProjectID) != "" {
+		if proj, ok := s.GetProject(rel.ProjectID, rel.Zone); ok && strings.TrimSpace(proj.RepoID) != "" {
+			return strings.TrimSpace(proj.RepoID)
+		}
+	}
+	for _, tid := range rel.TargetIDs {
+		if proj, ok := s.GetProject(tid, rel.Zone); ok && strings.TrimSpace(proj.RepoID) != "" {
+			return strings.TrimSpace(proj.RepoID)
+		}
+	}
+	if ids := s.ConfiguredRepoIDs(rel.Zone); len(ids) == 1 {
+		return ids[0]
+	}
+	return ""
+}
+
+func hasGitRemote(ctx context.Context, repoDir, remote string) bool {
+	out, err := exec.CommandContext(ctx, "git", "-C", repoDir, "remote", "get-url", remote).Output()
+	return err == nil && strings.TrimSpace(string(out)) != ""
+}
+
+func (s *Service) resolveReleaseTargetBranch(ctx context.Context, rel delivery.Release, stageID, sourceRepo string) string {
+	if repoID := s.resolveReleaseRepoID(rel, stageID); repoID != "" {
+		if branches := s.RepoDefaultBranches(rel.Zone); branches != nil {
+			if br := strings.TrimSpace(branches[repoID]); br != "" {
+				return br
+			}
+		}
+	}
+	if out, err := exec.CommandContext(ctx, "git", "-C", sourceRepo, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD").Output(); err == nil {
+		if br := strings.TrimPrefix(strings.TrimSpace(string(out)), "origin/"); br != "" && br != "HEAD" {
+			return br
+		}
+	}
+	if out, err := exec.CommandContext(ctx, "git", "-C", sourceRepo, "symbolic-ref", "--quiet", "--short", "HEAD").Output(); err == nil {
+		if br := strings.TrimSpace(string(out)); br != "" && br != "HEAD" {
+			return br
+		}
+	}
+	return "main"
+}
+
+// resolveAndVerifyReleaseCandidate resolves candidate SHA in sourceRepo. When an `origin` remote is
+// configured, it fetches the target branch into refs/remotes/origin/<branch> without modifying local
+// branches or working-tree files, then verifies that candidate is contained in origin/<branch> history.
+func (s *Service) resolveAndVerifyReleaseCandidate(ctx context.Context, rel delivery.Release, stageID, sourceRepo, candidate string) (string, error) {
+	remoteConfigured := hasGitRemote(ctx, sourceRepo, "origin")
+	targetBranch := ""
+	if remoteConfigured {
+		targetBranch = s.resolveReleaseTargetBranch(ctx, rel, stageID, sourceRepo)
+		refspec := fmt.Sprintf("+refs/heads/%s:refs/remotes/origin/%s", targetBranch, targetBranch)
+		if out, err := exec.CommandContext(ctx, "git", "-C", sourceRepo, "fetch", "--no-tags", "origin", refspec).CombinedOutput(); err != nil {
+			return "", fmt.Errorf("%w: git fetch origin %s: %v: %s", ErrReleaseRemoteFetchFailed, targetBranch, err, strings.TrimSpace(string(out)))
+		}
+	}
+
+	resolved, err := exec.CommandContext(ctx, "git", "-C", sourceRepo, "rev-parse", "--verify", "--end-of-options", candidate+"^{commit}").Output()
+	if err != nil {
+		if remoteConfigured {
+			return "", fmt.Errorf("%w: candidate %s not found after fetching origin/%s: %v", ErrReleaseCandidateMismatch, candidate, targetBranch, err)
+		}
+		return "", fmt.Errorf("resolve candidate %s: %w", candidate, err)
+	}
+	commit := strings.TrimSpace(string(resolved))
+	if !delivery.ValidCommitRevision(commit) || !strings.HasPrefix(commit, strings.ToLower(candidate)) {
+		return "", fmt.Errorf("%w: candidate %s does not identify commit %s", ErrReleaseCandidateMismatch, candidate, commit)
+	}
+
+	if remoteConfigured {
+		remoteRef := "refs/remotes/origin/" + targetBranch
+		ancCmd := exec.CommandContext(ctx, "git", "-C", sourceRepo, "merge-base", "--is-ancestor", commit, remoteRef)
+		if out, err := ancCmd.CombinedOutput(); err != nil {
+			var exitErr *exec.ExitError
+			if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
+				return "", fmt.Errorf("%w: commit %s is not contained in %s history", ErrReleaseCandidateMismatch, commit, remoteRef)
+			}
+			return "", fmt.Errorf("verify candidate %s ancestry in %s: %w: %s", commit, remoteRef, err, strings.TrimSpace(string(out)))
+		}
+	}
+	return commit, nil
+}
+
 // ScriptMilestoneReceipt is an optional JSON receipt written by a detached script milestone
 // to NERV_RECEIPT_PATH so completion survives parent server restarts.
 type ScriptMilestoneReceipt struct {
@@ -167,13 +267,9 @@ func (s *Service) RunReleaseScriptMilestone(ctx context.Context, releaseID, mile
 	if len(candidate) < 7 || len(candidate) > 64 || strings.Trim(candidate, "0123456789abcdefABCDEF") != "" {
 		return delivery.Release{}, errors.New("script test requires a candidate commit SHA")
 	}
-	resolved, err := exec.CommandContext(ctx, "git", "-C", sourceRepo, "rev-parse", "--verify", "--end-of-options", candidate+"^{commit}").Output()
+	commit, err := s.resolveAndVerifyReleaseCandidate(ctx, rel, m.StageID, sourceRepo, candidate)
 	if err != nil {
-		return delivery.Release{}, fmt.Errorf("resolve candidate %s: %w", candidate, err)
-	}
-	commit := strings.TrimSpace(string(resolved))
-	if !delivery.ValidCommitRevision(commit) || !strings.HasPrefix(commit, strings.ToLower(candidate)) {
-		return delivery.Release{}, fmt.Errorf("candidate %s does not identify commit %s", candidate, commit)
+		return delivery.Release{}, err
 	}
 	repoDir, err = os.MkdirTemp("", "nerv-release-test-*")
 	if err != nil {
@@ -219,6 +315,7 @@ func (s *Service) RunReleaseScriptMilestone(ctx context.Context, releaseID, mile
 		"NERV_CANDIDATE_SHA="+strings.TrimSpace(rel.Deployment.CandidateSHA),
 		"NERV_ROLLBACK_REF="+strings.TrimSpace(rel.Deployment.RollbackRef),
 		"NERV_REPO_DIR="+repoDir,
+		"NERV_SOURCE_REPO_DIR="+sourceRepo,
 		"NERV_RECEIPT_PATH="+receiptPath,
 	)
 
