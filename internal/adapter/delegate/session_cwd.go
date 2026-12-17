@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -72,7 +73,7 @@ func prepareSessionHomeForCwd(sessionHome, harness, cwd string) (string, error) 
 	case "claude":
 		return syncClaudeSessionHomeForCwd(sessionHome, binding.NativeSessionID, boundCwd, targetCwd, cwdChanged), nil
 	case "magi":
-		return syncMagiSessionHomeForCwd(sessionHome, binding.NativeSessionID, boundCwd, targetCwd, cwdChanged), nil
+		return syncMagiSessionHomeForCwd(sessionHome, binding.NativeSessionID, boundCwd, targetCwd, cwdChanged)
 	default:
 		return binding.NativeSessionID, nil
 	}
@@ -146,62 +147,203 @@ func findClaudeSessionSource(projRoot, nativeID, boundCwd, primaryDst, altDst st
 	return pickNewestRegularFile(matches, primaryDst, altDst)
 }
 
-func syncMagiSessionHomeForCwd(sessionHome, nativeID, boundCwd, targetCwd string, cwdChanged bool) string {
+func syncMagiSessionHomeForCwd(sessionHome, nativeID, boundCwd, targetCwd string, cwdChanged bool) (string, error) {
 	magiRoot := filepath.Join(sessionHome, ".magi-data")
 	projRoot := filepath.Join(magiRoot, "projects")
 	dst := filepath.Join(projRoot, encodeSessionWorkdirHyphen(targetCwd), nativeID+".jsonl")
 	shared := filepath.Join(magiRoot, "sessions", nativeID+".jsonl")
 
-	hasTarget := fileIsRegular(dst)
-	if !cwdChanged && hasTarget {
-		ensureMagiSessionWorkdir(dst, targetCwd)
-		if fileIsRegular(shared) {
-			ensureMagiSessionWorkdir(shared, targetCwd)
+	allProjectCopies, _ := filepath.Glob(filepath.Join(projRoot, "*", nativeID+".jsonl"))
+	candidates := make([]string, 0, len(allProjectCopies)+2)
+	seen := make(map[string]bool, len(allProjectCopies)+2)
+	addCand := func(p string) {
+		if p != "" && !seen[p] && fileIsRegular(p) {
+			seen[p] = true
+			candidates = append(candidates, p)
 		}
-		return nativeID
+	}
+	addCand(dst)
+	if boundCwd != "" {
+		addCand(filepath.Join(projRoot, encodeSessionWorkdirHyphen(boundCwd), nativeID+".jsonl"))
+	}
+	for _, p := range allProjectCopies {
+		addCand(p)
+	}
+	addCand(shared)
+
+	if len(candidates) == 0 {
+		if cwdChanged {
+			return "", nil
+		}
+		return nativeID, nil
 	}
 
-	src := findMagiSessionSource(magiRoot, projRoot, nativeID, boundCwd, dst)
-	if src != "" {
-		if copyMagiSessionRewritingWorkdir(src, dst, targetCwd) {
-			if fileIsRegular(shared) {
-				if src != shared {
-					_ = copyMagiSessionRewritingWorkdir(src, shared, targetCwd)
-				} else {
-					ensureMagiSessionWorkdir(shared, targetCwd)
-				}
-			}
-			writePersistedNativeSessionID(sessionHome, "magi", nativeID, targetCwd)
-			return nativeID
+	best := pickNewestMagiSessionFile(candidates)
+	if best == "" {
+		if cwdChanged {
+			return "", nil
+		}
+		return nativeID, nil
+	}
+
+	// Ensure dst contains the newest history with session.created.data.workdir == targetCwd.
+	if best != dst {
+		if !copyMagiSessionRewritingWorkdir(best, dst, targetCwd) {
+			return "", fmt.Errorf("failed to relocate magi session %q from %s to %s (original preserved)", nativeID, best, dst)
+		}
+	} else {
+		if err := ensureMagiSessionWorkdirStrict(dst, targetCwd); err != nil {
+			return "", fmt.Errorf("failed to align magi session %q workdir at %s: %w", nativeID, dst, err)
 		}
 	}
-	if hasTarget {
-		ensureMagiSessionWorkdir(dst, targetCwd)
-		if fileIsRegular(shared) {
-			ensureMagiSessionWorkdir(shared, targetCwd)
+
+	// Verify dst on disk before removing any duplicate project copies.
+	if err := verifyMagiSessionFileWorkdir(dst, targetCwd); err != nil {
+		return "", fmt.Errorf("magi session %q workdir verification failed at %s: %w", nativeID, dst, err)
+	}
+
+	// Keep legacy shared sessions/<id>.jsonl synchronized if it already exists, so any reader
+	// referencing it also observes targetCwd and the newest history.
+	if fileIsRegular(shared) {
+		if !copyMagiSessionRewritingWorkdir(dst, shared, targetCwd) {
+			return "", fmt.Errorf("failed to sync magi shared session %q to %s", nativeID, shared)
 		}
-		writePersistedNativeSessionID(sessionHome, "magi", nativeID, targetCwd)
-		return nativeID
 	}
-	if cwdChanged {
-		return ""
+
+	// Remove all other duplicate project copies of nativeID so Magi's directory-order JSONL index
+	// deterministically resolves to dst regardless of lexical directory ordering.
+	for _, p := range candidates {
+		if p == dst || p == shared {
+			continue
+		}
+		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+			return "", fmt.Errorf("failed to remove stale magi session copy %s: %w", p, err)
+		}
 	}
-	return nativeID
+
+	writePersistedNativeSessionID(sessionHome, "magi", nativeID, targetCwd)
+	return nativeID, nil
 }
 
-func findMagiSessionSource(magiRoot, projRoot, nativeID, boundCwd, dst string) string {
-	if boundCwd != "" {
-		cand := filepath.Join(projRoot, encodeSessionWorkdirHyphen(boundCwd), nativeID+".jsonl")
-		if cand != dst && fileIsRegular(cand) {
-			return cand
+type magiSessionFileRank struct {
+	maxSeq  int64
+	lines   int
+	modTime time.Time
+	size    int64
+}
+
+func inspectMagiSessionFile(path string) (magiSessionFileRank, bool) {
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return magiSessionFileRank{}, false
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return magiSessionFileRank{}, false
+	}
+	defer f.Close()
+	rank := magiSessionFileRank{
+		modTime: info.ModTime(),
+		size:    info.Size(),
+	}
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 64*1024), 16*1024*1024)
+	for sc.Scan() {
+		line := bytes.TrimSpace(sc.Bytes())
+		if len(line) == 0 {
+			continue
+		}
+		rank.lines++
+		var ev struct {
+			Seq int64 `json:"seq"`
+		}
+		if json.Unmarshal(line, &ev) == nil && ev.Seq > rank.maxSeq {
+			rank.maxSeq = ev.Seq
 		}
 	}
-	matches, _ := filepath.Glob(filepath.Join(projRoot, "*", nativeID+".jsonl"))
-	shared := filepath.Join(magiRoot, "sessions", nativeID+".jsonl")
-	if fileIsRegular(shared) {
-		matches = append(matches, shared)
+	return rank, true
+}
+
+func magiRankBetter(a, b magiSessionFileRank) bool {
+	if a.maxSeq != b.maxSeq {
+		return a.maxSeq > b.maxSeq
 	}
-	return pickNewestRegularFile(matches, dst, "")
+	if a.lines != b.lines {
+		return a.lines > b.lines
+	}
+	if !a.modTime.Equal(b.modTime) {
+		return a.modTime.After(b.modTime)
+	}
+	return a.size > b.size
+}
+
+func pickNewestMagiSessionFile(candidates []string) string {
+	var best string
+	var bestRank magiSessionFileRank
+	for _, c := range candidates {
+		rank, ok := inspectMagiSessionFile(c)
+		if !ok {
+			continue
+		}
+		if best == "" || magiRankBetter(rank, bestRank) {
+			best = c
+			bestRank = rank
+		}
+	}
+	return best
+}
+
+func ensureMagiSessionWorkdirStrict(path, targetCwd string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	r := bufio.NewReader(f)
+	first, rErr := r.ReadBytes('\n')
+	_ = f.Close()
+	if rErr != nil && rErr != io.EOF {
+		return rErr
+	}
+	if _, changed := rewriteMagiSessionCreatedWorkdir(first, targetCwd); !changed {
+		return nil
+	}
+	if !copyMagiSessionRewritingWorkdir(path, path, targetCwd) {
+		return fmt.Errorf("rewrite workdir failed for %s", path)
+	}
+	return nil
+}
+
+func verifyMagiSessionFileWorkdir(path, expectedCwd string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	r := bufio.NewReader(f)
+	first, rErr := r.ReadBytes('\n')
+	if rErr != nil && rErr != io.EOF {
+		return rErr
+	}
+	trimmed := bytes.TrimSpace(first)
+	if len(trimmed) == 0 {
+		return nil
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(trimmed, &doc); err != nil {
+		return nil
+	}
+	if t, _ := doc["type"].(string); t != "session.created" {
+		return nil
+	}
+	data, ok := doc["data"].(map[string]any)
+	if !ok {
+		return nil
+	}
+	cur, _ := data["workdir"].(string)
+	if cur != "" && evalOrAbs(cur) != evalOrAbs(expectedCwd) {
+		return fmt.Errorf("session.created workdir=%q does not match expected %q", cur, expectedCwd)
+	}
+	return nil
 }
 
 func pickNewestRegularFile(candidates []string, excludeA, excludeB string) string {

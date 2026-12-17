@@ -86,7 +86,11 @@ func isMagiResumeFallbackErr(err error) bool {
 		strings.Contains(low, "no such conversation")
 }
 
-func openMagiConversation(ctx context.Context, dir, resume string, exit <-chan struct{}) (m magiConversation, err error) {
+func openMagiConversation(ctx context.Context, dir, resume string, exit <-chan struct{}) (magiConversation, error) {
+	return openMagiConversationForWorkdir(ctx, dir, resume, "", exit)
+}
+
+func openMagiConversationForWorkdir(ctx context.Context, dir, resume, expectedWorkdir string, exit <-chan struct{}) (m magiConversation, err error) {
 	startup, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	tick := time.NewTicker(25 * time.Millisecond)
@@ -139,15 +143,30 @@ func openMagiConversation(ctx context.Context, dir, resume string, exit <-chan s
 	}
 	m.events = bufio.NewScanner(m.conn)
 	m.events.Buffer(make([]byte, 65536), maxDelegateCaptureBytes)
+	wantWorkdir := evalOrAbs(expectedWorkdir)
 	for {
 		frame, e := m.next()
 		if e != nil {
 			return m, e
 		}
 		if len(frame.Event) > 0 {
-			var e struct{ Seq int64 }
-			if json.Unmarshal(frame.Event, &e) == nil && e.Seq > m.lastSeq {
-				m.lastSeq = e.Seq
+			var ev struct {
+				Seq  int64  `json:"seq"`
+				Type string `json:"type"`
+				Data struct {
+					Workdir string `json:"workdir"`
+				} `json:"data"`
+			}
+			if json.Unmarshal(frame.Event, &ev) == nil {
+				if ev.Seq > m.lastSeq {
+					m.lastSeq = ev.Seq
+				}
+				if wantWorkdir != "" && ev.Type == "session.created" && strings.TrimSpace(ev.Data.Workdir) != "" {
+					gotWorkdir := evalOrAbs(ev.Data.Workdir)
+					if gotWorkdir != "" && gotWorkdir != wantWorkdir {
+						return m, fmt.Errorf("magi session %q workdir mismatch: daemon opened %q, expected %q", m.id, gotWorkdir, wantWorkdir)
+					}
+				}
 			}
 		}
 		if frame.Live {

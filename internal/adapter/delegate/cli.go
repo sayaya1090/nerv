@@ -997,7 +997,9 @@ func (d *CLIDelegate) runProcessInternal(
 		}
 		// Re-sync after acquiring the exclusive session lock so any final flush from a
 		// retiring resident worker in a different cwd is reflected before launch.
-		_, _ = prepareSessionHomeForCwd(sandboxHome, d.cfg.Harness, cwd)
+		if _, prepErr := prepareSessionHomeForCwd(sandboxHome, d.cfg.Harness, cwd); prepErr != nil {
+			return port.RunOutput{}, fmt.Errorf("prepare %s session home: %w", d.cfg.Harness, prepErr)
+		}
 		keepLearning := d.cfg.Harness == "magi" && workspaceSessionName.MatchString(filepath.Base(persistentHome))
 		releaseHomeLease := acquireSandboxHomeLease(sandboxHome)
 		defer releaseHomeLease(func() {
