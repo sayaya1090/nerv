@@ -202,6 +202,17 @@ func (s *Service) InspectCommitCI(ctx context.Context, rel delivery.Release, com
 	}
 	for i := range checks {
 		check := &checks[i]
+		if (check.Status == delivery.CIStatusFailed || check.Status == delivery.CIStatusCancelled) && check.RunID != "" {
+			if check.FailureSummary == "" && check.FailureLog == "" {
+				if logProv, ok := ciProv.(port.CIFailureLogProvider); ok {
+					if summary, logExcerpt, fErr := logProv.FetchRunFailureLog(ctx, *check); fErr == nil {
+						check.FailureSummary = summary
+						check.FailureLog = logExcerpt
+					}
+				}
+			}
+			continue
+		}
 		if check.Status != delivery.CIStatusPassed {
 			continue
 		}

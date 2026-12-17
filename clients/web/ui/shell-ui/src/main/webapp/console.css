@@ -2281,6 +2281,39 @@ button.ms-label-chip.is-inactive {
   font-size: 0.82rem;
   color: var(--md-sys-color-on-surface-variant);
 }
+.ms-failure-section {
+  border: 1px solid color-mix(in srgb, var(--danger, #e53935) 35%, transparent);
+  background: color-mix(in srgb, var(--danger, #e53935) 6%, transparent);
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+.ms-failure-summary {
+  margin: 0;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--danger, #e53935);
+  word-break: break-word;
+}
+.ms-failure-details summary {
+  cursor: pointer;
+  font-size: 0.78rem;
+  color: var(--md-sys-color-on-surface-variant);
+  user-select: none;
+}
+.ms-failure-log {
+  margin: 8px 0 0;
+  padding: 10px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--md-sys-color-surface-container-highest, #1e1e1e) 92%, black);
+  color: var(--md-sys-color-on-surface);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.75rem;
+  line-height: 1.45;
+  max-height: 280px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
 .ms-modal-labels {
   display: flex;
   flex-wrap: wrap;
