@@ -426,6 +426,12 @@ type CIJobProvider interface {
 	FetchReleaseJobs(context.Context, delivery.CIWorkflowCheck) (map[string]bool, error)
 }
 
+// CIFailureLogProvider optionally fetches failed job/step summaries and redacted error log excerpts
+// for a failed or cancelled CI workflow run.
+type CIFailureLogProvider interface {
+	FetchRunFailureLog(ctx context.Context, check delivery.CIWorkflowCheck) (summary string, logExcerpt string, err error)
+}
+
 // CreatePRRequest describes a Pull Request / Merge Request opened by NERV outside the agent sandbox.
 type CreatePRRequest struct {
 	HeadBranch string `json:"head_branch"`

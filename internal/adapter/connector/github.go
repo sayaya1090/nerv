@@ -43,13 +43,14 @@ type GitHubConnector struct {
 	prof   config.IntegrationProfile
 	client *http.Client
 
-	cacheMu        sync.Mutex
-	etagCache      map[string]ghETagEntry
-	rateLimitUntil time.Time
-	nowFn          func() time.Time
-	issuesSince    string
-	syncStateDir   string
-	sinceLoaded    bool
+	cacheMu         sync.Mutex
+	etagCache       map[string]ghETagEntry
+	failureLogCache map[string]ghFailureLogEntry
+	rateLimitUntil  time.Time
+	nowFn           func() time.Time
+	issuesSince     string
+	syncStateDir    string
+	sinceLoaded     bool
 }
 
 // NewGitHubConnector validates prof (`owner/repo`, URL SSRF policy) and constructs a GitHubConnector.
