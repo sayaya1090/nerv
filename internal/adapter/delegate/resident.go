@@ -241,7 +241,11 @@ func (d *CLIDelegate) serveResident(w *consultWorker, cmd *exec.Cmd, socketDir, 
 	stream.Buffer(make([]byte, 65536), maxDelegateCaptureBytes)
 	var daemon magiConversation
 	if d.cfg.Harness == "magi" {
-		daemon, err = openMagiConversation(w.ctx, socketDir, readPersistedNativeSessionIDForCwd(home, "magi", cmd.Dir), exited)
+		resumeID, prepErr := prepareSessionHomeForCwd(home, "magi", cmd.Dir)
+		if prepErr != nil {
+			return fmt.Errorf("magi session prepare: %w", prepErr)
+		}
+		daemon, err = openMagiConversationForWorkdir(w.ctx, socketDir, resumeID, cmd.Dir, exited)
 		if err != nil {
 			select {
 			case <-exited:
