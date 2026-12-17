@@ -63,6 +63,7 @@ func (s *Service) StartReleaseTestsWithOptions(ctx context.Context, id string, o
 		return errors.New("deployment target unavailable")
 	}
 	var report *delivery.ReleaseCIReport
+	var workflowErrs []error
 	dispatched := map[string]bool{}
 	for _, m := range r.TestSchedule {
 		if filterMilestone != "" && m.MilestoneID != filterMilestone {
@@ -86,15 +87,18 @@ func (s *Service) StartReleaseTestsWithOptions(ctx context.Context, id string, o
 			continue
 		}
 		if p.CIConnector == "" || p.CIConnector != r.Deployment.Connector {
-			return errors.New("target CI connector mismatch")
+			workflowErrs = append(workflowErrs, errors.New("target CI connector mismatch"))
+			break
 		}
 		if report == nil {
 			report, err = s.InspectCommitCI(ctx, r, r.Deployment.CandidateSHA, r.Zone)
 			if err != nil {
-				return err
+				workflowErrs = append(workflowErrs, err)
+				break
 			}
 			if report == nil || report.Error != "" || report.Connector != p.CIConnector {
-				return errors.New("candidate CI unavailable for dispatch")
+				workflowErrs = append(workflowErrs, errors.New("candidate CI unavailable for dispatch"))
+				break
 			}
 		}
 		shared := r.SharedWorkflow(m.StageID, m.Workflow)
@@ -144,7 +148,8 @@ func (s *Service) StartReleaseTestsWithOptions(ctx context.Context, id string, o
 		conn, _, _ := s.selectCIConnectorForRelease(ctx, r, r.Zone)
 		dispatch, ok := conn.(port.ReleaseWorkflowDispatcher)
 		if !ok {
-			return fmt.Errorf("connector %s does not support workflow dispatch", p.CIConnector)
+			workflowErrs = append(workflowErrs, fmt.Errorf("connector %s does not support workflow dispatch", p.CIConnector))
+			break
 		}
 		branch := p.DefaultBranch
 		if branch == "" {
@@ -156,12 +161,14 @@ func (s *Service) StartReleaseTestsWithOptions(ctx context.Context, id string, o
 		if !opts.Force && last.CandidateSHA == r.Deployment.CandidateSHA && last.PreviousRun == previousRun && last.RunID == "" {
 			token := last.RequestedAt.Format(time.RFC3339Nano)
 			if !slices.Contains(confirmed, token) {
-				return &UnconfirmedTestRequest{Token: token, Workflow: m.Workflow}
+				workflowErrs = append(workflowErrs, &UnconfirmedTestRequest{Token: token, Workflow: m.Workflow})
+				continue
 			}
 		}
 		runDispatch, supportsRun := conn.(port.ReleaseRunDispatcher)
 		if shared && !supportsRun {
-			return errors.New("shared workflows require a CI provider that returns run IDs")
+			workflowErrs = append(workflowErrs, errors.New("shared workflows require a CI provider that returns run IDs"))
+			continue
 		}
 		stageProj := p
 		if m.StageID != "" {
@@ -171,11 +178,13 @@ func (s *Service) StartReleaseTestsWithOptions(ctx context.Context, id string, o
 		}
 		expandedInputs, expErr := delivery.ExpandWorkflowInputs(m.WorkflowInputs, buildWorkflowInputVars(r, stageProj, m, branch))
 		if expErr != nil {
-			return expErr
+			workflowErrs = append(workflowErrs, expErr)
+			continue
 		}
 		receipt := delivery.TestDispatch{State: "sending", CandidateSHA: r.Deployment.CandidateSHA, PreviousRun: previousRun, RequestedAt: time.Now().UTC()}
 		if err := s.recordTestDispatch(ctx, r, dispatchKey, m.StageID, m.Workflow, last, receipt); err != nil {
-			return err
+			workflowErrs = append(workflowErrs, err)
+			continue
 		}
 		var finalRunID string
 		var sendErr error
@@ -196,15 +205,18 @@ func (s *Service) StartReleaseTestsWithOptions(ctx context.Context, id string, o
 			final.State = "unconfirmed"
 		}
 		if err := s.recordTestDispatch(ctx, r, dispatchKey, m.StageID, m.Workflow, receipt, final); err != nil {
-			return errors.Join(sendErr, err)
+			workflowErrs = append(workflowErrs, errors.Join(sendErr, err))
+			continue
 		}
 		if sendErr != nil {
-			return sendErr
+			workflowErrs = append(workflowErrs, sendErr)
+			continue
 		}
 		dispatched[dispatchKey] = true
 	}
+	var allErrs []error
+	allErrs = append(allErrs, workflowErrs...)
 	if filterWorkflow == "" {
-		var scriptErrs []error
 		for _, m := range r.TestSchedule {
 			if strings.TrimSpace(m.Script) == "" {
 				continue
@@ -219,7 +231,7 @@ func (s *Service) StartReleaseTestsWithOptions(ctx context.Context, id string, o
 				continue
 			}
 			if _, sErr := s.RunReleaseScriptMilestone(ctx, r.ReleaseID, m.MilestoneID, opts.Force || opts.Retry); sErr != nil {
-				scriptErrs = append(scriptErrs, sErr)
+				allErrs = append(allErrs, sErr)
 			}
 		}
 		for _, m := range r.TestSchedule {
@@ -236,17 +248,14 @@ func (s *Service) StartReleaseTestsWithOptions(ctx context.Context, id string, o
 				continue
 			}
 			if _, _, vErr := s.RunReleaseAgentVerificationMilestone(ctx, r.ReleaseID, m.MilestoneID, opts.Force || opts.Retry); vErr != nil {
-				scriptErrs = append(scriptErrs, vErr)
+				allErrs = append(allErrs, vErr)
 			}
 		}
 		if mErr := s.activateUnlockedManualMilestones(ctx, r.ReleaseID, filterStage, filterMilestone); mErr != nil {
-			scriptErrs = append(scriptErrs, mErr)
-		}
-		if len(scriptErrs) > 0 {
-			return errors.Join(scriptErrs...)
+			allErrs = append(allErrs, mErr)
 		}
 	}
-	return nil
+	return errors.Join(allErrs...)
 }
 
 // activateUnlockedManualMilestones transitions checkable manual milestones (no CI workflow or script,
@@ -356,9 +365,14 @@ func (s *Service) RecoverReleaseTests(ctx context.Context) error {
 			if m.Trigger == "dispatch" {
 				return true
 			}
-			isManual := strings.TrimSpace(m.Workflow) == "" && strings.TrimSpace(m.Script) == ""
 			isPending := m.Status == "" || m.Status == delivery.MilestonePending
-			return isManual && isPending && (m.StageID == "" || !r.StageBlockedByUpstream(m.StageID))
+			if !isPending || (m.StageID != "" && r.StageBlockedByUpstream(m.StageID)) {
+				return false
+			}
+			if strings.TrimSpace(m.Script) != "" {
+				return strings.TrimSpace(r.Deployment.CandidateSHA) != ""
+			}
+			return strings.TrimSpace(m.Workflow) == ""
 		}) {
 			if err := s.StartReleaseTests(ctx, id, false); err != nil {
 				failures = append(failures, fmt.Errorf("%s: %w", id, err))

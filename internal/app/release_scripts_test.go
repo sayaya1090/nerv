@@ -410,3 +410,201 @@ func TestReconcileScriptReceipt_DefendsAgainstInProgressWrite(t *testing.T) {
 		t.Fatalf("expected valid receipt reconciled to passed, reconciled=%v err=%v ms=%+v", reconciled, err, got.TestSchedule[0])
 	}
 }
+
+func TestRecoverReleaseTests_RunsPendingLocalScriptOnceAndRespectsUpstreamBlock(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	repoDir := t.TempDir()
+	counterFile := filepath.Join(t.TempDir(), "script-runs.log")
+	scriptsDir := filepath.Join(repoDir, "scripts")
+	if err := os.MkdirAll(scriptsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	scriptBody := "#!/usr/bin/env bash\nset -euo pipefail\necho run >> " + counterFile + "\necho linux-download-check ok\n"
+	if err := os.WriteFile(filepath.Join(scriptsDir, "linux-download-check.sh"), []byte(scriptBody), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var sha string
+	for _, args := range [][]string{
+		{"init", "-b", "main"},
+		{"add", "."},
+		{"-c", "user.name=test", "-c", "user.email=test@localhost", "commit", "-qm", "init"},
+		{"rev-parse", "HEAD"},
+	} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = repoDir
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v (%s)", args, err, string(out))
+		}
+		sha = strings.TrimSpace(string(out))
+	}
+
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(st, nil).
+		WithDeploymentTier("hybrid-zones").
+		WithRepos(map[string]string{"demo": repoDir})
+	svc.stateRoot = t.TempDir()
+
+	// Register two stages: st-stg (root) and st-prod (depends on st-stg).
+	if _, err := svc.UpsertProject(ctx, delivery.Project{
+		ProjectID: "st-stg", Name: "Staging", RepoID: "demo", Zone: zone.Secure,
+		DefaultEnvironment: delivery.EnvStaging, DefaultStrategy: delivery.StrategyRolling,
+		Milestones: []delivery.ProjectMilestoneSpec{
+			{MilestoneID: "linux-download-check", Title: "Linux Download Check", Mode: "script", Script: "scripts/linux-download-check.sh"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.UpsertProject(ctx, delivery.Project{
+		ProjectID: "st-prod", Name: "Production", RepoID: "demo", Zone: zone.Secure,
+		DefaultEnvironment: delivery.EnvProduction, DefaultStrategy: delivery.StrategyRolling,
+		UpstreamTargets: []string{"st-stg"},
+		Milestones: []delivery.ProjectMilestoneSpec{
+			{MilestoneID: "prod-script-check", Title: "Prod Script Check", Mode: "script", Script: "scripts/linux-download-check.sh"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	rel := delivery.Release{
+		ReleaseID:      "REL-SCRIPT-RECOVER-1",
+		ProjectID:      "st-stg",
+		TargetIDs:      []string{"st-stg", "st-prod"},
+		StageUpstreams: map[string][]string{"st-prod": {"st-stg"}},
+		TargetRepoID:   "demo",
+		Version:      "v1.4.0",
+		Title:        "Script Recovery Test",
+		Zone:         zone.Secure,
+		FreezeDate:   "2026-12-17",
+		ReleaseDate:  "2026-12-17",
+		TestSchedule: []delivery.TestMilestone{
+			{MilestoneID: "linux-download-check", StageID: "st-stg", Title: "Linux Download Check", Script: "scripts/linux-download-check.sh", PlannedDate: "2026-12-17", Status: delivery.MilestonePending},
+			{MilestoneID: "prod-script-check", StageID: "st-prod", Title: "Prod Script Check", Script: "scripts/linux-download-check.sh", PlannedDate: "2026-12-17", Status: delivery.MilestonePending},
+		},
+		Deployment: delivery.DeploymentPlan{
+			Environment:  delivery.EnvStaging,
+			Strategy:     delivery.StrategyRolling,
+			CandidateSHA: sha,
+			RollbackRef:  "v1.3.9",
+		},
+	}
+	if _, err := svc.PlanRelease(ctx, rel); err != nil {
+		t.Fatalf("PlanRelease: %v", err)
+	}
+
+	// 1. First RecoverReleaseTests runs unlocked st-stg script, skips upstream-blocked st-prod script.
+	if err := svc.RecoverReleaseTests(ctx); err != nil {
+		t.Fatalf("RecoverReleaseTests #1: %v", err)
+	}
+	rels, err := svc.ListReleases(ctx, zone.Secure)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := rels["REL-SCRIPT-RECOVER-1"]
+	if got.TestSchedule[0].Status != delivery.MilestonePassed {
+		t.Fatalf("expected st-stg linux-download-check to pass after RecoverReleaseTests, got %+v", got.TestSchedule[0])
+	}
+	if got.TestSchedule[1].Status != delivery.MilestonePending {
+		t.Fatalf("expected upstream-blocked st-prod script to remain pending, got %+v", got.TestSchedule[1])
+	}
+
+	// 2. Second RecoverReleaseTests must be idempotent (must not re-run passed script).
+	if err := svc.RecoverReleaseTests(ctx); err != nil {
+		t.Fatalf("RecoverReleaseTests #2: %v", err)
+	}
+	rawCount, err := os.ReadFile(counterFile)
+	if err != nil {
+		t.Fatalf("read counter file: %v", err)
+	}
+	if runs := len(strings.Split(strings.TrimSpace(string(rawCount)), "\n")); runs != 1 {
+		t.Fatalf("expected script to run exactly once across repeated RecoverReleaseTests, got %d (%q)", runs, string(rawCount))
+	}
+}
+
+func TestStartReleaseTestsWithOptions_RunsLocalScriptWhenWorkflowDispatchFails(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	repoDir := t.TempDir()
+	scriptsDir := filepath.Join(repoDir, "scripts")
+	if err := os.MkdirAll(scriptsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(scriptsDir, "linux-download-check.sh"), []byte("#!/usr/bin/env bash\necho ok\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var sha string
+	for _, args := range [][]string{
+		{"init", "-b", "main"},
+		{"add", "."},
+		{"-c", "user.name=test", "-c", "user.email=test@localhost", "commit", "-qm", "init"},
+		{"rev-parse", "HEAD"},
+	} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = repoDir
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v (%s)", args, err, string(out))
+		}
+		sha = strings.TrimSpace(string(out))
+	}
+
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(st, nil).
+		WithDeploymentTier("hybrid-zones").
+		WithRepos(map[string]string{"demo": repoDir})
+	svc.stateRoot = t.TempDir()
+
+	if _, err := svc.UpsertProject(ctx, delivery.Project{
+		ProjectID: "st-stg", Name: "Staging", RepoID: "demo", Zone: zone.Secure,
+		CIConnector:        "missing-ci-conn",
+		DefaultEnvironment: delivery.EnvStaging, DefaultStrategy: delivery.StrategyRolling,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	rel := delivery.Release{
+		ReleaseID:    "REL-SCRIPT-WF-FAIL-1",
+		ProjectID:    "st-stg",
+		TargetIDs:    []string{"st-stg"},
+		TargetRepoID: "demo",
+		Version:      "v1.4.1",
+		Title:        "Workflow Fail Does Not Block Script",
+		Zone:         zone.Secure,
+		FreezeDate:   "2026-12-17",
+		ReleaseDate:  "2026-12-17",
+		TestSchedule: []delivery.TestMilestone{
+			{MilestoneID: "ci-dispatch", StageID: "st-stg", Title: "CI Dispatch", Workflow: "ci.yml", Trigger: "dispatch", PlannedDate: "2026-12-17", Status: delivery.MilestonePending},
+			{MilestoneID: "linux-download-check", StageID: "st-stg", Title: "Linux Download Check", Script: "scripts/linux-download-check.sh", PlannedDate: "2026-12-17", Status: delivery.MilestonePending},
+		},
+		Deployment: delivery.DeploymentPlan{
+			Environment:  delivery.EnvStaging,
+			Strategy:     delivery.StrategyRolling,
+			CandidateSHA: sha,
+			RollbackRef:  "v1.4.0",
+			Connector:    "other-ci-conn",
+		},
+	}
+	if _, err := svc.PlanRelease(ctx, rel); err != nil {
+		t.Fatalf("PlanRelease: %v", err)
+	}
+
+	startErr := svc.StartReleaseTestsWithOptions(ctx, "REL-SCRIPT-WF-FAIL-1", ReleaseTestStartOptions{})
+	if startErr == nil {
+		t.Fatal("expected StartReleaseTestsWithOptions to return workflow dispatch error")
+	}
+	rels, err := svc.ListReleases(ctx, zone.Secure)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := rels["REL-SCRIPT-WF-FAIL-1"]
+	if got.TestSchedule[1].Status != delivery.MilestonePassed {
+		t.Fatalf("expected independent local script milestone to pass despite workflow dispatch failure, got %+v", got.TestSchedule[1])
+	}
+}
