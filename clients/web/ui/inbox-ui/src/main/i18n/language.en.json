@@ -132,5 +132,8 @@
   "inbox.orgProv.inProgress": "Provisioning pending recovery",
   "inbox.orgProv.failedStep": "Failed step",
   "inbox.orgProv.error": "Error details",
-  "inbox.orgProv.retry": "Retry provisioning"
+  "inbox.orgProv.retry": "Retry provisioning",
+  "remote.workspace": "Target workspace",
+  "remote.seat": "Assigned agent",
+  "remote.viewDock": "Watch live in Dock"
 }

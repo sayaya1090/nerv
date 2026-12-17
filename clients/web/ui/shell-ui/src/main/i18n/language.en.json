@@ -372,5 +372,7 @@
   "shell.mermaid.viewCode": "View code",
   "shell.mermaid.rendering": "Rendering diagram…",
   "shell.mermaid.viewDiagram": "View diagram",
-  "shell.dock.title": "Agent chat"
+  "shell.dock.title": "Agent chat",
+  "dock.otherWsRunning": "Running in another workspace:",
+  "shell.allWorkspaces": "All workspaces"
 }

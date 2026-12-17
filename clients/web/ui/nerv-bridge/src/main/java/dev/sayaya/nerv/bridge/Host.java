@@ -21,6 +21,9 @@ public final class Host {
     public static native void manageUsers();
     public static native void configureOIDC();
     public static native void decideHandoff(String node,String id,String action,String result);
+    public static native void openHandoffCase(String workspaceId, String caseId, boolean focusRunsTab);
+    public static native void openHandoffDock(String workspaceId, String seatId, String caseId);
+    public static native String consumePreferredCaseTab(String caseId);
     public static native void openNodeSettings();
     public static native void loadPeers(JsonCallback onDone);
     public static native void createPeerInvite(String bodyJson, JsonCallback onDone);

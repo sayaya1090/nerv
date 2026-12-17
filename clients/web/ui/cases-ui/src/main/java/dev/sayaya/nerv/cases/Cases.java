@@ -963,6 +963,10 @@ public class Cases implements EntryPoint {
             List<JSONValue> nodes = values(row, "dag_nodes");
             if (!nodes.isEmpty()) advancedOpsPanel.renderPactDagAndKanban(id, str(row, "pact_id"), nodes);
         }, fields(row, "dag_nodes", "pact_id"));
+        String preferredTab = Host.consumePreferredCaseTab(id);
+        if (preferredTab != null && !preferredTab.isEmpty()) {
+            activeTabByCase.put(id, preferredTab);
+        }
         selectTab(id, activeTabByCase.getOrDefault(id, "overview"), true);
     }
 
@@ -1545,7 +1549,7 @@ public class Cases implements EntryPoint {
         }
 
         int shown = 0;
-        for (int i = recentOutputs.size() - 1; i >= 0 && shown < 4; i--) {
+        for (int i = recentOutputs.size() - 1; i >= 0 && shown < 10; i--) {
             JSONObject ro = recentOutputs.get(i).isObject();
             if (ro == null) continue;
             String excerpt = str(ro, "report");

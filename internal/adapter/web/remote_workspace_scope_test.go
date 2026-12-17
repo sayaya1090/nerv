@@ -102,6 +102,9 @@ func TestRemoteHandoffWorkspaceScopeInboxIsolation(t *testing.T) {
 	if !strings.Contains(resp, `"id":"h-design"`) {
 		t.Fatalf("expected ws-design member to see workspace-scoped handoff h-design, got %s", resp)
 	}
+	if !strings.Contains(resp, `"workspace_id":"ws-design"`) {
+		t.Fatalf("expected /api/remote-handoffs response to include resolved workspace_id=ws-design, got %s", resp)
+	}
 	if strings.Contains(resp, `"id":"h-other"`) {
 		t.Fatalf("expected ws-other handoff to be isolated, got %s", resp)
 	}

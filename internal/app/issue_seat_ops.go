@@ -1422,16 +1422,14 @@ func (s *Service) SeatMatchesRemoteScope(st archetype.Seat, z zone.Zone, scopeKe
 // ConsultPublishedSeat checks the exact approved route against the seat used by this turn.
 // ResolveHandoffWorkspaceID returns the workspace ID owning a remote handoff's local case
 // (falling back to seat/project scope matching before the local case is created).
-func (s *Service) ResolveHandoffWorkspaceID(ctx context.Context, z zone.Zone, seatID, project, caseID string) string {
+func (s *Service) ResolveHandoffWorkspaceID(ctx context.Context, _ zone.Zone, seatID, project, caseID string) string {
 	if cid := strings.TrimSpace(caseID); cid != "" {
 		if c, err := s.LoadCase(ctx, cid); err == nil && c != nil && strings.TrimSpace(c.WorkspaceID) != "" {
 			return strings.TrimSpace(c.WorkspaceID)
 		}
 	}
-	if seats, err := s.ListSeats(ctx, z); err == nil {
-		if st, ok := seats[strings.TrimSpace(seatID)]; ok {
-			return s.resolveRemoteHandoffWorkspace(st, project, "")
-		}
+	if sid := strings.TrimSpace(seatID); sid != "" {
+		return s.resolveRemoteHandoffWorkspace(archetype.Seat{SeatID: sid}, project, "")
 	}
 	return ""
 }

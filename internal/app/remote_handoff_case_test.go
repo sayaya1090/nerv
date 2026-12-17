@@ -81,6 +81,11 @@ func TestConsultPublishedSeatCreatesDedicatedRemoteCaseAndBlocksRelease(t *testi
 	if c.AssignedSeat != "staging-agent" || c.AssignedSession == "" || c.AssignedSession == "default" || !strings.HasPrefix(c.AssignedSession, "remote-") {
 		t.Fatalf("expected isolated remote- session, got seat=%q session=%q", c.AssignedSeat, c.AssignedSession)
 	}
+	// Fallback ConsultPublishedSeat (without cells) must still record CaseAgentOutputEntry on the created case.
+	outs, outErr := svc.ListCaseAgentOutputs(ctx, createdCaseID, zone.Secure)
+	if outErr != nil || len(outs) == 0 || !strings.Contains(outs[len(outs)-1].Excerpt, strings.TrimSpace(ans)) {
+		t.Fatalf("expected ConsultPublishedSeat fallback to record case output on %s, got outs=%+v err=%v", createdCaseID, outs, outErr)
+	}
 
 	// Remote handoff cases must never be included in a Release.
 	_, err = svc.PlanRelease(ctx, delivery.Release{
