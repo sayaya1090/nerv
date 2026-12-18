@@ -1003,6 +1003,16 @@ func (s *Service) mcpReleaseOverview(ctx context.Context, st archetype.Seat, arg
 		if !ok || (scoped && rel.WorkspaceID != wsScope.ID) {
 			return nil, fmt.Errorf("release %q not found", relID)
 		}
+		var ciRep *delivery.ReleaseCIReport
+		hasWorkflow := slices.ContainsFunc(rel.TestSchedule, func(m delivery.TestMilestone) bool {
+			return strings.TrimSpace(m.Workflow) != ""
+		})
+		if hasWorkflow && strings.TrimSpace(rel.Deployment.CandidateSHA) != "" && rel.State.CanDeploy() {
+			if rep, ciErr := s.InspectCommitCI(ctx, rel, rel.Deployment.CandidateSHA, z); ciErr == nil && rep != nil {
+				ciRep = rep
+				rel.ProjectCIMilestones(ciRep)
+			}
+		}
 		effectiveIssues := s.EffectiveIssuesForReadiness(ctx, rel, issues)
 		readiness := rel.CheckReadiness(effectiveIssues, resolved)
 		prRep := s.InspectReleasePRs(ctx, rel)
@@ -1017,6 +1027,9 @@ func (s *Service) mcpReleaseOverview(ctx context.Context, st archetype.Seat, arg
 			"release":           rel,
 			"deployment_target": target,
 			"readiness":         readiness,
+		}
+		if ciRep != nil {
+			res["ci_report"] = ciRep
 		}
 		if prRep != nil {
 			res["pr_report"] = prRep
