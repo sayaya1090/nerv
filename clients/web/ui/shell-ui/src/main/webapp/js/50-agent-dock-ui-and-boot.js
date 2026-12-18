@@ -1245,7 +1245,7 @@
     });
   }
   window.NervConsole=Object.freeze({
-    register, renderPanel, onPageCleanup, start, go, decideHandoff, openHandoffCase, openHandoffDock, consumePreferredCaseTab, manageUsers:()=>queueMicrotask(()=>{openUserManagement();}), configureOIDC,
+    register, renderPanel, onPageCleanup, start, go, syncURL, decideHandoff, openHandoffCase, openHandoffDock, consumePreferredCaseTab, manageUsers:()=>queueMicrotask(()=>{openUserManagement();}), configureOIDC,
     setContextFocus,
     goBack: () => go(lastMainPath || menus[0]?.path || "/cases"),
     openNodeSettings: () => { workspaceID = ""; saveWorkspaceID(""); syncWorkspaceURL(false, "/settings"); evidenceInvalidated?.("*"); enter(zone); },

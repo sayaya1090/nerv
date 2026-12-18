@@ -58,11 +58,20 @@ public class Seats implements EntryPoint {
         boolean canManageNode = Host.canManage();
         boolean canManageSeats = canManageNode || bool(payload, "can_manage_workspace_seats");
         boolean canOperateSeats = canManageSeats || bool(payload, "can_operate_workspace_seats");
-        if (!detail.isEmpty()) {
+        String seatDetail = detail == null ? "" : detail.trim();
+        while (seatDetail.endsWith("/")) {
+            seatDetail = seatDetail.substring(0, seatDetail.length() - 1);
+        }
+        boolean editRouteOpen = false;
+        if (seatDetail.endsWith("/edit")) {
+            editRouteOpen = true;
+            seatDetail = seatDetail.substring(0, seatDetail.length() - 5);
+        }
+        if (!seatDetail.isEmpty()) {
             JSONObject targetRow = null;
             for (JSONValue value : values(payload, "seats")) {
                 JSONObject row = value.isObject();
-                if (row != null && detail.equals(str(row, "seat_id"))) {
+                if (row != null && seatDetail.equals(str(row, "seat_id"))) {
                     targetRow = row;
                     break;
                 }
@@ -74,6 +83,7 @@ public class Seats implements EntryPoint {
             final JSONObject seatRow = targetRow;
             final String seatId = str(seatRow, "seat_id");
             final String seatZone = str(seatRow, "zone");
+            final boolean openEditorOnRoute = editRouteOpen;
             String seatRuntimeState = resolveSeatRuntimeState(payload, seatId, "");
             panel("crumb/" + seatId, () -> {
                 HTMLElement crumb = add(root(), "nav", "");
@@ -87,8 +97,8 @@ public class Seats implements EntryPoint {
                 add(crumb, "strong", seatId).className = "crumb-current";
                 appendAgentStatusBadge(crumb, payload, seatId, "");
             }, seatId, seatRuntimeState);
-            panel("seat-detail/" + seatId, () -> renderSeatCard(payload, seatRow, dossiers, seatId, seatZone, canManageSeats, canOperateSeats, true),
-                    seatRow, obj(dossiers, seatId), payload.get("native_routes"), payload.get("runtime_providers"), seatRuntimeState, str(obj(obj(payload,"seat_runtime_states"),seatId),"workdir"));
+            panel("seat-detail/" + seatId, () -> renderSeatCard(payload, seatRow, dossiers, seatId, seatZone, canManageSeats, canOperateSeats, true, openEditorOnRoute),
+                    seatRow, obj(dossiers, seatId), payload.get("native_routes"), payload.get("runtime_providers"), seatRuntimeState, str(obj(obj(payload,"seat_runtime_states"),seatId),"workdir"), openEditorOnRoute);
             return;
         }
         if (canManageNode) {
@@ -109,7 +119,7 @@ public class Seats implements EntryPoint {
             if (row == null) continue;
             seatCards++;
             String seatId = str(row, "seat_id"), seatZone = str(row, "zone");
-            panel("seat/" + seatId, () -> renderSeatCard(payload, row, dossiers, seatId, seatZone, canManageSeats, canOperateSeats, false),
+            panel("seat/" + seatId, () -> renderSeatCard(payload, row, dossiers, seatId, seatZone, canManageSeats, canOperateSeats, false, false),
                     row, obj(dossiers, seatId), payload.get("native_routes"), payload.get("runtime_providers"), resolveSeatRuntimeState(payload, seatId, ""));
         }
         for (JSONValue value : values(payload, "remote_nodes")) {
@@ -778,7 +788,7 @@ public class Seats implements EntryPoint {
         }
     }
 
-    private void renderSeatCard(JSONObject payload, JSONObject row, JSONObject dossiers, String seatId, String seatZone, boolean canManage, boolean canOperate, boolean inDetail) {
+    private void renderSeatCard(JSONObject payload, JSONObject row, JSONObject dossiers, String seatId, String seatZone, boolean canManage, boolean canOperate, boolean inDetail, boolean editRouteOpen) {
         String archId = str(row, "archetype_id");
         HTMLElement c = card(archId, seatId, seatZone);
         c.setAttribute("data-seat-card", seatId);
@@ -898,9 +908,9 @@ public class Seats implements EntryPoint {
                     });
                 }
             }
-            boolean autoOpenEdit = inDetail && seatId.equals(pendingEditSeatId);
-            if (autoOpenEdit) pendingEditSeatId = "";
-            editBoxRef[0] = renderSeatSwitchBox(c, payload, seatId, archId, seatZone, str(row, "delegate"), str(row, "endpoint_profile"), str(row, "model"), str(row, "repo_id"), String.join(", ", curNamespaces), str(row, "folder"), str(row, "start_dir"), curResp, curInst, seatReqCaps, autoOpenEdit);
+            boolean autoOpenEdit = inDetail && (editRouteOpen || seatId.equals(pendingEditSeatId));
+            if (seatId.equals(pendingEditSeatId)) pendingEditSeatId = "";
+            editBoxRef[0] = renderSeatSwitchBox(c, payload, seatId, archId, seatZone, str(row, "delegate"), str(row, "endpoint_profile"), str(row, "model"), str(row, "repo_id"), String.join(", ", curNamespaces), str(row, "folder"), str(row, "start_dir"), curResp, curInst, seatReqCaps, inDetail, autoOpenEdit);
         }
 
         JSONObject dos = obj(dossiers, seatId);
@@ -987,8 +997,7 @@ public class Seats implements EntryPoint {
             if (canManage) {
                 HTMLElement editSeatBtn = actionWithIcon(foot, Labels.t("seats.edit", "에이전트 편집"), () -> {
                     if (!inDetail) {
-                        pendingEditSeatId = seatId;
-                        Host.go("/seats/" + com.google.gwt.http.client.URL.encodePathSegment(seatId));
+                        Host.go("/seats/" + com.google.gwt.http.client.URL.encodePathSegment(seatId) + "/edit");
                         return;
                     }
                     if (editBoxRef[0] != null) {
@@ -1849,14 +1858,20 @@ public class Seats implements EntryPoint {
         return bubble;
     }
 
-    private HTMLDetailsElement renderSeatSwitchBox(HTMLElement cardEl, JSONObject payload, String seatId, String archId, String seatZone, String curDel, String curEp, String curModel, String curRepoId, String curNamespacesCsv, String curFolder, String curStartDir, String curResponsibility, String curInstructions, List<String> curReqCaps, boolean autoOpen) {
+    private HTMLDetailsElement renderSeatSwitchBox(HTMLElement cardEl, JSONObject payload, String seatId, String archId, String seatZone, String curDel, String curEp, String curModel, String curRepoId, String curNamespacesCsv, String curFolder, String curStartDir, String curResponsibility, String curInstructions, List<String> curReqCaps, boolean inDetail, boolean autoOpen) {
         HTMLDetailsElement box = (HTMLDetailsElement) add(cardEl, "details", "");
         box.className = "inquiry-box seat-switch-box";
         if (autoOpen) {
             box.open = true;
             cardEl.classList.add("is-editing");
         }
-        box.addEventListener("toggle", evt -> cardEl.classList.toggle("is-editing", box.open));
+        final String seatBaseUrl = "/seats/" + com.google.gwt.http.client.URL.encodePathSegment(seatId);
+        box.addEventListener("toggle", evt -> {
+            cardEl.classList.toggle("is-editing", box.open);
+            if (inDetail) {
+                Host.syncURL(box.open ? (seatBaseUrl + "/edit") : seatBaseUrl, false);
+            }
+        });
 
         HTMLElement sum = add(box, "summary", "");
         sum.className = "form-summary seat-edit-summary";
@@ -2135,6 +2150,9 @@ public class Seats implements EntryPoint {
         HTMLElement cancelBtn = actionWithIcon(act, Labels.t("seats.editCancel", "편집 닫기"), () -> {
             box.open = false;
             cardEl.classList.remove("is-editing");
+            if (inDetail) {
+                Host.syncURL(seatBaseUrl, false);
+            }
         }, false, Icons.ARROW_LEFT, false);
         cancelBtn.classList.add("seat-switch-cancel-btn");
 

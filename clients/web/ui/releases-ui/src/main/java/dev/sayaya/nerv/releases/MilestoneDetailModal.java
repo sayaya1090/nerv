@@ -115,20 +115,50 @@ final class MilestoneDetailModal {
         return opt;
     }
 
-    void openMilestoneDetailModal(String relId, String msId, String stageId, JSONObject mRel, JSONObject m, String badgeText, String badgeTone, boolean editable) {
+    static void closeModalSilently() {
         Element existing = DomGlobal.document.getElementById("ms-detail-modal");
-        if (existing != null) existing.remove();
+        if (existing != null) {
+            existing.setAttribute("data-silent-close", "1");
+            jsinterop.base.Js.asPropertyMap(existing).set("open", false);
+            existing.removeAttribute("open");
+            if (existing.parentNode != null) existing.parentNode.removeChild(existing);
+        }
+    }
+
+    void openMilestoneDetailModal(String relId, String msId, String stageId, JSONObject mRel, JSONObject m, String badgeText, String badgeTone, boolean editable) {
+        openMilestoneDetailModal(relId, msId, stageId, mRel, m, badgeText, badgeTone, editable, true);
+    }
+
+    void openMilestoneDetailModal(String relId, String msId, String stageId, JSONObject mRel, JSONObject m, String badgeText, String badgeTone, boolean editable, boolean syncUrl) {
+        closeModalSilently();
+
+        if (syncUrl) {
+            Host.syncURL("/releases/" + URL.encodePathSegment(relId) + "?milestone=" + URL.encodeQueryString(msId), false);
+        }
 
         HTMLElement dialog = (HTMLElement) DomGlobal.document.createElement("md-dialog");
         dialog.id = "ms-detail-modal";
         dialog.className = "ms-modal-dialog";
-        Runnable close = () -> {
+        dialog.setAttribute("data-release-id", relId == null ? "" : relId);
+        dialog.setAttribute("data-milestone-id", msId == null ? "" : msId);
+        final boolean[] urlRestored = new boolean[]{false};
+        Runnable closeDialog = () -> {
             jsinterop.base.Js.asPropertyMap(dialog).set("open", false);
             dialog.removeAttribute("open");
             if (dialog.parentNode != null) dialog.parentNode.removeChild(dialog);
         };
+        Runnable restoreUrlIfNeeded = () -> {
+            if (urlRestored[0] || "1".equals(dialog.getAttribute("data-silent-close"))) return;
+            urlRestored[0] = true;
+            Host.syncURL("/releases/" + URL.encodePathSegment(relId), false);
+        };
+        Runnable close = () -> {
+            closeDialog.run();
+            restoreUrlIfNeeded.run();
+        };
         dialog.addEventListener("closed", evt -> {
             if (dialog.parentNode != null) dialog.parentNode.removeChild(dialog);
+            restoreUrlIfNeeded.run();
         });
 
         HTMLElement head = add(dialog, "div", "");
@@ -151,7 +181,8 @@ final class MilestoneDetailModal {
             vcLink.className = "ms-stage-chip is-link ms-verify-case-link";
             vcLink.setAttribute("data-verification-case-id", verificationCaseId);
             vcLink.addEventListener("click", evt -> {
-                close.run();
+                dialog.setAttribute("data-silent-close", "1");
+                closeDialog.run();
                 Host.go("/cases/" + URL.encodePathSegment(verificationCaseId));
             });
         }

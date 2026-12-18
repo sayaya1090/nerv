@@ -1,4 +1,4 @@
-  function renderWorkspaceProjects(holder, source) {
+  function renderWorkspaceProjects(holder, source, detail = "") {
     const data = JSON.parse(source);
     const scope = data.project_workspace || "";
     const projects = data.workspace_projects || [];
@@ -14,7 +14,20 @@
       wpUiState.search = "";
       wpUiState.expandedCases = new Set();
     }
-    if (wpUiState.formOpen && wpUiState.editingId && !projects.some(p => p.project_id === wpUiState.editingId)) {
+    const routeDetail = String(detail || "").replace(/^\/+|\/+$/g, "");
+    if (routeDetail === "new") {
+      wpUiState.formOpen = canEdit;
+      wpUiState.editingId = "";
+    } else if (routeDetail.endsWith("/edit")) {
+      const targetId = safeDecodeURIComponent(routeDetail.slice(0, -5));
+      if (canEdit && projects.some(p => p.project_id === targetId)) {
+        wpUiState.formOpen = true;
+        wpUiState.editingId = targetId;
+      } else {
+        wpUiState.formOpen = false;
+        wpUiState.editingId = "";
+      }
+    } else {
       wpUiState.formOpen = false;
       wpUiState.editingId = "";
     }
@@ -91,6 +104,7 @@
     function openEditor(projectId) {
       wpUiState.formOpen = true;
       wpUiState.editingId = projectId || "";
+      syncURL(projectId ? ("/projects/" + encodeURIComponent(projectId) + "/edit") : "/projects/new", false);
       renderNewButton();
       renderForm();
       renderCards();
@@ -101,6 +115,7 @@
     function closeEditor() {
       wpUiState.formOpen = false;
       wpUiState.editingId = "";
+      syncURL("/projects", false);
       renderNewButton();
       renderForm();
       renderCards();
@@ -347,6 +362,7 @@
           if (workspaceID === scope) {
             wpUiState.formOpen = false;
             wpUiState.editingId = "";
+            syncURL("/projects", true);
             await refresh();
             showToast(t("projects.saved", "프로젝트에 반영했습니다."));
           }
@@ -985,11 +1001,13 @@
     return postManagerAction("/api/seats/" + encodeURIComponent(seatId) + "/switch", body, {
       workspaceAdmin: Boolean(workspaceID),
       onResult: res => {
-        if (res && res.renamed_from && res.seat_id) {
-          const oldPath = "/seats/" + encodeURIComponent(res.renamed_from);
-          if (location.pathname === oldPath) {
-            history.replaceState(null, "", "/seats/" + encodeURIComponent(res.seat_id));
-          }
+        const curPath = appPath();
+        const nextId = (res && res.seat_id) ? res.seat_id : seatId;
+        const fromId = (res && res.renamed_from) ? res.renamed_from : seatId;
+        const oldDetail = "/seats/" + encodeURIComponent(fromId);
+        const oldEdit = oldDetail + "/edit";
+        if (curPath === oldEdit || (res && res.renamed_from && curPath === oldDetail)) {
+          syncURL("/seats/" + encodeURIComponent(nextId), true);
         }
       },
       doneNotice: res => {
@@ -1393,6 +1411,7 @@
           if (wpUiState.editingId === action.projectId) {
             wpUiState.formOpen = false;
             wpUiState.editingId = "";
+            syncURL("/projects", true);
           }
           await refresh();
           if (current===epoch) showToast(t("projects.deleted","프로젝트를 삭제했습니다 ({id}).",{id:action.projectId}));

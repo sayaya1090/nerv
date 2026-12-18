@@ -272,6 +272,7 @@ public class Releases implements EntryPoint {
         }
 
         if ("stages/new".equals(trimmedDetail)) {
+            MilestoneDetailModal.closeModalSilently();
             activeTab = "projects";
             panel("stage-form", () -> projectManager.renderFormPage(payload, projects, "new"),
                     projects, payload.get("connectors"), payload.get("repo_heads"), payload.get("seat_ids"), canManageTargets,
@@ -279,6 +280,7 @@ public class Releases implements EntryPoint {
             return;
         }
         if (trimmedDetail.startsWith("stages/")) {
+            MilestoneDetailModal.closeModalSilently();
             activeTab = "projects";
             String stageId = URL.decodePathSegment(trimmedDetail.substring(7));
             panel("stage-form", () -> projectManager.renderFormPage(payload, projects, stageId),
@@ -287,6 +289,7 @@ public class Releases implements EntryPoint {
             return;
         }
         if ("stages".equals(trimmedDetail)) {
+            MilestoneDetailModal.closeModalSilently();
             activeTab = "projects";
             int visibleRelCount = countVisibleReleases(releases);
             if (canManageTargets || !projects.isEmpty()) {
@@ -318,6 +321,7 @@ public class Releases implements EntryPoint {
         boolean isReleaseNew = "new".equals(trimmedDetail);
         boolean isReleaseEdit = !trimmedDetail.isEmpty() && trimmedDetail.endsWith("/edit") && !trimmedDetail.startsWith("stages/");
         if (isReleaseNew || isReleaseEdit) {
+            MilestoneDetailModal.closeModalSilently();
             activeTab = "board";
             if (isReleaseEdit) {
                 String routeRelId = URL.decodePathSegment(trimmedDetail.substring(0, trimmedDetail.length() - 5));
@@ -373,11 +377,13 @@ public class Releases implements EntryPoint {
         }
 
         boolean workspaceTests = bool(payload, "can_operate_workspace_release");
+        Host.onPageCleanup(MilestoneDetailModal::closeModalSilently);
         if (!releases.isEmpty() || !projects.isEmpty()) {
             panel("releases", () -> pipelineGraph.renderReleaseGraph(payload, projects, releases, cases, Host.canManage() || workspaceTests, Host.canManage() || bool(payload, "can_rollback_workspace_release")),
                     projects, releaseGraphSignature(releases), caseIdsSignature(cases), payload.get("repo_heads"), workspaceTests, payload.get("can_rollback_workspace_release"), showArchivedReleases, selectedGraphStage, selectedGraphReleaseId, new ArrayList<>(loadArchivedReleases()));
         }
         milestoneKanban.renderOrPatchMilestoneKanban(projects, releases, cases, objects(payload, "connectors"), workspaceTests);
+        syncMilestoneModalFromUrl(trimmedDetail, releases, workspaceTests);
         panel("trace", () -> pipelineGraph.renderTraceabilityGraph(feedbacks, issues, cases, releases), feedbacks, issues, cases, traceReleaseSignature(releases), new ArrayList<>(loadArchivedReleases()));
 
         Set<String> archivedRelIds = loadArchivedReleases();
@@ -1656,6 +1662,74 @@ public class Releases implements EntryPoint {
         });
         redrawList.run();
         root().appendChild(panel);
+    }
+
+    private static String readQueryParam(String name) {
+        String search = DomGlobal.window.location.search;
+        if (search == null || search.length() <= 1) return "";
+        String raw = search.startsWith("?") ? search.substring(1) : search;
+        for (String pair : raw.split("&")) {
+            int eq = pair.indexOf('=');
+            if (eq <= 0) continue;
+            if (name.equals(pair.substring(0, eq))) {
+                try {
+                    return URL.decodeQueryString(pair.substring(eq + 1)).trim();
+                } catch (Exception e) {
+                    return pair.substring(eq + 1).trim();
+                }
+            }
+        }
+        return "";
+    }
+
+    private void syncMilestoneModalFromUrl(String trimmedDetail, List<JSONObject> releases, boolean workspaceTests) {
+        String msId = readQueryParam("milestone");
+        if (msId.isEmpty()) {
+            MilestoneDetailModal.closeModalSilently();
+            return;
+        }
+        String routeRelId = trimmedDetail == null || trimmedDetail.isEmpty() ? "" : URL.decodePathSegment(trimmedDetail);
+        Element existing = DomGlobal.document.getElementById("ms-detail-modal");
+        if (existing != null
+                && msId.equals(existing.getAttribute("data-milestone-id"))
+                && (routeRelId.isEmpty() || routeRelId.equals(existing.getAttribute("data-release-id")))) {
+            return;
+        }
+        boolean canManage = Host.canManage() || workspaceTests;
+        for (JSONObject row : releases) {
+            JSONObject rel = obj(row, "release");
+            if (rel == null) continue;
+            String relId = str(rel, "release_id").trim();
+            if (!routeRelId.isEmpty() && !routeRelId.equals(relId)) continue;
+            String relState = str(rel, "state").trim();
+            boolean relFin = "released".equals(relState) || "rolled_back".equals(relState) || "aborted".equals(relState);
+            for (JSONObject m : objects(rel, "test_schedule")) {
+                if (!msId.equals(str(m, "milestone_id").trim())) continue;
+                String stageId = str(m, "stage_id").trim();
+                boolean stageLocked = !pendingUpstreamStagesForMilestone(rel, stageId).isEmpty();
+                String status = str(m, "status").trim();
+                boolean isManual = str(m, "workflow").trim().isEmpty() && str(m, "script").trim().isEmpty();
+                String eff = (!stageLocked && !relFin && isManual && (status.isEmpty() || "pending".equals(status))) ? "running" : status;
+                String badge;
+                String tone;
+                if (stageLocked) {
+                    badge = Labels.t("releases.msLocked", "선행 스테이지 대기");
+                    tone = "neutral";
+                } else {
+                    switch (eff) {
+                        case "running": badge = Labels.t("releases.s025", "진행 중"); tone = "active"; break;
+                        case "passed": badge = Labels.t("releases.s026", "통과"); tone = "done"; break;
+                        case "waived": badge = Labels.t("releases.s027", "승인 면제"); tone = "warn"; break;
+                        case "failed": badge = Labels.t("releases.s028", "실패"); tone = "error"; break;
+                        default: badge = Labels.t("releases.s029", "대기"); tone = "neutral"; break;
+                    }
+                }
+                boolean modalEditable = canManage && !relFin;
+                milestoneModal.openMilestoneDetailModal(relId, msId, stageId, rel, m, badge, tone, modalEditable, false);
+                return;
+            }
+        }
+        MilestoneDetailModal.closeModalSilently();
     }
 
     static String releaseStateLabel(String state) {

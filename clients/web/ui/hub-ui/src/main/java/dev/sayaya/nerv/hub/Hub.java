@@ -192,9 +192,11 @@ public class Hub implements EntryPoint {
         for (JSONValue cv : values(payload, "cases")) {
             if (cv.isObject() != null) casesSig.set(casesSig.size(), fields(cv.isObject(), "case_id", "goal"));
         }
-        panel("wiki", () -> renderWikiWorkspace(allRows, rows, payload, maxVerByKey, versionsByBaseZone, hiddenOld),
-                fields(payload, "artifacts", "deployment_tier"), casesSig, showAllVersions);
-        panel("lineage", () -> renderLineageHost(rows, maxVerByKey), lineageSig, showAllVersions);
+        String routeVer = readQueryParam("v");
+        String routeFocus = readQueryParam("focus");
+        panel("wiki", () -> renderWikiWorkspace(allRows, rows, payload, maxVerByKey, versionsByBaseZone, hiddenOld, detail),
+                fields(payload, "artifacts", "deployment_tier"), casesSig, showAllVersions, detail, routeVer, routeFocus);
+        panel("lineage", () -> renderLineageHost(rows, maxVerByKey), lineageSig, showAllVersions, detail, routeVer);
     }
 
     private void renderWikiWorkspace(
@@ -203,7 +205,8 @@ public class Hub implements EntryPoint {
             JSONObject payload,
             Map<String, Integer> maxVerByKey,
             Map<String, List<JSONObject>> versionsByBaseZone,
-            int supersededCount) {
+            int supersededCount,
+            String detail) {
 
         String tier = str(payload, "deployment_tier");
         boolean allowDeclass = Host.canManage()
@@ -253,13 +256,17 @@ public class Hub implements EntryPoint {
             }
         }
 
+        String routeRef = detail == null ? "" : detail.trim();
+        String routeVer = readQueryParam("v");
         String focusRef = readFocusQueryParam();
-        if (!focusRef.isEmpty()) {
+        if (!routeRef.isEmpty()) {
+            String mapped = !routeVer.isEmpty() ? keyByRef.get(routeRef + "@v" + routeVer) : null;
+            if (mapped == null) mapped = keyByRef.get(routeRef);
+            selectedKey = mapped != null ? mapped : "";
+        } else if (!focusRef.isEmpty()) {
             String mapped = keyByRef.get(focusRef);
-            if (mapped != null) {
-                selectedKey = mapped;
-            }
-        } else if (!selectedKey.isEmpty() && !byKey.containsKey(selectedKey)) {
+            selectedKey = mapped != null ? mapped : "";
+        } else {
             selectedKey = "";
         }
 
@@ -367,6 +374,7 @@ public class Hub implements EntryPoint {
                 selectedKey = "";
                 showFullLineage = false;
                 lineageExpandedOnce = false;
+                Host.syncURL("/hub", false);
                 refreshWiki[0].run();
             }
         });
@@ -408,6 +416,7 @@ public class Hub implements EntryPoint {
                 renderTreeChildren(treeHost, rootNode, maxVerByKey, 0, key -> {
                     selectedKey = key;
                     showFullLineage = false;
+                    Host.syncURL(hubDocUrlForKey(key, byKey, maxVerByKey), false);
                     if (DomGlobal.window.innerWidth <= 900 && mobileTreeOpen) {
                         mobileTreeOpen = false;
                         sidebar.classList.remove("is-mobile-open");
@@ -428,6 +437,7 @@ public class Hub implements EntryPoint {
                 renderSpaceHome(canvas, rows, visibleRows, maxVerByKey, searchInput, key -> {
                     selectedKey = key;
                     showFullLineage = false;
+                    Host.syncURL(hubDocUrlForKey(key, byKey, maxVerByKey), false);
                     refreshWiki[0].run();
                     Element wikiEl = DomGlobal.document.getElementById("hub-wiki-root");
                     if (wikiEl != null) wikiEl.scrollIntoView();
@@ -445,12 +455,14 @@ public class Hub implements EntryPoint {
             renderDocumentCanvas(canvas, activeDoc, maxVerByKey, versionsByBaseZone, keyByRef, derivedByMap, allowDeclass, defFallbackCase, targetKey -> {
                 selectedKey = targetKey;
                 showFullLineage = false;
+                Host.syncURL(hubDocUrlForKey(targetKey, byKey, maxVerByKey), false);
                 refreshWiki[0].run();
                 Element wikiEl = DomGlobal.document.getElementById("hub-wiki-root");
                 if (wikiEl != null) wikiEl.scrollIntoView();
             }, () -> {
                 selectedKey = "";
                 showFullLineage = false;
+                Host.syncURL("/hub", false);
                 refreshWiki[0].run();
             });
             if (refreshLineageRef != null) refreshLineageRef.run();
@@ -458,8 +470,9 @@ public class Hub implements EntryPoint {
 
         searchInput.addEventListener("input", evt -> {
             searchQuery = fieldValue(searchInput);
-            if (!searchQuery.trim().isEmpty()) {
+            if (!searchQuery.trim().isEmpty() && !selectedKey.isEmpty()) {
                 selectedKey = "";
+                Host.syncURL("/hub", true);
             }
             refreshWiki[0].run();
         });
@@ -485,14 +498,14 @@ public class Hub implements EntryPoint {
         refreshWiki[0].run();
     }
 
-    private static String readFocusQueryParam() {
+    private static String readQueryParam(String name) {
         String search = DomGlobal.window.location.search;
         if (search == null || search.length() <= 1) return "";
         String raw = search.startsWith("?") ? search.substring(1) : search;
         for (String pair : raw.split("&")) {
             int eq = pair.indexOf('=');
             if (eq <= 0) continue;
-            if ("focus".equals(pair.substring(0, eq))) {
+            if (name.equals(pair.substring(0, eq))) {
                 try {
                     return URL.decodeQueryString(pair.substring(eq + 1)).trim();
                 } catch (Exception e) {
@@ -501,6 +514,30 @@ public class Hub implements EntryPoint {
             }
         }
         return "";
+    }
+
+    private static String readFocusQueryParam() {
+        return readQueryParam("focus");
+    }
+
+    private static String hubDocUrl(String uri, String ver, boolean isLatest) {
+        if (uri == null || uri.isEmpty()) return "/hub";
+        String base = "/hub/" + URL.encodePathSegment(uri);
+        if (!isLatest && ver != null && !ver.isEmpty()) {
+            return base + "?v=" + URL.encodeQueryString(ver);
+        }
+        return base;
+    }
+
+    private static String hubDocUrlForKey(String key, Map<String, JSONObject> byKey, Map<String, Integer> maxVerByKey) {
+        if (key == null || key.isEmpty()) return "/hub";
+        JSONObject row = byKey.get(key);
+        if (row == null) return "/hub";
+        String uri = str(row, "artifact_uri");
+        String ver = str(row, "version");
+        Integer maxV = maxVerByKey.get(uri + "|" + str(row, "origin_zone"));
+        boolean isLatest = maxV == null || parseVer(ver) == maxV;
+        return hubDocUrl(uri, ver, isLatest);
     }
 
     private static List<JSONObject> filterRows(List<JSONObject> rows, String query, Set<String> filters) {
@@ -1251,6 +1288,7 @@ public class Hub implements EntryPoint {
             Runnable onClick = () -> {
                 selectedKey = selKey;
                 showFullLineage = false;
+                Host.syncURL(hubDocUrl(uri, ver, isLatest), false);
                 if (refreshWikiRef != null) refreshWikiRef.run();
                 Element wikiEl = DomGlobal.document.getElementById("hub-wiki-root");
                 if (wikiEl != null) wikiEl.scrollIntoView();

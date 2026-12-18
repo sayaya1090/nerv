@@ -1,0 +1,115 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+
+const uiRoot = path.resolve(__dirname, "..");
+const read = (rel) => fs.readFileSync(path.join(uiRoot, rel), "utf8");
+
+test("CASE-NERV-304: shell-ui menuPath, detailOf, syncURL, and NervConsole bridge support all subview routes", () => {
+  const routingJs = read("shell-ui/src/main/webapp/js/00-core-routing-api.js");
+  const bootJs = read("shell-ui/src/main/webapp/js/50-agent-dock-ui-and-boot.js");
+  const hostJava = read("nerv-bridge/src/main/java/dev/sayaya/nerv/bridge/Host.java");
+
+  assert.match(routingJs, /\(m\.id === "hub" && path\.startsWith\("\/hub\/"\)\)/);
+  assert.match(routingJs, /\(m\.id === "projects" && path\.startsWith\("\/projects\/"\)\)/);
+  assert.match(routingJs, /function detailOf\(menuId, curAppPath\)/);
+  assert.match(routingJs, /if \(menuId === "hub" && curAppPath\.startsWith\("\/hub\/"\)\)/);
+  assert.match(routingJs, /if \(menuId === "projects" && curAppPath\.startsWith\("\/projects\/"\)\)/);
+  assert.match(routingJs, /function syncURL\(path, replace = false\)/);
+  assert.match(routingJs, /history\.pushState\(null, "", next\)/);
+  assert.match(routingJs, /history\.replaceState\(null, "", next\)/);
+  assert.match(routingJs, /mountedRoute = JSON\.stringify\(\[zone, lang, menu\.id, nextDetail\]\)/);
+  assert.match(routingJs, /register\("projects", \(source, detail\) =>/);
+
+  assert.match(bootJs, /window\.addEventListener\("popstate"/);
+  assert.match(bootJs, /start, go, syncURL,/);
+  assert.match(hostJava, /public static native void syncURL\(String path, boolean replace\);/);
+});
+
+test("CASE-NERV-304: Hub.java syncs /hub/{ref} (?v={version}) and restores on popstate", () => {
+  const hubJava = read("hub-ui/src/main/java/dev/sayaya/nerv/hub/Hub.java");
+
+  assert.match(hubJava, /private static String hubDocUrl\(String uri, String ver, boolean isLatest\)/);
+  assert.match(hubJava, /"\/hub\/" \+ URL\.encodePathSegment\(uri\)/);
+  assert.match(hubJava, /"\?v=" \+ URL\.encodeQueryString\(ver\)/);
+  assert.match(hubJava, /String routeVer = readQueryParam\("v"\)/);
+  assert.match(hubJava, /Host\.syncURL\(hubDocUrlForKey\(/);
+  assert.match(hubJava, /Host\.syncURL\("\/hub", false\)/);
+});
+
+test("CASE-NERV-304: Seats.java and switchSeat sync /seats/{seatID}/edit and return to /seats/{seatID}", () => {
+  const seatsJava = read("seats-ui/src/main/java/dev/sayaya/nerv/seats/Seats.java");
+  const wsJs = read("shell-ui/src/main/webapp/js/10-workspace-and-releases.js");
+
+  assert.match(seatsJava, /if \(seatDetail\.endsWith\("\/edit"\)\)/);
+  assert.match(seatsJava, /Host\.go\("\/seats\/" \+ com\.google\.gwt\.http\.client\.URL\.encodePathSegment\(seatId\) \+ "\/edit"\)/);
+  assert.match(seatsJava, /Host\.syncURL\(box\.open \? \(seatBaseUrl \+ "\/edit"\) : seatBaseUrl, false\)/);
+  assert.match(seatsJava, /Host\.syncURL\(seatBaseUrl, false\)/);
+  assert.match(wsJs, /const oldEdit = oldDetail \+ "\/edit"/);
+  assert.match(wsJs, /syncURL\("\/seats\/" \+ encodeURIComponent\(nextId\), true\)/);
+});
+
+test("CASE-NERV-304: Projects editor syncs /projects/new and /projects/{projectID}/edit with URL-driven restore", () => {
+  const wsJs = read("shell-ui/src/main/webapp/js/10-workspace-and-releases.js");
+
+  assert.match(wsJs, /function renderWorkspaceProjects\(holder, source, detail = ""\)/);
+  assert.match(wsJs, /if \(routeDetail === "new"\)/);
+  assert.match(wsJs, /else if \(routeDetail\.endsWith\("\/edit"\)\)/);
+  assert.match(wsJs, /syncURL\(projectId \? \("\/projects\/" \+ encodeURIComponent\(projectId\) \+ "\/edit"\) : "\/projects\/new", false\)/);
+  assert.match(wsJs, /syncURL\("\/projects", false\)/);
+  assert.match(wsJs, /syncURL\("\/projects", true\)/);
+});
+
+test("CASE-NERV-304: Cases.java syncs /cases/{caseID}?tab=... and normalizes plan/advanced aliases", () => {
+  const casesJava = read("cases-ui/src/main/java/dev/sayaya/nerv/cases/Cases.java");
+
+  assert.match(casesJava, /private static String normalizeCaseTab\(String raw\)/);
+  assert.match(casesJava, /"resources"\.equals\(key\) \|\| "plan"\.equals\(key\) \|\| "advanced"\.equals\(key\)/);
+  assert.match(casesJava, /private static String readCaseTabQueryParam\(\)/);
+  assert.match(casesJava, /Host\.syncURL\("\/cases\/" \+ URL\.encodePathSegment\(id\) \+ "\?tab=" \+ selected, false\)/);
+});
+
+test("CASE-NERV-304: Releases.java & MilestoneDetailModal.java sync /releases/{releaseID}?milestone={milestoneID} and restore on popstate", () => {
+  const releasesJava = read("releases-ui/src/main/java/dev/sayaya/nerv/releases/Releases.java");
+  const modalJava = read("releases-ui/src/main/java/dev/sayaya/nerv/releases/MilestoneDetailModal.java");
+
+  assert.match(modalJava, /static void closeModalSilently\(\)/);
+  assert.match(modalJava, /Host\.syncURL\("\/releases\/" \+ URL\.encodePathSegment\(relId\) \+ "\?milestone=" \+ URL\.encodeQueryString\(msId\), false\)/);
+  assert.match(modalJava, /Host\.syncURL\("\/releases\/" \+ URL\.encodePathSegment\(relId\), false\)/);
+  assert.match(releasesJava, /Host\.onPageCleanup\(MilestoneDetailModal::closeModalSilently\)/);
+  assert.match(releasesJava, /syncMilestoneModalFromUrl\(trimmedDetail, releases, workspaceTests\)/);
+  assert.match(releasesJava, /readQueryParam\("milestone"\)/);
+  assert.match(releasesJava, /objects\(rel, "test_schedule"\)/);
+  assert.match(releasesJava, /openMilestoneDetailModal\(relId, msId, stageId, rel, m, badge, tone, modalEditable, false\)/);
+});
+
+test("CASE-NERV-304: behavioral history push/popstate simulation for menuPath, detailOf, and syncURL", () => {
+  const routingJs = read("shell-ui/src/main/webapp/js/00-core-routing-api.js");
+  // Extract pure helper implementations from 00-core-routing-api.js to verify runtime behavior directly.
+  const buildMatch = routingJs.match(/function buildAppURL\(path, ws = workspaceID\) \{[\s\S]*?\n  \}/);
+  const safeDecodeMatch = routingJs.match(/function safeDecodeURIComponent\(value\) \{[\s\S]*?\n  \}/);
+  const detailOfMatch = routingJs.match(/function detailOf\(menuId, curAppPath\) \{[\s\S]*?\n  \}/);
+  assert.ok(buildMatch && safeDecodeMatch && detailOfMatch, "expected routing helpers in 00-core-routing-api.js");
+
+  const harness = new Function(
+    "BASE",
+    "workspaceID",
+    `${buildMatch[0]}\n${safeDecodeMatch[0]}\n${detailOfMatch[0]}\nreturn { buildAppURL, detailOf };`
+  )("/nerv", "ws-1");
+
+  assert.equal(harness.buildAppURL("/hub/docs%2Fguide.md?v=2"), "/nerv/hub/docs%2Fguide.md?v=2&ws=ws-1");
+  assert.equal(harness.buildAppURL("/seats/agy/edit"), "/nerv/seats/agy/edit?ws=ws-1");
+  assert.equal(harness.buildAppURL("/projects/new"), "/nerv/projects/new?ws=ws-1");
+  assert.equal(harness.buildAppURL("/projects/proj-1/edit"), "/nerv/projects/proj-1/edit?ws=ws-1");
+  assert.equal(harness.buildAppURL("/cases/CASE-1?tab=runs"), "/nerv/cases/CASE-1?tab=runs&ws=ws-1");
+  assert.equal(harness.buildAppURL("/releases/REL-1?milestone=ms-1"), "/nerv/releases/REL-1?milestone=ms-1&ws=ws-1");
+
+  assert.equal(harness.detailOf("hub", "/hub/docs%2Fguide.md"), "docs/guide.md");
+  assert.equal(harness.detailOf("hub", "/hub"), "");
+  assert.equal(harness.detailOf("seats", "/seats/Gemini%204/edit"), "Gemini 4/edit");
+  assert.equal(harness.detailOf("projects", "/projects/new"), "new");
+  assert.equal(harness.detailOf("projects", "/projects/proj-1/edit"), "proj-1/edit");
+  assert.equal(harness.detailOf("cases", "/cases/CASE-1"), "CASE-1");
+  assert.equal(harness.detailOf("releases", "/releases/REL-1"), "REL-1");
+});

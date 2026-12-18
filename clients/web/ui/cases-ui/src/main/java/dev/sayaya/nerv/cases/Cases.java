@@ -780,6 +780,7 @@ public class Cases implements EntryPoint {
         boolean focusSteer = id.equals(focusTarget);
         if (focusSteer) {
             activeTabByCase.put(id, "runs");
+            Host.syncURL("/cases/" + URL.encodePathSegment(id) + "?tab=runs", true);
         }
 
         panel("detail-layout", () -> {
@@ -832,7 +833,7 @@ public class Cases implements EntryPoint {
                 if (activeTabObj instanceof elemental2.dom.Element) {
                     String key = ((elemental2.dom.Element) activeTabObj).getAttribute("data-case-tab");
                     if (key != null && !key.isEmpty()) {
-                        selectTab(id, key, false);
+                        selectTab(id, key, false, true);
                     }
                 }
             });
@@ -965,9 +966,42 @@ public class Cases implements EntryPoint {
         }, fields(row, "dag_nodes", "pact_id"));
         String preferredTab = Host.consumePreferredCaseTab(id);
         if (preferredTab != null && !preferredTab.isEmpty()) {
-            activeTabByCase.put(id, preferredTab);
+            String normalizedPreferred = normalizeCaseTab(preferredTab);
+            activeTabByCase.put(id, normalizedPreferred);
+            Host.syncURL("/cases/" + URL.encodePathSegment(id) + "?tab=" + normalizedPreferred, true);
+        } else if (!focusSteer) {
+            String urlTab = readCaseTabQueryParam();
+            activeTabByCase.put(id, urlTab.isEmpty() ? "overview" : urlTab);
         }
-        selectTab(id, activeTabByCase.getOrDefault(id, "overview"), true);
+        selectTab(id, activeTabByCase.getOrDefault(id, "overview"), true, false);
+    }
+
+    private static String normalizeCaseTab(String raw) {
+        if (raw == null) return "overview";
+        String key = raw.trim().toLowerCase();
+        if ("runs".equals(key)) return "runs";
+        if ("resources".equals(key) || "plan".equals(key) || "advanced".equals(key)) return "resources";
+        return "overview";
+    }
+
+    private static String readCaseTabQueryParam() {
+        String search = DomGlobal.window.location.search;
+        if (search == null || search.length() <= 1) return "";
+        String raw = search.startsWith("?") ? search.substring(1) : search;
+        for (String pair : raw.split("&")) {
+            int eq = pair.indexOf('=');
+            if (eq <= 0) continue;
+            if ("tab".equals(pair.substring(0, eq))) {
+                String val;
+                try {
+                    val = URL.decodeQueryString(pair.substring(eq + 1)).trim();
+                } catch (Exception e) {
+                    val = pair.substring(eq + 1).trim();
+                }
+                return val.isEmpty() ? "" : normalizeCaseTab(val);
+            }
+        }
+        return "";
     }
 
     void updateDetailTabLabel(String key, String baseLabel, int count) {
@@ -989,10 +1023,15 @@ public class Cases implements EntryPoint {
     }
 
     void selectTab(String id, String selected, boolean syncTabBar) {
-        if (!"overview".equals(selected) && !"runs".equals(selected) && !"resources".equals(selected)) {
-            selected = "overview";
-        }
+        selectTab(id, selected, syncTabBar, false);
+    }
+
+    void selectTab(String id, String selected, boolean syncTabBar, boolean syncUrl) {
+        selected = normalizeCaseTab(selected);
         activeTabByCase.put(id, selected);
+        if (syncUrl) {
+            Host.syncURL("/cases/" + URL.encodePathSegment(id) + "?tab=" + selected, false);
+        }
         elemental2.dom.Element tabBar = detailCard.querySelector("md-tabs.case-detail-tabs");
         elemental2.dom.NodeList<elemental2.dom.Element> buttons = detailCard.querySelectorAll("[data-case-tab]");
         if (!selected.equals(visibleDetailTab)) {
