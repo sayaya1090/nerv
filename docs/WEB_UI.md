@@ -247,7 +247,7 @@ flowchart LR
 
 ### 4.1 `inbox-ui` — 관리자 결정 수신함
 
-[CONTRACTS.md](CONTRACTS.md) §1.2, §5.1의 13종 결정 카드(`case_propose`, `pact_ratify`, `declassify`, `provision_seat`, `budget_tripped`, `retries_exhausted`, `contest`, `contract_retire`, `untaint_approve`, `tainted_merge_approve`, `deploy_approve`, `milestone_waive`, `delegate_failover`)와 3단계 위험 등급 배지(`low`/`medium`/`high`)를 렌더링합니다.
+[CONTRACTS.md](CONTRACTS.md) §1.2, §5.1의 13종 결정 카드(`case_propose`, `pact_ratify`, `declassify`, `provision_seat`, `budget_tripped`, `retries_exhausted`, `contest`, `contract_retire`, `untaint_approve`, `tainted_merge_approve`, `deploy_approve`, `milestone_waive`, `delegate_failover`)와 3단계 위험 등급 배지(`low`/`medium`/`high`)를 렌더링합니다. `deploy_approve`·`milestone_waive`는 특정 케이스(`case_id`) 없이 릴리즈(`ref_id`) 단위로 표시되며 카드 헤더 클릭 시 해당 릴리즈/마일스톤으로 바로 이동합니다.
 - **카드 종류별 전용 뷰**:
   - `case_propose` (케이스 제안): 유입된 이슈 요약, 자동 배정된 케이스 ID 및 한도, 추천 담당 에이전트를 보여주고 확인 버튼 한 번(`resolveQuick`)으로 케이스 개설 및 이슈 연결(`admit_case`) 또는 기존 케이스 병합(`merge_case:<ID>`)을 즉시 확정합니다.
   - `pact_ratify`: 영향 반경(`blast_radius`, 롤백 방식), 고정된 `pact_sha256`, 선언된 결정 의존 노드(`decisions[]`), 허용목록 러너 목록, Stage 0/2 예측 배지를 함께 제시합니다.

@@ -732,11 +732,12 @@
     "planned_window": "2026-12-03T02:00:00+09:00",
     "candidate_sha": "a106755fe02d84cb32fec146c841e41a8f85ae5f",
     "rollback_ref": "v1.3.2",
-    "deploy_case_id": "CASE-18",
     "deploy_decision_id": "dec_20261202_010"
   }
 }
 ```
+
+> **릴리즈 결정의 케이스 독립성**: 운영 배포 승인(`deploy_approve`, `ref_id: <release_id>`)과 테스트 관문 면제(`milestone_waive`, `ref_id: <release_id>:<milestone_id>`) 결정 카드는 특정 케이스 스트림에 종속되지 않고 `secure` 글로벌 원장에 `case_id: ""`로 기록·승인·검증됩니다. 따라서 `included_cases`가 비어 있는 릴리즈(핫픽스 등)에서도 별도의 배포 주관 케이스 없이 배포 승인 및 마일스톤 면제가 정상 동작합니다(과거 케이스 스트림에 기록된 레거시 결정은 읽기·검증 하위 호환 유지).
 
 ---
 

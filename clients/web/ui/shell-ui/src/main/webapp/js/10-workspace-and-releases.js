@@ -737,17 +737,19 @@
       });
   }
   function requestReleaseDeploy(releaseId, caseId, candidateSha) {
+    const cleanCase = String(caseId || "").trim();
     return postManagerAction("/api/releases/" + encodeURIComponent(releaseId) + "/request-deploy", {
-      case_id: String(caseId || "").trim(),
+      ...(cleanCase ? {case_id: cleanCase} : {}),
       candidate_sha: String(candidateSha || "").trim()
     }, {
       workspaceCreate:Boolean(workspaceID), nonBlockingRefresh: true, doneNotice: res => t("shell.done.deploy_requested", "배포 승인을 요청했습니다 ({id}).", {id: res?.decision_id || releaseId})
     });
   }
   function requestMilestoneWaive(releaseId, milestoneId, caseId, reason) {
+    const cleanCase = String(caseId || "").trim();
     return postManagerAction("/api/releases/" + encodeURIComponent(releaseId) + "/request-waive", {
       milestone_id: String(milestoneId || "").trim(),
-      case_id: String(caseId || "").trim(),
+      ...(cleanCase ? {case_id: cleanCase} : {}),
       reason: String(reason || "").trim()
     }, {
       workspaceCreate:Boolean(workspaceID), doneNotice: res => t("shell.done.waive_requested", "검증 관문 면제를 요청했습니다 ({id}).", {id: res?.decision_id || milestoneId})
