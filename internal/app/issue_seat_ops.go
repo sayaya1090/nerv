@@ -732,10 +732,108 @@ func (s *Service) hasPersistedNativeConsultSession(st archetype.Seat, sessionID 
 	return json.Unmarshal(raw, &b) == nil && b.Harness == del && strings.TrimSpace(b.NativeSessionID) != ""
 }
 
-// seatInstructionsForTurn returns seat.Instructions only when they are not yet present in the
-// persisted native session context or have changed since the last delivered digest.
+const nervManagedInstructionsHeader = "<!-- nerv-seat-instructions -->\n"
+
+// sessionHomeInstructionsPath returns the isolated session-home global instructions file path
+// for harnesses that natively load persistent system-level instructions from HOME (outside the
+// git worktree, so protected-path invariants are never violated and compaction never drops them).
+func sessionHomeInstructionsPath(sessionHome, delegateName string) (string, bool) {
+	if strings.TrimSpace(sessionHome) == "" {
+		return "", false
+	}
+	switch strings.ToLower(strings.TrimSpace(delegateName)) {
+	case "claude":
+		return filepath.Join(sessionHome, ".claude", "CLAUDE.md"), true
+	case "agy":
+		return filepath.Join(sessionHome, ".gemini", "GEMINI.md"), true
+	case "codex":
+		return filepath.Join(sessionHome, ".codex", "AGENTS.md"), true
+	case "opencode":
+		return filepath.Join(sessionHome, ".config", "opencode", "AGENTS.md"), true
+	default:
+		return "", false
+	}
+}
+
+// stageSeatSessionHomeInstructions writes (or clears) seat.Instructions into the isolated
+// sessionHome instructions file for supported harnesses. Returns true when handled natively via
+// sessionHome so callers can omit duplicate user-prompt injection.
+func (s *Service) stageSeatSessionHomeInstructions(st archetype.Seat, sessionID string) (string, bool) {
+	sessionHome := s.resolveSeatSessionHome(st, sessionID)
+	targetPath, supported := sessionHomeInstructionsPath(sessionHome, st.Delegate)
+	if !supported {
+		return "", false
+	}
+	inst := strings.TrimSpace(st.Instructions)
+	if inst == "" {
+		if existing, err := os.ReadFile(targetPath); err == nil && strings.HasPrefix(string(existing), nervManagedInstructionsHeader) {
+			_ = os.Remove(targetPath)
+		}
+		return targetPath, true
+	}
+	desired := nervManagedInstructionsHeader + inst + "\n"
+	if existing, err := os.ReadFile(targetPath); err == nil && string(existing) == desired {
+		return targetPath, true
+	}
+	if err := os.MkdirAll(filepath.Dir(targetPath), 0o700); err != nil {
+		return "", false
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(targetPath), ".nerv-inst-*")
+	if err != nil {
+		return "", false
+	}
+	tmpPath := tmp.Name()
+	if _, err := tmp.WriteString(desired); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+		return "", false
+	}
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+		return "", false
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		return "", false
+	}
+	if err := os.Rename(tmpPath, targetPath); err != nil {
+		_ = os.Remove(tmpPath)
+		return "", false
+	}
+	return targetPath, true
+}
+
+// InvalidateSeatInstructionsMarker removes the per-session instructions delivery digest marker
+// so fallback harnesses re-inject seat.Instructions once on the next turn after context compaction.
+func (s *Service) InvalidateSeatInstructionsMarker(z zone.Zone, seatID, delegateName, sessionID string) bool {
+	if !z.Valid() || strings.TrimSpace(seatID) == "" || strings.TrimSpace(delegateName) == "" || strings.TrimSpace(sessionID) == "" {
+		return false
+	}
+	sessionHome := s.resolveSeatSessionHome(archetype.Seat{
+		SeatID:   seatID,
+		Zone:     z,
+		Delegate: delegateName,
+	}, sessionID)
+	if sessionHome == "" {
+		return false
+	}
+	markerPath := filepath.Join(sessionHome, ".nerv-instructions.sha256")
+	if err := os.Remove(markerPath); err == nil {
+		return true
+	}
+	return false
+}
+
+// seatInstructionsForTurn delivers seat.Instructions into the isolated sessionHome global
+// instructions file for supported harnesses (immune to context compaction, no duplicate user
+// prompt injection), or falls back to once-per-persisted-session user-prompt injection tracked
+// by `.nerv-instructions.sha256` (which is invalidated automatically on compaction completion).
 // Callers must invoke markDelivered() after the delegate turn completes cleanly.
 func (s *Service) seatInstructionsForTurn(st archetype.Seat, sessionID string, resetFresh bool) (string, func()) {
+	if _, staged := s.stageSeatSessionHomeInstructions(st, sessionID); staged {
+		return "", func() {}
+	}
 	inst := strings.TrimSpace(st.Instructions)
 	if inst == "" {
 		return "", func() {}

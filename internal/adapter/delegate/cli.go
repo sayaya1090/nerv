@@ -856,7 +856,8 @@ func (d *CLIDelegate) runProcessWithSession(
 			}
 			rotateOAuth := (d.cfg.Harness == "agy" && (ep.Name == "" && ep.BaseURL == "" || isAntigravityOAuthEndpoint(ep))) ||
 				(d.cfg.Harness == "magi" && MagiUsesAntigravityProvider(baseArgv))
-			signature, e := json.Marshal([]any{sessionHome, workdir, cwd, ep, readOnly, allowProtectedWrites, sessionArgs, os.Getenv(ep.AuthEnv), d.effectiveDeniedReadPaths(workdir, effectiveZone)})
+			instDigest := stagedSessionInstructionsDigest(sessionHome, d.cfg.Harness)
+			signature, e := json.Marshal([]any{sessionHome, workdir, cwd, ep, readOnly, allowProtectedWrites, sessionArgs, os.Getenv(ep.AuthEnv), d.effectiveDeniedReadPaths(workdir, effectiveZone), instDigest})
 			if e != nil {
 				return port.RunOutput{}, e
 			}
@@ -2328,4 +2329,33 @@ func harnessQuestionText(raw string) string {
 		}
 	}
 	return latest
+}
+
+// stagedSessionInstructionsDigest returns the SHA-256 hex digest of the isolated session-home
+// global instructions file for harnesses that natively load system instructions from HOME.
+// Including this digest in the resident worker signature ensures edits to seat.Instructions
+// recycle the resident worker cleanly so updated system instructions apply on the next turn.
+func stagedSessionInstructionsDigest(sessionHome, harness string) string {
+	if strings.TrimSpace(sessionHome) == "" {
+		return ""
+	}
+	var path string
+	switch strings.ToLower(strings.TrimSpace(harness)) {
+	case "claude":
+		path = filepath.Join(sessionHome, ".claude", "CLAUDE.md")
+	case "agy":
+		path = filepath.Join(sessionHome, ".gemini", "GEMINI.md")
+	case "codex":
+		path = filepath.Join(sessionHome, ".codex", "AGENTS.md")
+	case "opencode":
+		path = filepath.Join(sessionHome, ".config", "opencode", "AGENTS.md")
+	default:
+		return ""
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil || len(raw) == 0 {
+		return ""
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
 }
