@@ -1314,31 +1314,15 @@ func (s *Service) mcpReleaseRequestDeploy(ctx context.Context, st archetype.Seat
 	if !ok || (scoped && rel.WorkspaceID != wsScope.ID) {
 		return nil, fmt.Errorf("release %q not found", relID)
 	}
-	caseID := strings.TrimSpace(a.CaseID)
-	if caseID == "" {
-		caseID = strings.TrimSpace(rel.Deployment.DeployCaseID)
-	}
-	if caseID == "" && len(rel.IncludedCases) > 0 {
-		caseID = strings.TrimSpace(rel.IncludedCases[0])
-	}
-	if caseID == "" {
-		return nil, errors.New("case_id is required (release has no default deploy_case_id or included_cases)")
-	}
-	if scoped {
-		c, cErr := s.LoadCase(ctx, caseID)
-		if cErr != nil || c == nil || c.WorkspaceID != wsScope.ID || c.Zone != zone.Secure {
-			return nil, fmt.Errorf("case %q unavailable in workspace", caseID)
-		}
-	}
 	candidateSHA := strings.TrimSpace(a.CandidateSHA)
 	if candidateSHA == "" {
 		candidateSHA = strings.TrimSpace(rel.Deployment.CandidateSHA)
 	}
-	decID, err := s.NextDeployDecisionIDForCase(ctx, relID, caseID)
+	decID, err := s.NextDeployDecisionIDForCase(ctx, relID, "")
 	if err != nil {
 		return nil, err
 	}
-	if err := s.RequestDeployApprovalWithCandidate(ctx, caseID, decID, relID, candidateSHA); err != nil {
+	if err := s.RequestDeployApprovalWithCandidate(ctx, "", decID, relID, candidateSHA); err != nil {
 		return nil, err
 	}
 	s.notifyRuntimeChange(zone.Secure)
@@ -1347,7 +1331,6 @@ func (s *Service) mcpReleaseRequestDeploy(ctx context.Context, st archetype.Seat
 		"requested":     true,
 		"decision_id":   decID,
 		"release_id":    relID,
-		"case_id":       caseID,
 		"candidate_sha": candidateSHA,
 		"inbox_path":    "/inbox",
 	}, nil
@@ -1384,24 +1367,8 @@ func (s *Service) mcpReleaseRequestWaive(ctx context.Context, st archetype.Seat,
 	if !ok || (scoped && rel.WorkspaceID != wsScope.ID) {
 		return nil, fmt.Errorf("release %q not found", relID)
 	}
-	caseID := strings.TrimSpace(a.CaseID)
-	if caseID == "" {
-		caseID = strings.TrimSpace(rel.Deployment.DeployCaseID)
-	}
-	if caseID == "" && len(rel.IncludedCases) > 0 {
-		caseID = strings.TrimSpace(rel.IncludedCases[0])
-	}
-	if caseID == "" {
-		return nil, errors.New("case_id is required (release has no default deploy_case_id or included_cases)")
-	}
-	if scoped {
-		c, cErr := s.LoadCase(ctx, caseID)
-		if cErr != nil || c == nil || c.WorkspaceID != wsScope.ID || c.Zone != zone.Secure {
-			return nil, fmt.Errorf("case %q unavailable in workspace", caseID)
-		}
-	}
 	decID := fmt.Sprintf("dec_waive_%s_%s", relID, msID)
-	if err := s.RequestMilestoneWaive(ctx, caseID, decID, relID, msID, reason); err != nil {
+	if err := s.RequestMilestoneWaive(ctx, "", decID, relID, msID, reason); err != nil {
 		return nil, err
 	}
 	s.notifyRuntimeChange(zone.Secure)
@@ -1411,7 +1378,6 @@ func (s *Service) mcpReleaseRequestWaive(ctx context.Context, st archetype.Seat,
 		"decision_id":  decID,
 		"release_id":   relID,
 		"milestone_id": msID,
-		"case_id":      caseID,
 		"inbox_path":   "/inbox",
 	}, nil
 }

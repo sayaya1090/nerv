@@ -352,21 +352,7 @@ func (s *Server) workspaceDecisionAllowed(r *http.Request, card caseflow.Decisio
 	if id == "" {
 		return true
 	}
-	c, err := s.svc.LoadCase(r.Context(), card.CaseID)
-	if err != nil || c == nil || c.WorkspaceID != id || c.Zone != zone.Secure {
-		return false
-	}
 	switch card.Kind {
-	case caseflow.KindCasePropose,
-		caseflow.KindPactRatify,
-		caseflow.KindBudgetTripped,
-		caseflow.KindRetriesExhausted,
-		caseflow.KindContest,
-		caseflow.KindContractRetire,
-		caseflow.KindDelegateFailover,
-		caseflow.KindAgentClarify,
-		caseflow.KindProtectedPaths:
-		return true
 	case caseflow.KindDeployApprove, caseflow.KindMilestoneWaive:
 		rels, err := s.svc.ListReleases(r.Context(), zone.Secure)
 		if err != nil {
@@ -384,6 +370,20 @@ func (s *Server) workspaceDecisionAllowed(r *http.Request, card caseflow.Decisio
 			}
 		}
 		return false
+	case caseflow.KindCasePropose,
+		caseflow.KindPactRatify,
+		caseflow.KindBudgetTripped,
+		caseflow.KindRetriesExhausted,
+		caseflow.KindContest,
+		caseflow.KindContractRetire,
+		caseflow.KindDelegateFailover,
+		caseflow.KindAgentClarify,
+		caseflow.KindProtectedPaths:
+		c, err := s.svc.LoadCase(r.Context(), card.CaseID)
+		if err != nil || c == nil || c.WorkspaceID != id || c.Zone != zone.Secure {
+			return false
+		}
+		return true
 	default:
 		// Node-level security gates (declassify, provision_seat, untaint/tainted_merge) stay node-admin only.
 		return false

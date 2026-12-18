@@ -1651,18 +1651,75 @@ func (s *Service) RequestDeclassification(ctx context.Context, caseID, decisionI
 	return receipt, err
 }
 
+// GlobalDecisions replays release-scoped decisions (such as deploy_approve and milestone_waive)
+// stored on the secure global ledger independently of any Case stream.
+func (s *Service) GlobalDecisions(ctx context.Context) (map[string]caseflow.DecisionItem, error) {
+	evs, err := s.store.ReadGlobal(ctx, zone.Secure, zone.Secure, 0)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]caseflow.DecisionItem)
+	for _, ev := range evs {
+		switch ev.Type {
+		case ledger.DecisionRequested:
+			var d caseflow.DecisionItem
+			if err := json.Unmarshal(ev.Data, &d); err != nil {
+				continue
+			}
+			if d.DecisionID == "" {
+				continue
+			}
+			if d.Zone == "" {
+				d.Zone = ev.Zone
+			}
+			out[d.DecisionID] = d
+		case ledger.DecisionResolved:
+			var p decisionResolvedPayload
+			if err := json.Unmarshal(ev.Data, &p); err != nil {
+				continue
+			}
+			if d, ok := out[p.DecisionID]; ok {
+				d.Resolved = true
+				d.SelectedOption = p.Action
+				out[p.DecisionID] = d
+			}
+		}
+	}
+	return out, nil
+}
+
+// loadDecisionForAction resolves a decision from either a case stream (when caseID is provided and contains it)
+// or the secure global ledger (for release-scoped decisions such as deploy_approve and milestone_waive).
+func (s *Service) loadDecisionForAction(ctx context.Context, caseID, decisionID string) (*caseflow.Case, caseflow.DecisionItem, error) {
+	cleanCase := strings.TrimSpace(caseID)
+	if cleanCase != "" {
+		if c, err := s.LoadCase(ctx, cleanCase); err == nil && c != nil {
+			if dec, ok := c.Decisions[decisionID]; ok {
+				return c, dec, nil
+			}
+		}
+	}
+	globalDecs, gErr := s.GlobalDecisions(ctx)
+	if gErr == nil {
+		if dec, ok := globalDecs[decisionID]; ok {
+			return nil, dec, nil
+		}
+	}
+	if cleanCase != "" {
+		return nil, caseflow.DecisionItem{}, fmt.Errorf("decision %q not found in case %q", decisionID, cleanCase)
+	}
+	return nil, caseflow.DecisionItem{}, fmt.Errorf("unknown decision %q", decisionID)
+}
+
 // InspectDecisionEvidence loads the decision card, returns its full verification evidence and SHA-256 digests,
 // and mints a single-use server token (`evtok_*`) bound to `(caseID, decisionID, card.EvidenceDigest())`.
 // Both Web (`POST /api/decisions/evidence`) and CLI (`nerv decide inspect`) call this before approving high-risk cards.
 func (s *Service) InspectDecisionEvidence(ctx context.Context, caseID, decisionID, channel string) (EvidenceInspectionReceipt, error) {
-	c, err := s.LoadCase(ctx, caseID)
+	_, dec, err := s.loadDecisionForAction(ctx, caseID, decisionID)
 	if err != nil {
 		return EvidenceInspectionReceipt{}, err
 	}
-	dec, ok := c.Decisions[decisionID]
-	if !ok {
-		return EvidenceInspectionReceipt{}, fmt.Errorf("decision %q not found in case %q", decisionID, caseID)
-	}
+	canonicalCaseID := strings.TrimSpace(dec.CaseID)
 	retryableDeclass := dec.Resolved && dec.Kind == caseflow.KindDeclassify && dec.IsApprovalOption(dec.SelectedOption)
 	if dec.Resolved && !retryableDeclass {
 		return EvidenceInspectionReceipt{}, fmt.Errorf("이미 처리된 결정입니다")
@@ -1681,7 +1738,7 @@ func (s *Service) InspectDecisionEvidence(ctx context.Context, caseID, decisionI
 	}
 	entry := storedEvidenceToken{
 		TokenSHA256:    tokenHash,
-		CaseID:         caseID,
+		CaseID:         canonicalCaseID,
 		DecisionID:     decisionID,
 		EvidenceDigest: evDigest,
 		Channel:        channel,
@@ -1698,7 +1755,7 @@ func (s *Service) InspectDecisionEvidence(ctx context.Context, caseID, decisionI
 
 	return EvidenceInspectionReceipt{
 		EvidenceToken:    rawToken,
-		CaseID:           caseID,
+		CaseID:           canonicalCaseID,
 		DecisionID:       decisionID,
 		Kind:             dec.Kind,
 		RiskTier:         dec.EffectiveRiskTier(),
@@ -1714,14 +1771,11 @@ func (s *Service) InspectDecisionEvidence(ctx context.Context, caseID, decisionI
 // on all RiskHigh affirmative approvals (determined via DecisionItem.IsApprovalOption allow-list),
 // recording the exact verification mode and token SHA-256 in the audit ledger.
 func (s *Service) ResolveDecisionVerified(ctx context.Context, caseID, decisionID, option, evidenceToken, channel string) error {
-	c, err := s.LoadCase(ctx, caseID)
+	c, decItem, err := s.loadDecisionForAction(ctx, caseID, decisionID)
 	if err != nil {
 		return err
 	}
-	decItem, ok := c.Decisions[decisionID]
-	if !ok {
-		return fmt.Errorf("unknown decision %q", decisionID)
-	}
+	canonicalCaseID := strings.TrimSpace(decItem.CaseID)
 	evMode := "not_required"
 	var tokenHash string
 	if decItem.EffectiveRiskTier() == caseflow.RiskHigh && decItem.IsApprovalOption(option) {
@@ -1730,7 +1784,7 @@ func (s *Service) ResolveDecisionVerified(ctx context.Context, caseID, decisionI
 			evMode = "prior_resolved_retry"
 		} else {
 			var cErr error
-			tokenHash, cErr = s.consumeEvidenceToken(caseID, decisionID, decItem.EvidenceDigest(), evidenceToken)
+			tokenHash, cErr = s.consumeEvidenceToken(canonicalCaseID, decisionID, decItem.EvidenceDigest(), evidenceToken)
 			if cErr != nil {
 				return cErr
 			}
@@ -1741,18 +1795,63 @@ func (s *Service) ResolveDecisionVerified(ctx context.Context, caseID, decisionI
 			}
 		}
 	}
-	return s.resolveDecisionWithProvenance(ctx, c, caseID, decisionID, option, evMode, tokenHash)
+	if c == nil {
+		return s.resolveGlobalDecision(ctx, decItem, option, evMode, tokenHash)
+	}
+	return s.resolveDecisionWithProvenance(ctx, c, canonicalCaseID, decisionID, option, evMode, tokenHash)
 }
 
-// ResolveDecision appends a programmatic manager decision resolution to the case ledger,
+// ResolveDecision appends a programmatic manager decision resolution to the case or global ledger,
 // explicitly marking `evidence_verification: "self_reported_programmatic"` so audit trails
 // distinguish internal programmatic calls from operator `one_time_token` approvals.
 func (s *Service) ResolveDecision(ctx context.Context, caseID, decisionID, option string) error {
-	c, err := s.LoadCase(ctx, caseID)
+	c, decItem, err := s.loadDecisionForAction(ctx, caseID, decisionID)
 	if err != nil {
 		return err
 	}
-	return s.resolveDecisionWithProvenance(ctx, c, caseID, decisionID, option, "self_reported_programmatic", "")
+	if c == nil {
+		return s.resolveGlobalDecision(ctx, decItem, option, "self_reported_programmatic", "")
+	}
+	return s.resolveDecisionWithProvenance(ctx, c, strings.TrimSpace(decItem.CaseID), decisionID, option, "self_reported_programmatic", "")
+}
+
+func (s *Service) resolveGlobalDecision(ctx context.Context, decItem caseflow.DecisionItem, option, evVerification, tokenSHA string) error {
+	opt := strings.TrimSpace(option)
+	if opt == "" {
+		return errors.New("option is required")
+	}
+	if decItem.Resolved {
+		if decItem.SelectedOption == opt {
+			return nil
+		}
+		return fmt.Errorf("decision %q is already resolved", decItem.DecisionID)
+	}
+	allowed := slices.ContainsFunc(decItem.Options, func(o caseflow.DecisionOption) bool { return o.OptionID == opt }) ||
+		slices.Contains(decItem.SystemActions, opt)
+	if !allowed {
+		return fmt.Errorf("invalid option %q for decision %q", opt, decItem.DecisionID)
+	}
+	decZone := decItem.Zone
+	if decZone == "" {
+		decZone = zone.Secure
+	}
+	resData, err := json.Marshal(decisionResolvedPayload{
+		DecisionID:           decItem.DecisionID,
+		Action:               opt,
+		SourceZone:           decZone,
+		EvidenceVerification: evVerification,
+		EvidenceTokenSHA256:  tokenSHA,
+	})
+	if err != nil {
+		return err
+	}
+	_, err = s.store.AppendGlobal(ctx, decZone, ledger.Event{
+		Type:  ledger.DecisionResolved,
+		Zone:  decZone,
+		Actor: ledger.Actor{Kind: "manager", ID: "local"},
+		Data:  resData,
+	})
+	return err
 }
 
 func (s *Service) resolveDecisionWithProvenance(ctx context.Context, c *caseflow.Case, caseID, decisionID, option, evVerification, tokenSHA string) error {
@@ -2408,6 +2507,13 @@ func (s *Service) Dashboard(ctx context.Context) ([]DashboardRow, []caseflow.Dec
 		fv := forecast.Compute(c, nil, nil, nil, nil, 1)
 		rows = append(rows, DashboardRow{Case: c, Forecast: fv})
 		for _, d := range c.Decisions {
+			if !d.Resolved {
+				inbox = append(inbox, d)
+			}
+		}
+	}
+	if globalDecs, gErr := s.GlobalDecisions(ctx); gErr == nil {
+		for _, d := range globalDecs {
 			if !d.Resolved {
 				inbox = append(inbox, d)
 			}

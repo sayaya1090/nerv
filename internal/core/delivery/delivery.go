@@ -1468,7 +1468,7 @@ func (r Release) CheckReadiness(issues map[string]Issue, resolvedDecisions map[s
 		validDeploy := ok &&
 			vd.Kind == "deploy_approve" &&
 			vd.RefID == r.ReleaseID &&
-			(r.Deployment.DeployCaseID == "" || vd.CaseID == r.Deployment.DeployCaseID) &&
+			(vd.CaseID == "" || r.Deployment.DeployCaseID == "" || vd.CaseID == r.Deployment.DeployCaseID) &&
 			vd.SelectedOption == "approve_deploy" &&
 			candBinding != "" &&
 			strings.TrimSpace(vd.TargetSHA) != "" &&
