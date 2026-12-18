@@ -1196,7 +1196,7 @@ printf '{"type":"item.completed","item":{"type":"agent_message","text":"CODEX_AP
 	if err != nil || !strings.HasPrefix(clReply.Answer, "CLAUDE_APPENDED cwd="+realRepoA+" prompt=") || strings.Contains(clReply.Answer, "[NERV 시스템 작업 프로토콜 온보딩 - rev ") || !strings.HasSuffix(clReply.Answer, qText) {
 		t.Fatalf("expected claude Question #1 resume+append without user-prompt onboarding/duplication, got %+v (err=%v)", clReply, err)
 	}
-	clInstPath := filepath.Join(svc.resolveSeatSessionHome(archetype.Seat{SeatID: "alpha-claude", Zone: zone.Secure, Delegate: "claude"}, "cl_existing_1"), ".claude", "CLAUDE.md")
+	clInstPath := filepath.Join(stateDir, "session-homes", "secure", "claude-alpha-claude", "cl_existing_1", ".claude", "CLAUDE.md")
 	if clInstRaw, rErr := os.ReadFile(clInstPath); rErr != nil || !strings.Contains(string(clInstRaw), "좌석 전용 기본 지침") {
 		t.Fatalf("expected claude seat instructions staged in %s, got %q (err=%v)", clInstPath, string(clInstRaw), rErr)
 	}
@@ -1209,7 +1209,7 @@ printf '{"type":"item.completed","item":{"type":"agent_message","text":"CODEX_AP
 	if err != nil || !strings.HasPrefix(cdxReply.Answer, "CODEX_APPENDED cwd="+realRepoA+" prompt=") || strings.Contains(cdxReply.Answer, "[NERV 시스템 작업 프로토콜 온보딩 - rev ") || !strings.HasSuffix(cdxReply.Answer, qText) {
 		t.Fatalf("expected codex Question #1 resume+append without user-prompt onboarding/duplication, got %+v (err=%v)", cdxReply, err)
 	}
-	cdxInstPath := filepath.Join(svc.resolveSeatSessionHome(archetype.Seat{SeatID: "alpha-codex", Zone: zone.Secure, Delegate: "codex"}, "019a0000-1111-2222-3333-444455556666"), ".codex", "AGENTS.md")
+	cdxInstPath := filepath.Join(stateDir, "session-homes", "secure", "codex-alpha-codex", "019a0000-1111-2222-3333-444455556666", ".codex", "AGENTS.md")
 	if cdxInstRaw, rErr := os.ReadFile(cdxInstPath); rErr != nil || !strings.Contains(string(cdxInstRaw), "좌석 전용 기본 지침") {
 		t.Fatalf("expected codex seat instructions staged in %s, got %q (err=%v)", cdxInstPath, string(cdxInstRaw), rErr)
 	}
