@@ -569,17 +569,13 @@ final class MilestoneKanban {
                     add(wSum, "span", Labels.t("releases.s075", "면제 승인 요청"));
                     HTMLElement wGrid = add(wBox, "div", "");
                     wGrid.className = "ms-drawer-body";
-                    HTMLElement wCase = ReleasePlanForm.relTextField(wGrid, "", Labels.t("releases.s069", "배포 주관 케이스 ID"), defCase.isEmpty() ? "CASE-18" : defCase, Icons.FOLDER_OPEN);
-                    if (!defCase.isEmpty()) setFieldValue(wCase, defCase);
                     HTMLElement wReason = ReleasePlanForm.relTextField(wGrid, "", Labels.t("releases.s076", "면제 사유"), "긴급 보안 핫픽스 우선 배포", Icons.FILE_LINES);
                     HTMLElement wAct = add(wGrid, "div", "");
                     wAct.className = "ms-drawer-actions";
                     actionWithIcon(wAct, Labels.t("releases.s077", "면제 결정 상정"), () -> {
-                        String cid = fieldValue(wCase).trim();
                         String rsn = fieldValue(wReason).trim();
-                        if (cid.isEmpty()) { wCase.focus(); return; }
                         if (rsn.isEmpty()) { wReason.focus(); return; }
-                        Host.requestMilestoneWaive(relId, msId, cid, rsn);
+                        Host.requestMilestoneWaive(relId, msId, "", rsn);
                     }, false, Icons.SHIELD_CHECK, false);
                 }
             }

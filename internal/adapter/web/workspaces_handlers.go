@@ -92,6 +92,33 @@ func (s *Server) requireWorkspaceSecureOperator(w http.ResponseWriter, wc worksp
 }
 
 func (s *Server) canViewWorkspaceDecisionCard(r *http.Request, wc workspaceRequestContext, card caseflow.DecisionItem) (*caseflow.Case, bool, error) {
+	if strings.TrimSpace(card.CaseID) == "" && (card.Kind == caseflow.KindDeployApprove || card.Kind == caseflow.KindMilestoneWaive) {
+		if wc.zone == zone.Open || card.Zone != zone.Secure {
+			return nil, false, nil
+		}
+		rels, err := s.svc.ListReleases(r.Context(), zone.Secure)
+		if err != nil {
+			return nil, false, err
+		}
+		for _, rel := range rels {
+			if rel.WorkspaceID != wc.current.ID || rel.Zone != zone.Secure {
+				continue
+			}
+			matched := (card.Kind == caseflow.KindDeployApprove && card.RefID == rel.ReleaseID) ||
+				(card.Kind == caseflow.KindMilestoneWaive && slices.ContainsFunc(rel.TestSchedule, func(m delivery.TestMilestone) bool { return card.RefID == rel.ReleaseID+":"+m.MilestoneID }))
+			if !matched {
+				continue
+			}
+			if _, ok := s.svc.Workspace(rel.WorkspaceID); !ok {
+				return nil, false, nil
+			}
+			if !wc.nodeAdmin && !validWorkspaceRole(wc.session.grant.WorkspaceRoles[rel.WorkspaceID]) {
+				return nil, false, nil
+			}
+			return nil, true, nil
+		}
+		return nil, false, nil
+	}
 	c, err := s.svc.LoadCase(r.Context(), card.CaseID)
 	if err != nil {
 		return nil, false, err
@@ -301,9 +328,15 @@ func (s *Server) serveWorkspaceInbox(w http.ResponseWriter, r *http.Request, wc 
 			fullCards = append(fullCards, card)
 			continue
 		}
+		summaryCaseID := card.CaseID
+		summaryWSID := wc.current.ID
+		if c != nil {
+			summaryCaseID = c.ID
+			summaryWSID = c.WorkspaceID
+		}
 		summaryCards = append(summaryCards, map[string]any{
-			"case_id":         c.ID,
-			"workspace_id":    c.WorkspaceID,
+			"case_id":         summaryCaseID,
+			"workspace_id":    summaryWSID,
 			"decision_id":     card.DecisionID,
 			"kind":            card.Kind,
 			"headline":        card.Headline,

@@ -531,10 +531,6 @@ public class Releases implements EntryPoint {
         if (casesEl != null && !selectedCases.isEmpty()) {
             setFieldValue((HTMLElement) casesEl, String.join(", ", selectedCases));
         }
-        Element depCaseEl = DomGlobal.document.getElementById("new-rel-deploy-case");
-        if (depCaseEl != null && !selectedCases.isEmpty()) {
-            setFieldValue((HTMLElement) depCaseEl, selectedCases.iterator().next());
-        }
     }
 
     void renderTabBar(int releaseCount, int projectCount, boolean canPlan) {
@@ -1218,12 +1214,6 @@ public class Releases implements EntryPoint {
             boolean isProdCardStage = cardStageEnv.isEmpty() || "production".equals(cardStageEnv) || "prod".equals(cardStageEnv);
             boolean deployApprovalRequested = bool(row, "deploy_approval_requested");
             if (isProdCardStage && !deployApprovalRequested && !canDeploy && !isReady && !stageDone && blockedUps.isEmpty() && !isFinalized && !inFlight && !rollbackFailed) {
-                String defCase = dep == null ? "" : str(dep, "deploy_case_id");
-                if (defCase.isEmpty()) {
-                    List<JSONValue> inc = values(r, "included_cases");
-                    if (!inc.isEmpty() && inc.get(0).isString() != null) defCase = inc.get(0).isString().stringValue();
-                }
-                if (defCase.isEmpty() && !cases.isEmpty()) defCase = str(cases.get(0), "case_id");
                 String defSha = dep == null ? "" : str(dep, "candidate_sha");
 
                 HTMLElement dBox = add(c, "details", "");
@@ -1240,9 +1230,6 @@ public class Releases implements EntryPoint {
 
                 HTMLElement dGrid = add(dBox, "div", "");
                 dGrid.className = "form-grid";
-                HTMLElement dCase = ReleasePlanForm.relTextField(dGrid, "", Labels.t("releases.s069", "배포 주관 케이스 ID"), defCase.isEmpty() ? "CASE-18" : defCase, Icons.FOLDER_OPEN);
-                dCase.classList.add("req-deploy-case");
-                if (!defCase.isEmpty()) setFieldValue(dCase, defCase);
                 HTMLElement dSha = ReleasePlanForm.relTextField(dGrid, "", Labels.t("releases.s062", "배포 후보 커밋 SHA"), defSha.isEmpty() ? "7f4e2a9c18b304d5e6f7a8b9c0d1e2f3a4b5c6d7" : defSha, Icons.SHIELD_CHECK);
                 dSha.classList.add("req-deploy-sha");
                 if (!defSha.isEmpty()) setFieldValue(dSha, defSha);
@@ -1250,9 +1237,7 @@ public class Releases implements EntryPoint {
                 HTMLElement dAct = add(dBox, "div", "");
                 dAct.className = "form-actions";
                 HTMLElement reqBtn = actionWithIcon(dAct, Labels.t("releases.s079", "배포 승인 카드 상정"), () -> {
-                    String cid = fieldValue(dCase).trim();
-                    if (cid.isEmpty()) { dCase.focus(); return; }
-                    Host.requestReleaseDeploy(relId, cid, fieldValue(dSha).trim());
+                    Host.requestReleaseDeploy(relId, "", fieldValue(dSha).trim());
                 }, true, Icons.ROCKET_SOLID, false);
                 reqBtn.classList.add("request-deploy-btn");
             }

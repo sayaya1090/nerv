@@ -1352,16 +1352,8 @@ func (s *Service) RequestDeployApproval(ctx context.Context, caseID, decisionID,
 }
 
 // RequestDeployApprovalWithCandidate pins both `releaseID` and `candidateSHA` onto a `deploy_approve` DecisionItem
-// (persisting `candidateSHA` onto the Release plan if provided) so post-approval candidate swaps are blocked fail-closed.
-func (s *Service) RequestDeployApprovalWithCandidate(ctx context.Context, caseID, decisionID, releaseID, candidateSHA string) error {
-	cleanCase := strings.TrimSpace(caseID)
-	if cleanCase == "" {
-		return errors.New("case_id is required")
-	}
-	targetCase, cErr := s.LoadCase(ctx, cleanCase)
-	if cErr != nil || targetCase == nil {
-		return fmt.Errorf("case %q does not exist", cleanCase)
-	}
+// stored on the secure global ledger (independent of any Case) so post-approval candidate swaps are blocked fail-closed.
+func (s *Service) RequestDeployApprovalWithCandidate(ctx context.Context, _ string, decisionID, releaseID, candidateSHA string) error {
 	snap, err := s.loadReleaseGlobalSnapshot(ctx)
 	if err != nil {
 		return err
@@ -1414,14 +1406,8 @@ func (s *Service) RequestDeployApprovalWithCandidate(ctx context.Context, caseID
 	if rel.Deployment.DeployDecisionID != decisionID {
 		needPlanUpdate = true
 	}
-	if rel.Deployment.DeployCaseID != cleanCase {
-		needPlanUpdate = true
-	}
 	if needPlanUpdate {
 		if _, err := s.updateExistingReleaseDeploymentCAS(ctx, releaseID, func(cur *delivery.Release) error {
-			if cur.WorkspaceID != "" && targetCase.WorkspaceID != cur.WorkspaceID {
-				return errors.New("approval case outside workspace")
-			}
 			if len(cur.Deployment.Candidates) == 0 && pinnedSHA != cur.Deployment.CandidateSHA && (cur.ProjectID != "" || cur.TestPlanReview != nil) {
 				return errors.New("update candidate in release plan before requesting approval")
 			}
@@ -1429,13 +1415,11 @@ func (s *Service) RequestDeployApprovalWithCandidate(ctx context.Context, caseID
 				cur.Deployment.CandidateSHA = pinnedSHA
 			}
 			cur.Deployment.DeployDecisionID = decisionID
-			cur.Deployment.DeployCaseID = cleanCase
 			return nil
 		}); err != nil {
 			return err
 		}
 	}
-	caseID = cleanCase
 	evLines := []string{fmt.Sprintf("target_release: %s", releaseID)}
 	if pinnedBinding != "" {
 		label := "candidate_sha"
@@ -1459,7 +1443,7 @@ func (s *Service) RequestDeployApprovalWithCandidate(ctx context.Context, caseID
 		RefID:            releaseID,
 		TargetSHA256:     pinnedBinding,
 		CandidateTargets: targets,
-		CaseID:           caseID,
+		CaseID:           "",
 		Kind:             caseflow.KindDeployApprove,
 		RiskTier:         caseflow.DefaultRiskTier(caseflow.KindDeployApprove),
 		BlockingCase:     false,
@@ -1471,31 +1455,25 @@ func (s *Service) RequestDeployApprovalWithCandidate(ctx context.Context, caseID
 			{OptionID: "reject_deploy", Label: "배포 보류/거절", ExpectedOutcome: "배포 차단 유지", Risk: "출시 일정 연기"},
 		},
 		ApproveOptions: []string{"approve_deploy"},
-		SystemActions:  []string{"defer", "abort_case"},
+		SystemActions:  []string{"defer"},
 		Recommendation: "approve_deploy",
 	}
 	b, err := json.Marshal(dec)
 	if err != nil {
 		return err
 	}
-	_, err = s.store.AppendCase(ctx, caseID, ledger.Event{
-		Type: ledger.DecisionRequested, CaseID: caseID, Zone: zone.Secure,
-		Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: b,
+	_, err = s.store.AppendGlobal(ctx, zone.Secure, ledger.Event{
+		Type:  ledger.DecisionRequested,
+		Zone:  zone.Secure,
+		Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"},
+		Data:  b,
 	})
 	return err
 }
 
 // RequestMilestoneWaive queues a target-bound `milestone_waive` DecisionItem (`ref_id == releaseID:milestoneID`)
-// required before a scheduled test milestone can be marked `waived`.
-func (s *Service) RequestMilestoneWaive(ctx context.Context, caseID, decisionID, releaseID, milestoneID, reason string) error {
-	cleanCase := strings.TrimSpace(caseID)
-	if cleanCase == "" {
-		return errors.New("case_id is required")
-	}
-	targetCase, cErr := s.LoadCase(ctx, cleanCase)
-	if cErr != nil || targetCase == nil {
-		return fmt.Errorf("case %q does not exist", cleanCase)
-	}
+// on the secure global ledger (independent of any Case) required before a milestone can be marked `waived`.
+func (s *Service) RequestMilestoneWaive(ctx context.Context, _ string, decisionID, releaseID, milestoneID, reason string) error {
 	rels, err := s.ListReleases(ctx, zone.Secure)
 	if err != nil {
 		return err
@@ -1507,7 +1485,6 @@ func (s *Service) RequestMilestoneWaive(ctx context.Context, caseID, decisionID,
 	if !rel.State.CanUpdateMilestones() {
 		return fmt.Errorf("%w: %s is %s", ErrReleaseFinalized, releaseID, rel.State)
 	}
-	caseID = cleanCase
 	msFound := false
 	for _, ms := range rel.TestSchedule {
 		if ms.MilestoneID == milestoneID {
@@ -1526,7 +1503,7 @@ func (s *Service) RequestMilestoneWaive(ctx context.Context, caseID, decisionID,
 		DecisionID:       decisionID,
 		Zone:             zone.Secure,
 		RefID:            targetRef,
-		CaseID:           caseID,
+		CaseID:           "",
 		Kind:             caseflow.KindMilestoneWaive,
 		RiskTier:         caseflow.DefaultRiskTier(caseflow.KindMilestoneWaive),
 		BlockingCase:     false,
@@ -1538,16 +1515,18 @@ func (s *Service) RequestMilestoneWaive(ctx context.Context, caseID, decisionID,
 			{OptionID: "reject_waive", Label: "면제 거절 (정식 테스트 수행 강제)", ExpectedOutcome: "차단 유지", Risk: "일정 지연"},
 		},
 		ApproveOptions: []string{"approve_waive"},
-		SystemActions:  []string{"defer", "abort_case"},
+		SystemActions:  []string{"defer"},
 		Recommendation: "reject_waive",
 	}
 	b, err := json.Marshal(dec)
 	if err != nil {
 		return err
 	}
-	_, err = s.store.AppendCase(ctx, caseID, ledger.Event{
-		Type: ledger.DecisionRequested, CaseID: caseID, Zone: zone.Secure,
-		Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: b,
+	_, err = s.store.AppendGlobal(ctx, zone.Secure, ledger.Event{
+		Type:  ledger.DecisionRequested,
+		Zone:  zone.Secure,
+		Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"},
+		Data:  b,
 	})
 	return err
 }
@@ -1700,13 +1679,6 @@ func (s *Service) autoRequestProductionDeployApproval(ctx context.Context, rel d
 	if candBinding == "" {
 		return rel, false
 	}
-	deployCaseID := strings.TrimSpace(rel.Deployment.DeployCaseID)
-	if deployCaseID == "" && len(rel.IncludedCases) > 0 {
-		deployCaseID = strings.TrimSpace(rel.IncludedCases[0])
-	}
-	if deployCaseID == "" {
-		return rel, false
-	}
 
 	checkRel := rel
 	if ciReport != nil {
@@ -1772,19 +1744,21 @@ func (s *Service) autoRequestProductionDeployApproval(ctx context.Context, rel d
 		return rel, false
 	}
 
-	c, cErr := s.LoadCase(ctx, deployCaseID)
-	if cErr != nil || c == nil || c.Zone != zone.Secure {
-		return rel, false
-	}
-	if rel.WorkspaceID != "" && c.WorkspaceID != "" && c.WorkspaceID != rel.WorkspaceID {
-		return rel, false
-	}
-
 	// Idempotency & rejection guard: never re-issue for the same (release_id, candidate_binding),
 	// whether pending, approved, or previously rejected. A new candidate_sha gets a fresh card.
-	for _, d := range c.Decisions {
+	globalDecs, _ := s.GlobalDecisions(ctx)
+	for _, d := range globalDecs {
 		if d.Kind == caseflow.KindDeployApprove && d.RefID == rel.ReleaseID && strings.TrimSpace(d.TargetSHA256) == candBinding {
 			return rel, false
+		}
+	}
+	if legacyCaseID := strings.TrimSpace(rel.Deployment.DeployCaseID); legacyCaseID != "" {
+		if c, cErr := s.LoadCase(ctx, legacyCaseID); cErr == nil && c != nil {
+			for _, d := range c.Decisions {
+				if d.Kind == caseflow.KindDeployApprove && d.RefID == rel.ReleaseID && strings.TrimSpace(d.TargetSHA256) == candBinding {
+					return rel, false
+				}
+			}
 		}
 	}
 	for _, vd := range resolved {
@@ -1794,19 +1768,9 @@ func (s *Service) autoRequestProductionDeployApproval(ctx context.Context, rel d
 	}
 
 	decID := "dec_deploy_" + rel.ReleaseID
-	usedID := false
-	for _, d := range c.Decisions {
-		if d.DecisionID == decID {
-			usedID = true
-			break
-		}
-	}
-	if !usedID {
-		if _, exists := resolved[decID]; exists {
-			usedID = true
-		}
-	}
-	if usedID {
+	_, usedInGlobal := globalDecs[decID]
+	_, usedInResolved := resolved[decID]
+	if usedInGlobal || usedInResolved {
 		short := candBinding
 		if len(short) > 8 {
 			short = short[:8]
@@ -1814,7 +1778,7 @@ func (s *Service) autoRequestProductionDeployApproval(ctx context.Context, rel d
 		decID = fmt.Sprintf("dec_deploy_%s_%s", rel.ReleaseID, short)
 	}
 
-	if err := s.RequestDeployApprovalWithCandidate(ctx, deployCaseID, decID, rel.ReleaseID, rel.Deployment.CandidateSHA); err != nil {
+	if err := s.RequestDeployApprovalWithCandidate(ctx, "", decID, rel.ReleaseID, rel.Deployment.CandidateSHA); err != nil {
 		return rel, false
 	}
 	if rels, lErr := s.ListReleases(ctx, zone.Secure); lErr == nil {
@@ -2627,9 +2591,14 @@ func (s *Service) NextDeployDecisionIDForCase(ctx context.Context, releaseID, ca
 	if err != nil {
 		return "", err
 	}
-	used := make(map[string]bool, len(snap.consumedDeploy)+4)
+	used := make(map[string]bool, len(snap.consumedDeploy)+len(snap.globalDecs)+4)
 	for id := range snap.consumedDeploy {
 		used[id] = true
+	}
+	for did, dec := range snap.globalDecs {
+		if dec.Resolved {
+			used[did] = true
+		}
 	}
 	if rel, ok := snap.releases[releaseID]; ok && rel.Deployment.DeployDecisionID != "" {
 		if prevCaseID := strings.TrimSpace(rel.Deployment.DeployCaseID); prevCaseID != "" && prevCaseID != strings.TrimSpace(caseID) {
@@ -2642,10 +2611,12 @@ func (s *Service) NextDeployDecisionIDForCase(ctx context.Context, releaseID, ca
 			}
 		}
 	}
-	if c, cErr := s.LoadCase(ctx, strings.TrimSpace(caseID)); cErr == nil && c != nil {
-		for did, dec := range c.Decisions {
-			if dec.Resolved {
-				used[did] = true
+	if cleanCase := strings.TrimSpace(caseID); cleanCase != "" {
+		if c, cErr := s.LoadCase(ctx, cleanCase); cErr == nil && c != nil {
+			for did, dec := range c.Decisions {
+				if dec.Resolved {
+					used[did] = true
+				}
 			}
 		}
 	}
@@ -2739,6 +2710,36 @@ func (s *Service) applyReleaseDecisionReplay(evType ledger.Type, r delivery.Rele
 	}
 }
 
+func applyGlobalDecisionReplay(ev ledger.Event, pending map[string]caseflow.DecisionItem, resolved map[string]delivery.VerifiedDecision) {
+	switch ev.Type {
+	case ledger.DecisionRequested:
+		var d caseflow.DecisionItem
+		if json.Unmarshal(ev.Data, &d) == nil && d.DecisionID != "" {
+			if d.Zone == "" {
+				d.Zone = ev.Zone
+			}
+			pending[d.DecisionID] = d
+		}
+	case ledger.DecisionResolved:
+		var p decisionResolvedPayload
+		if json.Unmarshal(ev.Data, &p) == nil && p.DecisionID != "" {
+			if d, ok := pending[p.DecisionID]; ok {
+				d.Resolved = true
+				d.SelectedOption = p.Action
+				pending[p.DecisionID] = d
+				resolved[p.DecisionID] = delivery.VerifiedDecision{
+					DecisionID:     d.DecisionID,
+					Kind:           string(d.Kind),
+					RefID:          d.RefID,
+					CaseID:         d.CaseID,
+					TargetSHA:      d.TargetSHA256,
+					SelectedOption: p.Action,
+				}
+			}
+		}
+	}
+}
+
 // AllResolvedDecisions collects target-bound VerifiedDecisions (including Kind, RefID, CaseID,
 // SelectedOption, and single-use consumption tracking across global release events) so an approval
 // can NEVER be replayed across Releases, Milestones, or wrong DecisionKinds!
@@ -2748,10 +2749,12 @@ func (s *Service) AllResolvedDecisions(ctx context.Context) (map[string]delivery
 		return nil, err
 	}
 
-	// Scan global ledgers to mark decisions already consumed by deployed/rolled-back releases or waived milestones.
+	// Scan global ledgers to replay global release decisions and mark decisions already consumed
+	// by deployed/rolled-back releases or waived milestones.
 	// If a milestone that previously consumed a waive decision later transitions away from `waived`
 	// (e.g. `waived -> failed`), permanently revoke that waive decision so it can NEVER be reused!
 	activeWaiveByTarget := make(map[string]string)
+	globalPending := make(map[string]caseflow.DecisionItem)
 	for _, z := range []zone.Zone{zone.Open, zone.Secure} {
 		evs, err := s.store.ReadGlobal(ctx, zone.Secure, z, 0)
 		if err != nil {
@@ -2759,6 +2762,10 @@ func (s *Service) AllResolvedDecisions(ctx context.Context) (map[string]delivery
 		}
 		for _, ev := range evs {
 			switch ev.Type {
+			case ledger.DecisionRequested, ledger.DecisionResolved:
+				if z == zone.Secure {
+					applyGlobalDecisionReplay(ev, globalPending, resolved)
+				}
 			case ledger.ReleaseTestUpdated, ledger.ReleasePlanned, ledger.ReleaseDeployed, ledger.ReleaseRolledBack:
 				var r delivery.Release
 				if json.Unmarshal(ev.Data, &r) == nil {
@@ -2846,6 +2853,7 @@ type consistentDeliverySnapshot struct {
 	openIssue      map[string]delivery.Issue
 	resolved       map[string]delivery.VerifiedDecision
 	consumedDeploy map[string]bool
+	globalDecs     map[string]caseflow.DecisionItem
 }
 
 func (s *Service) isRolloutApprovalConsumed(r delivery.Release) bool {
@@ -2869,6 +2877,8 @@ func (s *Service) loadReleaseGlobalSnapshot(ctx context.Context) (consistentDeli
 		seqByZone:      make(map[zone.Zone]int64, 2),
 		releases:       make(map[string]delivery.Release),
 		consumedDeploy: make(map[string]bool),
+		globalDecs:     make(map[string]caseflow.DecisionItem),
+		resolved:       make(map[string]delivery.VerifiedDecision),
 	}
 	for _, z := range []zone.Zone{zone.Open, zone.Secure} {
 		evs, err := s.store.ReadGlobal(ctx, zone.Secure, z, 0)
@@ -2880,6 +2890,10 @@ func (s *Service) loadReleaseGlobalSnapshot(ctx context.Context) (consistentDeli
 		}
 		for _, ev := range evs {
 			switch ev.Type {
+			case ledger.DecisionRequested, ledger.DecisionResolved:
+				if z == zone.Secure {
+					applyGlobalDecisionReplay(ev, snap.globalDecs, snap.resolved)
+				}
 			case ledger.ReleasePlanned, ledger.ReleaseTestUpdated, ledger.ReleaseDeployed, ledger.ReleaseRolledBack:
 				var r delivery.Release
 				if err := json.Unmarshal(ev.Data, &r); err != nil {
@@ -2932,6 +2946,7 @@ func (s *Service) loadConsistentDeliverySnapshot(ctx context.Context) (consisten
 	rawOpenIssues := make(map[string]delivery.Issue)
 	openReleaseIDs := make(map[string]bool)
 	activeWaiveByTarget := make(map[string]string)
+	globalPending := make(map[string]caseflow.DecisionItem)
 	for _, z := range []zone.Zone{zone.Open, zone.Secure} {
 		evs, err := s.store.ReadGlobal(ctx, zone.Secure, z, 0)
 		if err != nil {
@@ -2942,6 +2957,10 @@ func (s *Service) loadConsistentDeliverySnapshot(ctx context.Context) (consisten
 		}
 		for _, ev := range evs {
 			switch ev.Type {
+			case ledger.DecisionRequested, ledger.DecisionResolved:
+				if z == zone.Secure {
+					applyGlobalDecisionReplay(ev, globalPending, snap.resolved)
+				}
 			case ledger.IssueHandlingSet:
 				var change issueHandlingChange
 				if err := json.Unmarshal(ev.Data, &change); err != nil {

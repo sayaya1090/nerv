@@ -211,9 +211,6 @@ final class ReleasePlanForm {
             initialCases.add(str(selectableCases.get(0), "case_id"));
         }
         String initialCasesCsv = String.join(", ", initialCases);
-        String initialDeployCase = (isEditing && editingDep != null && !str(editingDep, "deploy_case_id").trim().isEmpty())
-                ? str(editingDep, "deploy_case_id").trim()
-                : (initialCases.isEmpty() ? "" : initialCases.get(0));
 
         List<String> linkedIssues = new ArrayList<>();
         Set<String> initialCaseSet = new LinkedHashSet<>(initialCases);
@@ -707,8 +704,6 @@ final class ReleasePlanForm {
         if (!initialCasesCsv.isEmpty()) setFieldValue(casesInput, initialCasesCsv);
         HTMLElement issuesInput = relTextField(advGrid, "new-rel-issues", Labels.t("releases.s068", "포함 이슈 ID (쉼표 구분)"), initialIssuesCsv, Icons.FILE_LINES);
         if (!initialIssuesCsv.isEmpty()) setFieldValue(issuesInput, initialIssuesCsv);
-        HTMLElement depCaseInput = relTextField(advGrid, "new-rel-deploy-case", Labels.t("releases.s069", "배포 주관 케이스 ID"), initialDeployCase.isEmpty() ? "CASE-18" : initialDeployCase, Icons.LOCK);
-        if (!initialDeployCase.isEmpty()) setFieldValue(depCaseInput, initialDeployCase);
 
         panel.appendChild(adv);
 
@@ -872,7 +867,6 @@ final class ReleasePlanForm {
                 patch.put("rollback_ref", new JSONString(fieldValue(rbInput).trim()));
                 patch.put("cases_csv", new JSONString(fieldValue(casesInput).trim()));
                 patch.put("issues_csv", new JSONString(fieldValue(issuesInput).trim()));
-                patch.put("deploy_case_id", new JSONString(fieldValue(depCaseInput).trim()));
                 if (resetStageSelHolder[0] != null) {
                     String rst = fieldValue(resetStageSelHolder[0]).trim();
                     if (!rst.isEmpty()) {
@@ -959,7 +953,6 @@ final class ReleasePlanForm {
                 body.put("rollback_ref", new JSONString(fieldValue(rbInput).trim()));
                 body.put("cases_csv", new JSONString(fieldValue(casesInput).trim()));
                 body.put("issues_csv", new JSONString(fieldValue(issuesInput).trim()));
-                body.put("deploy_case_id", new JSONString(fieldValue(depCaseInput).trim()));
                 if (proposal != null) proposal.addTo(body);
                 appendCustomGatesToPayload(body, null, projects, fieldValue(dateInput).trim());
                 host.customPlanGates.clear();

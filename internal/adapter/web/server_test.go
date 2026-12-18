@@ -1145,25 +1145,32 @@ func TestWebReleaseDeployRollbackAndConsultOnlySurfaceGuard(t *testing.T) {
 	if rPlan2.StatusCode != http.StatusCreated {
 		t.Fatalf("expected 201 Created for REL-WEB-PLAN-2, got %d", rPlan2.StatusCode)
 	}
-	rBadDeployCase := doJSON(http.MethodPost, "/api/releases/REL-WEB-PLAN-2/request-deploy", "mgr-tok", `{
+	rBadDeployRel := doJSON(http.MethodPost, "/api/releases/REL-DOES-NOT-EXIST/request-deploy", "mgr-tok", `{
+		"candidate_sha": "1111222233334444555566667777888899990000"
+	}`)
+	rBadDeployRel.Body.Close()
+	if rBadDeployRel.StatusCode != http.StatusNotFound {
+		t.Fatalf("expected 404 NotFound on nonexistent release in /request-deploy, got %d", rBadDeployRel.StatusCode)
+	}
+	rBadWaiveRel := doJSON(http.MethodPost, "/api/releases/REL-DOES-NOT-EXIST/request-waive", "mgr-tok", `{
+		"milestone_id": "unit_regression",
+		"reason": "typo test"
+	}`)
+	rBadWaiveRel.Body.Close()
+	if rBadWaiveRel.StatusCode != http.StatusNotFound {
+		t.Fatalf("expected 404 NotFound on nonexistent release in /request-waive, got %d", rBadWaiveRel.StatusCode)
+	}
+	// Release decisions are decoupled from case_id: requesting deploy approval without a valid case_id succeeds and keeps Dashboard healthy.
+	rDecoupledDeploy := doJSON(http.MethodPost, "/api/releases/REL-WEB-PLAN-2/request-deploy", "mgr-tok", `{
 		"case_id": "CASE-TYPO-DOES-NOT-EXIST",
 		"candidate_sha": "1111222233334444555566667777888899990000"
 	}`)
-	rBadDeployCase.Body.Close()
-	if rBadDeployCase.StatusCode != http.StatusNotFound {
-		t.Fatalf("expected 404 NotFound on nonexistent case_id in /request-deploy, got %d", rBadDeployCase.StatusCode)
-	}
-	rBadWaiveCase := doJSON(http.MethodPost, "/api/releases/REL-WEB-PLAN-2/request-waive", "mgr-tok", `{
-		"milestone_id": "unit_regression",
-		"case_id": "CASE-TYPO-DOES-NOT-EXIST",
-		"reason": "typo test"
-	}`)
-	rBadWaiveCase.Body.Close()
-	if rBadWaiveCase.StatusCode != http.StatusNotFound {
-		t.Fatalf("expected 404 NotFound on nonexistent case_id in /request-waive, got %d", rBadWaiveCase.StatusCode)
+	rDecoupledDeploy.Body.Close()
+	if rDecoupledDeploy.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 OK on case-decoupled /request-deploy, got %d", rDecoupledDeploy.StatusCode)
 	}
 	if _, _, dErr := svc.Dashboard(ctx); dErr != nil {
-		t.Fatalf("expected Dashboard to stay healthy after rejected nonexistent case_id requests, got %v", dErr)
+		t.Fatalf("expected Dashboard to stay healthy after case-decoupled deploy request, got %v", dErr)
 	}
 
 	// 3) Loop 1 auto-ratifiable Pact with a pending pact_ratify decision MUST return can_ratify_pact=true and ratify_decision_id="",

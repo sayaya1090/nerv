@@ -721,23 +721,27 @@ func (s *Server) buildInboxPayload(
 	docsByCase := make(map[string][]delivery.DocReference)
 	caseCache := make(map[string]*caseflow.Case)
 	for _, it := range fullCards {
-		evs, loaded := eventsByCase[it.CaseID]
-		if !loaded {
-			evs, _ = s.store.ReadCase(ctx, it.CaseID, 0)
-			eventsByCase[it.CaseID] = evs
-			inquiriesByCase[it.CaseID] = app.ExtractDecisionInquiries(evs)
-			docsByCase[it.CaseID], _ = s.svc.ListCaseDocReferences(ctx, it.CaseID, z, true)
-			if cObj, lErr := s.svc.LoadCase(ctx, it.CaseID); lErr == nil && cObj != nil {
-				caseCache[it.CaseID] = cObj
-				if strings.TrimSpace(cObj.Goal) != "" {
-					caseGoals[it.CaseID] = strings.TrimSpace(cObj.Goal)
-				}
-				if strings.TrimSpace(cObj.AssignedSession) != "" {
-					caseSeats[it.CaseID] = cObj.AssignedSeat
-					caseSessionsByCase[it.CaseID] = strings.TrimSpace(cObj.AssignedSession)
-				}
-				if links := s.svc.ResolveCaseExternalLinks(cObj, allIssues, origins, z); len(links) > 0 {
-					caseLinksByCase[it.CaseID] = links
+		var evs []ledger.Event
+		if strings.TrimSpace(it.CaseID) != "" {
+			var loaded bool
+			evs, loaded = eventsByCase[it.CaseID]
+			if !loaded {
+				evs, _ = s.store.ReadCase(ctx, it.CaseID, 0)
+				eventsByCase[it.CaseID] = evs
+				inquiriesByCase[it.CaseID] = app.ExtractDecisionInquiries(evs)
+				docsByCase[it.CaseID], _ = s.svc.ListCaseDocReferences(ctx, it.CaseID, z, true)
+				if cObj, lErr := s.svc.LoadCase(ctx, it.CaseID); lErr == nil && cObj != nil {
+					caseCache[it.CaseID] = cObj
+					if strings.TrimSpace(cObj.Goal) != "" {
+						caseGoals[it.CaseID] = strings.TrimSpace(cObj.Goal)
+					}
+					if strings.TrimSpace(cObj.AssignedSession) != "" {
+						caseSeats[it.CaseID] = cObj.AssignedSeat
+						caseSessionsByCase[it.CaseID] = strings.TrimSpace(cObj.AssignedSession)
+					}
+					if links := s.svc.ResolveCaseExternalLinks(cObj, allIssues, origins, z); len(links) > 0 {
+						caseLinksByCase[it.CaseID] = links
+					}
 				}
 			}
 		}
@@ -745,14 +749,16 @@ func (s *Server) buildInboxPayload(
 			contextsByDec[it.DecisionID] = dc
 		}
 		assigneesByDec[it.DecisionID] = app.ResolveDecisionAssignees(it, seats, evs)
-		for _, inq := range inquiriesByCase[it.CaseID] {
-			if inq.DecisionID == it.DecisionID {
-				inquiriesByDec[it.DecisionID] = append(inquiriesByDec[it.DecisionID], inq)
+		if strings.TrimSpace(it.CaseID) != "" {
+			for _, inq := range inquiriesByCase[it.CaseID] {
+				if inq.DecisionID == it.DecisionID {
+					inquiriesByDec[it.DecisionID] = append(inquiriesByDec[it.DecisionID], inq)
+				}
 			}
-		}
-		for _, dr := range docsByCase[it.CaseID] {
-			if dr.DecisionID == "" || dr.DecisionID == it.DecisionID {
-				docRefsByDec[it.DecisionID] = append(docRefsByDec[it.DecisionID], dr)
+			for _, dr := range docsByCase[it.CaseID] {
+				if dr.DecisionID == "" || dr.DecisionID == it.DecisionID {
+					docRefsByDec[it.DecisionID] = append(docRefsByDec[it.DecisionID], dr)
+				}
 			}
 		}
 		if it.Kind == caseflow.KindDeployApprove && strings.TrimSpace(it.RefID) != "" {
@@ -850,8 +856,19 @@ func (s *Server) handleInspectDecisionEvidence(w http.ResponseWriter, r *http.Re
 		return
 	}
 	if ws := r.Header.Get("X-Nerv-Workspace"); ws != "" {
-		c, err := s.svc.LoadCase(r.Context(), req.CaseID)
-		if err != nil || c == nil || !s.workspaceDecisionAllowed(r, c.Decisions[req.DecisionID]) {
+		var card caseflow.DecisionItem
+		found := false
+		if strings.TrimSpace(req.CaseID) != "" {
+			if c, err := s.svc.LoadCase(r.Context(), req.CaseID); err == nil && c != nil {
+				card, found = c.Decisions[req.DecisionID]
+			}
+		}
+		if !found {
+			if globalDecs, gErr := s.svc.GlobalDecisions(r.Context()); gErr == nil {
+				card, found = globalDecs[req.DecisionID]
+			}
+		}
+		if !found || !s.workspaceDecisionAllowed(r, card) {
 			writeJSONError(w, 403, "decision unavailable")
 			return
 		}
@@ -906,7 +923,7 @@ func (s *Server) handleResolveDecision(w http.ResponseWriter, r *http.Request) {
 	}
 	var card *caseflow.DecisionItem
 	for i := range currentInbox {
-		if currentInbox[i].DecisionID == req.DecisionID && currentInbox[i].CaseID == req.CaseID {
+		if currentInbox[i].DecisionID == req.DecisionID && (currentInbox[i].CaseID == req.CaseID || currentInbox[i].CaseID == "") {
 			card = &currentInbox[i]
 			break
 		}

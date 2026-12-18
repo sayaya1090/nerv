@@ -1359,28 +1359,24 @@ func (s *Server) handleRequestReleaseDeploy(w http.ResponseWriter, r *http.Reque
 	if !decodeRequiredJSONBody(w, r, &req) {
 		return
 	}
-	caseID := strings.TrimSpace(req.CaseID)
 	if ws := r.Header.Get("X-Nerv-Workspace"); ws != "" {
-		c, err := s.svc.LoadCase(r.Context(), caseID)
-		if err != nil || c == nil || c.WorkspaceID != ws || c.Zone != zone.Secure {
-			writeJSONError(w, 404, "case unavailable")
+		rels, err := s.svc.ListReleases(r.Context(), zone.Secure)
+		rel, exists := rels[releaseID]
+		if err != nil || !exists || rel.WorkspaceID != ws || rel.Zone != zone.Secure {
+			writeJSONError(w, 404, "release unavailable")
 			return
 		}
-	}
-	if caseID == "" {
-		writeJSONError(w, http.StatusBadRequest, "case_id is required")
-		return
 	}
 	decID := strings.TrimSpace(req.DecisionID)
 	if decID == "" {
 		var err error
-		decID, err = s.svc.NextDeployDecisionIDForCase(r.Context(), releaseID, caseID)
+		decID, err = s.svc.NextDeployDecisionIDForCase(r.Context(), releaseID, "")
 		if err != nil {
 			writeJSONError(w, 500, "cannot read prior release approvals")
 			return
 		}
 	}
-	if err := s.svc.RequestDeployApprovalWithCandidate(r.Context(), caseID, decID, releaseID, strings.TrimSpace(req.CandidateSHA)); err != nil {
+	if err := s.svc.RequestDeployApprovalWithCandidate(r.Context(), "", decID, releaseID, strings.TrimSpace(req.CandidateSHA)); err != nil {
 		status := http.StatusBadRequest
 		if errors.Is(err, app.ErrReleaseFinalized) || errors.Is(err, delivery.ErrReleaseNotReady) {
 			status = http.StatusConflict
@@ -1394,7 +1390,6 @@ func (s *Server) handleRequestReleaseDeploy(w http.ResponseWriter, r *http.Reque
 	writeNoStoreJSON(w, http.StatusOK, map[string]any{
 		"requested":   true,
 		"release_id":  releaseID,
-		"case_id":     caseID,
 		"decision_id": decID,
 	})
 }
@@ -1415,24 +1410,24 @@ func (s *Server) handleRequestMilestoneWaive(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	msID := strings.TrimSpace(req.MilestoneID)
-	caseID := strings.TrimSpace(req.CaseID)
 	if ws := r.Header.Get("X-Nerv-Workspace"); ws != "" {
-		c, err := s.svc.LoadCase(r.Context(), caseID)
-		if err != nil || c == nil || c.WorkspaceID != ws || c.Zone != zone.Secure {
-			writeJSONError(w, 404, "case unavailable")
+		rels, err := s.svc.ListReleases(r.Context(), zone.Secure)
+		rel, exists := rels[releaseID]
+		if err != nil || !exists || rel.WorkspaceID != ws || rel.Zone != zone.Secure {
+			writeJSONError(w, 404, "release unavailable")
 			return
 		}
 	}
 	reason := strings.TrimSpace(req.Reason)
-	if msID == "" || caseID == "" || reason == "" {
-		writeJSONError(w, http.StatusBadRequest, "milestone_id, case_id, and reason are required")
+	if msID == "" || reason == "" {
+		writeJSONError(w, http.StatusBadRequest, "milestone_id and reason are required")
 		return
 	}
 	decID := strings.TrimSpace(req.DecisionID)
 	if decID == "" {
 		decID = fmt.Sprintf("dec_waive_%s_%s", releaseID, msID)
 	}
-	if err := s.svc.RequestMilestoneWaive(r.Context(), caseID, decID, releaseID, msID, reason); err != nil {
+	if err := s.svc.RequestMilestoneWaive(r.Context(), "", decID, releaseID, msID, reason); err != nil {
 		status := http.StatusBadRequest
 		if errors.Is(err, app.ErrReleaseFinalized) || errors.Is(err, delivery.ErrReleaseNotReady) {
 			status = http.StatusConflict
@@ -1447,7 +1442,6 @@ func (s *Server) handleRequestMilestoneWaive(w http.ResponseWriter, r *http.Requ
 		"requested":    true,
 		"release_id":   releaseID,
 		"milestone_id": msID,
-		"case_id":      caseID,
 		"decision_id":  decID,
 	})
 }

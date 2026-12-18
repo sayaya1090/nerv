@@ -789,26 +789,17 @@ final class ReleasePipelineGraph {
                         });
                     } else if (canManage && isProdNode && !arInFlight && !arFinal && !arApprovalReq) {
                         JSONObject arDep = obj(ar, "deployment");
-                        String defCase = arDep == null ? "" : str(arDep, "deploy_case_id");
-                        if (defCase.isEmpty()) {
-                            List<JSONValue> inc = values(ar, "included_cases");
-                            if (!inc.isEmpty() && inc.get(0).isString() != null) defCase = inc.get(0).isString().stringValue();
-                        }
-                        if (defCase.isEmpty() && !cases.isEmpty()) defCase = str(cases.get(0), "case_id");
                         String defSha = arDep == null ? "" : str(arDep, "candidate_sha");
-                        if (!defCase.isEmpty()) {
-                            HTMLElement foot = add(node, "div", "");
-                            foot.className = "rel-pipe-node-actions";
-                            final String reqCaseId = defCase;
-                            final String reqSha = defSha;
-                            HTMLElement reqBtn = add(foot, "button", Labels.t("releases.gate.requestShort", "배포 승인 요청"));
-                            reqBtn.setAttribute("type", "button");
-                            reqBtn.className = "rel-pipe-mini-btn is-approval";
-                            reqBtn.addEventListener("click", evt -> {
-                                evt.stopPropagation();
-                                Host.requestReleaseDeploy(arId, reqCaseId, reqSha);
-                            });
-                        }
+                        HTMLElement foot = add(node, "div", "");
+                        foot.className = "rel-pipe-node-actions";
+                        final String reqSha = defSha;
+                        HTMLElement reqBtn = add(foot, "button", Labels.t("releases.gate.requestShort", "배포 승인 요청"));
+                        reqBtn.setAttribute("type", "button");
+                        reqBtn.className = "rel-pipe-mini-btn is-approval";
+                        reqBtn.addEventListener("click", evt -> {
+                            evt.stopPropagation();
+                            Host.requestReleaseDeploy(arId, "", reqSha);
+                        });
                     }
                 }
             }
@@ -901,22 +892,10 @@ final class ReleasePipelineGraph {
                 btn.id = "release-gate-cta-inbox";
             } else if (canManage) {
                 JSONObject arDep = obj(ar, "deployment");
-                String defCase = arDep == null ? "" : str(arDep, "deploy_case_id");
-                if (defCase.isEmpty()) {
-                    List<JSONValue> inc = values(ar, "included_cases");
-                    if (!inc.isEmpty() && inc.get(0).isString() != null) defCase = inc.get(0).isString().stringValue();
-                }
-                if (defCase.isEmpty() && !cases.isEmpty()) defCase = str(cases.get(0), "case_id");
                 String defSha = arDep == null ? "" : str(arDep, "candidate_sha");
-                final String reqCaseId = defCase;
                 final String reqSha = defSha;
                 HTMLElement reqBtn = actionWithIcon(actions, Labels.t("releases.gateCta.requestBtn", "운영 배포 승인 요청"), () -> {
-                    if (!reqCaseId.isEmpty()) {
-                        Host.requestReleaseDeploy(arId, reqCaseId, reqSha);
-                    } else {
-                        HTMLElement nodeEl = stageNodes.get(pid);
-                        if (nodeEl != null) nodeEl.click();
-                    }
+                    Host.requestReleaseDeploy(arId, "", reqSha);
                 }, true, Icons.ROCKET_SOLID, false);
                 reqBtn.id = "release-gate-cta-request";
             }

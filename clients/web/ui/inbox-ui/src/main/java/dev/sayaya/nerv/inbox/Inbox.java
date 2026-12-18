@@ -501,11 +501,15 @@ public class Inbox implements EntryPoint {
                 && row.get("resolved").isBoolean() != null && row.get("resolved").isBoolean().booleanValue();
 
         String kind = str(row, "kind");
+        String refId = str(row, "ref_id").trim();
         JSONObject caseGoalsMap = obj(payload, "case_goals");
         String caseGoal = (caseGoalsMap != null && !caseId.isEmpty()) ? str(caseGoalsMap, caseId).trim() : "";
         String decisionHeadline = str(row, "headline").trim();
         String cardTitle = !caseGoal.isEmpty() ? caseGoal : decisionHeadline;
-        HTMLElement c = card(caseId + " / " + id, cardTitle, decisionKindLabel(kind));
+        String headerCode = !caseId.isEmpty()
+                ? (caseId + " / " + id)
+                : (!refId.isEmpty() ? (refId + " / " + id) : id);
+        HTMLElement c = card(headerCode, cardTitle, decisionKindLabel(kind));
         c.setAttribute("data-decision-id", id);
         c.className = "inbox-card";
         decorateCardBadge(c, decisionKindIcon(kind));
@@ -526,8 +530,29 @@ public class Inbox implements EntryPoint {
                 hdrCode.appendChild(DomGlobal.document.createTextNode(origCode));
                 hdrCode.addEventListener("click", evt -> Host.go("/cases/" + URL.encodePathSegment(caseId)));
             }
+        } else if (!refId.isEmpty() && ("deploy_approve".equals(kind) || "milestone_waive".equals(kind))) {
+            Element hdrCode = c.querySelector("header > code");
+            if (hdrCode != null) {
+                String origCode = hdrCode.textContent;
+                hdrCode.textContent = "";
+                hdrCode.className = "card-link-code";
+                hdrCode.setAttribute("role", "link");
+                hdrCode.setAttribute("tabindex", "0");
+                Icons.inline(hdrCode, Icons.ROCKET_SOLID);
+                hdrCode.appendChild(DomGlobal.document.createTextNode(origCode));
+                String targetRoute;
+                int colon = refId.indexOf(':');
+                if ("milestone_waive".equals(kind) && colon > 0 && colon + 1 < refId.length()) {
+                    targetRoute = "/releases/" + URL.encodePathSegment(refId.substring(0, colon))
+                            + "?milestone=" + URL.encodeQueryString(refId.substring(colon + 1));
+                } else {
+                    targetRoute = "/releases/" + URL.encodePathSegment(refId);
+                }
+                final String relRoute = targetRoute;
+                hdrCode.addEventListener("click", evt -> Host.go(relRoute));
+            }
         }
-        if (caseLinksMap != null) {
+        if (caseLinksMap != null && !caseId.isEmpty()) {
             externalLinks(c, values(caseLinksMap, caseId));
         }
 
