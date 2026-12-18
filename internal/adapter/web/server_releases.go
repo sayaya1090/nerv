@@ -458,11 +458,25 @@ func (s *Server) handleDeployRelease(w http.ResponseWriter, r *http.Request) {
 		writeNoStoreJSON(w, http.StatusAccepted, map[string]any{"released": false, "release": rel})
 		return
 	}
-	if rel.State == delivery.ReleaseReadyForDeploy {
-		s.watchReleaseTests(rel.ReleaseID)
-		s.NotifyZone(rel.Zone)
-		writeNoStoreJSON(w, http.StatusOK, map[string]any{"released": false, "release": rel})
-		return
+	if rel.State != delivery.ReleaseReleased {
+		if rel.State.CanDeploy() {
+			prevDecID := rel.Deployment.DeployDecisionID
+			if promotedRel, promoted, pErr := s.svc.AutoPromoteNonProdStages(r.Context(), rel.ReleaseID, nil); pErr == nil && (len(promoted) > 0 || promotedRel.Deployment.DeployDecisionID != prevDecID) {
+				rel = promotedRel
+			}
+		}
+		if rel.State != delivery.ReleaseReleased {
+			if rel.State == delivery.ReleaseReadyForDeploy || releaseHasActiveCITests(rel) {
+				s.watchReleaseTests(rel.ReleaseID)
+			}
+			s.broadcastSSE(zone.Secure)
+			if rel.Zone == zone.Open {
+				s.broadcastSSE(zone.Open)
+			}
+			s.NotifyZone(rel.Zone)
+			writeNoStoreJSON(w, http.StatusOK, map[string]any{"released": false, "release": rel})
+			return
+		}
 	}
 	s.broadcastSSE(zone.Secure)
 	s.broadcastSSE(zone.Open)
@@ -1023,7 +1037,7 @@ func (s *Server) handleUpdateReleaseMilestone(w http.ResponseWriter, r *http.Req
 		return
 	}
 	reqStatus := delivery.MilestoneStatus(strings.TrimSpace(req.Status))
-	if rel.State.CanDeploy() && (reqStatus == delivery.MilestonePassed || reqStatus == delivery.MilestoneWaived) {
+	if (rel.State == delivery.ReleaseTesting || rel.State.CanDeploy()) && (reqStatus == delivery.MilestonePassed || reqStatus == delivery.MilestoneWaived) {
 		prevDecID := rel.Deployment.DeployDecisionID
 		if promotedRel, promoted, pErr := s.svc.AutoPromoteNonProdStages(r.Context(), rel.ReleaseID, nil); pErr == nil && (len(promoted) > 0 || promotedRel.Deployment.DeployDecisionID != prevDecID) {
 			rel = promotedRel
