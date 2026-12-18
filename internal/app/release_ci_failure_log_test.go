@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
+	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
@@ -120,5 +121,87 @@ func TestFetchReleaseCIStatus_ProjectsFailureLogOntoMilestoneAndJSON(t *testing.
 	if !strings.Contains(string(raw), `"failure_summary":"go-test-app (Run Go tests)"`) ||
 		!strings.Contains(string(raw), `"failure_log":`) {
 		t.Fatalf("expected failure_summary and failure_log serialized in release overview JSON, got:\n%s", string(raw))
+	}
+}
+
+func TestMCPReleaseOverview_ProjectsCIFailureLogAndReport(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const sha = "fae34b30e2cefcee3fb11e6ca74da0243a962a65"
+	conn := &failingCILogConnector{
+		name:       "github-nerv",
+		repo:       "sayaya1090/nerv",
+		summary:    "go-test-app (Run Go tests (app))",
+		logExcerpt: "=== go-test-app (failure) ===\n--- FAIL: TestRunReleaseScriptMilestone\nFAIL\tgithub.com/sayaya1090/nerv/internal/app",
+	}
+	svc := NewService(st, nil).WithConnectors(map[string]port.ExternalConnector{
+		"github-nerv": conn,
+	})
+
+	rel := delivery.Release{
+		ReleaseID:   "REL-MCP-CI-LOG-1",
+		Version:     "v0.10.57",
+		Title:       "MCP release overview live CI projection test",
+		Zone:        zone.Secure,
+		State:       delivery.ReleaseTesting,
+		ReleaseDate: "2026-12-18",
+		Deployment: delivery.DeploymentPlan{
+			Mode:              "record",
+			Environment:       delivery.EnvStaging,
+			CandidateSHA:      sha,
+			RollbackRef:       "v0.10.56",
+			Connector:         "github-nerv",
+			RequiredWorkflows: []string{"ci.yml"},
+		},
+		TestSchedule: []delivery.TestMilestone{{
+			MilestoneID: "console-build",
+			StageID:     "nerv-staging",
+			Title:       "Go 테스트(-race) · GWT 콘솔 빌드",
+			Mode:        "ci_auto",
+			Workflow:    "ci.yml",
+			PlannedDate: "2026-12-18",
+			Status:      delivery.MilestonePending,
+		}},
+	}
+	if _, err := svc.PlanRelease(ctx, rel); err != nil {
+		t.Fatalf("PlanRelease: %v", err)
+	}
+
+	seat := archetype.Seat{SeatID: "qa-lead", Zone: zone.Secure}
+	resAny, handled, err := svc.handleSystemMCP(ctx, seat, "nerv_release_overview", json.RawMessage(`{"release_id":"REL-MCP-CI-LOG-1"}`))
+	if err != nil || !handled {
+		t.Fatalf("nerv_release_overview failed: handled=%v err=%v", handled, err)
+	}
+	raw, err := json.Marshal(resAny)
+	if err != nil {
+		t.Fatalf("marshal overview response: %v", err)
+	}
+
+	var parsed struct {
+		Release  delivery.Release          `json:"release"`
+		CIReport *delivery.ReleaseCIReport `json:"ci_report"`
+	}
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		t.Fatalf("unmarshal overview response: %v", err)
+	}
+	if len(parsed.Release.TestSchedule) != 1 {
+		t.Fatalf("expected 1 milestone, got %d", len(parsed.Release.TestSchedule))
+	}
+	ms := parsed.Release.TestSchedule[0]
+	if ms.Status != delivery.MilestoneFailed {
+		t.Fatalf("expected projected milestone status=failed, got %q", ms.Status)
+	}
+	if ms.FailureSummary != conn.summary || ms.FailureLog != conn.logExcerpt {
+		t.Fatalf("expected milestone failure_summary/failure_log projected, got summary=%q log=%q", ms.FailureSummary, ms.FailureLog)
+	}
+	if parsed.CIReport == nil || len(parsed.CIReport.Checks) != 1 {
+		t.Fatalf("expected ci_report in nerv_release_overview response, got %+v", parsed.CIReport)
+	}
+	if parsed.CIReport.Checks[0].FailureSummary != conn.summary || parsed.CIReport.Checks[0].FailureLog != conn.logExcerpt {
+		t.Fatalf("expected ci_report check failure fields, got %+v", parsed.CIReport.Checks[0])
 	}
 }
