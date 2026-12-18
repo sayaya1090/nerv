@@ -775,7 +775,20 @@
     return menus.find(m => m.path === path ||
       (m.id === "cases" && path.startsWith("/cases/")) ||
       (m.id === "seats" && path.startsWith("/seats/")) ||
-      (m.id === "releases" && path.startsWith("/releases/")));
+      (m.id === "releases" && path.startsWith("/releases/")) ||
+      (m.id === "hub" && path.startsWith("/hub/")) ||
+      (m.id === "projects" && path.startsWith("/projects/")));
+  }
+  function safeDecodeURIComponent(value) {
+    try { return decodeURIComponent(value); } catch { return value; }
+  }
+  function detailOf(menuId, curAppPath) {
+    if (menuId === "cases" && curAppPath.startsWith("/cases/")) return safeDecodeURIComponent(curAppPath.slice(7));
+    if (menuId === "seats" && curAppPath.startsWith("/seats/")) return safeDecodeURIComponent(curAppPath.slice(7));
+    if (menuId === "releases" && curAppPath.startsWith("/releases/")) return curAppPath.slice(10);
+    if (menuId === "hub" && curAppPath.startsWith("/hub/")) return safeDecodeURIComponent(curAppPath.slice(5));
+    if (menuId === "projects" && curAppPath.startsWith("/projects/")) return curAppPath.slice(10);
+    return "";
   }
   function makeRailIconSlot(slotName, viewBox, pathD) {
     const wrap = document.createElement("span");
@@ -995,6 +1008,23 @@
     history.pushState(null,"",buildAppURL(path));
     return render();
   }
+  function syncURL(path, replace = false) {
+    if (!zone) return;
+    const next = buildAppURL(path);
+    const cur = location.pathname + location.search + location.hash;
+    if (next !== cur) {
+      if (replace) history.replaceState(null, "", next);
+      else history.pushState(null, "", next);
+    }
+    const menu = menuPath();
+    if (menu) {
+      const nextDetail = detailOf(menu.id, appPath());
+      mountedRoute = JSON.stringify([zone, lang, menu.id, nextDetail]);
+      lastDetail = nextDetail;
+      if (mountedOutput && mountedOutput.menu === menu.id) mountedOutput.detail = nextDetail;
+      if (mountedReleases && menu.id === "releases") mountedReleases.detail = nextDetail;
+    }
+  }
   function register(id, fn) {
     modules.set(id,fn);
     loading.get(id)?.resolve(fn);
@@ -1194,9 +1224,7 @@
       const pendingOutput = outputView ? {zone, tails:new Map()} : undefined;
       fetchingOutput = pendingOutput;
       const curAppPath = appPath();
-      const detail = menu.id === "cases" && curAppPath.startsWith("/cases/") ? decodeURIComponent(curAppPath.slice(7))
-        : (menu.id === "seats" && curAppPath.startsWith("/seats/") ? decodeURIComponent(curAppPath.slice(7))
-        : (menu.id === "releases" && curAppPath.startsWith("/releases/") ? curAppPath.slice(10) : ""));
+      const detail = detailOf(menu.id, curAppPath);
       const reportQuery = menu.id==="cases" && detail ? "&report_case="+encodeURIComponent(detail) : "";
       const releaseQuery = menu.id==="releases" ? (opts.forceExternalRefresh ? "&refresh=1" : "&async=1") : "";
       const [body, draw] = await Promise.all([request("/api/"+route+"?zone="+zone+reportQuery+releaseQuery),screen(menu.id)]);
@@ -2138,8 +2166,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     });
   }
   const wpUiState = {scope: "", formOpen: false, editingId: "", search: "", expandedCases: new Set()};
-  register("projects", source => renderPanel($("nerv-view"), "workspace-projects", source,
-    holder => renderWorkspaceProjects(holder, source)));
+  register("projects", (source, detail) => renderPanel($("nerv-view"), "workspace-projects", JSON.stringify([source, detail || ""]),
+    holder => renderWorkspaceProjects(holder, source, detail || "")));
   function deleteWorkspaceProject(project, scope) {
     if (submitting || pending || !project?.project_id) return;
     const pid = String(project.project_id).trim();

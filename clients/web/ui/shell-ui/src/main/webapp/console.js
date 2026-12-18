@@ -775,7 +775,20 @@
     return menus.find(m => m.path === path ||
       (m.id === "cases" && path.startsWith("/cases/")) ||
       (m.id === "seats" && path.startsWith("/seats/")) ||
-      (m.id === "releases" && path.startsWith("/releases/")));
+      (m.id === "releases" && path.startsWith("/releases/")) ||
+      (m.id === "hub" && path.startsWith("/hub/")) ||
+      (m.id === "projects" && path.startsWith("/projects/")));
+  }
+  function safeDecodeURIComponent(value) {
+    try { return decodeURIComponent(value); } catch { return value; }
+  }
+  function detailOf(menuId, curAppPath) {
+    if (menuId === "cases" && curAppPath.startsWith("/cases/")) return safeDecodeURIComponent(curAppPath.slice(7));
+    if (menuId === "seats" && curAppPath.startsWith("/seats/")) return safeDecodeURIComponent(curAppPath.slice(7));
+    if (menuId === "releases" && curAppPath.startsWith("/releases/")) return curAppPath.slice(10);
+    if (menuId === "hub" && curAppPath.startsWith("/hub/")) return safeDecodeURIComponent(curAppPath.slice(5));
+    if (menuId === "projects" && curAppPath.startsWith("/projects/")) return curAppPath.slice(10);
+    return "";
   }
   function makeRailIconSlot(slotName, viewBox, pathD) {
     const wrap = document.createElement("span");
@@ -995,6 +1008,23 @@
     history.pushState(null,"",buildAppURL(path));
     return render();
   }
+  function syncURL(path, replace = false) {
+    if (!zone) return;
+    const next = buildAppURL(path);
+    const cur = location.pathname + location.search + location.hash;
+    if (next !== cur) {
+      if (replace) history.replaceState(null, "", next);
+      else history.pushState(null, "", next);
+    }
+    const menu = menuPath();
+    if (menu) {
+      const nextDetail = detailOf(menu.id, appPath());
+      mountedRoute = JSON.stringify([zone, lang, menu.id, nextDetail]);
+      lastDetail = nextDetail;
+      if (mountedOutput && mountedOutput.menu === menu.id) mountedOutput.detail = nextDetail;
+      if (mountedReleases && menu.id === "releases") mountedReleases.detail = nextDetail;
+    }
+  }
   function register(id, fn) {
     modules.set(id,fn);
     loading.get(id)?.resolve(fn);
@@ -1194,9 +1224,7 @@
       const pendingOutput = outputView ? {zone, tails:new Map()} : undefined;
       fetchingOutput = pendingOutput;
       const curAppPath = appPath();
-      const detail = menu.id === "cases" && curAppPath.startsWith("/cases/") ? decodeURIComponent(curAppPath.slice(7))
-        : (menu.id === "seats" && curAppPath.startsWith("/seats/") ? decodeURIComponent(curAppPath.slice(7))
-        : (menu.id === "releases" && curAppPath.startsWith("/releases/") ? curAppPath.slice(10) : ""));
+      const detail = detailOf(menu.id, curAppPath);
       const reportQuery = menu.id==="cases" && detail ? "&report_case="+encodeURIComponent(detail) : "";
       const releaseQuery = menu.id==="releases" ? (opts.forceExternalRefresh ? "&refresh=1" : "&async=1") : "";
       const [body, draw] = await Promise.all([request("/api/"+route+"?zone="+zone+reportQuery+releaseQuery),screen(menu.id)]);
@@ -2138,8 +2166,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     });
   }
   const wpUiState = {scope: "", formOpen: false, editingId: "", search: "", expandedCases: new Set()};
-  register("projects", source => renderPanel($("nerv-view"), "workspace-projects", source,
-    holder => renderWorkspaceProjects(holder, source)));
+  register("projects", (source, detail) => renderPanel($("nerv-view"), "workspace-projects", JSON.stringify([source, detail || ""]),
+    holder => renderWorkspaceProjects(holder, source, detail || "")));
   function deleteWorkspaceProject(project, scope) {
     if (submitting || pending || !project?.project_id) return;
     const pid = String(project.project_id).trim();
@@ -2148,7 +2176,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     $("confirm-body").textContent = t("projects.confirmDelete", "프로젝트를 삭제할까요?") + "\n" + display;
     openConfirm("projects.delete", "프로젝트 삭제", "projects.delete", "프로젝트 삭제");
   }
-  function renderWorkspaceProjects(holder, source) {
+  function renderWorkspaceProjects(holder, source, detail = "") {
     const data = JSON.parse(source);
     const scope = data.project_workspace || "";
     const projects = data.workspace_projects || [];
@@ -2164,7 +2192,20 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       wpUiState.search = "";
       wpUiState.expandedCases = new Set();
     }
-    if (wpUiState.formOpen && wpUiState.editingId && !projects.some(p => p.project_id === wpUiState.editingId)) {
+    const routeDetail = String(detail || "").replace(/^\/+|\/+$/g, "");
+    if (routeDetail === "new") {
+      wpUiState.formOpen = canEdit;
+      wpUiState.editingId = "";
+    } else if (routeDetail.endsWith("/edit")) {
+      const targetId = safeDecodeURIComponent(routeDetail.slice(0, -5));
+      if (canEdit && projects.some(p => p.project_id === targetId)) {
+        wpUiState.formOpen = true;
+        wpUiState.editingId = targetId;
+      } else {
+        wpUiState.formOpen = false;
+        wpUiState.editingId = "";
+      }
+    } else {
       wpUiState.formOpen = false;
       wpUiState.editingId = "";
     }
@@ -2241,6 +2282,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     function openEditor(projectId) {
       wpUiState.formOpen = true;
       wpUiState.editingId = projectId || "";
+      syncURL(projectId ? ("/projects/" + encodeURIComponent(projectId) + "/edit") : "/projects/new", false);
       renderNewButton();
       renderForm();
       renderCards();
@@ -2251,6 +2293,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     function closeEditor() {
       wpUiState.formOpen = false;
       wpUiState.editingId = "";
+      syncURL("/projects", false);
       renderNewButton();
       renderForm();
       renderCards();
@@ -2497,6 +2540,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           if (workspaceID === scope) {
             wpUiState.formOpen = false;
             wpUiState.editingId = "";
+            syncURL("/projects", true);
             await refresh();
             showToast(t("projects.saved", "프로젝트에 반영했습니다."));
           }
@@ -3135,11 +3179,13 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     return postManagerAction("/api/seats/" + encodeURIComponent(seatId) + "/switch", body, {
       workspaceAdmin: Boolean(workspaceID),
       onResult: res => {
-        if (res && res.renamed_from && res.seat_id) {
-          const oldPath = "/seats/" + encodeURIComponent(res.renamed_from);
-          if (location.pathname === oldPath) {
-            history.replaceState(null, "", "/seats/" + encodeURIComponent(res.seat_id));
-          }
+        const curPath = appPath();
+        const nextId = (res && res.seat_id) ? res.seat_id : seatId;
+        const fromId = (res && res.renamed_from) ? res.renamed_from : seatId;
+        const oldDetail = "/seats/" + encodeURIComponent(fromId);
+        const oldEdit = oldDetail + "/edit";
+        if (curPath === oldEdit || (res && res.renamed_from && curPath === oldDetail)) {
+          syncURL("/seats/" + encodeURIComponent(nextId), true);
         }
       },
       doneNotice: res => {
@@ -3543,6 +3589,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           if (wpUiState.editingId === action.projectId) {
             wpUiState.formOpen = false;
             wpUiState.editingId = "";
+            syncURL("/projects", true);
           }
           await refresh();
           if (current===epoch) showToast(t("projects.deleted","프로젝트를 삭제했습니다 ({id}).",{id:action.projectId}));
@@ -8055,7 +8102,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     });
   }
   window.NervConsole=Object.freeze({
-    register, renderPanel, onPageCleanup, start, go, decideHandoff, openHandoffCase, openHandoffDock, consumePreferredCaseTab, manageUsers:()=>queueMicrotask(()=>{openUserManagement();}), configureOIDC,
+    register, renderPanel, onPageCleanup, start, go, syncURL, decideHandoff, openHandoffCase, openHandoffDock, consumePreferredCaseTab, manageUsers:()=>queueMicrotask(()=>{openUserManagement();}), configureOIDC,
     setContextFocus,
     goBack: () => go(lastMainPath || menus[0]?.path || "/cases"),
     openNodeSettings: () => { workspaceID = ""; saveWorkspaceID(""); syncWorkspaceURL(false, "/settings"); evidenceInvalidated?.("*"); enter(zone); },
