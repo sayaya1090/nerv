@@ -213,16 +213,22 @@ func TestReleaseDecisions_LegacyCaseStreamDeployApproveCompatible(t *testing.T) 
 	}
 	// Simulate pre-upgrade deploy_approve written directly onto the case stream.
 	legacyDec := caseflow.DecisionItem{
-		DecisionID:     "dec_legacy_dep_1",
-		Zone:           zone.Secure,
-		RefID:          "REL-LEGACY-1",
-		TargetSHA256:   sha,
-		CaseID:         "CASE-LEGACY-1",
-		Kind:           caseflow.KindDeployApprove,
-		RiskTier:       caseflow.RiskHigh,
-		Headline:       "Legacy deploy approval",
-		Options:        []caseflow.DecisionOption{{OptionID: "approve_deploy", Label: "Approve"}},
+		DecisionID:       "dec_legacy_dep_1",
+		Zone:             zone.Secure,
+		RefID:            "REL-LEGACY-1",
+		TargetSHA256:     sha,
+		CaseID:           "CASE-LEGACY-1",
+		Kind:             caseflow.KindDeployApprove,
+		RiskTier:         caseflow.RiskHigh,
+		Headline:         "Legacy deploy approval",
+		BlockingImpact:   "Production deploy locked",
+		TriedAndEvidence: []string{"target_release: REL-LEGACY-1", "candidate_sha: " + sha},
+		Options: []caseflow.DecisionOption{
+			{OptionID: "approve_deploy", Label: "Approve", ExpectedOutcome: "Unlock", Risk: "Prod"},
+			{OptionID: "reject_deploy", Label: "Reject", ExpectedOutcome: "Hold", Risk: "Delay"},
+		},
 		ApproveOptions: []string{"approve_deploy"},
+		Recommendation: "approve_deploy",
 	}
 	rawDec, _ := json.Marshal(legacyDec)
 	if _, err := st.AppendCase(ctx, "CASE-LEGACY-1", ledger.Event{

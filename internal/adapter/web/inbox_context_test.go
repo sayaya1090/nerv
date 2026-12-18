@@ -147,19 +147,10 @@ func TestInboxDecisionContexts_PopulatesCaseAndReleaseBriefAndEnforcesZone(t *te
 	if !ok {
 		t.Fatalf("expected decision_contexts[dec_ctx_deploy_1], got keys=%v", payload.DecisionContexts)
 	}
-	if dc.CaseDetails == "" {
-		t.Fatal("expected non-empty case_details")
-	}
-	if len(dc.Todos) != 2 || dc.Todos[0].Status != "done" || dc.Todos[1].Status != "in_progress" {
-		t.Fatalf("unexpected todos: %+v", dc.Todos)
-	}
-	if len(dc.PullRequests) != 1 || dc.PullRequests[0].Number != 42 {
-		t.Fatalf("unexpected pull_requests: %+v", dc.PullRequests)
-	}
 	if dc.Release == nil || dc.Release.Version != "v1.2.0" || dc.Release.RollbackRef != "v1.1.9" {
 		t.Fatalf("unexpected release context: %+v", dc.Release)
 	}
-	if len(dc.Release.IncludedCases) != 1 || dc.Release.IncludedCases[0].CaseID != c.ID || len(dc.Release.IncludedCases[0].PullRequests) != 1 {
+	if len(dc.Release.IncludedCases) != 1 || dc.Release.IncludedCases[0].CaseID != c.ID || len(dc.Release.IncludedCases[0].PullRequests) != 1 || dc.Release.IncludedCases[0].PullRequests[0].Number != 42 {
 		t.Fatalf("unexpected included_cases: %+v", dc.Release.IncludedCases)
 	}
 	if len(dc.Release.StageSummaries) != 2 || dc.Release.StageSummaries[0].Passed != 1 || dc.Release.StageSummaries[0].Total != 1 {

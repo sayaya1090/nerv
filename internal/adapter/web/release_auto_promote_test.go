@@ -130,12 +130,12 @@ func TestReleaseAutoPromote_ManualStagingDeployAndTestingMilestoneIssueProdAppro
 
 	countDeployApprove := func(relID string) []caseflow.DecisionItem {
 		t.Helper()
-		c, err := svc.LoadCase(ctx, "CASE-REL-301")
+		globalDecs, err := svc.GlobalDecisions(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
 		var out []caseflow.DecisionItem
-		for _, d := range c.Decisions {
+		for _, d := range globalDecs {
 			if d.Kind == caseflow.KindDeployApprove && d.RefID == relID {
 				out = append(out, d)
 			}
