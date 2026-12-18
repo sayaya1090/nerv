@@ -687,7 +687,9 @@ func (b *todoLineBuffer) feed(chunk string) []string {
 
 // applyCompactionChunkState updates ActiveRunInfo.Compacting and CompactionNote from normalized
 // `[compaction:start]` / `[compaction:done]` stream lines and clears Compacting once normal output resumes.
-func applyCompactionChunkState(info *ActiveRunInfo, chunk string) {
+// It returns true if at least one `[compaction:done]` line was observed in chunk.
+func applyCompactionChunkState(info *ActiveRunInfo, chunk string) bool {
+	compactionDone := false
 	for _, rawLine := range strings.Split(chunk, "\n") {
 		line := strings.TrimSpace(rawLine)
 		if line == "" {
@@ -700,12 +702,14 @@ func applyCompactionChunkState(info *ActiveRunInfo, chunk string) {
 		case strings.HasPrefix(line, "[compaction:done]"):
 			info.Compacting = false
 			info.CompactionNote = strings.TrimSpace(strings.TrimPrefix(line, "[compaction:done]"))
+			compactionDone = true
 		default:
 			if info.Compacting {
 				info.Compacting = false
 			}
 		}
 	}
+	return compactionDone
 }
 
 // mergeCompactionProgressOutput replaces the trailing `[compaction:start]` line in-place when
@@ -745,6 +749,7 @@ func (s *Service) UpdateActiveRunOutput(runID, chunk string) {
 	var updatedInfo ActiveRunInfo
 	var runFile string
 	writeNow := false
+	compactionDone := false
 	now := time.Now()
 
 	s.activeRunsMu.Lock()
@@ -753,7 +758,7 @@ func (s *Service) UpdateActiveRunOutput(runID, chunk string) {
 		if ent.info.CaseID != "" && ent.info.Mode != "peer" {
 			records = ent.todoLines.feed(chunk)
 		}
-		applyCompactionChunkState(&ent.info, chunk)
+		compactionDone = applyCompactionChunkState(&ent.info, chunk)
 		combined := zone.RedactSecrets(mergeCompactionProgressOutput(ent.info.LatestOutput, chunk), secrets...)
 		ent.info.LatestOutput = trimUTF8TailOnLineBoundary(combined, maxLiveRunOutputBytes)
 		if hl := extractLastNonEmptyLine(ent.info.LatestOutput, maxAgentOutputHeadlineRunes); hl != "" {
@@ -794,6 +799,9 @@ func (s *Service) UpdateActiveRunOutput(runID, chunk string) {
 	if ok && writeNow && runFile != "" {
 		s.persistActiveRunIfLive(runID, runFile)
 	}
+	if ok && compactionDone {
+		s.InvalidateSeatInstructionsMarker(updatedInfo.Zone, updatedInfo.SeatID, updatedInfo.Delegate, updatedInfo.SessionID)
+	}
 	for _, record := range records {
 		s.maybeExtractAndSaveCaseSteps(runID, updatedInfo.CaseID, updatedInfo.Zone, updatedInfo.TaskID, updatedInfo.SeatID, updatedInfo.SessionID, zone.RedactSecrets(record, secrets...))
 	}
@@ -810,6 +818,8 @@ func (s *Service) UpdateActiveRunUsage(runID string, tokensUsed int, cache *port
 	}
 	var updatedZone zone.Zone
 	var runFile string
+	var compactedInfo ActiveRunInfo
+	compactionDone := false
 	changed := false
 	writeNow := false
 	now := time.Now()
@@ -836,6 +846,8 @@ func (s *Service) UpdateActiveRunUsage(runID string, tokensUsed int, cache *port
 					ent.info.CompactionNote = note
 					line := "[compaction:done] " + note + "\n"
 					ent.info.LatestOutput = trimUTF8TailOnLineBoundary(ent.info.LatestOutput+line, maxLiveRunOutputBytes)
+					compactionDone = true
+					compactedInfo = ent.info
 				}
 				ent.info.CacheUsage = &c
 				changed = true
@@ -877,6 +889,9 @@ func (s *Service) UpdateActiveRunUsage(runID string, tokensUsed int, cache *port
 	s.activeRunsMu.Unlock()
 	if changed && writeNow && runFile != "" {
 		s.persistActiveRunIfLive(runID, runFile)
+	}
+	if compactionDone {
+		s.InvalidateSeatInstructionsMarker(compactedInfo.Zone, compactedInfo.SeatID, compactedInfo.Delegate, compactedInfo.SessionID)
 	}
 	if changed {
 		s.notifyRuntimeChange(updatedZone)
