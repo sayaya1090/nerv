@@ -221,7 +221,8 @@ func TestWorkspaceSeatsAgentsAndUsageScoping(t *testing.T) {
 	}
 	call(adminTok, "POST", "/api/seats/ws-a-new/switch", `{"zone":"secure","new_repo_id":"repo-b"}`, 403)
 	call(adminTok, "POST", "/api/seats/ws-a-new/switch", `{"zone":"secure","new_folder":"`+repoB+`"}`, 403)
-	call(adminTok, "POST", "/api/seats/ws-a-new/switch", `{"zone":"secure","new_folder":""}`, 403)
+	call(adminTok, "POST", "/api/seats/ws-a-new/switch", `{"zone":"secure","new_folder":"","new_instructions":"keep repo with empty folder"}`, 200)
+	call(adminTok, "POST", "/api/seats/ws-a-new/switch", `{"zone":"secure","new_repo_id":"","new_folder":"","new_instructions":"default repo with empty folder"}`, 200)
 	call(adminTok, "POST", "/api/seats/ws-a-new/switch", `{"zone":"secure","new_repo_id":"repo-a","new_folder":"","new_instructions":"updated by ws admin"}`, 200)
 	call(adminTok, "POST", "/api/seats/exclusive-b/switch", `{"zone":"secure","new_instructions":"cross-ws"}`, 404)
 
