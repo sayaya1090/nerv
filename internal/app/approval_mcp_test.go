@@ -128,7 +128,7 @@ func TestApprovalMCPTools_ReleaseDeployWaiveAndDeclassify(t *testing.T) {
 		t.Fatalf("nerv_release_request_deploy: handled=%v err=%v", handled, err)
 	}
 	depMap := resDeploy.(map[string]any)
-	if depMap["requested"] != true || depMap["case_id"] != "CASE-NERV" || depMap["inbox_path"] != "/inbox" {
+	if depMap["requested"] != true || depMap["release_id"] != "REL-NERV" || depMap["inbox_path"] != "/inbox" {
 		t.Fatalf("unexpected deploy response: %+v", depMap)
 	}
 
@@ -150,24 +150,36 @@ func TestApprovalMCPTools_ReleaseDeployWaiveAndDeclassify(t *testing.T) {
 		t.Fatalf("unexpected declassify response: %+v", declMap)
 	}
 
-	// Verify all 3 decision cards were persisted on CASE-NERV.
+	// Verify declassify is persisted on CASE-NERV while release-scoped deploy_approve and milestone_waive
+	// are persisted independently on the secure global ledger (CaseID == "").
 	reloaded, err := svc.LoadCase(ctx, cNerv.ID)
 	if err != nil {
 		t.Fatalf("LoadCase: %v", err)
 	}
+	globalDecs, err := svc.GlobalDecisions(ctx)
+	if err != nil {
+		t.Fatalf("GlobalDecisions: %v", err)
+	}
 	var hasDeploy, hasWaive, hasDeclass bool
-	for _, d := range reloaded.Decisions {
+	for _, d := range globalDecs {
 		switch d.Kind {
 		case caseflow.KindDeployApprove:
-			hasDeploy = true
+			if d.RefID == "REL-NERV" && d.CaseID == "" {
+				hasDeploy = true
+			}
 		case caseflow.KindMilestoneWaive:
-			hasWaive = true
-		case caseflow.KindDeclassify:
+			if d.RefID == "REL-NERV:ms-1" && d.CaseID == "" {
+				hasWaive = true
+			}
+		}
+	}
+	for _, d := range reloaded.Decisions {
+		if d.Kind == caseflow.KindDeclassify {
 			hasDeclass = true
 		}
 	}
 	if !hasDeploy || !hasWaive || !hasDeclass {
-		t.Fatalf("expected all 3 decision kinds on CASE-NERV: deploy=%v waive=%v declass=%v", hasDeploy, hasWaive, hasDeclass)
+		t.Fatalf("expected all 3 decision kinds (global deploy=%v waive=%v, case declass=%v)", hasDeploy, hasWaive, hasDeclass)
 	}
 }
 

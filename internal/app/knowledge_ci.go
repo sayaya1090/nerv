@@ -880,14 +880,21 @@ func (s *Service) AttachConfluenceDoc(ctx context.Context, caseID, decisionID, c
 }
 
 func (s *Service) recordDocReference(ctx context.Context, c *caseflow.Case, decisionID string, snap delivery.DocSnapshot) (delivery.DocReference, error) {
+	var targetDec caseflow.DecisionItem
 	if decisionID != "" {
 		dec, exists := c.Decisions[decisionID]
+		if !exists {
+			if globalDecs, gErr := s.GlobalDecisions(ctx); gErr == nil {
+				dec, exists = globalDecs[decisionID]
+			}
+		}
 		if !exists {
 			return delivery.DocReference{}, fmt.Errorf("decision %q not found on case %q", decisionID, c.ID)
 		}
 		if dec.Resolved {
 			return delivery.DocReference{}, fmt.Errorf("%w: %s on case %s", ErrDecisionAlreadyResolved, decisionID, c.ID)
 		}
+		targetDec = dec
 	}
 
 	// Determine whether this document attachment occurs AFTER a decision on `c` has already been resolved
@@ -899,6 +906,20 @@ func (s *Service) recordDocReference(ctx context.Context, c *caseflow.Case, deci
 			if d.Resolved {
 				postDecision = true
 				break
+			}
+		}
+		if !postDecision {
+			if globalDecs, gErr := s.GlobalDecisions(ctx); gErr == nil && len(globalDecs) > 0 {
+				if priorRefs, rErr := s.ListCaseDocReferences(ctx, c.ID, zone.Secure, false); rErr == nil {
+					for _, pr := range priorRefs {
+						if pr.DecisionID != "" {
+							if gd, ok := globalDecs[pr.DecisionID]; ok && gd.Resolved {
+								postDecision = true
+								break
+							}
+						}
+					}
+				}
 			}
 		}
 		if c.State == caseflow.Closed || c.State == caseflow.Verified {
@@ -931,7 +952,7 @@ func (s *Service) recordDocReference(ctx context.Context, c *caseflow.Case, deci
 	}
 	evZone := c.Zone
 	if decisionID != "" {
-		decZone := c.Decisions[decisionID].Zone
+		decZone := targetDec.Zone
 		if decZone == "" {
 			decZone = zone.Secure
 		}
@@ -982,6 +1003,22 @@ func (s *Service) CaseDocReferencesFromLoaded(ctx context.Context, c *caseflow.C
 	// while NEVER overwriting any attachment belonging to an already-resolved decision!
 	unresolvedLatestKey := make(map[string]string)
 
+	var globalDecs map[string]caseflow.DecisionItem
+	globalLoaded := false
+	lookupDec := func(decID string) (caseflow.DecisionItem, bool) {
+		if dec, ok := c.Decisions[decID]; ok {
+			return dec, true
+		}
+		if !globalLoaded {
+			globalLoaded = true
+			if gd, gErr := s.GlobalDecisions(ctx); gErr == nil {
+				globalDecs = gd
+			}
+		}
+		dec, ok := globalDecs[decID]
+		return dec, ok
+	}
+
 	for _, ev := range evs {
 		if ev.Type != ledger.DocReferenced {
 			continue
@@ -994,7 +1031,7 @@ func (s *Service) CaseDocReferencesFromLoaded(ctx context.Context, c *caseflow.C
 			continue
 		}
 		if readerZone == zone.Open && ref.DecisionID != "" {
-			if dec, ok := c.Decisions[ref.DecisionID]; !ok || dec.Zone != zone.Open {
+			if dec, ok := lookupDec(ref.DecisionID); !ok || dec.Zone != zone.Open {
 				continue
 			}
 		}
@@ -1005,7 +1042,7 @@ func (s *Service) CaseDocReferencesFromLoaded(ctx context.Context, c *caseflow.C
 		docKey := fmt.Sprintf("%s|%s|%s|%s|%v", ref.DecisionID, ref.Provider, ref.SourceName, ref.DocID, ref.PostDecision)
 		canSupersede := false
 		if ref.DecisionID != "" {
-			if dec, ok := c.Decisions[ref.DecisionID]; ok && !dec.Resolved {
+			if dec, ok := lookupDec(ref.DecisionID); ok && !dec.Resolved {
 				canSupersede = true
 			}
 		} else if !ref.PostDecision && c.State != caseflow.Closed && c.State != caseflow.Verified {
@@ -1036,7 +1073,7 @@ func (s *Service) CaseDocReferencesFromLoaded(ctx context.Context, c *caseflow.C
 	out := make([]delivery.DocReference, 0, len(order))
 	for _, id := range order {
 		ref := byRef[id]
-		if checkLiveDrift && s.shouldCheckDocDrift(c, ref) {
+		if checkLiveDrift && s.shouldCheckDocDriftWithLookup(c, ref, lookupDec) {
 			s.populateLiveDocDrift(ctx, &ref, c.Zone, readerZone)
 		}
 		out = append(out, ref)
@@ -1045,11 +1082,18 @@ func (s *Service) CaseDocReferencesFromLoaded(ctx context.Context, c *caseflow.C
 }
 
 func (s *Service) shouldCheckDocDrift(c *caseflow.Case, ref delivery.DocReference) bool {
+	return s.shouldCheckDocDriftWithLookup(c, ref, func(decID string) (caseflow.DecisionItem, bool) {
+		dec, ok := c.Decisions[decID]
+		return dec, ok
+	})
+}
+
+func (s *Service) shouldCheckDocDriftWithLookup(c *caseflow.Case, ref delivery.DocReference, lookupDec func(string) (caseflow.DecisionItem, bool)) bool {
 	if ref.PostDecision {
 		return false
 	}
 	if ref.DecisionID != "" {
-		dec, exists := c.Decisions[ref.DecisionID]
+		dec, exists := lookupDec(ref.DecisionID)
 		return exists && !dec.Resolved
 	}
 	return c.State != caseflow.Closed && c.State != caseflow.Verified
