@@ -1945,7 +1945,9 @@ public class Seats implements EntryPoint {
         advGrid.className = "form-grid";
 
         final boolean isSecureSeat = "secure".equals(seatZone);
-        final boolean[] switchRepoMode = new boolean[]{curFolder == null || curFolder.trim().isEmpty()};
+        final boolean allowHostFolder = Host.canManage() && str(payload, "workspace_id").isEmpty();
+        final boolean hadFolder = curFolder != null && !curFolder.trim().isEmpty();
+        final boolean[] switchRepoMode = new boolean[]{!allowHostFolder || !hadFolder};
         final HTMLElement repoSelect;
         final HTMLElement folderInput;
         final HTMLElement startDirInput;
@@ -1965,6 +1967,9 @@ public class Seats implements EntryPoint {
             HTMLElement swFolderChip = add(swModeChips, "md-filter-chip", "");
             swFolderChip.setAttribute("label", Labels.t("seats.locationModeFolder", "일반 로컬 폴더"));
             swFolderChip.setAttribute("data-location-mode", "folder");
+            if (!allowHostFolder) {
+                swFolderChip.setAttribute("hidden", "");
+            }
 
             HTMLElement swModeHint = add(swLocSection, "div", "");
             swModeHint.className = "seat-location-mode-hint";
@@ -2050,7 +2055,7 @@ public class Seats implements EntryPoint {
         act.className = "form-actions";
         HTMLElement swBtn = actionWithIcon(act, Labels.t("seats.s029", "편집 내용 저장"), () -> {
             String nextStartDir = isSecureSeat ? (switchRepoMode[0] && startDirInput != null ? fieldValue(startDirInput) : "") : null;
-            String nextFolder = isSecureSeat ? (!switchRepoMode[0] && folderInput != null ? fieldValue(folderInput) : "") : null;
+            String nextFolder = isSecureSeat ? (!switchRepoMode[0] && folderInput != null ? fieldValue(folderInput) : (hadFolder ? "" : null)) : null;
             String nextRepo = isSecureSeat ? (switchRepoMode[0] && repoSelect != null ? fieldValue(repoSelect) : "") : null;
             Host.switchSeat(seatId, seatZone, fieldValue(delSelect), "", modPicker.selectedModelValue(), fieldValue(rsnInput), fieldValue(instInput), fieldValue(respInput), nextStartDir, nextFolder, fieldValue(idInput), fieldValue(archSelect), nextRepo, fieldValue(nsInput));
         }, true, Icons.CHECK, false);

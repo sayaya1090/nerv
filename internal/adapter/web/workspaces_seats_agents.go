@@ -357,19 +357,32 @@ func (s *Server) serveWorkspaceSeatActions(w http.ResponseWriter, r *http.Reques
 			NewFolder *string `json:"new_folder,omitempty"`
 		}
 		if len(bytes.TrimSpace(rawBody)) > 0 && json.Unmarshal(rawBody, &peek) == nil {
-			if peek.NewFolder != nil {
-				cleanFolder := strings.TrimSpace(*peek.NewFolder)
-				hasRepo := peek.NewRepoID != nil && strings.TrimSpace(*peek.NewRepoID) != ""
-				if cleanFolder != "" || !hasRepo {
-					writeJSONError(w, http.StatusForbidden, "workspace administrators must bind seats to workspace repositories rather than host folders")
-					return true
-				}
-			}
 			if peek.NewRepoID != nil {
 				cleanRepo := strings.TrimSpace(*peek.NewRepoID)
 				if cleanRepo != "" && !slices.Contains(ws.Repositories, cleanRepo) {
 					writeJSONError(w, http.StatusForbidden, "repository outside workspace")
 					return true
+				}
+			}
+			if peek.NewFolder != nil {
+				cleanFolder := strings.TrimSpace(*peek.NewFolder)
+				if cleanFolder != "" {
+					writeJSONError(w, http.StatusForbidden, "workspace administrators must bind seats to workspace repositories rather than host folders")
+					return true
+				}
+				// Empty new_folder ("") means "not using a host folder" (or clearing one).
+				// Only reject if the seat was previously bound to a host folder and no workspace repo is supplied.
+				seats, sErr := s.svc.ListSeats(r.Context(), zone.Secure)
+				curSeat := seats[seatID]
+				if sErr == nil && strings.TrimSpace(curSeat.Folder) != "" {
+					effRepo := strings.TrimSpace(curSeat.RepoID)
+					if peek.NewRepoID != nil {
+						effRepo = strings.TrimSpace(*peek.NewRepoID)
+					}
+					if effRepo == "" || !slices.Contains(ws.Repositories, effRepo) {
+						writeJSONError(w, http.StatusForbidden, "workspace administrators must bind seats to workspace repositories rather than host folders")
+						return true
+					}
 				}
 			}
 		}
