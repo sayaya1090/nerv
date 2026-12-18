@@ -525,6 +525,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/seats/{seatID}/cancel", s.handleCancelSeatRun)
 	s.mux.HandleFunc("POST /api/seats/{seatID}/switch", s.handleSwitchSeat)
 	s.mux.HandleFunc("POST /api/seats/{seatID}/dream", s.handleDreamSeat)
+	s.mux.HandleFunc("POST /api/seats/{seatID}/restart", s.handleRestartSeat)
 	s.mux.HandleFunc("DELETE /api/seats/{seatID}/dossier/{entryID}", s.handlePruneDossier)
 	s.mux.HandleFunc("GET /api/projects", s.handleListProjects)
 	s.mux.HandleFunc("POST /api/projects", s.handleUpsertProject)

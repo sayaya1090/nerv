@@ -1403,21 +1403,32 @@ func safeSessionHomeSegment(raw string) string {
 	return clean
 }
 
-func (s *Service) resolveSeatSessionHome(st archetype.Seat, sessionID string) string {
+func (s *Service) resolveSeatSessionHomeDir(st archetype.Seat) string {
 	if strings.TrimSpace(s.stateRoot) == "" || !st.Zone.Valid() {
 		return ""
 	}
 	sSeat := safeSessionHomeSegment(st.SeatID)
-	sSess := safeSessionHomeSegment(sessionID)
 	sHarn := safeSessionHomeSegment(strings.ToLower(strings.TrimSpace(st.Delegate)))
-	if sSeat == "" || sSess == "" || sHarn == "" {
+	if sSeat == "" || sHarn == "" {
 		return ""
 	}
 	absState := canonicalRepoPath(s.stateRoot)
 	if absState == "" {
 		return ""
 	}
-	return filepath.Join(absState, "session-homes", string(st.Zone), sHarn+"-"+sSeat, sSess)
+	return filepath.Join(absState, "session-homes", string(st.Zone), sHarn+"-"+sSeat)
+}
+
+func (s *Service) resolveSeatSessionHome(st archetype.Seat, sessionID string) string {
+	base := s.resolveSeatSessionHomeDir(st)
+	if base == "" {
+		return ""
+	}
+	sSess := safeSessionHomeSegment(sessionID)
+	if sSess == "" {
+		return ""
+	}
+	return filepath.Join(base, sSess)
 }
 
 func writeAtomicFileCopy(srcPath, dstPath string, perm os.FileMode) error {

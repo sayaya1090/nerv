@@ -299,6 +299,31 @@ func (s *Server) serveWorkspaceSeatActions(w http.ResponseWriter, r *http.Reques
 		s.mux.ServeHTTP(w, r)
 		return true
 
+	case "POST /api/seats/{seatID}/restart":
+		if !wc.canOperate() || !wc.isSecure() {
+			writeJSONError(w, http.StatusForbidden, "workspace operator or admin in secure zone required")
+			return true
+		}
+		seatID, ok := parseSeatPathSegment(r.URL.EscapedPath(), 0)
+		if !ok {
+			writeJSONError(w, http.StatusBadRequest, "missing seatID")
+			return true
+		}
+		ws, ok := s.requireWorkspace(w, wc.current.ID, "workspace not found")
+		if !ok {
+			return true
+		}
+		if !slices.Contains(ws.Seats, seatID) {
+			writeJSONError(w, http.StatusNotFound, "agent outside workspace")
+			return true
+		}
+		if s.isSeatSharedAcrossWorkspaces(ws.ID, seatID) {
+			writeJSONError(w, http.StatusConflict, "다른 워크스페이스와 공유 중인 에이전트는 재부팅할 수 없습니다 (shared seat cannot be restarted from workspace)")
+			return true
+		}
+		s.mux.ServeHTTP(w, r)
+		return true
+
 	case "POST /api/seats/{seatID}/switch":
 		if !wc.isAdmin() || !wc.isSecure() {
 			writeJSONError(w, http.StatusForbidden, "workspace administrator in secure zone required")
