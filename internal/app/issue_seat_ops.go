@@ -1980,6 +1980,7 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 						Zone:           st.Zone,
 						Mode:           "consult",
 						RequestSummary: compactOneLineTitle(q, 140),
+						Question:       s.redactObservabilityText(q),
 					})
 					defer finishRun()
 					recordToolLine := func(line string) {
@@ -2699,31 +2700,41 @@ func (s *Service) appendSeatInquiryRecord(inq SeatInquiry) error {
 	inq.Answer = s.redactObservabilityText(inq.Answer)
 	inq.Error = s.redactObservabilityText(inq.Error)
 
-	s.inquiryMu.Lock()
-	defer s.inquiryMu.Unlock()
+	var err error
+	func() {
+		s.inquiryMu.Lock()
+		defer s.inquiryMu.Unlock()
 
-	memKey := string(inq.Zone) + "/" + inq.SeatID
-	if s.stateRoot == "" {
-		s.memSeatInquiries[memKey] = append(s.memSeatInquiries[memKey], inq)
-		return nil
-	}
-	p := s.seatInquiryFilePath(inq.Zone, inq.SeatID)
-	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
-		return err
-	}
-	line, err := json.Marshal(inq)
+		memKey := string(inq.Zone) + "/" + inq.SeatID
+		if s.stateRoot == "" {
+			s.memSeatInquiries[memKey] = append(s.memSeatInquiries[memKey], inq)
+			return
+		}
+		p := s.seatInquiryFilePath(inq.Zone, inq.SeatID)
+		if err = os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			return
+		}
+		var line []byte
+		line, err = json.Marshal(inq)
+		if err != nil {
+			return
+		}
+		var f *os.File
+		f, err = os.OpenFile(p, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+		if err != nil {
+			return
+		}
+		defer f.Close()
+		if _, err = f.Write(append(line, '\n')); err != nil {
+			return
+		}
+		err = f.Sync()
+	}()
 	if err != nil {
 		return err
 	}
-	f, err := os.OpenFile(p, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	if _, err := f.Write(append(line, '\n')); err != nil {
-		return err
-	}
-	return f.Sync()
+	s.notifyRuntimeChange(inq.Zone)
+	return nil
 }
 
 func (s *Service) readSeatInquiriesForSeat(z zone.Zone, seatID string) []SeatInquiry {

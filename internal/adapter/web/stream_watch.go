@@ -359,7 +359,7 @@ func watchedDirectory(root, name string, z zone.Zone) bool {
 		return len(parts) == 1
 	case "cases":
 		return len(parts) <= 2
-	case "ledger", "case-steps", "case-outputs", "case-steering":
+	case "ledger", "case-steps", "case-outputs", "case-steering", "seat-inquiries":
 		return len(parts) == 1 || len(parts) == 2 && (parts[1] == "open" || z == zone.Secure && parts[1] == "secure")
 	}
 	return false
@@ -375,7 +375,7 @@ func watchedFile(root, name string, z zone.Zone) bool {
 		return base == "events.jsonl"
 	case "ledger":
 		return base == "global.jsonl"
-	case "case-outputs", "case-steering":
+	case "case-outputs", "case-steering", "seat-inquiries":
 		return strings.HasSuffix(base, ".jsonl")
 	case "case-steps":
 		return strings.HasSuffix(base, ".json")

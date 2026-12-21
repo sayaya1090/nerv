@@ -54,6 +54,7 @@ type ActiveRunInfo struct {
 	StartedAt       string                 `json:"started_at"`
 	UpdatedAt       string                 `json:"updated_at,omitempty"`
 	RequestSummary  string                 `json:"request_summary,omitempty"`
+	Question        string                 `json:"question,omitempty"`
 	RequestPrompt   string                 `json:"request_prompt,omitempty"`
 	OutputHeadline  string                 `json:"output_headline,omitempty"`
 	LatestOutput    string                 `json:"latest_output,omitempty"`
@@ -288,6 +289,22 @@ func (s *Service) RuntimeHistoryFingerprint(ctx context.Context, readerZone zone
 				fmt.Fprintf(&b, "step:%s:%s:%s:%s\n", k, stp.StepID, stp.Status, stp.Title)
 			}
 		}
+		inqKeys := make([]string, 0, len(s.memSeatInquiries))
+		for k := range s.memSeatInquiries {
+			if readerZone == zone.Open && !strings.HasPrefix(k, "open/") {
+				continue
+			}
+			inqKeys = append(inqKeys, k)
+		}
+		slices.Sort(inqKeys)
+		for _, k := range inqKeys {
+			list := s.memSeatInquiries[k]
+			lastID := ""
+			if len(list) > 0 {
+				lastID = list[len(list)-1].InquiryID
+			}
+			fmt.Fprintf(&b, "inquiry:%s:%d:%s\n", k, len(list), lastID)
+		}
 		s.inquiryMu.Unlock()
 	} else {
 		zonesToScan := []zone.Zone{zone.Open}
@@ -316,6 +333,15 @@ func (s *Service) RuntimeHistoryFingerprint(ctx context.Context, readerZone zone
 					if info, err := entry.Info(); err == nil {
 						fmt.Fprintf(&b, "%s:%s/%s:%d:%d\n", tree, z, entry.Name(), info.Size(), info.ModTime().UnixNano())
 					}
+				}
+			}
+			inqEntries, _ := os.ReadDir(filepath.Join(s.stateRoot, "seat-inquiries", string(z)))
+			for _, entry := range inqEntries {
+				if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".jsonl") {
+					continue
+				}
+				if info, err := entry.Info(); err == nil {
+					fmt.Fprintf(&b, "seat-inquiries:%s/%s:%d:%d\n", z, entry.Name(), info.Size(), info.ModTime().UnixNano())
 				}
 			}
 		}

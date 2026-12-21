@@ -6,6 +6,7 @@
   let dockPrivateSession = "";
   let dockPrivateSelected = false;
   let dockCaseBindings = new Map();
+  const dockUnknownTailRefreshedIds = new Set();
   let dockUnreadBySeat = Object.create(null);
   let dockOpen = false;
   let dockFocused = null;
@@ -64,9 +65,13 @@
           (inq.request_id && m.requestId === inq.request_id) ||
           (!isMidTurnReply && inq.run_id && m.liveRunId === inq.run_id);
         const user = thread.find(m => m.role === "user" && matches(m));
-        if (user && inq.steering_status && user.steeringStatus !== inq.steering_status) {
-          user.steeringStatus = inq.steering_status;
-          replaceDockMessage(id, user);
+        if (user) {
+          if (!user.inquiryId) user.inquiryId = inq.inquiry_id;
+          if (user.liveRunId && inq.run_id && user.liveRunId === inq.run_id) user.liveRunId = "";
+          if (inq.steering_status && user.steeringStatus !== inq.steering_status) {
+            user.steeringStatus = inq.steering_status;
+            replaceDockMessage(id, user);
+          }
         }
         const audience = dockPrivateSession && !inq.case_id ? (inq.session_id === dockPrivateSession ? t("dock.privateMode","개인 대화") : t("dock.shared","워크스페이스 대화")) : "";
         const question = inq.case_id ? {text:inq.question} : parseStoredDockQuestion(inq.question);
@@ -239,11 +244,26 @@
   }
 
   function applyDockLiveTails(tails) {
+    const trackedLiveIds = new Set();
+    const completedIds = new Set();
     for (const [id, thread] of Object.entries(dockMessagesBySeat)) {
       for (const msg of thread) {
-        const tail = msg.pending && tails.get(msg.liveRunId);
+        if (msg.completedRunId) completedIds.add(msg.completedRunId);
+        if (!msg.pending || !msg.liveRunId) continue;
+        trackedLiveIds.add(msg.liveRunId);
+        const tail = tails.get(msg.liveRunId);
         if (tail) updateLiveDockMessage(id, msg, tail);
       }
+    }
+    let needsRefresh = false;
+    for (const [runId] of tails.entries()) {
+      if (!runId || trackedLiveIds.has(runId) || completedIds.has(runId) || dockUnknownTailRefreshedIds.has(runId)) continue;
+      if (dockUnknownTailRefreshedIds.size > 200) dockUnknownTailRefreshedIds.clear();
+      dockUnknownTailRefreshedIds.add(runId);
+      needsRefresh = true;
+    }
+    if (needsRefresh && typeof queueDockLiveRefresh === "function") {
+      queueDockLiveRefresh();
     }
   }
 
@@ -256,7 +276,7 @@
       const thread = getDockMessages(id);
       for (let i = thread.length - 1; i >= 0; i--) {
         const msg = thread[i];
-        if (msg.liveRunId && !msg.requestId && !activeIds.has(msg.liveRunId)) {
+        if (msg.role === "assistant" && msg.pending && msg.liveRunId && !msg.requestId && !activeIds.has(msg.liveRunId)) {
           msg._el?.remove();
           thread.splice(i, 1);
         }
@@ -269,6 +289,33 @@
         let msg = thread.find(m => m.role === "assistant" &&
           (m.liveRunId === run.run_id || m.completedRunId === run.run_id || (run.request_id && m.requestId === run.request_id)));
         if (msg && !msg.pending) continue;
+        const rawQuestion = String(run.question || "").trim();
+        if (rawQuestion) {
+          const hasUser = thread.some(m => m.role === "user" &&
+            (m.liveRunId === run.run_id || (run.request_id && m.requestId === run.request_id)));
+          if (!hasUser) {
+            const audience = dockPrivateSession && !run.case_id
+              ? (run.session_id === dockPrivateSession ? t("dock.privateMode", "개인 대화") : t("dock.shared", "워크스페이스 대화"))
+              : "";
+            const parsed = run.case_id ? {text: rawQuestion, contextLabel: ""} : parseStoredDockQuestion(rawQuestion);
+            if (parsed.text) {
+              const userMsg = {
+                role: "user",
+                requestId: run.request_id || "",
+                liveRunId: run.run_id,
+                text: parsed.text,
+                contextLabel: [audience, parsed.contextLabel || run.case_id].filter(Boolean).join(" · ")
+              };
+              if (msg) {
+                thread.splice(thread.indexOf(msg), 0, userMsg);
+                appendDockMessage(id, userMsg, msg);
+              } else {
+                thread.push(userMsg);
+                appendDockMessage(id, userMsg);
+              }
+            }
+          }
+        }
         const fresh = !msg;
         if (fresh) {
           msg = {role:"assistant", seatLabel:seat.display_name || seat.name || id, pending:true};
@@ -636,6 +683,7 @@
     dockSessionBySeat = Object.create(null);
     dockPrivateSession = "";
     dockCaseBindings.clear();
+    dockUnknownTailRefreshedIds.clear();
     dockUnreadBySeat = Object.create(null);
     dockFocused = null;
     dockLastChange = null;
