@@ -10,6 +10,7 @@
   "dock.stopping": "Stopping…",
   "dock.stopped": "Execution was stopped by the user.",
   "dock.interrupted": "Response was interrupted by a server restart or connection drop. Please try again.",
+  "dock.reconnecting": "Connection temporarily lost. Execution continues on the server and will automatically recover once reconnected…",
   "dock.interruptedBadge": "Disconnected",
   "dock.loadFailed": "Could not load agent response.",
   "dock.cancelledBadge": "Stopped",

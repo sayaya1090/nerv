@@ -4106,6 +4106,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         Object.assign(msg, {
           seatLabel:s.display_name || s.name || id, inquiryId:inq.inquiry_id, status:inq.status,
           text:inq.error || inq.answer, preview:inq.error || inq.answer, pending:false, liveRunId:"",
+          _reconnecting:false, _reconnectMisses:0,
           caseId:inq.case_id, outputId:inq.output_id, completedRunId:inq.run_id, thinking:inq.thinking || msg.thinking || "",
           toolCalls:inq.tool_calls || msg.toolCalls || [],
           streamBlocks:Array.isArray(inq.stream_blocks) && inq.stream_blocks.length > 0 ? inq.stream_blocks : null,
@@ -4674,6 +4675,60 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     titleEl.textContent = selected ? formatNamedId(selected.name, selected.seat_id) : t("shell.dock.title", "에이전트 대화");
   }
 
+  let dockRecoveryTimer = 0;
+  function hasReconnectingDockMessages() {
+    for (const s of dockSeats) {
+      const thread = dockMessagesBySeat[s.seat_id];
+      if (Array.isArray(thread) && thread.some(m => m && m.role === "assistant" && m.pending && m._reconnecting)) {
+        return true;
+      }
+    }
+    return false;
+  }
+  function scheduleDockRecoverySync(expectedEpoch, delayMs = 2000) {
+    if (!zone || dockRecoveryTimer) return;
+    dockRecoveryTimer = setTimeout(() => {
+      dockRecoveryTimer = 0;
+      if (expectedEpoch !== epoch || !zone || !hasReconnectingDockMessages()) return;
+      refreshDockSeats({incremental: true});
+    }, delayMs);
+  }
+  function reconcileReconnectingDockMessages(activeRuns) {
+    const activeRunIds = new Set((activeRuns || []).map(r => r && r.run_id).filter(Boolean));
+    const activeReqIds = new Set((activeRuns || []).map(r => r && r.request_id).filter(Boolean));
+    let stillWaiting = false;
+    for (const s of dockSeats) {
+      const id = s.seat_id;
+      const thread = dockMessagesBySeat[id];
+      if (!Array.isArray(thread)) continue;
+      for (const m of thread) {
+        if (!m || m.role !== "assistant" || !m.pending || !m._reconnecting) continue;
+        const stillRunning = (m.liveRunId && activeRunIds.has(m.liveRunId)) ||
+          (m.requestId && activeReqIds.has(m.requestId));
+        if (stillRunning) {
+          m._reconnecting = false;
+          m._reconnectMisses = 0;
+          if (m.status === "reconnecting") m.status = "";
+          replaceDockMessage(id, m);
+          continue;
+        }
+        m._reconnectMisses = (m._reconnectMisses || 0) + 1;
+        if (m._reconnectMisses >= 2) {
+          m._reconnecting = false;
+          m.liveRunId = "";
+          m.pending = false;
+          m.status = "interrupted";
+          m.error = false;
+          m.text = t("dock.interrupted", "서버 재시작 또는 연결 끊김으로 응답이 중단되었습니다. 다시 시도해 주세요.");
+          replaceDockMessage(id, m);
+        } else {
+          stillWaiting = true;
+        }
+      }
+    }
+    if (stillWaiting) scheduleDockRecoverySync(epoch, 1500);
+  }
+
   async function refreshDockSeats({incremental = false} = {}) {
     const sel = $("dock-seat");
     if (!sel || !zone || (!canOperate && !manager)) return;
@@ -4740,6 +4795,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       }
       hydrateDockSeatHistory(data?.inquiries, prefSessions, incremental);
       syncDockLiveRuns(data?.active_runs, prefSessions);
+      reconcileReconnectingDockMessages(data?.active_runs || []);
       renderDockOtherWorkspaceBanner(data?.other_workspace_runs || []);
       syncDockDestination();
       applyDockLiveTails(dockSnapshotTails);
@@ -4749,6 +4805,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       if (autoOpenDock) setDockOpen(true);
     } catch {
       if (current === epoch && !incremental) dockSeats = [];
+      if (current === epoch && hasReconnectingDockMessages()) scheduleDockRecoverySync(current, 2500);
     } finally {
       if (current === epoch) {
         dockFetchEpoch = null;
@@ -6839,6 +6896,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       return {
         status: "cancelled",
         error: false,
+        recoverable: false,
         text: t("dock.stopped", "사용자에 의해 실행이 중단되었습니다.")
       };
     }
@@ -6847,12 +6905,14 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       return {
         status: "interrupted",
         error: false,
+        recoverable: true,
         text: t("dock.interrupted", "서버 재시작 또는 연결 끊김으로 응답이 중단되었습니다. 다시 시도해 주세요.")
       };
     }
     return {
       status: "",
       error: true,
+      recoverable: false,
       text: msg || t("dock.loadFailed", "에이전트 응답을 불러오지 못했습니다.")
     };
   }
@@ -7974,9 +8034,21 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           if (currentEpoch !== epoch || !pendingMsg.pending) return;
           pendingMsg._abortController = null;
           pendingMsg._stopping = false;
+          const classified = classifyDockAskFailure(err, Boolean(pendingMsg._stoppedByUser));
+          if (classified.recoverable) {
+            pendingMsg._reconnecting = true;
+            pendingMsg._reconnectMisses = 0;
+            pendingMsg.status = "reconnecting";
+            pendingMsg.error = false;
+            if (!pendingMsg.liveRunId && !pendingMsg.preview) {
+              pendingMsg.text = t("dock.reconnecting", "연결이 일시적으로 끊겼습니다. 서버에서 계속 실행 중이며 재연결되면 응답을 자동으로 복구합니다…");
+            }
+            replaceDockMessage(targetSeatId, pendingMsg);
+            scheduleDockRecoverySync(currentEpoch, 2000);
+            return;
+          }
           pendingMsg.liveRunId = "";
           pendingMsg.pending = false;
-          const classified = classifyDockAskFailure(err, Boolean(pendingMsg._stoppedByUser));
           pendingMsg.status = classified.status;
           pendingMsg.error = classified.error;
           pendingMsg.text = classified.text;
@@ -8090,6 +8162,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     $("confirm").addEventListener("cancel", e => { if (submitting) e.preventDefault(); });
     $("confirm").addEventListener("close",()=>{pending=null;});
     $("apply").onclick=submitDecision;
+    window.addEventListener("online", () => {
+      if ((token || externalLogin) && zone && hasReconnectingDockMessages()) {
+        queueDockLiveRefresh(100);
+      }
+    });
     window.addEventListener("popstate",()=>{
       if (!(token || externalLogin)) return;
       const nextWS = urlWorkspaceID();
