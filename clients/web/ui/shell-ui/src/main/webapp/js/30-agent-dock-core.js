@@ -88,6 +88,7 @@
         Object.assign(msg, {
           seatLabel:s.display_name || s.name || id, inquiryId:inq.inquiry_id, status:inq.status,
           text:inq.error || inq.answer, preview:inq.error || inq.answer, pending:false, liveRunId:"",
+          _reconnecting:false, _reconnectMisses:0,
           caseId:inq.case_id, outputId:inq.output_id, completedRunId:inq.run_id, thinking:inq.thinking || msg.thinking || "",
           toolCalls:inq.tool_calls || msg.toolCalls || [],
           streamBlocks:Array.isArray(inq.stream_blocks) && inq.stream_blocks.length > 0 ? inq.stream_blocks : null,
@@ -656,6 +657,60 @@
     titleEl.textContent = selected ? formatNamedId(selected.name, selected.seat_id) : t("shell.dock.title", "에이전트 대화");
   }
 
+  let dockRecoveryTimer = 0;
+  function hasReconnectingDockMessages() {
+    for (const s of dockSeats) {
+      const thread = dockMessagesBySeat[s.seat_id];
+      if (Array.isArray(thread) && thread.some(m => m && m.role === "assistant" && m.pending && m._reconnecting)) {
+        return true;
+      }
+    }
+    return false;
+  }
+  function scheduleDockRecoverySync(expectedEpoch, delayMs = 2000) {
+    if (!zone || dockRecoveryTimer) return;
+    dockRecoveryTimer = setTimeout(() => {
+      dockRecoveryTimer = 0;
+      if (expectedEpoch !== epoch || !zone || !hasReconnectingDockMessages()) return;
+      refreshDockSeats({incremental: true});
+    }, delayMs);
+  }
+  function reconcileReconnectingDockMessages(activeRuns) {
+    const activeRunIds = new Set((activeRuns || []).map(r => r && r.run_id).filter(Boolean));
+    const activeReqIds = new Set((activeRuns || []).map(r => r && r.request_id).filter(Boolean));
+    let stillWaiting = false;
+    for (const s of dockSeats) {
+      const id = s.seat_id;
+      const thread = dockMessagesBySeat[id];
+      if (!Array.isArray(thread)) continue;
+      for (const m of thread) {
+        if (!m || m.role !== "assistant" || !m.pending || !m._reconnecting) continue;
+        const stillRunning = (m.liveRunId && activeRunIds.has(m.liveRunId)) ||
+          (m.requestId && activeReqIds.has(m.requestId));
+        if (stillRunning) {
+          m._reconnecting = false;
+          m._reconnectMisses = 0;
+          if (m.status === "reconnecting") m.status = "";
+          replaceDockMessage(id, m);
+          continue;
+        }
+        m._reconnectMisses = (m._reconnectMisses || 0) + 1;
+        if (m._reconnectMisses >= 2) {
+          m._reconnecting = false;
+          m.liveRunId = "";
+          m.pending = false;
+          m.status = "interrupted";
+          m.error = false;
+          m.text = t("dock.interrupted", "서버 재시작 또는 연결 끊김으로 응답이 중단되었습니다. 다시 시도해 주세요.");
+          replaceDockMessage(id, m);
+        } else {
+          stillWaiting = true;
+        }
+      }
+    }
+    if (stillWaiting) scheduleDockRecoverySync(epoch, 1500);
+  }
+
   async function refreshDockSeats({incremental = false} = {}) {
     const sel = $("dock-seat");
     if (!sel || !zone || (!canOperate && !manager)) return;
@@ -722,6 +777,7 @@
       }
       hydrateDockSeatHistory(data?.inquiries, prefSessions, incremental);
       syncDockLiveRuns(data?.active_runs, prefSessions);
+      reconcileReconnectingDockMessages(data?.active_runs || []);
       renderDockOtherWorkspaceBanner(data?.other_workspace_runs || []);
       syncDockDestination();
       applyDockLiveTails(dockSnapshotTails);
@@ -731,6 +787,7 @@
       if (autoOpenDock) setDockOpen(true);
     } catch {
       if (current === epoch && !incremental) dockSeats = [];
+      if (current === epoch && hasReconnectingDockMessages()) scheduleDockRecoverySync(current, 2500);
     } finally {
       if (current === epoch) {
         dockFetchEpoch = null;

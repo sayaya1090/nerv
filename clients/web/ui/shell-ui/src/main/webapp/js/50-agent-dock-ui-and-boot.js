@@ -1115,9 +1115,21 @@
           if (currentEpoch !== epoch || !pendingMsg.pending) return;
           pendingMsg._abortController = null;
           pendingMsg._stopping = false;
+          const classified = classifyDockAskFailure(err, Boolean(pendingMsg._stoppedByUser));
+          if (classified.recoverable) {
+            pendingMsg._reconnecting = true;
+            pendingMsg._reconnectMisses = 0;
+            pendingMsg.status = "reconnecting";
+            pendingMsg.error = false;
+            if (!pendingMsg.liveRunId && !pendingMsg.preview) {
+              pendingMsg.text = t("dock.reconnecting", "연결이 일시적으로 끊겼습니다. 서버에서 계속 실행 중이며 재연결되면 응답을 자동으로 복구합니다…");
+            }
+            replaceDockMessage(targetSeatId, pendingMsg);
+            scheduleDockRecoverySync(currentEpoch, 2000);
+            return;
+          }
           pendingMsg.liveRunId = "";
           pendingMsg.pending = false;
-          const classified = classifyDockAskFailure(err, Boolean(pendingMsg._stoppedByUser));
           pendingMsg.status = classified.status;
           pendingMsg.error = classified.error;
           pendingMsg.text = classified.text;
@@ -1231,6 +1243,11 @@
     $("confirm").addEventListener("cancel", e => { if (submitting) e.preventDefault(); });
     $("confirm").addEventListener("close",()=>{pending=null;});
     $("apply").onclick=submitDecision;
+    window.addEventListener("online", () => {
+      if ((token || externalLogin) && zone && hasReconnectingDockMessages()) {
+        queueDockLiveRefresh(100);
+      }
+    });
     window.addEventListener("popstate",()=>{
       if (!(token || externalLogin)) return;
       const nextWS = urlWorkspaceID();

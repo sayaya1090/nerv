@@ -338,3 +338,139 @@ func TestDockCancelWorkspaceAuthorizationAndPrivateSessionIsolation(t *testing.T
 		t.Fatal("timed out waiting for alice ask to return")
 	}
 }
+
+type releaseableConsultDelegate struct {
+	wsAutoCaseDelegate
+	started chan string
+	release chan struct{}
+}
+
+func (d *releaseableConsultDelegate) Consult(ctx context.Context, req port.ConsultRequest) (port.RunOutput, error) {
+	select {
+	case d.started <- req.RunID:
+	default:
+	}
+	select {
+	case <-d.release:
+		return port.RunOutput{Text: "브라우저 연결 끊김 후에도 정상 완료된 응답"}, nil
+	case <-ctx.Done():
+		return port.RunOutput{}, ctx.Err()
+	}
+}
+
+func TestDockAskSurvivesClientDisconnectAndRespectsExplicitCancel(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ep := zone.EndpointProfile{Name: "local", Zone: zone.Secure, BaseURL: "http://127.0.0.1:11434/v1", ApprovedForSecure: true}
+	del := &releaseableConsultDelegate{
+		started: make(chan string, 4),
+		release: make(chan struct{}),
+	}
+	svc := app.NewService(st, declass.New()).
+		WithEndpoints([]zone.EndpointProfile{ep}).
+		WithExecutionEngine(&wsNoopCellProvider{root: t.TempDir()}, nil, map[string]port.DelegateAdapter{"codex": del})
+	if err := svc.ProvisionSeat(ctx, archetype.Seat{
+		SeatID: "agy", Zone: zone.Secure, ArchetypeID: archetype.BackendDev, Delegate: "codex",
+		EndpointProfile: ep.Name, AllowedNamespaces: []string{"services/**"},
+	}, ep); err != nil {
+		t.Fatal(err)
+	}
+	srv, err := NewServer(svc, st, Config{SessionToken: "mgr-tok", UserFile: filepath.Join(t.TempDir(), "users.json")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+
+	// 1. Simulate a browser HTTP disconnect mid-flight by cancelling the HTTP request context.
+	reqCtx, cancelClient := context.WithCancel(ctx)
+	askDone := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		body := `{"request_id":"req-survive-1","question":"연결 끊겨도 계속 처리해줘","context":{"page":"릴리즈","path":"/releases","zone":"secure"}}`
+		req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/seats/agy/ask", strings.NewReader(body)).WithContext(reqCtx)
+		req.Header.Set("X-Nerv-Token", "mgr-tok")
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, req)
+		askDone <- w
+	}()
+
+	select {
+	case <-del.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for dock consult to start")
+	}
+
+	// Browser disconnects! Server execution must NOT be cancelled.
+	cancelClient()
+	time.Sleep(100 * time.Millisecond)
+
+	// Allow delegate to finish and verify inquiry is persisted with completed status & answer.
+	close(del.release)
+	select {
+	case w := <-askDone:
+		if w.Code != http.StatusOK {
+			t.Fatalf("expected 200 OK after surviving client disconnect, got %d (%s)", w.Code, w.Body.String())
+		}
+		var inq app.SeatInquiry
+		if err := json.Unmarshal(w.Body.Bytes(), &inq); err != nil {
+			t.Fatalf("decode survived inquiry: %v", err)
+		}
+		if inq.Error != "" || inq.Status == "cancelled" || inq.Status == "interrupted" || inq.Answer != "브라우저 연결 끊김 후에도 정상 완료된 응답" {
+			t.Fatalf("expected completed inquiry after client disconnect, got %+v", inq)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for survived dock consult to finish")
+	}
+
+	// Verify GET /api/seats exposes the completed inquiry by request_id for frontend reconnect recovery.
+	seatsReq := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/seats?zone=secure", nil)
+	seatsReq.Header.Set("X-Nerv-Token", "mgr-tok")
+	seatsW := httptest.NewRecorder()
+	srv.ServeHTTP(seatsW, seatsReq)
+	if seatsW.Code != http.StatusOK {
+		t.Fatalf("GET /api/seats: %d %s", seatsW.Code, seatsW.Body.String())
+	}
+	if !strings.Contains(seatsW.Body.String(), `"request_id":"req-survive-1"`) ||
+		!strings.Contains(seatsW.Body.String(), "브라우저 연결 끊김 후에도 정상 완료된 응답") {
+		t.Fatalf("expected persisted inquiry for req-survive-1 in /api/seats, got %s", seatsW.Body.String())
+	}
+
+	// 2. Explicit POST /api/seats/agy/cancel MUST still cancel a running turn immediately.
+	del.release = make(chan struct{})
+	cancelAskDone := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		body := `{"request_id":"req-explicit-cancel","question":"명시적 중단 테스트","context":{"page":"릴리즈","path":"/releases","zone":"secure"}}`
+		req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/seats/agy/ask", strings.NewReader(body))
+		req.Header.Set("X-Nerv-Token", "mgr-tok")
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, req)
+		cancelAskDone <- w
+	}()
+	select {
+	case <-del.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for second dock consult to start")
+	}
+	cancelReq := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/seats/agy/cancel", strings.NewReader(`{"request_id":"req-explicit-cancel"}`))
+	cancelReq.Header.Set("X-Nerv-Token", "mgr-tok")
+	cancelW := httptest.NewRecorder()
+	srv.ServeHTTP(cancelW, cancelReq)
+	if cancelW.Code != http.StatusOK {
+		t.Fatalf("POST /api/seats/agy/cancel: %d %s", cancelW.Code, cancelW.Body.String())
+	}
+	select {
+	case w := <-cancelAskDone:
+		var inq app.SeatInquiry
+		if err := json.Unmarshal(w.Body.Bytes(), &inq); err != nil {
+			t.Fatalf("decode cancelled inquiry: %v", err)
+		}
+		if inq.Status != "cancelled" {
+			t.Fatalf("expected explicit cancel status=cancelled, got %+v", inq)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for explicitly cancelled dock consult to return")
+	}
+}

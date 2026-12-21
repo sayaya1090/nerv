@@ -1862,6 +1862,7 @@
       return {
         status: "cancelled",
         error: false,
+        recoverable: false,
         text: t("dock.stopped", "사용자에 의해 실행이 중단되었습니다.")
       };
     }
@@ -1870,12 +1871,14 @@
       return {
         status: "interrupted",
         error: false,
+        recoverable: true,
         text: t("dock.interrupted", "서버 재시작 또는 연결 끊김으로 응답이 중단되었습니다. 다시 시도해 주세요.")
       };
     }
     return {
       status: "",
       error: true,
+      recoverable: false,
       text: msg || t("dock.loadFailed", "에이전트 응답을 불러오지 못했습니다.")
     };
   }

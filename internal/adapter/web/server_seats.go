@@ -353,7 +353,20 @@ func (s *Server) handleAskSeat(w http.ResponseWriter, r *http.Request) {
 				"\n\n[사용자 요청]\n" + question
 		}
 	}
-	inq, err := s.svc.AskSeatFromDock(askCtx, zone.Secure, seatID, req.SessionID, question, req.RequestID)
+	// Decouple dock execution from transient browser HTTP disconnects so a brief network drop
+	// does not cancel an in-flight turn. Explicit user stop (POST /api/seats/{seatID}/cancel)
+	// and server shutdown (s.bgCtx) still cancel the run immediately.
+	runCtx, cancelRun := context.WithCancel(context.WithoutCancel(askCtx))
+	defer cancelRun()
+	if s.bgCtx != nil {
+		if s.bgCtx.Err() != nil {
+			cancelRun()
+		} else {
+			stopBg := context.AfterFunc(s.bgCtx, cancelRun)
+			defer stopBg()
+		}
+	}
+	inq, err := s.svc.AskSeatFromDock(runCtx, zone.Secure, seatID, req.SessionID, question, req.RequestID)
 	if err != nil {
 		status := http.StatusBadRequest
 		if errors.Is(err, app.ErrTierForbidsOpenZone) || errors.Is(err, zone.ErrZoneWriteDownDenied) {
