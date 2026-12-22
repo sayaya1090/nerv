@@ -54,3 +54,16 @@ test('CASE-NERV-319: workspace-picker CSS uses dynamic --ws-picker-width, mobile
   assert.match(css, /md-outlined-select\.workspace-picker\s*\{[^}]*max-width:\s*min\(48vw,\s*220px\)/s, 'workspace-picker must clamp to min(48vw, 220px) on mobile');
   assert.match(css, /md-outlined-select\.dock-seat/, 'compact md-outlined-select.dock-seat styles must exist');
 });
+
+test('CASE-NERV-329: dock-seat md-outlined-select fixes 36px height, 18px pill shape, and Shadow DOM min-width override', () => {
+  const dockCss = read('shell-ui/src/main/webapp/css/40-agent-dock.css');
+  assert.doesNotMatch(dockCss, /--md-outlined-select-text-field-container-shape:\s*9999px/, '9999px shape distorts 3-part outlined-field corners; use 18px');
+  assert.match(dockCss, /md-outlined-select\.dock-seat[\s\S]*?height:\s*36px;/, 'dock-seat must pin 36px height');
+  assert.match(dockCss, /--md-outlined-field-top-space:\s*6px;/, 'dock-seat must set real md-outlined-field top space token');
+  assert.match(dockCss, /--md-outlined-field-bottom-space:\s*6px;/, 'dock-seat must set real md-outlined-field bottom space token');
+  assert.match(dockCss, /--md-outlined-field-container-shape:\s*18px;/, 'dock-seat must set 18px pill corner shape');
+
+  const guardJs = read('shell-ui/src/main/webapp/js/10-workspace-and-releases.js');
+  assert.match(guardJs, /:host\(\.dock-seat\)\s*\.field[\s\S]*?height:\s*36px\s*!important/, 'Shadow DOM guard must enforce 36px height on dock-seat field');
+  assert.match(guardJs, /:host\(\.dock-seat\)[\s\S]*?:host\(\.workspace-picker\)[\s\S]*?min-width:\s*0\s*!important/, 'Shadow DOM guard must override 210px default min-width');
+});
