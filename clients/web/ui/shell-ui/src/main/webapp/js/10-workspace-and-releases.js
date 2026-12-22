@@ -1566,6 +1566,9 @@
         height: 36px !important;
         min-height: 36px !important;
       }
+      :host(.dock-seat) .field {
+        overflow: hidden !important;
+      }
       :host(.workspace-picker) .select,
       :host(.workspace-picker) .field {
         min-width: 0 !important;
@@ -1577,6 +1580,8 @@
         overflow: hidden !important;
         text-overflow: ellipsis !important;
         display: block !important;
+        width: 100% !important;
+        max-width: 100% !important;
         min-width: 0 !important;
       }
       md-menu {
@@ -1592,6 +1597,13 @@
       }
     `);
     const fieldLabelCSS = `
+      .field, .container-overflow, .container, .middle, .content, .content-slot {
+        min-width: 0 !important;
+        max-width: 100% !important;
+      }
+      .middle, .content, .content-slot {
+        overflow: hidden !important;
+      }
       .label.resting, .label.floating {
         white-space: nowrap !important;
         overflow: hidden !important;
