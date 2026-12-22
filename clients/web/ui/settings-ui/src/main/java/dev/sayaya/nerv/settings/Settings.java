@@ -664,29 +664,74 @@ public class Settings implements EntryPoint {
 
         divider(panel);
 
-        // 2. Obsidian Vaults Section (Read-Only in Web UI — host nerv.toml authority)
+        // 2. Obsidian Vaults Section ([vaults.*] in nerv.toml)
         add(panel, "h3", Labels.t("settings.s032", "옵시디언 및 로컬 마크다운 Vault 목록")).className = "settings-subhead";
         add(panel, "p", Labels.t("settings.s058",
-                "보안 정책상 로컬 파일시스템 Vault 경로 및 구역 추가와 변경은 서버의 nerv.toml에서만 허용됩니다 (열람 전용).")).className = "panel-sub";
+                "로컬 마크다운 및 옵시디언 Vault 경로와 보안 구역을 추가·편집·삭제합니다. 저장 시 nerv.toml에 즉시 반영됩니다.")).className = "panel-sub";
         HTMLElement vaultListEl = add(panel, "div", "");
         vaultListEl.className = "settings-item-list";
-        if (vaults.isEmpty()) {
-            add(vaultListEl, "p", Labels.t("settings.s033", "등록된 Vault가 없습니다.")).className = "lane-empty";
-        } else {
-            for (JSONObject v : vaults) {
+
+        HTMLElement addVaultGrid = add(panel, "div", "");
+        addVaultGrid.className = "form-grid settings-add-grid";
+        HTMLElement vName = inputField(addVaultGrid, "add-vault-name", Labels.t("settings.s035", "Vault 이름"), "", "team-docs", Icons.FILE_LINES);
+        HTMLElement vZone = zoneSelectField(addVaultGrid, "add-vault-zone", Labels.t("settings.s036", "보안 구역"), "secure");
+        HTMLElement vPath = inputField(addVaultGrid, "add-vault-path", Labels.t("settings.s037", "로컬 디렉터리 경로"), "", "/path/to/obsidian-vault", Icons.FOLDER_OPEN);
+
+        Runnable[] redrawVaults = new Runnable[1];
+        redrawVaults[0] = () -> {
+            vaultListEl.textContent = "";
+            if (vaults.isEmpty()) {
+                add(vaultListEl, "p", Labels.t("settings.s033", "등록된 Vault가 없습니다.")).className = "lane-empty";
+                return;
+            }
+            for (int i = 0; i < vaults.size(); i++) {
+                final int idx = i;
+                JSONObject v = vaults.get(i);
                 HTMLElement row = add(vaultListEl, "div", "");
                 row.className = "ci-check-row settings-list-row";
                 HTMLElement left = add(row, "div", "");
                 left.className = "ci-check-main";
                 Icons.inline(left, Icons.FILE_LINES);
                 add(left, "strong", str(v, "name"));
-                add(left, "small", str(v, "zone")).setAttribute("data-tone", "secure".equals(str(v, "zone")) ? "done" : "active");
+                String vz = str(v, "zone").isEmpty() ? "secure" : str(v, "zone");
+                add(left, "small", vz).setAttribute("data-tone", "secure".equals(vz) ? "done" : "active");
                 add(left, "code", str(v, "path"));
                 HTMLElement right = add(row, "div", "");
                 right.className = "ci-check-meta";
-                add(right, "small", Labels.t("settings.s002", "열람 전용")).setAttribute("data-tone", "neutral");
+                textActionWithIcon(right, Labels.t("settings.s053", "편집"), () -> {
+                    setFieldValue(vName, str(v, "name"));
+                    setFieldValue(vZone, vz);
+                    setFieldValue(vPath, str(v, "path"));
+                    vPath.focus();
+                }, Icons.COMPASS_DRAFTING);
+                textActionWithIcon(right, Labels.t("settings.s034", "제거"), () -> {
+                    vaults.remove(idx);
+                    redrawVaults[0].run();
+                }, Icons.TRASH_CAN);
             }
-        }
+        };
+        redrawVaults[0].run();
+
+        Runnable commitPendingVault = () -> {
+            String nm = fieldValue(vName).trim();
+            String vp = fieldValue(vPath).trim();
+            if (nm.isEmpty() || vp.isEmpty()) return;
+            JSONObject nv = new JSONObject();
+            nv.put("name", new JSONString(nm));
+            String vz = fieldValue(vZone).trim();
+            nv.put("zone", new JSONString(vz.isEmpty() ? "secure" : vz));
+            nv.put("path", new JSONString(vp));
+            replaceOrAddByName(vaults, nm, nv);
+            setFieldValue(vName, "");
+            setFieldValue(vPath, "");
+            redrawVaults[0].run();
+        };
+
+        actionWithIcon(addVaultGrid, Labels.t("settings.s038", "Vault 추가"), () -> {
+            if (fieldValue(vName).trim().isEmpty()) { vName.focus(); return; }
+            if (fieldValue(vPath).trim().isEmpty()) { vPath.focus(); return; }
+            commitPendingVault.run();
+        }, false, Icons.PLUS, false).id = "add-vault-btn";
 
         divider(panel);
 
@@ -916,16 +961,47 @@ public class Settings implements EntryPoint {
 
         divider(panel);
 
-        // 4. Model Endpoints Section (Read-Only in Web UI — host nerv.toml authority)
+        // 4. Model Endpoints Section ([endpoints.*] in nerv.toml)
         add(panel, "h3", Labels.t("settings.s047", "모델 엔드포인트 프로필")).className = "settings-subhead";
         add(panel, "p", Labels.t("settings.s059",
-                "보안 정책상 LLM 엔드포인트 주소, 구역, 인증 환경변수 추가와 변경은 서버의 nerv.toml에서만 허용됩니다 (열람 전용).")).className = "panel-sub";
+                "LLM 모델 엔드포인트 주소, 보안 구역, 인증 방식 및 허용 하네스를 추가·편집·삭제합니다. 저장 시 nerv.toml에 즉시 반영됩니다.")).className = "panel-sub";
         HTMLElement epListEl = add(panel, "div", "");
         epListEl.className = "settings-item-list";
-        if (endpoints.isEmpty()) {
-            add(epListEl, "p", Labels.t("settings.s048", "등록된 엔드포인트 프로필이 없습니다.")).className = "lane-empty";
-        } else {
-            for (JSONObject ep : endpoints) {
+
+        HTMLElement addEpGrid = add(panel, "div", "");
+        addEpGrid.className = "form-grid settings-add-grid";
+        HTMLElement eName = inputField(addEpGrid, "add-ep-name", Labels.t("settings.s054", "모델 연결 프로필 이름"), "", "local-ollama", Icons.SERVER);
+        HTMLElement eZone = zoneSelectField(addEpGrid, "add-ep-zone", Labels.t("settings.s036", "보안 구역"), "secure");
+        HTMLElement eAuthMode = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
+        eAuthMode.id = "add-ep-auth-mode";
+        eAuthMode.setAttribute("label", Labels.t("settings.epAuthMode", "인증 방식 (auth_mode)"));
+        Icons.slot(eAuthMode, "leading-icon", Icons.KEY);
+        for (String am : new String[]{"", "api_key", "none", "gemini_oauth", "claude_oauth", "codex_oauth"}) {
+            appendOption(eAuthMode, am, am.isEmpty() ? "default (api_key / none)" : am, am.isEmpty());
+        }
+        addEpGrid.appendChild(eAuthMode);
+        HTMLElement eUrl = inputField(addEpGrid, "add-ep-url", Labels.t("settings.s055", "기본 URL (base_url)"), "", "http://127.0.0.1:11434/v1", Icons.GLOBE);
+        HTMLElement eAuthEnv = inputField(addEpGrid, "add-ep-auth-env", Labels.t("settings.s045", "인증 환경변수 (auth_env)"), "", "OPENAI_API_KEY (선택)", Icons.KEY);
+        HTMLElement eModel = inputField(addEpGrid, "add-ep-model", Labels.t("settings.s056", "기본 모델 (fallback_model)"), "", "예: gpt-5", Icons.LIGHTBULB);
+        HTMLElement eHarnesses = inputField(addEpGrid, "add-ep-harnesses", Labels.t("settings.epHarnesses", "허용 하네스 (쉼표 구분)"), "", "agy, claude, codex, magi, opencode", Icons.GEARS);
+        HTMLElement eApproved = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
+        eApproved.id = "add-ep-approved-secure";
+        eApproved.setAttribute("label", Labels.t("settings.epApprovedSecure", "보안 구역 승인 (approved_for_secure)"));
+        Icons.slot(eApproved, "leading-icon", Icons.SHIELD_CHECK);
+        appendOption(eApproved, "true", Labels.t("settings.epApprovedYes", "승인 (secure 허용)"), true);
+        appendOption(eApproved, "false", Labels.t("settings.epApprovedNo", "미승인 (open 전용)"), false);
+        addEpGrid.appendChild(eApproved);
+
+        Runnable[] redrawEps = new Runnable[1];
+        redrawEps[0] = () -> {
+            epListEl.textContent = "";
+            if (endpoints.isEmpty()) {
+                add(epListEl, "p", Labels.t("settings.s048", "등록된 엔드포인트 프로필이 없습니다.")).className = "lane-empty";
+                return;
+            }
+            for (int i = 0; i < endpoints.size(); i++) {
+                final int idx = i;
+                JSONObject ep = endpoints.get(i);
                 String ez = !str(ep, "zone").isEmpty() ? str(ep, "zone") : str(ep, "kind");
                 HTMLElement row = add(epListEl, "div", "");
                 row.className = "ci-check-row settings-list-row";
@@ -938,9 +1014,82 @@ public class Settings implements EntryPoint {
                 if (!str(ep, "fallback_model").isEmpty()) add(left, "small", str(ep, "fallback_model")).setAttribute("data-tone", "neutral");
                 HTMLElement right = add(row, "div", "");
                 right.className = "ci-check-meta";
-                add(right, "small", Labels.t("settings.s002", "열람 전용")).setAttribute("data-tone", "neutral");
+                textActionWithIcon(right, Labels.t("settings.s053", "편집"), () -> {
+                    setFieldValue(eName, str(ep, "name"));
+                    setFieldValue(eZone, ez.isEmpty() ? "secure" : ez);
+                    setFieldValue(eAuthMode, str(ep, "auth_mode"));
+                    setFieldValue(eUrl, str(ep, "base_url"));
+                    setFieldValue(eAuthEnv, str(ep, "auth_env"));
+                    setFieldValue(eModel, str(ep, "fallback_model"));
+                    List<String> hs = new ArrayList<>();
+                    for (JSONValue hv : values(ep, "harnesses")) {
+                        if (hv != null && hv.isString() != null && !hv.isString().stringValue().trim().isEmpty()) {
+                            hs.add(hv.isString().stringValue().trim());
+                        }
+                    }
+                    setFieldValue(eHarnesses, String.join(", ", hs));
+                    setFieldValue(eApproved, bool(ep, "approved_for_secure") ? "true" : "false");
+                    eUrl.focus();
+                }, Icons.COMPASS_DRAFTING);
+                textActionWithIcon(right, Labels.t("settings.s034", "제거"), () -> {
+                    endpoints.remove(idx);
+                    redrawEps[0].run();
+                }, Icons.TRASH_CAN);
             }
-        }
+        };
+        redrawEps[0].run();
+
+        Runnable commitPendingEp = () -> {
+            String nm = fieldValue(eName).trim();
+            if (nm.isEmpty()) return;
+            JSONObject existingEp = null;
+            for (JSONObject item : endpoints) {
+                if (nm.equals(str(item, "name"))) {
+                    existingEp = item;
+                    break;
+                }
+            }
+            JSONObject ne = existingEp != null ? cloneObj(existingEp) : new JSONObject();
+            ne.put("name", new JSONString(nm));
+            String ez = fieldValue(eZone).trim();
+            if (ez.isEmpty()) ez = "secure";
+            ne.put("zone", new JSONString(ez));
+            String am = fieldValue(eAuthMode).trim();
+            if (!am.isEmpty()) ne.put("auth_mode", new JSONString(am));
+            else ne.put("auth_mode", null);
+            String u = fieldValue(eUrl).trim();
+            if (!u.isEmpty()) ne.put("base_url", new JSONString(u));
+            else ne.put("base_url", null);
+            String ae = fieldValue(eAuthEnv).trim();
+            if (!ae.isEmpty()) ne.put("auth_env", new JSONString(ae));
+            else ne.put("auth_env", null);
+            String fm = fieldValue(eModel).trim();
+            if (!fm.isEmpty()) ne.put("fallback_model", new JSONString(fm));
+            else ne.put("fallback_model", null);
+            String rawH = fieldValue(eHarnesses).trim();
+            if (!rawH.isEmpty()) {
+                JSONArray ha = new JSONArray();
+                int hi = 0;
+                for (String part : rawH.split(",")) {
+                    String clean = part.trim();
+                    if (!clean.isEmpty()) ha.set(hi++, new JSONString(clean));
+                }
+                ne.put("harnesses", ha);
+            }
+            ne.put("approved_for_secure", JSONBoolean.getInstance("true".equals(fieldValue(eApproved))));
+            replaceOrAddByName(endpoints, nm, ne);
+            setFieldValue(eName, "");
+            setFieldValue(eUrl, "");
+            setFieldValue(eAuthEnv, "");
+            setFieldValue(eModel, "");
+            setFieldValue(eHarnesses, "");
+            redrawEps[0].run();
+        };
+
+        actionWithIcon(addEpGrid, Labels.t("settings.s057", "모델 연결 프로필 추가"), () -> {
+            if (fieldValue(eName).trim().isEmpty()) { eName.focus(); return; }
+            commitPendingEp.run();
+        }, false, Icons.PLUS, false).id = "add-ep-btn";
 
         divider(panel);
 
@@ -1036,7 +1185,9 @@ public class Settings implements EntryPoint {
         saveActions.className = "form-actions";
         HTMLElement saveBtn = actionWithIcon(saveActions, Labels.t("settings.s049", "설정 저장 및 즉시 반영"), () -> {
             commitPendingRepo.run();
+            commitPendingVault.run();
             commitPendingInt.run();
+            commitPendingEp.run();
             commitPendingDel.run();
             JSONObject out = new JSONObject();
             if (!baseDigest.isEmpty()) out.put("base_digest", new JSONString(baseDigest));

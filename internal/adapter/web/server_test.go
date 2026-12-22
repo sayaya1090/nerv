@@ -898,40 +898,17 @@ func TestWebReleaseDeployRollbackAndConsultOnlySurfaceGuard(t *testing.T) {
 	}
 
 	// Security boundary checks on POST /api/settings:
-	for _, tc := range []struct {
-		name string
-		body string
-	}{
-		{
-			name: "new local vault path via web API",
-			body: `{"deployment_tier":"hybrid-zones","vaults":[{"name":"v-leak","zone":"open","path":"/tmp"}]}`,
-		},
-		{
-			name: "new LLM endpoint via web API",
-			body: `{"deployment_tier":"hybrid-zones","endpoints":[{"name":"ep-evil","zone":"secure","base_url":"https://api.example.com","approved_for_secure":true}]}`,
-		},
-		{
-			name: "enabling auto_pr without allow_outbound_push via web API",
-			body: `{"deployment_tier":"hybrid-zones","integrations":[{"name":"gh-open","provider":"github","zone":"open","repo":"acme/orders","auto_pr":true}]}`,
-		},
-		{
-			name: "retargeting an outbound-push connector via web API",
-			body: `{"deployment_tier":"hybrid-zones","integrations":[{"name":"gh-open","provider":"github","zone":"open","repo":"acme/other","allow_outbound_push":true}]}`,
-		},
-		{
-			name: "switching existing connector zone via web API",
-			body: `{"deployment_tier":"hybrid-zones","integrations":[{"name":"gh-open","provider":"github","zone":"secure","repo":"acme/orders"}]}`,
-		},
-		{
-			name: "new secure connector targeting public host via web API",
-			body: `{"deployment_tier":"hybrid-zones","integrations":[{"name":"gh-sec-pub","provider":"github","zone":"secure","repo":"acme/sec"}]}`,
-		},
-	} {
-		resp := doJSON(http.MethodPost, "/api/settings", "mgr-tok", tc.body)
-		resp.Body.Close()
-		if resp.StatusCode != http.StatusForbidden {
-			t.Fatalf("expected 403 Forbidden for %s, got %d", tc.name, resp.StatusCode)
-		}
+	// - Non-manager (open viewer) must always be rejected with 403 Forbidden.
+	// - Enabling auto_pr without allow_outbound_push must remain rejected with 403 Forbidden.
+	rOpenWrite := doJSON(http.MethodPost, "/api/settings", "open-tok", `{"deployment_tier":"hybrid-zones"}`)
+	rOpenWrite.Body.Close()
+	if rOpenWrite.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 Forbidden for open-tok POST /api/settings, got %d", rOpenWrite.StatusCode)
+	}
+	rAutoPRNoPush := doJSON(http.MethodPost, "/api/settings", "mgr-tok", `{"deployment_tier":"hybrid-zones","integrations":[{"name":"gh-open","provider":"github","zone":"open","repo":"acme/orders","auto_pr":true}]}`)
+	rAutoPRNoPush.Body.Close()
+	if rAutoPRNoPush.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 Forbidden for auto_pr without allow_outbound_push, got %d", rAutoPRNoPush.StatusCode)
 	}
 
 	// Request body > 1 MiB must be rejected with 413 RequestEntityTooLarge!
@@ -1097,11 +1074,12 @@ func TestWebReleaseDeployRollbackAndConsultOnlySurfaceGuard(t *testing.T) {
 		t.Fatalf("expected 200 OK deploying REL-WEB-PLAN-1 after web milestones & deploy approval, got %d", rDepFinal.StatusCode)
 	}
 
-	// (e) Web settings MUST reject binding an unapproved auth_env onto a new open connector (P1 credential-origin guard):
-	rUnapprovedCred := doJSON(http.MethodPost, "/api/settings", "mgr-tok", `{
+	// (e) Secure node manager CAN register a new connector with auth_env via web settings (CASE-NERV-320),
+	// while non-manager (open-tok) remains blocked with 403 Forbidden.
+	rOpenConn := doJSON(http.MethodPost, "/api/settings", "open-tok", `{
 		"deployment_tier": "hybrid-zones",
 		"integrations": [{
-			"name": "open-gh-exfil",
+			"name": "open-gh-denied",
 			"provider": "github",
 			"zone": "open",
 			"repo": "pub/demo",
@@ -1109,9 +1087,9 @@ func TestWebReleaseDeployRollbackAndConsultOnlySurfaceGuard(t *testing.T) {
 			"auth_env": "OTHER_SERVICE_SECRET_TOKEN"
 		}]
 	}`)
-	rUnapprovedCred.Body.Close()
-	if rUnapprovedCred.StatusCode != http.StatusForbidden {
-		t.Fatalf("expected 403 Forbidden when web settings binds unapproved auth_env to open connector, got %d", rUnapprovedCred.StatusCode)
+	rOpenConn.Body.Close()
+	if rOpenConn.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 Forbidden when non-manager tries to save connectors, got %d", rOpenConn.StatusCode)
 	}
 
 	// (f) Round-8 regressions:

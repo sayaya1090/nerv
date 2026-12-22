@@ -107,22 +107,22 @@ func TestWebSettingsToggleGitHubConnectorWriteAndAutoPR(t *testing.T) {
 		t.Fatalf("expected 403 for auto_pr without allow_outbound_push, got %d: %s", wBad.Code, wBad.Body.String())
 	}
 
-	// 3. Retargeting repo while allow_outbound_push=true must still be forbidden (403).
+	// 3. Secure node manager can update repo target and persist it to nerv.toml (CASE-NERV-320).
 	wRetarget := postSettings(map[string]any{
 		"deployment_tier": "hybrid-zones",
 		"integrations": []map[string]any{{
 			"name":                "github-nerv",
 			"provider":            "github",
 			"zone":                "secure",
-			"repo":                "attacker/exfil",
+			"repo":                "sayaya1090/nerv-v2",
 			"auth_env":            "GITHUB_TOKEN",
 			"sync_mode":           "envelope_only",
 			"allow_outbound_push": true,
 			"auto_pr":             true,
 		}},
 	})
-	if wRetarget.Code != http.StatusForbidden {
-		t.Fatalf("expected 403 for retargeting outbound-push connector, got %d: %s", wRetarget.Code, wRetarget.Body.String())
+	if wRetarget.Code != http.StatusOK {
+		t.Fatalf("expected 200 updating connector repo as secure node manager, got %d: %s", wRetarget.Code, wRetarget.Body.String())
 	}
 
 	// 4. Disable allow_outbound_push + auto_pr cleanly.
