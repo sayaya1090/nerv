@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/sayaya1090/nerv/internal/adapter/config"
+	"github.com/sayaya1090/nerv/internal/adapter/nodecatalog"
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/app"
 	"github.com/sayaya1090/nerv/internal/core/workspace"
@@ -445,6 +446,155 @@ func TestSetupProvisioningAgent_PersistDiscoverAndReuse(t *testing.T) {
 	}
 	if !bytes.Contains([]byte(chatResp.Reply), []byte("PROVISION_AGENT_LIVE_REPLY")) {
 		t.Fatalf("expected general chat without repo path to execute provisioning agent, got reply=%q", chatResp.Reply)
+	}
+}
+
+func TestSetupInitialJoinCluster_DryRunAndPairingWithSeatPublish(t *testing.T) {
+	dir := t.TempDir()
+	certA, keyA := generateSelfSignedCert(t, dir, "join-node")
+	certB, keyB := generateSelfSignedCert(t, dir, "hub-node")
+
+	stB, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svcB := app.NewService(stB, nil)
+	svcB.WithWorkspaces(map[string]workspace.Workspace{
+		"ws-collab": {ID: "ws-collab", Name: "ws-collab"},
+	})
+	catB, err := nodecatalog.New(nodecatalog.Config{
+		NodeID: "hub-node", ListenAddr: "127.0.0.1:0", CertFile: certB, KeyFile: keyB, StateDir: t.TempDir(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srvB, err := NewServer(svcB, stB, Config{
+		SessionToken: "sec-hub", OpenToken: "open-hub", NodeCatalog: catB,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(srvB.Close)
+	tsB := httptest.NewTLSServer(srvB)
+	t.Cleanup(tsB.Close)
+
+	invBody, _ := json.Marshal(map[string]any{
+		"zone": "secure", "project": "ws-collab", "advertise_url": tsB.URL,
+	})
+	invReq := httptest.NewRequest(http.MethodPost, "https://127.0.0.1:18180/api/peers/invite", bytes.NewReader(invBody))
+	invReq.Header.Set("Origin", "https://127.0.0.1:18180")
+	invReq.Header.Set("X-Nerv-Token", "sec-hub")
+	invReq.Header.Set("Content-Type", "application/json")
+	invRec := httptest.NewRecorder()
+	srvB.ServeHTTP(invRec, invReq)
+	if invRec.Code != http.StatusOK {
+		t.Fatalf("hub invite failed: %d (%s)", invRec.Code, invRec.Body.String())
+	}
+	var invResp struct {
+		InviteKey string `json:"invite_key"`
+	}
+	if err := json.Unmarshal(invRec.Body.Bytes(), &invResp); err != nil {
+		t.Fatal(err)
+	}
+
+	stateA := t.TempDir()
+	cfgPathA := filepath.Join(t.TempDir(), "nerv.toml")
+	stA, err := jsonl.New(stateA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svcA := app.NewService(stA, nil)
+	catA, err := nodecatalog.New(nodecatalog.Config{
+		NodeID: "join-node", ListenAddr: "127.0.0.1:19443", CertFile: certA, KeyFile: keyA, StateDir: stateA,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srvA, err := NewServer(svcA, stA, Config{
+		SessionToken:    "sec-join",
+		OpenToken:       "open-join",
+		ConfigPath:      cfgPathA,
+		StateDir:        stateA,
+		EnableBootstrap: true,
+		NodeCatalog:     catA,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(srvA.Close)
+	srvA.peerPairClient = tsB.Client()
+
+	setupTok := srvA.InitialSetupToken()
+	joinPlan := map[string]any{
+		"dry_run":              true,
+		"deployment_tier":      "hybrid-zones",
+		"provisioning_harness": "codex",
+		"join_peer": map[string]any{
+			"invite_key":    invResp.InviteKey,
+			"local_url":     "https://127.0.0.1:19443",
+			"send_handoffs": true,
+			"publish_seats": []string{"worker-lead"},
+		},
+		"seats": []map[string]any{{
+			"seat_id":            "worker-lead",
+			"archetype_id":       "code-readwrite",
+			"zone":               "secure",
+			"delegate":           "codex",
+			"allowed_namespaces": []string{"services/**"},
+		}},
+	}
+
+	postApply := func(body map[string]any) *httptest.ResponseRecorder {
+		raw, _ := json.Marshal(body)
+		req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/setup/apply", bytes.NewReader(raw))
+		req.Header.Set(setupTokenHeader, setupTok)
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		srvA.ServeHTTP(w, req)
+		return w
+	}
+
+	dryW := postApply(joinPlan)
+	if dryW.Code != http.StatusOK {
+		t.Fatalf("dry-run join_peer failed: %d (%s)", dryW.Code, dryW.Body.String())
+	}
+	var dryResp struct {
+		DryRun      bool             `json:"dry_run"`
+		Valid       bool             `json:"valid"`
+		WorkspaceID string           `json:"workspace_id"`
+		Checks      []map[string]any `json:"checks"`
+	}
+	if err := json.Unmarshal(dryW.Body.Bytes(), &dryResp); err != nil {
+		t.Fatal(err)
+	}
+	if !dryResp.DryRun || !dryResp.Valid || dryResp.WorkspaceID != "ws-collab" {
+		t.Fatalf("expected valid dry-run auto-bound to ws-collab, got %+v", dryResp)
+	}
+	if len(catA.ListPeers()) != 0 || len(catB.ListPeers()) != 0 {
+		t.Fatalf("dry-run must NOT consume invite token or pair nodes!")
+	}
+	if !srvA.IsSetupRequired() {
+		t.Fatalf("dry-run must NOT finish bootstrap mode")
+	}
+
+	joinPlan["dry_run"] = false
+	applyW := postApply(joinPlan)
+	if applyW.Code != http.StatusOK {
+		t.Fatalf("apply join_peer failed: %d (%s)", applyW.Code, applyW.Body.String())
+	}
+	if srvA.IsSetupRequired() {
+		t.Fatalf("expected bootstrap mode completed after apply")
+	}
+	peersA := catA.ListPeers()
+	if len(peersA) != 1 || peersA[0].ID != "hub-node" {
+		t.Fatalf("expected join-node paired with hub-node, got %+v", peersA)
+	}
+	if len(peersA[0].Publish) != 1 || peersA[0].Publish[0].Seat != "worker-lead" {
+		t.Fatalf("expected worker-lead published to hub-node, got %+v", peersA[0].Publish)
+	}
+	peersB := catB.ListPeers()
+	if len(peersB) != 1 || peersB[0].ID != "join-node" {
+		t.Fatalf("expected hub-node bidirectionally paired with join-node, got %+v", peersB)
 	}
 }
 
