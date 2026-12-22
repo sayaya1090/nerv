@@ -4034,12 +4034,26 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         if (!$("open-workspace-provision-btn") && $("workspace-form")) {
           const provBtn = document.createElement("md-filled-tonal-button");
           provBtn.id = "open-workspace-provision-btn";
+          provBtn.className = "workspace-provision-btn";
           provBtn.type = "button";
           provBtn.textContent = t("setup.openWorkspaceWizard", "대화형 워크스페이스 프로비저닝");
           provBtn.onclick = () => {
             go("/workspaces/new");
           };
-          $("workspace-form").parentElement?.insertBefore(provBtn, $("workspace-form"));
+          const wsSection = $("workspace-form").closest(".workspace-config-panel") || $("workspace-form").parentElement;
+          let headActions = $("workspace-head-actions") || wsSection?.querySelector(".panel-head .workspace-head-actions");
+          const panelHead = wsSection?.querySelector(".panel-head");
+          if (!headActions && panelHead) {
+            headActions = document.createElement("div");
+            headActions.id = "workspace-head-actions";
+            headActions.className = "access-head-actions workspace-head-actions";
+            panelHead.append(headActions);
+          }
+          if (headActions) {
+            headActions.append(provBtn);
+          } else {
+            wsSection?.insertBefore(provBtn, $("workspace-form"));
+          }
         }
         $("workspace-form").onsubmit=async event=>{
           event.preventDefault();
