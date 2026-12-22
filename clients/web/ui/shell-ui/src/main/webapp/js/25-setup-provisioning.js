@@ -580,6 +580,7 @@
         deactivateSetupDockBridge();
         if (window.__nervProvisionBridge) window.__nervProvisionBridge = null;
         overlay.remove();
+        if (typeof syncOnboardingLayout === "function") syncOnboardingLayout(appPath());
         if (appPath() === "/workspaces/new") {
           if (history.length > 1) history.back();
           else go("/settings");
@@ -676,40 +677,7 @@
     asideStepBody.className = "provision-aside-body";
     asideStepCard.append(asideStepEyebrow, asideStepTitle, asideStepBody);
 
-    const asideScopeCard = document.createElement("section");
-    asideScopeCard.id = "provision-aside-scope";
-    asideScopeCard.className = "provision-aside-card";
-    const scopeEyebrow = document.createElement("p");
-    scopeEyebrow.className = "provision-aside-eyebrow";
-    scopeEyebrow.textContent = t("setup.aside.scopeEyebrow", "WORKSPACE SCOPE");
-    const scopeTitle = document.createElement("h5");
-    scopeTitle.textContent = t("setup.aside.scopeTitle", "워크스페이스 격리 · 연결 범위");
-    const scopeList = document.createElement("ul");
-    scopeList.className = "provision-scope-list";
-    for (const [labelText, descText] of [
-      [t("setup.aside.scope.reposTitle", "작업 저장소"), t("setup.aside.scope.reposDesc", "격리된 Git worktree에서 구현·검증하며 원본 브랜치를 보호합니다.")],
-      [t("setup.aside.scope.seatsTitle", "담당 에이전트 (Seat)"), t("setup.aside.scope.seatsDesc", "팀 전용 상주 에이전트와 독 대화·세션 홈이 워크스페이스별로 격리됩니다.")],
-      [t("setup.aside.scope.connsTitle", "외부 커넥터"), t("setup.aside.scope.connsDesc", "GitHub/GitLab 이슈 수집, 자동 PR, CI 관측 범위를 한정합니다.")],
-      [t("setup.aside.scope.flowTitle", "케이스 · /inbox · 릴리즈"), t("setup.aside.scope.flowDesc", "팀 단위 케이스 보드, 고위험 승인 관문, 배포 파이프라인을 묶어 관리합니다.")],
-    ]) {
-      const li = document.createElement("li");
-      const b = document.createElement("strong");
-      b.textContent = labelText;
-      const s = document.createElement("span");
-      s.textContent = descText;
-      li.append(b, s);
-      scopeList.append(li);
-    }
-    const patternBox = document.createElement("div");
-    patternBox.className = "provision-pattern-box";
-    const patternTitle = document.createElement("strong");
-    patternTitle.textContent = t("setup.aside.pattern.title", "권장 분리 기준 & 보안 구역");
-    const patternDesc = document.createElement("p");
-    patternDesc.textContent = t("setup.aside.pattern.desc", "서비스·제품 또는 팀 단위로 워크스페이스를 분리하세요. 소스 코드·비밀 환경변수·승인 제어는 secure 구역에 격리되며, open 구역에는 승인된 산출물만 노출됩니다.");
-    patternBox.append(patternTitle, patternDesc);
-    asideScopeCard.append(scopeEyebrow, scopeTitle, scopeList, patternBox);
-
-    contextPane.append(asideStepCard, asideScopeCard);
+    contextPane.append(asideStepCard);
     split.append(contextPane);
 
     const STEP_ASIDE_TIPS = {
@@ -1963,6 +1931,7 @@
         if (window.__nervProvisionBridge) window.__nervProvisionBridge = null;
         showToast(t("setup.appliedToast", "워크스페이스 프로비저닝을 완료했습니다 ({id}).", {id: res.workspace_id || ""}));
         overlay.remove();
+        if (typeof syncOnboardingLayout === "function") syncOnboardingLayout(appPath());
         if (typeof opts.onComplete === "function") {
           opts.onComplete(res);
         } else if (isInitial) {
@@ -2014,6 +1983,9 @@
 
     syncWizardView();
     document.body.append(overlay);
+    if (typeof syncOnboardingLayout === "function") {
+      syncOnboardingLayout(isInitial ? "/setup" : "/workspaces/new");
+    }
     if (!isInitial || activeSetupToken) {
       loadDiscovery();
     }

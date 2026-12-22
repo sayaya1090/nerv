@@ -177,16 +177,16 @@ test('CASE-NERV-333: dynamic step numbering, unified Agent Dock (no duplicate ch
   assert.ok(guideZ > dockZ && guideZ > provZ, `guide-overlay-root z-index (${guideZ}) must be above both dock (${dockZ}) and provision-overlay (${provZ})`);
 });
 
-test('CASE-NERV-342: /workspaces/new renders rich contextual workspace guide aside and balanced 2-column compact layout', () => {
+test('CASE-NERV-342 / CASE-NERV-350: /workspaces/new keeps concise current-step guide aside without sticky scope card', () => {
   const js = read('shell-ui/src/main/webapp/js/25-setup-provisioning.js');
   assert.match(js, /contextPane\.id\s*=\s*"provision-context-pane"/, 'provisioning wizard must render #provision-context-pane');
   assert.match(js, /asideStepCard\.id\s*=\s*"provision-aside-step"/, 'context pane must render dynamic current-step guide card');
-  assert.match(js, /asideScopeCard\.id\s*=\s*"provision-aside-scope"/, 'context pane must render workspace isolation scope card');
+  assert.doesNotMatch(js, /provision-aside-scope/, 'persistent workspace scope card must be removed from context pane');
   assert.match(js, /syncContextAside\(cur\);/, 'syncWizardView must refresh contextual step guide on step changes');
 
   const css = read('shell-ui/src/main/webapp/console.css');
   assert.match(css, /\.provision-split\s*\{[^}]*display:\s*grid;[^}]*grid-template-columns:/s, '.provision-split must use a 2-column grid on desktop');
-  assert.match(css, /\.provision-context-pane\s*\{[^}]*position:\s*sticky;/s, '.provision-context-pane must stay sticky alongside the form on desktop');
+  assert.doesNotMatch(css, /\.provision-context-pane\s*\{[^}]*position:\s*sticky;/s, '.provision-context-pane must not use position: sticky');
   assert.match(css, /@media\s*\(max-width:\s*960px\)\s*\{[\s\S]*?\.provision-split\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\);/s, '.provision-split must stack cleanly on narrow/mobile viewports');
 
   const ko = JSON.parse(read('shell-ui/src/main/i18n/language.ko.json'));
@@ -194,13 +194,7 @@ test('CASE-NERV-342: /workspaces/new renders rich contextual workspace guide asi
   assert.deepEqual(Object.keys(ko).sort(), Object.keys(en).sort());
   for (const key of [
     'setup.aside.stepEyebrow',
-    'setup.aside.scopeTitle',
-    'setup.aside.scope.reposTitle',
-    'setup.aside.scope.seatsTitle',
-    'setup.aside.scope.connsTitle',
-    'setup.aside.scope.flowTitle',
-    'setup.aside.pattern.title',
-    'setup.aside.pattern.desc',
+    'setup.aside.tipLabel',
     'setup.aside.tip.repo',
     'setup.aside.tip.connector',
     'setup.aside.tip.seats',
@@ -322,6 +316,23 @@ test('CASE-NERV-341: md-outlined-text-field supporting-text wraps cleanly withou
     assert.ok(v.length <= 65, `${k} (en) supporting-text should stay concise (<=65 chars), got ${v.length}: ${v}`);
     assert.doesNotMatch(v, /\(e\.g\./, `${k} (en) should move examples to placeholder instead of supporting-text`);
   }
+});
+
+test('CASE-NERV-351: expanded #rail floats above .provision-overlay.is-workspace and below .agent-dock', () => {
+  const shellCss = read('shell-ui/src/main/webapp/css/00-base-and-shell.css');
+  const provCss = read('shell-ui/src/main/webapp/css/55-setup-provisioning.css');
+  const dockCss = read('shell-ui/src/main/webapp/css/40-agent-dock.css');
+
+  const overlayZ = Number(provCss.match(/\.provision-overlay\s*\{[^}]*z-index:\s*(\d+)/s)?.[1] || 0);
+  const scrimZ = Number(shellCss.match(/body\[nav="open"\]\s+#scrim\s*\{[^}]*z-index:\s*(\d+)/s)?.[1] || 0);
+  const railZ = Number(shellCss.match(/body\[nav="open"\]\s+#rail\s*\{[^}]*z-index:\s*(\d+)/s)?.[1] || 0);
+  const dockZ = Number(dockCss.match(/\.agent-dock\s*\{[^}]*z-index:\s*(\d+)/s)?.[1] || 0);
+
+  assert.ok(overlayZ > 0 && scrimZ > 0 && railZ > 0 && dockZ > 0, `expected positive z-indices, got overlay=${overlayZ}, scrim=${scrimZ}, rail=${railZ}, dock=${dockZ}`);
+  assert.ok(overlayZ < scrimZ && scrimZ < railZ && railZ < dockZ, `z-index layering must satisfy overlay(${overlayZ}) < open scrim(${scrimZ}) < open rail(${railZ}) < dock(${dockZ})`);
+
+  const core = read('shell-ui/src/main/webapp/js/00-core-routing-api.js');
+  assert.match(core, /if \(existing && existing\.dataset\.mode === "workspace"\)\s*\{[\s\S]*?existing\.remove\(\);/, 'navigating away from /workspaces/new must cleanly remove #nerv-provision-overlay');
 });
 
 test('CASE-NERV-352: sequential core + fork hub dynamic steps, 0-selection straight-to-review, mid-step drop, and agent auto-fill fork inclusion', () => {

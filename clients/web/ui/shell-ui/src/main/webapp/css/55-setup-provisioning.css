@@ -229,8 +229,6 @@ body.dock-side-right:not(.dock-collapsed) .provision-overlay {
   flex-direction: column;
   gap: 12px;
   min-width: 0;
-  position: sticky;
-  top: 0;
 }
 .provision-aside-card {
   padding: 14px 16px;
@@ -288,50 +286,6 @@ body.dock-side-right:not(.dock-collapsed) .provision-overlay {
 .provision-aside-tip p {
   margin: 0;
   font-size: 0.8rem;
-  line-height: 1.48;
-  color: var(--md-sys-color-on-surface-variant);
-}
-.provision-scope-list {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.provision-scope-list li {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding-bottom: 8px;
-  border-bottom: 1px dashed var(--md-sys-color-outline-variant);
-  font-size: 0.8rem;
-  line-height: 1.45;
-  color: var(--md-sys-color-on-surface-variant);
-}
-.provision-scope-list li:last-child {
-  padding-bottom: 0;
-  border-bottom: 0;
-}
-.provision-scope-list li strong {
-  font-size: 0.81rem;
-  color: var(--md-sys-color-on-surface);
-}
-.provision-pattern-box {
-  padding: 10px 12px;
-  border-radius: 10px;
-  background: var(--md-sys-color-surface);
-  border: 1px solid var(--md-sys-color-outline-variant);
-}
-.provision-pattern-box strong {
-  display: block;
-  font-size: 0.78rem;
-  color: var(--md-sys-color-on-surface);
-  margin-bottom: 4px;
-}
-.provision-pattern-box p {
-  margin: 0;
-  font-size: 0.79rem;
   line-height: 1.48;
   color: var(--md-sys-color-on-surface-variant);
 }
@@ -688,9 +642,6 @@ body.dock-side-right:not(.dock-collapsed) .provision-overlay {
   .provision-split {
     grid-template-columns: minmax(0, 1fr);
     gap: 12px;
-  }
-  .provision-context-pane {
-    position: static;
   }
 }
 @media (max-width: 900px) {

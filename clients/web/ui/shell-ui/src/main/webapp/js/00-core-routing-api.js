@@ -594,6 +594,7 @@
     runPageCleanups();
     $("nerv-view").replaceChildren();
     showNotice("");
+    syncOnboardingLayout();
   }
   let confirmProgressTimer = 0;
   let activeConfirmProgress = null;
@@ -1028,20 +1029,39 @@
     if (p === "/setup") return "initial";
     return "";
   }
+  function syncOnboardingLayout(rawPath = appPath()) {
+    const p = String(rawPath || "").replace(/\/+$/, "") || "/";
+    const overlay = typeof $ === "function" ? $("nerv-provision-overlay") : null;
+    const isInitialSetup = p === "/setup" || Boolean(overlay && overlay.dataset?.mode === "initial");
+    const isOnboarding = p === "/onboarding" || isInitialSetup;
+    if (typeof document !== "undefined" && document.body && document.body.classList) {
+      document.body.classList.toggle("is-onboarding-view", isOnboarding);
+    }
+    if (isOnboarding) window.__nervRail?.close?.();
+    return isOnboarding;
+  }
   function syncProvisionRoute(rawPath = appPath()) {
     const mode = provisionModeForPath(rawPath);
     const existing = $("nerv-provision-overlay");
     if (mode) {
-      if (existing && existing.dataset.mode === mode) return true;
-      if (typeof openProvisioningModal === "function") {
-        openProvisioningModal(mode, {fromRoute: true});
+      if (existing && existing.dataset.mode === mode) {
+        syncOnboardingLayout(rawPath);
         return true;
       }
+      if (typeof openProvisioningModal === "function") {
+        openProvisioningModal(mode, {fromRoute: true});
+        syncOnboardingLayout(rawPath);
+        return true;
+      }
+      syncOnboardingLayout(rawPath);
       return false;
     }
     if (existing && existing.dataset.mode === "workspace") {
+      if (typeof hideGuideOverlay === "function") hideGuideOverlay();
+      if (typeof deactivateSetupDockBridge === "function") deactivateSetupDockBridge();
       existing.remove();
     }
+    syncOnboardingLayout(rawPath);
     return false;
   }
   function go(path) {
@@ -1233,6 +1253,7 @@
     if (syncProvisionRoute(appPath()) && provisionModeForPath(appPath())) {
       if (mountedRoute) return;
     }
+    syncOnboardingLayout(appPath());
     if (!zone) return;
     const silent = Boolean(opts.silent) && !navInFlight;
     if (!silent) navInFlight = true;
