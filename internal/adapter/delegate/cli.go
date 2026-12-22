@@ -1696,6 +1696,31 @@ func truncateStreamField(raw string, maxBytes int) string {
 	return s
 }
 
+func formatMagiHarnessNotice(tag, toolName, decision, msg string) string {
+	toolName = strings.TrimSpace(toolName)
+	decision = strings.TrimSpace(decision)
+	msg = truncateStreamField(msg, 500)
+	var head string
+	switch {
+	case toolName != "" && decision != "":
+		head = fmt.Sprintf("%s (%s)", toolName, decision)
+	case toolName != "":
+		head = toolName
+	case decision != "":
+		head = fmt.Sprintf("(%s)", decision)
+	}
+	switch {
+	case head != "" && msg != "":
+		return fmt.Sprintf("%s %s: %s", tag, head, msg)
+	case head != "":
+		return fmt.Sprintf("%s %s", tag, head)
+	case msg != "":
+		return fmt.Sprintf("%s %s", tag, msg)
+	default:
+		return ""
+	}
+}
+
 func normalizeAgentStreamLine(raw string) string {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
@@ -1766,7 +1791,21 @@ func normalizeAgentStreamLine(raw string) string {
 			if strings.EqualFold(jsonStringField(dataMap, "status", "state"), "compacting") {
 				return formatCompactionStart(jsonStringField(dataMap, "message", "detail"))
 			}
+			if msg := jsonStringField(dataMap, "message", "detail", "note", "text"); msg != "" {
+				return formatMagiHarnessNotice("[note]", "", "", msg)
+			}
 			return ""
+		case "permission.requested", "permission.resolved", "permission.note", "permission_note":
+			toolName := jsonStringField(dataMap, "name", "tool", "toolName", "command")
+			dec := jsonStringField(dataMap, "decision", "outcome", "status")
+			msg := jsonStringField(dataMap, "note", "message", "reason", "detail", "text")
+			return formatMagiHarnessNotice("[permission]", toolName, dec, msg)
+		case "note", "system.note", "notice", "harness.note":
+			msg := jsonStringField(dataMap, "note", "message", "detail", "text", "reason")
+			return formatMagiHarnessNotice("[note]", "", "", msg)
+		case "warning", "harness.warning":
+			msg := jsonStringField(dataMap, "message", "note", "detail", "text", "reason")
+			return formatMagiHarnessNotice("[warning]", "", "", msg)
 		case "part.appended":
 			role, _ := dataMap["role"].(string)
 			if part, ok := dataMap["part"].(map[string]any); ok {
@@ -1821,6 +1860,27 @@ func normalizeAgentStreamLine(raw string) string {
 							detail = toolFailMapString(tr, "text", "message")
 						}
 						return formatToolFailLine(name, exitCode, detail)
+					}
+				}
+				kindLower := strings.ToLower(strings.TrimSpace(kind))
+				roleLower := strings.ToLower(strings.TrimSpace(role))
+				switch kindLower {
+				case "permission", "permission-note", "permission_note":
+					toolName := jsonStringField(part, "name", "tool", "toolName")
+					dec := jsonStringField(part, "decision", "outcome", "status")
+					msg := jsonStringField(part, "text", "note", "message", "reason", "detail")
+					return formatMagiHarnessNotice("[permission]", toolName, dec, msg)
+				case "warning":
+					msg := jsonStringField(part, "text", "message", "note", "detail")
+					return formatMagiHarnessNotice("[warning]", "", "", msg)
+				case "note", "notice", "system", "system-note", "system_note":
+					msg := jsonStringField(part, "text", "note", "message", "detail")
+					return formatMagiHarnessNotice("[note]", "", "", msg)
+				default:
+					if roleLower != "" && roleLower != "assistant" && roleLower != "user" && roleLower != "tool" {
+						if msg := jsonStringField(part, "text", "note", "message", "detail"); msg != "" {
+							return formatMagiHarnessNotice("[note]", "", "", msg)
+						}
 					}
 				}
 			}

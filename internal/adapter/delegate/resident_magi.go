@@ -388,8 +388,9 @@ func (m *magiConversation) turn(ctx context.Context, prompt string, writeSession
 		}
 		switch strings.ToLower(strings.TrimSpace(ev.Type)) {
 		case "permission.requested":
+			dec := ""
 			if basicCallID != "" {
-				dec := "allow"
+				dec = "allow"
 				if !writeSession {
 					switch strings.ToLower(strings.TrimSpace(basicData.Name)) {
 					case "write", "edit", "multiedit", "coding_task":
@@ -403,6 +404,13 @@ func (m *magiConversation) turn(ctx context.Context, prompt string, writeSession
 					"decision": dec,
 				})
 			}
+			permFrame := enrichMagiPermissionFrame(f.Event, dec)
+			emit(string(permFrame))
+			if wire.Len()+len(permFrame)+1 > maxDelegateCaptureBytes {
+				return "", "", needsUserInput, handledLiveQuestion, errors.New("magi answer exceeds capture limit")
+			}
+			wire.Write(permFrame)
+			wire.WriteByte('\n')
 			continue
 		case "question.answered", "question_answered", "user_input.answered":
 			if (basicCallID == "" || basicCallID == currentCall) && withdraw != nil {
@@ -457,7 +465,8 @@ func (m *magiConversation) turn(ctx context.Context, prompt string, writeSession
 					defer m.conn.SetReadDeadline(time.Time{})
 				}
 			}
-		case "part.appended", "step.finished", "usage.updated", "turn.usage", "message.finished", "turn.finished":
+		case "part.appended", "step.finished", "usage.updated", "turn.usage", "message.finished", "turn.finished",
+			"permission.resolved", "permission.note", "note", "system.note", "notice", "warning":
 			if frameRequestsUserInput(f.Event) {
 				if q := harnessQuestionText(string(f.Event)); q != "" && questionText != nil {
 					*questionText = q
@@ -473,4 +482,28 @@ func (m *magiConversation) turn(ctx context.Context, prompt string, writeSession
 			}
 		}
 	}
+}
+
+func enrichMagiPermissionFrame(raw json.RawMessage, decision string) []byte {
+	dec := strings.TrimSpace(decision)
+	if dec == "" {
+		return raw
+	}
+	var frame map[string]any
+	if err := json.Unmarshal(raw, &frame); err != nil {
+		return raw
+	}
+	dataMap, ok := frame["data"].(map[string]any)
+	if !ok {
+		dataMap = map[string]any{}
+		frame["data"] = dataMap
+	}
+	if _, exists := dataMap["decision"]; !exists {
+		dataMap["decision"] = dec
+	}
+	b, err := json.Marshal(frame)
+	if err != nil {
+		return raw
+	}
+	return b
 }
