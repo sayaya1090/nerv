@@ -164,6 +164,58 @@ test('CASE-NERV-333: dynamic step numbering, unified Agent Dock (no duplicate ch
   assert.ok(guideZ > dockZ && guideZ > provZ, `guide-overlay-root z-index (${guideZ}) must be above both dock (${dockZ}) and provision-overlay (${provZ})`);
 });
 
+test('CASE-NERV-343: help (?) tours start with full-section overview step across all screens and clarify optional filled vs blank behavior', () => {
+  const provJs = read('shell-ui/src/main/webapp/js/25-setup-provisioning.js');
+  const provMatch = provJs.match(/const PROVISION_GUIDE_SECTIONS = \[[\s\S]*?function buildProvisionGuideTourSteps\(mode, scope, currentStepId, toggles = \{\}\) \{[\s\S]*?\n  \}/);
+  assert.ok(provMatch, 'buildProvisionGuideTourSteps must exist');
+  const provCtx = vm.createContext({});
+  vm.runInContext(`${provMatch[0]}\n__build = buildProvisionGuideTourSteps;`, provCtx);
+
+  // Step tour starts with full-section overview, then moves to individual components
+  const repoStepTour = provCtx.__build('workspace', 'step', 'repo', { enableRepo: true });
+  assert.equal(repoStepTour[0].overview, true, 'provisioning step tour must start with an overview step');
+  assert.equal(repoStepTour[0].selector, '.provision-section[data-section="repo"]');
+  assert.ok(repoStepTour.some((s) => s.selector === '#prov-ws-name' && s.msgKey === 'setup.tour.repo.wsName'), 'optional workspace display name must be covered in tour');
+
+  // Full tour starts with overall shell overview
+  const fullWsTour = provCtx.__build('workspace', 'all', 'repo', { enableRepo: true });
+  assert.equal(fullWsTour[0].overview, true);
+  assert.equal(fullWsTour[0].selector, '.provision-shell');
+  assert.equal(fullWsTour[0].msgKey, 'setup.tour.all.overviewWorkspace');
+
+  // Shell-wide screen help tour covers all 9 console screens with Step 1 = #nerv-view overview
+  const guideJs = read('shell-ui/src/main/webapp/js/40-ui-guide-and-modals.js');
+  const screenMatch = guideJs.match(/function buildScreenHelpTourSteps\(sectionId\)\s*\{[\s\S]*?\n  \}/);
+  assert.ok(screenMatch, 'buildScreenHelpTourSteps must exist in 40-ui-guide-and-modals.js');
+  const screenCtx = vm.createContext({});
+  vm.runInContext(`${screenMatch[0]}\n__screen = buildScreenHelpTourSteps;`, screenCtx);
+
+  for (const screenId of ['inbox', 'cases', 'releases', 'hub', 'seats', 'agents', 'cost', 'settings', 'projects']) {
+    const steps = screenCtx.__screen(screenId);
+    assert.ok(steps.length >= 2, `${screenId} help tour must have overview + detail steps`);
+    assert.equal(steps[0].overview, true, `${screenId} help tour step 1 must be overview`);
+    assert.equal(steps[0].selector, '#nerv-view', `${screenId} help tour step 1 must spotlight #nerv-view`);
+    assert.equal(steps[0].msgKey, `shell.help.${screenId}.overview`);
+  }
+
+  // Viewport clamping & overview positioning in showGuideOverlay
+  assert.match(guideJs, /card\.style\.maxHeight\s*=\s*`\$\{Math\.max\(180,\s*vh - margin \* 2\)\}px`;/, 'showGuideOverlay must constrain coachmark max-height inside viewport');
+  assert.match(guideJs, /const spansViewport = Boolean\(opts\.overview\)/, 'showGuideOverlay must handle full-section overview targets safely');
+
+  // Shell header wires #page-help-tour button
+  const indexHtml = read('shell-ui/src/main/webapp/index.html');
+  assert.match(indexHtml, /id="page-help-tour"/, 'index.html must include #page-help-tour button in page heading');
+
+  // KO/EN i18n symmetry & optional filled-vs-blank wording
+  const ko = JSON.parse(read('shell-ui/src/main/i18n/language.ko.json'));
+  const en = JSON.parse(read('shell-ui/src/main/i18n/language.en.json'));
+  assert.deepEqual(Object.keys(ko).sort(), Object.keys(en).sort());
+  for (const k of ['setup.tour.repo.wsName', 'setup.tour.connector.toggle', 'setup.tour.seats.inst']) {
+    assert.match(ko[k], /비워둘 시|끄기/, `${k} (ko) must explain blank/off fallback behavior`);
+    assert.match(en[k], /When blank|When off/i, `${k} (en) must explain blank/off fallback behavior`);
+  }
+});
+
 test('CASE-NERV-340: /settings places interactive workspace provisioning button in workspace panel header with responsive layout', () => {
   const settingsJava = read('settings-ui/src/main/java/dev/sayaya/nerv/settings/Settings.java');
   assert.match(settingsJava, /headerActions\.id\s*=\s*"workspace-head-actions"/, 'Settings.java must create #workspace-head-actions in workspace panel header');
