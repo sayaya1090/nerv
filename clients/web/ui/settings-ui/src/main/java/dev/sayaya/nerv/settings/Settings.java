@@ -133,6 +133,9 @@ public class Settings implements EntryPoint {
         HTMLElement titles = add(header, "div", "");
         add(titles, "p", "WORKSPACES").className = "eyebrow";
         add(titles, "h3", Labels.t("auth.workspaceSettings", "워크스페이스 구성"));
+        HTMLElement headerActions = add(header, "div", "");
+        headerActions.id = "workspace-head-actions";
+        headerActions.className = "access-head-actions workspace-head-actions";
         add(wsSection, "p", Labels.t("auth.workspaceSettingsDesc", "팀 단위의 워크스페이스를 만들고 사용할 저장소, 담당 에이전트, 이슈 동기화 커넥터 범위를 지정합니다.")).className = "panel-sub";
 
         HTMLElement wsForm = add(wsSection, "form", "");

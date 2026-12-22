@@ -165,12 +165,37 @@
         if (!$("open-workspace-provision-btn") && $("workspace-form")) {
           const provBtn = document.createElement("md-filled-tonal-button");
           provBtn.id = "open-workspace-provision-btn";
+          provBtn.className = "workspace-provision-btn";
           provBtn.type = "button";
           provBtn.textContent = t("setup.openWorkspaceWizard", "대화형 워크스페이스 프로비저닝");
           provBtn.onclick = () => {
             go("/workspaces/new");
           };
-          $("workspace-form").parentElement?.insertBefore(provBtn, $("workspace-form"));
+          const onboardBtn = document.createElement("md-outlined-button");
+          onboardBtn.id = "open-onboarding-btn";
+          onboardBtn.type = "button";
+          onboardBtn.textContent = t("onboarding.reopenBtn", "시스템 소개 · 온보딩 보기");
+          onboardBtn.onclick = () => {
+            go("/onboarding");
+          };
+          const wsSection = $("workspace-form").closest(".workspace-config-panel") || $("workspace-form").parentElement;
+          let headActions = $("workspace-head-actions") || wsSection?.querySelector(".panel-head .workspace-head-actions");
+          const panelHead = wsSection?.querySelector(".panel-head");
+          if (!headActions && panelHead) {
+            headActions = document.createElement("div");
+            headActions.id = "workspace-head-actions";
+            headActions.className = "access-head-actions workspace-head-actions";
+            panelHead.append(headActions);
+          }
+          if (headActions) {
+            headActions.append(provBtn);
+            headActions.append(onboardBtn);
+          } else {
+            const quickBar = document.createElement("div");
+            quickBar.className = "form-actions settings-provision-bar";
+            quickBar.append(provBtn, onboardBtn);
+            wsSection?.insertBefore(quickBar, $("workspace-form"));
+          }
         }
         $("workspace-form").onsubmit=async event=>{
           event.preventDefault();

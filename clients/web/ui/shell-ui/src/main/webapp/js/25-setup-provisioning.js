@@ -625,6 +625,7 @@
       el.setAttribute("label", label + reqMark);
       if (optsField.required) el.setAttribute("required", "");
       if (optsField.type && optsField.type !== "text") el.setAttribute("type", optsField.type);
+      if (optsField.placeholder) el.setAttribute("placeholder", optsField.placeholder);
       if (optsField.supportingText) el.setAttribute("supporting-text", optsField.supportingText);
       if (optsField.spanFull) el.className = "form-span-full";
       el.value = val;
@@ -701,7 +702,8 @@
         {
           required: true,
           spanFull: true,
-          supportingText: t("setup.hint.bootstrapHarness", "호스트에 설치된 CLI 하네스(agy / claude / codex / magi / opencode) 중 하나를 선택하세요. 선택 즉시 하단 에이전트 독이 활성화됩니다."),
+          placeholder: "agy, claude, codex, magi, opencode",
+          supportingText: t("setup.hint.bootstrapHarness", "설치된 CLI 하네스 입력 (선택 시 하단 독 활성화)"),
         }
       );
       harnessField.addEventListener("input", () => {
@@ -726,7 +728,8 @@
         {
           required: true,
           spanFull: true,
-          supportingText: t("setup.hint.tier", "hybrid-zones(권장: 내부 보안 구역+외부 공개 구역 분리) / vpc-private(사내망 전용) / airgapped(외부망 완전 차단)"),
+          placeholder: "hybrid-zones",
+          supportingText: t("setup.hint.tier", "hybrid-zones(권장) / vpc-private / airgapped"),
         }
       );
       const adminGrid = addOptInGroup(
@@ -743,7 +746,8 @@
         "admin",
         {
           required: true,
-          supportingText: t("setup.hint.adminUser", "웹 콘솔 로그인에 사용할 관리자 계정 ID (예: admin)"),
+          placeholder: "admin",
+          supportingText: t("setup.hint.adminUser", "콘솔 로그인용 관리자 아이디"),
         }
       );
       addText(
@@ -754,7 +758,8 @@
         {
           required: true,
           type: "password",
-          supportingText: t("setup.hint.adminPass", "보안을 위해 8자 이상으로 입력하세요."),
+          placeholder: "••••••••",
+          supportingText: t("setup.hint.adminPass", "8자 이상 입력"),
         }
       );
     }
@@ -771,7 +776,8 @@
       "",
       {
         required: true,
-        supportingText: t("setup.hint.wsId", "영문 소문자·숫자·하이픈·밑줄만 사용 (예: commerce-api). 이슈·케이스·좌석·릴리즈가 이 단위로 격리됩니다."),
+        placeholder: "commerce-api",
+        supportingText: t("setup.hint.wsId", "소문자·숫자·하이픈·밑줄만 허용"),
       }
     );
     addText(
@@ -780,7 +786,8 @@
       t("setup.field.wsName", "워크스페이스 표시 이름"),
       "",
       {
-        supportingText: t("setup.hint.wsName", "상단 선택기에 표시될 읽기 쉬운 이름 (예: 커머스 API 팀). 비워두면 워크스페이스 ID를 사용합니다."),
+        placeholder: t("setup.ph.wsName", "커머스 API 팀"),
+        supportingText: t("setup.hint.wsName", "비워두면 워크스페이스 ID 사용"),
       }
     );
     const repoGrid = addOptInGroup(
@@ -797,7 +804,8 @@
       "",
       {
         required: true,
-        supportingText: t("setup.hint.repoId", "NERV 내부에서 저장소를 가리킬 짧은 이름 (예: my-app)"),
+        placeholder: "my-app",
+        supportingText: t("setup.hint.repoId", "내부 저장소 식별자"),
       }
     );
     addText(
@@ -807,7 +815,8 @@
       "",
       {
         required: true,
-        supportingText: t("setup.hint.repoPath", ".git 디렉터리가 있는 서버 호스트 절대 경로 또는 ~/ 경로 (예: ~/IdeaProjects/my-app)"),
+        placeholder: "~/IdeaProjects/my-app",
+        supportingText: t("setup.hint.repoPath", ".git이 있는 호스트 절대 경로 또는 ~/"),
       }
     );
 
@@ -827,7 +836,8 @@
       "",
       {
         required: true,
-        supportingText: t("setup.hint.connName", "이 연동을 구분할 고유 이름 (예: github-my-app)"),
+        placeholder: "github-my-app",
+        supportingText: t("setup.hint.connName", "커넥터 고유 식별 이름"),
       }
     );
     addText(
@@ -837,7 +847,8 @@
       "",
       {
         required: true,
-        supportingText: t("setup.hint.connRepo", "GitHub 소유자와 저장소 이름 (예: sayaya1090/nerv)"),
+        placeholder: "sayaya1090/nerv",
+        supportingText: t("setup.hint.connRepo", "owner/repo 형식"),
       }
     );
     addText(
@@ -847,7 +858,8 @@
       "GITHUB_TOKEN",
       {
         spanFull: true,
-        supportingText: t("setup.hint.connAuth", "실제 토큰 값이 아니라 서버에 설정된 환경변수 이름만 입력합니다 (예: GITHUB_TOKEN)."),
+        placeholder: "GITHUB_TOKEN",
+        supportingText: t("setup.hint.connAuth", "토큰 값이 아닌 서버 환경변수 이름만 입력"),
       }
     );
 
@@ -867,7 +879,8 @@
       "",
       {
         required: true,
-        supportingText: t("setup.hint.epName", "좌석에서 참조할 엔드포인트 별칭 (예: corp-llm)"),
+        placeholder: "corp-llm",
+        supportingText: t("setup.hint.epName", "좌석에서 참조할 엔드포인트 별칭"),
       }
     );
     addText(
@@ -877,7 +890,8 @@
       "",
       {
         required: true,
-        supportingText: t("setup.hint.epUrl", "OpenAI 호환 또는 게이트웨이 기본 URL (예: https://llm.internal.example/v1)"),
+        placeholder: "https://llm.internal.example/v1",
+        supportingText: t("setup.hint.epUrl", "OpenAI 호환 게이트웨이 기본 URL"),
       }
     );
     const vaultGrid = addOptInGroup(
@@ -894,7 +908,8 @@
       "",
       {
         required: true,
-        supportingText: t("setup.hint.vaultName", "지식 저장소 식별 이름 (예: team-docs)"),
+        placeholder: "team-docs",
+        supportingText: t("setup.hint.vaultName", "지식 저장소 식별 이름"),
       }
     );
     addText(
@@ -904,7 +919,8 @@
       "",
       {
         required: true,
-        supportingText: t("setup.hint.vaultPath", "호스트의 Obsidian Vault 디렉터리 경로 (예: ~/Documents/team-vault)"),
+        placeholder: "~/Documents/team-vault",
+        supportingText: t("setup.hint.vaultPath", "호스트의 Obsidian Vault 디렉터리 경로"),
       }
     );
 
@@ -924,7 +940,8 @@
       "",
       {
         required: true,
-        supportingText: t("setup.hint.seatId", "콘솔과 독에서 부를 에이전트 이름 (예: backend-lead)"),
+        placeholder: "backend-lead",
+        supportingText: t("setup.hint.seatId", "콘솔과 독에서 표시할 에이전트 ID"),
       }
     );
     addText(
@@ -934,7 +951,8 @@
       "codex",
       {
         required: true,
-        supportingText: t("setup.hint.seatDelegate", "agy / claude / codex / magi / opencode 중 호스트에 설치된 CLI 이름"),
+        placeholder: "codex",
+        supportingText: t("setup.hint.seatDelegate", "설치된 CLI: agy / claude / codex / magi / opencode"),
       }
     );
     addText(
@@ -944,7 +962,8 @@
       "",
       {
         spanFull: true,
-        supportingText: t("setup.hint.seatResp", "이슈가 들어왔을 때 이 에이전트를 자동 추천하는 기준입니다 (예: Go 백엔드 API 및 테스트)."),
+        placeholder: t("setup.ph.seatResp", "Go 백엔드 API 및 테스트"),
+        supportingText: t("setup.hint.seatResp", "새 이슈 자동 추천 기준"),
       }
     );
     addText(
@@ -954,7 +973,8 @@
       "",
       {
         spanFull: true,
-        supportingText: t("setup.hint.seatInst", "에이전트가 매 턴 준수할 팀 규칙 (예: 소스 변경은 반드시 PR 생성, 테스트 통과 후 보고)."),
+        placeholder: t("setup.ph.seatInst", "소스 변경은 PR 생성, 테스트 통과 후 보고"),
+        supportingText: t("setup.hint.seatInst", "매 턴 주입되는 상시 팀 규칙"),
       }
     );
 
@@ -973,7 +993,8 @@
       t("setup.field.stageStaging", "스테이징 스테이지 ID"),
       "",
       {
-        supportingText: t("setup.hint.stageStaging", "CI 통과 시 자동 배포될 사전 검증 스테이지 (예: my-app-staging)"),
+        placeholder: "my-app-staging",
+        supportingText: t("setup.hint.stageStaging", "CI 통과 시 자동 승격되는 사전 검증 스테이지"),
       }
     );
     addText(
@@ -982,7 +1003,8 @@
       t("setup.field.stageProd", "운영 스테이지 ID"),
       "",
       {
-        supportingText: t("setup.hint.stageProd", "스테이징 통과 후 /inbox 운영 승인을 거쳐 배포될 스테이지 (예: my-app-prod)"),
+        placeholder: "my-app-prod",
+        supportingText: t("setup.hint.stageProd", "/inbox 승인 후 배포되는 운영 스테이지"),
       }
     );
 
@@ -1428,4 +1450,262 @@
       loadDiscovery();
     }
     return overlay;
+  }
+
+  // --- First-Provisioning System Overview & Onboarding View (/onboarding, CASE-NERV-339) ---
+  function buildOnboardingChecklist(status = {}, opts = {}) {
+    const st = status || {};
+    const reposCount = Number(st.repos_count || 0);
+    const seatsCount = Number(st.seats_count || 0);
+    const connsCount = Number(st.connectors_count || 0);
+    const wsCount = Number(st.workspaces_count || 0);
+    const doctorOk = opts.doctorOk === true;
+    const doctorChecked = typeof opts.doctorOk === "boolean";
+    return [
+      {
+        id: "doctor",
+        required: true,
+        done: doctorChecked ? doctorOk : (reposCount > 0 && seatsCount > 0),
+        titleKey: "onboarding.check.doctor.title",
+        descKey: "onboarding.check.doctor.desc",
+        actionKey: "onboarding.check.doctor.action",
+        path: "/settings",
+      },
+      {
+        id: "repos",
+        required: true,
+        done: reposCount > 0,
+        count: reposCount,
+        titleKey: "onboarding.check.repos.title",
+        descKey: "onboarding.check.repos.desc",
+        actionKey: "onboarding.check.repos.action",
+        path: "/settings",
+      },
+      {
+        id: "seats",
+        required: true,
+        done: seatsCount > 0,
+        count: seatsCount,
+        titleKey: "onboarding.check.seats.title",
+        descKey: "onboarding.check.seats.desc",
+        actionKey: "onboarding.check.seats.action",
+        path: "/seats",
+      },
+      {
+        id: "workspace_connectors",
+        required: false,
+        done: wsCount > 0 || connsCount > 0,
+        count: wsCount + connsCount,
+        titleKey: "onboarding.check.wsConn.title",
+        descKey: "onboarding.check.wsConn.desc",
+        actionKey: "onboarding.check.wsConn.action",
+        path: "/workspaces/new",
+      },
+    ];
+  }
+
+  async function renderOnboardingView(container, initialStatus, opts = {}) {
+    if (!container) return;
+    const canAdmin = Boolean(opts.manager && opts.zone === "secure");
+    let liveStatus = {...(initialStatus || {})};
+    let doctorOk;
+
+    if (canAdmin) {
+      try {
+        const settingsData = await request("/api/settings?zone=secure");
+        if (settingsData && typeof settingsData === "object") {
+          const reposMap = settingsData.repos || settingsData.config?.repos || {};
+          const connsMap = settingsData.integrations || settingsData.config?.integrations || {};
+          const wsMap = settingsData.workspaces || settingsData.config?.workspaces || {};
+          if (Object.keys(reposMap).length > Number(liveStatus.repos_count || 0)) {
+            liveStatus.repos_count = Object.keys(reposMap).length;
+          }
+          if (Object.keys(connsMap).length > Number(liveStatus.connectors_count || 0)) {
+            liveStatus.connectors_count = Object.keys(connsMap).length;
+          }
+          if (Object.keys(wsMap).length > Number(liveStatus.workspaces_count || 0)) {
+            liveStatus.workspaces_count = Object.keys(wsMap).length;
+          }
+          const checks = settingsData.doctor?.checks || settingsData.checks;
+          if (Array.isArray(checks) && checks.length > 0) {
+            doctorOk = checks.every(c => c.ok !== false && c.status !== "fail" && c.status !== "error");
+          }
+        }
+      } catch { /* graceful fallback to /api/menus onboarding status */ }
+    }
+
+    const checklist = buildOnboardingChecklist(liveStatus, {doctorOk});
+    const requiredItems = checklist.filter(i => i.required);
+    const doneRequired = requiredItems.filter(i => i.done).length;
+    const allReady = doneRequired === requiredItems.length;
+
+    container.replaceChildren();
+    const pageEl = document.createElement("div");
+    pageEl.id = "onboarding-page";
+    pageEl.className = "onboarding-page";
+
+    // 1. Hero Section
+    const hero = document.createElement("section");
+    hero.className = "onboarding-hero";
+    const heroTop = document.createElement("div");
+    heroTop.className = "onboarding-hero-copy";
+    const badge = document.createElement("span");
+    badge.className = `onboarding-status-badge ${allReady ? "is-ready" : "is-pending"}`;
+    badge.textContent = allReady
+      ? t("onboarding.badge.ready", "초기 설정 완료")
+      : t("onboarding.badge.pending", "초기 프로비저닝 안내");
+    const h2 = document.createElement("h2");
+    h2.textContent = t("onboarding.hero.title", "NERV 운영 콘솔에 오신 것을 환영합니다");
+    const lead = document.createElement("p");
+    lead.className = "onboarding-lead";
+    lead.textContent = t("onboarding.hero.lead", "NERV는 격리된 작업트리와 운영자 승인 관문을 중심으로 코딩 에이전트 팀이 이슈 분석부터 PR 생성, 릴리즈 검증까지 안전하게 협업하도록 제어하는 에이전트 오케스트레이션 콘솔입니다.");
+    heroTop.append(badge, h2, lead);
+
+    const heroActions = document.createElement("div");
+    heroActions.className = "onboarding-hero-actions";
+    const defaultTarget = (opts.menus && opts.menus[0]?.path) || "/cases";
+    if (canAdmin) {
+      const wizardBtn = document.createElement("md-filled-button");
+      wizardBtn.id = "onboarding-start-provision-btn";
+      wizardBtn.type = "button";
+      wizardBtn.textContent = t("onboarding.action.openWizard", "대화형 워크스페이스 프로비저닝");
+      wizardBtn.onclick = () => opts.onNavigate?.("/workspaces/new");
+      heroActions.append(wizardBtn);
+    }
+    const enterBtn = document.createElement("md-outlined-button");
+    enterBtn.id = "onboarding-dismiss-btn";
+    enterBtn.type = "button";
+    enterBtn.textContent = allReady
+      ? t("onboarding.action.enterConsole", "운영 콘솔 시작하기")
+      : t("onboarding.action.skip", "건너뛰고 콘솔로 이동");
+    enterBtn.onclick = () => opts.onDismiss?.();
+    heroActions.append(enterBtn);
+    hero.append(heroTop, heroActions);
+    pageEl.append(hero);
+
+    // 2. Core Workflow Overview (5 pillars)
+    const wfSec = document.createElement("section");
+    wfSec.className = "onboarding-section";
+    const wfHead = document.createElement("h3");
+    wfHead.textContent = t("onboarding.workflow.title", "NERV 핵심 운영 워크플로우");
+    const wfGrid = document.createElement("div");
+    wfGrid.className = "onboarding-workflow-grid";
+    const wfSteps = [
+      {num: "1", titleKey: "onboarding.workflow.s1.title", descKey: "onboarding.workflow.s1.desc"},
+      {num: "2", titleKey: "onboarding.workflow.s2.title", descKey: "onboarding.workflow.s2.desc"},
+      {num: "3", titleKey: "onboarding.workflow.s3.title", descKey: "onboarding.workflow.s3.desc"},
+      {num: "4", titleKey: "onboarding.workflow.s4.title", descKey: "onboarding.workflow.s4.desc"},
+      {num: "5", titleKey: "onboarding.workflow.s5.title", descKey: "onboarding.workflow.s5.desc"},
+    ];
+    for (const s of wfSteps) {
+      const card = document.createElement("article");
+      card.className = "onboarding-workflow-card";
+      const n = document.createElement("span");
+      n.className = "onboarding-wf-num";
+      n.textContent = s.num;
+      const st = document.createElement("h4");
+      st.textContent = t(s.titleKey, s.titleKey);
+      const sd = document.createElement("p");
+      sd.textContent = t(s.descKey, s.descKey);
+      card.append(n, st, sd);
+      wfGrid.append(card);
+    }
+    wfSec.append(wfHead, wfGrid);
+    pageEl.append(wfSec);
+
+    // 3. Security Zones & Operator Approval Boundary
+    const zoneSec = document.createElement("section");
+    zoneSec.className = "onboarding-section";
+    const zoneHead = document.createElement("h3");
+    zoneHead.textContent = t("onboarding.zones.title", "보안 구역과 운영자 승인 경계");
+    const zoneGrid = document.createElement("div");
+    zoneGrid.className = "onboarding-zone-grid";
+    for (const zItem of [
+      {id: "secure", badge: "SECURE", titleKey: "onboarding.zones.secure.title", descKey: "onboarding.zones.secure.desc"},
+      {id: "open", badge: "OPEN", titleKey: "onboarding.zones.open.title", descKey: "onboarding.zones.open.desc"},
+    ]) {
+      const card = document.createElement("article");
+      card.className = `onboarding-zone-card is-${zItem.id}`;
+      const zb = document.createElement("span");
+      zb.className = "onboarding-zone-tag";
+      zb.textContent = zItem.badge;
+      const zt = document.createElement("h4");
+      zt.textContent = t(zItem.titleKey, zItem.titleKey);
+      const zd = document.createElement("p");
+      zd.textContent = t(zItem.descKey, zItem.descKey);
+      card.append(zb, zt, zd);
+      zoneGrid.append(card);
+    }
+    zoneSec.append(zoneHead, zoneGrid);
+    pageEl.append(zoneSec);
+
+    // 4. Live Setup Checklist (Admin interactive vs Read-Only summary)
+    const checkSec = document.createElement("section");
+    checkSec.id = "onboarding-checklist-section";
+    checkSec.className = "onboarding-section";
+    const checkHeadRow = document.createElement("div");
+    checkHeadRow.className = "onboarding-check-head";
+    const checkHead = document.createElement("h3");
+    checkHead.textContent = t("onboarding.check.title", "단계별 초기 셋업 체크리스트");
+    const checkProg = document.createElement("span");
+    checkProg.className = "onboarding-check-progress";
+    checkProg.textContent = t("onboarding.check.progress", "필수 항목 {done} / {total} 완료", {done: doneRequired, total: requiredItems.length});
+    checkHeadRow.append(checkHead, checkProg);
+    checkSec.append(checkHeadRow);
+
+    if (!canAdmin) {
+      const roNote = document.createElement("p");
+      roNote.className = "onboarding-readonly-note";
+      roNote.textContent = t("onboarding.readonlyNote", "현재 열람 전용(open/viewer) 세션입니다. 노드 및 저장소 초기 구성은 보안 구역(secure) 관리자 세션에서 수행할 수 있습니다.");
+      checkSec.append(roNote);
+    }
+
+    const listEl = document.createElement("div");
+    listEl.className = "onboarding-checklist";
+    for (const item of checklist) {
+      const row = document.createElement("div");
+      row.className = `onboarding-check-item ${item.done ? "is-done" : "is-todo"}`;
+      row.dataset.checkId = item.id;
+
+      const icon = document.createElement("span");
+      icon.className = "onboarding-check-mark";
+      icon.textContent = item.done ? "✓" : "○";
+
+      const info = document.createElement("div");
+      info.className = "onboarding-check-info";
+      const titleLine = document.createElement("div");
+      titleLine.className = "onboarding-check-title-line";
+      const itTitle = document.createElement("strong");
+      itTitle.textContent = t(item.titleKey, item.titleKey);
+      titleLine.append(itTitle);
+      if (!item.required) {
+        const opt = document.createElement("span");
+        opt.className = "provision-optional-badge";
+        opt.textContent = t("onboarding.optionalTag", "선택");
+        titleLine.append(opt);
+      }
+      const itDesc = document.createElement("p");
+      itDesc.textContent = t(item.descKey, item.descKey);
+      info.append(titleLine, itDesc);
+
+      row.append(icon, info);
+      if (canAdmin) {
+        const actBtn = document.createElement("md-outlined-button");
+        actBtn.type = "button";
+        actBtn.className = "onboarding-check-action";
+        actBtn.textContent = t(item.actionKey, item.actionKey);
+        actBtn.onclick = () => opts.onNavigate?.(item.path);
+        row.append(actBtn);
+      }
+      listEl.append(row);
+    }
+    checkSec.append(listEl);
+
+    const footNote = document.createElement("p");
+    footNote.className = "onboarding-foot-note";
+    footNote.textContent = t("onboarding.footNote", "초기 설정을 마친 뒤에도 언제든지 /onboarding 경로로 직접 방문하거나 팀원에게 공유할 수 있습니다.");
+    checkSec.append(footNote);
+    pageEl.append(checkSec);
+
+    container.append(pageEl);
   }
