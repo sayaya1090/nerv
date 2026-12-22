@@ -357,8 +357,26 @@ body[nav="open"] {
   transition: background-color 180ms cubic-bezier(0.2, 0, 0, 1);
 }
 body[nav="open"] #scrim {
+  z-index: 39;
   background-color: color-mix(in srgb, var(--md-sys-color-scrim) 38%, transparent);
   pointer-events: auto;
+}
+body[nav="open"] #rail {
+  z-index: 40;
+}
+body.is-onboarding-view {
+  --nerv-rail-w: 0px;
+  --nerv-rail-now: 0px;
+}
+body.is-onboarding-view #rail,
+body.is-onboarding-view #scrim {
+  display: none !important;
+}
+body.is-onboarding-view #workspace {
+  padding-left: 0;
+}
+body.is-onboarding-view .desk {
+  padding-left: var(--nerv-desk-pad-x);
 }
 #workspace {
   display: block;
