@@ -218,17 +218,18 @@ details.form-panel[open] > summary.form-summary.form-summary-bar::after {
 .form-grid md-outlined-select {
   width: 100%;
   min-width: 0;
+  max-width: 100%;
   --md-outlined-text-field-container-shape: var(--md-sys-shape-corner-small, 0px);
   --md-outlined-select-text-field-container-shape: var(--md-sys-shape-corner-small, 0px);
 }
 md-outlined-select,
 md-filled-select,
-md-select-option,
-md-outlined-text-field:not([type="textarea"]) {
+md-select-option {
   white-space: nowrap;
 }
 md-outlined-select,
-md-filled-select {
+md-filled-select,
+md-outlined-text-field {
   max-width: 100%;
   min-width: 0;
 }

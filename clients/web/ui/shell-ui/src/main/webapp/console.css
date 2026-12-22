@@ -5246,17 +5246,18 @@ details.form-panel[open] > summary.form-summary.form-summary-bar::after {
 .form-grid md-outlined-select {
   width: 100%;
   min-width: 0;
+  max-width: 100%;
   --md-outlined-text-field-container-shape: var(--md-sys-shape-corner-small, 0px);
   --md-outlined-select-text-field-container-shape: var(--md-sys-shape-corner-small, 0px);
 }
 md-outlined-select,
 md-filled-select,
-md-select-option,
-md-outlined-text-field:not([type="textarea"]) {
+md-select-option {
   white-space: nowrap;
 }
 md-outlined-select,
-md-filled-select {
+md-filled-select,
+md-outlined-text-field {
   max-width: 100%;
   min-width: 0;
 }
@@ -12235,6 +12236,11 @@ body.dock-side-right:not(.dock-collapsed) .provision-overlay {
   border-radius: var(--md-sys-shape-corner-large, 16px);
   border: 1px solid var(--md-sys-color-outline-variant);
   background: var(--md-sys-color-surface-container-lowest);
+  min-width: 0;
+  max-width: 100%;
+}
+.provision-section .form-grid {
+  align-items: start;
 }
 .provision-section[hidden] {
   display: none;
@@ -12311,6 +12317,8 @@ body.dock-side-right:not(.dock-collapsed) .provision-overlay {
   display: flex;
   flex-direction: column;
   gap: 16px;
+  min-width: 0;
+  max-width: 100%;
 }
 .provision-optin-group {
   display: flex;
@@ -12320,6 +12328,8 @@ body.dock-side-right:not(.dock-collapsed) .provision-overlay {
   border-radius: 14px;
   border: 1px solid var(--md-sys-color-outline-variant);
   background: var(--md-sys-color-surface-container-low);
+  min-width: 0;
+  max-width: 100%;
 }
 .provision-optin-row {
   display: flex;
