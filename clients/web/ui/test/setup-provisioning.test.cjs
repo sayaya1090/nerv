@@ -164,6 +164,23 @@ test('CASE-NERV-333: dynamic step numbering, unified Agent Dock (no duplicate ch
   assert.ok(guideZ > dockZ && guideZ > provZ, `guide-overlay-root z-index (${guideZ}) must be above both dock (${dockZ}) and provision-overlay (${provZ})`);
 });
 
+test('CASE-NERV-340: /settings places interactive workspace provisioning button in workspace panel header with responsive layout', () => {
+  const settingsJava = read('settings-ui/src/main/java/dev/sayaya/nerv/settings/Settings.java');
+  assert.match(settingsJava, /headerActions\.id\s*=\s*"workspace-head-actions"/, 'Settings.java must create #workspace-head-actions in workspace panel header');
+  assert.match(settingsJava, /headerActions\.className\s*=\s*"access-head-actions workspace-head-actions"/, 'Settings.java must style workspace header actions consistently with access-head-actions');
+
+  const authJs = read('shell-ui/src/main/webapp/js/20-settings-auth.js');
+  assert.match(authJs, /provBtn\.className\s*=\s*"workspace-provision-btn"/, 'provisioning button must carry workspace-provision-btn class');
+  assert.match(authJs, /\$\("workspace-head-actions"\)/, 'provisioning button must mount into #workspace-head-actions');
+  assert.match(authJs, /headActions\.append\(provBtn\)/, 'provisioning button must append into header actions container');
+
+  const css = read('shell-ui/src/main/webapp/console.css');
+  assert.match(css, /\.workspace-config-panel\s*>\s*\.panel-head\s*\{[^}]*align-items:\s*center;/s, 'workspace panel header must vertically align title and action button');
+  assert.match(css, /\.workspace-head-actions\s*\{[^}]*margin-left:\s*auto;/s, 'workspace header actions must right-align on desktop');
+  assert.match(css, /@media\s*\(max-width:\s*640px\)\s*\{[\s\S]*?\.workspace-config-panel\s*>\s*\.panel-head\s*\{[^}]*flex-direction:\s*column;/s, 'workspace panel header must stack cleanly on mobile viewports');
+  assert.match(css, /@media\s*\(max-width:\s*640px\)\s*\{[\s\S]*?\.workspace-head-actions\s*>\s*\.workspace-provision-btn\s*\{[^}]*width:\s*100%;/s, 'provisioning button must span cleanly without overflow on mobile');
+});
+
 test('CASE-NERV-341: md-outlined-text-field supporting-text wraps cleanly without horizontal overflow and hints stay concise', () => {
   const settingsCss = read('shell-ui/src/main/webapp/css/20-settings-and-mobile-deck.css');
   assert.doesNotMatch(
