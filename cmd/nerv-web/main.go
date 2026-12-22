@@ -321,11 +321,22 @@ func main() {
 		StaticRoot:              resolvedStatic,
 		StaticFS:                embeddedConsoleFS(),
 		ConfigPath:              cfgPath,
+		StateDir:                statePath,
+		EnableBootstrap:         true,
 		AllowLoopbackConnectors: allowLoopback,
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "nerv-web: init server: %v\n", err)
 		os.Exit(1)
+	}
+	if setupTok := srv.InitialSetupToken(); setupTok != "" {
+		fmt.Fprintln(os.Stderr, "============================================================")
+		fmt.Fprintln(os.Stderr, "NERV Initial Setup Required — open /setup in your browser")
+		fmt.Fprintf(os.Stderr, "One-time unlock token: %s\n", setupTok)
+		if tf := srv.SetupTokenFile(); tf != "" {
+			fmt.Fprintf(os.Stderr, "Token file (0600):     %s\n", tf)
+		}
+		fmt.Fprintln(os.Stderr, "============================================================")
 	}
 	svc.Scheduler().Start(schedCtx, srv.NotifyZone)
 	go srv.MonitorReleaseRollouts(schedCtx)
