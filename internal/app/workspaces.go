@@ -175,9 +175,12 @@ func (s *Service) WorkspaceConnectors(ws workspace.Workspace, readerZone zone.Zo
 	return out
 }
 
-// IssueBelongsToWorkspace reports whether an external issue is scoped to ws via target repos,
-// source repository, owner seat, or workspace-linked connector.
+// IssueBelongsToWorkspace reports whether an external issue is scoped to ws via explicit workspace_id,
+// target repos, source repository, owner seat, or workspace-linked connector.
 func (s *Service) IssueBelongsToWorkspace(iss delivery.Issue, ws workspace.Workspace) bool {
+	if explicitWS := strings.TrimSpace(iss.WorkspaceID); explicitWS != "" {
+		return explicitWS == ws.ID
+	}
 	for _, tr := range iss.Tags.TargetRepos {
 		if slices.Contains(ws.Repositories, tr) {
 			return true
@@ -208,6 +211,11 @@ func (s *Service) IssueBelongsToWorkspace(iss delivery.Issue, ws workspace.Works
 // it falls back to matching uniquely by SourceRepo, then SourceConnector, so issues originating from
 // a repository owned by a single workspace resolve deterministically to that workspace.
 func (s *Service) ResolveIssueWorkspaceID(iss delivery.Issue) string {
+	if explicitWS := strings.TrimSpace(iss.WorkspaceID); explicitWS != "" {
+		if _, ok := s.Workspace(explicitWS); ok {
+			return explicitWS
+		}
+	}
 	allWS := s.Workspaces()
 	var matched string
 	ambiguous := false

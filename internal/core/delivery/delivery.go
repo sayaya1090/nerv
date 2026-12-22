@@ -167,6 +167,7 @@ type Issue struct {
 	Status             IssueStatus       `json:"status"`
 	ExternallyVerified bool              `json:"externally_verified,omitempty"`
 	Zone               zone.Zone         `json:"zone"`
+	WorkspaceID        string            `json:"workspace_id,omitempty"`
 	OwnerSeat          string            `json:"owner_seat,omitempty"`
 	FeedbackIDs        []string          `json:"feedback_ids,omitempty"`
 	UntaintedVia       string            `json:"untainted_via,omitempty"`
