@@ -474,9 +474,9 @@
     return {valid: errs.length === 0, errors: errs};
   }
 
-  function buildProvisionGuideTourSteps(mode, scope, currentStepId, toggles = {}, startMode = "standalone") {
+  function buildProvisionGuideTourSteps(mode, scope, currentStepId, toggles = {}) {
     const selectedModules = selectedModulesFromToggles(toggles);
-    const steps = getProvisionSteps(mode, selectedModules, startMode);
+    const steps = getProvisionSteps(mode, selectedModules, toggles?.__startMode || "standalone");
     const catalog = {
       agent: [
         {stepId: "agent", selector: '.provision-section[data-section="agent"]', overview: true, msgKey: "setup.tour.agent.overview"},
@@ -769,6 +769,7 @@
     const STEP_ASIDE_TIPS = {
       agent: () => t("setup.aside.tip.agent", "호스트에 설치된 CLI 하네스를 선택하면 하단 독에서 저장소 경로 분석과 설정 초안 작성을 바로 도와줍니다."),
       node: () => t("setup.aside.tip.node", "일반 팀 환경은 hybrid-zones를 권장합니다. 로컬 계정을 켜두면 토큰 파일 없이 브라우저에서 로그인할 수 있습니다."),
+      join_cluster: () => t("setup.aside.tip.join_cluster", "기존 노드의 /settings > 원격 피어에서 발급한 초대 키를 붙여넣으면 별도 워크스페이스 생성 없이 바로 합류합니다."),
       workspace: () => t("setup.aside.tip.workspace", "워크스페이스 ID는 URL·API·파일 스코프에 쓰이며, 표시 이름과 설명은 팀원이 콘솔에서 목적을 빠르게 구분하는 데 쓰입니다."),
       modules: () => t("setup.aside.tip.modules", "지금 준비된 모듈만 체크하세요. 0개를 선택해도 바로 최종 검토로 넘어가 워크스페이스를 만들 수 있고, 빠진 모듈은 나중에 언제든 추가할 수 있습니다."),
       repo: () => t("setup.aside.tip.repo", "로컬 Git 저장소를 연결하면 케이스 실행마다 격리 worktree가 자동 생성되어 원본 브랜치를 안전하게 보호합니다."),
@@ -1018,6 +1019,11 @@
       repo: true, connector: true, endpoint: true, vault: true, seats: true, stages: true,
     });
     const stepById = Object.fromEntries(allStepsCatalog.map(s => [s.id, s]));
+    if (isInitial) {
+      const joinSteps = getProvisionSteps("initial", {}, "join_cluster");
+      const jc = joinSteps.find(s => s.id === "join_cluster");
+      if (jc) stepById.join_cluster = jc;
+    }
     const stepIndexOf = (id) => Math.max(0, wizard.steps.findIndex(s => s.id === id));
 
     const setForkModuleSelected = (modId, checked, optsMod = {}) => {
@@ -1118,6 +1124,195 @@
           supportingText: t("setup.hint.adminPass", "8자 이상 입력"),
         }
       );
+
+      // Node Startup Mode selector (Standalone vs Join Existing Remote Cluster, CASE-NERV-363)
+      const modeBlock = document.createElement("div");
+      modeBlock.className = "provision-start-mode-block";
+      const modeLabel = document.createElement("span");
+      modeLabel.className = "provision-start-mode-label";
+      modeLabel.textContent = t("setup.startMode.label", "노드 시작 방식");
+      const modeGrid = document.createElement("div");
+      modeGrid.id = "provision-start-mode-grid";
+      modeGrid.className = "provision-start-mode-grid";
+
+      const makeModeCard = (modeVal, btnId, titleTxt, descTxt) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.id = btnId;
+        btn.className = `provision-start-mode-card${wizard.startMode === modeVal ? " is-selected" : ""}`;
+        btn.dataset.startMode = modeVal;
+        const st = document.createElement("strong");
+        st.textContent = titleTxt;
+        const sp = document.createElement("span");
+        sp.textContent = descTxt;
+        btn.append(st, sp);
+        return btn;
+      };
+      const standaloneCard = makeModeCard(
+        "standalone",
+        "prov-start-mode-standalone",
+        t("setup.startMode.standalone.title", "새 독립 노드 시작"),
+        t("setup.startMode.standalone.desc", "새 워크스페이스를 만들고 저장소·커넥터·좌석을 독립적으로 구성합니다.")
+      );
+      const joinCard = makeModeCard(
+        "join_cluster",
+        "prov-start-mode-join",
+        t("setup.startMode.join.title", "기존 원격 클러스터에 합류 (Join)"),
+        t("setup.startMode.join.desc", "초대 키로 기존 NERV 클러스터와 mTLS 페어링해 워커/협업 노드로 참여합니다.")
+      );
+      const applyStartMode = (nextMode) => {
+        standaloneCard.classList.toggle("is-selected", nextMode === "standalone");
+        joinCard.classList.toggle("is-selected", nextMode === "join_cluster");
+        syncProvisionWizardSteps(wizard, selectedModulesFromToggles(toggles), "node", nextMode);
+        syncWizardView();
+      };
+      standaloneCard.onclick = () => applyStartMode("standalone");
+      joinCard.onclick = () => applyStartMode("join_cluster");
+      modeGrid.append(standaloneCard, joinCard);
+      modeBlock.append(modeLabel, modeGrid);
+      nodeContent.append(modeBlock);
+    }
+
+    // --- Step: join_cluster (initial only, when startMode === "join_cluster") ---
+    let joinPublishSeatsCb = null;
+    let joinSendHandoffsCb = null;
+    let parsedJoinNodeId = "";
+    let parsedJoinCert = "";
+    if (isInitial && stepById.join_cluster) {
+      const joinContent = makeStepCard(stepById.join_cluster, stepIndexOf("join_cluster"));
+      const joinGrid = document.createElement("div");
+      joinGrid.className = "form-grid";
+      joinContent.append(joinGrid);
+
+      const inviteField = addText(
+        joinGrid,
+        "prov-join-invite",
+        t("setup.field.joinInvite", "초대 키 또는 초대 JSON"),
+        "",
+        {
+          spanFull: true,
+          placeholder: "nerv-peer-v1:...",
+          supportingText: t("setup.hint.joinInvite", "붙여넣으면 아래 원격 주소·프로젝트·토큰이 자동 입력됨"),
+        }
+      );
+      const parseStatus = document.createElement("p");
+      parseStatus.id = "prov-join-parse-status";
+      parseStatus.className = "provision-join-parse-status form-span-full";
+      parseStatus.hidden = true;
+      joinGrid.append(parseStatus);
+
+      const urlField = addText(
+        joinGrid,
+        "prov-join-url",
+        t("setup.field.joinUrl", "원격 노드 URL"),
+        "",
+        {
+          required: true,
+          placeholder: "https://nerv-hub.internal:9443",
+          supportingText: t("setup.hint.joinUrl", "기존 NERV 노드의 HTTPS/HTTP 주소"),
+        }
+      );
+      const projField = addText(
+        joinGrid,
+        "prov-join-project",
+        t("setup.field.joinProject", "대상 프로젝트 / 워크스페이스"),
+        "",
+        {
+          required: true,
+          placeholder: "ws-collab",
+          supportingText: t("setup.hint.joinProject", "합류할 원격 클러스터의 프로젝트 ID"),
+        }
+      );
+      const zoneField = addText(
+        joinGrid,
+        "prov-join-zone",
+        t("setup.field.joinZone", "대상 보안 구역"),
+        "secure",
+        {
+          placeholder: "secure",
+          supportingText: t("setup.hint.joinZone", "secure 또는 open"),
+        }
+      );
+      const tokenField = addText(
+        joinGrid,
+        "prov-join-token",
+        t("setup.field.joinToken", "1회성 페어링 토큰"),
+        "",
+        {
+          required: true,
+          placeholder: "ptok_...",
+          supportingText: t("setup.hint.joinToken", "Dry-Run에서는 소비되지 않고 적용 시에만 사용됨"),
+        }
+      );
+      addText(
+        joinGrid,
+        "prov-join-local-url",
+        t("setup.field.joinLocalUrl", "로컬 노드 광고 URL (선택)"),
+        "",
+        {
+          spanFull: true,
+          placeholder: "https://127.0.0.1:9443",
+          supportingText: t("setup.hint.joinLocalUrl", "비워두면 로컬 리슨 주소 자동 사용"),
+        }
+      );
+
+      inviteField.addEventListener("input", () => {
+        const raw = String(inviteField.value || "").trim();
+        if (!raw) {
+          parseStatus.hidden = true;
+          parsedJoinNodeId = "";
+          parsedJoinCert = "";
+          return;
+        }
+        const parsed = parsePeerInvitePayload(raw);
+        parseStatus.hidden = false;
+        if (parsed.ok) {
+          const b = parsed.bundle;
+          parsedJoinNodeId = b.node_id || "";
+          parsedJoinCert = b.cert_sha256 || "";
+          urlField.value = b.url;
+          projField.value = b.project;
+          zoneField.value = b.zone || "secure";
+          tokenField.value = b.pairing_token;
+          clearFieldError("prov-join-invite");
+          clearFieldError("prov-join-url");
+          clearFieldError("prov-join-project");
+          clearFieldError("prov-join-token");
+          parseStatus.className = "provision-join-parse-status form-span-full is-ok";
+          parseStatus.textContent = t("setup.join.parseOk", "초대 키 파싱 완료: {url} ({zone} / {project})", {
+            url: b.url,
+            zone: b.zone || "secure",
+            project: b.project,
+          });
+        } else {
+          parseStatus.className = "provision-join-parse-status form-span-full is-fail";
+          parseStatus.textContent = t("setup.join.parseFail", "초대 키 형식을 확인할 수 없습니다. nerv-peer-v1:... 또는 JSON을 붙여넣으세요.");
+        }
+      });
+
+      const joinChecks = document.createElement("div");
+      joinChecks.className = "provision-join-checks";
+
+      const pubRow = document.createElement("label");
+      pubRow.className = "provision-join-check-item";
+      joinPublishSeatsCb = document.createElement("md-checkbox");
+      joinPublishSeatsCb.id = "prov-join-publish-seats";
+      joinPublishSeatsCb.checked = true;
+      const pubTxt = document.createElement("span");
+      pubTxt.textContent = t("setup.join.publishSeats", "등록한 로컬 에이전트 좌석을 원격 클러스터 핸드오프에 자동 공개");
+      pubRow.append(joinPublishSeatsCb, pubTxt);
+
+      const handoffRow = document.createElement("label");
+      handoffRow.className = "provision-join-check-item";
+      joinSendHandoffsCb = document.createElement("md-checkbox");
+      joinSendHandoffsCb.id = "prov-join-send-handoffs";
+      joinSendHandoffsCb.checked = true;
+      const handoffTxt = document.createElement("span");
+      handoffTxt.textContent = t("setup.join.sendHandoffs", "이 노드에서 원격 클러스터로 핸드오프 요청 허용");
+      handoffRow.append(joinSendHandoffsCb, handoffTxt);
+
+      joinChecks.append(pubRow, handoffRow);
+      joinContent.append(joinChecks);
     }
 
     // --- Step: workspace (Phase 1 Core · Separated from repo) ---
@@ -1540,22 +1735,30 @@
     };
 
     const collectPlan = (dryRun) => {
-      const wsId = String(fields["prov-ws-id"]?.value || "").trim();
-      const wsName = String(fields["prov-ws-name"]?.value || "").trim() || wsId;
-      const wsDesc = String(fields["prov-ws-desc"]?.value || "").trim();
+      const isJoinMode = isInitial && wizard.startMode === "join_cluster";
+      const joinInvite = isJoinMode ? String(fields["prov-join-invite"]?.value || "").trim() : "";
+      const joinUrl = isJoinMode ? String(fields["prov-join-url"]?.value || "").trim() : "";
+      const joinProject = isJoinMode ? String(fields["prov-join-project"]?.value || "").trim() : "";
+      const joinZone = isJoinMode ? (String(fields["prov-join-zone"]?.value || "").trim() || "secure") : "secure";
+      const joinToken = isJoinMode ? String(fields["prov-join-token"]?.value || "").trim() : "";
+      const joinLocalUrl = isJoinMode ? String(fields["prov-join-local-url"]?.value || "").trim() : "";
+
+      const wsId = isJoinMode ? joinProject : String(fields["prov-ws-id"]?.value || "").trim();
+      const wsName = isJoinMode ? joinProject : (String(fields["prov-ws-name"]?.value || "").trim() || wsId);
+      const wsDesc = isJoinMode ? "" : String(fields["prov-ws-desc"]?.value || "").trim();
       const repoId = toggles.enableRepo ? String(fields["prov-repo-id"]?.value || "").trim() : "";
       const repoPath = toggles.enableRepo ? String(fields["prov-repo-path"]?.value || "").trim() : "";
-      const connName = toggles.enableConnector ? String(fields["prov-conn-name"]?.value || "").trim() : "";
-      const connRepo = toggles.enableConnector ? String(fields["prov-conn-repo"]?.value || "").trim() : "";
-      const connAuth = toggles.enableConnector ? String(fields["prov-conn-auth"]?.value || "").trim() : "";
-      const epName = toggles.enableEndpoint ? String(fields["prov-ep-name"]?.value || "").trim() : "";
-      const epUrl = toggles.enableEndpoint ? String(fields["prov-ep-url"]?.value || "").trim() : "";
-      const vName = toggles.enableVault ? String(fields["prov-vault-name"]?.value || "").trim() : "";
-      const vPath = toggles.enableVault ? String(fields["prov-vault-path"]?.value || "").trim() : "";
+      const connName = (!isJoinMode && toggles.enableConnector) ? String(fields["prov-conn-name"]?.value || "").trim() : "";
+      const connRepo = (!isJoinMode && toggles.enableConnector) ? String(fields["prov-conn-repo"]?.value || "").trim() : "";
+      const connAuth = (!isJoinMode && toggles.enableConnector) ? String(fields["prov-conn-auth"]?.value || "").trim() : "";
+      const epName = (!isJoinMode && toggles.enableEndpoint) ? String(fields["prov-ep-name"]?.value || "").trim() : "";
+      const epUrl = (!isJoinMode && toggles.enableEndpoint) ? String(fields["prov-ep-url"]?.value || "").trim() : "";
+      const vName = (!isJoinMode && toggles.enableVault) ? String(fields["prov-vault-name"]?.value || "").trim() : "";
+      const vPath = (!isJoinMode && toggles.enableVault) ? String(fields["prov-vault-path"]?.value || "").trim() : "";
       const seatId = toggles.enableSeat ? String(fields["prov-seat-id"]?.value || "").trim() : "";
       const seatDel = toggles.enableSeat ? (String(fields["prov-seat-delegate"]?.value || "").trim() || selectedHarness || "codex") : "";
-      const stgStaging = toggles.enableStages ? String(fields["prov-stage-staging"]?.value || "").trim() : "";
-      const stgProd = toggles.enableStages ? String(fields["prov-stage-prod"]?.value || "").trim() : "";
+      const stgStaging = (!isJoinMode && toggles.enableStages) ? String(fields["prov-stage-staging"]?.value || "").trim() : "";
+      const stgProd = (!isJoinMode && toggles.enableStages) ? String(fields["prov-stage-prod"]?.value || "").trim() : "";
 
       return {
         dry_run: Boolean(dryRun),
@@ -1564,6 +1767,20 @@
         provisioning_model: String(selectedModel || "").trim(),
         admin_username: (isInitial && toggles.enableAdmin) ? String(fields["prov-admin-user"]?.value || "").trim() : "",
         admin_password: (isInitial && toggles.enableAdmin) ? String(fields["prov-admin-pass"]?.value || "") : "",
+        ...(isJoinMode ? {
+          join_peer: {
+            invite_key: joinInvite,
+            url: joinUrl,
+            node_id: parsedJoinNodeId,
+            cert_sha256: parsedJoinCert,
+            zone: joinZone,
+            project: joinProject,
+            pairing_token: joinToken,
+            local_url: joinLocalUrl,
+            send_handoffs: Boolean(joinSendHandoffsCb ? joinSendHandoffsCb.checked : true),
+            publish_seats: (joinPublishSeatsCb?.checked && seatId) ? [seatId] : [],
+          },
+        } : {}),
         workspace: {workspace_id: wsId, name: wsName, ...(wsDesc ? {description: wsDesc} : {})},
         repos: repoId && repoPath ? [{id: repoId, path: repoPath}] : [],
         integrations: connName && connRepo ? [{
@@ -1618,6 +1835,7 @@
     const renderReviewSummary = () => {
       reviewSummary.replaceChildren();
       const plan = collectPlan(true);
+      const isJoinMode = isInitial && wizard.startMode === "join_cluster";
       const rows = [
         ...(isInitial ? [{
           stepId: "agent",
@@ -1632,7 +1850,15 @@
           missing: false,
           selected: true,
         }] : []),
-        {
+        ...(isJoinMode ? [{
+          stepId: "join_cluster",
+          label: t("setup.wizard.step.join_cluster", "클러스터 합류"),
+          value: plan.join_peer && (plan.join_peer.url || plan.join_peer.invite_key)
+            ? `${plan.join_peer.url || "invite"} (${plan.join_peer.zone || "secure"} / ${plan.join_peer.project || "-"})`
+            : t("setup.wizard.missingRequired", "필수 입력 필요"),
+          missing: !plan.join_peer || (!plan.join_peer.invite_key && (!plan.join_peer.url || !plan.join_peer.project || !plan.join_peer.pairing_token)),
+          selected: true,
+        }] : [{
           stepId: "workspace",
           label: t("setup.wizard.step.workspace", "워크스페이스"),
           value: plan.workspace.workspace_id
@@ -1640,7 +1866,7 @@
             : t("setup.wizard.missingRequired", "필수 입력 필요"),
           missing: !plan.workspace.workspace_id,
           selected: true,
-        },
+        }]),
       ];
 
       const notIncludedText = t("setup.wizard.notIncludedLater", "미포함 (나중에 설정 가능)");
@@ -1663,7 +1889,10 @@
         return false;
       };
 
-      for (const mod of PROVISION_FORK_MODULES) {
+      const visibleMods = isJoinMode
+        ? PROVISION_FORK_MODULES.filter(m => m.id === "repo" || m.id === "seats")
+        : PROVISION_FORK_MODULES;
+      for (const mod of visibleMods) {
         const isSel = Boolean(toggles[mod.toggleKey]);
         rows.push({
           stepId: mod.id,
@@ -1843,6 +2072,13 @@
         ? t("setup.modules.selectedSummary", "{count}개 모듈 선택됨 — 선택한 항목만 순서대로 입력합니다.", {count: forkCount})
         : t("setup.modules.noneSelected", "선택된 추가 기능 없음 — 바로 최종 검토로 이동해 워크스페이스를 생성합니다.");
 
+      for (const mod of PROVISION_FORK_MODULES) {
+        const ctrl = moduleCardControls[mod.id];
+        if (ctrl?.card) {
+          ctrl.card.hidden = isInitial && wizard.startMode === "join_cluster" && mod.id !== "repo" && mod.id !== "seats";
+        }
+      }
+
       renderStepper();
 
       for (const id of Object.keys(stepCards)) {
@@ -1884,7 +2120,7 @@
     const runProvisionGuideTour = async (scope = "all", targetStepId = "") => {
       if (tourRunning || typeof showGuideOverlay !== "function") return;
       const curStep = wizard.steps[wizard.index];
-      const items = buildProvisionGuideTourSteps(wizard.mode, scope, targetStepId || curStep?.id, toggles);
+      const items = buildProvisionGuideTourSteps(wizard.mode, scope, targetStepId || curStep?.id, {...toggles, __startMode: wizard.startMode});
       if (!items.length) return;
       tourRunning = true;
       try {
