@@ -1,11 +1,83 @@
 
-  // --- Setup & Workspace Provisioning Engine (CASE-NERV-321 / CASE-NERV-330 / CASE-NERV-333) ---
-  // Uses the existing #agent-dock interface directly (no duplicate chat sidebar):
-  //   - mode="initial" (/setup): 8-step wizard (Step 1 defines bootstrap agent harness -> activates #agent-dock bridge)
-  //   - mode="workspace" (/workspaces/new): 6-step wizard alongside the live #agent-dock
+  // --- Setup & Workspace Provisioning Engine (CASE-NERV-321 / CASE-NERV-330 / CASE-NERV-333 / CASE-NERV-352) ---
+  // Architecture:
+  //   Phase 1 (Core · Sequential): (initial: agent -> node) -> workspace
+  //   Phase 2 (Fork Hub): modules (6 independent optional module cards with ON/OFF guides)
+  //   Phase 3 (Dynamic Forked Steps): only selected modules in order (1/N .. N/N) with mid-step drop
+  //   Phase 4 (Join): review & atomic apply
+  const PROVISION_FORK_MODULES = [
+    {
+      id: "repo",
+      toggleKey: "enableRepo",
+      checkboxId: "prov-mod-repo",
+      fieldPrefix: "#prov-repo-",
+      laterPath: "/settings",
+      titleKey: "setup.sec.repo.title",
+      summaryKey: "setup.mod.repo.summary",
+      onKey: "setup.mod.repo.whenOn",
+      offKey: "setup.mod.repo.whenOff",
+    },
+    {
+      id: "connector",
+      toggleKey: "enableConnector",
+      checkboxId: "prov-mod-connector",
+      fieldPrefix: "#prov-conn-",
+      laterPath: "/settings",
+      titleKey: "setup.sec.connector.title",
+      summaryKey: "setup.mod.connector.summary",
+      onKey: "setup.mod.connector.whenOn",
+      offKey: "setup.mod.connector.whenOff",
+    },
+    {
+      id: "endpoint",
+      toggleKey: "enableEndpoint",
+      checkboxId: "prov-mod-endpoint",
+      fieldPrefix: "#prov-ep-",
+      laterPath: "/settings",
+      titleKey: "setup.sec.endpoint.title",
+      summaryKey: "setup.mod.endpoint.summary",
+      onKey: "setup.mod.endpoint.whenOn",
+      offKey: "setup.mod.endpoint.whenOff",
+    },
+    {
+      id: "vault",
+      toggleKey: "enableVault",
+      checkboxId: "prov-mod-vault",
+      fieldPrefix: "#prov-vault-",
+      laterPath: "/settings",
+      titleKey: "setup.sec.vault.title",
+      summaryKey: "setup.mod.vault.summary",
+      onKey: "setup.mod.vault.whenOn",
+      offKey: "setup.mod.vault.whenOff",
+    },
+    {
+      id: "seats",
+      toggleKey: "enableSeat",
+      checkboxId: "prov-mod-seats",
+      fieldPrefix: "#prov-seat-",
+      laterPath: "/seats",
+      titleKey: "setup.sec.seats.title",
+      summaryKey: "setup.mod.seats.summary",
+      onKey: "setup.mod.seats.whenOn",
+      offKey: "setup.mod.seats.whenOff",
+    },
+    {
+      id: "stages",
+      toggleKey: "enableStages",
+      checkboxId: "prov-mod-stages",
+      fieldPrefix: "#prov-stage-",
+      laterPath: "/releases/stages",
+      titleKey: "setup.sec.stages.title",
+      summaryKey: "setup.mod.stages.summary",
+      onKey: "setup.mod.stages.whenOn",
+      offKey: "setup.mod.stages.whenOff",
+    },
+  ];
+
   const PROVISION_GUIDE_SECTIONS = [
     {
       id: "agent",
+      phase: "core",
       initialOnly: true,
       optional: false,
       titleKey: "setup.sec.agent.title",
@@ -15,6 +87,7 @@
     },
     {
       id: "node",
+      phase: "core",
       initialOnly: true,
       optional: false,
       titleKey: "setup.sec.node.title",
@@ -23,8 +96,27 @@
       workflowKey: "setup.sec.node.workflow",
     },
     {
-      id: "repo",
+      id: "workspace",
+      phase: "core",
       optional: false,
+      titleKey: "setup.sec.workspace.title",
+      whatKey: "setup.sec.workspace.what",
+      defineKey: "setup.sec.workspace.define",
+      workflowKey: "setup.sec.workspace.workflow",
+    },
+    {
+      id: "modules",
+      phase: "fork_hub",
+      optional: false,
+      titleKey: "setup.sec.modules.title",
+      whatKey: "setup.sec.modules.what",
+      defineKey: "setup.sec.modules.define",
+      workflowKey: "setup.sec.modules.workflow",
+    },
+    {
+      id: "repo",
+      phase: "fork",
+      optional: true,
       titleKey: "setup.sec.repo.title",
       whatKey: "setup.sec.repo.what",
       defineKey: "setup.sec.repo.define",
@@ -32,6 +124,7 @@
     },
     {
       id: "connector",
+      phase: "fork",
       optional: true,
       titleKey: "setup.sec.connector.title",
       whatKey: "setup.sec.connector.what",
@@ -40,6 +133,7 @@
     },
     {
       id: "endpoint",
+      phase: "fork",
       optional: true,
       titleKey: "setup.sec.endpoint.title",
       whatKey: "setup.sec.endpoint.what",
@@ -47,7 +141,17 @@
       workflowKey: "setup.sec.endpoint.workflow",
     },
     {
+      id: "vault",
+      phase: "fork",
+      optional: true,
+      titleKey: "setup.sec.vault.title",
+      whatKey: "setup.sec.vault.what",
+      defineKey: "setup.sec.vault.define",
+      workflowKey: "setup.sec.vault.workflow",
+    },
+    {
       id: "seats",
+      phase: "fork",
       optional: true,
       titleKey: "setup.sec.seats.title",
       whatKey: "setup.sec.seats.what",
@@ -56,6 +160,7 @@
     },
     {
       id: "stages",
+      phase: "fork",
       optional: true,
       titleKey: "setup.sec.stages.title",
       whatKey: "setup.sec.stages.what",
@@ -73,21 +178,66 @@
     return vis;
   }
 
-  function getProvisionSteps(mode) {
+  function selectedModulesFromToggles(toggles = {}) {
+    const out = {};
+    for (const mod of PROVISION_FORK_MODULES) {
+      out[mod.id] = Boolean(toggles[mod.toggleKey]);
+    }
+    return out;
+  }
+
+  function getProvisionSteps(mode, selectedModules = {}) {
     const isInitial = mode === "initial";
-    const base = PROVISION_GUIDE_SECTIONS
-      .filter(sec => isInitial || !sec.initialOnly)
-      .map(sec => ({
+    const secById = Object.fromEntries(PROVISION_GUIDE_SECTIONS.map(s => [s.id, s]));
+    const steps = [];
+    const coreIds = isInitial ? ["agent", "node", "workspace"] : ["workspace"];
+    coreIds.forEach((id, idx) => {
+      const sec = secById[id];
+      steps.push({
         id: sec.id,
-        optional: Boolean(sec.optional),
+        phase: "core",
+        coreIndex: idx + 1,
+        optional: false,
         titleKey: sec.titleKey,
         shortKey: `setup.wizard.step.${sec.id}`,
         whatKey: sec.whatKey,
         defineKey: sec.defineKey,
         workflowKey: sec.workflowKey,
-      }));
-    base.push({
+      });
+    });
+
+    const hub = secById.modules;
+    steps.push({
+      id: "modules",
+      phase: "fork_hub",
+      optional: false,
+      titleKey: hub.titleKey,
+      shortKey: "setup.wizard.step.modules",
+      whatKey: hub.whatKey,
+      defineKey: hub.defineKey,
+      workflowKey: hub.workflowKey,
+    });
+
+    const chosen = PROVISION_FORK_MODULES.filter(m => Boolean(selectedModules && selectedModules[m.id]));
+    chosen.forEach((m, idx) => {
+      const sec = secById[m.id];
+      steps.push({
+        id: sec.id,
+        phase: "fork",
+        forkIndex: idx + 1,
+        forkTotal: chosen.length,
+        optional: true,
+        titleKey: sec.titleKey,
+        shortKey: `setup.wizard.step.${sec.id}`,
+        whatKey: sec.whatKey,
+        defineKey: sec.defineKey,
+        workflowKey: sec.workflowKey,
+      });
+    });
+
+    steps.push({
       id: "review",
+      phase: "join",
       optional: false,
       titleKey: "setup.wizard.step.review.title",
       shortKey: "setup.wizard.step.review",
@@ -95,18 +245,44 @@
       defineKey: "setup.wizard.step.review.define",
       workflowKey: "setup.wizard.step.review.workflow",
     });
-    return base;
+    return steps;
   }
 
-  function createProvisionWizardState(mode) {
-    const steps = getProvisionSteps(mode);
+  function createProvisionWizardState(mode, selectedModules = {}) {
+    const normalizedMode = mode === "initial" ? "initial" : "workspace";
+    const sel = {};
+    for (const mod of PROVISION_FORK_MODULES) {
+      sel[mod.id] = Boolean(selectedModules && selectedModules[mod.id]);
+    }
+    const steps = getProvisionSteps(normalizedMode, sel);
     return {
-      mode: mode === "initial" ? "initial" : "workspace",
+      mode: normalizedMode,
+      selectedModules: sel,
       steps,
       index: 0,
       visited: {[steps[0].id]: true},
       skipped: {},
     };
+  }
+
+  function syncProvisionWizardSteps(state, selectedModules, stayOnId = "") {
+    if (!state) return state;
+    const prevId = stayOnId || state.steps?.[state.index]?.id || "";
+    const sel = {};
+    for (const mod of PROVISION_FORK_MODULES) {
+      sel[mod.id] = Boolean(selectedModules && selectedModules[mod.id]);
+    }
+    state.selectedModules = sel;
+    state.steps = getProvisionSteps(state.mode, sel);
+    const keepIdx = prevId ? state.steps.findIndex(s => s.id === prevId) : -1;
+    if (keepIdx >= 0) {
+      state.index = keepIdx;
+    } else if (state.index >= state.steps.length) {
+      state.index = Math.max(0, state.steps.length - 1);
+    }
+    const cur = state.steps[state.index];
+    if (cur) state.visited[cur.id] = true;
+    return state;
   }
 
   function stepProvisionWizard(state, action, targetId) {
@@ -116,9 +292,12 @@
     if (action === "next" && state.index < lastIdx) {
       delete state.skipped[cur.id];
       state.index += 1;
-    } else if (action === "skip" && cur && cur.optional && state.index < lastIdx) {
+    } else if ((action === "skip" || action === "drop") && cur && cur.phase === "fork") {
+      state.selectedModules[cur.id] = false;
       state.skipped[cur.id] = true;
-      state.index += 1;
+      const curIdx = state.index;
+      state.steps = getProvisionSteps(state.mode, state.selectedModules);
+      state.index = Math.min(curIdx, state.steps.length - 1);
     } else if (action === "prev" && state.index > 0) {
       state.index -= 1;
     } else if (action === "goto") {
@@ -132,6 +311,25 @@
     const nextStep = state.steps[state.index];
     if (nextStep) state.visited[nextStep.id] = true;
     return state;
+  }
+
+  function resolveProvisionModuleForSelector(selector) {
+    const sel = String(selector || "").trim();
+    if (!sel) return {stepId: "", moduleId: "", autoEnable: false};
+    for (const mod of PROVISION_FORK_MODULES) {
+      if (sel === "#" + mod.checkboxId) {
+        return {stepId: "modules", moduleId: mod.id, autoEnable: false};
+      }
+      if (sel.startsWith(mod.fieldPrefix)) {
+        return {stepId: mod.id, moduleId: mod.id, autoEnable: true};
+      }
+    }
+    if (sel.startsWith("#prov-ws-")) return {stepId: "workspace", moduleId: "", autoEnable: false};
+    if (sel === "#prov-tier" || sel.startsWith("#prov-admin-") || sel === "#prov-toggle-admin") {
+      return {stepId: "node", moduleId: "", autoEnable: false};
+    }
+    if (sel === "#prov-bootstrap-harness") return {stepId: "agent", moduleId: "", autoEnable: false};
+    return {stepId: "", moduleId: "", autoEnable: false};
   }
 
   function validateProvisionStep(stepId, values = {}, toggles = {}, isInitial = false) {
@@ -156,13 +354,16 @@
           fail("prov-admin-pass", "setup.val.adminPassMin");
         }
       }
-    } else if (stepId === "repo") {
+    } else if (stepId === "workspace") {
       const wsId = val("prov-ws-id");
       if (!wsId) {
         fail("prov-ws-id", "setup.val.wsIdRequired");
       } else if (!/^[a-z0-9][a-z0-9_-]*$/.test(wsId)) {
         fail("prov-ws-id", "setup.val.wsIdFormat");
       }
+    } else if (stepId === "modules") {
+      return {valid: true, errors: []};
+    } else if (stepId === "repo") {
       if (toggles.enableRepo) {
         if (!val("prov-repo-id")) fail("prov-repo-id", "setup.val.repoIdRequired");
         if (!val("prov-repo-path")) fail("prov-repo-path", "setup.val.repoPathRequired");
@@ -177,6 +378,7 @@
         if (!val("prov-ep-name")) fail("prov-ep-name", "setup.val.epNameRequired");
         if (!val("prov-ep-url")) fail("prov-ep-url", "setup.val.epUrlRequired");
       }
+    } else if (stepId === "vault") {
       if (toggles.enableVault) {
         if (!val("prov-vault-name")) fail("prov-vault-name", "setup.val.vaultNameRequired");
         if (!val("prov-vault-path")) fail("prov-vault-path", "setup.val.vaultPathRequired");
@@ -197,7 +399,8 @@
   }
 
   function buildProvisionGuideTourSteps(mode, scope, currentStepId, toggles = {}) {
-    const steps = getProvisionSteps(mode);
+    const selectedModules = selectedModulesFromToggles(toggles);
+    const steps = getProvisionSteps(mode, selectedModules);
     const catalog = {
       agent: [
         {stepId: "agent", selector: '.provision-section[data-section="agent"]', overview: true, msgKey: "setup.tour.agent.overview"},
@@ -211,46 +414,41 @@
           ? {stepId: "node", selector: "#prov-admin-user", msgKey: "setup.tour.node.admin"}
           : {stepId: "node", selector: "#prov-toggle-admin", msgKey: "setup.tour.node.adminToggle"},
       ],
+      workspace: [
+        {stepId: "workspace", selector: '.provision-section[data-section="workspace"]', overview: true, msgKey: "setup.tour.workspace.overview"},
+        {stepId: "workspace", selector: "#prov-ws-id", msgKey: "setup.tour.repo.ws"},
+        {stepId: "workspace", selector: "#prov-ws-name", msgKey: "setup.tour.repo.wsName"},
+        {stepId: "workspace", selector: "#prov-ws-desc", msgKey: "setup.tour.workspace.desc"},
+      ],
+      modules: [
+        {stepId: "modules", selector: '.provision-section[data-section="modules"]', overview: true, msgKey: "setup.tour.modules.overview"},
+        {stepId: "modules", selector: "#provision-modules-grid", msgKey: "setup.tour.modules.grid"},
+      ],
       repo: [
         {stepId: "repo", selector: '.provision-section[data-section="repo"]', overview: true, msgKey: "setup.tour.repo.overview"},
-        {stepId: "repo", selector: "#prov-ws-id", msgKey: "setup.tour.repo.ws"},
-        {stepId: "repo", selector: "#prov-ws-name", msgKey: "setup.tour.repo.wsName"},
-        toggles.enableRepo !== false
-          ? {stepId: "repo", selector: "#prov-repo-path", msgKey: "setup.tour.repo.path"}
-          : {stepId: "repo", selector: "#prov-toggle-repo", msgKey: "setup.tour.repo.toggle"},
+        {stepId: "repo", selector: "#prov-repo-path", msgKey: "setup.tour.repo.path"},
       ],
       connector: [
         {stepId: "connector", selector: '.provision-section[data-section="connector"]', overview: true, msgKey: "setup.tour.connector.overview"},
-        ...(toggles.enableConnector
-          ? [
-              {stepId: "connector", selector: "#prov-conn-repo", msgKey: "setup.tour.connector.repo"},
-              {stepId: "connector", selector: "#prov-conn-auth", msgKey: "setup.tour.connector.auth"},
-            ]
-          : [{stepId: "connector", selector: "#prov-toggle-connector", msgKey: "setup.tour.connector.toggle"}]),
+        {stepId: "connector", selector: "#prov-conn-repo", msgKey: "setup.tour.connector.repo"},
+        {stepId: "connector", selector: "#prov-conn-auth", msgKey: "setup.tour.connector.auth"},
       ],
       endpoint: [
         {stepId: "endpoint", selector: '.provision-section[data-section="endpoint"]', overview: true, msgKey: "setup.tour.endpoint.overview"},
-        toggles.enableEndpoint
-          ? {stepId: "endpoint", selector: "#prov-ep-url", msgKey: "setup.tour.endpoint.url"}
-          : {stepId: "endpoint", selector: "#prov-toggle-endpoint", msgKey: "setup.tour.endpoint.toggle"},
-        toggles.enableVault
-          ? {stepId: "endpoint", selector: "#prov-vault-path", msgKey: "setup.tour.endpoint.vault"}
-          : {stepId: "endpoint", selector: "#prov-toggle-vault", msgKey: "setup.tour.endpoint.vaultToggle"},
+        {stepId: "endpoint", selector: "#prov-ep-url", msgKey: "setup.tour.endpoint.url"},
+      ],
+      vault: [
+        {stepId: "vault", selector: '.provision-section[data-section="vault"]', overview: true, msgKey: "setup.tour.vault.overview"},
+        {stepId: "vault", selector: "#prov-vault-path", msgKey: "setup.tour.endpoint.vault"},
       ],
       seats: [
         {stepId: "seats", selector: '.provision-section[data-section="seats"]', overview: true, msgKey: "setup.tour.seats.overview"},
-        ...(toggles.enableSeat
-          ? [
-              {stepId: "seats", selector: "#prov-seat-delegate", msgKey: "setup.tour.seats.delegate"},
-              {stepId: "seats", selector: "#prov-seat-inst", msgKey: "setup.tour.seats.inst"},
-            ]
-          : [{stepId: "seats", selector: "#prov-toggle-seat", msgKey: "setup.tour.seats.toggle"}]),
+        {stepId: "seats", selector: "#prov-seat-delegate", msgKey: "setup.tour.seats.delegate"},
+        {stepId: "seats", selector: "#prov-seat-inst", msgKey: "setup.tour.seats.inst"},
       ],
       stages: [
         {stepId: "stages", selector: '.provision-section[data-section="stages"]', overview: true, msgKey: "setup.tour.stages.overview"},
-        ...(toggles.enableStages
-          ? [{stepId: "stages", selector: "#prov-stage-staging", msgKey: "setup.tour.stages.pipeline"}]
-          : [{stepId: "stages", selector: "#prov-toggle-stages", msgKey: "setup.tour.stages.toggle"}]),
+        {stepId: "stages", selector: "#prov-stage-staging", msgKey: "setup.tour.stages.pipeline"},
       ],
       review: [
         {stepId: "review", selector: '.provision-section[data-section="review"]', overview: true, msgKey: "setup.tour.review.overview"},
@@ -267,7 +465,7 @@
       : 0;
     const out = [
       {
-        stepId: steps[startIdx]?.id || steps[0]?.id || "repo",
+        stepId: steps[startIdx]?.id || steps[0]?.id || "workspace",
         selector: ".provision-shell",
         overview: true,
         msgKey: mode === "initial" ? "setup.tour.all.overviewInitial" : "setup.tour.all.overviewWorkspace",
@@ -314,7 +512,6 @@
       history.replaceState(null, "", buildAppURL("/setup"));
     }
 
-    const wizard = createProvisionWizardState(isInitial ? "initial" : "workspace");
     const toggles = {
       enableAdmin: false,
       enableRepo: true,
@@ -324,6 +521,10 @@
       enableSeat: isInitial,
       enableStages: false,
     };
+    const wizard = createProvisionWizardState(
+      isInitial ? "initial" : "workspace",
+      selectedModulesFromToggles(toggles)
+    );
     let selectedHarness = "";
     let tourRunning = false;
 
@@ -377,6 +578,7 @@
       closeBtn.onclick = () => {
         if (typeof hideGuideOverlay === "function") hideGuideOverlay();
         deactivateSetupDockBridge();
+        if (window.__nervProvisionBridge) window.__nervProvisionBridge = null;
         overlay.remove();
         if (typeof syncOnboardingLayout === "function") syncOnboardingLayout(appPath());
         if (appPath() === "/workspaces/new") {
@@ -389,45 +591,12 @@
     header.append(headActions);
     shell.append(header);
 
-    // --- Top Stepper ---
+    // --- Top Stepper (Core Sequential -> Fork Hub -> Dynamic Fork Group -> Join Review) ---
     const stepper = document.createElement("nav");
     stepper.id = "provision-stepper";
     stepper.className = "provision-stepper";
     stepper.setAttribute("aria-label", t("setup.wizard.stepperAria", "프로비저닝 단계"));
     stepper.hidden = isInitial && !activeSetupToken;
-    const stepButtons = Object.create(null);
-    wizard.steps.forEach((step, idx) => {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "provision-step-btn";
-      btn.dataset.stepId = step.id;
-      const num = document.createElement("span");
-      num.className = "provision-step-num";
-      num.textContent = String(idx + 1);
-      const lbl = document.createElement("span");
-      lbl.className = "provision-step-label";
-      lbl.textContent = t(step.shortKey, step.id);
-      btn.append(num, lbl);
-      btn.onclick = () => {
-        if (idx > wizard.index) {
-          for (let i = wizard.index; i < idx; i++) {
-            const st = wizard.steps[i];
-            if (!checkAndShowStepErrors(st.id)) {
-              if (i !== wizard.index) {
-                stepProvisionWizard(wizard, "goto", st.id);
-                syncWizardView();
-                checkAndShowStepErrors(st.id);
-              }
-              return;
-            }
-          }
-        }
-        stepProvisionWizard(wizard, "goto", step.id);
-        syncWizardView();
-      };
-      stepButtons[step.id] = btn;
-      stepper.append(btn);
-    });
     shell.append(stepper);
 
     // --- Body ---
@@ -514,9 +683,12 @@
     const STEP_ASIDE_TIPS = {
       agent: () => t("setup.aside.tip.agent", "호스트에 설치된 CLI 하네스를 선택하면 하단 독에서 저장소 경로 분석과 설정 초안 작성을 바로 도와줍니다."),
       node: () => t("setup.aside.tip.node", "일반 팀 환경은 hybrid-zones를 권장합니다. 로컬 계정을 켜두면 토큰 파일 없이 브라우저에서 로그인할 수 있습니다."),
-      repo: () => t("setup.aside.tip.repo", "워크스페이스 ID는 URL·API·파일 스코프에 쓰이며, 표시 이름은 상단 선택기에 노출됩니다. 저장소를 연결하면 케이스마다 격리 worktree가 자동 생성됩니다."),
+      workspace: () => t("setup.aside.tip.workspace", "워크스페이스 ID는 URL·API·파일 스코프에 쓰이며, 표시 이름과 설명은 팀원이 콘솔에서 목적을 빠르게 구분하는 데 쓰입니다."),
+      modules: () => t("setup.aside.tip.modules", "지금 준비된 모듈만 체크하세요. 0개를 선택해도 바로 최종 검토로 넘어가 워크스페이스를 만들 수 있고, 빠진 모듈은 나중에 언제든 추가할 수 있습니다."),
+      repo: () => t("setup.aside.tip.repo", "로컬 Git 저장소를 연결하면 케이스 실행마다 격리 worktree가 자동 생성되어 원본 브랜치를 안전하게 보호합니다."),
       connector: () => t("setup.aside.tip.connector", "토큰 원문 대신 서버 환경변수 이름(예: GITHUB_TOKEN)만 등록하세요. 연결 즉시 이슈 동기화와 케이스 완료 시 자동 PR이 활성화됩니다."),
-      endpoint: () => t("setup.aside.tip.endpoint", "로컬 CLI 자체 로그인을 쓴다면 엔드포인트는 꺼두어도 됩니다. 사내 LLM 게이트웨이나 Obsidian Vault 연동이 필요할 때만 켜세요."),
+      endpoint: () => t("setup.aside.tip.endpoint", "사내 LLM 게이트웨이나 자체 호스팅 모델 API를 쓸 때만 구성하세요. 준비되지 않았다면 하단에서 이번엔 제외하고 넘어갈 수 있습니다."),
+      vault: () => t("setup.aside.tip.vault", "로컬 Obsidian Markdown Vault를 연결하면 설계 문서 참조와 완료 케이스·릴리즈 회고 자동 발행이 활성화됩니다."),
       seats: () => t("setup.aside.tip.seats", "R&R을 구체적으로 적을수록 새 이슈 할당 추천 정확도가 높아집니다. 행동 지침은 매 턴 에이전트 세션에 자동 주입됩니다."),
       stages: () => t("setup.aside.tip.stages", "스테이징은 CI 통과 시 자동 승격되고, 운영 스테이지는 /inbox에 배포 승인 카드를 발행해 사람 검토 후 배포합니다."),
       review: () => t("setup.aside.tip.review", "먼저 사전 검증(Dry-Run)으로 경로·커넥터·좌석 정합성을 확인한 뒤 적용하세요. 생성 후에도 /settings와 /seats에서 언제든 수정할 수 있습니다."),
@@ -557,9 +729,12 @@
     // --- Step Card & Controls Helpers ---
     const fields = Object.create(null);
     const stepCards = Object.create(null);
+    const stepHeadings = Object.create(null);
+    const stepPhaseBadges = Object.create(null);
     const stepErrorBoxes = Object.create(null);
     const toggleControls = Object.create(null);
     const togglePanels = Object.create(null);
+    const moduleCardControls = Object.create(null);
 
     const clearFieldError = (fieldId) => {
       const f = fields[fieldId];
@@ -568,6 +743,20 @@
       f.errorText = "";
       f.removeAttribute("error");
       f.removeAttribute("error-text");
+    };
+
+    const clearStepErrors = (stepId) => {
+      const card = stepCards[stepId];
+      if (card) {
+        for (const el of card.querySelectorAll("md-outlined-text-field")) {
+          if (el.id) clearFieldError(el.id);
+        }
+      }
+      const errBox = stepErrorBoxes[stepId];
+      if (errBox) {
+        errBox.textContent = "";
+        errBox.hidden = true;
+      }
     };
 
     const setFieldError = (fieldId, msg) => {
@@ -588,23 +777,14 @@
     };
 
     const checkAndShowStepErrors = (stepId) => {
-      const card = stepCards[stepId];
-      if (card) {
-        for (const el of card.querySelectorAll("md-outlined-text-field")) {
-          if (el.id) clearFieldError(el.id);
-        }
-      }
-      const errBox = stepErrorBoxes[stepId];
-      if (errBox) {
-        errBox.textContent = "";
-        errBox.hidden = true;
-      }
+      clearStepErrors(stepId);
       const res = validateProvisionStep(stepId, collectFieldValues(), toggles, isInitial);
       if (res.valid) return true;
       res.errors.forEach((e, idx) => {
         const msg = t(e.msgKey, e.msgKey);
         setFieldError(e.fieldId, msg);
         if (idx === 0) {
+          const errBox = stepErrorBoxes[stepId];
           if (errBox) {
             errBox.textContent = msg;
             errBox.hidden = false;
@@ -619,6 +799,7 @@
       const card = document.createElement("section");
       card.className = "provision-section";
       card.dataset.section = stepMeta.id;
+      card.hidden = true;
 
       const sh = document.createElement("div");
       sh.className = "provision-section-head";
@@ -627,12 +808,14 @@
       const h = document.createElement("h4");
       h.textContent = `${stepIndex + 1}. ${t(stepMeta.titleKey, stepMeta.id)}`;
       headLeft.append(h);
-      if (stepMeta.optional) {
-        const optBadge = document.createElement("span");
-        optBadge.className = "provision-optional-badge";
-        optBadge.textContent = t("setup.wizard.optionalBadge", "선택 단계");
-        headLeft.append(optBadge);
-      }
+      stepHeadings[stepMeta.id] = {el: h, titleKey: stepMeta.titleKey, fallback: stepMeta.id};
+
+      const phaseBadge = document.createElement("span");
+      phaseBadge.className = "provision-optional-badge";
+      phaseBadge.hidden = true;
+      headLeft.append(phaseBadge);
+      stepPhaseBadges[stepMeta.id] = phaseBadge;
+
       const helpBtn = document.createElement("button");
       helpBtn.type = "button";
       helpBtn.className = "provision-help-icon";
@@ -745,8 +928,29 @@
       return grid;
     };
 
-    const stepIndexOf = (id) => wizard.steps.findIndex(s => s.id === id);
-    const stepById = Object.fromEntries(wizard.steps.map(s => [s.id, s]));
+    const allStepsCatalog = getProvisionSteps(isInitial ? "initial" : "workspace", {
+      repo: true, connector: true, endpoint: true, vault: true, seats: true, stages: true,
+    });
+    const stepById = Object.fromEntries(allStepsCatalog.map(s => [s.id, s]));
+    const stepIndexOf = (id) => Math.max(0, wizard.steps.findIndex(s => s.id === id));
+
+    const setForkModuleSelected = (modId, checked, optsMod = {}) => {
+      const mod = PROVISION_FORK_MODULES.find(m => m.id === modId);
+      if (!mod) return;
+      const nextVal = Boolean(checked);
+      toggles[mod.toggleKey] = nextVal;
+      if (nextVal) delete wizard.skipped[modId];
+      else clearStepErrors(modId);
+      const ctrl = moduleCardControls[modId];
+      if (ctrl) {
+        ctrl.checkbox.checked = nextVal;
+        ctrl.card.classList.toggle("is-selected", nextVal);
+      }
+      if (!optsMod.skipSync) {
+        syncProvisionWizardSteps(wizard, selectedModulesFromToggles(toggles), optsMod.stayOnId || "");
+        syncWizardView();
+      }
+    };
 
     // --- Step: agent (initial only) ---
     let harnessBadges = null;
@@ -830,11 +1034,11 @@
       );
     }
 
-    // --- Step: repo ---
-    const repoContent = makeStepCard(stepById.repo, stepIndexOf("repo"));
+    // --- Step: workspace (Phase 1 Core · Separated from repo) ---
+    const wsContent = makeStepCard(stepById.workspace, stepIndexOf("workspace"));
     const wsGrid = document.createElement("div");
     wsGrid.className = "form-grid";
-    repoContent.append(wsGrid);
+    wsContent.append(wsGrid);
     addText(
       wsGrid,
       "prov-ws-id",
@@ -856,13 +1060,86 @@
         supportingText: t("setup.hint.wsName", "비워두면 워크스페이스 ID 사용"),
       }
     );
-    const repoGrid = addOptInGroup(
-      repoContent,
-      "enableRepo",
-      "prov-toggle-repo",
-      t("setup.optin.repo.title", "로컬 Git 저장소 연결"),
-      t("setup.optin.repo.desc", "에이전트가 코드를 읽고 격리된 worktree에서 수정·PR을 만들 로컬 Git 저장소를 연결합니다.")
+    addText(
+      wsGrid,
+      "prov-ws-desc",
+      t("setup.field.wsDesc", "워크스페이스 설명"),
+      "",
+      {
+        spanFull: true,
+        placeholder: t("setup.ph.wsDesc", "결제·정산 API 백엔드 및 배치 운영 팀"),
+        supportingText: t("setup.hint.wsDesc", "팀 목적이나 담당 서비스 요약 (선택)"),
+      }
     );
+
+    // --- Step: modules (Phase 2 · Fork Hub) ---
+    const modulesContent = makeStepCard(stepById.modules, stepIndexOf("modules"));
+    const modulesHead = document.createElement("div");
+    modulesHead.className = "provision-modules-head";
+    const modulesSummary = document.createElement("p");
+    modulesSummary.id = "provision-modules-summary";
+    modulesSummary.className = "provision-modules-summary";
+    modulesHead.append(modulesSummary);
+    modulesContent.append(modulesHead);
+
+    const modulesGrid = document.createElement("div");
+    modulesGrid.id = "provision-modules-grid";
+    modulesGrid.className = "provision-modules-grid";
+    for (const mod of PROVISION_FORK_MODULES) {
+      const mCard = document.createElement("div");
+      mCard.className = `provision-module-card${toggles[mod.toggleKey] ? " is-selected" : ""}`;
+      mCard.dataset.module = mod.id;
+
+      const mHead = document.createElement("div");
+      mHead.className = "provision-module-head";
+      const cb = document.createElement("md-checkbox");
+      cb.id = mod.checkboxId;
+      cb.checked = Boolean(toggles[mod.toggleKey]);
+      cb.setAttribute("aria-label", t(mod.titleKey, mod.id));
+      cb.addEventListener("change", (ev) => {
+        ev.stopPropagation();
+        setForkModuleSelected(mod.id, Boolean(cb.checked), {stayOnId: "modules"});
+      });
+      cb.addEventListener("click", (ev) => ev.stopPropagation());
+
+      const mTitleWrap = document.createElement("div");
+      mTitleWrap.className = "provision-module-title-wrap";
+      const mTitle = document.createElement("strong");
+      mTitle.textContent = t(mod.titleKey, mod.id);
+      const mSummary = document.createElement("span");
+      mSummary.textContent = t(mod.summaryKey, "");
+      mTitleWrap.append(mTitle, mSummary);
+      mHead.append(cb, mTitleWrap);
+
+      const mGuide = document.createElement("div");
+      mGuide.className = "provision-module-guide";
+      const onP = document.createElement("p");
+      onP.className = "provision-module-on";
+      const onLbl = document.createElement("strong");
+      onLbl.textContent = t("setup.mod.onLabel", "포함할 때 (ON)") + ": ";
+      onP.append(onLbl, document.createTextNode(t(mod.onKey, "")));
+
+      const offP = document.createElement("p");
+      offP.className = "provision-module-off";
+      const offLbl = document.createElement("strong");
+      offLbl.textContent = t("setup.mod.offLabel", "미포함할 때 (OFF)") + ": ";
+      offP.append(offLbl, document.createTextNode(t(mod.offKey, "")));
+      mGuide.append(onP, offP);
+
+      mCard.append(mHead, mGuide);
+      mCard.addEventListener("click", () => {
+        setForkModuleSelected(mod.id, !toggles[mod.toggleKey], {stayOnId: "modules"});
+      });
+      moduleCardControls[mod.id] = {card: mCard, checkbox: cb};
+      modulesGrid.append(mCard);
+    }
+    modulesContent.append(modulesGrid);
+
+    // --- Fork Step: repo ---
+    const repoContent = makeStepCard(stepById.repo, stepIndexOf("repo"));
+    const repoGrid = document.createElement("div");
+    repoGrid.className = "form-grid";
+    repoContent.append(repoGrid);
     addText(
       repoGrid,
       "prov-repo-id",
@@ -886,15 +1163,11 @@
       }
     );
 
-    // --- Step: connector ---
+    // --- Fork Step: connector ---
     const connContent = makeStepCard(stepById.connector, stepIndexOf("connector"));
-    const connGrid = addOptInGroup(
-      connContent,
-      "enableConnector",
-      "prov-toggle-connector",
-      t("setup.optin.connector.title", "GitHub 외부 커넥터 연결"),
-      t("setup.optin.connector.desc", "켜면 GitHub 이슈 자동 수집, 케이스 완료 시 자동 PR 생성, 릴리즈 CI 상태 추적이 활성화됩니다.")
-    );
+    const connGrid = document.createElement("div");
+    connGrid.className = "form-grid";
+    connContent.append(connGrid);
     addText(
       connGrid,
       "prov-conn-name",
@@ -929,15 +1202,11 @@
       }
     );
 
-    // --- Step: endpoint ---
+    // --- Fork Step: endpoint (separated from vault) ---
     const epContent = makeStepCard(stepById.endpoint, stepIndexOf("endpoint"));
-    const epGrid = addOptInGroup(
-      epContent,
-      "enableEndpoint",
-      "prov-toggle-endpoint",
-      t("setup.optin.endpoint.title", "커스텀 모델 엔드포인트 연결"),
-      t("setup.optin.endpoint.desc", "사내 LLM 게이트웨이나 자체 호스팅 모델 API를 쓸 때만 켜세요. 로컬 CLI 기본 인증이면 꺼두셔도 됩니다.")
-    );
+    const epGrid = document.createElement("div");
+    epGrid.className = "form-grid";
+    epContent.append(epGrid);
     addText(
       epGrid,
       "prov-ep-name",
@@ -960,13 +1229,12 @@
         supportingText: t("setup.hint.epUrl", "OpenAI 호환 게이트웨이 기본 URL"),
       }
     );
-    const vaultGrid = addOptInGroup(
-      epContent,
-      "enableVault",
-      "prov-toggle-vault",
-      t("setup.optin.vault.title", "Obsidian Vault 지식 베이스 연결"),
-      t("setup.optin.vault.desc", "켜면 마크다운 설계 문서와 케이스 회고를 로컬 Obsidian Vault와 연동할 수 있습니다.")
-    );
+
+    // --- Fork Step: vault (separated from endpoint) ---
+    const vaultContent = makeStepCard(stepById.vault, stepIndexOf("vault"));
+    const vaultGrid = document.createElement("div");
+    vaultGrid.className = "form-grid";
+    vaultContent.append(vaultGrid);
     addText(
       vaultGrid,
       "prov-vault-name",
@@ -990,15 +1258,11 @@
       }
     );
 
-    // --- Step: seats ---
+    // --- Fork Step: seats ---
     const seatContent = makeStepCard(stepById.seats, stepIndexOf("seats"));
-    const seatGrid = addOptInGroup(
-      seatContent,
-      "enableSeat",
-      "prov-toggle-seat",
-      t("setup.optin.seats.title", "기본 에이전트 좌석 함께 생성"),
-      t("setup.optin.seats.desc", "켜면 이 워크스페이스의 코드를 담당할 상주 에이전트를 바로 배치합니다.")
-    );
+    const seatGrid = document.createElement("div");
+    seatGrid.className = "form-grid";
+    seatContent.append(seatGrid);
     addText(
       seatGrid,
       "prov-seat-id",
@@ -1044,15 +1308,11 @@
       }
     );
 
-    // --- Step: stages ---
+    // --- Fork Step: stages ---
     const stageContent = makeStepCard(stepById.stages, stepIndexOf("stages"));
-    const stageGrid = addOptInGroup(
-      stageContent,
-      "enableStages",
-      "prov-toggle-stages",
-      t("setup.optin.stages.title", "릴리즈 배포 스테이지 구성"),
-      t("setup.optin.stages.desc", "켜면 스테이징 자동 승격과 운영 배포 전 /inbox 승인 게이트 파이프라인이 구성됩니다.")
-    );
+    const stageGrid = document.createElement("div");
+    stageGrid.className = "form-grid";
+    stageContent.append(stageGrid);
     addText(
       stageGrid,
       "prov-stage-staging",
@@ -1074,7 +1334,7 @@
       }
     );
 
-    // --- Step: review ---
+    // --- Join Step: review ---
     const reviewContent = makeStepCard(stepById.review, stepIndexOf("review"));
     reviewContent.className = "provision-review-pane";
     const reviewSummary = document.createElement("div");
@@ -1112,17 +1372,21 @@
     const skipBtn = document.createElement("md-text-button");
     skipBtn.id = "provision-skip-btn";
     skipBtn.type = "button";
-    skipBtn.textContent = t("setup.wizard.skip", "건너뛰기");
+    skipBtn.textContent = t("setup.wizard.dropModule", "이번엔 제외하고 넘어가기");
     skipBtn.onclick = () => {
       const cur = wizard.steps[wizard.index];
-      if (cur?.id === "connector") toggleControls.enableConnector?.applyToggle(false);
-      if (cur?.id === "endpoint") {
-        toggleControls.enableEndpoint?.applyToggle(false);
-        toggleControls.enableVault?.applyToggle(false);
+      if (!cur || cur.phase !== "fork") return;
+      const mod = PROVISION_FORK_MODULES.find(m => m.id === cur.id);
+      if (mod) {
+        toggles[mod.toggleKey] = false;
+        clearStepErrors(cur.id);
+        const ctrl = moduleCardControls[mod.id];
+        if (ctrl) {
+          ctrl.checkbox.checked = false;
+          ctrl.card.classList.remove("is-selected");
+        }
       }
-      if (cur?.id === "seats") toggleControls.enableSeat?.applyToggle(false);
-      if (cur?.id === "stages") toggleControls.enableStages?.applyToggle(false);
-      stepProvisionWizard(wizard, "skip");
+      stepProvisionWizard(wizard, "drop");
       syncWizardView();
     };
 
@@ -1190,6 +1454,7 @@
     const collectPlan = (dryRun) => {
       const wsId = String(fields["prov-ws-id"]?.value || "").trim();
       const wsName = String(fields["prov-ws-name"]?.value || "").trim() || wsId;
+      const wsDesc = String(fields["prov-ws-desc"]?.value || "").trim();
       const repoId = toggles.enableRepo ? String(fields["prov-repo-id"]?.value || "").trim() : "";
       const repoPath = toggles.enableRepo ? String(fields["prov-repo-path"]?.value || "").trim() : "";
       const connName = toggles.enableConnector ? String(fields["prov-conn-name"]?.value || "").trim() : "";
@@ -1209,7 +1474,7 @@
         deployment_tier: isInitial ? (String(fields["prov-tier"]?.value || "").trim() || "hybrid-zones") : "",
         admin_username: (isInitial && toggles.enableAdmin) ? String(fields["prov-admin-user"]?.value || "").trim() : "",
         admin_password: (isInitial && toggles.enableAdmin) ? String(fields["prov-admin-pass"]?.value || "") : "",
-        workspace: {workspace_id: wsId, name: wsName},
+        workspace: {workspace_id: wsId, name: wsName, ...(wsDesc ? {description: wsDesc} : {})},
         repos: repoId && repoPath ? [{id: repoId, path: repoPath}] : [],
         integrations: connName && connRepo ? [{
           name: connName,
@@ -1269,64 +1534,210 @@
           label: t("setup.wizard.step.agent", "프로비저닝 에이전트"),
           value: String(fields["prov-bootstrap-harness"]?.value || selectedHarness || "").trim() || t("setup.wizard.missingRequired", "필수 입력 필요"),
           missing: !String(fields["prov-bootstrap-harness"]?.value || selectedHarness || "").trim(),
+          selected: true,
         }, {
           stepId: "node",
           label: t("setup.wizard.step.node", "노드 기본"),
           value: `${plan.deployment_tier || "hybrid-zones"}${plan.admin_username ? ` · ${plan.admin_username}` : ""}`,
           missing: false,
+          selected: true,
         }] : []),
         {
-          stepId: "repo",
-          label: t("setup.wizard.step.repo", "워크스페이스 & 저장소"),
+          stepId: "workspace",
+          label: t("setup.wizard.step.workspace", "워크스페이스"),
           value: plan.workspace.workspace_id
-            ? `${plan.workspace.workspace_id} (${plan.repos[0]?.path || t("setup.wizard.unset", "저장소 미지정")})`
+            ? `${plan.workspace.workspace_id}${plan.workspace.name && plan.workspace.name !== plan.workspace.workspace_id ? ` (${plan.workspace.name})` : ""}`
             : t("setup.wizard.missingRequired", "필수 입력 필요"),
           missing: !plan.workspace.workspace_id,
-        },
-        {
-          stepId: "connector",
-          label: t("setup.wizard.step.connector", "외부 커넥터"),
-          value: plan.integrations[0] ? `${plan.integrations[0].name} (${plan.integrations[0].repo})` : t("setup.wizard.skippedOrEmpty", "미설정 (건너뜀)"),
-          missing: false,
-        },
-        {
-          stepId: "endpoint",
-          label: t("setup.wizard.step.endpoint", "엔드포인트 & Vault"),
-          value: [plan.endpoints[0]?.name, plan.vaults[0]?.name].filter(Boolean).join(", ") || t("setup.wizard.skippedOrEmpty", "미설정 (건너뜀)"),
-          missing: false,
-        },
-        {
-          stepId: "seats",
-          label: t("setup.wizard.step.seats", "에이전트 좌석"),
-          value: plan.seats[0] ? `${plan.seats[0].seat_id} (${plan.seats[0].delegate})` : t("setup.wizard.skippedOrEmpty", "미설정 (건너뜀)"),
-          missing: false,
-        },
-        {
-          stepId: "stages",
-          label: t("setup.wizard.step.stages", "릴리즈 파이프라인"),
-          value: plan.stages.length > 0 ? plan.stages.map(s => s.project_id).join(" → ") : t("setup.wizard.skippedOrEmpty", "미설정 (건너뜀)"),
-          missing: false,
+          selected: true,
         },
       ];
+
+      const notIncludedText = t("setup.wizard.notIncludedLater", "미포함 (나중에 설정 가능)");
+      const modValueOf = (id) => {
+        if (id === "repo") return plan.repos[0] ? `${plan.repos[0].id} (${plan.repos[0].path})` : t("setup.wizard.missingRequired", "필수 입력 필요");
+        if (id === "connector") return plan.integrations[0] ? `${plan.integrations[0].name} (${plan.integrations[0].repo})` : t("setup.wizard.missingRequired", "필수 입력 필요");
+        if (id === "endpoint") return plan.endpoints[0] ? `${plan.endpoints[0].name} (${plan.endpoints[0].base_url})` : t("setup.wizard.missingRequired", "필수 입력 필요");
+        if (id === "vault") return plan.vaults[0] ? `${plan.vaults[0].name} (${plan.vaults[0].path})` : t("setup.wizard.missingRequired", "필수 입력 필요");
+        if (id === "seats") return plan.seats[0] ? `${plan.seats[0].seat_id} (${plan.seats[0].delegate})` : t("setup.wizard.missingRequired", "필수 입력 필요");
+        if (id === "stages") return plan.stages.length > 0 ? plan.stages.map(s => s.project_id).join(" → ") : t("setup.wizard.missingRequired", "필수 입력 필요");
+        return "";
+      };
+      const modMissingOf = (id) => {
+        if (id === "repo") return !plan.repos[0];
+        if (id === "connector") return !plan.integrations[0];
+        if (id === "endpoint") return !plan.endpoints[0];
+        if (id === "vault") return !plan.vaults[0];
+        if (id === "seats") return !plan.seats[0];
+        if (id === "stages") return plan.stages.length === 0;
+        return false;
+      };
+
+      for (const mod of PROVISION_FORK_MODULES) {
+        const isSel = Boolean(toggles[mod.toggleKey]);
+        rows.push({
+          stepId: mod.id,
+          moduleId: mod.id,
+          label: t(`setup.wizard.step.${mod.id}`, mod.id),
+          value: isSel ? modValueOf(mod.id) : notIncludedText,
+          missing: isSel && modMissingOf(mod.id),
+          selected: isSel,
+        });
+      }
+
       for (const r of rows) {
         const item = document.createElement("div");
-        item.className = `provision-review-row${r.missing ? " is-missing" : ""}`;
+        item.className = `provision-review-row${r.missing ? " is-missing" : ""}${!r.selected ? " is-unselected" : ""}`;
         const info = document.createElement("div");
         const k = document.createElement("strong");
         k.textContent = r.label;
         const v = document.createElement("span");
         v.textContent = r.value;
         info.append(k, v);
-        const editBtn = document.createElement("button");
-        editBtn.type = "button";
-        editBtn.className = "provision-review-edit";
-        editBtn.textContent = t("setup.wizard.editStep", "수정");
-        editBtn.onclick = () => {
-          stepProvisionWizard(wizard, "goto", r.stepId);
-          syncWizardView();
-        };
-        item.append(info, editBtn);
+        const actBtn = document.createElement("button");
+        actBtn.type = "button";
+        if (r.selected) {
+          actBtn.className = "provision-review-edit";
+          actBtn.textContent = t("setup.wizard.editStep", "수정");
+          actBtn.onclick = () => {
+            stepProvisionWizard(wizard, "goto", r.stepId);
+            syncWizardView();
+          };
+        } else {
+          actBtn.className = "provision-review-add";
+          actBtn.textContent = t("setup.wizard.addModule", "추가");
+          actBtn.onclick = () => {
+            setForkModuleSelected(r.moduleId, true, {stayOnId: r.moduleId});
+            stepProvisionWizard(wizard, "goto", r.moduleId);
+            syncWizardView();
+          };
+        }
+        item.append(info, actBtn);
         reviewSummary.append(item);
+      }
+    };
+
+    const renderStepper = () => {
+      stepper.replaceChildren();
+      const cur = wizard.steps[wizard.index];
+      const coreSteps = wizard.steps.filter(s => s.phase === "core");
+      const hubStep = wizard.steps.find(s => s.phase === "fork_hub");
+      const forkSteps = wizard.steps.filter(s => s.phase === "fork");
+      const joinStep = wizard.steps.find(s => s.phase === "join");
+
+      const navigateToStep = (targetStep) => {
+        const targetIdx = wizard.steps.findIndex(s => s.id === targetStep.id);
+        if (targetIdx < 0) return;
+        if (targetIdx > wizard.index) {
+          for (let i = wizard.index; i < targetIdx; i++) {
+            const st = wizard.steps[i];
+            if (!checkAndShowStepErrors(st.id)) {
+              if (i !== wizard.index) {
+                stepProvisionWizard(wizard, "goto", st.id);
+                syncWizardView();
+                checkAndShowStepErrors(st.id);
+              }
+              return;
+            }
+          }
+        }
+        stepProvisionWizard(wizard, "goto", targetStep.id);
+        syncWizardView();
+      };
+
+      const makeBtn = (step, idx) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "provision-step-btn";
+        if (step.phase === "fork_hub") btn.classList.add("is-fork-hub");
+        if (step.phase === "fork") btn.classList.add("is-fork-step");
+        if (step.phase === "join") btn.classList.add("is-join");
+        btn.dataset.stepId = step.id;
+        btn.classList.toggle("is-active", step.id === cur?.id);
+        btn.classList.toggle("is-done", idx < wizard.index && !wizard.skipped[step.id]);
+        btn.setAttribute("aria-current", step.id === cur?.id ? "step" : "false");
+
+        if (step.phase === "core") {
+          const num = document.createElement("span");
+          num.className = "provision-step-num";
+          num.textContent = String(step.coreIndex);
+          btn.append(num);
+        } else if (step.phase === "fork_hub") {
+          const tag = document.createElement("span");
+          tag.className = "provision-phase-tag";
+          tag.textContent = t("setup.wizard.forkTag", "분기");
+          btn.append(tag);
+        } else if (step.phase === "fork") {
+          const num = document.createElement("span");
+          num.className = "provision-step-num";
+          num.textContent = `${step.forkIndex}/${step.forkTotal}`;
+          btn.append(num);
+        } else if (step.phase === "join") {
+          const tag = document.createElement("span");
+          tag.className = "provision-phase-tag";
+          tag.textContent = t("setup.wizard.joinTag", "합류");
+          btn.append(tag);
+        }
+
+        const lbl = document.createElement("span");
+        lbl.className = "provision-step-label";
+        lbl.textContent = t(step.shortKey, step.id);
+        btn.append(lbl);
+
+        if (step.phase === "fork_hub") {
+          const cnt = document.createElement("span");
+          cnt.className = "provision-fork-count";
+          cnt.textContent = t("setup.wizard.forkCount", "{count}개 선택됨", {count: forkSteps.length});
+          btn.append(cnt);
+        }
+
+        btn.onclick = () => navigateToStep(step);
+        return btn;
+      };
+
+      const makeArrow = () => {
+        const a = document.createElement("span");
+        a.className = "provision-stepper-arrow";
+        a.setAttribute("aria-hidden", "true");
+        a.textContent = "→";
+        return a;
+      };
+
+      // Phase 1: Core Sequential Group
+      const coreGroup = document.createElement("div");
+      coreGroup.className = "provision-stepper-group is-core";
+      coreSteps.forEach((st, i) => {
+        if (i > 0) {
+          const line = document.createElement("span");
+          line.className = "provision-stepper-line";
+          line.setAttribute("aria-hidden", "true");
+          coreGroup.append(line);
+        }
+        coreGroup.append(makeBtn(st, wizard.steps.findIndex(s => s.id === st.id)));
+      });
+      stepper.append(coreGroup);
+
+      // Phase 2: Fork Hub
+      if (hubStep) {
+        stepper.append(makeArrow());
+        stepper.append(makeBtn(hubStep, wizard.steps.findIndex(s => s.id === hubStep.id)));
+      }
+
+      // Phase 3: Selected Fork Branch Group (only when >= 1 module selected)
+      if (forkSteps.length > 0) {
+        stepper.append(makeArrow());
+        const forkGroup = document.createElement("div");
+        forkGroup.className = "provision-stepper-group is-fork-group";
+        forkSteps.forEach((st) => {
+          forkGroup.append(makeBtn(st, wizard.steps.findIndex(s => s.id === st.id)));
+        });
+        stepper.append(forkGroup);
+      }
+
+      // Phase 4: Join Review
+      if (joinStep) {
+        stepper.append(makeArrow());
+        stepper.append(makeBtn(joinStep, wizard.steps.findIndex(s => s.id === joinStep.id)));
       }
     };
 
@@ -1334,23 +1745,43 @@
       const cur = wizard.steps[wizard.index];
       const total = wizard.steps.length;
       const isLast = wizard.index >= total - 1;
+      const forkCount = wizard.steps.filter(s => s.phase === "fork").length;
+
       stepPill.textContent = t("setup.wizard.stepCounter", "단계 {step} / {total}", {step: wizard.index + 1, total});
       footerMeta.textContent = `${wizard.index + 1} / ${total} · ${t(cur.shortKey, cur.id)}`;
+      modulesSummary.textContent = forkCount > 0
+        ? t("setup.modules.selectedSummary", "{count}개 모듈 선택됨 — 선택한 항목만 순서대로 입력합니다.", {count: forkCount})
+        : t("setup.modules.noneSelected", "선택된 추가 기능 없음 — 바로 최종 검토로 이동해 워크스페이스를 생성합니다.");
 
+      renderStepper();
+
+      for (const id of Object.keys(stepCards)) {
+        stepCards[id].hidden = id !== cur.id;
+      }
       wizard.steps.forEach((st, idx) => {
-        const card = stepCards[st.id];
-        if (card) card.hidden = st.id !== cur.id;
-        const btn = stepButtons[st.id];
-        if (btn) {
-          btn.classList.toggle("is-active", st.id === cur.id);
-          btn.classList.toggle("is-done", idx < wizard.index && !wizard.skipped[st.id]);
-          btn.classList.toggle("is-skipped", Boolean(wizard.skipped[st.id]));
-          btn.setAttribute("aria-current", st.id === cur.id ? "step" : "false");
+        const headInfo = stepHeadings[st.id];
+        if (headInfo) {
+          headInfo.el.textContent = `${idx + 1}. ${t(headInfo.titleKey, headInfo.fallback)}`;
+        }
+        const badge = stepPhaseBadges[st.id];
+        if (badge) {
+          if (st.phase === "fork") {
+            badge.hidden = false;
+            badge.textContent = t("setup.wizard.forkProgressBadge", "선택 분기 {index} / {total}", {index: st.forkIndex, total: st.forkTotal});
+          } else if (st.phase === "fork_hub") {
+            badge.hidden = false;
+            badge.textContent = t("setup.wizard.forkHubBadge", "추가 기능 분기 허브");
+          } else if (st.phase === "join") {
+            badge.hidden = false;
+            badge.textContent = t("setup.wizard.joinBadge", "최종 합류");
+          } else {
+            badge.hidden = true;
+          }
         }
       });
 
       prevBtn.disabled = wizard.index === 0;
-      skipBtn.hidden = !cur.optional || isLast;
+      skipBtn.hidden = cur.phase !== "fork" || isLast;
       nextBtn.hidden = isLast;
       dryBtn.hidden = !isLast;
       syncContextAside(cur);
@@ -1397,31 +1828,68 @@
       if (draft.workspace) {
         if (draft.workspace.workspace_id) fields["prov-ws-id"].value = draft.workspace.workspace_id;
         if (draft.workspace.name) fields["prov-ws-name"].value = draft.workspace.name;
+        if (draft.workspace.description && fields["prov-ws-desc"]) fields["prov-ws-desc"].value = draft.workspace.description;
       }
       if (Array.isArray(draft.repos) && draft.repos[0]) {
-        toggleControls.enableRepo?.applyToggle(true);
+        setForkModuleSelected("repo", true, {skipSync: true});
         fields["prov-repo-id"].value = draft.repos[0].id || "";
         fields["prov-repo-path"].value = draft.repos[0].path || "";
       }
       if (Array.isArray(draft.integrations) && draft.integrations[0]) {
-        toggleControls.enableConnector?.applyToggle(true);
+        setForkModuleSelected("connector", true, {skipSync: true});
         fields["prov-conn-name"].value = draft.integrations[0].name || "";
         fields["prov-conn-repo"].value = draft.integrations[0].repo || "";
         fields["prov-conn-auth"].value = draft.integrations[0].auth_env || "GITHUB_TOKEN";
       }
+      if (Array.isArray(draft.endpoints) && draft.endpoints[0]) {
+        setForkModuleSelected("endpoint", true, {skipSync: true});
+        fields["prov-ep-name"].value = draft.endpoints[0].name || "";
+        fields["prov-ep-url"].value = draft.endpoints[0].base_url || "";
+      }
+      if (Array.isArray(draft.vaults) && draft.vaults[0]) {
+        setForkModuleSelected("vault", true, {skipSync: true});
+        fields["prov-vault-name"].value = draft.vaults[0].name || "";
+        fields["prov-vault-path"].value = draft.vaults[0].path || "";
+      }
       if (Array.isArray(draft.seats) && draft.seats[0]) {
-        toggleControls.enableSeat?.applyToggle(true);
+        setForkModuleSelected("seats", true, {skipSync: true});
         fields["prov-seat-id"].value = draft.seats[0].seat_id || "";
         if (draft.seats[0].delegate) fields["prov-seat-delegate"].value = draft.seats[0].delegate;
         fields["prov-seat-resp"].value = draft.seats[0].responsibility || "";
         fields["prov-seat-inst"].value = draft.seats[0].instructions || "";
       }
       if (Array.isArray(draft.stages) && draft.stages.length > 0) {
-        toggleControls.enableStages?.applyToggle(true);
+        setForkModuleSelected("stages", true, {skipSync: true});
         if (draft.stages[0]) fields["prov-stage-staging"].value = draft.stages[0].project_id || "";
         if (draft.stages[1]) fields["prov-stage-prod"].value = draft.stages[1].project_id || "";
       }
-      if (wizard.steps[wizard.index]?.id === "review") renderReviewSummary();
+      syncProvisionWizardSteps(wizard, selectedModulesFromToggles(toggles));
+      syncWizardView();
+    };
+
+    // Bridge for nerv_ui_guide(type: "fill") so agent-driven fills automatically include fork modules and switch steps.
+    window.__nervProvisionBridge = {
+      prepareForSelector: (selector) => {
+        const info = resolveProvisionModuleForSelector(selector);
+        if (!info.stepId) return;
+        if (info.moduleId && info.autoEnable) {
+          const mod = PROVISION_FORK_MODULES.find(m => m.id === info.moduleId);
+          if (mod && !toggles[mod.toggleKey]) {
+            setForkModuleSelected(info.moduleId, true, {stayOnId: info.stepId});
+          }
+        }
+        if (selector.startsWith("#prov-admin-") && toggleControls.enableAdmin) {
+          toggleControls.enableAdmin.applyToggle(true);
+        }
+        if (wizard.steps[wizard.index]?.id !== info.stepId) {
+          stepProvisionWizard(wizard, "goto", info.stepId);
+          syncWizardView();
+        }
+      },
+      afterFill: () => {
+        syncProvisionWizardSteps(wizard, selectedModulesFromToggles(toggles));
+        syncWizardView();
+      },
     };
 
     const renderChecks = (checks) => {
@@ -1460,6 +1928,7 @@
         }
         if (typeof hideGuideOverlay === "function") hideGuideOverlay();
         deactivateSetupDockBridge();
+        if (window.__nervProvisionBridge) window.__nervProvisionBridge = null;
         showToast(t("setup.appliedToast", "워크스페이스 프로비저닝을 완료했습니다 ({id}).", {id: res.workspace_id || ""}));
         overlay.remove();
         if (typeof syncOnboardingLayout === "function") syncOnboardingLayout(appPath());

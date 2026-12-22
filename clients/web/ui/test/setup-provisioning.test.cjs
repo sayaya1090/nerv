@@ -84,41 +84,47 @@ test('CASE-NERV-321: shell-ui KO/EN i18n keys for setup provisioning are symmetr
   }
 });
 
-test('CASE-NERV-330: wizard step models separate initial (8 steps incl. agent) vs workspace (6 steps) and support next/prev/skip/goto', () => {
+test('CASE-NERV-330: wizard step models separate sequential core, fork hub, dynamic fork branches, and join review', () => {
   const src = read('shell-ui/src/main/webapp/js/25-setup-provisioning.js');
-  const m = src.match(/const PROVISION_GUIDE_SECTIONS = \[[\s\S]*?function buildProvisionGuideTourSteps\(mode, scope, currentStepId, toggles = \{\}\) \{[\s\S]*?\n  \}/);
+  const m = src.match(/const PROVISION_FORK_MODULES = \[[\s\S]*?function buildProvisionGuideTourSteps\(mode, scope, currentStepId, toggles = \{\}\) \{[\s\S]*?\n  \}/);
   assert.ok(m, 'wizard state helpers and buildProvisionGuideTourSteps must exist');
 
   const ctx = vm.createContext({});
-  vm.runInContext(`${m[0]}\n__api = { getProvisionSteps, createProvisionWizardState, stepProvisionWizard, validateProvisionStep, buildProvisionGuideTourSteps };`, ctx);
+  vm.runInContext(`${m[0]}\n__api = { getProvisionSteps, createProvisionWizardState, syncProvisionWizardSteps, stepProvisionWizard, validateProvisionStep, buildProvisionGuideTourSteps, resolveProvisionModuleForSelector };`, ctx);
   const { getProvisionSteps, createProvisionWizardState, stepProvisionWizard, validateProvisionStep, buildProvisionGuideTourSteps } = ctx.__api;
 
-  const initSteps = Array.from(getProvisionSteps('initial'), s => s.id);
-  assert.deepEqual(initSteps, ['agent', 'node', 'repo', 'connector', 'endpoint', 'seats', 'stages', 'review']);
+  const allSel = { repo: true, connector: true, endpoint: true, vault: true, seats: true, stages: true };
+  const initSteps = Array.from(getProvisionSteps('initial', allSel), s => s.id);
+  assert.deepEqual(initSteps, ['agent', 'node', 'workspace', 'modules', 'repo', 'connector', 'endpoint', 'vault', 'seats', 'stages', 'review']);
 
-  const wsSteps = Array.from(getProvisionSteps('workspace'), s => s.id);
-  assert.deepEqual(wsSteps, ['repo', 'connector', 'endpoint', 'seats', 'stages', 'review']);
+  const wsSteps = Array.from(getProvisionSteps('workspace', { repo: true, connector: true }), s => s.id);
+  assert.deepEqual(wsSteps, ['workspace', 'modules', 'repo', 'connector', 'review']);
 
-  const st = createProvisionWizardState('workspace');
+  const st = createProvisionWizardState('workspace', { repo: true, connector: true });
   assert.equal(st.index, 0);
   stepProvisionWizard(st, 'next');
+  assert.equal(st.steps[st.index].id, 'modules');
+  stepProvisionWizard(st, 'next');
+  assert.equal(st.steps[st.index].id, 'repo');
+  stepProvisionWizard(st, 'next');
   assert.equal(st.steps[st.index].id, 'connector');
-  stepProvisionWizard(st, 'skip');
+  stepProvisionWizard(st, 'drop');
   assert.equal(st.skipped.connector, true);
-  assert.equal(st.steps[st.index].id, 'endpoint');
+  assert.equal(st.selectedModules.connector, false);
+  assert.equal(st.steps[st.index].id, 'review');
   stepProvisionWizard(st, 'prev');
-  assert.equal(st.steps[st.index].id, 'connector');
+  assert.equal(st.steps[st.index].id, 'repo');
   stepProvisionWizard(st, 'goto', 'review');
   assert.equal(st.steps[st.index].id, 'review');
 
-  const singleStepTour = buildProvisionGuideTourSteps('initial', 'step', 'repo', { enableRepo: true });
-  assert.ok(singleStepTour.length >= 2 && singleStepTour.every(t => t.stepId === 'repo'), 'step tour must target only that step');
+  const singleStepTour = buildProvisionGuideTourSteps('initial', 'step', 'workspace', { enableRepo: true });
+  assert.ok(singleStepTour.length >= 2 && singleStepTour.every(t => t.stepId === 'workspace'), 'step tour must target only that step');
 
-  const fullTour = buildProvisionGuideTourSteps('initial', 'all', 'agent', { enableRepo: true });
-  assert.ok(fullTour.length >= 10, 'full initial tour must span across all wizard steps');
+  const fullTour = buildProvisionGuideTourSteps('initial', 'all', 'agent', { enableRepo: true, enableSeat: true });
+  assert.ok(fullTour.length >= 10, 'full initial tour must span across all active wizard steps');
   assert.ok(fullTour.some(t => t.stepId === 'review'), 'full tour must include final review step');
 
-  // CASE-NERV-333: validateProvisionStep blocks missing required fields and respects opt-in toggles.
+  // CASE-NERV-333 / CASE-NERV-352: validateProvisionStep blocks missing required fields and respects separated workspace/repo/endpoint/vault steps.
   assert.equal(validateProvisionStep('agent', {}, {}, true).valid, false, 'agent step requires bootstrap harness');
   assert.equal(validateProvisionStep('agent', { 'prov-bootstrap-harness': 'codex' }, {}, true).valid, true);
 
@@ -126,14 +132,21 @@ test('CASE-NERV-330: wizard step models separate initial (8 steps incl. agent) v
   assert.equal(validateProvisionStep('node', { 'prov-tier': 'hybrid-zones', 'prov-admin-user': 'admin', 'prov-admin-pass': '1234' }, { enableAdmin: true }, true).valid, false, 'short password must be blocked when enableAdmin is ON');
   assert.equal(validateProvisionStep('node', { 'prov-tier': 'hybrid-zones', 'prov-admin-user': 'admin', 'prov-admin-pass': '12345678' }, { enableAdmin: true }, true).valid, true);
 
-  assert.equal(validateProvisionStep('repo', {}, { enableRepo: false }, false).valid, false, 'workspace_id is always required');
-  assert.equal(validateProvisionStep('repo', { 'prov-ws-id': 'Bad Space' }, { enableRepo: false }, false).valid, false, 'invalid workspace_id format must be blocked');
-  assert.equal(validateProvisionStep('repo', { 'prov-ws-id': 'my-ws' }, { enableRepo: true }, false).valid, false, 'repo fields required when enableRepo is ON');
-  assert.equal(validateProvisionStep('repo', { 'prov-ws-id': 'my-ws', 'prov-repo-id': 'app', 'prov-repo-path': '/tmp/app' }, { enableRepo: true }, false).valid, true);
+  assert.equal(validateProvisionStep('workspace', {}, {}, false).valid, false, 'workspace_id is always required');
+  assert.equal(validateProvisionStep('workspace', { 'prov-ws-id': 'Bad Space' }, {}, false).valid, false, 'invalid workspace_id format must be blocked');
+  assert.equal(validateProvisionStep('workspace', { 'prov-ws-id': 'my-ws' }, {}, false).valid, true, 'workspace step passes with valid workspace_id alone');
+  assert.equal(validateProvisionStep('modules', {}, {}, false).valid, true, 'modules fork hub is always valid even with 0 selections');
+
+  assert.equal(validateProvisionStep('repo', {}, { enableRepo: true }, false).valid, false, 'repo fields required when repo module is selected');
+  assert.equal(validateProvisionStep('repo', { 'prov-repo-id': 'app', 'prov-repo-path': '/tmp/app' }, { enableRepo: true }, false).valid, true);
+  assert.equal(validateProvisionStep('repo', {}, { enableRepo: false }, false).valid, true, 'repo OFF passes with empty fields');
 
   assert.equal(validateProvisionStep('connector', {}, { enableConnector: false }, false).valid, true, 'connector OFF passes with empty fields');
   assert.equal(validateProvisionStep('connector', { 'prov-conn-name': 'gh' }, { enableConnector: true }, false).valid, false, 'connector ON requires both name and repo');
   assert.equal(validateProvisionStep('connector', { 'prov-conn-name': 'gh', 'prov-conn-repo': 'org/app' }, { enableConnector: true }, false).valid, true);
+
+  assert.equal(validateProvisionStep('vault', {}, { enableVault: true }, false).valid, false, 'vault ON requires name and path');
+  assert.equal(validateProvisionStep('vault', { 'prov-vault-name': 'docs', 'prov-vault-path': '~/vault' }, { enableVault: true }, false).valid, true);
 });
 
 test('CASE-NERV-333: dynamic step numbering, unified Agent Dock (no duplicate chat), clean guide buttons, and z-index layering', () => {
@@ -194,19 +207,19 @@ test('CASE-NERV-342 / CASE-NERV-350: /workspaces/new keeps concise current-step 
 
 test('CASE-NERV-343: help (?) tours start with full-section overview step across all screens and clarify optional filled vs blank behavior', () => {
   const provJs = read('shell-ui/src/main/webapp/js/25-setup-provisioning.js');
-  const provMatch = provJs.match(/const PROVISION_GUIDE_SECTIONS = \[[\s\S]*?function buildProvisionGuideTourSteps\(mode, scope, currentStepId, toggles = \{\}\) \{[\s\S]*?\n  \}/);
+  const provMatch = provJs.match(/const PROVISION_FORK_MODULES = \[[\s\S]*?function buildProvisionGuideTourSteps\(mode, scope, currentStepId, toggles = \{\}\) \{[\s\S]*?\n  \}/);
   assert.ok(provMatch, 'buildProvisionGuideTourSteps must exist');
   const provCtx = vm.createContext({});
   vm.runInContext(`${provMatch[0]}\n__build = buildProvisionGuideTourSteps;`, provCtx);
 
   // Step tour starts with full-section overview, then moves to individual components
-  const repoStepTour = provCtx.__build('workspace', 'step', 'repo', { enableRepo: true });
-  assert.equal(repoStepTour[0].overview, true, 'provisioning step tour must start with an overview step');
-  assert.equal(repoStepTour[0].selector, '.provision-section[data-section="repo"]');
-  assert.ok(repoStepTour.some((s) => s.selector === '#prov-ws-name' && s.msgKey === 'setup.tour.repo.wsName'), 'optional workspace display name must be covered in tour');
+  const wsStepTour = provCtx.__build('workspace', 'step', 'workspace', { enableRepo: true });
+  assert.equal(wsStepTour[0].overview, true, 'provisioning step tour must start with an overview step');
+  assert.equal(wsStepTour[0].selector, '.provision-section[data-section="workspace"]');
+  assert.ok(wsStepTour.some((s) => s.selector === '#prov-ws-name' && s.msgKey === 'setup.tour.repo.wsName'), 'optional workspace display name must be covered in tour');
 
   // Full tour starts with overall shell overview
-  const fullWsTour = provCtx.__build('workspace', 'all', 'repo', { enableRepo: true });
+  const fullWsTour = provCtx.__build('workspace', 'all', 'workspace', { enableRepo: true });
   assert.equal(fullWsTour[0].overview, true);
   assert.equal(fullWsTour[0].selector, '.provision-shell');
   assert.equal(fullWsTour[0].msgKey, 'setup.tour.all.overviewWorkspace');
@@ -320,4 +333,75 @@ test('CASE-NERV-351: expanded #rail floats above .provision-overlay.is-workspace
 
   const core = read('shell-ui/src/main/webapp/js/00-core-routing-api.js');
   assert.match(core, /if \(existing && existing\.dataset\.mode === "workspace"\)\s*\{[\s\S]*?existing\.remove\(\);/, 'navigating away from /workspaces/new must cleanly remove #nerv-provision-overlay');
+});
+
+test('CASE-NERV-352: sequential core + fork hub dynamic steps, 0-selection straight-to-review, mid-step drop, and agent auto-fill fork inclusion', () => {
+  const src = read('shell-ui/src/main/webapp/js/25-setup-provisioning.js');
+  const m = src.match(/const PROVISION_FORK_MODULES = \[[\s\S]*?function buildProvisionGuideTourSteps\(mode, scope, currentStepId, toggles = \{\}\) \{[\s\S]*?\n  \}/);
+  assert.ok(m, 'fork wizard helpers must exist');
+
+  const ctx = vm.createContext({});
+  vm.runInContext(`${m[0]}\n__api = { PROVISION_FORK_MODULES, getProvisionSteps, createProvisionWizardState, syncProvisionWizardSteps, stepProvisionWizard, resolveProvisionModuleForSelector };`, ctx);
+  const { PROVISION_FORK_MODULES, getProvisionSteps, createProvisionWizardState, syncProvisionWizardSteps, stepProvisionWizard, resolveProvisionModuleForSelector } = ctx.__api;
+
+  // 1. Six independent fork modules
+  assert.deepEqual(Array.from(PROVISION_FORK_MODULES, x => x.id), ['repo', 'connector', 'endpoint', 'vault', 'seats', 'stages']);
+
+  // 2. 0 selected modules goes straight from modules -> review
+  const zeroSteps = getProvisionSteps('workspace', {});
+  assert.deepEqual(Array.from(zeroSteps, s => s.id), ['workspace', 'modules', 'review']);
+  const zeroState = createProvisionWizardState('workspace', {});
+  stepProvisionWizard(zeroState, 'next'); // -> modules
+  stepProvisionWizard(zeroState, 'next'); // -> review directly
+  assert.equal(zeroState.steps[zeroState.index].id, 'review');
+
+  // 3. Selected modules carry forkIndex / forkTotal (1/N .. N/N) and mid-step drop removes module without validation lock
+  const multiState = createProvisionWizardState('workspace', { repo: true, vault: true, stages: true });
+  assert.deepEqual(Array.from(multiState.steps, s => s.id), ['workspace', 'modules', 'repo', 'vault', 'stages', 'review']);
+  assert.equal(multiState.steps[2].forkIndex, 1);
+  assert.equal(multiState.steps[2].forkTotal, 3);
+  assert.equal(multiState.steps[3].forkIndex, 2);
+  stepProvisionWizard(multiState, 'goto', 'vault');
+  stepProvisionWizard(multiState, 'drop');
+  assert.equal(multiState.selectedModules.vault, false);
+  assert.equal(multiState.skipped.vault, true);
+  assert.deepEqual(Array.from(multiState.steps, s => s.id), ['workspace', 'modules', 'repo', 'stages', 'review']);
+  assert.equal(multiState.steps[multiState.index].id, 'stages', 'dropping vault must immediately advance to next selected fork step');
+
+  // 4. Re-enabling a module dynamically inserts it back into the fork group
+  syncProvisionWizardSteps(multiState, { repo: true, connector: true, stages: true }, 'stages');
+  assert.deepEqual(Array.from(multiState.steps, s => s.id), ['workspace', 'modules', 'repo', 'connector', 'stages', 'review']);
+  assert.equal(multiState.steps[multiState.index].id, 'stages');
+
+  // 5. Selector-to-module mapping for nerv_ui_guide(type: "fill") auto-fork inclusion
+  assert.deepEqual(JSON.parse(JSON.stringify(resolveProvisionModuleForSelector('#prov-mod-connector'))), { stepId: 'modules', moduleId: 'connector', autoEnable: false });
+  assert.deepEqual(JSON.parse(JSON.stringify(resolveProvisionModuleForSelector('#prov-conn-repo'))), { stepId: 'connector', moduleId: 'connector', autoEnable: true });
+  assert.deepEqual(JSON.parse(JSON.stringify(resolveProvisionModuleForSelector('#prov-vault-path'))), { stepId: 'vault', moduleId: 'vault', autoEnable: true });
+  assert.deepEqual(JSON.parse(JSON.stringify(resolveProvisionModuleForSelector('#prov-ws-desc'))), { stepId: 'workspace', moduleId: '', autoEnable: false });
+
+  // 6. Auto-fill bridge + draft inclusion + grouped stepper CSS
+  assert.match(src, /window\.__nervProvisionBridge\s*=\s*\{/, 'openProvisioningModal must expose __nervProvisionBridge for nerv_ui_guide fill');
+  assert.match(src, /setForkModuleSelected\("endpoint",\s*true/, 'applyDraftToForm must auto-select endpoint fork module when present in draft');
+  assert.match(src, /setForkModuleSelected\("vault",\s*true/, 'applyDraftToForm must auto-select vault fork module when present in draft');
+
+  const guideJs = read('shell-ui/src/main/webapp/js/40-ui-guide-and-modals.js');
+  assert.match(guideJs, /window\.__nervProvisionBridge\.prepareForSelector\(selector\)/, 'prepareFillContext must invoke provisioning bridge for #prov-* selectors');
+
+  const css = read('shell-ui/src/main/webapp/console.css');
+  assert.match(css, /\.provision-stepper-group\.is-fork-group\s*\{/, 'console.css must style the dynamic fork branch group in stepper');
+  assert.match(css, /\.provision-modules-grid\s*\{/, 'console.css must style the fork hub module cards grid');
+
+  // 7. KO/EN i18n symmetry for fork hub cards, drop button, and stepper labels
+  const ko = JSON.parse(read('shell-ui/src/main/i18n/language.ko.json'));
+  const en = JSON.parse(read('shell-ui/src/main/i18n/language.en.json'));
+  assert.deepEqual(Object.keys(ko).sort(), Object.keys(en).sort());
+  for (const modId of ['repo', 'connector', 'endpoint', 'vault', 'seats', 'stages']) {
+    for (const suffix of ['summary', 'whenOn', 'whenOff']) {
+      const k = `setup.mod.${modId}.${suffix}`;
+      assert.ok(ko[k] && en[k], `missing symmetric fork guide key ${k}`);
+    }
+  }
+  for (const k of ['setup.wizard.dropModule', 'setup.wizard.notIncludedLater', 'setup.wizard.forkTag', 'setup.wizard.joinTag', 'setup.wizard.forkCount']) {
+    assert.ok(ko[k] && en[k], `missing symmetric fork stepper/drop key ${k}`);
+  }
 });
