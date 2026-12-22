@@ -99,6 +99,7 @@
   "inbox.agent": "담당 에이전트",
   "inbox.selectChoice": "선택",
   "inbox.s066": "보호 경로 쓰기 예외",
+  "inbox.s067": "릴리즈 실패 대응",
   "inbox.ctx.title": "승인 컨텍스트 브리핑",
   "inbox.ctx.viewReleases": "릴리즈 보드 보기",
   "inbox.ctx.binding": "후보 묶음 지문",

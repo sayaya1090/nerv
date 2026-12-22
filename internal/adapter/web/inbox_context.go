@@ -169,7 +169,7 @@ func (s *Server) buildInboxDecisionContext(
 
 	dc.ProtectedPaths = extractProtectedPathHints(it)
 
-	if it.Kind == caseflow.KindDeployApprove || it.Kind == caseflow.KindMilestoneWaive {
+	if it.Kind == caseflow.KindDeployApprove || it.Kind == caseflow.KindMilestoneWaive || it.Kind == caseflow.KindReleaseFailureTriage {
 		relID := strings.TrimSpace(it.RefID)
 		if idx := strings.IndexByte(relID, ':'); idx > 0 {
 			relID = strings.TrimSpace(relID[:idx])

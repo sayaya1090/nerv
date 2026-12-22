@@ -92,7 +92,7 @@ func (s *Server) requireWorkspaceSecureOperator(w http.ResponseWriter, wc worksp
 }
 
 func (s *Server) canViewWorkspaceDecisionCard(r *http.Request, wc workspaceRequestContext, card caseflow.DecisionItem) (*caseflow.Case, bool, error) {
-	if strings.TrimSpace(card.CaseID) == "" && (card.Kind == caseflow.KindDeployApprove || card.Kind == caseflow.KindMilestoneWaive) {
+	if strings.TrimSpace(card.CaseID) == "" && (card.Kind == caseflow.KindDeployApprove || card.Kind == caseflow.KindMilestoneWaive || card.Kind == caseflow.KindReleaseFailureTriage) {
 		if wc.zone == zone.Open || card.Zone != zone.Secure {
 			return nil, false, nil
 		}
@@ -105,7 +105,7 @@ func (s *Server) canViewWorkspaceDecisionCard(r *http.Request, wc workspaceReque
 				continue
 			}
 			matched := (card.Kind == caseflow.KindDeployApprove && card.RefID == rel.ReleaseID) ||
-				(card.Kind == caseflow.KindMilestoneWaive && slices.ContainsFunc(rel.TestSchedule, func(m delivery.TestMilestone) bool { return card.RefID == rel.ReleaseID+":"+m.MilestoneID }))
+				((card.Kind == caseflow.KindMilestoneWaive || card.Kind == caseflow.KindReleaseFailureTriage) && slices.ContainsFunc(rel.TestSchedule, func(m delivery.TestMilestone) bool { return card.RefID == rel.ReleaseID+":"+m.MilestoneID }))
 			if !matched {
 				continue
 			}

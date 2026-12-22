@@ -1,0 +1,478 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/sayaya1090/nerv/internal/core/caseflow"
+	"github.com/sayaya1090/nerv/internal/core/delivery"
+	"github.com/sayaya1090/nerv/internal/core/ledger"
+	"github.com/sayaya1090/nerv/internal/core/zone"
+)
+
+// ReleaseFailureTriageActionResult captures the follow-up effect executed when an operator
+// resolves a release_failure_triage decision card from /inbox.
+type ReleaseFailureTriageActionResult struct {
+	Action          string `json:"action"`
+	ReleaseID       string `json:"release_id"`
+	MilestoneID     string `json:"milestone_id"`
+	CreatedCaseID   string `json:"created_case_id,omitempty"`
+	ExternalRef     string `json:"external_ref,omitempty"`
+	RerunDispatched bool   `json:"rerun_dispatched,omitempty"`
+}
+
+// ParseReleaseFailureTriageRef splits a "<releaseID>:<milestoneID>" RefID into its components.
+func ParseReleaseFailureTriageRef(refID string) (releaseID, milestoneID string, ok bool) {
+	refID = strings.TrimSpace(refID)
+	idx := strings.IndexByte(refID, ':')
+	if idx <= 0 || idx >= len(refID)-1 {
+		return "", "", false
+	}
+	releaseID = strings.TrimSpace(refID[:idx])
+	milestoneID = strings.TrimSpace(refID[idx+1:])
+	if releaseID == "" || milestoneID == "" {
+		return "", "", false
+	}
+	return releaseID, milestoneID, true
+}
+
+func releaseCandidateBinding(rel delivery.Release) string {
+	b := strings.TrimSpace(rel.Deployment.CandidateBindingHash())
+	if b == "" {
+		b = strings.TrimSpace(rel.Deployment.CandidateSHA)
+	}
+	return b
+}
+
+// ClassifyReleaseFailureHint performs a lightweight pattern check on failure summary/log
+// to help operators distinguish likely runner/infrastructure flakes from code/test regressions.
+func ClassifyReleaseFailureHint(summary, failureLog string) (hint string, likelyFlake bool) {
+	hay := strings.ToLower(summary + "\n" + failureLog)
+	flakeTokens := []string{
+		"signal: segmentation fault",
+		"threadsanitizer: check failed",
+		"tsan_rtl.cpp",
+		"econnreset",
+		"etimedout",
+		"connection reset by peer",
+		"502 bad gateway",
+		"503 service unavailable",
+		"rate limit exceeded",
+		"runner has received a shutdown signal",
+		"lost communication with the server",
+		"tls handshake timeout",
+	}
+	for _, tok := range flakeTokens {
+		if strings.Contains(hay, tok) {
+			return "플레이크/인프라 일시 오류 의심 (재실행 권장)", true
+		}
+	}
+	return "코드·테스트 실패 의심 (수정 케이스 생성 권장)", false
+}
+
+func tailRunes(s string, maxRunes int) string {
+	s = strings.TrimSpace(s)
+	if maxRunes <= 0 || len(s) <= maxRunes {
+		return s
+	}
+	r := []rune(s)
+	if len(r) <= maxRunes {
+		return s
+	}
+	return "…(생략)…\n" + strings.TrimSpace(string(r[len(r)-maxRunes:]))
+}
+
+// AutoRequestReleaseFailureTriage inspects releaseID for failed CI/script milestones and
+// idempotently queues a release_failure_triage card on the secure global ledger for each
+// (release_id, milestone_id, candidate_binding) tuple that has not been triaged yet.
+func (s *Service) AutoRequestReleaseFailureTriage(ctx context.Context, releaseID string, ciReport *delivery.ReleaseCIReport) (int, error) {
+	cleanID := strings.TrimSpace(releaseID)
+	if cleanID == "" {
+		return 0, nil
+	}
+	rels, err := s.ListReleases(ctx, zone.Secure)
+	if err != nil {
+		return 0, err
+	}
+	rel, ok := rels[cleanID]
+	if !ok || !rel.State.CanUpdateMilestones() || rel.Zone != zone.Secure || s.GetReleaseArchive(rel.ReleaseID, zone.Secure, rel.Zone).Archived {
+		return 0, nil
+	}
+	candBinding := releaseCandidateBinding(rel)
+	if candBinding == "" {
+		return 0, nil
+	}
+	checkRel := rel
+	if ciReport != nil {
+		checkRel.TestSchedule = slices.Clone(rel.TestSchedule)
+		checkRel.ProjectCIMilestones(ciReport)
+	}
+
+	globalDecs, err := s.GlobalDecisions(ctx)
+	if err != nil {
+		return 0, err
+	}
+	resolved, _ := s.AllResolvedDecisions(ctx)
+
+	created := 0
+	for _, m := range checkRel.TestSchedule {
+		if m.Status != delivery.MilestoneFailed {
+			continue
+		}
+		msID := strings.TrimSpace(m.MilestoneID)
+		if msID == "" {
+			continue
+		}
+		refID := rel.ReleaseID + ":" + msID
+		alreadyIssued := false
+		for _, d := range globalDecs {
+			if d.Kind == caseflow.KindReleaseFailureTriage && d.RefID == refID && strings.TrimSpace(d.TargetSHA256) == candBinding {
+				alreadyIssued = true
+				break
+			}
+		}
+		if !alreadyIssued {
+			for _, vd := range resolved {
+				if vd.Kind == string(caseflow.KindReleaseFailureTriage) && vd.RefID == refID && strings.TrimSpace(vd.TargetSHA) == candBinding {
+					alreadyIssued = true
+					break
+				}
+			}
+		}
+		if alreadyIssued {
+			continue
+		}
+
+		decID := fmt.Sprintf("dec_relfail_%s_%s", rel.ReleaseID, msID)
+		_, usedGlobal := globalDecs[decID]
+		_, usedResolved := resolved[decID]
+		if usedGlobal || usedResolved {
+			short := candBinding
+			if len(short) > 8 {
+				short = short[:8]
+			}
+			decID = fmt.Sprintf("dec_relfail_%s_%s_%s", rel.ReleaseID, msID, short)
+		}
+
+		hint, likelyFlake := ClassifyReleaseFailureHint(m.FailureSummary, m.FailureLog)
+		evLines := []string{
+			fmt.Sprintf("target_release: %s", rel.ReleaseID),
+			fmt.Sprintf("milestone_id: %s", msID),
+		}
+		if strings.TrimSpace(m.StageID) != "" {
+			evLines = append(evLines, fmt.Sprintf("stage_id: %s", strings.TrimSpace(m.StageID)))
+		}
+		if sha := strings.TrimSpace(rel.Deployment.CandidateSHA); sha != "" {
+			evLines = append(evLines, "candidate_sha: "+sha)
+		}
+		if strings.HasPrefix(candBinding, "cand:") {
+			evLines = append(evLines, "candidate_binding: "+candBinding)
+		}
+		if wf := strings.TrimSpace(m.Workflow); wf != "" {
+			evLines = append(evLines, "workflow: "+wf)
+		}
+		if sc := strings.TrimSpace(m.Script); sc != "" {
+			evLines = append(evLines, "script: "+sc)
+		}
+		if uri := strings.TrimSpace(m.ArtifactURI); uri != "" {
+			evLines = append(evLines, "artifact_uri: "+uri)
+		}
+		evLines = append(evLines, "failure_hint: "+hint)
+		if sum := strings.TrimSpace(m.FailureSummary); sum != "" {
+			evLines = append(evLines, "failure_summary: "+sum)
+		}
+		if logTail := tailRunes(m.FailureLog, 2400); logTail != "" {
+			evLines = append(evLines, "failure_log:\n"+logTail)
+		}
+
+		rec := "create_fix_case"
+		fixLabel := "(권장) 수정 케이스 자동 생성 및 에이전트 실행"
+		rerunLabel := "실패 마일스톤(CI/스크립트) 재실행"
+		if likelyFlake {
+			rec = "rerun_milestone"
+			fixLabel = "수정 케이스 자동 생성 및 에이전트 실행"
+			rerunLabel = "(권장) 실패 마일스톤(CI/스크립트) 재실행"
+		}
+
+		verLabel := strings.TrimSpace(rel.Version)
+		if verLabel == "" {
+			verLabel = rel.ReleaseID
+		}
+		dec := caseflow.DecisionItem{
+			DecisionID:       decID,
+			Zone:             zone.Secure,
+			RefID:            refID,
+			TargetSHA256:     candBinding,
+			CaseID:           "",
+			Kind:             caseflow.KindReleaseFailureTriage,
+			RiskTier:         caseflow.DefaultRiskTier(caseflow.KindReleaseFailureTriage),
+			BlockingCase:     false,
+			Headline:         fmt.Sprintf("릴리즈 %s (%s) 마일스톤 %s 실패 대응", verLabel, rel.ReleaseID, msID),
+			BlockingImpact:   fmt.Sprintf("마일스톤 %s 실패로 릴리즈 승격이 중단됨 (%s)", msID, hint),
+			TriedAndEvidence: evLines,
+			Options: []caseflow.DecisionOption{
+				{
+					OptionID:        "create_fix_case",
+					Label:           fixLabel,
+					ExpectedOutcome: "실패 로그·릴리즈 컨텍스트를 담은 수정 케이스를 자동 생성하고 에이전트 해결을 시작합니다.",
+					Risk:            "수정 PR 생성 및 새 후보 SHA 재검증 필요",
+				},
+				{
+					OptionID:        "rerun_milestone",
+					Label:           rerunLabel,
+					ExpectedOutcome: "해당 CI 워크플로 또는 테스트 스크립트를 강제 재실행하고 상태를 재추적합니다.",
+					Risk:            "코드 결함인 경우 동일하게 다시 실패할 수 있음",
+				},
+				{
+					OptionID:        "dismiss",
+					Label:           "직접 확인 / 무시",
+					ExpectedOutcome: "별도 자동 조치 없이 대응 카드를 종료합니다.",
+					Risk:            "수동 조치 또는 마일스톤 면제 전까지 릴리즈 차단 유지",
+				},
+			},
+			ApproveOptions: []string{"create_fix_case", "rerun_milestone"},
+			SystemActions:  []string{"defer"},
+			Recommendation: rec,
+		}
+		raw, mErr := json.Marshal(dec)
+		if mErr != nil {
+			return created, mErr
+		}
+		if _, aErr := s.store.AppendGlobal(ctx, zone.Secure, ledger.Event{
+			Type:  ledger.DecisionRequested,
+			Zone:  zone.Secure,
+			Actor: ledger.Actor{Kind: "system", ID: "release_ci"},
+			Data:  raw,
+		}); aErr != nil {
+			return created, aErr
+		}
+		globalDecs[decID] = dec
+		created++
+	}
+	if created > 0 {
+		s.notifyRuntimeChange(zone.Secure)
+	}
+	return created, nil
+}
+
+// IsReleaseFailureTriageStale reports whether a pending release_failure_triage card is
+// obsolete because the release is missing/archived/finalized, its candidate changed, or
+// the referenced milestone has already recovered (passed/waived).
+func (s *Service) IsReleaseFailureTriageStale(card caseflow.DecisionItem, rels map[string]delivery.Release, ciReport *delivery.ReleaseCIReport) bool {
+	if card.Kind != caseflow.KindReleaseFailureTriage {
+		return false
+	}
+	releaseID, milestoneID, ok := ParseReleaseFailureTriageRef(card.RefID)
+	if !ok {
+		return true
+	}
+	rel, exists := rels[releaseID]
+	if !exists || !rel.State.CanUpdateMilestones() || s.GetReleaseArchive(rel.ReleaseID, zone.Secure, rel.Zone).Archived {
+		return true
+	}
+	candBinding := releaseCandidateBinding(rel)
+	if candBinding != "" && strings.TrimSpace(card.TargetSHA256) != "" && candBinding != strings.TrimSpace(card.TargetSHA256) {
+		return true
+	}
+	checkRel := rel
+	if ciReport != nil {
+		checkRel.TestSchedule = slices.Clone(rel.TestSchedule)
+		checkRel.ProjectCIMilestones(ciReport)
+	}
+	for _, m := range checkRel.TestSchedule {
+		if m.MilestoneID == milestoneID {
+			return m.Status == delivery.MilestonePassed || m.Status == delivery.MilestoneWaived
+		}
+	}
+	return true
+}
+
+func extractEvidenceField(lines []string, prefix string) string {
+	for _, line := range lines {
+		if rest, ok := strings.CutPrefix(line, prefix); ok {
+			return strings.TrimSpace(rest)
+		}
+	}
+	return ""
+}
+
+// ExecuteReleaseFailureTriageAction performs the concrete follow-up action selected by
+// an operator on a release_failure_triage card (creating a fix case, rerunning the failed
+// milestone, or dismissing).
+func (s *Service) ExecuteReleaseFailureTriageAction(ctx context.Context, card caseflow.DecisionItem, option string) (ReleaseFailureTriageActionResult, error) {
+	releaseID, milestoneID, ok := ParseReleaseFailureTriageRef(card.RefID)
+	if !ok {
+		return ReleaseFailureTriageActionResult{}, fmt.Errorf("invalid release_failure_triage ref_id %q", card.RefID)
+	}
+	res := ReleaseFailureTriageActionResult{
+		Action:      strings.TrimSpace(option),
+		ReleaseID:   releaseID,
+		MilestoneID: milestoneID,
+	}
+	if res.Action == "dismiss" || res.Action == "defer" {
+		return res, nil
+	}
+
+	rels, err := s.ListReleases(ctx, zone.Secure)
+	if err != nil {
+		return res, err
+	}
+	rel, exists := rels[releaseID]
+	if !exists {
+		return res, fmt.Errorf("release %q not found", releaseID)
+	}
+
+	switch res.Action {
+	case "create_fix_case":
+		binding := strings.TrimSpace(card.TargetSHA256)
+		if binding == "" {
+			binding = releaseCandidateBinding(rel)
+		}
+		shortBinding := binding
+		if len(shortBinding) > 12 {
+			shortBinding = shortBinding[:12]
+		}
+		extRef := fmt.Sprintf("release-failure:%s:%s:%s", releaseID, milestoneID, shortBinding)
+		res.ExternalRef = extRef
+
+		// Prevent duplicate fix cases for the same (release, milestone, candidate).
+		if existingIDs, lErr := s.store.ListCases(ctx); lErr == nil {
+			for _, cid := range existingIDs {
+				c, cErr := s.LoadCase(ctx, cid)
+				if cErr != nil || c == nil {
+					continue
+				}
+				if c.ExternalRef == extRef && c.State != caseflow.Closed {
+					res.CreatedCaseID = c.ID
+					return res, nil
+				}
+			}
+		}
+
+		var ms delivery.TestMilestone
+		for _, m := range rel.TestSchedule {
+			if m.MilestoneID == milestoneID {
+				ms = m
+				break
+			}
+		}
+		summary := strings.TrimSpace(ms.FailureSummary)
+		if summary == "" {
+			summary = extractEvidenceField(card.TriedAndEvidence, "failure_summary:")
+		}
+		failureLog := strings.TrimSpace(ms.FailureLog)
+		if failureLog == "" {
+			failureLog = extractEvidenceField(card.TriedAndEvidence, "failure_log:")
+		}
+		artifactURI := strings.TrimSpace(ms.ArtifactURI)
+		if artifactURI == "" {
+			artifactURI = extractEvidenceField(card.TriedAndEvidence, "artifact_uri:")
+		}
+		verLabel := strings.TrimSpace(rel.Version)
+		if verLabel == "" {
+			verLabel = releaseID
+		}
+		goal := fmt.Sprintf("[릴리즈 %s] 마일스톤 %s 실패 수정", verLabel, milestoneID)
+		if summary != "" {
+			firstLine := strings.TrimSpace(strings.Split(summary, "\n")[0])
+			if firstLine != "" {
+				goal = compactOneLineTitle(fmt.Sprintf("%s — %s", goal, firstLine), 120)
+			}
+		}
+
+		var details strings.Builder
+		fmt.Fprintf(&details, "## 릴리즈 실패 정보\n")
+		fmt.Fprintf(&details, "- **Release ID**: `%s`\n", releaseID)
+		if ver := strings.TrimSpace(rel.Version); ver != "" {
+			fmt.Fprintf(&details, "- **Version**: `%s`\n", ver)
+		}
+		if st := strings.TrimSpace(ms.StageID); st != "" {
+			fmt.Fprintf(&details, "- **Stage**: `%s`\n", st)
+		}
+		fmt.Fprintf(&details, "- **Milestone**: `%s`\n", milestoneID)
+		if sha := strings.TrimSpace(rel.Deployment.CandidateSHA); sha != "" {
+			fmt.Fprintf(&details, "- **Candidate SHA**: `%s`\n", sha)
+		}
+		if wf := strings.TrimSpace(ms.Workflow); wf != "" {
+			fmt.Fprintf(&details, "- **Workflow**: `%s`\n", wf)
+		}
+		if sc := strings.TrimSpace(ms.Script); sc != "" {
+			fmt.Fprintf(&details, "- **Script**: `%s`\n", sc)
+		}
+		if artifactURI != "" {
+			fmt.Fprintf(&details, "- **Artifact / Run URL**: %s\n", artifactURI)
+		}
+		if summary != "" {
+			fmt.Fprintf(&details, "\n## 실패 요약\n%s\n", summary)
+		}
+		if failureLog != "" {
+			fmt.Fprintf(&details, "\n## 실패 로그 발췌\n```text\n%s\n```\n", tailRunes(failureLog, 4000))
+		}
+		fmt.Fprintf(&details, "\n## 요청 사항\n위 릴리즈 마일스톤 실패 원인을 분석하고 수정한 뒤 관련 테스트를 검증해 PR을 준비하세요.\n")
+
+		targetZone := rel.Zone
+		if targetZone == "" {
+			targetZone = zone.Secure
+		}
+		opts := OpenCaseOptions{
+			AutoGenerateID: true,
+			WorkspaceID:    rel.WorkspaceID,
+			Zone:           targetZone,
+			Goal:           goal,
+			Details:        details.String(),
+			ExternalRef:    extRef,
+			MaxMinutes:     60,
+			MaxCostUSD:     5.0,
+		}
+		if rel.WorkspaceID != "" && rel.ProjectID != "" && targetZone == zone.Secure {
+			if ws, ok := s.Workspace(rel.WorkspaceID); ok && ws.Projects[rel.ProjectID].ID != "" {
+				opts.ProjectID = rel.ProjectID
+			}
+		}
+		opened, oErr := s.OpenCaseWithOptions(ctx, opts)
+		if oErr != nil {
+			return res, oErr
+		}
+		res.CreatedCaseID = opened.ID
+		return res, nil
+
+	case "rerun_milestone":
+		var target *delivery.TestMilestone
+		for i := range rel.TestSchedule {
+			if rel.TestSchedule[i].MilestoneID == milestoneID {
+				target = &rel.TestSchedule[i]
+				break
+			}
+		}
+		if target == nil {
+			return res, fmt.Errorf("milestone %q not found on release %q", milestoneID, releaseID)
+		}
+		if strings.TrimSpace(target.Script) != "" {
+			if _, rErr := s.RunReleaseScriptMilestone(ctx, releaseID, milestoneID, true); rErr != nil {
+				return res, rErr
+			}
+			res.RerunDispatched = true
+			return res, nil
+		}
+		if strings.TrimSpace(target.Workflow) != "" {
+			if rErr := s.StartReleaseTestsWithOptions(ctx, releaseID, ReleaseTestStartOptions{
+				StageID:     target.StageID,
+				Workflow:    target.Workflow,
+				MilestoneID: target.MilestoneID,
+				Retry:       true,
+				Force:       true,
+			}); rErr != nil {
+				return res, rErr
+			}
+			res.RerunDispatched = true
+			return res, nil
+		}
+		return res, fmt.Errorf("milestone %q has neither workflow nor script configured for rerun", milestoneID)
+
+	default:
+		return res, fmt.Errorf("unsupported release_failure_triage option %q", option)
+	}
+}

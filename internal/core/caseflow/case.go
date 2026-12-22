@@ -56,8 +56,9 @@ const (
 	KindDeployApprove       DecisionKind = "deploy_approve"
 	KindMilestoneWaive      DecisionKind = "milestone_waive"
 	KindDelegateFailover    DecisionKind = "delegate_failover"
-	KindAgentClarify        DecisionKind = "agent_clarify"
-	KindProtectedPaths      DecisionKind = "protected_paths"
+	KindAgentClarify         DecisionKind = "agent_clarify"
+	KindProtectedPaths       DecisionKind = "protected_paths"
+	KindReleaseFailureTriage DecisionKind = "release_failure_triage"
 )
 
 // Valid reports whether k is one of the canonical DecisionKind values.
@@ -67,7 +68,7 @@ func (k DecisionKind) Valid() bool {
 		KindBudgetTripped, KindRetriesExhausted, KindContest,
 		KindContractRetire, KindUntaintApprove, KindTaintedMergeApprove,
 		KindDeployApprove, KindMilestoneWaive, KindDelegateFailover,
-		KindAgentClarify, KindProtectedPaths:
+		KindAgentClarify, KindProtectedPaths, KindReleaseFailureTriage:
 		return true
 	default:
 		return false
@@ -96,7 +97,7 @@ func DefaultRiskTier(kind DecisionKind) RiskTier {
 	switch kind {
 	case KindDeclassify, KindTaintedMergeApprove, KindContractRetire, KindDeployApprove, KindMilestoneWaive, KindContest, KindProtectedPaths:
 		return RiskHigh
-	case KindPactRatify, KindUntaintApprove:
+	case KindPactRatify, KindUntaintApprove, KindReleaseFailureTriage:
 		return RiskMedium
 	default:
 		return RiskLow

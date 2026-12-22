@@ -1045,6 +1045,8 @@ func (s *Server) handleUpdateReleaseMilestone(w http.ResponseWriter, r *http.Req
 				s.watchReleaseTests(rel.ReleaseID)
 			}
 		}
+	} else if reqStatus == delivery.MilestoneFailed {
+		_, _ = s.svc.AutoRequestReleaseFailureTriage(r.Context(), rel.ReleaseID, nil)
 	}
 	s.broadcastSSE(zone.Secure)
 	s.broadcastSSE(zone.Open)

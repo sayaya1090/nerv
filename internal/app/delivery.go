@@ -1640,6 +1640,7 @@ func (s *Service) AutoPromoteNonProdStages(ctx context.Context, releaseID string
 				lastRel = updatedRel
 				s.notifyRuntimeChange(lastRel.Zone)
 			}
+			_, _ = s.AutoRequestReleaseFailureTriage(ctx, lastRel.ReleaseID, ciReport)
 			return lastRel, promoted, nil
 		}
 		updated, err := s.DeployReleaseStage(ctx, releaseID, rel.Deployment.CandidateSHA, nextStage)
@@ -1654,6 +1655,7 @@ func (s *Service) AutoPromoteNonProdStages(ctx context.Context, releaseID string
 		lastRel = updatedRel
 		s.notifyRuntimeChange(lastRel.Zone)
 	}
+	_, _ = s.AutoRequestReleaseFailureTriage(ctx, lastRel.ReleaseID, ciReport)
 	return lastRel, promoted, nil
 }
 

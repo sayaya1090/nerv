@@ -1696,22 +1696,39 @@
         await refresh();
         if (current===epoch) {
           const seat = String(res?.assigned_seat || cleanSeat || "").trim();
-          const msg = opt==="custom_directive"
-            ? (seat
-              ? t("shell.done.custom_directive_seat","수기 실행 지침을 {seat} 에이전트에 전달했습니다 ({id}).",{id:caseId, seat})
-              : t("shell.done.custom_directive","수기 실행 지침을 전달했습니다 ({id}).",{id:caseId}))
-            : (opt==="admit_case"
+          const createdCaseId = String(res?.created_case_id || "").trim();
+          if (createdCaseId) {
+            const cMsg = seat
+              ? t("shell.done.release_failure_case_seat", "릴리즈 실패 수정 케이스({id})를 생성하고 {seat} 에이전트 실행을 시작했습니다.", {id: createdCaseId, seat})
+              : t("shell.done.release_failure_case", "릴리즈 실패 수정 케이스({id})를 생성했습니다.", {id: createdCaseId});
+            showToast(cMsg, {
+              level: "success",
+              timeout: 7000,
+              action: t("shell.open_case", "케이스 열기"),
+              onAction: () => go("/cases/" + encodeURIComponent(createdCaseId))
+            });
+          } else if (res?.action_error) {
+            showNotice(String(res.action_error), true, true, "error");
+          } else if (res?.rerun_dispatched) {
+            showNotice(t("shell.done.release_failure_rerun", "실패한 마일스톤({id}) 재실행을 시작했습니다.", {id: res.milestone_id || ""}), false, true, "success");
+          } else {
+            const msg = opt==="custom_directive"
               ? (seat
-                ? t("shell.done.case_proposal_assigned","제안된 케이스({id})를 확인하고 담당 에이전트({seat})에게 배속했습니다.",{id:caseId, seat})
-                : t("shell.done.case_proposal_confirmed","제안된 케이스({id})를 확인했습니다.",{id:caseId}))
-              : (opt==="resume_autonomous"
-                ? t("shell.done.agent_clarify_resumed","답변 및 지시를 반영해 담당 에이전트 자율 수행을 재개했습니다 ({id}).",{id:caseId})
-                : (opt==="complete_without_changes"
-                  ? t("shell.done.agent_clarify_completed","코드 변경 없이 케이스({id})를 완료 처리했습니다.",{id:caseId})
-                  : (opt.startsWith("merge_case:")
-                    ? t("shell.done.case_proposal_merged","제안된 이슈를 기존 케이스({id})에 연결했습니다.",{id:opt.slice(11)})
-                    : t("shell.done.decision","결정을 기록했습니다.")))));
-          showNotice(msg, false, true, "success");
+                ? t("shell.done.custom_directive_seat","수기 실행 지침을 {seat} 에이전트에 전달했습니다 ({id}).",{id:caseId, seat})
+                : t("shell.done.custom_directive","수기 실행 지침을 전달했습니다 ({id}).",{id:caseId}))
+              : (opt==="admit_case"
+                ? (seat
+                  ? t("shell.done.case_proposal_assigned","제안된 케이스({id})를 확인하고 담당 에이전트({seat})에게 배속했습니다.",{id:caseId, seat})
+                  : t("shell.done.case_proposal_confirmed","제안된 케이스({id})를 확인했습니다.",{id:caseId}))
+                : (opt==="resume_autonomous"
+                  ? t("shell.done.agent_clarify_resumed","답변 및 지시를 반영해 담당 에이전트 자율 수행을 재개했습니다 ({id}).",{id:caseId})
+                  : (opt==="complete_without_changes"
+                    ? t("shell.done.agent_clarify_completed","코드 변경 없이 케이스({id})를 완료 처리했습니다.",{id:caseId})
+                    : (opt.startsWith("merge_case:")
+                      ? t("shell.done.case_proposal_merged","제안된 이슈를 기존 케이스({id})에 연결했습니다.",{id:opt.slice(11)})
+                      : t("shell.done.decision","결정을 기록했습니다.")))));
+            showNotice(msg, false, true, "success");
+          }
         }
       }
     } catch(err) {
@@ -3708,7 +3725,30 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         if (current===epoch) {await refresh(); if(current===epoch) showNotice(result.rolled_back === false ? t("releases.rollingBack","롤백 반영 확인 중") : t("shell.done.rollback","릴리즈 롤백을 기록했습니다 ({id}).",{id:action.releaseId}), false, true, "success");}
       } else {
         const result=await request("/api/decisions/resolve",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(action.body)});
-        if (current===epoch) {await refresh(); if(current===epoch) showNotice(result.published?t("shell.done.published","산출물을 개방 구역에 게시했습니다."):t("shell.done.decision","결정을 기록했습니다."), false, true, "success");}
+        if (current===epoch) {
+          await refresh();
+          if (current===epoch) {
+            const createdCaseId = String(result?.created_case_id || "").trim();
+            if (createdCaseId) {
+              const seat = String(result?.assigned_seat || "").trim();
+              const cMsg = seat
+                ? t("shell.done.release_failure_case_seat", "릴리즈 실패 수정 케이스({id})를 생성하고 {seat} 에이전트 실행을 시작했습니다.", {id: createdCaseId, seat})
+                : t("shell.done.release_failure_case", "릴리즈 실패 수정 케이스({id})를 생성했습니다.", {id: createdCaseId});
+              showToast(cMsg, {
+                level: "success",
+                timeout: 7000,
+                action: t("shell.open_case", "케이스 열기"),
+                onAction: () => go("/cases/" + encodeURIComponent(createdCaseId))
+              });
+            } else if (result?.action_error) {
+              showNotice(String(result.action_error), true, true, "error");
+            } else if (result?.rerun_dispatched) {
+              showNotice(t("shell.done.release_failure_rerun", "실패한 마일스톤({id}) 재실행을 시작했습니다.", {id: result.milestone_id || ""}), false, true, "success");
+            } else {
+              showNotice(result.published?t("shell.done.published","산출물을 개방 구역에 게시했습니다."):t("shell.done.decision","결정을 기록했습니다."), false, true, "success");
+            }
+          }
+        }
       }
     } catch(err) {
       if (current===epoch && err.status===409 && action.kind==="decision") {await refresh(); if(current===epoch) showNotice(t("shell.conflict.inbox","수신함이 변경됐습니다. 최신 근거를 확인하고 다시 선택하세요."), true, true);}
