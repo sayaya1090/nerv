@@ -2,6 +2,7 @@ package app_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -392,5 +393,111 @@ func TestCaseProposalZoneIsolationConflictRetryAndConcurrency(t *testing.T) {
 	}
 	if openedCount != 1 {
 		t.Fatalf("P2-3 regression: expected exactly 1 CaseOpened event in %s, got %d", cA.ID, openedCount)
+	}
+}
+
+func TestCaseProposalInlineOverrideAdmitAndAudit(t *testing.T) {
+	ctx := context.Background()
+	store, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := app.NewService(store, declass.New())
+	secEP := zone.EndpointProfile{Name: "sec-gw", Zone: zone.Secure, BaseURL: "https://llm.corp.internal/v1", ApprovedForSecure: true}
+	svc.WithEndpoints([]zone.EndpointProfile{secEP}).WithRepos(map[string]string{"nerv": "/tmp/nerv-repo"})
+
+	for _, sid := range []string{"seat-alpha", "seat-beta"} {
+		if err := svc.ProvisionSeat(ctx, archetype.Seat{
+			SeatID: sid, ArchetypeID: archetype.BackendDev, Zone: zone.Secure, Delegate: "codex",
+			RepoID: "nerv", EndpointProfile: "sec-gw", AllowedNamespaces: []string{"services/nerv/**"},
+		}, secEP); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := svc.OpenIssue(ctx, delivery.Issue{
+		IssueID: "ISS-EDIT-1", Title: "초안 제목", Body: "초안 상세 설명", Zone: zone.Secure, Kind: "feature", Severity: delivery.SeverityMedium, Status: delivery.IssueTriaged,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	propCase, dec, err := svc.ProposeCaseForIssues(ctx, []string{"ISS-EDIT-1"})
+	if err != nil {
+		t.Fatalf("ProposeCaseForIssues: %v", err)
+	}
+
+	// Negative max_minutes and unknown seat must be rejected cleanly before mutating ledger.
+	if err := svc.ResolveDecisionVerifiedWithOverride(ctx, propCase.ID, dec.DecisionID, "admit_case", "", "web", &app.CaseProposalOverride{
+		MaxMinutes: -10,
+	}); err == nil {
+		t.Fatal("expected error for negative max_minutes")
+	}
+	if err := svc.ResolveDecisionVerifiedWithOverride(ctx, propCase.ID, dec.DecisionID, "admit_case", "", "web", &app.CaseProposalOverride{
+		AssignedSeat: "nonexistent-seat",
+	}); err == nil {
+		t.Fatal("expected error for nonexistent assigned_seat")
+	}
+
+	// Admit with inline operator overrides.
+	override := &app.CaseProposalOverride{
+		Goal:         "수정된 케이스 목표",
+		Details:      "1. 백엔드 오버라이드 구현\n2. UI 인라인 편집 추가",
+		AssignedSeat: "seat-beta",
+		MaxMinutes:   90,
+		TargetBranch: "release/v2",
+	}
+	if err := svc.ResolveDecisionVerifiedWithOverride(ctx, propCase.ID, dec.DecisionID, "admit_case", "", "web:mgr", override); err != nil {
+		t.Fatalf("ResolveDecisionVerifiedWithOverride: %v", err)
+	}
+
+	// Replayed Case must reflect all overridden fields.
+	loaded, evs, err := svc.LoadCaseWithEvents(ctx, propCase.ID)
+	if err != nil {
+		t.Fatalf("LoadCaseWithEvents: %v", err)
+	}
+	if loaded.State != caseflow.Investigating {
+		t.Fatalf("expected state=investigating, got %s", loaded.State)
+	}
+	if loaded.Goal != override.Goal {
+		t.Fatalf("expected goal=%q, got %q", override.Goal, loaded.Goal)
+	}
+	if loaded.Details != override.Details {
+		t.Fatalf("expected details=%q, got %q", override.Details, loaded.Details)
+	}
+	if loaded.AssignedSeat != "seat-beta" {
+		t.Fatalf("expected assigned_seat=seat-beta, got %q", loaded.AssignedSeat)
+	}
+	if loaded.Appetite.MaxMinutes != 90 {
+		t.Fatalf("expected max_minutes=90, got %d", loaded.Appetite.MaxMinutes)
+	}
+	if loaded.TargetBranch != "release/v2" {
+		t.Fatalf("expected target_branch=release/v2, got %q", loaded.TargetBranch)
+	}
+
+	// Audit ledger `decision.resolved` event must record `proposal_override`.
+	foundAudit := false
+	for _, ev := range evs {
+		if ev.Type != ledger.DecisionResolved {
+			continue
+		}
+		var payload struct {
+			DecisionID       string                    `json:"decision_id"`
+			Action           string                    `json:"action"`
+			ProposalOverride *app.CaseProposalOverride `json:"proposal_override"`
+		}
+		if err := json.Unmarshal(ev.Data, &payload); err != nil {
+			t.Fatalf("unmarshal decision.resolved: %v", err)
+		}
+		if payload.DecisionID == dec.DecisionID && payload.ProposalOverride != nil {
+			foundAudit = true
+			if payload.ProposalOverride.Goal != override.Goal ||
+				payload.ProposalOverride.AssignedSeat != "seat-beta" ||
+				payload.ProposalOverride.MaxMinutes != 90 ||
+				payload.ProposalOverride.TargetBranch != "release/v2" {
+				t.Fatalf("unexpected audit proposal_override: %+v", payload.ProposalOverride)
+			}
+		}
+	}
+	if !foundAudit {
+		t.Fatal("expected decision.resolved audit ledger event to record proposal_override")
 	}
 }

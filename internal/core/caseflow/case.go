@@ -59,6 +59,7 @@ const (
 	KindAgentClarify         DecisionKind = "agent_clarify"
 	KindProtectedPaths       DecisionKind = "protected_paths"
 	KindReleaseFailureTriage DecisionKind = "release_failure_triage"
+	KindClusterUpgrade       DecisionKind = "cluster_upgrade"
 )
 
 // Valid reports whether k is one of the canonical DecisionKind values.
@@ -68,7 +69,8 @@ func (k DecisionKind) Valid() bool {
 		KindBudgetTripped, KindRetriesExhausted, KindContest,
 		KindContractRetire, KindUntaintApprove, KindTaintedMergeApprove,
 		KindDeployApprove, KindMilestoneWaive, KindDelegateFailover,
-		KindAgentClarify, KindProtectedPaths, KindReleaseFailureTriage:
+		KindAgentClarify, KindProtectedPaths, KindReleaseFailureTriage,
+		KindClusterUpgrade:
 		return true
 	default:
 		return false
@@ -97,7 +99,7 @@ func DefaultRiskTier(kind DecisionKind) RiskTier {
 	switch kind {
 	case KindDeclassify, KindTaintedMergeApprove, KindContractRetire, KindDeployApprove, KindMilestoneWaive, KindContest, KindProtectedPaths:
 		return RiskHigh
-	case KindPactRatify, KindUntaintApprove, KindReleaseFailureTriage:
+	case KindPactRatify, KindUntaintApprove, KindReleaseFailureTriage, KindClusterUpgrade:
 		return RiskMedium
 	default:
 		return RiskLow
@@ -323,6 +325,7 @@ type Case struct {
 	Details         string                  `json:"details,omitempty"`
 	AssignedSeat    string                  `json:"assigned_seat,omitempty"`
 	AssignedSession string                  `json:"assigned_session,omitempty"`
+	TargetBranch    string                  `json:"target_branch,omitempty"`
 	ExternalRef     string                  `json:"external_ref,omitempty"`
 	ExternalURL     string                  `json:"external_url,omitempty"`
 	ExternalPRRefs  []string                `json:"external_pr_refs,omitempty"`

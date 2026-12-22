@@ -117,6 +117,7 @@ type Server struct {
 	users                *nodeUsers
 	nodeCatalog          *nodecatalog.Catalog
 	peerPairClient       *http.Client
+	upgradeMgr           *nodecatalog.ClusterUpgradeManager
 	svc                  *app.Service
 	store                port.LedgerStore
 	secureToken          string
@@ -771,6 +772,7 @@ func (s *Server) buildInboxPayload(
 	caseSessionsByCase := make(map[string]string)
 	caseSeats := make(map[string]string)
 	caseGoals := make(map[string]string)
+	proposalDraftsByDec := make(map[string]app.CaseProposalOverride)
 	ciByDec := make(map[string]*delivery.ReleaseCIReport)
 	gitopsByDec := make(map[string]*delivery.ReleaseGitOpsReport)
 	canaryByDec := make(map[string]*delivery.ReleaseCanaryReport)
@@ -807,6 +809,22 @@ func (s *Server) buildInboxPayload(
 		}
 		if dc, ok := s.buildInboxDecisionContext(ctx, z, workspaceID, it, caseCache[it.CaseID], allRels, caseCache); ok {
 			contextsByDec[it.DecisionID] = dc
+		}
+		if it.Kind == caseflow.KindCasePropose && !it.Resolved {
+			if cObj := caseCache[it.CaseID]; cObj != nil && (workspaceID == "" || cObj.WorkspaceID == workspaceID) && (z == zone.Secure || cObj.Zone == z) {
+				seatHint := strings.TrimSpace(cObj.AssignedSeat)
+				if seatHint == "" && it.CaseProposal != nil {
+					seatHint = strings.TrimSpace(it.CaseProposal.SuggestedSeat)
+				}
+				proposalDraftsByDec[it.DecisionID] = app.CaseProposalOverride{
+					Goal:         strings.TrimSpace(cObj.Goal),
+					Details:      cObj.Details,
+					AssignedSeat: seatHint,
+					MaxMinutes:   cObj.Appetite.MaxMinutes,
+					WorkspaceID:  strings.TrimSpace(cObj.WorkspaceID),
+					TargetBranch: strings.TrimSpace(cObj.TargetBranch),
+				}
+			}
 		}
 		assigneesByDec[it.DecisionID] = app.ResolveDecisionAssignees(it, seats, evs)
 		if strings.TrimSpace(it.CaseID) != "" {
@@ -847,6 +865,11 @@ func (s *Server) buildInboxPayload(
 	if orgProposals == nil {
 		orgProposals = []app.OrgProposal{}
 	}
+	availableSeats := make([]string, 0, len(seats))
+	for sid := range seats {
+		availableSeats = append(availableSeats, sid)
+	}
+	slices.Sort(availableSeats)
 	orgProvisions := s.inboxOrgProvisionsForWorkspace(ctx, z, workspaceID)
 	payload := map[string]any{
 		"snapshot_token":            webInboxSnapshot(snapshotSource),
@@ -856,8 +879,10 @@ func (s *Server) buildInboxPayload(
 		"org_provisions":            orgProvisions,
 		"can_approve_org_proposals": s.authenticate(r) == privSecureManager,
 		"inquiries":                 inquiriesByDec,
-		"assignees":           assigneesByDec,
-		"seat_runtime_states": s.seatRuntimeStatesForRequest(r, z, seats, s.svc.ListActiveRuns(z)),
+		"assignees":                 assigneesByDec,
+		"available_seats":           availableSeats,
+		"proposal_drafts":           proposalDraftsByDec,
+		"seat_runtime_states":       s.seatRuntimeStatesForRequest(r, z, seats, s.svc.ListActiveRuns(z)),
 		"case_sessions":       caseSessionsByCase,
 		"case_seats":          caseSeats,
 		"case_goals":          caseGoals,
@@ -948,16 +973,23 @@ func webInboxSnapshot(items []caseflow.DecisionItem) string {
 
 func (s *Server) handleResolveDecision(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		CaseID         string `json:"case_id"`
-		DecisionID     string `json:"decision_id"`
-		Option         string `json:"option"`
-		SnapshotToken  string `json:"snapshot_token"`
-		EvidenceToken  string `json:"evidence_token,omitempty"`
-		Answer         string `json:"answer,omitempty"`
-		SeatID         string `json:"seat_id,omitempty"`
-		SessionID      string `json:"session_id,omitempty"`
-		Directive      string `json:"directive,omitempty"`
-		EvidenceViewed *bool  `json:"evidence_viewed,omitempty"`
+		CaseID           string                    `json:"case_id"`
+		DecisionID       string                    `json:"decision_id"`
+		Option           string                    `json:"option"`
+		SnapshotToken    string                    `json:"snapshot_token"`
+		EvidenceToken    string                    `json:"evidence_token,omitempty"`
+		Answer           string                    `json:"answer,omitempty"`
+		SeatID           string                    `json:"seat_id,omitempty"`
+		SessionID        string                    `json:"session_id,omitempty"`
+		Directive        string                    `json:"directive,omitempty"`
+		EvidenceViewed   *bool                     `json:"evidence_viewed,omitempty"`
+		ProposalOverride *app.CaseProposalOverride `json:"proposal_override,omitempty"`
+		Goal             string                    `json:"goal,omitempty"`
+		Details          string                    `json:"details,omitempty"`
+		AssignedSeat     string                    `json:"assigned_seat,omitempty"`
+		MaxMinutes       int                       `json:"max_minutes,omitempty"`
+		WorkspaceID      string                    `json:"workspace_id,omitempty"`
+		TargetBranch     string                    `json:"target_branch,omitempty"`
 	}
 	if !decodeRequiredJSONBody(w, r, &req) {
 		return
@@ -992,11 +1024,25 @@ func (s *Server) handleResolveDecision(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusConflict, "decision is no longer in the inbox")
 		return
 	}
-	if r.Header.Get("X-Nerv-Workspace") != "" {
+	proposalOverride := req.ProposalOverride
+	if proposalOverride == nil {
+		proposalOverride = (&app.CaseProposalOverride{
+			Goal:         req.Goal,
+			Details:      req.Details,
+			AssignedSeat: req.AssignedSeat,
+			MaxMinutes:   req.MaxMinutes,
+			WorkspaceID:  req.WorkspaceID,
+			TargetBranch: req.TargetBranch,
+		}).Normalized()
+	} else {
+		proposalOverride = proposalOverride.Normalized()
+	}
+	if wsHeader := strings.TrimSpace(r.Header.Get("X-Nerv-Workspace")); wsHeader != "" {
 		optAllowed := slices.ContainsFunc(card.Options, func(o caseflow.DecisionOption) bool { return o.OptionID == req.Option }) ||
 			slices.Contains(card.SystemActions, req.Option) ||
 			(req.Option == "answer_text" && card.NativeQuestion != nil)
-		if !s.workspaceDecisionAllowed(r, *card) || req.Directive != "" || req.SeatID != "" || req.SessionID != "" || !optAllowed {
+		wsOverrideBlocked := proposalOverride != nil && proposalOverride.WorkspaceID != "" && proposalOverride.WorkspaceID != wsHeader
+		if !s.workspaceDecisionAllowed(r, *card) || req.Directive != "" || req.SeatID != "" || req.SessionID != "" || !optAllowed || wsOverrideBlocked {
 			writeJSONError(w, 403, "decision unavailable")
 			return
 		}
@@ -1040,7 +1086,7 @@ func (s *Server) handleResolveDecision(w http.ResponseWriter, r *http.Request) {
 	if req.Option == "answer_text" && card.NativeQuestion != nil {
 		err = s.svc.AnswerNativeQuestion(r.Context(), req.CaseID, req.DecisionID, req.Answer)
 	} else {
-		err = s.svc.ResolveDecisionVerified(r.Context(), req.CaseID, req.DecisionID, req.Option, req.EvidenceToken, s.webActorID(r))
+		err = s.svc.ResolveDecisionVerifiedWithOverride(r.Context(), req.CaseID, req.DecisionID, req.Option, req.EvidenceToken, s.webActorID(r), proposalOverride)
 	}
 	if err != nil {
 		if errors.Is(err, app.ErrIssueAlreadyAssigned) {

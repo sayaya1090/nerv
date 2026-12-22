@@ -66,13 +66,14 @@ type config struct {
 	Peers               []Peer `json:"peers"`
 }
 type Node struct {
-	ID       string    `json:"node_id"`
-	Project  string    `json:"project"`
-	Zone     zone.Zone `json:"zone"`
-	Protocol string    `json:"protocol,omitempty"`
-	Online   bool      `json:"online"`
-	Seats    []Seat    `json:"seats"`
-	LastSeen time.Time `json:"last_seen"`
+	ID          string           `json:"node_id"`
+	Project     string           `json:"project"`
+	Zone        zone.Zone        `json:"zone"`
+	Protocol    string           `json:"protocol,omitempty"`
+	VersionInfo *NodeVersionInfo `json:"version_info,omitempty"`
+	Online      bool             `json:"online"`
+	Seats       []Seat           `json:"seats"`
+	LastSeen    time.Time        `json:"last_seen"`
 }
 type advertisement struct {
 	Owner   string    `json:"owner"`
@@ -92,6 +93,30 @@ type Catalog struct {
 	onReply         func(context.Context, port.RemoteReply)
 	mu              sync.RWMutex
 	nodes           map[string]Node
+	localVersion    NodeVersionInfo
+}
+
+// LocalVersionInfo returns the NERV binary & protocol version advertised by this node.
+func (c *Catalog) LocalVersionInfo() NodeVersionInfo {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	v := c.localVersion
+	if strings.TrimSpace(v.ProtocolVersion) == "" {
+		v.ProtocolVersion = DefaultProtocolVersion
+	}
+	v.IsDevBuild = v.IsDevBuild || IsDevVersion(v.Version)
+	return v
+}
+
+// SetLocalVersionInfo updates the node's advertised version metadata.
+func (c *Catalog) SetLocalVersionInfo(v NodeVersionInfo) {
+	if strings.TrimSpace(v.ProtocolVersion) == "" {
+		v.ProtocolVersion = DefaultProtocolVersion
+	}
+	v.IsDevBuild = v.IsDevBuild || IsDevVersion(v.Version)
+	c.mu.Lock()
+	c.localVersion = v
+	c.mu.Unlock()
 }
 
 func fingerprint(c *x509.Certificate) string {

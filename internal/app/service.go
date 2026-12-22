@@ -1216,15 +1216,45 @@ func (s *Service) ExtendCaseBudget(ctx context.Context, caseID string, addMinute
 	return c, nil
 }
 
+// CaseProposalOverride carries optional operator edits applied right before admitting a `case_propose` card.
+type CaseProposalOverride struct {
+	Goal         string `json:"goal,omitempty"`
+	Details      string `json:"details,omitempty"`
+	AssignedSeat string `json:"assigned_seat,omitempty"`
+	MaxMinutes   int    `json:"max_minutes,omitempty"`
+	WorkspaceID  string `json:"workspace_id,omitempty"`
+	TargetBranch string `json:"target_branch,omitempty"`
+}
+
+// Normalized returns a trimmed copy or nil if no override fields are set.
+func (o *CaseProposalOverride) Normalized() *CaseProposalOverride {
+	if o == nil {
+		return nil
+	}
+	n := &CaseProposalOverride{
+		Goal:         strings.TrimSpace(o.Goal),
+		Details:      strings.TrimSpace(o.Details),
+		AssignedSeat: strings.TrimSpace(o.AssignedSeat),
+		MaxMinutes:   o.MaxMinutes,
+		WorkspaceID:  strings.TrimSpace(o.WorkspaceID),
+		TargetBranch: strings.TrimSpace(o.TargetBranch),
+	}
+	if n.Goal == "" && n.Details == "" && n.AssignedSeat == "" && n.MaxMinutes == 0 && n.WorkspaceID == "" && n.TargetBranch == "" {
+		return nil
+	}
+	return n
+}
+
 type decisionResolvedPayload struct {
-	DecisionID           string    `json:"decision_id"`
-	Action               string    `json:"action"`
-	ExtendMinutes        int       `json:"extend_minutes,omitempty"`
-	ExtendCostUSD        float64   `json:"extend_cost_usd,omitempty"`
-	CorrectionNote       string    `json:"correction_note,omitempty"`
-	SourceZone           zone.Zone `json:"source_zone"`
-	EvidenceVerification string    `json:"evidence_verification,omitempty"`
-	EvidenceTokenSHA256  string    `json:"evidence_token_sha256,omitempty"`
+	DecisionID           string                `json:"decision_id"`
+	Action               string                `json:"action"`
+	ExtendMinutes        int                   `json:"extend_minutes,omitempty"`
+	ExtendCostUSD        float64               `json:"extend_cost_usd,omitempty"`
+	CorrectionNote       string                `json:"correction_note,omitempty"`
+	SourceZone           zone.Zone             `json:"source_zone"`
+	EvidenceVerification string                `json:"evidence_verification,omitempty"`
+	EvidenceTokenSHA256  string                `json:"evidence_token_sha256,omitempty"`
+	ProposalOverride     *CaseProposalOverride `json:"proposal_override,omitempty"`
 }
 
 type caseWorkspaceAssignedPayload struct {
@@ -1771,6 +1801,13 @@ func (s *Service) InspectDecisionEvidence(ctx context.Context, caseID, decisionI
 // on all RiskHigh affirmative approvals (determined via DecisionItem.IsApprovalOption allow-list),
 // recording the exact verification mode and token SHA-256 in the audit ledger.
 func (s *Service) ResolveDecisionVerified(ctx context.Context, caseID, decisionID, option, evidenceToken, channel string) error {
+	return s.ResolveDecisionVerifiedWithOverride(ctx, caseID, decisionID, option, evidenceToken, channel, nil)
+}
+
+// ResolveDecisionVerifiedWithOverride resolves a decision like ResolveDecisionVerified while optionally
+// applying operator edits (`override`) onto a `case_propose` card during `admit_case` and recording them
+// in the `decision.resolved` audit ledger event.
+func (s *Service) ResolveDecisionVerifiedWithOverride(ctx context.Context, caseID, decisionID, option, evidenceToken, channel string, override *CaseProposalOverride) error {
 	c, decItem, err := s.loadDecisionForAction(ctx, caseID, decisionID)
 	if err != nil {
 		return err
@@ -1798,7 +1835,7 @@ func (s *Service) ResolveDecisionVerified(ctx context.Context, caseID, decisionI
 	if c == nil {
 		return s.resolveGlobalDecision(ctx, decItem, option, evMode, tokenHash)
 	}
-	return s.resolveDecisionWithProvenance(ctx, c, canonicalCaseID, decisionID, option, evMode, tokenHash)
+	return s.resolveDecisionWithProvenance(ctx, c, canonicalCaseID, decisionID, option, evMode, tokenHash, override)
 }
 
 // ResolveDecision appends a programmatic manager decision resolution to the case or global ledger,
@@ -1812,7 +1849,7 @@ func (s *Service) ResolveDecision(ctx context.Context, caseID, decisionID, optio
 	if c == nil {
 		return s.resolveGlobalDecision(ctx, decItem, option, "self_reported_programmatic", "")
 	}
-	return s.resolveDecisionWithProvenance(ctx, c, strings.TrimSpace(decItem.CaseID), decisionID, option, "self_reported_programmatic", "")
+	return s.resolveDecisionWithProvenance(ctx, c, strings.TrimSpace(decItem.CaseID), decisionID, option, "self_reported_programmatic", "", nil)
 }
 
 func (s *Service) resolveGlobalDecision(ctx context.Context, decItem caseflow.DecisionItem, option, evVerification, tokenSHA string) error {
@@ -1854,7 +1891,7 @@ func (s *Service) resolveGlobalDecision(ctx context.Context, decItem caseflow.De
 	return err
 }
 
-func (s *Service) resolveDecisionWithProvenance(ctx context.Context, c *caseflow.Case, caseID, decisionID, option, evVerification, tokenSHA string) error {
+func (s *Service) resolveDecisionWithProvenance(ctx context.Context, c *caseflow.Case, caseID, decisionID, option, evVerification, tokenSHA string, override *CaseProposalOverride) error {
 	decItem := c.Decisions[decisionID]
 	if decItem.Kind == caseflow.KindDeclassify && decItem.Declassify != nil && decItem.IsApprovalOption(option) {
 		return s.ApproveDeclassification(ctx, DeclassifyApproval{
@@ -1879,7 +1916,7 @@ func (s *Service) resolveDecisionWithProvenance(ctx context.Context, c *caseflow
 			return err
 		}
 	}
-	return s.resolveDecisionRecordOnly(ctx, c, caseID, decisionID, option, evVerification, tokenSHA)
+	return s.resolveDecisionRecordOnly(ctx, c, caseID, decisionID, option, evVerification, tokenSHA, override)
 }
 
 func (s *Service) consumeEvidenceToken(caseID, decisionID, expectedDigest, rawToken string) (string, error) {
@@ -1995,7 +2032,7 @@ func (s *Service) AnswerNativeQuestion(ctx context.Context, caseID, decisionID, 
 	if c.Zone == zone.Open && s.declass != nil && !s.declass.Scan(answer).Passed {
 		return zone.ErrZoneWriteDownDenied
 	}
-	return s.resolveDecisionRecordOnly(ctx, c, caseID, decisionID, "answer_text", "native_question", "", answer)
+	return s.resolveDecisionRecordOnly(ctx, c, caseID, decisionID, "answer_text", "native_question", "", nil, answer)
 }
 
 // HasLiveQuestion reports whether decisionID currently has an open in-memory MCP question channel.
@@ -2004,7 +2041,7 @@ func (s *Service) HasLiveQuestion(decisionID string) bool {
 	return live
 }
 
-func (s *Service) resolveDecisionRecordOnly(ctx context.Context, c *caseflow.Case, caseID, decisionID, option, evVerification, tokenSHA string, nativeText ...string) error {
+func (s *Service) resolveDecisionRecordOnly(ctx context.Context, c *caseflow.Case, caseID, decisionID, option, evVerification, tokenSHA string, override *CaseProposalOverride, nativeText ...string) error {
 	decItem := c.Decisions[decisionID]
 	if decItem.Resolved && decItem.Kind == caseflow.KindCasePropose && decItem.CaseProposal != nil && decItem.SelectedOption == option {
 		return s.applyCaseProposalResolution(ctx, c, decItem, option)
@@ -2082,10 +2119,50 @@ func (s *Service) resolveDecisionRecordOnly(ctx context.Context, c *caseflow.Cas
 		return err
 	}
 	var postAppendProposalAdmit bool
+	var appliedOverride *CaseProposalOverride
 	if decItem.Kind == caseflow.KindCasePropose && decItem.CaseProposal != nil && option != "defer" && option != "abort_case" {
 		if option == "admit_case" {
 			if _, err := s.validateCaseProposalAdmit(ctx, c, decItem); err != nil {
 				return err
+			}
+			if norm := override.Normalized(); norm != nil {
+				if norm.MaxMinutes < 0 {
+					return errors.New("max_minutes must be non-negative")
+				}
+				if norm.WorkspaceID != "" {
+					if _, ok := s.Workspace(norm.WorkspaceID); !ok {
+						return fmt.Errorf("workspace %q is not configured", norm.WorkspaceID)
+					}
+					c.WorkspaceID = norm.WorkspaceID
+				}
+				if norm.AssignedSeat != "" {
+					eligibleSeats, sErr := s.caseSeats(ctx, c)
+					if sErr != nil {
+						return sErr
+					}
+					st, ok := eligibleSeats[norm.AssignedSeat]
+					if !ok {
+						return fmt.Errorf("assigned_seat %q is not provisioned for this case", norm.AssignedSeat)
+					}
+					if c.Zone == zone.Open && st.Zone == zone.Secure {
+						return errors.New("cannot assign a secure seat to an open-zone case")
+					}
+					c.AssignedSeat = norm.AssignedSeat
+					c.AssignedSession = ""
+				}
+				if norm.Goal != "" {
+					c.Goal = norm.Goal
+				}
+				if norm.Details != "" {
+					c.Details = norm.Details
+				}
+				if norm.MaxMinutes > 0 {
+					c.Appetite.MaxMinutes = norm.MaxMinutes
+				}
+				if norm.TargetBranch != "" {
+					c.TargetBranch = norm.TargetBranch
+				}
+				appliedOverride = norm
 			}
 			postAppendProposalAdmit = true
 		} else {
@@ -2168,6 +2245,7 @@ func (s *Service) resolveDecisionRecordOnly(ctx context.Context, c *caseflow.Cas
 		SourceZone:           c.Zone,
 		EvidenceVerification: evVerification,
 		EvidenceTokenSHA256:  tokenSHA,
+		ProposalOverride:     appliedOverride,
 	})
 	evs := []ledger.Event{{
 		Type: ledger.DecisionResolved, CaseID: caseID, Zone: c.Zone,
@@ -2458,6 +2536,26 @@ func (s *Service) LoadCaseWithEvents(ctx context.Context, caseID string) (*casef
 			var p decisionResolvedPayload
 			if err := json.Unmarshal(ev.Data, &p); err != nil {
 				return nil, nil, err
+			}
+			if p.Action == "admit_case" && p.ProposalOverride != nil {
+				if g := strings.TrimSpace(p.ProposalOverride.Goal); g != "" {
+					c.Goal = g
+				}
+				if d := strings.TrimSpace(p.ProposalOverride.Details); d != "" {
+					c.Details = d
+				}
+				if ws := strings.TrimSpace(p.ProposalOverride.WorkspaceID); ws != "" {
+					c.WorkspaceID = ws
+				}
+				if st := strings.TrimSpace(p.ProposalOverride.AssignedSeat); st != "" {
+					c.AssignedSeat = st
+				}
+				if p.ProposalOverride.MaxMinutes > 0 {
+					c.Appetite.MaxMinutes = p.ProposalOverride.MaxMinutes
+				}
+				if br := strings.TrimSpace(p.ProposalOverride.TargetBranch); br != "" {
+					c.TargetBranch = br
+				}
 			}
 			_ = c.ResolveDecision(p.DecisionID, p.Action, p.ExtendMinutes, p.ExtendCostUSD)
 		case ledger.CaseWorkspaceAssigned:

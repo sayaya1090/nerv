@@ -460,7 +460,7 @@ func (s *Service) ApproveDeclassification(ctx context.Context, req DeclassifyApp
 	}
 
 	if !dec.Resolved {
-		if err := s.resolveDecisionRecordOnly(ctx, c, req.CaseID, req.DecisionID, req.ApprovalOption, req.EvidenceVerification, req.EvidenceTokenSHA256); err != nil {
+		if err := s.resolveDecisionRecordOnly(ctx, c, req.CaseID, req.DecisionID, req.ApprovalOption, req.EvidenceVerification, req.EvidenceTokenSHA256, nil); err != nil {
 			return err
 		}
 	}

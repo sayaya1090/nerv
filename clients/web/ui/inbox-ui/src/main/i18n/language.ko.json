@@ -136,5 +136,13 @@
   "inbox.orgProv.retry": "프로비저닝 재시도",
   "remote.workspace": "대상 워크스페이스",
   "remote.seat": "담당 에이전트",
-  "remote.viewDock": "독에서 실시간 보기"
+  "remote.viewDock": "독에서 실시간 보기",
+  "inbox.caseProp.editSummary": "제안 내용 수정 후 승인",
+  "inbox.caseProp.editedBadge": "수정됨",
+  "inbox.caseProp.goal": "케이스 목표",
+  "inbox.caseProp.details": "상세 지시사항",
+  "inbox.caseProp.seat": "담당 에이전트",
+  "inbox.caseProp.seatAuto": "자동 배정",
+  "inbox.caseProp.maxMinutes": "실행 시간 예산 (분)",
+  "inbox.caseProp.reset": "원본으로 되돌리기"
 }

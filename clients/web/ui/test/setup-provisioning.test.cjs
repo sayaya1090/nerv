@@ -95,7 +95,7 @@ test('CASE-NERV-330: wizard step models separate sequential core, fork hub, dyna
 
   const allSel = { repo: true, connector: true, endpoint: true, vault: true, seats: true, stages: true };
   const initSteps = Array.from(getProvisionSteps('initial', allSel), s => s.id);
-  assert.deepEqual(initSteps, ['agent', 'node', 'workspace', 'modules', 'repo', 'connector', 'endpoint', 'vault', 'seats', 'stages', 'review']);
+  assert.deepEqual(initSteps, ['agent', 'node', 'workspace', 'modules', 'repo', 'seats', 'connector', 'stages', 'endpoint', 'vault', 'review']);
 
   const wsSteps = Array.from(getProvisionSteps('workspace', { repo: true, connector: true }), s => s.id);
   assert.deepEqual(wsSteps, ['workspace', 'modules', 'repo', 'connector', 'review']);
@@ -337,15 +337,15 @@ test('CASE-NERV-351: expanded #rail floats above .provision-overlay.is-workspace
 
 test('CASE-NERV-352: sequential core + fork hub dynamic steps, 0-selection straight-to-review, mid-step drop, and agent auto-fill fork inclusion', () => {
   const src = read('shell-ui/src/main/webapp/js/25-setup-provisioning.js');
-  const m = src.match(/const PROVISION_FORK_MODULES = \[[\s\S]*?function buildProvisionGuideTourSteps\(mode, scope, currentStepId, toggles = \{\}\) \{[\s\S]*?\n  \}/);
+  const m = src.match(/const PROVISION_HARNESS_OPTIONS = \[[\s\S]*?function buildProvisionGuideTourSteps\(mode, scope, currentStepId, toggles = \{\}\) \{[\s\S]*?\n  \}/);
   assert.ok(m, 'fork wizard helpers must exist');
 
   const ctx = vm.createContext({});
   vm.runInContext(`${m[0]}\n__api = { PROVISION_FORK_MODULES, getProvisionSteps, createProvisionWizardState, syncProvisionWizardSteps, stepProvisionWizard, resolveProvisionModuleForSelector };`, ctx);
   const { PROVISION_FORK_MODULES, getProvisionSteps, createProvisionWizardState, syncProvisionWizardSteps, stepProvisionWizard, resolveProvisionModuleForSelector } = ctx.__api;
 
-  // 1. Six independent fork modules
-  assert.deepEqual(Array.from(PROVISION_FORK_MODULES, x => x.id), ['repo', 'connector', 'endpoint', 'vault', 'seats', 'stages']);
+  // 1. Six independent fork modules ordered by priority & affinity (CASE-NERV-359)
+  assert.deepEqual(Array.from(PROVISION_FORK_MODULES, x => x.id), ['repo', 'seats', 'connector', 'stages', 'endpoint', 'vault']);
 
   // 2. 0 selected modules goes straight from modules -> review
   const zeroSteps = getProvisionSteps('workspace', {});
@@ -356,21 +356,21 @@ test('CASE-NERV-352: sequential core + fork hub dynamic steps, 0-selection strai
   assert.equal(zeroState.steps[zeroState.index].id, 'review');
 
   // 3. Selected modules carry forkIndex / forkTotal (1/N .. N/N) and mid-step drop removes module without validation lock
-  const multiState = createProvisionWizardState('workspace', { repo: true, vault: true, stages: true });
-  assert.deepEqual(Array.from(multiState.steps, s => s.id), ['workspace', 'modules', 'repo', 'vault', 'stages', 'review']);
-  assert.equal(multiState.steps[2].forkIndex, 1);
-  assert.equal(multiState.steps[2].forkTotal, 3);
-  assert.equal(multiState.steps[3].forkIndex, 2);
-  stepProvisionWizard(multiState, 'goto', 'vault');
+  const multiState = createProvisionWizardState('initial', { repo: true, vault: true, stages: true });
+  assert.deepEqual(Array.from(multiState.steps, s => s.id), ['agent', 'node', 'workspace', 'modules', 'repo', 'stages', 'vault', 'review']);
+  assert.equal(multiState.steps[4].forkIndex, 1);
+  assert.equal(multiState.steps[4].forkTotal, 3);
+  assert.equal(multiState.steps[5].forkIndex, 2);
+  stepProvisionWizard(multiState, 'goto', 'stages');
   stepProvisionWizard(multiState, 'drop');
-  assert.equal(multiState.selectedModules.vault, false);
-  assert.equal(multiState.skipped.vault, true);
-  assert.deepEqual(Array.from(multiState.steps, s => s.id), ['workspace', 'modules', 'repo', 'stages', 'review']);
-  assert.equal(multiState.steps[multiState.index].id, 'stages', 'dropping vault must immediately advance to next selected fork step');
+  assert.equal(multiState.selectedModules.stages, false);
+  assert.equal(multiState.skipped.stages, true);
+  assert.deepEqual(Array.from(multiState.steps, s => s.id), ['agent', 'node', 'workspace', 'modules', 'repo', 'vault', 'review']);
+  assert.equal(multiState.steps[multiState.index].id, 'vault', 'dropping stages must immediately advance to next selected fork step');
 
   // 4. Re-enabling a module dynamically inserts it back into the fork group
   syncProvisionWizardSteps(multiState, { repo: true, connector: true, stages: true }, 'stages');
-  assert.deepEqual(Array.from(multiState.steps, s => s.id), ['workspace', 'modules', 'repo', 'connector', 'stages', 'review']);
+  assert.deepEqual(Array.from(multiState.steps, s => s.id), ['agent', 'node', 'workspace', 'modules', 'repo', 'connector', 'stages', 'review']);
   assert.equal(multiState.steps[multiState.index].id, 'stages');
 
   // 5. Selector-to-module mapping for nerv_ui_guide(type: "fill") auto-fork inclusion
@@ -417,9 +417,77 @@ test('CASE-NERV-353: provisioning wizard persists provisioning_harness and reuse
   assert.match(dockJs, /bridge\.mode === "workspace"/, 'syncSetupDockDisplay must tailor welcome text for workspace provisioning reuse');
 });
 
+test('CASE-NERV-359: fork hub mode scoping, 3-group priority ordering, default ON unification, multi-repo/seat validation, dropdowns, auto dry-run review UX, and reduced-motion animations', () => {
+  const src = read('shell-ui/src/main/webapp/js/25-setup-provisioning.js');
+  const m = src.match(/const PROVISION_HARNESS_OPTIONS = \[[\s\S]*?function buildProvisionGuideTourSteps\(mode, scope, currentStepId, toggles = \{\}\) \{[\s\S]*?\n  \}/);
+  assert.ok(m, 'provisioning helpers must exist');
+
+  const ctx = vm.createContext({});
+  vm.runInContext(`${m[0]}\n__api = { PROVISION_FORK_GROUPS, PROVISION_FORK_MODULES, getForkModulesForMode, getForkGroupsForMode, getProvisionSteps, validateMultiRepos, validateMultiSeats, validateProvisionStep };`, ctx);
+  const { getForkModulesForMode, getForkGroupsForMode, getProvisionSteps, validateMultiRepos, validateMultiSeats, validateProvisionStep } = ctx.__api;
+
+  // 1. Mode scope separation: workspace = 4 modules (2 groups), initial = 6 modules (3 groups)
+  assert.deepEqual(Array.from(getForkModulesForMode('workspace'), x => x.id), ['repo', 'seats', 'connector', 'stages']);
+  assert.deepEqual(Array.from(getForkModulesForMode('initial'), x => x.id), ['repo', 'seats', 'connector', 'stages', 'endpoint', 'vault']);
+  assert.deepEqual(Array.from(getForkGroupsForMode('workspace'), x => x.id), ['core_exec', 'automation']);
+  assert.deepEqual(Array.from(getForkGroupsForMode('initial'), x => x.id), ['core_exec', 'automation', 'node_ext']);
+
+  // Node-wide modules are excluded from workspace mode steps even if flagged
+  const wsSteps = getProvisionSteps('workspace', { repo: true, seats: true, endpoint: true, vault: true });
+  assert.deepEqual(Array.from(wsSteps, s => s.id), ['workspace', 'modules', 'repo', 'seats', 'review']);
+
+  // 2. Unified default ON for repo + seats in both modes
+  assert.match(src, /enableRepo:\s*true,[\s\S]*?enableSeat:\s*true,/, 'both modes must default enableRepo and enableSeat to true');
+  assert.match(src, /id = "provision-node-ext-note"/, '/workspaces/new must show node-wide settings note');
+
+  // 3. Multi-repo validation (valid, incomplete row, duplicate ID)
+  assert.equal(validateMultiRepos([{ id: 'api', path: '~/api' }, { id: 'web', path: '~/web' }]).valid, true);
+  const dupRepo = validateMultiRepos([{ id: 'api', path: '~/api' }, { id: 'api', path: '~/api2' }]);
+  assert.equal(dupRepo.valid, false);
+  assert.equal(dupRepo.errors[0].msgKey, 'setup.val.repoIdDuplicate');
+  const incRepo = validateMultiRepos([{ id: 'api', path: '~/api' }, { id: 'web', path: '' }]);
+  assert.equal(incRepo.valid, false);
+  assert.equal(incRepo.errors[0].fieldId, 'prov-repo-path-1');
+
+  // 4. Multi-seat validation (valid, incomplete row, duplicate ID)
+  assert.equal(validateMultiSeats([{ seat_id: 'be', delegate: 'codex' }, { seat_id: 'fe', delegate: 'claude' }]).valid, true);
+  const dupSeat = validateMultiSeats([{ seat_id: 'be', delegate: 'codex' }, { seat_id: 'be', delegate: 'claude' }]);
+  assert.equal(dupSeat.valid, false);
+  assert.equal(dupSeat.errors[0].msgKey, 'setup.val.seatIdDuplicate');
+  const stepSeatErr = validateProvisionStep('seats', { __seats: [{ seat_id: 'be', delegate: 'codex' }, { seat_id: '', delegate: 'claude' }] }, { enableSeat: true }, false);
+  assert.equal(stepSeatErr.valid, false);
+  assert.equal(stepSeatErr.errors[0].fieldId, 'prov-seat-id-1');
+
+  // 5. Dropdown conversions & dynamic add buttons
+  assert.match(src, /addSelect\([\s\S]*?"prov-tier"/, '#prov-tier must use md-outlined-select dropdown');
+  assert.match(src, /addSelect\([\s\S]*?"prov-bootstrap-harness"/, '#prov-bootstrap-harness must use md-outlined-select dropdown');
+  assert.match(src, /addSelect\([\s\S]*?delKey,[\s\S]*?harnessSelectOptions\(\)/, 'seat delegate must use md-outlined-select dropdown');
+  assert.match(src, /addSelect\([\s\S]*?"prov-conn-provider"/, '#prov-conn-provider must use md-outlined-select dropdown');
+  assert.match(src, /id = "provision-add-repo-btn"/, 'multi-repo step must expose + Add Repository button');
+  assert.match(src, /id = "provision-add-seat-btn"/, 'multi-seat step must expose + Add Agent button');
+
+  // 6. Auto Dry-Run Review UX & Apply gating
+  assert.match(src, /verifyBanner\.id = "provision-verify-banner"/, 'review step must include auto-verify status banner');
+  assert.match(src, /runAutoReviewDryRun\(\)/, 'entering review step must trigger automatic dry-run');
+  assert.match(src, /applyBtn\.disabled = true/, 'apply button must be disabled while verifying or on validation failure');
+  assert.match(src, /provision-review-check is-ok/, 'review rows must display inline verification badges');
+
+  // 7. Motion keyframes + prefers-reduced-motion guard in assembled console.css
+  const css = read('shell-ui/src/main/webapp/console.css');
+  for (const kf of ['provision-shell-enter', 'provision-step-in-forward', 'provision-step-in-back', 'provision-step-in-drop', 'provision-card-pulse', 'provision-fork-pill-in', 'provision-badge-pop', 'provision-row-in', 'provision-check-in']) {
+    assert.match(css, new RegExp(`@keyframes\\s+${kf}`), `console.css must define @keyframes ${kf}`);
+  }
+  assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)/, 'console.css must guard provisioning animations with prefers-reduced-motion: reduce');
+
+  // 8. KO/EN i18n symmetry
+  const ko = JSON.parse(read('shell-ui/src/main/i18n/language.ko.json'));
+  const en = JSON.parse(read('shell-ui/src/main/i18n/language.en.json'));
+  assert.deepEqual(Object.keys(ko).sort(), Object.keys(en).sort());
+});
+
 test('CASE-NERV-363: /setup supports standalone vs join_cluster start mode, invite payload parsing, and non-workspace join flow', () => {
   const src = read('shell-ui/src/main/webapp/js/25-setup-provisioning.js');
-  const m = src.match(/const PROVISION_FORK_MODULES = \[[\s\S]*?function buildProvisionGuideTourSteps\(mode, scope, currentStepId, toggles = \{\}\) \{[\s\S]*?\n  \}/);
+  const m = src.match(/const PROVISION_HARNESS_OPTIONS = \[[\s\S]*?function buildProvisionGuideTourSteps\(mode, scope, currentStepId, toggles = \{\}\) \{[\s\S]*?\n  \}/);
   assert.ok(m, 'provisioning helpers with startMode must exist');
 
   const ctx = vm.createContext({ Buffer });

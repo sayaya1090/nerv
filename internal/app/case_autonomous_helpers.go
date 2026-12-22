@@ -660,7 +660,7 @@ func (s *Service) SyncLinkedIssuesForVerifiedCase(ctx context.Context, caseID st
 	}
 	for _, d := range c.Decisions {
 		if !d.Resolved && hasDecisionOption(d, "retry_issue_sync") {
-			_ = s.resolveDecisionRecordOnly(ctx, c, c.ID, d.DecisionID, "retry_issue_sync", "self_reported_programmatic", "")
+			_ = s.resolveDecisionRecordOnly(ctx, c, c.ID, d.DecisionID, "retry_issue_sync", "self_reported_programmatic", "", nil)
 		}
 	}
 	return nil

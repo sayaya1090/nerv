@@ -136,5 +136,13 @@
   "inbox.orgProv.retry": "Retry provisioning",
   "remote.workspace": "Target workspace",
   "remote.seat": "Assigned agent",
-  "remote.viewDock": "Watch live in Dock"
+  "remote.viewDock": "Watch live in Dock",
+  "inbox.caseProp.editSummary": "Edit proposal before approval",
+  "inbox.caseProp.editedBadge": "Edited",
+  "inbox.caseProp.goal": "Case goal",
+  "inbox.caseProp.details": "Detailed instructions",
+  "inbox.caseProp.seat": "Assigned agent",
+  "inbox.caseProp.seatAuto": "Auto assign",
+  "inbox.caseProp.maxMinutes": "Time budget (minutes)",
+  "inbox.caseProp.reset": "Reset to original"
 }
