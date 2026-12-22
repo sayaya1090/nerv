@@ -67,3 +67,13 @@ test('CASE-NERV-329: dock-seat md-outlined-select fixes 36px height, 18px pill s
   assert.match(guardJs, /:host\(\.dock-seat\)\s*\.field[\s\S]*?height:\s*36px\s*!important/, 'Shadow DOM guard must enforce 36px height on dock-seat field');
   assert.match(guardJs, /:host\(\.dock-seat\)[\s\S]*?:host\(\.workspace-picker\)[\s\S]*?min-width:\s*0\s*!important/, 'Shadow DOM guard must override 210px default min-width');
 });
+
+test('CASE-NERV-336: md-outlined-field and dock-seat prevent long session labels from overflowing select bounds', () => {
+  const dockCss = read('shell-ui/src/main/webapp/css/40-agent-dock.css');
+  assert.match(dockCss, /md-outlined-select\.dock-seat[\s\S]*?overflow:\s*hidden;/, 'dock-seat host must clip overflow');
+
+  const guardJs = read('shell-ui/src/main/webapp/js/10-workspace-and-releases.js');
+  assert.match(guardJs, /\.middle,\s*\.content,\s*\.content-slot\s*\{[^}]*overflow:\s*hidden\s*!important/s, 'md-outlined-field middle/content flex wrappers must clip overflow');
+  assert.match(guardJs, /\.field,\s*\.container-overflow,\s*\.container,\s*\.middle,\s*\.content,\s*\.content-slot\s*\{[^}]*min-width:\s*0\s*!important/s, 'md-outlined-field flex wrappers must allow shrinking via min-width: 0');
+  assert.match(guardJs, /#label\s*\{[^}]*max-width:\s*100%\s*!important[^}]*min-width:\s*0\s*!important/s, '#label must stay within 100% width for ellipsis truncation');
+});

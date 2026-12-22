@@ -1028,6 +1028,8 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
 md-outlined-select.dock-seat,
 .dock-seat {
   flex: 0 1 auto;
+  box-sizing: border-box;
+  overflow: hidden;
   border: none;
   padding: 0;
   background: transparent;
