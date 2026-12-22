@@ -317,6 +317,16 @@ func (s *Service) TriageStaleArtifacts(ctx context.Context, _ bool) ([]delivery.
 			LinkedIssueID: issID,
 		})
 
+		wsID := strings.TrimSpace(rec.WorkspaceID)
+		if wsID == "" {
+			if srcCaseID := strings.TrimSpace(rec.SourceCaseID); srcCaseID != "" {
+				if srcCase, lErr := s.LoadCase(ctx, srcCaseID); lErr == nil && srcCase != nil {
+					wsID = strings.TrimSpace(srcCase.WorkspaceID)
+				}
+			}
+		}
+		ownerSeat := strings.TrimSpace(rec.ProducerSeat)
+
 		newIss := delivery.Issue{
 			IssueID:     issID,
 			Title:       fmt.Sprintf("상위 정본 변경에 따른 산출물 재검증: %s", verURI),
@@ -324,6 +334,8 @@ func (s *Service) TriageStaleArtifacts(ctx context.Context, _ bool) ([]delivery.
 			Severity:    delivery.SeverityMedium,
 			Status:      delivery.IssueOpen,
 			Zone:        rec.OriginZone,
+			WorkspaceID: wsID,
+			OwnerSeat:   ownerSeat,
 			FeedbackIDs: []string{fbID},
 		}
 		if err := s.OpenIssue(ctx, newIss); err != nil {
