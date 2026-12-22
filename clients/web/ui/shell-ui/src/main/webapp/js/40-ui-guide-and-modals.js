@@ -213,6 +213,17 @@
 
   async function prepareFillContext(selector) {
     if (!selector) return;
+    // Automatically prepare provisioning wizard step & auto-select fork module when filling #prov-* fields
+    if (/^#prov-/.test(selector)) {
+      if (!$("nerv-provision-overlay") && (appPath() === "/workspaces/new" || appPath() === "/setup")) {
+        if (typeof syncProvisionRoute === "function") syncProvisionRoute(appPath());
+        await new Promise(r => setTimeout(r, 80));
+      }
+      if (window.__nervProvisionBridge && typeof window.__nervProvisionBridge.prepareForSelector === "function") {
+        window.__nervProvisionBridge.prepareForSelector(selector);
+        await new Promise(r => requestAnimationFrame(() => setTimeout(r, 40)));
+      }
+    }
     // Automatically navigate to the dedicated stage/release form route when filling #proj-* or #new-rel-* fields
     if (/^#proj-/.test(selector) && appPath().startsWith("/releases") && !$("proj-form")) {
       await Promise.race([Promise.resolve(go("/releases/stages/new")).catch(() => {}), new Promise(r => setTimeout(r, 5000))]);
@@ -735,6 +746,9 @@
             totalFilled++;
             dockFilledPath = appPath();
             lastFilledEl = res.el || el;
+            if (/^#prov-/.test(sel) && window.__nervProvisionBridge && typeof window.__nervProvisionBridge.afterFill === "function") {
+              window.__nervProvisionBridge.afterFill();
+            }
             if (!chipContainer && !el.hasAttribute("data-guide-json") && val != null && String(val) !== "") {
               appliedScalarEntries.push([sel, val]);
             }
