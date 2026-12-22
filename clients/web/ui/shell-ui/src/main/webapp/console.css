@@ -8924,6 +8924,21 @@ details[open] > .doc-reader-summary,
   flex-wrap: wrap;
   gap: 10px;
 }
+.workspace-config-panel > .panel-head {
+  align-items: center;
+  margin-bottom: 10px;
+}
+.workspace-config-panel > .panel-sub {
+  margin: 0 0 14px;
+}
+.workspace-head-actions {
+  margin-left: auto;
+  justify-content: flex-end;
+  flex-shrink: 0;
+}
+.workspace-head-actions > .workspace-provision-btn {
+  flex-shrink: 0;
+}
 #user-issuer {
   font-size: 0.82rem;
   color: var(--md-sys-color-on-surface-variant);
@@ -8961,6 +8976,19 @@ details[open] > .doc-reader-summary,
   }
 }
 @media (max-width: 640px) {
+  .workspace-config-panel > .panel-head {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+  .workspace-head-actions {
+    margin-left: 0;
+    width: 100%;
+    justify-content: stretch;
+  }
+  .workspace-head-actions > .workspace-provision-btn {
+    width: 100%;
+  }
   .user-form-grid,
   #user-form.user-form-grid,
   #workspace-membership.user-form-grid,
