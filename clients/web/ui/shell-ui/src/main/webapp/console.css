@@ -11206,13 +11206,21 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
 md-outlined-select.dock-seat,
 .dock-seat {
   flex: 0 1 auto;
+  border: none;
+  padding: 0;
+  background: transparent;
+  align-self: center;
+  height: 36px;
+  min-height: 36px;
   min-width: 112px;
   max-width: 190px;
-  --md-outlined-select-text-field-container-shape: 9999px;
-  --md-outlined-select-text-field-top-space: 6px;
-  --md-outlined-select-text-field-bottom-space: 6px;
-  --md-outlined-select-text-field-leading-space: 12px;
-  --md-outlined-select-text-field-trailing-space: 8px;
+  --md-outlined-select-text-field-container-shape: 18px;
+  --md-outlined-field-container-shape: 18px;
+  --md-outlined-field-top-space: 6px;
+  --md-outlined-field-bottom-space: 6px;
+  --md-outlined-field-leading-space: 12px;
+  --md-outlined-field-trailing-space: 8px;
+  --md-outlined-field-with-trailing-content-trailing-space: 8px;
   --md-outlined-select-text-field-input-text-size: 0.82rem;
   --md-outlined-select-text-field-input-text-weight: 600;
   --md-outlined-select-text-field-input-text-line-height: 22px;
@@ -11602,6 +11610,8 @@ md-outlined-select.dock-seat[hidden],
   }
   md-outlined-select.dock-seat,
   .dock-seat {
+    height: 36px;
+    min-height: 36px;
     min-width: 96px;
     max-width: 136px;
   }

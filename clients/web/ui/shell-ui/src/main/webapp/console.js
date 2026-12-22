@@ -3801,6 +3801,24 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       else customElements.whenDefined(tagName).then(apply);
     };
     const selectCSS = `
+      :host(.dock-seat),
+      :host(.workspace-picker) {
+        min-width: 0 !important;
+      }
+      :host(.dock-seat) .select,
+      :host(.dock-seat) .field {
+        min-width: 0 !important;
+        width: 100% !important;
+        max-width: 100% !important;
+        height: 36px !important;
+        min-height: 36px !important;
+      }
+      :host(.workspace-picker) .select,
+      :host(.workspace-picker) .field {
+        min-width: 0 !important;
+        width: 100% !important;
+        max-width: 100% !important;
+      }
       #label {
         white-space: nowrap !important;
         overflow: hidden !important;
