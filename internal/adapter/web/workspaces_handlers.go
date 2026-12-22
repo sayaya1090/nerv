@@ -295,6 +295,7 @@ func (s *Server) serveWorkspaceMenus(w http.ResponseWriter, r *http.Request, wc 
 		"workspace":       wc.current,
 		"workspaces":      wc.choices,
 		"can_switch_zone": s.authenticate(r) != privOpenOnly,
+		"onboarding":      s.buildOnboardingStatus(r.Context(), wc.zone, wc.current.ID),
 		"menus":           menus,
 	})
 }

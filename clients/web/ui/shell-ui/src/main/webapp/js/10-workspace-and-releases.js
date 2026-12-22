@@ -1610,6 +1610,13 @@
         text-overflow: ellipsis !important;
         max-width: 100% !important;
       }
+      .supporting-text {
+        white-space: normal !important;
+        overflow-wrap: anywhere !important;
+        word-break: break-word !important;
+        min-width: 0 !important;
+        max-width: 100% !important;
+      }
     `;
     attachShadowRule("md-outlined-field", fieldLabelCSS);
     attachShadowRule("md-filled-field", fieldLabelCSS);

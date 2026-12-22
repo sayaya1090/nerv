@@ -19,11 +19,12 @@
   };
   const sections = {
     projects:"PROJECTS", inbox:"DECISIONS", cases:"CASES", seats:"AGENTS", releases:"RELEASES",
-    agents:"RUNTIMES", hub:"ARTIFACTS", cost:"TELEMETRY", settings:"SETTINGS"
+    agents:"RUNTIMES", hub:"ARTIFACTS", cost:"TELEMETRY", settings:"SETTINGS", onboarding:"ONBOARDING"
   };
   const modules = new Map();
   const loading = new Map();
   let token = "", zone = "", manager = false, menus = [], epoch = 0, page = 0;
+  let onboardingStatus = null;
   let openUserManagement;
   let workspaceID = "", workspaceRole = "";
   let externalLogin = false, canOperate = false, canSwitchZone = false;
@@ -75,6 +76,11 @@
     ]
   };
   MENU_ICONS.projects = MENU_ICONS.cases;
+  MENU_ICONS.onboarding = [
+    "0 0 512 512",
+    "M256 48a208 208 0 1 0 0 416 208 208 0 1 0 0-416zm0 464A256 256 0 1 1 256 0a256 256 0 1 1 0 512zM216 336l24 0 0-64-24 0 0-48 72 0 0 112 24 0 0 48-96 0 0-48zm40-208a32 32 0 1 1 0 64 32 32 0 1 1 0-64z",
+    "M256 512A256 256 0 1 0 256 0a256 256 0 1 0 0 512zM216 336l24 0 0-64-24 0 0-48 72 0 0 112 24 0 0 48-96 0 0-48zm40-208a32 32 0 1 1 0 64 32 32 0 1 1 0-64z"
+  ];
 
   const CONFIRM_ICONS = {
     decision: ["0 0 512 512", "M267.6 4.5l207.5 80.5 19.2 7.4 1.2 20.5c2.9 50-4.9 126.3-37.3 200.9-32.7 75.2-91.1 150-189.4 192.6l-12.7 5.5-12.7-5.5C144.9 463.9 86.6 389.2 53.9 313.9 21.5 239.3 13.7 162.9 16.6 113L17.8 92.5 37 85 244.5 4.5 256 0 267.6 4.5zm45.8 165.3L227.8 287.6c-19.3-20-33.7-34.9-43.2-44.7l-34.5 33.3c6.2 6.4 27.2 28.1 63.1 65.2l19.8 20.6 16.8-23.1 102.4-140.8 14.1-19.4-38.8-28.2-14.1 19.4z"],
@@ -769,9 +775,23 @@
     if (err.status === 401) endSession(t("shell.session.expired_retry","세션이 만료됐습니다. 토큰을 다시 입력하세요."));
     else showNotice(err.message, true, true);
   }
+  const ONBOARDING_DISMISS_KEY = "nerv.onboarding.dismissed";
+  function isOnboardingDismissed() {
+    try { return localStorage.getItem(ONBOARDING_DISMISS_KEY) === "1"; } catch { return false; }
+  }
+  function setOnboardingDismissed(dismissed) {
+    try {
+      if (dismissed) localStorage.setItem(ONBOARDING_DISMISS_KEY, "1");
+      else localStorage.removeItem(ONBOARDING_DISMISS_KEY);
+    } catch { /* ignore storage errors */ }
+  }
+  function shouldRedirectToOnboarding(menuData, dismissed) {
+    return Boolean(menuData?.onboarding?.needs_onboarding) && !dismissed;
+  }
   function menuPath() {
     const path = appPath();
     if (path === "/settings") return {id: "settings", title: t("menu.settings", "설정 및 환경 진단"), path: "/settings"};
+    if (path === "/onboarding") return {id: "onboarding", title: t("menu.onboarding", "시작하기 · 온보딩"), path: "/onboarding"};
     return menus.find(m => m.path === path ||
       (m.id === "cases" && path.startsWith("/cases/")) ||
       (m.id === "seats" && path.startsWith("/seats/")) ||
@@ -1245,6 +1265,33 @@
       }
       secEl.append(document.createTextNode(sections[menu.id]));
     }
+    if (menu.id === "onboarding") {
+      hideProgress();
+      runPageCleanups();
+      mountedOutput = undefined;
+      mountedReleases = undefined;
+      if (typeof renderOnboardingView === "function") {
+        await renderOnboardingView($("nerv-view"), onboardingStatus, {
+          zone,
+          manager,
+          canOperate,
+          workspaceRole,
+          menus,
+          dismissed: isOnboardingDismissed(),
+          onDismiss: () => {
+            setOnboardingDismissed(true);
+            go(menus[0]?.path || "/cases");
+          },
+          onReopenEnable: () => setOnboardingDismissed(false),
+          onNavigate: (p) => go(p),
+        });
+      }
+      mountedRoute = JSON.stringify([zone, lang, "onboarding", ""]);
+      lastMenuId = "onboarding";
+      lastDetail = "";
+      navInFlight = false;
+      return;
+    }
     if (!silent) {
       showNotice("");
       scheduleProgress();
@@ -1428,6 +1475,7 @@
       }
     }
     document.documentElement.setAttribute("data-zone", zone || "");
+    onboardingStatus = data?.onboarding || null;
     menus=(data.menus || []).filter(m => Object.hasOwn(endpoints,m.id) && m.path === "/"+m.id);
     if ($("zone").value !== zone) $("zone").value=zone;
     manager = Boolean(data.can_manage);
@@ -1621,8 +1669,14 @@
       if (current!==epoch) return;
       applyMenu(data); refreshDockSeats(); $("refresh").disabled=false;
       const entryPath = appPath();
-      if (entryPath==="/" || (selected && !menuPath()) || (entryPath==="/inbox" && !menus.some(m=>m.id==="inbox")))
+      if (entryPath==="/") {
+        const defaultTarget = shouldRedirectToOnboarding(data, isOnboardingDismissed())
+          ? "/onboarding"
+          : (menus[0]?.path || "/");
+        history.replaceState(null,"",buildAppURL(defaultTarget));
+      } else if ((selected && !menuPath()) || (entryPath==="/inbox" && !menus.some(m=>m.id==="inbox"))) {
         history.replaceState(null,"",buildAppURL(menus[0]?.path || "/"));
+      }
       $("login").hidden=true; $("workspace").hidden=false;
       syncAgentDockVisibility();
       streamState(false); render(); startStream(current, data.zone);
