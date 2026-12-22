@@ -1,13 +1,41 @@
 
-  // --- Setup & Workspace Provisioning Engine (CASE-NERV-321 / CASE-NERV-330 / CASE-NERV-333 / CASE-NERV-352) ---
+  // --- Setup & Workspace Provisioning Engine (CASE-NERV-321 / 330 / 333 / 352 / 359) ---
   // Architecture:
   //   Phase 1 (Core · Sequential): (initial: agent -> node) -> workspace
-  //   Phase 2 (Fork Hub): modules (6 independent optional module cards with ON/OFF guides)
-  //   Phase 3 (Dynamic Forked Steps): only selected modules in order (1/N .. N/N) with mid-step drop
+  //   Phase 2 (Fork Hub): modules grouped by priority/affinity (workspace: 4 modules / 2 groups; initial: 6 modules / 3 groups)
+  //   Phase 3 (Dynamic Forked Steps): only selected modules in priority order (1/N .. N/N) with mid-step drop
   //   Phase 4 (Join): review & atomic apply
+  const PROVISION_HARNESS_OPTIONS = ["agy", "claude", "codex", "magi", "opencode"];
+
+  const PROVISION_FORK_GROUPS = [
+    {
+      id: "core_exec",
+      initialOnly: false,
+      titleKey: "setup.modGroup.coreExec.title",
+      descKey: "setup.modGroup.coreExec.desc",
+      badgeKey: "setup.modGroup.coreExec.badge",
+    },
+    {
+      id: "automation",
+      initialOnly: false,
+      titleKey: "setup.modGroup.automation.title",
+      descKey: "setup.modGroup.automation.desc",
+      badgeKey: "setup.modGroup.automation.badge",
+    },
+    {
+      id: "node_ext",
+      initialOnly: true,
+      titleKey: "setup.modGroup.nodeExt.title",
+      descKey: "setup.modGroup.nodeExt.desc",
+      badgeKey: "setup.modGroup.nodeExt.badge",
+    },
+  ];
+
   const PROVISION_FORK_MODULES = [
     {
       id: "repo",
+      group: "core_exec",
+      initialOnly: false,
       toggleKey: "enableRepo",
       checkboxId: "prov-mod-repo",
       fieldPrefix: "#prov-repo-",
@@ -18,7 +46,22 @@
       offKey: "setup.mod.repo.whenOff",
     },
     {
+      id: "seats",
+      group: "core_exec",
+      initialOnly: false,
+      toggleKey: "enableSeat",
+      checkboxId: "prov-mod-seats",
+      fieldPrefix: "#prov-seat-",
+      laterPath: "/seats",
+      titleKey: "setup.sec.seats.title",
+      summaryKey: "setup.mod.seats.summary",
+      onKey: "setup.mod.seats.whenOn",
+      offKey: "setup.mod.seats.whenOff",
+    },
+    {
       id: "connector",
+      group: "automation",
+      initialOnly: false,
       toggleKey: "enableConnector",
       checkboxId: "prov-mod-connector",
       fieldPrefix: "#prov-conn-",
@@ -29,7 +72,22 @@
       offKey: "setup.mod.connector.whenOff",
     },
     {
+      id: "stages",
+      group: "automation",
+      initialOnly: false,
+      toggleKey: "enableStages",
+      checkboxId: "prov-mod-stages",
+      fieldPrefix: "#prov-stage-",
+      laterPath: "/releases/stages",
+      titleKey: "setup.sec.stages.title",
+      summaryKey: "setup.mod.stages.summary",
+      onKey: "setup.mod.stages.whenOn",
+      offKey: "setup.mod.stages.whenOff",
+    },
+    {
       id: "endpoint",
+      group: "node_ext",
+      initialOnly: true,
       toggleKey: "enableEndpoint",
       checkboxId: "prov-mod-endpoint",
       fieldPrefix: "#prov-ep-",
@@ -41,6 +99,8 @@
     },
     {
       id: "vault",
+      group: "node_ext",
+      initialOnly: true,
       toggleKey: "enableVault",
       checkboxId: "prov-mod-vault",
       fieldPrefix: "#prov-vault-",
@@ -50,29 +110,83 @@
       onKey: "setup.mod.vault.whenOn",
       offKey: "setup.mod.vault.whenOff",
     },
-    {
-      id: "seats",
-      toggleKey: "enableSeat",
-      checkboxId: "prov-mod-seats",
-      fieldPrefix: "#prov-seat-",
-      laterPath: "/seats",
-      titleKey: "setup.sec.seats.title",
-      summaryKey: "setup.mod.seats.summary",
-      onKey: "setup.mod.seats.whenOn",
-      offKey: "setup.mod.seats.whenOff",
-    },
-    {
-      id: "stages",
-      toggleKey: "enableStages",
-      checkboxId: "prov-mod-stages",
-      fieldPrefix: "#prov-stage-",
-      laterPath: "/releases/stages",
-      titleKey: "setup.sec.stages.title",
-      summaryKey: "setup.mod.stages.summary",
-      onKey: "setup.mod.stages.whenOn",
-      offKey: "setup.mod.stages.whenOff",
-    },
   ];
+
+  function getForkModulesForMode(mode) {
+    const isInitial = mode === "initial";
+    return PROVISION_FORK_MODULES.filter(m => isInitial || !m.initialOnly);
+  }
+
+  function getForkGroupsForMode(mode) {
+    const isInitial = mode === "initial";
+    return PROVISION_FORK_GROUPS.filter(g => isInitial || !g.initialOnly);
+  }
+
+  function validateMultiRepos(rows = []) {
+    const errs = [];
+    const seen = new Set();
+    let completeCount = 0;
+    rows.forEach((r, idx) => {
+      const id = String(r?.id ?? "").trim();
+      const pathVal = String(r?.path ?? "").trim();
+      const idKey = idx === 0 ? "prov-repo-id" : `prov-repo-id-${idx}`;
+      const pathKey = idx === 0 ? "prov-repo-path" : `prov-repo-path-${idx}`;
+      if (!id && !pathVal) {
+        if (idx === 0 && rows.length === 1) {
+          errs.push({fieldId: idKey, msgKey: "setup.val.repoIdRequired"});
+          errs.push({fieldId: pathKey, msgKey: "setup.val.repoPathRequired"});
+        }
+        return;
+      }
+      if (!id) errs.push({fieldId: idKey, msgKey: "setup.val.repoIdRequired"});
+      if (!pathVal) errs.push({fieldId: pathKey, msgKey: "setup.val.repoPathRequired"});
+      if (id) {
+        if (seen.has(id)) {
+          errs.push({fieldId: idKey, msgKey: "setup.val.repoIdDuplicate"});
+        }
+        seen.add(id);
+      }
+      if (id && pathVal) completeCount++;
+    });
+    if (completeCount === 0 && errs.length === 0) {
+      errs.push({fieldId: "prov-repo-id", msgKey: "setup.val.repoIdRequired"});
+      errs.push({fieldId: "prov-repo-path", msgKey: "setup.val.repoPathRequired"});
+    }
+    return {valid: errs.length === 0, errors: errs};
+  }
+
+  function validateMultiSeats(rows = []) {
+    const errs = [];
+    const seen = new Set();
+    let completeCount = 0;
+    rows.forEach((r, idx) => {
+      const sid = String(r?.seat_id ?? "").trim();
+      const del = String(r?.delegate ?? "").trim();
+      const idKey = idx === 0 ? "prov-seat-id" : `prov-seat-id-${idx}`;
+      const delKey = idx === 0 ? "prov-seat-delegate" : `prov-seat-delegate-${idx}`;
+      if (!sid && !del) {
+        if (idx === 0 && rows.length === 1) {
+          errs.push({fieldId: idKey, msgKey: "setup.val.seatIdRequired"});
+          errs.push({fieldId: delKey, msgKey: "setup.val.seatDelegateRequired"});
+        }
+        return;
+      }
+      if (!sid) errs.push({fieldId: idKey, msgKey: "setup.val.seatIdRequired"});
+      if (!del) errs.push({fieldId: delKey, msgKey: "setup.val.seatDelegateRequired"});
+      if (sid) {
+        if (seen.has(sid)) {
+          errs.push({fieldId: idKey, msgKey: "setup.val.seatIdDuplicate"});
+        }
+        seen.add(sid);
+      }
+      if (sid && del) completeCount++;
+    });
+    if (completeCount === 0 && errs.length === 0) {
+      errs.push({fieldId: "prov-seat-id", msgKey: "setup.val.seatIdRequired"});
+      errs.push({fieldId: "prov-seat-delegate", msgKey: "setup.val.seatDelegateRequired"});
+    }
+    return {valid: errs.length === 0, errors: errs};
+  }
 
   const PROVISION_GUIDE_SECTIONS = [
     {
@@ -218,7 +332,7 @@
       workflowKey: hub.workflowKey,
     });
 
-    const chosen = PROVISION_FORK_MODULES.filter(m => Boolean(selectedModules && selectedModules[m.id]));
+    const chosen = getForkModulesForMode(mode).filter(m => Boolean(selectedModules && selectedModules[m.id]));
     chosen.forEach((m, idx) => {
       const sec = secById[m.id];
       steps.push({
@@ -251,7 +365,7 @@
   function createProvisionWizardState(mode, selectedModules = {}) {
     const normalizedMode = mode === "initial" ? "initial" : "workspace";
     const sel = {};
-    for (const mod of PROVISION_FORK_MODULES) {
+    for (const mod of getForkModulesForMode(normalizedMode)) {
       sel[mod.id] = Boolean(selectedModules && selectedModules[mod.id]);
     }
     const steps = getProvisionSteps(normalizedMode, sel);
@@ -269,7 +383,7 @@
     if (!state) return state;
     const prevId = stayOnId || state.steps?.[state.index]?.id || "";
     const sel = {};
-    for (const mod of PROVISION_FORK_MODULES) {
+    for (const mod of getForkModulesForMode(state.mode)) {
       sel[mod.id] = Boolean(selectedModules && selectedModules[mod.id]);
     }
     state.selectedModules = sel;
@@ -365,8 +479,11 @@
       return {valid: true, errors: []};
     } else if (stepId === "repo") {
       if (toggles.enableRepo) {
-        if (!val("prov-repo-id")) fail("prov-repo-id", "setup.val.repoIdRequired");
-        if (!val("prov-repo-path")) fail("prov-repo-path", "setup.val.repoPathRequired");
+        const repoRows = Array.isArray(values.__repos)
+          ? values.__repos
+          : [{id: val("prov-repo-id"), path: val("prov-repo-path")}];
+        const rRes = validateMultiRepos(repoRows);
+        for (const e of rRes.errors) errs.push(e);
       }
     } else if (stepId === "connector") {
       if (toggles.enableConnector) {
@@ -385,8 +502,11 @@
       }
     } else if (stepId === "seats") {
       if (toggles.enableSeat) {
-        if (!val("prov-seat-id")) fail("prov-seat-id", "setup.val.seatIdRequired");
-        if (!val("prov-seat-delegate")) fail("prov-seat-delegate", "setup.val.seatDelegateRequired");
+        const seatRows = Array.isArray(values.__seats)
+          ? values.__seats
+          : [{seat_id: val("prov-seat-id"), delegate: val("prov-seat-delegate")}];
+        const sRes = validateMultiSeats(seatRows);
+        for (const e of sRes.errors) errs.push(e);
       }
     } else if (stepId === "stages") {
       if (toggles.enableStages) {
