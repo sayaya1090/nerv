@@ -1322,6 +1322,22 @@
       }
     } catch (err) { if (version === page) { navInFlight = false; hideProgress(); fail(err); } }
   }
+  function computeWorkspacePickerWidthPx(label) {
+    const text = String(label || "").trim();
+    if (!text) return 160;
+    let units = 0;
+    for (const ch of text) {
+      const cp = ch.codePointAt(0) || 0;
+      units += cp > 0x2e7f ? 1.85 : 1;
+    }
+    return Math.round(Math.max(160, Math.min(380, units * 8.5 + 72)));
+  }
+
+  function syncWorkspacePickerWidth(selector, label) {
+    if (!selector) return;
+    selector.style.setProperty("--ws-picker-width", computeWorkspacePickerWidthPx(label) + "px");
+  }
+
   function applyMenu(data) {
     zone=data.zone;
     workspaceID=data.workspace?.workspace_id || "";
@@ -1361,10 +1377,15 @@
       }
       selector.hidden = options.length === 0;
       selector.value = workspaceID;
+      const selectedWs = options.find(([id]) => id === workspaceID);
+      const activeWsLabel = selectedWs ? selectedWs[1] : (canResetAll ? (workspaceID ? allLabel : placeholder) : placeholder);
+      syncWorkspacePickerWidth(selector, activeWsLabel);
       if (!selector.dataset.bound) {
         selector.dataset.bound = "1";
         selector.addEventListener("change", () => {
           workspaceID = selector.value;
+          const chosenOpt = selector.querySelector(`md-select-option[value="${CSS.escape(workspaceID)}"]`);
+          if (chosenOpt) syncWorkspacePickerWidth(selector, chosenOpt.textContent || workspaceID);
           saveWorkspaceID(workspaceID);
           let nextPath = null;
           if (appPath().startsWith("/cases/")) nextPath = "/cases";
@@ -4782,6 +4803,32 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     if (stillWaiting) scheduleDockRecoverySync(epoch, 1500);
   }
 
+  function makeDockMdSelectOption(value, label, selected = false) {
+    const opt = document.createElement("md-select-option");
+    opt.setAttribute("value", value);
+    if (selected) {
+      opt.setAttribute("selected", "");
+      opt.selected = true;
+    }
+    const headline = document.createElement("div");
+    headline.setAttribute("slot", "headline");
+    headline.textContent = label;
+    opt.append(headline);
+    return opt;
+  }
+
+  function syncDockMdSelectValue(sel, value) {
+    if (!sel) return;
+    const strVal = String(value ?? "");
+    for (const opt of sel.querySelectorAll("md-select-option")) {
+      const match = opt.getAttribute("value") === strVal;
+      if (match) opt.setAttribute("selected", "");
+      else opt.removeAttribute("selected");
+      opt.selected = match;
+    }
+    sel.value = strVal;
+  }
+
   async function refreshDockSeats({incremental = false} = {}) {
     const sel = $("dock-seat");
     if (!sel || !zone || (!canOperate && !manager)) return;
@@ -4814,11 +4861,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       if (!incremental || seatsChanged) {
         sel.replaceChildren();
         for (const s of dockSeats) {
-          const opt = document.createElement("option");
-          opt.value = s.seat_id;
           const displayName = s.display_name || s.name || "";
-          opt.textContent = displayName && displayName !== s.seat_id ? `${displayName} (${s.seat_id})` : s.seat_id;
-          sel.append(opt);
+          const label = displayName && displayName !== s.seat_id ? `${displayName} (${s.seat_id})` : s.seat_id;
+          sel.append(makeDockMdSelectOption(s.seat_id, label, s.seat_id === dockSeatId));
         }
       }
       let autoOpenDock = false;
@@ -4835,7 +4880,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         $("dock-input").value = "";
         dockSeatId = dockSeats[0]?.seat_id || "";
       }
-      if (dockSeatId) sel.value = dockSeatId;
+      if (dockSeatId) syncDockMdSelectValue(sel, dockSeatId);
       const prefSessions = data?.preferred_sessions && typeof data.preferred_sessions === "object"
         ? data.preferred_sessions
         : null;
@@ -4947,7 +4992,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       if (dockSeatId !== sid) {
         dockSeatId = sid;
         const sel = $("dock-seat");
-        if (sel) sel.value = sid;
+        if (sel) syncDockMdSelectValue(sel, sid);
         updateDockSeatTitle();
         renderDockMessages();
       }
@@ -7593,11 +7638,12 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     if (expired) options.push([value, t("dock.runEnded", "선택한 실행이 종료되었습니다.")]);
     const signature = JSON.stringify(options);
     if (sel.dataset.options !== signature) {
-      sel.replaceChildren(...options.map(([id, label]) => new Option(label, id)));
+      sel.replaceChildren(...options.map(([id, label]) => makeDockMdSelectOption(id, label, id === value)));
       sel.dataset.options = signature;
     }
-    sel.value = value;
-    sel.title = sel.selectedOptions[0]?.textContent || "";
+    syncDockMdSelectValue(sel, value);
+    const activeOpt = options.find(([id]) => id === value);
+    sel.title = activeOpt ? activeOpt[1] : "";
     sel.disabled = Boolean(dockSteerSubmission);
     sel.hidden = options.length === 1;
     const sendBtn = $("dock-send");
@@ -7784,7 +7830,10 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const view = $("nerv-view");
 
     const destination = $("dock-destination");
-    destination.onchange = () => selectDockDestination(destination.value);
+    if (destination && !destination.dataset.bound) {
+      destination.dataset.bound = "1";
+      destination.addEventListener("change", () => selectDockDestination(destination.value));
+    }
     const autoSizeInput = () => {
       if (!input) return;
       input.style.height = "auto";
@@ -7941,14 +7990,17 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       }
       renderDockMessages();
     };
-    if (seatSel) seatSel.onchange = () => {
-      resetDockDestination();
-      dockSeatId = seatSel.value;
-      if (dockOpen) markDockSeatRead(dockSeatId);
-      updateDockSeatTitle();
-      renderDockMessages();
-      restoreSeatDraft();
-    };
+    if (seatSel && !seatSel.dataset.bound) {
+      seatSel.dataset.bound = "1";
+      seatSel.addEventListener("change", () => {
+        resetDockDestination();
+        dockSeatId = seatSel.value;
+        if (dockOpen) markDockSeatRead(dockSeatId);
+        updateDockSeatTitle();
+        renderDockMessages();
+        restoreSeatDraft();
+      });
+    }
     if (ctxClear) ctxClear.onclick = () => setContextFocus(null);
 
     if (view && !view.dataset.dockFocusBound) {
@@ -8003,7 +8055,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           ctxPayload.last_change_target = dockLastChange.target;
           ctxPayload.last_change_summary = dockLastChange.summary || "";
         }
-        const audience = dockPrivateSession ? destination.selectedOptions[0]?.textContent : "";
+        const audience = dockPrivateSession ? (destination.querySelector("md-select-option[selected]")?.textContent?.trim() || destination.title || "") : "";
         const contextChipText = [audience, dockFocused?.id || ctxPayload.page].filter(Boolean).join(" · ");
         input.value = "";
         const dKey = dockDraftKey();

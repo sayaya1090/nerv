@@ -2294,8 +2294,13 @@ md-outlined-select.workspace-picker {
   border: none;
   padding: 0;
   background: transparent;
-  min-width: 170px;
-  max-width: 240px;
+  flex: 0 1 auto;
+  min-width: 160px;
+  width: var(--ws-picker-width, 190px);
+  max-width: min(44vw, 380px);
+}
+md-outlined-select.workspace-picker[hidden] {
+  display: none;
 }
 md-outlined-text-field.wp-search-input,
 md-outlined-select.wp-resource-select,

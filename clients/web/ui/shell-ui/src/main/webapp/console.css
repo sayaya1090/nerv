@@ -7322,8 +7322,13 @@ md-outlined-select.workspace-picker {
   border: none;
   padding: 0;
   background: transparent;
-  min-width: 170px;
-  max-width: 240px;
+  flex: 0 1 auto;
+  min-width: 160px;
+  width: var(--ws-picker-width, 190px);
+  max-width: min(44vw, 380px);
+}
+md-outlined-select.workspace-picker[hidden] {
+  display: none;
 }
 md-outlined-text-field.wp-search-input,
 md-outlined-select.wp-resource-select,
@@ -9536,42 +9541,6 @@ details[open] > .doc-reader-summary,
   }
 }
 
-.toolbar select.workspace-picker {
-  appearance: none;
-  -webkit-appearance: none;
-  max-width: min(44vw, 16rem);
-  height: 36px;
-  min-height: 36px;
-  margin-inline-end: 6px;
-  padding: 0 34px 0 14px;
-  border: 1px solid var(--md-sys-color-outline-variant);
-  border-radius: 999px;
-  background-color: var(--md-sys-color-surface-container-low, var(--md-sys-color-surface));
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8' fill='none'%3E%3Cpath d='M1.5 1.75L6 6.25L10.5 1.75' stroke='%237a869a' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: right 12px center;
-  background-size: 11px 8px;
-  color: var(--md-sys-color-on-surface);
-  font: inherit;
-  font-size: 0.85rem;
-  font-weight: 600;
-  line-height: 34px;
-  cursor: pointer;
-  text-overflow: ellipsis;
-  transition: border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
-}
-.toolbar select.workspace-picker:hover {
-  border-color: var(--md-sys-color-primary);
-  background-color: var(--md-sys-color-surface-container, var(--md-sys-color-surface));
-}
-.toolbar select.workspace-picker:focus-visible {
-  outline: 2px solid var(--md-sys-color-primary);
-  outline-offset: 2px;
-  border-color: var(--md-sys-color-primary);
-}
-.toolbar select.workspace-picker[hidden] {
-  display: none;
-}
 .toolbar .wire { margin-inline-end: auto; }
 
 
@@ -11234,29 +11203,29 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
   line-height: 18px;
   text-align: center;
 }
+md-outlined-select.dock-seat,
 .dock-seat {
-  appearance: none;
-  -webkit-appearance: none;
-  flex: 0 0 auto;
-  max-width: 170px;
-  height: 36px;
-  padding: 0 28px 0 12px;
-  border: 1px solid var(--md-sys-color-outline-variant);
-  border-radius: var(--md-sys-shape-corner-full);
-  background-color: var(--md-sys-color-surface-container);
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8' fill='none'%3E%3Cpath d='M1.5 1.75L6 6.25L10.5 1.75' stroke='%237a869a' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: right 10px center;
-  background-size: 10px 7px;
-  color: var(--md-sys-color-on-surface);
-  font-size: 0.82rem;
-  font-weight: 600;
-  text-overflow: ellipsis;
+  flex: 0 1 auto;
+  min-width: 112px;
+  max-width: 190px;
+  --md-outlined-select-text-field-container-shape: 9999px;
+  --md-outlined-select-text-field-top-space: 6px;
+  --md-outlined-select-text-field-bottom-space: 6px;
+  --md-outlined-select-text-field-leading-space: 12px;
+  --md-outlined-select-text-field-trailing-space: 8px;
+  --md-outlined-select-text-field-input-text-size: 0.82rem;
+  --md-outlined-select-text-field-input-text-weight: 600;
+  --md-outlined-select-text-field-input-text-line-height: 22px;
+  --md-outlined-select-text-field-outline-color: var(--md-sys-color-outline-variant);
+  --md-outlined-select-text-field-hover-outline-color: var(--md-sys-color-primary);
+  --md-outlined-select-text-field-focus-outline-color: var(--md-sys-color-primary);
+  --md-outlined-select-text-field-input-text-color: var(--md-sys-color-on-surface);
+  --md-outlined-select-text-field-trailing-icon-size: 18px;
+  --md-menu-container-color: var(--md-sys-color-surface-container-high);
 }
-.dock-seat:hover,
-.dock-seat:focus-visible {
-  border-color: var(--md-sys-color-primary);
-  outline: none;
+md-outlined-select.dock-seat[hidden],
+.dock-seat[hidden] {
+  display: none !important;
 }
 .dock-context {
   flex: 0 0 auto;
@@ -11517,11 +11486,10 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
   .desk {
     padding-bottom: calc(var(--nerv-dock-clearance, 152px) + env(safe-area-inset-bottom));
   }
-  .toolbar select.workspace-picker {
-    max-width: min(38vw, 11rem);
+  md-outlined-select.workspace-picker {
+    min-width: 120px;
+    max-width: min(48vw, 220px);
     margin-inline-end: 0;
-    padding: 0 26px 0 10px;
-    font-size: 0.8rem;
   }
   .agent-dock:not(.collapsed),
   .agent-dock.pos-right:not(.collapsed) {
@@ -11632,8 +11600,10 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
     flex-wrap: wrap;
     border-radius: var(--md-sys-shape-corner-large);
   }
+  md-outlined-select.dock-seat,
   .dock-seat {
-    max-width: 112px;
+    min-width: 96px;
+    max-width: 136px;
   }
   .dock-context {
     flex: 1 1 0;

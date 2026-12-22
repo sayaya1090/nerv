@@ -621,11 +621,12 @@
     if (expired) options.push([value, t("dock.runEnded", "선택한 실행이 종료되었습니다.")]);
     const signature = JSON.stringify(options);
     if (sel.dataset.options !== signature) {
-      sel.replaceChildren(...options.map(([id, label]) => new Option(label, id)));
+      sel.replaceChildren(...options.map(([id, label]) => makeDockMdSelectOption(id, label, id === value)));
       sel.dataset.options = signature;
     }
-    sel.value = value;
-    sel.title = sel.selectedOptions[0]?.textContent || "";
+    syncDockMdSelectValue(sel, value);
+    const activeOpt = options.find(([id]) => id === value);
+    sel.title = activeOpt ? activeOpt[1] : "";
     sel.disabled = Boolean(dockSteerSubmission);
     sel.hidden = options.length === 1;
     const sendBtn = $("dock-send");
@@ -812,7 +813,10 @@
     const view = $("nerv-view");
 
     const destination = $("dock-destination");
-    destination.onchange = () => selectDockDestination(destination.value);
+    if (destination && !destination.dataset.bound) {
+      destination.dataset.bound = "1";
+      destination.addEventListener("change", () => selectDockDestination(destination.value));
+    }
     const autoSizeInput = () => {
       if (!input) return;
       input.style.height = "auto";
@@ -969,14 +973,17 @@
       }
       renderDockMessages();
     };
-    if (seatSel) seatSel.onchange = () => {
-      resetDockDestination();
-      dockSeatId = seatSel.value;
-      if (dockOpen) markDockSeatRead(dockSeatId);
-      updateDockSeatTitle();
-      renderDockMessages();
-      restoreSeatDraft();
-    };
+    if (seatSel && !seatSel.dataset.bound) {
+      seatSel.dataset.bound = "1";
+      seatSel.addEventListener("change", () => {
+        resetDockDestination();
+        dockSeatId = seatSel.value;
+        if (dockOpen) markDockSeatRead(dockSeatId);
+        updateDockSeatTitle();
+        renderDockMessages();
+        restoreSeatDraft();
+      });
+    }
     if (ctxClear) ctxClear.onclick = () => setContextFocus(null);
 
     if (view && !view.dataset.dockFocusBound) {
@@ -1031,7 +1038,7 @@
           ctxPayload.last_change_target = dockLastChange.target;
           ctxPayload.last_change_summary = dockLastChange.summary || "";
         }
-        const audience = dockPrivateSession ? destination.selectedOptions[0]?.textContent : "";
+        const audience = dockPrivateSession ? (destination.querySelector("md-select-option[selected]")?.textContent?.trim() || destination.title || "") : "";
         const contextChipText = [audience, dockFocused?.id || ctxPayload.page].filter(Boolean).join(" · ");
         input.value = "";
         const dKey = dockDraftKey();

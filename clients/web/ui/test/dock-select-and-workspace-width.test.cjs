@@ -1,0 +1,56 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const uiRoot = path.resolve(__dirname, '..');
+const read = (rel) => fs.readFileSync(path.join(uiRoot, rel), 'utf8');
+
+test('CASE-NERV-319: index.html has no native <select> and uses md-outlined-select popover for dock pickers', () => {
+  const html = read('shell-ui/src/main/webapp/index.html');
+  assert.doesNotMatch(html, /<select\b/i, 'index.html must not contain any native <select> element');
+  assert.match(html, /<md-outlined-select\b[^>]*id="dock-seat"[^>]*menu-positioning="popover"/, '#dock-seat must be an md-outlined-select with menu-positioning="popover"');
+  assert.match(html, /<md-outlined-select\b[^>]*id="dock-destination"[^>]*menu-positioning="popover"/, '#dock-destination must be an md-outlined-select with menu-positioning="popover"');
+});
+
+test('CASE-NERV-319: dock pickers populate md-select-option and sync selected attribute in console.js', () => {
+  for (const rel of [
+    'shell-ui/src/main/webapp/js/30-agent-dock-core.js',
+    'shell-ui/src/main/webapp/console.js',
+  ]) {
+    const js = read(rel);
+    assert.match(js, /function makeDockMdSelectOption\(/, `${rel} must define makeDockMdSelectOption`);
+    assert.match(js, /function syncDockMdSelectValue\(/, `${rel} must define syncDockMdSelectValue`);
+  }
+  const bootJs = read('shell-ui/src/main/webapp/js/50-agent-dock-ui-and-boot.js');
+  assert.doesNotMatch(bootJs, /new Option\(/, 'syncDockDestination must use md-select-option instead of native Option');
+  assert.doesNotMatch(bootJs, /selectedOptions/, 'syncDockDestination must not rely on native select.selectedOptions');
+  assert.match(bootJs, /destination\.addEventListener\("change"/, 'dock-destination must bind change listener via addEventListener');
+  assert.match(bootJs, /seatSel\.addEventListener\("change"/, 'dock-seat must bind change listener via addEventListener');
+});
+
+test('CASE-NERV-319: computeWorkspacePickerWidthPx scales cleanly for short, long, and CJK workspace names', () => {
+  const src = read('shell-ui/src/main/webapp/js/00-core-routing-api.js');
+  const m = src.match(/function computeWorkspacePickerWidthPx\(label\)\s*\{[\s\S]*?\n  \}/);
+  assert.ok(m, 'computeWorkspacePickerWidthPx must exist in 00-core-routing-api.js');
+  const ctx = vm.createContext({});
+  vm.runInContext(`${m[0]}\n__fn = computeWorkspacePickerWidthPx;`, ctx);
+  const fn = ctx.__fn;
+
+  assert.equal(fn(''), 160);
+  assert.equal(fn('nerv'), 160);
+  const medium = fn('커머스 백엔드 플랫폼');
+  assert.ok(medium > 180 && medium < 380, `expected medium CJK name width between 180 and 380, got ${medium}`);
+  assert.equal(fn('아주아주아주긴엔터프라이즈통합플랫폼워크스페이스이름입니다'), 380);
+});
+
+test('CASE-NERV-319: workspace-picker CSS uses dynamic --ws-picker-width, mobile clamp, and removes dead select rules', () => {
+  const css = read('shell-ui/src/main/webapp/console.css');
+  assert.doesNotMatch(css, /\.toolbar\s+select\.workspace-picker\b/, 'dead .toolbar select.workspace-picker rules must be removed');
+  assert.match(css, /md-outlined-select\.workspace-picker\s*\{[^}]*width:\s*var\(--ws-picker-width/s, 'workspace-picker must bind width to --ws-picker-width');
+  assert.match(css, /md-outlined-select\.workspace-picker\s*\{[^}]*max-width:\s*min\(44vw,\s*380px\)/s, 'workspace-picker must allow up to min(44vw, 380px) on desktop');
+  assert.match(css, /md-outlined-select\.workspace-picker\s*\{[^}]*max-width:\s*min\(48vw,\s*220px\)/s, 'workspace-picker must clamp to min(48vw, 220px) on mobile');
+  assert.match(css, /md-outlined-select\.dock-seat/, 'compact md-outlined-select.dock-seat styles must exist');
+});
