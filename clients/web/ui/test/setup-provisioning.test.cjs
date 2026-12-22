@@ -164,6 +164,40 @@ test('CASE-NERV-333: dynamic step numbering, unified Agent Dock (no duplicate ch
   assert.ok(guideZ > dockZ && guideZ > provZ, `guide-overlay-root z-index (${guideZ}) must be above both dock (${dockZ}) and provision-overlay (${provZ})`);
 });
 
+test('CASE-NERV-342: /workspaces/new renders rich contextual workspace guide aside and balanced 2-column compact layout', () => {
+  const js = read('shell-ui/src/main/webapp/js/25-setup-provisioning.js');
+  assert.match(js, /contextPane\.id\s*=\s*"provision-context-pane"/, 'provisioning wizard must render #provision-context-pane');
+  assert.match(js, /asideStepCard\.id\s*=\s*"provision-aside-step"/, 'context pane must render dynamic current-step guide card');
+  assert.match(js, /asideScopeCard\.id\s*=\s*"provision-aside-scope"/, 'context pane must render workspace isolation scope card');
+  assert.match(js, /syncContextAside\(cur\);/, 'syncWizardView must refresh contextual step guide on step changes');
+
+  const css = read('shell-ui/src/main/webapp/console.css');
+  assert.match(css, /\.provision-split\s*\{[^}]*display:\s*grid;[^}]*grid-template-columns:/s, '.provision-split must use a 2-column grid on desktop');
+  assert.match(css, /\.provision-context-pane\s*\{[^}]*position:\s*sticky;/s, '.provision-context-pane must stay sticky alongside the form on desktop');
+  assert.match(css, /@media\s*\(max-width:\s*960px\)\s*\{[\s\S]*?\.provision-split\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\);/s, '.provision-split must stack cleanly on narrow/mobile viewports');
+
+  const ko = JSON.parse(read('shell-ui/src/main/i18n/language.ko.json'));
+  const en = JSON.parse(read('shell-ui/src/main/i18n/language.en.json'));
+  assert.deepEqual(Object.keys(ko).sort(), Object.keys(en).sort());
+  for (const key of [
+    'setup.aside.stepEyebrow',
+    'setup.aside.scopeTitle',
+    'setup.aside.scope.reposTitle',
+    'setup.aside.scope.seatsTitle',
+    'setup.aside.scope.connsTitle',
+    'setup.aside.scope.flowTitle',
+    'setup.aside.pattern.title',
+    'setup.aside.pattern.desc',
+    'setup.aside.tip.repo',
+    'setup.aside.tip.connector',
+    'setup.aside.tip.seats',
+    'setup.aside.tip.stages',
+    'setup.aside.tip.review',
+  ]) {
+    assert.ok(ko[key] && en[key], `missing symmetric workspace guide i18n key ${key}`);
+  }
+});
+
 test('CASE-NERV-343: help (?) tours start with full-section overview step across all screens and clarify optional filled vs blank behavior', () => {
   const provJs = read('shell-ui/src/main/webapp/js/25-setup-provisioning.js');
   const provMatch = provJs.match(/const PROVISION_GUIDE_SECTIONS = \[[\s\S]*?function buildProvisionGuideTourSteps\(mode, scope, currentStepId, toggles = \{\}\) \{[\s\S]*?\n  \}/);

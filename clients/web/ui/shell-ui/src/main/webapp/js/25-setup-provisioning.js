@@ -488,6 +488,104 @@
     formPane.className = "provision-form-pane";
     split.append(formPane);
 
+    // --- Contextual Workspace & Step Guide Aside (CASE-NERV-342) ---
+    const contextPane = document.createElement("aside");
+    contextPane.id = "provision-context-pane";
+    contextPane.className = "provision-context-pane";
+    contextPane.setAttribute("aria-label", t("setup.aside.ariaLabel", "워크스페이스 구성 가이드"));
+
+    const asideStepCard = document.createElement("section");
+    asideStepCard.id = "provision-aside-step";
+    asideStepCard.className = "provision-aside-card";
+    const asideStepEyebrow = document.createElement("p");
+    asideStepEyebrow.className = "provision-aside-eyebrow";
+    asideStepEyebrow.textContent = t("setup.aside.stepEyebrow", "현재 단계 운영 가이드");
+    const asideStepTitle = document.createElement("h5");
+    asideStepTitle.id = "provision-aside-step-title";
+    const asideStepBody = document.createElement("div");
+    asideStepBody.id = "provision-aside-step-body";
+    asideStepBody.className = "provision-aside-body";
+    asideStepCard.append(asideStepEyebrow, asideStepTitle, asideStepBody);
+
+    const asideScopeCard = document.createElement("section");
+    asideScopeCard.id = "provision-aside-scope";
+    asideScopeCard.className = "provision-aside-card";
+    const scopeEyebrow = document.createElement("p");
+    scopeEyebrow.className = "provision-aside-eyebrow";
+    scopeEyebrow.textContent = t("setup.aside.scopeEyebrow", "WORKSPACE SCOPE");
+    const scopeTitle = document.createElement("h5");
+    scopeTitle.textContent = t("setup.aside.scopeTitle", "워크스페이스 격리 · 연결 범위");
+    const scopeList = document.createElement("ul");
+    scopeList.className = "provision-scope-list";
+    for (const [labelText, descText] of [
+      [t("setup.aside.scope.reposTitle", "작업 저장소"), t("setup.aside.scope.reposDesc", "격리된 Git worktree에서 구현·검증하며 원본 브랜치를 보호합니다.")],
+      [t("setup.aside.scope.seatsTitle", "담당 에이전트 (Seat)"), t("setup.aside.scope.seatsDesc", "팀 전용 상주 에이전트와 독 대화·세션 홈이 워크스페이스별로 격리됩니다.")],
+      [t("setup.aside.scope.connsTitle", "외부 커넥터"), t("setup.aside.scope.connsDesc", "GitHub/GitLab 이슈 수집, 자동 PR, CI 관측 범위를 한정합니다.")],
+      [t("setup.aside.scope.flowTitle", "케이스 · /inbox · 릴리즈"), t("setup.aside.scope.flowDesc", "팀 단위 케이스 보드, 고위험 승인 관문, 배포 파이프라인을 묶어 관리합니다.")],
+    ]) {
+      const li = document.createElement("li");
+      const b = document.createElement("strong");
+      b.textContent = labelText;
+      const s = document.createElement("span");
+      s.textContent = descText;
+      li.append(b, s);
+      scopeList.append(li);
+    }
+    const patternBox = document.createElement("div");
+    patternBox.className = "provision-pattern-box";
+    const patternTitle = document.createElement("strong");
+    patternTitle.textContent = t("setup.aside.pattern.title", "권장 분리 기준 & 보안 구역");
+    const patternDesc = document.createElement("p");
+    patternDesc.textContent = t("setup.aside.pattern.desc", "서비스·제품 또는 팀 단위로 워크스페이스를 분리하세요. 소스 코드·비밀 환경변수·승인 제어는 secure 구역에 격리되며, open 구역에는 승인된 산출물만 노출됩니다.");
+    patternBox.append(patternTitle, patternDesc);
+    asideScopeCard.append(scopeEyebrow, scopeTitle, scopeList, patternBox);
+
+    contextPane.append(asideStepCard, asideScopeCard);
+    split.append(contextPane);
+
+    const STEP_ASIDE_TIPS = {
+      agent: () => t("setup.aside.tip.agent", "호스트에 설치된 CLI 하네스를 선택하면 하단 독에서 저장소 경로 분석과 설정 초안 작성을 바로 도와줍니다."),
+      node: () => t("setup.aside.tip.node", "일반 팀 환경은 hybrid-zones를 권장합니다. 로컬 계정을 켜두면 토큰 파일 없이 브라우저에서 로그인할 수 있습니다."),
+      repo: () => t("setup.aside.tip.repo", "워크스페이스 ID는 URL·API·파일 스코프에 쓰이며, 표시 이름은 상단 선택기에 노출됩니다. 저장소를 연결하면 케이스마다 격리 worktree가 자동 생성됩니다."),
+      connector: () => t("setup.aside.tip.connector", "토큰 원문 대신 서버 환경변수 이름(예: GITHUB_TOKEN)만 등록하세요. 연결 즉시 이슈 동기화와 케이스 완료 시 자동 PR이 활성화됩니다."),
+      endpoint: () => t("setup.aside.tip.endpoint", "로컬 CLI 자체 로그인을 쓴다면 엔드포인트는 꺼두어도 됩니다. 사내 LLM 게이트웨이나 Obsidian Vault 연동이 필요할 때만 켜세요."),
+      seats: () => t("setup.aside.tip.seats", "R&R을 구체적으로 적을수록 새 이슈 할당 추천 정확도가 높아집니다. 행동 지침은 매 턴 에이전트 세션에 자동 주입됩니다."),
+      stages: () => t("setup.aside.tip.stages", "스테이징은 CI 통과 시 자동 승격되고, 운영 스테이지는 /inbox에 배포 승인 카드를 발행해 사람 검토 후 배포합니다."),
+      review: () => t("setup.aside.tip.review", "먼저 사전 검증(Dry-Run)으로 경로·커넥터·좌석 정합성을 확인한 뒤 적용하세요. 생성 후에도 /settings와 /seats에서 언제든 수정할 수 있습니다."),
+    };
+
+    const syncContextAside = (stepMeta) => {
+      if (!stepMeta) return;
+      asideStepTitle.textContent = t(stepMeta.titleKey, stepMeta.id);
+      asideStepBody.replaceChildren();
+      const rows = [
+        [t("setup.guide.defineLabel", "무엇을 정의해야 하나요?"), stepMeta.defineKey ? t(stepMeta.defineKey, "") : ""],
+        [t("setup.guide.workflowLabel", "어떻게 연결되나요?"), stepMeta.workflowKey ? t(stepMeta.workflowKey, "") : ""],
+      ];
+      for (const [heading, text] of rows) {
+        if (!text) continue;
+        const p = document.createElement("p");
+        p.className = "provision-aside-row";
+        const strong = document.createElement("strong");
+        strong.textContent = heading;
+        const span = document.createElement("span");
+        span.textContent = text;
+        p.append(strong, span);
+        asideStepBody.append(p);
+      }
+      const tipFn = STEP_ASIDE_TIPS[stepMeta.id];
+      if (tipFn) {
+        const tip = document.createElement("div");
+        tip.className = "provision-aside-tip";
+        const tipHead = document.createElement("strong");
+        tipHead.textContent = t("setup.aside.tipLabel", "운영 팁 · 활용 예시");
+        const tipBody = document.createElement("p");
+        tipBody.textContent = tipFn();
+        tip.append(tipHead, tipBody);
+        asideStepBody.append(tip);
+      }
+    };
+
     // --- Step Card & Controls Helpers ---
     const fields = Object.create(null);
     const stepCards = Object.create(null);
@@ -1287,6 +1385,7 @@
       skipBtn.hidden = !cur.optional || isLast;
       nextBtn.hidden = isLast;
       dryBtn.hidden = !isLast;
+      syncContextAside(cur);
       applyBtn.hidden = !isLast;
       if (isLast) renderReviewSummary();
       body.scrollTop = 0;
