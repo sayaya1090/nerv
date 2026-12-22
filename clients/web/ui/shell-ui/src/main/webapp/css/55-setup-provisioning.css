@@ -190,6 +190,11 @@ body.dock-side-right:not(.dock-collapsed) .provision-overlay {
   border-radius: var(--md-sys-shape-corner-large, 16px);
   border: 1px solid var(--md-sys-color-outline-variant);
   background: var(--md-sys-color-surface-container-lowest);
+  min-width: 0;
+  max-width: 100%;
+}
+.provision-section .form-grid {
+  align-items: start;
 }
 .provision-section[hidden] {
   display: none;
@@ -266,6 +271,8 @@ body.dock-side-right:not(.dock-collapsed) .provision-overlay {
   display: flex;
   flex-direction: column;
   gap: 16px;
+  min-width: 0;
+  max-width: 100%;
 }
 .provision-optin-group {
   display: flex;
@@ -275,6 +282,8 @@ body.dock-side-right:not(.dock-collapsed) .provision-overlay {
   border-radius: 14px;
   border: 1px solid var(--md-sys-color-outline-variant);
   background: var(--md-sys-color-surface-container-low);
+  min-width: 0;
+  max-width: 100%;
 }
 .provision-optin-row {
   display: flex;

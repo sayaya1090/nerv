@@ -3911,6 +3911,13 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         text-overflow: ellipsis !important;
         max-width: 100% !important;
       }
+      .supporting-text {
+        white-space: normal !important;
+        overflow-wrap: anywhere !important;
+        word-break: break-word !important;
+        min-width: 0 !important;
+        max-width: 100% !important;
+      }
     `;
     attachShadowRule("md-outlined-field", fieldLabelCSS);
     attachShadowRule("md-filled-field", fieldLabelCSS);
@@ -4822,6 +4829,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       el.setAttribute("label", label + reqMark);
       if (optsField.required) el.setAttribute("required", "");
       if (optsField.type && optsField.type !== "text") el.setAttribute("type", optsField.type);
+      if (optsField.placeholder) el.setAttribute("placeholder", optsField.placeholder);
       if (optsField.supportingText) el.setAttribute("supporting-text", optsField.supportingText);
       if (optsField.spanFull) el.className = "form-span-full";
       el.value = val;
@@ -4898,7 +4906,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         {
           required: true,
           spanFull: true,
-          supportingText: t("setup.hint.bootstrapHarness", "호스트에 설치된 CLI 하네스(agy / claude / codex / magi / opencode) 중 하나를 선택하세요. 선택 즉시 하단 에이전트 독이 활성화됩니다."),
+          placeholder: "agy, claude, codex, magi, opencode",
+          supportingText: t("setup.hint.bootstrapHarness", "설치된 CLI 하네스 입력 (선택 시 하단 독 활성화)"),
         }
       );
       harnessField.addEventListener("input", () => {
@@ -4923,7 +4932,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         {
           required: true,
           spanFull: true,
-          supportingText: t("setup.hint.tier", "hybrid-zones(권장: 내부 보안 구역+외부 공개 구역 분리) / vpc-private(사내망 전용) / airgapped(외부망 완전 차단)"),
+          placeholder: "hybrid-zones",
+          supportingText: t("setup.hint.tier", "hybrid-zones(권장) / vpc-private / airgapped"),
         }
       );
       const adminGrid = addOptInGroup(
@@ -4940,7 +4950,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         "admin",
         {
           required: true,
-          supportingText: t("setup.hint.adminUser", "웹 콘솔 로그인에 사용할 관리자 계정 ID (예: admin)"),
+          placeholder: "admin",
+          supportingText: t("setup.hint.adminUser", "콘솔 로그인용 관리자 아이디"),
         }
       );
       addText(
@@ -4951,7 +4962,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         {
           required: true,
           type: "password",
-          supportingText: t("setup.hint.adminPass", "보안을 위해 8자 이상으로 입력하세요."),
+          placeholder: "••••••••",
+          supportingText: t("setup.hint.adminPass", "8자 이상 입력"),
         }
       );
     }
@@ -4968,7 +4980,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       "",
       {
         required: true,
-        supportingText: t("setup.hint.wsId", "영문 소문자·숫자·하이픈·밑줄만 사용 (예: commerce-api). 이슈·케이스·좌석·릴리즈가 이 단위로 격리됩니다."),
+        placeholder: "commerce-api",
+        supportingText: t("setup.hint.wsId", "소문자·숫자·하이픈·밑줄만 허용"),
       }
     );
     addText(
@@ -4977,7 +4990,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       t("setup.field.wsName", "워크스페이스 표시 이름"),
       "",
       {
-        supportingText: t("setup.hint.wsName", "상단 선택기에 표시될 읽기 쉬운 이름 (예: 커머스 API 팀). 비워두면 워크스페이스 ID를 사용합니다."),
+        placeholder: t("setup.ph.wsName", "커머스 API 팀"),
+        supportingText: t("setup.hint.wsName", "비워두면 워크스페이스 ID 사용"),
       }
     );
     const repoGrid = addOptInGroup(
@@ -4994,7 +5008,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       "",
       {
         required: true,
-        supportingText: t("setup.hint.repoId", "NERV 내부에서 저장소를 가리킬 짧은 이름 (예: my-app)"),
+        placeholder: "my-app",
+        supportingText: t("setup.hint.repoId", "내부 저장소 식별자"),
       }
     );
     addText(
@@ -5004,7 +5019,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       "",
       {
         required: true,
-        supportingText: t("setup.hint.repoPath", ".git 디렉터리가 있는 서버 호스트 절대 경로 또는 ~/ 경로 (예: ~/IdeaProjects/my-app)"),
+        placeholder: "~/IdeaProjects/my-app",
+        supportingText: t("setup.hint.repoPath", ".git이 있는 호스트 절대 경로 또는 ~/"),
       }
     );
 
@@ -5024,7 +5040,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       "",
       {
         required: true,
-        supportingText: t("setup.hint.connName", "이 연동을 구분할 고유 이름 (예: github-my-app)"),
+        placeholder: "github-my-app",
+        supportingText: t("setup.hint.connName", "커넥터 고유 식별 이름"),
       }
     );
     addText(
@@ -5034,7 +5051,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       "",
       {
         required: true,
-        supportingText: t("setup.hint.connRepo", "GitHub 소유자와 저장소 이름 (예: sayaya1090/nerv)"),
+        placeholder: "sayaya1090/nerv",
+        supportingText: t("setup.hint.connRepo", "owner/repo 형식"),
       }
     );
     addText(
@@ -5044,7 +5062,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       "GITHUB_TOKEN",
       {
         spanFull: true,
-        supportingText: t("setup.hint.connAuth", "실제 토큰 값이 아니라 서버에 설정된 환경변수 이름만 입력합니다 (예: GITHUB_TOKEN)."),
+        placeholder: "GITHUB_TOKEN",
+        supportingText: t("setup.hint.connAuth", "토큰 값이 아닌 서버 환경변수 이름만 입력"),
       }
     );
 
@@ -5064,7 +5083,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       "",
       {
         required: true,
-        supportingText: t("setup.hint.epName", "좌석에서 참조할 엔드포인트 별칭 (예: corp-llm)"),
+        placeholder: "corp-llm",
+        supportingText: t("setup.hint.epName", "좌석에서 참조할 엔드포인트 별칭"),
       }
     );
     addText(
@@ -5074,7 +5094,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       "",
       {
         required: true,
-        supportingText: t("setup.hint.epUrl", "OpenAI 호환 또는 게이트웨이 기본 URL (예: https://llm.internal.example/v1)"),
+        placeholder: "https://llm.internal.example/v1",
+        supportingText: t("setup.hint.epUrl", "OpenAI 호환 게이트웨이 기본 URL"),
       }
     );
     const vaultGrid = addOptInGroup(
@@ -5091,7 +5112,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       "",
       {
         required: true,
-        supportingText: t("setup.hint.vaultName", "지식 저장소 식별 이름 (예: team-docs)"),
+        placeholder: "team-docs",
+        supportingText: t("setup.hint.vaultName", "지식 저장소 식별 이름"),
       }
     );
     addText(
@@ -5101,7 +5123,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       "",
       {
         required: true,
-        supportingText: t("setup.hint.vaultPath", "호스트의 Obsidian Vault 디렉터리 경로 (예: ~/Documents/team-vault)"),
+        placeholder: "~/Documents/team-vault",
+        supportingText: t("setup.hint.vaultPath", "호스트의 Obsidian Vault 디렉터리 경로"),
       }
     );
 
@@ -5121,7 +5144,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       "",
       {
         required: true,
-        supportingText: t("setup.hint.seatId", "콘솔과 독에서 부를 에이전트 이름 (예: backend-lead)"),
+        placeholder: "backend-lead",
+        supportingText: t("setup.hint.seatId", "콘솔과 독에서 표시할 에이전트 ID"),
       }
     );
     addText(
@@ -5131,7 +5155,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       "codex",
       {
         required: true,
-        supportingText: t("setup.hint.seatDelegate", "agy / claude / codex / magi / opencode 중 호스트에 설치된 CLI 이름"),
+        placeholder: "codex",
+        supportingText: t("setup.hint.seatDelegate", "설치된 CLI: agy / claude / codex / magi / opencode"),
       }
     );
     addText(
@@ -5141,7 +5166,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       "",
       {
         spanFull: true,
-        supportingText: t("setup.hint.seatResp", "이슈가 들어왔을 때 이 에이전트를 자동 추천하는 기준입니다 (예: Go 백엔드 API 및 테스트)."),
+        placeholder: t("setup.ph.seatResp", "Go 백엔드 API 및 테스트"),
+        supportingText: t("setup.hint.seatResp", "새 이슈 자동 추천 기준"),
       }
     );
     addText(
@@ -5151,7 +5177,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       "",
       {
         spanFull: true,
-        supportingText: t("setup.hint.seatInst", "에이전트가 매 턴 준수할 팀 규칙 (예: 소스 변경은 반드시 PR 생성, 테스트 통과 후 보고)."),
+        placeholder: t("setup.ph.seatInst", "소스 변경은 PR 생성, 테스트 통과 후 보고"),
+        supportingText: t("setup.hint.seatInst", "매 턴 주입되는 상시 팀 규칙"),
       }
     );
 
@@ -5170,7 +5197,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       t("setup.field.stageStaging", "스테이징 스테이지 ID"),
       "",
       {
-        supportingText: t("setup.hint.stageStaging", "CI 통과 시 자동 배포될 사전 검증 스테이지 (예: my-app-staging)"),
+        placeholder: "my-app-staging",
+        supportingText: t("setup.hint.stageStaging", "CI 통과 시 자동 승격되는 사전 검증 스테이지"),
       }
     );
     addText(
@@ -5179,7 +5207,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       t("setup.field.stageProd", "운영 스테이지 ID"),
       "",
       {
-        supportingText: t("setup.hint.stageProd", "스테이징 통과 후 /inbox 운영 승인을 거쳐 배포될 스테이지 (예: my-app-prod)"),
+        placeholder: "my-app-prod",
+        supportingText: t("setup.hint.stageProd", "/inbox 승인 후 배포되는 운영 스테이지"),
       }
     );
 
