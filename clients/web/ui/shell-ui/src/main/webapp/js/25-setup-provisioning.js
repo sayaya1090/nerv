@@ -200,28 +200,36 @@
     const steps = getProvisionSteps(mode);
     const catalog = {
       agent: [
+        {stepId: "agent", selector: '.provision-section[data-section="agent"]', overview: true, msgKey: "setup.tour.agent.overview"},
         {stepId: "agent", selector: "#prov-bootstrap-harness", msgKey: "setup.tour.agent.harness"},
         {stepId: "agent", selector: "#provision-harness-badges", msgKey: "setup.tour.agent.detected"},
       ],
       node: [
+        {stepId: "node", selector: '.provision-section[data-section="node"]', overview: true, msgKey: "setup.tour.node.overview"},
         {stepId: "node", selector: "#prov-tier", msgKey: "setup.tour.node.tier"},
         toggles.enableAdmin
           ? {stepId: "node", selector: "#prov-admin-user", msgKey: "setup.tour.node.admin"}
           : {stepId: "node", selector: "#prov-toggle-admin", msgKey: "setup.tour.node.adminToggle"},
       ],
       repo: [
+        {stepId: "repo", selector: '.provision-section[data-section="repo"]', overview: true, msgKey: "setup.tour.repo.overview"},
         {stepId: "repo", selector: "#prov-ws-id", msgKey: "setup.tour.repo.ws"},
+        {stepId: "repo", selector: "#prov-ws-name", msgKey: "setup.tour.repo.wsName"},
         toggles.enableRepo !== false
           ? {stepId: "repo", selector: "#prov-repo-path", msgKey: "setup.tour.repo.path"}
           : {stepId: "repo", selector: "#prov-toggle-repo", msgKey: "setup.tour.repo.toggle"},
       ],
-      connector: toggles.enableConnector
-        ? [
-            {stepId: "connector", selector: "#prov-conn-repo", msgKey: "setup.tour.connector.repo"},
-            {stepId: "connector", selector: "#prov-conn-auth", msgKey: "setup.tour.connector.auth"},
-          ]
-        : [{stepId: "connector", selector: "#prov-toggle-connector", msgKey: "setup.tour.connector.toggle"}],
+      connector: [
+        {stepId: "connector", selector: '.provision-section[data-section="connector"]', overview: true, msgKey: "setup.tour.connector.overview"},
+        ...(toggles.enableConnector
+          ? [
+              {stepId: "connector", selector: "#prov-conn-repo", msgKey: "setup.tour.connector.repo"},
+              {stepId: "connector", selector: "#prov-conn-auth", msgKey: "setup.tour.connector.auth"},
+            ]
+          : [{stepId: "connector", selector: "#prov-toggle-connector", msgKey: "setup.tour.connector.toggle"}]),
+      ],
       endpoint: [
+        {stepId: "endpoint", selector: '.provision-section[data-section="endpoint"]', overview: true, msgKey: "setup.tour.endpoint.overview"},
         toggles.enableEndpoint
           ? {stepId: "endpoint", selector: "#prov-ep-url", msgKey: "setup.tour.endpoint.url"}
           : {stepId: "endpoint", selector: "#prov-toggle-endpoint", msgKey: "setup.tour.endpoint.toggle"},
@@ -229,16 +237,23 @@
           ? {stepId: "endpoint", selector: "#prov-vault-path", msgKey: "setup.tour.endpoint.vault"}
           : {stepId: "endpoint", selector: "#prov-toggle-vault", msgKey: "setup.tour.endpoint.vaultToggle"},
       ],
-      seats: toggles.enableSeat
-        ? [
-            {stepId: "seats", selector: "#prov-seat-delegate", msgKey: "setup.tour.seats.delegate"},
-            {stepId: "seats", selector: "#prov-seat-inst", msgKey: "setup.tour.seats.inst"},
-          ]
-        : [{stepId: "seats", selector: "#prov-toggle-seat", msgKey: "setup.tour.seats.toggle"}],
-      stages: toggles.enableStages
-        ? [{stepId: "stages", selector: "#prov-stage-staging", msgKey: "setup.tour.stages.pipeline"}]
-        : [{stepId: "stages", selector: "#prov-toggle-stages", msgKey: "setup.tour.stages.toggle"}],
+      seats: [
+        {stepId: "seats", selector: '.provision-section[data-section="seats"]', overview: true, msgKey: "setup.tour.seats.overview"},
+        ...(toggles.enableSeat
+          ? [
+              {stepId: "seats", selector: "#prov-seat-delegate", msgKey: "setup.tour.seats.delegate"},
+              {stepId: "seats", selector: "#prov-seat-inst", msgKey: "setup.tour.seats.inst"},
+            ]
+          : [{stepId: "seats", selector: "#prov-toggle-seat", msgKey: "setup.tour.seats.toggle"}]),
+      ],
+      stages: [
+        {stepId: "stages", selector: '.provision-section[data-section="stages"]', overview: true, msgKey: "setup.tour.stages.overview"},
+        ...(toggles.enableStages
+          ? [{stepId: "stages", selector: "#prov-stage-staging", msgKey: "setup.tour.stages.pipeline"}]
+          : [{stepId: "stages", selector: "#prov-toggle-stages", msgKey: "setup.tour.stages.toggle"}]),
+      ],
       review: [
+        {stepId: "review", selector: '.provision-section[data-section="review"]', overview: true, msgKey: "setup.tour.review.overview"},
         {stepId: "review", selector: "#provision-review-summary", msgKey: "setup.tour.review.summary"},
         {stepId: "review", selector: "#provision-dry-run-btn", msgKey: "setup.tour.review.apply"},
       ],
@@ -250,7 +265,14 @@
     const startIdx = (currentStepId && currentStepId !== "review")
       ? Math.max(0, steps.findIndex(s => s.id === currentStepId))
       : 0;
-    const out = [];
+    const out = [
+      {
+        stepId: steps[startIdx]?.id || steps[0]?.id || "repo",
+        selector: ".provision-shell",
+        overview: true,
+        msgKey: mode === "initial" ? "setup.tour.all.overviewInitial" : "setup.tour.all.overviewWorkspace",
+      },
+    ];
     for (let i = startIdx; i < steps.length; i++) {
       const items = catalog[steps[i].id] || [];
       for (const item of items) out.push(item);
@@ -1388,6 +1410,7 @@
           if (!el) continue;
           const outcome = await showGuideOverlay(el, {
             style: "spotlight",
+            overview: Boolean(item.overview),
             stepIndex: i + 1,
             stepTotal: items.length,
             message: t(item.msgKey, item.msgKey),

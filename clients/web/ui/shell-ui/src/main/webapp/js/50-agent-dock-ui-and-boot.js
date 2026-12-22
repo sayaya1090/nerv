@@ -1303,6 +1303,8 @@
     const mobSettingsBtn = $("mobile-settings");
     if (mobSettingsBtn) mobSettingsBtn.addEventListener("click", openSettings);
     $("refresh").onclick=()=>refresh({silent:false, forceExternalRefresh:true});
+    const pageHelpBtn = $("page-help-tour");
+    if (pageHelpBtn) pageHelpBtn.onclick = () => { if (typeof runScreenHelpTour === "function") runScreenHelpTour(); };
     $("cancel").onclick=()=>closeConfirm();
     $("confirm").addEventListener("cancel", e => { if (submitting) e.preventDefault(); });
     $("confirm").addEventListener("close",()=>{pending=null;});

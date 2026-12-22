@@ -37,7 +37,7 @@
       root.append(hole);
 
       const card = document.createElement("div");
-      card.className = "guide-coachmark";
+      card.className = opts.overview ? "guide-coachmark is-overview" : "guide-coachmark";
       if (isSeq) {
         const stepBadge = document.createElement("div");
         stepBadge.className = "guide-coachmark-step";
@@ -102,19 +102,29 @@
         const margin = 12;
         const gap = 12;
         const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), Math.max(lo, hi));
-        const cardW = Math.min(340, vw - margin * 2);
+        const maxCardW = opts.overview ? 400 : 340;
+        const cardW = Math.min(maxCardW, vw - margin * 2);
         card.style.width = `${cardW}px`;
+        card.style.maxHeight = `${Math.max(180, vh - margin * 2)}px`;
         card.style.transform = "none";
-        const cardH = Math.min(card.offsetHeight || 160, vh - margin * 2);
+        const cardH = Math.min(card.offsetHeight || 180, vh - margin * 2);
 
-        const fitsBottom = r.bottom + gap + cardH <= vh - margin;
-        const fitsTop = r.top - gap - cardH >= margin;
-        const fitsRight = r.right + gap + cardW <= vw - margin;
-        const fitsLeft = r.left - gap - cardW >= margin;
+        const spansViewport = Boolean(opts.overview) || (r.width > vw * 0.65 && r.height > vh * 0.55);
+        const fitsBottom = !spansViewport && r.bottom + gap + cardH <= vh - margin;
+        const fitsTop = !spansViewport && r.top - gap - cardH >= margin;
+        const fitsRight = !spansViewport && r.right + gap + cardW <= vw - margin;
+        const fitsLeft = !spansViewport && r.left - gap - cardW >= margin;
 
         let cardLeft = clamp(r.left, margin, vw - cardW - margin);
         let cardTop;
-        if (opts.position === "top" && fitsTop) {
+        if (spansViewport) {
+          // Full-section overview or tall container: pin safely inside the visible viewport
+          // (centered top-safe on mobile, top-right inside target on desktop).
+          cardLeft = vw <= 640
+            ? clamp((vw - cardW) / 2, margin, vw - cardW - margin)
+            : clamp(Math.min(r.right, vw) - cardW - gap, margin, vw - cardW - margin);
+          cardTop = clamp(Math.max(r.top, margin) + gap, margin, vh - cardH - margin);
+        } else if (opts.position === "top" && fitsTop) {
           cardTop = r.top - gap - cardH;
         } else if (opts.position === "bottom" && fitsBottom) {
           cardTop = r.bottom + gap;
@@ -129,8 +139,6 @@
           cardLeft = r.left - gap - cardW;
           cardTop = clamp(Math.max(r.top, margin), margin, vh - cardH - margin);
         } else {
-          // Target spans most of the viewport (e.g., tall stage editor card):
-          // pin the coachmark cleanly inside the visible top-right corner of the target.
           cardLeft = clamp(Math.min(r.right, vw) - cardW - gap, margin, vw - cardW - margin);
           cardTop = clamp(Math.max(r.top, 0) + gap, margin, vh - cardH - margin);
         }
@@ -814,6 +822,93 @@
     const el = resolveGuideTarget("", targetId);
     if (!el) return;
     showGuideOverlay(el, {style: "pulse"});
+  }
+
+  // --- Shell-Wide Screen Help (?) Tour (CASE-NERV-343) ---
+  function buildScreenHelpTourSteps(sectionId) {
+    const id = String(sectionId || "cases").trim().toLowerCase();
+    const catalog = {
+      inbox: [
+        {selector: "#nerv-view", overview: true, msgKey: "shell.help.inbox.overview"},
+        {selector: "#zone", msgKey: "shell.help.common.zone"},
+        {selector: "#nerv-view .inbox-list, #nerv-view .flow-panel, #nerv-view section", msgKey: "shell.help.inbox.cards"},
+      ],
+      cases: [
+        {selector: "#nerv-view", overview: true, msgKey: "shell.help.cases.overview"},
+        {selector: "#new-case-title, #nerv-view form, #nerv-view .flow-panel", msgKey: "shell.help.cases.create"},
+        {selector: "#agent-dock", msgKey: "shell.help.common.dock"},
+      ],
+      releases: [
+        {selector: "#nerv-view", overview: true, msgKey: "shell.help.releases.overview"},
+        {selector: "#nerv-view .rel-tabs, #nerv-view .flow-panel, #nerv-view section", msgKey: "shell.help.releases.pipeline"},
+        {selector: "#refresh", msgKey: "shell.help.common.refresh"},
+      ],
+      hub: [
+        {selector: "#nerv-view", overview: true, msgKey: "shell.help.hub.overview"},
+        {selector: "#zone", msgKey: "shell.help.common.zone"},
+        {selector: "#nerv-view .flow-panel, #nerv-view section", msgKey: "shell.help.hub.artifacts"},
+      ],
+      seats: [
+        {selector: "#nerv-view", overview: true, msgKey: "shell.help.seats.overview"},
+        {selector: "#nerv-view .seat-card, #nerv-view .flow-panel, #nerv-view section", msgKey: "shell.help.seats.config"},
+        {selector: "#agent-dock", msgKey: "shell.help.common.dock"},
+      ],
+      agents: [
+        {selector: "#nerv-view", overview: true, msgKey: "shell.help.agents.overview"},
+        {selector: "#stream", msgKey: "shell.help.agents.stream"},
+        {selector: "#nerv-view .flow-panel, #nerv-view section", msgKey: "shell.help.agents.runtimes"},
+      ],
+      cost: [
+        {selector: "#nerv-view", overview: true, msgKey: "shell.help.cost.overview"},
+        {selector: "#nerv-view .flow-panel, #nerv-view section", msgKey: "shell.help.cost.metrics"},
+      ],
+      settings: [
+        {selector: "#nerv-view", overview: true, msgKey: "shell.help.settings.overview"},
+        {selector: "#open-workspace-provision-btn, #workspace-form, #nerv-view .workspace-config-panel", msgKey: "shell.help.settings.workspaces"},
+        {selector: "#nerv-view .flow-panel, #nerv-view section", msgKey: "shell.help.settings.runtime"},
+      ],
+      projects: [
+        {selector: "#nerv-view", overview: true, msgKey: "shell.help.projects.overview"},
+        {selector: "#nerv-view .flow-panel, #nerv-view section", msgKey: "shell.help.projects.stages"},
+      ],
+    };
+    return (catalog[id] || catalog.cases).slice();
+  }
+
+  let screenHelpTourRunning = false;
+  async function runScreenHelpTour() {
+    const provOverlay = $("nerv-provision-overlay");
+    if (provOverlay && provOverlay.isConnected) {
+      $("provision-toggle-all-help")?.click();
+      return;
+    }
+    if (screenHelpTourRunning || typeof showGuideOverlay !== "function") return;
+    const curMenu = typeof menuPath === "function" ? menuPath(appPath()) : null;
+    const steps = buildScreenHelpTourSteps(curMenu?.id || "cases");
+    const resolved = [];
+    for (const item of steps) {
+      const el = document.querySelector(item.selector);
+      if (el && !el.hidden) {
+        resolved.push({el, item});
+      }
+    }
+    if (!resolved.length) return;
+    screenHelpTourRunning = true;
+    try {
+      for (let i = 0; i < resolved.length; i++) {
+        const {el, item} = resolved[i];
+        const outcome = await showGuideOverlay(el, {
+          style: "spotlight",
+          overview: Boolean(item.overview),
+          stepIndex: i + 1,
+          stepTotal: resolved.length,
+          message: t(item.msgKey, item.msgKey),
+        });
+        if (outcome === "cancel") break;
+      }
+    } finally {
+      screenHelpTourRunning = false;
+    }
   }
 
   let mermaidLoaderPromise = null;
