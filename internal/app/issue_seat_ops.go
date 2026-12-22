@@ -1948,6 +1948,7 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 						Prompt:                      prompt,
 						Endpoint:                    seatEP,
 						Model:                       st.Model,
+						ConsultWritableRelPaths:     slices.Clone(st.ConsultWritablePaths),
 						SkipTreeHashWhenOSSandboxed: repoLabel != "",
 					}
 					uiCmdCollector := uiCommandCollector{

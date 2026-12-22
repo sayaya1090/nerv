@@ -33,6 +33,7 @@ type SeatRoutingUpdate struct {
 	ClearModel              bool
 	NewRepoID               *string
 	NewAllowedNamespaces    *[]string
+	NewConsultWritablePaths *[]string
 	NewFolder               *string
 	NewStartDir             *string
 	NewResponsibility       *string
@@ -307,6 +308,13 @@ func (s *Service) SwitchSeatRouting(ctx context.Context, seatID string, seatZone
 		if len(cleanNS) > 0 {
 			seat.AllowedNamespaces = cleanNS
 		}
+	}
+	if upd.NewConsultWritablePaths != nil {
+		normCW, cwErr := archetype.NormalizeConsultWritablePaths(*upd.NewConsultWritablePaths)
+		if cwErr != nil {
+			return cwErr
+		}
+		seat.ConsultWritablePaths = normCW
 	}
 	if upd.NewStartDir != nil && seat.Folder == "" {
 		cleanStartDir := strings.TrimSpace(*upd.NewStartDir)

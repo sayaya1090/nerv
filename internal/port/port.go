@@ -49,6 +49,7 @@ type ConsultRequest struct {
 	JSONSchema                  string                `json:"json_schema,omitempty"`
 	Endpoint                    *zone.EndpointProfile `json:"endpoint,omitempty"`
 	Model                       string                `json:"model,omitempty"`
+	ConsultWritableRelPaths     []string              `json:"consult_writable_rel_paths,omitempty"`
 	SkipTreeHashWhenOSSandboxed bool                  `json:"skip_tree_hash_when_os_sandboxed,omitempty"`
 	OnOutput                    func(chunk string)    `json:"-"`
 }

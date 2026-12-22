@@ -20,10 +20,10 @@ test("CASE-215: Seats register and edit forms expose mutually exclusive reposito
   assert.match(seatsJava, /!switchRepoMode\[0\]\s*&&\s*folderInput/);
 
   const hostJava = read("nerv-bridge/src/main/java/dev/sayaya/nerv/bridge/Host.java");
-  assert.match(hostJava, /provisionSeat\([^)]*String\s+startDir\s*,\s*String\s+folder\s*\)/);
+  assert.match(hostJava, /provisionSeat\([^)]*String\s+startDir\s*,\s*String\s+folder\b/);
 
   const shellJs = read("shell-ui/src/main/webapp/console.js");
-  assert.match(shellJs, /function provisionSeat\([^)]*startDir,\s*folder\)/);
+  assert.match(shellJs, /function provisionSeat\([^)]*startDir,\s*folder\b/);
   assert.match(shellJs, /cleanFolder\s*\?\s*""\s*:\s*cleanRepo/);
   assert.match(shellJs, /cleanStartDir\s*\?\s*\{start_dir:\s*cleanStartDir\}/);
 

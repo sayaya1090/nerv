@@ -3133,9 +3133,10 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       callback(data.repo_root ? t("seats.s004", "저장소") + " · " + data.repo_root : t("seats.noRepository", "연결된 저장소 없음"));
     } catch (err) { callback(err.message); }
   }
-  function provisionSeat(seatId, archetypeId, seatZone, delegate, endpointProfile, model, namespacesCsv, instructions, repoId, requiredCapabilitiesCsv, responsibility, startDir, folder) {
+  function provisionSeat(seatId, archetypeId, seatZone, delegate, endpointProfile, model, namespacesCsv, instructions, repoId, requiredCapabilitiesCsv, responsibility, startDir, folder, consultWritablePathsCsv) {
     const ns = String(namespacesCsv || "").split(",").map(s => s.trim()).filter(Boolean);
     const reqCaps = String(requiredCapabilitiesCsv || "").split(",").map(s => s.trim()).filter(Boolean);
+    const consultWritable = String(consultWritablePathsCsv || "").split(/[,\n]+/).map(s => s.trim()).filter(Boolean);
     const cleanRepo = String(repoId || "").trim();
     const cleanStartDir = String(startDir || "").trim();
     const cleanFolder = String(folder || "").trim();
@@ -3151,13 +3152,14 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       ...(seatZone === "secure" ? (cleanFolder ? {folder: cleanFolder} : (cleanStartDir ? {start_dir: cleanStartDir} : {})) : {}),
       responsibility: String(responsibility || "").trim(),
       instructions: String(instructions || "").trim(),
-      allowed_namespaces: ns
+      allowed_namespaces: ns,
+      ...(consultWritable.length > 0 ? {consult_writable_paths: consultWritable} : {})
     }, {
       workspaceAdmin: Boolean(workspaceID),
       doneNotice: res => t("shell.done.seat_provisioned", "담당 에이전트를 등록했습니다 ({id}).", {id: res?.seat_id || seatId})
     });
   }
-  function switchSeat(seatId, seatZone, newDelegate, newEndpoint, newModel, reason, instructions, responsibility, startDir, folder, newSeatId, newArchetypeId, newRepoId, newNamespacesCsv) {
+  function switchSeat(seatId, seatZone, newDelegate, newEndpoint, newModel, reason, instructions, responsibility, startDir, folder, newSeatId, newArchetypeId, newRepoId, newNamespacesCsv, newConsultWritablePathsCsv) {
     const cleanNewId = String(newSeatId || "").trim();
     const cleanArch = String(newArchetypeId || "").trim();
     const body = {
@@ -3177,6 +3179,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     if (newNamespacesCsv !== null && newNamespacesCsv !== undefined) {
       const ns = String(newNamespacesCsv).split(",").map(s => s.trim()).filter(Boolean);
       if (ns.length > 0) body.new_allowed_namespaces = ns;
+    }
+    if (newConsultWritablePathsCsv !== null && newConsultWritablePathsCsv !== undefined) {
+      body.new_consult_writable_paths = String(newConsultWritablePathsCsv).split(/[,\n]+/).map(s => s.trim()).filter(Boolean);
     }
     return postManagerAction("/api/seats/" + encodeURIComponent(seatId) + "/switch", body, {
       workspaceAdmin: Boolean(workspaceID),
