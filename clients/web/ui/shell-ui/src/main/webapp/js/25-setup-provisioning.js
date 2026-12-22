@@ -96,6 +96,16 @@
       workflowKey: "setup.sec.node.workflow",
     },
     {
+      id: "join_cluster",
+      phase: "core",
+      initialOnly: true,
+      optional: false,
+      titleKey: "setup.sec.joinCluster.title",
+      whatKey: "setup.sec.joinCluster.what",
+      defineKey: "setup.sec.joinCluster.define",
+      workflowKey: "setup.sec.joinCluster.workflow",
+    },
+    {
       id: "workspace",
       phase: "core",
       optional: false,
@@ -186,11 +196,56 @@
     return out;
   }
 
-  function getProvisionSteps(mode, selectedModules = {}) {
+  function parsePeerInvitePayload(raw) {
+    const trimmed = String(raw || "").trim();
+    if (!trimmed) return {ok: false, error: "empty"};
+    try {
+      let jsonStr = "";
+      if (trimmed.startsWith("nerv-peer-v1:")) {
+        const b64url = trimmed.slice("nerv-peer-v1:".length).trim();
+        const b64 = b64url.replace(/-/g, "+").replace(/_/g, "/");
+        const padded = b64 + "=".repeat((4 - (b64.length % 4)) % 4);
+        if (typeof atob === "function") {
+          const bin = atob(padded);
+          const bytes = Uint8Array.from(bin, c => c.charCodeAt(0));
+          jsonStr = typeof TextDecoder === "function" ? new TextDecoder().decode(bytes) : bin;
+        } else if (typeof Buffer !== "undefined") {
+          jsonStr = Buffer.from(padded, "base64").toString("utf8");
+        }
+      } else if (trimmed.startsWith("{")) {
+        jsonStr = trimmed;
+      } else {
+        return {ok: false, error: "prefix"};
+      }
+      const parsed = JSON.parse(jsonStr);
+      if (!parsed || typeof parsed !== "object") return {ok: false, error: "json"};
+      const bundle = {
+        v: Number(parsed.v || 1),
+        node_id: String(parsed.node_id || "").trim(),
+        url: String(parsed.url || "").trim(),
+        cert_sha256: String(parsed.cert_sha256 || "").trim(),
+        zone: String(parsed.zone || "secure").trim() || "secure",
+        project: String(parsed.project || "").trim(),
+        pairing_token: String(parsed.pairing_token || "").trim(),
+        expires_at: String(parsed.expires_at || "").trim(),
+      };
+      if (!bundle.url || !bundle.project || !bundle.pairing_token) {
+        return {ok: false, error: "incomplete"};
+      }
+      return {ok: true, bundle};
+    } catch {
+      return {ok: false, error: "parse"};
+    }
+  }
+
+  function getProvisionSteps(mode, selectedModules = {}, startMode = "standalone") {
     const isInitial = mode === "initial";
+    const isJoin = isInitial && startMode === "join_cluster";
     const secById = Object.fromEntries(PROVISION_GUIDE_SECTIONS.map(s => [s.id, s]));
     const steps = [];
-    const coreIds = isInitial ? ["agent", "node", "workspace"] : ["workspace"];
+    const coreIds = isInitial
+      ? (isJoin ? ["agent", "node", "join_cluster"] : ["agent", "node", "workspace"])
+      : ["workspace"];
     coreIds.forEach((id, idx) => {
       const sec = secById[id];
       steps.push({
@@ -218,7 +273,10 @@
       workflowKey: hub.workflowKey,
     });
 
-    const chosen = PROVISION_FORK_MODULES.filter(m => Boolean(selectedModules && selectedModules[m.id]));
+    const allowedForkMods = isJoin
+      ? PROVISION_FORK_MODULES.filter(m => m.id === "repo" || m.id === "seats")
+      : PROVISION_FORK_MODULES;
+    const chosen = allowedForkMods.filter(m => Boolean(selectedModules && selectedModules[m.id]));
     chosen.forEach((m, idx) => {
       const sec = secById[m.id];
       steps.push({
@@ -248,15 +306,17 @@
     return steps;
   }
 
-  function createProvisionWizardState(mode, selectedModules = {}) {
+  function createProvisionWizardState(mode, selectedModules = {}, startMode = "standalone") {
     const normalizedMode = mode === "initial" ? "initial" : "workspace";
+    const normalizedStart = (normalizedMode === "initial" && startMode === "join_cluster") ? "join_cluster" : "standalone";
     const sel = {};
     for (const mod of PROVISION_FORK_MODULES) {
       sel[mod.id] = Boolean(selectedModules && selectedModules[mod.id]);
     }
-    const steps = getProvisionSteps(normalizedMode, sel);
+    const steps = getProvisionSteps(normalizedMode, sel, normalizedStart);
     return {
       mode: normalizedMode,
+      startMode: normalizedStart,
       selectedModules: sel,
       steps,
       index: 0,
@@ -265,15 +325,18 @@
     };
   }
 
-  function syncProvisionWizardSteps(state, selectedModules, stayOnId = "") {
+  function syncProvisionWizardSteps(state, selectedModules, stayOnId = "", startMode = "") {
     if (!state) return state;
     const prevId = stayOnId || state.steps?.[state.index]?.id || "";
+    if (startMode) {
+      state.startMode = (state.mode === "initial" && startMode === "join_cluster") ? "join_cluster" : "standalone";
+    }
     const sel = {};
     for (const mod of PROVISION_FORK_MODULES) {
       sel[mod.id] = Boolean(selectedModules && selectedModules[mod.id]);
     }
     state.selectedModules = sel;
-    state.steps = getProvisionSteps(state.mode, sel);
+    state.steps = getProvisionSteps(state.mode, sel, state.startMode || "standalone");
     const keepIdx = prevId ? state.steps.findIndex(s => s.id === prevId) : -1;
     if (keepIdx >= 0) {
       state.index = keepIdx;
@@ -296,7 +359,7 @@
       state.selectedModules[cur.id] = false;
       state.skipped[cur.id] = true;
       const curIdx = state.index;
-      state.steps = getProvisionSteps(state.mode, state.selectedModules);
+      state.steps = getProvisionSteps(state.mode, state.selectedModules, state.startMode || "standalone");
       state.index = Math.min(curIdx, state.steps.length - 1);
     } else if (action === "prev" && state.index > 0) {
       state.index -= 1;
@@ -324,6 +387,7 @@
         return {stepId: mod.id, moduleId: mod.id, autoEnable: true};
       }
     }
+    if (sel.startsWith("#prov-join-")) return {stepId: "join_cluster", moduleId: "", autoEnable: false};
     if (sel.startsWith("#prov-ws-")) return {stepId: "workspace", moduleId: "", autoEnable: false};
     if (sel === "#prov-tier" || sel.startsWith("#prov-admin-") || sel === "#prov-toggle-admin") {
       return {stepId: "node", moduleId: "", autoEnable: false};
@@ -353,6 +417,18 @@
         if (raw("prov-admin-pass").length < 8) {
           fail("prov-admin-pass", "setup.val.adminPassMin");
         }
+      }
+    } else if (stepId === "join_cluster" && isInitial) {
+      const inv = val("prov-join-invite");
+      if (inv) {
+        const parsed = parsePeerInvitePayload(inv);
+        if (!parsed.ok) {
+          fail("prov-join-invite", "setup.val.joinInviteInvalid");
+        }
+      } else {
+        if (!val("prov-join-url")) fail("prov-join-url", "setup.val.joinUrlRequired");
+        if (!val("prov-join-project")) fail("prov-join-project", "setup.val.joinProjectRequired");
+        if (!val("prov-join-token")) fail("prov-join-token", "setup.val.joinTokenRequired");
       }
     } else if (stepId === "workspace") {
       const wsId = val("prov-ws-id");
@@ -398,9 +474,9 @@
     return {valid: errs.length === 0, errors: errs};
   }
 
-  function buildProvisionGuideTourSteps(mode, scope, currentStepId, toggles = {}) {
+  function buildProvisionGuideTourSteps(mode, scope, currentStepId, toggles = {}, startMode = "standalone") {
     const selectedModules = selectedModulesFromToggles(toggles);
-    const steps = getProvisionSteps(mode, selectedModules);
+    const steps = getProvisionSteps(mode, selectedModules, startMode);
     const catalog = {
       agent: [
         {stepId: "agent", selector: '.provision-section[data-section="agent"]', overview: true, msgKey: "setup.tour.agent.overview"},
@@ -413,6 +489,11 @@
         toggles.enableAdmin
           ? {stepId: "node", selector: "#prov-admin-user", msgKey: "setup.tour.node.admin"}
           : {stepId: "node", selector: "#prov-toggle-admin", msgKey: "setup.tour.node.adminToggle"},
+      ],
+      join_cluster: [
+        {stepId: "join_cluster", selector: '.provision-section[data-section="join_cluster"]', overview: true, msgKey: "setup.tour.joinCluster.overview"},
+        {stepId: "join_cluster", selector: "#prov-join-invite", msgKey: "setup.tour.joinCluster.invite"},
+        {stepId: "join_cluster", selector: "#prov-join-url", msgKey: "setup.tour.joinCluster.fields"},
       ],
       workspace: [
         {stepId: "workspace", selector: '.provision-section[data-section="workspace"]', overview: true, msgKey: "setup.tour.workspace.overview"},

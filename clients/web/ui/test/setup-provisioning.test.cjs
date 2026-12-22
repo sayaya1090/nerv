@@ -416,3 +416,63 @@ test('CASE-NERV-353: provisioning wizard persists provisioning_harness and reuse
   const dockJs = read('shell-ui/src/main/webapp/js/50-agent-dock-ui-and-boot.js');
   assert.match(dockJs, /bridge\.mode === "workspace"/, 'syncSetupDockDisplay must tailor welcome text for workspace provisioning reuse');
 });
+
+test('CASE-NERV-363: /setup supports standalone vs join_cluster start mode, invite payload parsing, and non-workspace join flow', () => {
+  const src = read('shell-ui/src/main/webapp/js/25-setup-provisioning.js');
+  const m = src.match(/const PROVISION_FORK_MODULES = \[[\s\S]*?function buildProvisionGuideTourSteps\(mode, scope, currentStepId, toggles = \{\}, startMode = "standalone"\) \{[\s\S]*?\n  \}/);
+  assert.ok(m, 'provisioning helpers with startMode must exist');
+
+  const ctx = vm.createContext({ Buffer });
+  vm.runInContext(`${m[0]}\n__api = { parsePeerInvitePayload, getProvisionSteps, createProvisionWizardState, syncProvisionWizardSteps, validateProvisionStep, buildProvisionGuideTourSteps };`, ctx);
+  const { parsePeerInvitePayload, getProvisionSteps, createProvisionWizardState, syncProvisionWizardSteps, validateProvisionStep, buildProvisionGuideTourSteps } = ctx.__api;
+
+  // 1. Standalone vs Join Cluster step sequences
+  const standaloneSteps = Array.from(getProvisionSteps('initial', { repo: true, connector: true }, 'standalone'), s => s.id);
+  assert.deepEqual(standaloneSteps, ['agent', 'node', 'workspace', 'modules', 'repo', 'connector', 'review']);
+
+  const joinSteps = Array.from(getProvisionSteps('initial', { repo: true, connector: true, seats: true, vault: true }, 'join_cluster'), s => s.id);
+  assert.deepEqual(joinSteps, ['agent', 'node', 'join_cluster', 'modules', 'repo', 'seats', 'review']);
+
+  // 2. Dynamic switching between standalone and join_cluster on node step
+  const st = createProvisionWizardState('initial', { repo: true, seats: true }, 'standalone');
+  syncProvisionWizardSteps(st, { repo: true, seats: true }, 'node', 'join_cluster');
+  assert.equal(st.startMode, 'join_cluster');
+  assert.deepEqual(Array.from(st.steps, s => s.id), ['agent', 'node', 'join_cluster', 'modules', 'repo', 'seats', 'review']);
+
+  // 3. Invite key (nerv-peer-v1:...) and JSON payload parsing
+  const sampleBundle = { v: 1, node_id: 'hub-node', url: 'https://hub.internal:9443', cert_sha256: 'a'.repeat(64), zone: 'secure', project: 'ws-team', pairing_token: 'ptok_abc123' };
+  const b64url = Buffer.from(JSON.stringify(sampleBundle), 'utf8').toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const parsedKey = parsePeerInvitePayload('nerv-peer-v1:' + b64url);
+  assert.equal(parsedKey.ok, true);
+  assert.equal(parsedKey.bundle.url, 'https://hub.internal:9443');
+  assert.equal(parsedKey.bundle.project, 'ws-team');
+  assert.equal(parsedKey.bundle.pairing_token, 'ptok_abc123');
+
+  const parsedJson = parsePeerInvitePayload(JSON.stringify(sampleBundle));
+  assert.equal(parsedJson.ok, true);
+  assert.equal(parsedJson.bundle.node_id, 'hub-node');
+  assert.equal(parsePeerInvitePayload('invalid-string').ok, false);
+
+  // 4. join_cluster step validation
+  assert.equal(validateProvisionStep('join_cluster', {}, {}, true).valid, false);
+  assert.equal(validateProvisionStep('join_cluster', { 'prov-join-invite': 'nerv-peer-v1:' + b64url }, {}, true).valid, true);
+  assert.equal(validateProvisionStep('join_cluster', { 'prov-join-url': 'https://hub.internal:9443', 'prov-join-project': 'ws-team', 'prov-join-token': 'ptok_123' }, {}, true).valid, true);
+
+  // 5. Tour steps & UI wiring & CSS
+  const joinTour = buildProvisionGuideTourSteps('initial', 'step', 'join_cluster', {}, 'join_cluster');
+  assert.equal(joinTour[0].overview, true);
+  assert.equal(joinTour[0].selector, '.provision-section[data-section="join_cluster"]');
+  assert.match(src, /prov-start-mode-join/, 'openProvisioningModal must render Join Cluster start mode card');
+  assert.match(src, /join_peer:\s*\{/, 'collectPlan must attach join_peer payload in join_cluster mode');
+
+  const css = read('shell-ui/src/main/webapp/console.css');
+  assert.match(css, /\.provision-start-mode-grid\s*\{/, 'console.css must style .provision-start-mode-grid');
+
+  // 6. KO/EN i18n symmetry
+  const ko = JSON.parse(read('shell-ui/src/main/i18n/language.ko.json'));
+  const en = JSON.parse(read('shell-ui/src/main/i18n/language.en.json'));
+  assert.deepEqual(Object.keys(ko).sort(), Object.keys(en).sort());
+  for (const k of ['setup.startMode.standalone.title', 'setup.startMode.join.title', 'setup.sec.joinCluster.title', 'setup.field.joinInvite', 'setup.join.publishSeats']) {
+    assert.ok(ko[k] && en[k], `missing symmetric join_cluster i18n key ${k}`);
+  }
+});

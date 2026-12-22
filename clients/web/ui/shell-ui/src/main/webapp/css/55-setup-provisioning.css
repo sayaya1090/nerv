@@ -523,6 +523,83 @@ body.dock-side-right:not(.dock-collapsed) .provision-overlay {
   margin-bottom: 10px;
   flex-wrap: wrap;
 }
+.provision-start-mode-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+}
+.provision-start-mode-label {
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--md-sys-color-on-surface);
+}
+.provision-start-mode-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.provision-start-mode-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 12px 14px;
+  text-align: left;
+  border-radius: 12px;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface-container-low);
+  color: var(--md-sys-color-on-surface);
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease, box-shadow 140ms ease;
+}
+.provision-start-mode-card:hover {
+  border-color: var(--md-sys-color-primary);
+}
+.provision-start-mode-card.is-selected {
+  border-color: var(--md-sys-color-primary);
+  background: color-mix(in srgb, var(--md-sys-color-primary) 9%, var(--md-sys-color-surface));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--md-sys-color-primary) 35%, transparent);
+}
+.provision-start-mode-card strong {
+  font-size: 0.9rem;
+}
+.provision-start-mode-card span {
+  font-size: 0.78rem;
+  line-height: 1.4;
+  color: var(--md-sys-color-on-surface-variant);
+}
+.provision-join-parse-status {
+  margin: 0;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--md-sys-color-on-surface-variant);
+}
+.provision-join-parse-status.is-ok {
+  color: var(--md-sys-color-primary);
+}
+.provision-join-parse-status.is-fail {
+  color: var(--md-sys-color-error);
+}
+.provision-join-checks {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}
+.provision-join-check-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.84rem;
+  color: var(--md-sys-color-on-surface);
+  cursor: pointer;
+}
+@media (max-width: 720px) {
+  .provision-start-mode-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 .provision-modules-summary {
   margin: 0;
   font-size: 0.84rem;

@@ -6,9 +6,11 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -22,6 +24,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/adapter/config"
 	"github.com/sayaya1090/nerv/internal/adapter/delegate"
 	"github.com/sayaya1090/nerv/internal/adapter/engine"
+	"github.com/sayaya1090/nerv/internal/adapter/nodecatalog"
 	"github.com/sayaya1090/nerv/internal/app"
 	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
@@ -686,6 +689,96 @@ type provisionMemberSpec struct {
 	Role    string `json:"role"` // "admin" | "operator" | "viewer"
 }
 
+type provisionJoinPeerSpec struct {
+	InviteKey    string   `json:"invite_key,omitempty"`
+	URL          string   `json:"url,omitempty"`
+	NodeID       string   `json:"node_id,omitempty"`
+	CertSHA256   string   `json:"cert_sha256,omitempty"`
+	Zone         string   `json:"zone,omitempty"`
+	Project      string   `json:"project,omitempty"`
+	PairingToken string   `json:"pairing_token,omitempty"`
+	LocalURL     string   `json:"local_url,omitempty"`
+	SendHandoffs bool     `json:"send_handoffs,omitempty"`
+	PublishSeats []string `json:"publish_seats,omitempty"`
+}
+
+func resolveJoinPeerBundle(jp *provisionJoinPeerSpec) (nodecatalog.PairingInviteBundle, error) {
+	if jp == nil {
+		return nodecatalog.PairingInviteBundle{}, errors.New("join_peer specification is required")
+	}
+	rawKey := strings.TrimSpace(jp.InviteKey)
+	if rawKey != "" {
+		if strings.HasPrefix(rawKey, nodecatalog.InviteKeyPrefix) {
+			return nodecatalog.ParseInviteKey(rawKey)
+		}
+		if strings.HasPrefix(rawKey, "{") {
+			var b nodecatalog.PairingInviteBundle
+			if err := json.Unmarshal([]byte(rawKey), &b); err != nil {
+				return nodecatalog.PairingInviteBundle{}, fmt.Errorf("invalid invite JSON payload: %w", err)
+			}
+			if b.Version == 0 {
+				b.Version = 1
+			}
+			if !b.Zone.Valid() {
+				b.Zone = zone.Secure
+			}
+			if strings.TrimSpace(b.URL) == "" || strings.TrimSpace(b.PairingToken) == "" || strings.TrimSpace(b.Project) == "" {
+				return nodecatalog.PairingInviteBundle{}, errors.New("invite JSON must include url, project, and pairing_token")
+			}
+			if u, err := url.Parse(strings.TrimSpace(b.URL)); err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+				return nodecatalog.PairingInviteBundle{}, errors.New("invalid remote cluster url")
+			}
+			return b, nil
+		}
+		return nodecatalog.PairingInviteBundle{}, fmt.Errorf("invite_key must start with %s or be valid JSON", nodecatalog.InviteKeyPrefix)
+	}
+	remoteURL := strings.TrimSpace(jp.URL)
+	tok := strings.TrimSpace(jp.PairingToken)
+	proj := strings.TrimSpace(jp.Project)
+	if remoteURL == "" || tok == "" || proj == "" {
+		return nodecatalog.PairingInviteBundle{}, errors.New("join_peer requires invite_key or (url, project, pairing_token)")
+	}
+	if u, err := url.Parse(remoteURL); err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+		return nodecatalog.PairingInviteBundle{}, errors.New("invalid remote cluster url")
+	}
+	z := zone.Zone(strings.TrimSpace(jp.Zone))
+	if !z.Valid() {
+		z = zone.Secure
+	}
+	return nodecatalog.PairingInviteBundle{
+		Version:      1,
+		NodeID:       strings.TrimSpace(jp.NodeID),
+		URL:          remoteURL,
+		CertSHA256:   strings.TrimSpace(jp.CertSHA256),
+		Zone:         z,
+		Project:      proj,
+		PairingToken: tok,
+	}, nil
+}
+
+func (s *Server) probeJoinPeerReachability(ctx context.Context, remoteURL string) error {
+	probeCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	target := strings.TrimRight(strings.TrimSpace(remoteURL), "/") + "/api/a2a/card"
+	req, err := http.NewRequestWithContext(probeCtx, http.MethodGet, target, nil)
+	if err != nil {
+		return err
+	}
+	client := s.peerPairClient
+	if client == nil {
+		client = &http.Client{Timeout: 4 * time.Second}
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode >= 500 {
+		return fmt.Errorf("remote peer returned HTTP %d", resp.StatusCode)
+	}
+	return nil
+}
+
 type provisionPlanRequest struct {
 	DryRun              bool                        `json:"dry_run,omitempty"`
 	DeploymentTier      string                      `json:"deployment_tier,omitempty"`
@@ -693,6 +786,7 @@ type provisionPlanRequest struct {
 	ProvisioningModel   string                      `json:"provisioning_model,omitempty"`
 	AdminUsername       string                      `json:"admin_username,omitempty"`
 	AdminPassword       string                      `json:"admin_password,omitempty"`
+	JoinPeer            *provisionJoinPeerSpec      `json:"join_peer,omitempty"`
 	Workspace           provisionWorkspaceSpec      `json:"workspace"`
 	Repos               []webRepoProfile            `json:"repos,omitempty"`
 	Integrations        []config.IntegrationProfile `json:"integrations,omitempty"`
@@ -736,22 +830,70 @@ func (s *Server) executeProvisionPlan(w http.ResponseWriter, r *http.Request, pl
 	s.settingsMu.Lock()
 	defer s.settingsMu.Unlock()
 
+	checks := make([]map[string]any, 0, 8)
+	addCheck := func(id string, ok bool, detail string) {
+		checks = append(checks, map[string]any{"id": id, "ok": ok, "detail": detail})
+	}
+
+	var joinBundle nodecatalog.PairingInviteBundle
+	hasJoinPeer := isInitial && plan.JoinPeer != nil
+	if hasJoinPeer {
+		b, jErr := resolveJoinPeerBundle(plan.JoinPeer)
+		if jErr != nil {
+			addCheck("join_peer:invite", false, jErr.Error())
+			if !plan.DryRun {
+				writeJSONError(w, http.StatusBadRequest, jErr.Error())
+				return
+			}
+		} else if !b.ExpiresAt.IsZero() && time.Now().UTC().After(b.ExpiresAt) {
+			addCheck("join_peer:invite", false, "pairing invite has expired")
+			if !plan.DryRun {
+				writeJSONError(w, http.StatusBadRequest, "pairing invite has expired")
+				return
+			}
+		} else {
+			joinBundle = b
+			addCheck("join_peer:invite", true, fmt.Sprintf("%s (%s / %s)", b.URL, b.Zone, b.Project))
+			if s.nodeCatalog == nil {
+				addCheck("join_peer:catalog", false, "node catalog is not enabled on this node")
+				if !plan.DryRun {
+					writeJSONError(w, http.StatusServiceUnavailable, "node catalog is not enabled on this node")
+					return
+				}
+			} else {
+				addCheck("join_peer:catalog", true, "local mTLS node catalog ready")
+			}
+			if plan.DryRun {
+				if pErr := s.probeJoinPeerReachability(r.Context(), b.URL); pErr != nil {
+					addCheck("join_peer:reachability", false, fmt.Sprintf("remote cluster unreachable: %v", pErr))
+				} else {
+					addCheck("join_peer:reachability", true, fmt.Sprintf("reachable (%s)", b.URL))
+				}
+			}
+		}
+	}
+
 	wsName := strings.TrimSpace(plan.Workspace.Name)
 	wsID := strings.TrimSpace(plan.Workspace.ID)
 	if wsID == "" && wsName != "" {
 		wsID = slugifyID(wsName, "default")
 	}
+	if wsID == "" && hasJoinPeer && strings.TrimSpace(joinBundle.Project) != "" {
+		wsID = strings.TrimSpace(joinBundle.Project)
+		if wsName == "" {
+			wsName = wsID
+		}
+	}
 	if wsName == "" {
 		wsName = wsID
 	}
 	if !workspace.ValidID(wsID) {
-		writeJSONError(w, http.StatusBadRequest, "valid workspace_id is required")
-		return
-	}
-
-	checks := make([]map[string]any, 0, 8)
-	addCheck := func(id string, ok bool, detail string) {
-		checks = append(checks, map[string]any{"id": id, "ok": ok, "detail": detail})
+		if plan.DryRun && hasJoinPeer {
+			addCheck("workspace", false, "valid workspace_id or invite project is required")
+		} else {
+			writeJSONError(w, http.StatusBadRequest, "valid workspace_id is required")
+			return
+		}
 	}
 
 	cfgPath := s.effectiveConfigPath()
@@ -964,13 +1106,15 @@ func (s *Server) executeProvisionPlan(w http.ResponseWriter, r *http.Request, pl
 		nextCfg.Setup.ProvisioningHarness = strings.TrimSpace(seatsToCreate[0].Delegate)
 	}
 
-	nextCfg.Workspaces[wsID] = workspace.Workspace{
-		ID:           wsID,
-		Name:         wsName,
-		Description:  strings.TrimSpace(plan.Workspace.Description),
-		Repositories: wsRepoIDs,
-		Seats:        wsSeatIDs,
-		Connectors:   wsConnNames,
+	if workspace.ValidID(wsID) {
+		nextCfg.Workspaces[wsID] = workspace.Workspace{
+			ID:           wsID,
+			Name:         wsName,
+			Description:  strings.TrimSpace(plan.Workspace.Description),
+			Repositories: wsRepoIDs,
+			Seats:        wsSeatIDs,
+			Connectors:   wsConnNames,
+		}
 	}
 
 	defaultPlanner := ""
@@ -1123,6 +1267,43 @@ func (s *Server) executeProvisionPlan(w http.ResponseWriter, r *http.Request, pl
 		provisionedSeats = append(provisionedSeats, seat)
 	}
 
+	var joinedPeer *nodecatalog.Peer
+	var publishedSeats []string
+	if hasJoinPeer {
+		if s.nodeCatalog == nil {
+			rollbackAll(provisionedSeats)
+			writeJSONError(w, http.StatusServiceUnavailable, "node catalog is not enabled on this node")
+			return
+		}
+		peer, pErr := s.nodeCatalog.PairWithRemote(r.Context(), joinBundle, plan.JoinPeer.LocalURL, plan.JoinPeer.SendHandoffs, s.peerPairClient)
+		if pErr != nil {
+			rollbackAll(provisionedSeats)
+			writeJSONError(w, http.StatusBadGateway, fmt.Sprintf("pair with remote cluster: %v", pErr))
+			return
+		}
+		if len(plan.JoinPeer.PublishSeats) > 0 {
+			pubs := make([]nodecatalog.Publication, 0, len(plan.JoinPeer.PublishSeats))
+			for _, sid := range plan.JoinPeer.PublishSeats {
+				cleanSID := strings.TrimSpace(sid)
+				if cleanSID == "" {
+					continue
+				}
+				pubs = append(pubs, nodecatalog.Publication{
+					Seat:    cleanSID,
+					Role:    cleanSID,
+					Handoff: true,
+				})
+				publishedSeats = append(publishedSeats, cleanSID)
+			}
+			if len(pubs) > 0 {
+				if updated, uErr := s.nodeCatalog.UpdatePeerPublish(peer.ID, nil, pubs); uErr == nil {
+					peer = updated
+				}
+			}
+		}
+		joinedPeer = &peer
+	}
+
 	// Optional member role assignments.
 	if s.users != nil {
 		for _, m := range plan.Members {
@@ -1191,6 +1372,10 @@ func (s *Server) executeProvisionPlan(w http.ResponseWriter, r *http.Request, pl
 	}
 	if isInitial {
 		resp["session_token"] = s.secureToken
+	}
+	if joinedPeer != nil {
+		resp["joined_peer"] = joinedPeer
+		resp["published_seats"] = publishedSeats
 	}
 	writeNoStoreJSON(w, http.StatusOK, resp)
 }
