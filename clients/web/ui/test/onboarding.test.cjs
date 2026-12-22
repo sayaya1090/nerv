@@ -86,3 +86,60 @@ test('CASE-NERV-339: KO/EN i18n keys for onboarding are symmetric', () => {
     assert.ok(ko[key] && en[key], `missing symmetric onboarding i18n key ${key}`);
   }
 });
+
+test('CASE-NERV-351: syncOnboardingLayout hides #rail on /onboarding and /setup and restores it on console views', () => {
+  const core = read('shell-ui/src/main/webapp/js/00-core-routing-api.js');
+  const m = core.match(/function syncOnboardingLayout\(rawPath = appPath\(\)\)\s*\{[\s\S]*?\n  \}/);
+  assert.ok(m, 'syncOnboardingLayout must exist in 00-core-routing-api.js');
+
+  const classes = new Set();
+  let railClosed = 0;
+  let overlay = null;
+  const ctx = vm.createContext({
+    appPath: () => '/cases',
+    $: (id) => (id === 'nerv-provision-overlay' ? overlay : null),
+    document: {
+      body: {
+        classList: {
+          toggle(cls, force) {
+            if (force) classes.add(cls);
+            else classes.delete(cls);
+          },
+        },
+      },
+    },
+    window: {
+      __nervRail: {
+        close() {
+          railClosed++;
+        },
+      },
+    },
+  });
+  vm.runInContext(`${m[0]}\n__fn = syncOnboardingLayout;`, ctx);
+  const sync = ctx.__fn;
+
+  assert.equal(sync('/onboarding'), true);
+  assert.equal(classes.has('is-onboarding-view'), true);
+  assert.equal(railClosed, 1);
+
+  assert.equal(sync('/cases'), false);
+  assert.equal(classes.has('is-onboarding-view'), false);
+
+  assert.equal(sync('/setup'), true);
+  assert.equal(classes.has('is-onboarding-view'), true);
+  assert.equal(railClosed, 2);
+
+  overlay = { dataset: { mode: 'workspace' } };
+  assert.equal(sync('/workspaces/new'), false);
+  assert.equal(classes.has('is-onboarding-view'), false);
+
+  overlay = { dataset: { mode: 'initial' } };
+  assert.equal(sync('/'), true);
+  assert.equal(classes.has('is-onboarding-view'), true);
+
+  const shellCss = read('shell-ui/src/main/webapp/css/00-base-and-shell.css');
+  assert.match(shellCss, /body\.is-onboarding-view\s*\{[^}]*--nerv-rail-w:\s*0px;[^}]*--nerv-rail-now:\s*0px;/s, 'onboarding view must zero rail width variables');
+  assert.match(shellCss, /body\.is-onboarding-view #rail,\s*body\.is-onboarding-view #scrim\s*\{[^}]*display:\s*none !important;/s, 'onboarding view must hide #rail and #scrim');
+  assert.match(shellCss, /body\.is-onboarding-view #workspace\s*\{[^}]*padding-left:\s*0;/s, 'onboarding view must remove #workspace left rail padding');
+});
