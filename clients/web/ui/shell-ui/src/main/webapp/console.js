@@ -19,11 +19,12 @@
   };
   const sections = {
     projects:"PROJECTS", inbox:"DECISIONS", cases:"CASES", seats:"AGENTS", releases:"RELEASES",
-    agents:"RUNTIMES", hub:"ARTIFACTS", cost:"TELEMETRY", settings:"SETTINGS"
+    agents:"RUNTIMES", hub:"ARTIFACTS", cost:"TELEMETRY", settings:"SETTINGS", onboarding:"ONBOARDING"
   };
   const modules = new Map();
   const loading = new Map();
   let token = "", zone = "", manager = false, menus = [], epoch = 0, page = 0;
+  let onboardingStatus = null;
   let openUserManagement;
   let workspaceID = "", workspaceRole = "";
   let externalLogin = false, canOperate = false, canSwitchZone = false;
@@ -75,6 +76,11 @@
     ]
   };
   MENU_ICONS.projects = MENU_ICONS.cases;
+  MENU_ICONS.onboarding = [
+    "0 0 512 512",
+    "M256 48a208 208 0 1 0 0 416 208 208 0 1 0 0-416zm0 464A256 256 0 1 1 256 0a256 256 0 1 1 0 512zM216 336l24 0 0-64-24 0 0-48 72 0 0 112 24 0 0 48-96 0 0-48zm40-208a32 32 0 1 1 0 64 32 32 0 1 1 0-64z",
+    "M256 512A256 256 0 1 0 256 0a256 256 0 1 0 0 512zM216 336l24 0 0-64-24 0 0-48 72 0 0 112 24 0 0 48-96 0 0-48zm40-208a32 32 0 1 1 0 64 32 32 0 1 1 0-64z"
+  ];
 
   const CONFIRM_ICONS = {
     decision: ["0 0 512 512", "M267.6 4.5l207.5 80.5 19.2 7.4 1.2 20.5c2.9 50-4.9 126.3-37.3 200.9-32.7 75.2-91.1 150-189.4 192.6l-12.7 5.5-12.7-5.5C144.9 463.9 86.6 389.2 53.9 313.9 21.5 239.3 13.7 162.9 16.6 113L17.8 92.5 37 85 244.5 4.5 256 0 267.6 4.5zm45.8 165.3L227.8 287.6c-19.3-20-33.7-34.9-43.2-44.7l-34.5 33.3c6.2 6.4 27.2 28.1 63.1 65.2l19.8 20.6 16.8-23.1 102.4-140.8 14.1-19.4-38.8-28.2-14.1 19.4z"],
@@ -769,9 +775,23 @@
     if (err.status === 401) endSession(t("shell.session.expired_retry","세션이 만료됐습니다. 토큰을 다시 입력하세요."));
     else showNotice(err.message, true, true);
   }
+  const ONBOARDING_DISMISS_KEY = "nerv.onboarding.dismissed";
+  function isOnboardingDismissed() {
+    try { return localStorage.getItem(ONBOARDING_DISMISS_KEY) === "1"; } catch { return false; }
+  }
+  function setOnboardingDismissed(dismissed) {
+    try {
+      if (dismissed) localStorage.setItem(ONBOARDING_DISMISS_KEY, "1");
+      else localStorage.removeItem(ONBOARDING_DISMISS_KEY);
+    } catch { /* ignore storage errors */ }
+  }
+  function shouldRedirectToOnboarding(menuData, dismissed) {
+    return Boolean(menuData?.onboarding?.needs_onboarding) && !dismissed;
+  }
   function menuPath() {
     const path = appPath();
     if (path === "/settings") return {id: "settings", title: t("menu.settings", "설정 및 환경 진단"), path: "/settings"};
+    if (path === "/onboarding") return {id: "onboarding", title: t("menu.onboarding", "시작하기 · 온보딩"), path: "/onboarding"};
     return menus.find(m => m.path === path ||
       (m.id === "cases" && path.startsWith("/cases/")) ||
       (m.id === "seats" && path.startsWith("/seats/")) ||
@@ -1245,6 +1265,33 @@
       }
       secEl.append(document.createTextNode(sections[menu.id]));
     }
+    if (menu.id === "onboarding") {
+      hideProgress();
+      runPageCleanups();
+      mountedOutput = undefined;
+      mountedReleases = undefined;
+      if (typeof renderOnboardingView === "function") {
+        await renderOnboardingView($("nerv-view"), onboardingStatus, {
+          zone,
+          manager,
+          canOperate,
+          workspaceRole,
+          menus,
+          dismissed: isOnboardingDismissed(),
+          onDismiss: () => {
+            setOnboardingDismissed(true);
+            go(menus[0]?.path || "/cases");
+          },
+          onReopenEnable: () => setOnboardingDismissed(false),
+          onNavigate: (p) => go(p),
+        });
+      }
+      mountedRoute = JSON.stringify([zone, lang, "onboarding", ""]);
+      lastMenuId = "onboarding";
+      lastDetail = "";
+      navInFlight = false;
+      return;
+    }
     if (!silent) {
       showNotice("");
       scheduleProgress();
@@ -1428,6 +1475,7 @@
       }
     }
     document.documentElement.setAttribute("data-zone", zone || "");
+    onboardingStatus = data?.onboarding || null;
     menus=(data.menus || []).filter(m => Object.hasOwn(endpoints,m.id) && m.path === "/"+m.id);
     if ($("zone").value !== zone) $("zone").value=zone;
     manager = Boolean(data.can_manage);
@@ -1621,8 +1669,14 @@
       if (current!==epoch) return;
       applyMenu(data); refreshDockSeats(); $("refresh").disabled=false;
       const entryPath = appPath();
-      if (entryPath==="/" || (selected && !menuPath()) || (entryPath==="/inbox" && !menus.some(m=>m.id==="inbox")))
+      if (entryPath==="/") {
+        const defaultTarget = shouldRedirectToOnboarding(data, isOnboardingDismissed())
+          ? "/onboarding"
+          : (menus[0]?.path || "/");
+        history.replaceState(null,"",buildAppURL(defaultTarget));
+      } else if ((selected && !menuPath()) || (entryPath==="/inbox" && !menus.some(m=>m.id==="inbox"))) {
         history.replaceState(null,"",buildAppURL(menus[0]?.path || "/"));
+      }
       $("login").hidden=true; $("workspace").hidden=false;
       syncAgentDockVisibility();
       streamState(false); render(); startStream(current, data.zone);
@@ -4032,6 +4086,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         edit.onchange=populate;
         populate();
         if (!$("open-workspace-provision-btn") && $("workspace-form")) {
+          const quickBar = document.createElement("div");
+          quickBar.className = "form-actions settings-provision-bar";
           const provBtn = document.createElement("md-filled-tonal-button");
           provBtn.id = "open-workspace-provision-btn";
           provBtn.type = "button";
@@ -4039,7 +4095,15 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           provBtn.onclick = () => {
             go("/workspaces/new");
           };
-          $("workspace-form").parentElement?.insertBefore(provBtn, $("workspace-form"));
+          const onboardBtn = document.createElement("md-outlined-button");
+          onboardBtn.id = "open-onboarding-btn";
+          onboardBtn.type = "button";
+          onboardBtn.textContent = t("onboarding.reopenBtn", "시스템 소개 · 온보딩 보기");
+          onboardBtn.onclick = () => {
+            go("/onboarding");
+          };
+          quickBar.append(provBtn, onboardBtn);
+          $("workspace-form").parentElement?.insertBefore(quickBar, $("workspace-form"));
         }
         $("workspace-form").onsubmit=async event=>{
           event.preventDefault();
@@ -5560,6 +5624,264 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       loadDiscovery();
     }
     return overlay;
+  }
+
+  // --- First-Provisioning System Overview & Onboarding View (/onboarding, CASE-NERV-339) ---
+  function buildOnboardingChecklist(status = {}, opts = {}) {
+    const st = status || {};
+    const reposCount = Number(st.repos_count || 0);
+    const seatsCount = Number(st.seats_count || 0);
+    const connsCount = Number(st.connectors_count || 0);
+    const wsCount = Number(st.workspaces_count || 0);
+    const doctorOk = opts.doctorOk === true;
+    const doctorChecked = typeof opts.doctorOk === "boolean";
+    return [
+      {
+        id: "doctor",
+        required: true,
+        done: doctorChecked ? doctorOk : (reposCount > 0 && seatsCount > 0),
+        titleKey: "onboarding.check.doctor.title",
+        descKey: "onboarding.check.doctor.desc",
+        actionKey: "onboarding.check.doctor.action",
+        path: "/settings",
+      },
+      {
+        id: "repos",
+        required: true,
+        done: reposCount > 0,
+        count: reposCount,
+        titleKey: "onboarding.check.repos.title",
+        descKey: "onboarding.check.repos.desc",
+        actionKey: "onboarding.check.repos.action",
+        path: "/settings",
+      },
+      {
+        id: "seats",
+        required: true,
+        done: seatsCount > 0,
+        count: seatsCount,
+        titleKey: "onboarding.check.seats.title",
+        descKey: "onboarding.check.seats.desc",
+        actionKey: "onboarding.check.seats.action",
+        path: "/seats",
+      },
+      {
+        id: "workspace_connectors",
+        required: false,
+        done: wsCount > 0 || connsCount > 0,
+        count: wsCount + connsCount,
+        titleKey: "onboarding.check.wsConn.title",
+        descKey: "onboarding.check.wsConn.desc",
+        actionKey: "onboarding.check.wsConn.action",
+        path: "/workspaces/new",
+      },
+    ];
+  }
+
+  async function renderOnboardingView(container, initialStatus, opts = {}) {
+    if (!container) return;
+    const canAdmin = Boolean(opts.manager && opts.zone === "secure");
+    let liveStatus = {...(initialStatus || {})};
+    let doctorOk;
+
+    if (canAdmin) {
+      try {
+        const settingsData = await request("/api/settings?zone=secure");
+        if (settingsData && typeof settingsData === "object") {
+          const reposMap = settingsData.repos || settingsData.config?.repos || {};
+          const connsMap = settingsData.integrations || settingsData.config?.integrations || {};
+          const wsMap = settingsData.workspaces || settingsData.config?.workspaces || {};
+          if (Object.keys(reposMap).length > Number(liveStatus.repos_count || 0)) {
+            liveStatus.repos_count = Object.keys(reposMap).length;
+          }
+          if (Object.keys(connsMap).length > Number(liveStatus.connectors_count || 0)) {
+            liveStatus.connectors_count = Object.keys(connsMap).length;
+          }
+          if (Object.keys(wsMap).length > Number(liveStatus.workspaces_count || 0)) {
+            liveStatus.workspaces_count = Object.keys(wsMap).length;
+          }
+          const checks = settingsData.doctor?.checks || settingsData.checks;
+          if (Array.isArray(checks) && checks.length > 0) {
+            doctorOk = checks.every(c => c.ok !== false && c.status !== "fail" && c.status !== "error");
+          }
+        }
+      } catch { /* graceful fallback to /api/menus onboarding status */ }
+    }
+
+    const checklist = buildOnboardingChecklist(liveStatus, {doctorOk});
+    const requiredItems = checklist.filter(i => i.required);
+    const doneRequired = requiredItems.filter(i => i.done).length;
+    const allReady = doneRequired === requiredItems.length;
+
+    container.replaceChildren();
+    const pageEl = document.createElement("div");
+    pageEl.id = "onboarding-page";
+    pageEl.className = "onboarding-page";
+
+    // 1. Hero Section
+    const hero = document.createElement("section");
+    hero.className = "onboarding-hero";
+    const heroTop = document.createElement("div");
+    heroTop.className = "onboarding-hero-copy";
+    const badge = document.createElement("span");
+    badge.className = `onboarding-status-badge ${allReady ? "is-ready" : "is-pending"}`;
+    badge.textContent = allReady
+      ? t("onboarding.badge.ready", "초기 설정 완료")
+      : t("onboarding.badge.pending", "초기 프로비저닝 안내");
+    const h2 = document.createElement("h2");
+    h2.textContent = t("onboarding.hero.title", "NERV 운영 콘솔에 오신 것을 환영합니다");
+    const lead = document.createElement("p");
+    lead.className = "onboarding-lead";
+    lead.textContent = t("onboarding.hero.lead", "NERV는 격리된 작업트리와 운영자 승인 관문을 중심으로 코딩 에이전트 팀이 이슈 분석부터 PR 생성, 릴리즈 검증까지 안전하게 협업하도록 제어하는 에이전트 오케스트레이션 콘솔입니다.");
+    heroTop.append(badge, h2, lead);
+
+    const heroActions = document.createElement("div");
+    heroActions.className = "onboarding-hero-actions";
+    const defaultTarget = (opts.menus && opts.menus[0]?.path) || "/cases";
+    if (canAdmin) {
+      const wizardBtn = document.createElement("md-filled-button");
+      wizardBtn.id = "onboarding-start-provision-btn";
+      wizardBtn.type = "button";
+      wizardBtn.textContent = t("onboarding.action.openWizard", "대화형 워크스페이스 프로비저닝");
+      wizardBtn.onclick = () => opts.onNavigate?.("/workspaces/new");
+      heroActions.append(wizardBtn);
+    }
+    const enterBtn = document.createElement("md-outlined-button");
+    enterBtn.id = "onboarding-dismiss-btn";
+    enterBtn.type = "button";
+    enterBtn.textContent = allReady
+      ? t("onboarding.action.enterConsole", "운영 콘솔 시작하기")
+      : t("onboarding.action.skip", "건너뛰고 콘솔로 이동");
+    enterBtn.onclick = () => opts.onDismiss?.();
+    heroActions.append(enterBtn);
+    hero.append(heroTop, heroActions);
+    pageEl.append(hero);
+
+    // 2. Core Workflow Overview (5 pillars)
+    const wfSec = document.createElement("section");
+    wfSec.className = "onboarding-section";
+    const wfHead = document.createElement("h3");
+    wfHead.textContent = t("onboarding.workflow.title", "NERV 핵심 운영 워크플로우");
+    const wfGrid = document.createElement("div");
+    wfGrid.className = "onboarding-workflow-grid";
+    const wfSteps = [
+      {num: "1", titleKey: "onboarding.workflow.s1.title", descKey: "onboarding.workflow.s1.desc"},
+      {num: "2", titleKey: "onboarding.workflow.s2.title", descKey: "onboarding.workflow.s2.desc"},
+      {num: "3", titleKey: "onboarding.workflow.s3.title", descKey: "onboarding.workflow.s3.desc"},
+      {num: "4", titleKey: "onboarding.workflow.s4.title", descKey: "onboarding.workflow.s4.desc"},
+      {num: "5", titleKey: "onboarding.workflow.s5.title", descKey: "onboarding.workflow.s5.desc"},
+    ];
+    for (const s of wfSteps) {
+      const card = document.createElement("article");
+      card.className = "onboarding-workflow-card";
+      const n = document.createElement("span");
+      n.className = "onboarding-wf-num";
+      n.textContent = s.num;
+      const st = document.createElement("h4");
+      st.textContent = t(s.titleKey, s.titleKey);
+      const sd = document.createElement("p");
+      sd.textContent = t(s.descKey, s.descKey);
+      card.append(n, st, sd);
+      wfGrid.append(card);
+    }
+    wfSec.append(wfHead, wfGrid);
+    pageEl.append(wfSec);
+
+    // 3. Security Zones & Operator Approval Boundary
+    const zoneSec = document.createElement("section");
+    zoneSec.className = "onboarding-section";
+    const zoneHead = document.createElement("h3");
+    zoneHead.textContent = t("onboarding.zones.title", "보안 구역과 운영자 승인 경계");
+    const zoneGrid = document.createElement("div");
+    zoneGrid.className = "onboarding-zone-grid";
+    for (const zItem of [
+      {id: "secure", badge: "SECURE", titleKey: "onboarding.zones.secure.title", descKey: "onboarding.zones.secure.desc"},
+      {id: "open", badge: "OPEN", titleKey: "onboarding.zones.open.title", descKey: "onboarding.zones.open.desc"},
+    ]) {
+      const card = document.createElement("article");
+      card.className = `onboarding-zone-card is-${zItem.id}`;
+      const zb = document.createElement("span");
+      zb.className = "onboarding-zone-tag";
+      zb.textContent = zItem.badge;
+      const zt = document.createElement("h4");
+      zt.textContent = t(zItem.titleKey, zItem.titleKey);
+      const zd = document.createElement("p");
+      zd.textContent = t(zItem.descKey, zItem.descKey);
+      card.append(zb, zt, zd);
+      zoneGrid.append(card);
+    }
+    zoneSec.append(zoneHead, zoneGrid);
+    pageEl.append(zoneSec);
+
+    // 4. Live Setup Checklist (Admin interactive vs Read-Only summary)
+    const checkSec = document.createElement("section");
+    checkSec.id = "onboarding-checklist-section";
+    checkSec.className = "onboarding-section";
+    const checkHeadRow = document.createElement("div");
+    checkHeadRow.className = "onboarding-check-head";
+    const checkHead = document.createElement("h3");
+    checkHead.textContent = t("onboarding.check.title", "단계별 초기 셋업 체크리스트");
+    const checkProg = document.createElement("span");
+    checkProg.className = "onboarding-check-progress";
+    checkProg.textContent = t("onboarding.check.progress", "필수 항목 {done} / {total} 완료", {done: doneRequired, total: requiredItems.length});
+    checkHeadRow.append(checkHead, checkProg);
+    checkSec.append(checkHeadRow);
+
+    if (!canAdmin) {
+      const roNote = document.createElement("p");
+      roNote.className = "onboarding-readonly-note";
+      roNote.textContent = t("onboarding.readonlyNote", "현재 열람 전용(open/viewer) 세션입니다. 노드 및 저장소 초기 구성은 보안 구역(secure) 관리자 세션에서 수행할 수 있습니다.");
+      checkSec.append(roNote);
+    }
+
+    const listEl = document.createElement("div");
+    listEl.className = "onboarding-checklist";
+    for (const item of checklist) {
+      const row = document.createElement("div");
+      row.className = `onboarding-check-item ${item.done ? "is-done" : "is-todo"}`;
+      row.dataset.checkId = item.id;
+
+      const icon = document.createElement("span");
+      icon.className = "onboarding-check-mark";
+      icon.textContent = item.done ? "✓" : "○";
+
+      const info = document.createElement("div");
+      info.className = "onboarding-check-info";
+      const titleLine = document.createElement("div");
+      titleLine.className = "onboarding-check-title-line";
+      const itTitle = document.createElement("strong");
+      itTitle.textContent = t(item.titleKey, item.titleKey);
+      titleLine.append(itTitle);
+      if (!item.required) {
+        const opt = document.createElement("span");
+        opt.className = "provision-optional-badge";
+        opt.textContent = t("onboarding.optionalTag", "선택");
+        titleLine.append(opt);
+      }
+      const itDesc = document.createElement("p");
+      itDesc.textContent = t(item.descKey, item.descKey);
+      info.append(titleLine, itDesc);
+
+      row.append(icon, info);
+      if (canAdmin) {
+        const actBtn = document.createElement("md-outlined-button");
+        actBtn.type = "button";
+        actBtn.className = "onboarding-check-action";
+        actBtn.textContent = t(item.actionKey, item.actionKey);
+        actBtn.onclick = () => opts.onNavigate?.(item.path);
+        row.append(actBtn);
+      }
+      listEl.append(row);
+    }
+    checkSec.append(listEl);
+
+    const footNote = document.createElement("p");
+    footNote.className = "onboarding-foot-note";
+    footNote.textContent = t("onboarding.footNote", "초기 설정을 마친 뒤에도 언제든지 /onboarding 경로로 직접 방문하거나 팀원에게 공유할 수 있습니다.");
+    checkSec.append(footNote);
+    pageEl.append(checkSec);
+
+    container.append(pageEl);
   }
   let dockSeatId = "";
   let pendingDockSeatTarget = "";
