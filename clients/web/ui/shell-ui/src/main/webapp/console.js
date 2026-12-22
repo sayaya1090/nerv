@@ -4355,28 +4355,36 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const steps = getProvisionSteps(mode);
     const catalog = {
       agent: [
+        {stepId: "agent", selector: '.provision-section[data-section="agent"]', overview: true, msgKey: "setup.tour.agent.overview"},
         {stepId: "agent", selector: "#prov-bootstrap-harness", msgKey: "setup.tour.agent.harness"},
         {stepId: "agent", selector: "#provision-harness-badges", msgKey: "setup.tour.agent.detected"},
       ],
       node: [
+        {stepId: "node", selector: '.provision-section[data-section="node"]', overview: true, msgKey: "setup.tour.node.overview"},
         {stepId: "node", selector: "#prov-tier", msgKey: "setup.tour.node.tier"},
         toggles.enableAdmin
           ? {stepId: "node", selector: "#prov-admin-user", msgKey: "setup.tour.node.admin"}
           : {stepId: "node", selector: "#prov-toggle-admin", msgKey: "setup.tour.node.adminToggle"},
       ],
       repo: [
+        {stepId: "repo", selector: '.provision-section[data-section="repo"]', overview: true, msgKey: "setup.tour.repo.overview"},
         {stepId: "repo", selector: "#prov-ws-id", msgKey: "setup.tour.repo.ws"},
+        {stepId: "repo", selector: "#prov-ws-name", msgKey: "setup.tour.repo.wsName"},
         toggles.enableRepo !== false
           ? {stepId: "repo", selector: "#prov-repo-path", msgKey: "setup.tour.repo.path"}
           : {stepId: "repo", selector: "#prov-toggle-repo", msgKey: "setup.tour.repo.toggle"},
       ],
-      connector: toggles.enableConnector
-        ? [
-            {stepId: "connector", selector: "#prov-conn-repo", msgKey: "setup.tour.connector.repo"},
-            {stepId: "connector", selector: "#prov-conn-auth", msgKey: "setup.tour.connector.auth"},
-          ]
-        : [{stepId: "connector", selector: "#prov-toggle-connector", msgKey: "setup.tour.connector.toggle"}],
+      connector: [
+        {stepId: "connector", selector: '.provision-section[data-section="connector"]', overview: true, msgKey: "setup.tour.connector.overview"},
+        ...(toggles.enableConnector
+          ? [
+              {stepId: "connector", selector: "#prov-conn-repo", msgKey: "setup.tour.connector.repo"},
+              {stepId: "connector", selector: "#prov-conn-auth", msgKey: "setup.tour.connector.auth"},
+            ]
+          : [{stepId: "connector", selector: "#prov-toggle-connector", msgKey: "setup.tour.connector.toggle"}]),
+      ],
       endpoint: [
+        {stepId: "endpoint", selector: '.provision-section[data-section="endpoint"]', overview: true, msgKey: "setup.tour.endpoint.overview"},
         toggles.enableEndpoint
           ? {stepId: "endpoint", selector: "#prov-ep-url", msgKey: "setup.tour.endpoint.url"}
           : {stepId: "endpoint", selector: "#prov-toggle-endpoint", msgKey: "setup.tour.endpoint.toggle"},
@@ -4384,16 +4392,23 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           ? {stepId: "endpoint", selector: "#prov-vault-path", msgKey: "setup.tour.endpoint.vault"}
           : {stepId: "endpoint", selector: "#prov-toggle-vault", msgKey: "setup.tour.endpoint.vaultToggle"},
       ],
-      seats: toggles.enableSeat
-        ? [
-            {stepId: "seats", selector: "#prov-seat-delegate", msgKey: "setup.tour.seats.delegate"},
-            {stepId: "seats", selector: "#prov-seat-inst", msgKey: "setup.tour.seats.inst"},
-          ]
-        : [{stepId: "seats", selector: "#prov-toggle-seat", msgKey: "setup.tour.seats.toggle"}],
-      stages: toggles.enableStages
-        ? [{stepId: "stages", selector: "#prov-stage-staging", msgKey: "setup.tour.stages.pipeline"}]
-        : [{stepId: "stages", selector: "#prov-toggle-stages", msgKey: "setup.tour.stages.toggle"}],
+      seats: [
+        {stepId: "seats", selector: '.provision-section[data-section="seats"]', overview: true, msgKey: "setup.tour.seats.overview"},
+        ...(toggles.enableSeat
+          ? [
+              {stepId: "seats", selector: "#prov-seat-delegate", msgKey: "setup.tour.seats.delegate"},
+              {stepId: "seats", selector: "#prov-seat-inst", msgKey: "setup.tour.seats.inst"},
+            ]
+          : [{stepId: "seats", selector: "#prov-toggle-seat", msgKey: "setup.tour.seats.toggle"}]),
+      ],
+      stages: [
+        {stepId: "stages", selector: '.provision-section[data-section="stages"]', overview: true, msgKey: "setup.tour.stages.overview"},
+        ...(toggles.enableStages
+          ? [{stepId: "stages", selector: "#prov-stage-staging", msgKey: "setup.tour.stages.pipeline"}]
+          : [{stepId: "stages", selector: "#prov-toggle-stages", msgKey: "setup.tour.stages.toggle"}]),
+      ],
       review: [
+        {stepId: "review", selector: '.provision-section[data-section="review"]', overview: true, msgKey: "setup.tour.review.overview"},
         {stepId: "review", selector: "#provision-review-summary", msgKey: "setup.tour.review.summary"},
         {stepId: "review", selector: "#provision-dry-run-btn", msgKey: "setup.tour.review.apply"},
       ],
@@ -4405,7 +4420,14 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const startIdx = (currentStepId && currentStepId !== "review")
       ? Math.max(0, steps.findIndex(s => s.id === currentStepId))
       : 0;
-    const out = [];
+    const out = [
+      {
+        stepId: steps[startIdx]?.id || steps[0]?.id || "repo",
+        selector: ".provision-shell",
+        overview: true,
+        msgKey: mode === "initial" ? "setup.tour.all.overviewInitial" : "setup.tour.all.overviewWorkspace",
+      },
+    ];
     for (let i = startIdx; i < steps.length; i++) {
       const items = catalog[steps[i].id] || [];
       for (const item of items) out.push(item);
@@ -5422,6 +5444,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           if (!el) continue;
           const outcome = await showGuideOverlay(el, {
             style: "spotlight",
+            overview: Boolean(item.overview),
             stepIndex: i + 1,
             stepTotal: items.length,
             message: t(item.msgKey, item.msgKey),
@@ -6688,7 +6711,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       root.append(hole);
 
       const card = document.createElement("div");
-      card.className = "guide-coachmark";
+      card.className = opts.overview ? "guide-coachmark is-overview" : "guide-coachmark";
       if (isSeq) {
         const stepBadge = document.createElement("div");
         stepBadge.className = "guide-coachmark-step";
@@ -6753,19 +6776,29 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         const margin = 12;
         const gap = 12;
         const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), Math.max(lo, hi));
-        const cardW = Math.min(340, vw - margin * 2);
+        const maxCardW = opts.overview ? 400 : 340;
+        const cardW = Math.min(maxCardW, vw - margin * 2);
         card.style.width = `${cardW}px`;
+        card.style.maxHeight = `${Math.max(180, vh - margin * 2)}px`;
         card.style.transform = "none";
-        const cardH = Math.min(card.offsetHeight || 160, vh - margin * 2);
+        const cardH = Math.min(card.offsetHeight || 180, vh - margin * 2);
 
-        const fitsBottom = r.bottom + gap + cardH <= vh - margin;
-        const fitsTop = r.top - gap - cardH >= margin;
-        const fitsRight = r.right + gap + cardW <= vw - margin;
-        const fitsLeft = r.left - gap - cardW >= margin;
+        const spansViewport = Boolean(opts.overview) || (r.width > vw * 0.65 && r.height > vh * 0.55);
+        const fitsBottom = !spansViewport && r.bottom + gap + cardH <= vh - margin;
+        const fitsTop = !spansViewport && r.top - gap - cardH >= margin;
+        const fitsRight = !spansViewport && r.right + gap + cardW <= vw - margin;
+        const fitsLeft = !spansViewport && r.left - gap - cardW >= margin;
 
         let cardLeft = clamp(r.left, margin, vw - cardW - margin);
         let cardTop;
-        if (opts.position === "top" && fitsTop) {
+        if (spansViewport) {
+          // Full-section overview or tall container: pin safely inside the visible viewport
+          // (centered top-safe on mobile, top-right inside target on desktop).
+          cardLeft = vw <= 640
+            ? clamp((vw - cardW) / 2, margin, vw - cardW - margin)
+            : clamp(Math.min(r.right, vw) - cardW - gap, margin, vw - cardW - margin);
+          cardTop = clamp(Math.max(r.top, margin) + gap, margin, vh - cardH - margin);
+        } else if (opts.position === "top" && fitsTop) {
           cardTop = r.top - gap - cardH;
         } else if (opts.position === "bottom" && fitsBottom) {
           cardTop = r.bottom + gap;
@@ -6780,8 +6813,6 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           cardLeft = r.left - gap - cardW;
           cardTop = clamp(Math.max(r.top, margin), margin, vh - cardH - margin);
         } else {
-          // Target spans most of the viewport (e.g., tall stage editor card):
-          // pin the coachmark cleanly inside the visible top-right corner of the target.
           cardLeft = clamp(Math.min(r.right, vw) - cardW - gap, margin, vw - cardW - margin);
           cardTop = clamp(Math.max(r.top, 0) + gap, margin, vh - cardH - margin);
         }
@@ -7465,6 +7496,93 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const el = resolveGuideTarget("", targetId);
     if (!el) return;
     showGuideOverlay(el, {style: "pulse"});
+  }
+
+  // --- Shell-Wide Screen Help (?) Tour (CASE-NERV-343) ---
+  function buildScreenHelpTourSteps(sectionId) {
+    const id = String(sectionId || "cases").trim().toLowerCase();
+    const catalog = {
+      inbox: [
+        {selector: "#nerv-view", overview: true, msgKey: "shell.help.inbox.overview"},
+        {selector: "#zone", msgKey: "shell.help.common.zone"},
+        {selector: "#nerv-view .inbox-list, #nerv-view .flow-panel, #nerv-view section", msgKey: "shell.help.inbox.cards"},
+      ],
+      cases: [
+        {selector: "#nerv-view", overview: true, msgKey: "shell.help.cases.overview"},
+        {selector: "#new-case-title, #nerv-view form, #nerv-view .flow-panel", msgKey: "shell.help.cases.create"},
+        {selector: "#agent-dock", msgKey: "shell.help.common.dock"},
+      ],
+      releases: [
+        {selector: "#nerv-view", overview: true, msgKey: "shell.help.releases.overview"},
+        {selector: "#nerv-view .rel-tabs, #nerv-view .flow-panel, #nerv-view section", msgKey: "shell.help.releases.pipeline"},
+        {selector: "#refresh", msgKey: "shell.help.common.refresh"},
+      ],
+      hub: [
+        {selector: "#nerv-view", overview: true, msgKey: "shell.help.hub.overview"},
+        {selector: "#zone", msgKey: "shell.help.common.zone"},
+        {selector: "#nerv-view .flow-panel, #nerv-view section", msgKey: "shell.help.hub.artifacts"},
+      ],
+      seats: [
+        {selector: "#nerv-view", overview: true, msgKey: "shell.help.seats.overview"},
+        {selector: "#nerv-view .seat-card, #nerv-view .flow-panel, #nerv-view section", msgKey: "shell.help.seats.config"},
+        {selector: "#agent-dock", msgKey: "shell.help.common.dock"},
+      ],
+      agents: [
+        {selector: "#nerv-view", overview: true, msgKey: "shell.help.agents.overview"},
+        {selector: "#stream", msgKey: "shell.help.agents.stream"},
+        {selector: "#nerv-view .flow-panel, #nerv-view section", msgKey: "shell.help.agents.runtimes"},
+      ],
+      cost: [
+        {selector: "#nerv-view", overview: true, msgKey: "shell.help.cost.overview"},
+        {selector: "#nerv-view .flow-panel, #nerv-view section", msgKey: "shell.help.cost.metrics"},
+      ],
+      settings: [
+        {selector: "#nerv-view", overview: true, msgKey: "shell.help.settings.overview"},
+        {selector: "#open-workspace-provision-btn, #workspace-form, #nerv-view .workspace-config-panel", msgKey: "shell.help.settings.workspaces"},
+        {selector: "#nerv-view .flow-panel, #nerv-view section", msgKey: "shell.help.settings.runtime"},
+      ],
+      projects: [
+        {selector: "#nerv-view", overview: true, msgKey: "shell.help.projects.overview"},
+        {selector: "#nerv-view .flow-panel, #nerv-view section", msgKey: "shell.help.projects.stages"},
+      ],
+    };
+    return (catalog[id] || catalog.cases).slice();
+  }
+
+  let screenHelpTourRunning = false;
+  async function runScreenHelpTour() {
+    const provOverlay = $("nerv-provision-overlay");
+    if (provOverlay && provOverlay.isConnected) {
+      $("provision-toggle-all-help")?.click();
+      return;
+    }
+    if (screenHelpTourRunning || typeof showGuideOverlay !== "function") return;
+    const curMenu = typeof menuPath === "function" ? menuPath(appPath()) : null;
+    const steps = buildScreenHelpTourSteps(curMenu?.id || "cases");
+    const resolved = [];
+    for (const item of steps) {
+      const el = document.querySelector(item.selector);
+      if (el && !el.hidden) {
+        resolved.push({el, item});
+      }
+    }
+    if (!resolved.length) return;
+    screenHelpTourRunning = true;
+    try {
+      for (let i = 0; i < resolved.length; i++) {
+        const {el, item} = resolved[i];
+        const outcome = await showGuideOverlay(el, {
+          style: "spotlight",
+          overview: Boolean(item.overview),
+          stepIndex: i + 1,
+          stepTotal: resolved.length,
+          message: t(item.msgKey, item.msgKey),
+        });
+        if (outcome === "cancel") break;
+      }
+    } finally {
+      screenHelpTourRunning = false;
+    }
   }
 
   let mermaidLoaderPromise = null;
@@ -9839,6 +9957,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const mobSettingsBtn = $("mobile-settings");
     if (mobSettingsBtn) mobSettingsBtn.addEventListener("click", openSettings);
     $("refresh").onclick=()=>refresh({silent:false, forceExternalRefresh:true});
+    const pageHelpBtn = $("page-help-tour");
+    if (pageHelpBtn) pageHelpBtn.onclick = () => { if (typeof runScreenHelpTour === "function") runScreenHelpTour(); };
     $("cancel").onclick=()=>closeConfirm();
     $("confirm").addEventListener("cancel", e => { if (submitting) e.preventDefault(); });
     $("confirm").addEventListener("close",()=>{pending=null;});
