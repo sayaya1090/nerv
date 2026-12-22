@@ -530,7 +530,7 @@ public class Inbox implements EntryPoint {
                 hdrCode.appendChild(DomGlobal.document.createTextNode(origCode));
                 hdrCode.addEventListener("click", evt -> Host.go("/cases/" + URL.encodePathSegment(caseId)));
             }
-        } else if (!refId.isEmpty() && ("deploy_approve".equals(kind) || "milestone_waive".equals(kind))) {
+        } else if (!refId.isEmpty() && ("deploy_approve".equals(kind) || "milestone_waive".equals(kind) || "release_failure_triage".equals(kind))) {
             Element hdrCode = c.querySelector("header > code");
             if (hdrCode != null) {
                 String origCode = hdrCode.textContent;
@@ -542,7 +542,7 @@ public class Inbox implements EntryPoint {
                 hdrCode.appendChild(DomGlobal.document.createTextNode(origCode));
                 String targetRoute;
                 int colon = refId.indexOf(':');
-                if ("milestone_waive".equals(kind) && colon > 0 && colon + 1 < refId.length()) {
+                if (("milestone_waive".equals(kind) || "release_failure_triage".equals(kind)) && colon > 0 && colon + 1 < refId.length()) {
                     targetRoute = "/releases/" + URL.encodePathSegment(refId.substring(0, colon))
                             + "?milestone=" + URL.encodeQueryString(refId.substring(colon + 1));
                 } else {
@@ -1621,6 +1621,7 @@ public class Inbox implements EntryPoint {
             case "contest":
             case "budget_tripped":
             case "retries_exhausted":
+            case "release_failure_triage":
             case "tainted_merge_approve": return Icons.TRIANGLE_EXCLAMATION_SOLID;
             default: return Icons.SHIELD_CHECK;
         }
@@ -1644,6 +1645,7 @@ public class Inbox implements EntryPoint {
             case "milestone_waive": return Labels.t("inbox.s053", "검증 일정 면제");
             case "delegate_failover": return Labels.t("inbox.s054", "에이전트 전환");
             case "protected_paths": return Labels.t("inbox.s066", "보호 경로 쓰기 예외");
+            case "release_failure_triage": return Labels.t("inbox.s067", "릴리즈 실패 대응");
             default: return kind;
         }
     }

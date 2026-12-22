@@ -1478,7 +1478,30 @@
         if (current===epoch) {await refresh(); if(current===epoch) showNotice(result.rolled_back === false ? t("releases.rollingBack","롤백 반영 확인 중") : t("shell.done.rollback","릴리즈 롤백을 기록했습니다 ({id}).",{id:action.releaseId}), false, true, "success");}
       } else {
         const result=await request("/api/decisions/resolve",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(action.body)});
-        if (current===epoch) {await refresh(); if(current===epoch) showNotice(result.published?t("shell.done.published","산출물을 개방 구역에 게시했습니다."):t("shell.done.decision","결정을 기록했습니다."), false, true, "success");}
+        if (current===epoch) {
+          await refresh();
+          if (current===epoch) {
+            const createdCaseId = String(result?.created_case_id || "").trim();
+            if (createdCaseId) {
+              const seat = String(result?.assigned_seat || "").trim();
+              const cMsg = seat
+                ? t("shell.done.release_failure_case_seat", "릴리즈 실패 수정 케이스({id})를 생성하고 {seat} 에이전트 실행을 시작했습니다.", {id: createdCaseId, seat})
+                : t("shell.done.release_failure_case", "릴리즈 실패 수정 케이스({id})를 생성했습니다.", {id: createdCaseId});
+              showToast(cMsg, {
+                level: "success",
+                timeout: 7000,
+                action: t("shell.open_case", "케이스 열기"),
+                onAction: () => go("/cases/" + encodeURIComponent(createdCaseId))
+              });
+            } else if (result?.action_error) {
+              showNotice(String(result.action_error), true, true, "error");
+            } else if (result?.rerun_dispatched) {
+              showNotice(t("shell.done.release_failure_rerun", "실패한 마일스톤({id}) 재실행을 시작했습니다.", {id: result.milestone_id || ""}), false, true, "success");
+            } else {
+              showNotice(result.published?t("shell.done.published","산출물을 개방 구역에 게시했습니다."):t("shell.done.decision","결정을 기록했습니다."), false, true, "success");
+            }
+          }
+        }
       }
     } catch(err) {
       if (current===epoch && err.status===409 && action.kind==="decision") {await refresh(); if(current===epoch) showNotice(t("shell.conflict.inbox","수신함이 변경됐습니다. 최신 근거를 확인하고 다시 선택하세요."), true, true);}

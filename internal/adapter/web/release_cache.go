@@ -290,6 +290,22 @@ func (s *Server) updateReleaseExternalCIReport(releaseID string, rep *delivery.R
 	}
 }
 
+func (s *Server) cachedReleaseExternalCIReport(releaseID string) *delivery.ReleaseCIReport {
+	if s == nil || s.releaseExtCache == nil {
+		return nil
+	}
+	id := strings.TrimSpace(releaseID)
+	if id == "" {
+		return nil
+	}
+	s.releaseExtCache.mu.Lock()
+	defer s.releaseExtCache.mu.Unlock()
+	if entry, ok := s.releaseExtCache.entries[releaseExternalCacheKey(zone.Secure, id)]; ok && entry.CIReport != nil {
+		return entry.CIReport
+	}
+	return nil
+}
+
 func (s *Server) resolveReleaseExternalSnapshots(
 	ctx context.Context,
 	z zone.Zone,

@@ -5,7 +5,9 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/sayaya1090/nerv/internal/app"
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
+	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 )
 
@@ -15,6 +17,25 @@ func (s *Server) reviewInbox(ctx context.Context) ([]caseflow.DecisionItem, erro
 	rows, inbox, err := s.svc.OrderedInbox(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if slices.ContainsFunc(inbox, func(d caseflow.DecisionItem) bool { return d.Kind == caseflow.KindReleaseFailureTriage }) {
+		if rels, rErr := s.svc.ListReleases(ctx, zone.Secure); rErr == nil {
+			filtered := make([]caseflow.DecisionItem, 0, len(inbox))
+			for _, card := range inbox {
+				if card.Kind == caseflow.KindReleaseFailureTriage {
+					relID, _, _ := app.ParseReleaseFailureTriageRef(card.RefID)
+					var cachedCI *delivery.ReleaseCIReport
+					if relID != "" {
+						cachedCI = s.cachedReleaseExternalCIReport(relID)
+					}
+					if s.svc.IsReleaseFailureTriageStale(card, rels, cachedCI) {
+						continue
+					}
+				}
+				filtered = append(filtered, card)
+			}
+			inbox = filtered
+		}
 	}
 	type publication struct{ caseID, declassID, digest string }
 	var published map[publication]bool

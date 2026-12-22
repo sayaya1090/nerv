@@ -491,6 +491,7 @@ func (s *Service) ReconcileReleaseScriptReceipts(ctx context.Context, releaseID 
 		if promotedRel, promoted, pErr := s.AutoPromoteNonProdStages(ctx, cleanRel, nil); pErr == nil && len(promoted) > 0 {
 			rel = promotedRel
 		}
+		_, _ = s.AutoRequestReleaseFailureTriage(ctx, cleanRel, nil)
 	}
 	return rel, reconciled, errors.Join(errs...)
 }

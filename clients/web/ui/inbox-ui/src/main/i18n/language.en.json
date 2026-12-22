@@ -99,6 +99,7 @@
   "inbox.agent": "Assigned seat",
   "inbox.selectChoice": "Select",
   "inbox.s066": "Protected path write exception",
+  "inbox.s067": "Release failure triage",
   "inbox.ctx.title": "Decision Context Brief",
   "inbox.ctx.viewReleases": "Open releases",
   "inbox.ctx.binding": "Candidate snapshot fingerprint",

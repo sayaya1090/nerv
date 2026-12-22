@@ -353,7 +353,7 @@ func (s *Server) workspaceDecisionAllowed(r *http.Request, card caseflow.Decisio
 		return true
 	}
 	switch card.Kind {
-	case caseflow.KindDeployApprove, caseflow.KindMilestoneWaive:
+	case caseflow.KindDeployApprove, caseflow.KindMilestoneWaive, caseflow.KindReleaseFailureTriage:
 		rels, err := s.svc.ListReleases(r.Context(), zone.Secure)
 		if err != nil {
 			return false
@@ -365,7 +365,7 @@ func (s *Server) workspaceDecisionAllowed(r *http.Request, card caseflow.Decisio
 			if card.Kind == caseflow.KindDeployApprove && card.RefID == rel.ReleaseID {
 				return true
 			}
-			if card.Kind == caseflow.KindMilestoneWaive && slices.ContainsFunc(rel.TestSchedule, func(m delivery.TestMilestone) bool { return card.RefID == rel.ReleaseID+":"+m.MilestoneID }) {
+			if (card.Kind == caseflow.KindMilestoneWaive || card.Kind == caseflow.KindReleaseFailureTriage) && slices.ContainsFunc(rel.TestSchedule, func(m delivery.TestMilestone) bool { return card.RefID == rel.ReleaseID+":"+m.MilestoneID }) {
 				return true
 			}
 		}

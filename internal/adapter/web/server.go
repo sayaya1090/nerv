@@ -1023,12 +1023,37 @@ func (s *Server) handleResolveDecision(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	s.broadcastSSE(zone.Secure)
-	s.broadcastSSE(zone.Open)
 	resp := map[string]any{"resolved": true, "published": publish, "decision_id": req.DecisionID}
 	if publish {
 		resp["published_uri"] = card.Declassify.TargetPublicURI
 	}
+	if card.Kind == caseflow.KindReleaseFailureTriage {
+		triageRes, triageErr := s.svc.ExecuteReleaseFailureTriageAction(r.Context(), *card, req.Option)
+		if triageRes.ReleaseID != "" {
+			resp["release_id"] = triageRes.ReleaseID
+		}
+		if triageRes.MilestoneID != "" {
+			resp["milestone_id"] = triageRes.MilestoneID
+		}
+		if triageRes.CreatedCaseID != "" {
+			resp["created_case_id"] = triageRes.CreatedCaseID
+			if seatID, started := s.startAutoInvestigationWithTarget(triageRes.CreatedCaseID, targetSeat, targetSess); seatID != "" {
+				resp["assigned_seat"] = seatID
+				resp["auto_investigating"] = started
+			}
+		}
+		if triageRes.RerunDispatched {
+			resp["rerun_dispatched"] = true
+			if triageRes.ReleaseID != "" {
+				s.watchReleaseTests(triageRes.ReleaseID)
+			}
+		}
+		if triageErr != nil {
+			resp["action_error"] = triageErr.Error()
+		}
+	}
+	s.broadcastSSE(zone.Secure)
+	s.broadcastSSE(zone.Open)
 	shouldDispatch := req.Option == "custom_directive" ||
 		(card.Kind == caseflow.KindCasePropose && req.Option == "admit_case") ||
 		(card.Kind == caseflow.KindRetriesExhausted && req.Option == "retry_autonomous") ||
