@@ -24,6 +24,7 @@ func (s *Server) registerPeerRoutes() {
 	s.mux.HandleFunc("POST /api/peers/register", s.handleRegisterPeerWithInvite)
 	s.mux.HandleFunc("PUT /api/peers/{peerID}/publish", s.handleUpdatePeerPublish)
 	s.mux.HandleFunc("DELETE /api/peers/{peerID}", s.handleDeletePeer)
+	s.registerPeerUpgradeRoutes()
 }
 
 func (s *Server) handleListPeers(w http.ResponseWriter, r *http.Request) {

@@ -117,6 +117,7 @@ type Server struct {
 	users                *nodeUsers
 	nodeCatalog          *nodecatalog.Catalog
 	peerPairClient       *http.Client
+	upgradeMgr           *nodecatalog.ClusterUpgradeManager
 	svc                  *app.Service
 	store                port.LedgerStore
 	secureToken          string

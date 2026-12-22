@@ -84,6 +84,11 @@ func (p *tomlParser) enterTable(sec string, lineNo int) error {
 		p.section = "setup"
 		return nil
 	}
+	if sec == "upgrade" {
+		p.kind = "upgrade"
+		p.section = "upgrade"
+		return nil
+	}
 	if epRest, ok := strings.CutPrefix(sec, "endpoints."); ok && strings.TrimSpace(epRest) != "" {
 		return p.enterEndpointTable(sec, epRest, lineNo)
 	}
@@ -298,6 +303,8 @@ func (p *tomlParser) applyKeyValue(line string, lineNo int) error {
 		return p.applyOrgOptimizationField(key, val, lineNo)
 	case "setup":
 		return p.applySetupField(key, val, lineNo)
+	case "upgrade":
+		return p.applyUpgradeField(key, val, lineNo)
 	case "integration_metric":
 		return p.applyIntegrationMetricField(key, val, lineNo)
 	case "endpoint_model":
@@ -654,6 +661,24 @@ func (p *tomlParser) applySetupField(key, val string, lineNo int) error {
 		case "provisioning_model":
 			p.cfg.Setup.ProvisioningModel = s
 		}
+	}
+	return nil
+}
+
+func (p *tomlParser) applyUpgradeField(key, val string, lineNo int) error {
+	switch key {
+	case "release_feed_url":
+		s, err := unquoteString(val)
+		if err != nil {
+			return fmt.Errorf("%s:%d: %w", p.path, lineNo, err)
+		}
+		p.cfg.Upgrade.ReleaseFeedURL = strings.TrimSpace(s)
+	case "auto_sync":
+		b, err := strconv.ParseBool(strings.TrimSpace(val))
+		if err != nil {
+			return fmt.Errorf("%s:%d: %w", p.path, lineNo, err)
+		}
+		p.cfg.Upgrade.AutoSync = b
 	}
 	return nil
 }
