@@ -38,7 +38,12 @@ public class Inbox implements EntryPoint {
     private final Map<String, Double> evidenceTokenMintedAtMs = new HashMap<>();
     private final Set<String> expandedInquiries = new HashSet<>();
     private final Set<String> expandedDirectives = new HashSet<>();
+    private final Set<String> expandedProposalEdits = new HashSet<>();
     private final Map<String, String> draftInstructions = new HashMap<>();
+    private final Map<String, String> draftProposalGoals = new HashMap<>();
+    private final Map<String, String> draftProposalDetails = new HashMap<>();
+    private final Map<String, String> draftProposalSeats = new HashMap<>();
+    private final Map<String, String> draftProposalMinutes = new HashMap<>();
     private final Map<String, String> draftDirectiveSeats = new HashMap<>();
     private final Map<String, String> draftDirectiveSessions = new HashMap<>();
     private final Map<String, String> draftDirectives = new HashMap<>();
@@ -85,8 +90,8 @@ public class Inbox implements EntryPoint {
             String id = str(row, "decision_id"), caseId = str(row, "case_id");
             String cardKey = caseId + "/" + id;
             activeKeys.add(cardKey);
-            JSONObject inputs = fields(payload, "seat_sessions", "seat_session_meta", "preferred_sessions", "seat_runtime_states", "snapshot_token");
-            for (String name : new String[]{"inquiries", "assignees", "ci_reports", "gitops_reports", "canary_reports", "doc_refs", "decision_contexts", "case_links", "case_sessions","case_seats"}) {
+            JSONObject inputs = fields(payload, "seat_sessions", "seat_session_meta", "preferred_sessions", "seat_runtime_states", "snapshot_token", "available_seats");
+            for (String name : new String[]{"inquiries", "assignees", "ci_reports", "gitops_reports", "canary_reports", "doc_refs", "decision_contexts", "proposal_drafts", "case_links", "case_sessions","case_seats"}) {
                 JSONObject map = obj(payload, name);
                 String key = name.equals("case_links") || name.equals("case_sessions") || name.equals("case_seats") ? caseId : id;
                 if (map != null && map.get(key) != null) inputs.put(name, map.get(key));
@@ -734,6 +739,151 @@ public class Inbox implements EntryPoint {
         }
 
         String snapshot = str(payload, "snapshot_token");
+
+        // Inline editable proposal form for `case_propose` cards (CASE-NERV-360).
+        final String[] propOrigGoal = new String[]{""};
+        final String[] propOrigDetails = new String[]{""};
+        final String[] propOrigSeat = new String[]{""};
+        final int[] propOrigMinutes = new int[]{0};
+        final boolean isEditableCaseProposal = "case_propose".equals(kind) && !alreadyResolved;
+        if (isEditableCaseProposal) {
+            JSONObject draftsMap = obj(payload, "proposal_drafts");
+            JSONObject draftObj = draftsMap != null ? obj(draftsMap, id) : null;
+            JSONObject propGoalsMap = obj(payload, "case_goals");
+            JSONObject propSpec = obj(row, "case_proposal");
+            propOrigGoal[0] = draftObj != null && !str(draftObj, "goal").isEmpty()
+                    ? str(draftObj, "goal")
+                    : (propGoalsMap != null ? str(propGoalsMap, caseId) : "");
+            propOrigDetails[0] = draftObj != null ? str(draftObj, "details") : "";
+            propOrigSeat[0] = draftObj != null && !str(draftObj, "assigned_seat").isEmpty()
+                    ? str(draftObj, "assigned_seat")
+                    : (propSpec != null ? str(propSpec, "suggested_seat") : "");
+            propOrigMinutes[0] = draftObj != null ? jsonInt(draftObj, "max_minutes") : 0;
+
+            String curGoal = draftProposalGoals.getOrDefault(cardKey, propOrigGoal[0]);
+            String curDetails = draftProposalDetails.getOrDefault(cardKey, propOrigDetails[0]);
+            String curSeat = draftProposalSeats.getOrDefault(cardKey, propOrigSeat[0]);
+            String curMinutes = draftProposalMinutes.getOrDefault(cardKey, propOrigMinutes[0] > 0 ? String.valueOf(propOrigMinutes[0]) : "");
+
+            HTMLDetailsElement editDetails = (HTMLDetailsElement) DomGlobal.document.createElement("details");
+            editDetails.className = "doc-reader case-proposal-edit-details";
+            if (expandedProposalEdits.contains(cardKey)) editDetails.open = true;
+            HTMLElement editSum = add(editDetails, "summary", "");
+            Icons.inline(editSum, Icons.FILE_LINES);
+            add(editSum, "span", Labels.t("inbox.caseProp.editSummary", "제안 내용 수정 후 승인"));
+            HTMLElement editedBadge = add(editSum, "span", Labels.t("inbox.caseProp.editedBadge", "수정됨"));
+            editedBadge.className = "badge active case-proposal-edited-badge";
+
+            HTMLElement form = add(editDetails, "div", "");
+            form.className = "case-proposal-edit-form";
+
+            HTMLElement goalIn = add(form, "md-outlined-text-field", "");
+            goalIn.className = "case-propose-edit-goal";
+            goalIn.setAttribute("label", Labels.t("inbox.caseProp.goal", "케이스 목표"));
+            setFieldValue(goalIn, curGoal);
+
+            HTMLElement detailsIn = add(form, "md-outlined-text-field", "");
+            detailsIn.className = "case-propose-edit-details";
+            detailsIn.setAttribute("type", "textarea");
+            detailsIn.setAttribute("rows", "4");
+            detailsIn.setAttribute("label", Labels.t("inbox.caseProp.details", "상세 지시사항"));
+            setFieldValue(detailsIn, curDetails);
+
+            HTMLElement rowGrid = add(form, "div", "");
+            rowGrid.className = "case-proposal-edit-row";
+
+            HTMLElement seatSel = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
+            seatSel.className = "case-propose-edit-seat";
+            seatSel.setAttribute("label", Labels.t("inbox.caseProp.seat", "담당 에이전트"));
+            Icons.slot(seatSel, "leading-icon", Icons.USERS);
+            Set<String> seatChoices = new LinkedHashSet<>();
+            if (!propOrigSeat[0].isEmpty()) seatChoices.add(propOrigSeat[0]);
+            for (JSONValue sv : values(payload, "available_seats")) {
+                if (sv != null && sv.isString() != null && !sv.isString().stringValue().trim().isEmpty()) {
+                    seatChoices.add(sv.isString().stringValue().trim());
+                }
+            }
+            if (!curSeat.isEmpty()) seatChoices.add(curSeat);
+            HTMLElement autoOpt = (HTMLElement) DomGlobal.document.createElement("md-select-option");
+            autoOpt.setAttribute("value", "");
+            if (curSeat.isEmpty()) autoOpt.setAttribute("selected", "");
+            add(autoOpt, "div", Labels.t("inbox.caseProp.seatAuto", "자동 배정")).setAttribute("slot", "headline");
+            seatSel.appendChild(autoOpt);
+            for (String sId : seatChoices) {
+                HTMLElement opt = (HTMLElement) DomGlobal.document.createElement("md-select-option");
+                opt.setAttribute("value", sId);
+                if (sId.equals(curSeat)) opt.setAttribute("selected", "");
+                add(opt, "div", sId).setAttribute("slot", "headline");
+                seatSel.appendChild(opt);
+            }
+            rowGrid.appendChild(seatSel);
+
+            HTMLElement minIn = add(rowGrid, "md-outlined-text-field", "");
+            minIn.className = "case-propose-edit-minutes";
+            minIn.setAttribute("type", "number");
+            minIn.setAttribute("min", "1");
+            minIn.setAttribute("label", Labels.t("inbox.caseProp.maxMinutes", "실행 시간 예산 (분)"));
+            setFieldValue(minIn, curMinutes);
+
+            HTMLElement editActions = add(form, "div", "");
+            editActions.className = "case-proposal-edit-actions";
+            HTMLElement resetBtn = add(editActions, "md-text-button", Labels.t("inbox.caseProp.reset", "원본으로 되돌리기"));
+            resetBtn.className = "case-propose-edit-reset";
+
+            Runnable syncEditedBadge = () -> {
+                String g = draftProposalGoals.getOrDefault(cardKey, propOrigGoal[0]).trim();
+                String d = draftProposalDetails.getOrDefault(cardKey, propOrigDetails[0]).trim();
+                String s = draftProposalSeats.getOrDefault(cardKey, propOrigSeat[0]).trim();
+                String mStr = draftProposalMinutes.getOrDefault(cardKey, propOrigMinutes[0] > 0 ? String.valueOf(propOrigMinutes[0]) : "").trim();
+                String origMStr = propOrigMinutes[0] > 0 ? String.valueOf(propOrigMinutes[0]) : "";
+                boolean dirty = !g.equals(propOrigGoal[0].trim())
+                        || !d.equals(propOrigDetails[0].trim())
+                        || !s.equals(propOrigSeat[0].trim())
+                        || !mStr.equals(origMStr);
+                if (dirty) {
+                    editedBadge.removeAttribute("hidden");
+                    resetBtn.removeAttribute("hidden");
+                } else {
+                    editedBadge.setAttribute("hidden", "");
+                    resetBtn.setAttribute("hidden", "");
+                }
+            };
+            syncEditedBadge.run();
+
+            goalIn.addEventListener("input", evt -> {
+                draftProposalGoals.put(cardKey, fieldValue(goalIn));
+                syncEditedBadge.run();
+            });
+            detailsIn.addEventListener("input", evt -> {
+                draftProposalDetails.put(cardKey, fieldValue(detailsIn));
+                syncEditedBadge.run();
+            });
+            seatSel.addEventListener("change", evt -> {
+                draftProposalSeats.put(cardKey, fieldValue(seatSel));
+                syncEditedBadge.run();
+            });
+            minIn.addEventListener("input", evt -> {
+                draftProposalMinutes.put(cardKey, fieldValue(minIn));
+                syncEditedBadge.run();
+            });
+            resetBtn.addEventListener("click", evt -> {
+                draftProposalGoals.remove(cardKey);
+                draftProposalDetails.remove(cardKey);
+                draftProposalSeats.remove(cardKey);
+                draftProposalMinutes.remove(cardKey);
+                setFieldValue(goalIn, propOrigGoal[0]);
+                setFieldValue(detailsIn, propOrigDetails[0]);
+                setFieldValue(seatSel, propOrigSeat[0]);
+                setFieldValue(minIn, propOrigMinutes[0] > 0 ? String.valueOf(propOrigMinutes[0]) : "");
+                syncEditedBadge.run();
+            });
+            editDetails.addEventListener("toggle", evt -> {
+                if (editDetails.open) expandedProposalEdits.add(cardKey);
+                else expandedProposalEdits.remove(cardKey);
+            });
+            c.appendChild(editDetails);
+        }
+
         HTMLElement optionsStack = add(c, "div", "");
         optionsStack.className = "inbox-options-list";
         List<JSONObject> clarifySecondary = new ArrayList<>();
@@ -834,6 +984,34 @@ public class Inbox implements EntryPoint {
                     return;
                 }
                 if (quickConfirm) {
+                    if (isEditableCaseProposal && "admit_case".equals(key)) {
+                        JSONObject ov = new JSONObject();
+                        String g = draftProposalGoals.getOrDefault(cardKey, propOrigGoal[0]).trim();
+                        String d = draftProposalDetails.getOrDefault(cardKey, propOrigDetails[0]).trim();
+                        String s = draftProposalSeats.getOrDefault(cardKey, propOrigSeat[0]).trim();
+                        String mStr = draftProposalMinutes.getOrDefault(cardKey, propOrigMinutes[0] > 0 ? String.valueOf(propOrigMinutes[0]) : "").trim();
+                        if (!g.isEmpty() && !g.equals(propOrigGoal[0].trim())) {
+                            ov.put("goal", new com.google.gwt.json.client.JSONString(g));
+                        }
+                        if (!d.isEmpty() && !d.equals(propOrigDetails[0].trim())) {
+                            ov.put("details", new com.google.gwt.json.client.JSONString(d));
+                        }
+                        if (!s.isEmpty() && !s.equals(propOrigSeat[0].trim())) {
+                            ov.put("assigned_seat", new com.google.gwt.json.client.JSONString(s));
+                        }
+                        if (!mStr.isEmpty()) {
+                            try {
+                                int mVal = Integer.parseInt(mStr);
+                                if (mVal > 0 && mVal != propOrigMinutes[0]) {
+                                    ov.put("max_minutes", new com.google.gwt.json.client.JSONNumber(mVal));
+                                }
+                            } catch (NumberFormatException ignored) {}
+                        }
+                        if (!ov.keySet().isEmpty()) {
+                            Host.resolveCaseProposal(caseId, id, key, snapshot, ov.toString());
+                            return;
+                        }
+                    }
                     Host.resolveQuick(caseId, id, key, snapshot, "");
                     return;
                 }

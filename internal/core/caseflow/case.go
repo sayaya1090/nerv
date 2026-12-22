@@ -323,6 +323,7 @@ type Case struct {
 	Details         string                  `json:"details,omitempty"`
 	AssignedSeat    string                  `json:"assigned_seat,omitempty"`
 	AssignedSession string                  `json:"assigned_session,omitempty"`
+	TargetBranch    string                  `json:"target_branch,omitempty"`
 	ExternalRef     string                  `json:"external_ref,omitempty"`
 	ExternalURL     string                  `json:"external_url,omitempty"`
 	ExternalPRRefs  []string                `json:"external_pr_refs,omitempty"`

@@ -1012,6 +1012,49 @@ md-dialog#confirm md-divider {
 .inbox-answer-send {
   align-self: flex-end;
 }
+.case-proposal-edit-details {
+  margin: 10px 0 12px;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: var(--md-sys-shape-corner-small);
+  background: var(--md-sys-color-surface-container-low);
+}
+.case-proposal-edit-details > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: var(--md-sys-color-on-surface);
+}
+.case-proposal-edited-badge {
+  margin-left: auto;
+  font-size: 0.72rem;
+}
+.case-proposal-edit-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 4px 14px 14px;
+}
+.case-proposal-edit-form md-outlined-text-field,
+.case-proposal-edit-form md-outlined-select {
+  width: 100%;
+}
+.case-proposal-edit-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.case-proposal-edit-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+@media (max-width: 640px) {
+  .case-proposal-edit-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 .pact-tasks-head {
   display: flex;
   align-items: center;
