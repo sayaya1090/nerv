@@ -162,6 +162,16 @@
         }
         edit.onchange=populate;
         populate();
+        if (!$("open-workspace-provision-btn") && $("workspace-form")) {
+          const provBtn = document.createElement("md-filled-tonal-button");
+          provBtn.id = "open-workspace-provision-btn";
+          provBtn.type = "button";
+          provBtn.textContent = t("setup.openWorkspaceWizard", "대화형 워크스페이스 프로비저닝");
+          provBtn.onclick = () => {
+            go("/workspaces/new");
+          };
+          $("workspace-form").parentElement?.insertBefore(provBtn, $("workspace-form"));
+        }
         $("workspace-form").onsubmit=async event=>{
           event.preventDefault();
           if($("workspace-error"))$("workspace-error").textContent="";

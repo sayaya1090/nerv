@@ -1231,7 +1231,9 @@
       const options=await request("/auth/options");
       $("external-login").hidden=!options.oidc;
       $("local-login").hidden=!options.local;
-      if ((options.oidc || options.local) && !token && !$("login").hidden) {
+      if (options.setup_required && typeof openProvisioningModal === "function") {
+        openProvisioningModal("initial");
+      } else if ((options.oidc || options.local) && !token && !$("login").hidden) {
         externalLogin=true;
         try {await request("/api/menus"); await enter("");} catch { externalLogin=false; }
       }
@@ -1256,6 +1258,9 @@
       }
     });
     window.addEventListener("popstate",()=>{
+      if (typeof syncProvisionRoute === "function") {
+        syncProvisionRoute(appPath());
+      }
       if (!(token || externalLogin)) return;
       const nextWS = urlWorkspaceID();
       if (nextWS !== workspaceID) {

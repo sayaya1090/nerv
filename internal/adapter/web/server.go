@@ -55,6 +55,8 @@ type Config struct {
 	StaticRoot              string            // optional compiled GWT assets directory on disk
 	StaticFS                fs.FS             // optional embedded GWT console filesystem when StaticRoot is empty
 	ConfigPath              string            // optional path to nerv.toml for /api/settings & /api/doctor
+	StateDir                string            // optional state directory for initial-setup-token persistence
+	EnableBootstrap         bool              // when true and ConfigPath does not exist, enters Jenkins-style /setup bootstrap mode
 	AllowLoopbackConnectors bool              // test-only loopback connector override
 	SSEPollPeriod           time.Duration     // Deprecated: live streams are event driven.
 	MaxSSEClients           int
@@ -129,6 +131,11 @@ type Server struct {
 	staticRoot           string
 	staticFS             fs.FS
 	configPath           string
+	setupMu              sync.Mutex
+	setupStateDir        string
+	setupToken           string
+	setupTokenFile       string
+	setupRequired        bool
 	allowLoopback        bool
 	settingsMu           sync.Mutex
 	maxSSEClients        int32
@@ -294,6 +301,9 @@ func NewServer(svc *app.Service, store port.LedgerStore, cfg Config) (*Server, e
 		})
 		s.startSeatQueueWatchdog()
 	}
+	if err := s.initSetupBootstrap(cfg); err != nil {
+		return nil, err
+	}
 	s.registerRoutes()
 	return s, nil
 }
@@ -414,6 +424,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.mux.ServeHTTP(w, r)
 		return
 	}
+	// Initial zero-config bootstrap routes authenticate via the one-time initial-setup-token.
+	if r.URL.Path == "/api/setup/status" || r.URL.Path == "/api/setup/unlock" ||
+		(strings.HasPrefix(r.URL.Path, "/api/setup/") && strings.TrimSpace(r.Header.Get(setupTokenHeader)) != "") {
+		s.mux.ServeHTTP(w, r)
+		return
+	}
 	if strings.HasPrefix(r.URL.Path, "/api/") {
 		session := s.externalSession(r)
 		if session != nil {
@@ -463,8 +479,13 @@ func (s *Server) registerRoutes() {
 		writeNoStoreJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
 	s.mux.HandleFunc("GET /auth/options", func(w http.ResponseWriter, r *http.Request) {
-		writeNoStoreJSON(w, 200, map[string]bool{"oidc": s.users.externalIssuer() != "", "local": s.users != nil})
+		writeNoStoreJSON(w, 200, map[string]bool{
+			"oidc":           s.users.externalIssuer() != "",
+			"local":          s.users != nil,
+			"setup_required": s.IsSetupRequired(),
+		})
 	})
+	s.registerSetupRoutes()
 	s.mux.HandleFunc("POST /auth/password", s.localPassword)
 	s.mux.HandleFunc("POST /auth/recover", s.localPassword)
 	s.mux.HandleFunc("POST /api/users/recovery", s.manageUsers)

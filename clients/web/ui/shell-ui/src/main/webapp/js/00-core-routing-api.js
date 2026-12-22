@@ -1002,7 +1002,35 @@
   const executedDockGuideKeys = new Set();
   const executedDockGuideCounts = new Map();
   let dockGuideLiveChain = Promise.resolve();
+  function provisionModeForPath(rawPath) {
+    const p = String(rawPath || "").replace(/\/+$/, "") || "/";
+    if (p === "/workspaces/new") return "workspace";
+    if (p === "/setup") return "initial";
+    return "";
+  }
+  function syncProvisionRoute(rawPath = appPath()) {
+    const mode = provisionModeForPath(rawPath);
+    const existing = $("nerv-provision-overlay");
+    if (mode) {
+      if (existing && existing.dataset.mode === mode) return true;
+      if (typeof openProvisioningModal === "function") {
+        openProvisioningModal(mode, {fromRoute: true});
+        return true;
+      }
+      return false;
+    }
+    if (existing && existing.dataset.mode === "workspace") {
+      existing.remove();
+    }
+    return false;
+  }
   function go(path) {
+    if (provisionModeForPath(path)) {
+      dockFilledPath = "";
+      history.pushState(null, "", buildAppURL(path));
+      syncProvisionRoute(path);
+      return Promise.resolve();
+    }
     if (!zone) return Promise.resolve();
     dockFilledPath = "";
     history.pushState(null,"",buildAppURL(path));
@@ -1182,6 +1210,9 @@
   }
 
   async function render(opts = {}) {
+    if (syncProvisionRoute(appPath()) && provisionModeForPath(appPath())) {
+      if (mountedRoute) return;
+    }
     if (!zone) return;
     const silent = Boolean(opts.silent) && !navInFlight;
     if (!silent) navInFlight = true;
