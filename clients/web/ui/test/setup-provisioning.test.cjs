@@ -405,3 +405,14 @@ test('CASE-NERV-352: sequential core + fork hub dynamic steps, 0-selection strai
     assert.ok(ko[k] && en[k], `missing symmetric fork stepper/drop key ${k}`);
   }
 });
+
+test('CASE-NERV-353: provisioning wizard persists provisioning_harness and reuses saved agent on /workspaces/new', () => {
+  const provJs = read('shell-ui/src/main/webapp/js/25-setup-provisioning.js');
+  assert.match(provJs, /provisioning_harness:\s*String\(fields\["prov-bootstrap-harness"\]\?\.value \|\| selectedHarness \|\| ""\)\.trim\(\)/, 'collectPlan must submit provisioning_harness for persistence');
+  assert.match(provJs, /disc\?\.provisioning_agent\?\.provisioning_harness/, 'loadDiscovery must read persisted provisioning_agent from /api/setup/discover');
+  assert.match(provJs, /activateSetupDockBridge\("workspace"\)/, '/workspaces/new must reuse persisted provisioning agent in #agent-dock');
+  assert.match(provJs, /refreshDockSeats\(\{incremental:\s*true\}\)/, 'deactivateSetupDockBridge must restore normal console dock seats');
+
+  const dockJs = read('shell-ui/src/main/webapp/js/50-agent-dock-ui-and-boot.js');
+  assert.match(dockJs, /bridge\.mode === "workspace"/, 'syncSetupDockDisplay must tailor welcome text for workspace provisioning reuse');
+});

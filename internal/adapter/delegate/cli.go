@@ -344,7 +344,13 @@ func (d *CLIDelegate) Consult(ctx context.Context, req port.ConsultRequest) (por
 	if cwErr != nil {
 		return port.RunOutput{}, cwErr
 	}
-	needTreeHash := !req.SkipTreeHashWhenOSSandboxed || !d.OSSandboxEnforced()
+	execDel := d
+	if req.DisableSandbox && !d.cfg.DisableOSSandbox {
+		cfgCopy := d.cfg
+		cfgCopy.DisableOSSandbox = true
+		execDel = NewCLIDelegate(cfgCopy)
+	}
+	needTreeHash := !req.DisableSandbox && (!req.SkipTreeHashWhenOSSandboxed || !execDel.OSSandboxEnforced())
 	var beforeHash string
 	if needTreeHash {
 		beforeHash, err = hashDirectoryIncludingGit(req.Workdir, consultWritable...)
@@ -353,7 +359,7 @@ func (d *CLIDelegate) Consult(ctx context.Context, req port.ConsultRequest) (por
 		}
 	}
 	run := func(prompt string) (port.RunOutput, error) {
-		return d.runProcessWithSession(ctx, req.RunID, req.SeatID, req.SessionID, req.Workdir, cwd, req.Zone, req.Endpoint, true, false, consultWritable, req.JSONSchema, argv, prompt, req.OnOutput, false, req.OnQuestion)
+		return execDel.runProcessWithSession(ctx, req.RunID, req.SeatID, req.SessionID, req.Workdir, cwd, req.Zone, req.Endpoint, true, false, consultWritable, req.JSONSchema, argv, prompt, req.OnOutput, false, req.OnQuestion)
 	}
 	out, runErr := run(req.Prompt)
 	if errors.Is(runErr, errHeadlessCommandDenied) && req.JSONSchema == "" && ctx.Err() == nil {

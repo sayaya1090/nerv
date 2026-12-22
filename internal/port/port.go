@@ -51,6 +51,7 @@ type ConsultRequest struct {
 	Model                       string                `json:"model,omitempty"`
 	ConsultWritableRelPaths     []string              `json:"consult_writable_rel_paths,omitempty"`
 	SkipTreeHashWhenOSSandboxed bool                  `json:"skip_tree_hash_when_os_sandboxed,omitempty"`
+	DisableSandbox              bool                  `json:"disable_sandbox,omitempty"`
 	OnOutput                    func(chunk string)    `json:"-"`
 }
 

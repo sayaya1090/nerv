@@ -328,3 +328,122 @@ func TestSetupAndWorkspaceNew_SPAFallbackServesIndexHTML(t *testing.T) {
 		}
 	}
 }
+
+func TestSetupProvisioningAgent_PersistDiscoverAndReuse(t *testing.T) {
+	stateDir := t.TempDir()
+	cfgPath := filepath.Join(t.TempDir(), "nerv.toml")
+	repoDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(repoDir, "go.mod"), []byte("module example.com/prov\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Put a stub `codex` binary first in PATH so /api/setup/chat can execute it without external API calls.
+	binDir := t.TempDir()
+	stubPath := filepath.Join(binDir, "codex")
+	stubScript := "#!/bin/sh\necho 'PROVISION_AGENT_LIVE_REPLY'\n"
+	if err := os.WriteFile(stubPath, []byte(stubScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	st, err := jsonl.New(stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := app.NewService(st, nil)
+	s, err := NewServer(svc, st, Config{
+		SessionToken:    "mgr-tok",
+		OpenToken:       "open-tok",
+		UserFile:        filepath.Join(stateDir, "users.json"),
+		ConfigPath:      cfgPath,
+		StateDir:        stateDir,
+		EnableBootstrap: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	tok := s.InitialSetupToken()
+	plan := map[string]any{
+		"dry_run":              false,
+		"deployment_tier":      "hybrid-zones",
+		"provisioning_harness": "codex",
+		"provisioning_model":   "o4-mini",
+		"workspace":            map[string]any{"workspace_id": "alpha", "name": "Alpha"},
+		"repos":                []map[string]any{{"id": "alpha", "path": repoDir}},
+	}
+	applyBytes, _ := json.Marshal(plan)
+	applyReq := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/setup/apply", bytes.NewReader(applyBytes))
+	applyReq.Header.Set(setupTokenHeader, tok)
+	applyReq.Header.Set("Content-Type", "application/json")
+	applyW := httptest.NewRecorder()
+	s.ServeHTTP(applyW, applyReq)
+	if applyW.Code != http.StatusOK {
+		t.Fatalf("expected 200 from /api/setup/apply, got %d %s", applyW.Code, applyW.Body.String())
+	}
+
+	// 1. Verify [setup] persisted in nerv.toml.
+	loaded, err := config.Load(cfgPath)
+	if err != nil {
+		t.Fatalf("config.Load after apply failed: %v", err)
+	}
+	if loaded.Setup.ProvisioningHarness != "codex" || loaded.Setup.ProvisioningModel != "o4-mini" {
+		t.Fatalf("expected persisted [setup] codex/o4-mini, got %+v", loaded.Setup)
+	}
+
+	// 2. Verify GET /api/setup/discover returns saved provisioning_agent for /workspaces/new reuse.
+	discReq := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/setup/discover", nil)
+	discReq.Header.Set("X-Nerv-Token", "mgr-tok")
+	discW := httptest.NewRecorder()
+	s.ServeHTTP(discW, discReq)
+	if discW.Code != http.StatusOK {
+		t.Fatalf("expected 200 from /api/setup/discover, got %d %s", discW.Code, discW.Body.String())
+	}
+	var discResp struct {
+		Mode               string              `json:"mode"`
+		RecommendedHarness string              `json:"recommended_harness"`
+		ProvisioningAgent  config.SetupProfile `json:"provisioning_agent"`
+	}
+	if err := json.Unmarshal(discW.Body.Bytes(), &discResp); err != nil {
+		t.Fatal(err)
+	}
+	if discResp.Mode != "workspace" || discResp.ProvisioningAgent.ProvisioningHarness != "codex" || discResp.RecommendedHarness != "codex" {
+		t.Fatalf("unexpected discover response: %+v", discResp)
+	}
+
+	// 3. Non-manager (open-tok) must remain blocked on /api/setup/chat.
+	openChatReq := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/setup/chat", bytes.NewReader([]byte(`{"message":"hello"}`)))
+	openChatReq.Header.Set("X-Nerv-Token", "open-tok")
+	openChatReq.Header.Set("Origin", "http://127.0.0.1")
+	openChatReq.Header.Set("Content-Type", "application/json")
+	openChatW := httptest.NewRecorder()
+	s.ServeHTTP(openChatW, openChatReq)
+	if openChatW.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for non-manager /api/setup/chat, got %d", openChatW.Code)
+	}
+
+	// 4. POST /api/setup/chat with omitted harness and NO repo path reuses saved harness and executes unsandboxed consult.
+	chatReq := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/setup/chat", bytes.NewReader([]byte(`{"mode":"workspace","message":"새 워크스페이스 어떻게 나누는 게 좋을까?"}`)))
+	chatReq.Header.Set("X-Nerv-Token", "mgr-tok")
+	chatReq.Header.Set("Origin", "http://127.0.0.1")
+	chatReq.Header.Set("Content-Type", "application/json")
+	chatW := httptest.NewRecorder()
+	s.ServeHTTP(chatW, chatReq)
+	if chatW.Code != http.StatusOK {
+		t.Fatalf("expected 200 from /api/setup/chat, got %d %s", chatW.Code, chatW.Body.String())
+	}
+	var chatResp struct {
+		Harness string `json:"harness"`
+		Reply   string `json:"reply"`
+	}
+	if err := json.Unmarshal(chatW.Body.Bytes(), &chatResp); err != nil {
+		t.Fatal(err)
+	}
+	if chatResp.Harness != "codex" {
+		t.Fatalf("expected /api/setup/chat to default to saved harness 'codex', got %q", chatResp.Harness)
+	}
+	if !bytes.Contains([]byte(chatResp.Reply), []byte("PROVISION_AGENT_LIVE_REPLY")) {
+		t.Fatalf("expected general chat without repo path to execute provisioning agent, got reply=%q", chatResp.Reply)
+	}
+}

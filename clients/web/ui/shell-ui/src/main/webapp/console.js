@@ -4753,12 +4753,16 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   }
 
   function deactivateSetupDockBridge() {
+    const wasActive = Boolean(setupDockBridge && setupDockBridge.active);
     setupDockBridge = null;
     const dockEl = $("agent-dock");
     if (dockEl && setupDockOriginalParent && dockEl.parentElement !== setupDockOriginalParent) {
       setupDockOriginalParent.append(dockEl);
     }
     setupDockOriginalParent = null;
+    if (wasActive && typeof zone !== "undefined" && zone && typeof refreshDockSeats === "function") {
+      refreshDockSeats({incremental: true});
+    }
   }
 
   function openProvisioningModal(mode = "workspace", opts = {}) {
@@ -4788,6 +4792,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       selectedModulesFromToggles(toggles)
     );
     let selectedHarness = "";
+    let selectedModel = "";
     let tourRunning = false;
 
     const overlay = document.createElement("div");
@@ -5682,20 +5687,22 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     footer.append(prevBtn, footerMeta, footerRight);
     shell.append(footer);
 
-    // --- Existing #agent-dock Bridge for Initial /setup ---
-    const activateSetupDockBridge = () => {
-      if (!isInitial) return;
+    // --- Existing #agent-dock Bridge for Initial /setup and /workspaces/new Reuse ---
+    const activateSetupDockBridge = (bridgeMode = isInitial ? "initial" : "workspace") => {
       const harness = String(fields["prov-bootstrap-harness"]?.value || selectedHarness || "").trim();
       if (!harness) return;
       selectedHarness = harness;
-      const dockEl = $("agent-dock");
-      if (dockEl && dockEl.parentElement !== document.body) {
-        setupDockOriginalParent = dockEl.parentElement;
-        document.body.append(dockEl);
+      if (bridgeMode === "initial") {
+        const dockEl = $("agent-dock");
+        if (dockEl && dockEl.parentElement !== document.body) {
+          setupDockOriginalParent = dockEl.parentElement;
+          document.body.append(dockEl);
+        }
       }
       const seatLabel = `${t("setup.dock.agentLabel", "프로비저닝 에이전트")} (${harness})`;
       setupDockBridge = {
         active: true,
+        mode: bridgeMode,
         seatId: "bootstrap-architect",
         seatLabel,
         harness,
@@ -5703,7 +5710,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           const res = await setupFetch("/api/setup/chat", {
             method: "POST",
             headers: {"Content-Type": "application/json"},
-            body: JSON.stringify({mode: "initial", message, harness}),
+            body: JSON.stringify({mode: bridgeMode, message, harness}),
           });
           if (res?.proposed_draft) applyDraftToForm(res.proposed_draft);
           return res?.reply || t("setup.dock.replied", "요청을 반영했습니다.");
@@ -5734,6 +5741,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       return {
         dry_run: Boolean(dryRun),
         deployment_tier: isInitial ? (String(fields["prov-tier"]?.value || "").trim() || "hybrid-zones") : "",
+        provisioning_harness: String(fields["prov-bootstrap-harness"]?.value || selectedHarness || "").trim(),
+        provisioning_model: String(selectedModel || "").trim(),
         admin_username: (isInitial && toggles.enableAdmin) ? String(fields["prov-admin-user"]?.value || "").trim() : "",
         admin_password: (isInitial && toggles.enableAdmin) ? String(fields["prov-admin-pass"]?.value || "") : "",
         workspace: {workspace_id: wsId, name: wsName, ...(wsDesc ? {description: wsDesc} : {})},
@@ -6215,12 +6224,20 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const loadDiscovery = async () => {
       try {
         const disc = await setupFetch("/api/setup/discover");
-        selectedHarness = disc.recommended_harness || "";
+        const savedHarness = String(disc?.provisioning_agent?.provisioning_harness || "").trim();
+        selectedModel = String(disc?.provisioning_agent?.provisioning_model || "").trim();
+        selectedHarness = savedHarness || disc.recommended_harness || "";
         if (selectedHarness && fields["prov-bootstrap-harness"] && !fields["prov-bootstrap-harness"].value) {
           fields["prov-bootstrap-harness"].value = selectedHarness;
         }
         if (selectedHarness && fields["prov-seat-delegate"]) {
           fields["prov-seat-delegate"].value = selectedHarness;
+        }
+        if (!isInitial && selectedHarness) {
+          const existingSeats = Array.isArray(disc?.existing_seats) ? disc.existing_seats : [];
+          if (savedHarness || existingSeats.length === 0) {
+            activateSetupDockBridge("workspace");
+          }
         }
         if (harnessBadges) {
           harnessBadges.replaceChildren();
@@ -10403,7 +10420,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       thread.push({
         role: "assistant",
         seatLabel: bridge.seatLabel,
-        text: t("setup.chatWelcomeInitial", "안녕하세요! NERV 첫 프로비저닝을 도와드릴게요. 연결할 로컬 Git 저장소 경로(예: ~/IdeaProjects/my-app)를 알려주시면 구조를 분석해 단계별 구성 초안을 자동으로 채워드립니다."),
+        text: bridge.mode === "workspace"
+          ? t("setup.chatWelcomeWorkspace", "새 워크스페이스에 연결할 로컬 Git 저장소 경로를 입력해 주시면 커넥터·에이전트·스테이지 초안을 바로 채워드립니다.")
+          : t("setup.chatWelcomeInitial", "안녕하세요! NERV 첫 프로비저닝을 도와드릴게요. 연결할 로컬 Git 저장소 경로(예: ~/IdeaProjects/my-app)를 알려주시면 구조를 분석해 단계별 구성 초안을 자동으로 채워드립니다."),
       });
     }
     renderDockMessages();

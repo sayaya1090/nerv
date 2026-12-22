@@ -491,12 +491,16 @@
   }
 
   function deactivateSetupDockBridge() {
+    const wasActive = Boolean(setupDockBridge && setupDockBridge.active);
     setupDockBridge = null;
     const dockEl = $("agent-dock");
     if (dockEl && setupDockOriginalParent && dockEl.parentElement !== setupDockOriginalParent) {
       setupDockOriginalParent.append(dockEl);
     }
     setupDockOriginalParent = null;
+    if (wasActive && typeof zone !== "undefined" && zone && typeof refreshDockSeats === "function") {
+      refreshDockSeats({incremental: true});
+    }
   }
 
   function openProvisioningModal(mode = "workspace", opts = {}) {
@@ -526,6 +530,7 @@
       selectedModulesFromToggles(toggles)
     );
     let selectedHarness = "";
+    let selectedModel = "";
     let tourRunning = false;
 
     const overlay = document.createElement("div");
@@ -1420,20 +1425,22 @@
     footer.append(prevBtn, footerMeta, footerRight);
     shell.append(footer);
 
-    // --- Existing #agent-dock Bridge for Initial /setup ---
-    const activateSetupDockBridge = () => {
-      if (!isInitial) return;
+    // --- Existing #agent-dock Bridge for Initial /setup and /workspaces/new Reuse ---
+    const activateSetupDockBridge = (bridgeMode = isInitial ? "initial" : "workspace") => {
       const harness = String(fields["prov-bootstrap-harness"]?.value || selectedHarness || "").trim();
       if (!harness) return;
       selectedHarness = harness;
-      const dockEl = $("agent-dock");
-      if (dockEl && dockEl.parentElement !== document.body) {
-        setupDockOriginalParent = dockEl.parentElement;
-        document.body.append(dockEl);
+      if (bridgeMode === "initial") {
+        const dockEl = $("agent-dock");
+        if (dockEl && dockEl.parentElement !== document.body) {
+          setupDockOriginalParent = dockEl.parentElement;
+          document.body.append(dockEl);
+        }
       }
       const seatLabel = `${t("setup.dock.agentLabel", "프로비저닝 에이전트")} (${harness})`;
       setupDockBridge = {
         active: true,
+        mode: bridgeMode,
         seatId: "bootstrap-architect",
         seatLabel,
         harness,
@@ -1441,7 +1448,7 @@
           const res = await setupFetch("/api/setup/chat", {
             method: "POST",
             headers: {"Content-Type": "application/json"},
-            body: JSON.stringify({mode: "initial", message, harness}),
+            body: JSON.stringify({mode: bridgeMode, message, harness}),
           });
           if (res?.proposed_draft) applyDraftToForm(res.proposed_draft);
           return res?.reply || t("setup.dock.replied", "요청을 반영했습니다.");
@@ -1472,6 +1479,8 @@
       return {
         dry_run: Boolean(dryRun),
         deployment_tier: isInitial ? (String(fields["prov-tier"]?.value || "").trim() || "hybrid-zones") : "",
+        provisioning_harness: String(fields["prov-bootstrap-harness"]?.value || selectedHarness || "").trim(),
+        provisioning_model: String(selectedModel || "").trim(),
         admin_username: (isInitial && toggles.enableAdmin) ? String(fields["prov-admin-user"]?.value || "").trim() : "",
         admin_password: (isInitial && toggles.enableAdmin) ? String(fields["prov-admin-pass"]?.value || "") : "",
         workspace: {workspace_id: wsId, name: wsName, ...(wsDesc ? {description: wsDesc} : {})},
@@ -1953,12 +1962,20 @@
     const loadDiscovery = async () => {
       try {
         const disc = await setupFetch("/api/setup/discover");
-        selectedHarness = disc.recommended_harness || "";
+        const savedHarness = String(disc?.provisioning_agent?.provisioning_harness || "").trim();
+        selectedModel = String(disc?.provisioning_agent?.provisioning_model || "").trim();
+        selectedHarness = savedHarness || disc.recommended_harness || "";
         if (selectedHarness && fields["prov-bootstrap-harness"] && !fields["prov-bootstrap-harness"].value) {
           fields["prov-bootstrap-harness"].value = selectedHarness;
         }
         if (selectedHarness && fields["prov-seat-delegate"]) {
           fields["prov-seat-delegate"].value = selectedHarness;
+        }
+        if (!isInitial && selectedHarness) {
+          const existingSeats = Array.isArray(disc?.existing_seats) ? disc.existing_seats : [];
+          if (savedHarness || existingSeats.length === 0) {
+            activateSetupDockBridge("workspace");
+          }
         }
         if (harnessBadges) {
           harnessBadges.replaceChildren();
