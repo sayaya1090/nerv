@@ -180,3 +180,47 @@ test('CASE-NERV-340: /settings places interactive workspace provisioning button 
   assert.match(css, /@media\s*\(max-width:\s*640px\)\s*\{[\s\S]*?\.workspace-config-panel\s*>\s*\.panel-head\s*\{[^}]*flex-direction:\s*column;/s, 'workspace panel header must stack cleanly on mobile viewports');
   assert.match(css, /@media\s*\(max-width:\s*640px\)\s*\{[\s\S]*?\.workspace-head-actions\s*>\s*\.workspace-provision-btn\s*\{[^}]*width:\s*100%;/s, 'provisioning button must span cleanly without overflow on mobile');
 });
+
+test('CASE-NERV-341: md-outlined-text-field supporting-text wraps cleanly without horizontal overflow and hints stay concise', () => {
+  const settingsCss = read('shell-ui/src/main/webapp/css/20-settings-and-mobile-deck.css');
+  assert.doesNotMatch(
+    settingsCss,
+    /md-outlined-text-field:not\(\[type="textarea"\]\)\s*\{[^}]*white-space:\s*nowrap;/s,
+    'md-outlined-text-field host must not inherit white-space: nowrap into supporting-text'
+  );
+  assert.match(
+    settingsCss,
+    /md-outlined-select,\s*md-filled-select,\s*md-outlined-text-field\s*\{[^}]*max-width:\s*100%;[^}]*min-width:\s*0;/s,
+    'md-outlined-text-field must enforce max-width: 100% and min-width: 0'
+  );
+
+  const guardsJs = read('shell-ui/src/main/webapp/js/10-workspace-and-releases.js');
+  assert.match(
+    guardsJs,
+    /\.supporting-text\s*\{[^}]*white-space:\s*normal !important;[^}]*overflow-wrap:\s*anywhere !important;/s,
+    'Shadow DOM fieldLabelCSS must allow .supporting-text to wrap inside field bounds'
+  );
+  assert.match(
+    guardsJs,
+    /\.label\.resting,\s*\.label\.floating\s*\{[^}]*white-space:\s*nowrap !important;/s,
+    'Shadow DOM fieldLabelCSS must keep resting/floating labels single-line'
+  );
+
+  const provJs = read('shell-ui/src/main/webapp/js/25-setup-provisioning.js');
+  assert.match(provJs, /if \(optsField\.placeholder\) el\.setAttribute\("placeholder", optsField\.placeholder\);/, 'addText must support placeholder attribute');
+  assert.match(provJs, /placeholder:\s*"commerce-api"/, 'workspace ID example must be in placeholder');
+  assert.match(provJs, /placeholder:\s*t\("setup\.ph\.wsName"/, 'workspace display name example must be in placeholder');
+
+  const ko = JSON.parse(read('shell-ui/src/main/i18n/language.ko.json'));
+  const en = JSON.parse(read('shell-ui/src/main/i18n/language.en.json'));
+  for (const [k, v] of Object.entries(ko)) {
+    if (!k.startsWith('setup.hint.')) continue;
+    assert.ok(v.length <= 55, `${k} (ko) supporting-text should stay concise (<=55 chars), got ${v.length}: ${v}`);
+    assert.doesNotMatch(v, /\(예:/, `${k} (ko) should move examples to placeholder instead of supporting-text`);
+  }
+  for (const [k, v] of Object.entries(en)) {
+    if (!k.startsWith('setup.hint.')) continue;
+    assert.ok(v.length <= 65, `${k} (en) supporting-text should stay concise (<=65 chars), got ${v.length}: ${v}`);
+    assert.doesNotMatch(v, /\(e\.g\./, `${k} (en) should move examples to placeholder instead of supporting-text`);
+  }
+});

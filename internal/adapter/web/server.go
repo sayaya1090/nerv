@@ -673,8 +673,47 @@ func (s *Server) handleMenus(w http.ResponseWriter, r *http.Request) {
 		"workspaces":      s.svc.Workspaces(),
 		"external_login":  s.users.externalIssuer() != "",
 		"can_manage":      s.authenticate(r) == privSecureManager,
+		"onboarding":      s.buildOnboardingStatus(r.Context(), z, ""),
 		"menus":           menus,
 	})
+}
+
+type onboardingStatus struct {
+	NeedsOnboarding bool `json:"needs_onboarding"`
+	ReposCount      int  `json:"repos_count"`
+	SeatsCount      int  `json:"seats_count"`
+	ConnectorsCount int  `json:"connectors_count"`
+	WorkspacesCount int  `json:"workspaces_count"`
+}
+
+func (s *Server) buildOnboardingStatus(ctx context.Context, z zone.Zone, workspaceID string) onboardingStatus {
+	st := onboardingStatus{
+		WorkspacesCount: len(s.svc.Workspaces()),
+	}
+	if workspaceID != "" {
+		if ws, ok := s.svc.Workspace(workspaceID); ok {
+			st.ReposCount = len(ws.Repositories)
+			st.ConnectorsCount = len(ws.Connectors)
+			if allSeats, err := s.svc.ListSeats(ctx, z); err == nil {
+				for _, sid := range ws.Seats {
+					if _, exists := allSeats[sid]; exists {
+						st.SeatsCount++
+					}
+				}
+			}
+			st.NeedsOnboarding = st.ReposCount == 0 || st.SeatsCount == 0
+			return st
+		}
+	}
+	st.ReposCount = len(s.svc.ConfiguredRepoIDs(z))
+	if seats, err := s.svc.ListSeats(ctx, z); err == nil {
+		st.SeatsCount = len(seats)
+	}
+	if conns, err := s.svc.ListConnectors(z); err == nil {
+		st.ConnectorsCount = len(conns)
+	}
+	st.NeedsOnboarding = st.ReposCount == 0 || st.SeatsCount == 0
+	return st
 }
 
 func (s *Server) handleInbox(w http.ResponseWriter, r *http.Request) {
