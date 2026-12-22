@@ -26,8 +26,9 @@
 | `/hub` | 산출물 위키 (`ARTIFACTS`) | 좌측 경로 트리(검색/상태 필터/버전 전환)와 우측 컨플루언스형 마크다운 문서 본문 열람, 비식별 반출 요청, 하단 파생 계보 그래프 |
 | `/cost` | 사용량/비용 (`TELEMETRY`) | 에이전트/모델별 토큰 사용량 및 비용 통계 |
 | `/settings` | 설정 및 진단 (`SETTINGS`) | 화면 표시 -> 런타임 설정(저장소, 커넥터, 엔드포인트) -> 워크스페이스 구성 -> 사용자 및 로그인 -> 환경 진단(Doctor) |
-| `/workspaces/new` | 새 워크스페이스 통합 프로비저닝 (`PROVISION`) | 대화형 가이드 에이전트 + 저장소·커넥터·엔드포인트·좌석·릴리즈 스테이지 일괄 구성 (`?` 도움말 토글, 독에서 "워크스페이스 만들자" 요청 시 즉시 이동) |
-| `/setup` | 무설정 최초 실행 부트스트랩 (`SETUP`) | `nerv.toml` 미존재 시 1회성 토큰 잠금 해제 후 노드+첫 워크스페이스 온보딩 프로비저닝 (완료 즉시 비활성화) |
+| `/onboarding` | 시작하기 · 온보딩 (`ONBOARDING`) | 초기 빈 노드 자동 진입 시 시스템 소개·보안 구역·초기 셋업 체크리스트를 안내하는 전체 폭 랜딩 화면(좌측 레일 숨김, 완료 후 `/settings` `#open-onboarding-btn`으로 재방문 가능) |
+| `/workspaces/new` | 새 워크스페이스 통합 프로비저닝 (`PROVISION`) | 핵심(워크스페이스) → 포크 허브(독립 모듈 6종 ON/OFF 가이드) → 선택 분기 입력(중도 제외 지원) → 최종 합류(Dry-Run/적용) 위자드 및 `[setup]` 저장 프로비저닝 에이전트 자동 재사용 (독에서 "워크스페이스 만들자" 요청 시 즉시 이동) |
+| `/setup` | 무설정 최초 실행 부트스트랩 (`SETUP`) | `nerv.toml` 미존재 시 1회성 토큰 잠금 해제 후 노드+첫 워크스페이스 온보딩 프로비저닝(좌측 레일 숨김, 완료 즉시 비활성화 및 프로비저닝 에이전트 설정 영속화) |
 
 ## 3. Canonical Selector (콘솔 DOM 앵커)
 
@@ -40,6 +41,7 @@
 | 좌측 내비게이션 레일 | 전역 | `#railNav` |
 | 설정 및 진단 메뉴 (좌하단) | 전역 | `#open-settings` |
 | 새로고침 버튼 | 전역 | `#refresh` (모바일 `<=720px`에서 아이콘 전용 컴팩트 표시) |
+| 화면 도움말 투어 버튼 (`?`) | 전역 | `#page-help-tour` (1단계 화면 전체 개요 스포트라이트 후 세부 컴포넌트·선택 항목 유무별 동작 안내) |
 | 에이전트 독 (Agent Dock) | 전역 | `#agent-dock`, `#dock-toggle`, `#dock-seat`, `#dock-destination`, `#dock-input`, `#dock-send` (전송 / 실행 중 케이스 지시 등록 동적 아이콘 버튼), `#dock-stop` (실행 중단 아이콘 버튼, `POST /api/seats/{seatID}/cancel`), `#dock-position`, `#dock-expand`, `#dock-clear`, `#dock-collapse` |
 | 수신함 결정 지시 / 질의 폼 / 조직 제안·프로비저닝 복구 | `/inbox` | `#inbox-directive-form`, `#inquiry-form`, `.inbox-option-row`, `.inbox-answer-form`, `#apply` (확인 모달 적용), `.org-proposal-card`, `.org-proposal-spec-grid`, `.org-proposal-edit-form`, `.org-proposal-approve-btn`, `.org-proposal-defer-btn`, `.org-proposal-reject-btn`, `.org-provision-card`, `.org-provision-retry-btn` |
 | 담당 에이전트 위치 모드 / 원격 공개 / 구성 최적화·효과 평가 / 삭제 | `/seats` | `#new-seat-location-mode`, `.seat-switch-location-mode` (등록 저장소 vs 일반 로컬 폴더 배타적 2택 모드), `.seat-remote-publish-bar`, `.seat-remote-publish-chip`, `[data-seat-card="<SEAT-ID>"] > header .delete-seat-btn`, `#diagnose-org-opt-btn`, `.org-opt-alts`, `.org-opt-factors`, `.org-opt-propose-btn`, `.org-impact-panel`, `.org-impact-refresh-btn` |
@@ -48,8 +50,9 @@
 | 산출물 위키 검색 / 반출 요청 | `/hub` | `#hub-wiki-root`, `#hub-wiki-search`, `#declass-case-input`, `#declass-summary-input`, `#submit-declass-btn`, `target_id="<artifact_uri>@v<N>"` |
 | 사용량/비용 KPI 및 구성 변경 전후 비용 효율 요약 | `/cost` | `.cost-kpi-panel`, `.cost-org-impact-panel`, `.cost-org-impact-seats-btn` |
 | 원격 노드 페어링 및 공개 관리 (노드 관리자 전용) | `/settings` | `#peer-pairing-panel`, `#peer-invite-scope`, `#peer-invite-url`, `#peer-invite-btn`, `#peer-invite-output`, `#peer-register-key`, `#peer-register-local-url`, `#peer-register-send-handoffs`, `#peer-register-create-ws`, `#peer-register-btn` |
-| 워크스페이스 구성 (생성/설명/저장소/에이전트 할당) | `/settings` | `#workspace-form`, `#workspace-description`, `#workspace-repos`, `#workspace-seats`, `#workspace-connectors`, `#open-workspace-provision-btn` |
-| 새 워크스페이스 통합 프로비저닝 (대화형 마법사) | `/workspaces/new` | `#nerv-provision-overlay`, `#provision-stepper`, `#provision-modules-grid`, `#provision-toggle-all-help`, `#provision-dry-run-btn`, `#provision-apply-btn` (독에서 새 워크스페이스 생성 요청 시 `nerv_ui_guide(navigate: "/workspaces/new")` 호출) |
+| 워크스페이스 구성 (생성/설명/저장소/에이전트 할당) | `/settings` | `#workspace-form`, `#workspace-description`, `#workspace-repos`, `#workspace-seats`, `#workspace-connectors`, `#open-workspace-provision-btn`, `#open-onboarding-btn` |
+| 첫 프로비저닝 온보딩 · 시스템 소개 | `/onboarding` | `#onboarding-page`, `#onboarding-start-provision-btn`, `#onboarding-dismiss-btn`, `#onboarding-checklist-section` |
+| 새 워크스페이스 통합 프로비저닝 (대화형 마법사) | `/workspaces/new` | `#nerv-provision-overlay`, `#provision-stepper`, `#provision-modules-grid`, `#provision-toggle-all-help`, `#provision-skip-btn`, `#provision-dry-run-btn`, `#provision-apply-btn` (독에서 새 워크스페이스 생성 요청 시 `nerv_ui_guide(navigate: "/workspaces/new")` 호출) |
 | 사용자 및 로그인 (계정 추가/목록/OIDC) | `/settings` | `#user-form`, `#user-list`, `#oidc-panel`, `#workspace-membership` |
 | 환경 진단 (Doctor) | `/settings` | `#run-doctor-btn` |
 | 화면 표시 설정 (언어/테마/HUD 스캔라인) | `/settings` | `#scanline-toggle` (HUD 스캔라인 표시/숨김 스위치) |
