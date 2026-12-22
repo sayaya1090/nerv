@@ -471,6 +471,7 @@ func (s *Server) provisionSeat(w http.ResponseWriter, r *http.Request, wsScope *
 		Responsibility       string                 `json:"responsibility,omitempty"`
 		Instructions         string                 `json:"instructions,omitempty"`
 		AllowedNamespaces    []string               `json:"allowed_namespaces"`
+		ConsultWritablePaths []string               `json:"consult_writable_paths,omitempty"`
 	}
 	if !decodeRequiredJSONBody(w, r, &req) {
 		return
@@ -534,6 +535,7 @@ func (s *Server) provisionSeat(w http.ResponseWriter, r *http.Request, wsScope *
 		Instructions:         req.Instructions,
 		ToolPresets:          spec.DefaultPresetsForZone(seatZone),
 		AllowedNamespaces:    req.AllowedNamespaces,
+		ConsultWritablePaths: req.ConsultWritablePaths,
 	}
 	if req.Folder != nil {
 		seat.Folder = strings.TrimSpace(*req.Folder)
@@ -588,6 +590,7 @@ func (s *Server) handleSwitchSeat(w http.ResponseWriter, r *http.Request) {
 		NewModel                *string                 `json:"new_model,omitempty"`
 		NewRepoID               *string                 `json:"new_repo_id,omitempty"`
 		NewAllowedNamespaces    *[]string               `json:"new_allowed_namespaces,omitempty"`
+		NewConsultWritablePaths *[]string               `json:"new_consult_writable_paths,omitempty"`
 		NewFolder               *string                 `json:"new_folder,omitempty"`
 		NewStartDir             *string                 `json:"new_start_dir,omitempty"`
 		NewResponsibility       *string                 `json:"new_responsibility,omitempty"`
@@ -640,6 +643,7 @@ func (s *Server) handleSwitchSeat(w http.ResponseWriter, r *http.Request) {
 		ClearModel:              clearModel,
 		NewRepoID:               req.NewRepoID,
 		NewAllowedNamespaces:    req.NewAllowedNamespaces,
+		NewConsultWritablePaths: req.NewConsultWritablePaths,
 		NewFolder:               req.NewFolder,
 		NewStartDir:             req.NewStartDir,
 		NewResponsibility:       req.NewResponsibility,

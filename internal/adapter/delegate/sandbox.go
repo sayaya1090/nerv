@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/sayaya1090/nerv/internal/adapter/webcred"
+	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 )
 
@@ -652,10 +653,11 @@ type SandboxSpec struct {
 	Workdir               string
 	SandboxHome           string
 	SandboxTmp            string   // dedicated per-run TMPDIR (replaces shared /tmp write access!)
-	AllowedReadFiles      []string // explicit read-only files outside Workdir (e.g. consult/verify JSON schema)
-	AllowedReadSubpaths   []string // explicit read-only directory subpaths outside Workdir (e.g. secure keychain/plugin dirs)
-	ReadOnlyWorkdir       bool
-	AllowProtectedWrites  bool // true ONLY when task explicitly sets allow_protected_paths
+	AllowedReadFiles        []string // explicit read-only files outside Workdir (e.g. consult/verify JSON schema)
+	AllowedReadSubpaths     []string // explicit read-only directory subpaths outside Workdir (e.g. secure keychain/plugin dirs)
+	ReadOnlyWorkdir         bool
+	ConsultWritableRelPaths []string // optional validated non-protected relative paths inside Workdir writable during ReadOnlyWorkdir
+	AllowProtectedWrites    bool     // true ONLY when task explicitly sets allow_protected_paths
 	Zone                  zone.Zone
 	AllowedLocalURL       string   // e.g. "http://127.0.0.1:54321"
 	ExtraAllowedLocalPort string   // optional single ephemeral loopback port for password-protected sidecar IPC inside the same sandbox
@@ -667,11 +669,86 @@ type SandboxSpec struct {
 	DeniedReadPaths       []string // sensitive directories blocked at OS kernel level
 }
 
+// resolveConsultWritableAbsPaths validates and resolves workdir-relative consult writable paths
+// into real absolute paths strictly inside realWork, rejecting protected paths and symlink escapes.
+func resolveConsultWritableAbsPaths(realWork string, relPaths []string) ([]string, error) {
+	if realWork == "" || len(relPaths) == 0 {
+		return nil, nil
+	}
+	norm, err := archetype.NormalizeConsultWritablePaths(relPaths)
+	if err != nil {
+		return nil, err
+	}
+	if len(norm) == 0 {
+		return nil, nil
+	}
+	cleanWork := evalOrAbs(realWork)
+	validateResolvedInsideWork := func(rawRel, resolved string) error {
+		relToWork, rErr := filepath.Rel(cleanWork, resolved)
+		if rErr != nil {
+			return fmt.Errorf("%w: %q cannot be resolved relative to workdir", archetype.ErrInvalidConsultWritablePath, rawRel)
+		}
+		slashRel := filepath.ToSlash(relToWork)
+		if slashRel == "." || slashRel == ".." || strings.HasPrefix(slashRel, "../") || strings.HasPrefix(slashRel, "/") {
+			return fmt.Errorf("%w: %q escapes workdir via symlink", archetype.ErrInvalidConsultWritablePath, rawRel)
+		}
+		for _, seg := range strings.Split(slashRel, "/") {
+			if IsProtectedBasename(seg) {
+				return fmt.Errorf("%w: %q resolves to protected path %q", archetype.ErrInvalidConsultWritablePath, rawRel, seg)
+			}
+		}
+		return nil
+	}
+	out := make([]string, 0, len(norm))
+	for _, rel := range norm {
+		parts := strings.Split(rel, "/")
+		cur := cleanWork
+		for _, seg := range parts {
+			cur = filepath.Join(cur, seg)
+			fi, stErr := os.Lstat(cur)
+			if stErr != nil {
+				if os.IsNotExist(stErr) {
+					break
+				}
+				return nil, fmt.Errorf("%w: inspect %q: %v", archetype.ErrInvalidConsultWritablePath, rel, stErr)
+			}
+			if fi.Mode()&os.ModeSymlink != 0 {
+				resolved, eErr := filepath.EvalSymlinks(cur)
+				if eErr != nil {
+					return nil, fmt.Errorf("%w: symlink %q cannot be resolved: %v", archetype.ErrInvalidConsultWritablePath, rel, eErr)
+				}
+				if vErr := validateResolvedInsideWork(rel, resolved); vErr != nil {
+					return nil, vErr
+				}
+			}
+		}
+		cand := filepath.Join(cleanWork, filepath.FromSlash(rel))
+		if _, stErr := os.Lstat(cand); stErr == nil {
+			resolved, eErr := filepath.EvalSymlinks(cand)
+			if eErr != nil {
+				return nil, fmt.Errorf("%w: resolve %q: %v", archetype.ErrInvalidConsultWritablePath, rel, eErr)
+			}
+			if vErr := validateResolvedInsideWork(rel, resolved); vErr != nil {
+				return nil, vErr
+			}
+			out = append(out, resolved)
+		} else {
+			out = append(out, cand)
+		}
+	}
+	return out, nil
+}
+
 // WrapWithOSSandbox wraps binPath and argv in an OS-level process sandbox (`sandbox-exec` on macOS,
 // `bwrap` on Linux) enforcing read/write path confinement, per-run TMPDIR isolation, and zone/tier
 // network egress rules on both macOS and Linux.
 func WrapWithOSSandbox(binPath string, argv []string, spec SandboxSpec) (string, []string, error) {
 	realWork := evalOrAbs(spec.Workdir)
+	if spec.ReadOnlyWorkdir && realWork != "" && len(spec.ConsultWritableRelPaths) > 0 {
+		if _, err := resolveConsultWritableAbsPaths(realWork, spec.ConsultWritableRelPaths); err != nil {
+			return "", nil, err
+		}
+	}
 	realHome := evalOrAbs(spec.SandboxHome)
 	realRunTmp := evalOrAbs(spec.SandboxTmp)
 	realSysTmp := evalOrAbs(os.TempDir())
@@ -948,6 +1025,27 @@ func buildLinuxBwrapCommand(
 	}
 	if spec.ReadOnlyWorkdir {
 		wrapped = append(wrapped, "--ro-bind", realWork, realWork)
+		if realWork != "" && len(spec.ConsultWritableRelPaths) > 0 {
+			writablePaths, wErr := resolveConsultWritableAbsPaths(realWork, spec.ConsultWritableRelPaths)
+			if wErr != nil {
+				return "", nil, wErr
+			}
+			for _, wp := range writablePaths {
+				if _, stErr := os.Lstat(wp); os.IsNotExist(stErr) {
+					if mkErr := os.MkdirAll(wp, 0o755); mkErr != nil {
+						return "", nil, fmt.Errorf("create consult writable path %q: %w", wp, mkErr)
+					}
+				}
+			}
+			// Re-verify after ensuring directories exist so symlinks cannot escape.
+			writablePaths, wErr = resolveConsultWritableAbsPaths(realWork, spec.ConsultWritableRelPaths)
+			if wErr != nil {
+				return "", nil, wErr
+			}
+			for _, wp := range writablePaths {
+				wrapped = append(wrapped, "--bind", wp, wp)
+			}
+		}
 	} else {
 		wrapped = append(wrapped, "--bind", realWork, realWork)
 		if !spec.AllowProtectedWrites && realWork != "" {
@@ -1189,6 +1287,13 @@ func buildDarwinSeatbeltProfile(
 				cand := filepath.Join(realWork, filepath.FromSlash(rel))
 				fmt.Fprintf(&b, "(deny file-write* (literal %q))\n", cand)
 				fmt.Fprintf(&b, "(deny file-write* (subpath %q))\n", cand)
+			}
+		}
+	} else if spec.ReadOnlyWorkdir && realWork != "" && len(spec.ConsultWritableRelPaths) > 0 {
+		if writablePaths, wErr := resolveConsultWritableAbsPaths(realWork, spec.ConsultWritableRelPaths); wErr == nil {
+			for _, wp := range writablePaths {
+				fmt.Fprintf(&b, "(allow file-write* (literal %q))\n", wp)
+				fmt.Fprintf(&b, "(allow file-write* (subpath %q))\n", wp)
 			}
 		}
 	}

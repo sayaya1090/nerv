@@ -862,6 +862,18 @@ public class Seats implements EntryPoint {
                 }
             }
         }
+        List<String> curConsultWritable = new ArrayList<>();
+        for (JSONValue item : values(row, "consult_writable_paths")) {
+            if (item.isString() != null) {
+                String wp = item.isString().stringValue().trim();
+                if (!wp.isEmpty()) {
+                    curConsultWritable.add(wp);
+                }
+            }
+        }
+        if (!curConsultWritable.isEmpty()) {
+            field(c, Labels.t("seats.consultWritablePaths", "읽기 전용 대화 쓰기 허용 경로"), String.join(", ", curConsultWritable));
+        }
 
         final HTMLDetailsElement[] editBoxRef = new HTMLDetailsElement[]{null};
         if (canManage) {
@@ -910,7 +922,7 @@ public class Seats implements EntryPoint {
             }
             boolean autoOpenEdit = inDetail && (editRouteOpen || seatId.equals(pendingEditSeatId));
             if (seatId.equals(pendingEditSeatId)) pendingEditSeatId = "";
-            editBoxRef[0] = renderSeatSwitchBox(c, payload, seatId, archId, seatZone, str(row, "delegate"), str(row, "endpoint_profile"), str(row, "model"), str(row, "repo_id"), String.join(", ", curNamespaces), str(row, "folder"), str(row, "start_dir"), curResp, curInst, seatReqCaps, inDetail, autoOpenEdit);
+            editBoxRef[0] = renderSeatSwitchBox(c, payload, seatId, archId, seatZone, str(row, "delegate"), str(row, "endpoint_profile"), str(row, "model"), str(row, "repo_id"), String.join(", ", curNamespaces), String.join(", ", curConsultWritable), str(row, "folder"), str(row, "start_dir"), curResp, curInst, seatReqCaps, inDetail, autoOpenEdit);
         }
 
         JSONObject dos = obj(dossiers, seatId);
@@ -1181,6 +1193,16 @@ public class Seats implements EntryPoint {
         nsInput.classList.add("form-span-full");
         setFieldValue(nsInput, "services/**");
 
+        HTMLElement consultWritableInput = seatTextField(
+                grid,
+                "new-seat-consult-writable-paths",
+                Labels.t("seats.consultWritablePaths", "읽기 전용 대화 쓰기 허용 경로"),
+                Labels.t("seats.consultWritablePathsPlaceholder", "예: .omc (쉼표 구분, 비-보호 상대 경로만 허용)"),
+                Icons.FOLDER_OPEN
+        );
+        consultWritableInput.classList.add("form-span-full");
+        consultWritableInput.setAttribute("supporting-text", Labels.t("seats.consultWritablePathsHint", "독(consult) 대화 중 에이전트 플러그인 메모리 저장용 상대 경로만 허용합니다. .git, .github, GEMINI.md 등 보호 경로와 .. 탈출은 차단됩니다."));
+
         HTMLElement respInput = seatTextField(grid, "new-seat-responsibility", Labels.t("seats.responsibilityRequired", "담당 업무 (R&R, 필수)"), Labels.t("seats.responsibilityPlaceholder", "예: 백엔드 API 설계, 릴리즈 검증, 프론트엔드 UI"), Icons.USERS);
         respInput.classList.add("form-span-full");
         respInput.setAttribute("type", "textarea");
@@ -1232,7 +1254,8 @@ public class Seats implements EntryPoint {
                     reqCapsCsv,
                     fieldValue(respInput),
                     chosenStartDir,
-                    chosenFolder
+                    chosenFolder,
+                    fieldValue(consultWritableInput)
             );
         }, true, Icons.PLUS, false);
         submit.id = "submit-new-seat";
@@ -1858,7 +1881,7 @@ public class Seats implements EntryPoint {
         return bubble;
     }
 
-    private HTMLDetailsElement renderSeatSwitchBox(HTMLElement cardEl, JSONObject payload, String seatId, String archId, String seatZone, String curDel, String curEp, String curModel, String curRepoId, String curNamespacesCsv, String curFolder, String curStartDir, String curResponsibility, String curInstructions, List<String> curReqCaps, boolean inDetail, boolean autoOpen) {
+    private HTMLDetailsElement renderSeatSwitchBox(HTMLElement cardEl, JSONObject payload, String seatId, String archId, String seatZone, String curDel, String curEp, String curModel, String curRepoId, String curNamespacesCsv, String curConsultWritableCsv, String curFolder, String curStartDir, String curResponsibility, String curInstructions, List<String> curReqCaps, boolean inDetail, boolean autoOpen) {
         HTMLDetailsElement box = (HTMLDetailsElement) add(cardEl, "details", "");
         box.className = "inquiry-box seat-switch-box";
         if (autoOpen) {
@@ -2136,6 +2159,18 @@ public class Seats implements EntryPoint {
         nsInput.classList.add("seat-switch-namespaces");
         setFieldValue(nsInput, curNamespacesCsv);
 
+        HTMLElement consultWritableInput = seatTextField(
+                advGrid,
+                "",
+                Labels.t("seats.consultWritablePaths", "읽기 전용 대화 쓰기 허용 경로"),
+                Labels.t("seats.consultWritablePathsPlaceholder", "예: .omc (쉼표 구분, 비-보호 상대 경로만 허용)"),
+                Icons.FOLDER_OPEN
+        );
+        consultWritableInput.classList.add("form-span-full");
+        consultWritableInput.classList.add("seat-switch-consult-writable-paths");
+        consultWritableInput.setAttribute("supporting-text", Labels.t("seats.consultWritablePathsHint", "독(consult) 대화 중 에이전트 플러그인 메모리 저장용 상대 경로만 허용합니다. .git, .github, GEMINI.md 등 보호 경로와 .. 탈출은 차단됩니다."));
+        setFieldValue(consultWritableInput, curConsultWritableCsv);
+
         HTMLElement rsnInput = seatTextField(advGrid, "", Labels.t("seats.s028", "변경 사유"), "에이전트 구성 편집", Icons.FILE_LINES);
         rsnInput.classList.add("form-span-full");
         rsnInput.classList.add("seat-switch-reason");
@@ -2169,7 +2204,7 @@ public class Seats implements EntryPoint {
             String nextStartDir = isSecureSeat ? (switchRepoMode[0] && startDirInput != null ? fieldValue(startDirInput) : "") : null;
             String nextFolder = isSecureSeat ? (!switchRepoMode[0] && folderInput != null ? fieldValue(folderInput) : (hadFolder ? "" : null)) : null;
             String nextRepo = isSecureSeat ? (switchRepoMode[0] && repoSelect != null ? fieldValue(repoSelect) : "") : null;
-            Host.switchSeat(seatId, seatZone, fieldValue(delSelect), "", modPicker.selectedModelValue(), fieldValue(rsnInput), fieldValue(instInput), fieldValue(respInput), nextStartDir, nextFolder, nextId, fieldValue(archSelect), nextRepo, fieldValue(nsInput));
+            Host.switchSeat(seatId, seatZone, fieldValue(delSelect), "", modPicker.selectedModelValue(), fieldValue(rsnInput), fieldValue(instInput), fieldValue(respInput), nextStartDir, nextFolder, nextId, fieldValue(archSelect), nextRepo, fieldValue(nsInput), fieldValue(consultWritableInput));
         }, true, Icons.CHECK, false);
         swBtn.classList.add("switch-seat-btn");
         if (autoOpen) {

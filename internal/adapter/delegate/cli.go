@@ -340,23 +340,27 @@ func (d *CLIDelegate) Consult(ctx context.Context, req port.ConsultRequest) (por
 			return port.RunOutput{}, err
 		}
 	}
+	consultWritable, cwErr := archetype.NormalizeConsultWritablePaths(req.ConsultWritableRelPaths)
+	if cwErr != nil {
+		return port.RunOutput{}, cwErr
+	}
 	needTreeHash := !req.SkipTreeHashWhenOSSandboxed || !d.OSSandboxEnforced()
 	var beforeHash string
 	if needTreeHash {
-		beforeHash, err = hashDirectoryIncludingGit(req.Workdir)
+		beforeHash, err = hashDirectoryIncludingGit(req.Workdir, consultWritable...)
 		if err != nil {
 			return port.RunOutput{}, fmt.Errorf("pre-consult tree hash: %w", err)
 		}
 	}
 	run := func(prompt string) (port.RunOutput, error) {
-		return d.runProcessWithSession(ctx, req.RunID, req.SeatID, req.SessionID, req.Workdir, cwd, req.Zone, req.Endpoint, true, false, req.JSONSchema, argv, prompt, req.OnOutput, false, req.OnQuestion)
+		return d.runProcessWithSession(ctx, req.RunID, req.SeatID, req.SessionID, req.Workdir, cwd, req.Zone, req.Endpoint, true, false, consultWritable, req.JSONSchema, argv, prompt, req.OnOutput, false, req.OnQuestion)
 	}
 	out, runErr := run(req.Prompt)
 	if errors.Is(runErr, errHeadlessCommandDenied) && req.JSONSchema == "" && ctx.Err() == nil {
 		out, runErr = run(req.Prompt + "\nThe command was denied and produced no evidence. Respond in text with the last known status or explain what you cannot verify.")
 	}
 	if needTreeHash {
-		afterHash, hashErr := hashDirectoryIncludingGit(req.Workdir)
+		afterHash, hashErr := hashDirectoryIncludingGit(req.Workdir, consultWritable...)
 		if hashErr != nil {
 			return out, fmt.Errorf("post-consult tree hash: %w", hashErr)
 		}
@@ -426,7 +430,7 @@ func (d *CLIDelegate) Execute(ctx context.Context, req port.ExecuteRequest) (por
 	if err != nil {
 		return port.RunOutput{}, err
 	}
-	return d.runProcessWithSession(ctx, req.RunID, req.Task.Seat, req.Task.SessionID, req.CellPath, cwd, req.Zone, req.Endpoint, false, req.Task.AllowProtectedPaths, "", argv, string(stdinPayload), req.OnOutput, req.ResidentSession, req.OnQuestion)
+	return d.runProcessWithSession(ctx, req.RunID, req.Task.Seat, req.Task.SessionID, req.CellPath, cwd, req.Zone, req.Endpoint, false, req.Task.AllowProtectedPaths, nil, "", argv, string(stdinPayload), req.OnOutput, req.ResidentSession, req.OnQuestion)
 }
 
 // Verify runs a read-only structured audit inside VerifyCellPath and parses the VerifyVerdict JSON.
@@ -793,6 +797,7 @@ func (d *CLIDelegate) runProcessWithSession(
 	reqEP *zone.EndpointProfile,
 	readOnly bool,
 	allowProtectedWrites bool,
+	consultWritableRelPaths []string,
 	schemaFile string,
 	argv []string,
 	stdinText string,
@@ -811,7 +816,7 @@ func (d *CLIDelegate) runProcessWithSession(
 		}
 	}
 	if sessionHome == "" {
-		return d.runProcessInternal(ctx, runID, "", workdir, cwd, reqZone, reqEP, readOnly, allowProtectedWrites, schemaFile, argv, stdinText, onOutput)
+		return d.runProcessInternal(ctx, runID, "", workdir, cwd, reqZone, reqEP, readOnly, allowProtectedWrites, consultWritableRelPaths, schemaFile, argv, stdinText, onOutput)
 	}
 	baseArgv := stripPersistentSessionInhibitors(d.cfg.Harness, argv)
 	resumed := false
@@ -857,7 +862,7 @@ func (d *CLIDelegate) runProcessWithSession(
 			rotateOAuth := (d.cfg.Harness == "agy" && (ep.Name == "" && ep.BaseURL == "" || isAntigravityOAuthEndpoint(ep))) ||
 				(d.cfg.Harness == "magi" && MagiUsesAntigravityProvider(baseArgv))
 			instDigest := stagedSessionInstructionsDigest(sessionHome, d.cfg.Harness)
-			signature, e := json.Marshal([]any{sessionHome, workdir, cwd, ep, readOnly, allowProtectedWrites, sessionArgs, os.Getenv(ep.AuthEnv), d.effectiveDeniedReadPaths(workdir, effectiveZone), instDigest})
+			signature, e := json.Marshal([]any{sessionHome, workdir, cwd, ep, readOnly, allowProtectedWrites, consultWritableRelPaths, sessionArgs, os.Getenv(ep.AuthEnv), d.effectiveDeniedReadPaths(workdir, effectiveZone), instDigest})
 			if e != nil {
 				return port.RunOutput{}, e
 			}
@@ -878,7 +883,7 @@ func (d *CLIDelegate) runProcessWithSession(
 					w.setState("booting")
 					defer w.setState("stopped")
 				}
-				_, err := d.runProcessInternal(w.ctx, "", sessionHome, workdir, cwd, reqZone, reqEP, readOnly, allowProtectedWrites, "", workerArgs, "", nil, w)
+				_, err := d.runProcessInternal(w.ctx, "", sessionHome, workdir, cwd, reqZone, reqEP, readOnly, allowProtectedWrites, consultWritableRelPaths, "", workerArgs, "", nil, w)
 				return err
 			})
 			if rErr == nil {
@@ -916,7 +921,7 @@ func (d *CLIDelegate) runProcessWithSession(
 			return port.RunOutput{}, port.ErrNativeResumeUnsupported
 		}
 	}
-	out, err := d.runProcessInternal(ctx, runID, sessionHome, workdir, cwd, reqZone, reqEP, readOnly, allowProtectedWrites, schemaFile, tryArgv, stdinText, onOutput)
+	out, err := d.runProcessInternal(ctx, runID, sessionHome, workdir, cwd, reqZone, reqEP, readOnly, allowProtectedWrites, consultWritableRelPaths, schemaFile, tryArgv, stdinText, onOutput)
 	if errors.Is(err, port.ErrNativeResumeUnsupported) && fingerprint != "" {
 		writeSessionMetadata(marker, []byte(fingerprint))
 	}
@@ -938,7 +943,7 @@ func (d *CLIDelegate) runProcess(
 	stdinText string,
 	onOutput func(string),
 ) (port.RunOutput, error) {
-	return d.runProcessInternal(ctx, runID, "", workdir, workdir, reqZone, reqEP, readOnly, allowProtectedWrites, schemaFile, argv, stdinText, onOutput)
+	return d.runProcessInternal(ctx, runID, "", workdir, workdir, reqZone, reqEP, readOnly, allowProtectedWrites, nil, schemaFile, argv, stdinText, onOutput)
 }
 
 func (d *CLIDelegate) runProcessInternal(
@@ -948,6 +953,7 @@ func (d *CLIDelegate) runProcessInternal(
 	reqEP *zone.EndpointProfile,
 	readOnly bool,
 	allowProtectedWrites bool,
+	consultWritableRelPaths []string,
 	schemaFile string,
 	argv []string,
 	stdinText string,
@@ -1190,13 +1196,14 @@ func (d *CLIDelegate) runProcessInternal(
 	}
 
 	sbSpec := SandboxSpec{
-		Workdir:               workdir,
-		SandboxHome:           sandboxHome,
-		SandboxTmp:            sandboxTmp,
-		AllowedReadFiles:      allowedReadFiles,
-		AllowedReadSubpaths:   allowedReadSubpaths,
-		ReadOnlyWorkdir:       readOnly,
-		AllowProtectedWrites:  allowProtectedWrites,
+		Workdir:                 workdir,
+		SandboxHome:             sandboxHome,
+		SandboxTmp:              sandboxTmp,
+		AllowedReadFiles:        allowedReadFiles,
+		AllowedReadSubpaths:     allowedReadSubpaths,
+		ReadOnlyWorkdir:         readOnly,
+		ConsultWritableRelPaths: consultWritableRelPaths,
+		AllowProtectedWrites:    allowProtectedWrites,
 		Zone:                  effectiveZone,
 		AllowedLocalURL:       allowedLocalURL,
 		ProxyUnixSocket:       proxy.UnixSocket,
@@ -2081,20 +2088,41 @@ func normalizeAgentStreamLine(raw string) string {
 	return trimmed
 }
 
-func hashDirectoryIncludingGit(dir string) (string, error) {
+func hashDirectoryIncludingGit(dir string, skipRelPaths ...string) (string, error) {
+	var cleanSkips []string
+	for _, sp := range skipRelPaths {
+		if s := strings.Trim(strings.TrimSpace(filepath.ToSlash(sp)), "/"); s != "" {
+			cleanSkips = append(cleanSkips, s)
+		}
+	}
+	isSkipped := func(relSlash string) bool {
+		for _, skip := range cleanSkips {
+			if relSlash == skip || strings.HasPrefix(relSlash, skip+"/") {
+				return true
+			}
+		}
+		return false
+	}
 	var rels []string
 	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		if d.IsDir() {
-			return nil
-		}
 		rel, err := filepath.Rel(dir, path)
 		if err != nil {
 			return err
 		}
-		rels = append(rels, filepath.ToSlash(rel))
+		relSlash := filepath.ToSlash(rel)
+		if relSlash != "." && isSkipped(relSlash) {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.IsDir() {
+			return nil
+		}
+		rels = append(rels, relSlash)
 		return nil
 	})
 	if err != nil {

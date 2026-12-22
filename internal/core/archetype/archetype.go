@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -336,6 +337,7 @@ type Seat struct {
 	Instructions         string       `json:"instructions,omitempty"`
 	ToolPresets          []ToolPreset `json:"tool_presets,omitempty"`
 	AllowedNamespaces    []string     `json:"allowed_namespaces"`
+	ConsultWritablePaths []string     `json:"consult_writable_paths,omitempty"`
 }
 
 // EffectiveRequiredCapabilities returns the canonical union of the Seat template's mandatory capabilities
@@ -364,6 +366,7 @@ var (
 	ErrInvalidModelName             = errors.New("invalid model identifier")
 	ErrInvalidRepoID                = errors.New("invalid repository identifier")
 	ErrInvalidInstructions          = errors.New("invalid seat behavioral instructions")
+	ErrInvalidConsultWritablePath   = errors.New("invalid consult writable path")
 )
 
 var (
@@ -406,6 +409,81 @@ func ValidateInstructions(inst string) error {
 		return fmt.Errorf("%w: exceeds %d characters", ErrInvalidInstructions, MaxSeatInstructionsRunes)
 	}
 	return nil
+}
+
+const (
+	maxConsultWritablePaths     = 32
+	maxConsultWritablePathRunes = 256
+)
+
+// IsProtectedConsultPathSegment reports whether a single path segment matches a protected
+// agent harness, instruction, or git control file/directory name (case-insensitively).
+func IsProtectedConsultPathSegment(seg string) bool {
+	switch strings.ToLower(strings.TrimSpace(seg)) {
+	case ".claude", ".codex", ".gemini", ".opencode", ".agents", ".cursor", ".vscode",
+		".git", ".github", ".gitmodules", ".gitattributes", ".gitconfig", ".nerv",
+		"agents.md", "claude.md", "gemini.md", "opencode.json", "opencode.jsonc", "nerv.toml":
+		return true
+	default:
+		return false
+	}
+}
+
+// NormalizeConsultWritablePaths validates and canonicalizes workdir-relative paths that a Seat
+// is explicitly permitted to write during read-only Consult turns (e.g. ".omc").
+// It strictly rejects absolute paths, home-relative paths, parent traversal (".."), ".",
+// wildcards, and any path touching a protected harness/instruction/git control segment.
+func NormalizeConsultWritablePaths(paths []string) ([]string, error) {
+	if len(paths) == 0 {
+		return nil, nil
+	}
+	seen := make(map[string]struct{}, len(paths))
+	out := make([]string, 0, len(paths))
+	for _, raw := range paths {
+		s := strings.TrimSpace(raw)
+		if s == "" {
+			continue
+		}
+		if strings.ContainsRune(s, '\x00') || !utf8.ValidString(s) {
+			return nil, fmt.Errorf("%w: %q contains invalid UTF-8 or NUL byte", ErrInvalidConsultWritablePath, raw)
+		}
+		if utf8.RuneCountInString(s) > maxConsultWritablePathRunes {
+			return nil, fmt.Errorf("%w: %q exceeds %d characters", ErrInvalidConsultWritablePath, raw, maxConsultWritablePathRunes)
+		}
+		s = strings.ReplaceAll(s, "\\", "/")
+		if strings.HasPrefix(s, "/") || strings.HasPrefix(s, "~") || (len(s) >= 2 && s[1] == ':') {
+			return nil, fmt.Errorf("%w: %q must be a workdir-relative path", ErrInvalidConsultWritablePath, raw)
+		}
+		if strings.ContainsAny(s, "*?[]") {
+			return nil, fmt.Errorf("%w: %q must be a concrete relative path without glob wildcards", ErrInvalidConsultWritablePath, raw)
+		}
+		for _, seg := range strings.Split(s, "/") {
+			if seg == ".." {
+				return nil, fmt.Errorf("%w: %q must not traverse parent directories", ErrInvalidConsultWritablePath, raw)
+			}
+		}
+		cleaned := path.Clean(s)
+		if cleaned == "." || cleaned == "" || cleaned == ".." || strings.HasPrefix(cleaned, "../") || strings.HasPrefix(cleaned, "/") {
+			return nil, fmt.Errorf("%w: %q resolves outside workdir or to workdir root", ErrInvalidConsultWritablePath, raw)
+		}
+		for _, seg := range strings.Split(cleaned, "/") {
+			if IsProtectedConsultPathSegment(seg) {
+				return nil, fmt.Errorf("%w: %q touches protected harness or git path %q", ErrInvalidConsultWritablePath, raw, seg)
+			}
+		}
+		if _, dup := seen[cleaned]; dup {
+			continue
+		}
+		seen[cleaned] = struct{}{}
+		out = append(out, cleaned)
+		if len(out) > maxConsultWritablePaths {
+			return nil, fmt.Errorf("%w: exceeds maximum of %d entries", ErrInvalidConsultWritablePath, maxConsultWritablePaths)
+		}
+	}
+	if len(out) == 0 {
+		return nil, nil
+	}
+	return out, nil
 }
 
 // IsEndpointHarnessProtocolCompatible reports whether `harness` speaks a wire protocol compatible with `ep`.
@@ -488,6 +566,9 @@ func ValidateSeat(s Seat, ep zone.EndpointProfile) error {
 		return err
 	}
 	if err := ValidateInstructions(s.Instructions); err != nil {
+		return err
+	}
+	if _, err := NormalizeConsultWritablePaths(s.ConsultWritablePaths); err != nil {
 		return err
 	}
 	normCaps, err := NormalizeCapabilities(s.RequiredCapabilities)

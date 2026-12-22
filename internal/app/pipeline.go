@@ -178,6 +178,11 @@ func (s *Service) ProvisionSeat(ctx context.Context, seat archetype.Seat, ep zon
 		return capErr
 	}
 	seat.RequiredCapabilities = normCaps
+	normConsultWritable, cwErr := archetype.NormalizeConsultWritablePaths(seat.ConsultWritablePaths)
+	if cwErr != nil {
+		return cwErr
+	}
+	seat.ConsultWritablePaths = normConsultWritable
 	if spec, ok := archetype.Lookup(seat.ArchetypeID); ok && !spec.Legacy {
 		if seat.ToolPresets == nil {
 			seat.ToolPresets = spec.DefaultPresetsForZone(seat.Zone)
