@@ -1,13 +1,41 @@
 
-  // --- Setup & Workspace Provisioning Engine (CASE-NERV-321 / CASE-NERV-330 / CASE-NERV-333 / CASE-NERV-352) ---
+  // --- Setup & Workspace Provisioning Engine (CASE-NERV-321 / 330 / 333 / 352 / 359) ---
   // Architecture:
   //   Phase 1 (Core · Sequential): (initial: agent -> node) -> workspace
-  //   Phase 2 (Fork Hub): modules (6 independent optional module cards with ON/OFF guides)
-  //   Phase 3 (Dynamic Forked Steps): only selected modules in order (1/N .. N/N) with mid-step drop
+  //   Phase 2 (Fork Hub): modules grouped by priority/affinity (workspace: 4 modules / 2 groups; initial: 6 modules / 3 groups)
+  //   Phase 3 (Dynamic Forked Steps): only selected modules in priority order (1/N .. N/N) with mid-step drop
   //   Phase 4 (Join): review & atomic apply
+  const PROVISION_HARNESS_OPTIONS = ["agy", "claude", "codex", "magi", "opencode"];
+
+  const PROVISION_FORK_GROUPS = [
+    {
+      id: "core_exec",
+      initialOnly: false,
+      titleKey: "setup.modGroup.coreExec.title",
+      descKey: "setup.modGroup.coreExec.desc",
+      badgeKey: "setup.modGroup.coreExec.badge",
+    },
+    {
+      id: "automation",
+      initialOnly: false,
+      titleKey: "setup.modGroup.automation.title",
+      descKey: "setup.modGroup.automation.desc",
+      badgeKey: "setup.modGroup.automation.badge",
+    },
+    {
+      id: "node_ext",
+      initialOnly: true,
+      titleKey: "setup.modGroup.nodeExt.title",
+      descKey: "setup.modGroup.nodeExt.desc",
+      badgeKey: "setup.modGroup.nodeExt.badge",
+    },
+  ];
+
   const PROVISION_FORK_MODULES = [
     {
       id: "repo",
+      group: "core_exec",
+      initialOnly: false,
       toggleKey: "enableRepo",
       checkboxId: "prov-mod-repo",
       fieldPrefix: "#prov-repo-",
@@ -18,7 +46,22 @@
       offKey: "setup.mod.repo.whenOff",
     },
     {
+      id: "seats",
+      group: "core_exec",
+      initialOnly: false,
+      toggleKey: "enableSeat",
+      checkboxId: "prov-mod-seats",
+      fieldPrefix: "#prov-seat-",
+      laterPath: "/seats",
+      titleKey: "setup.sec.seats.title",
+      summaryKey: "setup.mod.seats.summary",
+      onKey: "setup.mod.seats.whenOn",
+      offKey: "setup.mod.seats.whenOff",
+    },
+    {
       id: "connector",
+      group: "automation",
+      initialOnly: false,
       toggleKey: "enableConnector",
       checkboxId: "prov-mod-connector",
       fieldPrefix: "#prov-conn-",
@@ -29,7 +72,22 @@
       offKey: "setup.mod.connector.whenOff",
     },
     {
+      id: "stages",
+      group: "automation",
+      initialOnly: false,
+      toggleKey: "enableStages",
+      checkboxId: "prov-mod-stages",
+      fieldPrefix: "#prov-stage-",
+      laterPath: "/releases/stages",
+      titleKey: "setup.sec.stages.title",
+      summaryKey: "setup.mod.stages.summary",
+      onKey: "setup.mod.stages.whenOn",
+      offKey: "setup.mod.stages.whenOff",
+    },
+    {
       id: "endpoint",
+      group: "node_ext",
+      initialOnly: true,
       toggleKey: "enableEndpoint",
       checkboxId: "prov-mod-endpoint",
       fieldPrefix: "#prov-ep-",
@@ -41,6 +99,8 @@
     },
     {
       id: "vault",
+      group: "node_ext",
+      initialOnly: true,
       toggleKey: "enableVault",
       checkboxId: "prov-mod-vault",
       fieldPrefix: "#prov-vault-",
@@ -50,29 +110,83 @@
       onKey: "setup.mod.vault.whenOn",
       offKey: "setup.mod.vault.whenOff",
     },
-    {
-      id: "seats",
-      toggleKey: "enableSeat",
-      checkboxId: "prov-mod-seats",
-      fieldPrefix: "#prov-seat-",
-      laterPath: "/seats",
-      titleKey: "setup.sec.seats.title",
-      summaryKey: "setup.mod.seats.summary",
-      onKey: "setup.mod.seats.whenOn",
-      offKey: "setup.mod.seats.whenOff",
-    },
-    {
-      id: "stages",
-      toggleKey: "enableStages",
-      checkboxId: "prov-mod-stages",
-      fieldPrefix: "#prov-stage-",
-      laterPath: "/releases/stages",
-      titleKey: "setup.sec.stages.title",
-      summaryKey: "setup.mod.stages.summary",
-      onKey: "setup.mod.stages.whenOn",
-      offKey: "setup.mod.stages.whenOff",
-    },
   ];
+
+  function getForkModulesForMode(mode) {
+    const isInitial = mode === "initial";
+    return PROVISION_FORK_MODULES.filter(m => isInitial || !m.initialOnly);
+  }
+
+  function getForkGroupsForMode(mode) {
+    const isInitial = mode === "initial";
+    return PROVISION_FORK_GROUPS.filter(g => isInitial || !g.initialOnly);
+  }
+
+  function validateMultiRepos(rows = []) {
+    const errs = [];
+    const seen = new Set();
+    let completeCount = 0;
+    rows.forEach((r, idx) => {
+      const id = String(r?.id ?? "").trim();
+      const pathVal = String(r?.path ?? "").trim();
+      const idKey = idx === 0 ? "prov-repo-id" : `prov-repo-id-${idx}`;
+      const pathKey = idx === 0 ? "prov-repo-path" : `prov-repo-path-${idx}`;
+      if (!id && !pathVal) {
+        if (idx === 0 && rows.length === 1) {
+          errs.push({fieldId: idKey, msgKey: "setup.val.repoIdRequired"});
+          errs.push({fieldId: pathKey, msgKey: "setup.val.repoPathRequired"});
+        }
+        return;
+      }
+      if (!id) errs.push({fieldId: idKey, msgKey: "setup.val.repoIdRequired"});
+      if (!pathVal) errs.push({fieldId: pathKey, msgKey: "setup.val.repoPathRequired"});
+      if (id) {
+        if (seen.has(id)) {
+          errs.push({fieldId: idKey, msgKey: "setup.val.repoIdDuplicate"});
+        }
+        seen.add(id);
+      }
+      if (id && pathVal) completeCount++;
+    });
+    if (completeCount === 0 && errs.length === 0) {
+      errs.push({fieldId: "prov-repo-id", msgKey: "setup.val.repoIdRequired"});
+      errs.push({fieldId: "prov-repo-path", msgKey: "setup.val.repoPathRequired"});
+    }
+    return {valid: errs.length === 0, errors: errs};
+  }
+
+  function validateMultiSeats(rows = []) {
+    const errs = [];
+    const seen = new Set();
+    let completeCount = 0;
+    rows.forEach((r, idx) => {
+      const sid = String(r?.seat_id ?? "").trim();
+      const del = String(r?.delegate ?? "").trim();
+      const idKey = idx === 0 ? "prov-seat-id" : `prov-seat-id-${idx}`;
+      const delKey = idx === 0 ? "prov-seat-delegate" : `prov-seat-delegate-${idx}`;
+      if (!sid && !del) {
+        if (idx === 0 && rows.length === 1) {
+          errs.push({fieldId: idKey, msgKey: "setup.val.seatIdRequired"});
+          errs.push({fieldId: delKey, msgKey: "setup.val.seatDelegateRequired"});
+        }
+        return;
+      }
+      if (!sid) errs.push({fieldId: idKey, msgKey: "setup.val.seatIdRequired"});
+      if (!del) errs.push({fieldId: delKey, msgKey: "setup.val.seatDelegateRequired"});
+      if (sid) {
+        if (seen.has(sid)) {
+          errs.push({fieldId: idKey, msgKey: "setup.val.seatIdDuplicate"});
+        }
+        seen.add(sid);
+      }
+      if (sid && del) completeCount++;
+    });
+    if (completeCount === 0 && errs.length === 0) {
+      errs.push({fieldId: "prov-seat-id", msgKey: "setup.val.seatIdRequired"});
+      errs.push({fieldId: "prov-seat-delegate", msgKey: "setup.val.seatDelegateRequired"});
+    }
+    return {valid: errs.length === 0, errors: errs};
+  }
 
   const PROVISION_GUIDE_SECTIONS = [
     {
@@ -218,7 +332,7 @@
       workflowKey: hub.workflowKey,
     });
 
-    const chosen = PROVISION_FORK_MODULES.filter(m => Boolean(selectedModules && selectedModules[m.id]));
+    const chosen = getForkModulesForMode(mode).filter(m => Boolean(selectedModules && selectedModules[m.id]));
     chosen.forEach((m, idx) => {
       const sec = secById[m.id];
       steps.push({
@@ -251,7 +365,7 @@
   function createProvisionWizardState(mode, selectedModules = {}) {
     const normalizedMode = mode === "initial" ? "initial" : "workspace";
     const sel = {};
-    for (const mod of PROVISION_FORK_MODULES) {
+    for (const mod of getForkModulesForMode(normalizedMode)) {
       sel[mod.id] = Boolean(selectedModules && selectedModules[mod.id]);
     }
     const steps = getProvisionSteps(normalizedMode, sel);
@@ -269,7 +383,7 @@
     if (!state) return state;
     const prevId = stayOnId || state.steps?.[state.index]?.id || "";
     const sel = {};
-    for (const mod of PROVISION_FORK_MODULES) {
+    for (const mod of getForkModulesForMode(state.mode)) {
       sel[mod.id] = Boolean(selectedModules && selectedModules[mod.id]);
     }
     state.selectedModules = sel;
@@ -365,8 +479,11 @@
       return {valid: true, errors: []};
     } else if (stepId === "repo") {
       if (toggles.enableRepo) {
-        if (!val("prov-repo-id")) fail("prov-repo-id", "setup.val.repoIdRequired");
-        if (!val("prov-repo-path")) fail("prov-repo-path", "setup.val.repoPathRequired");
+        const repoRows = Array.isArray(values.__repos)
+          ? values.__repos
+          : [{id: val("prov-repo-id"), path: val("prov-repo-path")}];
+        const rRes = validateMultiRepos(repoRows);
+        for (const e of rRes.errors) errs.push(e);
       }
     } else if (stepId === "connector") {
       if (toggles.enableConnector) {
@@ -385,8 +502,11 @@
       }
     } else if (stepId === "seats") {
       if (toggles.enableSeat) {
-        if (!val("prov-seat-id")) fail("prov-seat-id", "setup.val.seatIdRequired");
-        if (!val("prov-seat-delegate")) fail("prov-seat-delegate", "setup.val.seatDelegateRequired");
+        const seatRows = Array.isArray(values.__seats)
+          ? values.__seats
+          : [{seat_id: val("prov-seat-id"), delegate: val("prov-seat-delegate")}];
+        const sRes = validateMultiSeats(seatRows);
+        for (const e of sRes.errors) errs.push(e);
       }
     } else if (stepId === "stages") {
       if (toggles.enableStages) {
@@ -519,11 +639,11 @@
     const toggles = {
       enableAdmin: false,
       enableRepo: true,
+      enableSeat: true,
       enableConnector: false,
+      enableStages: false,
       enableEndpoint: false,
       enableVault: false,
-      enableSeat: isInitial,
-      enableStages: false,
     };
     const wizard = createProvisionWizardState(
       isInitial ? "initial" : "workspace",
@@ -531,7 +651,12 @@
     );
     let selectedHarness = "";
     let selectedModel = "";
+    let discoveredHarnesses = [];
     let tourRunning = false;
+    let lastForkToggledId = "";
+    let reviewVerifyState = "pending"; // pending | running | ok | fail | missing
+    let lastReviewCheckMap = Object.create(null);
+    let reviewDryRunSeq = 0;
 
     const overlay = document.createElement("div");
     overlay.id = "nerv-provision-overlay";
@@ -773,11 +898,24 @@
       f.setAttribute("error-text", msg);
     };
 
+    const collectRepoRows = () => repoEntries.map(e => ({
+      id: String(e.idField?.value || "").trim(),
+      path: String(e.pathField?.value || "").trim(),
+    }));
+    const collectSeatRows = () => seatEntries.map(e => ({
+      seat_id: String(e.idField?.value || "").trim(),
+      delegate: String(e.delegateField?.value || "").trim() || selectedHarness || "codex",
+      repo_id: String(e.repoField?.value || "").trim(),
+      responsibility: String(e.respField?.value || "").trim(),
+      instructions: String(e.instField?.value || "").trim(),
+    }));
     const collectFieldValues = () => {
       const vals = Object.create(null);
       for (const k of Object.keys(fields)) {
         vals[k] = fields[k]?.value ?? "";
       }
+      vals.__repos = collectRepoRows();
+      vals.__seats = collectSeatRows();
       return vals;
     };
 
@@ -872,9 +1010,67 @@
       return content;
     };
 
+    const syncSelectOptions = (selEl, options, desiredVal) => {
+      if (!selEl) return;
+      const curVal = desiredVal !== undefined ? String(desiredVal) : String(selEl.value || "");
+      selEl.replaceChildren();
+      let matched = "";
+      for (const opt of options) {
+        const o = document.createElement("md-select-option");
+        const v = String(opt.value ?? "");
+        o.value = v;
+        o.setAttribute("value", v);
+        if (v === curVal) {
+          o.selected = true;
+          o.setAttribute("selected", "");
+          matched = v;
+        }
+        const hl = document.createElement("div");
+        hl.slot = "headline";
+        hl.textContent = String(opt.label ?? v);
+        o.append(hl);
+        selEl.append(o);
+      }
+      const nextVal = matched || (options[0] ? String(options[0].value ?? "") : "");
+      selEl.value = nextVal;
+      selEl.setAttribute("value", nextVal);
+    };
+
+    const addSelect = (parent, id, label, options = [], val = "", optsField = {}) => {
+      const el = document.createElement("md-outlined-select");
+      if (id) el.id = id;
+      const reqMark = optsField.required ? " *" : "";
+      el.setAttribute("label", label + reqMark);
+      if (optsField.required) el.setAttribute("required", "");
+      if (optsField.supportingText) el.setAttribute("supporting-text", optsField.supportingText);
+      if (optsField.spanFull) el.className = "form-span-full";
+      syncSelectOptions(el, options, val);
+      el.addEventListener("change", () => {
+        if (id) clearFieldError(id);
+        if (typeof optsField.onChange === "function") optsField.onChange(String(el.value || ""));
+      });
+      parent.append(el);
+      if (id) fields[id] = el;
+      return el;
+    };
+
+    const harnessSelectOptions = () => {
+      const installedMap = new Map(discoveredHarnesses.map(h => [h.name, Boolean(h.installed)]));
+      const list = [...PROVISION_HARNESS_OPTIONS];
+      for (const h of discoveredHarnesses) {
+        if (h.name && !list.includes(h.name)) list.push(h.name);
+      }
+      return list.map(name => ({
+        value: name,
+        label: installedMap.get(name)
+          ? `${name} · ✓ ${t("setup.harness.installed", "설치됨")}`
+          : name,
+      }));
+    };
+
     const addText = (parent, id, label, val = "", optsField = {}) => {
       const el = document.createElement("md-outlined-text-field");
-      el.id = id;
+      if (id) el.id = id;
       const reqMark = optsField.required ? " *" : "";
       el.setAttribute("label", label + reqMark);
       if (optsField.required) el.setAttribute("required", "");
@@ -883,9 +1079,12 @@
       if (optsField.supportingText) el.setAttribute("supporting-text", optsField.supportingText);
       if (optsField.spanFull) el.className = "form-span-full";
       el.value = val;
-      el.addEventListener("input", () => clearFieldError(id));
+      el.addEventListener("input", () => {
+        if (id) clearFieldError(id);
+        if (typeof optsField.onInput === "function") optsField.onInput(String(el.value || ""));
+      });
       parent.append(el);
-      fields[id] = el;
+      if (id) fields[id] = el;
       return el;
     };
 
@@ -933,14 +1132,16 @@
       return grid;
     };
 
+    const repoEntries = [];
+    const seatEntries = [];
     const allStepsCatalog = getProvisionSteps(isInitial ? "initial" : "workspace", {
-      repo: true, connector: true, endpoint: true, vault: true, seats: true, stages: true,
+      repo: true, seats: true, connector: true, stages: true, endpoint: true, vault: true,
     });
     const stepById = Object.fromEntries(allStepsCatalog.map(s => [s.id, s]));
     const stepIndexOf = (id) => Math.max(0, wizard.steps.findIndex(s => s.id === id));
 
     const setForkModuleSelected = (modId, checked, optsMod = {}) => {
-      const mod = PROVISION_FORK_MODULES.find(m => m.id === modId);
+      const mod = getForkModulesForMode(wizard.mode).find(m => m.id === modId);
       if (!mod) return;
       const nextVal = Boolean(checked);
       toggles[mod.toggleKey] = nextVal;
@@ -950,10 +1151,46 @@
       if (ctrl) {
         ctrl.checkbox.checked = nextVal;
         ctrl.card.classList.toggle("is-selected", nextVal);
+        if (!optsMod.skipSync) {
+          ctrl.card.classList.remove("is-just-toggled");
+          void ctrl.card.offsetWidth;
+          ctrl.card.classList.add("is-just-toggled");
+        }
       }
       if (!optsMod.skipSync) {
+        lastForkToggledId = nextVal ? modId : "";
         syncProvisionWizardSteps(wizard, selectedModulesFromToggles(toggles), optsMod.stayOnId || "");
-        syncWizardView();
+        syncWizardView("none");
+      }
+    };
+
+    const syncSeatRepoOptions = () => {
+      const validRepos = collectRepoRows().filter(r => r.id);
+      const opts = [
+        {value: "", label: t("setup.seat.repoNone", "저장소 미지정 (워크스페이스 기본)")},
+        ...validRepos.map(r => ({value: r.id, label: r.path ? `${r.id} (${r.path})` : r.id})),
+      ];
+      for (const entry of seatEntries) {
+        if (!entry.repoField) continue;
+        const cur = String(entry.repoField.value || "").trim();
+        const nextDesired = (cur && validRepos.some(r => r.id === cur))
+          ? cur
+          : (validRepos.length === 1 ? validRepos[0].id : "");
+        syncSelectOptions(entry.repoField, opts, nextDesired);
+      }
+    };
+
+    const syncAllHarnessSelects = () => {
+      const opts = harnessSelectOptions();
+      if (fields["prov-bootstrap-harness"]) {
+        const cur = String(fields["prov-bootstrap-harness"].value || selectedHarness || "codex").trim();
+        syncSelectOptions(fields["prov-bootstrap-harness"], opts, cur);
+      }
+      for (const entry of seatEntries) {
+        if (entry.delegateField) {
+          const cur = String(entry.delegateField.value || selectedHarness || "codex").trim();
+          syncSelectOptions(entry.delegateField, opts, cur);
+        }
       }
     };
 
@@ -969,24 +1206,24 @@
       const agentGrid = document.createElement("div");
       agentGrid.className = "form-grid";
       agentContent.append(agentGrid);
-      const harnessField = addText(
+      addSelect(
         agentGrid,
         "prov-bootstrap-harness",
         t("setup.field.bootstrapHarness", "임시 프로비저닝 에이전트 하네스"),
-        "",
+        harnessSelectOptions(),
+        "codex",
         {
           required: true,
           spanFull: true,
-          placeholder: "agy, claude, codex, magi, opencode",
-          supportingText: t("setup.hint.bootstrapHarness", "설치된 CLI 하네스 입력 (선택 시 하단 독 활성화)"),
+          supportingText: t("setup.hint.bootstrapHarness", "설치된 CLI 하네스 선택 (선택 시 하단 독 활성화)"),
+          onChange: (nextVal) => {
+            selectedHarness = nextVal.trim();
+            if (selectedHarness && seatEntries[0]?.delegateField) {
+              syncSelectOptions(seatEntries[0].delegateField, harnessSelectOptions(), selectedHarness);
+            }
+          },
         }
       );
-      harnessField.addEventListener("input", () => {
-        selectedHarness = String(harnessField.value || "").trim();
-        if (selectedHarness && fields["prov-seat-delegate"] && !String(fields["prov-seat-delegate"].value || "").trim()) {
-          fields["prov-seat-delegate"].value = selectedHarness;
-        }
-      });
     }
 
     // --- Step: node (initial only) ---
@@ -995,15 +1232,19 @@
       const nodeGrid = document.createElement("div");
       nodeGrid.className = "form-grid";
       nodeContent.append(nodeGrid);
-      addText(
+      addSelect(
         nodeGrid,
         "prov-tier",
         t("setup.field.tier", "보안 티어"),
+        [
+          {value: "hybrid-zones", label: t("setup.tier.hybrid", "hybrid-zones (권장 · 내부/공개 구역 분리)")},
+          {value: "vpc-private", label: t("setup.tier.vpc", "vpc-private (사내망 전용)")},
+          {value: "airgapped", label: t("setup.tier.airgapped", "airgapped (외부망 완전 차단)")},
+        ],
         "hybrid-zones",
         {
           required: true,
           spanFull: true,
-          placeholder: "hybrid-zones",
           supportingText: t("setup.hint.tier", "hybrid-zones(권장) / vpc-private / airgapped"),
         }
       );
@@ -1077,7 +1318,7 @@
       }
     );
 
-    // --- Step: modules (Phase 2 · Fork Hub) ---
+    // --- Step: modules (Phase 2 · Priority/Affinity Grouped Fork Hub) ---
     const modulesContent = makeStepCard(stepById.modules, stepIndexOf("modules"));
     const modulesHead = document.createElement("div");
     modulesHead.className = "provision-modules-head";
@@ -1087,96 +1328,364 @@
     modulesHead.append(modulesSummary);
     modulesContent.append(modulesHead);
 
-    const modulesGrid = document.createElement("div");
-    modulesGrid.id = "provision-modules-grid";
-    modulesGrid.className = "provision-modules-grid";
-    for (const mod of PROVISION_FORK_MODULES) {
-      const mCard = document.createElement("div");
-      mCard.className = `provision-module-card${toggles[mod.toggleKey] ? " is-selected" : ""}`;
-      mCard.dataset.module = mod.id;
+    const modulesGroupsWrap = document.createElement("div");
+    modulesGroupsWrap.id = "provision-modules-grid";
+    modulesGroupsWrap.className = "provision-module-groups";
 
-      const mHead = document.createElement("div");
-      mHead.className = "provision-module-head";
-      const cb = document.createElement("md-checkbox");
-      cb.id = mod.checkboxId;
-      cb.checked = Boolean(toggles[mod.toggleKey]);
-      cb.setAttribute("aria-label", t(mod.titleKey, mod.id));
-      cb.addEventListener("change", (ev) => {
-        ev.stopPropagation();
-        setForkModuleSelected(mod.id, Boolean(cb.checked), {stayOnId: "modules"});
-      });
-      cb.addEventListener("click", (ev) => ev.stopPropagation());
+    const modeForkGroups = getForkGroupsForMode(wizard.mode);
+    const modeForkModules = getForkModulesForMode(wizard.mode);
+    for (const grp of modeForkGroups) {
+      const grpMods = modeForkModules.filter(m => m.group === grp.id);
+      if (grpMods.length === 0) continue;
+      const grpSec = document.createElement("div");
+      grpSec.className = `provision-module-group is-${grp.id}`;
+      grpSec.dataset.group = grp.id;
 
-      const mTitleWrap = document.createElement("div");
-      mTitleWrap.className = "provision-module-title-wrap";
-      const mTitle = document.createElement("strong");
-      mTitle.textContent = t(mod.titleKey, mod.id);
-      const mSummary = document.createElement("span");
-      mSummary.textContent = t(mod.summaryKey, "");
-      mTitleWrap.append(mTitle, mSummary);
-      mHead.append(cb, mTitleWrap);
+      const gHead = document.createElement("div");
+      gHead.className = "provision-module-group-head";
+      const gTitleWrap = document.createElement("div");
+      gTitleWrap.className = "provision-module-group-title-wrap";
+      const gH5 = document.createElement("h5");
+      gH5.textContent = t(grp.titleKey, grp.id);
+      const gDesc = document.createElement("p");
+      gDesc.textContent = t(grp.descKey, "");
+      gTitleWrap.append(gH5, gDesc);
+      const gBadge = document.createElement("span");
+      gBadge.className = "provision-module-group-badge";
+      gBadge.textContent = t(grp.badgeKey, "");
+      gHead.append(gTitleWrap, gBadge);
+      grpSec.append(gHead);
 
-      const mGuide = document.createElement("div");
-      mGuide.className = "provision-module-guide";
-      const onP = document.createElement("p");
-      onP.className = "provision-module-on";
-      const onLbl = document.createElement("strong");
-      onLbl.textContent = t("setup.mod.onLabel", "포함할 때 (ON)") + ": ";
-      onP.append(onLbl, document.createTextNode(t(mod.onKey, "")));
+      const gGrid = document.createElement("div");
+      gGrid.className = "provision-modules-grid";
+      for (const mod of grpMods) {
+        const mCard = document.createElement("div");
+        mCard.className = `provision-module-card${toggles[mod.toggleKey] ? " is-selected" : ""}`;
+        mCard.dataset.module = mod.id;
 
-      const offP = document.createElement("p");
-      offP.className = "provision-module-off";
-      const offLbl = document.createElement("strong");
-      offLbl.textContent = t("setup.mod.offLabel", "미포함할 때 (OFF)") + ": ";
-      offP.append(offLbl, document.createTextNode(t(mod.offKey, "")));
-      mGuide.append(onP, offP);
+        const mHead = document.createElement("div");
+        mHead.className = "provision-module-head";
+        const cb = document.createElement("md-checkbox");
+        cb.id = mod.checkboxId;
+        cb.checked = Boolean(toggles[mod.toggleKey]);
+        cb.setAttribute("aria-label", t(mod.titleKey, mod.id));
+        cb.addEventListener("change", (ev) => {
+          ev.stopPropagation();
+          setForkModuleSelected(mod.id, Boolean(cb.checked), {stayOnId: "modules"});
+        });
+        cb.addEventListener("click", (ev) => ev.stopPropagation());
 
-      mCard.append(mHead, mGuide);
-      mCard.addEventListener("click", () => {
-        setForkModuleSelected(mod.id, !toggles[mod.toggleKey], {stayOnId: "modules"});
-      });
-      moduleCardControls[mod.id] = {card: mCard, checkbox: cb};
-      modulesGrid.append(mCard);
+        const mTitleWrap = document.createElement("div");
+        mTitleWrap.className = "provision-module-title-wrap";
+        const mTitle = document.createElement("strong");
+        mTitle.textContent = t(mod.titleKey, mod.id);
+        const mSummary = document.createElement("span");
+        mSummary.textContent = t(mod.summaryKey, "");
+        mTitleWrap.append(mTitle, mSummary);
+        mHead.append(cb, mTitleWrap);
+
+        const mGuide = document.createElement("div");
+        mGuide.className = "provision-module-guide";
+        const onP = document.createElement("p");
+        onP.className = "provision-module-on";
+        const onLbl = document.createElement("strong");
+        onLbl.textContent = t("setup.mod.onLabel", "포함할 때 (ON)") + ": ";
+        onP.append(onLbl, document.createTextNode(t(mod.onKey, "")));
+
+        const offP = document.createElement("p");
+        offP.className = "provision-module-off";
+        const offLbl = document.createElement("strong");
+        offLbl.textContent = t("setup.mod.offLabel", "미포함할 때 (OFF)") + ": ";
+        offP.append(offLbl, document.createTextNode(t(mod.offKey, "")));
+        mGuide.append(onP, offP);
+
+        mCard.append(mHead, mGuide);
+        mCard.addEventListener("click", () => {
+          setForkModuleSelected(mod.id, !toggles[mod.toggleKey], {stayOnId: "modules"});
+        });
+        moduleCardControls[mod.id] = {card: mCard, checkbox: cb};
+        gGrid.append(mCard);
+      }
+      grpSec.append(gGrid);
+      modulesGroupsWrap.append(grpSec);
     }
-    modulesContent.append(modulesGrid);
+    modulesContent.append(modulesGroupsWrap);
 
-    // --- Fork Step: repo ---
+    if (!isInitial) {
+      const nodeExtNote = document.createElement("p");
+      nodeExtNote.id = "provision-node-ext-note";
+      nodeExtNote.className = "provision-node-ext-note";
+      nodeExtNote.textContent = t("setup.modules.nodeExtNote", "모델 엔드포인트와 Obsidian Vault는 노드 공용 설정입니다. 필요 시 /settings에서 한 번 등록해 모든 워크스페이스 좌석에서 공유할 수 있습니다.");
+      modulesContent.append(nodeExtNote);
+    }
+
+    // --- Fork Step: repo (Dynamic Multi-Repo Rows) ---
     const repoContent = makeStepCard(stepById.repo, stepIndexOf("repo"));
-    const repoGrid = document.createElement("div");
-    repoGrid.className = "form-grid";
-    repoContent.append(repoGrid);
-    addText(
-      repoGrid,
-      "prov-repo-id",
-      t("setup.field.repoId", "저장소 ID"),
-      "",
-      {
-        required: true,
-        placeholder: "my-app",
-        supportingText: t("setup.hint.repoId", "내부 저장소 식별자"),
+    const reposList = document.createElement("div");
+    reposList.id = "provision-repos-list";
+    reposList.className = "provision-dyn-list";
+    repoContent.append(reposList);
+
+    const reindexRepoRows = () => {
+      repoEntries.forEach((entry, idx) => {
+        const idKey = idx === 0 ? "prov-repo-id" : `prov-repo-id-${idx}`;
+        const pathKey = idx === 0 ? "prov-repo-path" : `prov-repo-path-${idx}`;
+        entry.idField.id = idKey;
+        entry.pathField.id = pathKey;
+        fields[idKey] = entry.idField;
+        fields[pathKey] = entry.pathField;
+        entry.titleEl.textContent = t("setup.repo.rowTitle", "저장소 #{num}", {num: idx + 1});
+        entry.removeBtn.hidden = repoEntries.length <= 1;
+      });
+      syncSeatRepoOptions();
+    };
+
+    const addRepoRow = (initial = {}, animate = false) => {
+      const idx = repoEntries.length;
+      const row = document.createElement("div");
+      row.className = `provision-dyn-row${animate ? " is-row-entering" : ""}`;
+
+      const rHead = document.createElement("div");
+      rHead.className = "provision-dyn-row-head";
+      const rTitle = document.createElement("span");
+      rTitle.className = "provision-dyn-row-title";
+      const rmBtn = document.createElement("button");
+      rmBtn.type = "button";
+      rmBtn.className = "provision-row-remove";
+      rmBtn.textContent = t("setup.row.remove", "삭제");
+      rHead.append(rTitle, rmBtn);
+
+      const grid = document.createElement("div");
+      grid.className = "form-grid";
+      const idKey = idx === 0 ? "prov-repo-id" : `prov-repo-id-${idx}`;
+      const pathKey = idx === 0 ? "prov-repo-path" : `prov-repo-path-${idx}`;
+      const idField = addText(
+        grid,
+        idKey,
+        t("setup.field.repoId", "저장소 ID"),
+        initial.id || "",
+        {
+          required: true,
+          placeholder: "my-app",
+          supportingText: t("setup.hint.repoId", "내부 저장소 식별자"),
+          onInput: () => syncSeatRepoOptions(),
+        }
+      );
+      const pathField = addText(
+        grid,
+        pathKey,
+        t("setup.field.repoPath", "로컬 Git 저장소 경로"),
+        initial.path || "",
+        {
+          required: true,
+          placeholder: "~/IdeaProjects/my-app",
+          supportingText: t("setup.hint.repoPath", ".git이 있는 호스트 절대 경로 또는 ~/"),
+          onInput: () => syncSeatRepoOptions(),
+        }
+      );
+
+      row.append(rHead, grid);
+      reposList.append(row);
+      const entry = {row, titleEl: rTitle, removeBtn: rmBtn, idField, pathField};
+      repoEntries.push(entry);
+
+      rmBtn.onclick = () => {
+        if (repoEntries.length <= 1) return;
+        const removeNow = () => {
+          const pos = repoEntries.indexOf(entry);
+          if (pos >= 0) repoEntries.splice(pos, 1);
+          row.remove();
+          reindexRepoRows();
+        };
+        row.classList.add("is-row-leaving");
+        setTimeout(removeNow, 140);
+      };
+
+      reindexRepoRows();
+      if (animate) idField.focus?.();
+      return entry;
+    };
+    addRepoRow({}, false);
+
+    const repoActions = document.createElement("div");
+    repoActions.className = "provision-dyn-actions";
+    const addRepoBtn = document.createElement("md-outlined-button");
+    addRepoBtn.id = "provision-add-repo-btn";
+    addRepoBtn.type = "button";
+    addRepoBtn.textContent = t("setup.repo.addBtn", "+ 저장소 추가");
+    addRepoBtn.onclick = () => addRepoRow({}, true);
+    repoActions.append(addRepoBtn);
+    repoContent.append(repoActions);
+
+    // --- Fork Step: seats (Dynamic Multi-Seat Team Cards) ---
+    const seatContent = makeStepCard(stepById.seats, stepIndexOf("seats"));
+    const seatsList = document.createElement("div");
+    seatsList.id = "provision-seats-list";
+    seatsList.className = "provision-dyn-list";
+    seatContent.append(seatsList);
+
+    const reindexSeatRows = () => {
+      seatEntries.forEach((entry, idx) => {
+        const idKey = idx === 0 ? "prov-seat-id" : `prov-seat-id-${idx}`;
+        const delKey = idx === 0 ? "prov-seat-delegate" : `prov-seat-delegate-${idx}`;
+        const repoKey = idx === 0 ? "prov-seat-repo" : `prov-seat-repo-${idx}`;
+        const respKey = idx === 0 ? "prov-seat-resp" : `prov-seat-resp-${idx}`;
+        const instKey = idx === 0 ? "prov-seat-inst" : `prov-seat-inst-${idx}`;
+        entry.idField.id = idKey;
+        entry.delegateField.id = delKey;
+        entry.repoField.id = repoKey;
+        entry.respField.id = respKey;
+        entry.instField.id = instKey;
+        fields[idKey] = entry.idField;
+        fields[delKey] = entry.delegateField;
+        fields[repoKey] = entry.repoField;
+        fields[respKey] = entry.respField;
+        fields[instKey] = entry.instField;
+        entry.titleEl.textContent = t("setup.seat.rowTitle", "에이전트 좌석 #{num}", {num: idx + 1});
+        entry.removeBtn.hidden = seatEntries.length <= 1;
+      });
+    };
+
+    const addSeatRow = (initial = {}, animate = false) => {
+      const idx = seatEntries.length;
+      const row = document.createElement("div");
+      row.className = `provision-dyn-row${animate ? " is-row-entering" : ""}`;
+
+      const rHead = document.createElement("div");
+      rHead.className = "provision-dyn-row-head";
+      const rTitle = document.createElement("span");
+      rTitle.className = "provision-dyn-row-title";
+      const rmBtn = document.createElement("button");
+      rmBtn.type = "button";
+      rmBtn.className = "provision-row-remove";
+      rmBtn.textContent = t("setup.row.remove", "삭제");
+      rHead.append(rTitle, rmBtn);
+
+      const grid = document.createElement("div");
+      grid.className = "form-grid";
+      const idKey = idx === 0 ? "prov-seat-id" : `prov-seat-id-${idx}`;
+      const delKey = idx === 0 ? "prov-seat-delegate" : `prov-seat-delegate-${idx}`;
+      const repoKey = idx === 0 ? "prov-seat-repo" : `prov-seat-repo-${idx}`;
+      const respKey = idx === 0 ? "prov-seat-resp" : `prov-seat-resp-${idx}`;
+      const instKey = idx === 0 ? "prov-seat-inst" : `prov-seat-inst-${idx}`;
+
+      const idField = addText(
+        grid,
+        idKey,
+        t("setup.field.seatId", "에이전트 좌석 ID"),
+        initial.seat_id || "",
+        {
+          required: true,
+          placeholder: idx === 0 ? "backend-lead" : "frontend-lead",
+          supportingText: t("setup.hint.seatId", "콘솔과 독에서 표시할 에이전트 ID"),
+        }
+      );
+      const delegateField = addSelect(
+        grid,
+        delKey,
+        t("setup.field.seatDelegate", "실행 하네스"),
+        harnessSelectOptions(),
+        initial.delegate || selectedHarness || "codex",
+        {
+          required: true,
+          supportingText: t("setup.hint.seatDelegate", "설치된 CLI 하네스 선택"),
+        }
+      );
+      const repoField = addSelect(
+        grid,
+        repoKey,
+        t("setup.field.seatRepo", "담당 저장소"),
+        [{value: "", label: t("setup.seat.repoNone", "저장소 미지정 (워크스페이스 기본)")}],
+        initial.repo_id || "",
+        {
+          spanFull: true,
+          supportingText: t("setup.hint.seatRepo", "작업 저장소 단계에서 등록한 저장소 선택"),
+        }
+      );
+      const respField = addText(
+        grid,
+        respKey,
+        t("setup.field.seatResp", "담당 업무 (R&R)"),
+        initial.responsibility || "",
+        {
+          spanFull: true,
+          placeholder: t("setup.ph.seatResp", "Go 백엔드 API 및 테스트"),
+          supportingText: t("setup.hint.seatResp", "새 이슈 자동 추천 기준"),
+        }
+      );
+      const instField = addText(
+        grid,
+        instKey,
+        t("setup.field.seatInst", "행동 지침 초안"),
+        initial.instructions || "",
+        {
+          spanFull: true,
+          placeholder: t("setup.ph.seatInst", "소스 변경은 PR 생성, 테스트 통과 후 보고"),
+          supportingText: t("setup.hint.seatInst", "매 턴 주입되는 상시 팀 규칙"),
+        }
+      );
+
+      row.append(rHead, grid);
+      seatsList.append(row);
+      const entry = {row, titleEl: rTitle, removeBtn: rmBtn, idField, delegateField, repoField, respField, instField};
+      seatEntries.push(entry);
+
+      rmBtn.onclick = () => {
+        if (seatEntries.length <= 1) return;
+        const removeNow = () => {
+          const pos = seatEntries.indexOf(entry);
+          if (pos >= 0) seatEntries.splice(pos, 1);
+          row.remove();
+          reindexSeatRows();
+        };
+        row.classList.add("is-row-leaving");
+        setTimeout(removeNow, 140);
+      };
+
+      reindexSeatRows();
+      syncSeatRepoOptions();
+      if (initial.repo_id && repoField) {
+        repoField.value = initial.repo_id;
       }
-    );
-    addText(
-      repoGrid,
-      "prov-repo-path",
-      t("setup.field.repoPath", "로컬 Git 저장소 경로"),
-      "",
-      {
-        required: true,
-        placeholder: "~/IdeaProjects/my-app",
-        supportingText: t("setup.hint.repoPath", ".git이 있는 호스트 절대 경로 또는 ~/"),
-      }
-    );
+      if (animate) idField.focus?.();
+      return entry;
+    };
+    addSeatRow({}, false);
+
+    const seatActions = document.createElement("div");
+    seatActions.className = "provision-dyn-actions";
+    const addSeatBtn = document.createElement("md-outlined-button");
+    addSeatBtn.id = "provision-add-seat-btn";
+    addSeatBtn.type = "button";
+    addSeatBtn.textContent = t("setup.seat.addBtn", "+ 에이전트 추가");
+    addSeatBtn.onclick = () => addSeatRow({}, true);
+    seatActions.append(addSeatBtn);
+    seatContent.append(seatActions);
 
     // --- Fork Step: connector ---
     const connContent = makeStepCard(stepById.connector, stepIndexOf("connector"));
     const connGrid = document.createElement("div");
     connGrid.className = "form-grid";
     connContent.append(connGrid);
+    const connProviderField = addSelect(
+      connGrid,
+      "prov-conn-provider",
+      t("setup.field.connProvider", "커넥터 프로바이더"),
+      [
+        {value: "github", label: "GitHub"},
+        {value: "gitlab", label: "GitLab"},
+      ],
+      "github",
+      {
+        required: true,
+        spanFull: true,
+        supportingText: t("setup.hint.connProvider", "이슈·PR·CI를 연동할 외부 플랫폼 선택"),
+      }
+    );
     addText(
       connGrid,
       "prov-conn-name",
-      t("setup.field.connName", "GitHub 커넥터 이름"),
+      t("setup.field.connName", "커넥터 이름"),
       "",
       {
         required: true,
@@ -1184,10 +1693,10 @@
         supportingText: t("setup.hint.connName", "커넥터 고유 식별 이름"),
       }
     );
-    addText(
+    const connRepoField = addText(
       connGrid,
       "prov-conn-repo",
-      t("setup.field.connRepo", "GitHub 저장소 (owner/repo)"),
+      t("setup.field.connRepo", "대상 저장소 (owner/repo)"),
       "",
       {
         required: true,
@@ -1195,7 +1704,7 @@
         supportingText: t("setup.hint.connRepo", "owner/repo 형식"),
       }
     );
-    addText(
+    const connAuthField = addText(
       connGrid,
       "prov-conn-auth",
       t("setup.field.connAuth", "인증 환경변수 이름"),
@@ -1206,112 +1715,78 @@
         supportingText: t("setup.hint.connAuth", "토큰 값이 아닌 서버 환경변수 이름만 입력"),
       }
     );
+    connProviderField.addEventListener("change", () => {
+      const prov = String(connProviderField.value || "github").trim().toLowerCase();
+      if (prov === "gitlab") {
+        connRepoField.setAttribute("label", t("setup.field.connRepoGitlab", "GitLab 프로젝트 (group/project)") + " *");
+        connRepoField.setAttribute("placeholder", "my-org/my-project");
+        if (!connAuthField.value || connAuthField.value === "GITHUB_TOKEN") connAuthField.value = "GITLAB_TOKEN";
+      } else {
+        connRepoField.setAttribute("label", t("setup.field.connRepo", "GitHub 저장소 (owner/repo)") + " *");
+        connRepoField.setAttribute("placeholder", "sayaya1090/nerv");
+        if (!connAuthField.value || connAuthField.value === "GITLAB_TOKEN") connAuthField.value = "GITHUB_TOKEN";
+      }
+    });
 
-    // --- Fork Step: endpoint (separated from vault) ---
-    const epContent = makeStepCard(stepById.endpoint, stepIndexOf("endpoint"));
-    const epGrid = document.createElement("div");
-    epGrid.className = "form-grid";
-    epContent.append(epGrid);
-    addText(
-      epGrid,
-      "prov-ep-name",
-      t("setup.field.epName", "모델 엔드포인트 이름"),
-      "",
-      {
-        required: true,
-        placeholder: "corp-llm",
-        supportingText: t("setup.hint.epName", "좌석에서 참조할 엔드포인트 별칭"),
-      }
-    );
-    addText(
-      epGrid,
-      "prov-ep-url",
-      t("setup.field.epUrl", "모델 엔드포인트 URL"),
-      "",
-      {
-        required: true,
-        placeholder: "https://llm.internal.example/v1",
-        supportingText: t("setup.hint.epUrl", "OpenAI 호환 게이트웨이 기본 URL"),
-      }
-    );
+    // --- Fork Step: endpoint (initial only, node-wide) ---
+    if (isInitial && stepById.endpoint) {
+      const epContent = makeStepCard(stepById.endpoint, stepIndexOf("endpoint"));
+      const epGrid = document.createElement("div");
+      epGrid.className = "form-grid";
+      epContent.append(epGrid);
+      addText(
+        epGrid,
+        "prov-ep-name",
+        t("setup.field.epName", "모델 엔드포인트 이름"),
+        "",
+        {
+          required: true,
+          placeholder: "corp-llm",
+          supportingText: t("setup.hint.epName", "좌석에서 참조할 엔드포인트 별칭"),
+        }
+      );
+      addText(
+        epGrid,
+        "prov-ep-url",
+        t("setup.field.epUrl", "모델 엔드포인트 URL"),
+        "",
+        {
+          required: true,
+          placeholder: "https://llm.internal.example/v1",
+          supportingText: t("setup.hint.epUrl", "OpenAI 호환 게이트웨이 기본 URL"),
+        }
+      );
+    }
 
-    // --- Fork Step: vault (separated from endpoint) ---
-    const vaultContent = makeStepCard(stepById.vault, stepIndexOf("vault"));
-    const vaultGrid = document.createElement("div");
-    vaultGrid.className = "form-grid";
-    vaultContent.append(vaultGrid);
-    addText(
-      vaultGrid,
-      "prov-vault-name",
-      t("setup.field.vaultName", "Obsidian Vault 이름"),
-      "",
-      {
-        required: true,
-        placeholder: "team-docs",
-        supportingText: t("setup.hint.vaultName", "지식 저장소 식별 이름"),
-      }
-    );
-    addText(
-      vaultGrid,
-      "prov-vault-path",
-      t("setup.field.vaultPath", "Obsidian Vault 경로"),
-      "",
-      {
-        required: true,
-        placeholder: "~/Documents/team-vault",
-        supportingText: t("setup.hint.vaultPath", "호스트의 Obsidian Vault 디렉터리 경로"),
-      }
-    );
-
-    // --- Fork Step: seats ---
-    const seatContent = makeStepCard(stepById.seats, stepIndexOf("seats"));
-    const seatGrid = document.createElement("div");
-    seatGrid.className = "form-grid";
-    seatContent.append(seatGrid);
-    addText(
-      seatGrid,
-      "prov-seat-id",
-      t("setup.field.seatId", "기본 에이전트 좌석 ID"),
-      "",
-      {
-        required: true,
-        placeholder: "backend-lead",
-        supportingText: t("setup.hint.seatId", "콘솔과 독에서 표시할 에이전트 ID"),
-      }
-    );
-    addText(
-      seatGrid,
-      "prov-seat-delegate",
-      t("setup.field.seatDelegate", "실행 하네스"),
-      "codex",
-      {
-        required: true,
-        placeholder: "codex",
-        supportingText: t("setup.hint.seatDelegate", "설치된 CLI: agy / claude / codex / magi / opencode"),
-      }
-    );
-    addText(
-      seatGrid,
-      "prov-seat-resp",
-      t("setup.field.seatResp", "담당 업무 (R&R)"),
-      "",
-      {
-        spanFull: true,
-        placeholder: t("setup.ph.seatResp", "Go 백엔드 API 및 테스트"),
-        supportingText: t("setup.hint.seatResp", "새 이슈 자동 추천 기준"),
-      }
-    );
-    addText(
-      seatGrid,
-      "prov-seat-inst",
-      t("setup.field.seatInst", "행동 지침 초안"),
-      "",
-      {
-        spanFull: true,
-        placeholder: t("setup.ph.seatInst", "소스 변경은 PR 생성, 테스트 통과 후 보고"),
-        supportingText: t("setup.hint.seatInst", "매 턴 주입되는 상시 팀 규칙"),
-      }
-    );
+    // --- Fork Step: vault (initial only, node-wide) ---
+    if (isInitial && stepById.vault) {
+      const vaultContent = makeStepCard(stepById.vault, stepIndexOf("vault"));
+      const vaultGrid = document.createElement("div");
+      vaultGrid.className = "form-grid";
+      vaultContent.append(vaultGrid);
+      addText(
+        vaultGrid,
+        "prov-vault-name",
+        t("setup.field.vaultName", "Obsidian Vault 이름"),
+        "",
+        {
+          required: true,
+          placeholder: "team-docs",
+          supportingText: t("setup.hint.vaultName", "지식 저장소 식별 이름"),
+        }
+      );
+      addText(
+        vaultGrid,
+        "prov-vault-path",
+        t("setup.field.vaultPath", "Obsidian Vault 경로"),
+        "",
+        {
+          required: true,
+          placeholder: "~/Documents/team-vault",
+          supportingText: t("setup.hint.vaultPath", "호스트의 Obsidian Vault 디렉터리 경로"),
+        }
+      );
+    }
 
     // --- Fork Step: stages ---
     const stageContent = makeStepCard(stepById.stages, stepIndexOf("stages"));
@@ -1339,9 +1814,35 @@
       }
     );
 
-    // --- Join Step: review ---
+    // --- Join Step: review (Auto Dry-Run Banner + Inline Verification Badges) ---
     const reviewContent = makeStepCard(stepById.review, stepIndexOf("review"));
     reviewContent.className = "provision-review-pane";
+
+    const verifyBanner = document.createElement("div");
+    verifyBanner.id = "provision-verify-banner";
+    verifyBanner.className = "provision-verify-banner is-running";
+    const verifyIcon = document.createElement("span");
+    verifyIcon.className = "provision-verify-icon";
+    verifyIcon.setAttribute("aria-hidden", "true");
+    verifyIcon.textContent = "⟳";
+    const verifyCopy = document.createElement("div");
+    verifyCopy.className = "provision-verify-copy";
+    const verifyTitle = document.createElement("strong");
+    verifyTitle.id = "provision-verify-title";
+    verifyTitle.textContent = t("setup.review.verify.runningTitle", "구성 사전 검증 중…");
+    const verifyDesc = document.createElement("span");
+    verifyDesc.id = "provision-verify-desc";
+    verifyDesc.textContent = t("setup.review.verify.runningDesc", "경로, 커넥터, 에이전트 좌석 유효성을 자동으로 확인하고 있습니다.");
+    verifyCopy.append(verifyTitle, verifyDesc);
+    const verifyActions = document.createElement("div");
+    verifyActions.className = "provision-verify-actions";
+    const dryBtn = document.createElement("md-outlined-button");
+    dryBtn.id = "provision-dry-run-btn";
+    dryBtn.type = "button";
+    dryBtn.textContent = t("setup.review.verify.retryBtn", "다시 검증");
+    verifyActions.append(dryBtn);
+    verifyBanner.append(verifyIcon, verifyCopy, verifyActions);
+
     const reviewSummary = document.createElement("div");
     reviewSummary.id = "provision-review-summary";
     reviewSummary.className = "provision-review-summary";
@@ -1351,7 +1852,7 @@
     const statusMsg = document.createElement("p");
     statusMsg.id = "provision-status";
     statusMsg.className = "panel-sub";
-    reviewContent.append(reviewSummary, checksBox, statusMsg);
+    reviewContent.append(verifyBanner, reviewSummary, checksBox, statusMsg);
 
     // --- Sticky Footer ---
     const footer = document.createElement("footer");
@@ -1364,7 +1865,7 @@
     prevBtn.textContent = t("setup.wizard.prev", "← 이전");
     prevBtn.onclick = () => {
       stepProvisionWizard(wizard, "prev");
-      syncWizardView();
+      syncWizardView("back");
     };
 
     const footerMeta = document.createElement("span");
@@ -1392,7 +1893,7 @@
         }
       }
       stepProvisionWizard(wizard, "drop");
-      syncWizardView();
+      syncWizardView("drop");
     };
 
     const nextBtn = document.createElement("md-filled-button");
@@ -1406,13 +1907,8 @@
         activateSetupDockBridge();
       }
       stepProvisionWizard(wizard, "next");
-      syncWizardView();
+      syncWizardView("forward");
     };
-
-    const dryBtn = document.createElement("md-outlined-button");
-    dryBtn.id = "provision-dry-run-btn";
-    dryBtn.type = "button";
-    dryBtn.textContent = t("setup.dryRunBtn", "사전 검증 (Dry-Run)");
 
     const applyBtn = document.createElement("md-filled-button");
     applyBtn.id = "provision-apply-btn";
@@ -1421,7 +1917,7 @@
       ? t("setup.applyInitialBtn", "구성 적용 및 NERV 시작")
       : t("setup.applyWorkspaceBtn", "워크스페이스 일괄 생성");
 
-    footerRight.append(skipBtn, nextBtn, dryBtn, applyBtn);
+    footerRight.append(skipBtn, nextBtn, applyBtn);
     footer.append(prevBtn, footerMeta, footerRight);
     shell.append(footer);
 
@@ -1458,21 +1954,93 @@
       if (typeof syncSetupDockDisplay === "function") syncSetupDockDisplay(setupDockBridge);
     };
 
+    const mapChecksToSteps = (checks) => {
+      const map = Object.create(null);
+      const record = (stepId, ch) => {
+        if (!map[stepId]) map[stepId] = {ok: true, fails: []};
+        if (!ch.ok) {
+          map[stepId].ok = false;
+          map[stepId].fails.push(ch.detail || ch.id);
+        }
+      };
+      for (const ch of checks || []) {
+        const id = String(ch.id || "").toLowerCase();
+        if (id.startsWith("repo")) record("repo", ch);
+        else if (id.startsWith("seat")) record("seats", ch);
+        else if (id.startsWith("connector") || id.startsWith("integration")) record("connector", ch);
+        else if (id.startsWith("endpoint")) record("endpoint", ch);
+        else if (id.startsWith("vault")) record("vault", ch);
+        else if (id.startsWith("stage") || id.startsWith("project")) record("stages", ch);
+        else if (id.startsWith("workspace") || id.startsWith("ws")) record("workspace", ch);
+        else if (id.startsWith("admin") || id.startsWith("tier") || id.startsWith("node")) record("node", ch);
+        else record("workspace", ch);
+      }
+      return map;
+    };
+
+    const setVerifyBannerState = (state, detailText = "") => {
+      reviewVerifyState = state;
+      verifyBanner.className = `provision-verify-banner is-${state}`;
+      if (state === "running") {
+        verifyIcon.textContent = "⟳";
+        verifyTitle.textContent = t("setup.review.verify.runningTitle", "구성 사전 검증 중…");
+        verifyDesc.textContent = t("setup.review.verify.runningDesc", "경로, 커넥터, 에이전트 좌석 유효성을 자동으로 확인하고 있습니다.");
+        dryBtn.disabled = true;
+        applyBtn.disabled = true;
+      } else if (state === "ok") {
+        verifyIcon.textContent = "✓";
+        verifyTitle.textContent = t("setup.review.verify.okTitle", "사전 검증 통과");
+        verifyDesc.textContent = detailText || t("setup.review.verify.okDesc", "모든 경로·커넥터·좌석 정합성이 확인되었습니다. 바로 적용할 수 있습니다.");
+        dryBtn.disabled = false;
+        applyBtn.disabled = false;
+      } else if (state === "missing") {
+        verifyIcon.textContent = "!";
+        verifyTitle.textContent = t("setup.review.verify.missingTitle", "필수 항목을 먼저 입력해 주세요");
+        verifyDesc.textContent = detailText || t("setup.review.verify.missingDesc", "아래 빨간색으로 표시된 항목의 '수정' 버튼을 눌러 필수 값을 채운 뒤 다시 검증하세요.");
+        dryBtn.disabled = false;
+        applyBtn.disabled = true;
+      } else {
+        verifyIcon.textContent = "✕";
+        verifyTitle.textContent = t("setup.review.verify.failTitle", "사전 검증에서 확인이 필요한 항목이 있습니다");
+        verifyDesc.textContent = detailText || t("setup.review.verify.failDesc", "실패한 항목을 수정한 뒤 '다시 검증'을 눌러 주세요.");
+        dryBtn.disabled = false;
+        applyBtn.disabled = true;
+      }
+    };
+
     const collectPlan = (dryRun) => {
       const wsId = String(fields["prov-ws-id"]?.value || "").trim();
       const wsName = String(fields["prov-ws-name"]?.value || "").trim() || wsId;
       const wsDesc = String(fields["prov-ws-desc"]?.value || "").trim();
-      const repoId = toggles.enableRepo ? String(fields["prov-repo-id"]?.value || "").trim() : "";
-      const repoPath = toggles.enableRepo ? String(fields["prov-repo-path"]?.value || "").trim() : "";
+      const repos = toggles.enableRepo
+        ? collectRepoRows().filter(r => r.id && r.path)
+        : [];
+      const firstRepoId = repos[0]?.id || "";
+      const connProvider = toggles.enableConnector
+        ? (String(fields["prov-conn-provider"]?.value || "github").trim().toLowerCase() || "github")
+        : "github";
       const connName = toggles.enableConnector ? String(fields["prov-conn-name"]?.value || "").trim() : "";
       const connRepo = toggles.enableConnector ? String(fields["prov-conn-repo"]?.value || "").trim() : "";
       const connAuth = toggles.enableConnector ? String(fields["prov-conn-auth"]?.value || "").trim() : "";
-      const epName = toggles.enableEndpoint ? String(fields["prov-ep-name"]?.value || "").trim() : "";
-      const epUrl = toggles.enableEndpoint ? String(fields["prov-ep-url"]?.value || "").trim() : "";
-      const vName = toggles.enableVault ? String(fields["prov-vault-name"]?.value || "").trim() : "";
-      const vPath = toggles.enableVault ? String(fields["prov-vault-path"]?.value || "").trim() : "";
-      const seatId = toggles.enableSeat ? String(fields["prov-seat-id"]?.value || "").trim() : "";
-      const seatDel = toggles.enableSeat ? (String(fields["prov-seat-delegate"]?.value || "").trim() || selectedHarness || "codex") : "";
+      const epName = (isInitial && toggles.enableEndpoint) ? String(fields["prov-ep-name"]?.value || "").trim() : "";
+      const epUrl = (isInitial && toggles.enableEndpoint) ? String(fields["prov-ep-url"]?.value || "").trim() : "";
+      const vName = (isInitial && toggles.enableVault) ? String(fields["prov-vault-name"]?.value || "").trim() : "";
+      const vPath = (isInitial && toggles.enableVault) ? String(fields["prov-vault-path"]?.value || "").trim() : "";
+      const seats = toggles.enableSeat
+        ? collectSeatRows()
+          .filter(s => s.seat_id)
+          .map(s => ({
+            seat_id: s.seat_id,
+            archetype_id: "code-readwrite",
+            zone: "secure",
+            delegate: s.delegate || selectedHarness || "codex",
+            repo_id: s.repo_id || firstRepoId,
+            ...(epName && epUrl ? {endpoint_profile: epName} : {}),
+            allowed_namespaces: ["services/**"],
+            responsibility: s.responsibility,
+            instructions: s.instructions,
+          }))
+        : [];
       const stgStaging = toggles.enableStages ? String(fields["prov-stage-staging"]?.value || "").trim() : "";
       const stgProd = toggles.enableStages ? String(fields["prov-stage-prod"]?.value || "").trim() : "";
 
@@ -1484,10 +2052,10 @@
         admin_username: (isInitial && toggles.enableAdmin) ? String(fields["prov-admin-user"]?.value || "").trim() : "",
         admin_password: (isInitial && toggles.enableAdmin) ? String(fields["prov-admin-pass"]?.value || "") : "",
         workspace: {workspace_id: wsId, name: wsName, ...(wsDesc ? {description: wsDesc} : {})},
-        repos: repoId && repoPath ? [{id: repoId, path: repoPath}] : [],
+        repos,
         integrations: connName && connRepo ? [{
           name: connName,
-          provider: "github",
+          provider: connProvider,
           zone: "secure",
           repo: connRepo,
           auth_env: connAuth,
@@ -1502,21 +2070,12 @@
           approved_for_secure: true,
         }] : [],
         vaults: vName && vPath ? [{name: vName, zone: "secure", path: vPath}] : [],
-        seats: seatId ? [{
-          seat_id: seatId,
-          archetype_id: "code-readwrite",
-          zone: "secure",
-          delegate: seatDel,
-          repo_id: repoId,
-          allowed_namespaces: ["services/**"],
-          responsibility: String(fields["prov-seat-resp"]?.value || "").trim(),
-          instructions: String(fields["prov-seat-inst"]?.value || "").trim(),
-        }] : [],
+        seats,
         stages: [
           ...(stgStaging ? [{
             project_id: stgStaging,
             name: stgStaging,
-            target_repo_id: repoId,
+            target_repo_id: firstRepoId,
             default_branch: "main",
             default_environment: "staging",
             ci_connector: connName,
@@ -1524,7 +2083,7 @@
           ...(stgProd ? [{
             project_id: stgProd,
             name: stgProd,
-            target_repo_id: repoId,
+            target_repo_id: firstRepoId,
             default_branch: "main",
             default_environment: "production",
             ci_connector: connName,
@@ -1564,25 +2123,31 @@
 
       const notIncludedText = t("setup.wizard.notIncludedLater", "미포함 (나중에 설정 가능)");
       const modValueOf = (id) => {
-        if (id === "repo") return plan.repos[0] ? `${plan.repos[0].id} (${plan.repos[0].path})` : t("setup.wizard.missingRequired", "필수 입력 필요");
-        if (id === "connector") return plan.integrations[0] ? `${plan.integrations[0].name} (${plan.integrations[0].repo})` : t("setup.wizard.missingRequired", "필수 입력 필요");
+        if (id === "repo") {
+          if (!plan.repos.length) return t("setup.wizard.missingRequired", "필수 입력 필요");
+          return plan.repos.map(r => `${r.id} (${r.path})`).join(", ");
+        }
+        if (id === "connector") return plan.integrations[0] ? `${plan.integrations[0].name} [${plan.integrations[0].provider}] (${plan.integrations[0].repo})` : t("setup.wizard.missingRequired", "필수 입력 필요");
         if (id === "endpoint") return plan.endpoints[0] ? `${plan.endpoints[0].name} (${plan.endpoints[0].base_url})` : t("setup.wizard.missingRequired", "필수 입력 필요");
         if (id === "vault") return plan.vaults[0] ? `${plan.vaults[0].name} (${plan.vaults[0].path})` : t("setup.wizard.missingRequired", "필수 입력 필요");
-        if (id === "seats") return plan.seats[0] ? `${plan.seats[0].seat_id} (${plan.seats[0].delegate})` : t("setup.wizard.missingRequired", "필수 입력 필요");
+        if (id === "seats") {
+          if (!plan.seats.length) return t("setup.wizard.missingRequired", "필수 입력 필요");
+          return plan.seats.map(s => `${s.seat_id} (${s.delegate})`).join(", ");
+        }
         if (id === "stages") return plan.stages.length > 0 ? plan.stages.map(s => s.project_id).join(" → ") : t("setup.wizard.missingRequired", "필수 입력 필요");
         return "";
       };
       const modMissingOf = (id) => {
-        if (id === "repo") return !plan.repos[0];
+        if (id === "repo") return !plan.repos.length;
         if (id === "connector") return !plan.integrations[0];
         if (id === "endpoint") return !plan.endpoints[0];
         if (id === "vault") return !plan.vaults[0];
-        if (id === "seats") return !plan.seats[0];
+        if (id === "seats") return !plan.seats.length;
         if (id === "stages") return plan.stages.length === 0;
         return false;
       };
 
-      for (const mod of PROVISION_FORK_MODULES) {
+      for (const mod of getForkModulesForMode(wizard.mode)) {
         const isSel = Boolean(toggles[mod.toggleKey]);
         rows.push({
           stepId: mod.id,
@@ -1594,15 +2159,38 @@
         });
       }
 
+      let hasMissing = false;
       for (const r of rows) {
+        if (r.missing) hasMissing = true;
         const item = document.createElement("div");
-        item.className = `provision-review-row${r.missing ? " is-missing" : ""}${!r.selected ? " is-unselected" : ""}`;
+        const checkInfo = r.selected ? lastReviewCheckMap[r.stepId] : null;
+        const hasFail = Boolean(checkInfo && !checkInfo.ok);
+        item.className = `provision-review-row${(r.missing || hasFail) ? " is-missing" : ""}${!r.selected ? " is-unselected" : ""}`;
         const info = document.createElement("div");
         const k = document.createElement("strong");
         k.textContent = r.label;
         const v = document.createElement("span");
         v.textContent = r.value;
         info.append(k, v);
+
+        if (r.selected) {
+          const checkBadge = document.createElement("span");
+          if (r.missing) {
+            checkBadge.className = "provision-review-check is-fail";
+            checkBadge.textContent = `✕ ${t("setup.wizard.missingRequired", "필수 입력 필요")}`;
+          } else if (reviewVerifyState === "running") {
+            checkBadge.className = "provision-review-check is-pending";
+            checkBadge.textContent = `⟳ ${t("setup.review.verify.badgePending", "확인 중")}`;
+          } else if (checkInfo && !checkInfo.ok) {
+            checkBadge.className = "provision-review-check is-fail";
+            checkBadge.textContent = `✕ ${checkInfo.fails[0] || t("setup.review.verify.badgeFail", "오류")}`;
+          } else if (reviewVerifyState === "ok" || (checkInfo && checkInfo.ok)) {
+            checkBadge.className = "provision-review-check is-ok";
+            checkBadge.textContent = `✓ ${t("setup.review.verify.badgeOk", "확인됨")}`;
+          }
+          if (checkBadge.textContent) info.append(checkBadge);
+        }
+
         const actBtn = document.createElement("button");
         actBtn.type = "button";
         if (r.selected) {
@@ -1610,7 +2198,7 @@
           actBtn.textContent = t("setup.wizard.editStep", "수정");
           actBtn.onclick = () => {
             stepProvisionWizard(wizard, "goto", r.stepId);
-            syncWizardView();
+            syncWizardView("back");
           };
         } else {
           actBtn.className = "provision-review-add";
@@ -1618,12 +2206,13 @@
           actBtn.onclick = () => {
             setForkModuleSelected(r.moduleId, true, {stayOnId: r.moduleId});
             stepProvisionWizard(wizard, "goto", r.moduleId);
-            syncWizardView();
+            syncWizardView("forward");
           };
         }
         item.append(info, actBtn);
         reviewSummary.append(item);
       }
+      return {hasMissing};
     };
 
     const renderStepper = () => {
@@ -1633,17 +2222,20 @@
       const hubStep = wizard.steps.find(s => s.phase === "fork_hub");
       const forkSteps = wizard.steps.filter(s => s.phase === "fork");
       const joinStep = wizard.steps.find(s => s.phase === "join");
+      const newlyAddedId = lastForkToggledId;
+      lastForkToggledId = "";
 
       const navigateToStep = (targetStep) => {
         const targetIdx = wizard.steps.findIndex(s => s.id === targetStep.id);
         if (targetIdx < 0) return;
+        const dir = targetIdx >= wizard.index ? "forward" : "back";
         if (targetIdx > wizard.index) {
           for (let i = wizard.index; i < targetIdx; i++) {
             const st = wizard.steps[i];
             if (!checkAndShowStepErrors(st.id)) {
               if (i !== wizard.index) {
                 stepProvisionWizard(wizard, "goto", st.id);
-                syncWizardView();
+                syncWizardView("forward");
                 checkAndShowStepErrors(st.id);
               }
               return;
@@ -1651,7 +2243,7 @@
           }
         }
         stepProvisionWizard(wizard, "goto", targetStep.id);
-        syncWizardView();
+        syncWizardView(dir);
       };
 
       const makeBtn = (step, idx) => {
@@ -1661,6 +2253,7 @@
         if (step.phase === "fork_hub") btn.classList.add("is-fork-hub");
         if (step.phase === "fork") btn.classList.add("is-fork-step");
         if (step.phase === "join") btn.classList.add("is-join");
+        if (newlyAddedId && step.id === newlyAddedId) btn.classList.add("is-newly-added");
         btn.dataset.stepId = step.id;
         btn.classList.toggle("is-active", step.id === cur?.id);
         btn.classList.toggle("is-done", idx < wizard.index && !wizard.skipped[step.id]);
@@ -1695,7 +2288,7 @@
 
         if (step.phase === "fork_hub") {
           const cnt = document.createElement("span");
-          cnt.className = "provision-fork-count";
+          cnt.className = `provision-fork-count${newlyAddedId ? " is-popping" : ""}`;
           cnt.textContent = t("setup.wizard.forkCount", "{count}개 선택됨", {count: forkSteps.length});
           btn.append(cnt);
         }
@@ -1750,7 +2343,23 @@
       }
     };
 
-    const syncWizardView = () => {
+    const runAutoReviewDryRun = async () => {
+      const seq = ++reviewDryRunSeq;
+      lastReviewCheckMap = Object.create(null);
+      checksBox.replaceChildren();
+      statusMsg.textContent = "";
+      const {hasMissing} = renderReviewSummary();
+      if (hasMissing) {
+        setVerifyBannerState("missing");
+        renderReviewSummary();
+        return;
+      }
+      setVerifyBannerState("running");
+      renderReviewSummary();
+      await submitPlan(true, seq);
+    };
+
+    const syncWizardView = (direction = "none") => {
       const cur = wizard.steps[wizard.index];
       const total = wizard.steps.length;
       const isLast = wizard.index >= total - 1;
@@ -1765,7 +2374,15 @@
       renderStepper();
 
       for (const id of Object.keys(stepCards)) {
-        stepCards[id].hidden = id !== cur.id;
+        const card = stepCards[id];
+        card.classList.remove("is-entering-forward", "is-entering-back", "is-entering-drop");
+        card.hidden = id !== cur.id;
+      }
+      if (stepCards[cur.id] && direction !== "none") {
+        const cls = direction === "back"
+          ? "is-entering-back"
+          : (direction === "drop" ? "is-entering-drop" : "is-entering-forward");
+        stepCards[cur.id].classList.add(cls);
       }
       wizard.steps.forEach((st, idx) => {
         const headInfo = stepHeadings[st.id];
@@ -1792,10 +2409,11 @@
       prevBtn.disabled = wizard.index === 0;
       skipBtn.hidden = cur.phase !== "fork" || isLast;
       nextBtn.hidden = isLast;
-      dryBtn.hidden = !isLast;
       syncContextAside(cur);
       applyBtn.hidden = !isLast;
-      if (isLast) renderReviewSummary();
+      if (isLast) {
+        runAutoReviewDryRun();
+      }
       body.scrollTop = 0;
     };
 
@@ -1839,33 +2457,66 @@
         if (draft.workspace.name) fields["prov-ws-name"].value = draft.workspace.name;
         if (draft.workspace.description && fields["prov-ws-desc"]) fields["prov-ws-desc"].value = draft.workspace.description;
       }
-      if (Array.isArray(draft.repos) && draft.repos[0]) {
+      if (Array.isArray(draft.repos) && draft.repos.length > 0) {
         setForkModuleSelected("repo", true, {skipSync: true});
-        fields["prov-repo-id"].value = draft.repos[0].id || "";
-        fields["prov-repo-path"].value = draft.repos[0].path || "";
+        while (repoEntries.length > 1) {
+          const extra = repoEntries.pop();
+          extra?.row?.remove();
+        }
+        draft.repos.forEach((r, idx) => {
+          if (idx === 0 && repoEntries[0]) {
+            repoEntries[0].idField.value = r.id || "";
+            repoEntries[0].pathField.value = r.path || "";
+          } else {
+            addRepoRow({id: r.id || "", path: r.path || ""}, false);
+          }
+        });
+        reindexRepoRows();
       }
       if (Array.isArray(draft.integrations) && draft.integrations[0]) {
         setForkModuleSelected("connector", true, {skipSync: true});
+        if (draft.integrations[0].provider && fields["prov-conn-provider"]) {
+          fields["prov-conn-provider"].value = String(draft.integrations[0].provider).toLowerCase();
+        }
         fields["prov-conn-name"].value = draft.integrations[0].name || "";
         fields["prov-conn-repo"].value = draft.integrations[0].repo || "";
         fields["prov-conn-auth"].value = draft.integrations[0].auth_env || "GITHUB_TOKEN";
       }
-      if (Array.isArray(draft.endpoints) && draft.endpoints[0]) {
+      if (isInitial && Array.isArray(draft.endpoints) && draft.endpoints[0] && fields["prov-ep-name"]) {
         setForkModuleSelected("endpoint", true, {skipSync: true});
         fields["prov-ep-name"].value = draft.endpoints[0].name || "";
         fields["prov-ep-url"].value = draft.endpoints[0].base_url || "";
       }
-      if (Array.isArray(draft.vaults) && draft.vaults[0]) {
+      if (isInitial && Array.isArray(draft.vaults) && draft.vaults[0] && fields["prov-vault-name"]) {
         setForkModuleSelected("vault", true, {skipSync: true});
         fields["prov-vault-name"].value = draft.vaults[0].name || "";
         fields["prov-vault-path"].value = draft.vaults[0].path || "";
       }
-      if (Array.isArray(draft.seats) && draft.seats[0]) {
+      if (Array.isArray(draft.seats) && draft.seats.length > 0) {
         setForkModuleSelected("seats", true, {skipSync: true});
-        fields["prov-seat-id"].value = draft.seats[0].seat_id || "";
-        if (draft.seats[0].delegate) fields["prov-seat-delegate"].value = draft.seats[0].delegate;
-        fields["prov-seat-resp"].value = draft.seats[0].responsibility || "";
-        fields["prov-seat-inst"].value = draft.seats[0].instructions || "";
+        while (seatEntries.length > 1) {
+          const extra = seatEntries.pop();
+          extra?.row?.remove();
+        }
+        draft.seats.forEach((s, idx) => {
+          if (idx === 0 && seatEntries[0]) {
+            seatEntries[0].idField.value = s.seat_id || "";
+            if (s.delegate) seatEntries[0].delegateField.value = s.delegate;
+            if (s.repo_id) seatEntries[0].repoField.value = s.repo_id;
+            seatEntries[0].respField.value = s.responsibility || "";
+            seatEntries[0].instField.value = s.instructions || "";
+          } else {
+            addSeatRow({
+              seat_id: s.seat_id || "",
+              delegate: s.delegate || selectedHarness || "codex",
+              repo_id: s.repo_id || "",
+              responsibility: s.responsibility || "",
+              instructions: s.instructions || "",
+            }, false);
+          }
+        });
+        reindexSeatRows();
+        syncSeatRepoOptions();
       }
       if (Array.isArray(draft.stages) && draft.stages.length > 0) {
         setForkModuleSelected("stages", true, {skipSync: true});
@@ -1882,7 +2533,7 @@
         const info = resolveProvisionModuleForSelector(selector);
         if (!info.stepId) return;
         if (info.moduleId && info.autoEnable) {
-          const mod = PROVISION_FORK_MODULES.find(m => m.id === info.moduleId);
+          const mod = getForkModulesForMode(wizard.mode).find(m => m.id === info.moduleId);
           if (mod && !toggles[mod.toggleKey]) {
             setForkModuleSelected(info.moduleId, true, {stayOnId: info.stepId});
           }
@@ -1892,7 +2543,7 @@
         }
         if (wizard.steps[wizard.index]?.id !== info.stepId) {
           stepProvisionWizard(wizard, "goto", info.stepId);
-          syncWizardView();
+          syncWizardView("forward");
         }
       },
       afterFill: () => {
@@ -1903,15 +2554,16 @@
 
     const renderChecks = (checks) => {
       checksBox.replaceChildren();
-      for (const ch of checks || []) {
+      (checks || []).forEach((ch, idx) => {
         const row = document.createElement("div");
-        row.className = `provision-check-row ${ch.ok ? "is-ok" : "is-fail"}`;
+        row.className = `provision-check-row is-staggered ${ch.ok ? "is-ok" : "is-fail"}`;
+        row.style.animationDelay = `${Math.min(idx, 12) * 40}ms`;
         row.textContent = `${ch.ok ? "✓" : "✕"} ${ch.id}: ${ch.detail || ""}`;
         checksBox.append(row);
-      }
+      });
     };
 
-    const submitPlan = async (dryRun) => {
+    const submitPlan = async (dryRun, seq = reviewDryRunSeq) => {
       statusMsg.textContent = "";
       try {
         const endpoint = isInitial ? "/api/setup/apply" : "/api/workspaces/provision";
@@ -1920,11 +2572,12 @@
           headers: {"Content-Type": "application/json"},
           body: JSON.stringify(collectPlan(dryRun)),
         });
+        if (dryRun && seq !== reviewDryRunSeq) return;
         renderChecks(res.checks || []);
         if (dryRun) {
-          statusMsg.textContent = res.valid
-            ? t("setup.dryRunOk", "사전 검증을 통과했습니다. 적용 버튼을 눌러 구성을 반영하세요.")
-            : t("setup.dryRunFail", "일부 항목을 확인해 주세요.");
+          lastReviewCheckMap = mapChecksToSteps(res.checks || []);
+          setVerifyBannerState(res.valid ? "ok" : "fail");
+          renderReviewSummary();
           return;
         }
         if (isInitial && res.session_token) {
@@ -1952,24 +2605,32 @@
           go("/cases");
         }
       } catch (err) {
-        statusMsg.textContent = err?.message || String(err);
+        if (dryRun) {
+          if (seq !== reviewDryRunSeq) return;
+          setVerifyBannerState("fail", err?.message || String(err));
+          renderReviewSummary();
+        } else {
+          statusMsg.textContent = err?.message || String(err);
+        }
       }
     };
 
-    dryBtn.onclick = () => submitPlan(true);
+    dryBtn.onclick = () => runAutoReviewDryRun();
     applyBtn.onclick = () => submitPlan(false);
 
     const loadDiscovery = async () => {
       try {
         const disc = await setupFetch("/api/setup/discover");
+        discoveredHarnesses = Array.isArray(disc?.harnesses) ? disc.harnesses : [];
         const savedHarness = String(disc?.provisioning_agent?.provisioning_harness || "").trim();
         selectedModel = String(disc?.provisioning_agent?.provisioning_model || "").trim();
         selectedHarness = savedHarness || disc.recommended_harness || "";
-        if (selectedHarness && fields["prov-bootstrap-harness"] && !fields["prov-bootstrap-harness"].value) {
+        syncAllHarnessSelects();
+        if (selectedHarness && fields["prov-bootstrap-harness"]) {
           fields["prov-bootstrap-harness"].value = selectedHarness;
         }
-        if (selectedHarness && fields["prov-seat-delegate"]) {
-          fields["prov-seat-delegate"].value = selectedHarness;
+        if (selectedHarness && seatEntries[0]?.delegateField) {
+          seatEntries[0].delegateField.value = selectedHarness;
         }
         if (!isInitial && selectedHarness) {
           const existingSeats = Array.isArray(disc?.existing_seats) ? disc.existing_seats : [];
@@ -1979,7 +2640,7 @@
         }
         if (harnessBadges) {
           harnessBadges.replaceChildren();
-          for (const h of disc.harnesses || []) {
+          for (const h of discoveredHarnesses) {
             const badge = document.createElement("button");
             badge.type = "button";
             badge.className = `provision-harness-badge ${h.installed ? "is-installed" : ""}`;
@@ -1990,7 +2651,7 @@
                 fields["prov-bootstrap-harness"].value = h.name;
                 clearFieldError("prov-bootstrap-harness");
               }
-              if (fields["prov-seat-delegate"]) fields["prov-seat-delegate"].value = h.name;
+              if (seatEntries[0]?.delegateField) seatEntries[0].delegateField.value = h.name;
             };
             harnessBadges.append(badge);
           }
