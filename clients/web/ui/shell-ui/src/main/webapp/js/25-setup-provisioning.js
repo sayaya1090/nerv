@@ -378,6 +378,7 @@
         if (typeof hideGuideOverlay === "function") hideGuideOverlay();
         deactivateSetupDockBridge();
         overlay.remove();
+        if (typeof syncOnboardingLayout === "function") syncOnboardingLayout(appPath());
         if (appPath() === "/workspaces/new") {
           if (history.length > 1) history.back();
           else go("/settings");
@@ -1494,6 +1495,7 @@
         deactivateSetupDockBridge();
         showToast(t("setup.appliedToast", "워크스페이스 프로비저닝을 완료했습니다 ({id}).", {id: res.workspace_id || ""}));
         overlay.remove();
+        if (typeof syncOnboardingLayout === "function") syncOnboardingLayout(appPath());
         if (typeof opts.onComplete === "function") {
           opts.onComplete(res);
         } else if (isInitial) {
@@ -1545,6 +1547,9 @@
 
     syncWizardView();
     document.body.append(overlay);
+    if (typeof syncOnboardingLayout === "function") {
+      syncOnboardingLayout(isInitial ? "/setup" : "/workspaces/new");
+    }
     if (!isInitial || activeSetupToken) {
       loadDiscovery();
     }
