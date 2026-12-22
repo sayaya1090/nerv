@@ -98,12 +98,17 @@ func (c *Catalog) serveA2ACard(w http.ResponseWriter, r *http.Request, p Peer) {
 			},
 		})
 	}
+	vInfo := c.LocalVersionInfo()
+	cardVer := strings.TrimSpace(vInfo.Version)
+	if cardVer == "" {
+		cardVer = "1.0.0"
+	}
 	card := a2a.AgentCard{
 		ProtocolVersion: a2a.ProtocolVersion,
 		Name:            c.config.ID,
 		Description:     "NERV peer node (" + p.Project + " / " + string(p.Zone) + ")",
 		URL:             "https://" + r.Host + a2a.RPCRoute,
-		Version:         "1.0.0",
+		Version:         cardVer,
 		Capabilities: a2a.AgentCapabilities{
 			StateTransitionHistory: true,
 		},
@@ -111,9 +116,14 @@ func (c *Catalog) serveA2ACard(w http.ResponseWriter, r *http.Request, p Peer) {
 		DefaultOutputModes: []string{"text/plain", "application/json"},
 		Skills:             skills,
 		Metadata: map[string]any{
-			"owner":   c.config.ID,
-			"project": p.Project,
-			"zone":    string(p.Zone),
+			"owner":            c.config.ID,
+			"project":          p.Project,
+			"zone":             string(p.Zone),
+			"version":          vInfo.Version,
+			"commit_sha":       vInfo.CommitSHA,
+			"protocol_version": vInfo.ProtocolVersion,
+			"release_channel":  vInfo.ReleaseChannel,
+			"is_dev_build":     vInfo.IsDevBuild,
 		},
 	}
 	w.Header().Set("Content-Type", "application/json")

@@ -1,0 +1,211 @@
+package nodecatalog
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"sync/atomic"
+	"testing"
+)
+
+func TestClusterUpgrade_FailClosedOnMissingYankedAndDevBuilds(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	var downloads atomic.Int32
+
+	binPayload := []byte("nerv-release-v1.2.0-binary-bytes")
+	sum := sha256.Sum256(binPayload)
+	validSHA := hex.EncodeToString(sum[:])
+
+	var feedSrv *httptest.Server
+	feedSrv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/releases":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"releases": []ReleaseEntry{
+					{Version: "v1.2.0", DownloadURL: feedSrv.URL + "/dl/v1.2.0", SHA256: validSHA},
+					{Version: "v1.3.0", DownloadURL: feedSrv.URL + "/dl/v1.3.0", SHA256: validSHA, Yanked: true},
+				},
+			})
+		default:
+			downloads.Add(1)
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(feedSrv.Close)
+
+	mgr := NewClusterUpgradeManager(t.TempDir(), NodeVersionInfo{
+		Version: "v1.1.0", ProtocolVersion: "1.0", ReleaseChannel: "stable",
+	}, feedSrv.URL+"/releases", feedSrv.Client())
+
+	// 1. Dev build (-dev / -dirty) must be excluded & auto-cancelled.
+	devMan, err := mgr.ProposeFromPeerVersion(ctx, "peer-dev", "v2.0.0-dev", []string{"peer-a"}, "")
+	if err != nil || devMan.State != UpgradeCancelled || devMan.CancelReason != "dev_build_excluded" {
+		t.Fatalf("expected dev_build_excluded cancel, got man=%+v err=%v", devMan, err)
+	}
+
+	// 2. Deleted/non-existent release (v1.9.9 not in official feed) -> auto-cancelled fail-closed!
+	missMan, err := mgr.ProposeFromPeerVersion(ctx, "peer-ghost", "v1.9.9", []string{"peer-a"}, "")
+	if err != nil || missMan.State != UpgradeCancelled || missMan.CancelReason != "release_not_found_in_feed" {
+		t.Fatalf("expected release_not_found_in_feed cancel, got man=%+v err=%v", missMan, err)
+	}
+
+	// 3. Yanked release (v1.3.0) -> auto-cancelled fail-closed!
+	yankMan, err := mgr.ProposeFromPeerVersion(ctx, "peer-yanked", "v1.3.0", []string{"peer-a"}, "")
+	if err != nil || yankMan.State != UpgradeCancelled || yankMan.CancelReason != "release_yanked" {
+		t.Fatalf("expected release_yanked cancel, got man=%+v err=%v", yankMan, err)
+	}
+
+	if downloads.Load() != 0 {
+		t.Fatalf("expected zero artifact downloads for cancelled proposals, got %d", downloads.Load())
+	}
+
+	// 4. Protocol compatibility checks
+	if !ProtocolCompatible("1.0", "1.4") {
+		t.Fatal("expected 1.0 and 1.4 to be protocol-compatible")
+	}
+	if ProtocolCompatible("1.0", "2.0") {
+		t.Fatal("expected 1.0 and 2.0 to be protocol-incompatible")
+	}
+}
+
+func TestClusterUpgrade_SingleDownloadSharedStagingAndAutoCleanup(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	var officialDownloads atomic.Int32
+
+	binPayload := []byte("canonical-nerv-v1.5.0-artifact-payload")
+	sum := sha256.Sum256(binPayload)
+	validSHA := hex.EncodeToString(sum[:])
+
+	var feedSrv *httptest.Server
+	feedSrv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/releases":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"releases": []ReleaseEntry{
+					{Version: "v1.5.0", DownloadURL: feedSrv.URL + "/bin/v1.5.0", SHA256: validSHA, Notes: "Stability release"},
+				},
+			})
+		case "/bin/v1.5.0":
+			officialDownloads.Add(1)
+			_, _ = w.Write(binPayload)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(feedSrv.Close)
+
+	stateDir := t.TempDir()
+	mgr := NewClusterUpgradeManager(stateDir, NodeVersionInfo{
+		Version: "v1.4.0", ProtocolVersion: "1.0",
+	}, feedSrv.URL+"/releases", feedSrv.Client())
+
+	peers := []string{"peer-1", "peer-2", "peer-3"}
+	man, err := mgr.ProposeFromPeerVersion(ctx, "peer-new", "v1.5.0", peers, "")
+	if err != nil || man.State != UpgradePendingApproval {
+		t.Fatalf("expected pending_approval, got man=%+v err=%v", man, err)
+	}
+
+	// Approve -> downloads ONCE from official feed and pins to staging.
+	staged, err := mgr.ApproveAndStage(ctx, man.UpgradeID)
+	if err != nil || staged.State != UpgradeStaged {
+		t.Fatalf("ApproveAndStage failed: man=%+v err=%v", staged, err)
+	}
+	// Idempotent re-approve must NOT download again.
+	if _, err := mgr.ApproveAndStage(ctx, man.UpgradeID); err != nil {
+		t.Fatalf("idempotent ApproveAndStage failed: %v", err)
+	}
+	if officialDownloads.Load() != 1 {
+		t.Fatalf("expected official release downloaded EXACTLY ONCE, got %d", officialDownloads.Load())
+	}
+
+	stageDir := filepath.Join(stateDir, "staging", "upgrades", man.UpgradeID)
+	if _, err := os.Stat(filepath.Join(stageDir, "nerv.bin")); err != nil {
+		t.Fatalf("expected staged binary at %s: %v", stageDir, err)
+	}
+
+	// Expose coordinator staging endpoint and have all 3 peers pull & verify identical SHA-256!
+	coordSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p, _, oErr := mgr.OpenStagedArtifact(man.UpgradeID, r.URL.Query().Get("peer_id"))
+		if oErr != nil {
+			http.Error(w, oErr.Error(), http.StatusNotFound)
+			return
+		}
+		http.ServeFile(w, r, p)
+	}))
+	t.Cleanup(coordSrv.Close)
+
+	for _, pid := range peers {
+		dest := filepath.Join(t.TempDir(), pid+"-nerv.bin")
+		gotSHA, pErr := PullAndVerifyFromCoordinator(ctx, coordSrv.URL+"?peer_id="+pid, staged.SHA256, dest, coordSrv.Client())
+		if pErr != nil {
+			t.Fatalf("peer %s pull failed: %v", pid, pErr)
+		}
+		if gotSHA != validSHA {
+			t.Fatalf("peer %s sha mismatch: got %s want %s", pid, gotSHA, validSHA)
+		}
+		updated, aErr := mgr.MarkPeerApplied(man.UpgradeID, pid)
+		if aErr != nil {
+			t.Fatalf("MarkPeerApplied(%s): %v", pid, aErr)
+		}
+		if pid == "peer-3" && updated.State != UpgradeCompleted {
+			t.Fatalf("expected completed after last peer ack, got %s", updated.State)
+		}
+	}
+
+	// Official feed must STILL have been hit only ONCE across all 3 peers.
+	if officialDownloads.Load() != 1 {
+		t.Fatalf("expected total official downloads == 1, got %d", officialDownloads.Load())
+	}
+	// Temporary staging directory must be automatically cleaned up after convergence!
+	if _, err := os.Stat(stageDir); !os.IsNotExist(err) {
+		t.Fatalf("expected staging dir %s cleaned up on completion, stat err=%v", stageDir, err)
+	}
+}
+
+func TestClusterUpgrade_CancelCleansUpStaging(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	binPayload := []byte("cancel-test-payload")
+	sum := sha256.Sum256(binPayload)
+	validSHA := hex.EncodeToString(sum[:])
+
+	var feedSrv *httptest.Server
+	feedSrv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/releases" {
+			_ = json.NewEncoder(w).Encode([]ReleaseEntry{
+				{Version: "v1.6.0", DownloadURL: feedSrv.URL + "/bin", SHA256: validSHA},
+			})
+			return
+		}
+		_, _ = w.Write(binPayload)
+	}))
+	t.Cleanup(feedSrv.Close)
+
+	stateDir := t.TempDir()
+	mgr := NewClusterUpgradeManager(stateDir, NodeVersionInfo{Version: "v1.0.0"}, feedSrv.URL+"/releases", feedSrv.Client())
+	man, err := mgr.TriggerManualUpgrade(ctx, "v1.6.0", []string{"peer-1"}, "")
+	if err != nil || man.State != UpgradePendingApproval {
+		t.Fatalf("TriggerManualUpgrade: man=%+v err=%v", man, err)
+	}
+	if _, err := mgr.ApproveAndStage(ctx, man.UpgradeID); err != nil {
+		t.Fatalf("ApproveAndStage: %v", err)
+	}
+	stageDir := filepath.Join(stateDir, "staging", "upgrades", man.UpgradeID)
+	if _, err := os.Stat(stageDir); err != nil {
+		t.Fatalf("expected staging dir to exist before cancel: %v", err)
+	}
+	cancelled, err := mgr.CancelAndCleanup(man.UpgradeID, "operator_aborted")
+	if err != nil || cancelled.State != UpgradeCancelled {
+		t.Fatalf("CancelAndCleanup: man=%+v err=%v", cancelled, err)
+	}
+	if _, err := os.Stat(stageDir); !os.IsNotExist(err) {
+		t.Fatalf("expected staging dir removed after cancel, stat err=%v", err)
+	}
+}

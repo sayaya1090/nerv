@@ -120,6 +120,12 @@ type SetupProfile struct {
 	ProvisioningModel   string `json:"provisioning_model,omitempty"`
 }
 
+// UpgradeProfile configures release feed URL and cluster version synchronization settings (`[upgrade]` in nerv.toml).
+type UpgradeProfile struct {
+	ReleaseFeedURL string `json:"release_feed_url,omitempty"`
+	AutoSync       bool   `json:"auto_sync,omitempty"`
+}
+
 // Config holds operator-authorized deployment tier, endpoint profiles, repository roots, delegate overrides,
 // external tracker/CI/runbook/GitOps/canary connectors, local Markdown vaults, and background scheduler settings loaded from nerv.toml.
 type Config struct {
@@ -136,6 +142,7 @@ type Config struct {
 	Scheduler            SchedulerProfile
 	OrgOptimization      OrgOptimizationProfile
 	Setup                SetupProfile
+	Upgrade              UpgradeProfile
 }
 
 // Load parses a minimal TOML configuration defining [endpoints.<name>], [repos.<id>], [delegates.<name>],
@@ -688,6 +695,16 @@ func FormatTOML(c *Config) string {
 		}
 		if strings.TrimSpace(c.Setup.ProvisioningModel) != "" {
 			fmt.Fprintf(&b, "provisioning_model = %s\n", strconv.Quote(strings.TrimSpace(c.Setup.ProvisioningModel)))
+		}
+		b.WriteString("\n")
+	}
+	if strings.TrimSpace(c.Upgrade.ReleaseFeedURL) != "" || c.Upgrade.AutoSync {
+		b.WriteString("[upgrade]\n")
+		if strings.TrimSpace(c.Upgrade.ReleaseFeedURL) != "" {
+			fmt.Fprintf(&b, "release_feed_url = %s\n", strconv.Quote(strings.TrimSpace(c.Upgrade.ReleaseFeedURL)))
+		}
+		if c.Upgrade.AutoSync {
+			b.WriteString("auto_sync = true\n")
 		}
 		b.WriteString("\n")
 	}
