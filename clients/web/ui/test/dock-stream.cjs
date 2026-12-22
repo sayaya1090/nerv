@@ -82,7 +82,7 @@ async function run() {
     assert.equal(reads, baseline);
     const input = page.locator("#dock-input");
     const destination = page.locator("#dock-destination");
-    assert.equal(await destination.inputValue(), "run-a");
+    assert.equal(await destination.evaluate(el => el.value), "run-a");
     await input.fill("First instruction from the main composer");
     await input.press("Enter");
     await bubble("First instruction from the main composer").waitFor();
@@ -98,7 +98,7 @@ async function run() {
     await input.press("Enter");
     assert.equal(steers.length, 1);
     assert.equal(asks, 0);
-    await destination.selectOption("chat");
+    await destination.click().then(() => destination.locator('md-select-option[value="chat"]').click());
     await messages.locator(".assistant").filter({hasText:"Final report"}).getByRole("button", {name:/전체 보고서|Full report/}).click();
     await bubble("Complete report from disk").waitFor();
     assert.equal(await messages.locator(".assistant").count(), 2);
@@ -125,9 +125,9 @@ async function run() {
     await bubble("Other case progress").waitFor();
     await bubble("C progress").waitFor();
     assert.equal(await messages.locator(".pending").count(), 4);
-    assert.equal(await destination.inputValue(), "chat");
+    assert.equal(await destination.evaluate(el => el.value), "chat");
     await page.locator('[data-steer-run="parallel"]').click();
-    assert.equal(await destination.inputValue(), "parallel");
+    assert.equal(await destination.evaluate(el => el.value), "parallel");
     await input.fill("Check the logs");
     await input.press("Alt+Enter");
     await input.pressSequentially("before retrying.");

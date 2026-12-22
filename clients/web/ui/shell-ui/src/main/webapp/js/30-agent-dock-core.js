@@ -759,6 +759,32 @@
     if (stillWaiting) scheduleDockRecoverySync(epoch, 1500);
   }
 
+  function makeDockMdSelectOption(value, label, selected = false) {
+    const opt = document.createElement("md-select-option");
+    opt.setAttribute("value", value);
+    if (selected) {
+      opt.setAttribute("selected", "");
+      opt.selected = true;
+    }
+    const headline = document.createElement("div");
+    headline.setAttribute("slot", "headline");
+    headline.textContent = label;
+    opt.append(headline);
+    return opt;
+  }
+
+  function syncDockMdSelectValue(sel, value) {
+    if (!sel) return;
+    const strVal = String(value ?? "");
+    for (const opt of sel.querySelectorAll("md-select-option")) {
+      const match = opt.getAttribute("value") === strVal;
+      if (match) opt.setAttribute("selected", "");
+      else opt.removeAttribute("selected");
+      opt.selected = match;
+    }
+    sel.value = strVal;
+  }
+
   async function refreshDockSeats({incremental = false} = {}) {
     const sel = $("dock-seat");
     if (!sel || !zone || (!canOperate && !manager)) return;
@@ -791,11 +817,9 @@
       if (!incremental || seatsChanged) {
         sel.replaceChildren();
         for (const s of dockSeats) {
-          const opt = document.createElement("option");
-          opt.value = s.seat_id;
           const displayName = s.display_name || s.name || "";
-          opt.textContent = displayName && displayName !== s.seat_id ? `${displayName} (${s.seat_id})` : s.seat_id;
-          sel.append(opt);
+          const label = displayName && displayName !== s.seat_id ? `${displayName} (${s.seat_id})` : s.seat_id;
+          sel.append(makeDockMdSelectOption(s.seat_id, label, s.seat_id === dockSeatId));
         }
       }
       let autoOpenDock = false;
@@ -812,7 +836,7 @@
         $("dock-input").value = "";
         dockSeatId = dockSeats[0]?.seat_id || "";
       }
-      if (dockSeatId) sel.value = dockSeatId;
+      if (dockSeatId) syncDockMdSelectValue(sel, dockSeatId);
       const prefSessions = data?.preferred_sessions && typeof data.preferred_sessions === "object"
         ? data.preferred_sessions
         : null;
@@ -924,7 +948,7 @@
       if (dockSeatId !== sid) {
         dockSeatId = sid;
         const sel = $("dock-seat");
-        if (sel) sel.value = sid;
+        if (sel) syncDockMdSelectValue(sel, sid);
         updateDockSeatTitle();
         renderDockMessages();
       }

@@ -519,7 +519,7 @@ async function run() {
     // Agent details and the unified dock read the same stored conversation.
     await manager.locator('[data-seat-card="orders-api"] .card-link-title').click();
     await manager.locator('.depth-crumb').waitFor();
-    assert.equal(await manager.locator('#dock-seat').inputValue(), 'orders-api');
+    assert.equal(await manager.locator('#dock-seat').evaluate(el => el.value), 'orders-api');
     const transcript = await manager.request.get(url+'/api/seats/orders-api/sessions?q='+encodeURIComponent('추가 검토 조건'), {
       headers:{'X-Nerv-Token':tokens.secure_token}
     });
@@ -806,8 +806,8 @@ async function run() {
     const remoteCard = create.locator('[data-remote-seat="node-b/orders-api"]');
     await remoteCard.getByText('Remote review',{exact:true}).waitFor();
     assert.equal(await remoteCard.locator('button,a,input,md-filled-button,md-outlined-button').count(),0);
-    assert.equal(await create.locator("#dock-seat option[value=orders-api]").count(), 1);
-    assert.equal(await create.locator("#dock-seat option[value=\"node-b/orders-api\"]").count(), 0);
+    assert.equal(await create.locator("#dock-seat md-select-option[value=orders-api]").count(), 1);
+    assert.equal(await create.locator("#dock-seat md-select-option[value=\"node-b/orders-api\"]").count(), 0);
     await create.locator('details.new-seat-panel > summary').click();
     await create.locator('#new-seat-id input').fill('payment-review');
     await create.locator('#new-seat-responsibility textarea').fill('Payment review');

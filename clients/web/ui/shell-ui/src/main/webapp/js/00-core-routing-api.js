@@ -1322,6 +1322,22 @@
       }
     } catch (err) { if (version === page) { navInFlight = false; hideProgress(); fail(err); } }
   }
+  function computeWorkspacePickerWidthPx(label) {
+    const text = String(label || "").trim();
+    if (!text) return 160;
+    let units = 0;
+    for (const ch of text) {
+      const cp = ch.codePointAt(0) || 0;
+      units += cp > 0x2e7f ? 1.85 : 1;
+    }
+    return Math.round(Math.max(160, Math.min(380, units * 8.5 + 72)));
+  }
+
+  function syncWorkspacePickerWidth(selector, label) {
+    if (!selector) return;
+    selector.style.setProperty("--ws-picker-width", computeWorkspacePickerWidthPx(label) + "px");
+  }
+
   function applyMenu(data) {
     zone=data.zone;
     workspaceID=data.workspace?.workspace_id || "";
@@ -1361,10 +1377,15 @@
       }
       selector.hidden = options.length === 0;
       selector.value = workspaceID;
+      const selectedWs = options.find(([id]) => id === workspaceID);
+      const activeWsLabel = selectedWs ? selectedWs[1] : (canResetAll ? (workspaceID ? allLabel : placeholder) : placeholder);
+      syncWorkspacePickerWidth(selector, activeWsLabel);
       if (!selector.dataset.bound) {
         selector.dataset.bound = "1";
         selector.addEventListener("change", () => {
           workspaceID = selector.value;
+          const chosenOpt = selector.querySelector(`md-select-option[value="${CSS.escape(workspaceID)}"]`);
+          if (chosenOpt) syncWorkspacePickerWidth(selector, chosenOpt.textContent || workspaceID);
           saveWorkspaceID(workspaceID);
           let nextPath = null;
           if (appPath().startsWith("/cases/")) nextPath = "/cases";
