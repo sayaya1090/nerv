@@ -420,3 +420,241 @@ body.dock-side-right:not(.dock-collapsed) .provision-overlay {
     display: none;
   }
 }
+
+/* First-Provisioning System Overview & Onboarding Page (/onboarding, CASE-NERV-339) */
+.settings-provision-bar {
+  justify-content: flex-start;
+  margin-bottom: 12px;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.onboarding-page {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  max-width: 1080px;
+  margin: 0 auto;
+  padding-bottom: 32px;
+}
+.onboarding-hero {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 24px 28px;
+  border-radius: var(--md-sys-shape-corner-extra-large, 24px);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--md-sys-color-primary-container) 45%, var(--md-sys-color-surface)),
+    var(--md-sys-color-surface-container-low)
+  );
+}
+.onboarding-status-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 12px;
+  border-radius: 999px;
+  font-size: 0.76rem;
+  font-weight: 700;
+  margin-bottom: 10px;
+  background: var(--md-sys-color-primary-container);
+  color: var(--md-sys-color-on-primary-container);
+}
+.onboarding-status-badge.is-ready {
+  background: color-mix(in srgb, var(--md-sys-color-tertiary-container, var(--md-sys-color-primary-container)) 85%, transparent);
+}
+.onboarding-hero h2 {
+  margin: 0 0 8px;
+  font-size: 1.45rem;
+}
+.onboarding-lead {
+  margin: 0;
+  font-size: 0.94rem;
+  line-height: 1.6;
+  color: var(--md-sys-color-on-surface-variant);
+  max-width: 78ch;
+}
+.onboarding-hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+.onboarding-section {
+  padding: 20px 24px;
+  border-radius: var(--md-sys-shape-corner-large, 16px);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface-container-lowest);
+}
+.onboarding-section h3 {
+  margin: 0 0 14px;
+  font-size: 1.05rem;
+}
+.onboarding-workflow-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+}
+.onboarding-workflow-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface-container-low);
+}
+.onboarding-wf-num {
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.78rem;
+  font-weight: 700;
+  background: var(--md-sys-color-primary);
+  color: var(--md-sys-color-on-primary);
+}
+.onboarding-workflow-card h4 {
+  margin: 2px 0 0;
+  font-size: 0.92rem;
+}
+.onboarding-workflow-card p {
+  margin: 0;
+  font-size: 0.82rem;
+  line-height: 1.5;
+  color: var(--md-sys-color-on-surface-variant);
+}
+.onboarding-zone-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 14px;
+}
+.onboarding-zone-card {
+  padding: 16px 18px;
+  border-radius: 14px;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface-container-low);
+}
+.onboarding-zone-card.is-secure {
+  border-left: 4px solid var(--md-sys-color-primary);
+}
+.onboarding-zone-card.is-open {
+  border-left: 4px solid var(--md-sys-color-tertiary, var(--md-sys-color-secondary));
+}
+.onboarding-zone-tag {
+  display: inline-block;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--md-sys-color-surface-container-high);
+  color: var(--md-sys-color-on-surface);
+  margin-bottom: 8px;
+}
+.onboarding-zone-card h4 {
+  margin: 0 0 6px;
+  font-size: 0.95rem;
+}
+.onboarding-zone-card p {
+  margin: 0;
+  font-size: 0.84rem;
+  line-height: 1.55;
+  color: var(--md-sys-color-on-surface-variant);
+}
+.onboarding-check-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.onboarding-check-head h3 {
+  margin: 0;
+}
+.onboarding-check-progress {
+  font-size: 0.8rem;
+  font-weight: 700;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--md-sys-color-surface-container-high);
+  color: var(--md-sys-color-primary);
+}
+.onboarding-readonly-note {
+  margin: 0 0 12px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: var(--md-sys-color-surface-container-low);
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: 0.84rem;
+}
+.onboarding-checklist {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.onboarding-check-item {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface-container-low);
+}
+.onboarding-check-item.is-done {
+  border-color: color-mix(in srgb, var(--md-sys-color-primary) 50%, var(--md-sys-color-outline-variant));
+}
+.onboarding-check-mark {
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+  flex-shrink: 0;
+  background: var(--md-sys-color-surface-container-high);
+  color: var(--md-sys-color-on-surface-variant);
+}
+.onboarding-check-item.is-done .onboarding-check-mark {
+  background: var(--md-sys-color-primary);
+  color: var(--md-sys-color-on-primary);
+}
+.onboarding-check-info {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.onboarding-check-title-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 3px;
+}
+.onboarding-check-info p {
+  margin: 0;
+  font-size: 0.83rem;
+  line-height: 1.45;
+  color: var(--md-sys-color-on-surface-variant);
+}
+.onboarding-check-action {
+  flex-shrink: 0;
+}
+.onboarding-foot-note {
+  margin: 14px 0 0;
+  font-size: 0.8rem;
+  color: var(--md-sys-color-on-surface-variant);
+}
+@media (max-width: 720px) {
+  .onboarding-hero,
+  .onboarding-section {
+    padding: 16px;
+  }
+  .onboarding-check-item {
+    flex-wrap: wrap;
+  }
+}

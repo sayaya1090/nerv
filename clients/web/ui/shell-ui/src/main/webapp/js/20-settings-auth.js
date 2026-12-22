@@ -163,6 +163,8 @@
         edit.onchange=populate;
         populate();
         if (!$("open-workspace-provision-btn") && $("workspace-form")) {
+          const quickBar = document.createElement("div");
+          quickBar.className = "form-actions settings-provision-bar";
           const provBtn = document.createElement("md-filled-tonal-button");
           provBtn.id = "open-workspace-provision-btn";
           provBtn.type = "button";
@@ -170,7 +172,15 @@
           provBtn.onclick = () => {
             go("/workspaces/new");
           };
-          $("workspace-form").parentElement?.insertBefore(provBtn, $("workspace-form"));
+          const onboardBtn = document.createElement("md-outlined-button");
+          onboardBtn.id = "open-onboarding-btn";
+          onboardBtn.type = "button";
+          onboardBtn.textContent = t("onboarding.reopenBtn", "시스템 소개 · 온보딩 보기");
+          onboardBtn.onclick = () => {
+            go("/onboarding");
+          };
+          quickBar.append(provBtn, onboardBtn);
+          $("workspace-form").parentElement?.insertBefore(quickBar, $("workspace-form"));
         }
         $("workspace-form").onsubmit=async event=>{
           event.preventDefault();
