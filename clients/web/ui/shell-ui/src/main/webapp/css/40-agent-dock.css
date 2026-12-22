@@ -1233,7 +1233,7 @@ md-outlined-select.dock-seat[hidden],
 .guide-overlay-root {
   position: fixed;
   inset: 0;
-  z-index: 70;
+  z-index: 1200;
   pointer-events: auto;
 }
 .guide-spotlight-hole {
@@ -1251,7 +1251,7 @@ md-outlined-select.dock-seat[hidden],
 }
 .guide-coachmark {
   position: fixed;
-  z-index: 71;
+  z-index: 1201;
   max-height: calc(100vh - 24px);
   padding: 12px 14px;
   border-radius: var(--md-sys-shape-corner-medium);
