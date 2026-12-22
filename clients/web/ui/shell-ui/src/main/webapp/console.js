@@ -4142,11 +4142,20 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     };
   }
 
-  // --- Setup & Workspace Provisioning Engine (CASE-NERV-321 / CASE-NERV-330) ---
-  // Single source of onboarding guidance shared by both:
-  //   - mode="initial" (/setup): 7-step wizard (includes node tier & admin) with concise step banners + NERV UI Guide tours
-  //   - mode="workspace" (/workspaces/new): 6-step wizard (omits node tier) with collapsible AI assistant + ? NERV UI Guide tours
+  // --- Setup & Workspace Provisioning Engine (CASE-NERV-321 / CASE-NERV-330 / CASE-NERV-333) ---
+  // Uses the existing #agent-dock interface directly (no duplicate chat sidebar):
+  //   - mode="initial" (/setup): 8-step wizard (Step 1 defines bootstrap agent harness -> activates #agent-dock bridge)
+  //   - mode="workspace" (/workspaces/new): 6-step wizard alongside the live #agent-dock
   const PROVISION_GUIDE_SECTIONS = [
+    {
+      id: "agent",
+      initialOnly: true,
+      optional: false,
+      titleKey: "setup.sec.agent.title",
+      whatKey: "setup.sec.agent.what",
+      defineKey: "setup.sec.agent.define",
+      workflowKey: "setup.sec.agent.workflow",
+    },
     {
       id: "node",
       initialOnly: true,
@@ -4268,32 +4277,110 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     return state;
   }
 
-  function buildProvisionGuideTourSteps(mode, scope, currentStepId) {
+  function validateProvisionStep(stepId, values = {}, toggles = {}, isInitial = false) {
+    const val = (k) => String(values[k] ?? "").trim();
+    const raw = (k) => String(values[k] ?? "");
+    const errs = [];
+    const fail = (fieldId, msgKey) => errs.push({fieldId, msgKey});
+
+    if (stepId === "agent" && isInitial) {
+      if (!val("prov-bootstrap-harness")) {
+        fail("prov-bootstrap-harness", "setup.val.harnessRequired");
+      }
+    } else if (stepId === "node" && isInitial) {
+      if (!val("prov-tier")) {
+        fail("prov-tier", "setup.val.tierRequired");
+      }
+      if (toggles.enableAdmin) {
+        if (!val("prov-admin-user")) {
+          fail("prov-admin-user", "setup.val.adminUserRequired");
+        }
+        if (raw("prov-admin-pass").length < 8) {
+          fail("prov-admin-pass", "setup.val.adminPassMin");
+        }
+      }
+    } else if (stepId === "repo") {
+      const wsId = val("prov-ws-id");
+      if (!wsId) {
+        fail("prov-ws-id", "setup.val.wsIdRequired");
+      } else if (!/^[a-z0-9][a-z0-9_-]*$/.test(wsId)) {
+        fail("prov-ws-id", "setup.val.wsIdFormat");
+      }
+      if (toggles.enableRepo) {
+        if (!val("prov-repo-id")) fail("prov-repo-id", "setup.val.repoIdRequired");
+        if (!val("prov-repo-path")) fail("prov-repo-path", "setup.val.repoPathRequired");
+      }
+    } else if (stepId === "connector") {
+      if (toggles.enableConnector) {
+        if (!val("prov-conn-name")) fail("prov-conn-name", "setup.val.connNameRequired");
+        if (!val("prov-conn-repo")) fail("prov-conn-repo", "setup.val.connRepoRequired");
+      }
+    } else if (stepId === "endpoint") {
+      if (toggles.enableEndpoint) {
+        if (!val("prov-ep-name")) fail("prov-ep-name", "setup.val.epNameRequired");
+        if (!val("prov-ep-url")) fail("prov-ep-url", "setup.val.epUrlRequired");
+      }
+      if (toggles.enableVault) {
+        if (!val("prov-vault-name")) fail("prov-vault-name", "setup.val.vaultNameRequired");
+        if (!val("prov-vault-path")) fail("prov-vault-path", "setup.val.vaultPathRequired");
+      }
+    } else if (stepId === "seats") {
+      if (toggles.enableSeat) {
+        if (!val("prov-seat-id")) fail("prov-seat-id", "setup.val.seatIdRequired");
+        if (!val("prov-seat-delegate")) fail("prov-seat-delegate", "setup.val.seatDelegateRequired");
+      }
+    } else if (stepId === "stages") {
+      if (toggles.enableStages) {
+        if (!val("prov-stage-staging") && !val("prov-stage-prod")) {
+          fail("prov-stage-staging", "setup.val.stageRequired");
+        }
+      }
+    }
+    return {valid: errs.length === 0, errors: errs};
+  }
+
+  function buildProvisionGuideTourSteps(mode, scope, currentStepId, toggles = {}) {
     const steps = getProvisionSteps(mode);
     const catalog = {
+      agent: [
+        {stepId: "agent", selector: "#prov-bootstrap-harness", msgKey: "setup.tour.agent.harness"},
+        {stepId: "agent", selector: "#provision-harness-badges", msgKey: "setup.tour.agent.detected"},
+      ],
       node: [
         {stepId: "node", selector: "#prov-tier", msgKey: "setup.tour.node.tier"},
-        {stepId: "node", selector: "#prov-admin-user", msgKey: "setup.tour.node.admin"},
+        toggles.enableAdmin
+          ? {stepId: "node", selector: "#prov-admin-user", msgKey: "setup.tour.node.admin"}
+          : {stepId: "node", selector: "#prov-toggle-admin", msgKey: "setup.tour.node.adminToggle"},
       ],
       repo: [
         {stepId: "repo", selector: "#prov-ws-id", msgKey: "setup.tour.repo.ws"},
-        {stepId: "repo", selector: "#prov-repo-path", msgKey: "setup.tour.repo.path"},
+        toggles.enableRepo !== false
+          ? {stepId: "repo", selector: "#prov-repo-path", msgKey: "setup.tour.repo.path"}
+          : {stepId: "repo", selector: "#prov-toggle-repo", msgKey: "setup.tour.repo.toggle"},
       ],
-      connector: [
-        {stepId: "connector", selector: "#prov-conn-repo", msgKey: "setup.tour.connector.repo"},
-        {stepId: "connector", selector: "#prov-conn-auth", msgKey: "setup.tour.connector.auth"},
-      ],
+      connector: toggles.enableConnector
+        ? [
+            {stepId: "connector", selector: "#prov-conn-repo", msgKey: "setup.tour.connector.repo"},
+            {stepId: "connector", selector: "#prov-conn-auth", msgKey: "setup.tour.connector.auth"},
+          ]
+        : [{stepId: "connector", selector: "#prov-toggle-connector", msgKey: "setup.tour.connector.toggle"}],
       endpoint: [
-        {stepId: "endpoint", selector: "#prov-ep-url", msgKey: "setup.tour.endpoint.url"},
-        {stepId: "endpoint", selector: "#prov-vault-path", msgKey: "setup.tour.endpoint.vault"},
+        toggles.enableEndpoint
+          ? {stepId: "endpoint", selector: "#prov-ep-url", msgKey: "setup.tour.endpoint.url"}
+          : {stepId: "endpoint", selector: "#prov-toggle-endpoint", msgKey: "setup.tour.endpoint.toggle"},
+        toggles.enableVault
+          ? {stepId: "endpoint", selector: "#prov-vault-path", msgKey: "setup.tour.endpoint.vault"}
+          : {stepId: "endpoint", selector: "#prov-toggle-vault", msgKey: "setup.tour.endpoint.vaultToggle"},
       ],
-      seats: [
-        {stepId: "seats", selector: "#prov-seat-delegate", msgKey: "setup.tour.seats.delegate"},
-        {stepId: "seats", selector: "#prov-seat-inst", msgKey: "setup.tour.seats.inst"},
-      ],
-      stages: [
-        {stepId: "stages", selector: "#prov-stage-staging", msgKey: "setup.tour.stages.pipeline"},
-      ],
+      seats: toggles.enableSeat
+        ? [
+            {stepId: "seats", selector: "#prov-seat-delegate", msgKey: "setup.tour.seats.delegate"},
+            {stepId: "seats", selector: "#prov-seat-inst", msgKey: "setup.tour.seats.inst"},
+          ]
+        : [{stepId: "seats", selector: "#prov-toggle-seat", msgKey: "setup.tour.seats.toggle"}],
+      stages: toggles.enableStages
+        ? [{stepId: "stages", selector: "#prov-stage-staging", msgKey: "setup.tour.stages.pipeline"}]
+        : [{stepId: "stages", selector: "#prov-toggle-stages", msgKey: "setup.tour.stages.toggle"}],
       review: [
         {stepId: "review", selector: "#provision-review-summary", msgKey: "setup.tour.review.summary"},
         {stepId: "review", selector: "#provision-dry-run-btn", msgKey: "setup.tour.review.apply"},
@@ -4315,6 +4402,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   }
 
   let activeSetupToken = "";
+  let setupDockBridge = null;
+  let setupDockOriginalParent = null;
 
   async function setupFetch(path, options = {}) {
     const headers = {...(options.headers || {})};
@@ -4324,11 +4413,21 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     return request(path, {...options, headers});
   }
 
+  function deactivateSetupDockBridge() {
+    setupDockBridge = null;
+    const dockEl = $("agent-dock");
+    if (dockEl && setupDockOriginalParent && dockEl.parentElement !== setupDockOriginalParent) {
+      setupDockOriginalParent.append(dockEl);
+    }
+    setupDockOriginalParent = null;
+  }
+
   function openProvisioningModal(mode = "workspace", opts = {}) {
     const isInitial = mode === "initial";
     const existing = $("nerv-provision-overlay");
     if (existing) existing.remove();
     if (typeof hideGuideOverlay === "function") hideGuideOverlay();
+    deactivateSetupDockBridge();
 
     if (!isInitial && !opts.fromRoute && appPath() !== "/workspaces/new") {
       history.pushState(null, "", buildAppURL("/workspaces/new"));
@@ -4337,7 +4436,16 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     }
 
     const wizard = createProvisionWizardState(isInitial ? "initial" : "workspace");
-    let assistantOpen = isInitial && (typeof window === "undefined" || window.innerWidth >= 1100);
+    const toggles = {
+      enableAdmin: false,
+      enableRepo: true,
+      enableConnector: false,
+      enableEndpoint: false,
+      enableVault: false,
+      enableSeat: isInitial,
+      enableStages: false,
+    };
+    let selectedHarness = "";
     let tourRunning = false;
 
     const overlay = document.createElement("div");
@@ -4367,8 +4475,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const sub = document.createElement("p");
     sub.className = "panel-sub";
     sub.textContent = isInitial
-      ? t("setup.initialSub", "단계별로 핵심 설정을 확인하며 노드와 첫 워크스페이스를 구성합니다. 상세 안내는 ? 가이드 투어로 바로 볼 수 있습니다.")
-      : t("setup.workspaceSub", "필요한 단계만 빠르게 구성하고 선택 단계는 건너뛸 수 있습니다. 항목별 설명은 ? 가이드 투어로 확인하세요.");
+      ? t("setup.initialSub", "단계별로 핵심 설정을 확인하며 노드와 첫 워크스페이스를 구성합니다. 궁금한 점은 하단 에이전트 독에 바로 물어보세요.")
+      : t("setup.workspaceSub", "필요한 기능만 켜고 단계별로 워크스페이스를 구성합니다. 기존 에이전트 독으로 언제든 질문할 수 있습니다.");
     titleWrap.append(titleRow, sub);
     header.append(titleWrap);
 
@@ -4379,14 +4487,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     allHelpBtn.id = "provision-toggle-all-help";
     allHelpBtn.className = "provision-help-btn";
     allHelpBtn.type = "button";
-    allHelpBtn.textContent = "? " + t("setup.helpAll", "전체 설명");
+    allHelpBtn.textContent = t("setup.helpAll", "전체 설명");
     headActions.append(allHelpBtn);
-
-    const assistantToggleBtn = document.createElement("md-outlined-button");
-    assistantToggleBtn.id = "provision-assistant-toggle";
-    assistantToggleBtn.className = "provision-assistant-toggle";
-    assistantToggleBtn.type = "button";
-    headActions.append(assistantToggleBtn);
 
     if (!isInitial) {
       const closeBtn = document.createElement("md-text-button");
@@ -4395,6 +4497,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       closeBtn.textContent = t("shell.close", "닫기");
       closeBtn.onclick = () => {
         if (typeof hideGuideOverlay === "function") hideGuideOverlay();
+        deactivateSetupDockBridge();
         overlay.remove();
         if (appPath() === "/workspaces/new") {
           if (history.length > 1) history.back();
@@ -4426,6 +4529,19 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       lbl.textContent = t(step.shortKey, step.id);
       btn.append(num, lbl);
       btn.onclick = () => {
+        if (idx > wizard.index) {
+          for (let i = wizard.index; i < idx; i++) {
+            const st = wizard.steps[i];
+            if (!checkAndShowStepErrors(st.id)) {
+              if (i !== wizard.index) {
+                stepProvisionWizard(wizard, "goto", st.id);
+                syncWizardView();
+                checkAndShowStepErrors(st.id);
+              }
+              return;
+            }
+          }
+        }
         stepProvisionWizard(wizard, "goto", step.id);
         syncWizardView();
       };
@@ -4489,88 +4605,82 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     split.hidden = isInitial && !activeSetupToken;
     body.append(split);
 
-    // Main pane: Step-focused wizard form
     const formPane = document.createElement("div");
     formPane.className = "provision-form-pane";
     split.append(formPane);
 
-    // Collapsible right-side pane: Temporary interactive provisioning assistant
-    const chatPane = document.createElement("aside");
-    chatPane.id = "provision-chat-pane";
-    chatPane.className = "provision-chat-pane";
-    const chatHead = document.createElement("div");
-    chatHead.className = "provision-chat-head";
-    const chatTitleRow = document.createElement("div");
-    chatTitleRow.className = "provision-chat-title-row";
-    const chatTitle = document.createElement("h3");
-    chatTitle.textContent = t("setup.chatTitle", "프로비저닝 가이드 에이전트 (읽기 전용)");
-    const chatHideBtn = document.createElement("button");
-    chatHideBtn.type = "button";
-    chatHideBtn.className = "provision-chat-close";
-    chatHideBtn.setAttribute("aria-label", t("setup.wizard.hideAssistant", "어시스턴트 접기"));
-    chatHideBtn.textContent = "×";
-    chatHideBtn.onclick = () => {
-      assistantOpen = false;
-      syncAssistantPane();
-    };
-    chatTitleRow.append(chatTitle, chatHideBtn);
-    const harnessBadges = document.createElement("div");
-    harnessBadges.id = "provision-harness-badges";
-    harnessBadges.className = "provision-harness-badges";
-    chatHead.append(chatTitleRow, harnessBadges);
-
-    const chatLog = document.createElement("div");
-    chatLog.id = "provision-chat-log";
-    chatLog.className = "provision-chat-log";
-
-    const appendChat = (role, text) => {
-      const bubble = document.createElement("div");
-      bubble.className = `provision-chat-msg is-${role}`;
-      bubble.textContent = text;
-      chatLog.append(bubble);
-      chatLog.scrollTop = chatLog.scrollHeight;
-    };
-
-    const chatForm = document.createElement("form");
-    chatForm.className = "provision-chat-form";
-    const chatInput = document.createElement("md-outlined-text-field");
-    chatInput.id = "provision-chat-input";
-    chatInput.setAttribute("label", t("setup.chatPlaceholder", "저장소 경로 또는 구성 요청 입력 (예: ~/IdeaProjects/my-app)"));
-    const chatSend = document.createElement("md-filled-tonal-button");
-    chatSend.id = "provision-chat-send";
-    chatSend.type = "submit";
-    chatSend.textContent = t("dock.send", "전송");
-    chatForm.append(chatInput, chatSend);
-    chatPane.append(chatHead, chatLog, chatForm);
-    split.append(chatPane);
-
-    const syncAssistantPane = () => {
-      chatPane.hidden = !assistantOpen;
-      split.classList.toggle("is-assistant-open", assistantOpen);
-      split.classList.toggle("is-assistant-collapsed", !assistantOpen);
-      assistantToggleBtn.textContent = assistantOpen
-        ? t("setup.wizard.hideAssistant", "어시스턴트 접기")
-        : t("setup.wizard.showAssistant", "AI 어시스턴트");
-      assistantToggleBtn.setAttribute("aria-expanded", String(assistantOpen));
-    };
-    assistantToggleBtn.onclick = () => {
-      assistantOpen = !assistantOpen;
-      syncAssistantPane();
-    };
-
-    // --- Step Sections ---
+    // --- Step Card & Controls Helpers ---
     const fields = Object.create(null);
     const stepCards = Object.create(null);
-    const makeStepCard = (stepMeta) => {
+    const stepErrorBoxes = Object.create(null);
+    const toggleControls = Object.create(null);
+    const togglePanels = Object.create(null);
+
+    const clearFieldError = (fieldId) => {
+      const f = fields[fieldId];
+      if (!f) return;
+      f.error = false;
+      f.errorText = "";
+      f.removeAttribute("error");
+      f.removeAttribute("error-text");
+    };
+
+    const setFieldError = (fieldId, msg) => {
+      const f = fields[fieldId];
+      if (!f) return;
+      f.error = true;
+      f.errorText = msg;
+      f.setAttribute("error", "");
+      f.setAttribute("error-text", msg);
+    };
+
+    const collectFieldValues = () => {
+      const vals = Object.create(null);
+      for (const k of Object.keys(fields)) {
+        vals[k] = fields[k]?.value ?? "";
+      }
+      return vals;
+    };
+
+    const checkAndShowStepErrors = (stepId) => {
+      const card = stepCards[stepId];
+      if (card) {
+        for (const el of card.querySelectorAll("md-outlined-text-field")) {
+          if (el.id) clearFieldError(el.id);
+        }
+      }
+      const errBox = stepErrorBoxes[stepId];
+      if (errBox) {
+        errBox.textContent = "";
+        errBox.hidden = true;
+      }
+      const res = validateProvisionStep(stepId, collectFieldValues(), toggles, isInitial);
+      if (res.valid) return true;
+      res.errors.forEach((e, idx) => {
+        const msg = t(e.msgKey, e.msgKey);
+        setFieldError(e.fieldId, msg);
+        if (idx === 0) {
+          if (errBox) {
+            errBox.textContent = msg;
+            errBox.hidden = false;
+          }
+          fields[e.fieldId]?.focus?.();
+        }
+      });
+      return false;
+    };
+
+    const makeStepCard = (stepMeta, stepIndex) => {
       const card = document.createElement("section");
       card.className = "provision-section";
       card.dataset.section = stepMeta.id;
+
       const sh = document.createElement("div");
       sh.className = "provision-section-head";
       const headLeft = document.createElement("div");
       headLeft.className = "provision-section-title-group";
       const h = document.createElement("h4");
-      h.textContent = t(stepMeta.titleKey, stepMeta.id);
+      h.textContent = `${stepIndex + 1}. ${t(stepMeta.titleKey, stepMeta.id)}`;
       headLeft.append(h);
       if (stepMeta.optional) {
         const optBadge = document.createElement("span");
@@ -4588,80 +4698,418 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       sh.append(headLeft, helpBtn);
       card.append(sh);
 
-      // Concise 1-2 line onboarding banner (full field-by-field explanations launch via NERV UI Guide)
-      const banner = document.createElement("div");
-      banner.className = "provision-step-banner";
-      const bannerText = document.createElement("p");
-      bannerText.className = "provision-step-banner-text";
-      bannerText.textContent = t(stepMeta.whatKey, "");
-      const bannerBtn = document.createElement("button");
-      bannerBtn.type = "button";
-      bannerBtn.className = "provision-step-tour-link";
-      bannerBtn.textContent = t("setup.wizard.startStepTour", "이 단계 가이드 투어 →");
-      bannerBtn.onclick = () => runProvisionGuideTour("step", stepMeta.id);
-      banner.append(bannerText, bannerBtn);
-      card.append(banner);
+      // Beginner-friendly structured explanation block (rich in initial mode, concise summary in workspace mode)
+      const guideCard = document.createElement("div");
+      guideCard.className = "provision-guide-card";
+      if (isInitial) {
+        const guideRows = [
+          [t("setup.guide.whatLabel", "무엇을 할 수 있나요?"), t(stepMeta.whatKey, "")],
+          [t("setup.guide.defineLabel", "무엇을 정의해야 하나요?"), t(stepMeta.defineKey, "")],
+          [t("setup.guide.workflowLabel", "어떻게 연결되나요?"), t(stepMeta.workflowKey, "")],
+        ];
+        for (const [heading, bodyText] of guideRows) {
+          if (!bodyText) continue;
+          const p = document.createElement("p");
+          p.className = "provision-guide-row";
+          const strong = document.createElement("strong");
+          strong.textContent = heading + " ";
+          p.append(strong, document.createTextNode(bodyText));
+          guideCard.append(p);
+        }
+      } else {
+        const p = document.createElement("p");
+        p.className = "provision-guide-row";
+        p.textContent = t(stepMeta.whatKey, "");
+        guideCard.append(p);
+      }
+      card.append(guideCard);
 
-      const grid = document.createElement("div");
-      grid.className = "form-grid";
-      card.append(grid);
+      const errBox = document.createElement("p");
+      errBox.className = "provision-step-error";
+      errBox.setAttribute("role", "alert");
+      errBox.hidden = true;
+      card.append(errBox);
+      stepErrorBoxes[stepMeta.id] = errBox;
+
+      const content = document.createElement("div");
+      content.className = "provision-step-content";
+      card.append(content);
       formPane.append(card);
       stepCards[stepMeta.id] = card;
-      return grid;
+      return content;
     };
 
-    const addText = (parent, id, label, val = "", type = "text", spanFull = false) => {
+    const addText = (parent, id, label, val = "", optsField = {}) => {
       const el = document.createElement("md-outlined-text-field");
       el.id = id;
-      el.setAttribute("label", label);
-      if (type !== "text") el.setAttribute("type", type);
-      if (spanFull) el.className = "form-span-full";
+      const reqMark = optsField.required ? " *" : "";
+      el.setAttribute("label", label + reqMark);
+      if (optsField.required) el.setAttribute("required", "");
+      if (optsField.type && optsField.type !== "text") el.setAttribute("type", optsField.type);
+      if (optsField.supportingText) el.setAttribute("supporting-text", optsField.supportingText);
+      if (optsField.spanFull) el.className = "form-span-full";
       el.value = val;
+      el.addEventListener("input", () => clearFieldError(id));
       parent.append(el);
       fields[id] = el;
       return el;
     };
 
-    let selectedHarness = "";
+    const addOptInGroup = (parent, toggleKey, switchId, title, desc, onChange) => {
+      const wrap = document.createElement("div");
+      wrap.className = "provision-optin-group";
+
+      const row = document.createElement("label");
+      row.className = "provision-optin-row";
+      row.htmlFor = switchId;
+      const textWrap = document.createElement("div");
+      textWrap.className = "provision-optin-text";
+      const strong = document.createElement("strong");
+      strong.textContent = title;
+      const subTxt = document.createElement("span");
+      subTxt.textContent = desc;
+      textWrap.append(strong, subTxt);
+
+      const sw = document.createElement("md-switch");
+      sw.id = switchId;
+      sw.selected = Boolean(toggles[toggleKey]);
+      row.append(textWrap, sw);
+
+      const grid = document.createElement("div");
+      grid.className = "form-grid provision-optin-body";
+      grid.hidden = !toggles[toggleKey];
+
+      const applyToggle = (checked) => {
+        toggles[toggleKey] = Boolean(checked);
+        sw.selected = Boolean(checked);
+        grid.hidden = !checked;
+        if (!checked) {
+          for (const f of grid.querySelectorAll("md-outlined-text-field")) {
+            if (f.id) clearFieldError(f.id);
+          }
+        }
+        if (typeof onChange === "function") onChange(Boolean(checked));
+      };
+      sw.addEventListener("change", () => applyToggle(Boolean(sw.selected)));
+
+      toggleControls[toggleKey] = {sw, applyToggle};
+      togglePanels[toggleKey] = grid;
+      wrap.append(row, grid);
+      parent.append(wrap);
+      return grid;
+    };
+
+    const stepIndexOf = (id) => wizard.steps.findIndex(s => s.id === id);
     const stepById = Object.fromEntries(wizard.steps.map(s => [s.id, s]));
 
-    if (isInitial && stepById.node) {
-      const nodeGrid = makeStepCard(stepById.node);
-      addText(nodeGrid, "prov-tier", t("setup.field.tier", "보안 티어 (hybrid-zones / vpc-private / airgapped)"), "hybrid-zones", "text", true);
-      addText(nodeGrid, "prov-admin-user", t("setup.field.adminUser", "초기 관리자 아이디 (선택)"), "admin");
-      addText(nodeGrid, "prov-admin-pass", t("setup.field.adminPass", "초기 관리자 비밀번호 (8자 이상, 선택)"), "", "password");
+    // --- Step: agent (initial only) ---
+    let harnessBadges = null;
+    if (isInitial && stepById.agent) {
+      const agentContent = makeStepCard(stepById.agent, stepIndexOf("agent"));
+      harnessBadges = document.createElement("div");
+      harnessBadges.id = "provision-harness-badges";
+      harnessBadges.className = "provision-harness-badges";
+      agentContent.append(harnessBadges);
+
+      const agentGrid = document.createElement("div");
+      agentGrid.className = "form-grid";
+      agentContent.append(agentGrid);
+      const harnessField = addText(
+        agentGrid,
+        "prov-bootstrap-harness",
+        t("setup.field.bootstrapHarness", "임시 프로비저닝 에이전트 하네스"),
+        "",
+        {
+          required: true,
+          spanFull: true,
+          supportingText: t("setup.hint.bootstrapHarness", "호스트에 설치된 CLI 하네스(agy / claude / codex / magi / opencode) 중 하나를 선택하세요. 선택 즉시 하단 에이전트 독이 활성화됩니다."),
+        }
+      );
+      harnessField.addEventListener("input", () => {
+        selectedHarness = String(harnessField.value || "").trim();
+        if (selectedHarness && fields["prov-seat-delegate"] && !String(fields["prov-seat-delegate"].value || "").trim()) {
+          fields["prov-seat-delegate"].value = selectedHarness;
+        }
+      });
     }
 
-    const repoGrid = makeStepCard(stepById.repo);
-    addText(repoGrid, "prov-ws-id", t("setup.field.wsId", "워크스페이스 ID"), "");
-    addText(repoGrid, "prov-ws-name", t("setup.field.wsName", "워크스페이스 이름"), "");
-    addText(repoGrid, "prov-repo-id", t("setup.field.repoId", "저장소 ID"), "");
-    addText(repoGrid, "prov-repo-path", t("setup.field.repoPath", "로컬 Git 저장소 경로"), "");
+    // --- Step: node (initial only) ---
+    if (isInitial && stepById.node) {
+      const nodeContent = makeStepCard(stepById.node, stepIndexOf("node"));
+      const nodeGrid = document.createElement("div");
+      nodeGrid.className = "form-grid";
+      nodeContent.append(nodeGrid);
+      addText(
+        nodeGrid,
+        "prov-tier",
+        t("setup.field.tier", "보안 티어"),
+        "hybrid-zones",
+        {
+          required: true,
+          spanFull: true,
+          supportingText: t("setup.hint.tier", "hybrid-zones(권장: 내부 보안 구역+외부 공개 구역 분리) / vpc-private(사내망 전용) / airgapped(외부망 완전 차단)"),
+        }
+      );
+      const adminGrid = addOptInGroup(
+        nodeContent,
+        "enableAdmin",
+        "prov-toggle-admin",
+        t("setup.optin.admin.title", "로컬 관리자 계정 함께 생성"),
+        t("setup.optin.admin.desc", "켜면 아이디·비밀번호로 로그인할 수 있고, 끄면 서버 세션 토큰 로그인만 사용합니다.")
+      );
+      addText(
+        adminGrid,
+        "prov-admin-user",
+        t("setup.field.adminUser", "초기 관리자 아이디"),
+        "admin",
+        {
+          required: true,
+          supportingText: t("setup.hint.adminUser", "웹 콘솔 로그인에 사용할 관리자 계정 ID (예: admin)"),
+        }
+      );
+      addText(
+        adminGrid,
+        "prov-admin-pass",
+        t("setup.field.adminPass", "초기 관리자 비밀번호"),
+        "",
+        {
+          required: true,
+          type: "password",
+          supportingText: t("setup.hint.adminPass", "보안을 위해 8자 이상으로 입력하세요."),
+        }
+      );
+    }
 
-    const connGrid = makeStepCard(stepById.connector);
-    addText(connGrid, "prov-conn-name", t("setup.field.connName", "GitHub 커넥터 이름 (선택)"), "");
-    addText(connGrid, "prov-conn-repo", t("setup.field.connRepo", "GitHub 저장소 (owner/repo)"), "");
-    addText(connGrid, "prov-conn-auth", t("setup.field.connAuth", "인증 환경변수 (예: GITHUB_TOKEN)"), "GITHUB_TOKEN", "text", true);
+    // --- Step: repo ---
+    const repoContent = makeStepCard(stepById.repo, stepIndexOf("repo"));
+    const wsGrid = document.createElement("div");
+    wsGrid.className = "form-grid";
+    repoContent.append(wsGrid);
+    addText(
+      wsGrid,
+      "prov-ws-id",
+      t("setup.field.wsId", "워크스페이스 ID"),
+      "",
+      {
+        required: true,
+        supportingText: t("setup.hint.wsId", "영문 소문자·숫자·하이픈·밑줄만 사용 (예: commerce-api). 이슈·케이스·좌석·릴리즈가 이 단위로 격리됩니다."),
+      }
+    );
+    addText(
+      wsGrid,
+      "prov-ws-name",
+      t("setup.field.wsName", "워크스페이스 표시 이름"),
+      "",
+      {
+        supportingText: t("setup.hint.wsName", "상단 선택기에 표시될 읽기 쉬운 이름 (예: 커머스 API 팀). 비워두면 워크스페이스 ID를 사용합니다."),
+      }
+    );
+    const repoGrid = addOptInGroup(
+      repoContent,
+      "enableRepo",
+      "prov-toggle-repo",
+      t("setup.optin.repo.title", "로컬 Git 저장소 연결"),
+      t("setup.optin.repo.desc", "에이전트가 코드를 읽고 격리된 worktree에서 수정·PR을 만들 로컬 Git 저장소를 연결합니다.")
+    );
+    addText(
+      repoGrid,
+      "prov-repo-id",
+      t("setup.field.repoId", "저장소 ID"),
+      "",
+      {
+        required: true,
+        supportingText: t("setup.hint.repoId", "NERV 내부에서 저장소를 가리킬 짧은 이름 (예: my-app)"),
+      }
+    );
+    addText(
+      repoGrid,
+      "prov-repo-path",
+      t("setup.field.repoPath", "로컬 Git 저장소 경로"),
+      "",
+      {
+        required: true,
+        supportingText: t("setup.hint.repoPath", ".git 디렉터리가 있는 서버 호스트 절대 경로 또는 ~/ 경로 (예: ~/IdeaProjects/my-app)"),
+      }
+    );
 
-    const epGrid = makeStepCard(stepById.endpoint);
-    addText(epGrid, "prov-ep-name", t("setup.field.epName", "모델 엔드포인트 이름 (선택)"), "");
-    addText(epGrid, "prov-ep-url", t("setup.field.epUrl", "모델 엔드포인트 URL (선택)"), "");
-    addText(epGrid, "prov-vault-name", t("setup.field.vaultName", "Obsidian Vault 이름 (선택)"), "");
-    addText(epGrid, "prov-vault-path", t("setup.field.vaultPath", "Obsidian Vault 경로 (선택)"), "");
+    // --- Step: connector ---
+    const connContent = makeStepCard(stepById.connector, stepIndexOf("connector"));
+    const connGrid = addOptInGroup(
+      connContent,
+      "enableConnector",
+      "prov-toggle-connector",
+      t("setup.optin.connector.title", "GitHub 외부 커넥터 연결"),
+      t("setup.optin.connector.desc", "켜면 GitHub 이슈 자동 수집, 케이스 완료 시 자동 PR 생성, 릴리즈 CI 상태 추적이 활성화됩니다.")
+    );
+    addText(
+      connGrid,
+      "prov-conn-name",
+      t("setup.field.connName", "GitHub 커넥터 이름"),
+      "",
+      {
+        required: true,
+        supportingText: t("setup.hint.connName", "이 연동을 구분할 고유 이름 (예: github-my-app)"),
+      }
+    );
+    addText(
+      connGrid,
+      "prov-conn-repo",
+      t("setup.field.connRepo", "GitHub 저장소 (owner/repo)"),
+      "",
+      {
+        required: true,
+        supportingText: t("setup.hint.connRepo", "GitHub 소유자와 저장소 이름 (예: sayaya1090/nerv)"),
+      }
+    );
+    addText(
+      connGrid,
+      "prov-conn-auth",
+      t("setup.field.connAuth", "인증 환경변수 이름"),
+      "GITHUB_TOKEN",
+      {
+        spanFull: true,
+        supportingText: t("setup.hint.connAuth", "실제 토큰 값이 아니라 서버에 설정된 환경변수 이름만 입력합니다 (예: GITHUB_TOKEN)."),
+      }
+    );
 
-    const seatGrid = makeStepCard(stepById.seats);
-    addText(seatGrid, "prov-seat-id", t("setup.field.seatId", "기본 에이전트 좌석 ID"), "");
-    addText(seatGrid, "prov-seat-delegate", t("setup.field.seatDelegate", "하네스 (agy / claude / codex / magi / opencode)"), "codex");
-    addText(seatGrid, "prov-seat-resp", t("setup.field.seatResp", "담당 업무 (R&R)"), "", "text", true);
-    addText(seatGrid, "prov-seat-inst", t("setup.field.seatInst", "행동 지침 초안"), "", "text", true);
+    // --- Step: endpoint ---
+    const epContent = makeStepCard(stepById.endpoint, stepIndexOf("endpoint"));
+    const epGrid = addOptInGroup(
+      epContent,
+      "enableEndpoint",
+      "prov-toggle-endpoint",
+      t("setup.optin.endpoint.title", "커스텀 모델 엔드포인트 연결"),
+      t("setup.optin.endpoint.desc", "사내 LLM 게이트웨이나 자체 호스팅 모델 API를 쓸 때만 켜세요. 로컬 CLI 기본 인증이면 꺼두셔도 됩니다.")
+    );
+    addText(
+      epGrid,
+      "prov-ep-name",
+      t("setup.field.epName", "모델 엔드포인트 이름"),
+      "",
+      {
+        required: true,
+        supportingText: t("setup.hint.epName", "좌석에서 참조할 엔드포인트 별칭 (예: corp-llm)"),
+      }
+    );
+    addText(
+      epGrid,
+      "prov-ep-url",
+      t("setup.field.epUrl", "모델 엔드포인트 URL"),
+      "",
+      {
+        required: true,
+        supportingText: t("setup.hint.epUrl", "OpenAI 호환 또는 게이트웨이 기본 URL (예: https://llm.internal.example/v1)"),
+      }
+    );
+    const vaultGrid = addOptInGroup(
+      epContent,
+      "enableVault",
+      "prov-toggle-vault",
+      t("setup.optin.vault.title", "Obsidian Vault 지식 베이스 연결"),
+      t("setup.optin.vault.desc", "켜면 마크다운 설계 문서와 케이스 회고를 로컬 Obsidian Vault와 연동할 수 있습니다.")
+    );
+    addText(
+      vaultGrid,
+      "prov-vault-name",
+      t("setup.field.vaultName", "Obsidian Vault 이름"),
+      "",
+      {
+        required: true,
+        supportingText: t("setup.hint.vaultName", "지식 저장소 식별 이름 (예: team-docs)"),
+      }
+    );
+    addText(
+      vaultGrid,
+      "prov-vault-path",
+      t("setup.field.vaultPath", "Obsidian Vault 경로"),
+      "",
+      {
+        required: true,
+        supportingText: t("setup.hint.vaultPath", "호스트의 Obsidian Vault 디렉터리 경로 (예: ~/Documents/team-vault)"),
+      }
+    );
 
-    const stageGrid = makeStepCard(stepById.stages);
-    addText(stageGrid, "prov-stage-staging", t("setup.field.stageStaging", "스테이징 스테이지 ID (선택)"), "");
-    addText(stageGrid, "prov-stage-prod", t("setup.field.stageProd", "운영 스테이지 ID (선택)"), "");
+    // --- Step: seats ---
+    const seatContent = makeStepCard(stepById.seats, stepIndexOf("seats"));
+    const seatGrid = addOptInGroup(
+      seatContent,
+      "enableSeat",
+      "prov-toggle-seat",
+      t("setup.optin.seats.title", "기본 에이전트 좌석 함께 생성"),
+      t("setup.optin.seats.desc", "켜면 이 워크스페이스의 코드를 담당할 상주 에이전트를 바로 배치합니다.")
+    );
+    addText(
+      seatGrid,
+      "prov-seat-id",
+      t("setup.field.seatId", "기본 에이전트 좌석 ID"),
+      "",
+      {
+        required: true,
+        supportingText: t("setup.hint.seatId", "콘솔과 독에서 부를 에이전트 이름 (예: backend-lead)"),
+      }
+    );
+    addText(
+      seatGrid,
+      "prov-seat-delegate",
+      t("setup.field.seatDelegate", "실행 하네스"),
+      "codex",
+      {
+        required: true,
+        supportingText: t("setup.hint.seatDelegate", "agy / claude / codex / magi / opencode 중 호스트에 설치된 CLI 이름"),
+      }
+    );
+    addText(
+      seatGrid,
+      "prov-seat-resp",
+      t("setup.field.seatResp", "담당 업무 (R&R)"),
+      "",
+      {
+        spanFull: true,
+        supportingText: t("setup.hint.seatResp", "이슈가 들어왔을 때 이 에이전트를 자동 추천하는 기준입니다 (예: Go 백엔드 API 및 테스트)."),
+      }
+    );
+    addText(
+      seatGrid,
+      "prov-seat-inst",
+      t("setup.field.seatInst", "행동 지침 초안"),
+      "",
+      {
+        spanFull: true,
+        supportingText: t("setup.hint.seatInst", "에이전트가 매 턴 준수할 팀 규칙 (예: 소스 변경은 반드시 PR 생성, 테스트 통과 후 보고)."),
+      }
+    );
 
-    // --- Final Review Step ---
-    const reviewGrid = makeStepCard(stepById.review);
-    reviewGrid.className = "provision-review-pane";
+    // --- Step: stages ---
+    const stageContent = makeStepCard(stepById.stages, stepIndexOf("stages"));
+    const stageGrid = addOptInGroup(
+      stageContent,
+      "enableStages",
+      "prov-toggle-stages",
+      t("setup.optin.stages.title", "릴리즈 배포 스테이지 구성"),
+      t("setup.optin.stages.desc", "켜면 스테이징 자동 승격과 운영 배포 전 /inbox 승인 게이트 파이프라인이 구성됩니다.")
+    );
+    addText(
+      stageGrid,
+      "prov-stage-staging",
+      t("setup.field.stageStaging", "스테이징 스테이지 ID"),
+      "",
+      {
+        supportingText: t("setup.hint.stageStaging", "CI 통과 시 자동 배포될 사전 검증 스테이지 (예: my-app-staging)"),
+      }
+    );
+    addText(
+      stageGrid,
+      "prov-stage-prod",
+      t("setup.field.stageProd", "운영 스테이지 ID"),
+      "",
+      {
+        supportingText: t("setup.hint.stageProd", "스테이징 통과 후 /inbox 운영 승인을 거쳐 배포될 스테이지 (예: my-app-prod)"),
+      }
+    );
+
+    // --- Step: review ---
+    const reviewContent = makeStepCard(stepById.review, stepIndexOf("review"));
+    reviewContent.className = "provision-review-pane";
     const reviewSummary = document.createElement("div");
     reviewSummary.id = "provision-review-summary";
     reviewSummary.className = "provision-review-summary";
@@ -4671,9 +5119,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const statusMsg = document.createElement("p");
     statusMsg.id = "provision-status";
     statusMsg.className = "panel-sub";
-    reviewGrid.append(reviewSummary, checksBox, statusMsg);
+    reviewContent.append(reviewSummary, checksBox, statusMsg);
 
-    // --- Sticky Footer Action Bar ---
+    // --- Sticky Footer ---
     const footer = document.createElement("footer");
     footer.className = "provision-footer";
     footer.hidden = isInitial && !activeSetupToken;
@@ -4699,6 +5147,14 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     skipBtn.type = "button";
     skipBtn.textContent = t("setup.wizard.skip", "건너뛰기");
     skipBtn.onclick = () => {
+      const cur = wizard.steps[wizard.index];
+      if (cur?.id === "connector") toggleControls.enableConnector?.applyToggle(false);
+      if (cur?.id === "endpoint") {
+        toggleControls.enableEndpoint?.applyToggle(false);
+        toggleControls.enableVault?.applyToggle(false);
+      }
+      if (cur?.id === "seats") toggleControls.enableSeat?.applyToggle(false);
+      if (cur?.id === "stages") toggleControls.enableStages?.applyToggle(false);
       stepProvisionWizard(wizard, "skip");
       syncWizardView();
     };
@@ -4708,6 +5164,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     nextBtn.type = "button";
     nextBtn.textContent = t("setup.wizard.next", "다음 →");
     nextBtn.onclick = () => {
+      const cur = wizard.steps[wizard.index];
+      if (!checkAndShowStepErrors(cur.id)) return;
+      if (isInitial && cur.id === "agent") {
+        activateSetupDockBridge();
+      }
       stepProvisionWizard(wizard, "next");
       syncWizardView();
     };
@@ -4728,11 +5189,120 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     footer.append(prevBtn, footerMeta, footerRight);
     shell.append(footer);
 
+    // --- Existing #agent-dock Bridge for Initial /setup ---
+    const activateSetupDockBridge = () => {
+      if (!isInitial) return;
+      const harness = String(fields["prov-bootstrap-harness"]?.value || selectedHarness || "").trim();
+      if (!harness) return;
+      selectedHarness = harness;
+      const dockEl = $("agent-dock");
+      if (dockEl && dockEl.parentElement !== document.body) {
+        setupDockOriginalParent = dockEl.parentElement;
+        document.body.append(dockEl);
+      }
+      const seatLabel = `${t("setup.dock.agentLabel", "프로비저닝 에이전트")} (${harness})`;
+      setupDockBridge = {
+        active: true,
+        seatId: "bootstrap-architect",
+        seatLabel,
+        harness,
+        send: async (message) => {
+          const res = await setupFetch("/api/setup/chat", {
+            method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({mode: "initial", message, harness}),
+          });
+          if (res?.proposed_draft) applyDraftToForm(res.proposed_draft);
+          return res?.reply || t("setup.dock.replied", "요청을 반영했습니다.");
+        },
+      };
+      if (typeof ensureDockBound === "function") ensureDockBound();
+      if (typeof syncSetupDockDisplay === "function") syncSetupDockDisplay(setupDockBridge);
+    };
+
+    const collectPlan = (dryRun) => {
+      const wsId = String(fields["prov-ws-id"]?.value || "").trim();
+      const wsName = String(fields["prov-ws-name"]?.value || "").trim() || wsId;
+      const repoId = toggles.enableRepo ? String(fields["prov-repo-id"]?.value || "").trim() : "";
+      const repoPath = toggles.enableRepo ? String(fields["prov-repo-path"]?.value || "").trim() : "";
+      const connName = toggles.enableConnector ? String(fields["prov-conn-name"]?.value || "").trim() : "";
+      const connRepo = toggles.enableConnector ? String(fields["prov-conn-repo"]?.value || "").trim() : "";
+      const connAuth = toggles.enableConnector ? String(fields["prov-conn-auth"]?.value || "").trim() : "";
+      const epName = toggles.enableEndpoint ? String(fields["prov-ep-name"]?.value || "").trim() : "";
+      const epUrl = toggles.enableEndpoint ? String(fields["prov-ep-url"]?.value || "").trim() : "";
+      const vName = toggles.enableVault ? String(fields["prov-vault-name"]?.value || "").trim() : "";
+      const vPath = toggles.enableVault ? String(fields["prov-vault-path"]?.value || "").trim() : "";
+      const seatId = toggles.enableSeat ? String(fields["prov-seat-id"]?.value || "").trim() : "";
+      const seatDel = toggles.enableSeat ? (String(fields["prov-seat-delegate"]?.value || "").trim() || selectedHarness || "codex") : "";
+      const stgStaging = toggles.enableStages ? String(fields["prov-stage-staging"]?.value || "").trim() : "";
+      const stgProd = toggles.enableStages ? String(fields["prov-stage-prod"]?.value || "").trim() : "";
+
+      return {
+        dry_run: Boolean(dryRun),
+        deployment_tier: isInitial ? (String(fields["prov-tier"]?.value || "").trim() || "hybrid-zones") : "",
+        admin_username: (isInitial && toggles.enableAdmin) ? String(fields["prov-admin-user"]?.value || "").trim() : "",
+        admin_password: (isInitial && toggles.enableAdmin) ? String(fields["prov-admin-pass"]?.value || "") : "",
+        workspace: {workspace_id: wsId, name: wsName},
+        repos: repoId && repoPath ? [{id: repoId, path: repoPath}] : [],
+        integrations: connName && connRepo ? [{
+          name: connName,
+          provider: "github",
+          zone: "secure",
+          repo: connRepo,
+          auth_env: connAuth,
+          sync_mode: "envelope_only",
+          allow_outbound_push: true,
+          auto_pr: true,
+        }] : [],
+        endpoints: epName && epUrl ? [{
+          name: epName,
+          zone: "secure",
+          base_url: epUrl,
+          approved_for_secure: true,
+        }] : [],
+        vaults: vName && vPath ? [{name: vName, zone: "secure", path: vPath}] : [],
+        seats: seatId ? [{
+          seat_id: seatId,
+          archetype_id: "code-readwrite",
+          zone: "secure",
+          delegate: seatDel,
+          repo_id: repoId,
+          allowed_namespaces: ["services/**"],
+          responsibility: String(fields["prov-seat-resp"]?.value || "").trim(),
+          instructions: String(fields["prov-seat-inst"]?.value || "").trim(),
+        }] : [],
+        stages: [
+          ...(stgStaging ? [{
+            project_id: stgStaging,
+            name: stgStaging,
+            target_repo_id: repoId,
+            default_branch: "main",
+            default_environment: "staging",
+            ci_connector: connName,
+          }] : []),
+          ...(stgProd ? [{
+            project_id: stgProd,
+            name: stgProd,
+            target_repo_id: repoId,
+            default_branch: "main",
+            default_environment: "production",
+            ci_connector: connName,
+            upstream_targets: stgStaging ? [stgStaging] : [],
+          }] : []),
+        ],
+      };
+    };
+
     const renderReviewSummary = () => {
       reviewSummary.replaceChildren();
       const plan = collectPlan(true);
       const rows = [
         ...(isInitial ? [{
+          stepId: "agent",
+          label: t("setup.wizard.step.agent", "프로비저닝 에이전트"),
+          value: String(fields["prov-bootstrap-harness"]?.value || selectedHarness || "").trim() || t("setup.wizard.missingRequired", "필수 입력 필요"),
+          missing: !String(fields["prov-bootstrap-harness"]?.value || selectedHarness || "").trim(),
+        }, {
           stepId: "node",
           label: t("setup.wizard.step.node", "노드 기본"),
           value: `${plan.deployment_tier || "hybrid-zones"}${plan.admin_username ? ` · ${plan.admin_username}` : ""}`,
@@ -4825,7 +5395,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const runProvisionGuideTour = async (scope = "all", targetStepId = "") => {
       if (tourRunning || typeof showGuideOverlay !== "function") return;
       const curStep = wizard.steps[wizard.index];
-      const items = buildProvisionGuideTourSteps(wizard.mode, scope, targetStepId || curStep?.id);
+      const items = buildProvisionGuideTourSteps(wizard.mode, scope, targetStepId || curStep?.id, toggles);
       if (!items.length) return;
       tourRunning = true;
       try {
@@ -4860,98 +5430,29 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         if (draft.workspace.name) fields["prov-ws-name"].value = draft.workspace.name;
       }
       if (Array.isArray(draft.repos) && draft.repos[0]) {
+        toggleControls.enableRepo?.applyToggle(true);
         fields["prov-repo-id"].value = draft.repos[0].id || "";
         fields["prov-repo-path"].value = draft.repos[0].path || "";
       }
       if (Array.isArray(draft.integrations) && draft.integrations[0]) {
+        toggleControls.enableConnector?.applyToggle(true);
         fields["prov-conn-name"].value = draft.integrations[0].name || "";
         fields["prov-conn-repo"].value = draft.integrations[0].repo || "";
         fields["prov-conn-auth"].value = draft.integrations[0].auth_env || "GITHUB_TOKEN";
       }
       if (Array.isArray(draft.seats) && draft.seats[0]) {
+        toggleControls.enableSeat?.applyToggle(true);
         fields["prov-seat-id"].value = draft.seats[0].seat_id || "";
         if (draft.seats[0].delegate) fields["prov-seat-delegate"].value = draft.seats[0].delegate;
         fields["prov-seat-resp"].value = draft.seats[0].responsibility || "";
         fields["prov-seat-inst"].value = draft.seats[0].instructions || "";
       }
-      if (Array.isArray(draft.stages)) {
+      if (Array.isArray(draft.stages) && draft.stages.length > 0) {
+        toggleControls.enableStages?.applyToggle(true);
         if (draft.stages[0]) fields["prov-stage-staging"].value = draft.stages[0].project_id || "";
         if (draft.stages[1]) fields["prov-stage-prod"].value = draft.stages[1].project_id || "";
       }
       if (wizard.steps[wizard.index]?.id === "review") renderReviewSummary();
-    };
-
-    const collectPlan = (dryRun) => {
-      const wsId = String(fields["prov-ws-id"]?.value || "").trim();
-      const wsName = String(fields["prov-ws-name"]?.value || "").trim() || wsId;
-      const repoId = String(fields["prov-repo-id"]?.value || "").trim();
-      const repoPath = String(fields["prov-repo-path"]?.value || "").trim();
-      const connName = String(fields["prov-conn-name"]?.value || "").trim();
-      const connRepo = String(fields["prov-conn-repo"]?.value || "").trim();
-      const connAuth = String(fields["prov-conn-auth"]?.value || "").trim();
-      const epName = String(fields["prov-ep-name"]?.value || "").trim();
-      const epUrl = String(fields["prov-ep-url"]?.value || "").trim();
-      const vName = String(fields["prov-vault-name"]?.value || "").trim();
-      const vPath = String(fields["prov-vault-path"]?.value || "").trim();
-      const seatId = String(fields["prov-seat-id"]?.value || "").trim();
-      const seatDel = String(fields["prov-seat-delegate"]?.value || "").trim() || selectedHarness || "codex";
-      const stgStaging = String(fields["prov-stage-staging"]?.value || "").trim();
-      const stgProd = String(fields["prov-stage-prod"]?.value || "").trim();
-
-      return {
-        dry_run: Boolean(dryRun),
-        deployment_tier: isInitial ? (String(fields["prov-tier"]?.value || "").trim() || "hybrid-zones") : "",
-        admin_username: isInitial ? String(fields["prov-admin-user"]?.value || "").trim() : "",
-        admin_password: isInitial ? String(fields["prov-admin-pass"]?.value || "") : "",
-        workspace: {workspace_id: wsId, name: wsName},
-        repos: repoId && repoPath ? [{id: repoId, path: repoPath}] : [],
-        integrations: connName && connRepo ? [{
-          name: connName,
-          provider: "github",
-          zone: "secure",
-          repo: connRepo,
-          auth_env: connAuth,
-          sync_mode: "envelope_only",
-          allow_outbound_push: true,
-          auto_pr: true,
-        }] : [],
-        endpoints: epName && epUrl ? [{
-          name: epName,
-          zone: "secure",
-          base_url: epUrl,
-          approved_for_secure: true,
-        }] : [],
-        vaults: vName && vPath ? [{name: vName, zone: "secure", path: vPath}] : [],
-        seats: seatId ? [{
-          seat_id: seatId,
-          archetype_id: "code-readwrite",
-          zone: "secure",
-          delegate: seatDel,
-          repo_id: repoId,
-          allowed_namespaces: ["services/**"],
-          responsibility: String(fields["prov-seat-resp"]?.value || "").trim(),
-          instructions: String(fields["prov-seat-inst"]?.value || "").trim(),
-        }] : [],
-        stages: [
-          ...(stgStaging ? [{
-            project_id: stgStaging,
-            name: stgStaging,
-            target_repo_id: repoId,
-            default_branch: "main",
-            default_environment: "staging",
-            ci_connector: connName,
-          }] : []),
-          ...(stgProd ? [{
-            project_id: stgProd,
-            name: stgProd,
-            target_repo_id: repoId,
-            default_branch: "main",
-            default_environment: "production",
-            ci_connector: connName,
-            upstream_targets: stgStaging ? [stgStaging] : [],
-          }] : []),
-        ],
-      };
     };
 
     const renderChecks = (checks) => {
@@ -4989,6 +5490,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           saveWorkspaceID(workspaceID);
         }
         if (typeof hideGuideOverlay === "function") hideGuideOverlay();
+        deactivateSetupDockBridge();
         showToast(t("setup.appliedToast", "워크스페이스 프로비저닝을 완료했습니다 ({id}).", {id: res.workspace_id || ""}));
         overlay.remove();
         if (typeof opts.onComplete === "function") {
@@ -5009,51 +5511,37 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     dryBtn.onclick = () => submitPlan(true);
     applyBtn.onclick = () => submitPlan(false);
 
-    chatForm.onsubmit = async (e) => {
-      e.preventDefault();
-      const text = String(chatInput.value || "").trim();
-      if (!text) return;
-      appendChat("user", text);
-      chatInput.value = "";
-      try {
-        const res = await setupFetch("/api/setup/chat", {
-          method: "POST",
-          headers: {"Content-Type": "application/json"},
-          body: JSON.stringify({mode: isInitial ? "initial" : "workspace", message: text, harness: selectedHarness}),
-        });
-        if (res.reply) appendChat("assistant", res.reply);
-        if (res.proposed_draft) applyDraftToForm(res.proposed_draft);
-      } catch (err) {
-        appendChat("assistant", err?.message || String(err));
-      }
-    };
-
     const loadDiscovery = async () => {
       try {
         const disc = await setupFetch("/api/setup/discover");
         selectedHarness = disc.recommended_harness || "";
+        if (selectedHarness && fields["prov-bootstrap-harness"] && !fields["prov-bootstrap-harness"].value) {
+          fields["prov-bootstrap-harness"].value = selectedHarness;
+        }
         if (selectedHarness && fields["prov-seat-delegate"]) {
           fields["prov-seat-delegate"].value = selectedHarness;
         }
-        harnessBadges.replaceChildren();
-        for (const h of disc.harnesses || []) {
-          const badge = document.createElement("span");
-          badge.className = `provision-harness-badge ${h.installed ? "is-installed" : ""}`;
-          badge.textContent = `${h.installed ? "✓" : "○"} ${h.name}`;
-          harnessBadges.append(badge);
-        }
-        if (chatLog.childElementCount === 0) {
-          appendChat(
-            "assistant",
-            isInitial
-              ? t("setup.chatWelcomeInitial", "안녕하세요! NERV 첫 프로비저닝을 도와드릴게요. 연결할 로컬 Git 저장소 경로(예: ~/IdeaProjects/my-app)를 알려주시면 구조를 분석해 좌측 단계별 구성 초안을 자동으로 채워드립니다.")
-              : t("setup.chatWelcomeWorkspace", "새 워크스페이스에 연결할 로컬 Git 저장소 경로를 입력해 주시면 커넥터·에이전트·스테이지 초안을 바로 채워드립니다.")
-          );
+        if (harnessBadges) {
+          harnessBadges.replaceChildren();
+          for (const h of disc.harnesses || []) {
+            const badge = document.createElement("button");
+            badge.type = "button";
+            badge.className = `provision-harness-badge ${h.installed ? "is-installed" : ""}`;
+            badge.textContent = `${h.installed ? "✓" : "○"} ${h.name}`;
+            badge.onclick = () => {
+              selectedHarness = h.name;
+              if (fields["prov-bootstrap-harness"]) {
+                fields["prov-bootstrap-harness"].value = h.name;
+                clearFieldError("prov-bootstrap-harness");
+              }
+              if (fields["prov-seat-delegate"]) fields["prov-seat-delegate"].value = h.name;
+            };
+            harnessBadges.append(badge);
+          }
         }
       } catch { /* ignore discovery error on unauthenticated state */ }
     };
 
-    syncAssistantPane();
     syncWizardView();
     document.body.append(overlay);
     if (!isInitial || activeSetupToken) {
@@ -8823,7 +9311,36 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     }
   }
 
+  let dockBoundOnce = false;
+  function ensureDockBound() {
+    if (dockBoundOnce) return;
+    dockBoundOnce = true;
+    setupAgentDock();
+  }
+  function syncSetupDockDisplay(bridge) {
+    if (!bridge || !bridge.active) return;
+    const dockEl = $("agent-dock");
+    if (dockEl) dockEl.hidden = false;
+    const seatSel = $("dock-seat");
+    if (seatSel) {
+      seatSel.replaceChildren(makeDockMdSelectOption(bridge.seatId, bridge.seatLabel, true));
+      syncDockMdSelectValue(seatSel, bridge.seatId);
+    }
+    dockSeatId = bridge.seatId;
+    const thread = getDockMessages(bridge.seatId);
+    if (thread.length === 0) {
+      thread.push({
+        role: "assistant",
+        seatLabel: bridge.seatLabel,
+        text: t("setup.chatWelcomeInitial", "안녕하세요! NERV 첫 프로비저닝을 도와드릴게요. 연결할 로컬 Git 저장소 경로(예: ~/IdeaProjects/my-app)를 알려주시면 구조를 분석해 단계별 구성 초안을 자동으로 채워드립니다."),
+      });
+    }
+    renderDockMessages();
+    setDockDrawerOpen(true);
+  }
+
   function setupAgentDock() {
+    dockBoundOnce = true;
     const toggle = $("dock-toggle");
     const collapse = $("dock-collapse");
     const posBtn = $("dock-position");
@@ -9036,6 +9553,32 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         if (!input || dockSteerSubmission || sendBtn.disabled) return;
         const question = input.value.trim();
         if (!question) { input.focus(); return; }
+        if (setupDockBridge && setupDockBridge.active) {
+          const bridge = setupDockBridge;
+          input.value = "";
+          autoSizeInput();
+          setDockDrawerOpen(true);
+          const thread = getDockMessages(bridge.seatId);
+          const reqId = `setup_${Date.now()}`;
+          const userMsg = {role: "user", requestId: reqId, text: question, contextLabel: bridge.seatLabel};
+          thread.push(userMsg);
+          appendDockMessage(bridge.seatId, userMsg);
+          const pendingMsg = {role: "assistant", requestId: reqId, seatLabel: bridge.seatLabel, text: t("setup.dock.thinking", "프로비저닝 초안을 분석하는 중…"), pending: true};
+          thread.push(pendingMsg);
+          appendDockMessage(bridge.seatId, pendingMsg);
+          try {
+            const reply = await bridge.send(question);
+            pendingMsg.pending = false;
+            pendingMsg.text = reply;
+            replaceDockMessage(bridge.seatId, pendingMsg);
+          } catch (err) {
+            pendingMsg.pending = false;
+            pendingMsg.error = true;
+            pendingMsg.text = err?.message || String(err);
+            replaceDockMessage(bridge.seatId, pendingMsg);
+          }
+          return;
+        }
         if (!dockSeatId) {
           showToast("대화할 에이전트를 먼저 선택해 주세요.");
           return;

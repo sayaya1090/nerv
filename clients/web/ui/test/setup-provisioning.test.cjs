@@ -84,17 +84,17 @@ test('CASE-NERV-321: shell-ui KO/EN i18n keys for setup provisioning are symmetr
   }
 });
 
-test('CASE-NERV-330: wizard step models separate initial (7 steps) vs workspace (6 steps) and support next/prev/skip/goto', () => {
+test('CASE-NERV-330: wizard step models separate initial (8 steps incl. agent) vs workspace (6 steps) and support next/prev/skip/goto', () => {
   const src = read('shell-ui/src/main/webapp/js/25-setup-provisioning.js');
-  const m = src.match(/const PROVISION_GUIDE_SECTIONS = \[[\s\S]*?function buildProvisionGuideTourSteps\(mode, scope, currentStepId\) \{[\s\S]*?\n  \}/);
+  const m = src.match(/const PROVISION_GUIDE_SECTIONS = \[[\s\S]*?function buildProvisionGuideTourSteps\(mode, scope, currentStepId, toggles = \{\}\) \{[\s\S]*?\n  \}/);
   assert.ok(m, 'wizard state helpers and buildProvisionGuideTourSteps must exist');
 
   const ctx = vm.createContext({});
-  vm.runInContext(`${m[0]}\n__api = { getProvisionSteps, createProvisionWizardState, stepProvisionWizard, buildProvisionGuideTourSteps };`, ctx);
-  const { getProvisionSteps, createProvisionWizardState, stepProvisionWizard, buildProvisionGuideTourSteps } = ctx.__api;
+  vm.runInContext(`${m[0]}\n__api = { getProvisionSteps, createProvisionWizardState, stepProvisionWizard, validateProvisionStep, buildProvisionGuideTourSteps };`, ctx);
+  const { getProvisionSteps, createProvisionWizardState, stepProvisionWizard, validateProvisionStep, buildProvisionGuideTourSteps } = ctx.__api;
 
   const initSteps = Array.from(getProvisionSteps('initial'), s => s.id);
-  assert.deepEqual(initSteps, ['node', 'repo', 'connector', 'endpoint', 'seats', 'stages', 'review']);
+  assert.deepEqual(initSteps, ['agent', 'node', 'repo', 'connector', 'endpoint', 'seats', 'stages', 'review']);
 
   const wsSteps = Array.from(getProvisionSteps('workspace'), s => s.id);
   assert.deepEqual(wsSteps, ['repo', 'connector', 'endpoint', 'seats', 'stages', 'review']);
@@ -111,23 +111,55 @@ test('CASE-NERV-330: wizard step models separate initial (7 steps) vs workspace 
   stepProvisionWizard(st, 'goto', 'review');
   assert.equal(st.steps[st.index].id, 'review');
 
-  const singleStepTour = buildProvisionGuideTourSteps('initial', 'step', 'repo');
+  const singleStepTour = buildProvisionGuideTourSteps('initial', 'step', 'repo', { enableRepo: true });
   assert.ok(singleStepTour.length >= 2 && singleStepTour.every(t => t.stepId === 'repo'), 'step tour must target only that step');
 
-  const fullTour = buildProvisionGuideTourSteps('initial', 'all', 'node');
+  const fullTour = buildProvisionGuideTourSteps('initial', 'all', 'agent', { enableRepo: true });
   assert.ok(fullTour.length >= 10, 'full initial tour must span across all wizard steps');
   assert.ok(fullTour.some(t => t.stepId === 'review'), 'full tour must include final review step');
+
+  // CASE-NERV-333: validateProvisionStep blocks missing required fields and respects opt-in toggles.
+  assert.equal(validateProvisionStep('agent', {}, {}, true).valid, false, 'agent step requires bootstrap harness');
+  assert.equal(validateProvisionStep('agent', { 'prov-bootstrap-harness': 'codex' }, {}, true).valid, true);
+
+  assert.equal(validateProvisionStep('node', { 'prov-tier': 'hybrid-zones' }, { enableAdmin: false }, true).valid, true);
+  assert.equal(validateProvisionStep('node', { 'prov-tier': 'hybrid-zones', 'prov-admin-user': 'admin', 'prov-admin-pass': '1234' }, { enableAdmin: true }, true).valid, false, 'short password must be blocked when enableAdmin is ON');
+  assert.equal(validateProvisionStep('node', { 'prov-tier': 'hybrid-zones', 'prov-admin-user': 'admin', 'prov-admin-pass': '12345678' }, { enableAdmin: true }, true).valid, true);
+
+  assert.equal(validateProvisionStep('repo', {}, { enableRepo: false }, false).valid, false, 'workspace_id is always required');
+  assert.equal(validateProvisionStep('repo', { 'prov-ws-id': 'Bad Space' }, { enableRepo: false }, false).valid, false, 'invalid workspace_id format must be blocked');
+  assert.equal(validateProvisionStep('repo', { 'prov-ws-id': 'my-ws' }, { enableRepo: true }, false).valid, false, 'repo fields required when enableRepo is ON');
+  assert.equal(validateProvisionStep('repo', { 'prov-ws-id': 'my-ws', 'prov-repo-id': 'app', 'prov-repo-path': '/tmp/app' }, { enableRepo: true }, false).valid, true);
+
+  assert.equal(validateProvisionStep('connector', {}, { enableConnector: false }, false).valid, true, 'connector OFF passes with empty fields');
+  assert.equal(validateProvisionStep('connector', { 'prov-conn-name': 'gh' }, { enableConnector: true }, false).valid, false, 'connector ON requires both name and repo');
+  assert.equal(validateProvisionStep('connector', { 'prov-conn-name': 'gh', 'prov-conn-repo': 'org/app' }, { enableConnector: true }, false).valid, true);
 });
 
-test('CASE-NERV-330: ? help buttons trigger NERV UI Guide showGuideOverlay above provision-overlay z-index', () => {
+test('CASE-NERV-333: dynamic step numbering, unified Agent Dock (no duplicate chat), clean guide buttons, and z-index layering', () => {
+  const ko = JSON.parse(read('shell-ui/src/main/i18n/language.ko.json'));
+  const en = JSON.parse(read('shell-ui/src/main/i18n/language.en.json'));
+  for (const id of ['agent', 'node', 'repo', 'connector', 'endpoint', 'seats', 'stages']) {
+    const key = `setup.sec.${id}.title`;
+    assert.doesNotMatch(ko[key], /^\d+\.\s/, `${key} (ko) must not hardcode a leading step number`);
+    assert.doesNotMatch(en[key], /^\d+\.\s/, `${key} (en) must not hardcode a leading step number`);
+  }
+
   const js = read('shell-ui/src/main/webapp/js/25-setup-provisioning.js');
-  assert.match(js, /allHelpBtn\.onclick\s*=\s*\(\)\s*=>\s*runProvisionGuideTour\("all"/, 'top ? button must launch NERV UI Guide tour');
+  assert.match(js, /h\.textContent\s*=\s*`\$\{stepIndex \+ 1\}\.\s*\$\{t\(stepMeta\.titleKey/, 'step cards must render dynamic 1-based numbering');
+  assert.doesNotMatch(js, /provision-chat-pane/, 'duplicate inline chat pane must be removed in favor of existing #agent-dock');
+  assert.doesNotMatch(js, /provision-step-tour-link/, 'duplicate banner tour button must be removed');
+  assert.doesNotMatch(js, /allHelpBtn\.textContent\s*=\s*"\?\s*"/, 'top full-help button must not have redundant ? prefix');
+  assert.match(js, /allHelpBtn\.onclick\s*=\s*\(\)\s*=>\s*runProvisionGuideTour\("all"/, 'top button must launch full NERV UI Guide tour');
   assert.match(js, /helpBtn\.onclick\s*=\s*\(\)\s*=>\s*runProvisionGuideTour\("step",\s*stepMeta\.id\)/, 'step ? button must launch step NERV UI Guide tour');
   assert.match(js, /await showGuideOverlay\(el,\s*\{[\s\S]*?style:\s*"spotlight"/, 'runProvisionGuideTour must invoke showGuideOverlay spotlight');
+  assert.match(js, /setupDockBridge\s*=\s*\{/, 'initial setup must bridge into existing #agent-dock');
 
   const dockCss = read('shell-ui/src/main/webapp/css/40-agent-dock.css');
   const provCss = read('shell-ui/src/main/webapp/css/55-setup-provisioning.css');
+  const dockZ = Number((dockCss.match(/\.agent-dock\s*\{[^}]*z-index:\s*(\d+)/s) || [])[1] || 0);
   const guideZ = Number((dockCss.match(/\.guide-overlay-root\s*\{[^}]*z-index:\s*(\d+)/s) || [])[1] || 0);
   const provZ = Number((provCss.match(/\.provision-overlay\s*\{[^}]*z-index:\s*(\d+)/s) || [])[1] || 0);
-  assert.ok(guideZ > provZ, `guide-overlay-root z-index (${guideZ}) must be greater than provision-overlay z-index (${provZ})`);
+  assert.ok(provZ < dockZ, `provision-overlay z-index (${provZ}) must sit below .agent-dock z-index (${dockZ}) so live dock stays accessible`);
+  assert.ok(guideZ > dockZ && guideZ > provZ, `guide-overlay-root z-index (${guideZ}) must be above both dock (${dockZ}) and provision-overlay (${provZ})`);
 });

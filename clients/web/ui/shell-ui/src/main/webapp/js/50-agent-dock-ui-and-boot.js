@@ -787,7 +787,36 @@
     }
   }
 
+  let dockBoundOnce = false;
+  function ensureDockBound() {
+    if (dockBoundOnce) return;
+    dockBoundOnce = true;
+    setupAgentDock();
+  }
+  function syncSetupDockDisplay(bridge) {
+    if (!bridge || !bridge.active) return;
+    const dockEl = $("agent-dock");
+    if (dockEl) dockEl.hidden = false;
+    const seatSel = $("dock-seat");
+    if (seatSel) {
+      seatSel.replaceChildren(makeDockMdSelectOption(bridge.seatId, bridge.seatLabel, true));
+      syncDockMdSelectValue(seatSel, bridge.seatId);
+    }
+    dockSeatId = bridge.seatId;
+    const thread = getDockMessages(bridge.seatId);
+    if (thread.length === 0) {
+      thread.push({
+        role: "assistant",
+        seatLabel: bridge.seatLabel,
+        text: t("setup.chatWelcomeInitial", "안녕하세요! NERV 첫 프로비저닝을 도와드릴게요. 연결할 로컬 Git 저장소 경로(예: ~/IdeaProjects/my-app)를 알려주시면 구조를 분석해 단계별 구성 초안을 자동으로 채워드립니다."),
+      });
+    }
+    renderDockMessages();
+    setDockDrawerOpen(true);
+  }
+
   function setupAgentDock() {
+    dockBoundOnce = true;
     const toggle = $("dock-toggle");
     const collapse = $("dock-collapse");
     const posBtn = $("dock-position");
@@ -1000,6 +1029,32 @@
         if (!input || dockSteerSubmission || sendBtn.disabled) return;
         const question = input.value.trim();
         if (!question) { input.focus(); return; }
+        if (setupDockBridge && setupDockBridge.active) {
+          const bridge = setupDockBridge;
+          input.value = "";
+          autoSizeInput();
+          setDockDrawerOpen(true);
+          const thread = getDockMessages(bridge.seatId);
+          const reqId = `setup_${Date.now()}`;
+          const userMsg = {role: "user", requestId: reqId, text: question, contextLabel: bridge.seatLabel};
+          thread.push(userMsg);
+          appendDockMessage(bridge.seatId, userMsg);
+          const pendingMsg = {role: "assistant", requestId: reqId, seatLabel: bridge.seatLabel, text: t("setup.dock.thinking", "프로비저닝 초안을 분석하는 중…"), pending: true};
+          thread.push(pendingMsg);
+          appendDockMessage(bridge.seatId, pendingMsg);
+          try {
+            const reply = await bridge.send(question);
+            pendingMsg.pending = false;
+            pendingMsg.text = reply;
+            replaceDockMessage(bridge.seatId, pendingMsg);
+          } catch (err) {
+            pendingMsg.pending = false;
+            pendingMsg.error = true;
+            pendingMsg.text = err?.message || String(err);
+            replaceDockMessage(bridge.seatId, pendingMsg);
+          }
+          return;
+        }
         if (!dockSeatId) {
           showToast("대화할 에이전트를 먼저 선택해 주세요.");
           return;
