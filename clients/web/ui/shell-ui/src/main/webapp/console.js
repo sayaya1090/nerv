@@ -1748,7 +1748,19 @@
   async function resolveQuick(caseId,decisionId,option,snapshot,answer) {
     return resolveDirective(caseId,decisionId,option,snapshot,answer,"","","");
   }
-  async function resolveDirective(caseId,decisionId,option,snapshot,answer,seatId,sessionId,directive) {
+  async function resolveCaseProposal(caseId,decisionId,option,snapshot,overrideJson) {
+    let parsedOverride;
+    if (overrideJson && typeof overrideJson === "string") {
+      try {
+        const obj = JSON.parse(overrideJson);
+        if (obj && typeof obj === "object" && Object.keys(obj).length > 0) parsedOverride = obj;
+      } catch {}
+    } else if (overrideJson && typeof overrideJson === "object" && Object.keys(overrideJson).length > 0) {
+      parsedOverride = overrideJson;
+    }
+    return resolveDirective(caseId,decisionId,option,snapshot,"","","","",parsedOverride);
+  }
+  async function resolveDirective(caseId,decisionId,option,snapshot,answer,seatId,sessionId,directive,proposalOverride) {
     if (submitting || pending || (!manager && workspaceRole !== "admin") || zone!=="secure") return;
     const current=epoch, opt=String(option||"");
     const cleanSeat=String(seatId||"").trim();
@@ -1765,6 +1777,7 @@
           seat_id:cleanSeat||undefined,
           session_id:cleanSess||undefined,
           directive:cleanDir||undefined,
+          proposal_override:proposalOverride||undefined,
           snapshot_token:snapshot
         })});
       if (current===epoch) {
@@ -11623,7 +11636,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     getHazardBar: getScanline,
     setHazardBar: setScanline,
     syncPreferenceControls: () => { applyStaticLabels(); queueMicrotask(applyStaticLabels); },
-    resolve, resolveQuick, resolveDirective, prune, deployRelease, deployReleaseStage: deployRelease, mergeReleasePRs, resolveCaseConflict, rollbackRelease, archiveRelease, archiveReleasesBatch,
+    resolve, resolveQuick, resolveCaseProposal, resolveDirective, prune, deployRelease, deployReleaseStage: deployRelease, mergeReleasePRs, resolveCaseConflict, rollbackRelease, archiveRelease, archiveReleasesBatch,
     exportRetro, publishCaseReport, publishReleaseDoc,
     startReleaseTests:id=>postManagerAction("/api/releases/"+encodeURIComponent(id)+"/tests",{},{
       workspaceCreate:Boolean(workspaceID),

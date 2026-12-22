@@ -46,6 +46,7 @@ public final class Host {
     public static native void onEvidenceInvalidated(InvalidationCallback onInvalidated);
     public static native void resolve(String caseId, String decisionId, String option, String label, String snapshot, String evidenceToken);
     public static native void resolveQuick(String caseId, String decisionId, String option, String snapshot, String answer);
+    public static native void resolveCaseProposal(String caseId, String decisionId, String option, String snapshot, String overrideJson);
     public static native void resolveDirective(String caseId, String decisionId, String option, String snapshot, String answer, String seatId, String sessionId, String directive);
     public static native void prune(String seatId, String seatZone, String entryId, String label);
     public static native void deployRelease(String releaseId, String label);

@@ -275,7 +275,7 @@ func TestSurfaceRegistryCompletenessAndAuthInvariants(t *testing.T) {
 		"RequestDeployApproval": true, "RequestDeployApprovalWithCandidate": true, "RequestMilestoneWaive": true, "DeployRelease": true, "RollbackRelease": true,
 		"PullExternalConnector": true, "PushExternalGovernanceStatus": true, "HandleExternalWebhook": true, "HandleExternalCaseWebhook": true, "IngestExternalItems": true,
 		"TriggerDreamConsolidation": true, "RunDreamConsolidation": true, "TriageStaleArtifacts": true, "PropagateUpstreamArtifactSupersede": true,
-		"RequestDeclassification": true, "ResolveDecision": true, "ResolveDecisionVerified": true,
+		"RequestDeclassification": true, "ResolveDecision": true, "ResolveDecisionVerified": true, "ResolveDecisionVerifiedWithOverride": true,
 		"RequestPactRatification": true, "RatifyPact": true, "RatifyPactWithDecision": true,
 		"InvestigateCase": true, "ExecutePact": true,
 		"AttachVaultDoc": true, "AttachVaultDocCLI": true, "AttachConfluenceDoc": true,
