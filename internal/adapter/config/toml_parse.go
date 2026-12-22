@@ -79,6 +79,11 @@ func (p *tomlParser) enterTable(sec string, lineNo int) error {
 		p.section = "org_optimization"
 		return nil
 	}
+	if sec == "setup" {
+		p.kind = "setup"
+		p.section = "setup"
+		return nil
+	}
 	if epRest, ok := strings.CutPrefix(sec, "endpoints."); ok && strings.TrimSpace(epRest) != "" {
 		return p.enterEndpointTable(sec, epRest, lineNo)
 	}
@@ -291,6 +296,8 @@ func (p *tomlParser) applyKeyValue(line string, lineNo int) error {
 		return p.applySchedulerField(key, val, lineNo)
 	case "org_optimization":
 		return p.applyOrgOptimizationField(key, val, lineNo)
+	case "setup":
+		return p.applySetupField(key, val, lineNo)
 	case "integration_metric":
 		return p.applyIntegrationMetricField(key, val, lineNo)
 	case "endpoint_model":
@@ -628,6 +635,24 @@ func (p *tomlParser) applySchedulerField(key, val string, lineNo int) error {
 			p.cfg.Scheduler.DreamInterval = s
 		case "stale_interval":
 			p.cfg.Scheduler.StaleInterval = s
+		}
+	}
+	return nil
+}
+
+func (p *tomlParser) applySetupField(key, val string, lineNo int) error {
+	switch key {
+	case "provisioning_harness", "provisioning_model":
+		s, err := unquoteString(val)
+		if err != nil {
+			return fmt.Errorf("%s:%d: %w", p.path, lineNo, err)
+		}
+		s = strings.TrimSpace(s)
+		switch key {
+		case "provisioning_harness":
+			p.cfg.Setup.ProvisioningHarness = s
+		case "provisioning_model":
+			p.cfg.Setup.ProvisioningModel = s
 		}
 	}
 	return nil

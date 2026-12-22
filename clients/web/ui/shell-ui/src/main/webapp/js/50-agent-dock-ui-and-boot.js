@@ -808,7 +808,9 @@
       thread.push({
         role: "assistant",
         seatLabel: bridge.seatLabel,
-        text: t("setup.chatWelcomeInitial", "안녕하세요! NERV 첫 프로비저닝을 도와드릴게요. 연결할 로컬 Git 저장소 경로(예: ~/IdeaProjects/my-app)를 알려주시면 구조를 분석해 단계별 구성 초안을 자동으로 채워드립니다."),
+        text: bridge.mode === "workspace"
+          ? t("setup.chatWelcomeWorkspace", "새 워크스페이스에 연결할 로컬 Git 저장소 경로를 입력해 주시면 커넥터·에이전트·스테이지 초안을 바로 채워드립니다.")
+          : t("setup.chatWelcomeInitial", "안녕하세요! NERV 첫 프로비저닝을 도와드릴게요. 연결할 로컬 Git 저장소 경로(예: ~/IdeaProjects/my-app)를 알려주시면 구조를 분석해 단계별 구성 초안을 자동으로 채워드립니다."),
       });
     }
     renderDockMessages();

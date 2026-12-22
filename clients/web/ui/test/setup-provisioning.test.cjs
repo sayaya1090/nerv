@@ -310,3 +310,14 @@ test('CASE-NERV-341: md-outlined-text-field supporting-text wraps cleanly withou
     assert.doesNotMatch(v, /\(e\.g\./, `${k} (en) should move examples to placeholder instead of supporting-text`);
   }
 });
+
+test('CASE-NERV-353: provisioning wizard persists provisioning_harness and reuses saved agent on /workspaces/new', () => {
+  const provJs = read('shell-ui/src/main/webapp/js/25-setup-provisioning.js');
+  assert.match(provJs, /provisioning_harness:\s*String\(fields\["prov-bootstrap-harness"\]\?\.value \|\| selectedHarness \|\| ""\)\.trim\(\)/, 'collectPlan must submit provisioning_harness for persistence');
+  assert.match(provJs, /disc\?\.provisioning_agent\?\.provisioning_harness/, 'loadDiscovery must read persisted provisioning_agent from /api/setup/discover');
+  assert.match(provJs, /activateSetupDockBridge\("workspace"\)/, '/workspaces/new must reuse persisted provisioning agent in #agent-dock');
+  assert.match(provJs, /refreshDockSeats\(\{incremental:\s*true\}\)/, 'deactivateSetupDockBridge must restore normal console dock seats');
+
+  const dockJs = read('shell-ui/src/main/webapp/js/50-agent-dock-ui-and-boot.js');
+  assert.match(dockJs, /bridge\.mode === "workspace"/, 'syncSetupDockDisplay must tailor welcome text for workspace provisioning reuse');
+});

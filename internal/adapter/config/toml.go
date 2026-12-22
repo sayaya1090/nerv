@@ -113,6 +113,13 @@ type OrgOptimizationProfile struct {
 	DeferCooldownSet  bool `json:"-"`
 }
 
+// SetupProfile persists operator-chosen provisioning agent settings (`[setup]` in nerv.toml)
+// so subsequent workspace provisioning flows (/workspaces/new) reuse the same agent seamlessly.
+type SetupProfile struct {
+	ProvisioningHarness string `json:"provisioning_harness,omitempty"`
+	ProvisioningModel   string `json:"provisioning_model,omitempty"`
+}
+
 // Config holds operator-authorized deployment tier, endpoint profiles, repository roots, delegate overrides,
 // external tracker/CI/runbook/GitOps/canary connectors, local Markdown vaults, and background scheduler settings loaded from nerv.toml.
 type Config struct {
@@ -128,6 +135,7 @@ type Config struct {
 	Vaults               map[string]VaultProfile
 	Scheduler            SchedulerProfile
 	OrgOptimization      OrgOptimizationProfile
+	Setup                SetupProfile
 }
 
 // Load parses a minimal TOML configuration defining [endpoints.<name>], [repos.<id>], [delegates.<name>],
@@ -670,6 +678,16 @@ func FormatTOML(c *Config) string {
 		}
 		if c.Scheduler.AutoProposeCases {
 			b.WriteString("auto_propose_cases = true\n")
+		}
+		b.WriteString("\n")
+	}
+	if strings.TrimSpace(c.Setup.ProvisioningHarness) != "" || strings.TrimSpace(c.Setup.ProvisioningModel) != "" {
+		b.WriteString("[setup]\n")
+		if strings.TrimSpace(c.Setup.ProvisioningHarness) != "" {
+			fmt.Fprintf(&b, "provisioning_harness = %s\n", strconv.Quote(strings.TrimSpace(c.Setup.ProvisioningHarness)))
+		}
+		if strings.TrimSpace(c.Setup.ProvisioningModel) != "" {
+			fmt.Fprintf(&b, "provisioning_model = %s\n", strconv.Quote(strings.TrimSpace(c.Setup.ProvisioningModel)))
 		}
 		b.WriteString("\n")
 	}

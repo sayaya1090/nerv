@@ -248,6 +248,7 @@ func (s *Server) handleSaveSettings(w http.ResponseWriter, r *http.Request) {
 		for z, jp := range existing.Judges {
 			nextCfg.Judges[z] = jp
 		}
+		nextCfg.Setup = existing.Setup
 	}
 	if req.Repos != nil {
 		for _, rp := range req.Repos {

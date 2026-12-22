@@ -1040,6 +1040,7 @@
       return false;
     }
     if (existing && existing.dataset.mode === "workspace") {
+      if (typeof deactivateSetupDockBridge === "function") deactivateSetupDockBridge();
       existing.remove();
     }
     return false;

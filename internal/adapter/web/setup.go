@@ -212,6 +212,21 @@ func discoverHostEnvironment() (harnesses []discoveredHarness, recommended strin
 	return harnesses, recommended, tools
 }
 
+func (s *Server) savedProvisioningAgent() config.SetupProfile {
+	cfgPath := s.effectiveConfigPath()
+	if strings.TrimSpace(cfgPath) == "" {
+		return config.SetupProfile{}
+	}
+	cfg, err := config.Load(cfgPath)
+	if err != nil || cfg == nil {
+		return config.SetupProfile{}
+	}
+	return config.SetupProfile{
+		ProvisioningHarness: strings.TrimSpace(cfg.Setup.ProvisioningHarness),
+		ProvisioningModel:   strings.TrimSpace(cfg.Setup.ProvisioningModel),
+	}
+}
+
 func (s *Server) handleSetupDiscover(w http.ResponseWriter, r *http.Request) {
 	isInitial, ok := s.authorizeSetupOrManager(r)
 	if !ok {
@@ -219,6 +234,10 @@ func (s *Server) handleSetupDiscover(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	harnesses, recommended, tools := discoverHostEnvironment()
+	savedAgent := s.savedProvisioningAgent()
+	if savedAgent.ProvisioningHarness != "" {
+		recommended = savedAgent.ProvisioningHarness
+	}
 	mode := "workspace"
 	if isInitial {
 		mode = "initial"
@@ -249,6 +268,7 @@ func (s *Server) handleSetupDiscover(w http.ResponseWriter, r *http.Request) {
 		"mode":                mode,
 		"harnesses":           harnesses,
 		"recommended_harness": recommended,
+		"provisioning_agent":  savedAgent,
 		"tools":               tools,
 		"existing_repos":      existingRepos,
 		"existing_connectors": existingConns,
@@ -501,45 +521,79 @@ func (s *Server) handleSetupChat(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	savedAgent := s.savedProvisioningAgent()
+	harness := strings.TrimSpace(req.Harness)
+	if harness == "" {
+		harness = savedAgent.ProvisioningHarness
+	}
+	if harness == "" {
+		_, recommended, _ := discoverHostEnvironment()
+		harness = recommended
+	}
+	model := savedAgent.ProvisioningModel
+
 	var analysis *setupRepoAnalysis
 	var proposed *provisionPlanRequest
 	if m := pathExtractRe.FindStringSubmatch(msg); len(m) == 2 {
-		if res, err := analyzeLocalRepoForSetup(m[1], req.Harness); err == nil {
+		if res, err := analyzeLocalRepoForSetup(m[1], harness); err == nil {
 			analysis = &res
 			p := res.SuggestedDraft
 			proposed = &p
 		}
 	}
 
-	// Optional read-only temporary bootstrap agent consult when a local harness is installed and no explicit skip.
+	// Provisioning agent consult (bootstrap-architect) runs with OS sandbox disabled so it can
+	// freely inspect host repositories, git remotes, Obsidian vaults, and local CLI tools, while
+	// remaining strictly bounded to read/discovery + UI draft proposals (never mutating nerv.toml).
 	var reply string
-	harness := strings.TrimSpace(req.Harness)
-	if harness != "" && analysis != nil {
+	if harness != "" {
 		if _, lookErr := exec.LookPath(harness); lookErr == nil && os.Getenv("NERV_SETUP_SKIP_AGENT_EXEC") != "1" {
-			del := delegate.NewCLIDelegate(delegate.Config{
-				Harness:   harness,
-				Zone:      zone.Secure,
-				StateRoot: s.setupStateDir,
-			})
-			cctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
-			roleGuidance := "간결하게 워크스페이스 구성 초안의 핵심 변경점만 안내하세요."
-			if mode == "initial" {
-				roleGuidance = "NERV를 처음 사용하는 운영자에게 이 설정으로 무엇을 할 수 있는지(이슈 동기화, 에이전트 케이스 실행, 자동 PR, 릴리즈 게이트)와 우측 초안에서 무엇을 확인해야 하는지 친절하게 설명하세요."
+			workdir := ""
+			if analysis != nil {
+				workdir = analysis.Path
+			} else if h, hErr := os.UserHomeDir(); hErr == nil && h != "" {
+				workdir = h
+			} else if wd, wdErr := os.Getwd(); wdErr == nil && wd != "" {
+				workdir = wd
+			} else {
+				workdir = s.setupStateDir
 			}
-			prompt := fmt.Sprintf(
-				"당신은 NERV 읽기 전용 임시 프로비저닝 가이드(bootstrap-architect)입니다. 절대로 파일을 수정하지 마세요.\n%s\n\n사용자 메시지: %s\n분석된 저장소: %s (스택: %s, GitHub: %s, 워크플로: %s)",
-				roleGuidance, msg, analysis.Path, strings.Join(analysis.Stacks, ", "), analysis.GitHubRepo, strings.Join(analysis.Workflows, ", "),
-			)
-			if out, cErr := del.Consult(cctx, port.ConsultRequest{
-				RunID:                       "setup-chat-" + fmt.Sprintf("%d", time.Now().UnixNano()),
-				Workdir:                     analysis.Path,
-				Zone:                        zone.Secure,
-				Prompt:                      prompt,
-				SkipTreeHashWhenOSSandboxed: true,
-			}); cErr == nil && strings.TrimSpace(out.Text) != "" {
-				reply = strings.TrimSpace(out.Text)
+			if workdir != "" {
+				del := delegate.NewCLIDelegate(delegate.Config{
+					Harness:          harness,
+					Model:            model,
+					Zone:             zone.Secure,
+					StateRoot:        s.setupStateDir,
+					DisableOSSandbox: true,
+				})
+				cctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
+				roleGuidance := "간결하게 워크스페이스 구성 초안의 핵심 변경점과 필요한 설정을 안내하세요."
+				if mode == "initial" {
+					roleGuidance = "NERV를 처음 사용하는 운영자에게 이 설정으로 무엇을 할 수 있는지(이슈 동기화, 에이전트 케이스 실행, 자동 PR, 릴리즈 게이트)와 우측 초안에서 무엇을 확인해야 하는지 친절하게 설명하세요."
+				}
+				contextInfo := "지정된 저장소 경로 없음 (필요 시 호스트 홈 디렉터리나 프로젝트 폴더를 읽기 전용으로 탐색해 안내할 수 있습니다)"
+				if analysis != nil {
+					contextInfo = fmt.Sprintf("분석된 저장소: %s (스택: %s, GitHub: %s, 워크플로: %s)", analysis.Path, strings.Join(analysis.Stacks, ", "), analysis.GitHubRepo, strings.Join(analysis.Workflows, ", "))
+				}
+				prompt := fmt.Sprintf(
+					"당신은 NERV 프로비저닝 가이드(bootstrap-architect)입니다.\n"+
+						"[보안 경계] 호스트 탐색과 구성 초안 제안·안내까지만 수행하세요. 절대로 호스트 파일이나 nerv.toml을 직접 수정하지 마세요. 비밀 토큰 원문을 요청하거나 출력하지 말고 서버 환경변수 이름(예: GITHUB_TOKEN)만 안내하세요. 실제 반영은 운영자가 UI에서 사전 검증(Dry-Run) 후 [적용] 버튼을 직접 클릭해야 확정됩니다.\n"+
+						"%s\n\n사용자 메시지: %s\n%s",
+					roleGuidance, msg, contextInfo,
+				)
+				if out, cErr := del.Consult(cctx, port.ConsultRequest{
+					RunID:                       "setup-chat-" + fmt.Sprintf("%d", time.Now().UnixNano()),
+					Workdir:                     workdir,
+					Zone:                        zone.Secure,
+					Model:                       model,
+					Prompt:                      prompt,
+					SkipTreeHashWhenOSSandboxed: true,
+					DisableSandbox:              true,
+				}); cErr == nil && strings.TrimSpace(out.Text) != "" {
+					reply = strings.TrimSpace(out.Text)
+				}
+				cancel()
 			}
-			cancel()
 		}
 	}
 
@@ -588,6 +642,7 @@ func (s *Server) handleSetupChat(w http.ResponseWriter, r *http.Request) {
 
 	writeNoStoreJSON(w, http.StatusOK, map[string]any{
 		"mode":           mode,
+		"harness":        harness,
 		"reply":          reply,
 		"analysis":       analysis,
 		"proposed_draft": proposed,
@@ -632,19 +687,21 @@ type provisionMemberSpec struct {
 }
 
 type provisionPlanRequest struct {
-	DryRun         bool                        `json:"dry_run,omitempty"`
-	DeploymentTier string                      `json:"deployment_tier,omitempty"`
-	AdminUsername  string                      `json:"admin_username,omitempty"`
-	AdminPassword  string                      `json:"admin_password,omitempty"`
-	Workspace      provisionWorkspaceSpec      `json:"workspace"`
-	Repos          []webRepoProfile            `json:"repos,omitempty"`
-	Integrations   []config.IntegrationProfile `json:"integrations,omitempty"`
-	Endpoints      []zone.EndpointProfile      `json:"endpoints,omitempty"`
-	Vaults         []config.VaultProfile       `json:"vaults,omitempty"`
-	Seats          []provisionSeatSpec         `json:"seats,omitempty"`
-	ExistingSeats  []string                    `json:"existing_seats,omitempty"`
-	Stages         []provisionStageSpec        `json:"stages,omitempty"`
-	Members        []provisionMemberSpec       `json:"members,omitempty"`
+	DryRun              bool                        `json:"dry_run,omitempty"`
+	DeploymentTier      string                      `json:"deployment_tier,omitempty"`
+	ProvisioningHarness string                      `json:"provisioning_harness,omitempty"`
+	ProvisioningModel   string                      `json:"provisioning_model,omitempty"`
+	AdminUsername       string                      `json:"admin_username,omitempty"`
+	AdminPassword       string                      `json:"admin_password,omitempty"`
+	Workspace           provisionWorkspaceSpec      `json:"workspace"`
+	Repos               []webRepoProfile            `json:"repos,omitempty"`
+	Integrations        []config.IntegrationProfile `json:"integrations,omitempty"`
+	Endpoints           []zone.EndpointProfile      `json:"endpoints,omitempty"`
+	Vaults              []config.VaultProfile       `json:"vaults,omitempty"`
+	Seats               []provisionSeatSpec         `json:"seats,omitempty"`
+	ExistingSeats       []string                    `json:"existing_seats,omitempty"`
+	Stages              []provisionStageSpec        `json:"stages,omitempty"`
+	Members             []provisionMemberSpec       `json:"members,omitempty"`
 }
 
 func (s *Server) handleSetupApply(w http.ResponseWriter, r *http.Request) {
@@ -720,6 +777,8 @@ func (s *Server) executeProvisionPlan(w http.ResponseWriter, r *http.Request, pl
 			nextCfg.DeploymentTier = existing.DeploymentTier
 		}
 		nextCfg.Scheduler = existing.Scheduler
+		nextCfg.OrgOptimization = existing.OrgOptimization
+		nextCfg.Setup = existing.Setup
 		for k, v := range existing.Endpoints {
 			nextCfg.Endpoints[k] = v
 		}
@@ -893,6 +952,16 @@ func (s *Server) executeProvisionPlan(w http.ResponseWriter, r *http.Request, pl
 		if !slices.Contains(wsSeatIDs, sid) {
 			wsSeatIDs = append(wsSeatIDs, sid)
 		}
+	}
+
+	if h := strings.TrimSpace(plan.ProvisioningHarness); h != "" {
+		nextCfg.Setup.ProvisioningHarness = h
+	}
+	if m := strings.TrimSpace(plan.ProvisioningModel); m != "" {
+		nextCfg.Setup.ProvisioningModel = m
+	}
+	if isInitial && nextCfg.Setup.ProvisioningHarness == "" && len(seatsToCreate) > 0 {
+		nextCfg.Setup.ProvisioningHarness = strings.TrimSpace(seatsToCreate[0].Delegate)
 	}
 
 	nextCfg.Workspaces[wsID] = workspace.Workspace{
@@ -1108,16 +1177,17 @@ func (s *Server) executeProvisionPlan(w http.ResponseWriter, r *http.Request, pl
 	s.broadcastSSE(zone.Open)
 
 	resp := map[string]any{
-		"provisioned":    true,
-		"mode":           map[bool]string{true: "initial", false: "workspace"}[isInitial],
-		"workspace_id":   wsID,
-		"workspace_name": wsName,
-		"repos":          wsRepoIDs,
-		"connectors":     wsConnNames,
-		"seats":          wsSeatIDs,
-		"stages":         createdStageIDs,
-		"admin_created":  adminCreated,
-		"checks":         checks,
+		"provisioned":        true,
+		"mode":               map[bool]string{true: "initial", false: "workspace"}[isInitial],
+		"workspace_id":       wsID,
+		"workspace_name":     wsName,
+		"provisioning_agent": validatedCfg.Setup,
+		"repos":              wsRepoIDs,
+		"connectors":         wsConnNames,
+		"seats":              wsSeatIDs,
+		"stages":             createdStageIDs,
+		"admin_created":      adminCreated,
+		"checks":             checks,
 	}
 	if isInitial {
 		resp["session_token"] = s.secureToken
