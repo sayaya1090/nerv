@@ -103,43 +103,47 @@ public class Settings implements EntryPoint {
     }
 
     private void renderCategoryTabs() {
-        HTMLElement nav = add(root(), "nav", "");
+        HTMLElement nav = add(root(), "md-tabs", "");
         nav.id = "settings-category-tabs";
         nav.className = "settings-category-tabs";
-        nav.setAttribute("role", "tablist");
         nav.setAttribute("aria-label", Labels.t("settings.tabsAria", "설정 카테고리"));
-        HTMLElement chipSet = add(nav, "md-chip-set", "");
         String[][] tabs = new String[][]{
                 {"core", Labels.t("settings.tabCore", "노드 상태 · 핵심 정책")},
                 {"resources", Labels.t("settings.tabResources", "워크스페이스 · 운영 자원")},
                 {"cluster", Labels.t("settings.tabCluster", "클러스터 · 원격 협업")},
                 {"access", Labels.t("settings.tabAccess", "접근 제어 · 개인 환경")}
         };
-        for (String[] tab : tabs) {
-            final String tabId = tab[0];
-            HTMLElement chip = add(chipSet, "md-filter-chip", "");
-            chip.id = "settings-tab-" + tabId;
-            chip.setAttribute("role", "tab");
-            chip.setAttribute("data-tab", tabId);
-            chip.setAttribute("label", tab[1]);
-            setChipSelected(chip, tabId.equals(activeTab));
-            chip.addEventListener("click", evt -> {
-                activeTab = tabId;
-                saveSettingsTab(tabId);
-                applySettingsTabVisibility(tabId);
-            });
+        Icons.Icon[] icons = new Icons.Icon[]{
+                Icons.SHIELD_CHECK_SOLID,
+                Icons.FOLDER_OPEN,
+                Icons.SERVER,
+                Icons.KEY
+        };
+        int activeIdx = 0;
+        for (int i = 0; i < tabs.length; i++) {
+            final String tabId = tabs[i][0];
+            boolean isActive = tabId.equals(activeTab);
+            if (isActive) activeIdx = i;
+            HTMLElement tabEl = add(nav, "md-primary-tab", "");
+            tabEl.id = "settings-tab-" + tabId;
+            tabEl.setAttribute("inline-icon", "");
+            tabEl.setAttribute("data-tab", tabId);
+            if (isActive) tabEl.setAttribute("active", "");
+            Icons.slot(tabEl, "icon", icons[i]);
+            add(tabEl, "span", tabs[i][1]);
         }
-    }
-
-    private static void setChipSelected(HTMLElement chip, boolean selected) {
-        jsinterop.base.Js.asPropertyMap(chip).set("selected", selected);
-        if (selected) {
-            chip.setAttribute("selected", "");
-            chip.setAttribute("aria-selected", "true");
-        } else {
-            chip.removeAttribute("selected");
-            chip.setAttribute("aria-selected", "false");
-        }
+        jsinterop.base.Js.asPropertyMap(nav).set("activeTabIndex", activeIdx);
+        nav.addEventListener("change", evt -> {
+            Object activeObj = jsinterop.base.Js.asPropertyMap(nav).get("activeTab");
+            if (activeObj instanceof elemental2.dom.Element) {
+                String tabId = ((elemental2.dom.Element) activeObj).getAttribute("data-tab");
+                if (tabId != null && !tabId.isEmpty() && !tabId.equals(activeTab)) {
+                    activeTab = tabId;
+                    saveSettingsTab(tabId);
+                    applySettingsTabVisibility(tabId);
+                }
+            }
+        });
     }
 
     private static native String loadInitialSettingsTab() /*-{
@@ -170,13 +174,17 @@ public class Settings implements EntryPoint {
         var active = tab || "core";
         var tabsEl = $doc.getElementById("settings-category-tabs");
         if (tabsEl) {
-            var chips = tabsEl.querySelectorAll("md-filter-chip[data-tab]");
-            for (var i = 0; i < chips.length; i++) {
-                var c = chips[i];
-                var on = c.getAttribute("data-tab") === active;
-                c.selected = on;
-                c.setAttribute("aria-selected", on ? "true" : "false");
-                if (on) c.setAttribute("selected", ""); else c.removeAttribute("selected");
+            var tabs = tabsEl.querySelectorAll("md-primary-tab[data-tab]");
+            var activeIdx = 0;
+            for (var i = 0; i < tabs.length; i++) {
+                var t = tabs[i];
+                var on = t.getAttribute("data-tab") === active;
+                if (on) activeIdx = i;
+                t.active = on;
+                if (on) t.setAttribute("active", ""); else t.removeAttribute("active");
+            }
+            if (tabsEl.activeTabIndex !== activeIdx) {
+                tabsEl.activeTabIndex = activeIdx;
             }
         }
         var map = {

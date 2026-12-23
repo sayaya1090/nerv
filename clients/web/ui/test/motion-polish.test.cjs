@@ -37,10 +37,9 @@ test('CASE-NERV-477: FlowGraph live edge flow, node breathing glow, sliding tabs
   assert.match(graphsCss, /@keyframes nerv-node-breathe/, 'graphs CSS must define nerv-node-breathe keyframes');
   assert.match(graphsCss, /@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*?\.flow-edge\.is-live-flow/, 'graphs CSS must guard flow animation under prefers-reduced-motion');
 
-  // 2. Sliding tab indicator & View Transitions fallback
-  assert.match(panelJs, /function syncSlidingTabIndicators\(/, 'panel engine must define syncSlidingTabIndicators');
-  assert.match(panelJs, /#companion-subtabs,\s*\.rel-tabs-bar,\s*\.settings-category-tabs/, 'sliding tab indicator must cover companion, releases, and settings tabs');
-  assert.match(baseCss, /\.nerv-tab-indicator[\s\S]*?translate3d\(var\(--tab-ind-x/, 'base CSS must position .nerv-tab-indicator with translate3d');
+  // 2. Native MD3 md-tabs active indicator & View Transitions fallback
+  assert.doesNotMatch(panelJs, /function syncSlidingTabIndicators\(/, 'legacy custom syncSlidingTabIndicators must be removed in favor of native MD3 md-tabs');
+  assert.doesNotMatch(baseCss, /\.nerv-tab-indicator/, 'legacy custom .nerv-tab-indicator CSS must be removed in favor of native MD3 md-tabs');
   assert.match(navJs, /document\.startViewTransition/, 'routing must support View Transitions API');
   assert.match(navJs, /applyTransientClass\(\$\("nerv-view"\),\s*"nerv-view-enter"/, 'routing must apply .nerv-view-enter fallback');
   assert.match(baseCss, /@keyframes nerv-view-enter[\s\S]*?translateY\(6px\)/, 'base CSS must define 180ms fade-slide view enter keyframes');
@@ -57,7 +56,7 @@ test('CASE-NERV-477: FlowGraph live edge flow, node breathing glow, sliding tabs
   // 4. Consolidated prefers-reduced-motion guard
   assert.match(
     baseCss,
-    /@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*?\.nerv-tab-indicator[\s\S]*?\.nerv-view-enter[\s\S]*?\.nerv-skeleton-line[\s\S]*?\.nerv-metric-pop/,
+    /@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*?\.nerv-view-enter[\s\S]*?\.nerv-skeleton-line[\s\S]*?\.nerv-metric-pop/,
     'base CSS must guard all new motion primitives under prefers-reduced-motion: reduce'
   );
 });

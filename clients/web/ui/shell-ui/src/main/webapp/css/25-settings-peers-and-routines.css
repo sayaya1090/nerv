@@ -262,14 +262,8 @@ md-switch.scanline-switch {
   gap: 14px;
 }
 .settings-category-tabs {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 10px 14px;
-  border-radius: var(--md-sys-shape-corner-medium);
-  border: 1px solid var(--md-sys-color-outline-variant);
-  background: var(--md-sys-color-surface-container-low);
+  display: block;
+  width: 100%;
   margin-bottom: 12px;
 }
 .settings-editor-panel[data-tab-view="core"] > .settings-runtime-core ~ :not(.form-actions) {
