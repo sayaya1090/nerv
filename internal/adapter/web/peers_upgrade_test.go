@@ -153,3 +153,140 @@ func TestPeerUpgradeHTTP_ConfigurableFeedManualCheckTriggerApproveAndCleanup(t *
 		t.Fatalf("expected staging dir %s cleaned up after convergence, stat err=%v", stageDir, err)
 	}
 }
+
+func TestPeersLiveProbe_OnlineNewerAndOfflinePeersParallel(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	caPath, certA, keyA, _, _ := makeWebPeerCerts(t, dir)
+
+	// Online remote peer serving /api/a2a/card with newer version v1.3.0
+	onlinePeerSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/a2a/card" {
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"version":         "v1.3.0",
+			"protocolVersion": "1.0",
+			"metadata": map[string]any{
+				"version":          "v1.3.0",
+				"commit_sha":       "abc1300",
+				"protocol_version": "1.0",
+				"release_channel":  "stable",
+				"is_dev_build":     false,
+			},
+		})
+	}))
+	t.Cleanup(onlinePeerSrv.Close)
+
+	// Closed server URL for offline peer probe
+	offlineSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	offlineURL := offlineSrv.URL
+	offlineSrv.Close()
+
+	catPath := filepath.Join(dir, "nodes.json")
+	rawCat, _ := json.Marshal(map[string]any{
+		"id":     "local-node",
+		"listen": "127.0.0.1:0",
+		"ca":     caPath,
+		"cert":   certA,
+		"key":    keyA,
+		"peers": []map[string]any{
+			{"id": "peer-newer", "url": onlinePeerSrv.URL, "zone": "secure", "project": "ws-1", "cert_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+			{"id": "peer-offline", "url": offlineURL, "zone": "secure", "project": "ws-1", "cert_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},
+		},
+	})
+	if err := os.WriteFile(catPath, rawCat, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cat, err := nodecatalog.Load(catPath, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cat.SetLocalVersionInfo(nodecatalog.NodeVersionInfo{
+		Version:         "v1.2.0",
+		CommitSHA:       "loc1200",
+		ProtocolVersion: "1.0",
+		ReleaseChannel:  "stable",
+	})
+
+	stateDir := t.TempDir()
+	st, err := jsonl.New(stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := app.NewService(st, nil)
+	srv, err := NewServer(svc, st, Config{
+		SessionToken: "mgr-tok",
+		OpenToken:    "open-tok",
+		StateDir:     stateDir,
+		NodeCatalog:  cat,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(srv.Close)
+	srv.peerPairClient = onlinePeerSrv.Client()
+
+	getJSON := func(path string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1"+path, nil)
+		req.Header.Set("Origin", "http://127.0.0.1")
+		req.Header.Set("X-Nerv-Token", "mgr-tok")
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, req)
+		return w
+	}
+
+	// 1. GET /api/peers returns enriched live status & version_relation
+	wPeers := getJSON("/api/peers")
+	if wPeers.Code != http.StatusOK {
+		t.Fatalf("GET /api/peers failed: %d (%s)", wPeers.Code, wPeers.Body.String())
+	}
+	var peersResp struct {
+		Enabled      bool                        `json:"enabled"`
+		LocalVersion nodecatalog.NodeVersionInfo `json:"local_version"`
+		Peers        []struct {
+			ID              string `json:"id"`
+			Status          string `json:"status"`
+			CheckedAt       string `json:"checked_at"`
+			Error           string `json:"error"`
+			Version         string `json:"version"`
+			CommitSHA       string `json:"commit_sha"`
+			VersionRelation string `json:"version_relation"`
+		} `json:"peers"`
+	}
+	if err := json.Unmarshal(wPeers.Body.Bytes(), &peersResp); err != nil {
+		t.Fatal(err)
+	}
+	if !peersResp.Enabled || peersResp.LocalVersion.Version != "v1.2.0" || len(peersResp.Peers) != 2 {
+		t.Fatalf("unexpected /api/peers payload: %+v", peersResp)
+	}
+	byID := map[string]int{}
+	for i, p := range peersResp.Peers {
+		byID[p.ID] = i
+	}
+	onlineP := peersResp.Peers[byID["peer-newer"]]
+	if onlineP.Status != "online" || onlineP.Version != "v1.3.0" || onlineP.CommitSHA != "abc1300" || onlineP.VersionRelation != "newer" || onlineP.CheckedAt == "" {
+		t.Fatalf("expected peer-newer online with v1.3.0 newer relation, got %+v", onlineP)
+	}
+	offlineP := peersResp.Peers[byID["peer-offline"]]
+	if offlineP.Status != "offline" || offlineP.Error == "" || offlineP.VersionRelation != "unknown" || offlineP.CheckedAt == "" {
+		t.Fatalf("expected peer-offline reported safely as offline with error, got %+v", offlineP)
+	}
+
+	// 2. GET /api/peers/upgrade also includes parallel live peers snapshot
+	wUpg := getJSON("/api/peers/upgrade")
+	if wUpg.Code != http.StatusOK {
+		t.Fatalf("GET /api/peers/upgrade failed: %d (%s)", wUpg.Code, wUpg.Body.String())
+	}
+	var upgResp struct {
+		LocalVersion nodecatalog.NodeVersionInfo  `json:"local_version"`
+		Peers        []nodecatalog.PeerLiveStatus `json:"peers"`
+	}
+	if err := json.Unmarshal(wUpg.Body.Bytes(), &upgResp); err != nil {
+		t.Fatal(err)
+	}
+	if upgResp.LocalVersion.Version != "v1.2.0" || len(upgResp.Peers) != 2 {
+		t.Fatalf("unexpected /api/peers/upgrade live peers: %+v", upgResp)
+	}
+}
