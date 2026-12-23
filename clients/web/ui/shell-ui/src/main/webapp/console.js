@@ -356,6 +356,10 @@
     }
     const sb = $("snackbar");
     if (sb && typeof sb.show === "function") {
+      if (opts.action && typeof opts.onAction === "function") {
+        sb.action = opts.action;
+        sb.addEventListener("action", () => opts.onAction(), {once: true});
+      }
       sb.textContent = message;
       sb.show();
     }
@@ -889,7 +893,17 @@
   function closeConfirm() {
     stopConfirmProgress();
     const dlg = $("confirm");
-    if (dlg.open) dlg.close();
+    if (dlg) dlg.classList.remove("is-danger");
+    const applyBtn = $("apply");
+    if (applyBtn) {
+      applyBtn.classList.remove("is-danger");
+      applyBtn.disabled = false;
+    }
+    const guardWrap = $("confirm-guard");
+    const guardCheck = $("confirm-guard-check");
+    if (guardWrap) guardWrap.hidden = true;
+    if (guardCheck) guardCheck.checked = false;
+    if (dlg && dlg.open) dlg.close();
   }
   function formatNamedId(name, id) {
     const cleanName = String(name || "").trim();
@@ -910,19 +924,41 @@
     }
     return `${hid}\n${prefix}${cleanLabel}`;
   }
-  function openConfirm(titleKey, titleFallback, applyKey, applyFallback) {
+  const DANGER_WARN_ICON = ["0 0 512 512", "M256 32c14.2 0 27.3 7.5 34.5 19.8l216 368c7.3 12.4 7.3 27.7 .2 40.1S486.3 480 472 480H40c-14.3 0-27.6-7.7-34.7-20.1s-7-27.8 .2-40.1l216-368C228.7 39.5 241.8 32 256 32zm0 128c-13.3 0-24 10.7-24 24V296c0 13.3 10.7 24 24 24s24-10.7 24-24V184c0-13.3-10.7-24-24-24zm32 224a32 32 0 1 0 -64 0 32 32 0 1 0 64 0z"];
+  function openConfirm(titleKey, titleFallback, applyKey, applyFallback, opts = {}) {
     stopConfirmProgress();
     const dlg = $("confirm");
+    const applyBtn = $("apply");
+    const isDanger = opts.tone === "danger";
+    if (dlg) dlg.classList.toggle("is-danger", isDanger);
+    if (applyBtn) applyBtn.classList.toggle("is-danger", isDanger);
     const titleEl = $("confirm-title");
     if (titleEl) titleEl.textContent = t(titleKey, titleFallback);
-    const applyLabel = $("apply-label") || $("apply");
-    applyLabel.textContent = t(applyKey, applyFallback);
+    const applyLabel = $("apply-label") || applyBtn;
+    if (applyLabel) applyLabel.textContent = t(applyKey, applyFallback);
     const iconSvg = $("confirm-icon");
-    const spec = CONFIRM_ICONS[pending?.kind] || CONFIRM_ICONS.decision;
+    const spec = isDanger ? DANGER_WARN_ICON : (CONFIRM_ICONS[pending?.kind] || CONFIRM_ICONS.decision);
     if (iconSvg && spec) {
       iconSvg.setAttribute("viewBox", spec[0]);
       const p = iconSvg.querySelector("path");
       if (p) p.setAttribute("d", spec[1]);
+    }
+    const guardWrap = $("confirm-guard");
+    const guardCheck = $("confirm-guard-check");
+    const guardText = $("confirm-guard-text");
+    const needGuard = Boolean(opts.requireGuard);
+    if (guardWrap && guardCheck) {
+      guardWrap.hidden = !needGuard;
+      guardCheck.checked = false;
+      if (guardText) {
+        guardText.textContent = opts.guardLabel || t("shell.confirm.guard_default", "위험 작업을 이해했으며 계속 진행합니다.");
+      }
+      if (applyBtn) applyBtn.disabled = needGuard;
+      guardCheck.onchange = () => {
+        if (applyBtn) applyBtn.disabled = needGuard && !guardCheck.checked;
+      };
+    } else if (applyBtn) {
+      applyBtn.disabled = false;
     }
     if (typeof dlg.show === "function") dlg.show();
     else if (typeof dlg.showModal === "function") dlg.showModal();
@@ -1086,6 +1122,8 @@
   function drawMenu() {
     const railNav = $("railNav"), railBar = $("railBar");
     if (!railNav) return;
+    const toolbarEl = document.querySelector("header.toolbar");
+    if (toolbarEl) toolbarEl.classList.toggle("is-open-zone", zone === "open");
     const currentId = menuPath()?.id;
     const railActiveId = (currentId === "agents" || currentId === "cost") ? "seats" : currentId;
     const railMenus = menus.filter(m => m.id !== "agents" && m.id !== "cost");
@@ -1329,7 +1367,70 @@
     syncOnboardingLayout(rawPath);
     return false;
   }
-  function go(path) {
+  // CASE-NERV-476: Dirty Form Guard (prevents accidental navigation/unload while editing forms)
+  let formDirty = false;
+  const DIRTY_FORM_ROUTE_RE = /^\/(releases\/(new|stages\/(new|[^/]+)|[^/]+\/edit)|companions\/(new|[^/]+\/edit)|settings|projects\/(new|[^/]+\/edit))/;
+  function isDirtyFormRoute(p = appPath()) {
+    return DIRTY_FORM_ROUTE_RE.test(String(p || ""));
+  }
+  function isFilterOrSearchInput(el) {
+    if (!el || el.nodeType !== 1) return false;
+    if (el.type === "search") return true;
+    const id = String(el.id || "");
+    if (/search|filter/i.test(id)) return true;
+    if (el.closest && el.closest(".archive-search-field, .hub-search, .agents-filter-bar, .cost-filter-bar, #dock")) return true;
+    return false;
+  }
+  function setFormDirty(dirty) {
+    formDirty = Boolean(dirty);
+    if (typeof document !== "undefined" && document.body) {
+      document.body.classList.toggle("has-dirty-form", formDirty);
+    }
+  }
+  function clearFormDirty() { setFormDirty(false); }
+  if (typeof document !== "undefined" && document.addEventListener) {
+    const onFormEdit = evt => {
+      const target = evt && evt.target;
+      if (!target || !target.closest || !target.closest("#nerv-view")) return;
+      if (!isDirtyFormRoute() || isFilterOrSearchInput(target)) return;
+      if (target.matches("input, textarea, select, md-outlined-text-field, md-filled-text-field, md-outlined-select, md-checkbox, md-switch")) {
+        setFormDirty(true);
+      }
+    };
+    document.addEventListener("input", onFormEdit, true);
+    document.addEventListener("change", onFormEdit, true);
+  }
+  if (typeof window !== "undefined" && window.addEventListener) {
+    window.addEventListener("beforeunload", evt => {
+      if (!formDirty || !isDirtyFormRoute()) return;
+      evt.preventDefault();
+      evt.returnValue = "";
+    });
+  }
+
+  // CASE-NERV-476: Track last clicked action button inside #nerv-view to apply .is-busy + disabled while in flight
+  let lastClickedActionBtn = null;
+  let lastClickedActionAt = 0;
+  if (typeof document !== "undefined" && document.addEventListener) {
+    document.addEventListener("click", evt => {
+      const btn = evt && evt.target && evt.target.closest
+        ? evt.target.closest("#nerv-view md-filled-button, #nerv-view md-outlined-button, #nerv-view md-filled-tonal-button, #nerv-view button.btn")
+        : null;
+      if (btn) {
+        lastClickedActionBtn = btn;
+        lastClickedActionAt = Date.now();
+      }
+    }, true);
+  }
+
+  function go(path, opts = {}) {
+    if (!opts.force && formDirty && isDirtyFormRoute() && String(path || "") !== appPath() && !pending) {
+      pending = {kind: "leave_dirty", targetPath: String(path || "")};
+      $("confirm-body").textContent = t("shell.confirm.leave_dirty_body", "저장하지 않은 변경 사항이 있습니다. 페이지를 이동하면 입력 내용이 사라집니다.");
+      openConfirm("shell.confirm.leave_dirty_title", "저장되지 않은 변경 사항", "shell.apply.leave_dirty", "저장하지 않고 이동", {tone: "danger"});
+      return Promise.resolve();
+    }
+    clearFormDirty();
     if (provisionModeForPath(path)) {
       dockFilledPath = "";
       history.pushState(null, "", buildAppURL(path));
@@ -2101,13 +2202,17 @@
     if (submitting || pending || (!manager && workspaceRole !== "admin") || zone!=="secure") return;
     pending={kind:"prune", seatId, seatZone:seatZone||zone, entryId};
     $("confirm-body").textContent=formatConfirmBody(seatId+" / "+entryId, t("shell.confirm.prune","업무 지침·기록 항목을 삭제합니다: "), label);
-    openConfirm("shell.confirm.prune_title", "업무 지침·기록 원칙 삭제", "shell.apply.prune", "원칙 삭제");
+    openConfirm("shell.confirm.prune_title", "업무 지침·기록 원칙 삭제", "shell.apply.prune", "원칙 삭제", {tone: "danger"});
   }
   function deleteSeat(seatId,seatZone) {
     if (submitting || pending || (!manager && workspaceRole !== "admin") || zone!=="secure") return;
     pending={kind:"delete_seat", seatId, seatZone:seatZone||zone};
     $("confirm-body").textContent=t("shell.confirm.delete_seat","등록된 컴패니언을 삭제합니다: ")+seatId;
-    openConfirm("shell.confirm.delete_seat_title", "컴패니언 삭제", "shell.apply.delete_seat", "에이전트 삭제");
+    openConfirm("shell.confirm.delete_seat_title", "컴패니언 삭제", "shell.apply.delete_seat", "에이전트 삭제", {
+      tone: "danger",
+      requireGuard: true,
+      guardLabel: t("shell.confirm.guard_delete_seat", "컴패니언({id})을 영구 삭제함을 확인합니다.", {id: seatId})
+    });
   }
   const restartingSeats = new Set();
   function restartSeat(seatId, seatZone, busy) {
@@ -2137,13 +2242,23 @@
     const display = formatNamedId(label, pid);
     pending={kind:"delete_project", projectId:pid};
     $("confirm-body").textContent=t("shell.confirm.delete_project","배포 대상을 삭제합니다: ")+display;
-    openConfirm("shell.confirm.delete_project_title", "배포 대상 삭제", "shell.apply.delete_project", "배포 대상 삭제");
+    openConfirm("shell.confirm.delete_project_title", "배포 대상 삭제", "shell.apply.delete_project", "배포 대상 삭제", {
+      tone: "danger",
+      requireGuard: true,
+      guardLabel: t("shell.confirm.guard_delete_target", "배포 대상({id})을 삭제함을 확인합니다.", {id: pid})
+    });
   }
   function deployRelease(releaseId,label,stageId) {
     if (submitting || pending || (!manager && !["admin","operator"].includes(workspaceRole)) || zone!=="secure") return;
-    pending={kind:"deploy", releaseId, stageId: String(stageId || "").trim()};
+    const cleanStage = String(stageId || "").trim();
+    const isProdDeploy = /prod/i.test(cleanStage) || /prod/i.test(String(label || ""));
+    pending={kind:"deploy", releaseId, stageId: cleanStage};
     $("confirm-body").textContent=formatConfirmBody(releaseId, t("shell.confirm.deploy","배포를 실행합니다: "), label);
-    openConfirm("shell.confirm.deploy_title", "배포 실행 확인", "shell.apply.deploy", "배포 실행");
+    openConfirm("shell.confirm.deploy_title", "배포 실행 확인", "shell.apply.deploy", "배포 실행", isProdDeploy ? {
+      tone: "danger",
+      requireGuard: true,
+      guardLabel: t("shell.confirm.guard_prod_deploy", "운영(PROD) 환경 배포({id})를 실행함을 확인합니다.", {id: releaseId})
+    } : {});
   }
   function mergeReleasePRs(releaseId, prNumber, repo, mergeMethod, label) {
     if (submitting || pending || (!manager && !["admin","operator"].includes(workspaceRole)) || zone!=="secure") return;
@@ -2180,7 +2295,11 @@
     if (submitting || pending || (!manager && workspaceRole !== "admin") || zone!=="secure") return;
     pending={kind:"rollback", releaseId, reason:t("shell.rollback.defaultReason", "운영 콘솔 긴급 Rollback")};
     $("confirm-body").textContent=formatConfirmBody(releaseId, t("shell.confirm.rollback","배포된 릴리즈를 Rollback합니다: "), label);
-    openConfirm("shell.confirm.rollback_title", "긴급 롤백 확인", "shell.apply.rollback", "롤백 실행");
+    openConfirm("shell.confirm.rollback_title", "긴급 롤백 확인", "shell.apply.rollback", "롤백 실행", {
+      tone: "danger",
+      requireGuard: true,
+      guardLabel: t("shell.confirm.guard_rollback", "긴급 Rollback({id}) 실행 시 이전 버전으로 되돌려짐을 확인합니다.", {id: releaseId})
+    });
   }
   const managerActionQueue = [];
   let activeManagerActionKey = "";
@@ -2211,6 +2330,13 @@
     const startPath = location.pathname;
     submitting = true;
     activeManagerActionKey = actionKey;
+    const busyBtn = (lastClickedActionBtn && lastClickedActionBtn.isConnected && (Date.now() - lastClickedActionAt) < 1200 && !lastClickedActionBtn.disabled)
+      ? lastClickedActionBtn : null;
+    if (busyBtn) {
+      busyBtn.disabled = true;
+      busyBtn.classList.add("is-busy");
+      busyBtn.setAttribute("aria-busy", "true");
+    }
     if (opts.pendingNotice) showToast(opts.pendingNotice, {level: "info"});
     try {
       const res = await request(path, {
@@ -2219,6 +2345,7 @@
         body: rawBody
       });
       if (current === epoch) {
+        clearFormDirty();
         dockFilledPath = "";
         if (typeof opts.onResult === "function") opts.onResult(res);
         // If more queued actions are waiting, defer refresh until the queue drains so rapid clicks stay responsive.
@@ -2265,6 +2392,11 @@
         }
       }
     } finally {
+      if (busyBtn) {
+        busyBtn.disabled = false;
+        busyBtn.classList.remove("is-busy");
+        busyBtn.removeAttribute("aria-busy");
+      }
       submitting = false;
       activeManagerActionKey = "";
       while (managerActionQueue.length > 0 && managerActionQueue[0].queuedEpoch !== epoch) {
@@ -2653,7 +2785,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const display = formatNamedId(project.name, pid);
     pending = {kind: "delete_workspace_project", projectId: pid, scope};
     $("confirm-body").textContent = t("projects.confirmDelete", "프로젝트를 삭제할까요?") + "\n" + display;
-    openConfirm("projects.delete", "프로젝트 삭제", "projects.delete", "프로젝트 삭제");
+    openConfirm("projects.delete", "프로젝트 삭제", "projects.delete", "프로젝트 삭제", {
+      tone: "danger",
+      requireGuard: true,
+      guardLabel: t("shell.confirm.guard_delete_project", "프로젝트({id})를 삭제함을 확인합니다.", {id: pid})
+    });
   }
   function renderWorkspaceProjects(holder, source, detail = "") {
     const data = JSON.parse(source);
@@ -3469,14 +3605,15 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     }
   }
   async function deletePeer(peerId, onDone) {
-    try {
-      const res = await request("/api/peers/" + encodeURIComponent(String(peerId || "")), {method: "DELETE"});
-      await refresh();
-      if (typeof onDone === "function") onDone(JSON.stringify(res || {}));
-    } catch (err) {
-      fail(err);
-      if (typeof onDone === "function") onDone(JSON.stringify({error: err?.message || String(err)}));
-    }
+    const pid = String(peerId || "").trim();
+    if (!pid || submitting || pending) return;
+    pending = {kind: "delete_peer", peerId: pid, onDone};
+    $("confirm-body").textContent = t("shell.confirm.delete_peer", "등록된 피어 노드를 삭제합니다: {id}", {id: pid});
+    openConfirm("shell.confirm.delete_peer_title", "피어 노드 삭제", "shell.apply.delete_peer", "피어 삭제", {
+      tone: "danger",
+      requireGuard: true,
+      guardLabel: t("shell.confirm.guard_delete_peer", "피어 노드({id}) 연결을 해제하고 삭제함을 확인합니다.", {id: pid})
+    });
   }
   async function loadClusterUpgrade(onDone) {
     try {
@@ -3980,9 +4117,16 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const arch = Boolean(archived);
     return postManagerAction("/api/cases/" + encodeURIComponent(cid) + "/archive", {archived: arch}, {
       caseWork: true,
-      doneNotice: arch
-        ? t("shell.done.case_archived", "케이스({id})를 아카이브했습니다.", {id: cid})
-        : t("shell.done.case_unarchived", "케이스({id}) 아카이브를 해제했습니다.", {id: cid})
+      doneNotice: arch ? "" : t("shell.done.case_unarchived", "케이스({id}) 아카이브를 해제했습니다.", {id: cid}),
+      afterRefresh: () => {
+        if (!arch) return;
+        showToast(t("shell.done.case_archived", "케이스({id})를 아카이브했습니다.", {id: cid}), {
+          level: "info",
+          timeout: 6000,
+          action: t("shell.undo", "실행 취소"),
+          onAction: () => archiveCase(cid, false)
+        });
+      }
     });
   }
   function extendCaseBudget(caseId, addMinutes) {
@@ -4008,9 +4152,16 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const arch = Boolean(archived);
     return postManagerAction("/api/releases/" + encodeURIComponent(rid) + "/archive", {archived: arch}, {
       workspaceCreate: Boolean(workspaceID),
-      doneNotice: arch
-        ? t("shell.done.release_archived", "릴리즈({id})와 연결된 케이스·이슈·피드백을 아카이브했습니다.", {id: rid})
-        : t("shell.done.release_unarchived", "릴리즈({id}) 아카이브를 해제했습니다.", {id: rid})
+      doneNotice: arch ? "" : t("shell.done.release_unarchived", "릴리즈({id}) 아카이브를 해제했습니다.", {id: rid}),
+      afterRefresh: () => {
+        if (!arch) return;
+        showToast(t("shell.done.release_archived", "릴리즈({id})와 연결된 케이스·이슈·피드백을 아카이브했습니다.", {id: rid}), {
+          level: "info",
+          timeout: 6000,
+          action: t("shell.undo", "실행 취소"),
+          onAction: () => archiveRelease(rid, false)
+        });
+      }
     });
   }
   function archiveReleasesBatch(releaseIdsCsv) {
@@ -4149,7 +4300,22 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     submitting=true; $("apply").disabled=true;
     startConfirmProgress(action);
     try {
-      if (action.kind==="prune") {
+      if (action.kind==="leave_dirty") {
+        clearFormDirty();
+        const nextPath = action.targetPath;
+        closeConfirm();
+        pending = null;
+        submitting = false;
+        if (nextPath) go(nextPath, {force: true});
+        return;
+      } else if (action.kind==="delete_peer") {
+        const res = await request("/api/peers/" + encodeURIComponent(action.peerId), {method: "DELETE"});
+        if (current===epoch) {
+          await refresh();
+          if (current===epoch) showNotice(t("shell.done.peer_deleted", "피어 노드를 삭제했습니다 ({id}).", {id: action.peerId}), false, true, "success");
+          if (typeof action.onDone === "function") action.onDone(JSON.stringify(res || {}));
+        }
+      } else if (action.kind==="prune") {
         await request("/api/seats/"+encodeURIComponent(action.seatId)+"/dossier/"+encodeURIComponent(action.entryId)+"?zone="+encodeURIComponent(action.seatZone),{method:"DELETE"});
         if (current===epoch) {await refresh(); if(current===epoch) showNotice(t("shell.done.prune","업무 지침·기록 항목을 삭제했습니다 ({id}).",{id:action.entryId}), false, true, "success");}
       } else if (action.kind==="delete_seat") {
@@ -8104,6 +8270,81 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   let dockDestination = null;
   let dockSteerSubmission = null;
 
+  // CASE-NERV-478: Terminal-style ArrowUp/ArrowDown input history for #dock-input
+  function createDockInputHistory(storage = (typeof localStorage !== "undefined" ? localStorage : null), maxEntries = 50) {
+    let cursor = -1;
+    let draft = "";
+    let activeKey = "";
+    const storageKey = key => "nerv.dock.history." + String(key || "global");
+    const load = key => {
+      if (!storage || typeof storage.getItem !== "function") return [];
+      try {
+        const raw = storage.getItem(storageKey(key));
+        const parsed = raw ? JSON.parse(raw) : [];
+        return Array.isArray(parsed) ? parsed.filter(v => typeof v === "string" && v.trim()) : [];
+      } catch { return []; }
+    };
+    const save = (key, list) => {
+      if (!storage || typeof storage.setItem !== "function") return;
+      try { storage.setItem(storageKey(key), JSON.stringify(list)); } catch {}
+    };
+    const isOnFirstLine = (val, selStart, selEnd) => selStart === selEnd && !String(val || "").slice(0, selStart).includes("\n");
+    const isOnLastLine = (val, selStart, selEnd) => selStart === selEnd && !String(val || "").slice(selEnd).includes("\n");
+    return {
+      push(key, text) {
+        const clean = String(text || "").trim();
+        if (!clean) return;
+        const list = load(key);
+        if (list[list.length - 1] !== clean) {
+          list.push(clean);
+          while (list.length > maxEntries) list.shift();
+          save(key, list);
+        }
+        cursor = -1;
+        draft = "";
+        activeKey = key;
+      },
+      navigate(key, direction, currentValue, selStart, selEnd) {
+        const val = String(currentValue || "");
+        const list = load(key);
+        if (!list.length) return null;
+        if (activeKey !== key) { cursor = -1; draft = ""; activeKey = key; }
+        if (direction === "up") {
+          if (val && !isOnFirstLine(val, selStart, selEnd)) return null;
+          if (cursor === -1) {
+            draft = val;
+            cursor = list.length - 1;
+          } else if (cursor > 0) {
+            cursor--;
+          }
+          return list[cursor];
+        }
+        if (direction === "down") {
+          if (cursor === -1) return null;
+          if (val && !isOnLastLine(val, selStart, selEnd)) return null;
+          if (cursor < list.length - 1) {
+            cursor++;
+            return list[cursor];
+          }
+          cursor = -1;
+          const restored = draft;
+          draft = "";
+          return restored;
+        }
+        return null;
+      },
+      reset() {
+        cursor = -1;
+        draft = "";
+      },
+      list(key) { return load(key); }
+    };
+  }
+  const dockInputHistory = createDockInputHistory();
+  function dockHistoryKey() {
+    return [workspaceID || "node", dockSeatId || "default"].join(":");
+  }
+
   function totalUnreadDockCount() {
     let total = 0;
     for (const k of Object.keys(dockUnreadBySeat)) {
@@ -11169,6 +11410,452 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     }
   }
 
+  // CASE-NERV-478: Global Keyboard Shortcuts, Cheatsheet (?), Control Hold-to-Peek Overlay, & Command Palette (Cmd/Ctrl+K)
+  const SHORTCUT_GO_MAP = {
+    i: "/inbox",
+    c: "/cases",
+    r: "/releases",
+    h: "/hub",
+    a: "/companions",
+    s: "/settings"
+  };
+  const PEEK_HOLD_MS = 250;
+  let goSequenceArmed = false;
+  let goSequenceTimer = null;
+  let peekHoldTimer = null;
+  let peekActive = false;
+  let peekHintTargets = [];
+  let paletteOpen = false;
+  let paletteItems = [];
+  let paletteIndex = 0;
+  let cheatsheetOpen = false;
+
+  function isEditableShortcutTarget(el) {
+    if (!el || el.nodeType !== 1) return false;
+    const tag = String(el.tagName || "").toUpperCase();
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+    if (tag === "MD-OUTLINED-TEXT-FIELD" || tag === "MD-FILLED-TEXT-FIELD" || tag === "MD-OUTLINED-SELECT") return true;
+    if (el.isContentEditable) return true;
+    if (el.closest && el.closest("input, textarea, select, [contenteditable='true'], md-outlined-text-field, md-filled-text-field, md-outlined-select")) return true;
+    if (el.shadowRoot && el.shadowRoot.activeElement) return isEditableShortcutTarget(el.shadowRoot.activeElement);
+    return false;
+  }
+
+  function disarmGoSequence() {
+    goSequenceArmed = false;
+    if (goSequenceTimer) { clearTimeout(goSequenceTimer); goSequenceTimer = null; }
+  }
+
+  // --- 1. Control Hold-to-Peek Keycap Hint Overlay ---
+  function hideShortcutPeekOverlay() {
+    if (peekHoldTimer) { clearTimeout(peekHoldTimer); peekHoldTimer = null; }
+    peekActive = false;
+    for (const el of peekHintTargets) {
+      el?.classList?.remove("shortcut-hint-target");
+    }
+    peekHintTargets = [];
+    const ov = $("shortcut-peek-overlay");
+    if (ov) {
+      ov.hidden = true;
+      ov.replaceChildren();
+    }
+  }
+
+  function collectPeekTargets() {
+    const hints = [];
+    const addHint = (el, keys, label) => {
+      if (!el || el.hidden || !el.isConnected) return;
+      const rect = el.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      hints.push({el, rect, keys, label});
+    };
+    const railMap = [
+      ["/inbox", "G I"],
+      ["/cases", "G C"],
+      ["/releases", "G R"],
+      ["/hub", "G H"],
+      ["/companions", "G A"],
+      ["/settings", "G S"]
+    ];
+    for (const [route, keys] of railMap) {
+      const link = document.querySelector(`#railNav .dest[href$="${route}"], #railNav [data-path="${route}"]`);
+      if (link) addHint(link, keys, route);
+    }
+    addHint($("active-workspace"), "⌘K", "workspace");
+    addHint($("refresh"), "R", "refresh");
+    addHint($("dock-toggle"), "⌘J", "dock");
+    const primaryCta = document.querySelector("#release-primary-cta-bar md-filled-button, #case-primary-cta-bar md-filled-button");
+    if (primaryCta) addHint(primaryCta, "CTA", "primary");
+    return hints;
+  }
+
+  function showShortcutPeekOverlay() {
+    if (!zone || paletteOpen || cheatsheetOpen) return;
+    let ov = $("shortcut-peek-overlay");
+    if (!ov) {
+      ov = document.createElement("div");
+      ov.id = "shortcut-peek-overlay";
+      ov.className = "shortcut-peek-overlay";
+      ov.setAttribute("aria-hidden", "true");
+      document.body.appendChild(ov);
+    }
+    ov.replaceChildren();
+    peekHintTargets = [];
+    const hints = collectPeekTargets();
+    for (const h of hints) {
+      h.el.classList.add("shortcut-hint-target");
+      peekHintTargets.push(h.el);
+      const badge = document.createElement("kbd");
+      badge.className = "shortcut-peek-badge";
+      badge.textContent = h.keys;
+      badge.style.left = Math.max(6, Math.round(h.rect.left + h.rect.width - 10)) + "px";
+      badge.style.top = Math.max(6, Math.round(h.rect.top - 6)) + "px";
+      ov.appendChild(badge);
+    }
+    const legend = document.createElement("div");
+    legend.className = "shortcut-peek-legend";
+    const items = [
+      ["G I", t("menu.inbox", "수신함")],
+      ["G C", t("menu.cases", "케이스")],
+      ["G R", t("menu.releases", "릴리즈")],
+      ["⌘K", t("shell.palette.short", "검색")],
+      ["⌘J", t("shell.shortcut.dock", "독")],
+      ["?", t("shell.shortcut.help", "전체 단축키")]
+    ];
+    for (const [k, lbl] of items) {
+      const sp = document.createElement("span");
+      sp.className = "shortcut-peek-legend-item";
+      const kbd = document.createElement("kbd");
+      kbd.textContent = k;
+      const txt = document.createElement("span");
+      txt.textContent = lbl;
+      sp.append(kbd, txt);
+      legend.appendChild(sp);
+    }
+    ov.appendChild(legend);
+    ov.hidden = false;
+    peekActive = true;
+  }
+
+  // --- 2. Keyboard Shortcuts Cheatsheet Modal (?) ---
+  function closeShortcutCheatsheet() {
+    cheatsheetOpen = false;
+    const el = $("shortcut-cheatsheet");
+    if (el) el.hidden = true;
+  }
+
+  function openShortcutCheatsheet() {
+    closeCommandPalette();
+    hideShortcutPeekOverlay();
+    let el = $("shortcut-cheatsheet");
+    if (!el) {
+      el = document.createElement("div");
+      el.id = "shortcut-cheatsheet";
+      el.className = "shortcut-modal-backdrop";
+      el.setAttribute("role", "dialog");
+      el.setAttribute("aria-modal", "true");
+      el.addEventListener("click", evt => { if (evt.target === el) closeShortcutCheatsheet(); });
+      document.body.appendChild(el);
+    }
+    const panel = document.createElement("div");
+    panel.className = "shortcut-modal-card";
+    const head = document.createElement("div");
+    head.className = "shortcut-modal-head";
+    const title = document.createElement("h3");
+    title.textContent = t("shell.shortcut.title", "키보드 단축키");
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "shortcut-modal-close";
+    closeBtn.textContent = "×";
+    closeBtn.setAttribute("aria-label", t("shell.close", "닫기"));
+    closeBtn.onclick = closeShortcutCheatsheet;
+    head.append(title, closeBtn);
+    const list = document.createElement("div");
+    list.className = "shortcut-modal-grid";
+    const rows = [
+      ["⌘K / Ctrl+K", t("shell.shortcut.palette", "커맨드 팔레트 열기")],
+      ["⌘J / Ctrl+J", t("shell.shortcut.dockToggle", "에이전트 독 열기 / 닫기")],
+      ["Ctrl (Hold)", t("shell.shortcut.peek", "실시간 단축키 힌트 보기")],
+      ["↑ / ↓", t("shell.shortcut.dockHistory", "독 이전 메시지 히스토리 순회")],
+      ["G I", t("shell.shortcut.goInbox", "결정 수신함으로 이동")],
+      ["G C", t("shell.shortcut.goCases", "케이스 화면으로 이동")],
+      ["G R", t("shell.shortcut.goReleases", "릴리즈 화면으로 이동")],
+      ["G H", t("shell.shortcut.goHub", "산출물 허브로 이동")],
+      ["G A", t("shell.shortcut.goCompanions", "컴패니언 화면으로 이동")],
+      ["G S", t("shell.shortcut.goSettings", "설정 화면으로 이동")],
+      ["?", t("shell.shortcut.help", "전체 단축키")],
+      ["Esc", t("shell.shortcut.esc", "열린 팔레트·모달·독 닫기")]
+    ];
+    for (const [k, desc] of rows) {
+      const row = document.createElement("div");
+      row.className = "shortcut-modal-row";
+      const kbd = document.createElement("kbd");
+      kbd.textContent = k;
+      const span = document.createElement("span");
+      span.textContent = desc;
+      row.append(kbd, span);
+      list.appendChild(row);
+    }
+    panel.append(head, list);
+    el.replaceChildren(panel);
+    el.hidden = false;
+    cheatsheetOpen = true;
+  }
+
+  // --- 3. Glassmorphism Command Palette (Cmd+K / Ctrl+K) ---
+  function buildCommandPaletteItems(query = "") {
+    const q = String(query || "").trim().toLowerCase();
+    const out = [];
+    const pushItem = (category, title, subtitle, keywords, run) => {
+      const hay = [category, title, subtitle, keywords].filter(Boolean).join(" ").toLowerCase();
+      if (q && !hay.includes(q)) return;
+      out.push({category, title, subtitle, run});
+    };
+    // Screens
+    const screens = [
+      ["/inbox", t("menu.inbox", "결정 수신함"), "G I inbox"],
+      ["/cases", t("menu.cases", "케이스"), "G C cases"],
+      ["/releases", t("menu.releases", "릴리즈 및 배포"), "G R releases"],
+      ["/hub", t("menu.hub", "산출물"), "G H hub docs"],
+      ["/companions", t("menu.seats", "컴패니언"), "G A companions seats"],
+      ["/agents", t("menu.agents", "런타임 · 스케줄러"), "agents runtime scheduler"],
+      ["/cost", t("menu.cost", "비용 · 품질"), "cost tokens"],
+      ["/settings", t("menu.settings", "설정"), "G S settings"]
+    ];
+    const catNav = t("shell.palette.catNav", "화면 이동");
+    for (const [p, lbl, kw] of screens) {
+      pushItem(catNav, lbl, p, kw, () => go(p));
+    }
+    // Workspaces
+    const wsSel = $("active-workspace");
+    if (wsSel && wsSel.querySelectorAll) {
+      const catWs = t("shell.palette.catWorkspace", "워크스페이스 전환");
+      for (const opt of wsSel.querySelectorAll("md-select-option, option")) {
+        const val = opt.value ?? opt.getAttribute("value") ?? "";
+        const lbl = (opt.textContent || "").trim() || (val || t("shell.nodeAdmin", "노드 관리"));
+        pushItem(catWs, lbl, val || "node", "workspace " + val, () => {
+          wsSel.value = val;
+          wsSel.dispatchEvent(new Event("change", {bubbles: true}));
+        });
+      }
+    }
+    // Cached entities: companions, cases, releases
+    const catEntity = t("shell.palette.catEntity", "항목 바로가기");
+    for (const s of (dockSeats || []).slice(0, 20)) {
+      const sid = s.seat_id || "";
+      if (!sid) continue;
+      pushItem(catEntity, s.display_name || s.name || sid, `/companions/${sid}`, `seat companion ${sid}`, () => go(`/companions/${encodeURIComponent(sid)}`));
+    }
+    if (mountedOutput?.menu === "cases" && Array.isArray(mountedOutput.body?.cases)) {
+      for (const c of mountedOutput.body.cases.slice(0, 25)) {
+        if (!c?.case_id) continue;
+        pushItem(catEntity, `${c.case_id} — ${c.goal || ""}`, c.state || "", `case ${c.case_id}`, () => go(`/cases/${encodeURIComponent(c.case_id)}`));
+      }
+    }
+    if (mountedReleases?.body && Array.isArray(mountedReleases.body.releases)) {
+      for (const row of mountedReleases.body.releases.slice(0, 20)) {
+        const r = row?.release || row;
+        if (!r?.release_id) continue;
+        pushItem(catEntity, `${r.version || r.release_id} — ${r.title || ""}`, r.release_id, `release ${r.version || ""} ${r.release_id}`, () => go(`/releases/${encodeURIComponent(r.release_id)}`));
+      }
+    }
+    // Quick actions
+    const catAct = t("shell.palette.catAction", "빠른 액션");
+    pushItem(catAct, t("shell.palette.newCase", "새 케이스 개설"), "/cases/new", "new case", () => go("/cases/new"));
+    pushItem(catAct, t("shell.palette.newRelease", "새 릴리즈 계획"), "/releases/new", "new release", () => go("/releases/new"));
+    pushItem(catAct, t("shell.shortcut.dockToggle", "에이전트 독 열기 / 닫기"), "⌘J", "dock chat", () => {
+      setDockDrawerOpen(!dockOpen);
+      if (dockOpen) $("dock-input")?.focus?.();
+    });
+    pushItem(catAct, t("shell.shortcut.title", "키보드 단축키"), "?", "shortcut help", () => openShortcutCheatsheet());
+    return out;
+  }
+
+  function renderCommandPaletteList() {
+    const listEl = $("command-palette-list");
+    if (!listEl) return;
+    listEl.replaceChildren();
+    if (!paletteItems.length) {
+      const emptyEl = document.createElement("div");
+      emptyEl.className = "command-palette-empty";
+      emptyEl.textContent = t("shell.palette.empty", "일치하는 항목이 없습니다.");
+      listEl.appendChild(emptyEl);
+      return;
+    }
+    paletteIndex = Math.max(0, Math.min(paletteIndex, paletteItems.length - 1));
+    paletteItems.forEach((item, idx) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "command-palette-item" + (idx === paletteIndex ? " is-selected" : "");
+      btn.setAttribute("role", "option");
+      btn.setAttribute("aria-selected", idx === paletteIndex ? "true" : "false");
+      const left = document.createElement("span");
+      left.className = "command-palette-main";
+      const cat = document.createElement("small");
+      cat.className = "command-palette-cat";
+      cat.textContent = item.category;
+      const title = document.createElement("strong");
+      title.textContent = item.title;
+      left.append(cat, title);
+      const sub = document.createElement("span");
+      sub.className = "command-palette-sub";
+      sub.textContent = item.subtitle || "";
+      btn.append(left, sub);
+      btn.onclick = () => {
+        closeCommandPalette();
+        item.run();
+      };
+      listEl.appendChild(btn);
+    });
+  }
+
+  function closeCommandPalette() {
+    paletteOpen = false;
+    const ov = $("command-palette");
+    if (ov) ov.hidden = true;
+  }
+
+  function openCommandPalette() {
+    closeShortcutCheatsheet();
+    hideShortcutPeekOverlay();
+    let ov = $("command-palette");
+    if (!ov) {
+      ov = document.createElement("div");
+      ov.id = "command-palette";
+      ov.className = "command-palette-backdrop";
+      ov.setAttribute("role", "dialog");
+      ov.setAttribute("aria-modal", "true");
+      ov.addEventListener("click", evt => { if (evt.target === ov) closeCommandPalette(); });
+      const card = document.createElement("div");
+      card.className = "command-palette-card";
+      const input = document.createElement("input");
+      input.id = "command-palette-input";
+      input.type = "search";
+      input.className = "command-palette-input";
+      input.autocomplete = "off";
+      input.placeholder = t("shell.palette.placeholder", "화면, 워크스페이스, 케이스, 릴리즈, 액션 검색…");
+      input.addEventListener("input", () => {
+        paletteItems = buildCommandPaletteItems(input.value);
+        paletteIndex = 0;
+        renderCommandPaletteList();
+      });
+      input.addEventListener("keydown", evt => {
+        if (evt.key === "ArrowDown") {
+          evt.preventDefault();
+          if (paletteItems.length) { paletteIndex = (paletteIndex + 1) % paletteItems.length; renderCommandPaletteList(); }
+        } else if (evt.key === "ArrowUp") {
+          evt.preventDefault();
+          if (paletteItems.length) { paletteIndex = (paletteIndex - 1 + paletteItems.length) % paletteItems.length; renderCommandPaletteList(); }
+        } else if (evt.key === "Enter") {
+          evt.preventDefault();
+          const chosen = paletteItems[paletteIndex];
+          if (chosen) { closeCommandPalette(); chosen.run(); }
+        } else if (evt.key === "Escape") {
+          evt.preventDefault();
+          closeCommandPalette();
+        }
+      });
+      const list = document.createElement("div");
+      list.id = "command-palette-list";
+      list.className = "command-palette-list";
+      list.setAttribute("role", "listbox");
+      card.append(input, list);
+      ov.appendChild(card);
+      document.body.appendChild(ov);
+    }
+    const inputEl = $("command-palette-input");
+    if (inputEl) {
+      inputEl.placeholder = t("shell.palette.placeholder", "화면, 워크스페이스, 케이스, 릴리즈, 액션 검색…");
+      inputEl.value = "";
+    }
+    paletteItems = buildCommandPaletteItems("");
+    paletteIndex = 0;
+    renderCommandPaletteList();
+    ov.hidden = false;
+    paletteOpen = true;
+    setTimeout(() => inputEl?.focus?.(), 10);
+  }
+
+  // --- 4. Global Key Listeners ---
+  if (typeof document !== "undefined" && document.addEventListener) {
+    document.addEventListener("keydown", e => {
+      if (!zone) return;
+      // Control hold-to-peek detection: cancel immediately on any combo key!
+      if (e.key === "Control" && !e.repeat && !e.metaKey && !e.altKey && !e.shiftKey) {
+        if (!peekHoldTimer && !peekActive) {
+          peekHoldTimer = setTimeout(() => {
+            peekHoldTimer = null;
+            showShortcutPeekOverlay();
+          }, PEEK_HOLD_MS);
+        }
+        return;
+      }
+      if (peekHoldTimer || peekActive) hideShortcutPeekOverlay();
+
+      const mod = e.metaKey || e.ctrlKey;
+      const lowerKey = String(e.key || "").toLowerCase();
+      if (mod && !e.altKey && !e.shiftKey && lowerKey === "k") {
+        e.preventDefault();
+        if (paletteOpen) closeCommandPalette();
+        else openCommandPalette();
+        return;
+      }
+      if (mod && !e.altKey && !e.shiftKey && lowerKey === "j") {
+        e.preventDefault();
+        setDockDrawerOpen(!dockOpen);
+        if (dockOpen) setTimeout(() => $("dock-input")?.focus?.(), 20);
+        return;
+      }
+      if (e.key === "Escape") {
+        disarmGoSequence();
+        if (paletteOpen) { e.preventDefault(); closeCommandPalette(); return; }
+        if (cheatsheetOpen) { e.preventDefault(); closeShortcutCheatsheet(); return; }
+        if (peekActive) { e.preventDefault(); hideShortcutPeekOverlay(); return; }
+        const confirmDlg = $("confirm");
+        if (confirmDlg && confirmDlg.open) { closeConfirm(); return; }
+        if (dockOpen && (window.innerWidth <= 960 || document.body.classList.contains("dock-overlay"))) {
+          setDockDrawerOpen(false);
+        }
+        return;
+      }
+      if (mod || e.altKey || e.isComposing || isEditableShortcutTarget(e.target)) return;
+
+      if (e.key === "?") {
+        e.preventDefault();
+        disarmGoSequence();
+        if (cheatsheetOpen) closeShortcutCheatsheet();
+        else openShortcutCheatsheet();
+        return;
+      }
+      if (goSequenceArmed && SHORTCUT_GO_MAP[lowerKey]) {
+        e.preventDefault();
+        const dest = SHORTCUT_GO_MAP[lowerKey];
+        disarmGoSequence();
+        go(dest);
+        return;
+      }
+      if (lowerKey === "g" && !e.shiftKey) {
+        goSequenceArmed = true;
+        if (goSequenceTimer) clearTimeout(goSequenceTimer);
+        goSequenceTimer = setTimeout(disarmGoSequence, 800);
+        return;
+      }
+      disarmGoSequence();
+    });
+
+    document.addEventListener("keyup", e => {
+      if (e.key === "Control") hideShortcutPeekOverlay();
+    });
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) hideShortcutPeekOverlay();
+    });
+  }
+  if (typeof window !== "undefined" && window.addEventListener) {
+    window.addEventListener("blur", () => {
+      disarmGoSequence();
+      hideShortcutPeekOverlay();
+    });
+  }
   function parseCompactTok(raw) {
     const m = /^(\d+(?:\.\d+)?)([kKmM])?$/.exec(String(raw || "").trim());
     if (!m) return 0;
@@ -12062,9 +12749,28 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           if (!input.value) localStorage.removeItem(key);
           else if (destination.value === "chat") localStorage.setItem(key, input.value);
         }
+        dockInputHistory.reset();
         autoSizeInput();
       });
       input.addEventListener("keydown", e => {
+        if ((e.key === "ArrowUp" || e.key === "ArrowDown") && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && !e.isComposing) {
+          const histKey = dockHistoryKey();
+          const nextVal = dockInputHistory.navigate(
+            histKey,
+            e.key === "ArrowUp" ? "up" : "down",
+            input.value,
+            input.selectionStart ?? input.value.length,
+            input.selectionEnd ?? input.value.length
+          );
+          if (nextVal !== null) {
+            e.preventDefault();
+            input.value = nextVal;
+            const pos = nextVal.length;
+            try { input.setSelectionRange(pos, pos); } catch {}
+            autoSizeInput();
+            return;
+          }
+        }
         if (e.key === "Enter" && e.altKey && !e.ctrlKey && !e.metaKey && !e.isComposing) {
           e.preventDefault();
           input.setRangeText("\n", input.selectionStart, input.selectionEnd, "end");
@@ -12217,6 +12923,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         if (!input || dockSteerSubmission || sendBtn.disabled) return;
         const question = input.value.trim();
         if (!question) { input.focus(); return; }
+        dockInputHistory.push(dockHistoryKey(), question);
         if (setupDockBridge && setupDockBridge.active) {
           const bridge = setupDockBridge;
           input.value = "";

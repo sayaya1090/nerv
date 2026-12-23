@@ -15,6 +15,81 @@
   let dockDestination = null;
   let dockSteerSubmission = null;
 
+  // CASE-NERV-478: Terminal-style ArrowUp/ArrowDown input history for #dock-input
+  function createDockInputHistory(storage = (typeof localStorage !== "undefined" ? localStorage : null), maxEntries = 50) {
+    let cursor = -1;
+    let draft = "";
+    let activeKey = "";
+    const storageKey = key => "nerv.dock.history." + String(key || "global");
+    const load = key => {
+      if (!storage || typeof storage.getItem !== "function") return [];
+      try {
+        const raw = storage.getItem(storageKey(key));
+        const parsed = raw ? JSON.parse(raw) : [];
+        return Array.isArray(parsed) ? parsed.filter(v => typeof v === "string" && v.trim()) : [];
+      } catch { return []; }
+    };
+    const save = (key, list) => {
+      if (!storage || typeof storage.setItem !== "function") return;
+      try { storage.setItem(storageKey(key), JSON.stringify(list)); } catch {}
+    };
+    const isOnFirstLine = (val, selStart, selEnd) => selStart === selEnd && !String(val || "").slice(0, selStart).includes("\n");
+    const isOnLastLine = (val, selStart, selEnd) => selStart === selEnd && !String(val || "").slice(selEnd).includes("\n");
+    return {
+      push(key, text) {
+        const clean = String(text || "").trim();
+        if (!clean) return;
+        const list = load(key);
+        if (list[list.length - 1] !== clean) {
+          list.push(clean);
+          while (list.length > maxEntries) list.shift();
+          save(key, list);
+        }
+        cursor = -1;
+        draft = "";
+        activeKey = key;
+      },
+      navigate(key, direction, currentValue, selStart, selEnd) {
+        const val = String(currentValue || "");
+        const list = load(key);
+        if (!list.length) return null;
+        if (activeKey !== key) { cursor = -1; draft = ""; activeKey = key; }
+        if (direction === "up") {
+          if (val && !isOnFirstLine(val, selStart, selEnd)) return null;
+          if (cursor === -1) {
+            draft = val;
+            cursor = list.length - 1;
+          } else if (cursor > 0) {
+            cursor--;
+          }
+          return list[cursor];
+        }
+        if (direction === "down") {
+          if (cursor === -1) return null;
+          if (val && !isOnLastLine(val, selStart, selEnd)) return null;
+          if (cursor < list.length - 1) {
+            cursor++;
+            return list[cursor];
+          }
+          cursor = -1;
+          const restored = draft;
+          draft = "";
+          return restored;
+        }
+        return null;
+      },
+      reset() {
+        cursor = -1;
+        draft = "";
+      },
+      list(key) { return load(key); }
+    };
+  }
+  const dockInputHistory = createDockInputHistory();
+  function dockHistoryKey() {
+    return [workspaceID || "node", dockSeatId || "default"].join(":");
+  }
+
   function totalUnreadDockCount() {
     let total = 0;
     for (const k of Object.keys(dockUnreadBySeat)) {

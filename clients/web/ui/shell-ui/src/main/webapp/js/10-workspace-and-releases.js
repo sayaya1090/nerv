@@ -812,14 +812,15 @@
     }
   }
   async function deletePeer(peerId, onDone) {
-    try {
-      const res = await request("/api/peers/" + encodeURIComponent(String(peerId || "")), {method: "DELETE"});
-      await refresh();
-      if (typeof onDone === "function") onDone(JSON.stringify(res || {}));
-    } catch (err) {
-      fail(err);
-      if (typeof onDone === "function") onDone(JSON.stringify({error: err?.message || String(err)}));
-    }
+    const pid = String(peerId || "").trim();
+    if (!pid || submitting || pending) return;
+    pending = {kind: "delete_peer", peerId: pid, onDone};
+    $("confirm-body").textContent = t("shell.confirm.delete_peer", "등록된 피어 노드를 삭제합니다: {id}", {id: pid});
+    openConfirm("shell.confirm.delete_peer_title", "피어 노드 삭제", "shell.apply.delete_peer", "피어 삭제", {
+      tone: "danger",
+      requireGuard: true,
+      guardLabel: t("shell.confirm.guard_delete_peer", "피어 노드({id}) 연결을 해제하고 삭제함을 확인합니다.", {id: pid})
+    });
   }
   async function loadClusterUpgrade(onDone) {
     try {
@@ -1323,9 +1324,16 @@
     const arch = Boolean(archived);
     return postManagerAction("/api/cases/" + encodeURIComponent(cid) + "/archive", {archived: arch}, {
       caseWork: true,
-      doneNotice: arch
-        ? t("shell.done.case_archived", "케이스({id})를 아카이브했습니다.", {id: cid})
-        : t("shell.done.case_unarchived", "케이스({id}) 아카이브를 해제했습니다.", {id: cid})
+      doneNotice: arch ? "" : t("shell.done.case_unarchived", "케이스({id}) 아카이브를 해제했습니다.", {id: cid}),
+      afterRefresh: () => {
+        if (!arch) return;
+        showToast(t("shell.done.case_archived", "케이스({id})를 아카이브했습니다.", {id: cid}), {
+          level: "info",
+          timeout: 6000,
+          action: t("shell.undo", "실행 취소"),
+          onAction: () => archiveCase(cid, false)
+        });
+      }
     });
   }
   function extendCaseBudget(caseId, addMinutes) {
@@ -1351,9 +1359,16 @@
     const arch = Boolean(archived);
     return postManagerAction("/api/releases/" + encodeURIComponent(rid) + "/archive", {archived: arch}, {
       workspaceCreate: Boolean(workspaceID),
-      doneNotice: arch
-        ? t("shell.done.release_archived", "릴리즈({id})와 연결된 케이스·이슈·피드백을 아카이브했습니다.", {id: rid})
-        : t("shell.done.release_unarchived", "릴리즈({id}) 아카이브를 해제했습니다.", {id: rid})
+      doneNotice: arch ? "" : t("shell.done.release_unarchived", "릴리즈({id}) 아카이브를 해제했습니다.", {id: rid}),
+      afterRefresh: () => {
+        if (!arch) return;
+        showToast(t("shell.done.release_archived", "릴리즈({id})와 연결된 케이스·이슈·피드백을 아카이브했습니다.", {id: rid}), {
+          level: "info",
+          timeout: 6000,
+          action: t("shell.undo", "실행 취소"),
+          onAction: () => archiveRelease(rid, false)
+        });
+      }
     });
   }
   function archiveReleasesBatch(releaseIdsCsv) {
@@ -1492,7 +1507,22 @@
     submitting=true; $("apply").disabled=true;
     startConfirmProgress(action);
     try {
-      if (action.kind==="prune") {
+      if (action.kind==="leave_dirty") {
+        clearFormDirty();
+        const nextPath = action.targetPath;
+        closeConfirm();
+        pending = null;
+        submitting = false;
+        if (nextPath) go(nextPath, {force: true});
+        return;
+      } else if (action.kind==="delete_peer") {
+        const res = await request("/api/peers/" + encodeURIComponent(action.peerId), {method: "DELETE"});
+        if (current===epoch) {
+          await refresh();
+          if (current===epoch) showNotice(t("shell.done.peer_deleted", "피어 노드를 삭제했습니다 ({id}).", {id: action.peerId}), false, true, "success");
+          if (typeof action.onDone === "function") action.onDone(JSON.stringify(res || {}));
+        }
+      } else if (action.kind==="prune") {
         await request("/api/seats/"+encodeURIComponent(action.seatId)+"/dossier/"+encodeURIComponent(action.entryId)+"?zone="+encodeURIComponent(action.seatZone),{method:"DELETE"});
         if (current===epoch) {await refresh(); if(current===epoch) showNotice(t("shell.done.prune","업무 지침·기록 항목을 삭제했습니다 ({id}).",{id:action.entryId}), false, true, "success");}
       } else if (action.kind==="delete_seat") {
