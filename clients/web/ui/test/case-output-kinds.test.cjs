@@ -3,11 +3,12 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { readModuleJava } = require("./_java_module_reader.cjs");
 
 const uiRoot = path.resolve(__dirname, '..');
 
 test('Cases.java distinguishes auto_pr and assessment outputs from agent execution turns', () => {
-  const src = fs.readFileSync(path.join(uiRoot, 'cases-ui/src/main/java/dev/sayaya/nerv/cases/Cases.java'), 'utf8');
+  const src = readModuleJava(uiRoot, "cases-ui/src/main/java/dev/sayaya/nerv/cases/Cases.java");
   for (const token of [
     '"auto_pr".equals(mode)',
     '"assessment".equals(mode)',

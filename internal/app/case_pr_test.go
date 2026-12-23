@@ -78,8 +78,10 @@ func TestFindPRConnectorAndDeliverCasePR(t *testing.T) {
 	}
 	svc := &Service{
 		cells: cellProv,
-		connectors: map[string]port.ExternalConnector{
-			"github-nerv": prConn,
+		connectorState: connectorState{
+			connectors: map[string]port.ExternalConnector{
+				"github-nerv": prConn,
+			},
 		},
 		workspaces: map[string]workspace.Workspace{
 			"nerv": {ID: "nerv", Name: "NERV", Connectors: []string{"github-nerv"}},

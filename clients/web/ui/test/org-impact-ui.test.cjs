@@ -2,6 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const { readModuleJava } = require("./_java_module_reader.cjs");
 
 const uiRoot = path.resolve(__dirname, "..");
 
@@ -17,7 +18,7 @@ test("CASE-212: /seats org-impact-panel & /cost org-impact summary share /api/te
   assert.match(shellJs, /async function loadOrgImpact\(/);
   assert.match(shellJs, /\/api\/telemetry\/org-impact\?/);
 
-  const seatsJava = read("seats-ui/src/main/java/dev/sayaya/nerv/seats/Seats.java");
+  const seatsJava = readModuleJava(uiRoot, "seats-ui/src/main/java/dev/sayaya/nerv/seats/Seats.java");
   assert.match(seatsJava, /org-impact-panel/);
   assert.match(seatsJava, /Host\.loadOrgImpact\(/);
   assert.match(seatsJava, /avg_exec_wait_ms/);

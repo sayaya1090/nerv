@@ -3,6 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { readModuleJava } = require("./_java_module_reader.cjs");
 const vm = require('node:vm');
 
 const uiRoot = path.resolve(__dirname, '..');
@@ -37,7 +38,7 @@ test('fillFieldPriority orders runtime/role selectors before dependent model/wor
 });
 
 test('Seats.java exposes seat-switch selectors, ModelPicker rAF guard, and #team-roles-list data-guide-json', () => {
-  const src = fs.readFileSync(path.join(uiRoot, 'seats-ui/src/main/java/dev/sayaya/nerv/seats/Seats.java'), 'utf8');
+  const src = readModuleJava(uiRoot, "seats-ui/src/main/java/dev/sayaya/nerv/seats/Seats.java");
   for (const token of [
     'seat-switch-delegate',
     'seat-switch-instructions',
@@ -72,7 +73,7 @@ test('Cases, Releases, Inbox, and Hub expose canonical nerv_ui_guide fill select
     assert.ok(modal.includes(token), `MilestoneDetailModal.java must include ${token}`);
   }
 
-  const inbox = fs.readFileSync(path.join(uiRoot, 'inbox-ui/src/main/java/dev/sayaya/nerv/inbox/Inbox.java'), 'utf8');
+  const inbox = readModuleJava(uiRoot, "inbox-ui/src/main/java/dev/sayaya/nerv/inbox/Inbox.java");
   for (const token of ['decision-ask-seat', 'decision-ask-session', 'decision-ask-input']) {
     assert.ok(inbox.includes(token), `Inbox.java must include ${token}`);
   }

@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { readModuleJava } = require("./_java_module_reader.cjs");
 
 const root = path.resolve(__dirname, '..', '..', '..', '..');
 const casesJavaPath = path.join(root, 'clients/web/ui/cases-ui/src/main/java/dev/sayaya/nerv/cases/Cases.java');
@@ -9,7 +10,7 @@ const hostJavaPath = path.join(root, 'clients/web/ui/nerv-bridge/src/main/java/d
 const consoleJsPath = path.join(root, 'clients/web/ui/shell-ui/src/main/webapp/console.js');
 
 test('CASE-242: Cases.java exposes #new-case-minutes with one-click presets outside advanced details and detail extend bar', () => {
-    const src = fs.readFileSync(casesJavaPath, 'utf8');
+    const src = readModuleJava(path.join(root, 'clients/web/ui'), 'cases-ui/src/main/java/dev/sayaya/nerv/cases/Cases.java');
     const minIdx = src.indexOf('minInput.id = "new-case-minutes";');
     const advIdx = src.indexOf('HTMLDetailsElement advPanel =');
     assert.ok(minIdx > 0 && advIdx > 0, 'both #new-case-minutes and advPanel must exist');

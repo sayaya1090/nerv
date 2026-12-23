@@ -2,6 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const { readModuleJava } = require("./_java_module_reader.cjs");
 const vm = require("node:vm");
 
 const uiRoot = path.resolve(__dirname, "..");
@@ -185,7 +186,7 @@ test("all 13 previously plain-text UI locations now render via Markdown", () => 
     ["shell-ui/src/main/webapp/js/50-agent-dock-ui-and-boot.js", /renderDockMarkdown\(body,\s*msg\.text\)/],
   ];
   for (const [rel, re] of checks) {
-    const src = fs.readFileSync(path.join(uiRoot, rel), "utf8");
+    const src = rel.endsWith(".java") ? readModuleJava(uiRoot, rel) : fs.readFileSync(path.join(uiRoot, rel), "utf8");
     assert.match(src, re, `${rel} must use unified Markdown renderer`);
   }
 });

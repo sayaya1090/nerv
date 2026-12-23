@@ -48,3 +48,57 @@ test('CASE-NERV-427: rail compresses to 6 destinations, /companions integrates r
   assert.doesNotMatch(demoSmoke, /for\s*\(const\s+slug\s+of\s*\[[^\]]*['"]\/(agents|cost)['"]/, 'demo-smoke.cjs rail loop must not include /agents or /cost');
   assert.match(demoSmoke, /#companion-subtabs\s+\[data-companion-tab=/, 'demo-smoke.cjs should navigate runtime/cost via #companion-subtabs');
 });
+
+test('CASE-NERV-450: node admin context hides duplicate #open-settings while workspace context distinguishes workspace settings from node admin', () => {
+  const vm = require('node:vm');
+  const routingJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/05-core-routing-nav.js'), 'utf8');
+  const m = routingJs.match(/function computeSettingsRailState\([^)]*\)\s*\{[\s\S]*?\n  \}/);
+  assert.ok(m, 'computeSettingsRailState must be defined in 05-core-routing-nav.js');
+
+  const ctx = vm.createContext({});
+  vm.runInContext(`${m[0]}; __fn = computeSettingsRailState;`, ctx);
+  const fn = (...a) => ({...ctx.__fn(...a)});
+
+  // 1. Node-global admin context: hide duplicate #open-settings, highlight #open-node-admin on /settings
+  assert.deepEqual(fn(true, '', 'settings'), {
+    showNodeAdmin: true,
+    showSettings: false,
+    nodeAdminActive: true,
+    settingsActive: false,
+    settingsScope: 'node'
+  });
+  assert.deepEqual(fn(true, '', 'cases'), {
+    showNodeAdmin: true,
+    showSettings: false,
+    nodeAdminActive: false,
+    settingsActive: false,
+    settingsScope: 'node'
+  });
+
+  // 2. Workspace context (node admin): both buttons shown, #open-settings labeled workspace & active on /settings, #open-node-admin inactive
+  assert.deepEqual(fn(true, 'nerv', 'settings'), {
+    showNodeAdmin: true,
+    showSettings: true,
+    nodeAdminActive: false,
+    settingsActive: true,
+    settingsScope: 'workspace'
+  });
+
+  // 3. Non-admin user: #open-node-admin hidden, #open-settings shown and active on /settings
+  assert.deepEqual(fn(false, '', 'settings'), {
+    showNodeAdmin: false,
+    showSettings: true,
+    nodeAdminActive: false,
+    settingsActive: true,
+    settingsScope: 'node'
+  });
+
+  // 4. Workspace settings i18n keys exist symmetrically
+  const ko = JSON.parse(fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/i18n/language.ko.json'), 'utf8'));
+  const en = JSON.parse(fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/i18n/language.en.json'), 'utf8'));
+  for (const key of ['menu.workspaceSettings', 'menu.workspaceSettings.short']) {
+    assert.ok(ko[key], `KO i18n missing ${key}`);
+    assert.ok(en[key], `EN i18n missing ${key}`);
+  }
+  assert.match(routingJs, /menu\.workspaceSettings\.short/, 'syncScopeContextBadge should apply workspace settings label');
+});

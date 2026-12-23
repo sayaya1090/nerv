@@ -3,6 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { readModuleJava } = require("./_java_module_reader.cjs");
 const vm = require('node:vm');
 
 const uiRoot = path.resolve(__dirname, '..');
@@ -258,7 +259,7 @@ test('CASE-NERV-343: help (?) tours start with full-section overview step across
 });
 
 test('CASE-NERV-340: /settings places interactive workspace provisioning button in workspace panel header with responsive layout', () => {
-  const settingsJava = read('settings-ui/src/main/java/dev/sayaya/nerv/settings/Settings.java');
+  const settingsJava = readModuleJava(uiRoot, "settings-ui/src/main/java/dev/sayaya/nerv/settings/Settings.java");
   assert.match(settingsJava, /headerActions\.id\s*=\s*"workspace-head-actions"/, 'Settings.java must create #workspace-head-actions in workspace panel header');
   assert.match(settingsJava, /headerActions\.className\s*=\s*"access-head-actions workspace-head-actions"/, 'Settings.java must style workspace header actions consistently with access-head-actions');
 
@@ -629,7 +630,7 @@ test('CASE-NERV-370: review dry-run retry button lives in sticky footer beside a
 test('CASE-NERV-371: /workspaces/new reuses join_cluster flow, ?mode=join deep link, and /settings shortcut', () => {
   const src = ['24-setup-wizard-model.js', '25-setup-wizard-steps.js', '26-setup-wizard-review.js'].map(f => read('shell-ui/src/main/webapp/js/' + f)).join('\n');
   const routingSrc = read('shell-ui/src/main/webapp/js/05-core-routing-nav.js');
-  const settingsJava = read('settings-ui/src/main/java/dev/sayaya/nerv/settings/Settings.java');
+  const settingsJava = readModuleJava(uiRoot, "settings-ui/src/main/java/dev/sayaya/nerv/settings/Settings.java");
   const m = src.match(/const PROVISION_HARNESS_OPTIONS = \[[\s\S]*?function buildProvisionGuideTourSteps\(mode, scope, currentStepId, toggles = \{\}\) \{[\s\S]*?\n  \}/);
   assert.ok(m, 'provisioning helpers must exist');
 

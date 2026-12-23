@@ -140,6 +140,8 @@
   "menu.onboarding": "시작하기 · 온보딩",
   "menu.settings.short": "설정",
   "menu.settings.sub": "저장소 / 커넥터 / 워크스페이스 / 사용자 / 진단",
+  "menu.workspaceSettings": "워크스페이스 설정 및 자원",
+  "menu.workspaceSettings.short": "워크스페이스 설정",
   "shell.apply": "적용",
   "shell.apply.decision": "결정 적용",
   "shell.apply.deploy": "배포 실행",

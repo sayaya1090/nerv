@@ -119,12 +119,14 @@ func TestSystemMCPConfluenceAndPrometheusToolsAndSecurityGuards(t *testing.T) {
 	promOther := &fakePrometheusMCPConnector{name: "prom-other", z: zone.Secure}
 
 	svc := &Service{
-		connectors: map[string]port.ExternalConnector{
-			"conf-main":  confMain,
-			"conf-ro":    confRO,
-			"conf-other": confOther,
-			"prom-main":  promMain,
-			"prom-other": promOther,
+		connectorState: connectorState{
+			connectors: map[string]port.ExternalConnector{
+				"conf-main":  confMain,
+				"conf-ro":    confRO,
+				"conf-other": confOther,
+				"prom-main":  promMain,
+				"prom-other": promOther,
+			},
 		},
 		workspaces: map[string]workspace.Workspace{
 			"nerv": {ID: "nerv", Name: "NERV", Connectors: []string{"conf-main", "prom-main"}},

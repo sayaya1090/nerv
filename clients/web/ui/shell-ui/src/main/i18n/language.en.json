@@ -139,6 +139,8 @@
   "menu.settings": "Settings & diagnostics",
   "menu.settings.short": "Settings",
   "menu.settings.sub": "Repositories, connectors, workspaces & users",
+  "menu.workspaceSettings": "Workspace settings & resources",
+  "menu.workspaceSettings.short": "Workspace settings",
   "menu.onboarding": "Get started · Onboarding",
   "shell.apply": "Apply",
   "shell.apply.decision": "Apply decision",

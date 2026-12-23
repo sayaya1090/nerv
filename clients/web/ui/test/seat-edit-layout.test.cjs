@@ -2,12 +2,13 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const { readModuleJava } = require("./_java_module_reader.cjs");
 
 const uiRoot = path.resolve(__dirname, "..");
 const read = (rel) => fs.readFileSync(path.join(uiRoot, rel), "utf8");
 
 test("CASE-NERV-298: Seats.java organizes seat edit into 4 sections with Markdown preview, validation, and workspace folder guard", () => {
-  const seatsJava = read("seats-ui/src/main/java/dev/sayaya/nerv/seats/Seats.java");
+  const seatsJava = readModuleJava(uiRoot, "seats-ui/src/main/java/dev/sayaya/nerv/seats/Seats.java");
   assert.match(seatsJava, /cardEl\.classList\.toggle\("is-editing",\s*box\.open\)/);
   assert.match(seatsJava, /seat-edit-sections/);
   assert.match(seatsJava, /data-edit-section",\s*"profile"/);

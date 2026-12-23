@@ -118,6 +118,7 @@
     }
     for (const sel of document.querySelectorAll(".lang-select")) sel.value = lang;
     renderThemeToggles();
+    if (typeof syncScopeContextBadge === "function") syncScopeContextBadge();
   }
   // Theme (handbook ThemeToggle pattern): <html color-theme="light|dark"> + localStorage nerv.theme.
   // Without a saved choice the attribute stays unset and CSS follows prefers-color-scheme.

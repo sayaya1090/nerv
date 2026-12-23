@@ -2,14 +2,12 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { readModuleJava } = require("./_java_module_reader.cjs");
 
 const uiRoot = path.resolve(__dirname, '..');
 
 test('Inbox renders self-contained decision_contexts brief with release, cases, todos, PRs, and CSS styling', () => {
-  const src = fs.readFileSync(
-    path.join(uiRoot, 'inbox-ui/src/main/java/dev/sayaya/nerv/inbox/Inbox.java'),
-    'utf8'
-  );
+  const src = readModuleJava(uiRoot, "inbox-ui/src/main/java/dev/sayaya/nerv/inbox/Inbox.java");
   assert.match(src, /"decision_contexts"/);
   assert.match(src, /renderDecisionContextBrief\(c, obj\(decisionContextsMap, id\), kind\)/);
   assert.match(src, /brief\.className = "inbox-context-brief";/);

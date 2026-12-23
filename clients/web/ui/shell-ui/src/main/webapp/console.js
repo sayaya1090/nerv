@@ -118,6 +118,7 @@
     }
     for (const sel of document.querySelectorAll(".lang-select")) sel.value = lang;
     renderThemeToggles();
+    if (typeof syncScopeContextBadge === "function") syncScopeContextBadge();
   }
   // Theme (handbook ThemeToggle pattern): <html color-theme="light|dark"> + localStorage nerv.theme.
   // Without a saved choice the attribute stays unset and CSS follows prefers-color-scheme.
@@ -921,6 +922,23 @@
   let nodeAdmin = false;
   let activeWorkspaceName = "";
 
+  function computeSettingsRailState(isNodeAdmin, wsId, currentId) {
+    const hasWorkspace = Boolean(wsId);
+    const showNodeAdmin = Boolean(isNodeAdmin);
+    // In node-global context (!workspaceID) for node admins, #open-node-admin already opens
+    // the node /settings screen, so hide the redundant #open-settings entry.
+    const showSettings = !(showNodeAdmin && !hasWorkspace);
+    const nodeAdminActive = Boolean(showNodeAdmin && !hasWorkspace && currentId === "settings");
+    const settingsActive = Boolean(showSettings && currentId === "settings" && !nodeAdminActive);
+    return {
+      showNodeAdmin,
+      showSettings,
+      nodeAdminActive,
+      settingsActive,
+      settingsScope: hasWorkspace ? "workspace" : "node"
+    };
+  }
+
   function syncScopeContextBadge() {
     const badge = $("scope-context-badge");
     if (badge) {
@@ -936,10 +954,29 @@
         badge.hidden = true;
       }
     }
+    const currentId = typeof menuPath === "function" ? menuPath()?.id : "";
+    const railState = computeSettingsRailState(nodeAdmin, workspaceID, currentId);
     const nodeAdminEl = $("open-node-admin");
     if (nodeAdminEl) {
-      nodeAdminEl.hidden = !nodeAdmin;
+      nodeAdminEl.hidden = !railState.showNodeAdmin;
       nodeAdminEl.fullWidthIndicator = true;
+    }
+    const settingsEl = $("open-settings");
+    if (settingsEl) {
+      settingsEl.hidden = !railState.showSettings;
+      settingsEl.fullWidthIndicator = true;
+      settingsEl.dataset.scope = railState.settingsScope;
+      const shortLabel = railState.settingsScope === "workspace"
+        ? t("menu.workspaceSettings.short", "워크스페이스 설정")
+        : t("menu.settings.short", "설정");
+      const fullLabel = railState.settingsScope === "workspace"
+        ? t("menu.workspaceSettings", "워크스페이스 설정 및 자원")
+        : t("menu.settings", "설정 및 진단");
+      settingsEl.setAttribute("label", shortLabel);
+      if ("label" in settingsEl) settingsEl.label = shortLabel;
+      settingsEl.title = fullLabel;
+      const subEl = settingsEl.querySelector('[slot="supporting-text"]');
+      if (subEl) subEl.textContent = fullLabel;
     }
   }
 
@@ -1008,20 +1045,21 @@
     railNav.fullWidthIndicator = true;
     const logoutEl = $("logout");
     if (logoutEl) logoutEl.fullWidthIndicator = true;
+    const railState = computeSettingsRailState(nodeAdmin, workspaceID, currentId);
     const nodeAdminEl = $("open-node-admin");
-    const isNodeAdminActive = Boolean(nodeAdmin && !workspaceID && currentId === "settings");
     if (nodeAdminEl) {
+      nodeAdminEl.hidden = !railState.showNodeAdmin;
       nodeAdminEl.fullWidthIndicator = true;
-      nodeAdminEl.active = isNodeAdminActive;
-      if (isNodeAdminActive) nodeAdminEl.setAttribute("selected", "");
+      nodeAdminEl.active = railState.nodeAdminActive;
+      if (railState.nodeAdminActive) nodeAdminEl.setAttribute("selected", "");
       else nodeAdminEl.removeAttribute("selected");
     }
     const settingsEl = $("open-settings");
     if (settingsEl) {
+      settingsEl.hidden = !railState.showSettings;
       settingsEl.fullWidthIndicator = true;
-      const isSettings = currentId === "settings" && !isNodeAdminActive;
-      settingsEl.active = isSettings;
-      if (isSettings) settingsEl.setAttribute("selected", "");
+      settingsEl.active = railState.settingsActive;
+      if (railState.settingsActive) settingsEl.setAttribute("selected", "");
       else settingsEl.removeAttribute("selected");
     }
     const mobileSettingsBtn = $("mobile-settings");

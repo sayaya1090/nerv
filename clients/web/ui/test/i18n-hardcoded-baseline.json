@@ -5,9 +5,7 @@
     "+ \"      \\\"non_goals\\\": [\\\"비호환 스키마 변경 금지\\\"],\\n\"",
     "+ \"        \\\"so_that\\\": \\\"이종 교차 검증 및 통합 병합\\\"\\n\""
   ],
-  "inbox-ui/src/main/java/dev/sayaya/nerv/inbox/Inbox.java": [
-    "if (!outcome.isEmpty() && !\"현재 에이전트 호출에 답변\".equals(outcome)) {"
-  ],
+  "inbox-ui/src/main/java/dev/sayaya/nerv/inbox/Inbox.java": [],
   "releases-ui/src/main/java/dev/sayaya/nerv/releases/MilestoneDetailModal.java": [
     "if (l.contains(\"보안\") || l.contains(\"sec\") || l.contains(\"긴급\") || l.contains(\"hotfix\")) return \"tone-error\";",
     "if (l.contains(\"qa\") || l.contains(\"테스트\") || l.contains(\"test\")) return \"tone-blue\";",
@@ -224,5 +222,10 @@
     "showToast(\"대화할 에이전트를 먼저 선택해 주세요.\");",
     "pendingMsg.text = res?.error || res?.answer || res?.message || \"응답을 받았습니다.\";",
     "pendingMsg.text = err?.message || \"에이전트 응답을 불러오지 못했습니다.\";"
+  ],
+  "seats-ui/src/main/java/dev/sayaya/nerv/seats/Seats.java": [],
+  "cases-ui/src/main/java/dev/sayaya/nerv/cases/Cases.java": [],
+  "inbox-ui/src/main/java/dev/sayaya/nerv/inbox/InboxDecisionCard.java": [
+    "if (!outcome.isEmpty() && !\"현재 에이전트 호출에 답변\".equals(outcome)) {"
   ]
 }
