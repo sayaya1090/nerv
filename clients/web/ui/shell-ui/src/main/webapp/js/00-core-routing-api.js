@@ -366,7 +366,7 @@
   }
   const pageCleanups = [];
   let cleanupScope = pageCleanups;
-  let mountedRoute = "", lastBody = "";
+  let mountedRoute = "", mountedWorkspace = "", lastBody = "";
   let mountedOutput, fetchingOutput, mountedReleases;
   const panels = new Map();
   const leavingPanels = new Map();
@@ -585,6 +585,7 @@
     fetchingOutput = undefined;
     mountedReleases = undefined;
     mountedRoute = "";
+    mountedWorkspace = "";
     lastBody = "";
     dispose(pageCleanups);
   }
@@ -1093,6 +1094,7 @@
     if (menu) {
       const nextDetail = detailOf(menu.id, appPath());
       mountedRoute = JSON.stringify([zone, lang, menu.id, nextDetail]);
+      mountedWorkspace = workspaceID;
       lastDetail = nextDetail;
       if (mountedOutput && mountedOutput.menu === menu.id) mountedOutput.detail = nextDetail;
       if (mountedReleases && menu.id === "releases") mountedReleases.detail = nextDetail;
@@ -1329,14 +1331,15 @@
       fetchingOutput = pendingOutput;
       const curAppPath = appPath();
       const detail = detailOf(menu.id, curAppPath);
+      const wsQuery = workspaceID ? "&workspace_id=" + encodeURIComponent(workspaceID) : "";
       const reportQuery = menu.id==="cases" && detail ? "&report_case="+encodeURIComponent(detail) : "";
       const releaseQuery = menu.id==="releases" ? (opts.forceExternalRefresh ? "&refresh=1" : "&async=1") : "";
-      const [body, draw] = await Promise.all([request("/api/"+route+"?zone="+zone+reportQuery+releaseQuery),screen(menu.id)]);
+      const [body, draw] = await Promise.all([request("/api/"+route+"?zone="+zone+wsQuery+reportQuery+releaseQuery),screen(menu.id)]);
       if (page !== version) return;
       hideProgress();
       const nextIdx = menus.findIndex(m => m.id === menu.id);
       const routeKey = JSON.stringify([zone, lang, menu.id, detail]);
-      const sameRoute = mountedRoute === routeKey;
+      const sameRoute = mountedRoute === routeKey && mountedWorkspace === workspaceID;
       const motion = computeMotion(menu.id, nextIdx, detail, silent || (opts.refreshing && sameRoute));
       const focusCase = motion === "depth-down" ? detail : (motion === "depth-up" ? lastDetail : "");
       const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
@@ -1385,6 +1388,7 @@
         $("nerv-view").dataset.screen = menu.id;
         drawSnapshot(draw, source, detail, update && opts.livePulse);
         mountedRoute = routeKey;
+        mountedWorkspace = workspaceID;
         mountedOutput = outputView ? {menu:menu.id, body, draw, detail, zone} : undefined;
         mountedReleases = menu.id === "releases" ? {body, draw, detail, zone} : undefined;
         if (!silent && (menu.id !== lastMenuId || detail !== lastDetail)) {
@@ -1442,6 +1446,16 @@
     selector.style.setProperty("--ws-picker-width", computeWorkspacePickerWidthPx(label) + "px");
   }
 
+  function workspaceSwitchResetPath(curPath = appPath()) {
+    const p = String(curPath || "");
+    if (p.startsWith("/cases/")) return "/cases";
+    if (p.startsWith("/releases/")) return "/releases";
+    if (p.startsWith("/companions/") || p.startsWith("/seats/")) return "/companions";
+    if (p.startsWith("/projects/")) return "/projects";
+    if (p.startsWith("/hub/")) return "/hub";
+    return null;
+  }
+
   function applyMenu(data) {
     zone=data.zone;
     workspaceID=data.workspace?.workspace_id || "";
@@ -1491,9 +1505,7 @@
           const chosenOpt = selector.querySelector(`md-select-option[value="${CSS.escape(workspaceID)}"]`);
           if (chosenOpt) syncWorkspacePickerWidth(selector, chosenOpt.textContent || workspaceID);
           saveWorkspaceID(workspaceID);
-          let nextPath = null;
-          if (appPath().startsWith("/cases/")) nextPath = "/cases";
-          else if (appPath().startsWith("/releases/")) nextPath = "/releases";
+          const nextPath = workspaceSwitchResetPath(appPath());
           syncWorkspaceURL(false, nextPath);
           evidenceInvalidated?.("*");
           enter(zone);
