@@ -101,3 +101,23 @@ test("CASE-NERV-372: live peer status/version badges and cluster upgrade UI pane
   assert.match(demoJs, /path === "\/api\/peers\/upgrade\/trigger"/);
   assert.match(demoJs, /version_relation/);
 });
+
+test("CASE-NERV-391: workspace settings renders scoped workspace resources and filtered remote peer pairing", () => {
+  const settingsJava = read("settings-ui/src/main/java/dev/sayaya/nerv/settings/Settings.java");
+  assert.match(settingsJava, /panel\("settings-ws-resources",\s*\(\)\s*->\s*renderWorkspaceConfigPanel\(wsScopeId\)/);
+  assert.match(settingsJava, /panel\("settings-ws-peers",\s*\(\)\s*->\s*renderPeerPairingPanel\(wsScopeId\)/);
+  assert.match(settingsJava, /wsForm\.setAttribute\("data-scoped-workspace-id",\s*scopedWorkspaceId\.trim\(\)\);/);
+  assert.match(settingsJava, /if \(isScoped && !wsFilter\.equals\(str\(p,\s*"project"\)\)\) continue;/);
+  assert.match(settingsJava, /copyBtn\.id = "peer-invite-copy-btn";/);
+
+  const authJs = read("shell-ui/src/main/webapp/js/20-settings-auth.js");
+  assert.match(authJs, /data-scoped-workspace-id/);
+  assert.match(authJs, /if\(!hasUserAdmin && !edit\)return;/);
+
+  const ko = JSON.parse(read("settings-ui/src/main/i18n/language.ko.json"));
+  const en = JSON.parse(read("settings-ui/src/main/i18n/language.en.json"));
+  assert.deepEqual(Object.keys(ko).sort(), Object.keys(en).sort());
+  for (const k of ["settings.wsScopeDesc", "settings.wsResourcesTitle", "settings.wsResourcesDesc", "settings.peersEmptyWorkspace", "settings.peersCopied"]) {
+    assert.ok(ko[k] && en[k], `missing symmetric i18n key ${k}`);
+  }
+});
