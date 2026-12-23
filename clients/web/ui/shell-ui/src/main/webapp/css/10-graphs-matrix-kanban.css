@@ -3441,3 +3441,17 @@ md-chip-set:not(:last-child),
   gap: 0.5rem;
   align-items: center;
 }
+.release-primary-cta-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+}
+.rel-primary-cta-slot,
+.rel-secondary-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}

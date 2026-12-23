@@ -7,22 +7,26 @@ const path = require('node:path');
 
 const uiRoot = path.resolve(__dirname, '..');
 
-test('CASE-NERV-428: progressive disclosure cards, inbox inline preview, case top CTA bar, and chip bottom spacing', () => {
+test('CASE-NERV-428: progressive disclosure cards (agents/seats/cases/releases), inbox inline preview, top CTA bars, and chip bottom spacing', () => {
   const agentsJava = fs.readFileSync(path.join(uiRoot, 'agents-ui/src/main/java/dev/sayaya/nerv/agents/Agents.java'), 'utf8');
   const seatsJava = fs.readFileSync(path.join(uiRoot, 'seats-ui/src/main/java/dev/sayaya/nerv/seats/Seats.java'), 'utf8');
   const inboxJava = fs.readFileSync(path.join(uiRoot, 'inbox-ui/src/main/java/dev/sayaya/nerv/inbox/Inbox.java'), 'utf8');
   const casesJava = fs.readFileSync(path.join(uiRoot, 'cases-ui/src/main/java/dev/sayaya/nerv/cases/Cases.java'), 'utf8');
+  const releasesJava = fs.readFileSync(path.join(uiRoot, 'releases-ui/src/main/java/dev/sayaya/nerv/releases/Releases.java'), 'utf8');
   const css = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/css/10-graphs-matrix-kanban.css'), 'utf8');
 
-  // 1. Progressive Disclosure on Agents & Seats cards
+  // 1. Progressive Disclosure on Agents, Seats, Cases, and Releases cards
   assert.match(agentsJava, /card-meta-details/, 'Agents.java should collapse low-frequency quota/diagnostic metadata');
   assert.match(seatsJava, /card-meta-details/, 'Seats.java should collapse low-frequency config metadata in list view');
+  assert.match(casesJava, /card-meta-details/, 'Cases.java should collapse low-frequency metrics on Kanban cards');
+  assert.match(releasesJava, /card-meta-details/, 'Releases.java should collapse low-frequency deployment metadata');
 
   // 2. Inbox inline evidence preview
   assert.match(inboxJava, /inbox-inline-preview/, 'Inbox.java should render collapsible inline evidence preview');
 
-  // 3. Cases detail top primary CTA bar
+  // 3. Cases & Releases detail top primary CTA bars
   assert.match(casesJava, /case-primary-cta-bar/, 'Cases.java should render #case-primary-cta-bar');
+  assert.match(releasesJava, /release-primary-cta-bar/, 'Releases.java should render #release-primary-cta-bar');
 
   // 4. Global chip group bottom spacing (excluding :last-child)
   assert.match(css, /md-chip-set:not\(:last-child\)/, 'CSS should apply bottom margin to md-chip-set when not last-child');
@@ -31,9 +35,10 @@ test('CASE-NERV-428: progressive disclosure cards, inbox inline preview, case to
   assert.match(css, /\.card-meta-details/, 'CSS should style .card-meta-details');
   assert.match(css, /\.inbox-inline-preview/, 'CSS should style .inbox-inline-preview');
   assert.match(css, /\.case-primary-cta-bar/, 'CSS should style .case-primary-cta-bar');
+  assert.match(css, /\.release-primary-cta-bar/, 'CSS should style .release-primary-cta-bar');
 
-  // 5. KO/EN i18n parity
-  for (const mod of ['agents-ui', 'seats-ui', 'inbox-ui', 'cases-ui']) {
+  // 5. KO/EN i18n parity across all touched modules
+  for (const mod of ['agents-ui', 'seats-ui', 'inbox-ui', 'cases-ui', 'releases-ui']) {
     const ko = JSON.parse(fs.readFileSync(path.join(uiRoot, `${mod}/src/main/i18n/language.ko.json`), 'utf8'));
     const en = JSON.parse(fs.readFileSync(path.join(uiRoot, `${mod}/src/main/i18n/language.en.json`), 'utf8'));
     assert.deepEqual(Object.keys(ko).sort(), Object.keys(en).sort(), `${mod} KO/EN i18n keys must match`);

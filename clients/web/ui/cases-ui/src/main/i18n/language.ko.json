@@ -359,5 +359,6 @@
   "cases.cta.openReleases": "릴리즈로 이동",
   "cases.cta.archive": "아카이브",
   "cases.cta.readyTitle": "다음 단계: 수행 탭에서 컴패니언 작업을 시작하거나 이어서 진행하세요.",
-  "cases.cta.startRun": "수행 탭 열기"
+  "cases.cta.startRun": "수행 탭 열기",
+  "cases.cardMetaDetails": "세부 지표 보기"
 }

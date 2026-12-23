@@ -308,5 +308,13 @@
   "releases.ms.failureLogToggle": "에러 로그 발췌 보기/접기",
   "releases.copied": "복사됨",
   "releases.copyShaTip": "후보 커밋 SHA 복사: ",
-  "releases.copyBranchTip": "대상 브랜치/태그 복사: "
+  "releases.copyBranchTip": "대상 브랜치/태그 복사: ",
+  "releases.cta.mergeOpenPRs": "열린 PR 일괄 Merge ({0}건)",
+  "releases.cta.startTests": "검증 테스트 실행",
+  "releases.cardMetaDetails": "배포 세부 설정 · 메타데이터",
+  "releases.metaEnv": "배포 환경",
+  "releases.metaStrategy": "배포 전략",
+  "releases.metaRollback": "Rollback 기준",
+  "releases.metaConnector": "CI 커넥터",
+  "releases.metaGitOps": "GitOps 앱"
 }

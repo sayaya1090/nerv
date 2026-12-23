@@ -308,5 +308,13 @@
   "releases.ms.failureLogToggle": "Toggle error log excerpt",
   "releases.copied": "Copied",
   "releases.copyShaTip": "Copy candidate commit SHA: ",
-  "releases.copyBranchTip": "Copy target branch/tag: "
+  "releases.copyBranchTip": "Copy target branch/tag: ",
+  "releases.cta.mergeOpenPRs": "Merge {0} open PR(s)",
+  "releases.cta.startTests": "Run verification tests",
+  "releases.cardMetaDetails": "Deployment details & metadata",
+  "releases.metaEnv": "Environment",
+  "releases.metaStrategy": "Strategy",
+  "releases.metaRollback": "Rollback ref",
+  "releases.metaConnector": "CI connector",
+  "releases.metaGitOps": "GitOps app"
 }

@@ -610,7 +610,15 @@ public class Cases implements EntryPoint {
         }
         add(c, "div", "").className = "case-output-slot";
         renderCardStageStepper(c, caseSteps, state);
-        populateCaseMetrics(c, row, false);
+        HTMLDetailsElement cardMeta = (HTMLDetailsElement) DomGlobal.document.createElement("details");
+        cardMeta.className = "card-meta-details";
+        add(cardMeta, "summary", Labels.t("cases.cardMetaDetails", "세부 지표 보기"));
+        HTMLElement cardMetaBody = add(cardMeta, "div", "");
+        cardMetaBody.className = "card-meta-details-body";
+        populateCaseMetrics(cardMetaBody, row, false);
+        if (cardMetaBody.childElementCount > 0) {
+            c.appendChild(cardMeta);
+        }
         HTMLElement cardFoot = add(c, "footer", "");
         boolean isFinal = "verified".equals(state) || "closed".equals(state) || bool(row, "aborted");
         if (Host.canOperate() && !isFinal) {

@@ -359,5 +359,6 @@
   "cases.cta.openReleases": "Go to Releases",
   "cases.cta.archive": "Archive",
   "cases.cta.readyTitle": "Next step: open Runs to start or continue companion execution.",
-  "cases.cta.startRun": "Open Runs tab"
+  "cases.cta.startRun": "Open Runs tab",
+  "cases.cardMetaDetails": "Show detailed metrics"
 }
