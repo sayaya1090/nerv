@@ -212,3 +212,23 @@ test('CASE-NERV-520: Baseline-snapshot dirty detection detects real value diffs,
   dispatch('change', { target: langSelect, isTrusted: true });
   assert.equal(api.hasActiveDirtyForm(), false, 'instant preference change must not mark form dirty');
 });
+
+test('CASE-NERV-534: .is-busy spinner uses circular track ring with fixed aspect-ratio and centers cleanly inside MD3 buttons', () => {
+  const baseCss = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/css/00-base-and-shell.css'), 'utf8');
+  const consoleCss = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/console.css'), 'utf8');
+
+  const busyAfterMatch = baseCss.match(/\.is-busy::after\s*\{[^}]*\}/s);
+  assert.ok(busyAfterMatch, '00-base-and-shell.css must define .is-busy::after');
+  const busyBlock = busyAfterMatch[0];
+
+  assert.match(busyBlock, /box-sizing:\s*border-box;/, '.is-busy::after must set box-sizing: border-box');
+  assert.match(busyBlock, /aspect-ratio:\s*1\s*\/\s*1;/, '.is-busy::after must lock 1 / 1 aspect-ratio');
+  assert.match(busyBlock, /flex-shrink:\s*0;/, '.is-busy::after must set flex-shrink: 0');
+  assert.match(busyBlock, /border:\s*2px solid color-mix\(in srgb,\s*currentColor 22%,\s*transparent\);/, '.is-busy::after must render a full circular track ring');
+  assert.match(busyBlock, /border-top-color:\s*currentColor;/, '.is-busy::after must highlight the 90-degree top arc');
+  assert.doesNotMatch(busyBlock, /border-top-color:\s*transparent;/, '.is-busy::after must not use horseshoe transparent top cutout');
+
+  assert.match(baseCss, /md-filled-button\.is-busy::after,\s*md-outlined-button\.is-busy::after,\s*md-text-button\.is-busy::after,\s*md-filled-tonal-button\.is-busy::after\s*\{[^}]*position:\s*absolute;[^}]*top:\s*50%;[^}]*left:\s*50%;[^}]*animation:\s*nerv-btn-spin-centered/s, 'MD3 buttons must center .is-busy::after inside the button surface');
+  assert.match(baseCss, /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[^}]*\.is-busy::after[^}]*animation:\s*none;/s, 'reduced-motion guard must be preserved');
+  assert.ok(consoleCss.includes('nerv-btn-spin-centered'), 'assembled console.css must include nerv-btn-spin-centered');
+});
