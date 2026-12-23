@@ -544,3 +544,28 @@ test('CASE-NERV-363: /setup supports standalone vs join_cluster start mode, invi
     assert.ok(ko[k] && en[k], `missing symmetric join_cluster i18n key ${k}`);
   }
 });
+
+test('CASE-NERV-370: review dry-run retry button lives in sticky footer beside apply and verify banner is status-only', () => {
+  const src = read('shell-ui/src/main/webapp/js/25-setup-provisioning.js');
+
+  // 1. Verify banner contains only icon + copy (no action wrapper / retry button)
+  assert.match(src, /verifyBanner\.append\(verifyIcon,\s*verifyCopy\);/, 'verify banner must be status-only (icon + copy)');
+  assert.doesNotMatch(src, /provision-verify-actions/, 'verify banner must not render .provision-verify-actions wrapper');
+
+  // 2. Retry button is placed directly before apply button inside .provision-footer-actions
+  assert.match(src, /footerRight\.append\(skipBtn,\s*nextBtn,\s*dryBtn,\s*applyBtn\);/, '#provision-dry-run-btn must be placed before #provision-apply-btn in .provision-footer-actions');
+
+  // 3. Retry button is hidden by default and only shown on final review step
+  assert.match(src, /dryBtn\.hidden\s*=\s*true;/, '#provision-dry-run-btn must start hidden');
+  assert.match(src, /dryBtn\.hidden\s*=\s*!isLast;/, 'syncWizardView must toggle #provision-dry-run-btn visibility on review step only');
+
+  // 4. Review tour still targets #provision-dry-run-btn inside overlay
+  assert.match(src, /stepId:\s*"review",\s*selector:\s*"#provision-dry-run-btn"/, 'review tour must keep targeting #provision-dry-run-btn');
+
+  // 5. CSS class mismatch resolved in assembled console.css
+  const css = read('shell-ui/src/main/webapp/console.css');
+  assert.match(css, /\.provision-verify-banner\s*\{[^}]*justify-content:\s*flex-start;/, '.provision-verify-banner must align left');
+  assert.match(css, /\.provision-verify-icon\s*\{/, 'console.css must define .provision-verify-icon');
+  assert.match(css, /\.provision-verify-copy\s*\{[^}]*flex:\s*1;/, 'console.css must define .provision-verify-copy with flex: 1');
+  assert.doesNotMatch(css, /\.provision-verify-banner-copy/, 'obsolete .provision-verify-banner-copy mismatch class must be removed');
+});

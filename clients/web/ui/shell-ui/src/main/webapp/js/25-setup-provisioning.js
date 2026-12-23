@@ -2110,14 +2110,7 @@
     verifyDesc.id = "provision-verify-desc";
     verifyDesc.textContent = t("setup.review.verify.runningDesc", "경로, 커넥터, 에이전트 좌석 유효성을 자동으로 확인하고 있습니다.");
     verifyCopy.append(verifyTitle, verifyDesc);
-    const verifyActions = document.createElement("div");
-    verifyActions.className = "provision-verify-actions";
-    const dryBtn = document.createElement("md-outlined-button");
-    dryBtn.id = "provision-dry-run-btn";
-    dryBtn.type = "button";
-    dryBtn.textContent = t("setup.review.verify.retryBtn", "다시 검증");
-    verifyActions.append(dryBtn);
-    verifyBanner.append(verifyIcon, verifyCopy, verifyActions);
+    verifyBanner.append(verifyIcon, verifyCopy);
 
     const reviewSummary = document.createElement("div");
     reviewSummary.id = "provision-review-summary";
@@ -2186,6 +2179,12 @@
       syncWizardView("forward");
     };
 
+    const dryBtn = document.createElement("md-outlined-button");
+    dryBtn.id = "provision-dry-run-btn";
+    dryBtn.type = "button";
+    dryBtn.hidden = true;
+    dryBtn.textContent = t("setup.review.verify.retryBtn", "다시 검증");
+
     const applyBtn = document.createElement("md-filled-button");
     applyBtn.id = "provision-apply-btn";
     applyBtn.type = "button";
@@ -2193,7 +2192,7 @@
       ? t("setup.applyInitialBtn", "구성 적용 및 NERV 시작")
       : t("setup.applyWorkspaceBtn", "워크스페이스 일괄 생성");
 
-    footerRight.append(skipBtn, nextBtn, applyBtn);
+    footerRight.append(skipBtn, nextBtn, dryBtn, applyBtn);
     footer.append(prevBtn, footerMeta, footerRight);
     shell.append(footer);
 
@@ -2727,6 +2726,7 @@
       skipBtn.hidden = cur.phase !== "fork" || isLast;
       nextBtn.hidden = isLast;
       syncContextAside(cur);
+      dryBtn.hidden = !isLast;
       applyBtn.hidden = !isLast;
       if (isLast) {
         runAutoReviewDryRun();
