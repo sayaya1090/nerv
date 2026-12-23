@@ -136,6 +136,90 @@ func (s *Server) handleDeployRelease(w http.ResponseWriter, r *http.Request) {
 	writeNoStoreJSON(w, http.StatusOK, map[string]any{"released": true, "release": rel})
 }
 
+func (s *Server) makeReleaseProgressNotifier() func(app.ReleaseProgressEvent) {
+	return func(ev app.ReleaseProgressEvent) {
+		s.notifyOperationProgress(ev.Zone, ev.WorkspaceID, "merge_release_prs", ev.ReleaseID, ev.Current, ev.Total, ev.Label)
+		if ev.Zone == zone.Open {
+			s.notifyOperationProgress(zone.Secure, ev.WorkspaceID, "merge_release_prs", ev.ReleaseID, ev.Current, ev.Total, ev.Label)
+		}
+	}
+}
+
+func (s *Server) makeReleaseConflictResolver(mergeMethod, actorID string) func(ctx context.Context, releaseID string, pr delivery.ReleasePRStatus) app.ConflictResolvingPR {
+	return func(ctx context.Context, releaseID string, pr delivery.ReleasePRStatus) app.ConflictResolvingPR {
+		out := app.ConflictResolvingPR{
+			CaseID: pr.CaseID,
+			Repo:   pr.Repo,
+			Number: pr.Number,
+			URL:    pr.URL,
+		}
+		res, err := s.svc.ResolveCasePRConflict(ctx, pr.CaseID)
+		if err != nil {
+			out.Status = "failed"
+			out.Message = err.Error()
+			return out
+		}
+		out.HeadBranch = res.HeadBranch
+		out.BaseBranch = res.BaseBranch
+		out.ConflictedFiles = res.ConflictedFiles
+		out.SeatID = res.SeatID
+		if res.Status == "auto_merged" {
+			s.invalidateReleaseExternalCacheForCase(pr.CaseID)
+			out.Status = "auto_merged"
+			out.Message = res.Message
+			return out
+		}
+		if !s.svc.HasInvestigationEngine() || s.bgCtx == nil || s.bgCtx.Err() != nil {
+			out.Status = "failed"
+			out.Message = "충돌 해소를 위임할 실행 엔진이 비활성 상태입니다"
+			return out
+		}
+		cLoaded, lErr := s.svc.LoadCase(ctx, pr.CaseID)
+		if lErr != nil || cLoaded == nil {
+			out.Status = "failed"
+			out.Message = fmt.Sprintf("케이스 %q를 찾을 수 없습니다", pr.CaseID)
+			return out
+		}
+		s.svc.RegisterPendingReleaseRemerge(pr.CaseID, releaseID, mergeMethod, actorID)
+		solveReq := app.AutonomousSolveRequest{
+			CaseID:             pr.CaseID,
+			SeatID:             strings.TrimSpace(res.SeatID),
+			TargetBranch:       strings.TrimSpace(res.BaseBranch),
+			Prompt:             res.SolvePrompt,
+			ConflictHeadBranch: res.HeadBranch,
+			ConflictBaseBranch: res.BaseBranch,
+		}
+		requestID, queued, _, accepted := s.enqueueOrDispatchSolve(cLoaded, solveReq)
+		if !accepted {
+			out.Status = "failed"
+			out.Message = "해당 케이스에서 이미 에이전트 작업이 실행 중이거나 대기열에 등록되어 있습니다"
+			return out
+		}
+		out.Status = "delegated"
+		out.RequestID = requestID
+		out.Queued = queued
+		out.Message = res.Message
+		return out
+	}
+}
+
+func (s *Server) runPostConflictAutoRemerge(ctx context.Context, pending app.PendingReleaseRemerge) {
+	if ctx == nil || ctx.Err() != nil || strings.TrimSpace(pending.ReleaseID) == "" {
+		return
+	}
+	am := s.svc.AutoMergeReleasePRsWithOptions(ctx, pending.ReleaseID, pending.MergeMethod, pending.ActorID, app.AutoMergeOptions{
+		OnProgress:        s.makeReleaseProgressNotifier(),
+		OnConflictResolve: s.makeReleaseConflictResolver(pending.MergeMethod, pending.ActorID),
+	})
+	if am.MergedCount > 0 {
+		s.invalidateReleaseExternalCache(pending.ReleaseID)
+		if len(am.ConflictResolving) == 0 {
+			_ = s.svc.StartReleaseTests(ctx, pending.ReleaseID, false)
+		}
+	}
+	s.broadcastSSE(zone.Secure)
+}
+
 func (s *Server) handleMergeReleasePRs(w http.ResponseWriter, r *http.Request) {
 	releaseID := strings.TrimSpace(r.PathValue("releaseID"))
 	if releaseID == "" {
@@ -143,11 +227,12 @@ func (s *Server) handleMergeReleasePRs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Repo             string            `json:"repo,omitempty"`
-		PRNumber         int               `json:"pr_number,omitempty"`
-		MergeMethod      string            `json:"merge_method,omitempty"`
-		ExpectedHeadSHA  string            `json:"expected_head_sha,omitempty"`
-		ExpectedHeadSHAs map[string]string `json:"expected_head_shas,omitempty"`
+		Repo                 string            `json:"repo,omitempty"`
+		PRNumber             int               `json:"pr_number,omitempty"`
+		MergeMethod          string            `json:"merge_method,omitempty"`
+		ExpectedHeadSHA      string            `json:"expected_head_sha,omitempty"`
+		ExpectedHeadSHAs     map[string]string `json:"expected_head_shas,omitempty"`
+		AutoResolveConflicts *bool             `json:"auto_resolve_conflicts,omitempty"`
 	}
 	if err := decodeOptionalJSONBody(w, r, &req); err != nil {
 		writeJSONDecodeError(w, err)
@@ -158,18 +243,15 @@ func (s *Server) handleMergeReleasePRs(w http.ResponseWriter, r *http.Request) {
 		actorID = strings.TrimSpace(sess.grant.Subject)
 	}
 	res, err := s.svc.MergeReleasePRs(r.Context(), releaseID, app.MergeReleasePRsRequest{
-		Repo:             req.Repo,
-		PRNumber:         req.PRNumber,
-		MergeMethod:      req.MergeMethod,
-		ExpectedHeadSHA:  req.ExpectedHeadSHA,
-		ExpectedHeadSHAs: req.ExpectedHeadSHAs,
-		ActorID:          actorID,
-		OnProgress: func(ev app.ReleaseProgressEvent) {
-			s.notifyOperationProgress(ev.Zone, ev.WorkspaceID, "merge_release_prs", ev.ReleaseID, ev.Current, ev.Total, ev.Label)
-			if ev.Zone == zone.Open {
-				s.notifyOperationProgress(zone.Secure, ev.WorkspaceID, "merge_release_prs", ev.ReleaseID, ev.Current, ev.Total, ev.Label)
-			}
-		},
+		Repo:                 req.Repo,
+		PRNumber:             req.PRNumber,
+		MergeMethod:          req.MergeMethod,
+		ExpectedHeadSHA:      req.ExpectedHeadSHA,
+		ExpectedHeadSHAs:     req.ExpectedHeadSHAs,
+		AutoResolveConflicts: req.AutoResolveConflicts,
+		ActorID:              actorID,
+		OnProgress:           s.makeReleaseProgressNotifier(),
+		OnConflictResolve:    s.makeReleaseConflictResolver(req.MergeMethod, actorID),
 	})
 	if err != nil {
 		status := http.StatusBadRequest
@@ -326,8 +408,9 @@ func (s *Server) handlePlanRelease(w http.ResponseWriter, r *http.Request) {
 		DeployDecisionID  string                            `json:"deploy_decision_id,omitempty"`
 		TestPlanReview    *delivery.TestPlanReview          `json:"test_plan_review,omitempty"`
 		TestSchedule      []delivery.TestMilestone          `json:"test_schedule,omitempty"`
-		AutoMergePRs      *bool                             `json:"auto_merge_prs,omitempty"`
-		MergeMethod       string                            `json:"merge_method,omitempty"`
+		AutoMergePRs         *bool                             `json:"auto_merge_prs,omitempty"`
+		AutoResolveConflicts *bool                             `json:"auto_resolve_conflicts,omitempty"`
+		MergeMethod          string                            `json:"merge_method,omitempty"`
 	}
 	if !decodeRequiredJSONBody(w, r, &req) {
 		return
@@ -497,7 +580,15 @@ func (s *Server) handlePlanRelease(w http.ResponseWriter, r *http.Request) {
 	autoMergeEnabled := req.AutoMergePRs == nil || *req.AutoMergePRs
 	var autoMergeRes *app.AutoMergeReleasePRsResult
 	if autoMergeEnabled && len(rel.IncludedCases) > 0 {
-		am := s.svc.AutoMergeReleasePRs(r.Context(), rel.ReleaseID, req.MergeMethod, "operator")
+		actorID := "operator"
+		if sess := s.externalSession(r); sess != nil && strings.TrimSpace(sess.grant.Subject) != "" {
+			actorID = strings.TrimSpace(sess.grant.Subject)
+		}
+		am := s.svc.AutoMergeReleasePRsWithOptions(r.Context(), rel.ReleaseID, req.MergeMethod, actorID, app.AutoMergeOptions{
+			AutoResolveConflicts: req.AutoResolveConflicts,
+			OnProgress:           s.makeReleaseProgressNotifier(),
+			OnConflictResolve:    s.makeReleaseConflictResolver(req.MergeMethod, actorID),
+		})
 		if am.Attempted {
 			autoMergeRes = &am
 			if am.CandidateSHA != "" {

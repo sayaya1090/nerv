@@ -111,12 +111,23 @@ type connectorState struct {
 	issueCache        map[zone.Zone]*zoneIssueCache
 }
 
+// PendingReleaseRemerge records a release waiting to automatically retry PR merge
+// once a delegated PR conflict resolution case_solve finishes pushing its branch.
+type PendingReleaseRemerge struct {
+	ReleaseID   string
+	MergeMethod string
+	ActorID     string
+}
+
 // releaseState encapsulates serialization mutexes for release mutations,
-// hub artifact publishing, and automated issue-to-case proposals.
+// hub artifact publishing, automated issue-to-case proposals, and conflict re-merge tracking.
 type releaseState struct {
-	releaseMu    sync.Mutex
-	hubPublishMu sync.Mutex
-	proposalMu   sync.Mutex
+	releaseMu           sync.Mutex
+	hubPublishMu        sync.Mutex
+	proposalMu          sync.Mutex
+	conflictRetryMu     sync.Mutex
+	conflictRetryCounts map[string]int
+	pendingRemerges     map[string]PendingReleaseRemerge
 }
 
 // seatRuntimeState encapsulates live interactive question channels,

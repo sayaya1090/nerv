@@ -1090,6 +1090,11 @@ func (s *Server) launchSolveGoroutine(c *caseflow.Case, req app.AutonomousSolveR
 			}
 		}
 		s.invalidateReleaseExternalCacheForCase(c.ID)
+		if err == nil && strings.TrimSpace(req.ConflictHeadBranch) != "" && s.bgCtx != nil && s.bgCtx.Err() == nil {
+			if pending, ok := s.svc.ConsumePendingReleaseRemerge(c.ID); ok {
+				s.runPostConflictAutoRemerge(s.bgCtx, pending)
+			}
+		}
 		s.broadcastSSE(zone.Secure)
 		if c.Zone == zone.Open {
 			s.broadcastSSE(zone.Open)

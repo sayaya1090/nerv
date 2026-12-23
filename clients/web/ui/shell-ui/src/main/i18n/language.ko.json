@@ -321,6 +321,7 @@
   "shell.progress.deploy_stage": "배포 스테이지 반영 및 상태 검증 중…",
   "shell.progress.rollback_stage": "Rollback 참조 복원 및 상태 기록 중…",
   "shell.progress.merging_prs": "PR Merge 중…",
+  "shell.progress.plan_merge_title": "릴리즈 저장 및 PR 자동 Merge",
   "shell.progress.archiving_batch": "일괄 아카이브 중…",
   "shell.progress.deploying": "배포 진행 중…",
   "shell.progress.rolling_back": "Rollback 진행 중…",
