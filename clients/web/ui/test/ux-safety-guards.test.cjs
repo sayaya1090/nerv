@@ -48,3 +48,24 @@ test('CASE-NERV-476: Danger confirm tone, 2-step guard, peer delete confirm, Und
   assert.match(navJs, /busyBtn\.classList\.add\("is-busy"\)/, 'postManagerAction must mark clicked button .is-busy');
   assert.match(baseCss, /\.is-busy::after/, 'CSS must render inline spinner on .is-busy buttons');
 });
+
+test('CASE-NERV-498: PROD badge excludes post-prod and waits for deployable/inFlight state, and duplicate open-PR merge CTA is removed from top bar', () => {
+  const detailCardJava = fs.readFileSync(
+    path.join(uiRoot, 'releases-ui/src/main/java/dev/sayaya/nerv/releases/ReleaseDetailCard.java'),
+    'utf8'
+  );
+  const prPanelJava = fs.readFileSync(
+    path.join(uiRoot, 'releases-ui/src/main/java/dev/sayaya/nerv/releases/ReleasePRAndCIPanel.java'),
+    'utf8'
+  );
+
+  // 1. PROD stage excludes post_release / post-prod and only shows when deployable or inFlight
+  assert.match(detailCardJava, /"post_release"\.equalsIgnoreCase\(stageEnv\)/, 'isPostRelease must exclude post_release env');
+  assert.match(detailCardJava, /cardStage\.toLowerCase\(\)\.contains\("post-prod"\)/, 'isPostRelease must exclude post-prod stage names');
+  assert.doesNotMatch(detailCardJava, /cardStage\.toLowerCase\(\)\.contains\("prod"\)/, 'isProdStage must not naively match any stage containing prod');
+  assert.match(detailCardJava, /boolean showProdCue = isProdStage && \(canDeploy \|\| inFlight\);/, 'PROD cue must only render when deployable or inFlight');
+
+  // 2. Duplicate open-PR batch merge CTA removed from top bar while PR panel keeps batch merge
+  assert.doesNotMatch(detailCardJava, /releases\.cta\.mergeOpenPRs/, 'top CTA bar must not duplicate open PR batch merge');
+  assert.match(prPanelJava, /Host\.mergeReleasePRs\(relId,\s*0,/, 'ReleasePRAndCIPanel must retain PR batch merge button');
+});

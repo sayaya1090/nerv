@@ -111,13 +111,14 @@ final class ReleaseDetailCard {
         String relLabel = Releases.formatReleaseLabel(relId, str(r, "version"));
         JSONObject stageMeta = cardStage.isEmpty() ? null : stageById.get(cardStage);
         String stageEnv = stageMeta == null ? "" : str(stageMeta, "environment").trim();
-        boolean isProdStage = cardStage.toLowerCase().contains("prod")
-                || "prod".equalsIgnoreCase(stageEnv)
-                || "production".equalsIgnoreCase(stageEnv);
+        boolean isPostRelease = "post_release".equalsIgnoreCase(stageEnv)
+                || cardStage.toLowerCase().contains("post-prod")
+                || cardStage.toLowerCase().contains("post_prod");
+        boolean isProdStage = !isPostRelease
+                && ("prod".equalsIgnoreCase(stageEnv) || "production".equalsIgnoreCase(stageEnv));
         HTMLElement c = cardIn(target, relId + " / " + str(r, "version"),
                 str(r, "title"), cardBadge, tone);
         c.classList.add(stageAccentClass, "rel-detail-card");
-        if (isProdStage) c.classList.add("is-prod-stage");
 
         // 1. Top single primary CTA bar + grouped secondary actions (zero-scroll access)
         boolean isFinalized = "released".equals(state) || "rolled_back".equals(state);
@@ -128,15 +129,15 @@ final class ReleaseDetailCard {
         boolean canRollback = canManage && canRevert && ("released".equals(state) || rollbackFailed);
         boolean canVault = canManage && bool(row, "can_export_vault");
         boolean canWiki = canManage && bool(row, "can_publish_wiki");
-        JSONObject topPrReport = obj(row, "pr_report");
-        int openPRCount = topPrReport == null ? 0 : (int) num(topPrReport, "open_count");
+        boolean showProdCue = isProdStage && (canDeploy || inFlight);
+        if (showProdCue) c.classList.add("is-prod-stage");
         if (canEdit || canDeploy || canRollback || canVault || canWiki || (canManage && !inFlight)) {
             HTMLElement topBar = add(c, "div", "");
             topBar.id = "release-primary-cta-bar";
             topBar.className = "rel-detail-top-actions release-primary-cta-bar";
             HTMLElement primarySlot = add(topBar, "div", "");
             primarySlot.className = "rel-primary-cta-slot";
-            if (isProdStage) {
+            if (showProdCue) {
                 HTMLElement prodBadge = add(primarySlot, "span", "PROD");
                 prodBadge.className = "rel-prod-badge";
                 prodBadge.setAttribute("title", Labels.t("releases.prodWarning", "운영(PROD) 환경 스테이지입니다. 배포 전 검증 상태를 다시 확인하세요."));
@@ -149,10 +150,6 @@ final class ReleaseDetailCard {
                     actionWithIcon(primarySlot, Labels.t("releases.s042", "배포 실행"),
                             () -> Host.deployRelease(relId, relLabel), true, Icons.ROCKET_SOLID, false);
                 }
-            } else if (canEdit && openPRCount > 0) {
-                actionWithIcon(primarySlot, Labels.t("releases.cta.mergeOpenPRs", "열린 PR 일괄 Merge ({0}건)", String.valueOf(openPRCount)),
-                        () -> Host.mergeReleasePRs(relId, 0, "", "squash", Labels.t("releases.prMergeAllScope", "포함된 모든 Open PR")),
-                        true, Icons.CODE_BRANCH, false);
             } else if (canEdit && !stageDone && blockedUps.isEmpty()) {
                 actionWithIcon(primarySlot, Labels.t("releases.cta.startTests", "검증 테스트 실행"),
                         () -> Host.startReleaseTests(relId), true, Icons.BOLT, false);
