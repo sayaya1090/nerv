@@ -2567,7 +2567,6 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     if (showMergeProgress) {
       const relId = String(parsed?.release_id || "").trim();
       const label = formatNamedId(parsed?.title || parsed?.version, relId);
-      submitting = true;
       openedDialog = openProgressOnlyConfirm(
         t("shell.progress.plan_merge_title", "릴리즈 저장 및 PR 자동 Merge"),
         label,
@@ -2588,7 +2587,6 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     });
     if (!openedDialog) return reqPromise;
     return Promise.resolve(reqPromise).finally(() => {
-      submitting = false;
       const applyBtn = $("apply");
       if (applyBtn) applyBtn.disabled = false;
       closeConfirm();
