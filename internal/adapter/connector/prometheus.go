@@ -20,15 +20,20 @@ import (
 	"github.com/sayaya1090/nerv/internal/port"
 )
 
-// PrometheusConnector executes strictly operator-allowlisted PromQL metric queries (`[integrations.<name>.metrics.<key>]`)
-// at pre-deploy baseline and post-deploy canary observation timestamps (`CanaryMetricsProvider`).
-// Arbitrary or LLM-synthesized PromQL queries are never accepted.
+var _ port.MetricsQuerier = (*PrometheusConnector)(nil)
+
+// PrometheusConnector executes operator-allowlisted canary PromQL metric queries (`CanaryMetricsProvider`)
+// and bounded read-only PromQL queries (`MetricsQuerier`) for workspace-scoped companion diagnostics.
 type PrometheusConnector struct {
 	prof   config.IntegrationProfile
 	client *http.Client
 }
 
-const maxCanaryWindow = 24 * time.Hour
+const (
+	maxCanaryWindow            = 24 * time.Hour
+	maxPromMCPSeries           = 50
+	maxPromMCPSamplesPerSeries = 200
+)
 
 // NewPrometheusConnector validates `api_base_url` against SSRF and zone rules and constructs a read-only PrometheusConnector.
 func NewPrometheusConnector(prof config.IntegrationProfile, allowLoopbackForTest bool) (*PrometheusConnector, error) {
@@ -321,4 +326,143 @@ func parsePromSamplePair(pair []json.RawMessage) (float64, bool) {
 		return 0, false
 	}
 	return fv, true
+}
+
+// QueryInstant executes a bounded, read-only PromQL instant query (`/api/v1/query`).
+func (p *PrometheusConnector) QueryInstant(ctx context.Context, promQL, evalTime string) (port.PrometheusQueryResult, error) {
+	q := strings.TrimSpace(promQL)
+	if q == "" {
+		return port.PrometheusQueryResult{}, fmt.Errorf("promql query is required")
+	}
+	u, err := url.Parse(p.prof.APIBaseURL + "/api/v1/query")
+	if err != nil {
+		return port.PrometheusQueryResult{}, err
+	}
+	qv := u.Query()
+	qv.Set("query", q)
+	if t := strings.TrimSpace(evalTime); t != "" {
+		qv.Set("time", t)
+	}
+	u.RawQuery = qv.Encode()
+	return p.doPromQLQuery(ctx, u.String())
+}
+
+// QueryRange executes a bounded, read-only PromQL range query (`/api/v1/query_range`).
+func (p *PrometheusConnector) QueryRange(ctx context.Context, promQL, start, end, step string) (port.PrometheusQueryResult, error) {
+	q := strings.TrimSpace(promQL)
+	if q == "" {
+		return port.PrometheusQueryResult{}, fmt.Errorf("promql query is required")
+	}
+	start = strings.TrimSpace(start)
+	end = strings.TrimSpace(end)
+	if start == "" || end == "" {
+		return port.PrometheusQueryResult{}, fmt.Errorf("start and end are required for range queries")
+	}
+	step = strings.TrimSpace(step)
+	if step == "" {
+		step = "60s"
+	}
+	u, err := url.Parse(p.prof.APIBaseURL + "/api/v1/query_range")
+	if err != nil {
+		return port.PrometheusQueryResult{}, err
+	}
+	qv := u.Query()
+	qv.Set("query", q)
+	qv.Set("start", start)
+	qv.Set("end", end)
+	qv.Set("step", step)
+	u.RawQuery = qv.Encode()
+	return p.doPromQLQuery(ctx, u.String())
+}
+
+func (p *PrometheusConnector) doPromQLQuery(ctx context.Context, fullURL string) (port.PrometheusQueryResult, error) {
+	reqCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, fullURL, nil)
+	if err != nil {
+		return port.PrometheusQueryResult{}, err
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", "nerv-governance-connector/1.0")
+	if envName := strings.TrimSpace(p.prof.AuthEnv); envName != "" {
+		if tok := strings.TrimSpace(os.Getenv(envName)); tok != "" {
+			req.Header.Set("Authorization", "Bearer "+strings.TrimPrefix(tok, "Bearer "))
+		}
+	}
+	resp, err := p.client.Do(req)
+	if err != nil {
+		return port.PrometheusQueryResult{}, sanitizeHTTPError("prometheus", http.MethodGet, fullURL, err)
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxConnectorResponseBytes))
+	if err != nil {
+		return port.PrometheusQueryResult{}, err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return port.PrometheusQueryResult{}, fmt.Errorf("prometheus GET %s failed: HTTP %d", RedactedOrigin(p.prof.APIBaseURL), resp.StatusCode)
+	}
+
+	var payload struct {
+		Status    string   `json:"status"`
+		ErrorType string   `json:"errorType"`
+		Error     string   `json:"error"`
+		Warnings  []string `json:"warnings"`
+		Data      struct {
+			ResultType string          `json:"resultType"`
+			Result     json.RawMessage `json:"result"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return port.PrometheusQueryResult{}, fmt.Errorf("invalid prometheus response JSON: %w", err)
+	}
+	if payload.Status != "success" {
+		errMsg := strings.TrimSpace(payload.Error)
+		if errMsg == "" {
+			errMsg = strings.TrimSpace(payload.ErrorType)
+		}
+		if errMsg == "" {
+			errMsg = "unknown prometheus query error"
+		}
+		return port.PrometheusQueryResult{}, fmt.Errorf("prometheus query failed: %s", sanitizeSingleLineTitle(errMsg, 200))
+	}
+
+	out := port.PrometheusQueryResult{
+		ResultType: strings.TrimSpace(payload.Data.ResultType),
+		Warnings:   payload.Warnings,
+	}
+	switch out.ResultType {
+	case "scalar", "string":
+		var pair []any
+		if err := json.Unmarshal(payload.Data.Result, &pair); err == nil {
+			out.Scalar = pair
+		}
+	case "vector", "matrix":
+		var rawSeries []struct {
+			Metric map[string]string `json:"metric"`
+			Value  []any             `json:"value"`
+			Values [][]any           `json:"values"`
+		}
+		if err := json.Unmarshal(payload.Data.Result, &rawSeries); err != nil {
+			return port.PrometheusQueryResult{}, fmt.Errorf("invalid prometheus %s result: %w", out.ResultType, err)
+		}
+		if len(rawSeries) > maxPromMCPSeries {
+			rawSeries = rawSeries[:maxPromMCPSeries]
+			out.Truncated = true
+		}
+		out.Series = make([]port.PrometheusSeries, 0, len(rawSeries))
+		for _, item := range rawSeries {
+			vals := item.Values
+			if len(vals) > maxPromMCPSamplesPerSeries {
+				vals = vals[len(vals)-maxPromMCPSamplesPerSeries:]
+				out.Truncated = true
+			}
+			out.Series = append(out.Series, port.PrometheusSeries{
+				Metric: item.Metric,
+				Value:  item.Value,
+				Values: vals,
+			})
+		}
+	}
+	return out, nil
 }

@@ -366,6 +366,53 @@ func toolsList() []any {
 				"sha":            strField("Optional expected head SHA guard for merge."),
 			}, []string{"action", "number"}),
 		},
+		map[string]any{
+			"name":        "nerv_confluence_search",
+			"description": "Search Confluence wiki pages connected to this workspace using keywords or CQL without accessing raw credentials.",
+			"inputSchema": schema(map[string]any{
+				"connector": strField("Optional Confluence connector name (auto-resolved when the workspace has a single eligible Confluence connector)."),
+				"query":     strField("Search keyword phrase or Confluence CQL expression (e.g. 'deployment runbook' or 'title ~ \"ADR\"')."),
+				"space_key": strField("Optional Confluence space key filter (defaults to the connector's configured project/space when set)."),
+				"limit":     map[string]any{"type": "integer", "description": "Optional maximum number of results (1-25, default 10)."},
+			}, []string{"query"}),
+			"annotations": readOnly(),
+		},
+		map[string]any{
+			"name":        "nerv_confluence_read",
+			"description": "Read a Confluence page snapshot (title, version, SHA-256, plain-text excerpt, and web URL) by page ID or same-origin URL.",
+			"inputSchema": schema(map[string]any{
+				"connector": strField("Optional Confluence connector name (auto-resolved when unambiguous)."),
+				"page_id":   strField("Confluence page ID, 'confluence:<id>' ref, or same-origin Confluence page URL."),
+				"url":       strField("Optional alias for page_id when passing a same-origin Confluence page URL."),
+			}, []string{}),
+			"annotations": readOnly(),
+		},
+		map[string]any{
+			"name":        "nerv_confluence_publish",
+			"description": "Create or safely update a Confluence page from Markdown on a workspace-connected Confluence connector with allow_outbound_push enabled.",
+			"inputSchema": schema(map[string]any{
+				"connector":        strField("Optional Confluence connector name (auto-resolved when unambiguous)."),
+				"title":            strField("Confluence page title."),
+				"markdown_body":    strField("Markdown document content to publish as Confluence storage HTML."),
+				"previous_doc_id":  strField("Optional existing page ID when updating a previously published page."),
+				"previous_version": strField("Optional previous integer version string to detect concurrent wiki edits."),
+				"case_id":          strField("Optional related NERV case ID for audit attribution."),
+				"release_id":       strField("Optional related NERV release ID for audit attribution."),
+			}, []string{"title", "markdown_body"}),
+		},
+		map[string]any{
+			"name":        "nerv_prometheus_query",
+			"description": "Execute a bounded, read-only PromQL instant or range query against a workspace-connected Prometheus connector for incident analysis or release verification.",
+			"inputSchema": schema(map[string]any{
+				"connector": strField("Optional Prometheus connector name (auto-resolved when the workspace has a single eligible Prometheus connector)."),
+				"query":     strField("PromQL expression to evaluate (read-only)."),
+				"time":      strField("Optional evaluation timestamp (RFC3339 or Unix seconds) for instant queries."),
+				"start":     strField("Optional range start timestamp (RFC3339 or Unix seconds). When both start and end are provided, executes a range query."),
+				"end":       strField("Optional range end timestamp (RFC3339 or Unix seconds)."),
+				"step":      strField("Optional range query resolution step (e.g. '60s', '5m'; default '60s')."),
+			}, []string{"query"}),
+			"annotations": readOnly(),
+		},
 	}
 }
 // InitializeInstructions is returned in the MCP `initialize` response so MCP clients
