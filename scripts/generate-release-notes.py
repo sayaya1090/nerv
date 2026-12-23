@@ -11,11 +11,13 @@ import subprocess
 import sys
 
 CONVENTIONAL_RE = re.compile(r"^(?P<type>[a-zA-Z]+)(?:\((?P<scope>[^)]+)\))?(?P<breaking>!)?:\s*(?P<desc>.+)$")
+CASE_PREFIX_RE = re.compile(r"^(?:nerv\([^)]+\)\s*:\s*|\[(?:CASE|REL)-[A-Za-z0-9_-]+\]\s*:?\s*)+", re.IGNORECASE)
+BRACKET_TAG_RE = re.compile(r"^\[(?P<tag>[^\]\s]+)\]\s*")
 PR_NUM_RE = re.compile(r"\(#(\d+)\)")
 
-FEAT_TYPES = {"feat"}
-FIX_TYPES = {"fix"}
-UI_TYPES = {"style", "ux", "web"}
+FEAT_TYPES = {"feat", "feature"}
+FIX_TYPES = {"fix", "bug", "bugfix", "hotfix"}
+UI_TYPES = {"style", "ux", "ui", "web"}
 MAINT_TYPES = {"refactor", "ci", "chore", "docs", "test", "build", "perf", "nerv"}
 
 
@@ -94,20 +96,70 @@ def format_bullet(sha: str, subject: str, repo: str) -> str:
     return f"- {text} ({commit_ref})"
 
 
+def normalize_subject_for_classification(subject: str) -> str:
+    """Strip leading NERV case wrappers like `nerv(CASE-NERV-490):` or `[CASE-NERV-482]`."""
+    return CASE_PREFIX_RE.sub("", subject.strip()).strip()
+
+
+def classify_commit(subject: str) -> str:
+    """Classify a commit subject into one of: 'feat', 'fix', 'ui', 'maint'."""
+    norm = normalize_subject_for_classification(subject)
+
+    # 1. Inspect leading bracket tag(s), e.g. `[feat/cases-releases]`, `[UX/motion]`, `[question/bug]`
+    probe = norm
+    while True:
+        bm = BRACKET_TAG_RE.match(probe)
+        if not bm:
+            break
+        raw_tag = bm.group("tag").strip().lower()
+        parts = [p for p in raw_tag.split("/") if p]
+        primary = parts[0] if parts else ""
+        if primary in FEAT_TYPES:
+            return "feat"
+        if primary in FIX_TYPES:
+            return "fix"
+        if primary in UI_TYPES:
+            return "ui"
+        if primary in MAINT_TYPES:
+            return "maint"
+        # Check secondary subtag (e.g. `[question/bug]`)
+        for sub in parts[1:]:
+            if sub in FEAT_TYPES:
+                return "feat"
+            if sub in FIX_TYPES:
+                return "fix"
+            if sub in UI_TYPES:
+                return "ui"
+        probe = probe[bm.end():].strip()
+
+    # 2. Conventional commit prefix on normalized subject (or original subject when not `nerv(...)`)
+    for candidate in (norm, subject.strip()):
+        cm = CONVENTIONAL_RE.match(candidate)
+        if not cm:
+            continue
+        ctype = cm.group("type").lower()
+        if ctype in FEAT_TYPES:
+            return "feat"
+        if ctype in FIX_TYPES:
+            return "fix"
+        if ctype in UI_TYPES:
+            return "ui"
+        if ctype != "nerv":
+            return "maint"
+
+    # 3. Release-failure / bug-fix Korean subject fallback (e.g. `[릴리즈 v0.10.73] ... 실패 수정`)
+    if "실패 수정" in norm or "버그 수정" in norm:
+        return "fix"
+
+    return "maint"
+
+
 def categorize(commits: list[tuple[str, str]], repo: str) -> dict[str, list[str]]:
     buckets: dict[str, list[str]] = {"feat": [], "fix": [], "ui": [], "maint": []}
     for sha, subject in commits:
-        m = CONVENTIONAL_RE.match(subject)
-        ctype = m.group("type").lower() if m else ""
+        bucket = classify_commit(subject)
         bullet = format_bullet(sha, subject, repo)
-        if ctype in FEAT_TYPES:
-            buckets["feat"].append(bullet)
-        elif ctype in FIX_TYPES:
-            buckets["fix"].append(bullet)
-        elif ctype in UI_TYPES:
-            buckets["ui"].append(bullet)
-        else:
-            buckets["maint"].append(bullet)
+        buckets[bucket].append(bullet)
     return buckets
 
 

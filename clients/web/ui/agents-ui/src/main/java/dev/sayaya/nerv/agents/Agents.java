@@ -598,7 +598,10 @@ public class Agents implements EntryPoint {
         promptField.setAttribute("placeholder", Labels.t("agents.routinePromptPlaceholder", "최신 외부 자료를 탐색하고 직전 버전 대비 변화점만 요약해 /hub 산출물로 발행하세요."));
         if (isUpdate) setFieldValue(promptField, str(existing, "prompt"));
 
-        HTMLElement checks = add(form, "div", "");
+        HTMLElement footer = add(form, "div", "");
+        footer.className = "routine-form-footer";
+
+        HTMLElement checks = add(footer, "div", "");
         checks.className = "routine-form-checks";
         HTMLElement enabledWrap = add(checks, "label", "");
         HTMLElement enabledCb = add(enabledWrap, "md-checkbox", "");
@@ -616,10 +619,17 @@ public class Agents implements EntryPoint {
         if (initNotify) notifyCb.setAttribute("checked", "");
         add(notifyWrap, "span", Labels.t("agents.routineNotifyLabel", "새 산출물 발행 시 알림"));
 
-        HTMLElement actions = add(form, "div", "");
+        HTMLElement actions = add(footer, "div", "");
         actions.className = "routine-form-actions";
         final String existingId = isUpdate ? str(existing, "id") : "";
         final String wsId = str(payload, "workspace_id");
+        HTMLElement cancelBtn = actionWithIcon(actions, Labels.t("agents.routineCancel", "취소"), () -> {
+            routineEditorOpen = false;
+            editingRoutineId = "";
+            prefillRoutineSeatId = "";
+            if (!lastSource.isEmpty()) render(lastSource, lastDetail);
+        }, false, Icons.BAN, false);
+        cancelBtn.id = "routine-cancel-btn";
         HTMLElement saveBtn = actionWithIcon(actions, Labels.t("agents.routineSave", "루틴 저장"), () -> {
             JSONObject body = new JSONObject();
             if (isUpdate) body.put("id", new com.google.gwt.json.client.JSONString(existingId));
@@ -651,12 +661,6 @@ public class Agents implements EntryPoint {
             });
         }, true, Icons.CHECK, false);
         saveBtn.id = "routine-save-btn";
-        actionWithIcon(actions, Labels.t("agents.routineCancel", "취소"), () -> {
-            routineEditorOpen = false;
-            editingRoutineId = "";
-            prefillRoutineSeatId = "";
-            if (!lastSource.isEmpty()) render(lastSource, lastDetail);
-        }, false, Icons.BAN, false);
     }
 
     private static String jobTitle(String name) {

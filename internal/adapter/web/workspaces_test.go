@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -1079,6 +1080,7 @@ func TestWorkspaceReleaseCIAndAdvancedCaseRoutes(t *testing.T) {
 		{"/docs", `{"provider":"obsidian","vault":"notes","file":"spec.md"}`},
 		{"/retro", `{"provider":"obsidian"}`},
 		{"/resolve-conflict", `{}`},
+		{"/release-options", `{"target_release_id":"","auto_merge_on_verify":true}`},
 		{"/pact/submit", `{"pact":{"pact_id":"PACT-1"}}`},
 		{"/pact/ratify", `{}`},
 	}
@@ -1226,5 +1228,213 @@ func TestWorkspaceApprovalBriefUsesPinnedTargetsAndVisibleCases(t *testing.T) {
 	rel.WorkspaceID = "beta"
 	if b := build(); b != nil {
 		t.Fatalf("foreign release visible: %+v", b)
+	}
+}
+
+func TestWorkspaceSchedulerAndRoutinesAccessControl(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := app.NewService(st, nil)
+	ep := zone.EndpointProfile{Name: "ep-sec", Zone: zone.Secure, BaseURL: "http://127.0.0.1:11434/v1", ApprovedForSecure: true}
+	svc.WithEndpoints([]zone.EndpointProfile{ep})
+	if err := svc.ProvisionSeat(ctx, archetype.Seat{
+		SeatID:            "alpha-seat",
+		Zone:              zone.Secure,
+		ArchetypeID:       archetype.BackendDev,
+		Delegate:          "claude",
+		EndpointProfile:   ep.Name,
+		AllowedNamespaces: []string{"services/**"},
+	}, ep); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.ProvisionSeat(ctx, archetype.Seat{
+		SeatID:            "beta-seat",
+		Zone:              zone.Secure,
+		ArchetypeID:       archetype.BackendDev,
+		Delegate:          "claude",
+		EndpointProfile:   ep.Name,
+		AllowedNamespaces: []string{"services/**"},
+	}, ep); err != nil {
+		t.Fatal(err)
+	}
+	svc.WithWorkspaces(map[string]workspace.Workspace{
+		"alpha": {ID: "alpha", Name: "Alpha", Seats: []string{"alpha-seat"}},
+		"beta":  {ID: "beta", Name: "Beta", Seats: []string{"beta-seat"}},
+	})
+
+	userFile := filepath.Join(t.TempDir(), "users.json")
+	srv, err := NewServer(svc, st, Config{
+		SessionToken: "node-admin-sched-tok",
+		OpenToken:    "open-sched-tok",
+		UserFile:     userFile,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+
+	makeSession := func(sub string, roles map[string]string) string {
+		t.Helper()
+		g := userGrant{Issuer: localIssuer, Subject: sub, Role: "member", Scope: zone.Secure, WorkspaceRoles: roles}
+		if err := srv.users.update(g, false); err != nil {
+			t.Fatal(err)
+		}
+		srv.users.mu.Lock()
+		tok, err := srv.users.sessionLocked(ctx, g, time.Now().Add(time.Hour))
+		srv.users.mu.Unlock()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tok
+	}
+
+	viewerTok := makeSession("sched-viewer", map[string]string{"alpha": "viewer"})
+	alphaOpTok := makeSession("sched-alpha-op", map[string]string{"alpha": "operator"})
+	betaOpTok := makeSession("sched-beta-op", map[string]string{"beta": "operator"})
+
+	doReq := func(tok, wsID, method, path, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, "https://localhost"+path, strings.NewReader(body))
+		req.Header.Set("Origin", "https://localhost")
+		if wsID != "" {
+			req.Header.Set("X-Nerv-Workspace", wsID)
+		}
+		req.AddCookie(&http.Cookie{Name: "nerv_sso", Value: tok})
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, req)
+		return w
+	}
+
+	// 1. GET /api/scheduler/routines: viewer & operator both allowed (200)
+	if w := doReq(viewerTok, "alpha", http.MethodGet, "/api/scheduler/routines?zone=secure", ""); w.Code != http.StatusOK {
+		t.Fatalf("viewer GET /api/scheduler/routines: want 200, got %d %s", w.Code, w.Body.String())
+	}
+
+	// 2. POST /api/scheduler/run: viewer -> 403, alpha operator -> reaches handler (not 403)
+	if w := doReq(viewerTok, "alpha", http.MethodPost, "/api/scheduler/run", `{"job":"unknown-job"}`); w.Code != http.StatusForbidden {
+		t.Fatalf("viewer POST /api/scheduler/run: want 403, got %d %s", w.Code, w.Body.String())
+	}
+	if w := doReq(alphaOpTok, "alpha", http.MethodPost, "/api/scheduler/run", `{"job":"unknown-job"}`); w.Code == http.StatusForbidden {
+		t.Fatalf("alpha operator POST /api/scheduler/run should not be 403: got %d %s", w.Code, w.Body.String())
+	}
+
+	// 3. POST /api/scheduler/routines: viewer -> 403, foreign seat -> 403, alpha seat -> 201
+	createBody := `{"seat_id":"alpha-seat","title":"Daily check","schedule":"24h","prompt":"Check status","enabled":true}`
+	if w := doReq(viewerTok, "alpha", http.MethodPost, "/api/scheduler/routines", createBody); w.Code != http.StatusForbidden {
+		t.Fatalf("viewer POST /api/scheduler/routines: want 403, got %d %s", w.Code, w.Body.String())
+	}
+	if w := doReq(alphaOpTok, "alpha", http.MethodPost, "/api/scheduler/routines", `{"seat_id":"beta-seat","title":"Cross WS","schedule":"24h","prompt":"No"}`); w.Code != http.StatusForbidden {
+		t.Fatalf("cross-workspace seat POST /api/scheduler/routines: want 403, got %d %s", w.Code, w.Body.String())
+	}
+	wCreate := doReq(alphaOpTok, "alpha", http.MethodPost, "/api/scheduler/routines", createBody)
+	if wCreate.Code != http.StatusCreated {
+		t.Fatalf("alpha operator POST /api/scheduler/routines: want 201, got %d %s", wCreate.Code, wCreate.Body.String())
+	}
+	var created struct {
+		Routine app.CompanionRoutine `json:"routine"`
+	}
+	if err := json.Unmarshal(wCreate.Body.Bytes(), &created); err != nil || created.Routine.ID == "" {
+		t.Fatalf("invalid created routine response: %v %s", err, wCreate.Body.String())
+	}
+	rid := created.Routine.ID
+	if created.Routine.WorkspaceID != "alpha" {
+		t.Fatalf("expected created routine workspace_id=alpha, got %q", created.Routine.WorkspaceID)
+	}
+
+	// 4. PUT /api/scheduler/routines/{id} & POST .../run & DELETE:
+	//    viewer -> 403, beta operator -> 404, alpha operator -> 200 (or non-403/404 for run)
+	if w := doReq(viewerTok, "alpha", http.MethodPut, "/api/scheduler/routines/"+rid, `{"enabled":false}`); w.Code != http.StatusForbidden {
+		t.Fatalf("viewer PUT routine: want 403, got %d %s", w.Code, w.Body.String())
+	}
+	if w := doReq(betaOpTok, "beta", http.MethodPut, "/api/scheduler/routines/"+rid, `{"enabled":false}`); w.Code != http.StatusNotFound {
+		t.Fatalf("cross-workspace PUT routine: want 404, got %d %s", w.Code, w.Body.String())
+	}
+	if w := doReq(alphaOpTok, "alpha", http.MethodPut, "/api/scheduler/routines/"+rid, `{"enabled":false}`); w.Code != http.StatusOK {
+		t.Fatalf("alpha operator PUT routine toggle: want 200, got %d %s", w.Code, w.Body.String())
+	}
+	if w := doReq(betaOpTok, "beta", http.MethodPost, "/api/scheduler/routines/"+rid+"/run", `{}`); w.Code != http.StatusNotFound {
+		t.Fatalf("cross-workspace POST routine run: want 404, got %d %s", w.Code, w.Body.String())
+	}
+	if w := doReq(alphaOpTok, "alpha", http.MethodPost, "/api/scheduler/routines/"+rid+"/run", `{}`); w.Code == http.StatusForbidden || w.Code == http.StatusNotFound {
+		t.Fatalf("alpha operator POST routine run should reach handler, got %d %s", w.Code, w.Body.String())
+	}
+	if w := doReq(betaOpTok, "beta", http.MethodDelete, "/api/scheduler/routines/"+rid, ""); w.Code != http.StatusNotFound {
+		t.Fatalf("cross-workspace DELETE routine: want 404, got %d %s", w.Code, w.Body.String())
+	}
+	if w := doReq(alphaOpTok, "alpha", http.MethodDelete, "/api/scheduler/routines/"+rid, ""); w.Code != http.StatusOK {
+		t.Fatalf("alpha operator DELETE routine: want 200, got %d %s", w.Code, w.Body.String())
+	}
+}
+
+// TestWorkspaceRouteCoverageAudit enforces that every /api/* route registered in server_routes.go
+// is either explicitly handled by the workspace dispatcher (workspaces*.go) or explicitly classified
+// as node-only, preventing future accidental 403 "action unavailable for this workspace role" regressions.
+func TestWorkspaceRouteCoverageAudit(t *testing.T) {
+	t.Parallel()
+	routesSrc, err := os.ReadFile("server_routes.go")
+	if err != nil {
+		t.Fatalf("read server_routes.go: %v", err)
+	}
+	wsFiles := []string{"workspaces.go", "workspaces_handlers.go", "workspaces_seats_agents.go"}
+	var wsAll strings.Builder
+	for _, f := range wsFiles {
+		b, rErr := os.ReadFile(f)
+		if rErr != nil {
+			t.Fatalf("read %s: %v", f, rErr)
+		}
+		wsAll.Write(b)
+		wsAll.WriteByte('\n')
+	}
+	wsText := wsAll.String()
+
+	// Routes explicitly restricted to node-global management or handled outside serveWorkspace (e.g. WebSocket upgrade).
+	nodeOnlyOrExternal := map[string]bool{
+		"POST /api/users/recovery":      true,
+		"POST /api/users/end-sessions":  true,
+		"PUT /api/workspaces":           true,
+		"GET /api/users":                true,
+		"PUT /api/users":                true,
+		"DELETE /api/users":             true,
+		"GET /api/cluster":              true,
+		"POST /api/cases/{caseID}/workspace": true,
+		"GET /api/seat-folder":          true,
+		"POST /api/team-roles":          true,
+		"POST /api/judges":              true,
+		"POST /api/judges/diagnose-roles": true,
+		"GET /api/connectors":           true,
+		"POST /api/connectors/{name}/sync": true,
+		"GET /api/settings/oidc":        true,
+		"PUT /api/settings/oidc":        true,
+		"POST /api/settings":            true,
+		"GET /api/doctor":               true,
+		"GET /api/a2a/card":             true,
+		"GET /api/stream":               true,
+		// Handled by prefix/suffix matching in workspaces_handlers.go:
+		"PUT /api/projects/{projectID}":           true,
+		"DELETE /api/projects/{projectID}":        true,
+		"POST /api/projects/{projectID}/validate": true,
+	}
+
+	re := regexp.MustCompile(`HandleFunc\("((?:GET|POST|PUT|PATCH|DELETE) /api/[^"]+)"`)
+	matches := re.FindAllStringSubmatch(string(routesSrc), -1)
+	if len(matches) == 0 {
+		t.Fatalf("expected /api/* HandleFunc registrations in server_routes.go")
+	}
+	for _, m := range matches {
+		pattern := m[1]
+		if nodeOnlyOrExternal[pattern] {
+			continue
+		}
+		_, pathOnly, _ := strings.Cut(pattern, " ")
+		if strings.Contains(wsText, `"`+pattern+`"`) || strings.Contains(wsText, `"`+pathOnly+`"`) {
+			continue
+		}
+		t.Errorf("route %q in server_routes.go is neither handled in workspaces*.go nor explicitly classified in nodeOnlyOrExternal", pattern)
 	}
 }

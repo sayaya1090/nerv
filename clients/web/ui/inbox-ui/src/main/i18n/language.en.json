@@ -144,6 +144,16 @@
   "inbox.caseProp.seat": "Companion",
   "inbox.caseProp.seatAuto": "Auto assign",
   "inbox.caseProp.maxMinutes": "Time budget (minutes)",
+  "inbox.caseProp.budgetPreset45m": "45m",
+  "inbox.caseProp.budgetPreset2h": "2h (120m)",
+  "inbox.caseProp.budgetPreset4h": "4h (240m)",
+  "inbox.caseProp.budgetPreset8h": "8h (480m)",
+  "inbox.caseProp.project": "Project",
+  "inbox.caseProp.projectNone": "No project",
+  "inbox.caseProp.targetRelease": "Auto-include in release (optional)",
+  "inbox.caseProp.targetReleaseNone": "None (standalone case)",
+  "inbox.caseProp.autoMergeLabel": "Auto-merge PR on verify",
+  "inbox.caseProp.autoMergeHint": "Automatically merge the PR into the target release (or default branch) once verified.",
   "inbox.caseProp.reset": "Reset to original",
   "inbox.ctx.inlinePreview": "Inline evidence preview (PRs · summary · details)"
 }

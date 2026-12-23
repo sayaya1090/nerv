@@ -135,12 +135,15 @@ func (s *Service) ExtendCaseBudget(ctx context.Context, caseID string, addMinute
 
 // CaseProposalOverride carries optional operator edits applied right before admitting a `case_propose` card.
 type CaseProposalOverride struct {
-	Goal         string `json:"goal,omitempty"`
-	Details      string `json:"details,omitempty"`
-	AssignedSeat string `json:"assigned_seat,omitempty"`
-	MaxMinutes   int    `json:"max_minutes,omitempty"`
-	WorkspaceID  string `json:"workspace_id,omitempty"`
-	TargetBranch string `json:"target_branch,omitempty"`
+	Goal              string `json:"goal,omitempty"`
+	Details           string `json:"details,omitempty"`
+	AssignedSeat      string `json:"assigned_seat,omitempty"`
+	MaxMinutes        int    `json:"max_minutes,omitempty"`
+	WorkspaceID       string `json:"workspace_id,omitempty"`
+	TargetBranch      string `json:"target_branch,omitempty"`
+	TargetReleaseID   string `json:"target_release_id,omitempty"`
+	AutoMergeOnVerify bool   `json:"auto_merge_on_verify,omitempty"`
+	ProjectID         string `json:"project_id,omitempty"`
 }
 
 // Normalized returns a trimmed copy or nil if no override fields are set.
@@ -149,14 +152,19 @@ func (o *CaseProposalOverride) Normalized() *CaseProposalOverride {
 		return nil
 	}
 	n := &CaseProposalOverride{
-		Goal:         strings.TrimSpace(o.Goal),
-		Details:      strings.TrimSpace(o.Details),
-		AssignedSeat: strings.TrimSpace(o.AssignedSeat),
-		MaxMinutes:   o.MaxMinutes,
-		WorkspaceID:  strings.TrimSpace(o.WorkspaceID),
-		TargetBranch: strings.TrimSpace(o.TargetBranch),
+		Goal:              strings.TrimSpace(o.Goal),
+		Details:           strings.TrimSpace(o.Details),
+		AssignedSeat:      strings.TrimSpace(o.AssignedSeat),
+		MaxMinutes:        o.MaxMinutes,
+		WorkspaceID:       strings.TrimSpace(o.WorkspaceID),
+		TargetBranch:      strings.TrimSpace(o.TargetBranch),
+		TargetReleaseID:   strings.TrimSpace(o.TargetReleaseID),
+		AutoMergeOnVerify: o.AutoMergeOnVerify,
+		ProjectID:         strings.TrimSpace(o.ProjectID),
 	}
-	if n.Goal == "" && n.Details == "" && n.AssignedSeat == "" && n.MaxMinutes == 0 && n.WorkspaceID == "" && n.TargetBranch == "" {
+	if n.Goal == "" && n.Details == "" && n.AssignedSeat == "" && n.MaxMinutes == 0 &&
+		n.WorkspaceID == "" && n.TargetBranch == "" && n.TargetReleaseID == "" &&
+		!n.AutoMergeOnVerify && n.ProjectID == "" {
 		return nil
 	}
 	return n
@@ -986,6 +994,15 @@ func (s *Service) LoadCaseWithEvents(ctx context.Context, caseID string) (*casef
 				}
 				if br := strings.TrimSpace(p.ProposalOverride.TargetBranch); br != "" {
 					c.TargetBranch = br
+				}
+				if rel := strings.TrimSpace(p.ProposalOverride.TargetReleaseID); rel != "" {
+					c.TargetReleaseID = rel
+				}
+				if p.ProposalOverride.AutoMergeOnVerify {
+					c.AutoMergeOnVerify = true
+				}
+				if proj := strings.TrimSpace(p.ProposalOverride.ProjectID); proj != "" {
+					c.ProjectID = proj
 				}
 			}
 			_ = c.ResolveDecision(p.DecisionID, p.Action, p.ExtendMinutes, p.ExtendCostUSD)

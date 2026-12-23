@@ -46,3 +46,29 @@ test('Unified scheduler routines UI: /agents canonical editor + /companions link
     assert.deepEqual(Object.keys(ko).sort(), Object.keys(en).sort(), `${mod} KO/EN i18n keys must match`);
   }
 });
+
+test('CASE-NERV-508: #routine-editor-form aligns MD3 checkboxes on left and cancel/save actions on right in a single footer row', () => {
+  const agentsJava = fs.readFileSync(path.join(uiRoot, 'agents-ui/src/main/java/dev/sayaya/nerv/agents/Agents.java'), 'utf8');
+  const css = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/css/25-settings-peers-and-routines.css'), 'utf8');
+
+  assert.match(agentsJava, /footer\.className\s*=\s*"routine-form-footer"/, 'Agents.java should wrap checks and actions in .routine-form-footer');
+  assert.match(agentsJava, /HTMLElement checks\s*=\s*add\(footer,\s*"div",\s*""\)/, '.routine-form-checks should be inside .routine-form-footer');
+  assert.match(agentsJava, /HTMLElement actions\s*=\s*add\(footer,\s*"div",\s*""\)/, '.routine-form-actions should be inside .routine-form-footer');
+  assert.match(agentsJava, /add\(enabledWrap,\s*"md-checkbox",\s*""\)/, '#routine-enabled should use MD3 md-checkbox');
+  assert.match(agentsJava, /add\(notifyWrap,\s*"md-checkbox",\s*""\)/, '#routine-notify should use MD3 md-checkbox');
+
+  const cancelIdx = agentsJava.indexOf('cancelBtn.id = "routine-cancel-btn"');
+  const saveIdx = agentsJava.indexOf('saveBtn.id = "routine-save-btn"');
+  assert.ok(cancelIdx > 0 && saveIdx > cancelIdx, 'cancel button should precede primary save button in right-aligned footer');
+
+  assert.match(
+    css,
+    /\.routine-form-footer\s*\{[^}]*display:\s*flex;[^}]*flex-wrap:\s*wrap;[^}]*align-items:\s*center;[^}]*justify-content:\s*space-between;/s,
+    '.routine-form-footer must align checkboxes and actions on one wrapping horizontal line'
+  );
+  assert.match(
+    css,
+    /\.routine-form-actions\s*\{[^}]*justify-content:\s*flex-end;[^}]*margin-left:\s*auto;/s,
+    '.routine-form-actions must stay right-aligned even when wrapped on narrow viewports'
+  );
+});

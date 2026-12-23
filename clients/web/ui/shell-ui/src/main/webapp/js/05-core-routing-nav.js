@@ -283,18 +283,41 @@
       settingsEl.hidden = !railState.showSettings;
       settingsEl.fullWidthIndicator = true;
       settingsEl.dataset.scope = railState.settingsScope;
-      const shortLabel = railState.settingsScope === "workspace"
-        ? t("menu.workspaceSettings.short", "워크스페이스 설정")
-        : t("menu.settings.short", "설정");
+      const shortLabel = t("menu.settings.short", "설정");
       const fullLabel = railState.settingsScope === "workspace"
         ? t("menu.workspaceSettings", "워크스페이스 설정 및 자원")
         : t("menu.settings", "설정 및 진단");
       settingsEl.setAttribute("label", shortLabel);
       if ("label" in settingsEl) settingsEl.label = shortLabel;
       settingsEl.title = fullLabel;
+      settingsEl.setAttribute("aria-label", fullLabel);
       const subEl = settingsEl.querySelector('[slot="supporting-text"]');
       if (subEl) subEl.textContent = fullLabel;
     }
+  }
+
+  const COMPANION_TAB_PATHS = {
+    seats: "/companions",
+    agents: "/agents",
+    cost: "/cost"
+  };
+  const COMPANION_TAB_ICONS = {
+    seats: ["0 0 640 512", "M384 128a64 64 0 1 0 -128 0 64 64 0 1 0 128 0zm-176 0a112 112 0 1 1 224 0 112 112 0 1 1 -224 0zm252.8 76c5.9 2.6 12.4 4 19.2 4 26.5 0 48-21.5 48-48s-21.5-48-48-48l-.8 0c-1.6-16.6-5.8-32.4-12.1-47.1 4.2-.6 8.6-.9 12.9-.9 53 0 96 43 96 96s-43 96-96 96c-17.7 0-34.3-4.8-48.6-13.2 11.7-11.3 21.6-24.4 29.4-38.8zM208.6 242.8c-14.2 8.4-30.8 13.2-48.6 13.2-53 0-96-43-96-96s43-96 96-96c4.4 0 8.7 .3 12.9 .9-6.3 14.7-10.5 30.6-12.1 47.1l-.8 0c-26.5 0-48 21.5-48 48s21.5 48 48 48c6.8 0 13.3-1.4 19.2-4 7.8 14.4 17.7 27.5 29.4 38.8zM432 288l69.8 192-51.1 0-52.4-144-156.8 0-52.4 144-51.1 0 69.8-192 224 0zM151.2 304l-17.3 48-36.3 0-46.5 128-51.1 0 64-176 87.2 0zm354.8 48l-17.3-48 87.2 0 64 176-51.1 0-46.5-128-36.3 0z"],
+    agents: ["0 0 512 512", "M464 256a208 208 0 1 1 -416 0 208 208 0 1 1 416 0zM0 256a256 256 0 1 0 512 0 256 256 0 1 0 -512 0zM232 120l0 148.8 10.7 7.1 96 64 20 13.3 26.6-39.9c-2.4-1.6-37.5-25-105.3-70.2l0-147.2-48 0 0 24z"],
+    cost: ["0 0 512 512", "M64 64c0-17.7-14.3-32-32-32S0 46.3 0 64V400c0 44.2 35.8 80 80 80H480c17.7 0 32-14.3 32-32s-14.3-32-32-32H80c-8.8 0-16-7.2-16-16V64zm406.6 86.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0L320 210.7l-57.4-57.4c-12.5-12.5-32.8-12.5-45.3 0l-112 112c-12.5 12.5-12.5 32.8 0 45.3s32.8 12.5 45.3 0L240 221.3l57.4 57.4c12.5 12.5 32.8 12.5 45.3 0l128-128z"]
+  };
+  function makeTabIconSvg(spec) {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("slot", "icon");
+    svg.setAttribute("class", "fa-icon");
+    svg.setAttribute("viewBox", spec[0]);
+    svg.setAttribute("preserveAspectRatio", "xMidYMid meet");
+    svg.setAttribute("aria-hidden", "true");
+    const p = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    p.setAttribute("fill", "currentColor");
+    p.setAttribute("d", spec[1]);
+    svg.append(p);
+    return svg;
   }
 
   function drawCompanionSubtabs(currentId) {
@@ -302,7 +325,6 @@
     if (!bar) return;
     if (!COMPANION_SUBTAB_IDS.has(currentId)) {
       bar.hidden = true;
-      bar.replaceChildren();
       return;
     }
     const avail = new Set(menus.map(m => m.id));
@@ -312,19 +334,55 @@
       {id: "cost", path: "/cost", label: t("shell.companionTabs.cost", "비용 · 품질")}
     ].filter(tab => tab.id === "seats" || avail.has(tab.id) || tab.id === currentId);
     bar.hidden = tabs.length <= 1;
-    bar.replaceChildren();
-    for (const tab of tabs) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "companion-subtab" + (tab.id === currentId ? " is-active" : "");
-      btn.dataset.companionTab = tab.id;
-      btn.textContent = tab.label;
-      if (tab.id === currentId) btn.setAttribute("aria-current", "page");
-      btn.addEventListener("click", e => {
-        e.preventDefault();
-        if (tab.id !== currentId || appPath() !== tab.path) go(tab.path);
+    if (!bar._nervTabBound) {
+      bar._nervTabBound = true;
+      bar.addEventListener("change", () => {
+        if (bar._nervSyncing) return;
+        const active = bar.activeTab;
+        const tabId = active && active.dataset ? active.dataset.companionTab : "";
+        const targetPath = COMPANION_TAB_PATHS[tabId];
+        if (targetPath && (tabId !== menuPath()?.id || appPath() !== targetPath)) {
+          go(targetPath);
+        }
       });
-      bar.append(btn);
+    }
+    const sig = tabs.map(tab => tab.id + ":" + tab.label).join("|");
+    if (bar.dataset.tabsSig !== sig) {
+      bar.dataset.tabsSig = sig;
+      bar.replaceChildren();
+      for (const tab of tabs) {
+        const el = document.createElement("md-primary-tab");
+        el.setAttribute("inline-icon", "");
+        el.className = "companion-subtab";
+        el.dataset.companionTab = tab.id;
+        const iconSpec = COMPANION_TAB_ICONS[tab.id];
+        if (iconSpec) el.append(makeTabIconSvg(iconSpec));
+        el.append(document.createTextNode(tab.label));
+        el.addEventListener("click", () => {
+          if (tab.id === menuPath()?.id && appPath() !== tab.path) go(tab.path);
+        });
+        bar.append(el);
+      }
+    }
+    const tabEls = Array.from(bar.querySelectorAll("md-primary-tab[data-companion-tab]"));
+    let activeIdx = 0;
+    tabEls.forEach((el, idx) => {
+      const isAct = el.dataset.companionTab === currentId;
+      if (isAct) activeIdx = idx;
+      el.classList.toggle("is-active", isAct);
+      if (isAct) {
+        el.setAttribute("active", "");
+        el.setAttribute("aria-current", "page");
+      } else {
+        el.removeAttribute("active");
+        el.removeAttribute("aria-current");
+      }
+    });
+    bar._nervSyncing = true;
+    try {
+      bar.activeTabIndex = activeIdx;
+    } finally {
+      bar._nervSyncing = false;
     }
   }
 
@@ -1035,7 +1093,6 @@
         if (motion === "depth-down") tagSharedCaseFocus(detailAttr, focusCase);
         else if (motion === "depth-up") tagSharedCaseFocus(cardAttr, focusCase);
         applyHierarchyLayers(reduced ? "none" : motion);
-        syncSlidingTabIndicators(document);
       };
 
       document.documentElement.dataset.transition = motion;

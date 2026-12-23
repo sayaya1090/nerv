@@ -210,6 +210,52 @@ func (s *Service) verifyPhaseCPrerequisites(ctx context.Context, p pact.Pact, c 
 	return nil
 }
 
+type latestArtifactKey struct {
+	zone zone.Zone
+	uri  string
+}
+
+func latestArtifactsByZoneURI(visible []port.ArtifactRecord) []port.ArtifactRecord {
+	bestIdx := make(map[latestArtifactKey]int, len(visible))
+	out := make([]port.ArtifactRecord, 0, len(visible))
+	for _, rec := range visible {
+		k := latestArtifactKey{
+			zone: rec.OriginZone,
+			uri:  strings.TrimSpace(rec.ArtifactURI),
+		}
+		if idx, ok := bestIdx[k]; ok {
+			if rec.Version > out[idx].Version {
+				out[idx] = rec
+			}
+			continue
+		}
+		bestIdx[k] = len(out)
+		out = append(out, rec)
+	}
+	return out
+}
+
+func staleIssueArtifactURI(iss delivery.Issue) string {
+	if iss.Kind != "stale_artifact" {
+		return ""
+	}
+	const prefix = "상위 정본 변경에 따른 산출물 재검증:"
+	raw := strings.TrimSpace(iss.Title)
+	rest, ok := strings.CutPrefix(raw, prefix)
+	if !ok {
+		return ""
+	}
+	ref := strings.TrimSpace(rest)
+	if idx := strings.LastIndex(ref, "@v"); idx > 0 {
+		return strings.TrimSpace(ref[:idx])
+	}
+	return ref
+}
+
+func isOpenStaleIssueStatus(st delivery.IssueStatus) bool {
+	return st == delivery.IssueOpen || st == delivery.IssueTriaged || st == delivery.IssueInCase
+}
+
 // PropagateUpstreamArtifactSupersede checks whether publishing `published` (`version > 1`) supersedes an earlier
 // version depended on by existing Hub artifacts (`derived_from`), automatically emitting `artifact.stale_marked`
 // within zone-flow boundaries (`CanFlowDirect`) and triaging stale artifacts into re-verification Issues!
@@ -221,11 +267,12 @@ func (s *Service) PropagateUpstreamArtifactSupersede(ctx context.Context, publis
 	if err != nil {
 		return nil, err
 	}
+	latestVisible := latestArtifactsByZoneURI(visible)
 	prefix := published.ArtifactURI + "@v"
 	updatedRef := fmt.Sprintf("%s@v%d", published.ArtifactURI, published.Version)
 	markedAny := false
 
-	for _, cand := range visible {
+	for _, cand := range latestVisible {
 		if cand.WorkspaceID != published.WorkspaceID {
 			continue
 		}
@@ -288,12 +335,27 @@ func (s *Service) TriageStaleArtifacts(ctx context.Context, _ bool) ([]delivery.
 		return nil, err
 	}
 
+	latestVisible := latestArtifactsByZoneURI(visible)
+	activeStaleByArtifact := make(map[latestArtifactKey]bool)
+	for _, iss := range existingIssues {
+		if !isOpenStaleIssueStatus(iss.Status) {
+			continue
+		}
+		if uri := staleIssueArtifactURI(iss); uri != "" {
+			activeStaleByArtifact[latestArtifactKey{zone: iss.Zone, uri: uri}] = true
+		}
+	}
+
 	var opened []delivery.Issue
-	for _, rec := range visible {
+	for _, rec := range latestVisible {
 		if !rec.Stale {
 			continue
 		}
 		if s.checkZoneAllowedByTier(rec.OriginZone) != nil {
+			continue
+		}
+		artKey := latestArtifactKey{zone: rec.OriginZone, uri: strings.TrimSpace(rec.ArtifactURI)}
+		if activeStaleByArtifact[artKey] {
 			continue
 		}
 		verURI := fmt.Sprintf("%s@v%d", rec.ArtifactURI, rec.Version)
@@ -342,6 +404,7 @@ func (s *Service) TriageStaleArtifacts(ctx context.Context, _ bool) ([]delivery.
 			return opened, err
 		}
 		existingIssues[issID] = newIss
+		activeStaleByArtifact[artKey] = true
 		opened = append(opened, newIss)
 	}
 	return opened, nil

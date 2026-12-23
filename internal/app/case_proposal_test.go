@@ -16,6 +16,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/core/ledger"
+	"github.com/sayaya1090/nerv/internal/core/workspace"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
 )
@@ -499,5 +500,105 @@ func TestCaseProposalInlineOverrideAdmitAndAudit(t *testing.T) {
 	}
 	if !foundAudit {
 		t.Fatal("expected decision.resolved audit ledger event to record proposal_override")
+	}
+}
+
+func TestCaseProposalOverrideReleaseAutoMergeAndProject(t *testing.T) {
+	ctx := context.Background()
+	store, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := app.NewService(store, declass.New())
+	secEP := zone.EndpointProfile{Name: "sec-gw", Zone: zone.Secure, BaseURL: "https://llm.corp.internal/v1", ApprovedForSecure: true}
+	ws := workspace.Workspace{
+		ID:   "ws-nerv",
+		Name: "NERV",
+		Projects: map[string]workspace.Project{
+			"proj-ui": {ID: "proj-ui", Name: "Web UI"},
+		},
+		Seats: []string{"seat-alpha"},
+	}
+	svc.WithEndpoints([]zone.EndpointProfile{secEP}).
+		WithRepos(map[string]string{"nerv": "/tmp/nerv-repo"}).
+		WithWorkspaces(map[string]workspace.Workspace{"ws-nerv": ws})
+
+	if err := svc.ProvisionSeat(ctx, archetype.Seat{
+		SeatID: "seat-alpha", ArchetypeID: archetype.BackendDev, Zone: zone.Secure, Delegate: "codex",
+		RepoID: "nerv", EndpointProfile: "sec-gw", AllowedNamespaces: []string{"services/nerv/**"},
+	}, secEP); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := svc.PlanRelease(ctx, delivery.Release{
+		ReleaseID:    "REL-504",
+		Version:      "v0.10.74",
+		Title:        "Inbox Proposal Release",
+		WorkspaceID:  "ws-nerv",
+		Zone:         zone.Secure,
+		State:        delivery.ReleasePlanning,
+		TestSchedule: []delivery.TestMilestone{{MilestoneID: "ms-1", Title: "Smoke"}},
+		Deployment:   delivery.DeploymentPlan{Environment: "staging", Strategy: "rolling", RollbackRef: "v0.10.73"},
+	}); err != nil {
+		t.Fatalf("PlanRelease: %v", err)
+	}
+
+	if err := svc.OpenIssue(ctx, delivery.Issue{
+		IssueID: "ISS-504-1", Title: "수신함 제안 릴리즈 연동", Body: "상세", Zone: zone.Secure,
+		Kind: "feature", Severity: delivery.SeverityMedium, Status: delivery.IssueTriaged,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	propCase, dec, err := svc.ProposeCaseForIssues(ctx, []string{"ISS-504-1"})
+	if err != nil {
+		t.Fatalf("ProposeCaseForIssues: %v", err)
+	}
+
+	// Unknown project and unknown target release must be rejected.
+	if err := svc.ResolveDecisionVerifiedWithOverride(ctx, propCase.ID, dec.DecisionID, "admit_case", "", "web", &app.CaseProposalOverride{
+		WorkspaceID: "ws-nerv",
+		ProjectID:   "proj-missing",
+	}); err == nil {
+		t.Fatal("expected error for unknown project_id")
+	}
+	if err := svc.ResolveDecisionVerifiedWithOverride(ctx, propCase.ID, dec.DecisionID, "admit_case", "", "web", &app.CaseProposalOverride{
+		WorkspaceID:     "ws-nerv",
+		TargetReleaseID: "REL-MISSING",
+	}); err == nil {
+		t.Fatal("expected error for unknown target_release_id")
+	}
+
+	// Admit with target_release_id, auto_merge_on_verify, and project_id.
+	override := &app.CaseProposalOverride{
+		WorkspaceID:       "ws-nerv",
+		TargetReleaseID:   "REL-504",
+		AutoMergeOnVerify: true,
+		ProjectID:         "proj-ui",
+	}
+	if err := svc.ResolveDecisionVerifiedWithOverride(ctx, propCase.ID, dec.DecisionID, "admit_case", "", "web:mgr", override); err != nil {
+		t.Fatalf("ResolveDecisionVerifiedWithOverride: %v", err)
+	}
+
+	loaded, err := svc.LoadCase(ctx, propCase.ID)
+	if err != nil {
+		t.Fatalf("LoadCase: %v", err)
+	}
+	if loaded.TargetReleaseID != "REL-504" {
+		t.Fatalf("expected target_release_id=REL-504, got %q", loaded.TargetReleaseID)
+	}
+	if !loaded.AutoMergeOnVerify {
+		t.Fatal("expected auto_merge_on_verify=true")
+	}
+	if loaded.ProjectID != "proj-ui" {
+		t.Fatalf("expected project_id=proj-ui, got %q", loaded.ProjectID)
+	}
+
+	rels, err := svc.ListReleases(ctx, zone.Secure)
+	if err != nil {
+		t.Fatalf("ListReleases: %v", err)
+	}
+	rel := rels["REL-504"]
+	if !slices.Contains(rel.IncludedCases, propCase.ID) {
+		t.Fatalf("expected REL-504 included_cases to contain %s, got %v", propCase.ID, rel.IncludedCases)
 	}
 }

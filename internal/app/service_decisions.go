@@ -499,6 +499,22 @@ func (s *Service) resolveDecisionRecordOnly(ctx context.Context, c *caseflow.Cas
 				if norm.TargetBranch != "" {
 					c.TargetBranch = norm.TargetBranch
 				}
+				if norm.ProjectID != "" {
+					ws, ok := s.Workspace(c.WorkspaceID)
+					if !ok || ws.Projects[norm.ProjectID].ID == "" || c.Zone != zone.Secure {
+						return fmt.Errorf("project %q is not configured in workspace %q", norm.ProjectID, c.WorkspaceID)
+					}
+					c.ProjectID = norm.ProjectID
+				}
+				if norm.TargetReleaseID != "" {
+					if err := s.validateTargetReleaseForCase(ctx, norm.TargetReleaseID, c.WorkspaceID); err != nil {
+						return err
+					}
+					c.TargetReleaseID = norm.TargetReleaseID
+				}
+				if norm.AutoMergeOnVerify {
+					c.AutoMergeOnVerify = true
+				}
 				appliedOverride = norm
 			}
 			postAppendProposalAdmit = true
@@ -647,6 +663,9 @@ func (s *Service) resolveDecisionRecordOnly(ctx context.Context, c *caseflow.Cas
 		return err
 	}
 	if postAppendProposalAdmit {
+		if strings.TrimSpace(c.TargetReleaseID) != "" {
+			_ = s.ensureCaseIncludedInRelease(ctx, c.TargetReleaseID, caseID)
+		}
 		return s.applyCaseProposalResolution(ctx, c, decItem, option)
 	}
 	return nil

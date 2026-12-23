@@ -146,7 +146,10 @@ final class CaseCreateForm {
         }
         if (values(payload,"workspace_projects").isEmpty()) project.setAttribute("hidden","");
 
-        HTMLElement targetReleaseSelect = add(grid, "md-outlined-select", "");
+        HTMLElement releaseGroup = add(grid, "div", "");
+        releaseGroup.className = "case-release-options-group form-span-full";
+
+        HTMLElement targetReleaseSelect = add(releaseGroup, "md-outlined-select", "");
         targetReleaseSelect.id = "new-case-target-release";
         targetReleaseSelect.setAttribute("label", Labels.t("cases.targetReleaseLabel", "대상 릴리즈 자동 편입 (선택)"));
         Icons.slot(targetReleaseSelect, "leading-icon", Icons.ROCKET_SOLID);
@@ -162,16 +165,23 @@ final class CaseCreateForm {
             appendSelectOption(targetReleaseSelect, rid, label, false);
         }
 
-        HTMLElement autoMergeWrap = add(grid, "label", "");
-        autoMergeWrap.className = "case-auto-merge-toggle form-span-full";
-        HTMLInputElement autoMergeCb = (HTMLInputElement) DomGlobal.document.createElement("input");
-        autoMergeCb.type = "checkbox";
-        autoMergeCb.id = "new-case-auto-merge";
-        autoMergeWrap.appendChild(autoMergeCb);
-        HTMLElement autoMergeCopy = add(autoMergeWrap, "span", "");
+        HTMLElement autoMergeWrap = add(releaseGroup, "label", "");
+        autoMergeWrap.className = "case-auto-merge-toggle";
+        HTMLElement autoMergeLead = add(autoMergeWrap, "span", "");
+        autoMergeLead.className = "case-auto-merge-lead";
+        Icons.inline(autoMergeLead, Icons.CODE_BRANCH);
+        HTMLElement autoMergeCopy = add(autoMergeLead, "span", "");
         autoMergeCopy.className = "case-auto-merge-copy";
         add(autoMergeCopy, "strong", Labels.t("cases.autoMergeOnVerifyLabel", "검증 완료 시 PR 자동 Merge"));
         add(autoMergeCopy, "small", Labels.t("cases.autoMergeOnVerifyHint", "케이스가 검증 완료되고 PR이 준비되면 대상 릴리즈(또는 기본 브랜치)로 자동 Merge합니다."));
+        HTMLElement autoMergeSwitch = add(autoMergeWrap, "md-switch", "");
+        autoMergeSwitch.id = "new-case-auto-merge";
+        autoMergeSwitch.setAttribute("icons", "");
+        autoMergeSwitch.setAttribute("aria-label", Labels.t("cases.autoMergeOnVerifyLabel", "검증 완료 시 PR 자동 Merge"));
+        autoMergeSwitch.addEventListener("change", evt -> {
+            if (isSwitchSelected(autoMergeSwitch)) autoMergeWrap.classList.add("is-active");
+            else autoMergeWrap.classList.remove("is-active");
+        });
 
         HTMLElement goalInput = textField(grid, Labels.t("cases.s193", "목표 요약 (필수)"),
                 Labels.t("cases.s074", "예: 결제 웹훅 지연 원인 조사 및 수정"), Icons.COMPASS_DRAFTING);
@@ -260,10 +270,22 @@ final class CaseCreateForm {
             try { cost = Double.parseDouble(fieldValue(costInput).trim()); } catch (Exception ignored) {}
             host.createOpen = false;
             String pickedSess = (createSessTouched[0] || createSessBox.isCreatingNew()) ? createSessBox.currentSession() : "";
-            Host.createCase(cid, goal, details, fieldValue(seatSelect), pickedSess, fieldValue(zoneSelect), fieldValue(extInput), mins, cost, fieldValue(project), fieldValue(targetReleaseSelect).trim(), autoMergeCb.checked);
+            Host.createCase(cid, goal, details, fieldValue(seatSelect), pickedSess, fieldValue(zoneSelect), fieldValue(extInput), mins, cost, fieldValue(project), fieldValue(targetReleaseSelect).trim(), isSwitchSelected(autoMergeSwitch));
         }, true, Icons.PLUS, false).id = "submit-new-case";
 
         root().appendChild(panel);
+    }
+
+    static boolean isSwitchSelected(HTMLElement sw) {
+        Object v = Js.asPropertyMap(sw).get("selected");
+        if (v instanceof Boolean) return (Boolean) v;
+        return sw.hasAttribute("selected");
+    }
+
+    static void setSwitchSelected(HTMLElement sw, boolean on) {
+        Js.asPropertyMap(sw).set("selected", on);
+        if (on) sw.setAttribute("selected", "");
+        else sw.removeAttribute("selected");
     }
 
 }

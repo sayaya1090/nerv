@@ -103,3 +103,24 @@ test('CASE-NERV-496: Generalized DOM-context Dirty Form Guard replaces route reg
   assert.equal(isDirtyGuardTarget(makeEl({ id: 'dock-input', matchesSet: ['textarea'], ancestors: ['#dock'] })), false);
   assert.equal(isDirtyGuardTarget(makeEl({ id: 'plain-toggle', matchesSet: ['input'], ancestors: ['#nerv-view'] })), false);
 });
+
+test('CASE-NERV-498: PROD badge excludes post-prod and waits for deployable/inFlight state, and duplicate open-PR merge CTA is removed from top bar', () => {
+  const detailCardJava = fs.readFileSync(
+    path.join(uiRoot, 'releases-ui/src/main/java/dev/sayaya/nerv/releases/ReleaseDetailCard.java'),
+    'utf8'
+  );
+  const prPanelJava = fs.readFileSync(
+    path.join(uiRoot, 'releases-ui/src/main/java/dev/sayaya/nerv/releases/ReleasePRAndCIPanel.java'),
+    'utf8'
+  );
+
+  // 1. PROD stage excludes post_release / post-prod and only shows when deployable or inFlight
+  assert.match(detailCardJava, /"post_release"\.equalsIgnoreCase\(stageEnv\)/, 'isPostRelease must exclude post_release env');
+  assert.match(detailCardJava, /cardStage\.toLowerCase\(\)\.contains\("post-prod"\)/, 'isPostRelease must exclude post-prod stage names');
+  assert.doesNotMatch(detailCardJava, /cardStage\.toLowerCase\(\)\.contains\("prod"\)/, 'isProdStage must not naively match any stage containing prod');
+  assert.match(detailCardJava, /boolean showProdCue = isProdStage && \(canDeploy \|\| inFlight\);/, 'PROD cue must only render when deployable or inFlight');
+
+  // 2. Duplicate open-PR batch merge CTA removed from top bar while PR panel keeps batch merge
+  assert.doesNotMatch(detailCardJava, /releases\.cta\.mergeOpenPRs/, 'top CTA bar must not duplicate open PR batch merge');
+  assert.match(prPanelJava, /Host\.mergeReleasePRs\(relId,\s*0,/, 'ReleasePRAndCIPanel must retain PR batch merge button');
+});
