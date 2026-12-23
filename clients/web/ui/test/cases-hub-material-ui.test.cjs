@@ -31,7 +31,7 @@ test("cases-ui replaces native checkboxes and filter buttons with md-checkbox an
 });
 
 test("hub-ui uses md-outlined-text-field, md-outlined-select version switcher, md-outlined-button, and connected-only lineage graph without double border CSS", () => {
-  const hub = fs.readFileSync(path.join(uiRoot, "hub-ui/src/main/java/dev/sayaya/nerv/hub/Hub.java"), "utf8");
+  const hub = readModuleJava(uiRoot, "hub-ui/src/main/java/dev/sayaya/nerv/hub/Hub.java");
   const css = fs.readFileSync(path.join(uiRoot, "shell-ui/src/main/webapp/console.css"), "utf8");
   assert.match(hub, /add\(searchWrap,\s*"md-outlined-text-field"/);
   assert.match(hub, /searchInput\.id = "hub-wiki-search";/);

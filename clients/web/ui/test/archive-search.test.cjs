@@ -2,12 +2,10 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const { readModuleJava } = require("./_java_module_reader.cjs");
 
 const uiRoot = path.resolve(__dirname, "..");
-const releasesJava = fs.readFileSync(
-  path.join(uiRoot, "releases-ui/src/main/java/dev/sayaya/nerv/releases/Releases.java"),
-  "utf8"
-);
+const releasesJava = readModuleJava(uiRoot, "releases-ui/src/main/java/dev/sayaya/nerv/releases/Releases.java");
 const casesJava = fs.readFileSync(
   path.join(uiRoot, "cases-ui/src/main/java/dev/sayaya/nerv/cases/Cases.java"),
   "utf8"

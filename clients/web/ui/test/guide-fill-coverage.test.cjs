@@ -78,7 +78,7 @@ test('Cases, Releases, Inbox, and Hub expose canonical nerv_ui_guide fill select
     assert.ok(inbox.includes(token), `Inbox.java must include ${token}`);
   }
 
-  const hub = fs.readFileSync(path.join(uiRoot, 'hub-ui/src/main/java/dev/sayaya/nerv/hub/Hub.java'), 'utf8');
+  const hub = readModuleJava(uiRoot, "hub-ui/src/main/java/dev/sayaya/nerv/hub/Hub.java");
   for (const token of ['declass-case-input', 'declass-summary-input', 'submit-declass-btn']) {
     assert.ok(hub.includes(token), `Hub.java must include ${token}`);
   }

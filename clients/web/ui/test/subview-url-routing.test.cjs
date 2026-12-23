@@ -29,9 +29,9 @@ test("CASE-NERV-304: shell-ui menuPath, detailOf, syncURL, and NervConsole bridg
 });
 
 test("CASE-NERV-304: Hub.java syncs /hub/{ref} (?v={version}) and restores on popstate", () => {
-  const hubJava = read("hub-ui/src/main/java/dev/sayaya/nerv/hub/Hub.java");
+  const hubJava = readModuleJava(uiRoot, "hub-ui/src/main/java/dev/sayaya/nerv/hub/Hub.java");
 
-  assert.match(hubJava, /private static String hubDocUrl\(String uri, String ver, boolean isLatest\)/);
+  assert.match(hubJava, /(?:private )?static String hubDocUrl\(String uri, String ver, boolean isLatest\)/);
   assert.match(hubJava, /"\/hub\/" \+ URL\.encodePathSegment\(uri\)/);
   assert.match(hubJava, /"\?v=" \+ URL\.encodeQueryString\(ver\)/);
   assert.match(hubJava, /String routeVer = readQueryParam\("v"\)/);
@@ -72,7 +72,7 @@ test("CASE-NERV-304: Cases.java syncs /cases/{caseID}?tab=... and normalizes pla
 });
 
 test("CASE-NERV-304: Releases.java & MilestoneDetailModal.java sync /releases/{releaseID}?milestone={milestoneID} and restore on popstate", () => {
-  const releasesJava = read("releases-ui/src/main/java/dev/sayaya/nerv/releases/Releases.java");
+  const releasesJava = readModuleJava(uiRoot, "releases-ui/src/main/java/dev/sayaya/nerv/releases/Releases.java");
   const modalJava = read("releases-ui/src/main/java/dev/sayaya/nerv/releases/MilestoneDetailModal.java");
 
   assert.match(modalJava, /static void closeModalSilently\(\)/);
