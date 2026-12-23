@@ -356,6 +356,10 @@
     }
     const sb = $("snackbar");
     if (sb && typeof sb.show === "function") {
+      if (opts.action && typeof opts.onAction === "function") {
+        sb.action = opts.action;
+        sb.addEventListener("action", () => opts.onAction(), {once: true});
+      }
       sb.textContent = message;
       sb.show();
     }
@@ -790,7 +794,17 @@
   function closeConfirm() {
     stopConfirmProgress();
     const dlg = $("confirm");
-    if (dlg.open) dlg.close();
+    if (dlg) dlg.classList.remove("is-danger");
+    const applyBtn = $("apply");
+    if (applyBtn) {
+      applyBtn.classList.remove("is-danger");
+      applyBtn.disabled = false;
+    }
+    const guardWrap = $("confirm-guard");
+    const guardCheck = $("confirm-guard-check");
+    if (guardWrap) guardWrap.hidden = true;
+    if (guardCheck) guardCheck.checked = false;
+    if (dlg && dlg.open) dlg.close();
   }
   function formatNamedId(name, id) {
     const cleanName = String(name || "").trim();
@@ -811,19 +825,41 @@
     }
     return `${hid}\n${prefix}${cleanLabel}`;
   }
-  function openConfirm(titleKey, titleFallback, applyKey, applyFallback) {
+  const DANGER_WARN_ICON = ["0 0 512 512", "M256 32c14.2 0 27.3 7.5 34.5 19.8l216 368c7.3 12.4 7.3 27.7 .2 40.1S486.3 480 472 480H40c-14.3 0-27.6-7.7-34.7-20.1s-7-27.8 .2-40.1l216-368C228.7 39.5 241.8 32 256 32zm0 128c-13.3 0-24 10.7-24 24V296c0 13.3 10.7 24 24 24s24-10.7 24-24V184c0-13.3-10.7-24-24-24zm32 224a32 32 0 1 0 -64 0 32 32 0 1 0 64 0z"];
+  function openConfirm(titleKey, titleFallback, applyKey, applyFallback, opts = {}) {
     stopConfirmProgress();
     const dlg = $("confirm");
+    const applyBtn = $("apply");
+    const isDanger = opts.tone === "danger";
+    if (dlg) dlg.classList.toggle("is-danger", isDanger);
+    if (applyBtn) applyBtn.classList.toggle("is-danger", isDanger);
     const titleEl = $("confirm-title");
     if (titleEl) titleEl.textContent = t(titleKey, titleFallback);
-    const applyLabel = $("apply-label") || $("apply");
-    applyLabel.textContent = t(applyKey, applyFallback);
+    const applyLabel = $("apply-label") || applyBtn;
+    if (applyLabel) applyLabel.textContent = t(applyKey, applyFallback);
     const iconSvg = $("confirm-icon");
-    const spec = CONFIRM_ICONS[pending?.kind] || CONFIRM_ICONS.decision;
+    const spec = isDanger ? DANGER_WARN_ICON : (CONFIRM_ICONS[pending?.kind] || CONFIRM_ICONS.decision);
     if (iconSvg && spec) {
       iconSvg.setAttribute("viewBox", spec[0]);
       const p = iconSvg.querySelector("path");
       if (p) p.setAttribute("d", spec[1]);
+    }
+    const guardWrap = $("confirm-guard");
+    const guardCheck = $("confirm-guard-check");
+    const guardText = $("confirm-guard-text");
+    const needGuard = Boolean(opts.requireGuard);
+    if (guardWrap && guardCheck) {
+      guardWrap.hidden = !needGuard;
+      guardCheck.checked = false;
+      if (guardText) {
+        guardText.textContent = opts.guardLabel || t("shell.confirm.guard_default", "위험 작업을 이해했으며 계속 진행합니다.");
+      }
+      if (applyBtn) applyBtn.disabled = needGuard;
+      guardCheck.onchange = () => {
+        if (applyBtn) applyBtn.disabled = needGuard && !guardCheck.checked;
+      };
+    } else if (applyBtn) {
+      applyBtn.disabled = false;
     }
     if (typeof dlg.show === "function") dlg.show();
     else if (typeof dlg.showModal === "function") dlg.showModal();
@@ -987,6 +1023,8 @@
   function drawMenu() {
     const railNav = $("railNav"), railBar = $("railBar");
     if (!railNav) return;
+    const toolbarEl = document.querySelector("header.toolbar");
+    if (toolbarEl) toolbarEl.classList.toggle("is-open-zone", zone === "open");
     const currentId = menuPath()?.id;
     const railActiveId = (currentId === "agents" || currentId === "cost") ? "seats" : currentId;
     const railMenus = menus.filter(m => m.id !== "agents" && m.id !== "cost");
@@ -1230,7 +1268,70 @@
     syncOnboardingLayout(rawPath);
     return false;
   }
-  function go(path) {
+  // CASE-NERV-476: Dirty Form Guard (prevents accidental navigation/unload while editing forms)
+  let formDirty = false;
+  const DIRTY_FORM_ROUTE_RE = /^\/(releases\/(new|stages\/(new|[^/]+)|[^/]+\/edit)|companions\/(new|[^/]+\/edit)|settings|projects\/(new|[^/]+\/edit))/;
+  function isDirtyFormRoute(p = appPath()) {
+    return DIRTY_FORM_ROUTE_RE.test(String(p || ""));
+  }
+  function isFilterOrSearchInput(el) {
+    if (!el || el.nodeType !== 1) return false;
+    if (el.type === "search") return true;
+    const id = String(el.id || "");
+    if (/search|filter/i.test(id)) return true;
+    if (el.closest && el.closest(".archive-search-field, .hub-search, .agents-filter-bar, .cost-filter-bar, #dock")) return true;
+    return false;
+  }
+  function setFormDirty(dirty) {
+    formDirty = Boolean(dirty);
+    if (typeof document !== "undefined" && document.body) {
+      document.body.classList.toggle("has-dirty-form", formDirty);
+    }
+  }
+  function clearFormDirty() { setFormDirty(false); }
+  if (typeof document !== "undefined" && document.addEventListener) {
+    const onFormEdit = evt => {
+      const target = evt && evt.target;
+      if (!target || !target.closest || !target.closest("#nerv-view")) return;
+      if (!isDirtyFormRoute() || isFilterOrSearchInput(target)) return;
+      if (target.matches("input, textarea, select, md-outlined-text-field, md-filled-text-field, md-outlined-select, md-checkbox, md-switch")) {
+        setFormDirty(true);
+      }
+    };
+    document.addEventListener("input", onFormEdit, true);
+    document.addEventListener("change", onFormEdit, true);
+  }
+  if (typeof window !== "undefined" && window.addEventListener) {
+    window.addEventListener("beforeunload", evt => {
+      if (!formDirty || !isDirtyFormRoute()) return;
+      evt.preventDefault();
+      evt.returnValue = "";
+    });
+  }
+
+  // CASE-NERV-476: Track last clicked action button inside #nerv-view to apply .is-busy + disabled while in flight
+  let lastClickedActionBtn = null;
+  let lastClickedActionAt = 0;
+  if (typeof document !== "undefined" && document.addEventListener) {
+    document.addEventListener("click", evt => {
+      const btn = evt && evt.target && evt.target.closest
+        ? evt.target.closest("#nerv-view md-filled-button, #nerv-view md-outlined-button, #nerv-view md-filled-tonal-button, #nerv-view button.btn")
+        : null;
+      if (btn) {
+        lastClickedActionBtn = btn;
+        lastClickedActionAt = Date.now();
+      }
+    }, true);
+  }
+
+  function go(path, opts = {}) {
+    if (!opts.force && formDirty && isDirtyFormRoute() && String(path || "") !== appPath() && !pending) {
+      pending = {kind: "leave_dirty", targetPath: String(path || "")};
+      $("confirm-body").textContent = t("shell.confirm.leave_dirty_body", "저장하지 않은 변경 사항이 있습니다. 페이지를 이동하면 입력 내용이 사라집니다.");
+      openConfirm("shell.confirm.leave_dirty_title", "저장되지 않은 변경 사항", "shell.apply.leave_dirty", "저장하지 않고 이동", {tone: "danger"});
+      return Promise.resolve();
+    }
+    clearFormDirty();
     if (provisionModeForPath(path)) {
       dockFilledPath = "";
       history.pushState(null, "", buildAppURL(path));
@@ -1993,13 +2094,17 @@
     if (submitting || pending || (!manager && workspaceRole !== "admin") || zone!=="secure") return;
     pending={kind:"prune", seatId, seatZone:seatZone||zone, entryId};
     $("confirm-body").textContent=formatConfirmBody(seatId+" / "+entryId, t("shell.confirm.prune","업무 지침·기록 항목을 삭제합니다: "), label);
-    openConfirm("shell.confirm.prune_title", "업무 지침·기록 원칙 삭제", "shell.apply.prune", "원칙 삭제");
+    openConfirm("shell.confirm.prune_title", "업무 지침·기록 원칙 삭제", "shell.apply.prune", "원칙 삭제", {tone: "danger"});
   }
   function deleteSeat(seatId,seatZone) {
     if (submitting || pending || (!manager && workspaceRole !== "admin") || zone!=="secure") return;
     pending={kind:"delete_seat", seatId, seatZone:seatZone||zone};
     $("confirm-body").textContent=t("shell.confirm.delete_seat","등록된 컴패니언을 삭제합니다: ")+seatId;
-    openConfirm("shell.confirm.delete_seat_title", "컴패니언 삭제", "shell.apply.delete_seat", "에이전트 삭제");
+    openConfirm("shell.confirm.delete_seat_title", "컴패니언 삭제", "shell.apply.delete_seat", "에이전트 삭제", {
+      tone: "danger",
+      requireGuard: true,
+      guardLabel: t("shell.confirm.guard_delete_seat", "컴패니언({id})을 영구 삭제함을 확인합니다.", {id: seatId})
+    });
   }
   const restartingSeats = new Set();
   function restartSeat(seatId, seatZone, busy) {
@@ -2029,13 +2134,23 @@
     const display = formatNamedId(label, pid);
     pending={kind:"delete_project", projectId:pid};
     $("confirm-body").textContent=t("shell.confirm.delete_project","배포 대상을 삭제합니다: ")+display;
-    openConfirm("shell.confirm.delete_project_title", "배포 대상 삭제", "shell.apply.delete_project", "배포 대상 삭제");
+    openConfirm("shell.confirm.delete_project_title", "배포 대상 삭제", "shell.apply.delete_project", "배포 대상 삭제", {
+      tone: "danger",
+      requireGuard: true,
+      guardLabel: t("shell.confirm.guard_delete_target", "배포 대상({id})을 삭제함을 확인합니다.", {id: pid})
+    });
   }
   function deployRelease(releaseId,label,stageId) {
     if (submitting || pending || (!manager && !["admin","operator"].includes(workspaceRole)) || zone!=="secure") return;
-    pending={kind:"deploy", releaseId, stageId: String(stageId || "").trim()};
+    const cleanStage = String(stageId || "").trim();
+    const isProdDeploy = /prod/i.test(cleanStage) || /prod/i.test(String(label || ""));
+    pending={kind:"deploy", releaseId, stageId: cleanStage};
     $("confirm-body").textContent=formatConfirmBody(releaseId, t("shell.confirm.deploy","배포를 실행합니다: "), label);
-    openConfirm("shell.confirm.deploy_title", "배포 실행 확인", "shell.apply.deploy", "배포 실행");
+    openConfirm("shell.confirm.deploy_title", "배포 실행 확인", "shell.apply.deploy", "배포 실행", isProdDeploy ? {
+      tone: "danger",
+      requireGuard: true,
+      guardLabel: t("shell.confirm.guard_prod_deploy", "운영(PROD) 환경 배포({id})를 실행함을 확인합니다.", {id: releaseId})
+    } : {});
   }
   function mergeReleasePRs(releaseId, prNumber, repo, mergeMethod, label) {
     if (submitting || pending || (!manager && !["admin","operator"].includes(workspaceRole)) || zone!=="secure") return;
@@ -2072,7 +2187,11 @@
     if (submitting || pending || (!manager && workspaceRole !== "admin") || zone!=="secure") return;
     pending={kind:"rollback", releaseId, reason:t("shell.rollback.defaultReason", "운영 콘솔 긴급 Rollback")};
     $("confirm-body").textContent=formatConfirmBody(releaseId, t("shell.confirm.rollback","배포된 릴리즈를 Rollback합니다: "), label);
-    openConfirm("shell.confirm.rollback_title", "긴급 롤백 확인", "shell.apply.rollback", "롤백 실행");
+    openConfirm("shell.confirm.rollback_title", "긴급 롤백 확인", "shell.apply.rollback", "롤백 실행", {
+      tone: "danger",
+      requireGuard: true,
+      guardLabel: t("shell.confirm.guard_rollback", "긴급 Rollback({id}) 실행 시 이전 버전으로 되돌려짐을 확인합니다.", {id: releaseId})
+    });
   }
   const managerActionQueue = [];
   let activeManagerActionKey = "";
@@ -2103,6 +2222,13 @@
     const startPath = location.pathname;
     submitting = true;
     activeManagerActionKey = actionKey;
+    const busyBtn = (lastClickedActionBtn && lastClickedActionBtn.isConnected && (Date.now() - lastClickedActionAt) < 1200 && !lastClickedActionBtn.disabled)
+      ? lastClickedActionBtn : null;
+    if (busyBtn) {
+      busyBtn.disabled = true;
+      busyBtn.classList.add("is-busy");
+      busyBtn.setAttribute("aria-busy", "true");
+    }
     if (opts.pendingNotice) showToast(opts.pendingNotice, {level: "info"});
     try {
       const res = await request(path, {
@@ -2111,6 +2237,7 @@
         body: rawBody
       });
       if (current === epoch) {
+        clearFormDirty();
         dockFilledPath = "";
         if (typeof opts.onResult === "function") opts.onResult(res);
         // If more queued actions are waiting, defer refresh until the queue drains so rapid clicks stay responsive.
@@ -2157,6 +2284,11 @@
         }
       }
     } finally {
+      if (busyBtn) {
+        busyBtn.disabled = false;
+        busyBtn.classList.remove("is-busy");
+        busyBtn.removeAttribute("aria-busy");
+      }
       submitting = false;
       activeManagerActionKey = "";
       while (managerActionQueue.length > 0 && managerActionQueue[0].queuedEpoch !== epoch) {
@@ -2545,7 +2677,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const display = formatNamedId(project.name, pid);
     pending = {kind: "delete_workspace_project", projectId: pid, scope};
     $("confirm-body").textContent = t("projects.confirmDelete", "프로젝트를 삭제할까요?") + "\n" + display;
-    openConfirm("projects.delete", "프로젝트 삭제", "projects.delete", "프로젝트 삭제");
+    openConfirm("projects.delete", "프로젝트 삭제", "projects.delete", "프로젝트 삭제", {
+      tone: "danger",
+      requireGuard: true,
+      guardLabel: t("shell.confirm.guard_delete_project", "프로젝트({id})를 삭제함을 확인합니다.", {id: pid})
+    });
   }
   function renderWorkspaceProjects(holder, source, detail = "") {
     const data = JSON.parse(source);
@@ -3361,14 +3497,15 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     }
   }
   async function deletePeer(peerId, onDone) {
-    try {
-      const res = await request("/api/peers/" + encodeURIComponent(String(peerId || "")), {method: "DELETE"});
-      await refresh();
-      if (typeof onDone === "function") onDone(JSON.stringify(res || {}));
-    } catch (err) {
-      fail(err);
-      if (typeof onDone === "function") onDone(JSON.stringify({error: err?.message || String(err)}));
-    }
+    const pid = String(peerId || "").trim();
+    if (!pid || submitting || pending) return;
+    pending = {kind: "delete_peer", peerId: pid, onDone};
+    $("confirm-body").textContent = t("shell.confirm.delete_peer", "등록된 피어 노드를 삭제합니다: {id}", {id: pid});
+    openConfirm("shell.confirm.delete_peer_title", "피어 노드 삭제", "shell.apply.delete_peer", "피어 삭제", {
+      tone: "danger",
+      requireGuard: true,
+      guardLabel: t("shell.confirm.guard_delete_peer", "피어 노드({id}) 연결을 해제하고 삭제함을 확인합니다.", {id: pid})
+    });
   }
   async function loadClusterUpgrade(onDone) {
     try {
@@ -3872,9 +4009,16 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const arch = Boolean(archived);
     return postManagerAction("/api/cases/" + encodeURIComponent(cid) + "/archive", {archived: arch}, {
       caseWork: true,
-      doneNotice: arch
-        ? t("shell.done.case_archived", "케이스({id})를 아카이브했습니다.", {id: cid})
-        : t("shell.done.case_unarchived", "케이스({id}) 아카이브를 해제했습니다.", {id: cid})
+      doneNotice: arch ? "" : t("shell.done.case_unarchived", "케이스({id}) 아카이브를 해제했습니다.", {id: cid}),
+      afterRefresh: () => {
+        if (!arch) return;
+        showToast(t("shell.done.case_archived", "케이스({id})를 아카이브했습니다.", {id: cid}), {
+          level: "info",
+          timeout: 6000,
+          action: t("shell.undo", "실행 취소"),
+          onAction: () => archiveCase(cid, false)
+        });
+      }
     });
   }
   function extendCaseBudget(caseId, addMinutes) {
@@ -3900,9 +4044,16 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const arch = Boolean(archived);
     return postManagerAction("/api/releases/" + encodeURIComponent(rid) + "/archive", {archived: arch}, {
       workspaceCreate: Boolean(workspaceID),
-      doneNotice: arch
-        ? t("shell.done.release_archived", "릴리즈({id})와 연결된 케이스·이슈·피드백을 아카이브했습니다.", {id: rid})
-        : t("shell.done.release_unarchived", "릴리즈({id}) 아카이브를 해제했습니다.", {id: rid})
+      doneNotice: arch ? "" : t("shell.done.release_unarchived", "릴리즈({id}) 아카이브를 해제했습니다.", {id: rid}),
+      afterRefresh: () => {
+        if (!arch) return;
+        showToast(t("shell.done.release_archived", "릴리즈({id})와 연결된 케이스·이슈·피드백을 아카이브했습니다.", {id: rid}), {
+          level: "info",
+          timeout: 6000,
+          action: t("shell.undo", "실행 취소"),
+          onAction: () => archiveRelease(rid, false)
+        });
+      }
     });
   }
   function archiveReleasesBatch(releaseIdsCsv) {
@@ -4041,7 +4192,22 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     submitting=true; $("apply").disabled=true;
     startConfirmProgress(action);
     try {
-      if (action.kind==="prune") {
+      if (action.kind==="leave_dirty") {
+        clearFormDirty();
+        const nextPath = action.targetPath;
+        closeConfirm();
+        pending = null;
+        submitting = false;
+        if (nextPath) go(nextPath, {force: true});
+        return;
+      } else if (action.kind==="delete_peer") {
+        const res = await request("/api/peers/" + encodeURIComponent(action.peerId), {method: "DELETE"});
+        if (current===epoch) {
+          await refresh();
+          if (current===epoch) showNotice(t("shell.done.peer_deleted", "피어 노드를 삭제했습니다 ({id}).", {id: action.peerId}), false, true, "success");
+          if (typeof action.onDone === "function") action.onDone(JSON.stringify(res || {}));
+        }
+      } else if (action.kind==="prune") {
         await request("/api/seats/"+encodeURIComponent(action.seatId)+"/dossier/"+encodeURIComponent(action.entryId)+"?zone="+encodeURIComponent(action.seatZone),{method:"DELETE"});
         if (current===epoch) {await refresh(); if(current===epoch) showNotice(t("shell.done.prune","업무 지침·기록 항목을 삭제했습니다 ({id}).",{id:action.entryId}), false, true, "success");}
       } else if (action.kind==="delete_seat") {
