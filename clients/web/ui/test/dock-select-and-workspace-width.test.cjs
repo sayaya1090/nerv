@@ -77,3 +77,21 @@ test('CASE-NERV-336: md-outlined-field and dock-seat prevent long session labels
   assert.match(guardJs, /\.field,\s*\.container-overflow,\s*\.container,\s*\.middle,\s*\.content,\s*\.content-slot\s*\{[^}]*min-width:\s*0\s*!important/s, 'md-outlined-field flex wrappers must allow shrinking via min-width: 0');
   assert.match(guardJs, /#label\s*\{[^}]*max-width:\s*100%\s*!important[^}]*min-width:\s*0\s*!important/s, '#label must stay within 100% width for ellipsis truncation');
 });
+
+test('CASE-NERV-415: mobile dock switches #dock-seat/#dock-destination menu-positioning to fixed and caps menu height', () => {
+  const bootJs = read('shell-ui/src/main/webapp/js/50-agent-dock-ui-and-boot.js');
+  const guardJs = read('shell-ui/src/main/webapp/js/10-workspace-and-releases.js');
+  const dockCss = read('shell-ui/src/main/webapp/css/40-agent-dock.css');
+  const bundledJs = read('shell-ui/src/main/webapp/console.js');
+  const bundledCss = read('shell-ui/src/main/webapp/console.css');
+
+  assert.match(bootJs, /const mobileDockMQ = window\.matchMedia\?\.\("\(max-width: 960px\)"\);/, 'must observe <=960px mobile dock breakpoint');
+  assert.match(bootJs, /const mode = mobileDockMQ\?\.matches \? "fixed" : "popover";/, 'must use fixed menu positioning on mobile and popover on desktop');
+  assert.match(bootJs, /picker\.setAttribute\("menu-positioning", mode\);/, 'must update menu-positioning attribute on #dock-seat and #dock-destination');
+  assert.match(bootJs, /mobileDockMQ\?\.addEventListener\?\.\("change", syncDockPickerPositioning\);/, 'must re-sync menu positioning on viewport resize');
+
+  assert.match(guardJs, /@media \(max-width: 960px\)\s*\{\s*:host\(\.dock-seat\) md-menu\s*\{[^}]*max-height:\s*min\(44dvh,\s*280px\)\s*!important;[^}]*z-index:\s*80\s*!important;/s, 'Shadow DOM guard must cap mobile dock menu height and z-index');
+  assert.match(dockCss, /--md-menu-container-max-height:\s*min\(44dvh,\s*280px\);/, 'mobile dock CSS must set --md-menu-container-max-height');
+  assert.match(bundledJs, /syncDockPickerPositioning/, 'assembled console.js must include syncDockPickerPositioning');
+  assert.match(bundledCss, /--md-menu-container-max-height:\s*min\(44dvh,\s*280px\);/, 'assembled console.css must include mobile dock menu max-height');
+});
