@@ -151,5 +151,10 @@
   "settings.upgradeEmpty": "No active or recorded cluster upgrades.",
   "settings.upgradeAckProgress": "Peer acks: ",
   "settings.upgradeApproveBtn": "Approve & stage",
-  "settings.upgradeCancelBtn": "Cancel"
+  "settings.upgradeCancelBtn": "Cancel",
+  "settings.tabsAria": "Settings categories",
+  "settings.tabCore": "Node Health & Core Policy",
+  "settings.tabResources": "Workspaces & Resources",
+  "settings.tabCluster": "Cluster & Remote Peers",
+  "settings.tabAccess": "Access & Preferences"
 }
