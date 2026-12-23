@@ -8253,6 +8253,14 @@ md-switch.scanline-switch {
 .routine-prompt-field {
   width: 100%;
 }
+.routine-form-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1rem;
+  padding-top: 0.25rem;
+}
 .routine-form-checks {
   display: flex;
   flex-wrap: wrap;
@@ -8265,7 +8273,14 @@ md-switch.scanline-switch {
   gap: 0.4rem;
   cursor: pointer;
 }
-.routine-form-actions,
+.routine-form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  justify-content: flex-end;
+  margin-left: auto;
+}
 .seat-routines-actions {
   display: flex;
   flex-wrap: wrap;
