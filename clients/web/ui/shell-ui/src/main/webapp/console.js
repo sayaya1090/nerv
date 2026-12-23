@@ -5780,8 +5780,10 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     }
 
     // --- Workspace Mode Selector (Create Local Workspace vs Join Existing Remote Cluster, CASE-NERV-371) ---
+    let wsModeBlock = null;
     if (!isInitial) {
-      const wsModeBlock = document.createElement("div");
+      wsModeBlock = document.createElement("div");
+      wsModeBlock.id = "provision-ws-mode-block";
       wsModeBlock.className = "provision-start-mode-block";
       const wsModeLabel = document.createElement("span");
       wsModeLabel.className = "provision-start-mode-label";
@@ -7112,6 +7114,10 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       }
 
       renderStepper();
+
+      if (wsModeBlock) {
+        wsModeBlock.hidden = cur.id !== "workspace" && cur.id !== "join_cluster";
+      }
 
       for (const id of Object.keys(stepCards)) {
         const card = stepCards[id];
