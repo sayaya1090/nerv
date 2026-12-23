@@ -1091,6 +1091,38 @@ public class Inbox implements EntryPoint {
         Icons.inline(titleWrap, Icons.COMPASS_DRAFTING);
         titleWrap.appendChild(DomGlobal.document.createTextNode(Labels.t("inbox.ctx.title", "승인 컨텍스트 브리핑")));
 
+        if (!caseDetails.isEmpty() || !latestSummary.isEmpty() || !prs.isEmpty()) {
+            HTMLDetailsElement preview = (HTMLDetailsElement) DomGlobal.document.createElement("details");
+            preview.className = "inbox-inline-preview";
+            add(preview, "summary", Labels.t("inbox.ctx.inlinePreview", "인라인 근거 미리보기 (PR · 요약 · 상세 원문)"));
+            HTMLElement pBody = add(preview, "div", "");
+            pBody.className = "inbox-inline-preview-body";
+            if (!prs.isEmpty()) {
+                HTMLElement prRow = add(pBody, "div", "");
+                prRow.className = "inbox-inline-pr-list";
+                for (JSONValue pv : prs) {
+                    JSONObject pr = pv.isObject();
+                    if (pr == null) continue;
+                    String prLabel = str(pr, "repo") + "#" + str(pr, "number");
+                    String prTitle = str(pr, "title");
+                    HTMLElement prItem = add(prRow, "div", prTitle.isEmpty() ? prLabel : prLabel + " — " + prTitle);
+                    prItem.className = "inbox-inline-pr-item";
+                }
+            }
+            if (!latestSummary.isEmpty()) {
+                HTMLElement sumBox = add(pBody, "div", "");
+                sumBox.className = "inbox-inline-summary";
+                renderMarkdown(sumBox, latestSummary);
+            }
+            if (!caseDetails.isEmpty()) {
+                HTMLElement detBox = add(pBody, "div", "");
+                detBox.className = "inbox-inline-details";
+                String excerpt = caseDetails.length() > 1600 ? caseDetails.substring(0, 1600) + "\n…" : caseDetails;
+                renderMarkdown(detBox, excerpt);
+            }
+            brief.appendChild(preview);
+        }
+
         if (relObj != null) {
             HTMLElement relLink = add(hdr, "md-text-button", Labels.t("inbox.ctx.viewReleases", "릴리즈 보드 보기"));
             relLink.className = "inbox-ctx-rel-link";

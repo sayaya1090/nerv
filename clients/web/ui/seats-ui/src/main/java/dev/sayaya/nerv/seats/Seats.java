@@ -918,8 +918,17 @@ public class Seats implements EntryPoint {
         if (!folder.isEmpty() && repoLabel.isEmpty()) repoLabel = str(row, "repo_root");
         if (!folder.isEmpty() && repoLabel.isEmpty()) repoLabel = Labels.t("seats.noRepository", "연결된 저장소 없음");
         field(c, Labels.t("seats.s004", "저장소"), repoLabel);
-        if (!folder.isEmpty()) field(c, Labels.t("seats.folder", "시작 폴더"), folder);
-        else if ("secure".equals(seatZone)) field(c, Labels.t("seats.startDir","작업 시작 위치 (저장소 기준)"), str(row,"start_dir").isEmpty()?".":str(row,"start_dir"));
+        HTMLElement secondaryMetaTarget = c;
+        HTMLDetailsElement seatMetaDetails = null;
+        if (!inDetail) {
+            seatMetaDetails = (HTMLDetailsElement) DomGlobal.document.createElement("details");
+            seatMetaDetails.className = "card-meta-details";
+            add(seatMetaDetails, "summary", Labels.t("seats.metaDetails", "세부 설정 보기"));
+            secondaryMetaTarget = add(seatMetaDetails, "div", "");
+            secondaryMetaTarget.className = "card-meta-details-body";
+        }
+        if (!folder.isEmpty()) field(secondaryMetaTarget, Labels.t("seats.folder", "시작 폴더"), folder);
+        else if ("secure".equals(seatZone)) field(secondaryMetaTarget, Labels.t("seats.startDir","작업 시작 위치 (저장소 기준)"), str(row,"start_dir").isEmpty()?".":str(row,"start_dir"));
         if (inDetail) {
             String cwd=str(obj(obj(payload,"seat_runtime_states"),seatId),"workdir");
             if (!cwd.isEmpty()) field(c, Labels.t("seats.currentDir","현재 실행 경로"),cwd);
@@ -934,7 +943,7 @@ public class Seats implements EntryPoint {
             }
         }
         if (!seatReqCapLabels.isEmpty()) {
-            field(c, Labels.t("seats.requiredCaps", "필수 능력"), String.join(", ", seatReqCapLabels));
+            field(secondaryMetaTarget, Labels.t("seats.requiredCaps", "필수 능력"), String.join(", ", seatReqCapLabels));
         }
         String curResp = str(row, "responsibility");
         if (!curResp.isEmpty()) {
@@ -954,9 +963,12 @@ public class Seats implements EntryPoint {
                 String ns = item.isString().stringValue().trim();
                 if (!ns.isEmpty()) {
                     curNamespaces.add(ns);
-                    field(c, Labels.t("seats.s005", "담당 범위"), ns);
+                    field(secondaryMetaTarget, Labels.t("seats.s005", "담당 범위"), ns);
                 }
             }
+        }
+        if (seatMetaDetails != null && secondaryMetaTarget.childElementCount > 0) {
+            c.appendChild(seatMetaDetails);
         }
         List<String> curConsultWritable = new ArrayList<>();
         for (JSONValue item : values(row, "consult_writable_paths")) {

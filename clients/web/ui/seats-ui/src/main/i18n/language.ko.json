@@ -176,5 +176,6 @@
   "seats.routineRunNow": "즉시 실행",
   "seats.routinePause": "일시정지",
   "seats.routineEnable": "활성화",
-  "seats.routineEditInScheduler": "편집"
+  "seats.routineEditInScheduler": "편집",
+  "seats.metaDetails": "세부 설정 보기"
 }

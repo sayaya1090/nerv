@@ -176,5 +176,6 @@
   "seats.routineRunNow": "Run now",
   "seats.routinePause": "Pause",
   "seats.routineEnable": "Enable",
-  "seats.routineEditInScheduler": "Edit"
+  "seats.routineEditInScheduler": "Edit",
+  "seats.metaDetails": "Show detailed settings"
 }

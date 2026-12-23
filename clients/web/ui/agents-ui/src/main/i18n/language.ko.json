@@ -75,5 +75,6 @@
   "agents.routineEnabledLabel": "주기 실행 활성",
   "agents.routineNotifyLabel": "새 산출물 발행 시 알림",
   "agents.routineSave": "루틴 저장",
-  "agents.routineCancel": "취소"
+  "agents.routineCancel": "취소",
+  "agents.metaDetails": "상세 진단 · 쿼터 정보"
 }

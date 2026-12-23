@@ -75,5 +75,6 @@
   "agents.routineEnabledLabel": "Schedule enabled",
   "agents.routineNotifyLabel": "Notify on new artifact version",
   "agents.routineSave": "Save routine",
-  "agents.routineCancel": "Cancel"
+  "agents.routineCancel": "Cancel",
+  "agents.metaDetails": "Diagnostics & quota details"
 }

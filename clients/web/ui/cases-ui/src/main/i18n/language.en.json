@@ -350,5 +350,14 @@
   "cases.issuePageNext": "Next",
   "cases.issuePageLabel": "Page",
   "cases.issuePageTotal": "Total ",
-  "cases.issuePageSizeLabel": "Per page"
+  "cases.issuePageSizeLabel": "Per page",
+  "cases.cta.decisionTitle": "A decision is awaiting your review.",
+  "cases.cta.openInbox": "Review in Inbox",
+  "cases.cta.runningTitle": "A companion is currently executing this case.",
+  "cases.cta.viewRuns": "View live run",
+  "cases.cta.verifiedTitle": "Verified and ready to include in a release.",
+  "cases.cta.openReleases": "Go to Releases",
+  "cases.cta.archive": "Archive",
+  "cases.cta.readyTitle": "Next step: open Runs to start or continue companion execution.",
+  "cases.cta.startRun": "Open Runs tab"
 }
