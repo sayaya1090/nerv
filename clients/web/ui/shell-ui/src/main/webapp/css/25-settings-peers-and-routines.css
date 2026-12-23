@@ -378,6 +378,7 @@ md-switch.scanline-switch {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: 8px;
 }
 .upgrade-check-result {
@@ -405,6 +406,8 @@ md-switch.scanline-switch {
 .org-impact-panel .org-impact-actions {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
+  margin-left: auto;
   gap: 8px;
 }
 .org-impact-body,
@@ -617,6 +620,8 @@ md-switch.scanline-switch {
   flex-wrap: wrap;
   gap: 0.5rem;
   align-items: center;
+  justify-content: flex-end;
+  margin-left: auto;
 }
 .sync-scope-badge {
   display: inline-flex;

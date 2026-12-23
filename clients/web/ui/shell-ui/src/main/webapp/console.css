@@ -736,7 +736,9 @@ md-divider {
   --nerv-desk-pad-x: clamp(16px, 2vw, 28px);
   --nerv-panel-pad-y: 14px;
   --nerv-panel-pad-x: 16px;
-  --nerv-card-pad: 16px;
+  --nerv-card-pad: 20px;
+  --nerv-inset-pad: 14px 16px;
+  --nerv-footer-gap: 14px;
   padding: 0 var(--nerv-desk-pad-x) 84px;
   min-width: 0;
 }
@@ -875,8 +877,8 @@ md-dialog#confirm md-divider {
 
 #nerv-view {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr));
-  gap: var(--nerv-space-3, 12px);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr));
+  gap: var(--nerv-space-4, 16px);
   align-items: start;
 }
 #nerv-view[data-screen="inbox"],
@@ -1402,7 +1404,7 @@ md-outlined-card {
   background: transparent;
   border: none;
   color: var(--md-sys-color-on-surface);
-  padding: var(--nerv-card-pad, 16px);
+  padding: var(--nerv-card-pad, 20px);
   overflow-wrap: anywhere;
   --md-outlined-card-container-color: var(--md-sys-color-surface-container-low);
   --md-outlined-card-outline-color: var(--md-sys-color-outline-variant);
@@ -1459,17 +1461,17 @@ md-outlined-card[data-seat-card] > footer.seat-card-footer {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: flex-start;
+  justify-content: flex-end;
   gap: 8px;
   margin-top: auto;
-  padding-top: 12px;
+  padding-top: var(--nerv-footer-gap, 14px);
   border-top: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant) 75%, transparent);
 }
 details.seat-edit-advanced {
   grid-column: 1 / -1;
   border: 1px dashed var(--md-sys-color-outline-variant);
   border-radius: 10px;
-  padding: 12px 14px;
+  padding: var(--nerv-inset-pad, 14px 16px);
   margin-top: 4px;
 }
 details.seat-edit-advanced > summary {
@@ -1487,7 +1489,7 @@ md-outlined-card:has(details.seat-switch-box[open]),
   grid-column: 1 / -1;
 }
 details.seat-switch-box[open] {
-  padding: 16px 18px;
+  padding: var(--nerv-card-pad, 20px);
   border-radius: 14px;
 }
 .seat-edit-sections {
@@ -1685,7 +1687,7 @@ md-outlined-card h2 { margin-bottom: 16px; }
 }
 md-outlined-card section, md-outlined-card footer, .dossier-panel, .doc-reader { margin-top: 16px; }
 md-outlined-card > .card-divider + footer { margin-top: 0; }
-md-outlined-card footer { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+md-outlined-card footer { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; justify-content: flex-end; }
 md-outlined-card md-outlined-button, md-outlined-card md-filled-button, md-outlined-card md-filled-tonal-button, md-outlined-card md-text-button { margin-top: 8px; }
 md-outlined-card footer md-outlined-button, md-outlined-card footer md-filled-button, md-outlined-card footer md-filled-tonal-button, md-outlined-card footer md-text-button { margin-top: 0; }
 
@@ -3715,7 +3717,7 @@ button.hub-wiki-space-title:hover {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  max-width: 840px;
+  max-width: 1080px;
 }
 .hub-wiki-doc-title {
   margin: 0;
@@ -3747,11 +3749,11 @@ button.hub-wiki-space-title:hover {
   display: flex;
   flex-wrap: wrap;
   gap: 12px 20px;
-  padding: 10px 14px;
+  padding: var(--nerv-inset-pad, 14px 16px);
   border-radius: 10px;
   background: var(--md-sys-color-surface-container-low);
   border: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant) 60%, transparent);
-  max-width: 840px;
+  max-width: 1080px;
   box-sizing: border-box;
 }
 .hub-wiki-byline-item {
@@ -3786,7 +3788,7 @@ button.hub-wiki-space-title:hover {
   flex-wrap: wrap;
   align-items: center;
   gap: 10px 16px;
-  max-width: 840px;
+  max-width: 1080px;
 }
 .hub-wiki-lineage-group {
   display: flex;
@@ -3839,7 +3841,7 @@ button.hub-wiki-space-title:hover {
   background: transparent;
 }
 .hub-wiki-body {
-  max-width: 840px;
+  max-width: 1080px;
   width: 100%;
   min-width: 0;
   padding-top: 6px;
@@ -3866,9 +3868,9 @@ button.hub-wiki-space-title:hover {
   text-align: center;
 }
 .hub-wiki-declass {
-  max-width: 840px;
-  margin-top: 12px;
-  padding-top: 12px;
+  max-width: 1080px;
+  margin-top: var(--nerv-footer-gap, 14px);
+  padding-top: var(--nerv-footer-gap, 14px);
   border-top: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant) 65%, transparent);
 }
 @media (max-width: 1220px) {
@@ -5535,6 +5537,8 @@ md-chip-set:not(:last-child),
   flex-wrap: wrap;
   gap: 0.5rem;
   align-items: center;
+  justify-content: flex-end;
+  margin-left: auto;
 }
 .release-primary-cta-bar {
   display: flex;
@@ -5549,6 +5553,10 @@ md-chip-set:not(:last-child),
   flex-wrap: wrap;
   align-items: center;
   gap: 0.45rem;
+}
+.rel-secondary-actions {
+  justify-content: flex-end;
+  margin-left: auto;
 }
 /* Settings, Doctor, Cost Telemetry, Scheduler, & Inline Form Panels */
 #nerv-view[data-screen="settings"],
@@ -5758,9 +5766,9 @@ details.form-panel[open] > summary.form-summary.form-summary-bar::after {
 }
 .form-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
-  gap: 12px;
-  margin-top: 14px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+  gap: var(--nerv-space-3, 12px) var(--nerv-space-4, 16px);
+  margin-top: var(--nerv-footer-gap, 14px);
   align-items: center;
 }
 .connector-workflows-body > .form-grid {
@@ -5808,7 +5816,7 @@ md-filled-select::part(menu) {
   justify-content: flex-end;
   flex-wrap: wrap;
   gap: 10px;
-  margin-top: 14px;
+  margin-top: var(--nerv-footer-gap, 14px);
 }
 .seat-console-panel[open] {
   padding-bottom: 26px;
@@ -6146,6 +6154,8 @@ md-icon-button.chat-retry-btn {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
+  margin-left: auto;
   gap: 8px;
 }
 .chat-bubble {
@@ -8020,6 +8030,7 @@ md-switch.scanline-switch {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: 8px;
 }
 .upgrade-check-result {
@@ -8047,6 +8058,8 @@ md-switch.scanline-switch {
 .org-impact-panel .org-impact-actions {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
+  margin-left: auto;
   gap: 8px;
 }
 .org-impact-body,
@@ -8259,6 +8272,8 @@ md-switch.scanline-switch {
   flex-wrap: wrap;
   gap: 0.5rem;
   align-items: center;
+  justify-content: flex-end;
+  margin-left: auto;
 }
 .sync-scope-badge {
   display: inline-flex;
@@ -8591,9 +8606,9 @@ md-switch.scanline-switch {
   display: flex;
   flex-direction: column;
   gap: 14px;
-  flex: 0 1 380px;
-  min-width: 300px;
-  max-width: 440px;
+  flex: 1 1 380px;
+  min-width: 320px;
+  max-width: 640px;
 }
 .rel-pipe-col-head {
   font-family: var(--nerv-font-mono);
@@ -9144,9 +9159,9 @@ md-switch.scanline-switch {
   padding: 12px 10px 14px;
 }
 .rel-pipe-plan-col {
-  flex: 1 1 280px;
-  min-width: 260px;
-  max-width: 400px;
+  flex: 1 1 320px;
+  min-width: 280px;
+  max-width: 640px;
 }
 .rel-pipe-plan-node.is-disabled {
   opacity: 0.45;
@@ -10009,7 +10024,7 @@ details[open] > .doc-reader-summary,
   flex-direction: column;
   gap: 12px;
   min-width: 0;
-  padding: 16px 18px;
+  padding: var(--nerv-card-pad, 20px);
   background: var(--md-sys-color-surface-container-low);
   border: 1px solid var(--md-sys-color-outline-variant);
   border-radius: var(--md-sys-shape-corner-medium);
@@ -10134,13 +10149,14 @@ details[open] > .doc-reader-summary,
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: 8px;
   margin-top: auto;
-  padding-top: 8px;
+  padding-top: var(--nerv-footer-gap, 14px);
   border-top: 1px solid var(--md-sys-color-outline-variant);
 }
 .proj-btn-danger {
-  margin-left: auto;
+  margin-right: auto;
 }
 
 .proj-form-card {
@@ -10149,7 +10165,7 @@ details[open] > .doc-reader-summary,
   display: flex;
   flex-direction: column;
   gap: 14px;
-  padding: 18px 20px;
+  padding: var(--nerv-card-pad, 20px);
   background: var(--md-sys-color-surface-container-low);
   border: 1px solid var(--nerv-orange);
   border-radius: var(--md-sys-shape-corner-medium);
@@ -12835,8 +12851,9 @@ md-outlined-select.dock-seat[hidden],
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: 10px;
-  padding-top: 10px;
+  padding-top: var(--nerv-footer-gap, 14px);
   border-top: 1px solid var(--md-sys-color-outline-variant);
 }
 .wp-card {
@@ -13864,7 +13881,7 @@ body.dock-side-right:not(.dock-collapsed) .provision-overlay {
 }
 .provision-dyn-actions {
   display: flex;
-  justify-content: flex-start;
+  justify-content: flex-end;
   margin-top: 10px;
 }
 .provision-verify-banner {
@@ -14137,6 +14154,8 @@ body.dock-side-right:not(.dock-collapsed) .provision-overlay {
 .provision-footer-actions {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
+  margin-left: auto;
   gap: 8px;
   flex-wrap: wrap;
 }

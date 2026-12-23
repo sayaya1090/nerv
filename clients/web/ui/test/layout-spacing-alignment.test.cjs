@@ -1,0 +1,71 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const uiRoot = path.resolve(__dirname, '..');
+const cssDir = path.join(uiRoot, 'shell-ui/src/main/webapp/css');
+
+function readCss(name) {
+  return fs.readFileSync(path.join(cssDir, name), 'utf8');
+}
+
+test('CASE-NERV-532: shared layout inset/padding tokens are defined and applied across cards and footers', () => {
+  const baseCss = readCss('00-base-and-shell.css');
+  const projectsCss = readCss('32-cases-detail-and-projects.css');
+  const wpCss = readCss('50-workspace-projects.css');
+  const consoleCss = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/console.css'), 'utf8');
+
+  assert.match(baseCss, /--nerv-card-pad:\s*20px;/, '.desk should define --nerv-card-pad: 20px');
+  assert.match(baseCss, /--nerv-inset-pad:\s*14px 16px;/, '.desk should define --nerv-inset-pad');
+  assert.match(baseCss, /--nerv-footer-gap:\s*14px;/, '.desk should define --nerv-footer-gap');
+
+  assert.match(baseCss, /md-outlined-card\s*\{[^}]*padding:\s*var\(--nerv-card-pad,\s*20px\);/s);
+  assert.match(projectsCss, /\.proj-card\s*\{[^}]*padding:\s*var\(--nerv-card-pad,\s*20px\);/s);
+  assert.match(projectsCss, /\.proj-card-actions\s*\{[^}]*padding-top:\s*var\(--nerv-footer-gap,\s*14px\);/s);
+  assert.match(wpCss, /\.wp-form-actions\s*\{[^}]*padding-top:\s*var\(--nerv-footer-gap,\s*14px\);/s);
+  assert.ok(consoleCss.includes('--nerv-inset-pad: 14px 16px;'), 'assembled console.css must include --nerv-inset-pad');
+  assert.ok(consoleCss.includes('--nerv-footer-gap: 14px;'), 'assembled console.css must include --nerv-footer-gap');
+});
+
+test('CASE-NERV-532: card footers and form/panel action bars default to right alignment (justify-content: flex-end)', () => {
+  const baseCss = readCss('00-base-and-shell.css');
+  const chipsCss = readCss('15-chips-markdown-overlays.css');
+  const settingsCss = readCss('20-settings-core.css');
+  const routinesCss = readCss('25-settings-peers-and-routines.css');
+  const projectsCss = readCss('32-cases-detail-and-projects.css');
+  const wpCss = readCss('50-workspace-projects.css');
+  const setupCss = readCss('55-setup-provisioning.css');
+
+  assert.match(baseCss, /md-outlined-card footer\s*\{[^}]*justify-content:\s*flex-end;/s);
+  assert.match(baseCss, /footer\.seat-card-footer\s*\{[^}]*justify-content:\s*flex-end;/s);
+  assert.match(chipsCss, /\.case-cta-actions\s*\{[^}]*justify-content:\s*flex-end;/s);
+  assert.match(chipsCss, /\.rel-secondary-actions\s*\{[^}]*justify-content:\s*flex-end;/s);
+  assert.match(settingsCss, /\.archived-case-actions\s*\{[^}]*justify-content:\s*flex-end;/s);
+  assert.match(routinesCss, /\.upgrade-actions-row,\s*\.upgrade-session-actions\s*\{[^}]*justify-content:\s*flex-end;/s);
+  assert.match(routinesCss, /\.org-impact-panel \.org-impact-actions\s*\{[^}]*justify-content:\s*flex-end;/s);
+  assert.match(routinesCss, /\.seat-routines-actions\s*\{[^}]*justify-content:\s*flex-end;/s);
+  assert.match(projectsCss, /\.proj-card-actions\s*\{[^}]*justify-content:\s*flex-end;/s);
+  assert.match(wpCss, /\.wp-form-actions\s*\{[^}]*justify-content:\s*flex-end;/s);
+  assert.match(setupCss, /\.provision-dyn-actions\s*\{[^}]*justify-content:\s*flex-end;/s);
+  assert.match(setupCss, /\.provision-footer-actions\s*\{[^}]*justify-content:\s*flex-end;/s);
+});
+
+test('CASE-NERV-532: main card grid, form grid, release pipeline columns, and hub wiki widths are expanded', () => {
+  const baseCss = readCss('00-base-and-shell.css');
+  const kanbanCss = readCss('12-kanban-and-cards.css');
+  const settingsCss = readCss('20-settings-core.css');
+  const releasesCss = readCss('30-releases.css');
+
+  assert.match(baseCss, /#nerv-view\s*\{[^}]*minmax\(min\(100%,\s*440px\),\s*1fr\)/s, '#nerv-view card min width should be expanded to 440px');
+  assert.match(settingsCss, /\.form-grid\s*\{[^}]*minmax\(min\(100%,\s*340px\),\s*1fr\)/s, '.form-grid field min width should be expanded to 340px');
+  assert.match(releasesCss, /\.rel-pipe-col\s*\{[^}]*max-width:\s*640px;/s, '.rel-pipe-col max-width should expand to 640px');
+  assert.match(releasesCss, /\.rel-pipe-plan-col\s*\{[^}]*max-width:\s*640px;/s, '.rel-pipe-plan-col max-width should expand to 640px');
+
+  for (const sel of ['.hub-wiki-doc-header', '.hub-wiki-byline', '.hub-wiki-lineage-bar', '.hub-wiki-body', '.hub-wiki-declass']) {
+    const escaped = sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    assert.match(kanbanCss, new RegExp(`${escaped}\\s*\\{[^}]*max-width:\\s*1080px;`, 's'), `${sel} max-width should expand to 1080px`);
+  }
+});

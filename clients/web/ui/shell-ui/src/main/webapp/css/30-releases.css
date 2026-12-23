@@ -283,9 +283,9 @@
   display: flex;
   flex-direction: column;
   gap: 14px;
-  flex: 0 1 380px;
-  min-width: 300px;
-  max-width: 440px;
+  flex: 1 1 380px;
+  min-width: 320px;
+  max-width: 640px;
 }
 .rel-pipe-col-head {
   font-family: var(--nerv-font-mono);
@@ -836,9 +836,9 @@
   padding: 12px 10px 14px;
 }
 .rel-pipe-plan-col {
-  flex: 1 1 280px;
-  min-width: 260px;
-  max-width: 400px;
+  flex: 1 1 320px;
+  min-width: 280px;
+  max-width: 640px;
 }
 .rel-pipe-plan-node.is-disabled {
   opacity: 0.45;

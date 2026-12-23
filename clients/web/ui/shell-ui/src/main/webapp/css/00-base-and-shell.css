@@ -736,7 +736,9 @@ md-divider {
   --nerv-desk-pad-x: clamp(16px, 2vw, 28px);
   --nerv-panel-pad-y: 14px;
   --nerv-panel-pad-x: 16px;
-  --nerv-card-pad: 16px;
+  --nerv-card-pad: 20px;
+  --nerv-inset-pad: 14px 16px;
+  --nerv-footer-gap: 14px;
   padding: 0 var(--nerv-desk-pad-x) 84px;
   min-width: 0;
 }
@@ -875,8 +877,8 @@ md-dialog#confirm md-divider {
 
 #nerv-view {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr));
-  gap: var(--nerv-space-3, 12px);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr));
+  gap: var(--nerv-space-4, 16px);
   align-items: start;
 }
 #nerv-view[data-screen="inbox"],
@@ -1402,7 +1404,7 @@ md-outlined-card {
   background: transparent;
   border: none;
   color: var(--md-sys-color-on-surface);
-  padding: var(--nerv-card-pad, 16px);
+  padding: var(--nerv-card-pad, 20px);
   overflow-wrap: anywhere;
   --md-outlined-card-container-color: var(--md-sys-color-surface-container-low);
   --md-outlined-card-outline-color: var(--md-sys-color-outline-variant);
@@ -1459,17 +1461,17 @@ md-outlined-card[data-seat-card] > footer.seat-card-footer {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: flex-start;
+  justify-content: flex-end;
   gap: 8px;
   margin-top: auto;
-  padding-top: 12px;
+  padding-top: var(--nerv-footer-gap, 14px);
   border-top: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant) 75%, transparent);
 }
 details.seat-edit-advanced {
   grid-column: 1 / -1;
   border: 1px dashed var(--md-sys-color-outline-variant);
   border-radius: 10px;
-  padding: 12px 14px;
+  padding: var(--nerv-inset-pad, 14px 16px);
   margin-top: 4px;
 }
 details.seat-edit-advanced > summary {
@@ -1487,7 +1489,7 @@ md-outlined-card:has(details.seat-switch-box[open]),
   grid-column: 1 / -1;
 }
 details.seat-switch-box[open] {
-  padding: 16px 18px;
+  padding: var(--nerv-card-pad, 20px);
   border-radius: 14px;
 }
 .seat-edit-sections {
@@ -1685,7 +1687,7 @@ md-outlined-card h2 { margin-bottom: 16px; }
 }
 md-outlined-card section, md-outlined-card footer, .dossier-panel, .doc-reader { margin-top: 16px; }
 md-outlined-card > .card-divider + footer { margin-top: 0; }
-md-outlined-card footer { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+md-outlined-card footer { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; justify-content: flex-end; }
 md-outlined-card md-outlined-button, md-outlined-card md-filled-button, md-outlined-card md-filled-tonal-button, md-outlined-card md-text-button { margin-top: 8px; }
 md-outlined-card footer md-outlined-button, md-outlined-card footer md-filled-button, md-outlined-card footer md-filled-tonal-button, md-outlined-card footer md-text-button { margin-top: 0; }
 

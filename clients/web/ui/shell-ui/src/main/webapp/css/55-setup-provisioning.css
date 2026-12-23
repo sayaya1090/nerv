@@ -720,7 +720,7 @@ body.dock-side-right:not(.dock-collapsed) .provision-overlay {
 }
 .provision-dyn-actions {
   display: flex;
-  justify-content: flex-start;
+  justify-content: flex-end;
   margin-top: 10px;
 }
 .provision-verify-banner {
@@ -993,6 +993,8 @@ body.dock-side-right:not(.dock-collapsed) .provision-overlay {
 .provision-footer-actions {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
+  margin-left: auto;
   gap: 8px;
   flex-wrap: wrap;
 }

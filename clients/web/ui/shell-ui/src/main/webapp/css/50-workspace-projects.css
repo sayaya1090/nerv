@@ -169,8 +169,9 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: 10px;
-  padding-top: 10px;
+  padding-top: var(--nerv-footer-gap, 14px);
   border-top: 1px solid var(--md-sys-color-outline-variant);
 }
 .wp-card {
