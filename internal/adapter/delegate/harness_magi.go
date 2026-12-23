@@ -1,0 +1,710 @@
+package delegate
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"github.com/pelletier/go-toml/v2"
+	"github.com/sayaya1090/nerv/internal/core/zone"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"time"
+)
+
+func PrepareMagiRuntime(
+	sandboxHome string,
+	effectiveZone zone.Zone,
+	effectiveEP zone.EndpointProfile,
+	allowedLocalURL, proxyToken string,
+	argv, childEnv []string,
+) (adjustedArgv []string, adjustedEnv []string, allowedReadSubpaths []string, err error) {
+	return PrepareMagiRuntimeWithOptions(sandboxHome, effectiveZone, effectiveEP, false, false, allowedLocalURL, proxyToken, argv, childEnv)
+}
+
+// PrepareMagiRuntimeWithOptions configures `magi` inside `sandboxHome`:
+//   - Disables nested `sandbox-exec` (`sandbox = "full"`) on macOS when NERV's outer OS Seatbelt sandbox is active,
+//     preventing `sandbox_apply: Operation not permitted` inside `magi`'s bash tool while keeping NERV's outer Seatbelt active.
+//   - When `nativeHarnessAuth` is true (`endpoint_profile == ""`), stages the operator's host `magi/config.toml` and
+//     `plugin-data` into `sandboxHome` (scrubbed on exit) and grants read-only access to host `magi/plugins`.
+func PrepareMagiRuntimeWithOptions(
+	sandboxHome string,
+	effectiveZone zone.Zone,
+	effectiveEP zone.EndpointProfile,
+	outerOSSandboxActive bool,
+	nativeHarnessAuth bool,
+	allowedLocalURL, proxyToken string,
+	argv, childEnv []string,
+) (adjustedArgv []string, adjustedEnv []string, allowedReadSubpaths []string, err error) {
+	return PrepareMagiRuntimeForMode(
+		sandboxHome,
+		effectiveZone,
+		effectiveEP,
+		outerOSSandboxActive,
+		nativeHarnessAuth,
+		false,
+		allowedLocalURL,
+		proxyToken,
+		argv,
+		childEnv,
+	)
+}
+
+// PrepareMagiRuntimeForMode configures `magi` inside `sandboxHome` with an explicit `readOnly`
+// signal (in addition to `-permission deny` detection) so read-only Consult / Agent Dock turns
+// unconditionally disable council, workflow, write tools, and headless `ask_user`.
+func PrepareMagiRuntimeForMode(
+	sandboxHome string,
+	effectiveZone zone.Zone,
+	effectiveEP zone.EndpointProfile,
+	outerOSSandboxActive bool,
+	nativeHarnessAuth bool,
+	readOnly bool,
+	allowedLocalURL, proxyToken string,
+	argv, childEnv []string,
+) (adjustedArgv []string, adjustedEnv []string, allowedReadSubpaths []string, err error) {
+	adjustedArgv = slices.Clone(argv)
+	adjustedEnv = slices.Clone(childEnv)
+	isReadOnlyConsult := readOnly
+	for i := 0; i+1 < len(adjustedArgv); i++ {
+		if adjustedArgv[i] == "-permission" && adjustedArgv[i+1] == "deny" {
+			isReadOnlyConsult = true
+			if outerOSSandboxActive {
+				// Outer OS Seatbelt / bwrap already enforces read-only confinement on Workdir at the kernel level,
+				// while config.toml `deny` blocks file-edit tools cleanly. Allow read/inspect tools (`bash`, `explore`, etc.)!
+				adjustedArgv[i+1] = "allow"
+			}
+			break
+		}
+	}
+	if isReadOnlyConsult && outerOSSandboxActive {
+		for i := 0; i+1 < len(adjustedArgv); i++ {
+			if adjustedArgv[i] == "-profile" && adjustedArgv[i+1] == "safe" {
+				adjustedArgv[i+1] = "yolo"
+				break
+			}
+		}
+	}
+	if slices.Contains(adjustedArgv, "-daemon") && slices.Contains(adjustedArgv, "-client-owned") {
+		rewritten := make([]string, 0, len(adjustedArgv)+4)
+		for _, a := range adjustedArgv {
+			if a == "-daemon" || a == "-client-owned" {
+				continue
+			}
+			if outerOSSandboxActive && runtime.GOOS == "darwin" && a == "standard" {
+				// Avoid `-profile standard` forcing workspace sandbox when outer macOS Seatbelt is already active.
+				rewritten = append(rewritten, "yolo")
+				continue
+			}
+			rewritten = append(rewritten, a)
+		}
+		rewritten = append([]string{"-p", "-", "-output", "json", "-permission", "allow"}, rewritten...)
+		adjustedArgv = rewritten
+	}
+	var providerPlugin, backendModel string
+	if nativeHarnessAuth {
+		adjustedArgv, providerPlugin, backendModel = extractAndRewriteMagiModelArg(adjustedArgv)
+	}
+	if strings.TrimSpace(sandboxHome) != "" {
+		cfgDir := filepath.Join(sandboxHome, ".magi-cfg")
+		dataDir := filepath.Join(sandboxHome, ".magi-data")
+		if mkErr := os.MkdirAll(cfgDir, 0o700); mkErr != nil {
+			return nil, nil, nil, fmt.Errorf("create magi sandbox config dir: %w", mkErr)
+		}
+		if mkErr := os.MkdirAll(dataDir, 0o700); mkErr != nil {
+			return nil, nil, nil, fmt.Errorf("create magi sandbox data dir: %w", mkErr)
+		}
+		var baseCfg string
+		if nativeHarnessAuth {
+			baseCfg = readHostMagiConfigTOML()
+			stageHostMagiPluginsAndData(cfgDir, dataDir, &adjustedEnv, &allowedReadSubpaths)
+		}
+		cfgContent := buildMagiSandboxConfigTOMLWithOptions(
+			baseCfg,
+			outerOSSandboxActive && runtime.GOOS == "darwin",
+			isReadOnlyConsult,
+			isReadOnlyConsult && outerOSSandboxActive,
+			providerPlugin,
+			backendModel,
+			nervMagiDisabledTools(effectiveZone, isReadOnlyConsult),
+		)
+		if cfgContent != "" {
+			if wErr := os.WriteFile(filepath.Join(cfgDir, "config.toml"), []byte(cfgContent), 0o600); wErr != nil {
+				return nil, nil, nil, fmt.Errorf("write magi config.toml: %w", wErr)
+			}
+		}
+		if isReadOnlyConsult {
+			adjustedEnv = append(adjustedEnv, "MAGI_WORKFLOW=false")
+		}
+		adjustedEnv = append(adjustedEnv,
+			"MAGI_CONFIG_DIR="+cfgDir,
+			"MAGI_SOCKET_DIR="+cfgDir,
+			"MAGI_DATA_DIR="+dataDir,
+		)
+	}
+	if strings.TrimSpace(allowedLocalURL) != "" && (strings.TrimSpace(proxyToken) != "" || strings.TrimSpace(effectiveEP.BaseURL) != "") {
+		adjustedArgv = append(adjustedArgv, "-base-url", strings.TrimSpace(allowedLocalURL))
+		apiKey := "nerv-local"
+		if strings.TrimSpace(proxyToken) != "" {
+			apiKey = strings.TrimSpace(proxyToken)
+		}
+		adjustedEnv = append(adjustedEnv, "MAGI_API_KEY="+apiKey)
+	}
+	return adjustedArgv, adjustedEnv, allowedReadSubpaths, nil
+}
+
+func readHostMagiConfigTOML() string {
+	var candidates []string
+	if ucd, err := os.UserConfigDir(); err == nil && ucd != "" {
+		candidates = append(candidates, filepath.Join(ucd, "magi", "config.toml"))
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		candidates = append(candidates, filepath.Join(home, ".config", "magi", "config.toml"))
+	}
+	for _, p := range candidates {
+		if raw, err := os.ReadFile(p); err == nil && len(raw) > 0 {
+			return string(raw)
+		}
+	}
+	return ""
+}
+
+func stageHostMagiPluginsAndData(cfgDir, dataDir string, adjustedEnv, allowedReadSubpaths *[]string) {
+	var roots []string
+	if ucd, err := os.UserConfigDir(); err == nil && ucd != "" {
+		roots = append(roots, filepath.Join(ucd, "magi"))
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		roots = append(roots,
+			filepath.Join(home, ".config", "magi"),
+			filepath.Join(home, ".local", "share", "magi"),
+		)
+	}
+	for _, root := range roots {
+		pd := filepath.Join(root, "plugin-data")
+		if entries, err := os.ReadDir(pd); err == nil {
+			for _, dst := range []string{filepath.Join(cfgDir, "plugin-data"), filepath.Join(dataDir, "plugin-data")} {
+				_ = os.MkdirAll(dst, 0o700)
+				for _, ent := range entries {
+					// Routine observations and approvals belong to this session.
+					// Never seed or overwrite them from the operator's store.
+					if !ent.Type().IsRegular() || strings.HasPrefix(strings.ToLower(ent.Name()), "dummy-plug.json") {
+						continue
+					}
+					if b, rErr := os.ReadFile(filepath.Join(pd, ent.Name())); rErr == nil {
+						b = sanitizeMagiShimPluginStore(ent.Name(), b)
+						_ = os.WriteFile(filepath.Join(dst, ent.Name()), b, 0o600)
+					}
+				}
+			}
+		}
+		plugDir := filepath.Join(root, "plugins")
+		if st, err := os.Stat(plugDir); err == nil && st.IsDir() {
+			*allowedReadSubpaths = append(*allowedReadSubpaths, plugDir)
+			*adjustedEnv = append(*adjustedEnv, "MAGI_PLUGINS="+plugDir)
+		}
+	}
+}
+
+func sanitizeMagiShimPluginStore(fileName string, raw []byte) []byte {
+	switch fileName {
+	case "claudecode.json", "codex.json", "antigravity.json":
+	default:
+		return raw
+	}
+	var m map[string]any
+	if json.Unmarshal(raw, &m) != nil || m == nil {
+		return raw
+	}
+	// Strip persisted shim ports and backend overrides so each isolated one-shot run binds its own
+	// ephemeral loopback port and obeys the sandbox config.toml [plugins.<name>] directives.
+	delete(m, "shim_port")
+	delete(m, "port")
+	delete(m, "enabled")
+	delete(m, "defer_to_claude")
+	delete(m, "model")
+	cleaned, err := json.Marshal(m)
+	if err != nil {
+		return raw
+	}
+	return cleaned
+}
+
+func parseMagiModelSelection(rawModel string) (providerPlugin string, backendModel string) {
+	trimmed := strings.TrimSpace(rawModel)
+	if trimmed == "" {
+		return "", ""
+	}
+	if prefix, rest, ok := strings.Cut(trimmed, "/"); ok {
+		cleanRest := strings.TrimSpace(rest)
+		switch strings.ToLower(strings.TrimSpace(prefix)) {
+		case "claudecode", "claude":
+			return "claudecode", cleanRest
+		case "codex":
+			return "codex", cleanRest
+		case "antigravity", "agy":
+			if strings.EqualFold(cleanRest, "antigravity-default") {
+				return "antigravity", ""
+			}
+			return "antigravity", cleanRest
+		case "default", "ollama":
+			return "default", cleanRest
+		}
+	}
+	lower := strings.ToLower(trimmed)
+	switch lower {
+	case "claudecode", "claude":
+		return "claudecode", ""
+	case "codex", "codex-default":
+		return "codex", ""
+	case "antigravity", "agy", "antigravity-default":
+		return "antigravity", ""
+	case "default", "ollama":
+		return "default", ""
+	case "opus", "sonnet", "haiku":
+		return "claudecode", trimmed
+	}
+	if strings.HasPrefix(lower, "claude-") {
+		return "claudecode", trimmed
+	}
+	return "", trimmed
+}
+
+func extractAndRewriteMagiModelArg(argv []string) (rewritten []string, providerPlugin string, backendModel string) {
+	rewritten = make([]string, 0, len(argv))
+	for i := 0; i < len(argv); i++ {
+		if (argv[i] == "-model" || argv[i] == "--model") && i+1 < len(argv) {
+			prov, mod := parseMagiModelSelection(argv[i+1])
+			if prov != "" {
+				providerPlugin = prov
+				backendModel = mod
+				if mod != "" {
+					rewritten = append(rewritten, argv[i], mod)
+				}
+				i++
+				continue
+			}
+		}
+		rewritten = append(rewritten, argv[i])
+	}
+	return rewritten, providerPlugin, backendModel
+}
+
+func nervMagiDisabledTools(effectiveZone zone.Zone, isReadOnlyConsult bool) []string {
+	tools := []string{"todowrite", "schedule", "label", "mermaid"}
+	if isReadOnlyConsult {
+		tools = append(tools, "write", "edit", "multiedit", "coding_task", "ask_user")
+	}
+	if effectiveZone == zone.Secure {
+		tools = append(tools, "webfetch", "websearch")
+	}
+	return tools
+}
+
+func mergeDisabledTools(existing, extra []string) []string {
+	seen := make(map[string]struct{}, len(existing)+len(extra))
+	out := make([]string, 0, len(existing)+len(extra))
+	for _, list := range [][]string{existing, extra} {
+		for _, item := range list {
+			trimmed := strings.TrimSpace(item)
+			if trimmed == "" {
+				continue
+			}
+			key := strings.ToLower(trimmed)
+			if _, ok := seen[key]; ok {
+				continue
+			}
+			seen[key] = struct{}{}
+			out = append(out, trimmed)
+		}
+	}
+	return out
+}
+
+// parseBaseTOMLDisabledTools extracts top-level `disabled_tools` from a host Magi config.toml
+// using go-toml/v2 so quotes, escapes, inline comments, and multi-line arrays are handled per spec.
+func parseBaseTOMLDisabledTools(baseTOML string) []string {
+	if strings.TrimSpace(baseTOML) == "" {
+		return nil
+	}
+	var doc struct {
+		DisabledTools []string `toml:"disabled_tools"`
+	}
+	if err := toml.Unmarshal([]byte(baseTOML), &doc); err != nil {
+		return nil
+	}
+	return doc.DisabledTools
+}
+
+func isCompleteTOMLDisabledToolsAssignment(rawVal string) bool {
+	var probe struct {
+		DisabledTools []string `toml:"disabled_tools"`
+	}
+	return toml.Unmarshal([]byte("disabled_tools = "+rawVal), &probe) == nil
+}
+
+func formatTOMLStringArray(items []string) string {
+	parts := make([]string, len(items))
+	for i, item := range items {
+		parts[i] = fmt.Sprintf("%q", item)
+	}
+	return "[" + strings.Join(parts, ", ") + "]"
+}
+
+func buildMagiSandboxConfigTOML(baseTOML string, disableNestedSandbox, disableCouncil bool) string {
+	return buildMagiSandboxConfigTOMLWithProvider(baseTOML, disableNestedSandbox, disableCouncil, "", "")
+}
+
+func buildMagiSandboxConfigTOMLWithProvider(baseTOML string, disableNestedSandbox, disableCouncil bool, providerPlugin, backendModel string) string {
+	return buildMagiSandboxConfigTOMLWithOptions(baseTOML, disableNestedSandbox, disableCouncil, false, providerPlugin, backendModel, nervMagiDisabledTools("", disableCouncil))
+}
+
+// parseTOMLSectionHeader normalizes a TOML table/array-of-tables header line
+// (stripping trailing `# ...` comments and inner whitespace), returning "" if not a header.
+func parseTOMLSectionHeader(trimmed string) string {
+	if !strings.HasPrefix(trimmed, "[") {
+		return ""
+	}
+	// Strip trailing inline comment outside quotes.
+	noComment := trimmed
+	inDouble, inSingle := false, false
+	for i := 0; i < len(trimmed); i++ {
+		ch := trimmed[i]
+		if ch == '"' && !inSingle && (i == 0 || trimmed[i-1] != '\\') {
+			inDouble = !inDouble
+		} else if ch == '\'' && !inDouble {
+			inSingle = !inSingle
+		} else if ch == '#' && !inDouble && !inSingle {
+			noComment = strings.TrimSpace(trimmed[:i])
+			break
+		}
+	}
+	if strings.HasPrefix(noComment, "[[") && strings.HasSuffix(noComment, "]]") {
+		inner := strings.TrimSpace(noComment[2 : len(noComment)-2])
+		if inner == "" {
+			return ""
+		}
+		return "[[" + inner + "]]"
+	}
+	if strings.HasPrefix(noComment, "[") && strings.HasSuffix(noComment, "]") {
+		inner := strings.TrimSpace(noComment[1 : len(noComment)-1])
+		if inner == "" {
+			return ""
+		}
+		return "[" + inner + "]"
+	}
+	return ""
+}
+
+func isCouncilTOMLSection(sec string) bool {
+	if sec == "[council]" {
+		return true
+	}
+	if strings.HasPrefix(sec, "[council.") && strings.HasSuffix(sec, "]") {
+		return true
+	}
+	if strings.HasPrefix(sec, "[[council.") && strings.HasSuffix(sec, "]]") {
+		return true
+	}
+	return false
+}
+
+func buildMagiSandboxConfigTOMLWithOptions(baseTOML string, disableNestedSandbox, disableCouncil, denyWriteTools bool, providerPlugin, backendModel string, disabledTools []string) string {
+	var topLines []string
+	if disableNestedSandbox {
+		topLines = append(topLines, `sandbox = "full"`)
+	}
+	if denyWriteTools {
+		topLines = append(topLines, `deny = ["Write(*)", "Edit(*)", "MultiEdit(*)", "CodingTask(*)"]`)
+	}
+	if providerPlugin != "" && backendModel != "" {
+		topLines = append(topLines, fmt.Sprintf("model = %q", backendModel))
+	}
+	var filtered []string
+	var existingDisabled []string
+	if len(disabledTools) > 0 {
+		existingDisabled = parseBaseTOMLDisabledTools(baseTOML)
+	}
+	inDisabledToolsArray := false
+	var disabledToolsBuf strings.Builder
+	currentSection := ""
+	shouldSkipSection := func(sec string) bool {
+		if disableCouncil && isCouncilTOMLSection(sec) {
+			return true
+		}
+		if providerPlugin != "" {
+			switch sec {
+			case "[plugins.claudecode]", "[plugins.codex]", "[plugins.antigravity]":
+				return true
+			}
+		} else if disableNestedSandbox && sec == "[plugins.antigravity]" {
+			// `antigravity` shim invokes `agy --sandbox` which fails nested inside macOS Seatbelt.
+			return true
+		}
+		return false
+	}
+	for _, line := range strings.Split(baseTOML, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if inDisabledToolsArray {
+			disabledToolsBuf.WriteByte('\n')
+			disabledToolsBuf.WriteString(line)
+			if isCompleteTOMLDisabledToolsAssignment(disabledToolsBuf.String()) {
+				disabledToolsBuf.Reset()
+				inDisabledToolsArray = false
+			}
+			continue
+		}
+		if sec := parseTOMLSectionHeader(trimmed); sec != "" {
+			currentSection = sec
+			if shouldSkipSection(currentSection) {
+				continue
+			}
+		}
+		if shouldSkipSection(currentSection) {
+			continue
+		}
+		if currentSection == "" && !strings.HasPrefix(trimmed, "#") && !strings.HasPrefix(trimmed, "[") {
+			key, val, hasEq := strings.Cut(trimmed, "=")
+			if hasEq {
+				cleanKey := strings.TrimSpace(key)
+				if disableNestedSandbox && cleanKey == "sandbox" {
+					continue
+				}
+				if denyWriteTools && cleanKey == "deny" {
+					continue
+				}
+				if providerPlugin != "" && cleanKey == "model" {
+					continue
+				}
+				if len(disabledTools) > 0 && cleanKey == "disabled_tools" {
+					if !isCompleteTOMLDisabledToolsAssignment(val) {
+						inDisabledToolsArray = true
+						disabledToolsBuf.Reset()
+						disabledToolsBuf.WriteString(val)
+					}
+					continue
+				}
+			}
+		}
+		filtered = append(filtered, line)
+	}
+	if len(disabledTools) > 0 {
+		merged := mergeDisabledTools(existingDisabled, disabledTools)
+		if len(merged) > 0 {
+			topLines = append(topLines, "disabled_tools = "+formatTOMLStringArray(merged))
+		}
+	}
+	body := strings.TrimSpace(strings.Join(filtered, "\n"))
+	var out strings.Builder
+	for _, tl := range topLines {
+		out.WriteString(tl)
+		out.WriteByte('\n')
+	}
+	if body != "" {
+		if out.Len() > 0 {
+			out.WriteByte('\n')
+		}
+		out.WriteString(body)
+		out.WriteByte('\n')
+	}
+	if disableCouncil {
+		if out.Len() > 0 {
+			out.WriteByte('\n')
+		}
+		out.WriteString("[council]\nenabled = false\n")
+	}
+	appendSection := func(block string) {
+		if out.Len() > 0 {
+			out.WriteByte('\n')
+		}
+		out.WriteString(block)
+	}
+	switch providerPlugin {
+	case "claudecode":
+		var cb strings.Builder
+		cb.WriteString("[plugins.claudecode]\nenabled = true\n")
+		if backendModel != "" {
+			fmt.Fprintf(&cb, "model = %q\n", backendModel)
+		}
+		cb.WriteString("\n[plugins.codex]\nenabled = false\ndefer_to_claude = true\n\n[plugins.antigravity]\nenabled = false\ndefer_to_claude = true\n")
+		appendSection(cb.String())
+	case "codex":
+		var cb strings.Builder
+		cb.WriteString("[plugins.codex]\nenabled = true\ndefer_to_claude = false\n")
+		if backendModel != "" {
+			fmt.Fprintf(&cb, "model = %q\n", backendModel)
+		}
+		cb.WriteString("\n[plugins.claudecode]\nenabled = false\n\n[plugins.antigravity]\nenabled = false\n")
+		appendSection(cb.String())
+	case "antigravity":
+		var cb strings.Builder
+		cb.WriteString("[plugins.antigravity]\nenabled = true\ndefer_to_claude = false\n")
+		if backendModel != "" {
+			fmt.Fprintf(&cb, "model = %q\n", backendModel)
+		}
+		cb.WriteString("\n[plugins.claudecode]\nenabled = false\n\n[plugins.codex]\nenabled = false\n")
+		appendSection(cb.String())
+	case "default":
+		appendSection("[plugins.claudecode]\nenabled = false\n\n[plugins.codex]\nenabled = false\n\n[plugins.antigravity]\nenabled = false\n")
+	default:
+		if disableNestedSandbox {
+			appendSection("[plugins.antigravity]\nenabled = false\n")
+		}
+	}
+	return out.String()
+}
+
+// nativeCredentialSyncState tracks SHA-256 content hashes of staged files and ephemeral keychain secrets
+// so pre-turn resynchronization skips redundant writes when host credentials have not changed.
+
+func MagiUsesAntigravityProvider(argv []string) bool {
+	for i := 0; i+1 < len(argv); i++ {
+		if argv[i] == "-model" || argv[i] == "--model" {
+			prov, _ := parseMagiModelSelection(argv[i+1])
+			return prov == "antigravity"
+		}
+	}
+	return false
+}
+
+var (
+	magiAntigravityOAuthRefreshInterval = 15 * time.Minute
+	refreshMagiAntigravityOAuthFunc     = RefreshMagiAntigravityOAuth
+)
+
+// RefreshMagiAntigravityOAuth refreshes the ephemeral Antigravity OAuth settings file
+// inside `sandboxHome` so a long-lived resident `magi` daemon's `agy` wrapper reads a fresh token.
+func RefreshMagiAntigravityOAuth(ctx context.Context, sandboxHome string, readOnly bool) (string, error) {
+	if strings.TrimSpace(sandboxHome) == "" {
+		return "", nil
+	}
+	agyEP := zone.EndpointProfile{
+		Name:              "native-gemini-oauth",
+		Zone:              zone.Secure,
+		BaseURL:           "https://daily-cloudcode-pa.googleapis.com",
+		AuthMode:          zone.AuthModeGeminiOAuth,
+		ApprovedForSecure: true,
+	}
+	accessTok, _, err := defaultAgyOAuth.stage(ctx, sandboxHome, agyEP, false, readOnly, true, nil)
+	if err != nil && !isNonRetryableAntigravityOAuthError(err) {
+		accessTok, _, err = defaultAgyOAuth.stage(ctx, sandboxHome, agyEP, false, readOnly, false, nil)
+	}
+	return accessTok, err
+}
+
+// StageMagiAntigravityWrapper stages a short-lived CloudCode OAuth token and a sandbox-friendly `agy` wrapper
+// script on `PATH` inside `sandboxHome` when a `magi` Seat explicitly selects the `antigravity` provider plugin.
+// It fails closed and returns an error whenever required OAuth credentials or the wrapper cannot be staged.
+func StageMagiAntigravityWrapper(
+	ctx context.Context,
+	sandboxHome string,
+	readOnly, outerOSSandboxActive bool,
+	childEnv []string,
+) (adjustedEnv []string, extraRedactSecret string, err error) {
+	return stageMagiAntigravityWrapperWithCoordinator(ctx, defaultAgyOAuth, sandboxHome, readOnly, outerOSSandboxActive, childEnv)
+}
+
+func stageMagiAntigravityWrapperWithCoordinator(
+	ctx context.Context,
+	coord *antigravityOAuthCoordinator,
+	sandboxHome string,
+	readOnly, outerOSSandboxActive bool,
+	childEnv []string,
+) (adjustedEnv []string, extraRedactSecret string, err error) {
+	adjustedEnv = slices.Clone(childEnv)
+	if strings.TrimSpace(sandboxHome) == "" {
+		return nil, "", fmt.Errorf("stage antigravity oauth for magi: sandboxHome is required")
+	}
+	if coord == nil {
+		coord = defaultAgyOAuth
+	}
+	agyEP := zone.EndpointProfile{
+		Name:              "native-gemini-oauth",
+		Zone:              zone.Secure,
+		BaseURL:           "https://daily-cloudcode-pa.googleapis.com",
+		AuthMode:          zone.AuthModeGeminiOAuth,
+		ApprovedForSecure: true,
+	}
+	accessTok, settingsPath, stErr := coord.stage(ctx, sandboxHome, agyEP, false, readOnly, false, nil)
+	if stErr != nil && !isNonRetryableAntigravityOAuthError(stErr) {
+		// Retry once ONLY on transient staging errors (never on denied/cancelled/timeout/not-found/expired).
+		accessTok, settingsPath, stErr = coord.stage(ctx, sandboxHome, agyEP, false, readOnly, false, nil)
+	}
+	if stErr != nil {
+		return nil, "", fmt.Errorf("stage antigravity oauth for magi: %w", stErr)
+	}
+	adjustedEnv = stripAgyGatewayEnvVars(adjustedEnv)
+	realAgy := ""
+	for _, kv := range adjustedEnv {
+		if pathVal, ok := strings.CutPrefix(kv, "PATH="); ok {
+			for _, dir := range filepath.SplitList(pathVal) {
+				cand := filepath.Join(dir, "agy")
+				if st, sErr := os.Stat(cand); sErr == nil && !st.IsDir() {
+					realAgy = cand
+					break
+				}
+			}
+		}
+	}
+	if realAgy == "" {
+		return nil, accessTok, fmt.Errorf("stage antigravity wrapper for magi: agy binary not found on PATH")
+	}
+	binDir := filepath.Join(sandboxHome, ".magi-bin")
+	if mkErr := os.MkdirAll(binDir, 0o700); mkErr != nil {
+		return nil, accessTok, fmt.Errorf("stage antigravity wrapper dir: %w", mkErr)
+	}
+	stripSandbox := "0"
+	if outerOSSandboxActive && runtime.GOOS == "darwin" {
+		stripSandbox = "1"
+	}
+	script := fmt.Sprintf(`#!/bin/sh
+REAL_AGY=%q
+SETTINGS=%q
+STRIP_SB=%s
+NEEDS_SETTINGS=0
+set -- "$@"
+OUT=""
+FIRST=1
+for arg in "$@"; do
+  if [ "$STRIP_SB" = "1" ] && [ "$arg" = "--sandbox" ]; then
+    continue
+  fi
+  case "$arg" in
+    --print*|--input-format) NEEDS_SETTINGS=1 ;;
+  esac
+  if [ "$FIRST" = "1" ]; then
+    set -- "$arg"
+    FIRST=0
+  else
+    set -- "$@" "$arg"
+  fi
+done
+if [ "$FIRST" = "1" ]; then
+  set --
+fi
+if [ "$NEEDS_SETTINGS" = "1" ] && [ -n "$SETTINGS" ]; then
+  exec "$REAL_AGY" --settings "$SETTINGS" "$@"
+fi
+exec "$REAL_AGY" "$@"
+`, realAgy, settingsPath, stripSandbox)
+	if wErr := os.WriteFile(filepath.Join(binDir, "agy"), []byte(script), 0o700); wErr != nil {
+		return nil, accessTok, fmt.Errorf("write antigravity wrapper script: %w", wErr)
+	}
+	replacedPath := false
+	for i, kv := range adjustedEnv {
+		if pathVal, ok := strings.CutPrefix(kv, "PATH="); ok {
+			adjustedEnv[i] = "PATH=" + binDir + string(os.PathListSeparator) + pathVal
+			replacedPath = true
+			break
+		}
+	}
+	if !replacedPath {
+		adjustedEnv = append(adjustedEnv, "PATH="+binDir)
+	}
+	return adjustedEnv, accessTok, nil
+}
+
+// InjectNativeResumeArg attaches the native resume flag (`--conversation` for `agy`, `-session` for `magi`)
+// when resuming a previously persisted NERV session inside its dedicated sessionHome directory.
