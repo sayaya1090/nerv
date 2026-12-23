@@ -71,9 +71,16 @@ func (s *Server) handleGetClusterUpgradeStatus(w http.ResponseWriter, r *http.Re
 		return
 	}
 	mgr := s.ensureUpgradeManager()
+	var livePeers []nodecatalog.PeerLiveStatus
+	if s.nodeCatalog != nil {
+		livePeers = s.nodeCatalog.ProbeAllPeers(r.Context(), s.peerPairClient)
+	} else {
+		livePeers = []nodecatalog.PeerLiveStatus{}
+	}
 	writeNoStoreJSON(w, http.StatusOK, map[string]any{
 		"local_version":    mgr.LocalVersion(),
 		"release_feed_url": mgr.FeedURL(),
+		"peers":            livePeers,
 		"upgrades":         mgr.ListUpgrades(),
 	})
 }

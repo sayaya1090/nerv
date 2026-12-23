@@ -3315,6 +3315,49 @@
         }
         return json(200, {ok: true, peer});
       }
+      if (method === "PUT" && path === "/api/peers/upgrade/config") {
+        const feedUrl = String(body?.release_feed_url || "").trim();
+        if (!feedUrl) return json(400, {error: "release_feed_url is required"});
+        state.clusterUpgradeFeedUrl = feedUrl;
+        return json(200, {saved: true, release_feed_url: feedUrl});
+      }
+      if (method === "POST" && path === "/api/peers/upgrade/check") {
+        const usedUrl = String(body?.feed_url || state.clusterUpgradeFeedUrl || "https://api.github.com/repos/sayaya1090/nerv/releases");
+        return json(200, {
+          feed_url: usedUrl,
+          local_version: {version: "v0.10.65", commit_sha: "demo1065", protocol_version: "1.0", release_channel: "stable", is_dev_build: false},
+          latest_verified: "v0.10.66",
+          update_available: true,
+          releases: [
+            {version: "v0.10.66", download_url: usedUrl + "/download/v0.10.66", sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", notes: "Demo verified release", published_at: nowIso()}
+          ]
+        });
+      }
+      if (method === "POST" && path === "/api/peers/upgrade/trigger") {
+        const ver = String(body?.version || "v0.10.66").trim() || "v0.10.66";
+        const uid = "UPG-" + Math.random().toString(16).slice(2, 10).toUpperCase();
+        const man = {
+          upgrade_id: uid,
+          target_version: ver,
+          state: "pending_approval",
+          source: "manual",
+          artifact_sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          target_peers: (state.configuredPeers || []).map(p => p.id),
+          acked_peers: {},
+          created_at: nowIso()
+        };
+        state.clusterUpgrades = [man, ...(state.clusterUpgrades || [])];
+        return json(200, {upgrade: man});
+      }
+      const upgActMatch = /^\/api\/peers\/upgrade\/([^/]+)\/(approve|cancel)$/.exec(path);
+      if (method === "POST" && upgActMatch) {
+        const uid = decodeURIComponent(upgActMatch[1]);
+        const act = upgActMatch[2];
+        const found = (state.clusterUpgrades || []).find(u => u.upgrade_id === uid);
+        if (!found) return json(404, {error: "upgrade not found"});
+        found.state = act === "cancel" ? "cancelled" : "ready";
+        return json(200, {upgrade: found});
+      }
       const peerDelMatch = /^\/api\/peers\/([^/]+)$/.exec(path);
       if (method === "DELETE" && peerDelMatch) {
         const pid = decodeURIComponent(peerDelMatch[1]);
@@ -3349,13 +3392,52 @@
       if (role !== "manager") return json(403, {error: "peer catalog requires secure manager privilege"});
       const wsIds = (state.settings?.workspaces || []).map(w => w.id || w.workspace_id).filter(Boolean);
       const seatIds = (state.seats || []).map(s => s.seat_id).filter(Boolean);
+      const now = nowIso();
+      const enriched = (state.configuredPeers || []).map((p, idx) => ({
+        ...p,
+        status: p.status || "online",
+        latency_ms: p.latency_ms ?? (14 + idx * 7),
+        checked_at: now,
+        version: p.version || "v0.10.65",
+        commit_sha: p.commit_sha || "demo1065",
+        protocol_version: p.protocol_version || "1.0",
+        release_channel: p.release_channel || "stable",
+        is_dev_build: Boolean(p.is_dev_build),
+        version_relation: p.version_relation || "same"
+      }));
       return json(200, {
         enabled: true,
         local_node: "node-seoul-hq",
         local_cert_sha256: "7f4e9a2c1b8d6034e5a19f02c8b7d4e61234567890abcdef1234567890abcdef",
+        local_version: {version: "v0.10.65", commit_sha: "demo1065", protocol_version: "1.0", release_channel: "stable", is_dev_build: false},
         workspaces: wsIds.length ? wsIds : ["orders-service", "billing-platform"],
         seats: seatIds,
-        peers: state.configuredPeers || []
+        peers: enriched
+      });
+    }
+    if (path === "/api/peers/upgrade") {
+      if (role !== "manager") return json(403, {error: "cluster upgrade requires secure manager privilege"});
+      const now = nowIso();
+      const livePeers = (state.configuredPeers || []).map((p, idx) => ({
+        peer_id: p.id,
+        url: p.url || "",
+        zone: p.zone || "secure",
+        project: p.project || "",
+        status: p.status || "online",
+        latency_ms: p.latency_ms ?? (14 + idx * 7),
+        checked_at: now,
+        version: p.version || "v0.10.65",
+        commit_sha: p.commit_sha || "demo1065",
+        protocol_version: p.protocol_version || "1.0",
+        release_channel: p.release_channel || "stable",
+        is_dev_build: Boolean(p.is_dev_build),
+        version_relation: p.version_relation || "same"
+      }));
+      return json(200, {
+        local_version: {version: "v0.10.65", commit_sha: "demo1065", protocol_version: "1.0", release_channel: "stable", is_dev_build: false},
+        release_feed_url: state.clusterUpgradeFeedUrl || "https://api.github.com/repos/sayaya1090/nerv/releases",
+        peers: livePeers,
+        upgrades: state.clusterUpgrades || []
       });
     }
     function buildDemoSeatMetaList(seat) {
