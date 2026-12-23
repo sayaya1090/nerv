@@ -1637,6 +1637,13 @@
         min-width: max(var(--__menu-min-width, 100%), min(max-content, 92vw)) !important;
         max-width: min(92vw, 760px) !important;
       }
+      @media (max-width: 960px) {
+        :host(.dock-seat) md-menu {
+          --md-menu-container-max-height: min(44dvh, 280px);
+          max-height: min(44dvh, 280px) !important;
+          z-index: 80 !important;
+        }
+      }
     `;
     attachShadowRule("md-outlined-select", selectCSS);
     attachShadowRule("md-filled-select", selectCSS);

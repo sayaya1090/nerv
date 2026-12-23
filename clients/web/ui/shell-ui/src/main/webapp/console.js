@@ -3989,6 +3989,13 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         min-width: max(var(--__menu-min-width, 100%), min(max-content, 92vw)) !important;
         max-width: min(92vw, 760px) !important;
       }
+      @media (max-width: 960px) {
+        :host(.dock-seat) md-menu {
+          --md-menu-container-max-height: min(44dvh, 280px);
+          max-height: min(44dvh, 280px) !important;
+          z-index: 80 !important;
+        }
+      }
     `;
     attachShadowRule("md-outlined-select", selectCSS);
     attachShadowRule("md-filled-select", selectCSS);
@@ -11637,6 +11644,21 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       destination.dataset.bound = "1";
       destination.addEventListener("change", () => selectDockDestination(destination.value));
     }
+    const mobileDockMQ = window.matchMedia?.("(max-width: 960px)");
+    const syncDockPickerPositioning = () => {
+      const mode = mobileDockMQ?.matches ? "fixed" : "popover";
+      for (const picker of [seatSel, destination]) {
+        if (!picker) continue;
+        if (picker.getAttribute("menu-positioning") !== mode) {
+          picker.setAttribute("menu-positioning", mode);
+        }
+        if ("menuPositioning" in picker && picker.menuPositioning !== mode) {
+          picker.menuPositioning = mode;
+        }
+      }
+    };
+    syncDockPickerPositioning();
+    mobileDockMQ?.addEventListener?.("change", syncDockPickerPositioning);
     const autoSizeInput = () => {
       if (!input) return;
       input.style.height = "auto";
