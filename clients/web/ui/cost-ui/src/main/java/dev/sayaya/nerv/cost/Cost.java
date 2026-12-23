@@ -17,6 +17,10 @@ import static dev.sayaya.nerv.components.View.*;
 public class Cost implements EntryPoint {
     private JSONObject lastOrgImpact = null;
     private String lastOrgImpactScope = "";
+    private String activeWindow = "all";
+    private String searchQuery = "";
+    private String lastSource = "";
+    private String lastDetail = "";
 
     @Override
     public void onModuleLoad() {
@@ -24,6 +28,8 @@ public class Cost implements EntryPoint {
     }
 
     private void render(String source, String detail) {
+        lastSource = source;
+        lastDetail = detail;
         JSONObject payload = parse(source);
         double totalTokens = num(payload, "total_tokens");
         double retryWaste = num(payload, "total_retry_waste_tokens");
@@ -31,26 +37,67 @@ public class Cost implements EntryPoint {
         double firstPassRate = num(payload, "first_pass_gate_rate");
         JSONObject aq = obj(payload, "approval_quality");
 
-        List<JSONValue> bySeat = values(payload, "by_seat");
-        List<JSONValue> byDelegate = values(payload, "by_delegate");
+        List<JSONValue> bySeatRaw = values(payload, "by_seat");
+        List<JSONValue> byDelegateRaw = values(payload, "by_delegate");
         List<JSONValue> byCaseRaw = values(payload, "by_case");
-        List<JSONObject> activeCases = new java.util.ArrayList<>();
+        List<JSONObject> activeCasesAll = new java.util.ArrayList<>();
         for (JSONValue cv : byCaseRaw) {
             JSONObject cr = cv == null ? null : cv.isObject();
             if (cr != null && !bool(cr, "archived")) {
-                activeCases.add(cr);
+                activeCasesAll.add(cr);
             }
         }
-        List<JSONValue> byRelease = values(payload, "by_release");
+        List<JSONValue> byReleaseRaw = values(payload, "by_release");
 
         JSONObject cache = obj(payload, "cache_usage");
         panel("summary", () -> renderSummaryPanel(totalTokens, retryWaste, totalCost, firstPassRate, aq, cache), totalTokens, retryWaste, totalCost, firstPassRate, aq, cache);
 
-        String impactScope = str(payload, "zone");
+        String impactScope = str(payload, "zone") + "|" + activeWindow;
         panel("orgImpactSummary", () -> renderOrgImpactSummaryPanel(impactScope), impactScope, lastOrgImpact);
 
-        if (bySeat.isEmpty() && byDelegate.isEmpty() && activeCases.isEmpty() && byRelease.isEmpty()) {
+        if (bySeatRaw.isEmpty() && byDelegateRaw.isEmpty() && activeCasesAll.isEmpty() && byReleaseRaw.isEmpty()) {
             panel("empty", () -> empty(Labels.t("cost.s001", "집계된 실행 비용 및 토큰 기록이 없습니다.")));
+            return;
+        }
+
+        panel("costFilters", this::renderFilterToolbar, activeWindow);
+
+        String q = searchQuery == null ? "" : searchQuery.trim().toLowerCase();
+        long cutoffMs = windowCutoffMillis(activeWindow);
+
+        List<JSONObject> bySeat = new java.util.ArrayList<>();
+        for (JSONValue sv : bySeatRaw) {
+            JSONObject s = sv == null ? null : sv.isObject();
+            if (s != null && matchesQuery(q, str(s, "seat_id"), str(s, "zone"))) {
+                bySeat.add(s);
+            }
+        }
+        List<JSONObject> byDelegate = new java.util.ArrayList<>();
+        for (JSONValue dv : byDelegateRaw) {
+            JSONObject d = dv == null ? null : dv.isObject();
+            if (d != null && matchesQuery(q, str(d, "delegate"), str(d, "model_family"))) {
+                byDelegate.add(d);
+            }
+        }
+        List<JSONObject> activeCases = new java.util.ArrayList<>();
+        for (JSONObject cr : activeCasesAll) {
+            if (matchesWindow(cutoffMs, str(cr, "updated_at"), str(cr, "created_at"))
+                    && matchesQuery(q, str(cr, "case_id"), str(cr, "state"), str(cr, "zone"), str(cr, "owner_seat"))) {
+                activeCases.add(cr);
+            }
+        }
+        List<JSONObject> byRelease = new java.util.ArrayList<>();
+        for (JSONValue rv : byReleaseRaw) {
+            JSONObject rr = rv == null ? null : rv.isObject();
+            if (rr != null
+                    && matchesWindow(cutoffMs, str(rr, "deployed_at"), str(rr, "updated_at"), str(rr, "created_at"))
+                    && matchesQuery(q, str(rr, "release_id"), str(rr, "version"), str(rr, "title"), str(rr, "state"))) {
+                byRelease.add(rr);
+            }
+        }
+
+        if (bySeat.isEmpty() && byDelegate.isEmpty() && activeCases.isEmpty() && byRelease.isEmpty()) {
+            panel("filterEmpty", () -> empty(Labels.t("cost.filterEmpty", "선택한 기간 또는 검색 조건에 일치하는 비용 항목이 없습니다.")), activeWindow, q);
             return;
         }
 
@@ -60,15 +107,13 @@ public class Cost implements EntryPoint {
             HTMLElement head = add(panel, "header", "");
             head.className = "panel-head";
             HTMLElement titles = add(head, "div", "");
-            add(titles, "p", "SEAT EFFICIENCY").className = "eyebrow";
-            add(titles, "h3", Labels.t("cost.s014", "전담 컴패니언별 토큰 효율 및 관문 통과율"));
+            add(titles, "p", "COMPANION EFFICIENCY").className = "eyebrow";
+            add(titles, "h3", Labels.t("cost.s014", "컴패니언별 토큰 효율 및 검증 관문 통과율"));
             add(head, "span", bySeat.size() + Labels.t("cost.s015", "개 컴패니언")).className = "panel-sub";
 
             HTMLElement grid = add(panel, "div", "");
             grid.className = "scheduler-grid";
-            for (JSONValue sv : bySeat) {
-                JSONObject s = sv.isObject();
-                if (s == null) continue;
+            for (JSONObject s : bySeat) {
                 String seatId = str(s, "seat_id");
                 double rate = num(s, "first_pass_gate_rate");
                 double waste = num(s, "retry_waste_tokens");
@@ -80,7 +125,7 @@ public class Cost implements EntryPoint {
                 field(c, Labels.t("cost.s020", "1차 관문 통과"), Math.round(num(s, "first_pass_gates")) + " / " + Math.round(num(s, "gates_total")));
                 progress(c, rate, 1.0);
             }
-        }, bySeat);
+        }, bySeat.size(), activeWindow, q);
 
         if (!byDelegate.isEmpty()) panel("byDelegate", () -> {
             HTMLElement panel = add(root(), "section", "");
@@ -94,9 +139,7 @@ public class Cost implements EntryPoint {
 
             HTMLElement grid = add(panel, "div", "");
             grid.className = "scheduler-grid";
-            for (JSONValue dv : byDelegate) {
-                JSONObject d = dv.isObject();
-                if (d == null) continue;
+            for (JSONObject d : byDelegate) {
                 double rate = num(d, "first_pass_gate_rate");
                 HTMLElement c = subCardIn(grid, str(d, "model_family"), str(d, "delegate"), pct(rate), rate >= 0.7 ? "active" : "neutral");
                 field(c, Labels.t("cost.s016", "총 실행 횟수"), Math.round(num(d, "runs_total")) + Labels.t("cost.s017", "회"));
@@ -104,7 +147,7 @@ public class Cost implements EntryPoint {
                 field(c, Labels.t("cost.s019", "재시도 낭비 토큰"), fmtInt(num(d, "retry_waste_tokens")));
                 field(c, Labels.t("cost.s020", "1차 관문 통과"), Math.round(num(d, "first_pass_gates")) + " / " + Math.round(num(d, "gates_total")));
             }
-        }, byDelegate);
+        }, byDelegate.size(), activeWindow, q);
 
         if (!activeCases.isEmpty()) panel("byCase", () -> {
             HTMLElement panel = add(root(), "section", "");
@@ -135,7 +178,7 @@ public class Cost implements EntryPoint {
                 field(c, Labels.t("cost.s029", "관문 통과"), Math.round(num(cr, "gates_passed")) + " / " + Math.round(num(cr, "gates_total"))
                         + " (" + pct(num(cr, "first_pass_gate_rate")) + ")");
             }
-        }, activeCases);
+        }, activeCases.size(), activeWindow, q);
 
         if (!byRelease.isEmpty()) panel("byRelease", () -> {
             HTMLElement panel = add(root(), "section", "");
@@ -149,9 +192,7 @@ public class Cost implements EntryPoint {
 
             HTMLElement grid = add(panel, "div", "");
             grid.className = "scheduler-grid";
-            for (JSONValue rv : byRelease) {
-                JSONObject rr = rv == null ? null : rv.isObject();
-                if (rr == null) continue;
+            for (JSONObject rr : byRelease) {
                 String rid = str(rr, "release_id");
                 String ver = str(rr, "version");
                 String title = str(rr, "title");
@@ -172,7 +213,78 @@ public class Cost implements EntryPoint {
                 field(c, Labels.t("cost.s029", "관문 통과"), Math.round(num(rr, "gates_passed")) + " / " + Math.round(num(rr, "gates_total"))
                         + " (" + pct(num(rr, "first_pass_gate_rate")) + ")");
             }
-        }, byRelease);
+        }, byRelease.size(), activeWindow, q);
+    }
+
+    private void renderFilterToolbar() {
+        HTMLElement bar = add(root(), "section", "");
+        bar.id = "cost-filter-bar";
+        bar.className = "flow-panel cost-filter-bar";
+
+        HTMLElement chipsWrap = add(bar, "md-chip-set", "");
+        chipsWrap.id = "cost-period-chips";
+        chipsWrap.className = "cost-filter-chips";
+        String[][] periods = new String[][]{
+                {"all", Labels.t("cost.periodAll", "전체")},
+                {"7d", Labels.t("cost.period7d", "최근 7일")},
+                {"30d", Labels.t("cost.period30d", "최근 30일")}
+        };
+        for (String[] p : periods) {
+            final String winKey = p[0];
+            HTMLElement chip = add(chipsWrap, "md-filter-chip", "");
+            chip.id = "cost-period-" + winKey;
+            chip.setAttribute("data-period", winKey);
+            chip.setAttribute("label", p[1]);
+            boolean selected = winKey.equals(activeWindow);
+            jsinterop.base.Js.asPropertyMap(chip).set("selected", selected);
+            if (selected) chip.setAttribute("selected", "");
+            chip.addEventListener("click", evt -> {
+                if (winKey.equals(activeWindow)) return;
+                activeWindow = winKey;
+                lastOrgImpact = null;
+                if (!lastSource.isEmpty()) render(lastSource, lastDetail);
+            });
+        }
+
+        HTMLElement searchField = add(bar, "md-outlined-text-field", "");
+        searchField.id = "cost-target-search";
+        searchField.className = "cost-filter-search";
+        searchField.setAttribute("type", "search");
+        String searchLbl = Labels.t("cost.searchPlaceholder", "컴패니언, 하네스, 케이스, 릴리즈 검색...");
+        searchField.setAttribute("label", searchLbl);
+        searchField.setAttribute("placeholder", searchLbl);
+        Icons.slot(searchField, "leading-icon", Icons.MAGNIFYING_GLASS);
+        if (!searchQuery.isEmpty()) setFieldValue(searchField, searchQuery);
+        searchField.addEventListener("input", evt -> {
+            searchQuery = fieldValue(searchField);
+            if (!lastSource.isEmpty()) render(lastSource, lastDetail);
+        });
+    }
+
+    private static boolean matchesQuery(String q, String... fields) {
+        if (q == null || q.isEmpty()) return true;
+        for (String f : fields) {
+            if (f != null && f.toLowerCase().contains(q)) return true;
+        }
+        return false;
+    }
+
+    private static long windowCutoffMillis(String window) {
+        if ("7d".equals(window)) return (long) (elemental2.core.JsDate.now() - 7.0 * 86400000.0);
+        if ("30d".equals(window)) return (long) (elemental2.core.JsDate.now() - 30.0 * 86400000.0);
+        return 0L;
+    }
+
+    private static boolean matchesWindow(long cutoffMs, String... timestamps) {
+        if (cutoffMs <= 0L) return true;
+        boolean sawAnyTimestamp = false;
+        for (String ts : timestamps) {
+            if (ts == null || ts.trim().isEmpty()) continue;
+            sawAnyTimestamp = true;
+            double parsed = elemental2.core.JsDate.parse(ts.trim());
+            if (!Double.isNaN(parsed) && parsed >= cutoffMs) return true;
+        }
+        return !sawAnyTimestamp;
     }
 
     private void renderSummaryPanel(double totalTokens, double retryWaste, double totalCost, double firstPassRate, JSONObject aq, JSONObject cache) {
@@ -270,7 +382,8 @@ public class Cost implements EntryPoint {
 
         if (!scopeKey.equals(lastOrgImpactScope) || lastOrgImpact == null) {
             renderCostOrgImpactBody(body, null);
-            Host.loadOrgImpact("", 30, json -> {
+            int windowDays = "7d".equals(activeWindow) ? 7 : 30;
+            Host.loadOrgImpact("", windowDays, json -> {
                 lastOrgImpactScope = scopeKey;
                 lastOrgImpact = parse(json);
                 renderCostOrgImpactBody(body, lastOrgImpact);

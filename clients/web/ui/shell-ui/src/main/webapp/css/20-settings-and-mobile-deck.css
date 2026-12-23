@@ -2444,6 +2444,23 @@ md-switch.scanline-switch {
   gap: 8px;
 }
 .org-impact-body,
+.cost-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+}
+.cost-filter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.cost-filter-search {
+  flex: 1 1 260px;
+  max-width: 420px;
+}
 .cost-org-impact-body {
   display: flex;
   flex-direction: column;
