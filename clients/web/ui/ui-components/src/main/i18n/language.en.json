@@ -16,7 +16,7 @@
   "roles.missingSeat": "Unregistered agent",
   "roles.add": "Add",
   "roles.remove": "Remove",
-  "roles.format": "One assignment per line: seat ID | responsibility",
+  "roles.format": "One assignment per line: companion ID | responsibility",
   "roles.save": "Save responsibilities",
   "roles.saved": "Responsibilities saved.",
   "cases.dependencies": "Case dependencies",

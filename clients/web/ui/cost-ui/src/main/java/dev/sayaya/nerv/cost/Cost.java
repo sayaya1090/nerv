@@ -61,8 +61,8 @@ public class Cost implements EntryPoint {
             head.className = "panel-head";
             HTMLElement titles = add(head, "div", "");
             add(titles, "p", "SEAT EFFICIENCY").className = "eyebrow";
-            add(titles, "h3", Labels.t("cost.s014", "전담 에이전트 좌석별 토큰 효율 및 관문 통과율"));
-            add(head, "span", bySeat.size() + Labels.t("cost.s015", "개 좌석")).className = "panel-sub";
+            add(titles, "h3", Labels.t("cost.s014", "전담 컴패니언별 토큰 효율 및 관문 통과율"));
+            add(head, "span", bySeat.size() + Labels.t("cost.s015", "개 컴패니언")).className = "panel-sub";
 
             HTMLElement grid = add(panel, "div", "");
             grid.className = "scheduler-grid";

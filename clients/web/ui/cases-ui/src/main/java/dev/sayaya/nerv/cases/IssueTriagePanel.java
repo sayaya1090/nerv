@@ -376,7 +376,7 @@ final class IssueTriagePanel {
 
                     HTMLElement seatSelect = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
                     seatSelect.className = "close-issue-seat issue-close-seat";
-                    seatSelect.setAttribute("label", Labels.t("cases.s113", "댓글 작성 좌석 (선택)"));
+                    seatSelect.setAttribute("label", Labels.t("cases.s113", "댓글 작성 컴패니언 (선택)"));
                     Icons.slot(seatSelect, "leading-icon", Icons.USERS);
                     List<JSONObject> matchingSeats = new ArrayList<>();
                     for (JSONObject st : seats) {
@@ -643,7 +643,7 @@ final class IssueTriagePanel {
             if (curZone.isEmpty()) curZone = "secure";
             bSeat.textContent = "";
             Icons.slot(bSeat, "leading-icon", Icons.USERS);
-            host.appendSelectOption(bSeat, "", Labels.t("cases.s197", "자동 추천 좌석 배속"), true);
+            host.appendSelectOption(bSeat, "", Labels.t("cases.s197", "자동 추천 컴패니언 배속"), true);
             for (JSONValue sv : values(payload, "seats")) {
                 JSONObject st = sv.isObject();
                 if (st != null && curZone.equals(str(st, "zone"))) {

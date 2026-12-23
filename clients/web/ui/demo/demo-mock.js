@@ -586,7 +586,7 @@
       updated_at: "2026-11-28T16:55:00Z",
       jobs: [
         {job: "connector_sync", enabled: true, interval: "5m0s", last_run_at: "2026-11-28T16:50:00Z", last_status: "ok", last_summary: "커넥터 2개 점검 완료 (신규 0건, 갱신 1건)", runs_total: 14},
-        {job: "idle_dream", enabled: true, interval: "15m0s", last_run_at: "2026-11-28T16:45:00Z", last_status: "ok", last_summary: "유휴 좌석 점검 완료 (공고화 1석)", runs_total: 6},
+        {job: "idle_dream", enabled: true, interval: "15m0s", last_run_at: "2026-11-28T16:45:00Z", last_status: "ok", last_summary: "유휴 컴패니언 점검 완료 (공고화 1건)", runs_total: 6},
         {job: "stale_triage", enabled: true, interval: "30m0s", last_run_at: "2026-11-28T16:30:00Z", last_status: "ok", last_summary: "갱신 필요 산출물 이슈 1건 점검 (연결 케이스 1건)", runs_total: 4}
       ]
     };
@@ -1749,7 +1749,7 @@
     job.last_run_at = new Date().toISOString();
     job.last_status = "ok";
     if (jobName === "connector_sync") job.last_summary = `커넥터 ${state.settings.integrations.length}개 즉시 동기화 완료`;
-    else if (jobName === "idle_dream") job.last_summary = "유휴 좌석 기억 공고화 즉시 점검 완료";
+    else if (jobName === "idle_dream") job.last_summary = "유휴 컴패니언 기억 공고화 즉시 점검 완료";
     else job.last_summary = "갱신 필요 산출물(Stale) 즉시 점검 완료";
     state.schedulerStatus.updated_at = job.last_run_at;
     broadcast({type: "delegate.status_changed", zone: "secure", data: {job: jobName}});
@@ -3199,7 +3199,7 @@
         return json(200, {
           zone: z,
           verdict: "gaps_found",
-          summary: "현재 백엔드 개발 좌석은 구성되어 있으나, 독립적인 **QA/E2E 검증 전담**과 **릴리즈/보안 반출 검토** 역할이 비어 있습니다. 아래 제안 역할을 클릭해 새 에이전트에 바로 배정할 수 있습니다.",
+          summary: "현재 백엔드 개발 컴패니언은 구성되어 있으나, 독립적인 **QA/E2E 검증 전담**과 **릴리즈/보안 반출 검토** 역할이 비어 있습니다. 아래 제안 역할을 클릭해 새 에이전트에 바로 배정할 수 있습니다.",
           suggested_roles: ["QA/E2E 자동 검증 전담", "보안 및 반출 검토", "릴리즈 운영 및 모니터링"],
           seats_count: zSeats.length,
           unassigned_seats: unassigned
