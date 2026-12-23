@@ -7478,6 +7478,64 @@ md-switch.scanline-switch {
   justify-content: space-between;
   gap: 8px;
 }
+.peer-card-title-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+.peer-status-badge,
+.peer-version-badge,
+.upgrade-state-badge,
+.upgrade-summary-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface-container-low);
+  color: var(--md-sys-color-on-surface-variant);
+}
+.peer-status-badge.is-online,
+.peer-version-badge.is-same,
+.upgrade-state-badge.is-completed {
+  border-color: color-mix(in srgb, var(--md-sys-color-primary) 50%, transparent);
+  background: color-mix(in srgb, var(--md-sys-color-primary) 12%, transparent);
+  color: var(--md-sys-color-primary);
+}
+.peer-status-badge.is-offline,
+.upgrade-state-badge.is-cancelled {
+  border-color: color-mix(in srgb, var(--md-sys-color-error) 50%, transparent);
+  background: color-mix(in srgb, var(--md-sys-color-error) 12%, transparent);
+  color: var(--md-sys-color-error);
+}
+.peer-version-badge.is-newer,
+.peer-version-badge.is-older,
+.upgrade-summary-pill.is-warn,
+.upgrade-state-badge.is-pending_approval {
+  border-color: color-mix(in srgb, var(--md-sys-color-tertiary) 55%, transparent);
+  background: color-mix(in srgb, var(--md-sys-color-tertiary) 14%, transparent);
+  color: var(--md-sys-color-tertiary);
+}
+.upgrade-summary-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.upgrade-actions-row,
+.upgrade-session-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.upgrade-check-result {
+  font-size: 0.82rem;
+  color: var(--md-sys-color-on-surface-variant);
+}
 .seat-remote-publish-bar {
   display: flex;
   flex-wrap: wrap;
@@ -12883,34 +12941,63 @@ body.dock-side-right:not(.dock-collapsed) .provision-overlay {
 .provision-verify-banner {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
   gap: 12px;
   padding: 10px 14px;
   border-radius: 12px;
   border: 1px solid var(--md-sys-color-outline-variant);
   background: var(--md-sys-color-surface-container-low);
   margin-bottom: 12px;
-  flex-wrap: wrap;
 }
 .provision-verify-banner.is-ok {
   border-color: color-mix(in srgb, var(--md-sys-color-primary) 55%, transparent);
   background: color-mix(in srgb, var(--md-sys-color-primary) 8%, var(--md-sys-color-surface));
 }
+.provision-verify-banner.is-missing {
+  border-color: color-mix(in srgb, var(--md-sys-color-tertiary) 55%, transparent);
+  background: color-mix(in srgb, var(--md-sys-color-tertiary) 8%, var(--md-sys-color-surface));
+}
 .provision-verify-banner.is-fail {
   border-color: color-mix(in srgb, var(--md-sys-color-error) 55%, transparent);
   background: color-mix(in srgb, var(--md-sys-color-error) 8%, var(--md-sys-color-surface));
 }
-.provision-verify-banner-copy {
+.provision-verify-icon {
+  width: 28px;
+  height: 28px;
+  flex: 0 0 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  font-size: 0.9rem;
+  font-weight: 700;
+  background: var(--md-sys-color-surface-container-high);
+  color: var(--md-sys-color-on-surface-variant);
+}
+.provision-verify-banner.is-ok .provision-verify-icon {
+  background: color-mix(in srgb, var(--md-sys-color-primary) 16%, transparent);
+  color: var(--md-sys-color-primary);
+}
+.provision-verify-banner.is-missing .provision-verify-icon {
+  background: color-mix(in srgb, var(--md-sys-color-tertiary) 16%, transparent);
+  color: var(--md-sys-color-tertiary);
+}
+.provision-verify-banner.is-fail .provision-verify-icon {
+  background: color-mix(in srgb, var(--md-sys-color-error) 16%, transparent);
+  color: var(--md-sys-color-error);
+}
+.provision-verify-copy {
   display: flex;
   flex-direction: column;
+  flex: 1;
   gap: 2px;
   min-width: 0;
 }
-.provision-verify-banner-copy strong {
+.provision-verify-copy strong {
   font-size: 0.86rem;
   color: var(--md-sys-color-on-surface);
 }
-.provision-verify-banner-copy span {
+.provision-verify-copy span {
   font-size: 0.78rem;
   color: var(--md-sys-color-on-surface-variant);
 }

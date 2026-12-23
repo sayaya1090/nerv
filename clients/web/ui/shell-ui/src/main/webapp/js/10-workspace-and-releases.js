@@ -821,6 +821,53 @@
       if (typeof onDone === "function") onDone(JSON.stringify({error: err?.message || String(err)}));
     }
   }
+  async function loadClusterUpgrade(onDone) {
+    try {
+      const res = await request("/api/peers/upgrade", {method: "GET"});
+      if (typeof onDone === "function") onDone(JSON.stringify(res || {}));
+    } catch (err) {
+      if (typeof onDone === "function") onDone(JSON.stringify({error: err?.message || String(err)}));
+    }
+  }
+  async function updateClusterUpgradeConfig(bodyJson, onDone) {
+    try {
+      const res = await request("/api/peers/upgrade/config", {method: "PUT", headers: {"Content-Type": "application/json"}, body: bodyJson || "{}"});
+      if (typeof onDone === "function") onDone(JSON.stringify(res || {}));
+    } catch (err) {
+      fail(err);
+      if (typeof onDone === "function") onDone(JSON.stringify({error: err?.message || String(err)}));
+    }
+  }
+  async function checkClusterUpgradeFeed(bodyJson, onDone) {
+    try {
+      const res = await request("/api/peers/upgrade/check", {method: "POST", headers: {"Content-Type": "application/json"}, body: bodyJson || "{}"});
+      if (typeof onDone === "function") onDone(JSON.stringify(res || {}));
+    } catch (err) {
+      fail(err);
+      if (typeof onDone === "function") onDone(JSON.stringify({error: err?.message || String(err)}));
+    }
+  }
+  async function triggerClusterUpgrade(bodyJson, onDone) {
+    try {
+      const res = await request("/api/peers/upgrade/trigger", {method: "POST", headers: {"Content-Type": "application/json"}, body: bodyJson || "{}"});
+      await refresh();
+      if (typeof onDone === "function") onDone(JSON.stringify(res || {}));
+    } catch (err) {
+      fail(err);
+      if (typeof onDone === "function") onDone(JSON.stringify({error: err?.message || String(err)}));
+    }
+  }
+  async function actClusterUpgrade(upgradeId, action, onDone) {
+    try {
+      const cleanAction = String(action || "").trim() === "cancel" ? "cancel" : "approve";
+      const res = await request("/api/peers/upgrade/" + encodeURIComponent(String(upgradeId || "")) + "/" + cleanAction, {method: "POST", headers: {"Content-Type": "application/json"}, body: "{}"});
+      await refresh();
+      if (typeof onDone === "function") onDone(JSON.stringify(res || {}));
+    } catch (err) {
+      fail(err);
+      if (typeof onDone === "function") onDone(JSON.stringify({error: err?.message || String(err)}));
+    }
+  }
   async function loadOrgImpact(provisionId, windowDays, onDone) {
     const cleanZone = String(zone || "secure").trim() || "secure";
     const params = new URLSearchParams();

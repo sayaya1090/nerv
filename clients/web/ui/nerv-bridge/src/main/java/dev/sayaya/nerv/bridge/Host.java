@@ -31,6 +31,11 @@ public final class Host {
     public static native void registerPeerInvite(String bodyJson, JsonCallback onDone);
     public static native void updatePeerPublish(String peerId, String bodyJson, JsonCallback onDone);
     public static native void deletePeer(String peerId, JsonCallback onDone);
+    public static native void loadClusterUpgrade(JsonCallback onDone);
+    public static native void updateClusterUpgradeConfig(String bodyJson, JsonCallback onDone);
+    public static native void checkClusterUpgradeFeed(String bodyJson, JsonCallback onDone);
+    public static native void triggerClusterUpgrade(String bodyJson, JsonCallback onDone);
+    public static native void actClusterUpgrade(String upgradeId, String action, JsonCallback onDone);
     public static native void switchZone(String targetZone);
     public static native boolean canManage();
     public static native boolean canOperate();

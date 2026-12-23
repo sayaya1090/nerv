@@ -545,6 +545,87 @@ test('CASE-NERV-363: /setup supports standalone vs join_cluster start mode, invi
   }
 });
 
+test('CASE-NERV-369: /workspaces/new and join_cluster modules guide & help tour reflect actual module counts (4 / 6 / 2)', () => {
+  const src = read('shell-ui/src/main/webapp/js/25-setup-provisioning.js');
+  const m = src.match(/const PROVISION_HARNESS_OPTIONS = \[[\s\S]*?function buildProvisionGuideTourSteps\(mode, scope, currentStepId, toggles = \{\}\) \{[\s\S]*?\n  \}/);
+  assert.ok(m, 'provisioning helpers must exist');
+
+  const ctx = vm.createContext({ Buffer });
+  vm.runInContext(`${m[0]}\n__api = { getProvisionSteps, buildProvisionGuideTourSteps };`, ctx);
+  const { getProvisionSteps, buildProvisionGuideTourSteps } = ctx.__api;
+
+  // 1. Mode-specific modules step whatKey
+  const wsModStep = getProvisionSteps('workspace', { repo: true, seats: true }).find(s => s.id === 'modules');
+  assert.equal(wsModStep.whatKey, 'setup.sec.modules.whatWorkspace');
+
+  const initStandaloneModStep = getProvisionSteps('initial', { repo: true, seats: true }, 'standalone').find(s => s.id === 'modules');
+  assert.equal(initStandaloneModStep.whatKey, 'setup.sec.modules.what');
+
+  const initJoinModStep = getProvisionSteps('initial', { repo: true, seats: true }, 'join_cluster').find(s => s.id === 'modules');
+  assert.equal(initJoinModStep.whatKey, 'setup.sec.modules.whatJoin');
+
+  // 2. Mode-specific ? tour overview msgKey
+  const wsTour = buildProvisionGuideTourSteps('workspace', 'step', 'modules', {});
+  assert.equal(wsTour[0].msgKey, 'setup.tour.modules.overviewWorkspace');
+
+  const initTour = buildProvisionGuideTourSteps('initial', 'step', 'modules', { __startMode: 'standalone' });
+  assert.equal(initTour[0].msgKey, 'setup.tour.modules.overview');
+
+  const joinTour = buildProvisionGuideTourSteps('initial', 'step', 'modules', { __startMode: 'join_cluster' });
+  assert.equal(joinTour[0].msgKey, 'setup.tour.modules.overviewJoin');
+
+  // 3. Dynamic whatKey sync in syncWizardView
+  assert.match(src, /const whatEl = stepWhatEls\[st\.id\];/, 'syncWizardView must keep step guide description in sync when switching startMode');
+
+  // 4. KO/EN i18n content & symmetry
+  const ko = JSON.parse(read('shell-ui/src/main/i18n/language.ko.json'));
+  const en = JSON.parse(read('shell-ui/src/main/i18n/language.en.json'));
+  assert.deepEqual(Object.keys(ko).sort(), Object.keys(en).sort());
+
+  assert.match(ko['setup.sec.modules.whatWorkspace'], /4가지/);
+  assert.doesNotMatch(ko['setup.sec.modules.whatWorkspace'], /6가지/);
+  assert.match(en['setup.sec.modules.whatWorkspace'], /4 workspace-scoped/);
+  assert.doesNotMatch(en['setup.sec.modules.whatWorkspace'], /6 independent/);
+
+  assert.match(ko['setup.tour.modules.overviewWorkspace'], /4가지/);
+  assert.doesNotMatch(ko['setup.tour.modules.overviewWorkspace'], /6가지/);
+  assert.match(en['setup.tour.modules.overviewWorkspace'], /4 workspace-scoped/);
+  assert.doesNotMatch(en['setup.tour.modules.overviewWorkspace'], /6 independent/);
+
+  assert.match(ko['setup.sec.modules.whatJoin'], /2가지/);
+  assert.match(en['setup.sec.modules.whatJoin'], /2 local resource/);
+  assert.match(ko['setup.tour.modules.overviewJoin'], /2가지/);
+  assert.match(en['setup.tour.modules.overviewJoin'], /2 local resource/);
+
+  assert.doesNotMatch(ko['setup.tour.all.overviewWorkspace'], /엔드포인트|Vault/);
+  assert.doesNotMatch(en['setup.tour.all.overviewWorkspace'], /endpoint|Vault/i);
+});
+
+test('CASE-NERV-370: review dry-run retry button lives in sticky footer beside apply and verify banner is status-only', () => {
+  const src = read('shell-ui/src/main/webapp/js/25-setup-provisioning.js');
+
+  // 1. Verify banner contains only icon + copy (no action wrapper / retry button)
+  assert.match(src, /verifyBanner\.append\(verifyIcon,\s*verifyCopy\);/, 'verify banner must be status-only (icon + copy)');
+  assert.doesNotMatch(src, /provision-verify-actions/, 'verify banner must not render .provision-verify-actions wrapper');
+
+  // 2. Retry button is placed directly before apply button inside .provision-footer-actions
+  assert.match(src, /footerRight\.append\(skipBtn,\s*nextBtn,\s*dryBtn,\s*applyBtn\);/, '#provision-dry-run-btn must be placed before #provision-apply-btn in .provision-footer-actions');
+
+  // 3. Retry button is hidden by default and only shown on final review step
+  assert.match(src, /dryBtn\.hidden\s*=\s*true;/, '#provision-dry-run-btn must start hidden');
+  assert.match(src, /dryBtn\.hidden\s*=\s*!isLast;/, 'syncWizardView must toggle #provision-dry-run-btn visibility on review step only');
+
+  // 4. Review tour still targets #provision-dry-run-btn inside overlay
+  assert.match(src, /stepId:\s*"review",\s*selector:\s*"#provision-dry-run-btn"/, 'review tour must keep targeting #provision-dry-run-btn');
+
+  // 5. CSS class mismatch resolved in assembled console.css
+  const css = read('shell-ui/src/main/webapp/console.css');
+  assert.match(css, /\.provision-verify-banner\s*\{[^}]*justify-content:\s*flex-start;/, '.provision-verify-banner must align left');
+  assert.match(css, /\.provision-verify-icon\s*\{/, 'console.css must define .provision-verify-icon');
+  assert.match(css, /\.provision-verify-copy\s*\{[^}]*flex:\s*1;/, 'console.css must define .provision-verify-copy with flex: 1');
+  assert.doesNotMatch(css, /\.provision-verify-banner-copy/, 'obsolete .provision-verify-banner-copy mismatch class must be removed');
+});
+
 test('CASE-NERV-371: /workspaces/new reuses join_cluster flow, ?mode=join deep link, and /settings shortcut', () => {
   const src = read('shell-ui/src/main/webapp/js/25-setup-provisioning.js');
   const routingSrc = read('shell-ui/src/main/webapp/js/00-core-routing-api.js');

@@ -50,12 +50,55 @@ func (s *Server) handleListPeers(w http.ResponseWriter, r *http.Request) {
 		seatIDs = append(seatIDs, sid)
 	}
 	slices.Sort(seatIDs)
+	rawPeers := s.nodeCatalog.ListPeers()
+	liveStatuses := s.nodeCatalog.ProbeAllPeers(r.Context(), s.peerPairClient)
+	liveByID := make(map[string]nodecatalog.PeerLiveStatus, len(liveStatuses))
+	for _, st := range liveStatuses {
+		liveByID[st.PeerID] = st
+	}
+	type peerWithLiveStatus struct {
+		nodecatalog.Peer
+		Status          string `json:"status"`
+		LatencyMS       int64  `json:"latency_ms"`
+		CheckedAt       string `json:"checked_at"`
+		Error           string `json:"error,omitempty"`
+		Version         string `json:"version,omitempty"`
+		CommitSHA       string `json:"commit_sha,omitempty"`
+		ProtocolVersion string `json:"protocol_version,omitempty"`
+		ReleaseChannel  string `json:"release_channel,omitempty"`
+		IsDevBuild      bool   `json:"is_dev_build"`
+		VersionRelation string `json:"version_relation"`
+	}
+	enrichedPeers := make([]peerWithLiveStatus, 0, len(rawPeers))
+	for _, p := range rawPeers {
+		st := liveByID[p.ID]
+		if st.Status == "" {
+			st.Status = "offline"
+		}
+		if st.VersionRelation == "" {
+			st.VersionRelation = "unknown"
+		}
+		enrichedPeers = append(enrichedPeers, peerWithLiveStatus{
+			Peer:            p,
+			Status:          st.Status,
+			LatencyMS:       st.LatencyMS,
+			CheckedAt:       st.CheckedAt,
+			Error:           st.Error,
+			Version:         st.Version,
+			CommitSHA:       st.CommitSHA,
+			ProtocolVersion: st.ProtocolVersion,
+			ReleaseChannel:  st.ReleaseChannel,
+			IsDevBuild:      st.IsDevBuild,
+			VersionRelation: st.VersionRelation,
+		})
+	}
 	writeNoStoreJSON(w, http.StatusOK, map[string]any{
 		"enabled":           true,
 		"local_node":        nodeID,
 		"local_listen":      listen,
 		"local_cert_sha256": certPin,
-		"peers":             s.nodeCatalog.ListPeers(),
+		"local_version":     s.nodeCatalog.LocalVersionInfo(),
+		"peers":             enrichedPeers,
 		"workspaces":        wsIDs,
 		"seats":             seatIDs,
 	})

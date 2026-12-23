@@ -390,13 +390,16 @@
     });
 
     const hub = secById.modules;
+    const modulesWhatKey = isJoin
+      ? "setup.sec.modules.whatJoin"
+      : (isInitial ? hub.whatKey : "setup.sec.modules.whatWorkspace");
     steps.push({
       id: "modules",
       phase: "fork_hub",
       optional: false,
       titleKey: hub.titleKey,
       shortKey: "setup.wizard.step.modules",
-      whatKey: hub.whatKey,
+      whatKey: modulesWhatKey,
       defineKey: hub.defineKey,
       workflowKey: hub.workflowKey,
     });
@@ -609,6 +612,11 @@
   }
 
   function buildProvisionGuideTourSteps(mode, scope, currentStepId, toggles = {}) {
+    const isInitial = mode === "initial";
+    const isJoin = isInitial && (toggles?.__startMode === "join_cluster");
+    const modulesOverviewKey = isJoin
+      ? "setup.tour.modules.overviewJoin"
+      : (isInitial ? "setup.tour.modules.overview" : "setup.tour.modules.overviewWorkspace");
     const selectedModules = selectedModulesFromToggles(toggles);
     const steps = getProvisionSteps(mode, selectedModules, toggles?.__startMode || "standalone");
     const catalog = {
@@ -636,7 +644,7 @@
         {stepId: "workspace", selector: "#prov-ws-desc", msgKey: "setup.tour.workspace.desc"},
       ],
       modules: [
-        {stepId: "modules", selector: '.provision-section[data-section="modules"]', overview: true, msgKey: "setup.tour.modules.overview"},
+        {stepId: "modules", selector: '.provision-section[data-section="modules"]', overview: true, msgKey: modulesOverviewKey},
         {stepId: "modules", selector: "#provision-modules-grid", msgKey: "setup.tour.modules.grid"},
       ],
       repo: [
@@ -968,6 +976,7 @@
     const fields = Object.create(null);
     const stepCards = Object.create(null);
     const stepHeadings = Object.create(null);
+    const stepWhatEls = Object.create(null);
     const stepPhaseBadges = Object.create(null);
     const stepErrorBoxes = Object.create(null);
     const toggleControls = Object.create(null);
@@ -1082,23 +1091,27 @@
       guideCard.className = "provision-guide-card";
       if (isInitial) {
         const guideRows = [
-          [t("setup.guide.whatLabel", "무엇을 할 수 있나요?"), t(stepMeta.whatKey, "")],
-          [t("setup.guide.defineLabel", "무엇을 정의해야 하나요?"), t(stepMeta.defineKey, "")],
-          [t("setup.guide.workflowLabel", "어떻게 연결되나요?"), t(stepMeta.workflowKey, "")],
+          [t("setup.guide.whatLabel", "무엇을 할 수 있나요?"), t(stepMeta.whatKey, ""), true],
+          [t("setup.guide.defineLabel", "무엇을 정의해야 하나요?"), t(stepMeta.defineKey, ""), false],
+          [t("setup.guide.workflowLabel", "어떻게 연결되나요?"), t(stepMeta.workflowKey, ""), false],
         ];
-        for (const [heading, bodyText] of guideRows) {
+        for (const [heading, bodyText, isWhat] of guideRows) {
           if (!bodyText) continue;
           const p = document.createElement("p");
           p.className = "provision-guide-row";
           const strong = document.createElement("strong");
           strong.textContent = heading + " ";
-          p.append(strong, document.createTextNode(bodyText));
+          const span = document.createElement("span");
+          span.textContent = bodyText;
+          if (isWhat) stepWhatEls[stepMeta.id] = span;
+          p.append(strong, span);
           guideCard.append(p);
         }
       } else {
         const p = document.createElement("p");
         p.className = "provision-guide-row";
         p.textContent = t(stepMeta.whatKey, "");
+        stepWhatEls[stepMeta.id] = p;
         guideCard.append(p);
       }
       card.append(guideCard);
@@ -2193,14 +2206,7 @@
     verifyDesc.id = "provision-verify-desc";
     verifyDesc.textContent = t("setup.review.verify.runningDesc", "경로, 커넥터, 에이전트 좌석 유효성을 자동으로 확인하고 있습니다.");
     verifyCopy.append(verifyTitle, verifyDesc);
-    const verifyActions = document.createElement("div");
-    verifyActions.className = "provision-verify-actions";
-    const dryBtn = document.createElement("md-outlined-button");
-    dryBtn.id = "provision-dry-run-btn";
-    dryBtn.type = "button";
-    dryBtn.textContent = t("setup.review.verify.retryBtn", "다시 검증");
-    verifyActions.append(dryBtn);
-    verifyBanner.append(verifyIcon, verifyCopy, verifyActions);
+    verifyBanner.append(verifyIcon, verifyCopy);
 
     const reviewSummary = document.createElement("div");
     reviewSummary.id = "provision-review-summary";
@@ -2269,6 +2275,12 @@
       syncWizardView("forward");
     };
 
+    const dryBtn = document.createElement("md-outlined-button");
+    dryBtn.id = "provision-dry-run-btn";
+    dryBtn.type = "button";
+    dryBtn.hidden = true;
+    dryBtn.textContent = t("setup.review.verify.retryBtn", "다시 검증");
+
     const applyBtn = document.createElement("md-filled-button");
     applyBtn.id = "provision-apply-btn";
     applyBtn.type = "button";
@@ -2276,7 +2288,7 @@
       ? t("setup.applyInitialBtn", "구성 적용 및 NERV 시작")
       : t("setup.applyWorkspaceBtn", "워크스페이스 일괄 생성");
 
-    footerRight.append(skipBtn, nextBtn, applyBtn);
+    footerRight.append(skipBtn, nextBtn, dryBtn, applyBtn);
     footer.append(prevBtn, footerMeta, footerRight);
     shell.append(footer);
 
@@ -2789,6 +2801,10 @@
         if (headInfo) {
           headInfo.el.textContent = `${idx + 1}. ${t(headInfo.titleKey, headInfo.fallback)}`;
         }
+        const whatEl = stepWhatEls[st.id];
+        if (whatEl && st.whatKey) {
+          whatEl.textContent = t(st.whatKey, "");
+        }
         const badge = stepPhaseBadges[st.id];
         if (badge) {
           if (st.phase === "fork") {
@@ -2810,6 +2826,7 @@
       skipBtn.hidden = cur.phase !== "fork" || isLast;
       nextBtn.hidden = isLast;
       syncContextAside(cur);
+      dryBtn.hidden = !isLast;
       applyBtn.hidden = !isLast;
       applyBtn.textContent = wizard.startMode === "join_cluster"
         ? t("setup.applyJoinBtn", "원격 클러스터 합류 및 적용")
