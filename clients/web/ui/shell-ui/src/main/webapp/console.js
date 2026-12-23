@@ -659,13 +659,14 @@
         }
       }
     }
+    const shouldAnimateMetrics = Boolean(livePanelMotion);
     livePanelMotion = false;
     panelPrevRects = new Map();
     panelEntering = new Set();
     panelUpdated = new Set();
     panelMoved = new Set();
     syncSlidingTabIndicators(document);
-    observeMetricPops(document, Boolean(animate));
+    observeMetricPops(document, shouldAnimateMetrics);
   }
 
   // CASE-NERV-477: Sliding active indicator for sub-tab bars, Shimmer skeleton loader,
