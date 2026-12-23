@@ -312,6 +312,10 @@
       throw err;
     }
     const data = await res.json();
+    if ((method === "POST" || method === "PUT" || method === "PATCH" || method === "DELETE")
+        && !/^\/api\/(dock|stream|telemetry|evidence)\b/.test(String(path || ""))) {
+      if (typeof resetFormDirtyBaseline === "function") resetFormDirtyBaseline();
+    }
     if (isGet && res.headers && typeof res.headers.get === "function") {
       const etag = res.headers.get("ETag") || res.headers.get("etag");
       if (etag) {

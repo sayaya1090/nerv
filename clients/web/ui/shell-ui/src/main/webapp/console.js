@@ -312,6 +312,10 @@
       throw err;
     }
     const data = await res.json();
+    if ((method === "POST" || method === "PUT" || method === "PATCH" || method === "DELETE")
+        && !/^\/api\/(dock|stream|telemetry|evidence)\b/.test(String(path || ""))) {
+      if (typeof resetFormDirtyBaseline === "function") resetFormDirtyBaseline();
+    }
     if (isGet && res.headers && typeof res.headers.get === "function") {
       const etag = res.headers.get("ETag") || res.headers.get("etag");
       if (etag) {
@@ -665,6 +669,7 @@
     panelEntering = new Set();
     panelUpdated = new Set();
     panelMoved = new Set();
+    if (typeof captureFormBaselines === "function") captureFormBaselines($("nerv-view"), false);
     observeMetricPops(document, shouldAnimateMetrics);
   }
 
@@ -1484,10 +1489,10 @@
     syncOnboardingLayout(rawPath);
     return false;
   }
-  // CASE-NERV-476 / CASE-NERV-496: Generalized DOM-context Dirty Form Guard
-  // (protects any editing form inside #nerv-view regardless of route path, while ignoring search/filter controls).
-  let formDirty = false;
-  let dirtyFormContainer = null;
+  // CASE-NERV-476 / CASE-NERV-496 / CASE-NERV-520: Generalized DOM-context Dirty Form Guard
+  // (compares live editable control values against captured baseline snapshots instead of a sticky boolean flag).
+  let dirtyBaselineMap = new WeakMap();
+  const dirtyTrackedEls = new Set();
   const DIRTY_FORM_CONTAINER_SELECTOR = [
     "form",
     "[data-dirty-guard='true']",
@@ -1507,6 +1512,7 @@
   const DIRTY_FORM_IGNORE_SELECTOR = [
     "[data-dirty-ignore]",
     "[data-dirty-ignore='true']",
+    ".prefs-panel",
     ".archive-search-field",
     ".archived-cases-panel",
     ".archived-releases-panel",
@@ -1515,6 +1521,9 @@
     ".cost-filter-bar",
     ".issue-filter-bar",
     ".issue-triage-toolbar",
+    "#lang",
+    "#theme",
+    "#scanline",
     "#dock"
   ].join(", ");
   const DIRTY_FORM_INPUT_SELECTOR = "input, textarea, select, md-outlined-text-field, md-filled-text-field, md-outlined-select, md-checkbox, md-switch";
@@ -1533,44 +1542,111 @@
     if (!el.matches || !el.matches(DIRTY_FORM_INPUT_SELECTOR)) return false;
     return Boolean(el.closest(DIRTY_FORM_CONTAINER_SELECTOR));
   }
-  function hasActiveDirtyForm() {
-    if (!formDirty) return false;
-    if (dirtyFormContainer && dirtyFormContainer.isConnected === false) {
-      clearFormDirty();
-      return false;
+  function readControlValue(el) {
+    if (!el) return "";
+    const tag = String(el.tagName || "").toUpperCase();
+    if (tag === "MD-SWITCH") {
+      return String(Boolean("selected" in el ? el.selected : (el.hasAttribute && el.hasAttribute("selected"))));
     }
+    if (tag === "MD-CHECKBOX" || (tag === "INPUT" && (el.type === "checkbox" || el.type === "radio"))) {
+      return String(Boolean("checked" in el ? el.checked : (el.hasAttribute && el.hasAttribute("checked"))));
+    }
+    return String(el.value == null ? "" : el.value);
+  }
+  function isControlVisibleForDirty(el) {
+    if (!el || el.isConnected === false) return false;
+    if (el.closest && el.closest("[hidden]")) return false;
+    const det = el.closest ? el.closest("details") : null;
+    if (det && det.open === false) return false;
     return true;
   }
-  function setFormDirty(dirty, container = null) {
-    formDirty = Boolean(dirty);
-    dirtyFormContainer = formDirty ? (container || dirtyFormContainer) : null;
-    if (typeof document !== "undefined" && document.body) {
-      document.body.classList.toggle("has-dirty-form", formDirty);
+  function captureControlBaseline(el, force = false) {
+    if (!isDirtyGuardTarget(el)) return;
+    if (force || !dirtyBaselineMap.has(el)) {
+      dirtyBaselineMap.set(el, readControlValue(el));
+      dirtyTrackedEls.add(el);
     }
   }
-  function clearFormDirty() { setFormDirty(false, null); }
+  function captureFormBaselines(rootEl = null, force = false) {
+    const scope = rootEl || (typeof document !== "undefined" ? (document.getElementById ? document.getElementById("nerv-view") : null) : null);
+    if (!scope || typeof scope.querySelectorAll !== "function") return;
+    const controls = scope.querySelectorAll(DIRTY_FORM_INPUT_SELECTOR);
+    for (const el of controls) captureControlBaseline(el, force);
+  }
+  function hasActiveDirtyForm() {
+    let dirty = false;
+    for (const el of Array.from(dirtyTrackedEls)) {
+      if (!el || el.isConnected === false) {
+        dirtyTrackedEls.delete(el);
+        continue;
+      }
+      if (!isDirtyGuardTarget(el) || !isControlVisibleForDirty(el)) continue;
+      if (!dirtyBaselineMap.has(el)) continue;
+      if (readControlValue(el) !== dirtyBaselineMap.get(el)) {
+        dirty = true;
+        break;
+      }
+    }
+    return dirty;
+  }
+  function syncDirtyBodyClass() {
+    const dirty = hasActiveDirtyForm();
+    if (typeof document !== "undefined" && document.body) {
+      document.body.classList.toggle("has-dirty-form", dirty);
+    }
+    return dirty;
+  }
+  function resetFormDirtyBaseline(rootEl = null) {
+    for (const el of Array.from(dirtyTrackedEls)) {
+      if (!el || el.isConnected === false) {
+        dirtyTrackedEls.delete(el);
+        continue;
+      }
+      if (rootEl && typeof rootEl.contains === "function" && rootEl !== el && !rootEl.contains(el)) continue;
+      dirtyBaselineMap.set(el, readControlValue(el));
+    }
+    captureFormBaselines(rootEl, true);
+    syncDirtyBodyClass();
+  }
+  function clearFormDirty() { resetFormDirtyBaseline(null); }
   if (typeof document !== "undefined" && document.addEventListener) {
-    const onFormEdit = evt => {
+    const onFormFocus = evt => {
       const target = evt && evt.target;
       if (!isDirtyGuardTarget(target)) return;
-      setFormDirty(true, target.closest(DIRTY_FORM_CONTAINER_SELECTOR));
+      captureControlBaseline(target, false);
     };
+    const onFormEdit = evt => {
+      if (evt && evt.isTrusted === false) return;
+      const target = evt && evt.target;
+      if (!isDirtyGuardTarget(target)) return;
+      if (!dirtyBaselineMap.has(target)) {
+        const tag = String(target.tagName || "").toUpperCase();
+        if (tag === "MD-SWITCH") {
+          dirtyBaselineMap.set(target, String(Boolean(target.hasAttribute && target.hasAttribute("selected"))));
+        } else if (tag === "MD-CHECKBOX" || (tag === "INPUT" && (target.type === "checkbox" || target.type === "radio"))) {
+          dirtyBaselineMap.set(target, String(Boolean("defaultChecked" in target ? target.defaultChecked : (target.hasAttribute && target.hasAttribute("checked")))));
+        } else {
+          const fallback = "defaultValue" in target ? target.defaultValue : (target.getAttribute ? target.getAttribute("value") : "");
+          dirtyBaselineMap.set(target, String(fallback == null ? "" : fallback));
+        }
+        dirtyTrackedEls.add(target);
+      }
+      syncDirtyBodyClass();
+    };
+    document.addEventListener("focusin", onFormFocus, true);
+    document.addEventListener("pointerdown", onFormFocus, true);
     document.addEventListener("input", onFormEdit, true);
     document.addEventListener("change", onFormEdit, true);
     document.addEventListener("reset", evt => {
       const target = evt && evt.target;
-      if (!formDirty || !target || !target.closest || !target.closest("#nerv-view")) return;
-      if (!dirtyFormContainer || target === dirtyFormContainer || target.contains(dirtyFormContainer)) {
-        clearFormDirty();
-      }
+      if (!target || !target.closest || !target.closest("#nerv-view")) return;
+      queueMicrotask(() => resetFormDirtyBaseline(target));
     }, true);
     document.addEventListener("toggle", evt => {
       const target = evt && evt.target;
-      if (!formDirty || !target || target.tagName !== "DETAILS" || target.open) return;
-      if (!dirtyFormContainer || (target !== dirtyFormContainer && !target.contains(dirtyFormContainer))) return;
-      const textFields = target.querySelectorAll("input:not([type='checkbox']):not([type='radio']):not([type='hidden']), textarea, md-outlined-text-field, md-filled-text-field");
-      const anyNonEmpty = Array.from(textFields).some(f => String(f.value || "").trim().length > 0);
-      if (!anyNonEmpty) clearFormDirty();
+      if (!target || target.tagName !== "DETAILS") return;
+      if (target.open) captureFormBaselines(target, false);
+      syncDirtyBodyClass();
     }, true);
   }
   if (typeof window !== "undefined" && window.addEventListener) {
