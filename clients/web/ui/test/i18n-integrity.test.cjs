@@ -136,3 +136,22 @@ test('no new hardcoded non-i18n Korean UI strings are introduced in Java or cons
     `Found new hardcoded Korean UI strings without Labels.t()/t() — wrap them in i18n and add KO/EN keys:\n  ${violations.slice(0, 20).join('\n  ')}`
   );
 });
+
+test('CASE-NERV-377: user-facing KO/EN i18n labels use Companion/컴패니언, /companions route, and {companion} placeholder', () => {
+  const { ko, en } = loadMergedLocales();
+  const koLegacy = [];
+  for (const [k, v] of Object.entries(ko)) {
+    if (typeof v === 'string' && (/좌석|\/seats\b|\{seat\}/.test(v))) {
+      koLegacy.push(`${k}=${v}`);
+    }
+  }
+  assert.deepEqual(koLegacy, [], `found legacy 좌석 / /seats / {seat} in language.ko.json: ${koLegacy.slice(0, 10).join('; ')}`);
+
+  const enLegacy = [];
+  for (const [k, v] of Object.entries(en)) {
+    if (typeof v === 'string' && (/\bseats?\b|\/seats\b|\{seat\}/i.test(v))) {
+      enLegacy.push(`${k}=${v}`);
+    }
+  }
+  assert.deepEqual(enLegacy, [], `found legacy Seat / /seats / {seat} in language.en.json: ${enLegacy.slice(0, 10).join('; ')}`);
+});

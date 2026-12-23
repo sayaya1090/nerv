@@ -780,7 +780,7 @@
       {id: "cases", title: "케이스", path: "/cases", badge: visibleCases(z).filter(c => !c.archived).length},
       {id: "releases", title: "릴리즈 및 배포", path: "/releases", badge: state.releases.filter(r => (z === "secure" || r.release.zone === "open") && r.release.state !== "released" && r.release.state !== "rolled_back" && !r.archived).length},
       {id: "hub", title: "산출물 위키", path: "/hub"},
-      {id: "seats", title: "담당 에이전트", path: "/seats"},
+      {id: "seats", title: "컴패니언", path: "/companions"},
       {id: "agents", title: "런타임 상태", path: "/agents"},
       {id: "cost", title: "비용 및 승인 품질", path: "/cost"}
     );
@@ -2506,7 +2506,7 @@
           {type: "attention", selector: "#new-rel-project", style: "coachmark", message: "3단계: 배포 대상을 선택해 새 릴리즈를 등록하고 검증 관문을 관리합니다."}
         ];
       } else if (wantsFill) {
-        if (ctx.path === "/seats") {
+        if (ctx.path === "/companions" || ctx.path === "/seats") {
           answer = "담당 에이전트 등록 폼에 예시 값을 채워 두었습니다. 내용을 확인한 뒤 등록 버튼을 눌러 완료해 주세요.";
           uiCommands = [
             {type: "fill", fields: {"#new-seat-id": "payments-qa", "#new-seat-ns": "services/payments/**", "#new-seat-responsibility": "결제 API 회귀 테스트 및 릴리즈 품질 검증 담당"}},

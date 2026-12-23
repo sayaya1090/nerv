@@ -487,7 +487,7 @@ async function run() {
     assert.equal(m3Audit.badgeOverlap, false, 'nav md-badge must not overlap menu headline');
 
     // Verify seats-ui Role Dossier display & interactive Prune deletion!
-    await manager.locator('#railNav .dest[href="/seats"]').click();
+    await manager.locator('#railNav .dest[href="/companions"]').click();
     await manager.locator('md-list.dossier-list md-list-item.dossier-item').getByText('[patch_small] 배치 조회 우선 적용',{exact:true}).waitFor();
     await manager.locator('[data-seat-card="orders-api"] footer .dream-seat-btn').waitFor();
     await manager.getByText('원칙 삭제',{exact:true}).click();
@@ -549,7 +549,7 @@ async function run() {
     await manager.unroute('**/api/seats/orders-api/ask');
     await dockInput.fill('');
     await manager.locator('#dock-collapse').click();
-    await manager.locator('#railNav .dest[href="/seats"]').click();
+    await manager.locator('#railNav .dest[href="/companions"]').click();
     await manager.locator('[data-seat-card="orders-api"] .card-link-title').click();
     // Return from /seats/orders-api detail back to /seats overview via depth-up breadcrumb!
     await manager.locator('.depth-crumb .crumb-back').click();

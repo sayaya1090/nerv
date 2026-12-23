@@ -263,7 +263,7 @@ public class Cost implements EntryPoint {
 
         HTMLElement openSeatsBtn = add(head, "md-outlined-button", Labels.t("cost.orgImpactOpenSeats", "에이전트 화면에서 상세 평가 보기"));
         openSeatsBtn.className = "cost-org-impact-seats-btn";
-        openSeatsBtn.addEventListener("click", e -> Host.go("/seats"));
+        openSeatsBtn.addEventListener("click", e -> Host.go("/companions"));
 
         HTMLElement body = add(section, "div", "");
         body.className = "cost-org-impact-body";

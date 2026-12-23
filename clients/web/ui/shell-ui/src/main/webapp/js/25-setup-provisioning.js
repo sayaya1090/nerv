@@ -52,7 +52,7 @@
       toggleKey: "enableSeat",
       checkboxId: "prov-mod-seats",
       fieldPrefix: "#prov-seat-",
-      laterPath: "/seats",
+      laterPath: "/companions",
       titleKey: "setup.sec.seats.title",
       summaryKey: "setup.mod.seats.summary",
       onKey: "setup.mod.seats.whenOn",
@@ -3129,7 +3129,7 @@
         titleKey: "onboarding.check.seats.title",
         descKey: "onboarding.check.seats.desc",
         actionKey: "onboarding.check.seats.action",
-        path: "/seats",
+        path: "/companions",
       },
       {
         id: "workspace_connectors",

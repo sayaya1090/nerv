@@ -795,7 +795,7 @@
     if (path === "/onboarding") return {id: "onboarding", title: t("menu.onboarding", "시작하기 · 온보딩"), path: "/onboarding"};
     return menus.find(m => m.path === path ||
       (m.id === "cases" && path.startsWith("/cases/")) ||
-      (m.id === "seats" && path.startsWith("/seats/")) ||
+      (m.id === "seats" && (path === "/companions" || path.startsWith("/companions/") || path === "/seats" || path.startsWith("/seats/"))) ||
       (m.id === "releases" && path.startsWith("/releases/")) ||
       (m.id === "hub" && path.startsWith("/hub/")) ||
       (m.id === "projects" && path.startsWith("/projects/")));
@@ -805,6 +805,7 @@
   }
   function detailOf(menuId, curAppPath) {
     if (menuId === "cases" && curAppPath.startsWith("/cases/")) return safeDecodeURIComponent(curAppPath.slice(7));
+    if (menuId === "seats" && curAppPath.startsWith("/companions/")) return safeDecodeURIComponent(curAppPath.slice(12));
     if (menuId === "seats" && curAppPath.startsWith("/seats/")) return safeDecodeURIComponent(curAppPath.slice(7));
     if (menuId === "releases" && curAppPath.startsWith("/releases/")) return curAppPath.slice(10);
     if (menuId === "hub" && curAppPath.startsWith("/hub/")) return safeDecodeURIComponent(curAppPath.slice(5));
@@ -1790,7 +1791,7 @@
           const createdCaseId = String(res?.created_case_id || "").trim();
           if (createdCaseId) {
             const cMsg = seat
-              ? t("shell.done.release_failure_case_seat", "릴리즈 실패 수정 케이스({id})를 생성하고 {seat} 에이전트 실행을 시작했습니다.", {id: createdCaseId, seat})
+              ? t("shell.done.release_failure_case_seat", "릴리즈 실패 수정 케이스({id})를 생성하고 {companion} 컴패니언 실행을 시작했습니다.", {id: createdCaseId, companion: seat})
               : t("shell.done.release_failure_case", "릴리즈 실패 수정 케이스({id})를 생성했습니다.", {id: createdCaseId});
             showToast(cMsg, {
               level: "success",
@@ -1805,11 +1806,11 @@
           } else {
             const msg = opt==="custom_directive"
               ? (seat
-                ? t("shell.done.custom_directive_seat","수기 실행 지침을 {seat} 에이전트에 전달했습니다 ({id}).",{id:caseId, seat})
+                ? t("shell.done.custom_directive_seat","수기 실행 지침을 {companion} 컴패니언에 전달했습니다 ({id}).",{id:caseId, companion: seat})
                 : t("shell.done.custom_directive","수기 실행 지침을 전달했습니다 ({id}).",{id:caseId}))
               : (opt==="admit_case"
                 ? (seat
-                  ? t("shell.done.case_proposal_assigned","제안된 케이스({id})를 확인하고 담당 에이전트({seat})에게 배속했습니다.",{id:caseId, seat})
+                  ? t("shell.done.case_proposal_assigned","제안된 케이스({id})를 확인하고 담당 컴패니언({companion})에게 배속했습니다.",{id:caseId, companion: seat})
                   : t("shell.done.case_proposal_confirmed","제안된 케이스({id})를 확인했습니다.",{id:caseId}))
                 : (opt==="resume_autonomous"
                   ? t("shell.done.agent_clarify_resumed","답변 및 지시를 반영해 담당 에이전트 자율 수행을 재개했습니다 ({id}).",{id:caseId})
@@ -3396,10 +3397,12 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         const curPath = appPath();
         const nextId = (res && res.seat_id) ? res.seat_id : seatId;
         const fromId = (res && res.renamed_from) ? res.renamed_from : seatId;
-        const oldDetail = "/seats/" + encodeURIComponent(fromId);
+        const oldDetail = "/companions/" + encodeURIComponent(fromId);
         const oldEdit = oldDetail + "/edit";
-        if (curPath === oldEdit || (res && res.renamed_from && curPath === oldDetail)) {
-          syncURL("/seats/" + encodeURIComponent(nextId), true);
+        const legacyDetail = "/seats/" + encodeURIComponent(fromId);
+        const legacyEdit = legacyDetail + "/edit";
+        if (curPath === oldEdit || curPath === legacyEdit || (res && res.renamed_from && (curPath === oldDetail || curPath === legacyDetail))) {
+          syncURL("/companions/" + encodeURIComponent(nextId), true);
         }
       },
       doneNotice: res => {
@@ -3726,7 +3729,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       },
       agentLabel: sid,
       targetMenu: "seats",
-      targetPath: "/seats",
+      targetPath: "/companions",
       sentMsg: t("shell.ask.sent", "담당 에이전트({id})에게 질문을 보냈습니다.", {id: sid}),
       replyMsg: t("shell.done.seat_asked", "담당 에이전트({id})의 응답이 도착했습니다.", {id: sid}),
       onAfterRefresh: inq => { if (typeof onDone === "function") onDone(JSON.stringify(inq)); },
@@ -3782,8 +3785,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       } else if (action.kind==="delete_seat") {
         await request("/api/seats/"+encodeURIComponent(action.seatId)+"?zone="+encodeURIComponent(action.seatZone),{method:"DELETE"});
         if (current===epoch) {
-          if (location.pathname === "/seats/" + encodeURIComponent(action.seatId)) {
-            history.replaceState(null, "", "/seats");
+          if (location.pathname === "/companions/" + encodeURIComponent(action.seatId) || location.pathname === "/seats/" + encodeURIComponent(action.seatId)) {
+            history.replaceState(null, "", "/companions");
           }
           await refresh();
           if(current===epoch) showNotice(t("shell.done.seat_deleted","담당 에이전트를 삭제했습니다 ({id}).",{id:action.seatId}), false, true, "success");
@@ -3870,7 +3873,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
             if (createdCaseId) {
               const seat = String(result?.assigned_seat || "").trim();
               const cMsg = seat
-                ? t("shell.done.release_failure_case_seat", "릴리즈 실패 수정 케이스({id})를 생성하고 {seat} 에이전트 실행을 시작했습니다.", {id: createdCaseId, seat})
+                ? t("shell.done.release_failure_case_seat", "릴리즈 실패 수정 케이스({id})를 생성하고 {companion} 컴패니언 실행을 시작했습니다.", {id: createdCaseId, companion: seat})
                 : t("shell.done.release_failure_case", "릴리즈 실패 수정 케이스({id})를 생성했습니다.", {id: createdCaseId});
               showToast(cMsg, {
                 level: "success",
@@ -4377,7 +4380,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       toggleKey: "enableSeat",
       checkboxId: "prov-mod-seats",
       fieldPrefix: "#prov-seat-",
-      laterPath: "/seats",
+      laterPath: "/companions",
       titleKey: "setup.sec.seats.title",
       summaryKey: "setup.mod.seats.summary",
       onKey: "setup.mod.seats.whenOn",
@@ -5262,7 +5265,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       vault: () => t("setup.aside.tip.vault", "로컬 Obsidian Markdown Vault를 연결하면 설계 문서 참조와 완료 케이스·릴리즈 회고 자동 발행이 활성화됩니다."),
       seats: () => t("setup.aside.tip.seats", "R&R을 구체적으로 적을수록 새 이슈 할당 추천 정확도가 높아집니다. 행동 지침은 매 턴 에이전트 세션에 자동 주입됩니다."),
       stages: () => t("setup.aside.tip.stages", "스테이징은 CI 통과 시 자동 승격되고, 운영 스테이지는 /inbox에 배포 승인 카드를 발행해 사람 검토 후 배포합니다."),
-      review: () => t("setup.aside.tip.review", "먼저 사전 검증(Dry-Run)으로 경로·커넥터·좌석 정합성을 확인한 뒤 적용하세요. 생성 후에도 /settings와 /seats에서 언제든 수정할 수 있습니다."),
+      review: () => t("setup.aside.tip.review", "먼저 사전 검증(Dry-Run)으로 경로·커넥터·컴패니언 정합성을 확인한 뒤 적용하세요. 생성 후에도 /settings와 /seats에서 언제든 수정할 수 있습니다."),
     };
 
     const syncContextAside = (stepMeta) => {
@@ -5755,7 +5758,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         "standalone",
         "prov-start-mode-standalone",
         t("setup.startMode.standalone.title", "새 독립 노드 시작"),
-        t("setup.startMode.standalone.desc", "새 워크스페이스를 만들고 저장소·커넥터·좌석을 독립적으로 구성합니다.")
+        t("setup.startMode.standalone.desc", "새 워크스페이스를 만들고 저장소·커넥터·컴패니언을 독립적으로 구성합니다.")
       );
       const joinCard = makeModeCard(
         "join_cluster",
@@ -5804,7 +5807,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         "standalone",
         "prov-start-mode-standalone",
         t("setup.wsStartMode.standalone.title", "새 로컬 워크스페이스 만들기"),
-        t("setup.wsStartMode.standalone.desc", "이 노드에 새 워크스페이스를 만들고 저장소·커넥터·좌석·스테이지를 구성합니다.")
+        t("setup.wsStartMode.standalone.desc", "이 노드에 새 워크스페이스를 만들고 저장소·커넥터·컴패니언·스테이지를 구성합니다.")
       );
       const wsJoinCard = makeWsModeCard(
         "join_cluster",
@@ -5961,7 +5964,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       joinPublishSeatsCb.id = "prov-join-publish-seats";
       joinPublishSeatsCb.checked = true;
       const pubTxt = document.createElement("span");
-      pubTxt.textContent = t("setup.join.publishSeats", "등록한 로컬 에이전트 좌석을 원격 클러스터 핸드오프에 자동 공개");
+      pubTxt.textContent = t("setup.join.publishSeats", "등록한 로컬 컴패니언을 원격 클러스터 핸드오프에 자동 공개");
       pubRow.append(joinPublishSeatsCb, pubTxt);
 
       const handoffRow = document.createElement("label");
@@ -6112,7 +6115,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       const nodeExtNote = document.createElement("p");
       nodeExtNote.id = "provision-node-ext-note";
       nodeExtNote.className = "provision-node-ext-note";
-      nodeExtNote.textContent = t("setup.modules.nodeExtNote", "모델 엔드포인트와 Obsidian Vault는 노드 공용 설정입니다. 필요 시 /settings에서 한 번 등록해 모든 워크스페이스 좌석에서 공유할 수 있습니다.");
+      nodeExtNote.textContent = t("setup.modules.nodeExtNote", "모델 엔드포인트와 Obsidian Vault는 노드 공용 설정입니다. 필요 시 /settings에서 한 번 등록해 모든 워크스페이스 컴패니언에서 공유할 수 있습니다.");
       modulesContent.append(nodeExtNote);
     }
 
@@ -6238,7 +6241,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         fields[repoKey] = entry.repoField;
         fields[respKey] = entry.respField;
         fields[instKey] = entry.instField;
-        entry.titleEl.textContent = t("setup.seat.rowTitle", "에이전트 좌석 #{num}", {num: idx + 1});
+        entry.titleEl.textContent = t("setup.seat.rowTitle", "컴패니언 #{num}", {num: idx + 1});
         entry.removeBtn.hidden = seatEntries.length <= 1;
       });
     };
@@ -6269,7 +6272,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       const idField = addText(
         grid,
         idKey,
-        t("setup.field.seatId", "에이전트 좌석 ID"),
+        t("setup.field.seatId", "컴패니언 ID"),
         initial.seat_id || "",
         {
           required: true,
@@ -6439,7 +6442,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         {
           required: true,
           placeholder: "corp-llm",
-          supportingText: t("setup.hint.epName", "좌석에서 참조할 엔드포인트 별칭"),
+          supportingText: t("setup.hint.epName", "컴패니언에서 참조할 엔드포인트 별칭"),
         }
       );
       addText(
@@ -6529,7 +6532,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     verifyTitle.textContent = t("setup.review.verify.runningTitle", "구성 사전 검증 중…");
     const verifyDesc = document.createElement("span");
     verifyDesc.id = "provision-verify-desc";
-    verifyDesc.textContent = t("setup.review.verify.runningDesc", "경로, 커넥터, 에이전트 좌석 유효성을 자동으로 확인하고 있습니다.");
+    verifyDesc.textContent = t("setup.review.verify.runningDesc", "경로, 커넥터, 컴패니언 유효성을 자동으로 확인하고 있습니다.");
     verifyCopy.append(verifyTitle, verifyDesc);
     verifyBanner.append(verifyIcon, verifyCopy);
 
@@ -6680,13 +6683,13 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       if (state === "running") {
         verifyIcon.textContent = "⟳";
         verifyTitle.textContent = t("setup.review.verify.runningTitle", "구성 사전 검증 중…");
-        verifyDesc.textContent = t("setup.review.verify.runningDesc", "경로, 커넥터, 에이전트 좌석 유효성을 자동으로 확인하고 있습니다.");
+        verifyDesc.textContent = t("setup.review.verify.runningDesc", "경로, 커넥터, 컴패니언 유효성을 자동으로 확인하고 있습니다.");
         dryBtn.disabled = true;
         applyBtn.disabled = true;
       } else if (state === "ok") {
         verifyIcon.textContent = "✓";
         verifyTitle.textContent = t("setup.review.verify.okTitle", "사전 검증 통과");
-        verifyDesc.textContent = detailText || t("setup.review.verify.okDesc", "모든 경로·커넥터·좌석 정합성이 확인되었습니다. 바로 적용할 수 있습니다.");
+        verifyDesc.textContent = detailText || t("setup.review.verify.okDesc", "모든 경로·커넥터·컴패니언 정합성이 확인되었습니다. 바로 적용할 수 있습니다.");
         dryBtn.disabled = false;
         applyBtn.disabled = false;
       } else if (state === "missing") {
@@ -7454,7 +7457,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         titleKey: "onboarding.check.seats.title",
         descKey: "onboarding.check.seats.desc",
         actionKey: "onboarding.check.seats.action",
-        path: "/seats",
+        path: "/companions",
       },
       {
         id: "workspace_connectors",
@@ -9000,8 +9003,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     // Automatically navigate to /seats and open seat-switch-box when filling a specific seat card
     const seatCardMatch = selector.match(/\[data-seat-card=["']?([^"'\]]+)["']?\]/);
     if (seatCardMatch) {
-      if (!appPath().startsWith("/seats")) {
-        await Promise.race([Promise.resolve(go("/seats")).catch(() => {}), new Promise(r => setTimeout(r, 5000))]);
+      if (!appPath().startsWith("/companions") && !appPath().startsWith("/seats")) {
+        await Promise.race([Promise.resolve(go("/companions")).catch(() => {}), new Promise(r => setTimeout(r, 5000))]);
         await new Promise(r => setTimeout(r, 120));
       }
       const cardStart = Date.now();

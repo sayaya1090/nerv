@@ -34,7 +34,7 @@ test("CASE-212: /seats org-impact-panel & /cost org-impact summary share /api/te
   assert.match(costJava, /Host\.loadOrgImpact\(/);
   assert.match(costJava, /cost_per_completed_case_usd/);
   assert.match(costJava, /tokens_per_completed_case/);
-  assert.match(costJava, /Host\.go\("\/seats"\)/);
+  assert.match(costJava, /Host\.go\("\/companions"\)/);
 
   const css = read("shell-ui/src/main/webapp/console.css");
   assert.match(css, /\.org-impact-panel/);

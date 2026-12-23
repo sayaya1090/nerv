@@ -795,7 +795,7 @@
     if (path === "/onboarding") return {id: "onboarding", title: t("menu.onboarding", "시작하기 · 온보딩"), path: "/onboarding"};
     return menus.find(m => m.path === path ||
       (m.id === "cases" && path.startsWith("/cases/")) ||
-      (m.id === "seats" && path.startsWith("/seats/")) ||
+      (m.id === "seats" && (path === "/companions" || path.startsWith("/companions/") || path === "/seats" || path.startsWith("/seats/"))) ||
       (m.id === "releases" && path.startsWith("/releases/")) ||
       (m.id === "hub" && path.startsWith("/hub/")) ||
       (m.id === "projects" && path.startsWith("/projects/")));
@@ -805,6 +805,7 @@
   }
   function detailOf(menuId, curAppPath) {
     if (menuId === "cases" && curAppPath.startsWith("/cases/")) return safeDecodeURIComponent(curAppPath.slice(7));
+    if (menuId === "seats" && curAppPath.startsWith("/companions/")) return safeDecodeURIComponent(curAppPath.slice(12));
     if (menuId === "seats" && curAppPath.startsWith("/seats/")) return safeDecodeURIComponent(curAppPath.slice(7));
     if (menuId === "releases" && curAppPath.startsWith("/releases/")) return curAppPath.slice(10);
     if (menuId === "hub" && curAppPath.startsWith("/hub/")) return safeDecodeURIComponent(curAppPath.slice(5));
@@ -1790,7 +1791,7 @@
           const createdCaseId = String(res?.created_case_id || "").trim();
           if (createdCaseId) {
             const cMsg = seat
-              ? t("shell.done.release_failure_case_seat", "릴리즈 실패 수정 케이스({id})를 생성하고 {seat} 에이전트 실행을 시작했습니다.", {id: createdCaseId, seat})
+              ? t("shell.done.release_failure_case_seat", "릴리즈 실패 수정 케이스({id})를 생성하고 {companion} 컴패니언 실행을 시작했습니다.", {id: createdCaseId, companion: seat})
               : t("shell.done.release_failure_case", "릴리즈 실패 수정 케이스({id})를 생성했습니다.", {id: createdCaseId});
             showToast(cMsg, {
               level: "success",
@@ -1805,11 +1806,11 @@
           } else {
             const msg = opt==="custom_directive"
               ? (seat
-                ? t("shell.done.custom_directive_seat","수기 실행 지침을 {seat} 에이전트에 전달했습니다 ({id}).",{id:caseId, seat})
+                ? t("shell.done.custom_directive_seat","수기 실행 지침을 {companion} 컴패니언에 전달했습니다 ({id}).",{id:caseId, companion: seat})
                 : t("shell.done.custom_directive","수기 실행 지침을 전달했습니다 ({id}).",{id:caseId}))
               : (opt==="admit_case"
                 ? (seat
-                  ? t("shell.done.case_proposal_assigned","제안된 케이스({id})를 확인하고 담당 에이전트({seat})에게 배속했습니다.",{id:caseId, seat})
+                  ? t("shell.done.case_proposal_assigned","제안된 케이스({id})를 확인하고 담당 컴패니언({companion})에게 배속했습니다.",{id:caseId, companion: seat})
                   : t("shell.done.case_proposal_confirmed","제안된 케이스({id})를 확인했습니다.",{id:caseId}))
                 : (opt==="resume_autonomous"
                   ? t("shell.done.agent_clarify_resumed","답변 및 지시를 반영해 담당 에이전트 자율 수행을 재개했습니다 ({id}).",{id:caseId})

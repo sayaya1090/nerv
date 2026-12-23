@@ -92,7 +92,7 @@ public class Seats implements EntryPoint {
                 HTMLElement backBtn = add(crumb, "md-text-button", Labels.t("seats.backToList", "담당 에이전트"));
                 backBtn.className = "crumb-back";
                 Icons.slot(backBtn, "icon", Icons.ARROW_LEFT);
-                backBtn.addEventListener("click", evt -> Host.go("/seats"));
+                backBtn.addEventListener("click", evt -> Host.go("/companions"));
                 add(crumb, "span", "›").className = "crumb-sep";
                 add(crumb, "strong", seatId).className = "crumb-current";
                 appendAgentStatusBadge(crumb, payload, seatId, "");
@@ -795,7 +795,7 @@ public class Seats implements EntryPoint {
         if (inDetail) {
             c.classList.add("seat-detail-aside");
         } else {
-            makeCardTitleClickable(c, () -> Host.go("/seats/" + com.google.gwt.http.client.URL.encodePathSegment(seatId)));
+            makeCardTitleClickable(c, () -> Host.go("/companions/" + com.google.gwt.http.client.URL.encodePathSegment(seatId)));
         }
         HTMLElement headEl = (HTMLElement) c.querySelector("header");
         if (headEl != null) {
@@ -1009,7 +1009,7 @@ public class Seats implements EntryPoint {
             if (canManage) {
                 HTMLElement editSeatBtn = actionWithIcon(foot, Labels.t("seats.edit", "에이전트 편집"), () -> {
                     if (!inDetail) {
-                        Host.go("/seats/" + com.google.gwt.http.client.URL.encodePathSegment(seatId) + "/edit");
+                        Host.go("/companions/" + com.google.gwt.http.client.URL.encodePathSegment(seatId) + "/edit");
                         return;
                     }
                     if (editBoxRef[0] != null) {
@@ -1888,7 +1888,7 @@ public class Seats implements EntryPoint {
             box.open = true;
             cardEl.classList.add("is-editing");
         }
-        final String seatBaseUrl = "/seats/" + com.google.gwt.http.client.URL.encodePathSegment(seatId);
+        final String seatBaseUrl = "/companions/" + com.google.gwt.http.client.URL.encodePathSegment(seatId);
         box.addEventListener("toggle", evt -> {
             cardEl.classList.toggle("is-editing", box.open);
             if (inDetail) {

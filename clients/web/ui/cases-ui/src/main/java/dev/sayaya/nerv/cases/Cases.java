@@ -1107,7 +1107,7 @@ public class Cases implements EntryPoint {
             add(seatChip, "span", detailAssignedSeat).className = "pill-text";
             seatChip.title = detailAssignedSeat;
             final String targetSeatId = detailAssignedSeat;
-            seatChip.addEventListener("click", evt -> Host.go("/seats/" + URL.encodePathSegment(targetSeatId)));
+            seatChip.addEventListener("click", evt -> Host.go("/companions/" + URL.encodePathSegment(targetSeatId)));
             if (!detailAssignedSess.isEmpty()) {
                 appendSessionBadge(chips, detailAssignedSeat, detailAssignedSess, str(row, "goal"));
                 assignRow.setAttribute("data-session-id", detailAssignedSess);
