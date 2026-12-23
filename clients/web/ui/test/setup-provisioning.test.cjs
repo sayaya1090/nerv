@@ -10,7 +10,7 @@ const uiRoot = path.resolve(__dirname, '..');
 const read = (rel) => fs.readFileSync(path.join(uiRoot, rel), 'utf8');
 
 test('CASE-NERV-321: initial mode expands all inline guides by default while workspace mode hides them until ? toggle', () => {
-  const src = read('shell-ui/src/main/webapp/js/25-setup-provisioning.js');
+  const src = ['24-setup-wizard-model.js', '25-setup-wizard-steps.js', '26-setup-wizard-review.js'].map(f => read('shell-ui/src/main/webapp/js/' + f)).join('\n');
   const m = src.match(/const PROVISION_GUIDE_SECTIONS = \[[\s\S]*?function createProvisionGuideVisibility\(mode\) \{[\s\S]*?\n  \}/);
   assert.ok(m, 'PROVISION_GUIDE_SECTIONS and createProvisionGuideVisibility must exist');
 
@@ -47,9 +47,9 @@ test('CASE-NERV-321: shell-ui wires /setup auto-open, workspace wizard button, a
 });
 
 test('CASE-NERV-321: provisionModeForPath maps /workspaces/new and /setup and ignores other routes', () => {
-  const src = read('shell-ui/src/main/webapp/js/00-core-routing-api.js');
+  const src = read('shell-ui/src/main/webapp/js/05-core-routing-nav.js');
   const m = src.match(/function provisionModeForPath\(rawPath\)\s*\{[\s\S]*?\n  \}/);
-  assert.ok(m, 'provisionModeForPath must exist in 00-core-routing-api.js');
+  assert.ok(m, 'provisionModeForPath must exist in 05-core-routing-nav.js');
   const ctx = vm.createContext({});
   vm.runInContext(`${m[0]}\n__fn = provisionModeForPath;`, ctx);
   assert.equal(ctx.__fn('/workspaces/new'), 'workspace');
@@ -86,7 +86,7 @@ test('CASE-NERV-321: shell-ui KO/EN i18n keys for setup provisioning are symmetr
 });
 
 test('CASE-NERV-330: wizard step models separate sequential core, fork hub, dynamic fork branches, and join review', () => {
-  const src = read('shell-ui/src/main/webapp/js/25-setup-provisioning.js');
+  const src = ['24-setup-wizard-model.js', '25-setup-wizard-steps.js', '26-setup-wizard-review.js'].map(f => read('shell-ui/src/main/webapp/js/' + f)).join('\n');
   const m = src.match(/const PROVISION_FORK_MODULES = \[[\s\S]*?function buildProvisionGuideTourSteps\(mode, scope, currentStepId, toggles = \{\}\) \{[\s\S]*?\n  \}/);
   assert.ok(m, 'wizard state helpers and buildProvisionGuideTourSteps must exist');
 
@@ -159,7 +159,7 @@ test('CASE-NERV-333: dynamic step numbering, unified Agent Dock (no duplicate ch
     assert.doesNotMatch(en[key], /^\d+\.\s/, `${key} (en) must not hardcode a leading step number`);
   }
 
-  const js = read('shell-ui/src/main/webapp/js/25-setup-provisioning.js');
+  const js = ['24-setup-wizard-model.js', '25-setup-wizard-steps.js', '26-setup-wizard-review.js'].map(f => read('shell-ui/src/main/webapp/js/' + f)).join('\n');
   assert.match(js, /h\.textContent\s*=\s*`\$\{stepIndex \+ 1\}\.\s*\$\{t\(stepMeta\.titleKey/, 'step cards must render dynamic 1-based numbering');
   assert.doesNotMatch(js, /provision-chat-pane/, 'duplicate inline chat pane must be removed in favor of existing #agent-dock');
   assert.doesNotMatch(js, /provision-step-tour-link/, 'duplicate banner tour button must be removed');
@@ -179,7 +179,7 @@ test('CASE-NERV-333: dynamic step numbering, unified Agent Dock (no duplicate ch
 });
 
 test('CASE-NERV-342 / CASE-NERV-350: /workspaces/new keeps concise current-step guide aside without sticky scope card', () => {
-  const js = read('shell-ui/src/main/webapp/js/25-setup-provisioning.js');
+  const js = ['24-setup-wizard-model.js', '25-setup-wizard-steps.js', '26-setup-wizard-review.js'].map(f => read('shell-ui/src/main/webapp/js/' + f)).join('\n');
   assert.match(js, /contextPane\.id\s*=\s*"provision-context-pane"/, 'provisioning wizard must render #provision-context-pane');
   assert.match(js, /asideStepCard\.id\s*=\s*"provision-aside-step"/, 'context pane must render dynamic current-step guide card');
   assert.doesNotMatch(js, /provision-aside-scope/, 'persistent workspace scope card must be removed from context pane');
@@ -207,7 +207,7 @@ test('CASE-NERV-342 / CASE-NERV-350: /workspaces/new keeps concise current-step 
 });
 
 test('CASE-NERV-343: help (?) tours start with full-section overview step across all screens and clarify optional filled vs blank behavior', () => {
-  const provJs = read('shell-ui/src/main/webapp/js/25-setup-provisioning.js');
+  const provJs = ['24-setup-wizard-model.js', '25-setup-wizard-steps.js', '26-setup-wizard-review.js'].map(f => read('shell-ui/src/main/webapp/js/' + f)).join('\n');
   const provMatch = provJs.match(/const PROVISION_FORK_MODULES = \[[\s\S]*?function buildProvisionGuideTourSteps\(mode, scope, currentStepId, toggles = \{\}\) \{[\s\S]*?\n  \}/);
   assert.ok(provMatch, 'buildProvisionGuideTourSteps must exist');
   const provCtx = vm.createContext({});
@@ -226,9 +226,9 @@ test('CASE-NERV-343: help (?) tours start with full-section overview step across
   assert.equal(fullWsTour[0].msgKey, 'setup.tour.all.overviewWorkspace');
 
   // Shell-wide screen help tour covers all 9 console screens with Step 1 = #nerv-view overview
-  const guideJs = read('shell-ui/src/main/webapp/js/40-ui-guide-and-modals.js');
+  const guideJs = read('shell-ui/src/main/webapp/js/42-ui-guide.js');
   const screenMatch = guideJs.match(/function buildScreenHelpTourSteps\(sectionId\)\s*\{[\s\S]*?\n  \}/);
-  assert.ok(screenMatch, 'buildScreenHelpTourSteps must exist in 40-ui-guide-and-modals.js');
+  assert.ok(screenMatch, 'buildScreenHelpTourSteps must exist in 42-ui-guide.js');
   const screenCtx = vm.createContext({});
   vm.runInContext(`${screenMatch[0]}\n__screen = buildScreenHelpTourSteps;`, screenCtx);
 
@@ -300,7 +300,7 @@ test('CASE-NERV-341: md-outlined-text-field supporting-text wraps cleanly withou
     'Shadow DOM fieldLabelCSS must keep resting/floating labels single-line'
   );
 
-  const provJs = read('shell-ui/src/main/webapp/js/25-setup-provisioning.js');
+  const provJs = ['24-setup-wizard-model.js', '25-setup-wizard-steps.js', '26-setup-wizard-review.js'].map(f => read('shell-ui/src/main/webapp/js/' + f)).join('\n');
   assert.match(provJs, /if \(optsField\.placeholder\) el\.setAttribute\("placeholder", optsField\.placeholder\);/, 'addText must support placeholder attribute');
   assert.match(provJs, /placeholder:\s*"commerce-api"/, 'workspace ID example must be in placeholder');
   assert.match(provJs, /placeholder:\s*t\("setup\.ph\.wsName"/, 'workspace display name example must be in placeholder');
@@ -332,12 +332,12 @@ test('CASE-NERV-351: expanded #rail floats above .provision-overlay.is-workspace
   assert.ok(overlayZ > 0 && scrimZ > 0 && railZ > 0 && dockZ > 0, `expected positive z-indices, got overlay=${overlayZ}, scrim=${scrimZ}, rail=${railZ}, dock=${dockZ}`);
   assert.ok(overlayZ < scrimZ && scrimZ < railZ && railZ < dockZ, `z-index layering must satisfy overlay(${overlayZ}) < open scrim(${scrimZ}) < open rail(${railZ}) < dock(${dockZ})`);
 
-  const core = read('shell-ui/src/main/webapp/js/00-core-routing-api.js');
+  const core = read('shell-ui/src/main/webapp/js/05-core-routing-nav.js');
   assert.match(core, /if \(existing && existing\.dataset\.mode === "workspace"\)\s*\{[\s\S]*?existing\.remove\(\);/, 'navigating away from /workspaces/new must cleanly remove #nerv-provision-overlay');
 });
 
 test('CASE-NERV-352: sequential core + fork hub dynamic steps, 0-selection straight-to-review, mid-step drop, and agent auto-fill fork inclusion', () => {
-  const src = read('shell-ui/src/main/webapp/js/25-setup-provisioning.js');
+  const src = ['24-setup-wizard-model.js', '25-setup-wizard-steps.js', '26-setup-wizard-review.js'].map(f => read('shell-ui/src/main/webapp/js/' + f)).join('\n');
   const m = src.match(/const PROVISION_HARNESS_OPTIONS = \[[\s\S]*?function buildProvisionGuideTourSteps\(mode, scope, currentStepId, toggles = \{\}\) \{[\s\S]*?\n  \}/);
   assert.ok(m, 'fork wizard helpers must exist');
 
@@ -385,7 +385,7 @@ test('CASE-NERV-352: sequential core + fork hub dynamic steps, 0-selection strai
   assert.match(src, /setForkModuleSelected\("endpoint",\s*true/, 'applyDraftToForm must auto-select endpoint fork module when present in draft');
   assert.match(src, /setForkModuleSelected\("vault",\s*true/, 'applyDraftToForm must auto-select vault fork module when present in draft');
 
-  const guideJs = read('shell-ui/src/main/webapp/js/40-ui-guide-and-modals.js');
+  const guideJs = read('shell-ui/src/main/webapp/js/42-ui-guide.js');
   assert.match(guideJs, /window\.__nervProvisionBridge\.prepareForSelector\(selector\)/, 'prepareFillContext must invoke provisioning bridge for #prov-* selectors');
 
   const css = read('shell-ui/src/main/webapp/console.css');
@@ -408,8 +408,8 @@ test('CASE-NERV-352: sequential core + fork hub dynamic steps, 0-selection strai
 });
 
 test('CASE-NERV-353: provisioning wizard persists provisioning_harness and reuses saved agent on /workspaces/new', () => {
-  const provJs = read('shell-ui/src/main/webapp/js/25-setup-provisioning.js');
-  assert.match(provJs, /provisioning_harness:\s*String\(fields\["prov-bootstrap-harness"\]\?\.value \|\| selectedHarness \|\| ""\)\.trim\(\)/, 'collectPlan must submit provisioning_harness for persistence');
+  const provJs = ['24-setup-wizard-model.js', '25-setup-wizard-steps.js', '26-setup-wizard-review.js'].map(f => read('shell-ui/src/main/webapp/js/' + f)).join('\n');
+  assert.match(provJs, /provisioning_harness:\s*String\(fields\["prov-bootstrap-harness"\]\?\.value \|\| (?:provState\.)?selectedHarness \|\| ""\)\.trim\(\)/, 'collectPlan must submit provisioning_harness for persistence');
   assert.match(provJs, /disc\?\.provisioning_agent\?\.provisioning_harness/, 'loadDiscovery must read persisted provisioning_agent from /api/setup/discover');
   assert.match(provJs, /activateSetupDockBridge\("workspace"\)/, '/workspaces/new must reuse persisted provisioning agent in #agent-dock');
   assert.match(provJs, /refreshDockSeats\(\{incremental:\s*true\}\)/, 'deactivateSetupDockBridge must restore normal console dock seats');
@@ -419,7 +419,7 @@ test('CASE-NERV-353: provisioning wizard persists provisioning_harness and reuse
 });
 
 test('CASE-NERV-359: fork hub mode scoping, 3-group priority ordering, default ON unification, multi-repo/seat validation, dropdowns, auto dry-run review UX, and reduced-motion animations', () => {
-  const src = read('shell-ui/src/main/webapp/js/25-setup-provisioning.js');
+  const src = ['24-setup-wizard-model.js', '25-setup-wizard-steps.js', '26-setup-wizard-review.js'].map(f => read('shell-ui/src/main/webapp/js/' + f)).join('\n');
   const m = src.match(/const PROVISION_HARNESS_OPTIONS = \[[\s\S]*?function buildProvisionGuideTourSteps\(mode, scope, currentStepId, toggles = \{\}\) \{[\s\S]*?\n  \}/);
   assert.ok(m, 'provisioning helpers must exist');
 
@@ -487,7 +487,7 @@ test('CASE-NERV-359: fork hub mode scoping, 3-group priority ordering, default O
 });
 
 test('CASE-NERV-363: /setup supports standalone vs join_cluster start mode, invite payload parsing, and non-workspace join flow', () => {
-  const src = read('shell-ui/src/main/webapp/js/25-setup-provisioning.js');
+  const src = ['24-setup-wizard-model.js', '25-setup-wizard-steps.js', '26-setup-wizard-review.js'].map(f => read('shell-ui/src/main/webapp/js/' + f)).join('\n');
   const m = src.match(/const PROVISION_HARNESS_OPTIONS = \[[\s\S]*?function buildProvisionGuideTourSteps\(mode, scope, currentStepId, toggles = \{\}\) \{[\s\S]*?\n  \}/);
   assert.ok(m, 'provisioning helpers with startMode must exist');
 
@@ -547,7 +547,7 @@ test('CASE-NERV-363: /setup supports standalone vs join_cluster start mode, invi
 });
 
 test('CASE-NERV-369: /workspaces/new and join_cluster modules guide & help tour reflect actual module counts (4 / 6 / 2)', () => {
-  const src = read('shell-ui/src/main/webapp/js/25-setup-provisioning.js');
+  const src = ['24-setup-wizard-model.js', '25-setup-wizard-steps.js', '26-setup-wizard-review.js'].map(f => read('shell-ui/src/main/webapp/js/' + f)).join('\n');
   const m = src.match(/const PROVISION_HARNESS_OPTIONS = \[[\s\S]*?function buildProvisionGuideTourSteps\(mode, scope, currentStepId, toggles = \{\}\) \{[\s\S]*?\n  \}/);
   assert.ok(m, 'provisioning helpers must exist');
 
@@ -603,7 +603,7 @@ test('CASE-NERV-369: /workspaces/new and join_cluster modules guide & help tour 
 });
 
 test('CASE-NERV-370: review dry-run retry button lives in sticky footer beside apply and verify banner is status-only', () => {
-  const src = read('shell-ui/src/main/webapp/js/25-setup-provisioning.js');
+  const src = ['24-setup-wizard-model.js', '25-setup-wizard-steps.js', '26-setup-wizard-review.js'].map(f => read('shell-ui/src/main/webapp/js/' + f)).join('\n');
 
   // 1. Verify banner contains only icon + copy (no action wrapper / retry button)
   assert.match(src, /verifyBanner\.append\(verifyIcon,\s*verifyCopy\);/, 'verify banner must be status-only (icon + copy)');
@@ -628,8 +628,8 @@ test('CASE-NERV-370: review dry-run retry button lives in sticky footer beside a
 });
 
 test('CASE-NERV-371: /workspaces/new reuses join_cluster flow, ?mode=join deep link, and /settings shortcut', () => {
-  const src = read('shell-ui/src/main/webapp/js/25-setup-provisioning.js');
-  const routingSrc = read('shell-ui/src/main/webapp/js/00-core-routing-api.js');
+  const src = ['24-setup-wizard-model.js', '25-setup-wizard-steps.js', '26-setup-wizard-review.js'].map(f => read('shell-ui/src/main/webapp/js/' + f)).join('\n');
+  const routingSrc = read('shell-ui/src/main/webapp/js/05-core-routing-nav.js');
   const settingsJava = readModuleJava(uiRoot, "settings-ui/src/main/java/dev/sayaya/nerv/settings/Settings.java");
   const m = src.match(/const PROVISION_HARNESS_OPTIONS = \[[\s\S]*?function buildProvisionGuideTourSteps\(mode, scope, currentStepId, toggles = \{\}\) \{[\s\S]*?\n  \}/);
   assert.ok(m, 'provisioning helpers must exist');
@@ -686,7 +686,7 @@ test('CASE-NERV-371: /workspaces/new reuses join_cluster flow, ?mode=join deep l
 });
 
 test('CASE-NERV-387: /workspaces/new provisioning mode selector is only visible on first step (workspace/join_cluster)', () => {
-  const src = read('shell-ui/src/main/webapp/js/25-setup-provisioning.js');
+  const src = ['24-setup-wizard-model.js', '25-setup-wizard-steps.js', '26-setup-wizard-review.js'].map(f => read('shell-ui/src/main/webapp/js/' + f)).join('\n');
   const bundled = read('shell-ui/src/main/webapp/console.js');
 
   assert.match(src, /let wsModeBlock = null;/, 'wsModeBlock must be hoisted so syncWizardView can toggle its visibility');
@@ -704,8 +704,8 @@ test('CASE-NERV-387: /workspaces/new provisioning mode selector is only visible 
 });
 
 test('CASE-NERV-390: provisioning overlay locks background scroll and prevents horizontal overflow in .provision-body', () => {
-  const src = read('shell-ui/src/main/webapp/js/25-setup-provisioning.js');
-  const routingSrc = read('shell-ui/src/main/webapp/js/00-core-routing-api.js');
+  const src = ['24-setup-wizard-model.js', '25-setup-wizard-steps.js', '26-setup-wizard-review.js'].map(f => read('shell-ui/src/main/webapp/js/' + f)).join('\n');
+  const routingSrc = read('shell-ui/src/main/webapp/js/05-core-routing-nav.js');
   const bundledJs = read('shell-ui/src/main/webapp/console.js');
   const css = read('shell-ui/src/main/webapp/css/55-setup-provisioning.css');
   const bundledCss = read('shell-ui/src/main/webapp/console.css');

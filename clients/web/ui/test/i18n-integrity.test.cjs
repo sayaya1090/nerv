@@ -180,7 +180,7 @@ test('CASE-NERV-377: user-facing KO/EN i18n labels use Companion/컴패니언, /
   assert.equal(ko['seats.backToList'], '컴패니언');
   assert.equal(en['seats.backToList'], 'Companions');
 
-  const coreJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/00-core-routing-api.js'), 'utf8');
+  const coreJs = ['00-core-api-cache.js', '02-core-panel-engine.js', '05-core-routing-nav.js'].map(f => fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js', f), 'utf8')).join('\n');
   assert.match(coreJs, /seats:\s*"COMPANIONS"/, 'companions screen eyebrow must be COMPANIONS');
   assert.doesNotMatch(coreJs, /seats:\s*"AGENTS"/, 'legacy AGENTS eyebrow for seats must be removed');
 });

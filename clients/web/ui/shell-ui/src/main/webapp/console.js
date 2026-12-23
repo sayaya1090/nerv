@@ -5375,14 +5375,18 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       selectedModulesFromToggles(toggles),
       initialStartMode
     );
-    let selectedHarness = "";
-    let selectedModel = "";
-    let discoveredHarnesses = [];
-    let tourRunning = false;
-    let lastForkToggledId = "";
-    let reviewVerifyState = "pending"; // pending | running | ok | fail | missing
-    let lastReviewCheckMap = Object.create(null);
-    let reviewDryRunSeq = 0;
+    const provState = {
+      selectedHarness: "",
+      discoveredHarnesses: [],
+      lastForkToggledId: "",
+      parsedJoinNodeId: "",
+      parsedJoinCert: "",
+    };
+    let reviewCtrl = null;
+    const activateSetupDockBridge = (...a) => reviewCtrl?.activateSetupDockBridge(...a);
+    const syncWizardView = (...a) => reviewCtrl?.syncWizardView(...a);
+    const runProvisionGuideTour = (...a) => reviewCtrl?.runProvisionGuideTour(...a);
+    const loadDiscovery = (...a) => reviewCtrl?.loadDiscovery(...a);
 
     const overlay = document.createElement("div");
     overlay.id = "nerv-provision-overlay";
@@ -5634,7 +5638,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     }));
     const collectSeatRows = () => seatEntries.map(e => ({
       seat_id: String(e.idField?.value || "").trim(),
-      delegate: String(e.delegateField?.value || "").trim() || selectedHarness || "codex",
+      delegate: String(e.delegateField?.value || "").trim() || provState.selectedHarness || "codex",
       repo_id: String(e.repoField?.value || "").trim(),
       responsibility: String(e.respField?.value || "").trim(),
       instructions: String(e.instField?.value || "").trim(),
@@ -5789,9 +5793,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     };
 
     const harnessSelectOptions = () => {
-      const installedMap = new Map(discoveredHarnesses.map(h => [h.name, Boolean(h.installed)]));
+      const installedMap = new Map(provState.discoveredHarnesses.map(h => [h.name, Boolean(h.installed)]));
       const list = [...PROVISION_HARNESS_OPTIONS];
-      for (const h of discoveredHarnesses) {
+      for (const h of provState.discoveredHarnesses) {
         if (h.name && !list.includes(h.name)) list.push(h.name);
       }
       return list.map(name => ({
@@ -5895,7 +5899,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         }
       }
       if (!optsMod.skipSync) {
-        lastForkToggledId = nextVal ? modId : "";
+        provState.lastForkToggledId = nextVal ? modId : "";
         syncProvisionWizardSteps(wizard, selectedModulesFromToggles(toggles), optsMod.stayOnId || "");
         syncWizardView("none");
       }
@@ -5920,12 +5924,12 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const syncAllHarnessSelects = () => {
       const opts = harnessSelectOptions();
       if (fields["prov-bootstrap-harness"]) {
-        const cur = String(fields["prov-bootstrap-harness"].value || selectedHarness || "codex").trim();
+        const cur = String(fields["prov-bootstrap-harness"].value || provState.selectedHarness || "codex").trim();
         syncSelectOptions(fields["prov-bootstrap-harness"], opts, cur);
       }
       for (const entry of seatEntries) {
         if (entry.delegateField) {
-          const cur = String(entry.delegateField.value || selectedHarness || "codex").trim();
+          const cur = String(entry.delegateField.value || provState.selectedHarness || "codex").trim();
           syncSelectOptions(entry.delegateField, opts, cur);
         }
       }
@@ -5954,9 +5958,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           spanFull: true,
           supportingText: t("setup.hint.bootstrapHarness", "설치된 CLI 하네스 선택 (선택 시 하단 독 활성화)"),
           onChange: (nextVal) => {
-            selectedHarness = nextVal.trim();
-            if (selectedHarness && seatEntries[0]?.delegateField) {
-              syncSelectOptions(seatEntries[0].delegateField, harnessSelectOptions(), selectedHarness);
+            provState.selectedHarness = nextVal.trim();
+            if (provState.selectedHarness && seatEntries[0]?.delegateField) {
+              syncSelectOptions(seatEntries[0].delegateField, harnessSelectOptions(), provState.selectedHarness);
             }
           },
         }
@@ -6128,8 +6132,6 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     // --- Step: join_cluster (when startMode === "join_cluster" in /setup or /workspaces/new) ---
     let joinPublishSeatsCb = null;
     let joinSendHandoffsCb = null;
-    let parsedJoinNodeId = "";
-    let parsedJoinCert = "";
     if (stepById.join_cluster) {
       const joinContent = makeStepCard(stepById.join_cluster, stepIndexOf("join_cluster"));
       const joinGrid = document.createElement("div");
@@ -6212,16 +6214,16 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         const raw = String(inviteField.value || "").trim();
         if (!raw) {
           parseStatus.hidden = true;
-          parsedJoinNodeId = "";
-          parsedJoinCert = "";
+          provState.parsedJoinNodeId = "";
+          provState.parsedJoinCert = "";
           return;
         }
         const parsed = parsePeerInvitePayload(raw);
         parseStatus.hidden = false;
         if (parsed.ok) {
           const b = parsed.bundle;
-          parsedJoinNodeId = b.node_id || "";
-          parsedJoinCert = b.cert_sha256 || "";
+          provState.parsedJoinNodeId = b.node_id || "";
+          provState.parsedJoinCert = b.cert_sha256 || "";
           urlField.value = b.url;
           projField.value = b.project;
           zoneField.value = b.zone || "secure";
@@ -6572,7 +6574,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         delKey,
         t("setup.field.seatDelegate", "실행 하네스"),
         harnessSelectOptions(),
-        initial.delegate || selectedHarness || "codex",
+        initial.delegate || provState.selectedHarness || "codex",
         {
           required: true,
           supportingText: t("setup.hint.seatDelegate", "설치된 CLI 하네스 선택"),
@@ -6907,11 +6909,27 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     footer.append(prevBtn, footerMeta, footerRight);
     shell.append(footer);
 
+
+    reviewCtrl = initProvisionReviewAndLifecycle({
+      mode, isInitial, opts, toggles, wizard, provState, overlay, stepPill, allHelpBtn, stepper, body, syncContextAside, fields, stepCards, stepHeadings, stepWhatEls, stepPhaseBadges, toggleControls, moduleCardControls, clearFieldError, collectRepoRows, collectSeatRows, checkAndShowStepErrors, repoEntries, seatEntries, setForkModuleSelected, syncSeatRepoOptions, syncAllHarnessSelects, harnessBadges, wsModeBlock, joinPublishSeatsCb, joinSendHandoffsCb, modulesSummary, reindexRepoRows, addRepoRow, reindexSeatRows, addSeatRow, verifyBanner, verifyIcon, verifyTitle, verifyDesc, reviewSummary, checksBox, statusMsg, prevBtn, footerMeta, skipBtn, nextBtn, dryBtn, applyBtn,
+    });
+    return overlay;
+  }
+  function initProvisionReviewAndLifecycle(ctx) {
+    const {
+      mode, isInitial, opts, toggles, wizard, provState, overlay, stepPill, allHelpBtn, stepper, body, syncContextAside, fields, stepCards, stepHeadings, stepWhatEls, stepPhaseBadges, toggleControls, moduleCardControls, clearFieldError, collectRepoRows, collectSeatRows, checkAndShowStepErrors, repoEntries, seatEntries, setForkModuleSelected, syncSeatRepoOptions, syncAllHarnessSelects, harnessBadges, wsModeBlock, joinPublishSeatsCb, joinSendHandoffsCb, modulesSummary, reindexRepoRows, addRepoRow, reindexSeatRows, addSeatRow, verifyBanner, verifyIcon, verifyTitle, verifyDesc, reviewSummary, checksBox, statusMsg, prevBtn, footerMeta, skipBtn, nextBtn, dryBtn, applyBtn
+    } = ctx;
+    let selectedModel = "";
+    let tourRunning = false;
+    let reviewVerifyState = "pending"; // pending | running | ok | fail | missing
+    let lastReviewCheckMap = Object.create(null);
+    let reviewDryRunSeq = 0;
+
     // --- Existing #agent-dock Bridge for Initial /setup and /workspaces/new Reuse ---
     const activateSetupDockBridge = (bridgeMode = isInitial ? "initial" : "workspace") => {
-      const harness = String(fields["prov-bootstrap-harness"]?.value || selectedHarness || "").trim();
+      const harness = String(fields["prov-bootstrap-harness"]?.value || provState.selectedHarness || "").trim();
       if (!harness) return;
-      selectedHarness = harness;
+      provState.selectedHarness = harness;
       if (bridgeMode === "initial") {
         const dockEl = $("agent-dock");
         if (dockEl && dockEl.parentElement !== document.body) {
@@ -7027,7 +7045,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
             seat_id: s.seat_id,
             archetype_id: "code-readwrite",
             zone: "secure",
-            delegate: s.delegate || selectedHarness || "codex",
+            delegate: s.delegate || provState.selectedHarness || "codex",
             repo_id: s.repo_id || firstRepoId,
             ...(epName && epUrl ? {endpoint_profile: epName} : {}),
             allowed_namespaces: ["services/**"],
@@ -7041,7 +7059,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       return {
         dry_run: Boolean(dryRun),
         deployment_tier: isInitial ? (String(fields["prov-tier"]?.value || "").trim() || "hybrid-zones") : "",
-        provisioning_harness: String(fields["prov-bootstrap-harness"]?.value || selectedHarness || "").trim(),
+        provisioning_harness: String(fields["prov-bootstrap-harness"]?.value || provState.selectedHarness || "").trim(),
         provisioning_model: String(selectedModel || "").trim(),
         admin_username: (isInitial && toggles.enableAdmin) ? String(fields["prov-admin-user"]?.value || "").trim() : "",
         admin_password: (isInitial && toggles.enableAdmin) ? String(fields["prov-admin-pass"]?.value || "") : "",
@@ -7049,8 +7067,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           join_peer: {
             invite_key: joinInvite,
             url: joinUrl,
-            node_id: parsedJoinNodeId,
-            cert_sha256: parsedJoinCert,
+            node_id: provState.parsedJoinNodeId,
+            cert_sha256: provState.parsedJoinCert,
             zone: joinZone,
             project: joinProject,
             pairing_token: joinToken,
@@ -7109,8 +7127,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         ...(isInitial ? [{
           stepId: "agent",
           label: t("setup.wizard.step.agent", "프로비저닝 에이전트"),
-          value: String(fields["prov-bootstrap-harness"]?.value || selectedHarness || "").trim() || t("setup.wizard.missingRequired", "필수 입력 필요"),
-          missing: !String(fields["prov-bootstrap-harness"]?.value || selectedHarness || "").trim(),
+          value: String(fields["prov-bootstrap-harness"]?.value || provState.selectedHarness || "").trim() || t("setup.wizard.missingRequired", "필수 입력 필요"),
+          missing: !String(fields["prov-bootstrap-harness"]?.value || provState.selectedHarness || "").trim(),
           selected: true,
         }, {
           stepId: "node",
@@ -7242,8 +7260,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       const hubStep = wizard.steps.find(s => s.phase === "fork_hub");
       const forkSteps = wizard.steps.filter(s => s.phase === "fork");
       const joinStep = wizard.steps.find(s => s.phase === "join");
-      const newlyAddedId = lastForkToggledId;
-      lastForkToggledId = "";
+      const newlyAddedId = provState.lastForkToggledId;
+      provState.lastForkToggledId = "";
 
       const navigateToStep = (targetStep) => {
         const targetIdx = wizard.steps.findIndex(s => s.id === targetStep.id);
@@ -7549,7 +7567,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           } else {
             addSeatRow({
               seat_id: s.seat_id || "",
-              delegate: s.delegate || selectedHarness || "codex",
+              delegate: s.delegate || provState.selectedHarness || "codex",
               repo_id: s.repo_id || "",
               responsibility: s.responsibility || "",
               instructions: s.instructions || "",
@@ -7663,18 +7681,18 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const loadDiscovery = async () => {
       try {
         const disc = await setupFetch("/api/setup/discover");
-        discoveredHarnesses = Array.isArray(disc?.harnesses) ? disc.harnesses : [];
+        provState.discoveredHarnesses = Array.isArray(disc?.harnesses) ? disc.harnesses : [];
         const savedHarness = String(disc?.provisioning_agent?.provisioning_harness || "").trim();
         selectedModel = String(disc?.provisioning_agent?.provisioning_model || "").trim();
-        selectedHarness = savedHarness || disc.recommended_harness || "";
+        provState.selectedHarness = savedHarness || disc.recommended_harness || "";
         syncAllHarnessSelects();
-        if (selectedHarness && fields["prov-bootstrap-harness"]) {
-          fields["prov-bootstrap-harness"].value = selectedHarness;
+        if (provState.selectedHarness && fields["prov-bootstrap-harness"]) {
+          fields["prov-bootstrap-harness"].value = provState.selectedHarness;
         }
-        if (selectedHarness && seatEntries[0]?.delegateField) {
-          seatEntries[0].delegateField.value = selectedHarness;
+        if (provState.selectedHarness && seatEntries[0]?.delegateField) {
+          seatEntries[0].delegateField.value = provState.selectedHarness;
         }
-        if (!isInitial && selectedHarness) {
+        if (!isInitial && provState.selectedHarness) {
           const existingSeats = Array.isArray(disc?.existing_seats) ? disc.existing_seats : [];
           if (savedHarness || existingSeats.length === 0) {
             activateSetupDockBridge("workspace");
@@ -7682,13 +7700,13 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         }
         if (harnessBadges) {
           harnessBadges.replaceChildren();
-          for (const h of discoveredHarnesses) {
+          for (const h of provState.discoveredHarnesses) {
             const badge = document.createElement("button");
             badge.type = "button";
             badge.className = `provision-harness-badge ${h.installed ? "is-installed" : ""}`;
             badge.textContent = `${h.installed ? "✓" : "○"} ${h.name}`;
             badge.onclick = () => {
-              selectedHarness = h.name;
+              provState.selectedHarness = h.name;
               if (fields["prov-bootstrap-harness"]) {
                 fields["prov-bootstrap-harness"].value = h.name;
                 clearFieldError("prov-bootstrap-harness");
@@ -7710,7 +7728,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     if (!isInitial || activeSetupToken) {
       loadDiscovery();
     }
-    return overlay;
+    return { activateSetupDockBridge, syncWizardView, runProvisionGuideTour, loadDiscovery };
   }
 
   // --- First-Provisioning System Overview & Onboarding View (/onboarding, CASE-NERV-339) ---
@@ -9058,933 +9076,6 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     }
   }
 
-  function showGuideOverlay(el, opts = {}) {
-    hideGuideOverlay();
-    const target = revealAndCheckVisible(el);
-    if (!target) return Promise.resolve("next");
-    const style = opts.style || "coachmark";
-    const initRect = target.getBoundingClientRect();
-    const scrollBlock = initRect.height > window.innerHeight * 0.7 ? "start" : "center";
-    target.scrollIntoView({behavior: "auto", block: scrollBlock, inline: "nearest"});
-    if (style === "pulse") {
-      target.classList.remove("dock-highlight");
-      void target.offsetWidth;
-      target.classList.add("dock-highlight");
-      setTimeout(() => target.classList.remove("dock-highlight"), 2400);
-      return Promise.resolve("next");
-    }
-
-    return new Promise(resolve => {
-      let settled = false;
-      const finish = outcome => {
-        if (settled) return;
-        settled = true;
-        resolve(outcome);
-      };
-
-      const stepTotal = Number(opts.stepTotal || 1);
-      const stepIndex = Number(opts.stepIndex || 1);
-      const isSeq = stepTotal > 1;
-      const isLast = stepIndex >= stepTotal;
-
-      const root = document.createElement("div");
-      root.className = `guide-overlay-root style-${style}`;
-      root.setAttribute("role", "dialog");
-      root.setAttribute("aria-label", isSeq ? t("shell.guide.ariaStep", "에이전트 화면 안내 ({step}/{total}단계)", {step: stepIndex, total: stepTotal}) : t("shell.guide.aria", "에이전트 화면 안내"));
-
-      const hole = document.createElement("div");
-      hole.className = "guide-spotlight-hole";
-      root.append(hole);
-
-      const card = document.createElement("div");
-      card.className = opts.overview ? "guide-coachmark is-overview" : "guide-coachmark";
-      if (isSeq) {
-        const stepBadge = document.createElement("div");
-        stepBadge.className = "guide-coachmark-step";
-        stepBadge.textContent = t("shell.guide.stepBadge", "단계 {step} / {total}", {step: stepIndex, total: stepTotal});
-        card.append(stepBadge);
-      }
-      const msgEl = document.createElement("div");
-      msgEl.className = "guide-coachmark-msg";
-      msgEl.textContent = opts.message || opts.description || t("shell.guide.defaultMsg", "여기를 확인해 주세요.");
-
-      const actions = document.createElement("div");
-      actions.className = "guide-coachmark-actions";
-      if (isSeq && !isLast) {
-        const skipBtn = document.createElement("button");
-        skipBtn.type = "button";
-        skipBtn.className = "guide-coachmark-skip";
-        skipBtn.textContent = t("shell.guide.skip", "건너뛰기");
-        skipBtn.onclick = () => { finish("cancel"); hideGuideOverlay(); };
-        actions.append(skipBtn);
-      }
-      const closeBtn = document.createElement("button");
-      closeBtn.type = "button";
-      closeBtn.className = "guide-coachmark-close";
-      closeBtn.textContent = isSeq ? (isLast ? t("shell.guide.done", "완료") : t("shell.guide.next", "다음 →")) : t("shell.guide.ok", "확인");
-      closeBtn.onclick = () => { finish("next"); hideGuideOverlay(); };
-      actions.append(closeBtn);
-      card.append(msgEl, actions);
-      root.append(card);
-
-      let disposed = false;
-      let rafId = 0;
-
-      const positionAll = () => {
-        if (disposed) return;
-        if (!target.isConnected) {
-          finish("next");
-          hideGuideOverlay();
-          return;
-        }
-        const r = target.getBoundingClientRect();
-        if (r.width <= 0 || r.height <= 0) {
-          finish("next");
-          hideGuideOverlay();
-          return;
-        }
-        const pad = 6;
-        const vw = window.innerWidth;
-        const vh = window.innerHeight;
-        const visLeft = Math.max(4, r.left - pad);
-        const visTop = Math.max(4, r.top - pad);
-        const visRight = Math.min(vw - 4, r.right + pad);
-        const visBottom = Math.min(vh - 4, r.bottom + pad);
-        const leftHole = Math.min(vw - 28, visLeft);
-        const topHole = Math.min(vh - 28, visTop);
-        const holeW = Math.max(24, visRight - leftHole);
-        const holeH = Math.max(24, visBottom - topHole);
-        hole.style.left = `${leftHole}px`;
-        hole.style.top = `${topHole}px`;
-        hole.style.width = `${holeW}px`;
-        hole.style.height = `${holeH}px`;
-
-        const margin = 12;
-        const gap = 12;
-        const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), Math.max(lo, hi));
-        const maxCardW = opts.overview ? 400 : 340;
-        const cardW = Math.min(maxCardW, vw - margin * 2);
-        card.style.width = `${cardW}px`;
-        card.style.maxHeight = `${Math.max(180, vh - margin * 2)}px`;
-        card.style.transform = "none";
-        const cardH = Math.min(card.offsetHeight || 180, vh - margin * 2);
-
-        const spansViewport = Boolean(opts.overview) || (r.width > vw * 0.65 && r.height > vh * 0.55);
-        const fitsBottom = !spansViewport && r.bottom + gap + cardH <= vh - margin;
-        const fitsTop = !spansViewport && r.top - gap - cardH >= margin;
-        const fitsRight = !spansViewport && r.right + gap + cardW <= vw - margin;
-        const fitsLeft = !spansViewport && r.left - gap - cardW >= margin;
-
-        let cardLeft = clamp(r.left, margin, vw - cardW - margin);
-        let cardTop;
-        if (spansViewport) {
-          // Full-section overview or tall container: pin safely inside the visible viewport
-          // (centered top-safe on mobile, top-right inside target on desktop).
-          cardLeft = vw <= 640
-            ? clamp((vw - cardW) / 2, margin, vw - cardW - margin)
-            : clamp(Math.min(r.right, vw) - cardW - gap, margin, vw - cardW - margin);
-          cardTop = clamp(Math.max(r.top, margin) + gap, margin, vh - cardH - margin);
-        } else if (opts.position === "top" && fitsTop) {
-          cardTop = r.top - gap - cardH;
-        } else if (opts.position === "bottom" && fitsBottom) {
-          cardTop = r.bottom + gap;
-        } else if (opts.position !== "top" && fitsBottom) {
-          cardTop = r.bottom + gap;
-        } else if (opts.position !== "bottom" && fitsTop) {
-          cardTop = r.top - gap - cardH;
-        } else if (fitsRight) {
-          cardLeft = r.right + gap;
-          cardTop = clamp(Math.max(r.top, margin), margin, vh - cardH - margin);
-        } else if (fitsLeft) {
-          cardLeft = r.left - gap - cardW;
-          cardTop = clamp(Math.max(r.top, margin), margin, vh - cardH - margin);
-        } else {
-          cardLeft = clamp(Math.min(r.right, vw) - cardW - gap, margin, vw - cardW - margin);
-          cardTop = clamp(Math.max(r.top, 0) + gap, margin, vh - cardH - margin);
-        }
-        card.style.left = `${Math.round(clamp(cardLeft, margin, vw - cardW - margin))}px`;
-        card.style.top = `${Math.round(clamp(cardTop, margin, vh - cardH - margin))}px`;
-      };
-
-      const onKey = e => {
-        if (e.key === "Escape") { finish("cancel"); hideGuideOverlay(); }
-        else if (e.key === "Enter" && isSeq) { e.preventDefault(); finish("next"); hideGuideOverlay(); }
-      };
-      const onOutside = e => { if (e.target === root) { finish("cancel"); hideGuideOverlay(); } };
-      document.body.append(root);
-      positionAll();
-
-      // Track layout settling for 1.5s after route transition or scroll
-      const settleUntil = Date.now() + 1500;
-      const tick = () => {
-        if (disposed) return;
-        positionAll();
-        if (Date.now() < settleUntil) {
-          rafId = requestAnimationFrame(tick);
-        }
-      };
-      rafId = requestAnimationFrame(tick);
-
-      const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(positionAll) : null;
-      if (ro) ro.observe(target);
-      const moRoot = $("nerv-view") || document.body;
-      const mo = typeof MutationObserver !== "undefined" ? new MutationObserver(positionAll) : null;
-      if (mo) mo.observe(moRoot, {childList: true, subtree: true, attributes: true, attributeFilter: ["hidden", "style", "class"]});
-      window.addEventListener("resize", positionAll);
-      window.addEventListener("scroll", positionAll, true);
-      document.addEventListener("keydown", onKey);
-      root.addEventListener("click", onOutside);
-
-      activeGuideCleanup = () => {
-        disposed = true;
-        if (rafId) cancelAnimationFrame(rafId);
-        if (ro) ro.disconnect();
-        if (mo) mo.disconnect();
-        window.removeEventListener("resize", positionAll);
-        window.removeEventListener("scroll", positionAll, true);
-        document.removeEventListener("keydown", onKey);
-        root.remove();
-        finish("cancel");
-      };
-    });
-  }
-
-  async function waitForGuideTarget(selector, targetId, timeoutMs = 5000) {
-    const start = Date.now();
-    while (Date.now() - start < timeoutMs) {
-      if (!navInFlight) {
-        const el = resolveGuideTarget(selector, targetId);
-        if (el) return el;
-      }
-      await new Promise(r => setTimeout(r, 100));
-    }
-    return resolveGuideTarget(selector, targetId);
-  }
-
-  function isSensitiveFillTarget(el, selector = "") {
-    const pattern = /password|passwd|secret|credential|api-key|apikey|private-key|private_key/i;
-    if (pattern.test(selector)) return true;
-    if (!el) return false;
-    const typeAttr = String(el.type || el.getAttribute?.("type") || "").toLowerCase();
-    if (typeAttr === "password") return true;
-    const idName = `${el.id || ""} ${el.name || ""} ${el.getAttribute?.("autocomplete") || ""}`;
-    return pattern.test(idName);
-  }
-
-  async function prepareFillContext(selector) {
-    if (!selector) return;
-    // Automatically prepare provisioning wizard step & auto-select fork module when filling #prov-* fields
-    if (/^#prov-/.test(selector)) {
-      if (!$("nerv-provision-overlay") && (appPath() === "/workspaces/new" || appPath() === "/setup")) {
-        if (typeof syncProvisionRoute === "function") syncProvisionRoute(appPath());
-        await new Promise(r => setTimeout(r, 80));
-      }
-      if (window.__nervProvisionBridge && typeof window.__nervProvisionBridge.prepareForSelector === "function") {
-        window.__nervProvisionBridge.prepareForSelector(selector);
-        await new Promise(r => requestAnimationFrame(() => setTimeout(r, 40)));
-      }
-    }
-    // Automatically navigate to the dedicated stage/release form route when filling #proj-* or #new-rel-* fields
-    if (/^#proj-/.test(selector) && appPath().startsWith("/releases") && !$("proj-form")) {
-      await Promise.race([Promise.resolve(go("/releases/stages/new")).catch(() => {}), new Promise(r => setTimeout(r, 5000))]);
-      await new Promise(r => setTimeout(r, 120));
-    }
-    if (/^#new-rel-/.test(selector) && appPath().startsWith("/releases") && !$("submit-new-release")) {
-      await Promise.race([Promise.resolve(go("/releases/new")).catch(() => {}), new Promise(r => setTimeout(r, 5000))]);
-      await new Promise(r => setTimeout(r, 120));
-    }
-    // Automatically navigate to /seats and open seat-switch-box when filling a specific seat card
-    const seatCardMatch = selector.match(/\[data-seat-card=["']?([^"'\]]+)["']?\]/);
-    if (seatCardMatch) {
-      if (!appPath().startsWith("/companions") && !appPath().startsWith("/seats")) {
-        await Promise.race([Promise.resolve(go("/companions")).catch(() => {}), new Promise(r => setTimeout(r, 5000))]);
-        await new Promise(r => setTimeout(r, 120));
-      }
-      const cardStart = Date.now();
-      while (Date.now() - cardStart < 2500) {
-        const card = document.querySelector(`[data-seat-card="${seatCardMatch[1]}"]`);
-        if (card) {
-          const editBox = card.querySelector("details.seat-switch-box");
-          if (editBox && !editBox.open) editBox.open = true;
-          break;
-        }
-        await new Promise(r => setTimeout(r, 80));
-      }
-    }
-    // Wait for async workspace/user chip sets and workspace-role selects on /settings to finish hydrating before filling
-    if (/^#(workspace-|seat-owners|user-workspaces)/.test(selector) && appPath() === "/settings") {
-      const start = Date.now();
-      while (Date.now() - start < 2500) {
-        const seatsBox = $("workspace-seats");
-        const reposBox = $("workspace-repos");
-        const userWsBox = $("user-workspaces");
-        const ready =
-          (seatsBox && seatsBox.querySelector("md-filter-chip, .panel-sub")) ||
-          (reposBox && reposBox.querySelector("md-filter-chip, .panel-sub")) ||
-          (userWsBox && userWsBox.querySelector("md-outlined-select[data-workspace], select[data-workspace]"));
-        if (ready) break;
-        await new Promise(r => setTimeout(r, 100));
-      }
-    }
-  }
-
-  function fillFieldPriority(selector) {
-    const s = String(selector || "").toLowerCase();
-    if (/archetype|provider|delegate|seat-switch-delegate|judge-delegate|new-seat-route|user-role|project|proj-repo|new-rel-project|add-int-provider|user-type|rel-case-chips/.test(s)) return 0;
-    if (/capabilities|proj-upstream-targets|workspace-repos|workspace-seats|workspace-connectors|seat-owners|user-workspaces/.test(s)) return 2;
-    if (/zone|scope|env|strategy|workspace/.test(s)) return 1;
-    if (/seat-model-select|model-select|route/.test(s)) return 3;
-    if (/seat-custom-model-input|-model$/.test(s)) return 4;
-    return 2;
-  }
-
-  function openAncestorDetails(el) {
-    activateAncestorTabPanel(el);
-    let cur = el ? el.parentElement : null;
-    while (cur) {
-      if (String(cur.tagName || "").toUpperCase() === "DETAILS" && !cur.open) {
-        cur.open = true;
-      }
-      cur = cur.parentElement;
-    }
-  }
-
-  function matchSelectOption(opts, rawVal, getVal, getLabel) {
-    const val = String(rawVal ?? "").trim();
-    const low = val.toLowerCase();
-    return (
-      opts.find(o => String(getVal(o) ?? "") === val) ||
-      opts.find(o => String(getVal(o) ?? "").toLowerCase() === low) ||
-      opts.find(o => String(getLabel(o) ?? "").trim() === val) ||
-      opts.find(o => String(getLabel(o) ?? "").trim().toLowerCase() === low) ||
-      (low ? opts.find(o => String(getLabel(o) ?? "").toLowerCase().includes(low)) : null) ||
-      null
-    );
-  }
-
-  function isChipSelected(chip) {
-    const tag = String(chip?.tagName || "").toUpperCase();
-    if (tag === "MD-FILTER-CHIP") return Boolean(chip.selected || chip.hasAttribute("selected"));
-    return chip.classList.contains("is-selected") || chip.classList.contains("selected") || chip.getAttribute("aria-pressed") === "true";
-  }
-
-  function chipMatchesToken(chip, tokenLow) {
-    const candidates = [
-      chip.getAttribute("data-capability"),
-      chip.getAttribute("data-case-id"),
-      chip.getAttribute("data-value"),
-      chip.getAttribute("value"),
-      chip.getAttribute("label"),
-      chip.textContent
-    ].filter(Boolean).map(v => String(v).trim().toLowerCase());
-    return candidates.some(c => c === tokenLow || (tokenLow.length >= 2 && c.includes(tokenLow)));
-  }
-
-  function applyGuideFillValue(el, rawValue, selector = "") {
-    if (!el || isSensitiveFillTarget(el, selector)) return {ok: false, reason: "sensitive"};
-    const tag = String(el.tagName || "").toUpperCase();
-    const val = rawValue == null ? "" : String(rawValue);
-    const truthy = rawValue === true || /^(true|1|yes|on)$/i.test(val.trim());
-    let mayRerender = false;
-
-    if (el.hasAttribute("data-guide-json")) {
-      el.setAttribute("data-guide-value", val);
-      el.dispatchEvent(new CustomEvent("nerv-guide-fill", {bubbles: true, detail: {value: val}}));
-      mayRerender = true;
-    } else if (tag === "MD-OUTLINED-SELECT" || tag === "MD-FILLED-SELECT") {
-      const opts = Array.from(el.querySelectorAll("md-select-option"));
-      const matched = matchSelectOption(
-        opts,
-        val,
-        o => o.value ?? o.getAttribute("value") ?? "",
-        o => o.textContent || o.getAttribute("headline") || ""
-      );
-      const nextVal = matched ? (matched.value ?? matched.getAttribute("value") ?? val) : val;
-      const idx = matched ? opts.indexOf(matched) : -1;
-      for (const o of opts) {
-        const oVal = o.value ?? o.getAttribute("value") ?? "";
-        const isSel = oVal === nextVal;
-        o.selected = isSel;
-        if (isSel) o.setAttribute("selected", "");
-        else o.removeAttribute("selected");
-      }
-      if (idx >= 0 && typeof el.selectIndex === "function") {
-        try { el.selectIndex(idx); } catch { /* ignore */ }
-      }
-      el.value = nextVal;
-      el.dispatchEvent(new Event("input", {bubbles: true, composed: true}));
-      el.dispatchEvent(new Event("change", {bubbles: true, composed: true}));
-      mayRerender = true;
-    } else if (tag === "MD-OUTLINED-TEXT-FIELD" || tag === "MD-FILLED-TEXT-FIELD") {
-      el.value = val;
-      el.setAttribute("value", val);
-      el.dispatchEvent(new Event("input", {bubbles: true, composed: true}));
-      el.dispatchEvent(new Event("change", {bubbles: true, composed: true}));
-      requestAnimationFrame(() => {
-        if (el.isConnected && el.value !== val) {
-          el.value = val;
-          el.setAttribute("value", val);
-          el.dispatchEvent(new Event("input", {bubbles: true, composed: true}));
-          el.dispatchEvent(new Event("change", {bubbles: true, composed: true}));
-        }
-      });
-    } else if (tag === "MD-FILTER-CHIP") {
-      const cur = isChipSelected(el);
-      if (cur !== truthy) {
-        el.click();
-        // Fallback if click did not toggle selected property synchronously
-        if (isChipSelected(el) !== truthy) {
-          el.selected = truthy;
-          if (truthy) el.setAttribute("selected", "");
-          else el.removeAttribute("selected");
-          el.dispatchEvent(new Event("change", {bubbles: true, composed: true}));
-        }
-      }
-      mayRerender = true;
-    } else if (tag === "MD-CHECKBOX") {
-      el.checked = truthy;
-      el.dispatchEvent(new Event("input", {bubbles: true, composed: true}));
-      el.dispatchEvent(new Event("change", {bubbles: true, composed: true}));
-    } else if (tag === "MD-SWITCH") {
-      el.selected = truthy;
-      el.dispatchEvent(new Event("input", {bubbles: true, composed: true}));
-      el.dispatchEvent(new Event("change", {bubbles: true, composed: true}));
-    } else if (tag === "SELECT") {
-      const opts = Array.from(el.options || []);
-      const matched = matchSelectOption(opts, val, o => o.value, o => o.textContent || "");
-      el.value = matched ? matched.value : val;
-      el.dispatchEvent(new Event("input", {bubbles: true}));
-      el.dispatchEvent(new Event("change", {bubbles: true}));
-      mayRerender = true;
-    } else if (tag === "INPUT") {
-      const t = String(el.type || "text").toLowerCase();
-      if (t === "checkbox" || t === "radio") {
-        el.checked = truthy;
-      } else {
-        el.value = val;
-      }
-      el.dispatchEvent(new Event("input", {bubbles: true}));
-      el.dispatchEvent(new Event("change", {bubbles: true}));
-    } else if (tag === "TEXTAREA") {
-      el.value = val;
-      el.dispatchEvent(new Event("input", {bubbles: true}));
-      el.dispatchEvent(new Event("change", {bubbles: true}));
-    } else if (tag === "BUTTON" && (el.hasAttribute("data-case-id") || el.classList.contains("rel-case-chip") || el.hasAttribute("aria-pressed"))) {
-      const cur = isChipSelected(el);
-      if (cur !== truthy) {
-        el.click();
-      }
-      mayRerender = true;
-    } else if (el.isContentEditable) {
-      el.textContent = val;
-      el.dispatchEvent(new Event("input", {bubbles: true}));
-    } else {
-      // Chip container / multi-select fieldset (#new-seat-capabilities, #workspace-repos, #workspace-seats, .rel-case-chips, etc.)
-      const chips = Array.from(el.querySelectorAll("md-filter-chip, button[data-case-id], button.rel-case-chip"));
-      if (chips.length === 0) return {ok: false, reason: "unsupported"};
-      const wanted = val.split(",").map(s => s.trim().toLowerCase()).filter(Boolean);
-      let touched = 0;
-      for (const chip of chips) {
-        const shouldSelect = wanted.some(tok => chipMatchesToken(chip, tok));
-        if (isChipSelected(chip) !== shouldSelect) {
-          chip.click();
-          if (String(chip.tagName || "").toUpperCase() === "MD-FILTER-CHIP" && isChipSelected(chip) !== shouldSelect) {
-            chip.selected = shouldSelect;
-            if (shouldSelect) chip.setAttribute("selected", "");
-            else chip.removeAttribute("selected");
-          }
-          touched++;
-        }
-      }
-      mayRerender = touched > 0;
-    }
-
-    el.classList.remove("dock-filled");
-    void el.offsetWidth;
-    el.classList.add("dock-filled");
-    setTimeout(() => el.classList.remove("dock-filled"), 3000);
-    return {ok: true, mayRerender};
-  }
-
-  function isGuideChipContainer(el) {
-    if (!el) return false;
-    const tag = String(el.tagName || "").toUpperCase();
-    if (el.hasAttribute("data-guide-json") ||
-        tag === "MD-OUTLINED-SELECT" || tag === "MD-FILLED-SELECT" ||
-        tag === "MD-OUTLINED-TEXT-FIELD" || tag === "MD-FILLED-TEXT-FIELD" ||
-        tag === "MD-FILTER-CHIP" || tag === "MD-CHECKBOX" || tag === "MD-SWITCH" ||
-        tag === "SELECT" || tag === "INPUT" || tag === "TEXTAREA" ||
-        (tag === "BUTTON" && (el.hasAttribute("data-case-id") || el.classList.contains("rel-case-chip") || el.hasAttribute("aria-pressed"))) ||
-        el.isContentEditable) {
-      return false;
-    }
-    return el.querySelectorAll("md-filter-chip, button[data-case-id], button.rel-case-chip").length > 0;
-  }
-
-  function chipIdentityKey(chip, fallbackIdx) {
-    return (
-      chip.getAttribute("data-case-id") ||
-      chip.getAttribute("data-capability") ||
-      chip.getAttribute("data-value") ||
-      chip.getAttribute("value") ||
-      chip.getAttribute("label") ||
-      String(chip.textContent || "").trim() ||
-      `idx:${fallbackIdx}`
-    ).toLowerCase();
-  }
-
-  async function applyGuideChipContainer(selector, rawValue) {
-    const val = rawValue == null ? "" : String(rawValue);
-    const wanted = val.split(",").map(s => s.trim().toLowerCase()).filter(Boolean);
-    const initialContainer = resolveGuideTarget(selector, "");
-    if (!initialContainer) return {ok: false, reason: "missing"};
-    const initialChips = Array.from(initialContainer.querySelectorAll("md-filter-chip, button[data-case-id], button.rel-case-chip"));
-    if (initialChips.length === 0) return {ok: false, reason: "unsupported"};
-
-    const chipKeys = initialChips.map((c, idx) => chipIdentityKey(c, idx));
-    let touched = 0;
-    for (let ci = 0; ci < chipKeys.length; ci++) {
-      const container = await waitForGuideTarget(selector, "", 1500);
-      if (!container) break;
-      const liveChips = Array.from(container.querySelectorAll("md-filter-chip, button[data-case-id], button.rel-case-chip"));
-      const chip = liveChips.find((c, idx) => chipIdentityKey(c, idx) === chipKeys[ci]) || liveChips[ci];
-      if (!chip || chip.disabled || chip.hasAttribute("disabled")) continue;
-      const shouldSelect = wanted.some(tok => chipMatchesToken(chip, tok));
-      if (isChipSelected(chip) !== shouldSelect) {
-        chip.click();
-        if (chip.isConnected && String(chip.tagName || "").toUpperCase() === "MD-FILTER-CHIP" && isChipSelected(chip) !== shouldSelect) {
-          chip.selected = shouldSelect;
-          if (shouldSelect) chip.setAttribute("selected", "");
-          else chip.removeAttribute("selected");
-        }
-        touched++;
-        if (!container.isConnected || !chip.isConnected) {
-          await new Promise(r => setTimeout(r, 90));
-        }
-      }
-    }
-    const finalContainer = resolveGuideTarget(selector, "");
-    if (finalContainer) {
-      finalContainer.classList.remove("dock-filled");
-      void finalContainer.offsetWidth;
-      finalContainer.classList.add("dock-filled");
-      setTimeout(() => finalContainer.classList.remove("dock-filled"), 3000);
-    }
-    return {ok: true, mayRerender: touched > 0, el: finalContainer || initialContainer};
-  }
-
-  function normalizeGuideSelector(raw) {
-    let s = String(raw || "").trim();
-    while (s.length >= 2 && ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'")))) {
-      s = s.slice(1, -1).trim();
-    }
-    return s;
-  }
-
-  function normalizeGuideNavPath(raw) {
-    const s = String(raw || "").trim().split(/[?#]/)[0];
-    if (s.length > 1 && s.endsWith("/")) return s.slice(0, -1);
-    return s;
-  }
-
-  function recordDockGuideKey(key) {
-    if (!key) return;
-    executedDockGuideKeys.add(key);
-    if (executedDockGuideKeys.size > 400) {
-      const oldest = executedDockGuideKeys.values().next().value;
-      if (oldest) executedDockGuideKeys.delete(oldest);
-    }
-  }
-
-  function getExecutedDockGuideCount(keys) {
-    let maxCount = 0;
-    for (const k of keys) {
-      if (!k) continue;
-      const n = executedDockGuideCounts.get(k) || 0;
-      if (n > maxCount) maxCount = n;
-    }
-    return maxCount;
-  }
-
-  function setExecutedDockGuideCount(keys, count) {
-    for (const k of keys) {
-      if (!k) continue;
-      const prev = executedDockGuideCounts.get(k) || 0;
-      if (count > prev) {
-        executedDockGuideCounts.set(k, count);
-        if (executedDockGuideCounts.size > 400) {
-          const oldest = executedDockGuideCounts.keys().next().value;
-          if (oldest) executedDockGuideCounts.delete(oldest);
-        }
-      }
-    }
-  }
-
-  const DOCK_GUIDE_STALE_TTL_MS = 60 * 1000;
-  const DOCK_GUIDE_CLAIM_TTL_MS = 120 * 1000;
-
-  function isDockGuideTabVisible() {
-    if (typeof document === "undefined") return true;
-    return !document.hidden && document.visibilityState !== "hidden";
-  }
-
-  function isDockGuideEventStale(ev) {
-    const rawTs = ev && (ev.ts || ev.created_at);
-    if (!rawTs) return false;
-    const parsed = Date.parse(rawTs);
-    return Number.isFinite(parsed) && (Date.now() - parsed) > DOCK_GUIDE_STALE_TTL_MS;
-  }
-
-  function claimDockGuideAnchor(anchor) {
-    const clean = String(anchor || "").trim();
-    if (!clean) return true;
-    const myTab = typeof dockTabId !== "undefined" ? dockTabId : "single";
-    const storageKey = "nerv.ui_guide.claim." + clean;
-    if (typeof localStorage !== "undefined") {
-      try {
-        const raw = localStorage.getItem(storageKey);
-        if (raw) {
-          const prev = JSON.parse(raw);
-          if (prev && prev.tabId && prev.tabId !== myTab && (Date.now() - Number(prev.ts || 0)) < DOCK_GUIDE_CLAIM_TTL_MS) {
-            return false;
-          }
-        }
-        localStorage.setItem(storageKey, JSON.stringify({tabId: myTab, ts: Date.now()}));
-      } catch (_) {}
-    }
-    if (typeof dockGuideChannel !== "undefined" && dockGuideChannel) {
-      try { dockGuideChannel.postMessage({type: "guide_claim", tabId: myTab, key: clean}); } catch (_) {}
-    }
-    if (typeof dockActiveGuideKey !== "undefined") dockActiveGuideKey = clean;
-    return true;
-  }
-
-  function receiveDockUIGuide(ev) {
-    if (!ev || !Array.isArray(ev.commands) || ev.commands.length === 0) return false;
-    if (String(ev.workspace_id || "") !== String(workspaceID || "")) return false;
-    const seatId = String(ev.seat_id || "").trim();
-    if (!seatId || seatId !== dockSeatId) return false;
-    const interactiveCmds = ev.commands.filter(c => c && c.type && c.type !== "diagram");
-    if (interactiveCmds.length === 0) return false;
-    const reqId = String(ev.request_id || "").trim();
-    const inqId = String(ev.inquiry_id || "").trim();
-    const seq = Number(ev.guide_seq) || 0;
-    const thread = getDockMessages(seatId);
-    const pendingMsg = thread.find(m => m && m.role === "assistant" && m.pending && (
-      (reqId && m.requestId === reqId) ||
-      (inqId && (m.inquiryId === inqId || m.liveRunId === inqId))
-    )) || thread.find(m => {
-      if (!m || m.role !== "assistant" || !m.pending) return false;
-      const sess = String(ev.session_id || "").trim();
-      if (!sess) return true;
-      return sess === dockPrivateSession || sess === dockSessionBySeat[seatId];
-    });
-    if (!pendingMsg) return false;
-    const keys = [reqId, inqId, String(pendingMsg.requestId || "").trim(), String(pendingMsg.inquiryId || "").trim()].filter(Boolean);
-    const batchAnchor = inqId || reqId || String(pendingMsg.requestId || "").trim();
-    const batchKey = (seq > 0 && batchAnchor) ? `${batchAnchor}#seq:${seq}` : "";
-    if (batchKey && executedDockGuideKeys.has(batchKey)) return false;
-    if (batchKey) recordDockGuideKey(batchKey);
-    const nextCount = getExecutedDockGuideCount(keys) + interactiveCmds.length;
-    setExecutedDockGuideCount(keys, nextCount);
-    // Do not queue guides in hidden/background tabs or replay stale events after tab restore.
-    if (!isDockGuideTabVisible() || isDockGuideEventStale(ev)) {
-      if (batchAnchor) recordDockGuideKey(batchAnchor);
-      return false;
-    }
-    if (!claimDockGuideAnchor(batchAnchor)) {
-      if (batchAnchor) recordDockGuideKey(batchAnchor);
-      return false;
-    }
-    const prevAnchor = typeof dockLastGuideAnchor !== "undefined" ? dockLastGuideAnchor : "";
-    const sameTurnBatch = Boolean(batchAnchor && prevAnchor && batchAnchor === prevAnchor);
-    if (typeof dockLastGuideAnchor !== "undefined") dockLastGuideAnchor = batchAnchor;
-    if (!sameTurnBatch) {
-      if (typeof dockGuideSeq !== "undefined") dockGuideSeq++;
-      if (typeof hideGuideOverlay === "function") hideGuideOverlay();
-    }
-    const scheduledSeq = typeof dockGuideSeq !== "undefined" ? dockGuideSeq : 0;
-    dockGuideLiveChain = dockGuideLiveChain
-      .then(() => {
-        if (scheduledSeq && typeof dockGuideSeq !== "undefined" && scheduledSeq !== dockGuideSeq) return;
-        return executeDockUICommands(interactiveCmds);
-      })
-      .catch(() => {});
-    return true;
-  }
-
-  function maybeExecuteDockUICommands(msg, requestPath = "") {
-    if (!msg || !Array.isArray(msg.uiCommands) || msg.uiCommands.length === 0) return false;
-    const interactiveCmds = msg.uiCommands.filter(c => c && c.type && c.type !== "diagram");
-    if (interactiveCmds.length === 0) return false;
-    const keys = [String(msg.inquiryId || "").trim(), String(msg.requestId || "").trim()].filter(Boolean);
-    if (keys.some(k => executedDockGuideKeys.has(k))) return false;
-    const alreadyExecuted = getExecutedDockGuideCount(keys);
-    const remaining = alreadyExecuted > 0 ? interactiveCmds.slice(alreadyExecuted) : interactiveCmds;
-    for (const k of keys) recordDockGuideKey(k);
-    setExecutedDockGuideCount(keys, interactiveCmds.length);
-    if (remaining.length === 0) return false;
-    if (!isDockGuideTabVisible()) return false;
-    const anchor = keys[0] || "";
-    if (!claimDockGuideAnchor(anchor)) return false;
-    const hasExplicitNav = remaining.some(c => c && c.type === "navigate" && c.path && String(c.path).startsWith("/"));
-    if (!hasExplicitNav && requestPath && normalizeGuideNavPath(appPath()) !== normalizeGuideNavPath(requestPath)) {
-      return false;
-    }
-    const prevAnchor = typeof dockLastGuideAnchor !== "undefined" ? dockLastGuideAnchor : "";
-    const sameTurnBatch = Boolean(anchor && prevAnchor && anchor === prevAnchor);
-    if (typeof dockLastGuideAnchor !== "undefined") dockLastGuideAnchor = anchor;
-    if (!sameTurnBatch) {
-      if (typeof dockGuideSeq !== "undefined") dockGuideSeq++;
-      if (typeof hideGuideOverlay === "function") hideGuideOverlay();
-    }
-    const scheduledSeq = typeof dockGuideSeq !== "undefined" ? dockGuideSeq : 0;
-    dockGuideLiveChain = dockGuideLiveChain
-      .then(() => {
-        if (scheduledSeq && typeof dockGuideSeq !== "undefined" && scheduledSeq !== dockGuideSeq) return;
-        return executeDockUICommands(remaining);
-      })
-      .catch(() => {});
-    return true;
-  }
-
-  async function executeDockUICommands(commands) {
-    if (!Array.isArray(commands) || commands.length === 0) return;
-    const mySeq = ++dockGuideSeq;
-    hideGuideOverlay();
-    dockGuideExecuting = true;
-    let totalFilled = 0;
-    let totalMissed = 0;
-    let hasFollowupFeedback = false;
-    const attentionTotal = commands.filter(c => c && c.type === "attention" && (c.style || "coachmark") !== "pulse").length;
-    const hasVisualGuideCmd = commands.some(c => c && (c.type === "fill" || c.type === "attention" || c.type === "highlight" || c.type === "scroll"));
-    const hasFillCmd = commands.some(c => c && c.type === "fill");
-    let dockAutoCollapsed = false;
-    let attentionIdx = 0;
-    try {
-    if (hasVisualGuideCmd) {
-      dockAutoCollapsed = await collapseOverlayDockForGuide();
-      if (mySeq !== dockGuideSeq) return;
-    }
-    for (let i = 0; i < commands.length; i++) {
-      if (mySeq !== dockGuideSeq) return;
-      const cmd = commands[i];
-      if (!cmd || !cmd.type) continue;
-      if (cmd.type === "navigate" && cmd.path && cmd.path.startsWith("/")) {
-        if (normalizeGuideNavPath(cmd.path) !== normalizeGuideNavPath(appPath())) {
-          const navPromise = Promise.resolve(go(cmd.path)).catch(() => {});
-          await Promise.race([navPromise, new Promise(r => setTimeout(r, 8000))]);
-          const waitStart = Date.now();
-          while (navInFlight && Date.now() - waitStart < 5000) {
-            await new Promise(r => setTimeout(r, 80));
-          }
-          await new Promise(r => requestAnimationFrame(() => setTimeout(r, 120)));
-        }
-      } else if (cmd.type === "fill") {
-        const entries = (cmd.fields && typeof cmd.fields === "object" && Object.keys(cmd.fields).length > 0)
-          ? Object.entries(cmd.fields)
-              .map(([k, v]) => [normalizeGuideSelector(k), v])
-              .filter(([k]) => Boolean(k))
-              .sort((a, b) => fillFieldPriority(a[0]) - fillFieldPriority(b[0]))
-          : (cmd.selector ? [[normalizeGuideSelector(cmd.selector), cmd.value ?? ""]] : []);
-        let lastFilledEl = null;
-        let sawRerender = false;
-        const appliedScalarEntries = [];
-        for (const [sel, val] of entries) {
-          await prepareFillContext(sel);
-          const el = await waitForGuideTarget(sel, "");
-          if (!el) {
-            totalMissed++;
-            continue;
-          }
-          openAncestorDetails(el);
-          const chipContainer = isGuideChipContainer(el);
-          const res = chipContainer
-            ? await applyGuideChipContainer(sel, val)
-            : applyGuideFillValue(el, val, sel);
-          if (res.ok) {
-            totalFilled++;
-            dockFilledPath = appPath();
-            lastFilledEl = res.el || el;
-            if (/^#prov-/.test(sel) && window.__nervProvisionBridge && typeof window.__nervProvisionBridge.afterFill === "function") {
-              window.__nervProvisionBridge.afterFill();
-            }
-            if (!chipContainer && !el.hasAttribute("data-guide-json") && val != null && String(val) !== "") {
-              appliedScalarEntries.push([sel, val]);
-            }
-            if (res.mayRerender) {
-              sawRerender = true;
-              await new Promise(r => requestAnimationFrame(() => setTimeout(r, 140)));
-            }
-          } else {
-            totalMissed++;
-          }
-        }
-        if (sawRerender && appliedScalarEntries.length > 0 && mySeq === dockGuideSeq) {
-          await new Promise(r => requestAnimationFrame(() => setTimeout(r, 80)));
-          if (mySeq !== dockGuideSeq) return;
-          for (const [sel, val] of appliedScalarEntries) {
-            const curEl = resolveGuideTarget(sel, "");
-            if (!curEl) continue;
-            const curTag = String(curEl.tagName || "").toUpperCase();
-            if (curTag === "MD-OUTLINED-TEXT-FIELD" || curTag === "MD-FILLED-TEXT-FIELD" ||
-                curTag === "INPUT" || curTag === "TEXTAREA") {
-              const curVal = String(curEl.value ?? "");
-              if (curVal !== String(val)) {
-                applyGuideFillValue(curEl, val, sel);
-              }
-            }
-          }
-        }
-        if (lastFilledEl && lastFilledEl.isConnected) {
-          lastFilledEl.scrollIntoView({behavior: "auto", block: "center"});
-        }
-        if (cmd.message) {
-          showToast(cmd.message);
-          hasFollowupFeedback = true;
-        }
-      } else if (cmd.type === "scroll") {
-        const el = await waitForGuideTarget(cmd.selector, cmd.target_id);
-        if (el) el.scrollIntoView({behavior: "auto", block: "center"});
-        else showToast("안내 대상 항목이 현재 화면에 없습니다. 상태가 변경되었을 수 있습니다.");
-      } else if (cmd.type === "highlight") {
-        const el = await waitForGuideTarget(cmd.selector, cmd.target_id);
-        if (el) showGuideOverlay(el, {style: "pulse"});
-        else showToast("강조할 항목이 현재 화면에 없습니다. 상태가 변경되었을 수 있습니다.");
-      } else if (cmd.type === "attention") {
-        hasFollowupFeedback = true;
-        const style = cmd.style || "coachmark";
-        if (style !== "pulse") attentionIdx++;
-        const el = await waitForGuideTarget(cmd.selector, cmd.target_id);
-        if (el) {
-          const outcome = await showGuideOverlay(el, {
-            style,
-            message: cmd.message || cmd.description,
-            position: cmd.position,
-            stepIndex: attentionIdx,
-            stepTotal: attentionTotal
-          });
-          if (attentionTotal > 1 && outcome === "cancel") {
-            break;
-          }
-        } else {
-          const fallbackMsg = cmd.message || cmd.description;
-          showToast(fallbackMsg ? `${fallbackMsg} (현재 화면에서 대상 항목을 찾을 수 없습니다)` : "안내 대상 항목이 현재 화면에 없습니다. 상태가 변경되었을 수 있습니다.");
-        }
-      } else if (cmd.type === "notify" && cmd.message) {
-        hasFollowupFeedback = true;
-        showToast(cmd.message);
-      }
-    }
-    if (totalFilled > 0 && !hasFollowupFeedback) {
-      const suffix = totalMissed > 0 ? ` (${totalMissed}개 항목은 현재 화면에서 찾지 못함)` : "";
-      showToast(`입력 항목 ${totalFilled}개를 채웠습니다. 내용을 확인한 뒤 직접 저장해 주세요.${suffix}`);
-    } else if (totalFilled === 0 && totalMissed > 0 && !hasFollowupFeedback) {
-      showToast("입력할 항목을 현재 화면에서 찾지 못했습니다. 화면 상태를 확인해 주세요.");
-    }
-    } finally {
-      if (mySeq === dockGuideSeq) {
-        dockGuideExecuting = false;
-        if (dockAutoCollapsed && !hasFillCmd && totalFilled === 0) {
-          restoreDockAfterGuide();
-        }
-      }
-    }
-  }
-
-  function highlightTargetOnPage(targetId) {
-    const el = resolveGuideTarget("", targetId);
-    if (!el) return;
-    showGuideOverlay(el, {style: "pulse"});
-  }
-
-  // --- Shell-Wide Screen Help (?) Tour (CASE-NERV-343) ---
-  function buildScreenHelpTourSteps(sectionId) {
-    const id = String(sectionId || "cases").trim().toLowerCase();
-    const catalog = {
-      inbox: [
-        {selector: "#nerv-view", overview: true, msgKey: "shell.help.inbox.overview"},
-        {selector: "#zone", msgKey: "shell.help.common.zone"},
-        {selector: "#nerv-view .inbox-list, #nerv-view .flow-panel, #nerv-view section", msgKey: "shell.help.inbox.cards"},
-      ],
-      cases: [
-        {selector: "#nerv-view", overview: true, msgKey: "shell.help.cases.overview"},
-        {selector: "#new-case-title, #nerv-view form, #nerv-view .flow-panel", msgKey: "shell.help.cases.create"},
-        {selector: "#agent-dock", msgKey: "shell.help.common.dock"},
-      ],
-      releases: [
-        {selector: "#nerv-view", overview: true, msgKey: "shell.help.releases.overview"},
-        {selector: "#nerv-view .rel-tabs, #nerv-view .flow-panel, #nerv-view section", msgKey: "shell.help.releases.pipeline"},
-        {selector: "#refresh", msgKey: "shell.help.common.refresh"},
-      ],
-      hub: [
-        {selector: "#nerv-view", overview: true, msgKey: "shell.help.hub.overview"},
-        {selector: "#zone", msgKey: "shell.help.common.zone"},
-        {selector: "#nerv-view .flow-panel, #nerv-view section", msgKey: "shell.help.hub.artifacts"},
-      ],
-      seats: [
-        {selector: "#nerv-view", overview: true, msgKey: "shell.help.seats.overview"},
-        {selector: "#nerv-view .seat-card, #nerv-view .flow-panel, #nerv-view section", msgKey: "shell.help.seats.config"},
-        {selector: "#agent-dock", msgKey: "shell.help.common.dock"},
-      ],
-      agents: [
-        {selector: "#nerv-view", overview: true, msgKey: "shell.help.agents.overview"},
-        {selector: "#stream", msgKey: "shell.help.agents.stream"},
-        {selector: "#nerv-view .flow-panel, #nerv-view section", msgKey: "shell.help.agents.runtimes"},
-      ],
-      cost: [
-        {selector: "#nerv-view", overview: true, msgKey: "shell.help.cost.overview"},
-        {selector: "#nerv-view .flow-panel, #nerv-view section", msgKey: "shell.help.cost.metrics"},
-      ],
-      settings: [
-        {selector: "#nerv-view", overview: true, msgKey: "shell.help.settings.overview"},
-        {selector: "#open-workspace-provision-btn, #workspace-form, #nerv-view .workspace-config-panel", msgKey: "shell.help.settings.workspaces"},
-        {selector: "#nerv-view .flow-panel, #nerv-view section", msgKey: "shell.help.settings.runtime"},
-      ],
-      projects: [
-        {selector: "#nerv-view", overview: true, msgKey: "shell.help.projects.overview"},
-        {selector: "#nerv-view .flow-panel, #nerv-view section", msgKey: "shell.help.projects.stages"},
-      ],
-    };
-    return (catalog[id] || catalog.cases).slice();
-  }
-
-  let screenHelpTourRunning = false;
-  async function runScreenHelpTour() {
-    const provOverlay = $("nerv-provision-overlay");
-    if (provOverlay && provOverlay.isConnected) {
-      $("provision-toggle-all-help")?.click();
-      return;
-    }
-    if (screenHelpTourRunning || typeof showGuideOverlay !== "function") return;
-    const curMenu = typeof menuPath === "function" ? menuPath(appPath()) : null;
-    const steps = buildScreenHelpTourSteps(curMenu?.id || "cases");
-    const resolved = [];
-    for (const item of steps) {
-      const el = document.querySelector(item.selector);
-      if (el && !el.hidden) {
-        resolved.push({el, item});
-      }
-    }
-    if (!resolved.length) return;
-    screenHelpTourRunning = true;
-    try {
-      for (let i = 0; i < resolved.length; i++) {
-        const {el, item} = resolved[i];
-        const outcome = await showGuideOverlay(el, {
-          style: "spotlight",
-          overview: Boolean(item.overview),
-          stepIndex: i + 1,
-          stepTotal: resolved.length,
-          message: t(item.msgKey, item.msgKey),
-        });
-        if (outcome === "cancel") break;
-      }
-    } finally {
-      screenHelpTourRunning = false;
-    }
-  }
-
   let mermaidLoaderPromise = null;
   let mermaidRenderSeq = 0;
 
@@ -11050,6 +10141,933 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       recoverable: false,
       text: msg || t("dock.loadFailed", "에이전트 응답을 불러오지 못했습니다.")
     };
+  }
+
+  function showGuideOverlay(el, opts = {}) {
+    hideGuideOverlay();
+    const target = revealAndCheckVisible(el);
+    if (!target) return Promise.resolve("next");
+    const style = opts.style || "coachmark";
+    const initRect = target.getBoundingClientRect();
+    const scrollBlock = initRect.height > window.innerHeight * 0.7 ? "start" : "center";
+    target.scrollIntoView({behavior: "auto", block: scrollBlock, inline: "nearest"});
+    if (style === "pulse") {
+      target.classList.remove("dock-highlight");
+      void target.offsetWidth;
+      target.classList.add("dock-highlight");
+      setTimeout(() => target.classList.remove("dock-highlight"), 2400);
+      return Promise.resolve("next");
+    }
+
+    return new Promise(resolve => {
+      let settled = false;
+      const finish = outcome => {
+        if (settled) return;
+        settled = true;
+        resolve(outcome);
+      };
+
+      const stepTotal = Number(opts.stepTotal || 1);
+      const stepIndex = Number(opts.stepIndex || 1);
+      const isSeq = stepTotal > 1;
+      const isLast = stepIndex >= stepTotal;
+
+      const root = document.createElement("div");
+      root.className = `guide-overlay-root style-${style}`;
+      root.setAttribute("role", "dialog");
+      root.setAttribute("aria-label", isSeq ? t("shell.guide.ariaStep", "에이전트 화면 안내 ({step}/{total}단계)", {step: stepIndex, total: stepTotal}) : t("shell.guide.aria", "에이전트 화면 안내"));
+
+      const hole = document.createElement("div");
+      hole.className = "guide-spotlight-hole";
+      root.append(hole);
+
+      const card = document.createElement("div");
+      card.className = opts.overview ? "guide-coachmark is-overview" : "guide-coachmark";
+      if (isSeq) {
+        const stepBadge = document.createElement("div");
+        stepBadge.className = "guide-coachmark-step";
+        stepBadge.textContent = t("shell.guide.stepBadge", "단계 {step} / {total}", {step: stepIndex, total: stepTotal});
+        card.append(stepBadge);
+      }
+      const msgEl = document.createElement("div");
+      msgEl.className = "guide-coachmark-msg";
+      msgEl.textContent = opts.message || opts.description || t("shell.guide.defaultMsg", "여기를 확인해 주세요.");
+
+      const actions = document.createElement("div");
+      actions.className = "guide-coachmark-actions";
+      if (isSeq && !isLast) {
+        const skipBtn = document.createElement("button");
+        skipBtn.type = "button";
+        skipBtn.className = "guide-coachmark-skip";
+        skipBtn.textContent = t("shell.guide.skip", "건너뛰기");
+        skipBtn.onclick = () => { finish("cancel"); hideGuideOverlay(); };
+        actions.append(skipBtn);
+      }
+      const closeBtn = document.createElement("button");
+      closeBtn.type = "button";
+      closeBtn.className = "guide-coachmark-close";
+      closeBtn.textContent = isSeq ? (isLast ? t("shell.guide.done", "완료") : t("shell.guide.next", "다음 →")) : t("shell.guide.ok", "확인");
+      closeBtn.onclick = () => { finish("next"); hideGuideOverlay(); };
+      actions.append(closeBtn);
+      card.append(msgEl, actions);
+      root.append(card);
+
+      let disposed = false;
+      let rafId = 0;
+
+      const positionAll = () => {
+        if (disposed) return;
+        if (!target.isConnected) {
+          finish("next");
+          hideGuideOverlay();
+          return;
+        }
+        const r = target.getBoundingClientRect();
+        if (r.width <= 0 || r.height <= 0) {
+          finish("next");
+          hideGuideOverlay();
+          return;
+        }
+        const pad = 6;
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        const visLeft = Math.max(4, r.left - pad);
+        const visTop = Math.max(4, r.top - pad);
+        const visRight = Math.min(vw - 4, r.right + pad);
+        const visBottom = Math.min(vh - 4, r.bottom + pad);
+        const leftHole = Math.min(vw - 28, visLeft);
+        const topHole = Math.min(vh - 28, visTop);
+        const holeW = Math.max(24, visRight - leftHole);
+        const holeH = Math.max(24, visBottom - topHole);
+        hole.style.left = `${leftHole}px`;
+        hole.style.top = `${topHole}px`;
+        hole.style.width = `${holeW}px`;
+        hole.style.height = `${holeH}px`;
+
+        const margin = 12;
+        const gap = 12;
+        const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), Math.max(lo, hi));
+        const maxCardW = opts.overview ? 400 : 340;
+        const cardW = Math.min(maxCardW, vw - margin * 2);
+        card.style.width = `${cardW}px`;
+        card.style.maxHeight = `${Math.max(180, vh - margin * 2)}px`;
+        card.style.transform = "none";
+        const cardH = Math.min(card.offsetHeight || 180, vh - margin * 2);
+
+        const spansViewport = Boolean(opts.overview) || (r.width > vw * 0.65 && r.height > vh * 0.55);
+        const fitsBottom = !spansViewport && r.bottom + gap + cardH <= vh - margin;
+        const fitsTop = !spansViewport && r.top - gap - cardH >= margin;
+        const fitsRight = !spansViewport && r.right + gap + cardW <= vw - margin;
+        const fitsLeft = !spansViewport && r.left - gap - cardW >= margin;
+
+        let cardLeft = clamp(r.left, margin, vw - cardW - margin);
+        let cardTop;
+        if (spansViewport) {
+          // Full-section overview or tall container: pin safely inside the visible viewport
+          // (centered top-safe on mobile, top-right inside target on desktop).
+          cardLeft = vw <= 640
+            ? clamp((vw - cardW) / 2, margin, vw - cardW - margin)
+            : clamp(Math.min(r.right, vw) - cardW - gap, margin, vw - cardW - margin);
+          cardTop = clamp(Math.max(r.top, margin) + gap, margin, vh - cardH - margin);
+        } else if (opts.position === "top" && fitsTop) {
+          cardTop = r.top - gap - cardH;
+        } else if (opts.position === "bottom" && fitsBottom) {
+          cardTop = r.bottom + gap;
+        } else if (opts.position !== "top" && fitsBottom) {
+          cardTop = r.bottom + gap;
+        } else if (opts.position !== "bottom" && fitsTop) {
+          cardTop = r.top - gap - cardH;
+        } else if (fitsRight) {
+          cardLeft = r.right + gap;
+          cardTop = clamp(Math.max(r.top, margin), margin, vh - cardH - margin);
+        } else if (fitsLeft) {
+          cardLeft = r.left - gap - cardW;
+          cardTop = clamp(Math.max(r.top, margin), margin, vh - cardH - margin);
+        } else {
+          cardLeft = clamp(Math.min(r.right, vw) - cardW - gap, margin, vw - cardW - margin);
+          cardTop = clamp(Math.max(r.top, 0) + gap, margin, vh - cardH - margin);
+        }
+        card.style.left = `${Math.round(clamp(cardLeft, margin, vw - cardW - margin))}px`;
+        card.style.top = `${Math.round(clamp(cardTop, margin, vh - cardH - margin))}px`;
+      };
+
+      const onKey = e => {
+        if (e.key === "Escape") { finish("cancel"); hideGuideOverlay(); }
+        else if (e.key === "Enter" && isSeq) { e.preventDefault(); finish("next"); hideGuideOverlay(); }
+      };
+      const onOutside = e => { if (e.target === root) { finish("cancel"); hideGuideOverlay(); } };
+      document.body.append(root);
+      positionAll();
+
+      // Track layout settling for 1.5s after route transition or scroll
+      const settleUntil = Date.now() + 1500;
+      const tick = () => {
+        if (disposed) return;
+        positionAll();
+        if (Date.now() < settleUntil) {
+          rafId = requestAnimationFrame(tick);
+        }
+      };
+      rafId = requestAnimationFrame(tick);
+
+      const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(positionAll) : null;
+      if (ro) ro.observe(target);
+      const moRoot = $("nerv-view") || document.body;
+      const mo = typeof MutationObserver !== "undefined" ? new MutationObserver(positionAll) : null;
+      if (mo) mo.observe(moRoot, {childList: true, subtree: true, attributes: true, attributeFilter: ["hidden", "style", "class"]});
+      window.addEventListener("resize", positionAll);
+      window.addEventListener("scroll", positionAll, true);
+      document.addEventListener("keydown", onKey);
+      root.addEventListener("click", onOutside);
+
+      activeGuideCleanup = () => {
+        disposed = true;
+        if (rafId) cancelAnimationFrame(rafId);
+        if (ro) ro.disconnect();
+        if (mo) mo.disconnect();
+        window.removeEventListener("resize", positionAll);
+        window.removeEventListener("scroll", positionAll, true);
+        document.removeEventListener("keydown", onKey);
+        root.remove();
+        finish("cancel");
+      };
+    });
+  }
+
+  async function waitForGuideTarget(selector, targetId, timeoutMs = 5000) {
+    const start = Date.now();
+    while (Date.now() - start < timeoutMs) {
+      if (!navInFlight) {
+        const el = resolveGuideTarget(selector, targetId);
+        if (el) return el;
+      }
+      await new Promise(r => setTimeout(r, 100));
+    }
+    return resolveGuideTarget(selector, targetId);
+  }
+
+  function isSensitiveFillTarget(el, selector = "") {
+    const pattern = /password|passwd|secret|credential|api-key|apikey|private-key|private_key/i;
+    if (pattern.test(selector)) return true;
+    if (!el) return false;
+    const typeAttr = String(el.type || el.getAttribute?.("type") || "").toLowerCase();
+    if (typeAttr === "password") return true;
+    const idName = `${el.id || ""} ${el.name || ""} ${el.getAttribute?.("autocomplete") || ""}`;
+    return pattern.test(idName);
+  }
+
+  async function prepareFillContext(selector) {
+    if (!selector) return;
+    // Automatically prepare provisioning wizard step & auto-select fork module when filling #prov-* fields
+    if (/^#prov-/.test(selector)) {
+      if (!$("nerv-provision-overlay") && (appPath() === "/workspaces/new" || appPath() === "/setup")) {
+        if (typeof syncProvisionRoute === "function") syncProvisionRoute(appPath());
+        await new Promise(r => setTimeout(r, 80));
+      }
+      if (window.__nervProvisionBridge && typeof window.__nervProvisionBridge.prepareForSelector === "function") {
+        window.__nervProvisionBridge.prepareForSelector(selector);
+        await new Promise(r => requestAnimationFrame(() => setTimeout(r, 40)));
+      }
+    }
+    // Automatically navigate to the dedicated stage/release form route when filling #proj-* or #new-rel-* fields
+    if (/^#proj-/.test(selector) && appPath().startsWith("/releases") && !$("proj-form")) {
+      await Promise.race([Promise.resolve(go("/releases/stages/new")).catch(() => {}), new Promise(r => setTimeout(r, 5000))]);
+      await new Promise(r => setTimeout(r, 120));
+    }
+    if (/^#new-rel-/.test(selector) && appPath().startsWith("/releases") && !$("submit-new-release")) {
+      await Promise.race([Promise.resolve(go("/releases/new")).catch(() => {}), new Promise(r => setTimeout(r, 5000))]);
+      await new Promise(r => setTimeout(r, 120));
+    }
+    // Automatically navigate to /seats and open seat-switch-box when filling a specific seat card
+    const seatCardMatch = selector.match(/\[data-seat-card=["']?([^"'\]]+)["']?\]/);
+    if (seatCardMatch) {
+      if (!appPath().startsWith("/companions") && !appPath().startsWith("/seats")) {
+        await Promise.race([Promise.resolve(go("/companions")).catch(() => {}), new Promise(r => setTimeout(r, 5000))]);
+        await new Promise(r => setTimeout(r, 120));
+      }
+      const cardStart = Date.now();
+      while (Date.now() - cardStart < 2500) {
+        const card = document.querySelector(`[data-seat-card="${seatCardMatch[1]}"]`);
+        if (card) {
+          const editBox = card.querySelector("details.seat-switch-box");
+          if (editBox && !editBox.open) editBox.open = true;
+          break;
+        }
+        await new Promise(r => setTimeout(r, 80));
+      }
+    }
+    // Wait for async workspace/user chip sets and workspace-role selects on /settings to finish hydrating before filling
+    if (/^#(workspace-|seat-owners|user-workspaces)/.test(selector) && appPath() === "/settings") {
+      const start = Date.now();
+      while (Date.now() - start < 2500) {
+        const seatsBox = $("workspace-seats");
+        const reposBox = $("workspace-repos");
+        const userWsBox = $("user-workspaces");
+        const ready =
+          (seatsBox && seatsBox.querySelector("md-filter-chip, .panel-sub")) ||
+          (reposBox && reposBox.querySelector("md-filter-chip, .panel-sub")) ||
+          (userWsBox && userWsBox.querySelector("md-outlined-select[data-workspace], select[data-workspace]"));
+        if (ready) break;
+        await new Promise(r => setTimeout(r, 100));
+      }
+    }
+  }
+
+  function fillFieldPriority(selector) {
+    const s = String(selector || "").toLowerCase();
+    if (/archetype|provider|delegate|seat-switch-delegate|judge-delegate|new-seat-route|user-role|project|proj-repo|new-rel-project|add-int-provider|user-type|rel-case-chips/.test(s)) return 0;
+    if (/capabilities|proj-upstream-targets|workspace-repos|workspace-seats|workspace-connectors|seat-owners|user-workspaces/.test(s)) return 2;
+    if (/zone|scope|env|strategy|workspace/.test(s)) return 1;
+    if (/seat-model-select|model-select|route/.test(s)) return 3;
+    if (/seat-custom-model-input|-model$/.test(s)) return 4;
+    return 2;
+  }
+
+  function openAncestorDetails(el) {
+    activateAncestorTabPanel(el);
+    let cur = el ? el.parentElement : null;
+    while (cur) {
+      if (String(cur.tagName || "").toUpperCase() === "DETAILS" && !cur.open) {
+        cur.open = true;
+      }
+      cur = cur.parentElement;
+    }
+  }
+
+  function matchSelectOption(opts, rawVal, getVal, getLabel) {
+    const val = String(rawVal ?? "").trim();
+    const low = val.toLowerCase();
+    return (
+      opts.find(o => String(getVal(o) ?? "") === val) ||
+      opts.find(o => String(getVal(o) ?? "").toLowerCase() === low) ||
+      opts.find(o => String(getLabel(o) ?? "").trim() === val) ||
+      opts.find(o => String(getLabel(o) ?? "").trim().toLowerCase() === low) ||
+      (low ? opts.find(o => String(getLabel(o) ?? "").toLowerCase().includes(low)) : null) ||
+      null
+    );
+  }
+
+  function isChipSelected(chip) {
+    const tag = String(chip?.tagName || "").toUpperCase();
+    if (tag === "MD-FILTER-CHIP") return Boolean(chip.selected || chip.hasAttribute("selected"));
+    return chip.classList.contains("is-selected") || chip.classList.contains("selected") || chip.getAttribute("aria-pressed") === "true";
+  }
+
+  function chipMatchesToken(chip, tokenLow) {
+    const candidates = [
+      chip.getAttribute("data-capability"),
+      chip.getAttribute("data-case-id"),
+      chip.getAttribute("data-value"),
+      chip.getAttribute("value"),
+      chip.getAttribute("label"),
+      chip.textContent
+    ].filter(Boolean).map(v => String(v).trim().toLowerCase());
+    return candidates.some(c => c === tokenLow || (tokenLow.length >= 2 && c.includes(tokenLow)));
+  }
+
+  function applyGuideFillValue(el, rawValue, selector = "") {
+    if (!el || isSensitiveFillTarget(el, selector)) return {ok: false, reason: "sensitive"};
+    const tag = String(el.tagName || "").toUpperCase();
+    const val = rawValue == null ? "" : String(rawValue);
+    const truthy = rawValue === true || /^(true|1|yes|on)$/i.test(val.trim());
+    let mayRerender = false;
+
+    if (el.hasAttribute("data-guide-json")) {
+      el.setAttribute("data-guide-value", val);
+      el.dispatchEvent(new CustomEvent("nerv-guide-fill", {bubbles: true, detail: {value: val}}));
+      mayRerender = true;
+    } else if (tag === "MD-OUTLINED-SELECT" || tag === "MD-FILLED-SELECT") {
+      const opts = Array.from(el.querySelectorAll("md-select-option"));
+      const matched = matchSelectOption(
+        opts,
+        val,
+        o => o.value ?? o.getAttribute("value") ?? "",
+        o => o.textContent || o.getAttribute("headline") || ""
+      );
+      const nextVal = matched ? (matched.value ?? matched.getAttribute("value") ?? val) : val;
+      const idx = matched ? opts.indexOf(matched) : -1;
+      for (const o of opts) {
+        const oVal = o.value ?? o.getAttribute("value") ?? "";
+        const isSel = oVal === nextVal;
+        o.selected = isSel;
+        if (isSel) o.setAttribute("selected", "");
+        else o.removeAttribute("selected");
+      }
+      if (idx >= 0 && typeof el.selectIndex === "function") {
+        try { el.selectIndex(idx); } catch { /* ignore */ }
+      }
+      el.value = nextVal;
+      el.dispatchEvent(new Event("input", {bubbles: true, composed: true}));
+      el.dispatchEvent(new Event("change", {bubbles: true, composed: true}));
+      mayRerender = true;
+    } else if (tag === "MD-OUTLINED-TEXT-FIELD" || tag === "MD-FILLED-TEXT-FIELD") {
+      el.value = val;
+      el.setAttribute("value", val);
+      el.dispatchEvent(new Event("input", {bubbles: true, composed: true}));
+      el.dispatchEvent(new Event("change", {bubbles: true, composed: true}));
+      requestAnimationFrame(() => {
+        if (el.isConnected && el.value !== val) {
+          el.value = val;
+          el.setAttribute("value", val);
+          el.dispatchEvent(new Event("input", {bubbles: true, composed: true}));
+          el.dispatchEvent(new Event("change", {bubbles: true, composed: true}));
+        }
+      });
+    } else if (tag === "MD-FILTER-CHIP") {
+      const cur = isChipSelected(el);
+      if (cur !== truthy) {
+        el.click();
+        // Fallback if click did not toggle selected property synchronously
+        if (isChipSelected(el) !== truthy) {
+          el.selected = truthy;
+          if (truthy) el.setAttribute("selected", "");
+          else el.removeAttribute("selected");
+          el.dispatchEvent(new Event("change", {bubbles: true, composed: true}));
+        }
+      }
+      mayRerender = true;
+    } else if (tag === "MD-CHECKBOX") {
+      el.checked = truthy;
+      el.dispatchEvent(new Event("input", {bubbles: true, composed: true}));
+      el.dispatchEvent(new Event("change", {bubbles: true, composed: true}));
+    } else if (tag === "MD-SWITCH") {
+      el.selected = truthy;
+      el.dispatchEvent(new Event("input", {bubbles: true, composed: true}));
+      el.dispatchEvent(new Event("change", {bubbles: true, composed: true}));
+    } else if (tag === "SELECT") {
+      const opts = Array.from(el.options || []);
+      const matched = matchSelectOption(opts, val, o => o.value, o => o.textContent || "");
+      el.value = matched ? matched.value : val;
+      el.dispatchEvent(new Event("input", {bubbles: true}));
+      el.dispatchEvent(new Event("change", {bubbles: true}));
+      mayRerender = true;
+    } else if (tag === "INPUT") {
+      const t = String(el.type || "text").toLowerCase();
+      if (t === "checkbox" || t === "radio") {
+        el.checked = truthy;
+      } else {
+        el.value = val;
+      }
+      el.dispatchEvent(new Event("input", {bubbles: true}));
+      el.dispatchEvent(new Event("change", {bubbles: true}));
+    } else if (tag === "TEXTAREA") {
+      el.value = val;
+      el.dispatchEvent(new Event("input", {bubbles: true}));
+      el.dispatchEvent(new Event("change", {bubbles: true}));
+    } else if (tag === "BUTTON" && (el.hasAttribute("data-case-id") || el.classList.contains("rel-case-chip") || el.hasAttribute("aria-pressed"))) {
+      const cur = isChipSelected(el);
+      if (cur !== truthy) {
+        el.click();
+      }
+      mayRerender = true;
+    } else if (el.isContentEditable) {
+      el.textContent = val;
+      el.dispatchEvent(new Event("input", {bubbles: true}));
+    } else {
+      // Chip container / multi-select fieldset (#new-seat-capabilities, #workspace-repos, #workspace-seats, .rel-case-chips, etc.)
+      const chips = Array.from(el.querySelectorAll("md-filter-chip, button[data-case-id], button.rel-case-chip"));
+      if (chips.length === 0) return {ok: false, reason: "unsupported"};
+      const wanted = val.split(",").map(s => s.trim().toLowerCase()).filter(Boolean);
+      let touched = 0;
+      for (const chip of chips) {
+        const shouldSelect = wanted.some(tok => chipMatchesToken(chip, tok));
+        if (isChipSelected(chip) !== shouldSelect) {
+          chip.click();
+          if (String(chip.tagName || "").toUpperCase() === "MD-FILTER-CHIP" && isChipSelected(chip) !== shouldSelect) {
+            chip.selected = shouldSelect;
+            if (shouldSelect) chip.setAttribute("selected", "");
+            else chip.removeAttribute("selected");
+          }
+          touched++;
+        }
+      }
+      mayRerender = touched > 0;
+    }
+
+    el.classList.remove("dock-filled");
+    void el.offsetWidth;
+    el.classList.add("dock-filled");
+    setTimeout(() => el.classList.remove("dock-filled"), 3000);
+    return {ok: true, mayRerender};
+  }
+
+  function isGuideChipContainer(el) {
+    if (!el) return false;
+    const tag = String(el.tagName || "").toUpperCase();
+    if (el.hasAttribute("data-guide-json") ||
+        tag === "MD-OUTLINED-SELECT" || tag === "MD-FILLED-SELECT" ||
+        tag === "MD-OUTLINED-TEXT-FIELD" || tag === "MD-FILLED-TEXT-FIELD" ||
+        tag === "MD-FILTER-CHIP" || tag === "MD-CHECKBOX" || tag === "MD-SWITCH" ||
+        tag === "SELECT" || tag === "INPUT" || tag === "TEXTAREA" ||
+        (tag === "BUTTON" && (el.hasAttribute("data-case-id") || el.classList.contains("rel-case-chip") || el.hasAttribute("aria-pressed"))) ||
+        el.isContentEditable) {
+      return false;
+    }
+    return el.querySelectorAll("md-filter-chip, button[data-case-id], button.rel-case-chip").length > 0;
+  }
+
+  function chipIdentityKey(chip, fallbackIdx) {
+    return (
+      chip.getAttribute("data-case-id") ||
+      chip.getAttribute("data-capability") ||
+      chip.getAttribute("data-value") ||
+      chip.getAttribute("value") ||
+      chip.getAttribute("label") ||
+      String(chip.textContent || "").trim() ||
+      `idx:${fallbackIdx}`
+    ).toLowerCase();
+  }
+
+  async function applyGuideChipContainer(selector, rawValue) {
+    const val = rawValue == null ? "" : String(rawValue);
+    const wanted = val.split(",").map(s => s.trim().toLowerCase()).filter(Boolean);
+    const initialContainer = resolveGuideTarget(selector, "");
+    if (!initialContainer) return {ok: false, reason: "missing"};
+    const initialChips = Array.from(initialContainer.querySelectorAll("md-filter-chip, button[data-case-id], button.rel-case-chip"));
+    if (initialChips.length === 0) return {ok: false, reason: "unsupported"};
+
+    const chipKeys = initialChips.map((c, idx) => chipIdentityKey(c, idx));
+    let touched = 0;
+    for (let ci = 0; ci < chipKeys.length; ci++) {
+      const container = await waitForGuideTarget(selector, "", 1500);
+      if (!container) break;
+      const liveChips = Array.from(container.querySelectorAll("md-filter-chip, button[data-case-id], button.rel-case-chip"));
+      const chip = liveChips.find((c, idx) => chipIdentityKey(c, idx) === chipKeys[ci]) || liveChips[ci];
+      if (!chip || chip.disabled || chip.hasAttribute("disabled")) continue;
+      const shouldSelect = wanted.some(tok => chipMatchesToken(chip, tok));
+      if (isChipSelected(chip) !== shouldSelect) {
+        chip.click();
+        if (chip.isConnected && String(chip.tagName || "").toUpperCase() === "MD-FILTER-CHIP" && isChipSelected(chip) !== shouldSelect) {
+          chip.selected = shouldSelect;
+          if (shouldSelect) chip.setAttribute("selected", "");
+          else chip.removeAttribute("selected");
+        }
+        touched++;
+        if (!container.isConnected || !chip.isConnected) {
+          await new Promise(r => setTimeout(r, 90));
+        }
+      }
+    }
+    const finalContainer = resolveGuideTarget(selector, "");
+    if (finalContainer) {
+      finalContainer.classList.remove("dock-filled");
+      void finalContainer.offsetWidth;
+      finalContainer.classList.add("dock-filled");
+      setTimeout(() => finalContainer.classList.remove("dock-filled"), 3000);
+    }
+    return {ok: true, mayRerender: touched > 0, el: finalContainer || initialContainer};
+  }
+
+  function normalizeGuideSelector(raw) {
+    let s = String(raw || "").trim();
+    while (s.length >= 2 && ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'")))) {
+      s = s.slice(1, -1).trim();
+    }
+    return s;
+  }
+
+  function normalizeGuideNavPath(raw) {
+    const s = String(raw || "").trim().split(/[?#]/)[0];
+    if (s.length > 1 && s.endsWith("/")) return s.slice(0, -1);
+    return s;
+  }
+
+  function recordDockGuideKey(key) {
+    if (!key) return;
+    executedDockGuideKeys.add(key);
+    if (executedDockGuideKeys.size > 400) {
+      const oldest = executedDockGuideKeys.values().next().value;
+      if (oldest) executedDockGuideKeys.delete(oldest);
+    }
+  }
+
+  function getExecutedDockGuideCount(keys) {
+    let maxCount = 0;
+    for (const k of keys) {
+      if (!k) continue;
+      const n = executedDockGuideCounts.get(k) || 0;
+      if (n > maxCount) maxCount = n;
+    }
+    return maxCount;
+  }
+
+  function setExecutedDockGuideCount(keys, count) {
+    for (const k of keys) {
+      if (!k) continue;
+      const prev = executedDockGuideCounts.get(k) || 0;
+      if (count > prev) {
+        executedDockGuideCounts.set(k, count);
+        if (executedDockGuideCounts.size > 400) {
+          const oldest = executedDockGuideCounts.keys().next().value;
+          if (oldest) executedDockGuideCounts.delete(oldest);
+        }
+      }
+    }
+  }
+
+  const DOCK_GUIDE_STALE_TTL_MS = 60 * 1000;
+  const DOCK_GUIDE_CLAIM_TTL_MS = 120 * 1000;
+
+  function isDockGuideTabVisible() {
+    if (typeof document === "undefined") return true;
+    return !document.hidden && document.visibilityState !== "hidden";
+  }
+
+  function isDockGuideEventStale(ev) {
+    const rawTs = ev && (ev.ts || ev.created_at);
+    if (!rawTs) return false;
+    const parsed = Date.parse(rawTs);
+    return Number.isFinite(parsed) && (Date.now() - parsed) > DOCK_GUIDE_STALE_TTL_MS;
+  }
+
+  function claimDockGuideAnchor(anchor) {
+    const clean = String(anchor || "").trim();
+    if (!clean) return true;
+    const myTab = typeof dockTabId !== "undefined" ? dockTabId : "single";
+    const storageKey = "nerv.ui_guide.claim." + clean;
+    if (typeof localStorage !== "undefined") {
+      try {
+        const raw = localStorage.getItem(storageKey);
+        if (raw) {
+          const prev = JSON.parse(raw);
+          if (prev && prev.tabId && prev.tabId !== myTab && (Date.now() - Number(prev.ts || 0)) < DOCK_GUIDE_CLAIM_TTL_MS) {
+            return false;
+          }
+        }
+        localStorage.setItem(storageKey, JSON.stringify({tabId: myTab, ts: Date.now()}));
+      } catch (_) {}
+    }
+    if (typeof dockGuideChannel !== "undefined" && dockGuideChannel) {
+      try { dockGuideChannel.postMessage({type: "guide_claim", tabId: myTab, key: clean}); } catch (_) {}
+    }
+    if (typeof dockActiveGuideKey !== "undefined") dockActiveGuideKey = clean;
+    return true;
+  }
+
+  function receiveDockUIGuide(ev) {
+    if (!ev || !Array.isArray(ev.commands) || ev.commands.length === 0) return false;
+    if (String(ev.workspace_id || "") !== String(workspaceID || "")) return false;
+    const seatId = String(ev.seat_id || "").trim();
+    if (!seatId || seatId !== dockSeatId) return false;
+    const interactiveCmds = ev.commands.filter(c => c && c.type && c.type !== "diagram");
+    if (interactiveCmds.length === 0) return false;
+    const reqId = String(ev.request_id || "").trim();
+    const inqId = String(ev.inquiry_id || "").trim();
+    const seq = Number(ev.guide_seq) || 0;
+    const thread = getDockMessages(seatId);
+    const pendingMsg = thread.find(m => m && m.role === "assistant" && m.pending && (
+      (reqId && m.requestId === reqId) ||
+      (inqId && (m.inquiryId === inqId || m.liveRunId === inqId))
+    )) || thread.find(m => {
+      if (!m || m.role !== "assistant" || !m.pending) return false;
+      const sess = String(ev.session_id || "").trim();
+      if (!sess) return true;
+      return sess === dockPrivateSession || sess === dockSessionBySeat[seatId];
+    });
+    if (!pendingMsg) return false;
+    const keys = [reqId, inqId, String(pendingMsg.requestId || "").trim(), String(pendingMsg.inquiryId || "").trim()].filter(Boolean);
+    const batchAnchor = inqId || reqId || String(pendingMsg.requestId || "").trim();
+    const batchKey = (seq > 0 && batchAnchor) ? `${batchAnchor}#seq:${seq}` : "";
+    if (batchKey && executedDockGuideKeys.has(batchKey)) return false;
+    if (batchKey) recordDockGuideKey(batchKey);
+    const nextCount = getExecutedDockGuideCount(keys) + interactiveCmds.length;
+    setExecutedDockGuideCount(keys, nextCount);
+    // Do not queue guides in hidden/background tabs or replay stale events after tab restore.
+    if (!isDockGuideTabVisible() || isDockGuideEventStale(ev)) {
+      if (batchAnchor) recordDockGuideKey(batchAnchor);
+      return false;
+    }
+    if (!claimDockGuideAnchor(batchAnchor)) {
+      if (batchAnchor) recordDockGuideKey(batchAnchor);
+      return false;
+    }
+    const prevAnchor = typeof dockLastGuideAnchor !== "undefined" ? dockLastGuideAnchor : "";
+    const sameTurnBatch = Boolean(batchAnchor && prevAnchor && batchAnchor === prevAnchor);
+    if (typeof dockLastGuideAnchor !== "undefined") dockLastGuideAnchor = batchAnchor;
+    if (!sameTurnBatch) {
+      if (typeof dockGuideSeq !== "undefined") dockGuideSeq++;
+      if (typeof hideGuideOverlay === "function") hideGuideOverlay();
+    }
+    const scheduledSeq = typeof dockGuideSeq !== "undefined" ? dockGuideSeq : 0;
+    dockGuideLiveChain = dockGuideLiveChain
+      .then(() => {
+        if (scheduledSeq && typeof dockGuideSeq !== "undefined" && scheduledSeq !== dockGuideSeq) return;
+        return executeDockUICommands(interactiveCmds);
+      })
+      .catch(() => {});
+    return true;
+  }
+
+  function maybeExecuteDockUICommands(msg, requestPath = "") {
+    if (!msg || !Array.isArray(msg.uiCommands) || msg.uiCommands.length === 0) return false;
+    const interactiveCmds = msg.uiCommands.filter(c => c && c.type && c.type !== "diagram");
+    if (interactiveCmds.length === 0) return false;
+    const keys = [String(msg.inquiryId || "").trim(), String(msg.requestId || "").trim()].filter(Boolean);
+    if (keys.some(k => executedDockGuideKeys.has(k))) return false;
+    const alreadyExecuted = getExecutedDockGuideCount(keys);
+    const remaining = alreadyExecuted > 0 ? interactiveCmds.slice(alreadyExecuted) : interactiveCmds;
+    for (const k of keys) recordDockGuideKey(k);
+    setExecutedDockGuideCount(keys, interactiveCmds.length);
+    if (remaining.length === 0) return false;
+    if (!isDockGuideTabVisible()) return false;
+    const anchor = keys[0] || "";
+    if (!claimDockGuideAnchor(anchor)) return false;
+    const hasExplicitNav = remaining.some(c => c && c.type === "navigate" && c.path && String(c.path).startsWith("/"));
+    if (!hasExplicitNav && requestPath && normalizeGuideNavPath(appPath()) !== normalizeGuideNavPath(requestPath)) {
+      return false;
+    }
+    const prevAnchor = typeof dockLastGuideAnchor !== "undefined" ? dockLastGuideAnchor : "";
+    const sameTurnBatch = Boolean(anchor && prevAnchor && anchor === prevAnchor);
+    if (typeof dockLastGuideAnchor !== "undefined") dockLastGuideAnchor = anchor;
+    if (!sameTurnBatch) {
+      if (typeof dockGuideSeq !== "undefined") dockGuideSeq++;
+      if (typeof hideGuideOverlay === "function") hideGuideOverlay();
+    }
+    const scheduledSeq = typeof dockGuideSeq !== "undefined" ? dockGuideSeq : 0;
+    dockGuideLiveChain = dockGuideLiveChain
+      .then(() => {
+        if (scheduledSeq && typeof dockGuideSeq !== "undefined" && scheduledSeq !== dockGuideSeq) return;
+        return executeDockUICommands(remaining);
+      })
+      .catch(() => {});
+    return true;
+  }
+
+  async function executeDockUICommands(commands) {
+    if (!Array.isArray(commands) || commands.length === 0) return;
+    const mySeq = ++dockGuideSeq;
+    hideGuideOverlay();
+    dockGuideExecuting = true;
+    let totalFilled = 0;
+    let totalMissed = 0;
+    let hasFollowupFeedback = false;
+    const attentionTotal = commands.filter(c => c && c.type === "attention" && (c.style || "coachmark") !== "pulse").length;
+    const hasVisualGuideCmd = commands.some(c => c && (c.type === "fill" || c.type === "attention" || c.type === "highlight" || c.type === "scroll"));
+    const hasFillCmd = commands.some(c => c && c.type === "fill");
+    let dockAutoCollapsed = false;
+    let attentionIdx = 0;
+    try {
+    if (hasVisualGuideCmd) {
+      dockAutoCollapsed = await collapseOverlayDockForGuide();
+      if (mySeq !== dockGuideSeq) return;
+    }
+    for (let i = 0; i < commands.length; i++) {
+      if (mySeq !== dockGuideSeq) return;
+      const cmd = commands[i];
+      if (!cmd || !cmd.type) continue;
+      if (cmd.type === "navigate" && cmd.path && cmd.path.startsWith("/")) {
+        if (normalizeGuideNavPath(cmd.path) !== normalizeGuideNavPath(appPath())) {
+          const navPromise = Promise.resolve(go(cmd.path)).catch(() => {});
+          await Promise.race([navPromise, new Promise(r => setTimeout(r, 8000))]);
+          const waitStart = Date.now();
+          while (navInFlight && Date.now() - waitStart < 5000) {
+            await new Promise(r => setTimeout(r, 80));
+          }
+          await new Promise(r => requestAnimationFrame(() => setTimeout(r, 120)));
+        }
+      } else if (cmd.type === "fill") {
+        const entries = (cmd.fields && typeof cmd.fields === "object" && Object.keys(cmd.fields).length > 0)
+          ? Object.entries(cmd.fields)
+              .map(([k, v]) => [normalizeGuideSelector(k), v])
+              .filter(([k]) => Boolean(k))
+              .sort((a, b) => fillFieldPriority(a[0]) - fillFieldPriority(b[0]))
+          : (cmd.selector ? [[normalizeGuideSelector(cmd.selector), cmd.value ?? ""]] : []);
+        let lastFilledEl = null;
+        let sawRerender = false;
+        const appliedScalarEntries = [];
+        for (const [sel, val] of entries) {
+          await prepareFillContext(sel);
+          const el = await waitForGuideTarget(sel, "");
+          if (!el) {
+            totalMissed++;
+            continue;
+          }
+          openAncestorDetails(el);
+          const chipContainer = isGuideChipContainer(el);
+          const res = chipContainer
+            ? await applyGuideChipContainer(sel, val)
+            : applyGuideFillValue(el, val, sel);
+          if (res.ok) {
+            totalFilled++;
+            dockFilledPath = appPath();
+            lastFilledEl = res.el || el;
+            if (/^#prov-/.test(sel) && window.__nervProvisionBridge && typeof window.__nervProvisionBridge.afterFill === "function") {
+              window.__nervProvisionBridge.afterFill();
+            }
+            if (!chipContainer && !el.hasAttribute("data-guide-json") && val != null && String(val) !== "") {
+              appliedScalarEntries.push([sel, val]);
+            }
+            if (res.mayRerender) {
+              sawRerender = true;
+              await new Promise(r => requestAnimationFrame(() => setTimeout(r, 140)));
+            }
+          } else {
+            totalMissed++;
+          }
+        }
+        if (sawRerender && appliedScalarEntries.length > 0 && mySeq === dockGuideSeq) {
+          await new Promise(r => requestAnimationFrame(() => setTimeout(r, 80)));
+          if (mySeq !== dockGuideSeq) return;
+          for (const [sel, val] of appliedScalarEntries) {
+            const curEl = resolveGuideTarget(sel, "");
+            if (!curEl) continue;
+            const curTag = String(curEl.tagName || "").toUpperCase();
+            if (curTag === "MD-OUTLINED-TEXT-FIELD" || curTag === "MD-FILLED-TEXT-FIELD" ||
+                curTag === "INPUT" || curTag === "TEXTAREA") {
+              const curVal = String(curEl.value ?? "");
+              if (curVal !== String(val)) {
+                applyGuideFillValue(curEl, val, sel);
+              }
+            }
+          }
+        }
+        if (lastFilledEl && lastFilledEl.isConnected) {
+          lastFilledEl.scrollIntoView({behavior: "auto", block: "center"});
+        }
+        if (cmd.message) {
+          showToast(cmd.message);
+          hasFollowupFeedback = true;
+        }
+      } else if (cmd.type === "scroll") {
+        const el = await waitForGuideTarget(cmd.selector, cmd.target_id);
+        if (el) el.scrollIntoView({behavior: "auto", block: "center"});
+        else showToast("안내 대상 항목이 현재 화면에 없습니다. 상태가 변경되었을 수 있습니다.");
+      } else if (cmd.type === "highlight") {
+        const el = await waitForGuideTarget(cmd.selector, cmd.target_id);
+        if (el) showGuideOverlay(el, {style: "pulse"});
+        else showToast("강조할 항목이 현재 화면에 없습니다. 상태가 변경되었을 수 있습니다.");
+      } else if (cmd.type === "attention") {
+        hasFollowupFeedback = true;
+        const style = cmd.style || "coachmark";
+        if (style !== "pulse") attentionIdx++;
+        const el = await waitForGuideTarget(cmd.selector, cmd.target_id);
+        if (el) {
+          const outcome = await showGuideOverlay(el, {
+            style,
+            message: cmd.message || cmd.description,
+            position: cmd.position,
+            stepIndex: attentionIdx,
+            stepTotal: attentionTotal
+          });
+          if (attentionTotal > 1 && outcome === "cancel") {
+            break;
+          }
+        } else {
+          const fallbackMsg = cmd.message || cmd.description;
+          showToast(fallbackMsg ? `${fallbackMsg} (현재 화면에서 대상 항목을 찾을 수 없습니다)` : "안내 대상 항목이 현재 화면에 없습니다. 상태가 변경되었을 수 있습니다.");
+        }
+      } else if (cmd.type === "notify" && cmd.message) {
+        hasFollowupFeedback = true;
+        showToast(cmd.message);
+      }
+    }
+    if (totalFilled > 0 && !hasFollowupFeedback) {
+      const suffix = totalMissed > 0 ? ` (${totalMissed}개 항목은 현재 화면에서 찾지 못함)` : "";
+      showToast(`입력 항목 ${totalFilled}개를 채웠습니다. 내용을 확인한 뒤 직접 저장해 주세요.${suffix}`);
+    } else if (totalFilled === 0 && totalMissed > 0 && !hasFollowupFeedback) {
+      showToast("입력할 항목을 현재 화면에서 찾지 못했습니다. 화면 상태를 확인해 주세요.");
+    }
+    } finally {
+      if (mySeq === dockGuideSeq) {
+        dockGuideExecuting = false;
+        if (dockAutoCollapsed && !hasFillCmd && totalFilled === 0) {
+          restoreDockAfterGuide();
+        }
+      }
+    }
+  }
+
+  function highlightTargetOnPage(targetId) {
+    const el = resolveGuideTarget("", targetId);
+    if (!el) return;
+    showGuideOverlay(el, {style: "pulse"});
+  }
+
+  // --- Shell-Wide Screen Help (?) Tour (CASE-NERV-343) ---
+  function buildScreenHelpTourSteps(sectionId) {
+    const id = String(sectionId || "cases").trim().toLowerCase();
+    const catalog = {
+      inbox: [
+        {selector: "#nerv-view", overview: true, msgKey: "shell.help.inbox.overview"},
+        {selector: "#zone", msgKey: "shell.help.common.zone"},
+        {selector: "#nerv-view .inbox-list, #nerv-view .flow-panel, #nerv-view section", msgKey: "shell.help.inbox.cards"},
+      ],
+      cases: [
+        {selector: "#nerv-view", overview: true, msgKey: "shell.help.cases.overview"},
+        {selector: "#new-case-title, #nerv-view form, #nerv-view .flow-panel", msgKey: "shell.help.cases.create"},
+        {selector: "#agent-dock", msgKey: "shell.help.common.dock"},
+      ],
+      releases: [
+        {selector: "#nerv-view", overview: true, msgKey: "shell.help.releases.overview"},
+        {selector: "#nerv-view .rel-tabs, #nerv-view .flow-panel, #nerv-view section", msgKey: "shell.help.releases.pipeline"},
+        {selector: "#refresh", msgKey: "shell.help.common.refresh"},
+      ],
+      hub: [
+        {selector: "#nerv-view", overview: true, msgKey: "shell.help.hub.overview"},
+        {selector: "#zone", msgKey: "shell.help.common.zone"},
+        {selector: "#nerv-view .flow-panel, #nerv-view section", msgKey: "shell.help.hub.artifacts"},
+      ],
+      seats: [
+        {selector: "#nerv-view", overview: true, msgKey: "shell.help.seats.overview"},
+        {selector: "#nerv-view .seat-card, #nerv-view .flow-panel, #nerv-view section", msgKey: "shell.help.seats.config"},
+        {selector: "#agent-dock", msgKey: "shell.help.common.dock"},
+      ],
+      agents: [
+        {selector: "#nerv-view", overview: true, msgKey: "shell.help.agents.overview"},
+        {selector: "#stream", msgKey: "shell.help.agents.stream"},
+        {selector: "#nerv-view .flow-panel, #nerv-view section", msgKey: "shell.help.agents.runtimes"},
+      ],
+      cost: [
+        {selector: "#nerv-view", overview: true, msgKey: "shell.help.cost.overview"},
+        {selector: "#nerv-view .flow-panel, #nerv-view section", msgKey: "shell.help.cost.metrics"},
+      ],
+      settings: [
+        {selector: "#nerv-view", overview: true, msgKey: "shell.help.settings.overview"},
+        {selector: "#open-workspace-provision-btn, #workspace-form, #nerv-view .workspace-config-panel", msgKey: "shell.help.settings.workspaces"},
+        {selector: "#nerv-view .flow-panel, #nerv-view section", msgKey: "shell.help.settings.runtime"},
+      ],
+      projects: [
+        {selector: "#nerv-view", overview: true, msgKey: "shell.help.projects.overview"},
+        {selector: "#nerv-view .flow-panel, #nerv-view section", msgKey: "shell.help.projects.stages"},
+      ],
+    };
+    return (catalog[id] || catalog.cases).slice();
+  }
+
+  let screenHelpTourRunning = false;
+  async function runScreenHelpTour() {
+    const provOverlay = $("nerv-provision-overlay");
+    if (provOverlay && provOverlay.isConnected) {
+      $("provision-toggle-all-help")?.click();
+      return;
+    }
+    if (screenHelpTourRunning || typeof showGuideOverlay !== "function") return;
+    const curMenu = typeof menuPath === "function" ? menuPath(appPath()) : null;
+    const steps = buildScreenHelpTourSteps(curMenu?.id || "cases");
+    const resolved = [];
+    for (const item of steps) {
+      const el = document.querySelector(item.selector);
+      if (el && !el.hidden) {
+        resolved.push({el, item});
+      }
+    }
+    if (!resolved.length) return;
+    screenHelpTourRunning = true;
+    try {
+      for (let i = 0; i < resolved.length; i++) {
+        const {el, item} = resolved[i];
+        const outcome = await showGuideOverlay(el, {
+          style: "spotlight",
+          overview: Boolean(item.overview),
+          stepIndex: i + 1,
+          stepTotal: resolved.length,
+          message: t(item.msgKey, item.msgKey),
+        });
+        if (outcome === "cancel") break;
+      }
+    } finally {
+      screenHelpTourRunning = false;
+    }
   }
 
   function parseCompactTok(raw) {

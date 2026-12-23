@@ -9,9 +9,9 @@ const uiRoot = path.resolve(__dirname, '..');
 const read = (rel) => fs.readFileSync(path.join(uiRoot, rel), 'utf8');
 
 test('CASE-NERV-339: shouldRedirectToOnboarding redirects only empty non-dismissed nodes', () => {
-  const src = read('shell-ui/src/main/webapp/js/00-core-routing-api.js');
+  const src = read('shell-ui/src/main/webapp/js/05-core-routing-nav.js');
   const m = src.match(/function shouldRedirectToOnboarding\(menuData, dismissed\)\s*\{[\s\S]*?\n  \}/);
-  assert.ok(m, 'shouldRedirectToOnboarding must exist in 00-core-routing-api.js');
+  assert.ok(m, 'shouldRedirectToOnboarding must exist in 05-core-routing-nav.js');
   const ctx = vm.createContext({});
   vm.runInContext(`${m[0]}\n__fn = shouldRedirectToOnboarding;`, ctx);
   const fn = ctx.__fn;
@@ -23,9 +23,9 @@ test('CASE-NERV-339: shouldRedirectToOnboarding redirects only empty non-dismiss
 });
 
 test('CASE-NERV-339: buildOnboardingChecklist reflects live repo, seat, doctor, and connector state', () => {
-  const src = read('shell-ui/src/main/webapp/js/25-setup-provisioning.js');
+  const src = read('shell-ui/src/main/webapp/js/26-setup-wizard-review.js');
   const m = src.match(/function buildOnboardingChecklist\(status = \{\}, opts = \{\}\)\s*\{[\s\S]*?\n  \}/);
-  assert.ok(m, 'buildOnboardingChecklist must exist in 25-setup-provisioning.js');
+  assert.ok(m, 'buildOnboardingChecklist must exist in 26-setup-wizard-review.js');
 
   const ctx = vm.createContext({
     t: (_k, fb) => fb || _k,
@@ -48,7 +48,7 @@ test('CASE-NERV-339: buildOnboardingChecklist reflects live repo, seat, doctor, 
 });
 
 test('CASE-NERV-339: shell-ui wires /onboarding clean route, read-only guard, and reopen button', () => {
-  const core = read('shell-ui/src/main/webapp/js/00-core-routing-api.js');
+  const core = read('shell-ui/src/main/webapp/js/05-core-routing-nav.js');
   assert.match(core, /if \(path === "\/onboarding"\)/, 'menuPath must recognize /onboarding');
   assert.match(core, /shouldRedirectToOnboarding\(data, isOnboardingDismissed\(\)\)/, 'enter() must auto-redirect empty node to /onboarding');
   assert.match(core, /if \(menu\.id === "onboarding"\)/, 'render() must dispatch onboarding view');
@@ -57,7 +57,7 @@ test('CASE-NERV-339: shell-ui wires /onboarding clean route, read-only guard, an
   assert.match(settings, /open-onboarding-btn/, 'settings view must expose button to reopen /onboarding');
   assert.match(settings, /go\("\/onboarding"\)/, 'reopen button must navigate to /onboarding');
 
-  const prov = read('shell-ui/src/main/webapp/js/25-setup-provisioning.js');
+  const prov = read('shell-ui/src/main/webapp/js/26-setup-wizard-review.js');
   assert.match(prov, /if \(canAdmin\)/, 'onboarding view must gate admin-only settings fetch behind canAdmin');
   assert.match(prov, /onboarding\.readonlyNote/, 'onboarding view must display read-only notice for non-admin sessions');
 
@@ -88,9 +88,9 @@ test('CASE-NERV-339: KO/EN i18n keys for onboarding are symmetric', () => {
 });
 
 test('CASE-NERV-351: syncOnboardingLayout hides #rail on /onboarding and /setup and restores it on console views', () => {
-  const core = read('shell-ui/src/main/webapp/js/00-core-routing-api.js');
+  const core = read('shell-ui/src/main/webapp/js/05-core-routing-nav.js');
   const m = core.match(/function syncOnboardingLayout\(rawPath = appPath\(\)\)\s*\{[\s\S]*?\n  \}/);
-  assert.ok(m, 'syncOnboardingLayout must exist in 00-core-routing-api.js');
+  assert.ok(m, 'syncOnboardingLayout must exist in 05-core-routing-nav.js');
 
   const classes = new Set();
   let railClosed = 0;
