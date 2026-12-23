@@ -1132,7 +1132,7 @@
       return;
     }
     try {
-      if (opts.pendingNotice) notice(opts.pendingNotice);
+      if (opts.pendingNotice) showNotice(opts.pendingNotice, false, false);
       const reqOpts = {method: String(method || "GET").toUpperCase()};
       if (bodyJson !== undefined && bodyJson !== null && reqOpts.method !== "GET" && reqOpts.method !== "DELETE") {
         reqOpts.body = typeof bodyJson === "string" ? bodyJson : JSON.stringify(bodyJson);
@@ -1140,9 +1140,9 @@
       const res = await request(String(path || ""), reqOpts);
       if (typeof opts.doneNotice === "function") {
         const msg = opts.doneNotice(res);
-        if (msg) notice(msg);
+        if (msg) showNotice(msg, false, true, "success");
       } else if (opts.doneNotice) {
-        notice(opts.doneNotice);
+        showNotice(opts.doneNotice, false, true, "success");
       }
       if (opts.refresh !== false) await refresh();
       if (typeof onDone === "function") onDone(JSON.stringify(res || {}));
