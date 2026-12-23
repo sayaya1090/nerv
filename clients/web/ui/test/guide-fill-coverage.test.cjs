@@ -10,14 +10,14 @@ const repoRoot = path.resolve(uiRoot, '..', '..', '..');
 
 function extractFillFieldPriority(src) {
   const m = src.match(/function fillFieldPriority\(selector\)\s*\{[\s\S]*?\n  \}/);
-  assert.ok(m, 'fillFieldPriority must exist in 40-ui-guide-and-modals.js');
+  assert.ok(m, 'fillFieldPriority must exist in 42-ui-guide.js');
   const ctx = {};
   vm.runInNewContext(`${m[0]}; this.fn = fillFieldPriority;`, ctx);
   return ctx.fn;
 }
 
 test('fillFieldPriority orders runtime/role selectors before dependent model/workspace selectors', () => {
-  const js = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/40-ui-guide-and-modals.js'), 'utf8');
+  const js = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/42-ui-guide.js'), 'utf8');
   const prio = extractFillFieldPriority(js);
 
   assert.ok(prio('[data-seat-card="alpha"] .seat-switch-delegate') < prio('[data-seat-card="alpha"] .seat-model-select'));
@@ -92,7 +92,7 @@ test('Cases, Releases, Inbox, and Hub expose canonical nerv_ui_guide fill select
     assert.ok(settingsAuth.includes(token), `20-settings-auth.js must include ${token}`);
   }
 
-  const guideJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/40-ui-guide-and-modals.js'), 'utf8');
+  const guideJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/42-ui-guide.js'), 'utf8');
   assert.match(guideJs, /user-workspaces/, 'prepareFillContext must wait for #user-workspaces hydration on /settings');
 
   const guide = fs.readFileSync(path.join(repoRoot, 'docs/AGENT_GUIDE.md'), 'utf8');

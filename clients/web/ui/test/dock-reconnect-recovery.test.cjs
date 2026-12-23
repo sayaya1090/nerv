@@ -30,7 +30,7 @@ function extractFunction(src, name) {
 }
 
 test("CASE-NERV-313: classifyDockAskFailure marks network drops as recoverable and user stop as non-recoverable", () => {
-  const src = read("shell-ui/src/main/webapp/js/40-ui-guide-and-modals.js");
+  const src = read("shell-ui/src/main/webapp/js/40-modals.js");
   const classifyDockAskFailure = new Function(
     "t",
     `${extractFunction(src, "classifyDockAskFailure")}\nreturn classifyDockAskFailure;`

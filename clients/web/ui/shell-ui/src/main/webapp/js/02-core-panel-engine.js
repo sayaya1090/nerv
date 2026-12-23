@@ -1,0 +1,297 @@
+  const pageCleanups = [];
+  let cleanupScope = pageCleanups;
+  let mountedRoute = "", mountedWorkspace = "", lastBody = "";
+  let mountedOutput, fetchingOutput, mountedReleases;
+  const panels = new Map();
+  const leavingPanels = new Map();
+  let visitedPanels, deferEditingPanel, panelDeferred;
+  let livePanelMotion = false;
+  let panelPrevRects = new Map();
+  let panelEntering = new Set();
+  let panelUpdated = new Set();
+  let panelMoved = new Set();
+  let editRetry = new AbortController();
+
+  function isReducedMotion() {
+    return Boolean(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+  }
+  function primaryPanelElement(nodes) {
+    for (const n of nodes || []) {
+      if (n && n.nodeType === 1) return n;
+    }
+    return null;
+  }
+  function isAnimatableCard(el) {
+    if (!el || el.nodeType !== 1 || typeof el.matches !== "function") return false;
+    return el.matches("md-outlined-card, md-filled-card, .nerv-card, .kcard, .inbox-card, .handoff-card, .agent-card, .seat-card");
+  }
+  function cancelLeavingPanel(key) {
+    const entry = leavingPanels.get(key);
+    if (!entry) return;
+    clearTimeout(entry.timer);
+    leavingPanels.delete(key);
+    for (const n of entry.nodes) n.remove();
+  }
+  function clearLeavingPanels() {
+    for (const key of Array.from(leavingPanels.keys())) cancelLeavingPanel(key);
+  }
+  function stripGhostIdentity(root) {
+    if (!root || root.nodeType !== 1) return;
+    const stack = [root];
+    while (stack.length) {
+      const node = stack.pop();
+      if (!node || node.nodeType !== 1) continue;
+      if (node.attributes) {
+        for (const attr of Array.from(node.attributes)) {
+          const name = attr.name.toLowerCase();
+          if (name === "id" || name === "name" || name.startsWith("data-")) {
+            node.removeAttribute(attr.name);
+          }
+        }
+      }
+      for (const child of node.children || []) stack.push(child);
+    }
+  }
+  function applyTransientClass(el, cls, fallbackMs) {
+    if (!el || !el.classList) return;
+    el.classList.remove(cls);
+    void el.offsetWidth;
+    el.classList.add(cls);
+    const done = () => {
+      clearTimeout(timer);
+      el.classList.remove(cls);
+    };
+    const timer = setTimeout(done, fallbackMs);
+    el.addEventListener("animationend", done, {once: true});
+  }
+  if (typeof document !== "undefined" && document.addEventListener) {
+    document.addEventListener("click", evt => {
+      if (isReducedMotion()) return;
+      const summary = evt.target && evt.target.closest ? evt.target.closest("summary") : null;
+      const details = summary && summary.parentElement && summary.parentElement.tagName === "DETAILS" ? summary.parentElement : null;
+      if (!details || details.open) return;
+      details.classList.add("nerv-details-opening");
+      setTimeout(() => details.classList.remove("nerv-details-opening"), 220);
+    }, true);
+  }
+
+  // Snapshot open <details> and non-zero scroll positions inside a panel before
+  // DOM replacement so live refreshes do not collapse disclosures or jump scroll.
+  function collectPanelElements(nodes, selector) {
+    const out = [];
+    for (const node of nodes) {
+      if (!node || node.nodeType !== 1) continue;
+      if (node.matches && node.matches(selector)) out.push(node);
+      if (node.querySelectorAll) {
+        for (const el of node.querySelectorAll(selector)) out.push(el);
+      }
+    }
+    return out;
+  }
+  function snapshotPanelUiState(nodes) {
+    if (!nodes || !nodes.length) return null;
+    const details = new Map();
+    const detailCounts = new Map();
+    for (const d of collectPanelElements(nodes, "details")) {
+      const base = d.id ? `id:${d.id}` : `cls:${d.className || ""}`;
+      const nth = detailCounts.get(base) || 0;
+      detailCounts.set(base, nth + 1);
+      if (d.open || d.hasAttribute("open")) details.set(`${base}#${nth}`, true);
+    }
+    const scrolls = new Map();
+    const scrollCounts = new Map();
+    for (const el of collectPanelElements(nodes, "*")) {
+      const st = el.scrollTop || 0;
+      const sl = el.scrollLeft || 0;
+      const base = el.id ? `id:${el.id}` : `${el.tagName}:${el.className || ""}`;
+      const nth = scrollCounts.get(base) || 0;
+      scrollCounts.set(base, nth + 1);
+      if (st > 0 || sl > 0) scrolls.set(`${base}#${nth}`, {top: st, left: sl});
+    }
+    if (!details.size && !scrolls.size) return null;
+    return {details, scrolls};
+  }
+  function restorePanelUiState(nodes, snap) {
+    if (!snap || !nodes || !nodes.length) return;
+    if (snap.details.size) {
+      const detailCounts = new Map();
+      for (const d of collectPanelElements(nodes, "details")) {
+        const base = d.id ? `id:${d.id}` : `cls:${d.className || ""}`;
+        const nth = detailCounts.get(base) || 0;
+        detailCounts.set(base, nth + 1);
+        if (snap.details.get(`${base}#${nth}`)) d.open = true;
+      }
+    }
+    if (snap.scrolls.size) {
+      const scrollCounts = new Map();
+      for (const el of collectPanelElements(nodes, "*")) {
+        const base = el.id ? `id:${el.id}` : `${el.tagName}:${el.className || ""}`;
+        const nth = scrollCounts.get(base) || 0;
+        scrollCounts.set(base, nth + 1);
+        const saved = snap.scrolls.get(`${base}#${nth}`);
+        if (saved) {
+          el.scrollTop = saved.top;
+          el.scrollLeft = saved.left;
+        }
+      }
+    }
+  }
+
+  // Each renderer owns complete nodes and their event handlers. Preserve them while
+  // its inputs match, including when another panel in the same view changes.
+  function renderPanel(parent, key, inputs, mount) {
+    visitedPanels.add(key);
+    cancelLeavingPanel(key);
+    const panel = panels.get(key);
+    if (panel && panel.parent === parent && panel.inputs === inputs) return panel.nodes[0] || null;
+    if (panel && deferEditingPanel && panel.nodes.some(node => node.contains(document.activeElement) && hasActiveFormInteractionInView())) {
+      panelDeferred = true;
+      return panel.nodes[0] || null;
+    }
+    const uiSnap = panel ? snapshotPanelUiState(panel.nodes) : null;
+    const staging = document.createElement("div");
+    const cleanups = [];
+    cleanupScope = cleanups;
+    try { mount(staging); }
+    catch (err) { dispose(cleanups); throw err; }
+    finally { cleanupScope = pageCleanups; }
+    const nodes = Array.from(staging.childNodes);
+    const primaryEl = primaryPanelElement(nodes);
+    if (primaryEl && key) primaryEl.dataset.panelKey = key;
+    if (livePanelMotion) {
+      if (!panel) panelEntering.add(key);
+      else if (panel.parent !== parent) panelMoved.add(key);
+      else panelUpdated.add(key);
+    }
+    const before = panel?.parent === parent ? panel.nodes.find(n => n.parentNode === parent) : null;
+    for (const node of nodes) parent.insertBefore(node, before || null);
+    if (panel) {
+      dispose(panel.cleanups);
+      for (const node of panel.nodes) node.remove();
+    }
+    if (uiSnap) restorePanelUiState(nodes, uiSnap);
+    panels.set(key, {parent, inputs, nodes, cleanups});
+    return nodes[0] || null;
+  }
+  function dispose(cleanups) {
+    while (cleanups.length) {
+      try { cleanups.pop()(); } catch { /* continue disposing other listeners */ }
+    }
+  }
+  function commitPanels() {
+    for (const [key, panel] of panels) {
+      if (visitedPanels.has(key)) continue;
+      dispose(panel.cleanups);
+      panels.delete(key);
+      const el = primaryPanelElement(panel.nodes);
+      const prevRect = panelPrevRects.get(key)?.rect || (el && el.isConnected ? el.getBoundingClientRect() : null);
+      if (livePanelMotion && el && isAnimatableCard(el) && prevRect && prevRect.width > 0 && prevRect.height > 0 && document.body) {
+        cancelLeavingPanel(key);
+        const ghost = document.createElement("div");
+        ghost.className = "nerv-card-leaving-ghost nerv-card-leaving";
+        ghost.setAttribute("aria-hidden", "true");
+        ghost.inert = true;
+        ghost.style.top = `${prevRect.top}px`;
+        ghost.style.left = `${prevRect.left}px`;
+        ghost.style.width = `${prevRect.width}px`;
+        ghost.style.height = `${prevRect.height}px`;
+        const clone = el.cloneNode(true);
+        if (clone && clone.classList) clone.classList.remove("nerv-card-entering", "nerv-card-updated", "nerv-card-flip");
+        stripGhostIdentity(clone);
+        ghost.append(clone);
+        document.body.append(ghost);
+        const finishLeave = () => cancelLeavingPanel(key);
+        const timer = setTimeout(finishLeave, 190);
+        leavingPanels.set(key, {nodes: [ghost], timer});
+        ghost.addEventListener("animationend", finishLeave, {once: true});
+      }
+      for (const node of panel.nodes) node.remove();
+    }
+    const cursors = new Map();
+    for (const key of visitedPanels) {
+      const {parent, nodes} = panels.get(key);
+      let cursor = cursors.has(parent) ? cursors.get(parent) : parent.firstChild;
+      while (cursor && cursor.nodeType === 1 && cursor.classList.contains("nerv-card-leaving")) {
+        cursor = cursor.nextSibling;
+      }
+      for (const node of nodes) {
+        if (node !== cursor) parent.insertBefore(node, cursor);
+        cursor = node.nextSibling;
+        while (cursor && cursor.nodeType === 1 && cursor.classList.contains("nerv-card-leaving")) {
+          cursor = cursor.nextSibling;
+        }
+      }
+      cursors.set(parent, cursor);
+    }
+    if (livePanelMotion) {
+      for (const key of panelEntering) {
+        const cur = panels.get(key);
+        const el = cur ? primaryPanelElement(cur.nodes) : null;
+        if (el && isAnimatableCard(el)) applyTransientClass(el, "nerv-card-entering", 220);
+      }
+      for (const key of panelUpdated) {
+        const cur = panels.get(key);
+        const el = cur ? primaryPanelElement(cur.nodes) : null;
+        if (el && isAnimatableCard(el)) applyTransientClass(el, "nerv-card-updated", 650);
+      }
+      for (const [key, prev] of panelPrevRects) {
+        const cur = panels.get(key);
+        if (!cur) continue;
+        const el = primaryPanelElement(cur.nodes);
+        if (!el || !isAnimatableCard(el) || !el.isConnected) continue;
+        const inKanban = Boolean(el.closest && el.closest(".lane-body, .lanes"));
+        if (!panelMoved.has(key) && !inKanban) continue;
+        const nextRect = el.getBoundingClientRect();
+        const dx = prev.rect.left - nextRect.left;
+        const dy = prev.rect.top - nextRect.top;
+        if (prev.rect.width > 0 && nextRect.width > 0 && (Math.abs(dx) > 4 || Math.abs(dy) > 4)) {
+          el.classList.remove("nerv-card-flip");
+          el.style.transition = "none";
+          el.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
+          void el.offsetWidth;
+          requestAnimationFrame(() => {
+            if (!el.isConnected) return;
+            el.classList.add("nerv-card-flip");
+            el.style.transition = "";
+            el.style.transform = "";
+            const clearFlip = () => {
+              clearTimeout(t);
+              el.classList.remove("nerv-card-flip");
+            };
+            const t = setTimeout(clearFlip, 280);
+            el.addEventListener("transitionend", clearFlip, {once: true});
+          });
+        }
+      }
+    }
+    livePanelMotion = false;
+    panelPrevRects = new Map();
+    panelEntering = new Set();
+    panelUpdated = new Set();
+    panelMoved = new Set();
+  }
+  function onPageCleanup(fn) {
+    if (typeof fn === "function") cleanupScope.push(fn);
+  }
+  function runPageCleanups() {
+    clearLeavingPanels();
+    for (const panel of panels.values()) dispose(panel.cleanups);
+    panels.clear();
+    editRetry.abort();
+    visitedPanels = undefined;
+    mountedOutput = undefined;
+    fetchingOutput = undefined;
+    mountedReleases = undefined;
+    mountedRoute = "";
+    mountedWorkspace = "";
+    lastBody = "";
+    dispose(pageCleanups);
+  }
+  function clearPage() {
+    page++;
+    hideProgress();
+    runPageCleanups();
+    $("nerv-view").replaceChildren();
+    showNotice("");
+    syncOnboardingLayout();
+  }

@@ -9,7 +9,7 @@ const uiRoot = path.resolve(__dirname, '..');
 
 test('CASE-NERV-427: rail compresses to 6 destinations, /companions integrates runtime/cost sub-tabs, and node admin + scope badge are separated', () => {
   const indexHtml = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/index.html'), 'utf8');
-  const routingJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/00-core-routing-api.js'), 'utf8');
+  const routingJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/05-core-routing-nav.js'), 'utf8');
   const bootJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/50-agent-dock-ui-and-boot.js'), 'utf8');
   const baseCss = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/css/00-base-and-shell.css'), 'utf8');
 
@@ -22,7 +22,7 @@ test('CASE-NERV-427: rail compresses to 6 destinations, /companions integrates r
   // 2. Node global management button & scope context badge
   assert.match(indexHtml, /id="open-node-admin"/, 'index.html #railFoot should declare dedicated #open-node-admin entry');
   assert.match(indexHtml, /id="scope-context-badge"/, 'index.html toolbar should declare #scope-context-badge');
-  assert.match(routingJs, /syncScopeContextBadge/, '00-core-routing-api.js should update #scope-context-badge');
+  assert.match(routingJs, /syncScopeContextBadge/, '05-core-routing-nav.js should update #scope-context-badge');
   assert.match(bootJs, /\$\("open-node-admin"\)/, '50-agent-dock-ui-and-boot.js should wire #open-node-admin click handler');
 
   // 3. CSS styles exist

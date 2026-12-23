@@ -7,7 +7,7 @@ const vm = require('node:vm');
 const uiRoot = path.resolve(__dirname, '..');
 
 test('parseToolCallLine and summarizeToolArgsPreview strip pipe separator and extract key preview', () => {
-  const src = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/40-ui-guide-and-modals.js'), 'utf8');
+  const src = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/40-modals.js'), 'utf8');
   const parseMatch = src.match(/function parseToolCallLine\(line\)\s*\{[\s\S]*?\n  \}/);
   const sumMatch = src.match(/function summarizeToolArgsPreview\(rawArgs\)\s*\{[\s\S]*?\n  \}/);
   assert.ok(parseMatch, 'parseToolCallLine must exist');

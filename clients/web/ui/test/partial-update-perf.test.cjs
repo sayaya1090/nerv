@@ -8,7 +8,7 @@ const path = require('node:path');
 const uiRoot = path.resolve(__dirname, '..');
 
 test('CASE-NERV-436: coarse panels are split in releases, hub, and agents; renderPanel preserves details/scroll; request supports ETag 304', () => {
-  const routingJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/00-core-routing-api.js'), 'utf8');
+  const routingJs = ['00-core-api-cache.js', '02-core-panel-engine.js', '05-core-routing-nav.js'].map(f => fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js', f), 'utf8')).join('\n');
   const releasesJava = fs.readFileSync(path.join(uiRoot, 'releases-ui/src/main/java/dev/sayaya/nerv/releases/Releases.java'), 'utf8');
   const pipelineJava = fs.readFileSync(path.join(uiRoot, 'releases-ui/src/main/java/dev/sayaya/nerv/releases/ReleasePipelineGraph.java'), 'utf8');
   const hubJava = fs.readFileSync(path.join(uiRoot, 'hub-ui/src/main/java/dev/sayaya/nerv/hub/Hub.java'), 'utf8');
@@ -41,7 +41,7 @@ test('CASE-NERV-436: coarse panels are split in releases, hub, and agents; rende
 });
 
 test('CASE-NERV-436: snapshotPanelUiState and restorePanelUiState preserve open <details> and scrollTop across panel replacement', () => {
-  const routingJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/00-core-routing-api.js'), 'utf8');
+  const routingJs = ['00-core-api-cache.js', '02-core-panel-engine.js', '05-core-routing-nav.js'].map(f => fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js', f), 'utf8')).join('\n');
   const startIdx = routingJs.indexOf('function collectPanelElements(');
   const endIdx = routingJs.indexOf('// Each renderer owns complete nodes');
   assert.ok(startIdx > 0 && endIdx > startIdx, 'expected panel UI state helpers in 00-core-routing-api.js');
