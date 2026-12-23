@@ -1196,6 +1196,8 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 
 	ownedRunIDs := make(map[string]struct{})
 	defer s.releaseSteeringLoopRuns(ownedRunIDs)
+	const maxLiveChatResumeTurns = 6
+	liveChatResumeTurns := 0
 	retried := false
 	for nudgeTurn := 0; ; nudgeTurn++ {
 		allowProtected = s.latestProtectedPathsAllowed(ctx, c.ID, allowProtected)
@@ -1394,6 +1396,7 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 			s.markCaseSteeringApplied(c.ID, seat.Zone, runID)
 		}
 		finishRun()
+		hadLiveChat := s.consumeRunInFlightChat(runID) || strings.Contains(claimedSteer, inFlightLiveChatPrefix)
 
 		minutesElapsed += turnElapsedMinutes(out.DurationMS)
 
@@ -1461,6 +1464,7 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 		waiting = out.NeedsUserInput
 		incompleteReason = ""
 		todoOnlyIncomplete := false
+		hasCommittedChanges := false
 		combinedReport := combineTurnReports(priorTurnReport, excerptText)
 		assessTurn := func(hasChanges bool) {
 			if !waiting {
@@ -1486,6 +1490,7 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 				return s.escalateAutonomousSolveFailure(ctx, c, seat, sessID, minutesElapsed, fmt.Sprintf("작업공간 커밋 오류: %v", cErr))
 			}
 			hasChanges := cellHasCommittedChanges(committedCell, changed)
+			hasCommittedChanges = hasChanges
 			assessTurn(hasChanges)
 			if (waiting || incompleteReason != "") && hasChanges {
 				if err := checkpoint.record(ctx, s, c, committedCell); err != nil {
@@ -1508,6 +1513,19 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 				mergeSHA = integ.mergeSHA
 				prURL = integ.prURL
 			}
+		}
+
+		// When an operator live dock chat (in_flight_chat / reply_operator / queued live chat) was handled
+		// during this turn without an explicit native decision request (out.NeedsUserInput), automatically
+		// resume the interrupted case work instead of halting into the Decision Inbox.
+		if hadLiveChat && !out.NeedsUserInput && (waiting || incompleteReason != "" || (workCell.RepoBacked && !hasCommittedChanges)) && liveChatResumeTurns < maxLiveChatResumeTurns {
+			liveChatResumeTurns++
+			waiting = false
+			incompleteReason = ""
+			out.QuestionText = ""
+			priorTurnReport = combinedReport
+			turnPrompt = fmt.Sprintf("운영자와의 실시간 대화 응답이 완료되었습니다. 중단되었던 케이스 작업(%s: %s)을 이어서 마무리하고 검증까지 완료해 주세요.", c.ID, compactOneLineTitle(c.Goal, 80))
+			continue
 		}
 
 		if incompleteReason != "" && !retried && !strings.HasPrefix(incompleteReason, "판정 실패:") {

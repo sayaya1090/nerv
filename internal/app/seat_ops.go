@@ -19,6 +19,36 @@ import (
 	"time"
 )
 
+const inFlightLiveChatPrefix = "[운영자 실시간 대화 - reply_operator 도구로 현재 작업을 중단하지 않고 바로 답변할 수 있습니다]"
+
+func (s *Service) markRunHadInFlightChat(runID string) {
+	id := strings.TrimSpace(runID)
+	if s == nil || id == "" {
+		return
+	}
+	s.inquiryMu.Lock()
+	defer s.inquiryMu.Unlock()
+	if s.inFlightChatRuns == nil {
+		s.inFlightChatRuns = make(map[string]int)
+	}
+	s.inFlightChatRuns[id]++
+}
+
+func (s *Service) consumeRunInFlightChat(runID string) bool {
+	id := strings.TrimSpace(runID)
+	if s == nil || id == "" {
+		return false
+	}
+	s.inquiryMu.Lock()
+	defer s.inquiryMu.Unlock()
+	if s.inFlightChatRuns == nil {
+		return false
+	}
+	n := s.inFlightChatRuns[id]
+	delete(s.inFlightChatRuns, id)
+	return n > 0
+}
+
 func (s *Service) AskSeatDirectly(ctx context.Context, readerZone zone.Zone, seatID, sessionID, question string) (SeatInquiry, error) {
 	return s.askSeat(ctx, readerZone, seatID, sessionID, question, "", "")
 }
@@ -293,8 +323,9 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 			if targetSess == "" {
 				targetSess = sessID
 			}
-			inFlightDirective := "[운영자 실시간 대화 - reply_operator 도구로 현재 작업을 중단하지 않고 바로 답변할 수 있습니다]\n" + q
+			inFlightDirective := inFlightLiveChatPrefix + "\n" + q
 			if runID, sendErr := s.tryInFlightSteer(ctx, active.CaseID, active.RunID, st.SeatID, targetSess, inFlightDirective); sendErr == nil || errors.Is(sendErr, port.ErrInFlightSteerUnconfirmed) {
+				s.markRunHadInFlightChat(runID)
 				inq := SeatInquiry{
 					WorkspaceID: scope.WorkspaceID,
 					RequestID:   requestID,

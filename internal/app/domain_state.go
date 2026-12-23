@@ -43,6 +43,7 @@ func newArchiveRegistryState() archiveRegistryState {
 type caseRuntimeState struct {
 	inquiryMu           sync.Mutex
 	inflightInquiries   map[string]int
+	inFlightChatRuns    map[string]int
 	dockTurns           sync.Map // provisioned seat ID -> chan struct{}
 	memSeatInquiries    map[string][]SeatInquiry
 	memCaseSteering     map[string][]CaseSteeringEntry
@@ -65,6 +66,7 @@ type caseRuntimeState struct {
 func newCaseRuntimeState() caseRuntimeState {
 	return caseRuntimeState{
 		inflightInquiries:   make(map[string]int),
+		inFlightChatRuns:    make(map[string]int),
 		memSeatInquiries:    make(map[string][]SeatInquiry),
 		memCaseSteering:     make(map[string][]CaseSteeringEntry),
 		completedSteerRuns:  make(map[string]string),

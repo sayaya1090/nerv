@@ -112,6 +112,7 @@ func (g *peerGroup) replyOperator(_ context.Context, args json.RawMessage) (any,
 	if err := g.svc.appendSeatInquiryRecord(inq); err != nil {
 		return nil, err
 	}
+	g.svc.markRunHadInFlightChat(g.runID)
 	g.svc.notifyRuntimeChange(g.owner.Zone)
 	return map[string]any{
 		"delivered":  true,
