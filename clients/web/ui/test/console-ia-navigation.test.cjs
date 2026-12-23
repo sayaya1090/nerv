@@ -7,7 +7,7 @@ const path = require('node:path');
 
 const uiRoot = path.resolve(__dirname, '..');
 
-test('CASE-NERV-427: rail compresses to 6 destinations, /companions integrates runtime/cost sub-tabs, and node admin + scope badge are separated', () => {
+test('CASE-NERV-427 / CASE-NERV-464: rail compresses to 6 destinations, /companions integrates runtime/cost sub-tabs, and shell chrome is slimmed', () => {
   const indexHtml = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/index.html'), 'utf8');
   const routingJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/05-core-routing-nav.js'), 'utf8');
   const bootJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/50-agent-dock-ui-and-boot.js'), 'utf8');
@@ -19,22 +19,22 @@ test('CASE-NERV-427: rail compresses to 6 destinations, /companions integrates r
   assert.match(routingJs, /railActiveId = \(currentId === "agents" \|\| currentId === "cost"\) \? "seats" : currentId/, 'companions rail item should stay active for /agents and /cost');
   assert.match(routingJs, /drawCompanionSubtabs/, 'drawMenu should render companion sub-tabs');
 
-  // 2. Node global management button & scope context badge
-  assert.match(indexHtml, /id="open-node-admin"/, 'index.html #railFoot should declare dedicated #open-node-admin entry');
-  assert.match(indexHtml, /id="scope-context-badge"/, 'index.html toolbar should declare #scope-context-badge');
-  assert.match(routingJs, /syncScopeContextBadge/, '05-core-routing-nav.js should update #scope-context-badge');
-  assert.match(bootJs, /\$\("open-node-admin"\)/, '50-agent-dock-ui-and-boot.js should wire #open-node-admin click handler');
+  // 2. CASE-NERV-464: redundant shell chrome removed (#scope-context-badge, #open-node-admin, #section-code) & #stream hidden when live
+  assert.doesNotMatch(indexHtml, /id="scope-context-badge"/, 'index.html must remove redundant #scope-context-badge');
+  assert.doesNotMatch(indexHtml, /id="open-node-admin"/, 'index.html #railFoot must unify on #open-settings without #open-node-admin');
+  assert.doesNotMatch(indexHtml, /id="section-code"/, 'index.html .page-heading must remove redundant #section-code eyebrow');
+  assert.doesNotMatch(bootJs, /\$\("open-node-admin"\)/, '50-agent-dock-ui-and-boot.js must not bind removed #open-node-admin');
+  assert.match(routingJs, /el\.hidden = Boolean\(connected\);/, 'streamState should hide #stream when connected');
+  assert.match(baseCss, /\.wire\.live,\s*\.wire\[hidden\]\s*\{\s*display:\s*none;\s*\}/, '00-base-and-shell.css should hide .wire when live or hidden');
+  assert.doesNotMatch(baseCss, /\.scope-context-badge/, '00-base-and-shell.css must remove .scope-context-badge styles');
 
   // 3. CSS styles exist
   assert.match(baseCss, /\.companion-subtabs/, '00-base-and-shell.css should style .companion-subtabs');
-  assert.match(baseCss, /\.scope-context-badge\[data-scope="node"\]/, '00-base-and-shell.css should style node scope badge distinctly');
 
   // 4. KO/EN i18n symmetry
   const ko = JSON.parse(fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/i18n/language.ko.json'), 'utf8'));
   const en = JSON.parse(fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/i18n/language.en.json'), 'utf8'));
   for (const key of [
-    'menu.nodeAdmin', 'menu.nodeAdmin.short',
-    'shell.scope.node', 'shell.scope.workspace',
     'shell.companionTabs.aria', 'shell.companionTabs.seats', 'shell.companionTabs.agents', 'shell.companionTabs.cost'
   ]) {
     assert.ok(ko[key], `KO i18n missing ${key}`);
@@ -49,7 +49,7 @@ test('CASE-NERV-427: rail compresses to 6 destinations, /companions integrates r
   assert.match(demoSmoke, /#companion-subtabs\s+\[data-companion-tab=/, 'demo-smoke.cjs should navigate runtime/cost via #companion-subtabs');
 });
 
-test('CASE-NERV-450: node admin context hides duplicate #open-settings while workspace context distinguishes workspace settings from node admin', () => {
+test('CASE-NERV-464: unified #open-settings rail state stays visible across node and workspace contexts with scoped label', () => {
   const vm = require('node:vm');
   const routingJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/05-core-routing-nav.js'), 'utf8');
   const m = routingJs.match(/function computeSettingsRailState\([^)]*\)\s*\{[\s\S]*?\n  \}/);
@@ -59,36 +59,28 @@ test('CASE-NERV-450: node admin context hides duplicate #open-settings while wor
   vm.runInContext(`${m[0]}; __fn = computeSettingsRailState;`, ctx);
   const fn = (...a) => ({...ctx.__fn(...a)});
 
-  // 1. Node-global admin context: hide duplicate #open-settings, highlight #open-node-admin on /settings
+  // 1. Node-global context: single #open-settings entry active on /settings
   assert.deepEqual(fn(true, '', 'settings'), {
-    showNodeAdmin: true,
-    showSettings: false,
-    nodeAdminActive: true,
-    settingsActive: false,
+    showSettings: true,
+    settingsActive: true,
     settingsScope: 'node'
   });
   assert.deepEqual(fn(true, '', 'cases'), {
-    showNodeAdmin: true,
-    showSettings: false,
-    nodeAdminActive: false,
+    showSettings: true,
     settingsActive: false,
     settingsScope: 'node'
   });
 
-  // 2. Workspace context (node admin): both buttons shown, #open-settings labeled workspace & active on /settings, #open-node-admin inactive
+  // 2. Workspace context: #open-settings labeled workspace & active on /settings
   assert.deepEqual(fn(true, 'nerv', 'settings'), {
-    showNodeAdmin: true,
     showSettings: true,
-    nodeAdminActive: false,
     settingsActive: true,
     settingsScope: 'workspace'
   });
 
-  // 3. Non-admin user: #open-node-admin hidden, #open-settings shown and active on /settings
+  // 3. Non-admin user: #open-settings shown and active on /settings
   assert.deepEqual(fn(false, '', 'settings'), {
-    showNodeAdmin: false,
     showSettings: true,
-    nodeAdminActive: false,
     settingsActive: true,
     settingsScope: 'node'
   });

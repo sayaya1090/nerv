@@ -820,17 +820,18 @@ md-dialog#confirm md-divider {
   border-radius: var(--md-sys-shape-corner-full);
   margin-right: 8px;
 }
-.wire.live::before { background: var(--md-sys-color-primary); }
+.wire.live,
+.wire[hidden] { display: none; }
 
 .page-heading {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin: 14px 0 12px;
-  gap: 12px;
+  margin: 6px 0 8px;
+  gap: 10px;
 }
 .page-heading h1 {
-  font-size: clamp(1.35rem, 1.9vw, 1.7rem);
+  font-size: clamp(1.2rem, 1.6vw, 1.45rem);
   line-height: 1.2;
 }
 .page-heading-actions {
@@ -1757,26 +1758,7 @@ blockquote {
 .meter-wrap { margin: 8px 0 12px; }
 
 
-/* CASE-NERV-427: Unified Companion Sub-Tabs & Scope Context Badge */
-.scope-context-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  padding: 0.25rem 0.65rem;
-  border-radius: 999px;
-  font-size: 0.75rem;
-  font-weight: 600;
-  letter-spacing: 0.01em;
-  white-space: nowrap;
-  border: 1px solid var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.16));
-  background: var(--md-sys-color-surface-container-high, rgba(255, 255, 255, 0.06));
-  color: var(--md-sys-color-on-surface-variant);
-}
-.scope-context-badge[data-scope="node"] {
-  border-color: var(--md-sys-color-primary, #6750a4);
-  background: color-mix(in srgb, var(--md-sys-color-primary, #6750a4) 14%, transparent);
-  color: var(--md-sys-color-primary, #d0bcff);
-}
+/* CASE-NERV-427 / CASE-NERV-464: Unified Companion Sub-Tabs */
 .companion-subtabs {
   display: flex;
   flex-wrap: wrap;
@@ -4229,7 +4211,7 @@ md-outlined-card .inquiry-send {
   .login-options {
     border-radius: 0 0 var(--md-sys-shape-corner-large) var(--md-sys-shape-corner-large);
   }
-  .page-heading { margin: 18px 0 16px; }
+  .page-heading { margin: 8px 0 10px; }
   md-outlined-card { padding: 14px; }
   md-outlined-card.kcard { padding: 14px; }
   .flow-panel, .kanban-board, .squad-matrix { padding: 14px 12px; }
