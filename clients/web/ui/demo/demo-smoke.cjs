@@ -207,6 +207,8 @@ async function run() {
     await manager.locator('[data-seat-card="billing-api"] header').click();
     await manager.locator('[data-seat-card="billing-api"] .delete-seat-btn').waitFor();
     await manager.locator('[data-seat-card="billing-api"] .delete-seat-btn').click();
+    await manager.locator('#confirm-guard-check').waitFor();
+    await manager.locator('#confirm-guard-check').check();
     await manager.locator('#apply').click();
     await manager.getByText('컴패니언을 삭제했습니다 (billing-api).', {exact: false}).first().waitFor();
     assert.equal(await manager.locator('[data-seat-card="billing-api"]').count(), 0, 'deleted seat card must disappear');
@@ -519,6 +521,8 @@ async function run() {
     await manager.locator('#proj-submit-btn').click();
     await manager.locator('.proj-card[data-project-id="payments-service"]').waitFor();
     await manager.locator('.proj-card[data-project-id="payments-service"] [data-proj-action="delete"]').click();
+    await manager.locator('#confirm-guard-check').waitFor();
+    await manager.locator('#confirm-guard-check').check();
     await manager.locator('#apply').click();
     await manager.locator('.proj-card[data-project-id="payments-service"]').waitFor({state: 'detached'});
     assert.equal(await manager.locator('.proj-card[data-project-id="payments-service"]').count(), 0, 'deleted project card must disappear');
