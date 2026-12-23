@@ -544,3 +544,59 @@ test('CASE-NERV-363: /setup supports standalone vs join_cluster start mode, invi
     assert.ok(ko[k] && en[k], `missing symmetric join_cluster i18n key ${k}`);
   }
 });
+
+test('CASE-NERV-369: /workspaces/new and join_cluster modules guide & help tour reflect actual module counts (4 / 6 / 2)', () => {
+  const src = read('shell-ui/src/main/webapp/js/25-setup-provisioning.js');
+  const m = src.match(/const PROVISION_HARNESS_OPTIONS = \[[\s\S]*?function buildProvisionGuideTourSteps\(mode, scope, currentStepId, toggles = \{\}\) \{[\s\S]*?\n  \}/);
+  assert.ok(m, 'provisioning helpers must exist');
+
+  const ctx = vm.createContext({ Buffer });
+  vm.runInContext(`${m[0]}\n__api = { getProvisionSteps, buildProvisionGuideTourSteps };`, ctx);
+  const { getProvisionSteps, buildProvisionGuideTourSteps } = ctx.__api;
+
+  // 1. Mode-specific modules step whatKey
+  const wsModStep = getProvisionSteps('workspace', { repo: true, seats: true }).find(s => s.id === 'modules');
+  assert.equal(wsModStep.whatKey, 'setup.sec.modules.whatWorkspace');
+
+  const initStandaloneModStep = getProvisionSteps('initial', { repo: true, seats: true }, 'standalone').find(s => s.id === 'modules');
+  assert.equal(initStandaloneModStep.whatKey, 'setup.sec.modules.what');
+
+  const initJoinModStep = getProvisionSteps('initial', { repo: true, seats: true }, 'join_cluster').find(s => s.id === 'modules');
+  assert.equal(initJoinModStep.whatKey, 'setup.sec.modules.whatJoin');
+
+  // 2. Mode-specific ? tour overview msgKey
+  const wsTour = buildProvisionGuideTourSteps('workspace', 'step', 'modules', {});
+  assert.equal(wsTour[0].msgKey, 'setup.tour.modules.overviewWorkspace');
+
+  const initTour = buildProvisionGuideTourSteps('initial', 'step', 'modules', { __startMode: 'standalone' });
+  assert.equal(initTour[0].msgKey, 'setup.tour.modules.overview');
+
+  const joinTour = buildProvisionGuideTourSteps('initial', 'step', 'modules', { __startMode: 'join_cluster' });
+  assert.equal(joinTour[0].msgKey, 'setup.tour.modules.overviewJoin');
+
+  // 3. Dynamic whatKey sync in syncWizardView
+  assert.match(src, /const whatEl = stepWhatEls\[st\.id\];/, 'syncWizardView must keep step guide description in sync when switching startMode');
+
+  // 4. KO/EN i18n content & symmetry
+  const ko = JSON.parse(read('shell-ui/src/main/i18n/language.ko.json'));
+  const en = JSON.parse(read('shell-ui/src/main/i18n/language.en.json'));
+  assert.deepEqual(Object.keys(ko).sort(), Object.keys(en).sort());
+
+  assert.match(ko['setup.sec.modules.whatWorkspace'], /4가지/);
+  assert.doesNotMatch(ko['setup.sec.modules.whatWorkspace'], /6가지/);
+  assert.match(en['setup.sec.modules.whatWorkspace'], /4 workspace-scoped/);
+  assert.doesNotMatch(en['setup.sec.modules.whatWorkspace'], /6 independent/);
+
+  assert.match(ko['setup.tour.modules.overviewWorkspace'], /4가지/);
+  assert.doesNotMatch(ko['setup.tour.modules.overviewWorkspace'], /6가지/);
+  assert.match(en['setup.tour.modules.overviewWorkspace'], /4 workspace-scoped/);
+  assert.doesNotMatch(en['setup.tour.modules.overviewWorkspace'], /6 independent/);
+
+  assert.match(ko['setup.sec.modules.whatJoin'], /2가지/);
+  assert.match(en['setup.sec.modules.whatJoin'], /2 local resource/);
+  assert.match(ko['setup.tour.modules.overviewJoin'], /2가지/);
+  assert.match(en['setup.tour.modules.overviewJoin'], /2 local resource/);
+
+  assert.doesNotMatch(ko['setup.tour.all.overviewWorkspace'], /엔드포인트|Vault/);
+  assert.doesNotMatch(en['setup.tour.all.overviewWorkspace'], /endpoint|Vault/i);
+});
