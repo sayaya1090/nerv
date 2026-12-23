@@ -340,33 +340,18 @@ public class Agents implements EntryPoint {
 
     private HTMLElement renderSchedulerPanels(JSONObject payload, JSONObject sched) {
         if (sched == null) return null;
-        List<JSONValue> jobs = values(sched, "jobs");
         List<JSONValue> routines = values(sched, "routines");
         boolean canManage = Host.canManage()
                 || bool(payload, "can_manage_workspace_agents")
                 || (bool(payload, "node_admin") && "secure".equalsIgnoreCase(str(payload, "zone")));
-        if (jobs.isEmpty() && routines.isEmpty() && !canManage) return null;
+        if (routines.isEmpty() && !canManage) return null;
 
-        boolean enabled = bool(sched, "enabled");
         HTMLElement section = panel("scheduler", () -> {
             HTMLElement sec = add(root(), "section", "");
             sec.id = "scheduler-panel";
             sec.className = "flow-panel scheduler-panel";
-            HTMLElement head = add(sec, "header", "");
-            head.className = "panel-head";
-            HTMLElement titles = add(head, "div", "");
-            add(titles, "p", "BACKGROUND SCHEDULER").className = "eyebrow";
-            add(titles, "h3", Labels.t("agents.s015", "상시 백그라운드 스케줄러"));
-            HTMLElement sub = add(head, "span", enabled
-                    ? Labels.t("agents.s016", "자동 주기 실행 활성")
-                    : Labels.t("agents.s017", "수동 실행 대기 (설정에서 주기 활성화 가능)"));
-            sub.className = "panel-sub";
 
-            HTMLElement grid = add(sec, "div", "");
-            grid.id = "scheduler-jobs-grid";
-            grid.className = "scheduler-grid";
-
-            // Unified Companion Autonomous Routines section (canonical editing hub).
+            // Companion Autonomous Routines section (canonical editing hub; system background scheduler lives in /settings).
             HTMLElement rtSec = add(sec, "div", "");
             rtSec.id = "scheduler-routines-section";
             rtSec.className = "scheduler-routines-section";
@@ -374,7 +359,7 @@ public class Agents implements EntryPoint {
             rtHead.className = "panel-head scheduler-routines-head";
             HTMLElement rtTitles = add(rtHead, "div", "");
             add(rtTitles, "p", "AUTONOMOUS ROUTINES").className = "eyebrow";
-            add(rtTitles, "h4", Labels.t("agents.routinesTitle", "컴패니언 자율 루틴"));
+            add(rtTitles, "h3", Labels.t("agents.routinesTitle", "컴패니언 자율 루틴"));
             add(rtTitles, "span", Labels.t("agents.routinesHint", "정형 이슈·PR 동기화는 커넥터가 담당하며, 자율 루틴은 비정형 탐색 및 /hub 산출물 자동 발행에 사용합니다.")).className = "panel-sub";
 
             if (canManage) {
@@ -402,23 +387,11 @@ public class Agents implements EntryPoint {
                 HTMLElement emptyNote = add(rtSec, "p", Labels.t("agents.routinesEmpty", "등록된 컴패니언 자율 루틴이 없습니다."));
                 emptyNote.className = "panel-sub";
             }
-        }, enabled, canManage, routineEditorOpen, routines.isEmpty());
+        }, canManage, routineEditorOpen, routines.isEmpty());
 
         if (section == null) return null;
-        HTMLElement jobsGrid = (HTMLElement) section.querySelector("#scheduler-jobs-grid");
         HTMLElement editorHost = (HTMLElement) section.querySelector("#scheduler-routine-editor-host");
         HTMLElement rtGrid = (HTMLElement) section.querySelector("#scheduler-routines-grid");
-
-        if (jobsGrid != null) {
-            for (JSONValue jv : jobs) {
-                JSONObject job = jv.isObject();
-                if (job == null) continue;
-                String name = str(job, "job");
-                panelAt(jobsGrid, "scheduler/job/" + name,
-                        () -> renderSchedulerJobCard(root(), job, canManage),
-                        job, canManage);
-            }
-        }
 
         if (editorHost != null && canManage && routineEditorOpen) {
             JSONObject editingObj = null;
@@ -461,25 +434,6 @@ public class Agents implements EntryPoint {
             }
         }
         return section;
-    }
-
-    private void renderSchedulerJobCard(HTMLElement parent, JSONObject job, boolean canManage) {
-        String name = str(job, "job");
-        String status = str(job, "last_status");
-        String tone = "ok".equals(status) ? "done" : ("backoff".equals(status) ? "warn" : "neutral");
-        HTMLElement card = subCardIn(parent, name, jobTitle(name), status, tone);
-        field(card, Labels.t("agents.s018", "실행 주기"), str(job, "interval"));
-        field(card, Labels.t("agents.s019", "누적 실행"), str(job, "runs_total") + Labels.t("agents.s020", "회"));
-        if (!str(job, "last_run_at").isEmpty()) {
-            field(card, Labels.t("agents.s021", "최근 실행"), str(job, "last_run_at"));
-        }
-        if (!str(job, "last_summary").isEmpty()) {
-            field(card, Labels.t("agents.s022", "최근 결과"), str(job, "last_summary"));
-        }
-        if (canManage) {
-            HTMLElement foot = add(card, "footer", "");
-            actionWithIcon(foot, Labels.t("agents.s023", "즉시 실행"), () -> Host.runSchedulerJob(name), false, Icons.BOLT, false);
-        }
     }
 
     private void renderRoutineCard(HTMLElement parent, JSONObject rt, boolean canManage) {
@@ -661,15 +615,6 @@ public class Agents implements EntryPoint {
             });
         }, true, Icons.CHECK, false);
         saveBtn.id = "routine-save-btn";
-    }
-
-    private static String jobTitle(String name) {
-        switch (name) {
-            case "connector_sync": return Labels.t("agents.s024", "외부 이슈 및 PR 자동 동기화");
-            case "idle_dream": return Labels.t("agents.s025", "업무 기록 수동 정리");
-            case "stale_triage": return Labels.t("agents.s026", "갱신 필요 산출물 점검");
-            default: return name;
-        }
     }
 
     private static void appendCaseActionFooter(HTMLElement parent, String targetCaseId, boolean inlineRunScoped) {

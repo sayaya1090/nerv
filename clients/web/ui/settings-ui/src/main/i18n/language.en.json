@@ -170,5 +170,18 @@
   "settings.tabCluster": "Cluster & Remote Peers",
   "settings.tabAccess": "Access & Preferences",
   "settings.scopeShared": "Cluster synced",
-  "settings.scopeLocal": "Local only"
+  "settings.scopeLocal": "Local only",
+  "settings.schedulerTitle": "Background scheduler",
+  "settings.schedulerActive": "Periodic execution active",
+  "settings.schedulerManual": "Manual trigger only (enable intervals in runtime policy below)",
+  "settings.schedulerEmpty": "No background scheduler jobs configured.",
+  "settings.schedulerInterval": "Interval",
+  "settings.schedulerRuns": "Total runs",
+  "settings.schedulerRunsUnit": " runs",
+  "settings.schedulerLastRun": "Last run",
+  "settings.schedulerLastSummary": "Last summary",
+  "settings.schedulerRunNow": "Run now",
+  "settings.schedulerJobSync": "External issue & PR sync",
+  "settings.schedulerJobDream": "Manual knowledge consolidation",
+  "settings.schedulerJobStale": "Stale artifact check"
 }

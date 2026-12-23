@@ -138,6 +138,65 @@ final class SettingsDoctorPanel {
     }
 
 
+    void renderBackgroundSchedulerPanel(JSONObject payload, boolean canRunJobs) {
+        JSONObject sched = obj(payload, "scheduler_status");
+        if (sched == null) return;
+        List<JSONValue> jobs = values(sched, "jobs");
+        boolean enabled = bool(sched, "enabled");
+
+        HTMLElement sec = add(root(), "section", "");
+        sec.id = "settings-scheduler-panel";
+        sec.className = "flow-panel scheduler-panel";
+        HTMLElement head = add(sec, "header", "");
+        head.className = "panel-head";
+        HTMLElement titles = add(head, "div", "");
+        add(titles, "p", "BACKGROUND SCHEDULER").className = "eyebrow";
+        add(titles, "h3", Labels.t("settings.schedulerTitle", "상시 백그라운드 스케줄러"));
+        HTMLElement sub = add(head, "span", enabled
+                ? Labels.t("settings.schedulerActive", "자동 주기 실행 활성")
+                : Labels.t("settings.schedulerManual", "수동 실행 대기 (아래 런타임 정책에서 주기 활성화 가능)"));
+        sub.className = "panel-sub";
+
+        if (jobs.isEmpty()) {
+            HTMLElement empty = add(sec, "p", Labels.t("settings.schedulerEmpty", "등록된 백그라운드 스케줄러 작업이 없습니다."));
+            empty.className = "panel-sub";
+            return;
+        }
+
+        HTMLElement grid = add(sec, "div", "");
+        grid.id = "settings-scheduler-jobs-grid";
+        grid.className = "scheduler-grid";
+        for (JSONValue jv : jobs) {
+            JSONObject job = jv.isObject();
+            if (job == null) continue;
+            String name = str(job, "job");
+            String status = str(job, "last_status");
+            String tone = "ok".equals(status) ? "done" : ("backoff".equals(status) ? "warn" : "neutral");
+            HTMLElement c = subCardIn(grid, name, schedulerJobTitle(name), status, tone);
+            field(c, Labels.t("settings.schedulerInterval", "실행 주기"), str(job, "interval"));
+            field(c, Labels.t("settings.schedulerRuns", "누적 실행"), str(job, "runs_total") + Labels.t("settings.schedulerRunsUnit", "회"));
+            if (!str(job, "last_run_at").isEmpty()) {
+                field(c, Labels.t("settings.schedulerLastRun", "최근 실행"), str(job, "last_run_at"));
+            }
+            if (!str(job, "last_summary").isEmpty()) {
+                field(c, Labels.t("settings.schedulerLastSummary", "최근 결과"), str(job, "last_summary"));
+            }
+            if (canRunJobs) {
+                HTMLElement foot = add(c, "footer", "");
+                actionWithIcon(foot, Labels.t("settings.schedulerRunNow", "즉시 실행"), () -> Host.runSchedulerJob(name), false, Icons.BOLT, false);
+            }
+        }
+    }
+
+    private static String schedulerJobTitle(String name) {
+        switch (name) {
+            case "connector_sync": return Labels.t("settings.schedulerJobSync", "외부 이슈 및 PR 자동 동기화");
+            case "idle_dream": return Labels.t("settings.schedulerJobDream", "업무 기록 수동 정리");
+            case "stale_triage": return Labels.t("settings.schedulerJobStale", "갱신 필요 산출물 점검");
+            default: return name;
+        }
+    }
+
     private static void doctorSummaryCell(HTMLElement grid, String label, String value, Icons.Icon icon) {
         HTMLElement cell = add(grid, "div", "");
         cell.className = "inbox-summary-cell";

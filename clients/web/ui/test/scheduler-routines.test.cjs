@@ -89,3 +89,31 @@ test('CASE-NERV-530: apiRequest uses showNotice() instead of undefined notice() 
   assert.doesNotMatch(shellJs, /(?<![.\w$])notice\s*\(/, '10-workspace-and-releases.js must not contain bare notice() calls');
   assert.doesNotMatch(consoleJs, /(?<![.\w$])notice\s*\(/, 'assembled console.js must not contain bare notice() calls');
 });
+
+test('CASE-NERV-533: system background scheduler lives in /settings diagnostics tab while /agents focuses on runtime activity and routines', () => {
+  const agentsJava = fs.readFileSync(path.join(uiRoot, 'agents-ui/src/main/java/dev/sayaya/nerv/agents/Agents.java'), 'utf8');
+  const settingsJava = fs.readFileSync(path.join(uiRoot, 'settings-ui/src/main/java/dev/sayaya/nerv/settings/Settings.java'), 'utf8');
+  const doctorJava = fs.readFileSync(path.join(uiRoot, 'settings-ui/src/main/java/dev/sayaya/nerv/settings/SettingsDoctorPanel.java'), 'utf8');
+
+  // 1. /agents no longer renders system background scheduler jobs grid
+  assert.doesNotMatch(agentsJava, /scheduler-jobs-grid/, 'Agents.java must not render system #scheduler-jobs-grid');
+  assert.doesNotMatch(agentsJava, /"BACKGROUND SCHEDULER"/, 'Agents.java must not render system BACKGROUND SCHEDULER section');
+  assert.doesNotMatch(agentsJava, /Host\.runSchedulerJob/, 'Agents.java must not trigger system Host.runSchedulerJob');
+  assert.match(agentsJava, /scheduler-routines-section/, 'Agents.java must keep #scheduler-routines-section for companion autonomous routines');
+
+  // 2. /settings renders system background scheduler in core/diagnostics tab and workspace settings
+  assert.match(settingsJava, /panel\("settings-scheduler",\s*\(\)\s*->\s*doctorPanel\.renderBackgroundSchedulerPanel/, 'Settings.java must register settings-scheduler panel');
+  assert.match(settingsJava, /"settings-scheduler":\s*\["core"\]/, 'settings-scheduler panel must belong to core/diagnostics tab');
+  assert.match(settingsJava, /panel\("settings-ws-scheduler",\s*\(\)\s*->\s*doctorPanel\.renderBackgroundSchedulerPanel/, 'Settings.java must render settings-ws-scheduler in workspace scope');
+  assert.match(doctorJava, /sec\.id\s*=\s*"settings-scheduler-panel"/, 'SettingsDoctorPanel.java must render #settings-scheduler-panel');
+  assert.match(doctorJava, /grid\.id\s*=\s*"settings-scheduler-jobs-grid"/, 'SettingsDoctorPanel.java must render #settings-scheduler-jobs-grid');
+  assert.match(doctorJava, /Host\.runSchedulerJob\(name\)/, 'SettingsDoctorPanel.java must wire Host.runSchedulerJob for immediate trigger');
+
+  // 3. Symmetric KO/EN i18n keys for settings-ui background scheduler
+  const ko = JSON.parse(fs.readFileSync(path.join(uiRoot, 'settings-ui/src/main/i18n/language.ko.json'), 'utf8'));
+  const en = JSON.parse(fs.readFileSync(path.join(uiRoot, 'settings-ui/src/main/i18n/language.en.json'), 'utf8'));
+  assert.deepEqual(Object.keys(ko).sort(), Object.keys(en).sort(), 'settings-ui KO/EN i18n keys must match');
+  for (const key of ['settings.schedulerTitle', 'settings.schedulerActive', 'settings.schedulerManual', 'settings.schedulerRunNow']) {
+    assert.ok(ko[key] && en[key], `settings-ui missing symmetric i18n key ${key}`);
+  }
+});

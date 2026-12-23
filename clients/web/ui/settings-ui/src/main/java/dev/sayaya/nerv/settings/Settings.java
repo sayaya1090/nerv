@@ -65,6 +65,11 @@ public class Settings implements EntryPoint {
                 panel("settings-ws-resources", () -> nodeConfigPanel.renderWorkspaceConfigPanel(wsScopeId), "ws-res", wsScopeId, canAdminWs);
                 panel("settings-ws-peers", () -> peersPanel.renderPeerPairingPanel(wsScopeId), "ws-peers", wsScopeId, canAdminWs);
             }
+            boolean canRunWsScheduler = bool(payload, "can_manage_workspace_scheduler") || canAdminWs;
+            if (obj(payload, "scheduler_status") != null) {
+                panel("settings-ws-scheduler", () -> doctorPanel.renderBackgroundSchedulerPanel(payload, canRunWsScheduler),
+                        fields(payload, "scheduler_status", "can_manage_workspace_scheduler", "workspace_role", "node_admin"));
+            }
             panel("settings-display", () -> renderDisplayPreferencesPanel(zoneStr, tierStr), zoneStr, tierStr);
             Host.syncPreferenceControls();
             return;
@@ -91,6 +96,8 @@ public class Settings implements EntryPoint {
         }
         panel("settings-tabs", this::renderCategoryTabs, "tabs", activeTab);
         panel("settings-doctor", doctorPanel::renderDoctorPanel, "doctor", canManage);
+        panel("settings-scheduler", () -> doctorPanel.renderBackgroundSchedulerPanel(payload, canManage),
+                fields(payload, "scheduler_status", "can_manage"));
         panel("settings-runtime", () -> nodeConfigPanel.renderRuntimeConfigEditor(payload),
                 fields(payload, "config_path", "persisted_tier", "deployment_tier", "scheduler", "repos", "vaults", "integrations", "endpoints", "workspace_id"));
         panel("settings-workspaces", () -> nodeConfigPanel.renderWorkspaceConfigPanel(""), "ws", canManage);
@@ -189,6 +196,7 @@ public class Settings implements EntryPoint {
         }
         var map = {
             "settings-doctor": ["core"],
+            "settings-scheduler": ["core"],
             "settings-runtime": ["core", "resources"],
             "settings-workspaces": ["resources"],
             "settings-peers": ["cluster"],
