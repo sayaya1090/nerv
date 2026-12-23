@@ -61,3 +61,43 @@ test("CASE-222: demo-mock.js provides enabled peer catalog, pairing APIs, and se
   assert.match(demoJs, /method === "DELETE" && peerDelMatch/);
   assert.match(demoJs, /configured_peers:/);
 });
+
+test("CASE-NERV-372: live peer status/version badges and cluster upgrade UI panel are wired end-to-end", () => {
+  const settingsJava = read("settings-ui/src/main/java/dev/sayaya/nerv/settings/Settings.java");
+  assert.match(settingsJava, /peer-probe-refresh-btn/);
+  assert.match(settingsJava, /peer-status-badge/);
+  assert.match(settingsJava, /peer-version-badge/);
+  assert.match(settingsJava, /cluster-upgrade-panel/);
+  assert.match(settingsJava, /upgrade-feed-url/);
+  assert.match(settingsJava, /upgrade-save-feed-btn/);
+  assert.match(settingsJava, /upgrade-check-btn/);
+  assert.match(settingsJava, /upgrade-trigger-btn/);
+  assert.match(settingsJava, /Host\.loadClusterUpgrade/);
+  assert.match(settingsJava, /Host\.updateClusterUpgradeConfig/);
+  assert.match(settingsJava, /Host\.checkClusterUpgradeFeed/);
+  assert.match(settingsJava, /Host\.triggerClusterUpgrade/);
+  assert.match(settingsJava, /Host\.actClusterUpgrade/);
+
+  const hostJava = read("nerv-bridge/src/main/java/dev/sayaya/nerv/bridge/Host.java");
+  for (const fn of ["loadClusterUpgrade", "updateClusterUpgradeConfig", "checkClusterUpgradeFeed", "triggerClusterUpgrade", "actClusterUpgrade"]) {
+    assert.match(hostJava, new RegExp(`void\\s+${fn}\\b`), `Host.java must expose ${fn}`);
+  }
+
+  const shellJs = read("shell-ui/src/main/webapp/console.js");
+  assert.match(shellJs, /\/api\/peers\/upgrade/);
+  assert.match(shellJs, /\/api\/peers\/upgrade\/config/);
+  assert.match(shellJs, /\/api\/peers\/upgrade\/check/);
+  assert.match(shellJs, /\/api\/peers\/upgrade\/trigger/);
+
+  const css = read("shell-ui/src/main/webapp/console.css");
+  assert.match(css, /\.peer-status-badge/);
+  assert.match(css, /\.peer-version-badge/);
+  assert.match(css, /\.upgrade-state-badge/);
+
+  const demoJs = read("demo/demo-mock.js");
+  assert.match(demoJs, /path === "\/api\/peers\/upgrade"/);
+  assert.match(demoJs, /path === "\/api\/peers\/upgrade\/config"/);
+  assert.match(demoJs, /path === "\/api\/peers\/upgrade\/check"/);
+  assert.match(demoJs, /path === "\/api\/peers\/upgrade\/trigger"/);
+  assert.match(demoJs, /version_relation/);
+});

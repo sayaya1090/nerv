@@ -80,6 +80,7 @@ public class Settings implements EntryPoint {
                 fields(payload, "config_path", "persisted_tier", "deployment_tier", "scheduler", "repos", "vaults", "integrations", "endpoints", "workspace_id"));
         panel("settings-workspaces", this::renderWorkspaceConfigPanel, "ws", canManage);
         panel("settings-peers", this::renderPeerPairingPanel, "peers", canManage);
+        panel("settings-cluster-upgrade", this::renderClusterUpgradePanel, "cluster-upgrade", canManage);
         panel("settings-access", this::renderAccessAndIdentityPanel, "access", canManage);
         panel("settings-doctor", this::renderDoctorPanel, "doctor", canManage);
     }
@@ -1309,12 +1310,17 @@ public class Settings implements EntryPoint {
         HTMLElement titles = add(header, "div", "");
         add(titles, "p", "REMOTE PEER PAIRING").className = "eyebrow";
         add(titles, "h3", Labels.t("settings.peersTitle", "원격 노드 페어링 및 공개 관리"));
+        HTMLElement probeBtn = add(header, "md-outlined-button", Labels.t("settings.peersProbeBtn", "실시간 상태 검사"));
+        probeBtn.id = "peer-probe-refresh-btn";
         add(section, "p", Labels.t("settings.peersSub", "1회용 초대 키로 두 NERV 노드 간 양방향 mTLS 신뢰를 자동 완성하고 피어별 공개 에이전트를 제어합니다.")).className = "panel-sub";
 
         HTMLElement body = add(section, "div", "");
         body.className = "peer-pairing-body";
 
         Runnable[] reloadRef = new Runnable[]{null};
+        probeBtn.addEventListener("click", e -> {
+            if (reloadRef[0] != null) reloadRef[0].run();
+        });
         reloadRef[0] = () -> Host.loadPeers(json -> {
             body.innerHTML = "";
             JSONObject data = parse(json);
@@ -1421,7 +1427,45 @@ public class Settings implements EntryPoint {
                 row.className = "peer-card-row";
                 HTMLElement rowHead = add(row, "div", "");
                 rowHead.className = "peer-card-head";
-                add(rowHead, "strong", pid + " · " + str(p, "project") + " (" + str(p, "zone") + ")");
+                HTMLElement rowTitleGroup = add(rowHead, "div", "");
+                rowTitleGroup.className = "peer-card-title-group";
+                add(rowTitleGroup, "strong", pid + " · " + str(p, "project") + " (" + str(p, "zone") + ")");
+
+                String pStatus = str(p, "status");
+                boolean isOnline = "online".equals(pStatus);
+                String latencyStr = str(p, "latency_ms");
+                String checkedAt = str(p, "checked_at");
+                String probeErr = str(p, "error");
+                HTMLElement statusBadge = add(rowTitleGroup, "span",
+                        isOnline
+                                ? Labels.t("settings.peersStatusOnline", "온라인") + (latencyStr.isEmpty() ? "" : " · " + latencyStr + "ms")
+                                : Labels.t("settings.peersStatusOffline", "오프라인"));
+                statusBadge.className = "peer-status-badge " + (isOnline ? "is-online" : "is-offline");
+                String statusTip = checkedAt.isEmpty() ? "" : Labels.t("settings.peersCheckedAt", "검사 시각: ") + checkedAt;
+                if (!probeErr.isEmpty()) {
+                    statusTip = (statusTip.isEmpty() ? "" : statusTip + " · ") + probeErr;
+                }
+                if (!statusTip.isEmpty()) {
+                    statusBadge.title = statusTip;
+                }
+
+                String pVer = str(p, "version");
+                String pRel = str(p, "version_relation");
+                if (pRel.isEmpty()) pRel = "unknown";
+                String relLabel;
+                if ("same".equals(pRel)) relLabel = Labels.t("settings.peersVerSame", "일치");
+                else if ("newer".equals(pRel)) relLabel = Labels.t("settings.peersVerNewer", "신버전");
+                else if ("older".equals(pRel)) relLabel = Labels.t("settings.peersVerOlder", "구버전");
+                else if ("dev".equals(pRel)) relLabel = Labels.t("settings.peersVerDev", "개발빌드");
+                else relLabel = Labels.t("settings.peersVerUnknown", "확인 불가");
+                String verText = pVer.isEmpty() ? relLabel : (pVer + " · " + relLabel);
+                HTMLElement verBadge = add(rowTitleGroup, "span", verText);
+                verBadge.className = "peer-version-badge is-" + pRel;
+                String commitSha = str(p, "commit_sha");
+                if (!commitSha.isEmpty()) {
+                    verBadge.title = "commit " + commitSha;
+                }
+
                 HTMLElement delBtn = add(rowHead, "md-text-button", Labels.t("settings.peersDeleteBtn", "연결 해제"));
                 delBtn.className = "peer-delete-btn";
                 delBtn.addEventListener("click", e -> Host.deletePeer(pid, rj -> {
@@ -1458,6 +1502,198 @@ public class Settings implements EntryPoint {
                             });
                         });
                     }
+                }
+            }
+        });
+        reloadRef[0].run();
+    }
+
+    private void renderClusterUpgradePanel() {
+        HTMLElement section = add(root(), "section", "");
+        section.className = "flow-panel cluster-upgrade-panel";
+        section.id = "cluster-upgrade-panel";
+        HTMLElement header = add(section, "header", "");
+        header.className = "panel-head";
+        HTMLElement titles = add(header, "div", "");
+        add(titles, "p", "CLUSTER VERSION & UPGRADE").className = "eyebrow";
+        add(titles, "h3", Labels.t("settings.upgradeTitle", "클러스터 버전 및 업데이트"));
+        HTMLElement refreshBtn = add(header, "md-outlined-button", Labels.t("settings.upgradeRefreshBtn", "상태 새로고침"));
+        refreshBtn.id = "upgrade-refresh-btn";
+        add(section, "p", Labels.t("settings.upgradeSub", "공식 또는 사내 미러 릴리즈 피드를 확인하고, 승인 기반 단일 정본 스테이징으로 클러스터 전체 노드를 안전하게 동기화합니다.")).className = "panel-sub";
+
+        HTMLElement body = add(section, "div", "");
+        body.className = "cluster-upgrade-body";
+
+        Runnable[] reloadRef = new Runnable[]{null};
+        final String[] lastCheckedVersion = new String[]{""};
+        refreshBtn.addEventListener("click", e -> {
+            if (reloadRef[0] != null) reloadRef[0].run();
+        });
+
+        reloadRef[0] = () -> Host.loadClusterUpgrade(json -> {
+            body.innerHTML = "";
+            JSONObject data = parse(json);
+            String err = str(data, "error");
+            if (!err.isEmpty()) {
+                add(body, "p", err).className = "panel-sub";
+                return;
+            }
+
+            // 1. Local & peer version summary
+            JSONObject localVer = obj(data, "local_version");
+            String lvStr = localVer != null ? str(localVer, "version") : "";
+            String lvChan = localVer != null ? str(localVer, "release_channel") : "";
+            List<JSONValue> livePeers = values(data, "peers");
+            int onlineCount = 0;
+            int mismatchCount = 0;
+            for (JSONValue pv : livePeers) {
+                JSONObject po = pv == null ? null : pv.isObject();
+                if (po == null) continue;
+                if ("online".equals(str(po, "status"))) onlineCount++;
+                String rel = str(po, "version_relation");
+                if ("newer".equals(rel) || "older".equals(rel)) mismatchCount++;
+            }
+
+            HTMLElement summaryBox = add(body, "div", "");
+            summaryBox.className = "upgrade-summary-bar";
+            add(summaryBox, "span", Labels.t("settings.upgradeLocalVersion", "로컬 노드 버전: ") + (lvStr.isEmpty() ? "unknown" : lvStr)
+                    + (lvChan.isEmpty() ? "" : " (" + lvChan + ")")).className = "upgrade-summary-pill";
+            add(summaryBox, "span", Labels.t("settings.upgradePeersOnline", "피어 연결: ") + onlineCount + " / " + livePeers.size()).className = "upgrade-summary-pill";
+            if (mismatchCount > 0) {
+                add(summaryBox, "span", Labels.t("settings.upgradePeersMismatch", "버전 차이 피어: ") + mismatchCount).className = "upgrade-summary-pill is-warn";
+            }
+
+            // 2. Configurable release feed URL
+            HTMLElement feedBox = add(body, "div", "");
+            feedBox.className = "peer-box upgrade-feed-box";
+            HTMLElement feedInput = add(feedBox, "md-outlined-text-field", "");
+            feedInput.id = "upgrade-feed-url";
+            feedInput.setAttribute("label", Labels.t("settings.upgradeFeedUrlLabel", "릴리즈 확인 URL (공식 GitHub 또는 사내 미러)"));
+            setFieldValue(feedInput, str(data, "release_feed_url"));
+
+            HTMLElement feedActions = add(feedBox, "div", "");
+            feedActions.className = "form-actions upgrade-actions-row";
+            HTMLElement statusText = add(feedBox, "div", "");
+            statusText.id = "upgrade-check-result";
+            statusText.className = "upgrade-check-result";
+
+            HTMLElement saveFeedBtn = add(feedActions, "md-outlined-button", Labels.t("settings.upgradeSaveFeedBtn", "피드 URL 저장"));
+            saveFeedBtn.id = "upgrade-save-feed-btn";
+            saveFeedBtn.addEventListener("click", e -> {
+                JSONObject req = new JSONObject();
+                req.put("release_feed_url", new JSONString(fieldValue(feedInput).trim()));
+                Host.updateClusterUpgradeConfig(req.toString(), resJson -> {
+                    JSONObject res = parse(resJson);
+                    if (bool(res, "saved")) {
+                        statusText.textContent = Labels.t("settings.upgradeFeedSaved", "릴리즈 피드 URL을 저장했습니다: ") + str(res, "release_feed_url");
+                    } else if (!str(res, "error").isEmpty()) {
+                        statusText.textContent = str(res, "error");
+                    }
+                });
+            });
+
+            HTMLElement checkBtn = add(feedActions, "md-filled-tonal-button", Labels.t("settings.upgradeCheckBtn", "최신 버전 확인"));
+            checkBtn.id = "upgrade-check-btn";
+
+            HTMLElement triggerBtn = add(feedActions, "md-filled-button", Labels.t("settings.upgradeTriggerBtn", "업데이트 제안 발행"));
+            triggerBtn.id = "upgrade-trigger-btn";
+
+            checkBtn.addEventListener("click", e -> {
+                statusText.textContent = Labels.t("settings.upgradeChecking", "릴리즈 피드에서 최신 버전을 확인하는 중…");
+                JSONObject req = new JSONObject();
+                String curUrl = fieldValue(feedInput).trim();
+                if (!curUrl.isEmpty()) req.put("feed_url", new JSONString(curUrl));
+                Host.checkClusterUpgradeFeed(req.toString(), resJson -> {
+                    JSONObject res = parse(resJson);
+                    String rErr = str(res, "error");
+                    if (!rErr.isEmpty()) {
+                        statusText.textContent = rErr;
+                        return;
+                    }
+                    String latest = str(res, "latest_verified");
+                    boolean avail = bool(res, "update_available");
+                    lastCheckedVersion[0] = latest;
+                    if (latest.isEmpty()) {
+                        statusText.textContent = Labels.t("settings.upgradeNoVerified", "검증된 공식 릴리즈를 찾지 못했습니다.");
+                    } else if (avail) {
+                        statusText.textContent = Labels.t("settings.upgradeAvailableMsg", "업데이트 가능: 최신 검증 버전 ") + latest;
+                    } else {
+                        statusText.textContent = Labels.t("settings.upgradeUpToDateMsg", "최신 상태입니다 (최신 검증 버전: ") + latest + ")";
+                    }
+                });
+            });
+
+            triggerBtn.addEventListener("click", e -> {
+                JSONObject req = new JSONObject();
+                if (!lastCheckedVersion[0].isEmpty()) {
+                    req.put("version", new JSONString(lastCheckedVersion[0]));
+                }
+                String curUrl = fieldValue(feedInput).trim();
+                if (!curUrl.isEmpty()) req.put("feed_url", new JSONString(curUrl));
+                Host.triggerClusterUpgrade(req.toString(), resJson -> {
+                    JSONObject res = parse(resJson);
+                    if (!str(res, "error").isEmpty()) {
+                        statusText.textContent = str(res, "error");
+                        return;
+                    }
+                    if (reloadRef[0] != null) reloadRef[0].run();
+                });
+            });
+
+            // 3. Upgrade sessions & staging/fanout controls
+            List<JSONValue> upgrades = values(data, "upgrades");
+            HTMLElement upgList = add(body, "div", "");
+            upgList.className = "peer-card-list";
+            if (upgrades.isEmpty()) {
+                add(upgList, "p", Labels.t("settings.upgradeEmpty", "진행 중이거나 기록된 클러스터 업그레이드가 없습니다.")).className = "panel-sub";
+                return;
+            }
+            for (JSONValue uv : upgrades) {
+                JSONObject u = uv == null ? null : uv.isObject();
+                if (u == null) continue;
+                String uid = str(u, "upgrade_id");
+                String tVer = str(u, "target_version");
+                String uState = str(u, "state");
+                String sha = str(u, "artifact_sha256");
+                String reason = str(u, "cancel_reason");
+                List<JSONValue> targets = values(u, "target_peers");
+                JSONObject acksObj = obj(u, "acked_peers");
+                int ackCount = acksObj != null ? acksObj.keySet().size() : 0;
+
+                HTMLElement row = add(upgList, "div", "");
+                row.className = "peer-card-row upgrade-session-row";
+                HTMLElement rowHead = add(row, "div", "");
+                rowHead.className = "peer-card-head";
+                HTMLElement left = add(rowHead, "div", "");
+                left.className = "peer-card-title-group";
+                add(left, "strong", uid + " · " + tVer);
+                HTMLElement stateBadge = add(left, "span", uState);
+                stateBadge.className = "upgrade-state-badge is-" + uState;
+
+                HTMLElement meta = add(row, "div", "");
+                meta.className = "panel-sub";
+                String metaTxt = Labels.t("settings.upgradeAckProgress", "피어 적용: ") + ackCount + " / " + targets.size();
+                if (!sha.isEmpty()) {
+                    metaTxt += " · SHA-256: " + (sha.length() > 16 ? sha.substring(0, 16) + "…" : sha);
+                }
+                if (!reason.isEmpty()) {
+                    metaTxt += " · " + reason;
+                }
+                meta.textContent = metaTxt;
+
+                if ("pending_approval".equals(uState) || "staging".equals(uState) || "ready".equals(uState)) {
+                    HTMLElement actRow = add(rowHead, "div", "");
+                    actRow.className = "upgrade-session-actions";
+                    if ("pending_approval".equals(uState)) {
+                        HTMLElement approveBtn = add(actRow, "md-filled-button", Labels.t("settings.upgradeApproveBtn", "승인 및 스테이징 시작"));
+                        approveBtn.addEventListener("click", ev -> Host.actClusterUpgrade(uid, "approve", rj -> {
+                            if (reloadRef[0] != null) reloadRef[0].run();
+                        }));
+                    }
+                    HTMLElement cancelBtn = add(actRow, "md-text-button", Labels.t("settings.upgradeCancelBtn", "취소"));
+                    cancelBtn.addEventListener("click", ev -> Host.actClusterUpgrade(uid, "cancel", rj -> {
+                        if (reloadRef[0] != null) reloadRef[0].run();
+                    }));
                 }
             }
         });

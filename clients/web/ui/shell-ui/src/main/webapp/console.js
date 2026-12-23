@@ -3156,6 +3156,53 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       if (typeof onDone === "function") onDone(JSON.stringify({error: err?.message || String(err)}));
     }
   }
+  async function loadClusterUpgrade(onDone) {
+    try {
+      const res = await request("/api/peers/upgrade", {method: "GET"});
+      if (typeof onDone === "function") onDone(JSON.stringify(res || {}));
+    } catch (err) {
+      if (typeof onDone === "function") onDone(JSON.stringify({error: err?.message || String(err)}));
+    }
+  }
+  async function updateClusterUpgradeConfig(bodyJson, onDone) {
+    try {
+      const res = await request("/api/peers/upgrade/config", {method: "PUT", headers: {"Content-Type": "application/json"}, body: bodyJson || "{}"});
+      if (typeof onDone === "function") onDone(JSON.stringify(res || {}));
+    } catch (err) {
+      fail(err);
+      if (typeof onDone === "function") onDone(JSON.stringify({error: err?.message || String(err)}));
+    }
+  }
+  async function checkClusterUpgradeFeed(bodyJson, onDone) {
+    try {
+      const res = await request("/api/peers/upgrade/check", {method: "POST", headers: {"Content-Type": "application/json"}, body: bodyJson || "{}"});
+      if (typeof onDone === "function") onDone(JSON.stringify(res || {}));
+    } catch (err) {
+      fail(err);
+      if (typeof onDone === "function") onDone(JSON.stringify({error: err?.message || String(err)}));
+    }
+  }
+  async function triggerClusterUpgrade(bodyJson, onDone) {
+    try {
+      const res = await request("/api/peers/upgrade/trigger", {method: "POST", headers: {"Content-Type": "application/json"}, body: bodyJson || "{}"});
+      await refresh();
+      if (typeof onDone === "function") onDone(JSON.stringify(res || {}));
+    } catch (err) {
+      fail(err);
+      if (typeof onDone === "function") onDone(JSON.stringify({error: err?.message || String(err)}));
+    }
+  }
+  async function actClusterUpgrade(upgradeId, action, onDone) {
+    try {
+      const cleanAction = String(action || "").trim() === "cancel" ? "cancel" : "approve";
+      const res = await request("/api/peers/upgrade/" + encodeURIComponent(String(upgradeId || "")) + "/" + cleanAction, {method: "POST", headers: {"Content-Type": "application/json"}, body: "{}"});
+      await refresh();
+      if (typeof onDone === "function") onDone(JSON.stringify(res || {}));
+    } catch (err) {
+      fail(err);
+      if (typeof onDone === "function") onDone(JSON.stringify({error: err?.message || String(err)}));
+    }
+  }
   async function loadOrgImpact(provisionId, windowDays, onDone) {
     const cleanZone = String(zone || "secure").trim() || "secure";
     const params = new URLSearchParams();
@@ -4651,13 +4698,16 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     });
 
     const hub = secById.modules;
+    const modulesWhatKey = isJoin
+      ? "setup.sec.modules.whatJoin"
+      : (isInitial ? hub.whatKey : "setup.sec.modules.whatWorkspace");
     steps.push({
       id: "modules",
       phase: "fork_hub",
       optional: false,
       titleKey: hub.titleKey,
       shortKey: "setup.wizard.step.modules",
-      whatKey: hub.whatKey,
+      whatKey: modulesWhatKey,
       defineKey: hub.defineKey,
       workflowKey: hub.workflowKey,
     });
@@ -4870,6 +4920,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   }
 
   function buildProvisionGuideTourSteps(mode, scope, currentStepId, toggles = {}) {
+    const isInitial = mode === "initial";
+    const isJoin = isInitial && (toggles?.__startMode === "join_cluster");
+    const modulesOverviewKey = isJoin
+      ? "setup.tour.modules.overviewJoin"
+      : (isInitial ? "setup.tour.modules.overview" : "setup.tour.modules.overviewWorkspace");
     const selectedModules = selectedModulesFromToggles(toggles);
     const steps = getProvisionSteps(mode, selectedModules, toggles?.__startMode || "standalone");
     const catalog = {
@@ -4897,7 +4952,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         {stepId: "workspace", selector: "#prov-ws-desc", msgKey: "setup.tour.workspace.desc"},
       ],
       modules: [
-        {stepId: "modules", selector: '.provision-section[data-section="modules"]', overview: true, msgKey: "setup.tour.modules.overview"},
+        {stepId: "modules", selector: '.provision-section[data-section="modules"]', overview: true, msgKey: modulesOverviewKey},
         {stepId: "modules", selector: "#provision-modules-grid", msgKey: "setup.tour.modules.grid"},
       ],
       repo: [
@@ -5217,6 +5272,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const fields = Object.create(null);
     const stepCards = Object.create(null);
     const stepHeadings = Object.create(null);
+    const stepWhatEls = Object.create(null);
     const stepPhaseBadges = Object.create(null);
     const stepErrorBoxes = Object.create(null);
     const toggleControls = Object.create(null);
@@ -5331,23 +5387,27 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       guideCard.className = "provision-guide-card";
       if (isInitial) {
         const guideRows = [
-          [t("setup.guide.whatLabel", "무엇을 할 수 있나요?"), t(stepMeta.whatKey, "")],
-          [t("setup.guide.defineLabel", "무엇을 정의해야 하나요?"), t(stepMeta.defineKey, "")],
-          [t("setup.guide.workflowLabel", "어떻게 연결되나요?"), t(stepMeta.workflowKey, "")],
+          [t("setup.guide.whatLabel", "무엇을 할 수 있나요?"), t(stepMeta.whatKey, ""), true],
+          [t("setup.guide.defineLabel", "무엇을 정의해야 하나요?"), t(stepMeta.defineKey, ""), false],
+          [t("setup.guide.workflowLabel", "어떻게 연결되나요?"), t(stepMeta.workflowKey, ""), false],
         ];
-        for (const [heading, bodyText] of guideRows) {
+        for (const [heading, bodyText, isWhat] of guideRows) {
           if (!bodyText) continue;
           const p = document.createElement("p");
           p.className = "provision-guide-row";
           const strong = document.createElement("strong");
           strong.textContent = heading + " ";
-          p.append(strong, document.createTextNode(bodyText));
+          const span = document.createElement("span");
+          span.textContent = bodyText;
+          if (isWhat) stepWhatEls[stepMeta.id] = span;
+          p.append(strong, span);
           guideCard.append(p);
         }
       } else {
         const p = document.createElement("p");
         p.className = "provision-guide-row";
         p.textContent = t(stepMeta.whatKey, "");
+        stepWhatEls[stepMeta.id] = p;
         guideCard.append(p);
       }
       card.append(guideCard);
@@ -6979,6 +7039,10 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         const headInfo = stepHeadings[st.id];
         if (headInfo) {
           headInfo.el.textContent = `${idx + 1}. ${t(headInfo.titleKey, headInfo.fallback)}`;
+        }
+        const whatEl = stepWhatEls[st.id];
+        if (whatEl && st.whatKey) {
+          whatEl.textContent = t(st.whatKey, "");
         }
         const badge = stepPhaseBadges[st.id];
         if (badge) {
@@ -11991,7 +12055,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     attachCaseDoc, requestDeclassify,
     proposeRelease, planRelease, updateReleasePlan, loadConnectorCI, updateReleaseMilestone, setMilestoneOwner, saveMilestoneChecklist, updateMilestoneMeta, uploadMilestoneAttachment, requestReleaseDeploy, requestMilestoneWaive,
     saveProject, deleteProject, validateProject,
-    inspectSeatFolder, provisionSeat, saveTeamRoles, saveJudge, diagnoseRoleGaps, diagnoseOrgOptimization, submitOrgProposal, decideOrgProposal, provisionOrgProposal, loadOrgImpact, loadPeers, createPeerInvite, registerPeerInvite, updatePeerPublish, deletePeer, switchSeat, deleteSeat, loadSeatSessionTranscript, searchSeatSessions, dreamSeat, restartSeat,
+    inspectSeatFolder, provisionSeat, saveTeamRoles, saveJudge, diagnoseRoleGaps, diagnoseOrgOptimization, submitOrgProposal, decideOrgProposal, provisionOrgProposal, loadOrgImpact, loadPeers, createPeerInvite, registerPeerInvite, updatePeerPublish, deletePeer, loadClusterUpgrade, updateClusterUpgradeConfig, checkClusterUpgradeFeed, triggerClusterUpgrade, actClusterUpgrade, switchSeat, deleteSeat, loadSeatSessionTranscript, searchSeatSessions, dreamSeat, restartSeat,
     runSchedulerJob, saveSettings, runDoctor,
     steerCase, openCaseSteer, consumeSteerFocusCase,
     triageIssues, proposeIssues, syncWorkspaceIssues, closeIssue, askSeat,

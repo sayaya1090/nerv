@@ -376,13 +376,16 @@
     });
 
     const hub = secById.modules;
+    const modulesWhatKey = isJoin
+      ? "setup.sec.modules.whatJoin"
+      : (isInitial ? hub.whatKey : "setup.sec.modules.whatWorkspace");
     steps.push({
       id: "modules",
       phase: "fork_hub",
       optional: false,
       titleKey: hub.titleKey,
       shortKey: "setup.wizard.step.modules",
-      whatKey: hub.whatKey,
+      whatKey: modulesWhatKey,
       defineKey: hub.defineKey,
       workflowKey: hub.workflowKey,
     });
@@ -595,6 +598,11 @@
   }
 
   function buildProvisionGuideTourSteps(mode, scope, currentStepId, toggles = {}) {
+    const isInitial = mode === "initial";
+    const isJoin = isInitial && (toggles?.__startMode === "join_cluster");
+    const modulesOverviewKey = isJoin
+      ? "setup.tour.modules.overviewJoin"
+      : (isInitial ? "setup.tour.modules.overview" : "setup.tour.modules.overviewWorkspace");
     const selectedModules = selectedModulesFromToggles(toggles);
     const steps = getProvisionSteps(mode, selectedModules, toggles?.__startMode || "standalone");
     const catalog = {
@@ -622,7 +630,7 @@
         {stepId: "workspace", selector: "#prov-ws-desc", msgKey: "setup.tour.workspace.desc"},
       ],
       modules: [
-        {stepId: "modules", selector: '.provision-section[data-section="modules"]', overview: true, msgKey: "setup.tour.modules.overview"},
+        {stepId: "modules", selector: '.provision-section[data-section="modules"]', overview: true, msgKey: modulesOverviewKey},
         {stepId: "modules", selector: "#provision-modules-grid", msgKey: "setup.tour.modules.grid"},
       ],
       repo: [
@@ -942,6 +950,7 @@
     const fields = Object.create(null);
     const stepCards = Object.create(null);
     const stepHeadings = Object.create(null);
+    const stepWhatEls = Object.create(null);
     const stepPhaseBadges = Object.create(null);
     const stepErrorBoxes = Object.create(null);
     const toggleControls = Object.create(null);
@@ -1056,23 +1065,27 @@
       guideCard.className = "provision-guide-card";
       if (isInitial) {
         const guideRows = [
-          [t("setup.guide.whatLabel", "무엇을 할 수 있나요?"), t(stepMeta.whatKey, "")],
-          [t("setup.guide.defineLabel", "무엇을 정의해야 하나요?"), t(stepMeta.defineKey, "")],
-          [t("setup.guide.workflowLabel", "어떻게 연결되나요?"), t(stepMeta.workflowKey, "")],
+          [t("setup.guide.whatLabel", "무엇을 할 수 있나요?"), t(stepMeta.whatKey, ""), true],
+          [t("setup.guide.defineLabel", "무엇을 정의해야 하나요?"), t(stepMeta.defineKey, ""), false],
+          [t("setup.guide.workflowLabel", "어떻게 연결되나요?"), t(stepMeta.workflowKey, ""), false],
         ];
-        for (const [heading, bodyText] of guideRows) {
+        for (const [heading, bodyText, isWhat] of guideRows) {
           if (!bodyText) continue;
           const p = document.createElement("p");
           p.className = "provision-guide-row";
           const strong = document.createElement("strong");
           strong.textContent = heading + " ";
-          p.append(strong, document.createTextNode(bodyText));
+          const span = document.createElement("span");
+          span.textContent = bodyText;
+          if (isWhat) stepWhatEls[stepMeta.id] = span;
+          p.append(strong, span);
           guideCard.append(p);
         }
       } else {
         const p = document.createElement("p");
         p.className = "provision-guide-row";
         p.textContent = t(stepMeta.whatKey, "");
+        stepWhatEls[stepMeta.id] = p;
         guideCard.append(p);
       }
       card.append(guideCard);
@@ -2704,6 +2717,10 @@
         const headInfo = stepHeadings[st.id];
         if (headInfo) {
           headInfo.el.textContent = `${idx + 1}. ${t(headInfo.titleKey, headInfo.fallback)}`;
+        }
+        const whatEl = stepWhatEls[st.id];
+        if (whatEl && st.whatKey) {
+          whatEl.textContent = t(st.whatKey, "");
         }
         const badge = stepPhaseBadges[st.id];
         if (badge) {
