@@ -1,0 +1,44 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const uiRoot = path.resolve(__dirname, '..');
+
+test('CASE-NERV-427: rail compresses to 6 destinations, /companions integrates runtime/cost sub-tabs, and node admin + scope badge are separated', () => {
+  const indexHtml = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/index.html'), 'utf8');
+  const routingJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/00-core-routing-api.js'), 'utf8');
+  const bootJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/50-agent-dock-ui-and-boot.js'), 'utf8');
+  const baseCss = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/css/00-base-and-shell.css'), 'utf8');
+
+  // 1. Companion sub-tabs container and rail compression
+  assert.match(indexHtml, /id="companion-subtabs"/, 'index.html should declare #companion-subtabs');
+  assert.match(routingJs, /menus\.filter\(m => m\.id !== "agents" && m\.id !== "cost"\)/, 'rail should compress out agents and cost into companion sub-tabs');
+  assert.match(routingJs, /railActiveId = \(currentId === "agents" \|\| currentId === "cost"\) \? "seats" : currentId/, 'companions rail item should stay active for /agents and /cost');
+  assert.match(routingJs, /drawCompanionSubtabs/, 'drawMenu should render companion sub-tabs');
+
+  // 2. Node global management button & scope context badge
+  assert.match(indexHtml, /id="open-node-admin"/, 'index.html #railFoot should declare dedicated #open-node-admin entry');
+  assert.match(indexHtml, /id="scope-context-badge"/, 'index.html toolbar should declare #scope-context-badge');
+  assert.match(routingJs, /syncScopeContextBadge/, '00-core-routing-api.js should update #scope-context-badge');
+  assert.match(bootJs, /\$\("open-node-admin"\)/, '50-agent-dock-ui-and-boot.js should wire #open-node-admin click handler');
+
+  // 3. CSS styles exist
+  assert.match(baseCss, /\.companion-subtabs/, '00-base-and-shell.css should style .companion-subtabs');
+  assert.match(baseCss, /\.scope-context-badge\[data-scope="node"\]/, '00-base-and-shell.css should style node scope badge distinctly');
+
+  // 4. KO/EN i18n symmetry
+  const ko = JSON.parse(fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/i18n/language.ko.json'), 'utf8'));
+  const en = JSON.parse(fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/i18n/language.en.json'), 'utf8'));
+  for (const key of [
+    'menu.nodeAdmin', 'menu.nodeAdmin.short',
+    'shell.scope.node', 'shell.scope.workspace',
+    'shell.companionTabs.aria', 'shell.companionTabs.seats', 'shell.companionTabs.agents', 'shell.companionTabs.cost'
+  ]) {
+    assert.ok(ko[key], `KO i18n missing ${key}`);
+    assert.ok(en[key], `EN i18n missing ${key}`);
+  }
+  assert.deepEqual(Object.keys(ko).sort(), Object.keys(en).sort(), 'shell-ui KO/EN i18n keys must match');
+});
