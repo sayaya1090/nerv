@@ -528,7 +528,7 @@ public class View {
                 else if ("alert".equals(fallbackStep)) Icons.inline(waitPill, Icons.TRIANGLE_EXCLAMATION_SOLID);
                 else if ("active".equals(fallbackStep)) Icons.inline(waitPill, Icons.BOLT);
                 String msg = isDone ? r.stateLabel
-                        : (isAlert ? r.stateLabel : Labels.t("cases.planWait", "담당 에이전트 작업 단계 수립 대기"));
+                        : (isAlert ? r.stateLabel : Labels.t("cases.planWait", "컴패니언 작업 단계 수립 대기"));
                 waitPill.appendChild(DomGlobal.document.createTextNode(msg));
             }
         }
@@ -539,7 +539,7 @@ public class View {
             boolean done = "verified".equals(state) || "closed".equals(state);
             boolean alert = "at_risk".equals(state) || "blocked_on_decision".equals(state);
             updateStagePill(track, "summary-empty", done ? "done" : alert ? "alert" : "pending",
-                    done ? Labels.t("view.s020", "검증 통과") : Labels.t("cases.planWait", "담당 에이전트 작업 단계 수립 대기"));
+                    done ? Labels.t("view.s020", "검증 통과") : Labels.t("cases.planWait", "컴패니언 작업 단계 수립 대기"));
         }
         for (int i = 0; i < steps.size(); i++) {
             CaseStepItem item = steps.get(i);

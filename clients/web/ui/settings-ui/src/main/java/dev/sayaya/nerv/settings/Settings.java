@@ -137,7 +137,7 @@ public class Settings implements EntryPoint {
         HTMLElement headerActions = add(header, "div", "");
         headerActions.id = "workspace-head-actions";
         headerActions.className = "access-head-actions workspace-head-actions";
-        add(wsSection, "p", Labels.t("auth.workspaceSettingsDesc", "팀 단위의 워크스페이스를 만들고 사용할 저장소, 담당 에이전트, 이슈 동기화 커넥터 범위를 지정합니다.")).className = "panel-sub";
+        add(wsSection, "p", Labels.t("auth.workspaceSettingsDesc", "팀 단위의 워크스페이스를 만들고 사용할 저장소, 컴패니언, 이슈 동기화 커넥터 범위를 지정합니다.")).className = "panel-sub";
 
         HTMLElement wsForm = add(wsSection, "form", "");
         wsForm.id = "workspace-form";
@@ -159,7 +159,7 @@ public class Settings implements EntryPoint {
         add(wsRepos, "div", "");
         HTMLElement wsSeats = add(wsForm, "fieldset", "");
         wsSeats.id = "workspace-seats";
-        add(wsSeats, "legend", Labels.t("menu.seats", "포함 담당 에이전트"));
+        add(wsSeats, "legend", Labels.t("menu.seats", "포함 컴패니언"));
         add(wsSeats, "div", "");
         HTMLElement wsConns = add(wsForm, "fieldset", "");
         wsConns.id = "workspace-connectors";
@@ -232,7 +232,7 @@ public class Settings implements EntryPoint {
 
         HTMLElement seatOwners = add(form, "fieldset", "");
         seatOwners.id = "seat-owners";
-        add(seatOwners, "legend", Labels.t("auth.managedSeats", "원격 요청 승인 담당 에이전트"));
+        add(seatOwners, "legend", Labels.t("auth.managedSeats", "원격 요청 승인 컴패니언"));
         add(seatOwners, "div", "");
 
         HTMLElement userErr = add(form, "p", "");
@@ -596,7 +596,7 @@ public class Settings implements EntryPoint {
         // 1.5. Instance Repositories Section ([repos.<id>] in nerv.toml)
         add(panel, "h3", Labels.t("settings.reposTitle", "작업 저장소 목록 ([repos.*])")).className = "settings-subhead";
         add(panel, "p", Labels.t("settings.reposSub",
-                "담당 에이전트, 워크스페이스, 릴리즈 저장소(target_repo_id)가 참조하는 이 NERV 인스턴스의 로컬 Git 저장소 목록입니다.")).className = "panel-sub";
+                "컴패니언, 워크스페이스, 릴리즈 저장소(target_repo_id)가 참조하는 이 NERV 인스턴스의 로컬 Git 저장소 목록입니다.")).className = "panel-sub";
         HTMLElement repoListEl = add(panel, "div", "");
         repoListEl.className = "settings-item-list";
 

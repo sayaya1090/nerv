@@ -1025,7 +1025,7 @@
       ...(consultWritable.length > 0 ? {consult_writable_paths: consultWritable} : {})
     }, {
       workspaceAdmin: Boolean(workspaceID),
-      doneNotice: res => t("shell.done.seat_provisioned", "담당 에이전트를 등록했습니다 ({id}).", {id: res?.seat_id || seatId})
+      doneNotice: res => t("shell.done.seat_provisioned", "컴패니언을 등록했습니다 ({id}).", {id: res?.seat_id || seatId})
     });
   }
   function switchSeat(seatId, seatZone, newDelegate, newEndpoint, newModel, reason, instructions, responsibility, startDir, folder, newSeatId, newArchetypeId, newRepoId, newNamespacesCsv, newConsultWritablePathsCsv) {
@@ -1068,9 +1068,9 @@
       },
       doneNotice: res => {
         if (res && res.renamed_from && res.seat_id) {
-          return t("shell.done.seat_renamed", "담당 에이전트 이름을 변경하고 구성을 저장했습니다 ({old} → {id}).", {old: res.renamed_from, id: res.seat_id});
+          return t("shell.done.seat_renamed", "컴패니언 이름을 변경하고 구성을 저장했습니다 ({old} → {id}).", {old: res.renamed_from, id: res.seat_id});
         }
-        return t("shell.done.seat_switched", "담당 에이전트 구성을 변경했습니다 ({id}).", {id: (res && res.seat_id) || seatId});
+        return t("shell.done.seat_switched", "컴패니언 구성을 변경했습니다 ({id}).", {id: (res && res.seat_id) || seatId});
       }
     });
   }
@@ -1368,7 +1368,7 @@
           fail(err);
         } else {
           const errText = String(err?.message || err || "error");
-          showToast(t("shell.error.ask_failed", "담당 에이전트({id}) 질문 전송 실패: {err}", {
+          showToast(t("shell.error.ask_failed", "컴패니언({id}) 질문 전송 실패: {err}", {
             id: spec.agentLabel || "agent",
             err: errText
           }), {level: "error", timeout: 6000});
@@ -1391,8 +1391,8 @@
       agentLabel: sid,
       targetMenu: "seats",
       targetPath: "/companions",
-      sentMsg: t("shell.ask.sent", "담당 에이전트({id})에게 질문을 보냈습니다.", {id: sid}),
-      replyMsg: t("shell.done.seat_asked", "담당 에이전트({id})의 응답이 도착했습니다.", {id: sid}),
+      sentMsg: t("shell.ask.sent", "컴패니언({id})에게 질문을 보냈습니다.", {id: sid}),
+      replyMsg: t("shell.done.seat_asked", "컴패니언({id})의 응답이 도착했습니다.", {id: sid}),
       onAfterRefresh: inq => { if (typeof onDone === "function") onDone(JSON.stringify(inq)); },
       onError: err => {
         if (typeof onDone === "function") {
@@ -1424,8 +1424,8 @@
       agentLabel: seatLabel,
       targetMenu: "inbox",
       targetPath: "/inbox",
-      sentMsg: t("shell.ask.sent_inbox", "수신함 결정 건에 대해 담당 에이전트({id})에게 질문을 보냈습니다.", {id: seatLabel}),
-      replyMsg: t("shell.ask.recorded", "수신함 질문에 대한 담당 에이전트({id})의 응답이 도착했습니다.", {id: seatLabel}),
+      sentMsg: t("shell.ask.sent_inbox", "수신함 결정 건에 대해 컴패니언({id})에게 질문을 보냈습니다.", {id: seatLabel}),
+      replyMsg: t("shell.ask.recorded", "수신함 질문에 대한 컴패니언({id})의 응답이 도착했습니다.", {id: seatLabel}),
       onResult: inq => { if (typeof onDone === "function") onDone(JSON.stringify(inq)); },
       onError: err => {
         if (typeof onDone === "function") {
@@ -1450,7 +1450,7 @@
             history.replaceState(null, "", "/companions");
           }
           await refresh();
-          if(current===epoch) showNotice(t("shell.done.seat_deleted","담당 에이전트를 삭제했습니다 ({id}).",{id:action.seatId}), false, true, "success");
+          if(current===epoch) showNotice(t("shell.done.seat_deleted","컴패니언을 삭제했습니다 ({id}).",{id:action.seatId}), false, true, "success");
         }
       } else if (action.kind==="restart_seat") {
         await request("/api/seats/"+encodeURIComponent(action.seatId)+"/restart",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({zone:action.seatZone})});

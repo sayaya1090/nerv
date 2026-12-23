@@ -19,7 +19,7 @@
   "hub.s018": "⚠ Tainted & awaiting sanitizing",
   "hub.s019": "↻ Needs re-review (Stale)",
   "hub.s020": "✓ Canonical & open-zone artifacts",
-  "hub.s021": "Assigned agent",
+  "hub.s021": "Companion",
   "hub.s022": "Source case",
   "hub.s023": "Verification",
   "hub.s024": "No taint signals",

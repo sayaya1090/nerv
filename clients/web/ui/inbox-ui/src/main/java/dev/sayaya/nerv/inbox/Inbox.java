@@ -589,7 +589,7 @@ public class Inbox implements EntryPoint {
             HTMLElement key = add(cell, "span", "");
             key.className = "inbox-summary-label";
             Icons.inline(key, Icons.USERS);
-            key.appendChild(DomGlobal.document.createTextNode(Labels.t("inbox.agent", "담당 에이전트")));
+            key.appendChild(DomGlobal.document.createTextNode(Labels.t("inbox.agent", "컴패니언")));
             HTMLElement val = add(cell, "span", "");
             val.className = "inbox-summary-agent-val";
             add(val, "strong", assignedSeat);
@@ -794,7 +794,7 @@ public class Inbox implements EntryPoint {
 
             HTMLElement seatSel = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
             seatSel.className = "case-propose-edit-seat";
-            seatSel.setAttribute("label", Labels.t("inbox.caseProp.seat", "담당 에이전트"));
+            seatSel.setAttribute("label", Labels.t("inbox.caseProp.seat", "컴패니언"));
             Icons.slot(seatSel, "leading-icon", Icons.USERS);
             Set<String> seatChoices = new LinkedHashSet<>();
             if (!propOrigSeat[0].isEmpty()) seatChoices.add(propOrigSeat[0]);
@@ -1417,7 +1417,7 @@ public class Inbox implements EntryPoint {
         head.className = "inquiry-head";
         HTMLElement h3 = add(head, "h3", "");
         Icons.inline(h3, Icons.COMMENT_QUESTION);
-        add(h3, "span", Labels.t("inbox.s023", "결정 전 담당 에이전트 질의 및 참고 의견"));
+        add(h3, "span", Labels.t("inbox.s023", "결정 전 컴패니언 질의 및 참고 의견"));
 
         List<String> seats = new ArrayList<>();
         if (assigneesMap != null) {
@@ -1501,9 +1501,9 @@ public class Inbox implements EntryPoint {
 
         HTMLElement seatSelect = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
         seatSelect.className = "inquiry-seat decision-ask-seat";
-        seatSelect.setAttribute("label", Labels.t("inbox.s035", "담당 에이전트"));
-        seatSelect.setAttribute("placeholder", Labels.t("inbox.s035", "담당 에이전트"));
-        seatSelect.setAttribute("aria-label", Labels.t("inbox.s035", "담당 에이전트"));
+        seatSelect.setAttribute("label", Labels.t("inbox.s035", "컴패니언"));
+        seatSelect.setAttribute("placeholder", Labels.t("inbox.s035", "컴패니언"));
+        seatSelect.setAttribute("aria-label", Labels.t("inbox.s035", "컴패니언"));
         Icons.slot(seatSelect, "leading-icon", Icons.USERS);
         String savedSeat = draftSeats.get(cardKey);
         String initialSeat = savedSeat != null && seats.contains(savedSeat) ? savedSeat : (seats.isEmpty() ? "" : seats.get(0));
