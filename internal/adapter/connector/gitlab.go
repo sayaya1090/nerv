@@ -15,6 +15,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/sayaya1090/nerv/internal/adapter/config"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
@@ -30,8 +32,11 @@ var (
 // GitLabConnector synchronizes GitLab Issues and Merge Requests (`!N`) for both GitLab.com and
 // self-hosted enterprise (`vpc-private`) GitLab instances as Thin Governance Envelopes.
 type GitLabConnector struct {
-	prof   config.IntegrationProfile
-	client *http.Client
+	prof            config.IntegrationProfile
+	client          *http.Client
+	nowFn           func() time.Time
+	cacheMu         sync.Mutex
+	failureLogCache map[string]ghFailureLogEntry
 }
 
 // NewGitLabConnector validates prof (`group/project` path and URL SSRF policy) and constructs a GitLabConnector.

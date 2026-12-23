@@ -116,6 +116,9 @@
   "settings.peersDisabled": "Remote node catalog (--node-catalog) is not enabled on this node.",
   "settings.peersInviteScope": "Shared scope (workspace / project)",
   "settings.peersInviteUrl": "Local public HTTPS URL (optional)",
+  "settings.peersInviteZone": "Invite zone",
+  "settings.peersInviteZoneSecure": "secure (internal secure zone)",
+  "settings.peersInviteZoneOpen": "open (public/open zone)",
   "settings.peersInviteBtn": "Issue one-time invite key",
   "settings.peersCopyBtn": "Copy key",
   "settings.peersCopied": "Copied",
@@ -156,5 +159,10 @@
   "settings.upgradeEmpty": "No active or recorded cluster upgrades.",
   "settings.upgradeAckProgress": "Peer acks: ",
   "settings.upgradeApproveBtn": "Approve & stage",
-  "settings.upgradeCancelBtn": "Cancel"
+  "settings.upgradeCancelBtn": "Cancel",
+  "settings.tabsAria": "Settings categories",
+  "settings.tabCore": "Node Health & Core Policy",
+  "settings.tabResources": "Workspaces & Resources",
+  "settings.tabCluster": "Cluster & Remote Peers",
+  "settings.tabAccess": "Access & Preferences"
 }

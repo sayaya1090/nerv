@@ -249,7 +249,7 @@ flowchart LR
 
 [CONTRACTS.md](CONTRACTS.md) §1.2, §5.1의 13종 결정 카드(`case_propose`, `pact_ratify`, `declassify`, `provision_seat`, `budget_tripped`, `retries_exhausted`, `contest`, `contract_retire`, `untaint_approve`, `tainted_merge_approve`, `deploy_approve`, `milestone_waive`, `delegate_failover`)와 3단계 위험 등급 배지(`low`/`medium`/`high`)를 렌더링합니다. `deploy_approve`·`milestone_waive`는 특정 케이스(`case_id`) 없이 릴리즈(`ref_id`) 단위로 표시되며 카드 헤더 클릭 시 해당 릴리즈/마일스톤으로 바로 이동합니다.
 - **카드 종류별 전용 뷰**:
-  - `case_propose` (케이스 제안): 유입된 이슈 요약, 자동 배정된 케이스 ID 및 한도, 추천 담당 에이전트를 보여주고 확인 버튼 한 번(`resolveQuick`)으로 케이스 개설 및 이슈 연결(`admit_case`) 또는 기존 케이스 병합(`merge_case:<ID>`)을 즉시 확정합니다.
+  - `case_propose` (케이스 제안): 유입된 이슈 요약, 자동 배정된 케이스 ID 및 한도, 추천 컴패니언을 보여주며, 관리자가 카드 내부에서 목표·담당 컴패니언·시간 한도를 인라인 편집한 뒤 확인 버튼 한 번(`resolveQuick`)으로 케이스 개설 및 이슈 연결(`admit_case`) 또는 기존 케이스 병합(`merge_case:<ID>`)을 즉시 확정합니다.
   - `pact_ratify`: 영향 반경(`blast_radius`, 롤백 방식), 고정된 `pact_sha256`, 선언된 결정 의존 노드(`decisions[]`), 허용목록 러너 목록, Stage 0/2 예측 배지를 함께 제시합니다.
   - `provision_seat`: 요청된 `Archetype`, 대상 `Zone`, 허용 `tool_presets`, 연결할 `EndpointProfile` 검증 상태를 한눈에 보여주고 원클릭 승인합니다.
   - `declassify` (`secure → open` 반출 심사): 원본과 공개본의 64자리 원시 `SHA-256` 해시는 서버가 내부 고정/대조하고 화면에는 `무결성 고정됨` 상태와 원본 URI, 게시 위치, 공개 파생본 전문(`pre`, `textContent` 전용)만 깔끔하게 제시합니다. 고위험(`risk_tier=high`) 승인은 관리자가 검증 근거 게이트(`details.evidence-gate`)를 열람해 서버로부터 일회용 열람 토큰(`POST /api/decisions/evidence` → `evtok_*`)을 발급받아야만 활성화되며, 화면 진입 시 근거 게이트를 기본 펼침 처리하고 자동으로 `evtok_*`를 발급해 불필요한 클릭 마찰을 줄입니다(`CASE-182`).
@@ -292,13 +292,15 @@ flowchart LR
 
 ### 4.5 `cost-ui` 및 `settings-ui` — 비용/승인 품질 관제와 시스템 진단 및 런타임 설정
 
-- **`cost-ui` (`/cost`)**: 원장 스키마 추가 없이 `cell.completed`, `gate.evaluated`, `decision.*`를 구역 범위 내에서 집계하는 `GET /api/telemetry/usage`(`UsageProjection`)를 시각화합니다. 총 소비 토큰, 재시도 낭비 토큰(`retry_waste_tokens`), 1차 관문 통과율(`first_pass_gate_rate`), 좌석/하네스/케이스별 예산 소진 현황과 고무도장 승인 품질 경보(`approval_quality.rubber_stamp_warning`)를 한 화면에서 점검합니다.
-- **`settings-ui` (`/settings`)**: 상단 툴바에서 개인 표시 환경 컨트롤을 분리해, 상단 툴바에는 실시간 연결 상태와 보안 구역(`Secure` / `Open`) 선택기만 남기고 좌측 하단 레일(`#open-settings`, 모바일은 상단 아이콘 버튼 `#mobile-settings`)을 통해 전용 설정 화면으로 진입합니다. 모든 세션에서 표시 언어(`#lang`)와 다크/라이트 테마(`#theme`)를 즉시 전환할 수 있으며, `secure` 관리자 세션에서는 실시간 시스템 환경 진단(`GET /api/doctor`: `deployment_tier`, OS 커널 샌드박스 `sandbox-exec`/`bwrap`, 5대 CLI 하네스, Vault, 커넥터)과 `nerv.toml` 런타임 설정 편집 및 무중단 반영(`GET/POST /api/settings`)을 지원합니다.
+- **`cost-ui` (`/cost`)**: 원장 스키마 추가 없이 `cell.completed`, `gate.evaluated`, `decision.*`를 구역 범위 내에서 집계하는 `GET /api/telemetry/usage`(`UsageProjection`)를 시각화합니다. `COMPANION EFFICIENCY` 아이브로우로 컴패니언 용어를 통일했으며, 상단 필터 툴바(`#cost-filter-bar`)에서 기간 필터 칩(`전체`/`최근 7일`/`최근 30일`)과 컴패니언·하네스·케이스·릴리즈 빠른 검색(`#cost-target-search`)으로 총 소비 토큰, 재시도 낭비 토큰(`retry_waste_tokens`), 1차 관문 통과율(`first_pass_gate_rate`), 예산 소진 현황과 고무도장 승인 품질 경보(`approval_quality.rubber_stamp_warning`)를 즉시 걸러볼 수 있습니다.
+- **`settings-ui` (`/settings`)**: 상단 툴바에서 개인 표시 환경 컨트롤을 분리해 좌측 하단 레일(`#open-settings`, 모바일은 `#mobile-settings`)을 통해 전용 설정 화면으로 진입합니다. 노드 관리 모드에서는 상단 위계 카테고리 탭(`#settings-category-tabs`: `노드 상태 · 핵심 정책` / `워크스페이스 · 운영 자원` / `원격 피어 · 접근 제어` / `표시 · 개인 환경`)으로 설정을 그룹화하며, 원격 노드 페어링(공유 스코프·구역 드롭다운, 초대 키 원클릭 복사 버튼), 피어 실시간 상태·버전 프로브 및 클러스터 업데이트(릴리즈 피드 URL·수동 트리거), 시스템 환경 진단(`GET /api/doctor`), `nerv.toml` 런타임 설정 편집을 지원합니다. 워크스페이스 스코프 설정 화면에서도 해당 워크스페이스에 속한 원격 피어 페어링과 연결 자원을 직접 관리할 수 있습니다.
+- **통합 프로비저닝 위자드 (`/setup`, `/workspaces/new`, `/workspaces/new?mode=join`)**: 오버레이 오픈 시 배경 스크롤을 잠그고(`.provision-open`), 첫 단계에서만 프로비저닝 방식(새 로컬 워크스페이스 vs 기존 원격 클러스터 합류)을 선택하게 하여 화면 공간과 동선을 정리했습니다. `/workspaces/new`는 워크스페이스 스코프 4개 모듈(저장소·컴패니언·외부 커넥터·릴리즈 스테이지), `join_cluster` 합류 모드는 2개 모듈(저장소·컴패니언), `/setup` 독립 모드는 6개 모듈을 제공하며, 최종 검토의 `다시 검증`(`#provision-dry-run-btn`) 버튼은 하단 고정 푸터의 적용 버튼 왼쪽으로 통합되어 있습니다.
 
-### 4.4 `seats-ui` — 담당 에이전트 현황, 에이전트에게 질문 및 에이전트 지식 관리
+### 4.4 `seats-ui` (`/companions`) — 컴패니언 현황, 컴패니언에게 질문 및 업무 지식 관리
 
-- **담당 에이전트 열람, 등록, 3축 전환, 에이전트 지식 정리**: `seats-ui`는 열람 구역에서 접근 가능한 담당 에이전트의 역할 템플릿(`Archetype`), 배정 런타임/모델 연결 프로필, 허용 네임스페이스 현황을 카드 형태로 표시하며, `secure` 관리자 세션에서는 담당 에이전트 등록(`POST /api/seats`), 3축 라우팅 전환(`POST /api/seats/{seatId}/switch`), 에이전트 지식 정리(`POST /api/seats/{seatId}/dream`)를 웹 화면에서 바로 실행합니다.
-- **담당 에이전트에게 질문 (`POST /api/seats/{seatId}/ask`)**: 진행 중인 케이스의 추가 지시 보내기/실행 중단이 `/cases`와 `/agents`에 배치된 것과 역할을 나누어, `/seats`에는 케이스 개설 전 사전 브리핑이나 대기 중인 담당 에이전트와의 주제별 질의응답을 위한 **에이전트에게 질문 패널**을 둡니다. 세션 ID별로 독립된 대화 스레드를 전환하거나 새 세션을 열어 읽기 전용 격리 환경에서 질문할 수 있습니다.
+- **컴패니언 열람, 등록, 3축 전환, 업무 지식 정리**: `seats-ui`(라우트 `/companions`, 아이브로우 `COMPANIONS`, 구 `/seats` 호환)는 열람 구역에서 접근 가능한 컴패니언의 역할 템플릿(`Archetype`), 배정 런타임/모델 연결 프로필, 허용 네임스페이스 현황을 카드 형태로 표시하며, `secure` 관리자 세션에서는 컴패니언 등록(`POST /api/seats`), 3축 라우팅 전환(`POST /api/seats/{seatId}/switch`), 업무 지식 정리(`POST /api/seats/{seatId}/dream`)를 웹 화면에서 바로 실행합니다. 워크스페이스 선택기 전환 시 `/companions/*` 상세 경로를 `/companions` 목록으로 자동 리셋하고 새 워크스페이스의 컴패니언 목록과 상태를 즉시 갱신합니다.
+- **컴패니언에게 질문 (`POST /api/seats/{seatId}/ask`) 및 최근 세션 이어받기**: 진행 중인 케이스의 추가 지시 보내기/실행 중단이 `/cases`와 `/agents`에 배치된 것과 역할을 나누어, `/companions`에는 케이스 개설 전 사전 브리핑이나 대기 중인 컴패니언과의 주제별 질의응답을 위한 질문 패널과 최근 감지된 세션 드롭다운 선택(직접 세션 ID 입력 포함)을 제공합니다.
+- **`agents-ui` (`/agents`) 상태 필터**: 런타임 상태 화면 상단에 상태별 필터 칩(`전체`/`실행 중`/`오류·점검 필요`/`대기`)과 컴패니언·하네스 빠른 검색을 제공해 대규모 환경에서도 오류·실행 중 항목만 즉시 추려볼 수 있습니다.
 - **`Role Dossier` 숙성/감사 뷰**:
   - 토큰 예산 게이지(`활성 토큰 / 4,096 토큰`), 항목당 상한(`256 토큰`), 에피소드 버퍼(`최대 16건`, 드림 트리거 `5건`) 표시
   - `standing_corrections`(관리자 고정 원칙 및 `declassified_from` 출처 배지), `semantic_principles`(`applies_when` 조건 및 근거 케이스 포함), 단기 리플렉션 에피소드 버퍼 열람

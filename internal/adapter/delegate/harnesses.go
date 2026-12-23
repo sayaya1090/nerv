@@ -383,6 +383,9 @@ func parseMagiModelSelection(rawModel string) (providerPlugin string, backendMod
 		case "codex":
 			return "codex", cleanRest
 		case "antigravity", "agy":
+			if strings.EqualFold(cleanRest, "antigravity-default") {
+				return "antigravity", ""
+			}
 			return "antigravity", cleanRest
 		case "default", "ollama":
 			return "default", cleanRest
@@ -394,7 +397,7 @@ func parseMagiModelSelection(rawModel string) (providerPlugin string, backendMod
 		return "claudecode", ""
 	case "codex", "codex-default":
 		return "codex", ""
-	case "antigravity", "agy":
+	case "antigravity", "agy", "antigravity-default":
 		return "antigravity", ""
 	case "default", "ollama":
 		return "default", ""

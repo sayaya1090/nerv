@@ -59,6 +59,8 @@
   "seats.s045": "대화 세션 선택",
   "seats.s046": "+ 새 세션 열기",
   "seats.s047": "새 세션 ID",
+  "seats.recentSessions": "최근 세션 바로 선택",
+  "seats.customSessionOption": "직접 세션 ID 입력...",
   "seats.route": "실행 구성",
   "seats.instructions": "행동 지침",
   "seats.instructionsExpand": "지침 더 보기",
@@ -79,8 +81,8 @@
   "seats.autoProvider": "자동 (런타임 기본값)",
   "seats.customModel": "직접 입력...",
   "seats.customModelLabel": "모델 식별자 직접 입력",
-  "seats.magiModelPlaceholder": "예: claudecode/opus, codex",
-  "seats.magiModelHint": "magi 프로바이더 지정 가능: claudecode, claudecode/sonnet, codex, codex/<모델>",
+  "seats.magiModelPlaceholder": "예: claudecode/opus, codex, antigravity",
+  "seats.magiModelHint": "magi 프로바이더 지정 가능: claudecode, claudecode/sonnet, codex, codex/<모델>, antigravity, antigravity/<모델>",
   "seats.sendingStatus": "보내는 중...",
   "seats.sendFailed": "전송 실패",
   "seats.retrySend": "다시 보내기",
@@ -160,6 +162,6 @@
   "seats.locationModeRepoHint": "등록된 저장소 기준 격리 워크트리·PR 자동화·원격 핸드오프를 지원합니다.",
   "seats.locationModeFolderHint": "일반 로컬 폴더에서 작업합니다. 저장소와 폴더는 동시에 지정할 수 없습니다.",
   "seats.consultWritablePaths": "읽기 전용 대화 쓰기 허용 경로",
-  "seats.consultWritablePathsPlaceholder": "예: .omc (쉼표 구분, 비-보호 상대 경로만 허용)",
+  "seats.consultWritablePathsPlaceholder": "예: docs/drafts, .cache/notes (쉼표 구분, 비-보호 상대 경로만 허용)",
   "seats.consultWritablePathsHint": "독(consult) 대화 중 에이전트 플러그인 메모리 저장용 상대 경로만 허용합니다. .git, .github, GEMINI.md 등 보호 경로와 .. 탈출은 차단됩니다."
 }
