@@ -735,6 +735,48 @@ public class Releases implements EntryPoint {
         return out;
     }
 
+    private static void appendCopyChip(HTMLElement strip, String kindClass, String label, String displayVal, String copyVal, String tooltip) {
+        HTMLElement btn = add(strip, "button", "");
+        btn.setAttribute("type", "button");
+        btn.className = "rel-metric-chip rel-copy-chip " + kindClass;
+        btn.setAttribute("title", tooltip);
+        btn.setAttribute("aria-label", tooltip);
+        add(btn, "span", label).className = "rel-metric-k";
+        HTMLElement valCode = add(btn, "code", displayVal);
+        valCode.className = "rel-metric-v";
+        btn.addEventListener("click", evt -> {
+            copyToClipboard(copyVal);
+            valCode.textContent = Labels.t("releases.copied", "복사됨");
+            btn.classList.add("is-copied");
+            DomGlobal.setTimeout(args -> {
+                valCode.textContent = displayVal;
+                btn.classList.remove("is-copied");
+            }, 1500);
+        });
+    }
+
+    private static native void copyToClipboard(String text) /*-{
+        if (!text) return;
+        var fallback = function() {
+            try {
+                var ta = $doc.createElement("textarea");
+                ta.value = text;
+                ta.style.position = "fixed";
+                ta.style.opacity = "0";
+                $doc.body.appendChild(ta);
+                ta.focus();
+                ta.select();
+                $doc.execCommand("copy");
+                $doc.body.removeChild(ta);
+            } catch (e) {}
+        };
+        if ($wnd.navigator && $wnd.navigator.clipboard && $wnd.navigator.clipboard.writeText) {
+            $wnd.navigator.clipboard.writeText(text)["catch"](fallback);
+            return;
+        }
+        fallback();
+    }-*/;
+
     static String extractUrlOrigin(String raw) {
         if (!isSafeHttpUrl(raw)) return "";
         int schemeEnd = raw.indexOf("://");
@@ -1082,10 +1124,13 @@ public class Releases implements EntryPoint {
             }
         }
 
-        // 2. Single-row compact summary metric strip (repo · SHA · milestones + mini bar · date)
+        // 2. Single-row compact summary metric strip (repo · branch · SHA · milestones + mini bar · date)
         JSONObject dep = obj(r, "deployment");
         String targetRepo = str(r, "target_repo_id");
         String candSha = dep == null ? "" : str(dep, "candidate_sha").trim();
+        String candBranch = dep == null ? "" : str(dep, "branch").trim();
+        if (candBranch.isEmpty()) candBranch = str(r, "target_branch").trim();
+        if (candBranch.isEmpty()) candBranch = str(r, "version").trim();
         int msPassed = (int) num(ready, "milestones_passed");
         int msTotal = (int) num(ready, "milestones_total");
         String relDate = str(r, "release_date");
@@ -1098,22 +1143,26 @@ public class Releases implements EntryPoint {
             add(repoChip, "span", Labels.t("releases.target", "저장소")).className = "rel-metric-k";
             add(repoChip, "strong", targetRepo).className = "rel-metric-v";
         }
+        if (!candBranch.isEmpty()) {
+            appendCopyChip(
+                    summaryStrip,
+                    "rel-branch-copy",
+                    Labels.t("releases.proj.branchShort", "브랜치"),
+                    candBranch,
+                    candBranch,
+                    Labels.t("releases.copyBranchTip", "대상 브랜치/태그 복사: ") + candBranch
+            );
+        }
         if (!candSha.isEmpty()) {
             String shortSha = candSha.length() > 8 ? candSha.substring(0, 8) : candSha;
-            HTMLElement shaBtn = add(summaryStrip, "button", "");
-            shaBtn.setAttribute("type", "button");
-            shaBtn.className = "rel-metric-chip rel-sha-copy";
-            shaBtn.setAttribute("title", "후보 커밋 SHA 복사: " + candSha);
-            add(shaBtn, "span", "SHA").className = "rel-metric-k";
-            HTMLElement shaCode = add(shaBtn, "code", shortSha);
-            shaCode.className = "rel-metric-v";
-            shaBtn.addEventListener("click", evt -> {
-                try {
-                    DomGlobal.navigator.clipboard.writeText(candSha);
-                    shaCode.textContent = "복사됨";
-                    DomGlobal.setTimeout(args -> shaCode.textContent = shortSha, 1200);
-                } catch (Exception ignored) { }
-            });
+            appendCopyChip(
+                    summaryStrip,
+                    "rel-sha-copy",
+                    "SHA",
+                    shortSha,
+                    candSha,
+                    Labels.t("releases.copyShaTip", "후보 커밋 SHA 복사: ") + candSha
+            );
         }
         HTMLElement msChip = add(summaryStrip, "span", "");
         msChip.className = "rel-metric-chip rel-metric-progress";
