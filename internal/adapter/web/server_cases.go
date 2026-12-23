@@ -729,7 +729,7 @@ func (s *Server) handleUpdateCaseReleaseOptions(w http.ResponseWriter, r *http.R
 			writeJSONError(w, http.StatusNotFound, err.Error())
 			return
 		} else if cur.WorkspaceID != wsID {
-			writeJSONError(w, http.StatusForbidden, "case outside workspace")
+			writeJSONError(w, http.StatusNotFound, "case not found")
 			return
 		}
 	} else if s.authenticate(r) != privSecureManager {
