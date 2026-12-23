@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -412,5 +413,94 @@ func TestFanOutWinnerAdoptionPhaseCRetireStaleTriageAndDream(t *testing.T) {
 	dreamSums, err := svc.TriggerDreamConsolidation(ctx, "orders-api", zone.Secure, false)
 	if err != nil || len(dreamSums) != 1 || dreamSums[0].DreamRevision < 1 || dreamSums[0].ActivePrinciples < 1 {
 		t.Fatalf("expected manual idle Dream to promote principle before 5-episode threshold, got %+v err=%v", dreamSums, err)
+	}
+}
+
+func TestStaleArtifactTriage_OnlyLatestVersionAndDeduplicatesOpenIssue(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := app.NewService(st, nil)
+
+	// Seed upstream docs/contracts@v1 and 3 historical versions of downstream docs/web-ui (@v1, @v2, @v3)
+	// all derived from docs/contracts@v1.
+	if err := st.Publish(ctx, port.ArtifactRecord{
+		ArtifactURI: "docs/contracts", Version: 1, OriginZone: zone.Secure,
+		ProducerSeat: "architect", Canonical: true, Content: "# contracts v1",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for v := 1; v <= 3; v++ {
+		if err := st.Publish(ctx, port.ArtifactRecord{
+			ArtifactURI: "docs/web-ui", Version: v, OriginZone: zone.Secure,
+			ProducerSeat: "frontend", Canonical: true,
+			DerivedFrom: []string{"docs/contracts@v1"},
+			Content:     "# web-ui",
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Publish docs/contracts@v2 -> must mark ONLY latest docs/web-ui@v3 stale and open ONLY 1 issue.
+	v2Contracts := port.ArtifactRecord{
+		ArtifactURI: "docs/contracts", Version: 2, OriginZone: zone.Secure,
+		ProducerSeat: "architect", Canonical: true, Content: "# contracts v2",
+	}
+	if err := st.Publish(ctx, v2Contracts); err != nil {
+		t.Fatal(err)
+	}
+	opened, err := svc.PropagateUpstreamArtifactSupersede(ctx, v2Contracts)
+	if err != nil {
+		t.Fatalf("PropagateUpstreamArtifactSupersede failed: %v", err)
+	}
+	if len(opened) != 1 {
+		t.Fatalf("expected exactly 1 stale_artifact issue for latest version @v3, got %d: %+v", len(opened), opened)
+	}
+	if !strings.Contains(opened[0].Title, "docs/web-ui@v3") {
+		t.Fatalf("expected issue title to reference docs/web-ui@v3, got %q", opened[0].Title)
+	}
+
+	visible, err := st.ListVisible(ctx, zone.Secure)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rec := range visible {
+		if rec.ArtifactURI != "docs/web-ui" {
+			continue
+		}
+		if rec.Version < 3 && rec.Stale {
+			t.Fatalf("historical version docs/web-ui@v%d must NOT be marked stale", rec.Version)
+		}
+		if rec.Version == 3 && !rec.Stale {
+			t.Fatalf("latest version docs/web-ui@v3 must be marked stale")
+		}
+	}
+
+	// Even if a newer version @v4 becomes stale while the @v3 stale_artifact issue is still open,
+	// do not spawn a duplicate open stale_artifact issue for the same (zone, artifact_uri).
+	if err := st.Publish(ctx, port.ArtifactRecord{
+		ArtifactURI: "docs/web-ui", Version: 4, OriginZone: zone.Secure,
+		ProducerSeat: "frontend", Canonical: true,
+		DerivedFrom: []string{"docs/contracts@v2"},
+		Content:     "# web-ui v4",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	v3Contracts := port.ArtifactRecord{
+		ArtifactURI: "docs/contracts", Version: 3, OriginZone: zone.Secure,
+		ProducerSeat: "architect", Canonical: true, Content: "# contracts v3",
+	}
+	if err := st.Publish(ctx, v3Contracts); err != nil {
+		t.Fatal(err)
+	}
+	dupOpened, err := svc.PropagateUpstreamArtifactSupersede(ctx, v3Contracts)
+	if err != nil {
+		t.Fatalf("second PropagateUpstreamArtifactSupersede failed: %v", err)
+	}
+	if len(dupOpened) != 0 {
+		t.Fatalf("expected 0 duplicate stale_artifact issues while prior issue is still open, got %+v", dupOpened)
 	}
 }
