@@ -103,10 +103,10 @@ type Service struct {
 	archiveRegistryState
 	caseRuntimeState
 	securityAndCacheState
+	connectorState
+	releaseState
+	seatRuntimeState
 
-	liveQuestions         sync.Map // decision ID -> *liveQuestion
-	issueCacheMu          sync.Mutex
-	issueCache            map[zone.Zone]*zoneIssueCache
 	store                 port.LedgerStore
 	stateRoot             string
 	homeDir               string
@@ -120,11 +120,6 @@ type Service struct {
 	artifacts             port.ArtifactStore
 	dossiers              port.DossierStore
 	delegates             map[string]port.DelegateAdapter
-	connectors            map[string]port.ExternalConnector
-	backfillMu            sync.Mutex
-	backfillAfter         map[string]string
-	syncingMu             sync.Mutex
-	syncingConnectors     map[string]zone.Zone
 	judges                map[zone.Zone]port.JudgmentProvider
 	vaults                map[string]VaultConfig
 	repos                 map[string]string
@@ -135,13 +130,6 @@ type Service struct {
 	endpoints             []zone.EndpointProfile
 	scheduler             *Scheduler
 	runnerAllow           map[string]bool
-	hubPublishMu          sync.Mutex
-	releaseMu             sync.Mutex
-	proposalMu            sync.Mutex
-	runtimeNotifyMu       sync.Mutex
-	runtimeNotifyHooks    []func(zone.Zone)
-	uiGuideHooks          []func(UIGuideEvent)
-	specializedStats      port.SpecializedSessionStatsProvider
 	persistedTier         string
 	endpointAuthAvailable func(zone.EndpointProfile) bool
 }
