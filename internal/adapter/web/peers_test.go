@@ -176,3 +176,34 @@ func TestPeerPairingHTTP_BidirectionalAutoPairWorkspaceGuardAndPublishToggle(t *
 		t.Fatalf("delete peer failed: %d len=%d", recDel.Code, len(catB.ListPeers()))
 	}
 }
+
+func TestDerivePeerAdvertiseURL(t *testing.T) {
+	t.Parallel()
+	// Wildcard listen + routable Host -> derives https://<host>:<catalog-port>.
+	reqHost := httptest.NewRequest(http.MethodPost, "https://nerv-node.example.com:8570/api/peers/invite", nil)
+	if got := derivePeerAdvertiseURL(reqHost, "0.0.0.0:9444"); got != "https://nerv-node.example.com:9444" {
+		t.Fatalf("derivePeerAdvertiseURL(Host, 0.0.0.0:9444) = %q, want https://nerv-node.example.com:9444", got)
+	}
+
+	// Wildcard listen + X-Forwarded-Host -> prefers X-Forwarded-Host.
+	reqFwd := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8570/api/peers/invite", nil)
+	reqFwd.Header.Set("X-Forwarded-Host", "edge.company.internal:443, proxy.local")
+	if got := derivePeerAdvertiseURL(reqFwd, "[::]:9444"); got != "https://edge.company.internal:9444" {
+		t.Fatalf("derivePeerAdvertiseURL(X-Forwarded-Host, [::]:9444) = %q, want https://edge.company.internal:9444", got)
+	}
+
+	// Wildcard listen + loopback Host -> returns "" so CreateInvite fails closed with 400.
+	reqLoop := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8570/api/peers/invite", nil)
+	if got := derivePeerAdvertiseURL(reqLoop, "0.0.0.0:9444"); got != "" {
+		t.Fatalf("derivePeerAdvertiseURL(127.0.0.1, 0.0.0.0:9444) = %q, want empty", got)
+	}
+	reqLocal := httptest.NewRequest(http.MethodPost, "http://localhost:8570/api/peers/invite", nil)
+	if got := derivePeerAdvertiseURL(reqLocal, ":9444"); got != "" {
+		t.Fatalf("derivePeerAdvertiseURL(localhost, :9444) = %q, want empty", got)
+	}
+
+	// Concrete listen address -> returns "" so CreateInvite uses the concrete listen address directly.
+	if got := derivePeerAdvertiseURL(reqHost, "10.0.0.10:9444"); got != "" {
+		t.Fatalf("derivePeerAdvertiseURL(concrete listen) = %q, want empty", got)
+	}
+}

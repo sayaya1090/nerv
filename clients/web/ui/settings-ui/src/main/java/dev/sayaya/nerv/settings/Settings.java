@@ -1537,7 +1537,9 @@ public class Settings implements EntryPoint {
             appendOption(zoneSelect, "open", Labels.t("settings.peersInviteZoneOpen", "open (공개/외부 구역)"), false);
             HTMLElement advUrlInput = add(invBox, "md-outlined-text-field", "");
             advUrlInput.id = "peer-invite-url";
-            advUrlInput.setAttribute("label", Labels.t("settings.peersInviteUrl", "내 노드 공개 HTTPS URL (선택)"));
+            advUrlInput.setAttribute("label", Labels.t("settings.peersInviteUrl", "내 노드 공개 HTTPS URL (원격 접속 주소)"));
+            advUrlInput.setAttribute("placeholder", "https://nerv-node.example.com:9444");
+            advUrlInput.setAttribute("supporting-text", Labels.t("settings.peersInviteUrlHint", "0.0.0.0 리슨 또는 localhost 접속 환경에서는 원격 노드가 도달할 HTTPS 주소를 반드시 입력하세요."));
             HTMLElement inviteOut = add(invBox, "div", "");
             inviteOut.id = "peer-invite-output";
             inviteOut.className = "peer-invite-output";

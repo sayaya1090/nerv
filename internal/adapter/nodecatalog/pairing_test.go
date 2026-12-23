@@ -273,3 +273,63 @@ func TestCatalogDirectMTLSPairingAndCertSpoofRejection(t *testing.T) {
 		t.Fatalf("expected 200 after direct mTLS pairing, got %d", cardResp.StatusCode)
 	}
 }
+
+func TestCreateInviteRejectsWildcardListenAndWildcardAdvertiseURL(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	ca, certA, keyA, _, _ := makePairingTestCerts(t, dir)
+
+	newCat := func(listen string) *Catalog {
+		cfgPath := filepath.Join(dir, "nodes-"+strings.NewReplacer(":", "_", ".", "_", "[", "", "]", "").Replace(listen)+".json")
+		raw, _ := json.Marshal(config{
+			ID:     "node-wild",
+			Listen: listen,
+			CA:     ca,
+			Cert:   certA,
+			Key:    keyA,
+		})
+		if err := os.WriteFile(cfgPath, raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		c, err := Load(cfgPath, func(context.Context, Peer) ([]Seat, error) { return nil, nil })
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+
+	// Wildcard listen addresses with empty advertiseURL must be rejected (never mint https://0.0.0.0:9444).
+	for _, wildListen := range []string{"0.0.0.0:9444", "[::]:9444", ":9444"} {
+		c := newCat(wildListen)
+		if _, _, err := c.CreateInvite(zone.Secure, "ws-nerv", "", 5*time.Minute); err == nil {
+			t.Fatalf("CreateInvite(listen=%q, advertiseURL=\"\") succeeded, want error", wildListen)
+		}
+	}
+
+	// Explicit wildcard advertiseURL must also be rejected.
+	cWild := newCat("0.0.0.0:9444")
+	for _, badAdv := range []string{"https://0.0.0.0:9444", "https://[::]:9444"} {
+		if _, _, err := cWild.CreateInvite(zone.Secure, "ws-nerv", badAdv, 5*time.Minute); err == nil {
+			t.Fatalf("CreateInvite(advertiseURL=%q) succeeded, want error", badAdv)
+		}
+	}
+
+	// Wildcard listen with an explicit routable advertiseURL must succeed.
+	_, bundle, err := cWild.CreateInvite(zone.Secure, "ws-nerv", "https://node-a.example.com:9444", 5*time.Minute)
+	if err != nil {
+		t.Fatalf("CreateInvite with explicit routable URL: %v", err)
+	}
+	if bundle.URL != "https://node-a.example.com:9444" {
+		t.Fatalf("bundle.URL = %q, want https://node-a.example.com:9444", bundle.URL)
+	}
+
+	// Concrete listen address with empty advertiseURL still falls back cleanly.
+	cConcrete := newCat("10.0.0.10:9444")
+	_, bundle2, err := cConcrete.CreateInvite(zone.Secure, "ws-nerv", "", 5*time.Minute)
+	if err != nil {
+		t.Fatalf("CreateInvite(listen=10.0.0.10:9444, empty advertiseURL): %v", err)
+	}
+	if bundle2.URL != "https://10.0.0.10:9444" {
+		t.Fatalf("bundle2.URL = %q, want https://10.0.0.10:9444", bundle2.URL)
+	}
+}

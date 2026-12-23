@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -105,14 +106,17 @@ func (c *Catalog) CreateInvite(z zone.Zone, project, advertiseURL string, ttl ti
 	}
 	advURL := strings.TrimSpace(advertiseURL)
 	if advURL == "" {
-		listen := strings.TrimSpace(c.config.Listen)
-		if strings.HasPrefix(listen, ":") {
-			listen = "127.0.0.1" + listen
+		host, port, err := net.SplitHostPort(strings.TrimSpace(c.config.Listen))
+		if err != nil || strings.TrimSpace(port) == "" || isUnspecifiedHost(host) {
+			return "", PairingInviteBundle{}, errors.New("advertise_url is required when node catalog listens on a wildcard address (e.g. 0.0.0.0 or ::); specify a routable HTTPS URL for remote peers")
 		}
-		advURL = "https://" + listen
+		advURL = "https://" + net.JoinHostPort(host, port)
 	}
 	if err := validatePeerURL(advURL); err != nil {
 		return "", PairingInviteBundle{}, fmt.Errorf("invalid advertise url: %w", err)
+	}
+	if u, uErr := url.Parse(advURL); uErr == nil && isUnspecifiedHost(u.Hostname()) {
+		return "", PairingInviteBundle{}, errors.New("invalid advertise url: host must be a routable address, not a wildcard bind address (0.0.0.0 or ::)")
 	}
 	var tokBytes [32]byte
 	if _, err := rand.Read(tokBytes[:]); err != nil {
@@ -152,6 +156,15 @@ func (c *Catalog) CreateInvite(z zone.Zone, project, advertiseURL string, ttl ti
 	}
 	key := InviteKeyPrefix + base64.RawURLEncoding.EncodeToString(raw)
 	return key, bundle, nil
+}
+
+func isUnspecifiedHost(host string) bool {
+	h := strings.TrimSpace(strings.Trim(host, "[]"))
+	if h == "" || h == "0.0.0.0" || h == "::" {
+		return true
+	}
+	ip := net.ParseIP(h)
+	return ip != nil && ip.IsUnspecified()
 }
 
 // ParseInviteKey decodes and validates a `nerv-peer-v1:` invite key without mutating state.

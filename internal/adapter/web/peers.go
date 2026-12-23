@@ -3,6 +3,7 @@ package web
 import (
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"slices"
@@ -129,7 +130,12 @@ func (s *Server) handleCreatePeerInvite(w http.ResponseWriter, r *http.Request) 
 	if req.TTLMinutes > 0 && req.TTLMinutes <= 60 {
 		ttl = time.Duration(req.TTLMinutes) * time.Minute
 	}
-	key, bundle, err := s.nodeCatalog.CreateInvite(req.Zone, req.Project, req.AdvertiseURL, ttl)
+	advURL := strings.TrimSpace(req.AdvertiseURL)
+	if advURL == "" {
+		_, listen, _ := s.nodeCatalog.LocalInfo()
+		advURL = derivePeerAdvertiseURL(r, listen)
+	}
+	key, bundle, err := s.nodeCatalog.CreateInvite(req.Zone, req.Project, advURL, ttl)
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
@@ -138,6 +144,54 @@ func (s *Server) handleCreatePeerInvite(w http.ResponseWriter, r *http.Request) 
 		"invite_key": key,
 		"bundle":     bundle,
 	})
+}
+
+// derivePeerAdvertiseURL derives a remote-routable https://<host>:<catalog-port> URL
+// from the incoming HTTP request's X-Forwarded-Host / Host header when the local
+// node catalog listens on a wildcard address (0.0.0.0, ::, or :port).
+// Returns "" if the listen address is already concrete or if the request host is
+// loopback/unspecified (so CreateInvite fails closed with 400).
+func derivePeerAdvertiseURL(r *http.Request, listenAddr string) string {
+	listenHost, listenPort, err := net.SplitHostPort(strings.TrimSpace(listenAddr))
+	if err != nil || strings.TrimSpace(listenPort) == "" {
+		return ""
+	}
+	lh := strings.TrimSpace(strings.Trim(listenHost, "[]"))
+	isWildcardListen := lh == "" || lh == "0.0.0.0" || lh == "::"
+	if !isWildcardListen {
+		if ip := net.ParseIP(lh); ip != nil && ip.IsUnspecified() {
+			isWildcardListen = true
+		}
+	}
+	if !isWildcardListen {
+		return ""
+	}
+	if r == nil {
+		return ""
+	}
+	rawHost := strings.TrimSpace(r.Header.Get("X-Forwarded-Host"))
+	if idx := strings.Index(rawHost, ","); idx >= 0 {
+		rawHost = strings.TrimSpace(rawHost[:idx])
+	}
+	if rawHost == "" {
+		rawHost = strings.TrimSpace(r.Host)
+	}
+	if rawHost == "" {
+		return ""
+	}
+	reqHost := rawHost
+	if h, _, splitErr := net.SplitHostPort(rawHost); splitErr == nil {
+		reqHost = h
+	}
+	reqHost = strings.TrimSpace(strings.Trim(reqHost, "[]"))
+	lower := strings.ToLower(reqHost)
+	if reqHost == "" || lower == "localhost" || lower == "0.0.0.0" || lower == "::" || lower == "::1" {
+		return ""
+	}
+	if ip := net.ParseIP(reqHost); ip != nil && (ip.IsUnspecified() || ip.IsLoopback()) {
+		return ""
+	}
+	return "https://" + net.JoinHostPort(reqHost, listenPort)
 }
 
 func (s *Server) handleAcceptPeerPairing(w http.ResponseWriter, r *http.Request) {
