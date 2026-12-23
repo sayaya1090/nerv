@@ -1520,7 +1520,14 @@
     submitting=true; $("apply").disabled=true;
     startConfirmProgress(action);
     try {
-      if (action.kind==="leave_dirty") {
+      if (action.kind==="unlock_shared_workspace_edit") {
+        const cb = action.onConfirm;
+        closeConfirm();
+        pending = null;
+        submitting = false;
+        if (typeof cb === "function") cb();
+        return;
+      } else if (action.kind==="leave_dirty") {
         clearFormDirty();
         const nextPath = action.targetPath;
         const nextWS = action.targetWorkspace;

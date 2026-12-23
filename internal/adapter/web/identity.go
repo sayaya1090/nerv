@@ -334,7 +334,8 @@ func (s *Server) manageUsers(w http.ResponseWriter, r *http.Request) {
 			}
 			slices.Sort(connNames)
 		}
-		writeNoStoreJSON(w, 200, map[string]any{"issuer": u.externalIssuer(), "users": rows, "workspace_contexts": workspaceContexts(s.svc.Workspaces(), zone.Secure), "workspaces": s.svc.Workspaces(), "repositories": s.svc.ConfiguredRepoIDs(zone.Secure), "connectors": connNames})
+		peerCounts, metaRevs := s.workspacePeerCountsAndRevisions()
+		writeNoStoreJSON(w, 200, map[string]any{"issuer": u.externalIssuer(), "users": rows, "workspace_contexts": workspaceContexts(s.svc.Workspaces(), zone.Secure), "workspace_peer_counts": peerCounts, "workspace_meta_revisions": metaRevs, "workspaces": s.svc.Workspaces(), "repositories": s.svc.ConfiguredRepoIDs(zone.Secure), "connectors": connNames})
 		return
 	}
 	var g userGrant

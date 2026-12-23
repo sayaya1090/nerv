@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -170,12 +171,15 @@ func (s *Server) serveWorkspaceConfig(w http.ResponseWriter, r *http.Request, wc
 		slices.Sort(connNames)
 	}
 	wsList := []workspace.Workspace{ws}
+	peerCounts, metaRevs := s.workspacePeerCountsAndRevisions()
 	writeNoStoreJSON(w, http.StatusOK, map[string]any{
-		"workspaces":         wsList,
-		"workspace_contexts": workspaceContexts(wsList, zone.Secure),
-		"repositories":       s.svc.ConfiguredRepoIDs(zone.Secure),
-		"connectors":         connNames,
-		"seats":              seats,
+		"workspaces":               wsList,
+		"workspace_contexts":       workspaceContexts(wsList, zone.Secure),
+		"workspace_peer_counts":    peerCounts,
+		"workspace_meta_revisions": metaRevs,
+		"repositories":             s.svc.ConfiguredRepoIDs(zone.Secure),
+		"connectors":               connNames,
+		"seats":                    seats,
 	})
 }
 
@@ -290,6 +294,9 @@ func (s *Server) saveWorkspaceScoped(w http.ResponseWriter, r *http.Request, for
 		s.svc.WithProjects(cfg.Projects)
 	}
 	s.broadcastSSE(zone.Secure)
+	if s.nodeCatalog != nil {
+		go s.GossipWorkspaceMeta(context.Background(), ws.ID)
+	}
 	writeNoStoreJSON(w, 200, ws)
 }
 

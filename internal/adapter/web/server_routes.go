@@ -90,6 +90,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.mux.ServeHTTP(w, r)
 		return
 	}
+	// Remote peer workspace metadata gossip & non-sensitive digest exchange.
+	if (r.Method == http.MethodPost && r.URL.Path == "/api/peers/workspace-meta/gossip") ||
+		(r.Method == http.MethodGet && r.URL.Path == "/api/peers/workspace-meta/digest") {
+		s.mux.ServeHTTP(w, r)
+		return
+	}
 	// Initial zero-config bootstrap routes authenticate via the one-time initial-setup-token.
 	if r.URL.Path == "/api/setup/status" || r.URL.Path == "/api/setup/unlock" ||
 		(strings.HasPrefix(r.URL.Path, "/api/setup/") && strings.TrimSpace(r.Header.Get(setupTokenHeader)) != "") {
