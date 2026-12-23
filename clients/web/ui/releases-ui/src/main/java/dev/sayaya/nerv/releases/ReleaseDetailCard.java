@@ -109,9 +109,15 @@ final class ReleaseDetailCard {
             stageAccentClass = "card-stage-pending";
         }
         String relLabel = Releases.formatReleaseLabel(relId, str(r, "version"));
+        JSONObject stageMeta = cardStage.isEmpty() ? null : stageById.get(cardStage);
+        String stageEnv = stageMeta == null ? "" : str(stageMeta, "environment").trim();
+        boolean isProdStage = cardStage.toLowerCase().contains("prod")
+                || "prod".equalsIgnoreCase(stageEnv)
+                || "production".equalsIgnoreCase(stageEnv);
         HTMLElement c = cardIn(target, relId + " / " + str(r, "version"),
                 str(r, "title"), cardBadge, tone);
         c.classList.add(stageAccentClass, "rel-detail-card");
+        if (isProdStage) c.classList.add("is-prod-stage");
 
         // 1. Top single primary CTA bar + grouped secondary actions (zero-scroll access)
         boolean isFinalized = "released".equals(state) || "rolled_back".equals(state);
@@ -130,6 +136,11 @@ final class ReleaseDetailCard {
             topBar.className = "rel-detail-top-actions release-primary-cta-bar";
             HTMLElement primarySlot = add(topBar, "div", "");
             primarySlot.className = "rel-primary-cta-slot";
+            if (isProdStage) {
+                HTMLElement prodBadge = add(primarySlot, "span", "PROD");
+                prodBadge.className = "rel-prod-badge";
+                prodBadge.setAttribute("title", Labels.t("releases.prodWarning", "운영(PROD) 환경 스테이지입니다. 배포 전 검증 상태를 다시 확인하세요."));
+            }
             if (canDeploy) {
                 if (!cardStage.isEmpty()) {
                     actionWithIcon(primarySlot, Labels.t("releases.deployStage", "이 스테이지 배포 실행"),
