@@ -496,16 +496,23 @@ final class CaseDetailPanel {
                 appendSelectOption(relSelect, targetRelId, targetRelId, true);
             }
             HTMLElement amWrap = add(roRow, "label", "");
-            amWrap.className = "case-auto-merge-toggle";
-            HTMLInputElement amCb = (HTMLInputElement) DomGlobal.document.createElement("input");
-            amCb.type = "checkbox";
-            amCb.id = "case-auto-merge-checkbox";
-            amCb.checked = autoMergeOnVerify;
-            amWrap.appendChild(amCb);
-            add(amWrap, "span", Labels.t("cases.autoMergeOnVerifyLabel", "검증 완료 시 PR 자동 Merge"));
+            amWrap.className = "case-auto-merge-toggle is-compact" + (autoMergeOnVerify ? " is-active" : "");
+            HTMLElement amLead = add(amWrap, "span", "");
+            amLead.className = "case-auto-merge-lead";
+            Icons.inline(amLead, Icons.CODE_BRANCH);
+            add(amLead, "span", Labels.t("cases.autoMergeOnVerifyLabel", "검증 완료 시 PR 자동 Merge"));
+            HTMLElement amSwitch = add(amWrap, "md-switch", "");
+            amSwitch.id = "case-auto-merge-checkbox";
+            amSwitch.setAttribute("icons", "");
+            amSwitch.setAttribute("aria-label", Labels.t("cases.autoMergeOnVerifyLabel", "검증 완료 시 PR 자동 Merge"));
+            CaseCreateForm.setSwitchSelected(amSwitch, autoMergeOnVerify);
+            amSwitch.addEventListener("change", evt -> {
+                if (CaseCreateForm.isSwitchSelected(amSwitch)) amWrap.classList.add("is-active");
+                else amWrap.classList.remove("is-active");
+            });
             final String targetCaseIdForRel = str(row, "case_id");
             HTMLElement saveRelBtn = actionWithIcon(roRow, Labels.t("cases.releaseOptionsSave", "옵션 저장"), () -> {
-                Host.updateCaseReleaseOptions(targetCaseIdForRel, fieldValue(relSelect).trim(), amCb.checked);
+                Host.updateCaseReleaseOptions(targetCaseIdForRel, fieldValue(relSelect).trim(), CaseCreateForm.isSwitchSelected(amSwitch));
             }, false, Icons.CHECK, false);
             saveRelBtn.id = "case-release-options-save-btn";
         }
