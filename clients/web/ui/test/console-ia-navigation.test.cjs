@@ -85,12 +85,17 @@ test('CASE-NERV-464: unified #open-settings rail state stays visible across node
     settingsScope: 'node'
   });
 
-  // 4. Workspace settings i18n keys exist symmetrically
+  // 4. Workspace settings i18n keys exist symmetrically; collapsed rail label stays concise ('설정' / 'Settings')
   const ko = JSON.parse(fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/i18n/language.ko.json'), 'utf8'));
   const en = JSON.parse(fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/i18n/language.en.json'), 'utf8'));
-  for (const key of ['menu.workspaceSettings', 'menu.workspaceSettings.short']) {
+  for (const key of ['menu.settings.short', 'menu.settings', 'menu.workspaceSettings']) {
     assert.ok(ko[key], `KO i18n missing ${key}`);
     assert.ok(en[key], `EN i18n missing ${key}`);
   }
-  assert.match(routingJs, /menu\.workspaceSettings\.short/, 'syncScopeContextBadge should apply workspace settings label');
+  assert.equal(ko['menu.settings.short'], '설정');
+  assert.equal(en['menu.settings.short'], 'Settings');
+  assert.match(routingJs, /const shortLabel = t\("menu\.settings\.short", "설정"\);/, 'CASE-NERV-501: collapsed #open-settings label must stay concise to avoid line wrapping');
+  assert.doesNotMatch(routingJs, /menu\.workspaceSettings\.short/, 'CASE-NERV-501: collapsed #open-settings label must not use long workspaceSettings.short');
+  assert.match(routingJs, /menu\.workspaceSettings/, 'syncScopeContextBadge should keep scoped fullLabel in title/aria-label/supporting-text');
+  assert.match(routingJs, /settingsEl\.setAttribute\("aria-label", fullLabel\);/, 'syncScopeContextBadge should expose fullLabel via aria-label');
 });

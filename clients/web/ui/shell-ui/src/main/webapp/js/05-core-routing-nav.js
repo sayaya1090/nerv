@@ -283,15 +283,14 @@
       settingsEl.hidden = !railState.showSettings;
       settingsEl.fullWidthIndicator = true;
       settingsEl.dataset.scope = railState.settingsScope;
-      const shortLabel = railState.settingsScope === "workspace"
-        ? t("menu.workspaceSettings.short", "워크스페이스 설정")
-        : t("menu.settings.short", "설정");
+      const shortLabel = t("menu.settings.short", "설정");
       const fullLabel = railState.settingsScope === "workspace"
         ? t("menu.workspaceSettings", "워크스페이스 설정 및 자원")
         : t("menu.settings", "설정 및 진단");
       settingsEl.setAttribute("label", shortLabel);
       if ("label" in settingsEl) settingsEl.label = shortLabel;
       settingsEl.title = fullLabel;
+      settingsEl.setAttribute("aria-label", fullLabel);
       const subEl = settingsEl.querySelector('[slot="supporting-text"]');
       if (subEl) subEl.textContent = fullLabel;
     }
