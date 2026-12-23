@@ -32,6 +32,7 @@ public class Seats implements EntryPoint {
     private JSONObject lastOrgOptDiagnosis = null;
     private JSONObject lastOrgImpact = null;
     private String lastOrgImpactKey = "";
+    private String lastScopeKey = "";
     private boolean rolesOpen = false;
     private boolean askOpen = false;
     private String pendingEditSeatId = "";
@@ -54,6 +55,24 @@ public class Seats implements EntryPoint {
 
     private void render(String source, String detail) {
         JSONObject payload = parse(source);
+        String scopeKey = str(payload, "zone") + "|" + str(payload, "workspace_id");
+        if (!scopeKey.equals(lastScopeKey)) {
+            lastScopeKey = scopeKey;
+            lastRoleGapDiagnosis = null;
+            lastOrgOptDiagnosis = null;
+            lastOrgImpact = null;
+            lastOrgImpactKey = "";
+            pendingEditSeatId = "";
+            activeAskSeat = "";
+            activeAskSession = "default";
+            lastInitializedSeat = "";
+            loadedResumeTurns.clear();
+            fetchedResumeKeys.clear();
+            pendingQuestions.clear();
+            pendingBaseTurnCounts.clear();
+            failedQuestions.clear();
+            failedErrors.clear();
+        }
         JSONObject dossiers = obj(payload, "dossiers");
         boolean canManageNode = Host.canManage();
         boolean canManageSeats = canManageNode || bool(payload, "can_manage_workspace_seats");
@@ -77,7 +96,7 @@ public class Seats implements EntryPoint {
                 }
             }
             if (targetRow == null) {
-                panel("empty", () -> empty(Labels.t("seats.s017", "이 보안 구역에서 해당 항목을 찾을 수 없습니다.")));
+                panel("empty", () -> empty(Labels.t("seats.s017", "이 보안 구역에서 해당 항목을 찾을 수 없습니다.")), scopeKey);
                 return;
             }
             final JSONObject seatRow = targetRow;
@@ -98,17 +117,16 @@ public class Seats implements EntryPoint {
                 appendAgentStatusBadge(crumb, payload, seatId, "");
             }, seatId, seatRuntimeState);
             panel("seat-detail/" + seatId, () -> renderSeatCard(payload, seatRow, dossiers, seatId, seatZone, canManageSeats, canOperateSeats, true, openEditorOnRoute),
-                    seatRow, obj(dossiers, seatId), payload.get("native_routes"), payload.get("runtime_providers"), seatRuntimeState, str(obj(obj(payload,"seat_runtime_states"),seatId),"workdir"), openEditorOnRoute);
+                    scopeKey, seatRow, obj(dossiers, seatId), payload.get("native_routes"), payload.get("runtime_providers"), seatRuntimeState, str(obj(obj(payload,"seat_runtime_states"),seatId),"workdir"), openEditorOnRoute);
             return;
         }
         if (canManageNode) {
             panel("judge", () -> renderJudgePanel(payload), fields(payload, "judges", "native_routes", "runtime_providers", "deployment_tier"));
         }
         if (canManageSeats) {
-            panel("provision", () -> renderProvisionSeatPanel(payload), fields(payload, "repos", "templates", "native_routes", "template_routes", "runtime_providers"));
+            panel("provision", () -> renderProvisionSeatPanel(payload), fields(payload, "workspace_id", "repos", "templates", "native_routes", "template_routes", "runtime_providers"));
         }
-        String impactScopeKey = str(payload, "zone") + "|" + str(payload, "workspace_id");
-        panel("org-impact", () -> renderOrgImpactPanel(impactScopeKey), impactScopeKey, lastOrgImpact);
+        panel("org-impact", () -> renderOrgImpactPanel(scopeKey), scopeKey, lastOrgImpact);
         String localNode=str(payload,"local_node");
         if (!localNode.isEmpty() || !values(payload,"remote_nodes").isEmpty()) {
             panel("local-node", () -> nodeHeading(Labels.t("cluster.local","이 노드"), localNode, "active"), localNode);
@@ -120,7 +138,7 @@ public class Seats implements EntryPoint {
             seatCards++;
             String seatId = str(row, "seat_id"), seatZone = str(row, "zone");
             panel("seat/" + seatId, () -> renderSeatCard(payload, row, dossiers, seatId, seatZone, canManageSeats, canOperateSeats, false, false),
-                    row, obj(dossiers, seatId), payload.get("native_routes"), payload.get("runtime_providers"), resolveSeatRuntimeState(payload, seatId, ""));
+                    scopeKey, row, obj(dossiers, seatId), payload.get("native_routes"), payload.get("runtime_providers"), resolveSeatRuntimeState(payload, seatId, ""));
         }
         for (JSONValue value : values(payload, "remote_nodes")) {
             JSONObject node = value.isObject();
@@ -155,7 +173,7 @@ public class Seats implements EntryPoint {
             }
         }
         if (seatCards == 0 && values(payload, "remote_nodes").isEmpty()) {
-            panel("empty", () -> empty(Labels.t("seats.s016", "등록된 컴패니언이 없습니다.")));
+            panel("empty", () -> empty(Labels.t("seats.s016", "등록된 컴패니언이 없습니다.")), scopeKey);
         }
     }
 
@@ -1197,7 +1215,7 @@ public class Seats implements EntryPoint {
                 grid,
                 "new-seat-consult-writable-paths",
                 Labels.t("seats.consultWritablePaths", "읽기 전용 대화 쓰기 허용 경로"),
-                Labels.t("seats.consultWritablePathsPlaceholder", "예: .omc (쉼표 구분, 비-보호 상대 경로만 허용)"),
+                Labels.t("seats.consultWritablePathsPlaceholder", "예: docs/drafts, .cache/notes (쉼표 구분, 비-보호 상대 경로만 허용)"),
                 Icons.FOLDER_OPEN
         );
         consultWritableInput.classList.add("form-span-full");
@@ -1438,6 +1456,14 @@ public class Seats implements EntryPoint {
         }
         grid.appendChild(seatSelect);
 
+        HTMLElement recentSessionSelect = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
+        recentSessionSelect.id = "ask-seat-recent-session-select";
+        recentSessionSelect.setAttribute("label", Labels.t("seats.recentSessions", "최근 세션 바로 선택"));
+        recentSessionSelect.setAttribute("aria-label", Labels.t("seats.recentSessions", "최근 세션 바로 선택"));
+        Icons.slot(recentSessionSelect, "leading-icon", Icons.CLOCK);
+        recentSessionSelect.setAttribute("hidden", "");
+        grid.appendChild(recentSessionSelect);
+
         HTMLElement sessionInput = (HTMLElement) DomGlobal.document.createElement("md-outlined-text-field");
         sessionInput.id = "ask-seat-session";
         sessionInput.setAttribute("label", Labels.t("seats.s047", "새 세션 ID"));
@@ -1459,6 +1485,22 @@ public class Seats implements EntryPoint {
                     if (redrawTranscript[0] != null) redrawTranscript[0].run();
                 }
         );
+        final String[] lastRecentSelectSig = {""};
+        recentSessionSelect.addEventListener("change", evt -> {
+            String picked = fieldValue(recentSessionSelect).trim();
+            if ("__custom__".equals(picked)) {
+                sessionBox.startNewSession();
+                sessionInput.removeAttribute("hidden");
+                sessionInput.focus();
+                return;
+            }
+            if (!picked.isEmpty()) {
+                sessionBox.selectExisting(picked);
+                activeAskSession = picked;
+                sessionInput.setAttribute("hidden", "");
+                if (redrawTranscript[0] != null) redrawTranscript[0].run();
+            }
+        });
         grid.appendChild(sessionInput);
 
         HTMLElement tabBar = add(panel, "div", "");
@@ -1585,6 +1627,31 @@ public class Seats implements EntryPoint {
             List<SessionSuggestBox.SessionItem> items = SessionSuggestBox.parseSeatItems(consolePayload, activeAskSeat, extraSessions);
             String prefSess = SessionSuggestBox.resolvePreferredSession(consolePayload, activeAskSeat, items);
             sessionBox.updateItems(activeAskSeat, items, prefSess, activeAskSession);
+
+            // Sync quick recent-session md-outlined-select dropdown (CASE-NERV-397)
+            if (items.isEmpty()) {
+                recentSessionSelect.setAttribute("hidden", "");
+            } else {
+                recentSessionSelect.removeAttribute("hidden");
+                String curSelectVal = sessionBox.isCreatingNew() ? "__custom__" : activeAskSession;
+                StringBuilder sigBuf = new StringBuilder(activeAskSeat).append('|').append(curSelectVal);
+                for (SessionSuggestBox.SessionItem item : items) {
+                    sigBuf.append('|').append(item.sessionId).append(':').append(SessionSuggestBox.displayLabel(item)).append(':').append(item.source);
+                }
+                String nextSig = sigBuf.toString();
+                if (!nextSig.equals(lastRecentSelectSig[0])) {
+                    lastRecentSelectSig[0] = nextSig;
+                    recentSessionSelect.textContent = "";
+                    for (SessionSuggestBox.SessionItem item : items) {
+                        String optLabel = SessionSuggestBox.displayLabel(item);
+                        if (item.source != null && !item.source.isEmpty() && !"nerv".equals(item.source)) {
+                            optLabel = "[" + item.source + "] " + optLabel;
+                        }
+                        appendSeatOption(recentSessionSelect, item.sessionId, optLabel, !sessionBox.isCreatingNew() && item.sessionId.equals(activeAskSession));
+                    }
+                    appendSeatOption(recentSessionSelect, "__custom__", Labels.t("seats.customSessionOption", "직접 세션 ID 입력..."), sessionBox.isCreatingNew());
+                }
+            }
 
             List<String> tabState = new ArrayList<>();
             tabState.add(activeAskSeat);
@@ -2163,7 +2230,7 @@ public class Seats implements EntryPoint {
                 advGrid,
                 "",
                 Labels.t("seats.consultWritablePaths", "읽기 전용 대화 쓰기 허용 경로"),
-                Labels.t("seats.consultWritablePathsPlaceholder", "예: .omc (쉼표 구분, 비-보호 상대 경로만 허용)"),
+                Labels.t("seats.consultWritablePathsPlaceholder", "예: docs/drafts, .cache/notes (쉼표 구분, 비-보호 상대 경로만 허용)"),
                 Icons.FOLDER_OPEN
         );
         consultWritableInput.classList.add("form-span-full");
@@ -2377,7 +2444,7 @@ public class Seats implements EntryPoint {
                 customInput.removeAttribute("hidden");
                 setFieldValue(customInput, initTrimmed);
                 if ("magi".equals(cleanDel)) {
-                    customInput.setAttribute("placeholder", Labels.t("seats.magiModelPlaceholder", "예: claudecode/opus, codex"));
+                    customInput.setAttribute("placeholder", Labels.t("seats.magiModelPlaceholder", "예: claudecode/opus, codex, antigravity"));
                 } else {
                     customInput.setAttribute("placeholder", Labels.t("seats.defaultModel", "기본 모델"));
                 }

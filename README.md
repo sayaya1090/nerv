@@ -2,11 +2,11 @@
 
 [요구사항 정의서](docs/REQUIREMENTS.md) | [아키텍처 명세](docs/ARCHITECTURE.md) | [인간 중심 UX 설계](docs/UX_DESIGN.md) | [사용자 시나리오](docs/SCENARIOS.md) | [핵심 유스케이스](docs/USECASES.md) | [계약 스키마](docs/CONTRACTS.md) | [클래스 설계](docs/CLASS_DIAGRAM.md) | [운영 가이드](docs/OPERATIONS.md) | [웹 콘솔 설계](docs/WEB_UI.md) | [에이전트 가이드](docs/AGENT_GUIDE.md) | [원격 노드 연결](docs/REMOTE_NODES.md) | [콘솔 접근 제어](docs/CONSOLE_ACCESS.md)
 
-> **상태: 코어 런타임, 단일 바이너리 내장 웹 콘솔, 실시간 실행 제어, 다중 스테이지 릴리즈·자가배포 파이프라인, 거버넌스 PR/GitHub MCP 및 양방향 문서 발행 구현 완료 (2026-12-08, v0.9.0).** 헥사고날 도메인 코어(`internal/core`), 구역 분리형 2계층 원장, 실물 마크다운/JSON 산출물 저장소(`/hub` 위키), 피드백/다중 이슈 묶음 연결 및 에이전트 댓글 종결/다중 배포 스테이지 순차 승격·`script` 마일스톤 자가배포·자동 태그/Release·미종결 릴리즈 단독 아카이브 파이프라인(`core/delivery`, `app`), NERV 관리형 원격 PR/MR 생성(`auto_pr = true`) 및 거버넌스 GitHub MCP 도구(`nerv_github_*`), 결정 전 추가 지시 보내기 및 실행 중단(`app/steering.go`), 담당 에이전트에게 질문(멀티세션 및 우측/모바일 반응형 에이전트 독 통합), 3종 격리 작업공간(`git worktree`)과 정량 지표 경쟁 실행(`fan_out`), 허용목록 러너, 5대 에이전트 런타임 실행기(`CLIDelegate`: `magi`, `agy`, `claude`, `codex`, `opencode`), 11종 외부 트래커/CI/GitOps/카나리/문서/인시던트 커넥터(`adapter/connector`: GitHub, GitLab, Confluence, Argo CD, Prometheus, Jira 업무 항목(Work item), Linear, Sentry, Alertmanager, Slack, Webhook)와 옵시디언 호환 마크다운 Vault(양방향 완료 보고서 및 릴리즈 노트 발행 포함), 상시 백그라운드 스케줄러(`[scheduler]`), 비용 및 승인 품질 집계(`cost-ui` / `UsageProjection`), 시스템 환경 진단 및 설정 편집기(`settings-ui`), 단축 CLI(`cmd/nerv`) 및 단일 바이너리 내장(`make install`) GWT 멀티모듈 웹 콘솔(`cmd/nerv-web` + `clients/web/ui`)이 구현 및 검증되어 있습니다.
+> **상태: 코어 런타임, 단일 바이너리 내장 웹 콘솔, 실시간 실행 제어, 다중 스테이지 릴리즈·자가배포 파이프라인, 클러스터 합류·버전 동기화, 거버넌스 PR/GitHub·GitLab·Confluence·Prometheus MCP 및 양방향 문서 발행 구현 완료 (2026-12-23, v0.10.x).** 헥사고날 도메인 코어(`internal/core`), 구역 분리형 2계층 원장, 실물 마크다운/JSON 산출물 저장소(`/hub` 위키), 피드백/다중 이슈 묶음 연결 및 에이전트 댓글 종결/다중 배포 스테이지 순차 승격·`script` 마일스톤 자가배포·자동 태그/Release·미종결 릴리즈 단독 아카이브 파이프라인(`core/delivery`, `app`), NERV 관리형 원격 PR/MR 생성(`auto_pr = true`) 및 거버넌스 MCP 도구(`nerv_github_*`, `nerv_gitlab_*`, `nerv_confluence_*`, `nerv_prometheus_query`), 결정 전 추가 지시 보내기 및 실행 중단(`app/steering.go`), 컴패니언(`/companions`)에게 질문(멀티세션 및 우측/모바일 반응형 에이전트 독 통합), 프로비저닝 위자드(`/setup`, `/workspaces/new`, 클러스터 합류 `?mode=join`) 및 mTLS 원격 피어 실시간 상태·버전 프로브/클러스터 업그레이드 동기화, 3종 격리 작업공간(`git worktree`)과 정량 지표 경쟁 실행(`fan_out`), 허용목록 러너, 5대 에이전트 런타임 실행기(`CLIDelegate`: `magi`, `agy`, `claude`, `codex`, `opencode`), 11종 외부 트래커/CI/GitOps/카나리/문서/인시던트 커넥터(`adapter/connector`: GitHub, GitLab(이슈·MR 운영/병합/브랜치 삭제·CI 실패 잡 로그 포함), Confluence, Argo CD, Prometheus, Jira 업무 항목(Work item), Linear, Sentry, Alertmanager, Slack, Webhook)와 옵시디언 호환 마크다운 Vault(양방향 완료 보고서 및 릴리즈 노트 발행 포함), 상시 백그라운드 스케줄러(`[scheduler]`), 비용 및 승인 품질 집계(`cost-ui` / `UsageProjection`, 기간·대상 필터), 위계 카테고리 탭 기반 설정·환경 진단 편집기(`settings-ui`), 단축 CLI(`cmd/nerv`) 및 단일 바이너리 내장(`make install`) GWT 멀티모듈 웹 콘솔(`cmd/nerv-web` + `clients/web/ui`)이 구현 및 검증되어 있습니다.
 
 **NERV**(`nerv`)는 여러 네이티브 AI 에이전트 런타임(**Magi** `magi`, **Google Antigravity** `agy`, **Claude Code** `claude`, **OpenAI Codex** `codex`, **OpenCode** `opencode` 및 도메인 MCP 에이전트)을 지휘해 소프트웨어와 MSA의 문제를 실제로 해결하고 지속 개선하는 **관리자용 문제 해결 및 운영 통제 런타임**입니다.
 
-에이전트 간 토론은 다중 도메인 조율을 위한 보조 수단일 뿐입니다. NERV의 중심은 **“지금 어떤 케이스(`Case`)를 풀고 있고, 어느 진행 단계에 있으며, 관리자인 내가 무엇을 승인해야 하는가 — 그리고 각 담당 에이전트(`Seat`)와 정본 산출물이 보안 구역 경계를 어기지 않으면서 어떻게 축적되어 다음 문제를 더 정확히 푸는가”**에 있습니다.
+에이전트 간 토론은 다중 도메인 조율을 위한 보조 수단일 뿐입니다. NERV의 중심은 **“지금 어떤 케이스(`Case`)를 풀고 있고, 어느 진행 단계에 있으며, 관리자인 내가 무엇을 승인해야 하는가 — 그리고 각 컴패니언(Companion, 백엔드 `Seat`)과 정본 산출물이 보안 구역 경계를 어기지 않으면서 어떻게 축적되어 다음 문제를 더 정확히 푸는가”**에 있습니다.
 
 ---
 
@@ -19,8 +19,8 @@
 3. **콜드 스타트를 속이지 않는 ‘3단계 예측’과 ‘통합 작업공간 성적표’를 제공한다**
    - **일정 예측**: ① 실행 계획 승인 전에는 **조사 건전성과 잔여 한도**만, ② 실행 계획 승인 후라도 임계 경로 표본이 5건 미만(콜드 스타트)이면 **시간 한도와 검증 관문 수(`K/N`)**만 표시하며, ③ 모든 임계 경로 작업 표본이 5건 이상 쌓였을 때만 **몬테카를로 시뮬레이션 기반 `P50 / P85` 완료 구간**을 표시합니다.
    - **결과 검증과 병합**: 에이전트는 원본 브랜치에 직접 병합하지 못합니다. NERV 통합기가 통합 작업공간(`Integration Cell`)에서 위상 순서대로 병합하고 허용목록 검증 러너를 재실행한 뒤, **기준선 대비 실측 변화량(`Before → After`)**을 제시합니다.
-4. **작업에 필요한 능력으로 담당 에이전트를 구성합니다.**
-   - `nerv archetypes`와 웹 콘솔은 템플릿별로 설치된 하네스, 엔드포인트가 제공하는 모델, 보안 구역, 어댑터의 도구, 입출력 지원을 대조합니다. 담당 에이전트마다 저장소, 산출물 범위, 행동 지침을 지정할 수 있습니다. [모델과 하네스 설정](docs/OPERATIONS.md#22-nervtoml-배포-보안-등급deployment_tier-및-엔드포인트-프로필-규격)
+4. **작업에 필요한 능력으로 컴패니언을 구성합니다.**
+   - `nerv archetypes`와 웹 콘솔(`/companions`)은 템플릿별로 설치된 하네스, 엔드포인트가 제공하는 모델, 보안 구역, 어댑터의 도구, 입출력 지원을 대조합니다. 컴패니언마다 저장소, 산출물 범위, 행동 지침을 지정할 수 있습니다. [모델과 하네스 설정](docs/OPERATIONS.md#22-nervtoml-배포-보안-등급deployment_tier-및-엔드포인트-프로필-규격)
    - 케이스 직후 **작업 회고(`Reflection`)**가 검증된 에피소드를 기록하고, 유휴 시간 **지식 정리(`Dream`)**가 반복 확인된 교훈을 조건부 원칙(`applies_when`)으로 승격하며 오래된 항목을 토큰 예산(`4,096 토큰`) 내로 정리합니다.
 5. **모델 연결 프로필까지 포함하는 보안 구역(`secure`) / 개방 구역(`open`)과 산출물 저장소를 운영한다**
    - 보안 구역(`secure`)은 인가된 사내/로컬/무보존 엔터프라이즈 모델 연결 프로필만 사용할 수 있으며 외부 네트워크가 차단됩니다.
@@ -50,7 +50,7 @@ flowchart LR
 |---|---|
 | **지금 어디까지 와 있나?** | 케이스별 **언덕 위치**(오르막 탐색 / 정체 경보 / 정점 비준 대기 / 내리막 `K/N` 관문 통과 / 통합 검증) |
 | **무엇을 개선해야 하나?** | 병목 지표, 실패 테스트, 상위 정본 변경으로 갱신이 필요한 하위 산출물(`Stale`)을 정렬한 **개선 백로그** |
-| **내가 무엇을 결정해야 하나?** | **결정 수신함(Decision Inbox)**: 헌장 비준, **담당 에이전트 배치**, 예산 연장/중단, 보안 반출 승인, 배포 승인, 에이전트 3축 페일오버 |
+| **내가 무엇을 결정해야 하나?** | **결정 수신함(Decision Inbox)**: 헌장 비준, **컴패니언 배치**, 케이스 제안(`case_propose` 인라인 편집 지원), 예산 연장/중단, 보안 반출 승인, 배포 승인, 에이전트 3축 페일오버 |
 | **언제 끝나고 결과는 어떨까?** | 우선순위가 명확한 **오르막 건전성 → 콜드 스타트 타이머 → 몬테카를로 P50/P85 ETA** + **Before/After 실측 성적표** |
 
 ---
@@ -78,7 +78,7 @@ flowchart LR
 - [도메인/포트/어댑터 클래스 다이어그램](docs/CLASS_DIAGRAM.md) — 코어 엔티티 및 헥사고날 포트/어댑터 구조도
 - [런타임/CLI 운영 및 검증 가이드](docs/OPERATIONS.md) — `.nerv` 물리 레이아웃, `nerv.toml` 설정, `nerv` CLI 전 명령어 레퍼런스, 내장 러너 및 즉시 롤백 절차
 - [에이전트 시스템 가이드 및 콘솔 UI 계약](docs/AGENT_GUIDE.md) — 표준 용어집, 8개 화면 경로, Canonical CSS Selector, 릴리즈·아카이브·MCP 가드레일
-- [원격 노드 연결](docs/REMOTE_NODES.md) — mTLS 인증서 지문 피닝 기반 피어 좌석 발견 및 `/inbox` 승인·검토 원격 핸드오프
+- [원격 노드 연결](docs/REMOTE_NODES.md) — mTLS 인증서 지문 피닝 기반 피어 컴패니언 발견, 클러스터 합류(`/workspaces/new?mode=join`), 실시간 상태·버전 동기화 및 `/inbox` 승인·검토 원격 핸드오프
 - [콘솔 접근 제어](docs/CONSOLE_ACCESS.md) — 계정·역할(`admin`/`operator`/`member`/`viewer`), OIDC/비밀번호 로그인, 워크스페이스·구역 경계
 - [웹 콘솔 아키텍처 명세](docs/WEB_UI.md) — `handbook` 기반 GWT 멀티모듈(`nerv-bridge`, `ui-components`, `shell-ui` 외 화면 모듈 8종: `inbox`, `cases`, `hub`, `seats`, `releases`, `agents`, `cost`, `settings`), Go BFF 단일 WebSocket 통합 이벤트 스트림 + `sayaya-rx`, 다크/라이트 테마, 다국어 및 Playwright 검증 규약
 

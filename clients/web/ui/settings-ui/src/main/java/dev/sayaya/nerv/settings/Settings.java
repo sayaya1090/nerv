@@ -21,6 +21,7 @@ import static dev.sayaya.nerv.components.View.*;
 public class Settings implements EntryPoint {
     private String lastDoctorJson = "";
     private boolean doctorLoading = false;
+    private String activeTab = "";
 
     @Override
     public void onModuleLoad() {
@@ -44,8 +45,6 @@ public class Settings implements EntryPoint {
 
         String zoneStr = str(payload, "zone");
         String tierStr = str(payload, "deployment_tier");
-        panel("settings-display", () -> renderDisplayPreferencesPanel(zoneStr, tierStr), zoneStr, tierStr);
-        Host.syncPreferenceControls();
 
         if (!str(payload, "workspace_id").isEmpty()) {
             panel("settings-ws-scope", () -> {
@@ -59,6 +58,8 @@ public class Settings implements EntryPoint {
                 }
                 if ("admin".equals(str(payload, "workspace_role"))) renderMembershipForm(payload);
             }, fields(payload, "workspace_id", "workspace_role", "node_admin", "issuer"));
+            panel("settings-display", () -> renderDisplayPreferencesPanel(zoneStr, tierStr), zoneStr, tierStr);
+            Host.syncPreferenceControls();
             return;
         }
         if (!canManage) {
@@ -73,17 +74,127 @@ public class Settings implements EntryPoint {
                             () -> Host.switchZone("secure"), true, Icons.SHIELD_CHECK_SOLID, false).id = "switch-secure-settings-btn";
                 }
             }, zoneStr, tierStr, isManagerSession);
+            panel("settings-display", () -> renderDisplayPreferencesPanel(zoneStr, tierStr), zoneStr, tierStr);
+            Host.syncPreferenceControls();
             return;
         }
 
+        if (activeTab.isEmpty()) {
+            activeTab = loadInitialSettingsTab();
+        }
+        panel("settings-tabs", this::renderCategoryTabs, "tabs", activeTab);
+        panel("settings-doctor", this::renderDoctorPanel, "doctor", canManage);
         panel("settings-runtime", () -> renderRuntimeConfigEditor(payload),
                 fields(payload, "config_path", "persisted_tier", "deployment_tier", "scheduler", "repos", "vaults", "integrations", "endpoints", "workspace_id"));
         panel("settings-workspaces", this::renderWorkspaceConfigPanel, "ws", canManage);
         panel("settings-peers", this::renderPeerPairingPanel, "peers", canManage);
         panel("settings-cluster-upgrade", this::renderClusterUpgradePanel, "cluster-upgrade", canManage);
         panel("settings-access", this::renderAccessAndIdentityPanel, "access", canManage);
-        panel("settings-doctor", this::renderDoctorPanel, "doctor", canManage);
+        panel("settings-display", () -> renderDisplayPreferencesPanel(zoneStr, tierStr), zoneStr, tierStr);
+        Host.syncPreferenceControls();
+        applySettingsTabVisibility(activeTab);
     }
+
+    private void renderCategoryTabs() {
+        HTMLElement nav = add(root(), "nav", "");
+        nav.id = "settings-category-tabs";
+        nav.className = "settings-category-tabs";
+        nav.setAttribute("role", "tablist");
+        nav.setAttribute("aria-label", Labels.t("settings.tabsAria", "설정 카테고리"));
+        HTMLElement chipSet = add(nav, "md-chip-set", "");
+        String[][] tabs = new String[][]{
+                {"core", Labels.t("settings.tabCore", "노드 상태 · 핵심 정책")},
+                {"resources", Labels.t("settings.tabResources", "워크스페이스 · 운영 자원")},
+                {"cluster", Labels.t("settings.tabCluster", "클러스터 · 원격 협업")},
+                {"access", Labels.t("settings.tabAccess", "접근 제어 · 개인 환경")}
+        };
+        for (String[] tab : tabs) {
+            final String tabId = tab[0];
+            HTMLElement chip = add(chipSet, "md-filter-chip", "");
+            chip.id = "settings-tab-" + tabId;
+            chip.setAttribute("role", "tab");
+            chip.setAttribute("data-tab", tabId);
+            chip.setAttribute("label", tab[1]);
+            setChipSelected(chip, tabId.equals(activeTab));
+            chip.addEventListener("click", evt -> {
+                activeTab = tabId;
+                saveSettingsTab(tabId);
+                applySettingsTabVisibility(tabId);
+            });
+        }
+    }
+
+    private static void setChipSelected(HTMLElement chip, boolean selected) {
+        jsinterop.base.Js.asPropertyMap(chip).set("selected", selected);
+        if (selected) {
+            chip.setAttribute("selected", "");
+            chip.setAttribute("aria-selected", "true");
+        } else {
+            chip.removeAttribute("selected");
+            chip.setAttribute("aria-selected", "false");
+        }
+    }
+
+    private static native String loadInitialSettingsTab() /*-{
+        var valid = {core: true, resources: true, cluster: true, access: true};
+        try {
+            var hash = ($wnd.location && $wnd.location.hash || "").replace(/^#/, "").trim();
+            if (valid[hash]) return hash;
+        } catch (e) {}
+        try {
+            var saved = $wnd.sessionStorage && $wnd.sessionStorage.getItem("nerv.settings.tab");
+            if (valid[saved]) return saved;
+        } catch (e) {}
+        return "core";
+    }-*/;
+
+    private static native void saveSettingsTab(String tab) /*-{
+        try {
+            if ($wnd.sessionStorage) $wnd.sessionStorage.setItem("nerv.settings.tab", tab);
+        } catch (e) {}
+        try {
+            if ($wnd.history && $wnd.history.replaceState && $wnd.location) {
+                $wnd.history.replaceState(null, "", $wnd.location.pathname + $wnd.location.search + "#" + tab);
+            }
+        } catch (e) {}
+    }-*/;
+
+    private static native void applySettingsTabVisibility(String tab) /*-{
+        var active = tab || "core";
+        var tabsEl = $doc.getElementById("settings-category-tabs");
+        if (tabsEl) {
+            var chips = tabsEl.querySelectorAll("md-filter-chip[data-tab]");
+            for (var i = 0; i < chips.length; i++) {
+                var c = chips[i];
+                var on = c.getAttribute("data-tab") === active;
+                c.selected = on;
+                c.setAttribute("aria-selected", on ? "true" : "false");
+                if (on) c.setAttribute("selected", ""); else c.removeAttribute("selected");
+            }
+        }
+        var map = {
+            "settings-doctor": ["core"],
+            "settings-runtime": ["core", "resources"],
+            "settings-workspaces": ["resources"],
+            "settings-peers": ["cluster"],
+            "settings-cluster-upgrade": ["cluster"],
+            "settings-access": ["access"],
+            "settings-display": ["access"]
+        };
+        var hosts = $doc.querySelectorAll("[data-panel-key]");
+        for (var j = 0; j < hosts.length; j++) {
+            var h = hosts[j];
+            var pid = h.getAttribute("data-panel-key");
+            if (map[pid]) {
+                var show = map[pid].indexOf(active) >= 0;
+                h.hidden = !show;
+                if (pid === "settings-runtime") {
+                    var ed = h.classList && h.classList.contains("settings-editor-panel") ? h : h.querySelector(".settings-editor-panel");
+                    if (ed) ed.setAttribute("data-tab-view", active);
+                }
+            }
+        }
+    }-*/;
 
     private void renderMembershipForm(JSONObject payload) {
         HTMLElement card = add(root(), "section", "");
@@ -551,7 +662,7 @@ public class Settings implements EntryPoint {
 
         // 1. Tier & Scheduler Form Grid
         HTMLElement coreGrid = add(panel, "div", "");
-        coreGrid.className = "form-grid";
+        coreGrid.className = "form-grid settings-runtime-core";
 
         HTMLElement tierSelect = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
         tierSelect.id = "cfg-tier";
@@ -591,16 +702,18 @@ public class Settings implements EntryPoint {
         appendOption(autoProposeSelect, "false", Labels.t("settings.s062", "비활성 (수동으로만 케이스 생성)"), !isAutoPropose);
         coreGrid.appendChild(autoProposeSelect);
 
-        divider(panel);
+        HTMLElement resourcesWrap = add(panel, "div", "");
+        resourcesWrap.className = "settings-runtime-resources";
+        divider(resourcesWrap);
 
         // 1.5. Instance Repositories Section ([repos.<id>] in nerv.toml)
-        add(panel, "h3", Labels.t("settings.reposTitle", "작업 저장소 목록 ([repos.*])")).className = "settings-subhead";
-        add(panel, "p", Labels.t("settings.reposSub",
+        add(resourcesWrap, "h3", Labels.t("settings.reposTitle", "작업 저장소 목록 ([repos.*])")).className = "settings-subhead";
+        add(resourcesWrap, "p", Labels.t("settings.reposSub",
                 "컴패니언, 워크스페이스, 릴리즈 저장소(target_repo_id)가 참조하는 이 NERV 인스턴스의 로컬 Git 저장소 목록입니다.")).className = "panel-sub";
-        HTMLElement repoListEl = add(panel, "div", "");
+        HTMLElement repoListEl = add(resourcesWrap, "div", "");
         repoListEl.className = "settings-item-list";
 
-        HTMLElement addRepoGrid = add(panel, "div", "");
+        HTMLElement addRepoGrid = add(resourcesWrap, "div", "");
         addRepoGrid.className = "form-grid settings-add-grid";
         HTMLElement rId = inputField(addRepoGrid, "add-repo-id", Labels.t("settings.repoId", "저장소 ID"), "", "예: nerv 또는 orders-service", Icons.CODE_BRANCH);
         HTMLElement rPath = inputField(addRepoGrid, "add-repo-path", Labels.t("settings.repoPath", "로컬 디렉터리 경로"), "", "/Users/you/IdeaProjects/project", Icons.FOLDER_OPEN);
@@ -1346,13 +1459,34 @@ public class Settings implements EntryPoint {
             // 1. Invite box
             HTMLElement invBox = add(grid, "div", "");
             invBox.className = "peer-box";
-            HTMLElement scopeInput = add(invBox, "md-outlined-text-field", "");
-            scopeInput.id = "peer-invite-scope";
-            scopeInput.setAttribute("label", Labels.t("settings.peersInviteScope", "공유 스코프 (워크스페이스/프로젝트)"));
             List<JSONValue> wsList = values(data, "workspaces");
-            if (!wsList.isEmpty() && wsList.get(0).isString() != null) {
-                setFieldValue(scopeInput, wsList.get(0).isString().stringValue());
+            List<String> wsIds = new ArrayList<>();
+            for (JSONValue wv : wsList) {
+                if (wv != null && wv.isString() != null) {
+                    String wsVal = wv.isString().stringValue().trim();
+                    if (!wsVal.isEmpty() && !wsIds.contains(wsVal)) wsIds.add(wsVal);
+                }
             }
+            HTMLElement scopeInput;
+            if (!wsIds.isEmpty()) {
+                scopeInput = add(invBox, "md-outlined-select", "");
+                scopeInput.id = "peer-invite-scope";
+                scopeInput.setAttribute("label", Labels.t("settings.peersInviteScope", "공유 스코프 (워크스페이스/프로젝트)"));
+                Icons.slot(scopeInput, "leading-icon", Icons.FOLDER_OPEN);
+                for (int i = 0; i < wsIds.size(); i++) {
+                    appendOption(scopeInput, wsIds.get(i), wsIds.get(i), i == 0);
+                }
+            } else {
+                scopeInput = add(invBox, "md-outlined-text-field", "");
+                scopeInput.id = "peer-invite-scope";
+                scopeInput.setAttribute("label", Labels.t("settings.peersInviteScope", "공유 스코프 (워크스페이스/프로젝트)"));
+            }
+            HTMLElement zoneSelect = add(invBox, "md-outlined-select", "");
+            zoneSelect.id = "peer-invite-zone";
+            zoneSelect.setAttribute("label", Labels.t("settings.peersInviteZone", "초대 구역 (Zone)"));
+            Icons.slot(zoneSelect, "leading-icon", Icons.SHIELD_CHECK_SOLID);
+            appendOption(zoneSelect, "secure", Labels.t("settings.peersInviteZoneSecure", "secure (사내 보안 구역)"), true);
+            appendOption(zoneSelect, "open", Labels.t("settings.peersInviteZoneOpen", "open (공개/외부 구역)"), false);
             HTMLElement advUrlInput = add(invBox, "md-outlined-text-field", "");
             advUrlInput.id = "peer-invite-url";
             advUrlInput.setAttribute("label", Labels.t("settings.peersInviteUrl", "내 노드 공개 HTTPS URL (선택)"));
@@ -1360,18 +1494,41 @@ public class Settings implements EntryPoint {
             inviteOut.id = "peer-invite-output";
             inviteOut.className = "peer-invite-output";
             inviteOut.setAttribute("hidden", "");
+            HTMLElement inviteKeyText = add(inviteOut, "code", "");
+            inviteKeyText.id = "peer-invite-key-text";
+            inviteKeyText.className = "peer-invite-key-text";
+            final String[] issuedInviteKey = {""};
+            HTMLElement copyBtn = add(inviteOut, "md-outlined-button", Labels.t("settings.peersCopyBtn", "키 복사"));
+            copyBtn.id = "peer-invite-copy-btn";
+            copyBtn.className = "peer-invite-copy-btn";
+            copyBtn.addEventListener("click", evt -> {
+                String keyVal = issuedInviteKey[0];
+                if (keyVal == null || keyVal.isEmpty()) return;
+                copyToClipboard(keyVal);
+                copyBtn.textContent = Labels.t("settings.peersCopied", "복사됨");
+                copyBtn.classList.add("is-copied");
+                DomGlobal.setTimeout(args -> {
+                    copyBtn.textContent = Labels.t("settings.peersCopyBtn", "키 복사");
+                    copyBtn.classList.remove("is-copied");
+                }, 2000);
+            });
             HTMLElement invActions = add(invBox, "div", "");
             invActions.className = "form-actions";
             HTMLElement invBtn = actionWithIcon(invActions, Labels.t("settings.peersInviteBtn", "1회용 초대 키 발급"), () -> {
+                String chosenZone = fieldValue(zoneSelect).trim();
+                if (chosenZone.isEmpty()) chosenZone = "secure";
                 JSONObject req = new JSONObject();
-                req.put("zone", new JSONString("secure"));
+                req.put("zone", new JSONString(chosenZone));
                 req.put("project", new JSONString(fieldValue(scopeInput).trim()));
                 req.put("advertise_url", new JSONString(fieldValue(advUrlInput).trim()));
                 Host.createPeerInvite(req.toString(), resJson -> {
                     JSONObject res = parse(resJson);
                     String key = str(res, "invite_key");
                     if (!key.isEmpty()) {
-                        inviteOut.textContent = key;
+                        issuedInviteKey[0] = key;
+                        inviteKeyText.textContent = key;
+                        copyBtn.textContent = Labels.t("settings.peersCopyBtn", "키 복사");
+                        copyBtn.classList.remove("is-copied");
                         inviteOut.removeAttribute("hidden");
                     }
                 });
@@ -1513,6 +1670,37 @@ public class Settings implements EntryPoint {
         });
         reloadRef[0].run();
     }
+
+    private static native void copyToClipboard(String text) /*-{
+        if (!text) return;
+        if ($wnd.navigator && $wnd.navigator.clipboard && $wnd.navigator.clipboard.writeText) {
+            $wnd.navigator.clipboard.writeText(text)["catch"](function() {
+                try {
+                    var ta = $doc.createElement("textarea");
+                    ta.value = text;
+                    ta.style.position = "fixed";
+                    ta.style.opacity = "0";
+                    $doc.body.appendChild(ta);
+                    ta.focus();
+                    ta.select();
+                    $doc.execCommand("copy");
+                    $doc.body.removeChild(ta);
+                } catch (e) {}
+            });
+            return;
+        }
+        try {
+            var ta = $doc.createElement("textarea");
+            ta.value = text;
+            ta.style.position = "fixed";
+            ta.style.opacity = "0";
+            $doc.body.appendChild(ta);
+            ta.focus();
+            ta.select();
+            $doc.execCommand("copy");
+            $doc.body.removeChild(ta);
+        } catch (e) {}
+    }-*/;
 
     private void renderClusterUpgradePanel() {
         HTMLElement section = add(root(), "section", "");

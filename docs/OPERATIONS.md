@@ -307,3 +307,17 @@ output_tokens = 4096
   - 5개 하네스의 컨텍스트 압축(`[compaction:start|done]`, `ActiveRunInfo.Compacting`), 서브에이전트(`[subagent:start|done|fail]`), 추론(`[thinking]`), 도구 실패(`[tool:fail]`), 2,048B 툴콜 파라미터(시크릿 마스킹 포함, Magi `tool.started` 중복 억제)와 스텝별 실시간 사용량(`liveUsageTracker`)이 턴 도중 실시간 도크와 케이스 타임라인에 반영됩니다.
 - **릴리즈 스테이지 카드 무깜빡임 캐시 운용 (`CASE-178`)**:
   - `invalidateReleaseExternalCache`는 캐시 삭제 대신 만료 표시(`FetchedAt = time.Time{}`)로 stale-while-revalidate를 유지하고, `watchReleaseTests`는 최신 CI 리포트를 `updateReleaseExternalCIReport`로 인플레이스 반영하므로 `nerv-staging` 등 릴리즈 스테이지 카드가 `대기 ↔ 통과`로 깜빡이지 않습니다.
+
+---
+
+## 11. 클러스터 업그레이드 동기화 및 외부 커넥터 MCP 운영 (`v0.10.x`)
+
+- **클러스터 피어 실시간 상태·버전 프로브 및 업그레이드 동기화 (`/settings`, `GET /api/peers`, `GET/PUT/POST /api/peers/upgrade`)**:
+  - 등록된 원격 피어에 mTLS 기반 병렬 헬스·버전 프로브(`/api/a2a/card`)를 수행해 각 노드의 `online`/`offline` 상태, 응답 지연(`latency_ms`), 마지막 검사 시각(`checked_at`), 실행 `version`·`commit_sha`를 실시간으로 점검합니다.
+  - 공식 또는 사내 미러 릴리즈 피드 URL을 설정해 수동 업그레이드를 트리거할 수 있으며, 승인 기반 단일 정본 스테이징 동기화와 피드에 존재하지 않는 릴리즈 요청 자동 취소 정책을 적용합니다.
+- **GitLab 커넥터 GitHub 동급 운영 및 컴패니언 MCP 도구**:
+  - GitLab 커넥터는 이슈 생성·수정·댓글, MR 상세 조회·리뷰(`nerv_gitlab_issue_comment`, `nerv_gitlab_issue_update`, `nerv_gitlab_mr_inspect`, `nerv_gitlab_mr_review`), `/releases` 릴리즈 MR 원클릭 병합(`MergePullRequest`) 및 머지 후 브랜치 삭제(`DeleteBranch`), 실패한 GitLab CI Job trace 로그 자동 수집(`FetchRunFailureLog`)을 지원합니다.
+- **Confluence · Prometheus 컴패니언 MCP 도구**:
+  - 토큰을 NERV 서버 내부에 격리하고 워크스페이스·보안 구역 스코프를 강제한 상태에서 컴패니언이 `nerv_confluence_search`, `nerv_confluence_read`, `nerv_confluence_publish`(쓰기·`allow_outbound_push` 스코프)와 `nerv_prometheus_query`(읽기 전용 PromQL 조회)를 직접 호출할 수 있습니다.
+- **프로비저닝 위자드 클러스터 합류 (`/setup`, `/workspaces/new?mode=join`)**:
+  - 초기 부트스트랩뿐 아니라 이미 프로비저닝된 노드에서도 `/workspaces/new?mode=join`으로 초대 키 자동 파싱, 로컬 저장소·컴패니언 일괄 등록, 원격 공개 및 사전 검증(Dry-Run)을 일괄 수행할 수 있습니다.

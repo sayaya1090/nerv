@@ -33,12 +33,17 @@
   "cost.s031": "개 릴리즈",
   "cost.caseCount": "{0}개 케이스",
   "cost.orgImpactTitle": "에이전트 구성 변경 전후 비용 효율 요약",
-  "cost.orgImpactOpenSeats": "에이전트 화면에서 상세 평가 보기",
+  "cost.orgImpactOpenSeats": "컴패니언 화면에서 상세 평가 보기",
   "cost.orgImpactCostPerCase": "완료당 비용 (전 → 후)",
   "cost.orgImpactTokensPerCase": "완료당 토큰 (전 → 후)",
   "cost.orgImpactSamples": "비교 표본 (전 / 후)",
   "cost.orgImpactConfounders": "교란 요인 경고",
   "cost.orgImpactEmpty": "완료된 에이전트 구성 변경 이력이 없어 전후 비용 비교가 아직 없습니다.",
   "cost.orgImpactReview": "현행 유지·재배치 재검토 권고",
-  "cost.orgImpactImproved": "비용·효율 개선"
+  "cost.orgImpactImproved": "비용·효율 개선",
+  "cost.periodAll": "전체",
+  "cost.period7d": "최근 7일",
+  "cost.period30d": "최근 30일",
+  "cost.searchPlaceholder": "컴패니언, 하네스, 케이스, 릴리즈 검색...",
+  "cost.filterEmpty": "선택한 기간 또는 검색 조건에 일치하는 비용 항목이 없습니다."
 }

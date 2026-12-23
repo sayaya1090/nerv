@@ -59,6 +59,8 @@
   "seats.s045": "Select session",
   "seats.s046": "+ Open new session",
   "seats.s047": "New session ID",
+  "seats.recentSessions": "Quick-select recent session",
+  "seats.customSessionOption": "Enter custom session ID...",
   "seats.route": "Runtime configuration",
   "seats.instructions": "Agent instructions",
   "seats.instructionsExpand": "Show more instructions",
@@ -79,8 +81,8 @@
   "seats.autoProvider": "Auto (runtime default)",
   "seats.customModel": "Custom model...",
   "seats.customModelLabel": "Custom model identifier",
-  "seats.magiModelPlaceholder": "e.g. claudecode/opus, codex",
-  "seats.magiModelHint": "magi provider syntax: claudecode, claudecode/sonnet, codex, codex/<model>",
+  "seats.magiModelPlaceholder": "e.g. claudecode/opus, codex, antigravity",
+  "seats.magiModelHint": "magi provider syntax: claudecode, claudecode/sonnet, codex, codex/<model>, antigravity, antigravity/<model>",
   "seats.sendingStatus": "Sending...",
   "seats.sendFailed": "Failed to send",
   "seats.retrySend": "Resend message",
@@ -160,6 +162,6 @@
   "seats.locationModeRepoHint": "Supports isolated worktrees, automated PRs, and remote handoffs from a registered repository.",
   "seats.locationModeFolderHint": "Works in a local folder. Repository and local folder modes are mutually exclusive.",
   "seats.consultWritablePaths": "Consult writable paths",
-  "seats.consultWritablePathsPlaceholder": "e.g. .omc (comma-separated non-protected relative paths)",
+  "seats.consultWritablePathsPlaceholder": "e.g. docs/drafts, .cache/notes (comma-separated non-protected relative paths)",
   "seats.consultWritablePathsHint": "Allows writing to listed relative paths during read-only consult turns (e.g. plugin memory). Protected paths (.git, .github, GEMINI.md, etc.) and '..' traversal are blocked."
 }

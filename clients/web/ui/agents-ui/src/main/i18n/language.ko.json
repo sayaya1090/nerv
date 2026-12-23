@@ -43,5 +43,12 @@
   "agents.reset": "쿼터 갱신 시각",
   "agents.asOf": "최근 상태 보고",
   "agents.caseBudget": "케이스 지출 / 예산",
-  "agents.protocol": "통신 프로토콜"
+  "agents.protocol": "통신 프로토콜",
+  "agents.filterAll": "전체",
+  "agents.filterRunning": "실행 중",
+  "agents.filterError": "오류 · 점검 필요",
+  "agents.filterIdle": "대기",
+  "agents.searchPlaceholder": "컴패니언, 하네스, 모델, 케이스 검색...",
+  "agents.filterCount": "{0} / {1}개 표시",
+  "agents.filterEmpty": "선택한 상태 또는 검색어에 해당하는 런타임이 없습니다."
 }

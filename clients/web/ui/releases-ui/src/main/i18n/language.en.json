@@ -305,5 +305,8 @@
   "releases.plan.caseRepoLockHint": "Only cases from the same repository ({0}) can be bundled together",
   "releases.proj.upstreamRepoExcludedHint": "{0} stage(s) from other repositories are excluded because they do not match the selected repository ({1}).",
   "releases.ms.failureLogTitle": "CI failure log",
-  "releases.ms.failureLogToggle": "Toggle error log excerpt"
+  "releases.ms.failureLogToggle": "Toggle error log excerpt",
+  "releases.copied": "Copied",
+  "releases.copyShaTip": "Copy candidate commit SHA: ",
+  "releases.copyBranchTip": "Copy target branch/tag: "
 }
