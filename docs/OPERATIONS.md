@@ -314,7 +314,8 @@ output_tokens = 4096
 
 - **클러스터 피어 실시간 상태·버전 프로브 및 업그레이드 동기화 (`/settings`, `GET /api/peers`, `GET/PUT/POST /api/peers/upgrade`)**:
   - 등록된 원격 피어에 mTLS 기반 병렬 헬스·버전 프로브(`/api/a2a/card`)를 수행해 각 노드의 `online`/`offline` 상태, 응답 지연(`latency_ms`), 마지막 검사 시각(`checked_at`), 실행 `version`·`commit_sha`를 실시간으로 점검합니다.
-  - 공식 또는 사내 미러 릴리즈 피드 URL을 설정해 수동 업그레이드를 트리거할 수 있으며, 승인 기반 단일 정본 스테이징 동기화와 피드에 존재하지 않는 릴리즈 요청 자동 취소 정책을 적용합니다.
+  - 공식 또는 사내 미러 릴리즈 피드 URL(`PUT /api/peers/upgrade/config`)을 설정해 수동 업그레이드를 트리거할 수 있으며, 승인 기반 단일 정본 스테이징 동기화와 피드에 존재하지 않는 릴리즈 요청 자동 취소 정책을 적용합니다.
+  - 피어 노드는 `[upgrade] auto_sync = true` 백그라운드 폴러(`StartPeerUpgradePoller`) 또는 수동 `POST /api/peers/upgrade/sync`로 코디네이터 mTLS 엔드포인트(`GET /api/peers/upgrade/staged`, `GET /api/peers/upgrade/{id}/artifact`, `POST /api/peers/upgrade/{id}/ack`)와 통신해 `PullAndVerifyFromCoordinator` 검증·원자적 바이너리 교체(`.prev` 백업)·ACK 완료 및 자동 스테이징 정리를 수행합니다.
 - **GitLab 커넥터 GitHub 동급 운영 및 컴패니언 MCP 도구**:
   - GitLab 커넥터는 이슈 생성·수정·댓글, MR 상세 조회·리뷰(`nerv_gitlab_issue_comment`, `nerv_gitlab_issue_update`, `nerv_gitlab_mr_inspect`, `nerv_gitlab_mr_review`), `/releases` 릴리즈 MR 원클릭 병합(`MergePullRequest`) 및 머지 후 브랜치 삭제(`DeleteBranch`), 실패한 GitLab CI Job trace 로그 자동 수집(`FetchRunFailureLog`)을 지원합니다.
 - **Confluence · Prometheus 컴패니언 MCP 도구**:

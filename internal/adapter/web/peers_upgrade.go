@@ -1,10 +1,12 @@
 package web
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/sayaya1090/nerv/internal/adapter/config"
 	"github.com/sayaya1090/nerv/internal/adapter/nodecatalog"
@@ -21,6 +23,7 @@ func (s *Server) registerPeerUpgradeRoutes() {
 	s.mux.HandleFunc("POST /api/peers/upgrade/{upgradeID}/cancel", s.handleCancelClusterUpgrade)
 	s.mux.HandleFunc("GET /api/peers/upgrade/{upgradeID}/artifact", s.handleDownloadStagedUpgradeArtifact)
 	s.mux.HandleFunc("POST /api/peers/upgrade/{upgradeID}/ack", s.handleAckPeerUpgrade)
+	s.mux.HandleFunc("POST /api/peers/upgrade/sync", s.handleSyncPeerUpgrades)
 }
 
 func (s *Server) ensureUpgradeManager() *nodecatalog.ClusterUpgradeManager {
@@ -50,6 +53,9 @@ func (s *Server) ensureUpgradeManager() *nodecatalog.ClusterUpgradeManager {
 		}
 	}
 	s.upgradeMgr = nodecatalog.NewClusterUpgradeManager(stateDir, localVer, feedURL, s.peerPairClient)
+	if s.nodeCatalog != nil {
+		s.nodeCatalog.SetUpgradeManager(s.upgradeMgr)
+	}
 	return s.upgradeMgr
 }
 
@@ -302,5 +308,87 @@ func (s *Server) handleAckPeerUpgrade(w http.ResponseWriter, r *http.Request) {
 	s.broadcastSSE(zone.Secure)
 	writeNoStoreJSON(w, http.StatusOK, map[string]any{
 		"upgrade": man,
+	})
+}
+
+func (s *Server) peerUpgradeAutoSyncEnabled() bool {
+	s.settingsMu.Lock()
+	cfgPath := s.effectiveConfigPath()
+	s.settingsMu.Unlock()
+	if strings.TrimSpace(cfgPath) == "" {
+		return false
+	}
+	cfg, err := config.Load(cfgPath)
+	return err == nil && cfg != nil && cfg.Upgrade.AutoSync
+}
+
+func (s *Server) buildPeerApplyOptions() nodecatalog.PeerApplyOptions {
+	s.settingsMu.Lock()
+	override := s.peerUpgradeApplyOpts
+	stateDir := strings.TrimSpace(s.setupStateDir)
+	s.settingsMu.Unlock()
+	if override != nil {
+		opts := *override
+		if opts.StateDir == "" {
+			opts.StateDir = stateDir
+		}
+		if opts.OverrideClient == nil {
+			opts.OverrideClient = s.peerPairClient
+		}
+		return opts
+	}
+	return nodecatalog.PeerApplyOptions{
+		StateDir:       stateDir,
+		OverrideClient: s.peerPairClient,
+	}
+}
+
+// StartPeerUpgradePoller periodically polls paired coordinators for staged upgrades
+// whenever `[upgrade] auto_sync = true` is enabled, pulling and SHA-256 verifying
+// artifacts via nodecatalog.PullAndVerifyFromCoordinator, applying them atomically,
+// and acknowledging completion back to the coordinator over mTLS.
+func (s *Server) StartPeerUpgradePoller(ctx context.Context, interval time.Duration) {
+	if s == nil || s.nodeCatalog == nil {
+		return
+	}
+	if interval <= 0 {
+		interval = 60 * time.Second
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if !s.peerUpgradeAutoSyncEnabled() {
+				continue
+			}
+			results := s.nodeCatalog.PollAndApplyUpgrades(ctx, s.buildPeerApplyOptions())
+			if len(results) > 0 {
+				s.broadcastSSE(zone.Secure)
+			}
+		}
+	}
+}
+
+func (s *Server) handleSyncPeerUpgrades(w http.ResponseWriter, r *http.Request) {
+	if s.authenticate(r) != privSecureManager {
+		writeJSONError(w, http.StatusForbidden, "node administrator required")
+		return
+	}
+	if s.nodeCatalog == nil {
+		writeNoStoreJSON(w, http.StatusOK, map[string]any{"results": []nodecatalog.PeerApplyResult{}})
+		return
+	}
+	results := s.nodeCatalog.PollAndApplyUpgrades(r.Context(), s.buildPeerApplyOptions())
+	if results == nil {
+		results = []nodecatalog.PeerApplyResult{}
+	}
+	if len(results) > 0 {
+		s.broadcastSSE(zone.Secure)
+	}
+	writeNoStoreJSON(w, http.StatusOK, map[string]any{
+		"results": results,
 	})
 }

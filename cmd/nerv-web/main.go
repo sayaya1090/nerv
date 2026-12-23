@@ -342,6 +342,7 @@ func main() {
 	go srv.MonitorReleaseRollouts(schedCtx)
 	srv.ResumeShutdownPausedCases(schedCtx)
 	go srv.StartOrgProvisionRecoveryLoop(schedCtx, 30*time.Second)
+	go srv.StartPeerUpgradePoller(schedCtx, 60*time.Second)
 	defer svc.CloseWorkers()
 	defer svc.Scheduler().Stop()
 	defer srv.Close()

@@ -94,6 +94,7 @@ type Catalog struct {
 	mu              sync.RWMutex
 	nodes           map[string]Node
 	localVersion    NodeVersionInfo
+	upgradeMgr      *ClusterUpgradeManager
 }
 
 // LocalVersionInfo returns the NERV binary & protocol version advertised by this node.
@@ -230,6 +231,10 @@ func (c *Catalog) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.URL.Path == handoffCallbackRoute {
 		c.receiveCallback(w, r, p)
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, peerUpgradeRoutePrefix) {
+		c.servePeerUpgrade(w, r, p)
 		return
 	}
 	if c.config.DisableLegacyRoutes {
