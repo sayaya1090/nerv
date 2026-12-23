@@ -59,6 +59,8 @@
   "seats.s045": "Select session",
   "seats.s046": "+ Open new session",
   "seats.s047": "New session ID",
+  "seats.recentSessions": "Quick-select recent session",
+  "seats.customSessionOption": "Enter custom session ID...",
   "seats.route": "Runtime configuration",
   "seats.instructions": "Agent instructions",
   "seats.instructionsExpand": "Show more instructions",
