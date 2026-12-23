@@ -21,9 +21,16 @@ import java.util.Set;
 import static dev.sayaya.nerv.components.View.*;
 
 public class Agents implements EntryPoint {
+    private String statusFilter = "all";
+    private String searchQuery = "";
+    private String lastSource = "";
+    private String lastDetail = "";
+
     public void onModuleLoad() { Host.register("agents", this::render); }
 
     private void render(String source, String detail) {
+        lastSource = source;
+        lastDetail = detail;
         JSONObject payload = parse(source);
         JSONObject matrix = obj(payload, "squad_matrix");
         HTMLElement squads = panel("squads", () -> SquadMatrix.render(root(), matrix), matrix);
@@ -33,11 +40,65 @@ public class Agents implements EntryPoint {
         List<JSONValue> agents = values(payload, "agents");
         if (!agents.isEmpty()) {
             List<JSONValue> activeRuns = values(payload, "active_runs");
-            int[] counts = new int[4];
+            Set<String> delegateZonePairs = new HashSet<>();
             for (JSONValue value : agents) {
-                if (value.isObject() != null) counts[laneIndex(str(value.isObject(), "state"))]++;
+                JSONObject row = value.isObject();
+                if (row == null) continue;
+                delegateZonePairs.add(str(row, "zone") + ":" + str(row, "delegate"));
             }
-            String subtitle = Labels.t("agents.s002", "총 ") + agents.size() + Labels.t("agents.s003", "개 런타임");
+
+            String q = searchQuery == null ? "" : searchQuery.trim().toLowerCase();
+            List<JSONObject> filteredAgents = new ArrayList<>();
+            List<List<JSONObject>> filteredRuns = new ArrayList<>();
+            List<Set<String>> filteredCases = new ArrayList<>();
+            int[] counts = new int[4];
+
+            for (JSONValue value : agents) {
+                JSONObject row = value.isObject();
+                if (row == null) continue;
+                String delegateName = str(row, "delegate");
+                String agentZone = str(row, "zone");
+                List<JSONObject> matchedRuns = new ArrayList<>();
+                Set<String> liveCaseIds = new LinkedHashSet<>();
+                StringBuilder runSearchBuf = new StringBuilder();
+                for (JSONValue arv : activeRuns) {
+                    JSONObject ar = arv.isObject();
+                    if (ar == null || !delegateName.equals(str(ar, "delegate"))) continue;
+                    String arZone = str(ar, "zone");
+                    boolean zoneMatches = agentZone.isEmpty() || arZone.isEmpty() || agentZone.equals(arZone)
+                            || !delegateZonePairs.contains(arZone + ":" + delegateName);
+                    if (!zoneMatches) continue;
+                    matchedRuns.add(ar);
+                    String cid = str(ar, "case_id");
+                    if (!cid.isEmpty()) liveCaseIds.add(cid);
+                    runSearchBuf.append(' ').append(str(ar, "seat_id")).append(' ').append(cid);
+                }
+                if (liveCaseIds.isEmpty() && !str(row, "active_case_id").isEmpty()) {
+                    liveCaseIds.add(str(row, "active_case_id"));
+                }
+                if (!matchesStatusFilter(statusFilter, row, matchedRuns, liveCaseIds)) continue;
+                if (!matchesAgentQuery(q, delegateName, str(row, "model"), str(row, "model_family"),
+                        str(row, "endpoint"), agentZone, str(row, "active_case_id"), runSearchBuf.toString())) {
+                    continue;
+                }
+                counts[laneIndex(str(row, "state"))]++;
+                filteredAgents.add(row);
+                filteredRuns.add(matchedRuns);
+                filteredCases.add(liveCaseIds);
+            }
+
+            int totalAgents = agents.size();
+            int shownAgents = filteredAgents.size();
+            panel("agentFilters", () -> renderFilterBar(shownAgents, totalAgents), statusFilter, shownAgents, totalAgents);
+
+            if (filteredAgents.isEmpty()) {
+                panel("filterEmpty", () -> empty(Labels.t("agents.filterEmpty", "선택한 상태 또는 검색어에 해당하는 런타임이 없습니다.")), statusFilter, q);
+                return;
+            }
+
+            String subtitle = shownAgents == totalAgents
+                    ? Labels.t("agents.s002", "총 ") + totalAgents + Labels.t("agents.s003", "개 런타임")
+                    : Labels.t("agents.filterCount", "{0} / {1}개 표시", String.valueOf(shownAgents), String.valueOf(totalAgents));
             HTMLElement board = panel("board", () -> {
                 HTMLElement lanes = kanbanBoard(
                         root(),
@@ -58,36 +119,17 @@ public class Agents implements EntryPoint {
                 finishKanban(lanes, counts);
             });
             updateBoardCounts(board, lanesByState, counts, subtitle);
-            Set<String> delegateZonePairs = new HashSet<>();
-            for (JSONValue value : agents) {
-                JSONObject row = value.isObject();
-                if (row == null) continue;
-                delegateZonePairs.add(str(row, "zone") + ":" + str(row, "delegate"));
-            }
 
-            for (JSONValue value : agents) {
-                JSONObject row = value.isObject();
-                if (row == null) continue;
+            for (int idx = 0; idx < filteredAgents.size(); idx++) {
+                JSONObject row = filteredAgents.get(idx);
+                List<JSONObject> matchedRuns = filteredRuns.get(idx);
+                Set<String> liveCaseIds = filteredCases.get(idx);
                 String delegateName = str(row, "delegate");
                 String agentZone = str(row, "zone");
-                List<JSONObject> matchedRuns = new ArrayList<>();
-                Set<String> liveCaseIds = new LinkedHashSet<>();
-                for (JSONValue arv : activeRuns) {
-                    JSONObject ar = arv.isObject();
-                    if (ar == null || !delegateName.equals(str(ar, "delegate"))) continue;
-                    String arZone = str(ar, "zone");
-                    boolean zoneMatches = agentZone.isEmpty() || arZone.isEmpty() || agentZone.equals(arZone)
-                            || !delegateZonePairs.contains(arZone + ":" + delegateName);
-                    if (!zoneMatches) continue;
-                    matchedRuns.add(ar);
-                    String cid = str(ar, "case_id");
-                    if (!cid.isEmpty()) liveCaseIds.add(cid);
-                }
 
                 String key = "agent/" + agentZone + "/" + delegateName;
                 JSONObject budgets = obj(payload, "case_budgets");
                 JSONObject shownBudgets = new JSONObject();
-                if (liveCaseIds.isEmpty() && !str(row,"active_case_id").isEmpty()) liveCaseIds.add(str(row,"active_case_id"));
                 for (String cid : liveCaseIds) {
                     JSONObject budget = obj(budgets, cid);
                     if (budget != null) shownBudgets.put(cid, budget);
@@ -100,6 +142,81 @@ public class Agents implements EntryPoint {
         } else if (squads == null && scheduler == null) {
             panel("empty", () -> empty(detail.isEmpty() ? Labels.t("agents.s013", "보고된 런타임 상태가 없습니다.") : Labels.t("agents.s014", "이 구역에서 해당 항목을 찾을 수 없습니다.")));
         }
+    }
+
+    private void renderFilterBar(int shown, int total) {
+        HTMLElement bar = add(root(), "section", "");
+        bar.id = "agents-filter-bar";
+        bar.className = "flow-panel agents-filter-bar";
+
+        HTMLElement chipsWrap = add(bar, "md-chip-set", "");
+        chipsWrap.id = "agents-status-chips";
+        chipsWrap.className = "agents-filter-chips";
+        String[][] defs = new String[][]{
+                {"all", Labels.t("agents.filterAll", "전체")},
+                {"running", Labels.t("agents.filterRunning", "실행 중")},
+                {"error", Labels.t("agents.filterError", "오류 · 점검 필요")},
+                {"idle", Labels.t("agents.filterIdle", "대기")}
+        };
+        for (String[] def : defs) {
+            final String fKey = def[0];
+            HTMLElement chip = add(chipsWrap, "md-filter-chip", "");
+            chip.id = "agents-filter-" + fKey;
+            chip.setAttribute("data-status-filter", fKey);
+            chip.setAttribute("label", def[1]);
+            boolean selected = fKey.equals(statusFilter);
+            jsinterop.base.Js.asPropertyMap(chip).set("selected", selected);
+            if (selected) chip.setAttribute("selected", "");
+            chip.addEventListener("click", evt -> {
+                if (fKey.equals(statusFilter)) return;
+                statusFilter = fKey;
+                if (!lastSource.isEmpty()) render(lastSource, lastDetail);
+            });
+        }
+
+        HTMLElement searchField = add(bar, "md-outlined-text-field", "");
+        searchField.id = "agents-search-input";
+        searchField.className = "agents-filter-search";
+        searchField.setAttribute("type", "search");
+        String searchLbl = Labels.t("agents.searchPlaceholder", "컴패니언, 하네스, 모델, 케이스 검색...");
+        searchField.setAttribute("label", searchLbl);
+        searchField.setAttribute("placeholder", searchLbl);
+        Icons.slot(searchField, "leading-icon", Icons.MAGNIFYING_GLASS);
+        if (!searchQuery.isEmpty()) setFieldValue(searchField, searchQuery);
+        searchField.addEventListener("input", evt -> {
+            searchQuery = fieldValue(searchField);
+            if (!lastSource.isEmpty()) render(lastSource, lastDetail);
+        });
+
+        HTMLElement countEl = add(bar, "span",
+                Labels.t("agents.filterCount", "{0} / {1}개 표시", String.valueOf(shown), String.valueOf(total)));
+        countEl.id = "agents-filter-count";
+        countEl.className = "agents-filter-count panel-sub";
+    }
+
+    private boolean matchesStatusFilter(String filter, JSONObject row, List<JSONObject> matchedRuns, Set<String> liveCaseIds) {
+        if ("all".equals(filter) || filter == null || filter.isEmpty()) return true;
+        int lane = laneIndex(str(row, "state"));
+        boolean hasActiveWork = !matchedRuns.isEmpty() || !liveCaseIds.isEmpty();
+        boolean hasError = lane >= 2 || !str(row, "last_error").isEmpty();
+        if ("running".equals(filter)) {
+            return hasActiveWork || (lane == 0 && !hasError);
+        }
+        if ("error".equals(filter)) {
+            return hasError;
+        }
+        if ("idle".equals(filter)) {
+            return !hasActiveWork && !hasError && lane <= 1;
+        }
+        return true;
+    }
+
+    private static boolean matchesAgentQuery(String q, String... fields) {
+        if (q == null || q.isEmpty()) return true;
+        for (String f : fields) {
+            if (f != null && f.toLowerCase().contains(q)) return true;
+        }
+        return false;
     }
 
     private final HTMLElement[] lanesByState = new HTMLElement[4];
