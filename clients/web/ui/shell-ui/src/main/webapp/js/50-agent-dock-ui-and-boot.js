@@ -891,9 +891,28 @@
           if (!input.value) localStorage.removeItem(key);
           else if (destination.value === "chat") localStorage.setItem(key, input.value);
         }
+        dockInputHistory.reset();
         autoSizeInput();
       });
       input.addEventListener("keydown", e => {
+        if ((e.key === "ArrowUp" || e.key === "ArrowDown") && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && !e.isComposing) {
+          const histKey = dockHistoryKey();
+          const nextVal = dockInputHistory.navigate(
+            histKey,
+            e.key === "ArrowUp" ? "up" : "down",
+            input.value,
+            input.selectionStart ?? input.value.length,
+            input.selectionEnd ?? input.value.length
+          );
+          if (nextVal !== null) {
+            e.preventDefault();
+            input.value = nextVal;
+            const pos = nextVal.length;
+            try { input.setSelectionRange(pos, pos); } catch {}
+            autoSizeInput();
+            return;
+          }
+        }
         if (e.key === "Enter" && e.altKey && !e.ctrlKey && !e.metaKey && !e.isComposing) {
           e.preventDefault();
           input.setRangeText("\n", input.selectionStart, input.selectionEnd, "end");
@@ -1046,6 +1065,7 @@
         if (!input || dockSteerSubmission || sendBtn.disabled) return;
         const question = input.value.trim();
         if (!question) { input.focus(); return; }
+        dockInputHistory.push(dockHistoryKey(), question);
         if (setupDockBridge && setupDockBridge.active) {
           const bridge = setupDockBridge;
           input.value = "";
