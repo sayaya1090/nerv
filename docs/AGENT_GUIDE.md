@@ -15,18 +15,20 @@
 | 릴리즈 저장소 / Release repository | 이번 릴리즈의 후보 커밋을 가져오는 대상 저장소 (`target_repo_id`) | payments-api |
 | 릴리즈 / Release, 배포 / Deployment | 릴리즈는 함께 내보낼 변경과 버전/검증 계획, 배포는 그 버전을 각 배포 스테이지에 순차 반영하는 일 | v2.4.0을 스테이징 후 운영에 배포 |
 
-## 2. 콘솔 화면 및 실제 경로 (8개 메뉴)
+## 2. 콘솔 화면 및 실제 경로 (6개 압축 메뉴 IA + 컴패니언 하위 통합 탭)
+
+좌측 메인 레일은 작업 흐름 중심 **6개**(`결정 수신함`, `케이스`, `릴리즈`, `산출물`, `컴패니언`, `설정`)로 압축되며, 좌측 하단에 **`노드 관리` (`#open-node-admin`)** 진입이 분리되어 있습니다. `/companions`, `/agents`, `/cost`는 상단 **`#companion-subtabs`** (`컴패니언` / `런타임 · 스케줄러` / `비용 · 품질`)로 1클릭 전환되며 기존 `/agents`, `/cost`, `/seats` URL 및 딥링크는 그대로 호환됩니다.
 
 | 경로 | 메뉴 | 역할 |
 |---|---|---|
-| `/inbox` | 수신함 (`DECISIONS`) | 에이전트 질문, 원격 노드 핸드오프 승인, 릴리즈 배포/예외 승인 결정 카드 처리 |
-| `/cases` | 케이스 (`CASES`) | 업무 케이스 생성, 칸반/목록 조회, 상세(`/cases/<CASE-ID>`)에서 단계/실행 계획/산출물 확인 |
-| `/companions` | 컴패니언 (`COMPANIONS`) | 컴패니언 생성/삭제, R&R, 모델/엔드포인트 설정, 업무 기록 정리(Dream), 최근 세션 이어받기, 원격 노드 공개 관리 (구 `/seats` 경로 호환 유지) |
-| `/releases` | 릴리즈 (`RELEASES`) | 릴리즈 파이프라인 보드(`/releases`, 후보 SHA·브랜치 원클릭 복사), 새 릴리즈 작성(`/releases/new`), 릴리즈 편집(`/releases/<REL-ID>/edit`), 배포 스테이지 목록(`/releases/stages`), 스테이지 등록/편집(`/releases/stages/new`, `/releases/stages/<STAGE-ID>`) |
-| `/agents` | 런타임 (`RUNTIMES`) | 실행 중인 컴패니언 프로세스 및 실시간 작업 상태 모니터링 (상태별 필터 칩: 전체/실행 중/오류·점검 필요/대기 + 빠른 검색) |
+| `/inbox` | 수신함 (`DECISIONS`) | 에이전트 질문, 원격 노드 핸드오프 승인, 릴리즈 배포/예외 승인 결정 카드 처리 (`.inbox-inline-preview` 인라인 근거 미리보기 지원) |
+| `/cases` | 케이스 (`CASES`) | 업무 케이스 생성, 칸반/목록 조회(`.card-meta-details` 접힘 지표), 상세(`/cases/<CASE-ID>`) 상단 `#case-primary-cta-bar` 및 단계/실행 계획/산출물 확인 |
+| `/companions` | 컴패니언 (`COMPANIONS`) | 컴패니언 생성/삭제, R&R, 모델/엔드포인트 설정, 업무 기록 정리(Dream), 최근 세션 이어받기, 배정 자율 루틴(`#seat-routines-panel`), 원격 노드 공개 관리 (구 `/seats` 경로 호환 유지) |
+| `/releases` | 릴리즈 (`RELEASES`) | 릴리즈 파이프라인 보드(`/releases`, 상단 `#release-primary-cta-bar` · 후보 SHA/브랜치 원클릭 복사 · `.card-meta-details`), 새 릴리즈 작성(`/releases/new`, 포함 케이스 PR 자동 Merge `#new-rel-auto-merge`), 릴리즈 편집(`/releases/<REL-ID>/edit`), 배포 스테이지 관리(`/releases/stages`) |
+| `/agents` | 컴패니언 › 런타임 · 스케줄러 (`RUNTIMES`) | `#companion-subtabs` 하위 탭: 실행 중인 컴패니언 프로세스 모니터링(상태별 필터 칩 + 검색) 및 **통합 스케줄러 정본 화면**(`#scheduler-panel`, 시스템 잡 + 컴패니언 자율 루틴 CRUD `#scheduler-routines-section` · `#routine-editor-form`, `/agents?seat=<id>&new_routine=1` 딥링크 지원) |
 | `/hub` | 산출물 위키 (`ARTIFACTS`) | 좌측 경로 트리(검색/상태 필터/버전 전환)와 우측 컨플루언스형 마크다운 문서 본문 열람, 비식별 반출 요청, 하단 파생 계보 그래프 |
-| `/cost` | 사용량/비용 (`TELEMETRY`) | 컴패니언(`COMPANION EFFICIENCY`)/하네스/케이스/릴리즈별 토큰 사용량 및 비용 통계 (기간 필터 칩: 전체/최근 7일/최근 30일 + 대상 검색) |
-| `/settings` | 설정 및 진단 (`SETTINGS`) | 노드 관리 4개 위계 카테고리 탭(`노드 상태·핵심 정책` / `워크스페이스·운영 자원` / `클러스터·원격 협업` / `접근 제어·개인 환경`), 피어 실시간 상태·버전·클러스터 업데이트, 워크스페이스 스코프 설정(해당 워크스페이스 피어·연결 자원) |
+| `/cost` | 컴패니언 › 비용 · 품질 (`TELEMETRY`) | `#companion-subtabs` 하위 탭: 컴패니언(`COMPANION EFFICIENCY`)/하네스/케이스/릴리즈별 토큰 사용량 및 비용 통계 (기간 필터 칩: 전체/최근 7일/최근 30일 + 대상 검색) |
+| `/settings` | 설정 및 진단 (`SETTINGS`) | 노드 관리(`#open-node-admin`) 4개 위계 카테고리 탭(`노드 상태·핵심 정책` / `워크스페이스·운영 자원` / `클러스터·원격 협업` / `접근 제어·개인 환경`), 피어 실시간 상태·버전·클러스터 업데이트, 워크스페이스 스코프 설정(해당 워크스페이스 피어·연결 자원) |
 | `/workspaces/new` | 새 워크스페이스 통합 프로비저닝 (`PROVISION`) | 첫 단계 프로비저닝 방식 선택(새 로컬 워크스페이스 4개 모듈: 저장소·컴패니언·외부 커넥터·릴리즈 스테이지 / 기존 원격 클러스터 합류 `?mode=join` 2개 모듈: 저장소·컴패니언), 복수 저장소/컴패니언, 사전 검증(`다시 검증` 하단 푸터 통합) 및 대화형 가이드 |
 | `/setup` | 무설정 최초 실행 부트스트랩 (`SETUP`) | `nerv.toml` 미존재 시 1회성 토큰 잠금 해제 후 독립 노드(6개 모듈) 또는 기존 클러스터 합류(`join_cluster`, 2개 모듈) 온보딩 프로비저닝 (완료 즉시 비활성화) |
 
@@ -36,16 +38,16 @@
 
 | 대상 | 경로 | Canonical Selector |
 |---|---|---|
-| 워크스페이스 선택기 (좌상단) | 전역 (`?ws=<id>`) | `#active-workspace` (선택 시 URL `?ws=<id>` 자동 동기화, 노드 전체 모드는 파라미터 생략) |
+| 워크스페이스 선택기 및 컨텍스트 배지 (좌상단) | 전역 (`?ws=<id>`) | `#active-workspace`, `#scope-context-badge` (`data-scope="workspace"` 또는 `"node"`) |
 | 보안 구역 선택기 (우상단) | 전역 | `#zone` |
-| 좌측 내비게이션 레일 | 전역 | `#railNav` |
-| 설정 및 진단 메뉴 (좌하단) | 전역 | `#open-settings` |
+| 좌측 내비게이션 레일 & 컴패니언 하위 통합 탭 | 전역 | `#railNav`, `#companion-subtabs` (`[data-companion-tab="seats\|agents\|cost"]`) |
+| 노드 전역 관리 / 설정 및 진단 메뉴 (좌하단) | 전역 | `#open-node-admin`, `#open-settings` |
 | 새로고침 버튼 | 전역 | `#refresh` (모바일 `<=720px`에서 아이콘 전용 컴팩트 표시) |
 | 에이전트 독 (Agent Dock) | 전역 | `#agent-dock`, `#dock-toggle`, `#dock-seat`, `#dock-destination`, `#dock-input`, `#dock-send` (전송 / 실행 중 케이스 지시 등록 동적 아이콘 버튼), `#dock-stop` (실행 중단 아이콘 버튼, `POST /api/seats/{seatID}/cancel`), `#dock-position`, `#dock-expand`, `#dock-clear`, `#dock-collapse` |
-| 수신함 결정 지시 / 질의 폼 / 케이스 제안 인라인 편집 / 조직 제안·프로비저닝 복구 | `/inbox` | `#inbox-directive-form`, `#inquiry-form`, `.inbox-option-row`, `.inbox-answer-form`, `#apply` (확인 모달 적용), `.org-proposal-card`, `.org-proposal-spec-grid`, `.org-proposal-edit-form`, `.org-proposal-approve-btn`, `.org-proposal-defer-btn`, `.org-proposal-reject-btn`, `.org-provision-card`, `.org-provision-retry-btn` |
-| 컴패니언 위치 모드 / 원격 공개 / 구성 최적화·효과 평가 / 삭제 | `/companions` | `#new-seat-location-mode`, `.seat-switch-location-mode` (등록 저장소 vs 일반 로컬 폴더 배타적 2택 모드), `.seat-remote-publish-bar`, `.seat-remote-publish-chip`, `[data-seat-card="<SEAT-ID>"] > header .delete-seat-btn`, `#diagnose-org-opt-btn`, `.org-opt-alts`, `.org-opt-factors`, `.org-opt-propose-btn`, `.org-impact-panel`, `.org-impact-refresh-btn` |
-| 케이스 상세 제어 (자율 수행 / 보호 경로 승인 / 스티어링 / 단계 / 시각적 Pact 편집기) | `/cases/<CASE-ID>` | `.case-solve-actions` (한 줄 통합 액션 바: `.case-solve-back-btn`, `#solve-case-btn`, `.case-protected-pill`, `#request-protected-paths-btn`, `#pending-protected-paths-btn`), `#case-steering-cockpit`, `#steer-directive-input`, `#case-steps-textarea`, `#save-case-steps-btn`, `#inv-question`, `#run-investigate-btn`, `#pact-visual-id`, `#pact-visual-blast`, `#pact-visual-compat`, `#pact-visual-rollback`, `.pact-task-card`, `.pact-protected-toggle`, `#pact-decision-id`, `.pact-raw-details`, `#submit-pact-btn`, `#ratify-pact-btn`, `#run-case-btn` |
-| 런타임 매트릭스 / 스케줄러 / 상태 필터 | `/agents` | `#agents-filter-bar`, `#agents-filter-count`, `.squad-matrix`, `.scheduler-panel`, `.agent-board` |
+| 수신함 결정 지시 / 인라인 근거 미리보기 / 질의 폼 / 케이스 제안 인라인 편집 / 조직 제안·프로비저닝 복구 | `/inbox` | `#inbox-directive-form`, `.inbox-inline-preview`, `#inquiry-form`, `.inbox-option-row`, `.inbox-answer-form`, `#apply` (확인 모달 적용), `.org-proposal-card`, `.org-proposal-spec-grid`, `.org-proposal-edit-form`, `.org-proposal-approve-btn`, `.org-proposal-defer-btn`, `.org-proposal-reject-btn`, `.org-provision-card`, `.org-provision-retry-btn` |
+| 컴패니언 위치 모드 / 배정 자율 루틴 / 원격 공개 / 구성 최적화·효과 평가 / 삭제 | `/companions` | `#new-seat-location-mode`, `.seat-switch-location-mode` (등록 저장소 vs 일반 로컬 폴더 배타적 2택 모드), `#seat-routines-panel`, `#seat-add-routine-link`, `#seat-open-scheduler-link`, `.seat-remote-publish-bar`, `.seat-remote-publish-chip`, `[data-seat-card="<SEAT-ID>"] > header .delete-seat-btn`, `.card-meta-details`, `#diagnose-org-opt-btn`, `.org-opt-alts`, `.org-opt-factors`, `.org-opt-propose-btn`, `.org-impact-panel`, `.org-impact-refresh-btn` |
+| 케이스 상세 제어 (상단 핵심 CTA 바 / 자율 수행 / 보호 경로 승인 / 스티어링 / 단계 / 시각적 Pact 편집기) | `/cases/<CASE-ID>` | `#case-primary-cta-bar`, `.card-meta-details`, `.case-solve-actions` (한 줄 통합 액션 바: `.case-solve-back-btn`, `#solve-case-btn`, `.case-protected-pill`, `#request-protected-paths-btn`, `#pending-protected-paths-btn`), `#case-steering-cockpit`, `#steer-directive-input`, `#case-steps-textarea`, `#save-case-steps-btn`, `#inv-question`, `#run-investigate-btn`, `#pact-visual-id`, `#pact-visual-blast`, `#pact-visual-compat`, `#pact-visual-rollback`, `.pact-task-card`, `.pact-protected-toggle`, `#pact-decision-id`, `.pact-raw-details`, `#submit-pact-btn`, `#ratify-pact-btn`, `#run-case-btn` |
+| 런타임 매트릭스 / 통합 스케줄러·자율 루틴 / 상태 필터 | `/agents` | `#agents-filter-bar`, `#agents-filter-count`, `.squad-matrix`, `#scheduler-panel`, `.scheduler-panel`, `#scheduler-routines-section`, `#scheduler-add-routine-btn`, `#routine-editor-form`, `#scheduler-routines-grid`, `.agent-board`, `.card-meta-details` |
 | 산출물 위키 검색 / 반출 요청 | `/hub` | `#hub-wiki-root`, `#hub-wiki-search`, `#declass-case-input`, `#declass-summary-input`, `#submit-declass-btn`, `target_id="<artifact_uri>@v<N>"` |
 | 사용량/비용 KPI, 기간·대상 필터 및 구성 변경 전후 비용 효율 요약 | `/cost` | `.cost-kpi-panel`, `#cost-filter-bar`, `#cost-period-chips`, `#cost-target-search`, `.cost-org-impact-panel`, `.cost-org-impact-seats-btn` |
 | 설정 카테고리 탭 / 원격 노드 페어링·실시간 상태·클러스터 업데이트 | `/settings` | `#settings-category-tabs`, `#settings-tab-core`, `#settings-tab-resources`, `#settings-tab-cluster`, `#settings-tab-access`, `#workspace-scoped-resources-panel`, `#peer-pairing-panel`, `#peer-invite-scope`, `#peer-invite-zone`, `#peer-invite-url`, `#peer-invite-btn`, `#peer-invite-output`, `#peer-invite-copy-btn`, `#peer-register-key`, `#peer-register-local-url`, `#peer-register-send-handoffs`, `#peer-register-create-ws`, `#peer-register-btn`, `#cluster-upgrade-panel`, `#upgrade-feed-url`, `#upgrade-save-feed-btn`, `#upgrade-check-btn`, `#upgrade-trigger-btn` |
@@ -57,8 +59,8 @@
 | NERV 저장소 추가 (`[repos.*]`) | `/settings` | `#add-repo-btn` |
 | 외부 커넥터 추가 (`[integrations.*]`) | `/settings` | `#add-int-provider`, `#add-int-btn` |
 | 런타임 설정 저장 | `/settings` | `#save-settings-btn` |
-| 릴리즈 보드 탭 / 배포 스테이지 관리 탭 | `/releases`, `/releases/stages` | `#rel-tab-board`, `#rel-tab-projects`, `#rel-new-btn` |
-| 새 릴리즈 작성 / 릴리즈 편집 전용 화면 | `/releases/new`, `/releases/<REL-ID>/edit` | `#submit-new-release`, `#propose-release`, `#edit-rel-reset-stage`, `#rel-back-btn` |
+| 릴리즈 보드 탭 / 상단 핵심 CTA 바 / 배포 스테이지 관리 탭 | `/releases`, `/releases/stages` | `#rel-tab-board`, `#rel-tab-projects`, `#rel-new-btn`, `#release-primary-cta-bar`, `.card-meta-details` |
+| 새 릴리즈 작성 / 릴리즈 편집 전용 화면 | `/releases/new`, `/releases/<REL-ID>/edit` | `#new-rel-auto-merge` (포함 케이스 PR 자동 Merge 체크박스, 기본 ON), `#submit-new-release`, `#propose-release`, `#edit-rel-reset-stage`, `#rel-back-btn` |
 | 배포 스테이지 등록 / 편집 전용 화면 | `/releases/stages/new`, `/releases/stages/<STAGE-ID>` | `#proj-repo`, `#proj-name`, `#proj-id`, `#proj-upstream-targets`, `#proj-desc`, `#proj-sec-deploy`, `#proj-env`, `#proj-branch`, `#proj-sec-pipeline`, `#proj-ci`, `#proj-planner`, `#proj-sec-milestones`, `#proj-ms-source`, `#proj-milestones`, `#proj-submit-btn`, `#proj-back-btn` (`#proj-form` 전체 카드 대신 해당 필드/섹션/버튼 지정) |
 | 특정 릴리즈, 케이스, 이슈, 핸드오프 카드 | 해당 화면 | `target_id="<REL-ID\|CASE-ID\|ISS-ID>"` (필요 시 `navigate` 먼저 호출) |
 
@@ -74,7 +76,8 @@
 | 컴패니언 등록 | `/companions` | `#new-seat-location-mode` (등록 저장소 vs 일반 폴더 2택 모드), `#new-seat-id`, `#new-seat-archetype` (드롭다운), `#new-seat-route` (런타임 경로 드롭다운), `#new-seat-provider` (프로바이더 드롭다운), `#new-seat-model-select` (모델 드롭다운), `#new-seat-model` (직접 입력 모델), `#new-seat-start-dir`, `#new-seat-capabilities` (칩 그룹, 예: `vision_input,image_gen`), `#new-seat-ns`, `#new-seat-responsibility`, `#new-seat-instructions` | `#submit-new-seat` |
 | 기존 컴패니언 편집 (런타임·모델·R&R·지침) | `/companions` | `[data-seat-card="<SEAT-ID>"]` 내부 `.seat-switch-id`, `.seat-switch-archetype`, `.seat-switch-delegate` (런타임 드롭다운), `.seat-provider-select` (프로바이더 드롭다운), `.seat-model-select` (모델 드롭다운), `.seat-custom-model-input` (직접 입력 모델), `.seat-switch-responsibility`, `.seat-switch-instructions`, `.seat-switch-repo`, `.seat-switch-namespaces`, `.seat-switch-folder`, `.seat-switch-start-dir`, `.seat-switch-reason` | `[data-seat-card="<SEAT-ID>"] .switch-seat-btn` |
 | 팀 업무 분장 (R&R) / 판정 심사(Judge) | `/companions` | `#team-roles-list` (동적 R&R JSON 배열: `[{"seat_id":"...","duty":"..."}]`), `#team-role-add-seat`, `#team-role-add-duty`; (판정 심사) `#judge-delegate` (드롭다운), `#judge-provider`, `#judge-model-select` (드롭다운), `#judge-model` | `#save-team-roles-btn`, `#save-judge-btn` |
-| 새 릴리즈 등록 / 편집 | `/releases/new`, `/releases/<REL-ID>/edit` | `#new-rel-id` (필수, 기존 릴리즈와 중복되지 않는 고유 ID), `#new-rel-version` (필수, 다음 SemVer), `#new-rel-title`, `#new-rel-date`, `.rel-case-chips` (포함 케이스 칩 그룹, 예: `CASE-18,CASE-19` — 선택한 배포 스테이지의 `repo_id`와 일치하는 케이스만 선택 가능하며 `verification_target`·`remote_handoff` 케이스는 자동 제외), (고급 설정) `#new-rel-sha`, `#new-rel-rollback`, (편집 시 부분 재검증) `#edit-rel-reset-stage` (초기화 시작 스테이지 드롭다운), `#edit-rel-reset-reason` | `#submit-new-release` (AI 초안 제안: `#propose-release`) |
+| 새 릴리즈 등록 / 편집 | `/releases/new`, `/releases/<REL-ID>/edit` | `#new-rel-id` (필수, 기존 릴리즈와 중복되지 않는 고유 ID), `#new-rel-version` (필수, 다음 SemVer), `#new-rel-title`, `#new-rel-date`, `#new-rel-auto-merge` (포함 케이스 열린 PR 자동 Merge 체크박스, 기본 ON), `.rel-case-chips` (포함 케이스 칩 그룹, 예: `CASE-18,CASE-19` — 선택한 배포 스테이지의 `repo_id`와 일치하는 케이스만 선택 가능하며 `verification_target`·`remote_handoff` 케이스는 자동 제외), (고급 설정) `#new-rel-sha`, `#new-rel-rollback`, (편집 시 부분 재검증) `#edit-rel-reset-stage` (초기화 시작 스테이지 드롭다운), `#edit-rel-reset-reason` | `#submit-new-release` (AI 초안 제안: `#propose-release`) |
+| 컴패니언 자율 루틴 등록 / 편집 | `/agents` | `#routine-seat` (대상 컴패니언 드롭다운), `#routine-title`, `#routine-schedule` (5필드 Cron 또는 `24h`/`7d`), `#routine-artifact-uri`, `#routine-max-cost`, `#routine-max-turns`, `#routine-prompt`, `#routine-enabled`, `#routine-notify` | `#routine-save-btn` |
 | 마일스톤 상세 모달 | `/releases` | `.ms-modal-owner` (담당자), `.ms-modal-due` (마감일), `.ms-modal-label` (커스텀 라벨), `.ms-modal-att-title` / `.ms-modal-att-url` (첨부 링크), `.ms-modal-comment` (코멘트), `.ms-modal-chk-add` (체크 항목 추가) | (각 행 Enter / 등록·첨부 버튼) |
 | 결정 수신함 질문 | `/inbox` | `[data-decision-id="<DEC-ID>"]` 내부 `.decision-ask-seat` (담당 에이전트), `.decision-ask-session` (새 세션 ID), `.decision-ask-input` (질문 입력) | `[data-decision-id="<DEC-ID>"] .submit-inquiry-btn` |
 | 배포 스테이지 등록 / 편집 | `/releases/stages/new`, `/releases/stages/<STAGE-ID>` | `#proj-repo` (드롭다운/텍스트, 워크스페이스 등록 저장소 자동 선택 — 변경 시 타 저장소 선행 스테이지 자동 제외), `#proj-name`, `#proj-id`, `#proj-upstream-targets` (동일 `repo_id`의 선행 스테이지 칩 그룹, 예: `staging`), `#proj-desc` (여러 줄 설명), (고급 설정) `#proj-branch`, `#proj-env` (운영/스테이징/후처리 정책 드롭다운), `#proj-ci` (드롭다운), `#proj-planner` (드롭다운), `#proj-ms-source`, `#proj-ms-file`, `#proj-milestones` (검증 관문 동적 행 JSON 배열: `milestone_id`, `title`, `mode`(`ci_auto`\|`script`\|`agent_auto`\|`manual`), `workflow`, `trigger`(`observe`\|`dispatch`), `workflow_inputs`(맵 또는 `k=v` 쉼표 구분), `script`(저장소 상대 경로, `mode:"script"` 시 필수), `script_args`(문자열 배열 또는 쉼표 구분 문자열, 선택), `detached`(`true`/`false`, 서버 재시작 등 독립 프로세스 그룹 실행 여부), `labels`(문자열 배열), `checklist`(문자열 배열), `attachments`(`[{"title","url"}]`), `publish_artifact`(문자열 `"<artifact_name>:<file_path>"`, 예: `"release-notes:release-notes.md"`); 기존 행에 추가하려면 `{"append":true,"items":[...]}`), (해당 커넥터 연결 시) `#proj-strategy`, `#proj-canary-win`, `#proj-gitops`, `#proj-gitops-app`, `#proj-canary` | `#proj-submit-btn` |

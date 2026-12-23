@@ -328,3 +328,20 @@ flowchart LR
 ### 6.2 JsInterop 및 테스트 작성 규칙
 - **JsInterop 제약 준수**: `@JsType(isNative = true)` DTO 클래스는 어떠한 부모 클래스나 인터페이스(`java.io.Serializable` 포함)도 상속/구현하지 않으며, `@JsOverlay` 메서드 안에서 재귀 호출이 필요하면 별도 `static` 헬퍼로 위임합니다.
 - **구체적 셀렉터 및 양방향 검증**: 모든 조작 요소에는 고유 CSS 클래스(예: `.prune-btn`, `.ext-link`) 또는 `data-case-id`/`data-decision-id` 속성을 부여합니다(`:first-child` 의존 금지). Playwright 브라우저 스위트(`clients/web/ui/test/console.cjs`)는 데스크톱(`1440×900`)과 모바일(`390×844`), 다크/라이트 두 테마에서 **결정 승인 클릭 → 요청 페이로드 검증 → WebSocket 실시간 이벤트 반영 후 카드 소거/배지 감소, 이중 테두리 0건, WCAG AA 대비 4.5:1 이상**을 일괄 검증합니다.
+
+---
+
+## 7. 최근 UX/IA 개편 및 정보 밀도 규약 (`#423`, `#426`, `#427`, `#428`, `#429`)
+
+1. **6개 압축 레일 IA 및 컴패니언 하위 통합 탭 (`#427`)**:
+   - 좌측 메인 레일(`#railNav`)은 작업 흐름 중심 6개(`결정 수신함`, `케이스`, `릴리즈`, `산출물`, `컴패니언`, `설정`)로 압축되며, `/companions`, `/agents`, `/cost`는 상단 **`#companion-subtabs`** (`[data-companion-tab="seats|agents|cost"]`)로 1클릭 전환됩니다(기존 `/agents`, `/cost`, `/seats` URL 및 `?seat=...` 딥링크 하위 호환 유지).
+   - 좌측 레일 하단 `#railFoot`에는 노드 관리자 전용 **`#open-node-admin`**(`노드 관리`)이 분리 배치되고, 상단 툴바에는 **`#scope-context-badge`**(`data-scope="workspace"` | `"node"`)가 현재 컨텍스트를 명시합니다.
+2. **통합 스케줄러 정본 편집 및 컴패니언 연동 (`#423`)**:
+   - `/agents`의 `#scheduler-panel` 내 `#scheduler-routines-section` · `#routine-editor-form`이 시스템 잡과 컴패니언 자율 루틴의 단일 편집 정본 화면이며, `/companions/<id>`의 `#seat-routines-panel`은 동일 원천 데이터를 공유해 조회·토글·즉시 실행 및 `/agents?seat=<id>` 딥링크를 제공합니다.
+3. **정보 밀도 다이어트, 인라인 프리뷰, 상단 CTA 바 및 칩 여백 (`#428`)**:
+   - `cases-ui`, `releases-ui`, `seats-ui`, `agents-ui` 카드의 저빈도 메타데이터는 `.card-meta-details` 접힘 섹션으로 분리하고, `/inbox` 결정 카드에는 `.inbox-inline-preview` 인라인 근거 미리보기를 제공합니다.
+   - 케이스·릴리즈 상세 상단에는 단일 최우선 액션을 강조하는 `#case-primary-cta-bar`와 `#release-primary-cta-bar`를 배치했습니다.
+   - 전 화면 칩 그룹(`md-chip-set`, `.chips`, `.rel-case-chips`, `.issue-filter-chips`, `.hub-filters`, `.agents-filter-chips`, `.cost-period-chips`)에는 공통 `gap: 8px`와 `:not(:last-child)` `margin-bottom: 12px` 규칙을 일괄 적용합니다.
+4. **릴리즈 생성 시 PR 자동 Merge (`#426`) 및 BFF/UI 브리지 통합 (`#429`)**:
+   - `/releases/new`의 `#new-rel-auto-merge`(기본 ON)는 릴리즈 생성 직후 충돌 없는 PR을 자동 Merge하고 최신 `candidate_sha`로 갱신합니다.
+   - Go BFF의 노드·워크스페이스 `/api/agents` 핸들러는 공통 `serveScopedAgents` 파이프라인(`scope_helpers.go`)으로 단일화되었고, `Host.apiRequest` 공통 브리지 헬퍼와 `SeatRoutinesPanel` 독립 컴포넌트 분리가 적용되었습니다.
