@@ -163,5 +163,18 @@
   "seats.locationModeFolderHint": "일반 로컬 폴더에서 작업합니다. 저장소와 폴더는 동시에 지정할 수 없습니다.",
   "seats.consultWritablePaths": "읽기 전용 대화 쓰기 허용 경로",
   "seats.consultWritablePathsPlaceholder": "예: docs/drafts, .cache/notes (쉼표 구분, 비-보호 상대 경로만 허용)",
-  "seats.consultWritablePathsHint": "독(consult) 대화 중 에이전트 플러그인 메모리 저장용 상대 경로만 허용합니다. .git, .github, GEMINI.md 등 보호 경로와 .. 탈출은 차단됩니다."
+  "seats.consultWritablePathsHint": "독(consult) 대화 중 에이전트 플러그인 메모리 저장용 상대 경로만 허용합니다. .git, .github, GEMINI.md 등 보호 경로와 .. 탈출은 차단됩니다.",
+  "seats.routinesTitle": "배정된 자율 루틴",
+  "seats.routinesSubtitle": "주기 설정과 상세 편집은 통합 스케줄러(/agents)에서 단일 관리됩니다.",
+  "seats.routineAddLink": "루틴 추가",
+  "seats.openScheduler": "통합 스케줄러",
+  "seats.routinesEmpty": "이 컴패니언에 배정된 주기적 자율 루틴이 없습니다.",
+  "seats.routineArtifact": "발행 산출물",
+  "seats.routineNextRun": "다음 예정",
+  "seats.routineLastRun": "최근 실행",
+  "seats.routineLastSummary": "최근 결과",
+  "seats.routineRunNow": "즉시 실행",
+  "seats.routinePause": "일시정지",
+  "seats.routineEnable": "활성화",
+  "seats.routineEditInScheduler": "편집"
 }

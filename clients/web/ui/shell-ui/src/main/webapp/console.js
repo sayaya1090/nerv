@@ -3477,6 +3477,75 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       doneNotice: res => res?.job_status?.last_summary || t("shell.done.scheduler", "스케줄러 작업을 실행했습니다 ({job}).", {job})
     });
   }
+  async function saveSchedulerRoutine(routineJson, isUpdate, routineId, onDone) {
+    if (!manager || zone !== "secure") {
+      if (typeof onDone === "function") onDone(JSON.stringify({error: "manager in secure zone required"}));
+      return;
+    }
+    try {
+      const url = isUpdate && routineId
+        ? "/api/scheduler/routines/" + encodeURIComponent(String(routineId).trim())
+        : "/api/scheduler/routines";
+      const res = await request(url, {method: isUpdate ? "PUT" : "POST", body: String(routineJson || "{}")});
+      notice(t("shell.done.routine_saved", "컴패니언 자율 루틴을 저장했습니다."));
+      await refresh();
+      if (typeof onDone === "function") onDone(JSON.stringify(res || {}));
+    } catch (err) {
+      fail(err);
+      if (typeof onDone === "function") onDone(JSON.stringify({error: err?.message || String(err)}));
+    }
+  }
+  async function toggleSchedulerRoutine(routineId, enabled, onDone) {
+    if (!manager || zone !== "secure") {
+      if (typeof onDone === "function") onDone(JSON.stringify({error: "manager in secure zone required"}));
+      return;
+    }
+    try {
+      const res = await request("/api/scheduler/routines/" + encodeURIComponent(String(routineId || "").trim()), {
+        method: "PUT",
+        body: JSON.stringify({enabled: Boolean(enabled)})
+      });
+      await refresh();
+      if (typeof onDone === "function") onDone(JSON.stringify(res || {}));
+    } catch (err) {
+      fail(err);
+      if (typeof onDone === "function") onDone(JSON.stringify({error: err?.message || String(err)}));
+    }
+  }
+  async function deleteSchedulerRoutine(routineId, onDone) {
+    if (!manager || zone !== "secure") {
+      if (typeof onDone === "function") onDone(JSON.stringify({error: "manager in secure zone required"}));
+      return;
+    }
+    try {
+      const res = await request("/api/scheduler/routines/" + encodeURIComponent(String(routineId || "").trim()), {method: "DELETE"});
+      notice(t("shell.done.routine_deleted", "컴패니언 자율 루틴을 삭제했습니다."));
+      await refresh();
+      if (typeof onDone === "function") onDone(JSON.stringify(res || {}));
+    } catch (err) {
+      fail(err);
+      if (typeof onDone === "function") onDone(JSON.stringify({error: err?.message || String(err)}));
+    }
+  }
+  async function runSchedulerRoutine(routineId, onDone) {
+    if (!manager || zone !== "secure") {
+      if (typeof onDone === "function") onDone(JSON.stringify({error: "manager in secure zone required"}));
+      return;
+    }
+    try {
+      notice(t("shell.ops.routine_running", "컴패니언 자율 루틴({id})을 실행하는 중…", {id: routineId}));
+      const res = await request("/api/scheduler/routines/" + encodeURIComponent(String(routineId || "").trim()) + "/run", {
+        method: "POST",
+        body: "{}"
+      });
+      notice(res?.routine?.last_summary || t("shell.done.routine_run", "컴패니언 자율 루틴을 실행했습니다 ({id}).", {id: routineId}));
+      await refresh();
+      if (typeof onDone === "function") onDone(JSON.stringify(res || {}));
+    } catch (err) {
+      fail(err);
+      if (typeof onDone === "function") onDone(JSON.stringify({error: err?.message || String(err)}));
+    }
+  }
   function saveSettings(settingsJson) {
     return postManagerAction("/api/settings", String(settingsJson || "{}"), {
       doneNotice: t("shell.done.settings_saved", "런타임 설정(nerv.toml)을 저장하고 즉시 반영했습니다.")
@@ -12200,7 +12269,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     proposeRelease, planRelease, updateReleasePlan, loadConnectorCI, updateReleaseMilestone, setMilestoneOwner, saveMilestoneChecklist, updateMilestoneMeta, uploadMilestoneAttachment, requestReleaseDeploy, requestMilestoneWaive,
     saveProject, deleteProject, validateProject,
     inspectSeatFolder, provisionSeat, saveTeamRoles, saveJudge, diagnoseRoleGaps, diagnoseOrgOptimization, submitOrgProposal, decideOrgProposal, provisionOrgProposal, loadOrgImpact, loadPeers, createPeerInvite, registerPeerInvite, updatePeerPublish, deletePeer, loadClusterUpgrade, updateClusterUpgradeConfig, checkClusterUpgradeFeed, triggerClusterUpgrade, actClusterUpgrade, switchSeat, deleteSeat, loadSeatSessionTranscript, searchSeatSessions, dreamSeat, restartSeat,
-    runSchedulerJob, saveSettings, runDoctor,
+    runSchedulerJob, saveSchedulerRoutine, toggleSchedulerRoutine, deleteSchedulerRoutine, runSchedulerRoutine, saveSettings, runDoctor,
     steerCase, openCaseSteer, consumeSteerFocusCase,
     triageIssues, proposeIssues, syncWorkspaceIssues, closeIssue, askSeat,
     ask, inspectEvidence, onEvidenceInvalidated, renderMermaid, renderMarkdown

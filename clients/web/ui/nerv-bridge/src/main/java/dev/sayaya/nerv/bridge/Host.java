@@ -114,6 +114,10 @@ public final class Host {
     public static native void dreamSeat(String seatId, String zone);
     public static native void restartSeat(String seatId, String zone, boolean busy);
     public static native void runSchedulerJob(String job);
+    public static native void saveSchedulerRoutine(String routineJson, boolean isUpdate, String routineId, JsonCallback onDone);
+    public static native void toggleSchedulerRoutine(String routineId, boolean enabled, JsonCallback onDone);
+    public static native void deleteSchedulerRoutine(String routineId, JsonCallback onDone);
+    public static native void runSchedulerRoutine(String routineId, JsonCallback onDone);
     public static native void saveSettings(String settingsJson);
     public static native void runDoctor(JsonCallback onResult);
     public static native void triageIssues(String bodyJson);

@@ -2614,3 +2614,59 @@ md-switch.scanline-switch {
 .seat-location-group[hidden] {
   display: none !important;
 }
+
+/* Unified Scheduler: Companion Autonomous Routines */
+.scheduler-routines-section {
+  margin-top: 1.25rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.12));
+}
+.scheduler-routines-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.75rem;
+}
+.routine-editor-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 1rem;
+  margin-bottom: 1rem;
+  border-radius: 12px;
+  border: 1px solid var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.14));
+  background: var(--md-sys-color-surface-container-low, rgba(255, 255, 255, 0.03));
+}
+.routine-editor-form h5 {
+  margin: 0;
+  font-size: 0.95rem;
+}
+.routine-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 0.75rem;
+}
+.routine-prompt-field {
+  width: 100%;
+}
+.routine-form-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.25rem;
+  align-items: center;
+}
+.routine-form-checks label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  cursor: pointer;
+}
+.routine-form-actions,
+.seat-routines-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}

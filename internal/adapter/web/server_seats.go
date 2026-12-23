@@ -124,6 +124,7 @@ func (s *Server) handleSeats(w http.ResponseWriter, r *http.Request) {
 		"active_runs":         activeRuns,
 		"dossiers":            dossiers,
 		"inquiries":           inquiries,
+		"routines":            s.svc.ListCompanionRoutines(z, "", ""),
 	})
 }
 
@@ -841,9 +842,26 @@ func (s *Server) handleAgents(w http.ResponseWriter, r *http.Request) {
 	for _, c := range loadedCases {
 		caseBudgets[c.ID] = map[string]float64{"limit": c.Appetite.MaxCostUSD, "spent": c.Appetite.SpentCostUSD}
 	}
+	allSeats, _ := s.svc.ListSeats(r.Context(), z)
+	seatSummaries := make([]routineSeatSummary, 0, len(allSeats))
+	for _, st := range allSeats {
+		if z == zone.Open && st.Zone != zone.Open {
+			continue
+		}
+		seatSummaries = append(seatSummaries, routineSeatSummary{
+			SeatID:      st.SeatID,
+			Zone:        st.Zone,
+			ArchetypeID: string(st.ArchetypeID),
+			Delegate:    st.Delegate,
+		})
+	}
+	slices.SortFunc(seatSummaries, func(a, b routineSeatSummary) int {
+		return strings.Compare(a.SeatID, b.SeatID)
+	})
 	writeNoStoreJSON(w, http.StatusOK, map[string]any{
 		"zone":           z,
 		"agents":         fleet,
+		"seats":          seatSummaries,
 		"case_budgets":   caseBudgets,
 		"active_runs":    activeRuns,
 		"recent_outputs": s.svc.LatestDelegateOutputsForCases(loadedCases, z, activeRuns),
