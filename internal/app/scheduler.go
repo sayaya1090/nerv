@@ -26,6 +26,7 @@ type SchedulerConfig struct {
 // SchedulerJobStatus reports runtime state and last outcome of one periodic background job.
 type SchedulerJobStatus struct {
 	Job               string `json:"job"`
+	Kind              string `json:"kind,omitempty"` // "system"
 	Enabled           bool   `json:"enabled"`
 	Interval          string `json:"interval"`
 	LastRunAt         string `json:"last_run_at,omitempty"`
@@ -41,21 +42,24 @@ type SchedulerStatus struct {
 	Enabled   bool                 `json:"enabled"`
 	Running   bool                 `json:"running"`
 	Jobs      []SchedulerJobStatus `json:"jobs"`
+	Routines  []CompanionRoutine   `json:"routines"`
 	UpdatedAt string               `json:"updated_at"`
 }
 
 // Scheduler coordinates jittered, backoff-protected background maintenance loops on Service.
 type Scheduler struct {
-	svc      *Service
-	mu       sync.Mutex
-	cfg      SchedulerConfig
-	running  bool
-	hostCtx  context.Context
-	cancel   context.CancelFunc
-	loopWG   sync.WaitGroup
-	onNotify func(zone.Zone)
-	jobs     map[string]*SchedulerJobStatus
-	inFlight map[string]bool
+	svc         *Service
+	mu          sync.Mutex
+	cfg         SchedulerConfig
+	running     bool
+	hostCtx     context.Context
+	cancel      context.CancelFunc
+	loopWG      sync.WaitGroup
+	onNotify    func(zone.Zone)
+	jobs        map[string]*SchedulerJobStatus
+	routines    map[string]*CompanionRoutine
+	routineExec RoutineExecutor
+	inFlight    map[string]bool
 }
 
 func newScheduler(svc *Service, cfg SchedulerConfig) *Scheduler {
@@ -63,9 +67,11 @@ func newScheduler(svc *Service, cfg SchedulerConfig) *Scheduler {
 		svc:      svc,
 		cfg:      cfg,
 		jobs:     make(map[string]*SchedulerJobStatus, 3),
+		routines: make(map[string]*CompanionRoutine),
 		inFlight: make(map[string]bool, 3),
 	}
 	sc.resetJobEntriesLocked()
+	sc.loadRoutinesLocked()
 	return sc
 }
 
@@ -86,6 +92,7 @@ func (sc *Scheduler) resetJobEntriesLocked() {
 		prev := sc.jobs[d.name]
 		st := &SchedulerJobStatus{
 			Job:        d.name,
+			Kind:       "system",
 			Enabled:    enabled,
 			Interval:   formatIntervalLabel(d.dur),
 			LastStatus: "disabled",
@@ -124,9 +131,14 @@ func (s *Service) Scheduler() *Scheduler {
 	return s.scheduler
 }
 
-// SchedulerStatus returns a zone-filtered snapshot of the background scheduler's jobs.
+// SchedulerStatus returns a zone-filtered snapshot of the background scheduler's jobs and companion routines.
 func (s *Service) SchedulerStatus(readerZone zone.Zone) SchedulerStatus {
 	return s.Scheduler().Status(readerZone)
+}
+
+// SchedulerStatusForWorkspace returns a zone- and workspace-filtered snapshot of the unified scheduler.
+func (s *Service) SchedulerStatusForWorkspace(readerZone zone.Zone, workspaceID string) SchedulerStatus {
+	return s.Scheduler().StatusFiltered(readerZone, workspaceID, "")
 }
 
 // AutoProposeCasesEnabled reports whether automatic Case Proposal generation (`case_propose`) is enabled on intake/sync.
@@ -207,7 +219,8 @@ func (sc *Scheduler) startLoopsLocked() {
 		}{"stale_triage", sc.cfg.StaleInterval})
 	}
 	sc.resetJobEntriesLocked()
-	if len(activeJobs) == 0 {
+	hasRoutineLoop := sc.cfg.Enabled
+	if len(activeJobs) == 0 && !hasRoutineLoop {
 		sc.running = false
 		return
 	}
@@ -217,6 +230,10 @@ func (sc *Scheduler) startLoopsLocked() {
 	for _, jb := range activeJobs {
 		sc.loopWG.Add(1)
 		go sc.runLoop(loopCtx, jb.name, jb.dur)
+	}
+	if hasRoutineLoop {
+		sc.loopWG.Add(1)
+		go sc.runRoutineLoop(loopCtx)
 	}
 }
 
@@ -263,9 +280,26 @@ func (sc *Scheduler) runLoop(ctx context.Context, jobName string, baseInterval t
 	}
 }
 
-// TriggerNow executes one scheduler job (`connector_sync`, `idle_dream`, or `stale_triage`) immediately.
+// TriggerNow executes one scheduler job (`connector_sync`, `idle_dream`, `stale_triage`, or `routine:<id>`) immediately.
 func (sc *Scheduler) TriggerNow(ctx context.Context, jobName string) (SchedulerJobStatus, error) {
-	clean := strings.ToLower(strings.TrimSpace(jobName))
+	trimmed := strings.TrimSpace(jobName)
+	if strings.HasPrefix(strings.ToLower(trimmed), "routine:") {
+		routineID := strings.TrimSpace(trimmed[len("routine:"):])
+		rt, err := sc.TriggerRoutineNow(ctx, routineID)
+		return SchedulerJobStatus{
+			Job:               "routine:" + rt.ID,
+			Kind:              "companion",
+			Enabled:           rt.Enabled,
+			Interval:          rt.Schedule,
+			LastRunAt:         rt.LastRunAt,
+			NextRunAt:         rt.NextRunAt,
+			LastStatus:        rt.LastStatus,
+			LastSummary:       rt.LastSummary,
+			ConsecutiveErrors: rt.ConsecutiveErrors,
+			RunsTotal:         rt.RunsTotal,
+		}, err
+	}
+	clean := strings.ToLower(trimmed)
 	switch clean {
 	case "connector_sync", "sync":
 		clean = "connector_sync"
@@ -454,8 +488,13 @@ func (sc *Scheduler) execStaleTriage(ctx context.Context) (string, bool, error) 
 	return fmt.Sprintf("갱신 필요 산출물 이슈 %d건 점검 (연결 케이스 %d건)", len(issues), openedCases), touchedOpen, nil
 }
 
-// Status returns a zone-safe snapshot of all scheduler jobs (redacting secure error details for open viewers).
+// Status returns a zone-safe snapshot of all scheduler jobs and companion routines.
 func (sc *Scheduler) Status(readerZone zone.Zone) SchedulerStatus {
+	return sc.StatusFiltered(readerZone, "", "")
+}
+
+// StatusFiltered returns a zone-, workspace-, and seat-filtered snapshot of all scheduler jobs and companion routines.
+func (sc *Scheduler) StatusFiltered(readerZone zone.Zone, workspaceID, seatID string) SchedulerStatus {
 	sc.mu.Lock()
 	defer sc.mu.Unlock()
 	order := []string{"connector_sync", "idle_dream", "stale_triage"}
@@ -466,6 +505,7 @@ func (sc *Scheduler) Status(readerZone zone.Zone) SchedulerStatus {
 			continue
 		}
 		cp := *js
+		cp.Kind = "system"
 		if readerZone == zone.Open {
 			cp.LastSummary = ""
 		}
@@ -475,6 +515,7 @@ func (sc *Scheduler) Status(readerZone zone.Zone) SchedulerStatus {
 		Enabled:   sc.cfg.Enabled,
 		Running:   sc.running,
 		Jobs:      out,
+		Routines:  sc.listRoutinesLocked(readerZone, workspaceID, seatID),
 		UpdatedAt: time.Now().UTC().Format(time.RFC3339),
 	}
 }

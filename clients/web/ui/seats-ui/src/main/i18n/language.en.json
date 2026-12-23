@@ -163,5 +163,18 @@
   "seats.locationModeFolderHint": "Works in a local folder. Repository and local folder modes are mutually exclusive.",
   "seats.consultWritablePaths": "Consult writable paths",
   "seats.consultWritablePathsPlaceholder": "e.g. docs/drafts, .cache/notes (comma-separated non-protected relative paths)",
-  "seats.consultWritablePathsHint": "Allows writing to listed relative paths during read-only consult turns (e.g. plugin memory). Protected paths (.git, .github, GEMINI.md, etc.) and '..' traversal are blocked."
+  "seats.consultWritablePathsHint": "Allows writing to listed relative paths during read-only consult turns (e.g. plugin memory). Protected paths (.git, .github, GEMINI.md, etc.) and '..' traversal are blocked.",
+  "seats.routinesTitle": "Assigned autonomous routines",
+  "seats.routinesSubtitle": "Schedules and routine definitions are centrally edited in the unified scheduler (/agents).",
+  "seats.routineAddLink": "Add routine",
+  "seats.openScheduler": "Open scheduler",
+  "seats.routinesEmpty": "No periodic autonomous routines assigned to this companion.",
+  "seats.routineArtifact": "Artifact deliverable",
+  "seats.routineNextRun": "Next run",
+  "seats.routineLastRun": "Last run",
+  "seats.routineLastSummary": "Last outcome",
+  "seats.routineRunNow": "Run now",
+  "seats.routinePause": "Pause",
+  "seats.routineEnable": "Enable",
+  "seats.routineEditInScheduler": "Edit"
 }

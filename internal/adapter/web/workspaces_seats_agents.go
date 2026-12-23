@@ -185,6 +185,7 @@ func (s *Server) handleWorkspaceSeats(w http.ResponseWriter, r *http.Request, wc
 		"other_workspace_runs":        otherWorkspaceRuns,
 		"dossiers":                    dossiers,
 		"inquiries":                   filteredInquiries,
+		"routines":                    s.svc.ListCompanionRoutines(z, wc.current.ID, ""),
 	})
 }
 
@@ -716,6 +717,21 @@ func (s *Server) handleWorkspaceAgents(w http.ResponseWriter, r *http.Request, w
 	for _, c := range loadedCases {
 		caseBudgets[c.ID] = map[string]float64{"limit": c.Appetite.MaxCostUSD, "spent": c.Appetite.SpentCostUSD}
 	}
+	wsSeatSummaries := make([]routineSeatSummary, 0, len(allowedSeats))
+	for id, st := range allSeats {
+		if !allowedSeats[id] {
+			continue
+		}
+		wsSeatSummaries = append(wsSeatSummaries, routineSeatSummary{
+			SeatID:      st.SeatID,
+			Zone:        st.Zone,
+			ArchetypeID: string(st.ArchetypeID),
+			Delegate:    st.Delegate,
+		})
+	}
+	slices.SortFunc(wsSeatSummaries, func(a, b routineSeatSummary) int {
+		return strings.Compare(a.SeatID, b.SeatID)
+	})
 	writeNoStoreJSON(w, http.StatusOK, map[string]any{
 		"zone":                         z,
 		"workspace_id":                 ws.ID,
@@ -723,10 +739,12 @@ func (s *Server) handleWorkspaceAgents(w http.ResponseWriter, r *http.Request, w
 		"node_admin":                   wc.nodeAdmin,
 		"can_operate_workspace_agents": wc.canOperate() && wc.isSecure(),
 		"agents":                       filteredFleet,
+		"seats":                        wsSeatSummaries,
 		"case_budgets":                 caseBudgets,
 		"active_runs":                  visibleRuns,
 		"recent_outputs":               s.svc.LatestDelegateOutputsForCases(loadedCases, z, visibleRuns),
 		"squad_matrix":                 matrix,
+		"scheduler":                    s.svc.SchedulerStatusForWorkspace(z, ws.ID),
 	})
 }
 
