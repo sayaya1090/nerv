@@ -14,7 +14,6 @@ import (
 
 	"github.com/sayaya1090/nerv/internal/adapter/config"
 	"github.com/sayaya1090/nerv/internal/app"
-	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/workspace"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 )

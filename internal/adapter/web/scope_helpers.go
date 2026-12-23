@@ -315,7 +315,7 @@ type seatDossierView struct {
 	ActiveTokens int `json:"active_tokens"`
 }
 
-func filterScopedSeats(allSeats map[string]archetype.Seat, z zone.Zone, roles archetype.TeamRoles, allowedSeatIDs []string) map[string]archetype.Seat {
+func filterScopedSeats(allSeats map[string]archetype.Seat, z zone.Zone, roles app.TeamRoles, allowedSeatIDs []string) map[string]archetype.Seat {
 	out := make(map[string]archetype.Seat, len(allSeats))
 	for id, st := range allSeats {
 		if z == zone.Open && st.Zone != zone.Open {
