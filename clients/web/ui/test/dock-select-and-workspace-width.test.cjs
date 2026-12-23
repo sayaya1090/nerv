@@ -95,3 +95,28 @@ test('CASE-NERV-415: mobile dock switches #dock-seat/#dock-destination menu-posi
   assert.match(bundledJs, /syncDockPickerPositioning/, 'assembled console.js must include syncDockPickerPositioning');
   assert.match(bundledCss, /--md-menu-container-max-height:\s*min\(44dvh,\s*280px\);/, 'assembled console.css must include mobile dock menu max-height');
 });
+
+test('CASE-NERV-524: .dock-bar, .dock-seat, and .dock-context preserve right padding and ellipsis overflow for long labels', () => {
+  const dockCss = read('shell-ui/src/main/webapp/css/40-agent-dock.css');
+  assert.match(dockCss, /\.dock-bar\s*\{[^}]*padding:\s*8px 12px;/s, '.dock-bar must provide balanced 12px horizontal padding');
+  assert.match(
+    dockCss,
+    /md-outlined-select\.dock-seat,[\s\S]*?--md-outlined-field-trailing-space:\s*12px;[\s\S]*?--md-outlined-field-with-trailing-content-trailing-space:\s*12px;/,
+    '.dock-seat must preserve 12px trailing space for long labels'
+  );
+  assert.match(
+    dockCss,
+    /\.dock-context\s*\{[^}]*flex:\s*0 1 auto;[^}]*min-width:\s*0;[^}]*padding:\s*0 12px;[^}]*overflow:\s*hidden;/s,
+    '.dock-context must shrink safely with min-width: 0, overflow: hidden, and 12px horizontal padding'
+  );
+  assert.match(
+    dockCss,
+    /#dock-context-label\s*\{[^}]*flex:\s*1 1 auto;[^}]*min-width:\s*0;[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis;[^}]*white-space:\s*nowrap;/s,
+    '#dock-context-label must truncate cleanly with ellipsis'
+  );
+  assert.match(
+    dockCss,
+    /\.agent-dock\.pos-right:not\(\.collapsed\)\s+\.dock-bar\s*\{[^}]*padding:\s*10px 14px;/s,
+    'right-docked .dock-bar must maintain 14px horizontal padding'
+  );
+});
