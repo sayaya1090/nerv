@@ -27,6 +27,7 @@ public class Agents implements EntryPoint {
     private String lastSource = "";
     private String lastDetail = "";
     private boolean routineEditorOpen = false;
+    private boolean pendingRoutineScroll = false;
     private String editingRoutineId = "";
     private String prefillRoutineSeatId = "";
     private String handledRoutineQuery = "";
@@ -43,10 +44,12 @@ public class Agents implements EntryPoint {
         String editParam = queryParam(search, "edit_routine");
         if (!editParam.isEmpty()) {
             routineEditorOpen = true;
+            pendingRoutineScroll = true;
             editingRoutineId = editParam;
             prefillRoutineSeatId = seatParam;
         } else if ("1".equals(newParam) || "true".equalsIgnoreCase(newParam)) {
             routineEditorOpen = true;
+            pendingRoutineScroll = true;
             editingRoutineId = "";
             prefillRoutineSeatId = seatParam;
         }
@@ -339,7 +342,9 @@ public class Agents implements EntryPoint {
         if (sched == null) return null;
         List<JSONValue> jobs = values(sched, "jobs");
         List<JSONValue> routines = values(sched, "routines");
-        boolean canManage = Host.canManage();
+        boolean canManage = Host.canManage()
+                || bool(payload, "can_manage_workspace_agents")
+                || (bool(payload, "node_admin") && "secure".equalsIgnoreCase(str(payload, "zone")));
         if (jobs.isEmpty() && routines.isEmpty() && !canManage) return null;
 
         boolean enabled = bool(sched, "enabled");
@@ -436,6 +441,13 @@ public class Agents implements EntryPoint {
             panelAt(editorHost, "scheduler/routine-editor",
                     () -> renderRoutineEditorForm(root(), payload, finalEditingObj),
                     editingRoutineId, prefillRoutineSeatId, finalEditingObj, seatIdsSig);
+            if (pendingRoutineScroll) {
+                pendingRoutineScroll = false;
+                DomGlobal.requestAnimationFrame(ts -> {
+                    HTMLElement form = (HTMLElement) editorHost.querySelector("#routine-editor-form");
+                    if (form != null) form.scrollIntoView();
+                });
+            }
         }
 
         if (rtGrid != null && !routines.isEmpty()) {

@@ -205,6 +205,7 @@ func (s *Server) serveScopedAgents(w http.ResponseWriter, r *http.Request, z zon
 		resp["workspace_role"] = wc.current.Role
 		resp["node_admin"] = wc.nodeAdmin
 		resp["can_operate_workspace_agents"] = wc.canOperate() && wc.isSecure()
+		resp["can_manage_workspace_agents"] = (wc.nodeAdmin || wc.isAdmin()) && wc.isSecure()
 		resp["scheduler"] = s.svc.SchedulerStatusForWorkspace(z, ws.ID)
 	} else {
 		resp["scheduler"] = s.svc.SchedulerStatus(z)
@@ -274,6 +275,7 @@ func (s *Server) serveScopedMenus(w http.ResponseWriter, r *http.Request, z zone
 		writeETagJSON(w, r, map[string]any{
 			"zone":            z,
 			"can_operate":     wc.canOperate(),
+			"can_manage":      (wc.nodeAdmin || wc.isAdmin()) && wc.isSecure(),
 			"node_admin":      wc.nodeAdmin,
 			"workspace":       wc.current,
 			"workspaces":      wc.choices,
