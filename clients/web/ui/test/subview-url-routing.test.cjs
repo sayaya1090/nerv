@@ -115,7 +115,7 @@ test("CASE-NERV-304: behavioral history push/popstate simulation for menuPath, d
   assert.equal(harness.detailOf("cases", "/cases/CASE-1"), "CASE-1");
   assert.equal(harness.detailOf("releases", "/releases/REL-1"), "REL-1");
 
-  // CASE-284 / CASE-285: rail menu filter must retain {id: "seats", path: "/companions"}
+  // CASE-284 / CASE-285 / CASE-NERV-381: rail menu filter must retain {id: "seats", path: "/companions"}
   assert.match(routingJs, /\(m\.id === "seats" && m\.path === "\/companions"\)/);
   const demoSmoke = read("demo/demo-smoke.cjs");
   assert.match(demoSmoke, /href="\$\{base\}\/companions"/);
