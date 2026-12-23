@@ -83,3 +83,142 @@ test('CASE-NERV-478: global keyboard shortcuts, focus guard, Control hold-to-pee
   assert.match(kbCss, /\.command-palette-card[\s\S]*?backdrop-filter:\s*blur/, 'command palette must use glassmorphism blur');
   assert.match(kbCss, /\.shortcut-hint-target/, 'CSS must style .shortcut-hint-target highlight ring');
 });
+
+test('CASE-NERV-535: Control key repeats do not cancel peek hold timer, rail targets strip ?ws= query & include #open-settings, and legend clears dock', () => {
+  const kbJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/45-keyboard-and-palette.js'), 'utf8');
+  const kbCss = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/css/45-keyboard-and-palette.css'), 'utf8');
+
+  // CSS dock clearance & high z-index
+  assert.match(kbCss, /\.shortcut-peek-overlay\s*\{[^}]*z-index:\s*1450;/s);
+  assert.match(kbCss, /\.shortcut-peek-legend\s*\{[^}]*bottom:\s*max\(22px,\s*calc\(var\(--nerv-dock-clearance,\s*0px\)\s*\+\s*16px\)\);/s);
+
+  // Behavioral simulation in vm: Control keydown(repeat:false) + multiple keydown(repeat:true) keeps timer & shows overlay
+  const docListeners = new Map();
+  const winListeners = new Map();
+  const elementsById = new Map();
+  const timers = [];
+  let nextTimerId = 1;
+
+  function makeEl(tag, id = '', attrs = {}) {
+    const classes = new Set();
+    const children = [];
+    const el = {
+      tagName: tag.toUpperCase(),
+      id,
+      hidden: false,
+      isConnected: true,
+      style: {},
+      textContent: '',
+      className: '',
+      children,
+      classList: {
+        add: c => classes.add(c),
+        remove: c => classes.delete(c),
+        contains: c => classes.has(c),
+      },
+      getAttribute: k => (k in attrs ? attrs[k] : null),
+      setAttribute: (k, v) => { attrs[k] = String(v); },
+      getBoundingClientRect: () => ({ left: 12, top: 20, width: 48, height: 32 }),
+      appendChild: child => {
+        children.push(child);
+        if (child.id) elementsById.set(child.id, child);
+        return child;
+      },
+      append: (...nodes) => { for (const n of nodes) el.appendChild(n); },
+      replaceChildren: () => { children.length = 0; },
+      addEventListener: () => {},
+    };
+    if (id) elementsById.set(id, el);
+    return el;
+  }
+
+  const inboxLink = makeEl('md-navigation-rail-item', '', { href: '/inbox?ws=nerv' });
+  const casesLink = makeEl('md-navigation-rail-item', '', { href: '/cases?ws=nerv' });
+  const settingsBtn = makeEl('md-navigation-rail-item', 'open-settings', {});
+  const body = makeEl('body');
+
+  const fakeDoc = {
+    hidden: false,
+    body,
+    createElement: tag => makeEl(tag),
+    querySelectorAll: sel => (sel.includes('#railNav') ? [inboxLink, casesLink] : []),
+    querySelector: () => null,
+    addEventListener: (type, fn) => {
+      if (!docListeners.has(type)) docListeners.set(type, []);
+      docListeners.get(type).push(fn);
+    },
+  };
+  const fakeWin = {
+    innerWidth: 1440,
+    addEventListener: (type, fn) => {
+      if (!winListeners.has(type)) winListeners.set(type, []);
+      winListeners.get(type).push(fn);
+    },
+  };
+
+  const sandbox = {
+    document: fakeDoc,
+    window: fakeWin,
+    $: id => elementsById.get(id) || null,
+    t: (_k, fb) => fb,
+    zone: 'secure',
+    dockOpen: false,
+    setDockDrawerOpen: () => {},
+    closeConfirm: () => {},
+    go: () => {},
+    menus: [],
+    cache: {},
+    dockSeats: [],
+    setTimeout: (fn, ms) => {
+      const id = nextTimerId++;
+      timers.push({ id, fn, ms, cleared: false });
+      return id;
+    },
+    clearTimeout: id => {
+      const entry = timers.find(item => item.id === id);
+      if (entry) entry.cleared = true;
+    },
+  };
+
+  vm.runInNewContext(kbJs, sandbox);
+
+  const fireDoc = (type, evt) => {
+    for (const fn of (docListeners.get(type) || [])) fn(evt);
+  };
+
+  // 1. Initial Control press schedules 250ms hold timer
+  fireDoc('keydown', { key: 'Control', repeat: false, metaKey: false, altKey: false, shiftKey: false });
+  assert.equal(timers.length, 1, 'initial Control keydown should schedule hold timer');
+  assert.equal(timers[0].ms, 250);
+  assert.equal(timers[0].cleared, false);
+
+  // 2. Repeated Control keydown events while held MUST NOT cancel the timer
+  fireDoc('keydown', { key: 'Control', repeat: true, metaKey: false, altKey: false, shiftKey: false });
+  fireDoc('keydown', { key: 'Control', repeat: true, metaKey: false, altKey: false, shiftKey: false });
+  assert.equal(timers.length, 1, 'Control repeats must not create duplicate timers');
+  assert.equal(timers[0].cleared, false, 'Control repeats must NOT cancel peekHoldTimer');
+
+  // 3. Fire timer -> overlay becomes visible with badges for ?ws=nerv links AND #open-settings
+  timers[0].fn();
+  const ov = elementsById.get('shortcut-peek-overlay');
+  assert.ok(ov && ov.hidden === false, '#shortcut-peek-overlay must be visible after hold timer fires');
+  const badgeTexts = ov.children.filter(c => c.className === 'shortcut-peek-badge').map(c => c.textContent);
+  assert.ok(badgeTexts.includes('G I'), 'badge must match /inbox?ws=nerv link');
+  assert.ok(badgeTexts.includes('G C'), 'badge must match /cases?ws=nerv link');
+  assert.ok(badgeTexts.includes('G S'), 'badge must include #open-settings');
+
+  // 4. Further Control repeats while active MUST NOT hide the overlay
+  fireDoc('keydown', { key: 'Control', repeat: true, metaKey: false, altKey: false, shiftKey: false });
+  assert.equal(ov.hidden, false, 'Control repeat while active must keep overlay open');
+
+  // 5. Combo key (e.g. Ctrl+C) cancels overlay immediately
+  fireDoc('keydown', { key: 'c', repeat: false, ctrlKey: true, metaKey: false, altKey: false, shiftKey: false, preventDefault() {} });
+  assert.equal(ov.hidden, true, 'combo key must immediately hide peek overlay');
+
+  // 6. Control keyup hides active overlay
+  fireDoc('keydown', { key: 'Control', repeat: false, metaKey: false, altKey: false, shiftKey: false });
+  timers[timers.length - 1].fn();
+  assert.equal(ov.hidden, false);
+  fireDoc('keyup', { key: 'Control' });
+  assert.equal(ov.hidden, true, 'Control keyup must hide peek overlay');
+});

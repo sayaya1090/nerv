@@ -65,8 +65,20 @@
       ["/companions", "G A"],
       ["/settings", "G S"]
     ];
+    const railItems = Array.from(document.querySelectorAll("#railNav .dest, #railNav [data-path]"));
+    const findRailTarget = route => {
+      if (route === "/settings") {
+        const settingsBtn = $("open-settings");
+        if (settingsBtn) return settingsBtn;
+      }
+      return railItems.find(el => {
+        const raw = String(el.getAttribute("data-path") || el.getAttribute("href") || "").trim();
+        const cleanPath = raw.split(/[?#]/)[0].replace(/\/+$/, "");
+        return cleanPath === route || cleanPath.endsWith(route);
+      }) || null;
+    };
     for (const [route, keys] of railMap) {
-      const link = document.querySelector(`#railNav .dest[href$="${route}"], #railNav [data-path="${route}"]`);
+      const link = findRailTarget(route);
       if (link) addHint(link, keys, route);
     }
     addHint($("active-workspace"), "⌘K", "workspace");
@@ -368,9 +380,9 @@
   if (typeof document !== "undefined" && document.addEventListener) {
     document.addEventListener("keydown", e => {
       if (!zone) return;
-      // Control hold-to-peek detection: cancel immediately on any combo key!
-      if (e.key === "Control" && !e.repeat && !e.metaKey && !e.altKey && !e.shiftKey) {
-        if (!peekHoldTimer && !peekActive) {
+      // Control hold-to-peek detection: ignore OS key repeats while held; cancel immediately on any combo key!
+      if (e.key === "Control" && !e.metaKey && !e.altKey && !e.shiftKey) {
+        if (!e.repeat && !peekHoldTimer && !peekActive) {
           peekHoldTimer = setTimeout(() => {
             peekHoldTimer = null;
             showShortcutPeekOverlay();
