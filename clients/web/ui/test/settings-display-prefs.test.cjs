@@ -65,3 +65,28 @@ test('CASE-NERV-392: /settings groups panels into 4 hierarchical category tabs a
     assert.ok(ko[k] && en[k], `missing symmetric tab i18n key ${k}`);
   }
 });
+
+test('CASE-NERV-458: workspace /settings removes duplicate node-admin button, naturalizes members heading, and marks personal browser prefs', () => {
+  const settings = fs.readFileSync(path.join(uiRoot, 'settings-ui/src/main/java/dev/sayaya/nerv/settings/Settings.java'), 'utf8');
+  const authPanel = fs.readFileSync(path.join(uiRoot, 'settings-ui/src/main/java/dev/sayaya/nerv/settings/SettingsAuthPanel.java'), 'utf8');
+
+  // 1. No duplicate #open-node-settings button inside workspace /settings banner
+  assert.doesNotMatch(settings, /open-node-settings/, 'workspace /settings must not render redundant #open-node-settings button');
+
+  // 2. Workspace membership panel uses settings.wsMembersTitle while global user form preserves auth.workspaceRoles
+  assert.match(authPanel, /Labels\.t\("settings\.wsMembersTitle"/, 'SettingsAuthPanel should use settings.wsMembersTitle for single-workspace membership heading');
+  assert.match(authPanel, /Labels\.t\("auth\.workspaceRoles"/, 'SettingsAuthPanel should keep auth.workspaceRoles for global user-creation form legend');
+
+  // 3. Personal browser display preferences badge & hint
+  assert.match(settings, /prefs-personal-badge/, 'Settings.java should render .prefs-personal-badge on display preferences card');
+  assert.match(settings, /settings\.displayPersonalBadge/, 'Settings.java should use settings.displayPersonalBadge');
+  assert.match(settings, /settings\.displayPersonalHint/, 'Settings.java should use settings.displayPersonalHint');
+
+  // 4. Symmetric KO/EN i18n keys
+  const ko = JSON.parse(fs.readFileSync(path.join(uiRoot, 'settings-ui/src/main/i18n/language.ko.json'), 'utf8'));
+  const en = JSON.parse(fs.readFileSync(path.join(uiRoot, 'settings-ui/src/main/i18n/language.en.json'), 'utf8'));
+  for (const k of ['settings.wsMembersTitle', 'settings.displayPersonalBadge', 'settings.displayPersonalHint']) {
+    assert.ok(ko[k] && en[k], `missing symmetric i18n key ${k}`);
+  }
+  assert.deepEqual(Object.keys(ko).sort(), Object.keys(en).sort());
+});

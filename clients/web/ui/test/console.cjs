@@ -1052,7 +1052,7 @@ async function run() {
     assert.equal((await scopePicker.locator("md-select-option[selected]").innerText()).trim(), "워크스페이스 선택");
     await scopePicker.click();
     await scopePicker.locator('md-select-option[value="alpha"]').click();
-    await nodeManager.locator("#open-node-settings").click();
+    await nodeManager.locator("#open-node-admin").click();
     await nodeManager.waitForFunction(() => document.querySelector("#active-workspace md-select-option[selected]")?.textContent?.trim() === "워크스페이스 선택");
     assert.equal(await scopePicker.evaluate(el => el.value || ""), "");
     await nodeManager.close();
