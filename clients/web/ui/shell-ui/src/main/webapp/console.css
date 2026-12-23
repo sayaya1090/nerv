@@ -1836,6 +1836,30 @@ blockquote {
   gap: 16px;
   padding: 8px 0 24px;
 }
+.nerv-skeleton-grid.is-detail,
+.nerv-skeleton-grid.is-stack {
+  grid-template-columns: 1fr;
+}
+.nerv-skeleton-grid.is-hub {
+  grid-template-columns: minmax(200px, 240px) minmax(0, 1fr);
+  align-items: start;
+}
+.nerv-skeleton-grid.is-settings,
+.nerv-skeleton-grid.is-grid {
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+}
+.nerv-skeleton-grid.is-board .nerv-skeleton-card.is-bar,
+.nerv-skeleton-tabs,
+.nerv-skeleton-crumb {
+  grid-column: 1 / -1;
+}
+.nerv-skeleton-tabs,
+.nerv-skeleton-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
 .nerv-skeleton-card {
   position: relative;
   overflow: hidden;
@@ -1846,6 +1870,10 @@ blockquote {
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+.nerv-skeleton-card.is-detail,
+.nerv-skeleton-card.is-doc {
+  min-height: 220px;
 }
 .nerv-skeleton-line {
   height: 12px;
@@ -1868,6 +1896,20 @@ blockquote {
 }
 .nerv-skeleton-line.is-short {
   width: 68%;
+}
+.nerv-skeleton-line.is-crumb {
+  height: 14px;
+  width: 180px;
+}
+.nerv-skeleton-line.is-pill {
+  height: 26px;
+  width: 88px;
+  border-radius: 999px;
+}
+@media (max-width: 840px) {
+  .nerv-skeleton-grid.is-hub {
+    grid-template-columns: 1fr;
+  }
 }
 @keyframes nerv-shimmer {
   0% { background-position: 200% 0; }

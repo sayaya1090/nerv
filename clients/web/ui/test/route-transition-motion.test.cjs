@@ -40,3 +40,79 @@ test('CASE-NERV-482: route transition implements 110ms Leave -> Shimmer Skeleton
     'CSS must guard all route transition animations under prefers-reduced-motion: reduce'
   );
 });
+
+test('CASE-NERV-502: renderRouteSkeleton tailors skeleton layout by screen and detail route', () => {
+  const panelJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/02-core-panel-engine.js'), 'utf8');
+  const baseCss = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/css/00-base-and-shell.css'), 'utf8');
+
+  const startIdx = panelJs.indexOf('function resolveSkeletonVariant(');
+  const endIdx = panelJs.indexOf('function renderRouteErrorState(');
+  assert.ok(startIdx > 0 && endIdx > startIdx, 'must locate skeleton renderer block');
+
+  function makeFakeDoc() {
+    function makeNode(tag) {
+      return {
+        tagName: tag.toUpperCase(),
+        className: '',
+        attrs: {},
+        children: [],
+        setAttribute(k, v) { this.attrs[k] = String(v); },
+        appendChild(c) { this.children.push(c); return c; },
+        append(...items) { for (const it of items) this.children.push(it); },
+        replaceChildren(...items) { this.children = items; },
+        querySelector() { return null; }
+      };
+    }
+    return { createElement: makeNode };
+  }
+
+  const fakeDoc = makeFakeDoc();
+  const { resolveSkeletonVariant, renderRouteSkeleton } = new Function(
+    'document',
+    'detailOf',
+    panelJs.slice(startIdx, endIdx) + '\nreturn { resolveSkeletonVariant, renderRouteSkeleton };'
+  )(fakeDoc, () => '');
+
+  assert.equal(resolveSkeletonVariant('hub', ''), 'hub');
+  assert.equal(resolveSkeletonVariant('hub', 'docs/web-ui'), 'hub');
+  assert.equal(resolveSkeletonVariant('cases', 'CASE-18'), 'detail');
+  assert.equal(resolveSkeletonVariant('releases', 'new'), 'detail');
+  assert.equal(resolveSkeletonVariant('seats', 'coder'), 'detail');
+  assert.equal(resolveSkeletonVariant('cases', ''), 'board');
+  assert.equal(resolveSkeletonVariant('releases', ''), 'board');
+  assert.equal(resolveSkeletonVariant('settings', ''), 'settings');
+  assert.equal(resolveSkeletonVariant('inbox', ''), 'stack');
+  assert.equal(resolveSkeletonVariant('seats', ''), 'grid');
+  assert.equal(resolveSkeletonVariant('agents', ''), 'grid');
+  assert.equal(resolveSkeletonVariant('cost', ''), 'grid');
+
+  // Verify DOM output for each key variant
+  const scenarios = [
+    ['hub', '', 'hub', ['.is-tree', '.is-doc']],
+    ['cases', 'CASE-42', 'detail', ['.nerv-skeleton-crumb', '.is-detail']],
+    ['releases', '', 'board', ['.is-bar']],
+    ['settings', '', 'settings', ['.nerv-skeleton-tabs']],
+    ['inbox', '', 'stack', ['.nerv-skeleton-card']],
+  ];
+  for (const [screen, detail, expectedVariant, expectedClasses] of scenarios) {
+    const viewEl = fakeDoc.createElement('div');
+    renderRouteSkeleton(viewEl, screen, detail);
+    assert.equal(viewEl.children.length, 1);
+    const root = viewEl.children[0];
+    assert.equal(root.attrs['data-skeleton-screen'], screen);
+    assert.equal(root.attrs['data-skeleton-variant'], expectedVariant);
+    assert.equal(root.attrs['aria-busy'], 'true');
+    assert.equal(root.attrs['role'], 'status');
+    assert.ok(root.className.includes('nerv-skeleton-grid nerv-skeleton-enter is-' + expectedVariant));
+    const allClasses = root.children.map(c => c.className).join(' ');
+    for (const cls of expectedClasses) {
+      assert.ok(allClasses.includes(cls.slice(1)), `variant ${expectedVariant} must include ${cls}, got ${allClasses}`);
+    }
+  }
+
+  // CSS rules for tailored variants
+  assert.match(baseCss, /\.nerv-skeleton-grid\.is-hub\s*\{/);
+  assert.match(baseCss, /\.nerv-skeleton-grid\.is-detail/);
+  assert.match(baseCss, /\.nerv-skeleton-grid\.is-settings/);
+  assert.match(baseCss, /\.nerv-skeleton-grid\.is-board/);
+});

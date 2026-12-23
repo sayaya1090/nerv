@@ -718,31 +718,97 @@
     window.addEventListener("resize", () => syncSlidingTabIndicators(document), {passive: true});
   }
 
-  // CASE-NERV-482: Route Leave -> Shimmer Skeleton Enter -> Content Stagger Enter & Error Recovery
-  function renderRouteSkeleton(viewEl, menuId) {
+  // CASE-NERV-482 / CASE-NERV-502: Route Leave -> Screen-Aware Shimmer Skeleton Enter -> Content Stagger Enter & Error Recovery
+  function resolveSkeletonVariant(menuId, detail) {
+    const screen = String(menuId || "").trim().toLowerCase();
+    const hasDetail = Boolean(String(detail || "").trim());
+    if (screen === "hub") return "hub";
+    if (hasDetail) return "detail";
+    if (screen === "settings") return "settings";
+    if (screen === "cases" || screen === "releases") return "board";
+    if (screen === "inbox") return "stack";
+    return "grid";
+  }
+
+  function makeSkeletonLine(mod) {
+    const el = document.createElement("div");
+    el.className = mod ? ("nerv-skeleton-line " + mod) : "nerv-skeleton-line";
+    return el;
+  }
+
+  function makeSkeletonCard(lineMods, extraClass = "") {
+    const card = document.createElement("div");
+    card.className = extraClass ? ("nerv-skeleton-card " + extraClass) : "nerv-skeleton-card";
+    for (const mod of lineMods) card.appendChild(makeSkeletonLine(mod));
+    return card;
+  }
+
+  function renderRouteSkeleton(viewEl, menuId, detail) {
     if (!viewEl || typeof document === "undefined") return;
     if (viewEl.querySelector && viewEl.querySelector(".nerv-skeleton-grid")) return;
+    const resolvedDetail = detail !== undefined
+      ? String(detail || "")
+      : (typeof detailOf === "function" ? String(detailOf() || "") : "");
+    const variant = resolveSkeletonVariant(menuId, resolvedDetail);
     const grid = document.createElement("div");
-    grid.className = "nerv-skeleton-grid nerv-skeleton-enter";
+    grid.className = "nerv-skeleton-grid nerv-skeleton-enter is-" + variant;
     grid.setAttribute("data-skeleton-screen", String(menuId || ""));
+    grid.setAttribute("data-skeleton-variant", variant);
     grid.setAttribute("aria-busy", "true");
     grid.setAttribute("role", "status");
-    for (let i = 0; i < 3; i++) {
-      const card = document.createElement("div");
-      card.className = "nerv-skeleton-card";
-      const head = document.createElement("div");
-      head.className = "nerv-skeleton-line is-title";
-      const line1 = document.createElement("div");
-      line1.className = "nerv-skeleton-line is-wide";
-      const line2 = document.createElement("div");
-      line2.className = "nerv-skeleton-line is-short";
-      card.append(head, line1, line2);
-      grid.appendChild(card);
+
+    if (variant === "detail") {
+      const crumb = document.createElement("div");
+      crumb.className = "nerv-skeleton-crumb";
+      crumb.appendChild(makeSkeletonLine("is-crumb"));
+      const detailCard = document.createElement("div");
+      detailCard.className = "nerv-skeleton-card is-detail";
+      detailCard.appendChild(makeSkeletonLine("is-title"));
+      const chips = document.createElement("div");
+      chips.className = "nerv-skeleton-chips";
+      for (let i = 0; i < 3; i++) {
+        const pill = document.createElement("div");
+        pill.className = "nerv-skeleton-line is-pill";
+        chips.appendChild(pill);
+      }
+      detailCard.append(chips, makeSkeletonLine("is-wide"), makeSkeletonLine("is-wide"), makeSkeletonLine("is-short"), makeSkeletonLine("is-short"));
+      grid.append(crumb, detailCard);
+    } else if (variant === "hub") {
+      const tree = makeSkeletonCard(["is-title", "is-wide", "is-short", "is-wide", "is-short", "is-wide"], "is-tree");
+      const doc = makeSkeletonCard(["is-title", "is-wide", "is-wide", "is-short", "is-wide", "is-short"], "is-doc");
+      grid.append(tree, doc);
+    } else if (variant === "settings") {
+      const tabs = document.createElement("div");
+      tabs.className = "nerv-skeleton-tabs";
+      for (let i = 0; i < 4; i++) tabs.appendChild(makeSkeletonLine("is-pill"));
+      grid.append(
+        tabs,
+        makeSkeletonCard(["is-title", "is-wide", "is-short", "is-wide"]),
+        makeSkeletonCard(["is-title", "is-wide", "is-short", "is-wide"])
+      );
+    } else if (variant === "board") {
+      const bar = makeSkeletonCard(["is-title", "is-wide"], "is-bar");
+      grid.append(
+        bar,
+        makeSkeletonCard(["is-title", "is-wide", "is-short"]),
+        makeSkeletonCard(["is-title", "is-wide", "is-short"]),
+        makeSkeletonCard(["is-title", "is-wide", "is-short"])
+      );
+    } else if (variant === "stack") {
+      grid.append(
+        makeSkeletonCard(["is-title", "is-wide", "is-short"]),
+        makeSkeletonCard(["is-title", "is-wide", "is-short"])
+      );
+    } else {
+      grid.append(
+        makeSkeletonCard(["is-title", "is-wide", "is-short"]),
+        makeSkeletonCard(["is-title", "is-wide", "is-short"])
+      );
     }
     viewEl.replaceChildren(grid);
   }
-  function renderViewSkeleton(viewEl, menuId) {
-    return renderRouteSkeleton(viewEl, menuId);
+  function renderViewSkeleton(viewEl, menuId, detail) {
+    return renderRouteSkeleton(viewEl, menuId, detail);
   }
 
   function renderRouteErrorState(viewEl, err, onRetry) {
