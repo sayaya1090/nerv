@@ -683,7 +683,7 @@
   "onboarding.workflow.title": "Core NERV Operating Workflow",
   "onboarding.workflow.s1.title": "Repositories & Connectors",
   "onboarding.workflow.s1.desc": "Connect local Git repositories and GitHub/GitLab connectors to sync issues, PRs, and CI runs.",
-  "onboarding.workflow.s2.title": "Assigned Agents",
+  "onboarding.workflow.s2.title": "Companions",
   "onboarding.workflow.s2.desc": "Register standing companions with clear responsibilities (R&R), model harnesses, and behavioral rules.",
   "onboarding.workflow.s3.title": "Cases & Isolated Worktrees",
   "onboarding.workflow.s3.desc": "Agents implement and verify changes inside isolated Git worktrees without mutating your main checkout.",
