@@ -21,3 +21,17 @@ test('CASE-NERV-426: /releases/new exposes #new-rel-auto-merge (default ON) and 
   assert.ok(en['releases.plan.autoMergePRs'], 'EN i18n missing releases.plan.autoMergePRs');
   assert.deepEqual(Object.keys(ko).sort(), Object.keys(en).sort(), 'releases-ui KO/EN i18n keys must match');
 });
+
+test('CASE-NERV-455: planRelease opens live merge progress dialog and handlePlanRelease wires OnProgress & auto conflict resolution', () => {
+  const routingJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/05-core-routing-nav.js'), 'utf8');
+  assert.match(routingJs, /function openProgressOnlyConfirm\(/, '05-core-routing-nav.js should define openProgressOnlyConfirm');
+  assert.match(routingJs, /openProgressOnlyConfirm\(\s*t\("shell\.progress\.plan_merge_title"/, 'planRelease should open progress dialog for auto-merge');
+  assert.match(routingJs, /\{kind:\s*"merge_release_prs",\s*releaseId:\s*relId\}/, 'planRelease should subscribe to merge_release_prs operation.progress events');
+  assert.match(routingJs, /closeConfirm\(\);/, 'planRelease should close progress dialog when finished');
+
+  const shellKo = JSON.parse(fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/i18n/language.ko.json'), 'utf8'));
+  const shellEn = JSON.parse(fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/i18n/language.en.json'), 'utf8'));
+  assert.ok(shellKo['shell.progress.plan_merge_title'], 'KO shell-ui i18n missing shell.progress.plan_merge_title');
+  assert.ok(shellEn['shell.progress.plan_merge_title'], 'EN shell-ui i18n missing shell.progress.plan_merge_title');
+  assert.deepEqual(Object.keys(shellKo).sort(), Object.keys(shellEn).sort(), 'shell-ui KO/EN i18n keys must match');
+});

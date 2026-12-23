@@ -2531,8 +2531,50 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     }
     if (sentEpoch === epoch) onDone(JSON.stringify(draft));
   }
+  function openProgressOnlyConfirm(titleText, bodyText, action) {
+    const dlg = $("confirm");
+    if (!dlg) return false;
+    const titleEl = $("confirm-title");
+    if (titleEl) titleEl.textContent = String(titleText || "");
+    const bodyEl = $("confirm-body");
+    if (bodyEl) bodyEl.textContent = String(bodyText || "");
+    const applyBtn = $("apply");
+    if (applyBtn) applyBtn.disabled = true;
+    const iconSvg = $("confirm-icon");
+    const spec = CONFIRM_ICONS[action?.kind] || CONFIRM_ICONS.merge_release_prs || CONFIRM_ICONS.decision;
+    if (iconSvg && spec) {
+      iconSvg.setAttribute("viewBox", spec[0]);
+      const p = iconSvg.querySelector("path");
+      if (p) p.setAttribute("d", spec[1]);
+    }
+    if (typeof dlg.show === "function") dlg.show();
+    else if (typeof dlg.showModal === "function") dlg.showModal();
+    else dlg.open = true;
+    startConfirmProgress(action);
+    return true;
+  }
   function planRelease(releaseJson) {
-    return postManagerAction("/api/releases", String(releaseJson || "{}"), {
+    const raw = String(releaseJson || "{}");
+    let parsed = null;
+    try { parsed = JSON.parse(raw); } catch { parsed = null; }
+    const hasIncludedCases = Boolean(
+      (Array.isArray(parsed?.included_cases) && parsed.included_cases.length > 0) ||
+      String(parsed?.cases_csv || "").trim()
+    );
+    const autoMergeEnabled = parsed?.auto_merge_prs !== false;
+    const showMergeProgress = Boolean(hasIncludedCases && autoMergeEnabled && !pending && !submitting);
+    let openedDialog = false;
+    if (showMergeProgress) {
+      const relId = String(parsed?.release_id || "").trim();
+      const label = formatNamedId(parsed?.title || parsed?.version, relId);
+      submitting = true;
+      openedDialog = openProgressOnlyConfirm(
+        t("shell.progress.plan_merge_title", "릴리즈 저장 및 PR 자동 Merge"),
+        label,
+        {kind: "merge_release_prs", releaseId: relId}
+      );
+    }
+    const reqPromise = postManagerAction("/api/releases", raw, {
       workspaceCreate:Boolean(workspaceID),
       doneNotice: res => {
         if (res?.test_dispatch_error) return res.test_dispatch_error;
@@ -2543,6 +2585,13 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         }
         return base;
       }
+    });
+    if (!openedDialog) return reqPromise;
+    return Promise.resolve(reqPromise).finally(() => {
+      submitting = false;
+      const applyBtn = $("apply");
+      if (applyBtn) applyBtn.disabled = false;
+      closeConfirm();
     });
   }
   const wpUiState = {scope: "", formOpen: false, editingId: "", search: "", expandedCases: new Set()};

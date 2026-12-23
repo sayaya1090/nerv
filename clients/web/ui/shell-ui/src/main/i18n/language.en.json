@@ -321,6 +321,7 @@
   "shell.progress.deploy_stage": "Applying deployment stage and verifying status…",
   "shell.progress.rollback_stage": "Restoring rollback reference and recording state…",
   "shell.progress.merging_prs": "Merging PRs…",
+  "shell.progress.plan_merge_title": "Saving release & auto-merging PRs",
   "shell.progress.archiving_batch": "Archiving releases…",
   "shell.progress.deploying": "Deploying…",
   "shell.progress.rolling_back": "Rolling back…",
