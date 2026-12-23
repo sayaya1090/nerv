@@ -1438,6 +1438,14 @@ public class Seats implements EntryPoint {
         }
         grid.appendChild(seatSelect);
 
+        HTMLElement recentSessionSelect = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
+        recentSessionSelect.id = "ask-seat-recent-session-select";
+        recentSessionSelect.setAttribute("label", Labels.t("seats.recentSessions", "최근 세션 바로 선택"));
+        recentSessionSelect.setAttribute("aria-label", Labels.t("seats.recentSessions", "최근 세션 바로 선택"));
+        Icons.slot(recentSessionSelect, "leading-icon", Icons.CLOCK);
+        recentSessionSelect.setAttribute("hidden", "");
+        grid.appendChild(recentSessionSelect);
+
         HTMLElement sessionInput = (HTMLElement) DomGlobal.document.createElement("md-outlined-text-field");
         sessionInput.id = "ask-seat-session";
         sessionInput.setAttribute("label", Labels.t("seats.s047", "새 세션 ID"));
@@ -1459,6 +1467,22 @@ public class Seats implements EntryPoint {
                     if (redrawTranscript[0] != null) redrawTranscript[0].run();
                 }
         );
+        final String[] lastRecentSelectSig = {""};
+        recentSessionSelect.addEventListener("change", evt -> {
+            String picked = fieldValue(recentSessionSelect).trim();
+            if ("__custom__".equals(picked)) {
+                sessionBox.startNewSession();
+                sessionInput.removeAttribute("hidden");
+                sessionInput.focus();
+                return;
+            }
+            if (!picked.isEmpty()) {
+                sessionBox.selectExisting(picked);
+                activeAskSession = picked;
+                sessionInput.setAttribute("hidden", "");
+                if (redrawTranscript[0] != null) redrawTranscript[0].run();
+            }
+        });
         grid.appendChild(sessionInput);
 
         HTMLElement tabBar = add(panel, "div", "");
@@ -1585,6 +1609,31 @@ public class Seats implements EntryPoint {
             List<SessionSuggestBox.SessionItem> items = SessionSuggestBox.parseSeatItems(consolePayload, activeAskSeat, extraSessions);
             String prefSess = SessionSuggestBox.resolvePreferredSession(consolePayload, activeAskSeat, items);
             sessionBox.updateItems(activeAskSeat, items, prefSess, activeAskSession);
+
+            // Sync quick recent-session md-outlined-select dropdown (CASE-NERV-397)
+            if (items.isEmpty()) {
+                recentSessionSelect.setAttribute("hidden", "");
+            } else {
+                recentSessionSelect.removeAttribute("hidden");
+                String curSelectVal = sessionBox.isCreatingNew() ? "__custom__" : activeAskSession;
+                StringBuilder sigBuf = new StringBuilder(activeAskSeat).append('|').append(curSelectVal);
+                for (SessionSuggestBox.SessionItem item : items) {
+                    sigBuf.append('|').append(item.sessionId).append(':').append(SessionSuggestBox.displayLabel(item)).append(':').append(item.source);
+                }
+                String nextSig = sigBuf.toString();
+                if (!nextSig.equals(lastRecentSelectSig[0])) {
+                    lastRecentSelectSig[0] = nextSig;
+                    recentSessionSelect.textContent = "";
+                    for (SessionSuggestBox.SessionItem item : items) {
+                        String optLabel = SessionSuggestBox.displayLabel(item);
+                        if (item.source != null && !item.source.isEmpty() && !"nerv".equals(item.source)) {
+                            optLabel = "[" + item.source + "] " + optLabel;
+                        }
+                        appendSeatOption(recentSessionSelect, item.sessionId, optLabel, !sessionBox.isCreatingNew() && item.sessionId.equals(activeAskSession));
+                    }
+                    appendSeatOption(recentSessionSelect, "__custom__", Labels.t("seats.customSessionOption", "직접 세션 ID 입력..."), sessionBox.isCreatingNew());
+                }
+            }
 
             List<String> tabState = new ArrayList<>();
             tabState.add(activeAskSeat);

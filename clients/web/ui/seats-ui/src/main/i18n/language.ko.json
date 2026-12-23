@@ -59,6 +59,8 @@
   "seats.s045": "대화 세션 선택",
   "seats.s046": "+ 새 세션 열기",
   "seats.s047": "새 세션 ID",
+  "seats.recentSessions": "최근 세션 바로 선택",
+  "seats.customSessionOption": "직접 세션 ID 입력...",
   "seats.route": "실행 구성",
   "seats.instructions": "행동 지침",
   "seats.instructionsExpand": "지침 더 보기",
