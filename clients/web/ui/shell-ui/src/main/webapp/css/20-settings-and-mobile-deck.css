@@ -2332,13 +2332,27 @@ md-switch.scanline-switch {
   background: var(--md-sys-color-surface-container-low);
 }
 .peer-invite-output {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   font-family: var(--nerv-font-mono, monospace);
   font-size: var(--md-sys-typescale-body-small-size);
-  word-break: break-all;
   padding: 8px 10px;
   border-radius: var(--md-sys-shape-corner-small);
   background: var(--md-sys-color-surface-container-lowest);
   border: 1px dashed var(--md-sys-color-outline);
+}
+.peer-invite-output[hidden] {
+  display: none;
+}
+.peer-invite-key-text {
+  flex: 1;
+  min-width: 0;
+  word-break: break-all;
+  font-family: inherit;
+}
+.peer-invite-copy-btn {
+  flex-shrink: 0;
 }
 .peer-card-list {
   display: flex;
