@@ -154,4 +154,10 @@ test('CASE-NERV-377: user-facing KO/EN i18n labels use Companion/컴패니언, /
     }
   }
   assert.deepEqual(enLegacy, [], `found legacy Seat / /seats / {seat} in language.en.json: ${enLegacy.slice(0, 10).join('; ')}`);
+
+  // CASE-NERV-381: rail menu label for seats uses 컴패니언 / Companions
+  assert.equal(ko['menu.seats'], '컴패니언');
+  assert.equal(ko['menu.seats.short'], '컴패니언');
+  assert.equal(en['menu.seats'], 'Companions');
+  assert.equal(en['menu.seats.short'], 'Companions');
 });

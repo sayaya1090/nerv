@@ -1501,7 +1501,7 @@
     }
     document.documentElement.setAttribute("data-zone", zone || "");
     onboardingStatus = data?.onboarding || null;
-    menus=(data.menus || []).filter(m => Object.hasOwn(endpoints,m.id) && m.path === "/"+m.id);
+    menus=(data.menus || []).filter(m => Object.hasOwn(endpoints,m.id) && (m.path === "/"+m.id || (m.id === "seats" && m.path === "/companions")));
     if ($("zone").value !== zone) $("zone").value=zone;
     manager = Boolean(data.can_manage);
     canSwitchZone = Boolean(data.can_switch_zone ?? manager);
