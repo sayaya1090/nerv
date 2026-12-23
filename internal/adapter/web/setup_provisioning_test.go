@@ -601,3 +601,178 @@ func TestSetupInitialJoinCluster_DryRunAndPairingWithSeatPublish(t *testing.T) {
 		t.Fatalf("expected hub-node bidirectionally paired with join-node, got %+v", peersB)
 	}
 }
+
+func TestWorkspaceProvisionJoinPeerDryRunAndApply(t *testing.T) {
+	dir := t.TempDir()
+	caPath, certA, keyA, certB, keyB := makeWebPeerCerts(t, dir)
+
+	loadCat := func(id, listen, cert, key string) *nodecatalog.Catalog {
+		p := filepath.Join(dir, id+".json")
+		raw, _ := json.Marshal(map[string]any{
+			"id": id, "listen": listen, "ca": caPath, "cert": cert, "key": key, "peers": []any{},
+		})
+		if err := os.WriteFile(p, raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cat, err := nodecatalog.Load(p, nil)
+		if err != nil {
+			t.Fatalf("nodecatalog.Load %s: %v", id, err)
+		}
+		return cat
+	}
+
+	// Remote Hub Node B issues an invite for project "ws-collab"
+	stB, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svcB := app.NewService(stB, nil)
+	svcB.WithWorkspaces(map[string]workspace.Workspace{
+		"ws-collab": {ID: "ws-collab", Name: "ws-collab"},
+	})
+	catB := loadCat("hub-node", "127.0.0.1:0", certB, keyB)
+	srvB, err := NewServer(svcB, stB, Config{
+		SessionToken: "sec-hub", OpenToken: "open-hub", NodeCatalog: catB,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(srvB.Close)
+	tsB := httptest.NewTLSServer(srvB)
+	t.Cleanup(tsB.Close)
+
+	invBody, _ := json.Marshal(map[string]any{
+		"zone": "secure", "project": "ws-collab", "advertise_url": tsB.URL,
+	})
+	invReq := httptest.NewRequest(http.MethodPost, "https://127.0.0.1:18180/api/peers/invite", bytes.NewReader(invBody))
+	invReq.Header.Set("Origin", "https://127.0.0.1:18180")
+	invReq.Header.Set("X-Nerv-Token", "sec-hub")
+	invReq.Header.Set("Content-Type", "application/json")
+	invRec := httptest.NewRecorder()
+	srvB.ServeHTTP(invRec, invReq)
+	if invRec.Code != http.StatusOK {
+		t.Fatalf("hub invite failed: %d (%s)", invRec.Code, invRec.Body.String())
+	}
+	var invResp struct {
+		InviteKey string `json:"invite_key"`
+	}
+	if err := json.Unmarshal(invRec.Body.Bytes(), &invResp); err != nil {
+		t.Fatal(err)
+	}
+
+	// Already-provisioned Node A with an existing local workspace "ws-collab" and repo "existing-repo"
+	stateA := t.TempDir()
+	existingRepoDir := t.TempDir()
+	cfgPathA := filepath.Join(t.TempDir(), "nerv.toml")
+	initialTOML := "deployment_tier = \"hybrid-zones\"\n\n[repos]\nexisting-repo = \"" + existingRepoDir + "\"\n\n[workspaces.ws-collab]\nname = \"Existing Collab WS\"\ndescription = \"Keep existing metadata\"\nrepositories = [\"existing-repo\"]\n"
+	if err := os.WriteFile(cfgPathA, []byte(initialTOML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stA, err := jsonl.New(stateA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svcA := app.NewService(stA, nil)
+	catA := loadCat("existing-node", "127.0.0.1:19444", certA, keyA)
+	srvA, err := NewServer(svcA, stA, Config{
+		SessionToken:    "sec-existing",
+		OpenToken:       "open-existing",
+		ConfigPath:      cfgPathA,
+		StateDir:        stateA,
+		EnableBootstrap: false,
+		NodeCatalog:     catA,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(srvA.Close)
+	srvA.peerPairClient = tsB.Client()
+
+	if srvA.IsSetupRequired() {
+		t.Fatalf("expected already-provisioned node (IsSetupRequired == false)")
+	}
+
+	joinPlan := map[string]any{
+		"dry_run": true,
+		"join_peer": map[string]any{
+			"invite_key":    invResp.InviteKey,
+			"local_url":     "https://127.0.0.1:19444",
+			"send_handoffs": true,
+			"publish_seats": []string{"ws-worker"},
+		},
+		"seats": []map[string]any{{
+			"seat_id":            "ws-worker",
+			"archetype_id":       "code-readwrite",
+			"zone":               "secure",
+			"delegate":           "codex",
+			"allowed_namespaces": []string{"services/**"},
+		}},
+	}
+
+	postWorkspaceProvision := func(body map[string]any) *httptest.ResponseRecorder {
+		raw, _ := json.Marshal(body)
+		req := httptest.NewRequest(http.MethodPost, "https://127.0.0.1:18180/api/workspaces/provision", bytes.NewReader(raw))
+		req.Header.Set("Origin", "https://127.0.0.1:18180")
+		req.Header.Set("X-Nerv-Token", "sec-existing")
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		srvA.ServeHTTP(w, req)
+		return w
+	}
+
+	// 1. Dry-run must validate join_peer without consuming invite or pairing
+	dryW := postWorkspaceProvision(joinPlan)
+	if dryW.Code != http.StatusOK {
+		t.Fatalf("workspace provision join_peer dry-run failed: %d (%s)", dryW.Code, dryW.Body.String())
+	}
+	var dryResp struct {
+		DryRun      bool   `json:"dry_run"`
+		Valid       bool   `json:"valid"`
+		WorkspaceID string `json:"workspace_id"`
+	}
+	if err := json.Unmarshal(dryW.Body.Bytes(), &dryResp); err != nil {
+		t.Fatal(err)
+	}
+	if !dryResp.DryRun || !dryResp.Valid || dryResp.WorkspaceID != "ws-collab" {
+		t.Fatalf("expected valid dry-run auto-bound to ws-collab, got %+v", dryResp)
+	}
+	if len(catA.ListPeers()) != 0 || len(catB.ListPeers()) != 0 {
+		t.Fatalf("dry-run must NOT consume invite token or pair nodes")
+	}
+
+	// 2. Apply must pair bidirectionally, publish ws-worker, and preserve existing ws-collab repo/metadata
+	joinPlan["dry_run"] = false
+	applyW := postWorkspaceProvision(joinPlan)
+	if applyW.Code != http.StatusOK {
+		t.Fatalf("workspace provision join_peer apply failed: %d (%s)", applyW.Code, applyW.Body.String())
+	}
+	peersA := catA.ListPeers()
+	if len(peersA) != 1 || peersA[0].ID != "hub-node" {
+		t.Fatalf("expected existing-node paired with hub-node, got %+v", peersA)
+	}
+	if len(peersA[0].Publish) != 1 || peersA[0].Publish[0].Seat != "ws-worker" {
+		t.Fatalf("expected ws-worker published to hub-node, got %+v", peersA[0].Publish)
+	}
+	peersB := catB.ListPeers()
+	if len(peersB) != 1 || peersB[0].ID != "existing-node" {
+		t.Fatalf("expected hub-node bidirectionally paired with existing-node, got %+v", peersB)
+	}
+
+	loadedCfg, err := config.Load(cfgPathA)
+	if err != nil {
+		t.Fatalf("reload nerv.toml: %v", err)
+	}
+	ws, ok := loadedCfg.Workspaces["ws-collab"]
+	if !ok {
+		t.Fatalf("expected ws-collab workspace preserved in nerv.toml")
+	}
+	if ws.Description != "Keep existing metadata" {
+		t.Fatalf("expected existing workspace description preserved, got %q", ws.Description)
+	}
+	if len(ws.Repositories) != 1 || ws.Repositories[0] != "existing-repo" {
+		t.Fatalf("expected existing-repo preserved in ws-collab, got %+v", ws.Repositories)
+	}
+	if len(ws.Seats) != 1 || ws.Seats[0] != "ws-worker" {
+		t.Fatalf("expected ws-worker appended to ws-collab seats, got %+v", ws.Seats)
+	}
+}

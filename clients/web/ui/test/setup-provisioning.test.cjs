@@ -625,3 +625,61 @@ test('CASE-NERV-370: review dry-run retry button lives in sticky footer beside a
   assert.match(css, /\.provision-verify-copy\s*\{[^}]*flex:\s*1;/, 'console.css must define .provision-verify-copy with flex: 1');
   assert.doesNotMatch(css, /\.provision-verify-banner-copy/, 'obsolete .provision-verify-banner-copy mismatch class must be removed');
 });
+
+test('CASE-NERV-371: /workspaces/new reuses join_cluster flow, ?mode=join deep link, and /settings shortcut', () => {
+  const src = read('shell-ui/src/main/webapp/js/25-setup-provisioning.js');
+  const routingSrc = read('shell-ui/src/main/webapp/js/00-core-routing-api.js');
+  const settingsJava = read('settings-ui/src/main/java/dev/sayaya/nerv/settings/Settings.java');
+  const m = src.match(/const PROVISION_HARNESS_OPTIONS = \[[\s\S]*?function buildProvisionGuideTourSteps\(mode, scope, currentStepId, toggles = \{\}\) \{[\s\S]*?\n  \}/);
+  assert.ok(m, 'provisioning helpers must exist');
+
+  const ctx = vm.createContext({ Buffer, URLSearchParams });
+  vm.runInContext(`${m[0]}\n__api = { resolveWorkspaceStartModeFromSearch, getProvisionSteps, createProvisionWizardState, syncProvisionWizardSteps, validateProvisionStep };`, ctx);
+  const { resolveWorkspaceStartModeFromSearch, getProvisionSteps, createProvisionWizardState, syncProvisionWizardSteps, validateProvisionStep } = ctx.__api;
+
+  // 1. ?mode=join query parsing
+  assert.equal(resolveWorkspaceStartModeFromSearch('?mode=join'), 'join_cluster');
+  assert.equal(resolveWorkspaceStartModeFromSearch('?foo=1&mode=join_cluster'), 'join_cluster');
+  assert.equal(resolveWorkspaceStartModeFromSearch(''), 'standalone');
+  assert.equal(resolveWorkspaceStartModeFromSearch('?mode=standalone'), 'standalone');
+
+  // 2. workspace mode join_cluster steps & fork filtering (only repo + seats)
+  const wsJoinSteps = Array.from(getProvisionSteps('workspace', { repo: true, connector: true, seats: true, stages: true }, 'join_cluster'), s => s.id);
+  assert.deepEqual(wsJoinSteps, ['join_cluster', 'modules', 'repo', 'seats', 'review']);
+
+  const st = createProvisionWizardState('workspace', { repo: true, seats: true }, 'join_cluster');
+  assert.equal(st.startMode, 'join_cluster');
+  assert.deepEqual(Array.from(st.steps, s => s.id), ['join_cluster', 'modules', 'repo', 'seats', 'review']);
+
+  // Switching back to standalone restores workspace step
+  syncProvisionWizardSteps(st, { repo: true, seats: true, connector: true }, 'workspace', 'standalone');
+  assert.equal(st.startMode, 'standalone');
+  assert.deepEqual(Array.from(st.steps, s => s.id), ['workspace', 'modules', 'repo', 'seats', 'connector', 'review']);
+
+  // 3. join_cluster validation works in non-initial workspace mode
+  assert.equal(validateProvisionStep('join_cluster', {}, {}, false).valid, false);
+  assert.equal(validateProvisionStep('join_cluster', { 'prov-join-url': 'https://hub.internal:9443', 'prov-join-project': 'ws-collab', 'prov-join-token': 'ptok_1' }, {}, false).valid, true);
+
+  // 4. Routing handles /workspaces/new?mode=join query string
+  const routeFnMatch = routingSrc.match(/function provisionModeForPath\(rawPath\) \{[\s\S]*?\n  \}/);
+  assert.ok(routeFnMatch, 'provisionModeForPath must exist');
+  const rCtx = vm.createContext({});
+  vm.runInContext(`${routeFnMatch[0]}\n__mode = provisionModeForPath('/workspaces/new?mode=join');`, rCtx);
+  assert.equal(rCtx.__mode, 'workspace');
+
+  // 5. /settings remote peer panel exposes wizard shortcut button
+  assert.match(settingsJava, /peer-join-wizard-btn/, 'Settings.java must render #peer-join-wizard-btn');
+  assert.match(settingsJava, /Host\.go\("\/workspaces\/new\?mode=join"\)/, 'Settings.java shortcut must navigate to /workspaces/new?mode=join');
+
+  // 6. KO/EN i18n symmetry for both shell-ui and settings-ui
+  const shellKo = JSON.parse(read('shell-ui/src/main/i18n/language.ko.json'));
+  const shellEn = JSON.parse(read('shell-ui/src/main/i18n/language.en.json'));
+  assert.deepEqual(Object.keys(shellKo).sort(), Object.keys(shellEn).sort());
+  for (const k of ['setup.wsStartMode.label', 'setup.wsStartMode.standalone.title', 'setup.wsStartMode.standalone.desc', 'setup.applyJoinBtn']) {
+    assert.ok(shellKo[k] && shellEn[k], `missing shell-ui symmetric i18n key ${k}`);
+  }
+  const setKo = JSON.parse(read('settings-ui/src/main/i18n/language.ko.json'));
+  const setEn = JSON.parse(read('settings-ui/src/main/i18n/language.en.json'));
+  assert.deepEqual(Object.keys(setKo).sort(), Object.keys(setEn).sort());
+  assert.ok(setKo['settings.peersJoinWizardBtn'] && setEn['settings.peersJoinWizardBtn']);
+});

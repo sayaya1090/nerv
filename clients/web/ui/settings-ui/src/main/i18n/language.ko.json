@@ -123,6 +123,7 @@
   "settings.peersEmpty": "연결된 원격 노드가 없습니다.",
   "settings.peersDeleteBtn": "연결 해제",
   "settings.peersPublishLabel": "공개 에이전트 (기본 비공개)",
+  "settings.peersJoinWizardBtn": "위자드로 클러스터 합류",
   "settings.peersProbeBtn": "실시간 상태 검사",
   "settings.peersStatusOnline": "온라인",
   "settings.peersStatusOffline": "오프라인",

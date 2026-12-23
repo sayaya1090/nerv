@@ -836,7 +836,7 @@ func (s *Server) executeProvisionPlan(w http.ResponseWriter, r *http.Request, pl
 	}
 
 	var joinBundle nodecatalog.PairingInviteBundle
-	hasJoinPeer := isInitial && plan.JoinPeer != nil
+	hasJoinPeer := plan.JoinPeer != nil
 	if hasJoinPeer {
 		b, jErr := resolveJoinPeerBundle(plan.JoinPeer)
 		if jErr != nil {
@@ -1107,13 +1107,35 @@ func (s *Server) executeProvisionPlan(w http.ResponseWriter, r *http.Request, pl
 	}
 
 	if workspace.ValidID(wsID) {
-		nextCfg.Workspaces[wsID] = workspace.Workspace{
-			ID:           wsID,
-			Name:         wsName,
-			Description:  strings.TrimSpace(plan.Workspace.Description),
-			Repositories: wsRepoIDs,
-			Seats:        wsSeatIDs,
-			Connectors:   wsConnNames,
+		if existingWS, exists := nextCfg.Workspaces[wsID]; exists && hasJoinPeer {
+			// When joining a remote cluster into an existing local workspace ID,
+			// preserve existing local metadata/repos/seats/connectors and append any new items.
+			merged := existingWS
+			for _, rid := range wsRepoIDs {
+				if !slices.Contains(merged.Repositories, rid) {
+					merged.Repositories = append(merged.Repositories, rid)
+				}
+			}
+			for _, sid := range wsSeatIDs {
+				if !slices.Contains(merged.Seats, sid) {
+					merged.Seats = append(merged.Seats, sid)
+				}
+			}
+			for _, cid := range wsConnNames {
+				if !slices.Contains(merged.Connectors, cid) {
+					merged.Connectors = append(merged.Connectors, cid)
+				}
+			}
+			nextCfg.Workspaces[wsID] = merged
+		} else {
+			nextCfg.Workspaces[wsID] = workspace.Workspace{
+				ID:           wsID,
+				Name:         wsName,
+				Description:  strings.TrimSpace(plan.Workspace.Description),
+				Repositories: wsRepoIDs,
+				Seats:        wsSeatIDs,
+				Connectors:   wsConnNames,
+			}
 		}
 	}
 

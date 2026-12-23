@@ -123,6 +123,7 @@
   "settings.peersEmpty": "No remote peer nodes paired yet.",
   "settings.peersDeleteBtn": "Disconnect",
   "settings.peersPublishLabel": "Published agents (private by default)",
+  "settings.peersJoinWizardBtn": "Join cluster with wizard",
   "settings.peersProbeBtn": "Check live status",
   "settings.peersStatusOnline": "Online",
   "settings.peersStatusOffline": "Offline",
