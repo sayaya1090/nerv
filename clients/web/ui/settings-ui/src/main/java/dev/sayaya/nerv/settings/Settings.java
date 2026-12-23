@@ -59,10 +59,6 @@ public class Settings implements EntryPoint {
                         Labels.t("auth.workspace", "워크스페이스"));
                 add(scopeBanner, "p", Labels.t("settings.wsScopeDesc",
                         "현재 선택한 워크스페이스의 연결 자원, 원격 노드 페어링, 멤버 역할을 관리합니다. 런타임 정책·엔드포인트·Vault·클러스터 업데이트 등 노드 전역 설정은 '노드 관리'에서 변경할 수 있습니다."));
-                if (bool(payload, "node_admin")) {
-                    HTMLElement foot = add(scopeBanner, "footer", "");
-                    action(foot, Labels.t("auth.node", "노드 관리"), Host::openNodeSettings, true).id = "open-node-settings";
-                }
                 if ("admin".equals(str(payload, "workspace_role"))) authPanel.renderMembershipForm(payload);
             }, fields(payload, "workspace_id", "workspace_role", "node_admin", "issuer"));
             if (canAdminWs) {
@@ -237,9 +233,11 @@ public class Settings implements EntryPoint {
         HTMLElement head = add(panel, "header", "");
         head.className = "panel-head";
         HTMLElement titles = add(head, "div", "");
-        add(titles, "p", "DISPLAY PREFERENCES").className = "eyebrow";
+        add(titles, "p", "PERSONAL BROWSER PREFERENCES").className = "eyebrow";
         add(titles, "h3", Labels.t("settings.s006", "화면 표시 언어 및 관제실 테마"));
-        add(head, "span", Labels.t("settings.s007", "브라우저에 자동 저장되며 상단 툴바는 보안 구역 전환에만 집중합니다")).className = "panel-sub";
+        HTMLElement personalBadge = add(head, "span", Labels.t("settings.displayPersonalBadge", "개인 브라우저 설정 · 이 기기 전용"));
+        personalBadge.className = "badge neutral prefs-personal-badge";
+        add(panel, "p", Labels.t("settings.displayPersonalHint", "이 브라우저(localStorage)에만 적용되며 워크스페이스나 노드 공유 설정에는 영향을 주지 않습니다.")).className = "panel-sub";
 
         HTMLElement grid = add(panel, "div", "");
         grid.className = "prefs-controls-row";

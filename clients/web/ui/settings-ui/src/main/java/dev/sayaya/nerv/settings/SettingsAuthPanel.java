@@ -29,7 +29,7 @@ final class SettingsAuthPanel {
         header.className = "panel-head";
         HTMLElement titles = add(header, "div", "");
         add(titles, "p", "WORKSPACE ACCESS").className = "eyebrow";
-        add(titles, "h3", str(payload, "workspace_id") + " - " + Labels.t("auth.workspaceRoles", "워크스페이스별 역할"));
+        add(titles, "h3", str(payload, "workspace_id") + " - " + Labels.t("settings.wsMembersTitle", "구성원 및 역할"));
         HTMLElement form = add(card, "form", "");
         form.className = "user-form-grid";
         form.id = "workspace-membership";
