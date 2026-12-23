@@ -13,7 +13,7 @@ test('CASE-NERV-428: progressive disclosure cards (agents/seats/cases/releases),
   const seatsJava = readModuleJava(uiRoot, "seats-ui/src/main/java/dev/sayaya/nerv/seats/Seats.java");
   const inboxJava = readModuleJava(uiRoot, "inbox-ui/src/main/java/dev/sayaya/nerv/inbox/Inbox.java");
   const casesJava = readModuleJava(uiRoot, "cases-ui/src/main/java/dev/sayaya/nerv/cases/Cases.java");
-  const releasesJava = fs.readFileSync(path.join(uiRoot, 'releases-ui/src/main/java/dev/sayaya/nerv/releases/Releases.java'), 'utf8');
+  const releasesJava = readModuleJava(uiRoot, "releases-ui/src/main/java/dev/sayaya/nerv/releases/Releases.java");
   const css = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/css/10-graphs-matrix-kanban.css'), 'utf8');
 
   // 1. Progressive Disclosure on Agents, Seats, Cases, and Releases cards

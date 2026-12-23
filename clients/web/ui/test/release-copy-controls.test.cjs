@@ -3,11 +3,12 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { readModuleJava } = require("./_java_module_reader.cjs");
 
 const uiRoot = path.resolve(__dirname, '..');
 
 test('CASE-NERV-398: /releases provides one-click copy buttons for candidate SHA and target branch/tag with execCommand fallback', () => {
-  const relJava = fs.readFileSync(path.join(uiRoot, 'releases-ui/src/main/java/dev/sayaya/nerv/releases/Releases.java'), 'utf8');
+  const relJava = readModuleJava(uiRoot, "releases-ui/src/main/java/dev/sayaya/nerv/releases/Releases.java");
   assert.match(relJava, /appendCopyChip\([\s\S]*?"rel-branch-copy"/, 'Releases.java must render .rel-branch-copy chip');
   assert.match(relJava, /appendCopyChip\([\s\S]*?"rel-sha-copy"/, 'Releases.java must render .rel-sha-copy chip');
   assert.match(relJava, /navigator\.clipboard\.writeText/, 'copyToClipboard must use navigator.clipboard.writeText');

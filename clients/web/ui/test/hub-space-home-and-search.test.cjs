@@ -4,14 +4,12 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const { readModuleJava } = require("./_java_module_reader.cjs");
 
 const uiRoot = path.resolve(__dirname, "..");
 
 test("Hub.java defaults to #hub-wiki-home folder overview, supports #hub-back-home-btn, and searches markdown content", () => {
-  const hub = fs.readFileSync(
-    path.join(uiRoot, "hub-ui/src/main/java/dev/sayaya/nerv/hub/Hub.java"),
-    "utf8"
-  );
+  const hub = readModuleJava(uiRoot, "hub-ui/src/main/java/dev/sayaya/nerv/hub/Hub.java");
   assert.match(hub, /readFocusQueryParam\(\)/, "must honor ?focus= deep links");
   assert.doesNotMatch(hub, /pickDefaultSelection/, "must not auto-select first document on initial /hub entry");
   assert.match(hub, /homeRoot\.id = "hub-wiki-home";/);

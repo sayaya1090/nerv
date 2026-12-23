@@ -5,7 +5,11 @@
     "+ \"      \\\"non_goals\\\": [\\\"비호환 스키마 변경 금지\\\"],\\n\"",
     "+ \"        \\\"so_that\\\": \\\"이종 교차 검증 및 통합 병합\\\"\\n\""
   ],
+  "cases-ui/src/main/java/dev/sayaya/nerv/cases/Cases.java": [],
   "inbox-ui/src/main/java/dev/sayaya/nerv/inbox/Inbox.java": [],
+  "inbox-ui/src/main/java/dev/sayaya/nerv/inbox/InboxDecisionCard.java": [
+    "if (!outcome.isEmpty() && !\"현재 에이전트 호출에 답변\".equals(outcome)) {"
+  ],
   "releases-ui/src/main/java/dev/sayaya/nerv/releases/MilestoneDetailModal.java": [
     "if (l.contains(\"보안\") || l.contains(\"sec\") || l.contains(\"긴급\") || l.contains(\"hotfix\")) return \"tone-error\";",
     "if (l.contains(\"qa\") || l.contains(\"테스트\") || l.contains(\"test\")) return \"tone-blue\";",
@@ -51,6 +55,19 @@
     "aLink.setAttribute(\"title\", title + \" 열기\");",
     "aBtn.setAttribute(\"title\", title + \" 상세 보기\");",
     "moreBtn.setAttribute(\"title\", \"첨부파일 \" + attachments.size() + \"건 전체 보기\");"
+  ],
+  "releases-ui/src/main/java/dev/sayaya/nerv/releases/ReleaseDetailCard.java": [
+    "cardBadge = stageDone ? \"✓ 배포 완료\" : Releases.releaseStateLabel(state);",
+    "cardBadge = \"선행 대기 (\" + String.join(\", \", blockedUps) + \")\";",
+    "cardBadge = \"검증 실패\";",
+    "cardBadge = \"배포 준비 완료\";",
+    "? \"아카이브 해제\"",
+    ": (isFinalized ? \"아카이브\" : \"릴리즈만 아카이브\");",
+    "archBtn.setAttribute(\"title\", \"미종결 릴리즈만 단독 아카이브합니다 (연결된 케이스·이슈는 유지됨)\");",
+    "add(bHead, \"strong\", \"차단 사유 \" + blockerTexts.size() + \"건\").className = \"rel-blocker-title\";",
+    "add(bItem, \"span\", \"이동 ↗\").className = \"rel-blocker-jump\";",
+    "HTMLElement moreBtn = add(bHead, \"button\", \"외 \" + extraItems.size() + \"건 더 보기\");",
+    "moreBtn.textContent = expanded[0] ? \"접기\" : (\"외 \" + extraItems.size() + \"건 더 보기\");"
   ],
   "releases-ui/src/main/java/dev/sayaya/nerv/releases/ReleasePipelineGraph.java": [
     "String fbStLabel = fbStatus.isEmpty() ? \"접수됨\" : host.issueStatusLabel(fbStatus);",
@@ -154,20 +171,10 @@
   "releases-ui/src/main/java/dev/sayaya/nerv/releases/Releases.java": [
     "infoEl.textContent = \"선택된 케이스 \" + selectedCases.size() + \"개\" + (selectedRepo.isEmpty() ? \"\" : \" (저장소: \" + selectedRepo + \")\");",
     "createBtn.textContent = \"선택한 \" + selectedCases.size() + \"개 케이스로 릴리즈 만들기\";",
-    "cardBadge = stageDone ? \"✓ 배포 완료\" : releaseStateLabel(state);",
-    "cardBadge = \"선행 대기 (\" + String.join(\", \", blockedUps) + \")\";",
-    "cardBadge = \"검증 실패\";",
-    "cardBadge = \"배포 준비 완료\";",
-    "? \"아카이브 해제\"",
-    ": (isFinalized ? \"아카이브\" : \"릴리즈만 아카이브\");",
-    "archBtn.setAttribute(\"title\", \"미종결 릴리즈만 단독 아카이브합니다 (연결된 케이스·이슈는 유지됨)\");",
     "shaBtn.setAttribute(\"title\", \"후보 커밋 SHA 복사: \" + candSha);",
-    "shaCode.textContent = \"복사됨\";",
-    "add(bHead, \"strong\", \"차단 사유 \" + blockerTexts.size() + \"건\").className = \"rel-blocker-title\";",
-    "add(bItem, \"span\", \"이동 ↗\").className = \"rel-blocker-jump\";",
-    "HTMLElement moreBtn = add(bHead, \"button\", \"외 \" + extraItems.size() + \"건 더 보기\");",
-    "moreBtn.textContent = expanded[0] ? \"접기\" : (\"외 \" + extraItems.size() + \"건 더 보기\");"
+    "shaCode.textContent = \"복사됨\";"
   ],
+  "seats-ui/src/main/java/dev/sayaya/nerv/seats/Seats.java": [],
   "settings-ui/src/main/java/dev/sayaya/nerv/settings/Settings.java": [
     "appendOption(langSelect, \"ko\", \"한국어\", !\"en\".equals(curLang));"
   ],
@@ -222,10 +229,5 @@
     "showToast(\"대화할 에이전트를 먼저 선택해 주세요.\");",
     "pendingMsg.text = res?.error || res?.answer || res?.message || \"응답을 받았습니다.\";",
     "pendingMsg.text = err?.message || \"에이전트 응답을 불러오지 못했습니다.\";"
-  ],
-  "seats-ui/src/main/java/dev/sayaya/nerv/seats/Seats.java": [],
-  "cases-ui/src/main/java/dev/sayaya/nerv/cases/Cases.java": [],
-  "inbox-ui/src/main/java/dev/sayaya/nerv/inbox/InboxDecisionCard.java": [
-    "if (!outcome.isEmpty() && !\"현재 에이전트 호출에 답변\".equals(outcome)) {"
   ]
 }

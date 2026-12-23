@@ -198,32 +198,41 @@ func TestSurfaceRegistryCompletenessAndAuthInvariants(t *testing.T) {
 		}
 	}
 
-	// 2. AST scan of internal/adapter/web/server.go `mux.HandleFunc("<pattern>", ...)` calls.
-	webFile, err := parser.ParseFile(fset, filepath.Join(root, "internal", "adapter", "web", "server.go"), nil, 0)
+	// 2. AST scan of internal/adapter/web/server*.go `mux.HandleFunc("<pattern>", ...)` calls.
+	webFiles, err := filepath.Glob(filepath.Join(root, "internal", "adapter", "web", "server*.go"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	foundRoutes := 0
-	ast.Inspect(webFile, func(n ast.Node) bool {
-		call, ok := n.(*ast.CallExpr)
-		if !ok || len(call.Args) < 2 {
+	for _, webPath := range webFiles {
+		if strings.HasSuffix(webPath, "_test.go") {
+			continue
+		}
+		webFile, err := parser.ParseFile(fset, webPath, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ast.Inspect(webFile, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok || len(call.Args) < 2 {
+				return true
+			}
+			sel, ok := call.Fun.(*ast.SelectorExpr)
+			if !ok || sel.Sel.Name != "HandleFunc" {
+				return true
+			}
+			lit, ok := call.Args[0].(*ast.BasicLit)
+			if !ok || lit.Kind != token.STRING {
+				return true
+			}
+			pattern := strings.Trim(lit.Value, `"`)
+			foundRoutes++
+			if _, declared := RegisteredHTTPsurfaces[pattern]; !declared {
+				t.Errorf("unregistered HTTP surface %q in %s — must be declared in RegisteredHTTPsurfaces with ZoneScope & AuthRequired", pattern, filepath.Base(webPath))
+			}
 			return true
-		}
-		sel, ok := call.Fun.(*ast.SelectorExpr)
-		if !ok || sel.Sel.Name != "HandleFunc" {
-			return true
-		}
-		lit, ok := call.Args[0].(*ast.BasicLit)
-		if !ok || lit.Kind != token.STRING {
-			return true
-		}
-		pattern := strings.Trim(lit.Value, `"`)
-		foundRoutes++
-		if _, declared := RegisteredHTTPsurfaces[pattern]; !declared {
-			t.Errorf("unregistered HTTP surface %q in server.go — must be declared in RegisteredHTTPsurfaces with ZoneScope & AuthRequired", pattern)
-		}
-		return true
-	})
+		})
+	}
 	if foundRoutes < 10 {
 		t.Fatalf("AST route scanner self-check failed: found only %d routes", foundRoutes)
 	}
