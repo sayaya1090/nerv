@@ -641,51 +641,7 @@ func (s *Server) handleMenus(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var menus []MenuEntry
-	remoteCount := len(s.managedHandoffs(r, z))
-	if z == zone.Secure && s.authenticate(r) == privSecureManager {
-		inbox, _ := s.reviewInbox(r.Context())
-		menus = append(menus, MenuEntry{ID: "inbox", Title: "결정 수신함", Path: "/inbox", Badge: len(inbox) + remoteCount})
-	} else if s.canManageHandoffs(r, z) {
-		menus = append(menus, MenuEntry{ID: "inbox", Title: "결정 수신함", Path: "/inbox", Badge: remoteCount})
-	}
-	caseIDs, _ := s.store.ListCases(r.Context())
-	visibleCases := 0
-	for _, cid := range caseIDs {
-		if c, err := s.svc.LoadCase(r.Context(), cid); err == nil && c != nil && !c.IsDismissedProposal() {
-			if (z == zone.Secure || c.Zone == zone.Open) && !s.svc.GetCaseArchive(c.ID, z, c.Zone).Archived {
-				visibleCases++
-			}
-		}
-	}
-	activeReleases := 0
-	if rels, err := s.svc.ListReleases(r.Context(), z); err == nil {
-		for _, rel := range rels {
-			if (z == zone.Secure || rel.Zone == zone.Open) && rel.State.CanDeploy() && !s.svc.GetReleaseArchive(rel.ReleaseID, z, rel.Zone).Archived {
-				activeReleases++
-			}
-		}
-	}
-	menus = append(menus,
-		MenuEntry{ID: "cases", Title: "케이스", Path: "/cases", Badge: visibleCases},
-		MenuEntry{ID: "releases", Title: "릴리즈 및 배포", Path: "/releases", Badge: activeReleases},
-		MenuEntry{ID: "hub", Title: "산출물 저장소", Path: "/hub"},
-		MenuEntry{ID: "seats", Title: "컴패니언", Path: "/companions"},
-		MenuEntry{ID: "agents", Title: "런타임 상태", Path: "/agents"},
-		MenuEntry{ID: "cost", Title: "비용 및 승인 품질", Path: "/cost"},
-	)
-	writeETagJSON(w, r, map[string]any{
-		"zone":            z,
-		"can_switch_zone": s.authenticate(r) != privOpenOnly,
-		"can_operate":     canOperate(r) || s.authenticate(r) == privSecureManager,
-		"user_management": s.authenticate(r) == privSecureManager,
-		"node_admin":      s.authenticate(r) == privSecureManager,
-		"workspaces":      s.svc.Workspaces(),
-		"external_login":  s.users.externalIssuer() != "",
-		"can_manage":      s.authenticate(r) == privSecureManager,
-		"onboarding":      s.buildOnboardingStatus(r.Context(), z, ""),
-		"menus":           menus,
-	})
+	s.serveScopedMenus(w, r, z, nil)
 }
 
 type onboardingStatus struct {

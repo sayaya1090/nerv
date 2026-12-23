@@ -13,10 +13,8 @@ import (
 	"strings"
 
 	"github.com/sayaya1090/nerv/internal/adapter/config"
-	"github.com/sayaya1090/nerv/internal/adapter/delegate"
 	"github.com/sayaya1090/nerv/internal/app"
 	"github.com/sayaya1090/nerv/internal/core/archetype"
-	"github.com/sayaya1090/nerv/internal/core/dossier"
 	"github.com/sayaya1090/nerv/internal/core/workspace"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 )
@@ -27,162 +25,7 @@ func (s *Server) handleWorkspaceSeats(w http.ResponseWriter, r *http.Request, wc
 		writeJSONError(w, http.StatusNotFound, "workspace not found")
 		return
 	}
-	z := wc.zone
-	allSeats, err := s.svc.ListSeats(r.Context(), z)
-	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "cannot read workspace seats")
-		return
-	}
-	roles, _ := s.svc.TeamRoles(z)
-	filteredSeats := make(map[string]archetype.Seat)
-	for id, st := range allSeats {
-		if z == zone.Open && st.Zone != zone.Open {
-			continue
-		}
-		if slices.Contains(ws.Seats, id) {
-			if strings.TrimSpace(st.Responsibility) == "" {
-				if ds := roles.Duties(id); len(ds) > 0 {
-					st.Responsibility = strings.Join(ds, ", ")
-				}
-			}
-			filteredSeats[id] = st
-		}
-	}
-
-	type dossierView struct {
-		*dossier.RoleDossier
-		ActiveTokens int `json:"active_tokens"`
-	}
-	dossiers := make(map[string]dossierView)
-	if s.svc.Dossiers() != nil {
-		for seatID, st := range filteredSeats {
-			if z == zone.Open && st.Zone != zone.Open {
-				continue
-			}
-			if dos, dErr := s.svc.Dossiers().LoadDossier(r.Context(), seatID, st.Zone); dErr == nil && dos != nil {
-				rb := dos.Recall("")
-				dossiers[seatID] = dossierView{RoleDossier: dos, ActiveTokens: rb.TokensUsed}
-			}
-		}
-	}
-
-	activeRuns := s.svc.ListActiveRuns(z)
-	allInquiries, _ := s.svc.SeatInquiriesForRuns(r.Context(), z, activeRuns)
-	preferred := make(map[string]string, len(filteredSeats))
-	filteredInquiries := make(map[string][]app.SeatInquiry, len(filteredSeats))
-	prefSess := userDockSessionID(r, wc.current.ID)
-	caseAccess := make(map[string]bool)
-	for id := range filteredSeats {
-		preferred[id] = workspace.SeatSessionID(wc.current.ID, id)
-		var visible []app.SeatInquiry
-		for _, inq := range allInquiries[id] {
-			if inq.WorkspaceID != wc.current.ID {
-				continue
-			}
-			if cid := strings.TrimSpace(inq.CaseID); cid != "" {
-				allowed, checked := caseAccess[cid]
-				if !checked {
-					c, lErr := s.svc.LoadCase(r.Context(), cid)
-					allowed = lErr == nil && c != nil && c.WorkspaceID == wc.current.ID && zone.CanFlowDirect(c.Zone, z)
-					caseAccess[cid] = allowed
-				}
-				if !allowed {
-					continue
-				}
-			}
-			if inq.CaseID == "" && !workspaceRunVisible(wc.current.ID, prefSess, inq.WorkspaceID, inq.SessionID, id, "") {
-				continue
-			}
-			visible = append(visible, inq)
-		}
-		if len(visible) > 0 {
-			filteredInquiries[id] = visible
-		}
-	}
-	type externalActiveRun struct {
-		RunID          string `json:"run_id"`
-		WorkspaceID    string `json:"workspace_id,omitempty"`
-		CaseID         string `json:"case_id"`
-		SeatID         string `json:"seat_id"`
-		Mode           string `json:"mode"`
-		RequestSummary string `json:"request_summary,omitempty"`
-	}
-	var visibleRuns []app.ActiveRunInfo
-	var otherWorkspaceRuns []externalActiveRun
-	for _, run := range activeRuns {
-		if _, ok := filteredSeats[run.SeatID]; ok && workspaceRunVisible(wc.current.ID, prefSess, run.WorkspaceID, run.SessionID, run.SeatID, run.CaseID) {
-			visibleRuns = append(visibleRuns, run)
-			continue
-		}
-		if run.CaseID != "" && run.WorkspaceID != wc.current.ID && (run.Mode == "peer" || run.TaskID == "uphill_consult") {
-			canSeeOther := wc.nodeAdmin || (run.WorkspaceID != "" && wc.session != nil && validWorkspaceRole(wc.session.grant.WorkspaceRoles[run.WorkspaceID]))
-			if canSeeOther {
-				otherWorkspaceRuns = append(otherWorkspaceRuns, externalActiveRun{
-					RunID:          run.RunID,
-					WorkspaceID:    run.WorkspaceID,
-					CaseID:         run.CaseID,
-					SeatID:         run.SeatID,
-					Mode:           run.Mode,
-					RequestSummary: run.RequestSummary,
-				})
-			}
-		}
-	}
-
-	rawSessions, rawSessionMeta := s.svc.BuildSeatSessionsAndMeta(r.Context(), z, filteredSeats, filteredInquiries, visibleRuns, nil, nil)
-	seatSessions := make(map[string][]string, len(filteredSeats))
-	seatSessionMeta := make(map[string][]app.SeatSessionSummary, len(filteredSeats))
-	for seatID := range filteredSeats {
-		var kept []string
-		for _, sid := range rawSessions[seatID] {
-			if s.workspaceSessionAccessible(r, wc.current.ID, seatID, sid) {
-				kept = append(kept, sid)
-			}
-		}
-		if len(kept) > 0 {
-			seatSessions[seatID] = kept
-		}
-		if metaList := rawSessionMeta[seatID]; len(metaList) > 0 {
-			var keptMeta []app.SeatSessionSummary
-			for _, m := range metaList {
-				if s.workspaceSessionAccessible(r, wc.current.ID, seatID, m.SessionID) {
-					keptMeta = append(keptMeta, m)
-				}
-			}
-			if len(keptMeta) > 0 {
-				seatSessionMeta[seatID] = keptMeta
-			}
-		}
-	}
-
-	r.Header.Set("X-Nerv-Workspace", wc.current.ID)
-	writeETagJSON(w, r, map[string]any{
-		"zone":                        z,
-		"workspace_id":                wc.current.ID,
-		"workspace_role":              wc.current.Role,
-		"node_admin":                  wc.nodeAdmin,
-		"can_manage_workspace_seats":  wc.isAdmin() && wc.isSecure(),
-		"can_operate_workspace_seats": wc.canOperate() && wc.isSecure(),
-		"deployment_tier":             s.svc.DeploymentTier(),
-		"templates":                   archetype.All(),
-		"template_routes":             s.svc.TemplateRoutes(z),
-		"native_routes":               s.svc.NativeTemplateRoutes(z),
-		"runtime_providers":           delegate.DiscoverRuntimeProviders(r.Context()),
-		"endpoints":                   s.svc.ConfiguredEndpointNames(z),
-		"endpoint_profiles":           s.svc.VisibleEndpointProfiles(z),
-		"repos":                       ws.Repositories,
-		"seats":                       filteredSeats,
-		"seat_sessions":               seatSessions,
-		"seat_session_meta":           seatSessionMeta,
-		"preferred_sessions":          preferred,
-		"private_session":             prefSess,
-		"seat_runtime_states":         s.seatRuntimeStatesForRequest(r, z, filteredSeats, visibleRuns),
-		"active_runs":                 visibleRuns,
-		"other_workspace_runs":        otherWorkspaceRuns,
-		"dossiers":                    dossiers,
-		"inquiries":                   filteredInquiries,
-		"routines":                    s.svc.ListCompanionRoutines(z, wc.current.ID, ""),
-	})
+	s.serveScopedSeats(w, r, wc.zone, &ws, &wc)
 }
 
 func (s *Server) serveWorkspaceSeatActions(w http.ResponseWriter, r *http.Request, wc workspaceRequestContext) bool {
@@ -200,17 +43,8 @@ func (s *Server) serveWorkspaceSeatActions(w http.ResponseWriter, r *http.Reques
 		return true
 
 	case "GET /api/seats/{seatID}/sessions":
-		seatID, ok := parseSeatPathSegment(r.URL.EscapedPath(), 0)
+		seatID, _, ok := s.requireWorkspaceSeat(w, r, wc)
 		if !ok {
-			writeJSONError(w, http.StatusBadRequest, "seatID is required")
-			return true
-		}
-		ws, ok := s.requireWorkspace(w, wc.current.ID, "workspace not found")
-		if !ok {
-			return true
-		}
-		if !slices.Contains(ws.Seats, seatID) {
-			writeJSONError(w, http.StatusNotFound, "agent outside workspace")
 			return true
 		}
 		q := strings.TrimSpace(r.URL.Query().Get("q"))
@@ -280,17 +114,7 @@ func (s *Server) serveWorkspaceSeatActions(w http.ResponseWriter, r *http.Reques
 			writeJSONError(w, http.StatusForbidden, "workspace operator or admin in secure zone required")
 			return true
 		}
-		seatID, ok := parseSeatPathSegment(r.URL.EscapedPath(), 0)
-		if !ok {
-			writeJSONError(w, http.StatusBadRequest, "missing seatID")
-			return true
-		}
-		ws, ok := s.requireWorkspace(w, wc.current.ID, "workspace not found")
-		if !ok {
-			return true
-		}
-		if !slices.Contains(ws.Seats, seatID) {
-			writeJSONError(w, http.StatusNotFound, "agent outside workspace")
+		if _, _, ok := s.requireWorkspaceSeat(w, r, wc); !ok {
 			return true
 		}
 		s.mux.ServeHTTP(w, r)
@@ -301,17 +125,8 @@ func (s *Server) serveWorkspaceSeatActions(w http.ResponseWriter, r *http.Reques
 			writeJSONError(w, http.StatusForbidden, "workspace operator or admin in secure zone required")
 			return true
 		}
-		seatID, ok := parseSeatPathSegment(r.URL.EscapedPath(), 0)
+		seatID, ws, ok := s.requireWorkspaceSeat(w, r, wc)
 		if !ok {
-			writeJSONError(w, http.StatusBadRequest, "missing seatID")
-			return true
-		}
-		ws, ok := s.requireWorkspace(w, wc.current.ID, "workspace not found")
-		if !ok {
-			return true
-		}
-		if !slices.Contains(ws.Seats, seatID) {
-			writeJSONError(w, http.StatusNotFound, "agent outside workspace")
 			return true
 		}
 		if s.isSeatSharedAcrossWorkspaces(ws.ID, seatID) {
@@ -326,17 +141,8 @@ func (s *Server) serveWorkspaceSeatActions(w http.ResponseWriter, r *http.Reques
 			writeJSONError(w, http.StatusForbidden, "workspace administrator in secure zone required")
 			return true
 		}
-		seatID, ok := parseSeatPathSegment(r.URL.EscapedPath(), 0)
+		seatID, ws, ok := s.requireWorkspaceSeat(w, r, wc)
 		if !ok {
-			writeJSONError(w, http.StatusBadRequest, "missing seatID")
-			return true
-		}
-		ws, ok := s.requireWorkspace(w, wc.current.ID, "workspace not found")
-		if !ok {
-			return true
-		}
-		if !slices.Contains(ws.Seats, seatID) {
-			writeJSONError(w, http.StatusNotFound, "agent outside workspace")
 			return true
 		}
 		if s.isSeatSharedAcrossWorkspaces(ws.ID, seatID) {

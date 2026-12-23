@@ -7,9 +7,12 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/sayaya1090/nerv/internal/adapter/delegate"
+	"github.com/sayaya1090/nerv/internal/adapter/nodecatalog"
 	"github.com/sayaya1090/nerv/internal/app"
 	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
+	"github.com/sayaya1090/nerv/internal/core/dossier"
 	"github.com/sayaya1090/nerv/internal/core/ledger"
 	"github.com/sayaya1090/nerv/internal/core/pact"
 	"github.com/sayaya1090/nerv/internal/core/telemetry"
@@ -203,5 +206,347 @@ func (s *Server) serveScopedAgents(w http.ResponseWriter, r *http.Request, z zon
 	} else {
 		resp["scheduler"] = s.svc.SchedulerStatus(z)
 	}
+	writeETagJSON(w, r, resp)
+}
+
+// countScopedMenuBadges computes active case and deployable release badge counts
+// for either the node-global scope (wsID == "") or a single workspace.
+func (s *Server) countScopedMenuBadges(ctx context.Context, z zone.Zone, wsID string) (visibleCases int, activeReleases int) {
+	wsFilter := strings.TrimSpace(wsID)
+	if caseIDs, err := s.store.ListCases(ctx); err == nil {
+		for _, cid := range caseIDs {
+			c, lErr := s.svc.LoadCase(ctx, cid)
+			if lErr != nil || c == nil || c.IsDismissedProposal() {
+				continue
+			}
+			if wsFilter != "" && c.WorkspaceID != wsFilter {
+				continue
+			}
+			if (z == zone.Secure || c.Zone == zone.Open) && !s.svc.GetCaseArchive(c.ID, z, c.Zone).Archived {
+				visibleCases++
+			}
+		}
+	}
+	if rels, err := s.svc.ListReleases(ctx, z); err == nil {
+		for _, rel := range rels {
+			if wsFilter != "" && rel.WorkspaceID != wsFilter {
+				continue
+			}
+			if (z == zone.Secure || rel.Zone == zone.Open) && rel.State.CanDeploy() && !s.svc.GetReleaseArchive(rel.ReleaseID, z, rel.Zone).Archived {
+				activeReleases++
+			}
+		}
+	}
+	return visibleCases, activeReleases
+}
+
+// serveScopedMenus unifies node-level (`wc == nil`) and workspace-scoped (`wc != nil`)
+// `GET /api/menus` responses on a single badge-counting and ETag response pipeline.
+func (s *Server) serveScopedMenus(w http.ResponseWriter, r *http.Request, z zone.Zone, wc *workspaceRequestContext) {
+	wsID := ""
+	if wc != nil {
+		wsID = wc.current.ID
+	}
+	visibleCases, activeReleases := s.countScopedMenuBadges(r.Context(), z, wsID)
+
+	var menus []MenuEntry
+	if wc != nil {
+		inboxBadge := len(s.managedHandoffsForWorkspace(r, z, wsID))
+		if cards, err := s.reviewInbox(r.Context()); err == nil {
+			for _, card := range cards {
+				if _, ok, err := s.canViewWorkspaceDecisionCard(r, *wc, card); err == nil && ok {
+					inboxBadge++
+				}
+			}
+		}
+		menus = []MenuEntry{
+			{ID: "inbox", Title: "결정 수신함", Path: "/inbox", Badge: inboxBadge},
+			{ID: "cases", Title: "케이스", Path: "/cases", Badge: visibleCases},
+			{ID: "releases", Title: "릴리즈 및 배포", Path: "/releases", Badge: activeReleases},
+			{ID: "seats", Title: "컴패니언", Path: "/companions"},
+			{ID: "agents", Title: "런타임 및 활동", Path: "/agents"},
+			{ID: "hub", Title: "산출물 저장소", Path: "/hub"},
+			{ID: "cost", Title: "비용 및 승인 품질", Path: "/cost"},
+		}
+		writeETagJSON(w, r, map[string]any{
+			"zone":            z,
+			"can_operate":     wc.canOperate(),
+			"node_admin":      wc.nodeAdmin,
+			"workspace":       wc.current,
+			"workspaces":      wc.choices,
+			"can_switch_zone": s.authenticate(r) != privOpenOnly,
+			"onboarding":      s.buildOnboardingStatus(r.Context(), z, wsID),
+			"menus":           menus,
+		})
+		return
+	}
+
+	remoteCount := len(s.managedHandoffs(r, z))
+	if z == zone.Secure && s.authenticate(r) == privSecureManager {
+		inbox, _ := s.reviewInbox(r.Context())
+		menus = append(menus, MenuEntry{ID: "inbox", Title: "결정 수신함", Path: "/inbox", Badge: len(inbox) + remoteCount})
+	} else if s.canManageHandoffs(r, z) {
+		menus = append(menus, MenuEntry{ID: "inbox", Title: "결정 수신함", Path: "/inbox", Badge: remoteCount})
+	}
+	menus = append(menus,
+		MenuEntry{ID: "cases", Title: "케이스", Path: "/cases", Badge: visibleCases},
+		MenuEntry{ID: "releases", Title: "릴리즈 및 배포", Path: "/releases", Badge: activeReleases},
+		MenuEntry{ID: "hub", Title: "산출물 저장소", Path: "/hub"},
+		MenuEntry{ID: "seats", Title: "컴패니언", Path: "/companions"},
+		MenuEntry{ID: "agents", Title: "런타임 상태", Path: "/agents"},
+		MenuEntry{ID: "cost", Title: "비용 및 승인 품질", Path: "/cost"},
+	)
+	writeETagJSON(w, r, map[string]any{
+		"zone":            z,
+		"can_switch_zone": s.authenticate(r) != privOpenOnly,
+		"can_operate":     canOperate(r) || s.authenticate(r) == privSecureManager,
+		"user_management": s.authenticate(r) == privSecureManager,
+		"node_admin":      s.authenticate(r) == privSecureManager,
+		"workspaces":      s.svc.Workspaces(),
+		"external_login":  s.users.externalIssuer() != "",
+		"can_manage":      s.authenticate(r) == privSecureManager,
+		"onboarding":      s.buildOnboardingStatus(r.Context(), z, ""),
+		"menus":           menus,
+	})
+}
+
+type seatDossierView struct {
+	*dossier.RoleDossier
+	ActiveTokens int `json:"active_tokens"`
+}
+
+func filterScopedSeats(allSeats map[string]archetype.Seat, z zone.Zone, roles archetype.TeamRoles, allowedSeatIDs []string) map[string]archetype.Seat {
+	out := make(map[string]archetype.Seat, len(allSeats))
+	for id, st := range allSeats {
+		if z == zone.Open && st.Zone != zone.Open {
+			continue
+		}
+		if allowedSeatIDs != nil && !slices.Contains(allowedSeatIDs, id) {
+			continue
+		}
+		if strings.TrimSpace(st.Responsibility) == "" {
+			if ds := roles.Duties(id); len(ds) > 0 {
+				st.Responsibility = strings.Join(ds, ", ")
+			}
+		}
+		out[id] = st
+	}
+	return out
+}
+
+func (s *Server) loadScopedSeatDossiers(ctx context.Context, z zone.Zone, seats map[string]archetype.Seat) map[string]seatDossierView {
+	dossiers := make(map[string]seatDossierView)
+	if s.svc.Dossiers() == nil {
+		return dossiers
+	}
+	for seatID, st := range seats {
+		if z == zone.Open && st.Zone != zone.Open {
+			continue
+		}
+		if dos, dErr := s.svc.Dossiers().LoadDossier(ctx, seatID, st.Zone); dErr == nil && dos != nil {
+			rb := dos.Recall("")
+			dossiers[seatID] = seatDossierView{RoleDossier: dos, ActiveTokens: rb.TokensUsed}
+		}
+	}
+	return dossiers
+}
+
+// requireWorkspaceSeat extracts the path seatID and verifies that it belongs to wc.current.
+func (s *Server) requireWorkspaceSeat(w http.ResponseWriter, r *http.Request, wc workspaceRequestContext) (string, workspace.Workspace, bool) {
+	seatID, ok := parseSeatPathSegment(r.URL.EscapedPath(), 0)
+	if !ok {
+		writeJSONError(w, http.StatusBadRequest, "seatID is required")
+		return "", workspace.Workspace{}, false
+	}
+	ws, ok := s.requireWorkspace(w, wc.current.ID, "workspace not found")
+	if !ok {
+		return "", workspace.Workspace{}, false
+	}
+	if !slices.Contains(ws.Seats, seatID) {
+		writeJSONError(w, http.StatusNotFound, "agent outside workspace")
+		return "", workspace.Workspace{}, false
+	}
+	return seatID, ws, true
+}
+
+// serveScopedSeats unifies node-level (`ws == nil`) and workspace-scoped (`ws != nil`)
+// `GET /api/seats` responses on a single dossier/session/runtime/ETag pipeline.
+func (s *Server) serveScopedSeats(w http.ResponseWriter, r *http.Request, z zone.Zone, ws *workspace.Workspace, wc *workspaceRequestContext) {
+	allSeats, err := s.svc.ListSeats(r.Context(), z)
+	if err != nil {
+		msg := err.Error()
+		if ws != nil {
+			msg = "cannot read workspace seats"
+		}
+		writeJSONError(w, http.StatusInternalServerError, msg)
+		return
+	}
+	roles, rolesErr := s.svc.TeamRoles(z)
+	if rolesErr != nil && ws == nil {
+		writeJSONError(w, http.StatusInternalServerError, rolesErr.Error())
+		return
+	}
+
+	var allowedSeatIDs []string
+	if ws != nil {
+		allowedSeatIDs = ws.Seats
+		if allowedSeatIDs == nil {
+			allowedSeatIDs = []string{}
+		}
+	}
+	seats := filterScopedSeats(allSeats, z, roles, allowedSeatIDs)
+	dossiers := s.loadScopedSeatDossiers(r.Context(), z, seats)
+	activeRuns := s.svc.ListActiveRuns(z)
+	allInquiries, _ := s.svc.SeatInquiriesForRuns(r.Context(), z, activeRuns)
+	if allInquiries == nil {
+		allInquiries = make(map[string][]app.SeatInquiry)
+	}
+
+	resp := map[string]any{
+		"zone":              z,
+		"deployment_tier":   s.svc.DeploymentTier(),
+		"templates":         archetype.All(),
+		"template_routes":   s.svc.TemplateRoutes(z),
+		"native_routes":     s.svc.NativeTemplateRoutes(z),
+		"runtime_providers": delegate.DiscoverRuntimeProviders(r.Context()),
+		"endpoints":         s.svc.ConfiguredEndpointNames(z),
+		"endpoint_profiles": s.svc.VisibleEndpointProfiles(z),
+		"seats":             seats,
+		"dossiers":          dossiers,
+	}
+
+	if ws == nil || wc == nil {
+		seatSessions, seatSessionMeta := s.svc.BuildSeatSessionsAndMeta(r.Context(), z, seats, allInquiries, activeRuns, nil, nil)
+		var remote []nodecatalog.Node
+		var localNode string
+		var configuredPeers []nodecatalog.Peer
+		if s.nodeCatalog != nil {
+			localNode = s.nodeCatalog.LocalID()
+			remote = s.nodeCatalog.Nodes(z)
+			if s.authenticate(r) == privSecureManager {
+				configuredPeers = s.nodeCatalog.ListPeers()
+			}
+		}
+		resp["remote_nodes"] = remote
+		resp["configured_peers"] = configuredPeers
+		resp["local_node"] = localNode
+		resp["team_roles"] = roles
+		resp["judges"] = s.configuredJudges(z)
+		resp["repos"] = s.svc.ConfiguredRepoIDs(z)
+		resp["seat_sessions"] = seatSessions
+		resp["seat_session_meta"] = seatSessionMeta
+		resp["preferred_sessions"] = s.svc.PreferredSessions(z, seatSessionMeta)
+		resp["resident_sessions"] = s.svc.ResidentSessions(z)
+		resp["seat_runtime_states"] = s.svc.SeatRuntimeStates(z, activeRuns)
+		resp["active_runs"] = activeRuns
+		resp["inquiries"] = allInquiries
+		resp["routines"] = s.svc.ListCompanionRoutines(z, "", "")
+		writeETagJSON(w, r, resp)
+		return
+	}
+
+	preferred := make(map[string]string, len(seats))
+	filteredInquiries := make(map[string][]app.SeatInquiry, len(seats))
+	prefSess := userDockSessionID(r, wc.current.ID)
+	caseAccess := make(map[string]bool)
+	for id := range seats {
+		preferred[id] = workspace.SeatSessionID(wc.current.ID, id)
+		var visible []app.SeatInquiry
+		for _, inq := range allInquiries[id] {
+			if inq.WorkspaceID != wc.current.ID {
+				continue
+			}
+			if cid := strings.TrimSpace(inq.CaseID); cid != "" {
+				allowed, checked := caseAccess[cid]
+				if !checked {
+					c, lErr := s.svc.LoadCase(r.Context(), cid)
+					allowed = lErr == nil && c != nil && c.WorkspaceID == wc.current.ID && zone.CanFlowDirect(c.Zone, z)
+					caseAccess[cid] = allowed
+				}
+				if !allowed {
+					continue
+				}
+			}
+			if inq.CaseID == "" && !workspaceRunVisible(wc.current.ID, prefSess, inq.WorkspaceID, inq.SessionID, id, "") {
+				continue
+			}
+			visible = append(visible, inq)
+		}
+		if len(visible) > 0 {
+			filteredInquiries[id] = visible
+		}
+	}
+	type externalActiveRun struct {
+		RunID          string `json:"run_id"`
+		WorkspaceID    string `json:"workspace_id,omitempty"`
+		CaseID         string `json:"case_id"`
+		SeatID         string `json:"seat_id"`
+		Mode           string `json:"mode"`
+		RequestSummary string `json:"request_summary,omitempty"`
+	}
+	var visibleRuns []app.ActiveRunInfo
+	var otherWorkspaceRuns []externalActiveRun
+	for _, run := range activeRuns {
+		if _, ok := seats[run.SeatID]; ok && workspaceRunVisible(wc.current.ID, prefSess, run.WorkspaceID, run.SessionID, run.SeatID, run.CaseID) {
+			visibleRuns = append(visibleRuns, run)
+			continue
+		}
+		if run.CaseID != "" && run.WorkspaceID != wc.current.ID && (run.Mode == "peer" || run.TaskID == "uphill_consult") {
+			canSeeOther := wc.nodeAdmin || (run.WorkspaceID != "" && wc.session != nil && validWorkspaceRole(wc.session.grant.WorkspaceRoles[run.WorkspaceID]))
+			if canSeeOther {
+				otherWorkspaceRuns = append(otherWorkspaceRuns, externalActiveRun{
+					RunID:          run.RunID,
+					WorkspaceID:    run.WorkspaceID,
+					CaseID:         run.CaseID,
+					SeatID:         run.SeatID,
+					Mode:           run.Mode,
+					RequestSummary: run.RequestSummary,
+				})
+			}
+		}
+	}
+
+	rawSessions, rawSessionMeta := s.svc.BuildSeatSessionsAndMeta(r.Context(), z, seats, filteredInquiries, visibleRuns, nil, nil)
+	seatSessions := make(map[string][]string, len(seats))
+	seatSessionMeta := make(map[string][]app.SeatSessionSummary, len(seats))
+	for seatID := range seats {
+		var kept []string
+		for _, sid := range rawSessions[seatID] {
+			if s.workspaceSessionAccessible(r, wc.current.ID, seatID, sid) {
+				kept = append(kept, sid)
+			}
+		}
+		if len(kept) > 0 {
+			seatSessions[seatID] = kept
+		}
+		if metaList := rawSessionMeta[seatID]; len(metaList) > 0 {
+			var keptMeta []app.SeatSessionSummary
+			for _, m := range metaList {
+				if s.workspaceSessionAccessible(r, wc.current.ID, seatID, m.SessionID) {
+					keptMeta = append(keptMeta, m)
+				}
+			}
+			if len(keptMeta) > 0 {
+				seatSessionMeta[seatID] = keptMeta
+			}
+		}
+	}
+
+	r.Header.Set("X-Nerv-Workspace", wc.current.ID)
+	resp["workspace_id"] = wc.current.ID
+	resp["workspace_role"] = wc.current.Role
+	resp["node_admin"] = wc.nodeAdmin
+	resp["can_manage_workspace_seats"] = wc.isAdmin() && wc.isSecure()
+	resp["can_operate_workspace_seats"] = wc.canOperate() && wc.isSecure()
+	resp["repos"] = ws.Repositories
+	resp["seat_sessions"] = seatSessions
+	resp["seat_session_meta"] = seatSessionMeta
+	resp["preferred_sessions"] = preferred
+	resp["private_session"] = prefSess
+	resp["seat_runtime_states"] = s.seatRuntimeStatesForRequest(r, z, seats, visibleRuns)
+	resp["active_runs"] = visibleRuns
+	resp["other_workspace_runs"] = otherWorkspaceRuns
+	resp["inquiries"] = filteredInquiries
+	resp["routines"] = s.svc.ListCompanionRoutines(z, wc.current.ID, "")
 	writeETagJSON(w, r, resp)
 }

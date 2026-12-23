@@ -9,13 +9,10 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/sayaya1090/nerv/internal/adapter/delegate"
-	"github.com/sayaya1090/nerv/internal/adapter/nodecatalog"
 	"github.com/sayaya1090/nerv/internal/app"
 	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
-	"github.com/sayaya1090/nerv/internal/core/dossier"
 	"github.com/sayaya1090/nerv/internal/core/ledger"
 	"github.com/sayaya1090/nerv/internal/core/pact"
 	"github.com/sayaya1090/nerv/internal/core/telemetry"
@@ -51,81 +48,7 @@ func (s *Server) handleSeats(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	seats, err := s.svc.ListSeats(r.Context(), z)
-	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	type dossierView struct {
-		*dossier.RoleDossier
-		ActiveTokens int `json:"active_tokens"`
-	}
-	dossiers := make(map[string]dossierView)
-	if s.svc.Dossiers() != nil {
-		for seatID, st := range seats {
-			if z == zone.Open && st.Zone != zone.Open {
-				continue
-			}
-			if dos, dErr := s.svc.Dossiers().LoadDossier(r.Context(), seatID, st.Zone); dErr == nil && dos != nil {
-				rb := dos.Recall("")
-				dossiers[seatID] = dossierView{RoleDossier: dos, ActiveTokens: rb.TokensUsed}
-			}
-		}
-	}
-	activeRuns := s.svc.ListActiveRuns(z)
-	inquiries, _ := s.svc.SeatInquiriesForRuns(r.Context(), z, activeRuns)
-	if inquiries == nil {
-		inquiries = make(map[string][]app.SeatInquiry)
-	}
-	roles, err := s.svc.TeamRoles(z)
-	if err != nil {
-		writeJSONError(w, 500, err.Error())
-		return
-	}
-	for id, st := range seats {
-		if strings.TrimSpace(st.Responsibility) == "" {
-			if ds := roles.Duties(id); len(ds) > 0 {
-				st.Responsibility = strings.Join(ds, ", ")
-				seats[id] = st
-			}
-		}
-	}
-	seatSessions, seatSessionMeta := s.svc.BuildSeatSessionsAndMeta(r.Context(), z, seats, inquiries, activeRuns, nil, nil)
-	var remote []nodecatalog.Node
-	var localNode string
-	var configuredPeers []nodecatalog.Peer
-	if s.nodeCatalog != nil {
-		localNode = s.nodeCatalog.LocalID()
-		remote = s.nodeCatalog.Nodes(z)
-		if s.authenticate(r) == privSecureManager {
-			configuredPeers = s.nodeCatalog.ListPeers()
-		}
-	}
-	writeETagJSON(w, r, map[string]any{
-		"zone":              z,
-		"remote_nodes":      remote,
-		"configured_peers":  configuredPeers,
-		"local_node":        localNode,
-		"deployment_tier":   s.svc.DeploymentTier(),
-		"templates":         archetype.All(),
-		"template_routes":   s.svc.TemplateRoutes(z),
-		"native_routes":     s.svc.NativeTemplateRoutes(z),
-		"runtime_providers": delegate.DiscoverRuntimeProviders(r.Context()),
-		"endpoints":         s.svc.ConfiguredEndpointNames(z),
-		"endpoint_profiles": s.svc.VisibleEndpointProfiles(z),
-		"team_roles":        roles, "judges": s.configuredJudges(z),
-		"repos":               s.svc.ConfiguredRepoIDs(z),
-		"seats":               seats,
-		"seat_sessions":       seatSessions,
-		"seat_session_meta":   seatSessionMeta,
-		"preferred_sessions":  s.svc.PreferredSessions(z, seatSessionMeta),
-		"resident_sessions":   s.svc.ResidentSessions(z),
-		"seat_runtime_states": s.svc.SeatRuntimeStates(z, activeRuns),
-		"active_runs":         activeRuns,
-		"dossiers":            dossiers,
-		"inquiries":           inquiries,
-		"routines":            s.svc.ListCompanionRoutines(z, "", ""),
-	})
+	s.serveScopedSeats(w, r, z, nil, nil)
 }
 
 func (s *Server) handleSearchSeatSessions(w http.ResponseWriter, r *http.Request) {
