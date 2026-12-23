@@ -508,7 +508,7 @@ details[open] > .doc-reader-summary,
   }
 }
 
-/* Release Tabs & Project Management UX */
+/* Release Tabs & Project Management UX (MD3 md-tabs) */
 .rel-tabs-bar {
   grid-column: 1 / -1;
   width: 100%;
@@ -516,50 +516,19 @@ details[open] > .doc-reader-summary,
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: flex-start;
-  gap: 8px;
+  justify-content: space-between;
+  gap: 12px;
   margin-bottom: 4px;
 }
 .rel-tabs {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  max-width: 100%;
-  box-sizing: border-box;
-  padding: 4px;
-  background: var(--md-sys-color-surface-container);
-  border: 1px solid var(--md-sys-color-outline-variant);
-  border-radius: var(--md-sys-shape-corner-medium);
-}
-.rel-tab {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 16px;
-  border: none;
-  border-radius: var(--md-sys-shape-corner-small);
-  background: transparent;
-  color: var(--md-sys-color-on-surface-variant);
-  font: inherit;
-  font-size: 0.9rem;
-  font-weight: 600;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: background 140ms ease, color 140ms ease;
-}
-.rel-tab:hover {
-  background: var(--md-sys-color-surface-container-high);
-  color: var(--md-sys-color-on-surface);
-}
-.rel-tab.is-active {
-  background: color-mix(in srgb, var(--nerv-orange) 16%, var(--md-sys-color-surface-container-highest));
-  color: var(--nerv-orange);
+  flex: 1 1 auto;
+  min-width: 0;
 }
 .rel-tab-count {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  margin-left: 6px;
   min-width: 22px;
   height: 20px;
   padding: 0 6px;

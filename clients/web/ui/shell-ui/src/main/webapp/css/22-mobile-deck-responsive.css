@@ -630,9 +630,11 @@ details.agent-response-expand[open] {
   flex-wrap: wrap;
   gap: 8px;
 }
-.case-detail-tabs {
+.case-detail-tabs,
+.companion-subtabs,
+.rel-tabs,
+.settings-category-tabs {
   display: block;
-  margin: 4px 0 16px;
   --md-primary-tab-container-color: transparent;
   --md-primary-tab-container-height: 44px;
   --md-primary-tab-active-indicator-color: var(--md-sys-color-primary);
@@ -640,11 +642,20 @@ details.agent-response-expand[open] {
   --md-primary-tab-active-label-text-color: var(--md-sys-color-primary);
   --md-primary-tab-active-hover-label-text-color: var(--md-sys-color-primary);
   --md-primary-tab-active-focus-label-text-color: var(--md-sys-color-primary);
+  --md-primary-tab-active-icon-color: var(--md-sys-color-primary);
+  --md-primary-tab-active-hover-icon-color: var(--md-sys-color-primary);
+  --md-primary-tab-active-focus-icon-color: var(--md-sys-color-primary);
   --md-primary-tab-label-text-color: var(--md-sys-color-on-surface-variant);
   --md-primary-tab-hover-label-text-color: var(--md-sys-color-on-surface);
+  --md-primary-tab-icon-color: var(--md-sys-color-on-surface-variant);
+  --md-primary-tab-hover-icon-color: var(--md-sys-color-on-surface);
+  --md-primary-tab-icon-size: 16px;
   --md-primary-tab-label-text-font: var(--nerv-font-sans);
   --md-primary-tab-label-text-size: var(--md-sys-typescale-title-small-size);
   --md-divider-color: var(--md-sys-color-outline-variant);
+}
+.case-detail-tabs {
+  margin: 4px 0 16px;
 }
 .case-detail-section[hidden],
 .flow-panel[hidden],

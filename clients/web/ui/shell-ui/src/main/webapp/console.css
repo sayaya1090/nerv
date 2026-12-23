@@ -1758,63 +1758,16 @@ blockquote {
 .meter-wrap { margin: 8px 0 12px; }
 
 
-/* CASE-NERV-427 / CASE-NERV-464: Unified Companion Sub-Tabs */
+/* CASE-NERV-427 / CASE-NERV-464 / CASE-NERV-507: Unified Companion Sub-Tabs (MD3 md-tabs) */
 .companion-subtabs {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem;
+  display: block;
   margin: 0 0 1rem;
-  padding: 0.35rem;
-  border-radius: 12px;
-  border: 1px solid var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.12));
-  background: var(--md-sys-color-surface-container-low, rgba(255, 255, 255, 0.03));
 }
 .companion-subtabs[hidden] {
   display: none !important;
 }
-.companion-subtab {
-  appearance: none;
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--md-sys-color-on-surface-variant);
-  padding: 0.45rem 0.9rem;
-  border-radius: 9px;
-  font: inherit;
-  font-size: 0.875rem;
-  font-weight: 600;
-  cursor: pointer;
-  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
-}
-.companion-subtab:hover {
-  background: var(--md-sys-color-surface-container-high, rgba(255, 255, 255, 0.06));
-  color: var(--md-sys-color-on-surface);
-}
-.companion-subtab.is-active {
-  background: var(--md-sys-color-secondary-container, rgba(103, 80, 164, 0.22));
-  color: var(--md-sys-color-on-secondary-container, var(--md-sys-color-on-surface));
-  border-color: color-mix(in srgb, var(--md-sys-color-primary, #6750a4) 36%, transparent);
-}
 
-/* CASE-NERV-477: Sliding Tab Indicator, View Transition Fallback, Shimmer Skeleton, Metric Pop */
-#companion-subtabs,
-.rel-tabs-bar,
-.settings-category-tabs {
-  position: relative;
-}
-.nerv-tab-indicator {
-  position: absolute;
-  left: 0;
-  bottom: 2px;
-  height: 2.5px;
-  border-radius: 999px;
-  background: var(--md-sys-color-primary);
-  pointer-events: none;
-  opacity: 0;
-  width: var(--tab-ind-w, 0px);
-  transform: translate3d(var(--tab-ind-x, 0px), 0, 0);
-  transition: transform 220ms cubic-bezier(0.2, 0, 0, 1), width 220ms cubic-bezier(0.2, 0, 0, 1), opacity 160ms ease;
-}
+/* CASE-NERV-477: View Transition Fallback, Shimmer Skeleton, Metric Pop */
 
 @keyframes nerv-view-enter {
   from {
@@ -1930,9 +1883,6 @@ blockquote {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .nerv-tab-indicator {
-    transition: none;
-  }
   .nerv-view-enter {
     animation: none;
   }
@@ -6953,9 +6903,11 @@ details.agent-response-expand[open] {
   flex-wrap: wrap;
   gap: 8px;
 }
-.case-detail-tabs {
+.case-detail-tabs,
+.companion-subtabs,
+.rel-tabs,
+.settings-category-tabs {
   display: block;
-  margin: 4px 0 16px;
   --md-primary-tab-container-color: transparent;
   --md-primary-tab-container-height: 44px;
   --md-primary-tab-active-indicator-color: var(--md-sys-color-primary);
@@ -6963,11 +6915,20 @@ details.agent-response-expand[open] {
   --md-primary-tab-active-label-text-color: var(--md-sys-color-primary);
   --md-primary-tab-active-hover-label-text-color: var(--md-sys-color-primary);
   --md-primary-tab-active-focus-label-text-color: var(--md-sys-color-primary);
+  --md-primary-tab-active-icon-color: var(--md-sys-color-primary);
+  --md-primary-tab-active-hover-icon-color: var(--md-sys-color-primary);
+  --md-primary-tab-active-focus-icon-color: var(--md-sys-color-primary);
   --md-primary-tab-label-text-color: var(--md-sys-color-on-surface-variant);
   --md-primary-tab-hover-label-text-color: var(--md-sys-color-on-surface);
+  --md-primary-tab-icon-color: var(--md-sys-color-on-surface-variant);
+  --md-primary-tab-hover-icon-color: var(--md-sys-color-on-surface);
+  --md-primary-tab-icon-size: 16px;
   --md-primary-tab-label-text-font: var(--nerv-font-sans);
   --md-primary-tab-label-text-size: var(--md-sys-typescale-title-small-size);
   --md-divider-color: var(--md-sys-color-outline-variant);
+}
+.case-detail-tabs {
+  margin: 4px 0 16px;
 }
 .case-detail-section[hidden],
 .flow-panel[hidden],
@@ -7925,14 +7886,8 @@ md-switch.scanline-switch {
   gap: 14px;
 }
 .settings-category-tabs {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 10px 14px;
-  border-radius: var(--md-sys-shape-corner-medium);
-  border: 1px solid var(--md-sys-color-outline-variant);
-  background: var(--md-sys-color-surface-container-low);
+  display: block;
+  width: 100%;
   margin-bottom: 12px;
 }
 .settings-editor-panel[data-tab-view="core"] > .settings-runtime-core ~ :not(.form-actions) {
@@ -9836,7 +9791,7 @@ details[open] > .doc-reader-summary,
   }
 }
 
-/* Release Tabs & Project Management UX */
+/* Release Tabs & Project Management UX (MD3 md-tabs) */
 .rel-tabs-bar {
   grid-column: 1 / -1;
   width: 100%;
@@ -9844,50 +9799,19 @@ details[open] > .doc-reader-summary,
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: flex-start;
-  gap: 8px;
+  justify-content: space-between;
+  gap: 12px;
   margin-bottom: 4px;
 }
 .rel-tabs {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  max-width: 100%;
-  box-sizing: border-box;
-  padding: 4px;
-  background: var(--md-sys-color-surface-container);
-  border: 1px solid var(--md-sys-color-outline-variant);
-  border-radius: var(--md-sys-shape-corner-medium);
-}
-.rel-tab {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 16px;
-  border: none;
-  border-radius: var(--md-sys-shape-corner-small);
-  background: transparent;
-  color: var(--md-sys-color-on-surface-variant);
-  font: inherit;
-  font-size: 0.9rem;
-  font-weight: 600;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: background 140ms ease, color 140ms ease;
-}
-.rel-tab:hover {
-  background: var(--md-sys-color-surface-container-high);
-  color: var(--md-sys-color-on-surface);
-}
-.rel-tab.is-active {
-  background: color-mix(in srgb, var(--nerv-orange) 16%, var(--md-sys-color-surface-container-highest));
-  color: var(--nerv-orange);
+  flex: 1 1 auto;
+  min-width: 0;
 }
 .rel-tab-count {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  margin-left: 6px;
   min-width: 22px;
   height: 20px;
   padding: 0 6px;

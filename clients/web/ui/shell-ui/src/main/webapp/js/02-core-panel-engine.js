@@ -270,57 +270,7 @@
     panelEntering = new Set();
     panelUpdated = new Set();
     panelMoved = new Set();
-    syncSlidingTabIndicators(document);
     observeMetricPops(document, shouldAnimateMetrics);
-  }
-
-  // CASE-NERV-477: Sliding active indicator for sub-tab bars, Shimmer skeleton loader,
-  // and metric counter update pop transitions (all respecting prefers-reduced-motion).
-  const SLIDING_TAB_BAR_SELECTOR = "#companion-subtabs, .rel-tabs-bar, .settings-category-tabs";
-  const SLIDING_TAB_ACTIVE_SELECTOR = ".is-active, .active, [aria-selected='true'], md-filter-chip[selected]";
-  function syncSlidingTabIndicators(rootEl = document) {
-    if (!rootEl || typeof rootEl.querySelectorAll !== "function") return;
-    const bars = rootEl.querySelectorAll(SLIDING_TAB_BAR_SELECTOR);
-    if (!bars || !bars.length) return;
-    const measure = () => {
-      for (const bar of bars) {
-        if (!bar || !bar.isConnected || bar.hidden) continue;
-        const active = bar.querySelector(SLIDING_TAB_ACTIVE_SELECTOR);
-        let ind = bar.querySelector(":scope > .nerv-tab-indicator");
-        if (!active) {
-          if (ind) ind.style.opacity = "0";
-          continue;
-        }
-        if (!ind) {
-          ind = document.createElement("span");
-          ind.className = "nerv-tab-indicator";
-          ind.setAttribute("aria-hidden", "true");
-          bar.appendChild(ind);
-        }
-        const barRect = bar.getBoundingClientRect();
-        const actRect = active.getBoundingClientRect();
-        if (actRect.width <= 0 || barRect.width <= 0) {
-          ind.style.opacity = "0";
-          continue;
-        }
-        const x = Math.round(actRect.left - barRect.left + (bar.scrollLeft || 0));
-        const w = Math.round(actRect.width);
-        bar.style.setProperty("--tab-ind-x", x + "px");
-        bar.style.setProperty("--tab-ind-w", w + "px");
-        ind.style.opacity = "1";
-      }
-    };
-    if (typeof requestAnimationFrame === "function") requestAnimationFrame(measure);
-    else measure();
-  }
-  if (typeof document !== "undefined" && document.addEventListener) {
-    document.addEventListener("click", evt => {
-      const bar = evt.target && evt.target.closest ? evt.target.closest(SLIDING_TAB_BAR_SELECTOR) : null;
-      if (bar) setTimeout(() => syncSlidingTabIndicators(document), 20);
-    }, true);
-  }
-  if (typeof window !== "undefined" && window.addEventListener) {
-    window.addEventListener("resize", () => syncSlidingTabIndicators(document), {passive: true});
   }
 
   // CASE-NERV-482 / CASE-NERV-502: Route Leave -> Screen-Aware Shimmer Skeleton Enter -> Content Stagger Enter & Error Recovery

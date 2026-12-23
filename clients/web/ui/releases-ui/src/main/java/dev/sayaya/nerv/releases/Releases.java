@@ -537,45 +537,50 @@ public class Releases implements EntryPoint {
     void renderTabBar(int releaseCount, int projectCount, boolean canPlan) {
         HTMLElement wrap = add(root(), "div", "");
         wrap.className = "rel-tabs-bar";
-        HTMLElement bar = add(wrap, "div", "");
+        HTMLElement bar = add(wrap, "md-tabs", "");
         bar.className = "rel-tabs";
-        bar.setAttribute("role", "tablist");
 
-        HTMLElement boardTab = add(bar, "button", "");
+        boolean isBoard = "board".equals(activeTab);
+        boolean isProjects = "projects".equals(activeTab);
+
+        HTMLElement boardTab = add(bar, "md-primary-tab", "");
         boardTab.id = "rel-tab-board";
-        boardTab.setAttribute("type", "button");
-        boardTab.setAttribute("role", "tab");
-        boardTab.setAttribute("aria-selected", "board".equals(activeTab) ? "true" : "false");
-        boardTab.className = "rel-tab" + ("board".equals(activeTab) ? " is-active" : "");
-        Icons.inline(boardTab, Icons.ROCKET_SOLID);
+        boardTab.setAttribute("inline-icon", "");
+        boardTab.setAttribute("data-rel-tab", "board");
+        boardTab.className = "rel-tab" + (isBoard ? " is-active" : "");
+        if (isBoard) boardTab.setAttribute("active", "");
+        Icons.slot(boardTab, "icon", Icons.ROCKET_SOLID);
         add(boardTab, "span", Labels.t("releases.tab.board", "릴리즈 보드"));
         if (releaseCount > 0) {
             HTMLElement cnt = add(boardTab, "span", String.valueOf(releaseCount));
             cnt.className = "rel-tab-count";
         }
-        boardTab.addEventListener("click", evt -> {
-            if (!"board".equals(activeTab)) {
-                Host.go("/releases");
-            }
-        });
 
-        HTMLElement projTab = add(bar, "button", "");
+        HTMLElement projTab = add(bar, "md-primary-tab", "");
         projTab.id = "rel-tab-projects";
-        projTab.setAttribute("type", "button");
-        projTab.setAttribute("role", "tab");
-        projTab.setAttribute("aria-selected", "projects".equals(activeTab) ? "true" : "false");
-        projTab.className = "rel-tab" + ("projects".equals(activeTab) ? " is-active" : "");
-        Icons.inline(projTab, Icons.FOLDER_OPEN);
+        projTab.setAttribute("inline-icon", "");
+        projTab.setAttribute("data-rel-tab", "projects");
+        projTab.className = "rel-tab" + (isProjects ? " is-active" : "");
+        if (isProjects) projTab.setAttribute("active", "");
+        Icons.slot(projTab, "icon", Icons.FOLDER_OPEN);
         add(projTab, "span", Labels.t("releases.tab.projects", "배포 스테이지"));
         HTMLElement pCnt = add(projTab, "span", String.valueOf(projectCount));
         pCnt.className = "rel-tab-count";
-        projTab.addEventListener("click", evt -> {
-            if (!"projects".equals(activeTab)) {
-                Host.go("/releases/stages");
+
+        jsinterop.base.Js.asPropertyMap(bar).set("activeTabIndex", isProjects ? 1 : 0);
+        bar.addEventListener("change", evt -> {
+            Object activeTabObj = jsinterop.base.Js.asPropertyMap(bar).get("activeTab");
+            if (activeTabObj instanceof elemental2.dom.Element) {
+                String key = ((elemental2.dom.Element) activeTabObj).getAttribute("data-rel-tab");
+                if ("board".equals(key) && !"board".equals(activeTab)) {
+                    Host.go("/releases");
+                } else if ("projects".equals(key) && !"projects".equals(activeTab)) {
+                    Host.go("/releases/stages");
+                }
             }
         });
 
-        if (canPlan && "board".equals(activeTab)) {
+        if (canPlan && isBoard) {
             HTMLElement newBtn = actionWithIcon(wrap, Labels.t("releases.s057", "새 릴리즈 계획"),
                     () -> Host.go("/releases/new"), true, Icons.PLUS, false);
             newBtn.id = "rel-new-btn";
