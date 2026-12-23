@@ -270,6 +270,69 @@
     panelUpdated = new Set();
     panelMoved = new Set();
   }
+
+  // CASE-NERV-482: Route Leave -> Shimmer Skeleton Enter -> Content Stagger Enter & Error Recovery
+  function renderRouteSkeleton(viewEl, menuId) {
+    if (!viewEl || typeof document === "undefined") return;
+    if (viewEl.querySelector && viewEl.querySelector(".nerv-skeleton-grid")) return;
+    const grid = document.createElement("div");
+    grid.className = "nerv-skeleton-grid nerv-skeleton-enter";
+    grid.setAttribute("data-skeleton-screen", String(menuId || ""));
+    grid.setAttribute("aria-busy", "true");
+    grid.setAttribute("role", "status");
+    for (let i = 0; i < 3; i++) {
+      const card = document.createElement("div");
+      card.className = "nerv-skeleton-card";
+      const head = document.createElement("div");
+      head.className = "nerv-skeleton-line is-title";
+      const line1 = document.createElement("div");
+      line1.className = "nerv-skeleton-line is-wide";
+      const line2 = document.createElement("div");
+      line2.className = "nerv-skeleton-line is-short";
+      card.append(head, line1, line2);
+      grid.appendChild(card);
+    }
+    viewEl.replaceChildren(grid);
+  }
+
+  function renderRouteErrorState(viewEl, err, onRetry) {
+    if (!viewEl || typeof document === "undefined") return;
+    const box = document.createElement("div");
+    box.className = "nerv-route-error";
+    box.setAttribute("role", "alert");
+    const msg = document.createElement("p");
+    msg.className = "nerv-route-error-msg";
+    const detail = err && err.message ? String(err.message) : "";
+    msg.textContent = detail || t("shell.route.loadError", "화면을 불러오는 중 오류가 발생했습니다.");
+    const retryBtn = document.createElement("md-outlined-button");
+    retryBtn.type = "button";
+    retryBtn.className = "nerv-route-retry-btn";
+    retryBtn.textContent = t("shell.retry", "다시 시도");
+    retryBtn.onclick = () => { if (typeof onRetry === "function") onRetry(); };
+    box.append(msg, retryBtn);
+    viewEl.replaceChildren(box);
+  }
+
+  function applyStaggerEnter(viewEl) {
+    if (!viewEl || isReducedMotion()) return;
+    const children = Array.from(viewEl.children || []).filter(el => el && el.nodeType === 1 && !el.hidden);
+    const maxItems = Math.min(children.length, 6);
+    for (let i = 0; i < maxItems; i++) {
+      const el = children[i];
+      el.style.setProperty("--stagger-i", String(i));
+      el.classList.remove("nerv-stagger-in");
+      void el.offsetWidth;
+      el.classList.add("nerv-stagger-in");
+      const cleanup = () => {
+        clearTimeout(tm);
+        el.classList.remove("nerv-stagger-in");
+        el.style.removeProperty("--stagger-i");
+      };
+      const tm = setTimeout(cleanup, 260 + i * 25);
+      el.addEventListener("animationend", cleanup, {once: true});
+    }
+  }
+
   function onPageCleanup(fn) {
     if (typeof fn === "function") cleanupScope.push(fn);
   }
