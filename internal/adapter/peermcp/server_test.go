@@ -63,8 +63,13 @@ func TestAuthenticatedConnectionFollowsActiveTurn(t *testing.T) {
 		"nerv_ui_guide": false, "nerv_render_diagram": false,
 		"nerv_github_issue_comment": false, "nerv_github_issue_update": false,
 		"nerv_github_pr_inspect": false, "nerv_github_pr_review": false,
+<<<<<<< HEAD
 		"nerv_confluence_search": false, "nerv_confluence_read": false,
 		"nerv_confluence_publish": false, "nerv_prometheus_query": false,
+=======
+		"nerv_gitlab_issue_comment": false, "nerv_gitlab_issue_update": false,
+		"nerv_gitlab_mr_inspect": false, "nerv_gitlab_mr_review": false,
+>>>>>>> 7b4c857bc52fe3353389a124dd0a950e2d52d0ad
 	}
 	foundHandoff := false
 	for _, rawTool := range toolsRes {
@@ -159,9 +164,13 @@ func TestToolsList_ReadOnlyHintAnnotations(t *testing.T) {
 		"nerv_release_overview":   true,
 		"nerv_hub_overview":       true,
 		"nerv_github_pr_inspect":  true,
+<<<<<<< HEAD
 		"nerv_confluence_search":  true,
 		"nerv_confluence_read":    true,
 		"nerv_prometheus_query":   true,
+=======
+		"nerv_gitlab_mr_inspect":  true,
+>>>>>>> 7b4c857bc52fe3353389a124dd0a950e2d52d0ad
 
 		// Mutating, approval-requesting, or UI side-effect tools must NOT declare readOnlyHint: true
 		"ask_operator":                  false,
@@ -181,7 +190,13 @@ func TestToolsList_ReadOnlyHintAnnotations(t *testing.T) {
 		"nerv_github_issue_comment":     false,
 		"nerv_github_issue_update":      false,
 		"nerv_github_pr_review":         false,
+<<<<<<< HEAD
 		"nerv_confluence_publish":       false,
+=======
+		"nerv_gitlab_issue_comment":     false,
+		"nerv_gitlab_issue_update":      false,
+		"nerv_gitlab_mr_review":         false,
+>>>>>>> 7b4c857bc52fe3353389a124dd0a950e2d52d0ad
 	}
 
 	raw, err := json.Marshal(map[string]any{"tools": toolsList()})

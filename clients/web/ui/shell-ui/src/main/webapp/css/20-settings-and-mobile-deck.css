@@ -2322,6 +2322,23 @@ md-switch.scanline-switch {
   grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
   gap: 14px;
 }
+.settings-category-tabs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 14px;
+  border-radius: var(--md-sys-shape-corner-medium);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface-container-low);
+  margin-bottom: 12px;
+}
+.settings-editor-panel[data-tab-view="core"] > .settings-runtime-core ~ :not(.form-actions) {
+  display: none;
+}
+.settings-editor-panel[data-tab-view="resources"] > .settings-runtime-core {
+  display: none;
+}
 .peer-box {
   display: flex;
   flex-direction: column;
@@ -2332,13 +2349,27 @@ md-switch.scanline-switch {
   background: var(--md-sys-color-surface-container-low);
 }
 .peer-invite-output {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   font-family: var(--nerv-font-mono, monospace);
   font-size: var(--md-sys-typescale-body-small-size);
-  word-break: break-all;
   padding: 8px 10px;
   border-radius: var(--md-sys-shape-corner-small);
   background: var(--md-sys-color-surface-container-lowest);
   border: 1px dashed var(--md-sys-color-outline);
+}
+.peer-invite-output[hidden] {
+  display: none;
+}
+.peer-invite-key-text {
+  flex: 1;
+  min-width: 0;
+  word-break: break-all;
+  font-family: inherit;
+}
+.peer-invite-copy-btn {
+  flex-shrink: 0;
 }
 .peer-card-list {
   display: flex;
@@ -2444,10 +2475,52 @@ md-switch.scanline-switch {
   gap: 8px;
 }
 .org-impact-body,
+.agents-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+}
+.agents-filter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.agents-filter-search {
+  flex: 1 1 240px;
+  max-width: 380px;
+}
+.agents-filter-count {
+  white-space: nowrap;
+}
 .cost-org-impact-body {
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+.cost-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+}
+.cost-filter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.cost-filter-search {
+  flex: 1 1 260px;
+  max-width: 420px;
+}
+.cost-results {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
 }
 .org-impact-meta {
   display: flex;

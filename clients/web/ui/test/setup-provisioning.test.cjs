@@ -683,3 +683,21 @@ test('CASE-NERV-371: /workspaces/new reuses join_cluster flow, ?mode=join deep l
   assert.deepEqual(Object.keys(setKo).sort(), Object.keys(setEn).sort());
   assert.ok(setKo['settings.peersJoinWizardBtn'] && setEn['settings.peersJoinWizardBtn']);
 });
+
+test('CASE-NERV-387: /workspaces/new provisioning mode selector is only visible on first step (workspace/join_cluster)', () => {
+  const src = read('shell-ui/src/main/webapp/js/25-setup-provisioning.js');
+  const bundled = read('shell-ui/src/main/webapp/console.js');
+
+  assert.match(src, /let wsModeBlock = null;/, 'wsModeBlock must be hoisted so syncWizardView can toggle its visibility');
+  assert.match(src, /wsModeBlock\.id = "provision-ws-mode-block";/, 'wsModeBlock must have a stable element id');
+  assert.match(
+    src,
+    /if \(wsModeBlock\) \{\s*wsModeBlock\.hidden = cur\.id !== "workspace" && cur\.id !== "join_cluster";\s*\}/,
+    'syncWizardView must show wsModeBlock only on workspace or join_cluster first step'
+  );
+  assert.match(
+    bundled,
+    /wsModeBlock\.hidden = cur\.id !== "workspace" && cur\.id !== "join_cluster";/,
+    'assembled console.js must include wsModeBlock step-gating'
+  );
+});

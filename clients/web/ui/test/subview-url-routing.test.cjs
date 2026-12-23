@@ -121,3 +121,33 @@ test("CASE-NERV-304: behavioral history push/popstate simulation for menuPath, d
   assert.match(demoSmoke, /href="\$\{base\}\/companions"/);
   assert.doesNotMatch(demoSmoke, /href="\$\{base\}\/seats"/);
 });
+
+test("CASE-NERV-401: workspace switch resets /companions/* and /seats/* detail paths and refreshes workspace-scoped companions", () => {
+  const routingJs = read("shell-ui/src/main/webapp/js/00-core-routing-api.js");
+  const seatsJava = read("seats-ui/src/main/java/dev/sayaya/nerv/seats/Seats.java");
+
+  const resetMatch = routingJs.match(/function workspaceSwitchResetPath\(curPath = appPath\(\)\) \{[\s\S]*?\n  \}/);
+  assert.ok(resetMatch, "expected workspaceSwitchResetPath helper in 00-core-routing-api.js");
+  const workspaceSwitchResetPath = new Function(
+    "appPath",
+    `${resetMatch[0]}\nreturn workspaceSwitchResetPath;`
+  )(() => "/");
+
+  assert.equal(workspaceSwitchResetPath("/companions/backend-dev"), "/companions");
+  assert.equal(workspaceSwitchResetPath("/companions/backend-dev/edit"), "/companions");
+  assert.equal(workspaceSwitchResetPath("/seats/backend-dev"), "/companions");
+  assert.equal(workspaceSwitchResetPath("/companions"), null);
+  assert.equal(workspaceSwitchResetPath("/cases/CASE-1"), "/cases");
+  assert.equal(workspaceSwitchResetPath("/releases/REL-1"), "/releases");
+  assert.equal(workspaceSwitchResetPath("/projects/proj-1/edit"), "/projects");
+  assert.equal(workspaceSwitchResetPath("/hub/docs%2Freadme.md"), "/hub");
+
+  assert.match(routingJs, /const nextPath = workspaceSwitchResetPath\(appPath\(\)\);/);
+  assert.match(routingJs, /const wsQuery = workspaceID \? "&workspace_id=" \+ encodeURIComponent\(workspaceID\) : "";/);
+  assert.match(routingJs, /const sameRoute = mountedRoute === routeKey && mountedWorkspace === workspaceID;/);
+
+  assert.match(seatsJava, /String scopeKey = str\(payload, "zone"\) \+ "\|" \+ str\(payload, "workspace_id"\);/);
+  assert.match(seatsJava, /if \(!scopeKey\.equals\(lastScopeKey\)\)/);
+  assert.match(seatsJava, /panel\("seat\/" \+ seatId,[\s\S]*?scopeKey,/);
+  assert.match(seatsJava, /panel\("provision",[\s\S]*?"workspace_id"/);
+});

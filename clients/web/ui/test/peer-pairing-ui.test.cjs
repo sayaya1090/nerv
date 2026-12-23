@@ -101,3 +101,26 @@ test("CASE-NERV-372: live peer status/version badges and cluster upgrade UI pane
   assert.match(demoJs, /path === "\/api\/peers\/upgrade\/trigger"/);
   assert.match(demoJs, /version_relation/);
 });
+
+test("CASE-NERV-389: peer invite form uses workspace/zone dropdowns and one-click invite key copy button", () => {
+  const settingsJava = read("settings-ui/src/main/java/dev/sayaya/nerv/settings/Settings.java");
+  assert.match(settingsJava, /add\(invBox,\s*"md-outlined-select",\s*""\);\s*scopeInput\.id = "peer-invite-scope";/, "#peer-invite-scope must use md-outlined-select when workspaces exist");
+  assert.match(settingsJava, /zoneSelect\.id = "peer-invite-zone";/, "#peer-invite-zone select must be rendered");
+  assert.match(settingsJava, /appendOption\(zoneSelect,\s*"secure"/, "#peer-invite-zone must include secure option");
+  assert.match(settingsJava, /appendOption\(zoneSelect,\s*"open"/, "#peer-invite-zone must include open option");
+  assert.match(settingsJava, /req\.put\("zone",\s*new JSONString\(chosenZone\)\);/, "invite request must use selected zone");
+  assert.match(settingsJava, /inviteKeyText\.id = "peer-invite-key-text";/, "#peer-invite-key-text must display issued key");
+  assert.match(settingsJava, /copyBtn\.id = "peer-invite-copy-btn";/, "#peer-invite-copy-btn must be rendered");
+  assert.match(settingsJava, /copyToClipboard\(keyVal\);/, "copy button must copy invite key to clipboard");
+
+  const css = read("shell-ui/src/main/webapp/console.css");
+  assert.match(css, /\.peer-invite-key-text\s*\{/);
+  assert.match(css, /\.peer-invite-copy-btn\s*\{/);
+
+  const ko = JSON.parse(read("settings-ui/src/main/i18n/language.ko.json"));
+  const en = JSON.parse(read("settings-ui/src/main/i18n/language.en.json"));
+  assert.deepEqual(Object.keys(ko).sort(), Object.keys(en).sort());
+  for (const k of ["settings.peersInviteZone", "settings.peersInviteZoneSecure", "settings.peersInviteZoneOpen", "settings.peersCopyBtn", "settings.peersCopied"]) {
+    assert.ok(ko[k] && en[k], `missing symmetric i18n key ${k}`);
+  }
+});
