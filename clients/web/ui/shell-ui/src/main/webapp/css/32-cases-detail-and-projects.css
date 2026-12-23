@@ -647,7 +647,7 @@ details[open] > .doc-reader-summary,
   flex-direction: column;
   gap: 12px;
   min-width: 0;
-  padding: 16px 18px;
+  padding: var(--nerv-card-pad, 20px);
   background: var(--md-sys-color-surface-container-low);
   border: 1px solid var(--md-sys-color-outline-variant);
   border-radius: var(--md-sys-shape-corner-medium);
@@ -772,13 +772,14 @@ details[open] > .doc-reader-summary,
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: 8px;
   margin-top: auto;
-  padding-top: 8px;
+  padding-top: var(--nerv-footer-gap, 14px);
   border-top: 1px solid var(--md-sys-color-outline-variant);
 }
 .proj-btn-danger {
-  margin-left: auto;
+  margin-right: auto;
 }
 
 .proj-form-card {
@@ -787,7 +788,7 @@ details[open] > .doc-reader-summary,
   display: flex;
   flex-direction: column;
   gap: 14px;
-  padding: 18px 20px;
+  padding: var(--nerv-card-pad, 20px);
   background: var(--md-sys-color-surface-container-low);
   border: 1px solid var(--nerv-orange);
   border-radius: var(--md-sys-shape-corner-medium);

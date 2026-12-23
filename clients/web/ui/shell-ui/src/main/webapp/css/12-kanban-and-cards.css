@@ -541,7 +541,7 @@ button.hub-wiki-space-title:hover {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  max-width: 840px;
+  max-width: 1080px;
 }
 .hub-wiki-doc-title {
   margin: 0;
@@ -573,11 +573,11 @@ button.hub-wiki-space-title:hover {
   display: flex;
   flex-wrap: wrap;
   gap: 12px 20px;
-  padding: 10px 14px;
+  padding: var(--nerv-inset-pad, 14px 16px);
   border-radius: 10px;
   background: var(--md-sys-color-surface-container-low);
   border: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant) 60%, transparent);
-  max-width: 840px;
+  max-width: 1080px;
   box-sizing: border-box;
 }
 .hub-wiki-byline-item {
@@ -612,7 +612,7 @@ button.hub-wiki-space-title:hover {
   flex-wrap: wrap;
   align-items: center;
   gap: 10px 16px;
-  max-width: 840px;
+  max-width: 1080px;
 }
 .hub-wiki-lineage-group {
   display: flex;
@@ -665,7 +665,7 @@ button.hub-wiki-space-title:hover {
   background: transparent;
 }
 .hub-wiki-body {
-  max-width: 840px;
+  max-width: 1080px;
   width: 100%;
   min-width: 0;
   padding-top: 6px;
@@ -692,9 +692,9 @@ button.hub-wiki-space-title:hover {
   text-align: center;
 }
 .hub-wiki-declass {
-  max-width: 840px;
-  margin-top: 12px;
-  padding-top: 12px;
+  max-width: 1080px;
+  margin-top: var(--nerv-footer-gap, 14px);
+  padding-top: var(--nerv-footer-gap, 14px);
   border-top: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant) 65%, transparent);
 }
 @media (max-width: 1220px) {
