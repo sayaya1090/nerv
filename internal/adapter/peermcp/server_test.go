@@ -49,7 +49,7 @@ func TestAuthenticatedConnectionFollowsActiveTurn(t *testing.T) {
 	initRes := request("initialize", 1)
 	instr, _ := initRes["instructions"].(string)
 	toolsRes := request("tools/list", 2)["tools"].([]any)
-	if initRes["serverInfo"] == nil || !strings.Contains(instr, "request_work") || !strings.Contains(strings.ToLower(instr), "handoff") || !strings.Contains(instr, "get_assignment") || len(toolsRes) != 35 {
+	if initRes["serverInfo"] == nil || !strings.Contains(instr, "request_work") || !strings.Contains(strings.ToLower(instr), "handoff") || !strings.Contains(instr, "get_assignment") || len(toolsRes) != 39 {
 		t.Fatalf("missing discovery or handoff instructions: init=%+v tools=%d", initRes, len(toolsRes))
 	}
 	newTools := map[string]bool{
@@ -65,6 +65,8 @@ func TestAuthenticatedConnectionFollowsActiveTurn(t *testing.T) {
 		"nerv_github_pr_inspect": false, "nerv_github_pr_review": false,
 		"nerv_gitlab_issue_comment": false, "nerv_gitlab_issue_update": false,
 		"nerv_gitlab_mr_inspect": false, "nerv_gitlab_mr_review": false,
+		"nerv_confluence_search": false, "nerv_confluence_read": false,
+		"nerv_confluence_publish": false, "nerv_prometheus_query": false,
 	}
 	foundHandoff := false
 	for _, rawTool := range toolsRes {
@@ -117,8 +119,8 @@ func TestAuthenticatedConnectionFollowsActiveTurn(t *testing.T) {
 
 func TestToolsList_IncludesHighRiskApprovalTools(t *testing.T) {
 	tools := toolsList()
-	if len(tools) != 35 {
-		t.Fatalf("expected 35 MCP tools, got %d", len(tools))
+	if len(tools) != 39 {
+		t.Fatalf("expected 39 MCP tools, got %d", len(tools))
 	}
 	want := map[string]bool{
 		"request_protected_paths":     false,
@@ -160,6 +162,9 @@ func TestToolsList_ReadOnlyHintAnnotations(t *testing.T) {
 		"nerv_hub_overview":       true,
 		"nerv_github_pr_inspect":  true,
 		"nerv_gitlab_mr_inspect":  true,
+		"nerv_confluence_search":  true,
+		"nerv_confluence_read":    true,
+		"nerv_prometheus_query":   true,
 
 		// Mutating, approval-requesting, or UI side-effect tools must NOT declare readOnlyHint: true
 		"ask_operator":                  false,
@@ -182,6 +187,7 @@ func TestToolsList_ReadOnlyHintAnnotations(t *testing.T) {
 		"nerv_gitlab_issue_comment":     false,
 		"nerv_gitlab_issue_update":      false,
 		"nerv_gitlab_mr_review":         false,
+		"nerv_confluence_publish":       false,
 	}
 
 	raw, err := json.Marshal(map[string]any{"tools": toolsList()})

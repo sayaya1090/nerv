@@ -521,6 +521,23 @@ type DocPublishRequest struct {
 	PreviousVersion string    // previously published integer version (to detect human wiki edits!)
 }
 
+// ConfluenceSearchItem summarizes a single Confluence search hit returned to companions.
+type ConfluenceSearchItem struct {
+	ID           string `json:"id"`
+	Title        string `json:"title"`
+	SpaceKey     string `json:"space_key,omitempty"`
+	Excerpt      string `json:"excerpt,omitempty"`
+	LastModified string `json:"last_modified,omitempty"`
+	URL          string `json:"url,omitempty"`
+}
+
+// KnowledgeDocSearcher is optionally implemented by document connectors (e.g. Confluence)
+// to support read-only CQL/keyword search across workspace-scoped wiki pages.
+type KnowledgeDocSearcher interface {
+	KnowledgeDocProvider
+	SearchPages(ctx context.Context, query, spaceKey string, limit int) ([]ConfluenceSearchItem, error)
+}
+
 // KnowledgeDocPublisher is optionally implemented by wiki/document connectors (e.g. Confluence)
 // to publish Case completion reports and Release Notes safely without overwriting human-edited wiki pages.
 type KnowledgeDocPublisher interface {
@@ -553,6 +570,30 @@ type CanaryMetricsProvider interface {
 	Zone() zone.Zone
 	DefaultWindow() string
 	FetchCanaryMetrics(ctx context.Context, releaseID, deployedAt, windowOverride string) (delivery.ReleaseCanaryReport, error)
+}
+
+// PrometheusSeries represents a single time series returned by a Prometheus instant or range query.
+type PrometheusSeries struct {
+	Metric map[string]string `json:"metric,omitempty"`
+	Value  []any             `json:"value,omitempty"`
+	Values [][]any           `json:"values,omitempty"`
+}
+
+// PrometheusQueryResult holds bounded, structured JSON output from a read-only PromQL query.
+type PrometheusQueryResult struct {
+	ResultType string             `json:"result_type"`
+	Series     []PrometheusSeries `json:"series,omitempty"`
+	Scalar     []any              `json:"scalar,omitempty"`
+	Warnings   []string           `json:"warnings,omitempty"`
+	Truncated  bool               `json:"truncated,omitempty"`
+}
+
+// MetricsQuerier is optionally implemented by observability connectors (e.g. Prometheus)
+// to execute bounded, read-only PromQL instant and range queries for companion diagnostics.
+type MetricsQuerier interface {
+	CanaryMetricsProvider
+	QueryInstant(ctx context.Context, promQL, evalTime string) (PrometheusQueryResult, error)
+	QueryRange(ctx context.Context, promQL, start, end, step string) (PrometheusQueryResult, error)
 }
 
 // Judgment contains the verdict or ranked IDs for the requested evaluation.
