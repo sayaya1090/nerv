@@ -1197,7 +1197,7 @@ public class Seats implements EntryPoint {
                 grid,
                 "new-seat-consult-writable-paths",
                 Labels.t("seats.consultWritablePaths", "읽기 전용 대화 쓰기 허용 경로"),
-                Labels.t("seats.consultWritablePathsPlaceholder", "예: .omc (쉼표 구분, 비-보호 상대 경로만 허용)"),
+                Labels.t("seats.consultWritablePathsPlaceholder", "예: docs/drafts, .cache/notes (쉼표 구분, 비-보호 상대 경로만 허용)"),
                 Icons.FOLDER_OPEN
         );
         consultWritableInput.classList.add("form-span-full");
@@ -2212,7 +2212,7 @@ public class Seats implements EntryPoint {
                 advGrid,
                 "",
                 Labels.t("seats.consultWritablePaths", "읽기 전용 대화 쓰기 허용 경로"),
-                Labels.t("seats.consultWritablePathsPlaceholder", "예: .omc (쉼표 구분, 비-보호 상대 경로만 허용)"),
+                Labels.t("seats.consultWritablePathsPlaceholder", "예: docs/drafts, .cache/notes (쉼표 구분, 비-보호 상대 경로만 허용)"),
                 Icons.FOLDER_OPEN
         );
         consultWritableInput.classList.add("form-span-full");
