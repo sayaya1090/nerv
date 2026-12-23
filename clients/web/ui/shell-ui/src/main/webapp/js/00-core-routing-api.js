@@ -1024,13 +1024,13 @@
   const executedDockGuideCounts = new Map();
   let dockGuideLiveChain = Promise.resolve();
   function provisionModeForPath(rawPath) {
-    const p = String(rawPath || "").replace(/\/+$/, "") || "/";
+    const p = String(rawPath || "").split(/[?#]/)[0].replace(/\/+$/, "") || "/";
     if (p === "/workspaces/new") return "workspace";
     if (p === "/setup") return "initial";
     return "";
   }
   function syncOnboardingLayout(rawPath = appPath()) {
-    const p = String(rawPath || "").replace(/\/+$/, "") || "/";
+    const p = String(rawPath || "").split(/[?#]/)[0].replace(/\/+$/, "") || "/";
     const overlay = typeof $ === "function" ? $("nerv-provision-overlay") : null;
     const isInitialSetup = p === "/setup" || Boolean(overlay && overlay.dataset?.mode === "initial");
     const isOnboarding = p === "/onboarding" || isInitialSetup;
@@ -1044,12 +1044,15 @@
     const mode = provisionModeForPath(rawPath);
     const existing = $("nerv-provision-overlay");
     if (mode) {
-      if (existing && existing.dataset.mode === mode) {
+      const rawStr = String(rawPath || "");
+      const qIdx = rawStr.indexOf("?");
+      const search = qIdx >= 0 ? rawStr.slice(qIdx) : (typeof location !== "undefined" ? (location.search || "") : "");
+      if (existing && existing.dataset.mode === mode && existing.dataset.search === search) {
         syncOnboardingLayout(rawPath);
         return true;
       }
       if (typeof openProvisioningModal === "function") {
-        openProvisioningModal(mode, {fromRoute: true});
+        openProvisioningModal(mode, {fromRoute: true, search});
         syncOnboardingLayout(rawPath);
         return true;
       }

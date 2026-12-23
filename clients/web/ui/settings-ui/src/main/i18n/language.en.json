@@ -122,5 +122,6 @@
   "settings.peersRegisterBtn": "Pair bidirectionally",
   "settings.peersEmpty": "No remote peer nodes paired yet.",
   "settings.peersDeleteBtn": "Disconnect",
-  "settings.peersPublishLabel": "Published agents (private by default)"
+  "settings.peersPublishLabel": "Published agents (private by default)",
+  "settings.peersJoinWizardBtn": "Join cluster with wizard"
 }

@@ -1024,13 +1024,13 @@
   const executedDockGuideCounts = new Map();
   let dockGuideLiveChain = Promise.resolve();
   function provisionModeForPath(rawPath) {
-    const p = String(rawPath || "").replace(/\/+$/, "") || "/";
+    const p = String(rawPath || "").split(/[?#]/)[0].replace(/\/+$/, "") || "/";
     if (p === "/workspaces/new") return "workspace";
     if (p === "/setup") return "initial";
     return "";
   }
   function syncOnboardingLayout(rawPath = appPath()) {
-    const p = String(rawPath || "").replace(/\/+$/, "") || "/";
+    const p = String(rawPath || "").split(/[?#]/)[0].replace(/\/+$/, "") || "/";
     const overlay = typeof $ === "function" ? $("nerv-provision-overlay") : null;
     const isInitialSetup = p === "/setup" || Boolean(overlay && overlay.dataset?.mode === "initial");
     const isOnboarding = p === "/onboarding" || isInitialSetup;
@@ -1044,12 +1044,15 @@
     const mode = provisionModeForPath(rawPath);
     const existing = $("nerv-provision-overlay");
     if (mode) {
-      if (existing && existing.dataset.mode === mode) {
+      const rawStr = String(rawPath || "");
+      const qIdx = rawStr.indexOf("?");
+      const search = qIdx >= 0 ? rawStr.slice(qIdx) : (typeof location !== "undefined" ? (location.search || "") : "");
+      if (existing && existing.dataset.mode === mode && existing.dataset.search === search) {
         syncOnboardingLayout(rawPath);
         return true;
       }
       if (typeof openProvisioningModal === "function") {
-        openProvisioningModal(mode, {fromRoute: true});
+        openProvisioningModal(mode, {fromRoute: true, search});
         syncOnboardingLayout(rawPath);
         return true;
       }
@@ -4627,14 +4630,28 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     }
   }
 
+  function resolveWorkspaceStartModeFromSearch(searchStr = "") {
+    const raw = String(searchStr || "").trim();
+    if (!raw) return "standalone";
+    const cleaned = raw.startsWith("?") ? raw.slice(1) : raw;
+    try {
+      const params = new URLSearchParams(cleaned);
+      const m = String(params.get("mode") || "").trim().toLowerCase();
+      if (m === "join" || m === "join_cluster") return "join_cluster";
+    } catch (_) {
+      if (/(?:^|&)mode=(?:join|join_cluster)(?:&|$)/i.test(cleaned)) return "join_cluster";
+    }
+    return "standalone";
+  }
+
   function getProvisionSteps(mode, selectedModules = {}, startMode = "standalone") {
     const isInitial = mode === "initial";
-    const isJoin = isInitial && startMode === "join_cluster";
+    const isJoin = startMode === "join_cluster";
     const secById = Object.fromEntries(PROVISION_GUIDE_SECTIONS.map(s => [s.id, s]));
     const steps = [];
     const coreIds = isInitial
       ? (isJoin ? ["agent", "node", "join_cluster"] : ["agent", "node", "workspace"])
-      : ["workspace"];
+      : (isJoin ? ["join_cluster"] : ["workspace"]);
     coreIds.forEach((id, idx) => {
       const sec = secById[id];
       steps.push({
@@ -4697,7 +4714,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
 
   function createProvisionWizardState(mode, selectedModules = {}, startMode = "standalone") {
     const normalizedMode = mode === "initial" ? "initial" : "workspace";
-    const normalizedStart = (normalizedMode === "initial" && startMode === "join_cluster") ? "join_cluster" : "standalone";
+    const normalizedStart = startMode === "join_cluster" ? "join_cluster" : "standalone";
     const sel = {};
     for (const mod of getForkModulesForMode(normalizedMode)) {
       sel[mod.id] = Boolean(selectedModules && selectedModules[mod.id]);
@@ -4718,7 +4735,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     if (!state) return state;
     const prevId = stayOnId || state.steps?.[state.index]?.id || "";
     if (startMode) {
-      state.startMode = (state.mode === "initial" && startMode === "join_cluster") ? "join_cluster" : "standalone";
+      state.startMode = startMode === "join_cluster" ? "join_cluster" : "standalone";
     }
     const sel = {};
     for (const mod of getForkModulesForMode(state.mode)) {
@@ -4807,7 +4824,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           fail("prov-admin-pass", "setup.val.adminPassMin");
         }
       }
-    } else if (stepId === "join_cluster" && isInitial) {
+    } else if (stepId === "join_cluster") {
       const inv = val("prov-join-invite");
       if (inv) {
         const parsed = parsePeerInvitePayload(inv);
@@ -4986,8 +5003,18 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     if (typeof hideGuideOverlay === "function") hideGuideOverlay();
     deactivateSetupDockBridge();
 
-    if (!isInitial && !opts.fromRoute && appPath() !== "/workspaces/new") {
-      history.pushState(null, "", buildAppURL("/workspaces/new"));
+    const initialSearch = typeof opts.search === "string"
+      ? opts.search
+      : (typeof location !== "undefined" ? (location.search || "") : "");
+    const initialStartMode = opts.startMode
+      ? (opts.startMode === "join_cluster" ? "join_cluster" : "standalone")
+      : (!isInitial ? resolveWorkspaceStartModeFromSearch(initialSearch) : "standalone");
+
+    if (!isInitial && !opts.fromRoute) {
+      const targetPath = initialStartMode === "join_cluster" ? "/workspaces/new?mode=join" : "/workspaces/new";
+      if (appPath() !== "/workspaces/new" || (typeof location !== "undefined" && location.search !== (initialStartMode === "join_cluster" ? "?mode=join" : ""))) {
+        history.pushState(null, "", buildAppURL(targetPath));
+      }
     } else if (isInitial && appPath() !== "/setup") {
       history.replaceState(null, "", buildAppURL("/setup"));
     }
@@ -5003,7 +5030,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     };
     const wizard = createProvisionWizardState(
       isInitial ? "initial" : "workspace",
-      selectedModulesFromToggles(toggles)
+      selectedModulesFromToggles(toggles),
+      initialStartMode
     );
     let selectedHarness = "";
     let selectedModel = "";
@@ -5018,6 +5046,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     overlay.id = "nerv-provision-overlay";
     overlay.className = `provision-overlay is-${isInitial ? "initial" : "workspace"}`;
     overlay.dataset.mode = isInitial ? "initial" : "workspace";
+    overlay.dataset.search = initialSearch;
 
     const shell = document.createElement("section");
     shell.className = "provision-shell";
@@ -5495,11 +5524,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       repo: true, seats: true, connector: true, stages: true, endpoint: true, vault: true,
     });
     const stepById = Object.fromEntries(allStepsCatalog.map(s => [s.id, s]));
-    if (isInitial) {
-      const joinSteps = getProvisionSteps("initial", {}, "join_cluster");
-      const jc = joinSteps.find(s => s.id === "join_cluster");
-      if (jc) stepById.join_cluster = jc;
-    }
+    const joinSteps = getProvisionSteps(isInitial ? "initial" : "workspace", {}, "join_cluster");
+    const jc = joinSteps.find(s => s.id === "join_cluster");
+    if (jc) stepById.join_cluster = jc;
     const stepIndexOf = (id) => Math.max(0, wizard.steps.findIndex(s => s.id === id));
 
     const setForkModuleSelected = (modId, checked, optsMod = {}) => {
@@ -5689,12 +5716,71 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       nodeContent.append(modeBlock);
     }
 
-    // --- Step: join_cluster (initial only, when startMode === "join_cluster") ---
+    // --- Workspace Mode Selector (Create Local Workspace vs Join Existing Remote Cluster, CASE-NERV-371) ---
+    if (!isInitial) {
+      const wsModeBlock = document.createElement("div");
+      wsModeBlock.className = "provision-start-mode-block";
+      const wsModeLabel = document.createElement("span");
+      wsModeLabel.className = "provision-start-mode-label";
+      wsModeLabel.textContent = t("setup.wsStartMode.label", "프로비저닝 방식");
+      const wsModeGrid = document.createElement("div");
+      wsModeGrid.id = "provision-start-mode-grid";
+      wsModeGrid.className = "provision-start-mode-grid";
+
+      const makeWsModeCard = (modeVal, btnId, titleTxt, descTxt) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.id = btnId;
+        btn.className = `provision-start-mode-card${wizard.startMode === modeVal ? " is-selected" : ""}`;
+        btn.dataset.startMode = modeVal;
+        const st = document.createElement("strong");
+        st.textContent = titleTxt;
+        const sp = document.createElement("span");
+        sp.textContent = descTxt;
+        btn.append(st, sp);
+        return btn;
+      };
+      const wsStandaloneCard = makeWsModeCard(
+        "standalone",
+        "prov-start-mode-standalone",
+        t("setup.wsStartMode.standalone.title", "새 로컬 워크스페이스 만들기"),
+        t("setup.wsStartMode.standalone.desc", "이 노드에 새 워크스페이스를 만들고 저장소·커넥터·좌석·스테이지를 구성합니다.")
+      );
+      const wsJoinCard = makeWsModeCard(
+        "join_cluster",
+        "prov-start-mode-join",
+        t("setup.startMode.join.title", "기존 원격 클러스터에 합류 (Join)"),
+        t("setup.startMode.join.desc", "초대 키로 기존 NERV 클러스터와 mTLS 페어링해 워커/협업 노드로 참여합니다.")
+      );
+      const applyWsStartMode = (nextMode) => {
+        wsStandaloneCard.classList.toggle("is-selected", nextMode === "standalone");
+        wsJoinCard.classList.toggle("is-selected", nextMode === "join_cluster");
+        const nextSearch = nextMode === "join_cluster" ? "?mode=join" : "";
+        overlay.dataset.search = nextSearch;
+        if (appPath() === "/workspaces/new") {
+          history.replaceState(null, "", buildAppURL(`/workspaces/new${nextSearch}`));
+        }
+        syncProvisionWizardSteps(
+          wizard,
+          selectedModulesFromToggles(toggles),
+          nextMode === "join_cluster" ? "join_cluster" : "workspace",
+          nextMode
+        );
+        syncWizardView();
+      };
+      wsStandaloneCard.onclick = () => applyWsStartMode("standalone");
+      wsJoinCard.onclick = () => applyWsStartMode("join_cluster");
+      wsModeGrid.append(wsStandaloneCard, wsJoinCard);
+      wsModeBlock.append(wsModeLabel, wsModeGrid);
+      formPane.append(wsModeBlock);
+    }
+
+    // --- Step: join_cluster (when startMode === "join_cluster" in /setup or /workspaces/new) ---
     let joinPublishSeatsCb = null;
     let joinSendHandoffsCb = null;
     let parsedJoinNodeId = "";
     let parsedJoinCert = "";
-    if (isInitial && stepById.join_cluster) {
+    if (stepById.join_cluster) {
       const joinContent = makeStepCard(stepById.join_cluster, stepIndexOf("join_cluster"));
       const joinGrid = document.createElement("div");
       joinGrid.className = "form-grid";
@@ -6560,7 +6646,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     };
 
     const collectPlan = (dryRun) => {
-      const isJoinMode = isInitial && wizard.startMode === "join_cluster";
+      const isJoinMode = wizard.startMode === "join_cluster";
       const joinInvite = isJoinMode ? String(fields["prov-join-invite"]?.value || "").trim() : "";
       const joinUrl = isJoinMode ? String(fields["prov-join-url"]?.value || "").trim() : "";
       const joinProject = isJoinMode ? String(fields["prov-join-project"]?.value || "").trim() : "";
@@ -6669,7 +6755,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const renderReviewSummary = () => {
       reviewSummary.replaceChildren();
       const plan = collectPlan(true);
-      const isJoinMode = isInitial && wizard.startMode === "join_cluster";
+      const isJoinMode = wizard.startMode === "join_cluster";
       const rows = [
         ...(isInitial ? [{
           stepId: "agent",
@@ -6959,7 +7045,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       for (const mod of PROVISION_FORK_MODULES) {
         const ctrl = moduleCardControls[mod.id];
         if (ctrl?.card) {
-          ctrl.card.hidden = isInitial && wizard.startMode === "join_cluster" && mod.id !== "repo" && mod.id !== "seats";
+          ctrl.card.hidden = wizard.startMode === "join_cluster" && mod.id !== "repo" && mod.id !== "seats";
         }
       }
 
@@ -7003,6 +7089,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       nextBtn.hidden = isLast;
       syncContextAside(cur);
       applyBtn.hidden = !isLast;
+      applyBtn.textContent = wizard.startMode === "join_cluster"
+        ? t("setup.applyJoinBtn", "원격 클러스터 합류 및 적용")
+        : (isInitial
+          ? t("setup.applyInitialBtn", "구성 적용 및 NERV 시작")
+          : t("setup.applyWorkspaceBtn", "워크스페이스 일괄 생성"));
       if (isLast) {
         runAutoReviewDryRun();
       }

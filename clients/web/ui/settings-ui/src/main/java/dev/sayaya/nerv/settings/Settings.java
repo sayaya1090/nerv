@@ -1309,6 +1309,10 @@ public class Settings implements EntryPoint {
         HTMLElement titles = add(header, "div", "");
         add(titles, "p", "REMOTE PEER PAIRING").className = "eyebrow";
         add(titles, "h3", Labels.t("settings.peersTitle", "원격 노드 페어링 및 공개 관리"));
+        HTMLElement joinWizardBtn = actionWithIcon(header, Labels.t("settings.peersJoinWizardBtn", "위자드로 클러스터 합류"), () -> {
+            Host.go("/workspaces/new?mode=join");
+        }, false, Icons.GLOBE, false);
+        joinWizardBtn.id = "peer-join-wizard-btn";
         add(section, "p", Labels.t("settings.peersSub", "1회용 초대 키로 두 NERV 노드 간 양방향 mTLS 신뢰를 자동 완성하고 피어별 공개 에이전트를 제어합니다.")).className = "panel-sub";
 
         HTMLElement body = add(section, "div", "");
