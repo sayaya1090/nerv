@@ -1410,42 +1410,98 @@
     syncOnboardingLayout(rawPath);
     return false;
   }
-  // CASE-NERV-476: Dirty Form Guard (prevents accidental navigation/unload while editing forms)
+  // CASE-NERV-476 / CASE-NERV-496: Generalized DOM-context Dirty Form Guard
+  // (protects any editing form inside #nerv-view regardless of route path, while ignoring search/filter controls).
   let formDirty = false;
-  const DIRTY_FORM_ROUTE_RE = /^\/(releases\/(new|stages\/(new|[^/]+)|[^/]+\/edit)|companions\/(new|[^/]+\/edit)|settings|projects\/(new|[^/]+\/edit))/;
-  function isDirtyFormRoute(p = appPath()) {
-    return DIRTY_FORM_ROUTE_RE.test(String(p || ""));
-  }
+  let dirtyFormContainer = null;
+  const DIRTY_FORM_CONTAINER_SELECTOR = [
+    "form",
+    "[data-dirty-guard='true']",
+    ".form-panel",
+    ".form-grid",
+    ".user-form-grid",
+    ".proj-form-card",
+    ".proj-form-grid",
+    ".new-case-panel",
+    ".new-release-panel",
+    ".new-seat-panel",
+    "#routine-editor-form",
+    "#proj-form",
+    "#workspace-form",
+    "#case-release-options-box"
+  ].join(", ");
+  const DIRTY_FORM_IGNORE_SELECTOR = [
+    "[data-dirty-ignore]",
+    "[data-dirty-ignore='true']",
+    ".archive-search-field",
+    ".archived-cases-panel",
+    ".archived-releases-panel",
+    ".hub-search",
+    ".agents-filter-bar",
+    ".cost-filter-bar",
+    ".issue-filter-bar",
+    ".issue-triage-toolbar",
+    "#dock"
+  ].join(", ");
+  const DIRTY_FORM_INPUT_SELECTOR = "input, textarea, select, md-outlined-text-field, md-filled-text-field, md-outlined-select, md-checkbox, md-switch";
   function isFilterOrSearchInput(el) {
     if (!el || el.nodeType !== 1) return false;
     if (el.type === "search") return true;
     const id = String(el.id || "");
     if (/search|filter/i.test(id)) return true;
-    if (el.closest && el.closest(".archive-search-field, .hub-search, .agents-filter-bar, .cost-filter-bar, #dock")) return true;
+    if (el.closest && el.closest(DIRTY_FORM_IGNORE_SELECTOR)) return true;
     return false;
   }
-  function setFormDirty(dirty) {
+  function isDirtyGuardTarget(el) {
+    if (!el || el.nodeType !== 1) return false;
+    if (!el.closest || !el.closest("#nerv-view")) return false;
+    if (isFilterOrSearchInput(el)) return false;
+    if (!el.matches || !el.matches(DIRTY_FORM_INPUT_SELECTOR)) return false;
+    return Boolean(el.closest(DIRTY_FORM_CONTAINER_SELECTOR));
+  }
+  function hasActiveDirtyForm() {
+    if (!formDirty) return false;
+    if (dirtyFormContainer && dirtyFormContainer.isConnected === false) {
+      clearFormDirty();
+      return false;
+    }
+    return true;
+  }
+  function setFormDirty(dirty, container = null) {
     formDirty = Boolean(dirty);
+    dirtyFormContainer = formDirty ? (container || dirtyFormContainer) : null;
     if (typeof document !== "undefined" && document.body) {
       document.body.classList.toggle("has-dirty-form", formDirty);
     }
   }
-  function clearFormDirty() { setFormDirty(false); }
+  function clearFormDirty() { setFormDirty(false, null); }
   if (typeof document !== "undefined" && document.addEventListener) {
     const onFormEdit = evt => {
       const target = evt && evt.target;
-      if (!target || !target.closest || !target.closest("#nerv-view")) return;
-      if (!isDirtyFormRoute() || isFilterOrSearchInput(target)) return;
-      if (target.matches("input, textarea, select, md-outlined-text-field, md-filled-text-field, md-outlined-select, md-checkbox, md-switch")) {
-        setFormDirty(true);
-      }
+      if (!isDirtyGuardTarget(target)) return;
+      setFormDirty(true, target.closest(DIRTY_FORM_CONTAINER_SELECTOR));
     };
     document.addEventListener("input", onFormEdit, true);
     document.addEventListener("change", onFormEdit, true);
+    document.addEventListener("reset", evt => {
+      const target = evt && evt.target;
+      if (!formDirty || !target || !target.closest || !target.closest("#nerv-view")) return;
+      if (!dirtyFormContainer || target === dirtyFormContainer || target.contains(dirtyFormContainer)) {
+        clearFormDirty();
+      }
+    }, true);
+    document.addEventListener("toggle", evt => {
+      const target = evt && evt.target;
+      if (!formDirty || !target || target.tagName !== "DETAILS" || target.open) return;
+      if (!dirtyFormContainer || (target !== dirtyFormContainer && !target.contains(dirtyFormContainer))) return;
+      const textFields = target.querySelectorAll("input:not([type='checkbox']):not([type='radio']):not([type='hidden']), textarea, md-outlined-text-field, md-filled-text-field");
+      const anyNonEmpty = Array.from(textFields).some(f => String(f.value || "").trim().length > 0);
+      if (!anyNonEmpty) clearFormDirty();
+    }, true);
   }
   if (typeof window !== "undefined" && window.addEventListener) {
     window.addEventListener("beforeunload", evt => {
-      if (!formDirty || !isDirtyFormRoute()) return;
+      if (!hasActiveDirtyForm()) return;
       evt.preventDefault();
       evt.returnValue = "";
     });
@@ -1467,7 +1523,7 @@
   }
 
   function go(path, opts = {}) {
-    if (!opts.force && formDirty && isDirtyFormRoute() && String(path || "") !== appPath() && !pending) {
+    if (!opts.force && hasActiveDirtyForm() && String(path || "") !== appPath() && !pending) {
       pending = {kind: "leave_dirty", targetPath: String(path || "")};
       $("confirm-body").textContent = t("shell.confirm.leave_dirty_body", "저장하지 않은 변경 사항이 있습니다. 페이지를 이동하면 입력 내용이 사라집니다.");
       openConfirm("shell.confirm.leave_dirty_title", "저장되지 않은 변경 사항", "shell.apply.leave_dirty", "저장하지 않고 이동", {tone: "danger"});
@@ -1933,7 +1989,16 @@
       if (!selector.dataset.bound) {
         selector.dataset.bound = "1";
         selector.addEventListener("change", () => {
-          workspaceID = selector.value;
+          const nextWS = selector.value;
+          if (hasActiveDirtyForm() && nextWS !== workspaceID && !pending) {
+            selector.value = workspaceID;
+            pending = {kind: "leave_dirty", targetWorkspace: nextWS};
+            $("confirm-body").textContent = t("shell.confirm.leave_dirty_body", "저장하지 않은 변경 사항이 있습니다. 페이지를 이동하면 입력 내용이 사라집니다.");
+            openConfirm("shell.confirm.leave_dirty_title", "저장되지 않은 변경 사항", "shell.apply.leave_dirty", "저장하지 않고 이동", {tone: "danger"});
+            return;
+          }
+          clearFormDirty();
+          workspaceID = nextWS;
           const chosenOpt = selector.querySelector(`md-select-option[value="${CSS.escape(workspaceID)}"]`);
           if (chosenOpt) syncWorkspacePickerWidth(selector, chosenOpt.textContent || workspaceID);
           saveWorkspaceID(workspaceID);
@@ -4401,10 +4466,26 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       if (action.kind==="leave_dirty") {
         clearFormDirty();
         const nextPath = action.targetPath;
+        const nextWS = action.targetWorkspace;
         closeConfirm();
         pending = null;
         submitting = false;
-        if (nextPath) go(nextPath, {force: true});
+        if (nextWS !== undefined) {
+          workspaceID = nextWS;
+          const sel = $("active-workspace");
+          if (sel) {
+            sel.value = workspaceID;
+            const chosenOpt = sel.querySelector(`md-select-option[value="${CSS.escape(workspaceID)}"]`);
+            if (chosenOpt) syncWorkspacePickerWidth(sel, chosenOpt.textContent || workspaceID);
+          }
+          saveWorkspaceID(workspaceID);
+          const resetPath = workspaceSwitchResetPath(appPath());
+          syncWorkspaceURL(false, resetPath);
+          evidenceInvalidated?.("*");
+          enter(zone);
+        } else if (nextPath) {
+          go(nextPath, {force: true});
+        }
         return;
       } else if (action.kind==="delete_peer") {
         const res = await request("/api/peers/" + encodeURIComponent(action.peerId), {method: "DELETE"});

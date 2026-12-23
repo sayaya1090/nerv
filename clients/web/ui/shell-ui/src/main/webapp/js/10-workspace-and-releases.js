@@ -1523,10 +1523,26 @@
       if (action.kind==="leave_dirty") {
         clearFormDirty();
         const nextPath = action.targetPath;
+        const nextWS = action.targetWorkspace;
         closeConfirm();
         pending = null;
         submitting = false;
-        if (nextPath) go(nextPath, {force: true});
+        if (nextWS !== undefined) {
+          workspaceID = nextWS;
+          const sel = $("active-workspace");
+          if (sel) {
+            sel.value = workspaceID;
+            const chosenOpt = sel.querySelector(`md-select-option[value="${CSS.escape(workspaceID)}"]`);
+            if (chosenOpt) syncWorkspacePickerWidth(sel, chosenOpt.textContent || workspaceID);
+          }
+          saveWorkspaceID(workspaceID);
+          const resetPath = workspaceSwitchResetPath(appPath());
+          syncWorkspaceURL(false, resetPath);
+          evidenceInvalidated?.("*");
+          enter(zone);
+        } else if (nextPath) {
+          go(nextPath, {force: true});
+        }
         return;
       } else if (action.kind==="delete_peer") {
         const res = await request("/api/peers/" + encodeURIComponent(action.peerId), {method: "DELETE"});
