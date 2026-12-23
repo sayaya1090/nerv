@@ -98,3 +98,33 @@ func newSecurityAndCacheState() securityAndCacheState {
 		harnessListCache:   make(map[string]cachedHarnessSessionList),
 	}
 }
+
+// connectorState encapsulates external connector registrations, sync locks,
+// backfill watermarks, and zone-scoped issue caches.
+type connectorState struct {
+	connectors        map[string]port.ExternalConnector
+	backfillMu        sync.Mutex
+	backfillAfter     map[string]string
+	syncingMu         sync.Mutex
+	syncingConnectors map[string]zone.Zone
+	issueCacheMu      sync.Mutex
+	issueCache        map[zone.Zone]*zoneIssueCache
+}
+
+// releaseState encapsulates serialization mutexes for release mutations,
+// hub artifact publishing, and automated issue-to-case proposals.
+type releaseState struct {
+	releaseMu    sync.Mutex
+	hubPublishMu sync.Mutex
+	proposalMu   sync.Mutex
+}
+
+// seatRuntimeState encapsulates live interactive question channels,
+// runtime/UI-guide notification hooks, and specialized session statistics.
+type seatRuntimeState struct {
+	liveQuestions      sync.Map // decision ID -> *liveQuestion
+	runtimeNotifyMu    sync.Mutex
+	runtimeNotifyHooks []func(zone.Zone)
+	uiGuideHooks       []func(UIGuideEvent)
+	specializedStats   port.SpecializedSessionStatsProvider
+}

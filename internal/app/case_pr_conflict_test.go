@@ -69,8 +69,10 @@ func TestSyncAutoPRBaseRefFetchesOrFallsBack(t *testing.T) {
 	}
 	svc := &Service{
 		cells: cellProv,
-		connectors: map[string]port.ExternalConnector{
-			"github-nerv": prConn,
+		connectorState: connectorState{
+			connectors: map[string]port.ExternalConnector{
+				"github-nerv": prConn,
+			},
 		},
 	}
 

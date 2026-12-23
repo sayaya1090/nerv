@@ -100,11 +100,13 @@ func TestSystemMCPGitLabToolsAndSecurityGuards(t *testing.T) {
 	ghSameWS := &fakeGitHubOpsConnector{name: "gh-nerv", target: "sayaya1090/nerv", z: zone.Secure, allowPush: true}
 
 	svc := &Service{
-		connectors: map[string]port.ExternalConnector{
-			"gl-nerv":  glA,
-			"gl-other": glOther,
-			"gl-ro":    glRO,
-			"gh-nerv":  ghSameWS,
+		connectorState: connectorState{
+			connectors: map[string]port.ExternalConnector{
+				"gl-nerv":  glA,
+				"gl-other": glOther,
+				"gl-ro":    glRO,
+				"gh-nerv":  ghSameWS,
+			},
 		},
 		workspaces: map[string]workspace.Workspace{
 			"nerv": {ID: "nerv", Name: "NERV", Connectors: []string{"gl-nerv", "gh-nerv"}},

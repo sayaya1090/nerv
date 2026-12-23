@@ -89,9 +89,11 @@ func TestSystemMCPGitHubToolsAndSecurityGuards(t *testing.T) {
 	ghA := &fakeGitHubOpsConnector{name: "gh-nerv", target: "sayaya1090/nerv", z: zone.Secure, allowPush: true}
 	ghB := &fakeGitHubOpsConnector{name: "gh-other", target: "sayaya1090/other", z: zone.Secure, allowPush: true}
 	svc := &Service{
-		connectors: map[string]port.ExternalConnector{
-			"gh-nerv":  ghA,
-			"gh-other": ghB,
+		connectorState: connectorState{
+			connectors: map[string]port.ExternalConnector{
+				"gh-nerv":  ghA,
+				"gh-other": ghB,
+			},
 		},
 		workspaces: map[string]workspace.Workspace{
 			"nerv": {ID: "nerv", Name: "NERV", Connectors: []string{"gh-nerv"}},
@@ -162,7 +164,9 @@ func TestSystemMCPGitHubPRInspect_DefaultOmitsPatchAndOptInReturnsDiff(t *testin
 		},
 	}
 	svc := &Service{
-		connectors: map[string]port.ExternalConnector{"gh-nerv": gh},
+		connectorState: connectorState{
+			connectors: map[string]port.ExternalConnector{"gh-nerv": gh},
+		},
 		workspaces: map[string]workspace.Workspace{
 			"nerv": {ID: "nerv", Name: "NERV", Connectors: []string{"gh-nerv"}},
 		},
