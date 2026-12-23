@@ -513,8 +513,12 @@ async function run() {
     await manager.locator(`#railNav .dest[href="${base}/hub"]`).click();
     await manager.locator('.hub-wiki-tree-item[data-artifact-ref="specs/team-plan-features.public@v1"]').click();
     await manager.getByText('specs/team-plan-features.public @v1').waitFor();
-    for (const slug of ['/companions', '/releases', '/agents', '/cost']) {
+    for (const slug of ['/releases', '/companions']) {
       await manager.locator(`#railNav .dest[href="${base}${slug}"]`).click();
+      await manager.locator('#nerv-view md-outlined-card, #nerv-view .empty, #nerv-view .flow-panel').first().waitFor();
+    }
+    for (const tab of ['agents', 'cost']) {
+      await manager.locator(`#companion-subtabs [data-companion-tab="${tab}"]`).click();
       await manager.locator('#nerv-view md-outlined-card, #nerv-view .empty, #nerv-view .flow-panel').first().waitFor();
     }
 
