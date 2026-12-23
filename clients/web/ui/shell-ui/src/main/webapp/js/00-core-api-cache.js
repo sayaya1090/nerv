@@ -356,6 +356,10 @@
     }
     const sb = $("snackbar");
     if (sb && typeof sb.show === "function") {
+      if (opts.action && typeof opts.onAction === "function") {
+        sb.action = opts.action;
+        sb.addEventListener("action", () => opts.onAction(), {once: true});
+      }
       sb.textContent = message;
       sb.show();
     }
