@@ -238,6 +238,18 @@ func (s *Service) handleSystemMCP(ctx context.Context, st archetype.Seat, method
 	case "nerv_github_pr_review":
 		res, err := s.mcpGitHubPRReview(ctx, st, args)
 		return res, true, err
+	case "nerv_gitlab_issue_comment":
+		res, err := s.mcpGitLabIssueComment(ctx, st, args)
+		return res, true, err
+	case "nerv_gitlab_issue_update":
+		res, err := s.mcpGitLabIssueUpdate(ctx, st, args)
+		return res, true, err
+	case "nerv_gitlab_mr_inspect":
+		res, err := s.mcpGitLabMRInspect(ctx, st, args)
+		return res, true, err
+	case "nerv_gitlab_mr_review":
+		res, err := s.mcpGitLabMRReview(ctx, st, args)
+		return res, true, err
 	case "nerv_confluence_search":
 		res, err := s.mcpConfluenceSearch(ctx, st, args)
 		return res, true, err

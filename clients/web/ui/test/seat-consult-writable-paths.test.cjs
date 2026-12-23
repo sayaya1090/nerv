@@ -37,4 +37,11 @@ test('seats-ui i18n defines symmetric ko/en keys for consult writable paths', ()
     assert.ok(ko[key] && ko[key].trim().length > 0, `ko i18n missing ${key}`);
     assert.ok(en[key] && en[key].trim().length > 0, `en i18n missing ${key}`);
   }
+  // CASE-NERV-400: placeholder uses general relative path examples instead of tool-specific .omc
+  assert.doesNotMatch(ko['seats.consultWritablePathsPlaceholder'], /\.omc/);
+  assert.doesNotMatch(en['seats.consultWritablePathsPlaceholder'], /\.omc/);
+  assert.match(ko['seats.consultWritablePathsPlaceholder'], /docs\/drafts/);
+  assert.match(en['seats.consultWritablePathsPlaceholder'], /docs\/drafts/);
+  const seatsJava = fs.readFileSync(path.join(uiRoot, 'seats-ui/src/main/java/dev/sayaya/nerv/seats/Seats.java'), 'utf8');
+  assert.doesNotMatch(seatsJava, /\.omc/);
 });
