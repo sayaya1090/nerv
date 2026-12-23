@@ -194,8 +194,7 @@ public class Hub implements EntryPoint {
         }
         String routeVer = readQueryParam("v");
         String routeFocus = readQueryParam("focus");
-        panel("wiki", () -> renderWikiWorkspace(allRows, rows, payload, maxVerByKey, versionsByBaseZone, hiddenOld, detail),
-                fields(payload, "artifacts", "deployment_tier"), casesSig, showAllVersions, detail, routeVer, routeFocus);
+        renderWikiWorkspace(allRows, rows, payload, maxVerByKey, versionsByBaseZone, hiddenOld, detail, routeVer, routeFocus);
         panel("lineage", () -> renderLineageHost(rows, maxVerByKey), lineageSig, showAllVersions, detail, routeVer);
     }
 
@@ -206,7 +205,9 @@ public class Hub implements EntryPoint {
             Map<String, Integer> maxVerByKey,
             Map<String, List<JSONObject>> versionsByBaseZone,
             int supersededCount,
-            String detail) {
+            String detail,
+            String routeVer,
+            String focusRef) {
 
         String tier = str(payload, "deployment_tier");
         boolean allowDeclass = Host.canManage()
@@ -257,133 +258,168 @@ public class Hub implements EntryPoint {
         }
 
         String routeRef = detail == null ? "" : detail.trim();
-        String routeVer = readQueryParam("v");
-        String focusRef = readFocusQueryParam();
         if (!routeRef.isEmpty()) {
             String mapped = !routeVer.isEmpty() ? keyByRef.get(routeRef + "@v" + routeVer) : null;
             if (mapped == null) mapped = keyByRef.get(routeRef);
             selectedKey = mapped != null ? mapped : "";
-        } else if (!focusRef.isEmpty()) {
+        } else if (focusRef != null && !focusRef.isEmpty()) {
             String mapped = keyByRef.get(focusRef);
             selectedKey = mapped != null ? mapped : "";
         } else {
             selectedKey = "";
         }
 
-        HTMLElement shell = add(root(), "section", "");
-        shell.className = "hub-wiki";
-        shell.setAttribute("id", "hub-wiki-root");
+        HTMLElement shell = panel("wiki", () -> {
+            HTMLElement sec = add(root(), "section", "");
+            sec.className = "hub-wiki";
+            sec.setAttribute("id", "hub-wiki-root");
 
-        // --- Left Sidebar (Confluence-style Page Tree) ---
-        HTMLElement sidebar = add(shell, "aside", "");
-        sidebar.className = "hub-wiki-sidebar" + (mobileTreeOpen ? " is-mobile-open" : "");
+            // --- Left Sidebar (Confluence-style Page Tree) ---
+            HTMLElement sidebar = add(sec, "aside", "");
+            sidebar.className = "hub-wiki-sidebar" + (mobileTreeOpen ? " is-mobile-open" : "");
 
-        HTMLElement sideHead = add(sidebar, "div", "");
-        sideHead.className = "hub-wiki-side-head";
-        HTMLElement spaceTitle = add(sideHead, "button", "");
-        spaceTitle.setAttribute("type", "button");
-        spaceTitle.className = "hub-wiki-space-title";
-        spaceTitle.setAttribute("title", Labels.t("hub.wikiBackHome", "전체 목록으로"));
-        Icons.inline(spaceTitle, Icons.FILE_LINES);
-        add(spaceTitle, "span", Labels.t("hub.wikiSpace", "산출물 위키"));
-        HTMLElement sideHeadRight = add(sideHead, "div", "");
-        sideHeadRight.className = "hub-wiki-side-head-right";
-        HTMLElement countPill = add(sideHeadRight, "span", rows.size() + Labels.t("hub.s017", "건"));
-        countPill.className = "hub-wiki-count";
-        HTMLElement mobileToggle = add(sideHeadRight, "button",
-                mobileTreeOpen ? Labels.t("hub.wikiHideTree", "목록 접기") : Labels.t("hub.wikiShowTree", "목록 열기"));
-        mobileToggle.setAttribute("type", "button");
-        mobileToggle.className = "hub-wiki-mobile-toggle";
-        mobileToggle.setAttribute("aria-expanded", String.valueOf(mobileTreeOpen));
-
-        HTMLElement sideBody = add(sidebar, "div", "");
-        sideBody.className = "hub-wiki-side-body";
-        mobileToggle.addEventListener("click", evt -> {
-            mobileTreeOpen = !mobileTreeOpen;
-            if (mobileTreeOpen) sidebar.classList.add("is-mobile-open");
-            else sidebar.classList.remove("is-mobile-open");
-            mobileToggle.textContent = mobileTreeOpen
-                    ? Labels.t("hub.wikiHideTree", "목록 접기")
-                    : Labels.t("hub.wikiShowTree", "목록 열기");
+            HTMLElement sideHead = add(sidebar, "div", "");
+            sideHead.className = "hub-wiki-side-head";
+            HTMLElement spaceTitle = add(sideHead, "button", "");
+            spaceTitle.setAttribute("type", "button");
+            spaceTitle.className = "hub-wiki-space-title";
+            spaceTitle.setAttribute("title", Labels.t("hub.wikiBackHome", "전체 목록으로"));
+            Icons.inline(spaceTitle, Icons.FILE_LINES);
+            add(spaceTitle, "span", Labels.t("hub.wikiSpace", "산출물 위키"));
+            HTMLElement sideHeadRight = add(sideHead, "div", "");
+            sideHeadRight.className = "hub-wiki-side-head-right";
+            HTMLElement countPill = add(sideHeadRight, "span", "");
+            countPill.className = "hub-wiki-count";
+            HTMLElement mobileToggle = add(sideHeadRight, "button",
+                    mobileTreeOpen ? Labels.t("hub.wikiHideTree", "목록 접기") : Labels.t("hub.wikiShowTree", "목록 열기"));
+            mobileToggle.setAttribute("type", "button");
+            mobileToggle.className = "hub-wiki-mobile-toggle";
             mobileToggle.setAttribute("aria-expanded", String.valueOf(mobileTreeOpen));
-        });
 
-        if (supersededCount > 0) {
-            HTMLElement verToggle = add(sideBody, "button", showAllVersions
-                    ? Labels.t("hub.wikiLatestOnly", "최신 정본만 보기")
-                    : ("이전 버전 " + supersededCount + "건 포함 보기"));
-            verToggle.setAttribute("type", "button");
-            verToggle.className = "hub-wiki-ver-toggle";
-            verToggle.addEventListener("click", evt -> {
-                showAllVersions = !showAllVersions;
-                if (!lastSource.isEmpty()) render(lastSource, lastDetail);
+            HTMLElement sideBody = add(sidebar, "div", "");
+            sideBody.className = "hub-wiki-side-body";
+            mobileToggle.addEventListener("click", evt -> {
+                mobileTreeOpen = !mobileTreeOpen;
+                if (mobileTreeOpen) sidebar.classList.add("is-mobile-open");
+                else sidebar.classList.remove("is-mobile-open");
+                mobileToggle.textContent = mobileTreeOpen
+                        ? Labels.t("hub.wikiHideTree", "목록 접기")
+                        : Labels.t("hub.wikiShowTree", "목록 열기");
+                mobileToggle.setAttribute("aria-expanded", String.valueOf(mobileTreeOpen));
             });
-        }
 
-        // Quick Search (Material Design 3 outlined text field)
-        HTMLElement searchWrap = add(sideBody, "div", "");
-        searchWrap.className = "hub-wiki-search-wrap";
-        HTMLElement searchInput = add(searchWrap, "md-outlined-text-field", "");
-        searchInput.id = "hub-wiki-search";
-        searchInput.setAttribute("type", "search");
-        searchInput.className = "hub-wiki-search";
-        String searchLbl = Labels.t("hub.wikiSearchPlaceholder", "문서 제목, 경로, 케이스 검색...");
-        searchInput.setAttribute("label", searchLbl);
-        searchInput.setAttribute("placeholder", searchLbl);
-        searchInput.setAttribute("aria-label", searchLbl);
-        Icons.slot(searchInput, "leading-icon", Icons.MAGNIFYING_GLASS);
-        if (!searchQuery.isEmpty()) setFieldValue(searchInput, searchQuery);
-
-        // M3 Status Filter Chips
-        HTMLElement filterSet = add(sideBody, "md-chip-set", "");
-        filterSet.className = "hub-filters";
-        filterSet.setAttribute("aria-label", Labels.t("hub.s034", "산출물 상태 필터"));
-        String[][] filterDefs = new String[][]{
-                {"tainted", Labels.t("hub.s003", "정제 필요")},
-                {"stale", Labels.t("hub.s026", "재검토 필요")},
-                {"clean", Labels.t("hub.s035", "검증 정본 및 공개본")}
-        };
-
-        HTMLElement treeHost = add(sideBody, "nav", "");
-        treeHost.className = "hub-wiki-tree";
-        treeHost.setAttribute("aria-label", Labels.t("hub.wikiTreeLabel", "산출물 문서 트리"));
-
-        HTMLElement sideFoot = add(sideBody, "div", "");
-        sideFoot.className = "hub-wiki-side-foot";
-        HTMLElement jumpLineage = add(sideFoot, "button", Labels.t("hub.wikiJumpLineage", "파생 계보 그래프 보기"));
-        jumpLineage.setAttribute("type", "button");
-        jumpLineage.className = "hub-wiki-jump-btn";
-        Icons.inline(jumpLineage, Icons.CODE_BRANCH);
-        jumpLineage.addEventListener("click", evt -> {
-            Element lg = DomGlobal.document.getElementById("lineage-graph");
-            if (lg != null) {
-                if ("DETAILS".equalsIgnoreCase(lg.tagName) && !lg.hasAttribute("open")) {
-                    lg.setAttribute("open", "");
-                }
-                lg.scrollIntoView();
+            if (supersededCount > 0) {
+                HTMLElement verToggle = add(sideBody, "button", showAllVersions
+                        ? Labels.t("hub.wikiLatestOnly", "최신 정본만 보기")
+                        : ("이전 버전 " + supersededCount + "건 포함 보기"));
+                verToggle.setAttribute("type", "button");
+                verToggle.className = "hub-wiki-ver-toggle";
+                verToggle.addEventListener("click", evt -> {
+                    showAllVersions = !showAllVersions;
+                    if (!lastSource.isEmpty()) render(lastSource, lastDetail);
+                });
             }
-        });
 
-        // --- Right Document Canvas (Confluence-style Reader) ---
-        HTMLElement canvas = add(shell, "article", "");
-        canvas.className = "hub-wiki-main";
+            // Quick Search (Material Design 3 outlined text field)
+            HTMLElement searchWrap = add(sideBody, "div", "");
+            searchWrap.className = "hub-wiki-search-wrap";
+            HTMLElement searchInput = add(searchWrap, "md-outlined-text-field", "");
+            searchInput.id = "hub-wiki-search";
+            searchInput.setAttribute("type", "search");
+            searchInput.className = "hub-wiki-search";
+            String searchLbl = Labels.t("hub.wikiSearchPlaceholder", "문서 제목, 경로, 케이스 검색...");
+            searchInput.setAttribute("label", searchLbl);
+            searchInput.setAttribute("placeholder", searchLbl);
+            searchInput.setAttribute("aria-label", searchLbl);
+            Icons.slot(searchInput, "leading-icon", Icons.MAGNIFYING_GLASS);
+            if (!searchQuery.isEmpty()) setFieldValue(searchInput, searchQuery);
+
+            // M3 Status Filter Chips
+            HTMLElement filterSet = add(sideBody, "md-chip-set", "");
+            filterSet.className = "hub-filters";
+            filterSet.setAttribute("aria-label", Labels.t("hub.s034", "산출물 상태 필터"));
+            String[][] filterDefs = new String[][]{
+                    {"tainted", Labels.t("hub.s003", "정제 필요")},
+                    {"stale", Labels.t("hub.s026", "재검토 필요")},
+                    {"clean", Labels.t("hub.s035", "검증 정본 및 공개본")}
+            };
+            for (String[] def : filterDefs) {
+                String key = def[0];
+                HTMLElement fc = add(filterSet, "md-filter-chip", "");
+                fc.className = "hub-filter-chip";
+                fc.setAttribute("label", def[1]);
+                if (activeFilters.contains(key)) {
+                    Js.asPropertyMap(fc).set("selected", true);
+                }
+                Icons.slot(fc, "icon", "tainted".equals(key) ? Icons.TRIANGLE_EXCLAMATION : ("stale".equals(key) ? Icons.ARROWS_ROTATE : Icons.SHIELD_CHECK));
+                fc.addEventListener("click", evt -> {
+                    boolean sel = Boolean.TRUE.equals(Js.asPropertyMap(fc).get("selected"));
+                    if (sel) activeFilters.add(key);
+                    else activeFilters.remove(key);
+                    if (refreshWikiRef != null) refreshWikiRef.run();
+                });
+            }
+
+            HTMLElement treeHost = add(sideBody, "nav", "");
+            treeHost.className = "hub-wiki-tree";
+            treeHost.setAttribute("aria-label", Labels.t("hub.wikiTreeLabel", "산출물 문서 트리"));
+
+            HTMLElement sideFoot = add(sideBody, "div", "");
+            sideFoot.className = "hub-wiki-side-foot";
+            HTMLElement jumpLineage = add(sideFoot, "button", Labels.t("hub.wikiJumpLineage", "파생 계보 그래프 보기"));
+            jumpLineage.setAttribute("type", "button");
+            jumpLineage.className = "hub-wiki-jump-btn";
+            Icons.inline(jumpLineage, Icons.CODE_BRANCH);
+            jumpLineage.addEventListener("click", evt -> {
+                Element lg = DomGlobal.document.getElementById("lineage-graph");
+                if (lg != null) {
+                    if ("DETAILS".equalsIgnoreCase(lg.tagName) && !lg.hasAttribute("open")) {
+                        lg.setAttribute("open", "");
+                    }
+                    lg.scrollIntoView();
+                }
+            });
+
+            // --- Right Document Canvas (Confluence-style Reader) ---
+            HTMLElement canvas = add(sec, "article", "");
+            canvas.className = "hub-wiki-main";
+
+            spaceTitle.addEventListener("click", evt -> {
+                if (!selectedKey.isEmpty()) {
+                    selectedKey = "";
+                    showFullLineage = false;
+                    lineageExpandedOnce = false;
+                    Host.syncURL("/hub", false);
+                    if (refreshWikiRef != null) refreshWikiRef.run();
+                }
+            });
+            searchInput.addEventListener("input", evt -> {
+                searchQuery = fieldValue(searchInput);
+                if (!searchQuery.trim().isEmpty() && !selectedKey.isEmpty()) {
+                    selectedKey = "";
+                    Host.syncURL("/hub", true);
+                }
+                if (refreshWikiRef != null) refreshWikiRef.run();
+            });
+        }, showAllVersions, supersededCount);
+
+        if (shell == null) return;
+        HTMLElement sidebar = (HTMLElement) shell.querySelector(".hub-wiki-sidebar");
+        HTMLElement countPill = (HTMLElement) shell.querySelector(".hub-wiki-count");
+        HTMLElement mobileToggle = (HTMLElement) shell.querySelector(".hub-wiki-mobile-toggle");
+        HTMLElement searchInput = (HTMLElement) shell.querySelector("#hub-wiki-search");
+        HTMLElement treeHost = (HTMLElement) shell.querySelector(".hub-wiki-tree");
+        HTMLElement canvas = (HTMLElement) shell.querySelector(".hub-wiki-main");
 
         final Runnable[] refreshWiki = new Runnable[1];
-        spaceTitle.addEventListener("click", evt -> {
-            if (!selectedKey.isEmpty()) {
-                selectedKey = "";
-                showFullLineage = false;
-                lineageExpandedOnce = false;
-                Host.syncURL("/hub", false);
-                refreshWiki[0].run();
-            }
-        });
         refreshWiki[0] = () -> {
             List<JSONObject> visibleRows = filterRows(rows, searchQuery, activeFilters);
             boolean hasFilterOrSearch = !searchQuery.trim().isEmpty() || !activeFilters.isEmpty();
-            countPill.textContent = hasFilterOrSearch
-                    ? (Labels.t("hub.wikiCountShown", "표시") + " " + visibleRows.size() + " / " + Labels.t("hub.wikiCountTotal", "전체") + " " + rows.size() + Labels.t("hub.s017", "건"))
-                    : (rows.size() + Labels.t("hub.s017", "건"));
+            if (countPill != null) {
+                countPill.textContent = hasFilterOrSearch
+                        ? (Labels.t("hub.wikiCountShown", "표시") + " " + visibleRows.size() + " / " + Labels.t("hub.wikiCountTotal", "전체") + " " + rows.size() + Labels.t("hub.s017", "건"))
+                        : (rows.size() + Labels.t("hub.s017", "건"));
+            }
 
             boolean selVisible = false;
             if (!selectedKey.isEmpty() && byKey.containsKey(selectedKey)) {
@@ -406,93 +442,85 @@ public class Hub implements EntryPoint {
                 selectedKey = "";
             }
 
-            // Rebuild Page Tree
-            treeHost.innerHTML = "";
-            if (visibleRows.isEmpty()) {
-                HTMLElement noMatch = add(treeHost, "p", Labels.t("hub.s036", "필터 조건에 해당하는 산출물 없음"));
-                noMatch.className = "hub-wiki-tree-empty";
-            } else {
-                TreeNode rootNode = buildTree(visibleRows);
-                renderTreeChildren(treeHost, rootNode, maxVerByKey, 0, key -> {
-                    selectedKey = key;
-                    showFullLineage = false;
-                    Host.syncURL(hubDocUrlForKey(key, byKey, maxVerByKey), false);
-                    if (DomGlobal.window.innerWidth <= 900 && mobileTreeOpen) {
-                        mobileTreeOpen = false;
-                        sidebar.classList.remove("is-mobile-open");
-                        mobileToggle.textContent = Labels.t("hub.wikiShowTree", "목록 열기");
-                        mobileToggle.setAttribute("aria-expanded", "false");
-                    }
-                    refreshWiki[0].run();
-                    if (DomGlobal.window.innerWidth <= 900) {
-                        canvas.scrollIntoView();
-                    }
-                });
+            // Lightweight tree metadata signature (excludes heavy markdown content).
+            JSONArray treeSig = new JSONArray();
+            for (JSONObject vr : visibleRows) {
+                treeSig.set(treeSig.size(), fields(vr, "artifact_uri", "version", "origin_zone", "tainted", "stale", "source_case_id", "published_at"));
             }
 
-            // Rebuild Document Canvas or Space Home
+            if (treeHost != null) {
+                panelAt(treeHost, "hub-tree", () -> {
+                    if (visibleRows.isEmpty()) {
+                        HTMLElement noMatch = add(root(), "p", Labels.t("hub.s036", "필터 조건에 해당하는 산출물 없음"));
+                        noMatch.className = "hub-wiki-tree-empty";
+                    } else {
+                        TreeNode rootNode = buildTree(visibleRows);
+                        renderTreeChildren(root(), rootNode, maxVerByKey, 0, key -> {
+                            selectedKey = key;
+                            showFullLineage = false;
+                            Host.syncURL(hubDocUrlForKey(key, byKey, maxVerByKey), false);
+                            if (DomGlobal.window.innerWidth <= 900 && mobileTreeOpen && sidebar != null && mobileToggle != null) {
+                                mobileTreeOpen = false;
+                                sidebar.classList.remove("is-mobile-open");
+                                mobileToggle.textContent = Labels.t("hub.wikiShowTree", "목록 열기");
+                                mobileToggle.setAttribute("aria-expanded", "false");
+                            }
+                            refreshWiki[0].run();
+                            if (DomGlobal.window.innerWidth <= 900 && canvas != null) {
+                                canvas.scrollIntoView();
+                            }
+                        });
+                    }
+                }, treeSig, selectedKey, showAllVersions);
+            }
+
+            // Rebuild Document Canvas ONLY when the active document's own metadata/content changes.
             JSONObject activeDoc = (!selectedKey.isEmpty() && !visibleRows.isEmpty() && byKey.containsKey(selectedKey))
                     ? byKey.get(selectedKey) : null;
-            if (activeDoc == null) {
-                renderSpaceHome(canvas, rows, visibleRows, maxVerByKey, searchInput, key -> {
-                    selectedKey = key;
-                    showFullLineage = false;
-                    Host.syncURL(hubDocUrlForKey(key, byKey, maxVerByKey), false);
-                    refreshWiki[0].run();
-                    Element wikiEl = DomGlobal.document.getElementById("hub-wiki-root");
-                    if (wikiEl != null) wikiEl.scrollIntoView();
-                }, q -> {
-                    searchQuery = q;
-                    if (!q.equals(fieldValue(searchInput))) {
-                        setFieldValue(searchInput, q);
+            if (canvas != null) {
+                if (activeDoc == null) {
+                    panelAt(canvas, "hub-doc", () -> renderSpaceHome(root(), rows, visibleRows, maxVerByKey, searchInput, key -> {
+                        selectedKey = key;
+                        showFullLineage = false;
+                        Host.syncURL(hubDocUrlForKey(key, byKey, maxVerByKey), false);
+                        refreshWiki[0].run();
+                        Element wikiEl = DomGlobal.document.getElementById("hub-wiki-root");
+                        if (wikiEl != null) wikiEl.scrollIntoView();
+                    }, q -> {
+                        searchQuery = q;
+                        if (searchInput != null && !q.equals(fieldValue(searchInput))) {
+                            setFieldValue(searchInput, q);
+                        }
+                        refreshWiki[0].run();
+                    }), "home", treeSig, searchQuery, new ArrayList<>(activeFilters));
+                } else {
+                    String activeBaseZone = str(activeDoc, "artifact_uri") + "|" + str(activeDoc, "origin_zone");
+                    String activeFullRef = str(activeDoc, "artifact_uri") + "@v" + str(activeDoc, "version");
+                    List<JSONObject> activeVersions = versionsByBaseZone.get(activeBaseZone);
+                    JSONArray verSig = new JSONArray();
+                    if (activeVersions != null) {
+                        for (JSONObject vr : activeVersions) {
+                            verSig.set(verSig.size(), fields(vr, "version", "published_at", "tainted", "stale"));
+                        }
                     }
-                    refreshWiki[0].run();
-                });
-                if (refreshLineageRef != null) refreshLineageRef.run();
-                return;
+                    List<String> activeDerivedBy = derivedByMap.get(activeFullRef);
+                    panelAt(canvas, "hub-doc", () -> renderDocumentCanvas(root(), activeDoc, maxVerByKey, versionsByBaseZone, keyByRef, derivedByMap, allowDeclass, defFallbackCase, targetKey -> {
+                        selectedKey = targetKey;
+                        showFullLineage = false;
+                        Host.syncURL(hubDocUrlForKey(targetKey, byKey, maxVerByKey), false);
+                        refreshWiki[0].run();
+                        Element wikiEl = DomGlobal.document.getElementById("hub-wiki-root");
+                        if (wikiEl != null) wikiEl.scrollIntoView();
+                    }, () -> {
+                        selectedKey = "";
+                        showFullLineage = false;
+                        Host.syncURL("/hub", false);
+                        refreshWiki[0].run();
+                    }), "doc", selectedKey, activeDoc, verSig, activeDerivedBy, allowDeclass, defFallbackCase);
+                }
             }
-            canvas.innerHTML = "";
-            renderDocumentCanvas(canvas, activeDoc, maxVerByKey, versionsByBaseZone, keyByRef, derivedByMap, allowDeclass, defFallbackCase, targetKey -> {
-                selectedKey = targetKey;
-                showFullLineage = false;
-                Host.syncURL(hubDocUrlForKey(targetKey, byKey, maxVerByKey), false);
-                refreshWiki[0].run();
-                Element wikiEl = DomGlobal.document.getElementById("hub-wiki-root");
-                if (wikiEl != null) wikiEl.scrollIntoView();
-            }, () -> {
-                selectedKey = "";
-                showFullLineage = false;
-                Host.syncURL("/hub", false);
-                refreshWiki[0].run();
-            });
             if (refreshLineageRef != null) refreshLineageRef.run();
         };
-
-        searchInput.addEventListener("input", evt -> {
-            searchQuery = fieldValue(searchInput);
-            if (!searchQuery.trim().isEmpty() && !selectedKey.isEmpty()) {
-                selectedKey = "";
-                Host.syncURL("/hub", true);
-            }
-            refreshWiki[0].run();
-        });
-
-        for (String[] def : filterDefs) {
-            String key = def[0];
-            HTMLElement fc = add(filterSet, "md-filter-chip", "");
-            fc.className = "hub-filter-chip";
-            fc.setAttribute("label", def[1]);
-            if (activeFilters.contains(key)) {
-                Js.asPropertyMap(fc).set("selected", true);
-            }
-            Icons.slot(fc, "icon", "tainted".equals(key) ? Icons.TRIANGLE_EXCLAMATION : ("stale".equals(key) ? Icons.ARROWS_ROTATE : Icons.SHIELD_CHECK));
-            fc.addEventListener("click", evt -> {
-                boolean sel = Boolean.TRUE.equals(Js.asPropertyMap(fc).get("selected"));
-                if (sel) activeFilters.add(key);
-                else activeFilters.remove(key);
-                refreshWiki[0].run();
-            });
-        }
 
         refreshWikiRef = refreshWiki[0];
         refreshWiki[0].run();

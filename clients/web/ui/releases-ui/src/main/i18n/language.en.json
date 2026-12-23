@@ -317,5 +317,7 @@
   "releases.metaStrategy": "Strategy",
   "releases.metaRollback": "Rollback ref",
   "releases.metaConnector": "CI connector",
-  "releases.metaGitOps": "GitOps app"
+  "releases.metaGitOps": "GitOps app",
+  "releases.graph.hideArchived": "Hide archived",
+  "releases.graph.showArchived": "Show {0} archived"
 }

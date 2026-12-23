@@ -288,7 +288,7 @@ func (s *Server) serveWorkspaceMenus(w http.ResponseWriter, r *http.Request, wc 
 		{ID: "hub", Title: "산출물 저장소", Path: "/hub"},
 		{ID: "cost", Title: "비용 및 승인 품질", Path: "/cost"},
 	}
-	writeNoStoreJSON(w, 200, map[string]any{
+	writeETagJSON(w, r, map[string]any{
 		"zone":            wc.zone,
 		"can_operate":     wc.canOperate(),
 		"node_admin":      wc.nodeAdmin,
@@ -348,7 +348,7 @@ func (s *Server) serveWorkspaceInbox(w http.ResponseWriter, r *http.Request, wc 
 	for id := range wsSeats {
 		preferred[id] = workspace.SeatSessionID(wc.current.ID, id)
 	}
-	writeNoStoreJSON(w, 200, s.buildInboxPayload(r, wc.zone, cards, fullCards, summaryCards, wsSeats, preferred, wc.current.ID))
+	writeETagJSON(w, r, s.buildInboxPayload(r, wc.zone, cards, fullCards, summaryCards, wsSeats, preferred, wc.current.ID))
 }
 
 func (s *Server) serveWorkspaceSyncIssues(w http.ResponseWriter, r *http.Request, wc workspaceRequestContext) {
@@ -934,7 +934,7 @@ func (s *Server) serveWorkspaceReleases(w http.ResponseWriter, r *http.Request, 
 			ExternalLinks: delivery.ResolveExternalLinks(fb.ExternalRef, fb.ExternalURL, nil, nil, origins),
 		})
 	}
-	writeNoStoreJSON(w, 200, map[string]any{
+	writeETagJSON(w, r, map[string]any{
 		"zone":                           z,
 		"releases":                       rows,
 		"external_refreshing":            extRefreshing,

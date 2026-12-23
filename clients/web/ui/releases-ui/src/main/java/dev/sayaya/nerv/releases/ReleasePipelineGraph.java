@@ -398,23 +398,18 @@ final class ReleasePipelineGraph {
             }
         }
 
-        HTMLElement section = add(root(), "section", "");
-        section.className = "flow-panel rel-pipe-panel";
-        HTMLElement head = add(section, "div", "");
-        head.className = "panel-head";
-        add(head, "p", "RELEASE PIPELINE GRAPH").className = "panel-kicker";
-        add(head, "h2", Labels.t("releases.graph.title", "릴리즈 승격 파이프라인")).className = "panel-title";
-        int visibleReleases = host.showArchivedReleases ? releases.size() : Math.max(0, releases.size() - archivedCount);
-        String metaText = Labels.t("releases.graph.stages", "배포 스테이지 ") + projects.size() + "개 / "
-                + Labels.t("releases.s019", "릴리즈 ") + visibleReleases + Labels.t("releases.s034", "건")
-                + (archivedCount > 0 && !host.showArchivedReleases ? (" (아카이브 " + archivedCount + "건 숨김)") : "");
-        add(head, "span", metaText).className = "panel-meta";
-        if (archivedCount > 0) {
-            action(head, host.showArchivedReleases ? "아카이브 숨기기" : ("아카이브 " + archivedCount + "건 보기"), () -> {
-                host.showArchivedReleases = !host.showArchivedReleases;
-                if (!host.lastSource.isEmpty()) host.render(host.lastSource, host.lastDetail);
-            }, false);
-        }
+        HTMLElement section = panel("releases", () -> {
+            HTMLElement sec = add(root(), "section", "");
+            sec.className = "flow-panel rel-pipe-panel";
+            HTMLElement graphSlotEl = add(sec, "div", "");
+            graphSlotEl.className = "rel-pipe-graph-slot";
+            HTMLElement detailHostEl = add(sec, "div", "");
+            detailHostEl.className = "rel-pipe-detail-host";
+        });
+        if (section == null) return;
+        HTMLElement graphSlot = (HTMLElement) section.querySelector(".rel-pipe-graph-slot");
+        HTMLElement detailHost = (HTMLElement) section.querySelector(".rel-pipe-detail-host");
+        if (graphSlot == null || detailHost == null) return;
 
         // Index deployment targets (Stages) and map each release to its stage.
         Map<String, JSONObject> stageById = new LinkedHashMap<>();
@@ -532,59 +527,82 @@ final class ReleasePipelineGraph {
             }
         }
 
-        // Prominent Production Gate CTA banner above the pipeline graph when a prod stage is unlocked.
-        HTMLElement gateCtaSlot = add(section, "div", "");
-        gateCtaSlot.className = "rel-pipe-gate-cta-slot";
+        final int finalArchivedCount = archivedCount;
+        final int finalMaxDepth = maxDepth;
+        final Runnable[] refreshDetail = new Runnable[1];
 
-        // Render Release pipeline horizontal DAG canvas.
-        HTMLElement graphWrap = add(section, "div", "");
-        graphWrap.className = "rel-pipe-wrap";
-        HTMLElement canvas = add(graphWrap, "div", "");
-        canvas.className = "rel-pipe-canvas";
-        HTMLElement cols = add(canvas, "div", "");
-        cols.className = "rel-pipe-columns";
+        panelAt(graphSlot, "releases-graph", () -> {
+            HTMLElement graphBox = add(root(), "div", "");
+            graphBox.className = "rel-pipe-graph-body";
+            HTMLElement head = add(graphBox, "div", "");
+            head.className = "panel-head";
+            add(head, "p", "RELEASE PIPELINE GRAPH").className = "panel-kicker";
+            add(head, "h2", Labels.t("releases.graph.title", "릴리즈 승격 파이프라인")).className = "panel-title";
+            int visibleReleases = host.showArchivedReleases ? releases.size() : Math.max(0, releases.size() - finalArchivedCount);
+            String metaText = Labels.t("releases.graph.stages", "배포 스테이지 ") + projects.size() + "개 / "
+                    + Labels.t("releases.s019", "릴리즈 ") + visibleReleases + Labels.t("releases.s034", "건")
+                    + (finalArchivedCount > 0 && !host.showArchivedReleases ? (" (아카이브 " + finalArchivedCount + "건 숨김)") : "");
+            add(head, "span", metaText).className = "panel-meta";
+            if (finalArchivedCount > 0) {
+                String archBtnLabel = host.showArchivedReleases
+                        ? Labels.t("releases.graph.hideArchived", "아카이브 숨기기")
+                        : Labels.t("releases.graph.showArchived", "아카이브 {0}건 보기").replace("{0}", String.valueOf(finalArchivedCount));
+                action(head, archBtnLabel, () -> {
+                    host.showArchivedReleases = !host.showArchivedReleases;
+                    if (!host.lastSource.isEmpty()) host.render(host.lastSource, host.lastDetail);
+                }, false);
+            }
 
-        JSONObject repoHeads = obj(payload, "repo_heads");
-        if (!repoSet.isEmpty()) {
-            HTMLElement whCol = add(cols, "div", "");
-            whCol.className = "rel-pipe-col";
-            add(whCol, "div", Labels.t("releases.graph.sourceCol", "소스 저장소")).className = "rel-pipe-col-head";
-            for (String repo : repoSet) {
-                JSONObject rdef = repoHeads == null ? null : obj(repoHeads, repo);
-                String branch = rdef == null || str(rdef, "default_branch").isEmpty() ? "main" : str(rdef, "default_branch");
-                String shortSha = rdef == null ? "" : str(rdef, "short_sha");
-                HTMLElement node = add(whCol, "div", "");
-                node.className = "rel-pipe-node rel-pipe-source";
-                node.setAttribute("data-node-id", "wh:" + repo);
-                HTMLElement top = add(node, "div", "");
-                top.className = "rel-pipe-node-top";
-                Icons.inline(top, Icons.CODE_BRANCH);
-                add(top, "strong", repo).className = "rel-pipe-node-title";
-                add(top, "span", branch).className = "badge neutral";
-                if (!shortSha.isEmpty()) {
-                    HTMLElement commitLine = add(node, "div", "");
-                    commitLine.className = "rel-pipe-cand-line";
-                    add(commitLine, "span", "HEAD").className = "rel-pipe-cand-k";
-                    add(commitLine, "code", shortSha).className = "rel-pipe-sha";
-                    List<JSONObject> cms = rdef == null ? new ArrayList<>() : host.objects(rdef, "commits");
-                    if (!cms.isEmpty()) {
-                        String subj = str(cms.get(0), "subject");
-                        if (subj.length() > 34) subj = subj.substring(0, 34) + "...";
-                        add(node, "p", subj).className = "rel-pipe-node-sub";
+            // Prominent Production Gate CTA banner above the pipeline graph when a prod stage is unlocked.
+            HTMLElement gateCtaSlot = add(graphBox, "div", "");
+            gateCtaSlot.className = "rel-pipe-gate-cta-slot";
+
+            // Render Release pipeline horizontal DAG canvas.
+            HTMLElement graphWrap = add(graphBox, "div", "");
+            graphWrap.className = "rel-pipe-wrap";
+            HTMLElement canvas = add(graphWrap, "div", "");
+            canvas.className = "rel-pipe-canvas";
+            HTMLElement cols = add(canvas, "div", "");
+            cols.className = "rel-pipe-columns";
+
+            JSONObject repoHeads = obj(payload, "repo_heads");
+            if (!repoSet.isEmpty()) {
+                HTMLElement whCol = add(cols, "div", "");
+                whCol.className = "rel-pipe-col";
+                add(whCol, "div", Labels.t("releases.graph.sourceCol", "소스 저장소")).className = "rel-pipe-col-head";
+                for (String repo : repoSet) {
+                    JSONObject rdef = repoHeads == null ? null : obj(repoHeads, repo);
+                    String branch = rdef == null || str(rdef, "default_branch").isEmpty() ? "main" : str(rdef, "default_branch");
+                    String shortSha = rdef == null ? "" : str(rdef, "short_sha");
+                    HTMLElement node = add(whCol, "div", "");
+                    node.className = "rel-pipe-node rel-pipe-source";
+                    node.setAttribute("data-node-id", "wh:" + repo);
+                    HTMLElement top = add(node, "div", "");
+                    top.className = "rel-pipe-node-top";
+                    Icons.inline(top, Icons.CODE_BRANCH);
+                    add(top, "strong", repo).className = "rel-pipe-node-title";
+                    add(top, "span", branch).className = "badge neutral";
+                    if (!shortSha.isEmpty()) {
+                        HTMLElement commitLine = add(node, "div", "");
+                        commitLine.className = "rel-pipe-cand-line";
+                        add(commitLine, "span", "HEAD").className = "rel-pipe-cand-k";
+                        add(commitLine, "code", shortSha).className = "rel-pipe-sha";
+                        List<JSONObject> cms = rdef == null ? new ArrayList<>() : host.objects(rdef, "commits");
+                        if (!cms.isEmpty()) {
+                            String subj = str(cms.get(0), "subject");
+                            if (subj.length() > 34) subj = subj.substring(0, 34) + "...";
+                            add(node, "p", subj).className = "rel-pipe-node-sub";
+                        }
                     }
                 }
             }
-        }
 
-        Map<String, HTMLElement> stageNodes = new LinkedHashMap<>();
-        HTMLElement detailHost = add(section, "div", "");
-        detailHost.className = "rel-pipe-detail-host";
-        Runnable[] refreshDetail = new Runnable[1];
+            Map<String, HTMLElement> stageNodes = new LinkedHashMap<>();
 
-        for (int depth = 1; depth <= maxDepth; depth++) {
-            HTMLElement stCol = add(cols, "div", "");
-            stCol.className = "rel-pipe-col";
-            add(stCol, "div", maxDepth == 1 ? Labels.t("releases.graph.targetCol", "배포 스테이지") : (depth + "단계 스테이지")).className = "rel-pipe-col-head";
+            for (int depth = 1; depth <= finalMaxDepth; depth++) {
+                HTMLElement stCol = add(cols, "div", "");
+                stCol.className = "rel-pipe-col";
+                add(stCol, "div", finalMaxDepth == 1 ? Labels.t("releases.graph.targetCol", "배포 스테이지") : (depth + "단계 스테이지")).className = "rel-pipe-col-head";
             for (Map.Entry<String, Integer> ent : stageDepth.entrySet()) {
                 if (ent.getValue() != depth) continue;
                 String pid = ent.getKey();
@@ -926,40 +944,75 @@ final class ReleasePipelineGraph {
             if (resizeTimer[0] != 0) DomGlobal.clearTimeout(resizeTimer[0]);
             DomGlobal.window.removeEventListener("resize", resizeListener);
         });
+        }, projects, host.releaseGraphSignature(releases), payload.get("repo_heads"), canManage, host.showArchivedReleases, host.selectedGraphStage, new ArrayList<>(archivedIds));
 
-        final int finalArchivedCount = archivedCount;
-        // Selected Stage Detail Panel directly below the graph (re-rendered in-place without redrawing the whole page!)
+        // Selected Stage Detail Panel as an independent panelAt("releases-detail") so
+        // unrelated releases or repo_heads updates never rebuild the active detail card.
         refreshDetail[0] = () -> {
-            detailHost.innerHTML = "";
-            if (host.selectedGraphStage.isEmpty() || !stageReleases.containsKey(host.selectedGraphStage)) return;
+            if (host.selectedGraphStage.isEmpty() || !stageReleases.containsKey(host.selectedGraphStage)) {
+                panelAt(detailHost, "releases-detail", () -> {
+                    HTMLElement emptyBox = add(root(), "div", "");
+                    emptyBox.className = "rel-pipe-detail-empty-slot";
+                }, "empty");
+                return;
+            }
             JSONObject selProj = stageById.get(host.selectedGraphStage);
             List<JSONObject> selRows = stageReleases.get(host.selectedGraphStage);
-            HTMLElement detailBox = add(detailHost, "div", "");
-            boolean stageChanged = !lastDetailStage.isEmpty() && !lastDetailStage.equals(host.selectedGraphStage);
-            lastDetailStage = host.selectedGraphStage;
-            detailBox.className = stageChanged ? "rel-pipe-detail is-entering" : "rel-pipe-detail";
-
-            HTMLElement detailHead = add(detailBox, "div", "");
-            detailHead.className = "rel-pipe-detail-head";
-            String selTitle = "__unassigned__".equals(host.selectedGraphStage)
-                    ? "미지정 배포 스테이지"
-                    : (selProj != null && !str(selProj, "name").isEmpty() ? str(selProj, "name") : host.selectedGraphStage);
-            HTMLElement dhLeft = add(detailHead, "div", "");
-            dhLeft.className = "rel-pipe-detail-title";
-            add(dhLeft, "h3", selTitle);
-            if (selProj != null) {
-                String repo = str(selProj, "repo_id");
-                String br = str(selProj, "default_branch");
-                if (!repo.isEmpty()) add(dhLeft, "span", repo + (br.isEmpty() ? "" : " / " + br)).className = "badge neutral";
+            JSONObject selectedRow = null;
+            if (!selRows.isEmpty()) {
+                if (!host.selectedGraphReleaseId.isEmpty()) {
+                    for (JSONObject row : selRows) {
+                        if (host.selectedGraphReleaseId.equals(str(obj(row, "release"), "release_id"))) {
+                            selectedRow = row;
+                            break;
+                        }
+                    }
+                }
+                if (selectedRow == null) {
+                    selectedRow = host.findFirstActive(selRows, archivedIds);
+                    if (selectedRow == null) selectedRow = selRows.get(0);
+                    host.selectedGraphReleaseId = str(obj(selectedRow, "release"), "release_id");
+                }
             }
-            if (selRows.isEmpty()) {
-                if (finalArchivedCount == 0 || host.showArchivedReleases) {
+            final JSONObject finalSelectedRow = selectedRow;
+            String selectedRelId = finalSelectedRow == null ? "" : str(obj(finalSelectedRow, "release"), "release_id");
+            JSONArray chipsSig = new JSONArray();
+            for (JSONObject r : selRows) {
+                JSONObject relObj = obj(r, "release");
+                if (relObj != null) {
+                    chipsSig.set(chipsSig.size(), fields(relObj, "release_id", "version", "state"));
+                }
+            }
+
+            panelAt(detailHost, "releases-detail", () -> {
+                if (selRows.isEmpty() && finalArchivedCount > 0 && !host.showArchivedReleases) {
+                    HTMLElement emptyBox = add(root(), "div", "");
+                    emptyBox.className = "rel-pipe-detail-empty-slot";
+                    return;
+                }
+                HTMLElement detailBox = add(root(), "div", "");
+                boolean stageChanged = !lastDetailStage.isEmpty() && !lastDetailStage.equals(host.selectedGraphStage);
+                lastDetailStage = host.selectedGraphStage;
+                detailBox.className = stageChanged ? "rel-pipe-detail is-entering" : "rel-pipe-detail";
+
+                HTMLElement detailHead = add(detailBox, "div", "");
+                detailHead.className = "rel-pipe-detail-head";
+                String selTitle = "__unassigned__".equals(host.selectedGraphStage)
+                        ? "미지정 배포 스테이지"
+                        : (selProj != null && !str(selProj, "name").isEmpty() ? str(selProj, "name") : host.selectedGraphStage);
+                HTMLElement dhLeft = add(detailHead, "div", "");
+                dhLeft.className = "rel-pipe-detail-title";
+                add(dhLeft, "h3", selTitle);
+                if (selProj != null) {
+                    String repo = str(selProj, "repo_id");
+                    String br = str(selProj, "default_branch");
+                    if (!repo.isEmpty()) add(dhLeft, "span", repo + (br.isEmpty() ? "" : " / " + br)).className = "badge neutral";
+                }
+                if (selRows.isEmpty()) {
                     HTMLElement emptyNote = add(detailBox, "p", "이 스테이지에 등록된 릴리즈가 아직 없습니다. 상단의 새 릴리즈 계획 패널에서 릴리즈를 등록해 보세요.");
                     emptyNote.className = "rel-pipe-detail-empty";
-                } else {
-                    detailHost.innerHTML = "";
+                    return;
                 }
-            } else {
                 if ("__unassigned__".equals(host.selectedGraphStage)) {
                     List<String> finUnassigned = new ArrayList<>();
                     for (JSONObject ur : selRows) {
@@ -973,20 +1026,6 @@ final class ReleasePipelineGraph {
                         action(detailHead, "종료된 미지정 릴리즈 " + finUnassigned.size() + "건 모두 아카이브",
                                 () -> host.archiveReleasesBatch(finUnassigned), false);
                     }
-                }
-                JSONObject selectedRow = null;
-                if (!host.selectedGraphReleaseId.isEmpty()) {
-                    for (JSONObject row : selRows) {
-                        if (host.selectedGraphReleaseId.equals(str(obj(row, "release"), "release_id"))) {
-                            selectedRow = row;
-                            break;
-                        }
-                    }
-                }
-                if (selectedRow == null) {
-                    selectedRow = host.findFirstActive(selRows, archivedIds);
-                    if (selectedRow == null) selectedRow = selRows.get(0);
-                    host.selectedGraphReleaseId = str(obj(selectedRow, "release"), "release_id");
                 }
 
                 if (selRows.size() > 1) {
@@ -1084,8 +1123,8 @@ final class ReleasePipelineGraph {
 
                 HTMLElement cardHost = add(detailBox, "div", "");
                 cardHost.className = "rel-pipe-detail-card-host";
-                host.renderReleaseDetailCard(cardHost, selectedRow, cases, stageById, canManage, canRevert, archivedIds);
-            }
+                host.renderReleaseDetailCard(cardHost, finalSelectedRow, cases, stageById, canManage, canRevert, archivedIds);
+            }, host.selectedGraphStage, selProj, finalSelectedRow, chipsSig, host.caseIdsSignature(cases), canManage, canRevert, host.showArchivedReleases, archivedIds.contains(selectedRelId));
         };
         refreshDetail[0].run();
     }

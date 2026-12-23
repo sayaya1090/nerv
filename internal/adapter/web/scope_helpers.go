@@ -203,5 +203,5 @@ func (s *Server) serveScopedAgents(w http.ResponseWriter, r *http.Request, z zon
 	} else {
 		resp["scheduler"] = s.svc.SchedulerStatus(z)
 	}
-	writeNoStoreJSON(w, http.StatusOK, resp)
+	writeETagJSON(w, r, resp)
 }
