@@ -924,43 +924,16 @@
 
   function computeSettingsRailState(isNodeAdmin, wsId, currentId) {
     const hasWorkspace = Boolean(wsId);
-    const showNodeAdmin = Boolean(isNodeAdmin);
-    // In node-global context (!workspaceID) for node admins, #open-node-admin already opens
-    // the node /settings screen, so hide the redundant #open-settings entry.
-    const showSettings = !(showNodeAdmin && !hasWorkspace);
-    const nodeAdminActive = Boolean(showNodeAdmin && !hasWorkspace && currentId === "settings");
-    const settingsActive = Boolean(showSettings && currentId === "settings" && !nodeAdminActive);
     return {
-      showNodeAdmin,
-      showSettings,
-      nodeAdminActive,
-      settingsActive,
+      showSettings: true,
+      settingsActive: Boolean(currentId === "settings"),
       settingsScope: hasWorkspace ? "workspace" : "node"
     };
   }
 
   function syncScopeContextBadge() {
-    const badge = $("scope-context-badge");
-    if (badge) {
-      if (workspaceID) {
-        badge.hidden = false;
-        badge.dataset.scope = "workspace";
-        badge.textContent = t("shell.scope.workspace", "워크스페이스") + " · " + (activeWorkspaceName || workspaceID);
-      } else if (nodeAdmin) {
-        badge.hidden = false;
-        badge.dataset.scope = "node";
-        badge.textContent = t("shell.scope.node", "노드 전역 관리");
-      } else {
-        badge.hidden = true;
-      }
-    }
     const currentId = typeof menuPath === "function" ? menuPath()?.id : "";
     const railState = computeSettingsRailState(nodeAdmin, workspaceID, currentId);
-    const nodeAdminEl = $("open-node-admin");
-    if (nodeAdminEl) {
-      nodeAdminEl.hidden = !railState.showNodeAdmin;
-      nodeAdminEl.fullWidthIndicator = true;
-    }
     const settingsEl = $("open-settings");
     if (settingsEl) {
       settingsEl.hidden = !railState.showSettings;
@@ -1046,14 +1019,6 @@
     const logoutEl = $("logout");
     if (logoutEl) logoutEl.fullWidthIndicator = true;
     const railState = computeSettingsRailState(nodeAdmin, workspaceID, currentId);
-    const nodeAdminEl = $("open-node-admin");
-    if (nodeAdminEl) {
-      nodeAdminEl.hidden = !railState.showNodeAdmin;
-      nodeAdminEl.fullWidthIndicator = true;
-      nodeAdminEl.active = railState.nodeAdminActive;
-      if (railState.nodeAdminActive) nodeAdminEl.setAttribute("selected", "");
-      else nodeAdminEl.removeAttribute("selected");
-    }
     const settingsEl = $("open-settings");
     if (settingsEl) {
       settingsEl.hidden = !railState.showSettings;
@@ -1466,27 +1431,10 @@
       runPageCleanups();
       $("nerv-view").replaceChildren();
       $("heading").textContent=t("shell.page.not_found","페이지를 찾을 수 없습니다");
-      $("section-code").textContent="";
       return;
     }
     if (!opts.refreshing || menu.id !== lastMenuId) {
       $("heading").textContent=t("menu."+menu.id, menu.title);
-      const secEl = $("section-code");
-      secEl.replaceChildren();
-      const secIcons = MENU_ICONS[menu.id];
-      if (secIcons) {
-        const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-        svg.setAttribute("viewBox", secIcons[0]);
-        svg.setAttribute("preserveAspectRatio", "xMidYMid meet");
-        svg.setAttribute("aria-hidden", "true");
-        svg.setAttribute("class", "fa-icon eyebrow-icon");
-        const p = document.createElementNS("http://www.w3.org/2000/svg", "path");
-        p.setAttribute("fill", "currentColor");
-        p.setAttribute("d", secIcons[2]);
-        svg.append(p);
-        secEl.append(svg);
-      }
-      secEl.append(document.createTextNode(sections[menu.id]));
     }
     if (menu.id === "onboarding") {
       hideProgress();
@@ -1765,13 +1713,6 @@
       else {
         await render({silent: opts.silent !== false, livePulse: Boolean(opts.livePulse), refreshing:true, forceExternalRefresh: Boolean(opts.forceExternalRefresh)});
       }
-      if (opts.livePulse && $("stream").classList.contains("live")) {
-        $("stream").textContent = t("shell.stream.updated","실시간 연결 - 방금 갱신");
-        clearTimeout(syncPulseTimer);
-        syncPulseTimer = setTimeout(() => {
-          if ($("stream").classList.contains("live")) $("stream").textContent = t("shell.stream.live","실시간 연결");
-        }, 2200);
-      }
     } catch (err) { if (current===epoch) fail(err); }
   }
   let dockLiveRefreshTimer = 0;
@@ -1787,8 +1728,11 @@
     if (!refreshTimer) refreshTimer=setTimeout(() => {refreshTimer=undefined;refresh({silent:true,livePulse:true});},delayMs);
   }
   function streamState(connected) {
-    $("stream").classList.toggle("live",connected);
-    $("stream").textContent=connected?t("shell.stream.live","실시간 연결"):t("shell.stream.reconnecting","다시 연결 중");
+    const el = $("stream");
+    if (!el) return;
+    el.classList.toggle("live", Boolean(connected));
+    el.hidden = Boolean(connected);
+    el.textContent = connected ? t("shell.stream.live", "실시간 연결") : t("shell.stream.reconnecting", "다시 연결 중");
   }
   // WebSocket stream: one-time ticket (browsers cannot send X-Nerv-Token on upgrade) -> /api/stream -> resume.
   async function startStream(current, streamZone) {
@@ -1884,7 +1828,7 @@
     connection?.abort(); resetLive(); clearTimeout(refreshTimer); refreshTimer=undefined;
     resetAgentDock();
     clearPage(); clearNav();
-    $("heading").textContent=t("shell.connecting","연결 중"); $("section-code").textContent="";
+    $("heading").textContent=t("shell.connecting","연결 중");
     try {
       if (!prevZone && !workspaceID) {
         workspaceID = urlWorkspaceID() || savedWorkspaceID();
@@ -12434,19 +12378,6 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       window.__nervRail?.close?.();
       go("/settings");
     };
-    const nodeAdminBtn = $("open-node-admin");
-    if (nodeAdminBtn) {
-      nodeAdminBtn.addEventListener("click", e => {
-        e?.preventDefault?.();
-        window.__nervRail?.close?.();
-        workspaceID = "";
-        activeWorkspaceName = "";
-        saveWorkspaceID("");
-        syncWorkspaceURL(false, "/settings");
-        evidenceInvalidated?.("*");
-        enter(zone);
-      });
-    }
     const settingsBtn = $("open-settings");
     if (settingsBtn) settingsBtn.addEventListener("click", openSettings);
     const mobSettingsBtn = $("mobile-settings");

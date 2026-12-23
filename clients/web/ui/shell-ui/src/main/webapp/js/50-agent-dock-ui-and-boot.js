@@ -1315,19 +1315,6 @@
       window.__nervRail?.close?.();
       go("/settings");
     };
-    const nodeAdminBtn = $("open-node-admin");
-    if (nodeAdminBtn) {
-      nodeAdminBtn.addEventListener("click", e => {
-        e?.preventDefault?.();
-        window.__nervRail?.close?.();
-        workspaceID = "";
-        activeWorkspaceName = "";
-        saveWorkspaceID("");
-        syncWorkspaceURL(false, "/settings");
-        evidenceInvalidated?.("*");
-        enter(zone);
-      });
-    }
     const settingsBtn = $("open-settings");
     if (settingsBtn) settingsBtn.addEventListener("click", openSettings);
     const mobSettingsBtn = $("mobile-settings");

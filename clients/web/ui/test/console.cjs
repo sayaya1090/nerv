@@ -591,7 +591,7 @@ async function run() {
     }
 
     // Verify Settings & Doctor screen live against real Go server!
-    await manager.locator('#open-node-admin:visible, #open-settings:visible').first().click();
+    await manager.locator('#open-settings').click();
     await manager.locator('.doctor-panel').waitFor();
     await manager.getByText('sandbox-exec', {exact: false}).first().waitFor();
     assert.equal(await manager.locator('#add-vault-btn').count(), 0, 'file-only Vault section must be read-only in Web UI');
@@ -763,7 +763,7 @@ async function run() {
     await usersPage.getByRole('button',{name:'검토한 결과 보내기',exact:true}).click();
     await usersPage.locator('[data-handoff]').waitFor({state:'detached'});
     assert.equal(returned,'Reviewed result');
-    await usersPage.locator('#open-node-admin:visible, #open-settings:visible').first().click();
+    await usersPage.locator('#open-settings').click();
     await usersPage.locator('#settings-tab-access').click();
     await usersPage.locator('#manage-users').click();
     await usersPage.locator('#user-type').click().then(() => usersPage.locator('#user-type md-select-option[value="sso"]').click());
@@ -923,7 +923,7 @@ async function run() {
     assert.equal((await english.locator('#refresh').innerText()).trim(),'Refresh');
     await english.getByText('Case progress pipeline by stage',{exact:true}).waitFor();
     assert(!/[가-힣]/.test(await english.locator('#railNav').evaluate(el=>[...el.querySelectorAll('.dest')].map(d=>d.label+' '+d.textContent).join(' '))),'English nav must not contain Korean');
-    await english.locator('#open-node-admin:visible, #open-settings:visible').first().click();
+    await english.locator('#open-settings').click();
     await english.locator('#settings-tab-access').click();
     await english.locator('#lang').waitFor();
     await english.locator('#lang').click();
@@ -1052,7 +1052,7 @@ async function run() {
     assert.equal((await scopePicker.locator("md-select-option[selected]").innerText()).trim(), "워크스페이스 선택");
     await scopePicker.click();
     await scopePicker.locator('md-select-option[value="alpha"]').click();
-    await nodeManager.locator("#open-node-admin").click();
+    await nodeManager.evaluate(() => window.NervConsole.openNodeSettings());
     await nodeManager.waitForFunction(() => document.querySelector("#active-workspace md-select-option[selected]")?.textContent?.trim() === "워크스페이스 선택");
     assert.equal(await scopePicker.evaluate(el => el.value || ""), "");
     await nodeManager.close();

@@ -1308,7 +1308,7 @@ md-outlined-card .inquiry-send {
   .login-options {
     border-radius: 0 0 var(--md-sys-shape-corner-large) var(--md-sys-shape-corner-large);
   }
-  .page-heading { margin: 18px 0 16px; }
+  .page-heading { margin: 8px 0 10px; }
   md-outlined-card { padding: 14px; }
   md-outlined-card.kcard { padding: 14px; }
   .flow-panel, .kanban-board, .squad-matrix { padding: 14px 12px; }
