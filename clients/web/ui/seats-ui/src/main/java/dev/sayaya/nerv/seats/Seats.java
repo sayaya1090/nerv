@@ -32,6 +32,7 @@ public class Seats implements EntryPoint {
     private JSONObject lastOrgOptDiagnosis = null;
     private JSONObject lastOrgImpact = null;
     private String lastOrgImpactKey = "";
+    private String lastScopeKey = "";
     private boolean rolesOpen = false;
     private boolean askOpen = false;
     private String pendingEditSeatId = "";
@@ -54,6 +55,24 @@ public class Seats implements EntryPoint {
 
     private void render(String source, String detail) {
         JSONObject payload = parse(source);
+        String scopeKey = str(payload, "zone") + "|" + str(payload, "workspace_id");
+        if (!scopeKey.equals(lastScopeKey)) {
+            lastScopeKey = scopeKey;
+            lastRoleGapDiagnosis = null;
+            lastOrgOptDiagnosis = null;
+            lastOrgImpact = null;
+            lastOrgImpactKey = "";
+            pendingEditSeatId = "";
+            activeAskSeat = "";
+            activeAskSession = "default";
+            lastInitializedSeat = "";
+            loadedResumeTurns.clear();
+            fetchedResumeKeys.clear();
+            pendingQuestions.clear();
+            pendingBaseTurnCounts.clear();
+            failedQuestions.clear();
+            failedErrors.clear();
+        }
         JSONObject dossiers = obj(payload, "dossiers");
         boolean canManageNode = Host.canManage();
         boolean canManageSeats = canManageNode || bool(payload, "can_manage_workspace_seats");
@@ -77,7 +96,7 @@ public class Seats implements EntryPoint {
                 }
             }
             if (targetRow == null) {
-                panel("empty", () -> empty(Labels.t("seats.s017", "이 보안 구역에서 해당 항목을 찾을 수 없습니다.")));
+                panel("empty", () -> empty(Labels.t("seats.s017", "이 보안 구역에서 해당 항목을 찾을 수 없습니다.")), scopeKey);
                 return;
             }
             final JSONObject seatRow = targetRow;
@@ -98,17 +117,16 @@ public class Seats implements EntryPoint {
                 appendAgentStatusBadge(crumb, payload, seatId, "");
             }, seatId, seatRuntimeState);
             panel("seat-detail/" + seatId, () -> renderSeatCard(payload, seatRow, dossiers, seatId, seatZone, canManageSeats, canOperateSeats, true, openEditorOnRoute),
-                    seatRow, obj(dossiers, seatId), payload.get("native_routes"), payload.get("runtime_providers"), seatRuntimeState, str(obj(obj(payload,"seat_runtime_states"),seatId),"workdir"), openEditorOnRoute);
+                    scopeKey, seatRow, obj(dossiers, seatId), payload.get("native_routes"), payload.get("runtime_providers"), seatRuntimeState, str(obj(obj(payload,"seat_runtime_states"),seatId),"workdir"), openEditorOnRoute);
             return;
         }
         if (canManageNode) {
             panel("judge", () -> renderJudgePanel(payload), fields(payload, "judges", "native_routes", "runtime_providers", "deployment_tier"));
         }
         if (canManageSeats) {
-            panel("provision", () -> renderProvisionSeatPanel(payload), fields(payload, "repos", "templates", "native_routes", "template_routes", "runtime_providers"));
+            panel("provision", () -> renderProvisionSeatPanel(payload), fields(payload, "workspace_id", "repos", "templates", "native_routes", "template_routes", "runtime_providers"));
         }
-        String impactScopeKey = str(payload, "zone") + "|" + str(payload, "workspace_id");
-        panel("org-impact", () -> renderOrgImpactPanel(impactScopeKey), impactScopeKey, lastOrgImpact);
+        panel("org-impact", () -> renderOrgImpactPanel(scopeKey), scopeKey, lastOrgImpact);
         String localNode=str(payload,"local_node");
         if (!localNode.isEmpty() || !values(payload,"remote_nodes").isEmpty()) {
             panel("local-node", () -> nodeHeading(Labels.t("cluster.local","이 노드"), localNode, "active"), localNode);
@@ -120,7 +138,7 @@ public class Seats implements EntryPoint {
             seatCards++;
             String seatId = str(row, "seat_id"), seatZone = str(row, "zone");
             panel("seat/" + seatId, () -> renderSeatCard(payload, row, dossiers, seatId, seatZone, canManageSeats, canOperateSeats, false, false),
-                    row, obj(dossiers, seatId), payload.get("native_routes"), payload.get("runtime_providers"), resolveSeatRuntimeState(payload, seatId, ""));
+                    scopeKey, row, obj(dossiers, seatId), payload.get("native_routes"), payload.get("runtime_providers"), resolveSeatRuntimeState(payload, seatId, ""));
         }
         for (JSONValue value : values(payload, "remote_nodes")) {
             JSONObject node = value.isObject();
@@ -155,7 +173,7 @@ public class Seats implements EntryPoint {
             }
         }
         if (seatCards == 0 && values(payload, "remote_nodes").isEmpty()) {
-            panel("empty", () -> empty(Labels.t("seats.s016", "등록된 담당 에이전트가 없습니다.")));
+            panel("empty", () -> empty(Labels.t("seats.s016", "등록된 담당 에이전트가 없습니다.")), scopeKey);
         }
     }
 
