@@ -5,7 +5,7 @@ const path = require('node:path');
 
 const root = path.resolve(__dirname, '..', '..', '..', '..');
 const panelPath = path.join(root, 'clients/web/ui/cases-ui/src/main/java/dev/sayaya/nerv/cases/IssueTriagePanel.java');
-const cssSourcePath = path.join(root, 'clients/web/ui/shell-ui/src/main/webapp/css/30-releases-and-cases.css');
+const cssSourcePath = path.join(root, 'clients/web/ui/shell-ui/src/main/webapp/css/35-cases-and-issues.css');
 const cssPath = path.join(root, 'clients/web/ui/shell-ui/src/main/webapp/console.css');
 
 test('CASE-244/247: IssueTriagePanel renders expanded clamped markdown body excerpt and moves external links into header', () => {
