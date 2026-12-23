@@ -706,12 +706,21 @@
 .rel-metric-v {
   font-weight: 700;
 }
-.rel-sha-copy {
+.rel-sha-copy,
+.rel-branch-copy,
+.rel-copy-chip {
   cursor: pointer;
   font-family: var(--nerv-font-mono);
 }
-.rel-sha-copy:hover {
+.rel-sha-copy:hover,
+.rel-branch-copy:hover,
+.rel-copy-chip:hover {
   border-color: var(--md-sys-color-primary);
+}
+.rel-copy-chip.is-copied {
+  border-color: var(--md-sys-color-primary);
+  background: var(--md-sys-color-primary-container);
+  color: var(--md-sys-color-on-primary-container);
 }
 .rel-mini-bar {
   display: inline-block;
