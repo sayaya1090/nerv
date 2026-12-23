@@ -7,7 +7,8 @@
 | 표준 레이블 | 의미 | 예시 |
 |---|---|---|
 | 노드 / Node | NERV가 실행되는 인스턴스 | 사내 테스트 머신 |
-| 워크스페이스 / Workspace | 팀이 함께 일하고 사용자별 역할과 저장소/에이전트 범위를 정하는 공간 | 커머스팀 |
+| 컴패니언 / Companion | 역할(R&R)·행동 지침·업무 기억(Dossier)을 유지하며 팀과 함께 일하는 상주 AI 동료 (백엔드 `Seat`, 경로 `/companions`, API `/api/seats`) | backend-dev |
+| 워크스페이스 / Workspace | 팀이 함께 일하고 사용자별 역할과 저장소/컴패니언 범위를 정하는 공간 | 커머스팀 |
 | 저장소 / Repository | NERV 인스턴스에 등록되어 케이스와 릴리즈에 사용하는 Git 저장소 (`[repos.*]`) | payments-api |
 | 커넥터 / Connector | GitHub, GitLab, Jira, Confluence, CI 등 외부 서비스 인증 및 통신 설정 (`[integrations.*]`) | 사내 GitHub 연결 |
 | 배포 스테이지 / Deployment stage | 출시할 환경, 브랜치, 릴리즈 저장소, 선행 승격 순서(`upstream_targets`), 승인 및 검증 정책 프로필 (백엔드 `delivery.Project`, `/api/projects`) | 스테이징, 운영 |
@@ -20,14 +21,14 @@
 |---|---|---|
 | `/inbox` | 수신함 (`DECISIONS`) | 에이전트 질문, 원격 노드 핸드오프 승인, 릴리즈 배포/예외 승인 결정 카드 처리 |
 | `/cases` | 케이스 (`CASES`) | 업무 케이스 생성, 칸반/목록 조회, 상세(`/cases/<CASE-ID>`)에서 단계/실행 계획/산출물 확인 |
-| `/seats` | 담당 에이전트 (`AGENTS`) | 에이전트 생성/삭제, R&R, 모델/엔드포인트 설정, 업무 기록 정리(Dream), 원격 노드 확인 |
-| `/releases` | 릴리즈 (`RELEASES`) | 릴리즈 파이프라인 보드(`/releases`), 새 릴리즈 작성(`/releases/new`), 릴리즈 편집(`/releases/<REL-ID>/edit`), 배포 스테이지 목록(`/releases/stages`), 스테이지 등록/편집(`/releases/stages/new`, `/releases/stages/<STAGE-ID>`) |
-| `/agents` | 런타임 (`RUNTIMES`) | 실행 중인 에이전트 프로세스 및 실시간 작업 상태 모니터링 |
+| `/companions` | 컴패니언 (`COMPANIONS`) | 컴패니언 생성/삭제, R&R, 모델/엔드포인트 설정, 업무 기록 정리(Dream), 최근 세션 이어받기, 원격 노드 공개 관리 (구 `/seats` 경로 호환 유지) |
+| `/releases` | 릴리즈 (`RELEASES`) | 릴리즈 파이프라인 보드(`/releases`, 후보 SHA·브랜치 원클릭 복사), 새 릴리즈 작성(`/releases/new`), 릴리즈 편집(`/releases/<REL-ID>/edit`), 배포 스테이지 목록(`/releases/stages`), 스테이지 등록/편집(`/releases/stages/new`, `/releases/stages/<STAGE-ID>`) |
+| `/agents` | 런타임 (`RUNTIMES`) | 실행 중인 컴패니언 프로세스 및 실시간 작업 상태 모니터링 (상태별 필터 칩: 전체/실행 중/오류·점검 필요/대기 + 빠른 검색) |
 | `/hub` | 산출물 위키 (`ARTIFACTS`) | 좌측 경로 트리(검색/상태 필터/버전 전환)와 우측 컨플루언스형 마크다운 문서 본문 열람, 비식별 반출 요청, 하단 파생 계보 그래프 |
-| `/cost` | 사용량/비용 (`TELEMETRY`) | 에이전트/모델별 토큰 사용량 및 비용 통계 |
-| `/settings` | 설정 및 진단 (`SETTINGS`) | 화면 표시 -> 런타임 설정(저장소, 커넥터, 엔드포인트) -> 워크스페이스 구성 -> 사용자 및 로그인 -> 환경 진단(Doctor) |
-| `/workspaces/new` | 새 워크스페이스 통합 프로비저닝 (`PROVISION`) | 대화형 가이드 에이전트 + 저장소·커넥터·엔드포인트·좌석·릴리즈 스테이지 일괄 구성 (`?` 도움말 토글, 독에서 "워크스페이스 만들자" 요청 시 즉시 이동) |
-| `/setup` | 무설정 최초 실행 부트스트랩 (`SETUP`) | `nerv.toml` 미존재 시 1회성 토큰 잠금 해제 후 노드+첫 워크스페이스 온보딩 프로비저닝 (완료 즉시 비활성화) |
+| `/cost` | 사용량/비용 (`TELEMETRY`) | 컴패니언(`COMPANION EFFICIENCY`)/하네스/케이스/릴리즈별 토큰 사용량 및 비용 통계 (기간 필터 칩: 전체/최근 7일/최근 30일 + 대상 검색) |
+| `/settings` | 설정 및 진단 (`SETTINGS`) | 노드 관리 4개 위계 카테고리 탭(`노드 상태·핵심 정책` / `워크스페이스·운영 자원` / `원격 피어·접근 제어` / `표시·개인 환경`), 피어 실시간 상태·버전·클러스터 업데이트, 워크스페이스 스코프 설정(해당 워크스페이스 피어·연결 자원) |
+| `/workspaces/new` | 새 워크스페이스 통합 프로비저닝 (`PROVISION`) | 첫 단계 프로비저닝 방식 선택(새 로컬 워크스페이스 4개 모듈: 저장소·컴패니언·외부 커넥터·릴리즈 스테이지 / 기존 원격 클러스터 합류 `?mode=join` 2개 모듈: 저장소·컴패니언), 복수 저장소/컴패니언, 사전 검증(`다시 검증` 하단 푸터 통합) 및 대화형 가이드 |
+| `/setup` | 무설정 최초 실행 부트스트랩 (`SETUP`) | `nerv.toml` 미존재 시 1회성 토큰 잠금 해제 후 독립 노드(6개 모듈) 또는 기존 클러스터 합류(`join_cluster`, 2개 모듈) 온보딩 프로비저닝 (완료 즉시 비활성화) |
 
 ## 3. Canonical Selector (콘솔 DOM 앵커)
 
@@ -41,13 +42,13 @@
 | 설정 및 진단 메뉴 (좌하단) | 전역 | `#open-settings` |
 | 새로고침 버튼 | 전역 | `#refresh` (모바일 `<=720px`에서 아이콘 전용 컴팩트 표시) |
 | 에이전트 독 (Agent Dock) | 전역 | `#agent-dock`, `#dock-toggle`, `#dock-seat`, `#dock-destination`, `#dock-input`, `#dock-send` (전송 / 실행 중 케이스 지시 등록 동적 아이콘 버튼), `#dock-stop` (실행 중단 아이콘 버튼, `POST /api/seats/{seatID}/cancel`), `#dock-position`, `#dock-expand`, `#dock-clear`, `#dock-collapse` |
-| 수신함 결정 지시 / 질의 폼 / 조직 제안·프로비저닝 복구 | `/inbox` | `#inbox-directive-form`, `#inquiry-form`, `.inbox-option-row`, `.inbox-answer-form`, `#apply` (확인 모달 적용), `.org-proposal-card`, `.org-proposal-spec-grid`, `.org-proposal-edit-form`, `.org-proposal-approve-btn`, `.org-proposal-defer-btn`, `.org-proposal-reject-btn`, `.org-provision-card`, `.org-provision-retry-btn` |
-| 담당 에이전트 위치 모드 / 원격 공개 / 구성 최적화·효과 평가 / 삭제 | `/seats` | `#new-seat-location-mode`, `.seat-switch-location-mode` (등록 저장소 vs 일반 로컬 폴더 배타적 2택 모드), `.seat-remote-publish-bar`, `.seat-remote-publish-chip`, `[data-seat-card="<SEAT-ID>"] > header .delete-seat-btn`, `#diagnose-org-opt-btn`, `.org-opt-alts`, `.org-opt-factors`, `.org-opt-propose-btn`, `.org-impact-panel`, `.org-impact-refresh-btn` |
+| 수신함 결정 지시 / 질의 폼 / 케이스 제안 인라인 편집 / 조직 제안·프로비저닝 복구 | `/inbox` | `#inbox-directive-form`, `#inquiry-form`, `.inbox-option-row`, `.inbox-answer-form`, `#apply` (확인 모달 적용), `.org-proposal-card`, `.org-proposal-spec-grid`, `.org-proposal-edit-form`, `.org-proposal-approve-btn`, `.org-proposal-defer-btn`, `.org-proposal-reject-btn`, `.org-provision-card`, `.org-provision-retry-btn` |
+| 컴패니언 위치 모드 / 원격 공개 / 구성 최적화·효과 평가 / 삭제 | `/companions` | `#new-seat-location-mode`, `.seat-switch-location-mode` (등록 저장소 vs 일반 로컬 폴더 배타적 2택 모드), `.seat-remote-publish-bar`, `.seat-remote-publish-chip`, `[data-seat-card="<SEAT-ID>"] > header .delete-seat-btn`, `#diagnose-org-opt-btn`, `.org-opt-alts`, `.org-opt-factors`, `.org-opt-propose-btn`, `.org-impact-panel`, `.org-impact-refresh-btn` |
 | 케이스 상세 제어 (자율 수행 / 보호 경로 승인 / 스티어링 / 단계 / 시각적 Pact 편집기) | `/cases/<CASE-ID>` | `.case-solve-actions` (한 줄 통합 액션 바: `.case-solve-back-btn`, `#solve-case-btn`, `.case-protected-pill`, `#request-protected-paths-btn`, `#pending-protected-paths-btn`), `#case-steering-cockpit`, `#steer-directive-input`, `#case-steps-textarea`, `#save-case-steps-btn`, `#inv-question`, `#run-investigate-btn`, `#pact-visual-id`, `#pact-visual-blast`, `#pact-visual-compat`, `#pact-visual-rollback`, `.pact-task-card`, `.pact-protected-toggle`, `#pact-decision-id`, `.pact-raw-details`, `#submit-pact-btn`, `#ratify-pact-btn`, `#run-case-btn` |
-| 런타임 매트릭스 / 스케줄러 | `/agents` | `.squad-matrix`, `.scheduler-panel`, `.agent-board` |
+| 런타임 매트릭스 / 스케줄러 / 상태 필터 | `/agents` | `#agents-filter-bar`, `.squad-matrix`, `.scheduler-panel`, `.agent-board` |
 | 산출물 위키 검색 / 반출 요청 | `/hub` | `#hub-wiki-root`, `#hub-wiki-search`, `#declass-case-input`, `#declass-summary-input`, `#submit-declass-btn`, `target_id="<artifact_uri>@v<N>"` |
-| 사용량/비용 KPI 및 구성 변경 전후 비용 효율 요약 | `/cost` | `.cost-kpi-panel`, `.cost-org-impact-panel`, `.cost-org-impact-seats-btn` |
-| 원격 노드 페어링 및 공개 관리 (노드 관리자 전용) | `/settings` | `#peer-pairing-panel`, `#peer-invite-scope`, `#peer-invite-url`, `#peer-invite-btn`, `#peer-invite-output`, `#peer-register-key`, `#peer-register-local-url`, `#peer-register-send-handoffs`, `#peer-register-create-ws`, `#peer-register-btn` |
+| 사용량/비용 KPI, 기간·대상 필터 및 구성 변경 전후 비용 효율 요약 | `/cost` | `.cost-kpi-panel`, `#cost-filter-bar`, `#cost-period-chips`, `#cost-target-search`, `.cost-org-impact-panel`, `.cost-org-impact-seats-btn` |
+| 설정 카테고리 탭 / 원격 노드 페어링·실시간 상태·클러스터 업데이트 | `/settings` | `#settings-category-tabs`, `#peer-pairing-panel`, `#peer-invite-scope`, `#peer-invite-zone`, `#peer-invite-url`, `#peer-invite-btn`, `#peer-invite-output`, `#peer-invite-copy-btn`, `#peer-register-key`, `#peer-register-local-url`, `#peer-register-send-handoffs`, `#peer-register-create-ws`, `#peer-register-btn`, `#peer-upgrade-panel` |
 | 워크스페이스 구성 (생성/설명/저장소/에이전트 할당) | `/settings` | `#workspace-form`, `#workspace-description`, `#workspace-repos`, `#workspace-seats`, `#workspace-connectors`, `#open-workspace-provision-btn` |
 | 새 워크스페이스 통합 프로비저닝 (대화형 마법사) | `/workspaces/new` | `#nerv-provision-overlay`, `#provision-stepper`, `#provision-modules-grid`, `#provision-toggle-all-help`, `#provision-dry-run-btn`, `#provision-apply-btn` (독에서 새 워크스페이스 생성 요청 시 `nerv_ui_guide(navigate: "/workspaces/new")` 호출) |
 | 사용자 및 로그인 (계정 추가/목록/OIDC) | `/settings` | `#user-form`, `#user-list`, `#oidc-panel`, `#workspace-membership` |
@@ -70,9 +71,9 @@
 | 새 케이스 등록 | `/cases` | `#new-case-seat` (드롭다운), `#new-case-zone` (드롭다운), `#new-case-goal`, `#new-case-details`, `#new-case-minutes` (시간 한도 분, 기본 `45` · `#new-case-minutes-presets` 원클릭 프리셋 `45분`/`2시간`/`4시간`/`8시간`), (고급 설정) `#new-case-id`, `#new-case-ext`, `#new-case-cost` | `#submit-new-case` (이슈 수동 동기화: `#sync-issues-btn`) |
 | 케이스 상세 지시 / 조사 / 단계 / 실행 계획(Pact) | `/cases/<CASE-ID>` | (진행 현황 탭 — 모든 상태) `#solve-seat`, `#solve-memo-input` (**`verified`/`closed`/`aborted` 등 종결 케이스에 추가 지시·재실행 시 반드시 이 입력란 사용**), `#solve-target-branch`; (수행 기록 탭 — **미종결 케이스 전용**, `verified`/`closed`/`aborted` 상태에서는 DOM에 렌더링되지 않음) `#steer-seat-select`, `#steer-directive-input`; (자료 및 고급 제어 탭) `#case-steps-textarea`, `#inv-seat`, `#inv-question`, `#inv-evidence`, (시각적 실행 계획 편집기) `#pact-visual-id`, `#pact-visual-blast` (영향 범위 쉼표 구분), `#pact-visual-compat` (호환성 정책 드롭다운), `#pact-visual-rollback` (롤백 전략 드롭다운), `#pact-decision-id`, `#pact-tasks-list` (동적 Pact 작업 JSON 배열: `task_id`, `seat`, `task_class`, `mode`, `max_minutes`, `verify_runner`, `non_goals`, `allow_protected_paths`) 또는 개별 `.pact-task-card` 내부 `.pact-task-id`, `.pact-task-seat`, `.pact-task-class`, `.pact-task-mode`, `.pact-task-min`, `.pact-task-runner`, `.pact-task-non-goals`, `.pact-protected-toggle`, (고급 원본 JSON 토글 내부) `#pact-json-input`, `#attach-doc-provider`, `#attach-doc-source`, `#attach-doc-path` | `#solve-case-btn` (종결 케이스 재실행 포함), `#request-protected-paths-btn`, `#submit-steer-nudge` (미종결 케이스 전용), `#save-case-steps-btn`, `#run-investigate-btn`, `#submit-pact-btn`, `#submit-attach-doc` |
 | 접수 이슈 종결 | `/cases` | `details[data-close-issue="<ISS-ID>"] .issue-close-seat` (드롭다운), `.issue-close-resolution` (드롭다운), `.issue-close-comment` | `details[data-close-issue="<ISS-ID>"] .submit-close-issue` |
-| 담당 에이전트 등록 | `/seats` | `#new-seat-location-mode` (등록 저장소 vs 일반 폴더 2택 모드), `#new-seat-id`, `#new-seat-archetype` (드롭다운), `#new-seat-route` (런타임 경로 드롭다운), `#new-seat-provider` (프로바이더 드롭다운), `#new-seat-model-select` (모델 드롭다운), `#new-seat-model` (직접 입력 모델), `#new-seat-start-dir`, `#new-seat-capabilities` (칩 그룹, 예: `vision_input,image_gen`), `#new-seat-ns`, `#new-seat-responsibility`, `#new-seat-instructions` | `#submit-new-seat` |
-| 기존 에이전트 편집 (런타임·모델·R&R·지침) | `/seats` | `[data-seat-card="<SEAT-ID>"]` 내부 `.seat-switch-id`, `.seat-switch-archetype`, `.seat-switch-delegate` (런타임 드롭다운), `.seat-provider-select` (프로바이더 드롭다운), `.seat-model-select` (모델 드롭다운), `.seat-custom-model-input` (직접 입력 모델), `.seat-switch-responsibility`, `.seat-switch-instructions`, `.seat-switch-repo`, `.seat-switch-namespaces`, `.seat-switch-folder`, `.seat-switch-start-dir`, `.seat-switch-reason` | `[data-seat-card="<SEAT-ID>"] .switch-seat-btn` |
-| 팀 업무 분장 (R&R) / 판정 심사(Judge) | `/seats` | `#team-roles-list` (동적 R&R JSON 배열: `[{"seat_id":"...","duty":"..."}]`), `#team-role-add-seat`, `#team-role-add-duty`; (판정 심사) `#judge-delegate` (드롭다운), `#judge-provider`, `#judge-model-select` (드롭다운), `#judge-model` | `#save-team-roles-btn`, `#save-judge-btn` |
+| 컴패니언 등록 | `/companions` | `#new-seat-location-mode` (등록 저장소 vs 일반 폴더 2택 모드), `#new-seat-id`, `#new-seat-archetype` (드롭다운), `#new-seat-route` (런타임 경로 드롭다운), `#new-seat-provider` (프로바이더 드롭다운), `#new-seat-model-select` (모델 드롭다운), `#new-seat-model` (직접 입력 모델), `#new-seat-start-dir`, `#new-seat-capabilities` (칩 그룹, 예: `vision_input,image_gen`), `#new-seat-ns`, `#new-seat-responsibility`, `#new-seat-instructions` | `#submit-new-seat` |
+| 기존 컴패니언 편집 (런타임·모델·R&R·지침) | `/companions` | `[data-seat-card="<SEAT-ID>"]` 내부 `.seat-switch-id`, `.seat-switch-archetype`, `.seat-switch-delegate` (런타임 드롭다운), `.seat-provider-select` (프로바이더 드롭다운), `.seat-model-select` (모델 드롭다운), `.seat-custom-model-input` (직접 입력 모델), `.seat-switch-responsibility`, `.seat-switch-instructions`, `.seat-switch-repo`, `.seat-switch-namespaces`, `.seat-switch-folder`, `.seat-switch-start-dir`, `.seat-switch-reason` | `[data-seat-card="<SEAT-ID>"] .switch-seat-btn` |
+| 팀 업무 분장 (R&R) / 판정 심사(Judge) | `/companions` | `#team-roles-list` (동적 R&R JSON 배열: `[{"seat_id":"...","duty":"..."}]`), `#team-role-add-seat`, `#team-role-add-duty`; (판정 심사) `#judge-delegate` (드롭다운), `#judge-provider`, `#judge-model-select` (드롭다운), `#judge-model` | `#save-team-roles-btn`, `#save-judge-btn` |
 | 새 릴리즈 등록 / 편집 | `/releases/new`, `/releases/<REL-ID>/edit` | `#new-rel-id` (필수, 기존 릴리즈와 중복되지 않는 고유 ID), `#new-rel-version` (필수, 다음 SemVer), `#new-rel-title`, `#new-rel-date`, `.rel-case-chips` (포함 케이스 칩 그룹, 예: `CASE-18,CASE-19` — 선택한 배포 스테이지의 `repo_id`와 일치하는 케이스만 선택 가능하며 `verification_target`·`remote_handoff` 케이스는 자동 제외), (고급 설정) `#new-rel-sha`, `#new-rel-rollback`, (편집 시 부분 재검증) `#edit-rel-reset-stage` (초기화 시작 스테이지 드롭다운), `#edit-rel-reset-reason` | `#submit-new-release` (AI 초안 제안: `#propose-release`) |
 | 마일스톤 상세 모달 | `/releases` | `.ms-modal-owner` (담당자), `.ms-modal-due` (마감일), `.ms-modal-label` (커스텀 라벨), `.ms-modal-att-title` / `.ms-modal-att-url` (첨부 링크), `.ms-modal-comment` (코멘트), `.ms-modal-chk-add` (체크 항목 추가) | (각 행 Enter / 등록·첨부 버튼) |
 | 결정 수신함 질문 | `/inbox` | `[data-decision-id="<DEC-ID>"]` 내부 `.decision-ask-seat` (담당 에이전트), `.decision-ask-session` (새 세션 ID), `.decision-ask-input` (질문 입력) | `[data-decision-id="<DEC-ID>"] .submit-inquiry-btn` |
@@ -120,8 +121,11 @@
   - `nerv_hub_request_declassify`: `secure` 산출물의 `open` 구역 보안 반출 승인 카드를 결정 수신함에 상정합니다.
 - **산출물 위키 게시 MCP 도구**:
   - `nerv_hub_publish_artifact`: 설계서·조사 보고서·회고 등 마크다운/텍스트 산출물을 `/hub` 산출물 위키 정본에 직접 게시합니다(`@vN` 생략 시 `@v1`, `@v2`... 자동 버전 증가, SHA-256 해시·`case_id`·`derived_from` 계보 기록). 호출 좌석의 보안 구역(`st.Zone`)에만 게시되며 `open` 구역 게시 시 시크릿 스캔 통과가 필수입니다.
-- **GitHub 거버넌스 MCP 도구**:
-  - `nerv_github_issue_comment`, `nerv_github_issue_update`, `nerv_github_pr_inspect`, `nerv_github_pr_review`는 워크스페이스 범위와 `allow_outbound_push` 정책 안에서만 동작합니다.
+- **외부 커넥터 거버넌스 MCP 도구 (GitHub · GitLab · Confluence · Prometheus)**:
+  - **GitHub**: `nerv_github_issue_comment`, `nerv_github_issue_update`, `nerv_github_pr_inspect`, `nerv_github_pr_review`는 워크스페이스 범위와 `allow_outbound_push` 정책 안에서만 동작합니다.
+  - **GitLab**: `nerv_gitlab_issue_comment`, `nerv_gitlab_issue_update`, `nerv_gitlab_mr_inspect`, `nerv_gitlab_mr_review`를 GitHub과 동급 수준으로 제공하며, `/releases` 릴리즈 MR 원클릭 병합·브랜치 삭제 및 실패한 GitLab CI Job trace 로그 자동 수집을 지원합니다.
+  - **Confluence**: `nerv_confluence_search`(읽기 전용 CQL 검색), `nerv_confluence_read`(읽기 전용 페이지 본문 열람), `nerv_confluence_publish`(쓰기 권한·`allow_outbound_push` 스코프 내 페이지 생성/갱신)를 제공합니다.
+  - **Prometheus**: `nerv_prometheus_query`(읽기 전용 PromQL 즉시/범위 조회, 커넥터 타임아웃·워크스페이스·구역 스코프 강제)를 제공합니다.
 - **에이전트 응답 및 UI 가이드 원칙**:
   - 작업 중 같은 세션으로 운영자 실시간 대화 메시지가 주입되면(`codex` `turn/steer`, `agy`·`opencode` ACP `session/prompt`, `A2A`), 작업을 멈추지 않고 비차단 MCP 도구 **`reply_operator(message)`**로 에이전트 독 채팅창에 즉시 답변할 수 있습니다(미지원 런타임은 턴 경계 `steering` 큐로 안전 폴백).
   - 추측하지 말고 `nerv_workspace_overview`, `nerv_case_overview`, `nerv_release_overview`, `nerv_hub_overview`, `nerv_runtime_overview`로 실제 상태를 먼저 조회합니다. 특히 `/hub` 산출물 위키에서 문서 요약·계보·버전 질문을 받으면 `nerv_hub_overview(artifact_uri=...)`로 실제 마크다운 본문과 파생 계보를 조회하고, 새 설계서·분석 보고서 등을 정본으로 남겨야 할 때는 `nerv_hub_publish_artifact`로 `/hub`에 게시하세요.
@@ -134,7 +138,8 @@
   - 수정 요청 시 요청한 범위만 변경하고 첫 줄에 한 줄로 요약하며, 배포 확정 등 다음 단계로 자동 진행하지 않습니다.
 - **A2A(Agent2Agent) 프로토콜 지원**:
   - `nerv.toml`의 `[delegates.<name>]`에서 `protocol = "a2a"`, `a2a_url`, `auth_env`를 지정하면 NERV가 해당 에이전트와 A2A(`/.well-known/agent.json`, `message/stream`, `message/send`, `tasks/cancel`)로 통신하며, `/agents`와 `/settings`(Doctor)에서 A2A 프로토콜·엔드포인트 진단 상태를 확인할 수 있습니다.
-  - 페어링된 원격 노드 간 좌석 발견과 핸드오프는 mTLS 위에서 A2A(`/.well-known/agent.json`, `POST /a2a`)를 기본 사용하며, `/seats`, `/inbox`, `/cases/<CASE-ID>` 화면에 `A2A` 배지·태스크 상태(`input-required`/`working`/`completed`/`failed`)·`A2A Task ID`가 표시됩니다.
+  - 페어링된 원격 노드 간 컴패니언 발견과 핸드오프는 mTLS 위에서 A2A(`/.well-known/agent.json`, `POST /a2a`)를 기본 사용하며, `/companions`, `/inbox`, `/cases/<CASE-ID>` 화면에 `A2A` 배지·태스크 상태(`input-required`/`working`/`completed`/`failed`)·`A2A Task ID`가 표시됩니다.
+  - `/settings`에서는 등록된 원격 피어에 대해 병렬 실시간 헬스·버전 프로브(`online`/`offline`, 응답 지연, 노드 버전·커밋 SHA)를 표시하고, 공식/미러 릴리즈 피드 URL 설정 및 승인 기반 단일 정본 스테이징 업그레이드 동기화(`GET/PUT/POST /api/peers/upgrade`)를 지원합니다.
 - **신규 조인 에이전트 작업 프로토콜 온보딩**:
   - MAGI 더미플러그는 같은 작업공간의 같은 좌석 세션에서 프로세스가 다시 시작돼도 반복 횟수, 호출 순서, 의존성 그래프와 읽기 후보를 이어서 학습합니다. 세션 홈이 바뀌면 새로 관측합니다. 개인 MAGI의 더미플러그 저장소는 복사하지 않습니다. 종료 시 인증 정보, 실행 승인, 자동 개선 위임, 원문 스크립트는 정리합니다. 이미 삭제된 관측은 복구하지 않습니다.
   - 새로 조인한 좌석이나 새 세션(롤오버 포함)이 처음 턴을 수행할 때 — 에이전트 독 채팅·직접 질문·원격 상담(`AskSeatFromDock`·`AskSeatDirectly`·`ConsultPublishedSeat`), 타 에이전트 협업 핸드오프(`peer_work`), 결정 질문(`AskDecisionOwnerInSession`), 케이스 자율 수행·조사(`SolveCaseAutonomously`, `executeCaseStepAutonomously`, `InvestigateCase`)를 포함한 모든 진입점에서 `[NERV 시스템 작업 프로토콜 온보딩 - rev N]` 브리핑이 자동으로 1회 주입되며, 세션 홈의 `.nerv-onboarding.json` 영수증으로 동일 세션 내 후속 턴 중복 주입을 방지합니다.
