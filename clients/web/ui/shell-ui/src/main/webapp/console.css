@@ -12303,6 +12303,10 @@ md-outlined-select.dock-seat[hidden],
 
 /* Setup & Workspace Provisioning Step Wizard (CASE-NERV-321 / CASE-NERV-330 / CASE-NERV-333) */
 /* Positioned below #agent-dock (z-index: 45) so the live Agent Dock stays accessible at all times */
+body.provision-open,
+body.provision-open #workspace {
+  overflow: hidden;
+}
 .provision-overlay {
   position: fixed;
   top: var(--nerv-top-offset, 0px);
@@ -12500,7 +12504,8 @@ body.dock-side-right:not(.dock-collapsed) .provision-overlay {
 .provision-body {
   flex: 1 1 auto;
   min-height: 0;
-  overflow: auto;
+  overflow-y: auto;
+  overflow-x: hidden;
   padding: 14px 18px;
 }
 .provision-unlock-box {

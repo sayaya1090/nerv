@@ -1038,6 +1038,7 @@
     const isOnboarding = p === "/onboarding" || isInitialSetup;
     if (typeof document !== "undefined" && document.body && document.body.classList) {
       document.body.classList.toggle("is-onboarding-view", isOnboarding);
+      document.body.classList.toggle("provision-open", Boolean(overlay));
     }
     if (isOnboarding) window.__nervRail?.close?.();
     return isOnboarding;
@@ -5165,6 +5166,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         deactivateSetupDockBridge();
         if (window.__nervProvisionBridge) window.__nervProvisionBridge = null;
         overlay.remove();
+        document.body.classList.remove("provision-open");
         if (typeof syncOnboardingLayout === "function") syncOnboardingLayout(appPath());
         if (appPath() === "/workspaces/new") {
           if (history.length > 1) history.back();
@@ -7361,6 +7363,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         if (window.__nervProvisionBridge) window.__nervProvisionBridge = null;
         showToast(t("setup.appliedToast", "워크스페이스 프로비저닝을 완료했습니다 ({id}).", {id: res.workspace_id || ""}));
         overlay.remove();
+        document.body.classList.remove("provision-open");
         if (typeof syncOnboardingLayout === "function") syncOnboardingLayout(appPath());
         if (typeof opts.onComplete === "function") {
           opts.onComplete(res);
@@ -7429,6 +7432,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
 
     syncWizardView();
     document.body.append(overlay);
+    document.body.classList.add("provision-open");
     if (typeof syncOnboardingLayout === "function") {
       syncOnboardingLayout(isInitial ? "/setup" : "/workspaces/new");
     }
