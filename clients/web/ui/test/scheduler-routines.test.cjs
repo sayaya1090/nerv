@@ -18,6 +18,8 @@ test('Unified scheduler routines UI: /agents canonical editor + /companions link
   assert.match(agentsJava, /scheduler-routines-section/, 'Agents.java should render #scheduler-routines-section');
   assert.match(agentsJava, /routine-editor-form/, 'Agents.java should render #routine-editor-form');
   assert.match(agentsJava, /syncRoutineDeepLink/, 'Agents.java should parse ?seat=&new_routine=&edit_routine= deep links');
+  assert.match(agentsJava, /can_manage_workspace_agents/, 'Agents.java should check can_manage_workspace_agents alongside Host.canManage()');
+  assert.match(agentsJava, /pendingRoutineScroll[\s\S]*scrollIntoView\(\)/, 'Agents.java should auto-scroll #routine-editor-form into view on deep-link open');
   assert.match(agentsJava, /Host\.saveSchedulerRoutine/, 'Agents.java should call Host.saveSchedulerRoutine');
   assert.match(agentsJava, /Host\.toggleSchedulerRoutine/, 'Agents.java should call Host.toggleSchedulerRoutine');
   assert.match(agentsJava, /Host\.deleteSchedulerRoutine/, 'Agents.java should call Host.deleteSchedulerRoutine');

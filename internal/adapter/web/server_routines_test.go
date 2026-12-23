@@ -13,6 +13,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/app"
 	"github.com/sayaya1090/nerv/internal/core/archetype"
+	"github.com/sayaya1090/nerv/internal/core/workspace"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
 )
@@ -154,5 +155,66 @@ func TestSchedulerRoutinesAPI_CRUDToggleTriggerAndVisibility(t *testing.T) {
 	}
 	if len(listResp.Routines) != 0 {
 		t.Fatalf("expected 0 routines after delete, got %d", len(listResp.Routines))
+	}
+}
+
+func TestWorkspaceMenusAndAgentsExposeCanManageForRoutines(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	st, err := jsonl.New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := app.NewService(st, nil)
+	svc.WithWorkspaces(map[string]workspace.Workspace{
+		"nerv": {ID: "nerv", Name: "NERV", Description: "test workspace"},
+	})
+	srv, err := NewServer(svc, st, Config{
+		SessionToken: "mgr-tok",
+		UserFile:     filepath.Join(t.TempDir(), "users.json"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+
+	// 1. Workspace menus for node admin in secure zone must expose can_manage=true.
+	menusReq := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/menus?zone=secure", nil)
+	menusReq.Header.Set("Authorization", "Bearer mgr-tok")
+	menusReq.Header.Set("X-Nerv-Workspace", "nerv")
+	menusW := httptest.NewRecorder()
+	srv.ServeHTTP(menusW, menusReq)
+	if menusW.Code != http.StatusOK {
+		t.Fatalf("workspace menus status=%d body=%s", menusW.Code, menusW.Body.String())
+	}
+	var menusResp struct {
+		CanManage bool `json:"can_manage"`
+		NodeAdmin bool `json:"node_admin"`
+	}
+	if err := json.Unmarshal(menusW.Body.Bytes(), &menusResp); err != nil {
+		t.Fatal(err)
+	}
+	if !menusResp.CanManage || !menusResp.NodeAdmin {
+		t.Fatalf("expected can_manage=true & node_admin=true in workspace menus, got %+v", menusResp)
+	}
+
+	// 2. Workspace agents for node admin in secure zone must expose can_manage_workspace_agents=true.
+	agentsReq := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/agents?zone=secure", nil)
+	agentsReq.Header.Set("Authorization", "Bearer mgr-tok")
+	agentsReq.Header.Set("X-Nerv-Workspace", "nerv")
+	agentsW := httptest.NewRecorder()
+	srv.ServeHTTP(agentsW, agentsReq)
+	if agentsW.Code != http.StatusOK {
+		t.Fatalf("workspace agents status=%d body=%s", agentsW.Code, agentsW.Body.String())
+	}
+	var agentsResp struct {
+		CanManageWorkspaceAgents bool `json:"can_manage_workspace_agents"`
+		NodeAdmin                bool `json:"node_admin"`
+	}
+	if err := json.Unmarshal(agentsW.Body.Bytes(), &agentsResp); err != nil {
+		t.Fatal(err)
+	}
+	if !agentsResp.CanManageWorkspaceAgents || !agentsResp.NodeAdmin {
+		t.Fatalf("expected can_manage_workspace_agents=true & node_admin=true, got %+v", agentsResp)
 	}
 }
