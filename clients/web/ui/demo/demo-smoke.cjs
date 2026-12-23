@@ -457,9 +457,28 @@ async function run() {
     await manager.locator(`#railNav .dest[href="${base}/companions"]`).click();
     await manager.locator('#companion-subtabs [data-companion-tab="agents"]').click();
     assert.equal(await manager.evaluate(() => window.__nerv_stream_status?.getValue().state), 'live');
-    const ticked = await manager.evaluate(() => window.__nervDemoTick());
-    assert(ticked, 'demo simulator should advance something');
-    await manager.getByText('실시간 연결 - 방금 갱신').waitFor({timeout: 5000});
+    // PR #464 hides #stream while healthy/live; verify live event delivery via __nerv_events instead.
+    const liveEventResult = await manager.evaluate(() => new Promise(resolve => {
+      let received = false;
+      const sub = window.__nerv_events?.subscribe(() => { received = true; });
+      const ticked = window.__nervDemoTick();
+      setTimeout(() => {
+        sub?.unsubscribe();
+        const streamEl = document.getElementById('stream');
+        resolve({
+          ticked,
+          received,
+          streamLive: Boolean(streamEl?.classList.contains('live')),
+          streamHidden: Boolean(streamEl?.hidden),
+          state: window.__nerv_stream_status?.getValue()?.state,
+        });
+      }, 250);
+    }));
+    assert(liveEventResult.ticked, 'demo simulator should advance something');
+    assert.equal(liveEventResult.state, 'live', 'stream status must remain live after demo tick');
+    assert(liveEventResult.streamLive && liveEventResult.streamHidden,
+      '#stream must remain hidden with .live class while connected: ' + JSON.stringify(liveEventResult));
+    assert(liveEventResult.received, 'live WebSocket event should arrive on __nerv_events after demo tick');
     assert.deepEqual(await manager.evaluate(() => performance.getEntriesByType('resource').filter(r => r.name.includes('/api/events')).length), 0);
 
     // Release Project Management UX: full-width layout check, unregistered repo quick-add recommendation, preflight validation, create, release auto-fill shortcut, delete
