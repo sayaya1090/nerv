@@ -3,12 +3,13 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { readModuleJava } = require("./_java_module_reader.cjs");
 
 const uiRoot = path.resolve(__dirname, '..');
 const read = (rel) => fs.readFileSync(path.join(uiRoot, rel), 'utf8');
 
 test('CASE-NERV-320: Settings.java enables full add/edit/remove forms for Vaults and Model Endpoints', () => {
-  const java = read('settings-ui/src/main/java/dev/sayaya/nerv/settings/Settings.java');
+  const java = readModuleJava(uiRoot, "settings-ui/src/main/java/dev/sayaya/nerv/settings/Settings.java");
   for (const id of [
     'add-vault-name',
     'add-vault-zone',

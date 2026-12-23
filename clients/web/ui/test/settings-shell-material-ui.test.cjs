@@ -2,11 +2,12 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const { readModuleJava } = require("./_java_module_reader.cjs");
 
 const uiRoot = path.resolve(__dirname, "..");
 
 test("Settings.java uses Material Web components for user, membership, OIDC keep-secret, and scanline controls", () => {
-  const settings = fs.readFileSync(path.join(uiRoot, "settings-ui/src/main/java/dev/sayaya/nerv/settings/Settings.java"), "utf8");
+  const settings = readModuleJava(uiRoot, "settings-ui/src/main/java/dev/sayaya/nerv/settings/Settings.java");
   assert.match(settings, /HTMLElement provider = add\(form,\s*"md-outlined-select"/);
   assert.match(settings, /HTMLElement subj = add\(form,\s*"md-outlined-text-field"/);
   assert.match(settings, /HTMLElement role = add\(form,\s*"md-outlined-select"/);

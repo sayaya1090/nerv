@@ -2,6 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const { readModuleJava } = require("./_java_module_reader.cjs");
 
 const uiRoot = path.resolve(__dirname, "..");
 const read = (rel) => fs.readFileSync(path.join(uiRoot, rel), "utf8");
@@ -39,7 +40,7 @@ test("CASE-NERV-304: Hub.java syncs /hub/{ref} (?v={version}) and restores on po
 });
 
 test("CASE-NERV-304: Seats.java and switchSeat sync /companions/{seatID}/edit and return to /companions/{seatID}", () => {
-  const seatsJava = read("seats-ui/src/main/java/dev/sayaya/nerv/seats/Seats.java");
+  const seatsJava = readModuleJava(uiRoot, "seats-ui/src/main/java/dev/sayaya/nerv/seats/Seats.java");
   const wsJs = read("shell-ui/src/main/webapp/js/10-workspace-and-releases.js");
 
   assert.match(seatsJava, /if \(seatDetail\.endsWith\("\/edit"\)\)/);
@@ -62,7 +63,7 @@ test("CASE-NERV-304: Projects editor syncs /projects/new and /projects/{projectI
 });
 
 test("CASE-NERV-304: Cases.java syncs /cases/{caseID}?tab=... and normalizes plan/advanced aliases", () => {
-  const casesJava = read("cases-ui/src/main/java/dev/sayaya/nerv/cases/Cases.java");
+  const casesJava = readModuleJava(uiRoot, "cases-ui/src/main/java/dev/sayaya/nerv/cases/Cases.java");
 
   assert.match(casesJava, /private static String normalizeCaseTab\(String raw\)/);
   assert.match(casesJava, /"resources"\.equals\(key\) \|\| "plan"\.equals\(key\) \|\| "advanced"\.equals\(key\)/);
@@ -124,7 +125,7 @@ test("CASE-NERV-304: behavioral history push/popstate simulation for menuPath, d
 
 test("CASE-NERV-401: workspace switch resets /companions/* and /seats/* detail paths and refreshes workspace-scoped companions", () => {
   const routingJs = read("shell-ui/src/main/webapp/js/00-core-routing-api.js");
-  const seatsJava = read("seats-ui/src/main/java/dev/sayaya/nerv/seats/Seats.java");
+  const seatsJava = readModuleJava(uiRoot, "seats-ui/src/main/java/dev/sayaya/nerv/seats/Seats.java");
 
   const resetMatch = routingJs.match(/function workspaceSwitchResetPath\(curPath = appPath\(\)\) \{[\s\S]*?\n  \}/);
   assert.ok(resetMatch, "expected workspaceSwitchResetPath helper in 00-core-routing-api.js");
