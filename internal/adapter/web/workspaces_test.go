@@ -1568,4 +1568,35 @@ func TestWorkspaceScopedConfigGetAndSaveIsolation(t *testing.T) {
 		alphaViewerCookie); w.Code != http.StatusForbidden {
 		t.Fatalf("alpha viewer PUT /api/workspaces = %d, want 403", w.Code)
 	}
+
+	// 5. CASE-NERV-533: workspace GET /api/settings includes scheduler_status and role-scoped can_manage_workspace_scheduler.
+	adminSettingsW := do(http.MethodGet, "/api/settings", "alpha", "", alphaAdminCookie)
+	if adminSettingsW.Code != http.StatusOK {
+		t.Fatalf("alpha admin GET /api/settings = %d (%s), want 200", adminSettingsW.Code, adminSettingsW.Body.String())
+	}
+	var adminSettings map[string]any
+	if err := json.Unmarshal(adminSettingsW.Body.Bytes(), &adminSettings); err != nil {
+		t.Fatalf("decode admin settings: %v", err)
+	}
+	if _, hasSched := adminSettings["scheduler_status"]; !hasSched {
+		t.Fatalf("expected scheduler_status in workspace /api/settings, got %+v", adminSettings)
+	}
+	if canRun, _ := adminSettings["can_manage_workspace_scheduler"].(bool); !canRun {
+		t.Fatalf("expected can_manage_workspace_scheduler=true for alpha admin, got %+v", adminSettings)
+	}
+
+	viewerSettingsW := do(http.MethodGet, "/api/settings", "alpha", "", alphaViewerCookie)
+	if viewerSettingsW.Code != http.StatusOK {
+		t.Fatalf("alpha viewer GET /api/settings = %d (%s), want 200", viewerSettingsW.Code, viewerSettingsW.Body.String())
+	}
+	var viewerSettings map[string]any
+	if err := json.Unmarshal(viewerSettingsW.Body.Bytes(), &viewerSettings); err != nil {
+		t.Fatalf("decode viewer settings: %v", err)
+	}
+	if _, hasSched := viewerSettings["scheduler_status"]; !hasSched {
+		t.Fatalf("expected scheduler_status in viewer workspace /api/settings, got %+v", viewerSettings)
+	}
+	if canRun, _ := viewerSettings["can_manage_workspace_scheduler"].(bool); canRun {
+		t.Fatalf("expected can_manage_workspace_scheduler=false for alpha viewer, got %+v", viewerSettings)
+	}
 }

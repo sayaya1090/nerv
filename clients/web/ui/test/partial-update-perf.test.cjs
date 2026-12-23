@@ -23,8 +23,7 @@ test('CASE-NERV-436: coarse panels are split in releases, hub, and agents; rende
   assert.match(hubJava, /panelAt\(treeHost,\s*"hub-tree"/, 'Hub.java should mount hub-tree as its own panelAt');
   assert.match(hubJava, /panelAt\(canvas,\s*"hub-doc"/, 'Hub.java should mount hub-doc as its own panelAt');
 
-  // 3. Agents: separate scheduler job cards, routine cards, and routine editor form
-  assert.match(agentsJava, /panelAt\(jobsGrid,\s*"scheduler\/job\/"\s*\+\s*name/, 'Agents.java should mount per-job scheduler panelAt');
+  // 3. Agents: separate routine cards and routine editor form (system background scheduler moved to /settings in CASE-NERV-533)
   assert.match(agentsJava, /panelAt\(editorHost,\s*"scheduler\/routine-editor"/, 'Agents.java should isolate routine editor form in its own panelAt');
   assert.match(agentsJava, /panelAt\(rtGrid,\s*"scheduler\/routine\/"\s*\+\s*id/, 'Agents.java should mount per-routine panelAt');
 

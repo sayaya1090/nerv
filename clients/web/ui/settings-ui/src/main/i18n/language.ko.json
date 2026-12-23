@@ -170,5 +170,18 @@
   "settings.tabCluster": "클러스터 · 원격 협업",
   "settings.tabAccess": "접근 제어 · 개인 환경",
   "settings.scopeShared": "클러스터 공유",
-  "settings.scopeLocal": "이 노드 전용"
+  "settings.scopeLocal": "이 노드 전용",
+  "settings.schedulerTitle": "상시 백그라운드 스케줄러",
+  "settings.schedulerActive": "자동 주기 실행 활성",
+  "settings.schedulerManual": "수동 실행 대기 (아래 런타임 정책에서 주기 활성화 가능)",
+  "settings.schedulerEmpty": "등록된 백그라운드 스케줄러 작업이 없습니다.",
+  "settings.schedulerInterval": "실행 주기",
+  "settings.schedulerRuns": "누적 실행",
+  "settings.schedulerRunsUnit": "회",
+  "settings.schedulerLastRun": "최근 실행",
+  "settings.schedulerLastSummary": "최근 결과",
+  "settings.schedulerRunNow": "즉시 실행",
+  "settings.schedulerJobSync": "외부 이슈 및 PR 자동 동기화",
+  "settings.schedulerJobDream": "업무 기록 수동 정리",
+  "settings.schedulerJobStale": "갱신 필요 산출물 점검"
 }

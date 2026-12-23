@@ -55,12 +55,14 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 		s.remoteInboxForWorkspace(w, r, wc.current.ID)
 	case r.Method == "GET" && r.URL.Path == "/api/settings":
 		writeNoStoreJSON(w, 200, map[string]any{
-			"zone":            wc.zone,
-			"workspace_id":    wc.current.ID,
-			"workspace_role":  wc.current.Role,
-			"node_admin":      wc.nodeAdmin,
-			"deployment_tier": s.svc.DeploymentTier(),
-			"issuer":          s.users.externalIssuer(),
+			"zone":                           wc.zone,
+			"workspace_id":                   wc.current.ID,
+			"workspace_role":                 wc.current.Role,
+			"node_admin":                     wc.nodeAdmin,
+			"deployment_tier":                s.svc.DeploymentTier(),
+			"issuer":                         s.users.externalIssuer(),
+			"scheduler_status":               s.svc.SchedulerStatusForWorkspace(wc.zone, wc.current.ID),
+			"can_manage_workspace_scheduler": wc.isSecure() && wc.canOperate(),
 		})
 	case r.Method == "GET" && r.URL.Path == "/api/seats":
 		s.handleWorkspaceSeats(w, r, wc)
