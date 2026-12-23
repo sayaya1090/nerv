@@ -270,7 +270,7 @@ final class SeatEditorForm {
                 return;
             }
             capChipsWrap.removeAttribute("hidden");
-            HTMLElement lbl = add(capChipsWrap, "span", Labels.t("seats.requiredCaps", "필수 능력") + ":");
+            HTMLElement lbl = add(capChipsWrap, "span", Labels.t("seats.requiredCaps", "추가 기능") + ":");
             lbl.className = "cap-chips-label";
             for (String capKey : optionalCaps) {
                 HTMLElement chip = add(capChipsWrap, "md-filter-chip", "");
@@ -435,37 +435,112 @@ final class SeatEditorForm {
         HTMLElement runtimeGrid = add(runtimeSec, "div", "");
         runtimeGrid.className = "form-grid";
 
-        Set<String> compatibleDelegates = new LinkedHashSet<>();
-        Set<String> reqCapSet = new LinkedHashSet<>(curReqCaps);
+        Set<String> editSelectedCaps = new LinkedHashSet<>(curReqCaps);
+        HTMLElement editCapChipsWrap = add(runtimeGrid, "md-chip-set", "");
+        editCapChipsWrap.className = "cap-chips-wrap seat-switch-capabilities form-span-full";
+        HTMLElement editCapWarn = add(runtimeGrid, "div", "");
+        editCapWarn.className = "panel-sub seat-switch-cap-warning form-span-full";
+        editCapWarn.setAttribute("aria-live", "polite");
+        editCapWarn.setAttribute("hidden", "");
+
         List<JSONValue> routePool = values(payload, "native_routes");
         if (routePool.isEmpty()) {
             routePool = values(payload, "template_routes");
         }
-        for (JSONValue v : routePool) {
-            JSONObject r = v.isObject();
-            if (r == null || !archId.equals(str(r, "template")) || !seatZone.equals(str(r, "zone"))) continue;
-            if (!routeSupportsAll(r, reqCapSet)) continue;
-            if (!str(r, "delegate").isEmpty()) compatibleDelegates.add(str(r, "delegate"));
-        }
+        final List<JSONValue> editRoutePool = routePool;
 
         HTMLElement delSelect = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
         delSelect.className = "seat-switch-delegate";
         delSelect.setAttribute("label", Labels.t("seats.s022", "에이전트 런타임"));
         Icons.slot(delSelect, "leading-icon", Icons.GEARS);
-        List<String> delegateChoices = new ArrayList<>();
-        if (!compatibleDelegates.isEmpty()) {
-            delegateChoices.addAll(compatibleDelegates);
-            if (!curDel.isEmpty() && !delegateChoices.contains(curDel)) delegateChoices.add(curDel);
-        } else {
-            for (String d : new String[]{"magi", "codex", "claude", "agy", "opencode"}) delegateChoices.add(d);
-        }
-        for (String d : delegateChoices) {
-            appendSeatOption(delSelect, d, d, d.equals(curDel));
-        }
         runtimeGrid.appendChild(delSelect);
 
         ModelPicker modPicker = new ModelPicker(runtimeGrid, payload, "");
-        modPicker.bindDelegate(curDel, curModel);
+
+        Runnable refreshEditDelegates = () -> {
+            String activeArch = fieldValue(archSelect).trim();
+            if (activeArch.isEmpty()) activeArch = archId;
+            String prevDel = fieldValue(delSelect).trim();
+            if (prevDel.isEmpty()) prevDel = curDel;
+
+            Set<String> compatibleDelegates = new LinkedHashSet<>();
+            for (JSONValue v : editRoutePool) {
+                JSONObject r = v.isObject();
+                if (r == null || !activeArch.equals(str(r, "template")) || !seatZone.equals(str(r, "zone"))) continue;
+                if (!routeSupportsAll(r, editSelectedCaps)) continue;
+                if (!str(r, "delegate").isEmpty()) compatibleDelegates.add(str(r, "delegate"));
+            }
+
+            while (delSelect.firstChild != null) delSelect.removeChild(delSelect.firstChild);
+            Icons.slot(delSelect, "leading-icon", Icons.GEARS);
+            List<String> delegateChoices = new ArrayList<>();
+            if (!compatibleDelegates.isEmpty()) {
+                delegateChoices.addAll(compatibleDelegates);
+                editCapWarn.textContent = "";
+                editCapWarn.setAttribute("hidden", "");
+            } else {
+                for (String d : new String[]{"magi", "codex", "claude", "agy", "opencode"}) delegateChoices.add(d);
+                if (!curDel.isEmpty() && !delegateChoices.contains(curDel)) delegateChoices.add(0, curDel);
+                if (!editSelectedCaps.isEmpty() && !editRoutePool.isEmpty()) {
+                    editCapWarn.textContent = Labels.t("seats.editNoCompatibleDelegate", "선택한 추가 기능 조합을 지원하는 런타임이 없습니다. 기능을 조정하거나 엔드포인트 구성을 확인하세요.");
+                    editCapWarn.removeAttribute("hidden");
+                } else {
+                    editCapWarn.textContent = "";
+                    editCapWarn.setAttribute("hidden", "");
+                }
+            }
+            String chosenDel = delegateChoices.contains(prevDel) ? prevDel : (delegateChoices.isEmpty() ? curDel : delegateChoices.get(0));
+            for (String d : delegateChoices) {
+                appendSeatOption(delSelect, d, d, d.equals(chosenDel));
+            }
+            setFieldValue(delSelect, chosenDel);
+            modPicker.bindDelegate(chosenDel, chosenDel.equals(curDel) ? curModel : "");
+        };
+
+        Runnable rebuildEditCapabilityChips = () -> {
+            String activeArch = fieldValue(archSelect).trim();
+            if (activeArch.isEmpty()) activeArch = archId;
+            while (editCapChipsWrap.firstChild != null) editCapChipsWrap.removeChild(editCapChipsWrap.firstChild);
+            List<String> optionalCaps = new ArrayList<>();
+            for (JSONValue value : values(payload, "templates")) {
+                JSONObject spec = value.isObject();
+                if (spec == null || !activeArch.equals(str(spec, "id"))) continue;
+                for (JSONValue cap : values(spec, "optional_capabilities")) {
+                    if (cap.isString() != null && !cap.isString().stringValue().trim().isEmpty()) {
+                        optionalCaps.add(cap.isString().stringValue().trim());
+                    }
+                }
+            }
+            editSelectedCaps.retainAll(optionalCaps);
+            if (optionalCaps.isEmpty()) {
+                editCapChipsWrap.setAttribute("hidden", "");
+                refreshEditDelegates.run();
+                return;
+            }
+            editCapChipsWrap.removeAttribute("hidden");
+            HTMLElement lbl = add(editCapChipsWrap, "span", Labels.t("seats.requiredCaps", "추가 기능") + ":");
+            lbl.className = "cap-chips-label";
+            for (String capKey : optionalCaps) {
+                HTMLElement chip = add(editCapChipsWrap, "md-filter-chip", "");
+                chip.setAttribute("label", capabilityLabel(capKey));
+                chip.setAttribute("data-capability", capKey);
+                if (editSelectedCaps.contains(capKey)) {
+                    chip.setAttribute("selected", "");
+                    Js.asPropertyMap(chip).set("selected", true);
+                }
+                chip.addEventListener("click", e -> {
+                    boolean sel = Boolean.TRUE.equals(Js.asPropertyMap(chip).get("selected"));
+                    if (sel) editSelectedCaps.add(capKey);
+                    else editSelectedCaps.remove(capKey);
+                    refreshEditDelegates.run();
+                });
+            }
+            refreshEditDelegates.run();
+        };
+
+        archSelect.addEventListener("change", evt -> rebuildEditCapabilityChips.run());
+        rebuildEditCapabilityChips.run();
+
         delSelect.addEventListener("change", evt -> {
             String nextDel = fieldValue(delSelect).trim();
             modPicker.bindDelegate(nextDel, nextDel.equals(curDel) ? curModel : "");
@@ -686,7 +761,8 @@ final class SeatEditorForm {
             String nextStartDir = isSecureSeat ? (switchRepoMode[0] && startDirInput != null ? fieldValue(startDirInput) : "") : null;
             String nextFolder = isSecureSeat ? (!switchRepoMode[0] && folderInput != null ? fieldValue(folderInput) : (hadFolder ? "" : null)) : null;
             String nextRepo = isSecureSeat ? (switchRepoMode[0] && repoSelect != null ? fieldValue(repoSelect) : "") : null;
-            Host.switchSeat(seatId, seatZone, fieldValue(delSelect), "", modPicker.selectedModelValue(), fieldValue(rsnInput), fieldValue(instInput), fieldValue(respInput), nextStartDir, nextFolder, nextId, fieldValue(archSelect), nextRepo, fieldValue(nsInput), fieldValue(consultWritableInput));
+            String nextReqCapsCsv = String.join(",", editSelectedCaps);
+            Host.switchSeat(seatId, seatZone, fieldValue(delSelect), "", modPicker.selectedModelValue(), fieldValue(rsnInput), fieldValue(instInput), fieldValue(respInput), nextStartDir, nextFolder, nextId, fieldValue(archSelect), nextRepo, fieldValue(nsInput), fieldValue(consultWritableInput), nextReqCapsCsv);
         }, true, Icons.CHECK, false);
         swBtn.classList.add("switch-seat-btn");
         if (autoOpen) {

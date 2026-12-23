@@ -309,7 +309,7 @@ public class Seats implements EntryPoint {
             }
         }
         if (!seatReqCapLabels.isEmpty()) {
-            field(secondaryMetaTarget, Labels.t("seats.requiredCaps", "필수 능력"), String.join(", ", seatReqCapLabels));
+            field(secondaryMetaTarget, Labels.t("seats.requiredCaps", "추가 기능"), String.join(", ", seatReqCapLabels));
         }
         String curResp = str(row, "responsibility");
         if (!curResp.isEmpty()) {

@@ -1029,7 +1029,7 @@
       doneNotice: res => t("shell.done.seat_provisioned", "컴패니언을 등록했습니다 ({id}).", {id: res?.seat_id || seatId})
     });
   }
-  function switchSeat(seatId, seatZone, newDelegate, newEndpoint, newModel, reason, instructions, responsibility, startDir, folder, newSeatId, newArchetypeId, newRepoId, newNamespacesCsv, newConsultWritablePathsCsv) {
+  function switchSeat(seatId, seatZone, newDelegate, newEndpoint, newModel, reason, instructions, responsibility, startDir, folder, newSeatId, newArchetypeId, newRepoId, newNamespacesCsv, newConsultWritablePathsCsv, newRequiredCapabilitiesCsv) {
     const cleanNewId = String(newSeatId || "").trim();
     const cleanArch = String(newArchetypeId || "").trim();
     const body = {
@@ -1052,6 +1052,9 @@
     }
     if (newConsultWritablePathsCsv !== null && newConsultWritablePathsCsv !== undefined) {
       body.new_consult_writable_paths = String(newConsultWritablePathsCsv).split(/[,\n]+/).map(s => s.trim()).filter(Boolean);
+    }
+    if (newRequiredCapabilitiesCsv !== null && newRequiredCapabilitiesCsv !== undefined) {
+      body.new_required_capabilities = String(newRequiredCapabilitiesCsv).split(",").map(s => s.trim()).filter(Boolean);
     }
     return postManagerAction("/api/seats/" + encodeURIComponent(seatId) + "/switch", body, {
       workspaceAdmin: Boolean(workspaceID),

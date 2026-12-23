@@ -2246,6 +2246,7 @@
     if ("new_start_dir" in body) seat.start_dir = String(body.new_start_dir || "").trim();
     if ("new_responsibility" in body) seat.responsibility = String(body.new_responsibility || "").trim();
     if ("new_instructions" in body) seat.instructions = String(body.new_instructions || "").trim();
+    if (Array.isArray(body.new_required_capabilities)) seat.required_capabilities = body.new_required_capabilities;
     broadcast({type: "seat.delegate_switched", zone: seat.zone, data: {seat_id: sid, delegate: seat.delegate}});
     return json(200, {switched: true, seat_id: sid});
   }
