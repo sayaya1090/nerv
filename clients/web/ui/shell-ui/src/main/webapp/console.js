@@ -659,13 +659,14 @@
         }
       }
     }
+    const shouldAnimateMetrics = Boolean(livePanelMotion);
     livePanelMotion = false;
     panelPrevRects = new Map();
     panelEntering = new Set();
     panelUpdated = new Set();
     panelMoved = new Set();
     syncSlidingTabIndicators(document);
-    observeMetricPops(document, Boolean(animate));
+    observeMetricPops(document, shouldAnimateMetrics);
   }
 
   // CASE-NERV-477: Sliding active indicator for sub-tab bars, Shimmer skeleton loader,
@@ -717,11 +718,12 @@
     window.addEventListener("resize", () => syncSlidingTabIndicators(document), {passive: true});
   }
 
-  function renderViewSkeleton(viewEl, menuId) {
+  // CASE-NERV-482: Route Leave -> Shimmer Skeleton Enter -> Content Stagger Enter & Error Recovery
+  function renderRouteSkeleton(viewEl, menuId) {
     if (!viewEl || typeof document === "undefined") return;
     if (viewEl.querySelector && viewEl.querySelector(".nerv-skeleton-grid")) return;
     const grid = document.createElement("div");
-    grid.className = "nerv-skeleton-grid";
+    grid.className = "nerv-skeleton-grid nerv-skeleton-enter";
     grid.setAttribute("data-skeleton-screen", String(menuId || ""));
     grid.setAttribute("aria-busy", "true");
     grid.setAttribute("role", "status");
@@ -738,6 +740,47 @@
       grid.appendChild(card);
     }
     viewEl.replaceChildren(grid);
+  }
+  function renderViewSkeleton(viewEl, menuId) {
+    return renderRouteSkeleton(viewEl, menuId);
+  }
+
+  function renderRouteErrorState(viewEl, err, onRetry) {
+    if (!viewEl || typeof document === "undefined") return;
+    const box = document.createElement("div");
+    box.className = "nerv-route-error";
+    box.setAttribute("role", "alert");
+    const msg = document.createElement("p");
+    msg.className = "nerv-route-error-msg";
+    const detail = err && err.message ? String(err.message) : "";
+    msg.textContent = detail || t("shell.route.loadError", "화면을 불러오는 중 오류가 발생했습니다.");
+    const retryBtn = document.createElement("md-outlined-button");
+    retryBtn.type = "button";
+    retryBtn.className = "nerv-route-retry-btn";
+    retryBtn.textContent = t("shell.retry", "다시 시도");
+    retryBtn.onclick = () => { if (typeof onRetry === "function") onRetry(); };
+    box.append(msg, retryBtn);
+    viewEl.replaceChildren(box);
+  }
+
+  function applyStaggerEnter(viewEl) {
+    if (!viewEl || isReducedMotion()) return;
+    const children = Array.from(viewEl.children || []).filter(el => el && el.nodeType === 1 && !el.hidden);
+    const maxItems = Math.min(children.length, 6);
+    for (let i = 0; i < maxItems; i++) {
+      const el = children[i];
+      el.style.setProperty("--stagger-i", String(i));
+      el.classList.remove("nerv-stagger-in");
+      void el.offsetWidth;
+      el.classList.add("nerv-stagger-in");
+      const cleanup = () => {
+        clearTimeout(tm);
+        el.classList.remove("nerv-stagger-in");
+        el.style.removeProperty("--stagger-i");
+      };
+      const tm = setTimeout(cleanup, 260 + i * 25);
+      el.addEventListener("animationend", cleanup, {once: true});
+    }
   }
 
   const lastMetricValues = new Map();
@@ -1663,34 +1706,57 @@
       navInFlight = false;
       return;
     }
+    const route = menu.id === "hub" ? zone + "/hub" : endpoints[menu.id];
+    const curAppPath = appPath();
+    const detail = detailOf(menu.id, curAppPath);
+    const routeKey = JSON.stringify([zone, lang, menu.id, detail]);
+    const sameRoute = mountedRoute === routeKey && mountedWorkspace === workspaceID;
+    const reduced = Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
+    const ROUTE_LEAVE_MS = 110;
+    let swapped = false;
+    let leaveSkeletonTimer = null;
+    const clearRouteLeaveState = () => {
+      if (leaveSkeletonTimer) { clearTimeout(leaveSkeletonTimer); leaveSkeletonTimer = null; }
+      $("nerv-view")?.classList?.remove("nerv-view-leaving");
+    };
     if (!silent) {
       showNotice("");
       scheduleProgress();
-      const curView = $("nerv-view");
-      const switchingScope = mountedWorkspace !== "" && mountedWorkspace !== workspaceID;
-      if (curView && (!curView.firstElementChild || switchingScope)) {
-        renderViewSkeleton(curView, menu.id);
+      if (!sameRoute) {
+        const curView = $("nerv-view");
+        if (curView) {
+          const hasExisting = Boolean(curView.firstElementChild) && !curView.querySelector(".nerv-skeleton-grid");
+          if (hasExisting && !reduced) {
+            curView.classList.add("nerv-view-leaving");
+            leaveSkeletonTimer = setTimeout(() => {
+              leaveSkeletonTimer = null;
+              if (page !== version || swapped) return;
+              runPageCleanups();
+              curView.classList.remove("nerv-view-leaving");
+              renderRouteSkeleton(curView, menu.id);
+            }, ROUTE_LEAVE_MS);
+          } else {
+            runPageCleanups();
+            curView.classList.remove("nerv-view-leaving");
+            renderViewSkeleton(curView, menu.id);
+          }
+        }
       }
     }
-    const route = menu.id === "hub" ? zone + "/hub" : endpoints[menu.id];
     try {
       const outputView = menu.id === "seats" || menu.id === "agents" || menu.id === "cases";
       const pendingOutput = outputView ? {zone, tails:new Map()} : undefined;
       fetchingOutput = pendingOutput;
-      const curAppPath = appPath();
-      const detail = detailOf(menu.id, curAppPath);
       const wsQuery = workspaceID ? "&workspace_id=" + encodeURIComponent(workspaceID) : "";
       const reportQuery = menu.id==="cases" && detail ? "&report_case="+encodeURIComponent(detail) : "";
       const releaseQuery = menu.id==="releases" ? (opts.forceExternalRefresh ? "&refresh=1" : "&async=1") : "";
       const [body, draw] = await Promise.all([request("/api/"+route+"?zone="+zone+wsQuery+reportQuery+releaseQuery),screen(menu.id)]);
-      if (page !== version) return;
+      if (page !== version) { clearRouteLeaveState(); return; }
+      clearRouteLeaveState();
       hideProgress();
       const nextIdx = menus.findIndex(m => m.id === menu.id);
-      const routeKey = JSON.stringify([zone, lang, menu.id, detail]);
-      const sameRoute = mountedRoute === routeKey && mountedWorkspace === workspaceID;
       const motion = computeMotion(menu.id, nextIdx, detail, silent || (opts.refreshing && sameRoute));
       const focusCase = motion === "depth-down" ? detail : (motion === "depth-up" ? lastDetail : "");
-      const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
 
       if ((opts.livePulse && ((submitting || managerActionQueue.length > 0) || isGuideFormProtected() || (!panels.size && hasActiveFormInteractionInView()))) ||
           (opts.silent && isGuideFormProtected())) {
@@ -1706,7 +1772,6 @@
         return;
       }
 
-      let swapped = false;
       const commitSwap = () => {
         if (page !== version) return;
         if ((opts.livePulse && ((submitting || managerActionQueue.length > 0) || isGuideFormProtected() || (!panels.size && hasActiveFormInteractionInView()))) ||
@@ -1735,6 +1800,7 @@
         }
         $("nerv-view").dataset.screen = menu.id;
         drawSnapshot(draw, source, detail, update && opts.livePulse);
+        if (!update) applyStaggerEnter($("nerv-view"));
         mountedRoute = routeKey;
         mountedWorkspace = workspaceID;
         mountedOutput = outputView ? {menu:menu.id, body, draw, detail, zone} : undefined;
@@ -1780,7 +1846,18 @@
           queueRefresh(1500);
         }
       }
-    } catch (err) { if (version === page) { navInFlight = false; hideProgress(); fail(err); } }
+    } catch (err) {
+      clearRouteLeaveState();
+      if (version === page) {
+        navInFlight = false;
+        hideProgress();
+        const curView = $("nerv-view");
+        if (curView && curView.querySelector && curView.querySelector(".nerv-skeleton-grid")) {
+          renderRouteErrorState(curView, err, () => render({forceExternalRefresh: opts.forceExternalRefresh}));
+        }
+        fail(err);
+      }
+    }
   }
   function computeWorkspacePickerWidthPx(label) {
     const text = String(label || "").trim();
