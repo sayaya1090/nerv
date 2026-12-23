@@ -9,7 +9,7 @@ const read = (rel) => fs.readFileSync(path.join(uiRoot, rel), "utf8");
 
 test("CASE-NERV-307: releases-ui removes deploy_case_id input (#new-rel-deploy-case) and case_id coupling", () => {
   const planForm = read("releases-ui/src/main/java/dev/sayaya/nerv/releases/ReleasePlanForm.java");
-  const releasesJava = read("releases-ui/src/main/java/dev/sayaya/nerv/releases/Releases.java");
+  const releasesJava = readModuleJava(uiRoot, "releases-ui/src/main/java/dev/sayaya/nerv/releases/Releases.java");
   const kanbanJava = read("releases-ui/src/main/java/dev/sayaya/nerv/releases/MilestoneKanban.java");
   const graphJava = read("releases-ui/src/main/java/dev/sayaya/nerv/releases/ReleasePipelineGraph.java");
   const wsJs = read("shell-ui/src/main/webapp/js/10-workspace-and-releases.js");

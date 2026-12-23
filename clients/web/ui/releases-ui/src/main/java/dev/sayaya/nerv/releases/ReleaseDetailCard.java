@@ -1,0 +1,535 @@
+package dev.sayaya.nerv.releases;
+
+import com.google.gwt.http.client.URL;
+import com.google.gwt.json.client.JSONObject;
+import com.google.gwt.json.client.JSONValue;
+import dev.sayaya.nerv.bridge.Host;
+import dev.sayaya.nerv.components.Icons;
+import dev.sayaya.nerv.components.Labels;
+import elemental2.dom.DomGlobal;
+import elemental2.dom.Element;
+import elemental2.dom.HTMLDetailsElement;
+import elemental2.dom.HTMLElement;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import static dev.sayaya.nerv.components.View.*;
+
+final class ReleaseDetailCard {
+    private final Releases host;
+    private final ReleasePRAndCIPanel prAndCIPanel;
+
+    ReleaseDetailCard(Releases host, ReleasePRAndCIPanel prAndCIPanel) {
+        this.host = host;
+        this.prAndCIPanel = prAndCIPanel;
+    }
+
+    private static void appendCopyChip(HTMLElement strip, String kindClass, String label, String displayVal, String copyVal, String tooltip) {
+        HTMLElement btn = add(strip, "button", "");
+        btn.setAttribute("type", "button");
+        btn.className = "rel-metric-chip rel-copy-chip " + kindClass;
+        btn.setAttribute("title", tooltip);
+        btn.setAttribute("aria-label", tooltip);
+        add(btn, "span", label).className = "rel-metric-k";
+        HTMLElement valCode = add(btn, "code", displayVal);
+        valCode.className = "rel-metric-v";
+        btn.addEventListener("click", evt -> {
+            copyToClipboard(copyVal);
+            valCode.textContent = Labels.t("releases.copied", "복사됨");
+            btn.classList.add("is-copied");
+            DomGlobal.setTimeout(args -> {
+                valCode.textContent = displayVal;
+                btn.classList.remove("is-copied");
+            }, 1500);
+        });
+    }
+
+    private static native void copyToClipboard(String text) /*-{
+        if (!text) return;
+        var fallback = function() {
+            try {
+                var ta = $doc.createElement("textarea");
+                ta.value = text;
+                ta.style.position = "fixed";
+                ta.style.opacity = "0";
+                $doc.body.appendChild(ta);
+                ta.focus();
+                ta.select();
+                $doc.execCommand("copy");
+                $doc.body.removeChild(ta);
+            } catch (e) {}
+        };
+        if ($wnd.navigator && $wnd.navigator.clipboard && $wnd.navigator.clipboard.writeText) {
+            $wnd.navigator.clipboard.writeText(text)["catch"](fallback);
+            return;
+        }
+        fallback();
+    }-*/;
+
+    void renderReleaseDetailCard(HTMLElement target, JSONObject row, List<JSONObject> cases, Map<String, JSONObject> stageById, boolean canManage, boolean canRevert, Set<String> archivedIds) {
+        JSONObject r = obj(row, "release");
+        String cardStage = "__unassigned__".equals(host.selectedGraphStage) ? "" : host.selectedGraphStage;
+        JSONObject ready = host.stageReadinessFor(row, cardStage);
+        if (r == null) return;
+        String state = str(r, "state");
+        String relId = str(r, "release_id");
+        boolean isArchived = archivedIds.contains(relId);
+        boolean isReady = bool(ready, "ready");
+        List<String> blockedUps = cardStage.isEmpty() ? new ArrayList<>() : host.pendingUpstreamStages(r, cardStage, stageById.get(cardStage));
+        boolean stageDone = !cardStage.isEmpty() && host.isStageReleased(r, cardStage);
+        String tone;
+        String cardBadge;
+        String stageAccentClass;
+        if ("rolled_back".equals(state) || "rollback_failed".equals(state)) {
+            tone = "error";
+            cardBadge = Releases.releaseStateLabel(state);
+            stageAccentClass = "card-stage-error";
+        } else if (stageDone || "released".equals(state)) {
+            tone = "done";
+            cardBadge = stageDone ? "✓ 배포 완료" : Releases.releaseStateLabel(state);
+            stageAccentClass = "card-stage-done";
+        } else if (!blockedUps.isEmpty()) {
+            tone = "warn";
+            cardBadge = "선행 대기 (" + String.join(", ", blockedUps) + ")";
+            stageAccentClass = "card-stage-locked";
+        } else if (Releases.stageHasFailedGate(r, cardStage)) {
+            tone = "error";
+            cardBadge = "검증 실패";
+            stageAccentClass = "card-stage-error";
+        } else if (isReady) {
+            tone = "active";
+            cardBadge = "배포 준비 완료";
+            stageAccentClass = "card-stage-ready";
+        } else {
+            tone = "warn";
+            cardBadge = Releases.releaseStateLabel(state);
+            stageAccentClass = "card-stage-pending";
+        }
+        String relLabel = Releases.formatReleaseLabel(relId, str(r, "version"));
+        HTMLElement c = cardIn(target, relId + " / " + str(r, "version"),
+                str(r, "title"), cardBadge, tone);
+        c.classList.add(stageAccentClass, "rel-detail-card");
+
+        // 1. Top single primary CTA bar + grouped secondary actions (zero-scroll access)
+        boolean isFinalized = "released".equals(state) || "rolled_back".equals(state);
+        boolean inFlight = "deploying".equals(state) || "rolling_back".equals(state);
+        boolean rollbackFailed = "rollback_failed".equals(state);
+        boolean canEdit = canManage && !isFinalized && !inFlight && !rollbackFailed;
+        boolean canDeploy = canManage && isReady && canEdit && !stageDone && blockedUps.isEmpty();
+        boolean canRollback = canManage && canRevert && ("released".equals(state) || rollbackFailed);
+        boolean canVault = canManage && bool(row, "can_export_vault");
+        boolean canWiki = canManage && bool(row, "can_publish_wiki");
+        JSONObject topPrReport = obj(row, "pr_report");
+        int openPRCount = topPrReport == null ? 0 : (int) num(topPrReport, "open_count");
+        if (canEdit || canDeploy || canRollback || canVault || canWiki || (canManage && !inFlight)) {
+            HTMLElement topBar = add(c, "div", "");
+            topBar.id = "release-primary-cta-bar";
+            topBar.className = "rel-detail-top-actions release-primary-cta-bar";
+            HTMLElement primarySlot = add(topBar, "div", "");
+            primarySlot.className = "rel-primary-cta-slot";
+            if (canDeploy) {
+                if (!cardStage.isEmpty()) {
+                    actionWithIcon(primarySlot, Labels.t("releases.deployStage", "이 스테이지 배포 실행"),
+                            () -> Host.deployReleaseStage(relId, relLabel + " [" + cardStage + "]", cardStage), true, Icons.ROCKET_SOLID, false);
+                } else {
+                    actionWithIcon(primarySlot, Labels.t("releases.s042", "배포 실행"),
+                            () -> Host.deployRelease(relId, relLabel), true, Icons.ROCKET_SOLID, false);
+                }
+            } else if (canEdit && openPRCount > 0) {
+                actionWithIcon(primarySlot, Labels.t("releases.cta.mergeOpenPRs", "열린 PR 일괄 Merge ({0}건)", String.valueOf(openPRCount)),
+                        () -> Host.mergeReleasePRs(relId, 0, "", "squash", Labels.t("releases.prMergeAllScope", "포함된 모든 Open PR")),
+                        true, Icons.CODE_BRANCH, false);
+            } else if (canEdit && !stageDone && blockedUps.isEmpty()) {
+                actionWithIcon(primarySlot, Labels.t("releases.cta.startTests", "검증 테스트 실행"),
+                        () -> Host.startReleaseTests(relId), true, Icons.BOLT, false);
+            } else if (canRollback) {
+                actionWithIcon(primarySlot, Labels.t("releases.s043", "긴급 롤백 실행"),
+                        () -> Host.rollbackRelease(relId, relLabel), false, Icons.ROTATE_LEFT, false);
+            }
+
+            HTMLElement secondarySlot = add(topBar, "div", "");
+            secondarySlot.className = "rel-secondary-actions";
+            if (canEdit) {
+                textActionWithIcon(secondarySlot, Labels.t("releases.s110", "계획 수정"), () -> {
+                    host.hydratedEditReleaseId = "";
+                    Host.go("/releases/" + URL.encodePathSegment(relId) + "/edit");
+                }, Icons.COMPASS_DRAFTING);
+            }
+            if (canManage && !inFlight) {
+                String archLabel = isArchived
+                        ? "아카이브 해제"
+                        : (isFinalized ? "아카이브" : "릴리즈만 아카이브");
+                HTMLElement archBtn = textAction(secondarySlot, archLabel, () -> host.setReleaseArchived(relId, !isArchived));
+                if (!isFinalized && !isArchived) {
+                    archBtn.setAttribute("title", "미종결 릴리즈만 단독 아카이브합니다 (연결된 케이스·이슈는 유지됨)");
+                }
+            }
+            if (canVault) {
+                textActionWithIcon(secondarySlot, Labels.t("releases.s055", "릴리즈 노트 (Obsidian)"),
+                        () -> Host.publishReleaseDoc(relId, "obsidian", ""), Icons.FILE_LINES);
+            }
+            if (canWiki) {
+                textActionWithIcon(secondarySlot, Labels.t("releases.s056", "릴리즈 노트 (Confluence)"),
+                        () -> Host.publishReleaseDoc(relId, "confluence", ""), Icons.EXTERNAL_LINK);
+            }
+        }
+
+        // 2. Single-row compact summary metric strip (repo · branch · SHA · milestones + mini bar · date)
+        JSONObject dep = obj(r, "deployment");
+        String targetRepo = str(r, "target_repo_id");
+        String candSha = dep == null ? "" : str(dep, "candidate_sha").trim();
+        String candBranch = dep == null ? "" : str(dep, "branch").trim();
+        if (candBranch.isEmpty()) candBranch = str(r, "target_branch").trim();
+        if (candBranch.isEmpty()) candBranch = str(r, "version").trim();
+        int msPassed = (int) num(ready, "milestones_passed");
+        int msTotal = (int) num(ready, "milestones_total");
+        String relDate = str(r, "release_date");
+
+        HTMLElement summaryStrip = add(c, "div", "");
+        summaryStrip.className = "rel-summary-strip";
+        if (!targetRepo.isEmpty()) {
+            HTMLElement repoChip = add(summaryStrip, "span", "");
+            repoChip.className = "rel-metric-chip";
+            add(repoChip, "span", Labels.t("releases.target", "저장소")).className = "rel-metric-k";
+            add(repoChip, "strong", targetRepo).className = "rel-metric-v";
+        }
+        if (!candBranch.isEmpty()) {
+            appendCopyChip(
+                    summaryStrip,
+                    "rel-branch-copy",
+                    Labels.t("releases.proj.branchShort", "브랜치"),
+                    candBranch,
+                    candBranch,
+                    Labels.t("releases.copyBranchTip", "대상 브랜치/태그 복사: ") + candBranch
+            );
+        }
+        if (!candSha.isEmpty()) {
+            String shortSha = candSha.length() > 8 ? candSha.substring(0, 8) : candSha;
+            appendCopyChip(
+                    summaryStrip,
+                    "rel-sha-copy",
+                    "SHA",
+                    shortSha,
+                    candSha,
+                    Labels.t("releases.copyShaTip", "후보 커밋 SHA 복사: ") + candSha
+            );
+        }
+        HTMLElement msChip = add(summaryStrip, "span", "");
+        msChip.className = "rel-metric-chip rel-metric-progress";
+        add(msChip, "span", Labels.t("releases.s040", "검증 관문")).className = "rel-metric-k";
+        add(msChip, "strong", msPassed + " / " + msTotal).className = "rel-metric-v";
+        HTMLElement miniBar = add(msChip, "span", "");
+        miniBar.className = "rel-mini-bar";
+        HTMLElement miniFill = add(miniBar, "span", "");
+        miniFill.className = "rel-mini-bar-fill";
+        int pct = msTotal > 0 ? Math.min(100, Math.round((msPassed * 100f) / msTotal)) : 0;
+        miniFill.style.setProperty("width", pct + "%");
+        if (!relDate.isEmpty()) {
+            HTMLElement dateChip = add(summaryStrip, "span", "");
+            dateChip.className = "rel-metric-chip";
+            add(dateChip, "span", Labels.t("releases.s041", "일정")).className = "rel-metric-k";
+            add(dateChip, "strong", relDate).className = "rel-metric-v";
+        }
+
+        // Progressive disclosure for low-frequency deployment metadata
+        if (dep != null) {
+            String depEnv = str(dep, "environment").trim();
+            String depStrat = str(dep, "strategy").trim();
+            String depRollback = str(dep, "rollback_ref").trim();
+            String depConn = str(dep, "connector").trim();
+            String depGitOps = str(dep, "gitops_app").trim();
+            if (!depEnv.isEmpty() || !depStrat.isEmpty() || !depRollback.isEmpty() || !depConn.isEmpty() || !depGitOps.isEmpty()) {
+                HTMLDetailsElement relMeta = (HTMLDetailsElement) DomGlobal.document.createElement("details");
+                relMeta.className = "card-meta-details";
+                add(relMeta, "summary", Labels.t("releases.cardMetaDetails", "배포 세부 설정 · 메타데이터"));
+                HTMLElement relMetaBody = add(relMeta, "div", "");
+                relMetaBody.className = "card-meta-details-body";
+                if (!depEnv.isEmpty()) field(relMetaBody, Labels.t("releases.metaEnv", "배포 환경"), depEnv);
+                if (!depStrat.isEmpty()) field(relMetaBody, Labels.t("releases.metaStrategy", "배포 전략"), depStrat);
+                if (!depRollback.isEmpty()) field(relMetaBody, Labels.t("releases.metaRollback", "Rollback 기준"), depRollback);
+                if (!depConn.isEmpty()) field(relMetaBody, Labels.t("releases.metaConnector", "CI 커넥터"), depConn);
+                if (!depGitOps.isEmpty()) field(relMetaBody, Labels.t("releases.metaGitOps", "GitOps 앱"), depGitOps);
+                c.appendChild(relMeta);
+            }
+        }
+
+        // 3. Deduplicated external links (omit PR/CI links already shown in PR gate & CI report)
+        JSONObject prReport = obj(row, "pr_report");
+        JSONObject stageCIReport = Releases.filterCIReportForStage(obj(row, "ci_report"), r, cardStage, !blockedUps.isEmpty());
+        boolean hasPRGate = prReport != null && !Releases.objects(prReport, "pull_requests").isEmpty();
+        boolean hasCIReport = stageCIReport != null && !Releases.objects(stageCIReport, "checks").isEmpty();
+        List<JSONValue> filteredLinks = new ArrayList<>();
+        for (JSONValue lv : values(row, "external_links")) {
+            JSONObject lo = lv != null && lv.isObject() != null ? lv.isObject() : null;
+            if (lo == null) continue;
+            String kind = str(lo, "kind");
+            if (hasPRGate && "pr".equals(kind)) continue;
+            if (hasCIReport && "ci".equals(kind)) continue;
+            filteredLinks.add(lv);
+        }
+        if (!filteredLinks.isEmpty()) {
+            externalLinks(c, filteredLinks);
+        }
+
+        // 4. Compact blockers panel (max 3 shown + toggle; clicking jumps to matching kanban milestone)
+        List<String> blockerTexts = new ArrayList<>();
+        for (JSONValue item : values(ready, "blockers")) {
+            if (item != null && item.isString() != null) {
+                String txt = item.isString().stringValue().trim();
+                if (!txt.isEmpty()) blockerTexts.add(txt);
+            }
+        }
+        if (!blockerTexts.isEmpty()) {
+            HTMLElement bPanel = add(c, "div", "");
+            bPanel.className = "rel-blocker-panel";
+            HTMLElement bHead = add(bPanel, "div", "");
+            bHead.className = "rel-blocker-head";
+            add(bHead, "strong", "차단 사유 " + blockerTexts.size() + "건").className = "rel-blocker-title";
+            HTMLElement bList = add(bPanel, "div", "");
+            bList.className = "rel-blocker-list";
+            final int maxVisibleBlockers = 3;
+            List<HTMLElement> extraItems = new ArrayList<>();
+            for (int bi = 0; bi < blockerTexts.size(); bi++) {
+                final String bText = blockerTexts.get(bi);
+                HTMLElement bItem = add(bList, "button", "");
+                bItem.setAttribute("type", "button");
+                bItem.className = "rel-blocker-item";
+                if (bi >= maxVisibleBlockers) {
+                    bItem.setAttribute("hidden", "");
+                    extraItems.add(bItem);
+                }
+                add(bItem, "span", "•").className = "rel-blocker-bullet";
+                add(bItem, "span", bText).className = "rel-blocker-text";
+                add(bItem, "span", "이동 ↗").className = "rel-blocker-jump";
+                bItem.addEventListener("click", evt -> focusMilestoneFromBlocker(relId, bText));
+            }
+            if (!extraItems.isEmpty()) {
+                HTMLElement moreBtn = add(bHead, "button", "외 " + extraItems.size() + "건 더 보기");
+                moreBtn.setAttribute("type", "button");
+                moreBtn.className = "rel-blocker-more-btn";
+                final boolean[] expanded = {false};
+                moreBtn.addEventListener("click", evt -> {
+                    expanded[0] = !expanded[0];
+                    for (HTMLElement ex : extraItems) {
+                        if (expanded[0]) ex.removeAttribute("hidden");
+                        else ex.setAttribute("hidden", "");
+                    }
+                    moreBtn.textContent = expanded[0] ? "접기" : ("외 " + extraItems.size() + "건 더 보기");
+                });
+            }
+        }
+
+        // 5. Progressive-disclosure PR gate, CI, GitOps, Canary, Published Docs
+        prAndCIPanel.renderReleasePRGate(c, relId, state, canManage, prReport);
+        renderCIReport(c, stageCIReport);
+        renderGitOpsReport(c, obj(row, "gitops_report"));
+        JSONObject rollout = obj(dep, "rollout");
+        if (rollout != null && !str(rollout, "error").isEmpty()) add(c, "blockquote", str(rollout, "error"));
+        renderCanaryReport(c, obj(row, "canary_report"));
+        renderPublishedDocs(c, values(row, "published_docs"));
+
+        // 6. Production deploy approval request (auto-open ONLY when all stage milestones passed)
+        if (canManage) {
+            JSONObject cardStageObj = cardStage.isEmpty() ? null : stageById.get(cardStage);
+            String cardStageEnv = cardStageObj != null ? str(cardStageObj, "default_environment").trim() : (dep == null ? "" : str(dep, "environment").trim());
+            boolean isProdCardStage = cardStageEnv.isEmpty() || "production".equals(cardStageEnv) || "prod".equals(cardStageEnv);
+            boolean deployApprovalRequested = bool(row, "deploy_approval_requested");
+            if (isProdCardStage && !deployApprovalRequested && !canDeploy && !isReady && !stageDone && blockedUps.isEmpty() && !isFinalized && !inFlight && !rollbackFailed) {
+                String defSha = dep == null ? "" : str(dep, "candidate_sha");
+
+                HTMLElement dBox = add(c, "details", "");
+                dBox.className = "inquiry-box deploy-request-box";
+                boolean allStageMilestonesPassed = msTotal > 0 && msPassed >= msTotal;
+                if (allStageMilestonesPassed) {
+                    dBox.setAttribute("open", "");
+                }
+                HTMLElement dSum = add(dBox, "summary", "");
+                dSum.className = "form-summary";
+                Icons.inline(dSum, Icons.ROCKET_SOLID);
+                add(dSum, "span", Labels.t("releases.s078", "운영 배포 승인 요청")
+                        + (allStageMilestonesPassed ? "" : " (검증 관문 " + msPassed + "/" + msTotal + ")"));
+
+                HTMLElement dGrid = add(dBox, "div", "");
+                dGrid.className = "form-grid";
+                HTMLElement dSha = ReleasePlanForm.relTextField(dGrid, "", Labels.t("releases.s062", "배포 후보 커밋 SHA"), defSha.isEmpty() ? "7f4e2a9c18b304d5e6f7a8b9c0d1e2f3a4b5c6d7" : defSha, Icons.SHIELD_CHECK);
+                dSha.classList.add("req-deploy-sha");
+                if (!defSha.isEmpty()) setFieldValue(dSha, defSha);
+
+                HTMLElement dAct = add(dBox, "div", "");
+                dAct.className = "form-actions";
+                HTMLElement reqBtn = actionWithIcon(dAct, Labels.t("releases.s079", "배포 승인 카드 상정"), () -> {
+                    Host.requestReleaseDeploy(relId, "", fieldValue(dSha).trim());
+                }, true, Icons.ROCKET_SOLID, false);
+                reqBtn.classList.add("request-deploy-btn");
+            }
+        }
+    }
+
+    void focusMilestoneFromBlocker(String relId, String blockerText) {
+        if (blockerText == null || blockerText.isEmpty()) return;
+        elemental2.dom.NodeList<Element> cards = DomGlobal.document.querySelectorAll("[data-milestone-key]");
+        HTMLElement matched = null;
+        for (int i = 0; i < cards.length; i++) {
+            HTMLElement el = (HTMLElement) cards.getAt(i);
+            String key = el.getAttribute("data-milestone-key");
+            String title = el.getAttribute("data-milestone-title");
+            if (key == null || !key.startsWith(relId + ":")) continue;
+            String msId = key.substring(relId.length() + 1);
+            if ((!title.isEmpty() && blockerText.contains(title)) || (!msId.isEmpty() && blockerText.contains(msId))) {
+                matched = el;
+                break;
+            }
+        }
+        if (matched == null && blockerText.contains("PR")) {
+            Element prBox = DomGlobal.document.querySelector(".release-pr-gate-box");
+            if (prBox instanceof HTMLElement) matched = (HTMLElement) prBox;
+        }
+        if (matched == null) return;
+        final HTMLElement targetEl = matched;
+        targetEl.scrollIntoView();
+        targetEl.classList.remove("is-blocker-focus");
+        DomGlobal.setTimeout(args -> targetEl.classList.add("is-blocker-focus"), 10);
+        DomGlobal.setTimeout(args -> targetEl.classList.remove("is-blocker-focus"), 1900);
+    }
+
+
+    void renderArchivedReleasesPanel(List<JSONObject> archivedRows, boolean canUnarchive) {
+        HTMLDetailsElement panel = (HTMLDetailsElement) DomGlobal.document.createElement("details");
+        panel.id = "archived-releases-panel";
+        panel.className = "flow-panel form-panel archived-cases-panel archived-releases-panel";
+        if (host.archiveReleasesOpen || !host.archiveReleaseQuery.trim().isEmpty()) {
+            panel.open = true;
+        }
+        panel.addEventListener("toggle", evt -> host.archiveReleasesOpen = panel.open);
+
+        HTMLElement sum = add(panel, "summary", "");
+        sum.className = "form-summary";
+        Icons.inline(sum, Icons.BOX_ARCHIVE);
+        add(sum, "span", Labels.t("releases.archivedPanelTitle", "아카이브된 릴리즈 (")
+                + archivedRows.size() + Labels.t("releases.s034", "건") + ")");
+
+        HTMLElement bar = add(panel, "div", "");
+        bar.className = "archive-toolbar-row";
+
+        HTMLElement searchField = (HTMLElement) DomGlobal.document.createElement("md-outlined-text-field");
+        searchField.id = "archive-release-search";
+        String searchLabel = Labels.t("releases.archiveSearchLabel", "아카이브된 릴리즈 검색");
+        searchField.setAttribute("label", searchLabel);
+        searchField.setAttribute("aria-label", searchLabel);
+        searchField.setAttribute("placeholder", Labels.t("releases.archiveSearchPlaceholder", "릴리즈 ID, 버전, 제목, 스테이지, 저장소, 커밋 SHA, 포함 케이스로 검색..."));
+        Icons.slot(searchField, "leading-icon", Icons.MAGNIFYING_GLASS);
+        bar.appendChild(searchField);
+        if (!host.archiveReleaseQuery.isEmpty()) {
+            setFieldValue(searchField, host.archiveReleaseQuery);
+        }
+
+        HTMLElement countEl = add(bar, "span", "");
+        countEl.className = "archive-result-count";
+
+        HTMLElement list = add(panel, "div", "");
+        list.className = "archived-case-list archived-release-list";
+
+        Runnable redrawList = () -> {
+            while (list.firstChild != null) list.removeChild(list.firstChild);
+            String q = host.archiveReleaseQuery == null ? "" : host.archiveReleaseQuery.trim().toLowerCase();
+            String[] tokens = q.isEmpty() ? new String[0] : q.split("\\s+");
+            int shown = 0;
+            for (JSONObject row : archivedRows) {
+                JSONObject r = obj(row, "release");
+                if (r == null) continue;
+                String relId = str(r, "release_id").trim();
+                String version = str(r, "version").trim();
+                String title = str(r, "title").trim();
+                String state = str(r, "state").trim();
+                String projectId = str(r, "project_id").trim();
+                String repoId = str(r, "target_repo_id").trim();
+                String sha = str(r, "candidate_sha").trim();
+                List<String> targetIds = Releases.strings(r, "target_ids");
+                List<String> includedCases = Releases.strings(r, "included_cases");
+
+                StringBuilder blob = new StringBuilder();
+                blob.append(relId).append(' ')
+                        .append(version).append(' ')
+                        .append(title).append(' ')
+                        .append(state).append(' ')
+                        .append(Releases.releaseStateLabel(state)).append(' ')
+                        .append(projectId).append(' ')
+                        .append(repoId).append(' ')
+                        .append(sha).append(' ')
+                        .append(String.join(" ", targetIds)).append(' ')
+                        .append(String.join(" ", includedCases));
+                String haystack = blob.toString().toLowerCase();
+                boolean match = true;
+                for (String tok : tokens) {
+                    if (!tok.isEmpty() && !haystack.contains(tok)) {
+                        match = false;
+                        break;
+                    }
+                }
+                if (!match) continue;
+                shown++;
+
+                HTMLElement item = add(list, "div", "");
+                item.className = "archived-case-item archived-release-item";
+                item.setAttribute("data-archived-release", relId);
+
+                HTMLElement main = add(item, "div", "");
+                main.className = "archived-case-main";
+                HTMLElement head = add(main, "div", "");
+                head.className = "archived-case-head";
+                add(head, "code", relId);
+                if (!version.isEmpty()) {
+                    add(head, "small", version).setAttribute("data-tone", "active");
+                }
+                String stateTone = "released".equals(state) ? "done"
+                        : ("rolled_back".equals(state) || "failed".equals(state) ? "warn" : "neutral");
+                add(head, "small", Releases.releaseStateLabel(state)).setAttribute("data-tone", stateTone);
+                String stageLabel = !targetIds.isEmpty() ? String.join(" → ", targetIds) : projectId;
+                if (!stageLabel.isEmpty()) {
+                    add(head, "small", stageLabel).setAttribute("data-tone", "neutral");
+                }
+                if (!repoId.isEmpty()) {
+                    add(head, "small", repoId).setAttribute("data-tone", "neutral");
+                }
+                if (!title.isEmpty()) {
+                    add(main, "strong", title).className = "issue-triage-title";
+                }
+                if (!includedCases.isEmpty()) {
+                    add(main, "span", Labels.t("releases.archiveCasesPrefix", "포함 케이스: ") + String.join(", ", includedCases))
+                            .className = "panel-sub";
+                }
+
+                HTMLElement acts = add(item, "div", "");
+                acts.className = "archived-case-actions";
+                if (canUnarchive) {
+                    HTMLElement unarchBtn = actionWithIcon(acts, Labels.t("releases.unarchive", "아카이브 해제"),
+                            () -> host.setReleaseArchived(relId, false), false, Icons.ROTATE_LEFT, false);
+                    unarchBtn.classList.add("unarchive-release-btn");
+                }
+                String firstStage = !targetIds.isEmpty() ? targetIds.get(0) : projectId;
+                actionWithIcon(acts, Labels.t("releases.archiveInspect", "상세 보기"), () -> {
+                    host.showArchivedReleases = true;
+                    host.selectedGraphReleaseId = relId;
+                    if (!firstStage.isEmpty()) host.selectedGraphStage = firstStage;
+                    if (!host.lastSource.isEmpty()) host.render(host.lastSource, host.lastDetail);
+                }, false, Icons.ARROW_RIGHT, true);
+            }
+            countEl.textContent = Labels.t("releases.archiveResultCount", "표시 ")
+                    + shown + " / " + archivedRows.size() + Labels.t("releases.s034", "건");
+            if (shown == 0) {
+                add(list, "p", Labels.t("releases.archiveNoMatch", "검색어와 일치하는 아카이브된 릴리즈가 없습니다."))
+                        .className = "agent-output-empty";
+            }
+        };
+
+        searchField.addEventListener("input", evt -> {
+            host.archiveReleaseQuery = fieldValue(searchField);
+            redrawList.run();
+        });
+        redrawList.run();
+        root().appendChild(panel);
+    }
+}
