@@ -3357,7 +3357,7 @@ md-outlined-card { --md-outlined-card-container-shape: var(--md-sys-shape-corner
 .mast .theme-toggle { margin-left: 8px; }
 
 
-/* CASE-NERV-428: Global chip group bottom spacing, progressive disclosure cards, inbox inline preview & case CTA bar */
+/* CASE-NERV-428 / CASE-NERV-450: Global chip group top & bottom spacing, progressive disclosure cards, inbox inline preview & case CTA bar */
 md-chip-set,
 .chips,
 .rel-case-chips,
@@ -3366,8 +3366,25 @@ md-chip-set,
 .issue-tags,
 .hub-filters,
 .agents-filter-chips,
-.cost-period-chips {
+.agent-filter-chips,
+.cost-filter-chips,
+.cost-period-chips,
+.settings-category-tabs {
   gap: 8px;
+}
+md-chip-set:not(:first-child),
+.chips:not(:first-child),
+.rel-case-chips:not(:first-child),
+.rel-commit-chips:not(:first-child),
+.issue-filter-chips:not(:first-child),
+.issue-tags:not(:first-child),
+.hub-filters:not(:first-child),
+.agents-filter-chips:not(:first-child),
+.agent-filter-chips:not(:first-child),
+.cost-filter-chips:not(:first-child),
+.cost-period-chips:not(:first-child),
+.settings-category-tabs:not(:first-child) {
+  margin-top: 8px;
 }
 md-chip-set:not(:last-child),
 .chips:not(:last-child),
@@ -3377,8 +3394,18 @@ md-chip-set:not(:last-child),
 .issue-tags:not(:last-child),
 .hub-filters:not(:last-child),
 .agents-filter-chips:not(:last-child),
-.cost-period-chips:not(:last-child) {
+.agent-filter-chips:not(:last-child),
+.cost-filter-chips:not(:last-child),
+.cost-period-chips:not(:last-child),
+.settings-category-tabs:not(:last-child) {
   margin-bottom: 12px;
+}
+/* Keep inline horizontal filter bars vertically aligned with adjacent search fields */
+.agents-filter-bar > .agents-filter-chips,
+.cost-filter-bar > .cost-filter-chips,
+.hub-toolbar > .hub-filters {
+  margin-top: 0;
+  margin-bottom: 0;
 }
 
 .card-meta-details {
