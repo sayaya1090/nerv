@@ -764,6 +764,7 @@ async function run() {
     await usersPage.locator('[data-handoff]').waitFor({state:'detached'});
     assert.equal(returned,'Reviewed result');
     await usersPage.locator('#open-settings').click();
+    await usersPage.locator('#settings-tab-access').click();
     await usersPage.locator('#manage-users').click();
     await usersPage.locator('#user-type').click().then(() => usersPage.locator('#user-type md-select-option[value="sso"]').click());
     await usersPage.locator('#user-subject input').fill('tester');
@@ -776,6 +777,7 @@ async function run() {
     await usersPage.unrouteAll({behavior:'wait'}); await usersPage.close();
 
     const adminPage=await login(tokens.secure_token,'/settings');
+    await adminPage.locator('#settings-tab-access').click();
     await adminPage.locator('#manage-users').click();
     await adminPage.locator('#user-subject input').fill('local-reviewer');
     await adminPage.locator('#user-form md-filled-button[type="submit"]').click();
@@ -922,6 +924,7 @@ async function run() {
     await english.getByText('Case progress pipeline by stage',{exact:true}).waitFor();
     assert(!/[가-힣]/.test(await english.locator('#railNav').evaluate(el=>[...el.querySelectorAll('.dest')].map(d=>d.label+' '+d.textContent).join(' '))),'English nav must not contain Korean');
     await english.locator('#open-settings').click();
+    await english.locator('#settings-tab-access').click();
     await english.locator('#lang').waitFor();
     await english.locator('#lang').click();
     await english.locator('#lang md-select-option[value="ko"]').click();
@@ -933,6 +936,7 @@ async function run() {
 
     // Theme on /settings: OS light without saved choice -> NERV light palette; toggle switches to dark, persists across reload, WCAG AA >= 4.5:1.
     const themed=await login(tokens.secure_token,'/settings',page=>page.emulateMedia({colorScheme:'light'}));
+    await themed.locator('#settings-tab-access').click();
     await themed.locator('#theme').waitFor();
     const themeState=()=>themed.evaluate(()=>{
       const cs=getComputedStyle(document.documentElement), v=k=>cs.getPropertyValue(k).trim();

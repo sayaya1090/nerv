@@ -419,6 +419,10 @@ async function run() {
     // Settings & Doctor screen + non-destructive connector field merge:
     await manager.locator('#open-settings').click();
     await manager.locator('.doctor-panel').waitFor();
+    await manager.getByText('정상 통과', {exact: true}).first().waitFor();
+    await manager.getByText('opencode v2.2.7', {exact: false}).first().waitFor();
+    await manager.locator('#settings-tab-access').click();
+    await manager.locator('#user-form').waitFor();
     const userFormLayout = await manager.evaluate(() => {
       const form = document.getElementById('user-form');
       const ids = ['user-type', 'user-subject', 'user-role', 'user-scope'];
@@ -432,8 +436,7 @@ async function run() {
     });
     assert(userFormLayout.singleRow && userFormLayout.fitsForm && userFormLayout.subjectWidest,
       'local user management inputs must sit in one proportioned row on desktop: ' + JSON.stringify(userFormLayout));
-    await manager.getByText('정상 통과', {exact: true}).first().waitFor();
-    await manager.getByText('opencode v2.2.7', {exact: false}).first().waitFor();
+    await manager.locator('#settings-tab-resources').click();
     await manager.locator('#add-int-name input').fill('github-orders');
     await manager.locator('#add-int-auth input').fill('GITHUB_APP_TOKEN');
     await manager.locator('#add-int-btn').click();
