@@ -19,8 +19,10 @@ public class Cost implements EntryPoint {
     private String lastOrgImpactScope = "";
     private String activeWindow = "all";
     private String searchQuery = "";
-    private String lastSource = "";
-    private String lastDetail = "";
+    private JSONObject lastPayload = null;
+    private String lastZone = "";
+    private HTMLElement resultsHost = null;
+    private HTMLElement orgImpactBody = null;
 
     @Override
     public void onModuleLoad() {
@@ -28,9 +30,9 @@ public class Cost implements EntryPoint {
     }
 
     private void render(String source, String detail) {
-        lastSource = source;
-        lastDetail = detail;
         JSONObject payload = parse(source);
+        lastPayload = payload;
+        lastZone = str(payload, "zone");
         double totalTokens = num(payload, "total_tokens");
         double retryWaste = num(payload, "total_retry_waste_tokens");
         double totalCost = num(payload, "total_spent_cost_usd");
@@ -52,15 +54,32 @@ public class Cost implements EntryPoint {
         JSONObject cache = obj(payload, "cache_usage");
         panel("summary", () -> renderSummaryPanel(totalTokens, retryWaste, totalCost, firstPassRate, aq, cache), totalTokens, retryWaste, totalCost, firstPassRate, aq, cache);
 
-        String impactScope = str(payload, "zone") + "|" + activeWindow;
+        String impactScope = lastZone + "|" + activeWindow;
         panel("orgImpactSummary", () -> renderOrgImpactSummaryPanel(impactScope), impactScope, lastOrgImpact);
 
         if (bySeatRaw.isEmpty() && byDelegateRaw.isEmpty() && activeCasesAll.isEmpty() && byReleaseRaw.isEmpty()) {
+            resultsHost = null;
             panel("empty", () -> empty(Labels.t("cost.s001", "집계된 실행 비용 및 토큰 기록이 없습니다.")));
             return;
         }
 
-        panel("costFilters", this::renderFilterToolbar, activeWindow);
+        panel("costFilters", this::renderFilterToolbar, lastZone);
+        panel("costResults", () -> {
+            HTMLElement host = add(root(), "div", "");
+            host.className = "cost-results";
+            resultsHost = host;
+            renderFilteredSections(host, payload);
+        }, fields(payload, "by_seat", "by_delegate", "by_case", "by_release"), activeWindow, searchQuery);
+    }
+
+    private void renderFilteredSections(HTMLElement host, JSONObject payload) {
+        if (host == null || payload == null) return;
+        host.innerHTML = "";
+
+        List<JSONValue> bySeatRaw = values(payload, "by_seat");
+        List<JSONValue> byDelegateRaw = values(payload, "by_delegate");
+        List<JSONValue> byCaseRaw = values(payload, "by_case");
+        List<JSONValue> byReleaseRaw = values(payload, "by_release");
 
         String q = searchQuery == null ? "" : searchQuery.trim().toLowerCase();
         long cutoffMs = windowCutoffMillis(activeWindow);
@@ -80,8 +99,10 @@ public class Cost implements EntryPoint {
             }
         }
         List<JSONObject> activeCases = new java.util.ArrayList<>();
-        for (JSONObject cr : activeCasesAll) {
-            if (matchesWindow(cutoffMs, str(cr, "updated_at"), str(cr, "created_at"))
+        for (JSONValue cv : byCaseRaw) {
+            JSONObject cr = cv == null ? null : cv.isObject();
+            if (cr != null && !bool(cr, "archived")
+                    && matchesWindow(cutoffMs, str(cr, "updated_at"), str(cr, "created_at"))
                     && matchesQuery(q, str(cr, "case_id"), str(cr, "state"), str(cr, "zone"), str(cr, "owner_seat"))) {
                 activeCases.add(cr);
             }
@@ -97,12 +118,14 @@ public class Cost implements EntryPoint {
         }
 
         if (bySeat.isEmpty() && byDelegate.isEmpty() && activeCases.isEmpty() && byRelease.isEmpty()) {
-            panel("filterEmpty", () -> empty(Labels.t("cost.filterEmpty", "선택한 기간 또는 검색 조건에 일치하는 비용 항목이 없습니다.")), activeWindow, q);
+            HTMLElement emptyBox = add(host, "div", "");
+            emptyBox.className = "empty";
+            add(emptyBox, "h2", Labels.t("cost.filterEmpty", "선택한 기간 또는 검색 조건에 일치하는 비용 항목이 없습니다."));
             return;
         }
 
-        if (!bySeat.isEmpty()) panel("bySeat", () -> {
-            HTMLElement panel = add(root(), "section", "");
+        if (!bySeat.isEmpty()) {
+            HTMLElement panel = add(host, "section", "");
             panel.className = "flow-panel cost-section";
             HTMLElement head = add(panel, "header", "");
             head.className = "panel-head";
@@ -125,10 +148,10 @@ public class Cost implements EntryPoint {
                 field(c, Labels.t("cost.s020", "1차 관문 통과"), Math.round(num(s, "first_pass_gates")) + " / " + Math.round(num(s, "gates_total")));
                 progress(c, rate, 1.0);
             }
-        }, bySeat.size(), activeWindow, q);
+        }
 
-        if (!byDelegate.isEmpty()) panel("byDelegate", () -> {
-            HTMLElement panel = add(root(), "section", "");
+        if (!byDelegate.isEmpty()) {
+            HTMLElement panel = add(host, "section", "");
             panel.className = "flow-panel cost-section";
             HTMLElement head = add(panel, "header", "");
             head.className = "panel-head";
@@ -147,10 +170,10 @@ public class Cost implements EntryPoint {
                 field(c, Labels.t("cost.s019", "재시도 낭비 토큰"), fmtInt(num(d, "retry_waste_tokens")));
                 field(c, Labels.t("cost.s020", "1차 관문 통과"), Math.round(num(d, "first_pass_gates")) + " / " + Math.round(num(d, "gates_total")));
             }
-        }, byDelegate.size(), activeWindow, q);
+        }
 
-        if (!activeCases.isEmpty()) panel("byCase", () -> {
-            HTMLElement panel = add(root(), "section", "");
+        if (!activeCases.isEmpty()) {
+            HTMLElement panel = add(host, "section", "");
             panel.className = "flow-panel cost-section";
             HTMLElement head = add(panel, "header", "");
             head.className = "panel-head";
@@ -178,10 +201,10 @@ public class Cost implements EntryPoint {
                 field(c, Labels.t("cost.s029", "관문 통과"), Math.round(num(cr, "gates_passed")) + " / " + Math.round(num(cr, "gates_total"))
                         + " (" + pct(num(cr, "first_pass_gate_rate")) + ")");
             }
-        }, activeCases.size(), activeWindow, q);
+        }
 
-        if (!byRelease.isEmpty()) panel("byRelease", () -> {
-            HTMLElement panel = add(root(), "section", "");
+        if (!byRelease.isEmpty()) {
+            HTMLElement panel = add(host, "section", "");
             panel.className = "flow-panel cost-section";
             HTMLElement head = add(panel, "header", "");
             head.className = "panel-head";
@@ -213,7 +236,7 @@ public class Cost implements EntryPoint {
                 field(c, Labels.t("cost.s029", "관문 통과"), Math.round(num(rr, "gates_passed")) + " / " + Math.round(num(rr, "gates_total"))
                         + " (" + pct(num(rr, "first_pass_gate_rate")) + ")");
             }
-        }, byRelease.size(), activeWindow, q);
+        }
     }
 
     private void renderFilterToolbar() {
@@ -229,6 +252,7 @@ public class Cost implements EntryPoint {
                 {"7d", Labels.t("cost.period7d", "최근 7일")},
                 {"30d", Labels.t("cost.period30d", "최근 30일")}
         };
+        List<HTMLElement> periodChips = new java.util.ArrayList<>();
         for (String[] p : periods) {
             final String winKey = p[0];
             HTMLElement chip = add(chipsWrap, "md-filter-chip", "");
@@ -238,11 +262,35 @@ public class Cost implements EntryPoint {
             boolean selected = winKey.equals(activeWindow);
             jsinterop.base.Js.asPropertyMap(chip).set("selected", selected);
             if (selected) chip.setAttribute("selected", "");
+            periodChips.add(chip);
             chip.addEventListener("click", evt -> {
-                if (winKey.equals(activeWindow)) return;
+                if (winKey.equals(activeWindow)) {
+                    jsinterop.base.Js.asPropertyMap(chip).set("selected", true);
+                    chip.setAttribute("selected", "");
+                    return;
+                }
                 activeWindow = winKey;
+                for (HTMLElement c : periodChips) {
+                    boolean sel = winKey.equals(c.getAttribute("data-period"));
+                    jsinterop.base.Js.asPropertyMap(c).set("selected", sel);
+                    if (sel) c.setAttribute("selected", "");
+                    else c.removeAttribute("selected");
+                }
                 lastOrgImpact = null;
-                if (!lastSource.isEmpty()) render(lastSource, lastDetail);
+                if (resultsHost != null && lastPayload != null) {
+                    renderFilteredSections(resultsHost, lastPayload);
+                }
+                if (orgImpactBody != null && orgImpactBody.isConnected) {
+                    String nextScope = lastZone + "|" + activeWindow;
+                    int windowDays = "7d".equals(activeWindow) ? 7 : 30;
+                    Host.loadOrgImpact("", windowDays, json -> {
+                        lastOrgImpactScope = nextScope;
+                        lastOrgImpact = parse(json);
+                        if (orgImpactBody != null && orgImpactBody.isConnected) {
+                            renderCostOrgImpactBody(orgImpactBody, lastOrgImpact);
+                        }
+                    });
+                }
             });
         }
 
@@ -257,7 +305,9 @@ public class Cost implements EntryPoint {
         if (!searchQuery.isEmpty()) setFieldValue(searchField, searchQuery);
         searchField.addEventListener("input", evt -> {
             searchQuery = fieldValue(searchField);
-            if (!lastSource.isEmpty()) render(lastSource, lastDetail);
+            if (resultsHost != null && lastPayload != null) {
+                renderFilteredSections(resultsHost, lastPayload);
+            }
         });
     }
 
@@ -379,6 +429,7 @@ public class Cost implements EntryPoint {
 
         HTMLElement body = add(section, "div", "");
         body.className = "cost-org-impact-body";
+        orgImpactBody = body;
 
         if (!scopeKey.equals(lastOrgImpactScope) || lastOrgImpact == null) {
             renderCostOrgImpactBody(body, null);

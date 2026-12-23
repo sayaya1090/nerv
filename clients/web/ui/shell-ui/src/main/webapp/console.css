@@ -7560,6 +7560,11 @@ md-switch.scanline-switch {
   gap: 8px;
 }
 .org-impact-body,
+.cost-org-impact-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
 .cost-filter-bar {
   display: flex;
   flex-wrap: wrap;
@@ -7577,10 +7582,10 @@ md-switch.scanline-switch {
   flex: 1 1 260px;
   max-width: 420px;
 }
-.cost-org-impact-body {
+.cost-results {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 16px;
 }
 .org-impact-meta {
   display: flex;

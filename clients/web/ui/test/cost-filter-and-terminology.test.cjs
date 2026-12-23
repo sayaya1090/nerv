@@ -13,6 +13,7 @@ test('CASE-NERV-395: /cost uses COMPANION EFFICIENCY eyebrow and provides period
   assert.match(costJava, /bar\.id = "cost-filter-bar";/, '#cost-filter-bar must be rendered');
   assert.match(costJava, /chipsWrap\.id = "cost-period-chips";/, '#cost-period-chips must be rendered');
   assert.match(costJava, /searchField\.id = "cost-target-search";/, '#cost-target-search must be rendered');
+  assert.match(costJava, /renderFilteredSections\(resultsHost, lastPayload\)/, 'filter events must re-render resultsHost without calling panel() outside drawSnapshot');
   for (const period of ['all', '7d', '30d']) {
     assert.match(costJava, new RegExp(`"${period}",\\s*Labels\\.t\\(`), `period chip ${period} must exist`);
   }
@@ -21,6 +22,7 @@ test('CASE-NERV-395: /cost uses COMPANION EFFICIENCY eyebrow and provides period
   assert.match(css, /\.cost-filter-bar\s*\{/);
   assert.match(css, /\.cost-filter-chips\s*\{/);
   assert.match(css, /\.cost-filter-search\s*\{/);
+  assert.match(css, /\.cost-results\s*\{/);
 
   const ko = JSON.parse(fs.readFileSync(path.join(uiRoot, 'cost-ui/src/main/i18n/language.ko.json'), 'utf8'));
   const en = JSON.parse(fs.readFileSync(path.join(uiRoot, 'cost-ui/src/main/i18n/language.en.json'), 'utf8'));
