@@ -166,7 +166,7 @@
 .shortcut-peek-overlay {
   position: fixed;
   inset: 0;
-  z-index: 1150;
+  z-index: 1450;
   pointer-events: none;
 }
 .shortcut-peek-badge {
@@ -182,7 +182,7 @@
 .shortcut-peek-legend {
   position: fixed;
   left: 50%;
-  bottom: 22px;
+  bottom: max(22px, calc(var(--nerv-dock-clearance, 0px) + 16px));
   transform: translateX(-50%);
   display: flex;
   flex-wrap: wrap;
