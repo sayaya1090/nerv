@@ -646,7 +646,7 @@ async function run() {
     await manager.locator('#railNav .dest[href="/inbox"]').click();
     await manager.getByText('케이스 제안: 웹훅 재시도 대기열 정체 조사 (ISS-PROP-1)', {exact: false}).first().waitFor();
     await manager.getByText('(권장) 제안된 케이스 생성 확인', {exact: true}).first().click();
-    await manager.getByText('제안된 케이스(CASE-ORDERS-SERVI-77)를 확인하고 담당 에이전트(orders-api)에게 배속했습니다.', {exact: false}).first().waitFor();
+    await manager.getByText('제안된 케이스(CASE-ORDERS-SERVI-77)를 확인하고 컴패니언(orders-api)에게 배속했습니다.', {exact: false}).first().waitFor();
 
     // Verify FlowGraph resize listeners are cleaned up on screen navigation without resizing!
     const resizeAdds = await manager.evaluate(async () => {
