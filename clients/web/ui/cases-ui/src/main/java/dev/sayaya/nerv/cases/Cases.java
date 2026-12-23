@@ -194,7 +194,7 @@ public class Cases implements EntryPoint {
             if (curZone.isEmpty()) curZone = "secure";
             seatSelect.textContent = "";
             Icons.slot(seatSelect, "leading-icon", Icons.USERS);
-            appendSelectOption(seatSelect, "", Labels.t("cases.s197", "자동 추천 좌석 배속"), true);
+            appendSelectOption(seatSelect, "", Labels.t("cases.s197", "자동 추천 컴패니언 배속"), true);
             for (JSONValue sv : values(payload, "seats")) {
                 JSONObject st = sv.isObject();
                 if (st != null && curZone.equals(str(st, "zone"))) {
@@ -1107,7 +1107,7 @@ public class Cases implements EntryPoint {
             add(seatChip, "span", detailAssignedSeat).className = "pill-text";
             seatChip.title = detailAssignedSeat;
             final String targetSeatId = detailAssignedSeat;
-            seatChip.addEventListener("click", evt -> Host.go("/seats/" + URL.encodePathSegment(targetSeatId)));
+            seatChip.addEventListener("click", evt -> Host.go("/companions/" + URL.encodePathSegment(targetSeatId)));
             if (!detailAssignedSess.isEmpty()) {
                 appendSessionBadge(chips, detailAssignedSeat, detailAssignedSess, str(row, "goal"));
                 assignRow.setAttribute("data-session-id", detailAssignedSess);
@@ -1357,7 +1357,7 @@ public class Cases implements EntryPoint {
 
         HTMLElement seatSelect = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
         seatSelect.id = "steer-seat-select";
-        seatSelect.setAttribute("label", Labels.t("cases.s136", "개입 대상 좌석"));
+        seatSelect.setAttribute("label", Labels.t("cases.s136", "개입 대상 컴패니언"));
         Icons.slot(seatSelect, "leading-icon", Icons.USERS);
         List<JSONObject> matchingSeats = new ArrayList<>();
         for (JSONValue sv : values(payload, "seats")) {
@@ -1419,7 +1419,7 @@ public class Cases implements EntryPoint {
         HTMLElement pinCb = add(pinRow, "md-checkbox", "");
         pinCb.id = "steer-pin-dossier";
         pinCb.className = "issue-triage-cb";
-        add(pinRow, "span", Labels.t("cases.s141", "이 지시를 선택 좌석의 영구 교정 규칙으로도 고정"));
+        add(pinRow, "span", Labels.t("cases.s141", "이 지시를 선택 컴패니언의 영구 교정 규칙으로도 고정"));
 
         java.util.function.Consumer<String> submitSteer = actionKind -> {
             String msg = fieldValue(dirInput).trim();

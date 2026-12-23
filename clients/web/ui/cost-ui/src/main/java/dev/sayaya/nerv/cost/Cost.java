@@ -61,8 +61,8 @@ public class Cost implements EntryPoint {
             head.className = "panel-head";
             HTMLElement titles = add(head, "div", "");
             add(titles, "p", "SEAT EFFICIENCY").className = "eyebrow";
-            add(titles, "h3", Labels.t("cost.s014", "전담 에이전트 좌석별 토큰 효율 및 관문 통과율"));
-            add(head, "span", bySeat.size() + Labels.t("cost.s015", "개 좌석")).className = "panel-sub";
+            add(titles, "h3", Labels.t("cost.s014", "전담 컴패니언별 토큰 효율 및 관문 통과율"));
+            add(head, "span", bySeat.size() + Labels.t("cost.s015", "개 컴패니언")).className = "panel-sub";
 
             HTMLElement grid = add(panel, "div", "");
             grid.className = "scheduler-grid";
@@ -263,7 +263,7 @@ public class Cost implements EntryPoint {
 
         HTMLElement openSeatsBtn = add(head, "md-outlined-button", Labels.t("cost.orgImpactOpenSeats", "에이전트 화면에서 상세 평가 보기"));
         openSeatsBtn.className = "cost-org-impact-seats-btn";
-        openSeatsBtn.addEventListener("click", e -> Host.go("/seats"));
+        openSeatsBtn.addEventListener("click", e -> Host.go("/companions"));
 
         HTMLElement body = add(section, "div", "");
         body.className = "cost-org-impact-body";

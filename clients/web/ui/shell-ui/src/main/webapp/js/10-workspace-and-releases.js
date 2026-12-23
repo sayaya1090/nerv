@@ -1058,10 +1058,12 @@
         const curPath = appPath();
         const nextId = (res && res.seat_id) ? res.seat_id : seatId;
         const fromId = (res && res.renamed_from) ? res.renamed_from : seatId;
-        const oldDetail = "/seats/" + encodeURIComponent(fromId);
+        const oldDetail = "/companions/" + encodeURIComponent(fromId);
         const oldEdit = oldDetail + "/edit";
-        if (curPath === oldEdit || (res && res.renamed_from && curPath === oldDetail)) {
-          syncURL("/seats/" + encodeURIComponent(nextId), true);
+        const legacyDetail = "/seats/" + encodeURIComponent(fromId);
+        const legacyEdit = legacyDetail + "/edit";
+        if (curPath === oldEdit || curPath === legacyEdit || (res && res.renamed_from && (curPath === oldDetail || curPath === legacyDetail))) {
+          syncURL("/companions/" + encodeURIComponent(nextId), true);
         }
       },
       doneNotice: res => {
@@ -1388,7 +1390,7 @@
       },
       agentLabel: sid,
       targetMenu: "seats",
-      targetPath: "/seats",
+      targetPath: "/companions",
       sentMsg: t("shell.ask.sent", "담당 에이전트({id})에게 질문을 보냈습니다.", {id: sid}),
       replyMsg: t("shell.done.seat_asked", "담당 에이전트({id})의 응답이 도착했습니다.", {id: sid}),
       onAfterRefresh: inq => { if (typeof onDone === "function") onDone(JSON.stringify(inq)); },
@@ -1444,8 +1446,8 @@
       } else if (action.kind==="delete_seat") {
         await request("/api/seats/"+encodeURIComponent(action.seatId)+"?zone="+encodeURIComponent(action.seatZone),{method:"DELETE"});
         if (current===epoch) {
-          if (location.pathname === "/seats/" + encodeURIComponent(action.seatId)) {
-            history.replaceState(null, "", "/seats");
+          if (location.pathname === "/companions/" + encodeURIComponent(action.seatId) || location.pathname === "/seats/" + encodeURIComponent(action.seatId)) {
+            history.replaceState(null, "", "/companions");
           }
           await refresh();
           if(current===epoch) showNotice(t("shell.done.seat_deleted","담당 에이전트를 삭제했습니다 ({id}).",{id:action.seatId}), false, true, "success");
@@ -1532,7 +1534,7 @@
             if (createdCaseId) {
               const seat = String(result?.assigned_seat || "").trim();
               const cMsg = seat
-                ? t("shell.done.release_failure_case_seat", "릴리즈 실패 수정 케이스({id})를 생성하고 {seat} 에이전트 실행을 시작했습니다.", {id: createdCaseId, seat})
+                ? t("shell.done.release_failure_case_seat", "릴리즈 실패 수정 케이스({id})를 생성하고 {companion} 컴패니언 실행을 시작했습니다.", {id: createdCaseId, companion: seat})
                 : t("shell.done.release_failure_case", "릴리즈 실패 수정 케이스({id})를 생성했습니다.", {id: createdCaseId});
               showToast(cMsg, {
                 level: "success",

@@ -38,16 +38,16 @@ test("CASE-NERV-304: Hub.java syncs /hub/{ref} (?v={version}) and restores on po
   assert.match(hubJava, /Host\.syncURL\("\/hub", false\)/);
 });
 
-test("CASE-NERV-304: Seats.java and switchSeat sync /seats/{seatID}/edit and return to /seats/{seatID}", () => {
+test("CASE-NERV-304: Seats.java and switchSeat sync /companions/{seatID}/edit and return to /companions/{seatID}", () => {
   const seatsJava = read("seats-ui/src/main/java/dev/sayaya/nerv/seats/Seats.java");
   const wsJs = read("shell-ui/src/main/webapp/js/10-workspace-and-releases.js");
 
   assert.match(seatsJava, /if \(seatDetail\.endsWith\("\/edit"\)\)/);
-  assert.match(seatsJava, /Host\.go\("\/seats\/" \+ com\.google\.gwt\.http\.client\.URL\.encodePathSegment\(seatId\) \+ "\/edit"\)/);
+  assert.match(seatsJava, /Host\.go\("\/companions\/" \+ com\.google\.gwt\.http\.client\.URL\.encodePathSegment\(seatId\) \+ "\/edit"\)/);
   assert.match(seatsJava, /Host\.syncURL\(box\.open \? \(seatBaseUrl \+ "\/edit"\) : seatBaseUrl, false\)/);
   assert.match(seatsJava, /Host\.syncURL\(seatBaseUrl, false\)/);
   assert.match(wsJs, /const oldEdit = oldDetail \+ "\/edit"/);
-  assert.match(wsJs, /syncURL\("\/seats\/" \+ encodeURIComponent\(nextId\), true\)/);
+  assert.match(wsJs, /syncURL\("\/companions\/" \+ encodeURIComponent\(nextId\), true\)/);
 });
 
 test("CASE-NERV-304: Projects editor syncs /projects/new and /projects/{projectID}/edit with URL-driven restore", () => {
@@ -99,6 +99,7 @@ test("CASE-NERV-304: behavioral history push/popstate simulation for menuPath, d
   )("/nerv", "ws-1");
 
   assert.equal(harness.buildAppURL("/hub/docs%2Fguide.md?v=2"), "/nerv/hub/docs%2Fguide.md?v=2&ws=ws-1");
+  assert.equal(harness.buildAppURL("/companions/agy/edit"), "/nerv/companions/agy/edit?ws=ws-1");
   assert.equal(harness.buildAppURL("/seats/agy/edit"), "/nerv/seats/agy/edit?ws=ws-1");
   assert.equal(harness.buildAppURL("/projects/new"), "/nerv/projects/new?ws=ws-1");
   assert.equal(harness.buildAppURL("/projects/proj-1/edit"), "/nerv/projects/proj-1/edit?ws=ws-1");
@@ -107,6 +108,7 @@ test("CASE-NERV-304: behavioral history push/popstate simulation for menuPath, d
 
   assert.equal(harness.detailOf("hub", "/hub/docs%2Fguide.md"), "docs/guide.md");
   assert.equal(harness.detailOf("hub", "/hub"), "");
+  assert.equal(harness.detailOf("seats", "/companions/Gemini%204/edit"), "Gemini 4/edit");
   assert.equal(harness.detailOf("seats", "/seats/Gemini%204/edit"), "Gemini 4/edit");
   assert.equal(harness.detailOf("projects", "/projects/new"), "new");
   assert.equal(harness.detailOf("projects", "/projects/proj-1/edit"), "proj-1/edit");

@@ -92,7 +92,7 @@ public class Seats implements EntryPoint {
                 HTMLElement backBtn = add(crumb, "md-text-button", Labels.t("seats.backToList", "담당 에이전트"));
                 backBtn.className = "crumb-back";
                 Icons.slot(backBtn, "icon", Icons.ARROW_LEFT);
-                backBtn.addEventListener("click", evt -> Host.go("/seats"));
+                backBtn.addEventListener("click", evt -> Host.go("/companions"));
                 add(crumb, "span", "›").className = "crumb-sep";
                 add(crumb, "strong", seatId).className = "crumb-current";
                 appendAgentStatusBadge(crumb, payload, seatId, "");
@@ -425,7 +425,7 @@ public class Seats implements EntryPoint {
         }
         add(sum, "span", summaryTitle);
 
-        add(panel, "p", Labels.t("seats.judgeHint", "이슈 자동 분류, 케이스 완료 판정, 담당 에이전트 추천에 사용하는 판정 전용 에이전트입니다. 일반 작업 좌석과 분리되어 파일/쉘 도구 없이 구조화된 판정만 수행합니다."))
+        add(panel, "p", Labels.t("seats.judgeHint", "이슈 자동 분류, 케이스 완료 판정, 담당 에이전트 추천에 사용하는 판정 전용 에이전트입니다. 일반 작업 컴패니언과 분리되어 파일/쉘 도구 없이 구조화된 판정만 수행합니다."))
                 .className = "panel-sub";
 
         if (!judges.isEmpty()) {
@@ -675,7 +675,7 @@ public class Seats implements EntryPoint {
                     String headTitle = headParts.isEmpty() ? str(factor, "metric") : String.join(" · ", headParts);
                     String favorsRaw = str(factor, "favors").trim();
                     String favorsLabel = "provision_seat".equals(favorsRaw)
-                            ? Labels.t("seats.factorFavorSplit", "독립 좌석 분리")
+                            ? Labels.t("seats.factorFavorSplit", "독립 컴패니언 분리")
                             : ("multi_session".equals(favorsRaw)
                             ? Labels.t("seats.factorFavorMulti", "멀티세션")
                             : ("keep".equals(favorsRaw)
@@ -795,7 +795,7 @@ public class Seats implements EntryPoint {
         if (inDetail) {
             c.classList.add("seat-detail-aside");
         } else {
-            makeCardTitleClickable(c, () -> Host.go("/seats/" + com.google.gwt.http.client.URL.encodePathSegment(seatId)));
+            makeCardTitleClickable(c, () -> Host.go("/companions/" + com.google.gwt.http.client.URL.encodePathSegment(seatId)));
         }
         HTMLElement headEl = (HTMLElement) c.querySelector("header");
         if (headEl != null) {
@@ -1009,7 +1009,7 @@ public class Seats implements EntryPoint {
             if (canManage) {
                 HTMLElement editSeatBtn = actionWithIcon(foot, Labels.t("seats.edit", "에이전트 편집"), () -> {
                     if (!inDetail) {
-                        Host.go("/seats/" + com.google.gwt.http.client.URL.encodePathSegment(seatId) + "/edit");
+                        Host.go("/companions/" + com.google.gwt.http.client.URL.encodePathSegment(seatId) + "/edit");
                         return;
                     }
                     if (editBoxRef[0] != null) {
@@ -1888,7 +1888,7 @@ public class Seats implements EntryPoint {
             box.open = true;
             cardEl.classList.add("is-editing");
         }
-        final String seatBaseUrl = "/seats/" + com.google.gwt.http.client.URL.encodePathSegment(seatId);
+        final String seatBaseUrl = "/companions/" + com.google.gwt.http.client.URL.encodePathSegment(seatId);
         box.addEventListener("toggle", evt -> {
             cardEl.classList.toggle("is-editing", box.open);
             if (inDetail) {
@@ -2682,7 +2682,7 @@ public class Seats implements EntryPoint {
             String advice = str(data, "reader_advice");
             if ("keep".equals(advice)) add(ssWrap, "div", Labels.t("seats.readerKeep", "재사용이 많고 완료당 비용과 대기가 줄었습니다. 현행 유지를 권합니다.")).className = "org-impact-rec";
             if ("search".equals(advice)) add(ssWrap, "div", Labels.t("seats.readerSearch", "같은 영역에 새 조사가 반복됩니다. 기존 세션 검색과 재사용을 점검하세요.")).className = "org-impact-rec";
-            if ("review".equals(advice)) add(ssWrap, "div", Labels.t("seats.readerReview", "반복 수요와 대기 증가가 관측됩니다. 좌석 분리 전에 업무 결합도와 권한 요건을 확인하세요.")).className = "org-impact-rec";
+            if ("review".equals(advice)) add(ssWrap, "div", Labels.t("seats.readerReview", "반복 수요와 대기 증가가 관측됩니다. 컴패니언 분리 전에 업무 결합도와 권한 요건을 확인하세요.")).className = "org-impact-rec";
             if ("multi".equals(advice)) add(ssWrap, "div", Labels.t("seats.readerMulti", "기존 전문 세션을 자주 재사용하고 있습니다. 멀티세션을 유지하며 결과를 점검하세요.")).className = "org-impact-rec";
             for (JSONValue sv : specSessions) {
                 JSONObject ss = sv == null ? null : sv.isObject();

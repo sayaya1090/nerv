@@ -424,7 +424,7 @@ public class Inbox implements EntryPoint {
             wsb.className = "badge neutral";
         }
         if (!seatId.isEmpty()) {
-            HTMLElement sb = add(meta, "span", Labels.t("remote.seat", "좌석") + ": " + seatId);
+            HTMLElement sb = add(meta, "span", Labels.t("remote.seat", "컴패니언") + ": " + seatId);
             sb.className = "badge neutral";
         }
         field(c, Labels.t("seats.remoteNode", "원격 노드"), node);

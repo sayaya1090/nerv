@@ -236,8 +236,8 @@
     // Automatically navigate to /seats and open seat-switch-box when filling a specific seat card
     const seatCardMatch = selector.match(/\[data-seat-card=["']?([^"'\]]+)["']?\]/);
     if (seatCardMatch) {
-      if (!appPath().startsWith("/seats")) {
-        await Promise.race([Promise.resolve(go("/seats")).catch(() => {}), new Promise(r => setTimeout(r, 5000))]);
+      if (!appPath().startsWith("/companions") && !appPath().startsWith("/seats")) {
+        await Promise.race([Promise.resolve(go("/companions")).catch(() => {}), new Promise(r => setTimeout(r, 5000))]);
         await new Promise(r => setTimeout(r, 120));
       }
       const cardStart = Date.now();

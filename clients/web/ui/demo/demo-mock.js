@@ -586,7 +586,7 @@
       updated_at: "2026-11-28T16:55:00Z",
       jobs: [
         {job: "connector_sync", enabled: true, interval: "5m0s", last_run_at: "2026-11-28T16:50:00Z", last_status: "ok", last_summary: "커넥터 2개 점검 완료 (신규 0건, 갱신 1건)", runs_total: 14},
-        {job: "idle_dream", enabled: true, interval: "15m0s", last_run_at: "2026-11-28T16:45:00Z", last_status: "ok", last_summary: "유휴 좌석 점검 완료 (공고화 1석)", runs_total: 6},
+        {job: "idle_dream", enabled: true, interval: "15m0s", last_run_at: "2026-11-28T16:45:00Z", last_status: "ok", last_summary: "유휴 컴패니언 점검 완료 (공고화 1건)", runs_total: 6},
         {job: "stale_triage", enabled: true, interval: "30m0s", last_run_at: "2026-11-28T16:30:00Z", last_status: "ok", last_summary: "갱신 필요 산출물 이슈 1건 점검 (연결 케이스 1건)", runs_total: 4}
       ]
     };
@@ -780,7 +780,7 @@
       {id: "cases", title: "케이스", path: "/cases", badge: visibleCases(z).filter(c => !c.archived).length},
       {id: "releases", title: "릴리즈 및 배포", path: "/releases", badge: state.releases.filter(r => (z === "secure" || r.release.zone === "open") && r.release.state !== "released" && r.release.state !== "rolled_back" && !r.archived).length},
       {id: "hub", title: "산출물 위키", path: "/hub"},
-      {id: "seats", title: "담당 에이전트", path: "/seats"},
+      {id: "seats", title: "컴패니언", path: "/companions"},
       {id: "agents", title: "런타임 상태", path: "/agents"},
       {id: "cost", title: "비용 및 승인 품질", path: "/cost"}
     );
@@ -1749,7 +1749,7 @@
     job.last_run_at = new Date().toISOString();
     job.last_status = "ok";
     if (jobName === "connector_sync") job.last_summary = `커넥터 ${state.settings.integrations.length}개 즉시 동기화 완료`;
-    else if (jobName === "idle_dream") job.last_summary = "유휴 좌석 기억 공고화 즉시 점검 완료";
+    else if (jobName === "idle_dream") job.last_summary = "유휴 컴패니언 기억 공고화 즉시 점검 완료";
     else job.last_summary = "갱신 필요 산출물(Stale) 즉시 점검 완료";
     state.schedulerStatus.updated_at = job.last_run_at;
     broadcast({type: "delegate.status_changed", zone: "secure", data: {job: jobName}});
@@ -2506,7 +2506,7 @@
           {type: "attention", selector: "#new-rel-project", style: "coachmark", message: "3단계: 배포 대상을 선택해 새 릴리즈를 등록하고 검증 관문을 관리합니다."}
         ];
       } else if (wantsFill) {
-        if (ctx.path === "/seats") {
+        if (ctx.path === "/companions" || ctx.path === "/seats") {
           answer = "담당 에이전트 등록 폼에 예시 값을 채워 두었습니다. 내용을 확인한 뒤 등록 버튼을 눌러 완료해 주세요.";
           uiCommands = [
             {type: "fill", fields: {"#new-seat-id": "payments-qa", "#new-seat-ns": "services/payments/**", "#new-seat-responsibility": "결제 API 회귀 테스트 및 릴리즈 품질 검증 담당"}},
@@ -3199,7 +3199,7 @@
         return json(200, {
           zone: z,
           verdict: "gaps_found",
-          summary: "현재 백엔드 개발 좌석은 구성되어 있으나, 독립적인 **QA/E2E 검증 전담**과 **릴리즈/보안 반출 검토** 역할이 비어 있습니다. 아래 제안 역할을 클릭해 새 에이전트에 바로 배정할 수 있습니다.",
+          summary: "현재 백엔드 개발 컴패니언은 구성되어 있으나, 독립적인 **QA/E2E 검증 전담**과 **릴리즈/보안 반출 검토** 역할이 비어 있습니다. 아래 제안 역할을 클릭해 새 에이전트에 바로 배정할 수 있습니다.",
           suggested_roles: ["QA/E2E 자동 검증 전담", "보안 및 반출 검토", "릴리즈 운영 및 모니터링"],
           seats_count: zSeats.length,
           unassigned_seats: unassigned
