@@ -238,6 +238,7 @@ public class Settings implements EntryPoint {
     private void renderDisplayPreferencesPanel(String zone, String tier) {
         HTMLElement panel = add(root(), "section", "");
         panel.className = "flow-panel prefs-panel";
+        panel.setAttribute("data-dirty-ignore", "true");
         HTMLElement head = add(panel, "header", "");
         head.className = "panel-head";
         HTMLElement titles = add(head, "div", "");

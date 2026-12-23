@@ -270,6 +270,7 @@
     panelEntering = new Set();
     panelUpdated = new Set();
     panelMoved = new Set();
+    if (typeof captureFormBaselines === "function") captureFormBaselines($("nerv-view"), false);
     observeMetricPops(document, shouldAnimateMetrics);
   }
 

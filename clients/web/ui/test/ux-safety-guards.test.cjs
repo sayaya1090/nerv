@@ -124,3 +124,91 @@ test('CASE-NERV-498: PROD badge excludes post-prod and waits for deployable/inFl
   assert.doesNotMatch(detailCardJava, /releases\.cta\.mergeOpenPRs/, 'top CTA bar must not duplicate open PR batch merge');
   assert.match(prPanelJava, /Host\.mergeReleasePRs\(relId,\s*0,/, 'ReleasePRAndCIPanel must retain PR batch merge button');
 });
+
+test('CASE-NERV-520: Baseline-snapshot dirty detection detects real value diffs, clears on revert/save, ignores untrusted events and instant prefs', () => {
+  const navJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/05-core-routing-nav.js'), 'utf8');
+  const apiJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/00-core-api-cache.js'), 'utf8');
+  const panelJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/02-core-panel-engine.js'), 'utf8');
+  const settingsJava = fs.readFileSync(path.join(uiRoot, 'settings-ui/src/main/java/dev/sayaya/nerv/settings/Settings.java'), 'utf8');
+
+  // Static wiring checks
+  assert.match(apiJs, /method === "POST" \|\| method === "PUT" \|\| method === "PATCH" \|\| method === "DELETE"[\s\S]*?resetFormDirtyBaseline\(\)/, 'request() must reset dirty baseline on successful write requests');
+  assert.match(panelJs, /captureFormBaselines\(/, 'commitPanels must capture initial form baselines after mount');
+  assert.match(settingsJava, /panel\.setAttribute\("data-dirty-ignore",\s*"true"\)/, 'Settings display preferences panel must set data-dirty-ignore="true"');
+  assert.match(navJs, /if\s*\(evt\s*&&\s*evt\.isTrusted === false\)\s*return;/, 'onFormEdit must ignore untrusted programmatic events');
+
+  // Behavioral simulation of the exact baseline-snapshot dirty engine from 05-core-routing-nav.js
+  const startIdx = navJs.indexOf('let dirtyBaselineMap = new WeakMap();');
+  const endIdx = navJs.indexOf('if (typeof window !== "undefined" && window.addEventListener)');
+  assert.ok(startIdx > 0 && endIdx > startIdx, 'must locate baseline-snapshot dirty guard block');
+
+  const listeners = new Map();
+  const fakeDoc = {
+    body: { classList: { toggle() {} } },
+    getElementById() { return null; },
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, []);
+      listeners.get(type).push(fn);
+    }
+  };
+  const dispatch = (type, evt) => {
+    for (const fn of (listeners.get(type) || [])) fn(evt);
+  };
+
+  const sandboxFn = new Function('document', navJs.slice(startIdx, endIdx) + '\nreturn { captureControlBaseline, hasActiveDirtyForm, resetFormDirtyBaseline, isDirtyGuardTarget };');
+  const api = sandboxFn(fakeDoc);
+
+  function makeControl({ id, tagName = 'MD-OUTLINED-TEXT-FIELD', value = '', selected = false, checked = false, matchesSet = ['md-outlined-text-field'], ancestors = ['#nerv-view', '#routine-editor-form'] }) {
+    return {
+      nodeType: 1,
+      isConnected: true,
+      id,
+      tagName,
+      value,
+      defaultValue: value,
+      selected,
+      checked,
+      defaultChecked: checked,
+      hasAttribute() { return false; },
+      getAttribute() { return null; },
+      matches(sel) { return matchesSet.some(m => sel.includes(m)); },
+      closest(sel) { return ancestors.some(a => sel.includes(a)) ? { open: true } : null; }
+    };
+  }
+
+  // 1. Edit value -> dirty(true), revert to original value -> clean(false)
+  const titleField = makeControl({ id: 'routine-title', value: '원본 제목' });
+  api.captureControlBaseline(titleField, false);
+  assert.equal(api.hasActiveDirtyForm(), false, 'clean before edits');
+
+  titleField.value = '수정한 제목';
+  dispatch('input', { target: titleField, isTrusted: true });
+  assert.equal(api.hasActiveDirtyForm(), true, 'dirty after trusted edit');
+
+  titleField.value = '원본 제목';
+  dispatch('input', { target: titleField, isTrusted: true });
+  assert.equal(api.hasActiveDirtyForm(), false, 'clean again when reverted to original value');
+
+  // 2. Edit + md-switch toggle -> dirty(true), then resetFormDirtyBaseline() (simulating 2xx POST/PUT) -> clean(false)
+  const autoMergeSw = makeControl({ id: 'new-case-auto-merge', tagName: 'MD-SWITCH', selected: false, matchesSet: ['md-switch'], ancestors: ['#nerv-view', '.new-case-panel'] });
+  api.captureControlBaseline(autoMergeSw, false);
+  autoMergeSw.selected = true;
+  dispatch('change', { target: autoMergeSw, isTrusted: true });
+  assert.equal(api.hasActiveDirtyForm(), true, 'dirty after switch change');
+
+  api.resetFormDirtyBaseline();
+  assert.equal(api.hasActiveDirtyForm(), false, 'clean after save re-snapshots current values');
+
+  // 3. Untrusted programmatic event (isTrusted: false) is ignored even on untracked control
+  const progField = makeControl({ id: 'prog-select', value: 'initial' });
+  progField.value = 'rehydrated-by-gwt';
+  dispatch('change', { target: progField, isTrusted: false });
+  assert.equal(api.hasActiveDirtyForm(), false, 'untrusted programmatic change must not mark form dirty');
+
+  // 4. Instant-apply preferences (#lang / .prefs-panel / data-dirty-ignore) are ignored
+  const langSelect = makeControl({ id: 'lang', tagName: 'MD-OUTLINED-SELECT', value: 'ko', matchesSet: ['md-outlined-select'], ancestors: ['#nerv-view', '.prefs-panel', '.form-panel'] });
+  assert.equal(api.isDirtyGuardTarget(langSelect), false, '#lang inside .prefs-panel must be ignored');
+  langSelect.value = 'en';
+  dispatch('change', { target: langSelect, isTrusted: true });
+  assert.equal(api.hasActiveDirtyForm(), false, 'instant preference change must not mark form dirty');
+});
