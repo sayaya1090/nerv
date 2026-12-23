@@ -683,3 +683,21 @@ test('CASE-NERV-371: /workspaces/new reuses join_cluster flow, ?mode=join deep l
   assert.deepEqual(Object.keys(setKo).sort(), Object.keys(setEn).sort());
   assert.ok(setKo['settings.peersJoinWizardBtn'] && setEn['settings.peersJoinWizardBtn']);
 });
+
+test('CASE-NERV-390: provisioning overlay locks background scroll and prevents horizontal overflow in .provision-body', () => {
+  const src = read('shell-ui/src/main/webapp/js/25-setup-provisioning.js');
+  const routingSrc = read('shell-ui/src/main/webapp/js/00-core-routing-api.js');
+  const bundledJs = read('shell-ui/src/main/webapp/console.js');
+  const css = read('shell-ui/src/main/webapp/css/55-setup-provisioning.css');
+  const bundledCss = read('shell-ui/src/main/webapp/console.css');
+
+  assert.match(src, /document\.body\.classList\.add\("provision-open"\);/, 'opening provisioning overlay must lock background scroll');
+  assert.match(src, /document\.body\.classList\.remove\("provision-open"\);/, 'closing provisioning overlay must restore background scroll');
+  assert.match(routingSrc, /document\.body\.classList\.toggle\("provision-open",\s*Boolean\(overlay\)\);/, 'syncOnboardingLayout must keep provision-open in sync with overlay presence');
+  assert.match(bundledJs, /classList\.add\("provision-open"\)/, 'assembled console.js must include provision-open lock');
+
+  assert.match(css, /body\.provision-open,\s*body\.provision-open #workspace\s*\{[^}]*overflow:\s*hidden;/s, '55-setup-provisioning.css must lock body/#workspace overflow when provision-open');
+  assert.match(css, /\.provision-body\s*\{[^}]*overflow-y:\s*auto;\s*overflow-x:\s*hidden;/s, '.provision-body must allow vertical scroll only and block horizontal overflow');
+  assert.match(bundledCss, /body\.provision-open,\s*body\.provision-open #workspace\s*\{[^}]*overflow:\s*hidden;/s, 'assembled console.css must include provision-open scroll lock');
+  assert.match(bundledCss, /\.provision-body\s*\{[^}]*overflow-y:\s*auto;\s*overflow-x:\s*hidden;/s, 'assembled console.css must include .provision-body overflow-x: hidden');
+});

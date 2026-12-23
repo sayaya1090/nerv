@@ -825,6 +825,7 @@
         deactivateSetupDockBridge();
         if (window.__nervProvisionBridge) window.__nervProvisionBridge = null;
         overlay.remove();
+        document.body.classList.remove("provision-open");
         if (typeof syncOnboardingLayout === "function") syncOnboardingLayout(appPath());
         if (appPath() === "/workspaces/new") {
           if (history.length > 1) history.back();
@@ -3015,6 +3016,7 @@
         if (window.__nervProvisionBridge) window.__nervProvisionBridge = null;
         showToast(t("setup.appliedToast", "워크스페이스 프로비저닝을 완료했습니다 ({id}).", {id: res.workspace_id || ""}));
         overlay.remove();
+        document.body.classList.remove("provision-open");
         if (typeof syncOnboardingLayout === "function") syncOnboardingLayout(appPath());
         if (typeof opts.onComplete === "function") {
           opts.onComplete(res);
@@ -3083,6 +3085,7 @@
 
     syncWizardView();
     document.body.append(overlay);
+    document.body.classList.add("provision-open");
     if (typeof syncOnboardingLayout === "function") {
       syncOnboardingLayout(isInitial ? "/setup" : "/workspaces/new");
     }
