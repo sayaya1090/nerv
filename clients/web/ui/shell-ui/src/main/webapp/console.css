@@ -7438,6 +7438,23 @@ md-switch.scanline-switch {
   grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
   gap: 14px;
 }
+.settings-category-tabs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 14px;
+  border-radius: var(--md-sys-shape-corner-medium);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface-container-low);
+  margin-bottom: 12px;
+}
+.settings-editor-panel[data-tab-view="core"] > .settings-runtime-core ~ :not(.form-actions) {
+  display: none;
+}
+.settings-editor-panel[data-tab-view="resources"] > .settings-runtime-core {
+  display: none;
+}
 .peer-box {
   display: flex;
   flex-direction: column;

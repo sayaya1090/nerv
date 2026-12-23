@@ -181,15 +181,15 @@ public class Settings implements EntryPoint {
             "settings-access": ["access"],
             "settings-display": ["access"]
         };
-        var hosts = $doc.querySelectorAll("[data-panel-id]");
+        var hosts = $doc.querySelectorAll("[data-panel-key]");
         for (var j = 0; j < hosts.length; j++) {
             var h = hosts[j];
-            var pid = h.getAttribute("data-panel-id");
+            var pid = h.getAttribute("data-panel-key");
             if (map[pid]) {
                 var show = map[pid].indexOf(active) >= 0;
                 h.hidden = !show;
                 if (pid === "settings-runtime") {
-                    var ed = h.querySelector(".settings-editor-panel");
+                    var ed = h.classList && h.classList.contains("settings-editor-panel") ? h : h.querySelector(".settings-editor-panel");
                     if (ed) ed.setAttribute("data-tab-view", active);
                 }
             }

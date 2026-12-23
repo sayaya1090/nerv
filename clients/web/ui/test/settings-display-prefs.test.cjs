@@ -27,3 +27,41 @@ test('Settings.java and shell-ui sync #theme icon after panel mounts into live D
     'syncPreferenceControls must also defer via queueMicrotask so staged panels receive theme toggle SVG icons'
   );
 });
+
+test('CASE-NERV-392: /settings groups panels into 4 hierarchical category tabs and moves display prefs to access/bottom', () => {
+  const settings = fs.readFileSync(path.join(uiRoot, 'settings-ui/src/main/java/dev/sayaya/nerv/settings/Settings.java'), 'utf8');
+  assert.match(settings, /nav\.id = "settings-category-tabs";/, '#settings-category-tabs must be rendered');
+  for (const tabId of ['core', 'resources', 'cluster', 'access']) {
+    assert.match(settings, new RegExp(`"${tabId}",\\s*Labels\\.t\\(`), `category tab ${tabId} must exist`);
+  }
+  assert.match(settings, /querySelectorAll\("\[data-panel-key\]"\)/, 'tab switcher must target View.panel data-panel-key elements');
+
+  // Verify hierarchy order in global settings: tabs -> doctor -> runtime -> workspaces -> peers -> cluster-upgrade -> access -> display
+  const idxTabs = settings.indexOf('panel("settings-tabs"');
+  const idxDoctor = settings.indexOf('panel("settings-doctor"');
+  const idxRuntime = settings.indexOf('panel("settings-runtime"');
+  const idxWorkspaces = settings.indexOf('panel("settings-workspaces"');
+  const idxPeers = settings.indexOf('panel("settings-peers"');
+  const idxUpgrade = settings.indexOf('panel("settings-cluster-upgrade"');
+  const idxAccess = settings.indexOf('panel("settings-access"');
+  const idxDisplayGlobal = settings.lastIndexOf('panel("settings-display"');
+  assert.ok(idxTabs > 0 && idxTabs < idxDoctor && idxDoctor < idxRuntime && idxRuntime < idxWorkspaces && idxWorkspaces < idxPeers && idxPeers < idxUpgrade && idxUpgrade < idxAccess && idxAccess < idxDisplayGlobal,
+    'global /settings panels must follow hierarchical order with settings-display last under access tab');
+
+  // Verify workspace settings places settings-ws-scope before settings-display
+  const idxWsScope = settings.indexOf('panel("settings-ws-scope"');
+  const idxFirstDisplay = settings.indexOf('panel("settings-display"');
+  assert.ok(idxWsScope > 0 && idxWsScope < idxFirstDisplay, 'workspace settings must render settings-ws-scope before settings-display');
+
+  const css = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/console.css'), 'utf8');
+  assert.match(css, /\.settings-category-tabs\s*\{/);
+  assert.match(css, /\.settings-editor-panel\[data-tab-view="core"\]/);
+  assert.match(css, /\.settings-editor-panel\[data-tab-view="resources"\]/);
+
+  const ko = JSON.parse(fs.readFileSync(path.join(uiRoot, 'settings-ui/src/main/i18n/language.ko.json'), 'utf8'));
+  const en = JSON.parse(fs.readFileSync(path.join(uiRoot, 'settings-ui/src/main/i18n/language.en.json'), 'utf8'));
+  assert.deepEqual(Object.keys(ko).sort(), Object.keys(en).sort());
+  for (const k of ['settings.tabsAria', 'settings.tabCore', 'settings.tabResources', 'settings.tabCluster', 'settings.tabAccess']) {
+    assert.ok(ko[k] && en[k], `missing symmetric tab i18n key ${k}`);
+  }
+});
