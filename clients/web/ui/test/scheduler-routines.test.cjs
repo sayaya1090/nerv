@@ -72,3 +72,20 @@ test('CASE-NERV-508: #routine-editor-form aligns MD3 checkboxes on left and canc
     '.routine-form-actions must stay right-aligned even when wrapped on narrow viewports'
   );
 });
+
+test('CASE-NERV-530: apiRequest uses showNotice() instead of undefined notice() for routine actions', () => {
+  const shellJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/10-workspace-and-releases.js'), 'utf8');
+  const consoleJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/console.js'), 'utf8');
+
+  const apiReqMatch = shellJs.match(/async function apiRequest\([\s\S]*?\n  \}/);
+  assert.ok(apiReqMatch, '10-workspace-and-releases.js should define apiRequest()');
+  const apiReqBody = apiReqMatch[0];
+
+  assert.doesNotMatch(apiReqBody, /\bnotice\s*\(/, 'apiRequest must not call undefined notice()');
+  assert.match(apiReqBody, /showNotice\(opts\.pendingNotice,\s*false,\s*false\)/, 'apiRequest should show pendingNotice via showNotice()');
+  assert.match(apiReqBody, /showNotice\(msg,\s*false,\s*true,\s*"success"\)/, 'apiRequest should show function doneNotice via showNotice()');
+  assert.match(apiReqBody, /showNotice\(opts\.doneNotice,\s*false,\s*true,\s*"success"\)/, 'apiRequest should show string doneNotice via showNotice()');
+
+  assert.doesNotMatch(shellJs, /(?<![.\w$])notice\s*\(/, '10-workspace-and-releases.js must not contain bare notice() calls');
+  assert.doesNotMatch(consoleJs, /(?<![.\w$])notice\s*\(/, 'assembled console.js must not contain bare notice() calls');
+});
