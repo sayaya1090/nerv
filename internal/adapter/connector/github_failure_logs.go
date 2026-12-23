@@ -263,6 +263,7 @@ var (
 		regexp.MustCompile(`\bsk-[A-Za-z0-9_\-]{16,}\b`),
 		regexp.MustCompile(`\bAIza[0-9A-Za-z_\-]{20,}\b`),
 		regexp.MustCompile(`\bxox[baprs]-[0-9A-Za-z\-]{10,}\b`),
+		regexp.MustCompile(`\bgl(?:pat|dt|rt)-[A-Za-z0-9_\-]{16,}\b`),
 	}
 )
 
