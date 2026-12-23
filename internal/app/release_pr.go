@@ -24,6 +24,8 @@ import (
 var (
 	githubPRURLRe = regexp.MustCompile(`https?://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/(\d+)`)
 	githubPRRefRe = regexp.MustCompile(`(?i)^github:([^/\s#]+/[^/\s#]+)#(\d+)$`)
+	gitlabMRURLRe = regexp.MustCompile(`https?://[^/\s]+/([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+)/-/merge_requests/(\d+)`)
+	gitlabMRRefRe = regexp.MustCompile(`(?i)^gitlab:([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+)!(\d+)$`)
 )
 
 // ReleaseProgressEvent reports real-time step progress for long-running release operations.
@@ -96,7 +98,8 @@ func collectCasePullRequests(c *caseflow.Case) []caseflow.CasePullRequest {
 		addPR(pr)
 	}
 	for _, ref := range c.ExternalPRRefs {
-		if m := githubPRRefRe.FindStringSubmatch(strings.TrimSpace(ref)); len(m) == 3 {
+		trimmedRef := strings.TrimSpace(ref)
+		if m := githubPRRefRe.FindStringSubmatch(trimmedRef); len(m) == 3 {
 			if num, err := strconv.Atoi(m[2]); err == nil && num > 0 {
 				url := ""
 				if c.ExternalPRURLs != nil {
@@ -111,15 +114,41 @@ func collectCasePullRequests(c *caseflow.Case) []caseflow.CasePullRequest {
 					URL:    url,
 				})
 			}
+			continue
+		}
+		if m := gitlabMRRefRe.FindStringSubmatch(trimmedRef); len(m) == 3 {
+			if num, err := strconv.Atoi(m[2]); err == nil && num > 0 {
+				url := ""
+				if c.ExternalPRURLs != nil {
+					url = strings.TrimSpace(c.ExternalPRURLs[ref])
+				}
+				addPR(caseflow.CasePullRequest{
+					Repo:   m[1],
+					Number: num,
+					URL:    url,
+				})
+			}
 		}
 	}
 	for ref, rawURL := range c.ExternalPRURLs {
-		if m := githubPRURLRe.FindStringSubmatch(strings.TrimSpace(rawURL)); len(m) == 3 {
+		trimmedURL := strings.TrimSpace(rawURL)
+		if m := githubPRURLRe.FindStringSubmatch(trimmedURL); len(m) == 3 {
 			if num, err := strconv.Atoi(m[2]); err == nil && num > 0 {
 				addPR(caseflow.CasePullRequest{
 					Repo:   m[1],
 					Number: num,
-					URL:    strings.TrimSpace(rawURL),
+					URL:    trimmedURL,
+					Title:  strings.TrimSpace(ref),
+				})
+			}
+			continue
+		}
+		if m := gitlabMRURLRe.FindStringSubmatch(trimmedURL); len(m) == 3 {
+			if num, err := strconv.Atoi(m[2]); err == nil && num > 0 {
+				addPR(caseflow.CasePullRequest{
+					Repo:   m[1],
+					Number: num,
+					URL:    trimmedURL,
 					Title:  strings.TrimSpace(ref),
 				})
 			}
