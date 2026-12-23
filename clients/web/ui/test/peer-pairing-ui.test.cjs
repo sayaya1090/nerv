@@ -2,12 +2,13 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const { readModuleJava } = require("./_java_module_reader.cjs");
 
 const uiRoot = path.resolve(__dirname, "..");
 const read = (rel) => fs.readFileSync(path.join(uiRoot, rel), "utf8");
 
 test("CASE-218: /settings remote peer pairing UI and /seats per-seat remote publish toggles are wired", () => {
-  const settingsJava = read("settings-ui/src/main/java/dev/sayaya/nerv/settings/Settings.java");
+  const settingsJava = readModuleJava(uiRoot, "settings-ui/src/main/java/dev/sayaya/nerv/settings/Settings.java");
   assert.match(settingsJava, /peer-pairing-panel/);
   assert.match(settingsJava, /peer-invite-btn/);
   assert.match(settingsJava, /peer-register-btn/);
@@ -17,7 +18,7 @@ test("CASE-218: /settings remote peer pairing UI and /seats per-seat remote publ
   assert.match(settingsJava, /Host\.updatePeerPublish/);
   assert.match(settingsJava, /Host\.deletePeer/);
 
-  const seatsJava = read("seats-ui/src/main/java/dev/sayaya/nerv/seats/Seats.java");
+  const seatsJava = readModuleJava(uiRoot, "seats-ui/src/main/java/dev/sayaya/nerv/seats/Seats.java");
   assert.match(seatsJava, /configured_peers/);
   assert.match(seatsJava, /seat-remote-publish-bar/);
   assert.match(seatsJava, /seat-remote-publish-chip/);
@@ -63,7 +64,7 @@ test("CASE-222: demo-mock.js provides enabled peer catalog, pairing APIs, and se
 });
 
 test("CASE-NERV-372: live peer status/version badges and cluster upgrade UI panel are wired end-to-end", () => {
-  const settingsJava = read("settings-ui/src/main/java/dev/sayaya/nerv/settings/Settings.java");
+  const settingsJava = readModuleJava(uiRoot, "settings-ui/src/main/java/dev/sayaya/nerv/settings/Settings.java");
   assert.match(settingsJava, /peer-probe-refresh-btn/);
   assert.match(settingsJava, /peer-status-badge/);
   assert.match(settingsJava, /peer-version-badge/);
@@ -103,7 +104,7 @@ test("CASE-NERV-372: live peer status/version badges and cluster upgrade UI pane
 });
 
 test("CASE-NERV-389: peer invite form uses workspace/zone dropdowns and one-click invite key copy button", () => {
-  const settingsJava = read("settings-ui/src/main/java/dev/sayaya/nerv/settings/Settings.java");
+  const settingsJava = readModuleJava(uiRoot, "settings-ui/src/main/java/dev/sayaya/nerv/settings/Settings.java");
   assert.match(settingsJava, /add\(invBox,\s*"md-outlined-select",\s*""\);\s*scopeInput\.id = "peer-invite-scope";/, "#peer-invite-scope must use md-outlined-select when workspaces exist");
   assert.match(settingsJava, /zoneSelect\.id = "peer-invite-zone";/, "#peer-invite-zone select must be rendered");
   assert.match(settingsJava, /appendOption\(zoneSelect,\s*"secure"/, "#peer-invite-zone must include secure option");
@@ -126,7 +127,7 @@ test("CASE-NERV-389: peer invite form uses workspace/zone dropdowns and one-clic
 });
 
 test("CASE-NERV-391: workspace settings renders scoped workspace resources and filtered remote peer pairing", () => {
-  const settingsJava = read("settings-ui/src/main/java/dev/sayaya/nerv/settings/Settings.java");
+  const settingsJava = readModuleJava(uiRoot, "settings-ui/src/main/java/dev/sayaya/nerv/settings/Settings.java");
   assert.match(settingsJava, /panel\("settings-ws-resources",\s*\(\)\s*->\s*renderWorkspaceConfigPanel\(wsScopeId\)/);
   assert.match(settingsJava, /panel\("settings-ws-peers",\s*\(\)\s*->\s*renderPeerPairingPanel\(wsScopeId\)/);
   assert.match(settingsJava, /wsForm\.setAttribute\("data-scoped-workspace-id",\s*scopedWorkspaceId\.trim\(\)\);/);

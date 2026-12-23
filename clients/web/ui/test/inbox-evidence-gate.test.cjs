@@ -2,14 +2,12 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { readModuleJava } = require("./_java_module_reader.cjs");
 
 const uiRoot = path.resolve(__dirname, '..');
 
 test('Inbox opens high-risk evidence-gate by default, keeps approval enabled, and auto-mints evtok on click', () => {
-  const src = fs.readFileSync(
-    path.join(uiRoot, 'inbox-ui/src/main/java/dev/sayaya/nerv/inbox/Inbox.java'),
-    'utf8'
-  );
+  const src = readModuleJava(uiRoot, "inbox-ui/src/main/java/dev/sayaya/nerv/inbox/Inbox.java");
 
   // 1. Evidence gate defaults to open unless explicitly collapsed by the operator.
   assert.match(src, /boolean defaultOpen = !collapsedEvidenceGates\.contains\(cardKey\);/);

@@ -2,14 +2,12 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const { readModuleJava } = require("./_java_module_reader.cjs");
 
 const uiRoot = path.resolve(__dirname, "..");
 
 test("Seats.java exposes 3-alternative org optimization diagnosis and Inbox submission", () => {
-  const seats = fs.readFileSync(
-    path.join(uiRoot, "seats-ui/src/main/java/dev/sayaya/nerv/seats/Seats.java"),
-    "utf8"
-  );
+  const seats = readModuleJava(uiRoot, "seats-ui/src/main/java/dev/sayaya/nerv/seats/Seats.java");
   assert.match(seats, /#?diagnose-org-opt-btn/);
   assert.match(seats, /Host\.diagnoseOrgOptimization/);
   assert.match(seats, /Host\.submitOrgProposal/);
@@ -22,10 +20,7 @@ test("Seats.java exposes 3-alternative org optimization diagnosis and Inbox subm
 });
 
 test("Inbox.java renders global org_proposals with bound approve/defer/reject actions", () => {
-  const inbox = fs.readFileSync(
-    path.join(uiRoot, "inbox-ui/src/main/java/dev/sayaya/nerv/inbox/Inbox.java"),
-    "utf8"
-  );
+  const inbox = readModuleJava(uiRoot, "inbox-ui/src/main/java/dev/sayaya/nerv/inbox/Inbox.java");
   for (const key of ["workspace_ids", "repo_id", "archetype_id", "start_dir", "allowed_namespaces", "reference_artifacts", "delegate", "model"]) assert.ok(inbox.includes('"' + key + '"'));
   assert.match(inbox, /org-proposal-spec-grid/);
   assert.match(inbox, /values\(payload,\s*"org_proposals"\)/);

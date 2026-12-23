@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { readModuleJava } = require("./_java_module_reader.cjs");
 
 const uiRoot = path.resolve(__dirname, '..');
 
@@ -28,7 +29,7 @@ test('console.js and console.css wire compaction badge and timeline rows', () =>
 });
 
 test('Cases.java, View.java, and i18n JSON declare symmetric compaction labels', () => {
-  const casesJava = fs.readFileSync(path.join(uiRoot, 'cases-ui/src/main/java/dev/sayaya/nerv/cases/Cases.java'), 'utf8');
+  const casesJava = readModuleJava(uiRoot, "cases-ui/src/main/java/dev/sayaya/nerv/cases/Cases.java");
   const viewJava = fs.readFileSync(path.join(uiRoot, 'ui-components/src/main/java/dev/sayaya/nerv/components/View.java'), 'utf8');
   assert.match(casesJava, /bool\(ar,\s*"compacting"\)/);
   assert.match(casesJava, /Labels\.t\("cases\.compacting"/);

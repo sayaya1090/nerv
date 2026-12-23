@@ -2,12 +2,13 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { readModuleJava } = require("./_java_module_reader.cjs");
 
 const ROOT = path.resolve(__dirname, '..');
 const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 
 test('CASE-NERV-360: Inbox.java renders inline editable proposal form for case_propose and wires resolveCaseProposal', () => {
-  const inboxJava = read('inbox-ui/src/main/java/dev/sayaya/nerv/inbox/Inbox.java');
+  const inboxJava = readModuleJava(uiRoot, "inbox-ui/src/main/java/dev/sayaya/nerv/inbox/Inbox.java");
   assert.match(inboxJava, /case-proposal-edit-details/, 'Inbox.java must render collapsible .case-proposal-edit-details');
   assert.match(inboxJava, /case-propose-edit-goal/, 'Inbox.java must provide editable goal field');
   assert.match(inboxJava, /case-propose-edit-details/, 'Inbox.java must provide editable details textarea');

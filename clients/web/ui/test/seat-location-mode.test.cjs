@@ -2,12 +2,13 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const { readModuleJava } = require("./_java_module_reader.cjs");
 
 const uiRoot = path.resolve(__dirname, "..");
 const read = (rel) => fs.readFileSync(path.join(uiRoot, rel), "utf8");
 
 test("CASE-215: Seats register and edit forms expose mutually exclusive repository vs local folder mode", () => {
-  const seatsJava = read("seats-ui/src/main/java/dev/sayaya/nerv/seats/Seats.java");
+  const seatsJava = readModuleJava(uiRoot, "seats-ui/src/main/java/dev/sayaya/nerv/seats/Seats.java");
   assert.match(seatsJava, /new-seat-location-mode/);
   assert.match(seatsJava, /new-seat-mode-repo/);
   assert.match(seatsJava, /new-seat-mode-folder/);
@@ -49,7 +50,7 @@ test("CASE-215: seats-ui KO/EN i18n keys for location mode are symmetric", () =>
 });
 
 test("CASE-NERV-297: workspace seat edit hides host folder option and omits empty new_folder when seat had no folder", () => {
-  const seatsJava = read("seats-ui/src/main/java/dev/sayaya/nerv/seats/Seats.java");
+  const seatsJava = readModuleJava(uiRoot, "seats-ui/src/main/java/dev/sayaya/nerv/seats/Seats.java");
   assert.match(seatsJava, /allowHostFolder\s*=\s*Host\.canManage\(\)\s*&&\s*str\(payload,\s*"workspace_id"\)\.isEmpty\(\)/);
   assert.match(seatsJava, /if\s*\(!allowHostFolder\)\s*\{\s*swFolderChip\.setAttribute\("hidden",\s*""\);/s);
   assert.match(seatsJava, /hadFolder\s*\?\s*""\s*:\s*null/);

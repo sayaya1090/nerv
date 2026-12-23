@@ -3,11 +3,12 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { readModuleJava } = require("./_java_module_reader.cjs");
 
 const uiRoot = path.resolve(__dirname, '..');
 
 test('Seats.java, Host.java, and 10-workspace-and-releases.js wire consult_writable_paths for provision and switch', () => {
-  const seatsJava = fs.readFileSync(path.join(uiRoot, 'seats-ui/src/main/java/dev/sayaya/nerv/seats/Seats.java'), 'utf8');
+  const seatsJava = readModuleJava(uiRoot, "seats-ui/src/main/java/dev/sayaya/nerv/seats/Seats.java");
   assert.match(seatsJava, /new-seat-consult-writable-paths/, 'Seats.java must render #new-seat-consult-writable-paths in provision form');
   assert.match(seatsJava, /seat-switch-consult-writable-paths/, 'Seats.java must render .seat-switch-consult-writable-paths in edit form');
   assert.match(seatsJava, /values\(row,\s*"consult_writable_paths"\)/, 'Seats.java must read consult_writable_paths from seat row');
@@ -42,6 +43,6 @@ test('seats-ui i18n defines symmetric ko/en keys for consult writable paths', ()
   assert.doesNotMatch(en['seats.consultWritablePathsPlaceholder'], /\.omc/);
   assert.match(ko['seats.consultWritablePathsPlaceholder'], /docs\/drafts/);
   assert.match(en['seats.consultWritablePathsPlaceholder'], /docs\/drafts/);
-  const seatsJava = fs.readFileSync(path.join(uiRoot, 'seats-ui/src/main/java/dev/sayaya/nerv/seats/Seats.java'), 'utf8');
+  const seatsJava = readModuleJava(uiRoot, "seats-ui/src/main/java/dev/sayaya/nerv/seats/Seats.java");
   assert.doesNotMatch(seatsJava, /\.omc/);
 });

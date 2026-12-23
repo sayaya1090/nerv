@@ -1,0 +1,795 @@
+package dev.sayaya.nerv.settings;
+
+import com.google.gwt.json.client.JSONArray;
+import com.google.gwt.json.client.JSONBoolean;
+import com.google.gwt.json.client.JSONObject;
+import com.google.gwt.json.client.JSONParser;
+import com.google.gwt.json.client.JSONString;
+import com.google.gwt.json.client.JSONValue;
+import dev.sayaya.nerv.bridge.Host;
+import dev.sayaya.nerv.components.Icons;
+import dev.sayaya.nerv.components.Labels;
+import elemental2.dom.DomGlobal;
+import elemental2.dom.HTMLElement;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import static dev.sayaya.nerv.components.View.*;
+import static dev.sayaya.nerv.settings.Settings.*;
+
+final class SettingsNodeConfigPanel {
+    final Settings host;
+    SettingsNodeConfigPanel(Settings host) { this.host = host; }
+
+    void renderWorkspaceConfigPanel(String scopedWorkspaceId) {
+        boolean isScoped = scopedWorkspaceId != null && !scopedWorkspaceId.trim().isEmpty();
+        HTMLElement wsSection = add(root(), "section", "");
+        wsSection.className = "flow-panel access-panel workspace-config-panel";
+        if (isScoped) {
+            wsSection.id = "workspace-scoped-resources-panel";
+        }
+        HTMLElement header = add(wsSection, "header", "");
+        header.className = "panel-head";
+        HTMLElement titles = add(header, "div", "");
+        add(titles, "p", isScoped ? "WORKSPACE RESOURCES" : "WORKSPACES").className = "eyebrow";
+        add(titles, "h3", isScoped
+                ? scopedWorkspaceId + " - " + Labels.t("settings.wsResourcesTitle", "워크스페이스 연결 자원")
+                : Labels.t("auth.workspaceSettings", "워크스페이스 구성"));
+        HTMLElement headerActions = add(header, "div", "");
+        headerActions.id = "workspace-head-actions";
+        headerActions.className = "access-head-actions workspace-head-actions";
+        add(wsSection, "p", isScoped
+                ? Labels.t("settings.wsResourcesDesc", "현재 워크스페이스에 연결된 이름·설명·저장소·컴패니언·외부 커넥터 바인딩을 편집합니다.")
+                : Labels.t("auth.workspaceSettingsDesc", "팀 단위의 워크스페이스를 만들고 사용할 저장소, 컴패니언, 이슈 동기화 커넥터 범위를 지정합니다.")).className = "panel-sub";
+
+        HTMLElement wsForm = add(wsSection, "form", "");
+        wsForm.id = "workspace-form";
+        wsForm.className = "user-form-grid";
+        if (isScoped) {
+            wsForm.setAttribute("data-scoped-workspace-id", scopedWorkspaceId.trim());
+        }
+        HTMLElement wsEdit = workspaceField(wsForm, "workspace-edit", "select", Labels.t("auth.workspace", "워크스페이스"));
+        if (wsEdit.parentElement != null) {
+            wsEdit.parentElement.classList.add("form-span-full");
+            if (isScoped) wsEdit.parentElement.setAttribute("hidden", "");
+        }
+        HTMLElement wsId = workspaceField(wsForm, "workspace-id", "input", Labels.t("settings.wsIdLabel", "ID (선택 - 비워두면 자동 생성)"));
+        wsId.setAttribute("placeholder", Labels.t("settings.wsIdPlaceholder", "예: payments (비워두면 자동 생성)"));
+        if (isScoped) {
+            setFieldValue(wsId, scopedWorkspaceId.trim());
+            wsId.setAttribute("readonly", "");
+        }
+        HTMLElement wsName = workspaceField(wsForm, "workspace-name", "input", Labels.t("auth.workspaceName", "이름"));
+        wsName.setAttribute("placeholder", "예: 결제 서비스 팀");
+        wsName.setAttribute("required", "");
+        HTMLElement wsDesc = workspaceField(wsForm, "workspace-description", "textarea", Labels.t("auth.workspaceDescription", "워크스페이스 설명"));
+        wsDesc.setAttribute("rows", "3");
+        wsDesc.setAttribute("placeholder", Labels.t("settings.wsDescPlaceholder", "예: 결제 서비스 팀이 사용하는 저장소와 에이전트 운영 범위"));
+        if (wsDesc.parentElement != null) wsDesc.parentElement.classList.add("form-span-full");
+        HTMLElement wsRepos = add(wsForm, "fieldset", "");
+        wsRepos.id = "workspace-repos";
+        add(wsRepos, "legend", Labels.t("auth.repositories", "포함 저장소"));
+        add(wsRepos, "div", "");
+        HTMLElement wsSeats = add(wsForm, "fieldset", "");
+        wsSeats.id = "workspace-seats";
+        add(wsSeats, "legend", Labels.t("menu.seats", "컴패니언"));
+        add(wsSeats, "div", "");
+        HTMLElement wsConns = add(wsForm, "fieldset", "");
+        wsConns.id = "workspace-connectors";
+        add(wsConns, "legend", Labels.t("auth.connectors", "연결 커넥터 (이슈 동기화 스코핑)"));
+        add(wsConns, "div", "");
+        HTMLElement wsErr = add(wsForm, "p", "");
+        wsErr.id = "workspace-error";
+        wsErr.setAttribute("role", "alert");
+        HTMLElement wsActions = add(wsForm, "div", "");
+        wsActions.className = "form-actions access-form-actions";
+        HTMLElement wsSave = add(wsActions, "md-filled-button", Labels.t("auth.saveWorkspace", "워크스페이스 저장"));
+        wsSave.setAttribute("type", "submit");
+        if (isScoped) {
+            Host.manageUsers();
+        }
+    }
+
+
+    private HTMLElement workspaceField(HTMLElement form, String id, String tag, String caption) {
+        HTMLElement label = add(form, "label", "");
+        add(label, "span", caption);
+        HTMLElement field = add(label, tag, "");
+        field.id = id;
+        return field;
+    }
+
+
+    void renderRuntimeConfigEditor(JSONObject payload) {
+        String persistedTier = str(payload, "persisted_tier");
+        String currentTier = str(payload, "deployment_tier");
+        if (currentTier.isEmpty()) currentTier = persistedTier.isEmpty() ? "hybrid-zones" : persistedTier;
+
+        List<JSONObject> repos = cloneList(values(payload, "repos"));
+        List<JSONObject> delegates = cloneList(values(payload, "delegates"));
+        List<JSONObject> endpoints = cloneList(values(payload, "endpoints"));
+        List<JSONObject> vaults = cloneList(values(payload, "vaults"));
+        List<JSONObject> integrations = cloneList(values(payload, "integrations"));
+        JSONObject sched = obj(payload, "scheduler");
+
+        HTMLElement panel = add(root(), "section", "");
+        panel.className = "flow-panel settings-editor-panel";
+        HTMLElement head = add(panel, "header", "");
+        head.className = "panel-head";
+        HTMLElement titles = add(head, "div", "");
+        add(titles, "p", "RUNTIME CONFIGURATION").className = "eyebrow";
+        add(titles, "h3", Labels.t("settings.s024", "런타임 구성 편집기 (nerv.toml)"));
+        String cfgFile = str(payload, "config_path");
+        add(head, "span", (cfgFile.isEmpty() ? "nerv.toml" : cfgFile) + Labels.t("settings.s025", " — 저장 즉시 커넥터 및 스케줄러에 무중단 반영")).className = "panel-sub";
+
+        // 1. Tier & Scheduler Form Grid
+        HTMLElement coreGrid = add(panel, "div", "");
+        coreGrid.className = "form-grid settings-runtime-core";
+
+        HTMLElement tierSelect = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
+        tierSelect.id = "cfg-tier";
+        tierSelect.setAttribute("label", Labels.t("settings.s004", "배포 보안 등급"));
+        Icons.slot(tierSelect, "leading-icon", Icons.SHIELD_CHECK_SOLID);
+        int minRank = tierRank(persistedTier);
+        for (String[] td : new String[][]{
+                {"hybrid-zones", Labels.t("settings.tierHybrid", "hybrid-zones (사내 secure + 공개 open)")},
+                {"vpc-private", Labels.t("settings.tierVpc", "vpc-private (사내 전용 / open 금지)")},
+                {"airgapped", Labels.t("settings.tierAirgapped", "airgapped (완전 폐쇄망 / 외부 연동 금지)")}
+        }) {
+            HTMLElement opt = appendOption(tierSelect, td[0], td[1], td[0].equals(currentTier));
+            if (tierRank(td[0]) < minRank) opt.setAttribute("disabled", "");
+        }
+        coreGrid.appendChild(tierSelect);
+
+        HTMLElement schedEnabled = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
+        schedEnabled.id = "cfg-sched-enabled";
+        schedEnabled.setAttribute("label", Labels.t("settings.s026", "백그라운드 스케줄러"));
+        Icons.slot(schedEnabled, "leading-icon", Icons.CLOCK);
+        boolean isSchedOn = sched != null && bool(sched, "enabled");
+        appendOption(schedEnabled, "true", Labels.t("settings.s027", "활성 (주기적 자동 실행)"), isSchedOn);
+        appendOption(schedEnabled, "false", Labels.t("settings.s028", "비활성 (수동 실행만)"), !isSchedOn);
+        coreGrid.appendChild(schedEnabled);
+
+        HTMLElement syncInput = inputField(coreGrid, "cfg-sched-sync", Labels.t("settings.s029", "동기화 주기 (sync_interval)"),
+                sched == null || str(sched, "sync_interval").isEmpty() ? "5m" : str(sched, "sync_interval"), "5m", Icons.ARROWS_ROTATE);
+        HTMLElement staleInput = inputField(coreGrid, "cfg-sched-stale", Labels.t("settings.s031", "Stale 점검 주기 (stale_interval)"),
+                sched == null || str(sched, "stale_interval").isEmpty() ? "30m" : str(sched, "stale_interval"), "30m", Icons.CLOCK);
+
+        HTMLElement autoProposeSelect = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
+        autoProposeSelect.id = "cfg-sched-autopropose";
+        autoProposeSelect.setAttribute("label", Labels.t("settings.s060", "신규 이슈 케이스 자동 제안 (auto_propose_cases)"));
+        Icons.slot(autoProposeSelect, "leading-icon", Icons.LIGHTBULB);
+        boolean isAutoPropose = sched != null && bool(sched, "auto_propose_cases");
+        appendOption(autoProposeSelect, "true", Labels.t("settings.s061", "활성 (결정 수신함에 확인 카드 자동 생성)"), isAutoPropose);
+        appendOption(autoProposeSelect, "false", Labels.t("settings.s062", "비활성 (수동으로만 케이스 생성)"), !isAutoPropose);
+        coreGrid.appendChild(autoProposeSelect);
+
+        HTMLElement resourcesWrap = add(panel, "div", "");
+        resourcesWrap.className = "settings-runtime-resources";
+        divider(resourcesWrap);
+
+        // 1.5. Instance Repositories Section ([repos.<id>] in nerv.toml)
+        add(resourcesWrap, "h3", Labels.t("settings.reposTitle", "작업 저장소 목록 ([repos.*])")).className = "settings-subhead";
+        add(resourcesWrap, "p", Labels.t("settings.reposSub",
+                "컴패니언, 워크스페이스, 릴리즈 저장소(target_repo_id)가 참조하는 이 NERV 인스턴스의 로컬 Git 저장소 목록입니다.")).className = "panel-sub";
+        HTMLElement repoListEl = add(resourcesWrap, "div", "");
+        repoListEl.className = "settings-item-list";
+
+        HTMLElement addRepoGrid = add(resourcesWrap, "div", "");
+        addRepoGrid.className = "form-grid settings-add-grid";
+        HTMLElement rId = inputField(addRepoGrid, "add-repo-id", Labels.t("settings.repoId", "저장소 ID"), "", "예: nerv 또는 orders-service", Icons.CODE_BRANCH);
+        HTMLElement rPath = inputField(addRepoGrid, "add-repo-path", Labels.t("settings.repoPath", "로컬 디렉터리 경로"), "", "/Users/you/IdeaProjects/project", Icons.FOLDER_OPEN);
+
+        Runnable[] redrawRepos = new Runnable[1];
+        redrawRepos[0] = () -> {
+            repoListEl.textContent = "";
+            if (repos.isEmpty()) {
+                add(repoListEl, "p", Labels.t("settings.reposEmpty", "등록된 작업 저장소가 없습니다.")).className = "lane-empty";
+                return;
+            }
+            for (int i = 0; i < repos.size(); i++) {
+                final int idx = i;
+                JSONObject rp = repos.get(i);
+                HTMLElement row = add(repoListEl, "div", "");
+                row.className = "ci-check-row settings-list-row";
+                HTMLElement left = add(row, "div", "");
+                left.className = "ci-check-main";
+                Icons.inline(left, Icons.FOLDER_OPEN);
+                add(left, "strong", str(rp, "id"));
+                add(left, "code", str(rp, "path"));
+                HTMLElement right = add(row, "div", "");
+                right.className = "ci-check-meta";
+                textActionWithIcon(right, Labels.t("settings.s053", "편집"), () -> {
+                    setFieldValue(rId, str(rp, "id"));
+                    setFieldValue(rPath, str(rp, "path"));
+                    rPath.focus();
+                }, Icons.COMPASS_DRAFTING);
+                textActionWithIcon(right, Labels.t("settings.s034", "제거"), () -> {
+                    repos.remove(idx);
+                    redrawRepos[0].run();
+                }, Icons.TRASH_CAN);
+            }
+        };
+        redrawRepos[0].run();
+
+        Runnable commitPendingRepo = () -> {
+            String rid = fieldValue(rId).trim();
+            String rpath = fieldValue(rPath).trim();
+            if (rid.isEmpty() || rpath.isEmpty()) return;
+            JSONObject nr = new JSONObject();
+            nr.put("id", new JSONString(rid));
+            nr.put("path", new JSONString(rpath));
+            boolean replaced = false;
+            for (int i = 0; i < repos.size(); i++) {
+                if (rid.equals(str(repos.get(i), "id"))) {
+                    repos.set(i, nr);
+                    replaced = true;
+                    break;
+                }
+            }
+            if (!replaced) repos.add(nr);
+            setFieldValue(rId, "");
+            setFieldValue(rPath, "");
+            redrawRepos[0].run();
+        };
+
+        HTMLElement addRepoAct = add(panel, "div", "");
+        addRepoAct.className = "form-actions";
+        actionWithIcon(addRepoAct, Labels.t("settings.addRepo", "저장소 추가 / 갱신"), () -> {
+            if (fieldValue(rId).trim().isEmpty()) { rId.focus(); return; }
+            if (fieldValue(rPath).trim().isEmpty()) { rPath.focus(); return; }
+            commitPendingRepo.run();
+        }, false, Icons.PLUS, false).id = "add-repo-btn";
+
+        divider(panel);
+
+        // 2. Obsidian Vaults Section ([vaults.*] in nerv.toml)
+        add(panel, "h3", Labels.t("settings.s032", "옵시디언 및 로컬 마크다운 Vault 목록")).className = "settings-subhead";
+        add(panel, "p", Labels.t("settings.s058",
+                "로컬 마크다운 및 옵시디언 Vault 경로와 보안 구역을 추가·편집·삭제합니다. 저장 시 nerv.toml에 즉시 반영됩니다.")).className = "panel-sub";
+        HTMLElement vaultListEl = add(panel, "div", "");
+        vaultListEl.className = "settings-item-list";
+
+        HTMLElement addVaultGrid = add(panel, "div", "");
+        addVaultGrid.className = "form-grid settings-add-grid";
+        HTMLElement vName = inputField(addVaultGrid, "add-vault-name", Labels.t("settings.s035", "Vault 이름"), "", "team-docs", Icons.FILE_LINES);
+        HTMLElement vZone = zoneSelectField(addVaultGrid, "add-vault-zone", Labels.t("settings.s036", "보안 구역"), "secure");
+        HTMLElement vPath = inputField(addVaultGrid, "add-vault-path", Labels.t("settings.s037", "로컬 디렉터리 경로"), "", "/path/to/obsidian-vault", Icons.FOLDER_OPEN);
+
+        Runnable[] redrawVaults = new Runnable[1];
+        redrawVaults[0] = () -> {
+            vaultListEl.textContent = "";
+            if (vaults.isEmpty()) {
+                add(vaultListEl, "p", Labels.t("settings.s033", "등록된 Vault가 없습니다.")).className = "lane-empty";
+                return;
+            }
+            for (int i = 0; i < vaults.size(); i++) {
+                final int idx = i;
+                JSONObject v = vaults.get(i);
+                HTMLElement row = add(vaultListEl, "div", "");
+                row.className = "ci-check-row settings-list-row";
+                HTMLElement left = add(row, "div", "");
+                left.className = "ci-check-main";
+                Icons.inline(left, Icons.FILE_LINES);
+                add(left, "strong", str(v, "name"));
+                String vz = str(v, "zone").isEmpty() ? "secure" : str(v, "zone");
+                add(left, "small", vz).setAttribute("data-tone", "secure".equals(vz) ? "done" : "active");
+                add(left, "code", str(v, "path"));
+                HTMLElement right = add(row, "div", "");
+                right.className = "ci-check-meta";
+                textActionWithIcon(right, Labels.t("settings.s053", "편집"), () -> {
+                    setFieldValue(vName, str(v, "name"));
+                    setFieldValue(vZone, vz);
+                    setFieldValue(vPath, str(v, "path"));
+                    vPath.focus();
+                }, Icons.COMPASS_DRAFTING);
+                textActionWithIcon(right, Labels.t("settings.s034", "제거"), () -> {
+                    vaults.remove(idx);
+                    redrawVaults[0].run();
+                }, Icons.TRASH_CAN);
+            }
+        };
+        redrawVaults[0].run();
+
+        Runnable commitPendingVault = () -> {
+            String nm = fieldValue(vName).trim();
+            String vp = fieldValue(vPath).trim();
+            if (nm.isEmpty() || vp.isEmpty()) return;
+            JSONObject nv = new JSONObject();
+            nv.put("name", new JSONString(nm));
+            String vz = fieldValue(vZone).trim();
+            nv.put("zone", new JSONString(vz.isEmpty() ? "secure" : vz));
+            nv.put("path", new JSONString(vp));
+            replaceOrAddByName(vaults, nm, nv);
+            setFieldValue(vName, "");
+            setFieldValue(vPath, "");
+            redrawVaults[0].run();
+        };
+
+        actionWithIcon(addVaultGrid, Labels.t("settings.s038", "Vault 추가"), () -> {
+            if (fieldValue(vName).trim().isEmpty()) { vName.focus(); return; }
+            if (fieldValue(vPath).trim().isEmpty()) { vPath.focus(); return; }
+            commitPendingVault.run();
+        }, false, Icons.PLUS, false).id = "add-vault-btn";
+
+        divider(panel);
+
+        // 3. External Integrations Section (preserves required_workflows, webhook_secret_env, metrics, sync_mode, etc.!)
+        add(panel, "h3", Labels.t("settings.s039", "외부 연동 커넥터 (인증 및 통신 설정)")).className = "settings-subhead";
+        add(panel, "p", Labels.t("settings.connectorsSub",
+                "GitHub, GitLab, Confluence, Argo CD 등 외부 서비스에 인증하고 통신하는 커넥터 설정입니다. 실제 작업할 Git 저장소는 위의 작업 저장소 목록에서 별도로 연결합니다.")).className = "panel-sub";
+        HTMLElement intListEl = add(panel, "div", "");
+        intListEl.className = "settings-item-list";
+
+        HTMLElement addIntGrid = add(panel, "div", "");
+        addIntGrid.className = "form-grid settings-add-grid";
+        HTMLElement iName = inputField(addIntGrid, "add-int-name", Labels.t("settings.s041", "커넥터 이름"), "", "ops-wiki", Icons.CODE_BRANCH);
+        HTMLElement iProv = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
+        iProv.id = "add-int-provider";
+        iProv.setAttribute("label", Labels.t("settings.s042", "공급자 (provider)"));
+        Icons.slot(iProv, "leading-icon", Icons.EXTERNAL_LINK);
+        for (String p : new String[]{"github", "gitlab", "confluence", "argocd", "prometheus", "jira", "linear", "slack", "sentry", "alertmanager"}) {
+            appendOption(iProv, p, p, "github".equals(p));
+        }
+        addIntGrid.appendChild(iProv);
+        HTMLElement iZone = zoneSelectField(addIntGrid, "add-int-zone", Labels.t("settings.s036", "구역"), "secure");
+        HTMLElement iUrl = inputField(addIntGrid, "add-int-url", Labels.t("settings.s043", "API 주소 (api_base_url)"), "", "https://wiki.corp.internal", Icons.GLOBE);
+        HTMLElement iTarget = inputField(addIntGrid, "add-int-target", Labels.t("settings.s044", "저장소 / 스페이스 / 앱"), "", "acme/orders-service 또는 OPS", Icons.FOLDER_OPEN);
+        HTMLElement iAuth = inputField(addIntGrid, "add-int-auth", Labels.t("settings.s045", "인증 환경변수 (auth_env)"), "", "GITHUB_TOKEN", Icons.KEY);
+        HTMLElement iWebhookEnv = inputField(addIntGrid, "add-int-webhook-env", Labels.t("settings.intWebhookEnv", "웹훅 시크릿 환경변수 (선택)"), "", "GITHUB_WEBHOOK_SECRET", Icons.LOCK);
+
+        HTMLElement iAllowPush = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
+        iAllowPush.id = "add-int-allow-push";
+        iAllowPush.setAttribute("label", Labels.t("settings.intAllowPush", "외부 쓰기 허용 (allow_outbound_push)"));
+        Icons.slot(iAllowPush, "leading-icon", Icons.PAPER_PLANE);
+        appendOption(iAllowPush, "false", Labels.t("settings.intReadOnly", "비허용 (읽기 전용)"), true);
+        appendOption(iAllowPush, "true", Labels.t("settings.intAllowPushOn", "허용 (PR Merge · 댓글 · Branch Push)"), false);
+        addIntGrid.appendChild(iAllowPush);
+
+        HTMLElement iAutoPR = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
+        iAutoPR.id = "add-int-auto-pr";
+        iAutoPR.setAttribute("label", Labels.t("settings.intAutoPR", "자동 PR 워크플로우 (auto_pr)"));
+        Icons.slot(iAutoPR, "leading-icon", Icons.CODE_BRANCH);
+        appendOption(iAutoPR, "false", Labels.t("settings.intAutoPROff", "비활성 (로컬 통합)"), true);
+        appendOption(iAutoPR, "true", Labels.t("settings.intAutoPROn", "활성 (케이스 완료 시 자동 PR 생성)"), false);
+        addIntGrid.appendChild(iAutoPR);
+
+        Runnable syncProviderOptionsVisibility = () -> {
+            String p = fieldValue(iProv).trim().toLowerCase();
+            boolean isGitHost = "github".equals(p) || "gitlab".equals(p) || p.isEmpty();
+            iAutoPR.style.setProperty("display", isGitHost ? "" : "none");
+            if (!isGitHost) {
+                setFieldValue(iAutoPR, "false");
+            }
+        };
+        syncProviderOptionsVisibility.run();
+
+        final boolean[] iProvTouched = new boolean[]{false};
+        final boolean[] iZoneTouched = new boolean[]{false};
+        final boolean[] iOptionsTouched = new boolean[]{false};
+        final boolean[] intExplicitlyRemoved = new boolean[]{false};
+        final String[] loadedIntName = new String[]{""};
+        final String baseDigest = str(payload, "config_digest");
+        final HTMLElement[] addIntBtnRef = new HTMLElement[]{null};
+        iProv.addEventListener("change", evt -> {
+            iProvTouched[0] = true;
+            syncProviderOptionsVisibility.run();
+        });
+        iZone.addEventListener("change", evt -> iZoneTouched[0] = true);
+        iAllowPush.addEventListener("change", evt -> {
+            iOptionsTouched[0] = true;
+            if (!"true".equals(fieldValue(iAllowPush))) {
+                setFieldValue(iAutoPR, "false");
+            }
+        });
+        iAutoPR.addEventListener("change", evt -> {
+            iOptionsTouched[0] = true;
+            if ("true".equals(fieldValue(iAutoPR))) {
+                setFieldValue(iAllowPush, "true");
+            }
+        });
+
+        Runnable[] redrawInts = new Runnable[1];
+        redrawInts[0] = () -> {
+            intListEl.textContent = "";
+            if (integrations.isEmpty()) {
+                add(intListEl, "p", Labels.t("settings.s040", "등록된 외부 연동 커넥터가 없습니다.")).className = "lane-empty";
+                return;
+            }
+            for (int i = 0; i < integrations.size(); i++) {
+                final int idx = i;
+                JSONObject it = integrations.get(i);
+                String prov = str(it, "provider");
+                String target = !str(it, "repo").isEmpty() ? str(it, "repo")
+                        : (!str(it, "project").isEmpty() ? str(it, "project")
+                        : (!str(it, "app").isEmpty() ? str(it, "app") : str(it, "api_base_url")));
+                HTMLElement row = add(intListEl, "div", "");
+                row.className = "ci-check-row settings-list-row";
+                HTMLElement left = add(row, "div", "");
+                left.className = "ci-check-main";
+                Icons.inline(left, Icons.forProvider(prov));
+                add(left, "strong", str(it, "name"));
+                add(left, "small", prov + " / " + str(it, "zone")).setAttribute("data-tone", "active");
+                if (bool(it, "allow_outbound_push")) {
+                    add(left, "small", Labels.t("settings.intPushBadge", "쓰기 허용")).setAttribute("data-tone", "done");
+                }
+                if (bool(it, "auto_pr")) {
+                    add(left, "small", Labels.t("settings.intAutoPRBadge", "자동 PR")).setAttribute("data-tone", "active");
+                }
+                if (!target.isEmpty()) add(left, "code", target);
+                HTMLElement right = add(row, "div", "");
+                right.className = "ci-check-meta";
+                textActionWithIcon(right, Labels.t("settings.s053", "편집"), () -> {
+                    String existingTarget = !str(it, "repo").isEmpty() ? str(it, "repo")
+                            : (!str(it, "app").isEmpty() ? str(it, "app") : str(it, "project"));
+                    setFieldValue(iName, str(it, "name"));
+                    if (!prov.isEmpty()) setFieldValue(iProv, prov);
+                    setFieldValue(iZone, str(it, "zone").isEmpty() ? "secure" : str(it, "zone"));
+                    setFieldValue(iUrl, str(it, "api_base_url"));
+                    setFieldValue(iTarget, existingTarget);
+                    setFieldValue(iAuth, str(it, "auth_env"));
+                    setFieldValue(iWebhookEnv, str(it, "webhook_secret_env"));
+                    setFieldValue(iAllowPush, bool(it, "allow_outbound_push") ? "true" : "false");
+                    setFieldValue(iAutoPR, bool(it, "auto_pr") ? "true" : "false");
+                    syncProviderOptionsVisibility.run();
+                    loadedIntName[0] = str(it, "name");
+                    iProvTouched[0] = true;
+                    iZoneTouched[0] = true;
+                    iOptionsTouched[0] = true;
+                    if (addIntBtnRef[0] != null) {
+                        addIntBtnRef[0].textContent = Labels.t("settings.intUpdateBtn", "커넥터 변경 적용");
+                        Icons.slot(addIntBtnRef[0], "icon", Icons.CHECK);
+                    }
+                    iAllowPush.focus();
+                }, Icons.COMPASS_DRAFTING);
+                textActionWithIcon(right, Labels.t("settings.s034", "제거"), () -> {
+                    integrations.remove(idx);
+                    intExplicitlyRemoved[0] = true;
+                    redrawInts[0].run();
+                }, Icons.TRASH_CAN);
+            }
+        };
+        redrawInts[0].run();
+        panel.insertBefore(intListEl, addIntGrid);
+
+        Runnable commitPendingInt = () -> {
+            String nm = fieldValue(iName).trim();
+            if (nm.isEmpty()) return;
+            JSONObject prev = findByName(integrations, nm);
+            boolean wasLoaded = prev != null && nm.equals(loadedIntName[0]);
+
+            JSONObject ni = prev != null ? cloneObj(prev) : new JSONObject();
+            ni.put("name", new JSONString(nm));
+
+            String prov = (prev == null || iProvTouched[0] || wasLoaded) ? fieldValue(iProv) : str(prev, "provider");
+            if (prov.isEmpty()) prov = fieldValue(iProv);
+            ni.put("provider", new JSONString(prov));
+
+            if (prev == null || iZoneTouched[0] || wasLoaded) {
+                ni.put("zone", new JSONString(fieldValue(iZone)));
+            }
+            if (str(ni, "sync_mode").isEmpty()) {
+                ni.put("sync_mode", new JSONString("envelope_only"));
+            }
+
+            String urlVal = fieldValue(iUrl).trim();
+            if (!urlVal.isEmpty()) {
+                ni.put("api_base_url", new JSONString(urlVal));
+            } else if (wasLoaded) {
+                ni.put("api_base_url", new JSONString(""));
+            }
+
+            String authVal = fieldValue(iAuth).trim();
+            if (!authVal.isEmpty()) {
+                ni.put("auth_env", new JSONString(authVal));
+            } else if (wasLoaded) {
+                ni.put("auth_env", new JSONString(""));
+            }
+
+            String webhookVal = fieldValue(iWebhookEnv).trim();
+            if (!webhookVal.isEmpty()) {
+                ni.put("webhook_secret_env", new JSONString(webhookVal));
+            } else if (wasLoaded) {
+                ni.put("webhook_secret_env", new JSONString(""));
+            }
+
+            if (prev == null || iOptionsTouched[0] || wasLoaded) {
+                boolean allowPushVal = "true".equals(fieldValue(iAllowPush));
+                boolean autoPRVal = ("github".equals(prov) || "gitlab".equals(prov)) && "true".equals(fieldValue(iAutoPR));
+                if (autoPRVal) allowPushVal = true;
+                ni.put("allow_outbound_push", JSONBoolean.getInstance(allowPushVal));
+                ni.put("auto_pr", JSONBoolean.getInstance(autoPRVal));
+            }
+
+            String tgt = fieldValue(iTarget).trim();
+            if (!tgt.isEmpty() || wasLoaded) {
+                if ("github".equals(prov) || "gitlab".equals(prov)) {
+                    ni.put("repo", new JSONString(tgt));
+                } else if ("argocd".equals(prov)) {
+                    ni.put("app", new JSONString(tgt));
+                } else {
+                    ni.put("project", new JSONString(tgt));
+                }
+            }
+
+            replaceOrAddByName(integrations, nm, ni);
+            setFieldValue(iName, "");
+            setFieldValue(iUrl, "");
+            setFieldValue(iTarget, "");
+            setFieldValue(iAuth, "");
+            setFieldValue(iWebhookEnv, "");
+            setFieldValue(iAllowPush, "false");
+            setFieldValue(iAutoPR, "false");
+            loadedIntName[0] = "";
+            iProvTouched[0] = false;
+            iZoneTouched[0] = false;
+            iOptionsTouched[0] = false;
+            if (addIntBtnRef[0] != null) {
+                addIntBtnRef[0].textContent = Labels.t("settings.s046", "커넥터 추가");
+                Icons.slot(addIntBtnRef[0], "icon", Icons.PLUS);
+            }
+            redrawInts[0].run();
+        };
+
+        HTMLElement addIntBtn = actionWithIcon(addIntGrid, Labels.t("settings.s046", "커넥터 추가"), () -> {
+            if (fieldValue(iName).trim().isEmpty()) { iName.focus(); return; }
+            commitPendingInt.run();
+        }, false, Icons.PLUS, false);
+        addIntBtn.id = "add-int-btn";
+        addIntBtnRef[0] = addIntBtn;
+
+        divider(panel);
+
+        // 4. Model Endpoints Section ([endpoints.*] in nerv.toml)
+        add(panel, "h3", Labels.t("settings.s047", "모델 엔드포인트 프로필")).className = "settings-subhead";
+        add(panel, "p", Labels.t("settings.s059",
+                "LLM 모델 엔드포인트 주소, 보안 구역, 인증 방식 및 허용 하네스를 추가·편집·삭제합니다. 저장 시 nerv.toml에 즉시 반영됩니다.")).className = "panel-sub";
+        HTMLElement epListEl = add(panel, "div", "");
+        epListEl.className = "settings-item-list";
+
+        HTMLElement addEpGrid = add(panel, "div", "");
+        addEpGrid.className = "form-grid settings-add-grid";
+        HTMLElement eName = inputField(addEpGrid, "add-ep-name", Labels.t("settings.s054", "모델 연결 프로필 이름"), "", "local-ollama", Icons.SERVER);
+        HTMLElement eZone = zoneSelectField(addEpGrid, "add-ep-zone", Labels.t("settings.s036", "보안 구역"), "secure");
+        HTMLElement eAuthMode = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
+        eAuthMode.id = "add-ep-auth-mode";
+        eAuthMode.setAttribute("label", Labels.t("settings.epAuthMode", "인증 방식 (auth_mode)"));
+        Icons.slot(eAuthMode, "leading-icon", Icons.KEY);
+        for (String am : new String[]{"", "api_key", "none", "gemini_oauth", "claude_oauth", "codex_oauth"}) {
+            appendOption(eAuthMode, am, am.isEmpty() ? "default (api_key / none)" : am, am.isEmpty());
+        }
+        addEpGrid.appendChild(eAuthMode);
+        HTMLElement eUrl = inputField(addEpGrid, "add-ep-url", Labels.t("settings.s055", "기본 URL (base_url)"), "", "http://127.0.0.1:11434/v1", Icons.GLOBE);
+        HTMLElement eAuthEnv = inputField(addEpGrid, "add-ep-auth-env", Labels.t("settings.s045", "인증 환경변수 (auth_env)"), "", "OPENAI_API_KEY (선택)", Icons.KEY);
+        HTMLElement eModel = inputField(addEpGrid, "add-ep-model", Labels.t("settings.s056", "기본 모델 (fallback_model)"), "", "예: gpt-5", Icons.LIGHTBULB);
+        HTMLElement eHarnesses = inputField(addEpGrid, "add-ep-harnesses", Labels.t("settings.epHarnesses", "허용 하네스 (쉼표 구분)"), "", "agy, claude, codex, magi, opencode", Icons.GEARS);
+        HTMLElement eApproved = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
+        eApproved.id = "add-ep-approved-secure";
+        eApproved.setAttribute("label", Labels.t("settings.epApprovedSecure", "보안 구역 승인 (approved_for_secure)"));
+        Icons.slot(eApproved, "leading-icon", Icons.SHIELD_CHECK);
+        appendOption(eApproved, "true", Labels.t("settings.epApprovedYes", "승인 (secure 허용)"), true);
+        appendOption(eApproved, "false", Labels.t("settings.epApprovedNo", "미승인 (open 전용)"), false);
+        addEpGrid.appendChild(eApproved);
+
+        Runnable[] redrawEps = new Runnable[1];
+        redrawEps[0] = () -> {
+            epListEl.textContent = "";
+            if (endpoints.isEmpty()) {
+                add(epListEl, "p", Labels.t("settings.s048", "등록된 엔드포인트 프로필이 없습니다.")).className = "lane-empty";
+                return;
+            }
+            for (int i = 0; i < endpoints.size(); i++) {
+                final int idx = i;
+                JSONObject ep = endpoints.get(i);
+                String ez = !str(ep, "zone").isEmpty() ? str(ep, "zone") : str(ep, "kind");
+                HTMLElement row = add(epListEl, "div", "");
+                row.className = "ci-check-row settings-list-row";
+                HTMLElement left = add(row, "div", "");
+                left.className = "ci-check-main";
+                Icons.inline(left, Icons.SERVER);
+                add(left, "strong", str(ep, "name"));
+                if (!ez.isEmpty()) add(left, "small", ez).setAttribute("data-tone", "secure".equals(ez) ? "done" : "active");
+                if (!str(ep, "base_url").isEmpty()) add(left, "code", str(ep, "base_url"));
+                if (!str(ep, "fallback_model").isEmpty()) add(left, "small", str(ep, "fallback_model")).setAttribute("data-tone", "neutral");
+                HTMLElement right = add(row, "div", "");
+                right.className = "ci-check-meta";
+                textActionWithIcon(right, Labels.t("settings.s053", "편집"), () -> {
+                    setFieldValue(eName, str(ep, "name"));
+                    setFieldValue(eZone, ez.isEmpty() ? "secure" : ez);
+                    setFieldValue(eAuthMode, str(ep, "auth_mode"));
+                    setFieldValue(eUrl, str(ep, "base_url"));
+                    setFieldValue(eAuthEnv, str(ep, "auth_env"));
+                    setFieldValue(eModel, str(ep, "fallback_model"));
+                    List<String> hs = new ArrayList<>();
+                    for (JSONValue hv : values(ep, "harnesses")) {
+                        if (hv != null && hv.isString() != null && !hv.isString().stringValue().trim().isEmpty()) {
+                            hs.add(hv.isString().stringValue().trim());
+                        }
+                    }
+                    setFieldValue(eHarnesses, String.join(", ", hs));
+                    setFieldValue(eApproved, bool(ep, "approved_for_secure") ? "true" : "false");
+                    eUrl.focus();
+                }, Icons.COMPASS_DRAFTING);
+                textActionWithIcon(right, Labels.t("settings.s034", "제거"), () -> {
+                    endpoints.remove(idx);
+                    redrawEps[0].run();
+                }, Icons.TRASH_CAN);
+            }
+        };
+        redrawEps[0].run();
+
+        Runnable commitPendingEp = () -> {
+            String nm = fieldValue(eName).trim();
+            if (nm.isEmpty()) return;
+            JSONObject existingEp = null;
+            for (JSONObject item : endpoints) {
+                if (nm.equals(str(item, "name"))) {
+                    existingEp = item;
+                    break;
+                }
+            }
+            JSONObject ne = existingEp != null ? cloneObj(existingEp) : new JSONObject();
+            ne.put("name", new JSONString(nm));
+            String ez = fieldValue(eZone).trim();
+            if (ez.isEmpty()) ez = "secure";
+            ne.put("zone", new JSONString(ez));
+            String am = fieldValue(eAuthMode).trim();
+            if (!am.isEmpty()) ne.put("auth_mode", new JSONString(am));
+            else ne.put("auth_mode", null);
+            String u = fieldValue(eUrl).trim();
+            if (!u.isEmpty()) ne.put("base_url", new JSONString(u));
+            else ne.put("base_url", null);
+            String ae = fieldValue(eAuthEnv).trim();
+            if (!ae.isEmpty()) ne.put("auth_env", new JSONString(ae));
+            else ne.put("auth_env", null);
+            String fm = fieldValue(eModel).trim();
+            if (!fm.isEmpty()) ne.put("fallback_model", new JSONString(fm));
+            else ne.put("fallback_model", null);
+            String rawH = fieldValue(eHarnesses).trim();
+            if (!rawH.isEmpty()) {
+                JSONArray ha = new JSONArray();
+                int hi = 0;
+                for (String part : rawH.split(",")) {
+                    String clean = part.trim();
+                    if (!clean.isEmpty()) ha.set(hi++, new JSONString(clean));
+                }
+                ne.put("harnesses", ha);
+            }
+            ne.put("approved_for_secure", JSONBoolean.getInstance("true".equals(fieldValue(eApproved))));
+            replaceOrAddByName(endpoints, nm, ne);
+            setFieldValue(eName, "");
+            setFieldValue(eUrl, "");
+            setFieldValue(eAuthEnv, "");
+            setFieldValue(eModel, "");
+            setFieldValue(eHarnesses, "");
+            redrawEps[0].run();
+        };
+
+        actionWithIcon(addEpGrid, Labels.t("settings.s057", "모델 연결 프로필 추가"), () -> {
+            if (fieldValue(eName).trim().isEmpty()) { eName.focus(); return; }
+            commitPendingEp.run();
+        }, false, Icons.PLUS, false).id = "add-ep-btn";
+
+        divider(panel);
+
+        // 4.5. A2A & Delegate Runtime Section ([delegates.<name>] in nerv.toml)
+        add(panel, "h3", Labels.t("settings.delegatesTitle", "에이전트 런타임 및 A2A 연결 ([delegates.*])")).className = "settings-subhead";
+        add(panel, "p", Labels.t("settings.delegatesSub",
+                "NERV와 에이전트 간 A2A(Agent2Agent) 프로토콜 엔드포인트(a2a_url) 또는 로컬 하네스 오버라이드를 관리합니다.")).className = "panel-sub";
+        HTMLElement delListEl = add(panel, "div", "");
+        delListEl.className = "settings-item-list";
+
+        HTMLElement addDelGrid = add(panel, "div", "");
+        addDelGrid.className = "form-grid settings-add-grid";
+        HTMLElement dName = inputField(addDelGrid, "add-del-name", Labels.t("settings.delName", "에이전트 런타임 이름"), "", "예: a2a-worker 또는 agy", Icons.SERVER);
+        HTMLElement dProto = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
+        dProto.id = "add-del-protocol";
+        dProto.setAttribute("label", Labels.t("settings.delProtocol", "통신 프로토콜"));
+        appendOption(dProto, "a2a", "A2A (Agent2Agent)", true);
+        appendOption(dProto, "cli", Labels.t("settings.protoCli", "CLI (로컬 하네스)"), false);
+        addDelGrid.appendChild(dProto);
+        HTMLElement dUrl = inputField(addDelGrid, "add-del-a2a-url", Labels.t("settings.delA2AUrl", "A2A 엔드포인트 URL (a2a_url)"), "", "http://127.0.0.1:9500", Icons.GLOBE);
+        HTMLElement dAuth = inputField(addDelGrid, "add-del-auth-env", Labels.t("settings.s045", "인증 환경변수 (auth_env)"), "", "NERV_A2A_TOKEN (선택)", Icons.KEY);
+        HTMLElement dModel = inputField(addDelGrid, "add-del-model", Labels.t("settings.delModel", "기본 모델 (선택)"), "", "예: claude-sonnet-4", Icons.LIGHTBULB);
+
+        Runnable[] redrawDels = new Runnable[1];
+        redrawDels[0] = () -> {
+            delListEl.textContent = "";
+            if (delegates.isEmpty()) {
+                add(delListEl, "p", Labels.t("settings.delegatesEmpty", "등록된 사용자 정의 런타임/A2A 연결이 없습니다.")).className = "lane-empty";
+                return;
+            }
+            for (int i = 0; i < delegates.size(); i++) {
+                final int idx = i;
+                JSONObject dp = delegates.get(i);
+                String proto = str(dp, "protocol");
+                String a2aUrl = str(dp, "a2a_url");
+                if (proto.isEmpty() && !a2aUrl.isEmpty()) proto = "a2a";
+                HTMLElement row = add(delListEl, "div", "");
+                row.className = "ci-check-row settings-list-row";
+                HTMLElement left = add(row, "div", "");
+                left.className = "ci-check-main";
+                Icons.inline(left, Icons.SERVER);
+                add(left, "strong", str(dp, "name"));
+                if (!proto.isEmpty()) add(left, "small", proto.toUpperCase()).setAttribute("data-tone", "a2a".equalsIgnoreCase(proto) ? "active" : "neutral");
+                if (!a2aUrl.isEmpty()) add(left, "code", a2aUrl);
+                else if (!str(dp, "binary").isEmpty()) add(left, "code", str(dp, "binary"));
+                if (!str(dp, "model").isEmpty()) add(left, "small", str(dp, "model")).setAttribute("data-tone", "neutral");
+                HTMLElement right = add(row, "div", "");
+                right.className = "ci-check-meta";
+                textActionWithIcon(right, Labels.t("settings.s053", "편집"), () -> {
+                    setFieldValue(dName, str(dp, "name"));
+                    setFieldValue(dProto, "cli".equalsIgnoreCase(str(dp, "protocol")) ? "cli" : "a2a");
+                    setFieldValue(dUrl, str(dp, "a2a_url"));
+                    setFieldValue(dAuth, str(dp, "auth_env"));
+                    setFieldValue(dModel, str(dp, "model"));
+                    dUrl.focus();
+                }, Icons.COMPASS_DRAFTING);
+                textActionWithIcon(right, Labels.t("settings.s034", "제거"), () -> {
+                    delegates.remove(idx);
+                    redrawDels[0].run();
+                }, Icons.TRASH_CAN);
+            }
+        };
+        redrawDels[0].run();
+
+        Runnable commitPendingDel = () -> {
+            String nm = fieldValue(dName).trim();
+            if (nm.isEmpty()) return;
+            JSONObject nd = new JSONObject();
+            nd.put("name", new JSONString(nm));
+            String pr = fieldValue(dProto).trim();
+            if (pr.isEmpty()) pr = "a2a";
+            nd.put("protocol", new JSONString(pr));
+            String u = fieldValue(dUrl).trim();
+            if (!u.isEmpty()) nd.put("a2a_url", new JSONString(u));
+            String ae = fieldValue(dAuth).trim();
+            if (!ae.isEmpty()) nd.put("auth_env", new JSONString(ae));
+            String md = fieldValue(dModel).trim();
+            if (!md.isEmpty()) nd.put("model", new JSONString(md));
+            replaceOrAddByName(delegates, nm, nd);
+            setFieldValue(dName, "");
+            setFieldValue(dUrl, "");
+            setFieldValue(dAuth, "");
+            setFieldValue(dModel, "");
+            redrawDels[0].run();
+        };
+
+        actionWithIcon(addDelGrid, Labels.t("settings.addDelegate", "A2A / 런타임 추가"), () -> {
+            if (fieldValue(dName).trim().isEmpty()) { dName.focus(); return; }
+            commitPendingDel.run();
+        }, false, Icons.PLUS, false).id = "add-del-btn";
+
+        HTMLElement saveActions = add(panel, "div", "");
+        saveActions.className = "form-actions";
+        HTMLElement saveBtn = actionWithIcon(saveActions, Labels.t("settings.s049", "설정 저장 및 즉시 반영"), () -> {
+            commitPendingRepo.run();
+            commitPendingVault.run();
+            commitPendingInt.run();
+            commitPendingEp.run();
+            commitPendingDel.run();
+            JSONObject out = new JSONObject();
+            if (!baseDigest.isEmpty()) out.put("base_digest", new JSONString(baseDigest));
+            if (intExplicitlyRemoved[0] && integrations.isEmpty()) {
+                out.put("allow_clear_integrations", JSONBoolean.getInstance(true));
+            }
+            out.put("deployment_tier", new JSONString(fieldValue(tierSelect)));
+            JSONObject schedOut = sched != null ? cloneObj(sched) : new JSONObject();
+            schedOut.put("enabled", JSONBoolean.getInstance("true".equals(fieldValue(schedEnabled))));
+            schedOut.put("sync_interval", new JSONString(fieldValue(syncInput).trim()));
+            schedOut.put("stale_interval", new JSONString(fieldValue(staleInput).trim()));
+            schedOut.put("open_stale_cases", JSONBoolean.getInstance(sched != null && bool(sched, "open_stale_cases")));
+            schedOut.put("auto_propose_cases", JSONBoolean.getInstance("true".equals(fieldValue(autoProposeSelect))));
+            out.put("scheduler", schedOut);
+            out.put("repos", toJsonArray(repos));
+            out.put("delegates", toJsonArray(delegates));
+            out.put("vaults", toJsonArray(vaults));
+            out.put("integrations", toJsonArray(integrations));
+            out.put("endpoints", toJsonArray(endpoints));
+            Host.saveSettings(out.toString());
+        }, true, Icons.CHECK, false);
+        saveBtn.id = "save-settings-btn";
+    }
+
+}

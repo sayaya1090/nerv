@@ -2,6 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const { readModuleJava } = require("./_java_module_reader.cjs");
 
 const uiRoot = path.resolve(__dirname, "..");
 const read = (rel) => fs.readFileSync(path.join(uiRoot, rel), "utf8");
@@ -25,7 +26,7 @@ test("CASE-NERV-307: releases-ui removes deploy_case_id input (#new-rel-deploy-c
 });
 
 test("CASE-NERV-307: Inbox.java renders release-scoped deploy_approve and milestone_waive cards without case_id", () => {
-  const inboxJava = read("inbox-ui/src/main/java/dev/sayaya/nerv/inbox/Inbox.java");
+  const inboxJava = readModuleJava(uiRoot, "inbox-ui/src/main/java/dev/sayaya/nerv/inbox/Inbox.java");
 
   assert.match(inboxJava, /String refId = str\(row, "ref_id"\)\.trim\(\)/);
   assert.match(inboxJava, /"deploy_approve"\.equals\(kind\) \|\| "milestone_waive"\.equals\(kind\)/);

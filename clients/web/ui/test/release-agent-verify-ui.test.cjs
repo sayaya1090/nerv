@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { readModuleJava } = require("./_java_module_reader.cjs");
 
 const uiRoot = path.resolve(__dirname, '..');
 
@@ -34,10 +35,7 @@ test('MilestoneKanban and MilestoneDetailModal link verification_case_id and sho
 });
 
 test('Cases displays verification_target badge/link and ReleasePlanForm excludes verification cases', () => {
-  const casesSrc = fs.readFileSync(
-    path.join(uiRoot, 'cases-ui/src/main/java/dev/sayaya/nerv/cases/Cases.java'),
-    'utf8'
-  );
+  const casesSrc = readModuleJava(uiRoot, "cases-ui/src/main/java/dev/sayaya/nerv/cases/Cases.java");
   const planSrc = fs.readFileSync(
     path.join(uiRoot, 'releases-ui/src/main/java/dev/sayaya/nerv/releases/ReleasePlanForm.java'),
     'utf8'
