@@ -9,7 +9,8 @@ const uiRoot = path.resolve(__dirname, '..');
 
 test('Unified scheduler routines UI: /agents canonical editor + /companions linked view + bridge + i18n parity', () => {
   const agentsJava = fs.readFileSync(path.join(uiRoot, 'agents-ui/src/main/java/dev/sayaya/nerv/agents/Agents.java'), 'utf8');
-  const seatsJava = fs.readFileSync(path.join(uiRoot, 'seats-ui/src/main/java/dev/sayaya/nerv/seats/Seats.java'), 'utf8');
+  const seatsJava = fs.readFileSync(path.join(uiRoot, 'seats-ui/src/main/java/dev/sayaya/nerv/seats/Seats.java'), 'utf8')
+    + '\n' + fs.readFileSync(path.join(uiRoot, 'seats-ui/src/main/java/dev/sayaya/nerv/seats/SeatRoutinesPanel.java'), 'utf8');
   const hostJava = fs.readFileSync(path.join(uiRoot, 'nerv-bridge/src/main/java/dev/sayaya/nerv/bridge/Host.java'), 'utf8');
   const shellJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/10-workspace-and-releases.js'), 'utf8');
 
