@@ -398,8 +398,12 @@ public class Releases implements EntryPoint {
         }
         if (!archivedReleaseRows.isEmpty()) {
             boolean canUnarchive = Host.canManage() || canPlan;
+            JSONArray archivedAtInputs = new JSONArray();
+            for (JSONObject row : archivedReleaseRows) {
+                archivedAtInputs.set(archivedAtInputs.size(), fields(row, "archived_at"));
+            }
             panel("archived-releases", () -> detailCard.renderArchivedReleasesPanel(archivedReleaseRows, canUnarchive),
-                    releaseGraphSignature(archivedReleaseRows), canUnarchive);
+                    releaseGraphSignature(archivedReleaseRows), archivedAtInputs, canUnarchive);
         }
 
         if (!connectorCI.isEmpty()) {

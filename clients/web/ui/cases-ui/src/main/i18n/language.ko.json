@@ -367,5 +367,6 @@
   "cases.autoMergeOnVerifyHint": "케이스가 검증 완료되고 PR이 준비되면 대상 릴리즈(또는 기본 브랜치)로 자동 Merge합니다.",
   "cases.targetReleaseBadge": "릴리즈·자동 Merge",
   "cases.autoMergeEnabledBadge": "검증 후 자동 Merge",
-  "cases.releaseOptionsSave": "옵션 저장"
+  "cases.releaseOptionsSave": "옵션 저장",
+  "cases.archivedAtPrefix": "아카이브 "
 }

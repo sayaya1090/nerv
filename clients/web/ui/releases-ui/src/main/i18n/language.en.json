@@ -320,5 +320,6 @@
   "releases.testID": "Test ID",
   "releases.unarchive": "Unarchive",
   "releases.workProjects": "Projects",
-  "releases.workflowInputs": "CI inputs"
+  "releases.workflowInputs": "CI inputs",
+  "releases.archivedAtPrefix": "Archived "
 }

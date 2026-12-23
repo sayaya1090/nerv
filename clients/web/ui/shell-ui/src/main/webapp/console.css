@@ -6124,6 +6124,24 @@ md-icon-button.chat-retry-btn {
   align-items: center;
   gap: 8px;
 }
+.archived-at-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--md-sys-color-surface-container-high);
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: var(--md-sys-typescale-label-small-size);
+  line-height: var(--md-sys-typescale-label-small-line-height);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.archived-at-badge svg {
+  width: 11px;
+  height: 11px;
+  opacity: 0.78;
+}
 .archived-case-actions {
   display: flex;
   flex-wrap: wrap;

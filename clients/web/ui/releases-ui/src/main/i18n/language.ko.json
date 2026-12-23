@@ -320,5 +320,6 @@
   "releases.testID": "테스트 ID",
   "releases.unarchive": "아카이브 해제",
   "releases.workProjects": "프로젝트",
-  "releases.workflowInputs": "CI 파라미터"
+  "releases.workflowInputs": "CI 파라미터",
+  "releases.archivedAtPrefix": "아카이브 "
 }

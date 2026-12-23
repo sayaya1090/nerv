@@ -268,12 +268,21 @@ public class Cases implements EntryPoint {
         HTMLElement list = add(panel, "div", "");
         list.className = "archived-case-list";
 
+        List<JSONObject> sortedRows = new ArrayList<>(archivedRows);
+        sortedRows.sort((a, b) -> {
+            double tb = parseIsoMillis(str(b, "archived_at"));
+            double ta = parseIsoMillis(str(a, "archived_at"));
+            int cmp = Double.compare(tb, ta);
+            if (cmp != 0) return cmp;
+            return str(b, "case_id").compareToIgnoreCase(str(a, "case_id"));
+        });
+
         Runnable redrawList = () -> {
             while (list.firstChild != null) list.removeChild(list.firstChild);
             String q = archiveQuery == null ? "" : archiveQuery.trim().toLowerCase();
             String[] tokens = q.isEmpty() ? new String[0] : q.split("\\s+");
             int shown = 0;
-            for (JSONObject row : archivedRows) {
+            for (JSONObject row : sortedRows) {
                 String id = str(row, "case_id");
                 String goal = str(row, "goal");
                 String details = str(row, "details");
@@ -281,6 +290,8 @@ public class Cases implements EntryPoint {
                 String state = str(row, "state");
                 String extRef = str(row, "external_ref");
                 String wsId = str(row, "workspace_id");
+                String archivedAt = str(row, "archived_at").trim();
+                String archivedDate = formatArchivedTimestamp(archivedAt);
                 boolean aborted = bool(row, "aborted");
                 StringBuilder prBlob = new StringBuilder();
                 for (JSONValue prv : values(row, "pull_requests")) {
@@ -293,7 +304,7 @@ public class Cases implements EntryPoint {
                 }
                 String blob = (id + " " + goal + " " + details + " " + seat + " " + state + " " + stateLabel(state)
                         + (aborted ? (" aborted " + Labels.t("cases.s068", "중단됨")) : "")
-                        + " " + extRef + " " + wsId + prBlob.toString()).toLowerCase();
+                        + " " + extRef + " " + wsId + " " + archivedDate + " " + archivedAt + prBlob.toString()).toLowerCase();
                 boolean match = true;
                 for (String tok : tokens) {
                     if (!tok.isEmpty() && !blob.contains(tok)) {
@@ -317,6 +328,14 @@ public class Cases implements EntryPoint {
                 add(head, "small", badgeLbl).setAttribute("data-tone", bool(row, "aborted") ? "warn" : stateTone(state));
                 if (!seat.isEmpty()) {
                     add(head, "small", seat).setAttribute("data-tone", "neutral");
+                }
+                if (!archivedDate.isEmpty()) {
+                    HTMLElement timeEl = add(head, "time", "");
+                    timeEl.className = "archived-at-badge";
+                    timeEl.setAttribute("datetime", archivedAt);
+                    timeEl.setAttribute("title", archivedAt);
+                    Icons.inline(timeEl, Icons.CLOCK);
+                    add(timeEl, "span", Labels.t("cases.archivedAtPrefix", "아카이브 ") + archivedDate);
                 }
                 add(main, "strong", goal).className = "issue-triage-title";
                 externalLinks(main, values(row, "external_links"));
