@@ -33,6 +33,11 @@ test('CASE-NERV-476: Danger confirm tone, 2-step guard, peer delete confirm, Und
   assert.match(navJs, /window\.addEventListener\("beforeunload"/, 'shell must register beforeunload dirty form guard');
   assert.match(navJs, /kind:\s*"leave_dirty"/, 'go() must prompt before discarding dirty form edits');
   assert.match(wsJs, /action\.kind==="leave_dirty"/, 'submitDecision must handle leave_dirty confirmation');
+  assert.match(
+    navJs,
+    /async function postManagerAction[\s\S]*?clearFormDirty\(\);[\s\S]*?submitting = true;[\s\S]*?await request\(/,
+    'postManagerAction must clearFormDirty() synchronously before await request() so post-submit Host.go() is not blocked'
+  );
 
   // 4. Open-zone amber toolbar accent, PROD stage badge, and button busy state
   assert.match(navJs, /classList\.toggle\("is-open-zone",\s*zone === "open"\)/, 'drawMenu must toggle .is-open-zone on toolbar');

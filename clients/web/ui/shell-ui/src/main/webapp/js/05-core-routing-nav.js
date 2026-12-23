@@ -1571,6 +1571,10 @@
     }
     const current = epoch;
     const startPath = location.pathname;
+    // Clear dirty-form guard immediately when a save/submit action starts so
+    // synchronous post-submit Host.go(...) calls (e.g. planRelease, saveProject)
+    // are not falsely blocked by the unsaved-changes confirmation modal.
+    clearFormDirty();
     submitting = true;
     activeManagerActionKey = actionKey;
     const busyBtn = (lastClickedActionBtn && lastClickedActionBtn.isConnected && (Date.now() - lastClickedActionAt) < 1200 && !lastClickedActionBtn.disabled)
