@@ -160,4 +160,27 @@ test('CASE-NERV-377: user-facing KO/EN i18n labels use Companion/컴패니언, /
   assert.equal(ko['menu.seats.short'], '컴패니언');
   assert.equal(en['menu.seats'], 'Companions');
   assert.equal(en['menu.seats.short'], 'Companions');
+
+  // CASE-NERV-393: no legacy 담당 에이전트 / Assigned agent strings or AGENTS eyebrow for companions
+  const koAssigned = [];
+  for (const [k, v] of Object.entries(ko)) {
+    if (typeof v === 'string' && v.includes('담당 에이전트')) {
+      koAssigned.push(`${k}=${v}`);
+    }
+  }
+  assert.deepEqual(koAssigned, [], `found legacy 담당 에이전트 in language.ko.json: ${koAssigned.slice(0, 10).join('; ')}`);
+
+  const enAssigned = [];
+  for (const [k, v] of Object.entries(en)) {
+    if (typeof v === 'string' && /\bassigned agents?\b/i.test(v)) {
+      enAssigned.push(`${k}=${v}`);
+    }
+  }
+  assert.deepEqual(enAssigned, [], `found legacy Assigned agent in language.en.json: ${enAssigned.slice(0, 10).join('; ')}`);
+  assert.equal(ko['seats.backToList'], '컴패니언');
+  assert.equal(en['seats.backToList'], 'Companions');
+
+  const coreJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/00-core-routing-api.js'), 'utf8');
+  assert.match(coreJs, /seats:\s*"COMPANIONS"/, 'companions screen eyebrow must be COMPANIONS');
+  assert.doesNotMatch(coreJs, /seats:\s*"AGENTS"/, 'legacy AGENTS eyebrow for seats must be removed');
 });

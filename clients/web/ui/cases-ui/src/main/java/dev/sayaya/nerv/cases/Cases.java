@@ -157,7 +157,7 @@ public class Cases implements EntryPoint {
 
         HTMLElement seatSelect = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
         seatSelect.id = "new-case-seat";
-        seatSelect.setAttribute("label", Labels.t("cases.s196", "담당 에이전트 배속"));
+        seatSelect.setAttribute("label", Labels.t("cases.s196", "컴패니언 배속"));
         Icons.slot(seatSelect, "leading-icon", Icons.USERS);
 
         HTMLElement zoneSelect = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
@@ -444,7 +444,7 @@ public class Cases implements EntryPoint {
 
         HTMLElement searchField = textField(bar,
                 Labels.t("cases.archiveSearchLabel", "아카이브된 케이스 검색"),
-                Labels.t("cases.archiveSearchPlaceholder", "케이스 ID, 목표, 상세 내용, 담당 에이전트, 이슈 참조로 검색..."),
+                Labels.t("cases.archiveSearchPlaceholder", "케이스 ID, 목표, 상세 내용, 컴패니언, 이슈 참조로 검색..."),
                 Icons.MAGNIFYING_GLASS);
         searchField.id = "archive-case-search";
         if (!archiveQuery.isEmpty()) {
@@ -1095,7 +1095,7 @@ public class Cases implements EntryPoint {
             HTMLElement lbl = add(assignRow, "span", "");
             lbl.className = "field-label";
             Icons.inline(lbl, Icons.USERS);
-            lbl.appendChild(DomGlobal.document.createTextNode(Labels.t("cases.s189", "담당 에이전트")));
+            lbl.appendChild(DomGlobal.document.createTextNode(Labels.t("cases.s189", "컴패니언")));
             HTMLElement chips = add(assignRow, "div", "");
             chips.className = "case-assign-chips";
             HTMLElement seatChip = add(chips, "small", "");
@@ -2024,7 +2024,7 @@ public class Cases implements EntryPoint {
         if (!compatibleSeats.isEmpty()) {
             solveSeatField = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
             solveSeatField.id = "solve-seat";
-            solveSeatField.setAttribute("label", Labels.t("cases.s189", "배속 담당 에이전트"));
+            solveSeatField.setAttribute("label", Labels.t("cases.s189", "배속 컴패니언"));
             Icons.slot(solveSeatField, "leading-icon", Icons.USERS);
             for (int i = 0; i < compatibleSeats.size(); i++) {
                 JSONObject st = compatibleSeats.get(i);
@@ -2034,7 +2034,7 @@ public class Cases implements EntryPoint {
             }
             solveGrid.appendChild(solveSeatField);
         } else {
-            solveSeatField = textField(solveGrid, Labels.t("cases.s189", "배속 담당 에이전트"), defaultSeat, Icons.USERS);
+            solveSeatField = textField(solveGrid, Labels.t("cases.s189", "배속 컴패니언"), defaultSeat, Icons.USERS);
             solveSeatField.id = "solve-seat";
             setFieldValue(solveSeatField, defaultSeat);
         }
@@ -2088,7 +2088,7 @@ public class Cases implements EntryPoint {
                     Labels.t("cases.solveRerunBtn", "다시 수행"),
                     triggerSolve, true, Icons.ROCKET_SOLID, false);
             solveBtn.id = "solve-case-btn";
-            solveBtn.setAttribute("title", Labels.t("cases.solveBtn", "담당 에이전트에게 끝까지 수행 맡기기"));
+            solveBtn.setAttribute("title", Labels.t("cases.solveBtn", "컴패니언에게 끝까지 수행 맡기기"));
         } else {
             HTMLElement solveActions = add(solveBox, "div", "");
             solveActions.className = "form-actions case-solve-actions";
@@ -2100,7 +2100,7 @@ public class Cases implements EntryPoint {
             HTMLElement solveBtn = actionWithIcon(solveRight, Labels.t("cases.solveBtnShort", "수행 맡기기"),
                     triggerSolve, true, Icons.ROCKET_SOLID, false);
             solveBtn.id = "solve-case-btn";
-            solveBtn.setAttribute("title", Labels.t("cases.solveBtn", "담당 에이전트에게 끝까지 수행 맡기기"));
+            solveBtn.setAttribute("title", Labels.t("cases.solveBtn", "컴패니언에게 끝까지 수행 맡기기"));
             appendProtectedPathControl.accept(solveRight);
         }
     }

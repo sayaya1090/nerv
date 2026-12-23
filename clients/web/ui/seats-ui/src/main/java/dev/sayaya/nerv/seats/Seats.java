@@ -108,7 +108,7 @@ public class Seats implements EntryPoint {
                 HTMLElement crumb = add(root(), "nav", "");
                 crumb.className = "depth-crumb";
                 crumb.setAttribute("aria-label", Labels.t("seats.crumb", "계층 경로"));
-                HTMLElement backBtn = add(crumb, "md-text-button", Labels.t("seats.backToList", "담당 에이전트"));
+                HTMLElement backBtn = add(crumb, "md-text-button", Labels.t("seats.backToList", "컴패니언"));
                 backBtn.className = "crumb-back";
                 Icons.slot(backBtn, "icon", Icons.ARROW_LEFT);
                 backBtn.addEventListener("click", evt -> Host.go("/companions"));
@@ -173,7 +173,7 @@ public class Seats implements EntryPoint {
             }
         }
         if (seatCards == 0 && values(payload, "remote_nodes").isEmpty()) {
-            panel("empty", () -> empty(Labels.t("seats.s016", "등록된 담당 에이전트가 없습니다.")), scopeKey);
+            panel("empty", () -> empty(Labels.t("seats.s016", "등록된 컴패니언이 없습니다.")), scopeKey);
         }
     }
 
@@ -253,7 +253,7 @@ public class Seats implements EntryPoint {
             countPill.textContent = rows.size() + Labels.t("roles.countSuffix", "건");
             countPill.setAttribute("data-tone", rows.isEmpty() ? "neutral" : "active");
             if (rows.isEmpty()) {
-                add(listEl, "p", Labels.t("roles.empty", "등록된 업무 분장이 없습니다. 아래에서 담당 에이전트와 업무를 추가하세요."))
+                add(listEl, "p", Labels.t("roles.empty", "등록된 업무 분장이 없습니다. 아래에서 컴패니언과 업무를 추가하세요."))
                         .className = "lane-empty";
                 return;
             }
@@ -267,7 +267,7 @@ public class Seats implements EntryPoint {
 
                 HTMLElement seatSel = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
                 seatSel.className = "team-role-seat";
-                seatSel.setAttribute("label", Labels.t("roles.seatLabel", "담당 에이전트"));
+                seatSel.setAttribute("label", Labels.t("roles.seatLabel", "컴패니언"));
                 Icons.slot(seatSel, "leading-icon", Icons.USERS);
                 if (missingSeat) {
                     appendSelectOpt(seatSel, entry[0], entry[0] + " (" + Labels.t("roles.missingSeat", "미등록 에이전트") + ")", true);
@@ -331,7 +331,7 @@ public class Seats implements EntryPoint {
         HTMLElement addSeat = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
         addSeat.id = "team-role-add-seat";
         addSeat.className = "team-role-seat";
-        addSeat.setAttribute("label", Labels.t("roles.seatLabel", "담당 에이전트"));
+        addSeat.setAttribute("label", Labels.t("roles.seatLabel", "컴패니언"));
         Icons.slot(addSeat, "leading-icon", Icons.USERS);
         for (int i = 0; i < seatIds.size(); i++) {
             String sid = seatIds.get(i);
@@ -443,7 +443,7 @@ public class Seats implements EntryPoint {
         }
         add(sum, "span", summaryTitle);
 
-        add(panel, "p", Labels.t("seats.judgeHint", "이슈 자동 분류, 케이스 완료 판정, 담당 에이전트 추천에 사용하는 판정 전용 에이전트입니다. 일반 작업 컴패니언과 분리되어 파일/쉘 도구 없이 구조화된 판정만 수행합니다."))
+        add(panel, "p", Labels.t("seats.judgeHint", "이슈 자동 분류, 케이스 완료 판정, 컴패니언 추천에 사용하는 판정 전용 에이전트입니다. 일반 작업 컴패니언과 분리되어 파일/쉘 도구 없이 구조화된 판정만 수행합니다."))
                 .className = "panel-sub";
 
         if (!judges.isEmpty()) {
@@ -1072,12 +1072,12 @@ public class Seats implements EntryPoint {
         HTMLElement sum = add(panel, "summary", "");
         sum.className = "form-summary";
         Icons.inline(sum, Icons.PLUS);
-        add(sum, "span", Labels.t("seats.s018", "담당 에이전트 등록"));
+        add(sum, "span", Labels.t("seats.s018", "컴패니언 등록"));
 
         HTMLElement grid = add(panel, "div", "");
         grid.className = "form-grid";
 
-        HTMLElement idInput = seatTextField(grid, "new-seat-id", Labels.t("seats.s019", "담당 에이전트 ID (예: billing-api)"), "billing-api", Icons.SERVER);
+        HTMLElement idInput = seatTextField(grid, "new-seat-id", Labels.t("seats.s019", "컴패니언 ID (예: billing-api)"), "billing-api", Icons.SERVER);
 
         boolean isEn = Labels.locale().startsWith("en");
         String titleKey = isEn ? "title_en" : "title_ko";
@@ -1237,7 +1237,7 @@ public class Seats implements EntryPoint {
         List<JSONObject> matches = new ArrayList<>();
         HTMLElement actions = add(panel, "div", "");
         actions.className = "form-actions";
-        HTMLElement submit = actionWithIcon(actions, Labels.t("seats.s026", "담당 에이전트 등록"), () -> {
+        HTMLElement submit = actionWithIcon(actions, Labels.t("seats.s026", "컴패니언 등록"), () -> {
             String sid = fieldValue(idInput).trim();
             String ns = fieldValue(nsInput).trim();
             String resp = fieldValue(respInput).trim();
@@ -1435,8 +1435,8 @@ public class Seats implements EntryPoint {
         sum.className = "form-summary";
         Icons.inline(sum, Icons.COMMENT_QUESTION);
         String titleText = lockedToSeat
-                ? (detailSeatId + " / " + Labels.t("seats.s031", "담당 에이전트에게 질문 및 사전 브리핑 (멀티세션 지원)"))
-                : Labels.t("seats.s031", "담당 에이전트에게 질문 및 사전 브리핑 (멀티세션 지원)");
+                ? (detailSeatId + " / " + Labels.t("seats.s031", "컴패니언에게 질문 및 사전 브리핑 (멀티세션 지원)"))
+                : Labels.t("seats.s031", "컴패니언에게 질문 및 사전 브리핑 (멀티세션 지원)");
         add(sum, "span", titleText);
 
         HTMLElement grid = add(panel, "div", "");
@@ -1444,7 +1444,7 @@ public class Seats implements EntryPoint {
 
         HTMLElement seatSelect = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
         seatSelect.id = "ask-seat-select";
-        seatSelect.setAttribute("label", Labels.t("seats.s032", "질문할 담당 에이전트"));
+        seatSelect.setAttribute("label", Labels.t("seats.s032", "질문할 컴패니언"));
         Icons.slot(seatSelect, "leading-icon", Icons.USERS);
         for (JSONObject r : seatRows) {
             String sid = str(r, "seat_id");

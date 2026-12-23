@@ -218,7 +218,7 @@
           }
           const pickedSeats = selected("workspace-seats");
           if (seats.length > 0 && pickedSeats.length === 0) {
-            const msg = t("auth.workspaceSeatRequired","워크스페이스에서 사용할 담당 에이전트를 최소 1개 이상 선택해 주세요.");
+            const msg = t("auth.workspaceSeatRequired","워크스페이스에서 사용할 컴패니언을 최소 1개 이상 선택해 주세요.");
             if($("workspace-error"))$("workspace-error").textContent=msg;
             showToast(msg);
             return;

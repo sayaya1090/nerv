@@ -18,7 +18,7 @@
     agents:"agents", hub:"hub", cost:"telemetry/usage", settings:"settings"
   };
   const sections = {
-    projects:"PROJECTS", inbox:"DECISIONS", cases:"CASES", seats:"AGENTS", releases:"RELEASES",
+    projects:"PROJECTS", inbox:"DECISIONS", cases:"CASES", seats:"COMPANIONS", releases:"RELEASES",
     agents:"RUNTIMES", hub:"ARTIFACTS", cost:"TELEMETRY", settings:"SETTINGS", onboarding:"ONBOARDING"
   };
   const modules = new Map();
@@ -1604,7 +1604,7 @@
       if (env && (env.type === "decision.opened" || env.type === "decision.requested") && env.case_id && pendingAsyncCases.has(String(env.case_id))) {
         const dcid = String(env.case_id);
         pendingAsyncCases.delete(dcid);
-        showToast(t("shell.done.case_clarify_inbox", "담당 에이전트가 추가 확인을 요청해 결정 수신함에 등록했습니다 ({id}).", {id: dcid}), {
+        showToast(t("shell.done.case_clarify_inbox", "컴패니언이 추가 확인을 요청해 결정 수신함에 등록했습니다 ({id}).", {id: dcid}), {
           level: "warning",
           timeout: 6000,
           action: t("shell.toast.view_reply", "보러 가기"),
@@ -1826,7 +1826,7 @@
                   ? t("shell.done.case_proposal_assigned","제안된 케이스({id})를 확인하고 담당 컴패니언({companion})에게 배속했습니다.",{id:caseId, companion: seat})
                   : t("shell.done.case_proposal_confirmed","제안된 케이스({id})를 확인했습니다.",{id:caseId}))
                 : (opt==="resume_autonomous"
-                  ? t("shell.done.agent_clarify_resumed","답변 및 지시를 반영해 담당 에이전트 자율 수행을 재개했습니다 ({id}).",{id:caseId})
+                  ? t("shell.done.agent_clarify_resumed","답변 및 지시를 반영해 컴패니언 자율 수행을 재개했습니다 ({id}).",{id:caseId})
                   : (opt==="complete_without_changes"
                     ? t("shell.done.agent_clarify_completed","코드 변경 없이 케이스({id})를 완료 처리했습니다.",{id:caseId})
                     : (opt.startsWith("merge_case:")
@@ -1856,8 +1856,8 @@
   function deleteSeat(seatId,seatZone) {
     if (submitting || pending || (!manager && workspaceRole !== "admin") || zone!=="secure") return;
     pending={kind:"delete_seat", seatId, seatZone:seatZone||zone};
-    $("confirm-body").textContent=t("shell.confirm.delete_seat","등록된 담당 에이전트를 삭제합니다: ")+seatId;
-    openConfirm("shell.confirm.delete_seat_title", "담당 에이전트 삭제", "shell.apply.delete_seat", "에이전트 삭제");
+    $("confirm-body").textContent=t("shell.confirm.delete_seat","등록된 컴패니언을 삭제합니다: ")+seatId;
+    openConfirm("shell.confirm.delete_seat_title", "컴패니언 삭제", "shell.apply.delete_seat", "에이전트 삭제");
   }
   const restartingSeats = new Set();
   function restartSeat(seatId, seatZone, busy) {
@@ -1921,7 +1921,7 @@
         }
         const files = Array.isArray(res && res.conflicted_files) ? res.conflicted_files.length : 0;
         const suffix = res && res.queued ? t("releases.prResolveConflictQueued", " (대기열 등록됨)") : "";
-        return tag + " — " + (files > 0 ? ("충돌 파일 " + files + "건 감지 · ") : "") + t("releases.prResolveConflictDelegated", "담당 에이전트에게 자동 해결을 위임했습니다") + suffix;
+        return tag + " — " + (files > 0 ? ("충돌 파일 " + files + "건 감지 · ") : "") + t("releases.prResolveConflictDelegated", "컴패니언에게 자동 해결을 위임했습니다") + suffix;
       },
       loudRefresh: true
     });
@@ -2174,10 +2174,10 @@
       },
       doneLevel: res => res?.async ? "info" : "success",
       doneNotice: res => res?.async
-        ? t("shell.done.case_solve_accepted", "담당 에이전트의 자율 수행 요청을 접수했습니다 ({id}).", {id: caseId})
+        ? t("shell.done.case_solve_accepted", "컴패니언의 자율 수행 요청을 접수했습니다 ({id}).", {id: caseId})
         : (res?.resulting_hill_state === "blocked_on_decision"
-          ? t("shell.done.case_clarify_inbox", "담당 에이전트가 추가 확인을 요청해 결정 수신함에 등록했습니다 ({id}).", {id: caseId})
-          : t("shell.done.case_solved", "담당 에이전트 자율 수행을 완료했습니다 ({id}).", {id: caseId}))
+          ? t("shell.done.case_clarify_inbox", "컴패니언이 추가 확인을 요청해 결정 수신함에 등록했습니다 ({id}).", {id: caseId})
+          : t("shell.done.case_solved", "컴패니언 자율 수행을 완료했습니다 ({id}).", {id: caseId}))
     });
   }
   function updateCaseSteps(caseId, stepsJson, onResult) {
@@ -2239,7 +2239,7 @@
     const selectedSeat = dockSeats.find(s => s.seat_id === targetSeatId);
     const seatLabel = selectedSeat?.display_name || selectedSeat?.name || targetSeatId;
     const reqMetaParts = [repo, version, date].filter(Boolean);
-    const userSummary = t("shell.ops.proposing_release", "담당 에이전트({id})에게 릴리즈 계획 초안을 요청했습니다.", {id: seatLabel}) + (reqMetaParts.length ? ` (${reqMetaParts.join(" / ")})` : "");
+    const userSummary = t("shell.ops.proposing_release", "컴패니언({id})에게 릴리즈 계획 초안을 요청했습니다.", {id: seatLabel}) + (reqMetaParts.length ? ` (${reqMetaParts.join(" / ")})` : "");
     let userMsg = null;
     let pendingMsg = null;
     if (targetSeatId) {
@@ -2257,7 +2257,7 @@
       thread.push(pendingMsg);
       appendDockMessage(targetSeatId, pendingMsg);
     }
-    showToast(t("shell.ops.proposing_release", "담당 에이전트({id})에게 릴리즈 계획 초안을 요청했습니다.", {id: seatLabel}), {level: "info"});
+    showToast(t("shell.ops.proposing_release", "컴패니언({id})에게 릴리즈 계획 초안을 요청했습니다.", {id: seatLabel}), {level: "info"});
     let draft;
     try {
       const language = document.documentElement.lang || "ko";

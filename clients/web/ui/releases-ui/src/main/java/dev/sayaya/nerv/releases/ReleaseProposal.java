@@ -111,7 +111,7 @@ final class ReleaseProposal {
             trigger.setAttribute("disabled", "");
             target.setAttribute("disabled", "");
             status.removeAttribute("hidden");
-            status.textContent = Labels.t("releases.proposing", "담당 에이전트가 초안을 작성하고 있습니다.");
+            status.textContent = Labels.t("releases.proposing", "컴패니언이 초안을 작성하고 있습니다.");
             Host.proposeRelease(str(planners, repo), repo, "", fieldValue(version), fieldValue(date), scope.get(), raw -> {
                 if (!panel.isConnected) return;
                 if (!fixedRepo) target.removeAttribute("disabled");

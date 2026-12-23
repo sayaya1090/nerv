@@ -816,7 +816,7 @@ final class ReleaseProjects {
                 : null;
 
         // Sub-section B: Pipeline Connectors & Planner
-        HTMLElement secPipeTitle = add(advBody, "div", Labels.t("releases.proj.secPipeline", "파이프라인 커넥터 및 담당 에이전트"));
+        HTMLElement secPipeTitle = add(advBody, "div", Labels.t("releases.proj.secPipeline", "파이프라인 커넥터 및 컴패니언"));
         secPipeTitle.id = "proj-sec-pipeline";
         secPipeTitle.className = "proj-form-section-title";
         HTMLElement pipeGrid = add(advBody, "div", "");
@@ -1215,7 +1215,7 @@ final class ReleaseProjects {
                     rebuildAtt[0].run();
                 });
 
-                HTMLElement agentSub = add(row, "p", Labels.t("releases.proj.agentAutoHint", "스테이지 진입 시 담당 에이전트(미지정 시 교차 검증 시트)로 읽기 전용 검증 케이스가 자동 생성·실행되며, 체크리스트 통과 시 자동 아카이브됩니다."));
+                HTMLElement agentSub = add(row, "p", Labels.t("releases.proj.agentAutoHint", "스테이지 진입 시 컴패니언(미지정 시 교차 검증 시트)로 읽기 전용 검증 케이스가 자동 생성·실행되며, 체크리스트 통과 시 자동 아카이브됩니다."));
                 agentSub.className = "proj-agent-auto-hint";
 
                 Runnable syncRowMode = () -> {

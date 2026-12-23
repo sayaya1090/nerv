@@ -1366,7 +1366,7 @@ public class Releases implements EntryPoint {
             mergeAllBtn.addEventListener("click", evt -> evt.stopPropagation());
         } else if (canManage && deployable && conflictCount > 0) {
             HTMLElement hint = add(box, "p", Labels.t("releases.prConflictHint",
-                    "Merge 충돌이 감지된 PR 옆의 '충돌 자동 해결'을 누르면 최신 기본 브랜치를 자동 Merge하거나 담당 에이전트에게 충돌 해소를 즉시 위임합니다."));
+                    "Merge 충돌이 감지된 PR 옆의 '충돌 자동 해결'을 누르면 최신 기본 브랜치를 자동 Merge하거나 컴패니언에게 충돌 해소를 즉시 위임합니다."));
             hint.className = "inquiry-caution";
             hint.style.setProperty("margin", "6px 0 0");
             hint.style.setProperty("font-size", "0.78rem");

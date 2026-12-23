@@ -593,7 +593,7 @@ final class IssueTriagePanel {
 
         HTMLDetailsElement bMore = (HTMLDetailsElement) DomGlobal.document.createElement("details");
         bMore.className = "issue-bulk-more";
-        add(bMore, "summary", Labels.t("cases.bulkMoreOptions", "세부 옵션 (케이스 ID · 구역 · 담당 에이전트 · 세션 · 상세 배경)"));
+        add(bMore, "summary", Labels.t("cases.bulkMoreOptions", "세부 옵션 (케이스 ID · 구역 · 컴패니언 · 세션 · 상세 배경)"));
 
         HTMLElement bForm = add(bMore, "div", "");
         bForm.className = "form-grid";
@@ -614,7 +614,7 @@ final class IssueTriagePanel {
 
         HTMLElement bSeat = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
         bSeat.id = "bundle-case-seat";
-        bSeat.setAttribute("label", Labels.t("cases.s196", "담당 에이전트 배속"));
+        bSeat.setAttribute("label", Labels.t("cases.s196", "컴패니언 배속"));
         Icons.slot(bSeat, "leading-icon", Icons.USERS);
         bForm.appendChild(bSeat);
 

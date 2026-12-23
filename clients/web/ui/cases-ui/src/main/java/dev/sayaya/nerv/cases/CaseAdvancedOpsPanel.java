@@ -159,7 +159,7 @@ final class CaseAdvancedOpsPanel {
         if (!compatibleSeats.isEmpty()) {
             seatField = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
             seatField.id = "inv-seat";
-            seatField.setAttribute("label", Labels.t("cases.s089", "조사 담당 에이전트"));
+            seatField.setAttribute("label", Labels.t("cases.s089", "조사 컴패니언"));
             Icons.slot(seatField, "leading-icon", Icons.SERVER);
             for (int i = 0; i < compatibleSeats.size(); i++) {
                 JSONObject st = compatibleSeats.get(i);
@@ -169,7 +169,7 @@ final class CaseAdvancedOpsPanel {
             }
             invGrid.appendChild(seatField);
         } else {
-            seatField = host.textField(invGrid, Labels.t("cases.s089", "조사 담당 에이전트"), defaultSeat, Icons.SERVER);
+            seatField = host.textField(invGrid, Labels.t("cases.s089", "조사 컴패니언"), defaultSeat, Icons.SERVER);
             seatField.id = "inv-seat";
             setFieldValue(seatField, defaultSeat);
         }
@@ -392,7 +392,7 @@ final class CaseAdvancedOpsPanel {
 
                 HTMLElement tSeatSelect = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
                 tSeatSelect.className = "pact-task-seat";
-                tSeatSelect.setAttribute("label", Labels.t("cases.pactTaskSeat", "담당 에이전트"));
+                tSeatSelect.setAttribute("label", Labels.t("cases.pactTaskSeat", "컴패니언"));
                 String curSeatVal = str(td, "seat");
                 if (compatibleSeats.isEmpty()) {
                     host.appendSelectOption(tSeatSelect, curSeatVal.isEmpty() ? defaultSeat : curSeatVal, curSeatVal.isEmpty() ? defaultSeat : curSeatVal, true);
@@ -825,7 +825,7 @@ final class CaseAdvancedOpsPanel {
             else targetLane = lanePending;
 
             HTMLElement item = subCardIn(targetLane, nodeCode, label, badge, tone);
-            if (!sub.isEmpty()) field(item, isDecision ? Labels.t("cases.s037", "결정 분류") : Labels.t("cases.s038", "담당 에이전트"), sub);
+            if (!sub.isEmpty()) field(item, isDecision ? Labels.t("cases.s037", "결정 분류") : Labels.t("cases.s038", "컴패니언"), sub);
             if (!depLabels.isEmpty()) field(item, Labels.t("cases.s039", "선행 조건"), String.join(", ", depLabels));
         }
 

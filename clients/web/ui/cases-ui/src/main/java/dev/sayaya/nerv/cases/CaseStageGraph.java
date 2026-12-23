@@ -100,7 +100,7 @@ final class CaseStageGraph {
             nodes.add(new FlowGraph.Node("s0", "ASSIGN", Labels.t("cases.s043", "접수 및 분류"), caseId, Labels.t("cases.s048", "완료"), "done", 0, null));
             String midTone = isDone ? "done" : (alert ? "error" : "active");
             String midBadge = isDone ? Labels.t("cases.s048", "완료") : host.stateLabel(currentState);
-            nodes.add(new FlowGraph.Node("s1", "AGENT TODO", Labels.t("cases.planWait", "담당 에이전트 작업 단계 수립 대기"), currentState, midBadge, midTone, 1, null));
+            nodes.add(new FlowGraph.Node("s1", "AGENT TODO", Labels.t("cases.planWait", "컴패니언 작업 단계 수립 대기"), currentState, midBadge, midTone, 1, null));
             nodes.add(new FlowGraph.Node("s2", "FINISH", Labels.t("cases.s009", "검증 완료 및 종결"), "verified", isDone ? Labels.t("cases.s048", "완료") : Labels.t("cases.s049", "예정"), isDone ? "done" : "neutral", 2, null));
             edges.add(new FlowGraph.Edge("s0", "s1", "active", ""));
             edges.add(new FlowGraph.Edge("s1", "s2", isDone ? "active" : "normal", ""));
@@ -182,7 +182,7 @@ final class CaseStageGraph {
             add(edSum, "span", Labels.t("cases.stepsEditSummary", "작업 단계 직접 편집"));
 
             add(editor, "p", Labels.t("cases.stepsEditHint",
-                    "한 줄에 하나씩 `- [ ] @에이전트ID 할 일`, `- [-] 진행 중`, `- [x] 완료`, `- [!] 실패` 형식으로 입력하면 단계별로 담당 에이전트를 배정해 실행할 수 있습니다."))
+                    "한 줄에 하나씩 `- [ ] @에이전트ID 할 일`, `- [-] 진행 중`, `- [x] 완료`, `- [!] 실패` 형식으로 입력하면 단계별로 컴패니언을 배정해 실행할 수 있습니다."))
                     .className = "panel-sub";
 
             add(editor, "p", Labels.t("cases.completionHint", "완료 조건은 담당자 뒤에 [report], [change], [go-test], [change+go-test]로 지정합니다.")).className = "panel-sub";

@@ -371,7 +371,7 @@ public class Settings implements EntryPoint {
 
         HTMLElement seatOwners = add(form, "fieldset", "");
         seatOwners.id = "seat-owners";
-        add(seatOwners, "legend", Labels.t("auth.managedSeats", "원격 요청 승인 담당 에이전트"));
+        add(seatOwners, "legend", Labels.t("auth.managedSeats", "원격 요청 승인 컴패니언"));
         add(seatOwners, "div", "");
 
         HTMLElement userErr = add(form, "p", "");
@@ -737,7 +737,7 @@ public class Settings implements EntryPoint {
         // 1.5. Instance Repositories Section ([repos.<id>] in nerv.toml)
         add(resourcesWrap, "h3", Labels.t("settings.reposTitle", "작업 저장소 목록 ([repos.*])")).className = "settings-subhead";
         add(resourcesWrap, "p", Labels.t("settings.reposSub",
-                "담당 에이전트, 워크스페이스, 릴리즈 저장소(target_repo_id)가 참조하는 이 NERV 인스턴스의 로컬 Git 저장소 목록입니다.")).className = "panel-sub";
+                "컴패니언, 워크스페이스, 릴리즈 저장소(target_repo_id)가 참조하는 이 NERV 인스턴스의 로컬 Git 저장소 목록입니다.")).className = "panel-sub";
         HTMLElement repoListEl = add(resourcesWrap, "div", "");
         repoListEl.className = "settings-item-list";
 
