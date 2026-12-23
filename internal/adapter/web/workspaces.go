@@ -96,6 +96,10 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 		return
 	case r.Method == "PUT" && r.URL.Path == "/api/workspace/membership" && wc.isAdmin() && s.users != nil:
 		s.serveWorkspaceMembership(w, r, wc)
+	case r.Method == "GET" && r.URL.Path == "/api/workspace/config" && wc.isAdmin() && wc.isSecure():
+		s.serveWorkspaceConfig(w, r, wc)
+	case r.Method == "PUT" && r.URL.Path == "/api/workspaces" && wc.isAdmin() && wc.isSecure():
+		s.saveWorkspaceScoped(w, r, wc.current.ID)
 	default:
 		writeJSONError(w, 403, "action unavailable for this workspace role")
 	}
@@ -147,11 +151,43 @@ func parseNonNegInt(raw string) (int, error) {
 	return n, nil
 }
 
+func (s *Server) serveWorkspaceConfig(w http.ResponseWriter, r *http.Request, wc workspaceRequestContext) {
+	ws, ok := s.svc.Workspace(wc.current.ID)
+	if !ok {
+		writeJSONError(w, http.StatusNotFound, "workspace not found")
+		return
+	}
+	seats, err := s.svc.ListSeats(r.Context(), zone.Secure)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "cannot read node agents")
+		return
+	}
+	connNames := []string{}
+	if conns, cErr := s.svc.ListConnectors(zone.Secure); cErr == nil {
+		for _, c := range conns {
+			connNames = append(connNames, c.Name)
+		}
+		slices.Sort(connNames)
+	}
+	wsList := []workspace.Workspace{ws}
+	writeNoStoreJSON(w, http.StatusOK, map[string]any{
+		"workspaces":         wsList,
+		"workspace_contexts": workspaceContexts(wsList, zone.Secure),
+		"repositories":       s.svc.ConfiguredRepoIDs(zone.Secure),
+		"connectors":         connNames,
+		"seats":              seats,
+	})
+}
+
 func (s *Server) saveWorkspace(w http.ResponseWriter, r *http.Request) {
 	if s.authenticate(r) != privSecureManager {
 		writeJSONError(w, 403, "node administrator required")
 		return
 	}
+	s.saveWorkspaceScoped(w, r, "")
+}
+
+func (s *Server) saveWorkspaceScoped(w http.ResponseWriter, r *http.Request, forcedWorkspaceID string) {
 	var req struct {
 		workspace.Workspace
 		Description *string `json:"description"`
@@ -163,6 +199,10 @@ func (s *Server) saveWorkspace(w http.ResponseWriter, r *http.Request) {
 	ws.Name = strings.TrimSpace(ws.Name)
 	if !workspace.ValidID(ws.ID) || ws.Name == "" || len(ws.Name) > 255 {
 		writeJSONError(w, 400, "invalid workspace ID or name")
+		return
+	}
+	if forcedWorkspaceID != "" && ws.ID != forcedWorkspaceID {
+		writeJSONError(w, 403, "cannot modify another workspace")
 		return
 	}
 	s.settingsMu.Lock()

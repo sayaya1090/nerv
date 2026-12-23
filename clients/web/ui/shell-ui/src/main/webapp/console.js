@@ -5000,7 +5000,10 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       const hasUserAdmin = Boolean(list && role && scope && subject && type);
       const edit=$("workspace-edit");
       if(!hasUserAdmin && !edit)return;
-      const [data,agents]=await Promise.all([request("/api/users"),request("/api/seats?zone=secure")]);
+      const scopedWsId = ($("workspace-form")?.getAttribute("data-scoped-workspace-id") || "").trim();
+      const [data,agents] = scopedWsId
+        ? [await request("/api/workspace/config"), null]
+        : await Promise.all([request("/api/users"),request("/api/seats?zone=secure")]);
       if(current!==epoch || (hasUserAdmin && !$("user-list")) || (!hasUserAdmin && !$("workspace-edit")))return;
       spaces=data.workspaces||[];
       if (hasUserAdmin) {
@@ -5013,9 +5016,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         }
         workspaceOptions(selectedRoles());
       }
-      issuer=data.issuer||""; seats=Object.values(agents.seats||{});
+      issuer=data.issuer||""; seats=Object.values((scopedWsId ? data.seats : agents?.seats) || {});
       if(edit) {
-        const scopedWsId = ($("workspace-form")?.getAttribute("data-scoped-workspace-id") || "").trim();
         const previous = scopedWsId || edit.value;
         edit.replaceChildren(new Option(t("auth.newWorkspace","새 워크스페이스"),""),...spaces.map(ws=>new Option(ws.name,ws.workspace_id)));
         edit.value=previous;
@@ -5051,6 +5053,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           choices("workspace-seats",seats.map(st=>st.seat_id),ws?.seats||[]);
           choices("workspace-connectors",data.connectors||[],ws?.connectors||[]);
           if($("workspace-error"))$("workspace-error").textContent="";
+          if(typeof resetFormDirtyBaseline === "function") resetFormDirtyBaseline($("workspace-form"));
         }
         edit.onchange=populate;
         populate();
@@ -5179,11 +5182,12 @@ Return JSON with title and milestones, a nonempty array of objects with descript
             showToast(msg);
           }
         };
-        return;
       }
       const form=$("user-form"), role=$("user-role"), scope=$("user-scope"), subject=$("user-subject"), type=$("user-type");
-      if(!form || !role || !scope || !subject || !type)return;
-      if(!form.dataset.bound){
+      const hasUserForm = Boolean(form && role && scope && subject && type);
+      const hasWorkspaceForm = Boolean($("workspace-form") && $("workspace-edit"));
+      if(!hasUserForm && !hasWorkspaceForm)return;
+      if(hasUserForm && !form.dataset.bound){
         form.dataset.bound="1";
         role.addEventListener("input", setScope);
         role.addEventListener("change", setScope);
@@ -5200,7 +5204,10 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         };
       }
       if($("user-error"))$("user-error").textContent="";
-      try {await load();}catch(e){if($("user-error"))$("user-error").textContent=e.message;}
+      try {await load();}catch(e){
+        const errTarget = $("user-error") || $("workspace-error");
+        if(errTarget)errTarget.textContent=e.message;
+      }
     };
   }
 
