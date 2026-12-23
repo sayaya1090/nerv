@@ -49,6 +49,61 @@ test('CASE-NERV-476: Danger confirm tone, 2-step guard, peer delete confirm, Und
   assert.match(baseCss, /\.is-busy::after/, 'CSS must render inline spinner on .is-busy buttons');
 });
 
+test('CASE-NERV-496: Generalized DOM-context Dirty Form Guard replaces route regex and covers inline forms without search/filter false positives', () => {
+  const navJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/05-core-routing-nav.js'), 'utf8');
+  const wsJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/10-workspace-and-releases.js'), 'utf8');
+
+  // 1. No hardcoded route whitelist regex remains
+  assert.doesNotMatch(navJs, /DIRTY_FORM_ROUTE_RE/, 'DIRTY_FORM_ROUTE_RE hardcoded route regex must be removed');
+  assert.doesNotMatch(navJs, /isDirtyFormRoute/, 'isDirtyFormRoute must be removed');
+
+  // 2. DOM container & ignore selectors + workspace switch guard + reset/toggle cleanup
+  assert.match(navJs, /DIRTY_FORM_CONTAINER_SELECTOR/, 'must define DOM form container selector');
+  assert.match(navJs, /\[data-dirty-guard='true'\]/, 'must support data-dirty-guard="true" convention');
+  assert.match(navJs, /\[data-dirty-ignore\]/, 'must support data-dirty-ignore convention');
+  assert.match(navJs, /\.new-case-panel/, 'must cover /cases inline new case panel');
+  assert.match(navJs, /#routine-editor-form/, 'must cover /agents inline routine editor form');
+  assert.match(navJs, /function isDirtyGuardTarget\(/, 'must define isDirtyGuardTarget helper');
+  assert.match(navJs, /function hasActiveDirtyForm\(/, 'must define hasActiveDirtyForm helper');
+  assert.match(navJs, /targetWorkspace:\s*nextWS/, 'workspace switch must guard dirty form edits');
+  assert.match(wsJs, /action\.targetWorkspace/, 'submitDecision must resume workspace switch after leave_dirty confirm');
+
+  // 3. Behavioral verification of isDirtyGuardTarget extracted from 05-core-routing-nav.js
+  const startIdx = navJs.indexOf('const DIRTY_FORM_CONTAINER_SELECTOR');
+  const endIdx = navJs.indexOf('function hasActiveDirtyForm()');
+  assert.ok(startIdx > 0 && endIdx > startIdx, 'must locate dirty guard predicate block');
+  const fnBody = navJs.slice(startIdx, endIdx) + '\nreturn { isFilterOrSearchInput, isDirtyGuardTarget };';
+  const { isDirtyGuardTarget } = new Function(fnBody)();
+
+  function makeEl({ id = '', type = 'text', matchesSet = [], ancestors = [] }) {
+    return {
+      nodeType: 1,
+      id,
+      type,
+      matches(sel) {
+        return matchesSet.some(m => sel.includes(m));
+      },
+      closest(sel) {
+        return ancestors.some(a => sel.includes(a)) ? {} : null;
+      }
+    };
+  }
+
+  // Positive cases: inline /cases form, /agents routine form, /releases/new, /settings, custom data-dirty-guard
+  assert.equal(isDirtyGuardTarget(makeEl({ id: 'new-case-goal', matchesSet: ['md-outlined-text-field'], ancestors: ['#nerv-view', '.new-case-panel', '.form-panel'] })), true);
+  assert.equal(isDirtyGuardTarget(makeEl({ id: 'routine-name', matchesSet: ['md-outlined-text-field'], ancestors: ['#nerv-view', '#routine-editor-form'] })), true);
+  assert.equal(isDirtyGuardTarget(makeEl({ id: 'new-rel-title', matchesSet: ['md-outlined-text-field'], ancestors: ['#nerv-view', '.new-release-panel'] })), true);
+  assert.equal(isDirtyGuardTarget(makeEl({ id: 'ws-name', matchesSet: ['md-outlined-text-field'], ancestors: ['#nerv-view', '.user-form-grid'] })), true);
+  assert.equal(isDirtyGuardTarget(makeEl({ id: 'custom-field', matchesSet: ['input'], ancestors: ['#nerv-view', "[data-dirty-guard='true']"] })), true);
+
+  // Negative cases: search/filter inputs, archived search, data-dirty-ignore, dock, outside form container
+  assert.equal(isDirtyGuardTarget(makeEl({ id: 'archive-case-search', matchesSet: ['md-outlined-text-field'], ancestors: ['#nerv-view', '.archived-cases-panel', '.form-panel'] })), false);
+  assert.equal(isDirtyGuardTarget(makeEl({ id: 'agents-filter', matchesSet: ['input'], ancestors: ['#nerv-view', '.agents-filter-bar'] })), false);
+  assert.equal(isDirtyGuardTarget(makeEl({ id: 'ignored-input', matchesSet: ['input'], ancestors: ['#nerv-view', '.form-panel', '[data-dirty-ignore]'] })), false);
+  assert.equal(isDirtyGuardTarget(makeEl({ id: 'dock-input', matchesSet: ['textarea'], ancestors: ['#dock'] })), false);
+  assert.equal(isDirtyGuardTarget(makeEl({ id: 'plain-toggle', matchesSet: ['input'], ancestors: ['#nerv-view'] })), false);
+});
+
 test('CASE-NERV-498: PROD badge excludes post-prod and waits for deployable/inFlight state, and duplicate open-PR merge CTA is removed from top bar', () => {
   const detailCardJava = fs.readFileSync(
     path.join(uiRoot, 'releases-ui/src/main/java/dev/sayaya/nerv/releases/ReleaseDetailCard.java'),
