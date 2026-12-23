@@ -178,7 +178,7 @@ async function run() {
     await manager.locator('#new-seat-responsibility input, #new-seat-responsibility textarea').first().fill('결제 API 장애 분석 및 회귀 검증 담당');
     await manager.locator('#new-seat-instructions textarea').fill('검증 근거를 함께 기록');
     await manager.locator('#submit-new-seat').click();
-    await manager.getByText('담당 에이전트를 등록했습니다', {exact: false}).first().waitFor();
+    await manager.getByText('컴패니언을 등록했습니다', {exact: false}).first().waitFor();
     await manager.locator('[data-seat-card="billing-api"]').filter({hasText: '검증 근거를 함께 기록'}).first().waitFor();
     await manager.locator('[data-seat-card="billing-api"]').filter({hasText: 'anthropic'}).first().waitFor();
     await manager.locator('[data-seat-card="billing-api"]').filter({hasText: 'claude-sonnet-4-6'}).first().waitFor();
@@ -208,7 +208,7 @@ async function run() {
     await manager.locator('[data-seat-card="billing-api"] .delete-seat-btn').waitFor();
     await manager.locator('[data-seat-card="billing-api"] .delete-seat-btn').click();
     await manager.locator('#apply').click();
-    await manager.getByText('담당 에이전트를 삭제했습니다 (billing-api).', {exact: false}).first().waitFor();
+    await manager.getByText('컴패니언을 삭제했습니다 (billing-api).', {exact: false}).first().waitFor();
     assert.equal(await manager.locator('[data-seat-card="billing-api"]').count(), 0, 'deleted seat card must disappear');
 
     // Multi-issue bundling, active-case assignment, and agent comment + external tracker issue closing:
@@ -327,7 +327,7 @@ async function run() {
     await manager.locator('[data-case-detail="CASE-22"] .case-details-box').getByText('재현 조건: 배치 웹훅 3회 연속 재시도', {exact: false}).first().waitFor();
     await manager.locator('.case-stage-panel text').filter({hasText: '멱등성 키 검증 추가'}).first().waitFor();
     await manager.locator('#solve-case-btn').click();
-    await manager.getByText('담당 에이전트 자율 수행을 완료했습니다', {exact: false}).first().waitFor();
+    await manager.getByText('컴패니언 자율 수행을 완료했습니다', {exact: false}).first().waitFor();
 
     // Releases: verify Plan Release + Milestone update + Request Deploy + CI/GitOps/Canary + Release Notes publishing!
     await manager.locator(`#railNav .dest[href="${base}/releases"]`).click();
