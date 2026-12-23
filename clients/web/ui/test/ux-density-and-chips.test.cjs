@@ -29,7 +29,13 @@ test('CASE-NERV-428: progressive disclosure cards (agents/seats/cases/releases),
   assert.match(casesJava, /case-primary-cta-bar/, 'Cases.java should render #case-primary-cta-bar');
   assert.match(releasesJava, /release-primary-cta-bar/, 'Releases.java should render #release-primary-cta-bar');
 
-  // 4. Global chip group bottom spacing (excluding :last-child)
+  // 4. Global chip group top & bottom spacing (excluding :first-child / :last-child, with inline flex bar reset)
+  assert.match(css, /md-chip-set:not\(:first-child\)/, 'CSS should apply top margin to md-chip-set when not first-child');
+  assert.match(css, /\.rel-case-chips:not\(:first-child\)/, 'CSS should apply top margin to .rel-case-chips');
+  assert.match(css, /\.cost-filter-chips:not\(:first-child\)/, 'CSS should apply top margin to .cost-filter-chips');
+  assert.match(css, /\.settings-category-tabs:not\(:first-child\)/, 'CSS should apply top margin to .settings-category-tabs');
+  assert.match(css, /margin-top:\s*8px;/, 'CSS should define consistent 8px top margin for chip groups');
+  assert.match(css, /\.agents-filter-bar\s*>\s*\.agents-filter-chips[\s\S]*?margin-top:\s*0;/, 'inline flex filter bars should reset chip vertical margins');
   assert.match(css, /md-chip-set:not\(:last-child\)/, 'CSS should apply bottom margin to md-chip-set when not last-child');
   assert.match(css, /\.rel-case-chips:not\(:last-child\)/, 'CSS should apply bottom margin to .rel-case-chips');
   assert.match(css, /\.chips:not\(:last-child\)/, 'CSS should apply bottom margin to .chips');
