@@ -383,6 +383,11 @@ func (s *Service) completeAutonomousVerified(
 		return AutonomousSolveResult{}, err
 	}
 	issueSyncErr := s.syncLinkedIssuesAfterCaseVerified(ctx, c, seatID, sessID, prURL)
+	var autoMergePtr *CaseAutoMergeResult
+	if am := s.AutoMergeVerifiedCasePR(ctx, c.ID); am.Attempted || am.SkippedReason != "" || am.Error != "" {
+		amCopy := am
+		autoMergePtr = &amCopy
+	}
 	return AutonomousSolveResult{
 		CaseID:             c.ID,
 		SeatID:             seatID,
@@ -391,6 +396,7 @@ func (s *Service) completeAutonomousVerified(
 		Output:             outputText,
 		MergeCommitSHA:     mergeSHA,
 		PullRequestURL:     prURL,
+		AutoMergeResult:    autoMergePtr,
 		IssueSyncError:     issueSyncErr,
 		ResultingHillState: caseflow.Verified,
 		Steps:              s.ListCaseSteps(c.ID, c.Zone, c.Zone),

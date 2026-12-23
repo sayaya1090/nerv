@@ -12967,6 +12967,31 @@ md-outlined-select.dock-seat[hidden],
   min-width: 220px;
   flex: 1 1 220px;
 }
+.case-auto-merge-toggle {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface-container-low);
+  cursor: pointer;
+  font-size: 0.875rem;
+  color: var(--md-sys-color-on-surface);
+}
+.case-auto-merge-toggle input[type="checkbox"] {
+  margin-top: 2px;
+  accent-color: var(--md-sys-color-primary);
+}
+.case-auto-merge-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.case-auto-merge-copy small {
+  font-size: 0.78rem;
+  color: var(--md-sys-color-on-surface-variant);
+}
 
 .rel-pipe-gate-cta-slot:empty {
   display: none;

@@ -72,6 +72,7 @@ const (
 	RetroExported             Type = "retro.exported"
 	CasePRLinked              Type = "case.pr_linked"
 	CaseWorkspaceAssigned     Type = "case.workspace_assigned"
+	CaseReleaseOptionsUpdated Type = "case.release_options_updated"
 )
 
 // GlobalFactTypes returns the canonical global ledger vocabulary.
@@ -97,7 +98,7 @@ func CaseFactTypes() []Type {
 		DecisionRequested, DecisionInquired, DecisionResolved,
 		PactDrafted, PactRevised, PactRatified,
 		CellCheckpoint, CellCompleted, GateEvaluated, HandoffRated, PeerWorkUpdated, AssignmentResultSubmitted,
-		DocReferenced, RetroExported, CasePRLinked, CaseWorkspaceAssigned,
+		DocReferenced, RetroExported, CasePRLinked, CaseWorkspaceAssigned, CaseReleaseOptionsUpdated,
 	}
 }
 

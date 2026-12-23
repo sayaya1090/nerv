@@ -145,6 +145,34 @@ final class CaseCreateForm {
             if (pr != null) appendSelectOption(project,str(pr,"project_id"),str(pr,"name"),false);
         }
         if (values(payload,"workspace_projects").isEmpty()) project.setAttribute("hidden","");
+
+        HTMLElement targetReleaseSelect = add(grid, "md-outlined-select", "");
+        targetReleaseSelect.id = "new-case-target-release";
+        targetReleaseSelect.setAttribute("label", Labels.t("cases.targetReleaseLabel", "대상 릴리즈 자동 편입 (선택)"));
+        Icons.slot(targetReleaseSelect, "leading-icon", Icons.ROCKET_SOLID);
+        appendSelectOption(targetReleaseSelect, "", Labels.t("cases.targetReleaseNone", "없음 (일반 케이스)"), true);
+        for (JSONValue rv : values(payload, "active_releases")) {
+            JSONObject rel = rv.isObject();
+            if (rel == null) continue;
+            String rid = str(rel, "release_id").trim();
+            if (rid.isEmpty()) continue;
+            String ver = str(rel, "version").trim();
+            String title = str(rel, "title").trim();
+            String label = ver.isEmpty() ? rid : (ver + " · " + (title.isEmpty() ? rid : title));
+            appendSelectOption(targetReleaseSelect, rid, label, false);
+        }
+
+        HTMLElement autoMergeWrap = add(grid, "label", "");
+        autoMergeWrap.className = "case-auto-merge-toggle form-span-full";
+        HTMLInputElement autoMergeCb = (HTMLInputElement) DomGlobal.document.createElement("input");
+        autoMergeCb.type = "checkbox";
+        autoMergeCb.id = "new-case-auto-merge";
+        autoMergeWrap.appendChild(autoMergeCb);
+        HTMLElement autoMergeCopy = add(autoMergeWrap, "span", "");
+        autoMergeCopy.className = "case-auto-merge-copy";
+        add(autoMergeCopy, "strong", Labels.t("cases.autoMergeOnVerifyLabel", "검증 완료 시 PR 자동 Merge"));
+        add(autoMergeCopy, "small", Labels.t("cases.autoMergeOnVerifyHint", "케이스가 검증 완료되고 PR이 준비되면 대상 릴리즈(또는 기본 브랜치)로 자동 Merge합니다."));
+
         HTMLElement goalInput = textField(grid, Labels.t("cases.s193", "목표 요약 (필수)"),
                 Labels.t("cases.s074", "예: 결제 웹훅 지연 원인 조사 및 수정"), Icons.COMPASS_DRAFTING);
         goalInput.id = "new-case-goal";
@@ -232,7 +260,7 @@ final class CaseCreateForm {
             try { cost = Double.parseDouble(fieldValue(costInput).trim()); } catch (Exception ignored) {}
             host.createOpen = false;
             String pickedSess = (createSessTouched[0] || createSessBox.isCreatingNew()) ? createSessBox.currentSession() : "";
-            Host.createCase(cid, goal, details, fieldValue(seatSelect), pickedSess, fieldValue(zoneSelect), fieldValue(extInput), mins, cost,fieldValue(project));
+            Host.createCase(cid, goal, details, fieldValue(seatSelect), pickedSess, fieldValue(zoneSelect), fieldValue(extInput), mins, cost, fieldValue(project), fieldValue(targetReleaseSelect).trim(), autoMergeCb.checked);
         }, true, Icons.PLUS, false).id = "submit-new-case";
 
         root().appendChild(panel);

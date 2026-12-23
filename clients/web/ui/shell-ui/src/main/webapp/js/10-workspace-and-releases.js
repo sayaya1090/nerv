@@ -1353,6 +1353,19 @@
       doneNotice: () => t("shell.done.case_workspace_assigned", "케이스({id})를 워크스페이스({ws})에 할당했습니다.", {id: cid, ws})
     });
   }
+  function updateCaseReleaseOptions(caseId, targetReleaseId, autoMergeOnVerify) {
+    const cid = String(caseId || "").trim();
+    if (!cid) return;
+    const rel = String(targetReleaseId || "").trim();
+    const autoMerge = Boolean(autoMergeOnVerify);
+    return postManagerAction("/api/cases/" + encodeURIComponent(cid) + "/release-options", {
+      target_release_id: rel,
+      auto_merge_on_verify: autoMerge
+    }, {
+      workspaceCreate: Boolean(workspaceID),
+      doneNotice: () => t("shell.done.case_release_options_updated", "케이스({id}) 릴리즈·자동 Merge 옵션을 저장했습니다.", {id: cid})
+    });
+  }
   function archiveRelease(releaseId, archived = true) {
     const rid = String(releaseId || "").trim();
     if (!rid) return;

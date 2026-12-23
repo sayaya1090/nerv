@@ -323,10 +323,12 @@ type Case struct {
 	ID              string                  `json:"case_id"`
 	Goal            string                  `json:"goal"`
 	Details         string                  `json:"details,omitempty"`
-	AssignedSeat    string                  `json:"assigned_seat,omitempty"`
-	AssignedSession string                  `json:"assigned_session,omitempty"`
-	TargetBranch    string                  `json:"target_branch,omitempty"`
-	ExternalRef     string                  `json:"external_ref,omitempty"`
+	AssignedSeat      string                  `json:"assigned_seat,omitempty"`
+	AssignedSession   string                  `json:"assigned_session,omitempty"`
+	TargetBranch      string                  `json:"target_branch,omitempty"`
+	TargetReleaseID   string                  `json:"target_release_id,omitempty"`
+	AutoMergeOnVerify bool                    `json:"auto_merge_on_verify,omitempty"`
+	ExternalRef       string                  `json:"external_ref,omitempty"`
 	ExternalURL     string                  `json:"external_url,omitempty"`
 	ExternalPRRefs  []string                `json:"external_pr_refs,omitempty"`
 	ExternalPRURLs  map[string]string       `json:"external_pr_urls,omitempty"`

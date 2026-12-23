@@ -1698,12 +1698,14 @@
       }
     }
   }
-  function createCase(caseId, goal, details, assignedSeat, sessionId, caseZone, extRef, maxMinutes, maxCostUsd, projectId) {
+  function createCase(caseId, goal, details, assignedSeat, sessionId, caseZone, extRef, maxMinutes, maxCostUsd, projectId, targetReleaseId, autoMergeOnVerify) {
     const cleanId = String(caseId || "").trim();
     const cleanDetails = String(details || "").trim();
     const cleanSeat = String(assignedSeat || "").trim();
     const cleanSess = String(sessionId || "").trim();
     const cleanExtRef = String(extRef || "").trim();
+    const cleanTargetRel = String(targetReleaseId || "").trim();
+    const autoMerge = Boolean(autoMergeOnVerify);
     const targetZone = String(caseZone || "secure").trim();
     const guideIdemKey = (dockActiveGuideKey && (!dockFilledPath || dockFilledPath === "/cases"))
       ? ("guide:" + dockActiveGuideKey)
@@ -1718,6 +1720,8 @@
       ...(cleanSess ? {session_id: cleanSess} : {}),
       zone: targetZone,
       ...(cleanExtRef ? {external_ref: cleanExtRef} : {}),
+      ...(cleanTargetRel ? {target_release_id: cleanTargetRel} : {}),
+      ...(autoMerge ? {auto_merge_on_verify: true} : {}),
       max_minutes: Number(maxMinutes) || 45,
       max_cost_usd: Number(maxCostUsd) || 2.0,
       auto_investigate: true

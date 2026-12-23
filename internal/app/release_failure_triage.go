@@ -418,14 +418,16 @@ func (s *Service) ExecuteReleaseFailureTriageAction(ctx context.Context, card ca
 			targetZone = zone.Secure
 		}
 		opts := OpenCaseOptions{
-			AutoGenerateID: true,
-			WorkspaceID:    rel.WorkspaceID,
-			Zone:           targetZone,
-			Goal:           goal,
-			Details:        details.String(),
-			ExternalRef:    extRef,
-			MaxMinutes:     60,
-			MaxCostUSD:     5.0,
+			AutoGenerateID:    true,
+			WorkspaceID:       rel.WorkspaceID,
+			Zone:              targetZone,
+			Goal:              goal,
+			Details:           details.String(),
+			ExternalRef:       extRef,
+			TargetReleaseID:   releaseID,
+			AutoMergeOnVerify: true,
+			MaxMinutes:        60,
+			MaxCostUSD:        5.0,
 		}
 		if rel.WorkspaceID != "" && rel.ProjectID != "" && targetZone == zone.Secure {
 			if ws, ok := s.Workspace(rel.WorkspaceID); ok && ws.Projects[rel.ProjectID].ID != "" {

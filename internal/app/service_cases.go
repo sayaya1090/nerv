@@ -26,6 +26,8 @@ type caseOpenedPayload struct {
 	Details            string                       `json:"details,omitempty"`
 	AssignedSeat       string                       `json:"assigned_seat,omitempty"`
 	AssignedSession    string                       `json:"assigned_session,omitempty"`
+	TargetReleaseID    string                       `json:"target_release_id,omitempty"`
+	AutoMergeOnVerify  bool                         `json:"auto_merge_on_verify,omitempty"`
 	ExternalRef        string                       `json:"external_ref,omitempty"`
 	ExternalURL        string                       `json:"external_url,omitempty"`
 	ExternalPRRefs     []string                     `json:"external_pr_refs,omitempty"`
@@ -178,6 +180,11 @@ type caseWorkspaceAssignedPayload struct {
 	AssignedSession string `json:"assigned_session,omitempty"`
 }
 
+type caseReleaseOptionsUpdatedPayload struct {
+	TargetReleaseID   string `json:"target_release_id"`
+	AutoMergeOnVerify bool   `json:"auto_merge_on_verify"`
+}
+
 // OpenCaseOptions configures direct Case creation with optional multi-line Markdown details and explicit Seat/Session binding.
 type OpenCaseOptions struct {
 	ProjectID          string
@@ -190,6 +197,8 @@ type OpenCaseOptions struct {
 	Details            string
 	AssignedSeat       string
 	AssignedSession    string
+	TargetReleaseID    string
+	AutoMergeOnVerify  bool
 	ExternalRef        string
 	Zone               zone.Zone
 	MaxMinutes         int
@@ -278,8 +287,19 @@ func (s *Service) OpenCaseWithOptions(ctx context.Context, opts OpenCaseOptions)
 		cleanDetails = strings.TrimSpace(db.String())
 	}
 	cleanGoal := DeriveCaseGoalFromDetails(opts.Goal, cleanDetails)
+	targetRelID := strings.TrimSpace(opts.TargetReleaseID)
+	if targetRelID != "" {
+		if err := s.validateTargetReleaseForCase(ctx, targetRelID, strings.TrimSpace(opts.WorkspaceID)); err != nil {
+			return nil, err
+		}
+	}
 	s.proposalMu.Lock()
-	defer s.proposalMu.Unlock()
+	proposalUnlocked := false
+	defer func() {
+		if !proposalUnlocked {
+			s.proposalMu.Unlock()
+		}
+	}()
 
 	id := strings.TrimSpace(opts.ID)
 	if id == "" && opts.AutoGenerateID {
@@ -311,6 +331,8 @@ func (s *Service) OpenCaseWithOptions(ctx context.Context, opts OpenCaseOptions)
 		}
 	}
 	c.Details = cleanDetails
+	c.TargetReleaseID = targetRelID
+	c.AutoMergeOnVerify = opts.AutoMergeOnVerify
 	c.ExternalRef = strings.TrimSpace(opts.ExternalRef)
 	if opts.VerificationTarget != nil {
 		vt := *opts.VerificationTarget
@@ -380,6 +402,8 @@ func (s *Service) OpenCaseWithOptions(ctx context.Context, opts OpenCaseOptions)
 		Details:            c.Details,
 		AssignedSeat:       c.AssignedSeat,
 		AssignedSession:    c.AssignedSession,
+		TargetReleaseID:    c.TargetReleaseID,
+		AutoMergeOnVerify:  c.AutoMergeOnVerify,
 		ExternalRef:        c.ExternalRef,
 		Zone:               z,
 		MaxMinutes:         opts.MaxMinutes,
@@ -406,7 +430,129 @@ func (s *Service) OpenCaseWithOptions(ctx context.Context, opts OpenCaseOptions)
 	if initSteps := ExtractAgentTodoSteps(c.Details); len(initSteps) > 0 {
 		_, _ = s.SaveCaseSteps(c.ID, c.Zone, initSteps)
 	}
+	s.proposalMu.Unlock()
+	proposalUnlocked = true
+	if c.TargetReleaseID != "" {
+		_ = s.ensureCaseIncludedInRelease(ctx, c.TargetReleaseID, c.ID)
+	}
 	return c, nil
+}
+
+func (s *Service) validateTargetReleaseForCase(ctx context.Context, releaseID, workspaceID string) error {
+	releaseID = strings.TrimSpace(releaseID)
+	if releaseID == "" {
+		return nil
+	}
+	rels, err := s.ListReleases(ctx, zone.Secure)
+	if err != nil {
+		return err
+	}
+	rel, ok := rels[releaseID]
+	if !ok {
+		return fmt.Errorf("target release %q not found", releaseID)
+	}
+	if !rel.State.CanUpdateMilestones() {
+		return fmt.Errorf("%w: target release %s is already %s", ErrReleaseFinalized, releaseID, rel.State)
+	}
+	wsID := strings.TrimSpace(workspaceID)
+	relWS := strings.TrimSpace(rel.WorkspaceID)
+	if wsID != "" && relWS != "" && relWS != wsID {
+		return fmt.Errorf("target release %q belongs to workspace %q, not %q", releaseID, relWS, wsID)
+	}
+	return nil
+}
+
+func (s *Service) ensureCaseIncludedInRelease(ctx context.Context, releaseID, caseID string) error {
+	releaseID = strings.TrimSpace(releaseID)
+	caseID = strings.TrimSpace(caseID)
+	if releaseID == "" || caseID == "" {
+		return nil
+	}
+	rels, err := s.ListReleases(ctx, zone.Secure)
+	if err != nil {
+		return err
+	}
+	rel, ok := rels[releaseID]
+	if !ok || !rel.State.CanUpdateMilestones() {
+		return nil
+	}
+	if slices.Contains(rel.IncludedCases, caseID) {
+		return nil
+	}
+	updated := append(slices.Clone(rel.IncludedCases), caseID)
+	_, err = s.UpdateReleasePlan(ctx, releaseID, ReleasePlanPatch{
+		IncludedCases: updated,
+		HasCases:      true,
+	})
+	return err
+}
+
+// UpdateCaseReleaseOptions updates a Case's target_release_id and auto_merge_on_verify options.
+// When target_release_id points to an unfinalized release, the case is automatically added to that release's included_cases.
+func (s *Service) UpdateCaseReleaseOptions(ctx context.Context, caseID, targetReleaseID string, autoMergeOnVerify bool) (*caseflow.Case, error) {
+	caseID = strings.TrimSpace(caseID)
+	targetReleaseID = strings.TrimSpace(targetReleaseID)
+	if caseID == "" {
+		return nil, errors.New("case_id is required")
+	}
+
+	var updatedCase *caseflow.Case
+	err := func() error {
+		s.proposalMu.Lock()
+		defer s.proposalMu.Unlock()
+
+		for attempt := 0; attempt < 5; attempt++ {
+			c, evs, err := s.LoadCaseWithEvents(ctx, caseID)
+			if err != nil {
+				return err
+			}
+			if targetReleaseID != "" {
+				if err := s.validateTargetReleaseForCase(ctx, targetReleaseID, c.WorkspaceID); err != nil {
+					return err
+				}
+			}
+			if c.TargetReleaseID == targetReleaseID && c.AutoMergeOnVerify == autoMergeOnVerify {
+				updatedCase = c
+				return nil
+			}
+			payload, err := json.Marshal(caseReleaseOptionsUpdatedPayload{
+				TargetReleaseID:   targetReleaseID,
+				AutoMergeOnVerify: autoMergeOnVerify,
+			})
+			if err != nil {
+				return err
+			}
+			var lastSeq int64
+			if len(evs) > 0 {
+				lastSeq = evs[len(evs)-1].Seq
+			}
+			err = s.appendCaseIfSeq(ctx, caseID, lastSeq, ledger.Event{
+				Type:   ledger.CaseReleaseOptionsUpdated,
+				CaseID: caseID,
+				Zone:   c.Zone,
+				Actor:  ledger.Actor{Kind: "manager", ID: "local"},
+				Data:   payload,
+			})
+			if errors.Is(err, port.ErrLedgerSeqConflict) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			c.TargetReleaseID = targetReleaseID
+			c.AutoMergeOnVerify = autoMergeOnVerify
+			updatedCase = c
+			return nil
+		}
+		return fmt.Errorf("conflict updating release options on case %q", caseID)
+	}()
+	if err != nil {
+		return nil, err
+	}
+	if updatedCase != nil && updatedCase.TargetReleaseID != "" {
+		_ = s.ensureCaseIncludedInRelease(ctx, updatedCase.TargetReleaseID, updatedCase.ID)
+	}
+	return updatedCase, nil
 }
 
 // AssignCaseWorkspace binds an unassigned (workspace_id == "") case to a registered workspace.
@@ -635,6 +781,8 @@ func (s *Service) LoadCaseWithEvents(ctx context.Context, caseID string) (*casef
 			c.Details = p.Details
 			c.AssignedSeat = p.AssignedSeat
 			c.AssignedSession = p.AssignedSession
+			c.TargetReleaseID = strings.TrimSpace(p.TargetReleaseID)
+			c.AutoMergeOnVerify = p.AutoMergeOnVerify
 			c.ExternalRef = p.ExternalRef
 			c.ExternalURL = p.ExternalURL
 			c.ExternalPRRefs = slices.Clone(p.ExternalPRRefs)
@@ -855,6 +1003,16 @@ func (s *Service) LoadCaseWithEvents(ctx context.Context, caseID string) (*casef
 			if sess := strings.TrimSpace(p.AssignedSession); sess != "" {
 				c.AssignedSession = sess
 			}
+		case ledger.CaseReleaseOptionsUpdated:
+			if c == nil {
+				continue
+			}
+			var p caseReleaseOptionsUpdatedPayload
+			if err := json.Unmarshal(ev.Data, &p); err != nil {
+				return nil, nil, err
+			}
+			c.TargetReleaseID = strings.TrimSpace(p.TargetReleaseID)
+			c.AutoMergeOnVerify = p.AutoMergeOnVerify
 		}
 	}
 	if c == nil {
