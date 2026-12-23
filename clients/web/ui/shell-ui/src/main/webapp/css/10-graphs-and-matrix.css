@@ -65,8 +65,42 @@ details.form-panel[open] {
 }
 .flow-edge { fill: none; stroke: var(--md-sys-color-outline); stroke-width: 1.75; transition: opacity 140ms ease, stroke-width 140ms ease; }
 .flow-edge.active { stroke: var(--md-sys-color-primary); stroke-width: 2.25; }
+.flow-edge.is-live-flow {
+  stroke: var(--md-sys-color-primary);
+  stroke-width: 2.25;
+  stroke-dasharray: 8 6;
+  animation: nerv-edge-flow 1.15s linear infinite;
+}
 .flow-edge.warn { stroke: var(--md-sys-color-tertiary); stroke-width: 2; }
 .flow-edge.dashed { stroke: var(--md-sys-color-tertiary); stroke-dasharray: 5 4; stroke-width: 1.75; }
+@keyframes nerv-edge-flow {
+  from { stroke-dashoffset: 28; }
+  to { stroke-dashoffset: 0; }
+}
+@keyframes nerv-node-breathe {
+  0%, 100% {
+    filter: drop-shadow(0 0 0 color-mix(in srgb, var(--md-sys-color-primary) 0%, transparent));
+    stroke-width: 1.5;
+  }
+  50% {
+    filter: drop-shadow(0 0 8px color-mix(in srgb, var(--md-sys-color-primary) 42%, transparent));
+    stroke-width: 2.2;
+  }
+}
+.flow-node.is-live-node .flow-node-box {
+  stroke: var(--md-sys-color-primary);
+  animation: nerv-node-breathe 2.4s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .flow-edge.is-live-flow {
+    animation: none;
+    stroke-dasharray: none;
+  }
+  .flow-node.is-live-node .flow-node-box {
+    animation: none;
+    filter: none;
+  }
+}
 .flow-arrow { fill: var(--md-sys-color-outline); }
 .flow-arrow.active { fill: var(--md-sys-color-primary); }
 .flow-arrow.warn, .flow-arrow.dashed { fill: var(--md-sys-color-tertiary); }
