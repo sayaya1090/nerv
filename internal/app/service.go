@@ -126,8 +126,9 @@ type Service struct {
 	endpoints             []zone.EndpointProfile
 	scheduler             *Scheduler
 	runnerAllow           map[string]bool
-	persistedTier         string
-	endpointAuthAvailable func(zone.EndpointProfile) bool
+	persistedTier             string
+	endpointAuthAvailable     func(zone.EndpointProfile) bool
+	autoMergeConflictResolver func(ctx context.Context, releaseID string, pr delivery.ReleasePRStatus) ConflictResolvingPR
 }
 
 var (

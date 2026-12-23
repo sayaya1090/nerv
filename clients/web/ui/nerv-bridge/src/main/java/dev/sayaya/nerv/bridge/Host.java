@@ -64,10 +64,11 @@ public final class Host {
     public static native void exportRetro(String caseId, String label);
     public static native void publishCaseReport(String caseId, String provider, String target);
     public static native void publishReleaseDoc(String releaseId, String provider, String target);
-    public static native void createCase(String caseId, String goal, String details, String assignedSeat, String sessionId, String zone, String extRef, int maxMinutes, double maxCostUsd, String projectId);
+    public static native void createCase(String caseId, String goal, String details, String assignedSeat, String sessionId, String zone, String extRef, int maxMinutes, double maxCostUsd, String projectId, String targetReleaseId, boolean autoMergeOnVerify);
     public static native void archiveCase(String caseId, boolean archived);
     public static native void extendCaseBudget(String caseId, int addMinutes);
     public static native void assignCaseWorkspace(String caseId, String workspaceId);
+    public static native void updateCaseReleaseOptions(String caseId, String targetReleaseId, boolean autoMergeOnVerify);
     public static native void requestProtectedPaths(String caseId, String reason);
     public static native void archiveCompletedCases();
     public static native void solveCase(String caseId, String seatId, String sessionId, String targetBranch, String prompt, boolean resetFresh, JsonCallback onResult);

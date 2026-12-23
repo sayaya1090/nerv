@@ -60,8 +60,9 @@ type AutonomousSolveResult struct {
 	Mode               string             `json:"mode"` // "execute" | "consult"
 	Output             string             `json:"output"`
 	MergeCommitSHA     string             `json:"merge_commit_sha,omitempty"`
-	PullRequestURL     string             `json:"pull_request_url,omitempty"`
-	IssueSyncError     string             `json:"issue_sync_error,omitempty"`
+	PullRequestURL     string               `json:"pull_request_url,omitempty"`
+	AutoMergeResult    *CaseAutoMergeResult `json:"auto_merge_result,omitempty"`
+	IssueSyncError     string               `json:"issue_sync_error,omitempty"`
 	ResultingHillState caseflow.HillState `json:"resulting_hill_state"`
 	Steps              []CaseStep         `json:"steps,omitempty"`
 }

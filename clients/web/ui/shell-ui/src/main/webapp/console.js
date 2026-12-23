@@ -2528,12 +2528,14 @@
       }
     }
   }
-  function createCase(caseId, goal, details, assignedSeat, sessionId, caseZone, extRef, maxMinutes, maxCostUsd, projectId) {
+  function createCase(caseId, goal, details, assignedSeat, sessionId, caseZone, extRef, maxMinutes, maxCostUsd, projectId, targetReleaseId, autoMergeOnVerify) {
     const cleanId = String(caseId || "").trim();
     const cleanDetails = String(details || "").trim();
     const cleanSeat = String(assignedSeat || "").trim();
     const cleanSess = String(sessionId || "").trim();
     const cleanExtRef = String(extRef || "").trim();
+    const cleanTargetRel = String(targetReleaseId || "").trim();
+    const autoMerge = Boolean(autoMergeOnVerify);
     const targetZone = String(caseZone || "secure").trim();
     const guideIdemKey = (dockActiveGuideKey && (!dockFilledPath || dockFilledPath === "/cases"))
       ? ("guide:" + dockActiveGuideKey)
@@ -2548,6 +2550,8 @@
       ...(cleanSess ? {session_id: cleanSess} : {}),
       zone: targetZone,
       ...(cleanExtRef ? {external_ref: cleanExtRef} : {}),
+      ...(cleanTargetRel ? {target_release_id: cleanTargetRel} : {}),
+      ...(autoMerge ? {auto_merge_on_verify: true} : {}),
       max_minutes: Number(maxMinutes) || 45,
       max_cost_usd: Number(maxCostUsd) || 2.0,
       auto_investigate: true
@@ -4221,6 +4225,19 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     if (!cid || !ws) return;
     return postManagerAction("/api/cases/" + encodeURIComponent(cid) + "/workspace", {workspace_id: ws}, {
       doneNotice: () => t("shell.done.case_workspace_assigned", "케이스({id})를 워크스페이스({ws})에 할당했습니다.", {id: cid, ws})
+    });
+  }
+  function updateCaseReleaseOptions(caseId, targetReleaseId, autoMergeOnVerify) {
+    const cid = String(caseId || "").trim();
+    if (!cid) return;
+    const rel = String(targetReleaseId || "").trim();
+    const autoMerge = Boolean(autoMergeOnVerify);
+    return postManagerAction("/api/cases/" + encodeURIComponent(cid) + "/release-options", {
+      target_release_id: rel,
+      auto_merge_on_verify: autoMerge
+    }, {
+      workspaceCreate: Boolean(workspaceID),
+      doneNotice: () => t("shell.done.case_release_options_updated", "케이스({id}) 릴리즈·자동 Merge 옵션을 저장했습니다.", {id: cid})
     });
   }
   function archiveRelease(releaseId, archived = true) {
@@ -13354,7 +13371,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       workspaceCreate:Boolean(workspaceID)
     }),
     recordTestEvidence:updateReleaseMilestone,
-    createCase, archiveCase, extendCaseBudget, assignCaseWorkspace, archiveCompletedCases, requestProtectedPaths, solveCase, updateCaseSteps, planCaseSteps, investigateCase, submitCasePact, ratifyCasePact, runCase,
+    createCase, archiveCase, extendCaseBudget, assignCaseWorkspace, updateCaseReleaseOptions, archiveCompletedCases, requestProtectedPaths, solveCase, updateCaseSteps, planCaseSteps, investigateCase, submitCasePact, ratifyCasePact, runCase,
     attachCaseDoc, requestDeclassify,
     proposeRelease, planRelease, updateReleasePlan, loadConnectorCI, updateReleaseMilestone, setMilestoneOwner, saveMilestoneChecklist, updateMilestoneMeta, uploadMilestoneAttachment, requestReleaseDeploy, requestMilestoneWaive,
     saveProject, deleteProject, validateProject,

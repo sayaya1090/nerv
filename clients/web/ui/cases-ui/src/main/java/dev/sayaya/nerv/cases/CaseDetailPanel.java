@@ -144,8 +144,8 @@ final class CaseDetailPanel {
 
         String resolvedDetailSess = host.resolveCaseSessionTitle(str(row, "assigned_seat"), str(row, "assigned_session"), str(row, "goal"));
         panelAt(overview, "overview", () -> renderOverviewMetrics(payload, row), resolvedDetailSess,
-                fields(payload, "workspaces", "can_assign_case_workspace"),
-                fields(row, "workspace_id", "project_id", "details", "assigned_seat", "assigned_session",
+                fields(payload, "workspaces", "can_assign_case_workspace", "active_releases"),
+                fields(row, "workspace_id", "project_id", "target_release_id", "auto_merge_on_verify", "aborted", "details", "assigned_seat", "assigned_session",
                 "gates_passed", "gates_total", "appetite", "forecast", "max_retries", "evidence_secured", "pact_id", "gate_tasks", "decisions"));
         List<String> openDecisionIds = new ArrayList<>();
         for (JSONValue item : values(row, "decisions")) {
@@ -396,6 +396,39 @@ final class CaseDetailPanel {
         String caseWsId = str(row, "workspace_id").trim();
         if (!caseWsId.isEmpty()) field(metricsGrid, Labels.t("cases.workspace", "워크스페이스"), caseWsId);
         if (!str(row,"project_id").isEmpty()) field(metricsGrid, Labels.t("menu.projects","프로젝트"), str(row,"project_id"));
+        String targetRelId = str(row, "target_release_id").trim();
+        boolean autoMergeOnVerify = bool(row, "auto_merge_on_verify");
+        if (!targetRelId.isEmpty() || autoMergeOnVerify) {
+            HTMLElement relRow = add(metricsGrid, "div", "");
+            relRow.className = "field";
+            HTMLElement relLbl = add(relRow, "span", "");
+            relLbl.className = "field-label";
+            Icons.inline(relLbl, Icons.ROCKET_SOLID);
+            relLbl.appendChild(DomGlobal.document.createTextNode(Labels.t("cases.targetReleaseBadge", "릴리즈·자동 Merge")));
+            HTMLElement relChips = add(relRow, "div", "");
+            relChips.className = "case-assign-chips";
+            if (!targetRelId.isEmpty()) {
+                HTMLElement relChip = add(relChips, "small", "");
+                relChip.id = "case-target-release-badge";
+                relChip.className = "case-seat-pill clickable-pill";
+                relChip.setAttribute("data-tone", "active");
+                relChip.setAttribute("role", "link");
+                relChip.setAttribute("tabindex", "0");
+                Icons.inline(relChip, Icons.ROCKET_SOLID);
+                add(relChip, "span", targetRelId).className = "pill-text";
+                relChip.title = targetRelId;
+                final String linkedRelId = targetRelId;
+                relChip.addEventListener("click", evt -> Host.go("/releases/" + URL.encodePathSegment(linkedRelId)));
+            }
+            if (autoMergeOnVerify) {
+                HTMLElement amChip = add(relChips, "small", "");
+                amChip.id = "case-auto-merge-badge";
+                amChip.className = "case-seat-pill";
+                amChip.setAttribute("data-tone", "success");
+                Icons.inline(amChip, Icons.CODE_BRANCH);
+                add(amChip, "span", Labels.t("cases.autoMergeEnabledBadge", "검증 후 자동 Merge")).className = "pill-text";
+            }
+        }
         String detailAssignedSeat = str(row, "assigned_seat");
         String detailAssignedSess = str(row, "assigned_session");
         if (!detailAssignedSeat.isEmpty()) {
@@ -435,6 +468,46 @@ final class CaseDetailPanel {
         for (JSONValue item : values(row, "decisions")) {
             JSONObject dec = item.isObject();
             if (dec != null) fieldMarkdown(root(), Labels.t("cases.s021", "결정 요청"), str(dec, "headline"));
+        }
+        if (!bool(row, "aborted") && (Host.canManage() || Host.canOperate())) {
+            HTMLElement roBox = add(root(), "div", "");
+            roBox.id = "case-release-options-box";
+            roBox.className = "case-workspace-assign-box case-release-options-box";
+            HTMLElement roRow = add(roBox, "div", "");
+            roRow.className = "case-workspace-assign-row case-release-options-row";
+            HTMLElement relSelect = add(roRow, "md-outlined-select", "");
+            relSelect.id = "case-target-release-select";
+            relSelect.setAttribute("label", Labels.t("cases.targetReleaseLabel", "대상 릴리즈 자동 편입 (선택)"));
+            appendSelectOption(relSelect, "", Labels.t("cases.targetReleaseNone", "없음 (일반 케이스)"), targetRelId.isEmpty());
+            boolean matchedCurrent = targetRelId.isEmpty();
+            for (JSONValue rv : values(payload, "active_releases")) {
+                JSONObject rel = rv.isObject();
+                if (rel == null) continue;
+                String rid = str(rel, "release_id").trim();
+                if (rid.isEmpty()) continue;
+                String ver = str(rel, "version").trim();
+                String title = str(rel, "title").trim();
+                String label = ver.isEmpty() ? rid : (ver + " · " + (title.isEmpty() ? rid : title));
+                boolean isSel = rid.equals(targetRelId);
+                if (isSel) matchedCurrent = true;
+                appendSelectOption(relSelect, rid, label, isSel);
+            }
+            if (!matchedCurrent && !targetRelId.isEmpty()) {
+                appendSelectOption(relSelect, targetRelId, targetRelId, true);
+            }
+            HTMLElement amWrap = add(roRow, "label", "");
+            amWrap.className = "case-auto-merge-toggle";
+            HTMLInputElement amCb = (HTMLInputElement) DomGlobal.document.createElement("input");
+            amCb.type = "checkbox";
+            amCb.id = "case-auto-merge-checkbox";
+            amCb.checked = autoMergeOnVerify;
+            amWrap.appendChild(amCb);
+            add(amWrap, "span", Labels.t("cases.autoMergeOnVerifyLabel", "검증 완료 시 PR 자동 Merge"));
+            final String targetCaseIdForRel = str(row, "case_id");
+            HTMLElement saveRelBtn = actionWithIcon(roRow, Labels.t("cases.releaseOptionsSave", "옵션 저장"), () -> {
+                Host.updateCaseReleaseOptions(targetCaseIdForRel, fieldValue(relSelect).trim(), amCb.checked);
+            }, false, Icons.CHECK, false);
+            saveRelBtn.id = "case-release-options-save-btn";
         }
         if (caseWsId.isEmpty() && Host.canManage() && bool(payload, "can_assign_case_workspace")) {
             List<JSONValue> wsItems = values(payload, "workspaces");

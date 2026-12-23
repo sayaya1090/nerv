@@ -360,5 +360,12 @@
   "cases.cta.archive": "아카이브",
   "cases.cta.readyTitle": "다음 단계: 수행 탭에서 컴패니언 작업을 시작하거나 이어서 진행하세요.",
   "cases.cta.startRun": "수행 탭 열기",
-  "cases.cardMetaDetails": "세부 지표 보기"
+  "cases.cardMetaDetails": "세부 지표 보기",
+  "cases.targetReleaseLabel": "대상 릴리즈 자동 편입 (선택)",
+  "cases.targetReleaseNone": "없음 (일반 케이스)",
+  "cases.autoMergeOnVerifyLabel": "검증 완료 시 PR 자동 Merge",
+  "cases.autoMergeOnVerifyHint": "케이스가 검증 완료되고 PR이 준비되면 대상 릴리즈(또는 기본 브랜치)로 자동 Merge합니다.",
+  "cases.targetReleaseBadge": "릴리즈·자동 Merge",
+  "cases.autoMergeEnabledBadge": "검증 후 자동 Merge",
+  "cases.releaseOptionsSave": "옵션 저장"
 }

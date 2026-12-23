@@ -640,6 +640,7 @@
   "shell.done.case_unarchived": "케이스({id}) 아카이브를 해제했습니다.",
   "shell.done.case_wiki": "컨플루언스 완료 보고서를 발행했습니다 ({dest}).",
   "shell.done.case_workspace_assigned": "케이스({id})를 워크스페이스({ws})에 할당했습니다.",
+  "shell.done.case_release_options_updated": "케이스({id}) 릴리즈·자동 Merge 옵션을 저장했습니다.",
   "shell.done.cases_archived_bulk": "완료 및 종결된 케이스 {n}건을 아카이브했습니다.",
   "shell.done.custom_directive": "수기 실행 지침을 전달했습니다 ({id}).",
   "shell.done.custom_directive_seat": "수기 실행 지침을 {companion} 에이전트에 전달했습니다 ({id}).",

@@ -74,7 +74,7 @@ public class Cases implements EntryPoint {
         }
 
         if (detail.isEmpty() && (Host.canManage() || bool(payload, "can_create_workspace_case"))) {
-            panel("create", () -> createForm.renderCreateCasePanel(payload, rows.isEmpty()), suggestNextCaseId(payload), fields(payload, "deployment_tier", "seats", "workspace_seats", "workspace_projects", "zone", "can_create_workspace_case"));
+            panel("create", () -> createForm.renderCreateCasePanel(payload, rows.isEmpty()), suggestNextCaseId(payload), fields(payload, "deployment_tier", "seats", "workspace_seats", "workspace_projects", "active_releases", "zone", "can_create_workspace_case"));
         }
         if (detail.isEmpty() && (Host.canManage() || bool(payload, "can_sync_workspace_issues") || !values(payload, "issues").isEmpty())) {
             JSONArray targets = new JSONArray();

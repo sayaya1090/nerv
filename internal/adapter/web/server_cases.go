@@ -600,6 +600,32 @@ func (s *Server) serveCases(w http.ResponseWriter, r *http.Request, wsScope *wor
 	if syncingScoped == nil {
 		syncingScoped = []string{}
 	}
+	activeReleases := make([]map[string]any, 0)
+	if z == zone.Secure {
+		if rels, rErr := s.svc.ListReleases(r.Context(), zone.Secure); rErr == nil {
+			relIDs := make([]string, 0, len(rels))
+			for rid := range rels {
+				relIDs = append(relIDs, rid)
+			}
+			slices.Sort(relIDs)
+			for _, rid := range relIDs {
+				rel := rels[rid]
+				if !rel.State.CanUpdateMilestones() {
+					continue
+				}
+				if wsScope != nil && rel.WorkspaceID != "" && rel.WorkspaceID != wsScope.ID {
+					continue
+				}
+				activeReleases = append(activeReleases, map[string]any{
+					"release_id":   rel.ReleaseID,
+					"version":      rel.Version,
+					"title":        rel.Title,
+					"state":        rel.State,
+					"workspace_id": rel.WorkspaceID,
+				})
+			}
+		}
+	}
 	resp := map[string]any{
 		"zone":                      z,
 		"deployment_tier":           s.svc.DeploymentTier(),
@@ -607,6 +633,7 @@ func (s *Server) serveCases(w http.ResponseWriter, r *http.Request, wsScope *wor
 		"execution_enabled":         z == zone.Secure && s.svc.HasExecutionEngine(),
 		"cases":                     cases,
 		"issues":                    issList,
+		"active_releases":           activeReleases,
 		"squad_matrix":              matrix,
 		"seats":                     seatList,
 		"seat_sessions":             seatSessions,
@@ -684,6 +711,55 @@ func (s *Server) handleAssignCaseWorkspace(w http.ResponseWriter, r *http.Reques
 	writeNoStoreJSON(w, http.StatusOK, map[string]any{
 		"case":         c,
 		"workspace_id": c.WorkspaceID,
+	})
+}
+
+func (s *Server) handleUpdateCaseReleaseOptions(w http.ResponseWriter, r *http.Request) {
+	caseID := strings.TrimSpace(r.PathValue("caseID"))
+	if caseID == "" {
+		writeJSONError(w, http.StatusBadRequest, "missing caseID")
+		return
+	}
+	wsID := strings.TrimSpace(r.Header.Get("X-Nerv-Workspace"))
+	if wsID != "" {
+		if _, ok := s.authorizeZoneParam(w, r); !ok {
+			return
+		}
+		if cur, err := s.svc.LoadCase(r.Context(), caseID); err != nil {
+			writeJSONError(w, http.StatusNotFound, err.Error())
+			return
+		} else if cur.WorkspaceID != wsID {
+			writeJSONError(w, http.StatusForbidden, "case outside workspace")
+			return
+		}
+	} else if s.authenticate(r) != privSecureManager {
+		writeJSONError(w, http.StatusForbidden, "updating case release options requires manager session")
+		return
+	}
+	var req struct {
+		TargetReleaseID   string `json:"target_release_id"`
+		AutoMergeOnVerify bool   `json:"auto_merge_on_verify"`
+	}
+	if !decodeRequiredJSONBody(w, r, &req) {
+		return
+	}
+	c, err := s.svc.UpdateCaseReleaseOptions(r.Context(), caseID, req.TargetReleaseID, req.AutoMergeOnVerify)
+	if err != nil {
+		if strings.Contains(err.Error(), "not found") {
+			writeJSONError(w, http.StatusNotFound, err.Error())
+			return
+		}
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.broadcastSSE(zone.Secure)
+	if c.Zone == zone.Open {
+		s.broadcastSSE(zone.Open)
+	}
+	writeNoStoreJSON(w, http.StatusOK, map[string]any{
+		"case":                 c,
+		"target_release_id":    c.TargetReleaseID,
+		"auto_merge_on_verify": c.AutoMergeOnVerify,
 	})
 }
 
@@ -819,8 +895,10 @@ func (s *Server) handleCreateCase(w http.ResponseWriter, r *http.Request) {
 		SessionID       string    `json:"session_id,omitempty"`
 		AssignedSession string    `json:"assigned_session,omitempty"`
 		Zone            zone.Zone `json:"zone"`
-		ExternalRef     string    `json:"external_ref,omitempty"`
-		MaxMinutes      int       `json:"max_minutes,omitempty"`
+		ExternalRef       string    `json:"external_ref,omitempty"`
+		TargetReleaseID   string    `json:"target_release_id,omitempty"`
+		AutoMergeOnVerify bool      `json:"auto_merge_on_verify,omitempty"`
+		MaxMinutes        int       `json:"max_minutes,omitempty"`
 		MaxCostUSD      float64   `json:"max_cost_usd,omitempty"`
 		AutoInvestigate bool      `json:"auto_investigate,omitempty"`
 	}
@@ -887,8 +965,10 @@ func (s *Server) handleCreateCase(w http.ResponseWriter, r *http.Request) {
 		Goal:            strings.TrimSpace(req.Goal),
 		Details:         req.Details,
 		AssignedSeat:    strings.TrimSpace(req.AssignedSeat),
-		AssignedSession: reqSess,
-		ExternalRef:     strings.TrimSpace(req.ExternalRef),
+		AssignedSession:   reqSess,
+		TargetReleaseID:   strings.TrimSpace(req.TargetReleaseID),
+		AutoMergeOnVerify: req.AutoMergeOnVerify,
+		ExternalRef:       strings.TrimSpace(req.ExternalRef),
 		Zone:            z,
 		MaxMinutes:      maxMin,
 		MaxCostUSD:      maxCost,

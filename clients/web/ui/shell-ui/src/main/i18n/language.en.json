@@ -640,6 +640,7 @@
   "shell.done.case_unarchived": "Restored archived case ({id}).",
   "shell.done.case_wiki": "Published Confluence completion report ({dest}).",
   "shell.done.case_workspace_assigned": "Assigned case ({id}) to workspace ({ws}).",
+  "shell.done.case_release_options_updated": "Saved release and auto-merge options for case ({id}).",
   "shell.done.cases_archived_bulk": "Archived {n} completed/closed case(s).",
   "shell.done.custom_directive": "Sent custom directive ({id}).",
   "shell.done.custom_directive_seat": "Sent custom directive to {companion} ({id}).",
