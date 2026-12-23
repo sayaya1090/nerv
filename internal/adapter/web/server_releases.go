@@ -673,6 +673,8 @@ func (s *Server) handlePlanRelease(w http.ResponseWriter, r *http.Request) {
 		DeployDecisionID  string                            `json:"deploy_decision_id,omitempty"`
 		TestPlanReview    *delivery.TestPlanReview          `json:"test_plan_review,omitempty"`
 		TestSchedule      []delivery.TestMilestone          `json:"test_schedule,omitempty"`
+		AutoMergePRs      *bool                             `json:"auto_merge_prs,omitempty"`
+		MergeMethod       string                            `json:"merge_method,omitempty"`
 	}
 	if !decodeRequiredJSONBody(w, r, &req) {
 		return
@@ -839,6 +841,22 @@ func (s *Server) handlePlanRelease(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, status, err.Error())
 		return
 	}
+	autoMergeEnabled := req.AutoMergePRs == nil || *req.AutoMergePRs
+	var autoMergeRes *app.AutoMergeReleasePRsResult
+	if autoMergeEnabled && len(rel.IncludedCases) > 0 {
+		am := s.svc.AutoMergeReleasePRs(r.Context(), rel.ReleaseID, req.MergeMethod, "operator")
+		if am.Attempted {
+			autoMergeRes = &am
+			if am.CandidateSHA != "" {
+				rel.Deployment.CandidateSHA = am.CandidateSHA
+			}
+			if rels, lErr := s.svc.ListReleases(r.Context(), rel.Zone); lErr == nil {
+				if fresh, ok := rels[rel.ReleaseID]; ok {
+					rel = fresh
+				}
+			}
+		}
+	}
 	s.broadcastSSE(zone.Secure)
 	if relZone == zone.Open {
 		s.broadcastSSE(zone.Open)
@@ -851,12 +869,16 @@ func (s *Server) handlePlanRelease(w http.ResponseWriter, r *http.Request) {
 			s.watchReleaseTests(rel.ReleaseID)
 		}
 	}
-	writeNoStoreJSON(w, http.StatusCreated, map[string]any{
+	resp := map[string]any{
 		"test_dispatch_error": dispatchError,
 		"planned":             true,
 		"release":             rel,
 		"artifact_uri":        artURI,
-	})
+	}
+	if autoMergeRes != nil {
+		resp["auto_merge_result"] = autoMergeRes
+	}
+	writeNoStoreJSON(w, http.StatusCreated, resp)
 }
 
 func (s *Server) handleUpdateReleasePlan(w http.ResponseWriter, r *http.Request) {

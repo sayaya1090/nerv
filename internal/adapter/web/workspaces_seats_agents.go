@@ -16,11 +16,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/adapter/delegate"
 	"github.com/sayaya1090/nerv/internal/app"
 	"github.com/sayaya1090/nerv/internal/core/archetype"
-	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/dossier"
-	"github.com/sayaya1090/nerv/internal/core/ledger"
-	"github.com/sayaya1090/nerv/internal/core/pact"
-	"github.com/sayaya1090/nerv/internal/core/telemetry"
 	"github.com/sayaya1090/nerv/internal/core/workspace"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 )
@@ -608,144 +604,7 @@ func (s *Server) handleWorkspaceAgents(w http.ResponseWriter, r *http.Request, w
 	if !ok {
 		return
 	}
-	z := wc.zone
-	allSeats, err := s.svc.ListSeats(r.Context(), z)
-	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "cannot read workspace seats")
-		return
-	}
-	allowedSeats := make(map[string]bool, len(ws.Seats))
-	allowedDelegates := make(map[string]bool)
-	for id, st := range allSeats {
-		if z == zone.Open && st.Zone != zone.Open {
-			continue
-		}
-		if slices.Contains(ws.Seats, id) {
-			allowedSeats[id] = true
-			if d := strings.TrimSpace(st.Delegate); d != "" {
-				allowedDelegates[string(st.Zone)+":"+d] = true
-			}
-		}
-	}
-
-	caseIDs, _ := s.store.ListCases(r.Context())
-	openCaseIDs := make(map[string]bool)
-	wsCaseIDs := make(map[string]bool)
-	loadedCases := make([]*caseflow.Case, 0, len(caseIDs))
-	loadedForMatrix := make([]loadedCaseForMatrix, 0, len(caseIDs))
-	for _, cid := range caseIDs {
-		c, evs, lErr := s.svc.LoadCaseWithEvents(r.Context(), cid)
-		if lErr != nil || c == nil || c.WorkspaceID != ws.ID {
-			continue
-		}
-		if c.Zone == zone.Open {
-			openCaseIDs[c.ID] = true
-		}
-		if c.IsDismissedProposal() {
-			continue
-		}
-		if z == zone.Open && c.Zone != zone.Open {
-			continue
-		}
-		wsCaseIDs[c.ID] = true
-		loadedCases = append(loadedCases, c)
-		var rawPact *pact.Pact
-		byTaskGate := make(map[string]matrixGateStatus)
-		for _, ev := range evs {
-			switch ev.Type {
-			case ledger.PactDrafted, ledger.PactRevised:
-				var pw struct {
-					Pact *pact.Pact `json:"pact"`
-				}
-				if json.Unmarshal(ev.Data, &pw) == nil && pw.Pact != nil && len(pw.Pact.Tasks) > 0 {
-					rawPact = pw.Pact
-				}
-			case ledger.GateEvaluated:
-				var gp struct {
-					Scope            string `json:"scope"`
-					TaskID           string `json:"task_id"`
-					Passed           bool   `json:"passed"`
-					VerifierDelegate string `json:"verifier_delegate"`
-				}
-				if json.Unmarshal(ev.Data, &gp) == nil && gp.Scope == "task" && gp.TaskID != "" {
-					byTaskGate[gp.TaskID] = matrixGateStatus{Passed: gp.Passed, Verifier: gp.VerifierDelegate}
-				}
-			}
-		}
-		if !s.svc.GetCaseArchive(c.ID, z, c.Zone).Archived {
-			loadedForMatrix = append(loadedForMatrix, loadedCaseForMatrix{Case: c, RawPact: rawPact, ByGate: byTaskGate})
-		}
-	}
-
-	allFleet, err := s.svc.ListDelegateStatusesWithOpenCases(r.Context(), z, openCaseIDs)
-	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	filteredFleet := make([]telemetry.DelegateStatus, 0, len(allFleet))
-	for _, ag := range allFleet {
-		if !allowedDelegates[string(ag.Zone)+":"+ag.Delegate] {
-			continue
-		}
-		if (ag.ActiveCaseID != "" && !wsCaseIDs[ag.ActiveCaseID]) || (ag.ActiveSeatID != "" && !allowedSeats[ag.ActiveSeatID]) {
-			ag.ActiveCaseID = ""
-			ag.ActiveTaskID = ""
-			ag.ActiveSeatID = ""
-		}
-		filteredFleet = append(filteredFleet, ag)
-	}
-
-	prefSess := userDockSessionID(r, ws.ID)
-	allActiveRuns := s.svc.ListActiveRunsWithOpenCases(z, openCaseIDs)
-	visibleRuns := make([]app.ActiveRunInfo, 0, len(allActiveRuns))
-	for _, run := range allActiveRuns {
-		if run.SeatID != "" && !allowedSeats[run.SeatID] {
-			continue
-		}
-		if run.CaseID != "" {
-			if !wsCaseIDs[run.CaseID] {
-				continue
-			}
-		} else if !workspaceRunVisible(ws.ID, prefSess, run.WorkspaceID, run.SessionID, run.SeatID, "") {
-			continue
-		}
-		visibleRuns = append(visibleRuns, run)
-	}
-
-	matrix := s.buildSquadMatrixFromLoadedWithFleet(r.Context(), z, loadedForMatrix, filteredFleet, visibleRuns, &ws)
-	caseBudgets := map[string]map[string]float64{}
-	for _, c := range loadedCases {
-		caseBudgets[c.ID] = map[string]float64{"limit": c.Appetite.MaxCostUSD, "spent": c.Appetite.SpentCostUSD}
-	}
-	wsSeatSummaries := make([]routineSeatSummary, 0, len(allowedSeats))
-	for id, st := range allSeats {
-		if !allowedSeats[id] {
-			continue
-		}
-		wsSeatSummaries = append(wsSeatSummaries, routineSeatSummary{
-			SeatID:      st.SeatID,
-			Zone:        st.Zone,
-			ArchetypeID: string(st.ArchetypeID),
-			Delegate:    st.Delegate,
-		})
-	}
-	slices.SortFunc(wsSeatSummaries, func(a, b routineSeatSummary) int {
-		return strings.Compare(a.SeatID, b.SeatID)
-	})
-	writeNoStoreJSON(w, http.StatusOK, map[string]any{
-		"zone":                         z,
-		"workspace_id":                 ws.ID,
-		"workspace_role":               wc.current.Role,
-		"node_admin":                   wc.nodeAdmin,
-		"can_operate_workspace_agents": wc.canOperate() && wc.isSecure(),
-		"agents":                       filteredFleet,
-		"seats":                        wsSeatSummaries,
-		"case_budgets":                 caseBudgets,
-		"active_runs":                  visibleRuns,
-		"recent_outputs":               s.svc.LatestDelegateOutputsForCases(loadedCases, z, visibleRuns),
-		"squad_matrix":                 matrix,
-		"scheduler":                    s.svc.SchedulerStatusForWorkspace(z, ws.ID),
-	})
+	s.serveScopedAgents(w, r, wc.zone, &ws, &wc)
 }
 
 func (s *Server) handleWorkspaceTelemetryUsage(w http.ResponseWriter, r *http.Request, wc workspaceRequestContext) {

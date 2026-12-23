@@ -309,6 +309,7 @@
   "releases.copied": "Copied",
   "releases.copyShaTip": "Copy candidate commit SHA: ",
   "releases.copyBranchTip": "Copy target branch/tag: ",
+  "releases.plan.autoMergePRs": "Auto-merge open PRs for included cases (merges conflict-free PRs and updates candidate_sha)",
   "releases.cta.mergeOpenPRs": "Merge {0} open PR(s)",
   "releases.cta.startTests": "Run verification tests",
   "releases.cardMetaDetails": "Deployment details & metadata",

@@ -1315,6 +1315,19 @@
       window.__nervRail?.close?.();
       go("/settings");
     };
+    const nodeAdminBtn = $("open-node-admin");
+    if (nodeAdminBtn) {
+      nodeAdminBtn.addEventListener("click", e => {
+        e?.preventDefault?.();
+        window.__nervRail?.close?.();
+        workspaceID = "";
+        activeWorkspaceName = "";
+        saveWorkspaceID("");
+        syncWorkspaceURL(false, "/settings");
+        evidenceInvalidated?.("*");
+        enter(zone);
+      });
+    }
     const settingsBtn = $("open-settings");
     if (settingsBtn) settingsBtn.addEventListener("click", openSettings);
     const mobSettingsBtn = $("mobile-settings");
@@ -1404,7 +1417,7 @@
     proposeRelease, planRelease, updateReleasePlan, loadConnectorCI, updateReleaseMilestone, setMilestoneOwner, saveMilestoneChecklist, updateMilestoneMeta, uploadMilestoneAttachment, requestReleaseDeploy, requestMilestoneWaive,
     saveProject, deleteProject, validateProject,
     inspectSeatFolder, provisionSeat, saveTeamRoles, saveJudge, diagnoseRoleGaps, diagnoseOrgOptimization, submitOrgProposal, decideOrgProposal, provisionOrgProposal, loadOrgImpact, loadPeers, createPeerInvite, registerPeerInvite, updatePeerPublish, deletePeer, loadClusterUpgrade, updateClusterUpgradeConfig, checkClusterUpgradeFeed, triggerClusterUpgrade, actClusterUpgrade, switchSeat, deleteSeat, loadSeatSessionTranscript, searchSeatSessions, dreamSeat, restartSeat,
-    runSchedulerJob, saveSchedulerRoutine, toggleSchedulerRoutine, deleteSchedulerRoutine, runSchedulerRoutine, saveSettings, runDoctor,
+    runSchedulerJob, apiRequest, saveSchedulerRoutine, toggleSchedulerRoutine, deleteSchedulerRoutine, runSchedulerRoutine, saveSettings, runDoctor,
     steerCase, openCaseSteer, consumeSteerFocusCase,
     triageIssues, proposeIssues, syncWorkspaceIssues, closeIssue, askSeat,
     ask, inspectEvidence, onEvidenceInvalidated, renderMermaid, renderMarkdown

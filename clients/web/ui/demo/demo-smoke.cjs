@@ -395,8 +395,9 @@ async function run() {
     assert.equal(await manager.locator('.milestone-board .lane').count(), 4);
     assert.ok(await manager.locator('.rel-pipe-wrap .rel-pipe-stage').count() >= 1);
 
-    // Runtimes & Background Scheduler:
-    await manager.locator(`#railNav .dest[href="${base}/agents"]`).click();
+    // Runtimes & Background Scheduler (accessed via Companion sub-tabs):
+    await manager.locator(`#railNav .dest[href="${base}/companions"]`).click();
+    await manager.locator('#companion-subtabs [data-companion-tab="agents"]').click();
     await manager.locator('.squad-matrix table.matrix-table').waitFor();
     await manager.locator('.scheduler-panel').waitFor();
     await manager.locator('[data-agent-delegate="codex"] .agent-recent-output').waitFor();
@@ -411,8 +412,8 @@ async function run() {
     await manager.getByText('즉시 동기화 완료', {exact: false}).first().waitFor();
     assert.equal(await manager.locator('.agent-board .lane').count(), 4);
 
-    // Cost & Approval Quality screen:
-    await manager.locator(`#railNav .dest[href="${base}/cost"]`).click();
+    // Cost & Approval Quality screen (accessed via Companion sub-tabs):
+    await manager.locator('#companion-subtabs [data-companion-tab="cost"]').click();
     await manager.locator('.cost-kpi-panel').waitFor();
     await manager.getByText('심사 품질 양호', {exact: true}).first().waitFor();
 
@@ -452,8 +453,9 @@ async function run() {
     assert.equal(ghSaved?.zone, 'secure');
     assert.deepEqual(ghSaved?.required_workflows, ['ci.yml', 'e2e-canary.yml']);
 
-    // Return to /agents to verify live simulator over the fake WebSocket:
-    await manager.locator(`#railNav .dest[href="${base}/agents"]`).click();
+    // Return to /agents via Companion sub-tabs to verify live simulator over the fake WebSocket:
+    await manager.locator(`#railNav .dest[href="${base}/companions"]`).click();
+    await manager.locator('#companion-subtabs [data-companion-tab="agents"]').click();
     assert.equal(await manager.evaluate(() => window.__nerv_stream_status?.getValue().state), 'live');
     const ticked = await manager.evaluate(() => window.__nervDemoTick());
     assert(ticked, 'demo simulator should advance something');

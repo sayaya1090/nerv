@@ -309,6 +309,7 @@
   "releases.copied": "복사됨",
   "releases.copyShaTip": "후보 커밋 SHA 복사: ",
   "releases.copyBranchTip": "대상 브랜치/태그 복사: ",
+  "releases.plan.autoMergePRs": "포함 케이스의 열린 PR 자동 Merge (충돌 없는 PR 병합 후 candidate_sha 자동 갱신)",
   "releases.cta.mergeOpenPRs": "열린 PR 일괄 Merge ({0}건)",
   "releases.cta.startTests": "검증 테스트 실행",
   "releases.cardMetaDetails": "배포 세부 설정 · 메타데이터",

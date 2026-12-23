@@ -46,7 +46,30 @@ type MergeReleasePRsRequest struct {
 	ExpectedHeadSHA  string                     `json:"expected_head_sha,omitempty"`  // optional HEAD SHA guard for single-PR merge
 	ExpectedHeadSHAs map[string]string          `json:"expected_head_shas,omitempty"` // optional map["owner/repo#num" | "#num"] -> expected HEAD SHA
 	ActorID          string                     `json:"-"`
+	SkipTestDispatch bool                       `json:"-"`
 	OnProgress       func(ReleaseProgressEvent) `json:"-"`
+}
+
+// AutoMergeSkippedPR records an open PR that was skipped during automatic merge on release creation
+// (e.g. merge conflict, draft PR, or connector error) so the release still succeeds safely.
+type AutoMergeSkippedPR struct {
+	CaseID string `json:"case_id,omitempty"`
+	Repo   string `json:"repo"`
+	Number int    `json:"number"`
+	URL    string `json:"url,omitempty"`
+	Reason string `json:"reason"` // "conflict" | "draft" | "error"
+	Detail string `json:"detail,omitempty"`
+}
+
+// AutoMergeReleasePRsResult summarizes automatic PR merging performed right after PlanRelease.
+type AutoMergeReleasePRsResult struct {
+	Attempted    bool                 `json:"attempted"`
+	MergedCount  int                  `json:"merged_count"`
+	Merged       []MergedPRItem       `json:"merged,omitempty"`
+	ConflictPRs  []AutoMergeSkippedPR `json:"conflict_prs,omitempty"`
+	SkippedPRs   []AutoMergeSkippedPR `json:"skipped_prs,omitempty"`
+	CandidateSHA string               `json:"candidate_sha,omitempty"`
+	Summary      string               `json:"summary,omitempty"`
 }
 
 // MergedPRItem summarizes the merge outcome of a single Pull Request.
@@ -812,7 +835,7 @@ func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req Mer
 
 	doneSteps++
 	var dispatchErr string
-	checkTests := latestMergeSHA != "" && latestMergeSHA == updatedRel.Deployment.CandidateSHA &&
+	checkTests := !req.SkipTestDispatch && latestMergeSHA != "" && latestMergeSHA == updatedRel.Deployment.CandidateSHA &&
 		(strings.TrimSpace(updatedRel.ProjectID) != "" || len(updatedRel.TargetIDs) > 0)
 	if checkTests {
 		reportProgress(doneSteps, "스테이징 CI 검증 워크플로 트리거 중…")
@@ -863,4 +886,111 @@ func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req Mer
 		TestsChecked:      checkTests,
 		TestDispatchError: dispatchErr,
 	}, firstErr
+}
+
+// AutoMergeReleasePRs best-effort merges all conflict-free open PRs linked to a newly planned Release's
+// included cases without failing the release creation if any individual PR has merge conflicts or is draft.
+// Each clean PR is merged with branch deletion and candidate_sha refresh; conflicted/draft PRs are reported
+// in ConflictPRs / SkippedPRs so the operator can resolve them directly.
+func (s *Service) AutoMergeReleasePRs(ctx context.Context, releaseID, mergeMethod, actorID string) AutoMergeReleasePRsResult {
+	releaseID = strings.TrimSpace(releaseID)
+	if releaseID == "" {
+		return AutoMergeReleasePRsResult{}
+	}
+	method := strings.ToLower(strings.TrimSpace(mergeMethod))
+	if method == "" {
+		method = "squash"
+	}
+	rels, err := s.ListReleases(ctx, zone.Secure)
+	if err != nil {
+		return AutoMergeReleasePRsResult{}
+	}
+	rel, ok := rels[releaseID]
+	if !ok {
+		return AutoMergeReleasePRsResult{}
+	}
+	prRep := s.InspectReleasePRs(ctx, rel)
+	if prRep == nil || len(prRep.PullRequests) == 0 {
+		return AutoMergeReleasePRsResult{}
+	}
+
+	var res AutoMergeReleasePRsResult
+	res.CandidateSHA = strings.TrimSpace(rel.Deployment.CandidateSHA)
+
+	for _, pr := range prRep.PullRequests {
+		if pr.Merged || pr.State != "open" {
+			continue
+		}
+		res.Attempted = true
+		if pr.Error != "" {
+			res.SkippedPRs = append(res.SkippedPRs, AutoMergeSkippedPR{
+				CaseID: pr.CaseID, Repo: pr.Repo, Number: pr.Number, URL: pr.URL,
+				Reason: "error", Detail: pr.Error,
+			})
+			continue
+		}
+		if pr.Draft {
+			res.SkippedPRs = append(res.SkippedPRs, AutoMergeSkippedPR{
+				CaseID: pr.CaseID, Repo: pr.Repo, Number: pr.Number, URL: pr.URL,
+				Reason: "draft", Detail: "Draft PR",
+			})
+			continue
+		}
+		if pr.Mergeable != nil && !*pr.Mergeable {
+			res.ConflictPRs = append(res.ConflictPRs, AutoMergeSkippedPR{
+				CaseID: pr.CaseID, Repo: pr.Repo, Number: pr.Number, URL: pr.URL,
+				Reason: "conflict", Detail: "Merge conflict",
+			})
+			continue
+		}
+
+		mRes, mErr := s.MergeReleasePRs(ctx, releaseID, MergeReleasePRsRequest{
+			Repo:             pr.Repo,
+			PRNumber:         pr.Number,
+			MergeMethod:      method,
+			ActorID:          actorID,
+			SkipTestDispatch: true,
+		})
+		if mErr != nil {
+			reason := "error"
+			lower := strings.ToLower(mErr.Error())
+			if strings.Contains(lower, "conflict") || strings.Contains(lower, "충돌") || strings.Contains(lower, "not mergeable") {
+				reason = "conflict"
+				res.ConflictPRs = append(res.ConflictPRs, AutoMergeSkippedPR{
+					CaseID: pr.CaseID, Repo: pr.Repo, Number: pr.Number, URL: pr.URL,
+					Reason: reason, Detail: mErr.Error(),
+				})
+			} else {
+				res.SkippedPRs = append(res.SkippedPRs, AutoMergeSkippedPR{
+					CaseID: pr.CaseID, Repo: pr.Repo, Number: pr.Number, URL: pr.URL,
+					Reason: reason, Detail: mErr.Error(),
+				})
+			}
+			continue
+		}
+		for _, item := range mRes.Merged {
+			if item.Merged {
+				res.Merged = append(res.Merged, item)
+				res.MergedCount++
+			}
+		}
+		if strings.TrimSpace(mRes.CandidateSHA) != "" {
+			res.CandidateSHA = strings.TrimSpace(mRes.CandidateSHA)
+		}
+	}
+
+	if res.Attempted {
+		parts := make([]string, 0, 3)
+		if res.MergedCount > 0 {
+			parts = append(parts, fmt.Sprintf("PR %d건 자동 Merge 완료", res.MergedCount))
+		}
+		if len(res.ConflictPRs) > 0 {
+			parts = append(parts, fmt.Sprintf("충돌 PR %d건 건너뜀", len(res.ConflictPRs)))
+		}
+		if len(res.SkippedPRs) > 0 {
+			parts = append(parts, fmt.Sprintf("기타 %d건 건너뜀", len(res.SkippedPRs)))
+		}
+		res.Summary = strings.Join(parts, " · ")
+	}
+	return res
 }

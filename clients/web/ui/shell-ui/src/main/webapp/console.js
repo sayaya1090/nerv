@@ -829,14 +829,75 @@
     wrap.append(svg);
     return wrap;
   }
+  const COMPANION_SUBTAB_IDS = new Set(["seats", "agents", "cost"]);
+  let nodeAdmin = false;
+  let activeWorkspaceName = "";
+
+  function syncScopeContextBadge() {
+    const badge = $("scope-context-badge");
+    if (badge) {
+      if (workspaceID) {
+        badge.hidden = false;
+        badge.dataset.scope = "workspace";
+        badge.textContent = t("shell.scope.workspace", "워크스페이스") + " · " + (activeWorkspaceName || workspaceID);
+      } else if (nodeAdmin) {
+        badge.hidden = false;
+        badge.dataset.scope = "node";
+        badge.textContent = t("shell.scope.node", "노드 전역 관리");
+      } else {
+        badge.hidden = true;
+      }
+    }
+    const nodeAdminEl = $("open-node-admin");
+    if (nodeAdminEl) {
+      nodeAdminEl.hidden = !nodeAdmin;
+      nodeAdminEl.fullWidthIndicator = true;
+    }
+  }
+
+  function drawCompanionSubtabs(currentId) {
+    const bar = $("companion-subtabs");
+    if (!bar) return;
+    if (!COMPANION_SUBTAB_IDS.has(currentId)) {
+      bar.hidden = true;
+      bar.replaceChildren();
+      return;
+    }
+    const avail = new Set(menus.map(m => m.id));
+    const tabs = [
+      {id: "seats", path: "/companions", label: t("shell.companionTabs.seats", "컴패니언")},
+      {id: "agents", path: "/agents", label: t("shell.companionTabs.agents", "런타임 · 스케줄러")},
+      {id: "cost", path: "/cost", label: t("shell.companionTabs.cost", "비용 · 품질")}
+    ].filter(tab => tab.id === "seats" || avail.has(tab.id) || tab.id === currentId);
+    bar.hidden = tabs.length <= 1;
+    bar.replaceChildren();
+    for (const tab of tabs) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "companion-subtab" + (tab.id === currentId ? " is-active" : "");
+      btn.dataset.companionTab = tab.id;
+      btn.textContent = tab.label;
+      if (tab.id === currentId) btn.setAttribute("aria-current", "page");
+      btn.addEventListener("click", e => {
+        e.preventDefault();
+        if (tab.id !== currentId || appPath() !== tab.path) go(tab.path);
+      });
+      bar.append(btn);
+    }
+  }
+
   function drawMenu() {
     const railNav = $("railNav"), railBar = $("railBar");
     if (!railNav) return;
     const currentId = menuPath()?.id;
-    const layout = JSON.stringify([lang, zone, currentId, menus.map(m => [m.id, m.path, m.title])]);
+    const railActiveId = (currentId === "agents" || currentId === "cost") ? "seats" : currentId;
+    const railMenus = menus.filter(m => m.id !== "agents" && m.id !== "cost");
+    drawCompanionSubtabs(currentId);
+    syncScopeContextBadge();
+    const layout = JSON.stringify([lang, zone, railActiveId, currentId, workspaceID, nodeAdmin, railMenus.map(m => [m.id, m.path, m.title])]);
     if (layout === menuLayout) {
       const reduced = Boolean(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
-      menus.forEach((menu, idx) => {
+      railMenus.forEach((menu, idx) => {
         const badge = menu.badge > 99 ? "99+" : String(menu.badge || "");
         for (const item of [railNav.children[idx], railBar?.children[idx]]) {
           const prevBadge = item ? String(item.badgeValue || "") : "";
@@ -859,10 +920,18 @@
     railNav.fullWidthIndicator = true;
     const logoutEl = $("logout");
     if (logoutEl) logoutEl.fullWidthIndicator = true;
+    const nodeAdminEl = $("open-node-admin");
+    const isNodeAdminActive = Boolean(nodeAdmin && !workspaceID && currentId === "settings");
+    if (nodeAdminEl) {
+      nodeAdminEl.fullWidthIndicator = true;
+      nodeAdminEl.active = isNodeAdminActive;
+      if (isNodeAdminActive) nodeAdminEl.setAttribute("selected", "");
+      else nodeAdminEl.removeAttribute("selected");
+    }
     const settingsEl = $("open-settings");
     if (settingsEl) {
       settingsEl.fullWidthIndicator = true;
-      const isSettings = currentId === "settings";
+      const isSettings = currentId === "settings" && !isNodeAdminActive;
       settingsEl.active = isSettings;
       if (isSettings) settingsEl.setAttribute("selected", "");
       else settingsEl.removeAttribute("selected");
@@ -874,8 +943,8 @@
       railNav.activeIndex = activeIdx;
       if (railBar) railBar.activeIndex = activeIdx;
     };
-    menus.forEach((menu, idx) => {
-      const isCurrent = menu.id === currentId;
+    railMenus.forEach((menu, idx) => {
+      const isCurrent = menu.id === railActiveId;
       if (isCurrent) activeIdx = idx;
       const fullTitle = t("menu." + menu.id, menu.title);
       const shortTitle = t("menu." + menu.id + ".short", fullTitle);
@@ -1460,8 +1529,11 @@
     zone=data.zone;
     workspaceID=data.workspace?.workspace_id || "";
     workspaceRole=data.workspace?.role || "";
+    nodeAdmin = Boolean(data.node_admin);
+    activeWorkspaceName = data.workspace?.name || "";
     saveWorkspaceID(workspaceID);
     syncWorkspaceURL(true);
+    syncScopeContextBadge();
     const selector = $("active-workspace");
     if (selector) {
       const options = (data.workspaces || []).map(ws => [ws.workspace_id, ws.name]);
@@ -2336,7 +2408,15 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   function planRelease(releaseJson) {
     return postManagerAction("/api/releases", String(releaseJson || "{}"), {
       workspaceCreate:Boolean(workspaceID),
-      doneNotice: res => res.test_dispatch_error || t("shell.done.release_planned", "새 릴리즈 계획을 등록했습니다 ({id}).", {id: res?.release?.release_id || ""})
+      doneNotice: res => {
+        if (res?.test_dispatch_error) return res.test_dispatch_error;
+        const base = t("shell.done.release_planned", "새 릴리즈 계획을 등록했습니다 ({id}).", {id: res?.release?.release_id || ""});
+        const am = res?.auto_merge_result;
+        if (am && am.attempted && am.summary) {
+          return base + " " + am.summary;
+        }
+        return base;
+      }
     });
   }
   const wpUiState = {scope: "", formOpen: false, editingId: "", search: "", expandedCases: new Set()};
@@ -3477,74 +3557,57 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       doneNotice: res => res?.job_status?.last_summary || t("shell.done.scheduler", "스케줄러 작업을 실행했습니다 ({job}).", {job})
     });
   }
-  async function saveSchedulerRoutine(routineJson, isUpdate, routineId, onDone) {
-    if (!manager || zone !== "secure") {
+  async function apiRequest(method, path, bodyJson, onDone, opts = {}) {
+    if (opts.requireSecureManager && (!manager || zone !== "secure")) {
       if (typeof onDone === "function") onDone(JSON.stringify({error: "manager in secure zone required"}));
       return;
     }
     try {
-      const url = isUpdate && routineId
-        ? "/api/scheduler/routines/" + encodeURIComponent(String(routineId).trim())
-        : "/api/scheduler/routines";
-      const res = await request(url, {method: isUpdate ? "PUT" : "POST", body: String(routineJson || "{}")});
-      notice(t("shell.done.routine_saved", "컴패니언 자율 루틴을 저장했습니다."));
-      await refresh();
+      if (opts.pendingNotice) notice(opts.pendingNotice);
+      const reqOpts = {method: String(method || "GET").toUpperCase()};
+      if (bodyJson !== undefined && bodyJson !== null && reqOpts.method !== "GET" && reqOpts.method !== "DELETE") {
+        reqOpts.body = typeof bodyJson === "string" ? bodyJson : JSON.stringify(bodyJson);
+      }
+      const res = await request(String(path || ""), reqOpts);
+      if (typeof opts.doneNotice === "function") {
+        const msg = opts.doneNotice(res);
+        if (msg) notice(msg);
+      } else if (opts.doneNotice) {
+        notice(opts.doneNotice);
+      }
+      if (opts.refresh !== false) await refresh();
       if (typeof onDone === "function") onDone(JSON.stringify(res || {}));
     } catch (err) {
       fail(err);
       if (typeof onDone === "function") onDone(JSON.stringify({error: err?.message || String(err)}));
     }
   }
-  async function toggleSchedulerRoutine(routineId, enabled, onDone) {
-    if (!manager || zone !== "secure") {
-      if (typeof onDone === "function") onDone(JSON.stringify({error: "manager in secure zone required"}));
-      return;
-    }
-    try {
-      const res = await request("/api/scheduler/routines/" + encodeURIComponent(String(routineId || "").trim()), {
-        method: "PUT",
-        body: JSON.stringify({enabled: Boolean(enabled)})
-      });
-      await refresh();
-      if (typeof onDone === "function") onDone(JSON.stringify(res || {}));
-    } catch (err) {
-      fail(err);
-      if (typeof onDone === "function") onDone(JSON.stringify({error: err?.message || String(err)}));
-    }
+  function saveSchedulerRoutine(routineJson, isUpdate, routineId, onDone) {
+    const url = isUpdate && routineId
+      ? "/api/scheduler/routines/" + encodeURIComponent(String(routineId).trim())
+      : "/api/scheduler/routines";
+    return apiRequest(isUpdate ? "PUT" : "POST", url, String(routineJson || "{}"), onDone, {
+      requireSecureManager: true,
+      doneNotice: t("shell.done.routine_saved", "컴패니언 자율 루틴을 저장했습니다.")
+    });
   }
-  async function deleteSchedulerRoutine(routineId, onDone) {
-    if (!manager || zone !== "secure") {
-      if (typeof onDone === "function") onDone(JSON.stringify({error: "manager in secure zone required"}));
-      return;
-    }
-    try {
-      const res = await request("/api/scheduler/routines/" + encodeURIComponent(String(routineId || "").trim()), {method: "DELETE"});
-      notice(t("shell.done.routine_deleted", "컴패니언 자율 루틴을 삭제했습니다."));
-      await refresh();
-      if (typeof onDone === "function") onDone(JSON.stringify(res || {}));
-    } catch (err) {
-      fail(err);
-      if (typeof onDone === "function") onDone(JSON.stringify({error: err?.message || String(err)}));
-    }
+  function toggleSchedulerRoutine(routineId, enabled, onDone) {
+    return apiRequest("PUT", "/api/scheduler/routines/" + encodeURIComponent(String(routineId || "").trim()), {
+      enabled: Boolean(enabled)
+    }, onDone, {requireSecureManager: true});
   }
-  async function runSchedulerRoutine(routineId, onDone) {
-    if (!manager || zone !== "secure") {
-      if (typeof onDone === "function") onDone(JSON.stringify({error: "manager in secure zone required"}));
-      return;
-    }
-    try {
-      notice(t("shell.ops.routine_running", "컴패니언 자율 루틴({id})을 실행하는 중…", {id: routineId}));
-      const res = await request("/api/scheduler/routines/" + encodeURIComponent(String(routineId || "").trim()) + "/run", {
-        method: "POST",
-        body: "{}"
-      });
-      notice(res?.routine?.last_summary || t("shell.done.routine_run", "컴패니언 자율 루틴을 실행했습니다 ({id}).", {id: routineId}));
-      await refresh();
-      if (typeof onDone === "function") onDone(JSON.stringify(res || {}));
-    } catch (err) {
-      fail(err);
-      if (typeof onDone === "function") onDone(JSON.stringify({error: err?.message || String(err)}));
-    }
+  function deleteSchedulerRoutine(routineId, onDone) {
+    return apiRequest("DELETE", "/api/scheduler/routines/" + encodeURIComponent(String(routineId || "").trim()), null, onDone, {
+      requireSecureManager: true,
+      doneNotice: t("shell.done.routine_deleted", "컴패니언 자율 루틴을 삭제했습니다.")
+    });
+  }
+  function runSchedulerRoutine(routineId, onDone) {
+    return apiRequest("POST", "/api/scheduler/routines/" + encodeURIComponent(String(routineId || "").trim()) + "/run", "{}", onDone, {
+      requireSecureManager: true,
+      pendingNotice: t("shell.ops.routine_running", "컴패니언 자율 루틴({id})을 실행하는 중…", {id: routineId}),
+      doneNotice: res => res?.routine?.last_summary || t("shell.done.routine_run", "컴패니언 자율 루틴을 실행했습니다 ({id}).", {id: routineId})
+    });
   }
   function saveSettings(settingsJson) {
     return postManagerAction("/api/settings", String(settingsJson || "{}"), {
@@ -12180,6 +12243,19 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       window.__nervRail?.close?.();
       go("/settings");
     };
+    const nodeAdminBtn = $("open-node-admin");
+    if (nodeAdminBtn) {
+      nodeAdminBtn.addEventListener("click", e => {
+        e?.preventDefault?.();
+        window.__nervRail?.close?.();
+        workspaceID = "";
+        activeWorkspaceName = "";
+        saveWorkspaceID("");
+        syncWorkspaceURL(false, "/settings");
+        evidenceInvalidated?.("*");
+        enter(zone);
+      });
+    }
     const settingsBtn = $("open-settings");
     if (settingsBtn) settingsBtn.addEventListener("click", openSettings);
     const mobSettingsBtn = $("mobile-settings");
@@ -12269,7 +12345,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     proposeRelease, planRelease, updateReleasePlan, loadConnectorCI, updateReleaseMilestone, setMilestoneOwner, saveMilestoneChecklist, updateMilestoneMeta, uploadMilestoneAttachment, requestReleaseDeploy, requestMilestoneWaive,
     saveProject, deleteProject, validateProject,
     inspectSeatFolder, provisionSeat, saveTeamRoles, saveJudge, diagnoseRoleGaps, diagnoseOrgOptimization, submitOrgProposal, decideOrgProposal, provisionOrgProposal, loadOrgImpact, loadPeers, createPeerInvite, registerPeerInvite, updatePeerPublish, deletePeer, loadClusterUpgrade, updateClusterUpgradeConfig, checkClusterUpgradeFeed, triggerClusterUpgrade, actClusterUpgrade, switchSeat, deleteSeat, loadSeatSessionTranscript, searchSeatSessions, dreamSeat, restartSeat,
-    runSchedulerJob, saveSchedulerRoutine, toggleSchedulerRoutine, deleteSchedulerRoutine, runSchedulerRoutine, saveSettings, runDoctor,
+    runSchedulerJob, apiRequest, saveSchedulerRoutine, toggleSchedulerRoutine, deleteSchedulerRoutine, runSchedulerRoutine, saveSettings, runDoctor,
     steerCase, openCaseSteer, consumeSteerFocusCase,
     triageIssues, proposeIssues, syncWorkspaceIssues, closeIssue, askSeat,
     ask, inspectEvidence, onEvidenceInvalidated, renderMermaid, renderMarkdown

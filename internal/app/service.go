@@ -99,13 +99,11 @@ type RuntimeConfigBundle struct {
 // Service coordinates Case lifecycle, Decision Inbox, Declassification Gate, Seat/Artifact Hub,
 // and Downhill Cell execution & topological Integration Cell merges.
 type Service struct {
-	remotePeers           port.RemotePeers
-	remoteResumeFn        func(caseID, seatID, sessionID string)
-	remoteResumeNowFn     func() time.Time
-	pendingRemoteResumes  map[string]pendingRemoteResume
-	remoteResumeInFlight  map[string]bool
-	peerMu                sync.Mutex
-	peerDependencies      map[string]map[string]int
+	peerRuntimeState
+	archiveRegistryState
+	caseRuntimeState
+	securityAndCacheState
+
 	liveQuestions         sync.Map // decision ID -> *liveQuestion
 	issueCacheMu          sync.Mutex
 	issueCache            map[zone.Zone]*zoneIssueCache
@@ -138,42 +136,11 @@ type Service struct {
 	scheduler             *Scheduler
 	runnerAllow           map[string]bool
 	hubPublishMu          sync.Mutex
-	archiveMu             sync.Mutex
 	releaseMu             sync.Mutex
 	proposalMu            sync.Mutex
-	inquiryMu             sync.Mutex
-	inflightInquiries     map[string]int
-	dockTurns             sync.Map // provisioned seat ID -> chan struct{}
-	memSeatInquiries      map[string][]SeatInquiry
-	memCaseSteering       map[string][]CaseSteeringEntry
-	completedSteerRuns    map[string]string
-	activeSteeringLoops   map[string]struct{}
-	memCaseOutputs        map[string][]CaseAgentOutputEntry
-	memCaseSteps          map[string][]CaseStep
-	memCaseArchives       map[string]CaseArchiveMeta
-	memReleaseArchives    map[string]ReleaseArchiveMeta
-	memIssueArchives      map[string]IssueArchiveMeta
-	memFeedbackArchives   map[string]FeedbackArchiveMeta
-	consultLocksMu        sync.Mutex
-	consultLocks          map[string]*sync.Mutex
-	memSecureIssueCases   map[string]string
-	activeRunDiskMu       sync.Mutex
-	activeRunsMu          sync.Mutex
-	activeRuns            map[string]activeRunEntry
-	residentSessions      map[residentSessionKey]int
-	residentDirs          map[residentSessionKey]string
-	residentStates        map[residentSessionKey]string
-	residentRevision      map[zone.Zone]uint64
 	runtimeNotifyMu       sync.Mutex
 	runtimeNotifyHooks    []func(zone.Zone)
 	uiGuideHooks          []func(UIGuideEvent)
-	evidenceMu            sync.Mutex
-	memEvidenceTokens     map[string]storedEvidenceToken
-	memWebhookNonces      map[string]webhookReplayEntry
-	memWebhookCaseIdem    map[string]webhookCaseIdemEntry
-	harnessSessMu         sync.Mutex
-	harnessFileCache      map[string]cachedHarnessFileMeta
-	harnessListCache      map[string]cachedHarnessSessionList
 	specializedStats      port.SpecializedSessionStatsProvider
 	persistedTier         string
 	endpointAuthAvailable func(zone.EndpointProfile) bool
@@ -218,29 +185,13 @@ func NewService(store port.LedgerStore, declass port.Declassifier) *Service {
 	var idBuf [8]byte
 	_, _ = rand.Read(idBuf[:])
 	svc := &Service{
-		store:               store,
-		instanceID:          "svc_" + hex.EncodeToString(idBuf[:]),
-		declass:             declass,
-		runnerAllow:         DefaultRunnerAllowlist(),
-		inflightInquiries:   make(map[string]int),
-		memSeatInquiries:    make(map[string][]SeatInquiry),
-		memCaseSteering:     make(map[string][]CaseSteeringEntry),
-		completedSteerRuns:  make(map[string]string),
-		activeSteeringLoops: make(map[string]struct{}),
-		memCaseOutputs:      make(map[string][]CaseAgentOutputEntry),
-		memCaseSteps:        make(map[string][]CaseStep),
-		memCaseArchives:     make(map[string]CaseArchiveMeta),
-		memReleaseArchives:  make(map[string]ReleaseArchiveMeta),
-		memIssueArchives:    make(map[string]IssueArchiveMeta),
-		memFeedbackArchives: make(map[string]FeedbackArchiveMeta),
-		consultLocks:        make(map[string]*sync.Mutex),
-		memSecureIssueCases: make(map[string]string),
-		activeRuns:          make(map[string]activeRunEntry),
-		memEvidenceTokens:   make(map[string]storedEvidenceToken),
-		memWebhookNonces:    make(map[string]webhookReplayEntry),
-		memWebhookCaseIdem:  make(map[string]webhookCaseIdemEntry),
-		harnessFileCache:    make(map[string]cachedHarnessFileMeta),
-		harnessListCache:    make(map[string]cachedHarnessSessionList),
+		archiveRegistryState:  newArchiveRegistryState(),
+		caseRuntimeState:      newCaseRuntimeState(),
+		securityAndCacheState: newSecurityAndCacheState(),
+		store:                 store,
+		instanceID:            "svc_" + hex.EncodeToString(idBuf[:]),
+		declass:               declass,
+		runnerAllow:           DefaultRunnerAllowlist(),
 		endpointAuthAvailable: func(ep zone.EndpointProfile) bool {
 			return DefaultEndpointAuthAvailableForGOOS(runtime.GOOS, ep)
 		},

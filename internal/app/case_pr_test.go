@@ -84,7 +84,7 @@ func TestFindPRConnectorAndDeliverCasePR(t *testing.T) {
 		workspaces: map[string]workspace.Workspace{
 			"nerv": {ID: "nerv", Name: "NERV", Connectors: []string{"github-nerv"}},
 		},
-		memCaseOutputs: map[string][]CaseAgentOutputEntry{},
+		caseRuntimeState: newCaseRuntimeState(),
 	}
 
 	conn, creator, ok := svc.findPRConnectorForRepo(context.Background(), "nerv", "nerv")
