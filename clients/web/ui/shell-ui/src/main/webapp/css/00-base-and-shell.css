@@ -1937,7 +1937,12 @@ header.toolbar.is-open-zone {
   box-shadow: 0 1px 10px color-mix(in srgb, var(--nerv-amber, #f59e0b) 22%, transparent);
 }
 @keyframes nerv-btn-spin {
+  from { transform: rotate(0deg); }
   to { transform: rotate(360deg); }
+}
+@keyframes nerv-btn-spin-centered {
+  from { transform: translate(-50%, -50%) rotate(0deg); }
+  to { transform: translate(-50%, -50%) rotate(360deg); }
 }
 .is-busy {
   position: relative;
@@ -1947,17 +1952,67 @@ header.toolbar.is-open-zone {
 .is-busy::after {
   content: "";
   display: inline-block;
-  width: 12px;
-  height: 12px;
+  width: 14px;
+  height: 14px;
+  min-width: 14px;
+  min-height: 14px;
+  aspect-ratio: 1 / 1;
+  box-sizing: border-box;
+  flex: 0 0 auto;
+  flex-shrink: 0;
   margin-left: 6px;
   border-radius: 50%;
-  border: 2px solid currentColor;
-  border-top-color: transparent;
+  border: 2px solid color-mix(in srgb, currentColor 22%, transparent);
+  border-top-color: currentColor;
   vertical-align: -2px;
+  pointer-events: none;
   animation: nerv-btn-spin 700ms linear infinite;
 }
+md-filled-button.is-busy,
+md-outlined-button.is-busy,
+md-text-button.is-busy,
+md-filled-tonal-button.is-busy {
+  position: relative;
+  --md-filled-button-label-text-color: transparent;
+  --md-outlined-button-label-text-color: transparent;
+  --md-text-button-label-text-color: transparent;
+  --md-filled-tonal-button-label-text-color: transparent;
+  --md-filled-button-icon-color: transparent;
+  --md-outlined-button-icon-color: transparent;
+  --md-text-button-icon-color: transparent;
+  --md-filled-tonal-button-icon-color: transparent;
+}
+md-filled-button.is-busy::after,
+md-outlined-button.is-busy::after,
+md-text-button.is-busy::after,
+md-filled-tonal-button.is-busy::after {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  margin: 0;
+  z-index: 2;
+  transform: translate(-50%, -50%);
+  animation: nerv-btn-spin-centered 700ms linear infinite;
+}
+md-filled-button.is-busy::after {
+  border-color: color-mix(in srgb, var(--md-sys-color-on-primary) 28%, transparent);
+  border-top-color: var(--md-sys-color-on-primary);
+}
+md-outlined-button.is-busy::after,
+md-text-button.is-busy::after {
+  border-color: color-mix(in srgb, var(--md-sys-color-primary) 24%, transparent);
+  border-top-color: var(--md-sys-color-primary);
+}
+md-filled-tonal-button.is-busy::after {
+  border-color: color-mix(in srgb, var(--md-sys-color-on-secondary-container) 26%, transparent);
+  border-top-color: var(--md-sys-color-on-secondary-container);
+}
 @media (prefers-reduced-motion: reduce) {
-  .is-busy::after {
+  .is-busy::after,
+  md-filled-button.is-busy::after,
+  md-outlined-button.is-busy::after,
+  md-text-button.is-busy::after,
+  md-filled-tonal-button.is-busy::after {
     animation: none;
   }
 }
