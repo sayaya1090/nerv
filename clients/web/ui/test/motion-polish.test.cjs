@@ -50,6 +50,8 @@ test('CASE-NERV-477: FlowGraph live edge flow, node breathing glow, sliding tabs
   assert.match(navJs, /renderViewSkeleton\(curView,\s*menu\.id\)/, 'routing must render shimmer skeleton during initial/workspace switch load');
   assert.match(baseCss, /@keyframes nerv-shimmer/, 'base CSS must define nerv-shimmer keyframes');
   assert.match(panelJs, /function observeMetricPops\(/, 'panel engine must define observeMetricPops');
+  assert.doesNotMatch(panelJs, /observeMetricPops\(document,\s*Boolean\(animate\)\)/, 'commitPanels must not reference undefined animate variable');
+  assert.match(panelJs, /observeMetricPops\(document,\s*shouldAnimateMetrics\)/, 'commitPanels must pass captured livePanelMotion flag to observeMetricPops');
   assert.match(baseCss, /@keyframes nerv-metric-pop/, 'base CSS must define nerv-metric-pop keyframes');
 
   // 4. Consolidated prefers-reduced-motion guard
