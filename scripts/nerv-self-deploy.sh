@@ -342,7 +342,12 @@ run_deploy() {
         fail_deploy "GWT assembleConsole failed" "false" "$actual_sha"
       fi
     fi
-    if ! (cd "$repo_dir" && go build -o "$binary_new" ./cmd/nerv) >> "$run_log" 2>&1; then
+    local build_ver="${version:-}"
+    if [[ -z "$build_ver" ]]; then
+      build_ver="$(cd "$repo_dir" && git describe --tags --always 2>/dev/null || printf 'dev')"
+    fi
+    local build_ldflags="-s -w -X main.buildVersion=${build_ver} -X main.buildCommit=${actual_sha} -X main.buildDate=${started_at}"
+    if ! (cd "$repo_dir" && go build -ldflags "$build_ldflags" -o "$binary_new" ./cmd/nerv) >> "$run_log" 2>&1; then
       rm -f "$binary_new"
       fail_deploy "go build ./cmd/nerv failed" "false" "$actual_sha"
     fi
@@ -355,7 +360,7 @@ run_deploy() {
       fi
       find "$console_dst" -mindepth 1 ! -name README.md -delete
       cp -R "${console_src}/." "${console_dst}/"
-      if ! (cd "$repo_dir" && go build -o "$web_binary_new" ./cmd/nerv-web) >> "$run_log" 2>&1; then
+      if ! (cd "$repo_dir" && go build -ldflags "$build_ldflags" -o "$web_binary_new" ./cmd/nerv-web) >> "$run_log" 2>&1; then
         find "$console_dst" -mindepth 1 ! -name README.md -delete
         rm -f "$binary_new" "$web_binary_new"
         fail_deploy "go build ./cmd/nerv-web failed" "false" "$actual_sha"
