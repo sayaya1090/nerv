@@ -168,5 +168,7 @@
   "settings.tabCore": "노드 상태 · 핵심 정책",
   "settings.tabResources": "워크스페이스 · 운영 자원",
   "settings.tabCluster": "클러스터 · 원격 협업",
-  "settings.tabAccess": "접근 제어 · 개인 환경"
+  "settings.tabAccess": "접근 제어 · 개인 환경",
+  "settings.scopeShared": "클러스터 공유",
+  "settings.scopeLocal": "이 노드 전용"
 }

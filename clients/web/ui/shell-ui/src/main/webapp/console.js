@@ -4612,7 +4612,14 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     submitting=true; $("apply").disabled=true;
     startConfirmProgress(action);
     try {
-      if (action.kind==="leave_dirty") {
+      if (action.kind==="unlock_shared_workspace_edit") {
+        const cb = action.onConfirm;
+        closeConfirm();
+        pending = null;
+        submitting = false;
+        if (typeof cb === "function") cb();
+        return;
+      } else if (action.kind==="leave_dirty") {
         clearFormDirty();
         const nextPath = action.targetPath;
         const nextWS = action.targetWorkspace;
@@ -5052,6 +5059,46 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           choices("workspace-repos",data.repositories||[],ws?.repositories||[]);
           choices("workspace-seats",seats.map(st=>st.seat_id),ws?.seats||[]);
           choices("workspace-connectors",data.connectors||[],ws?.connectors||[]);
+          const wsPeerCounts = data.workspace_peer_counts || {};
+          const wsMetaRevs = data.workspace_meta_revisions || {};
+          const activePeerCount = Number(wsPeerCounts[edit.value] || 0);
+          const activeMetaRev = Number(wsMetaRevs[edit.value] || 0);
+          const wsFormEl = $("workspace-form");
+          if (wsFormEl) {
+            wsFormEl.dataset.peerCount = String(activePeerCount);
+            wsFormEl.dataset.sharedUnlockedWs = "";
+            wsFormEl.querySelectorAll(".sync-scope-badge.is-shared").forEach(b => {
+              b.title = activePeerCount > 0
+                ? t("shell.cluster.scopeSharedHint", "페어링된 피어 {count}개와 동기화됨 (rev {rev})", {count: activePeerCount, rev: activeMetaRev})
+                : t("shell.cluster.scopeSharedStandalone", "클러스터 합류 시 페어링된 피어 노드로 동기화되는 항목");
+            });
+            if (!wsFormEl.dataset.sharedConfirmBound) {
+              wsFormEl.dataset.sharedConfirmBound = "1";
+              wsFormEl.addEventListener("focusin", evt => {
+                const target = evt && evt.target;
+                if (!target || !target.closest) return;
+                const sharedEl = target.closest("[data-cluster-shared='true']");
+                if (!sharedEl) return;
+                const curWsId = String($("workspace-id")?.value || edit.value || "").trim();
+                const peersN = Number(wsFormEl.dataset.peerCount || 0);
+                if (peersN <= 0 || !curWsId || wsFormEl.dataset.sharedUnlockedWs === curWsId || pending) return;
+                if (typeof sharedEl.blur === "function") sharedEl.blur();
+                pending = {
+                  kind: "unlock_shared_workspace_edit",
+                  onConfirm: () => {
+                    wsFormEl.dataset.sharedUnlockedWs = curWsId;
+                    if (typeof sharedEl.focus === "function") sharedEl.focus();
+                  }
+                };
+                $("confirm-body").textContent = t(
+                  "shell.confirm.shared_edit_body",
+                  "이 항목은 클러스터에 연결된 다른 노드({count}개 피어)에도 함께 변경됩니다. 계속 편집하시겠습니까?",
+                  {count: peersN}
+                );
+                openConfirm("shell.confirm.shared_edit_title", "클러스터 공유 설정 편집", "shell.apply.shared_edit", "편집 계속");
+              }, true);
+            }
+          }
           if($("workspace-error"))$("workspace-error").textContent="";
           if(typeof resetFormDirtyBaseline === "function") resetFormDirtyBaseline($("workspace-form"));
         }
@@ -8211,7 +8258,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       },
     };
 
-    const renderChecks = (checks) => {
+    const renderChecks = (checks, workspaceMeta = null) => {
       checksBox.replaceChildren();
       (checks || []).forEach((ch, idx) => {
         const row = document.createElement("div");
@@ -8220,6 +8267,41 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         row.textContent = `${ch.ok ? "✓" : "✕"} ${ch.id}: ${ch.detail || ""}`;
         checksBox.append(row);
       });
+      if (workspaceMeta && workspaceMeta.workspace_id) {
+        const box = document.createElement("div");
+        box.className = "provision-join-meta-preview";
+        const head = document.createElement("div");
+        head.className = "provision-join-meta-head";
+        const title = document.createElement("strong");
+        title.textContent = `${workspaceMeta.name || workspaceMeta.workspace_id} (${workspaceMeta.workspace_id})`;
+        const badge = document.createElement("span");
+        badge.className = "sync-scope-badge is-shared";
+        badge.textContent = t("shell.cluster.scopeShared", "클러스터 공유");
+        head.append(title, badge);
+        box.append(head);
+        if (workspaceMeta.description) {
+          const desc = document.createElement("p");
+          desc.className = "panel-sub";
+          desc.textContent = workspaceMeta.description;
+          box.append(desc);
+        }
+        const hints = Array.isArray(workspaceMeta.repo_hints) ? workspaceMeta.repo_hints : [];
+        const stages = Array.isArray(workspaceMeta.stages) ? workspaceMeta.stages : [];
+        const metaLine = document.createElement("div");
+        metaLine.className = "provision-join-meta-summary";
+        const parts = [];
+        if (hints.length) {
+          parts.push(t("setup.joinMetaRepos", "저장소 힌트 {count}개", {count: hints.length}) + ": " + hints.map(h => h.remote_url ? `${h.repo_id} (${h.remote_url})` : h.repo_id).join(", "));
+        }
+        if (stages.length) {
+          parts.push(t("setup.joinMetaStages", "배포 스테이지 {count}개", {count: stages.length}) + ": " + stages.map(s => s.name || s.project_id).join(" → "));
+        }
+        if (parts.length) {
+          metaLine.textContent = parts.join(" · ");
+          box.append(metaLine);
+        }
+        checksBox.append(box);
+      }
     };
 
     const submitPlan = async (dryRun, seq = reviewDryRunSeq) => {
@@ -8232,7 +8314,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           body: JSON.stringify(collectPlan(dryRun)),
         });
         if (dryRun && seq !== reviewDryRunSeq) return;
-        renderChecks(res.checks || []);
+        renderChecks(res.checks || [], res.workspace_meta || null);
         if (dryRun) {
           lastReviewCheckMap = mapChecksToSteps(res.checks || []);
           setVerifyBannerState(res.valid ? "ok" : "fail");

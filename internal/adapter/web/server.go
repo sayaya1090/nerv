@@ -108,6 +108,8 @@ type Server struct {
 	users                *nodeUsers
 	nodeCatalog          *nodecatalog.Catalog
 	peerPairClient       *http.Client
+	wsMetaMu             sync.Mutex
+	wsMetaState          map[string]nodecatalog.WorkspaceMetaSnapshot
 	upgradeMgr           *nodecatalog.ClusterUpgradeManager
 	peerUpgradeApplyOpts *nodecatalog.PeerApplyOptions
 	svc                  *app.Service
@@ -300,6 +302,7 @@ func NewServer(svc *app.Service, store port.LedgerStore, cfg Config) (*Server, e
 	}
 	s.registerRoutes()
 	if s.nodeCatalog != nil {
+		s.nodeCatalog.SetWorkspaceMetaProvider(s.buildWorkspaceMetaSnapshot)
 		s.ensureUpgradeManager()
 	}
 	return s, nil

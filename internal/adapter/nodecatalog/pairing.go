@@ -1,7 +1,6 @@
 package nodecatalog
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/tls"
@@ -340,63 +339,8 @@ func (c *Catalog) DialPinnedClient(expectedCertSHA256 string) *http.Client {
 // PairWithRemote sends this node's PairingRequest to the inviter's `/api/peers/pair` endpoint
 // using TLS pinned to bundle.CertSHA256, completing mutual trust in a single step.
 func (c *Catalog) PairWithRemote(ctx context.Context, bundle PairingInviteBundle, selfURL string, sendHandoffs bool, client *http.Client) (Peer, error) {
-	nodeID, listen, certPin := c.LocalInfo()
-	if !identifier.MatchString(nodeID) || len(certPin) != 64 {
-		return Peer{}, errors.New("local node catalog identity or certificate pin is unavailable")
-	}
-	if strings.TrimSpace(selfURL) == "" {
-		if strings.HasPrefix(listen, ":") {
-			listen = "127.0.0.1" + listen
-		}
-		selfURL = "https://" + listen
-	}
-	if err := validatePeerURL(selfURL); err != nil {
-		return Peer{}, fmt.Errorf("invalid local url: %w", err)
-	}
-	reqPayload := PairingRequest{
-		PairingToken: bundle.PairingToken,
-		NodeID:       nodeID,
-		URL:          selfURL,
-		CertSHA256:   certPin,
-		Zone:         bundle.Zone,
-		Project:      bundle.Project,
-		SendHandoffs: sendHandoffs,
-	}
-	body, err := json.Marshal(reqPayload)
-	if err != nil {
-		return Peer{}, err
-	}
-	if client == nil {
-		client = c.DialPinnedClient(bundle.CertSHA256)
-	}
-	pairEndpoint := strings.TrimRight(bundle.URL, "/") + "/api/peers/pair"
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, pairEndpoint, bytes.NewReader(body))
-	if err != nil {
-		return Peer{}, err
-	}
-	httpReq.Header.Set("Content-Type", "application/json")
-	resp, err := client.Do(httpReq)
-	if err != nil {
-		return Peer{}, fmt.Errorf("remote pairing request failed: %w", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return Peer{}, fmt.Errorf("remote pairing rejected (%d): %s", resp.StatusCode, strings.TrimSpace(string(msg)))
-	}
-	peer := Peer{
-		ID:           bundle.NodeID,
-		URL:          bundle.URL,
-		CertSHA256:   strings.ToLower(bundle.CertSHA256),
-		Project:      bundle.Project,
-		Zone:         bundle.Zone,
-		SendHandoffs: sendHandoffs,
-		Publish:      []Publication{},
-	}
-	if err := c.UpsertPeer(peer); err != nil {
-		return Peer{}, err
-	}
-	return peer, nil
+	peer, _, err := c.PairWithRemoteWithMeta(ctx, bundle, selfURL, sendHandoffs, client)
+	return peer, err
 }
 
 const pairingRoute = "/api/peers/pair"
@@ -446,11 +390,15 @@ func (c *Catalog) servePairing(w http.ResponseWriter, r *http.Request, clientCer
 	nodeID, _, _ := c.LocalInfo()
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	_ = json.NewEncoder(w).Encode(map[string]any{
+	resp := map[string]any{
 		"paired":     true,
 		"peer":       peer,
 		"local_node": nodeID,
-	})
+	}
+	if meta := c.WorkspaceMetaForProject(peer.Project); meta != nil {
+		resp["workspace_meta"] = meta
+	}
+	_ = json.NewEncoder(w).Encode(resp)
 }
 
 func validatePeerURL(raw string) error {

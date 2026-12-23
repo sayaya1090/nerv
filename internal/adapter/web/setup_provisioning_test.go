@@ -6,13 +6,16 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/sayaya1090/nerv/internal/adapter/config"
 	"github.com/sayaya1090/nerv/internal/adapter/nodecatalog"
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/app"
+	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/core/workspace"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 )
@@ -774,5 +777,242 @@ func TestWorkspaceProvisionJoinPeerDryRunAndApply(t *testing.T) {
 	}
 	if len(ws.Seats) != 1 || ws.Seats[0] != "ws-worker" {
 		t.Fatalf("expected ws-worker appended to ws-collab seats, got %+v", ws.Seats)
+	}
+}
+
+func TestSetupInitialJoinCluster_ReplicatesWorkspaceMetaAndGossipsUpdates(t *testing.T) {
+	dir := t.TempDir()
+	caPath, certA, keyA, certB, keyB := makeWebPeerCerts(t, dir)
+
+	// Verify URL sanitizer strips credentials and rejects local filesystem paths.
+	if got := nodecatalog.SanitizeRemoteURL("https://alice:super-secret@github.com/acme/nerv.git?token=xyz"); got != "https://github.com/acme/nerv.git" {
+		t.Fatalf("SanitizeRemoteURL leaked credentials: %q", got)
+	}
+	if got := nodecatalog.SanitizeRemoteURL("/Users/secret/local/repo"); got != "" {
+		t.Fatalf("SanitizeRemoteURL must reject local filesystem path, got %q", got)
+	}
+
+	// Create a real local git repo on hub B with a credentialed remote URL to test sanitization.
+	hubRepoDir := filepath.Join(t.TempDir(), "secret-local-hub-repo")
+	if err := os.MkdirAll(hubRepoDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("git", "-C", hubRepoDir, "init").CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v (%s)", err, string(out))
+	}
+	if out, err := exec.Command("git", "-C", hubRepoDir, "remote", "add", "origin", "https://bot:ghp_SECRETTOKEN@github.com/acme/collab.git").CombinedOutput(); err != nil {
+		t.Fatalf("git remote add: %v (%s)", err, string(out))
+	}
+
+	loadCat := func(id, listen, cert, key string) *nodecatalog.Catalog {
+		p := filepath.Join(dir, id+".json")
+		raw, _ := json.Marshal(map[string]any{
+			"id": id, "listen": listen, "ca": caPath, "cert": cert, "key": key, "peers": []any{},
+		})
+		if err := os.WriteFile(p, raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cat, err := nodecatalog.Load(p, nil)
+		if err != nil {
+			t.Fatalf("nodecatalog.Load %s: %v", id, err)
+		}
+		return cat
+	}
+
+	// Hub Node B with rich workspace metadata + stage + local repo path.
+	stB, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svcB := app.NewService(stB, nil).
+		WithRepos(map[string]string{"collab-repo": hubRepoDir})
+	svcB.WithWorkspaces(map[string]workspace.Workspace{
+		"ws-collab": {
+			ID:           "ws-collab",
+			Name:         "Collaboration Platform",
+			Description:  "Shared multi-node engineering workspace",
+			Repositories: []string{"collab-repo"},
+		},
+	})
+	svcB.WithProjects(map[string]delivery.Project{
+		"collab-staging": {
+			ProjectID:          "collab-staging",
+			Name:               "Collab Staging",
+			WorkspaceID:        "ws-collab",
+			RepoID:             "collab-repo",
+			DefaultBranch:      "main",
+			DefaultEnvironment: delivery.EnvStaging,
+			Description:        "Automated staging pipeline",
+			Zone:               zone.Secure,
+		},
+	})
+	catB := loadCat("hub-node", "127.0.0.1:0", certB, keyB)
+	srvB, err := NewServer(svcB, stB, Config{
+		SessionToken: "sec-hub", OpenToken: "open-hub", NodeCatalog: catB,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(srvB.Close)
+	tsB := httptest.NewTLSServer(srvB)
+	t.Cleanup(tsB.Close)
+
+	// Mint invite on Hub B.
+	invBody, _ := json.Marshal(map[string]any{
+		"zone": "secure", "project": "ws-collab", "advertise_url": tsB.URL,
+	})
+	invReq := httptest.NewRequest(http.MethodPost, "https://127.0.0.1:18180/api/peers/invite", bytes.NewReader(invBody))
+	invReq.Header.Set("Origin", "https://127.0.0.1:18180")
+	invReq.Header.Set("X-Nerv-Token", "sec-hub")
+	invReq.Header.Set("Content-Type", "application/json")
+	invRec := httptest.NewRecorder()
+	srvB.ServeHTTP(invRec, invReq)
+	if invRec.Code != http.StatusOK {
+		t.Fatalf("hub invite failed: %d (%s)", invRec.Code, invRec.Body.String())
+	}
+	var invResp struct {
+		InviteKey string `json:"invite_key"`
+	}
+	_ = json.Unmarshal(invRec.Body.Bytes(), &invResp)
+
+	// Joining Node A.
+	stateA := t.TempDir()
+	cfgPathA := filepath.Join(t.TempDir(), "nerv.toml")
+	stA, err := jsonl.New(stateA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svcA := app.NewService(stA, nil)
+	catA := loadCat("join-node", "127.0.0.1:0", certA, keyA)
+	srvA, err := NewServer(svcA, stA, Config{
+		SessionToken:    "sec-join",
+		OpenToken:       "open-join",
+		ConfigPath:      cfgPathA,
+		StateDir:        stateA,
+		EnableBootstrap: true,
+		NodeCatalog:     catA,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(srvA.Close)
+	tsA := httptest.NewTLSServer(srvA)
+	t.Cleanup(tsA.Close)
+
+	// Wire loopback TLS clients so A and B can talk over httptest TLS servers.
+	srvA.peerPairClient = tsB.Client()
+	srvB.peerPairClient = tsA.Client()
+	setupTok := srvA.InitialSetupToken()
+
+	postApply := func(body map[string]any) *httptest.ResponseRecorder {
+		b, _ := json.Marshal(body)
+		req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:18080/api/setup/apply", bytes.NewReader(b))
+		req.Header.Set(setupTokenHeader, setupTok)
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		srvA.ServeHTTP(w, req)
+		return w
+	}
+
+	joinPlan := map[string]any{
+		"dry_run":              true,
+		"deployment_tier":      "hybrid-zones",
+		"provisioning_harness": "codex",
+		"join_peer": map[string]any{
+			"invite_key": invResp.InviteKey,
+			"local_url":  tsA.URL,
+		},
+		"seats": []map[string]any{{
+			"seat_id":            "worker-lead",
+			"archetype_id":       "code-readwrite",
+			"delegate":           "codex",
+			"zone":               "secure",
+			"allowed_namespaces": []string{"services/**"},
+		}},
+	}
+
+	// 1. Dry-run previews remote workspace_meta without leaking local paths or credentials.
+	dryW := postApply(joinPlan)
+	if dryW.Code != http.StatusOK {
+		t.Fatalf("dry-run join_peer failed: %d (%s)", dryW.Code, dryW.Body.String())
+	}
+	dryRaw := dryW.Body.String()
+	if strings.Contains(dryRaw, "ghp_SECRETTOKEN") || strings.Contains(dryRaw, hubRepoDir) {
+		t.Fatalf("dry-run workspace_meta leaked secrets or local repo path: %s", dryRaw)
+	}
+	var dryResp struct {
+		Valid         bool                               `json:"valid"`
+		WorkspaceMeta *nodecatalog.WorkspaceMetaSnapshot `json:"workspace_meta"`
+	}
+	if err := json.Unmarshal(dryW.Body.Bytes(), &dryResp); err != nil {
+		t.Fatal(err)
+	}
+	if !dryResp.Valid || dryResp.WorkspaceMeta == nil {
+		t.Fatalf("expected valid dry-run with workspace_meta preview, got %+v", dryResp)
+	}
+	if dryResp.WorkspaceMeta.Name != "Collaboration Platform" || dryResp.WorkspaceMeta.Description != "Shared multi-node engineering workspace" {
+		t.Fatalf("unexpected preview workspace_meta: %+v", dryResp.WorkspaceMeta)
+	}
+	if len(dryResp.WorkspaceMeta.RepoHints) != 1 || dryResp.WorkspaceMeta.RepoHints[0].RemoteURL != "https://github.com/acme/collab.git" {
+		t.Fatalf("unexpected sanitized repo_hints: %+v", dryResp.WorkspaceMeta.RepoHints)
+	}
+
+	// 2. Apply join_cluster -> automatically replicates Name, Description, and Stage into Node A.
+	joinPlan["dry_run"] = false
+	applyW := postApply(joinPlan)
+	if applyW.Code != http.StatusOK {
+		t.Fatalf("apply join_peer failed: %d (%s)", applyW.Code, applyW.Body.String())
+	}
+	if strings.Contains(applyW.Body.String(), "ghp_SECRETTOKEN") || strings.Contains(applyW.Body.String(), hubRepoDir) {
+		t.Fatalf("apply response leaked secrets or local repo path")
+	}
+	wsA, ok := svcA.Workspace("ws-collab")
+	if !ok {
+		t.Fatalf("expected ws-collab replicated on Node A")
+	}
+	if wsA.Name != "Collaboration Platform" || wsA.Description != "Shared multi-node engineering workspace" {
+		t.Fatalf("expected replicated Name/Description on Node A, got %+v", wsA)
+	}
+	projsA := svcA.ListProjects(zone.Secure)
+	foundStage := false
+	for _, p := range projsA {
+		if p.ProjectID == "collab-staging" && p.Name == "Collab Staging" && p.WorkspaceID == "ws-collab" {
+			foundStage = true
+		}
+	}
+	if !foundStage {
+		t.Fatalf("expected collab-staging stage replicated on Node A, got %+v", projsA)
+	}
+
+	// 3. Push gossip: Hub B updates workspace metadata and gossips -> Node A converges automatically.
+	svcB.WithWorkspaces(map[string]workspace.Workspace{
+		"ws-collab": {
+			ID:           "ws-collab",
+			Name:         "Collaboration Platform v2",
+			Description:  "Updated via push gossip",
+			Repositories: []string{"collab-repo"},
+		},
+	})
+	srvB.GossipWorkspaceMeta(t.Context(), "ws-collab")
+	wsA, _ = svcA.Workspace("ws-collab")
+	if wsA.Name != "Collaboration Platform v2" || wsA.Description != "Updated via push gossip" {
+		t.Fatalf("expected Node A updated via push gossip, got %+v", wsA)
+	}
+
+	// 4. Anti-entropy pull: Hub B updates while Node A missed push -> PullWorkspaceMetaFromPeers converges Node A.
+	svcB.WithWorkspaces(map[string]workspace.Workspace{
+		"ws-collab": {
+			ID:           "ws-collab",
+			Name:         "Collaboration Platform v3",
+			Description:  "Recovered via anti-entropy pull",
+			Repositories: []string{"collab-repo"},
+		},
+	})
+	if adopted := srvA.PullWorkspaceMetaFromPeers(t.Context()); adopted != 1 {
+		t.Fatalf("expected PullWorkspaceMetaFromPeers to adopt 1 update, got %d", adopted)
+	}
+	wsA, _ = svcA.Workspace("ws-collab")
+	if wsA.Name != "Collaboration Platform v3" || wsA.Description != "Recovered via anti-entropy pull" {
+		t.Fatalf("expected Node A converged via anti-entropy pull, got %+v", wsA)
 	}
 }

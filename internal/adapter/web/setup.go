@@ -1192,12 +1192,18 @@ func (s *Server) executeProvisionPlan(w http.ResponseWriter, r *http.Request, pl
 				break
 			}
 		}
-		writeNoStoreJSON(w, http.StatusOK, map[string]any{
+		dryResp := map[string]any{
 			"dry_run":      true,
 			"valid":        allOK,
 			"workspace_id": wsID,
 			"checks":       checks,
-		})
+		}
+		if hasJoinPeer && joinBundle.URL != "" {
+			if previewMeta := s.probeRemoteWorkspaceMeta(r.Context(), joinBundle); previewMeta != nil {
+				dryResp["workspace_meta"] = previewMeta
+			}
+		}
+		writeNoStoreJSON(w, http.StatusOK, dryResp)
 		return
 	}
 
@@ -1290,6 +1296,7 @@ func (s *Server) executeProvisionPlan(w http.ResponseWriter, r *http.Request, pl
 	}
 
 	var joinedPeer *nodecatalog.Peer
+	var joinedWorkspaceMeta *nodecatalog.WorkspaceMetaSnapshot
 	var publishedSeats []string
 	if hasJoinPeer {
 		if s.nodeCatalog == nil {
@@ -1297,11 +1304,80 @@ func (s *Server) executeProvisionPlan(w http.ResponseWriter, r *http.Request, pl
 			writeJSONError(w, http.StatusServiceUnavailable, "node catalog is not enabled on this node")
 			return
 		}
-		peer, pErr := s.nodeCatalog.PairWithRemote(r.Context(), joinBundle, plan.JoinPeer.LocalURL, plan.JoinPeer.SendHandoffs, s.peerPairClient)
+		peer, remoteMeta, pErr := s.nodeCatalog.PairWithRemoteWithMeta(r.Context(), joinBundle, plan.JoinPeer.LocalURL, plan.JoinPeer.SendHandoffs, s.peerPairClient)
 		if pErr != nil {
 			rollbackAll(provisionedSeats)
 			writeJSONError(w, http.StatusBadGateway, fmt.Sprintf("pair with remote cluster: %v", pErr))
 			return
+		}
+		if remoteMeta != nil {
+			joinedWorkspaceMeta = remoteMeta
+			metaChanged := false
+			if curWS, ok := validatedCfg.Workspaces[wsID]; ok {
+				if strings.TrimSpace(plan.Workspace.Name) == "" && strings.TrimSpace(remoteMeta.Name) != "" {
+					curWS.Name = strings.TrimSpace(remoteMeta.Name)
+					wsName = curWS.Name
+					metaChanged = true
+				}
+				if strings.TrimSpace(plan.Workspace.Description) == "" && strings.TrimSpace(remoteMeta.Description) != "" {
+					curWS.Description = strings.TrimSpace(remoteMeta.Description)
+					metaChanged = true
+				}
+				validatedCfg.Workspaces[wsID] = curWS
+				wsMap[wsID] = curWS
+			}
+			for _, stg := range remoteMeta.Stages {
+				pid := strings.TrimSpace(stg.ProjectID)
+				if pid == "" {
+					continue
+				}
+				if _, exists := validatedCfg.Projects[pid]; exists {
+					continue
+				}
+				env := delivery.DeployEnvironment(strings.TrimSpace(stg.DefaultEnvironment))
+				if env == "" {
+					env = delivery.EnvStaging
+				}
+				branch := strings.TrimSpace(stg.DefaultBranch)
+				if branch == "" {
+					branch = "main"
+				}
+				name := strings.TrimSpace(stg.Name)
+				if name == "" {
+					name = pid
+				}
+				p := delivery.Project{
+					ProjectID:          pid,
+					Name:               name,
+					WorkspaceID:        wsID,
+					RepoID:             strings.TrimSpace(stg.TargetRepoID),
+					DefaultBranch:      branch,
+					DefaultEnvironment: env,
+					UpstreamTargets:    slices.Clone(stg.UpstreamTargets),
+					DefaultPlannerSeat: defaultPlanner,
+					Description:        strings.TrimSpace(stg.Description),
+					Zone:               zone.Secure,
+				}
+				validatedCfg.Projects[pid] = p
+				projMap[pid] = p
+				createdStageIDs = append(createdStageIDs, pid)
+				metaChanged = true
+			}
+			if metaChanged {
+				s.svc.WithWorkspaces(wsMap)
+				s.svc.WithProjects(projMap)
+				_ = config.SaveAtomic(cfgPath, validatedCfg)
+			}
+			s.wsMetaMu.Lock()
+			if s.wsMetaState == nil {
+				s.wsMetaState = make(map[string]nodecatalog.WorkspaceMetaSnapshot)
+			}
+			adopted := *remoteMeta
+			if adopted.SHA256 == "" {
+				adopted.SHA256 = adopted.ComputeSHA256()
+			}
+			s.wsMetaState[wsID] = adopted
+			s.wsMetaMu.Unlock()
 		}
 		if len(plan.JoinPeer.PublishSeats) > 0 {
 			pubs := make([]nodecatalog.Publication, 0, len(plan.JoinPeer.PublishSeats))
@@ -1398,6 +1474,9 @@ func (s *Server) executeProvisionPlan(w http.ResponseWriter, r *http.Request, pl
 	if joinedPeer != nil {
 		resp["joined_peer"] = joinedPeer
 		resp["published_seats"] = publishedSeats
+	}
+	if joinedWorkspaceMeta != nil {
+		resp["workspace_meta"] = joinedWorkspaceMeta
 	}
 	writeNoStoreJSON(w, http.StatusOK, resp)
 }

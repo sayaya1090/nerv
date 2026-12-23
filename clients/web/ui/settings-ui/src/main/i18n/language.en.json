@@ -168,5 +168,7 @@
   "settings.tabCore": "Node Health & Core Policy",
   "settings.tabResources": "Workspaces & Resources",
   "settings.tabCluster": "Cluster & Remote Peers",
-  "settings.tabAccess": "Access & Preferences"
+  "settings.tabAccess": "Access & Preferences",
+  "settings.scopeShared": "Cluster synced",
+  "settings.scopeLocal": "Local only"
 }

@@ -694,7 +694,7 @@
       },
     };
 
-    const renderChecks = (checks) => {
+    const renderChecks = (checks, workspaceMeta = null) => {
       checksBox.replaceChildren();
       (checks || []).forEach((ch, idx) => {
         const row = document.createElement("div");
@@ -703,6 +703,41 @@
         row.textContent = `${ch.ok ? "✓" : "✕"} ${ch.id}: ${ch.detail || ""}`;
         checksBox.append(row);
       });
+      if (workspaceMeta && workspaceMeta.workspace_id) {
+        const box = document.createElement("div");
+        box.className = "provision-join-meta-preview";
+        const head = document.createElement("div");
+        head.className = "provision-join-meta-head";
+        const title = document.createElement("strong");
+        title.textContent = `${workspaceMeta.name || workspaceMeta.workspace_id} (${workspaceMeta.workspace_id})`;
+        const badge = document.createElement("span");
+        badge.className = "sync-scope-badge is-shared";
+        badge.textContent = t("shell.cluster.scopeShared", "클러스터 공유");
+        head.append(title, badge);
+        box.append(head);
+        if (workspaceMeta.description) {
+          const desc = document.createElement("p");
+          desc.className = "panel-sub";
+          desc.textContent = workspaceMeta.description;
+          box.append(desc);
+        }
+        const hints = Array.isArray(workspaceMeta.repo_hints) ? workspaceMeta.repo_hints : [];
+        const stages = Array.isArray(workspaceMeta.stages) ? workspaceMeta.stages : [];
+        const metaLine = document.createElement("div");
+        metaLine.className = "provision-join-meta-summary";
+        const parts = [];
+        if (hints.length) {
+          parts.push(t("setup.joinMetaRepos", "저장소 힌트 {count}개", {count: hints.length}) + ": " + hints.map(h => h.remote_url ? `${h.repo_id} (${h.remote_url})` : h.repo_id).join(", "));
+        }
+        if (stages.length) {
+          parts.push(t("setup.joinMetaStages", "배포 스테이지 {count}개", {count: stages.length}) + ": " + stages.map(s => s.name || s.project_id).join(" → "));
+        }
+        if (parts.length) {
+          metaLine.textContent = parts.join(" · ");
+          box.append(metaLine);
+        }
+        checksBox.append(box);
+      }
     };
 
     const submitPlan = async (dryRun, seq = reviewDryRunSeq) => {
@@ -715,7 +750,7 @@
           body: JSON.stringify(collectPlan(dryRun)),
         });
         if (dryRun && seq !== reviewDryRunSeq) return;
-        renderChecks(res.checks || []);
+        renderChecks(res.checks || [], res.workspace_meta || null);
         if (dryRun) {
           lastReviewCheckMap = mapChecksToSteps(res.checks || []);
           setVerifyBannerState(res.valid ? "ok" : "fail");

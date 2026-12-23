@@ -91,6 +91,7 @@ type Catalog struct {
 	invites         map[string]pairingInvite
 	local           func(context.Context, Peer) ([]Seat, error)
 	onReply         func(context.Context, port.RemoteReply)
+	wsMetaProvider  func(string) *WorkspaceMetaSnapshot
 	mu              sync.RWMutex
 	nodes           map[string]Node
 	localVersion    NodeVersionInfo

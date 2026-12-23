@@ -63,21 +63,32 @@ final class SettingsNodeConfigPanel {
         HTMLElement wsName = workspaceField(wsForm, "workspace-name", "input", Labels.t("auth.workspaceName", "이름"));
         wsName.setAttribute("placeholder", "예: 결제 서비스 팀");
         wsName.setAttribute("required", "");
+        wsName.setAttribute("data-cluster-shared", "true");
+        if (wsName.parentElement != null) {
+            appendScopeBadge(wsName.parentElement, true);
+        }
         HTMLElement wsDesc = workspaceField(wsForm, "workspace-description", "textarea", Labels.t("auth.workspaceDescription", "워크스페이스 설명"));
         wsDesc.setAttribute("rows", "3");
         wsDesc.setAttribute("placeholder", Labels.t("settings.wsDescPlaceholder", "예: 결제 서비스 팀이 사용하는 저장소와 에이전트 운영 범위"));
-        if (wsDesc.parentElement != null) wsDesc.parentElement.classList.add("form-span-full");
+        wsDesc.setAttribute("data-cluster-shared", "true");
+        if (wsDesc.parentElement != null) {
+            wsDesc.parentElement.classList.add("form-span-full");
+            appendScopeBadge(wsDesc.parentElement, true);
+        }
         HTMLElement wsRepos = add(wsForm, "fieldset", "");
         wsRepos.id = "workspace-repos";
-        add(wsRepos, "legend", Labels.t("auth.repositories", "포함 저장소"));
+        HTMLElement wsReposLegend = add(wsRepos, "legend", Labels.t("auth.repositories", "포함 저장소"));
+        appendScopeBadge(wsReposLegend, false);
         add(wsRepos, "div", "");
         HTMLElement wsSeats = add(wsForm, "fieldset", "");
         wsSeats.id = "workspace-seats";
-        add(wsSeats, "legend", Labels.t("menu.seats", "컴패니언"));
+        HTMLElement wsSeatsLegend = add(wsSeats, "legend", Labels.t("menu.seats", "컴패니언"));
+        appendScopeBadge(wsSeatsLegend, false);
         add(wsSeats, "div", "");
         HTMLElement wsConns = add(wsForm, "fieldset", "");
         wsConns.id = "workspace-connectors";
-        add(wsConns, "legend", Labels.t("auth.connectors", "연결 커넥터 (이슈 동기화 스코핑)"));
+        HTMLElement wsConnsLegend = add(wsConns, "legend", Labels.t("auth.connectors", "연결 커넥터 (이슈 동기화 스코핑)"));
+        appendScopeBadge(wsConnsLegend, false);
         add(wsConns, "div", "");
         HTMLElement wsErr = add(wsForm, "p", "");
         wsErr.id = "workspace-error";
@@ -89,6 +100,15 @@ final class SettingsNodeConfigPanel {
         if (isScoped) {
             Host.manageUsers();
         }
+    }
+
+    private static void appendScopeBadge(elemental2.dom.Element parent, boolean shared) {
+        HTMLElement badge = add(parent, "span", "");
+        badge.className = shared ? "sync-scope-badge is-shared" : "sync-scope-badge is-local";
+        Icons.inline(badge, shared ? Icons.GLOBE : Icons.LOCK);
+        add(badge, "span", shared
+                ? Labels.t("settings.scopeShared", "클러스터 공유")
+                : Labels.t("settings.scopeLocal", "이 노드 전용"));
     }
 
 

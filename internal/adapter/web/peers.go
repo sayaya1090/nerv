@@ -25,6 +25,7 @@ func (s *Server) registerPeerRoutes() {
 	s.mux.HandleFunc("POST /api/peers/register", s.handleRegisterPeerWithInvite)
 	s.mux.HandleFunc("PUT /api/peers/{peerID}/publish", s.handleUpdatePeerPublish)
 	s.mux.HandleFunc("DELETE /api/peers/{peerID}", s.handleDeletePeer)
+	s.registerPeerWorkspaceMetaRoutes()
 	s.registerPeerUpgradeRoutes()
 }
 
@@ -214,10 +215,14 @@ func (s *Server) handleAcceptPeerPairing(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	s.broadcastSSE(peer.Zone)
-	writeNoStoreJSON(w, http.StatusOK, map[string]any{
+	resp := map[string]any{
 		"paired": true,
 		"peer":   peer,
-	})
+	}
+	if meta := s.buildWorkspaceMetaSnapshot(peer.Project); meta != nil {
+		resp["workspace_meta"] = meta
+	}
+	writeNoStoreJSON(w, http.StatusOK, resp)
 }
 
 func (s *Server) handleRegisterPeerWithInvite(w http.ResponseWriter, r *http.Request) {
@@ -261,16 +266,23 @@ func (s *Server) handleRegisterPeerWithInvite(w http.ResponseWriter, r *http.Req
 			}
 		}
 	}
-	peer, err := s.nodeCatalog.PairWithRemote(r.Context(), bundle, req.LocalURL, req.SendHandoffs, s.peerPairClient)
+	peer, remoteMeta, err := s.nodeCatalog.PairWithRemoteWithMeta(r.Context(), bundle, req.LocalURL, req.SendHandoffs, s.peerPairClient)
 	if err != nil {
 		writeJSONError(w, http.StatusBadGateway, err.Error())
 		return
 	}
+	if remoteMeta != nil {
+		_, _ = s.applyRemoteWorkspaceMeta(*remoteMeta, true)
+	}
 	s.broadcastSSE(peer.Zone)
-	writeNoStoreJSON(w, http.StatusOK, map[string]any{
+	resp := map[string]any{
 		"paired": true,
 		"peer":   peer,
-	})
+	}
+	if remoteMeta != nil {
+		resp["workspace_meta"] = remoteMeta
+	}
+	writeNoStoreJSON(w, http.StatusOK, resp)
 }
 
 func (s *Server) createLocalWorkspaceExplicitly(wsID string) error {

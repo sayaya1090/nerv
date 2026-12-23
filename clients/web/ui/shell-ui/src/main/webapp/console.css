@@ -8260,6 +8260,52 @@ md-switch.scanline-switch {
   gap: 0.5rem;
   align-items: center;
 }
+.sync-scope-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 6px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  line-height: 1.4;
+  vertical-align: middle;
+}
+.sync-scope-badge .fa-icon {
+  width: 11px;
+  height: 11px;
+}
+.sync-scope-badge.is-shared {
+  background: color-mix(in srgb, var(--md-sys-color-primary) 14%, transparent);
+  color: var(--md-sys-color-primary);
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-primary) 34%, transparent);
+}
+.sync-scope-badge.is-local {
+  background: var(--md-sys-color-surface-container-high);
+  color: var(--md-sys-color-on-surface-variant);
+  border: 1px solid var(--md-sys-color-outline-variant);
+}
+.provision-join-meta-preview {
+  margin-top: 8px;
+  padding: 10px 12px;
+  border-radius: var(--md-sys-shape-corner-small);
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-primary) 30%, var(--md-sys-color-outline-variant));
+  background: var(--md-sys-color-surface-container-low);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.provision-join-meta-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.provision-join-meta-summary {
+  font-size: 0.8rem;
+  color: var(--md-sys-color-on-surface-variant);
+}
 /* Release creation UX: visual case picker, version/commit chips, advanced settings & graph checkboxes (Material Design 3 spacing rhythm) */
 .rel-case-picker {
   margin: 16px 0 20px;
