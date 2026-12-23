@@ -41,4 +41,10 @@ test('CASE-NERV-427: rail compresses to 6 destinations, /companions integrates r
     assert.ok(en[key], `EN i18n missing ${key}`);
   }
   assert.deepEqual(Object.keys(ko).sort(), Object.keys(en).sort(), 'shell-ui KO/EN i18n keys must match');
+
+  // 5. demo-smoke.cjs must navigate to /agents and /cost via #companion-subtabs, never #railNav
+  const demoSmoke = fs.readFileSync(path.join(uiRoot, 'demo/demo-smoke.cjs'), 'utf8');
+  assert.doesNotMatch(demoSmoke, /#railNav\s+\.dest\[href=[^\]]*\/(agents|cost)/, 'demo-smoke.cjs must not click removed /agents or /cost rail links');
+  assert.doesNotMatch(demoSmoke, /for\s*\(const\s+slug\s+of\s*\[[^\]]*['"]\/(agents|cost)['"]/, 'demo-smoke.cjs rail loop must not include /agents or /cost');
+  assert.match(demoSmoke, /#companion-subtabs\s+\[data-companion-tab=/, 'demo-smoke.cjs should navigate runtime/cost via #companion-subtabs');
 });
