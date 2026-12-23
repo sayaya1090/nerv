@@ -443,12 +443,31 @@ final class ReleaseDetailCard {
         HTMLElement list = add(panel, "div", "");
         list.className = "archived-case-list archived-release-list";
 
+        List<JSONObject> sortedRows = new ArrayList<>(archivedRows);
+        sortedRows.sort((a, b) -> {
+            JSONObject ra = obj(a, "release");
+            JSONObject rb = obj(b, "release");
+            String archA = str(a, "archived_at").trim();
+            if (archA.isEmpty() && ra != null) archA = str(ra, "archived_at").trim();
+            String archB = str(b, "archived_at").trim();
+            if (archB.isEmpty() && rb != null) archB = str(rb, "archived_at").trim();
+            int cmp = Double.compare(parseIsoMillis(archB), parseIsoMillis(archA));
+            if (cmp != 0) return cmp;
+            String dateA = ra == null ? "" : str(ra, "release_date").trim();
+            String dateB = rb == null ? "" : str(rb, "release_date").trim();
+            cmp = dateB.compareTo(dateA);
+            if (cmp != 0) return cmp;
+            String idA = ra == null ? "" : str(ra, "release_id").trim();
+            String idB = rb == null ? "" : str(rb, "release_id").trim();
+            return idB.compareToIgnoreCase(idA);
+        });
+
         Runnable redrawList = () -> {
             while (list.firstChild != null) list.removeChild(list.firstChild);
             String q = host.archiveReleaseQuery == null ? "" : host.archiveReleaseQuery.trim().toLowerCase();
             String[] tokens = q.isEmpty() ? new String[0] : q.split("\\s+");
             int shown = 0;
-            for (JSONObject row : archivedRows) {
+            for (JSONObject row : sortedRows) {
                 JSONObject r = obj(row, "release");
                 if (r == null) continue;
                 String relId = str(r, "release_id").trim();
@@ -458,6 +477,9 @@ final class ReleaseDetailCard {
                 String projectId = str(r, "project_id").trim();
                 String repoId = str(r, "target_repo_id").trim();
                 String sha = str(r, "candidate_sha").trim();
+                String archivedAt = str(row, "archived_at").trim();
+                if (archivedAt.isEmpty()) archivedAt = str(r, "archived_at").trim();
+                String archivedDate = formatArchivedTimestamp(archivedAt);
                 List<String> targetIds = Releases.strings(r, "target_ids");
                 List<String> includedCases = Releases.strings(r, "included_cases");
 
@@ -470,6 +492,8 @@ final class ReleaseDetailCard {
                         .append(projectId).append(' ')
                         .append(repoId).append(' ')
                         .append(sha).append(' ')
+                        .append(archivedDate).append(' ')
+                        .append(archivedAt).append(' ')
                         .append(String.join(" ", targetIds)).append(' ')
                         .append(String.join(" ", includedCases));
                 String haystack = blob.toString().toLowerCase();
@@ -504,6 +528,14 @@ final class ReleaseDetailCard {
                 }
                 if (!repoId.isEmpty()) {
                     add(head, "small", repoId).setAttribute("data-tone", "neutral");
+                }
+                if (!archivedDate.isEmpty()) {
+                    HTMLElement timeEl = add(head, "time", "");
+                    timeEl.className = "archived-at-badge";
+                    timeEl.setAttribute("datetime", archivedAt);
+                    timeEl.setAttribute("title", archivedAt);
+                    Icons.inline(timeEl, Icons.CLOCK);
+                    add(timeEl, "span", Labels.t("releases.archivedAtPrefix", "아카이브 ") + archivedDate);
                 }
                 if (!title.isEmpty()) {
                     add(main, "strong", title).className = "issue-triage-title";

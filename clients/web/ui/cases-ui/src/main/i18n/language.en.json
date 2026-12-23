@@ -367,5 +367,6 @@
   "cases.autoMergeOnVerifyHint": "Automatically merge the PR into the target release (or default branch) once verified.",
   "cases.targetReleaseBadge": "Release & Auto-Merge",
   "cases.autoMergeEnabledBadge": "Auto-merge on verify",
-  "cases.releaseOptionsSave": "Save options"
+  "cases.releaseOptionsSave": "Save options",
+  "cases.archivedAtPrefix": "Archived "
 }

@@ -37,4 +37,41 @@ test("Cases.java #archived-cases-panel displays result count, distinct empty mes
 
 test("console.css styles .archive-result-count for archived search toolbars", () => {
   assert.match(consoleCss, /\.archive-result-count\s*\{[^}]*tabular-nums;/);
+  assert.match(consoleCss, /\.archived-at-badge\s*\{[^}]*tabular-nums;/);
+});
+
+test("Cases.java and ReleaseDetailCard.java sort archived lists by archived_at descending and render date badges", () => {
+  const viewJava = fs.readFileSync(
+    path.join(uiRoot, "ui-components/src/main/java/dev/sayaya/nerv/components/View.java"),
+    "utf8"
+  );
+  assert.match(viewJava, /public static double parseIsoMillis\(String iso\)/);
+  assert.match(viewJava, /public static String formatArchivedTimestamp\(String iso\)/);
+
+  // Cases.java sorting + date badge + search blob
+  assert.match(casesJava, /sortedRows\.sort\(\(a,\s*b\)\s*->/);
+  assert.match(casesJava, /parseIsoMillis\(str\(b,\s*"archived_at"\)\)/);
+  assert.match(casesJava, /formatArchivedTimestamp\(archivedAt\)/);
+  assert.match(casesJava, /timeEl\.className = "archived-at-badge";/);
+  assert.match(casesJava, /timeEl\.setAttribute\("datetime",\s*archivedAt\);/);
+  assert.match(casesJava, /timeEl\.setAttribute\("title",\s*archivedAt\);/);
+  assert.match(casesJava, /cases\.archivedAtPrefix/);
+
+  // Releases.java / ReleaseDetailCard.java sorting + dependency tracking + date badge
+  assert.match(releasesJava, /fields\(row,\s*"archived_at"\)/);
+  assert.match(releasesJava, /sortedRows\.sort\(\(a,\s*b\)\s*->/);
+  assert.match(releasesJava, /Double\.compare\(parseIsoMillis\(archB\),\s*parseIsoMillis\(archA\)\)/);
+  assert.match(releasesJava, /formatArchivedTimestamp\(archivedAt\)/);
+  assert.match(releasesJava, /timeEl\.className = "archived-at-badge";/);
+  assert.match(releasesJava, /releases\.archivedAtPrefix/);
+
+  // Symmetric KO/EN i18n keys
+  const casesKo = JSON.parse(fs.readFileSync(path.join(uiRoot, "cases-ui/src/main/i18n/language.ko.json"), "utf8"));
+  const casesEn = JSON.parse(fs.readFileSync(path.join(uiRoot, "cases-ui/src/main/i18n/language.en.json"), "utf8"));
+  const relKo = JSON.parse(fs.readFileSync(path.join(uiRoot, "releases-ui/src/main/i18n/language.ko.json"), "utf8"));
+  const relEn = JSON.parse(fs.readFileSync(path.join(uiRoot, "releases-ui/src/main/i18n/language.en.json"), "utf8"));
+  assert.ok(casesKo["cases.archivedAtPrefix"]);
+  assert.ok(casesEn["cases.archivedAtPrefix"]);
+  assert.ok(relKo["releases.archivedAtPrefix"]);
+  assert.ok(relEn["releases.archivedAtPrefix"]);
 });

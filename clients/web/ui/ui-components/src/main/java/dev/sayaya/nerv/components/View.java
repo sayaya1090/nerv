@@ -1344,4 +1344,34 @@ public class View {
         return new String[]{tag, name, detail};
     }
 
+    public static double parseIsoMillis(String iso) {
+        if (iso == null) return 0;
+        String trimmed = iso.trim();
+        if (trimmed.isEmpty()) return 0;
+        double ms = elemental2.core.JsDate.parse(trimmed);
+        return Double.isNaN(ms) ? 0 : ms;
+    }
+
+    public static String formatArchivedTimestamp(String iso) {
+        if (iso == null) return "";
+        String trimmed = iso.trim();
+        if (trimmed.isEmpty()) return "";
+        double ms = elemental2.core.JsDate.parse(trimmed);
+        if (Double.isNaN(ms)) {
+            String normalized = trimmed.replace('T', ' ');
+            return normalized.length() >= 16 ? normalized.substring(0, 16) : normalized;
+        }
+        elemental2.core.JsDate d = new elemental2.core.JsDate(ms);
+        int year = d.getFullYear();
+        int month = d.getMonth() + 1;
+        int day = d.getDate();
+        int hour = d.getHours();
+        int minute = d.getMinutes();
+        return year + "-" + pad2(month) + "-" + pad2(day) + " " + pad2(hour) + ":" + pad2(minute);
+    }
+
+    private static String pad2(int n) {
+        return n < 10 ? ("0" + n) : String.valueOf(n);
+    }
+
 }
