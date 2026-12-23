@@ -476,12 +476,15 @@ func (s *Server) buildInboxPayload(
 					seatHint = strings.TrimSpace(it.CaseProposal.SuggestedSeat)
 				}
 				proposalDraftsByDec[it.DecisionID] = app.CaseProposalOverride{
-					Goal:         strings.TrimSpace(cObj.Goal),
-					Details:      cObj.Details,
-					AssignedSeat: seatHint,
-					MaxMinutes:   cObj.Appetite.MaxMinutes,
-					WorkspaceID:  strings.TrimSpace(cObj.WorkspaceID),
-					TargetBranch: strings.TrimSpace(cObj.TargetBranch),
+					Goal:              strings.TrimSpace(cObj.Goal),
+					Details:           cObj.Details,
+					AssignedSeat:      seatHint,
+					MaxMinutes:        cObj.Appetite.MaxMinutes,
+					WorkspaceID:       strings.TrimSpace(cObj.WorkspaceID),
+					TargetBranch:      strings.TrimSpace(cObj.TargetBranch),
+					TargetReleaseID:   strings.TrimSpace(cObj.TargetReleaseID),
+					AutoMergeOnVerify: cObj.AutoMergeOnVerify,
+					ProjectID:         strings.TrimSpace(cObj.ProjectID),
 				}
 			}
 		}
@@ -529,6 +532,27 @@ func (s *Server) buildInboxPayload(
 		availableSeats = append(availableSeats, sid)
 	}
 	slices.Sort(availableSeats)
+	activeReleases := make([]map[string]any, 0)
+	if z == zone.Secure && len(allRels) > 0 {
+		relIDs := make([]string, 0, len(allRels))
+		for rid := range allRels {
+			relIDs = append(relIDs, rid)
+		}
+		slices.Sort(relIDs)
+		for _, rid := range relIDs {
+			rel := allRels[rid]
+			if !rel.State.CanUpdateMilestones() {
+				continue
+			}
+			activeReleases = append(activeReleases, map[string]any{
+				"release_id":   rel.ReleaseID,
+				"version":      rel.Version,
+				"title":        rel.Title,
+				"state":        rel.State,
+				"workspace_id": rel.WorkspaceID,
+			})
+		}
+	}
 	orgProvisions := s.inboxOrgProvisionsForWorkspace(ctx, z, workspaceID)
 	payload := map[string]any{
 		"snapshot_token":            webInboxSnapshot(snapshotSource),
@@ -540,6 +564,7 @@ func (s *Server) buildInboxPayload(
 		"inquiries":                 inquiriesByDec,
 		"assignees":                 assigneesByDec,
 		"available_seats":           availableSeats,
+		"active_releases":           activeReleases,
 		"proposal_drafts":           proposalDraftsByDec,
 		"seat_runtime_states":       s.seatRuntimeStatesForRequest(r, z, seats, s.svc.ListActiveRuns(z)),
 		"case_sessions":             caseSessionsByCase,
@@ -551,6 +576,11 @@ func (s *Server) buildInboxPayload(
 		"canary_reports":            canaryByDec,
 		"doc_refs":                  docRefsByDec,
 		"decision_contexts":         contextsByDec,
+	}
+	if workspaceID != "" {
+		if wsObj, ok := s.svc.Workspace(workspaceID); ok {
+			payload["workspace_projects"] = workspaceProjectList(wsObj, z)
+		}
 	}
 	if preferredOverride != nil {
 		payload["preferred_sessions"] = preferredOverride

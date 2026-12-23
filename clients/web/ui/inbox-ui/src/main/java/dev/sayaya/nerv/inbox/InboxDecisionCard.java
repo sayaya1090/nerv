@@ -282,11 +282,14 @@ final class InboxDecisionCard {
 
         String snapshot = str(payload, "snapshot_token");
 
-        // Inline editable proposal form for `case_propose` cards (CASE-NERV-360).
+        // Inline editable proposal form for `case_propose` cards (CASE-NERV-360, CASE-NERV-504).
         final String[] propOrigGoal = new String[]{""};
         final String[] propOrigDetails = new String[]{""};
         final String[] propOrigSeat = new String[]{""};
         final int[] propOrigMinutes = new int[]{0};
+        final String[] propOrigRelease = new String[]{""};
+        final boolean[] propOrigAutoMerge = new boolean[]{false};
+        final String[] propOrigProject = new String[]{""};
         final boolean isEditableCaseProposal = "case_propose".equals(kind) && !alreadyResolved;
         if (isEditableCaseProposal) {
             JSONObject draftsMap = obj(payload, "proposal_drafts");
@@ -301,11 +304,17 @@ final class InboxDecisionCard {
                     ? str(draftObj, "assigned_seat")
                     : (propSpec != null ? str(propSpec, "suggested_seat") : "");
             propOrigMinutes[0] = draftObj != null ? jsonInt(draftObj, "max_minutes") : 0;
+            propOrigRelease[0] = draftObj != null ? str(draftObj, "target_release_id") : "";
+            propOrigAutoMerge[0] = draftObj != null && bool(draftObj, "auto_merge_on_verify");
+            propOrigProject[0] = draftObj != null ? str(draftObj, "project_id") : "";
 
             String curGoal = host.draftProposalGoals.getOrDefault(cardKey, propOrigGoal[0]);
             String curDetails = host.draftProposalDetails.getOrDefault(cardKey, propOrigDetails[0]);
             String curSeat = host.draftProposalSeats.getOrDefault(cardKey, propOrigSeat[0]);
             String curMinutes = host.draftProposalMinutes.getOrDefault(cardKey, propOrigMinutes[0] > 0 ? String.valueOf(propOrigMinutes[0]) : "");
+            String curRelease = host.draftProposalReleases.getOrDefault(cardKey, propOrigRelease[0]);
+            boolean curAutoMerge = host.draftProposalAutoMerge.getOrDefault(cardKey, propOrigAutoMerge[0]);
+            String curProject = host.draftProposalProjects.getOrDefault(cardKey, propOrigProject[0]);
 
             HTMLDetailsElement editDetails = (HTMLDetailsElement) DomGlobal.document.createElement("details");
             editDetails.className = "doc-reader case-proposal-edit-details";
@@ -360,12 +369,87 @@ final class InboxDecisionCard {
             }
             rowGrid.appendChild(seatSel);
 
-            HTMLElement minIn = add(rowGrid, "md-outlined-text-field", "");
+            HTMLElement budgetWrap = add(rowGrid, "div", "");
+            budgetWrap.className = "case-budget-field";
+            HTMLElement minIn = add(budgetWrap, "md-outlined-text-field", "");
             minIn.className = "case-propose-edit-minutes";
             minIn.setAttribute("type", "number");
             minIn.setAttribute("min", "1");
             minIn.setAttribute("label", Labels.t("inbox.caseProp.maxMinutes", "실행 시간 예산 (분)"));
             setFieldValue(minIn, curMinutes);
+
+            HTMLElement presetBar = add(budgetWrap, "div", "");
+            presetBar.className = "case-budget-presets case-propose-edit-minutes-presets";
+
+            HTMLElement projSel = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
+            projSel.className = "case-propose-edit-project";
+            projSel.setAttribute("label", Labels.t("inbox.caseProp.project", "프로젝트"));
+            Icons.slot(projSel, "leading-icon", Icons.FOLDER_OPEN);
+            HTMLElement noProjOpt = (HTMLElement) DomGlobal.document.createElement("md-select-option");
+            noProjOpt.setAttribute("value", "");
+            if (curProject.isEmpty()) noProjOpt.setAttribute("selected", "");
+            add(noProjOpt, "div", Labels.t("inbox.caseProp.projectNone", "프로젝트 미지정")).setAttribute("slot", "headline");
+            projSel.appendChild(noProjOpt);
+            List<JSONValue> wsProjects = values(payload, "workspace_projects");
+            for (JSONValue pv : wsProjects) {
+                JSONObject pr = pv.isObject();
+                if (pr == null) continue;
+                String pid = str(pr, "project_id").trim();
+                if (pid.isEmpty()) continue;
+                String pname = str(pr, "name").trim();
+                HTMLElement opt = (HTMLElement) DomGlobal.document.createElement("md-select-option");
+                opt.setAttribute("value", pid);
+                if (pid.equals(curProject)) opt.setAttribute("selected", "");
+                add(opt, "div", pname.isEmpty() ? pid : pname).setAttribute("slot", "headline");
+                projSel.appendChild(opt);
+            }
+            if (wsProjects.isEmpty() && curProject.isEmpty()) {
+                projSel.setAttribute("hidden", "");
+            }
+            form.appendChild(projSel);
+
+            HTMLElement releaseGroup = add(form, "div", "");
+            releaseGroup.className = "case-release-options-group";
+
+            HTMLElement relSel = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
+            relSel.className = "case-propose-edit-release";
+            relSel.setAttribute("label", Labels.t("inbox.caseProp.targetRelease", "대상 릴리즈 자동 편입 (선택)"));
+            Icons.slot(relSel, "leading-icon", Icons.ROCKET_SOLID);
+            HTMLElement noRelOpt = (HTMLElement) DomGlobal.document.createElement("md-select-option");
+            noRelOpt.setAttribute("value", "");
+            if (curRelease.isEmpty()) noRelOpt.setAttribute("selected", "");
+            add(noRelOpt, "div", Labels.t("inbox.caseProp.targetReleaseNone", "없음 (일반 케이스)")).setAttribute("slot", "headline");
+            relSel.appendChild(noRelOpt);
+            for (JSONValue rv : values(payload, "active_releases")) {
+                JSONObject rel = rv.isObject();
+                if (rel == null) continue;
+                String rid = str(rel, "release_id").trim();
+                if (rid.isEmpty()) continue;
+                String ver = str(rel, "version").trim();
+                String title = str(rel, "title").trim();
+                String label = ver.isEmpty() ? rid : (ver + " · " + (title.isEmpty() ? rid : title));
+                HTMLElement opt = (HTMLElement) DomGlobal.document.createElement("md-select-option");
+                opt.setAttribute("value", rid);
+                if (rid.equals(curRelease)) opt.setAttribute("selected", "");
+                add(opt, "div", label).setAttribute("slot", "headline");
+                relSel.appendChild(opt);
+            }
+            releaseGroup.appendChild(relSel);
+
+            HTMLElement autoMergeWrap = add(releaseGroup, "label", "");
+            autoMergeWrap.className = curAutoMerge ? "case-auto-merge-toggle is-compact is-active" : "case-auto-merge-toggle is-compact";
+            HTMLElement autoMergeLead = add(autoMergeWrap, "span", "");
+            autoMergeLead.className = "case-auto-merge-lead";
+            Icons.inline(autoMergeLead, Icons.CODE_BRANCH);
+            HTMLElement autoMergeCopy = add(autoMergeLead, "span", "");
+            autoMergeCopy.className = "case-auto-merge-copy";
+            add(autoMergeCopy, "strong", Labels.t("inbox.caseProp.autoMergeLabel", "검증 완료 시 PR 자동 Merge"));
+            add(autoMergeCopy, "small", Labels.t("inbox.caseProp.autoMergeHint", "검증 완료 후 PR이 준비되면 대상 릴리즈(또는 기본 브랜치)로 자동 Merge합니다."));
+            HTMLElement autoMergeSwitch = add(autoMergeWrap, "md-switch", "");
+            autoMergeSwitch.className = "case-propose-edit-auto-merge";
+            autoMergeSwitch.setAttribute("icons", "");
+            autoMergeSwitch.setAttribute("aria-label", Labels.t("inbox.caseProp.autoMergeLabel", "검증 완료 시 PR 자동 Merge"));
+            setSwitchSelected(autoMergeSwitch, curAutoMerge);
 
             HTMLElement editActions = add(form, "div", "");
             editActions.className = "case-proposal-edit-actions";
@@ -378,10 +462,16 @@ final class InboxDecisionCard {
                 String s = host.draftProposalSeats.getOrDefault(cardKey, propOrigSeat[0]).trim();
                 String mStr = host.draftProposalMinutes.getOrDefault(cardKey, propOrigMinutes[0] > 0 ? String.valueOf(propOrigMinutes[0]) : "").trim();
                 String origMStr = propOrigMinutes[0] > 0 ? String.valueOf(propOrigMinutes[0]) : "";
+                String r = host.draftProposalReleases.getOrDefault(cardKey, propOrigRelease[0]).trim();
+                boolean am = host.draftProposalAutoMerge.getOrDefault(cardKey, propOrigAutoMerge[0]);
+                String p = host.draftProposalProjects.getOrDefault(cardKey, propOrigProject[0]).trim();
                 boolean dirty = !g.equals(propOrigGoal[0].trim())
                         || !d.equals(propOrigDetails[0].trim())
                         || !s.equals(propOrigSeat[0].trim())
-                        || !mStr.equals(origMStr);
+                        || !mStr.equals(origMStr)
+                        || !r.equals(propOrigRelease[0].trim())
+                        || am != propOrigAutoMerge[0]
+                        || !p.equals(propOrigProject[0].trim());
                 if (dirty) {
                     editedBadge.removeAttribute("hidden");
                     resetBtn.removeAttribute("hidden");
@@ -391,6 +481,25 @@ final class InboxDecisionCard {
                 }
             };
             syncEditedBadge.run();
+
+            String[][] minPresets = new String[][]{
+                    {"45", Labels.t("inbox.caseProp.budgetPreset45m", "45분")},
+                    {"120", Labels.t("inbox.caseProp.budgetPreset2h", "2시간 (120분)")},
+                    {"240", Labels.t("inbox.caseProp.budgetPreset4h", "4시간 (240분)")},
+                    {"480", Labels.t("inbox.caseProp.budgetPreset8h", "8시간 (480분)")}
+            };
+            for (String[] preset : minPresets) {
+                final String presetVal = preset[0];
+                HTMLElement pBtn = add(presetBar, "button", preset[1]);
+                pBtn.setAttribute("type", "button");
+                pBtn.setAttribute("data-minutes", presetVal);
+                pBtn.className = "case-budget-preset-btn";
+                pBtn.addEventListener("click", evt -> {
+                    setFieldValue(minIn, presetVal);
+                    host.draftProposalMinutes.put(cardKey, presetVal);
+                    syncEditedBadge.run();
+                });
+            }
 
             goalIn.addEventListener("input", evt -> {
                 host.draftProposalGoals.put(cardKey, fieldValue(goalIn));
@@ -408,15 +517,38 @@ final class InboxDecisionCard {
                 host.draftProposalMinutes.put(cardKey, fieldValue(minIn));
                 syncEditedBadge.run();
             });
+            projSel.addEventListener("change", evt -> {
+                host.draftProposalProjects.put(cardKey, fieldValue(projSel));
+                syncEditedBadge.run();
+            });
+            relSel.addEventListener("change", evt -> {
+                host.draftProposalReleases.put(cardKey, fieldValue(relSel));
+                syncEditedBadge.run();
+            });
+            autoMergeSwitch.addEventListener("change", evt -> {
+                boolean on = isSwitchSelected(autoMergeSwitch);
+                if (on) autoMergeWrap.classList.add("is-active");
+                else autoMergeWrap.classList.remove("is-active");
+                host.draftProposalAutoMerge.put(cardKey, on);
+                syncEditedBadge.run();
+            });
             resetBtn.addEventListener("click", evt -> {
                 host.draftProposalGoals.remove(cardKey);
                 host.draftProposalDetails.remove(cardKey);
                 host.draftProposalSeats.remove(cardKey);
                 host.draftProposalMinutes.remove(cardKey);
+                host.draftProposalReleases.remove(cardKey);
+                host.draftProposalAutoMerge.remove(cardKey);
+                host.draftProposalProjects.remove(cardKey);
                 setFieldValue(goalIn, propOrigGoal[0]);
                 setFieldValue(detailsIn, propOrigDetails[0]);
                 setFieldValue(seatSel, propOrigSeat[0]);
                 setFieldValue(minIn, propOrigMinutes[0] > 0 ? String.valueOf(propOrigMinutes[0]) : "");
+                setFieldValue(projSel, propOrigProject[0]);
+                setFieldValue(relSel, propOrigRelease[0]);
+                setSwitchSelected(autoMergeSwitch, propOrigAutoMerge[0]);
+                if (propOrigAutoMerge[0]) autoMergeWrap.classList.add("is-active");
+                else autoMergeWrap.classList.remove("is-active");
                 syncEditedBadge.run();
             });
             editDetails.addEventListener("toggle", evt -> {
@@ -532,6 +664,9 @@ final class InboxDecisionCard {
                         String d = host.draftProposalDetails.getOrDefault(cardKey, propOrigDetails[0]).trim();
                         String s = host.draftProposalSeats.getOrDefault(cardKey, propOrigSeat[0]).trim();
                         String mStr = host.draftProposalMinutes.getOrDefault(cardKey, propOrigMinutes[0] > 0 ? String.valueOf(propOrigMinutes[0]) : "").trim();
+                        String rel = host.draftProposalReleases.getOrDefault(cardKey, propOrigRelease[0]).trim();
+                        boolean autoMerge = host.draftProposalAutoMerge.getOrDefault(cardKey, propOrigAutoMerge[0]);
+                        String proj = host.draftProposalProjects.getOrDefault(cardKey, propOrigProject[0]).trim();
                         if (!g.isEmpty() && !g.equals(propOrigGoal[0].trim())) {
                             ov.put("goal", new com.google.gwt.json.client.JSONString(g));
                         }
@@ -548,6 +683,15 @@ final class InboxDecisionCard {
                                     ov.put("max_minutes", new com.google.gwt.json.client.JSONNumber(mVal));
                                 }
                             } catch (NumberFormatException ignored) {}
+                        }
+                        if (!rel.isEmpty() && !rel.equals(propOrigRelease[0].trim())) {
+                            ov.put("target_release_id", new com.google.gwt.json.client.JSONString(rel));
+                        }
+                        if (autoMerge && autoMerge != propOrigAutoMerge[0]) {
+                            ov.put("auto_merge_on_verify", com.google.gwt.json.client.JSONBoolean.getInstance(true));
+                        }
+                        if (!proj.isEmpty() && !proj.equals(propOrigProject[0].trim())) {
+                            ov.put("project_id", new com.google.gwt.json.client.JSONString(proj));
                         }
                         if (!ov.keySet().isEmpty()) {
                             Host.resolveCaseProposal(caseId, id, key, snapshot, ov.toString());
@@ -1349,6 +1493,18 @@ final class InboxDecisionCard {
             }
         });
         sendBtn.addEventListener("click", evt -> send.run());
+    }
+
+    static boolean isSwitchSelected(HTMLElement sw) {
+        Object v = Js.asPropertyMap(sw).get("selected");
+        if (v instanceof Boolean) return (Boolean) v;
+        return sw.hasAttribute("selected");
+    }
+
+    static void setSwitchSelected(HTMLElement sw, boolean on) {
+        Js.asPropertyMap(sw).set("selected", on);
+        if (on) sw.setAttribute("selected", "");
+        else sw.removeAttribute("selected");
     }
 
 }

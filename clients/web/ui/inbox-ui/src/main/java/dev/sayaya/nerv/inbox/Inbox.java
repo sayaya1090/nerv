@@ -44,6 +44,9 @@ public class Inbox implements EntryPoint {
     final Map<String, String> draftProposalDetails = new HashMap<>();
     final Map<String, String> draftProposalSeats = new HashMap<>();
     final Map<String, String> draftProposalMinutes = new HashMap<>();
+    final Map<String, String> draftProposalReleases = new HashMap<>();
+    final Map<String, Boolean> draftProposalAutoMerge = new HashMap<>();
+    final Map<String, String> draftProposalProjects = new HashMap<>();
     final Map<String, String> draftDirectiveSeats = new HashMap<>();
     final Map<String, String> draftDirectiveSessions = new HashMap<>();
     final Map<String, String> draftDirectives = new HashMap<>();
