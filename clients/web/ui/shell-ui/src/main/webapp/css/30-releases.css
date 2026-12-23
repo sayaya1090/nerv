@@ -1034,3 +1034,21 @@ md-outlined-text-field.proj-desc-textarea {
   gap: 8px;
 }
 
+
+/* CASE-NERV-476: PROD Stage Visual Emphasis & Badge */
+.rel-detail-card.is-prod-stage {
+  border-color: color-mix(in srgb, var(--md-sys-color-error) 52%, var(--md-sys-color-outline-variant));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--md-sys-color-error) 24%, transparent);
+}
+.rel-prod-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: var(--md-sys-color-on-error);
+  background: var(--md-sys-color-error);
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-error) 75%, #000);
+}
