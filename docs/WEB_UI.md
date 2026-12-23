@@ -331,17 +331,29 @@ flowchart LR
 
 ---
 
-## 7. 최근 UX/IA 개편 및 정보 밀도 규약 (`#423`, `#426`, `#427`, `#428`, `#429`)
+## 7. 최근 UX/IA 개편, 안전장치·모션·키보드 및 케이스-릴리즈 연동 규약 (`#423` ~ `#490`)
 
-1. **6개 압축 레일 IA 및 컴패니언 하위 통합 탭 (`#427`)**:
+1. **6개 압축 레일 IA, 컴패니언 하위 통합 탭 및 셸 크롬 다이어트 (`#427`, `#450`, `#458`, `#464`)**:
    - 좌측 메인 레일(`#railNav`)은 작업 흐름 중심 6개(`결정 수신함`, `케이스`, `릴리즈`, `산출물`, `컴패니언`, `설정`)로 압축되며, `/companions`, `/agents`, `/cost`는 상단 **`#companion-subtabs`** (`[data-companion-tab="seats|agents|cost"]`)로 1클릭 전환됩니다(기존 `/agents`, `/cost`, `/seats` URL 및 `?seat=...` 딥링크 하위 호환 유지).
-   - 좌측 레일 하단 `#railFoot`에는 노드 관리자 전용 **`#open-node-admin`**(`노드 관리`)이 분리 배치되고, 상단 툴바에는 **`#scope-context-badge`**(`data-scope="workspace"` | `"node"`)가 현재 컨텍스트를 명시합니다.
-2. **통합 스케줄러 정본 편집 및 컴패니언 연동 (`#423`)**:
-   - `/agents`의 `#scheduler-panel` 내 `#scheduler-routines-section` · `#routine-editor-form`이 시스템 잡과 컴패니언 자율 루틴의 단일 편집 정본 화면이며, `/companions/<id>`의 `#seat-routines-panel`은 동일 원천 데이터를 공유해 조회·토글·즉시 실행 및 `/agents?seat=<id>` 딥링크를 제공합니다.
+   - 좌측 레일 하단 설정 진입은 **`#open-settings`** 단일 메뉴로 통합되었고(중복 `#open-node-admin` 및 워크스페이스 `/settings` 내 중복 노드관리 버튼 제거), 상단 툴바의 중복 워크스페이스 칩(`#scope-context-badge`)과 영문 아이브로우(`.eyebrow`)를 제거했으며, `#stream` 연결 상태 표시는 정상 연결(`online`) 시 숨기고 끊김/재연결 시에만 경고 배지로 노출합니다.
+   - 워크스페이스 `/settings` 화면에서는 서버/워크스페이스 설정과 현재 브라우저(`localStorage`)에만 저장되는 개인 표시 설정(표시 언어·콘솔 테마·HUD 스캔라인)을 시각적으로 구분합니다.
+2. **통합 스케줄러 정본 편집 및 컴패니언 연동 (`#423`, `#456`)**:
+   - `/agents`의 `#scheduler-panel` 내 `#scheduler-routines-section` · `#routine-editor-form`이 시스템 잡과 컴패니언 자율 루틴의 단일 편집 정본 화면이며, `/companions/<id>`의 `#seat-routines-panel`은 동일 원천 데이터를 공유해 조회·토글·즉시 실행 및 `/agents?seat=<id>&new_routine=1` 딥링크(자동 스크롤 포함)를 제공합니다. 워크스페이스 컨텍스트 `/api/workspaces/{id}/menus`도 `can_manage`를 반환해 워크스페이스 관리자가 자율 루틴을 정상 등록·편집할 수 있습니다.
 3. **정보 밀도 다이어트, 인라인 프리뷰, 상단 CTA 바 및 칩 여백 (`#428`)**:
    - `cases-ui`, `releases-ui`, `seats-ui`, `agents-ui` 카드의 저빈도 메타데이터는 `.card-meta-details` 접힘 섹션으로 분리하고, `/inbox` 결정 카드에는 `.inbox-inline-preview` 인라인 근거 미리보기를 제공합니다.
    - 케이스·릴리즈 상세 상단에는 단일 최우선 액션을 강조하는 `#case-primary-cta-bar`와 `#release-primary-cta-bar`를 배치했습니다.
    - 전 화면 칩 그룹(`md-chip-set`, `.chips`, `.rel-case-chips`, `.issue-filter-chips`, `.hub-filters`, `.agents-filter-chips`, `.cost-period-chips`)에는 공통 `gap: 8px`와 `:not(:last-child)` `margin-bottom: 12px` 규칙을 일괄 적용합니다.
-4. **릴리즈 생성 시 PR 자동 Merge (`#426`) 및 BFF/UI 브리지 통합 (`#429`)**:
-   - `/releases/new`의 `#new-rel-auto-merge`(기본 ON)는 릴리즈 생성 직후 충돌 없는 PR을 자동 Merge하고 최신 `candidate_sha`로 갱신합니다.
-   - Go BFF의 노드·워크스페이스 `/api/agents` 핸들러는 공통 `serveScopedAgents` 파이프라인(`scope_helpers.go`)으로 단일화되었고, `Host.apiRequest` 공통 브리지 헬퍼와 `SeatRoutinesPanel` 독립 컴포넌트 분리가 적용되었습니다.
+4. **릴리즈 생성 PR 자동 Merge 진행 다이얼로그 및 충돌 자동 해소·재머지 (`#426`, `#455`)**:
+   - `/releases/new`의 `#new-rel-auto-merge`(기본 ON)는 릴리즈 저장 시 `#confirm` 실시간 진행 다이얼로그(`operation.progress` WebSocket 프로그레스바)와 함께 포함 PR을 순차 Merge하고 최신 `candidate_sha`로 갱신합니다.
+   - 선행 PR Merge로 후속 PR에 충돌이 발생하면 자동으로 충돌 해소 턴을 위임하고 해소 완료 후 재머지를 이어가는 파이프라인(PR당 재시도 한도 가드 포함)을 지원합니다.
+5. **케이스 대상 릴리즈 자동 편입 및 검증 완료 시 PR 자동 Merge 옵션 (`#490`, [CONTRACTS.md](CONTRACTS.md) `case.release_options_updated`)**:
+   - `GET /api/cases`는 현재 스코프의 미완료 릴리즈 목록(`active_releases`)을 함께 반환하며, `POST /api/cases` 및 `POST /api/cases/{caseID}/release-options`로 `target_release_id`와 `auto_merge_on_verify`를 지정·변경할 수 있습니다.
+   - 새 케이스 등록 폼(`CaseCreateForm`: `#new-case-target-release`, `#new-case-auto-merge`)과 케이스 상세(`CaseDetailPanel`: `#case-target-release-badge`, `#case-auto-merge-badge`, `#case-release-options-box`)에서 일반 케이스에도 동일 옵션을 제공하며, 릴리즈 실패 수정 케이스는 기본 활성화됩니다.
+   - `target_release_id` 지정 시 미완료 릴리즈의 `included_cases`에 자동 편입되며, `auto_merge_on_verify=true`인 케이스가 `verified`에 도달하면 릴리즈 PR 자동 Merge(또는 대상 릴리즈 미지정 시 단독 PR `squash` Merge)를 멱등 실행합니다.
+6. **실수 방지 안전장치, 전환 모션 및 키보드 생산성 (`#476`, `#477`, `#478`, `#482`)**:
+   - **안전장치 (`#476`)**: `#confirm` Danger 톤 및 고위험 2단계 확인 가드, 아카이브 Undo 스낵바, 미저장 폼 이탈 방지(`beforeunload`/라우트 가드), `open` 구역/`prod` 스테이지 시각 경고, 중복 클릭 방지 버튼 Busy 상태를 전역 적용합니다.
+   - **모션 (`#477`, `#482`)**: 활성 파이프라인·계보 그래프 엣지 에너지 대시 및 노드 호흡 글로우, 슬라이딩 탭 인디케이터, 라우트 이동 시 **즉시 비우기(Leave `110ms`) → Shimmer 스켈레톤 → 순차 진입(Stagger Enter)** 3단계 전환 애니메이션을 적용합니다(`prefers-reduced-motion: reduce` 준수).
+   - **키보드 (`#478`)**: 커맨드 팔레트(`⌘K` / `Ctrl+K`), `Control` 길게 누르기 실시간 단축키 힌트 오버레이, 에이전트 독 메시지 입력 히스토리(`↑` / `↓`, 최근 50건 `localStorage` 영속화)를 제공합니다.
+7. **BFF/UI 모듈 책임별 분할 (`#429`, `#441`, `#444`, `#446`, `#447`, `#466`, `#468`)**:
+   - Go BFF는 워크스페이스/노드 핸들러를 공통 `serveScoped*` 파이프라인으로 단일화하고 `server_routes.go`·`server_auth.go`·`server_stream.go`로 책임을 분리했습니다.
+   - 프론트엔드는 `shell-ui` JS(13개 모듈)·CSS(14개 모듈)를 `assemble-assets.mjs`로 조립·검증하고, `cases-ui`·`seats-ui`·`releases-ui`·`hub-ui`·`settings-ui`·`inbox-ui`를 패널/폼 단위 협업 클래스로 분리해 부분 업데이트 정밀도와 유지보수성을 확보했습니다.
