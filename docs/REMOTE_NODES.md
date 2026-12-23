@@ -32,8 +32,9 @@
 
 노드 관리자는 `/settings`의 원격 피어 카드 및 **클러스터 업데이트 패널(`#peer-upgrade-panel`)**에서 연결된 노드들의 실시간 상태와 버전을 점검·동기화할 수 있다:
 - **병렬 실시간 헬스·버전 프로브 (`GET /api/peers`, `GET /api/peers/upgrade`)**: 등록된 각 원격 피어에 짧은 타임아웃 mTLS 프로브(`/api/a2a/card`)를 병렬 수행해 `status` (`online`/`offline`), `latency_ms`, `checked_at`, 원격 노드의 `version`·`commit_sha` 및 로컬 대비 버전 차이를 실시간으로 표시한다.
-- **공식/미러 릴리즈 피드 URL 설정 (`PUT /api/peers/upgrade/feed`)**: 폐쇄망/사내 미러 환경을 포함해 클러스터가 참조할 공식 또는 내부 릴리즈 피드 URL을 설정한다.
-- **승인 기반 단일 정본 스테이징 동기화 및 미존재 릴리즈 자동 취소 (`POST /api/peers/upgrade/*`)**: 수동 업그레이드 트리거 시 피드에서 실제 릴리즈 아티팩트 존재 여부와 무결성을 먼저 검증하며(피드에 존재하지 않는 릴리즈 요청은 자동 취소), 단일 정본 스테이징 승인·취소 워크플로로 클러스터 버전을 일관되게 맞춘다.
+- **공식/미러 릴리즈 피드 URL 및 자동 동기화 설정 (`PUT /api/peers/upgrade/config`)**: 폐쇄망/사내 미러 환경을 포함해 클러스터가 참조할 공식 또는 내부 릴리즈 피드 URL과 피어 자동 적용(`auto_sync`) 여부를 설정한다.
+- **승인 기반 단일 정본 스테이징 및 피어 mTLS 자동 적용 (`POST /api/peers/upgrade/*`)**: 수동 업그레이드 트리거 시 피드에서 실제 릴리즈 아티팩트 존재 여부와 무결성을 먼저 검증하며(피드에 존재하지 않는 릴리즈 요청은 자동 취소), 코디네이터가 승인 시 1회 다운로드·SHA-256 검증 후 스테이징에 고정한다.
+- **피어 측 풀·검증·원자적 교체·ACK 흐름 (`nodecatalog.PollAndApplyUpgrades`)**: 코디네이터의 mTLS 리스너(`Catalog.ServeHTTP`)가 `GET /api/peers/upgrade/staged`, `GET /api/peers/upgrade/{id}/artifact`, `POST /api/peers/upgrade/{id}/ack`를 피어 인증서 신원 기반으로 제공한다. 피어는 `[upgrade] auto_sync = true` 백그라운드 폴러(`StartPeerUpgradePoller`, 기본 60초) 또는 수동 트리거(`POST /api/peers/upgrade/sync`)를 통해 `PullAndVerifyFromCoordinator`로 아티팩트를 내려받아 SHA-256을 검증하고, 기존 바이너리를 `.prev`로 백업한 뒤 원자적 교체(`AtomicReplaceBinary`) 후 mTLS `/ack`를 전송한다. 모든 대상 피어가 적용 완료되면 코디네이터는 상태를 `completed`로 전환하고 스테이징 디렉터리를 자동 정리한다(프로세스 재시작은 supervisor/launchd/systemd 또는 커스텀 `RestartFunc` 훅에 위임).
 
 ## 현재 지원하는 연결 및 수동 `nodes.json` 부트스트랩
 

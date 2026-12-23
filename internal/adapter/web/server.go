@@ -118,6 +118,7 @@ type Server struct {
 	nodeCatalog          *nodecatalog.Catalog
 	peerPairClient       *http.Client
 	upgradeMgr           *nodecatalog.ClusterUpgradeManager
+	peerUpgradeApplyOpts *nodecatalog.PeerApplyOptions
 	svc                  *app.Service
 	store                port.LedgerStore
 	secureToken          string
@@ -306,6 +307,9 @@ func NewServer(svc *app.Service, store port.LedgerStore, cfg Config) (*Server, e
 		return nil, err
 	}
 	s.registerRoutes()
+	if s.nodeCatalog != nil {
+		s.ensureUpgradeManager()
+	}
 	return s, nil
 }
 
