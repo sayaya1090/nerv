@@ -71,7 +71,7 @@ func cloneProviderCatalogMap(src map[string][]RuntimeProviderCatalog) map[string
 }
 
 func discoverRuntimeProvidersUncached(ctx context.Context) map[string][]RuntimeProviderCatalog {
-	pctx, cancel := context.WithTimeout(ctx, 2200*time.Millisecond)
+	pctx, cancel := context.WithTimeout(ctx, 6000*time.Millisecond)
 	defer cancel()
 
 	var (
@@ -145,7 +145,7 @@ func discoverRuntimeProvidersUncached(ctx context.Context) map[string][]RuntimeP
 	if len(agyModels) > 0 {
 		magiProviders = append(magiProviders, RuntimeProviderCatalog{
 			ID:          "antigravity",
-			Label:       "antigravity (Antigravity)",
+			Label:       "antigravity (Antigravity / agy)",
 			PrefixModel: true,
 			Models:      agyModels,
 		})
@@ -192,12 +192,20 @@ func discoverRuntimeProvidersUncached(ctx context.Context) map[string][]RuntimeP
 		}
 	}
 	if len(agyModels) > 0 {
-		result["agy"] = []RuntimeProviderCatalog{{
-			ID:          "agy",
-			Label:       "Antigravity",
-			PrefixModel: false,
-			Models:      agyModels,
-		}}
+		var nativeAgy []string
+		for _, m := range agyModels {
+			if m != "antigravity-default" {
+				nativeAgy = append(nativeAgy, m)
+			}
+		}
+		if len(nativeAgy) > 0 {
+			result["agy"] = []RuntimeProviderCatalog{{
+				ID:          "agy",
+				Label:       "Antigravity",
+				PrefixModel: false,
+				Models:      nativeAgy,
+			}}
+		}
 	}
 
 	// 3. `opencode`: multi-provider `<provider>/<model>` catalog.
@@ -334,24 +342,9 @@ func discoverCodexModels(ctx context.Context, snap magiPluginStoreSnapshot) []st
 	return filterValidModels(models)
 }
 
-func discoverAntigravityModels(ctx context.Context, snap magiPluginStoreSnapshot) []string {
-	if base := shimPortBaseURL(snap); base != "" {
-		if live := filterValidModels(probeOpenAIModels(ctx, base)); len(live) > 0 {
-			return live
-		}
-	}
-	agyBin, err := exec.LookPath("agy")
-	if err != nil {
-		return nil
-	}
-	cctx, cancel := context.WithTimeout(ctx, 1200*time.Millisecond)
-	defer cancel()
-	out, err := exec.CommandContext(cctx, agyBin, "models").Output()
-	if err != nil {
-		return nil
-	}
+func parseAntigravityModelsOutput(raw string) []string {
 	var models []string
-	sc := bufio.NewScanner(strings.NewReader(string(out)))
+	sc := bufio.NewScanner(strings.NewReader(raw))
 	for sc.Scan() {
 		line := strings.TrimSpace(sc.Text())
 		if line == "" {
@@ -364,6 +357,50 @@ func discoverAntigravityModels(ctx context.Context, snap magiPluginStoreSnapshot
 		}
 	}
 	return filterValidModels(models)
+}
+
+func fallbackAntigravityModels(snap magiPluginStoreSnapshot) []string {
+	var models []string
+	for _, m := range snap.ProviderModels {
+		if !slices.Contains(models, m) {
+			models = append(models, m)
+		}
+	}
+	var learned []string
+	for k := range snap.LearnedWindows {
+		k = strings.TrimSpace(k)
+		if k != "" && !slices.Contains(models, k) {
+			learned = append(learned, k)
+		}
+	}
+	sort.Strings(learned)
+	models = append(models, learned...)
+	models = filterValidModels(models)
+	if len(models) == 0 {
+		return []string{"antigravity-default"}
+	}
+	return models
+}
+
+func discoverAntigravityModels(ctx context.Context, snap magiPluginStoreSnapshot) []string {
+	if base := shimPortBaseURL(snap); base != "" {
+		if live := filterValidModels(probeOpenAIModels(ctx, base)); len(live) > 0 {
+			return live
+		}
+	}
+	agyBin, err := exec.LookPath("agy")
+	if err != nil {
+		return nil
+	}
+	cctx, cancel := context.WithTimeout(ctx, 5000*time.Millisecond)
+	defer cancel()
+	out, err := exec.CommandContext(cctx, agyBin, "models").Output()
+	if err == nil {
+		if live := parseAntigravityModelsOutput(string(out)); len(live) > 0 {
+			return live
+		}
+	}
+	return fallbackAntigravityModels(snap)
 }
 
 func discoverOpenCodeProviders(ctx context.Context) []RuntimeProviderCatalog {

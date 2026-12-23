@@ -2377,7 +2377,7 @@ public class Seats implements EntryPoint {
                 customInput.removeAttribute("hidden");
                 setFieldValue(customInput, initTrimmed);
                 if ("magi".equals(cleanDel)) {
-                    customInput.setAttribute("placeholder", Labels.t("seats.magiModelPlaceholder", "예: claudecode/opus, codex"));
+                    customInput.setAttribute("placeholder", Labels.t("seats.magiModelPlaceholder", "예: claudecode/opus, codex, antigravity"));
                 } else {
                     customInput.setAttribute("placeholder", Labels.t("seats.defaultModel", "기본 모델"));
                 }
