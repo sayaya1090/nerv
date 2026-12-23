@@ -502,19 +502,19 @@ async function run() {
     await manager.locator('#apply').click();
     await manager.getByText('[patch_small] 배치 조회 우선 적용',{exact:true}).waitFor({state:'detached'});
 
-    // Verify sticky top toolbar (#stream and #zone stay pinned at top when scrolling down):
+    // Verify sticky top toolbar (#refresh and #zone stay pinned at top when scrolling down):
     const stickyCheck = await manager.evaluate(async () => {
       window.scrollTo(0, document.documentElement.scrollHeight);
       await new Promise(r => setTimeout(r, 60));
       const tb = document.querySelector('header.toolbar').getBoundingClientRect();
-      const st = document.getElementById('stream').getBoundingClientRect();
+      const rf = document.getElementById('refresh').getBoundingClientRect();
       const zn = document.getElementById('zone').getBoundingClientRect();
       const scrolledY = window.scrollY;
       window.scrollTo(0, 0);
-      return {scrolledY, tbTop: Math.round(tb.top), stVisible: st.bottom > 0 && st.top >= -1, znVisible: zn.bottom > 0 && zn.top >= -1};
+      return {scrolledY, tbTop: Math.round(tb.top), rfVisible: rf.bottom > 0 && rf.top >= -1, znVisible: zn.bottom > 0 && zn.top >= -1};
     });
-    assert(stickyCheck.tbTop === 0 && stickyCheck.stVisible && stickyCheck.znVisible,
-      'top toolbar (#stream and #zone) must remain sticky at top=0 on scroll: ' + JSON.stringify(stickyCheck));
+    assert(stickyCheck.tbTop === 0 && stickyCheck.rfVisible && stickyCheck.znVisible,
+      'top toolbar (#refresh and #zone) must remain sticky at top=0 on scroll: ' + JSON.stringify(stickyCheck));
 
     // Agent details and the unified dock read the same stored conversation.
     await manager.locator('[data-seat-card="orders-api"] .card-link-title').click();
