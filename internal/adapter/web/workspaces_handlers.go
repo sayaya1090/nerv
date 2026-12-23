@@ -11,7 +11,6 @@ import (
 	"strings"
 
 	"github.com/sayaya1090/nerv/internal/app"
-	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/core/workspace"
@@ -253,54 +252,7 @@ func (s *Server) serveWorkspaceMenus(w http.ResponseWriter, r *http.Request, wc 
 }
 
 func (s *Server) serveWorkspaceInbox(w http.ResponseWriter, r *http.Request, wc workspaceRequestContext) {
-	cards, err := s.reviewInbox(r.Context())
-	if err != nil {
-		writeJSONError(w, 500, "cannot read workspace inbox")
-		return
-	}
-	wsObj, _ := s.svc.Workspace(wc.current.ID)
-	allSeats, _ := s.svc.ListSeats(r.Context(), wc.zone)
-	wsSeats := make(map[string]archetype.Seat)
-	for id, st := range allSeats {
-		if slices.Contains(wsObj.Seats, id) {
-			wsSeats[id] = st
-		}
-	}
-	var fullCards []caseflow.DecisionItem
-	var summaryCards []any
-	for _, card := range cards {
-		c, ok, loadErr := s.canViewWorkspaceDecisionCard(r, wc, card)
-		if loadErr != nil {
-			writeJSONError(w, 500, "cannot read workspace case")
-			return
-		}
-		if !ok {
-			continue
-		}
-		if wc.isAdmin() && wc.isSecure() && s.workspaceDecisionAllowed(r, card) {
-			fullCards = append(fullCards, card)
-			continue
-		}
-		summaryCaseID := card.CaseID
-		summaryWSID := wc.current.ID
-		if c != nil {
-			summaryCaseID = c.ID
-			summaryWSID = c.WorkspaceID
-		}
-		summaryCards = append(summaryCards, map[string]any{
-			"case_id":         summaryCaseID,
-			"workspace_id":    summaryWSID,
-			"decision_id":     card.DecisionID,
-			"kind":            card.Kind,
-			"headline":        card.Headline,
-			"blocking_impact": card.BlockingImpact,
-		})
-	}
-	preferred := make(map[string]string, len(wsSeats))
-	for id := range wsSeats {
-		preferred[id] = workspace.SeatSessionID(wc.current.ID, id)
-	}
-	writeETagJSON(w, r, s.buildInboxPayload(r, wc.zone, cards, fullCards, summaryCards, wsSeats, preferred, wc.current.ID))
+	s.serveScopedInbox(w, r, wc.zone, &wc)
 }
 
 func (s *Server) serveWorkspaceSyncIssues(w http.ResponseWriter, r *http.Request, wc workspaceRequestContext) {
@@ -390,64 +342,7 @@ func (s *Server) handleWorkspaceIssuesPropose(w http.ResponseWriter, r *http.Req
 	if !ok {
 		return
 	}
-	var req struct {
-		IssueIDs []string `json:"issue_ids,omitempty"`
-	}
-	if err := decodeOptionalJSONBody(w, r, &req); err != nil {
-		writeJSONDecodeError(w, err)
-		return
-	}
-	allIssues, err := s.svc.ListIssues(r.Context(), zone.Secure)
-	if err != nil {
-		writeJSONError(w, 500, "cannot list issues")
-		return
-	}
-	var cleanIDs []string
-	for _, raw := range req.IssueIDs {
-		id := strings.TrimSpace(raw)
-		if id == "" {
-			continue
-		}
-		iss, exists := allIssues[id]
-		if !exists || !s.svc.IssueBelongsToWorkspace(iss, ws) {
-			writeJSONError(w, 403, "issue outside workspace")
-			return
-		}
-		cleanIDs = append(cleanIDs, id)
-	}
-	if len(cleanIDs) > 0 {
-		c, dec, pErr := s.svc.ProposeCaseForIssuesInWorkspace(r.Context(), cleanIDs, ws.ID)
-		if pErr != nil {
-			writeJSONError(w, 400, pErr.Error())
-			return
-		}
-		s.broadcastSSE(zone.Secure)
-		writeNoStoreJSON(w, 201, map[string]any{
-			"proposed":    true,
-			"count":       1,
-			"case_id":     c.ID,
-			"decision_id": dec.DecisionID,
-			"case_ids":    []string{c.ID},
-		})
-		return
-	}
-	var created []string
-	for _, iid := range slices.Sorted(maps.Keys(allIssues)) {
-		iss := allIssues[iid]
-		if !s.svc.IssueBelongsToWorkspace(iss, ws) || strings.TrimSpace(iss.ActiveCaseID) != "" {
-			continue
-		}
-		if iss.Status != delivery.IssueOpen && iss.Status != delivery.IssueTriaged {
-			continue
-		}
-		if c, _, pErr := s.svc.ProposeCaseForIssuesInWorkspace(r.Context(), []string{iid}, ws.ID); pErr == nil && c != nil {
-			created = append(created, c.ID)
-		}
-	}
-	if len(created) > 0 {
-		s.broadcastSSE(zone.Secure)
-	}
-	writeNoStoreJSON(w, 201, map[string]any{"proposed": len(created) > 0, "count": len(created), "case_ids": created})
+	s.serveScopedIssuesPropose(w, r, &ws)
 }
 
 func (s *Server) handleWorkspaceIssuesTriage(w http.ResponseWriter, r *http.Request, wc workspaceRequestContext) {
@@ -455,97 +350,7 @@ func (s *Server) handleWorkspaceIssuesTriage(w http.ResponseWriter, r *http.Requ
 	if !ok {
 		return
 	}
-	var req struct {
-		Handling        string    `json:"handling"`
-		Mode            string    `json:"mode"`
-		IssueIDs        []string  `json:"issue_ids"`
-		CaseID          string    `json:"case_id"`
-		Goal            string    `json:"goal,omitempty"`
-		Details         string    `json:"details,omitempty"`
-		AssignedSeat    string    `json:"assigned_seat,omitempty"`
-		SessionID       string    `json:"session_id,omitempty"`
-		AssignedSession string    `json:"assigned_session,omitempty"`
-		Zone            zone.Zone `json:"zone,omitempty"`
-		MaxMinutes      int       `json:"max_minutes,omitempty"`
-		MaxCostUSD      float64   `json:"max_cost_usd,omitempty"`
-		AutoInvestigate bool      `json:"auto_investigate,omitempty"`
-	}
-	if !decodeRequiredJSONBody(w, r, &req) {
-		return
-	}
-	allIssues, err := s.svc.ListIssues(r.Context(), zone.Secure)
-	if err != nil {
-		writeJSONError(w, 500, "cannot list issues")
-		return
-	}
-	for _, raw := range req.IssueIDs {
-		id := strings.TrimSpace(raw)
-		if id == "" {
-			continue
-		}
-		iss, exists := allIssues[id]
-		if !exists || !s.svc.IssueBelongsToWorkspace(iss, ws) {
-			writeJSONError(w, 403, "issue outside workspace")
-			return
-		}
-	}
-	mode := strings.ToLower(strings.TrimSpace(req.Mode))
-	switch mode {
-	case "set_handling":
-		if len(req.IssueIDs) != 1 {
-			writeJSONError(w, 400, "one issue is required")
-			return
-		}
-		iz, hErr := s.svc.SetIssueHandling(r.Context(), req.IssueIDs[0], req.Handling)
-		if hErr != nil {
-			writeJSONError(w, 400, hErr.Error())
-			return
-		}
-		s.broadcastSSE(zone.Secure)
-		if iz == zone.Open {
-			s.broadcastSSE(zone.Open)
-		}
-		writeNoStoreJSON(w, 200, map[string]string{"mode": mode})
-	case "bundle_new_case", "bundle":
-		bundleSess := strings.TrimSpace(req.SessionID)
-		if bundleSess == "" {
-			bundleSess = strings.TrimSpace(req.AssignedSession)
-		}
-		bundleSess = workspaceCaseSession(wc.current.ID, req.AssignedSeat, bundleSess)
-		if seat := strings.TrimSpace(req.AssignedSeat); seat != "" && !slices.Contains(ws.Seats, seat) {
-			writeJSONError(w, 403, "agent outside workspace")
-			return
-		}
-		c, updated, bErr := s.svc.BundleIssuesIntoNewCaseWithSession(
-			r.Context(), req.IssueIDs, req.CaseID, req.Goal, req.Details, req.AssignedSeat, bundleSess, req.Zone, req.MaxMinutes, req.MaxCostUSD,
-		)
-		if bErr != nil {
-			writeJSONError(w, 400, bErr.Error())
-			return
-		}
-		if req.AutoInvestigate {
-			s.startAutoInvestigationIfIdle(c.ID)
-		}
-		s.broadcastSSE(zone.Secure)
-		s.broadcastSSE(zone.Open)
-		writeNoStoreJSON(w, 201, map[string]any{"mode": "bundle_new_case", "case": c, "issues": updated, "count": len(updated), "case_id": c.ID})
-	case "assign_existing_case", "assign":
-		targetCase, lErr := s.svc.LoadCase(r.Context(), strings.TrimSpace(req.CaseID))
-		if lErr != nil || targetCase == nil || targetCase.WorkspaceID != wc.current.ID {
-			writeJSONError(w, 403, "target case outside workspace")
-			return
-		}
-		updated, aErr := s.svc.AssignIssuesToCase(r.Context(), req.IssueIDs, req.CaseID)
-		if aErr != nil {
-			writeJSONError(w, 400, aErr.Error())
-			return
-		}
-		s.broadcastSSE(zone.Secure)
-		s.broadcastSSE(zone.Open)
-		writeNoStoreJSON(w, 200, map[string]any{"mode": "assign_existing_case", "case_id": strings.TrimSpace(req.CaseID), "issues": updated, "count": len(updated)})
-	default:
-		writeJSONError(w, 400, "invalid triage mode")
-	}
+	s.serveScopedIssuesTriage(w, r, &ws, &wc)
 }
 
 func (s *Server) handleWorkspaceIssueClose(w http.ResponseWriter, r *http.Request, wc workspaceRequestContext) {

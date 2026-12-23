@@ -687,22 +687,7 @@ func (s *Server) handleInbox(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	remote := s.managedHandoffs(r, z)
-	if s.authenticate(r) != privSecureManager || z != zone.Secure {
-		if !s.canManageHandoffs(r, z) {
-			writeJSONError(w, 403, "inbox access denied")
-			return
-		}
-		writeETagJSON(w, r, map[string]any{"remote_requests": remote})
-		return
-	}
-	items, err := s.reviewInbox(r.Context())
-	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	seats, _ := s.svc.ListSeats(r.Context(), zone.Secure)
-	writeETagJSON(w, r, s.buildInboxPayload(r, zone.Secure, items, items, nil, seats, nil, ""))
+	s.serveScopedInbox(w, r, z, nil)
 }
 
 // buildInboxPayload constructs the unified GET /api/inbox response used by both the global
