@@ -155,5 +155,10 @@
   "settings.upgradeEmpty": "진행 중이거나 기록된 클러스터 업그레이드가 없습니다.",
   "settings.upgradeAckProgress": "피어 적용: ",
   "settings.upgradeApproveBtn": "승인 및 스테이징 시작",
-  "settings.upgradeCancelBtn": "취소"
+  "settings.upgradeCancelBtn": "취소",
+  "settings.tabsAria": "설정 카테고리",
+  "settings.tabCore": "노드 상태 · 핵심 정책",
+  "settings.tabResources": "워크스페이스 · 운영 자원",
+  "settings.tabCluster": "클러스터 · 원격 협업",
+  "settings.tabAccess": "접근 제어 · 개인 환경"
 }
