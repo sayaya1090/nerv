@@ -3356,3 +3356,102 @@ md-outlined-card { --md-outlined-card-container-shape: var(--md-sys-shape-corner
 .theme-toggle svg { width: 20px; height: 20px; fill: currentColor; }
 .mast .theme-toggle { margin-left: 8px; }
 
+
+/* CASE-NERV-428: Global chip group bottom spacing, progressive disclosure cards, inbox inline preview & case CTA bar */
+md-chip-set,
+.chips,
+.rel-case-chips,
+.rel-commit-chips,
+.issue-filter-chips,
+.issue-tags,
+.hub-filters,
+.agents-filter-chips,
+.cost-period-chips {
+  gap: 8px;
+}
+md-chip-set:not(:last-child),
+.chips:not(:last-child),
+.rel-case-chips:not(:last-child),
+.rel-commit-chips:not(:last-child),
+.issue-filter-chips:not(:last-child),
+.issue-tags:not(:last-child),
+.hub-filters:not(:last-child),
+.agents-filter-chips:not(:last-child),
+.cost-period-chips:not(:last-child) {
+  margin-bottom: 12px;
+}
+
+.card-meta-details {
+  margin-top: 0.6rem;
+  padding-top: 0.5rem;
+  border-top: 1px dashed var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.14));
+}
+.card-meta-details > summary {
+  cursor: pointer;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--md-sys-color-on-surface-variant);
+  user-select: none;
+}
+.card-meta-details-body {
+  margin-top: 0.45rem;
+}
+
+.inbox-inline-preview {
+  margin: 0.65rem 0;
+  padding: 0.55rem 0.75rem;
+  border-radius: 10px;
+  border: 1px solid var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.14));
+  background: var(--md-sys-color-surface-container-low, rgba(255, 255, 255, 0.03));
+}
+.inbox-inline-preview > summary {
+  cursor: pointer;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--md-sys-color-primary, #d0bcff);
+}
+.inbox-inline-preview-body {
+  margin-top: 0.6rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  max-height: 320px;
+  overflow-y: auto;
+}
+.inbox-inline-pr-item {
+  font-size: 0.82rem;
+  font-family: var(--font-mono, monospace);
+}
+
+.case-primary-cta-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin: 0.75rem 0;
+  padding: 0.7rem 0.95rem;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-primary, #6750a4) 30%, transparent);
+  background: color-mix(in srgb, var(--md-sys-color-primary, #6750a4) 8%, transparent);
+}
+.case-cta-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+.release-primary-cta-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+}
+.rel-primary-cta-slot,
+.rel-secondary-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}

@@ -610,7 +610,15 @@ public class Cases implements EntryPoint {
         }
         add(c, "div", "").className = "case-output-slot";
         renderCardStageStepper(c, caseSteps, state);
-        populateCaseMetrics(c, row, false);
+        HTMLDetailsElement cardMeta = (HTMLDetailsElement) DomGlobal.document.createElement("details");
+        cardMeta.className = "card-meta-details";
+        add(cardMeta, "summary", Labels.t("cases.cardMetaDetails", "세부 지표 보기"));
+        HTMLElement cardMetaBody = add(cardMeta, "div", "");
+        cardMetaBody.className = "card-meta-details-body";
+        populateCaseMetrics(cardMetaBody, row, false);
+        if (cardMetaBody.childElementCount > 0) {
+            c.appendChild(cardMeta);
+        }
         HTMLElement cardFoot = add(c, "footer", "");
         boolean isFinal = "verified".equals(state) || "closed".equals(state) || bool(row, "aborted");
         if (Host.canOperate() && !isFinal) {
@@ -814,6 +822,9 @@ public class Cases implements EntryPoint {
             }
             HTMLElement stage = add(c, "div", "");
             stage.className = "case-stage-summary";
+            HTMLElement ctaBar = add(c, "div", "");
+            ctaBar.id = "case-primary-cta-bar";
+            ctaBar.className = "case-primary-cta-bar";
             HTMLElement tabBar = add(c, "md-tabs", "");
             tabBar.className = "case-detail-tabs";
             String[][] tabs = new String[][]{
@@ -873,6 +884,37 @@ public class Cases implements EntryPoint {
         for (JSONValue item : values(row, "decisions")) {
             JSONObject dec = item.isObject();
             if (dec != null && !bool(dec, "resolved") && !str(dec, "decision_id").isEmpty()) openDecisionIds.add(str(dec, "decision_id"));
+        }
+        HTMLElement ctaBarHost = (HTMLElement) detailCard.querySelector("#case-primary-cta-bar");
+        if (ctaBarHost != null) {
+            boolean isArchived = bool(row, "archived");
+            panelAt(ctaBarHost, "primary-cta", () -> {
+                HTMLElement labelWrap = add(root(), "div", "");
+                labelWrap.className = "case-cta-copy";
+                HTMLElement actionsWrap = add(root(), "div", "");
+                actionsWrap.className = "case-cta-actions";
+                if (!openDecisionIds.isEmpty()) {
+                    add(labelWrap, "strong", Labels.t("cases.cta.decisionTitle", "확인이 필요한 결정이 대기 중입니다."));
+                    actionWithIcon(actionsWrap, Labels.t("cases.cta.openInbox", "수신함에서 결정하기"),
+                            () -> Host.go("/inbox"), true, Icons.INBOX, false);
+                } else if ("cell_running".equals(state) || "downhill".equals(state)) {
+                    add(labelWrap, "strong", Labels.t("cases.cta.runningTitle", "컴패니언이 현재 이 케이스를 수행 중입니다."));
+                    actionWithIcon(actionsWrap, Labels.t("cases.cta.viewRuns", "실시간 실행 보기"),
+                            () -> selectTab(id, "runs", false, true), true, Icons.BOLT, false);
+                } else if ("verified".equals(state)) {
+                    add(labelWrap, "strong", Labels.t("cases.cta.verifiedTitle", "검증이 완료되어 릴리즈에 포함할 수 있습니다."));
+                    actionWithIcon(actionsWrap, Labels.t("cases.cta.openReleases", "릴리즈로 이동"),
+                            () -> Host.go("/releases"), true, Icons.ROCKET_SOLID, false);
+                    if (!isArchived && (Host.canManage() || Host.canOperate())) {
+                        actionWithIcon(actionsWrap, Labels.t("cases.cta.archive", "아카이브"),
+                                () -> Host.archiveCase(id, true), false, Icons.BOX_ARCHIVE, false);
+                    }
+                } else {
+                    add(labelWrap, "strong", Labels.t("cases.cta.readyTitle", "다음 단계: 수행 탭에서 컴패니언 작업을 시작하거나 이어서 진행하세요."));
+                    actionWithIcon(actionsWrap, Labels.t("cases.cta.startRun", "수행 탭 열기"),
+                            () -> selectTab(id, "runs", false, true), true, Icons.BOLT, false);
+                }
+            }, id, state, openDecisionIds.size(), isArchived);
         }
         JSONArray linked = new JSONArray();
         for (JSONValue value : values(payload, "issues")) {

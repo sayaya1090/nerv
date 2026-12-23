@@ -144,5 +144,6 @@
   "inbox.caseProp.seat": "Companion",
   "inbox.caseProp.seatAuto": "Auto assign",
   "inbox.caseProp.maxMinutes": "Time budget (minutes)",
-  "inbox.caseProp.reset": "Reset to original"
+  "inbox.caseProp.reset": "Reset to original",
+  "inbox.ctx.inlinePreview": "Inline evidence preview (PRs · summary · details)"
 }

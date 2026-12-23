@@ -144,5 +144,6 @@
   "inbox.caseProp.seat": "컴패니언",
   "inbox.caseProp.seatAuto": "자동 배정",
   "inbox.caseProp.maxMinutes": "실행 시간 예산 (분)",
-  "inbox.caseProp.reset": "원본으로 되돌리기"
+  "inbox.caseProp.reset": "원본으로 되돌리기",
+  "inbox.ctx.inlinePreview": "인라인 근거 미리보기 (PR · 요약 · 상세 원문)"
 }

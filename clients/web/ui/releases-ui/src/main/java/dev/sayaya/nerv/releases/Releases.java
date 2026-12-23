@@ -1075,7 +1075,7 @@ public class Releases implements EntryPoint {
                 str(r, "title"), cardBadge, tone);
         c.classList.add(stageAccentClass, "rel-detail-card");
 
-        // 1. Primary & secondary actions at top of card (zero-scroll access)
+        // 1. Top single primary CTA bar + grouped secondary actions (zero-scroll access)
         boolean isFinalized = "released".equals(state) || "rolled_back".equals(state);
         boolean inFlight = "deploying".equals(state) || "rolling_back".equals(state);
         boolean rollbackFailed = "rollback_failed".equals(state);
@@ -1084,23 +1084,38 @@ public class Releases implements EntryPoint {
         boolean canRollback = canManage && canRevert && ("released".equals(state) || rollbackFailed);
         boolean canVault = canManage && bool(row, "can_export_vault");
         boolean canWiki = canManage && bool(row, "can_publish_wiki");
+        JSONObject topPrReport = obj(row, "pr_report");
+        int openPRCount = topPrReport == null ? 0 : (int) num(topPrReport, "open_count");
         if (canEdit || canDeploy || canRollback || canVault || canWiki || (canManage && !inFlight)) {
-            HTMLElement topActions = add(c, "div", "");
-            topActions.className = "rel-detail-top-actions";
+            HTMLElement topBar = add(c, "div", "");
+            topBar.id = "release-primary-cta-bar";
+            topBar.className = "rel-detail-top-actions release-primary-cta-bar";
+            HTMLElement primarySlot = add(topBar, "div", "");
+            primarySlot.className = "rel-primary-cta-slot";
             if (canDeploy) {
                 if (!cardStage.isEmpty()) {
-                    actionWithIcon(topActions, Labels.t("releases.deployStage", "이 스테이지 배포 실행"),
+                    actionWithIcon(primarySlot, Labels.t("releases.deployStage", "이 스테이지 배포 실행"),
                             () -> Host.deployReleaseStage(relId, relLabel + " [" + cardStage + "]", cardStage), true, Icons.ROCKET_SOLID, false);
                 } else {
-                    actionWithIcon(topActions, Labels.t("releases.s042", "배포 실행"),
+                    actionWithIcon(primarySlot, Labels.t("releases.s042", "배포 실행"),
                             () -> Host.deployRelease(relId, relLabel), true, Icons.ROCKET_SOLID, false);
                 }
+            } else if (canEdit && openPRCount > 0) {
+                actionWithIcon(primarySlot, Labels.t("releases.cta.mergeOpenPRs", "열린 PR 일괄 Merge ({0}건)", String.valueOf(openPRCount)),
+                        () -> Host.mergeReleasePRs(relId, 0, "", "squash", Labels.t("releases.prMergeAllScope", "포함된 모든 Open PR")),
+                        true, Icons.CODE_BRANCH, false);
+            } else if (canEdit && !stageDone && blockedUps.isEmpty()) {
+                actionWithIcon(primarySlot, Labels.t("releases.cta.startTests", "검증 테스트 실행"),
+                        () -> Host.startReleaseTests(relId), true, Icons.BOLT, false);
             } else if (canRollback) {
-                actionWithIcon(topActions, Labels.t("releases.s043", "긴급 롤백 실행"),
+                actionWithIcon(primarySlot, Labels.t("releases.s043", "긴급 롤백 실행"),
                         () -> Host.rollbackRelease(relId, relLabel), false, Icons.ROTATE_LEFT, false);
             }
+
+            HTMLElement secondarySlot = add(topBar, "div", "");
+            secondarySlot.className = "rel-secondary-actions";
             if (canEdit) {
-                textActionWithIcon(topActions, Labels.t("releases.s110", "계획 수정"), () -> {
+                textActionWithIcon(secondarySlot, Labels.t("releases.s110", "계획 수정"), () -> {
                     hydratedEditReleaseId = "";
                     Host.go("/releases/" + URL.encodePathSegment(relId) + "/edit");
                 }, Icons.COMPASS_DRAFTING);
@@ -1109,17 +1124,17 @@ public class Releases implements EntryPoint {
                 String archLabel = isArchived
                         ? "아카이브 해제"
                         : (isFinalized ? "아카이브" : "릴리즈만 아카이브");
-                HTMLElement archBtn = textAction(topActions, archLabel, () -> setReleaseArchived(relId, !isArchived));
+                HTMLElement archBtn = textAction(secondarySlot, archLabel, () -> setReleaseArchived(relId, !isArchived));
                 if (!isFinalized && !isArchived) {
                     archBtn.setAttribute("title", "미종결 릴리즈만 단독 아카이브합니다 (연결된 케이스·이슈는 유지됨)");
                 }
             }
             if (canVault) {
-                textActionWithIcon(topActions, Labels.t("releases.s055", "릴리즈 노트 (Obsidian)"),
+                textActionWithIcon(secondarySlot, Labels.t("releases.s055", "릴리즈 노트 (Obsidian)"),
                         () -> Host.publishReleaseDoc(relId, "obsidian", ""), Icons.FILE_LINES);
             }
             if (canWiki) {
-                textActionWithIcon(topActions, Labels.t("releases.s056", "릴리즈 노트 (Confluence)"),
+                textActionWithIcon(secondarySlot, Labels.t("releases.s056", "릴리즈 노트 (Confluence)"),
                         () -> Host.publishReleaseDoc(relId, "confluence", ""), Icons.EXTERNAL_LINK);
             }
         }
@@ -1179,6 +1194,28 @@ public class Releases implements EntryPoint {
             dateChip.className = "rel-metric-chip";
             add(dateChip, "span", Labels.t("releases.s041", "일정")).className = "rel-metric-k";
             add(dateChip, "strong", relDate).className = "rel-metric-v";
+        }
+
+        // Progressive disclosure for low-frequency deployment metadata
+        if (dep != null) {
+            String depEnv = str(dep, "environment").trim();
+            String depStrat = str(dep, "strategy").trim();
+            String depRollback = str(dep, "rollback_ref").trim();
+            String depConn = str(dep, "connector").trim();
+            String depGitOps = str(dep, "gitops_app").trim();
+            if (!depEnv.isEmpty() || !depStrat.isEmpty() || !depRollback.isEmpty() || !depConn.isEmpty() || !depGitOps.isEmpty()) {
+                HTMLDetailsElement relMeta = (HTMLDetailsElement) DomGlobal.document.createElement("details");
+                relMeta.className = "card-meta-details";
+                add(relMeta, "summary", Labels.t("releases.cardMetaDetails", "배포 세부 설정 · 메타데이터"));
+                HTMLElement relMetaBody = add(relMeta, "div", "");
+                relMetaBody.className = "card-meta-details-body";
+                if (!depEnv.isEmpty()) field(relMetaBody, Labels.t("releases.metaEnv", "배포 환경"), depEnv);
+                if (!depStrat.isEmpty()) field(relMetaBody, Labels.t("releases.metaStrategy", "배포 전략"), depStrat);
+                if (!depRollback.isEmpty()) field(relMetaBody, Labels.t("releases.metaRollback", "Rollback 기준"), depRollback);
+                if (!depConn.isEmpty()) field(relMetaBody, Labels.t("releases.metaConnector", "CI 커넥터"), depConn);
+                if (!depGitOps.isEmpty()) field(relMetaBody, Labels.t("releases.metaGitOps", "GitOps 앱"), depGitOps);
+                c.appendChild(relMeta);
+            }
         }
 
         // 3. Deduplicated external links (omit PR/CI links already shown in PR gate & CI report)
