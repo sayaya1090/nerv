@@ -778,6 +778,11 @@
     if (!silent) {
       showNotice("");
       scheduleProgress();
+      const curView = $("nerv-view");
+      const switchingScope = mountedWorkspace !== "" && mountedWorkspace !== workspaceID;
+      if (curView && (!curView.firstElementChild || switchingScope)) {
+        renderViewSkeleton(curView, menu.id);
+      }
     }
     const route = menu.id === "hub" ? zone + "/hub" : endpoints[menu.id];
     try {
@@ -854,6 +859,7 @@
         if (motion === "depth-down") tagSharedCaseFocus(detailAttr, focusCase);
         else if (motion === "depth-up") tagSharedCaseFocus(cardAttr, focusCase);
         applyHierarchyLayers(reduced ? "none" : motion);
+        syncSlidingTabIndicators(document);
       };
 
       document.documentElement.dataset.transition = motion;
@@ -870,6 +876,9 @@
       } else {
         commitSwap();
         clearSharedCaseFocus();
+        if (!reduced && motion !== "none" && motion !== "initial") {
+          applyTransientClass($("nerv-view"), "nerv-view-enter", 220);
+        }
       }
       if (swapped) {
         lastMenuId = menu.id; lastMenuIdx = nextIdx; lastDetail = detail;

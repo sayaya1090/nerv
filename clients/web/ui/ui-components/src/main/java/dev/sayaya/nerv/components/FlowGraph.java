@@ -477,8 +477,10 @@ public final class FlowGraph {
             Pos b = positions.get(e.toId);
             if (a == null || b == null || e.fromId.equals(e.toId)) continue;
             String styleKey = ("active".equals(e.style) || "warn".equals(e.style) || "dashed".equals(e.style)) ? e.style : "normal";
+            Node targetNode = byId.get(e.toId);
+            boolean liveFlow = "active".equals(styleKey) || (targetNode != null && isLiveTone(targetNode.tone));
             Element path = svgEl("path");
-            path.setAttribute("class", "flow-edge " + styleKey);
+            path.setAttribute("class", "flow-edge " + styleKey + (liveFlow ? " is-live-flow" : ""));
             path.setAttribute("data-from", e.fromId);
             path.setAttribute("data-to", e.toId);
             path.setAttribute("marker-end", "url(#" + markerPrefix + styleKey + ")");
@@ -712,8 +714,10 @@ public final class FlowGraph {
             Pos b = positions.get(e.toId);
             if (a == null || b == null || e.fromId.equals(e.toId)) continue;
             String styleKey = ("active".equals(e.style) || "warn".equals(e.style) || "dashed".equals(e.style)) ? e.style : "normal";
+            Node targetNode = byId.get(e.toId);
+            boolean liveFlow = "active".equals(styleKey) || (targetNode != null && isLiveTone(targetNode.tone));
             Element path = svgEl("path");
-            path.setAttribute("class", "flow-edge " + styleKey);
+            path.setAttribute("class", "flow-edge " + styleKey + (liveFlow ? " is-live-flow" : ""));
             path.setAttribute("data-from", e.fromId);
             path.setAttribute("data-to", e.toId);
             path.setAttribute("marker-end", "url(#" + markerPrefix + styleKey + ")");
@@ -980,6 +984,10 @@ public final class FlowGraph {
         return svg;
     }
 
+    private static boolean isLiveTone(String tone) {
+        return "active".equals(tone) || "running".equals(tone);
+    }
+
     private static Element renderNodeLayer(Map<String, Node> byId, Map<String, Pos> positions, int nodeW, int nodeH) {
         Element nodeLayer = svgEl("g");
         nodeLayer.setAttribute("class", "flow-nodes");
@@ -987,7 +995,10 @@ public final class FlowGraph {
             Pos p = positions.get(n.id);
             if (p == null) continue;
             Element g = svgEl("g");
-            g.setAttribute("class", "flow-node" + (n.onClick != null ? " clickable" : "") + (n.selected ? " is-selected" : ""));
+            g.setAttribute("class", "flow-node"
+                    + (n.onClick != null ? " clickable" : "")
+                    + (n.selected ? " is-selected" : "")
+                    + (isLiveTone(n.tone) ? " is-live-node" : ""));
             g.setAttribute("data-tone", n.tone);
             g.setAttribute("data-node-id", n.id);
             g.setAttribute("transform", "translate(" + round(p.x) + "," + round(p.y) + ")");
