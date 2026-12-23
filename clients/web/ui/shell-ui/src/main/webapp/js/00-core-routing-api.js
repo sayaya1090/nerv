@@ -2336,7 +2336,15 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   function planRelease(releaseJson) {
     return postManagerAction("/api/releases", String(releaseJson || "{}"), {
       workspaceCreate:Boolean(workspaceID),
-      doneNotice: res => res.test_dispatch_error || t("shell.done.release_planned", "새 릴리즈 계획을 등록했습니다 ({id}).", {id: res?.release?.release_id || ""})
+      doneNotice: res => {
+        if (res?.test_dispatch_error) return res.test_dispatch_error;
+        const base = t("shell.done.release_planned", "새 릴리즈 계획을 등록했습니다 ({id}).", {id: res?.release?.release_id || ""});
+        const am = res?.auto_merge_result;
+        if (am && am.attempted && am.summary) {
+          return base + " " + am.summary;
+        }
+        return base;
+      }
     });
   }
   const wpUiState = {scope: "", formOpen: false, editingId: "", search: "", expandedCases: new Set()};
