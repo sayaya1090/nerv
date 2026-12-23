@@ -160,6 +160,6 @@
   "seats.locationModeRepoHint": "Supports isolated worktrees, automated PRs, and remote handoffs from a registered repository.",
   "seats.locationModeFolderHint": "Works in a local folder. Repository and local folder modes are mutually exclusive.",
   "seats.consultWritablePaths": "Consult writable paths",
-  "seats.consultWritablePathsPlaceholder": "e.g. .omc (comma-separated non-protected relative paths)",
+  "seats.consultWritablePathsPlaceholder": "e.g. docs/drafts, .cache/notes (comma-separated non-protected relative paths)",
   "seats.consultWritablePathsHint": "Allows writing to listed relative paths during read-only consult turns (e.g. plugin memory). Protected paths (.git, .github, GEMINI.md, etc.) and '..' traversal are blocked."
 }
