@@ -1346,13 +1346,34 @@ public class Settings implements EntryPoint {
             // 1. Invite box
             HTMLElement invBox = add(grid, "div", "");
             invBox.className = "peer-box";
-            HTMLElement scopeInput = add(invBox, "md-outlined-text-field", "");
-            scopeInput.id = "peer-invite-scope";
-            scopeInput.setAttribute("label", Labels.t("settings.peersInviteScope", "공유 스코프 (워크스페이스/프로젝트)"));
             List<JSONValue> wsList = values(data, "workspaces");
-            if (!wsList.isEmpty() && wsList.get(0).isString() != null) {
-                setFieldValue(scopeInput, wsList.get(0).isString().stringValue());
+            List<String> wsIds = new ArrayList<>();
+            for (JSONValue wv : wsList) {
+                if (wv != null && wv.isString() != null) {
+                    String wsVal = wv.isString().stringValue().trim();
+                    if (!wsVal.isEmpty() && !wsIds.contains(wsVal)) wsIds.add(wsVal);
+                }
             }
+            HTMLElement scopeInput;
+            if (!wsIds.isEmpty()) {
+                scopeInput = add(invBox, "md-outlined-select", "");
+                scopeInput.id = "peer-invite-scope";
+                scopeInput.setAttribute("label", Labels.t("settings.peersInviteScope", "공유 스코프 (워크스페이스/프로젝트)"));
+                Icons.slot(scopeInput, "leading-icon", Icons.FOLDER_OPEN);
+                for (int i = 0; i < wsIds.size(); i++) {
+                    appendOption(scopeInput, wsIds.get(i), wsIds.get(i), i == 0);
+                }
+            } else {
+                scopeInput = add(invBox, "md-outlined-text-field", "");
+                scopeInput.id = "peer-invite-scope";
+                scopeInput.setAttribute("label", Labels.t("settings.peersInviteScope", "공유 스코프 (워크스페이스/프로젝트)"));
+            }
+            HTMLElement zoneSelect = add(invBox, "md-outlined-select", "");
+            zoneSelect.id = "peer-invite-zone";
+            zoneSelect.setAttribute("label", Labels.t("settings.peersInviteZone", "초대 구역 (Zone)"));
+            Icons.slot(zoneSelect, "leading-icon", Icons.SHIELD_CHECK_SOLID);
+            appendOption(zoneSelect, "secure", Labels.t("settings.peersInviteZoneSecure", "secure (사내 보안 구역)"), true);
+            appendOption(zoneSelect, "open", Labels.t("settings.peersInviteZoneOpen", "open (공개/외부 구역)"), false);
             HTMLElement advUrlInput = add(invBox, "md-outlined-text-field", "");
             advUrlInput.id = "peer-invite-url";
             advUrlInput.setAttribute("label", Labels.t("settings.peersInviteUrl", "내 노드 공개 HTTPS URL (선택)"));
@@ -1360,18 +1381,41 @@ public class Settings implements EntryPoint {
             inviteOut.id = "peer-invite-output";
             inviteOut.className = "peer-invite-output";
             inviteOut.setAttribute("hidden", "");
+            HTMLElement inviteKeyText = add(inviteOut, "code", "");
+            inviteKeyText.id = "peer-invite-key-text";
+            inviteKeyText.className = "peer-invite-key-text";
+            final String[] issuedInviteKey = {""};
+            HTMLElement copyBtn = add(inviteOut, "md-outlined-button", Labels.t("settings.peersCopyBtn", "키 복사"));
+            copyBtn.id = "peer-invite-copy-btn";
+            copyBtn.className = "peer-invite-copy-btn";
+            copyBtn.addEventListener("click", evt -> {
+                String keyVal = issuedInviteKey[0];
+                if (keyVal == null || keyVal.isEmpty()) return;
+                copyToClipboard(keyVal);
+                copyBtn.textContent = Labels.t("settings.peersCopied", "복사됨");
+                copyBtn.classList.add("is-copied");
+                DomGlobal.setTimeout(args -> {
+                    copyBtn.textContent = Labels.t("settings.peersCopyBtn", "키 복사");
+                    copyBtn.classList.remove("is-copied");
+                }, 2000);
+            });
             HTMLElement invActions = add(invBox, "div", "");
             invActions.className = "form-actions";
             HTMLElement invBtn = actionWithIcon(invActions, Labels.t("settings.peersInviteBtn", "1회용 초대 키 발급"), () -> {
+                String chosenZone = fieldValue(zoneSelect).trim();
+                if (chosenZone.isEmpty()) chosenZone = "secure";
                 JSONObject req = new JSONObject();
-                req.put("zone", new JSONString("secure"));
+                req.put("zone", new JSONString(chosenZone));
                 req.put("project", new JSONString(fieldValue(scopeInput).trim()));
                 req.put("advertise_url", new JSONString(fieldValue(advUrlInput).trim()));
                 Host.createPeerInvite(req.toString(), resJson -> {
                     JSONObject res = parse(resJson);
                     String key = str(res, "invite_key");
                     if (!key.isEmpty()) {
-                        inviteOut.textContent = key;
+                        issuedInviteKey[0] = key;
+                        inviteKeyText.textContent = key;
+                        copyBtn.textContent = Labels.t("settings.peersCopyBtn", "키 복사");
+                        copyBtn.classList.remove("is-copied");
                         inviteOut.removeAttribute("hidden");
                     }
                 });
@@ -1513,6 +1557,37 @@ public class Settings implements EntryPoint {
         });
         reloadRef[0].run();
     }
+
+    private static native void copyToClipboard(String text) /*-{
+        if (!text) return;
+        if ($wnd.navigator && $wnd.navigator.clipboard && $wnd.navigator.clipboard.writeText) {
+            $wnd.navigator.clipboard.writeText(text)["catch"](function() {
+                try {
+                    var ta = $doc.createElement("textarea");
+                    ta.value = text;
+                    ta.style.position = "fixed";
+                    ta.style.opacity = "0";
+                    $doc.body.appendChild(ta);
+                    ta.focus();
+                    ta.select();
+                    $doc.execCommand("copy");
+                    $doc.body.removeChild(ta);
+                } catch (e) {}
+            });
+            return;
+        }
+        try {
+            var ta = $doc.createElement("textarea");
+            ta.value = text;
+            ta.style.position = "fixed";
+            ta.style.opacity = "0";
+            $doc.body.appendChild(ta);
+            ta.focus();
+            ta.select();
+            $doc.execCommand("copy");
+            $doc.body.removeChild(ta);
+        } catch (e) {}
+    }-*/;
 
     private void renderClusterUpgradePanel() {
         HTMLElement section = add(root(), "section", "");
