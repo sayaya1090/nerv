@@ -90,3 +90,18 @@ test('CASE-NERV-458: workspace /settings removes duplicate node-admin button, na
   }
   assert.deepEqual(Object.keys(ko).sort(), Object.keys(en).sort());
 });
+
+test('CASE-NERV-521: openUserManagement hydrates #workspace-form alongside #workspace-membership via /api/workspace/config', () => {
+  const authJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/20-settings-auth.js'), 'utf8');
+
+  // 1. Scoped workspace form queries /api/workspace/config instead of node-only /api/users
+  assert.match(authJs, /scopedWsId\s*\?\s*\[await request\("\/api\/workspace\/config"\),\s*null\]/, 'scoped #workspace-form must load via GET /api/workspace/config');
+
+  // 2. openUserManagement must NOT early-return after binding #workspace-membership when #workspace-form coexists
+  const openBlockStart = authJs.indexOf('openUserManagement=async ()=>');
+  assert.ok(openBlockStart > 0, 'must locate openUserManagement');
+  const openBlock = authJs.slice(openBlockStart);
+  assert.match(openBlock, /const hasWorkspaceForm = Boolean\(\$\("workspace-form"\) && \$\("workspace-edit"\)\);/, 'openUserManagement must check #workspace-form presence');
+  assert.match(openBlock, /if\(!hasUserForm && !hasWorkspaceForm\)return;/, 'openUserManagement must proceed to load() when #workspace-form is present');
+  assert.doesNotMatch(openBlock, /if\(membership\)\s*\{[\s\S]*?return;\s*\}/, 'openUserManagement must not return early inside if(membership)');
+});

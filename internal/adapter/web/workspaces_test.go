@@ -1438,3 +1438,134 @@ func TestWorkspaceRouteCoverageAudit(t *testing.T) {
 		t.Errorf("route %q in server_routes.go is neither handled in workspaces*.go nor explicitly classified in nodeOnlyOrExternal", pattern)
 	}
 }
+
+func TestWorkspaceScopedConfigGetAndSaveIsolation(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfgPath := filepath.Join(t.TempDir(), "nerv.toml")
+	repoDir := t.TempDir()
+	ep := zone.EndpointProfile{Name: "local", Zone: zone.Secure, BaseURL: "http://127.0.0.1:11434/v1", ApprovedForSecure: true}
+	svc := app.NewService(st, declass.New()).
+		WithEndpoints([]zone.EndpointProfile{ep}).
+		WithRepos(map[string]string{"repo-a": repoDir, "repo-b": repoDir})
+	for _, sid := range []string{"seat-a", "seat-b"} {
+		if err := svc.ProvisionSeat(ctx, archetype.Seat{
+			SeatID: sid, Zone: zone.Secure, ArchetypeID: archetype.BackendDev, Delegate: "codex",
+			EndpointProfile: ep.Name, AllowedNamespaces: []string{"services/**"},
+		}, ep); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wsMap := map[string]workspace.Workspace{
+		"alpha": {ID: "alpha", Name: "Alpha Team", Description: "Initial alpha desc", Repositories: []string{"repo-a"}, Seats: []string{"seat-a"}},
+		"beta":  {ID: "beta", Name: "Beta Team", Description: "Initial beta desc", Repositories: []string{"repo-b"}, Seats: []string{"seat-b"}},
+	}
+	svc.WithWorkspaces(wsMap)
+	if err := config.SaveAtomic(cfgPath, &config.Config{
+		Repos:      map[string]string{"repo-a": repoDir, "repo-b": repoDir},
+		Workspaces: wsMap,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	srv, err := NewServer(svc, st, Config{
+		SessionToken: "node-admin-tok",
+		ConfigPath:   cfgPath,
+		UserFile:     filepath.Join(t.TempDir(), "users.json"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+
+	// Create a workspace-scoped admin for alpha and a viewer for alpha.
+	createUserCookie := func(subject, role string) *http.Cookie {
+		t.Helper()
+		g := userGrant{Issuer: localIssuer, Subject: subject, Role: "member", Scope: zone.Secure, WorkspaceRoles: map[string]string{"alpha": role}}
+		if err := srv.users.update(g, false); err != nil {
+			t.Fatalf("update user %s: %v", subject, err)
+		}
+		srv.users.mu.Lock()
+		tok, err := srv.users.sessionLocked(ctx, g, time.Now().Add(time.Hour))
+		srv.users.mu.Unlock()
+		if err != nil {
+			t.Fatalf("session %s: %v", subject, err)
+		}
+		return &http.Cookie{Name: "nerv_sso", Value: tok}
+	}
+
+	alphaAdminCookie := createUserCookie("alpha-admin", "admin")
+	alphaViewerCookie := createUserCookie("alpha-viewer", "viewer")
+
+	do := func(method, path, ws, body string, cookie *http.Cookie) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, "https://localhost"+path, strings.NewReader(body))
+		req.Header.Set("Origin", "https://localhost")
+		if ws != "" {
+			req.Header.Set("X-Nerv-Workspace", ws)
+		}
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		req.AddCookie(cookie)
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, req)
+		return w
+	}
+
+	// 1. Workspace admin GET /api/workspace/config returns only alpha + available repos/seats.
+	getW := do(http.MethodGet, "/api/workspace/config", "alpha", "", alphaAdminCookie)
+	if getW.Code != http.StatusOK {
+		t.Fatalf("alpha admin GET /api/workspace/config = %d (%s), want 200", getW.Code, getW.Body.String())
+	}
+	var cfgResp struct {
+		Workspaces        []workspace.Workspace      `json:"workspaces"`
+		WorkspaceContexts map[string]map[string]any  `json:"workspace_contexts"`
+		Repositories      []string                   `json:"repositories"`
+		Seats             map[string]any             `json:"seats"`
+	}
+	if err := json.Unmarshal(getW.Body.Bytes(), &cfgResp); err != nil {
+		t.Fatalf("decode config resp: %v", err)
+	}
+	if len(cfgResp.Workspaces) != 1 || cfgResp.Workspaces[0].ID != "alpha" || cfgResp.Workspaces[0].Name != "Alpha Team" {
+		t.Fatalf("unexpected workspaces payload: %+v", cfgResp.Workspaces)
+	}
+	if cfgResp.WorkspaceContexts["alpha"]["description"] != "Initial alpha desc" {
+		t.Fatalf("unexpected workspace_contexts: %+v", cfgResp.WorkspaceContexts)
+	}
+	if len(cfgResp.Repositories) != 2 || len(cfgResp.Seats) != 2 {
+		t.Fatalf("expected 2 repos and 2 seats, got repos=%v seats=%v", cfgResp.Repositories, cfgResp.Seats)
+	}
+
+	// 2. Workspace admin PUT /api/workspaces succeeds for own workspace alpha.
+	putOwn := do(http.MethodPut, "/api/workspaces", "alpha",
+		`{"workspace_id":"alpha","name":"Alpha Renamed","description":"Updated desc","repositories":["repo-a","repo-b"],"seats":["seat-a","seat-b"],"connectors":[]}`,
+		alphaAdminCookie)
+	if putOwn.Code != http.StatusOK {
+		t.Fatalf("alpha admin PUT /api/workspaces (own) = %d (%s), want 200", putOwn.Code, putOwn.Body.String())
+	}
+	updated, ok := svc.Workspace("alpha")
+	if !ok || updated.Name != "Alpha Renamed" || updated.Description != "Updated desc" || len(updated.Seats) != 2 {
+		t.Fatalf("expected alpha updated, got %+v", updated)
+	}
+
+	// 3. Workspace admin PUT /api/workspaces targeting another workspace (beta) is rejected with 403.
+	putOther := do(http.MethodPut, "/api/workspaces", "alpha",
+		`{"workspace_id":"beta","name":"Hijacked","description":"nope","repositories":["repo-b"],"seats":["seat-b"]}`,
+		alphaAdminCookie)
+	if putOther.Code != http.StatusForbidden {
+		t.Fatalf("alpha admin PUT /api/workspaces (beta) = %d (%s), want 403", putOther.Code, putOther.Body.String())
+	}
+
+	// 4. Workspace viewer is blocked (403) from both GET /api/workspace/config and PUT /api/workspaces.
+	if w := do(http.MethodGet, "/api/workspace/config", "alpha", "", alphaViewerCookie); w.Code != http.StatusForbidden {
+		t.Fatalf("alpha viewer GET /api/workspace/config = %d, want 403", w.Code)
+	}
+	if w := do(http.MethodPut, "/api/workspaces", "alpha",
+		`{"workspace_id":"alpha","name":"Nope","repositories":["repo-a"],"seats":["seat-a"]}`,
+		alphaViewerCookie); w.Code != http.StatusForbidden {
+		t.Fatalf("alpha viewer PUT /api/workspaces = %d, want 403", w.Code)
+	}
+}
