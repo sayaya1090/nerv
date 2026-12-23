@@ -128,8 +128,8 @@ test("CASE-NERV-389: peer invite form uses workspace/zone dropdowns and one-clic
 
 test("CASE-NERV-391: workspace settings renders scoped workspace resources and filtered remote peer pairing", () => {
   const settingsJava = readModuleJava(uiRoot, "settings-ui/src/main/java/dev/sayaya/nerv/settings/Settings.java");
-  assert.match(settingsJava, /panel\("settings-ws-resources",\s*\(\)\s*->\s*renderWorkspaceConfigPanel\(wsScopeId\)/);
-  assert.match(settingsJava, /panel\("settings-ws-peers",\s*\(\)\s*->\s*renderPeerPairingPanel\(wsScopeId\)/);
+  assert.match(settingsJava, /panel\("settings-ws-resources",\s*\(\)\s*->\s*(?:nodeConfigPanel\.)?renderWorkspaceConfigPanel\(wsScopeId\)/);
+  assert.match(settingsJava, /panel\("settings-ws-peers",\s*\(\)\s*->\s*(?:peersPanel\.)?renderPeerPairingPanel\(wsScopeId\)/);
   assert.match(settingsJava, /wsForm\.setAttribute\("data-scoped-workspace-id",\s*scopedWorkspaceId\.trim\(\)\);/);
   assert.match(settingsJava, /if \(isScoped && !wsFilter\.equals\(str\(p,\s*"project"\)\)\) continue;/);
   assert.match(settingsJava, /copyBtn\.id = "peer-invite-copy-btn";/);

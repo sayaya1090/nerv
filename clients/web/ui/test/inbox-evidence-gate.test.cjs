@@ -10,7 +10,7 @@ test('Inbox opens high-risk evidence-gate by default, keeps approval enabled, an
   const src = readModuleJava(uiRoot, "inbox-ui/src/main/java/dev/sayaya/nerv/inbox/Inbox.java");
 
   // 1. Evidence gate defaults to open unless explicitly collapsed by the operator.
-  assert.match(src, /boolean defaultOpen = !collapsedEvidenceGates\.contains\(cardKey\);/);
+  assert.match(src, /boolean defaultOpen = !(?:host\.)?collapsedEvidenceGates\.contains\(cardKey\);/);
   assert.match(src, /if \(defaultOpen\) evGate\.open = true;/);
   assert.match(src, /evGate\.className = "doc-reader evidence-gate";/);
 
