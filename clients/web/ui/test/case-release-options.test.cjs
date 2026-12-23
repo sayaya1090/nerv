@@ -9,21 +9,28 @@ function readText(rel) {
   return fs.readFileSync(path.join(uiRoot, rel), 'utf8');
 }
 
-test('CaseCreateForm exposes target release dropdown and auto-merge checkbox', () => {
+test('CaseCreateForm exposes target release dropdown and MD3 md-switch auto-merge toggle in a unified group', () => {
   const formSrc = readText('cases-ui/src/main/java/dev/sayaya/nerv/cases/CaseCreateForm.java');
+  assert.match(formSrc, /className = "case-release-options-group form-span-full"/);
   assert.match(formSrc, /id = "new-case-target-release"/);
+  assert.match(formSrc, /add\(autoMergeWrap, "md-switch", ""\)/);
   assert.match(formSrc, /id = "new-case-auto-merge"/);
+  assert.match(formSrc, /autoMergeSwitch\.setAttribute\("icons", ""\)/);
+  assert.doesNotMatch(formSrc, /type = "checkbox"/, 'CaseCreateForm must not use native checkbox');
   assert.match(formSrc, /values\(payload, "active_releases"\)/);
-  assert.match(formSrc, /Host\.createCase\([^\n]+fieldValue\(targetReleaseSelect\)\.trim\(\), autoMergeCb\.checked\)/);
+  assert.match(formSrc, /Host\.createCase\([^\n]+fieldValue\(targetReleaseSelect\)\.trim\(\), isSwitchSelected\(autoMergeSwitch\)\)/);
 });
 
-test('CaseDetailPanel renders target release badge, auto-merge badge, and inline options editor', () => {
+test('CaseDetailPanel renders target release badge, auto-merge badge, and inline MD3 md-switch options editor', () => {
   const detailSrc = readText('cases-ui/src/main/java/dev/sayaya/nerv/cases/CaseDetailPanel.java');
   assert.match(detailSrc, /id = "case-target-release-badge"/);
   assert.match(detailSrc, /id = "case-auto-merge-badge"/);
   assert.match(detailSrc, /id = "case-release-options-box"/);
   assert.match(detailSrc, /id = "case-target-release-select"/);
+  assert.match(detailSrc, /add\(amWrap, "md-switch", ""\)/);
   assert.match(detailSrc, /id = "case-auto-merge-checkbox"/);
+  assert.match(detailSrc, /amSwitch\.setAttribute\("icons", ""\)/);
+  assert.doesNotMatch(detailSrc, /type = "checkbox"/, 'CaseDetailPanel must not use native checkbox');
   assert.match(detailSrc, /Host\.updateCaseReleaseOptions\(/);
 });
 
