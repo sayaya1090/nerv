@@ -209,3 +209,72 @@ func TestClusterUpgrade_CancelCleansUpStaging(t *testing.T) {
 		t.Fatalf("expected staging dir removed after cancel, stat err=%v", err)
 	}
 }
+
+func TestCompareSemver_PrereleaseAndNaturalOrder(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		a, b string
+		want int
+	}{
+		{"v0.10.69-gauss9", "v0.10.69-gauss10", -1},
+		{"v0.10.69-gauss10", "v0.10.69-gauss91", -1},
+		{"v0.10.69-gauss91", "v0.10.69-gauss92", -1},
+		{"v0.10.69-gauss92", "v0.10.69-gauss91", 1},
+		{"v0.10.69-gauss91", "v0.10.69-gauss91", 0},
+		{"v0.10.69", "v0.10.69-gauss91", 1},
+		{"v0.10.69-gauss91", "v0.10.69", -1},
+		{"v0.10.69+build1", "v0.10.69+build2", 0},
+		{"v0.10.70-gauss1", "v0.10.69", 1},
+		{"v1.0.0-alpha", "v1.0.0-alpha.1", -1},
+		{"v1.0.0-rc.2", "v1.0.0-rc.10", -1},
+		{"v1.0.0-1", "v1.0.0-alpha", -1},
+	}
+	for _, tc := range cases {
+		if got := CompareSemver(tc.a, tc.b); got != tc.want {
+			t.Errorf("CompareSemver(%q, %q) = %d, want %d", tc.a, tc.b, got, tc.want)
+		}
+	}
+
+	local := NodeVersionInfo{Version: "v0.10.69-gauss88", ProtocolVersion: DefaultProtocolVersion}
+	if rel := ComparePeerVersionRelation(local, "v0.10.69-gauss91", false); rel != "newer" {
+		t.Fatalf("ComparePeerVersionRelation(gauss88, gauss91) = %q, want newer", rel)
+	}
+	if rel := ComparePeerVersionRelation(local, "v0.10.69", false); rel != "newer" {
+		t.Fatalf("ComparePeerVersionRelation(gauss88, v0.10.69) = %q, want newer", rel)
+	}
+	if rel := ComparePeerVersionRelation(local, "v0.10.69-gauss88", false); rel != "same" {
+		t.Fatalf("ComparePeerVersionRelation(gauss88, gauss88) = %q, want same", rel)
+	}
+	if rel := ComparePeerVersionRelation(local, "v0.10.69-gauss80", false); rel != "older" {
+		t.Fatalf("ComparePeerVersionRelation(gauss88, gauss80) = %q, want older", rel)
+	}
+}
+
+func TestClusterUpgrade_DetectsNewerPrereleaseBuild(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	binPayload := []byte("nerv-v0.10.69-gauss91-payload")
+	sum := sha256.Sum256(binPayload)
+	validSHA := hex.EncodeToString(sum[:])
+
+	var feedSrv *httptest.Server
+	feedSrv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode([]ReleaseEntry{
+			{Version: "v0.10.69-gauss88", DownloadURL: feedSrv.URL + "/88", SHA256: validSHA},
+			{Version: "v0.10.69-gauss91", DownloadURL: feedSrv.URL + "/91", SHA256: validSHA},
+		})
+	}))
+	t.Cleanup(feedSrv.Close)
+
+	mgr := NewClusterUpgradeManager(t.TempDir(), NodeVersionInfo{
+		Version: "v0.10.69-gauss88", ProtocolVersion: DefaultProtocolVersion, ReleaseChannel: "stable",
+	}, feedSrv.URL+"/releases", feedSrv.Client())
+
+	man, err := mgr.ProposeFromPeerVersion(ctx, "peer-new", "v0.10.69-gauss91", []string{"peer-a"}, "")
+	if err != nil {
+		t.Fatalf("ProposeFromPeerVersion: %v", err)
+	}
+	if man.State != UpgradePendingApproval || man.Version != "v0.10.69-gauss91" {
+		t.Fatalf("expected pending_approval for v0.10.69-gauss91, got %+v", man)
+	}
+}

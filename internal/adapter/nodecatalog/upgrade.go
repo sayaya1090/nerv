@@ -46,15 +46,20 @@ func IsDevVersion(v string) bool {
 	return strings.Contains(s, "-dev") || strings.Contains(s, "-dirty") || strings.Contains(s, "+dirty")
 }
 
-// parseSemver parses a "vMAJOR.MINOR.PATCH" string into numeric components.
-func parseSemver(v string) (major, minor, patch int, ok bool) {
+// parseSemverFull parses a "vMAJOR.MINOR.PATCH[-PRERELEASE][+BUILD]" string.
+// Build metadata (+...) is stripped per SemVer 2.0.0 and does not affect precedence.
+func parseSemverFull(v string) (major, minor, patch int, prerelease string, ok bool) {
 	s := strings.TrimPrefix(strings.TrimSpace(v), "v")
-	if idx := strings.IndexAny(s, "-+"); idx >= 0 {
+	if idx := strings.IndexByte(s, '+'); idx >= 0 {
+		s = s[:idx]
+	}
+	if idx := strings.IndexByte(s, '-'); idx >= 0 {
+		prerelease = s[idx+1:]
 		s = s[:idx]
 	}
 	parts := strings.Split(s, ".")
 	if len(parts) < 2 || len(parts) > 3 {
-		return 0, 0, 0, false
+		return 0, 0, 0, "", false
 	}
 	maj, err1 := strconv.Atoi(parts[0])
 	min, err2 := strconv.Atoi(parts[1])
@@ -64,15 +69,140 @@ func parseSemver(v string) (major, minor, patch int, ok bool) {
 		pat, err3 = strconv.Atoi(parts[2])
 	}
 	if err1 != nil || err2 != nil || err3 != nil || maj < 0 || min < 0 || pat < 0 {
-		return 0, 0, 0, false
+		return 0, 0, 0, "", false
 	}
-	return maj, min, pat, true
+	return maj, min, pat, prerelease, true
+}
+
+// parseSemver parses a "vMAJOR.MINOR.PATCH" string into numeric components.
+func parseSemver(v string) (major, minor, patch int, ok bool) {
+	maj, min, pat, _, ok := parseSemverFull(v)
+	return maj, min, pat, ok
+}
+
+func isAllDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// compareNaturalIdent compares two non-empty alphanumeric identifiers with natural numeric ordering
+// (e.g., "gauss9" < "gauss10" < "gauss91" < "gauss92", "rc2" < "rc10").
+func compareNaturalIdent(a, b string) int {
+	aNum, bNum := isAllDigits(a), isAllDigits(b)
+	if aNum && bNum {
+		ai, errA := strconv.Atoi(a)
+		bi, errB := strconv.Atoi(b)
+		if errA == nil && errB == nil {
+			if ai < bi {
+				return -1
+			}
+			if ai > bi {
+				return 1
+			}
+			return 0
+		}
+	}
+	// SemVer 2.0.0 §11.4.3: numeric identifiers always have lower precedence than non-numeric identifiers.
+	if aNum != bNum {
+		if aNum {
+			return -1
+		}
+		return 1
+	}
+
+	ia, ib := 0, 0
+	for ia < len(a) && ib < len(b) {
+		aDig := a[ia] >= '0' && a[ia] <= '9'
+		bDig := b[ib] >= '0' && b[ib] <= '9'
+		if aDig && bDig {
+			ja := ia
+			for ja < len(a) && a[ja] >= '0' && a[ja] <= '9' {
+				ja++
+			}
+			jb := ib
+			for jb < len(b) && b[jb] >= '0' && b[jb] <= '9' {
+				jb++
+			}
+			ai, errA := strconv.Atoi(a[ia:ja])
+			bi, errB := strconv.Atoi(b[ib:jb])
+			if errA == nil && errB == nil {
+				if ai < bi {
+					return -1
+				}
+				if ai > bi {
+					return 1
+				}
+			} else if a[ia:ja] != b[ib:jb] {
+				if a[ia:ja] < b[ib:jb] {
+					return -1
+				}
+				return 1
+			}
+			ia, ib = ja, jb
+			continue
+		}
+		if a[ia] != b[ib] {
+			if a[ia] < b[ib] {
+				return -1
+			}
+			return 1
+		}
+		ia++
+		ib++
+	}
+	if ia < len(a) {
+		return 1
+	}
+	if ib < len(b) {
+		return -1
+	}
+	return 0
+}
+
+func comparePrerelease(a, b string) int {
+	if a == b {
+		return 0
+	}
+	// Per SemVer 2.0.0: a normal release version has higher precedence than a pre-release version.
+	if a == "" {
+		return 1
+	}
+	if b == "" {
+		return -1
+	}
+	aParts := strings.Split(a, ".")
+	bParts := strings.Split(b, ".")
+	limit := len(aParts)
+	if len(bParts) < limit {
+		limit = len(bParts)
+	}
+	for i := 0; i < limit; i++ {
+		if cmp := compareNaturalIdent(aParts[i], bParts[i]); cmp != 0 {
+			return cmp
+		}
+	}
+	if len(aParts) < len(bParts) {
+		return -1
+	}
+	if len(aParts) > len(bParts) {
+		return 1
+	}
+	return 0
 }
 
 // CompareSemver compares a and b; returns 1 if a > b, -1 if a < b, 0 if equal or unparseable.
+// When MAJOR.MINOR.PATCH are equal, prerelease suffixes are compared (release > prerelease,
+// with natural numeric ordering inside identifiers such as gauss9 < gauss10 < gauss91 < gauss92).
 func CompareSemver(a, b string) int {
-	aMaj, aMin, aPat, aOK := parseSemver(a)
-	bMaj, bMin, bPat, bOK := parseSemver(b)
+	aMaj, aMin, aPat, aPre, aOK := parseSemverFull(a)
+	bMaj, bMin, bPat, bPre, bOK := parseSemverFull(b)
 	if !aOK || !bOK {
 		return 0
 	}
@@ -94,7 +224,7 @@ func CompareSemver(a, b string) int {
 		}
 		return -1
 	}
-	return 0
+	return comparePrerelease(aPre, bPre)
 }
 
 // ProtocolCompatible reports whether two peer protocol versions share the same major version.

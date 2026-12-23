@@ -92,3 +92,24 @@ func TestListenUnixSocketSafelyPreservesFilesAndActiveSockets(t *testing.T) {
 	}
 	_ = activeLn.Close()
 }
+
+func TestLocalBuildVersionInfo(t *testing.T) {
+	origVer, origCommit := buildVersion, buildCommit
+	t.Cleanup(func() {
+		buildVersion, buildCommit = origVer, origCommit
+	})
+
+	buildVersion = "v0.10.69-gauss88"
+	buildCommit = "abc1234"
+	info := localBuildVersionInfo()
+	if info.Version != "v0.10.69-gauss88" || info.CommitSHA != "abc1234" || info.ReleaseChannel != "stable" || info.IsDevBuild {
+		t.Fatalf("unexpected release NodeVersionInfo: %+v", info)
+	}
+
+	buildVersion = "dev"
+	buildCommit = "none"
+	devInfo := localBuildVersionInfo()
+	if devInfo.Version != "dev" || devInfo.CommitSHA != "" || !devInfo.IsDevBuild {
+		t.Fatalf("unexpected dev NodeVersionInfo: %+v", devInfo)
+	}
+}

@@ -34,6 +34,24 @@ var (
 	buildDate    = "unknown"
 )
 
+func localBuildVersionInfo() nodecatalog.NodeVersionInfo {
+	ver := strings.TrimSpace(buildVersion)
+	if ver == "" {
+		ver = "dev"
+	}
+	commit := strings.TrimSpace(buildCommit)
+	if commit == "none" {
+		commit = ""
+	}
+	return nodecatalog.NodeVersionInfo{
+		Version:         ver,
+		CommitSHA:       commit,
+		ProtocolVersion: nodecatalog.DefaultProtocolVersion,
+		ReleaseChannel:  "stable",
+		IsDevBuild:      nodecatalog.IsDevVersion(ver),
+	}
+}
+
 func main() {
 	if len(os.Args) == 3 && os.Args[1] == "peer-mcp" {
 		if err := peermcp.Relay(os.Args[2]); err != nil {
@@ -245,6 +263,7 @@ func main() {
 			fmt.Fprintln(os.Stderr, "node catalog:", err)
 			os.Exit(1)
 		}
+		directory.SetLocalVersionInfo(localBuildVersionInfo())
 		if err := directory.EnableHandoffs(filepath.Join(statePath, "remote-handoffs"), svc.ConsultPublishedSeat); err != nil {
 			fmt.Fprintln(os.Stderr, "remote handoffs:", err)
 			os.Exit(1)
@@ -353,6 +372,7 @@ func main() {
 			fmt.Fprintln(os.Stderr, "node catalog:", err)
 			os.Exit(1)
 		}
+		directory.SetLocalVersionInfo(localBuildVersionInfo())
 		defer stop()
 	}
 
