@@ -1438,6 +1438,7 @@ md-outlined-select.dock-seat[hidden],
     min-height: 36px;
     min-width: 96px;
     max-width: 136px;
+    --md-menu-container-max-height: min(44dvh, 280px);
   }
   .dock-context {
     flex: 1 1 0;

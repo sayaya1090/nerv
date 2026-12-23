@@ -848,6 +848,21 @@
       destination.dataset.bound = "1";
       destination.addEventListener("change", () => selectDockDestination(destination.value));
     }
+    const mobileDockMQ = window.matchMedia?.("(max-width: 960px)");
+    const syncDockPickerPositioning = () => {
+      const mode = mobileDockMQ?.matches ? "fixed" : "popover";
+      for (const picker of [seatSel, destination]) {
+        if (!picker) continue;
+        if (picker.getAttribute("menu-positioning") !== mode) {
+          picker.setAttribute("menu-positioning", mode);
+        }
+        if ("menuPositioning" in picker && picker.menuPositioning !== mode) {
+          picker.menuPositioning = mode;
+        }
+      }
+    };
+    syncDockPickerPositioning();
+    mobileDockMQ?.addEventListener?.("change", syncDockPickerPositioning);
     const autoSizeInput = () => {
       if (!input) return;
       input.style.height = "auto";

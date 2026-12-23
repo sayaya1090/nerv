@@ -29,6 +29,9 @@ var (
 	htmlTagStripRe         = regexp.MustCompile(`<[^>]+>`)
 )
 
+var _ port.KnowledgeDocSearcher = (*ConfluenceConnector)(nil)
+var _ port.KnowledgeDocPublisher = (*ConfluenceConnector)(nil)
+
 // ConfluenceConnector provides runbook/ADR/requirement page snapshots (`KnowledgeDocProvider`, pinning page ID,
 // integer version, and content SHA-256 to detect pre-approval drift) and controlled outbound publication (`KnowledgeDocPublisher`)
 // of Case completion reports and Release Notes without auto-ingesting wiki prose into Role Dossier or Hub canon.
@@ -99,6 +102,160 @@ func (c *ConfluenceConnector) ExtractConfluencePageID(rawRef string) (string, er
 		return "", fmt.Errorf("%w: invalid confluence page ID %q", ErrInvalidExternalTarget, rawRef)
 	}
 	return s, nil
+}
+
+// SearchPages searches Confluence pages via `/rest/api/content/search` using CQL, returning
+// bounded metadata, plain-text excerpts, and strictly same-origin web URLs.
+func (c *ConfluenceConnector) SearchPages(ctx context.Context, query, spaceKey string, limit int) ([]port.ConfluenceSearchItem, error) {
+	q := strings.TrimSpace(query)
+	if q == "" {
+		return nil, fmt.Errorf("confluence search query is required")
+	}
+	if limit <= 0 {
+		limit = 10
+	}
+	if limit > 25 {
+		limit = 25
+	}
+	cql := buildConfluenceCQL(q, firstNonEmpty(strings.TrimSpace(spaceKey), strings.TrimSpace(c.prof.Project)))
+
+	reqCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+
+	u, err := url.Parse(c.prof.APIBaseURL + "/rest/api/content/search")
+	if err != nil {
+		return nil, err
+	}
+	qv := u.Query()
+	qv.Set("cql", cql)
+	qv.Set("limit", strconv.Itoa(limit))
+	qv.Set("expand", "space,version,history.lastUpdated")
+	u.RawQuery = qv.Encode()
+
+	raw, status, err := c.doGETRaw(reqCtx, u.String())
+	if err != nil {
+		return nil, err
+	}
+	if status < 200 || status >= 300 {
+		return nil, fmt.Errorf("confluence search %s failed: HTTP %d", RedactedOrigin(c.prof.APIBaseURL), status)
+	}
+
+	var resp struct {
+		Results []struct {
+			ID      string `json:"id"`
+			Title   string `json:"title"`
+			Excerpt string `json:"excerpt"`
+			URL     string `json:"url"`
+			Space   struct {
+				Key string `json:"key"`
+			} `json:"space"`
+			Version struct {
+				When string `json:"when"`
+			} `json:"version"`
+			History struct {
+				LastUpdated struct {
+					When string `json:"when"`
+				} `json:"lastUpdated"`
+			} `json:"history"`
+			LastModified string `json:"lastModified"`
+			Links        struct {
+				Base  string `json:"base"`
+				WebUI string `json:"webui"`
+			} `json:"_links"`
+			Content *struct {
+				ID    string `json:"id"`
+				Title string `json:"title"`
+				Space struct {
+					Key string `json:"key"`
+				} `json:"space"`
+				Version struct {
+					When string `json:"when"`
+				} `json:"version"`
+				Links struct {
+					Base  string `json:"base"`
+					WebUI string `json:"webui"`
+				} `json:"_links"`
+			} `json:"content"`
+		} `json:"results"`
+		Links struct {
+			Base string `json:"base"`
+		} `json:"_links"`
+	}
+	if err := json.Unmarshal(raw, &resp); err != nil {
+		return nil, fmt.Errorf("invalid confluence search JSON: %w", err)
+	}
+
+	out := make([]port.ConfluenceSearchItem, 0, len(resp.Results))
+	for _, r := range resp.Results {
+		id := strings.TrimSpace(r.ID)
+		title := r.Title
+		spKey := strings.TrimSpace(r.Space.Key)
+		lastMod := firstNonEmpty(r.Version.When, r.History.LastUpdated.When, r.LastModified)
+		linksBase := firstNonEmpty(r.Links.Base, resp.Links.Base)
+		linksWebUI := firstNonEmpty(r.Links.WebUI, r.URL)
+		if r.Content != nil {
+			if id == "" {
+				id = strings.TrimSpace(r.Content.ID)
+			}
+			if title == "" {
+				title = r.Content.Title
+			}
+			if spKey == "" {
+				spKey = strings.TrimSpace(r.Content.Space.Key)
+			}
+			if lastMod == "" {
+				lastMod = strings.TrimSpace(r.Content.Version.When)
+			}
+			if linksBase == "" {
+				linksBase = strings.TrimSpace(r.Content.Links.Base)
+			}
+			if linksWebUI == "" {
+				linksWebUI = strings.TrimSpace(r.Content.Links.WebUI)
+			}
+		}
+		if id == "" {
+			continue
+		}
+		webURL := resolveSameOriginConfluenceWebURL(c.prof.APIBaseURL, linksBase, linksWebUI)
+		if webURL == "" {
+			webURL = delivery.SanitizeExternalHTTPURL(fmt.Sprintf("%s/pages/%s", c.prof.APIBaseURL, url.PathEscape(id)))
+		}
+		cleanTitle := sanitizeSingleLineTitle(title, 200)
+		if cleanTitle == "" {
+			cleanTitle = "Confluence #" + id
+		}
+		out = append(out, port.ConfluenceSearchItem{
+			ID:           id,
+			Title:        cleanTitle,
+			SpaceKey:     spKey,
+			Excerpt:      stripHTMLToExcerpt(r.Excerpt, 300),
+			LastModified: strings.TrimSpace(lastMod),
+			URL:          webURL,
+		})
+	}
+	return out, nil
+}
+
+func escapeCQLString(s string) string {
+	s = strings.ReplaceAll(s, `\`, `\\`)
+	s = strings.ReplaceAll(s, `"`, `\"`)
+	return s
+}
+
+func buildConfluenceCQL(query, spaceKey string) string {
+	lower := strings.ToLower(query)
+	isRawCQL := strings.Contains(query, "~") || strings.Contains(query, "=") ||
+		strings.Contains(lower, " and ") || strings.Contains(lower, " or ")
+	var cql string
+	if isRawCQL {
+		cql = query
+	} else {
+		cql = fmt.Sprintf(`type = "page" AND text ~ "%s"`, escapeCQLString(query))
+	}
+	if sp := strings.TrimSpace(spaceKey); sp != "" && !strings.Contains(lower, "space") {
+		cql = fmt.Sprintf(`(%s) AND space = "%s"`, cql, escapeCQLString(sp))
+	}
+	return cql
 }
 
 // FetchDocSnapshot reads a Confluence page via v2 (`/api/v2/pages/{id}?body-format=storage`) or v1 (`/rest/api/content/{id}?expand=version,body.storage`),

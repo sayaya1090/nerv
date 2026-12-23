@@ -1038,6 +1038,7 @@
     const isOnboarding = p === "/onboarding" || isInitialSetup;
     if (typeof document !== "undefined" && document.body && document.body.classList) {
       document.body.classList.toggle("is-onboarding-view", isOnboarding);
+      document.body.classList.toggle("provision-open", Boolean(overlay));
     }
     if (isOnboarding) window.__nervRail?.close?.();
     return isOnboarding;

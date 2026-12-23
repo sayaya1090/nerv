@@ -46,18 +46,25 @@ public class Settings implements EntryPoint {
         String zoneStr = str(payload, "zone");
         String tierStr = str(payload, "deployment_tier");
 
-        if (!str(payload, "workspace_id").isEmpty()) {
+        String wsScopeId = str(payload, "workspace_id");
+        if (!wsScopeId.isEmpty()) {
+            boolean canAdminWs = canManage || "admin".equals(str(payload, "workspace_role"));
             panel("settings-ws-scope", () -> {
                 HTMLElement scopeBanner = card("WORKSPACE SCOPE",
-                        str(payload, "workspace_id") + " " + Labels.t("settings.wsSettingsSuffix", "워크스페이스 설정"),
+                        wsScopeId + " " + Labels.t("settings.wsSettingsSuffix", "워크스페이스 설정"),
                         Labels.t("auth.workspace", "워크스페이스"));
-                add(scopeBanner, "p", "현재 선택한 워크스페이스 범위의 설정을 보고 있습니다. 저장소, 커넥터, 워크스페이스 생성과 같은 노드 전체 설정은 아래 '노드 관리'에서 변경할 수 있습니다.");
+                add(scopeBanner, "p", Labels.t("settings.wsScopeDesc",
+                        "현재 선택한 워크스페이스의 연결 자원, 원격 노드 페어링, 멤버 역할을 관리합니다. 런타임 정책·엔드포인트·Vault·클러스터 업데이트 등 노드 전역 설정은 '노드 관리'에서 변경할 수 있습니다."));
                 if (bool(payload, "node_admin")) {
                     HTMLElement foot = add(scopeBanner, "footer", "");
                     action(foot, Labels.t("auth.node", "노드 관리"), Host::openNodeSettings, true).id = "open-node-settings";
                 }
                 if ("admin".equals(str(payload, "workspace_role"))) renderMembershipForm(payload);
             }, fields(payload, "workspace_id", "workspace_role", "node_admin", "issuer"));
+            if (canAdminWs) {
+                panel("settings-ws-resources", () -> renderWorkspaceConfigPanel(wsScopeId), "ws-res", wsScopeId, canAdminWs);
+                panel("settings-ws-peers", () -> renderPeerPairingPanel(wsScopeId), "ws-peers", wsScopeId, canAdminWs);
+            }
             panel("settings-display", () -> renderDisplayPreferencesPanel(zoneStr, tierStr), zoneStr, tierStr);
             Host.syncPreferenceControls();
             return;
@@ -86,8 +93,8 @@ public class Settings implements EntryPoint {
         panel("settings-doctor", this::renderDoctorPanel, "doctor", canManage);
         panel("settings-runtime", () -> renderRuntimeConfigEditor(payload),
                 fields(payload, "config_path", "persisted_tier", "deployment_tier", "scheduler", "repos", "vaults", "integrations", "endpoints", "workspace_id"));
-        panel("settings-workspaces", this::renderWorkspaceConfigPanel, "ws", canManage);
-        panel("settings-peers", this::renderPeerPairingPanel, "peers", canManage);
+        panel("settings-workspaces", () -> renderWorkspaceConfigPanel(""), "ws", canManage);
+        panel("settings-peers", () -> renderPeerPairingPanel(""), "peers", canManage);
         panel("settings-cluster-upgrade", this::renderClusterUpgradePanel, "cluster-upgrade", canManage);
         panel("settings-access", this::renderAccessAndIdentityPanel, "access", canManage);
         panel("settings-display", () -> renderDisplayPreferencesPanel(zoneStr, tierStr), zoneStr, tierStr);
@@ -237,26 +244,44 @@ public class Settings implements EntryPoint {
         Host.manageUsers();
     }
 
-    private void renderWorkspaceConfigPanel() {
+    private void renderWorkspaceConfigPanel(String scopedWorkspaceId) {
+        boolean isScoped = scopedWorkspaceId != null && !scopedWorkspaceId.trim().isEmpty();
         HTMLElement wsSection = add(root(), "section", "");
         wsSection.className = "flow-panel access-panel workspace-config-panel";
+        if (isScoped) {
+            wsSection.id = "workspace-scoped-resources-panel";
+        }
         HTMLElement header = add(wsSection, "header", "");
         header.className = "panel-head";
         HTMLElement titles = add(header, "div", "");
-        add(titles, "p", "WORKSPACES").className = "eyebrow";
-        add(titles, "h3", Labels.t("auth.workspaceSettings", "워크스페이스 구성"));
+        add(titles, "p", isScoped ? "WORKSPACE RESOURCES" : "WORKSPACES").className = "eyebrow";
+        add(titles, "h3", isScoped
+                ? scopedWorkspaceId + " - " + Labels.t("settings.wsResourcesTitle", "워크스페이스 연결 자원")
+                : Labels.t("auth.workspaceSettings", "워크스페이스 구성"));
         HTMLElement headerActions = add(header, "div", "");
         headerActions.id = "workspace-head-actions";
         headerActions.className = "access-head-actions workspace-head-actions";
-        add(wsSection, "p", Labels.t("auth.workspaceSettingsDesc", "팀 단위의 워크스페이스를 만들고 사용할 저장소, 컴패니언, 이슈 동기화 커넥터 범위를 지정합니다.")).className = "panel-sub";
+        add(wsSection, "p", isScoped
+                ? Labels.t("settings.wsResourcesDesc", "현재 워크스페이스에 연결된 이름·설명·저장소·컴패니언·외부 커넥터 바인딩을 편집합니다.")
+                : Labels.t("auth.workspaceSettingsDesc", "팀 단위의 워크스페이스를 만들고 사용할 저장소, 컴패니언, 이슈 동기화 커넥터 범위를 지정합니다.")).className = "panel-sub";
 
         HTMLElement wsForm = add(wsSection, "form", "");
         wsForm.id = "workspace-form";
         wsForm.className = "user-form-grid";
+        if (isScoped) {
+            wsForm.setAttribute("data-scoped-workspace-id", scopedWorkspaceId.trim());
+        }
         HTMLElement wsEdit = workspaceField(wsForm, "workspace-edit", "select", Labels.t("auth.workspace", "워크스페이스"));
-        if (wsEdit.parentElement != null) wsEdit.parentElement.classList.add("form-span-full");
+        if (wsEdit.parentElement != null) {
+            wsEdit.parentElement.classList.add("form-span-full");
+            if (isScoped) wsEdit.parentElement.setAttribute("hidden", "");
+        }
         HTMLElement wsId = workspaceField(wsForm, "workspace-id", "input", Labels.t("settings.wsIdLabel", "ID (선택 - 비워두면 자동 생성)"));
         wsId.setAttribute("placeholder", Labels.t("settings.wsIdPlaceholder", "예: payments (비워두면 자동 생성)"));
+        if (isScoped) {
+            setFieldValue(wsId, scopedWorkspaceId.trim());
+            wsId.setAttribute("readonly", "");
+        }
         HTMLElement wsName = workspaceField(wsForm, "workspace-name", "input", Labels.t("auth.workspaceName", "이름"));
         wsName.setAttribute("placeholder", "예: 결제 서비스 팀");
         wsName.setAttribute("required", "");
@@ -270,7 +295,7 @@ public class Settings implements EntryPoint {
         add(wsRepos, "div", "");
         HTMLElement wsSeats = add(wsForm, "fieldset", "");
         wsSeats.id = "workspace-seats";
-        add(wsSeats, "legend", Labels.t("menu.seats", "포함 컴패니언"));
+        add(wsSeats, "legend", Labels.t("menu.seats", "컴패니언"));
         add(wsSeats, "div", "");
         HTMLElement wsConns = add(wsForm, "fieldset", "");
         wsConns.id = "workspace-connectors";
@@ -283,6 +308,9 @@ public class Settings implements EntryPoint {
         wsActions.className = "form-actions access-form-actions";
         HTMLElement wsSave = add(wsActions, "md-filled-button", Labels.t("auth.saveWorkspace", "워크스페이스 저장"));
         wsSave.setAttribute("type", "submit");
+        if (isScoped) {
+            Host.manageUsers();
+        }
     }
 
     private void renderAccessAndIdentityPanel() {
@@ -1414,15 +1442,22 @@ public class Settings implements EntryPoint {
         return 0;
     }
 
-    private void renderPeerPairingPanel() {
+    private void renderPeerPairingPanel(String scopedWorkspaceId) {
+        String wsFilter = scopedWorkspaceId == null ? "" : scopedWorkspaceId.trim();
+        boolean isScoped = !wsFilter.isEmpty();
         HTMLElement section = add(root(), "section", "");
         section.className = "flow-panel peer-pairing-panel";
         section.id = "peer-pairing-panel";
+        if (isScoped) {
+            section.setAttribute("data-scoped-workspace-id", wsFilter);
+        }
         HTMLElement header = add(section, "header", "");
         header.className = "panel-head";
         HTMLElement titles = add(header, "div", "");
         add(titles, "p", "REMOTE PEER PAIRING").className = "eyebrow";
-        add(titles, "h3", Labels.t("settings.peersTitle", "원격 노드 페어링 및 공개 관리"));
+        add(titles, "h3", isScoped
+                ? wsFilter + " - " + Labels.t("settings.peersTitle", "원격 노드 페어링 및 공개 관리")
+                : Labels.t("settings.peersTitle", "원격 노드 페어링 및 공개 관리"));
         HTMLElement headActions = add(header, "div", "");
         headActions.className = "upgrade-session-actions";
         HTMLElement joinWizardBtn = actionWithIcon(headActions, Labels.t("settings.peersJoinWizardBtn", "위자드로 클러스터 합류"), () -> {
@@ -1461,6 +1496,9 @@ public class Settings implements EntryPoint {
             invBox.className = "peer-box";
             List<JSONValue> wsList = values(data, "workspaces");
             List<String> wsIds = new ArrayList<>();
+            if (isScoped && !wsFilter.isEmpty()) {
+                wsIds.add(wsFilter);
+            }
             for (JSONValue wv : wsList) {
                 if (wv != null && wv.isString() != null) {
                     String wsVal = wv.isString().stringValue().trim();
@@ -1474,12 +1512,22 @@ public class Settings implements EntryPoint {
                 scopeInput.setAttribute("label", Labels.t("settings.peersInviteScope", "공유 스코프 (워크스페이스/프로젝트)"));
                 Icons.slot(scopeInput, "leading-icon", Icons.FOLDER_OPEN);
                 for (int i = 0; i < wsIds.size(); i++) {
-                    appendOption(scopeInput, wsIds.get(i), wsIds.get(i), i == 0);
+                    String optVal = wsIds.get(i);
+                    boolean sel = isScoped ? wsFilter.equals(optVal) : (i == 0);
+                    appendOption(scopeInput, optVal, optVal, sel);
+                }
+                if (isScoped) {
+                    setFieldValue(scopeInput, wsFilter);
+                    scopeInput.setAttribute("disabled", "");
                 }
             } else {
                 scopeInput = add(invBox, "md-outlined-text-field", "");
                 scopeInput.id = "peer-invite-scope";
                 scopeInput.setAttribute("label", Labels.t("settings.peersInviteScope", "공유 스코프 (워크스페이스/프로젝트)"));
+                if (isScoped) {
+                    setFieldValue(scopeInput, wsFilter);
+                    scopeInput.setAttribute("readonly", "");
+                }
             }
             HTMLElement zoneSelect = add(invBox, "md-outlined-select", "");
             zoneSelect.id = "peer-invite-zone";
@@ -1515,11 +1563,12 @@ public class Settings implements EntryPoint {
             HTMLElement invActions = add(invBox, "div", "");
             invActions.className = "form-actions";
             HTMLElement invBtn = actionWithIcon(invActions, Labels.t("settings.peersInviteBtn", "1회용 초대 키 발급"), () -> {
+                String targetScope = isScoped ? wsFilter : fieldValue(scopeInput).trim();
                 String chosenZone = fieldValue(zoneSelect).trim();
                 if (chosenZone.isEmpty()) chosenZone = "secure";
                 JSONObject req = new JSONObject();
                 req.put("zone", new JSONString(chosenZone));
-                req.put("project", new JSONString(fieldValue(scopeInput).trim()));
+                req.put("project", new JSONString(targetScope));
                 req.put("advertise_url", new JSONString(fieldValue(advUrlInput).trim()));
                 Host.createPeerInvite(req.toString(), resJson -> {
                     JSONObject res = parse(resJson);
@@ -1576,15 +1625,22 @@ public class Settings implements EntryPoint {
             // 3. Connected peer cards with per-seat publish toggles
             HTMLElement listWrap = add(body, "div", "");
             listWrap.className = "peer-card-list";
-            List<JSONValue> peers = values(data, "peers");
-            List<JSONValue> seatList = values(data, "seats");
-            if (peers.isEmpty()) {
-                add(listWrap, "p", Labels.t("settings.peersEmpty", "연결된 원격 노드가 없습니다.")).className = "panel-sub";
-                return;
-            }
-            for (JSONValue pv : peers) {
+            List<JSONValue> rawPeers = values(data, "peers");
+            List<JSONObject> peers = new ArrayList<>();
+            for (JSONValue pv : rawPeers) {
                 JSONObject p = pv == null ? null : pv.isObject();
                 if (p == null) continue;
+                if (isScoped && !wsFilter.equals(str(p, "project"))) continue;
+                peers.add(p);
+            }
+            List<JSONValue> seatList = values(data, "seats");
+            if (peers.isEmpty()) {
+                add(listWrap, "p", isScoped
+                        ? Labels.t("settings.peersEmptyWorkspace", "이 워크스페이스에 연결된 원격 노드가 없습니다.")
+                        : Labels.t("settings.peersEmpty", "연결된 원격 노드가 없습니다.")).className = "panel-sub";
+                return;
+            }
+            for (JSONObject p : peers) {
                 String pid = str(p, "id");
                 HTMLElement row = add(listWrap, "div", "");
                 row.className = "peer-card-row";

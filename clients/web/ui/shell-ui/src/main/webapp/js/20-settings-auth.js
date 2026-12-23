@@ -109,22 +109,26 @@
     async function load() {
       const current=epoch;
       const list=$("user-list"), role=$("user-role"), scope=$("user-scope"), subject=$("user-subject"), type=$("user-type");
-      if(!list || !role || !scope || !subject || !type)return;
-      const [data,agents]=await Promise.all([request("/api/users"),request("/api/seats?zone=secure")]);
-      if(current!==epoch || !$("user-list"))return;
-      spaces=data.workspaces||[];
-      const member=role.querySelector('[value="member"]');
-      if(member){
-        member.disabled=!spaces.length;
-        for(const nodeRole of ["operator","viewer"])role.querySelector('[value="'+nodeRole+'"]').disabled=Boolean(spaces.length);
-        if(!spaces.length && role.value==="member")role.value="viewer";
-        if(spaces.length && ["viewer","operator"].includes(role.value))role.value="member";
-      }
-      workspaceOptions(selectedRoles());
-      issuer=data.issuer||""; seats=Object.values(agents.seats||{});
+      const hasUserAdmin = Boolean(list && role && scope && subject && type);
       const edit=$("workspace-edit");
+      if(!hasUserAdmin && !edit)return;
+      const [data,agents]=await Promise.all([request("/api/users"),request("/api/seats?zone=secure")]);
+      if(current!==epoch || (hasUserAdmin && !$("user-list")) || (!hasUserAdmin && !$("workspace-edit")))return;
+      spaces=data.workspaces||[];
+      if (hasUserAdmin) {
+        const member=role.querySelector('[value="member"]');
+        if(member){
+          member.disabled=!spaces.length;
+          for(const nodeRole of ["operator","viewer"])role.querySelector('[value="'+nodeRole+'"]').disabled=Boolean(spaces.length);
+          if(!spaces.length && role.value==="member")role.value="viewer";
+          if(spaces.length && ["viewer","operator"].includes(role.value))role.value="member";
+        }
+        workspaceOptions(selectedRoles());
+      }
+      issuer=data.issuer||""; seats=Object.values(agents.seats||{});
       if(edit) {
-        const previous=edit.value;
+        const scopedWsId = ($("workspace-form")?.getAttribute("data-scoped-workspace-id") || "").trim();
+        const previous = scopedWsId || edit.value;
         edit.replaceChildren(new Option(t("auth.newWorkspace","새 워크스페이스"),""),...spaces.map(ws=>new Option(ws.name,ws.workspace_id)));
         edit.value=previous;
         function populate(){
@@ -162,7 +166,8 @@
         }
         edit.onchange=populate;
         populate();
-        if (!$("open-workspace-provision-btn") && $("workspace-form")) {
+        const isScopedWsForm = Boolean(($("workspace-form")?.getAttribute("data-scoped-workspace-id") || "").trim());
+        if (!isScopedWsForm && !$("open-workspace-provision-btn") && $("workspace-form")) {
           const provBtn = document.createElement("md-filled-tonal-button");
           provBtn.id = "open-workspace-provision-btn";
           provBtn.className = "workspace-provision-btn";
@@ -233,6 +238,7 @@
           }
         };
       }
+      if (!hasUserAdmin) return;
       const ssoOpt=type.querySelector('[value="sso"]');
       if(ssoOpt)ssoOpt.disabled=!issuer;
       if($("user-issuer"))$("user-issuer").textContent=issuer;
