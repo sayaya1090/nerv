@@ -156,7 +156,7 @@ func (s *Server) handleWorkspaceSeats(w http.ResponseWriter, r *http.Request, wc
 	}
 
 	r.Header.Set("X-Nerv-Workspace", wc.current.ID)
-	writeNoStoreJSON(w, http.StatusOK, map[string]any{
+	writeETagJSON(w, r, map[string]any{
 		"zone":                        z,
 		"workspace_id":                wc.current.ID,
 		"workspace_role":              wc.current.Role,
@@ -617,5 +617,5 @@ func (s *Server) handleWorkspaceTelemetryUsage(w http.ResponseWriter, r *http.Re
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeNoStoreJSON(w, http.StatusOK, proj)
+	writeETagJSON(w, r, proj)
 }

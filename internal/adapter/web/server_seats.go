@@ -101,7 +101,7 @@ func (s *Server) handleSeats(w http.ResponseWriter, r *http.Request) {
 			configuredPeers = s.nodeCatalog.ListPeers()
 		}
 	}
-	writeNoStoreJSON(w, http.StatusOK, map[string]any{
+	writeETagJSON(w, r, map[string]any{
 		"zone":              z,
 		"remote_nodes":      remote,
 		"configured_peers":  configuredPeers,

@@ -359,7 +359,7 @@ func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
 		slices.Sort(seatIDs)
 	}
 	projects := s.svc.ListProjects(z)
-	writeNoStoreJSON(w, http.StatusOK, map[string]any{
+	writeETagJSON(w, r, map[string]any{
 		"zone":                z,
 		"releases":            out,
 		"issues":              issViews,

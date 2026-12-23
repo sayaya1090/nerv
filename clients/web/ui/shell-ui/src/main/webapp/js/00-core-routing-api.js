@@ -284,11 +284,24 @@
       .subscribe(() => { if (zone) refresh({silent:true, livePulse:true}); });
   }
 
+  const etagCache = new Map();
   async function request(path, options = {}) {
     const reqUrl = path.startsWith("/") ? BASE + path : path;
     const includeWS = Boolean(workspaceID);
-    const res = await fetch(reqUrl, {...options, credentials:options.credentials || (externalLogin ? "same-origin" : "omit"), cache:"no-store",
-      headers:{...(includeWS ? {"X-Nerv-Workspace":workspaceID} : {}), ...(token ? {"X-Nerv-Token":token} : {}), ...options.headers}});
+    const method = (options.method || "GET").toUpperCase();
+    const isGet = method === "GET" && !options.skipEtag;
+    const cacheKey = isGet ? `${workspaceID || ""}|${token ? "auth" : "anon"}|${reqUrl}` : "";
+    const cached = isGet ? etagCache.get(cacheKey) : null;
+    const headers = {
+      ...(includeWS ? {"X-Nerv-Workspace":workspaceID} : {}),
+      ...(token ? {"X-Nerv-Token":token} : {}),
+      ...(cached && cached.etag ? {"If-None-Match":cached.etag} : {}),
+      ...options.headers
+    };
+    const res = await fetch(reqUrl, {...options, credentials:options.credentials || (externalLogin ? "same-origin" : "omit"), cache:"no-store", headers});
+    if (res.status === 304 && cached) {
+      return cached.data;
+    }
     if (!res.ok) {
       const body = await res.json().catch(() => ({}));
       const err = new Error(body.error || t("shell.error.server","서버 응답 오류 ({status})",{status:res.status}));
@@ -297,7 +310,18 @@
       err.workflow = body.workflow;
       throw err;
     }
-    return res.json();
+    const data = await res.json();
+    if (isGet && res.headers && typeof res.headers.get === "function") {
+      const etag = res.headers.get("ETag") || res.headers.get("etag");
+      if (etag) {
+        if (etagCache.size >= 64) {
+          const oldest = etagCache.keys().next().value;
+          if (oldest !== undefined) etagCache.delete(oldest);
+        }
+        etagCache.set(cacheKey, {etag, data});
+      }
+    }
+    return data;
   }
 
   function hideProgress() {
@@ -441,6 +465,68 @@
     }, true);
   }
 
+  // Snapshot open <details> and non-zero scroll positions inside a panel before
+  // DOM replacement so live refreshes do not collapse disclosures or jump scroll.
+  function collectPanelElements(nodes, selector) {
+    const out = [];
+    for (const node of nodes) {
+      if (!node || node.nodeType !== 1) continue;
+      if (node.matches && node.matches(selector)) out.push(node);
+      if (node.querySelectorAll) {
+        for (const el of node.querySelectorAll(selector)) out.push(el);
+      }
+    }
+    return out;
+  }
+  function snapshotPanelUiState(nodes) {
+    if (!nodes || !nodes.length) return null;
+    const details = new Map();
+    const detailCounts = new Map();
+    for (const d of collectPanelElements(nodes, "details")) {
+      const base = d.id ? `id:${d.id}` : `cls:${d.className || ""}`;
+      const nth = detailCounts.get(base) || 0;
+      detailCounts.set(base, nth + 1);
+      if (d.open || d.hasAttribute("open")) details.set(`${base}#${nth}`, true);
+    }
+    const scrolls = new Map();
+    const scrollCounts = new Map();
+    for (const el of collectPanelElements(nodes, "*")) {
+      const st = el.scrollTop || 0;
+      const sl = el.scrollLeft || 0;
+      const base = el.id ? `id:${el.id}` : `${el.tagName}:${el.className || ""}`;
+      const nth = scrollCounts.get(base) || 0;
+      scrollCounts.set(base, nth + 1);
+      if (st > 0 || sl > 0) scrolls.set(`${base}#${nth}`, {top: st, left: sl});
+    }
+    if (!details.size && !scrolls.size) return null;
+    return {details, scrolls};
+  }
+  function restorePanelUiState(nodes, snap) {
+    if (!snap || !nodes || !nodes.length) return;
+    if (snap.details.size) {
+      const detailCounts = new Map();
+      for (const d of collectPanelElements(nodes, "details")) {
+        const base = d.id ? `id:${d.id}` : `cls:${d.className || ""}`;
+        const nth = detailCounts.get(base) || 0;
+        detailCounts.set(base, nth + 1);
+        if (snap.details.get(`${base}#${nth}`)) d.open = true;
+      }
+    }
+    if (snap.scrolls.size) {
+      const scrollCounts = new Map();
+      for (const el of collectPanelElements(nodes, "*")) {
+        const base = el.id ? `id:${el.id}` : `${el.tagName}:${el.className || ""}`;
+        const nth = scrollCounts.get(base) || 0;
+        scrollCounts.set(base, nth + 1);
+        const saved = snap.scrolls.get(`${base}#${nth}`);
+        if (saved) {
+          el.scrollTop = saved.top;
+          el.scrollLeft = saved.left;
+        }
+      }
+    }
+  }
+
   // Each renderer owns complete nodes and their event handlers. Preserve them while
   // its inputs match, including when another panel in the same view changes.
   function renderPanel(parent, key, inputs, mount) {
@@ -452,6 +538,7 @@
       panelDeferred = true;
       return panel.nodes[0] || null;
     }
+    const uiSnap = panel ? snapshotPanelUiState(panel.nodes) : null;
     const staging = document.createElement("div");
     const cleanups = [];
     cleanupScope = cleanups;
@@ -472,6 +559,7 @@
       dispose(panel.cleanups);
       for (const node of panel.nodes) node.remove();
     }
+    if (uiSnap) restorePanelUiState(nodes, uiSnap);
     panels.set(key, {parent, inputs, nodes, cleanups});
     return nodes[0] || null;
   }

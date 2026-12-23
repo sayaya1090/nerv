@@ -640,7 +640,7 @@ func (s *Server) serveCases(w http.ResponseWriter, r *http.Request, wsScope *wor
 		resp["workspaces"] = wsOptions
 		resp["can_assign_case_workspace"] = len(wsOptions) > 0
 	}
-	writeNoStoreJSON(w, http.StatusOK, resp)
+	writeETagJSON(w, r, resp)
 }
 
 func (s *Server) handleAssignCaseWorkspace(w http.ResponseWriter, r *http.Request) {

@@ -670,7 +670,7 @@ func (s *Server) handleMenus(w http.ResponseWriter, r *http.Request) {
 		MenuEntry{ID: "agents", Title: "런타임 상태", Path: "/agents"},
 		MenuEntry{ID: "cost", Title: "비용 및 승인 품질", Path: "/cost"},
 	)
-	writeNoStoreJSON(w, http.StatusOK, map[string]any{
+	writeETagJSON(w, r, map[string]any{
 		"zone":            z,
 		"can_switch_zone": s.authenticate(r) != privOpenOnly,
 		"can_operate":     canOperate(r) || s.authenticate(r) == privSecureManager,
@@ -733,7 +733,7 @@ func (s *Server) handleInbox(w http.ResponseWriter, r *http.Request) {
 			writeJSONError(w, 403, "inbox access denied")
 			return
 		}
-		writeNoStoreJSON(w, 200, map[string]any{"remote_requests": remote})
+		writeETagJSON(w, r, map[string]any{"remote_requests": remote})
 		return
 	}
 	items, err := s.reviewInbox(r.Context())
@@ -742,7 +742,7 @@ func (s *Server) handleInbox(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	seats, _ := s.svc.ListSeats(r.Context(), zone.Secure)
-	writeNoStoreJSON(w, http.StatusOK, s.buildInboxPayload(r, zone.Secure, items, items, nil, seats, nil, ""))
+	writeETagJSON(w, r, s.buildInboxPayload(r, zone.Secure, items, items, nil, seats, nil, ""))
 }
 
 // buildInboxPayload constructs the unified GET /api/inbox response used by both the global
@@ -1354,7 +1354,7 @@ func artifactBelongsToWorkspace(rec port.ArtifactRecord, workspaceID string, wsC
 
 func (s *Server) serveHubForZone(w http.ResponseWriter, r *http.Request, readerZone zone.Zone, workspaceID string) {
 	if s.svc.Artifacts() == nil {
-		writeNoStoreJSON(w, http.StatusOK, map[string]any{"zone": readerZone, "artifacts": []any{}})
+		writeETagJSON(w, r, map[string]any{"zone": readerZone, "artifacts": []any{}})
 		return
 	}
 	list, err := s.svc.Artifacts().ListVisible(r.Context(), readerZone)
@@ -1476,7 +1476,7 @@ func (s *Server) serveHubForZone(w http.ResponseWriter, r *http.Request, readerZ
 		resp["cases"] = secCases
 		resp["deployment_tier"] = s.svc.DeploymentTier()
 	}
-	writeNoStoreJSON(w, http.StatusOK, resp)
+	writeETagJSON(w, r, resp)
 }
 
 func (s *Server) handleConnectors(w http.ResponseWriter, r *http.Request) {
@@ -1721,7 +1721,7 @@ func (s *Server) handleTelemetryUsage(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeNoStoreJSON(w, http.StatusOK, proj)
+	writeETagJSON(w, r, proj)
 }
 
 func (s *Server) handleTelemetryOrgCoupling(w http.ResponseWriter, r *http.Request) {
@@ -2377,6 +2377,52 @@ func writeNoStoreJSON(w http.ResponseWriter, code int, body any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(code)
 	_ = json.NewEncoder(w).Encode(body)
+}
+
+// writeETagJSON serializes body as JSON, computes a content-hash ETag, and
+// responds with 304 Not Modified when the request's If-None-Match matches.
+func writeETagJSON(w http.ResponseWriter, r *http.Request, body any) {
+	raw, err := json.Marshal(body)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	sum := sha256.Sum256(raw)
+	etag := `W/"` + hex.EncodeToString(sum[:16]) + `"`
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("ETag", etag)
+	if r != nil && etagMatches(r.Header.Get("If-None-Match"), etag) {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(raw)
+	_, _ = w.Write([]byte{'\n'})
+}
+
+func etagMatches(ifNoneMatch, etag string) bool {
+	ifNoneMatch = strings.TrimSpace(ifNoneMatch)
+	if ifNoneMatch == "" || etag == "" {
+		return false
+	}
+	if ifNoneMatch == "*" {
+		return true
+	}
+	norm := func(s string) string {
+		s = strings.TrimSpace(s)
+		if strings.HasPrefix(s, "W/") || strings.HasPrefix(s, "w/") {
+			s = strings.TrimSpace(s[2:])
+		}
+		return s
+	}
+	target := norm(etag)
+	for _, part := range strings.Split(ifNoneMatch, ",") {
+		if norm(part) == target {
+			return true
+		}
+	}
+	return false
 }
 
 func writeJSONError(w http.ResponseWriter, code int, msg string) {
