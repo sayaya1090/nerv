@@ -176,6 +176,9 @@ func (s *Service) solveCaseBySteps(
 		stepReassigned := false
 		stepOwnedRunIDs := make(map[string]struct{})
 		defer s.releaseSteeringLoopRuns(stepOwnedRunIDs)
+		const maxStepLiveChatResumeTurns = 6
+		stepLiveChatResumes := 0
+		stepResumePrompt := ""
 
 		for stepTurn := 0; ; stepTurn++ {
 			runID = fmt.Sprintf("%s-%s-%x", c.ID, workingSteps[i].StepID, time.Now().UTC().UnixNano())
@@ -187,6 +190,12 @@ func (s *Service) solveCaseBySteps(
 				if claimedSteer != "" {
 					stepPrompt += "\n\n" + claimedSteer
 				}
+			} else if stepResumePrompt != "" {
+				stepPrompt = stepResumePrompt
+				if claimedSteer != "" {
+					stepPrompt += "\n\n" + claimedSteer
+				}
+				stepResumePrompt = ""
 			} else {
 				stepPrompt = fmt.Sprintf("현재 담당 단계 (%d/%d): %s\n\n%s", i+1, len(workingSteps), workingSteps[i].Title, claimedSteer)
 			}
@@ -297,6 +306,7 @@ func (s *Service) solveCaseBySteps(
 				s.markCaseSteeringApplied(c.ID, stepSeat.Zone, runID)
 			}
 			finishRun()
+			hadLiveChat := s.consumeRunInFlightChat(runID) || strings.Contains(claimedSteer, inFlightLiveChatPrefix)
 
 			stepCheckpointMsg := fmt.Sprintf("nerv(%s/%s): checkpoint %s", c.ID, workingSteps[i].StepID, compactOneLineTitle(workingSteps[i].Title, 48))
 			if len(tampered) > 0 {
@@ -390,6 +400,20 @@ func (s *Service) solveCaseBySteps(
 			// same checkout and session before committing, merging, or finalizing the step.
 			if !out.NeedsUserInput && stepTurn < maxFollowUpNudgeTurns && s.hasPendingCaseSteering(c.ID, stepSeat.Zone, stepSeat.SeatID, stepSessID, stepOwnedRunIDs) {
 				continue
+			}
+			if hadLiveChat && !out.NeedsUserInput && stepLiveChatResumes < maxStepLiveChatResumeTurns {
+				stepWaiting, stepIncomplete := s.assessCaseTurn(ctx, c, stepPrompt, excerptText, workingSteps[i:i+1], false, completionWorkflowContext{
+					AutoPREnabled: stepUsePR,
+				}, &out)
+				if !stepWaiting && stepIncomplete == "" {
+					stepIncomplete = unfinishedTodoReason(workingSteps[i].Todos)
+				}
+				if stepWaiting || stepIncomplete != "" || strings.TrimSpace(excerptText) == "" {
+					stepLiveChatResumes++
+					out.QuestionText = ""
+					stepResumePrompt = fmt.Sprintf("운영자와의 실시간 대화 응답이 완료되었습니다. 중단되었던 단계 작업(%d/%d: %s)을 이어서 마무리해 주세요.", i+1, len(workingSteps), workingSteps[i].Title)
+					continue
+				}
 			}
 			break
 		}

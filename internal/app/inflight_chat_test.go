@@ -3,9 +3,13 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/sayaya1090/nerv/internal/adapter/cell"
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
@@ -285,5 +289,219 @@ func TestSteerCaseAndDock_UnconfirmedDoesNotDuplicateWhileRejectedAndUnsupported
 	}
 	if unsupRes.DeliveryStatus != SteeringStatusRegistered || unsupRes.DeliveryMode != SteeringModeNextTurn {
 		t.Fatalf("expected registered/next_turn on unsupported, got status=%q mode=%q", unsupRes.DeliveryStatus, unsupRes.DeliveryMode)
+	}
+}
+
+type liveChatResumeDelegate struct {
+	svc                *Service
+	turns              int
+	prompts            []string
+	steerCalls         int
+	explicitNeedsInput bool
+}
+
+func (d *liveChatResumeDelegate) Name() string                  { return "magi" }
+func (d *liveChatResumeDelegate) ModelFamily() string           { return "test" }
+func (d *liveChatResumeDelegate) Interrupt(context.Context, string) error { return nil }
+func (d *liveChatResumeDelegate) Probe(context.Context) (port.ProbeResult, error) {
+	return port.ProbeResult{}, nil
+}
+func (d *liveChatResumeDelegate) TemplateCapabilities() []archetype.Capability {
+	return []archetype.Capability{archetype.CapRepoRead, archetype.CapCellWrite}
+}
+func (d *liveChatResumeDelegate) Consult(context.Context, port.ConsultRequest) (port.RunOutput, error) {
+	return port.RunOutput{}, nil
+}
+func (d *liveChatResumeDelegate) Verify(context.Context, port.VerifyRequest) (port.RunOutput, error) {
+	return port.RunOutput{}, nil
+}
+func (d *liveChatResumeDelegate) SteerInFlight(_ context.Context, _, _ string) error {
+	d.steerCalls++
+	return nil
+}
+func (d *liveChatResumeDelegate) Execute(ctx context.Context, req port.ExecuteRequest) (port.RunOutput, error) {
+	d.turns++
+	d.prompts = append(d.prompts, req.DirectPrompt)
+	if d.turns == 1 {
+		// Simulate operator sending a live dock message while the agent is executing the case.
+		inq, err := d.svc.AskSeatFromDock(ctx, zone.Secure, "magi", req.Task.SessionID, "지금 어느 단계 진행 중이야?", "req-live-resume-1")
+		if err != nil {
+			return port.RunOutput{}, err
+		}
+		if inq.Source != "in_flight_chat" {
+			return port.RunOutput{}, port.ErrInFlightSteerUnsupported
+		}
+		if d.explicitNeedsInput {
+			return port.RunOutput{
+				NeedsUserInput: true,
+				QuestionText:   "배포 대상을 staging으로 할까요?",
+				Text:           "배포 대상 확인이 필요합니다.",
+			}, nil
+		}
+		// Agent replies to the live chat and ends the turn without code changes yet.
+		return port.RunOutput{Text: "현재 코드 분석 중입니다. 이슈도 따로 등록해 드릴까요?"}, nil
+	}
+	// Turn 2 (auto-resumed without inbox halt): finishes the case implementation.
+	if err := os.MkdirAll(filepath.Join(req.CellPath, "services"), 0o755); err != nil {
+		return port.RunOutput{}, err
+	}
+	if err := os.WriteFile(filepath.Join(req.CellPath, "services", "resumed.txt"), []byte("completed after live chat\n"), 0o644); err != nil {
+		return port.RunOutput{}, err
+	}
+	return port.RunOutput{Text: "실시간 대화 후 중단된 작업을 이어서 완료하고 검증했습니다."}, nil
+}
+
+type liveChatClarifyJudge struct{}
+
+func (j *liveChatClarifyJudge) Judge(_ context.Context, _ string, raw any) (port.Judgment, error) {
+	evidence, _ := raw.(map[string]any)
+	if _, isCompletion := evidence["repository_change"]; !isCompletion {
+		return port.Judgment{IDs: []string{"magi"}}, nil
+	}
+	changed, _ := evidence["repository_change"].(bool)
+	result, _ := evidence["result"].(string)
+	if !changed && strings.Contains(result, "등록해 드릴까요?") {
+		return port.Judgment{Verdict: "needs_input", Reason: "에이전트가 사용자 확인을 기다리고 있습니다"}, nil
+	}
+	if !changed {
+		return port.Judgment{Verdict: "incomplete", Reason: "코드 변경이 없습니다"}, nil
+	}
+	return port.Judgment{Verdict: "complete"}, nil
+}
+
+func setupLiveChatAutonomousTest(t *testing.T, caseID string, explicitNeedsInput bool) (*Service, *liveChatResumeDelegate) {
+	t.Helper()
+	ctx := context.Background()
+	root := t.TempDir()
+	repo := filepath.Join(root, "repo")
+	if err := os.MkdirAll(repo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitRun := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@example.com",
+			"GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@example.com",
+		)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v (%s)", args, err, string(out))
+		}
+	}
+	gitRun("init", "-b", "main")
+	if err := os.WriteFile(filepath.Join(repo, "README.md"), []byte("init\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitRun("add", "README.md")
+	gitRun("commit", "-m", "initial")
+
+	st, err := jsonl.New(filepath.Join(root, "state"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cells, err := cell.NewMultiRepoProvider(map[string]string{"default": repo}, "default", filepath.Join(root, "cells"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	del := &liveChatResumeDelegate{explicitNeedsInput: explicitNeedsInput}
+	ep := zone.EndpointProfile{Name: "local", Zone: zone.Secure, Harnesses: []string{"magi"}, BaseURL: "http://127.0.0.1:11434/v1", FallbackModel: "m1", ApprovedForSecure: true}
+	svc := NewService(st, nil).
+		WithDeploymentTier("hybrid-zones").
+		WithRepos(map[string]string{"default": repo}).
+		WithEndpointAuthAvailability(func(zone.EndpointProfile) bool { return true }).
+		WithEndpoints([]zone.EndpointProfile{ep}).
+		WithExecutionEngine(cells, nil, map[string]port.DelegateAdapter{"magi": del})
+	svc.judges = map[zone.Zone]port.JudgmentProvider{zone.Secure: &liveChatClarifyJudge{}}
+	del.svc = svc
+
+	if err := svc.ProvisionSeat(ctx, archetype.Seat{
+		SeatID:            "magi",
+		ArchetypeID:       archetype.CodeReadWrite,
+		Zone:              zone.Secure,
+		RepoID:            "default",
+		Delegate:          "magi",
+		EndpointProfile:   "local",
+		Model:             "m1",
+		AllowedNamespaces: []string{"services/**"},
+	}, ep); err != nil {
+		t.Fatalf("ProvisionSeat: %v", err)
+	}
+	if _, err := svc.OpenCase(ctx, caseID, "실시간 대화 후 자동 재개 검증", zone.Secure, 30, 1.0); err != nil {
+		t.Fatalf("OpenCase: %v", err)
+	}
+	return svc, del
+}
+
+func TestSolveCaseAutonomously_AutoResumesAfterInFlightDockChatWithoutInboxClarify(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	svc, del := setupLiveChatAutonomousTest(t, "CASE-LIVE-RESUME-1", false)
+
+	res, err := svc.SolveCaseAutonomously(ctx, AutonomousSolveRequest{
+		CaseID:       "CASE-LIVE-RESUME-1",
+		SeatID:       "magi",
+		TargetBranch: "main",
+	})
+	if err != nil {
+		t.Fatalf("SolveCaseAutonomously: %v", err)
+	}
+	if del.steerCalls != 1 {
+		t.Fatalf("expected 1 in-flight dock steer call, got %d", del.steerCalls)
+	}
+	if del.turns != 2 {
+		t.Fatalf("expected 2 turns (live-chat interrupted turn + auto-resumed turn), got %d", del.turns)
+	}
+	if !strings.Contains(del.prompts[1], "운영자와의 실시간 대화 응답이 완료되었습니다") {
+		t.Fatalf("expected auto-resume prompt on turn 2, got:\n%s", del.prompts[1])
+	}
+	if res.ResultingHillState != caseflow.Verified {
+		t.Fatalf("expected case to auto-resume and finish Verified, got %s", res.ResultingHillState)
+	}
+	if strings.TrimSpace(res.MergeCommitSHA) == "" {
+		t.Fatalf("expected MergeCommitSHA after resumed completion, got empty")
+	}
+	loaded, err := svc.LoadCase(ctx, "CASE-LIVE-RESUME-1")
+	if err != nil {
+		t.Fatalf("LoadCase: %v", err)
+	}
+	for _, d := range loaded.Decisions {
+		if d.Kind == caseflow.KindAgentClarify {
+			t.Fatalf("expected NO KindAgentClarify inbox card after live dock chat, got %+v", d)
+		}
+	}
+}
+
+func TestSolveCaseAutonomously_ExplicitNeedsUserInputStillEscalatesAfterLiveChat(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	svc, del := setupLiveChatAutonomousTest(t, "CASE-LIVE-CLARIFY-1", true)
+
+	res, err := svc.SolveCaseAutonomously(ctx, AutonomousSolveRequest{
+		CaseID:       "CASE-LIVE-CLARIFY-1",
+		SeatID:       "magi",
+		TargetBranch: "main",
+	})
+	if err != nil {
+		t.Fatalf("SolveCaseAutonomously: %v", err)
+	}
+	if del.turns != 1 {
+		t.Fatalf("expected explicit NeedsUserInput to stop on turn 1 without auto-resume, got %d turns", del.turns)
+	}
+	if res.ResultingHillState != caseflow.BlockedOnDecision {
+		t.Fatalf("expected BlockedOnDecision for explicit NeedsUserInput, got %s", res.ResultingHillState)
+	}
+	loaded, err := svc.LoadCase(ctx, "CASE-LIVE-CLARIFY-1")
+	if err != nil {
+		t.Fatalf("LoadCase: %v", err)
+	}
+	foundClarify := false
+	for _, d := range loaded.Decisions {
+		if d.Kind == caseflow.KindAgentClarify && !d.Resolved {
+			foundClarify = true
+			break
+		}
+	}
+	if !foundClarify {
+		t.Fatalf("expected pending KindAgentClarify decision for explicit NeedsUserInput, got %+v", loaded.Decisions)
 	}
 }
