@@ -505,14 +505,32 @@ final class CaseDetailPanel {
             amSwitch.id = "case-auto-merge-checkbox";
             amSwitch.setAttribute("icons", "");
             amSwitch.setAttribute("aria-label", Labels.t("cases.autoMergeOnVerifyLabel", "검증 완료 시 PR 자동 Merge"));
-            CaseCreateForm.setSwitchSelected(amSwitch, autoMergeOnVerify);
-            amSwitch.addEventListener("change", evt -> {
-                if (CaseCreateForm.isSwitchSelected(amSwitch)) amWrap.classList.add("is-active");
-                else amWrap.classList.remove("is-active");
-            });
+            CaseCreateForm.setSwitchSelected(amSwitch, !targetRelId.isEmpty() && autoMergeOnVerify);
+            Runnable syncDetailAutoMergeGuard = () -> {
+                boolean hasRel = !fieldValue(relSelect).trim().isEmpty();
+                if (!hasRel) {
+                    CaseCreateForm.setSwitchSelected(amSwitch, false);
+                    amSwitch.setAttribute("disabled", "");
+                    jsinterop.base.Js.asPropertyMap(amSwitch).set("disabled", true);
+                    amWrap.classList.add("is-disabled");
+                    amWrap.classList.remove("is-active");
+                    amWrap.setAttribute("title", Labels.t("cases.autoMergeRequiresReleaseHint", "대상 릴리즈를 선택하면 활성화됩니다 (미지정 시 main 직접 자동 머지 방지)."));
+                } else {
+                    amSwitch.removeAttribute("disabled");
+                    jsinterop.base.Js.asPropertyMap(amSwitch).set("disabled", false);
+                    amWrap.classList.remove("is-disabled");
+                    amWrap.removeAttribute("title");
+                    if (CaseCreateForm.isSwitchSelected(amSwitch)) amWrap.classList.add("is-active");
+                    else amWrap.classList.remove("is-active");
+                }
+            };
+            relSelect.addEventListener("change", evt -> syncDetailAutoMergeGuard.run());
+            amSwitch.addEventListener("change", evt -> syncDetailAutoMergeGuard.run());
+            syncDetailAutoMergeGuard.run();
             final String targetCaseIdForRel = str(row, "case_id");
             HTMLElement saveRelBtn = actionWithIcon(roRow, Labels.t("cases.releaseOptionsSave", "옵션 저장"), () -> {
-                Host.updateCaseReleaseOptions(targetCaseIdForRel, fieldValue(relSelect).trim(), CaseCreateForm.isSwitchSelected(amSwitch));
+                String chosenRel = fieldValue(relSelect).trim();
+                Host.updateCaseReleaseOptions(targetCaseIdForRel, chosenRel, !chosenRel.isEmpty() && CaseCreateForm.isSwitchSelected(amSwitch));
             }, false, Icons.CHECK, false);
             saveRelBtn.id = "case-release-options-save-btn";
         }

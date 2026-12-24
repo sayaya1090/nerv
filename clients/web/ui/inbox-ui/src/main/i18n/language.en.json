@@ -153,7 +153,8 @@
   "inbox.caseProp.targetRelease": "Auto-include in release (optional)",
   "inbox.caseProp.targetReleaseNone": "None (standalone case)",
   "inbox.caseProp.autoMergeLabel": "Auto-merge PR on verify",
-  "inbox.caseProp.autoMergeHint": "Automatically merge the PR into the target release (or default branch) once verified.",
+  "inbox.caseProp.autoMergeHint": "Automatically merge the PR into the target release branch once verified.",
+  "inbox.caseProp.autoMergeRequiresReleaseHint": "Select a target release to enable (prevents unintended direct auto-merge into main).",
   "inbox.caseProp.reset": "Reset to original",
   "inbox.ctx.inlinePreview": "Inline evidence preview (PRs · summary · details)"
 }

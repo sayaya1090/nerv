@@ -515,6 +515,12 @@ func (s *Service) PlanRelease(ctx context.Context, rel delivery.Release) (string
 	if rel.State == "" {
 		rel.State = delivery.ReleasePlanning
 	}
+	if strings.EqualFold(strings.TrimSpace(rel.ReleaseBranch), "auto") {
+		rel.ReleaseBranch = delivery.DefaultReleaseBranch(rel.Version, rel.ReleaseID)
+	} else {
+		rel.ReleaseBranch = delivery.NormalizeReleaseBranch(rel.ReleaseBranch)
+	}
+	rel.BaseBranch = delivery.NormalizeReleaseBranch(rel.BaseBranch)
 	rel.PinnedPRs = delivery.NormalizePinnedReleasePRs(rel.PinnedPRs)
 	rel.Deployment.Candidates = delivery.NormalizeReleaseCandidates(rel.Deployment.Candidates)
 	if strings.TrimSpace(rel.Deployment.CandidateSHA) == "" && len(rel.Deployment.Candidates) > 0 {

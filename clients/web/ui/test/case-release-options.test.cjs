@@ -18,7 +18,7 @@ test('CaseCreateForm exposes target release dropdown and MD3 md-switch auto-merg
   assert.match(formSrc, /autoMergeSwitch\.setAttribute\("icons", ""\)/);
   assert.doesNotMatch(formSrc, /type = "checkbox"/, 'CaseCreateForm must not use native checkbox');
   assert.match(formSrc, /values\(payload, "active_releases"\)/);
-  assert.match(formSrc, /Host\.createCase\([^\n]+fieldValue\(targetReleaseSelect\)\.trim\(\), isSwitchSelected\(autoMergeSwitch\)\)/);
+  assert.match(formSrc, /Host\.createCase\([^\n]+chosenRel, !chosenRel\.isEmpty\(\) && isSwitchSelected\(autoMergeSwitch\)\)/);
 });
 
 test('CaseDetailPanel renders target release badge, auto-merge badge, and inline MD3 md-switch options editor', () => {
@@ -66,4 +66,33 @@ test('cases-ui and shell-ui i18n bundles define symmetric release-option keys in
   const shellEn = JSON.parse(readText('shell-ui/src/main/i18n/language.en.json'));
   assert.ok(shellKo['shell.done.case_release_options_updated']);
   assert.ok(shellEn['shell.done.case_release_options_updated']);
+});
+
+test('CASE-NERV-537: auto-merge switch is disabled and guarded when target release is unassigned across create, detail, and inbox forms', () => {
+  const createSrc = readText('cases-ui/src/main/java/dev/sayaya/nerv/cases/CaseCreateForm.java');
+  const detailSrc = readText('cases-ui/src/main/java/dev/sayaya/nerv/cases/CaseDetailPanel.java');
+  const inboxSrc = readText('inbox-ui/src/main/java/dev/sayaya/nerv/inbox/InboxDecisionCard.java');
+  const css = readText('shell-ui/src/main/webapp/css/50-workspace-projects.css');
+
+  assert.match(createSrc, /syncCreateAutoMergeGuard/, 'CaseCreateForm must guard auto-merge switch on target release selection');
+  assert.match(createSrc, /autoMergeSwitch\.setAttribute\("disabled", ""\)/);
+  assert.match(createSrc, /cases\.autoMergeRequiresReleaseHint/);
+
+  assert.match(detailSrc, /syncDetailAutoMergeGuard/, 'CaseDetailPanel must guard auto-merge switch on target release selection');
+  assert.match(detailSrc, /amSwitch\.setAttribute\("disabled", ""\)/);
+  assert.match(detailSrc, /!chosenRel\.isEmpty\(\) && CaseCreateForm\.isSwitchSelected\(amSwitch\)/);
+
+  assert.match(inboxSrc, /syncInboxAutoMergeGuard/, 'InboxDecisionCard must guard auto-merge switch on target release selection');
+  assert.match(inboxSrc, /autoMergeSwitch\.setAttribute\("disabled", ""\)/);
+  assert.match(inboxSrc, /inbox\.caseProp\.autoMergeRequiresReleaseHint/);
+
+  assert.match(css, /\.case-auto-merge-toggle\.is-disabled\s*\{[^}]*cursor:\s*not-allowed;/s);
+
+  const casesKo = JSON.parse(readText('cases-ui/src/main/i18n/language.ko.json'));
+  const casesEn = JSON.parse(readText('cases-ui/src/main/i18n/language.en.json'));
+  assert.ok(casesKo['cases.autoMergeRequiresReleaseHint'] && casesEn['cases.autoMergeRequiresReleaseHint']);
+
+  const inboxKo = JSON.parse(readText('inbox-ui/src/main/i18n/language.ko.json'));
+  const inboxEn = JSON.parse(readText('inbox-ui/src/main/i18n/language.en.json'));
+  assert.ok(inboxKo['inbox.caseProp.autoMergeRequiresReleaseHint'] && inboxEn['inbox.caseProp.autoMergeRequiresReleaseHint']);
 });

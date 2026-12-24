@@ -381,6 +381,8 @@ func (s *Server) handlePlanRelease(w http.ResponseWriter, r *http.Request) {
 		TargetIDs         []string                          `json:"target_ids,omitempty"`
 		StageStrategies   map[string]string                 `json:"stage_strategies,omitempty"`
 		TargetRepoID      string                            `json:"target_repo_id,omitempty"`
+		ReleaseBranch     string                            `json:"release_branch,omitempty"`
+		BaseBranch        string                            `json:"base_branch,omitempty"`
 		ReleaseID         string                            `json:"release_id"`
 		Version           string                            `json:"version"`
 		Title             string                            `json:"title"`
@@ -506,6 +508,8 @@ func (s *Server) handlePlanRelease(w http.ResponseWriter, r *http.Request) {
 		TargetIDs:       cleanTargets,
 		StageStrategies: stageStrats,
 		TargetRepoID:    targetRepo,
+		ReleaseBranch:   strings.TrimSpace(req.ReleaseBranch),
+		BaseBranch:      strings.TrimSpace(req.BaseBranch),
 		Version:         ver,
 		Title:           title,
 		Zone:            relZone,

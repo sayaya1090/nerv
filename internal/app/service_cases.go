@@ -340,7 +340,7 @@ func (s *Service) OpenCaseWithOptions(ctx context.Context, opts OpenCaseOptions)
 	}
 	c.Details = cleanDetails
 	c.TargetReleaseID = targetRelID
-	c.AutoMergeOnVerify = opts.AutoMergeOnVerify
+	c.AutoMergeOnVerify = targetRelID != "" && opts.AutoMergeOnVerify
 	c.ExternalRef = strings.TrimSpace(opts.ExternalRef)
 	if opts.VerificationTarget != nil {
 		vt := *opts.VerificationTarget
@@ -500,6 +500,9 @@ func (s *Service) ensureCaseIncludedInRelease(ctx context.Context, releaseID, ca
 func (s *Service) UpdateCaseReleaseOptions(ctx context.Context, caseID, targetReleaseID string, autoMergeOnVerify bool) (*caseflow.Case, error) {
 	caseID = strings.TrimSpace(caseID)
 	targetReleaseID = strings.TrimSpace(targetReleaseID)
+	if targetReleaseID == "" {
+		autoMergeOnVerify = false
+	}
 	if caseID == "" {
 		return nil, errors.New("case_id is required")
 	}

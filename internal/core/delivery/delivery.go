@@ -974,6 +974,8 @@ type Release struct {
 	StageUpstreams     map[string][]string     `json:"stage_upstreams,omitempty"`
 	DeploymentReceipts []DeploymentReceipt     `json:"deployment_receipts,omitempty"`
 	TargetRepoID    string                    `json:"target_repo_id,omitempty"`
+	ReleaseBranch   string                    `json:"release_branch,omitempty"`
+	BaseBranch      string                    `json:"base_branch,omitempty"`
 	ReleaseID      string                  `json:"release_id"`
 	Version        string                  `json:"version"`
 	Title          string                  `json:"title"`
@@ -987,6 +989,40 @@ type Release struct {
 	TestSchedule   []TestMilestone         `json:"test_schedule"`
 	Deployment     DeploymentPlan          `json:"deployment"`
 	PostDeploy     *PostDeployVerification `json:"post_deploy,omitempty"`
+}
+
+// NormalizeReleaseBranch trims and validates a git branch name for release isolation.
+func NormalizeReleaseBranch(raw string) string {
+	b := strings.TrimSpace(raw)
+	b = strings.TrimPrefix(b, "refs/heads/")
+	b = strings.Trim(b, "/")
+	if b == "" || strings.Contains(b, "..") || strings.ContainsAny(b, " \t\r\n~^:?*[\\") {
+		return ""
+	}
+	return b
+}
+
+// DefaultReleaseBranch derives a deterministic isolated release branch name (e.g. "release/v0.10.74").
+func DefaultReleaseBranch(version, releaseID string) string {
+	slug := strings.TrimSpace(version)
+	if slug == "" {
+		slug = strings.TrimSpace(releaseID)
+	}
+	slug = strings.ReplaceAll(slug, " ", "-")
+	return NormalizeReleaseBranch("release/" + slug)
+}
+
+// EffectiveReleaseBranch returns the normalized dedicated branch for this release, if configured.
+func (r Release) EffectiveReleaseBranch() string {
+	return NormalizeReleaseBranch(r.ReleaseBranch)
+}
+
+// EffectiveBaseBranch returns the base branch this release back-merges into upon completion (defaults to "main").
+func (r Release) EffectiveBaseBranch() string {
+	if b := NormalizeReleaseBranch(r.BaseBranch); b != "" {
+		return b
+	}
+	return "main"
 }
 
 // PinnedPRFor returns the pinned PR entry matching (repo, number), if any.

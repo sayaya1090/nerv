@@ -444,12 +444,32 @@ final class InboxDecisionCard {
             HTMLElement autoMergeCopy = add(autoMergeLead, "span", "");
             autoMergeCopy.className = "case-auto-merge-copy";
             add(autoMergeCopy, "strong", Labels.t("inbox.caseProp.autoMergeLabel", "검증 완료 시 PR 자동 Merge"));
-            add(autoMergeCopy, "small", Labels.t("inbox.caseProp.autoMergeHint", "검증 완료 후 PR이 준비되면 대상 릴리즈(또는 기본 브랜치)로 자동 Merge합니다."));
+            HTMLElement autoMergeHint = add(autoMergeCopy, "small", Labels.t("inbox.caseProp.autoMergeRequiresReleaseHint", "대상 릴리즈를 선택하면 활성화됩니다 (미지정 시 main 직접 자동 머지 방지)."));
             HTMLElement autoMergeSwitch = add(autoMergeWrap, "md-switch", "");
             autoMergeSwitch.className = "case-propose-edit-auto-merge";
             autoMergeSwitch.setAttribute("icons", "");
             autoMergeSwitch.setAttribute("aria-label", Labels.t("inbox.caseProp.autoMergeLabel", "검증 완료 시 PR 자동 Merge"));
-            setSwitchSelected(autoMergeSwitch, curAutoMerge);
+            setSwitchSelected(autoMergeSwitch, !curRelease.isEmpty() && curAutoMerge);
+            Runnable syncInboxAutoMergeGuard = () -> {
+                boolean hasRel = !fieldValue(relSel).trim().isEmpty();
+                if (!hasRel) {
+                    setSwitchSelected(autoMergeSwitch, false);
+                    autoMergeSwitch.setAttribute("disabled", "");
+                    jsinterop.base.Js.asPropertyMap(autoMergeSwitch).set("disabled", true);
+                    autoMergeWrap.classList.add("is-disabled");
+                    autoMergeWrap.classList.remove("is-active");
+                    autoMergeHint.textContent = Labels.t("inbox.caseProp.autoMergeRequiresReleaseHint", "대상 릴리즈를 선택하면 활성화됩니다 (미지정 시 main 직접 자동 머지 방지).");
+                    host.draftProposalAutoMerge.put(cardKey, false);
+                } else {
+                    autoMergeSwitch.removeAttribute("disabled");
+                    jsinterop.base.Js.asPropertyMap(autoMergeSwitch).set("disabled", false);
+                    autoMergeWrap.classList.remove("is-disabled");
+                    if (isSwitchSelected(autoMergeSwitch)) autoMergeWrap.classList.add("is-active");
+                    else autoMergeWrap.classList.remove("is-active");
+                    autoMergeHint.textContent = Labels.t("inbox.caseProp.autoMergeHint", "검증 완료 후 PR이 준비되면 대상 릴리즈 브랜치로 자동 Merge합니다.");
+                }
+            };
+            syncInboxAutoMergeGuard.run();
 
             HTMLElement editActions = add(form, "div", "");
             editActions.className = "case-proposal-edit-actions";
@@ -523,12 +543,12 @@ final class InboxDecisionCard {
             });
             relSel.addEventListener("change", evt -> {
                 host.draftProposalReleases.put(cardKey, fieldValue(relSel));
+                syncInboxAutoMergeGuard.run();
                 syncEditedBadge.run();
             });
             autoMergeSwitch.addEventListener("change", evt -> {
-                boolean on = isSwitchSelected(autoMergeSwitch);
-                if (on) autoMergeWrap.classList.add("is-active");
-                else autoMergeWrap.classList.remove("is-active");
+                syncInboxAutoMergeGuard.run();
+                boolean on = !fieldValue(relSel).trim().isEmpty() && isSwitchSelected(autoMergeSwitch);
                 host.draftProposalAutoMerge.put(cardKey, on);
                 syncEditedBadge.run();
             });
@@ -687,7 +707,7 @@ final class InboxDecisionCard {
                         if (!rel.isEmpty() && !rel.equals(propOrigRelease[0].trim())) {
                             ov.put("target_release_id", new com.google.gwt.json.client.JSONString(rel));
                         }
-                        if (autoMerge && autoMerge != propOrigAutoMerge[0]) {
+                        if (!rel.isEmpty() && autoMerge && autoMerge != propOrigAutoMerge[0]) {
                             ov.put("auto_merge_on_verify", com.google.gwt.json.client.JSONBoolean.getInstance(true));
                         }
                         if (!proj.isEmpty() && !proj.equals(propOrigProject[0].trim())) {

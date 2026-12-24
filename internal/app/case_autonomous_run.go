@@ -1110,6 +1110,15 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 		return AutonomousSolveResult{}, err
 	}
 	targetBranch := strings.TrimSpace(req.TargetBranch)
+	if targetBranch == "" && strings.TrimSpace(c.TargetReleaseID) != "" {
+		if rels, rErr := s.ListReleases(ctx, zone.Secure); rErr == nil {
+			if rel, ok := rels[strings.TrimSpace(c.TargetReleaseID)]; ok {
+				if rb := rel.EffectiveReleaseBranch(); rb != "" {
+					targetBranch = rb
+				}
+			}
+		}
+	}
 	if targetBranch == "" {
 		targetBranch = s.ResolveDefaultBranchForRepo(seat.RepoID)
 	}

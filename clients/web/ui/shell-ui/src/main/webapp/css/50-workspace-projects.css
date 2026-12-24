@@ -385,6 +385,10 @@
   border-color: var(--md-sys-color-primary);
   background: color-mix(in srgb, var(--md-sys-color-primary-container) 32%, var(--md-sys-color-surface-container-low));
 }
+.case-auto-merge-toggle.is-disabled {
+  opacity: 0.58;
+  cursor: not-allowed;
+}
 .case-auto-merge-toggle.is-compact {
   padding: 8px 12px;
   flex: 0 1 auto;
