@@ -272,6 +272,32 @@ func TestCatalogDirectMTLSPairingAndCertSpoofRejection(t *testing.T) {
 	if cardResp.StatusCode != http.StatusOK {
 		t.Fatalf("expected 200 after direct mTLS pairing, got %d", cardResp.StatusCode)
 	}
+
+	// 5. ProbeAllPeers against the real mTLS nodecatalog listener must report online (not HTTP 404)
+	// and populate remote version/version_relation from /.well-known/agent.json.
+	catA.SetLocalVersionInfo(NodeVersionInfo{
+		Version:         "v1.2.0",
+		CommitSHA:       "loc1200",
+		ProtocolVersion: "1.0",
+		ReleaseChannel:  "stable",
+	})
+	catB.SetLocalVersionInfo(NodeVersionInfo{
+		Version:         "v1.3.0",
+		CommitSHA:       "rem1300",
+		ProtocolVersion: "1.0",
+		ReleaseChannel:  "stable",
+	})
+	statuses := catA.ProbeAllPeers(context.Background(), nil)
+	if len(statuses) != 1 {
+		t.Fatalf("expected 1 probed peer status, got %d (%+v)", len(statuses), statuses)
+	}
+	st := statuses[0]
+	if st.Status != "online" || st.Error != "" {
+		t.Fatalf("expected paired mTLS peer online with empty error, got status=%q error=%q (%+v)", st.Status, st.Error, st)
+	}
+	if st.Version != "v1.3.0" || st.CommitSHA != "rem1300" || st.VersionRelation != "newer" {
+		t.Fatalf("expected version=v1.3.0 commit=rem1300 relation=newer, got %+v", st)
+	}
 }
 
 func TestCreateInviteRejectsWildcardListenAndWildcardAdvertiseURL(t *testing.T) {

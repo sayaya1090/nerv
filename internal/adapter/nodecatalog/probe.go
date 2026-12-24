@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/sayaya1090/nerv/internal/core/a2a"
 )
 
 const defaultPeerProbeTimeout = 2500 * time.Millisecond
@@ -60,7 +62,7 @@ func ComparePeerVersionRelation(local NodeVersionInfo, remoteVer string, remoteD
 	}
 }
 
-// ProbeAllPeers queries every registered peer's /api/a2a/card endpoint in parallel with a short bounded timeout.
+// ProbeAllPeers queries every registered peer's Agent Card endpoint (/.well-known/agent.json) in parallel with a short bounded timeout.
 // Individual offline or unreachable peers never fail or block the remaining probes.
 func (c *Catalog) ProbeAllPeers(ctx context.Context, overrideClient *http.Client) []PeerLiveStatus {
 	if c == nil {
@@ -115,21 +117,35 @@ func (c *Catalog) probeOnePeer(ctx context.Context, p Peer, localVer NodeVersion
 		}
 	}
 
-	req, err := http.NewRequestWithContext(probeCtx, http.MethodGet, baseURL+"/api/a2a/card", nil)
-	if err != nil {
-		out.Error = err.Error()
-		return out
+	doProbe := func(path string) (*http.Response, []byte, int64, error) {
+		req, err := http.NewRequestWithContext(probeCtx, http.MethodGet, baseURL+path, nil)
+		if err != nil {
+			return nil, nil, 0, err
+		}
+		start := time.Now()
+		resp, err := client.Do(req)
+		latency := time.Since(start).Milliseconds()
+		if err != nil {
+			return nil, nil, latency, err
+		}
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 256<<10))
+		return resp, body, latency, nil
 	}
-	start := time.Now()
-	resp, err := client.Do(req)
-	out.LatencyMS = time.Since(start).Milliseconds()
+
+	resp, body, latency, err := doProbe(a2a.AgentCardPath)
+	out.LatencyMS = latency
 	if err != nil {
 		out.Error = summarizeProbeError(err)
 		return out
 	}
-	defer resp.Body.Close()
-
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 256<<10))
+	// Legacy fallback: if a peer only exposes /api/a2a/card (e.g. console-proxied peer), retry once.
+	if resp.StatusCode == http.StatusNotFound {
+		if fbResp, fbBody, fbLatency, fbErr := doProbe("/api/a2a/card"); fbErr == nil {
+			resp, body = fbResp, fbBody
+			out.LatencyMS = fbLatency
+		}
+	}
 	if resp.StatusCode != http.StatusOK {
 		out.Error = fmt.Sprintf("HTTP %d", resp.StatusCode)
 		return out

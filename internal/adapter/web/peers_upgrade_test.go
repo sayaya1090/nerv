@@ -18,6 +18,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/adapter/nodecatalog"
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/app"
+	"github.com/sayaya1090/nerv/internal/core/a2a"
 )
 
 func TestPeerUpgradeHTTP_ConfigurableFeedManualCheckTriggerApproveAndCleanup(t *testing.T) {
@@ -161,9 +162,9 @@ func TestPeersLiveProbe_OnlineNewerAndOfflinePeersParallel(t *testing.T) {
 	dir := t.TempDir()
 	caPath, certA, keyA, _, _ := makeWebPeerCerts(t, dir)
 
-	// Online remote peer serving /api/a2a/card with newer version v1.3.0
+	// Online remote peer serving standard A2A Agent Card (/.well-known/agent.json) with newer version v1.3.0
 	onlinePeerSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/a2a/card" {
+		if r.URL.Path != a2a.AgentCardPath {
 			http.NotFound(w, r)
 			return
 		}
@@ -473,5 +474,57 @@ func TestPeerUpgradeHTTP_ApplyLocalAndDeletePeerPrunesStagedSession(t *testing.T
 	}
 	if _, err := os.Stat(filepath.Join(stateDir, "staging", "upgrades", uid2)); !os.IsNotExist(err) {
 		t.Fatalf("expected staging dir cleaned up after cancel")
+	}
+}
+
+func TestProbeJoinPeerReachability_ValidatesAgentCardPathAndRejects404(t *testing.T) {
+	t.Parallel()
+
+	newProbeSrv := func(t *testing.T, h http.HandlerFunc) (*Server, *httptest.Server) {
+		t.Helper()
+		ts := httptest.NewTLSServer(h)
+		t.Cleanup(ts.Close)
+		return &Server{peerPairClient: ts.Client()}, ts
+	}
+
+	// 1. Standard /.well-known/agent.json returning 200 OK succeeds.
+	srv200, ts200 := newProbeSrv(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != a2a.AgentCardPath {
+			http.NotFound(w, r)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"version":"v1.0.0"}`))
+	})
+	if err := srv200.probeJoinPeerReachability(context.Background(), ts200.URL); err != nil {
+		t.Fatalf("expected 200 on %s to pass reachability, got %v", a2a.AgentCardPath, err)
+	}
+
+	// 2. Unpaired nodecatalog mTLS listener returning 403 Forbidden on /.well-known/agent.json succeeds.
+	srv403, ts403 := newProbeSrv(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != a2a.AgentCardPath {
+			http.NotFound(w, r)
+			return
+		}
+		http.Error(w, "forbidden", http.StatusForbidden)
+	})
+	if err := srv403.probeJoinPeerReachability(context.Background(), ts403.URL); err != nil {
+		t.Fatalf("expected 403 on %s (unpaired mTLS catalog) to pass reachability, got %v", a2a.AgentCardPath, err)
+	}
+
+	// 3. Server returning 404 Not Found on both /.well-known/agent.json and /api/a2a/card must FAIL.
+	srv404, ts404 := newProbeSrv(t, func(w http.ResponseWriter, r *http.Request) {
+		http.NotFound(w, r)
+	})
+	if err := srv404.probeJoinPeerReachability(context.Background(), ts404.URL); err == nil {
+		t.Fatalf("expected 404 endpoint to fail probeJoinPeerReachability, got nil")
+	}
+
+	// 4. Server returning 502 Bad Gateway must FAIL.
+	srv502, ts502 := newProbeSrv(t, func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "bad gateway", http.StatusBadGateway)
+	})
+	if err := srv502.probeJoinPeerReachability(context.Background(), ts502.URL); err == nil {
+		t.Fatalf("expected 502 endpoint to fail probeJoinPeerReachability, got nil")
 	}
 }
