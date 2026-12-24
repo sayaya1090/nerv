@@ -8030,6 +8030,18 @@ md-switch.scanline-switch {
 .settings-editor-panel[data-tab-view="resources"] > .settings-runtime-core {
   display: none;
 }
+.settings-repo-add-row {
+  align-items: center;
+}
+.settings-repo-add-row > #add-repo-btn {
+  justify-self: end;
+  white-space: nowrap;
+}
+@media (min-width: 720px) {
+  .settings-repo-add-row {
+    grid-template-columns: minmax(180px, 1fr) minmax(240px, 1.5fr) auto;
+  }
+}
 .peer-box {
   display: flex;
   flex-direction: column;

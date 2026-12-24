@@ -216,7 +216,7 @@ final class SettingsNodeConfigPanel {
         repoListEl.className = "settings-item-list";
 
         HTMLElement addRepoGrid = add(resourcesWrap, "div", "");
-        addRepoGrid.className = "form-grid settings-add-grid";
+        addRepoGrid.className = "form-grid settings-add-grid settings-repo-add-row";
         HTMLElement rId = inputField(addRepoGrid, "add-repo-id", Labels.t("settings.repoId", "저장소 ID"), "",
                 Labels.t("settings.repoIdPlaceholder", "예: nerv 또는 orders-service"), Icons.CODE_BRANCH);
         HTMLElement rPath = inputField(addRepoGrid, "add-repo-path", Labels.t("settings.repoPath", "로컬 디렉터리 경로"), "", "/Users/you/IdeaProjects/project", Icons.FOLDER_OPEN);
@@ -274,9 +274,7 @@ final class SettingsNodeConfigPanel {
             redrawRepos[0].run();
         };
 
-        HTMLElement addRepoAct = add(panel, "div", "");
-        addRepoAct.className = "form-actions";
-        actionWithIcon(addRepoAct, Labels.t("settings.addRepo", "저장소 추가 / 갱신"), () -> {
+        actionWithIcon(addRepoGrid, Labels.t("settings.addRepo", "저장소 추가 / 갱신"), () -> {
             if (fieldValue(rId).trim().isEmpty()) { rId.focus(); return; }
             if (fieldValue(rPath).trim().isEmpty()) { rPath.focus(); return; }
             commitPendingRepo.run();

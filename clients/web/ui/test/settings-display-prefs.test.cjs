@@ -106,6 +106,28 @@ test('CASE-NERV-521: openUserManagement hydrates #workspace-form alongside #work
   assert.doesNotMatch(openBlock, /if\(membership\)\s*\{[\s\S]*?return;\s*\}/, 'openUserManagement must not return early inside if(membership)');
 });
 
+test('CASE-NERV-574: runtime config editor places #add-repo-btn inline on repo row without leaking into core tab', () => {
+  const panelJava = fs.readFileSync(
+    path.join(uiRoot, 'settings-ui/src/main/java/dev/sayaya/nerv/settings/SettingsNodeConfigPanel.java'),
+    'utf8'
+  );
+  const runtimeIdx = panelJava.indexOf('void renderRuntimeConfigEditor(');
+  assert.ok(runtimeIdx > 0, 'renderRuntimeConfigEditor must exist');
+  const runtimeSrc = panelJava.slice(runtimeIdx);
+
+  assert.match(runtimeSrc, /addRepoGrid\.className\s*=\s*"form-grid settings-add-grid settings-repo-add-row";/);
+  assert.match(runtimeSrc, /actionWithIcon\(addRepoGrid,[\s\S]*?\.id\s*=\s*"add-repo-btn";/, '#add-repo-btn must be mounted inline inside addRepoGrid');
+  assert.doesNotMatch(runtimeSrc, /addRepoAct\s*=\s*add\(panel,\s*"div"/, '#add-repo-btn must not create a separate panel > .form-actions row');
+
+  const formActionRows = runtimeSrc.match(/className\s*=\s*"form-actions"/g) || [];
+  assert.equal(formActionRows.length, 1, 'renderRuntimeConfigEditor should have only a single .form-actions row for #save-settings-btn');
+
+  const css = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/console.css'), 'utf8');
+  assert.match(css, /\.settings-repo-add-row\s*\{[^}]*align-items:\s*center;/s);
+  assert.match(css, /\.settings-repo-add-row\s*>\s*#add-repo-btn\s*\{[^}]*justify-self:\s*end;/s);
+  assert.match(css, /@media\s*\(min-width:\s*720px\)\s*\{\s*\.settings-repo-add-row\s*\{[^}]*grid-template-columns:/s);
+});
+
 test('CASE-NERV-573: version & updates panel moves to core tab, supports local self-upgrade and staged session cancel', () => {
   const settings = fs.readFileSync(path.join(uiRoot, 'settings-ui/src/main/java/dev/sayaya/nerv/settings/Settings.java'), 'utf8');
   assert.match(settings, /"settings-cluster-upgrade":\s*\["core"\]/, 'settings-cluster-upgrade must be mapped to the core tab');
