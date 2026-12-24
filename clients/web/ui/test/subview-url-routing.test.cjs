@@ -152,3 +152,15 @@ test("CASE-NERV-401: workspace switch resets /companions/* and /seats/* detail p
   assert.match(seatsJava, /panel\("seat\/" \+ seatId,[\s\S]*?scopeKey,/);
   assert.match(seatsJava, /panel\("provision",[\s\S]*?"workspace_id"/);
 });
+
+test("CASE-NERV-578: Releases.java syncs /releases/{releaseId} deep link to graph selection and reveals archived release", () => {
+  const releasesJava = read("releases-ui/src/main/java/dev/sayaya/nerv/releases/Releases.java");
+  const idxSync = releasesJava.indexOf("syncGraphSelectionFromUrl(trimmedDetail, releases);");
+  const idxGraph = releasesJava.indexOf("pipelineGraph.renderReleaseGraph(");
+  assert.ok(idxSync > 0 && idxGraph > 0 && idxSync < idxGraph,
+    "syncGraphSelectionFromUrl must run before pipelineGraph.renderReleaseGraph");
+  assert.match(releasesJava, /handledDeepLinkReleaseId = routeRelId;/);
+  assert.match(releasesJava, /selectedGraphReleaseId = relId;/);
+  assert.match(releasesJava, /if \(loadArchivedReleases\(\)\.contains\(relId\)\)\s*\{\s*showArchivedReleases = true;\s*\}/s);
+  assert.match(releasesJava, /selectedGraphStage = stageId\.isEmpty\(\) \? "__unassigned__" : stageId;/);
+});

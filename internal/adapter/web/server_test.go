@@ -33,6 +33,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/core/ledger"
 	"github.com/sayaya1090/nerv/internal/core/pact"
 	"github.com/sayaya1090/nerv/internal/core/telemetry"
+	"github.com/sayaya1090/nerv/internal/core/workspace"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
 )
@@ -3816,5 +3817,104 @@ func TestReleasesBadgeExcludesArchivedReleases(t *testing.T) {
 	}
 	if got := readReleasesBadge(); got != 1 {
 		t.Fatalf("expected releases badge = 1 after unarchiving, got %d", got)
+	}
+}
+
+func TestActiveReleasesExcludesArchivedAndOtherWorkspaces(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := app.NewService(st, declass.New()).WithDeploymentTier("hybrid-zones")
+	svc.WithWorkspaces(map[string]workspace.Workspace{
+		"ws-1": {ID: "ws-1", Name: "Workspace 1"},
+		"ws-2": {ID: "ws-2", Name: "Workspace 2"},
+	})
+	srv, err := web.NewServer(svc, st, web.Config{SessionToken: "mgr-tok", OpenToken: "open-tok"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	seedRel := func(id, ver, wsID string) {
+		t.Helper()
+		rel := delivery.Release{
+			ReleaseID: id, Version: ver, Title: id, WorkspaceID: wsID,
+			Zone: zone.Secure, State: delivery.ReleaseTesting, TargetRepoID: "repo-1", ReleaseDate: "2026-12-24",
+			Deployment: delivery.DeploymentPlan{Environment: delivery.EnvStaging, Strategy: delivery.StrategyRolling, RollbackRef: "HEAD~1"},
+		}
+		raw, _ := json.Marshal(rel)
+		if _, err := st.AppendGlobal(ctx, zone.Secure, ledger.Event{
+			Type:  ledger.ReleasePlanned,
+			Zone:  zone.Secure,
+			Actor: ledger.Actor{Kind: "manager", ID: "local"},
+			Data:  raw,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	seedRel("REL-WS1-ACTIVE", "v0.10.77", "ws-1")
+	seedRel("REL-WS1-ARCHIVED", "v0.8.2", "ws-1")
+	seedRel("REL-WS2-OTHER", "v0.10.99", "ws-2")
+
+	if _, err := svc.SetReleaseArchived(ctx, "REL-WS1-ARCHIVED", true); err != nil {
+		t.Fatalf("SetReleaseArchived(true): %v", err)
+	}
+
+	readActiveRelIDs := func(path, wsHeader string) []string {
+		t.Helper()
+		req, _ := http.NewRequest(http.MethodGet, "http://127.0.0.1:8570"+path, nil)
+		req.Header.Set("X-Nerv-Token", "mgr-tok")
+		if wsHeader != "" {
+			req.Header.Set("X-Nerv-Workspace", wsHeader)
+		}
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("GET %s (ws=%q) status=%d body=%s", path, wsHeader, w.Code, w.Body.String())
+		}
+		var resp struct {
+			ActiveReleases []struct {
+				ReleaseID string `json:"release_id"`
+			} `json:"active_releases"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+			t.Fatal(err)
+		}
+		ids := make([]string, 0, len(resp.ActiveReleases))
+		for _, r := range resp.ActiveReleases {
+			ids = append(ids, r.ReleaseID)
+		}
+		return ids
+	}
+
+	for _, ep := range []string{
+		"/api/inbox?zone=secure",
+		"/api/cases?zone=secure",
+	} {
+		got := readActiveRelIDs(ep, "ws-1")
+		if len(got) != 1 || got[0] != "REL-WS1-ACTIVE" {
+			t.Fatalf("%s (ws=ws-1): expected active_releases=[REL-WS1-ACTIVE], got %v", ep, got)
+		}
+		gotGlobal := readActiveRelIDs(ep, "")
+		if len(gotGlobal) != 2 || gotGlobal[0] != "REL-WS1-ACTIVE" || gotGlobal[1] != "REL-WS2-OTHER" {
+			t.Fatalf("%s (global): expected archived release excluded [REL-WS1-ACTIVE REL-WS2-OTHER], got %v", ep, gotGlobal)
+		}
+	}
+
+	// Unarchiving makes REL-WS1-ARCHIVED visible again in both /api/inbox and /api/cases.
+	if _, err := svc.SetReleaseArchived(ctx, "REL-WS1-ARCHIVED", false); err != nil {
+		t.Fatalf("SetReleaseArchived(false): %v", err)
+	}
+	for _, ep := range []string{
+		"/api/inbox?zone=secure",
+		"/api/cases?zone=secure",
+	} {
+		got := readActiveRelIDs(ep, "ws-1")
+		if len(got) != 2 || got[0] != "REL-WS1-ACTIVE" || got[1] != "REL-WS1-ARCHIVED" {
+			t.Fatalf("%s after unarchive: expected [REL-WS1-ACTIVE REL-WS1-ARCHIVED], got %v", ep, got)
+		}
 	}
 }
