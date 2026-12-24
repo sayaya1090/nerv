@@ -26,6 +26,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/adapter/engine"
 	"github.com/sayaya1090/nerv/internal/adapter/nodecatalog"
 	"github.com/sayaya1090/nerv/internal/app"
+	"github.com/sayaya1090/nerv/internal/core/a2a"
 	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/core/workspace"
@@ -759,24 +760,40 @@ func resolveJoinPeerBundle(jp *provisionJoinPeerSpec) (nodecatalog.PairingInvite
 func (s *Server) probeJoinPeerReachability(ctx context.Context, remoteURL string) error {
 	probeCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
-	target := strings.TrimRight(strings.TrimSpace(remoteURL), "/") + "/api/a2a/card"
-	req, err := http.NewRequestWithContext(probeCtx, http.MethodGet, target, nil)
-	if err != nil {
-		return err
-	}
+	baseURL := strings.TrimRight(strings.TrimSpace(remoteURL), "/")
 	client := s.peerPairClient
 	if client == nil {
 		client = &http.Client{Timeout: 4 * time.Second}
 	}
-	resp, err := client.Do(req)
+	doProbe := func(path string) (int, error) {
+		req, err := http.NewRequestWithContext(probeCtx, http.MethodGet, baseURL+path, nil)
+		if err != nil {
+			return 0, err
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			return 0, err
+		}
+		_ = resp.Body.Close()
+		return resp.StatusCode, nil
+	}
+
+	status, err := doProbe(a2a.AgentCardPath)
 	if err != nil {
 		return err
 	}
-	_ = resp.Body.Close()
-	if resp.StatusCode >= 500 {
-		return fmt.Errorf("remote peer returned HTTP %d", resp.StatusCode)
+	// Legacy fallback: allow console-proxied peers that expose /api/a2a/card instead of /.well-known/agent.json.
+	if status == http.StatusNotFound {
+		if fbStatus, fbErr := doProbe("/api/a2a/card"); fbErr == nil {
+			status = fbStatus
+		}
 	}
-	return nil
+	// Accept 2xx (Agent Card OK) and 401/403 (unpaired mTLS catalog or authenticated console endpoint).
+	// Reject 404 and all other non-2xx error responses so invalid endpoints fail reachability checks.
+	if (status >= 200 && status < 300) || status == http.StatusUnauthorized || status == http.StatusForbidden {
+		return nil
+	}
+	return fmt.Errorf("remote peer returned HTTP %d", status)
 }
 
 type provisionPlanRequest struct {
