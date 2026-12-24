@@ -96,3 +96,19 @@ test('CASE-NERV-537: auto-merge switch is disabled and guarded when target relea
   const inboxEn = JSON.parse(readText('inbox-ui/src/main/i18n/language.en.json'));
   assert.ok(inboxKo['inbox.caseProp.autoMergeRequiresReleaseHint'] && inboxEn['inbox.caseProp.autoMergeRequiresReleaseHint']);
 });
+
+test('CASE-NERV-561: auto-merge toggle hides redundant enabled subtitle and wraps disabled hint without right-edge clipping', () => {
+  const createSrc = readText('cases-ui/src/main/java/dev/sayaya/nerv/cases/CaseCreateForm.java');
+  const inboxSrc = readText('inbox-ui/src/main/java/dev/sayaya/nerv/inbox/InboxDecisionCard.java');
+  const css = readText('shell-ui/src/main/webapp/css/50-workspace-projects.css');
+  const consoleCss = readText('shell-ui/src/main/webapp/console.css');
+
+  assert.doesNotMatch(createSrc, /cases\.autoMergeOnVerifyHint/, 'CaseCreateForm must not show redundant enabled auto-merge subtitle');
+  assert.match(createSrc, /autoMergeHint\.hidden = true;/, 'CaseCreateForm must hide autoMergeHint when target release is selected');
+  assert.doesNotMatch(inboxSrc, /inbox\.caseProp\.autoMergeHint/, 'InboxDecisionCard must not show redundant enabled auto-merge subtitle');
+  assert.match(inboxSrc, /autoMergeHint\.hidden = true;/, 'InboxDecisionCard must hide autoMergeHint when target release is selected');
+
+  assert.match(css, /\.case-auto-merge-copy small\s*\{[^}]*white-space:\s*normal;[^}]*overflow-wrap:\s*anywhere;/s);
+  assert.match(css, /\.case-auto-merge-toggle\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;/s);
+  assert.ok(consoleCss.includes('.case-auto-merge-copy small[hidden]'), 'assembled console.css must include hidden hint rule');
+});

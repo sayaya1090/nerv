@@ -186,14 +186,19 @@ final class CaseCreateForm {
                 Js.asPropertyMap(autoMergeSwitch).set("disabled", true);
                 autoMergeWrap.classList.add("is-disabled");
                 autoMergeWrap.classList.remove("is-active");
-                autoMergeHint.textContent = Labels.t("cases.autoMergeRequiresReleaseHint", "대상 릴리즈를 선택하면 활성화됩니다 (미지정 시 main 직접 자동 머지 방지).");
+                String reqHint = Labels.t("cases.autoMergeRequiresReleaseHint", "대상 릴리즈를 선택하면 활성화됩니다 (미지정 시 main 직접 자동 머지 방지).");
+                autoMergeHint.textContent = reqHint;
+                autoMergeHint.hidden = false;
+                autoMergeWrap.setAttribute("title", reqHint);
             } else {
                 autoMergeSwitch.removeAttribute("disabled");
                 Js.asPropertyMap(autoMergeSwitch).set("disabled", false);
                 autoMergeWrap.classList.remove("is-disabled");
+                autoMergeWrap.removeAttribute("title");
                 if (isSwitchSelected(autoMergeSwitch)) autoMergeWrap.classList.add("is-active");
                 else autoMergeWrap.classList.remove("is-active");
-                autoMergeHint.textContent = Labels.t("cases.autoMergeOnVerifyHint", "케이스가 검증 완료되고 PR이 준비되면 대상 릴리즈 브랜치로 자동 Merge합니다.");
+                autoMergeHint.textContent = "";
+                autoMergeHint.hidden = true;
             }
         };
         targetReleaseSelect.addEventListener("change", evt -> syncCreateAutoMergeGuard.run());
