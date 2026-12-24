@@ -518,6 +518,7 @@ final class CaseDetailPanel {
             if (!matchedCurrent && !targetRelId.isEmpty()) {
                 appendSelectOption(relSelect, targetRelId, targetRelId, true);
             }
+            setFieldValue(relSelect, targetRelId);
             HTMLElement amWrap = add(roRow, "label", "");
             amWrap.className = "case-auto-merge-toggle is-compact" + (autoMergeOnVerify ? " is-active" : "");
             HTMLElement amLead = add(amWrap, "span", "");

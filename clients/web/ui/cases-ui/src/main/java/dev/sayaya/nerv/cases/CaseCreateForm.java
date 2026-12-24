@@ -175,6 +175,7 @@ final class CaseCreateForm {
             String label = ver.isEmpty() ? rid : (ver + " · " + (title.isEmpty() ? rid : title));
             appendSelectOption(targetReleaseSelect, rid, label, rid.equals(firstActiveReleaseId));
         }
+        setFieldValue(targetReleaseSelect, firstActiveReleaseId);
 
         HTMLElement autoMergeWrap = add(releaseGroup, "label", "");
         autoMergeWrap.className = "case-auto-merge-toggle";
