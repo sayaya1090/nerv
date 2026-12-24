@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/sayaya1090/nerv/internal/adapter/delegate"
 	"github.com/sayaya1090/nerv/internal/adapter/nodecatalog"
@@ -191,14 +192,23 @@ func (s *Server) serveScopedAgents(w http.ResponseWriter, r *http.Request, z zon
 
 	matrix := s.buildSquadMatrixFromLoadedWithFleet(r.Context(), z, snap.loadedForMatrix, fleet, visibleRuns, ws)
 	seatSummaries := buildScopedSeatSummaries(allSeats, z, allowedSeats)
+	var schedStatus app.SchedulerStatus
+	if ws != nil && wc != nil {
+		schedStatus = s.svc.SchedulerStatusForWorkspace(z, ws.ID)
+	} else {
+		schedStatus = s.svc.SchedulerStatus(z)
+	}
+	workloads := s.buildCompanionWorkloads(z, allSeats, allowedSeats, snap.loadedCases, visibleRuns, schedStatus.Routines)
 	resp := map[string]any{
-		"zone":           z,
-		"agents":         fleet,
-		"seats":          seatSummaries,
-		"case_budgets":   snap.caseBudgets,
-		"active_runs":    visibleRuns,
-		"recent_outputs": s.svc.LatestDelegateOutputsForCases(snap.loadedCases, z, visibleRuns),
-		"squad_matrix":   matrix,
+		"zone":                z,
+		"agents":              fleet,
+		"seats":               seatSummaries,
+		"case_budgets":        snap.caseBudgets,
+		"active_runs":         visibleRuns,
+		"recent_outputs":      s.svc.LatestDelegateOutputsForCases(snap.loadedCases, z, visibleRuns),
+		"squad_matrix":        matrix,
+		"companion_workloads": workloads,
+		"scheduler":           schedStatus,
 	}
 	if ws != nil && wc != nil {
 		resp["workspace_id"] = ws.ID
@@ -206,11 +216,378 @@ func (s *Server) serveScopedAgents(w http.ResponseWriter, r *http.Request, z zon
 		resp["node_admin"] = wc.nodeAdmin
 		resp["can_operate_workspace_agents"] = wc.canOperate() && wc.isSecure()
 		resp["can_manage_workspace_agents"] = (wc.nodeAdmin || wc.isAdmin()) && wc.isSecure()
-		resp["scheduler"] = s.svc.SchedulerStatusForWorkspace(z, ws.ID)
-	} else {
-		resp["scheduler"] = s.svc.SchedulerStatus(z)
 	}
 	writeETagJSON(w, r, resp)
+}
+
+type companionWorkloadItem struct {
+	Kind       string `json:"kind"` // "case" | "routine"
+	ID         string `json:"id"`
+	Title      string `json:"title"`
+	Status     string `json:"status"` // "running" | "queued" | "pending" | "ok" | "error" | "scheduled"
+	At         string `json:"at,omitempty"`
+	Schedule   string `json:"schedule,omitempty"`
+	DurationMS int64  `json:"duration_ms,omitempty"`
+}
+
+type companionWorkloadSummary struct {
+	SeatID              string                  `json:"seat_id"`
+	ArchetypeID         string                  `json:"archetype_id,omitempty"`
+	Delegate            string                  `json:"delegate"`
+	Model               string                  `json:"model,omitempty"`
+	Zone                zone.Zone               `json:"zone"`
+	Status              string                  `json:"status"` // "running" | "scheduled" | "idle"
+	CasesCount24h       int                     `json:"cases_count_24h"`
+	RoutinesCount24h    int                     `json:"routines_count_24h"`
+	CasesCount7d        int                     `json:"cases_count_7d"`
+	RoutinesCount7d     int                     `json:"routines_count_7d"`
+	ActiveMinutes24h    int                     `json:"active_minutes_24h"`
+	ActiveMinutes7d     int                     `json:"active_minutes_7d"`
+	ActiveRoutinesCount int                     `json:"active_routines_count"`
+	RunningCount        int                     `json:"running_count"`
+	CurrentWork         []companionWorkloadItem `json:"current_work,omitempty"`
+	RecentWork          []companionWorkloadItem `json:"recent_work,omitempty"`
+	UpcomingWork        []companionWorkloadItem `json:"upcoming_work,omitempty"`
+}
+
+func (s *Server) buildCompanionWorkloads(
+	z zone.Zone,
+	allSeats map[string]archetype.Seat,
+	allowedSeats map[string]bool,
+	loadedCases []*caseflow.Case,
+	activeRuns []app.ActiveRunInfo,
+	routines []app.CompanionRoutine,
+) []companionWorkloadSummary {
+	now := time.Now().UTC()
+	cutoff24h := now.Add(-24 * time.Hour)
+	cutoff7d := now.Add(-7 * 24 * time.Hour)
+	parseTS := func(raw string) time.Time {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			return time.Time{}
+		}
+		if ts, err := time.Parse(time.RFC3339Nano, raw); err == nil {
+			return ts
+		}
+		if ts, err := time.Parse(time.RFC3339, raw); err == nil {
+			return ts
+		}
+		return time.Time{}
+	}
+
+	caseByID := make(map[string]*caseflow.Case, len(loadedCases))
+	for _, c := range loadedCases {
+		if c != nil {
+			caseByID[c.ID] = c
+		}
+	}
+
+	type seatAcc struct {
+		summary          companionWorkloadSummary
+		seenCurrent      map[string]bool
+		seenRecentCase   map[string]bool
+		seenCase24h      map[string]bool
+		seenCase7d       map[string]bool
+		durationMs24h    int64
+		durationMs7d     int64
+		recentCandidates []companionWorkloadItem
+		upcomingCases    []companionWorkloadItem
+		upcomingRoutines []companionWorkloadItem
+	}
+	bySeat := make(map[string]*seatAcc, len(allSeats))
+	ensureSeat := func(seatID string, st *archetype.Seat) *seatAcc {
+		if acc, ok := bySeat[seatID]; ok {
+			return acc
+		}
+		var sum companionWorkloadSummary
+		sum.SeatID = seatID
+		sum.Zone = z
+		if st != nil {
+			sum.ArchetypeID = string(st.ArchetypeID)
+			sum.Delegate = st.Delegate
+			sum.Model = st.Model
+			sum.Zone = st.Zone
+		}
+		acc := &seatAcc{
+			summary:        sum,
+			seenCurrent:    make(map[string]bool),
+			seenRecentCase: make(map[string]bool),
+			seenCase24h:    make(map[string]bool),
+			seenCase7d:     make(map[string]bool),
+		}
+		bySeat[seatID] = acc
+		return acc
+	}
+
+	for id, st := range allSeats {
+		if z == zone.Open && st.Zone != zone.Open {
+			continue
+		}
+		if allowedSeats != nil && !allowedSeats[id] {
+			continue
+		}
+		stCopy := st
+		ensureSeat(id, &stCopy)
+	}
+
+	// 1. Active runs (currently running cases & routines)
+	runningCasesBySeat := make(map[string]map[string]bool)
+	for _, run := range activeRuns {
+		sid := strings.TrimSpace(run.SeatID)
+		if sid == "" || (z == zone.Open && run.Zone != zone.Open) {
+			continue
+		}
+		if allowedSeats != nil && !allowedSeats[sid] {
+			continue
+		}
+		acc := ensureSeat(sid, nil)
+		if acc.summary.Delegate == "" {
+			acc.summary.Delegate = run.Delegate
+		}
+		isRoutine := run.Mode == "routine" || strings.HasPrefix(run.TaskID, "routine:")
+		kind := "case"
+		itemID := strings.TrimSpace(run.CaseID)
+		title := strings.TrimSpace(run.RequestSummary)
+		if isRoutine {
+			kind = "routine"
+			itemID = strings.TrimPrefix(run.TaskID, "routine:")
+			if itemID == "" {
+				itemID = run.RunID
+			}
+		} else {
+			if c := caseByID[itemID]; c != nil && strings.TrimSpace(c.Goal) != "" {
+				title = c.Goal
+			}
+			if itemID != "" {
+				if runningCasesBySeat[sid] == nil {
+					runningCasesBySeat[sid] = make(map[string]bool)
+				}
+				runningCasesBySeat[sid][itemID] = true
+			}
+		}
+		if title == "" {
+			title = itemID
+		}
+		key := kind + ":" + itemID
+		if !acc.seenCurrent[key] {
+			acc.seenCurrent[key] = true
+			acc.summary.CurrentWork = append(acc.summary.CurrentWork, companionWorkloadItem{
+				Kind:   kind,
+				ID:     itemID,
+				Title:  title,
+				Status: "running",
+				At:     run.StartedAt,
+			})
+		}
+		if ts := parseTS(run.StartedAt); !ts.IsZero() && now.After(ts) {
+			elapsedMs := now.Sub(ts).Milliseconds()
+			acc.durationMs24h += elapsedMs
+			acc.durationMs7d += elapsedMs
+		}
+	}
+
+	// 2. Case outputs & assigned waiting cases
+	for _, c := range loadedCases {
+		if c == nil || (z == zone.Open && c.Zone != zone.Open) {
+			continue
+		}
+		outputs := s.svc.CaseAgentOutputsForLoaded(c, z, activeRuns)
+		for _, out := range outputs {
+			sid := strings.TrimSpace(out.SeatID)
+			if sid == "" {
+				continue
+			}
+			if allowedSeats != nil && !allowedSeats[sid] {
+				continue
+			}
+			acc, ok := bySeat[sid]
+			if !ok {
+				continue
+			}
+			ts := parseTS(out.CreatedAt)
+			if !ts.IsZero() {
+				if !ts.Before(cutoff7d) {
+					acc.seenCase7d[c.ID] = true
+					acc.durationMs7d += out.DurationMS
+				}
+				if !ts.Before(cutoff24h) {
+					acc.seenCase24h[c.ID] = true
+					acc.durationMs24h += out.DurationMS
+				}
+			}
+			if !acc.seenRecentCase[c.ID] {
+				acc.seenRecentCase[c.ID] = true
+				st := "ok"
+				if out.Status == "failed" || out.Status == "interrupted" {
+					st = "error"
+				}
+				title := strings.TrimSpace(c.Goal)
+				if title == "" {
+					title = strings.TrimSpace(out.Headline)
+				}
+				if title == "" {
+					title = c.ID
+				}
+				acc.recentCandidates = append(acc.recentCandidates, companionWorkloadItem{
+					Kind:       "case",
+					ID:         c.ID,
+					Title:      title,
+					Status:     st,
+					At:         out.CreatedAt,
+					DurationMS: out.DurationMS,
+				})
+			}
+		}
+
+		// Assigned waiting / active cases not currently running
+		sid := strings.TrimSpace(c.AssignedSeat)
+		if sid == "" || (allowedSeats != nil && !allowedSeats[sid]) {
+			continue
+		}
+		acc, ok := bySeat[sid]
+		if !ok {
+			continue
+		}
+		isFinal := c.Aborted || c.State == caseflow.Verified || c.State == caseflow.Closed
+		if !isFinal && !runningCasesBySeat[sid][c.ID] {
+			acc.upcomingCases = append(acc.upcomingCases, companionWorkloadItem{
+				Kind:   "case",
+				ID:     c.ID,
+				Title:  c.Goal,
+				Status: string(c.State),
+			})
+		}
+		if c.Appetite.SpentMinutes > 0 && acc.durationMs7d == 0 && len(outputs) == 0 {
+			acc.seenCase7d[c.ID] = true
+			acc.durationMs7d += int64(c.Appetite.SpentMinutes) * 60_000
+		}
+	}
+
+	// 3. Companion autonomous routines
+	for _, rt := range routines {
+		sid := strings.TrimSpace(rt.SeatID)
+		if sid == "" || (z == zone.Open && rt.Zone != zone.Open) {
+			continue
+		}
+		if allowedSeats != nil && !allowedSeats[sid] {
+			continue
+		}
+		acc, ok := bySeat[sid]
+		if !ok {
+			continue
+		}
+		if rt.LastStatus == "running" {
+			key := "routine:" + rt.ID
+			if !acc.seenCurrent[key] {
+				acc.seenCurrent[key] = true
+				acc.summary.CurrentWork = append(acc.summary.CurrentWork, companionWorkloadItem{
+					Kind:     "routine",
+					ID:       rt.ID,
+					Title:    rt.Title,
+					Status:   "running",
+					At:       rt.LastRunAt,
+					Schedule: rt.Schedule,
+				})
+			}
+		}
+		if rt.Enabled && !rt.AutoPaused {
+			acc.summary.ActiveRoutinesCount++
+			acc.upcomingRoutines = append(acc.upcomingRoutines, companionWorkloadItem{
+				Kind:     "routine",
+				ID:       rt.ID,
+				Title:    rt.Title,
+				Status:   "scheduled",
+				At:       rt.NextRunAt,
+				Schedule: rt.Schedule,
+			})
+		}
+		if ts := parseTS(rt.LastRunAt); !ts.IsZero() && rt.LastStatus != "running" {
+			if !ts.Before(cutoff7d) {
+				acc.summary.RoutinesCount7d++
+			}
+			if !ts.Before(cutoff24h) {
+				acc.summary.RoutinesCount24h++
+			}
+			st := "ok"
+			if rt.LastStatus == "backoff" || rt.LastStatus == "paused" || rt.LastError != "" {
+				st = "error"
+			}
+			acc.recentCandidates = append(acc.recentCandidates, companionWorkloadItem{
+				Kind:     "routine",
+				ID:       rt.ID,
+				Title:    rt.Title,
+				Status:   st,
+				At:       rt.LastRunAt,
+				Schedule: rt.Schedule,
+			})
+		}
+	}
+
+	out := make([]companionWorkloadSummary, 0, len(bySeat))
+	for _, acc := range bySeat {
+		sum := acc.summary
+		sum.CasesCount24h = len(acc.seenCase24h)
+		sum.CasesCount7d = len(acc.seenCase7d)
+		sum.ActiveMinutes24h = int((acc.durationMs24h + 30_000) / 60_000)
+		sum.ActiveMinutes7d = int((acc.durationMs7d + 30_000) / 60_000)
+		sum.RunningCount = len(sum.CurrentWork)
+
+		slices.SortFunc(acc.recentCandidates, func(a, b companionWorkloadItem) int {
+			return strings.Compare(b.At, a.At)
+		})
+		if len(acc.recentCandidates) > 3 {
+			acc.recentCandidates = acc.recentCandidates[:3]
+		}
+		sum.RecentWork = acc.recentCandidates
+
+		slices.SortFunc(acc.upcomingRoutines, func(a, b companionWorkloadItem) int {
+			if a.At == "" && b.At == "" {
+				return strings.Compare(a.Title, b.Title)
+			}
+			if a.At == "" {
+				return 1
+			}
+			if b.At == "" {
+				return -1
+			}
+			return strings.Compare(a.At, b.At)
+		})
+		upcoming := make([]companionWorkloadItem, 0, len(acc.upcomingCases)+len(acc.upcomingRoutines))
+		upcoming = append(upcoming, acc.upcomingCases...)
+		upcoming = append(upcoming, acc.upcomingRoutines...)
+		if len(upcoming) > 4 {
+			upcoming = upcoming[:4]
+		}
+		sum.UpcomingWork = upcoming
+
+		switch {
+		case sum.RunningCount > 0:
+			sum.Status = "running"
+		case len(sum.UpcomingWork) > 0 || sum.ActiveRoutinesCount > 0:
+			sum.Status = "scheduled"
+		default:
+			sum.Status = "idle"
+		}
+		out = append(out, sum)
+	}
+
+	statusRank := func(st string) int {
+		switch st {
+		case "running":
+			return 0
+		case "scheduled":
+			return 1
+		default:
+			return 2
+		}
+	}
+	slices.SortFunc(out, func(a, b companionWorkloadSummary) int {
+		if ra, rb := statusRank(a.Status), statusRank(b.Status); ra != rb {
+			return ra - rb
+		}
+		return strings.Compare(a.SeatID, b.SeatID)
+	})
+	return out
 }
 
 // countScopedMenuBadges computes active case and deployable release badge counts

@@ -712,12 +712,15 @@ func (s *Server) handleAgents(w http.ResponseWriter, r *http.Request) {
 }
 
 type squadTeamCol struct {
-	SeatID      string    `json:"seat_id"`
-	ArchetypeID string    `json:"archetype_id"`
-	Delegate    string    `json:"delegate"`
-	Model       string    `json:"model,omitempty"`
-	Zone        zone.Zone `json:"zone"`
-	AgentState  string    `json:"agent_state"`
+	SeatID          string    `json:"seat_id"`
+	ArchetypeID     string    `json:"archetype_id"`
+	Delegate        string    `json:"delegate"`
+	Model           string    `json:"model,omitempty"`
+	Zone            zone.Zone `json:"zone"`
+	AgentState      string    `json:"agent_state"`
+	ActiveRoutines  int       `json:"active_routines,omitempty"`
+	RunningRoutines int       `json:"running_routines,omitempty"`
+	NextRoutineAt   string    `json:"next_routine_at,omitempty"`
 }
 
 type squadCellTask struct {
@@ -1003,6 +1006,46 @@ func (s *Server) buildSquadMatrixFromLoadedWithFleet(ctx context.Context, z zone
 		})
 	}
 
+	wsID := ""
+	if wsScope != nil {
+		wsID = wsScope.ID
+	}
+	routinesBySeatActive := make(map[string]int)
+	routinesBySeatRunning := make(map[string]int)
+	nextRoutineBySeat := make(map[string]string)
+	for _, rt := range s.svc.ListCompanionRoutines(z, wsID, "") {
+		if z == zone.Open && rt.Zone != zone.Open {
+			continue
+		}
+		if allowedSeats != nil && !allowedSeats[rt.SeatID] {
+			continue
+		}
+		if rt.Enabled && !rt.AutoPaused {
+			routinesBySeatActive[rt.SeatID]++
+			if next := strings.TrimSpace(rt.NextRunAt); next != "" {
+				if cur, ok := nextRoutineBySeat[rt.SeatID]; !ok || next < cur {
+					nextRoutineBySeat[rt.SeatID] = next
+				}
+			}
+		}
+		if rt.LastStatus == "running" {
+			routinesBySeatRunning[rt.SeatID]++
+		}
+	}
+	for _, run := range activeRuns {
+		if run.SeatID == "" || (z == zone.Open && run.Zone != zone.Open) {
+			continue
+		}
+		if allowedSeats != nil && !allowedSeats[run.SeatID] {
+			continue
+		}
+		if run.Mode == "routine" || strings.HasPrefix(run.TaskID, "routine:") {
+			if routinesBySeatRunning[run.SeatID] == 0 {
+				routinesBySeatRunning[run.SeatID] = 1
+			}
+		}
+	}
+
 	seatIDs := make([]string, 0, len(teamIndex))
 	for id := range teamIndex {
 		seatIDs = append(seatIDs, id)
@@ -1010,7 +1053,11 @@ func (s *Server) buildSquadMatrixFromLoadedWithFleet(ctx context.Context, z zone
 	slices.Sort(seatIDs)
 	teams := make([]squadTeamCol, 0, len(seatIDs))
 	for _, id := range seatIDs {
-		teams = append(teams, teamIndex[id])
+		col := teamIndex[id]
+		col.ActiveRoutines = routinesBySeatActive[id]
+		col.RunningRoutines = routinesBySeatRunning[id]
+		col.NextRoutineAt = nextRoutineBySeat[id]
+		teams = append(teams, col)
 	}
 	return squadMatrixView{Teams: teams, Squads: squads}
 }
