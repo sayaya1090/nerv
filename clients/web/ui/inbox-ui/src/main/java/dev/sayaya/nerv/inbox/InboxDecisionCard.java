@@ -40,6 +40,17 @@ final class InboxDecisionCard {
     final Inbox host;
     InboxDecisionCard(Inbox host) { this.host = host; }
 
+    static String formatDossierChipLabel(int principles, int corrections, String maturityLevel) {
+        List<String> parts = new ArrayList<>();
+        if (principles > 0) parts.add(Labels.t("inbox.dossierPrinciples", "원칙") + " " + principles);
+        if (corrections > 0) parts.add(Labels.t("inbox.dossierCorrections", "교정") + " " + corrections);
+        if (parts.isEmpty() && maturityLevel != null && !maturityLevel.isEmpty()) {
+            parts.add(maturityLevel);
+        }
+        if (parts.isEmpty()) return "";
+        return Labels.t("inbox.dossierPrefix", "기억") + " " + String.join(" · ", parts);
+    }
+
     void renderDecision(JSONObject payload, JSONObject row, String id, String caseId, String cardKey) {
         JSONObject inquiriesMap = obj(payload, "inquiries");
         JSONObject assigneesMap = obj(payload, "assignees");
@@ -103,6 +114,23 @@ final class InboxDecisionCard {
                 final String seatDest = "/companions/" + URL.encodePathSegment(lineageSeat);
                 dev.sayaya.nerv.components.LineageBar.addNode(lineage, Icons.USERS, lineageSeat, "neutral", false,
                         () -> Host.go(seatDest));
+                JSONObject seatDossiersMap = obj(payload, "seat_dossiers");
+                JSONObject dos = seatDossiersMap == null ? null : obj(seatDossiersMap, lineageSeat);
+                if (dos != null) {
+                    int principlesCnt = values(dos, "principles").size();
+                    int correctionsCnt = values(dos, "corrections").size();
+                    String maturityLevel = str(obj(dos, "maturity"), "level").trim();
+                    String dosLabel = formatDossierChipLabel(principlesCnt, correctionsCnt, maturityLevel);
+                    if (!dosLabel.isEmpty()) {
+                        HTMLElement dosNode = dev.sayaya.nerv.components.LineageBar.addNode(lineage, Icons.LIGHTBULB,
+                                dosLabel, "warn", false, () -> Host.go(seatDest));
+                        if (dosNode != null) {
+                            dosNode.classList.add("inbox-dossier-chip");
+                            dosNode.setAttribute("data-dossier-seat", lineageSeat);
+                            dosNode.setAttribute("title", Labels.t("inbox.dossierChipTooltip", "컴패니언 장기 기억(RoleDossier) 보기"));
+                        }
+                    }
+                }
             }
             if (!lineageRelId.isEmpty()) {
                 final String relDest = lineageRelRoute;

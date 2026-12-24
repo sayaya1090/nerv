@@ -162,5 +162,9 @@
   "inbox.caseProp.reset": "Reset to original",
   "inbox.caseProp.sourceRoutineBadge": "Source routine: {0}",
   "inbox.ctx.inlinePreview": "Inline evidence preview (PRs · summary · details)",
-  "inbox.lineageAria": "Decision lineage"
+  "inbox.lineageAria": "Decision lineage",
+  "inbox.dossierPrefix": "Memory",
+  "inbox.dossierPrinciples": "Principles",
+  "inbox.dossierCorrections": "Corrections",
+  "inbox.dossierChipTooltip": "View companion long-term memory (RoleDossier)"
 }

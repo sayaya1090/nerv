@@ -1335,14 +1335,35 @@
       railNav.activeIndex = activeIdx;
       if (railBar) railBar.activeIndex = activeIdx;
     };
+    const railGroupForMenu = id => {
+      if (id === "inbox" || id === "cases" || id === "releases" || id === "hub") return "workflow";
+      if (id === "seats" || id === "agents" || id === "cost") return "organization";
+      return "scope";
+    };
+    const railGroupLabel = group => {
+      if (group === "workflow") return t("shell.railGroup.workflow", "운영 흐름");
+      if (group === "organization") return t("shell.railGroup.organization", "조직 · 활동");
+      return t("shell.railGroup.scope", "범위 · 인프라");
+    };
+    let prevRailGroup = "";
     railMenus.forEach((menu, idx) => {
       const isCurrent = menu.id === railActiveId;
       if (isCurrent) activeIdx = idx;
+      const group = railGroupForMenu(menu.id);
       const fullTitle = t("menu." + menu.id, menu.title);
       const shortTitle = t("menu." + menu.id + ".short", fullTitle);
       const subTitle = t("menu." + menu.id + ".sub", fullTitle);
       const a = document.createElement("md-navigation-rail-item");
       a.className = "dest";
+      a.dataset.railGroup = group;
+      if (prevRailGroup && prevRailGroup !== group) {
+        a.classList.add("rail-group-start");
+        a.dataset.railGroupLabel = railGroupLabel(group);
+      } else if (idx === 0) {
+        a.classList.add("rail-group-first");
+        a.dataset.railGroupLabel = railGroupLabel(group);
+      }
+      prevRailGroup = group;
       a.href = BASE + menu.path; a.setAttribute("href", a.href);
       a.label = shortTitle; a.setAttribute("label", shortTitle);
       a.fullWidthIndicator = true;

@@ -1102,3 +1102,10 @@ md-chip-set:not(:last-child),
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--md-sys-color-primary, #d0bcff) 20%, transparent);
   outline: none;
 }
+.case-eta-chip {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+.inbox-dossier-chip {
+  font-weight: 600;
+}

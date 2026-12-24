@@ -113,7 +113,7 @@ public class Inbox implements EntryPoint {
             String cardKey = caseId + "/" + id;
             activeKeys.add(cardKey);
             JSONObject inputs = fields(payload, "seat_sessions", "seat_session_meta", "preferred_sessions", "seat_runtime_states", "snapshot_token", "available_seats");
-            for (String name : new String[]{"inquiries", "assignees", "ci_reports", "gitops_reports", "canary_reports", "doc_refs", "decision_contexts", "proposal_drafts", "case_links", "case_sessions","case_seats"}) {
+            for (String name : new String[]{"inquiries", "assignees", "seat_dossiers", "ci_reports", "gitops_reports", "canary_reports", "doc_refs", "decision_contexts", "proposal_drafts", "case_links", "case_sessions","case_seats"}) {
                 JSONObject map = obj(payload, name);
                 String key = name.equals("case_links") || name.equals("case_sessions") || name.equals("case_seats") ? caseId : id;
                 if (map != null && map.get(key) != null) inputs.put(name, map.get(key));

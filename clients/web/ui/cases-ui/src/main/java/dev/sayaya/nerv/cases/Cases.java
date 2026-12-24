@@ -400,9 +400,19 @@ public class Cases implements EntryPoint {
         JSONObject cardVerifyTarget = obj(row, "verification_target");
         String cardVerifyRel = cardVerifyTarget == null ? "" : str(cardVerifyTarget, "release_id").trim();
         String cardVerifyMs = cardVerifyTarget == null ? "" : str(cardVerifyTarget, "milestone_id").trim();
-        if (!activeRuns.isEmpty() || cardQueued || !steerNotes.isEmpty() || !cardAssignedSeat.isEmpty() || !cardVerifyRel.isEmpty()) {
+        boolean cardIsFinal = "verified".equals(state) || "closed".equals(state);
+        String cardEtaLabel = formatInlineCaseEta(row, cardIsFinal);
+        if (!activeRuns.isEmpty() || cardQueued || !steerNotes.isEmpty() || !cardAssignedSeat.isEmpty() || !cardVerifyRel.isEmpty() || !cardEtaLabel.isEmpty()) {
             HTMLElement pills = add(c, "div", "");
             pills.className = "case-steer-pills";
+            if (!cardEtaLabel.isEmpty()) {
+                HTMLElement etaPill = add(pills, "small", "");
+                etaPill.className = "case-eta-chip";
+                etaPill.setAttribute("data-case-eta", cardEtaLabel);
+                etaPill.setAttribute("data-tone", "neutral");
+                Icons.inline(etaPill, Icons.CLOCK);
+                add(etaPill, "span", cardEtaLabel).className = "pill-text";
+            }
             if (!cardVerifyRel.isEmpty()) {
                 HTMLElement vtPill = add(pills, "small", "");
                 vtPill.className = "case-verify-target-pill";
@@ -1043,6 +1053,21 @@ public class Cases implements EntryPoint {
                 fieldWithIcon(c, Labels.t("cases.s026", "예측 ETA"), "P50 " + p50 + Labels.t("cases.s027", "분 ~ P85 ") + p85 + Labels.t("cases.s025", "분"), Icons.BOLT);
             }
         }
+    }
+
+    static String formatInlineCaseEta(JSONObject row, boolean isFinal) {
+        if (row == null || isFinal) return "";
+        JSONObject fc = obj(row, "forecast");
+        JSONObject eta = obj(fc, "eta");
+        if (eta == null) return "";
+        String p50 = str(eta, "p50_minutes").trim();
+        String p85 = str(eta, "p85_minutes").trim();
+        if (p50.isEmpty()) return "";
+        String unit = Labels.t("cases.s025", "분");
+        if (!p85.isEmpty() && !p85.equals(p50)) {
+            return "ETA " + p50 + "~" + p85 + unit;
+        }
+        return "ETA ~" + p50 + unit;
     }
 
     void caseLink(HTMLElement parent,String label,String id) {
