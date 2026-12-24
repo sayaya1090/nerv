@@ -609,12 +609,19 @@ final class ReleasePlanForm {
         HTMLElement grid = add(panel, "div", "");
         grid.className = "form-grid rel-primary-grid";
 
-        String initId = isEditing ? host.editingReleaseId : (!host.draftRelId.isEmpty() ? host.draftRelId : nextRelId);
-        String initVer = !host.draftRelVersion.isEmpty() ? host.draftRelVersion : (isEditing ? str(editingRel, "version").trim() : nextVer);
-        String initTitle = !host.draftRelTitle.isEmpty() ? host.draftRelTitle : (isEditing ? str(editingRel, "title").trim() : draftTitle);
-        String initSha = !host.draftRelSha.isEmpty() ? host.draftRelSha : ((isEditing && editingDep != null && !str(editingDep, "candidate_sha").trim().isEmpty())
+        String curDraftId = host.draftRelId$.getValue() == null ? "" : host.draftRelId$.getValue().trim();
+        String curDraftVer = host.draftRelVersion$.getValue() == null ? "" : host.draftRelVersion$.getValue().trim();
+        String curDraftTitle = host.draftRelTitle$.getValue() == null ? "" : host.draftRelTitle$.getValue().trim();
+        String curDraftSha = host.draftRelSha$.getValue() == null ? "" : host.draftRelSha$.getValue().trim();
+        String curDraftDate = host.draftRelDate$.getValue() == null ? "" : host.draftRelDate$.getValue().trim();
+        String curDraftRb = host.draftRelRollback$.getValue() == null ? "" : host.draftRelRollback$.getValue().trim();
+
+        String initId = isEditing ? host.editingReleaseId : (!curDraftId.isEmpty() ? curDraftId : nextRelId);
+        String initVer = !curDraftVer.isEmpty() ? curDraftVer : (isEditing ? str(editingRel, "version").trim() : nextVer);
+        String initTitle = !curDraftTitle.isEmpty() ? curDraftTitle : (isEditing ? str(editingRel, "title").trim() : draftTitle);
+        String initSha = !curDraftSha.isEmpty() ? curDraftSha : ((isEditing && editingDep != null && !str(editingDep, "candidate_sha").trim().isEmpty())
                 ? str(editingDep, "candidate_sha").trim() : defaultHeadSha);
-        String initDate = !host.draftRelDate.isEmpty() ? host.draftRelDate : ((isEditing && !str(editingRel, "release_date").trim().isEmpty())
+        String initDate = !curDraftDate.isEmpty() ? curDraftDate : ((isEditing && !str(editingRel, "release_date").trim().isEmpty())
                 ? str(editingRel, "release_date").trim() : todayStr);
         String initCI = (isEditing && editingDep != null && !str(editingDep, "connector").trim().isEmpty())
                 ? str(editingDep, "connector").trim() : defaultRepoConn;
@@ -624,47 +631,43 @@ final class ReleasePlanForm {
         String initApp = (isEditing && editingDep != null)
                 ? str(editingDep, "gitops_app").trim()
                 : (selectedProj != null ? str(selectedProj, "gitops_app").trim() : "");
-        String initRb = !host.draftRelRollback.isEmpty() ? host.draftRelRollback : ((isEditing && editingDep != null && !str(editingDep, "rollback_ref").trim().isEmpty())
+        String initRb = !curDraftRb.isEmpty() ? curDraftRb : ((isEditing && editingDep != null && !str(editingDep, "rollback_ref").trim().isEmpty())
                 ? str(editingDep, "rollback_ref").trim()
                 : (!projRollbackRef.isEmpty() ? projRollbackRef : "HEAD~1"));
 
         SubscriptionBag planBag = SubscriptionBag.forCurrentPage();
-        BehaviorSubject<String> relId$ = BehaviorSubject.behavior(initId);
-        BehaviorSubject<String> relVersion$ = BehaviorSubject.behavior(initVer);
-        BehaviorSubject<String> relTitle$ = BehaviorSubject.behavior(initTitle);
-        BehaviorSubject<String> relSha$ = BehaviorSubject.behavior(initSha);
-        BehaviorSubject<String> relDate$ = BehaviorSubject.behavior(initDate);
-        BehaviorSubject<String> relRollback$ = BehaviorSubject.behavior(initRb);
+        host.draftRelId$.next(initId);
+        host.draftRelVersion$.next(initVer);
+        host.draftRelTitle$.next(initTitle);
+        host.draftRelSha$.next(initSha);
+        host.draftRelDate$.next(initDate);
+        host.draftRelRollback$.next(initRb);
 
         HTMLElement idInput = relTextField(grid, "new-rel-id", Labels.t("releases.s058", "릴리즈 ID"), initId.isEmpty() ? "REL-2026.12.15" : initId, Icons.ROCKET_SOLID);
         if (isEditing) idInput.setAttribute("disabled", "disabled");
-        planBag.add(RxBindings.bindTextField(idInput, relId$));
-        planBag.add(relId$.skip(1).subscribe(v -> host.draftRelId = v == null ? "" : v.trim()));
+        planBag.add(RxBindings.bindTextField(idInput, host.draftRelId$));
 
         HTMLElement verWrap = add(grid, "div", "");
         verWrap.className = "rel-version-group";
         HTMLElement verInput = relTextField(verWrap, "new-rel-version", Labels.t("releases.s059", "버전 (SemVer)"), initVer.isEmpty() ? "v0.1.0" : initVer, Icons.CODE_BRANCH);
-        planBag.add(RxBindings.bindTextField(verInput, relVersion$));
-        planBag.add(relVersion$.skip(1).subscribe(v -> host.draftRelVersion = v == null ? "" : v.trim()));
+        planBag.add(RxBindings.bindTextField(verInput, host.draftRelVersion$));
 
         HTMLElement bumpRow = add(verWrap, "div", "");
         bumpRow.className = "rel-bump-row";
         add(bumpRow, "span", Labels.t("releases.plan.quickBump", "빠른 올림")).className = "rel-bump-label";
-        action(bumpRow, "+Patch", () -> relVersion$.next(bumpSemVer(relVersion$.getValue(), 2)), false);
-        action(bumpRow, "+Minor", () -> relVersion$.next(bumpSemVer(relVersion$.getValue(), 1)), false);
-        action(bumpRow, "+Major", () -> relVersion$.next(bumpSemVer(relVersion$.getValue(), 0)), false);
+        action(bumpRow, "+Patch", () -> host.draftRelVersion$.next(bumpSemVer(host.draftRelVersion$.getValue(), 2)), false);
+        action(bumpRow, "+Minor", () -> host.draftRelVersion$.next(bumpSemVer(host.draftRelVersion$.getValue(), 1)), false);
+        action(bumpRow, "+Major", () -> host.draftRelVersion$.next(bumpSemVer(host.draftRelVersion$.getValue(), 0)), false);
 
         HTMLElement titleInput = relTextField(grid, "new-rel-title", Labels.t("releases.s060", "릴리즈 제목"),
                 Labels.t("releases.plan.titlePlaceholder", "정기 기능 출시 트레인"), Icons.COMPASS_DRAFTING);
         titleInput.classList.add("form-span-full");
-        planBag.add(RxBindings.bindTextField(titleInput, relTitle$));
-        planBag.add(relTitle$.skip(1).subscribe(v -> host.draftRelTitle = v == null ? "" : v.trim()));
+        planBag.add(RxBindings.bindTextField(titleInput, host.draftRelTitle$));
 
         HTMLElement shaWrap = add(grid, "div", "");
         shaWrap.className = "rel-sha-group form-span-full";
         HTMLElement shaInput = relTextField(shaWrap, "new-rel-sha", Labels.t("releases.s062", "배포 후보 커밋 SHA (자동: HEAD)"), initSha.isEmpty() ? "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678" : initSha, Icons.SHIELD_CHECK);
-        planBag.add(RxBindings.bindTextField(shaInput, relSha$));
-        planBag.add(relSha$.skip(1).subscribe(v -> host.draftRelSha = v == null ? "" : v.trim()));
+        planBag.add(RxBindings.bindTextField(shaInput, host.draftRelSha$));
         if (repoDef != null) {
             List<JSONObject> commits = host.objects(repoDef, "commits");
             if (!commits.isEmpty()) {
@@ -678,7 +681,7 @@ final class ReleasePlanForm {
                     String subj = str(cm, "subject");
                     if (subj.length() > 28) subj = subj.substring(0, 28) + "...";
                     String label = (i == 0 ? (targetDefaults == null ? "HEAD " : str(targetDefaults,"branch") + " ") : "") + shortSha + " " + subj;
-                    action(commitRow, label, () -> relSha$.next(fullSha), i == 0);
+                    action(commitRow, label, () -> host.draftRelSha$.next(fullSha), i == 0);
                 }
             }
         }
@@ -715,8 +718,7 @@ final class ReleasePlanForm {
         advGrid.className = "form-grid";
 
         HTMLElement dateInput = relTextField(advGrid, "new-rel-date", Labels.t("releases.s061", "출시 목표일 (YYYY-MM-DD)"), initDate.isEmpty() ? "2026-12-15" : initDate, Icons.CLOCK);
-        planBag.add(RxBindings.bindTextField(dateInput, relDate$));
-        planBag.add(relDate$.skip(1).subscribe(v -> host.draftRelDate = v == null ? "" : v.trim()));
+        planBag.add(RxBindings.bindTextField(dateInput, host.draftRelDate$));
         HTMLElement ciInput = relTextField(advGrid, "new-rel-connector", Labels.t("releases.s063", "CI 커넥터 이름 (선택)"), initCI.isEmpty() ? "github" : initCI, Icons.EXTERNAL_LINK);
         if (!initCI.isEmpty()) setFieldValue(ciInput, initCI);
         HTMLElement wfInput = relTextField(advGrid, "new-rel-workflows", Labels.t("releases.s064", "필수 CI 워크플로 (쉼표 구분)"), initWf.isEmpty() ? "ci.yml" : initWf, Icons.GEARS);
@@ -726,8 +728,7 @@ final class ReleasePlanForm {
                 : null;
         if (appInput != null && !initApp.isEmpty()) setFieldValue(appInput, initApp);
         HTMLElement rbInput = relTextField(advGrid, "new-rel-rollback", Labels.t("releases.s066", "롤백 기준 태그/커밋"), "HEAD~1", Icons.ROTATE_LEFT);
-        planBag.add(RxBindings.bindTextField(rbInput, relRollback$));
-        planBag.add(relRollback$.skip(1).subscribe(v -> host.draftRelRollback = v == null ? "" : v.trim()));
+        planBag.add(RxBindings.bindTextField(rbInput, host.draftRelRollback$));
         HTMLElement casesInput = relTextField(advGrid, "new-rel-cases", Labels.t("releases.s067", "포함 케이스 ID (쉼표 구분)"), initialCasesCsv.isEmpty() ? "CASE-18" : initialCasesCsv, Icons.FOLDER_OPEN);
         if (!initialCasesCsv.isEmpty()) setFieldValue(casesInput, initialCasesCsv);
         HTMLElement issuesInput = relTextField(advGrid, "new-rel-issues", Labels.t("releases.s068", "포함 이슈 ID (쉼표 구분)"), initialIssuesCsv, Icons.FILE_LINES);

@@ -793,7 +793,6 @@
 
   const dockRecoveryReq$ = rx ? new rx.Subject() : null;
   const dockRecoveryCancel$ = rx ? new rx.Subject() : null;
-  let dockRecoveryTimer = 0;
   if (rx && dockRecoveryReq$ && dockRecoveryCancel$) {
     dockRecoveryReq$
       .pipe(rx.exhaustMap(({expectedEpoch, delayMs}) =>
@@ -814,17 +813,7 @@
     return false;
   }
   function scheduleDockRecoverySync(expectedEpoch, delayMs = 2000) {
-    if (!zone) return;
-    if (rx && dockRecoveryReq$) {
-      dockRecoveryReq$.next({expectedEpoch, delayMs});
-      return;
-    }
-    if (dockRecoveryTimer) return;
-    dockRecoveryTimer = setTimeout(() => {
-      dockRecoveryTimer = 0;
-      if (expectedEpoch !== epoch || !zone || !hasReconnectingDockMessages()) return;
-      refreshDockSeats({incremental: true});
-    }, delayMs);
+    if (zone && dockRecoveryReq$) dockRecoveryReq$.next({expectedEpoch, delayMs});
   }
   function reconcileReconnectingDockMessages(activeRuns) {
     const activeRunIds = new Set((activeRuns || []).map(r => r && r.run_id).filter(Boolean));

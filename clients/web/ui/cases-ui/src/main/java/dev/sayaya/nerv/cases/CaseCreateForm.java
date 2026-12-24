@@ -196,48 +196,10 @@ final class CaseCreateForm {
         SubscriptionBag createBag = SubscriptionBag.forCurrentPage();
         BehaviorSubject<String> targetRelease$ = BehaviorSubject.behavior(firstActiveReleaseId);
         BehaviorSubject<Boolean> autoMerge$ = BehaviorSubject.behavior(!firstActiveReleaseId.isEmpty());
-        createBag.add(RxBindings.bindSelect(targetReleaseSelect, targetRelease$));
-        createBag.add(RxBindings.bindSwitch(autoMergeSwitch, autoMerge$));
-        Runnable syncCreateAutoMergeGuard = () -> {
-            String relVal = targetRelease$.getValue() == null ? "" : targetRelease$.getValue().trim();
-            boolean hasRel = !relVal.isEmpty();
-            if (!hasRel) {
-                if (Boolean.TRUE.equals(autoMerge$.getValue())) {
-                    autoMerge$.next(false);
-                }
-                setSwitchSelected(autoMergeSwitch, false);
-                autoMergeSwitch.setAttribute("disabled", "");
-                Js.asPropertyMap(autoMergeSwitch).set("disabled", true);
-                autoMergeWrap.classList.add("is-disabled");
-                autoMergeWrap.classList.remove("is-active");
-                String reqHint = Labels.t("cases.autoMergeRequiresReleaseHint", "대상 릴리즈를 선택하면 활성화됩니다 (미지정 시 main 직접 자동 머지 방지).");
-                autoMergeHint.textContent = reqHint;
-                autoMergeHint.removeAttribute("hidden");
-                autoMergeWrap.setAttribute("title", reqHint);
-            } else {
-                autoMergeSwitch.removeAttribute("disabled");
-                Js.asPropertyMap(autoMergeSwitch).set("disabled", false);
-                autoMergeWrap.classList.remove("is-disabled");
-                autoMergeWrap.removeAttribute("title");
-                if (Boolean.TRUE.equals(autoMerge$.getValue())) autoMergeWrap.classList.add("is-active");
-                else autoMergeWrap.classList.remove("is-active");
-                autoMergeHint.textContent = "";
-                autoMergeHint.setAttribute("hidden", "");
-            }
-        };
-        setSwitchSelected(autoMergeSwitch, !firstActiveReleaseId.isEmpty());
-        final String[] prevCreateRel = new String[]{firstActiveReleaseId};
-        createBag.add(targetRelease$.skip(1).subscribe(rawRel -> {
-            String nextRel = rawRel == null ? "" : rawRel.trim();
-            if (prevCreateRel[0].isEmpty() && !nextRel.isEmpty()) {
-                setSwitchSelected(autoMergeSwitch, true);
-                autoMerge$.next(true);
-            }
-            prevCreateRel[0] = nextRel;
-            syncCreateAutoMergeGuard.run();
-        }));
-        createBag.add(autoMerge$.skip(1).subscribe(ignore -> syncCreateAutoMergeGuard.run()));
-        syncCreateAutoMergeGuard.run();
+        createBag.add(RxBindings.bindReleaseAutoMergeGuard(
+                targetReleaseSelect, autoMergeSwitch, autoMergeWrap, autoMergeHint,
+                Labels.t("cases.autoMergeRequiresReleaseHint", "대상 릴리즈를 선택하면 활성화됩니다 (미지정 시 main 직접 자동 머지 방지)."),
+                targetRelease$, autoMerge$, null));
 
         HTMLElement goalInput = textField(grid, Labels.t("cases.s193", "목표 요약 (필수)"),
                 Labels.t("cases.s074", "예: 결제 웹훅 지연 원인 조사 및 수정"), Icons.COMPASS_DRAFTING);

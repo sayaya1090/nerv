@@ -52,7 +52,7 @@ test("refresh defers both livePulse and silent refreshes when guide-filled form 
   const protSrc = extractFunction("isGuideFormProtected");
   const refStart = src.indexOf("  async function refresh(opts = {}) {");
   assert(refStart > 0, "async function refresh not found");
-  const refEnd = src.indexOf("  let dockLiveRefreshTimer", refStart);
+  const refEnd = src.indexOf("  if (rx && dockLiveRefreshRequests$)", refStart);
   assert(refEnd > refStart, "refresh end not found");
   const refSrc = src.slice(refStart, refEnd);
 
@@ -82,6 +82,7 @@ test("refresh defers both livePulse and silent refreshes when guide-filled form 
     let lastMenuId = "releases";
     const clearTimeout = () => {};
     const setTimeout = () => 1;
+    const cancelQueuedRefresh = () => {};
     const normalizeGuideNavPath = p => String(p || "").replace(/\\/+$/, "") || "/";
     const appPath = () => state.currentPath;
     const hasActiveFormInteractionInView = () => isGuideFormProtected();

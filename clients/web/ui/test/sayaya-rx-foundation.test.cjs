@@ -82,19 +82,16 @@ test('CASE-NERV-595: inbox-ui and cases-ui use BehaviorSubject, RxBindings, Subs
   const cardSrc = readText('inbox-ui/src/main/java/dev/sayaya/nerv/inbox/InboxDecisionCard.java');
   assert.match(cardSrc, /BehaviorSubject<String> release\$/);
   assert.match(cardSrc, /BehaviorSubject<Boolean> autoMerge\$/);
-  assert.match(cardSrc, /RxBindings\.bindSelect\(relSel, release\$\)/);
-  assert.match(cardSrc, /RxBindings\.bindSwitch\(autoMergeSwitch, autoMerge\$\)/);
+  assert.match(cardSrc, /RxBindings\.bindReleaseAutoMergeGuard\(/);
   assert.match(cardSrc, /release\$\.combineLatestWith\(/);
 
   const createSrc = readText('cases-ui/src/main/java/dev/sayaya/nerv/cases/CaseCreateForm.java');
   assert.match(createSrc, /BehaviorSubject<String> targetRelease\$/);
-  assert.match(createSrc, /RxBindings\.bindSelect\(targetReleaseSelect, targetRelease\$\)/);
-  assert.match(createSrc, /RxBindings\.bindSwitch\(autoMergeSwitch, autoMerge\$\)/);
+  assert.match(createSrc, /RxBindings\.bindReleaseAutoMergeGuard\(/);
 
   const detailSrc = readText('cases-ui/src/main/java/dev/sayaya/nerv/cases/CaseDetailPanel.java');
   assert.match(detailSrc, /BehaviorSubject<String> detailRelease\$/);
-  assert.match(detailSrc, /RxBindings\.bindSelect\(relSelect, detailRelease\$\)/);
-  assert.match(detailSrc, /RxBindings\.bindSwitch\(amSwitch, detailAutoMerge\$\)/);
+  assert.match(detailSrc, /RxBindings\.bindReleaseAutoMergeGuard\(/);
 
   const filterSrc = readText('cases-ui/src/main/java/dev/sayaya/nerv/cases/IssueFilters.java');
   assert.match(filterSrc, /RxBindings\.searchInput\(searchField, 140\)/);
@@ -124,9 +121,9 @@ test('CASE-NERV-596: releases-ui uses BehaviorSubject, RxBindings, and Subscript
 
   const planFormSrc = readText('releases-ui/src/main/java/dev/sayaya/nerv/releases/ReleasePlanForm.java');
   assert.match(planFormSrc, /SubscriptionBag\.forCurrentPage\(\)/);
-  assert.match(planFormSrc, /RxBindings\.bindTextField\(idInput, relId\$\)/);
-  assert.match(planFormSrc, /RxBindings\.bindTextField\(verInput, relVersion\$\)/);
-  assert.match(planFormSrc, /RxBindings\.bindTextField\(shaInput, relSha\$\)/);
+  assert.match(planFormSrc, /RxBindings\.bindTextField\(idInput, host\.draftRelId\$\)/);
+  assert.match(planFormSrc, /RxBindings\.bindTextField\(verInput, host\.draftRelVersion\$\)/);
+  assert.match(planFormSrc, /RxBindings\.bindTextField\(shaInput, host\.draftRelSha\$\)/);
 
   const projectsSrc = readText('releases-ui/src/main/java/dev/sayaya/nerv/releases/ReleaseProjects.java');
   assert.match(projectsSrc, /BehaviorSubject<String> rowMode\$/);

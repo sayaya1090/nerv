@@ -29,7 +29,7 @@
   let workspaceID = "", workspaceRole = "";
   let externalLogin = false, canOperate = false, canSwitchZone = false;
   let lastMenuId = "", lastMenuIdx = -1, lastDetail = "", lastMainPath = "", syncPulseTimer, progressTimer;
-  let connection, refreshTimer, pending, submitting = false, evidenceInvalidated, navInFlight = false;
+  let connection, pending, submitting = false, evidenceInvalidated, navInFlight = false;
 
   // Font Awesome Pro+ 7.3.1 Sharp Regular (unselected) & Sharp Solid (selected) M3 destination pairs:
   // [viewBox, regularPath, solidPath] so active nav items communicate state via indicator + filled icon + bold label.

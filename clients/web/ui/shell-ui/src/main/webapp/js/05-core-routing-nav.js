@@ -1,4 +1,3 @@
-  let confirmProgressTimer = 0;
   let confirmProgressSub = null;
   let activeConfirmProgress = null;
   function renderConfirmProgressLabel() {
@@ -54,10 +53,6 @@
       confirmProgressSub.unsubscribe();
       confirmProgressSub = null;
     }
-    if (confirmProgressTimer) {
-      clearInterval(confirmProgressTimer);
-      confirmProgressTimer = 0;
-    }
     activeConfirmProgress = null;
     const bar = $("confirm-progress");
     if (bar) {
@@ -104,8 +99,6 @@
     renderConfirmProgressLabel();
     if (rx) {
       confirmProgressSub = rx.interval(1000).subscribe(() => renderConfirmProgressLabel());
-    } else {
-      confirmProgressTimer = setInterval(renderConfirmProgressLabel, 1000);
     }
   }
   function closeConfirm() {
@@ -197,8 +190,7 @@
     $("refresh").disabled = false;
     connection?.abort();
     resetLive();
-    if (typeof cancelQueuedRefresh === "function") cancelQueuedRefresh();
-    else { clearTimeout(refreshTimer); refreshTimer = undefined; }
+    cancelQueuedRefresh();
     clearPage();
     pending = null;
     closeConfirm();
@@ -1425,8 +1417,7 @@
   }
   async function refresh(opts = {}) {
     if (!zone) return;
-    if (typeof cancelQueuedRefresh === "function") cancelQueuedRefresh();
-    else { clearTimeout(refreshTimer); refreshTimer = undefined; }
+    cancelQueuedRefresh();
     if (!opts.livePulse && !opts.silent) dockFilledPath = "";
     if ((opts.livePulse && ((submitting || managerActionQueue.length > 0) || isGuideFormProtected() || (!panels.size && hasActiveFormInteractionInView()))) ||
         (opts.silent && isGuideFormProtected())) {
@@ -1450,7 +1441,6 @@
       }
     } catch (err) { if (current===epoch) fail(err); }
   }
-  let dockLiveRefreshTimer = 0;
   if (rx && dockLiveRefreshRequests$) {
     dockLiveRefreshRequests$
       .pipe(rx.switchMap(delayMs => rx.timer(delayMs).pipe(rx.takeUntil(dockLiveRefreshCancel$))))
@@ -1463,36 +1453,15 @@
   }
   function cancelDockLiveRefresh() {
     dockLiveRefreshCancel$?.next();
-    if (dockLiveRefreshTimer) {
-      clearTimeout(dockLiveRefreshTimer);
-      dockLiveRefreshTimer = 0;
-    }
   }
   function cancelQueuedRefresh() {
     refreshCancel$?.next();
-    if (refreshTimer) {
-      clearTimeout(refreshTimer);
-      refreshTimer = undefined;
-    }
   }
   function queueDockLiveRefresh(delayMs = 350) {
-    if (!zone) return;
-    if (rx && dockLiveRefreshRequests$) {
-      dockLiveRefreshRequests$.next(delayMs);
-      return;
-    }
-    if (dockLiveRefreshTimer) return;
-    dockLiveRefreshTimer = setTimeout(() => {
-      dockLiveRefreshTimer = 0;
-      refreshDockSeats({incremental: true});
-    }, delayMs);
+    if (zone && dockLiveRefreshRequests$) dockLiveRefreshRequests$.next(delayMs);
   }
   function queueRefresh(delayMs = 200) {
-    if (rx && refreshRequests$) {
-      refreshRequests$.next(delayMs);
-      return;
-    }
-    if (!refreshTimer) refreshTimer=setTimeout(() => {refreshTimer=undefined;refresh({silent:true,livePulse:true});},delayMs);
+    if (refreshRequests$) refreshRequests$.next(delayMs);
   }
   function streamState(connected) {
     const el = $("stream");

@@ -523,39 +523,13 @@ final class InboxDecisionCard {
             propBag.add(RxBindings.bindSelect(seatSel, seat$));
             propBag.add(RxBindings.bindTextField(minIn, minutes$));
             propBag.add(RxBindings.bindSelect(projSel, project$));
-            propBag.add(RxBindings.bindSelect(relSel, release$));
-            propBag.add(RxBindings.bindSwitch(autoMergeSwitch, autoMerge$));
-
-            setSwitchSelected(autoMergeSwitch, !curRelease.isEmpty() && curAutoMerge);
-            Runnable syncInboxAutoMergeGuard = () -> {
-                String relVal = release$.getValue() == null ? "" : release$.getValue().trim();
-                boolean hasRel = !relVal.isEmpty();
-                if (!hasRel) {
-                    if (Boolean.TRUE.equals(autoMerge$.getValue())) {
-                        autoMerge$.next(false);
-                    }
-                    setSwitchSelected(autoMergeSwitch, false);
-                    autoMergeSwitch.setAttribute("disabled", "");
-                    jsinterop.base.Js.asPropertyMap(autoMergeSwitch).set("disabled", true);
-                    autoMergeWrap.classList.add("is-disabled");
-                    autoMergeWrap.classList.remove("is-active");
-                    String reqHint = Labels.t("inbox.caseProp.autoMergeRequiresReleaseHint", "대상 릴리즈를 선택하면 활성화됩니다 (미지정 시 main 직접 자동 머지 방지).");
-                    autoMergeHint.textContent = reqHint;
-                    autoMergeHint.removeAttribute("hidden");
-                    autoMergeWrap.setAttribute("title", reqHint);
-                    host.draftProposalAutoMerge.put(cardKey, false);
-                } else {
-                    autoMergeSwitch.removeAttribute("disabled");
-                    jsinterop.base.Js.asPropertyMap(autoMergeSwitch).set("disabled", false);
-                    autoMergeWrap.classList.remove("is-disabled");
-                    autoMergeWrap.removeAttribute("title");
-                    boolean isOn = Boolean.TRUE.equals(autoMerge$.getValue());
-                    if (isOn) autoMergeWrap.classList.add("is-active");
-                    else autoMergeWrap.classList.remove("is-active");
-                    autoMergeHint.textContent = "";
-                    autoMergeHint.setAttribute("hidden", "");
-                }
-            };
+            propBag.add(RxBindings.bindReleaseAutoMergeGuard(
+                    relSel, autoMergeSwitch, autoMergeWrap, autoMergeHint,
+                    Labels.t("inbox.caseProp.autoMergeRequiresReleaseHint", "대상 릴리즈를 선택하면 활성화됩니다 (미지정 시 main 직접 자동 머지 방지)."),
+                    release$, autoMerge$, () -> {
+                        String r = release$.getValue() == null ? "" : release$.getValue().trim();
+                        host.draftProposalAutoMerge.put(cardKey, !r.isEmpty() && Boolean.TRUE.equals(autoMerge$.getValue()));
+                    }));
 
             HTMLElement editActions = add(form, "div", "");
             editActions.className = "case-proposal-edit-actions";
@@ -635,27 +609,9 @@ final class InboxDecisionCard {
             propBag.add(minutes$.skip(1).subscribe(v -> host.draftProposalMinutes.put(cardKey, v == null ? "" : v)));
             propBag.add(project$.skip(1).subscribe(v -> host.draftProposalProjects.put(cardKey, v == null ? "" : v)));
 
-            final String[] prevInboxRel = new String[]{curRelease.trim()};
-            propBag.add(release$.skip(1).subscribe(rawRel -> {
-                String nextRel = rawRel == null ? "" : rawRel.trim();
-                host.draftProposalReleases.put(cardKey, nextRel);
-                if (prevInboxRel[0].isEmpty() && !nextRel.isEmpty()) {
-                    setSwitchSelected(autoMergeSwitch, true);
-                    host.draftProposalAutoMerge.put(cardKey, true);
-                    autoMerge$.next(true);
-                }
-                prevInboxRel[0] = nextRel;
-                syncInboxAutoMergeGuard.run();
-            }));
-            propBag.add(autoMerge$.skip(1).subscribe(rawOn -> {
-                String r = release$.getValue() == null ? "" : release$.getValue().trim();
-                boolean on = !r.isEmpty() && Boolean.TRUE.equals(rawOn);
-                host.draftProposalAutoMerge.put(cardKey, on);
-                syncInboxAutoMergeGuard.run();
-            }));
+            propBag.add(release$.skip(1).subscribe(rawRel -> host.draftProposalReleases.put(cardKey, rawRel == null ? "" : rawRel.trim())));
             propBag.add(release$.combineLatestWith(autoMerge$, seat$, project$, minutes$, goal$, details$)
                     .subscribe(ignore -> syncEditedBadge.run()));
-            syncInboxAutoMergeGuard.run();
 
             resetBtn.addEventListener("click", evt -> {
                 host.draftProposalGoals.remove(cardKey);
@@ -665,7 +621,6 @@ final class InboxDecisionCard {
                 host.draftProposalReleases.remove(cardKey);
                 host.draftProposalAutoMerge.remove(cardKey);
                 host.draftProposalProjects.remove(cardKey);
-                prevInboxRel[0] = propDefaultRelease[0];
                 goal$.next(propOrigGoal[0]);
                 details$.next(propOrigDetails[0]);
                 seat$.next(propOrigSeat[0]);
@@ -680,7 +635,6 @@ final class InboxDecisionCard {
                 host.draftProposalReleases.remove(cardKey);
                 host.draftProposalAutoMerge.remove(cardKey);
                 host.draftProposalProjects.remove(cardKey);
-                syncInboxAutoMergeGuard.run();
             });
             editDetails.addEventListener("toggle", evt -> {
                 if (editDetails.open) host.expandedProposalEdits.add(cardKey);

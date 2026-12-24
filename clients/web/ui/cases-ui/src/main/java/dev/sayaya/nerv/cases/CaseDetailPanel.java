@@ -535,43 +535,10 @@ final class CaseDetailPanel {
             SubscriptionBag detailRelBag = SubscriptionBag.forCurrentPage();
             BehaviorSubject<String> detailRelease$ = BehaviorSubject.behavior(targetRelId);
             BehaviorSubject<Boolean> detailAutoMerge$ = BehaviorSubject.behavior(!targetRelId.isEmpty() && autoMergeOnVerify);
-            detailRelBag.add(RxBindings.bindSelect(relSelect, detailRelease$));
-            detailRelBag.add(RxBindings.bindSwitch(amSwitch, detailAutoMerge$));
-            CaseCreateForm.setSwitchSelected(amSwitch, !targetRelId.isEmpty() && autoMergeOnVerify);
-            Runnable syncDetailAutoMergeGuard = () -> {
-                String relVal = detailRelease$.getValue() == null ? "" : detailRelease$.getValue().trim();
-                boolean hasRel = !relVal.isEmpty();
-                if (!hasRel) {
-                    if (Boolean.TRUE.equals(detailAutoMerge$.getValue())) {
-                        detailAutoMerge$.next(false);
-                    }
-                    CaseCreateForm.setSwitchSelected(amSwitch, false);
-                    amSwitch.setAttribute("disabled", "");
-                    jsinterop.base.Js.asPropertyMap(amSwitch).set("disabled", true);
-                    amWrap.classList.add("is-disabled");
-                    amWrap.classList.remove("is-active");
-                    amWrap.setAttribute("title", Labels.t("cases.autoMergeRequiresReleaseHint", "대상 릴리즈를 선택하면 활성화됩니다 (미지정 시 main 직접 자동 머지 방지)."));
-                } else {
-                    amSwitch.removeAttribute("disabled");
-                    jsinterop.base.Js.asPropertyMap(amSwitch).set("disabled", false);
-                    amWrap.classList.remove("is-disabled");
-                    amWrap.removeAttribute("title");
-                    if (Boolean.TRUE.equals(detailAutoMerge$.getValue())) amWrap.classList.add("is-active");
-                    else amWrap.classList.remove("is-active");
-                }
-            };
-            final String[] prevDetailRel = new String[]{targetRelId};
-            detailRelBag.add(detailRelease$.skip(1).subscribe(rawRel -> {
-                String nextRel = rawRel == null ? "" : rawRel.trim();
-                if (prevDetailRel[0].isEmpty() && !nextRel.isEmpty()) {
-                    CaseCreateForm.setSwitchSelected(amSwitch, true);
-                    detailAutoMerge$.next(true);
-                }
-                prevDetailRel[0] = nextRel;
-                syncDetailAutoMergeGuard.run();
-            }));
-            detailRelBag.add(detailAutoMerge$.skip(1).subscribe(ignore -> syncDetailAutoMergeGuard.run()));
-            syncDetailAutoMergeGuard.run();
+            detailRelBag.add(RxBindings.bindReleaseAutoMergeGuard(
+                    relSelect, amSwitch, amWrap, null,
+                    Labels.t("cases.autoMergeRequiresReleaseHint", "대상 릴리즈를 선택하면 활성화됩니다 (미지정 시 main 직접 자동 머지 방지)."),
+                    detailRelease$, detailAutoMerge$, null));
             final String targetCaseIdForRel = str(row, "case_id");
             HTMLElement saveRelBtn = actionWithIcon(roRow, Labels.t("cases.releaseOptionsSave", "옵션 저장"), () -> {
                 String chosenRel = fieldValue(relSelect).trim();
