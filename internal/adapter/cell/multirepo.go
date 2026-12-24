@@ -323,6 +323,14 @@ func (m *MultiRepoProvider) FetchRemoteBranch(ctx context.Context, repoID, branc
 	return p.FetchRemoteBranch(ctx, repoID, branch, token)
 }
 
+func (m *MultiRepoProvider) EnsureRemoteReleaseBranch(ctx context.Context, repoID, releaseBranch, baseBranch, token string) (string, error) {
+	p, _, err := m.ForRepo(repoID)
+	if err != nil {
+		return "", err
+	}
+	return p.EnsureRemoteReleaseBranch(ctx, repoID, releaseBranch, baseBranch, token)
+}
+
 func (m *MultiRepoProvider) AttemptPRBaseMerge(ctx context.Context, repoID, caseID, headBranch, baseBranch, token string) (port.PRConflictMergeResult, error) {
 	p, _, err := m.ForRepo(repoID)
 	if err != nil {

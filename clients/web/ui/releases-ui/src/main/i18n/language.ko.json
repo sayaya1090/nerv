@@ -439,6 +439,9 @@
   "releases.target": "릴리즈 저장소",
   "releases.testID": "테스트 ID",
   "releases.unarchive": "아카이브 해제",
+  "releases.copyReleaseBranchTip": "전용 릴리즈 브랜치 복사: ",
+  "releases.directBranch": "{0} 직접",
+  "releases.plan.releaseBranch": "릴리즈 전용 브랜치 (비우면 main 직접)",
   "releases.workProjects": "프로젝트",
   "releases.workflowInputs": "CI 파라미터"
 }

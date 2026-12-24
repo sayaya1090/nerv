@@ -191,9 +191,9 @@ final class ReleaseDetailCard {
         JSONObject dep = obj(r, "deployment");
         String targetRepo = str(r, "target_repo_id");
         String candSha = dep == null ? "" : str(dep, "candidate_sha").trim();
-        String candBranch = dep == null ? "" : str(dep, "branch").trim();
-        if (candBranch.isEmpty()) candBranch = str(r, "target_branch").trim();
-        if (candBranch.isEmpty()) candBranch = str(r, "version").trim();
+        String relBranch = str(r, "release_branch").trim();
+        String baseBranch = str(r, "base_branch").trim();
+        String effectiveBase = baseBranch.isEmpty() ? "main" : baseBranch;
         int msPassed = (int) num(ready, "milestones_passed");
         int msTotal = (int) num(ready, "milestones_total");
         String relDate = str(r, "release_date");
@@ -206,15 +206,20 @@ final class ReleaseDetailCard {
             add(repoChip, "span", Labels.t("releases.target", "저장소")).className = "rel-metric-k";
             add(repoChip, "strong", targetRepo).className = "rel-metric-v";
         }
-        if (!candBranch.isEmpty()) {
+        if (!relBranch.isEmpty()) {
             appendCopyChip(
                     summaryStrip,
                     "rel-branch-copy",
                     Labels.t("releases.proj.branchShort", "브랜치"),
-                    candBranch,
-                    candBranch,
-                    Labels.t("releases.copyBranchTip", "대상 브랜치/태그 복사: ") + candBranch
+                    relBranch,
+                    relBranch,
+                    Labels.t("releases.copyReleaseBranchTip", "전용 릴리즈 브랜치 복사: ") + relBranch + " (→ " + effectiveBase + ")"
             );
+        } else {
+            HTMLElement directChip = add(summaryStrip, "span", "");
+            directChip.className = "rel-metric-chip rel-branch-direct";
+            add(directChip, "span", Labels.t("releases.proj.branchShort", "브랜치")).className = "rel-metric-k";
+            add(directChip, "strong", Labels.t("releases.directBranch", "{0} 직접", effectiveBase)).className = "rel-metric-v";
         }
         if (!candSha.isEmpty()) {
             String shortSha = candSha.length() > 8 ? candSha.substring(0, 8) : candSha;

@@ -1114,6 +1114,7 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 		if rels, rErr := s.ListReleases(ctx, zone.Secure); rErr == nil {
 			if rel, ok := rels[strings.TrimSpace(c.TargetReleaseID)]; ok {
 				if rb := rel.EffectiveReleaseBranch(); rb != "" {
+					_ = s.ensureRemoteReleaseBranch(ctx, c.WorkspaceID, seat.RepoID, rb, rel.EffectiveBaseBranch())
 					targetBranch = rb
 				}
 			}

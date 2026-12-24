@@ -489,6 +489,13 @@ type RemoteBranchSyncer interface {
 	PrepareConflictWorkCell(ctx context.Context, repoID, caseID, taskID, headBranch, baseBranch, token string) (Cell, []string, error)
 }
 
+// ReleaseBranchEnsurer is optionally implemented by Git-backed CellProviders to ensure
+// a dedicated release branch (e.g. "release/v0.10.80") exists on origin, creating it from
+// baseBranch if absent, without modifying local checked-out branches.
+type ReleaseBranchEnsurer interface {
+	EnsureRemoteReleaseBranch(ctx context.Context, repoID, releaseBranch, baseBranch, token string) (string, error)
+}
+
 // ReleaseWorkflowDispatcher starts a configured workflow for a candidate at a named ref.
 type ReleaseWorkflowDispatcher interface {
 	DispatchReleaseWorkflow(ctx context.Context, workflow, ref, sha string, inputs map[string]string) error

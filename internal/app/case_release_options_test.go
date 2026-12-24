@@ -547,3 +547,82 @@ func TestCaseReleaseOptions_ReleaseFailureTriageSetsDefaults(t *testing.T) {
 		t.Fatalf("expected fix case %s auto-included in REL-FAIL-TRIAGE, got %v", fixCase.ID, rels["REL-FAIL-TRIAGE"].IncludedCases)
 	}
 }
+
+func TestPlanRelease_DefaultReleaseBranchAutoAndDirectOverride(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(st, nil)
+
+	// 1. Omitted ReleaseBranch defaults to release/v{version} and BaseBranch defaults to main.
+	if _, err := svc.PlanRelease(ctx, delivery.Release{
+		ReleaseID: "REL-DEFAULT-BR",
+		Version:   "v0.10.80",
+		Title:     "Default dedicated release branch",
+		Zone:      zone.Secure,
+		TestSchedule: []delivery.TestMilestone{
+			{MilestoneID: "ci", Title: "CI", Status: delivery.MilestonePending},
+		},
+		Deployment: delivery.DeploymentPlan{
+			Environment: delivery.EnvProduction,
+			Strategy:    delivery.StrategyRolling,
+			RollbackRef: "HEAD~1",
+		},
+	}); err != nil {
+		t.Fatalf("PlanRelease default branch: %v", err)
+	}
+
+	// 2. Explicit "none" / "direct" disables dedicated release branch (direct main mode).
+	if _, err := svc.PlanRelease(ctx, delivery.Release{
+		ReleaseID:     "REL-DIRECT-BR",
+		Version:       "v0.10.81",
+		Title:         "Direct main release",
+		Zone:          zone.Secure,
+		ReleaseBranch: "none",
+		TestSchedule: []delivery.TestMilestone{
+			{MilestoneID: "ci", Title: "CI", Status: delivery.MilestonePending},
+		},
+		Deployment: delivery.DeploymentPlan{
+			Environment: delivery.EnvProduction,
+			Strategy:    delivery.StrategyRolling,
+			RollbackRef: "HEAD~1",
+		},
+	}); err != nil {
+		t.Fatalf("PlanRelease direct branch: %v", err)
+	}
+
+	rels, err := svc.ListReleases(ctx, zone.Secure)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := rels["REL-DEFAULT-BR"].EffectiveReleaseBranch(); got != "release/v0.10.80" {
+		t.Fatalf("expected default release_branch=release/v0.10.80, got %q", got)
+	}
+	if got := rels["REL-DEFAULT-BR"].BaseBranch; got != "main" {
+		t.Fatalf("expected default base_branch=main, got %q", got)
+	}
+	if got := rels["REL-DIRECT-BR"].EffectiveReleaseBranch(); got != "" {
+		t.Fatalf("expected direct release_branch=\"\", got %q", got)
+	}
+
+	// 3. UpdateReleasePlan supports updating release_branch and clearing it with "none".
+	customBr := "release/v0.10.80-hotfix"
+	updated, err := svc.UpdateReleasePlan(ctx, "REL-DEFAULT-BR", ReleasePlanPatch{ReleaseBranch: &customBr})
+	if err != nil {
+		t.Fatalf("UpdateReleasePlan custom branch: %v", err)
+	}
+	if updated.EffectiveReleaseBranch() != customBr {
+		t.Fatalf("expected updated release_branch=%q, got %q", customBr, updated.EffectiveReleaseBranch())
+	}
+	noneBr := "none"
+	cleared, err := svc.UpdateReleasePlan(ctx, "REL-DEFAULT-BR", ReleasePlanPatch{ReleaseBranch: &noneBr})
+	if err != nil {
+		t.Fatalf("UpdateReleasePlan none branch: %v", err)
+	}
+	if cleared.EffectiveReleaseBranch() != "" {
+		t.Fatalf("expected cleared release_branch=\"\", got %q", cleared.EffectiveReleaseBranch())
+	}
+}
