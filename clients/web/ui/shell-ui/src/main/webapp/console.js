@@ -8895,6 +8895,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         const user = thread.find(m => m.role === "user" && matches(m));
         if (user) {
           if (!user.inquiryId) user.inquiryId = inq.inquiry_id;
+          if (!user.createdAt && (inq.created_at || inq.asked_at)) {
+            user.createdAt = inq.created_at || inq.asked_at;
+          }
           if (user.liveRunId && inq.run_id && user.liveRunId === inq.run_id) user.liveRunId = "";
           if (inq.steering_status && user.steeringStatus !== inq.steering_status) {
             user.steeringStatus = inq.steering_status;
@@ -8904,7 +8907,14 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         const audience = dockPrivateSession && !inq.case_id ? (inq.session_id === dockPrivateSession ? t("dock.privateMode","개인 대화") : t("dock.shared","워크스페이스 대화")) : "";
         const question = inq.case_id ? {text:inq.question} : parseStoredDockQuestion(inq.question);
         if (!user && question.text) {
-          const msg = {role:"user", inquiryId:inq.inquiry_id, steeringStatus:inq.steering_status, text:question.text, contextLabel:[audience,question.contextLabel || inq.case_id].filter(Boolean).join(" · ")};
+          const msg = {
+            role:"user",
+            inquiryId:inq.inquiry_id,
+            steeringStatus:inq.steering_status,
+            text:question.text,
+            contextLabel:[audience,question.contextLabel || inq.case_id].filter(Boolean).join(" · "),
+            createdAt:inq.created_at || inq.asked_at || inq.updated_at || ""
+          };
           const response = thread.find(m => m.role === "assistant" && matches(m));
           if (response) thread.splice(thread.indexOf(response), 0, msg);
           else thread.push(msg);
@@ -8921,6 +8931,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         Object.assign(msg, {
           seatLabel:s.display_name || s.name || id, inquiryId:inq.inquiry_id, status:inq.status,
           text:inq.error || inq.answer, preview:inq.error || inq.answer, pending:false, liveRunId:"",
+          createdAt:inq.completed_at || inq.answered_at || inq.updated_at || inq.created_at || msg.createdAt || new Date().toISOString(),
           _reconnecting:false, _reconnectMisses:0,
           caseId:inq.case_id, outputId:inq.output_id, completedRunId:inq.run_id, thinking:inq.thinking || msg.thinking || "",
           toolCalls:inq.tool_calls || msg.toolCalls || [],
@@ -9133,7 +9144,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
                 requestId: run.request_id || "",
                 liveRunId: run.run_id,
                 text: parsed.text,
-                contextLabel: [audience, parsed.contextLabel || run.case_id].filter(Boolean).join(" · ")
+                contextLabel: [audience, parsed.contextLabel || run.case_id].filter(Boolean).join(" · "),
+                createdAt: run.started_at || run.created_at || ""
               };
               if (msg) {
                 thread.splice(thread.indexOf(msg), 0, userMsg);
@@ -12504,6 +12516,29 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     return row;
   }
 
+  function formatDockMessageTime(rawIso, now = new Date()) {
+    const raw = String(rawIso || "").trim();
+    if (!raw) return {label: "", title: "", iso: ""};
+    const d = new Date(raw);
+    if (Number.isNaN(d.getTime())) return {label: "", title: "", iso: ""};
+    const pad2 = n => String(n).padStart(2, "0");
+    const yyyy = d.getFullYear();
+    const mm = pad2(d.getMonth() + 1);
+    const dd = pad2(d.getDate());
+    const hh = pad2(d.getHours());
+    const min = pad2(d.getMinutes());
+    const ss = pad2(d.getSeconds());
+    const ref = now instanceof Date && !Number.isNaN(now.getTime()) ? now : new Date();
+    const sameDay = d.getFullYear() === ref.getFullYear()
+      && d.getMonth() === ref.getMonth()
+      && d.getDate() === ref.getDate();
+    return {
+      label: sameDay ? `${hh}:${min}` : `${mm}-${dd} ${hh}:${min}`,
+      title: `${yyyy}-${mm}-${dd} ${hh}:${min}:${ss}`,
+      iso: d.toISOString()
+    };
+  }
+
   function buildDockMessageNode(msg) {
     const item = document.createElement("div");
     item.className = `dock-msg ${msg.role}${msg.pending ? " pending" : ""}${msg.error ? " error" : ""}${(msg.status === "cancelled" || msg.status === "interrupted") ? " cancelled" : ""}`;
@@ -12827,8 +12862,26 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         }
       }
     }
-    msg._el = item;
-    return item;
+    const row = document.createElement("div");
+    row.className = `dock-msg-row ${msg.role}`;
+    const timeInfo = msg.pending ? {label: "", title: "", iso: ""} : formatDockMessageTime(msg.createdAt || msg.created_at || msg.ts);
+    let timeEl = null;
+    if (timeInfo.label) {
+      timeEl = document.createElement("time");
+      timeEl.className = "dock-msg-time";
+      timeEl.setAttribute("datetime", timeInfo.iso);
+      timeEl.title = timeInfo.title;
+      timeEl.textContent = timeInfo.label;
+    }
+    if (msg.role === "user") {
+      if (timeEl) row.append(timeEl);
+      row.append(item);
+    } else {
+      row.append(item);
+      if (timeEl) row.append(timeEl);
+    }
+    msg._el = row;
+    return row;
   }
 
   function appendDockMessage(seatId, msg, before) {
@@ -13129,7 +13182,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       if (!entry?.steer_id) throw new Error(t("dock.noReceipt", "추가 지시의 접수를 확인할 수 없습니다."));
       const thread = getDockMessages(run.seat_id);
       if (!thread.some(m => m.inquiryId === entry.steer_id)) {
-        const msg = {role:"user", inquiryId:entry.steer_id, steeringStatus:entry.delivery_status || "registered", text:entry.directive, contextLabel:run.case_id};
+        const msg = {role:"user", inquiryId:entry.steer_id, steeringStatus:entry.delivery_status || "registered", text:entry.directive, contextLabel:run.case_id, createdAt:entry.created_at || new Date().toISOString()};
         thread.push(msg);
         appendDockMessage(run.seat_id, msg);
       }
@@ -13441,7 +13494,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           setDockDrawerOpen(true);
           const thread = getDockMessages(bridge.seatId);
           const reqId = `setup_${Date.now()}`;
-          const userMsg = {role: "user", requestId: reqId, text: question, contextLabel: bridge.seatLabel};
+          const userMsg = {role: "user", requestId: reqId, text: question, contextLabel: bridge.seatLabel, createdAt: new Date().toISOString()};
           thread.push(userMsg);
           appendDockMessage(bridge.seatId, userMsg);
           const pendingMsg = {role: "assistant", requestId: reqId, seatLabel: bridge.seatLabel, text: t("setup.dock.thinking", "프로비저닝 초안을 분석하는 중…"), pending: true};
@@ -13451,11 +13504,13 @@ Return JSON with title and milestones, a nonempty array of objects with descript
             const reply = await bridge.send(question);
             pendingMsg.pending = false;
             pendingMsg.text = reply;
+            pendingMsg.createdAt = new Date().toISOString();
             replaceDockMessage(bridge.seatId, pendingMsg);
           } catch (err) {
             pendingMsg.pending = false;
             pendingMsg.error = true;
             pendingMsg.text = err?.message || String(err);
+            pendingMsg.createdAt = new Date().toISOString();
             replaceDockMessage(bridge.seatId, pendingMsg);
           }
           return;
@@ -13511,7 +13566,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         const thread = getDockMessages(targetSeatId);
         const waitingForAnswer = thread.some(m => m.role === "assistant" && m.pending && !m.caseId);
         const abortController = new AbortController();
-        const userMsg = {role: "user", requestId, text: question, contextLabel: contextChipText};
+        const userMsg = {role: "user", requestId, text: question, contextLabel: contextChipText, createdAt: new Date().toISOString()};
         thread.push(userMsg);
         appendDockMessage(targetSeatId, userMsg);
         const pendingMsg = {role: "assistant", requestId, seatLabel, text: waitingForAnswer ? t("dock.waitTurn", "앞선 대화 턴의 응답을 기다리는 중…") : t("dock.preparingAnswer", "응답을 정리하는 중입니다..."), pending: true, _abortController: abortController};
@@ -13545,6 +13600,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           pendingMsg.pending = false;
           pendingMsg.status = res?.status || "";
           pendingMsg.error = Boolean(res?.error);
+          pendingMsg.createdAt = res?.completed_at || res?.updated_at || res?.created_at || new Date().toISOString();
           pendingMsg.text = res?.error || res?.answer || res?.message || t("dock.replyReceived", "응답을 받았습니다.");
           if (res?.thinking) pendingMsg.thinking = res.thinking;
           if (Array.isArray(res?.tool_calls) && res.tool_calls.length > 0) {
@@ -13599,6 +13655,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           pendingMsg.pending = false;
           pendingMsg.status = classified.status;
           pendingMsg.error = classified.error;
+          pendingMsg.createdAt = new Date().toISOString();
           pendingMsg.text = classified.text;
           replaceDockMessage(targetSeatId, pendingMsg);
         } finally {
