@@ -87,3 +87,24 @@ test('CASE-NERV-558: SquadMatrix.java surfaces active/running autonomous routine
   }
   assert.ok(consoleCss.includes('.team-routine-badge'), 'assembled console.css must include .team-routine-badge');
 });
+
+test('CASE-NERV-603: card deck deal/restack and empty<->card fade transitions with prefers-reduced-motion guard', () => {
+  const agentsJava = fs.readFileSync(path.join(uiRoot, 'agents-ui/src/main/java/dev/sayaya/nerv/agents/Agents.java'), 'utf8');
+  const css = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/css/25-settings-peers-and-routines.css'), 'utf8');
+  const consoleCss = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/console.css'), 'utf8');
+
+  assert.match(agentsJava, /animatingExpandDecks/, 'Agents.java must track newly expanded decks for one-shot deal-out animation');
+  assert.match(agentsJava, /is-collapsing/, 'Agents.java must apply .is-collapsing before collapsing deck');
+  assert.match(agentsJava, /--deck-index/, 'Agents.java must set --deck-index CSS variable for staggered fan-out');
+  assert.match(agentsJava, /is-card-entering/, 'Agents.java must apply .is-card-entering when empty cell transitions to card');
+  assert.match(agentsJava, /is-empty-entering/, 'Agents.java must apply .is-empty-entering when card transitions to empty cell');
+  assert.match(agentsJava, /lastCellSignatures/, 'Agents.java must track per-cell signatures to avoid refresh blink');
+
+  assert.match(css, /@keyframes workloadDeckDealIn/, 'CSS must define workloadDeckDealIn keyframe');
+  assert.match(css, /@keyframes workloadDeckRestackOut/, 'CSS must define workloadDeckRestackOut keyframe');
+  assert.match(css, /@keyframes workloadCardFadeIn/, 'CSS must define workloadCardFadeIn keyframe');
+  assert.match(css, /@keyframes workloadEmptyFadeIn/, 'CSS must define workloadEmptyFadeIn keyframe');
+  assert.match(css, /animation:\s*none !important;/, 'prefers-reduced-motion must disable deck/card animations');
+  assert.ok(consoleCss.includes('workloadDeckDealIn'), 'assembled console.css must include workloadDeckDealIn');
+  assert.ok(consoleCss.includes('workloadCardFadeIn'), 'assembled console.css must include workloadCardFadeIn');
+});
