@@ -190,6 +190,9 @@ code, pre, kbd, samp, .eyebrow, .wordmark, .wire, small {
 }
 code { overflow-wrap: anywhere; }
 .eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   color: var(--md-sys-color-primary);
   font-size: var(--md-sys-typescale-label-small-size);
   line-height: var(--md-sys-typescale-label-small-line-height);
@@ -600,11 +603,6 @@ md-filter-chip svg[slot="icon"] {
   height: 15px;
   min-width: 15px;
   min-height: 15px;
-}
-.eyebrow {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
 }
 .eyebrow-icon,
 .field-label svg.fa-icon,
@@ -1320,7 +1318,6 @@ md-dialog#confirm md-divider {
   font-weight: 600;
   color: var(--md-sys-color-on-surface-variant);
 }
-.inbox-option-detail { min-width: 0; }
 .inbox-option-detail .field:first-child { border-top: none; padding-top: 0; }
 .inbox-option-detail .field:last-child { padding-bottom: 0; }
 .inbox-option-action { display: flex; align-items: center; min-width: 0; max-width: 100%; }
@@ -1779,11 +1776,6 @@ blockquote {
   font-family: var(--nerv-font-mono);
   font-size: var(--md-sys-typescale-body-small-size);
   line-height: var(--md-sys-typescale-body-small-line-height);
-}
-.empty {
-  padding: 48px 28px;
-  border-style: dashed;
-  background: var(--md-sys-color-surface-container-lowest);
 }
 .empty h2 {
   font-size: var(--md-sys-typescale-title-medium-size);

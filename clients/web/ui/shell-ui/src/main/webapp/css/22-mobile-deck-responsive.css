@@ -210,6 +210,7 @@ details > summary {
   flex-direction: column;
   gap: 8px;
   min-width: 0;
+  transition: padding 160ms ease, gap 160ms ease, background-color 160ms ease, opacity 150ms ease, transform 150ms ease;
 }
 .issue-triage-head {
   display: flex;
@@ -400,7 +401,7 @@ md-outlined-card.kcard header > small {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   min-width: 0;
   max-width: 100%;
 }
@@ -1205,7 +1206,7 @@ md-outlined-card.kcard > footer md-filled-tonal-button {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 8px 10px;
 }
 .issue-filter-sort {
   min-width: 160px;
