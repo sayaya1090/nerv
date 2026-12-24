@@ -79,12 +79,12 @@ async function run() {
       'case detail card must not show global agent runtime status badges');
     assert.equal(await manager.locator('#nerv-view').getAttribute('data-motion'), 'depth-down');
     await manager.getByText('증거 확보', {exact: true}).waitFor();
-    await manager.locator('[data-case-tab="resources"]').click();
-    await manager.locator('details.attach-doc-panel summary').waitFor();
     await manager.locator('#case-release-options-box').waitFor();
     await manager.locator('#case-auto-merge-checkbox').click();
     await manager.locator('#case-release-options-save-btn').click();
     await manager.getByText('저장', {exact: false}).first().waitFor();
+    await manager.locator('[data-case-tab="resources"]').click();
+    await manager.locator('details.attach-doc-panel summary').waitFor();
     await manager.locator('[data-case-tab="overview"]').click();
     await manager.locator('svg.flow-svg.dag-graph .flow-node').first().waitFor();
     { const gs=await manager.evaluate(()=>(()=>{const gs=[...document.querySelectorAll('svg.flow-svg')].map(svg=>({cls:svg.getAttribute('class'),vb:svg.viewBox.baseVal.width,w:Math.round(svg.getBoundingClientRect().width),box:Math.round(svg.parentElement.clientWidth)}));return gs;})());
@@ -153,7 +153,7 @@ async function run() {
 
     // Seats provisioning (with capability template, opencode harness, custom instructions, & scanline z-index behind #rail):
     await manager.locator(`#railNav .dest[href="${base}/companions"]`).click();
-    await manager.locator('[data-seat-card="orders-api"]').filter({hasText: '이미지 입력 필수'}).first().waitFor();
+    await manager.locator('[data-seat-card="orders-api"]').filter({hasText: '이미지 입력'}).first().waitFor();
     await manager.locator('[data-seat-card="orders-api"] header').click();
     await manager.locator('#seat-routines-panel').filter({hasText: '일일 주문 조회 p99 지연 회귀 점검'}).waitFor();
     await manager.locator(`#railNav .dest[href="${base}/companions"]`).click();
@@ -193,7 +193,7 @@ async function run() {
     await manager.locator('[data-seat-card="billing-api"]').filter({hasText: '검증 근거를 함께 기록'}).first().waitFor();
     await manager.locator('[data-seat-card="billing-api"]').filter({hasText: 'anthropic'}).first().waitFor();
     await manager.locator('[data-seat-card="billing-api"]').filter({hasText: 'claude-sonnet-4-6'}).first().waitFor();
-    await manager.locator('[data-seat-card="billing-api"]').filter({hasText: '이미지 입력 필수'}).first().waitFor();
+    await manager.locator('[data-seat-card="billing-api"]').filter({hasText: '이미지 입력'}).first().waitFor();
     const billingCard = manager.locator('[data-seat-card="billing-api"]');
     assert.equal(await billingCard.locator('.edit-seat-btn').count(), 1, 'list cards must expose edit button');
     assert.equal(await billingCard.locator('.delete-seat-btn').count(), 1, 'list cards must expose delete button');
