@@ -256,7 +256,7 @@
   stroke: var(--md-sys-color-outline);
   stroke-width: 1.75;
   opacity: 0.55;
-  transition: stroke 160ms ease, opacity 160ms ease, stroke-width 160ms ease;
+  transition: stroke 220ms ease, opacity 220ms ease, stroke-width 220ms ease;
 }
 .rel-pipe-edge.is-highlighted {
   stroke: var(--md-sys-color-primary);
@@ -322,10 +322,16 @@
   border-color: var(--md-sys-color-primary);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--md-sys-color-primary) 22%, transparent);
 }
-.rel-pipe-stage.tone-done { border-left: 4px solid var(--md-sys-color-primary); }
+.rel-pipe-stage.tone-done {
+  border-left: 4px solid var(--nerv-green, var(--md-sys-color-primary));
+  background: color-mix(in srgb, var(--nerv-green, var(--md-sys-color-primary)) 5%, var(--md-sys-color-surface-container-low));
+}
 .rel-pipe-stage.tone-active { border-left: 4px solid var(--md-sys-color-tertiary); }
 .rel-pipe-stage.tone-warn { border-left: 4px solid var(--nerv-orange, #d97706); }
-.rel-pipe-stage.tone-error { border-left: 4px solid var(--md-sys-color-error); }
+.rel-pipe-stage.tone-error {
+  border-left: 4px solid var(--md-sys-color-error);
+  background: color-mix(in srgb, var(--md-sys-color-error) 6%, var(--md-sys-color-surface-container-low));
+}
 .rel-pipe-node-top {
   display: flex;
   align-items: center;
@@ -369,14 +375,6 @@
   border-radius: var(--md-sys-shape-corner-small, 8px);
   background: color-mix(in srgb, var(--nerv-green, var(--md-sys-color-primary)) 10%, var(--md-sys-color-surface-container));
   border: 1px solid color-mix(in srgb, var(--nerv-green, var(--md-sys-color-primary)) 30%, transparent);
-}
-.rel-pipe-stage.tone-done {
-  border-left: 4px solid var(--nerv-green, var(--md-sys-color-primary));
-  background: color-mix(in srgb, var(--nerv-green, var(--md-sys-color-primary)) 5%, var(--md-sys-color-surface-container-low));
-}
-.rel-pipe-stage.tone-error {
-  border-left: 4px solid var(--md-sys-color-error);
-  background: color-mix(in srgb, var(--md-sys-color-error) 6%, var(--md-sys-color-surface-container-low));
 }
 .milestone-board .subcard[data-tone="error"],
 .milestone-board .lane:has(> .lane-head .badge.error) .subcard {
@@ -1027,13 +1025,6 @@ md-outlined-text-field.proj-desc-textarea {
   margin-left: auto;
   flex-shrink: 0;
 }
-.case-assign-chips {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-
 
 /* CASE-NERV-476: PROD Stage Visual Emphasis & Badge */
 .rel-detail-card.is-prod-stage {

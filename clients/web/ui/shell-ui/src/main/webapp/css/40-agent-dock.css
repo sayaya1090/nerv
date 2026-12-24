@@ -210,6 +210,7 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
   }
 }
 .dock-drawer {
+  position: relative;
   display: flex;
   flex-direction: column;
   height: min(46vh, 380px);
@@ -364,9 +365,6 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
   flex-direction: column;
   gap: 10px;
 }
-.dock-drawer {
-  position: relative;
-}
 .dock-scroll-bottom {
   position: absolute;
   right: 16px;
@@ -479,6 +477,10 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--md-sys-color-primary);
+  margin-bottom: 4px;
 }
 .dock-usage-chip {
   font-family: var(--nerv-font-mono);
@@ -974,12 +976,6 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
   font-family: var(--nerv-font-mono);
   font-size: 0.74rem;
   font-weight: 600;
-}
-.dock-msg-meta {
-  font-size: 0.74rem;
-  font-weight: 600;
-  color: var(--md-sys-color-primary);
-  margin-bottom: 4px;
 }
 .dock-change-banner {
   margin-top: 8px;
