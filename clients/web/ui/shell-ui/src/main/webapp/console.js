@@ -892,221 +892,6 @@
     showNotice("");
     syncOnboardingLayout();
   }
-  let confirmProgressSub = null;
-  let activeConfirmProgress = null;
-  function renderConfirmProgressLabel() {
-    const lbl = $("confirm-progress-label");
-    if (!lbl || !activeConfirmProgress) return;
-    const sec = Math.max(0, Math.floor((Date.now() - activeConfirmProgress.startedAt) / 1000));
-    if (activeConfirmProgress.determinate && activeConfirmProgress.total > 0) {
-      const cur = Math.max(0, Math.min(activeConfirmProgress.total, activeConfirmProgress.current));
-      const pct = Math.round((cur / activeConfirmProgress.total) * 100);
-      const stage = activeConfirmProgress.label || t("shell.progress.generic", "서버에서 요청을 처리하고 있습니다…");
-      lbl.textContent = pct + "% (" + cur + "/" + activeConfirmProgress.total + ") · " + stage + " (" + sec + "s)";
-      return;
-    }
-    const kind = activeConfirmProgress.kind || "";
-    let stage;
-    if (kind === "merge_release_prs") {
-      if (sec < 4) stage = t("shell.progress.merge_stage1", "PR Merge 가능 여부 확인 및 GitHub 요청 중…");
-      else if (sec < 12) stage = t("shell.progress.merge_stage2", "포함 PR 순차 Merge 및 candidate_sha 갱신 중…");
-      else stage = t("shell.progress.merge_stage3", "원격 브랜치 반영 및 스테이징 CI 트리거 대기 중…");
-    } else if (kind === "deploy") {
-      stage = t("shell.progress.deploy_stage", "배포 스테이지 반영 및 상태 검증 중…");
-    } else if (kind === "rollback") {
-      stage = t("shell.progress.rollback_stage", "Rollback 참조 복원 및 상태 기록 중…");
-    } else {
-      stage = t("shell.progress.generic", "서버에서 요청을 처리하고 있습니다…");
-    }
-    lbl.textContent = stage + " (" + sec + "s)";
-  }
-  function updateConfirmProgress(current, total, label) {
-    if (!activeConfirmProgress || !(total > 0)) return;
-    activeConfirmProgress.determinate = true;
-    activeConfirmProgress.current = Math.max(0, Math.min(total, Number(current) || 0));
-    activeConfirmProgress.total = Number(total);
-    if (label) activeConfirmProgress.label = String(label);
-    const bar = $("confirm-progress");
-    if (bar) {
-      bar.removeAttribute("indeterminate");
-      bar.indeterminate = false;
-      bar.value = activeConfirmProgress.current / activeConfirmProgress.total;
-    }
-    renderConfirmProgressLabel();
-  }
-  function receiveOperationProgress(msg) {
-    if (!activeConfirmProgress || !msg) return;
-    if (msg.kind && activeConfirmProgress.kind && msg.kind !== activeConfirmProgress.kind) return;
-    if (msg.target_id && activeConfirmProgress.targetId && msg.target_id !== activeConfirmProgress.targetId) return;
-    if (typeof msg.total === "number" && msg.total > 0) {
-      updateConfirmProgress(msg.current, msg.total, msg.label || "");
-    }
-  }
-  function stopConfirmProgress() {
-    if (confirmProgressSub) {
-      confirmProgressSub.unsubscribe();
-      confirmProgressSub = null;
-    }
-    activeConfirmProgress = null;
-    const bar = $("confirm-progress");
-    if (bar) {
-      bar.value = 0;
-      bar.setAttribute("indeterminate", "");
-      bar.indeterminate = true;
-    }
-    const wrap = $("confirm-progress-wrap");
-    if (wrap) wrap.hidden = true;
-    const lbl = $("confirm-progress-label");
-    if (lbl) lbl.textContent = "";
-    const cancelBtn = $("cancel");
-    if (cancelBtn) cancelBtn.disabled = false;
-    const pageProg = $("page-progress");
-    if (pageProg && !navInFlight) pageProg.hidden = true;
-  }
-  function startConfirmProgress(action) {
-    stopConfirmProgress();
-    const wrap = $("confirm-progress-wrap");
-    const cancelBtn = $("cancel");
-    const applyLabel = $("apply-label") || $("apply");
-    const pageProg = $("page-progress");
-    if (cancelBtn) cancelBtn.disabled = true;
-    if (pageProg) pageProg.hidden = false;
-    if (wrap) wrap.hidden = false;
-    const kind = action && action.kind ? action.kind : "";
-    const targetId = action && (action.releaseId || action.caseId || action.id) ? String(action.releaseId || action.caseId || action.id) : "";
-    activeConfirmProgress = {
-      kind,
-      targetId,
-      determinate: false,
-      current: 0,
-      total: 0,
-      label: "",
-      startedAt: Date.now()
-    };
-    if (applyLabel) {
-      if (kind === "merge_release_prs") applyLabel.textContent = t("shell.progress.merging_prs", "PR Merge 중…");
-      else if (kind === "archive_releases_batch") applyLabel.textContent = t("shell.progress.archiving_batch", "일괄 아카이브 중…");
-      else if (kind === "deploy") applyLabel.textContent = t("shell.progress.deploying", "배포 진행 중…");
-      else if (kind === "rollback") applyLabel.textContent = t("shell.progress.rolling_back", "Rollback 진행 중…");
-      else applyLabel.textContent = t("shell.progress.working", "진행 중…");
-    }
-    renderConfirmProgressLabel();
-    if (rx) {
-      confirmProgressSub = rx.interval(1000).subscribe(() => renderConfirmProgressLabel());
-    }
-  }
-  function closeConfirm() {
-    stopConfirmProgress();
-    const dlg = $("confirm");
-    if (dlg) dlg.classList.remove("is-danger");
-    const applyBtn = $("apply");
-    if (applyBtn) {
-      applyBtn.classList.remove("is-danger");
-      applyBtn.disabled = false;
-    }
-    const guardWrap = $("confirm-guard");
-    const guardCheck = $("confirm-guard-check");
-    if (guardWrap) guardWrap.hidden = true;
-    if (guardCheck) guardCheck.checked = false;
-    if (dlg && dlg.open) dlg.close();
-  }
-  function formatNamedId(name, id) {
-    const cleanName = String(name || "").trim();
-    const cleanId = String(id || "").trim();
-    if (!cleanName) return cleanId;
-    if (!cleanId) return cleanName;
-    if (cleanName.toLowerCase() === cleanId.toLowerCase()) return cleanName;
-    if (cleanName.toLowerCase().includes("(" + cleanId.toLowerCase() + ")")) return cleanName;
-    return `${cleanName} (${cleanId})`;
-  }
-  function formatConfirmBody(headerId, actionPrefix, label) {
-    const hid = String(headerId || "").trim();
-    const prefix = String(actionPrefix || "");
-    const cleanLabel = String(label || "").trim();
-    if (!cleanLabel) return hid ? `${prefix}${hid}` : prefix.trim();
-    if (!hid || cleanLabel.toLowerCase().includes(hid.toLowerCase())) {
-      return `${prefix}${cleanLabel}`;
-    }
-    return `${hid}\n${prefix}${cleanLabel}`;
-  }
-  const DANGER_WARN_ICON = ["0 0 512 512", "M256 32c14.2 0 27.3 7.5 34.5 19.8l216 368c7.3 12.4 7.3 27.7 .2 40.1S486.3 480 472 480H40c-14.3 0-27.6-7.7-34.7-20.1s-7-27.8 .2-40.1l216-368C228.7 39.5 241.8 32 256 32zm0 128c-13.3 0-24 10.7-24 24V296c0 13.3 10.7 24 24 24s24-10.7 24-24V184c0-13.3-10.7-24-24-24zm32 224a32 32 0 1 0 -64 0 32 32 0 1 0 64 0z"];
-  function openConfirm(titleKey, titleFallback, applyKey, applyFallback, opts = {}) {
-    stopConfirmProgress();
-    const dlg = $("confirm");
-    const applyBtn = $("apply");
-    const isDanger = opts.tone === "danger";
-    if (dlg) dlg.classList.toggle("is-danger", isDanger);
-    if (applyBtn) applyBtn.classList.toggle("is-danger", isDanger);
-    const titleEl = $("confirm-title");
-    if (titleEl) titleEl.textContent = t(titleKey, titleFallback);
-    const applyLabel = $("apply-label") || applyBtn;
-    if (applyLabel) applyLabel.textContent = t(applyKey, applyFallback);
-    const iconSvg = $("confirm-icon");
-    const spec = isDanger ? DANGER_WARN_ICON : (CONFIRM_ICONS[pending?.kind] || CONFIRM_ICONS.decision);
-    if (iconSvg && spec) {
-      iconSvg.setAttribute("viewBox", spec[0]);
-      const p = iconSvg.querySelector("path");
-      if (p) p.setAttribute("d", spec[1]);
-    }
-    const guardWrap = $("confirm-guard");
-    const guardCheck = $("confirm-guard-check");
-    const guardText = $("confirm-guard-text");
-    const needGuard = Boolean(opts.requireGuard);
-    if (guardWrap && guardCheck) {
-      guardWrap.hidden = !needGuard;
-      guardCheck.checked = false;
-      if (guardText) {
-        guardText.textContent = opts.guardLabel || t("shell.confirm.guard_default", "위험 작업을 이해했으며 계속 진행합니다.");
-      }
-      if (applyBtn) applyBtn.disabled = needGuard;
-      guardCheck.onchange = () => {
-        if (applyBtn) applyBtn.disabled = needGuard && !guardCheck.checked;
-      };
-    } else if (applyBtn) {
-      applyBtn.disabled = false;
-    }
-    if (typeof dlg.show === "function") dlg.show();
-    else if (typeof dlg.showModal === "function") dlg.showModal();
-    else dlg.open = true;
-  }
-  function endSession(message = "", opts = {}) {
-    epoch++;
-    managerActionQueue.length = 0;
-    managerActionNeedsRefresh = false;
-    activeManagerActionKey = "";
-    workspaceID=""; workspaceRole="";
-    externalLogin = false; canOperate = false; canSwitchZone = false;
-    token = ""; zone = ""; menus = []; manager = false;
-    lastMenuId = ""; lastMenuIdx = -1; lastDetail = ""; navInFlight = false;
-    evidenceInvalidated?.("*");
-    emitEvidenceInvalidated("*");
-    resetAgentDock();
-    $("refresh").disabled = false;
-    connection?.abort();
-    resetLive();
-    cancelQueuedRefresh();
-    clearPage();
-    pending = null;
-    closeConfirm();
-    $("snackbar")?.close?.();
-    for (const tst of document.querySelectorAll("md-toast[open]")) tst.close?.();
-    clearNav();
-    $("workspace").hidden = true; $("login").hidden = false;
-    $("token").value = "";
-    if (opts.local && $("local-login") && !$("local-login").hidden) {
-      $("login-error").textContent = "";
-      $("local-error").textContent = message;
-      $("local-subject")?.focus?.();
-    } else {
-      $("login-error").textContent = message;
-      $("token").focus();
-    }
-  }
-  function fail(err) {
-    hideProgress();
-    if (err.status === 401) endSession(t("shell.session.expired_retry","세션이 만료됐습니다. 토큰을 다시 입력하세요."));
-    else showNotice(err.message, true, true);
-  }
   const ONBOARDING_DISMISS_KEY = "nerv.onboarding.dismissed";
   function isOnboardingDismissed() {
     try { return localStorage.getItem(ONBOARDING_DISMISS_KEY) === "1"; } catch { return false; }
@@ -2537,7 +2322,6 @@
       }
     }
   }
-
   // Global context-preserving Approval Queue Drawer (#inbox-drawer)
   let inboxDrawerOpen = false;
   let inboxDrawerBound = false;
@@ -2712,6 +2496,221 @@
       errEl.textContent = String(err?.message || err || "Failed to load inbox");
       body.append(errEl);
     }
+  }
+  let confirmProgressSub = null;
+  let activeConfirmProgress = null;
+  function renderConfirmProgressLabel() {
+    const lbl = $("confirm-progress-label");
+    if (!lbl || !activeConfirmProgress) return;
+    const sec = Math.max(0, Math.floor((Date.now() - activeConfirmProgress.startedAt) / 1000));
+    if (activeConfirmProgress.determinate && activeConfirmProgress.total > 0) {
+      const cur = Math.max(0, Math.min(activeConfirmProgress.total, activeConfirmProgress.current));
+      const pct = Math.round((cur / activeConfirmProgress.total) * 100);
+      const stage = activeConfirmProgress.label || t("shell.progress.generic", "서버에서 요청을 처리하고 있습니다…");
+      lbl.textContent = pct + "% (" + cur + "/" + activeConfirmProgress.total + ") · " + stage + " (" + sec + "s)";
+      return;
+    }
+    const kind = activeConfirmProgress.kind || "";
+    let stage;
+    if (kind === "merge_release_prs") {
+      if (sec < 4) stage = t("shell.progress.merge_stage1", "PR Merge 가능 여부 확인 및 GitHub 요청 중…");
+      else if (sec < 12) stage = t("shell.progress.merge_stage2", "포함 PR 순차 Merge 및 candidate_sha 갱신 중…");
+      else stage = t("shell.progress.merge_stage3", "원격 브랜치 반영 및 스테이징 CI 트리거 대기 중…");
+    } else if (kind === "deploy") {
+      stage = t("shell.progress.deploy_stage", "배포 스테이지 반영 및 상태 검증 중…");
+    } else if (kind === "rollback") {
+      stage = t("shell.progress.rollback_stage", "Rollback 참조 복원 및 상태 기록 중…");
+    } else {
+      stage = t("shell.progress.generic", "서버에서 요청을 처리하고 있습니다…");
+    }
+    lbl.textContent = stage + " (" + sec + "s)";
+  }
+  function updateConfirmProgress(current, total, label) {
+    if (!activeConfirmProgress || !(total > 0)) return;
+    activeConfirmProgress.determinate = true;
+    activeConfirmProgress.current = Math.max(0, Math.min(total, Number(current) || 0));
+    activeConfirmProgress.total = Number(total);
+    if (label) activeConfirmProgress.label = String(label);
+    const bar = $("confirm-progress");
+    if (bar) {
+      bar.removeAttribute("indeterminate");
+      bar.indeterminate = false;
+      bar.value = activeConfirmProgress.current / activeConfirmProgress.total;
+    }
+    renderConfirmProgressLabel();
+  }
+  function receiveOperationProgress(msg) {
+    if (!activeConfirmProgress || !msg) return;
+    if (msg.kind && activeConfirmProgress.kind && msg.kind !== activeConfirmProgress.kind) return;
+    if (msg.target_id && activeConfirmProgress.targetId && msg.target_id !== activeConfirmProgress.targetId) return;
+    if (typeof msg.total === "number" && msg.total > 0) {
+      updateConfirmProgress(msg.current, msg.total, msg.label || "");
+    }
+  }
+  function stopConfirmProgress() {
+    if (confirmProgressSub) {
+      confirmProgressSub.unsubscribe();
+      confirmProgressSub = null;
+    }
+    activeConfirmProgress = null;
+    const bar = $("confirm-progress");
+    if (bar) {
+      bar.value = 0;
+      bar.setAttribute("indeterminate", "");
+      bar.indeterminate = true;
+    }
+    const wrap = $("confirm-progress-wrap");
+    if (wrap) wrap.hidden = true;
+    const lbl = $("confirm-progress-label");
+    if (lbl) lbl.textContent = "";
+    const cancelBtn = $("cancel");
+    if (cancelBtn) cancelBtn.disabled = false;
+    const pageProg = $("page-progress");
+    if (pageProg && !navInFlight) pageProg.hidden = true;
+  }
+  function startConfirmProgress(action) {
+    stopConfirmProgress();
+    const wrap = $("confirm-progress-wrap");
+    const cancelBtn = $("cancel");
+    const applyLabel = $("apply-label") || $("apply");
+    const pageProg = $("page-progress");
+    if (cancelBtn) cancelBtn.disabled = true;
+    if (pageProg) pageProg.hidden = false;
+    if (wrap) wrap.hidden = false;
+    const kind = action && action.kind ? action.kind : "";
+    const targetId = action && (action.releaseId || action.caseId || action.id) ? String(action.releaseId || action.caseId || action.id) : "";
+    activeConfirmProgress = {
+      kind,
+      targetId,
+      determinate: false,
+      current: 0,
+      total: 0,
+      label: "",
+      startedAt: Date.now()
+    };
+    if (applyLabel) {
+      if (kind === "merge_release_prs") applyLabel.textContent = t("shell.progress.merging_prs", "PR Merge 중…");
+      else if (kind === "archive_releases_batch") applyLabel.textContent = t("shell.progress.archiving_batch", "일괄 아카이브 중…");
+      else if (kind === "deploy") applyLabel.textContent = t("shell.progress.deploying", "배포 진행 중…");
+      else if (kind === "rollback") applyLabel.textContent = t("shell.progress.rolling_back", "Rollback 진행 중…");
+      else applyLabel.textContent = t("shell.progress.working", "진행 중…");
+    }
+    renderConfirmProgressLabel();
+    if (rx) {
+      confirmProgressSub = rx.interval(1000).subscribe(() => renderConfirmProgressLabel());
+    }
+  }
+  function closeConfirm() {
+    stopConfirmProgress();
+    const dlg = $("confirm");
+    if (dlg) dlg.classList.remove("is-danger");
+    const applyBtn = $("apply");
+    if (applyBtn) {
+      applyBtn.classList.remove("is-danger");
+      applyBtn.disabled = false;
+    }
+    const guardWrap = $("confirm-guard");
+    const guardCheck = $("confirm-guard-check");
+    if (guardWrap) guardWrap.hidden = true;
+    if (guardCheck) guardCheck.checked = false;
+    if (dlg && dlg.open) dlg.close();
+  }
+  function formatNamedId(name, id) {
+    const cleanName = String(name || "").trim();
+    const cleanId = String(id || "").trim();
+    if (!cleanName) return cleanId;
+    if (!cleanId) return cleanName;
+    if (cleanName.toLowerCase() === cleanId.toLowerCase()) return cleanName;
+    if (cleanName.toLowerCase().includes("(" + cleanId.toLowerCase() + ")")) return cleanName;
+    return `${cleanName} (${cleanId})`;
+  }
+  function formatConfirmBody(headerId, actionPrefix, label) {
+    const hid = String(headerId || "").trim();
+    const prefix = String(actionPrefix || "");
+    const cleanLabel = String(label || "").trim();
+    if (!cleanLabel) return hid ? `${prefix}${hid}` : prefix.trim();
+    if (!hid || cleanLabel.toLowerCase().includes(hid.toLowerCase())) {
+      return `${prefix}${cleanLabel}`;
+    }
+    return `${hid}\n${prefix}${cleanLabel}`;
+  }
+  const DANGER_WARN_ICON = ["0 0 512 512", "M256 32c14.2 0 27.3 7.5 34.5 19.8l216 368c7.3 12.4 7.3 27.7 .2 40.1S486.3 480 472 480H40c-14.3 0-27.6-7.7-34.7-20.1s-7-27.8 .2-40.1l216-368C228.7 39.5 241.8 32 256 32zm0 128c-13.3 0-24 10.7-24 24V296c0 13.3 10.7 24 24 24s24-10.7 24-24V184c0-13.3-10.7-24-24-24zm32 224a32 32 0 1 0 -64 0 32 32 0 1 0 64 0z"];
+  function openConfirm(titleKey, titleFallback, applyKey, applyFallback, opts = {}) {
+    stopConfirmProgress();
+    const dlg = $("confirm");
+    const applyBtn = $("apply");
+    const isDanger = opts.tone === "danger";
+    if (dlg) dlg.classList.toggle("is-danger", isDanger);
+    if (applyBtn) applyBtn.classList.toggle("is-danger", isDanger);
+    const titleEl = $("confirm-title");
+    if (titleEl) titleEl.textContent = t(titleKey, titleFallback);
+    const applyLabel = $("apply-label") || applyBtn;
+    if (applyLabel) applyLabel.textContent = t(applyKey, applyFallback);
+    const iconSvg = $("confirm-icon");
+    const spec = isDanger ? DANGER_WARN_ICON : (CONFIRM_ICONS[pending?.kind] || CONFIRM_ICONS.decision);
+    if (iconSvg && spec) {
+      iconSvg.setAttribute("viewBox", spec[0]);
+      const p = iconSvg.querySelector("path");
+      if (p) p.setAttribute("d", spec[1]);
+    }
+    const guardWrap = $("confirm-guard");
+    const guardCheck = $("confirm-guard-check");
+    const guardText = $("confirm-guard-text");
+    const needGuard = Boolean(opts.requireGuard);
+    if (guardWrap && guardCheck) {
+      guardWrap.hidden = !needGuard;
+      guardCheck.checked = false;
+      if (guardText) {
+        guardText.textContent = opts.guardLabel || t("shell.confirm.guard_default", "위험 작업을 이해했으며 계속 진행합니다.");
+      }
+      if (applyBtn) applyBtn.disabled = needGuard;
+      guardCheck.onchange = () => {
+        if (applyBtn) applyBtn.disabled = needGuard && !guardCheck.checked;
+      };
+    } else if (applyBtn) {
+      applyBtn.disabled = false;
+    }
+    if (typeof dlg.show === "function") dlg.show();
+    else if (typeof dlg.showModal === "function") dlg.showModal();
+    else dlg.open = true;
+  }
+  function endSession(message = "", opts = {}) {
+    epoch++;
+    managerActionQueue.length = 0;
+    managerActionNeedsRefresh = false;
+    activeManagerActionKey = "";
+    workspaceID=""; workspaceRole="";
+    externalLogin = false; canOperate = false; canSwitchZone = false;
+    token = ""; zone = ""; menus = []; manager = false;
+    lastMenuId = ""; lastMenuIdx = -1; lastDetail = ""; navInFlight = false;
+    evidenceInvalidated?.("*");
+    emitEvidenceInvalidated("*");
+    resetAgentDock();
+    $("refresh").disabled = false;
+    connection?.abort();
+    resetLive();
+    cancelQueuedRefresh();
+    clearPage();
+    pending = null;
+    closeConfirm();
+    $("snackbar")?.close?.();
+    for (const tst of document.querySelectorAll("md-toast[open]")) tst.close?.();
+    clearNav();
+    $("workspace").hidden = true; $("login").hidden = false;
+    $("token").value = "";
+    if (opts.local && $("local-login") && !$("local-login").hidden) {
+      $("login-error").textContent = "";
+      $("local-error").textContent = message;
+      $("local-subject")?.focus?.();
+    } else {
+      $("login-error").textContent = message;
+      $("token").focus();
+    }
+  }
+  function fail(err) {
+    hideProgress();
+    if (err.status === 401) endSession(t("shell.session.expired_retry","세션이 만료됐습니다. 토큰을 다시 입력하세요."));
+    else showNotice(err.message, true, true);
   }
 
   function onEvidenceInvalidated(cb) {

@@ -25,7 +25,7 @@ test("CASE-NERV-295: Seats.java renders restart-seat-btn wired to Host.restartSe
 
 test("CASE-NERV-295: shell-ui wires restartSeat to POST /api/seats/{seatID}/restart with busy confirm and dedup guard", () => {
   const coreJs = fs.readFileSync(
-    path.join(uiRoot, "shell-ui/src/main/webapp/js/05-core-routing-nav.js"),
+    path.join(uiRoot, "shell-ui/src/main/webapp/js/08-confirm-and-actions.js"),
     "utf8"
   );
   const wsJs = fs.readFileSync(
