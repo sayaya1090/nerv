@@ -7,7 +7,7 @@ const path = require('node:path');
 
 const uiRoot = path.resolve(__dirname, '..');
 
-test('CASE-NERV-558: Agents.java renders companion workload summary cards with 24h/7d toggle, activity bar, recent & upcoming work', () => {
+test('CASE-NERV-558 / CASE-NERV-577: Agents.java renders companion workloads as per-companion Kanban lanes with card deck stack', () => {
   const agentsJava = fs.readFileSync(path.join(uiRoot, 'agents-ui/src/main/java/dev/sayaya/nerv/agents/Agents.java'), 'utf8');
   const agentsKo = JSON.parse(fs.readFileSync(path.join(uiRoot, 'agents-ui/src/main/i18n/language.ko.json'), 'utf8'));
   const agentsEn = JSON.parse(fs.readFileSync(path.join(uiRoot, 'agents-ui/src/main/i18n/language.en.json'), 'utf8'));
@@ -15,12 +15,19 @@ test('CASE-NERV-558: Agents.java renders companion workload summary cards with 2
   const consoleCss = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/console.css'), 'utf8');
 
   assert.match(agentsJava, /values\(payload,\s*"companion_workloads"\)/, 'Agents.java must read companion_workloads from payload');
-  assert.match(agentsJava, /sec\.id\s*=\s*"companion-workloads-panel"/, 'Agents.java must render #companion-workloads-panel');
-  assert.match(agentsJava, /grid\.id\s*=\s*"companion-workloads-grid"/, 'Agents.java must render #companion-workloads-grid');
+  assert.match(agentsJava, /boardSec\.id\s*=\s*"companion-workloads-panel"/, 'Agents.java must render #companion-workloads-panel');
+  assert.match(agentsJava, /lanes\.id\s*=\s*"companion-workloads-grid"/, 'Agents.java must render #companion-workloads-grid');
+  assert.match(agentsJava, /kanbanBoard\(/, 'Agents.java must use View.kanbanBoard for companion workloads');
+  assert.match(agentsJava, /kanbanLaneWithIcon\(lanes,\s*seatId/, 'each companion must render as a Kanban lane');
+  assert.match(agentsJava, /finishKanban\(lanes,\s*laneCounts\)/, 'workload Kanban must invoke finishKanban');
+  assert.match(agentsJava, /workload-kcard/, 'work items must render as individual Kanban cards');
+  assert.match(agentsJava, /workload-deck-trigger/, 'queued items >= 2 must render collapsible card deck trigger');
+  assert.match(agentsJava, /workload-deck-layer layer-2/, 'card deck must render stacked back layers');
+  assert.match(agentsJava, /aria-expanded/, 'card deck toggle must expose aria-expanded');
   assert.match(agentsJava, /data-workload-range/, 'Agents.java must render 24h/7d range switcher');
   assert.match(agentsJava, /workload-bar-cases/, 'Agents.java must render case activity bar segment');
   assert.match(agentsJava, /workload-bar-routines/, 'Agents.java must render routine activity bar segment');
-  assert.match(agentsJava, /Host\.go\("\/cases\/"/, 'workload case item must navigate to case detail');
+  assert.match(agentsJava, /Host\.go\("\/cases\/"/, 'workload case card must navigate to case detail');
 
   for (const key of [
     'agents.workloadTitle',
@@ -30,16 +37,26 @@ test('CASE-NERV-558: Agents.java renders companion workload summary cards with 2
     'agents.workloadStatusRunning',
     'agents.workloadStatusScheduled',
     'agents.workloadStatusIdle',
-    'agents.workloadSectionRecent',
+    'agents.workloadSectionRunning',
+    'agents.workloadSectionRecentDone',
     'agents.workloadSectionUpcoming',
+    'agents.workloadDeckMore',
+    'agents.workloadDeckExpand',
+    'agents.workloadDeckCollapse',
+    'agents.workloadOutcomeDone',
+    'agents.workloadOutcomeError',
+    'agents.workloadOutcomeQueued',
     'agents.workloadMetricsSummary',
   ]) {
     assert.ok(agentsKo[key], `missing ko i18n key: ${key}`);
     assert.ok(agentsEn[key], `missing en i18n key: ${key}`);
   }
+  assert.deepEqual(Object.keys(agentsKo).sort(), Object.keys(agentsEn).sort());
 
-  assert.match(css, /\.workload-grid\s*\{[^}]*minmax\(min\(100%,\s*320px\),\s*1fr\)/s, 'workload-grid must prevent mobile horizontal overflow');
-  assert.ok(consoleCss.includes('.companion-workloads-panel'), 'assembled console.css must include companion workload styles');
+  assert.match(css, /\.kanban-board\.workload-board\s*>\s*\.lanes\s*\{/, 'workload Kanban board must define lane min-width');
+  assert.match(css, /\.workload-deck-layer\.layer-2\s*\{/, 'card deck CSS must style stacked back layers');
+  assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)/, 'card deck animations must respect prefers-reduced-motion');
+  assert.ok(consoleCss.includes('.workload-deck-layer'), 'assembled console.css must include card deck styles');
 });
 
 test('CASE-NERV-558: SquadMatrix.java surfaces active/running autonomous routine badges linked to /agents', () => {

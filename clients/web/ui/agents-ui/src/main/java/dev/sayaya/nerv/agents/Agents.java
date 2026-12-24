@@ -25,6 +25,7 @@ public class Agents implements EntryPoint {
     private String statusFilter = "all";
     private String searchQuery = "";
     private String workloadRange = "7d";
+    private final Set<String> expandedWorkloadDecks = new LinkedHashSet<>();
     private String lastSource = "";
     private String lastDetail = "";
     private boolean routineEditorOpen = false;
@@ -192,53 +193,56 @@ public class Agents implements EntryPoint {
         List<JSONValue> items = values(payload, "companion_workloads");
         if (items.isEmpty()) return null;
         return panel("workloads", () -> {
-            HTMLElement sec = add(root(), "section", "");
-            sec.id = "companion-workloads-panel";
-            sec.className = "flow-panel companion-workloads-panel";
+            HTMLElement lanes = kanbanBoard(
+                    root(),
+                    "COMPANION WORKLOADS",
+                    Labels.t("agents.workloadTitle", "컴패니언 업무 현황"),
+                    Labels.t("agents.workloadSubtitle", "각 컴패니언의 최근 활동량, 수행 중·완료 작업 및 예정된 케이스·루틴을 한눈에 확인합니다."),
+                    "companion-workloads-panel workload-board");
+            HTMLElement boardSec = (HTMLElement) lanes.parentElement;
+            boardSec.id = "companion-workloads-panel";
+            lanes.id = "companion-workloads-grid";
 
-            HTMLElement head = add(sec, "header", "");
-            head.className = "panel-head workload-panel-head";
-            HTMLElement titles = add(head, "div", "");
-            add(titles, "p", "COMPANION WORKLOADS").className = "eyebrow";
-            add(titles, "h3", Labels.t("agents.workloadTitle", "컴패니언 업무 현황"));
-            add(titles, "span", Labels.t("agents.workloadSubtitle", "각 컴패니언의 최근 활동량, 수행 중·완료 작업 및 예정된 케이스·루틴을 한눈에 확인합니다.")).className = "panel-sub";
-
-            HTMLElement rangeGroup = add(head, "div", "");
-            rangeGroup.className = "workload-range-toggle";
-            rangeGroup.setAttribute("role", "group");
-            rangeGroup.setAttribute("aria-label", Labels.t("agents.workloadRangeAria", "집계 기간 선택"));
-            String[][] ranges = new String[][]{
-                    {"24h", Labels.t("agents.workloadRange24h", "최근 24시간")},
-                    {"7d", Labels.t("agents.workloadRange7d", "최근 7일")}
-            };
-            for (String[] rg : ranges) {
-                final String rKey = rg[0];
-                HTMLElement btn = add(rangeGroup, "button", rg[1]);
-                btn.setAttribute("type", "button");
-                btn.className = "workload-range-btn" + (rKey.equals(workloadRange) ? " is-active" : "");
-                btn.setAttribute("data-workload-range", rKey);
-                btn.setAttribute("aria-pressed", rKey.equals(workloadRange) ? "true" : "false");
-                btn.addEventListener("click", evt -> {
-                    if (rKey.equals(workloadRange)) return;
-                    workloadRange = rKey;
-                    if (!lastSource.isEmpty()) render(lastSource, lastDetail);
-                });
+            HTMLElement head = (HTMLElement) boardSec.querySelector(".panel-head");
+            if (head != null) {
+                head.className = "panel-head workload-panel-head";
+                HTMLElement rangeGroup = add(head, "div", "");
+                rangeGroup.className = "workload-range-toggle";
+                rangeGroup.setAttribute("role", "group");
+                rangeGroup.setAttribute("aria-label", Labels.t("agents.workloadRangeAria", "집계 기간 선택"));
+                String[][] ranges = new String[][]{
+                        {"24h", Labels.t("agents.workloadRange24h", "최근 24시간")},
+                        {"7d", Labels.t("agents.workloadRange7d", "최근 7일")}
+                };
+                for (String[] rg : ranges) {
+                    final String rKey = rg[0];
+                    HTMLElement btn = add(rangeGroup, "button", rg[1]);
+                    btn.setAttribute("type", "button");
+                    btn.className = "workload-range-btn" + (rKey.equals(workloadRange) ? " is-active" : "");
+                    btn.setAttribute("data-workload-range", rKey);
+                    btn.setAttribute("aria-pressed", rKey.equals(workloadRange) ? "true" : "false");
+                    btn.addEventListener("click", evt -> {
+                        if (rKey.equals(workloadRange)) return;
+                        workloadRange = rKey;
+                        if (!lastSource.isEmpty()) render(lastSource, lastDetail);
+                    });
+                }
             }
 
-            HTMLElement grid = add(sec, "div", "");
-            grid.id = "companion-workloads-grid";
-            grid.className = "workload-grid";
-
             boolean is24h = "24h".equals(workloadRange);
+            List<Integer> countsList = new ArrayList<>();
             for (JSONValue iv : items) {
                 JSONObject wl = iv.isObject();
                 if (wl == null) continue;
-                renderWorkloadCard(grid, wl, is24h);
+                countsList.add(renderWorkloadLane(lanes, wl, is24h));
             }
-        }, items, workloadRange);
+            int[] laneCounts = new int[countsList.size()];
+            for (int i = 0; i < countsList.size(); i++) laneCounts[i] = countsList.get(i);
+            finishKanban(lanes, laneCounts);
+        }, items, workloadRange, expandedWorkloadDecks.toString());
     }
 
-    private void renderWorkloadCard(HTMLElement grid, JSONObject wl, boolean is24h) {
+    private int renderWorkloadLane(HTMLElement lanes, JSONObject wl, boolean is24h) {
         String seatId = str(wl, "seat_id");
         String delegateName = str(wl, "delegate");
         String modelName = str(wl, "model");
@@ -254,38 +258,35 @@ public class Agents implements EntryPoint {
                         ? Labels.t("agents.workloadStatusScheduled", "예약 있음")
                         : Labels.t("agents.workloadStatusIdle", "유휴"));
 
-        HTMLElement card = add(grid, "article", "");
-        card.className = "workload-card";
-        card.setAttribute("data-seat-workload", seatId);
-        card.setAttribute("data-workload-status", status);
+        HTMLElement laneBody = kanbanLaneWithIcon(lanes, seatId, statusTone, Icons.USERS);
+        HTMLElement lane = (HTMLElement) laneBody.parentElement;
+        lane.className = "lane workload-lane";
+        lane.setAttribute("data-seat-workload", seatId);
+        lane.setAttribute("data-workload-status", status);
 
-        HTMLElement top = add(card, "div", "");
-        top.className = "workload-card-head";
-        HTMLElement idGroup = add(top, "div", "");
-        idGroup.className = "workload-card-id";
-        HTMLElement nameEl = add(idGroup, "strong", "");
-        Icons.inline(nameEl, Icons.USERS);
-        nameEl.appendChild(DomGlobal.document.createTextNode(" " + seatId));
+        HTMLElement laneHead = (HTMLElement) lane.querySelector(".lane-head");
+        if (laneHead != null) {
+            HTMLElement stBadge = add(laneHead, "small", statusText);
+            stBadge.className = "workload-status-badge";
+            stBadge.setAttribute("data-tone", statusTone);
+        }
+
+        // Pinned lane summary (model/delegate + 24h/7d metrics + proportional activity bar)
+        HTMLElement summary = (HTMLElement) DomGlobal.document.createElement("div");
+        summary.className = "workload-lane-summary";
         String metaText = delegateName + (modelName.isEmpty() ? "" : (" · " + modelName));
         if (!metaText.isEmpty()) {
-            add(idGroup, "span", metaText).className = "workload-card-meta";
+            add(summary, "div", metaText).className = "workload-card-meta";
         }
-        HTMLElement stBadge = add(top, "small", statusText);
-        stBadge.className = "workload-status-badge";
-        stBadge.setAttribute("data-tone", statusTone);
-
-        // 1. Activity summary & proportional bar
-        HTMLElement metrics = add(card, "div", "");
-        metrics.className = "workload-metrics";
         String summaryLine = Labels.t("agents.workloadMetricsSummary", "케이스 {0}건 · 루틴 {1}건",
                 String.valueOf(casesCount), String.valueOf(routinesCount));
         if (activeMinutes > 0) {
             summaryLine += " · " + Labels.t("agents.workloadMinutes", "누적 {0}분", String.valueOf(activeMinutes));
         }
-        add(metrics, "div", summaryLine).className = "workload-metrics-text";
+        add(summary, "div", summaryLine).className = "workload-metrics-text";
 
         int totalCount = casesCount + routinesCount;
-        HTMLElement bar = add(metrics, "div", "");
+        HTMLElement bar = add(summary, "div", "");
         bar.className = "workload-bar";
         bar.setAttribute("aria-hidden", "true");
         if (totalCount > 0) {
@@ -302,80 +303,119 @@ public class Agents implements EntryPoint {
                 segR.style.setProperty("width", routinePct + "%");
             }
         }
+        lane.insertBefore(summary, laneBody);
 
-        // 2. Current & recent work
         List<JSONValue> currentWork = values(wl, "current_work");
+        List<JSONValue> upcomingWork = values(wl, "upcoming_work");
         List<JSONValue> recentWork = values(wl, "recent_work");
-        HTMLElement doneSec = add(card, "div", "");
-        doneSec.className = "workload-section";
-        add(doneSec, "div", Labels.t("agents.workloadSectionRecent", "수행 중 · 최근 한 일")).className = "workload-section-label";
-        if (currentWork.isEmpty() && recentWork.isEmpty()) {
-            add(doneSec, "p", Labels.t("agents.workloadNoRecent", "최근 수행 이력이 없습니다.")).className = "workload-empty";
-        } else {
-            HTMLElement list = add(doneSec, "div", "");
-            list.className = "workload-list";
+
+        // 1. Running work cards
+        if (!currentWork.isEmpty()) {
+            HTMLElement runGroup = add(laneBody, "div", "");
+            runGroup.className = "workload-lane-group";
+            add(runGroup, "div", Labels.t("agents.workloadSectionRunning", "수행 중")).className = "workload-section-label";
             for (JSONValue cv : currentWork) {
                 JSONObject item = cv.isObject();
-                if (item != null) appendWorkloadItemRow(list, item, true);
+                if (item != null) appendWorkloadKCard(runGroup, item, "running");
             }
+        }
+
+        // 2. Queued / upcoming work — Card Deck stack when >= 2 items
+        if (!upcomingWork.isEmpty()) {
+            HTMLElement upGroup = add(laneBody, "div", "");
+            upGroup.className = "workload-lane-group workload-deck-group";
+            add(upGroup, "div", Labels.t("agents.workloadSectionUpcoming", "예정된 일")).className = "workload-section-label";
+
+            List<JSONObject> upcomingObjs = new ArrayList<>();
+            for (JSONValue uv : upcomingWork) {
+                if (uv != null && uv.isObject() != null) upcomingObjs.add(uv.isObject());
+            }
+            if (upcomingObjs.size() == 1) {
+                appendWorkloadKCard(upGroup, upcomingObjs.get(0), "queued");
+            } else if (upcomingObjs.size() >= 2) {
+                boolean expanded = expandedWorkloadDecks.contains(seatId);
+                HTMLElement deck = add(upGroup, "div", "");
+                deck.className = "workload-deck" + (expanded ? " is-expanded" : " is-stacked");
+                deck.setAttribute("data-deck-seat", seatId);
+                deck.setAttribute("data-deck-count", String.valueOf(upcomingObjs.size()));
+
+                if (!expanded) {
+                    HTMLElement trigger = add(deck, "button", "");
+                    trigger.setAttribute("type", "button");
+                    trigger.className = "workload-deck-trigger";
+                    trigger.setAttribute("aria-expanded", "false");
+                    if (upcomingObjs.size() >= 3) {
+                        HTMLElement l3 = add(trigger, "span", "");
+                        l3.className = "workload-deck-layer layer-3";
+                        l3.setAttribute("aria-hidden", "true");
+                    }
+                    HTMLElement l2 = add(trigger, "span", "");
+                    l2.className = "workload-deck-layer layer-2";
+                    l2.setAttribute("aria-hidden", "true");
+
+                    JSONObject topItem = upcomingObjs.get(0);
+                    HTMLElement front = add(trigger, "div", "");
+                    front.className = "workload-kcard is-queued workload-deck-top";
+                    populateWorkloadKCardContent(front, topItem, "queued");
+                    HTMLElement deckFoot = add(front, "div", "");
+                    deckFoot.className = "workload-deck-footer";
+                    add(deckFoot, "span", Labels.t("agents.workloadDeckMore", "+{0}건 대기",
+                            String.valueOf(upcomingObjs.size() - 1))).className = "workload-deck-count-pill";
+                    add(deckFoot, "span", Labels.t("agents.workloadDeckExpand", "덱 펼치기")).className = "workload-deck-hint";
+
+                    trigger.addEventListener("click", evt -> {
+                        expandedWorkloadDecks.add(seatId);
+                        if (!lastSource.isEmpty()) render(lastSource, lastDetail);
+                    });
+                } else {
+                    HTMLElement collapseBtn = add(deck, "button", Labels.t("agents.workloadDeckCollapse",
+                            "카드 덱 접기 ({0}건)", String.valueOf(upcomingObjs.size())));
+                    collapseBtn.setAttribute("type", "button");
+                    collapseBtn.className = "workload-deck-collapse";
+                    collapseBtn.setAttribute("aria-expanded", "true");
+                    collapseBtn.addEventListener("click", evt -> {
+                        expandedWorkloadDecks.remove(seatId);
+                        if (!lastSource.isEmpty()) render(lastSource, lastDetail);
+                    });
+
+                    HTMLElement list = add(deck, "div", "");
+                    list.className = "workload-deck-list";
+                    for (JSONObject item : upcomingObjs) {
+                        appendWorkloadKCard(list, item, "queued");
+                    }
+                }
+            }
+        }
+
+        // 3. Recently completed work cards
+        if (!recentWork.isEmpty()) {
+            HTMLElement doneGroup = add(laneBody, "div", "");
+            doneGroup.className = "workload-lane-group";
+            add(doneGroup, "div", Labels.t("agents.workloadSectionRecentDone", "최근 완료")).className = "workload-section-label";
             for (JSONValue rv : recentWork) {
                 JSONObject item = rv.isObject();
-                if (item != null) appendWorkloadItemRow(list, item, false);
+                if (item != null) {
+                    String itemState = "error".equals(str(item, "status")) ? "error" : "done";
+                    appendWorkloadKCard(doneGroup, item, itemState);
+                }
             }
         }
 
-        // 3. Upcoming work
-        List<JSONValue> upcomingWork = values(wl, "upcoming_work");
-        HTMLElement upSec = add(card, "div", "");
-        upSec.className = "workload-section";
-        add(upSec, "div", Labels.t("agents.workloadSectionUpcoming", "예정된 일")).className = "workload-section-label";
-        if (upcomingWork.isEmpty()) {
-            add(upSec, "p", Labels.t("agents.workloadNoUpcoming", "예정된 작업이 없습니다.")).className = "workload-empty";
-        } else {
-            HTMLElement list = add(upSec, "div", "");
-            list.className = "workload-list";
-            for (JSONValue uv : upcomingWork) {
-                JSONObject item = uv.isObject();
-                if (item != null) appendWorkloadItemRow(list, item, false);
-            }
+        if (currentWork.isEmpty() && upcomingWork.isEmpty() && recentWork.isEmpty()) {
+            add(laneBody, "p", Labels.t("agents.workloadNoRecent", "최근 수행 이력이 없습니다.")).className = "lane-empty";
         }
+        return currentWork.size() + upcomingWork.size() + recentWork.size();
     }
 
-    private void appendWorkloadItemRow(HTMLElement list, JSONObject item, boolean isRunning) {
+    private void appendWorkloadKCard(HTMLElement container, JSONObject item, String cardMode) {
         String kind = str(item, "kind");
         String id = str(item, "id");
-        String title = str(item, "title");
-        String st = str(item, "status");
-        String schedule = str(item, "schedule");
-        String at = str(item, "at");
-
-        HTMLElement row = add(list, "button", "");
-        row.setAttribute("type", "button");
-        row.className = "workload-item" + (isRunning ? " is-running" : "");
-        row.setAttribute("data-work-kind", kind);
-
-        String kindLabel = "routine".equals(kind)
-                ? Labels.t("agents.workloadKindRoutine", "루틴")
-                : Labels.t("agents.workloadKindCase", "케이스");
-        HTMLElement kindBadge = add(row, "span", kindLabel);
-        kindBadge.className = "workload-kind-tag";
-        kindBadge.setAttribute("data-tone", isRunning ? "active" : ("error".equals(st) ? "error" : ("routine".equals(kind) ? "done" : "neutral")));
-
-        add(row, "span", title.isEmpty() ? id : title).className = "workload-item-title";
-
-        String trail = "";
-        if (isRunning) {
-            trail = Labels.t("agents.workloadStatusRunning", "실행 중");
-        } else if (!schedule.isEmpty()) {
-            trail = schedule + (at.isEmpty() ? "" : (" · " + compactIsoStamp(at)));
-        } else if (!at.isEmpty()) {
-            trail = compactIsoStamp(at);
-        }
-        if (!trail.isEmpty()) {
-            add(row, "span", trail).className = "workload-item-meta";
-        }
-
-        row.addEventListener("click", evt -> {
+        HTMLElement card = add(container, "button", "");
+        card.setAttribute("type", "button");
+        card.className = "workload-kcard is-" + cardMode;
+        card.setAttribute("data-work-kind", kind);
+        populateWorkloadKCardContent(card, item, cardMode);
+        card.addEventListener("click", evt -> {
             if ("case".equals(kind) && !id.isEmpty()) {
                 Host.go("/cases/" + com.google.gwt.http.client.URL.encodePathSegment(id));
             } else {
@@ -383,6 +423,56 @@ public class Agents implements EntryPoint {
                 if (rtSec != null) rtSec.scrollIntoView();
             }
         });
+    }
+
+    private void populateWorkloadKCardContent(HTMLElement card, JSONObject item, String cardMode) {
+        String kind = str(item, "kind");
+        String id = str(item, "id");
+        String title = str(item, "title");
+        String schedule = str(item, "schedule");
+        String at = str(item, "at");
+
+        HTMLElement topRow = add(card, "div", "");
+        topRow.className = "workload-kcard-top";
+        String kindLabel = "routine".equals(kind)
+                ? Labels.t("agents.workloadKindRoutine", "루틴")
+                : Labels.t("agents.workloadKindCase", "케이스");
+        HTMLElement kindBadge = add(topRow, "span", kindLabel);
+        kindBadge.className = "workload-kind-tag";
+        kindBadge.setAttribute("data-tone", "running".equals(cardMode) ? "active" : ("error".equals(cardMode) ? "error" : ("routine".equals(kind) ? "done" : "neutral")));
+
+        String stateLabel;
+        String stateTone;
+        if ("running".equals(cardMode)) {
+            stateLabel = Labels.t("agents.workloadStatusRunning", "실행 중");
+            stateTone = "active";
+        } else if ("error".equals(cardMode)) {
+            stateLabel = Labels.t("agents.workloadOutcomeError", "오류");
+            stateTone = "error";
+        } else if ("queued".equals(cardMode)) {
+            stateLabel = Labels.t("agents.workloadOutcomeQueued", "대기");
+            stateTone = "warn";
+        } else {
+            stateLabel = Labels.t("agents.workloadOutcomeDone", "완료");
+            stateTone = "done";
+        }
+        HTMLElement stTag = add(topRow, "span", stateLabel);
+        stTag.className = "workload-kcard-state";
+        stTag.setAttribute("data-tone", stateTone);
+
+        add(card, "div", title.isEmpty() ? id : title).className = "workload-kcard-title";
+
+        String trail = "";
+        if (!schedule.isEmpty()) {
+            trail = schedule + (at.isEmpty() ? "" : (" · " + compactIsoStamp(at)));
+        } else if (!at.isEmpty()) {
+            trail = compactIsoStamp(at);
+        } else if (!id.isEmpty() && !id.equals(title)) {
+            trail = id;
+        }
+        if (!trail.isEmpty()) {
+            add(card, "div", trail).className = "workload-kcard-meta";
+        }
     }
 
     private static String compactIsoStamp(String iso) {
