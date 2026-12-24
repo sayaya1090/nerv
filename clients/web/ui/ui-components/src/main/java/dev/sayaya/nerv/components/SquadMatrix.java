@@ -22,6 +22,8 @@ import static dev.sayaya.nerv.components.View.*;
  * showing which agent/seat is executing, waiting, locked, or verified on which case task rail.
  */
 public final class SquadMatrix {
+    private static final Map<String, String> lastCellSignatures = new HashMap<>();
+
     private SquadMatrix() {}
 
     public static boolean hasData(JSONObject matrix) {
@@ -138,6 +140,7 @@ public final class SquadMatrix {
         }
 
         HTMLElement tbody = add(table, "tbody", "");
+        boolean hadPriorRender = !lastCellSignatures.isEmpty();
         for (JSONObject sq : squads) {
             String cid = str(sq, "case_id");
             String cState = str(sq, "state");
@@ -182,10 +185,24 @@ public final class SquadMatrix {
                 HTMLElement td = add(tr, "td", "");
                 td.className = "matrix-cell";
                 List<JSONValue> tasks = cells == null ? new ArrayList<>() : values(cells, sid);
+                StringBuilder sigBuf = new StringBuilder();
+                for (JSONValue tv : tasks) {
+                    JSONObject t = tv.isObject();
+                    if (t == null) continue;
+                    if (sigBuf.length() > 0) sigBuf.append('|');
+                    sigBuf.append(str(t, "task_id")).append(':').append(str(t, "status")).append(':').append(str(t, "lock_decision_id"));
+                }
+                String nextSig = sigBuf.toString();
+                String prevSig = lastCellSignatures.put(cid + ":" + sid, nextSig);
+                boolean cellChanged = hadPriorRender && (prevSig == null || !prevSig.equals(nextSig));
                 if (tasks.isEmpty()) {
                     HTMLElement idle = add(td, "span", "—");
                     idle.className = "cell-idle";
                     idle.setAttribute("aria-label", Labels.t("matrix.s011", "배정 없음"));
+                    if (prevSig != null && !prevSig.isEmpty()) {
+                        idle.classList.add("nerv-empty-entering");
+                        elemental2.dom.DomGlobal.setTimeout(args -> idle.classList.remove("nerv-empty-entering"), 240);
+                    }
                     continue;
                 }
                 for (JSONValue tv : tasks) {
@@ -199,6 +216,10 @@ public final class SquadMatrix {
 
                     HTMLElement pill = add(td, "div", "");
                     pill.className = "mcell-task";
+                    if (cellChanged) {
+                        pill.classList.add("nerv-card-entering");
+                        elemental2.dom.DomGlobal.setTimeout(args -> pill.classList.remove("nerv-card-entering"), 240);
+                    }
                     pill.setAttribute("data-tone", taskStatusTone(st));
                     pill.setAttribute("role", "link");
                     pill.setAttribute("tabindex", "0");

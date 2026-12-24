@@ -196,6 +196,7 @@ final class MilestoneKanban {
         HTMLElement laneRunning = kanbanLaneRunning;
         HTMLElement lanePassed = kanbanLanePassed;
         HTMLElement laneFailed = kanbanLaneFailed;
+        boolean hadPriorRender = !kanbanCardEls.isEmpty();
         Set<String> seenKeys = new LinkedHashSet<>();
         int[] laneCounts = new int[4];
         for (int i = 0; i < allMilestones.size(); i++) {
@@ -587,10 +588,31 @@ final class MilestoneKanban {
             if (existingEl != null && existingEl.isConnected && laneKey.equals(kanbanCardLanes.get(cardKey)) && existingEl.parentNode != null) {
                 existingEl.parentNode.replaceChild(card, existingEl);
             } else {
+                elemental2.dom.DOMRect prevRect = (existingEl != null && existingEl.isConnected)
+                        ? existingEl.getBoundingClientRect()
+                        : null;
                 if (existingEl != null && existingEl.parentNode != null) {
                     existingEl.parentNode.removeChild(existingEl);
                 }
                 target.appendChild(card);
+                if (prevRect != null && prevRect.width > 0) {
+                    elemental2.dom.DOMRect nextRect = card.getBoundingClientRect();
+                    double dx = prevRect.left - nextRect.left;
+                    double dy = prevRect.top - nextRect.top;
+                    if (nextRect.width > 0 && (Math.abs(dx) > 1 || Math.abs(dy) > 1)) {
+                        card.style.transform = "translate(" + Math.round(dx) + "px, " + Math.round(dy) + "px)";
+                        card.getBoundingClientRect();
+                        card.classList.add("nerv-card-flip");
+                        card.style.transform = "";
+                        DomGlobal.setTimeout(args -> card.classList.remove("nerv-card-flip"), 260);
+                    } else {
+                        card.classList.add("nerv-card-entering");
+                        DomGlobal.setTimeout(args -> card.classList.remove("nerv-card-entering"), 240);
+                    }
+                } else if (hadPriorRender) {
+                    card.classList.add("nerv-card-entering");
+                    DomGlobal.setTimeout(args -> card.classList.remove("nerv-card-entering"), 240);
+                }
             }
             kanbanCardEls.put(cardKey, card);
             kanbanCardSigs.put(cardKey, cardSig);
@@ -602,7 +624,12 @@ final class MilestoneKanban {
         }
         for (String staleKey : staleCardKeys) {
             HTMLElement el = kanbanCardEls.remove(staleKey);
-            if (el != null && el.parentNode != null) el.parentNode.removeChild(el);
+            if (el != null && el.parentNode != null) {
+                el.classList.add("nerv-card-leaving");
+                DomGlobal.setTimeout(args -> {
+                    if (el.parentNode != null) el.parentNode.removeChild(el);
+                }, 190);
+            }
             kanbanCardSigs.remove(staleKey);
             kanbanCardLanes.remove(staleKey);
         }

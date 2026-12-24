@@ -36,6 +36,8 @@ import static dev.sayaya.nerv.components.View.*;
 
 final class CaseAdvancedOpsPanel {
     final Cases host;
+    private final Map<String, String> lastTaskLanes = new HashMap<>();
+    private final Map<String, int[]> lastTaskLaneCounts = new HashMap<>();
 
     CaseAdvancedOpsPanel(Cases host) {
         this.host = host;
@@ -792,6 +794,8 @@ final class CaseAdvancedOpsPanel {
         HTMLElement lanePending = kanbanLaneWithIcon(lanes, Labels.t("cases.s031", "실행 대기"), "neutral", Icons.CLOCK);
         HTMLElement laneRunning = kanbanLaneWithIcon(lanes, Labels.t("cases.s032", "실행 및 검증 중"), "active", Icons.GEARS);
         HTMLElement laneDone = kanbanLaneWithIcon(lanes, Labels.t("cases.s033", "검증 완료 및 판정"), "done", Icons.CIRCLE_CHECK_SOLID);
+        boolean hadPriorCase = lastTaskLaneCounts.containsKey(caseId);
+        int[] nextLaneCounts = new int[4];
 
         for (JSONValue val : dagRaw) {
             JSONObject n = val.isObject();
@@ -820,17 +824,50 @@ final class CaseAdvancedOpsPanel {
             }
 
             HTMLElement targetLane;
-            if ("blocked".equals(status)) targetLane = laneBlocked;
-            else if ("running".equals(status)) targetLane = laneRunning;
-            else if ("passed".equals(status) || "failed".equals(status)) targetLane = laneDone;
-            else targetLane = lanePending;
+            String laneKey;
+            if ("blocked".equals(status)) {
+                targetLane = laneBlocked;
+                laneKey = "blocked";
+                nextLaneCounts[0]++;
+            } else if ("running".equals(status)) {
+                targetLane = laneRunning;
+                laneKey = "running";
+                nextLaneCounts[2]++;
+            } else if ("passed".equals(status) || "failed".equals(status)) {
+                targetLane = laneDone;
+                laneKey = "done";
+                nextLaneCounts[3]++;
+            } else {
+                targetLane = lanePending;
+                laneKey = "pending";
+                nextLaneCounts[1]++;
+            }
 
             HTMLElement item = subCardIn(targetLane, nodeCode, label, badge, tone);
+            String prevLane = lastTaskLanes.put(caseId + ":" + nid, laneKey);
+            if (hadPriorCase && (prevLane == null || !prevLane.equals(laneKey))) {
+                item.classList.add("nerv-card-entering");
+                DomGlobal.setTimeout(args -> item.classList.remove("nerv-card-entering"), 240);
+            }
             if (!sub.isEmpty()) field(item, isDecision ? Labels.t("cases.s037", "결정 분류") : Labels.t("cases.s038", "컴패니언"), sub);
             if (!depLabels.isEmpty()) field(item, Labels.t("cases.s039", "선행 조건"), String.join(", ", depLabels));
         }
 
         finishKanban(lanes);
+        int[] prevLaneCounts = lastTaskLaneCounts.put(caseId, nextLaneCounts);
+        if (prevLaneCounts != null) {
+            HTMLElement[] taskLanes = new HTMLElement[]{laneBlocked, lanePending, laneRunning, laneDone};
+            for (int i = 0; i < taskLanes.length; i++) {
+                if (prevLaneCounts[i] > 0 && nextLaneCounts[i] == 0) {
+                    elemental2.dom.Element emptyEl = taskLanes[i].querySelector(".lane-empty");
+                    if (emptyEl != null) {
+                        emptyEl.classList.add("nerv-empty-entering");
+                        final elemental2.dom.Element animEmpty = emptyEl;
+                        DomGlobal.setTimeout(args -> animEmpty.classList.remove("nerv-empty-entering"), 240);
+                    }
+                }
+            }
+        }
         FlowGraph.render(
                 root(),
                 "PACT DEPENDENCY GRAPH",
