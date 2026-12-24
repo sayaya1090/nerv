@@ -133,3 +133,27 @@ test('CASE-NERV-596: releases-ui uses BehaviorSubject, RxBindings, and Subscript
   assert.match(projectsSrc, /BehaviorSubject<Integer> projFormTick\$/);
   assert.match(projectsSrc, /Observable\.merge\(Observable\.fromEvent\(el, "change"\), Observable\.fromEvent\(el, "input"\)\)/);
 });
+
+test('CASE-NERV-597: seats-ui, agents-ui, hub-ui, settings-ui, and cost-ui use sayaya-rx streams and SubscriptionBag', () => {
+  const seatsSrc = readText('seats-ui/src/main/java/dev/sayaya/nerv/seats/Seats.java');
+  assert.match(seatsSrc, /BehaviorSubject<String> provider\$/);
+  assert.match(seatsSrc, /BehaviorSubject<String> model\$/);
+  assert.match(seatsSrc, /SubscriptionBag\.forCurrentPage\(\)/);
+
+  const agentsSrc = readText('agents-ui/src/main/java/dev/sayaya/nerv/agents/Agents.java');
+  assert.match(agentsSrc, /BehaviorSubject<String> statusFilter\$/);
+  assert.match(agentsSrc, /RxBindings\.searchInput\(searchField, 140\)/);
+
+  const hubSrc = readText('hub-ui/src/main/java/dev/sayaya/nerv/hub/Hub.java');
+  assert.match(hubSrc, /BehaviorSubject<Integer> filterTick\$/);
+  assert.match(hubSrc, /RxBindings\.searchInput\(searchInput, 140\)/);
+
+  const settingsSrc = readText('settings-ui/src/main/java/dev/sayaya/nerv/settings/Settings.java');
+  assert.match(settingsSrc, /BehaviorSubject<String> activeTab\$/);
+  assert.match(settingsSrc, /Observable\.fromEvent\(nav, "change"\)/);
+
+  const costSrc = readText('cost-ui/src/main/java/dev/sayaya/nerv/cost/Cost.java');
+  assert.match(costSrc, /BehaviorSubject<String> activeWindow\$/);
+  assert.match(costSrc, /\.switchMap\(winKey ->/);
+  assert.match(costSrc, /RxBindings\.searchInput\(searchField, 140\)/);
+});

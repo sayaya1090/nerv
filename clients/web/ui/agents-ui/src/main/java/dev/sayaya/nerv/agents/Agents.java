@@ -2,6 +2,9 @@ package dev.sayaya.nerv.agents;
 
 import dev.sayaya.nerv.components.Icons;
 import dev.sayaya.nerv.components.Labels;
+import dev.sayaya.nerv.components.RxBindings;
+import dev.sayaya.nerv.components.SubscriptionBag;
+import dev.sayaya.rx.subject.BehaviorSubject;
 
 import com.google.gwt.core.client.EntryPoint;
 import com.google.gwt.json.client.JSONArray;
@@ -518,6 +521,13 @@ public class Agents implements EntryPoint {
         bar.id = "agents-filter-bar";
         bar.className = "flow-panel agents-filter-bar";
 
+        SubscriptionBag filterBag = SubscriptionBag.forCurrentPage();
+        BehaviorSubject<String> statusFilter$ = BehaviorSubject.behavior(statusFilter);
+        filterBag.add(statusFilter$.skip(1).distinctUntilChanged().subscribe(nextStatus -> {
+            statusFilter = nextStatus == null || nextStatus.isEmpty() ? "all" : nextStatus;
+            if (!lastSource.isEmpty()) render(lastSource, lastDetail);
+        }));
+
         HTMLElement chipsWrap = add(bar, "md-chip-set", "");
         chipsWrap.id = "agents-status-chips";
         chipsWrap.className = "agents-filter-chips";
@@ -536,11 +546,7 @@ public class Agents implements EntryPoint {
             boolean selected = fKey.equals(statusFilter);
             jsinterop.base.Js.asPropertyMap(chip).set("selected", selected);
             if (selected) chip.setAttribute("selected", "");
-            chip.addEventListener("click", evt -> {
-                if (fKey.equals(statusFilter)) return;
-                statusFilter = fKey;
-                if (!lastSource.isEmpty()) render(lastSource, lastDetail);
-            });
+            chip.addEventListener("click", evt -> statusFilter$.next(fKey));
         }
 
         HTMLElement searchField = add(bar, "md-outlined-text-field", "");
@@ -552,10 +558,10 @@ public class Agents implements EntryPoint {
         searchField.setAttribute("placeholder", searchLbl);
         Icons.slot(searchField, "leading-icon", Icons.MAGNIFYING_GLASS);
         if (!searchQuery.isEmpty()) setFieldValue(searchField, searchQuery);
-        searchField.addEventListener("input", evt -> {
-            searchQuery = fieldValue(searchField);
+        filterBag.add(RxBindings.searchInput(searchField, 140).subscribe(q -> {
+            searchQuery = q;
             if (!lastSource.isEmpty()) render(lastSource, lastDetail);
-        });
+        }));
 
         HTMLElement countEl = add(bar, "span",
                 Labels.t("agents.filterCount", "{0} / {1}개 표시", String.valueOf(shown), String.valueOf(total)));

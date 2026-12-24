@@ -2,6 +2,9 @@ package dev.sayaya.nerv.hub;
 
 import dev.sayaya.nerv.components.Icons;
 import dev.sayaya.nerv.components.Labels;
+import dev.sayaya.nerv.components.RxBindings;
+import dev.sayaya.nerv.components.SubscriptionBag;
+import dev.sayaya.rx.subject.BehaviorSubject;
 
 import com.google.gwt.core.client.EntryPoint;
 import com.google.gwt.http.client.URL;
@@ -296,6 +299,11 @@ public class Hub implements EntryPoint {
                     {"stale", Labels.t("hub.s026", "재검토 필요")},
                     {"clean", Labels.t("hub.s035", "검증 정본 및 공개본")}
             };
+            SubscriptionBag hubBag = SubscriptionBag.forCurrentPage();
+            BehaviorSubject<Integer> filterTick$ = BehaviorSubject.behavior(0);
+            hubBag.add(filterTick$.skip(1).subscribe(ignore -> {
+                if (refreshWikiRef != null) refreshWikiRef.run();
+            }));
             for (String[] def : filterDefs) {
                 String key = def[0];
                 HTMLElement fc = add(filterSet, "md-filter-chip", "");
@@ -309,7 +317,8 @@ public class Hub implements EntryPoint {
                     boolean sel = Boolean.TRUE.equals(Js.asPropertyMap(fc).get("selected"));
                     if (sel) activeFilters.add(key);
                     else activeFilters.remove(key);
-                    if (refreshWikiRef != null) refreshWikiRef.run();
+                    Integer cur = filterTick$.getValue();
+                    filterTick$.next((cur == null ? 0 : cur) + 1);
                 });
             }
 
@@ -343,17 +352,18 @@ public class Hub implements EntryPoint {
                     showFullLineage = false;
                     lineageExpandedOnce = false;
                     Host.syncURL("/hub", false);
-                    if (refreshWikiRef != null) refreshWikiRef.run();
+                    Integer cur = filterTick$.getValue();
+                    filterTick$.next((cur == null ? 0 : cur) + 1);
                 }
             });
-            searchInput.addEventListener("input", evt -> {
-                searchQuery = fieldValue(searchInput);
+            hubBag.add(RxBindings.searchInput(searchInput, 140).subscribe(q -> {
+                searchQuery = q;
                 if (!searchQuery.trim().isEmpty() && !selectedKey.isEmpty()) {
                     selectedKey = "";
                     Host.syncURL("/hub", true);
                 }
                 if (refreshWikiRef != null) refreshWikiRef.run();
-            });
+            }));
         }, showAllVersions, supersededCount);
 
         if (shell == null) return;

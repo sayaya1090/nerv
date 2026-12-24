@@ -8,6 +8,9 @@ import com.google.gwt.json.client.JSONParser;
 import com.google.gwt.json.client.JSONString;
 import com.google.gwt.json.client.JSONValue;
 import dev.sayaya.nerv.bridge.Host;
+import dev.sayaya.nerv.components.SubscriptionBag;
+import dev.sayaya.rx.Observable;
+import dev.sayaya.rx.subject.BehaviorSubject;
 import dev.sayaya.nerv.components.Icons;
 import dev.sayaya.nerv.components.Labels;
 import elemental2.dom.DomGlobal;
@@ -140,17 +143,23 @@ public class Settings implements EntryPoint {
             add(tabEl, "span", tabs[i][1]);
         }
         jsinterop.base.Js.asPropertyMap(nav).set("activeTabIndex", activeIdx);
-        nav.addEventListener("change", evt -> {
+        SubscriptionBag tabBag = SubscriptionBag.forCurrentPage();
+        BehaviorSubject<String> activeTab$ = BehaviorSubject.behavior(activeTab);
+        tabBag.add(activeTab$.skip(1).distinctUntilChanged().subscribe(tabId -> {
+            if (tabId == null || tabId.isEmpty()) return;
+            activeTab = tabId;
+            saveSettingsTab(tabId);
+            applySettingsTabVisibility(tabId);
+        }));
+        tabBag.add(Observable.fromEvent(nav, "change").subscribe(evt -> {
             Object activeObj = jsinterop.base.Js.asPropertyMap(nav).get("activeTab");
             if (activeObj instanceof elemental2.dom.Element) {
                 String tabId = ((elemental2.dom.Element) activeObj).getAttribute("data-tab");
-                if (tabId != null && !tabId.isEmpty() && !tabId.equals(activeTab)) {
-                    activeTab = tabId;
-                    saveSettingsTab(tabId);
-                    applySettingsTabVisibility(tabId);
+                if (tabId != null && !tabId.isEmpty()) {
+                    activeTab$.next(tabId);
                 }
             }
-        });
+        }));
     }
 
     private static native String loadInitialSettingsTab() /*-{
