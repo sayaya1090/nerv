@@ -2,7 +2,10 @@ package dev.sayaya.nerv.cases;
 
 import dev.sayaya.nerv.components.Icons;
 import dev.sayaya.nerv.components.Labels;
+import dev.sayaya.nerv.components.RxBindings;
 import dev.sayaya.nerv.components.SessionSuggestBox;
+import dev.sayaya.nerv.components.SubscriptionBag;
+import dev.sayaya.rx.subject.BehaviorSubject;
 
 import com.google.gwt.core.client.EntryPoint;
 import com.google.gwt.http.client.URL;
@@ -529,10 +532,19 @@ final class CaseDetailPanel {
             amSwitch.id = "case-auto-merge-checkbox";
             amSwitch.setAttribute("icons", "");
             amSwitch.setAttribute("aria-label", Labels.t("cases.autoMergeOnVerifyLabel", "검증 완료 시 PR 자동 Merge"));
+            SubscriptionBag detailRelBag = SubscriptionBag.forCurrentPage();
+            BehaviorSubject<String> detailRelease$ = BehaviorSubject.behavior(targetRelId);
+            BehaviorSubject<Boolean> detailAutoMerge$ = BehaviorSubject.behavior(!targetRelId.isEmpty() && autoMergeOnVerify);
+            detailRelBag.add(RxBindings.bindSelect(relSelect, detailRelease$));
+            detailRelBag.add(RxBindings.bindSwitch(amSwitch, detailAutoMerge$));
             CaseCreateForm.setSwitchSelected(amSwitch, !targetRelId.isEmpty() && autoMergeOnVerify);
             Runnable syncDetailAutoMergeGuard = () -> {
-                boolean hasRel = !fieldValue(relSelect).trim().isEmpty();
+                String relVal = detailRelease$.getValue() == null ? "" : detailRelease$.getValue().trim();
+                boolean hasRel = !relVal.isEmpty();
                 if (!hasRel) {
+                    if (Boolean.TRUE.equals(detailAutoMerge$.getValue())) {
+                        detailAutoMerge$.next(false);
+                    }
                     CaseCreateForm.setSwitchSelected(amSwitch, false);
                     amSwitch.setAttribute("disabled", "");
                     jsinterop.base.Js.asPropertyMap(amSwitch).set("disabled", true);
@@ -544,20 +556,21 @@ final class CaseDetailPanel {
                     jsinterop.base.Js.asPropertyMap(amSwitch).set("disabled", false);
                     amWrap.classList.remove("is-disabled");
                     amWrap.removeAttribute("title");
-                    if (CaseCreateForm.isSwitchSelected(amSwitch)) amWrap.classList.add("is-active");
+                    if (Boolean.TRUE.equals(detailAutoMerge$.getValue())) amWrap.classList.add("is-active");
                     else amWrap.classList.remove("is-active");
                 }
             };
             final String[] prevDetailRel = new String[]{targetRelId};
-            relSelect.addEventListener("change", evt -> {
-                String nextRel = fieldValue(relSelect).trim();
+            detailRelBag.add(detailRelease$.skip(1).subscribe(rawRel -> {
+                String nextRel = rawRel == null ? "" : rawRel.trim();
                 if (prevDetailRel[0].isEmpty() && !nextRel.isEmpty()) {
                     CaseCreateForm.setSwitchSelected(amSwitch, true);
+                    detailAutoMerge$.next(true);
                 }
                 prevDetailRel[0] = nextRel;
                 syncDetailAutoMergeGuard.run();
-            });
-            amSwitch.addEventListener("change", evt -> syncDetailAutoMergeGuard.run());
+            }));
+            detailRelBag.add(detailAutoMerge$.skip(1).subscribe(ignore -> syncDetailAutoMergeGuard.run()));
             syncDetailAutoMergeGuard.run();
             final String targetCaseIdForRel = str(row, "case_id");
             HTMLElement saveRelBtn = actionWithIcon(roRow, Labels.t("cases.releaseOptionsSave", "옵션 저장"), () -> {

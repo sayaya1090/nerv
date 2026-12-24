@@ -2,7 +2,9 @@ package dev.sayaya.nerv.cases;
 
 import dev.sayaya.nerv.components.Icons;
 import dev.sayaya.nerv.components.Labels;
+import dev.sayaya.nerv.components.RxBindings;
 import dev.sayaya.nerv.components.SessionSuggestBox;
+import dev.sayaya.nerv.components.SubscriptionBag;
 
 import com.google.gwt.core.client.EntryPoint;
 import com.google.gwt.http.client.URL;
@@ -360,10 +362,11 @@ public class Cases implements EntryPoint {
             }
         };
 
-        searchField.addEventListener("input", evt -> {
-            archiveQuery = fieldValue(searchField);
+        SubscriptionBag archiveBag = SubscriptionBag.forCurrentPage();
+        archiveBag.add(RxBindings.searchInput(searchField, 140).subscribe(q -> {
+            archiveQuery = q;
             redrawList.run();
-        });
+        }));
         redrawList.run();
         root().appendChild(panel);
     }

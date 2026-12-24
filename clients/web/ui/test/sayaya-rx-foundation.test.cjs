@@ -73,3 +73,37 @@ test('CASE-NERV-594: SessionSuggestBox and Carousel use sayaya-rx streams instea
   assert.match(carouselSrc, /BehaviorSubject<Integer> activeIndex\$/);
   assert.match(carouselSrc, /SubscriptionBag\.forCurrentPage\(\)/);
 });
+
+test('CASE-NERV-595: inbox-ui and cases-ui use BehaviorSubject, RxBindings, SubscriptionBag, and combineLatestWith', () => {
+  const inboxSrc = readText('inbox-ui/src/main/java/dev/sayaya/nerv/inbox/Inbox.java');
+  assert.match(inboxSrc, /Live\.evidenceInvalidations\(\)/);
+  assert.match(inboxSrc, /SubscriptionBag\.forCurrentPage\(\)/);
+
+  const cardSrc = readText('inbox-ui/src/main/java/dev/sayaya/nerv/inbox/InboxDecisionCard.java');
+  assert.match(cardSrc, /BehaviorSubject<String> release\$/);
+  assert.match(cardSrc, /BehaviorSubject<Boolean> autoMerge\$/);
+  assert.match(cardSrc, /RxBindings\.bindSelect\(relSel, release\$\)/);
+  assert.match(cardSrc, /RxBindings\.bindSwitch\(autoMergeSwitch, autoMerge\$\)/);
+  assert.match(cardSrc, /release\$\.combineLatestWith\(/);
+
+  const createSrc = readText('cases-ui/src/main/java/dev/sayaya/nerv/cases/CaseCreateForm.java');
+  assert.match(createSrc, /BehaviorSubject<String> targetRelease\$/);
+  assert.match(createSrc, /RxBindings\.bindSelect\(targetReleaseSelect, targetRelease\$\)/);
+  assert.match(createSrc, /RxBindings\.bindSwitch\(autoMergeSwitch, autoMerge\$\)/);
+
+  const detailSrc = readText('cases-ui/src/main/java/dev/sayaya/nerv/cases/CaseDetailPanel.java');
+  assert.match(detailSrc, /BehaviorSubject<String> detailRelease\$/);
+  assert.match(detailSrc, /RxBindings\.bindSelect\(relSelect, detailRelease\$\)/);
+  assert.match(detailSrc, /RxBindings\.bindSwitch\(amSwitch, detailAutoMerge\$\)/);
+
+  const filterSrc = readText('cases-ui/src/main/java/dev/sayaya/nerv/cases/IssueFilters.java');
+  assert.match(filterSrc, /RxBindings\.searchInput\(searchField, 140\)/);
+  assert.match(filterSrc, /BehaviorSubject<Boolean> unassignedOnly\$/);
+
+  const triageSrc = readText('cases-ui/src/main/java/dev/sayaya/nerv/cases/IssueTriagePanel.java');
+  assert.match(triageSrc, /BehaviorSubject<String> bulkMode\$/);
+  assert.match(triageSrc, /BehaviorSubject<Integer> selectionVersion\$/);
+
+  const casesSrc = readText('cases-ui/src/main/java/dev/sayaya/nerv/cases/Cases.java');
+  assert.match(casesSrc, /RxBindings\.searchInput\(searchField, 140\)/);
+});

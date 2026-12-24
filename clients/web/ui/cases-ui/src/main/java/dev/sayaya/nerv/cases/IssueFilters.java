@@ -4,6 +4,9 @@ import com.google.gwt.json.client.JSONObject;
 import com.google.gwt.json.client.JSONValue;
 import dev.sayaya.nerv.components.Icons;
 import dev.sayaya.nerv.components.Labels;
+import dev.sayaya.nerv.components.RxBindings;
+import dev.sayaya.nerv.components.SubscriptionBag;
+import dev.sayaya.rx.subject.BehaviorSubject;
 import elemental2.core.JsDate;
 import elemental2.dom.DomGlobal;
 import elemental2.dom.HTMLElement;
@@ -359,27 +362,41 @@ final class IssueFilters {
         };
         applyRef[0] = apply;
 
-        searchField.addEventListener("input", evt -> {
+        SubscriptionBag filterBag = SubscriptionBag.forCurrentPage();
+        BehaviorSubject<Boolean> unassignedOnly$ = BehaviorSubject.behavior(host != null && host.issueUnassignedOnly);
+        BehaviorSubject<Boolean> compactView$ = BehaviorSubject.behavior(host != null && host.issueCompactView);
+        BehaviorSubject<String> sortOrder$ = BehaviorSubject.behavior(oldestFirst ? "old" : "new");
+
+        filterBag.add(RxBindings.searchInput(searchField, 140).subscribe(q -> {
             if (host != null) {
-                host.issueSearchQuery = fieldValue(searchField);
+                host.issueSearchQuery = q;
                 host.issuePage = 0;
             }
             apply.accept(false);
-        });
-        unassignedBtn.addEventListener("click", evt -> {
+        }));
+        filterBag.add(unassignedOnly$.skip(1).subscribe(on -> {
+            boolean flag = Boolean.TRUE.equals(on);
             if (host != null) {
-                host.issueUnassignedOnly = !host.issueUnassignedOnly;
+                host.issueUnassignedOnly = flag;
                 host.issuePage = 0;
-                setChipSelected(unassignedBtn, host.issueUnassignedOnly);
             }
+            setChipSelected(unassignedBtn, flag);
             apply.accept(true);
-        });
-        compactBtn.addEventListener("click", evt -> {
+        }));
+        filterBag.add(compactView$.skip(1).subscribe(on -> {
             if (host != null) {
-                host.issueCompactView = !host.issueCompactView;
+                host.issueCompactView = Boolean.TRUE.equals(on);
             }
             syncCompactClass.run();
-        });
+        }));
+        filterBag.add(sortOrder$.skip(1).subscribe(order -> {
+            oldestFirst = "old".equals(order);
+            if (host != null) host.issuePage = 0;
+            apply.accept(true);
+        }));
+
+        unassignedBtn.addEventListener("click", evt -> unassignedOnly$.next(!Boolean.TRUE.equals(unassignedOnly$.getValue())));
+        compactBtn.addEventListener("click", evt -> compactView$.next(!Boolean.TRUE.equals(compactView$.getValue())));
         selectPageBtn.addEventListener("click", evt -> {
             List<String> selectable = new ArrayList<>();
             boolean allSelected = true;
@@ -403,11 +420,7 @@ final class IssueFilters {
             if (onSelectionChange != null) onSelectionChange.run();
         });
 
-        sort.addEventListener("change", e -> {
-            oldestFirst = "old".equals(fieldValue(sort));
-            if (host != null) host.issuePage = 0;
-            apply.accept(true);
-        });
+        sort.addEventListener("change", e -> sortOrder$.next(fieldValue(sort)));
 
         for (String group : GROUPS) {
             Set<String> choices = new TreeSet<>();
