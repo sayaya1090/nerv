@@ -3,6 +3,9 @@ package dev.sayaya.nerv.components;
 import com.google.gwt.json.client.JSONObject;
 import com.google.gwt.json.client.JSONValue;
 import dev.sayaya.nerv.bridge.Host;
+import dev.sayaya.rx.Observable;
+import dev.sayaya.rx.subject.BehaviorSubject;
+import dev.sayaya.rx.subject.Subject;
 import elemental2.dom.DomGlobal;
 import elemental2.dom.Element;
 import elemental2.dom.EventListener;
@@ -52,6 +55,9 @@ public final class SessionSuggestBox {
     private final HTMLElement menu;
     private final HTMLElement newInputEl;
     private final Consumer<String> onSessionChange;
+    private final SubscriptionBag subscriptions = SubscriptionBag.forCurrentPage();
+    private final Subject<String> query$ = Subject.subject();
+    private final BehaviorSubject<String> selectedSession$ = BehaviorSubject.behavior("default");
 
     private String seatId = "";
     private String preferredSession = "default";
@@ -60,8 +66,6 @@ public final class SessionSuggestBox {
     private boolean menuOpen = false;
     private String currentQuery = "";
     private int highlightedIdx = -1;
-    private double debounceTimer = -1;
-    private int searchSeq = 0;
 
     private List<SessionItem> localItems = new ArrayList<>();
     private List<SessionItem> remoteMatches = null;
@@ -154,17 +158,50 @@ public final class SessionSuggestBox {
             }
         });
 
-        if (this.newInputEl != null) {
+            if (this.newInputEl != null) {
             this.newInputEl.addEventListener("input", evt -> {
                 if (creatingNew) {
                     String typed = fieldValue(newInputEl).trim();
                     selectedSession = typed.isEmpty() ? "default" : typed;
-                    if (this.onSessionChange != null) {
-                        this.onSessionChange.accept(selectedSession);
-                    }
+                    emitSelectedSession(selectedSession);
                 }
             });
         }
+
+        // Reactive remote search pipeline: debounce -> distinctUntilChanged -> switchMap(RxHost.searchSeatSessions)
+        // Automatically cancels stale in-flight responses when query changes or menu closes.
+        this.subscriptions.add(
+                this.query$
+                        .debounceTime(160)
+                        .distinctUntilChanged()
+                        .switchMap(q -> {
+                            final String cleanQ = q == null ? "" : q.trim();
+                            final String targetSeat = this.seatId;
+                            if (!menuOpen || cleanQ.isEmpty() || targetSeat.isEmpty()) {
+                                return Observable.<String>empty();
+                            }
+                            return RxHost.searchSeatSessions(targetSeat, cleanQ);
+                        })
+                        .subscribe(rawJson -> {
+                            if (!menuOpen || currentQuery.isEmpty()) return;
+                            JSONObject rep = parse(rawJson);
+                            List<SessionItem> parsed = new ArrayList<>();
+                            for (JSONValue v : values(rep, "sessions")) {
+                                JSONObject o = v.isObject();
+                                if (o == null || str(o, "session_id").isEmpty()) continue;
+                                parsed.add(new SessionItem(
+                                        str(o, "session_id"),
+                                        str(o, "title"),
+                                        str(o, "preview"),
+                                        str(o, "match_snippet"),
+                                        str(o, "updated_at"),
+                                        str(o, "source")
+                                ));
+                            }
+                            remoteMatches = parsed;
+                            renderMenuOptions();
+                        })
+        );
 
         final EventListener[] outsideDocListener = new EventListener[1];
         outsideDocListener[0] = evt -> {
@@ -180,9 +217,18 @@ public final class SessionSuggestBox {
             closeMenu();
         };
         DomGlobal.document.addEventListener("mousedown", outsideDocListener[0]);
-        try {
-            Host.onPageCleanup(() -> DomGlobal.document.removeEventListener("mousedown", outsideDocListener[0]));
-        } catch (Throwable ignored) {
+        this.subscriptions.addCleanup(() -> DomGlobal.document.removeEventListener("mousedown", outsideDocListener[0]));
+    }
+
+    public Observable<String> selectedSession$() {
+        return selectedSession$.asObservable();
+    }
+
+    private void emitSelectedSession(String next) {
+        String clean = (next == null || next.trim().isEmpty()) ? "default" : next.trim();
+        selectedSession$.next(clean);
+        if (onSessionChange != null) {
+            onSessionChange.accept(clean);
         }
     }
 
@@ -224,9 +270,7 @@ public final class SessionSuggestBox {
             setFieldValue(newInputEl, nextSess);
             newInputEl.focus();
         }
-        if (onSessionChange != null) {
-            onSessionChange.accept(nextSess);
-        }
+        emitSelectedSession(nextSess);
     }
 
     public void updateItems(String seatId, List<SessionItem> items, String preferredSession, String activeSession) {
@@ -236,6 +280,7 @@ public final class SessionSuggestBox {
         if (!creatingNew) {
             String nextSel = (activeSession == null || activeSession.trim().isEmpty()) ? this.preferredSession : activeSession.trim();
             this.selectedSession = nextSel;
+            this.selectedSession$.next(nextSel);
             ensureSelectedInLocalItems(nextSel);
         }
         syncNewInputVisibility();
@@ -267,14 +312,11 @@ public final class SessionSuggestBox {
     }
 
     private void closeMenu() {
-        if (debounceTimer >= 0) {
-            DomGlobal.clearTimeout(debounceTimer);
-            debounceTimer = -1;
-        }
         menuOpen = false;
         currentQuery = "";
         remoteMatches = null;
         highlightedIdx = -1;
+        query$.next("");
         menu.setAttribute("hidden", "");
         searchField.setAttribute("aria-expanded", "false");
         searchField.setAttribute("placeholder", Labels.t("session.s001", "세션 ID 또는 대화 내용 검색..."));
@@ -379,41 +421,7 @@ public final class SessionSuggestBox {
     }
 
     private void scheduleRemoteSearch() {
-        if (debounceTimer >= 0) {
-            DomGlobal.clearTimeout(debounceTimer);
-            debounceTimer = -1;
-        }
-        final String q = currentQuery;
-        final String targetSeat = seatId;
-        if (q.isEmpty() || targetSeat.isEmpty()) {
-            return;
-        }
-        final int seq = ++searchSeq;
-        debounceTimer = DomGlobal.setTimeout(ignore -> {
-            debounceTimer = -1;
-            try {
-                Host.searchSeatSessions(targetSeat, q, rawJson -> {
-                    if (seq != searchSeq || !menuOpen || !q.equals(currentQuery)) return;
-                    JSONObject rep = parse(rawJson);
-                    List<SessionItem> parsed = new ArrayList<>();
-                    for (JSONValue v : values(rep, "sessions")) {
-                        JSONObject o = v.isObject();
-                        if (o == null || str(o, "session_id").isEmpty()) continue;
-                        parsed.add(new SessionItem(
-                                str(o, "session_id"),
-                                str(o, "title"),
-                                str(o, "preview"),
-                                str(o, "match_snippet"),
-                                str(o, "updated_at"),
-                                str(o, "source")
-                        ));
-                    }
-                    remoteMatches = parsed;
-                    renderMenuOptions();
-                });
-            } catch (Throwable ignored) {
-            }
-        }, 160);
+        query$.next(currentQuery);
     }
 
     private List<SessionItem> computeVisibleItems() {
@@ -529,9 +537,7 @@ public final class SessionSuggestBox {
                 setFieldValue(newInputEl, nextSess);
                 newInputEl.focus();
             }
-            if (onSessionChange != null) {
-                onSessionChange.accept(nextSess);
-            }
+            emitSelectedSession(nextSess);
             return;
         }
         creatingNew = false;
@@ -539,9 +545,7 @@ public final class SessionSuggestBox {
         ensureSelectedInLocalItems(val);
         closeMenu();
         syncNewInputVisibility();
-        if (onSessionChange != null) {
-            onSessionChange.accept(val);
-        }
+        emitSelectedSession(val);
     }
 
     private boolean isValidNewIdCandidate(String raw) {

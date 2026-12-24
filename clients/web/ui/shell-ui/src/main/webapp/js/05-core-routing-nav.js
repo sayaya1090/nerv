@@ -183,6 +183,7 @@
     token = ""; zone = ""; menus = []; manager = false;
     lastMenuId = ""; lastMenuIdx = -1; lastDetail = ""; navInFlight = false;
     evidenceInvalidated?.("*");
+    emitEvidenceInvalidated("*");
     resetAgentDock();
     $("refresh").disabled = false;
     connection?.abort();
@@ -1367,12 +1368,14 @@
           }
           clearFormDirty();
           workspaceID = nextWS;
+          emitSessionState();
           const chosenOpt = selector.querySelector(`md-select-option[value="${CSS.escape(workspaceID)}"]`);
           if (chosenOpt) syncWorkspacePickerWidth(selector, chosenOpt.textContent || workspaceID);
           saveWorkspaceID(workspaceID);
           const nextPath = workspaceSwitchResetPath(appPath());
           syncWorkspaceURL(false, nextPath);
           evidenceInvalidated?.("*");
+    emitEvidenceInvalidated("*");
           enter(zone);
         });
       }

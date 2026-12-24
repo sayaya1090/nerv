@@ -1,6 +1,7 @@
 package dev.sayaya.nerv.components;
 
 import dev.sayaya.nerv.bridge.Host;
+import dev.sayaya.rx.subject.BehaviorSubject;
 import elemental2.dom.DomGlobal;
 import elemental2.dom.Element;
 import elemental2.dom.EventListener;
@@ -126,7 +127,8 @@ public final class Carousel {
         modeBtn.className = "carousel-mode-btn";
         modeBtn.setAttribute("aria-pressed", "false");
 
-        final int[] activeIdx = new int[]{initialIndex};
+        SubscriptionBag bag = SubscriptionBag.forCurrentPage();
+        BehaviorSubject<Integer> activeIndex$ = BehaviorSubject.behavior(initialIndex);
         final boolean[] programmaticScroll = new boolean[]{false};
 
         Runnable syncTrackHeight = () -> {
@@ -138,7 +140,8 @@ public final class Carousel {
                 return;
             }
             NodeList<Element> slides = track.querySelectorAll(slideSelector);
-            int cur = Math.max(0, Math.min(total - 1, activeIdx[0]));
+            Integer rawIdx = activeIndex$.getValue();
+            int cur = Math.max(0, Math.min(total - 1, rawIdx == null ? 0 : rawIdx));
             if (cur < slides.getLength()) {
                 HTMLElement activeSlide = (HTMLElement) slides.getAt(cur);
                 double h = activeSlide.offsetHeight;
@@ -148,8 +151,8 @@ public final class Carousel {
             }
         };
 
-        Runnable syncUi = () -> {
-            int cur = Math.max(0, Math.min(total - 1, activeIdx[0]));
+        bag.add(activeIndex$.distinctUntilChanged().subscribe(rawIdx -> {
+            int cur = Math.max(0, Math.min(total - 1, rawIdx == null ? 0 : rawIdx));
             status.textContent = (cur + 1) + " / " + total;
             if (cur <= 0) prevBtn.setAttribute("disabled", "");
             else prevBtn.removeAttribute("disabled");
@@ -174,30 +177,29 @@ public final class Carousel {
             }
             syncTrackHeight.run();
             DomGlobal.requestAnimationFrame(ts -> syncTrackHeight.run());
-        };
+        }));
 
         for (int i = 0; i < total; i++) {
             final int idx = i;
             pillBtns.get(i).addEventListener("click", evt -> {
-                activeIdx[0] = idx;
                 rememberSelection(section, key, idx);
-                syncUi.run();
+                activeIndex$.next(idx);
                 scrollToSlide(track, slideSelector, idx);
             });
         }
 
         prevBtn.addEventListener("click", evt -> {
-            int target = Math.max(0, activeIdx[0] - 1);
-            activeIdx[0] = target;
+            Integer rawIdx = activeIndex$.getValue();
+            int target = Math.max(0, (rawIdx == null ? 0 : rawIdx) - 1);
             rememberSelection(section, key, target);
-            syncUi.run();
+            activeIndex$.next(target);
             scrollToSlide(track, slideSelector, target);
         });
         nextBtn.addEventListener("click", evt -> {
-            int target = Math.min(total - 1, activeIdx[0] + 1);
-            activeIdx[0] = target;
+            Integer rawIdx = activeIndex$.getValue();
+            int target = Math.min(total - 1, (rawIdx == null ? 0 : rawIdx) + 1);
             rememberSelection(section, key, target);
-            syncUi.run();
+            activeIndex$.next(target);
             scrollToSlide(track, slideSelector, target);
         });
 
@@ -231,12 +233,12 @@ public final class Carousel {
                     best = i;
                 }
             }
-            if (best != activeIdx[0]) {
-                activeIdx[0] = best;
+            Integer rawIdx = activeIndex$.getValue();
+            if (best != (rawIdx == null ? 0 : rawIdx)) {
                 if (!programmaticScroll[0]) {
                     rememberSelection(section, key, best);
                 }
-                syncUi.run();
+                activeIndex$.next(best);
             }
         });
 
@@ -244,9 +246,7 @@ public final class Carousel {
         track.addEventListener("click", e -> DomGlobal.requestAnimationFrame(ts -> syncTrackHeight.run()));
         EventListener resizeListener = e -> syncTrackHeight.run();
         DomGlobal.window.addEventListener("resize", resizeListener);
-        Host.onPageCleanup(() -> DomGlobal.window.removeEventListener("resize", resizeListener));
-
-        syncUi.run();
+        bag.addCleanup(() -> DomGlobal.window.removeEventListener("resize", resizeListener));
 
         if (initialIndex > 0 && DomGlobal.window.innerWidth <= 760) {
             final int jumpTo = initialIndex;
