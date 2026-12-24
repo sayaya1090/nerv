@@ -13,11 +13,14 @@ test('Carousel.java syncs mobile track height to active slide and resets on stac
     'track.style.removeProperty("height")',
     'activeSlide.offsetHeight',
     'track.style.setProperty("height"',
-    'DomGlobal.window.addEventListener("resize"',
-    'Host.onPageCleanup'
+    'DomGlobal.window.addEventListener("resize"'
   ]) {
     assert.ok(src.includes(token), `Carousel.java must include ${token}`);
   }
+  assert.ok(
+    src.includes('Host.onPageCleanup') || src.includes('SubscriptionBag.forCurrentPage()'),
+    'Carousel.java must clean up resize listener via Host.onPageCleanup or SubscriptionBag.forCurrentPage()'
+  );
 });
 
 test('console.css configures mobile carousel height transition and stack mode auto height', () => {
