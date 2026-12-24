@@ -613,6 +613,9 @@ func (s *Server) serveCases(w http.ResponseWriter, r *http.Request, wsScope *wor
 				if !rel.State.CanUpdateMilestones() {
 					continue
 				}
+				if s.svc.GetReleaseArchive(rel.ReleaseID, z, rel.Zone).Archived {
+					continue
+				}
 				if wsScope != nil && rel.WorkspaceID != "" && rel.WorkspaceID != wsScope.ID {
 					continue
 				}

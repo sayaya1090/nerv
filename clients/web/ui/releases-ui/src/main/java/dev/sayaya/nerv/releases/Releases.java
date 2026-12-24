@@ -62,6 +62,7 @@ public class Releases implements EntryPoint {
     String selectedRepo = "";
     String selectedGraphStage = "";
     String selectedGraphReleaseId = "";
+    String handledDeepLinkReleaseId = "";
     boolean archiveReleasesOpen = false;
     String archiveReleaseQuery = "";
     final List<ReleasePlanForm.CustomGateDraft> customPlanGates = new ArrayList<>();
@@ -380,6 +381,7 @@ public class Releases implements EntryPoint {
 
         boolean workspaceTests = bool(payload, "can_operate_workspace_release");
         Host.onPageCleanup(MilestoneDetailModal::closeModalSilently);
+        syncGraphSelectionFromUrl(trimmedDetail, releases);
         if (!releases.isEmpty() || !projects.isEmpty()) {
             pipelineGraph.renderReleaseGraph(payload, projects, releases, cases, Host.canManage() || workspaceTests, Host.canManage() || bool(payload, "can_rollback_workspace_release"));
         }
@@ -1048,6 +1050,35 @@ public class Releases implements EntryPoint {
             }
         }
         return "";
+    }
+
+    private void syncGraphSelectionFromUrl(String trimmedDetail, List<JSONObject> releases) {
+        String routeRelId = trimmedDetail == null || trimmedDetail.isEmpty() ? "" : URL.decodePathSegment(trimmedDetail).trim();
+        if (routeRelId.isEmpty()) {
+            handledDeepLinkReleaseId = "";
+            return;
+        }
+        if (routeRelId.equals(handledDeepLinkReleaseId)) {
+            return;
+        }
+        for (JSONObject row : releases) {
+            JSONObject rel = obj(row, "release");
+            if (rel == null) continue;
+            String relId = str(rel, "release_id").trim();
+            if (!routeRelId.equals(relId)) continue;
+            handledDeepLinkReleaseId = routeRelId;
+            selectedGraphReleaseId = relId;
+            if (loadArchivedReleases().contains(relId)) {
+                showArchivedReleases = true;
+            }
+            String stageId = str(rel, "project_id").trim();
+            if (stageId.isEmpty()) {
+                List<String> tids = strings(rel, "target_ids");
+                if (!tids.isEmpty()) stageId = tids.get(0);
+            }
+            selectedGraphStage = stageId.isEmpty() ? "__unassigned__" : stageId;
+            return;
+        }
     }
 
     private void syncMilestoneModalFromUrl(String trimmedDetail, List<JSONObject> releases, boolean workspaceTests) {

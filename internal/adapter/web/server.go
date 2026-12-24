@@ -547,6 +547,12 @@ func (s *Server) buildInboxPayload(
 			if !rel.State.CanUpdateMilestones() {
 				continue
 			}
+			if s.svc.GetReleaseArchive(rel.ReleaseID, z, rel.Zone).Archived {
+				continue
+			}
+			if workspaceID != "" && rel.WorkspaceID != "" && rel.WorkspaceID != workspaceID {
+				continue
+			}
 			activeReleases = append(activeReleases, map[string]any{
 				"release_id":   rel.ReleaseID,
 				"version":      rel.Version,
