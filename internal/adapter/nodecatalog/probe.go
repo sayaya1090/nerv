@@ -29,6 +29,9 @@ type PeerLiveStatus struct {
 	CommitSHA       string `json:"commit_sha,omitempty"`
 	ProtocolVersion string `json:"protocol_version,omitempty"`
 	ReleaseChannel  string `json:"release_channel,omitempty"`
+	OS              string `json:"os,omitempty"`
+	Arch            string `json:"arch,omitempty"`
+	Platform        string `json:"platform,omitempty"`
 	IsDevBuild      bool   `json:"is_dev_build"`
 	VersionRelation string `json:"version_relation"` // "same" | "newer" | "older" | "dev" | "unknown"
 }
@@ -166,6 +169,8 @@ func (c *Catalog) probeOnePeer(ctx context.Context, p Peer, localVer NodeVersion
 	proto := strings.TrimSpace(card.ProtocolVersion)
 	commitSHA := ""
 	channel := ""
+	peerOS := ""
+	peerArch := ""
 	isDev := false
 	if card.Metadata != nil {
 		if mv, ok := card.Metadata["version"].(string); ok && strings.TrimSpace(mv) != "" {
@@ -180,6 +185,12 @@ func (c *Catalog) probeOnePeer(ctx context.Context, p Peer, localVer NodeVersion
 		if mch, ok := card.Metadata["release_channel"].(string); ok {
 			channel = strings.TrimSpace(mch)
 		}
+		if mos, ok := card.Metadata["os"].(string); ok {
+			peerOS = strings.TrimSpace(mos)
+		}
+		if march, ok := card.Metadata["arch"].(string); ok {
+			peerArch = strings.TrimSpace(march)
+		}
 		if md, ok := card.Metadata["is_dev_build"].(bool); ok {
 			isDev = md
 		}
@@ -193,6 +204,11 @@ func (c *Catalog) probeOnePeer(ctx context.Context, p Peer, localVer NodeVersion
 	out.CommitSHA = commitSHA
 	out.ProtocolVersion = proto
 	out.ReleaseChannel = channel
+	out.OS = peerOS
+	out.Arch = peerArch
+	if peerOS != "" && peerArch != "" {
+		out.Platform = peerOS + "/" + peerArch
+	}
 	out.IsDevBuild = isDev
 	out.VersionRelation = ComparePeerVersionRelation(localVer, ver, isDev)
 	return out

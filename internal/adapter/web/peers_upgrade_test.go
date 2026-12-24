@@ -528,3 +528,149 @@ func TestProbeJoinPeerReachability_ValidatesAgentCardPathAndRejects404(t *testin
 		t.Fatalf("expected 502 endpoint to fail probeJoinPeerReachability, got nil")
 	}
 }
+
+func TestPeerUpgrade_SetApplyOptionsRestartAndPeerDiagnostics(t *testing.T) {
+	t.Parallel()
+	payload := []byte("nerv-v2.9.0-binary")
+	sum := sha256.Sum256(payload)
+	validSHA := hex.EncodeToString(sum[:])
+
+	var mirror *httptest.Server
+	mirror = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/releases":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"releases": []nodecatalog.ReleaseEntry{
+					{Version: "v2.9.0", DownloadURL: mirror.URL + "/nerv-v2.9.0", SHA256: validSHA},
+				},
+			})
+		case "/nerv-v2.9.0":
+			_, _ = w.Write(payload)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(mirror.Close)
+
+	stateDir := t.TempDir()
+	st, err := jsonl.New(stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := app.NewService(st, nil)
+	srv, err := NewServer(svc, st, Config{
+		SessionToken: "mgr-tok",
+		OpenToken:    "open-tok",
+		StateDir:     stateDir,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(srv.Close)
+	srv.peerPairClient = mirror.Client()
+
+	targetBin := filepath.Join(t.TempDir(), "nerv-web")
+	if err := os.WriteFile(targetBin, []byte("old-binary"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	restartedCh := make(chan string, 1)
+	srv.SetPeerUpgradeApplyOptions(nodecatalog.PeerApplyOptions{
+		BinaryPath: targetBin,
+		RestartFunc: func(ctx context.Context, man nodecatalog.UpgradeManifest) error {
+			restartedCh <- man.UpgradeID
+			return nil
+		},
+	})
+
+	doReq := func(method, path string, body any) *httptest.ResponseRecorder {
+		var rdr *bytes.Reader
+		if body != nil {
+			b, _ := json.Marshal(body)
+			rdr = bytes.NewReader(b)
+		} else {
+			rdr = bytes.NewReader(nil)
+		}
+		req := httptest.NewRequest(method, "http://127.0.0.1"+path, rdr)
+		req.Header.Set("Origin", "http://127.0.0.1")
+		req.Header.Set("X-Nerv-Token", "mgr-tok")
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, req)
+		return w
+	}
+
+	// Trigger + Approve with a target peer so staging stays active and peer_details can be inspected.
+	trigW := doReq(http.MethodPost, "/api/peers/upgrade/trigger", map[string]any{
+		"version":      "v2.9.0",
+		"feed_url":     mirror.URL + "/releases",
+		"target_peers": []string{"peer-win"},
+	})
+	if trigW.Code != http.StatusOK {
+		t.Fatalf("trigger failed: %d %s", trigW.Code, trigW.Body.String())
+	}
+	var trigResp struct {
+		Upgrade nodecatalog.UpgradeManifest `json:"upgrade"`
+	}
+	_ = json.Unmarshal(trigW.Body.Bytes(), &trigResp)
+	uid := trigResp.Upgrade.UpgradeID
+
+	if appW := doReq(http.MethodPost, "/api/peers/upgrade/"+uid+"/approve", map[string]any{}); appW.Code != http.StatusOK {
+		t.Fatalf("approve failed: %d %s", appW.Code, appW.Body.String())
+	}
+
+	// GET /api/peers/upgrade reports restart_supported=true and peer_details for target_peers.
+	getW := doReq(http.MethodGet, "/api/peers/upgrade", nil)
+	if getW.Code != http.StatusOK {
+		t.Fatalf("GET /api/peers/upgrade failed: %d %s", getW.Code, getW.Body.String())
+	}
+	var statusResp struct {
+		RestartSupported bool                  `json:"restart_supported"`
+		LocalPlatform    string                `json:"local_platform"`
+		Upgrades         []upgradeManifestView `json:"upgrades"`
+	}
+	if err := json.Unmarshal(getW.Body.Bytes(), &statusResp); err != nil {
+		t.Fatal(err)
+	}
+	if !statusResp.RestartSupported || statusResp.LocalPlatform == "" {
+		t.Fatalf("expected restart_supported=true and non-empty local_platform, got %+v", statusResp)
+	}
+	if len(statusResp.Upgrades) != 1 || len(statusResp.Upgrades[0].PeerDetails) != 1 || statusResp.Upgrades[0].PeerDetails[0].Status != "pending" {
+		t.Fatalf("expected pending peer_detail for peer-win, got %+v", statusResp.Upgrades)
+	}
+
+	// Verify buildUpgradePeerDetails classifies arch_mismatch & offline accurately.
+	archDetails := buildUpgradePeerDetails(nodecatalog.UpgradeManifest{
+		TargetPeers: []string{"peer-win", "peer-off"},
+		Platform:    "darwin/arm64",
+	}, []nodecatalog.PeerLiveStatus{
+		{PeerID: "peer-win", Status: "online", Version: "v2.8.0", Platform: "windows/amd64"},
+		{PeerID: "peer-off", Status: "offline", Error: "connection refused"},
+	})
+	if len(archDetails) != 2 || archDetails[0].Status != "arch_mismatch" || archDetails[1].Status != "offline" {
+		t.Fatalf("unexpected peer details classification: %+v", archDetails)
+	}
+
+	// Apply local upgrade must report restart_scheduled=true and invoke RestartFunc asynchronously.
+	applyW := doReq(http.MethodPost, "/api/peers/upgrade/"+uid+"/apply-local", map[string]any{})
+	if applyW.Code != http.StatusOK {
+		t.Fatalf("apply-local failed: %d %s", applyW.Code, applyW.Body.String())
+	}
+	var applyResp struct {
+		Applied          bool `json:"applied"`
+		RestartScheduled bool `json:"restart_scheduled"`
+	}
+	_ = json.Unmarshal(applyW.Body.Bytes(), &applyResp)
+	if !applyResp.Applied || !applyResp.RestartScheduled {
+		t.Fatalf("expected applied=true and restart_scheduled=true, got %+v", applyResp)
+	}
+	select {
+	case gotUID := <-restartedCh:
+		if gotUID != uid {
+			t.Fatalf("RestartFunc got %q, want %q", gotUID, uid)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatalf("expected RestartFunc to be invoked asynchronously after apply-local")
+	}
+}
