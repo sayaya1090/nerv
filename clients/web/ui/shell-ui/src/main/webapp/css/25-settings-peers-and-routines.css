@@ -828,8 +828,11 @@ md-switch.scanline-switch {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  justify-content: space-between;
   width: 100%;
   min-width: 0;
+  min-height: 98px;
+  box-sizing: border-box;
   padding: 8px 10px;
   border: 1px solid var(--md-sys-color-outline-variant);
   border-radius: var(--md-sys-shape-corner-small, 10px);
@@ -885,6 +888,7 @@ md-switch.scanline-switch {
   font-size: 0.8rem;
   font-weight: 600;
   line-height: 1.35;
+  min-height: 2.7em;
   color: var(--md-sys-color-on-surface);
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -949,6 +953,7 @@ md-switch.scanline-switch {
 .workload-deck-top {
   position: relative;
   z-index: 2;
+  min-height: 108px;
   box-shadow: 0 3px 10px rgba(0, 0, 0, 0.14);
 }
 .workload-deck-trigger:hover .workload-deck-top {
@@ -1044,6 +1049,26 @@ md-switch.scanline-switch {
     transform: translateY(0) scale(1);
   }
 }
+@keyframes workloadCardFadeOut {
+  0% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-5px) scale(0.96);
+  }
+}
+@keyframes workloadDeckTopDropIn {
+  0% {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.97);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
 @keyframes workloadEmptyFadeIn {
   0% {
     opacity: 0;
@@ -1073,6 +1098,13 @@ md-switch.scanline-switch {
 .workload-kcard.is-card-entering,
 .workload-deck.is-card-entering {
   animation: workloadCardFadeIn 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.workload-kcard.is-card-leaving {
+  animation: workloadCardFadeOut 190ms cubic-bezier(0.4, 0, 1, 1) both;
+  pointer-events: none;
+}
+.workload-deck-top.is-deck-top-entering {
+  animation: workloadDeckTopDropIn 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 .workload-cell-empty.is-empty-entering {
   animation: workloadEmptyFadeIn 200ms ease both;

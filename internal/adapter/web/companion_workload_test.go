@@ -428,3 +428,94 @@ func TestCompanionWorkloads_DedupRunningLatestTimestampAndUncappedTotals(t *test
 		t.Fatalf("expected 6 queued items without 4-item truncation, got upcoming_total=%d len=%d", wl.UpcomingTotal, len(wl.UpcomingWork))
 	}
 }
+
+func TestCompanionWorkloads_ExcludesArchivedCasesFromRecentWork(t *testing.T) {
+	ctx := context.Background()
+	store, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatalf("jsonl.New: %v", err)
+	}
+	svc := app.NewService(store, declass.New())
+	if err := svc.ProvisionSeat(ctx, archetype.Seat{
+		SeatID:            "orders-api",
+		ArchetypeID:       archetype.BackendDev,
+		Delegate:          "codex",
+		Zone:              zone.Secure,
+		EndpointProfile:   "local",
+		AllowedNamespaces: []string{"services/orders/**"},
+	}, zone.EndpointProfile{Name: "local", Zone: zone.Secure, ApprovedForSecure: true}); err != nil {
+		t.Fatalf("provision seat: %v", err)
+	}
+
+	now := time.Now().UTC()
+	cArch, err := svc.OpenCaseWithOptions(ctx, app.OpenCaseOptions{
+		ID:           "CASE-DONE-ARCH",
+		Goal:         "아카이브된 완료 케이스",
+		Zone:         zone.Secure,
+		MaxMinutes:   30,
+		MaxCostUSD:   1.0,
+		AssignedSeat: "orders-api",
+	})
+	if err != nil {
+		t.Fatalf("open archived done case: %v", err)
+	}
+	cKeep, err := svc.OpenCaseWithOptions(ctx, app.OpenCaseOptions{
+		ID:           "CASE-DONE-KEEP",
+		Goal:         "미아카이브 완료 케이스",
+		Zone:         zone.Secure,
+		MaxMinutes:   30,
+		MaxCostUSD:   1.0,
+		AssignedSeat: "orders-api",
+	})
+	if err != nil {
+		t.Fatalf("open active done case: %v", err)
+	}
+	for i, c := range []*caseflow.Case{cArch, cKeep} {
+		if err := svc.RecordCaseAgentOutput(zone.Secure, app.CaseAgentOutputEntry{
+			OutputID:   fmt.Sprintf("out-arch-%d", i),
+			CaseID:     c.ID,
+			SeatID:     "orders-api",
+			Delegate:   "codex",
+			Zone:       zone.Secure,
+			Mode:       "execute",
+			Status:     "completed",
+			Headline:   c.ID + " done",
+			Excerpt:    c.ID + " completed output",
+			CreatedAt:  now.Add(-time.Duration(i+1) * time.Minute).Format(time.RFC3339),
+			DurationMS: 10000,
+		}); err != nil {
+			t.Fatalf("RecordCaseAgentOutput %s: %v", c.ID, err)
+		}
+		c.State = caseflow.Verified
+	}
+	moveRaw, _ := json.Marshal(map[string]any{"from": caseflow.Triage, "to": caseflow.Verified})
+	if _, err := store.AppendCase(ctx, cArch.ID, ledger.Event{
+		Type:   ledger.HillMoved,
+		Zone:   cArch.Zone,
+		CaseID: cArch.ID,
+		Data:   moveRaw,
+	}); err != nil {
+		t.Fatalf("append HillMoved verified: %v", err)
+	}
+	if _, err := svc.SetCaseArchived(ctx, cArch.ID, true); err != nil {
+		t.Fatalf("SetCaseArchived: %v", err)
+	}
+
+	srv, err := NewServer(svc, store, Config{
+		SessionToken: "mgr-tok",
+		OpenToken:    "view-tok",
+		StaticRoot:   t.TempDir(),
+	})
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	allSeats, _ := svc.ListSeats(ctx, zone.Secure)
+	wls := srv.buildCompanionWorkloads(zone.Secure, allSeats, nil, []*caseflow.Case{cArch, cKeep}, nil, nil)
+	if len(wls) != 1 {
+		t.Fatalf("expected 1 workload, got %d", len(wls))
+	}
+	wl := wls[0]
+	if wl.RecentTotal != 1 || len(wl.RecentWork) != 1 || wl.RecentWork[0].ID != "CASE-DONE-KEEP" {
+		t.Fatalf("expected archived case excluded from recent_work, got recent_total=%d recent_work=%+v", wl.RecentTotal, wl.RecentWork)
+	}
+}

@@ -37,6 +37,7 @@ public class Agents implements EntryPoint {
     private final Set<String> animatingExpandDecks = new LinkedHashSet<>();
     private final Set<String> animatingRestackDecks = new LinkedHashSet<>();
     private final Map<String, String> lastCellSignatures = new HashMap<>();
+    private final Map<String, JSONObject> lastCellTopItem = new HashMap<>();
     private String lastSource = "";
     private String lastDetail = "";
     private boolean routineEditorOpen = false;
@@ -284,7 +285,7 @@ public class Agents implements EntryPoint {
             for (JSONObject wl : wlRows) {
                 renderWorkloadMatrixRow(tbody, wl, is24h);
             }
-        }, payload.get("companion_workloads"), workloadRange, expandedWorkloadDecks.toString());
+        }, payload.get("companion_workloads"), workloadRange);
     }
 
     private void appendWorkloadColHeader(HTMLElement headRow, String colKey, String label, String tone, int count) {
@@ -407,16 +408,35 @@ public class Agents implements EntryPoint {
         HTMLElement td = add(tr, "td", "");
         td.className = "workload-cell is-col-" + colKey;
         td.setAttribute("data-workload-col", colKey);
+        populateWorkloadMatrixCell(td, seatId, colKey, cellItems, totalCount, false);
+    }
+
+    private void populateWorkloadMatrixCell(HTMLElement td, String seatId, String colKey, List<JSONObject> cellItems, int totalCount, boolean inPlaceToggle) {
+        td.innerHTML = "";
 
         final String deckKey = seatId + ":" + colKey;
         int displayTotal = Math.max(cellItems.size(), totalCount);
         String nextSig = workloadCellSignature(cellItems);
-        String prevSig = lastCellSignatures.put(deckKey, nextSig);
-        boolean cellChanged = prevSig != null && !prevSig.equals(nextSig);
-        boolean becameNonEmpty = prevSig != null && prevSig.isEmpty() && !nextSig.isEmpty();
-        boolean becameEmpty = prevSig != null && !prevSig.isEmpty() && nextSig.isEmpty();
+        JSONObject nextTop = cellItems.isEmpty() ? null : cellItems.get(0);
+        String prevSig = inPlaceToggle ? nextSig : lastCellSignatures.put(deckKey, nextSig);
+        JSONObject prevTop = inPlaceToggle ? nextTop : (nextTop == null ? lastCellTopItem.remove(deckKey) : lastCellTopItem.put(deckKey, nextTop));
+        boolean cellChanged = !inPlaceToggle && prevSig != null && !prevSig.equals(nextSig);
+        boolean becameNonEmpty = !inPlaceToggle && prevSig != null && prevSig.isEmpty() && !nextSig.isEmpty();
+        boolean becameEmpty = !inPlaceToggle && prevSig != null && !prevSig.isEmpty() && nextSig.isEmpty();
 
         if (cellItems.isEmpty()) {
+            if (becameEmpty && prevTop != null && !prefersReducedMotion()) {
+                HTMLElement ghost = appendWorkloadKCard(td, prevTop, resolveCardMode(colKey, prevTop));
+                ghost.classList.add("is-card-leaving");
+                ghost.setAttribute("disabled", "");
+                DomGlobal.setTimeout(ignore -> {
+                    if (!td.isConnected) return;
+                    td.innerHTML = "";
+                    HTMLElement emptyEl = add(td, "span", "—");
+                    emptyEl.className = "workload-cell-empty is-empty-entering";
+                }, 190);
+                return;
+            }
             HTMLElement emptyEl = add(td, "span", "—");
             emptyEl.className = becameEmpty ? "workload-cell-empty is-empty-entering" : "workload-cell-empty";
             return;
@@ -458,8 +478,14 @@ public class Agents implements EntryPoint {
 
             JSONObject topItem = cellItems.get(0);
             String topMode = resolveCardMode(colKey, topItem);
+            String prevTopId = prevTop == null ? "" : (str(prevTop, "kind") + ":" + str(prevTop, "id"));
+            String nextTopId = str(topItem, "kind") + ":" + str(topItem, "id");
+            boolean topChanged = !inPlaceToggle && !becameNonEmpty && !animateRestack
+                    && !prevTopId.isEmpty() && !prevTopId.equals(nextTopId);
+
             HTMLElement front = add(trigger, "div", "");
-            front.className = "workload-kcard is-" + topMode + " workload-deck-top";
+            front.className = "workload-kcard is-" + topMode + " workload-deck-top"
+                    + (topChanged ? " is-deck-top-entering" : "");
             populateWorkloadKCardContent(front, topItem, topMode);
             HTMLElement deckFoot = add(front, "div", "");
             deckFoot.className = "workload-deck-footer";
@@ -470,7 +496,7 @@ public class Agents implements EntryPoint {
             trigger.addEventListener("click", evt -> {
                 expandedWorkloadDecks.add(deckKey);
                 animatingExpandDecks.add(deckKey);
-                if (!lastSource.isEmpty()) render(lastSource, lastDetail);
+                populateWorkloadMatrixCell(td, seatId, colKey, cellItems, totalCount, true);
             });
         } else {
             HTMLElement collapseBtn = add(deck, "button", Labels.t("agents.workloadDeckCollapse",
@@ -482,16 +508,17 @@ public class Agents implements EntryPoint {
                 if (deck.classList.contains("is-collapsing")) return;
                 if (prefersReducedMotion()) {
                     expandedWorkloadDecks.remove(deckKey);
-                    if (!lastSource.isEmpty()) render(lastSource, lastDetail);
+                    populateWorkloadMatrixCell(td, seatId, colKey, cellItems, totalCount, true);
                     return;
                 }
                 collapseBtn.setAttribute("disabled", "");
                 deck.classList.remove("is-expanding");
                 deck.classList.add("is-collapsing");
                 DomGlobal.setTimeout(ignore -> {
+                    if (!td.isConnected) return;
                     expandedWorkloadDecks.remove(deckKey);
                     animatingRestackDecks.add(deckKey);
-                    if (!lastSource.isEmpty()) render(lastSource, lastDetail);
+                    populateWorkloadMatrixCell(td, seatId, colKey, cellItems, totalCount, true);
                 }, 190);
             });
 

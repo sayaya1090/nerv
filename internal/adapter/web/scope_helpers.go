@@ -398,6 +398,7 @@ func (s *Server) buildCompanionWorkloads(
 		if c == nil || (z == zone.Open && c.Zone != zone.Open) {
 			continue
 		}
+		isArchived := s.svc.GetCaseArchive(c.ID, z, c.Zone).Archived
 		outputs := s.svc.CaseAgentOutputsForLoaded(c, z, activeRuns)
 		for _, out := range outputs {
 			sid := strings.TrimSpace(out.SeatID)
@@ -422,7 +423,7 @@ func (s *Server) buildCompanionWorkloads(
 					acc.durationMs24h += out.DurationMS
 				}
 			}
-			if !runningCasesBySeat[sid][c.ID] {
+			if !isArchived && !runningCasesBySeat[sid][c.ID] {
 				st := "ok"
 				if out.Status == "failed" || out.Status == "interrupted" {
 					st = "error"
@@ -457,7 +458,6 @@ func (s *Server) buildCompanionWorkloads(
 		if !ok {
 			continue
 		}
-		isArchived := s.svc.GetCaseArchive(c.ID, z, c.Zone).Archived
 		isFinal := isArchived || c.Aborted || c.State == caseflow.Verified || c.State == caseflow.Closed
 		if !isFinal && !runningCasesBySeat[sid][c.ID] {
 			acc.upcomingCases = append(acc.upcomingCases, companionWorkloadItem{
@@ -466,7 +466,7 @@ func (s *Server) buildCompanionWorkloads(
 				Title:  c.Goal,
 				Status: string(c.State),
 			})
-		} else if !c.Aborted && (c.State == caseflow.Verified || c.State == caseflow.Closed) && !runningCasesBySeat[sid][c.ID] {
+		} else if !isArchived && !c.Aborted && (c.State == caseflow.Verified || c.State == caseflow.Closed) && !runningCasesBySeat[sid][c.ID] {
 			if _, exists := acc.recentCaseByID[c.ID]; !exists {
 				title := strings.TrimSpace(c.Goal)
 				if title == "" {
