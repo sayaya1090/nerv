@@ -827,33 +827,56 @@ md-switch.scanline-switch {
   appearance: none;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 5px;
   justify-content: space-between;
   width: 100%;
   min-width: 0;
   min-height: 98px;
   box-sizing: border-box;
-  padding: 8px 10px;
-  border: 1px solid var(--md-sys-color-outline-variant);
+  padding: 9px 11px;
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant) 85%, transparent);
+  border-left: 3px solid var(--md-sys-color-outline);
   border-radius: var(--md-sys-shape-corner-small, 10px);
   background: var(--md-sys-color-surface-container-low);
   color: var(--md-sys-color-on-surface);
   font-family: inherit;
   text-align: left;
   cursor: pointer;
-  transition: transform 150ms ease, border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+  transition: transform 170ms cubic-bezier(0.22, 1, 0.36, 1), border-color 150ms ease, box-shadow 170ms ease, background-color 150ms ease;
 }
 .workload-kcard:hover {
-  border-color: color-mix(in srgb, var(--md-sys-color-primary) 50%, var(--md-sys-color-outline-variant));
+  border-color: color-mix(in srgb, var(--md-sys-color-primary) 48%, var(--md-sys-color-outline-variant));
   background: var(--md-sys-color-surface-container);
-  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.12);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
 }
 .workload-kcard.is-running {
-  border-color: color-mix(in srgb, var(--md-sys-color-primary) 55%, var(--md-sys-color-outline-variant));
-  background: color-mix(in srgb, var(--md-sys-color-primary) 6%, var(--md-sys-color-surface-container-low));
+  border-color: color-mix(in srgb, var(--md-sys-color-primary) 42%, var(--md-sys-color-outline-variant));
+  border-left-color: var(--md-sys-color-primary);
+  background: linear-gradient(135deg,
+    color-mix(in srgb, var(--md-sys-color-primary) 9%, var(--md-sys-color-surface-container-low)),
+    color-mix(in srgb, var(--md-sys-color-primary) 3%, var(--md-sys-color-surface-container-low)));
+}
+.workload-kcard.is-queued {
+  border-color: color-mix(in srgb, var(--nerv-amber, #d97706) 36%, var(--md-sys-color-outline-variant));
+  border-left-color: var(--nerv-amber, #d97706);
+  background: linear-gradient(135deg,
+    color-mix(in srgb, var(--nerv-amber, #d97706) 7%, var(--md-sys-color-surface-container-low)),
+    var(--md-sys-color-surface-container-low));
+}
+.workload-kcard.is-done {
+  border-color: color-mix(in srgb, var(--nerv-green, #16a34a) 34%, var(--md-sys-color-outline-variant));
+  border-left-color: var(--nerv-green, #16a34a);
+  background: linear-gradient(135deg,
+    color-mix(in srgb, var(--nerv-green, #16a34a) 7%, var(--md-sys-color-surface-container-low)),
+    var(--md-sys-color-surface-container-low));
 }
 .workload-kcard.is-error {
-  border-color: color-mix(in srgb, var(--md-sys-color-error) 50%, var(--md-sys-color-outline-variant));
+  border-color: color-mix(in srgb, var(--md-sys-color-error) 46%, var(--md-sys-color-outline-variant));
+  border-left-color: var(--md-sys-color-error);
+  background: linear-gradient(135deg,
+    color-mix(in srgb, var(--md-sys-color-error) 9%, var(--md-sys-color-surface-container-low)),
+    var(--md-sys-color-surface-container-low));
 }
 .workload-kcard-top {
   display: flex;
@@ -861,28 +884,68 @@ md-switch.scanline-switch {
   justify-content: space-between;
   gap: 6px;
   min-width: 0;
+  width: 100%;
+  margin: 0;
+  padding: 0;
 }
 .workload-kcard-id-cluster {
   display: inline-flex;
   align-items: center;
   gap: 5px;
   min-width: 0;
+  margin: 0;
+  padding: 0;
   overflow: hidden;
 }
 .workload-kcard-id {
   font-family: var(--nerv-font-mono);
   font-size: 0.7rem;
+  font-weight: 500;
   color: var(--md-sys-color-on-surface-variant);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .workload-kcard-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   flex-shrink: 0;
-  padding: 1px 6px;
+  padding: 2px 7px;
   border-radius: 999px;
-  font-size: 0.66rem;
+  font-size: 0.65rem;
   font-weight: 700;
+  letter-spacing: 0.01em;
+}
+.workload-kcard-state[data-tone="active"] {
+  background: color-mix(in srgb, var(--md-sys-color-primary) 16%, transparent);
+  color: var(--md-sys-color-primary);
+}
+.workload-kcard-state[data-tone="active"]::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--md-sys-color-primary);
+  box-shadow: 0 0 0 0 color-mix(in srgb, var(--md-sys-color-primary) 55%, transparent);
+  animation: workloadLiveDotPulse 1.8s ease-out infinite;
+}
+.workload-kcard-state[data-tone="warn"] {
+  background: color-mix(in srgb, var(--nerv-amber, #d97706) 16%, transparent);
+  color: var(--nerv-amber, #b45309);
+}
+.workload-kcard-state[data-tone="done"] {
+  background: color-mix(in srgb, var(--nerv-green, #16a34a) 16%, transparent);
+  color: var(--nerv-green, #15803d);
+}
+.workload-kcard-state[data-tone="error"] {
+  background: color-mix(in srgb, var(--md-sys-color-error) 16%, transparent);
+  color: var(--md-sys-color-error);
+}
+@keyframes workloadLiveDotPulse {
+  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--md-sys-color-primary) 55%, transparent); }
+  70% { box-shadow: 0 0 0 5px transparent; }
+  100% { box-shadow: 0 0 0 0 transparent; }
 }
 .workload-kcard-title {
   font-size: 0.8rem;
@@ -912,7 +975,13 @@ md-switch.scanline-switch {
   min-width: 0;
 }
 .workload-deck.is-stacked {
-  padding-bottom: 12px;
+  padding-bottom: 14px;
+}
+.workload-deck.is-expanded {
+  padding: 8px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant) 68%, transparent);
+  background: color-mix(in srgb, var(--md-sys-color-surface-container) 65%, transparent);
 }
 .workload-deck-trigger {
   appearance: none;
@@ -927,43 +996,65 @@ md-switch.scanline-switch {
 }
 .workload-deck-layer {
   position: absolute;
-  left: 5px;
-  right: 5px;
-  top: 5px;
-  bottom: -5px;
+  left: 4px;
+  right: 4px;
+  top: 6px;
+  bottom: -6px;
   border-radius: var(--md-sys-shape-corner-small, 10px);
-  border: 1px solid var(--md-sys-color-outline-variant);
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant) 82%, transparent);
   background: var(--md-sys-color-surface-container);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.09);
   pointer-events: none;
-  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease;
+  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease, border-color 160ms ease;
+}
+.workload-deck[data-deck-tone="running"] .workload-deck-layer {
+  border-color: color-mix(in srgb, var(--md-sys-color-primary) 34%, var(--md-sys-color-outline-variant));
+  background: color-mix(in srgb, var(--md-sys-color-primary) 6%, var(--md-sys-color-surface-container));
+}
+.workload-deck[data-deck-tone="queued"] .workload-deck-layer {
+  border-color: color-mix(in srgb, var(--nerv-amber, #d97706) 30%, var(--md-sys-color-outline-variant));
+  background: color-mix(in srgb, var(--nerv-amber, #d97706) 5%, var(--md-sys-color-surface-container));
+}
+.workload-deck[data-deck-tone="done"] .workload-deck-layer {
+  border-color: color-mix(in srgb, var(--nerv-green, #16a34a) 28%, var(--md-sys-color-outline-variant));
+  background: color-mix(in srgb, var(--nerv-green, #16a34a) 5%, var(--md-sys-color-surface-container));
+}
+.workload-deck[data-deck-tone="error"] .workload-deck-layer {
+  border-color: color-mix(in srgb, var(--md-sys-color-error) 36%, var(--md-sys-color-outline-variant));
+  background: color-mix(in srgb, var(--md-sys-color-error) 6%, var(--md-sys-color-surface-container));
 }
 .workload-deck-layer.layer-2 {
   z-index: 1;
-  opacity: 0.88;
+  opacity: 0.9;
+  transform: scale(0.975);
+  transform-origin: bottom center;
 }
 .workload-deck-layer.layer-3 {
-  left: 10px;
-  right: 10px;
-  top: 10px;
-  bottom: -10px;
+  left: 8px;
+  right: 8px;
+  top: 11px;
+  bottom: -11px;
   z-index: 0;
   background: var(--md-sys-color-surface-container-high);
-  opacity: 0.65;
+  opacity: 0.68;
+  transform: scale(0.945);
+  transform-origin: bottom center;
 }
 .workload-deck-top {
   position: relative;
   z-index: 2;
   min-height: 108px;
-  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.14);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.14);
 }
 .workload-deck-trigger:hover .workload-deck-top {
-  transform: translateY(-2px);
+  transform: translateY(-3px);
+  box-shadow: 0 7px 18px rgba(0, 0, 0, 0.18);
 }
 .workload-deck-trigger:hover .workload-deck-layer.layer-2 {
-  transform: translateY(2px);
+  transform: translateY(2px) scale(0.98);
 }
 .workload-deck-trigger:hover .workload-deck-layer.layer-3 {
-  transform: translateY(4px);
+  transform: translateY(5px) scale(0.955);
 }
 .workload-deck-footer {
   display: flex;
@@ -1115,7 +1206,8 @@ md-switch.scanline-switch {
   .workload-deck-layer,
   .workload-deck-top,
   .workload-deck-collapse,
-  .workload-cell-empty {
+  .workload-cell-empty,
+  .workload-kcard-state[data-tone="active"]::before {
     transition: none !important;
     animation: none !important;
   }
@@ -1170,11 +1262,29 @@ md-switch.scanline-switch {
   color: var(--md-sys-color-on-surface-variant);
 }
 .workload-kind-tag {
+  display: inline-flex;
+  align-items: center;
   flex-shrink: 0;
-  padding: 1px 6px;
-  border-radius: 999px;
-  font-size: 0.68rem;
+  margin: 0;
+  padding: 2px 6px;
+  border-radius: 6px;
+  font-size: 0.66rem;
   font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: 0.01em;
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant) 75%, transparent);
+  background: color-mix(in srgb, var(--md-sys-color-surface-container-high) 85%, transparent);
+  color: var(--md-sys-color-on-surface-variant);
+}
+.workload-kind-tag[data-work-kind="case"] {
+  border-color: color-mix(in srgb, var(--md-sys-color-primary) 30%, transparent);
+  background: color-mix(in srgb, var(--md-sys-color-primary) 12%, transparent);
+  color: var(--md-sys-color-primary);
+}
+.workload-kind-tag[data-work-kind="routine"] {
+  border-color: color-mix(in srgb, var(--md-sys-color-tertiary, #7c3aed) 32%, transparent);
+  background: color-mix(in srgb, var(--md-sys-color-tertiary, #7c3aed) 13%, transparent);
+  color: var(--md-sys-color-tertiary, #7c3aed);
 }
 .team-routine-badge {
   appearance: none;

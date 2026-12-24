@@ -459,8 +459,11 @@ public class Agents implements EntryPoint {
         if (animateRestack) deckCls += " is-restacked";
         if (becameNonEmpty && !animateExpand && !animateRestack) deckCls += " is-card-entering";
         deck.className = deckCls;
+        JSONObject topItem = cellItems.get(0);
+        String topMode = resolveCardMode(colKey, topItem);
         deck.setAttribute("data-deck-key", deckKey);
         deck.setAttribute("data-deck-count", String.valueOf(displayTotal));
+        deck.setAttribute("data-deck-tone", topMode);
 
         if (!expanded) {
             HTMLElement trigger = add(deck, "button", "");
@@ -476,8 +479,6 @@ public class Agents implements EntryPoint {
             l2.className = "workload-deck-layer layer-2";
             l2.setAttribute("aria-hidden", "true");
 
-            JSONObject topItem = cellItems.get(0);
-            String topMode = resolveCardMode(colKey, topItem);
             String prevTopId = prevTop == null ? "" : (str(prevTop, "kind") + ":" + str(prevTop, "id"));
             String nextTopId = str(topItem, "kind") + ":" + str(topItem, "id");
             boolean topChanged = !inPlaceToggle && !becameNonEmpty && !animateRestack
@@ -486,12 +487,13 @@ public class Agents implements EntryPoint {
             HTMLElement front = add(trigger, "div", "");
             front.className = "workload-kcard is-" + topMode + " workload-deck-top"
                     + (topChanged ? " is-deck-top-entering" : "");
+            front.setAttribute("data-work-kind", str(topItem, "kind"));
             populateWorkloadKCardContent(front, topItem, topMode);
             HTMLElement deckFoot = add(front, "div", "");
             deckFoot.className = "workload-deck-footer";
             add(deckFoot, "span", Labels.t("agents.workloadDeckMoreItems", "+{0}건",
                     String.valueOf(displayTotal - 1))).className = "workload-deck-count-pill";
-            add(deckFoot, "span", Labels.t("agents.workloadDeckExpand", "덱 펼치기")).className = "workload-deck-hint";
+            add(deckFoot, "span", Labels.t("agents.workloadDeckExpand", "덱 펼치기") + " ▾").className = "workload-deck-hint";
 
             trigger.addEventListener("click", evt -> {
                 expandedWorkloadDecks.add(deckKey);
@@ -500,7 +502,7 @@ public class Agents implements EntryPoint {
             });
         } else {
             HTMLElement collapseBtn = add(deck, "button", Labels.t("agents.workloadDeckCollapse",
-                    "카드 덱 접기 ({0}건)", String.valueOf(displayTotal)));
+                    "카드 덱 접기 ({0}건)", String.valueOf(displayTotal)) + " ▴");
             collapseBtn.setAttribute("type", "button");
             collapseBtn.className = "workload-deck-collapse";
             collapseBtn.setAttribute("aria-expanded", "true");
@@ -577,6 +579,7 @@ public class Agents implements EntryPoint {
                 : Labels.t("agents.workloadKindCase", "케이스");
         HTMLElement kindBadge = add(idCluster, "span", kindLabel);
         kindBadge.className = "workload-kind-tag";
+        kindBadge.setAttribute("data-work-kind", "routine".equals(kind) ? "routine" : "case");
         kindBadge.setAttribute("data-tone", "running".equals(cardMode) ? "active" : ("error".equals(cardMode) ? "error" : ("routine".equals(kind) ? "done" : "neutral")));
         if (!id.isEmpty()) {
             add(idCluster, "code", id).className = "workload-kcard-id";

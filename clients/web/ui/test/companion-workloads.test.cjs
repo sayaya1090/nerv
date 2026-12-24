@@ -137,3 +137,20 @@ test('CASE-NERV-620: uniform workload card sizing, cell leave/deck-top-in animat
   assert.ok(consoleCss.includes('workloadCardFadeOut'), 'assembled console.css must include workloadCardFadeOut');
   assert.ok(consoleCss.includes('workloadDeckTopDropIn'), 'assembled console.css must include workloadDeckTopDropIn');
 });
+
+test('CASE-NERV-641: deck cards remove leading kind-tag gap, apply semantic status/kind colors, and polish 3D deck & expanded tray', () => {
+  const agentsJava = fs.readFileSync(path.join(uiRoot, 'agents-ui/src/main/java/dev/sayaya/nerv/agents/Agents.java'), 'utf8');
+  const css = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/css/25-settings-peers-and-routines.css'), 'utf8');
+  const consoleCss = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/console.css'), 'utf8');
+
+  assert.match(agentsJava, /deck\.setAttribute\("data-deck-tone",\s*topMode\)/, 'deck must expose data-deck-tone for semantic layer tinting');
+  assert.match(agentsJava, /kindBadge\.setAttribute\("data-work-kind"/, 'kind badge must expose data-work-kind for semantic case/routine tinting');
+  assert.match(css, /\.workload-kind-tag\[data-work-kind="case"\]/, 'case kind tag must have semantic tint chip styling');
+  assert.match(css, /\.workload-kind-tag\[data-work-kind="routine"\]/, 'routine kind tag must have semantic tint chip styling');
+  assert.match(css, /\.workload-kcard\.is-queued\s*\{/, 'queued cards must have semantic amber accent');
+  assert.match(css, /\.workload-kcard\.is-done\s*\{/, 'done cards must have semantic emerald accent');
+  assert.match(css, /\.workload-kcard-state\[data-tone="active"\]::before/, 'running state pill must render live pulse dot');
+  assert.match(css, /\.workload-deck\.is-expanded\s*\{/, 'expanded deck must style container tray');
+  assert.match(css, /@keyframes workloadLiveDotPulse/, 'CSS must define workloadLiveDotPulse keyframe');
+  assert.ok(consoleCss.includes('workloadLiveDotPulse'), 'assembled console.css must include workloadLiveDotPulse');
+});
