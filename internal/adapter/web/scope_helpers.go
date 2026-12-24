@@ -471,6 +471,8 @@ func (s *Server) buildCompanionWorkloads(
 			continue
 		}
 		isArchived := s.svc.GetCaseArchive(c.ID, z, c.Zone).Archived
+		isCompleted := c.State == caseflow.Verified || c.State == caseflow.Closed
+		isFinal := isArchived || c.Aborted || isCompleted
 		outputs := s.svc.CaseAgentOutputsForLoaded(c, z, activeRuns)
 		for _, out := range outputs {
 			sid := strings.TrimSpace(out.SeatID)
@@ -495,7 +497,7 @@ func (s *Server) buildCompanionWorkloads(
 					acc.durationMs24h += out.DurationMS
 				}
 			}
-			if !isArchived && !runningCasesBySeat[sid][c.ID] {
+			if !isArchived && !c.Aborted && isCompleted && !runningCasesBySeat[sid][c.ID] {
 				st := "ok"
 				if out.Status == "failed" || out.Status == "interrupted" {
 					st = "error"
@@ -530,7 +532,6 @@ func (s *Server) buildCompanionWorkloads(
 		if !ok {
 			continue
 		}
-		isFinal := isArchived || c.Aborted || c.State == caseflow.Verified || c.State == caseflow.Closed
 		if !isFinal && !runningCasesBySeat[sid][c.ID] {
 			acc.upcomingCases = append(acc.upcomingCases, companionWorkloadItem{
 				Kind:   "case",
@@ -538,7 +539,7 @@ func (s *Server) buildCompanionWorkloads(
 				Title:  c.Goal,
 				Status: string(c.State),
 			})
-		} else if !isArchived && !c.Aborted && (c.State == caseflow.Verified || c.State == caseflow.Closed) && !runningCasesBySeat[sid][c.ID] {
+		} else if !isArchived && !c.Aborted && isCompleted && !runningCasesBySeat[sid][c.ID] {
 			if _, exists := acc.recentCaseByID[c.ID]; !exists {
 				title := strings.TrimSpace(c.Goal)
 				if title == "" {
@@ -627,7 +628,22 @@ func (s *Server) buildCompanionWorkloads(
 		sum.ActiveMinutes7d = int((acc.durationMs7d + 30_000) / 60_000)
 		sum.RunningCount = len(sum.CurrentWork)
 
-		for _, item := range acc.recentCaseByID {
+		// Enforce single-column mutual exclusion for cases: current_work > upcoming_work > recent_work.
+		seenUpcomingCase := make(map[string]bool, len(acc.upcomingCases))
+		dedupUpcomingCases := make([]companionWorkloadItem, 0, len(acc.upcomingCases))
+		for _, item := range acc.upcomingCases {
+			if acc.seenCurrent["case:"+item.ID] || seenUpcomingCase[item.ID] {
+				continue
+			}
+			seenUpcomingCase[item.ID] = true
+			dedupUpcomingCases = append(dedupUpcomingCases, item)
+		}
+		acc.upcomingCases = dedupUpcomingCases
+
+		for id, item := range acc.recentCaseByID {
+			if acc.seenCurrent["case:"+id] || seenUpcomingCase[id] {
+				continue
+			}
 			acc.recentCandidates = append(acc.recentCandidates, item)
 		}
 		slices.SortFunc(acc.recentCandidates, func(a, b companionWorkloadItem) int {
