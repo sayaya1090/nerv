@@ -17,9 +17,11 @@ import elemental2.dom.HTMLDetailsElement;
 import elemental2.dom.HTMLElement;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import static dev.sayaya.nerv.components.View.*;
@@ -29,6 +31,9 @@ public class Agents implements EntryPoint {
     private String searchQuery = "";
     private String workloadRange = "7d";
     private final Set<String> expandedWorkloadDecks = new LinkedHashSet<>();
+    private final Set<String> animatingExpandDecks = new LinkedHashSet<>();
+    private final Set<String> animatingRestackDecks = new LinkedHashSet<>();
+    private final Map<String, String> lastCellSignatures = new HashMap<>();
     private String lastSource = "";
     private String lastDetail = "";
     private boolean routineEditorOpen = false;
@@ -360,25 +365,61 @@ public class Agents implements EntryPoint {
         return out;
     }
 
+    private static boolean prefersReducedMotion() {
+        try {
+            Object mq = DomGlobal.window.matchMedia("(prefers-reduced-motion: reduce)");
+            return mq != null && Boolean.TRUE.equals(jsinterop.base.Js.asPropertyMap(mq).get("matches"));
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static String workloadCellSignature(List<JSONObject> cellItems) {
+        if (cellItems == null || cellItems.isEmpty()) return "";
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < cellItems.size(); i++) {
+            JSONObject it = cellItems.get(i);
+            if (i > 0) sb.append(',');
+            sb.append(str(it, "kind")).append(':').append(str(it, "id"));
+        }
+        return sb.toString();
+    }
+
     private void renderWorkloadMatrixCell(HTMLElement tr, String seatId, String colKey, List<JSONObject> cellItems) {
         HTMLElement td = add(tr, "td", "");
         td.className = "workload-cell is-col-" + colKey;
         td.setAttribute("data-workload-col", colKey);
 
+        final String deckKey = seatId + ":" + colKey;
+        String nextSig = workloadCellSignature(cellItems);
+        String prevSig = lastCellSignatures.put(deckKey, nextSig);
+        boolean cellChanged = prevSig != null && !prevSig.equals(nextSig);
+        boolean becameNonEmpty = prevSig != null && prevSig.isEmpty() && !nextSig.isEmpty();
+        boolean becameEmpty = prevSig != null && !prevSig.isEmpty() && nextSig.isEmpty();
+
         if (cellItems.isEmpty()) {
-            add(td, "span", "—").className = "workload-cell-empty";
+            HTMLElement emptyEl = add(td, "span", "—");
+            emptyEl.className = becameEmpty ? "workload-cell-empty is-empty-entering" : "workload-cell-empty";
             return;
         }
         if (cellItems.size() == 1) {
             JSONObject single = cellItems.get(0);
-            appendWorkloadKCard(td, single, resolveCardMode(colKey, single));
+            HTMLElement card = appendWorkloadKCard(td, single, resolveCardMode(colKey, single));
+            if (becameNonEmpty || cellChanged) {
+                card.classList.add("is-card-entering");
+            }
             return;
         }
 
-        final String deckKey = seatId + ":" + colKey;
         boolean expanded = expandedWorkloadDecks.contains(deckKey);
+        boolean animateExpand = expanded && animatingExpandDecks.remove(deckKey);
+        boolean animateRestack = !expanded && animatingRestackDecks.remove(deckKey);
         HTMLElement deck = add(td, "div", "");
-        deck.className = "workload-deck" + (expanded ? " is-expanded" : " is-stacked");
+        String deckCls = "workload-deck" + (expanded ? " is-expanded" : " is-stacked");
+        if (animateExpand) deckCls += " is-expanding";
+        if (animateRestack) deckCls += " is-restacked";
+        if (becameNonEmpty && !animateExpand && !animateRestack) deckCls += " is-card-entering";
+        deck.className = deckCls;
         deck.setAttribute("data-deck-key", deckKey);
         deck.setAttribute("data-deck-count", String.valueOf(cellItems.size()));
 
@@ -409,6 +450,7 @@ public class Agents implements EntryPoint {
 
             trigger.addEventListener("click", evt -> {
                 expandedWorkloadDecks.add(deckKey);
+                animatingExpandDecks.add(deckKey);
                 if (!lastSource.isEmpty()) render(lastSource, lastDetail);
             });
         } else {
@@ -418,14 +460,32 @@ public class Agents implements EntryPoint {
             collapseBtn.className = "workload-deck-collapse";
             collapseBtn.setAttribute("aria-expanded", "true");
             collapseBtn.addEventListener("click", evt -> {
-                expandedWorkloadDecks.remove(deckKey);
-                if (!lastSource.isEmpty()) render(lastSource, lastDetail);
+                if (deck.classList.contains("is-collapsing")) return;
+                if (prefersReducedMotion()) {
+                    expandedWorkloadDecks.remove(deckKey);
+                    if (!lastSource.isEmpty()) render(lastSource, lastDetail);
+                    return;
+                }
+                collapseBtn.setAttribute("disabled", "");
+                deck.classList.remove("is-expanding");
+                deck.classList.add("is-collapsing");
+                DomGlobal.setTimeout(ignore -> {
+                    expandedWorkloadDecks.remove(deckKey);
+                    animatingRestackDecks.add(deckKey);
+                    if (!lastSource.isEmpty()) render(lastSource, lastDetail);
+                }, 190);
             });
 
             HTMLElement list = add(deck, "div", "");
             list.className = "workload-deck-list";
-            for (JSONObject item : cellItems) {
-                appendWorkloadKCard(list, item, resolveCardMode(colKey, item));
+            int total = cellItems.size();
+            for (int i = 0; i < total; i++) {
+                JSONObject item = cellItems.get(i);
+                HTMLElement card = appendWorkloadKCard(list, item, resolveCardMode(colKey, item));
+                int cappedIdx = Math.min(i, 6);
+                int reverseIdx = Math.min(total - 1 - i, 6);
+                card.style.setProperty("--deck-index", String.valueOf(cappedIdx));
+                card.style.setProperty("--deck-reverse-index", String.valueOf(reverseIdx));
             }
         }
     }
@@ -436,7 +496,7 @@ public class Agents implements EntryPoint {
         return "error".equals(str(item, "status")) ? "error" : "done";
     }
 
-    private void appendWorkloadKCard(HTMLElement container, JSONObject item, String cardMode) {
+    private HTMLElement appendWorkloadKCard(HTMLElement container, JSONObject item, String cardMode) {
         String kind = str(item, "kind");
         String id = str(item, "id");
         HTMLElement card = add(container, "button", "");
@@ -452,6 +512,7 @@ public class Agents implements EntryPoint {
                 if (rtSec != null) rtSec.scrollIntoView();
             }
         });
+        return card;
     }
 
     private void populateWorkloadKCardContent(HTMLElement card, JSONObject item, String cardMode) {
