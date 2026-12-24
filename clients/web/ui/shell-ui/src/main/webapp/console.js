@@ -1493,6 +1493,7 @@
   // (compares live editable control values against captured baseline snapshots instead of a sticky boolean flag).
   let dirtyBaselineMap = new WeakMap();
   const dirtyTrackedEls = new Set();
+  const dirtyTouchedEls = new Set();
   const DIRTY_FORM_CONTAINER_SELECTOR = [
     "form",
     "[data-dirty-guard='true']",
@@ -1551,6 +1552,20 @@
     if (tag === "MD-CHECKBOX" || (tag === "INPUT" && (el.type === "checkbox" || el.type === "radio"))) {
       return String(Boolean("checked" in el ? el.checked : (el.hasAttribute && el.hasAttribute("checked"))));
     }
+    if (tag === "MD-OUTLINED-SELECT" || tag === "MD-FILLED-SELECT") {
+      const val = el.value == null ? "" : String(el.value);
+      if (val !== "") return val;
+      if (typeof el.querySelector === "function") {
+        const selOpt = el.querySelector("md-select-option[selected]");
+        if (selOpt) {
+          const optVal = selOpt.value != null && selOpt.value !== ""
+            ? selOpt.value
+            : (typeof selOpt.getAttribute === "function" ? selOpt.getAttribute("value") : "");
+          if (optVal != null) return String(optVal);
+        }
+      }
+      return "";
+    }
     return String(el.value == null ? "" : el.value);
   }
   function isControlVisibleForDirty(el) {
@@ -1575,8 +1590,9 @@
   }
   function hasActiveDirtyForm() {
     let dirty = false;
-    for (const el of Array.from(dirtyTrackedEls)) {
+    for (const el of Array.from(dirtyTouchedEls)) {
       if (!el || el.isConnected === false) {
+        dirtyTouchedEls.delete(el);
         dirtyTrackedEls.delete(el);
         continue;
       }
@@ -1600,25 +1616,54 @@
     for (const el of Array.from(dirtyTrackedEls)) {
       if (!el || el.isConnected === false) {
         dirtyTrackedEls.delete(el);
+        dirtyTouchedEls.delete(el);
         continue;
       }
       if (rootEl && typeof rootEl.contains === "function" && rootEl !== el && !rootEl.contains(el)) continue;
       dirtyBaselineMap.set(el, readControlValue(el));
+      dirtyTouchedEls.delete(el);
+    }
+    for (const el of Array.from(dirtyTouchedEls)) {
+      if (!el || el.isConnected === false) {
+        dirtyTouchedEls.delete(el);
+        continue;
+      }
+      if (rootEl && typeof rootEl.contains === "function" && rootEl !== el && !rootEl.contains(el)) continue;
+      dirtyBaselineMap.set(el, readControlValue(el));
+      dirtyTouchedEls.delete(el);
     }
     captureFormBaselines(rootEl, true);
     syncDirtyBodyClass();
   }
   function clearFormDirty() { resetFormDirtyBaseline(null); }
   if (typeof document !== "undefined" && document.addEventListener) {
+    const resolveDirtyFocusTarget = raw => {
+      if (!raw || raw.nodeType !== 1) return null;
+      if (isDirtyGuardTarget(raw)) return raw;
+      const lbl = typeof raw.closest === "function" ? raw.closest("label") : null;
+      if (lbl) {
+        if (lbl.control && isDirtyGuardTarget(lbl.control)) return lbl.control;
+        if (typeof lbl.querySelector === "function") {
+          const inner = lbl.querySelector(DIRTY_FORM_INPUT_SELECTOR);
+          if (inner && isDirtyGuardTarget(inner)) return inner;
+        }
+      }
+      return null;
+    };
     const onFormFocus = evt => {
-      const target = evt && evt.target;
-      if (!isDirtyGuardTarget(target)) return;
+      if (evt && evt.isTrusted === false) return;
+      const target = resolveDirtyFocusTarget(evt && evt.target);
+      if (!target) return;
       captureControlBaseline(target, false);
+      dirtyTouchedEls.add(target);
     };
     const onFormEdit = evt => {
-      if (evt && evt.isTrusted === false) return;
       const target = evt && evt.target;
       if (!isDirtyGuardTarget(target)) return;
+      if (evt && evt.isTrusted === false) {
+        if (dirtyTouchedEls.has(target)) syncDirtyBodyClass();
+        return;
+      }
       if (!dirtyBaselineMap.has(target)) {
         const tag = String(target.tagName || "").toUpperCase();
         if (tag === "MD-SWITCH") {
@@ -1631,6 +1676,7 @@
         }
         dirtyTrackedEls.add(target);
       }
+      dirtyTouchedEls.add(target);
       syncDirtyBodyClass();
     };
     document.addEventListener("focusin", onFormFocus, true);
