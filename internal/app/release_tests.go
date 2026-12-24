@@ -151,9 +151,12 @@ func (s *Service) StartReleaseTestsWithOptions(ctx context.Context, id string, o
 			workflowErrs = append(workflowErrs, fmt.Errorf("connector %s does not support workflow dispatch", p.CIConnector))
 			break
 		}
-		branch := p.DefaultBranch
+		branch := r.EffectiveReleaseBranch()
 		if branch == "" {
-			branch = s.ResolveDefaultBranchForRepo(p.RepoID)
+			branch = p.DefaultBranch
+			if branch == "" {
+				branch = s.ResolveDefaultBranchForRepo(p.RepoID)
+			}
 		}
 		if !opts.Force && last.CandidateSHA == r.Deployment.CandidateSHA && last.PreviousRun == previousRun && (!retry || time.Since(last.RequestedAt) < time.Minute) {
 			continue

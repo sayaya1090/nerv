@@ -778,9 +778,14 @@ func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req Mer
 	var latestMergeSHA string
 	var firstErr error
 	deployConn := s.connectorsSnapshot()[rel.Deployment.Connector]
-	branch := s.ResolveDefaultBranchForRepo(rel.TargetRepoID)
+	defaultBranch := s.ResolveDefaultBranchForRepo(rel.TargetRepoID)
 	if p, ok := s.GetProject(rel.ProjectID, rel.Zone); ok && p.DefaultBranch != "" {
-		branch = p.DefaultBranch
+		defaultBranch = p.DefaultBranch
+	}
+	releaseBranch := rel.EffectiveReleaseBranch()
+	branch := releaseBranch
+	if branch == "" {
+		branch = defaultBranch
 	}
 	openTargets := 0
 	for _, pr := range targets {
@@ -843,8 +848,19 @@ func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req Mer
 	}
 
 	var targetMergeSHAs []string
+	candidateBranch := branch
 	for idx, pr := range targets {
-		candidateTarget := deployConn != nil && deployConn.Provider() == "github" && strings.EqualFold(pr.Repo, deployConn.Target()) && pr.BaseBranch == branch
+		baseBr := strings.TrimSpace(pr.BaseBranch)
+		matchesReleaseBranch := releaseBranch != "" && strings.EqualFold(baseBr, releaseBranch)
+		matchesDefaultBranch := defaultBranch != "" && strings.EqualFold(baseBr, defaultBranch)
+		candidateTarget := deployConn != nil && deployConn.Provider() == "github" && strings.EqualFold(pr.Repo, deployConn.Target()) && (matchesReleaseBranch || matchesDefaultBranch)
+		if candidateTarget {
+			if matchesReleaseBranch {
+				candidateBranch = releaseBranch
+			} else if matchesDefaultBranch {
+				candidateBranch = defaultBranch
+			}
+		}
 		if pr.Merged {
 			if candidateTarget {
 				targetMergeSHAs = append(targetMergeSHAs, pr.MergeSHA)
@@ -982,14 +998,14 @@ func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req Mer
 		if !ok {
 			return MergeReleasePRsResult{}, errors.New("deployment connector cannot verify the merged branch")
 		}
-		head, err := reader.BranchHead(ctx, branch)
+		head, err := reader.BranchHead(ctx, candidateBranch)
 		if err != nil {
 			return MergeReleasePRsResult{}, errors.Join(firstErr, err)
 		}
 		if head != "" && slices.Contains(targetMergeSHAs, head) {
 			latestMergeSHA = head
 		} else {
-			firstErr = errors.Join(firstErr, fmt.Errorf("cannot recover candidate: branch %s does not point to a selected merge", branch))
+			firstErr = errors.Join(firstErr, fmt.Errorf("cannot recover candidate: branch %s does not point to a selected merge", candidateBranch))
 		}
 	}
 	updatedRel := rel

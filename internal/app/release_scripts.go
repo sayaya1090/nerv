@@ -60,6 +60,9 @@ func hasGitRemote(ctx context.Context, repoDir, remote string) bool {
 }
 
 func (s *Service) resolveReleaseTargetBranch(ctx context.Context, rel delivery.Release, stageID, sourceRepo string) string {
+	if relBranch := rel.EffectiveReleaseBranch(); relBranch != "" {
+		return relBranch
+	}
 	if repoID := s.resolveReleaseRepoID(rel, stageID); repoID != "" {
 		if branches := s.RepoDefaultBranches(rel.Zone); branches != nil {
 			if br := strings.TrimSpace(branches[repoID]); br != "" {
@@ -314,6 +317,8 @@ func (s *Service) RunReleaseScriptMilestone(ctx context.Context, releaseID, mile
 		"NERV_MILESTONE_ID="+m.MilestoneID,
 		"NERV_CANDIDATE_SHA="+strings.TrimSpace(rel.Deployment.CandidateSHA),
 		"NERV_ROLLBACK_REF="+strings.TrimSpace(rel.Deployment.RollbackRef),
+		"NERV_RELEASE_BRANCH="+rel.EffectiveReleaseBranch(),
+		"NERV_BASE_BRANCH="+rel.EffectiveBaseBranch(),
 		"NERV_REPO_DIR="+repoDir,
 		"NERV_SOURCE_REPO_DIR="+sourceRepo,
 		"NERV_RECEIPT_PATH="+receiptPath,
@@ -546,27 +551,33 @@ func (s *Service) recordScriptMilestoneState(ctx context.Context, releaseID, mil
 		if !rel.State.CanUpdateMilestones() {
 			return delivery.Release{}, fmt.Errorf("%w: %s is %s", ErrReleaseFinalized, releaseID, rel.State)
 		}
-		if !strings.EqualFold(rel.Deployment.CandidateSHA, verifiedSHA) {
-			return delivery.Release{}, errors.New("script result belongs to a different candidate")
-		}
-		found := false
+		mIdx := -1
 		for i := range rel.TestSchedule {
 			if rel.TestSchedule[i].MilestoneID == milestoneID {
-				rel.TestSchedule[i].Status = status
-				rel.TestSchedule[i].Evidence = evidence
-				if status == delivery.MilestonePassed {
-					rel.TestSchedule[i].VerifiedSHA = verifiedSHA
-					rel.TestSchedule[i].CompletedAt = time.Now().UTC().Format(time.RFC3339)
-				} else {
-					rel.TestSchedule[i].VerifiedSHA = ""
-					rel.TestSchedule[i].CompletedAt = ""
-				}
-				found = true
+				mIdx = i
 				break
 			}
 		}
-		if !found {
+		if mIdx < 0 {
 			return delivery.Release{}, fmt.Errorf("milestone %q not found in release %s", milestoneID, releaseID)
+		}
+		if !strings.EqualFold(rel.Deployment.CandidateSHA, verifiedSHA) {
+			// Passed results must always strictly match the current candidate_sha.
+			// Failed receipts from a currently running detached script may carry an empty
+			// or mismatched HEAD SHA (e.g. pre-build fetch/SHA mismatch failure); allow them
+			// to transition the running milestone to failed instead of sticking at running.
+			if !(status == delivery.MilestoneFailed && rel.TestSchedule[mIdx].Status == delivery.MilestoneRunning) {
+				return delivery.Release{}, errors.New("script result belongs to a different candidate")
+			}
+		}
+		rel.TestSchedule[mIdx].Status = status
+		rel.TestSchedule[mIdx].Evidence = evidence
+		if status == delivery.MilestonePassed {
+			rel.TestSchedule[mIdx].VerifiedSHA = verifiedSHA
+			rel.TestSchedule[mIdx].CompletedAt = time.Now().UTC().Format(time.RFC3339)
+		} else {
+			rel.TestSchedule[mIdx].VerifiedSHA = ""
+			rel.TestSchedule[mIdx].CompletedAt = ""
 		}
 		rel.State = delivery.ReleaseTesting
 		b, err := json.Marshal(rel)

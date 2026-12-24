@@ -74,6 +74,24 @@ func (s *Server) serveScopedReleases(w http.ResponseWriter, r *http.Request, z z
 		writeJSONError(w, http.StatusInternalServerError, msg)
 		return
 	}
+	for id, rel := range rels {
+		if !rel.State.CanUpdateMilestones() {
+			continue
+		}
+		hasRunningScript := false
+		for _, m := range rel.TestSchedule {
+			if strings.TrimSpace(m.Script) != "" && m.Status == delivery.MilestoneRunning {
+				hasRunningScript = true
+				break
+			}
+		}
+		if !hasRunningScript {
+			continue
+		}
+		if updated, count, rErr := s.svc.ReconcileReleaseScriptReceipts(r.Context(), id); rErr == nil && count > 0 {
+			rels[id] = updated
+		}
+	}
 	issues, issErr := s.svc.ListIssues(r.Context(), z)
 	if issErr != nil && isWS {
 		writeJSONError(w, http.StatusInternalServerError, "cannot read issues")

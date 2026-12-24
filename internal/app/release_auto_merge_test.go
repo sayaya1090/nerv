@@ -421,3 +421,140 @@ func TestAutoMergeReleasePRs_DispatchesVerificationWorkflowOnceAfterBatchMerge(t
 		t.Fatalf("expected verification workflow dispatched a 2nd time for new candidate_sha, got %d", fakeGH.dispatchCalls)
 	}
 }
+
+func TestAutoMergeReleasePRs_DedicatedReleaseBranchUpdatesCandidateSHAAndDispatchesOnReleaseBranch(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	mergeableTrue := true
+	const (
+		relBranch = "release/v0.10.81"
+		mergeSHA  = "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
+	)
+	fakeGH := &fakeReleasePRConnector{
+		name:      "github-nerv",
+		target:    "sayaya1090/nerv",
+		allowPush: true,
+		mergeSHA:  mergeSHA,
+		ciChecks: map[string][]delivery.CIWorkflowCheck{
+			mergeSHA: {{
+				Workflow:  "ci.yml",
+				Repo:      "sayaya1090/nerv",
+				CommitSHA: mergeSHA,
+				Status:    delivery.CIStatusMissing,
+			}},
+		},
+		prs: map[int]port.GitHubPRDetail{
+			642: {
+				Number:    642,
+				State:     "open",
+				Mergeable: &mergeableTrue,
+				HeadRef:   "nerv/case-nerv-641",
+				BaseRef:   relBranch,
+				HeadSHA:   "1111222233334444555566667777888899990000",
+				URL:       "https://github.com/sayaya1090/nerv/pull/642",
+			},
+		},
+	}
+
+	svc := NewService(st, nil).
+		WithDeploymentTier("hybrid-zones").
+		WithConnectors(map[string]port.ExternalConnector{"github-nerv": fakeGH})
+
+	if _, err := svc.UpsertProject(ctx, delivery.Project{
+		ProjectID:          "nerv-staging",
+		Name:               "Staging",
+		RepoID:             "default",
+		Zone:               zone.Secure,
+		CIConnector:        "github-nerv",
+		DefaultBranch:      "main",
+		DefaultEnvironment: delivery.EnvStaging,
+		DefaultStrategy:    delivery.StrategyRolling,
+		Milestones: []delivery.ProjectMilestoneSpec{
+			{
+				MilestoneID: "console-build",
+				Title:       "Staging CI",
+				Workflow:    "ci.yml",
+				Trigger:     "dispatch",
+				Mode:        "ci_auto",
+			},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.OpenCase(ctx, "CASE-NERV-641", "Dedicated branch PR", zone.Secure, 30, 1.0); err != nil {
+		t.Fatal(err)
+	}
+	prBytes, _ := json.Marshal(caseflow.CasePullRequest{
+		Connector:  "github-nerv",
+		Repo:       "sayaya1090/nerv",
+		Number:     642,
+		HeadBranch: "nerv/case-nerv-641",
+		BaseBranch: relBranch,
+		URL:        fakeGH.prs[642].URL,
+	})
+	if _, err := st.AppendCase(ctx, "CASE-NERV-641", ledger.Event{
+		Type:   ledger.CasePRLinked,
+		CaseID: "CASE-NERV-641",
+		Zone:   zone.Secure,
+		Data:   prBytes,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := svc.PlanRelease(ctx, delivery.Release{
+		ReleaseID:     "REL-BRANCH-644",
+		ProjectID:     "nerv-staging",
+		TargetRepoID:  "default",
+		Version:       "v0.10.81",
+		Title:         "Dedicated release branch candidate SHA & CI dispatch",
+		ReleaseBranch: relBranch,
+		BaseBranch:    "main",
+		Zone:          zone.Secure,
+		IncludedCases: []string{"CASE-NERV-641"},
+		TestSchedule: []delivery.TestMilestone{
+			{
+				MilestoneID: "console-build",
+				StageID:     "nerv-staging",
+				Title:       "Staging CI",
+				Workflow:    "ci.yml",
+				Trigger:     "dispatch",
+				Mode:        "ci_auto",
+				Status:      delivery.MilestonePending,
+			},
+		},
+		Deployment: delivery.DeploymentPlan{
+			Environment:  delivery.EnvStaging,
+			Strategy:     delivery.StrategyRolling,
+			Connector:    "github-nerv",
+			RollbackRef:  "v0.10.80",
+			CandidateSHA: "66fd2df4803da2d8fb8816729ca5ea8c9ca9c34b",
+		},
+	}); err != nil {
+		t.Fatalf("PlanRelease: %v", err)
+	}
+
+	res := svc.AutoMergeReleasePRsWithOptions(ctx, "REL-BRANCH-644", "squash", "operator", AutoMergeOptions{})
+	if res.MergedCount != 1 {
+		t.Fatalf("expected 1 merged PR on %s, got %+v", relBranch, res)
+	}
+	if res.CandidateSHA != mergeSHA {
+		t.Fatalf("expected candidate_sha updated to %s on %s merge, got %q", mergeSHA, relBranch, res.CandidateSHA)
+	}
+	rels, err := svc.ListReleases(ctx, zone.Secure)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := rels["REL-BRANCH-644"].Deployment.CandidateSHA; got != mergeSHA {
+		t.Fatalf("expected persisted candidate_sha=%s, got %q", mergeSHA, got)
+	}
+	if len(fakeGH.dispatchLog) != 1 {
+		t.Fatalf("expected 1 workflow dispatch after release branch merge, got %d (%+v)", len(fakeGH.dispatchLog), fakeGH.dispatchLog)
+	}
+	if fakeGH.dispatchLog[0].Workflow != "ci.yml" || fakeGH.dispatchLog[0].Ref != relBranch {
+		t.Fatalf("expected ci.yml dispatched on ref %q, got %+v", relBranch, fakeGH.dispatchLog[0])
+	}
+}

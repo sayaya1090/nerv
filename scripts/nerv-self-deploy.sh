@@ -77,11 +77,12 @@ write_receipt() {
   local started_at="${10}"
   local finished_at="${11}"
   local log_file="${12}"
+  local target_candidate_sha="${13:-$sha}"
 
   local tmp="${receipt_file}.tmp.$$"
-  python3 - "$tmp" "$trigger_id" "$release_id" "$milestone_id" "$version" "$sha" "$status" "$rolled_back" "$err_msg" "$started_at" "$finished_at" "$log_file" <<'PY'
+  python3 - "$tmp" "$trigger_id" "$release_id" "$milestone_id" "$version" "$sha" "$target_candidate_sha" "$status" "$rolled_back" "$err_msg" "$started_at" "$finished_at" "$log_file" <<'PY'
 import json, os, sys
-tmp, tid, rid, mid, ver, sha, status, rb, err, st, fn, log_path = sys.argv[1:13]
+tmp, tid, rid, mid, ver, sha, cand_sha, status, rb, err, st, fn, log_path = sys.argv[1:14]
 log_tail = ""
 if log_path and os.path.exists(log_path):
     try:
@@ -96,7 +97,7 @@ payload = {
     "milestone_id": mid,
     "version": ver,
     "sha": sha,
-    "candidate_sha": sha,
+    "candidate_sha": cand_sha or sha,
     "status": status,
     "summary": err if err else f"self-deploy {status} (version={ver} sha={sha[:12]})",
     "rolled_back": rb == "true",
@@ -213,7 +214,7 @@ run_deploy() {
   fi
   trap 'rm -rf "${CLEANUP_LOCK_DIR:-}" "${CLEANUP_RUNNING_FILE:-}"' EXIT
 
-  local trigger_id release_id milestone_id version candidate_sha rollback_ref repo_dir binary_path health_url
+  local trigger_id release_id milestone_id version candidate_sha rollback_ref release_branch repo_dir binary_path health_url
   if [[ "$env_mode" == "1" ]]; then
     trigger_id="${NERV_RELEASE_ID:-direct}-${NERV_MILESTONE_ID:-post-prod-self-deploy}"
     release_id="${NERV_RELEASE_ID:-}"
@@ -221,6 +222,7 @@ run_deploy() {
     version="${NERV_VERSION:-}"
     candidate_sha="${NERV_CANDIDATE_SHA:-}"
     rollback_ref="${NERV_ROLLBACK_REF:-}"
+    release_branch="${NERV_RELEASE_BRANCH:-}"
     repo_dir="${NERV_REPO_DIR:-$(cd "$(dirname "${SELF_SCRIPT}")/.." && pwd)}"
     if [[ -n "$NERV_BIN_DIR" ]]; then
       binary_path="${NERV_BIN_DIR%/}/nerv"
@@ -239,6 +241,8 @@ run_deploy() {
     version="$(json_field "$running_file" version)"
     candidate_sha="$(json_field "$running_file" candidate_sha)"
     rollback_ref="$(json_field "$running_file" rollback_ref)"
+    release_branch="$(json_field "$running_file" release_branch)"
+    [[ -z "$release_branch" ]] && release_branch="${NERV_RELEASE_BRANCH:-}"
     repo_dir="$(json_field "$running_file" repo_dir)"
     binary_path="$(json_field "$running_file" binary_path)"
     if [[ -n "$NERV_BIN_DIR" ]]; then
@@ -266,11 +270,11 @@ run_deploy() {
     local rolled_back="${2:-false}"
     local actual_sha="${3:-$candidate_sha}"
     log "ERROR: ${err_msg}"
-    write_receipt "$receipt_file" "$trigger_id" "$release_id" "$milestone_id" "$version" "$actual_sha" "failed" "$rolled_back" "$err_msg" "$started_at" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$run_log"
+    write_receipt "$receipt_file" "$trigger_id" "$release_id" "$milestone_id" "$version" "$actual_sha" "failed" "$rolled_back" "$err_msg" "$started_at" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$run_log" "${candidate_sha:-$actual_sha}"
     exit 1
   }
 
-  log "Starting self-deploy trigger=${trigger_id} release=${release_id} version=${version} target_sha=${candidate_sha}"
+  log "Starting self-deploy trigger=${trigger_id} release=${release_id} version=${version} branch=${release_branch:-${NERV_BASE_BRANCH:-main}} target_sha=${candidate_sha}"
 
   if [[ -z "$repo_dir" || ! -d "$repo_dir" ]]; then
     fail_deploy "invalid repo_dir: ${repo_dir}" "false" ""
@@ -279,14 +283,39 @@ run_deploy() {
     fail_deploy "missing binary_path in trigger" "false" ""
   fi
 
-  # 1. Git fetch & fast-forward pull on main
-  log "Step 1/5: git fetch & pull --ff-only in ${repo_dir}"
-  if ! (cd "$repo_dir" && git fetch origin main && git pull --ff-only origin main) >> "$run_log" 2>&1; then
-    fail_deploy "git pull --ff-only origin main failed" "false" ""
+  # 1. Git fetch & align HEAD with target branch (release_branch or main) / candidate_sha
+  local target_branch="${release_branch:-${NERV_BASE_BRANCH:-main}}"
+  [[ -z "$target_branch" ]] && target_branch="main"
+  log "Step 1/5: aligning ${repo_dir} with target_branch=${target_branch} candidate_sha=${candidate_sha:-<HEAD>}"
+  local has_origin="0"
+  if (cd "$repo_dir" && git remote get-url origin >/dev/null 2>&1); then
+    has_origin="1"
+    if ! (cd "$repo_dir" && git fetch --no-tags origin "$target_branch") >> "$run_log" 2>&1; then
+      fail_deploy "git fetch origin ${target_branch} failed" "false" ""
+    fi
+  fi
+  local current_branch=""
+  current_branch="$(cd "$repo_dir" && git symbolic-ref --quiet --short HEAD 2>/dev/null || true)"
+  local head_before=""
+  head_before="$(cd "$repo_dir" && git rev-parse HEAD 2>/dev/null || true)"
+  if [[ -n "$candidate_sha" && ( "$head_before" == "$candidate_sha"* || "$candidate_sha" == "$head_before"* ) ]]; then
+    log "Worktree HEAD already matches candidate_sha (${head_before}); keeping checked-out revision"
+  elif [[ -n "$current_branch" && "$current_branch" == "$target_branch" && "$has_origin" == "1" ]]; then
+    if ! (cd "$repo_dir" && git pull --ff-only origin "$target_branch") >> "$run_log" 2>&1; then
+      fail_deploy "git pull --ff-only origin ${target_branch} failed" "false" ""
+    fi
+  elif [[ -n "$candidate_sha" ]]; then
+    if ! (cd "$repo_dir" && git checkout --detach "$candidate_sha") >> "$run_log" 2>&1; then
+      fail_deploy "git checkout --detach ${candidate_sha} failed" "false" ""
+    fi
+  elif [[ "$has_origin" == "1" ]]; then
+    if ! (cd "$repo_dir" && git checkout --detach FETCH_HEAD) >> "$run_log" 2>&1; then
+      fail_deploy "git checkout --detach FETCH_HEAD (origin/${target_branch}) failed" "false" ""
+    fi
   fi
   local actual_sha
   actual_sha="$(cd "$repo_dir" && git rev-parse HEAD)"
-  log "Local HEAD after pull: ${actual_sha}"
+  log "Local HEAD after align: ${actual_sha}"
 
   if [[ -n "$candidate_sha" ]]; then
     if [[ "$actual_sha" != "$candidate_sha"* && "$candidate_sha" != "$actual_sha"* ]]; then

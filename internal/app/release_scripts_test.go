@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -606,5 +607,184 @@ func TestStartReleaseTestsWithOptions_RunsLocalScriptWhenWorkflowDispatchFails(t
 	got := rels["REL-SCRIPT-WF-FAIL-1"]
 	if got.TestSchedule[1].Status != delivery.MilestonePassed {
 		t.Fatalf("expected independent local script milestone to pass despite workflow dispatch failure, got %+v", got.TestSchedule[1])
+	}
+}
+
+func TestReconcileScriptReceipt_FailedReceiptWithMismatchedSHATransitionsRunningToFailed(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatalf("jsonl.New: %v", err)
+	}
+	svc := NewService(st, nil).WithDeploymentTier("hybrid-zones")
+	svc.stateRoot = t.TempDir()
+
+	const (
+		candSHA  = "66fd2df4803da2d8fb8816729ca5ea8c9ca9c34b"
+		otherSHA = "113fade9aade347942fc2b33791fc0c54a526b47"
+	)
+	rel := delivery.Release{
+		ReleaseID:    "REL-SCRIPT-FAIL-RECONCILE",
+		TargetRepoID: "demo",
+		Version:      "v0.10.81",
+		Title:        "Failed Detached Receipt Reconcile",
+		Zone:         zone.Secure,
+		FreezeDate:   "2026-12-24",
+		ReleaseDate:  "2026-12-24",
+		TestSchedule: []delivery.TestMilestone{
+			{
+				MilestoneID: "post-prod-self-deploy",
+				Title:       "Self Deploy",
+				Script:      "scripts/nerv-self-deploy.sh",
+				Detached:    true,
+				PlannedDate: "2026-12-24",
+				Status:      delivery.MilestoneRunning,
+			},
+		},
+		Deployment: delivery.DeploymentPlan{
+			Environment:  delivery.EnvProduction,
+			Strategy:     delivery.StrategyRolling,
+			CandidateSHA: candSHA,
+			RollbackRef:  "v0.10.80",
+		},
+	}
+	if _, err := svc.PlanRelease(ctx, rel); err != nil {
+		t.Fatalf("PlanRelease: %v", err)
+	}
+
+	receiptPath := svc.scriptReceiptPath("REL-SCRIPT-FAIL-RECONCILE", "post-prod-self-deploy")
+	if err := os.MkdirAll(filepath.Dir(receiptPath), 0o700); err != nil {
+		t.Fatalf("mkdir receipts: %v", err)
+	}
+
+	// 1. A passed receipt with a mismatched candidate_sha MUST still be rejected.
+	badPass := `{"release_id":"REL-SCRIPT-FAIL-RECONCILE","milestone_id":"post-prod-self-deploy","candidate_sha":"` + otherSHA + `","status":"passed","summary":"wrong sha"}`
+	if err := os.WriteFile(receiptPath, []byte(badPass), 0o600); err != nil {
+		t.Fatalf("write badPass: %v", err)
+	}
+	if _, reconciled, err := svc.ReconcileScriptReceipt(ctx, "REL-SCRIPT-FAIL-RECONCILE", "post-prod-self-deploy"); err == nil || reconciled {
+		t.Fatalf("passed receipt with mismatched SHA must be rejected, got reconciled=%v err=%v", reconciled, err)
+	}
+
+	// 2. A failed receipt with mismatched HEAD SHA MUST transition running -> failed and preserve error evidence.
+	failedRcpt := `{"release_id":"REL-SCRIPT-FAIL-RECONCILE","milestone_id":"post-prod-self-deploy","candidate_sha":"` + otherSHA + `","status":"failed","error":"HEAD does not match candidate_sha","log_tail":"Local HEAD after pull: ` + otherSHA + `"}`
+	if err := os.WriteFile(receiptPath, []byte(failedRcpt), 0o600); err != nil {
+		t.Fatalf("write failedRcpt: %v", err)
+	}
+	updated, count, err := svc.ReconcileReleaseScriptReceipts(ctx, "REL-SCRIPT-FAIL-RECONCILE")
+	if err != nil {
+		t.Fatalf("ReconcileReleaseScriptReceipts: %v", err)
+	}
+	if count != 1 {
+		t.Fatalf("expected 1 reconciled receipt, got %d", count)
+	}
+	ms := updated.TestSchedule[0]
+	if ms.Status != delivery.MilestoneFailed {
+		t.Fatalf("expected milestone status failed, got %s", ms.Status)
+	}
+	if _, statErr := os.Stat(receiptPath); !os.IsNotExist(statErr) {
+		t.Fatalf("expected receipt file removed after reconcile, statErr=%v", statErr)
+	}
+	hasErrEvidence := false
+	for _, ev := range ms.Evidence {
+		if strings.Contains(ev.Value, "HEAD does not match candidate_sha") {
+			hasErrEvidence = true
+			break
+		}
+	}
+	if !hasErrEvidence {
+		t.Fatalf("expected error summary in evidence, got %+v", ms.Evidence)
+	}
+}
+
+func TestSelfDeployScript_SupportsReleaseBranchDryRun(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	scriptAbs, err := filepath.Abs(filepath.Join("..", "..", "scripts", "nerv-self-deploy.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(scriptAbs); err != nil {
+		t.Skipf("nerv-self-deploy.sh not found at %s: %v", scriptAbs, err)
+	}
+
+	tmp := t.TempDir()
+	originDir := filepath.Join(tmp, "origin.git")
+	workDir := filepath.Join(tmp, "work")
+	runGit := func(dir string, args ...string) string {
+		t.Helper()
+		cmd := exec.CommandContext(ctx, "git", args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=test",
+			"GIT_AUTHOR_EMAIL=test@example.com",
+			"GIT_COMMITTER_NAME=test",
+			"GIT_COMMITTER_EMAIL=test@example.com",
+		)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v in %s failed: %v\n%s", args, dir, err, string(out))
+		}
+		return strings.TrimSpace(string(out))
+	}
+
+	if err := os.MkdirAll(originDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runGit(originDir, "init", "--bare", "-b", "main")
+	if err := os.MkdirAll(workDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runGit(workDir, "init", "-b", "main")
+	runGit(workDir, "remote", "add", "origin", originDir)
+	if err := os.WriteFile(filepath.Join(workDir, "README.md"), []byte("main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(workDir, "add", ".")
+	runGit(workDir, "commit", "-m", "init main")
+	runGit(workDir, "push", "-u", "origin", "main")
+
+	// Create dedicated release branch with a new commit not on main.
+	runGit(workDir, "checkout", "-b", "release/v0.10.81")
+	if err := os.WriteFile(filepath.Join(workDir, "release.txt"), []byte("v0.10.81\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(workDir, "add", ".")
+	runGit(workDir, "commit", "-m", "release v0.10.81")
+	relSHA := runGit(workDir, "rev-parse", "HEAD")
+	runGit(workDir, "push", "-u", "origin", "release/v0.10.81")
+
+	// Switch working copy back to main (simulating production repo still on main before back-merge).
+	runGit(workDir, "checkout", "main")
+
+	receiptPath := filepath.Join(tmp, "receipt.json")
+	stateDir := filepath.Join(tmp, "self-deploy-state")
+	cmd := exec.CommandContext(ctx, "bash", scriptAbs, "run", "--dry-run")
+	cmd.Env = append(os.Environ(),
+		"NERV_SELF_DEPLOY_DIR="+stateDir,
+		"NERV_RELEASE_ID=REL-2026.12.24-v0.10.81",
+		"NERV_MILESTONE_ID=post-prod-self-deploy",
+		"NERV_VERSION=v0.10.81",
+		"NERV_RELEASE_BRANCH=release/v0.10.81",
+		"NERV_CANDIDATE_SHA="+relSHA,
+		"NERV_REPO_DIR="+workDir,
+		"NERV_BINARY_PATH="+filepath.Join(tmp, "bin", "nerv"),
+		"NERV_RECEIPT_PATH="+receiptPath,
+	)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("nerv-self-deploy.sh dry-run on release branch failed: %v\n%s", err, string(out))
+	}
+	raw, err := os.ReadFile(receiptPath)
+	if err != nil {
+		t.Fatalf("read receipt: %v", err)
+	}
+	var rcpt ScriptMilestoneReceipt
+	if err := json.Unmarshal(raw, &rcpt); err != nil {
+		t.Fatalf("unmarshal receipt: %v\n%s", err, string(raw))
+	}
+	if rcpt.Status != "passed" || rcpt.CandidateSHA != relSHA {
+		t.Fatalf("expected passed receipt for %s, got %+v", relSHA, rcpt)
 	}
 }
