@@ -360,8 +360,8 @@ final class InboxDecisionCard {
             HTMLElement editSum = add(editDetails, "summary", "");
             Icons.inline(editSum, Icons.FILE_LINES);
             add(editSum, "span", Labels.t("inbox.caseProp.editSummary", "제안 내용 수정 후 승인"));
-            HTMLElement editedBadge = add(editSum, "span", Labels.t("inbox.caseProp.editedBadge", "수정됨"));
-            editedBadge.className = "badge active case-proposal-edited-badge";
+            HTMLElement summaryChips = add(editSum, "span", "");
+            summaryChips.className = "case-proposal-summary";
 
             HTMLElement form = add(editDetails, "div", "");
             form.className = "case-proposal-edit-form";
@@ -405,6 +405,7 @@ final class InboxDecisionCard {
                 add(opt, "div", sId).setAttribute("slot", "headline");
                 seatSel.appendChild(opt);
             }
+            setFieldValue(seatSel, curSeat);
             rowGrid.appendChild(seatSel);
 
             HTMLElement budgetWrap = add(rowGrid, "div", "");
@@ -429,18 +430,21 @@ final class InboxDecisionCard {
             add(noProjOpt, "div", Labels.t("inbox.caseProp.projectNone", "프로젝트 미지정")).setAttribute("slot", "headline");
             projSel.appendChild(noProjOpt);
             List<JSONValue> wsProjects = values(payload, "workspace_projects");
+            java.util.Map<String, String> projectNameById = new java.util.LinkedHashMap<>();
             for (JSONValue pv : wsProjects) {
                 JSONObject pr = pv.isObject();
                 if (pr == null) continue;
                 String pid = str(pr, "project_id").trim();
                 if (pid.isEmpty()) continue;
                 String pname = str(pr, "name").trim();
+                projectNameById.put(pid, pname.isEmpty() ? pid : pname);
                 HTMLElement opt = (HTMLElement) DomGlobal.document.createElement("md-select-option");
                 opt.setAttribute("value", pid);
                 if (pid.equals(curProject)) opt.setAttribute("selected", "");
                 add(opt, "div", pname.isEmpty() ? pid : pname).setAttribute("slot", "headline");
                 projSel.appendChild(opt);
             }
+            setFieldValue(projSel, curProject);
             if (wsProjects.isEmpty() && curProject.isEmpty()) {
                 projSel.setAttribute("hidden", "");
             }
@@ -458,6 +462,7 @@ final class InboxDecisionCard {
             if (curRelease.isEmpty()) noRelOpt.setAttribute("selected", "");
             add(noRelOpt, "div", Labels.t("inbox.caseProp.targetReleaseNone", "없음 (일반 케이스)")).setAttribute("slot", "headline");
             relSel.appendChild(noRelOpt);
+            java.util.Map<String, String> releaseDisplayById = new java.util.LinkedHashMap<>();
             for (JSONValue rv : values(payload, "active_releases")) {
                 JSONObject rel = rv.isObject();
                 if (rel == null) continue;
@@ -465,6 +470,7 @@ final class InboxDecisionCard {
                 if (rid.isEmpty()) continue;
                 String ver = str(rel, "version").trim();
                 String title = str(rel, "title").trim();
+                releaseDisplayById.put(rid, ver.isEmpty() ? rid : ver);
                 String label = ver.isEmpty() ? rid : (ver + " · " + (title.isEmpty() ? rid : title));
                 HTMLElement opt = (HTMLElement) DomGlobal.document.createElement("md-select-option");
                 opt.setAttribute("value", rid);
@@ -472,6 +478,7 @@ final class InboxDecisionCard {
                 add(opt, "div", label).setAttribute("slot", "headline");
                 relSel.appendChild(opt);
             }
+            setFieldValue(relSel, curRelease);
             releaseGroup.appendChild(relSel);
 
             HTMLElement autoMergeWrap = add(releaseGroup, "label", "");
@@ -528,9 +535,9 @@ final class InboxDecisionCard {
                 String r = (host.draftProposalReleases.containsKey(cardKey)
                         ? host.draftProposalReleases.get(cardKey)
                         : propDefaultRelease[0]).trim();
-                boolean am = host.draftProposalAutoMerge.containsKey(cardKey)
+                boolean am = !r.isEmpty() && (host.draftProposalAutoMerge.containsKey(cardKey)
                         ? host.draftProposalAutoMerge.get(cardKey)
-                        : propDefaultAutoMerge[0];
+                        : propDefaultAutoMerge[0]);
                 String p = host.draftProposalProjects.getOrDefault(cardKey, propOrigProject[0]).trim();
                 boolean dirty = !g.equals(propOrigGoal[0].trim())
                         || !d.equals(propOrigDetails[0].trim())
@@ -540,11 +547,38 @@ final class InboxDecisionCard {
                         || am != propDefaultAutoMerge[0]
                         || !p.equals(propOrigProject[0].trim());
                 if (dirty) {
-                    editedBadge.removeAttribute("hidden");
                     resetBtn.removeAttribute("hidden");
                 } else {
-                    editedBadge.setAttribute("hidden", "");
                     resetBtn.setAttribute("hidden", "");
+                }
+
+                // Render actual applied configuration chips in <summary> (release & auto-merge first; omit goal).
+                summaryChips.innerHTML = "";
+                if (!r.isEmpty()) {
+                    String relLabel = releaseDisplayById.getOrDefault(r, r);
+                    HTMLElement relChip = add(summaryChips, "span", relLabel);
+                    relChip.className = "badge active case-proposal-summary-chip is-release";
+                    HTMLElement mergeChip = add(summaryChips, "span", am
+                            ? Labels.t("inbox.caseProp.summaryAutoMergeOn", "자동 Merge")
+                            : Labels.t("inbox.caseProp.summaryAutoMergeOff", "수동 Merge"));
+                    mergeChip.className = am
+                            ? "badge active case-proposal-summary-chip is-merge-on"
+                            : "badge case-proposal-summary-chip is-muted";
+                } else {
+                    HTMLElement noRelChip = add(summaryChips, "span", Labels.t("inbox.caseProp.summaryReleaseNone", "릴리즈 미지정"));
+                    noRelChip.className = "badge case-proposal-summary-chip is-muted";
+                }
+                if (!s.isEmpty()) {
+                    HTMLElement seatChip = add(summaryChips, "span", s);
+                    seatChip.className = "badge case-proposal-summary-chip";
+                }
+                if (!p.isEmpty()) {
+                    HTMLElement projChip = add(summaryChips, "span", projectNameById.getOrDefault(p, p));
+                    projChip.className = "badge case-proposal-summary-chip";
+                }
+                if (!mStr.isEmpty()) {
+                    HTMLElement minChip = add(summaryChips, "span", mStr + Labels.t("inbox.caseProp.summaryMinutesUnit", "분"));
+                    minChip.className = "badge case-proposal-summary-chip";
                 }
             };
             syncEditedBadge.run();

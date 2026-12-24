@@ -134,3 +134,38 @@ test('CASE-NERV-583: defaults to earliest active release and enables auto-merge 
   assert.match(inboxSrc, /if \(prevInboxRel\[0\]\.isEmpty\(\) && !nextRel\.isEmpty\(\)\)\s*\{\s*setSwitchSelected\(autoMergeSwitch, true\);\s*host\.draftProposalAutoMerge\.put\(cardKey, true\);\s*\}/s);
   assert.match(inboxSrc, /String rel = \(host\.draftProposalReleases\.containsKey\(cardKey\)\s*\?\s*host\.draftProposalReleases\.get\(cardKey\)\s*:\s*propDefaultRelease\[0\]\)\.trim\(\);/s);
 });
+
+test('CASE-NERV-593: syncs md-outlined-select initial value before auto-merge guard and renders release/auto-merge summary chips in inbox', () => {
+  const createSrc = readText('cases-ui/src/main/java/dev/sayaya/nerv/cases/CaseCreateForm.java');
+  const inboxSrc = readText('inbox-ui/src/main/java/dev/sayaya/nerv/inbox/InboxDecisionCard.java');
+  const css = readText('shell-ui/src/main/webapp/css/00-base-and-shell.css');
+  const consoleCss = readText('shell-ui/src/main/webapp/console.css');
+
+  // 1. Both forms must call setFieldValue on the target release select before running initial auto-merge guard
+  assert.match(createSrc, /setFieldValue\(targetReleaseSelect, firstActiveReleaseId\);/);
+  assert.match(inboxSrc, /setFieldValue\(relSel, curRelease\);/);
+
+  // 2. InboxDecisionCard replaces generic '수정됨' badge with real release/auto-merge summary chips (omitting goal)
+  assert.doesNotMatch(inboxSrc, /inbox\.caseProp\.editedBadge/, 'InboxDecisionCard must not render generic editedBadge');
+  assert.match(inboxSrc, /className = "case-proposal-summary"/);
+  assert.match(inboxSrc, /inbox\.caseProp\.summaryAutoMergeOn/);
+  assert.match(inboxSrc, /inbox\.caseProp\.summaryAutoMergeOff/);
+  assert.match(inboxSrc, /inbox\.caseProp\.summaryReleaseNone/);
+
+  // 3. CSS supports wrapping summary chips without right-edge clipping
+  assert.match(css, /\.case-proposal-summary\s*\{[^}]*flex-wrap:\s*wrap;/s);
+  assert.ok(consoleCss.includes('.case-proposal-summary-chip'), 'assembled console.css must include .case-proposal-summary-chip');
+
+  // 4. KO/EN i18n symmetry
+  const inboxKo = JSON.parse(readText('inbox-ui/src/main/i18n/language.ko.json'));
+  const inboxEn = JSON.parse(readText('inbox-ui/src/main/i18n/language.en.json'));
+  for (const key of [
+    'inbox.caseProp.summaryReleaseNone',
+    'inbox.caseProp.summaryAutoMergeOn',
+    'inbox.caseProp.summaryAutoMergeOff',
+    'inbox.caseProp.summaryMinutesUnit',
+  ]) {
+    assert.ok(inboxKo[key], `missing ko key: ${key}`);
+    assert.ok(inboxEn[key], `missing en key: ${key}`);
+  }
+});

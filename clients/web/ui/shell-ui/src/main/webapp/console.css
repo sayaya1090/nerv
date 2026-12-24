@@ -1051,15 +1051,34 @@ md-dialog#confirm md-divider {
 .case-proposal-edit-details > summary {
   display: flex;
   align-items: center;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 6px 8px;
   padding: 10px 14px;
   font-size: 0.86rem;
   font-weight: 600;
   color: var(--md-sys-color-on-surface);
+  min-width: 0;
 }
-.case-proposal-edited-badge {
+.case-proposal-summary {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
   margin-left: auto;
+  min-width: 0;
+  max-width: 100%;
+}
+.case-proposal-summary-chip {
   font-size: 0.72rem;
+  font-weight: 500;
+  line-height: 1.25;
+  white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.case-proposal-summary-chip.is-muted {
+  opacity: 0.72;
 }
 .case-proposal-edit-form {
   display: flex;
