@@ -254,3 +254,25 @@ test("CASE-305: demo-smoke.cjs capability labels stay synced with seats-ui ko i1
   );
   execFileSync(process.execPath, ["--check", path.join(demoDir, "demo-smoke.cjs")]);
 });
+
+test("CASE-310: demo-smoke.cjs asserts #workspace-form badges under #settings-tab-resources matching Settings.java tab mapping", () => {
+  const smokeSrc = fs.readFileSync(path.join(demoDir, "demo-smoke.cjs"), "utf8");
+  const settingsJava = fs.readFileSync(
+    path.join(repoRoot, "clients/web/ui/settings-ui/src/main/java/dev/sayaya/nerv/settings/Settings.java"),
+    "utf8",
+  );
+  assert.match(
+    settingsJava,
+    /"settings-workspaces":\s*\["resources"\]/,
+    "Settings.java must map settings-workspaces panel to resources tab",
+  );
+  const accessIdx = smokeSrc.indexOf("locator('#settings-tab-access').click()");
+  const resourcesIdx = smokeSrc.indexOf("locator('#settings-tab-resources').click()");
+  const badgeIdx = smokeSrc.indexOf("locator('#workspace-form .sync-scope-badge.is-shared')");
+  assert.ok(accessIdx > 0 && resourcesIdx > accessIdx, "demo-smoke.cjs must click #settings-tab-access before #settings-tab-resources");
+  assert.ok(
+    badgeIdx > resourcesIdx,
+    "demo-smoke.cjs must wait for #workspace-form .sync-scope-badge.is-shared after switching to #settings-tab-resources",
+  );
+  execFileSync(process.execPath, ["--check", path.join(demoDir, "demo-smoke.cjs")]);
+});

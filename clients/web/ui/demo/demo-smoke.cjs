@@ -452,8 +452,6 @@ async function run() {
     await manager.getByText('즉시 동기화 완료', {exact: false}).first().waitFor();
     await manager.locator('#settings-tab-access').click();
     await manager.locator('#user-form').waitFor();
-    await manager.locator('#workspace-form .sync-scope-badge.is-shared').first().waitFor();
-    await manager.waitForFunction(() => document.getElementById('workspace-edit')?.options.length >= 2);
     const userFormLayout = await manager.evaluate(() => {
       const form = document.getElementById('user-form');
       const ids = ['user-type', 'user-subject', 'user-role', 'user-scope'];
@@ -468,6 +466,8 @@ async function run() {
     assert(userFormLayout.singleRow && userFormLayout.fitsForm && userFormLayout.subjectWidest,
       'local user management inputs must sit in one proportioned row on desktop: ' + JSON.stringify(userFormLayout));
     await manager.locator('#settings-tab-resources').click();
+    await manager.locator('#workspace-form .sync-scope-badge.is-shared').first().waitFor();
+    await manager.waitForFunction(() => document.getElementById('workspace-edit')?.options.length >= 2);
     await manager.locator('#add-int-name input').fill('github-orders');
     await manager.locator('#add-int-auth input').fill('GITHUB_APP_TOKEN');
     await manager.locator('#add-int-btn').click();
