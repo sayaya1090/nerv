@@ -437,6 +437,7 @@ func TestMergeReleasePRsAutoDispatchesCITests(t *testing.T) {
 		ProjectID:     "nerv-staging",
 		TargetIDs:     []string{"nerv-staging"},
 		TargetRepoID:  "nerv",
+		ReleaseBranch: "none",
 		Version:       "v0.5.0",
 		Title:         "PR 머지 후 자동 CI 디스패치 검증",
 		Zone:          zone.Secure,
