@@ -2,6 +2,7 @@ package web
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -11,6 +12,7 @@ import (
 	"path/filepath"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/sayaya1090/nerv/internal/adapter/config"
 	"github.com/sayaya1090/nerv/internal/adapter/nodecatalog"
@@ -288,5 +290,188 @@ func TestPeersLiveProbe_OnlineNewerAndOfflinePeersParallel(t *testing.T) {
 	}
 	if upgResp.LocalVersion.Version != "v1.2.0" || len(upgResp.Peers) != 2 {
 		t.Fatalf("unexpected /api/peers/upgrade live peers: %+v", upgResp)
+	}
+}
+
+func TestPeerUpgradeHTTP_ApplyLocalAndDeletePeerPrunesStagedSession(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	caPath, certA, keyA, _, _ := makeWebPeerCerts(t, dir)
+
+	oldBin := []byte("nerv-v1.0.0-old")
+	newBin := []byte("nerv-v2.2.0-self-upgrade")
+	sum := sha256.Sum256(newBin)
+	validSHA := hex.EncodeToString(sum[:])
+
+	var mirror *httptest.Server
+	mirror = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/releases":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"releases": []nodecatalog.ReleaseEntry{
+					{Version: "v2.2.0", DownloadURL: mirror.URL + "/bin/v2.2.0", SHA256: validSHA},
+				},
+			})
+		case "/bin/v2.2.0":
+			_, _ = w.Write(newBin)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(mirror.Close)
+
+	catPath := filepath.Join(dir, "nodes.json")
+	rawCat, _ := json.Marshal(map[string]any{
+		"id":     "local-coord",
+		"listen": "127.0.0.1:0",
+		"ca":     caPath,
+		"cert":   certA,
+		"key":    keyA,
+		"peers": []map[string]any{
+			{"id": "peer-gone", "url": "https://127.0.0.1:19443", "zone": "secure", "project": "ws-1", "cert_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+		},
+	})
+	if err := os.WriteFile(catPath, rawCat, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cat, err := nodecatalog.Load(catPath, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cat.SetLocalVersionInfo(nodecatalog.NodeVersionInfo{Version: "v1.0.0", ProtocolVersion: "1.0", ReleaseChannel: "stable"})
+
+	stateDir := t.TempDir()
+	st, err := jsonl.New(stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := app.NewService(st, nil)
+	srv, err := NewServer(svc, st, Config{
+		SessionToken: "mgr-tok",
+		OpenToken:    "open-tok",
+		StateDir:     stateDir,
+		NodeCatalog:  cat,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(srv.Close)
+	srv.peerPairClient = mirror.Client()
+
+	targetBin := filepath.Join(t.TempDir(), "nerv")
+	if err := os.WriteFile(targetBin, oldBin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	restartCh := make(chan string, 1)
+	srv.peerUpgradeApplyOpts = &nodecatalog.PeerApplyOptions{
+		StateDir:   stateDir,
+		BinaryPath: targetBin,
+		RestartFunc: func(_ context.Context, man nodecatalog.UpgradeManifest) error {
+			restartCh <- man.Version
+			return nil
+		},
+	}
+
+	doReq := func(method, path string, body any) *httptest.ResponseRecorder {
+		var rdr *bytes.Reader
+		if body != nil {
+			b, _ := json.Marshal(body)
+			rdr = bytes.NewReader(b)
+		} else {
+			rdr = bytes.NewReader(nil)
+		}
+		req := httptest.NewRequest(method, "http://127.0.0.1"+path, rdr)
+		req.Header.Set("Origin", "http://127.0.0.1")
+		req.Header.Set("X-Nerv-Token", "mgr-tok")
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, req)
+		return w
+	}
+
+	// 1. Trigger + approve while peer-gone is registered (0/1).
+	trigW := doReq(http.MethodPost, "/api/peers/upgrade/trigger", map[string]any{
+		"version":  "v2.2.0",
+		"feed_url": mirror.URL + "/releases",
+	})
+	if trigW.Code != http.StatusOK {
+		t.Fatalf("trigger failed: %d (%s)", trigW.Code, trigW.Body.String())
+	}
+	var trigResp struct {
+		Upgrade nodecatalog.UpgradeManifest `json:"upgrade"`
+	}
+	_ = json.Unmarshal(trigW.Body.Bytes(), &trigResp)
+	uid := trigResp.Upgrade.UpgradeID
+	if len(trigResp.Upgrade.TargetPeers) != 1 || trigResp.Upgrade.TargetPeers[0] != "peer-gone" {
+		t.Fatalf("expected target_peers=[peer-gone], got %+v", trigResp.Upgrade.TargetPeers)
+	}
+	if appW := doReq(http.MethodPost, "/api/peers/upgrade/"+uid+"/approve", map[string]any{}); appW.Code != http.StatusOK {
+		t.Fatalf("approve failed: %d (%s)", appW.Code, appW.Body.String())
+	}
+
+	// 2. Delete peer-gone -> active staged session target_peers must be pruned to 0!
+	if delW := doReq(http.MethodDelete, "/api/peers/peer-gone", nil); delW.Code != http.StatusOK {
+		t.Fatalf("DELETE /api/peers/peer-gone failed: %d (%s)", delW.Code, delW.Body.String())
+	}
+	manAfterDel, ok := srv.ensureUpgradeManager().GetUpgrade(uid)
+	if !ok || len(manAfterDel.TargetPeers) != 0 {
+		t.Fatalf("expected peer-gone pruned from staged upgrade, got %+v", manAfterDel)
+	}
+
+	// 3. Apply locally via POST /api/peers/upgrade/{uid}/apply-local -> replaces binary, completes, cleans staging, schedules restart.
+	applyW := doReq(http.MethodPost, "/api/peers/upgrade/"+uid+"/apply-local", map[string]any{})
+	if applyW.Code != http.StatusOK {
+		t.Fatalf("apply-local failed: %d (%s)", applyW.Code, applyW.Body.String())
+	}
+	var applyResp struct {
+		Applied          bool                        `json:"applied"`
+		RestartScheduled bool                        `json:"restart_scheduled"`
+		Upgrade          nodecatalog.UpgradeManifest `json:"upgrade"`
+	}
+	if err := json.Unmarshal(applyW.Body.Bytes(), &applyResp); err != nil {
+		t.Fatal(err)
+	}
+	if !applyResp.Applied || !applyResp.RestartScheduled || !applyResp.Upgrade.LocalApplied || applyResp.Upgrade.State != nodecatalog.UpgradeCompleted {
+		t.Fatalf("unexpected apply-local response: %+v", applyResp)
+	}
+	if gotBin, err := os.ReadFile(targetBin); err != nil || string(gotBin) != string(newBin) {
+		t.Fatalf("expected replaced binary, got %q (err=%v)", gotBin, err)
+	}
+	if gotPrev, err := os.ReadFile(targetBin + ".prev"); err != nil || string(gotPrev) != string(oldBin) {
+		t.Fatalf("expected .prev backup, got %q (err=%v)", gotPrev, err)
+	}
+	select {
+	case ver := <-restartCh:
+		if ver != "v2.2.0" {
+			t.Fatalf("unexpected restart version %q", ver)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for async RestartFunc invocation")
+	}
+	stageDir := filepath.Join(stateDir, "staging", "upgrades", uid)
+	if _, err := os.Stat(stageDir); !os.IsNotExist(err) {
+		t.Fatalf("expected staging dir cleaned up after apply-local completion")
+	}
+
+	// 4. Staged session manual cancel via POST /api/peers/upgrade/{uid2}/cancel cleans up staging.
+	trig2 := doReq(http.MethodPost, "/api/peers/upgrade/trigger", map[string]any{
+		"version":  "v2.2.0",
+		"feed_url": mirror.URL + "/releases",
+	})
+	var trig2Resp struct {
+		Upgrade nodecatalog.UpgradeManifest `json:"upgrade"`
+	}
+	_ = json.Unmarshal(trig2.Body.Bytes(), &trig2Resp)
+	uid2 := trig2Resp.Upgrade.UpgradeID
+	if app2 := doReq(http.MethodPost, "/api/peers/upgrade/"+uid2+"/approve", map[string]any{}); app2.Code != http.StatusOK {
+		t.Fatalf("approve2 failed: %d", app2.Code)
+	}
+	if can2 := doReq(http.MethodPost, "/api/peers/upgrade/"+uid2+"/cancel", map[string]any{}); can2.Code != http.StatusOK {
+		t.Fatalf("cancel2 failed: %d (%s)", can2.Code, can2.Body.String())
+	}
+	if _, err := os.Stat(filepath.Join(stateDir, "staging", "upgrades", uid2)); !os.IsNotExist(err) {
+		t.Fatalf("expected staging dir cleaned up after cancel")
 	}
 }

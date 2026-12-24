@@ -417,6 +417,12 @@ func (s *Server) handleDeletePeer(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, status, err.Error())
 		return
 	}
+	if s.upgradeMgr != nil {
+		s.upgradeMgr.PruneTargetPeer(peerID)
+	}
+	if catMgr := s.nodeCatalog.UpgradeManager(); catMgr != nil && catMgr != s.upgradeMgr {
+		catMgr.PruneTargetPeer(peerID)
+	}
 	s.broadcastSSE(zone.Secure)
 	writeNoStoreJSON(w, http.StatusOK, map[string]bool{"deleted": true})
 }

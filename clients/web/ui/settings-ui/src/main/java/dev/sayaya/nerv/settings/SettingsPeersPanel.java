@@ -347,11 +347,11 @@ final class SettingsPeersPanel {
         HTMLElement header = add(section, "header", "");
         header.className = "panel-head";
         HTMLElement titles = add(header, "div", "");
-        add(titles, "p", "CLUSTER VERSION & UPGRADE").className = "eyebrow";
-        add(titles, "h3", Labels.t("settings.upgradeTitle", "클러스터 버전 및 업데이트"));
+        add(titles, "p", "VERSION & UPDATES").className = "eyebrow";
+        add(titles, "h3", Labels.t("settings.upgradeTitle", "버전 및 업데이트"));
         HTMLElement refreshBtn = add(header, "md-outlined-button", Labels.t("settings.upgradeRefreshBtn", "상태 새로고침"));
         refreshBtn.id = "upgrade-refresh-btn";
-        add(section, "p", Labels.t("settings.upgradeSub", "공식 또는 사내 미러 릴리즈 피드를 확인하고, 승인 기반 단일 정본 스테이징으로 클러스터 전체 노드를 안전하게 동기화합니다.")).className = "panel-sub";
+        add(section, "p", Labels.t("settings.upgradeSub", "공식 또는 사내 미러 릴리즈 피드에서 새 버전을 확인하고, 검증된 바이너리를 이 노드와 연결된 피어에 안전하게 적용합니다.")).className = "panel-sub";
 
         HTMLElement body = add(section, "div", "");
         body.className = "cluster-upgrade-body";
@@ -390,9 +390,13 @@ final class SettingsPeersPanel {
             summaryBox.className = "upgrade-summary-bar";
             add(summaryBox, "span", Labels.t("settings.upgradeLocalVersion", "로컬 노드 버전: ") + (lvStr.isEmpty() ? "unknown" : lvStr)
                     + (lvChan.isEmpty() ? "" : " (" + lvChan + ")")).className = "upgrade-summary-pill";
-            add(summaryBox, "span", Labels.t("settings.upgradePeersOnline", "피어 연결: ") + onlineCount + " / " + livePeers.size()).className = "upgrade-summary-pill";
-            if (mismatchCount > 0) {
-                add(summaryBox, "span", Labels.t("settings.upgradePeersMismatch", "버전 차이 피어: ") + mismatchCount).className = "upgrade-summary-pill is-warn";
+            if (livePeers.isEmpty()) {
+                add(summaryBox, "span", Labels.t("settings.upgradeStandaloneMode", "단독 노드 모드")).className = "upgrade-summary-pill";
+            } else {
+                add(summaryBox, "span", Labels.t("settings.upgradePeersOnline", "피어 연결: ") + onlineCount + " / " + livePeers.size()).className = "upgrade-summary-pill";
+                if (mismatchCount > 0) {
+                    add(summaryBox, "span", Labels.t("settings.upgradePeersMismatch", "버전 차이 피어: ") + mismatchCount).className = "upgrade-summary-pill is-warn";
+                }
             }
 
             // 2. Configurable release feed URL
@@ -477,20 +481,32 @@ final class SettingsPeersPanel {
             HTMLElement upgList = add(body, "div", "");
             upgList.className = "peer-card-list";
             if (upgrades.isEmpty()) {
-                add(upgList, "p", Labels.t("settings.upgradeEmpty", "진행 중이거나 기록된 클러스터 업그레이드가 없습니다.")).className = "panel-sub";
+                add(upgList, "p", Labels.t("settings.upgradeEmpty", "진행 중이거나 기록된 업데이트가 없습니다.")).className = "panel-sub";
                 return;
             }
             for (JSONValue uv : upgrades) {
                 JSONObject u = uv == null ? null : uv.isObject();
                 if (u == null) continue;
                 String uid = str(u, "upgrade_id");
-                String tVer = str(u, "target_version");
+                String tVer = str(u, "version");
+                if (tVer.isEmpty()) tVer = str(u, "target_version");
                 String uState = str(u, "state");
-                String sha = str(u, "artifact_sha256");
+                String sha = str(u, "sha256");
+                if (sha.isEmpty()) sha = str(u, "artifact_sha256");
                 String reason = str(u, "cancel_reason");
+                boolean localApplied = bool(u, "local_applied");
+                String localErr = str(u, "local_error");
                 List<JSONValue> targets = values(u, "target_peers");
-                JSONObject acksObj = obj(u, "acked_peers");
-                int ackCount = acksObj != null ? acksObj.keySet().size() : 0;
+                JSONObject peerStatusesObj = obj(u, "peer_statuses");
+                int ackCount = 0;
+                if (peerStatusesObj != null) {
+                    for (String pk : peerStatusesObj.keySet()) {
+                        if ("applied".equals(str(peerStatusesObj, pk))) ackCount++;
+                    }
+                } else {
+                    JSONObject acksObj = obj(u, "acked_peers");
+                    ackCount = acksObj != null ? acksObj.keySet().size() : 0;
+                }
 
                 HTMLElement row = add(upgList, "div", "");
                 row.className = "peer-card-row upgrade-session-row";
@@ -498,13 +514,21 @@ final class SettingsPeersPanel {
                 rowHead.className = "peer-card-head";
                 HTMLElement left = add(rowHead, "div", "");
                 left.className = "peer-card-title-group";
-                add(left, "strong", uid + " · " + tVer);
+                add(left, "strong", tVer.isEmpty() ? uid : (uid + " · " + tVer));
                 HTMLElement stateBadge = add(left, "span", uState);
                 stateBadge.className = "upgrade-state-badge is-" + uState;
 
                 HTMLElement meta = add(row, "div", "");
                 meta.className = "panel-sub";
-                String metaTxt = Labels.t("settings.upgradeAckProgress", "피어 적용: ") + ackCount + " / " + targets.size();
+                String localLabel = localApplied
+                        ? Labels.t("settings.upgradeLocalApplied", "로컬 노드: 적용 완료")
+                        : (!localErr.isEmpty()
+                                ? Labels.t("settings.upgradeLocalError", "로컬 노드 오류: ") + localErr
+                                : Labels.t("settings.upgradeLocalPending", "로컬 노드: 미적용"));
+                String metaTxt = localLabel;
+                if (!targets.isEmpty()) {
+                    metaTxt += " · " + Labels.t("settings.upgradeAckProgress", "피어 적용: ") + ackCount + " / " + targets.size();
+                }
                 if (!sha.isEmpty()) {
                     metaTxt += " · SHA-256: " + (sha.length() > 16 ? sha.substring(0, 16) + "…" : sha);
                 }
@@ -513,16 +537,36 @@ final class SettingsPeersPanel {
                 }
                 meta.textContent = metaTxt;
 
-                if ("pending_approval".equals(uState) || "staging".equals(uState) || "ready".equals(uState)) {
+                boolean isStagedLike = "staged".equals(uState) || "rolling_out".equals(uState) || "ready".equals(uState);
+                boolean isActionable = "pending_approval".equals(uState) || "staging".equals(uState) || isStagedLike;
+                if (isActionable) {
                     HTMLElement actRow = add(rowHead, "div", "");
                     actRow.className = "upgrade-session-actions";
                     if ("pending_approval".equals(uState)) {
                         HTMLElement approveBtn = add(actRow, "md-filled-button", Labels.t("settings.upgradeApproveBtn", "승인 및 스테이징 시작"));
+                        approveBtn.setAttribute("data-upgrade-action", "approve");
                         approveBtn.addEventListener("click", ev -> Host.actClusterUpgrade(uid, "approve", rj -> {
                             if (reloadRef[0] != null) reloadRef[0].run();
                         }));
                     }
-                    HTMLElement cancelBtn = add(actRow, "md-text-button", Labels.t("settings.upgradeCancelBtn", "취소"));
+                    if (isStagedLike && !localApplied) {
+                        HTMLElement applyLocalBtn = add(actRow, "md-filled-button", Labels.t("settings.upgradeApplyLocalBtn", "이 노드에 지금 적용 및 재시작"));
+                        applyLocalBtn.setAttribute("data-upgrade-action", "apply-local");
+                        applyLocalBtn.addEventListener("click", ev -> Host.actClusterUpgrade(uid, "apply-local", rj -> {
+                            JSONObject res = parse(rj);
+                            String aErr = str(res, "error");
+                            if (!aErr.isEmpty()) {
+                                statusText.textContent = aErr;
+                            } else if (bool(res, "restart_scheduled")) {
+                                statusText.textContent = Labels.t("settings.upgradeLocalAppliedRestarting", "이 노드에 업데이트를 적용했습니다. 서비스를 재시작하는 중…");
+                            } else {
+                                statusText.textContent = Labels.t("settings.upgradeLocalAppliedDone", "이 노드에 업데이트 바이너리를 적용했습니다.");
+                            }
+                            if (reloadRef[0] != null) reloadRef[0].run();
+                        }));
+                    }
+                    HTMLElement cancelBtn = add(actRow, "md-text-button", Labels.t("settings.upgradeCancelBtn", "세션 취소"));
+                    cancelBtn.setAttribute("data-upgrade-action", "cancel");
                     cancelBtn.addEventListener("click", ev -> Host.actClusterUpgrade(uid, "cancel", rj -> {
                         if (reloadRef[0] != null) reloadRef[0].run();
                     }));

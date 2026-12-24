@@ -860,7 +860,8 @@
   }
   async function actClusterUpgrade(upgradeId, action, onDone) {
     try {
-      const cleanAction = String(action || "").trim() === "cancel" ? "cancel" : "approve";
+      const rawAction = String(action || "").trim();
+      const cleanAction = rawAction === "cancel" ? "cancel" : (rawAction === "apply-local" ? "apply-local" : "approve");
       const res = await request("/api/peers/upgrade/" + encodeURIComponent(String(upgradeId || "")) + "/" + cleanAction, {method: "POST", headers: {"Content-Type": "application/json"}, body: "{}"});
       await refresh();
       if (typeof onDone === "function") onDone(JSON.stringify(res || {}));

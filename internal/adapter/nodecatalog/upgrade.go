@@ -276,23 +276,27 @@ type UpgradeManifest struct {
 	CancelReason string            `json:"cancel_reason,omitempty"`
 	TargetPeers  []string          `json:"target_peers,omitempty"`
 	PeerStatuses map[string]string `json:"peer_statuses,omitempty"`
-	DecisionID   string            `json:"decision_id,omitempty"`
-	CreatedAt    time.Time         `json:"created_at"`
-	ExpiresAt    time.Time         `json:"expires_at"`
-	ArtifactPath string            `json:"-"`
+	DecisionID     string            `json:"decision_id,omitempty"`
+	LocalApplied   bool              `json:"local_applied,omitempty"`
+	LocalAppliedAt *time.Time        `json:"local_applied_at,omitempty"`
+	LocalError     string            `json:"local_error,omitempty"`
+	CreatedAt      time.Time         `json:"created_at"`
+	ExpiresAt      time.Time         `json:"expires_at"`
+	ArtifactPath   string            `json:"-"`
 }
 
 // ClusterUpgradeManager coordinates fail-closed release verification, single-download staging,
 // mTLS peer artifact sharing, and automatic staging cleanup.
 type ClusterUpgradeManager struct {
-	mu           sync.Mutex
-	stateDir     string
-	localVersion NodeVersionInfo
-	feedURL      string
-	httpClient   *http.Client
-	upgrades     map[string]*UpgradeManifest
-	order        []string
-	stagingTTL   time.Duration
+	mu             sync.Mutex
+	stateDir       string
+	localVersion   NodeVersionInfo
+	feedURL        string
+	httpClient     *http.Client
+	upgrades       map[string]*UpgradeManifest
+	order          []string
+	stagingTTL     time.Duration
+	localApplyOpts *PeerApplyOptions
 }
 
 // NewClusterUpgradeManager creates a ClusterUpgradeManager backed by stateDir/staging/upgrades.
@@ -353,6 +357,15 @@ func (m *ClusterUpgradeManager) SetHTTPClient(c *http.Client) {
 	m.mu.Unlock()
 }
 
+// SetLocalApplyOptions configures binary replacement and restart hooks used when
+// the coordinator node applies a staged upgrade to itself.
+func (m *ClusterUpgradeManager) SetLocalApplyOptions(opts PeerApplyOptions) {
+	m.mu.Lock()
+	cp := opts
+	m.localApplyOpts = &cp
+	m.mu.Unlock()
+}
+
 func (m *ClusterUpgradeManager) ListUpgrades() []UpgradeManifest {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -378,6 +391,10 @@ func (m *ClusterUpgradeManager) GetUpgrade(upgradeID string) (UpgradeManifest, b
 func cloneManifest(in UpgradeManifest) UpgradeManifest {
 	out := in
 	out.TargetPeers = slices.Clone(in.TargetPeers)
+	if in.LocalAppliedAt != nil {
+		ts := *in.LocalAppliedAt
+		out.LocalAppliedAt = &ts
+	}
 	if in.PeerStatuses != nil {
 		out.PeerStatuses = make(map[string]string, len(in.PeerStatuses))
 		for k, v := range in.PeerStatuses {
@@ -861,4 +878,190 @@ func (m *ClusterUpgradeManager) cleanupStagingLocked(man *UpgradeManifest) {
 	}
 	_ = os.RemoveAll(filepath.Join(m.stateDir, "staging", "upgrades", man.UpgradeID))
 	man.ArtifactPath = ""
+}
+
+func allPeersAppliedLocked(man *UpgradeManifest) bool {
+	if man == nil {
+		return true
+	}
+	for _, tp := range man.TargetPeers {
+		if man.PeerStatuses[tp] != "applied" {
+			return false
+		}
+	}
+	return true
+}
+
+func fileSHA256Hex(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, io.LimitReader(f, maxUpgradeArtifactSize)); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// ApplyLocalUpgrade verifies the staged artifact's SHA-256 checksum, replaces the local
+// coordinator binary atomically (with .prev backup), records local_applied status,
+// completes and cleans up staging if no unapplied target peers remain, and invokes
+// any configured RestartFunc.
+func (m *ClusterUpgradeManager) ApplyLocalUpgrade(ctx context.Context, upgradeID string) (UpgradeManifest, error) {
+	m.mu.Lock()
+	var opts PeerApplyOptions
+	if m.localApplyOpts != nil {
+		opts = *m.localApplyOpts
+	}
+	m.mu.Unlock()
+	return m.ApplyLocalUpgradeWithOptions(ctx, upgradeID, opts, true)
+}
+
+// ApplyLocalUpgradeWithOptions performs local self-upgrade with explicit PeerApplyOptions.
+// Callers serving an HTTP response can set invokeRestart=false and trigger opts.RestartFunc
+// asynchronously after flushing the response.
+func (m *ClusterUpgradeManager) ApplyLocalUpgradeWithOptions(ctx context.Context, upgradeID string, opts PeerApplyOptions, invokeRestart bool) (UpgradeManifest, error) {
+	cleanID := strings.TrimSpace(upgradeID)
+	m.mu.Lock()
+	man, ok := m.upgrades[cleanID]
+	if !ok {
+		m.mu.Unlock()
+		return UpgradeManifest{}, fmt.Errorf("upgrade %q not found", upgradeID)
+	}
+	if man.LocalApplied && man.State == UpgradeCompleted {
+		out := cloneManifest(*man)
+		m.mu.Unlock()
+		return out, nil
+	}
+	if man.State != UpgradeStaged && man.State != UpgradeRollingOut {
+		st := man.State
+		m.mu.Unlock()
+		return UpgradeManifest{}, fmt.Errorf("upgrade %q is not staged (state=%s)", upgradeID, st)
+	}
+	if !man.ExpiresAt.IsZero() && time.Now().UTC().After(man.ExpiresAt) {
+		m.cleanupStagingLocked(man)
+		man.State = UpgradeCancelled
+		man.CancelReason = "staging_expired"
+		m.mu.Unlock()
+		return UpgradeManifest{}, errors.New("staged upgrade has expired")
+	}
+	artPath := strings.TrimSpace(man.ArtifactPath)
+	if artPath == "" && m.stateDir != "" {
+		artPath = filepath.Join(m.stateDir, "staging", "upgrades", man.UpgradeID, "nerv.bin")
+	}
+	expectedSHA := strings.TrimSpace(man.SHA256)
+	snapBefore := cloneManifest(*man)
+	m.mu.Unlock()
+
+	if artPath == "" {
+		return UpgradeManifest{}, errors.New("staged artifact path is unavailable")
+	}
+	actualSHA, err := fileSHA256Hex(artPath)
+	if err != nil {
+		m.recordLocalError(cleanID, err.Error())
+		return UpgradeManifest{}, fmt.Errorf("read staged artifact: %w", err)
+	}
+	if expectedSHA != "" && !strings.EqualFold(actualSHA, expectedSHA) {
+		msg := fmt.Sprintf("staged artifact sha256 mismatch: got %s want %s", actualSHA, expectedSHA)
+		m.recordLocalError(cleanID, msg)
+		return UpgradeManifest{}, errors.New(msg)
+	}
+
+	var applyErr error
+	if opts.ApplyFunc != nil {
+		applyErr = opts.ApplyFunc(ctx, artPath, snapBefore)
+	} else {
+		targetBin := strings.TrimSpace(opts.BinaryPath)
+		if targetBin == "" {
+			if exe, eErr := os.Executable(); eErr == nil {
+				targetBin = exe
+			}
+		}
+		applyErr = AtomicReplaceBinary(artPath, targetBin)
+	}
+	if applyErr != nil {
+		m.recordLocalError(cleanID, applyErr.Error())
+		return UpgradeManifest{}, applyErr
+	}
+
+	now := time.Now().UTC()
+	m.mu.Lock()
+	man, ok = m.upgrades[cleanID]
+	if !ok {
+		m.mu.Unlock()
+		return UpgradeManifest{}, fmt.Errorf("upgrade %q not found", upgradeID)
+	}
+	man.LocalApplied = true
+	man.LocalAppliedAt = &now
+	man.LocalError = ""
+	if allPeersAppliedLocked(man) {
+		man.State = UpgradeCompleted
+		m.cleanupStagingLocked(man)
+	}
+	snapAfter := cloneManifest(*man)
+	m.mu.Unlock()
+
+	if invokeRestart && opts.RestartFunc != nil {
+		if rErr := opts.RestartFunc(ctx, snapAfter); rErr != nil {
+			m.recordLocalError(cleanID, fmt.Sprintf("applied locally but restart hook failed: %v", rErr))
+			return snapAfter, fmt.Errorf("applied locally but restart hook failed: %w", rErr)
+		}
+	}
+	return snapAfter, nil
+}
+
+func (m *ClusterUpgradeManager) recordLocalError(upgradeID, msg string) {
+	m.mu.Lock()
+	if man, ok := m.upgrades[strings.TrimSpace(upgradeID)]; ok {
+		man.LocalError = strings.TrimSpace(msg)
+	}
+	m.mu.Unlock()
+}
+
+// PruneTargetPeer removes a deleted peer from target_peers and peer_statuses of all active
+// upgrade sessions so deleted peers never leave staged sessions permanently stuck at 0/N.
+// If a staged or rolling-out session has already been applied locally and no unapplied target
+// peers remain, it transitions to UpgradeCompleted and cleans up its staging directory.
+func (m *ClusterUpgradeManager) PruneTargetPeer(peerID string) []UpgradeManifest {
+	if m == nil {
+		return nil
+	}
+	pid := strings.TrimSpace(peerID)
+	if pid == "" {
+		return nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var updated []UpgradeManifest
+	for _, man := range m.upgrades {
+		switch man.State {
+		case UpgradeDetected, UpgradePendingApproval, UpgradeStaging, UpgradeStaged, UpgradeRollingOut:
+		default:
+			continue
+		}
+		changed := false
+		if slices.Contains(man.TargetPeers, pid) {
+			man.TargetPeers = slices.DeleteFunc(man.TargetPeers, func(id string) bool {
+				return id == pid
+			})
+			changed = true
+		}
+		if man.PeerStatuses != nil {
+			if _, exists := man.PeerStatuses[pid]; exists {
+				delete(man.PeerStatuses, pid)
+				changed = true
+			}
+		}
+		if !changed {
+			continue
+		}
+		if (man.State == UpgradeStaged || man.State == UpgradeRollingOut) && man.LocalApplied && allPeersAppliedLocked(man) {
+			man.State = UpgradeCompleted
+			m.cleanupStagingLocked(man)
+		}
+		updated = append(updated, cloneManifest(*man))
+	}
+	return updated
 }
