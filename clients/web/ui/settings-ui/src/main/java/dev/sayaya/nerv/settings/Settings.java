@@ -200,7 +200,7 @@ public class Settings implements EntryPoint {
             "settings-runtime": ["core", "resources"],
             "settings-workspaces": ["resources"],
             "settings-peers": ["cluster"],
-            "settings-cluster-upgrade": ["cluster"],
+            "settings-cluster-upgrade": ["core"],
             "settings-access": ["access"],
             "settings-display": ["access"]
         };

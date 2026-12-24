@@ -20,6 +20,7 @@ func (s *Server) registerPeerUpgradeRoutes() {
 	s.mux.HandleFunc("POST /api/peers/upgrade/detect", s.handleDetectPeerUpgrade)
 	s.mux.HandleFunc("POST /api/peers/upgrade/trigger", s.handleTriggerManualUpgrade)
 	s.mux.HandleFunc("POST /api/peers/upgrade/{upgradeID}/approve", s.handleApproveClusterUpgrade)
+	s.mux.HandleFunc("POST /api/peers/upgrade/{upgradeID}/apply-local", s.handleApplyLocalUpgrade)
 	s.mux.HandleFunc("POST /api/peers/upgrade/{upgradeID}/cancel", s.handleCancelClusterUpgrade)
 	s.mux.HandleFunc("GET /api/peers/upgrade/{upgradeID}/artifact", s.handleDownloadStagedUpgradeArtifact)
 	s.mux.HandleFunc("POST /api/peers/upgrade/{upgradeID}/ack", s.handleAckPeerUpgrade)
@@ -53,6 +54,9 @@ func (s *Server) ensureUpgradeManager() *nodecatalog.ClusterUpgradeManager {
 		}
 	}
 	s.upgradeMgr = nodecatalog.NewClusterUpgradeManager(stateDir, localVer, feedURL, s.peerPairClient)
+	if s.peerUpgradeApplyOpts != nil {
+		s.upgradeMgr.SetLocalApplyOptions(*s.peerUpgradeApplyOpts)
+	}
 	if s.nodeCatalog != nil {
 		s.nodeCatalog.SetUpgradeManager(s.upgradeMgr)
 	}
@@ -239,6 +243,43 @@ func (s *Server) handleApproveClusterUpgrade(w http.ResponseWriter, r *http.Requ
 		"approved": true,
 		"upgrade":  man,
 	})
+}
+
+func (s *Server) handleApplyLocalUpgrade(w http.ResponseWriter, r *http.Request) {
+	if s.authenticate(r) != privSecureManager {
+		writeJSONError(w, http.StatusForbidden, "node administrator required")
+		return
+	}
+	upgradeID := strings.TrimSpace(r.PathValue("upgradeID"))
+	mgr := s.ensureUpgradeManager()
+	opts := s.buildPeerApplyOptions()
+	man, err := mgr.ApplyLocalUpgradeWithOptions(r.Context(), upgradeID, opts, false)
+	if err != nil {
+		status := http.StatusBadRequest
+		if strings.Contains(err.Error(), "not found") {
+			status = http.StatusNotFound
+		}
+		writeJSONError(w, status, err.Error())
+		return
+	}
+	s.broadcastSSE(zone.Secure)
+	restartScheduled := opts.RestartFunc != nil
+	writeNoStoreJSON(w, http.StatusOK, map[string]any{
+		"applied":           true,
+		"restart_scheduled": restartScheduled,
+		"upgrade":           man,
+	})
+	if flusher, ok := w.(http.Flusher); ok {
+		flusher.Flush()
+	}
+	if opts.RestartFunc != nil {
+		restartFn := opts.RestartFunc
+		snap := man
+		go func() {
+			time.Sleep(150 * time.Millisecond)
+			_ = restartFn(context.Background(), snap)
+		}()
+	}
 }
 
 func (s *Server) handleCancelClusterUpgrade(w http.ResponseWriter, r *http.Request) {

@@ -278,3 +278,149 @@ func TestClusterUpgrade_DetectsNewerPrereleaseBuild(t *testing.T) {
 		t.Fatalf("expected pending_approval for v0.10.69-gauss91, got %+v", man)
 	}
 }
+
+func TestClusterUpgrade_ApplyLocalUpgradeStandaloneBackupRestartAndCleanup(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	oldBin := []byte("old-nerv-v1.0.0-binary")
+	newBin := []byte("new-nerv-v1.7.0-binary-verified")
+	sum := sha256.Sum256(newBin)
+	validSHA := hex.EncodeToString(sum[:])
+
+	var feedSrv *httptest.Server
+	feedSrv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/releases" {
+			_ = json.NewEncoder(w).Encode([]ReleaseEntry{
+				{Version: "v1.7.0", DownloadURL: feedSrv.URL + "/bin", SHA256: validSHA},
+			})
+			return
+		}
+		_, _ = w.Write(newBin)
+	}))
+	t.Cleanup(feedSrv.Close)
+
+	stateDir := t.TempDir()
+	targetBin := filepath.Join(t.TempDir(), "nerv")
+	if err := os.WriteFile(targetBin, oldBin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	var restarted atomic.Bool
+	mgr := NewClusterUpgradeManager(stateDir, NodeVersionInfo{Version: "v1.0.0"}, feedSrv.URL+"/releases", feedSrv.Client())
+	mgr.SetLocalApplyOptions(PeerApplyOptions{
+		BinaryPath: targetBin,
+		RestartFunc: func(_ context.Context, man UpgradeManifest) error {
+			if man.Version != "v1.7.0" {
+				t.Errorf("unexpected restart manifest version: %s", man.Version)
+			}
+			restarted.Store(true)
+			return nil
+		},
+	})
+
+	// Standalone node: zero target peers.
+	man, err := mgr.TriggerManualUpgrade(ctx, "v1.7.0", nil, "")
+	if err != nil || man.State != UpgradePendingApproval {
+		t.Fatalf("TriggerManualUpgrade: man=%+v err=%v", man, err)
+	}
+	staged, err := mgr.ApproveAndStage(ctx, man.UpgradeID)
+	if err != nil || staged.State != UpgradeStaged {
+		t.Fatalf("ApproveAndStage: man=%+v err=%v", staged, err)
+	}
+
+	applied, err := mgr.ApplyLocalUpgrade(ctx, man.UpgradeID)
+	if err != nil {
+		t.Fatalf("ApplyLocalUpgrade failed: %v", err)
+	}
+	if !applied.LocalApplied || applied.LocalAppliedAt == nil || applied.LocalError != "" {
+		t.Fatalf("expected local_applied=true with timestamp, got %+v", applied)
+	}
+	if applied.State != UpgradeCompleted {
+		t.Fatalf("expected standalone upgrade to auto-complete, got state=%s", applied.State)
+	}
+	if !restarted.Load() {
+		t.Fatal("expected RestartFunc to be invoked")
+	}
+
+	gotBin, err := os.ReadFile(targetBin)
+	if err != nil || string(gotBin) != string(newBin) {
+		t.Fatalf("expected replaced binary %q, got %q (err=%v)", newBin, gotBin, err)
+	}
+	gotPrev, err := os.ReadFile(targetBin + ".prev")
+	if err != nil || string(gotPrev) != string(oldBin) {
+		t.Fatalf("expected .prev backup %q, got %q (err=%v)", oldBin, gotPrev, err)
+	}
+	stageDir := filepath.Join(stateDir, "staging", "upgrades", man.UpgradeID)
+	if _, err := os.Stat(stageDir); !os.IsNotExist(err) {
+		t.Fatalf("expected staging dir %s cleaned up after standalone completion, stat err=%v", stageDir, err)
+	}
+}
+
+func TestClusterUpgrade_PruneTargetPeerResolvesStuckStagedSession(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	binPayload := []byte("nerv-v1.8.0-prune-test")
+	sum := sha256.Sum256(binPayload)
+	validSHA := hex.EncodeToString(sum[:])
+
+	var feedSrv *httptest.Server
+	feedSrv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/releases" {
+			_ = json.NewEncoder(w).Encode([]ReleaseEntry{
+				{Version: "v1.8.0", DownloadURL: feedSrv.URL + "/bin", SHA256: validSHA},
+			})
+			return
+		}
+		_, _ = w.Write(binPayload)
+	}))
+	t.Cleanup(feedSrv.Close)
+
+	stateDir := t.TempDir()
+	targetBin := filepath.Join(t.TempDir(), "nerv")
+	if err := os.WriteFile(targetBin, []byte("old-bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mgr := NewClusterUpgradeManager(stateDir, NodeVersionInfo{Version: "v1.0.0"}, feedSrv.URL+"/releases", feedSrv.Client())
+	mgr.SetLocalApplyOptions(PeerApplyOptions{BinaryPath: targetBin})
+
+	// Case A: Local applied while peer-1 is pending, then peer-1 is deleted -> auto-completes and cleans staging.
+	manA, err := mgr.TriggerManualUpgrade(ctx, "v1.8.0", []string{"peer-1"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mgr.ApproveAndStage(ctx, manA.UpgradeID); err != nil {
+		t.Fatal(err)
+	}
+	afterLocal, err := mgr.ApplyLocalUpgrade(ctx, manA.UpgradeID)
+	if err != nil {
+		t.Fatalf("ApplyLocalUpgrade: %v", err)
+	}
+	if afterLocal.State != UpgradeStaged || !afterLocal.LocalApplied {
+		t.Fatalf("expected staged with local_applied=true while peer-1 pending, got %+v", afterLocal)
+	}
+	pruned := mgr.PruneTargetPeer("peer-1")
+	if len(pruned) != 1 || len(pruned[0].TargetPeers) != 0 || pruned[0].State != UpgradeCompleted {
+		t.Fatalf("expected pruned session to complete with 0 target peers, got %+v", pruned)
+	}
+	stageDirA := filepath.Join(stateDir, "staging", "upgrades", manA.UpgradeID)
+	if _, err := os.Stat(stageDirA); !os.IsNotExist(err) {
+		t.Fatalf("expected staging dir %s cleaned up after pruning last pending peer", stageDirA)
+	}
+
+	// Case B: Peer deleted BEFORE local apply -> target_peers becomes empty, session stays staged until local apply completes it.
+	manB, err := mgr.TriggerManualUpgrade(ctx, "v1.8.0", []string{"peer-2"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mgr.ApproveAndStage(ctx, manB.UpgradeID); err != nil {
+		t.Fatal(err)
+	}
+	prunedB := mgr.PruneTargetPeer("peer-2")
+	if len(prunedB) != 1 || len(prunedB[0].TargetPeers) != 0 || prunedB[0].State != UpgradeStaged {
+		t.Fatalf("expected pruned session B to stay staged with 0 target peers until local apply, got %+v", prunedB)
+	}
+	completedB, err := mgr.ApplyLocalUpgrade(ctx, manB.UpgradeID)
+	if err != nil || completedB.State != UpgradeCompleted {
+		t.Fatalf("expected local apply to complete session B, got man=%+v err=%v", completedB, err)
+	}
+}

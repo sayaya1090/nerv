@@ -3661,33 +3661,64 @@
       if (method === "POST" && path === "/api/peers/upgrade/trigger") {
         const ver = String(body?.version || "v0.10.66").trim() || "v0.10.66";
         const uid = "UPG-" + Math.random().toString(16).slice(2, 10).toUpperCase();
+        const targets = (state.configuredPeers || []).map(p => p.id);
+        const peerStatuses = {};
+        targets.forEach(id => { peerStatuses[id] = "pending"; });
         const man = {
           upgrade_id: uid,
+          version: ver,
           target_version: ver,
           state: "pending_approval",
           source: "manual",
+          sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
           artifact_sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-          target_peers: (state.configuredPeers || []).map(p => p.id),
-          acked_peers: {},
+          target_peers: targets,
+          peer_statuses: peerStatuses,
+          local_applied: false,
           created_at: nowIso()
         };
         state.clusterUpgrades = [man, ...(state.clusterUpgrades || [])];
         return json(200, {upgrade: man});
       }
-      const upgActMatch = /^\/api\/peers\/upgrade\/([^/]+)\/(approve|cancel)$/.exec(path);
+      const upgActMatch = /^\/api\/peers\/upgrade\/([^/]+)\/(approve|apply-local|cancel)$/.exec(path);
       if (method === "POST" && upgActMatch) {
         const uid = decodeURIComponent(upgActMatch[1]);
         const act = upgActMatch[2];
         const found = (state.clusterUpgrades || []).find(u => u.upgrade_id === uid);
         if (!found) return json(404, {error: "upgrade not found"});
-        found.state = act === "cancel" ? "cancelled" : "ready";
-        return json(200, {upgrade: found});
+        if (act === "cancel") {
+          found.state = "cancelled";
+          return json(200, {cancelled: true, upgrade: found});
+        }
+        if (act === "apply-local") {
+          found.local_applied = true;
+          found.local_applied_at = nowIso();
+          const targets = Array.isArray(found.target_peers) ? found.target_peers : [];
+          const statuses = found.peer_statuses || {};
+          if (targets.every(pid => statuses[pid] === "applied")) {
+            found.state = "completed";
+          }
+          return json(200, {applied: true, restart_scheduled: false, upgrade: found});
+        }
+        found.state = "staged";
+        return json(200, {approved: true, upgrade: found});
       }
       const peerDelMatch = /^\/api\/peers\/([^/]+)$/.exec(path);
       if (method === "DELETE" && peerDelMatch) {
         const pid = decodeURIComponent(peerDelMatch[1]);
         state.configuredPeers = (state.configuredPeers || []).filter(p => p.id !== pid);
         state.remoteNodes = (state.remoteNodes || []).filter(n => n.node_id !== pid);
+        (state.clusterUpgrades || []).forEach(u => {
+          if (Array.isArray(u.target_peers)) {
+            u.target_peers = u.target_peers.filter(id => id !== pid);
+          }
+          if (u.peer_statuses && Object.prototype.hasOwnProperty.call(u.peer_statuses, pid)) {
+            delete u.peer_statuses[pid];
+          }
+          if ((u.state === "staged" || u.state === "rolling_out") && u.local_applied && (!u.target_peers || u.target_peers.length === 0)) {
+            u.state = "completed";
+          }
+        });
         return json(200, {ok: true, deleted: pid});
       }
       if (method === "POST" && path === "/api/scheduler/routines") {

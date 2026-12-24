@@ -105,3 +105,33 @@ test('CASE-NERV-521: openUserManagement hydrates #workspace-form alongside #work
   assert.match(openBlock, /if\(!hasUserForm && !hasWorkspaceForm\)return;/, 'openUserManagement must proceed to load() when #workspace-form is present');
   assert.doesNotMatch(openBlock, /if\(membership\)\s*\{[\s\S]*?return;\s*\}/, 'openUserManagement must not return early inside if(membership)');
 });
+
+test('CASE-NERV-573: version & updates panel moves to core tab, supports local self-upgrade and staged session cancel', () => {
+  const settings = fs.readFileSync(path.join(uiRoot, 'settings-ui/src/main/java/dev/sayaya/nerv/settings/Settings.java'), 'utf8');
+  assert.match(settings, /"settings-cluster-upgrade":\s*\["core"\]/, 'settings-cluster-upgrade must be mapped to the core tab');
+
+  const peersPanel = fs.readFileSync(path.join(uiRoot, 'settings-ui/src/main/java/dev/sayaya/nerv/settings/SettingsPeersPanel.java'), 'utf8');
+  assert.match(peersPanel, /settings\.upgradeStandaloneMode/, 'standalone mode badge must be shown when no peers exist');
+  assert.match(peersPanel, /"staged"\.equals\(uState\)/, 'staged upgrade sessions must render actionable controls');
+  assert.match(peersPanel, /Host\.actClusterUpgrade\(uid,\s*"apply-local"/, 'staged session must offer apply-local self-upgrade action');
+  assert.match(peersPanel, /Host\.actClusterUpgrade\(uid,\s*"cancel"/, 'staged session must offer cancel action');
+  assert.match(peersPanel, /obj\(u,\s*"peer_statuses"\)/, 'session card must read canonical peer_statuses map');
+
+  const wsJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/10-workspace-and-releases.js'), 'utf8');
+  assert.match(wsJs, /rawAction === "apply-local"\s*\?\s*"apply-local"/, 'actClusterUpgrade must allow apply-local action');
+
+  const ko = JSON.parse(fs.readFileSync(path.join(uiRoot, 'settings-ui/src/main/i18n/language.ko.json'), 'utf8'));
+  const en = JSON.parse(fs.readFileSync(path.join(uiRoot, 'settings-ui/src/main/i18n/language.en.json'), 'utf8'));
+  for (const k of [
+    'settings.upgradeStandaloneMode',
+    'settings.upgradeLocalApplied',
+    'settings.upgradeLocalPending',
+    'settings.upgradeLocalError',
+    'settings.upgradeApplyLocalBtn',
+    'settings.upgradeLocalAppliedRestarting',
+    'settings.upgradeLocalAppliedDone'
+  ]) {
+    assert.ok(ko[k] && en[k], `missing symmetric i18n key ${k}`);
+  }
+  assert.deepEqual(Object.keys(ko).sort(), Object.keys(en).sort());
+});
