@@ -1148,6 +1148,7 @@
         showNotice(opts.doneNotice, false, true, "success");
       }
       if (opts.refresh !== false) await refresh();
+      if (typeof clearFormDirty === "function") clearFormDirty();
       if (typeof onDone === "function") onDone(JSON.stringify(res || {}));
     } catch (err) {
       fail(err);

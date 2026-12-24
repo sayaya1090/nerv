@@ -1792,7 +1792,9 @@
         if (opts.nonBlockingRefresh) {
           if (managerActionQueue.length === 0) {
             managerActionNeedsRefresh = false;
-            refresh(opts.loudRefresh ? {} : {silent: true}).catch(() => {});
+            refresh(opts.loudRefresh ? {} : {silent: true})
+              .then(() => { if (current === epoch) clearFormDirty(); })
+              .catch(() => {});
           } else {
             managerActionNeedsRefresh = true;
           }
@@ -1800,6 +1802,7 @@
           managerActionNeedsRefresh = false;
           dockFilledPath = "";
           await refresh(opts.loudRefresh ? {} : {silent: true});
+          if (current === epoch) clearFormDirty();
         } else {
           managerActionNeedsRefresh = true;
         }

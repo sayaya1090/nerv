@@ -2647,7 +2647,9 @@
         if (opts.nonBlockingRefresh) {
           if (managerActionQueue.length === 0) {
             managerActionNeedsRefresh = false;
-            refresh(opts.loudRefresh ? {} : {silent: true}).catch(() => {});
+            refresh(opts.loudRefresh ? {} : {silent: true})
+              .then(() => { if (current === epoch) clearFormDirty(); })
+              .catch(() => {});
           } else {
             managerActionNeedsRefresh = true;
           }
@@ -2655,6 +2657,7 @@
           managerActionNeedsRefresh = false;
           dockFilledPath = "";
           await refresh(opts.loudRefresh ? {} : {silent: true});
+          if (current === epoch) clearFormDirty();
         } else {
           managerActionNeedsRefresh = true;
         }
@@ -4240,6 +4243,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         showNotice(opts.doneNotice, false, true, "success");
       }
       if (opts.refresh !== false) await refresh();
+      if (typeof clearFormDirty === "function") clearFormDirty();
       if (typeof onDone === "function") onDone(JSON.stringify(res || {}));
     } catch (err) {
       fail(err);
