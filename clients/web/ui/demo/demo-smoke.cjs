@@ -81,6 +81,10 @@ async function run() {
     await manager.getByText('증거 확보', {exact: true}).waitFor();
     await manager.locator('[data-case-tab="resources"]').click();
     await manager.locator('details.attach-doc-panel summary').waitFor();
+    await manager.locator('#case-release-options-box').waitFor();
+    await manager.locator('#case-auto-merge-checkbox').click();
+    await manager.locator('#case-release-options-save-btn').click();
+    await manager.getByText('저장', {exact: false}).first().waitFor();
     await manager.locator('[data-case-tab="overview"]').click();
     await manager.locator('svg.flow-svg.dag-graph .flow-node').first().waitFor();
     { const gs=await manager.evaluate(()=>(()=>{const gs=[...document.querySelectorAll('svg.flow-svg')].map(svg=>({cls:svg.getAttribute('class'),vb:svg.viewBox.baseVal.width,w:Math.round(svg.getBoundingClientRect().width),box:Math.round(svg.parentElement.clientWidth)}));return gs;})());
@@ -105,6 +109,9 @@ async function run() {
     const casesBadgeAfterArch = await manager.evaluate(href => Number(document.querySelector(`#railNav .dest[href="${href}"]`)?.badgeValue || 0), `${base}/cases`);
     assert.equal(casesBadgeAfterArch, casesBadgeBeforeArch - 1, 'archiving a case must decrement the Cases menu badge count');
     await manager.locator('#archived-cases-panel > summary').click();
+    const archivedCaseOrder = await manager.locator('#archived-cases-panel [data-archived-case]').evaluateAll(els => els.map(el => el.getAttribute('data-archived-case')));
+    assert.deepEqual(archivedCaseOrder.slice(0, 3), ['CASE-07', 'CASE-05', 'CASE-03'],
+      'archived cases must be sorted by archived_at descending: ' + JSON.stringify(archivedCaseOrder));
     await manager.locator('#archive-case-search input').fill('웹훅');
     await manager.locator('[data-archived-case="CASE-07"]').waitFor();
     await manager.locator('#archive-case-search input').fill('존재하지않는검색어999');
@@ -145,6 +152,10 @@ async function run() {
     await manager.getByText('반출 승인을 요청했습니다', {exact: false}).first().waitFor();
 
     // Seats provisioning (with capability template, opencode harness, custom instructions, & scanline z-index behind #rail):
+    await manager.locator(`#railNav .dest[href="${base}/companions"]`).click();
+    await manager.locator('[data-seat-card="orders-api"]').filter({hasText: '이미지 입력 필수'}).first().waitFor();
+    await manager.locator('[data-seat-card="orders-api"] header').click();
+    await manager.locator('#seat-routines-panel').filter({hasText: '일일 주문 조회 p99 지연 회귀 점검'}).waitFor();
     await manager.locator(`#railNav .dest[href="${base}/companions"]`).click();
     const zCheck = await manager.evaluate(() => {
       const railZ = Number(getComputedStyle(document.querySelector('#rail')).zIndex || 0);
@@ -396,12 +407,17 @@ async function run() {
     await manager.getByText('배포 승인을 요청했습니다', {exact: false}).first().waitFor();
     assert.equal(await manager.locator('.milestone-board .lane').count(), 4);
     assert.ok(await manager.locator('.rel-pipe-wrap .rel-pipe-stage').count() >= 1);
+    await manager.locator('#archived-releases-panel > summary').click();
+    const archivedRelOrder = await manager.locator('#archived-releases-panel [data-archived-release]').evaluateAll(els => els.map(el => el.getAttribute('data-archived-release')));
+    assert.deepEqual(archivedRelOrder.slice(0, 2), ['REL-2026.11.10', 'REL-2026.10.28'],
+      'archived releases must be sorted by archived_at descending: ' + JSON.stringify(archivedRelOrder));
 
-    // Runtimes & Background Scheduler (accessed via Companion sub-tabs):
+    // Runtimes & Autonomous Routines (accessed via Companion sub-tabs):
     await manager.locator(`#railNav .dest[href="${base}/companions"]`).click();
     await manager.locator('#companion-subtabs [data-companion-tab="agents"]').click();
     await manager.locator('.squad-matrix table.matrix-table').waitFor();
-    await manager.locator('.scheduler-panel').waitFor();
+    await manager.locator('#scheduler-routines-section').waitFor();
+    await manager.locator('#scheduler-routines-grid').getByText('일일 주문 조회 p99 지연 회귀 점검', {exact: false}).first().waitFor();
     await manager.locator('[data-agent-delegate="codex"] .agent-recent-output').waitFor();
     await manager.locator('[data-agent-delegate="opencode"] .agent-recent-output .agent-request-block').getByText('최소 재현 테스트 확보', {exact: false}).first().waitFor();
     await manager.locator('[data-agent-delegate="opencode"] .agent-recent-output').getByText('GOGC=50', {exact: false}).first().waitFor();
@@ -410,8 +426,15 @@ async function run() {
     await codexHaltBtn.waitFor();
     await codexHaltBtn.click();
     await codexHaltBtn.waitFor({state: 'detached'});
-    await manager.getByText('즉시 실행', {exact: true}).first().click();
-    await manager.getByText('즉시 동기화 완료', {exact: false}).first().waitFor();
+    await manager.locator('#scheduler-add-routine-btn').click();
+    await manager.locator('#routine-editor-form').waitFor();
+    await manager.locator('#routine-title input').fill('주간 보안 의존성 점검');
+    await manager.locator('#routine-schedule input').fill('7d');
+    await manager.locator('#routine-prompt textarea').fill('주요 의존성 CVE 여부를 점검하고 요약을 발행합니다.');
+    await manager.locator('#routine-save-btn').click();
+    await manager.locator('#scheduler-routines-grid').getByText('주간 보안 의존성 점검', {exact: false}).first().waitFor();
+    await manager.locator('#scheduler-routines-grid').getByText('즉시 실행', {exact: true}).first().click();
+    await manager.locator('#scheduler-routines-grid').getByText('즉시 실행 완료 (데모)', {exact: false}).first().waitFor();
     assert.equal(await manager.locator('.agent-board .lane').count(), 4);
 
     // Cost & Approval Quality screen (accessed via Companion sub-tabs):
@@ -419,13 +442,18 @@ async function run() {
     await manager.locator('.cost-kpi-panel').waitFor();
     await manager.getByText('심사 품질 양호', {exact: true}).first().waitFor();
 
-    // Settings & Doctor screen + non-destructive connector field merge:
+    // Settings & Doctor screen + Background Scheduler (#533) + Workspace shared/local scope (#521/#522):
     await manager.locator('#open-settings').click();
     await manager.locator('.doctor-panel').waitFor();
     await manager.getByText('정상 통과', {exact: true}).first().waitFor();
     await manager.getByText('opencode v2.2.7', {exact: false}).first().waitFor();
+    await manager.locator('#settings-scheduler-panel').waitFor();
+    await manager.locator('#settings-scheduler-panel').getByText('즉시 실행', {exact: true}).first().click();
+    await manager.getByText('즉시 동기화 완료', {exact: false}).first().waitFor();
     await manager.locator('#settings-tab-access').click();
     await manager.locator('#user-form').waitFor();
+    await manager.locator('#workspace-form .sync-scope-badge.is-shared').first().waitFor();
+    await manager.waitForFunction(() => document.getElementById('workspace-edit')?.options.length >= 2);
     const userFormLayout = await manager.evaluate(() => {
       const form = document.getElementById('user-form');
       const ids = ['user-type', 'user-subject', 'user-role', 'user-scope'];

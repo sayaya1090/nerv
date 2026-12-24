@@ -125,6 +125,7 @@
     for (const ch of text) h = (Math.imul(h, 33) ^ ch.charCodeAt(0)) >>> 0;
     return h.toString(16).padStart(8, "0");
   }
+  const nowIso = () => new Date().toISOString();
 
   const PUBLIC_SUMMARY = [
     "팀 요금제에서 사용자에게 공개되는 기능 3가지 요약 (가짜 데이터)",
@@ -150,7 +151,8 @@
     const cases = [
       {case_id: "CASE-18", zone: "secure", pact_id: "pact_20261128_team_plan",
         goal: "신규 팀 요금제 출시 준비 — 하위호환 과금 API와 랜딩 실험안 3종", state: "coordinating",
-        repo_id: "orders-service",
+        repo_id: "orders-service", project_id: "orders-core",
+        target_release_id: "REL-2026.12.01", auto_merge_on_verify: true, target_branch: "release/v1.8.0",
         peer_work: [
           {node: "node-tokyo-qa", to: "qa-e2e", request: "신규 팀 요금제 결제 E2E 회귀 검증", status: "running"}
         ],
@@ -166,6 +168,8 @@
         ]},
       {case_id: "CASE-11", zone: "secure", pact_id: "pact_20261128_orders_p99",
         goal: "주문 조회 p99 480ms 병목 해소 (목표 200ms 이하, 공개 API 불변)", state: "crest_review",
+        repo_id: "orders-service", project_id: "orders-core",
+        target_release_id: "REL-2026.12.01", auto_merge_on_verify: false, target_branch: "release/v1.8.0",
         gates_passed: 0, gates_total: 3, appetite: {max_minutes: 45, spent_minutes: 7, max_cost_usd: 2.0, spent_cost_usd: 0.31}, evidence_secured: true,
         forecast: {eta: {stage: "empirical_downhill", p50_minutes: 18, p85_minutes: 31}},
         dag_nodes: [
@@ -176,6 +180,8 @@
         ]},
       {case_id: "CASE-09", zone: "secure", pact_id: "pact_20261124_auth_refresh",
         goal: "인증 토큰 갱신 경합 수정 (에러율 1.2% → 0%)", state: "integrating",
+        repo_id: "orders-service", project_id: "billing-core",
+        target_release_id: "REL-2026.11.25", auto_merge_on_verify: true, target_branch: "release/v1.7.2",
         gates_passed: 2, gates_total: 3, appetite: {max_minutes: 40, spent_minutes: 31, max_cost_usd: 2.0, spent_cost_usd: 1.18}, evidence_secured: true,
         forecast: {eta: {stage: "empirical_downhill", p50_minutes: 5, p85_minutes: 9}},
         gate_tasks: [
@@ -209,7 +215,19 @@
         dag_nodes: [
           {id: "t1_crawl_public", kind: "task", label: "t1_crawl_public", sub: "saas-researcher / agy", zone: "open", status: "passed"},
           {id: "t2_extract_table", kind: "task", label: "t2_extract_table", sub: "saas-researcher / agy", zone: "open", status: "running", depends_on: ["t1_crawl_public"]}
-        ]}
+        ]},
+      {case_id: "CASE-03", zone: "secure", pact_id: "pact_20261115_refund_backoff",
+        goal: "주문 취소 환불 웹훅 타임아웃 지수 백오프 적용", state: "closed",
+        archived: true, archived_at: "2026-11-18T14:20:00Z",
+        repo_id: "orders-service", project_id: "orders-core",
+        gates_passed: 2, gates_total: 2, appetite: {max_minutes: 30, spent_minutes: 19, max_cost_usd: 1.5, spent_cost_usd: 0.52}, evidence_secured: true,
+        forecast: {eta: {stage: "verified"}}},
+      {case_id: "CASE-05", zone: "secure", pact_id: "pact_20261122_billing_notice",
+        goal: "결제 수단 만료 알림 배치 중복 발송 차단", state: "closed",
+        archived: true, archived_at: "2026-11-24T09:45:00Z",
+        repo_id: "billing-platform", project_id: "billing-core",
+        gates_passed: 2, gates_total: 2, appetite: {max_minutes: 30, spent_minutes: 21, max_cost_usd: 1.5, spent_cost_usd: 0.58}, evidence_secured: true,
+        forecast: {eta: {stage: "verified"}}}
     ];
     const decisions = [
       {decision_id: "dec_20261128_001", case_id: "CASE-18", kind: "provision_seat", risk_tier: "low", zone: "open",
@@ -266,11 +284,11 @@
         content: "# Release v1.8.0\n\n## 주요 개선\n- 주문 목록 조회 N+1 쿼리를 배치 조회로 전환해 지연 시간을 76% 이상 단축했습니다.\n- 팀 요금제 사내 정본 명세 및 하위호환 계약을 반영했습니다."}
     ];
     const seats = [
-      {seat_id: "orders-api", archetype_id: "backend-dev", zone: "secure", delegate: "codex", model: "gpt-5-codex", endpoint_profile: "corp-gateway", repo_id: "orders-service", allowed_namespaces: ["services/orders/**", "perf/**"]},
-      {seat_id: "payments-api", archetype_id: "backend-dev", zone: "secure", delegate: "magi", model: "local-qwen", endpoint_profile: "local-ollama", repo_id: "payments-service", allowed_namespaces: ["services/payments/**"]},
-      {seat_id: "platform-architect", archetype_id: "architect", zone: "secure", delegate: "claude", model: "claude-private", endpoint_profile: "vpc-bedrock", allowed_namespaces: ["contracts/**", "specs/**"]},
-      {seat_id: "release-coordinator", archetype_id: "qa-release", zone: "secure", delegate: "claude", model: "claude-private", endpoint_profile: "vpc-bedrock", allowed_namespaces: ["qa/**", "releases/**"]},
-      {seat_id: "saas-researcher", archetype_id: "market-researcher", zone: "open", delegate: "agy", model: "gemini-public", endpoint_profile: "public-gemini", allowed_namespaces: ["market/**"]}
+      {seat_id: "orders-api", archetype_id: "backend-dev", zone: "secure", delegate: "codex", model: "gpt-5-codex", endpoint_profile: "corp-gateway", repo_id: "orders-service", required_capabilities: ["vision_input"], responsibility: "주문 조회·배치 성능 개선 및 API 회귀 검증 담당", allowed_namespaces: ["services/orders/**", "perf/**"]},
+      {seat_id: "payments-api", archetype_id: "backend-dev", zone: "secure", delegate: "magi", model: "local-qwen", endpoint_profile: "local-ollama", repo_id: "payments-service", required_capabilities: [], responsibility: "결제·요금제 과금 계약 구현 및 정산 안정성 담당", allowed_namespaces: ["services/payments/**"]},
+      {seat_id: "platform-architect", archetype_id: "architect", zone: "secure", delegate: "claude", model: "claude-private", endpoint_profile: "vpc-bedrock", required_capabilities: [], responsibility: "OpenAPI 하위호환 계약 설계 및 보안 경계 감사", allowed_namespaces: ["contracts/**", "specs/**"]},
+      {seat_id: "release-coordinator", archetype_id: "qa-release", zone: "secure", delegate: "claude", model: "claude-private", endpoint_profile: "vpc-bedrock", required_capabilities: [], responsibility: "릴리즈 검증 관문 조율 및 카나리 승격·롤백 검증", allowed_namespaces: ["qa/**", "releases/**"]},
+      {seat_id: "saas-researcher", archetype_id: "market-researcher", zone: "open", delegate: "agy", model: "gemini-public", endpoint_profile: "public-gemini", required_capabilities: [], responsibility: "공개 SaaS 요금표·경쟁 동향 수집 및 요약", allowed_namespaces: ["market/**"]}
     ];
     const dossiers = {
       "orders-api": {
@@ -332,6 +350,7 @@
     ];
     const releases = [
       {release: {release_id: "REL-2026.12.01", version: "v1.8.0", title: "팀 요금제 출시 트레인", zone: "secure", state: "testing", release_date: "2026-12-01",
+        workspace_id: "orders-service", release_branch: "release/v1.8.0", base_branch: "main",
         project_id: "orders-api", stages: ["orders-staging", "orders-api"],
         stage_states: {
           "orders-staging": {stage_id: "orders-staging", state: "verifying"},
@@ -403,6 +422,7 @@
           "테스트 일정 미통과: 운영 승격 스모크 및 롤백 검증 (pending, 담당: release-coordinator, 예정: 2026-12-02)",
           "관리자 운영 배포 결정(deploy_approve → approve_deploy, 대상 Release 일치 및 미사용) 미승인"]}},
       {release: {release_id: "REL-2026.11.25", version: "v1.7.2", title: "인증 토큰 갱신 경합 핫픽스", zone: "secure", state: "released", release_date: "2026-11-25",
+        workspace_id: "orders-service", release_branch: "release/v1.7.2", base_branch: "main",
         project_id: "orders-api", stages: ["orders-staging", "orders-api"],
         stage_states: {
           "orders-staging": {stage_id: "orders-staging", state: "deployed", deployed_at: "2026-11-25T10:40:00Z"},
@@ -453,7 +473,37 @@
           "orders-staging": {stage_id: "orders-staging", ready: true, upstream_satisfied: true, milestones_passed: 2, milestones_total: 2, blockers: []},
           "orders-api": {stage_id: "orders-api", ready: true, upstream_satisfied: true, milestones_passed: 1, milestones_total: 1, blockers: []}
         },
-        readiness: {ready: true, milestones_passed: 3, milestones_total: 3, blockers: []}}
+        readiness: {ready: true, milestones_passed: 3, milestones_total: 3, blockers: []}},
+      {release: {release_id: "REL-2026.10.28", version: "v1.6.4", title: "주문 검색 인덱스 최적화 패치", zone: "secure", state: "released", release_date: "2026-10-28",
+        workspace_id: "orders-service", release_branch: "release/v1.6.4", base_branch: "main",
+        project_id: "orders-api", stages: ["orders-staging", "orders-api"],
+        stage_states: {
+          "orders-staging": {stage_id: "orders-staging", state: "deployed", deployed_at: "2026-10-28T09:10:00Z"},
+          "orders-api": {stage_id: "orders-api", state: "deployed", deployed_at: "2026-10-28T10:05:00Z"}
+        },
+        included_cases: ["CASE-03"], included_issues: [],
+        deployment: {environment: "production", strategy: "rolling", connector: "github-orders", deployed_at: "2026-10-28T10:05:00Z",
+          candidate_sha: "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d", required_workflows: ["ci.yml"], rollback_ref: "v1.6.3"},
+        test_schedule: [
+          {milestone_id: "m1_idx", stage_id: "orders-staging", title: "검색 인덱스 회귀 검증", owner_seat: "orders-api", planned_date: "2026-10-28", status: "passed", workflow: "ci.yml"}
+        ]},
+        archived: true, archived_at: "2026-11-02T08:15:00Z",
+        readiness: {ready: true, milestones_passed: 1, milestones_total: 1, blockers: []}},
+      {release: {release_id: "REL-2026.11.10", version: "v1.7.0", title: "결제 정산 리포트 자동화 배포", zone: "secure", state: "released", release_date: "2026-11-10",
+        workspace_id: "orders-service", release_branch: "release/v1.7.0", base_branch: "main",
+        project_id: "orders-api", stages: ["orders-staging", "orders-api"],
+        stage_states: {
+          "orders-staging": {stage_id: "orders-staging", state: "deployed", deployed_at: "2026-11-10T13:20:00Z"},
+          "orders-api": {stage_id: "orders-api", state: "deployed", deployed_at: "2026-11-10T14:40:00Z"}
+        },
+        included_cases: ["CASE-05"], included_issues: [],
+        deployment: {environment: "production", strategy: "canary", connector: "github-orders", deployed_at: "2026-11-10T14:40:00Z",
+          candidate_sha: "5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f7081", required_workflows: ["ci.yml"], rollback_ref: "v1.6.4"},
+        test_schedule: [
+          {milestone_id: "m1_report", stage_id: "orders-staging", title: "정산 리포트 회귀 검증", owner_seat: "payments-api", planned_date: "2026-11-10", status: "passed", workflow: "ci.yml"}
+        ]},
+        archived: true, archived_at: "2026-11-14T17:30:00Z",
+        readiness: {ready: true, milestones_passed: 1, milestones_total: 1, blockers: []}}
     ];
     const agents = [
       {delegate: "codex", model_family: "openai-gpt", zone: "secure", state: "healthy", model: "gpt-5-codex", endpoint: "corp-gateway", active_case_id: "CASE-09",
@@ -578,8 +628,111 @@
         {name: "vpc-bedrock", kind: "vpc_private", base_url: "https://bedrock.vpc.internal", auth_env: "AWS_ACCESS_KEY_ID", allowed_zones: ["secure"]},
         {name: "local-ollama", kind: "local", base_url: "http://127.0.0.1:11434", allowed_zones: ["secure", "open"]},
         {name: "public-gemini", kind: "public_api", base_url: "https://generativelanguage.googleapis.com", auth_env: "GEMINI_API_KEY", allowed_zones: ["open"]}
+      ],
+      workspaces: [
+        {
+          workspace_id: "orders-service",
+          name: "주문 서비스 워크스페이스",
+          repositories: ["orders-service", "billing-platform"],
+          seats: ["orders-api", "payments-api", "platform-architect", "release-coordinator"],
+          connectors: ["github-orders", "ops-wiki", "argocd-prod", "prom-canary"]
+        }
       ]
     };
+    const workspaceContexts = {
+      "orders-service": {
+        description: "주문·결제 핵심 API 및 팀 요금제 출시 관리 워크스페이스"
+      }
+    };
+    const workspaceMetaRevisions = {
+      "orders-service": 3
+    };
+    const workspaceProjects = [
+      {
+        project_id: "orders-core",
+        name: "주문 코어 API",
+        description: "주문 조회·배치·과금 백엔드 서비스",
+        repositories: ["orders-service"],
+        deployment_targets: ["orders-staging", "orders-api"]
+      },
+      {
+        project_id: "billing-core",
+        name: "결제·요금제 플랫폼",
+        description: "팀 요금제 과금 계약 및 정산 워커",
+        repositories: ["billing-platform"],
+        deployment_targets: ["orders-staging", "orders-api"]
+      }
+    ];
+    const routines = [
+      {
+        id: "rt_daily_perf_regression",
+        kind: "companion",
+        seat_id: "orders-api",
+        workspace_id: "orders-service",
+        zone: "secure",
+        title: "일일 주문 조회 p99 지연 회귀 점검",
+        enabled: true,
+        schedule: "24h",
+        prompt: "주문 목록 조회 핵심 쿼리 실행 계획과 최근 벤치마크 지표를 점검하고 이상 징후를 perf/orders-batch-query-bench 산출물로 요약하세요.",
+        artifact_uri: "perf/orders-batch-query-bench",
+        notify_on_change: true,
+        max_cost_usd: 2.0,
+        max_turns: 12,
+        max_consecutive_errors: 3,
+        last_run_at: "2026-11-28T06:00:00Z",
+        next_run_at: "2026-11-29T06:00:00Z",
+        last_status: "ok",
+        last_summary: "스테이징 p99 95ms 유지, 회귀 없음",
+        last_artifact_uri: "perf/orders-batch-query-bench",
+        last_artifact_version: 1,
+        runs_total: 12,
+        updated_at: "2026-11-28T06:00:00Z"
+      },
+      {
+        id: "rt_weekly_pricing_scan",
+        kind: "companion",
+        seat_id: "saas-researcher",
+        workspace_id: "orders-service",
+        zone: "open",
+        title: "주간 협업 SaaS 요금표 변동 모니터링",
+        enabled: true,
+        schedule: "0 9 * * 1,4",
+        prompt: "협업 SaaS 4사 공식 가격 페이지를 점검하고 변동 사항을 market/competitor-pricing 산출물로 갱신하세요.",
+        artifact_uri: "market/competitor-pricing",
+        notify_on_change: true,
+        max_cost_usd: 1.5,
+        max_turns: 10,
+        max_consecutive_errors: 3,
+        last_run_at: "2026-11-28T09:00:00Z",
+        next_run_at: "2026-12-01T09:00:00Z",
+        last_status: "ok",
+        last_summary: "4사 가격표 변동 없음 확인 (market/competitor-pricing@v2 유지)",
+        last_artifact_uri: "market/competitor-pricing",
+        last_artifact_version: 2,
+        runs_total: 6,
+        updated_at: "2026-11-28T09:00:00Z"
+      },
+      {
+        id: "rt_arch_contract_drift",
+        kind: "companion",
+        seat_id: "platform-architect",
+        workspace_id: "orders-service",
+        zone: "secure",
+        title: "주간 OpenAPI 계약 드리프트 감사",
+        enabled: false,
+        schedule: "7d",
+        prompt: "contracts/billing-tier-api 정본과 서비스 구현체 간 하위호환 위반 여부를 점검하세요.",
+        artifact_uri: "contracts/billing-tier-api",
+        notify_on_change: false,
+        max_cost_usd: 2.0,
+        max_turns: 12,
+        max_consecutive_errors: 3,
+        last_status: "disabled",
+        last_summary: "운영자에 의해 일시 중지됨",
+        runs_total: 2,
+        updated_at: "2026-11-25T10:00:00Z"
+      }
+    ];
     const schedulerStatus = {
       enabled: true,
       running: true,
@@ -751,7 +904,8 @@
     ];
     return {
       cases, decisions, inquiries: {}, seatInquiries: {}, caseSteering: {}, caseOutputs, evidenceTokens: {}, docRefs, publishedDocs,
-      artifacts, seats, dossiers, feedbacks, issues, releases, projects, agents, settings, schedulerStatus,
+      artifacts, seats, dossiers, feedbacks, issues, releases, projects, agents, settings, schedulerStatus, routines,
+      workspaceContexts, workspaceMetaRevisions, workspaceProjects,
       remoteNodes, configuredPeers, remoteHandoffs, usersIssuer, users
     };
   }
@@ -762,6 +916,69 @@
   const snapshot = items => digest(items.map(d => d.case_id + ":" + d.decision_id + ":" + d.kind).join("\n"));
   const visibleCases = z => state.cases.filter(c => !c.dismissed_proposal && (z === "secure" || c.zone === "open"));
   const byZone = (list, z, key = "zone") => list.filter(x => z === "secure" || x[key] === "open");
+  function activeReleasesFor(z) {
+    if (z !== "secure") return [];
+    return (state.releases || [])
+      .filter(r => !r.archived && r.release.state !== "released" && r.release.state !== "rolled_back")
+      .map(r => ({
+        release_id: r.release.release_id,
+        version: r.release.version,
+        title: r.release.title,
+        state: r.release.state,
+        workspace_id: r.release.workspace_id || "orders-service",
+        release_branch: r.release.release_branch || ""
+      }));
+  }
+  function schedulerStatusFor(z, seatId = "") {
+    const cleanSeat = String(seatId || "").trim();
+    const visibleRoutines = (state.routines || []).filter(rt => {
+      if (z === "open" && rt.zone !== "open") return false;
+      if (cleanSeat && rt.seat_id !== cleanSeat) return false;
+      return true;
+    });
+    return {
+      ...state.schedulerStatus,
+      routines: visibleRoutines
+    };
+  }
+  function workspacePeerCounts() {
+    const counts = {};
+    for (const p of (state.configuredPeers || [])) {
+      const wsId = String(p.project || "").trim();
+      if (!wsId) continue;
+      counts[wsId] = (counts[wsId] || 0) + 1;
+    }
+    return counts;
+  }
+  function buildDemoWorkspaceMeta(wsId) {
+    const cleanId = String(wsId || "orders-service").trim() || "orders-service";
+    const ws = (state.settings?.workspaces || []).find(w => (w.workspace_id || w.id) === cleanId);
+    const desc = state.workspaceContexts?.[cleanId]?.description || "원격 허브 노드에서 동기화된 워크스페이스 메타데이터";
+    const repoHints = (ws?.repositories || ["orders-service"]).map(rid => ({
+      repo_id: rid,
+      remote_url: `https://github.com/acme/${encodeURIComponent(rid)}.git`
+    }));
+    const stages = (state.projects || []).map(p => ({
+      project_id: p.project_id,
+      name: p.name || p.project_id,
+      target_repo_id: p.repo_id || "",
+      default_branch: p.default_branch || "main",
+      default_environment: p.default_env || "prod",
+      upstream_targets: Array.isArray(p.upstream_targets) ? p.upstream_targets : [],
+      description: p.description || ""
+    }));
+    return {
+      workspace_id: cleanId,
+      name: ws?.name || cleanId,
+      description: desc,
+      repo_hints: repoHints,
+      stages,
+      revision: Number(state.workspaceMetaRevisions?.[cleanId] || 1),
+      updated_at: new Date().toISOString(),
+      origin_node_id: "node-seoul-hq",
+      sha256: digest(cleanId + ":" + (ws?.name || cleanId) + ":" + desc)
+    };
+  }
 
   function json(status, body) {
     return new Response(JSON.stringify(body), {status, headers: {"Content-Type": "application/json; charset=utf-8"}});
@@ -1330,7 +1547,37 @@
       else if (card.kind === "case_propose") {
         const propIds = card.case_proposal?.issue_ids || [];
         if (opt === "admit_case" || opt === "custom_directive") {
-          if (c) c.state = "investigating";
+          if (c) {
+            c.state = "investigating";
+            const ov = body.proposal_override && typeof body.proposal_override === "object" ? body.proposal_override : null;
+            if (ov) {
+              if (String(ov.goal || "").trim()) c.goal = String(ov.goal).trim();
+              if (ov.details !== undefined) c.details = String(ov.details || "").trim();
+              if (String(ov.assigned_seat || "").trim()) c.assigned_seat = String(ov.assigned_seat).trim();
+              if (Number(ov.max_minutes) > 0) {
+                c.appetite = c.appetite || {max_minutes: 45, spent_minutes: 0, max_cost_usd: 2.0, spent_cost_usd: 0};
+                c.appetite.max_minutes = Number(ov.max_minutes);
+              }
+              if (String(ov.workspace_id || "").trim()) c.workspace_id = String(ov.workspace_id).trim();
+              if (String(ov.project_id || "").trim()) c.project_id = String(ov.project_id).trim();
+              if (String(ov.target_branch || "").trim()) c.target_branch = String(ov.target_branch).trim();
+              const ovRel = String(ov.target_release_id || "").trim();
+              if (ovRel) {
+                c.target_release_id = ovRel;
+                const relRow = state.releases.find(r => r.release.release_id === ovRel && r.release.state !== "released" && r.release.state !== "rolled_back");
+                if (relRow) {
+                  relRow.release.included_cases = relRow.release.included_cases || [];
+                  if (!relRow.release.included_cases.includes(c.case_id)) relRow.release.included_cases.push(c.case_id);
+                  if (!String(ov.target_branch || "").trim() && relRow.release.release_branch) {
+                    c.target_branch = relRow.release.release_branch;
+                  }
+                }
+              }
+              if (ov.auto_merge_on_verify !== undefined) {
+                c.auto_merge_on_verify = Boolean(ov.auto_merge_on_verify && c.target_release_id);
+              }
+            }
+          }
           for (const iid of propIds) {
             const iss = state.issues.find(i => i.issue_id === iid);
             if (iss) { iss.active_case_id = card.case_id; if (iss.status === "open" || iss.status === "triaged") iss.status = "in_case"; }
@@ -1591,12 +1838,28 @@
         initSteps.push({step_id: "step_" + (initSteps.length + 1), title: m[2].trim(), status: st});
       }
     }
+    const targetRelId = String(body.target_release_id || "").trim();
+    const autoMerge = Boolean(body.auto_merge_on_verify && targetRelId);
+    const projectId = String(body.project_id || "").trim();
+    let targetBranch = String(body.target_branch || "").trim();
+    if (targetRelId) {
+      const relRow = state.releases.find(r => r.release.release_id === targetRelId && r.release.state !== "released" && r.release.state !== "rolled_back");
+      if (relRow) {
+        relRow.release.included_cases = relRow.release.included_cases || [];
+        if (!relRow.release.included_cases.includes(cid)) relRow.release.included_cases.push(cid);
+        if (!targetBranch && relRow.release.release_branch) targetBranch = relRow.release.release_branch;
+      }
+    }
     const nc = {
       case_id: cid,
       zone: cz,
       goal,
       ...(details ? {details} : {}),
       ...(assignedSeat ? {assigned_seat: assignedSeat, assigned_session: assignedSess} : {}),
+      ...(targetRelId ? {target_release_id: targetRelId} : {}),
+      ...(autoMerge ? {auto_merge_on_verify: true} : {}),
+      ...(projectId ? {project_id: projectId} : {}),
+      ...(targetBranch ? {target_branch: targetBranch} : {}),
       ...(initSteps.length >= 2 ? {steps: initSteps} : {}),
       state: "investigating",
       gates_passed: 0,
@@ -2065,6 +2328,9 @@
     const newRow = {
       release: {
         release_id: rid, version: ver, title, zone: "secure", state: "planning", release_date: relDate,
+        workspace_id: String(body.workspace_id || "orders-service").trim(),
+        release_branch: String(body.release_branch || ("release/" + ver)).trim(),
+        base_branch: String(body.base_branch || "main").trim(),
         project_id: projId, stages, stage_states: stageStates,
         target_repo_id: body.target_repo_id || "",
         included_cases: incCases, included_issues: incIssues,
@@ -3104,6 +3370,29 @@
         broadcast({type: "stream.output", zone: c.zone});
         return json(200, {case_id: cid, seat_id: s1, session_id: c.assigned_session || ("case-" + cid), steps: c.steps});
       }
+      const relOptsMatch = /^\/api\/cases\/([^/]+)\/release-options$/.exec(path);
+      if (method === "POST" && relOptsMatch) {
+        const cid = decodeURIComponent(relOptsMatch[1]);
+        const c = state.cases.find(x => x.case_id === cid);
+        if (!c) return json(404, {error: "case not found"});
+        const targetRelId = String(body.target_release_id || "").trim();
+        const autoMerge = Boolean(body.auto_merge_on_verify);
+        if (autoMerge && !targetRelId) {
+          return json(400, {error: "auto_merge_on_verify requires target_release_id"});
+        }
+        c.target_release_id = targetRelId;
+        c.auto_merge_on_verify = autoMerge;
+        if (targetRelId) {
+          const relRow = state.releases.find(r => r.release.release_id === targetRelId && r.release.state !== "released" && r.release.state !== "rolled_back");
+          if (relRow) {
+            relRow.release.included_cases = relRow.release.included_cases || [];
+            if (!relRow.release.included_cases.includes(cid)) relRow.release.included_cases.push(cid);
+            if (relRow.release.release_branch) c.target_branch = relRow.release.release_branch;
+          }
+        }
+        broadcast({type: "case.updated", case_id: cid, zone: c.zone, data: {target_release_id: targetRelId, auto_merge_on_verify: autoMerge}});
+        return json(200, {case: c, target_release_id: c.target_release_id, auto_merge_on_verify: c.auto_merge_on_verify});
+      }
       const invMatch = /^\/api\/cases\/([^/]+)\/investigate$/.exec(path);
       if (method === "POST" && invMatch) return investigateDemoCase(decodeURIComponent(invMatch[1]), body);
       const pactSubMatch = /^\/api\/cases\/([^/]+)\/pact\/submit$/.exec(path);
@@ -3282,15 +3571,50 @@
           state.remoteNodes.push({node_id: peerId, project: peerProject, zone: peerZone, online: true, seats: []});
         }
         let createdWorkspace = false;
+        const remoteMeta = buildDemoWorkspaceMeta(peerProject);
         if (body.create_workspace && peerProject) {
           state.settings ||= {};
           state.settings.workspaces ||= [];
-          if (!state.settings.workspaces.some(w => (w.id || w.workspace_id) === peerProject)) {
-            state.settings.workspaces.push({id: peerProject, name: peerProject, repositories: [], seats: [], connectors: []});
+          if (!state.settings.workspaces.some(w => (w.workspace_id || w.id) === peerProject)) {
+            state.settings.workspaces.push({workspace_id: peerProject, name: remoteMeta.name || peerProject, repositories: [], seats: [], connectors: []});
+            state.workspaceContexts[peerProject] = {description: remoteMeta.description || ""};
+            state.workspaceMetaRevisions[peerProject] = remoteMeta.revision || 1;
             createdWorkspace = true;
           }
         }
-        return json(200, {paired: true, peer: peerEntry, created_workspace: createdWorkspace});
+        return json(200, {paired: true, peer: peerEntry, created_workspace: createdWorkspace, workspace_meta: remoteMeta});
+      }
+      if (method === "POST" && path === "/api/peers/pair/accept") {
+        const peerProject = String(body.project || "orders-service").trim() || "orders-service";
+        const peerId = String(body.node_id || "node-remote-peer").trim();
+        return json(200, {
+          paired: true,
+          peer: {id: peerId, url: String(body.url || "https://remote-peer.nerv.internal:18443"), zone: String(body.zone || "secure"), project: peerProject, send_handoffs: true},
+          workspace_meta: buildDemoWorkspaceMeta(peerProject)
+        });
+      }
+      if (method === "PUT" && path === "/api/workspaces") {
+        const wsId = String(body.workspace_id || body.id || "").trim();
+        if (!wsId) return json(400, {error: "workspace_id is required"});
+        const wsName = String(body.name || wsId).trim() || wsId;
+        const wsDesc = String(body.description || "").trim();
+        const entry = {
+          workspace_id: wsId,
+          name: wsName,
+          repositories: Array.isArray(body.repositories) ? body.repositories.map(s => String(s || "").trim()).filter(Boolean) : [],
+          seats: Array.isArray(body.seats) ? body.seats.map(s => String(s || "").trim()).filter(Boolean) : [],
+          connectors: Array.isArray(body.connectors) ? body.connectors.map(s => String(s || "").trim()).filter(Boolean) : []
+        };
+        state.settings.workspaces ||= [];
+        const idx = state.settings.workspaces.findIndex(w => (w.workspace_id || w.id) === wsId);
+        if (idx >= 0) state.settings.workspaces[idx] = entry;
+        else state.settings.workspaces.push(entry);
+        state.workspaceContexts ||= {};
+        state.workspaceContexts[wsId] = {description: wsDesc};
+        state.workspaceMetaRevisions ||= {};
+        state.workspaceMetaRevisions[wsId] = Number(state.workspaceMetaRevisions[wsId] || 0) + 1;
+        broadcast({type: "node.catalog.changed", zone: "secure", data: {workspace_id: wsId, revision: state.workspaceMetaRevisions[wsId]}});
+        return json(200, {workspace: entry, revision: state.workspaceMetaRevisions[wsId]});
       }
       const peerPubMatch = /^\/api\/peers\/([^/]+)\/publish$/.exec(path);
       if (method === "PUT" && peerPubMatch) {
@@ -3365,6 +3689,106 @@
         state.configuredPeers = (state.configuredPeers || []).filter(p => p.id !== pid);
         state.remoteNodes = (state.remoteNodes || []).filter(n => n.node_id !== pid);
         return json(200, {ok: true, deleted: pid});
+      }
+      if (method === "POST" && path === "/api/scheduler/routines") {
+        const seatId = String(body.seat_id || "").trim();
+        const title = String(body.title || "").trim();
+        const schedule = String(body.schedule || "").trim();
+        const prompt = String(body.prompt || "").trim();
+        if (!seatId || !title || !schedule || !prompt) {
+          return json(400, {error: "seat_id, title, schedule, and prompt are required"});
+        }
+        const seatObj = state.seats.find(s => s.seat_id === seatId);
+        if (!seatObj) return json(400, {error: "seat not found"});
+        const rawId = String(body.id || "").trim();
+        const slug = rawId || ("rt_" + title.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 24) + "_" + Date.now().toString(36).slice(-4));
+        const now = new Date().toISOString();
+        const enabled = body.enabled === undefined ? true : Boolean(body.enabled);
+        const rt = {
+          id: slug,
+          kind: "companion",
+          seat_id: seatId,
+          workspace_id: String(body.workspace_id || "orders-service").trim(),
+          zone: seatObj.zone || "secure",
+          title,
+          enabled,
+          schedule,
+          prompt,
+          artifact_uri: String(body.artifact_uri || "").trim(),
+          notify_on_change: Boolean(body.notify_on_change),
+          max_cost_usd: Number(body.max_cost_usd) > 0 ? Number(body.max_cost_usd) : 2.0,
+          max_turns: Number(body.max_turns) > 0 ? Number(body.max_turns) : 12,
+          max_consecutive_errors: Number(body.max_consecutive_errors) > 0 ? Number(body.max_consecutive_errors) : 3,
+          last_status: enabled ? "idle" : "disabled",
+          runs_total: 0,
+          updated_at: now
+        };
+        state.routines ||= [];
+        const idx = state.routines.findIndex(r => r.id === rt.id);
+        if (idx >= 0) state.routines[idx] = {...state.routines[idx], ...rt};
+        else state.routines.push(rt);
+        broadcast({type: "delegate.status_changed", zone: rt.zone, data: {routine_id: rt.id}});
+        return json(201, {routine: rt, scheduler: schedulerStatusFor("secure")});
+      }
+      const rtRunMatch = /^\/api\/scheduler\/routines\/([^/]+)\/run$/.exec(path);
+      if (method === "POST" && rtRunMatch) {
+        const rid = decodeURIComponent(rtRunMatch[1]);
+        const rt = (state.routines || []).find(r => r.id === rid);
+        if (!rt) return json(404, {error: "routine not found"});
+        const now = new Date().toISOString();
+        rt.runs_total = (rt.runs_total || 0) + 1;
+        rt.last_run_at = now;
+        rt.updated_at = now;
+        rt.last_status = "ok";
+        rt.last_summary = `${rt.title} 즉시 실행 완료 (데모)`;
+        if (rt.artifact_uri) {
+          rt.last_artifact_uri = rt.artifact_uri;
+          rt.last_artifact_version = (rt.last_artifact_version || 0) + 1;
+        }
+        broadcast({type: "delegate.status_changed", zone: rt.zone || "secure", data: {routine_id: rid}});
+        return json(200, {routine: rt, scheduler: schedulerStatusFor("secure")});
+      }
+      const rtItemMatch = /^\/api\/scheduler\/routines\/([^/]+)$/.exec(path);
+      if (method === "PUT" && rtItemMatch) {
+        const rid = decodeURIComponent(rtItemMatch[1]);
+        const rt = (state.routines || []).find(r => r.id === rid);
+        if (!rt) return json(404, {error: "routine not found"});
+        const now = new Date().toISOString();
+        const onlyToggle = body.enabled !== undefined && !String(body.seat_id || "").trim() && !String(body.title || "").trim() && !String(body.schedule || "").trim() && !String(body.prompt || "").trim();
+        if (onlyToggle) {
+          rt.enabled = Boolean(body.enabled);
+          rt.last_status = rt.enabled ? (rt.runs_total > 0 ? "ok" : "idle") : "disabled";
+          rt.updated_at = now;
+        } else {
+          if (String(body.seat_id || "").trim()) {
+            const seatObj = state.seats.find(s => s.seat_id === String(body.seat_id).trim());
+            if (!seatObj) return json(400, {error: "seat not found"});
+            rt.seat_id = seatObj.seat_id;
+            rt.zone = seatObj.zone || rt.zone;
+          }
+          if (String(body.title || "").trim()) rt.title = String(body.title).trim();
+          if (String(body.schedule || "").trim()) rt.schedule = String(body.schedule).trim();
+          if (String(body.prompt || "").trim()) rt.prompt = String(body.prompt).trim();
+          if (body.artifact_uri !== undefined) rt.artifact_uri = String(body.artifact_uri || "").trim();
+          if (body.enabled !== undefined) {
+            rt.enabled = Boolean(body.enabled);
+            rt.last_status = rt.enabled ? (rt.runs_total > 0 ? "ok" : "idle") : "disabled";
+          }
+          if (body.notify_on_change !== undefined) rt.notify_on_change = Boolean(body.notify_on_change);
+          if (Number(body.max_cost_usd) > 0) rt.max_cost_usd = Number(body.max_cost_usd);
+          if (Number(body.max_turns) > 0) rt.max_turns = Number(body.max_turns);
+          rt.updated_at = now;
+        }
+        broadcast({type: "delegate.status_changed", zone: rt.zone || "secure", data: {routine_id: rid}});
+        return json(200, {routine: rt, scheduler: schedulerStatusFor("secure")});
+      }
+      if (method === "DELETE" && rtItemMatch) {
+        const rid = decodeURIComponent(rtItemMatch[1]);
+        const idx = (state.routines || []).findIndex(r => r.id === rid);
+        if (idx < 0) return json(404, {error: "routine not found"});
+        const removed = state.routines.splice(idx, 1)[0];
+        broadcast({type: "delegate.status_changed", zone: removed.zone || "secure", data: {routine_id: rid, deleted: true}});
+        return json(200, {deleted: true, id: rid, scheduler: schedulerStatusFor("secure")});
       }
       if (method === "POST" && path === "/api/scheduler/run") return runDemoScheduler(body);
       if (method === "POST" && path === "/api/settings") return saveDemoSettings(body);
@@ -3546,8 +3970,33 @@
         return json(200, {
           issuer: state.usersIssuer,
           users: state.users,
-          repositories: Object.keys(state.runtimeConfig?.repos || {}),
-          connectors: Object.keys(state.runtimeConfig?.integrations || {})
+          workspaces: state.settings.workspaces || [],
+          workspace_contexts: state.workspaceContexts || {},
+          workspace_peer_counts: workspacePeerCounts(),
+          workspace_meta_revisions: state.workspaceMetaRevisions || {},
+          repositories: (state.settings.repos || []).map(r => r.id),
+          connectors: (state.settings.integrations || []).map(i => i.name)
+        });
+      }
+      case "/api/workspace/config": {
+        if (role !== "manager") return json(403, {error: "workspace admin privilege required"});
+        return json(200, {
+          workspaces: state.settings.workspaces || [],
+          workspace_contexts: state.workspaceContexts || {},
+          workspace_peer_counts: workspacePeerCounts(),
+          workspace_meta_revisions: state.workspaceMetaRevisions || {},
+          repositories: (state.settings.repos || []).map(r => r.id),
+          connectors: (state.settings.integrations || []).map(i => i.name),
+          seats: state.seats || []
+        });
+      }
+      case "/api/scheduler/routines": {
+        const seatFilter = String(params.get("seat_id") || "").trim();
+        const st = schedulerStatusFor(z, seatFilter);
+        return json(200, {
+          zone: z,
+          scheduler: st,
+          routines: st.routines
         });
       }
       case "/api/cluster": {
@@ -3604,7 +4053,11 @@
           const st = idx === 0 ? "working" : (idx === 1 ? "idle" : "stopped");
           return [s.seat_id, {state: st, alive: st !== "stopped", active_runs: st === "working" ? 1 : 0}];
         }));
-        return json(200, {remote_requests: pendingRemoteHandoffs(z), snapshot_token: snapshot(items), items, assignees, inquiries, seat_sessions, seat_session_meta, preferred_sessions, seat_runtime_states, case_seats, case_sessions, case_links, doc_refs, ci_reports, gitops_reports});
+        return json(200, {
+          remote_requests: pendingRemoteHandoffs(z), snapshot_token: snapshot(items), items, assignees, inquiries,
+          active_releases: activeReleasesFor(z), workspace_projects: state.workspaceProjects || [],
+          seat_sessions, seat_session_meta, preferred_sessions, seat_runtime_states, case_seats, case_sessions, case_links, doc_refs, ci_reports, gitops_reports
+        });
       }
       case "/api/cases": {
         const vaults = state.settings.vaults.filter(v => z === "secure" || v.zone === "open").map(v => ({name: v.name, zone: v.zone}));
@@ -3623,6 +4076,8 @@
           execution_enabled: z === "secure",
           cases: cList,
           issues: issList,
+          active_releases: activeReleasesFor(z),
+          workspace_projects: z === "secure" ? (state.workspaceProjects || []) : [],
           squad_matrix: squadMatrixFor(z),
           seats: z === "secure" ? state.seats : [],
           ...(() => {
@@ -3729,6 +4184,7 @@
             {template: "external-research", delegate: "agy", zone: "open", endpoint: "public-gemini", model: "gemini-public", capabilities: ["web_egress"]}
           ],
           seats: visibleSeats,
+          routines: byZone(state.routines || [], z),
           ...(() => {
             const seat_session_meta = Object.fromEntries(visibleSeats.map(s => [s.seat_id, buildDemoSeatMetaList(s)]));
             const seat_sessions = Object.fromEntries(visibleSeats.map(s => [s.seat_id, seat_session_meta[s.seat_id].map(m => m.session_id)]));
@@ -3887,18 +4343,30 @@
       }
       case "/api/agents": return json(200, {
         zone: z,
+        node_admin: role === "manager",
         agents: byZone(state.agents, z),
+        seats: byZone(state.seats, z),
         active_runs: activeRunsFor(z),
         recent_outputs: latestOutputsByDelegate(z),
         squad_matrix: squadMatrixFor(z),
-        scheduler: state.schedulerStatus
+        scheduler: schedulerStatusFor(z)
       });
       case "/api/telemetry/usage": return json(200, usageFor(z));
       case "/api/settings": {
         if (role !== "manager" || z !== "secure") {
-          return json(200, {zone: z, can_manage: false, is_manager_session: role === "manager", deployment_tier: state.settings.deployment_tier});
+          return json(200, {
+            zone: z, can_manage: false, is_manager_session: role === "manager",
+            can_manage_workspace_scheduler: false,
+            deployment_tier: state.settings.deployment_tier,
+            scheduler_status: schedulerStatusFor(z)
+          });
         }
-        return json(200, {zone: z, can_manage: true, is_manager_session: true, ...state.settings, scheduler_status: state.schedulerStatus});
+        return json(200, {
+          zone: z, can_manage: true, is_manager_session: true,
+          can_manage_workspace_scheduler: true,
+          ...state.settings,
+          scheduler_status: schedulerStatusFor(z)
+        });
       }
       default: return json(404, {error: "unknown API endpoint"});
     }
