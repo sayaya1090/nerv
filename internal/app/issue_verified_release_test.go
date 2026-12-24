@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
@@ -17,9 +18,11 @@ import (
 )
 
 type stubReleaseCloseConnector struct {
-	name   string
-	zone   zone.Zone
-	pushes []port.ExternalStatusPush
+	name          string
+	zone          zone.Zone
+	pushes        []port.ExternalStatusPush
+	failRemaining int
+	failErr       error
 }
 
 func (s *stubReleaseCloseConnector) Name() string     { return s.name }
@@ -34,6 +37,13 @@ func (s *stubReleaseCloseConnector) VerifyAndParseWebhook(map[string]string, []b
 }
 func (s *stubReleaseCloseConnector) PushGovernanceStatus(_ context.Context, push port.ExternalStatusPush) error {
 	s.pushes = append(s.pushes, push)
+	if s.failRemaining > 0 {
+		s.failRemaining--
+		if s.failErr != nil {
+			return s.failErr
+		}
+		return errors.New("HTTP 429 secondary rate limit")
+	}
 	return nil
 }
 func (s *stubReleaseCloseConnector) SupportsIssueClose(ref string) bool {
@@ -166,6 +176,116 @@ func TestCloseExternalIssueOnRelease_PostsCommentAndCloses(t *testing.T) {
 		if !strings.Contains(p.CommentBody, want) || !strings.Contains(note, want) {
 			t.Fatalf("expected release close comment to contain %q, got %q", want, p.CommentBody)
 		}
+	}
+}
+
+func TestCloseExternalIssueOnRelease_RetriesTransientErrorAndSucceeds(t *testing.T) {
+	origDelays := releaseIssueCloseRetryDelays
+	releaseIssueCloseRetryDelays = []time.Duration{time.Millisecond, time.Millisecond}
+	t.Cleanup(func() { releaseIssueCloseRetryDelays = origDelays })
+
+	ctx := context.Background()
+	st, err := jsonl.New(filepath.Join(t.TempDir(), "state"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn := &stubReleaseCloseConnector{
+		name:          "github-nerv",
+		zone:          zone.Secure,
+		failRemaining: 1,
+		failErr:       errors.New("HTTP 429 secondary rate limit"),
+	}
+	svc := NewService(st, nil)
+	svc.connectors = map[string]port.ExternalConnector{conn.Name(): conn}
+
+	rel := delivery.Release{
+		ReleaseID: "REL-2026.12.24-v0.10.74",
+		Version:   "v0.10.74",
+		Zone:      zone.Secure,
+	}
+	iss := delivery.Issue{
+		IssueID:         "ISS-RETRY-1",
+		Title:           "Retry close on 429",
+		Status:          delivery.IssueReleased,
+		Zone:            zone.Secure,
+		ActiveCaseID:    "CASE-NERV-495",
+		ExternalRef:     "github:sayaya1090/nerv#495",
+		SourceConnector: "github-nerv",
+	}
+
+	note, closed := svc.closeExternalIssueOnRelease(ctx, rel, iss)
+	if !closed || note == "" {
+		t.Fatalf("expected retry to succeed on 2nd attempt, got closed=%v note=%q", closed, note)
+	}
+	if len(conn.pushes) != 2 {
+		t.Fatalf("expected 2 push attempts (1 transient 429 + 1 retry success), got %d", len(conn.pushes))
+	}
+}
+
+func TestReconcilePendingReleaseCloses_HealsMissedExternalCloses(t *testing.T) {
+	origPace := releaseIssueClosePaceDelay
+	releaseIssueClosePaceDelay = time.Millisecond
+	t.Cleanup(func() { releaseIssueClosePaceDelay = origPace })
+
+	ctx := context.Background()
+	st, err := jsonl.New(filepath.Join(t.TempDir(), "state"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn := &stubReleaseCloseConnector{name: "github-nerv", zone: zone.Secure}
+	svc := NewService(st, nil)
+	svc.connectors = map[string]port.ExternalConnector{conn.Name(): conn}
+
+	// Seed a released issue whose initial external close failed (ClosedBySeat == "")
+	// alongside an already-closed released issue (ClosedBySeat == "nerv-release").
+	missed := delivery.Issue{
+		IssueID:         "ISS-MISSED-495",
+		Title:           "Missed close issue",
+		Kind:            "bug",
+		Severity:        delivery.SeverityMedium,
+		Status:          delivery.IssueReleased,
+		Zone:            zone.Secure,
+		ActiveCaseID:    "CASE-NERV-495",
+		ExternalRef:     "github:sayaya1090/nerv#495",
+		SourceConnector: "github-nerv",
+	}
+	alreadyClosed := delivery.Issue{
+		IssueID:         "ISS-DONE-573",
+		Title:           "Already closed issue",
+		Kind:            "feature",
+		Severity:        delivery.SeverityMedium,
+		Status:          delivery.IssueReleased,
+		Zone:            zone.Secure,
+		ActiveCaseID:    "CASE-NERV-573",
+		ExternalRef:     "github:sayaya1090/nerv#573",
+		SourceConnector: "github-nerv",
+		ClosedBySeat:    "nerv-release",
+	}
+	if err := svc.UpdateIssue(ctx, missed); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.UpdateIssue(ctx, alreadyClosed); err != nil {
+		t.Fatal(err)
+	}
+
+	reconciled := svc.ReconcilePendingReleaseCloses(ctx, zone.Secure)
+	if reconciled != 1 {
+		t.Fatalf("expected 1 missed released issue reconciled, got %d", reconciled)
+	}
+	if len(conn.pushes) != 1 || conn.pushes[0].TargetRef != missed.ExternalRef || !conn.pushes[0].CloseIssue {
+		t.Fatalf("expected exactly 1 close push for missed issue, got %+v", conn.pushes)
+	}
+	after, err := svc.ListIssues(ctx, zone.Secure)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after[missed.IssueID].ClosedBySeat != "nerv-release" {
+		t.Fatalf("expected ClosedBySeat=nerv-release after reconciliation, got %+v", after[missed.IssueID])
+	}
+
+	// Second call must be idempotent (0 additional pushes).
+	if again := svc.ReconcilePendingReleaseCloses(ctx, zone.Secure); again != 0 {
+		t.Fatalf("expected 0 reconciled on second pass, got %d", again)
 	}
 }
 
