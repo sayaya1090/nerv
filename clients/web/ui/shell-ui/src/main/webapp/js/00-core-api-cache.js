@@ -258,7 +258,12 @@
   const streamStatus = rx ? new rx.BehaviorSubject({state:"offline", zone:""}) : null;
   const prefsSubject = rx ? new rx.BehaviorSubject({lang: lang || "ko", theme: effectiveTheme(), scanline: getScanline()}) : null;
   const sessionSubject = rx ? new rx.BehaviorSubject({zone: "", workspace: "", canManage: false, canOperate: false}) : null;
+  const routeSubject = rx ? new rx.BehaviorSubject({path: appPath(), menuId: "", detail: "", query: location.search || ""}) : null;
   const evidenceInvalidationsSubject = rx ? new rx.Subject() : null;
+  const refreshRequests$ = rx ? new rx.Subject() : null;
+  const refreshCancel$ = rx ? new rx.Subject() : null;
+  const dockLiveRefreshRequests$ = rx ? new rx.Subject() : null;
+  const dockLiveRefreshCancel$ = rx ? new rx.Subject() : null;
   function emitPrefsState() {
     prefsSubject?.next({lang: lang || "ko", theme: effectiveTheme(), scanline: getScanline()});
   }
@@ -268,6 +273,14 @@
       workspace: workspaceID || "",
       canManage: Boolean(manager || workspaceRole === "admin"),
       canOperate: Boolean(manager || workspaceRole === "admin" || workspaceRole === "operator")
+    });
+  }
+  function emitRouteState(path, menuId, detail) {
+    routeSubject?.next({
+      path: String(path || appPath()),
+      menuId: String(menuId || lastMenuId || ""),
+      detail: String(detail || lastDetail || ""),
+      query: location.search || ""
     });
   }
   function emitEvidenceInvalidated(scope) {
@@ -292,6 +305,7 @@
     window.__nerv_stream_status = streamStatus;
     window.__nerv_prefs$ = prefsSubject;
     window.__nerv_session$ = sessionSubject;
+    window.__nerv_route$ = routeSubject;
     window.__nerv_evidence_invalidations$ = evidenceInvalidationsSubject;
     window.__nerv_slice_cases = sliceOf(/^(case|hill|cell|gate|evidence)\.|^stream\.output$/, e => e.case_id || e.stream || e.type);
     window.__nerv_slice_inbox = sliceOf(/^decision\./, e => (e.data && e.data.decision_id) || e.stream + ":" + e.seq);

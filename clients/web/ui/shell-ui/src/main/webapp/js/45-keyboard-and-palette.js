@@ -34,10 +34,16 @@
     if (goSequenceTimer) { clearTimeout(goSequenceTimer); goSequenceTimer = null; }
   }
 
+  const shortcutPeek$ = (typeof rx !== "undefined" && rx) ? new rx.BehaviorSubject(false) : null;
+  if (shortcutPeek$ && typeof window !== "undefined") {
+    window.__nerv_shortcut_peek$ = shortcutPeek$;
+  }
+
   // --- 1. Control Hold-to-Peek Keycap Hint Overlay ---
   function hideShortcutPeekOverlay() {
     if (peekHoldTimer) { clearTimeout(peekHoldTimer); peekHoldTimer = null; }
     peekActive = false;
+    shortcutPeek$?.next(false);
     for (const el of peekHintTargets) {
       el?.classList?.remove("shortcut-hint-target");
     }
@@ -135,6 +141,7 @@
     ov.appendChild(legend);
     ov.hidden = false;
     peekActive = true;
+    shortcutPeek$?.next(true);
   }
 
   // --- 2. Keyboard Shortcuts Cheatsheet Modal (?) ---
@@ -334,11 +341,21 @@
       input.className = "command-palette-input";
       input.autocomplete = "off";
       input.placeholder = t("shell.palette.placeholder", "화면, 워크스페이스, 케이스, 릴리즈, 액션 검색…");
-      input.addEventListener("input", () => {
-        paletteItems = buildCommandPaletteItems(input.value);
-        paletteIndex = 0;
-        renderCommandPaletteList();
-      });
+      if (typeof rx !== "undefined" && rx && rx.fromEvent) {
+        rx.fromEvent(input, "input")
+          .pipe(rx.map(() => input.value), rx.debounceTime(60), rx.distinctUntilChanged())
+          .subscribe(val => {
+            paletteItems = buildCommandPaletteItems(val);
+            paletteIndex = 0;
+            renderCommandPaletteList();
+          });
+      } else {
+        input.addEventListener("input", () => {
+          paletteItems = buildCommandPaletteItems(input.value);
+          paletteIndex = 0;
+          renderCommandPaletteList();
+        });
+      }
       input.addEventListener("keydown", evt => {
         if (evt.key === "ArrowDown") {
           evt.preventDefault();

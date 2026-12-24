@@ -1,4 +1,5 @@
   let confirmProgressTimer = 0;
+  let confirmProgressSub = null;
   let activeConfirmProgress = null;
   function renderConfirmProgressLabel() {
     const lbl = $("confirm-progress-label");
@@ -49,6 +50,10 @@
     }
   }
   function stopConfirmProgress() {
+    if (confirmProgressSub) {
+      confirmProgressSub.unsubscribe();
+      confirmProgressSub = null;
+    }
     if (confirmProgressTimer) {
       clearInterval(confirmProgressTimer);
       confirmProgressTimer = 0;
@@ -97,7 +102,11 @@
       else applyLabel.textContent = t("shell.progress.working", "진행 중…");
     }
     renderConfirmProgressLabel();
-    confirmProgressTimer = setInterval(renderConfirmProgressLabel, 1000);
+    if (rx) {
+      confirmProgressSub = rx.interval(1000).subscribe(() => renderConfirmProgressLabel());
+    } else {
+      confirmProgressTimer = setInterval(renderConfirmProgressLabel, 1000);
+    }
   }
   function closeConfirm() {
     stopConfirmProgress();
@@ -188,7 +197,8 @@
     $("refresh").disabled = false;
     connection?.abort();
     resetLive();
-    clearTimeout(refreshTimer); refreshTimer=undefined;
+    if (typeof cancelQueuedRefresh === "function") cancelQueuedRefresh();
+    else { clearTimeout(refreshTimer); refreshTimer = undefined; }
     clearPage();
     pending = null;
     closeConfirm();
@@ -909,6 +919,7 @@
     if (!zone) return Promise.resolve();
     dockFilledPath = "";
     history.pushState(null,"",buildAppURL(path));
+    emitRouteState(path, menuPath()?.id || "", "");
     return render();
   }
   function syncURL(path, replace = false) {
@@ -927,6 +938,7 @@
       lastDetail = nextDetail;
       if (mountedOutput && mountedOutput.menu === menu.id) mountedOutput.detail = nextDetail;
       if (mountedReleases && menu.id === "releases") mountedReleases.detail = nextDetail;
+      emitRouteState(appPath(), menu.id, nextDetail);
     }
   }
   function register(id, fn) {
@@ -1413,7 +1425,8 @@
   }
   async function refresh(opts = {}) {
     if (!zone) return;
-    clearTimeout(refreshTimer); refreshTimer=undefined;
+    if (typeof cancelQueuedRefresh === "function") cancelQueuedRefresh();
+    else { clearTimeout(refreshTimer); refreshTimer = undefined; }
     if (!opts.livePulse && !opts.silent) dockFilledPath = "";
     if ((opts.livePulse && ((submitting || managerActionQueue.length > 0) || isGuideFormProtected() || (!panels.size && hasActiveFormInteractionInView()))) ||
         (opts.silent && isGuideFormProtected())) {
@@ -1438,8 +1451,36 @@
     } catch (err) { if (current===epoch) fail(err); }
   }
   let dockLiveRefreshTimer = 0;
+  if (rx && dockLiveRefreshRequests$) {
+    dockLiveRefreshRequests$
+      .pipe(rx.switchMap(delayMs => rx.timer(delayMs).pipe(rx.takeUntil(dockLiveRefreshCancel$))))
+      .subscribe(() => { if (zone) refreshDockSeats({incremental: true}); });
+  }
+  if (rx && refreshRequests$) {
+    refreshRequests$
+      .pipe(rx.switchMap(delayMs => rx.timer(delayMs).pipe(rx.takeUntil(refreshCancel$))))
+      .subscribe(() => { if (zone) refresh({silent: true, livePulse: true}); });
+  }
+  function cancelDockLiveRefresh() {
+    dockLiveRefreshCancel$?.next();
+    if (dockLiveRefreshTimer) {
+      clearTimeout(dockLiveRefreshTimer);
+      dockLiveRefreshTimer = 0;
+    }
+  }
+  function cancelQueuedRefresh() {
+    refreshCancel$?.next();
+    if (refreshTimer) {
+      clearTimeout(refreshTimer);
+      refreshTimer = undefined;
+    }
+  }
   function queueDockLiveRefresh(delayMs = 350) {
     if (!zone) return;
+    if (rx && dockLiveRefreshRequests$) {
+      dockLiveRefreshRequests$.next(delayMs);
+      return;
+    }
     if (dockLiveRefreshTimer) return;
     dockLiveRefreshTimer = setTimeout(() => {
       dockLiveRefreshTimer = 0;
@@ -1447,6 +1488,10 @@
     }, delayMs);
   }
   function queueRefresh(delayMs = 200) {
+    if (rx && refreshRequests$) {
+      refreshRequests$.next(delayMs);
+      return;
+    }
     if (!refreshTimer) refreshTimer=setTimeout(() => {refreshTimer=undefined;refresh({silent:true,livePulse:true});},delayMs);
   }
   function streamState(connected) {
@@ -1547,7 +1592,7 @@
     zone=""; menus=[]; $("refresh").disabled=true;
     pending=null; closeConfirm();
     streamState(false);
-    connection?.abort(); resetLive(); clearTimeout(refreshTimer); refreshTimer=undefined;
+    connection?.abort(); resetLive(); cancelQueuedRefresh(); cancelDockLiveRefresh();
     resetAgentDock();
     clearPage(); clearNav();
     $("heading").textContent=t("shell.connecting","연결 중");
