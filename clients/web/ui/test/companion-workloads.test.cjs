@@ -64,6 +64,10 @@ test('CASE-NERV-558 / CASE-NERV-581: Agents.java renders companion x status swim
   assert.ok(consoleCss.includes('.workload-matrix-table'), 'assembled console.css must include swimlane matrix styles');
   assert.match(demoMock, /companion_workloads:\s*companionWorkloadsFor\(z\)/, 'demo-mock.js /api/agents must return companion_workloads');
   assert.match(demoMock, /active_routines:\s*seatRts\.length/, 'demo-mock.js squadMatrixFor must include active_routines');
+
+  const demoSmoke = fs.readFileSync(path.join(uiRoot, 'demo/demo-smoke.cjs'), 'utf8');
+  assert.match(demoSmoke, /#companion-workloads-panel table\.workload-matrix-table/, 'demo-smoke.cjs must explicitly assert companion workloads swimlane matrix on /agents');
+  assert.match(demoSmoke, /\.squad-matrix:not\(#companion-workloads-panel\) table\.matrix-table/, 'demo-smoke.cjs must disambiguate SquadMatrix from #companion-workloads-panel on /agents');
 });
 
 test('CASE-NERV-558: SquadMatrix.java surfaces active/running autonomous routine badges linked to /agents', () => {
