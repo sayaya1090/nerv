@@ -817,6 +817,34 @@
     }, true);
   }
 
+  // CASE-NERV-552: Prevent vertical-dominant wheel/trackpad scrolling inside a scrollable
+  // kanban .lane-body from leaking horizontal deltaX into the parent .lanes scroller.
+  function handleKanbanLaneWheel(evt) {
+    if (!evt || evt.ctrlKey || evt.metaKey || evt.shiftKey) return false;
+    const target = evt.target;
+    const laneBody = target && typeof target.closest === "function" ? target.closest(".lane-body") : null;
+    if (!laneBody) return false;
+    const lanes = typeof laneBody.closest === "function" ? laneBody.closest(".lanes") : null;
+    if (!lanes) return false;
+    const hasHorizontalOverflow = (lanes.scrollWidth || 0) > (lanes.clientWidth || 0) + 1;
+    const hasVerticalOverflow = (laneBody.scrollHeight || 0) > (laneBody.clientHeight || 0) + 1;
+    if (!hasHorizontalOverflow || !hasVerticalOverflow) return false;
+    const rawX = Number(evt.deltaX) || 0;
+    const rawY = Number(evt.deltaY) || 0;
+    const absX = Math.abs(rawX);
+    const absY = Math.abs(rawY);
+    if (absY === 0 || absX === 0 || absX >= absY) return false;
+    const unit = evt.deltaMode === 1 ? 16 : (evt.deltaMode === 2 ? (laneBody.clientHeight || 400) : 1);
+    const dy = rawY * unit;
+    if (typeof evt.preventDefault === "function") evt.preventDefault();
+    const maxTop = Math.max(0, (laneBody.scrollHeight || 0) - (laneBody.clientHeight || 0));
+    laneBody.scrollTop = Math.max(0, Math.min(maxTop, (laneBody.scrollTop || 0) + dy));
+    return true;
+  }
+  if (typeof document !== "undefined" && document.addEventListener) {
+    document.addEventListener("wheel", handleKanbanLaneWheel, {passive: false});
+  }
+
   function go(path, opts = {}) {
     if (!opts.force && hasActiveDirtyForm() && String(path || "") !== appPath() && !pending) {
       pending = {kind: "leave_dirty", targetPath: String(path || "")};
