@@ -342,7 +342,7 @@ public class Agents implements EntryPoint {
         seatCode.appendChild(DomGlobal.document.createTextNode(" " + seatId));
         seatCode.addEventListener("click", evt -> {
             evt.stopPropagation();
-            Host.go("/companions/" + com.google.gwt.http.client.URL.encodePathSegment(seatId));
+            Host.go("/companions/" + com.google.gwt.http.client.URL.encodePathSegment(seatId) + "?tab=activity");
         });
         HTMLElement stBadge = add(top, "small", statusText);
         stBadge.className = "workload-status-badge";

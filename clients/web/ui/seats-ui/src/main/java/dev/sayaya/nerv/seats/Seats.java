@@ -42,6 +42,7 @@ public class Seats implements EntryPoint {
     String activeAskSeat = "";
     String activeAskSession = "default";
     String lastInitializedSeat = "";
+    final Map<String, String> activeHubTabBySeat = new HashMap<>();
     final Map<String, List<JSONObject>> loadedResumeTurns = new HashMap<>();
     final Set<String> fetchedResumeKeys = new LinkedHashSet<>();
     final Map<String, String> pendingQuestions = new HashMap<>();
@@ -110,6 +111,11 @@ public class Seats implements EntryPoint {
             final String seatId = str(seatRow, "seat_id");
             final String seatZone = str(seatRow, "zone");
             final boolean openEditorOnRoute = editRouteOpen;
+            String urlTab = SeatHubTabs.readTabFromUrl();
+            String currentHubTab = SeatHubTabs.normalizeTab(
+                    !urlTab.isEmpty() ? urlTab : activeHubTabBySeat.getOrDefault(seatId, "config"),
+                    openEditorOnRoute);
+            activeHubTabBySeat.put(seatId, currentHubTab);
             String seatRuntimeState = resolveSeatRuntimeState(payload, seatId, "");
             panel("crumb/" + seatId, () -> {
                 HTMLElement crumb = add(root(), "nav", "");
@@ -123,12 +129,33 @@ public class Seats implements EntryPoint {
                 add(crumb, "strong", seatId).className = "crumb-current";
                 appendAgentStatusBadge(crumb, payload, seatId, "");
             }, seatId, seatRuntimeState);
-            panel("seat-detail/" + seatId, () -> renderSeatCard(payload, seatRow, dossiers, seatId, seatZone, canManageSeats, canOperateSeats, true, openEditorOnRoute),
-                    scopeKey, seatRow, obj(dossiers, seatId), payload.get("native_routes"), payload.get("runtime_providers"), seatRuntimeState, str(obj(obj(payload,"seat_runtime_states"),seatId),"workdir"), openEditorOnRoute);
-            panel("seat-routines/" + seatId, () -> renderSeatRoutinesPanel(payload, seatId, canManageSeats),
-                    scopeKey, seatId, payload.get("routines"), canManageSeats);
+            panel("seat-hub-tabs/" + seatId, () -> SeatHubTabs.renderHubTabBar(
+                    root(), seatId, currentHubTab, openEditorOnRoute,
+                    () -> render(source, detail),
+                    picked -> activeHubTabBySeat.put(seatId, picked)),
+                    seatId, currentHubTab, openEditorOnRoute);
+            if ("activity".equals(currentHubTab)) {
+                panel("seat-hub-activity/" + seatId, () -> SeatHubTabs.renderActivityTab(root(), payload, seatId),
+                        scopeKey, seatId, seatRuntimeState, payload.get("active_runs"), str(obj(obj(payload, "seat_runtime_states"), seatId), "workdir"));
+            } else if ("memory".equals(currentHubTab)) {
+                panel("seat-hub-memory/" + seatId, () -> SeatHubTabs.renderMemoryTab(root(), payload, seatId, seatZone, canOperateSeats),
+                        scopeKey, seatId, obj(dossiers, seatId), canOperateSeats);
+            } else if ("routines".equals(currentHubTab)) {
+                panel("seat-routines/" + seatId, () -> renderSeatRoutinesPanel(payload, seatId, canManageSeats),
+                        scopeKey, seatId, payload.get("routines"), canManageSeats);
+            } else if ("cost".equals(currentHubTab)) {
+                panel("seat-hub-cost/" + seatId, () -> SeatHubTabs.renderCostTab(root(), payload, seatId),
+                        scopeKey, seatId, obj(dossiers, seatId));
+            } else {
+                panel("seat-detail/" + seatId, () -> renderSeatCard(payload, seatRow, dossiers, seatId, seatZone, canManageSeats, canOperateSeats, true, openEditorOnRoute),
+                        scopeKey, seatRow, obj(dossiers, seatId), payload.get("native_routes"), payload.get("runtime_providers"), seatRuntimeState, str(obj(obj(payload,"seat_runtime_states"),seatId),"workdir"), openEditorOnRoute);
+                panel("seat-routines/" + seatId, () -> renderSeatRoutinesPanel(payload, seatId, canManageSeats),
+                        scopeKey, seatId, payload.get("routines"), canManageSeats);
+            }
             return;
         }
+        panel("team-hub-live-strip", () -> SeatHubTabs.renderLiveTeamStrip(root(), payload),
+                scopeKey, payload.get("seats"), payload.get("active_runs"), payload.get("routines"), payload.get("seat_runtime_states"), dossiers);
         if (canManageNode) {
             panel("judge", () -> judgeModelsPanel.renderJudgePanel(payload), fields(payload, "judges", "native_routes", "runtime_providers", "deployment_tier"));
         }
