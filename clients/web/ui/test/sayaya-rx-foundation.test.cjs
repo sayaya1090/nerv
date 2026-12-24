@@ -243,3 +243,38 @@ test('CASE-NERV-614: async Host lookups use RxHost+switchMap, resize/layout debo
   sub.unsubscribe();
   assert.deepEqual(received, ['fresh-second'], 'switchMap must drop out-of-order stale responses');
 });
+
+test('CASE-NERV-615: screens subscribe to Live.* WS slices/prefs/session and ui-components use Rx event streams', () => {
+  const casesSrc = readText('cases-ui/src/main/java/dev/sayaya/nerv/cases/Cases.java');
+  assert.match(casesSrc, /Live\.casesSlice\(\)/);
+  assert.match(casesSrc, /casesSlice\$\.skip\(1\)\.subscribe\(/);
+
+  const agentsSrc = readText('agents-ui/src/main/java/dev/sayaya/nerv/agents/Agents.java');
+  assert.match(agentsSrc, /Live\.agentsSlice\(\)/);
+  assert.match(agentsSrc, /agentsSlice\$\.skip\(1\)\.subscribe\(/);
+
+  const releasesSrc = readText('releases-ui/src/main/java/dev/sayaya/nerv/releases/Releases.java');
+  assert.match(releasesSrc, /Live\.releasesSlice\(\)/);
+  assert.match(releasesSrc, /releasesSlice\$\.skip\(1\)\.subscribe\(/);
+
+  const inboxSrc = readText('inbox-ui/src/main/java/dev/sayaya/nerv/inbox/Inbox.java');
+  assert.match(inboxSrc, /Live\.inboxSlice\(\)/);
+  assert.match(inboxSrc, /inboxSlice\$\.skip\(1\)\.subscribe\(/);
+
+  const settingsSrc = readText('settings-ui/src/main/java/dev/sayaya/nerv/settings/Settings.java');
+  assert.match(settingsSrc, /Live\.prefs\(\)/);
+  assert.match(settingsSrc, /Live\.session\(\)/);
+
+  const suggestSrc = readText('ui-components/src/main/java/dev/sayaya/nerv/components/SessionSuggestBox.java');
+  assert.match(suggestSrc, /BehaviorSubject<Boolean> open\$/);
+  assert.match(suggestSrc, /Observable\.fromEvent\(DomGlobal\.document, "mousedown"\)/);
+  assert.ok(!suggestSrc.includes('outsideDocListener'), 'SessionSuggestBox must not keep manual outsideDocListener');
+
+  const carouselSrc = readText('ui-components/src/main/java/dev/sayaya/nerv/components/Carousel.java');
+  assert.match(carouselSrc, /Observable\.fromEvent\(track, "scroll"\)\.auditTime\(50\)/);
+  assert.match(carouselSrc, /Observable\.fromEvent\(DomGlobal\.window, "resize"\)\.debounceTime\(60\)/);
+
+  const flowGraphSrc = readText('ui-components/src/main/java/dev/sayaya/nerv/components/FlowGraph.java');
+  assert.match(flowGraphSrc, /Observable\.fromEvent\(DomGlobal\.window, "resize"\)\s*\.debounceTime\(60\)/);
+  assert.ok(!flowGraphSrc.includes('resizeHolder'), 'FlowGraph must not keep manual resizeHolder');
+});

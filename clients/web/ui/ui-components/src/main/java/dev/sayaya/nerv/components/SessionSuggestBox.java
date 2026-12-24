@@ -312,19 +312,16 @@ public final class SessionSuggestBox {
         highlightedIdx = 0;
         setFieldValue(searchField, "");
         searchField.setAttribute("placeholder", formatPlaceholderWhileOpen());
-        searchField.setAttribute("aria-expanded", "true");
-        menu.removeAttribute("hidden");
+        open$.next(true);
         renderMenuOptions();
     }
 
     private void closeMenu() {
-        menuOpen = false;
+        open$.next(false);
         currentQuery = "";
         remoteMatches = null;
         highlightedIdx = -1;
         query$.next("");
-        menu.setAttribute("hidden", "");
-        searchField.setAttribute("aria-expanded", "false");
         searchField.setAttribute("placeholder", Labels.t("session.s001", "세션 ID 또는 대화 내용 검색..."));
         syncClosedFieldDisplay();
     }
