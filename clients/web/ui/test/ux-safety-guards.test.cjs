@@ -232,3 +232,23 @@ test('CASE-NERV-534: .is-busy spinner uses circular track ring with fixed aspect
   assert.match(baseCss, /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[^}]*\.is-busy::after[^}]*animation:\s*none;/s, 'reduced-motion guard must be preserved');
   assert.ok(consoleCss.includes('nerv-btn-spin-centered'), 'assembled console.css must include nerv-btn-spin-centered');
 });
+
+test('CASE-306: postManagerAction and apiRequest re-baseline dirty form state after post-mutation refresh', () => {
+  const navJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/05-core-routing-nav.js'), 'utf8');
+  const wsJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/10-workspace-and-releases.js'), 'utf8');
+  assert.match(
+    navJs,
+    /await refresh\(opts\.loudRefresh \? \{\} : \{silent: true\}\);\s*if \(current === epoch\) clearFormDirty\(\);/,
+    'postManagerAction must re-baseline dirty state after await refresh() completes',
+  );
+  assert.match(
+    navJs,
+    /refresh\(opts\.loudRefresh \? \{\} : \{silent: true\}\)\s*\.then\(\(\) => \{ if \(current === epoch\) clearFormDirty\(\); \}\)/,
+    'nonBlockingRefresh must re-baseline dirty state after refresh resolves',
+  );
+  assert.match(
+    wsJs,
+    /if \(opts\.refresh !== false\) await refresh\(\);\s*if \(typeof clearFormDirty === "function"\) clearFormDirty\(\);/,
+    'apiRequest must re-baseline dirty state after await refresh() completes',
+  );
+});
