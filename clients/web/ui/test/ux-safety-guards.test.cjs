@@ -286,14 +286,97 @@ test('CASE-306: postManagerAction and apiRequest re-baseline dirty form state af
   dispatch('input', { target: bundleId, isTrusted: true });
   assert.equal(api.hasActiveDirtyForm(), true, 'dirty while typing into #bundle-case-id');
 
-  // Pre-refresh clear snapshots "CASE-BUNDLE-58"; GWT refresh then resets the reused control to "".
+  // Pre-refresh clear snapshots "CASE-BUNDLE-58" and clears user-touched tracking;
+  // programmatic GWT refresh resetting the reused control to "" must not falsely re-dirty.
   api.resetFormDirtyBaseline();
   bundleId.value = '';
-  assert.equal(api.hasActiveDirtyForm(), true, 'without post-refresh re-baseline, GWT reset would falsely re-dirty');
+  assert.equal(api.hasActiveDirtyForm(), false, 'programmatic GWT reset after save must not falsely re-dirty');
 
   // Post-refresh clearFormDirty() re-snapshots "" so navigation (e.g. openCaseSteer) is not blocked.
   api.resetFormDirtyBaseline();
   assert.equal(api.hasActiveDirtyForm(), false, 'clean after post-refresh re-baseline');
+});
+
+test('CASE-308: async md-outlined-select upgrade after render/refresh does not falsely trigger dirty form guard, while real user edits still do', () => {
+  const navJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/05-core-routing-nav.js'), 'utf8');
+  const startIdx = navJs.indexOf('let dirtyBaselineMap = new WeakMap();');
+  const endIdx = navJs.indexOf('if (typeof window !== "undefined" && window.addEventListener)');
+  assert.ok(startIdx > 0 && endIdx > startIdx, 'must locate dirty guard block');
+
+  const listeners = new Map();
+  const fakeDoc = {
+    body: { classList: { toggle() {} } },
+    getElementById() { return null; },
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, []);
+      listeners.get(type).push(fn);
+    }
+  };
+  const dispatch = (type, evt) => {
+    for (const fn of (listeners.get(type) || [])) fn(evt);
+  };
+  const api = new Function(
+    'document',
+    navJs.slice(startIdx, endIdx) + '\nreturn { readControlValue, captureControlBaseline, hasActiveDirtyForm, resetFormDirtyBaseline };'
+  )(fakeDoc);
+
+  // Simulate freshly-mounted <md-outlined-select id="assign-target-case"> before Lit upgrade:
+  // .value is still "" synchronously, while its <md-select-option value="CASE-11" selected> child exists.
+  let selectedOptionValue = 'CASE-11';
+  const assignSelect = {
+    nodeType: 1,
+    isConnected: true,
+    id: 'assign-target-case',
+    tagName: 'MD-OUTLINED-SELECT',
+    value: '',
+    hasAttribute() { return false; },
+    getAttribute() { return null; },
+    querySelector(sel) {
+      if (sel === 'md-select-option[selected]' && selectedOptionValue !== null) {
+        return { value: selectedOptionValue, getAttribute(k) { return k === 'value' ? selectedOptionValue : null; } };
+      }
+      return null;
+    },
+    matches(sel) { return sel.includes('md-outlined-select'); },
+    closest(sel) { return ['#nerv-view', '.form-panel'].some(a => sel.includes(a)) ? { open: true } : null; }
+  };
+
+  assert.equal(api.readControlValue(assignSelect), 'CASE-11', 'readControlValue must fall back to md-select-option[selected] before Lit upgrade');
+  api.captureControlBaseline(assignSelect, false);
+
+  // Lit finishes upgrading asynchronously and sets .value = "CASE-11"
+  assignSelect.value = 'CASE-11';
+  assert.equal(api.hasActiveDirtyForm(), false, 'async Lit upgrade of untouched md-outlined-select must not mark form dirty');
+
+  // Even if another select upgrades to a non-empty value without a selected attribute, untouched controls stay clean
+  const lateSelect = {
+    nodeType: 1,
+    isConnected: true,
+    id: 'bundle-case-seat',
+    tagName: 'MD-OUTLINED-SELECT',
+    value: '',
+    hasAttribute() { return false; },
+    getAttribute() { return null; },
+    querySelector() { return null; },
+    matches(sel) { return sel.includes('md-outlined-select'); },
+    closest(sel) { return ['#nerv-view', '.form-panel'].some(a => sel.includes(a)) ? { open: true } : null; }
+  };
+  api.captureControlBaseline(lateSelect, false);
+  lateSelect.value = 'orders-api';
+  assert.equal(api.hasActiveDirtyForm(), false, 'untouched control updated programmatically must not mark form dirty');
+
+  // Real user interaction on md-outlined-select: trusted pointerdown + synthetic change (isTrusted: false)
+  dispatch('pointerdown', { target: assignSelect, isTrusted: true });
+  assignSelect.value = 'CASE-BUNDLE-58';
+  selectedOptionValue = 'CASE-BUNDLE-58';
+  dispatch('change', { target: assignSelect, isTrusted: false });
+  assert.equal(api.hasActiveDirtyForm(), true, 'user selection on md-outlined-select must mark form dirty');
+
+  // Reverting back to original value clears dirty state
+  assignSelect.value = 'CASE-11';
+  selectedOptionValue = 'CASE-11';
+  dispatch('change', { target: assignSelect, isTrusted: false });
+  assert.equal(api.hasActiveDirtyForm(), false, 'reverting md-outlined-select to original value must clear dirty state');
 });
 
 test('CASE-NERV-552: kanban .lane-body isolates vertical wheel scrolling from parent .lanes horizontal scroller', () => {
