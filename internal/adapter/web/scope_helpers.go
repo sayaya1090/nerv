@@ -245,6 +245,8 @@ type companionWorkloadSummary struct {
 	ActiveMinutes7d     int                     `json:"active_minutes_7d"`
 	ActiveRoutinesCount int                     `json:"active_routines_count"`
 	RunningCount        int                     `json:"running_count"`
+	RecentTotal         int                     `json:"recent_total,omitempty"`
+	UpcomingTotal       int                     `json:"upcoming_total,omitempty"`
 	CurrentWork         []companionWorkloadItem `json:"current_work,omitempty"`
 	RecentWork          []companionWorkloadItem `json:"recent_work,omitempty"`
 	UpcomingWork        []companionWorkloadItem `json:"upcoming_work,omitempty"`
@@ -285,7 +287,7 @@ func (s *Server) buildCompanionWorkloads(
 	type seatAcc struct {
 		summary          companionWorkloadSummary
 		seenCurrent      map[string]bool
-		seenRecentCase   map[string]bool
+		recentCaseByID   map[string]companionWorkloadItem
 		seenCase24h      map[string]bool
 		seenCase7d       map[string]bool
 		durationMs24h    int64
@@ -311,7 +313,7 @@ func (s *Server) buildCompanionWorkloads(
 		acc := &seatAcc{
 			summary:        sum,
 			seenCurrent:    make(map[string]bool),
-			seenRecentCase: make(map[string]bool),
+			recentCaseByID: make(map[string]companionWorkloadItem),
 			seenCase24h:    make(map[string]bool),
 			seenCase7d:     make(map[string]bool),
 		}
@@ -420,8 +422,7 @@ func (s *Server) buildCompanionWorkloads(
 					acc.durationMs24h += out.DurationMS
 				}
 			}
-			if !acc.seenRecentCase[c.ID] {
-				acc.seenRecentCase[c.ID] = true
+			if !runningCasesBySeat[sid][c.ID] {
 				st := "ok"
 				if out.Status == "failed" || out.Status == "interrupted" {
 					st = "error"
@@ -433,14 +434,17 @@ func (s *Server) buildCompanionWorkloads(
 				if title == "" {
 					title = c.ID
 				}
-				acc.recentCandidates = append(acc.recentCandidates, companionWorkloadItem{
+				cand := companionWorkloadItem{
 					Kind:       "case",
 					ID:         c.ID,
 					Title:      title,
 					Status:     st,
 					At:         out.CreatedAt,
 					DurationMS: out.DurationMS,
-				})
+				}
+				if prev, exists := acc.recentCaseByID[c.ID]; !exists || strings.Compare(cand.At, prev.At) >= 0 {
+					acc.recentCaseByID[c.ID] = cand
+				}
 			}
 		}
 
@@ -462,6 +466,19 @@ func (s *Server) buildCompanionWorkloads(
 				Title:  c.Goal,
 				Status: string(c.State),
 			})
+		} else if !c.Aborted && (c.State == caseflow.Verified || c.State == caseflow.Closed) && !runningCasesBySeat[sid][c.ID] {
+			if _, exists := acc.recentCaseByID[c.ID]; !exists {
+				title := strings.TrimSpace(c.Goal)
+				if title == "" {
+					title = c.ID
+				}
+				acc.recentCaseByID[c.ID] = companionWorkloadItem{
+					Kind:   "case",
+					ID:     c.ID,
+					Title:  title,
+					Status: "ok",
+				}
+			}
 		}
 		if c.Appetite.SpentMinutes > 0 && acc.durationMs7d == 0 && len(outputs) == 0 {
 			acc.seenCase7d[c.ID] = true
@@ -507,7 +524,7 @@ func (s *Server) buildCompanionWorkloads(
 				Schedule: rt.Schedule,
 			})
 		}
-		if ts := parseTS(rt.LastRunAt); !ts.IsZero() && rt.LastStatus != "running" {
+		if ts := parseTS(rt.LastRunAt); !ts.IsZero() && rt.LastStatus != "running" && !acc.seenCurrent["routine:"+rt.ID] {
 			if !ts.Before(cutoff7d) {
 				acc.summary.RoutinesCount7d++
 			}
@@ -538,11 +555,19 @@ func (s *Server) buildCompanionWorkloads(
 		sum.ActiveMinutes7d = int((acc.durationMs7d + 30_000) / 60_000)
 		sum.RunningCount = len(sum.CurrentWork)
 
+		for _, item := range acc.recentCaseByID {
+			acc.recentCandidates = append(acc.recentCandidates, item)
+		}
 		slices.SortFunc(acc.recentCandidates, func(a, b companionWorkloadItem) int {
-			return strings.Compare(b.At, a.At)
+			if cmp := strings.Compare(b.At, a.At); cmp != 0 {
+				return cmp
+			}
+			return strings.Compare(a.ID, b.ID)
 		})
-		if len(acc.recentCandidates) > 3 {
-			acc.recentCandidates = acc.recentCandidates[:3]
+		sum.RecentTotal = len(acc.recentCandidates)
+		const maxWorkloadListItems = 20
+		if len(acc.recentCandidates) > maxWorkloadListItems {
+			acc.recentCandidates = acc.recentCandidates[:maxWorkloadListItems]
 		}
 		sum.RecentWork = acc.recentCandidates
 
@@ -561,8 +586,9 @@ func (s *Server) buildCompanionWorkloads(
 		upcoming := make([]companionWorkloadItem, 0, len(acc.upcomingCases)+len(acc.upcomingRoutines))
 		upcoming = append(upcoming, acc.upcomingCases...)
 		upcoming = append(upcoming, acc.upcomingRoutines...)
-		if len(upcoming) > 4 {
-			upcoming = upcoming[:4]
+		sum.UpcomingTotal = len(upcoming)
+		if len(upcoming) > maxWorkloadListItems {
+			upcoming = upcoming[:maxWorkloadListItems]
 		}
 		sum.UpcomingWork = upcoming
 

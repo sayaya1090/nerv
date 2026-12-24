@@ -108,3 +108,15 @@ test('CASE-NERV-603: card deck deal/restack and empty<->card fade transitions wi
   assert.ok(consoleCss.includes('workloadDeckDealIn'), 'assembled console.css must include workloadDeckDealIn');
   assert.ok(consoleCss.includes('workloadCardFadeIn'), 'assembled console.css must include workloadCardFadeIn');
 });
+
+test('CASE-NERV-605: Agents.java uses payload companion_workloads cache key + server totals and WS filter covers scheduler/routine events', () => {
+  const agentsJava = fs.readFileSync(path.join(uiRoot, 'agents-ui/src/main/java/dev/sayaya/nerv/agents/Agents.java'), 'utf8');
+  const apiCacheJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/00-core-api-cache.js'), 'utf8');
+  const consoleJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/console.js'), 'utf8');
+
+  assert.match(agentsJava, /payload\.get\("companion_workloads"\),\s*workloadRange/, 'Agents.java must pass raw payload.get("companion_workloads") to panel() for accurate live diffing');
+  assert.match(agentsJava, /num\(wl,\s*"upcoming_total"\)/, 'Agents.java must read upcoming_total for deck and header counts');
+  assert.match(agentsJava, /num\(wl,\s*"recent_total"\)/, 'Agents.java must read recent_total for deck and header counts');
+  assert.match(apiCacheJs, /agents:\s*\/\^\(delegate\|seat\|cell\|gate\|hill\|case\|scheduler\|routine\|issue\|release\)\\\.\|\^stream\\\.output\$\//, 'relevantTo.agents must include scheduler/routine/issue/release events');
+  assert.match(consoleJs, /agents:\s*\/\^\(delegate\|seat\|cell\|gate\|hill\|case\|scheduler\|routine\|issue\|release\)\\\.\|\^stream\\\.output\$\//, 'assembled console.js must include updated relevantTo.agents');
+});
