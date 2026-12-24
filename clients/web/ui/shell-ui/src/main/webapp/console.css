@@ -5841,6 +5841,75 @@ md-chip-set:not(:last-child),
 .inbox-dossier-chip {
   font-weight: 600;
 }
+
+/* 1-line Cluster & A2A Remote Handoff Mini Topology Bar (.cluster-topology-bar) */
+.cluster-topology-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.45rem;
+  margin: 0.35rem 0 0.75rem;
+  padding: 0.45rem 0.7rem;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant, #79747e) 60%, transparent);
+  background: color-mix(in srgb, var(--md-sys-color-surface-container-low, #1d1b20) 80%, transparent);
+  font-size: 0.78rem;
+}
+.cluster-topo-link {
+  color: var(--md-sys-color-on-surface-variant, #cac4d0);
+  opacity: 0.7;
+  font-weight: 600;
+  user-select: none;
+}
+.cluster-topo-node,
+.cluster-topo-handoff {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.22rem 0.6rem;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant, #79747e) 65%, transparent);
+  background: color-mix(in srgb, var(--md-sys-color-surface-container, #211f26) 88%, transparent);
+  color: var(--md-sys-color-on-surface, #e6e0e9);
+  font-family: inherit;
+  font-size: 0.76rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.cluster-topo-node.is-local {
+  border-color: color-mix(in srgb, var(--md-sys-color-primary, #d0bcff) 55%, transparent);
+  background: color-mix(in srgb, var(--md-sys-color-primary, #d0bcff) 12%, transparent);
+}
+.cluster-topo-node.is-peer,
+.cluster-topo-handoff {
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+.cluster-topo-node.is-peer:hover,
+.cluster-topo-node.is-peer:focus-visible,
+.cluster-topo-handoff:hover,
+.cluster-topo-handoff:focus-visible {
+  border-color: color-mix(in srgb, var(--md-sys-color-primary, #d0bcff) 75%, transparent);
+  background: color-mix(in srgb, var(--md-sys-color-primary, #d0bcff) 16%, transparent);
+  outline: none;
+}
+.cluster-topo-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--md-sys-color-on-surface-variant, #9ca3af);
+}
+.cluster-topo-node.is-online .cluster-topo-dot {
+  background: var(--nerv-tone-done, #34d399);
+}
+.cluster-topo-node.is-offline .cluster-topo-dot {
+  background: var(--nerv-tone-error, #f87171);
+}
+.cluster-topo-handoff {
+  margin-left: auto;
+  border-color: color-mix(in srgb, var(--nerv-tone-warn, #f59e0b) 55%, transparent);
+  background: color-mix(in srgb, var(--nerv-tone-warn, #f59e0b) 14%, transparent);
+}
 /* Settings, Doctor, Cost Telemetry, Scheduler, & Inline Form Panels */
 #nerv-view[data-screen="settings"],
 #nerv-view[data-screen="cost"] {

@@ -98,6 +98,11 @@ public class Agents implements EntryPoint {
         lastDetail = detail;
         syncRoutineDeepLink();
         JSONObject payload = parse(source);
+        JSONObject topo = obj(payload, "cluster_topology");
+        if (topo != null) {
+            panel("clusterTopology", () -> dev.sayaya.nerv.components.ClusterTopologyBar.render(
+                    root(), topo, pid -> Host.go("/settings"), () -> Host.go("/inbox")), topo);
+        }
         HTMLElement workloads = renderCompanionWorkloadsPanel(payload);
         JSONObject matrix = obj(payload, "squad_matrix");
         HTMLElement squads = panel("squads", () -> SquadMatrix.render(root(), matrix), matrix);

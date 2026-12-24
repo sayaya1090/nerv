@@ -177,5 +177,12 @@
   "agent.state.stopped_tip": "상주 프로세스 미기동 (요청 시 자동 시작)",
   "md.toolCalls": "도구 호출 ",
   "md.toolCallsUnit": "건",
-  "lineage.ariaLabel": "도메인 관계 경로"
+  "lineage.ariaLabel": "도메인 관계 경로",
+  "topology.ariaLabel": "클러스터 노드 토폴로지",
+  "topology.localNode": "로컬 노드",
+  "topology.publishedSeats": "공개 컴패니언",
+  "topology.online": "온라인",
+  "topology.offline": "오프라인",
+  "topology.remoteSeats": "컴패니언",
+  "topology.pendingHandoffs": "원격 핸드오프"
 }
