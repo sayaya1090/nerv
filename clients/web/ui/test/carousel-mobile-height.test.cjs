@@ -12,11 +12,14 @@ test('Carousel.java syncs mobile track height to active slide and resets on stac
     'setAttribute("data-carousel-active", active ? "true" : "false")',
     'track.style.removeProperty("height")',
     'activeSlide.offsetHeight',
-    'track.style.setProperty("height"',
-    'DomGlobal.window.addEventListener("resize"'
+    'track.style.setProperty("height"'
   ]) {
     assert.ok(src.includes(token), `Carousel.java must include ${token}`);
   }
+  assert.ok(
+    src.includes('Observable.fromEvent(DomGlobal.window, "resize")') || src.includes('DomGlobal.window.addEventListener("resize"'),
+    'Carousel.java must listen to window resize'
+  );
   assert.ok(
     src.includes('Host.onPageCleanup') || src.includes('SubscriptionBag.forCurrentPage()'),
     'Carousel.java must clean up resize listener via Host.onPageCleanup or SubscriptionBag.forCurrentPage()'

@@ -6,6 +6,7 @@ import dev.sayaya.nerv.components.Live;
 import dev.sayaya.nerv.components.SessionSuggestBox;
 import dev.sayaya.nerv.components.SubscriptionBag;
 import dev.sayaya.rx.Observable;
+import jsinterop.base.JsPropertyMap;
 
 import com.google.gwt.core.client.EntryPoint;
 import com.google.gwt.http.client.URL;
@@ -96,6 +97,13 @@ public class Inbox implements EntryPoint {
 
     private void render(String source, String detail) {
         SubscriptionBag pageBag = SubscriptionBag.forCurrentPage();
+        Observable<JsPropertyMap<Object>> inboxSlice$ = Live.inboxSlice();
+        if (inboxSlice$ != null) {
+            pageBag.add(inboxSlice$.skip(1).subscribe(slice -> {
+                String key = Live.text(slice, "key");
+                if (!key.isEmpty()) Live.mark("data-decision-id", key, "updated");
+            }));
+        }
         JSONObject payload = parse(source);
         Set<String> activeKeys = new HashSet<>();
 

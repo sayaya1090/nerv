@@ -5,7 +5,9 @@ import dev.sayaya.nerv.components.Labels;
 import dev.sayaya.nerv.components.Live;
 import dev.sayaya.nerv.components.RxHost;
 import dev.sayaya.nerv.components.SubscriptionBag;
+import dev.sayaya.rx.Observable;
 import dev.sayaya.rx.subject.BehaviorSubject;
+import jsinterop.base.JsPropertyMap;
 
 import com.google.gwt.core.client.EntryPoint;
 import com.google.gwt.http.client.URL;
@@ -267,6 +269,13 @@ public class Releases implements EntryPoint {
     }
 
     void render(String source, String detail) {
+        Observable<JsPropertyMap<Object>> releasesSlice$ = Live.releasesSlice();
+        if (releasesSlice$ != null) {
+            SubscriptionBag.forCurrentPage().add(releasesSlice$.skip(1).subscribe(slice -> {
+                String key = Live.text(slice, "key");
+                if (!key.isEmpty()) Live.mark("data-release-id", key, "updated");
+            }));
+        }
         lastSource = source;
         lastDetail = detail == null ? "" : detail;
         JSONObject payload = parse(source);

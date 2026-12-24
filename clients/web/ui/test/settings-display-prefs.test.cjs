@@ -17,8 +17,8 @@ test('Settings.java and shell-ui sync #theme icon after panel mounts into live D
   const settings = fs.readFileSync(path.join(uiRoot, 'settings-ui/src/main/java/dev/sayaya/nerv/settings/Settings.java'), 'utf8');
   assert.match(
     settings,
-    /panel\("settings-display",[^\n]+\);\s*Host\.syncPreferenceControls\(\);/,
-    'Settings.java must call Host.syncPreferenceControls() after settings-display panel mounts into the live DOM'
+    /panel\("settings-display",[^\n]+\);\s*(Host\.syncPreferenceControls|bindLivePreferencesAndSession)\(\);/,
+    'Settings.java must sync preference controls (via Live.prefs() or Host.syncPreferenceControls()) after settings-display panel mounts into the live DOM'
   );
   const bootJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/50-agent-dock-ui-and-boot.js'), 'utf8');
   assert.match(

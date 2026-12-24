@@ -8,9 +8,11 @@ import com.google.gwt.json.client.JSONParser;
 import com.google.gwt.json.client.JSONString;
 import com.google.gwt.json.client.JSONValue;
 import dev.sayaya.nerv.bridge.Host;
+import dev.sayaya.nerv.components.Live;
 import dev.sayaya.nerv.components.SubscriptionBag;
 import dev.sayaya.rx.Observable;
 import dev.sayaya.rx.subject.BehaviorSubject;
+import jsinterop.base.JsPropertyMap;
 import dev.sayaya.nerv.components.Icons;
 import dev.sayaya.nerv.components.Labels;
 import elemental2.dom.DomGlobal;
@@ -74,7 +76,7 @@ public class Settings implements EntryPoint {
                         fields(payload, "scheduler_status", "can_manage_workspace_scheduler", "workspace_role", "node_admin"));
             }
             panel("settings-display", () -> renderDisplayPreferencesPanel(zoneStr, tierStr), zoneStr, tierStr);
-            Host.syncPreferenceControls();
+            bindLivePreferencesAndSession();
             return;
         }
         if (!canManage) {
@@ -90,7 +92,7 @@ public class Settings implements EntryPoint {
                 }
             }, zoneStr, tierStr, isManagerSession);
             panel("settings-display", () -> renderDisplayPreferencesPanel(zoneStr, tierStr), zoneStr, tierStr);
-            Host.syncPreferenceControls();
+            bindLivePreferencesAndSession();
             return;
         }
 
@@ -108,8 +110,27 @@ public class Settings implements EntryPoint {
         panel("settings-cluster-upgrade", peersPanel::renderClusterUpgradePanel, "cluster-upgrade", canManage);
         panel("settings-access", authPanel::renderAccessAndIdentityPanel, "access", canManage);
         panel("settings-display", () -> renderDisplayPreferencesPanel(zoneStr, tierStr), zoneStr, tierStr);
-        Host.syncPreferenceControls();
+        bindLivePreferencesAndSession();
         applySettingsTabVisibility(activeTab);
+    }
+
+    private void bindLivePreferencesAndSession() {
+        SubscriptionBag pageBag = SubscriptionBag.forCurrentPage();
+        Observable<JsPropertyMap<Object>> prefs$ = Live.prefs();
+        if (prefs$ != null) {
+            pageBag.add(prefs$.subscribe(p -> Host.syncPreferenceControls()));
+        } else {
+            Host.syncPreferenceControls();
+        }
+        Observable<JsPropertyMap<Object>> session$ = Live.session();
+        if (session$ != null) {
+            pageBag.add(session$.skip(1).subscribe(s -> {
+                String z = Live.text(s, "zone");
+                if (!z.isEmpty() && root() != null) {
+                    root().setAttribute("data-session-zone", z);
+                }
+            }));
+        }
     }
 
     private void renderCategoryTabs() {

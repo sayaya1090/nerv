@@ -2,9 +2,12 @@ package dev.sayaya.nerv.agents;
 
 import dev.sayaya.nerv.components.Icons;
 import dev.sayaya.nerv.components.Labels;
+import dev.sayaya.nerv.components.Live;
 import dev.sayaya.nerv.components.RxBindings;
 import dev.sayaya.nerv.components.SubscriptionBag;
+import dev.sayaya.rx.Observable;
 import dev.sayaya.rx.subject.BehaviorSubject;
+import jsinterop.base.JsPropertyMap;
 
 import com.google.gwt.core.client.EntryPoint;
 import com.google.gwt.json.client.JSONArray;
@@ -80,6 +83,16 @@ public class Agents implements EntryPoint {
     }
 
     private void render(String source, String detail) {
+        Observable<JsPropertyMap<Object>> agentsSlice$ = Live.agentsSlice();
+        if (agentsSlice$ != null) {
+            SubscriptionBag.forCurrentPage().add(agentsSlice$.skip(1).subscribe(slice -> {
+                String key = Live.text(slice, "key");
+                if (!key.isEmpty()) {
+                    Live.mark("data-seat-workload", key, "updated");
+                    Live.mark("data-agent-delegate", key, "updated");
+                }
+            }));
+        }
         lastSource = source;
         lastDetail = detail;
         syncRoutineDeepLink();

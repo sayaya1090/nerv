@@ -1,10 +1,10 @@
 package dev.sayaya.nerv.components;
 
 import dev.sayaya.nerv.bridge.Host;
+import dev.sayaya.rx.Observable;
 import dev.sayaya.rx.subject.BehaviorSubject;
 import elemental2.dom.DomGlobal;
 import elemental2.dom.Element;
-import elemental2.dom.EventListener;
 import elemental2.dom.HTMLElement;
 import elemental2.dom.NodeList;
 
@@ -218,7 +218,7 @@ public final class Carousel {
             DomGlobal.requestAnimationFrame(ts -> syncTrackHeight.run());
         });
 
-        track.addEventListener("scroll", evt -> {
+        bag.add(Observable.fromEvent(track, "scroll").auditTime(50).subscribe(evt -> {
             if ("stack".equals(section.getAttribute("data-carousel-mode"))) return;
             NodeList<Element> slides = track.querySelectorAll(slideSelector);
             if (slides.getLength() == 0) return;
@@ -240,13 +240,11 @@ public final class Carousel {
                 }
                 activeIndex$.next(best);
             }
-        });
+        }));
 
         track.addEventListener("toggle", e -> DomGlobal.requestAnimationFrame(ts -> syncTrackHeight.run()), true);
         track.addEventListener("click", e -> DomGlobal.requestAnimationFrame(ts -> syncTrackHeight.run()));
-        EventListener resizeListener = e -> syncTrackHeight.run();
-        DomGlobal.window.addEventListener("resize", resizeListener);
-        bag.addCleanup(() -> DomGlobal.window.removeEventListener("resize", resizeListener));
+        bag.add(Observable.fromEvent(DomGlobal.window, "resize").debounceTime(60).subscribe(e -> syncTrackHeight.run()));
 
         if (initialIndex > 0 && DomGlobal.window.innerWidth <= 760) {
             final int jumpTo = initialIndex;
