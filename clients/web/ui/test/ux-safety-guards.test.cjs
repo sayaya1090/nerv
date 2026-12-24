@@ -251,4 +251,47 @@ test('CASE-306: postManagerAction and apiRequest re-baseline dirty form state af
     /if \(opts\.refresh !== false\) await refresh\(\);\s*if \(typeof clearFormDirty === "function"\) clearFormDirty\(\);/,
     'apiRequest must re-baseline dirty state after await refresh() completes',
   );
+
+  // Behavioral simulation: user fills an inline form, submits (pre-refresh reset),
+  // GWT refresh clears the reused input back to "", then post-refresh clearFormDirty re-baselines it.
+  const startIdx = navJs.indexOf('let dirtyBaselineMap = new WeakMap();');
+  const endIdx = navJs.indexOf('if (typeof window !== "undefined" && window.addEventListener)');
+  const listeners = new Map();
+  const fakeDoc = {
+    body: { classList: { toggle() {} } },
+    getElementById() { return null; },
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, []);
+      listeners.get(type).push(fn);
+    }
+  };
+  const dispatch = (type, evt) => {
+    for (const fn of (listeners.get(type) || [])) fn(evt);
+  };
+  const api = new Function('document', navJs.slice(startIdx, endIdx) + '\nreturn { hasActiveDirtyForm, resetFormDirtyBaseline };')(fakeDoc);
+  const bundleId = {
+    nodeType: 1,
+    isConnected: true,
+    id: 'bundle-case-id',
+    tagName: 'MD-OUTLINED-TEXT-FIELD',
+    value: '',
+    defaultValue: '',
+    hasAttribute() { return false; },
+    getAttribute() { return null; },
+    matches(sel) { return sel.includes('md-outlined-text-field'); },
+    closest(sel) { return ['#nerv-view', '.form-grid'].some(a => sel.includes(a)) ? { open: true } : null; }
+  };
+  dispatch('focusin', { target: bundleId, isTrusted: true });
+  bundleId.value = 'CASE-BUNDLE-58';
+  dispatch('input', { target: bundleId, isTrusted: true });
+  assert.equal(api.hasActiveDirtyForm(), true, 'dirty while typing into #bundle-case-id');
+
+  // Pre-refresh clear snapshots "CASE-BUNDLE-58"; GWT refresh then resets the reused control to "".
+  api.resetFormDirtyBaseline();
+  bundleId.value = '';
+  assert.equal(api.hasActiveDirtyForm(), true, 'without post-refresh re-baseline, GWT reset would falsely re-dirty');
+
+  // Post-refresh clearFormDirty() re-snapshots "" so navigation (e.g. openCaseSteer) is not blocked.
+  api.resetFormDirtyBaseline();
+  assert.equal(api.hasActiveDirtyForm(), false, 'clean after post-refresh re-baseline');
 });
