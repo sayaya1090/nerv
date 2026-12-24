@@ -242,9 +242,9 @@ public class Agents implements EntryPoint {
                 JSONObject wl = iv == null ? null : iv.isObject();
                 if (wl == null) continue;
                 wlRows.add(wl);
-                totalQueued += values(wl, "upcoming_work").size();
+                totalQueued += Math.max(values(wl, "upcoming_work").size(), (int) num(wl, "upcoming_total"));
                 totalRunning += values(wl, "current_work").size();
-                totalDone += values(wl, "recent_work").size();
+                totalDone += Math.max(values(wl, "recent_work").size(), (int) num(wl, "recent_total"));
             }
 
             HTMLElement scroll = add(sec, "div", "");
@@ -271,7 +271,7 @@ public class Agents implements EntryPoint {
             for (JSONObject wl : wlRows) {
                 renderWorkloadMatrixRow(tbody, wl, is24h);
             }
-        }, items, workloadRange, expandedWorkloadDecks.toString());
+        }, payload.get("companion_workloads"), workloadRange, expandedWorkloadDecks.toString());
     }
 
     private void appendWorkloadColHeader(HTMLElement headRow, String colKey, String label, String tone, int count) {
@@ -352,9 +352,14 @@ public class Agents implements EntryPoint {
             }
         }
 
-        renderWorkloadMatrixCell(tr, seatId, "queued", toJsonObjects(values(wl, "upcoming_work")));
-        renderWorkloadMatrixCell(tr, seatId, "running", toJsonObjects(values(wl, "current_work")));
-        renderWorkloadMatrixCell(tr, seatId, "done", toJsonObjects(values(wl, "recent_work")));
+        List<JSONObject> upcomingItems = toJsonObjects(values(wl, "upcoming_work"));
+        List<JSONObject> currentItems = toJsonObjects(values(wl, "current_work"));
+        List<JSONObject> recentItems = toJsonObjects(values(wl, "recent_work"));
+        int upcomingTotal = Math.max(upcomingItems.size(), (int) num(wl, "upcoming_total"));
+        int recentTotal = Math.max(recentItems.size(), (int) num(wl, "recent_total"));
+        renderWorkloadMatrixCell(tr, seatId, "queued", upcomingItems, upcomingTotal);
+        renderWorkloadMatrixCell(tr, seatId, "running", currentItems, currentItems.size());
+        renderWorkloadMatrixCell(tr, seatId, "done", recentItems, recentTotal);
     }
 
     private static List<JSONObject> toJsonObjects(List<JSONValue> vals) {
@@ -385,12 +390,13 @@ public class Agents implements EntryPoint {
         return sb.toString();
     }
 
-    private void renderWorkloadMatrixCell(HTMLElement tr, String seatId, String colKey, List<JSONObject> cellItems) {
+    private void renderWorkloadMatrixCell(HTMLElement tr, String seatId, String colKey, List<JSONObject> cellItems, int totalCount) {
         HTMLElement td = add(tr, "td", "");
         td.className = "workload-cell is-col-" + colKey;
         td.setAttribute("data-workload-col", colKey);
 
         final String deckKey = seatId + ":" + colKey;
+        int displayTotal = Math.max(cellItems.size(), totalCount);
         String nextSig = workloadCellSignature(cellItems);
         String prevSig = lastCellSignatures.put(deckKey, nextSig);
         boolean cellChanged = prevSig != null && !prevSig.equals(nextSig);
@@ -421,7 +427,7 @@ public class Agents implements EntryPoint {
         if (becameNonEmpty && !animateExpand && !animateRestack) deckCls += " is-card-entering";
         deck.className = deckCls;
         deck.setAttribute("data-deck-key", deckKey);
-        deck.setAttribute("data-deck-count", String.valueOf(cellItems.size()));
+        deck.setAttribute("data-deck-count", String.valueOf(displayTotal));
 
         if (!expanded) {
             HTMLElement trigger = add(deck, "button", "");
@@ -445,7 +451,7 @@ public class Agents implements EntryPoint {
             HTMLElement deckFoot = add(front, "div", "");
             deckFoot.className = "workload-deck-footer";
             add(deckFoot, "span", Labels.t("agents.workloadDeckMoreItems", "+{0}건",
-                    String.valueOf(cellItems.size() - 1))).className = "workload-deck-count-pill";
+                    String.valueOf(displayTotal - 1))).className = "workload-deck-count-pill";
             add(deckFoot, "span", Labels.t("agents.workloadDeckExpand", "덱 펼치기")).className = "workload-deck-hint";
 
             trigger.addEventListener("click", evt -> {
@@ -455,7 +461,7 @@ public class Agents implements EntryPoint {
             });
         } else {
             HTMLElement collapseBtn = add(deck, "button", Labels.t("agents.workloadDeckCollapse",
-                    "카드 덱 접기 ({0}건)", String.valueOf(cellItems.size())));
+                    "카드 덱 접기 ({0}건)", String.valueOf(displayTotal)));
             collapseBtn.setAttribute("type", "button");
             collapseBtn.className = "workload-deck-collapse";
             collapseBtn.setAttribute("aria-expanded", "true");

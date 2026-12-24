@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -276,5 +277,154 @@ func TestCompanionWorkloads_ExcludesArchivedAndAbortedCasesFromActiveQueues(t *t
 	directWL := srv.buildCompanionWorkloads(zone.Secure, allSeats, nil, []*caseflow.Case{archivedCase, abortedCase}, staleRuns, nil)
 	if len(directWL) != 1 || directWL[0].Status != "idle" || len(directWL[0].CurrentWork) != 0 || len(directWL[0].UpcomingWork) != 0 {
 		t.Fatalf("expected archived & aborted cases excluded from current_work/upcoming_work, got %+v", directWL)
+	}
+}
+
+func TestCompanionWorkloads_DedupRunningLatestTimestampAndUncappedTotals(t *testing.T) {
+	ctx := context.Background()
+	store, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatalf("jsonl.New: %v", err)
+	}
+	svc := app.NewService(store, declass.New())
+	if err := svc.ProvisionSeat(ctx, archetype.Seat{
+		SeatID:            "orders-api",
+		ArchetypeID:       archetype.BackendDev,
+		Delegate:          "codex",
+		Zone:              zone.Secure,
+		EndpointProfile:   "local",
+		AllowedNamespaces: []string{"services/orders/**"},
+	}, zone.EndpointProfile{Name: "local", Zone: zone.Secure, ApprovedForSecure: true}); err != nil {
+		t.Fatalf("provision seat: %v", err)
+	}
+
+	now := time.Now().UTC()
+	outSeq := 0
+	appendOutput := func(caseID, status, at string) {
+		outSeq++
+		if err := svc.RecordCaseAgentOutput(zone.Secure, app.CaseAgentOutputEntry{
+			OutputID:   fmt.Sprintf("out-%d", outSeq),
+			CaseID:     caseID,
+			SeatID:     "orders-api",
+			Delegate:   "codex",
+			Zone:       zone.Secure,
+			Mode:       "execute",
+			Status:     status,
+			Headline:   caseID + " output",
+			Excerpt:    caseID + " completed output",
+			CreatedAt:  at,
+			DurationMS: 15000,
+		}); err != nil {
+			t.Fatalf("RecordCaseAgentOutput %s: %v", caseID, err)
+		}
+	}
+
+	var loaded []*caseflow.Case
+	// 1. Running case with prior completed output: must appear ONLY in current_work, NOT in recent_work.
+	cRunning, err := svc.OpenCaseWithOptions(ctx, app.OpenCaseOptions{
+		ID:           "CASE-RUN-DUP",
+		Goal:         "실행 중 중복 방지 테스트",
+		Zone:         zone.Secure,
+		MaxMinutes:   60,
+		MaxCostUSD:   2.0,
+		AssignedSeat: "orders-api",
+	})
+	if err != nil {
+		t.Fatalf("open running case: %v", err)
+	}
+	appendOutput(cRunning.ID, "ok", now.Add(-10*time.Minute).Format(time.RFC3339))
+	loaded = append(loaded, cRunning)
+
+	// 2. Completed case with 2 outputs (older then newest): newest timestamp must win sorting.
+	cMulti, err := svc.OpenCaseWithOptions(ctx, app.OpenCaseOptions{
+		ID:           "CASE-MULTI-OUT",
+		Goal:         "최신 완료 시각 정렬 테스트",
+		Zone:         zone.Secure,
+		MaxMinutes:   60,
+		MaxCostUSD:   2.0,
+		AssignedSeat: "orders-api",
+	})
+	if err != nil {
+		t.Fatalf("open multi case: %v", err)
+	}
+	appendOutput(cMulti.ID, "ok", now.Add(-3*time.Hour).Format(time.RFC3339))
+	appendOutput(cMulti.ID, "ok", now.Add(-1*time.Minute).Format(time.RFC3339))
+	cMulti.State = caseflow.Verified
+	loaded = append(loaded, cMulti)
+
+	// 3. 5 additional completed cases (total 6 completed > old cap 3) + 6 queued cases (> old cap 4).
+	for i := 1; i <= 5; i++ {
+		cDone, err := svc.OpenCaseWithOptions(ctx, app.OpenCaseOptions{
+			ID:           fmt.Sprintf("CASE-DONE-%d", i),
+			Goal:         fmt.Sprintf("완료 케이스 %d", i),
+			Zone:         zone.Secure,
+			MaxMinutes:   30,
+			MaxCostUSD:   1.0,
+			AssignedSeat: "orders-api",
+		})
+		if err != nil {
+			t.Fatalf("open done case %d: %v", i, err)
+		}
+		appendOutput(cDone.ID, "ok", now.Add(-time.Duration(10+i)*time.Minute).Format(time.RFC3339))
+		cDone.State = caseflow.Verified
+		loaded = append(loaded, cDone)
+	}
+	for i := 1; i <= 6; i++ {
+		cQueued, err := svc.OpenCaseWithOptions(ctx, app.OpenCaseOptions{
+			ID:           fmt.Sprintf("CASE-QUEUED-%d", i),
+			Goal:         fmt.Sprintf("대기 케이스 %d", i),
+			Zone:         zone.Secure,
+			MaxMinutes:   30,
+			MaxCostUSD:   1.0,
+			AssignedSeat: "orders-api",
+		})
+		if err != nil {
+			t.Fatalf("open queued case %d: %v", i, err)
+		}
+		loaded = append(loaded, cQueued)
+	}
+
+	srv, err := NewServer(svc, store, Config{
+		SessionToken: "mgr-tok",
+		OpenToken:    "view-tok",
+		StaticRoot:   t.TempDir(),
+	})
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	allSeats, _ := svc.ListSeats(ctx, zone.Secure)
+	activeRuns := []app.ActiveRunInfo{
+		{
+			RunID:     "run-dup",
+			CaseID:    cRunning.ID,
+			SeatID:    "orders-api",
+			Zone:      zone.Secure,
+			Mode:      "execute",
+			StartedAt: now.Add(-30 * time.Second).Format(time.RFC3339),
+		},
+	}
+
+	wls := srv.buildCompanionWorkloads(zone.Secure, allSeats, nil, loaded, activeRuns, nil)
+	if len(wls) != 1 {
+		t.Fatalf("expected 1 workload summary, got %d", len(wls))
+	}
+	wl := wls[0]
+
+	if len(wl.CurrentWork) != 1 || wl.CurrentWork[0].ID != "CASE-RUN-DUP" {
+		t.Fatalf("expected CASE-RUN-DUP in current_work, got %+v", wl.CurrentWork)
+	}
+	for _, rw := range wl.RecentWork {
+		if rw.ID == "CASE-RUN-DUP" {
+			t.Fatalf("running case CASE-RUN-DUP must not appear in recent_work: %+v", wl.RecentWork)
+		}
+	}
+	if wl.RecentTotal != 6 || len(wl.RecentWork) != 6 {
+		t.Fatalf("expected 6 completed items without 3-item truncation, got recent_total=%d len=%d", wl.RecentTotal, len(wl.RecentWork))
+	}
+	if wl.RecentWork[0].ID != "CASE-MULTI-OUT" {
+		t.Fatalf("expected CASE-MULTI-OUT first by latest output timestamp, got %q (%+v)", wl.RecentWork[0].ID, wl.RecentWork)
+	}
+	if wl.UpcomingTotal != 6 || len(wl.UpcomingWork) != 6 {
+		t.Fatalf("expected 6 queued items without 4-item truncation, got upcoming_total=%d len=%d", wl.UpcomingTotal, len(wl.UpcomingWork))
 	}
 }

@@ -309,12 +309,12 @@
     window.__nerv_evidence_invalidations$ = evidenceInvalidationsSubject;
     window.__nerv_slice_cases = sliceOf(/^(case|hill|cell|gate|evidence)\.|^stream\.output$/, e => e.case_id || e.stream || e.type);
     window.__nerv_slice_inbox = sliceOf(/^decision\./, e => (e.data && e.data.decision_id) || e.stream + ":" + e.seq);
-    window.__nerv_slice_agents = sliceOf(/^(delegate|seat)\.|^stream\.output$/, e => (e.data && (e.data.seat_id || e.data.delegate)) || e.stream + ":" + e.seq);
+    window.__nerv_slice_agents = sliceOf(/^(delegate|seat|cell|gate|hill|case|scheduler|routine|issue|release)\.|^stream\.output$/, e => (e.data && (e.data.seat_id || e.data.delegate)) || e.case_id || e.stream + ":" + e.seq);
     window.__nerv_slice_releases = sliceOf(/^(release|milestone|deploy|issue|feedback)\./, e => (e.data && (e.data.release_id || e.data.milestone_id)) || e.stream + ":" + e.seq);
   }
   const relevantTo = {
     inbox: /^(node\.catalog|decision|pact|artifact|doc)\./, cases: /^(case|hill|cell|gate|evidence|decision|pact|doc|retro|issue)\.|^stream\.output$/,
-    agents: /^(delegate|seat|cell|gate|hill|case)\.|^stream\.output$/, seats: /^(seat|node\.catalog|dossier|reflection|dream)\.|^stream\.output$/,
+    agents: /^(delegate|seat|cell|gate|hill|case|scheduler|routine|issue|release)\.|^stream\.output$/, seats: /^(seat|node\.catalog|dossier|reflection|dream)\.|^stream\.output$/,
     hub: /^artifact\./, releases: /^(release|issue|feedback)\./,
     cost: /^(cell|gate|decision|case|release)\./, settings: /^(connector|seat)\./
   };
