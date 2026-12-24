@@ -10,6 +10,9 @@ test('ReleaseProjects exposes agent_auto milestone mode option, hint, and stage 
   const src = fs.readFileSync(
     path.join(uiRoot, 'releases-ui/src/main/java/dev/sayaya/nerv/releases/ReleaseProjects.java'),
     'utf8'
+  ) + '\n' + fs.readFileSync(
+    path.join(uiRoot, 'releases-ui/src/main/java/dev/sayaya/nerv/releases/ReleaseStageForm.java'),
+    'utf8'
   );
   assert.match(src, /Arrays\.asList\("ci_auto",\s*"script",\s*"agent_auto",\s*"manual"\)/);
   assert.match(src, /releases\.proj\.modeAgentAuto/);

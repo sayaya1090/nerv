@@ -12,6 +12,10 @@ const projectsPath = path.join(
     root,
     'clients/web/ui/releases-ui/src/main/java/dev/sayaya/nerv/releases/ReleaseProjects.java'
 );
+const stageFormPath = path.join(
+    root,
+    'clients/web/ui/releases-ui/src/main/java/dev/sayaya/nerv/releases/ReleaseStageForm.java'
+);
 
 test('ReleasePlanForm locks activeRepo and case chips strictly to selected stage repo_id', () => {
     const src = fs.readFileSync(planFormPath, 'utf8');
@@ -44,7 +48,7 @@ test('ReleasePlanForm locks activeRepo and case chips strictly to selected stage
 });
 
 test('ReleaseProjects filters #proj-upstream-targets to same repo_id and deselects cross-repo upstreams', () => {
-    const src = fs.readFileSync(projectsPath, 'utf8');
+    const src = fs.readFileSync(projectsPath, 'utf8') + '\n' + fs.readFileSync(stageFormPath, 'utf8');
 
     assert.match(
         src,
