@@ -697,8 +697,9 @@
 
   function syncDockStopButton() {
     const stopBtn = $("dock-stop");
-    if (!stopBtn) return;
     const target = findDockStoppableMsg(dockSeatId);
+    emitDockBusy(Boolean(target || dockSteerSubmission));
+    if (!stopBtn) return;
     stopBtn.hidden = !target;
     stopBtn.disabled = Boolean(target?._stopping);
     const label = target?._stopping ? t("dock.stopping", "중단 중…") : t("dock.stop", "중단");
@@ -771,6 +772,7 @@
     dockDestination = value;
     dockPrivateSelected = Boolean(dockPrivateSession && value === "chat");
     syncDockDestination();
+    emitDockTarget();
     const input = $("dock-input");
     const key = dockDraftKey();
     if (key && input.value) {
@@ -1086,6 +1088,8 @@
         dockSeatId = seatSel.value;
         if (dockOpen) markDockSeatRead(dockSeatId);
         updateDockSeatTitle();
+        emitDockTarget();
+        emitDockBusy();
         renderDockMessages();
         restoreSeatDraft();
       });

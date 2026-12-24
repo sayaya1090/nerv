@@ -15,6 +15,59 @@
   let dockDestination = null;
   let dockSteerSubmission = null;
 
+  // CASE-NERV-631: Unified RxJS state streams for Agent Dock (open, target seat/session/conversation, busy)
+  const dockHasRx = typeof rx !== "undefined" && rx && typeof rx.BehaviorSubject === "function";
+  const dockOpen$ = dockHasRx ? new rx.BehaviorSubject(false) : null;
+  const dockTarget$ = dockHasRx ? new rx.BehaviorSubject({ seatId: "", sessionId: "", conversation: "private" }) : null;
+  const dockBusy$ = dockHasRx ? new rx.BehaviorSubject(false) : null;
+  const dockState$ = (dockHasRx && typeof rx.combineLatest === "function")
+    ? rx.combineLatest([dockOpen$, dockTarget$, dockBusy$]).pipe(
+        rx.map(([open, target, busy]) => ({
+          open: Boolean(open),
+          seatId: target.seatId || "",
+          sessionId: target.sessionId || "",
+          conversation: target.conversation || "private",
+          busy: Boolean(busy)
+        }))
+      )
+    : null;
+  if (dockState$ && typeof window !== "undefined") {
+    window.__nerv_dock_open$ = dockOpen$;
+    window.__nerv_dock_target$ = dockTarget$;
+    window.__nerv_dock_busy$ = dockBusy$;
+    window.__nerv_dock_state$ = dockState$;
+  }
+
+  function currentDockConversation() {
+    if (typeof dockDestination === "string" && dockDestination.startsWith("case:")) return "case";
+    if (dockDestination === "workspace") return "workspace";
+    if (dockPrivateSelected) return "private";
+    return dockPrivateSession ? "private" : "workspace";
+  }
+
+  function emitDockTarget(patch) {
+    if (!dockTarget$) return;
+    const seatId = patch && "seatId" in patch ? String(patch.seatId || "") : String(dockSeatId || "");
+    const sessionId = patch && "sessionId" in patch
+      ? String(patch.sessionId || "")
+      : String((dockPrivateSelected && dockPrivateSession) ? dockPrivateSession : (dockSessionBySeat[seatId] || ""));
+    const conversation = patch && "conversation" in patch
+      ? String(patch.conversation || "private")
+      : currentDockConversation();
+    const prev = dockTarget$.getValue();
+    if (!prev || prev.seatId !== seatId || prev.sessionId !== sessionId || prev.conversation !== conversation) {
+      dockTarget$.next({ seatId, sessionId, conversation });
+    }
+  }
+
+  function emitDockBusy(explicitBusy) {
+    if (!dockBusy$) return;
+    const busy = typeof explicitBusy === "boolean"
+      ? explicitBusy
+      : Boolean((typeof findDockStoppableMsg === "function" && findDockStoppableMsg(dockSeatId)) || dockSteerSubmission);
+    if (dockBusy$.getValue() !== busy) dockBusy$.next(busy);
+  }
+
   // CASE-NERV-478: Terminal-style ArrowUp/ArrowDown input history for #dock-input
   function createDockInputHistory(storage = (typeof localStorage !== "undefined" ? localStorage : null), maxEntries = 50) {
     let cursor = -1;
@@ -330,7 +383,8 @@
     else replaceDockMessage(seatId, msg);
   }
 
-  function applyDockLiveTails(tails) {
+  function processDockLiveTails(tails) {
+    if (!tails || typeof tails.entries !== "function") return;
     const trackedLiveIds = new Set();
     const completedIds = new Set();
     for (const [id, thread] of Object.entries(dockMessagesBySeat)) {
@@ -352,6 +406,17 @@
     if (needsRefresh && typeof queueDockLiveRefresh === "function") {
       queueDockLiveRefresh();
     }
+    emitDockBusy();
+  }
+
+  const dockLiveTail$ = dockHasRx ? new rx.Subject() : null;
+  if (dockLiveTail$) {
+    dockLiveTail$.subscribe(tails => processDockLiveTails(tails));
+  }
+
+  function applyDockLiveTails(tails) {
+    if (dockLiveTail$) dockLiveTail$.next(tails);
+    else processDockLiveTails(tails);
   }
 
   function syncDockLiveRuns(activeRuns, preferredSessions) {
@@ -592,13 +657,33 @@
     }
   }
 
+  const dockAnimReq$ = dockHasRx ? new rx.Subject() : null;
+  const dockAnimCancel$ = dockHasRx ? new rx.Subject() : null;
+  if (dockAnimReq$ && dockAnimCancel$) {
+    dockAnimReq$
+      .pipe(rx.switchMap(({ms, onDone}) => rx.timer(ms).pipe(rx.takeUntil(dockAnimCancel$), rx.map(() => onDone))))
+      .subscribe(onDone => { if (typeof onDone === "function") onDone(); });
+  }
+
   function clearDockAnimState(dock, drawer) {
+    if (dockAnimCancel$) dockAnimCancel$.next();
     if (dockAnimTimer) {
       clearTimeout(dockAnimTimer);
       dockAnimTimer = 0;
     }
     if (dock) dock.classList.remove("is-opening", "is-closing");
     if (drawer) drawer.classList.remove("is-opening", "is-closing");
+  }
+
+  function scheduleDockAnim(ms, onDone) {
+    if (dockAnimReq$) {
+      dockAnimReq$.next({ms, onDone});
+      return;
+    }
+    dockAnimTimer = setTimeout(() => {
+      dockAnimTimer = 0;
+      onDone();
+    }, ms);
   }
 
   function setDockDrawerOpen(open) {
@@ -609,6 +694,7 @@
     const wasVisible = Boolean(drawer && !drawer.hidden && !drawer.classList.contains("is-closing"));
 
     dockOpen = nextOpen;
+    if (dockOpen$ && dockOpen$.getValue() !== nextOpen) dockOpen$.next(nextOpen);
     clearDockAnimState(dock, drawer);
 
     if (dockOpen) {
@@ -624,11 +710,10 @@
           void drawer.offsetWidth;
           drawer.classList.add("is-opening");
         }
-        dockAnimTimer = setTimeout(() => {
-          dockAnimTimer = 0;
+        scheduleDockAnim(DOCK_OPEN_ANIM_MS, () => {
           if (dock) dock.classList.remove("is-opening");
           if (drawer) drawer.classList.remove("is-opening");
-        }, DOCK_OPEN_ANIM_MS);
+        });
       }
       markDockSeatRead(dockSeatId);
       const badge = $("dock-badge");
@@ -650,15 +735,14 @@
 
     if (dock) dock.classList.add("is-closing");
     drawer.classList.add("is-closing");
-    dockAnimTimer = setTimeout(() => {
-      dockAnimTimer = 0;
+    scheduleDockAnim(DOCK_CLOSE_ANIM_MS, () => {
       if (dock) dock.classList.remove("is-closing");
       drawer.classList.remove("is-closing");
       if (!dockOpen) {
         drawer.hidden = true;
         syncDockPositionClasses();
       }
-    }, DOCK_CLOSE_ANIM_MS);
+    });
   }
 
   function isDockOverlayCoveringViewport() {
@@ -752,14 +836,40 @@
     else syncDockPositionClasses();
   }
 
-  let dockFetchEpoch = null;
-  let dockRefreshPending = false;
   let dockSnapshotTails = null;
+  const dockSeatsRefreshReq$ = dockHasRx ? new rx.Subject() : null;
+  const dockSeatsRefreshCancel$ = dockHasRx ? new rx.Subject() : null;
+  if (dockSeatsRefreshReq$ && dockSeatsRefreshCancel$) {
+    dockSeatsRefreshReq$
+      .pipe(
+        rx.switchMap(({incremental}) =>
+          new rx.Observable(observer => {
+            let cancelled = false;
+            const current = epoch;
+            dockSnapshotTails = new Map();
+            request("/api/seats?zone=" + encodeURIComponent(zone))
+              .then(data => {
+                if (!cancelled && current === epoch) observer.next({data, err: null, incremental, current});
+                observer.complete();
+              })
+              .catch(err => {
+                if (!cancelled && current === epoch) observer.next({data: null, err, incremental, current});
+                observer.complete();
+              });
+            return () => { cancelled = true; };
+          }).pipe(rx.takeUntil(dockSeatsRefreshCancel$))
+        )
+      )
+      .subscribe(({data, err, incremental, current}) => {
+        applyDockSeatsRefreshResult(data, err, incremental, current);
+      });
+  }
+
   function resetAgentDock() {
     cancelDockLiveRefresh();
-    dockFetchEpoch = null;
+    if (dockSeatsRefreshCancel$) dockSeatsRefreshCancel$.next();
+    if (dockRecoveryCancel$) dockRecoveryCancel$.next();
     dockSnapshotTails = null;
-    dockRefreshPending = false;
     pendingAsyncCases.clear();
     resetDockDestination();
     if ($("dock-input")) $("dock-input").value = "";
@@ -776,6 +886,8 @@
     dockLastChange = null;
     dockCaseRuns = [];
     setDockDrawerOpen(false);
+    emitDockTarget({ seatId: "", sessionId: "", conversation: "private" });
+    emitDockBusy(false);
     const dock = $("agent-dock");
     if (dock) dock.hidden = true;
     const msgs = $("dock-messages");
@@ -877,16 +989,17 @@
     sel.value = strVal;
   }
 
-  async function refreshDockSeats({incremental = false} = {}) {
+  function applyDockSeatsRefreshResult(data, err, incremental, current) {
     const sel = $("dock-seat");
-    if (!sel || !zone || (!canOperate && !manager)) return;
-    const current = epoch;
-    if (dockFetchEpoch === current) { dockRefreshPending = true; return; }
-    dockFetchEpoch = current;
-    dockSnapshotTails = new Map();
+    if (current !== epoch) return;
+    if (err) {
+      if (!incremental) dockSeats = [];
+      if (hasReconnectingDockMessages()) scheduleDockRecoverySync(current, 2500);
+      dockSnapshotTails = null;
+      syncAgentDockVisibility();
+      return;
+    }
     try {
-      const data = await request("/api/seats?zone=" + encodeURIComponent(zone));
-      if (current !== epoch) return;
       dockPrivateSession = data?.private_session || "";
       const rawSeats = data?.seats;
       let list = [];
@@ -903,10 +1016,10 @@
       const nextSeats = list
         .filter(s => s && s.seat_id)
         .sort((a, b) => String(a.seat_id).localeCompare(String(b.seat_id)));
-      const seatsChanged = nextSeats.length !== dockSeats.length ||
+      let seatsChanged = nextSeats.length !== dockSeats.length ||
         nextSeats.some((s, i) => s.seat_id !== dockSeats[i]?.seat_id);
       dockSeats = nextSeats;
-      if (!incremental || seatsChanged) {
+      if (sel && (!incremental || seatsChanged)) {
         sel.replaceChildren();
         for (const s of dockSeats) {
           const displayName = s.display_name || s.name || "";
@@ -925,10 +1038,10 @@
       }
       if (!dockSeats.some(s => s.seat_id === dockSeatId)) {
         resetDockDestination();
-        $("dock-input").value = "";
+        if ($("dock-input")) $("dock-input").value = "";
         dockSeatId = dockSeats[0]?.seat_id || "";
       }
-      if (dockSeatId) syncDockMdSelectValue(sel, dockSeatId);
+      if (dockSeatId && sel) syncDockMdSelectValue(sel, dockSeatId);
       const prefSessions = data?.preferred_sessions && typeof data.preferred_sessions === "object"
         ? data.preferred_sessions
         : null;
@@ -947,22 +1060,31 @@
       applyDockLiveTails(dockSnapshotTails);
       notifyAsyncCaseStream(data?.active_runs || []);
       updateDockSeatTitle();
+      emitDockTarget();
+      emitDockBusy();
       if (seatsChanged) renderDockMessages();
       if (autoOpenDock) setDockOpen(true);
-    } catch {
-      if (current === epoch && !incremental) dockSeats = [];
-      if (current === epoch && hasReconnectingDockMessages()) scheduleDockRecoverySync(current, 2500);
     } finally {
-      if (current === epoch) {
-        dockFetchEpoch = null;
-        dockSnapshotTails = null;
-        if (dockRefreshPending) {
-          dockRefreshPending = false;
-          queueDockLiveRefresh(0);
-        }
-      }
+      if (current === epoch) dockSnapshotTails = null;
     }
     syncAgentDockVisibility();
+  }
+
+  async function refreshDockSeats({incremental = false} = {}) {
+    const sel = $("dock-seat");
+    if (!sel || !zone || (!canOperate && !manager)) return;
+    if (dockSeatsRefreshReq$) {
+      dockSeatsRefreshReq$.next({incremental});
+      return;
+    }
+    const current = epoch;
+    dockSnapshotTails = new Map();
+    try {
+      const data = await request("/api/seats?zone=" + encodeURIComponent(zone));
+      applyDockSeatsRefreshResult(data, null, incremental, current);
+    } catch (err) {
+      applyDockSeatsRefreshResult(null, err, incremental, current);
+    }
   }
 
   function renderDockOtherWorkspaceBanner(runs) {
@@ -1042,6 +1164,8 @@
         const sel = $("dock-seat");
         if (sel) syncDockMdSelectValue(sel, sid);
         updateDockSeatTitle();
+        emitDockTarget();
+        emitDockBusy();
         renderDockMessages();
       }
       setDockOpen(true);
