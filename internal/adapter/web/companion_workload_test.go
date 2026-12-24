@@ -519,3 +519,113 @@ func TestCompanionWorkloads_ExcludesArchivedCasesFromRecentWork(t *testing.T) {
 		t.Fatalf("expected archived case excluded from recent_work, got recent_total=%d recent_work=%+v", wl.RecentTotal, wl.RecentWork)
 	}
 }
+
+func TestCompanionWorkloads_PreCompletionCaseDoesNotAppearInBothUpcomingAndRecent(t *testing.T) {
+	ctx := context.Background()
+	store, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatalf("jsonl.New: %v", err)
+	}
+	svc := app.NewService(store, declass.New())
+	if err := svc.ProvisionSeat(ctx, archetype.Seat{
+		SeatID:            "orders-api",
+		ArchetypeID:       archetype.BackendDev,
+		Delegate:          "codex",
+		Zone:              zone.Secure,
+		EndpointProfile:   "local",
+		AllowedNamespaces: []string{"services/orders/**"},
+	}, zone.EndpointProfile{Name: "local", Zone: zone.Secure, ApprovedForSecure: true}); err != nil {
+		t.Fatalf("provision seat: %v", err)
+	}
+
+	now := time.Now().UTC()
+	cases := []struct {
+		id    string
+		state caseflow.HillState
+	}{
+		{id: "CASE-PRE-CELL-RUNNING", state: caseflow.CellRunning},
+		{id: "CASE-PRE-GATE-CHECKING", state: caseflow.GateChecking},
+		{id: "CASE-PRE-BLOCKED", state: caseflow.BlockedOnDecision},
+		{id: "CASE-VERIFIED-DONE", state: caseflow.Verified},
+	}
+
+	var loaded []*caseflow.Case
+	for i, tc := range cases {
+		c, err := svc.OpenCaseWithOptions(ctx, app.OpenCaseOptions{
+			ID:           tc.id,
+			Goal:         "테스트 " + tc.id,
+			Zone:         zone.Secure,
+			MaxMinutes:   30,
+			MaxCostUSD:   1.0,
+			AssignedSeat: "orders-api",
+		})
+		if err != nil {
+			t.Fatalf("open case %s: %v", tc.id, err)
+		}
+		c.State = tc.state
+		if err := svc.RecordCaseAgentOutput(zone.Secure, app.CaseAgentOutputEntry{
+			OutputID:   fmt.Sprintf("out-pre-%d", i),
+			CaseID:     c.ID,
+			SeatID:     "orders-api",
+			Delegate:   "codex",
+			Zone:       zone.Secure,
+			Mode:       "execute",
+			Status:     "ok",
+			Headline:   c.ID + " turn finished",
+			Excerpt:    c.ID + " turn finished",
+			CreatedAt:  now.Add(-time.Duration(i+1) * time.Minute).Format(time.RFC3339),
+			DurationMS: 12000,
+		}); err != nil {
+			t.Fatalf("RecordCaseAgentOutput %s: %v", c.ID, err)
+		}
+		loaded = append(loaded, c)
+	}
+
+	srv, err := NewServer(svc, store, Config{
+		SessionToken: "mgr-tok",
+		OpenToken:    "view-tok",
+		StaticRoot:   t.TempDir(),
+	})
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	allSeats, _ := svc.ListSeats(ctx, zone.Secure)
+
+	// No activeRuns (turn just finished, but non-final cases have not yet transitioned to Verified/Closed).
+	wls := srv.buildCompanionWorkloads(zone.Secure, allSeats, nil, loaded, nil, nil)
+	if len(wls) != 1 {
+		t.Fatalf("expected 1 workload, got %d", len(wls))
+	}
+	wl := wls[0]
+
+	if wl.UpcomingTotal != 3 || len(wl.UpcomingWork) != 3 {
+		t.Fatalf("expected 3 non-final cases in upcoming_work, got upcoming_total=%d upcoming_work=%+v", wl.UpcomingTotal, wl.UpcomingWork)
+	}
+	if wl.RecentTotal != 1 || len(wl.RecentWork) != 1 || wl.RecentWork[0].ID != "CASE-VERIFIED-DONE" {
+		t.Fatalf("expected only verified case in recent_work, got recent_total=%d recent_work=%+v", wl.RecentTotal, wl.RecentWork)
+	}
+
+	// Verify strict mutual exclusion across current_work, upcoming_work, and recent_work.
+	seen := make(map[string]string)
+	for _, item := range wl.CurrentWork {
+		if item.Kind == "case" {
+			seen[item.ID] = "current"
+		}
+	}
+	for _, item := range wl.UpcomingWork {
+		if item.Kind == "case" {
+			if prev, dup := seen[item.ID]; dup {
+				t.Fatalf("case %s duplicated in %s and upcoming", item.ID, prev)
+			}
+			seen[item.ID] = "upcoming"
+		}
+	}
+	for _, item := range wl.RecentWork {
+		if item.Kind == "case" {
+			if prev, dup := seen[item.ID]; dup {
+				t.Fatalf("case %s duplicated in %s and recent", item.ID, prev)
+			}
+			seen[item.ID] = "recent"
+		}
+	}
+}
