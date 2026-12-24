@@ -118,10 +118,11 @@ func TestCaseReleaseOptions_AutoMergeVerifiedCaseWithTargetReleaseUpdatesCandida
 	})
 
 	if _, err := svc.PlanRelease(ctx, delivery.Release{
-		ReleaseID: "REL-AUTO-VERIFY",
-		Version:   "v0.10.74",
-		Title:     "Auto merge on verify test",
-		Zone:      zone.Secure,
+		ReleaseID:     "REL-AUTO-VERIFY",
+		Version:       "v0.10.74",
+		Title:         "Auto merge on verify test",
+		ReleaseBranch: "none",
+		Zone:          zone.Secure,
 		TestSchedule: []delivery.TestMilestone{
 			{MilestoneID: "ci-build", Title: "CI Build", Status: delivery.MilestonePending},
 		},

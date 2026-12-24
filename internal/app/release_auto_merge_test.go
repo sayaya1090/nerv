@@ -84,6 +84,7 @@ func TestAutoMergeReleasePRs_MergesCleanSkipsConflictsAndUpdatesCandidateSHA(t *
 		ReleaseID:     "REL-AUTO-1",
 		Version:       "v0.10.69",
 		Title:         "Auto merge test",
+		ReleaseBranch: "none",
 		Zone:          zone.Secure,
 		IncludedCases: []string{"CASE-101", "CASE-102"},
 		TestSchedule: []delivery.TestMilestone{
@@ -194,6 +195,7 @@ func TestAutoMergeReleasePRs_AutoResolvesConflictsAndEnforcesRetryLimit(t *testi
 		ReleaseID:     "REL-AUTO-CONFLICT",
 		Version:       "v0.10.71",
 		Title:         "Auto conflict resolve test",
+		ReleaseBranch: "none",
 		Zone:          zone.Secure,
 		IncludedCases: []string{"CASE-201", "CASE-202"},
 		TestSchedule: []delivery.TestMilestone{
@@ -354,6 +356,7 @@ func TestAutoMergeReleasePRs_DispatchesVerificationWorkflowOnceAfterBatchMerge(t
 		TargetRepoID:  "default",
 		Version:       "v0.10.76",
 		Title:         "Auto dispatch test",
+		ReleaseBranch: "none",
 		Zone:          zone.Secure,
 		IncludedCases: []string{"CASE-301", "CASE-302"},
 		TestSchedule: []delivery.TestMilestone{
