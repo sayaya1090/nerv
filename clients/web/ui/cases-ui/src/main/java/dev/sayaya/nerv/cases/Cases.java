@@ -2,9 +2,12 @@ package dev.sayaya.nerv.cases;
 
 import dev.sayaya.nerv.components.Icons;
 import dev.sayaya.nerv.components.Labels;
+import dev.sayaya.nerv.components.Live;
 import dev.sayaya.nerv.components.RxBindings;
 import dev.sayaya.nerv.components.SessionSuggestBox;
 import dev.sayaya.nerv.components.SubscriptionBag;
+import dev.sayaya.rx.Observable;
+import jsinterop.base.JsPropertyMap;
 
 import com.google.gwt.core.client.EntryPoint;
 import com.google.gwt.http.client.URL;
@@ -65,6 +68,13 @@ public class Cases implements EntryPoint {
     public void onModuleLoad() { Host.register("cases", this::render); }
 
     void render(String source, String detail) {
+        Observable<JsPropertyMap<Object>> casesSlice$ = Live.casesSlice();
+        if (casesSlice$ != null) {
+            SubscriptionBag.forCurrentPage().add(casesSlice$.skip(1).subscribe(slice -> {
+                String cid = Live.text(slice, "key");
+                if (!cid.isEmpty()) Live.mark("data-case-id", cid, "updated");
+            }));
+        }
         JSONObject payload = parse(source);
         payloadForSessionTitles = payload;
         List<JSONObject> rows = new ArrayList<>();

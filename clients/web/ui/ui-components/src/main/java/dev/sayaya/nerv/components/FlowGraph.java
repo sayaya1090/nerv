@@ -1,9 +1,9 @@
 package dev.sayaya.nerv.components;
 
 import dev.sayaya.nerv.bridge.Host;
+import dev.sayaya.rx.Observable;
 import elemental2.dom.DomGlobal;
 import elemental2.dom.Element;
-import elemental2.dom.EventListener;
 import elemental2.dom.HTMLElement;
 import elemental2.dom.KeyboardEvent;
 import jsinterop.base.Js;
@@ -253,26 +253,15 @@ public final class FlowGraph {
             if (panel.isConnected) drawSvg.run();
         });
 
-        final EventListener[] resizeHolder = new EventListener[1];
-        resizeHolder[0] = evt -> {
-            if (!panel.isConnected) {
-                DomGlobal.window.removeEventListener("resize", resizeHolder[0]);
-                return;
-            }
-            drawSvg.run();
-        };
-        DomGlobal.window.addEventListener("resize", resizeHolder[0]);
-        registerCleanup(() -> DomGlobal.window.removeEventListener("resize", resizeHolder[0]));
+        SubscriptionBag.forCurrentPage().add(
+                Observable.fromEvent(DomGlobal.window, "resize")
+                        .debounceTime(60)
+                        .subscribe(evt -> {
+                            if (panel.isConnected) drawSvg.run();
+                        })
+        );
 
         return panel;
-    }
-
-    private static void registerCleanup(Host.CleanupCallback fn) {
-        try {
-            Host.onPageCleanup(fn);
-        } catch (Throwable ignored) {
-            // Standalone unit harness without console.js falls back to lazy disconnect check on resize.
-        }
     }
 
     private static int measureAvailableWidth(HTMLElement panel, HTMLElement scroll) {

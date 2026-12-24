@@ -8,7 +8,6 @@ import dev.sayaya.rx.subject.BehaviorSubject;
 import dev.sayaya.rx.subject.Subject;
 import elemental2.dom.DomGlobal;
 import elemental2.dom.Element;
-import elemental2.dom.EventListener;
 import elemental2.dom.HTMLElement;
 import elemental2.dom.KeyboardEvent;
 import elemental2.dom.Node;
@@ -57,6 +56,7 @@ public final class SessionSuggestBox {
     private final Consumer<String> onSessionChange;
     private final SubscriptionBag subscriptions = SubscriptionBag.forCurrentPage();
     private final Subject<String> query$ = Subject.subject();
+    private final BehaviorSubject<Boolean> open$ = BehaviorSubject.behavior(false);
     private final BehaviorSubject<String> selectedSession$ = BehaviorSubject.behavior("default");
 
     private String seatId = "";
@@ -107,23 +107,32 @@ public final class SessionSuggestBox {
         this.menu.setAttribute("role", "listbox");
         this.menu.setAttribute("hidden", "");
 
-        this.searchField.addEventListener("focus", evt -> openMenu());
-        this.searchField.addEventListener("click", evt -> {
-            if (!menuOpen) openMenu();
-        });
-        this.searchField.addEventListener("input", evt -> {
-            if (!menuOpen) {
-                menuOpen = true;
+        this.subscriptions.add(this.open$.distinctUntilChanged().subscribe(open -> {
+            menuOpen = Boolean.TRUE.equals(open);
+            if (menuOpen) {
                 menu.removeAttribute("hidden");
                 searchField.setAttribute("aria-expanded", "true");
+            } else {
+                menu.setAttribute("hidden", "");
+                searchField.setAttribute("aria-expanded", "false");
+            }
+        }));
+
+        this.subscriptions.add(Observable.fromEvent(this.searchField, "focus").subscribe(evt -> openMenu()));
+        this.subscriptions.add(Observable.fromEvent(this.searchField, "click").subscribe(evt -> {
+            if (!menuOpen) openMenu();
+        }));
+        this.subscriptions.add(Observable.fromEvent(this.searchField, "input").subscribe(evt -> {
+            if (!menuOpen) {
+                open$.next(true);
             }
             currentQuery = fieldValue(searchField).trim();
             remoteMatches = null;
             highlightedIdx = 0;
             renderMenuOptions();
             scheduleRemoteSearch();
-        });
-        this.searchField.addEventListener("keydown", evt -> {
+        }));
+        this.subscriptions.add(Observable.fromEvent(this.searchField, "keydown").subscribe(evt -> {
             KeyboardEvent ke = Js.uncheckedCast(evt);
             if ("ArrowDown".equals(ke.key)) {
                 evt.preventDefault();
@@ -156,16 +165,16 @@ public final class SessionSuggestBox {
                     closeMenu();
                 }
             }
-        });
+        }));
 
-            if (this.newInputEl != null) {
-            this.newInputEl.addEventListener("input", evt -> {
+        if (this.newInputEl != null) {
+            this.subscriptions.add(Observable.fromEvent(this.newInputEl, "input").subscribe(evt -> {
                 if (creatingNew) {
                     String typed = fieldValue(newInputEl).trim();
                     selectedSession = typed.isEmpty() ? "default" : typed;
                     emitSelectedSession(selectedSession);
                 }
-            });
+            }));
         }
 
         // Reactive remote search pipeline: debounce -> distinctUntilChanged -> switchMap(RxHost.searchSeatSessions)
@@ -203,10 +212,9 @@ public final class SessionSuggestBox {
                         })
         );
 
-        final EventListener[] outsideDocListener = new EventListener[1];
-        outsideDocListener[0] = evt -> {
+        this.subscriptions.add(Observable.fromEvent(DomGlobal.document, "mousedown").subscribe(evt -> {
             if (!container.isConnected) {
-                DomGlobal.document.removeEventListener("mousedown", outsideDocListener[0]);
+                subscriptions.unsubscribe();
                 return;
             }
             if (!menuOpen) return;
@@ -215,9 +223,7 @@ public final class SessionSuggestBox {
                 return;
             }
             closeMenu();
-        };
-        DomGlobal.document.addEventListener("mousedown", outsideDocListener[0]);
-        this.subscriptions.addCleanup(() -> DomGlobal.document.removeEventListener("mousedown", outsideDocListener[0]));
+        }));
     }
 
     public Observable<String> selectedSession$() {
