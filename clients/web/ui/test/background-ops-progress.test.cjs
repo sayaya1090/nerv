@@ -27,6 +27,7 @@ test('CASE-NERV-676: decouples progress from blocking #confirm modal with opKey 
   assert.match(navJs, /window\.__nerv_background_ops\$\s*=\s*backgroundOps\$/, 'must expose backgroundOps$ BehaviorSubject');
   assert.match(navJs, /window\.__nervBackgroundOps\s*=/, 'must expose window.__nervBackgroundOps controller');
   assert.doesNotMatch(navJs, /function openProgressOnlyConfirm\(/, 'blocking openProgressOnlyConfirm must be removed');
+  assert.doesNotMatch(navJs, /\bstopConfirmProgress\s*\(/, 'openConfirm/closeConfirm must not call removed stopConfirmProgress()');
   assert.match(navJs, /function syncInlineBackgroundOps\(\)/, 'must mount contextual inline progress bars');
   assert.match(navJs, /function syncBgOpsPopover\(\)/, 'must sync toolbar multi-job popover');
   assert.ok(consoleJs.includes('__nerv_background_ops$'), 'assembled console.js must include backgroundOps$');
