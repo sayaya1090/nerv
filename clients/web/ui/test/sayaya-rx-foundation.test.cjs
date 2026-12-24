@@ -157,3 +157,24 @@ test('CASE-NERV-597: seats-ui, agents-ui, hub-ui, settings-ui, and cost-ui use s
   assert.match(costSrc, /\.switchMap\(winKey ->/);
   assert.match(costSrc, /RxBindings\.searchInput\(searchField, 140\)/);
 });
+
+test('CASE-NERV-599: shell-ui JS unifies route$, refresh/dock-live streams, confirm interval, and palette search with RxJS', () => {
+  const coreApiJs = readText('shell-ui/src/main/webapp/js/00-core-api-cache.js');
+  const navJs = readText('shell-ui/src/main/webapp/js/05-core-routing-nav.js');
+  const kbJs = readText('shell-ui/src/main/webapp/js/45-keyboard-and-palette.js');
+  const consoleJs = readText('shell-ui/src/main/webapp/console.js');
+  const liveSrc = readText('ui-components/src/main/java/dev/sayaya/nerv/components/Live.java');
+
+  assert.ok(coreApiJs.includes('window.__nerv_route$'), '00-core-api-cache.js must publish window.__nerv_route$');
+  assert.ok(consoleJs.includes('window.__nerv_route$'), 'assembled console.js must publish window.__nerv_route$');
+  assert.ok(liveSrc.includes('route()'), 'Live.java must expose route()');
+
+  assert.match(navJs, /refreshRequests\$\s*\.pipe\(rx\.switchMap\(/);
+  assert.match(navJs, /dockLiveRefreshRequests\$\s*\.pipe\(rx\.switchMap\(/);
+  assert.match(navJs, /confirmProgressSub = rx\.interval\(1000\)\.subscribe\(/);
+  assert.match(navJs, /emitRouteState\(/);
+
+  assert.match(kbJs, /window\.__nerv_shortcut_peek\$ = shortcutPeek\$/);
+  assert.match(kbJs, /rx\.fromEvent\(input, "input"\)/);
+  assert.match(kbJs, /rx\.debounceTime\(60\)/);
+});

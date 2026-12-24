@@ -66,6 +66,11 @@ public final class Live {
         return globalObservable("__nerv_session$");
     }
 
+    /** Global SPA route BehaviorSubject ({@code {path, menuId, detail, query}}). */
+    public static Observable<JsPropertyMap<Object>> route() {
+        return globalObservable("__nerv_route$");
+    }
+
     /** Stream of evidence invalidation scopes (e.g. {@code "*"}). */
     public static Observable<String> evidenceInvalidations() {
         return globalObservable("__nerv_evidence_invalidations$");

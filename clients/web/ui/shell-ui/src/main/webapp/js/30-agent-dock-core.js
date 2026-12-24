@@ -756,8 +756,7 @@
   let dockRefreshPending = false;
   let dockSnapshotTails = null;
   function resetAgentDock() {
-    clearTimeout(dockLiveRefreshTimer);
-    dockLiveRefreshTimer = 0;
+    cancelDockLiveRefresh();
     dockFetchEpoch = null;
     dockSnapshotTails = null;
     dockRefreshPending = false;
