@@ -1170,12 +1170,17 @@
     const visibleSts = byZone(state.seats, z);
     const visibleAgs = byZone(state.agents, z);
     const agByKey = Object.fromEntries(visibleAgs.map(a => [a.zone + ":" + a.delegate, a]));
+    const routines = (state.schedulerRoutines || []).filter(rt => z === "secure" || rt.zone === "open");
     const teamMap = new Map();
     for (const s of visibleSts) {
       const ag = agByKey[s.zone + ":" + s.delegate];
+      const seatRts = routines.filter(rt => rt.seat_id === s.seat_id && rt.enabled !== false);
+      const runningRts = seatRts.filter(rt => rt.last_status === "running").length;
+      const nextAt = seatRts.map(rt => rt.next_run_at || "").filter(Boolean).sort()[0] || "";
       teamMap.set(s.seat_id, {
         seat_id: s.seat_id, archetype_id: s.archetype_id, delegate: s.delegate,
-        model: s.model || "", zone: s.zone, agent_state: ag?.state || "idle"
+        model: s.model || "", zone: s.zone, agent_state: ag?.state || "idle",
+        active_routines: seatRts.length, running_routines: runningRts, next_routine_at: nextAt
       });
     }
     const squads = casesFor(z).filter(c => !c.archived).map(c => {
@@ -1215,6 +1220,95 @@
     });
     const teams = [...teamMap.values()].sort((a, b) => a.seat_id.localeCompare(b.seat_id));
     return {teams, squads};
+  }
+
+  function companionWorkloadsFor(z) {
+    const visibleSts = byZone(state.seats, z);
+    const visibleAgs = byZone(state.agents, z);
+    const agByKey = Object.fromEntries(visibleAgs.map(a => [a.zone + ":" + a.delegate, a]));
+    const visCases = casesFor(z).filter(c => !c.archived);
+    const visRoutines = (state.schedulerRoutines || []).filter(rt => z === "secure" || rt.zone === "open");
+
+    return visibleSts.map((s, idx) => {
+      const ag = agByKey[s.zone + ":" + s.delegate];
+      const seatRts = visRoutines.filter(rt => rt.seat_id === s.seat_id);
+      const current_work = [];
+      const upcoming_work = [];
+      const recent_work = [];
+
+      if (ag?.active_case_id) {
+        const activeC = visCases.find(c => c.case_id === ag.active_case_id);
+        current_work.push({
+          kind: "case",
+          id: ag.active_case_id,
+          title: activeC?.goal || ag.active_case_id,
+          status: "running",
+          at: "2026-12-24T13:15:00Z"
+        });
+      }
+      for (const c of visCases) {
+        if (c.case_id === ag?.active_case_id) continue;
+        const assigned = c.assigned_seat === s.seat_id || (idx === 0 && c.zone === s.zone);
+        if (!assigned) continue;
+        if (c.state === "verified" || c.state === "closed" || c.released) {
+          recent_work.push({kind: "case", id: c.case_id, title: c.goal || c.case_id, status: "done", at: "2026-12-24T11:40:00Z"});
+        } else {
+          upcoming_work.push({kind: "case", id: c.case_id, title: c.goal || c.case_id, status: "queued", at: "2026-12-24T14:00:00Z"});
+        }
+      }
+      for (const rt of seatRts) {
+        if (rt.enabled !== false) {
+          upcoming_work.push({
+            kind: "routine",
+            id: rt.id,
+            title: rt.title,
+            status: "queued",
+            schedule: rt.schedule || "24h",
+            at: rt.next_run_at || "2026-12-25T09:00:00Z"
+          });
+        }
+        if (rt.last_run_at) {
+          recent_work.push({
+            kind: "routine",
+            id: rt.id,
+            title: rt.title,
+            status: rt.last_status === "error" ? "error" : "done",
+            schedule: rt.schedule || "24h",
+            at: rt.last_run_at
+          });
+        }
+      }
+      // Ensure demo showcases card decks (>= 2 items) on primary seats
+      if (idx === 0 && upcoming_work.length < 3) {
+        upcoming_work.push(
+          {kind: "case", id: "CASE-DEMO-104", title: "결제 웹훅 재시도 지수 백오프 및 멱등키 검증", status: "queued", at: "2026-12-24T15:00:00Z"},
+          {kind: "routine", id: "rt_dep_audit", title: "의존성 CVE 취약점 일일 점검", status: "queued", schedule: "0 9 * * *", at: "2026-12-25T09:00:00Z"}
+        );
+      }
+      if (idx === 0 && recent_work.length < 3) {
+        recent_work.push(
+          {kind: "case", id: "CASE-DEMO-101", title: "주문 취소 트랜잭션 타임아웃 복구", status: "done", at: "2026-12-24T10:20:00Z"},
+          {kind: "case", id: "CASE-DEMO-102", title: "장바구니 동시성 락 경합 완화", status: "done", at: "2026-12-23T18:10:00Z"}
+        );
+      }
+      const status = current_work.length > 0 ? "running" : (upcoming_work.length > 0 ? "scheduled" : "idle");
+      return {
+        seat_id: s.seat_id,
+        delegate: s.delegate,
+        model: s.model || "",
+        zone: s.zone,
+        status,
+        cases_count_24h: Math.max(1, recent_work.filter(w => w.kind === "case").length),
+        routines_count_24h: recent_work.filter(w => w.kind === "routine").length + (seatRts.length > 0 ? 1 : 0),
+        active_minutes_24h: current_work.length > 0 ? 42 : 18,
+        cases_count_7d: Math.max(3, recent_work.filter(w => w.kind === "case").length + 3),
+        routines_count_7d: seatRts.length * 4 + 2,
+        active_minutes_7d: current_work.length > 0 ? 215 : 95,
+        current_work,
+        upcoming_work,
+        recent_work
+      };
+    });
   }
 
   function usageFor(z) {
@@ -4379,6 +4473,7 @@
         seats: byZone(state.seats, z),
         active_runs: activeRunsFor(z),
         recent_outputs: latestOutputsByDelegate(z),
+        companion_workloads: companionWorkloadsFor(z),
         squad_matrix: squadMatrixFor(z),
         scheduler: schedulerStatusFor(z)
       });

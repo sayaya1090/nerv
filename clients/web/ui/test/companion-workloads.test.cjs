@@ -7,21 +7,25 @@ const path = require('node:path');
 
 const uiRoot = path.resolve(__dirname, '..');
 
-test('CASE-NERV-558 / CASE-NERV-577: Agents.java renders companion workloads as per-companion Kanban lanes with card deck stack', () => {
+test('CASE-NERV-558 / CASE-NERV-581: Agents.java renders companion x status swimlane matrix with per-cell compact card decks and demo-mock wiring', () => {
   const agentsJava = fs.readFileSync(path.join(uiRoot, 'agents-ui/src/main/java/dev/sayaya/nerv/agents/Agents.java'), 'utf8');
   const agentsKo = JSON.parse(fs.readFileSync(path.join(uiRoot, 'agents-ui/src/main/i18n/language.ko.json'), 'utf8'));
   const agentsEn = JSON.parse(fs.readFileSync(path.join(uiRoot, 'agents-ui/src/main/i18n/language.en.json'), 'utf8'));
   const css = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/css/25-settings-peers-and-routines.css'), 'utf8');
   const consoleCss = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/console.css'), 'utf8');
+  const demoMock = fs.readFileSync(path.join(uiRoot, 'demo/demo-mock.js'), 'utf8');
 
   assert.match(agentsJava, /values\(payload,\s*"companion_workloads"\)/, 'Agents.java must read companion_workloads from payload');
-  assert.match(agentsJava, /boardSec\.id\s*=\s*"companion-workloads-panel"/, 'Agents.java must render #companion-workloads-panel');
-  assert.match(agentsJava, /lanes\.id\s*=\s*"companion-workloads-grid"/, 'Agents.java must render #companion-workloads-grid');
-  assert.match(agentsJava, /kanbanBoard\(/, 'Agents.java must use View.kanbanBoard for companion workloads');
-  assert.match(agentsJava, /kanbanLaneWithIcon\(lanes,\s*seatId/, 'each companion must render as a Kanban lane');
-  assert.match(agentsJava, /finishKanban\(lanes,\s*laneCounts\)/, 'workload Kanban must invoke finishKanban');
-  assert.match(agentsJava, /workload-kcard/, 'work items must render as individual Kanban cards');
-  assert.match(agentsJava, /workload-deck-trigger/, 'queued items >= 2 must render collapsible card deck trigger');
+  assert.match(agentsJava, /sec\.id\s*=\s*"companion-workloads-panel"/, 'Agents.java must render #companion-workloads-panel');
+  assert.match(agentsJava, /scroll\.id\s*=\s*"companion-workloads-grid"/, 'Agents.java must render #companion-workloads-grid');
+  assert.match(agentsJava, /workload-matrix-table/, 'Agents.java must render companion x status swimlane matrix table');
+  assert.match(agentsJava, /appendWorkloadColHeader\(headRow,\s*"queued"/, 'matrix must include queued column');
+  assert.match(agentsJava, /appendWorkloadColHeader\(headRow,\s*"running"/, 'matrix must include running column');
+  assert.match(agentsJava, /appendWorkloadColHeader\(headRow,\s*"done"/, 'matrix must include done column');
+  assert.match(agentsJava, /squad-row-head workload-row-head/, 'each companion must render as a matrix row header');
+  assert.match(agentsJava, /final String deckKey = seatId \+ ":" \+ colKey;/, 'each matrix cell must support independent card deck expansion');
+  assert.match(agentsJava, /workload-kcard/, 'work items must render as compact task cards');
+  assert.match(agentsJava, /workload-deck-trigger/, 'cells with >= 2 items must render collapsible card deck trigger');
   assert.match(agentsJava, /workload-deck-layer layer-2/, 'card deck must render stacked back layers');
   assert.match(agentsJava, /aria-expanded/, 'card deck toggle must expose aria-expanded');
   assert.match(agentsJava, /data-workload-range/, 'Agents.java must render 24h/7d range switcher');
@@ -32,15 +36,16 @@ test('CASE-NERV-558 / CASE-NERV-577: Agents.java renders companion workloads as 
   for (const key of [
     'agents.workloadTitle',
     'agents.workloadSubtitle',
+    'agents.workloadMatrixCorner',
+    'agents.workloadColQueued',
+    'agents.workloadColRunning',
+    'agents.workloadColDone',
     'agents.workloadRange24h',
     'agents.workloadRange7d',
     'agents.workloadStatusRunning',
     'agents.workloadStatusScheduled',
     'agents.workloadStatusIdle',
-    'agents.workloadSectionRunning',
-    'agents.workloadSectionRecentDone',
-    'agents.workloadSectionUpcoming',
-    'agents.workloadDeckMore',
+    'agents.workloadDeckMoreItems',
     'agents.workloadDeckExpand',
     'agents.workloadDeckCollapse',
     'agents.workloadOutcomeDone',
@@ -53,10 +58,12 @@ test('CASE-NERV-558 / CASE-NERV-577: Agents.java renders companion workloads as 
   }
   assert.deepEqual(Object.keys(agentsKo).sort(), Object.keys(agentsEn).sort());
 
-  assert.match(css, /\.kanban-board\.workload-board\s*>\s*\.lanes\s*\{/, 'workload Kanban board must define lane min-width');
+  assert.match(css, /\.workload-matrix-table\s*\{/, 'CSS must define .workload-matrix-table');
   assert.match(css, /\.workload-deck-layer\.layer-2\s*\{/, 'card deck CSS must style stacked back layers');
   assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)/, 'card deck animations must respect prefers-reduced-motion');
-  assert.ok(consoleCss.includes('.workload-deck-layer'), 'assembled console.css must include card deck styles');
+  assert.ok(consoleCss.includes('.workload-matrix-table'), 'assembled console.css must include swimlane matrix styles');
+  assert.match(demoMock, /companion_workloads:\s*companionWorkloadsFor\(z\)/, 'demo-mock.js /api/agents must return companion_workloads');
+  assert.match(demoMock, /active_routines:\s*seatRts\.length/, 'demo-mock.js squadMatrixFor must include active_routines');
 });
 
 test('CASE-NERV-558: SquadMatrix.java surfaces active/running autonomous routine badges linked to /agents', () => {
