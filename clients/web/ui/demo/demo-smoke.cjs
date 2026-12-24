@@ -563,16 +563,16 @@ async function run() {
     assert.match(new URL(manager.url()).pathname, at('/releases/new'));
     await manager.locator('#rel-back-btn').click();
 
-    // CASE-NERV-582: real Chromium E2E for Control hold-to-peek shortcut overlay
-    await manager.keyboard.down('Control');
+    // CASE-NERV-582 / CASE-NERV-626: real Chromium E2E for Alt/Option hold-to-peek shortcut overlay
+    await manager.keyboard.down('Alt');
     await manager.locator('#shortcut-peek-overlay:not([hidden])').waitFor({state: 'visible', timeout: 3000});
     const peekCheck = await manager.evaluate(() => ({
       badges: document.querySelectorAll('#shortcut-peek-overlay .shortcut-peek-badge').length,
       legend: Boolean(document.querySelector('#shortcut-peek-overlay .shortcut-peek-legend')),
     }));
     assert.ok(peekCheck.badges > 0 && peekCheck.legend,
-      'Control hold must render shortcut peek badges and legend in Chromium: ' + JSON.stringify(peekCheck));
-    await manager.keyboard.up('Control');
+      'Alt hold must render shortcut peek badges and legend in Chromium: ' + JSON.stringify(peekCheck));
+    await manager.keyboard.up('Alt');
     await manager.locator('#shortcut-peek-overlay').waitFor({state: 'hidden', timeout: 3000});
 
     await manager.locator('#zone').click().then(()=>manager.locator('#zone md-select-option[value="open"]').click());

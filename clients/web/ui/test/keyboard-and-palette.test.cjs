@@ -19,6 +19,122 @@ function loadDockHistoryFactory() {
   return mod.exports.createDockInputHistory;
 }
 
+function createShortcutHarness(platform = 'MacIntel') {
+  const kbJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/45-keyboard-and-palette.js'), 'utf8');
+  const docListeners = new Map();
+  const winListeners = new Map();
+  const elementsById = new Map();
+  const timers = [];
+  const navigated = [];
+  let dockToggleCount = 0;
+  let nextTimerId = 1;
+
+  function makeEl(tag, id = '', attrs = {}) {
+    const classes = new Set();
+    const children = [];
+    const el = {
+      tagName: tag.toUpperCase(),
+      id,
+      hidden: false,
+      isConnected: true,
+      style: {},
+      textContent: '',
+      className: '',
+      children,
+      classList: {
+        add: c => classes.add(c),
+        remove: c => classes.delete(c),
+        contains: c => classes.has(c),
+      },
+      getAttribute: k => (k in attrs ? attrs[k] : null),
+      setAttribute: (k, v) => { attrs[k] = String(v); },
+      getBoundingClientRect: () => ({ left: 12, top: 20, width: 48, height: 32 }),
+      appendChild: child => {
+        children.push(child);
+        if (child.id) elementsById.set(child.id, child);
+        return child;
+      },
+      append: (...nodes) => { for (const n of nodes) el.appendChild(n); },
+      replaceChildren: () => { children.length = 0; },
+      addEventListener: () => {},
+      focus: () => {},
+    };
+    if (id) elementsById.set(id, el);
+    return el;
+  }
+
+  const inboxLink = makeEl('md-navigation-rail-item', '', { href: '/inbox?ws=nerv' });
+  const casesLink = makeEl('md-navigation-rail-item', '', { href: '/cases?ws=nerv' });
+  const settingsBtn = makeEl('md-navigation-rail-item', 'open-settings', {});
+  const wsEl = makeEl('md-outlined-select', 'active-workspace', {});
+  const dockBtn = makeEl('button', 'dock-toggle', {});
+  const body = makeEl('body');
+
+  const fakeDoc = {
+    hidden: false,
+    body,
+    createElement: tag => makeEl(tag),
+    querySelectorAll: sel => (sel.includes('#railNav') ? [inboxLink, casesLink] : []),
+    querySelector: () => null,
+    addEventListener: (type, fn) => {
+      if (!docListeners.has(type)) docListeners.set(type, []);
+      docListeners.get(type).push(fn);
+    },
+  };
+  const fakeWin = {
+    innerWidth: 1440,
+    addEventListener: (type, fn) => {
+      if (!winListeners.has(type)) winListeners.set(type, []);
+      winListeners.get(type).push(fn);
+    },
+  };
+
+  const sandbox = {
+    document: fakeDoc,
+    window: fakeWin,
+    navigator: { platform, userAgent: platform },
+    $: id => elementsById.get(id) || null,
+    t: (_k, fb) => fb,
+    zone: 'secure',
+    dockOpen: false,
+    setDockDrawerOpen: next => { sandbox.dockOpen = next; dockToggleCount++; },
+    closeConfirm: () => {},
+    go: dest => navigated.push(dest),
+    menus: [],
+    cache: {},
+    dockSeats: [],
+    mountedOutput: null,
+    mountedReleases: null,
+    setTimeout: (fn, ms) => {
+      const id = nextTimerId++;
+      timers.push({ id, fn, ms, cleared: false });
+      return id;
+    },
+    clearTimeout: id => {
+      const entry = timers.find(item => item.id === id);
+      if (entry) entry.cleared = true;
+    },
+  };
+
+  vm.runInNewContext(kbJs, sandbox);
+
+  const fireDoc = (type, evt) => {
+    for (const fn of (docListeners.get(type) || [])) fn(evt);
+  };
+
+  return {
+    sandbox,
+    elementsById,
+    timers,
+    navigated,
+    getDockToggleCount: () => dockToggleCount,
+    fireDoc,
+    settingsBtn,
+    wsEl,
+    dockBtn,
+  };
+}
+
 test('CASE-NERV-478: createDockInputHistory preserves draft, deduplicates, caps at 50, and protects multiline mid-line editing', () => {
   const createDockInputHistory = loadDockHistoryFactory();
   const storeMap = new Map();
@@ -51,7 +167,7 @@ test('CASE-NERV-478: createDockInputHistory preserves draft, deduplicates, caps 
   assert.equal(capped[49], 'msg-59');
 });
 
-test('CASE-NERV-478: global keyboard shortcuts, focus guard, Control hold-to-peek overlay, and glassmorphism command palette', () => {
+test('CASE-NERV-478 / CASE-NERV-626: global keyboard shortcuts use Alt+event.code, OS-aware formatting, and glassmorphism palette', () => {
   const kbJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/45-keyboard-and-palette.js'), 'utf8');
   const kbCss = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/css/45-keyboard-and-palette.css'), 'utf8');
   const dockBootJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/50-agent-dock-ui-and-boot.js'), 'utf8');
@@ -60,18 +176,20 @@ test('CASE-NERV-478: global keyboard shortcuts, focus guard, Control hold-to-pee
   assert.match(dockBootJs, /dockInputHistory\.push\(dockHistoryKey\(\), question\)/, 'dock submit must push to dockInputHistory');
   assert.match(dockBootJs, /dockInputHistory\.navigate\(/, 'dock keydown must navigate dockInputHistory');
 
-  // Global shortcut mappings & focus guard
+  // Global shortcut mappings, OS formatter & physical key resolver
+  assert.match(kbJs, /function isMacPlatform\(/, 'must detect macOS vs Windows/Linux');
+  assert.match(kbJs, /function formatShortcut\(/, 'must format shortcuts per OS');
+  assert.match(kbJs, /function resolveShortcutKey\(/, 'must resolve physical e.code for IME & macOS Option');
   assert.match(kbJs, /function isEditableShortcutTarget\(/, 'must guard editable targets from single-key shortcuts');
   assert.match(kbJs, /MD-OUTLINED-TEXT-FIELD/, 'focus guard must include Material text fields');
-  assert.match(kbJs, /lowerKey === "k"/, 'must bind Cmd/Ctrl+K for command palette');
-  assert.match(kbJs, /lowerKey === "j"/, 'must bind Cmd/Ctrl+J for agent dock toggle');
-  assert.match(kbJs, /SHORTCUT_GO_MAP\s*=\s*\{[\s\S]*?i:\s*"\/inbox"[\s\S]*?s:\s*"\/settings"/, 'must define G sequence map');
-  assert.match(kbJs, /e\.key === "\?"/, 'must bind ? for shortcut cheatsheet');
+  assert.match(kbJs, /resolvedKey === "k"/, 'must bind Cmd/Ctrl+K for command palette');
+  assert.match(kbJs, /resolvedKey === "j"/, 'must bind Cmd/Ctrl+J for agent dock toggle');
+  assert.match(kbJs, /SHORTCUT_ALT_NAV_ROUTES/, 'must define Alt+1..6 navigation routes');
+  assert.match(kbJs, /resolvedKey === "\?"/, 'must bind ? for shortcut cheatsheet');
 
-  // Control hold-to-peek overlay (250ms debounce, combo cancel, keyup/blur/visibility cleanup)
-  assert.match(kbJs, /PEEK_HOLD_MS\s*=\s*250/, 'Control hold-to-peek must debounce 250ms');
-  assert.match(kbJs, /if \(peekHoldTimer \|\| peekActive\) hideShortcutPeekOverlay\(\);/, 'combo keys must cancel peek overlay immediately');
-  assert.match(kbJs, /addEventListener\("keyup"[\s\S]*?(?:e\.key === "Control"|isControlKeyEvent\(e\))/, 'Control keyup must hide peek overlay');
+  // Alt hold-to-peek overlay (250ms debounce, keyup/blur/visibility cleanup)
+  assert.match(kbJs, /PEEK_HOLD_MS\s*=\s*250/, 'Alt hold-to-peek must debounce 250ms');
+  assert.match(kbJs, /addEventListener\("keyup"[\s\S]*?isAltKeyEvent\(e\)/, 'Alt keyup must hide peek overlay');
   assert.match(kbJs, /addEventListener\("blur"/, 'window blur must hide peek overlay');
   assert.match(kbJs, /addEventListener\("visibilitychange"/, 'visibilitychange must hide peek overlay');
   assert.match(kbJs, /shortcut-peek-overlay/, 'must render #shortcut-peek-overlay');
@@ -82,161 +200,81 @@ test('CASE-NERV-478: global keyboard shortcuts, focus guard, Control hold-to-pee
   assert.match(kbJs, /function buildCommandPaletteItems\(/, 'must build searchable command palette items');
   assert.match(kbCss, /\.command-palette-card[\s\S]*?backdrop-filter:\s*blur/, 'command palette must use glassmorphism blur');
   assert.match(kbCss, /\.shortcut-hint-target/, 'CSS must style .shortcut-hint-target highlight ring');
-});
-
-test('CASE-NERV-535: Control key repeats do not cancel peek hold timer, rail targets strip ?ws= query & include #open-settings, and legend clears dock', () => {
-  const kbJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/45-keyboard-and-palette.js'), 'utf8');
-  const kbCss = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/css/45-keyboard-and-palette.css'), 'utf8');
-
-  // CSS dock clearance & high z-index
   assert.match(kbCss, /\.shortcut-peek-overlay\s*\{[^}]*z-index:\s*1450;/s);
   assert.match(kbCss, /\.shortcut-peek-legend\s*\{[^}]*bottom:\s*max\(22px,\s*calc\(var\(--nerv-dock-clearance,\s*0px\)\s*\+\s*16px\)\);/s);
-
-  // Behavioral simulation in vm: Control keydown(repeat:false) + multiple keydown(repeat:true) keeps timer & shows overlay
-  const docListeners = new Map();
-  const winListeners = new Map();
-  const elementsById = new Map();
-  const timers = [];
-  let nextTimerId = 1;
-
-  function makeEl(tag, id = '', attrs = {}) {
-    const classes = new Set();
-    const children = [];
-    const el = {
-      tagName: tag.toUpperCase(),
-      id,
-      hidden: false,
-      isConnected: true,
-      style: {},
-      textContent: '',
-      className: '',
-      children,
-      classList: {
-        add: c => classes.add(c),
-        remove: c => classes.delete(c),
-        contains: c => classes.has(c),
-      },
-      getAttribute: k => (k in attrs ? attrs[k] : null),
-      setAttribute: (k, v) => { attrs[k] = String(v); },
-      getBoundingClientRect: () => ({ left: 12, top: 20, width: 48, height: 32 }),
-      appendChild: child => {
-        children.push(child);
-        if (child.id) elementsById.set(child.id, child);
-        return child;
-      },
-      append: (...nodes) => { for (const n of nodes) el.appendChild(n); },
-      replaceChildren: () => { children.length = 0; },
-      addEventListener: () => {},
-    };
-    if (id) elementsById.set(id, el);
-    return el;
-  }
-
-  const inboxLink = makeEl('md-navigation-rail-item', '', { href: '/inbox?ws=nerv' });
-  const casesLink = makeEl('md-navigation-rail-item', '', { href: '/cases?ws=nerv' });
-  const settingsBtn = makeEl('md-navigation-rail-item', 'open-settings', {});
-  const body = makeEl('body');
-
-  const fakeDoc = {
-    hidden: false,
-    body,
-    createElement: tag => makeEl(tag),
-    querySelectorAll: sel => (sel.includes('#railNav') ? [inboxLink, casesLink] : []),
-    querySelector: () => null,
-    addEventListener: (type, fn) => {
-      if (!docListeners.has(type)) docListeners.set(type, []);
-      docListeners.get(type).push(fn);
-    },
-  };
-  const fakeWin = {
-    innerWidth: 1440,
-    addEventListener: (type, fn) => {
-      if (!winListeners.has(type)) winListeners.set(type, []);
-      winListeners.get(type).push(fn);
-    },
-  };
-
-  const sandbox = {
-    document: fakeDoc,
-    window: fakeWin,
-    $: id => elementsById.get(id) || null,
-    t: (_k, fb) => fb,
-    zone: 'secure',
-    dockOpen: false,
-    setDockDrawerOpen: () => {},
-    closeConfirm: () => {},
-    go: () => {},
-    menus: [],
-    cache: {},
-    dockSeats: [],
-    setTimeout: (fn, ms) => {
-      const id = nextTimerId++;
-      timers.push({ id, fn, ms, cleared: false });
-      return id;
-    },
-    clearTimeout: id => {
-      const entry = timers.find(item => item.id === id);
-      if (entry) entry.cleared = true;
-    },
-  };
-
-  vm.runInNewContext(kbJs, sandbox);
-
-  const fireDoc = (type, evt) => {
-    for (const fn of (docListeners.get(type) || [])) fn(evt);
-  };
-
-  // 1. Initial Control press schedules 250ms hold timer
-  fireDoc('keydown', { key: 'Control', repeat: false, metaKey: false, altKey: false, shiftKey: false });
-  assert.equal(timers.length, 1, 'initial Control keydown should schedule hold timer');
-  assert.equal(timers[0].ms, 250);
-  assert.equal(timers[0].cleared, false);
-
-  // 2. Repeated Control keydown events while held MUST NOT cancel the timer
-  fireDoc('keydown', { key: 'Control', repeat: true, metaKey: false, altKey: false, shiftKey: false });
-  fireDoc('keydown', { key: 'Control', repeat: true, metaKey: false, altKey: false, shiftKey: false });
-  assert.equal(timers.length, 1, 'Control repeats must not create duplicate timers');
-  assert.equal(timers[0].cleared, false, 'Control repeats must NOT cancel peekHoldTimer');
-
-  // 3. Fire timer -> overlay becomes visible with badges for ?ws=nerv links AND #open-settings
-  timers[0].fn();
-  const ov = elementsById.get('shortcut-peek-overlay');
-  assert.ok(ov && ov.hidden === false, '#shortcut-peek-overlay must be visible after hold timer fires');
-  const badgeTexts = ov.children.filter(c => c.className === 'shortcut-peek-badge').map(c => c.textContent);
-  assert.ok(badgeTexts.includes('G I'), 'badge must match /inbox?ws=nerv link');
-  assert.ok(badgeTexts.includes('G C'), 'badge must match /cases?ws=nerv link');
-  assert.ok(badgeTexts.includes('G S'), 'badge must include #open-settings');
-
-  // 4. Further Control repeats while active MUST NOT hide the overlay
-  fireDoc('keydown', { key: 'Control', repeat: true, metaKey: false, altKey: false, shiftKey: false });
-  assert.equal(ov.hidden, false, 'Control repeat while active must keep overlay open');
-
-  // 5. Combo key (e.g. Ctrl+C) cancels overlay immediately
-  fireDoc('keydown', { key: 'c', repeat: false, ctrlKey: true, metaKey: false, altKey: false, shiftKey: false, preventDefault() {} });
-  assert.equal(ov.hidden, true, 'combo key must immediately hide peek overlay');
-
-  // 6. Control keyup hides active overlay
-  fireDoc('keydown', { key: 'Control', repeat: false, metaKey: false, altKey: false, shiftKey: false });
-  timers[timers.length - 1].fn();
-  assert.equal(ov.hidden, false);
-  fireDoc('keyup', { key: 'Control' });
-  assert.equal(ov.hidden, true, 'Control keyup must hide peek overlay');
-
-  // 7. CASE-NERV-582: Korean IME reports e.key="Process" with physical e.code="ControlLeft"/"ControlRight"
-  const prevTimers = timers.length;
-  fireDoc('keydown', { key: 'Process', code: 'ControlLeft', repeat: false, metaKey: false, altKey: false, shiftKey: false });
-  assert.equal(timers.length, prevTimers + 1, 'Korean IME ControlLeft keydown must schedule hold timer');
-  fireDoc('keydown', { key: 'Process', code: 'ControlLeft', repeat: true, metaKey: false, altKey: false, shiftKey: false });
-  assert.equal(timers[timers.length - 1].cleared, false, 'Korean IME ControlLeft repeat must NOT cancel hold timer');
-  timers[timers.length - 1].fn();
-  assert.equal(ov.hidden, false, '#shortcut-peek-overlay must open under Korean IME ControlLeft hold');
-  fireDoc('keyup', { key: 'Process', code: 'ControlLeft' });
-  assert.equal(ov.hidden, true, 'Korean IME ControlLeft keyup must hide peek overlay');
 });
 
-test('CASE-NERV-582: demo-smoke.cjs verifies Control hold-to-peek overlay in real Chromium', () => {
+test('CASE-NERV-626: macOS renders ⌥/⌘ labels, Alt hold executes immediately on digit press, and Korean IME/Option chars work', () => {
+  const h = createShortcutHarness('MacIntel');
+
+  // 1. Initial Alt press schedules 250ms hold timer; repeats do not cancel it
+  h.fireDoc('keydown', { key: 'Alt', code: 'AltLeft', repeat: false, metaKey: false, ctrlKey: false, altKey: true, shiftKey: false });
+  assert.equal(h.timers.length, 1);
+  assert.equal(h.timers[0].ms, 250);
+  h.fireDoc('keydown', { key: 'Alt', code: 'AltLeft', repeat: true, metaKey: false, ctrlKey: false, altKey: true, shiftKey: false });
+  assert.equal(h.timers[0].cleared, false);
+
+  // 2. Fire timer -> overlay renders macOS ⌥1, ⌥2, ⌥6, ⌘K, ⌘J badges
+  h.timers[0].fn();
+  const ov = h.elementsById.get('shortcut-peek-overlay');
+  assert.ok(ov && ov.hidden === false, '#shortcut-peek-overlay must be visible after Alt hold');
+  const macBadges = ov.children.filter(c => c.className === 'shortcut-peek-badge').map(c => c.textContent);
+  assert.ok(macBadges.includes('⌥1'), `expected ⌥1 on macOS, got ${JSON.stringify(macBadges)}`);
+  assert.ok(macBadges.includes('⌥2'), `expected ⌥2 on macOS, got ${JSON.stringify(macBadges)}`);
+  assert.ok(macBadges.includes('⌥6'), `expected ⌥6 for #open-settings on macOS, got ${JSON.stringify(macBadges)}`);
+  assert.ok(macBadges.includes('⌘K'), `expected ⌘K on macOS, got ${JSON.stringify(macBadges)}`);
+  assert.ok(macBadges.includes('⌘J'), `expected ⌘J on macOS, got ${JSON.stringify(macBadges)}`);
+
+  // 3. While Alt is still held (peekActive), pressing Option+1 (macOS produces e.key="¡", e.code="Digit1") navigates immediately & hides overlay!
+  let prevented = false;
+  h.fireDoc('keydown', { key: '¡', code: 'Digit1', repeat: false, metaKey: false, ctrlKey: false, altKey: true, shiftKey: false, preventDefault() { prevented = true; } });
+  assert.equal(prevented, true, 'Alt+1 must preventDefault macOS special char');
+  assert.equal(ov.hidden, true, 'Alt+1 while peeking must close peek overlay');
+  assert.deepEqual(h.navigated, ['/inbox']);
+
+  // 4. Korean IME ⌘K (e.key="ㅏ", e.code="KeyK") opens command palette
+  h.fireDoc('keydown', { key: 'ㅏ', code: 'KeyK', isComposing: true, repeat: false, metaKey: true, ctrlKey: false, altKey: false, shiftKey: false, preventDefault() {} });
+  const palette = h.elementsById.get('command-palette');
+  assert.ok(palette && palette.hidden === false, 'Korean IME Cmd+K must open command palette');
+  h.fireDoc('keydown', { key: 'Escape', preventDefault() {} });
+  assert.equal(palette.hidden, true);
+
+  // 5. Korean IME ⌘J (e.key="ㅓ", e.code="KeyJ") toggles agent dock
+  h.fireDoc('keydown', { key: 'ㅓ', code: 'KeyJ', isComposing: true, repeat: false, metaKey: true, ctrlKey: false, altKey: false, shiftKey: false, preventDefault() {} });
+  assert.equal(h.getDockToggleCount(), 1, 'Korean IME Cmd+J must toggle agent dock');
+
+  // 6. Option+/ (e.key="÷", e.code="Slash") opens cheatsheet
+  h.fireDoc('keydown', { key: '÷', code: 'Slash', repeat: false, metaKey: false, ctrlKey: false, altKey: true, shiftKey: false, preventDefault() {} });
+  const sheet = h.elementsById.get('shortcut-cheatsheet');
+  assert.ok(sheet && sheet.hidden === false, 'Option+/ must open shortcut cheatsheet');
+
+  // 7. Korean IME Process event with code="AltLeft" opens & closes peek overlay
+  h.fireDoc('keydown', { key: 'Escape', preventDefault() {} });
+  const prevTimers = h.timers.length;
+  h.fireDoc('keydown', { key: 'Process', code: 'AltLeft', repeat: false, metaKey: false, ctrlKey: false, altKey: true, shiftKey: false });
+  assert.equal(h.timers.length, prevTimers + 1);
+  h.timers[h.timers.length - 1].fn();
+  assert.equal(ov.hidden, false);
+  h.fireDoc('keyup', { key: 'Process', code: 'AltLeft' });
+  assert.equal(ov.hidden, true);
+});
+
+test('CASE-NERV-626: Windows/Linux renders Alt+1..6 and Ctrl+K/J shortcut labels', () => {
+  const h = createShortcutHarness('Win32');
+  h.fireDoc('keydown', { key: 'Alt', code: 'AltLeft', repeat: false, metaKey: false, ctrlKey: false, altKey: true, shiftKey: false });
+  h.timers[0].fn();
+  const ov = h.elementsById.get('shortcut-peek-overlay');
+  const winBadges = ov.children.filter(c => c.className === 'shortcut-peek-badge').map(c => c.textContent);
+  assert.ok(winBadges.includes('Alt+1'), `expected Alt+1 on Windows, got ${JSON.stringify(winBadges)}`);
+  assert.ok(winBadges.includes('Alt+2'), `expected Alt+2 on Windows, got ${JSON.stringify(winBadges)}`);
+  assert.ok(winBadges.includes('Alt+6'), `expected Alt+6 on Windows, got ${JSON.stringify(winBadges)}`);
+  assert.ok(winBadges.includes('Ctrl+K'), `expected Ctrl+K on Windows, got ${JSON.stringify(winBadges)}`);
+  assert.ok(winBadges.includes('Ctrl+J'), `expected Ctrl+J on Windows, got ${JSON.stringify(winBadges)}`);
+});
+
+test('CASE-NERV-582 / CASE-NERV-626: demo-smoke.cjs verifies Alt hold-to-peek overlay in real Chromium', () => {
   const smoke = fs.readFileSync(path.join(uiRoot, 'demo/demo-smoke.cjs'), 'utf8');
-  assert.match(smoke, /keyboard\.down\(['"]Control['"]\)/, 'demo-smoke.cjs must hold Control in Chromium');
+  assert.match(smoke, /keyboard\.down\(['"]Alt['"]\)/, 'demo-smoke.cjs must hold Alt in Chromium');
   assert.match(smoke, /#shortcut-peek-overlay:not\(\[hidden\]\)/, 'demo-smoke.cjs must wait for visible #shortcut-peek-overlay');
-  assert.match(smoke, /keyboard\.up\(['"]Control['"]\)/, 'demo-smoke.cjs must release Control and verify overlay hides');
+  assert.match(smoke, /keyboard\.up\(['"]Alt['"]\)/, 'demo-smoke.cjs must release Alt and verify overlay hides');
 });
