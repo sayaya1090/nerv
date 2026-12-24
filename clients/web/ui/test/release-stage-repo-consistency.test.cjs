@@ -58,12 +58,12 @@ test('ReleaseProjects filters #proj-upstream-targets to same repo_id and deselec
     );
     assert.match(
         src,
-        /repoInput\.addEventListener\("change", evt -> \{\s*syncUpstreamsForRepo\.run\(\);/,
+        /(?:repoInput\.addEventListener\("change",\s*|Observable\.fromEvent\(repoInput, "change"\)\.subscribe\()evt -> \{\s*syncUpstreamsForRepo\.run\(\);/,
         'changing #proj-repo must immediately re-filter #proj-upstream-targets'
     );
     assert.match(
         src,
-        /repoInput\.addEventListener\("input", evt -> syncUpstreamsForRepo\.run\(\)\);/,
+        /(?:repoInput\.addEventListener\("input",\s*|Observable\.fromEvent\(repoInput, "input"\)\.subscribe\()evt -> syncUpstreamsForRepo\.run\(\)\)\)?;/,
         'typing into #proj-repo must immediately re-filter #proj-upstream-targets'
     );
 });
