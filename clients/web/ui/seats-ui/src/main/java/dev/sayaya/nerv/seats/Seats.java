@@ -162,7 +162,6 @@ public class Seats implements EntryPoint {
         if (canManageSeats) {
             panel("provision", () -> seatEditorForm.renderProvisionSeatPanel(payload), fields(payload, "workspace_id", "repos", "templates", "native_routes", "template_routes", "runtime_providers"));
         }
-        panel("org-impact", () -> judgeModelsPanel.renderOrgImpactPanel(scopeKey), scopeKey, lastOrgImpact);
         String localNode=str(payload,"local_node");
         if (!localNode.isEmpty() || !values(payload,"remote_nodes").isEmpty()) {
             panel("local-node", () -> nodeHeading(Labels.t("cluster.local","이 노드"), localNode, "active"), localNode);

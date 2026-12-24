@@ -34,6 +34,7 @@
   "cost.caseCount": "{0}개 케이스",
   "cost.orgImpactTitle": "에이전트 구성 변경 전후 비용 효율 요약",
   "cost.orgImpactOpenSeats": "컴패니언 화면에서 상세 평가 보기",
+  "cost.orgImpactRefresh": "재평가",
   "cost.orgImpactCostPerCase": "완료당 비용 (전 → 후)",
   "cost.orgImpactTokensPerCase": "완료당 토큰 (전 → 후)",
   "cost.orgImpactSamples": "비교 표본 (전 / 후)",
