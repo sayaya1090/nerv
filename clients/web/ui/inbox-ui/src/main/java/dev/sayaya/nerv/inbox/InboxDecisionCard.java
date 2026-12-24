@@ -289,6 +289,8 @@ final class InboxDecisionCard {
         final int[] propOrigMinutes = new int[]{0};
         final String[] propOrigRelease = new String[]{""};
         final boolean[] propOrigAutoMerge = new boolean[]{false};
+        final String[] propDefaultRelease = new String[]{""};
+        final boolean[] propDefaultAutoMerge = new boolean[]{false};
         final String[] propOrigProject = new String[]{""};
         final boolean isEditableCaseProposal = "case_propose".equals(kind) && !alreadyResolved;
         if (isEditableCaseProposal) {
@@ -324,12 +326,32 @@ final class InboxDecisionCard {
             propOrigAutoMerge[0] = draftObj != null && bool(draftObj, "auto_merge_on_verify");
             propOrigProject[0] = draftObj != null ? str(draftObj, "project_id") : "";
 
+            String firstActiveRelId = "";
+            for (JSONValue rv : values(payload, "active_releases")) {
+                JSONObject relObj = rv == null ? null : rv.isObject();
+                if (relObj == null) continue;
+                String rid = str(relObj, "release_id").trim();
+                if (!rid.isEmpty()) {
+                    firstActiveRelId = rid;
+                    break;
+                }
+            }
+            propDefaultRelease[0] = !propOrigRelease[0].trim().isEmpty()
+                    ? propOrigRelease[0].trim()
+                    : firstActiveRelId;
+            propDefaultAutoMerge[0] = !propDefaultRelease[0].isEmpty()
+                    && (propOrigRelease[0].trim().isEmpty() || propOrigAutoMerge[0]);
+
             String curGoal = host.draftProposalGoals.getOrDefault(cardKey, propOrigGoal[0]);
             String curDetails = host.draftProposalDetails.getOrDefault(cardKey, propOrigDetails[0]);
             String curSeat = host.draftProposalSeats.getOrDefault(cardKey, propOrigSeat[0]);
             String curMinutes = host.draftProposalMinutes.getOrDefault(cardKey, propOrigMinutes[0] > 0 ? String.valueOf(propOrigMinutes[0]) : "");
-            String curRelease = host.draftProposalReleases.getOrDefault(cardKey, propOrigRelease[0]);
-            boolean curAutoMerge = host.draftProposalAutoMerge.getOrDefault(cardKey, propOrigAutoMerge[0]);
+            String curRelease = host.draftProposalReleases.containsKey(cardKey)
+                    ? host.draftProposalReleases.get(cardKey)
+                    : propDefaultRelease[0];
+            boolean curAutoMerge = host.draftProposalAutoMerge.containsKey(cardKey)
+                    ? host.draftProposalAutoMerge.get(cardKey)
+                    : propDefaultAutoMerge[0];
             String curProject = host.draftProposalProjects.getOrDefault(cardKey, propOrigProject[0]);
 
             HTMLDetailsElement editDetails = (HTMLDetailsElement) DomGlobal.document.createElement("details");
@@ -503,15 +525,19 @@ final class InboxDecisionCard {
                 String s = host.draftProposalSeats.getOrDefault(cardKey, propOrigSeat[0]).trim();
                 String mStr = host.draftProposalMinutes.getOrDefault(cardKey, propOrigMinutes[0] > 0 ? String.valueOf(propOrigMinutes[0]) : "").trim();
                 String origMStr = propOrigMinutes[0] > 0 ? String.valueOf(propOrigMinutes[0]) : "";
-                String r = host.draftProposalReleases.getOrDefault(cardKey, propOrigRelease[0]).trim();
-                boolean am = host.draftProposalAutoMerge.getOrDefault(cardKey, propOrigAutoMerge[0]);
+                String r = (host.draftProposalReleases.containsKey(cardKey)
+                        ? host.draftProposalReleases.get(cardKey)
+                        : propDefaultRelease[0]).trim();
+                boolean am = host.draftProposalAutoMerge.containsKey(cardKey)
+                        ? host.draftProposalAutoMerge.get(cardKey)
+                        : propDefaultAutoMerge[0];
                 String p = host.draftProposalProjects.getOrDefault(cardKey, propOrigProject[0]).trim();
                 boolean dirty = !g.equals(propOrigGoal[0].trim())
                         || !d.equals(propOrigDetails[0].trim())
                         || !s.equals(propOrigSeat[0].trim())
                         || !mStr.equals(origMStr)
-                        || !r.equals(propOrigRelease[0].trim())
-                        || am != propOrigAutoMerge[0]
+                        || !r.equals(propDefaultRelease[0])
+                        || am != propDefaultAutoMerge[0]
                         || !p.equals(propOrigProject[0].trim());
                 if (dirty) {
                     editedBadge.removeAttribute("hidden");
@@ -562,8 +588,15 @@ final class InboxDecisionCard {
                 host.draftProposalProjects.put(cardKey, fieldValue(projSel));
                 syncEditedBadge.run();
             });
+            final String[] prevInboxRel = new String[]{curRelease.trim()};
             relSel.addEventListener("change", evt -> {
-                host.draftProposalReleases.put(cardKey, fieldValue(relSel));
+                String nextRel = fieldValue(relSel).trim();
+                host.draftProposalReleases.put(cardKey, nextRel);
+                if (prevInboxRel[0].isEmpty() && !nextRel.isEmpty()) {
+                    setSwitchSelected(autoMergeSwitch, true);
+                    host.draftProposalAutoMerge.put(cardKey, true);
+                }
+                prevInboxRel[0] = nextRel;
                 syncInboxAutoMergeGuard.run();
                 syncEditedBadge.run();
             });
@@ -586,10 +619,10 @@ final class InboxDecisionCard {
                 setFieldValue(seatSel, propOrigSeat[0]);
                 setFieldValue(minIn, propOrigMinutes[0] > 0 ? String.valueOf(propOrigMinutes[0]) : "");
                 setFieldValue(projSel, propOrigProject[0]);
-                setFieldValue(relSel, propOrigRelease[0]);
-                setSwitchSelected(autoMergeSwitch, propOrigAutoMerge[0]);
-                if (propOrigAutoMerge[0]) autoMergeWrap.classList.add("is-active");
-                else autoMergeWrap.classList.remove("is-active");
+                setFieldValue(relSel, propDefaultRelease[0]);
+                prevInboxRel[0] = propDefaultRelease[0];
+                setSwitchSelected(autoMergeSwitch, propDefaultAutoMerge[0]);
+                syncInboxAutoMergeGuard.run();
                 syncEditedBadge.run();
             });
             editDetails.addEventListener("toggle", evt -> {
@@ -705,8 +738,12 @@ final class InboxDecisionCard {
                         String d = host.draftProposalDetails.getOrDefault(cardKey, propOrigDetails[0]).trim();
                         String s = host.draftProposalSeats.getOrDefault(cardKey, propOrigSeat[0]).trim();
                         String mStr = host.draftProposalMinutes.getOrDefault(cardKey, propOrigMinutes[0] > 0 ? String.valueOf(propOrigMinutes[0]) : "").trim();
-                        String rel = host.draftProposalReleases.getOrDefault(cardKey, propOrigRelease[0]).trim();
-                        boolean autoMerge = host.draftProposalAutoMerge.getOrDefault(cardKey, propOrigAutoMerge[0]);
+                        String rel = (host.draftProposalReleases.containsKey(cardKey)
+                                ? host.draftProposalReleases.get(cardKey)
+                                : propDefaultRelease[0]).trim();
+                        boolean autoMerge = host.draftProposalAutoMerge.containsKey(cardKey)
+                                ? host.draftProposalAutoMerge.get(cardKey)
+                                : propDefaultAutoMerge[0];
                         String proj = host.draftProposalProjects.getOrDefault(cardKey, propOrigProject[0]).trim();
                         if (!g.isEmpty() && !g.equals(propOrigGoal[0].trim())) {
                             ov.put("goal", new com.google.gwt.json.client.JSONString(g));

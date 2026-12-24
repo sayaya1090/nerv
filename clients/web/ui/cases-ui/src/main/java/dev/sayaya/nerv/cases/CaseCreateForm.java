@@ -149,11 +149,22 @@ final class CaseCreateForm {
         HTMLElement releaseGroup = add(grid, "div", "");
         releaseGroup.className = "case-release-options-group form-span-full";
 
+        String firstActiveReleaseId = "";
+        for (JSONValue rv : values(payload, "active_releases")) {
+            JSONObject rel = rv == null ? null : rv.isObject();
+            if (rel == null) continue;
+            String rid = str(rel, "release_id").trim();
+            if (!rid.isEmpty()) {
+                firstActiveReleaseId = rid;
+                break;
+            }
+        }
+
         HTMLElement targetReleaseSelect = add(releaseGroup, "md-outlined-select", "");
         targetReleaseSelect.id = "new-case-target-release";
         targetReleaseSelect.setAttribute("label", Labels.t("cases.targetReleaseLabel", "대상 릴리즈 자동 편입 (선택)"));
         Icons.slot(targetReleaseSelect, "leading-icon", Icons.ROCKET_SOLID);
-        appendSelectOption(targetReleaseSelect, "", Labels.t("cases.targetReleaseNone", "없음 (일반 케이스)"), true);
+        appendSelectOption(targetReleaseSelect, "", Labels.t("cases.targetReleaseNone", "없음 (일반 케이스)"), firstActiveReleaseId.isEmpty());
         for (JSONValue rv : values(payload, "active_releases")) {
             JSONObject rel = rv.isObject();
             if (rel == null) continue;
@@ -162,7 +173,7 @@ final class CaseCreateForm {
             String ver = str(rel, "version").trim();
             String title = str(rel, "title").trim();
             String label = ver.isEmpty() ? rid : (ver + " · " + (title.isEmpty() ? rid : title));
-            appendSelectOption(targetReleaseSelect, rid, label, false);
+            appendSelectOption(targetReleaseSelect, rid, label, rid.equals(firstActiveReleaseId));
         }
 
         HTMLElement autoMergeWrap = add(releaseGroup, "label", "");
@@ -201,7 +212,16 @@ final class CaseCreateForm {
                 autoMergeHint.setAttribute("hidden", "");
             }
         };
-        targetReleaseSelect.addEventListener("change", evt -> syncCreateAutoMergeGuard.run());
+        setSwitchSelected(autoMergeSwitch, !firstActiveReleaseId.isEmpty());
+        final String[] prevCreateRel = new String[]{firstActiveReleaseId};
+        targetReleaseSelect.addEventListener("change", evt -> {
+            String nextRel = fieldValue(targetReleaseSelect).trim();
+            if (prevCreateRel[0].isEmpty() && !nextRel.isEmpty()) {
+                setSwitchSelected(autoMergeSwitch, true);
+            }
+            prevCreateRel[0] = nextRel;
+            syncCreateAutoMergeGuard.run();
+        });
         autoMergeSwitch.addEventListener("change", evt -> syncCreateAutoMergeGuard.run());
         syncCreateAutoMergeGuard.run();
 

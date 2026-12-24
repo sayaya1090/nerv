@@ -547,7 +547,15 @@ final class CaseDetailPanel {
                     else amWrap.classList.remove("is-active");
                 }
             };
-            relSelect.addEventListener("change", evt -> syncDetailAutoMergeGuard.run());
+            final String[] prevDetailRel = new String[]{targetRelId};
+            relSelect.addEventListener("change", evt -> {
+                String nextRel = fieldValue(relSelect).trim();
+                if (prevDetailRel[0].isEmpty() && !nextRel.isEmpty()) {
+                    CaseCreateForm.setSwitchSelected(amSwitch, true);
+                }
+                prevDetailRel[0] = nextRel;
+                syncDetailAutoMergeGuard.run();
+            });
             amSwitch.addEventListener("change", evt -> syncDetailAutoMergeGuard.run());
             syncDetailAutoMergeGuard.run();
             final String targetCaseIdForRel = str(row, "case_id");

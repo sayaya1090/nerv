@@ -112,3 +112,25 @@ test('CASE-NERV-561: auto-merge toggle hides redundant enabled subtitle and wrap
   assert.match(css, /\.case-auto-merge-toggle\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;/s);
   assert.ok(consoleCss.includes('.case-auto-merge-copy small[hidden]'), 'assembled console.css must include hidden hint rule');
 });
+
+test('CASE-NERV-583: defaults to earliest active release and enables auto-merge ON when release is assigned', () => {
+  const createSrc = readText('cases-ui/src/main/java/dev/sayaya/nerv/cases/CaseCreateForm.java');
+  const detailSrc = readText('cases-ui/src/main/java/dev/sayaya/nerv/cases/CaseDetailPanel.java');
+  const inboxSrc = readText('inbox-ui/src/main/java/dev/sayaya/nerv/inbox/InboxDecisionCard.java');
+
+  // 1. CaseCreateForm defaults to first active release + auto-merge ON, and turns ON on empty -> assigned transition
+  assert.match(createSrc, /String firstActiveReleaseId = "";/);
+  assert.match(createSrc, /appendSelectOption\(targetReleaseSelect, rid, label, rid\.equals\(firstActiveReleaseId\)\);/);
+  assert.match(createSrc, /setSwitchSelected\(autoMergeSwitch, !firstActiveReleaseId\.isEmpty\(\)\);/);
+  assert.match(createSrc, /if \(prevCreateRel\[0\]\.isEmpty\(\) && !nextRel\.isEmpty\(\)\)\s*\{\s*setSwitchSelected\(autoMergeSwitch, true\);\s*\}/s);
+
+  // 2. CaseDetailPanel turns auto-merge ON when transitioning from unassigned -> assigned release
+  assert.match(detailSrc, /final String\[\] prevDetailRel = new String\[\]\{targetRelId\};/);
+  assert.match(detailSrc, /if \(prevDetailRel\[0\]\.isEmpty\(\) && !nextRel\.isEmpty\(\)\)\s*\{\s*CaseCreateForm\.setSwitchSelected\(amSwitch, true\);\s*\}/s);
+
+  // 3. InboxDecisionCard defaults to first active release + auto-merge ON, turns ON on empty -> assigned, and submits defaults on approve
+  assert.match(inboxSrc, /propDefaultRelease\[0\] = !propOrigRelease\[0\]\.trim\(\)\.isEmpty\(\)\s*\?\s*propOrigRelease\[0\]\.trim\(\)\s*:\s*firstActiveRelId;/s);
+  assert.match(inboxSrc, /propDefaultAutoMerge\[0\] = !propDefaultRelease\[0\]\.isEmpty\(\)\s*&&\s*\(propOrigRelease\[0\]\.trim\(\)\.isEmpty\(\) \|\| propOrigAutoMerge\[0\]\);/s);
+  assert.match(inboxSrc, /if \(prevInboxRel\[0\]\.isEmpty\(\) && !nextRel\.isEmpty\(\)\)\s*\{\s*setSwitchSelected\(autoMergeSwitch, true\);\s*host\.draftProposalAutoMerge\.put\(cardKey, true\);\s*\}/s);
+  assert.match(inboxSrc, /String rel = \(host\.draftProposalReleases\.containsKey\(cardKey\)\s*\?\s*host\.draftProposalReleases\.get\(cardKey\)\s*:\s*propDefaultRelease\[0\]\)\.trim\(\);/s);
+});
