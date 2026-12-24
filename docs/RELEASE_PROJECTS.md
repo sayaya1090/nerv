@@ -4,8 +4,8 @@
 
 ## 콘솔 전용 화면과 URL
 
-- `/releases` : 릴리즈 승격 파이프라인 보드 (`소스 저장소 -> 1단계 스테이지 -> 2단계 스테이지`), 마일스톤 칸반, 추적 그래프
-- `/releases/new` : 새 릴리즈 계획 작성 전용 화면 (대상 스테이지 그래프 선택, 선택한 스테이지의 `repo_id`로 `target_repo_id`·포함 케이스 칩 자동 잠금 및 직전 배포 태그/커밋 SHA 기반 `#new-rel-rollback` 자동 채움 포함)
+- `/releases` : 최상단 `ReleasePipelineGraph` 기반 릴리즈 승격 파이프라인 보드 (`소스 저장소 -> 1단계 스테이지 -> 2단계 스테이지`), 마일스톤 칸반, 하단 추적 그래프
+- `/releases/new` : 새 릴리즈 계획 작성 전용 화면 (전용 릴리즈 브랜치 `#new-rel-branch` `release/v{version}` 기본 활성화, 대상 스테이지 그래프 선택, 선택한 스테이지의 `repo_id`로 `target_repo_id`·포함 케이스 칩 자동 잠금 및 직전 배포 태그/커밋 SHA 기반 `#new-rel-rollback` 자동 채움, 비차단 PR 자동 Merge 진행 추적 포함)
 - `/releases/:releaseId/edit` : 릴리즈 계획 수정 전용 화면
 - `/releases/stages` : 배포 스테이지 목록 (상단 의존관계 그래프와 하단 스테이지 카드 모두 `upstream_targets` 위상 깊이 → 저장소 → 환경 진행 순으로 정렬)
 - `/releases/stages/new` : 새 배포 스테이지 등록 전용 화면 (워크스페이스 등록 저장소 기본 선택 및 동일 `repo_id` 선행 스테이지만 선택 허용)
@@ -25,8 +25,9 @@
   - 검증 전용 케이스는 ① `included_cases` 혼입 차단(`ErrVerificationCaseNotReleasable`, `/releases/new` UI에서도 자동 제외), ② 동일 `(release_id, milestone_id, candidate_sha)` 멱등 생성(`failed` 마일스톤은 재실행 허용) 및 `passed` 시 자동 아카이브(실행 중이 아닌 실패·정체 검증 케이스는 수동 아카이브 가능, `CASE-232`), ③ 독 `default` 세션과 분리된 전용 세션(`verify-...`) 격리·좌석 작업 공간 락(`ErrSeatWorkspaceBusy`) 지수 백오프 대기 및 읽기 전용 `Consult` 강제(쓰기 워크트리·커밋·자동 PR 차단, `CASE-233`), ④ 바인딩된 `(release_id, milestone_id)` 스코프 제한(`nerv_release_update_milestone`의 `checklist`/`comment`/`report` 확장 지원) 4대 시스템 하드 제약으로 보호된다.
 - **범용 로컬 스크립트(`script`) 마일스톤 모드**:
   - `mode = "script"`, `script`(저장소 루트 기준 상대 경로, `..`·절대경로·셸 메타문자 차단), `script_args`(선택 인자 배열), `detached`(`true` 시 독립 프로세스 그룹으로 실행)를 `nerv.toml`과 스테이지 편집 UI(`방식` 드롭다운 바로 아래)에서 설정한다.
-  - 선행 스테이지 완료로 해당 스테이지가 언블록되면(`StartReleaseTests` / `DeployReleaseStage` 이후) 중복 실행 없이 자동 실행되며, `NERV_RELEASE_ID`, `NERV_VERSION`, `NERV_STAGE_ID`, `NERV_CANDIDATE_SHA`, `NERV_ROLLBACK_REF`, `NERV_REPO_DIR`, `NERV_SOURCE_REPO_DIR`, `NERV_MILESTONE_ID`, `NERV_RECEIPT_PATH` 환경변수를 주입한다.
-  - 동기(`detached: false`) 스크립트는 종료 코드(0=`passed`, 비0=`failed`)와 출력 로그를 영속 기록하고, 독립(`detached: true`) 스크립트(예: `scripts/nerv-self-deploy.sh`)는 부모 NERV 서버가 재시작돼도 끝까지 수행한 뒤 `NERV_RECEIPT_PATH` 영수증 파일로 결과를 반영한다.
+  - 선행 스테이지 완료로 해당 스테이지가 언블록되면(`StartReleaseTests` / `DeployReleaseStage` 이후) 중복 실행 없이 자동 실행되며, `NERV_RELEASE_ID`, `NERV_VERSION`, `NERV_STAGE_ID`, `NERV_RELEASE_BRANCH`, `NERV_CANDIDATE_SHA`, `NERV_ROLLBACK_REF`, `NERV_REPO_DIR`, `NERV_SOURCE_REPO_DIR`, `NERV_MILESTONE_ID`, `NERV_RECEIPT_PATH` 환경변수를 주입한다.
+  - 동기(`detached: false`) 스크립트는 종료 코드(0=`passed`, 비0=`failed`)와 출력 로그를 영속 기록하고, 독립(`detached: true`) 스크립트(예: `scripts/nerv-self-deploy.sh`, 전용 `release_branch`·`candidate_sha` 검증 지원)는 부모 NERV 서버가 재시작돼도 끝까지 수행한 뒤 `NERV_RECEIPT_PATH` 영수증 파일의 `passed`/`failed` 결과를 마일스톤 상태에 즉시 반영한다.
+- **전용 릴리즈 브랜치(`release/v{version}`) 및 릴리즈 후 `main` 백머지**: 새 릴리즈는 기본적으로 전용 릴리즈 브랜치(`release/v{version}`)를 사용하며, 포함 케이스 PR이 해당 브랜치에 머지될 때 `candidate_sha`가 최신 머지 커밋으로 자동 갱신된다. 모든 스테이지가 완료되어 `released`로 종결되면 `release/v{version}`을 `main`으로 자동 백머지한다.
 - **후처리 자동 태그 및 GitHub Release (`release-tag.yml`)**: `post_release` 스테이지의 `release-tag-announce` 관문을 `ci_auto`(`workflow = "release-tag.yml"`, `trigger = "dispatch"`)로 연결하면 대상 커밋 SHA에 `v{version}` Git 태그를 멱등 생성·푸시하고 릴리즈 노트를 본문으로 GitHub Release를 자동 게시한다. 이후 새 릴리즈 작성(`/releases/new`) 시 `release_targets`와 UI가 직전 배포 태그(없으면 직전 배포 커밋 SHA)로 롤백 기준을 자동 채운다.
 - 릴리즈 계획 수정(`PATCH /api/releases/{releaseID}`) 시 `reset_from_stage`와 `reset_reason`을 지정하면 선행 스테이지의 통과 이력과 체크리스트를 유지한 채 선택한 스테이지부터만 재검증할 수 있으며, `POST /api/releases/{releaseID}/tests` (`stage_id`, `workflow`, `milestone_id`, `force`)로 개별 워크플로나 `script` 관문만 강제 재실행할 수 있다.
 - GitOps나 카나리 커넥터가 설정되지 않은 환경에서는 롤링/카나리/블루-그린 전략 선택 UI와 배지를 숨겨 배포 스크립트와의 혼선을 줄인다.

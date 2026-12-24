@@ -50,15 +50,15 @@ nerv/
     ├── VENDOR_LOCK.json         # 벤더 JS 번들 버전 및 SHA-256 체크섬 잠금 (arch_test.go 검증)
     ├── build.gradle.kts         # 모듈 컴파일/mergeI18n/assembleConsole 정의
     ├── nerv-bridge/             # [라이브러리] window 전역 브리지 계약 (WindowRenderBridge, Live, Labels 등)
-    ├── ui-components/           # [라이브러리] 공용 MD3 빌더(View), Font Awesome Pro+ SVG 아이콘(Icons), 파이프라인/격자/외부 링크 칩
-    ├── shell-ui/                # [화면/셸] index.html, favicon.svg, vendor/fontawesome/, console.css, console.js(단일 WebSocket, rxjs 허브, 라우터)
-    ├── inbox-ui/                # [화면] 결정 수신함 (결정 요청 카드, 판단 근거 게이트, 에이전트에게 질문, CI/GitOps/카나리/문서 스냅샷)
-    ├── cases-ui/                # [화면] 케이스 (새 케이스 만들기, 선택한 이슈로 케이스 만들기/기존 케이스에 연결, 진행 단계 칸반, 상세 6개 탭 및 실행 제어)
+    ├── ui-components/           # [라이브러리] 공용 MD3 빌더(View), Font Awesome Pro+ SVG 아이콘(Icons), 관계 체인 바(LineageBar), 클러스터 토폴로지 바(ClusterTopologyBar), 파이프라인/격자/외부 링크 칩
+    ├── shell-ui/                # [화면/셸] index.html, favicon.svg, vendor/fontawesome/, assemble-assets.mjs(16 JS / 14 CSS 파트 조립), console.css, console.js(단일 WebSocket, rxjs 허브, 라우터, 글로벌 결재 드로어 #inbox-drawer, 비차단 백그라운드 작업 스토어 backgroundOps$ / #bg-ops-popover)
+    ├── inbox-ui/                # [화면] 결정 수신함 (InboxSurface + inboxState$ 기반 페이지/글로벌 드로어 일원화, 결정 요청 카드, 판단 근거 게이트, 에이전트에게 질문, RoleDossier 칩, CI/GitOps/카나리/문서 스냅샷)
+    ├── cases-ui/                # [화면] 케이스 (새 케이스 만들기, 선택한 이슈로 케이스 만들기/기존 케이스에 연결, 진행 단계 칸반 + ETA 칩 + SquadMatrix, 상세 관계 체인 바 .lineage-bar 및 실행 제어)
     ├── hub-ui/                  # [화면] 산출물 저장소 (정본 산출물 파생 및 개방 구역 반출 계보 그래프 + 상태 칸반 + 문서 리더)
-    ├── seats-ui/                # [화면] 담당 에이전트 (담당 에이전트 등록, 에이전트에게 질문, 에이전트 지식 열람/원칙 삭제 및 에이전트 지식 정리)
-    ├── releases-ui/             # [화면] 릴리즈 및 배포 (추적 그래프, 비동기 GitHub 워크플로/CI/Argo CD/Prometheus 패널, 배포 승인 요청/배포 실행/롤백)
-    ├── agents-ui/               # [화면] 런타임 상태 (에이전트 런타임 가용성, 추가 지시 보내기/실행 중단, 스케줄러, 케이스×담당 에이전트 격자)
-    ├── cost-ui/                 # [화면] 비용 및 승인 품질 (구역별 토큰 소비, 재시도 낭비, 1차 검증 관문 통과율, 심사 품질 관제)
+    ├── seats-ui/                # [화면] 컴패니언 (컴패니언 등록, 단일 편집 /companions/{id}/edit, 에이전트에게 질문, 업무 기억 열람/정리, 원격 공개 관리)
+    ├── releases-ui/             # [화면] 릴리즈 및 배포 (최상단 ReleasePipelineGraph, 전용 릴리즈 브랜치, 마일스톤 칸반·검증 케이스 칩, 하단 추적 그래프, 비동기 CI/Argo CD/Prometheus 패널, 배포 승인/실행/롤백)
+    ├── agents-ui/               # [화면] 런타임 · 스케줄러 (클러스터 토폴로지 바, 컴패니언 업무 현황 스윔레인 #companion-workloads-panel, 런타임 가용성, 추가 지시/실행 중단, 통합 스케줄러)
+    ├── cost-ui/                 # [화면] 비용 · 품질 (구역별 토큰 소비, 재시도 낭비, 1차 검증 관문 통과율, 조직 임팩트 통합 평가 패널 .cost-org-impact-panel)
     ├── settings-ui/             # [화면] 설정 및 진단 (표시 언어/테마 설정 + 실시간 시스템 환경 진단(Doctor) + nerv.toml 무중단 편집기)
     ├── demo/                    # [정적 데모] 빌드 산출물 복사본에 가짜 API와 시뮬레이터를 주입하는 스크립트(build-demo.mjs)
     └── test/                    # [검증] Playwright 브라우저 회귀 스위트(console.cjs)
