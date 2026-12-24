@@ -7,6 +7,11 @@ import com.google.gwt.json.client.JSONValue;
 import dev.sayaya.nerv.bridge.Host;
 import dev.sayaya.nerv.components.Icons;
 import dev.sayaya.nerv.components.Labels;
+import dev.sayaya.nerv.components.RxBindings;
+import dev.sayaya.nerv.components.RxHost;
+import dev.sayaya.nerv.components.SubscriptionBag;
+import dev.sayaya.rx.Observable;
+import dev.sayaya.rx.subject.BehaviorSubject;
 import elemental2.dom.DomGlobal;
 import elemental2.dom.HTMLElement;
 
@@ -252,6 +257,9 @@ public class Cost implements EntryPoint {
                 {"7d", Labels.t("cost.period7d", "최근 7일")},
                 {"30d", Labels.t("cost.period30d", "최근 30일")}
         };
+        SubscriptionBag costBag = SubscriptionBag.forCurrentPage();
+        BehaviorSubject<String> activeWindow$ = BehaviorSubject.behavior(activeWindow);
+
         List<HTMLElement> periodChips = new java.util.ArrayList<>();
         for (String[] p : periods) {
             final String winKey = p[0];
@@ -264,35 +272,38 @@ public class Cost implements EntryPoint {
             if (selected) chip.setAttribute("selected", "");
             periodChips.add(chip);
             chip.addEventListener("click", evt -> {
-                if (winKey.equals(activeWindow)) {
+                if (winKey.equals(activeWindow$.getValue())) {
                     jsinterop.base.Js.asPropertyMap(chip).set("selected", true);
                     chip.setAttribute("selected", "");
                     return;
                 }
-                activeWindow = winKey;
-                for (HTMLElement c : periodChips) {
-                    boolean sel = winKey.equals(c.getAttribute("data-period"));
-                    jsinterop.base.Js.asPropertyMap(c).set("selected", sel);
-                    if (sel) c.setAttribute("selected", "");
-                    else c.removeAttribute("selected");
-                }
-                lastOrgImpact = null;
-                if (resultsHost != null && lastPayload != null) {
-                    renderFilteredSections(resultsHost, lastPayload);
-                }
-                if (orgImpactBody != null && orgImpactBody.isConnected) {
-                    String nextScope = lastZone + "|" + activeWindow;
-                    int windowDays = "7d".equals(activeWindow) ? 7 : 30;
-                    Host.loadOrgImpact("", windowDays, json -> {
-                        lastOrgImpactScope = nextScope;
-                        lastOrgImpact = parse(json);
-                        if (orgImpactBody != null && orgImpactBody.isConnected) {
-                            renderCostOrgImpactBody(orgImpactBody, lastOrgImpact);
-                        }
-                    });
-                }
+                activeWindow$.next(winKey);
             });
         }
+        costBag.add(activeWindow$.skip(1).distinctUntilChanged().switchMap(winKey -> {
+            activeWindow = winKey;
+            for (HTMLElement c : periodChips) {
+                boolean sel = winKey.equals(c.getAttribute("data-period"));
+                jsinterop.base.Js.asPropertyMap(c).set("selected", sel);
+                if (sel) c.setAttribute("selected", "");
+                else c.removeAttribute("selected");
+            }
+            lastOrgImpact = null;
+            if (resultsHost != null && lastPayload != null) {
+                renderFilteredSections(resultsHost, lastPayload);
+            }
+            if (orgImpactBody == null || !orgImpactBody.isConnected) {
+                return Observable.<String>empty();
+            }
+            int windowDays = "7d".equals(winKey) ? 7 : 30;
+            return RxHost.fromJsonCallback(cb -> Host.loadOrgImpact("", windowDays, cb));
+        }).subscribe(json -> {
+            lastOrgImpactScope = lastZone + "|" + activeWindow;
+            lastOrgImpact = parse(json);
+            if (orgImpactBody != null && orgImpactBody.isConnected) {
+                renderCostOrgImpactBody(orgImpactBody, lastOrgImpact);
+            }
+        }));
 
         HTMLElement searchField = add(bar, "md-outlined-text-field", "");
         searchField.id = "cost-target-search";
@@ -303,12 +314,12 @@ public class Cost implements EntryPoint {
         searchField.setAttribute("placeholder", searchLbl);
         Icons.slot(searchField, "leading-icon", Icons.MAGNIFYING_GLASS);
         if (!searchQuery.isEmpty()) setFieldValue(searchField, searchQuery);
-        searchField.addEventListener("input", evt -> {
-            searchQuery = fieldValue(searchField);
+        costBag.add(RxBindings.searchInput(searchField, 140).subscribe(q -> {
+            searchQuery = q;
             if (resultsHost != null && lastPayload != null) {
                 renderFilteredSections(resultsHost, lastPayload);
             }
-        });
+        }));
     }
 
     private static boolean matchesQuery(String q, String... fields) {

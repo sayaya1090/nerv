@@ -3,6 +3,9 @@ package dev.sayaya.nerv.seats;
 import dev.sayaya.nerv.components.Icons;
 import dev.sayaya.nerv.components.Labels;
 import dev.sayaya.nerv.components.SessionSuggestBox;
+import dev.sayaya.nerv.components.SubscriptionBag;
+import dev.sayaya.rx.Observable;
+import dev.sayaya.rx.subject.BehaviorSubject;
 
 import com.google.gwt.core.client.EntryPoint;
 import com.google.gwt.json.client.JSONArray;
@@ -635,20 +638,25 @@ public class Seats implements EntryPoint {
             customInput = seatTextField(grid, customId, Labels.t("seats.customModelLabel", "모델 식별자 직접 입력"), Labels.t("seats.defaultModel", "기본 모델"), Icons.BOLT);
             customInput.classList.add("seat-custom-model-input");
 
-            providerSelect.addEventListener("change", evt -> {
-                currentProvId = fieldValue(providerSelect).trim();
+            SubscriptionBag pickerBag = SubscriptionBag.forCurrentPage();
+            BehaviorSubject<String> provider$ = BehaviorSubject.behavior("");
+            BehaviorSubject<String> model$ = BehaviorSubject.behavior("");
+            pickerBag.add(Observable.fromEvent(providerSelect, "change").subscribe(evt -> provider$.next(fieldValue(providerSelect).trim())));
+            pickerBag.add(provider$.skip(1).subscribe(prov -> {
+                currentProvId = prov == null ? "" : prov;
                 ProviderCatalogEntry picked = findCatalog(currentProvId);
                 String firstMod = (picked != null && !picked.models.isEmpty()) ? picked.models.get(0) : "";
                 rebuildModels(currentProvId, firstMod, false);
-            });
-            modelSelect.addEventListener("change", evt -> {
+            }));
+            pickerBag.add(Observable.fromEvent(modelSelect, "change").subscribe(evt -> model$.next(fieldValue(modelSelect).trim())));
+            pickerBag.add(model$.skip(1).subscribe(mod -> {
                 modelSyncGen++;
-                currentModVal = fieldValue(modelSelect).trim();
+                currentModVal = mod == null ? "" : mod;
                 syncCustomVisibility();
                 if (CUSTOM_SENTINEL.equals(currentModVal)) {
                     customInput.focus();
                 }
-            });
+            }));
         }
 
         void bindDelegate(String delegate, String initialModel) {
