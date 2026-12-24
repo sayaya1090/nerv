@@ -9,6 +9,21 @@
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
   gap: 12px;
   margin-top: 12px;
+  align-items: stretch;
+}
+.scheduler-grid > [data-panel-key],
+.scheduler-grid md-outlined-card {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+.scheduler-grid md-outlined-card > footer {
+  margin-top: auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
 }
 .form-panel summary.form-summary,
 .attach-doc-panel summary.form-summary {
