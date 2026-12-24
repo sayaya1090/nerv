@@ -13,7 +13,7 @@ test('CASE-NERV-651: SeatHubTabs provides unified 5-tab companion detail view an
   const hubJava = read('seats-ui/src/main/java/dev/sayaya/nerv/seats/SeatHubTabs.java');
   const seatsJava = read('seats-ui/src/main/java/dev/sayaya/nerv/seats/Seats.java');
   const agentsJava = read('agents-ui/src/main/java/dev/sayaya/nerv/agents/Agents.java');
-  const cssPart = read('shell-ui/src/main/webapp/css/15-chips-markdown-overlays.css');
+  const cssPart = read('shell-ui/src/main/webapp/css/18-domain-hubs-and-drawers.css');
   const consoleCss = read('shell-ui/src/main/webapp/console.css');
 
   for (const tabKey of ['"activity"', '"memory"', '"routines"', '"config"', '"cost"']) {

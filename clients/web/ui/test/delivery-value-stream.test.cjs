@@ -13,7 +13,7 @@ test('CASE-NERV-653: ReleaseValueStream renders 3-column Backlog -> Cases/PR -> 
   const vsJava = read('releases-ui/src/main/java/dev/sayaya/nerv/releases/ReleaseValueStream.java');
   const relJava = read('releases-ui/src/main/java/dev/sayaya/nerv/releases/Releases.java');
   const casesJava = read('cases-ui/src/main/java/dev/sayaya/nerv/cases/Cases.java');
-  const cssPart = read('shell-ui/src/main/webapp/css/15-chips-markdown-overlays.css');
+  const cssPart = read('shell-ui/src/main/webapp/css/18-domain-hubs-and-drawers.css');
   const consoleCss = read('shell-ui/src/main/webapp/console.css');
 
   assert.match(vsJava, /id\s*=\s*"delivery-value-stream"/, 'ReleaseValueStream must render #delivery-value-stream');

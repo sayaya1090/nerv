@@ -11,7 +11,7 @@ function read(rel) {
 
 test('CASE-NERV-650: ClusterTopologyBar hides on single-node setups and renders peer/handoff links when peers exist', () => {
   const topoJava = read('ui-components/src/main/java/dev/sayaya/nerv/components/ClusterTopologyBar.java');
-  const cssPart = read('shell-ui/src/main/webapp/css/15-chips-markdown-overlays.css');
+  const cssPart = read('shell-ui/src/main/webapp/css/18-domain-hubs-and-drawers.css');
   const consoleCss = read('shell-ui/src/main/webapp/console.css');
 
   assert.match(topoJava, /if\s*\(peers\.isEmpty\(\)\)\s*return null;/, 'ClusterTopologyBar must hide cleanly when 0 peers are configured');
