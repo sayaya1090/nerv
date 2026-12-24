@@ -847,7 +847,7 @@ md-dialog#confirm md-divider {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin: 6px 0 8px;
+  margin: 14px 0 10px;
   gap: 10px;
 }
 .page-heading h1 {
@@ -861,8 +861,11 @@ md-dialog#confirm md-divider {
   flex-shrink: 0;
 }
 .page-help-btn {
+  box-sizing: border-box;
   width: 36px;
   height: 36px;
+  padding: 0;
+  line-height: 1;
   border-radius: 999px;
   border: 1px solid var(--md-sys-color-outline-variant);
   background: var(--md-sys-color-surface-container-low);
@@ -882,9 +885,11 @@ md-dialog#confirm md-divider {
   background: color-mix(in srgb, var(--md-sys-color-primary) 10%, var(--md-sys-color-surface));
 }
 #refresh.page-icon-btn {
+  box-sizing: border-box;
   width: 36px;
   height: 36px;
   min-width: 36px;
+  padding: 0;
   border-radius: 999px;
   border: 1px solid var(--md-sys-color-outline-variant);
   background: var(--md-sys-color-surface-container-low);
