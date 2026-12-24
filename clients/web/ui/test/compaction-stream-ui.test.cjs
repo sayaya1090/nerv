@@ -76,6 +76,6 @@ test('CASE-249: parseLiveRunStream allows at most one active compaction spinner 
   assert.equal(doneCompactions.filter(b => b.active).length, 0, 'no active compaction spinner may remain after done');
   assert.equal(doneCompactions[2].detail, '120k → 30k (-75%)');
 
-  const uiSrc = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/50-agent-dock-ui-and-boot.js'), 'utf8');
+  const uiSrc = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/48-agent-dock-render.js'), 'utf8');
   assert.match(uiSrc, /Boolean\(blk\.active && msg\.pending\)/);
 });

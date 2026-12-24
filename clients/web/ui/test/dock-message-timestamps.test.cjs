@@ -8,7 +8,7 @@ const path = require('node:path');
 const uiRoot = path.resolve(__dirname, '..');
 
 test('CASE-NERV-566: formatDockMessageTime formats same-day HH:mm, prior-day MM-DD HH:mm, and full title timestamp', () => {
-  const bootJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/50-agent-dock-ui-and-boot.js'), 'utf8');
+  const bootJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/48-agent-dock-render.js'), 'utf8');
   const startIdx = bootJs.indexOf('function formatDockMessageTime(');
   const endIdx = bootJs.indexOf('function buildDockMessageNode(');
   assert.ok(startIdx > 0 && endIdx > startIdx, 'must locate formatDockMessageTime helper');
@@ -35,7 +35,7 @@ test('CASE-NERV-566: formatDockMessageTime formats same-day HH:mm, prior-day MM-
 
 test('CASE-NERV-566: dock messages render .dock-msg-row with <time class="dock-msg-time"> beside user and assistant bubbles', () => {
   const coreJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/30-agent-dock-core.js'), 'utf8');
-  const bootJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/50-agent-dock-ui-and-boot.js'), 'utf8');
+  const bootJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/48-agent-dock-render.js'), 'utf8');
   const css = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/css/40-agent-dock.css'), 'utf8');
   const consoleJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/console.js'), 'utf8');
   const consoleCss = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/console.css'), 'utf8');

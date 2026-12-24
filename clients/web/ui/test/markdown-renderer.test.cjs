@@ -170,7 +170,7 @@ test("XSS payloads (<script>, <img onerror>, javascript: links) are completely n
 test("all 13 previously plain-text UI locations now render via Markdown", () => {
   const checks = [
     ["releases-ui/src/main/java/dev/sayaya/nerv/releases/ReleaseProjects.java", /renderMarkdown\(descEl,\s*desc\)/],
-    ["shell-ui/src/main/webapp/js/10-workspace-and-releases.js", /renderMarkdown\(desc,\s*p\.description\)/],
+    ["shell-ui/src/main/webapp/js/10-workspace-projects.js", /renderMarkdown\(desc,\s*p\.description\)/],
     ["releases-ui/src/main/java/dev/sayaya/nerv/releases/MilestoneDetailModal.java", /renderMarkdown\(cmtText,\s*str\(c,\s*"text"\)\)/],
     ["seats-ui/src/main/java/dev/sayaya/nerv/seats/Seats.java", /fieldMarkdown\(c,\s*Labels\.t\("seats\.responsibility"/],
     ["seats-ui/src/main/java/dev/sayaya/nerv/seats/Seats.java", /fieldMarkdown\(c,\s*Labels\.t\("seats\.instructions"/],
@@ -183,7 +183,7 @@ test("all 13 previously plain-text UI locations now render via Markdown", () => 
     ["cases-ui/src/main/java/dev/sayaya/nerv/cases/IssueTriagePanel.java", /renderMarkdown\(noteEl,\s*prefix \+ resNote\)/],
     ["agents-ui/src/main/java/dev/sayaya/nerv/agents/Agents.java", /renderMarkdown\(tailBox,\s*tail\)/],
     ["agents-ui/src/main/java/dev/sayaya/nerv/agents/Agents.java", /renderMarkdown\(reqFullBox,\s*reqFull\)/],
-    ["shell-ui/src/main/webapp/js/50-agent-dock-ui-and-boot.js", /renderDockMarkdown\(body,\s*msg\.text\)/],
+    ["shell-ui/src/main/webapp/js/48-agent-dock-render.js", /renderDockMarkdown\(body,\s*msg\.text\)/],
   ];
   for (const [rel, re] of checks) {
     const src = rel.endsWith(".java") ? readModuleJava(uiRoot, rel) : fs.readFileSync(path.join(uiRoot, rel), "utf8");

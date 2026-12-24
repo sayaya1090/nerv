@@ -26,7 +26,7 @@ test('CASE-NERV-531: companion edit form renders additional capability chips, fi
   assert.match(hostJava, /switchSeat\([^)]*newRequiredCapabilitiesCsv/, 'Host.java switchSeat must accept newRequiredCapabilitiesCsv');
 
   for (const rel of [
-    'shell-ui/src/main/webapp/js/10-workspace-and-releases.js',
+    'shell-ui/src/main/webapp/js/15-seats-cases-and-decisions.js',
     'shell-ui/src/main/webapp/console.js',
   ]) {
     const js = fs.readFileSync(path.join(uiRoot, rel), 'utf8');

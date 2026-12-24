@@ -18,7 +18,7 @@ test('Seats.java, Host.java, and 10-workspace-and-releases.js wire consult_writa
   assert.match(hostJava, /switchSeat\([^)]*newConsultWritablePathsCsv/, 'Host.java switchSeat must accept newConsultWritablePathsCsv');
 
   for (const rel of [
-    'shell-ui/src/main/webapp/js/10-workspace-and-releases.js',
+    'shell-ui/src/main/webapp/js/15-seats-cases-and-decisions.js',
     'shell-ui/src/main/webapp/console.js',
   ]) {
     const js = fs.readFileSync(path.join(uiRoot, rel), 'utf8');

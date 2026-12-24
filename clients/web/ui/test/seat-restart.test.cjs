@@ -29,7 +29,7 @@ test("CASE-NERV-295: shell-ui wires restartSeat to POST /api/seats/{seatID}/rest
     "utf8"
   );
   const wsJs = fs.readFileSync(
-    path.join(uiRoot, "shell-ui/src/main/webapp/js/10-workspace-and-releases.js"),
+    path.join(uiRoot, "shell-ui/src/main/webapp/js/15-seats-cases-and-decisions.js"),
     "utf8"
   );
   const bootJs = fs.readFileSync(

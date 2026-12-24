@@ -10,7 +10,7 @@ const uiRoot = path.resolve(__dirname, '..');
 test('CASE-NERV-522: join_cluster wizard previews workspace_meta and settings marks shared vs local workspace fields with confirm guard', () => {
   const wizardJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/26-setup-wizard-review.js'), 'utf8');
   const authJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/20-settings-auth.js'), 'utf8');
-  const wsJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/10-workspace-and-releases.js'), 'utf8');
+  const wsJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/15-seats-cases-and-decisions.js'), 'utf8');
   const css = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/css/25-settings-peers-and-routines.css'), 'utf8');
   const settingsPanelJava = fs.readFileSync(
     path.join(uiRoot, 'settings-ui/src/main/java/dev/sayaya/nerv/settings/SettingsNodeConfigPanel.java'),

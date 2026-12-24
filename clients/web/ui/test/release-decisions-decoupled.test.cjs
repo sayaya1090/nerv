@@ -12,7 +12,7 @@ test("CASE-NERV-307: releases-ui removes deploy_case_id input (#new-rel-deploy-c
   const releasesJava = readModuleJava(uiRoot, "releases-ui/src/main/java/dev/sayaya/nerv/releases/Releases.java");
   const kanbanJava = read("releases-ui/src/main/java/dev/sayaya/nerv/releases/MilestoneKanban.java");
   const graphJava = read("releases-ui/src/main/java/dev/sayaya/nerv/releases/ReleasePipelineGraph.java");
-  const wsJs = read("shell-ui/src/main/webapp/js/10-workspace-and-releases.js");
+  const wsJs = read("shell-ui/src/main/webapp/js/12-releases-and-peers.js");
 
   assert.doesNotMatch(planForm, /new-rel-deploy-case/);
   assert.doesNotMatch(planForm, /deploy_case_id/);

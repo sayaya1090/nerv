@@ -288,7 +288,7 @@ test('CASE-NERV-341: md-outlined-text-field supporting-text wraps cleanly withou
     'md-outlined-text-field must enforce max-width: 100% and min-width: 0'
   );
 
-  const guardsJs = read('shell-ui/src/main/webapp/js/10-workspace-and-releases.js');
+  const guardsJs = read('shell-ui/src/main/webapp/js/15-seats-cases-and-decisions.js');
   assert.match(
     guardsJs,
     /\.supporting-text\s*\{[^}]*white-space:\s*normal !important;[^}]*overflow-wrap:\s*anywhere !important;/s,
