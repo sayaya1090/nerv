@@ -192,6 +192,7 @@
     document.documentElement.setAttribute("color-theme", next);
     try { localStorage.setItem("nerv.theme", next); } catch { /* storage blocked */ }
     renderThemeToggles();
+    emitPrefsState();
     if (!reducedMotion) {
       themeTransitionTimer = setTimeout(() => {
         document.documentElement.classList.remove("theme-transitioning");
@@ -221,6 +222,7 @@
       localStorage.setItem("nerv.scanline", next ? "on" : "off");
       localStorage.removeItem("nerv.hazardBar");
     } catch { /* storage blocked */ }
+    emitPrefsState();
   }
   applySavedTheme();
   applySavedScanline();
@@ -239,6 +241,7 @@
     window.__nerv_labels = Object.freeze({...labels});
     document.documentElement.lang = lang;
     applyStaticLabels();
+    emitPrefsState();
   }
   async function setLang(next) {
     if (!LOCALES.includes(next) || next === lang) { applyStaticLabels(); return; }
@@ -253,6 +256,23 @@
   const rx = window.rxjs;
   const liveEvents = rx ? new rx.Subject() : null;
   const streamStatus = rx ? new rx.BehaviorSubject({state:"offline", zone:""}) : null;
+  const prefsSubject = rx ? new rx.BehaviorSubject({lang: lang || "ko", theme: effectiveTheme(), scanline: getScanline()}) : null;
+  const sessionSubject = rx ? new rx.BehaviorSubject({zone: "", workspace: "", canManage: false, canOperate: false}) : null;
+  const evidenceInvalidationsSubject = rx ? new rx.Subject() : null;
+  function emitPrefsState() {
+    prefsSubject?.next({lang: lang || "ko", theme: effectiveTheme(), scanline: getScanline()});
+  }
+  function emitSessionState() {
+    sessionSubject?.next({
+      zone: zone || "",
+      workspace: workspaceID || "",
+      canManage: Boolean(manager || workspaceRole === "admin"),
+      canOperate: Boolean(manager || workspaceRole === "admin" || workspaceRole === "operator")
+    });
+  }
+  function emitEvidenceInvalidated(scope) {
+    evidenceInvalidationsSubject?.next(String(scope || "*"));
+  }
   const RESET = {};
   const liveResets = rx ? new rx.Subject() : null;
   const sliceOf = (re, key) => {
@@ -265,13 +285,18 @@
   function resetLive() {
     liveResets?.next(RESET);
     streamStatus?.next({state:"offline", zone:""});
+    emitSessionState();
   }
   if (rx) {
     window.__nerv_events = liveEvents;
     window.__nerv_stream_status = streamStatus;
+    window.__nerv_prefs$ = prefsSubject;
+    window.__nerv_session$ = sessionSubject;
+    window.__nerv_evidence_invalidations$ = evidenceInvalidationsSubject;
     window.__nerv_slice_cases = sliceOf(/^(case|hill|cell|gate|evidence)\.|^stream\.output$/, e => e.case_id || e.stream || e.type);
     window.__nerv_slice_inbox = sliceOf(/^decision\./, e => (e.data && e.data.decision_id) || e.stream + ":" + e.seq);
     window.__nerv_slice_agents = sliceOf(/^(delegate|seat)\.|^stream\.output$/, e => (e.data && (e.data.seat_id || e.data.delegate)) || e.stream + ":" + e.seq);
+    window.__nerv_slice_releases = sliceOf(/^(release|milestone|deploy|issue|feedback)\./, e => (e.data && (e.data.release_id || e.data.milestone_id)) || e.stream + ":" + e.seq);
   }
   const relevantTo = {
     inbox: /^(node\.catalog|decision|pact|artifact|doc)\./, cases: /^(case|hill|cell|gate|evidence|decision|pact|doc|retro|issue)\.|^stream\.output$/,
@@ -1038,6 +1063,7 @@
     token = ""; zone = ""; menus = []; manager = false;
     lastMenuId = ""; lastMenuIdx = -1; lastDetail = ""; navInFlight = false;
     evidenceInvalidated?.("*");
+    emitEvidenceInvalidated("*");
     resetAgentDock();
     $("refresh").disabled = false;
     connection?.abort();
@@ -2222,12 +2248,14 @@
           }
           clearFormDirty();
           workspaceID = nextWS;
+          emitSessionState();
           const chosenOpt = selector.querySelector(`md-select-option[value="${CSS.escape(workspaceID)}"]`);
           if (chosenOpt) syncWorkspacePickerWidth(selector, chosenOpt.textContent || workspaceID);
           saveWorkspaceID(workspaceID);
           const nextPath = workspaceSwitchResetPath(appPath());
           syncWorkspaceURL(false, nextPath);
           evidenceInvalidated?.("*");
+    emitEvidenceInvalidated("*");
           enter(zone);
         });
       }
