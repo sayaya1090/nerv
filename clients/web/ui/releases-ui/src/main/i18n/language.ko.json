@@ -444,5 +444,13 @@
   "releases.plan.releaseBranch": "릴리즈 전용 브랜치 (비우면 main 직접)",
   "releases.workProjects": "프로젝트",
   "releases.workflowInputs": "CI 파라미터",
-  "releases.lineageAria": "릴리즈 관계 경로"
+  "releases.lineageAria": "릴리즈 관계 경로",
+  "releases.vs.title": "딜리버리 워크벤치",
+  "releases.vs.openCases": "케이스 보드",
+  "releases.vs.colBacklog": "이슈 백로그",
+  "releases.vs.emptyBacklog": "열린 백로그 이슈가 없습니다.",
+  "releases.vs.colCases": "포함 케이스 & PR",
+  "releases.vs.emptyCases": "포함된 케이스가 없습니다.",
+  "releases.vs.colGates": "스테이지 · 관문 파이프라인",
+  "releases.vs.emptyGates": "등록된 관문이 없습니다."
 }
