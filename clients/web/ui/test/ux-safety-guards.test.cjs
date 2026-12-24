@@ -460,3 +460,15 @@ test('CASE-NERV-552: kanban .lane-body isolates vertical wheel scrolling from pa
   assert.equal(wheelHandler({ target: s4.card, deltaX: 5, deltaY: 40, preventDefault() { prevented = true; } }), false);
   assert.equal(prevented, false, 'wheel without horizontal overflow must not be prevented');
 });
+
+test('CASE-NERV-568: View.kanbanBoard .lanes wheel listener skips scrollable .lane-body so vertical wheel does not hijack horizontal scrollLeft', () => {
+  const viewJava = fs.readFileSync(
+    path.join(uiRoot, 'ui-components/src/main/java/dev/sayaya/nerv/components/View.java'),
+    'utf8'
+  );
+  assert.match(
+    viewJava,
+    /lanes\.addEventListener\("wheel",\s*evt -> \{[\s\S]*?!we\.shiftKey && evt\.target instanceof Element[\s\S]*?closest\("\.lane-body"\)[\s\S]*?laneBody\.scrollHeight > laneBody\.clientHeight \+ 1[\s\S]*?return;/,
+    'View.kanbanBoard .lanes wheel listener must let vertical wheel scroll a scrollable .lane-body without modifying lanes.scrollLeft'
+  );
+});

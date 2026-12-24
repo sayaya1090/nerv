@@ -208,6 +208,12 @@ public class View {
             WheelEvent we = Js.uncheckedCast(evt);
             if (we.deltaX != 0 || we.deltaY == 0) return;
             if (lanes.scrollWidth <= lanes.clientWidth) return;
+            if (!we.shiftKey && evt.target instanceof Element) {
+                Element laneBody = ((Element) evt.target).closest(".lane-body");
+                if (laneBody != null && laneBody.scrollHeight > laneBody.clientHeight + 1) {
+                    return;
+                }
+            }
             lanes.scrollLeft += we.deltaY;
             evt.preventDefault();
         });
