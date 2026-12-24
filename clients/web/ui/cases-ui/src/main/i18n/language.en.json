@@ -258,6 +258,7 @@
   "cases.s108": "Run isolated workspace & verify",
   "cases.s109": "Review in Decision inbox",
   "cases.s110": "Inbound issue triage, case creation & agent close (",
+  "cases.sourceRoutineLabel": "Source routine",
   "cases.s111": " active / total ",
   "cases.s112": "Draft agent comment & close issue",
   "cases.s113": "Comment companion (optional)",

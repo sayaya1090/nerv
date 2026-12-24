@@ -130,8 +130,10 @@ type DeclassifySpec struct {
 // CaseProposalSpec binds inbound Issue IDs and suggested Seat metadata onto a KindCasePropose DecisionItem
 // so the manager can confirm, merge into an active Case, or dismiss with a single click.
 type CaseProposalSpec struct {
-	IssueIDs      []string `json:"issue_ids"`
-	SuggestedSeat string   `json:"suggested_seat,omitempty"`
+	IssueIDs           []string `json:"issue_ids"`
+	SuggestedSeat      string   `json:"suggested_seat,omitempty"`
+	SourceRoutineID    string   `json:"source_routine_id,omitempty"`
+	SourceRoutineTitle string   `json:"source_routine_title,omitempty"`
 }
 
 type NativeQuestionRef struct {
@@ -326,8 +328,10 @@ type Case struct {
 	AssignedSeat      string                  `json:"assigned_seat,omitempty"`
 	AssignedSession   string                  `json:"assigned_session,omitempty"`
 	TargetBranch      string                  `json:"target_branch,omitempty"`
-	TargetReleaseID   string                  `json:"target_release_id,omitempty"`
-	AutoMergeOnVerify bool                    `json:"auto_merge_on_verify,omitempty"`
+	TargetReleaseID    string                  `json:"target_release_id,omitempty"`
+	AutoMergeOnVerify  bool                    `json:"auto_merge_on_verify,omitempty"`
+	SourceRoutineID    string                  `json:"source_routine_id,omitempty"`
+	SourceRoutineTitle string                  `json:"source_routine_title,omitempty"`
 	ExternalRef       string                  `json:"external_ref,omitempty"`
 	ExternalURL     string                  `json:"external_url,omitempty"`
 	ExternalPRRefs  []string                `json:"external_pr_refs,omitempty"`

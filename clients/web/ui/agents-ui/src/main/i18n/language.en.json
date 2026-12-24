@@ -28,6 +28,7 @@
   "agents.routineNewHeading": "Create companion autonomous routine",
   "agents.routineNextRun": "Next run",
   "agents.routineNotifyLabel": "Notify on new artifact version",
+  "agents.routineProposeOnErrorLabel": "Auto-propose case in Inbox on error",
   "agents.routinePause": "Pause",
   "agents.routinePromptField": "Autonomous mission instructions",
   "agents.routinePromptPlaceholder": "Explore recent external updates and publish only new deltas to /hub.",
