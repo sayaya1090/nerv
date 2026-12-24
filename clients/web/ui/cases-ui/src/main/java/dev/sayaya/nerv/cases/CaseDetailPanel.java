@@ -178,7 +178,7 @@ final class CaseDetailPanel {
                 } else if ("cell_running".equals(state) || "downhill".equals(state)) {
                     add(labelWrap, "strong", Labels.t("cases.cta.runningTitle", "컴패니언이 현재 이 케이스를 수행 중입니다."));
                     actionWithIcon(actionsWrap, Labels.t("cases.cta.viewRuns", "실시간 실행 보기"),
-                            () -> selectTab(id, "runs", false, true), true, Icons.BOLT, false);
+                            () -> selectTab(id, "runs", true, true), true, Icons.BOLT, false);
                 } else if ("verified".equals(state)) {
                     add(labelWrap, "strong", Labels.t("cases.cta.verifiedTitle", "검증이 완료되어 릴리즈에 포함할 수 있습니다."));
                     actionWithIcon(actionsWrap, Labels.t("cases.cta.openReleases", "릴리즈로 이동"),
@@ -190,7 +190,7 @@ final class CaseDetailPanel {
                 } else {
                     add(labelWrap, "strong", Labels.t("cases.cta.readyTitle", "다음 단계: 수행 탭에서 컴패니언 작업을 시작하거나 이어서 진행하세요."));
                     actionWithIcon(actionsWrap, Labels.t("cases.cta.startRun", "수행 탭 열기"),
-                            () -> selectTab(id, "runs", false, true), true, Icons.BOLT, false);
+                            () -> selectTab(id, "runs", true, true), true, Icons.BOLT, false);
                 }
             }, id, state, openDecisionIds.size(), isArchived);
         }
