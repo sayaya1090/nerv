@@ -62,8 +62,9 @@ async function run() {
     await manager.setViewportSize({width: 1280, height: 720});
 
     await manager.locator(`#railNav .dest[href="${base}/cases"]`).click();
-    await manager.locator('.stage-pipeline .pipeline-chip').first().waitFor();
     await manager.locator('.squad-matrix table.matrix-table').waitFor();
+    assert.equal(await manager.locator('.stage-pipeline').count(), 0,
+      '/cases must not render duplicate dynamicCasePipeline alongside SquadMatrix and kanbanBoard');
     await manager.locator('details.new-case-panel > summary').waitFor();
     assert.equal(await manager.locator('.case-board .lane').count(), 4);
     await manager.locator('#nerv-view md-outlined-card').first().waitFor();
