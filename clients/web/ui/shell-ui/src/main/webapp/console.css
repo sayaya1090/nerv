@@ -5985,6 +5985,188 @@ md-chip-set:not(:last-child),
   flex-direction: column;
   gap: 0.3rem;
 }
+
+/* Global Context-Preserving Approval Queue Drawer (#inbox-drawer) */
+.inbox-drawer-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.38rem;
+  height: 36px;
+  padding: 0 0.7rem;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant, #79747e) 70%, transparent);
+  background: color-mix(in srgb, var(--md-sys-color-surface-container, #211f26) 90%, transparent);
+  color: var(--md-sys-color-on-surface, #e6e0e9);
+  font-family: inherit;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+.inbox-drawer-toggle.has-pending {
+  border-color: color-mix(in srgb, var(--nerv-tone-warn, #f59e0b) 65%, transparent);
+  background: color-mix(in srgb, var(--nerv-tone-warn, #f59e0b) 14%, transparent);
+}
+.inbox-drawer-toggle:hover,
+.inbox-drawer-toggle:focus-visible {
+  border-color: color-mix(in srgb, var(--md-sys-color-primary, #d0bcff) 75%, transparent);
+  outline: none;
+}
+.inbox-drawer-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--md-sys-color-outline-variant, #79747e) 40%, transparent);
+  font-size: 0.72rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.inbox-drawer-badge.has-pending {
+  background: var(--nerv-tone-warn, #f59e0b);
+  color: #111;
+}
+.inbox-drawer {
+  position: fixed;
+  top: 56px;
+  right: 0;
+  bottom: 0;
+  width: min(420px, 94vw);
+  z-index: 48;
+  display: flex;
+  flex-direction: column;
+  background: var(--md-sys-color-surface-container-high, #2b2930);
+  border-left: 1px solid var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.14));
+  box-shadow: -8px 0 28px rgba(0, 0, 0, 0.28);
+  animation: nerv-drawer-slide-in 190ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.inbox-drawer[hidden] {
+  display: none !important;
+}
+@keyframes nerv-drawer-slide-in {
+  from { opacity: 0; transform: translateX(18px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+.inbox-drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.75rem 0.9rem;
+  border-bottom: 1px solid var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.12));
+}
+.inbox-drawer-title,
+.inbox-drawer-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+.inbox-drawer-link-btn {
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-primary, #d0bcff) 45%, transparent);
+  background: color-mix(in srgb, var(--md-sys-color-primary, #d0bcff) 12%, transparent);
+  color: var(--md-sys-color-primary, #d0bcff);
+  border-radius: 999px;
+  padding: 0.22rem 0.6rem;
+  font-family: inherit;
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.inbox-drawer-body {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+.inbox-drawer-empty {
+  margin: 1.5rem 0;
+  text-align: center;
+  color: var(--md-sys-color-on-surface-variant, #cac4d0);
+  font-size: 0.85rem;
+}
+.inbox-drawer-card {
+  padding: 0.7rem 0.8rem;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant, #79747e) 60%, transparent);
+  background: color-mix(in srgb, var(--md-sys-color-surface-container, #211f26) 92%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+.inbox-drawer-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+}
+.inbox-drawer-ref-link {
+  border: none;
+  background: transparent;
+  color: var(--md-sys-color-primary, #d0bcff);
+  font-family: var(--nerv-font-mono, monospace);
+  font-size: 0.76rem;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 0.1rem 0.3rem;
+  border-radius: 6px;
+}
+.inbox-drawer-ref-link:hover {
+  background: color-mix(in srgb, var(--md-sys-color-primary, #d0bcff) 14%, transparent);
+}
+.inbox-drawer-card-title {
+  margin: 0;
+  font-size: 0.85rem;
+  line-height: 1.38;
+}
+.inbox-drawer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.38rem;
+  margin-top: 0.15rem;
+}
+.inbox-drawer-act-btn {
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant, #79747e) 70%, transparent);
+  background: transparent;
+  color: var(--md-sys-color-on-surface, #e6e0e9);
+  border-radius: 8px;
+  padding: 0.28rem 0.62rem;
+  font-family: inherit;
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.inbox-drawer-act-btn.is-primary {
+  border-color: color-mix(in srgb, var(--md-sys-color-primary, #d0bcff) 65%, transparent);
+  background: color-mix(in srgb, var(--md-sys-color-primary, #d0bcff) 18%, transparent);
+  color: var(--md-sys-color-primary, #d0bcff);
+}
+.inbox-drawer-act-btn.is-ghost {
+  margin-left: auto;
+  opacity: 0.8;
+}
+@media (max-width: 720px) {
+  .inbox-drawer {
+    top: auto;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: 100%;
+    max-height: 76vh;
+    border-left: none;
+    border-top: 1px solid var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.16));
+    border-radius: 16px 16px 0 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .inbox-drawer {
+    animation: none;
+  }
+}
 /* Settings, Doctor, Cost Telemetry, Scheduler, & Inline Form Panels */
 #nerv-view[data-screen="settings"],
 #nerv-view[data-screen="cost"] {
