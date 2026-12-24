@@ -49,21 +49,21 @@ public class Releases implements EntryPoint {
     boolean showFinalizedMilestones = false;
     String editingReleaseId = "";
     String hydratedEditReleaseId = "";
-    String draftRelId = "";
-    String draftRelVersion = "";
-    String draftRelTitle = "";
-    String draftRelSha = "";
-    String draftRelDate = "";
-    String draftRelRollback = "";
+    final BehaviorSubject<String> draftRelId$ = BehaviorSubject.behavior("");
+    final BehaviorSubject<String> draftRelVersion$ = BehaviorSubject.behavior("");
+    final BehaviorSubject<String> draftRelTitle$ = BehaviorSubject.behavior("");
+    final BehaviorSubject<String> draftRelSha$ = BehaviorSubject.behavior("");
+    final BehaviorSubject<String> draftRelDate$ = BehaviorSubject.behavior("");
+    final BehaviorSubject<String> draftRelRollback$ = BehaviorSubject.behavior("");
     final Set<String> selectedCases = new LinkedHashSet<>();
 
     void clearReleaseDraftInputs() {
-        draftRelId = "";
-        draftRelVersion = "";
-        draftRelTitle = "";
-        draftRelSha = "";
-        draftRelDate = "";
-        draftRelRollback = "";
+        draftRelId$.next("");
+        draftRelVersion$.next("");
+        draftRelTitle$.next("");
+        draftRelSha$.next("");
+        draftRelDate$.next("");
+        draftRelRollback$.next("");
     }
     String selectedRepo = "";
     String selectedGraphStage = "";

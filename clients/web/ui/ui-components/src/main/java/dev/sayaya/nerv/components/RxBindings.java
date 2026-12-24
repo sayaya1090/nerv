@@ -130,6 +130,63 @@ public final class RxBindings {
         return (debounceMs > 0 ? raw.debounceTime(debounceMs) : raw).distinctUntilChanged();
     }
 
+    /**
+     * Binds target-release & auto-merge switch state so unassigning a release disables and clears
+     * auto-merge, while newly assigning a release enables auto-merge ON by default.
+     */
+    public static SubscriptionBag bindReleaseAutoMergeGuard(
+            HTMLElement releaseSelect,
+            HTMLElement autoMergeSwitch,
+            HTMLElement autoMergeWrap,
+            HTMLElement autoMergeHint,
+            String requiresReleaseHint,
+            BehaviorSubject<String> release$,
+            BehaviorSubject<Boolean> autoMerge$,
+            Runnable onAfterSync
+    ) {
+        SubscriptionBag bag = new SubscriptionBag();
+        bag.add(bindSelect(releaseSelect, release$));
+        bag.add(bindSwitch(autoMergeSwitch, autoMerge$));
+        Runnable sync = () -> {
+            boolean hasRel = release$.getValue() != null && !release$.getValue().trim().isEmpty();
+            if (!hasRel) {
+                if (Boolean.TRUE.equals(autoMerge$.getValue())) autoMerge$.next(false);
+                setSelected(autoMergeSwitch, false);
+                autoMergeSwitch.setAttribute("disabled", "");
+                Js.asPropertyMap(autoMergeSwitch).set("disabled", true);
+                autoMergeWrap.classList.add("is-disabled");
+                autoMergeWrap.classList.remove("is-active");
+                autoMergeWrap.setAttribute("title", requiresReleaseHint);
+                if (autoMergeHint != null) {
+                    autoMergeHint.textContent = requiresReleaseHint;
+                    autoMergeHint.removeAttribute("hidden");
+                }
+            } else {
+                autoMergeSwitch.removeAttribute("disabled");
+                Js.asPropertyMap(autoMergeSwitch).set("disabled", false);
+                autoMergeWrap.classList.remove("is-disabled");
+                autoMergeWrap.removeAttribute("title");
+                if (Boolean.TRUE.equals(autoMerge$.getValue())) autoMergeWrap.classList.add("is-active");
+                else autoMergeWrap.classList.remove("is-active");
+                if (autoMergeHint != null) {
+                    autoMergeHint.textContent = "";
+                    autoMergeHint.setAttribute("hidden", "");
+                }
+            }
+            if (onAfterSync != null) onAfterSync.run();
+        };
+        final String[] prevRel = new String[]{release$.getValue() == null ? "" : release$.getValue().trim()};
+        bag.add(release$.skip(1).subscribe(rawRel -> {
+            String nextRel = rawRel == null ? "" : rawRel.trim();
+            if (prevRel[0].isEmpty() && !nextRel.isEmpty()) autoMerge$.next(true);
+            prevRel[0] = nextRel;
+            sync.run();
+        }));
+        bag.add(autoMerge$.skip(1).subscribe(ignore -> sync.run()));
+        sync.run();
+        return bag;
+    }
+
     public static boolean isSelected(HTMLElement el) {
         if (el == null) return false;
         Object prop = Js.asPropertyMap(el).get("selected");
