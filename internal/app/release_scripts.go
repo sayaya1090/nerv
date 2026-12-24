@@ -59,10 +59,7 @@ func hasGitRemote(ctx context.Context, repoDir, remote string) bool {
 	return err == nil && strings.TrimSpace(string(out)) != ""
 }
 
-func (s *Service) resolveReleaseTargetBranch(ctx context.Context, rel delivery.Release, stageID, sourceRepo string) string {
-	if relBranch := rel.EffectiveReleaseBranch(); relBranch != "" {
-		return relBranch
-	}
+func (s *Service) resolveReleaseDefaultBranch(ctx context.Context, rel delivery.Release, stageID, sourceRepo string) string {
 	if repoID := s.resolveReleaseRepoID(rel, stageID); repoID != "" {
 		if branches := s.RepoDefaultBranches(rel.Zone); branches != nil {
 			if br := strings.TrimSpace(branches[repoID]); br != "" {
@@ -83,6 +80,13 @@ func (s *Service) resolveReleaseTargetBranch(ctx context.Context, rel delivery.R
 	return "main"
 }
 
+func (s *Service) resolveReleaseTargetBranch(ctx context.Context, rel delivery.Release, stageID, sourceRepo string) string {
+	if relBranch := rel.EffectiveReleaseBranch(); relBranch != "" {
+		return relBranch
+	}
+	return s.resolveReleaseDefaultBranch(ctx, rel, stageID, sourceRepo)
+}
+
 // resolveAndVerifyReleaseCandidate resolves candidate SHA in sourceRepo. When an `origin` remote is
 // configured, it fetches the target branch into refs/remotes/origin/<branch> without modifying local
 // branches or working-tree files, then verifies that candidate is contained in origin/<branch> history.
@@ -93,7 +97,24 @@ func (s *Service) resolveAndVerifyReleaseCandidate(ctx context.Context, rel deli
 		targetBranch = s.resolveReleaseTargetBranch(ctx, rel, stageID, sourceRepo)
 		refspec := fmt.Sprintf("+refs/heads/%s:refs/remotes/origin/%s", targetBranch, targetBranch)
 		if out, err := exec.CommandContext(ctx, "git", "-C", sourceRepo, "fetch", "--no-tags", "origin", refspec).CombinedOutput(); err != nil {
-			return "", fmt.Errorf("%w: git fetch origin %s: %v: %s", ErrReleaseRemoteFetchFailed, targetBranch, err, strings.TrimSpace(string(out)))
+			outStr := strings.TrimSpace(string(out))
+			// If a dedicated release branch has not been pushed to origin yet, fall back to the
+			// repository default branch (e.g. main) while keeping hard fetch errors as ErrReleaseRemoteFetchFailed.
+			if relBranch := rel.EffectiveReleaseBranch(); relBranch != "" && targetBranch == relBranch && strings.Contains(strings.ToLower(outStr), "couldn't find remote ref") {
+				fallbackBranch := s.resolveReleaseDefaultBranch(ctx, rel, stageID, sourceRepo)
+				if fallbackBranch != "" && fallbackBranch != targetBranch {
+					fbRefspec := fmt.Sprintf("+refs/heads/%s:refs/remotes/origin/%s", fallbackBranch, fallbackBranch)
+					if fbOut, fbErr := exec.CommandContext(ctx, "git", "-C", sourceRepo, "fetch", "--no-tags", "origin", fbRefspec).CombinedOutput(); fbErr == nil {
+						targetBranch = fallbackBranch
+					} else {
+						return "", fmt.Errorf("%w: git fetch origin %s: %v: %s", ErrReleaseRemoteFetchFailed, fallbackBranch, fbErr, strings.TrimSpace(string(fbOut)))
+					}
+				} else {
+					return "", fmt.Errorf("%w: git fetch origin %s: %v: %s", ErrReleaseRemoteFetchFailed, targetBranch, err, outStr)
+				}
+			} else {
+				return "", fmt.Errorf("%w: git fetch origin %s: %v: %s", ErrReleaseRemoteFetchFailed, targetBranch, err, outStr)
+			}
 		}
 	}
 
