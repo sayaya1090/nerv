@@ -69,3 +69,169 @@ test("CASE-257: build-demo.mjs compiles nerv-core.wasm, copies wasm_exec.js, and
     fs.rmSync(tmpBase, {recursive: true, force: true});
   }
 });
+
+test("CASE-NERV-546: demo-mock.js exposes refreshed seeds and mock APIs for recent features", async () => {
+  const vm = require("node:vm");
+  const src = fs.readFileSync(path.join(demoDir, "demo-mock.js"), "utf8");
+  let capturedFetch = null;
+  const fakeWindow = {
+    location: new URL("http://demo.local/"),
+    WebSocket: class {},
+    fetch: () => { throw new Error("unexpected real fetch"); },
+  };
+  const sandbox = {
+    window: fakeWindow,
+    globalThis: fakeWindow,
+    location: fakeWindow.location,
+    document: {
+      currentScript: {dataset: {base: "", version: "v0.10.75", wasm: ""}},
+      readyState: "loading",
+      addEventListener: () => {},
+    },
+    Headers,
+    Response,
+    URL,
+    TextEncoder,
+    Buffer,
+    setTimeout,
+    clearTimeout,
+    setInterval: () => 0,
+    clearInterval: () => {},
+    crypto: globalThis.crypto,
+    console,
+  };
+  vm.runInNewContext(src, sandbox, {filename: "demo-mock.js"});
+  capturedFetch = fakeWindow.fetch;
+
+  const api = async (method, p, body) => {
+    const res = await capturedFetch("http://demo.local" + p, {
+      method,
+      headers: {"X-Nerv-Token": "demo-manager", "Content-Type": "application/json"},
+      ...(body !== undefined ? {body: JSON.stringify(body)} : {}),
+    });
+    return {status: res.status, data: await res.json()};
+  };
+
+  // 1. Cases, Inbox, active_releases, workspace_projects, release-options, proposal_override
+  const casesRes = await api("GET", "/api/cases?zone=secure");
+  assert.equal(casesRes.status, 200);
+  assert.ok(casesRes.data.active_releases.some(r => r.release_id === "REL-2026.12.01" && r.release_branch === "release/v1.8.0"));
+  assert.ok(casesRes.data.workspace_projects.some(p => p.project_id === "orders-core"));
+  const c18 = casesRes.data.cases.find(c => c.case_id === "CASE-18");
+  assert.equal(c18.target_release_id, "REL-2026.12.01");
+  assert.equal(c18.auto_merge_on_verify, true);
+  assert.equal(c18.project_id, "orders-core");
+
+  const badRelOpt = await api("POST", "/api/cases/CASE-11/release-options", {target_release_id: "", auto_merge_on_verify: true});
+  assert.equal(badRelOpt.status, 400);
+  const okRelOpt = await api("POST", "/api/cases/CASE-11/release-options", {target_release_id: "REL-2026.12.01", auto_merge_on_verify: true});
+  assert.equal(okRelOpt.status, 200);
+  assert.equal(okRelOpt.data.auto_merge_on_verify, true);
+
+  const inboxRes = await api("GET", "/api/inbox?zone=secure");
+  assert.equal(inboxRes.status, 200);
+  assert.ok(inboxRes.data.active_releases.length >= 1);
+  assert.ok(inboxRes.data.workspace_projects.length >= 1);
+
+  // Propose case from ISS-58 and resolve with proposal_override
+  const propRes = await api("POST", "/api/issues/propose", {issue_ids: ["ISS-58"]});
+  assert.equal(propRes.status, 201);
+  const inboxAfterProp = await api("GET", "/api/inbox?zone=secure");
+  const resolveRes = await api("POST", "/api/decisions/resolve", {
+    case_id: propRes.data.case_id,
+    decision_id: propRes.data.decision_id,
+    option: "admit_case",
+    snapshot_token: inboxAfterProp.data.snapshot_token,
+    proposal_override: {
+      target_release_id: "REL-2026.12.01",
+      auto_merge_on_verify: true,
+      project_id: "billing-core",
+    },
+  });
+  assert.equal(resolveRes.status, 200);
+  const casesAfterProp = await api("GET", "/api/cases?zone=secure");
+  const admitted = casesAfterProp.data.cases.find(c => c.case_id === propRes.data.case_id);
+  assert.equal(admitted.target_release_id, "REL-2026.12.01");
+  assert.equal(admitted.auto_merge_on_verify, true);
+  assert.equal(admitted.project_id, "billing-core");
+  assert.equal(admitted.target_branch, "release/v1.8.0");
+
+  // 2. Companion autonomous routines CRUD + run & /settings scheduler_status
+  const agentsRes = await api("GET", "/api/agents?zone=secure");
+  assert.equal(agentsRes.status, 200);
+  assert.ok(agentsRes.data.scheduler.routines.length >= 3);
+  assert.ok(agentsRes.data.seats.length >= 4);
+
+  const filteredRts = await api("GET", "/api/scheduler/routines?zone=secure&seat_id=orders-api");
+  assert.equal(filteredRts.status, 200);
+  assert.ok(filteredRts.data.routines.every(r => r.seat_id === "orders-api"));
+
+  const createdRt = await api("POST", "/api/scheduler/routines", {
+    seat_id: "orders-api",
+    title: "데모 자동 점검 루틴",
+    schedule: "24h",
+    prompt: "매일 핵심 지표를 점검하세요.",
+    notify_on_change: true,
+  });
+  assert.equal(createdRt.status, 201);
+  const rtId = createdRt.data.routine.id;
+  const toggledRt = await api("PUT", `/api/scheduler/routines/${rtId}`, {enabled: false});
+  assert.equal(toggledRt.status, 200);
+  assert.equal(toggledRt.data.routine.enabled, false);
+  const runRt = await api("POST", `/api/scheduler/routines/${rtId}/run`, {});
+  assert.equal(runRt.status, 200);
+  assert.equal(runRt.data.routine.runs_total, 1);
+  const delRt = await api("DELETE", `/api/scheduler/routines/${rtId}`);
+  assert.equal(delRt.status, 200);
+  assert.equal(delRt.data.deleted, true);
+
+  const settingsRes = await api("GET", "/api/settings?zone=secure");
+  assert.equal(settingsRes.status, 200);
+  assert.equal(settingsRes.data.can_manage_workspace_scheduler, true);
+  assert.ok(Array.isArray(settingsRes.data.scheduler_status.jobs));
+
+  // 3. Pre-seeded archived cases & releases with distinct archived_at
+  const archivedCases = casesRes.data.cases.filter(c => c.archived && c.archived_at);
+  assert.ok(archivedCases.length >= 2);
+  const relsRes = await api("GET", "/api/releases?zone=secure");
+  const archivedRels = relsRes.data.releases.filter(r => r.archived && r.archived_at);
+  assert.ok(archivedRels.length >= 2);
+
+  // 4. Workspace config, PUT /api/workspaces, and cluster join workspace_meta
+  const wsCfg = await api("GET", "/api/workspace/config");
+  assert.equal(wsCfg.status, 200);
+  assert.ok(wsCfg.data.workspaces.some(w => w.workspace_id === "orders-service"));
+  assert.ok(wsCfg.data.workspace_peer_counts["orders-service"] >= 1);
+  assert.ok(wsCfg.data.workspace_meta_revisions["orders-service"] >= 1);
+
+  const wsSave = await api("PUT", "/api/workspaces", {
+    workspace_id: "orders-service",
+    name: "주문 서비스 워크스페이스 (갱신)",
+    description: "갱신된 설명",
+    repositories: ["orders-service"],
+    seats: ["orders-api"],
+    connectors: ["github-orders"],
+  });
+  assert.equal(wsSave.status, 200);
+  assert.ok(wsSave.data.revision > wsCfg.data.workspace_meta_revisions["orders-service"]);
+
+  const pairAccept = await api("POST", "/api/peers/pair/accept", {project: "orders-service", node_id: "node-busan"});
+  assert.equal(pairAccept.status, 200);
+  assert.equal(pairAccept.data.workspace_meta.workspace_id, "orders-service");
+  assert.ok(Array.isArray(pairAccept.data.workspace_meta.repo_hints));
+  assert.ok(Array.isArray(pairAccept.data.workspace_meta.stages));
+
+  const peersRes = await api("GET", "/api/peers");
+  assert.equal(peersRes.status, 200);
+
+  // 5. Companion required_capabilities seed & edit
+  const seatsRes = await api("GET", "/api/seats?zone=secure");
+  assert.equal(seatsRes.status, 200);
+  assert.ok(Array.isArray(seatsRes.data.routines));
+  const ordersSeat = seatsRes.data.seats.find(s => s.seat_id === "orders-api");
+  assert.deepEqual(ordersSeat.required_capabilities, ["vision_input"]);
+  const swRes = await api("POST", "/api/seats/orders-api/switch", {new_required_capabilities: ["vision_input", "external_publish"]});
+  assert.equal(swRes.status, 200);
+  const seatsAfterSw = await api("GET", "/api/seats?zone=secure");
+  assert.deepEqual(seatsAfterSw.data.seats.find(s => s.seat_id === "orders-api").required_capabilities, ["vision_input", "external_publish"]);
+});
