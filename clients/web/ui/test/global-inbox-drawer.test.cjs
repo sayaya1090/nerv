@@ -13,7 +13,7 @@ test('CASE-NERV-652: global approval queue drawer markup, controller, and styles
   const indexHtml = read('shell-ui/src/main/webapp/index.html');
   const navJs = read('shell-ui/src/main/webapp/js/05-core-routing-nav.js') + '\n' + read('shell-ui/src/main/webapp/js/07-inbox-drawer.js');
   const consoleJs = read('shell-ui/src/main/webapp/console.js');
-  const cssPart = read('shell-ui/src/main/webapp/css/15-chips-markdown-overlays.css');
+  const cssPart = read('shell-ui/src/main/webapp/css/18-domain-hubs-and-drawers.css');
   const consoleCss = read('shell-ui/src/main/webapp/console.css');
 
   assert.match(indexHtml, /id="inbox-drawer-toggle"/, 'index.html must include toolbar #inbox-drawer-toggle button');

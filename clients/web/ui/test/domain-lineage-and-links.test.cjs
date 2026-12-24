@@ -11,7 +11,7 @@ function read(rel) {
 
 test('CASE-NERV-648: shared LineageBar component and CSS are wired across cases, inbox, and releases', () => {
   const lineageJava = read('ui-components/src/main/java/dev/sayaya/nerv/components/LineageBar.java');
-  const cssPart = read('shell-ui/src/main/webapp/css/15-chips-markdown-overlays.css');
+  const cssPart = read('shell-ui/src/main/webapp/css/18-domain-hubs-and-drawers.css');
   const consoleCss = read('shell-ui/src/main/webapp/console.css');
   const caseDetail = read('cases-ui/src/main/java/dev/sayaya/nerv/cases/CaseDetailPanel.java');
   const inboxCard = read('inbox-ui/src/main/java/dev/sayaya/nerv/inbox/InboxDecisionCard.java');
