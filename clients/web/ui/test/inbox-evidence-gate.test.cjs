@@ -20,6 +20,6 @@ test('Inbox opens high-risk evidence-gate by default, keeps approval enabled, an
   // 3. Clicking high-risk approval auto-mints evidence_token and opens confirm dialog with evidence summary.
   assert.match(src, /String confirmLabel = buildHighRiskConfirmLabel\(label, str\(row, "ref_id"\), evItems\);/);
   assert.match(src, /requestTokenAndThen\.accept\(openConfirm\);/);
-  assert.match(src, /Host\.inspectEvidence\(caseId, id, tok -> \{/);
+  assert.match(src, /(Host|RxHost)\.inspectEvidence\(caseId, id/);
   assert.match(src, /reissueBtn\.className = "reissue-token";/);
 });

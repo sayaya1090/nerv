@@ -9,6 +9,9 @@ import com.google.gwt.json.client.JSONValue;
 import dev.sayaya.nerv.bridge.Host;
 import dev.sayaya.nerv.components.Icons;
 import dev.sayaya.nerv.components.Labels;
+import dev.sayaya.nerv.components.RxHost;
+import dev.sayaya.nerv.components.SubscriptionBag;
+import dev.sayaya.rx.subject.Subject;
 import elemental2.dom.DomGlobal;
 import elemental2.dom.HTMLElement;
 
@@ -51,11 +54,11 @@ final class SettingsPeersPanel {
         HTMLElement body = add(section, "div", "");
         body.className = "peer-pairing-body";
 
-        Runnable[] reloadRef = new Runnable[]{null};
-        probeBtn.addEventListener("click", e -> {
-            if (reloadRef[0] != null) reloadRef[0].run();
-        });
-        reloadRef[0] = () -> Host.loadPeers(json -> {
+        SubscriptionBag peersBag = SubscriptionBag.forCurrentPage();
+        Subject<Integer> peersReload$ = Subject.subject();
+        Runnable[] reloadRef = new Runnable[]{() -> peersReload$.next(1)};
+        probeBtn.addEventListener("click", e -> reloadRef[0].run());
+        peersBag.add(peersReload$.switchMap(ignored -> RxHost.loadPeers()).subscribe(json -> {
             body.innerHTML = "";
             JSONObject data = parse(json);
             if (!bool(data, "enabled")) {
@@ -305,7 +308,7 @@ final class SettingsPeersPanel {
                     }
                 }
             }
-        });
+        }));
         reloadRef[0].run();
     }
 
@@ -356,13 +359,13 @@ final class SettingsPeersPanel {
         HTMLElement body = add(section, "div", "");
         body.className = "cluster-upgrade-body";
 
-        Runnable[] reloadRef = new Runnable[]{null};
+        SubscriptionBag upgradeBag = SubscriptionBag.forCurrentPage();
+        Subject<Integer> upgradeReload$ = Subject.subject();
+        Runnable[] reloadRef = new Runnable[]{() -> upgradeReload$.next(1)};
         final String[] lastCheckedVersion = new String[]{""};
-        refreshBtn.addEventListener("click", e -> {
-            if (reloadRef[0] != null) reloadRef[0].run();
-        });
+        refreshBtn.addEventListener("click", e -> reloadRef[0].run());
 
-        reloadRef[0] = () -> Host.loadClusterUpgrade(json -> {
+        upgradeBag.add(upgradeReload$.switchMap(ignored -> RxHost.loadClusterUpgrade()).subscribe(json -> {
             body.innerHTML = "";
             JSONObject data = parse(json);
             String err = str(data, "error");
@@ -643,7 +646,7 @@ final class SettingsPeersPanel {
                     }));
                 }
             }
-        });
+        }));
         reloadRef[0].run();
     }
 }

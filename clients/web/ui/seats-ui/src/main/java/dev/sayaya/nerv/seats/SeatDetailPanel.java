@@ -2,7 +2,10 @@ package dev.sayaya.nerv.seats;
 
 import dev.sayaya.nerv.components.Icons;
 import dev.sayaya.nerv.components.Labels;
+import dev.sayaya.nerv.components.RxHost;
 import dev.sayaya.nerv.components.SessionSuggestBox;
+import dev.sayaya.nerv.components.SubscriptionBag;
+import dev.sayaya.rx.subject.Subject;
 
 import com.google.gwt.core.client.EntryPoint;
 import com.google.gwt.json.client.JSONArray;
@@ -29,6 +32,7 @@ import static dev.sayaya.nerv.seats.Seats.*;
 
 final class SeatDetailPanel {
     final Seats host;
+    private Subject<String[]> transcriptRequests$;
     SeatDetailPanel(Seats host) { this.host = host; }
 
     void renderDirectSeatConsolePanel(JSONObject payload, String detailSeatId, String[] targetSeatBucket, Runnable[] focusSeatOut) {
@@ -371,22 +375,31 @@ final class SeatDetailPanel {
             if (confirmed != null) pendingQ = null;
             if (!sessionBox.isCreatingNew() && !"default".equals(host.activeAskSession) && !host.fetchedResumeKeys.contains(resumeKey)) {
                 host.fetchedResumeKeys.add(resumeKey);
-                final String reqSeat = host.activeAskSeat;
-                final String reqSess = host.activeAskSession;
-                Host.loadSeatSessionTranscript(reqSeat, reqSess, rawJson -> {
-                    JSONObject rep = parse(rawJson);
-                    List<JSONObject> resumePrefix = new ArrayList<>();
-                    for (JSONValue rv : values(rep, "turns")) {
-                        JSONObject turnObj = rv.isObject();
-                        if (turnObj != null && str(turnObj, "inquiry_id").startsWith("resume_")) {
-                            resumePrefix.add(turnObj);
-                        }
-                    }
-                    host.loadedResumeTurns.put(reqSeat + "\n" + reqSess, resumePrefix);
-                    if (!resumePrefix.isEmpty() && reqSeat.equals(host.activeAskSeat) && reqSess.equals(host.activeAskSession)) {
-                        host.activeRedrawTranscript.run();
-                    }
-                });
+                if (transcriptRequests$ == null) {
+                    transcriptRequests$ = Subject.subject();
+                    SubscriptionBag transcriptBag = SubscriptionBag.forCurrentPage();
+                    transcriptBag.addCleanup(() -> transcriptRequests$ = null);
+                    transcriptBag.add(transcriptRequests$
+                            .switchMap(req -> RxHost.loadSeatSessionTranscript(req[0], req[1])
+                                    .map(rawJson -> new String[]{req[0], req[1], rawJson}))
+                            .subscribe(res -> {
+                                String reqSeat = res[0];
+                                String reqSess = res[1];
+                                JSONObject rep = parse(res[2]);
+                                List<JSONObject> resumePrefix = new ArrayList<>();
+                                for (JSONValue rv : values(rep, "turns")) {
+                                    JSONObject turnObj = rv.isObject();
+                                    if (turnObj != null && str(turnObj, "inquiry_id").startsWith("resume_")) {
+                                        resumePrefix.add(turnObj);
+                                    }
+                                }
+                                host.loadedResumeTurns.put(reqSeat + "\n" + reqSess, resumePrefix);
+                                if (!resumePrefix.isEmpty() && reqSeat.equals(host.activeAskSeat) && reqSess.equals(host.activeAskSession)) {
+                                    host.activeRedrawTranscript.run();
+                                }
+                            }));
+                }
+                transcriptRequests$.next(new String[]{host.activeAskSeat, host.activeAskSession});
             }
 
             Map<String, HTMLElement> next = new HashMap<>();

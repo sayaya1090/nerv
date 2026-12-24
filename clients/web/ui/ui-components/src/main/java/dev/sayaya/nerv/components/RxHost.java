@@ -58,6 +58,37 @@ public final class RxHost {
         return fromJsonCallback(cb -> Host.deletePeer(peerId, cb));
     }
 
+    public static Observable<String> loadClusterUpgrade() {
+        return fromJsonCallback(Host::loadClusterUpgrade);
+    }
+
+    public static Observable<String> loadOrgImpact(String workspaceId, int days) {
+        return fromJsonCallback(cb -> Host.loadOrgImpact(workspaceId, days, cb));
+    }
+
+    public static Observable<String> loadConnectorCI() {
+        return fromJsonCallback(Host::loadConnectorCI);
+    }
+
+    public static Observable<String> loadSeatSessionTranscript(String seatId, String sessionId) {
+        return fromJsonCallback(cb -> Host.loadSeatSessionTranscript(seatId, sessionId, cb));
+    }
+
+    public static Observable<String> inspectSeatFolder(String path) {
+        return Observable.defer(() -> {
+            Subject<String> out = Subject.subject();
+            try {
+                Host.inspectSeatFolder(path, label -> {
+                    out.next(label == null ? "" : label);
+                    out.complete();
+                });
+            } catch (Throwable ignored) {
+                out.complete();
+            }
+            return out.asObservable();
+        });
+    }
+
     public static Observable<String> inspectEvidence(String caseId, String decisionId) {
         return Observable.defer(() -> {
             Subject<String> out = Subject.subject();

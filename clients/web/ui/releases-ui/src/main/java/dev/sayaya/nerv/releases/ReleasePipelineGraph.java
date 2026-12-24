@@ -2,6 +2,8 @@ package dev.sayaya.nerv.releases;
 
 import dev.sayaya.nerv.components.Icons;
 import dev.sayaya.nerv.components.Labels;
+import dev.sayaya.nerv.components.SubscriptionBag;
+import dev.sayaya.rx.Observable;
 
 import com.google.gwt.core.client.EntryPoint;
 import com.google.gwt.http.client.URL;
@@ -938,22 +940,13 @@ final class ReleasePipelineGraph {
 
         final String selectedNodeId = host.selectedGraphStage.isEmpty() ? "" : ("st:" + host.selectedGraphStage);
         DomGlobal.requestAnimationFrame(ts -> drawPipelineEdges(canvas, edges, selectedNodeId));
-        final double[] resizeTimer = new double[]{0};
-        final EventListener resizeListener = evt -> {
-            if (!canvas.isConnected) return;
-            if (resizeTimer[0] != 0) DomGlobal.clearTimeout(resizeTimer[0]);
-            resizeTimer[0] = DomGlobal.setTimeout(args -> {
-                resizeTimer[0] = 0;
-                if (canvas.isConnected) {
-                    drawPipelineEdges(canvas, edges, host.selectedGraphStage.isEmpty() ? "" : ("st:" + host.selectedGraphStage));
-                }
-            }, 90);
-        };
-        DomGlobal.window.addEventListener("resize", resizeListener);
-        Host.onPageCleanup(() -> {
-            if (resizeTimer[0] != 0) DomGlobal.clearTimeout(resizeTimer[0]);
-            DomGlobal.window.removeEventListener("resize", resizeListener);
-        });
+        SubscriptionBag.forCurrentPage().add(Observable.fromEvent(DomGlobal.window, "resize")
+                .debounceTime(90)
+                .subscribe(evt -> {
+                    if (canvas.isConnected) {
+                        drawPipelineEdges(canvas, edges, host.selectedGraphStage.isEmpty() ? "" : ("st:" + host.selectedGraphStage));
+                    }
+                }));
         }, projects, host.releaseGraphSignature(releases), payload.get("repo_heads"), canManage, host.showArchivedReleases, host.selectedGraphStage, new ArrayList<>(archivedIds));
 
         // Selected Stage Detail Panel as an independent panelAt("releases-detail") so

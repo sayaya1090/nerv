@@ -73,7 +73,7 @@ test("CASE-NERV-372: live peer status/version badges and cluster upgrade UI pane
   assert.match(settingsJava, /upgrade-save-feed-btn/);
   assert.match(settingsJava, /upgrade-check-btn/);
   assert.match(settingsJava, /upgrade-trigger-btn/);
-  assert.match(settingsJava, /Host\.loadClusterUpgrade/);
+  assert.match(settingsJava, /(Host|RxHost)\.loadClusterUpgrade/);
   assert.match(settingsJava, /Host\.updateClusterUpgradeConfig/);
   assert.match(settingsJava, /Host\.checkClusterUpgradeFeed/);
   assert.match(settingsJava, /Host\.triggerClusterUpgrade/);

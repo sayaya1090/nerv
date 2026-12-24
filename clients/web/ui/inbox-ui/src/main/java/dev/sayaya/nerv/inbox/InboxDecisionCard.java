@@ -3,10 +3,12 @@ package dev.sayaya.nerv.inbox;
 import dev.sayaya.nerv.components.Icons;
 import dev.sayaya.nerv.components.Labels;
 import dev.sayaya.nerv.components.RxBindings;
+import dev.sayaya.nerv.components.RxHost;
 import dev.sayaya.nerv.components.SessionSuggestBox;
 import dev.sayaya.nerv.components.SubscriptionBag;
 import dev.sayaya.rx.Observable;
 import dev.sayaya.rx.subject.BehaviorSubject;
+import dev.sayaya.rx.subject.Subject;
 
 import com.google.gwt.core.client.EntryPoint;
 import com.google.gwt.http.client.URL;
@@ -192,6 +194,36 @@ final class InboxDecisionCard {
         HTMLElement[] gateTextHolder = new HTMLElement[]{null};
 
         List<JSONValue> evItems = values(row, "tried_and_evidence");
+        SubscriptionBag evidenceBag = SubscriptionBag.forCurrentPage();
+        Subject<Runnable> evidenceReq$ = Subject.subject();
+        evidenceBag.add(evidenceReq$
+                .switchMap(onReady -> RxHost.inspectEvidence(caseId, id)
+                        .map(tok -> new Object[]{tok, onReady}))
+                .subscribe(pair -> {
+                    String tok = (String) pair[0];
+                    Runnable onReady = (Runnable) pair[1];
+                    requesting[0] = false;
+                    for (HTMLElement b : gatedApprovalButtons) b.removeAttribute("disabled");
+                    if (tok == null || tok.isEmpty()) {
+                        tokenReady[0] = false;
+                        host.failedEvidenceGates.add(cardKey);
+                        if (gateIconHolder[0] != null) Icons.update(gateIconHolder[0], Icons.TRIANGLE_EXCLAMATION_SOLID);
+                        if (gateTextHolder[0] != null) {
+                            gateTextHolder[0].textContent = Labels.t("inbox.s015", "승인 토큰 발급 실패 — 다시 눌러 재시도 (") + evItems.size() + Labels.t("inbox.s012", "건)");
+                        }
+                        return;
+                    }
+                    host.failedEvidenceGates.remove(cardKey);
+                    host.evidenceTokens.put(cardKey, tok);
+                    host.evidenceTokenMintedAtMs.put(cardKey, JsDate.now());
+                    tokenReady[0] = true;
+                    if (gateIconHolder[0] != null) Icons.update(gateIconHolder[0], Icons.SHIELD_CHECK_SOLID);
+                    if (gateTextHolder[0] != null) {
+                        gateTextHolder[0].textContent = Labels.t("inbox.s011", "검증 근거 열람 완료 - 일회용 승인 토큰 발급됨 (") + evItems.size() + Labels.t("inbox.s012", "건)");
+                    }
+                    if (onReady != null) onReady.run();
+                }));
+
         Consumer<Runnable> requestTokenAndThen = onReady -> {
             if (requesting[0]) return;
             requesting[0] = true;
@@ -202,28 +234,7 @@ final class InboxDecisionCard {
             if (gateTextHolder[0] != null) {
                 gateTextHolder[0].textContent = Labels.t("inbox.s014", "검증 근거 확인 중 - 일회용 승인 토큰 발급 요청…");
             }
-            Host.inspectEvidence(caseId, id, tok -> {
-                requesting[0] = false;
-                for (HTMLElement b : gatedApprovalButtons) b.removeAttribute("disabled");
-                if (tok == null || tok.isEmpty()) {
-                    tokenReady[0] = false;
-                    host.failedEvidenceGates.add(cardKey);
-                    if (gateIconHolder[0] != null) Icons.update(gateIconHolder[0], Icons.TRIANGLE_EXCLAMATION_SOLID);
-                    if (gateTextHolder[0] != null) {
-                        gateTextHolder[0].textContent = Labels.t("inbox.s015", "승인 토큰 발급 실패 — 다시 눌러 재시도 (") + evItems.size() + Labels.t("inbox.s012", "건)");
-                    }
-                    return;
-                }
-                host.failedEvidenceGates.remove(cardKey);
-                host.evidenceTokens.put(cardKey, tok);
-                host.evidenceTokenMintedAtMs.put(cardKey, JsDate.now());
-                tokenReady[0] = true;
-                if (gateIconHolder[0] != null) Icons.update(gateIconHolder[0], Icons.SHIELD_CHECK_SOLID);
-                if (gateTextHolder[0] != null) {
-                    gateTextHolder[0].textContent = Labels.t("inbox.s011", "검증 근거 열람 완료 - 일회용 승인 토큰 발급됨 (") + evItems.size() + Labels.t("inbox.s012", "건)");
-                }
-                if (onReady != null) onReady.run();
-            });
+            evidenceReq$.next(onReady);
         };
 
         if (highRisk && !alreadyResolved && !evItems.isEmpty()) {

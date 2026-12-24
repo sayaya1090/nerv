@@ -2,7 +2,10 @@ package dev.sayaya.nerv.seats;
 
 import dev.sayaya.nerv.components.Icons;
 import dev.sayaya.nerv.components.Labels;
+import dev.sayaya.nerv.components.RxHost;
 import dev.sayaya.nerv.components.SessionSuggestBox;
+import dev.sayaya.nerv.components.SubscriptionBag;
+import dev.sayaya.rx.Observable;
 
 import com.google.gwt.core.client.EntryPoint;
 import com.google.gwt.json.client.JSONArray;
@@ -136,17 +139,14 @@ final class SeatEditorForm {
         repoHint.setAttribute("aria-live", "polite");
         String emptyFolder = Labels.t("seats.privateFolder", "에이전트 전용 폴더 사용");
         repoHint.textContent = emptyFolder;
-        startDir.addEventListener("input", event -> {
-            String path = fieldValue(startDir).trim();
-            repoHint.textContent = path.isEmpty() ? emptyFolder : Labels.t("seats.checkFolder", "저장소 확인 중…");
-            if (path.isEmpty()) return;
-            DomGlobal.setTimeout(ignored -> {
-                if (!path.equals(fieldValue(startDir).trim())) return;
-                Host.inspectSeatFolder(path, label -> {
-                    if (path.equals(fieldValue(startDir).trim())) repoHint.textContent = label;
-                });
-            }, 250);
-        });
+        SubscriptionBag provFolderBag = SubscriptionBag.forCurrentPage();
+        Observable<String> startDirPath$ = Observable.fromEvent(startDir, "input")
+                .map(evt -> fieldValue(startDir).trim());
+        provFolderBag.add(startDirPath$.subscribe(path ->
+                repoHint.textContent = path.isEmpty() ? emptyFolder : Labels.t("seats.checkFolder", "저장소 확인 중…")));
+        provFolderBag.add(startDirPath$.debounceTime(250).distinctUntilChanged()
+                .switchMap(path -> path.isEmpty() ? Observable.of(emptyFolder) : RxHost.inspectSeatFolder(path))
+                .subscribe(label -> repoHint.textContent = label));
 
         Runnable syncProvLocationMode = () -> {
             boolean repoActive = useRepoMode[0];
@@ -670,17 +670,14 @@ final class SeatEditorForm {
             folderHint.setAttribute("aria-live", "polite");
             String emptyHint = Labels.t("seats.privateFolder", "에이전트 전용 폴더 사용");
             folderHint.textContent = (curFolder == null || curFolder.trim().isEmpty()) ? emptyHint : curFolder;
-            folderInput.addEventListener("input", event -> {
-                String path = fieldValue(folderInput).trim();
-                folderHint.textContent = path.isEmpty() ? emptyHint : Labels.t("seats.checkFolder", "저장소 확인 중…");
-                if (path.isEmpty()) return;
-                DomGlobal.setTimeout(ignored -> {
-                    if (!path.equals(fieldValue(folderInput).trim())) return;
-                    Host.inspectSeatFolder(path, label -> {
-                        if (path.equals(fieldValue(folderInput).trim())) folderHint.textContent = label;
-                    });
-                }, 250);
-            });
+            SubscriptionBag swFolderBag = SubscriptionBag.forCurrentPage();
+            Observable<String> swFolderPath$ = Observable.fromEvent(folderInput, "input")
+                    .map(evt -> fieldValue(folderInput).trim());
+            swFolderBag.add(swFolderPath$.subscribe(path ->
+                    folderHint.textContent = path.isEmpty() ? emptyHint : Labels.t("seats.checkFolder", "저장소 확인 중…")));
+            swFolderBag.add(swFolderPath$.debounceTime(250).distinctUntilChanged()
+                    .switchMap(path -> path.isEmpty() ? Observable.of(emptyHint) : RxHost.inspectSeatFolder(path))
+                    .subscribe(label -> folderHint.textContent = label));
 
             Runnable syncSwitchLocationMode = () -> {
                 boolean repoActive = switchRepoMode[0];

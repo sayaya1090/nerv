@@ -791,7 +791,19 @@
     titleEl.textContent = selected ? formatNamedId(selected.name, selected.seat_id) : t("shell.dock.title", "에이전트 대화");
   }
 
+  const dockRecoveryReq$ = rx ? new rx.Subject() : null;
+  const dockRecoveryCancel$ = rx ? new rx.Subject() : null;
   let dockRecoveryTimer = 0;
+  if (rx && dockRecoveryReq$ && dockRecoveryCancel$) {
+    dockRecoveryReq$
+      .pipe(rx.exhaustMap(({expectedEpoch, delayMs}) =>
+        rx.timer(delayMs).pipe(rx.takeUntil(dockRecoveryCancel$), rx.map(() => expectedEpoch))
+      ))
+      .subscribe(expectedEpoch => {
+        if (expectedEpoch !== epoch || !zone || !hasReconnectingDockMessages()) return;
+        refreshDockSeats({incremental: true});
+      });
+  }
   function hasReconnectingDockMessages() {
     for (const s of dockSeats) {
       const thread = dockMessagesBySeat[s.seat_id];
@@ -802,7 +814,12 @@
     return false;
   }
   function scheduleDockRecoverySync(expectedEpoch, delayMs = 2000) {
-    if (!zone || dockRecoveryTimer) return;
+    if (!zone) return;
+    if (rx && dockRecoveryReq$) {
+      dockRecoveryReq$.next({expectedEpoch, delayMs});
+      return;
+    }
+    if (dockRecoveryTimer) return;
     dockRecoveryTimer = setTimeout(() => {
       dockRecoveryTimer = 0;
       if (expectedEpoch !== epoch || !zone || !hasReconnectingDockMessages()) return;

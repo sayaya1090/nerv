@@ -2,6 +2,8 @@ package dev.sayaya.nerv.shell;
 
 import com.google.gwt.core.client.EntryPoint;
 import dev.sayaya.nerv.bridge.Host;
+import dev.sayaya.rx.Observable;
+import dev.sayaya.rx.subject.Subject;
 import elemental2.dom.DomGlobal;
 import elemental2.dom.Element;
 import elemental2.dom.HTMLElement;
@@ -26,10 +28,17 @@ public class Shell implements EntryPoint {
     private boolean hovering = false;
     private boolean dismissed = false;
     private int toolCount = 0;
-    private double widePending = -1;
+    private final Subject<Boolean> wideRequests$ = Subject.subject();
 
     @Override
     public void onModuleLoad() {
+        wideRequests$
+                .switchMap(wide -> Observable.timer(250).map(ignored -> wide))
+                .subscribe(wide -> {
+                    if (Boolean.TRUE.equals(wide)) DomGlobal.document.body.setAttribute("nav-wide", "");
+                    else DomGlobal.document.body.removeAttribute("nav-wide");
+                    setExpanded(Boolean.TRUE.equals(wide));
+                });
         bindRail();
         Host.start();
     }
@@ -104,15 +113,7 @@ public class Shell implements EntryPoint {
     }
 
     private void shapeAfterWidth(boolean wide) {
-        if (widePending >= 0) {
-            DomGlobal.clearTimeout(widePending);
-        }
-        widePending = DomGlobal.setTimeout(ignore -> {
-            if (wide) DomGlobal.document.body.setAttribute("nav-wide", "");
-            else DomGlobal.document.body.removeAttribute("nav-wide");
-            setExpanded(wide);
-            widePending = -1;
-        }, 250);
+        wideRequests$.next(wide);
     }
 
     private void syncExpanded() {
