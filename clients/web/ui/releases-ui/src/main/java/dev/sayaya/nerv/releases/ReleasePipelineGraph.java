@@ -619,8 +619,8 @@ final class ReleasePipelineGraph {
                 stageNodes.put(pid, node);
                 node.addEventListener("click", evt -> {
                     if (pid.equals(host.selectedGraphStage)) return;
-                    host.selectedGraphStage = pid;
-                    host.selectedGraphReleaseId = "";
+                    host.selectGraphStage(pid);
+                    host.selectGraphRelease("");
                     for (Map.Entry<String, HTMLElement> ne : stageNodes.entrySet()) {
                         if (pid.equals(ne.getKey())) ne.getValue().classList.add("is-selected");
                         else ne.getValue().classList.remove("is-selected");
@@ -1090,7 +1090,7 @@ final class ReleasePipelineGraph {
                         add(pill, "span", pillLabel).className = "badge " + pillTone;
                         pill.addEventListener("click", evt -> {
                             if (rid.equals(host.selectedGraphReleaseId)) return;
-                            host.selectedGraphReleaseId = rid;
+                            host.selectGraphRelease(rid);
                             refreshDetail[0].run();
                         });
                     };
@@ -1124,7 +1124,7 @@ final class ReleasePipelineGraph {
                         histSel.addEventListener("change", evt -> {
                             String nextId = fieldValue(histSel);
                             if (nextId != null && !nextId.isEmpty() && !nextId.equals(host.selectedGraphReleaseId)) {
-                                host.selectedGraphReleaseId = nextId;
+                                host.selectGraphRelease(nextId);
                                 refreshDetail[0].run();
                             }
                         });

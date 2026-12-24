@@ -6,6 +6,8 @@ import com.google.gwt.json.client.JSONValue;
 import dev.sayaya.nerv.bridge.Host;
 import dev.sayaya.nerv.components.Icons;
 import dev.sayaya.nerv.components.Labels;
+import dev.sayaya.nerv.components.RxBindings;
+import dev.sayaya.nerv.components.SubscriptionBag;
 import elemental2.dom.DomGlobal;
 import elemental2.dom.Element;
 import elemental2.dom.HTMLDetailsElement;
@@ -552,8 +554,8 @@ final class ReleaseDetailCard {
                 String firstStage = !targetIds.isEmpty() ? targetIds.get(0) : projectId;
                 actionWithIcon(acts, Labels.t("releases.archiveInspect", "상세 보기"), () -> {
                     host.showArchivedReleases = true;
-                    host.selectedGraphReleaseId = relId;
-                    if (!firstStage.isEmpty()) host.selectedGraphStage = firstStage;
+                    host.selectGraphRelease(relId);
+                    if (!firstStage.isEmpty()) host.selectGraphStage(firstStage);
                     if (!host.lastSource.isEmpty()) host.render(host.lastSource, host.lastDetail);
                 }, false, Icons.ARROW_RIGHT, true);
             }
@@ -565,10 +567,12 @@ final class ReleaseDetailCard {
             }
         };
 
-        searchField.addEventListener("input", evt -> {
-            host.archiveReleaseQuery = fieldValue(searchField);
+        SubscriptionBag archiveBag = SubscriptionBag.forCurrentPage();
+        archiveBag.add(RxBindings.searchInput(searchField, 140).subscribe(q -> {
+            host.archiveReleaseQuery = q;
+            host.archiveQuery$.next(q);
             redrawList.run();
-        });
+        }));
         redrawList.run();
         root().appendChild(panel);
     }

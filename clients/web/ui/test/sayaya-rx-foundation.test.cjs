@@ -107,3 +107,29 @@ test('CASE-NERV-595: inbox-ui and cases-ui use BehaviorSubject, RxBindings, Subs
   const casesSrc = readText('cases-ui/src/main/java/dev/sayaya/nerv/cases/Cases.java');
   assert.match(casesSrc, /RxBindings\.searchInput\(searchField, 140\)/);
 });
+
+test('CASE-NERV-596: releases-ui uses BehaviorSubject, RxBindings, and SubscriptionBag across pipeline, plan form, detail card, and stage editor', () => {
+  const releasesSrc = readText('releases-ui/src/main/java/dev/sayaya/nerv/releases/Releases.java');
+  assert.match(releasesSrc, /BehaviorSubject<String> selectedStage\$/);
+  assert.match(releasesSrc, /BehaviorSubject<String> selectedRelease\$/);
+  assert.match(releasesSrc, /BehaviorSubject<String> archiveQuery\$/);
+
+  const detailCardSrc = readText('releases-ui/src/main/java/dev/sayaya/nerv/releases/ReleaseDetailCard.java');
+  assert.match(detailCardSrc, /RxBindings\.searchInput\(searchField, 140\)/);
+  assert.match(detailCardSrc, /host\.archiveQuery\$\.next\(q\)/);
+
+  const graphSrc = readText('releases-ui/src/main/java/dev/sayaya/nerv/releases/ReleasePipelineGraph.java');
+  assert.match(graphSrc, /host\.selectGraphStage\(pid\)/);
+  assert.match(graphSrc, /host\.selectGraphRelease\(rid\)/);
+
+  const planFormSrc = readText('releases-ui/src/main/java/dev/sayaya/nerv/releases/ReleasePlanForm.java');
+  assert.match(planFormSrc, /SubscriptionBag\.forCurrentPage\(\)/);
+  assert.match(planFormSrc, /RxBindings\.bindTextField\(idInput, relId\$\)/);
+  assert.match(planFormSrc, /RxBindings\.bindTextField\(verInput, relVersion\$\)/);
+  assert.match(planFormSrc, /RxBindings\.bindTextField\(shaInput, relSha\$\)/);
+
+  const projectsSrc = readText('releases-ui/src/main/java/dev/sayaya/nerv/releases/ReleaseProjects.java');
+  assert.match(projectsSrc, /BehaviorSubject<String> rowMode\$/);
+  assert.match(projectsSrc, /BehaviorSubject<Integer> projFormTick\$/);
+  assert.match(projectsSrc, /Observable\.merge\(Observable\.fromEvent\(el, "change"\), Observable\.fromEvent\(el, "input"\)\)/);
+});

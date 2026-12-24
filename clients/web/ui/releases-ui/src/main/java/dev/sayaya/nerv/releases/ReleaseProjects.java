@@ -8,6 +8,9 @@ import com.google.gwt.json.client.JSONObject;
 import com.google.gwt.json.client.JSONParser;
 import com.google.gwt.json.client.JSONString;
 import com.google.gwt.json.client.JSONValue;
+import dev.sayaya.nerv.components.SubscriptionBag;
+import dev.sayaya.rx.Observable;
+import dev.sayaya.rx.subject.BehaviorSubject;
 import dev.sayaya.nerv.bridge.Host;
 import dev.sayaya.nerv.components.FlowGraph;
 import dev.sayaya.nerv.components.Icons;
@@ -1232,25 +1235,28 @@ final class ReleaseProjects {
                 HTMLElement agentSub = add(row, "p", Labels.t("releases.proj.agentAutoHint", "스테이지 진입 시 컴패니언(미지정 시 교차 검증 시트)로 읽기 전용 검증 케이스가 자동 생성·실행되며, 체크리스트 통과 시 자동 아카이브됩니다."));
                 agentSub.className = "proj-agent-auto-hint";
 
-                Runnable syncRowMode = () -> {
+                BehaviorSubject<String> rowMode$ = BehaviorSubject.behavior(m.mode);
+                SubscriptionBag rowBag = SubscriptionBag.forCurrentPage();
+                rowBag.add(rowMode$.subscribe(mode -> {
+                    m.mode = mode == null ? "" : mode;
                     boolean auto = "ci_auto".equals(m.mode);
                     boolean isScript = "script".equals(m.mode);
                     boolean isAgentAuto = "agent_auto".equals(m.mode);
                     sub.style.setProperty("display", auto ? "" : "none");
                     scriptSub.style.setProperty("display", isScript ? "" : "none");
                     agentSub.style.setProperty("display", isAgentAuto ? "" : "none");
-                };
-                mModeEl.addEventListener("change", e -> {
-                    m.mode = fieldValue(mModeEl).trim();
-                    syncRowMode.run();
-                });
-                syncRowMode.run();
+                }));
+                rowBag.add(Observable.fromEvent(mModeEl, "change").subscribe(e -> rowMode$.next(fieldValue(mModeEl).trim())));
             }
             refreshSummary.run();
         };
 
+        SubscriptionBag projBag = SubscriptionBag.forCurrentPage();
+        BehaviorSubject<Integer> projFormTick$ = BehaviorSubject.behavior(0);
+        projBag.add(projFormTick$.skip(1).subscribe(ignore -> refreshSummary.run()));
+
         // Changing repo filters compatible upstream stages and (on create) re-runs auto-recommendations cleanly!
-        repoInput.addEventListener("change", evt -> {
+        projBag.add(Observable.fromEvent(repoInput, "change").subscribe(evt -> {
             syncUpstreamsForRepo.run();
             if (!isUpdate) {
                 String r = fieldValue(repoInput).trim();
@@ -1258,22 +1264,19 @@ final class ReleaseProjects {
                 draftRepoId = r;
                 onRerender.run();
             }
-        });
-        repoInput.addEventListener("input", evt -> syncUpstreamsForRepo.run());
+        }));
+        projBag.add(Observable.fromEvent(repoInput, "input").subscribe(evt -> syncUpstreamsForRepo.run()));
 
         HTMLElement[] watched = new HTMLElement[] { branchInput, envSelect, stratSelect, ciInput, gitOpsInput, canaryInput, plannerInput, msFileInput };
         for (int wi = 0; wi < watched.length; wi++) {
             final int slot = wi;
             final HTMLElement el = watched[wi];
             if (el == null) continue;
-            el.addEventListener("change", evt -> {
+            projBag.add(Observable.merge(Observable.fromEvent(el, "change"), Observable.fromEvent(el, "input")).subscribe(evt -> {
                 curState[slot] = fieldValue(el).trim();
-                refreshSummary.run();
-            });
-            el.addEventListener("input", evt -> {
-                curState[slot] = fieldValue(el).trim();
-                refreshSummary.run();
-            });
+                Integer prev = projFormTick$.getValue();
+                projFormTick$.next((prev == null ? 0 : prev) + 1);
+            }));
         }
 
         inlineRows.id = "proj-milestones";

@@ -2,6 +2,9 @@ package dev.sayaya.nerv.releases;
 
 import dev.sayaya.nerv.components.Icons;
 import dev.sayaya.nerv.components.Labels;
+import dev.sayaya.nerv.components.Live;
+import dev.sayaya.nerv.components.SubscriptionBag;
+import dev.sayaya.rx.subject.BehaviorSubject;
 
 import com.google.gwt.core.client.EntryPoint;
 import com.google.gwt.http.client.URL;
@@ -62,9 +65,28 @@ public class Releases implements EntryPoint {
     String selectedRepo = "";
     String selectedGraphStage = "";
     String selectedGraphReleaseId = "";
+    final BehaviorSubject<String> selectedStage$ = BehaviorSubject.behavior("");
+    final BehaviorSubject<String> selectedRelease$ = BehaviorSubject.behavior("");
+    final BehaviorSubject<String> archiveQuery$ = BehaviorSubject.behavior("");
     String handledDeepLinkReleaseId = "";
     boolean archiveReleasesOpen = false;
     String archiveReleaseQuery = "";
+
+    void selectGraphStage(String stage) {
+        String clean = stage == null ? "" : stage.trim();
+        selectedGraphStage = clean;
+        if (!clean.equals(selectedStage$.getValue())) {
+            selectedStage$.next(clean);
+        }
+    }
+
+    void selectGraphRelease(String relId) {
+        String clean = relId == null ? "" : relId.trim();
+        selectedGraphReleaseId = clean;
+        if (!clean.equals(selectedRelease$.getValue())) {
+            selectedRelease$.next(clean);
+        }
+    }
     final List<ReleasePlanForm.CustomGateDraft> customPlanGates = new ArrayList<>();
     String lastSource = "";
     String lastDetail = "";
@@ -111,7 +133,7 @@ public class Releases implements EntryPoint {
         if (archived) {
             cur.add(clean);
             serverArchivedReleases.add(clean);
-            if (clean.equals(selectedGraphReleaseId)) selectedGraphReleaseId = "";
+            if (clean.equals(selectedGraphReleaseId)) selectGraphRelease("");
             showArchivedReleases = false;
         } else {
             cur.remove(clean);
