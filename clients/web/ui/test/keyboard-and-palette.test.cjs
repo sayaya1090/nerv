@@ -71,7 +71,7 @@ test('CASE-NERV-478: global keyboard shortcuts, focus guard, Control hold-to-pee
   // Control hold-to-peek overlay (250ms debounce, combo cancel, keyup/blur/visibility cleanup)
   assert.match(kbJs, /PEEK_HOLD_MS\s*=\s*250/, 'Control hold-to-peek must debounce 250ms');
   assert.match(kbJs, /if \(peekHoldTimer \|\| peekActive\) hideShortcutPeekOverlay\(\);/, 'combo keys must cancel peek overlay immediately');
-  assert.match(kbJs, /addEventListener\("keyup"[\s\S]*?e\.key === "Control"/, 'Control keyup must hide peek overlay');
+  assert.match(kbJs, /addEventListener\("keyup"[\s\S]*?(?:e\.key === "Control"|isControlKeyEvent\(e\))/, 'Control keyup must hide peek overlay');
   assert.match(kbJs, /addEventListener\("blur"/, 'window blur must hide peek overlay');
   assert.match(kbJs, /addEventListener\("visibilitychange"/, 'visibilitychange must hide peek overlay');
   assert.match(kbJs, /shortcut-peek-overlay/, 'must render #shortcut-peek-overlay');
@@ -221,4 +221,22 @@ test('CASE-NERV-535: Control key repeats do not cancel peek hold timer, rail tar
   assert.equal(ov.hidden, false);
   fireDoc('keyup', { key: 'Control' });
   assert.equal(ov.hidden, true, 'Control keyup must hide peek overlay');
+
+  // 7. CASE-NERV-582: Korean IME reports e.key="Process" with physical e.code="ControlLeft"/"ControlRight"
+  const prevTimers = timers.length;
+  fireDoc('keydown', { key: 'Process', code: 'ControlLeft', repeat: false, metaKey: false, altKey: false, shiftKey: false });
+  assert.equal(timers.length, prevTimers + 1, 'Korean IME ControlLeft keydown must schedule hold timer');
+  fireDoc('keydown', { key: 'Process', code: 'ControlLeft', repeat: true, metaKey: false, altKey: false, shiftKey: false });
+  assert.equal(timers[timers.length - 1].cleared, false, 'Korean IME ControlLeft repeat must NOT cancel hold timer');
+  timers[timers.length - 1].fn();
+  assert.equal(ov.hidden, false, '#shortcut-peek-overlay must open under Korean IME ControlLeft hold');
+  fireDoc('keyup', { key: 'Process', code: 'ControlLeft' });
+  assert.equal(ov.hidden, true, 'Korean IME ControlLeft keyup must hide peek overlay');
+});
+
+test('CASE-NERV-582: demo-smoke.cjs verifies Control hold-to-peek overlay in real Chromium', () => {
+  const smoke = fs.readFileSync(path.join(uiRoot, 'demo/demo-smoke.cjs'), 'utf8');
+  assert.match(smoke, /keyboard\.down\(['"]Control['"]\)/, 'demo-smoke.cjs must hold Control in Chromium');
+  assert.match(smoke, /#shortcut-peek-overlay:not\(\[hidden\]\)/, 'demo-smoke.cjs must wait for visible #shortcut-peek-overlay');
+  assert.match(smoke, /keyboard\.up\(['"]Control['"]\)/, 'demo-smoke.cjs must release Control and verify overlay hides');
 });
