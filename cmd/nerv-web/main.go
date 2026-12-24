@@ -57,6 +57,7 @@ func localBuildVersionInfo() nodecatalog.NodeVersionInfo {
 }
 
 func main() {
+	startupExePath, _ := os.Executable()
 	if len(os.Args) == 3 && os.Args[1] == "peer-mcp" {
 		if err := peermcp.Relay(os.Args[2]); err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -366,13 +367,7 @@ func main() {
 		if !restartRequested.Load() {
 			return
 		}
-		if isManagedByServiceSupervisor() {
-			fmt.Fprintln(os.Stderr, "nerv-web: exiting cleanly so service supervisor restarts updated binary")
-			return
-		}
-		if err := reexecSelf(); err != nil {
-			fmt.Fprintf(os.Stderr, "nerv-web: standalone re-exec failed: %v\n", err)
-		}
+		restartUpdatedBinary(startupExePath)
 	}()
 	srv.SetPeerUpgradeApplyOptions(nodecatalog.PeerApplyOptions{
 		RestartFunc: func(ctx context.Context, man nodecatalog.UpgradeManifest) error {
