@@ -415,7 +415,8 @@ async function run() {
     // Runtimes & Autonomous Routines (accessed via Companion sub-tabs):
     await manager.locator(`#railNav .dest[href="${base}/companions"]`).click();
     await manager.locator('#companion-subtabs [data-companion-tab="agents"]').click();
-    await manager.locator('.squad-matrix table.matrix-table').waitFor();
+    await manager.locator('#companion-workloads-panel table.workload-matrix-table').waitFor();
+    await manager.locator('.squad-matrix:not(#companion-workloads-panel) table.matrix-table').waitFor();
     await manager.locator('#scheduler-routines-section').waitFor();
     await manager.locator('#scheduler-routines-grid').getByText('일일 주문 조회 p99 지연 회귀 점검', {exact: false}).first().waitFor();
     await manager.locator('[data-agent-delegate="codex"] .agent-recent-output').waitFor();
