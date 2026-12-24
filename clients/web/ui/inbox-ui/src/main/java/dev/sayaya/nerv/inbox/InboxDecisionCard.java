@@ -52,6 +52,12 @@ final class InboxDecisionCard {
     }
 
     void renderDecision(JSONObject payload, JSONObject row, String id, String caseId, String cardKey) {
+        renderDecision(payload, row, id, caseId, cardKey, InboxSurface.PAGE, root());
+    }
+
+    void renderDecision(JSONObject payload, JSONObject row, String id, String caseId, String cardKey, InboxSurface surface, HTMLElement mountParent) {
+        InboxSurface effSurface = surface == null ? InboxSurface.PAGE : surface;
+        HTMLElement effParent = mountParent == null ? root() : mountParent;
         JSONObject inquiriesMap = obj(payload, "inquiries");
         JSONObject assigneesMap = obj(payload, "assignees");
         JSONObject caseLinksMap = obj(payload, "case_links");
@@ -73,9 +79,9 @@ final class InboxDecisionCard {
         String headerCode = !caseId.isEmpty()
                 ? (caseId + " / " + id)
                 : (!refId.isEmpty() ? (refId + " / " + id) : id);
-        HTMLElement c = card(headerCode, cardTitle, decisionKindLabel(kind));
+        HTMLElement c = cardIn(effParent, headerCode, cardTitle, decisionKindLabel(kind), "");
         c.setAttribute("data-decision-id", id);
-        c.className = "inbox-card";
+        c.className = effSurface.cardClassName();
         decorateCardBadge(c, decisionKindIcon(kind));
         if (!caseGoal.isEmpty() && !decisionHeadline.isEmpty() && !caseGoal.equals(decisionHeadline)) {
             HTMLElement subH = add(c, "div", "");
@@ -842,9 +848,13 @@ final class InboxDecisionCard {
                         }
                         if (!rel.isEmpty() && !rel.equals(propOrigRelease[0].trim())) {
                             ov.put("target_release_id", new com.google.gwt.json.client.JSONString(rel));
+                        } else if (rel.isEmpty() && host.draftProposalReleases.containsKey(cardKey)) {
+                            ov.put("target_release_id", new com.google.gwt.json.client.JSONString(""));
                         }
                         if (!rel.isEmpty() && autoMerge && autoMerge != propOrigAutoMerge[0]) {
                             ov.put("auto_merge_on_verify", com.google.gwt.json.client.JSONBoolean.getInstance(true));
+                        } else if (!autoMerge && host.draftProposalAutoMerge.containsKey(cardKey)) {
+                            ov.put("auto_merge_on_verify", com.google.gwt.json.client.JSONBoolean.getInstance(false));
                         }
                         if (!proj.isEmpty() && !proj.equals(propOrigProject[0].trim())) {
                             ov.put("project_id", new com.google.gwt.json.client.JSONString(proj));

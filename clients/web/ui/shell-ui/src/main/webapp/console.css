@@ -6089,6 +6089,14 @@ md-chip-set:not(:last-child),
   color: var(--md-sys-color-on-surface-variant, #cac4d0);
   font-size: 0.85rem;
 }
+.inbox-drawer-body md-outlined-card.inbox-drawer-gwt-card {
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: 12px;
+}
+.inbox-drawer-body md-outlined-card.inbox-drawer-gwt-card header h2 {
+  font-size: 0.94rem;
+}
 .inbox-drawer-card {
   padding: 0.7rem 0.8rem;
   border-radius: 12px;
