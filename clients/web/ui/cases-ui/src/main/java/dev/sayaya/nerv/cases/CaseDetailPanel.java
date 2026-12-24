@@ -140,8 +140,8 @@ final class CaseDetailPanel {
         HTMLElement lineageSlot = (HTMLElement) detailCard.querySelector(".case-lineage-slot");
         if (lineageSlot != null) {
             panelAt(lineageSlot, "case-lineage-bar", () -> renderCaseLineageBar(root(), payload, row, id),
-                    id, str(row, "target_release_id"), row.get("pull_request"), row.get("pull_requests"),
-                    row.get("verification_target"), row.get("external_links"), payload.get("active_releases"));
+                    id, state, str(row, "target_release_id"), row.get("pull_request"), row.get("pull_requests"),
+                    row.get("verification_target"), row.get("external_links"), row.get("forecast"), payload.get("active_releases"));
         }
         HTMLElement summary = (HTMLElement) detailCard.querySelector(".case-stage-summary");
         panelAt(summary, "summary-links", () -> externalLinks(root(), values(row, "external_links")), row.get("external_links"));
@@ -424,6 +424,18 @@ final class CaseDetailPanel {
                     : ("/releases/" + URL.encodePathSegment(relIdToShow));
             dev.sayaya.nerv.components.LineageBar.addNode(bar, Icons.ROCKET_SOLID, relLabel, "done", false,
                     () -> Host.go(destRoute));
+        }
+
+        // 5. Inline calibrated ETA chip for active/queued cases
+        String curState = str(row, "state");
+        boolean isFinal = "verified".equals(curState) || "closed".equals(curState);
+        String etaLabel = Cases.formatInlineCaseEta(row, isFinal);
+        if (!etaLabel.isEmpty()) {
+            HTMLElement etaNode = dev.sayaya.nerv.components.LineageBar.addNode(bar, Icons.CLOCK, etaLabel, "neutral", false, null);
+            if (etaNode != null) {
+                etaNode.classList.add("case-eta-chip");
+                etaNode.setAttribute("data-case-eta", etaLabel);
+            }
         }
     }
 

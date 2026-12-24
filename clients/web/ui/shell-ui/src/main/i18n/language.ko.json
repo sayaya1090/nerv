@@ -916,5 +916,8 @@
   "shell.zone.open": "개방 구역",
   "shell.zone.secure": "보안 구역",
   "theme.switch_to_dark": "다크 테마로 전환",
-  "theme.switch_to_light": "라이트 테마로 전환"
+  "theme.switch_to_light": "라이트 테마로 전환",
+  "shell.railGroup.workflow": "운영 흐름",
+  "shell.railGroup.organization": "조직 · 활동",
+  "shell.railGroup.scope": "범위 · 인프라"
 }

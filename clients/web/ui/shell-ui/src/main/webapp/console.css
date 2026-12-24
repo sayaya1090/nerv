@@ -521,6 +521,26 @@ nav { display: block; min-width: 0; }
   border: none;
 }
 .dest[hidden] { display: none !important; }
+#railNav .dest.rail-group-start {
+  position: relative;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant) 75%, transparent);
+}
+body[nav-wide] #railNav .dest.rail-group-first::before,
+body[nav="open"] #railNav .dest.rail-group-first::before,
+body[nav-wide] #railNav .dest.rail-group-start::before,
+body[nav="open"] #railNav .dest.rail-group-start::before {
+  content: attr(data-rail-group-label);
+  display: block;
+  padding: 0 12px 4px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--md-sys-color-on-surface-variant);
+  opacity: 0.78;
+}
 #railNav .dest[expanded]::part(label),
 #railNav .dest[expanded]::part(supporting-text) {
   display: block;
@@ -5813,6 +5833,13 @@ md-chip-set:not(:last-child),
   border-color: color-mix(in srgb, var(--md-sys-color-primary, #d0bcff) 65%, transparent);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--md-sys-color-primary, #d0bcff) 20%, transparent);
   outline: none;
+}
+.case-eta-chip {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+.inbox-dossier-chip {
+  font-weight: 600;
 }
 /* Settings, Doctor, Cost Telemetry, Scheduler, & Inline Form Panels */
 #nerv-view[data-screen="settings"],
