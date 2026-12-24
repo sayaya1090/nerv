@@ -601,3 +601,53 @@ func TestGitHubAndGitLabIssueCommentSyncAndWebhooks(t *testing.T) {
 		t.Fatalf("unexpected GitLab Note Hook result: %+v", glWh)
 	}
 }
+
+func TestGitHubPushGovernanceStatus_ClosesIssueEvenWhenCommentFails(t *testing.T) {
+	ctx := context.Background()
+	var commentAttempts, patchAttempts int
+	var gotPatchState string
+
+	ghSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/web/issues/77/comments":
+			commentAttempts++
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte(`{"message":"secondary rate limit"}`))
+		case r.Method == http.MethodPatch && r.URL.Path == "/repos/acme/web/issues/77":
+			patchAttempts++
+			var body map[string]string
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			gotPatchState = body["state"]
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"number":77,"state":"closed"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer ghSrv.Close()
+
+	t.Setenv("TEST_GH_CLOSE_TOK", "tok-close")
+	ghConn, err := connector.NewGitHubConnector(config.IntegrationProfile{
+		Name: "gh-close", Provider: "github", Repo: "acme/web", Zone: zone.Secure,
+		APIBaseURL: ghSrv.URL, AuthEnv: "TEST_GH_CLOSE_TOK", SyncMode: "envelope_only",
+	}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	err = ghConn.PushGovernanceStatus(ctx, port.ExternalStatusPush{
+		TargetRef:   "github:acme/web#77",
+		EntityKind:  "issue",
+		EntityID:    "ISS-77",
+		SourceZone:  zone.Secure,
+		State:       "released",
+		CommentBody: "릴리즈 반영 완료",
+		CloseIssue:  true,
+	})
+	if err != nil {
+		t.Fatalf("expected CloseIssue=true to succeed when PATCH succeeds despite comment 429, got err=%v", err)
+	}
+	if commentAttempts != 1 || patchAttempts != 1 || gotPatchState != "closed" {
+		t.Fatalf("expected 1 comment attempt + 1 PATCH state=closed, got comment=%d patch=%d state=%q", commentAttempts, patchAttempts, gotPatchState)
+	}
+}

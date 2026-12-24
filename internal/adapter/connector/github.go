@@ -340,10 +340,14 @@ func (g *GitHubConnector) PushGovernanceStatus(ctx context.Context, status port.
 		}
 	}
 	commentURL := fmt.Sprintf("%s/repos/%s/issues/%d/comments", g.prof.APIBaseURL, g.prof.Repo, num)
-	if err := g.doPOST(ctx, commentURL, map[string]string{"body": commentBody}); err != nil {
-		return err
-	}
-	if status.CloseIssue {
+	commentErr := g.doPOST(ctx, commentURL, map[string]string{"body": commentBody})
+	if !status.CloseIssue {
+		if commentErr != nil {
+			return commentErr
+		}
+	} else {
+		// When CloseIssue is requested, always attempt PATCH state=closed even if the comment
+		// POST hit a transient secondary rate limit so closing the tracker issue is never skipped.
 		stateReason := "completed"
 		if status.State == "wontfix" || status.State == "not_needed" || status.State == "duplicate" {
 			stateReason = "not_planned"

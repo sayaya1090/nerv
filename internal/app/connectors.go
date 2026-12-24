@@ -421,6 +421,7 @@ func (s *Service) HandleExternalWebhook(ctx context.Context, name string, header
 	if cErr := commitReplay(); cErr != nil {
 		return SyncSummary{}, cErr
 	}
+	_ = s.ReconcilePendingReleaseClosesForConnector(ctx, conn.Zone(), conn.Name())
 	return sum, nil
 }
 

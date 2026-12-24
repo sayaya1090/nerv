@@ -615,12 +615,22 @@ func (s *Service) deployReleaseByActor(ctx context.Context, releaseID, candidate
 					releasedSet[iid] = struct{}{}
 				}
 			}
+			releasedIDs := make([]string, 0, len(releasedSet))
 			for iid := range releasedSet {
+				releasedIDs = append(releasedIDs, iid)
+			}
+			slices.Sort(releasedIDs)
+			closedAttemptIdx := 0
+			for _, iid := range releasedIDs {
 				iss, hasIss := issues[iid]
 				if !hasIss {
 					continue
 				}
 				if iss.Status == delivery.IssueVerified || iss.Status == delivery.IssueScheduled || iss.Status == delivery.IssueInCase {
+					if closedAttemptIdx > 0 && releaseIssueClosePaceDelay > 0 {
+						sleepWithContext(ctx, releaseIssueClosePaceDelay)
+					}
+					closedAttemptIdx++
 					iss.Status = delivery.IssueReleased
 					if note, closedExt := s.closeExternalIssueOnRelease(ctx, rel, iss); closedExt && note != "" {
 						iss.ResolutionKind = "released"
@@ -643,8 +653,39 @@ func (s *Service) deployReleaseByActor(ctx context.Context, releaseID, candidate
 	return delivery.Release{}, port.ErrLedgerSeqConflict
 }
 
+var (
+	releaseIssueCloseRetryDelays = []time.Duration{400 * time.Millisecond, 1200 * time.Millisecond}
+	releaseIssueClosePaceDelay   = 120 * time.Millisecond
+)
+
+func sleepWithContext(ctx context.Context, d time.Duration) bool {
+	if d <= 0 {
+		return ctx.Err() == nil
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
+}
+
+func isPermanentExternalCloseError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, zone.ErrZoneWriteDownDenied) || errors.Is(err, ErrTierForbidsExternalConnect) {
+		return true
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "http 404") || strings.Contains(msg, "http 401") || strings.Contains(msg, "invalid external target")
+}
+
 // closeExternalIssueOnRelease posts a release completion comment and closes the linked external tracker issue
-// when a release finishes, respecting outbound connector policy, zone direction, and declassification scanning.
+// when a release finishes, respecting outbound connector policy, zone direction, declassification scanning,
+// and transient rate-limit/network retries with backoff.
 func (s *Service) closeExternalIssueOnRelease(ctx context.Context, rel delivery.Release, iss delivery.Issue) (string, bool) {
 	targetRef := strings.TrimSpace(iss.ExternalRef)
 	if targetRef == "" {
@@ -697,7 +738,7 @@ func (s *Service) closeExternalIssueOnRelease(ctx context.Context, rel delivery.
 			return "", false
 		}
 	}
-	if err := conn.PushGovernanceStatus(ctx, port.ExternalStatusPush{
+	pushReq := port.ExternalStatusPush{
 		TargetRef:      targetRef,
 		EntityKind:     "issue",
 		EntityID:       iss.IssueID,
@@ -707,10 +748,104 @@ func (s *Service) closeExternalIssueOnRelease(ctx context.Context, rel delivery.
 		CommentBody:    commentBody,
 		CloseIssue:     true,
 		MergeCommitSHA: strings.TrimSpace(rel.Deployment.CandidateSHA),
-	}); err != nil {
-		return "", false
 	}
-	return commentBody, true
+	maxAttempts := 1 + len(releaseIssueCloseRetryDelays)
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		err := conn.PushGovernanceStatus(ctx, pushReq)
+		if err == nil {
+			return commentBody, true
+		}
+		if isPermanentExternalCloseError(err) || attempt+1 >= maxAttempts {
+			return "", false
+		}
+		if !sleepWithContext(ctx, releaseIssueCloseRetryDelays[attempt]) {
+			return "", false
+		}
+	}
+	return "", false
+}
+
+// ReconcilePendingReleaseCloses retries external issue closing for any `released` issues
+// whose initial close during release deployment failed (leaving ClosedBySeat empty).
+func (s *Service) ReconcilePendingReleaseCloses(ctx context.Context, z zone.Zone) int {
+	return s.ReconcilePendingReleaseClosesForConnector(ctx, z, "")
+}
+
+// ReconcilePendingReleaseClosesForConnector retries external issue closing for `released`
+// issues with empty ClosedBySeat, optionally scoped to a single connector name.
+func (s *Service) ReconcilePendingReleaseClosesForConnector(ctx context.Context, z zone.Zone, connectorName string) int {
+	if s.DeploymentTier() == "airgapped" {
+		return 0
+	}
+	issues, err := s.ListIssues(ctx, z)
+	if err != nil || len(issues) == 0 {
+		return 0
+	}
+	rels, _ := s.ListReleases(ctx, z)
+	cleanConn := strings.TrimSpace(connectorName)
+
+	findReleaseForIssue := func(iss delivery.Issue) delivery.Release {
+		cid := strings.TrimSpace(iss.ActiveCaseID)
+		var matched delivery.Release
+		for _, r := range rels {
+			if r.State != delivery.ReleaseReleased {
+				continue
+			}
+			if slices.Contains(r.IncludedIssue, iss.IssueID) || (cid != "" && slices.Contains(r.IncludedCases, cid)) {
+				if matched.ReleaseID == "" || r.ReleaseID > matched.ReleaseID {
+					matched = r
+				}
+			}
+		}
+		if matched.ReleaseID != "" {
+			return matched
+		}
+		return delivery.Release{
+			ReleaseID: "released-reconciled",
+			Version:   "released",
+			Zone:      iss.Zone,
+		}
+	}
+
+	pendingIDs := make([]string, 0)
+	for iid, iss := range issues {
+		if iss.Status != delivery.IssueReleased {
+			continue
+		}
+		if strings.TrimSpace(iss.ClosedBySeat) != "" || strings.TrimSpace(iss.ExternalRef) == "" {
+			continue
+		}
+		if cleanConn != "" && strings.TrimSpace(iss.SourceConnector) != "" && !strings.EqualFold(strings.TrimSpace(iss.SourceConnector), cleanConn) {
+			continue
+		}
+		pendingIDs = append(pendingIDs, iid)
+	}
+	if len(pendingIDs) == 0 {
+		return 0
+	}
+	slices.Sort(pendingIDs)
+
+	closedCount := 0
+	for i, iid := range pendingIDs {
+		if ctx.Err() != nil {
+			break
+		}
+		if i > 0 && releaseIssueClosePaceDelay > 0 {
+			if !sleepWithContext(ctx, releaseIssueClosePaceDelay) {
+				break
+			}
+		}
+		iss := issues[iid]
+		rel := findReleaseForIssue(iss)
+		if note, closedExt := s.closeExternalIssueOnRelease(ctx, rel, iss); closedExt && note != "" {
+			iss.ResolutionKind = "released"
+			iss.ResolutionNote = note
+			iss.ClosedBySeat = "nerv-release"
+			_ = s.UpdateIssue(ctx, iss)
+			closedCount++
+		}
+	}
+	return closedCount
 }
 
 // VerifyReleasePostDeploy compares live GitOps sync/health and Prometheus canary telemetry
