@@ -522,7 +522,7 @@ public class Seats implements EntryPoint {
 
     static String capabilityLabel(String capKey) {
         switch (capKey) {
-            case "vision_input": return Labels.t("seats.cap.vision_input", "이미지 입력 필수");
+            case "vision_input": return Labels.t("seats.cap.vision_input", "이미지 입력");
             case "external_publish": return Labels.t("seats.cap.external_publish", "외부 채널 게시");
             case "image_gen": return Labels.t("seats.cap.image_gen", "이미지 생성");
             default: return capKey;
