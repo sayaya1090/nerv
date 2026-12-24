@@ -377,11 +377,17 @@
   }
 
   // --- 4. Global Key Listeners ---
+  function isControlKeyEvent(e) {
+    if (!e) return false;
+    return e.key === "Control" || e.code === "ControlLeft" || e.code === "ControlRight";
+  }
+
   if (typeof document !== "undefined" && document.addEventListener) {
     document.addEventListener("keydown", e => {
       if (!zone) return;
-      // Control hold-to-peek detection: ignore OS key repeats while held; cancel immediately on any combo key!
-      if (e.key === "Control" && !e.metaKey && !e.altKey && !e.shiftKey) {
+      // Control hold-to-peek detection: match e.key or physical e.code (for Korean IME Process events),
+      // ignore OS key repeats while held, and cancel immediately on any combo key!
+      if (isControlKeyEvent(e) && !e.metaKey && !e.altKey && !e.shiftKey) {
         if (!e.repeat && !peekHoldTimer && !peekActive) {
           peekHoldTimer = setTimeout(() => {
             peekHoldTimer = null;
@@ -444,7 +450,7 @@
     });
 
     document.addEventListener("keyup", e => {
-      if (e.key === "Control") hideShortcutPeekOverlay();
+      if (isControlKeyEvent(e)) hideShortcutPeekOverlay();
     });
     document.addEventListener("visibilitychange", () => {
       if (document.hidden) hideShortcutPeekOverlay();
