@@ -8511,44 +8511,214 @@ md-switch.scanline-switch {
   background: var(--md-sys-color-primary);
   color: var(--md-sys-color-on-primary);
 }
-.workload-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
-  gap: var(--nerv-gap-md, 14px);
+/* CASE-NERV-577: Companion Workload Kanban Board & Waiting Card Deck Stack */
+.kanban-board.workload-board > .lanes {
+  --nerv-lane-min-w: 310px;
 }
-.workload-card {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  min-width: 0;
-  padding: 16px;
-  border-radius: var(--md-sys-shape-corner-medium);
-  border: 1px solid var(--md-sys-color-outline-variant);
-  background: var(--md-sys-color-surface-container-low);
-}
-.workload-card[data-workload-status="running"] {
+.workload-lane[data-workload-status="running"] {
   border-color: color-mix(in srgb, var(--md-sys-color-primary) 45%, var(--md-sys-color-outline-variant));
 }
-.workload-card-head {
+.workload-lane .lane-head {
+  gap: 8px;
+}
+.workload-lane .lane-count {
+  margin-left: auto;
+}
+.workload-lane-summary {
   display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
+  flex-direction: column;
+  gap: 5px;
+  padding: 0 2px 10px;
+  margin-bottom: 10px;
+  border-bottom: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant) 55%, transparent);
+}
+.workload-lane-group {
+  display: flex;
+  flex-direction: column;
   gap: 8px;
   min-width: 0;
 }
-.workload-card-id {
+.workload-lane-group + .workload-lane-group {
+  margin-top: 6px;
+}
+.workload-kcard {
+  appearance: none;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: var(--md-sys-shape-corner-small, 10px);
+  background: var(--md-sys-color-surface-container-low);
+  color: var(--md-sys-color-on-surface);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: transform 150ms ease, border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
+}
+.workload-kcard:hover {
+  border-color: color-mix(in srgb, var(--md-sys-color-primary) 50%, var(--md-sys-color-outline-variant));
+  background: var(--md-sys-color-surface-container);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
+}
+.workload-kcard.is-running {
+  border-color: color-mix(in srgb, var(--md-sys-color-primary) 55%, var(--md-sys-color-outline-variant));
+  background: color-mix(in srgb, var(--md-sys-color-primary) 6%, var(--md-sys-color-surface-container-low));
+}
+.workload-kcard.is-error {
+  border-color: color-mix(in srgb, var(--md-sys-color-error) 50%, var(--md-sys-color-outline-variant));
+}
+.workload-kcard-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
   min-width: 0;
 }
-.workload-card-id strong {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 0.94rem;
+.workload-kcard-state {
+  flex-shrink: 0;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-weight: 700;
+}
+.workload-kcard-title {
+  font-size: 0.83rem;
+  font-weight: 600;
+  line-height: 1.38;
   color: var(--md-sys-color-on-surface);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
   overflow-wrap: anywhere;
+}
+.workload-kcard-meta {
+  font-family: var(--nerv-font-mono);
+  font-size: 0.71rem;
+  color: var(--md-sys-color-on-surface-variant);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Waiting / queued Card Deck stack */
+.workload-deck {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.workload-deck.is-stacked {
+  padding-bottom: 14px;
+}
+.workload-deck-trigger {
+  appearance: none;
+  position: relative;
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: none;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+.workload-deck-layer {
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  top: 6px;
+  bottom: -6px;
+  border-radius: var(--md-sys-shape-corner-small, 10px);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface-container);
+  pointer-events: none;
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease;
+}
+.workload-deck-layer.layer-2 {
+  z-index: 1;
+  opacity: 0.88;
+}
+.workload-deck-layer.layer-3 {
+  left: 12px;
+  right: 12px;
+  top: 12px;
+  bottom: -12px;
+  z-index: 0;
+  background: var(--md-sys-color-surface-container-high);
+  opacity: 0.65;
+}
+.workload-deck-top {
+  position: relative;
+  z-index: 2;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.14);
+}
+.workload-deck-trigger:hover .workload-deck-top {
+  transform: translateY(-2px);
+}
+.workload-deck-trigger:hover .workload-deck-layer.layer-2 {
+  transform: translateY(2px);
+}
+.workload-deck-trigger:hover .workload-deck-layer.layer-3 {
+  transform: translateY(5px);
+}
+.workload-deck-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 6px;
+  margin-top: 2px;
+  border-top: 1px dashed color-mix(in srgb, var(--md-sys-color-outline-variant) 70%, transparent);
+}
+.workload-deck-count-pill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  background: color-mix(in srgb, var(--md-sys-color-tertiary, var(--md-sys-color-primary)) 16%, transparent);
+  color: var(--md-sys-color-tertiary, var(--md-sys-color-primary));
+}
+.workload-deck-hint {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--md-sys-color-primary);
+}
+.workload-deck-collapse {
+  appearance: none;
+  align-self: flex-end;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface-container);
+  color: var(--md-sys-color-on-surface-variant);
+  font-family: inherit;
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.workload-deck-collapse:hover {
+  border-color: var(--md-sys-color-primary);
+  color: var(--md-sys-color-primary);
+}
+.workload-deck-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .workload-kcard,
+  .workload-deck-layer,
+  .workload-deck-top {
+    transition: none !important;
+  }
+  .workload-deck-trigger:hover .workload-deck-top,
+  .workload-deck-trigger:hover .workload-deck-layer.layer-2,
+  .workload-deck-trigger:hover .workload-deck-layer.layer-3 {
+    transform: none !important;
+  }
 }
 .workload-card-meta {
   font-size: 0.76rem;
@@ -8564,11 +8734,6 @@ md-switch.scanline-switch {
   border-radius: 999px;
   font-size: 0.72rem;
   font-weight: 600;
-}
-.workload-metrics {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
 }
 .workload-metrics-text {
   font-size: 0.8rem;
@@ -8593,56 +8758,11 @@ md-switch.scanline-switch {
   height: 100%;
   background: var(--nerv-green, #16a34a);
 }
-.workload-section {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  min-width: 0;
-  padding-top: 8px;
-  border-top: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant) 55%, transparent);
-}
 .workload-section-label {
   font-size: 0.72rem;
   font-weight: 700;
   letter-spacing: 0.02em;
   color: var(--md-sys-color-on-surface-variant);
-}
-.workload-empty {
-  margin: 0;
-  font-size: 0.78rem;
-  color: var(--md-sys-color-on-surface-variant);
-  opacity: 0.8;
-}
-.workload-list {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-}
-.workload-item {
-  appearance: none;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-  min-width: 0;
-  padding: 5px 8px;
-  border: 1px solid transparent;
-  border-radius: 8px;
-  background: var(--md-sys-color-surface-container);
-  color: var(--md-sys-color-on-surface);
-  font-family: inherit;
-  font-size: 0.79rem;
-  text-align: left;
-  cursor: pointer;
-  transition: border-color 120ms ease, background-color 120ms ease;
-}
-.workload-item:hover {
-  border-color: var(--md-sys-color-outline-variant);
-  background: var(--md-sys-color-surface-container-high);
-}
-.workload-item.is-running {
-  border-color: color-mix(in srgb, var(--md-sys-color-primary) 40%, transparent);
 }
 .workload-kind-tag {
   flex-shrink: 0;
@@ -8650,19 +8770,6 @@ md-switch.scanline-switch {
   border-radius: 999px;
   font-size: 0.68rem;
   font-weight: 700;
-}
-.workload-item-title {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.workload-item-meta {
-  flex-shrink: 0;
-  font-family: var(--nerv-font-mono);
-  font-size: 0.7rem;
-  color: var(--md-sys-color-on-surface-variant);
 }
 .team-routine-badge {
   appearance: none;
