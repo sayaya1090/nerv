@@ -9,6 +9,9 @@ import com.google.gwt.json.client.JSONValue;
 import dev.sayaya.nerv.bridge.Host;
 import dev.sayaya.nerv.components.Icons;
 import dev.sayaya.nerv.components.Labels;
+import dev.sayaya.nerv.components.RxHost;
+import dev.sayaya.nerv.components.SubscriptionBag;
+import dev.sayaya.rx.subject.Subject;
 import elemental2.dom.DomGlobal;
 import elemental2.dom.HTMLElement;
 
@@ -34,16 +37,21 @@ final class SettingsDoctorPanel {
         HTMLElement body = add(panel, "div", "");
         body.className = "doctor-body";
 
+        SubscriptionBag doctorBag = SubscriptionBag.forCurrentPage();
+        Subject<Integer> doctorReload$ = Subject.subject();
+        doctorBag.add(doctorReload$
+                .switchMap(ignored -> RxHost.runDoctor())
+                .subscribe(jsonStr -> {
+                    host.doctorLoading = false;
+                    host.lastDoctorJson = jsonStr == null ? "" : jsonStr;
+                    populateDoctorBody(body, host.lastDoctorJson);
+                }));
+
         Runnable runProbe = () -> {
-            if (host.doctorLoading) return;
             host.doctorLoading = true;
             body.textContent = "";
             add(body, "p", Labels.t("settings.s013", "커널 샌드박스, CLI 하네스 4종, Vault, 커넥터 상태를 점검하는 중…"));
-            Host.runDoctor(jsonStr -> {
-                host.doctorLoading = false;
-                host.lastDoctorJson = jsonStr == null ? "" : jsonStr;
-                populateDoctorBody(body, host.lastDoctorJson);
-            });
+            doctorReload$.next(1);
         };
 
         HTMLElement runBtn = actionWithIcon(head, Labels.t("settings.s014", "진단 실행"), runProbe, false, Icons.ARROWS_ROTATE, false);

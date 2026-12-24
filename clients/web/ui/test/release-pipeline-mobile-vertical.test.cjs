@@ -26,6 +26,6 @@ test('ReleasePipelineGraph draws vertical bottom-to-top edges with right-gutter 
   assert.match(java, /double y1 = \(fr\.bottom - cr\.top\) \+ canvas\.scrollTop;/);
   assert.match(java, /double y2 = \(tr\.top - cr\.top\) \+ canvas\.scrollTop - 4;/);
   assert.match(java, /double gutterX = Math\.max\(rx1, rx2\) \+ 12 \+ \(verticalBypassIdx \* 8\);/);
-  assert.match(java, /DomGlobal\.window\.addEventListener\("resize", resizeListener\);/);
-  assert.match(java, /Host\.onPageCleanup\(\(\) -> \{[\s\S]*?removeEventListener\("resize", resizeListener\);/);
+  assert.match(java, /SubscriptionBag\.forCurrentPage\(\)\.add\(Observable\.fromEvent\(DomGlobal\.window, "resize"\)/);
+  assert.match(java, /\.debounceTime\(90\)/);
 });

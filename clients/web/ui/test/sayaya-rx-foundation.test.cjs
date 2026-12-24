@@ -178,3 +178,68 @@ test('CASE-NERV-599: shell-ui JS unifies route$, refresh/dock-live streams, conf
   assert.match(kbJs, /rx\.fromEvent\(input, "input"\)/);
   assert.match(kbJs, /rx\.debounceTime\(60\)/);
 });
+
+test('CASE-NERV-614: async Host lookups use RxHost+switchMap, resize/layout debounce use Rx, and WS/dock recovery use RxJS', () => {
+  const rxHostSrc = readText('ui-components/src/main/java/dev/sayaya/nerv/components/RxHost.java');
+  for (const method of ['loadClusterUpgrade', 'loadOrgImpact', 'loadConnectorCI', 'loadSeatSessionTranscript', 'inspectSeatFolder']) {
+    assert.ok(rxHostSrc.includes(method + '('), `RxHost.java must expose ${method}()`);
+  }
+
+  const seatFormSrc = readText('seats-ui/src/main/java/dev/sayaya/nerv/seats/SeatEditorForm.java');
+  assert.match(seatFormSrc, /\.debounceTime\(250\)\.distinctUntilChanged\(\)\s*\.switchMap\(/);
+  assert.match(seatFormSrc, /RxHost\.inspectSeatFolder\(path\)/);
+
+  const seatDetailSrc = readText('seats-ui/src/main/java/dev/sayaya/nerv/seats/SeatDetailPanel.java');
+  assert.match(seatDetailSrc, /RxHost\.loadSeatSessionTranscript\(req\[0\], req\[1\]\)/);
+  assert.match(seatDetailSrc, /transcriptRequests\$\s*\.switchMap\(/);
+
+  const judgeSrc = readText('seats-ui/src/main/java/dev/sayaya/nerv/seats/JudgeModelsPanel.java');
+  assert.match(judgeSrc, /impactReload\$\s*\.switchMap\(ignored -> RxHost\.loadOrgImpact\("", 30\)\)/);
+
+  const doctorSrc = readText('settings-ui/src/main/java/dev/sayaya/nerv/settings/SettingsDoctorPanel.java');
+  assert.match(doctorSrc, /doctorReload\$\s*\.switchMap\(ignored -> RxHost\.runDoctor\(\)\)/);
+
+  const peersSrc = readText('settings-ui/src/main/java/dev/sayaya/nerv/settings/SettingsPeersPanel.java');
+  assert.match(peersSrc, /peersReload\$\.switchMap\(ignored -> RxHost\.loadPeers\(\)\)/);
+  assert.match(peersSrc, /upgradeReload\$\.switchMap\(ignored -> RxHost\.loadClusterUpgrade\(\)\)/);
+
+  const releasesSrc = readText('releases-ui/src/main/java/dev/sayaya/nerv/releases/Releases.java');
+  assert.match(releasesSrc, /RxHost\.loadConnectorCI\(\)\.subscribe\(/);
+
+  const inboxCardSrc = readText('inbox-ui/src/main/java/dev/sayaya/nerv/inbox/InboxDecisionCard.java');
+  assert.match(inboxCardSrc, /evidenceReq\$\s*\.switchMap\(onReady -> RxHost\.inspectEvidence\(caseId, id\)/);
+
+  const pipeGraphSrc = readText('releases-ui/src/main/java/dev/sayaya/nerv/releases/ReleasePipelineGraph.java');
+  assert.match(pipeGraphSrc, /Observable\.fromEvent\(DomGlobal\.window, "resize"\)\s*\.debounceTime\(90\)/);
+  assert.ok(!pipeGraphSrc.includes('resizeTimer'), 'ReleasePipelineGraph must not keep manual resizeTimer');
+
+  const shellSrc = readText('shell-ui/src/main/java/dev/sayaya/nerv/shell/Shell.java');
+  assert.match(shellSrc, /wideRequests\$\s*\.switchMap\(wide -> Observable\.timer\(250\)/);
+  assert.ok(!shellSrc.includes('widePending'), 'Shell.java must not keep manual widePending timeout');
+
+  const navJs = readText('shell-ui/src/main/webapp/js/05-core-routing-nav.js');
+  const dockJs = readText('shell-ui/src/main/webapp/js/30-agent-dock-core.js');
+  const consoleJs = readText('shell-ui/src/main/webapp/console.js');
+  assert.match(navJs, /rx\.timer\(delay\)\.pipe\(rx\.takeUntil\(wsAbort\$\)\)/);
+  assert.match(dockJs, /dockRecoveryReq\$\s*\.pipe\(rx\.exhaustMap\(/);
+  assert.match(consoleJs, /dockRecoveryReq\$/);
+
+  // Behavioral verification: RxJS switchMap drops stale out-of-order async responses.
+  const rxjsPath = path.join(uiRoot, 'shell-ui/src/main/webapp/vendor/rxjs.umd.min.js');
+  const rx = require(rxjsPath);
+  const req$ = new rx.Subject();
+  const pending = {};
+  const received = [];
+  const sub = req$.pipe(
+    rx.switchMap(id => new rx.Observable(obs => {
+      pending[id] = val => { obs.next(val); obs.complete(); };
+    }))
+  ).subscribe(v => received.push(v));
+
+  req$.next('first');
+  req$.next('second');
+  pending['first']('stale-first');
+  pending['second']('fresh-second');
+  sub.unsubscribe();
+  assert.deepEqual(received, ['fresh-second'], 'switchMap must drop out-of-order stale responses');
+});

@@ -3,6 +3,7 @@ package dev.sayaya.nerv.releases;
 import dev.sayaya.nerv.components.Icons;
 import dev.sayaya.nerv.components.Labels;
 import dev.sayaya.nerv.components.Live;
+import dev.sayaya.nerv.components.RxHost;
 import dev.sayaya.nerv.components.SubscriptionBag;
 import dev.sayaya.rx.subject.BehaviorSubject;
 
@@ -435,12 +436,12 @@ public class Releases implements EntryPoint {
         } else if (hasConnectorCI) {
             panel("ci", () -> {
                 HTMLElement asyncSection = prAndCIPanel.renderConnectorWorkflowsPanel(new ArrayList<>(), true);
-                Host.loadConnectorCI(json -> {
+                SubscriptionBag.forCurrentPage().add(RxHost.loadConnectorCI().subscribe(json -> {
                     if (!asyncSection.isConnected) return;
                     JSONObject ciPayload = parse(json);
                     List<JSONObject> loaded = objects(ciPayload, "connector_ci");
                     prAndCIPanel.populateConnectorWorkflowsBody(asyncSection, loaded, false);
-                });
+                }));
             });
         }
     }

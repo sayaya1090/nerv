@@ -20,7 +20,7 @@ test("CASE-212: /seats org-impact-panel & /cost org-impact summary share /api/te
 
   const seatsJava = readModuleJava(uiRoot, "seats-ui/src/main/java/dev/sayaya/nerv/seats/Seats.java");
   assert.match(seatsJava, /org-impact-panel/);
-  assert.match(seatsJava, /Host\.loadOrgImpact\(/);
+  assert.match(seatsJava, /(Host|RxHost)\.loadOrgImpact\(/);
   assert.match(seatsJava, /avg_exec_wait_ms/);
   assert.match(seatsJava, /cost_per_completed_case_usd/);
   assert.match(seatsJava, /rework_rate/);

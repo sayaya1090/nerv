@@ -2,7 +2,10 @@ package dev.sayaya.nerv.seats;
 
 import dev.sayaya.nerv.components.Icons;
 import dev.sayaya.nerv.components.Labels;
+import dev.sayaya.nerv.components.RxHost;
 import dev.sayaya.nerv.components.SessionSuggestBox;
+import dev.sayaya.nerv.components.SubscriptionBag;
+import dev.sayaya.rx.subject.Subject;
 
 import com.google.gwt.core.client.EntryPoint;
 import com.google.gwt.json.client.JSONArray;
@@ -413,11 +416,16 @@ final class JudgeModelsPanel {
         HTMLElement body = add(section, "div", "");
         body.className = "org-impact-body";
 
-        Runnable fetchImpact = () -> Host.loadOrgImpact("", 30, json -> {
-            host.lastOrgImpactKey = scopeKey;
-            host.lastOrgImpact = parse(json);
-            renderOrgImpactBody(body, host.lastOrgImpact);
-        });
+        SubscriptionBag impactBag = SubscriptionBag.forCurrentPage();
+        Subject<Integer> impactReload$ = Subject.subject();
+        impactBag.add(impactReload$
+                .switchMap(ignored -> RxHost.loadOrgImpact("", 30))
+                .subscribe(json -> {
+                    host.lastOrgImpactKey = scopeKey;
+                    host.lastOrgImpact = parse(json);
+                    renderOrgImpactBody(body, host.lastOrgImpact);
+                }));
+        Runnable fetchImpact = () -> impactReload$.next(1);
         refreshBtn.addEventListener("click", e -> fetchImpact.run());
 
         if (!scopeKey.equals(host.lastOrgImpactKey) || host.lastOrgImpact == null) {

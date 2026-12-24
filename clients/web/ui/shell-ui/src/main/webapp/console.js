@@ -2401,7 +2401,8 @@
     let delay=1000, ws=null, aborted=false, resumeFailed=false;
     const cursors={};
     const RESUME_LIMIT=3584;
-    connection={abort(){ aborted=true; try { ws?.close(); } catch { /* already closed */ } }};
+    const wsAbort$ = rx ? new rx.Subject() : null;
+    connection={abort(){ aborted=true; wsAbort$?.next(); wsAbort$?.complete(); try { ws?.close(); } catch { /* already closed */ } }};
     const alive=()=>!aborted && current===epoch && zone===streamZone;
     const publish=env=>{
       if (env && (env.type === "decision.opened" || env.type === "decision.requested") && env.case_id && pendingAsyncCases.has(String(env.case_id))) {
@@ -2477,7 +2478,13 @@
       });
       if (!alive()) return;
       streamState(false); streamStatus?.next({state:"offline", zone:streamZone});
-      await new Promise(r=>setTimeout(r,delay));
+      if (rx && wsAbort$) {
+        await new Promise(resolve => {
+          rx.timer(delay).pipe(rx.takeUntil(wsAbort$)).subscribe({ next: resolve, complete: resolve });
+        });
+      } else {
+        await new Promise(r=>setTimeout(r,delay));
+      }
       delay=Math.min(15000,delay*2);
     }
   }
@@ -9632,7 +9639,19 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     titleEl.textContent = selected ? formatNamedId(selected.name, selected.seat_id) : t("shell.dock.title", "에이전트 대화");
   }
 
+  const dockRecoveryReq$ = rx ? new rx.Subject() : null;
+  const dockRecoveryCancel$ = rx ? new rx.Subject() : null;
   let dockRecoveryTimer = 0;
+  if (rx && dockRecoveryReq$ && dockRecoveryCancel$) {
+    dockRecoveryReq$
+      .pipe(rx.exhaustMap(({expectedEpoch, delayMs}) =>
+        rx.timer(delayMs).pipe(rx.takeUntil(dockRecoveryCancel$), rx.map(() => expectedEpoch))
+      ))
+      .subscribe(expectedEpoch => {
+        if (expectedEpoch !== epoch || !zone || !hasReconnectingDockMessages()) return;
+        refreshDockSeats({incremental: true});
+      });
+  }
   function hasReconnectingDockMessages() {
     for (const s of dockSeats) {
       const thread = dockMessagesBySeat[s.seat_id];
@@ -9643,7 +9662,12 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     return false;
   }
   function scheduleDockRecoverySync(expectedEpoch, delayMs = 2000) {
-    if (!zone || dockRecoveryTimer) return;
+    if (!zone) return;
+    if (rx && dockRecoveryReq$) {
+      dockRecoveryReq$.next({expectedEpoch, delayMs});
+      return;
+    }
+    if (dockRecoveryTimer) return;
     dockRecoveryTimer = setTimeout(() => {
       dockRecoveryTimer = 0;
       if (expectedEpoch !== epoch || !zone || !hasReconnectingDockMessages()) return;

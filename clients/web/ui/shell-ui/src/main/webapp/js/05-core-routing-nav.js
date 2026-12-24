@@ -1507,7 +1507,8 @@
     let delay=1000, ws=null, aborted=false, resumeFailed=false;
     const cursors={};
     const RESUME_LIMIT=3584;
-    connection={abort(){ aborted=true; try { ws?.close(); } catch { /* already closed */ } }};
+    const wsAbort$ = rx ? new rx.Subject() : null;
+    connection={abort(){ aborted=true; wsAbort$?.next(); wsAbort$?.complete(); try { ws?.close(); } catch { /* already closed */ } }};
     const alive=()=>!aborted && current===epoch && zone===streamZone;
     const publish=env=>{
       if (env && (env.type === "decision.opened" || env.type === "decision.requested") && env.case_id && pendingAsyncCases.has(String(env.case_id))) {
@@ -1583,7 +1584,13 @@
       });
       if (!alive()) return;
       streamState(false); streamStatus?.next({state:"offline", zone:streamZone});
-      await new Promise(r=>setTimeout(r,delay));
+      if (rx && wsAbort$) {
+        await new Promise(resolve => {
+          rx.timer(delay).pipe(rx.takeUntil(wsAbort$)).subscribe({ next: resolve, complete: resolve });
+        });
+      } else {
+        await new Promise(r=>setTimeout(r,delay));
+      }
       delay=Math.min(15000,delay*2);
     }
   }
