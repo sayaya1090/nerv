@@ -17,6 +17,96 @@ import (
 	"github.com/sayaya1090/nerv/internal/port"
 )
 
+// CaseProposalDefaults holds the resolved default target_release_id and auto_merge_on_verify
+// policy for a case_propose card across both /api/inbox drafts and admit_case admission.
+type CaseProposalDefaults struct {
+	TargetReleaseID   string
+	AutoMergeOnVerify bool
+}
+
+// ResolveCaseProposalDefaults computes the effective target release and auto-merge flags for
+// a case_propose card using a single domain policy:
+//  1. Explicit override target_release_id (including "" to opt out) wins; otherwise preserve
+//     existingTargetReleaseID; otherwise pick the earliest active release ID.
+//  2. When target_release_id is empty, auto_merge_on_verify is always false.
+//  3. Explicit override auto_merge_on_verify (including false to opt out) wins; otherwise
+//     default to true when target_release_id was newly assigned (existing was empty), or
+//     preserve existingAutoMerge when the case already had a target release.
+func ResolveCaseProposalDefaults(
+	existingTargetReleaseID string,
+	existingAutoMerge bool,
+	activeReleaseIDs []string,
+	override *CaseProposalOverride,
+) CaseProposalDefaults {
+	existingRel := strings.TrimSpace(existingTargetReleaseID)
+	firstActive := ""
+	for _, rid := range activeReleaseIDs {
+		if trimmed := strings.TrimSpace(rid); trimmed != "" {
+			firstActive = trimmed
+			break
+		}
+	}
+
+	var targetRel string
+	if override != nil && override.TargetReleaseIDSet {
+		targetRel = strings.TrimSpace(override.TargetReleaseID)
+	} else if existingRel != "" {
+		targetRel = existingRel
+	} else {
+		targetRel = firstActive
+	}
+
+	if targetRel == "" {
+		return CaseProposalDefaults{TargetReleaseID: "", AutoMergeOnVerify: false}
+	}
+
+	var autoMerge bool
+	if override != nil && override.AutoMergeOnVerifySet {
+		autoMerge = override.AutoMergeOnVerify
+	} else if existingRel == "" {
+		autoMerge = true
+	} else {
+		autoMerge = existingAutoMerge
+	}
+	return CaseProposalDefaults{
+		TargetReleaseID:   targetRel,
+		AutoMergeOnVerify: autoMerge,
+	}
+}
+
+// ActiveReleaseIDsForWorkspace returns sorted, unarchived, milestone-updatable release IDs
+// eligible as default target releases for a secure-zone case in workspaceID.
+func (s *Service) ActiveReleaseIDsForWorkspace(ctx context.Context, z zone.Zone, workspaceID string) []string {
+	if z != zone.Secure {
+		return nil
+	}
+	allRels, err := s.ListReleases(ctx, z)
+	if err != nil || len(allRels) == 0 {
+		return nil
+	}
+	wsID := strings.TrimSpace(workspaceID)
+	relIDs := make([]string, 0, len(allRels))
+	for rid := range allRels {
+		relIDs = append(relIDs, rid)
+	}
+	slices.Sort(relIDs)
+	out := make([]string, 0, len(relIDs))
+	for _, rid := range relIDs {
+		rel := allRels[rid]
+		if !rel.State.CanUpdateMilestones() {
+			continue
+		}
+		if s.GetReleaseArchive(rel.ReleaseID, z, rel.Zone).Archived {
+			continue
+		}
+		if wsID != "" && rel.WorkspaceID != "" && rel.WorkspaceID != wsID {
+			continue
+		}
+		out = append(out, rel.ReleaseID)
+	}
+	return out
+}
+
 // ProposeCaseForIssues creates a Triage-state Case Proposal (`KindCasePropose`) in the Manager Decision Inbox
 // for one or more unlinked Issues so the operator can confirm Case creation with a single click (`admit_case`),
 // merge into an active Case (`merge_case:<ID>`), or close as not needed (`close_wontfix`).

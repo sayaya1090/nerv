@@ -427,6 +427,35 @@ func (s *Server) buildInboxPayload(
 		}
 		allRels = scoped
 	}
+	activeReleases := make([]map[string]any, 0)
+	activeReleaseIDs := make([]string, 0)
+	if z == zone.Secure && len(allRels) > 0 {
+		relIDs := make([]string, 0, len(allRels))
+		for rid := range allRels {
+			relIDs = append(relIDs, rid)
+		}
+		slices.Sort(relIDs)
+		for _, rid := range relIDs {
+			rel := allRels[rid]
+			if !rel.State.CanUpdateMilestones() {
+				continue
+			}
+			if s.svc.GetReleaseArchive(rel.ReleaseID, z, rel.Zone).Archived {
+				continue
+			}
+			if workspaceID != "" && rel.WorkspaceID != "" && rel.WorkspaceID != workspaceID {
+				continue
+			}
+			activeReleaseIDs = append(activeReleaseIDs, rel.ReleaseID)
+			activeReleases = append(activeReleases, map[string]any{
+				"release_id":   rel.ReleaseID,
+				"version":      rel.Version,
+				"title":        rel.Title,
+				"state":        rel.State,
+				"workspace_id": rel.WorkspaceID,
+			})
+		}
+	}
 	origins := s.svc.ConnectorProviderOrigins(z)
 	inquiriesByDec := make(map[string][]app.DecisionInquiry)
 	assigneesByDec := make(map[string][]string)
@@ -478,6 +507,7 @@ func (s *Server) buildInboxPayload(
 				if seatHint == "" && it.CaseProposal != nil {
 					seatHint = strings.TrimSpace(it.CaseProposal.SuggestedSeat)
 				}
+				resolvedDefaults := app.ResolveCaseProposalDefaults(cObj.TargetReleaseID, cObj.AutoMergeOnVerify, activeReleaseIDs, nil)
 				proposalDraftsByDec[it.DecisionID] = app.CaseProposalOverride{
 					Goal:              strings.TrimSpace(cObj.Goal),
 					Details:           cObj.Details,
@@ -485,8 +515,8 @@ func (s *Server) buildInboxPayload(
 					MaxMinutes:        cObj.Appetite.MaxMinutes,
 					WorkspaceID:       strings.TrimSpace(cObj.WorkspaceID),
 					TargetBranch:      strings.TrimSpace(cObj.TargetBranch),
-					TargetReleaseID:   strings.TrimSpace(cObj.TargetReleaseID),
-					AutoMergeOnVerify: cObj.AutoMergeOnVerify,
+					TargetReleaseID:   resolvedDefaults.TargetReleaseID,
+					AutoMergeOnVerify: resolvedDefaults.AutoMergeOnVerify,
 					ProjectID:         strings.TrimSpace(cObj.ProjectID),
 				}
 			}
@@ -535,33 +565,6 @@ func (s *Server) buildInboxPayload(
 		availableSeats = append(availableSeats, sid)
 	}
 	slices.Sort(availableSeats)
-	activeReleases := make([]map[string]any, 0)
-	if z == zone.Secure && len(allRels) > 0 {
-		relIDs := make([]string, 0, len(allRels))
-		for rid := range allRels {
-			relIDs = append(relIDs, rid)
-		}
-		slices.Sort(relIDs)
-		for _, rid := range relIDs {
-			rel := allRels[rid]
-			if !rel.State.CanUpdateMilestones() {
-				continue
-			}
-			if s.svc.GetReleaseArchive(rel.ReleaseID, z, rel.Zone).Archived {
-				continue
-			}
-			if workspaceID != "" && rel.WorkspaceID != "" && rel.WorkspaceID != workspaceID {
-				continue
-			}
-			activeReleases = append(activeReleases, map[string]any{
-				"release_id":   rel.ReleaseID,
-				"version":      rel.Version,
-				"title":        rel.Title,
-				"state":        rel.State,
-				"workspace_id": rel.WorkspaceID,
-			})
-		}
-	}
 	orgProvisions := s.inboxOrgProvisionsForWorkspace(ctx, z, workspaceID)
 	payload := map[string]any{
 		"snapshot_token":            webInboxSnapshot(snapshotSource),

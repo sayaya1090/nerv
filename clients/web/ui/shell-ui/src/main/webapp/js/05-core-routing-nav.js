@@ -1253,6 +1253,11 @@
         }
         $("nerv-view").dataset.screen = menu.id;
         drawSnapshot(draw, source, detail, update && opts.livePulse);
+        if (menu.id === "inbox") {
+          const pendingCount = Array.isArray(body?.items) ? body.items.filter(it => it && !it.resolved).length : 0;
+          patchInboxState({payloadText: source, pendingCount, loading: false, error: ""});
+          if (inboxDrawerOpen) mountInboxDrawerSurface(source, body);
+        }
         if (!update) applyStaggerEnter($("nerv-view"));
         mountedRoute = routeKey;
         mountedWorkspace = workspaceID;
@@ -1644,9 +1649,26 @@
     }
   }
 
-  // Global context-preserving Approval Queue Drawer (#inbox-drawer)
+  // Unified Reactive Inbox Store (inboxState$) shared across /inbox, rail badge, and #inbox-drawer.
   let inboxDrawerOpen = false;
   let inboxDrawerBound = false;
+  const inboxState$ = rx ? new rx.BehaviorSubject({
+    open: false,
+    allowed: false,
+    pendingCount: 0,
+    payloadText: "",
+    loading: false,
+    error: ""
+  }) : null;
+  if (typeof window !== "undefined" && inboxState$) {
+    window.__nerv_inbox_state$ = inboxState$;
+  }
+
+  function patchInboxState(patch) {
+    if (!inboxState$) return;
+    const prev = inboxState$.getValue();
+    inboxState$.next(Object.assign({}, prev, patch));
+  }
 
   function syncInboxDrawerToggle(pendingCount, allowed) {
     const btn = $("inbox-drawer-toggle");
@@ -1662,6 +1684,7 @@
     }
     btn.classList.toggle("has-pending", pendingCount > 0);
     if (countEl) countEl.textContent = cap;
+    patchInboxState({pendingCount: Number(pendingCount || 0), allowed: Boolean(allowed)});
     if (inboxDrawerOpen && allowed) {
       refreshInboxDrawer();
     } else if (!allowed && inboxDrawerOpen) {
@@ -1694,7 +1717,8 @@
       close: closeInboxDrawer,
       toggle: toggleInboxDrawer,
       refresh: refreshInboxDrawer,
-      isOpen: () => inboxDrawerOpen
+      isOpen: () => inboxDrawerOpen,
+      state$: inboxState$
     };
   }
 
@@ -1706,6 +1730,7 @@
     drawer.hidden = false;
     drawer.classList.add("is-open");
     if (toggleBtn) toggleBtn.setAttribute("aria-expanded", "true");
+    patchInboxState({open: true});
     refreshInboxDrawer();
   }
 
@@ -1718,6 +1743,7 @@
       drawer.hidden = true;
     }
     if (toggleBtn) toggleBtn.setAttribute("aria-expanded", "false");
+    patchInboxState({open: false});
   }
 
   function toggleInboxDrawer() {
@@ -1725,97 +1751,52 @@
     else openInboxDrawer();
   }
 
-  async function refreshInboxDrawer() {
+  function mountInboxDrawerSurface(payloadText, data) {
     const body = $("inbox-drawer-body");
     const countEl = $("inbox-drawer-count");
     if (!body || !inboxDrawerOpen) return;
+    const items = Array.isArray(data?.items) ? data.items.filter(it => it && !it.resolved) : [];
+    if (countEl) countEl.textContent = String(items.length);
+    const drawerRenderer = screens.get("inbox_drawer");
+    if (typeof drawerRenderer === "function") {
+      drawerRenderer(payloadText, "");
+      return;
+    }
+    body.replaceChildren();
+    const emptyEl = document.createElement("p");
+    emptyEl.className = "inbox-drawer-empty";
+    emptyEl.textContent = items.length
+      ? t("shell.inboxDrawer.loading", "결재 화면을 불러오는 중입니다…")
+      : t("shell.inboxDrawer.empty", "현재 대기 중인 결재 항목이 없습니다.");
+    body.append(emptyEl);
+  }
+
+  async function refreshInboxDrawer(prefetchedText = "") {
+    const body = $("inbox-drawer-body");
+    if (!body || !inboxDrawerOpen) return;
     try {
-      const data = await request("/api/inbox?zone=" + encodeURIComponent(zone || "secure"));
+      patchInboxState({loading: true, error: ""});
+      let payloadText = prefetchedText;
+      let data = null;
+      if (payloadText) {
+        try { data = JSON.parse(payloadText); } catch { data = null; }
+      }
+      if (!data) {
+        data = await request("/api/inbox?zone=" + encodeURIComponent(zone || "secure"));
+        payloadText = JSON.stringify(data || {});
+      }
       if (!inboxDrawerOpen) return;
-      const items = Array.isArray(data?.items) ? data.items.filter(it => it && !it.resolved) : [];
-      const snapshot = String(data?.snapshot_token || "");
-      const goals = data?.case_goals || {};
-      if (countEl) countEl.textContent = String(items.length);
-      body.replaceChildren();
-      if (!items.length) {
-        const emptyEl = document.createElement("p");
-        emptyEl.className = "inbox-drawer-empty";
-        emptyEl.textContent = t("shell.inboxDrawer.empty", "현재 대기 중인 결재 항목이 없습니다.");
-        body.append(emptyEl);
-        return;
-      }
-      for (const item of items) {
-        const decId = String(item.decision_id || "");
-        const caseId = String(item.case_id || "");
-        const refId = String(item.ref_id || "");
-        const card = document.createElement("article");
-        card.className = "inbox-drawer-card";
-        card.dataset.drawerDecisionId = decId;
-
-        const head = document.createElement("div");
-        head.className = "inbox-drawer-card-head";
-        const kindBadge = document.createElement("span");
-        kindBadge.className = "badge neutral";
-        kindBadge.textContent = String(item.kind || "decision");
-        head.append(kindBadge);
-        if (caseId) {
-          const link = document.createElement("button");
-          link.type = "button";
-          link.className = "inbox-drawer-ref-link";
-          link.textContent = caseId;
-          link.onclick = () => go("/cases/" + encodeURIComponent(caseId));
-          head.append(link);
-        } else if (refId) {
-          const relId = refId.includes(":") ? refId.split(":")[0] : refId;
-          const link = document.createElement("button");
-          link.type = "button";
-          link.className = "inbox-drawer-ref-link";
-          link.textContent = relId;
-          link.onclick = () => go("/releases/" + encodeURIComponent(relId));
-          head.append(link);
-        }
-        card.append(head);
-
-        const title = document.createElement("h4");
-        title.className = "inbox-drawer-card-title";
-        title.textContent = String(item.headline || goals[caseId] || decId);
-        card.append(title);
-
-        const opts = Array.isArray(item.options) ? item.options : [];
-        const acts = document.createElement("div");
-        acts.className = "inbox-drawer-actions";
-        for (const opt of opts.slice(0, 3)) {
-          const optId = String(opt?.option_id || "");
-          const optLbl = String(opt?.label || optId);
-          if (!optId) continue;
-          const isApprove = !optId.startsWith("reject_") && optId !== "defer" && optId !== "abort_case";
-          const btn = document.createElement("button");
-          btn.type = "button";
-          btn.className = "inbox-drawer-act-btn" + (isApprove ? " is-primary" : "");
-          btn.textContent = optLbl;
-          btn.onclick = () => {
-            inspectEvidence(caseId, decId, tok => resolve(caseId, decId, optId, optLbl, snapshot, tok));
-          };
-          acts.append(btn);
-        }
-        const detailBtn = document.createElement("button");
-        detailBtn.type = "button";
-        detailBtn.className = "inbox-drawer-act-btn is-ghost";
-        detailBtn.textContent = t("shell.inboxDrawer.openInInbox", "상세/일괄");
-        detailBtn.onclick = () => {
-          closeInboxDrawer();
-          go("/inbox");
-        };
-        acts.append(detailBtn);
-        card.append(acts);
-        body.append(card);
-      }
+      const pendingCount = Array.isArray(data?.items) ? data.items.filter(it => it && !it.resolved).length : 0;
+      patchInboxState({payloadText, pendingCount, loading: false, error: ""});
+      mountInboxDrawerSurface(payloadText, data);
     } catch (err) {
       if (!inboxDrawerOpen) return;
+      const errMsg = String(err?.message || err || "Failed to load inbox");
+      patchInboxState({loading: false, error: errMsg});
       body.replaceChildren();
       const errEl = document.createElement("p");
       errEl.className = "inbox-drawer-empty";
-      errEl.textContent = String(err?.message || err || "Failed to load inbox");
+      errEl.textContent = errMsg;
       body.append(errEl);
     }
   }
