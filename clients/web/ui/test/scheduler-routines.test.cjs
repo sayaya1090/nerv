@@ -12,7 +12,7 @@ test('Unified scheduler routines UI: /agents canonical editor + /companions link
   const seatsJava = fs.readFileSync(path.join(uiRoot, 'seats-ui/src/main/java/dev/sayaya/nerv/seats/Seats.java'), 'utf8')
     + '\n' + fs.readFileSync(path.join(uiRoot, 'seats-ui/src/main/java/dev/sayaya/nerv/seats/SeatRoutinesPanel.java'), 'utf8');
   const hostJava = fs.readFileSync(path.join(uiRoot, 'nerv-bridge/src/main/java/dev/sayaya/nerv/bridge/Host.java'), 'utf8');
-  const shellJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/10-workspace-and-releases.js'), 'utf8');
+  const shellJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/15-seats-cases-and-decisions.js'), 'utf8');
 
   // 1. Canonical unified scheduler in /agents
   assert.match(agentsJava, /scheduler-routines-section/, 'Agents.java should render #scheduler-routines-section');
@@ -74,7 +74,7 @@ test('CASE-NERV-508: #routine-editor-form aligns MD3 checkboxes on left and canc
 });
 
 test('CASE-NERV-530: apiRequest uses showNotice() instead of undefined notice() for routine actions', () => {
-  const shellJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/10-workspace-and-releases.js'), 'utf8');
+  const shellJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/15-seats-cases-and-decisions.js'), 'utf8');
   const consoleJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/console.js'), 'utf8');
 
   const apiReqMatch = shellJs.match(/async function apiRequest\([\s\S]*?\n  \}/);

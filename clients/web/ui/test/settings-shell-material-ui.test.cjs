@@ -26,7 +26,7 @@ test("shell-ui uses md-outlined-select for #active-workspace and workspace role/
   const indexHtml = fs.readFileSync(path.join(uiRoot, "shell-ui/src/main/webapp/index.html"), "utf8");
   const coreJs = ["00-core-api-cache.js", "02-core-panel-engine.js", "05-core-routing-nav.js"].map(f => fs.readFileSync(path.join(uiRoot, "shell-ui/src/main/webapp/js", f), "utf8")).join("\n");
   const authJs = fs.readFileSync(path.join(uiRoot, "shell-ui/src/main/webapp/js/20-settings-auth.js"), "utf8");
-  const wsJs = fs.readFileSync(path.join(uiRoot, "shell-ui/src/main/webapp/js/10-workspace-and-releases.js"), "utf8");
+  const wsJs = fs.readFileSync(path.join(uiRoot, "shell-ui/src/main/webapp/js/10-workspace-projects.js"), "utf8");
 
   assert.match(indexHtml, /<md-outlined-select id="active-workspace"/);
   assert.match(coreJs, /createElement\("md-select-option"\)/);

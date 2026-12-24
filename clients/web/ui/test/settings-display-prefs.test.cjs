@@ -139,7 +139,7 @@ test('CASE-NERV-573: version & updates panel moves to core tab, supports local s
   assert.match(peersPanel, /Host\.actClusterUpgrade\(uid,\s*"cancel"/, 'staged session must offer cancel action');
   assert.match(peersPanel, /obj\(u,\s*"peer_statuses"\)/, 'session card must read canonical peer_statuses map');
 
-  const wsJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/10-workspace-and-releases.js'), 'utf8');
+  const wsJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/12-releases-and-peers.js'), 'utf8');
   assert.match(wsJs, /rawAction === "apply-local"\s*\?\s*"apply-local"/, 'actClusterUpgrade must allow apply-local action');
 
   const ko = JSON.parse(fs.readFileSync(path.join(uiRoot, 'settings-ui/src/main/i18n/language.ko.json'), 'utf8'));

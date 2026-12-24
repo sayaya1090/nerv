@@ -41,7 +41,7 @@ test("CASE-NERV-304: Hub.java syncs /hub/{ref} (?v={version}) and restores on po
 
 test("CASE-NERV-304: Seats.java and switchSeat sync /companions/{seatID}/edit and return to /companions/{seatID}", () => {
   const seatsJava = readModuleJava(uiRoot, "seats-ui/src/main/java/dev/sayaya/nerv/seats/Seats.java");
-  const wsJs = read("shell-ui/src/main/webapp/js/10-workspace-and-releases.js");
+  const wsJs = read("shell-ui/src/main/webapp/js/15-seats-cases-and-decisions.js");
 
   assert.match(seatsJava, /if \(seatDetail\.endsWith\("\/edit"\)\)/);
   assert.match(seatsJava, /Host\.go\("\/companions\/" \+ com\.google\.gwt\.http\.client\.URL\.encodePathSegment\(seatId\) \+ "\/edit"\)/);
@@ -52,7 +52,7 @@ test("CASE-NERV-304: Seats.java and switchSeat sync /companions/{seatID}/edit an
 });
 
 test("CASE-NERV-304: Projects editor syncs /projects/new and /projects/{projectID}/edit with URL-driven restore", () => {
-  const wsJs = read("shell-ui/src/main/webapp/js/10-workspace-and-releases.js");
+  const wsJs = read("shell-ui/src/main/webapp/js/10-workspace-projects.js");
 
   assert.match(wsJs, /function renderWorkspaceProjects\(holder, source, detail = ""\)/);
   assert.match(wsJs, /if \(routeDetail === "new"\)/);

@@ -63,7 +63,7 @@ test('CASE-NERV-329: dock-seat md-outlined-select fixes 36px height, 18px pill s
   assert.match(dockCss, /--md-outlined-field-bottom-space:\s*6px;/, 'dock-seat must set real md-outlined-field bottom space token');
   assert.match(dockCss, /--md-outlined-field-container-shape:\s*18px;/, 'dock-seat must set 18px pill corner shape');
 
-  const guardJs = read('shell-ui/src/main/webapp/js/10-workspace-and-releases.js');
+  const guardJs = read('shell-ui/src/main/webapp/js/15-seats-cases-and-decisions.js');
   assert.match(guardJs, /:host\(\.dock-seat\)\s*\.field[\s\S]*?height:\s*36px\s*!important/, 'Shadow DOM guard must enforce 36px height on dock-seat field');
   assert.match(guardJs, /:host\(\.dock-seat\)[\s\S]*?:host\(\.workspace-picker\)[\s\S]*?min-width:\s*0\s*!important/, 'Shadow DOM guard must override 210px default min-width');
 });
@@ -72,7 +72,7 @@ test('CASE-NERV-336: md-outlined-field and dock-seat prevent long session labels
   const dockCss = read('shell-ui/src/main/webapp/css/40-agent-dock.css');
   assert.match(dockCss, /md-outlined-select\.dock-seat[\s\S]*?overflow:\s*hidden;/, 'dock-seat host must clip overflow');
 
-  const guardJs = read('shell-ui/src/main/webapp/js/10-workspace-and-releases.js');
+  const guardJs = read('shell-ui/src/main/webapp/js/15-seats-cases-and-decisions.js');
   assert.match(guardJs, /\.middle,\s*\.content,\s*\.content-slot\s*\{[^}]*overflow:\s*hidden\s*!important/s, 'md-outlined-field middle/content flex wrappers must clip overflow');
   assert.match(guardJs, /\.field,\s*\.container-overflow,\s*\.container,\s*\.middle,\s*\.content,\s*\.content-slot\s*\{[^}]*min-width:\s*0\s*!important/s, 'md-outlined-field flex wrappers must allow shrinking via min-width: 0');
   assert.match(guardJs, /#label\s*\{[^}]*max-width:\s*100%\s*!important[^}]*min-width:\s*0\s*!important/s, '#label must stay within 100% width for ellipsis truncation');
@@ -80,7 +80,7 @@ test('CASE-NERV-336: md-outlined-field and dock-seat prevent long session labels
 
 test('CASE-NERV-415: mobile dock switches #dock-seat/#dock-destination menu-positioning to fixed and caps menu height', () => {
   const bootJs = read('shell-ui/src/main/webapp/js/50-agent-dock-ui-and-boot.js');
-  const guardJs = read('shell-ui/src/main/webapp/js/10-workspace-and-releases.js');
+  const guardJs = read('shell-ui/src/main/webapp/js/15-seats-cases-and-decisions.js');
   const dockCss = read('shell-ui/src/main/webapp/css/40-agent-dock.css');
   const bundledJs = read('shell-ui/src/main/webapp/console.js');
   const bundledCss = read('shell-ui/src/main/webapp/console.css');
