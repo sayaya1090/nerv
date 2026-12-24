@@ -13,6 +13,9 @@ const inboxJava = fs.readFileSync(
 const cardJava = fs.readFileSync(
   path.join(root, 'inbox-ui/src/main/java/dev/sayaya/nerv/inbox/InboxDecisionCard.java'),
   'utf8',
+) + '\n' + fs.readFileSync(
+  path.join(root, 'inbox-ui/src/main/java/dev/sayaya/nerv/inbox/InboxProposalEditor.java'),
+  'utf8',
 );
 const koI18n = JSON.parse(
   fs.readFileSync(path.join(root, 'inbox-ui/src/main/i18n/language.ko.json'), 'utf8'),

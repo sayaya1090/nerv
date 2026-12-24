@@ -1,0 +1,480 @@
+package dev.sayaya.nerv.cases;
+
+import dev.sayaya.nerv.components.Icons;
+import dev.sayaya.nerv.components.Labels;
+import dev.sayaya.nerv.components.RxBindings;
+import dev.sayaya.nerv.components.SessionSuggestBox;
+import dev.sayaya.nerv.components.SubscriptionBag;
+import dev.sayaya.rx.subject.BehaviorSubject;
+
+import com.google.gwt.core.client.EntryPoint;
+import com.google.gwt.http.client.URL;
+import com.google.gwt.json.client.JSONArray;
+import com.google.gwt.json.client.JSONBoolean;
+import com.google.gwt.json.client.JSONObject;
+import com.google.gwt.json.client.JSONString;
+import com.google.gwt.json.client.JSONValue;
+import dev.sayaya.nerv.bridge.Host;
+import dev.sayaya.nerv.components.FlowGraph;
+import dev.sayaya.nerv.components.SquadMatrix;
+import dev.sayaya.nerv.components.View.CasePipelineRow;
+import dev.sayaya.nerv.components.View.CaseStepItem;
+import elemental2.dom.DomGlobal;
+import elemental2.dom.HTMLDetailsElement;
+import elemental2.dom.HTMLElement;
+import elemental2.dom.HTMLInputElement;
+import elemental2.dom.KeyboardEvent;
+import jsinterop.base.Js;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import static dev.sayaya.nerv.components.View.*;
+
+import static dev.sayaya.nerv.cases.Cases.*;
+
+final class CaseOutputRenderer {
+    private final Cases host;
+    private final CaseDetailPanel detail;
+
+    CaseOutputRenderer(Cases host, CaseDetailPanel detail) {
+        this.host = host;
+        this.detail = detail;
+    }
+
+    void renderCaseCardOutputSnippet(HTMLElement cardEl, List<JSONValue> activeRuns, List<JSONValue> recentOutputs) {
+        String actor = "";
+        String reqLine = "";
+        String line = "";
+        boolean isLive = false;
+        for (int i = 0; i < activeRuns.size(); i++) {
+            JSONObject ar = activeRuns.get(i).isObject();
+            if (ar == null) continue;
+            String hl = str(ar, "output_headline");
+            if (hl.isEmpty()) hl = lastLines(str(ar, "latest_output"), 1);
+            String rl = str(ar, "request_summary");
+            if (!hl.isEmpty() || !rl.isEmpty()) {
+                actor = str(ar, "seat_id") + " / " + str(ar, "delegate");
+                reqLine = rl;
+                line = hl;
+                isLive = true;
+                break;
+            }
+        }
+        if (line.isEmpty() && reqLine.isEmpty() && !recentOutputs.isEmpty()) {
+            JSONObject last = recentOutputs.get(recentOutputs.size() - 1).isObject();
+            if (last != null) {
+                String lastMode = str(last, "mode");
+                boolean lastAutoPR = "auto_pr".equals(lastMode) || ("nerv".equals(str(last, "delegate")) && str(last, "run_id").contains("-pr-"));
+                actor = lastAutoPR ? Labels.t("cases.autoPrActor", "NERV 자동 PR") : (str(last, "seat_id") + " / " + str(last, "delegate"));
+                reqLine = lastAutoPR ? "" : str(last, "request_summary");
+                line = str(last, "headline");
+                if (line.isEmpty()) line = lastLines(str(last, "excerpt"), 1);
+            }
+        }
+        if (line.isEmpty() && reqLine.isEmpty()) return;
+
+        HTMLElement wrap = add(cardEl, "div", "");
+        wrap.className = "case-output-preview";
+        HTMLElement head = add(wrap, "div", "");
+        head.className = "case-output-preview-head";
+        add(head, "strong", Labels.t("cases.s165", "최근 출력") + (actor.isEmpty() ? "" : " (" + actor + ")"));
+        if (isLive) {
+            add(head, "small", Labels.t("cases.s159", "실시간 출력 중")).setAttribute("data-tone", "active");
+        }
+        if (!reqLine.isEmpty()) {
+            add(wrap, "p", Labels.t("cases.s167", "받은 요청") + ": " + reqLine).className = "case-request-preview-line";
+        }
+        if (!line.isEmpty()) {
+            add(wrap, "p", line).className = "case-output-preview-line";
+        }
+    }
+
+    void renderRequestBlock(HTMLElement itemEl, String reqSummary, String reqPrompt) {
+        String cleanSum = reqSummary == null ? "" : reqSummary.trim();
+        String cleanPrompt = reqPrompt == null ? "" : reqPrompt.trim();
+        if (cleanSum.isEmpty() && !cleanPrompt.isEmpty()) {
+            cleanSum = lastLines(cleanPrompt, 1);
+        }
+        if (cleanSum.isEmpty()) return;
+
+        HTMLElement reqBox = add(itemEl, "div", "");
+        reqBox.className = "agent-request-block";
+        add(reqBox, "span", Labels.t("cases.s167", "받은 요청") + ":").className = "agent-io-kicker";
+        add(reqBox, "span", cleanSum).className = "agent-request-summary";
+        if (!cleanPrompt.isEmpty() && (lineCount(cleanPrompt) > 1 || cleanPrompt.length() > cleanSum.length() + 12)) {
+            HTMLDetailsElement reqExp = (HTMLDetailsElement) DomGlobal.document.createElement("details");
+            reqExp.className = "agent-output-expand agent-request-expand";
+            add(reqExp, "summary", Labels.t("cases.s168", "전달된 요청 전문 펼치기"));
+            HTMLElement reqFullBox = add(reqExp, "div", "");
+            reqFullBox.className = "agent-output-full";
+            renderMarkdown(reqFullBox, cleanPrompt);
+            reqBox.appendChild(reqExp);
+        }
+    }
+
+    void renderCurrentTaskBlock(HTMLElement itemEl, String taskId, String mode) {
+        String label = taskId == null ? "" : taskId.trim();
+        if (label.isEmpty() && "investigate".equals(mode)) {
+            label = Labels.t("cases.s006", "원인 및 해법 조사");
+        }
+        if (label.isEmpty()) return;
+        HTMLElement taskBox = add(itemEl, "div", "");
+        taskBox.className = "agent-request-block agent-current-task-block";
+        add(taskBox, "span", Labels.t("cases.s179", "현재 작업") + ":").className = "agent-io-kicker";
+        add(taskBox, "code", label);
+    }
+
+    void renderAgentOutputFeed(HTMLElement parent, List<JSONValue> activeRuns, List<JSONValue> recentOutputs) {
+        panelAt(parent, "feed", () -> {
+            HTMLElement feed = add(root(), "div", "");
+            feed.id = "case-agent-output-feed";
+            feed.className = "agent-output-feed";
+
+            HTMLElement head = add(feed, "div", "");
+            head.className = "agent-output-feed-head";
+            HTMLElement title = add(head, "div", "");
+            title.className = "agent-output-feed-title";
+            Icons.inline(title, Icons.FILE_LINES);
+            add(title, "span", Labels.t("cases.s157", "실행 상세 (받은 요청 / 현재 작업 / 최근 출력)"));
+            add(head, "small", Labels.t("cases.s158", "에이전트 출력 원문, 미검증")).setAttribute("data-tone", "warn");
+
+            outputList = add(feed, "div", "");
+            outputList.className = "agent-output-list";
+        });
+        int displayed = 0;
+        for (int i = 0; i < activeRuns.size(); i++) {
+            JSONObject ar = activeRuns.get(i).isObject();
+            if (ar == null) continue;
+            String rawOut = str(ar, "latest_output");
+            if (rawOut.isEmpty()) rawOut = str(ar, "output_headline");
+            String reqSum = str(ar, "request_summary");
+            String reqFull = str(ar, "request_prompt");
+            if (rawOut.isEmpty() && reqSum.isEmpty() && reqFull.isEmpty()) continue;
+            displayed++;
+            String key = str(ar, "run_id");
+            String arSessTitle = host.resolveCaseSessionTitle(str(ar, "seat_id"), str(ar, "session_id"), "");
+            HTMLElement item = panelAt(outputList, "live/" + (key.isEmpty() ? i : key), () -> renderLiveOutput(ar, reqSum, reqFull),
+                    fields(ar, "seat_id", "delegate", "task_id", "session_id", "mode", "waiting_for_peers", "compacting", "compaction_note"), arSessTitle, reqSum, reqFull);
+            updateLiveOutput(item, rawOut);
+        }
+
+        int shown = 0;
+        for (int i = recentOutputs.size() - 1; i >= 0 && shown < 10; i--) {
+            JSONObject ro = recentOutputs.get(i).isObject();
+            if (ro == null) continue;
+            String excerpt = str(ro, "report");
+            if (excerpt.isEmpty()) excerpt = str(ro, "excerpt");
+            if (excerpt.isEmpty()) excerpt = str(ro, "headline");
+            String reqSum = str(ro, "request_summary");
+            String reqFull = str(ro, "request_prompt");
+            if (excerpt.isEmpty() && reqSum.isEmpty() && reqFull.isEmpty()) continue;
+            displayed++;
+            shown++;
+            final String text = excerpt;
+            String key = str(ro, "output_id");
+            String roSessTitle = host.resolveCaseSessionTitle(str(ro, "seat_id"), str(ro, "session_id"), "");
+            panelAt(outputList, "history/" + (key.isEmpty() ? i : key), () -> renderOutputHistory(ro, text, reqSum, reqFull), ro, roSessTitle);
+        }
+
+        if (displayed == 0) panelAt(outputList, "empty-feed", () ->
+                add(root(), "p", Labels.t("cases.s164", "아직 기록된 에이전트 요청 및 출력이 없습니다. 원인 조사 또는 셀 실행이 시작되면 전달된 요청과 최근 출력이 여기에 실시간 표시됩니다."))
+                        .className = "agent-output-empty");
+    }
+
+    HTMLElement outputList;
+
+    void renderLiveOutput(JSONObject ar, String reqSum, String reqFull) {
+        HTMLElement item = add(root(), "div", "");
+        item.className = "agent-output-item";
+        item.setAttribute("data-live-run", "true");
+        HTMLElement meta = add(item, "div", "");
+        meta.className = "agent-output-meta";
+        String who = str(ar, "seat_id") + " / " + str(ar, "delegate");
+        if (!str(ar, "task_id").isEmpty()) who += " [" + str(ar, "task_id") + "]";
+        add(meta, "strong", who);
+        String arSess = str(ar, "session_id");
+        if (!arSess.isEmpty()) {
+            host.appendSessionBadge(meta, str(ar, "seat_id"), arSess, "");
+        }
+        if (bool(ar, "compacting")) {
+            HTMLElement badge = add(meta, "small", "↯ " + Labels.t("cases.compacting", "컨텍스트 압축 중"));
+            badge.setAttribute("data-tone", "warn");
+            String note = str(ar, "compaction_note");
+            if (!note.isEmpty()) badge.title = note;
+        } else {
+            add(meta, "small", bool(ar, "waiting_for_peers") ? Labels.t("cases.peerWait", "동료 응답 대기") : Labels.t("cases.s159", "실시간 출력 중")).setAttribute("data-tone", "active");
+        }
+
+        renderRequestBlock(item, reqSum, reqFull);
+        renderCurrentTaskBlock(item, str(ar, "task_id"), str(ar, "mode"));
+        add(item, "span", Labels.t("cases.s165", "최근 출력") + ":").className = "agent-io-kicker agent-response-label";
+        add(item, "div", "").className = "agent-output-tail";
+        HTMLDetailsElement exp = (HTMLDetailsElement) DomGlobal.document.createElement("details");
+        exp.className = "agent-output-expand agent-response-expand";
+        add(exp, "summary", Labels.t("cases.s163", "최근 출력 전문 펼치기"));
+        add(exp, "div", "").className = "agent-output-full";
+        item.appendChild(exp);
+        bindOutputExpandToggle(item, exp);
+    }
+
+    void updateLiveOutput(HTMLElement item, String text) {
+        String clean = text == null ? "" : text.trim();
+        String tail = markdownTail(clean, 4);
+        HTMLElement tailEl = (HTMLElement) item.querySelector(":scope > .agent-output-tail");
+        HTMLDetailsElement exp = (HTMLDetailsElement) item.querySelector(":scope > details.agent-response-expand");
+        HTMLElement fullEl = exp == null ? null : (HTMLElement) exp.querySelector(":scope > .agent-output-full");
+        boolean expandedTextAvailable = isExpandedOutputNeeded(clean, tail);
+        if (!expandedTextAvailable && exp != null && exp.open) {
+            exp.open = false;
+        }
+        renderMarkdownIfChanged(tailEl, tail);
+        renderMarkdownIfChanged(fullEl, expandedTextAvailable ? clean : "");
+        CaseDetailPanel.setElementVisible((HTMLElement) item.querySelector(":scope > .agent-response-label"), !clean.isEmpty());
+        CaseDetailPanel.setElementVisible(exp, expandedTextAvailable);
+        syncOutputExpandState(item, exp);
+    }
+
+    void renderOutputHistory(JSONObject ro, String text, String reqSum, String reqFull) {
+        HTMLElement item = add(root(), "div", "");
+        item.className = "agent-output-item";
+        String status = str(ro, "status");
+        String mode = str(ro, "mode");
+        boolean isAutoPR = "auto_pr".equals(mode) || ("nerv".equals(str(ro, "delegate")) && str(ro, "run_id").contains("-pr-"));
+        boolean isAssessment = "assessment".equals(mode);
+        item.setAttribute("data-output-status", status);
+        item.setAttribute("data-output-kind", isAutoPR ? "auto_pr" : (isAssessment ? "assessment" : "agent"));
+
+        HTMLElement meta = add(item, "div", "");
+        meta.className = "agent-output-meta";
+        String who;
+        if (isAutoPR) {
+            who = Labels.t("cases.autoPrActor", "NERV 자동 PR");
+        } else if (isAssessment) {
+            who = Labels.t("cases.assessmentActor", "판정 심사 (Judge)");
+        } else {
+            who = str(ro, "seat_id") + " / " + str(ro, "delegate");
+            if (!str(ro, "task_id").isEmpty()) who += " [" + str(ro, "task_id") + "]";
+        }
+        add(meta, "strong", who);
+        String roSess = str(ro, "session_id");
+        if (!isAutoPR && !roSess.isEmpty()) {
+            host.appendSessionBadge(meta, str(ro, "seat_id"), roSess, "");
+        }
+
+        String badgeText;
+        String badgeTone;
+        if (isAutoPR) {
+            badgeText = Labels.t("cases.autoPrBadge", "PR 자동 생성");
+            badgeTone = "done";
+        } else if (isAssessment) {
+            badgeText = "incomplete".equals(status)
+                    ? Labels.t("cases.reviewIncomplete", "보완 필요")
+                    : Labels.t("cases.assessmentBadge", "완료 검토");
+            badgeTone = "incomplete".equals(status) ? "warn" : "neutral";
+        } else {
+            badgeText = "interrupted".equals(status) ? Labels.t("cases.s161", "실행 중단됨")
+                    : ("failed".equals(status) ? Labels.t("cases.s162", "실행 실패") : Labels.t("cases.s160", "실행 완료"));
+            badgeTone = "interrupted".equals(status) ? "warn" : ("failed".equals(status) ? "error" : "done");
+            if ("incomplete".equals(status)) { badgeText = Labels.t("cases.reviewIncomplete", "보완 필요"); badgeTone = "warn"; }
+        }
+        add(meta, "small", badgeText).setAttribute("data-tone", badgeTone);
+
+        if (!isAutoPR && !isAssessment) {
+            renderRequestBlock(item, reqSum, reqFull);
+            renderCurrentTaskBlock(item, str(ro, "task_id"), mode);
+        }
+        String clean = text == null ? "" : text.trim();
+        if (!clean.isEmpty()) {
+            if (!isAutoPR && !isAssessment) {
+                add(item, "span", Labels.t("cases.s165", "최근 출력") + ":").className = "agent-io-kicker agent-response-label";
+            }
+            String tail = markdownTail(clean, 3);
+            HTMLElement tailEl = add(item, "div", "");
+            tailEl.className = "agent-output-tail";
+            renderMarkdownIfChanged(tailEl, tail);
+            if (isExpandedOutputNeeded(clean, tail)) {
+                HTMLDetailsElement exp = (HTMLDetailsElement) DomGlobal.document.createElement("details");
+                exp.className = "agent-output-expand agent-response-expand";
+                add(exp, "summary", Labels.t("cases.s163", "최근 출력 전문 펼치기"));
+                HTMLElement fullEl = add(exp, "div", "");
+                fullEl.className = "agent-output-full";
+                renderMarkdownIfChanged(fullEl, clean);
+                item.appendChild(exp);
+                bindOutputExpandToggle(item, exp);
+            }
+        }
+    }
+
+    static void bindOutputExpandToggle(HTMLElement item, HTMLDetailsElement exp) {
+        if (item == null || exp == null) return;
+        exp.addEventListener("toggle", evt -> syncOutputExpandState(item, exp));
+        syncOutputExpandState(item, exp);
+    }
+
+    static void syncOutputExpandState(HTMLElement item, HTMLDetailsElement exp) {
+        if (item == null) return;
+        HTMLElement tailEl = (HTMLElement) item.querySelector(":scope > .agent-output-tail");
+        String rawTail = tailEl == null ? null : tailEl.getAttribute("data-md-raw");
+        boolean hasText = rawTail != null && !rawTail.isEmpty();
+        boolean canExpand = exp != null && !exp.hasAttribute("hidden");
+        boolean isExpanded = canExpand && exp.open;
+        if (exp != null) {
+            HTMLElement summaryEl = (HTMLElement) exp.querySelector(":scope > summary");
+            setTextIfChanged(summaryEl, isExpanded
+                    ? Labels.t("cases.outputCollapse", "최근 출력 전문 접기")
+                    : Labels.t("cases.s163", "최근 출력 전문 펼치기"));
+        }
+        CaseDetailPanel.setElementVisible(tailEl, hasText && !isExpanded);
+    }
+
+    static void renderMarkdownIfChanged(HTMLElement container, String markdown) {
+        if (container == null) return;
+        String next = markdown == null ? "" : markdown;
+        String prev = container.getAttribute("data-md-raw");
+        if (next.equals(prev) && (next.isEmpty() || container.firstElementChild != null)) return;
+        container.setAttribute("data-md-raw", next);
+        container.textContent = "";
+        if (!next.isEmpty()) {
+            renderMarkdown(container, next);
+        }
+    }
+
+    static boolean isExpandedOutputNeeded(String fullText, String tailText) {
+        if (fullText == null || fullText.isEmpty()) return false;
+        String normFull = fullText.replace("\r\n", "\n").replace('\r', '\n').trim();
+        String normTail = tailText == null ? "" : tailText.replace("\r\n", "\n").replace('\r', '\n').trim();
+        if (normFull.isEmpty()) return false;
+        return !normFull.equals(normTail) || normFull.length() > 320;
+    }
+
+    static String markdownTail(String text, int maxLines) {
+        if (text == null) return "";
+        String normalized = text.replace("\r\n", "\n").replace('\r', '\n').trim();
+        if (normalized.isEmpty()) return "";
+        String[] lines = normalized.split("\n", -1);
+        int contentCount = 0;
+        int startIdx = 0;
+        for (int i = lines.length - 1; i >= 0; i--) {
+            String trimmed = lines[i].trim();
+            if (!trimmed.isEmpty() && !trimmed.startsWith("```")) {
+                contentCount++;
+                if (contentCount >= maxLines) {
+                    startIdx = i;
+                    break;
+                }
+            }
+        }
+        if (contentCount < maxLines) {
+            return normalized;
+        }
+        boolean inFence = false;
+        String fenceHeader = "";
+        for (int i = 0; i < startIdx; i++) {
+            String trimmed = lines[i].trim();
+            if (trimmed.startsWith("```")) {
+                if (!inFence) {
+                    inFence = true;
+                    fenceHeader = trimmed;
+                } else {
+                    inFence = false;
+                    fenceHeader = "";
+                }
+            }
+        }
+        while (startIdx < lines.length && lines[startIdx].trim().isEmpty()) {
+            startIdx++;
+        }
+        StringBuilder sb = new StringBuilder();
+        if (inFence) {
+            if (startIdx < lines.length && lines[startIdx].trim().startsWith("```")) {
+                startIdx++;
+                while (startIdx < lines.length && lines[startIdx].trim().isEmpty()) {
+                    startIdx++;
+                }
+            } else {
+                sb.append(fenceHeader);
+            }
+        } else if (startIdx > 0 && startIdx < lines.length && lines[startIdx].trim().indexOf('|') >= 0) {
+            int tableTop = startIdx;
+            while (tableTop > 0) {
+                String above = lines[tableTop - 1].trim();
+                if (above.isEmpty() || above.indexOf('|') < 0 || above.startsWith("```")) break;
+                tableTop--;
+            }
+            if (tableTop + 1 < lines.length && startIdx > tableTop + 1 && isMarkdownTableSeparator(lines[tableTop + 1].trim())) {
+                sb.append(lines[tableTop]).append('\n').append(lines[tableTop + 1]);
+            }
+        }
+        for (int i = startIdx; i < lines.length; i++) {
+            if (sb.length() > 0) sb.append('\n');
+            sb.append(lines[i]);
+        }
+        return sb.toString().trim();
+    }
+
+    static boolean isMarkdownTableSeparator(String sep) {
+        if (sep.isEmpty() || sep.indexOf('|') < 0 || sep.indexOf('-') < 0) return false;
+        String s = sep;
+        if (s.startsWith("|")) s = s.substring(1);
+        if (s.endsWith("|")) s = s.substring(0, s.length() - 1);
+        String[] cells = s.split("\\|", -1);
+        if (cells.length == 0) return false;
+        for (String raw : cells) {
+            String c = raw.trim();
+            if (c.isEmpty()) return false;
+            int st = c.startsWith(":") ? 1 : 0;
+            int en = c.endsWith(":") ? c.length() - 1 : c.length();
+            if (en <= st) return false;
+            for (int k = st; k < en; k++) {
+                if (c.charAt(k) != '-') return false;
+            }
+        }
+        return true;
+    }
+
+    void renderReadOnlyOutputHistory(HTMLElement cardEl, List<JSONValue> recentOutputs) {
+        if (recentOutputs.isEmpty()) return;
+        HTMLDetailsElement box = (HTMLDetailsElement) DomGlobal.document.createElement("details");
+        box.className = "inquiry-box";
+        HTMLElement sum = add(box, "summary", "");
+        sum.className = "form-summary";
+        Icons.inline(sum, Icons.FILE_LINES);
+        add(sum, "span", Labels.t("cases.s166", "에이전트 수신 요청 및 수행 출력 이력"));
+        detail.feedParent = add(box, "div", "");
+        cardEl.appendChild(box);
+    }
+
+    static int lineCount(String text) {
+        if (text == null || text.isEmpty()) return 0;
+        int n = 1;
+        for (int i = 0; i < text.length(); i++) {
+            if (text.charAt(i) == '\n') n++;
+        }
+        return n;
+    }
+
+    static String lastLines(String text, int maxLines) {
+        if (text == null) return "";
+        String trimmed = text.trim();
+        if (trimmed.isEmpty()) return "";
+        String[] parts = trimmed.split("\\r?\\n");
+        List<String> nonEmpty = new ArrayList<>();
+        for (String p : parts) {
+            if (!p.trim().isEmpty()) nonEmpty.add(p);
+        }
+        if (nonEmpty.isEmpty()) return trimmed;
+        int start = Math.max(0, nonEmpty.size() - maxLines);
+        StringBuilder sb = new StringBuilder();
+        for (int i = start; i < nonEmpty.size(); i++) {
+            if (sb.length() > 0) sb.append('\n');
+            sb.append(nonEmpty.get(i));
+        }
+        return sb.toString();
+    }
+
+}

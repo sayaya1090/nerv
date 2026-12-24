@@ -79,7 +79,7 @@ test('CASE-NERV-595: inbox-ui and cases-ui use BehaviorSubject, RxBindings, Subs
   assert.match(inboxSrc, /Live\.evidenceInvalidations\(\)/);
   assert.match(inboxSrc, /SubscriptionBag\.forCurrentPage\(\)/);
 
-  const cardSrc = readText('inbox-ui/src/main/java/dev/sayaya/nerv/inbox/InboxDecisionCard.java');
+  const cardSrc = readText('inbox-ui/src/main/java/dev/sayaya/nerv/inbox/InboxDecisionCard.java') + '\n' + readText('inbox-ui/src/main/java/dev/sayaya/nerv/inbox/InboxProposalEditor.java');
   assert.match(cardSrc, /BehaviorSubject<String> release\$/);
   assert.match(cardSrc, /BehaviorSubject<Boolean> autoMerge\$/);
   assert.match(cardSrc, /RxBindings\.bindReleaseAutoMergeGuard\(/);
@@ -125,7 +125,7 @@ test('CASE-NERV-596: releases-ui uses BehaviorSubject, RxBindings, and Subscript
   assert.match(planFormSrc, /RxBindings\.bindTextField\(verInput, host\.draftRelVersion\$\)/);
   assert.match(planFormSrc, /RxBindings\.bindTextField\(shaInput, host\.draftRelSha\$\)/);
 
-  const projectsSrc = readText('releases-ui/src/main/java/dev/sayaya/nerv/releases/ReleaseProjects.java');
+  const projectsSrc = readText('releases-ui/src/main/java/dev/sayaya/nerv/releases/ReleaseProjects.java') + '\n' + readText('releases-ui/src/main/java/dev/sayaya/nerv/releases/ReleaseStageForm.java');
   assert.match(projectsSrc, /BehaviorSubject<String> rowMode\$/);
   assert.match(projectsSrc, /BehaviorSubject<Integer> projFormTick\$/);
   assert.match(projectsSrc, /Observable\.merge\(Observable\.fromEvent\(el, "change"\), Observable\.fromEvent\(el, "input"\)\)/);
