@@ -375,5 +375,8 @@
   "cases.verifyTargetOpenRelease": "릴리즈 보기",
   "cases.verifyTargetReadOnly": "읽기 전용 자동 검증 케이스 (릴리즈 포함 불가)",
   "cases.workspace": "워크스페이스",
-  "cases.workspaceUnassignedHint": "워크스페이스가 미지정된 케이스입니다. 워크스페이스에 할당하면 해당 워크스페이스의 케이스 목록과 릴리즈에 포함할 수 있습니다."
+  "cases.workspaceUnassignedHint": "워크스페이스가 미지정된 케이스입니다. 워크스페이스에 할당하면 해당 워크스페이스의 케이스 목록과 릴리즈에 포함할 수 있습니다.",
+  "cases.lineageAria": "케이스 관계 경로",
+  "cases.lineageIssue": "이슈",
+  "cases.lineagePr": "PR"
 }

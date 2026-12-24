@@ -176,5 +176,6 @@
   "agent.state.idle_tip": "에이전트 프로세스 상주 중 (유휴 대기)",
   "agent.state.stopped_tip": "상주 프로세스 미기동 (요청 시 자동 시작)",
   "md.toolCalls": "도구 호출 ",
-  "md.toolCallsUnit": "건"
+  "md.toolCallsUnit": "건",
+  "lineage.ariaLabel": "도메인 관계 경로"
 }

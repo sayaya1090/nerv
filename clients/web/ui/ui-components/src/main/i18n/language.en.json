@@ -176,5 +176,6 @@
   "agent.state.idle_tip": "Agent process resident (idle)",
   "agent.state.stopped_tip": "Resident process stopped (auto-starts on demand)",
   "md.toolCalls": "Tool calls ",
-  "md.toolCallsUnit": ""
+  "md.toolCallsUnit": "",
+  "lineage.ariaLabel": "Domain lineage"
 }

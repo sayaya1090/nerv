@@ -122,6 +122,31 @@ final class ReleaseDetailCard {
                 str(r, "title"), cardBadge, tone);
         c.classList.add(stageAccentClass, "rel-detail-card");
 
+        // Domain Lineage Bar: Deploy Stages -> Current Release (branch) -> Derived Verification Cases
+        HTMLElement relLineage = dev.sayaya.nerv.components.LineageBar.create(c, Labels.t("releases.lineageAria", "릴리즈 관계 경로"));
+        String lineageBranch = str(r, "release_branch").trim();
+        String relNodeLabel = str(r, "version").isEmpty() ? relId : (lineageBranch.isEmpty() ? str(r, "version") : (str(r, "version") + " (" + lineageBranch + ")"));
+        if (!cardStage.isEmpty()) {
+            dev.sayaya.nerv.components.LineageBar.addNode(relLineage, Icons.GEARS, cardStage, "neutral", false,
+                    () -> Host.go("/releases/stages"));
+        }
+        dev.sayaya.nerv.components.LineageBar.addNode(relLineage, Icons.ROCKET_SOLID, relNodeLabel, tone, true, null);
+        int verifyChipCount = 0;
+        for (JSONValue mv : values(r, "test_schedule")) {
+            JSONObject mo = mv.isObject();
+            if (mo == null) continue;
+            String vcId = str(mo, "verification_case_id").trim();
+            if (!vcId.isEmpty()) {
+                final String destCase = "/cases/" + com.google.gwt.http.client.URL.encodePathSegment(vcId);
+                HTMLElement vcNode = dev.sayaya.nerv.components.LineageBar.addNode(relLineage, Icons.SHIELD_CHECK,
+                        Labels.t("releases.ms.verifyCaseLink", "검증 케이스") + " " + vcId, "active", false,
+                        () -> Host.go(destCase));
+                if (vcNode != null) vcNode.setAttribute("data-verification-case-id", vcId);
+                verifyChipCount++;
+                if (verifyChipCount >= 3) break;
+            }
+        }
+
         // 1. Top single primary CTA bar + grouped secondary actions (zero-scroll access)
         boolean isFinalized = "released".equals(state) || "rolled_back".equals(state);
         boolean inFlight = "deploying".equals(state) || "rolling_back".equals(state);
