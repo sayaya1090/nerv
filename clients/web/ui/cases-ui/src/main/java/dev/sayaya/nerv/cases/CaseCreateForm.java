@@ -188,7 +188,7 @@ final class CaseCreateForm {
                 autoMergeWrap.classList.remove("is-active");
                 String reqHint = Labels.t("cases.autoMergeRequiresReleaseHint", "대상 릴리즈를 선택하면 활성화됩니다 (미지정 시 main 직접 자동 머지 방지).");
                 autoMergeHint.textContent = reqHint;
-                autoMergeHint.hidden = false;
+                autoMergeHint.removeAttribute("hidden");
                 autoMergeWrap.setAttribute("title", reqHint);
             } else {
                 autoMergeSwitch.removeAttribute("disabled");
@@ -198,7 +198,7 @@ final class CaseCreateForm {
                 if (isSwitchSelected(autoMergeSwitch)) autoMergeWrap.classList.add("is-active");
                 else autoMergeWrap.classList.remove("is-active");
                 autoMergeHint.textContent = "";
-                autoMergeHint.hidden = true;
+                autoMergeHint.setAttribute("hidden", "");
             }
         };
         targetReleaseSelect.addEventListener("change", evt -> syncCreateAutoMergeGuard.run());

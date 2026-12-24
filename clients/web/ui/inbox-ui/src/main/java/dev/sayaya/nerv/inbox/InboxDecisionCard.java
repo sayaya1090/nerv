@@ -299,7 +299,7 @@ final class InboxDecisionCard {
             String srcRoutineId = propSpec != null ? str(propSpec, "source_routine_id").trim() : "";
             String srcRoutineTitle = propSpec != null ? str(propSpec, "source_routine_title").trim() : "";
             if (!srcRoutineId.isEmpty()) {
-                HTMLElement rtBar = add(card, "div", "");
+                HTMLElement rtBar = add(c, "div", "");
                 rtBar.className = "case-assign-chips";
                 HTMLElement rtChip = add(rtBar, "small", "");
                 rtChip.className = "case-seat-pill clickable-pill routine-source-badge";
@@ -476,7 +476,7 @@ final class InboxDecisionCard {
                     autoMergeWrap.classList.remove("is-active");
                     String reqHint = Labels.t("inbox.caseProp.autoMergeRequiresReleaseHint", "대상 릴리즈를 선택하면 활성화됩니다 (미지정 시 main 직접 자동 머지 방지).");
                     autoMergeHint.textContent = reqHint;
-                    autoMergeHint.hidden = false;
+                    autoMergeHint.removeAttribute("hidden");
                     autoMergeWrap.setAttribute("title", reqHint);
                     host.draftProposalAutoMerge.put(cardKey, false);
                 } else {
@@ -487,7 +487,7 @@ final class InboxDecisionCard {
                     if (isSwitchSelected(autoMergeSwitch)) autoMergeWrap.classList.add("is-active");
                     else autoMergeWrap.classList.remove("is-active");
                     autoMergeHint.textContent = "";
-                    autoMergeHint.hidden = true;
+                    autoMergeHint.setAttribute("hidden", "");
                 }
             };
             syncInboxAutoMergeGuard.run();

@@ -48,8 +48,8 @@ test('CASE-NERV-558: SquadMatrix.java surfaces active/running autonomous routine
   const compEn = JSON.parse(fs.readFileSync(path.join(uiRoot, 'ui-components/src/main/i18n/language.en.json'), 'utf8'));
   const consoleCss = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/console.css'), 'utf8');
 
-  assert.match(matrixJava, /num\(tm,\s*"active_routines"\)/, 'SquadMatrix must read active_routines per team');
-  assert.match(matrixJava, /num\(tm,\s*"running_routines"\)/, 'SquadMatrix must read running_routines per team');
+  assert.match(matrixJava, /\(int\)\s*num\(tm,\s*"active_routines"\)/, 'SquadMatrix must cast num() to int for active_routines');
+  assert.match(matrixJava, /\(int\)\s*num\(tm,\s*"running_routines"\)/, 'SquadMatrix must cast num() to int for running_routines');
   assert.match(matrixJava, /rtBadge\.className\s*=\s*"team-routine-badge"/, 'SquadMatrix must render .team-routine-badge');
   assert.match(matrixJava, /Host\.go\("\/agents"\)/, 'clicking .team-routine-badge must navigate to /agents');
 
