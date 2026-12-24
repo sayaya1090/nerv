@@ -77,5 +77,21 @@
   "agents.searchPlaceholder": "Search companions, harnesses, models, cases...",
   "agents.spent": "Reported spend",
   "agents.tokenLimit": "Token limit",
-  "agents.tokenUsage": "Tokens used"
+  "agents.tokenUsage": "Tokens used",
+  "agents.workloadKindCase": "Case",
+  "agents.workloadKindRoutine": "Routine",
+  "agents.workloadMetricsSummary": "{0} cases · {1} routines",
+  "agents.workloadMinutes": "{0}m active",
+  "agents.workloadNoRecent": "No recent activity.",
+  "agents.workloadNoUpcoming": "No upcoming tasks.",
+  "agents.workloadRange24h": "Last 24h",
+  "agents.workloadRange7d": "Last 7d",
+  "agents.workloadRangeAria": "Select activity period",
+  "agents.workloadSectionRecent": "Running & recent work",
+  "agents.workloadSectionUpcoming": "Upcoming work",
+  "agents.workloadStatusIdle": "Idle",
+  "agents.workloadStatusRunning": "Running",
+  "agents.workloadStatusScheduled": "Scheduled",
+  "agents.workloadSubtitle": "See each companion's recent activity volume, running/completed work, and scheduled cases or routines at a glance.",
+  "agents.workloadTitle": "Companion workloads"
 }

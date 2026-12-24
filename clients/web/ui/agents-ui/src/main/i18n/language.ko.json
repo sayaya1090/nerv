@@ -77,5 +77,21 @@
   "agents.searchPlaceholder": "컴패니언, 하네스, 모델, 케이스 검색...",
   "agents.spent": "보고된 사용 금액",
   "agents.tokenLimit": "토큰 한도",
-  "agents.tokenUsage": "사용 토큰"
+  "agents.tokenUsage": "사용 토큰",
+  "agents.workloadKindCase": "케이스",
+  "agents.workloadKindRoutine": "루틴",
+  "agents.workloadMetricsSummary": "케이스 {0}건 · 루틴 {1}건",
+  "agents.workloadMinutes": "누적 {0}분",
+  "agents.workloadNoRecent": "최근 수행 이력이 없습니다.",
+  "agents.workloadNoUpcoming": "예정된 작업이 없습니다.",
+  "agents.workloadRange24h": "최근 24시간",
+  "agents.workloadRange7d": "최근 7일",
+  "agents.workloadRangeAria": "집계 기간 선택",
+  "agents.workloadSectionRecent": "수행 중 · 최근 한 일",
+  "agents.workloadSectionUpcoming": "예정된 일",
+  "agents.workloadStatusIdle": "유휴",
+  "agents.workloadStatusRunning": "실행 중",
+  "agents.workloadStatusScheduled": "예약 있음",
+  "agents.workloadSubtitle": "각 컴패니언의 최근 활동량, 수행 중·완료 작업 및 예정된 케이스·루틴을 한눈에 확인합니다.",
+  "agents.workloadTitle": "컴패니언 업무 현황"
 }

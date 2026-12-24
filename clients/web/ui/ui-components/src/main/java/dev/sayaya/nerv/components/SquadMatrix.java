@@ -91,6 +91,9 @@ public final class SquadMatrix {
         for (JSONObject tm : teams) {
             String sid = str(tm, "seat_id");
             String agState = str(tm, "agent_state");
+            int activeRoutines = num(tm, "active_routines");
+            int runningRoutines = num(tm, "running_routines");
+            String nextRoutineAt = str(tm, "next_routine_at");
             HTMLElement th = add(headRow, "th", "");
             th.className = "team-col";
             th.setAttribute("scope", "col");
@@ -100,8 +103,9 @@ public final class SquadMatrix {
             HTMLElement seatCode = add(top, "code", "");
             Icons.inline(seatCode, Icons.USERS);
             seatCode.appendChild(elemental2.dom.DomGlobal.document.createTextNode(" " + sid));
-            HTMLElement badge = add(top, "small", agentStateLabel(agState));
-            badge.setAttribute("data-tone", agentStateTone(agState));
+            boolean routineBusy = runningRoutines > 0 && ("idle".equals(agState) || agState.isEmpty());
+            HTMLElement badge = add(top, "small", routineBusy ? Labels.t("matrix.routineBusy", "루틴 실행") : agentStateLabel(agState));
+            badge.setAttribute("data-tone", routineBusy ? "active" : agentStateTone(agState));
 
             HTMLElement meta = add(th, "div", "");
             meta.className = "team-meta";
@@ -114,6 +118,23 @@ public final class SquadMatrix {
             load.textContent = running > 0
                     ? (Labels.t("matrix.s006", "실행 ") + running + Labels.t("matrix.s007", " / 배정 ") + total + Labels.t("matrix.s008", "건"))
                     : (Labels.t("matrix.s009", "배정 ") + total + Labels.t("matrix.s008", "건"));
+
+            if (activeRoutines > 0 || runningRoutines > 0) {
+                HTMLElement rtBadge = add(th, "button", "");
+                rtBadge.setAttribute("type", "button");
+                rtBadge.className = "team-routine-badge";
+                rtBadge.setAttribute("data-seat-routines", sid);
+                rtBadge.setAttribute("data-tone", runningRoutines > 0 ? "active" : "neutral");
+                Icons.inline(rtBadge, Icons.ARROWS_ROTATE);
+                String rtLabel = runningRoutines > 0
+                        ? Labels.t("matrix.routineRunning", "루틴 {0} 실행 중", String.valueOf(runningRoutines))
+                        : Labels.t("matrix.routineActive", "자율 루틴 {0}건", String.valueOf(activeRoutines));
+                add(rtBadge, "span", rtLabel);
+                if (!nextRoutineAt.isEmpty()) {
+                    rtBadge.setAttribute("title", Labels.t("matrix.routineNextHint", "다음 예정: {0}", nextRoutineAt));
+                }
+                rtBadge.addEventListener("click", evt -> Host.go("/agents"));
+            }
         }
 
         HTMLElement tbody = add(table, "tbody", "");
