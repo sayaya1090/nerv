@@ -865,7 +865,7 @@ func (s *Server) buildSquadMatrixFromLoadedWithFleet(ctx context.Context, z zone
 	var squads []squadMatrixRow
 	for _, item := range loaded {
 		c := item.Case
-		if c == nil || (z == zone.Open && c.Zone != zone.Open) {
+		if c == nil || c.Aborted || s.svc.GetCaseArchive(c.ID, z, c.Zone).Archived || (z == zone.Open && c.Zone != zone.Open) {
 			continue
 		}
 		rawPact := item.RawPact

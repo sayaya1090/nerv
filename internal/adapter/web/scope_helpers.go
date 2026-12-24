@@ -355,8 +355,13 @@ func (s *Server) buildCompanionWorkloads(
 				itemID = run.RunID
 			}
 		} else {
-			if c := caseByID[itemID]; c != nil && strings.TrimSpace(c.Goal) != "" {
-				title = c.Goal
+			if c := caseByID[itemID]; c != nil {
+				if c.Aborted || s.svc.GetCaseArchive(c.ID, z, c.Zone).Archived {
+					continue
+				}
+				if strings.TrimSpace(c.Goal) != "" {
+					title = c.Goal
+				}
 			}
 			if itemID != "" {
 				if runningCasesBySeat[sid] == nil {
@@ -448,7 +453,8 @@ func (s *Server) buildCompanionWorkloads(
 		if !ok {
 			continue
 		}
-		isFinal := c.Aborted || c.State == caseflow.Verified || c.State == caseflow.Closed
+		isArchived := s.svc.GetCaseArchive(c.ID, z, c.Zone).Archived
+		isFinal := isArchived || c.Aborted || c.State == caseflow.Verified || c.State == caseflow.Closed
 		if !isFinal && !runningCasesBySeat[sid][c.ID] {
 			acc.upcomingCases = append(acc.upcomingCases, companionWorkloadItem{
 				Kind:   "case",
