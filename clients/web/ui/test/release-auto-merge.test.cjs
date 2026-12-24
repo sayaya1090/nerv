@@ -9,7 +9,7 @@ const uiRoot = path.resolve(__dirname, '..');
 
 test('CASE-NERV-426: /releases/new exposes #new-rel-auto-merge (default ON) and planRelease toast shows auto_merge_result summary', () => {
   const formJava = fs.readFileSync(path.join(uiRoot, 'releases-ui/src/main/java/dev/sayaya/nerv/releases/ReleasePlanForm.java'), 'utf8');
-  const routingJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/05-core-routing-nav.js'), 'utf8');
+  const routingJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/08-confirm-and-actions.js'), 'utf8');
 
   assert.match(formJava, /new-rel-auto-merge/, 'ReleasePlanForm.java should render #new-rel-auto-merge checkbox');
   assert.match(formJava, /auto_merge_prs/, 'ReleasePlanForm.java should send auto_merge_prs in POST /api/releases body');
@@ -23,7 +23,7 @@ test('CASE-NERV-426: /releases/new exposes #new-rel-auto-merge (default ON) and 
 });
 
 test('CASE-NERV-455: planRelease opens live merge progress dialog and handlePlanRelease wires OnProgress & auto conflict resolution', () => {
-  const routingJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/05-core-routing-nav.js'), 'utf8');
+  const routingJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/08-confirm-and-actions.js'), 'utf8');
   assert.match(routingJs, /function openProgressOnlyConfirm\(/, '05-core-routing-nav.js should define openProgressOnlyConfirm');
   assert.match(routingJs, /openProgressOnlyConfirm\(\s*t\("shell\.progress\.plan_merge_title"/, 'planRelease should open progress dialog for auto-merge');
   assert.match(routingJs, /\{kind:\s*"merge_release_prs",\s*releaseId:\s*relId\}/, 'planRelease should subscribe to merge_release_prs operation.progress events');

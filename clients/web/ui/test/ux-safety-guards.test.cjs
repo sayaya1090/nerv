@@ -10,7 +10,7 @@ const uiRoot = path.resolve(__dirname, '..');
 
 test('CASE-NERV-476: Danger confirm tone, 2-step guard, peer delete confirm, Undo snackbar, dirty form guard, open-zone/PROD cues, and button busy state', () => {
   const indexHtml = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/index.html'), 'utf8');
-  const navJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/05-core-routing-nav.js'), 'utf8');
+  const navJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/05-core-routing-nav.js'), 'utf8') + '\n' + fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/08-confirm-and-actions.js'), 'utf8');
   const wsJs = ['10-workspace-projects.js', '12-releases-and-peers.js', '15-seats-cases-and-decisions.js'].map(f => fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/' + f), 'utf8')).join('\n');
   const baseCss = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/css/00-base-and-shell.css'), 'utf8');
   const relCss = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/css/30-releases.css'), 'utf8');
@@ -234,7 +234,7 @@ test('CASE-NERV-534: .is-busy spinner uses circular track ring with fixed aspect
 });
 
 test('CASE-306: postManagerAction and apiRequest re-baseline dirty form state after post-mutation refresh', () => {
-  const navJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/05-core-routing-nav.js'), 'utf8');
+  const navJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/05-core-routing-nav.js'), 'utf8') + '\n' + fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/08-confirm-and-actions.js'), 'utf8');
   const wsJs = ['10-workspace-projects.js', '12-releases-and-peers.js', '15-seats-cases-and-decisions.js'].map(f => fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/' + f), 'utf8')).join('\n');
   assert.match(
     navJs,

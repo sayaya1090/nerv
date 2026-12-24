@@ -11,7 +11,7 @@ function read(rel) {
 
 test('CASE-NERV-652: global approval queue drawer markup, controller, and styles are wired without breaking /inbox', () => {
   const indexHtml = read('shell-ui/src/main/webapp/index.html');
-  const navJs = read('shell-ui/src/main/webapp/js/05-core-routing-nav.js');
+  const navJs = read('shell-ui/src/main/webapp/js/05-core-routing-nav.js') + '\n' + read('shell-ui/src/main/webapp/js/07-inbox-drawer.js');
   const consoleJs = read('shell-ui/src/main/webapp/console.js');
   const cssPart = read('shell-ui/src/main/webapp/css/15-chips-markdown-overlays.css');
   const consoleCss = read('shell-ui/src/main/webapp/console.css');

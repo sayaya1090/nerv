@@ -157,7 +157,7 @@ test('CASE-NERV-597: seats-ui, agents-ui, hub-ui, settings-ui, and cost-ui use s
 
 test('CASE-NERV-599: shell-ui JS unifies route$, refresh/dock-live streams, confirm interval, and palette search with RxJS', () => {
   const coreApiJs = readText('shell-ui/src/main/webapp/js/00-core-api-cache.js');
-  const navJs = readText('shell-ui/src/main/webapp/js/05-core-routing-nav.js');
+  const navJs = readText('shell-ui/src/main/webapp/js/05-core-routing-nav.js') + '\n' + readText('shell-ui/src/main/webapp/js/08-confirm-and-actions.js');
   const kbJs = readText('shell-ui/src/main/webapp/js/45-keyboard-and-palette.js');
   const consoleJs = readText('shell-ui/src/main/webapp/console.js');
   const liveSrc = readText('ui-components/src/main/java/dev/sayaya/nerv/components/Live.java');
@@ -214,7 +214,7 @@ test('CASE-NERV-614: async Host lookups use RxHost+switchMap, resize/layout debo
   assert.match(shellSrc, /wideRequests\$\s*\.switchMap\(wide -> Observable\.timer\(250\)/);
   assert.ok(!shellSrc.includes('widePending'), 'Shell.java must not keep manual widePending timeout');
 
-  const navJs = readText('shell-ui/src/main/webapp/js/05-core-routing-nav.js');
+  const navJs = readText('shell-ui/src/main/webapp/js/05-core-routing-nav.js') + '\n' + readText('shell-ui/src/main/webapp/js/08-confirm-and-actions.js');
   const dockJs = readText('shell-ui/src/main/webapp/js/30-agent-dock-core.js');
   const consoleJs = readText('shell-ui/src/main/webapp/console.js');
   assert.match(navJs, /rx\.timer\(delay\)\.pipe\(rx\.takeUntil\(wsAbort\$\)\)/);
