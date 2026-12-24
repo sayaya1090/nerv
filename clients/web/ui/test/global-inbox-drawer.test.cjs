@@ -34,6 +34,11 @@ test('CASE-NERV-652 / CASE-NERV-675: global approval queue drawer unifies InboxS
   assert.match(surfaceJava, /enum InboxSurface\s*\{[\s\S]*PAGE[\s\S]*DRAWER/, 'InboxSurface must define PAGE and DRAWER strategies');
   assert.match(inboxJava, /Host\.register\("inbox_drawer",\s*this::renderDrawer\)/, 'Inbox must register inbox_drawer surface renderer');
   assert.match(inboxJava, /renderSurface\(.*InboxSurface\.DRAWER/, 'Inbox must share renderSurface with InboxSurface.DRAWER');
+  assert.match(
+    inboxJava,
+    /panel\("decision\/"\s*\+\s*cardKey,\s*\(\)\s*->\s*decisionCard\.renderDecision\([^)]*surface,\s*root\(\)\)/,
+    'Inbox page panel() lambda must mount into active panel root() so resolved cards are cleanly removed on refresh'
+  );
   assert.match(cardJava, /InboxSurface surface,\s*HTMLElement mountParent/, 'InboxDecisionCard must accept InboxSurface and mountParent');
 
   assert.match(cssPart, /\.inbox-drawer\s*\{/, '15-chips-markdown-overlays.css must style .inbox-drawer');

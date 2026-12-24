@@ -141,7 +141,7 @@ public class Inbox implements EntryPoint {
                 String key = name.equals("case_links") || name.equals("case_sessions") || name.equals("case_seats") ? caseId : id;
                 if (map != null && map.get(key) != null) inputs.put(name, map.get(key));
             }
-            panel("decision/" + cardKey, () -> decisionCard.renderDecision(payload, row, id, caseId, cardKey, surface, container), row, inputs);
+            panel("decision/" + cardKey, () -> decisionCard.renderDecision(payload, row, id, caseId, cardKey, surface, root()), row, inputs);
         }
         if (surface.isDrawer()) {
             if (activeKeys.isEmpty()) {
