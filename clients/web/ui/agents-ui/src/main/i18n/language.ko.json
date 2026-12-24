@@ -107,5 +107,6 @@
   "agents.workloadStatusRunning": "실행 중",
   "agents.workloadStatusScheduled": "예약 있음",
   "agents.workloadSubtitle": "각 컴패니언의 최근 활동량, 수행 중·완료 작업 및 예정된 케이스·루틴을 한눈에 확인합니다.",
-  "agents.workloadTitle": "컴패니언 업무 현황"
+  "agents.workloadTitle": "컴패니언 업무 현황",
+  "agents.openCompanionDetail": "컴패니언 설정 및 기억 보기"
 }

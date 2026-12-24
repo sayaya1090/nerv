@@ -180,5 +180,6 @@
   "seats.seatId": "Agent name (ID)",
   "seats.sendFailed": "Failed to send",
   "seats.sendingStatus": "Sending...",
-  "seats.workspaceRepoOnlyHint": "In a workspace, companions can only be bound to workspace repositories."
+  "seats.workspaceRepoOnlyHint": "In a workspace, companions can only be bound to workspace repositories.",
+  "seats.openRuntimeActivity": "View runtime & activity"
 }

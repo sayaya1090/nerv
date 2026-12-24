@@ -3294,7 +3294,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const titleRow = add(titleBox, "div", "", "wp-title-row");
     add(titleRow, "h2", t("releases.workProjects", "프로젝트"));
     add(titleRow, "span", t("projects.count", "{count}개", {count: projects.length}), "badge neutral");
-    add(titleBox, "p", t("projects.subtitle", "프로젝트별 저장소, 외부 자원, 배포 대상 및 연결된 케이스를 한눈에 보고 관리합니다."), "proj-manager-desc");
+    add(titleBox, "p", t("projects.subtitle", "프로젝트별 저장소, 외부 자원, 배포 스테이지 및 연결된 케이스를 한눈에 보고 관리합니다."), "proj-manager-desc");
 
     const headActions = add(head, "div", "", "wp-head-actions");
     const formSlot = add(section, "div", "", "wp-form-slot");
@@ -3665,7 +3665,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           add(badges, "span", `${t("projects.repositories", "저장소")} ${p.repositories.length}`, "badge neutral");
         }
         if ((p.deployment_targets || []).length) {
-          add(badges, "span", `${t("releases.tab.projects", "배포 대상")} ${p.deployment_targets.length}`, "badge neutral");
+          add(badges, "span", `${t("releases.tab.projects", "배포 스테이지")} ${p.deployment_targets.length}`, "badge neutral");
         }
         if (cases.length) {
           add(badges, "span", `${t("menu.cases", "케이스")} ${cases.length}`, "badge");
@@ -3686,17 +3686,24 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           if (!items.length) {
             add(list, "span", t("projects.noneLinked", "미지정"), "wp-meta-empty");
           } else {
-            for (const item of items) renderItem(list, item);
+            items.forEach((item, idx) => renderItem(list, item, idx, items));
           }
         };
 
         addMetaRow(t("projects.repositories", "저장소"), p.repositories || [], (list, repo) => {
           add(list, "code", repo, "wp-tag is-mono");
         });
-        addMetaRow(t("releases.tab.projects", "배포 대상"), p.deployment_targets || [], (list, tid) => {
+        addMetaRow(t("releases.tab.projects", "배포 스테이지"), p.deployment_targets || [], (list, tid, idx, arr) => {
           const tgt = targetById.get(tid);
           const text = tgt ? formatNamedId(tgt.name || tid, tgt.repo_id) : tid;
-          add(list, "span", text, "wp-tag");
+          const chip = add(list, "button", text, "wp-tag is-stage-link");
+          chip.type = "button";
+          chip.dataset.deployStageId = tid;
+          chip.onclick = () => go("/releases/stages");
+          if (idx < arr.length - 1) {
+            const arrow = add(list, "span", "→", "wp-stage-arrow");
+            arrow.setAttribute("aria-hidden", "true");
+          }
         });
         if ((p.resources || []).length) {
           addMetaRow(t("projects.resources", "외부 자원"), p.resources, (list, res) => {

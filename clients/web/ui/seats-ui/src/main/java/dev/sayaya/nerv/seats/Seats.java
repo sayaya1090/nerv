@@ -264,7 +264,18 @@ public class Seats implements EntryPoint {
         }
         HTMLElement headEl = (HTMLElement) c.querySelector("header");
         if (headEl != null) {
-            appendAgentStatusBadge(headEl, payload, seatId, "");
+            HTMLElement rtBadge = appendAgentStatusBadge(headEl, payload, seatId, "");
+            if (rtBadge != null) {
+                rtBadge.classList.add("seat-live-activity-link");
+                rtBadge.setAttribute("role", "link");
+                rtBadge.setAttribute("tabindex", "0");
+                rtBadge.setAttribute("data-seat-activity-link", seatId);
+                rtBadge.title = Labels.t("seats.openRuntimeActivity", "런타임 및 활동 보기");
+                rtBadge.addEventListener("click", evt -> {
+                    evt.stopPropagation();
+                    Host.go("/agents");
+                });
+            }
             if (canManage) {
                 HTMLElement delSeatBtn = add(headEl, "md-icon-button", "");
                 delSeatBtn.className = "delete-seat-btn";

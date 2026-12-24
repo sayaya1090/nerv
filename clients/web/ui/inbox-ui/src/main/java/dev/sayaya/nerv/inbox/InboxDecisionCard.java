@@ -71,6 +71,45 @@ final class InboxDecisionCard {
             subH.className = "inbox-decision-sub";
             renderMarkdown(subH, decisionHeadline);
         }
+        String lineageSeat = !caseId.isEmpty() && assigneesMap != null ? str(assigneesMap, caseId).trim() : "";
+        if (lineageSeat.isEmpty()) lineageSeat = str(row, "seat_id").trim();
+        if (lineageSeat.isEmpty()) {
+            JSONObject proposal = obj(row, "case_proposal");
+            if (proposal != null) lineageSeat = str(proposal, "suggested_seat").trim();
+        }
+        String lineageRelId = "";
+        String lineageRelRoute = "";
+        if (!refId.isEmpty() && ("deploy_approve".equals(kind) || "milestone_waive".equals(kind) || "release_failure_triage".equals(kind))) {
+            int colonIdx = refId.indexOf(':');
+            lineageRelId = colonIdx > 0 ? refId.substring(0, colonIdx) : refId;
+            lineageRelRoute = (colonIdx > 0 && colonIdx + 1 < refId.length())
+                    ? ("/releases/" + URL.encodePathSegment(lineageRelId) + "?milestone=" + URL.encodeQueryString(refId.substring(colonIdx + 1)))
+                    : ("/releases/" + URL.encodePathSegment(lineageRelId));
+        } else {
+            String rowRel = str(row, "release_id").trim();
+            if (rowRel.isEmpty()) rowRel = str(row, "target_release_id").trim();
+            if (!rowRel.isEmpty()) {
+                lineageRelId = rowRel;
+                lineageRelRoute = "/releases/" + URL.encodePathSegment(rowRel);
+            }
+        }
+        if (!caseId.isEmpty() || !lineageSeat.isEmpty() || !lineageRelId.isEmpty()) {
+            HTMLElement lineage = dev.sayaya.nerv.components.LineageBar.create(c, Labels.t("inbox.lineageAria", "결정 대상 관계 경로"));
+            if (!caseId.isEmpty()) {
+                dev.sayaya.nerv.components.LineageBar.addNode(lineage, Icons.FOLDER_OPEN, caseId, "active", false,
+                        () -> Host.go("/cases/" + URL.encodePathSegment(caseId)));
+            }
+            if (!lineageSeat.isEmpty()) {
+                final String seatDest = "/companions/" + URL.encodePathSegment(lineageSeat);
+                dev.sayaya.nerv.components.LineageBar.addNode(lineage, Icons.USERS, lineageSeat, "neutral", false,
+                        () -> Host.go(seatDest));
+            }
+            if (!lineageRelId.isEmpty()) {
+                final String relDest = lineageRelRoute;
+                dev.sayaya.nerv.components.LineageBar.addNode(lineage, Icons.ROCKET_SOLID, lineageRelId, "done", false,
+                        () -> Host.go(relDest));
+            }
+        }
         if (!caseId.isEmpty()) {
             Element hdrCode = c.querySelector("header > code");
             if (hdrCode != null) {
