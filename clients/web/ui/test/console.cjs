@@ -920,7 +920,7 @@ async function run() {
     assert.equal(await english.evaluate(()=>document.documentElement.lang),'en');
     await english.locator('#railNav .dest[href="/inbox"]').waitFor();
     assert.equal(await english.locator('#railNav .dest[href="/inbox"]').evaluate(el=>el.label),'Inbox');
-    assert.equal((await english.locator('#refresh').innerText()).trim(),'Refresh');
+    assert.equal((await english.locator('#refresh').getAttribute('aria-label')), 'Refresh');
     await english.getByText('Case progress pipeline by stage',{exact:true}).waitFor();
     assert(!/[가-힣]/.test(await english.locator('#railNav').evaluate(el=>[...el.querySelectorAll('.dest')].map(d=>d.label+' '+d.textContent).join(' '))),'English nav must not contain Korean');
     await english.locator('#open-settings').click();
