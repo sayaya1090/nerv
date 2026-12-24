@@ -1158,7 +1158,7 @@
             : [])
       );
       return {
-        ...c, can_archive: Boolean(canArchiveCase(c, active_runs)), pact_id, pact_ratified, can_ratify_pact, ratify_decision_id,
+        ...c, archived: Boolean(c.archived), can_archive: Boolean(canArchiveCase(c, active_runs)), pact_id, pact_ratified, can_ratify_pact, ratify_decision_id,
         decisions, dag_nodes, doc_refs, published_docs, steering_notes, active_runs, recent_outputs, steps,
         can_export_retro, can_publish_wiki,
         external_links: linksForCase(c.case_id, z)
@@ -4229,6 +4229,7 @@
         }
         return json(200, {
           zone: z,
+          active_runs: activeRunsFor(z),
           local_node: "node-seoul-hq", remote_nodes: remoteNodesFor(z),
           configured_peers: role === "manager" ? (state.configuredPeers || []) : [],
           deployment_tier: state.settings.deployment_tier,
