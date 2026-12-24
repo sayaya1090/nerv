@@ -42,6 +42,12 @@ details.form-panel[open] {
   color: var(--md-sys-color-on-surface-variant);
   font-variant-numeric: tabular-nums;
 }
+p.panel-sub {
+  margin: 0 0 var(--nerv-gap-md, 14px);
+}
+.panel-head p.panel-sub {
+  margin-bottom: 0;
+}
 .flow-scroll {
   overflow-x: auto;
   max-width: 100%;

@@ -54,41 +54,60 @@ final class SettingsNodeConfigPanel {
             wsEdit.parentElement.classList.add("form-span-full");
             if (isScoped) wsEdit.parentElement.setAttribute("hidden", "");
         }
-        HTMLElement wsId = workspaceField(wsForm, "workspace-id", "input", Labels.t("settings.wsIdLabel", "ID (선택 - 비워두면 자동 생성)"));
+
+        // Group 1: Cluster-shared metadata (name, description)
+        HTMLElement sharedGroup = add(wsForm, "section", "");
+        sharedGroup.className = "ws-scope-group is-shared form-span-full";
+        HTMLElement sharedHead = add(sharedGroup, "div", "");
+        sharedHead.className = "ws-scope-group-head";
+        add(sharedHead, "strong", Labels.t("settings.wsGroupSharedTitle", "클러스터 공유 정보"));
+        appendScopeBadge(sharedHead, true);
+        add(sharedGroup, "p", Labels.t("settings.wsGroupSharedDesc", "페어링된 피어 노드와 동기화되는 메타데이터입니다."))
+                .className = "ws-scope-group-desc";
+        HTMLElement sharedGrid = add(sharedGroup, "div", "");
+        sharedGrid.className = "ws-scope-group-grid";
+
+        HTMLElement wsId = workspaceField(sharedGrid, "workspace-id", "input", Labels.t("settings.wsIdLabel", "ID (선택 - 비워두면 자동 생성)"));
         wsId.setAttribute("placeholder", Labels.t("settings.wsIdPlaceholder", "예: payments (비워두면 자동 생성)"));
         if (isScoped) {
             setFieldValue(wsId, scopedWorkspaceId.trim());
             wsId.setAttribute("readonly", "");
         }
-        HTMLElement wsName = workspaceField(wsForm, "workspace-name", "input", Labels.t("auth.workspaceName", "이름"));
+        HTMLElement wsName = workspaceField(sharedGrid, "workspace-name", "input", Labels.t("auth.workspaceName", "이름"));
         wsName.setAttribute("placeholder", Labels.t("settings.wsNamePlaceholder", "예: 결제 서비스 팀"));
         wsName.setAttribute("required", "");
         wsName.setAttribute("data-cluster-shared", "true");
-        if (wsName.parentElement != null) {
-            appendScopeBadge(wsName.parentElement, true);
-        }
-        HTMLElement wsDesc = workspaceField(wsForm, "workspace-description", "textarea", Labels.t("auth.workspaceDescription", "워크스페이스 설명"));
+        HTMLElement wsDesc = workspaceField(sharedGrid, "workspace-description", "textarea", Labels.t("auth.workspaceDescription", "워크스페이스 설명"));
         wsDesc.setAttribute("rows", "3");
         wsDesc.setAttribute("placeholder", Labels.t("settings.wsDescPlaceholder", "예: 결제 서비스 팀이 사용하는 저장소와 에이전트 운영 범위"));
         wsDesc.setAttribute("data-cluster-shared", "true");
         if (wsDesc.parentElement != null) {
             wsDesc.parentElement.classList.add("form-span-full");
-            appendScopeBadge(wsDesc.parentElement, true);
         }
-        HTMLElement wsRepos = add(wsForm, "fieldset", "");
+
+        // Group 2: Node-local resource bindings (repositories, seats, connectors)
+        HTMLElement localGroup = add(wsForm, "section", "");
+        localGroup.className = "ws-scope-group is-local form-span-full";
+        HTMLElement localHead = add(localGroup, "div", "");
+        localHead.className = "ws-scope-group-head";
+        add(localHead, "strong", Labels.t("settings.wsGroupLocalTitle", "이 노드 전용 자원 연결"));
+        appendScopeBadge(localHead, false);
+        add(localGroup, "p", Labels.t("settings.wsGroupLocalDesc", "이 노드 로컬에만 저장되며 다른 피어 노드로 동기화되지 않습니다."))
+                .className = "ws-scope-group-desc";
+        HTMLElement localGrid = add(localGroup, "div", "");
+        localGrid.className = "ws-scope-group-grid";
+
+        HTMLElement wsRepos = add(localGrid, "fieldset", "");
         wsRepos.id = "workspace-repos";
-        HTMLElement wsReposLegend = add(wsRepos, "legend", Labels.t("auth.repositories", "포함 저장소"));
-        appendScopeBadge(wsReposLegend, false);
+        add(wsRepos, "legend", Labels.t("auth.repositories", "포함 저장소"));
         add(wsRepos, "div", "");
-        HTMLElement wsSeats = add(wsForm, "fieldset", "");
+        HTMLElement wsSeats = add(localGrid, "fieldset", "");
         wsSeats.id = "workspace-seats";
-        HTMLElement wsSeatsLegend = add(wsSeats, "legend", Labels.t("menu.seats", "컴패니언"));
-        appendScopeBadge(wsSeatsLegend, false);
+        add(wsSeats, "legend", Labels.t("menu.seats", "컴패니언"));
         add(wsSeats, "div", "");
-        HTMLElement wsConns = add(wsForm, "fieldset", "");
+        HTMLElement wsConns = add(localGrid, "fieldset", "");
         wsConns.id = "workspace-connectors";
-        HTMLElement wsConnsLegend = add(wsConns, "legend", Labels.t("auth.connectors", "연결 커넥터 (이슈 동기화 스코핑)"));
-        appendScopeBadge(wsConnsLegend, false);
+        add(wsConns, "legend", Labels.t("auth.connectors", "연결 커넥터 (이슈 동기화 스코핑)"));
         add(wsConns, "div", "");
         HTMLElement wsErr = add(wsForm, "p", "");
         wsErr.id = "workspace-error";
