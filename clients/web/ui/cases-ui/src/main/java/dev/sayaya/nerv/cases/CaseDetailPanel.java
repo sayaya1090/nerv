@@ -90,6 +90,8 @@ final class CaseDetailPanel {
                 relLinkBtn.className = "ms-stage-chip is-link";
                 relLinkBtn.addEventListener("click", evt -> Host.go("/releases"));
             }
+            HTMLElement lineageSlot = add(c, "div", "");
+            lineageSlot.className = "case-lineage-slot";
             HTMLElement stage = add(c, "div", "");
             stage.className = "case-stage-summary";
             HTMLElement ctaBar = add(c, "div", "");
@@ -135,6 +137,12 @@ final class CaseDetailPanel {
         if (!str(row, "goal").equals(title.textContent)) title.textContent = str(row, "goal");
         elemental2.dom.Element badge = detailCard.querySelector("header small");
         if (badge != null && !stateLabel(state).equals(badge.textContent)) badge.textContent = stateLabel(state);
+        HTMLElement lineageSlot = (HTMLElement) detailCard.querySelector(".case-lineage-slot");
+        if (lineageSlot != null) {
+            panelAt(lineageSlot, "case-lineage-bar", () -> renderCaseLineageBar(root(), payload, row, id),
+                    id, state, str(row, "target_release_id"), row.get("pull_request"), row.get("pull_requests"),
+                    row.get("verification_target"), row.get("external_links"), row.get("forecast"), payload.get("active_releases"));
+        }
         HTMLElement summary = (HTMLElement) detailCard.querySelector(".case-stage-summary");
         panelAt(summary, "summary-links", () -> externalLinks(root(), values(row, "external_links")), row.get("external_links"));
         HTMLElement track = panelAt(summary, "summary-steps", () -> {
@@ -170,7 +178,7 @@ final class CaseDetailPanel {
                 } else if ("cell_running".equals(state) || "downhill".equals(state)) {
                     add(labelWrap, "strong", Labels.t("cases.cta.runningTitle", "컴패니언이 현재 이 케이스를 수행 중입니다."));
                     actionWithIcon(actionsWrap, Labels.t("cases.cta.viewRuns", "실시간 실행 보기"),
-                            () -> selectTab(id, "runs", false, true), true, Icons.BOLT, false);
+                            () -> selectTab(id, "runs", true, true), true, Icons.BOLT, false);
                 } else if ("verified".equals(state)) {
                     add(labelWrap, "strong", Labels.t("cases.cta.verifiedTitle", "검증이 완료되어 릴리즈에 포함할 수 있습니다."));
                     actionWithIcon(actionsWrap, Labels.t("cases.cta.openReleases", "릴리즈로 이동"),
@@ -182,7 +190,7 @@ final class CaseDetailPanel {
                 } else {
                     add(labelWrap, "strong", Labels.t("cases.cta.readyTitle", "다음 단계: 수행 탭에서 컴패니언 작업을 시작하거나 이어서 진행하세요."));
                     actionWithIcon(actionsWrap, Labels.t("cases.cta.startRun", "수행 탭 열기"),
-                            () -> selectTab(id, "runs", false, true), true, Icons.BOLT, false);
+                            () -> selectTab(id, "runs", true, true), true, Icons.BOLT, false);
                 }
             }, id, state, openDecisionIds.size(), isArchived);
         }
@@ -332,6 +340,103 @@ final class CaseDetailPanel {
             if (value.isObject() != null) result.set(result.size(), fields(value.isObject(), "seat_id", "session_id", "delegate", "task_id"));
         }
         return result;
+    }
+
+    private void renderCaseLineageBar(HTMLElement holder, JSONObject payload, JSONObject row, String caseId) {
+        HTMLElement bar = dev.sayaya.nerv.components.LineageBar.create(holder, Labels.t("cases.lineageAria", "케이스 관계 경로"));
+        // 1. Linked issues (first external issue or internal issue ID)
+        int issueLinksAdded = 0;
+        for (JSONValue lv : values(row, "external_links")) {
+            JSONObject lo = lv.isObject();
+            if (lo == null) continue;
+            String kind = str(lo, "kind").toLowerCase();
+            String url = str(lo, "url").trim();
+            String label = str(lo, "label").trim();
+            if (kind.contains("issue") || label.contains("#")) {
+                String text = label.isEmpty() ? Labels.t("cases.lineageIssue", "이슈") : label;
+                dev.sayaya.nerv.components.LineageBar.addExternalNode(bar, Icons.FILE_LINES, text, url);
+                issueLinksAdded++;
+                if (issueLinksAdded >= 2) break;
+            }
+        }
+        if (issueLinksAdded == 0) {
+            for (JSONValue iv : values(payload, "issues")) {
+                JSONObject io = iv.isObject();
+                if (io == null) continue;
+                if (caseId.equals(str(io, "case_id"))) {
+                    String issId = str(io, "issue_id");
+                    if (!issId.isEmpty()) {
+                        dev.sayaya.nerv.components.LineageBar.addNode(bar, Icons.FILE_LINES, issId, "neutral", false,
+                                () -> selectTab(caseId, "resources", true, true));
+                        break;
+                    }
+                }
+            }
+        }
+
+        // 2. Current Case node
+        dev.sayaya.nerv.components.LineageBar.addNode(bar, Icons.FOLDER_OPEN, caseId, "active", true, null);
+
+        // 3. Linked PRs
+        JSONObject singlePr = obj(row, "pull_request");
+        List<JSONValue> prs = values(row, "pull_requests");
+        int prCount = 0;
+        for (JSONValue pv : prs) {
+            JSONObject po = pv.isObject();
+            if (po == null) continue;
+            int numVal = (int) num(po, "number");
+            String prUrl = str(po, "url").trim();
+            String prLbl = numVal > 0 ? ("PR #" + numVal) : Labels.t("cases.lineagePr", "PR");
+            dev.sayaya.nerv.components.LineageBar.addExternalNode(bar, Icons.CODE_BRANCH, prLbl, prUrl);
+            prCount++;
+            if (prCount >= 2) break;
+        }
+        if (prCount == 0 && singlePr != null) {
+            int numVal = (int) num(singlePr, "number");
+            String prUrl = str(singlePr, "url").trim();
+            if (numVal > 0 || !prUrl.isEmpty()) {
+                String prLbl = numVal > 0 ? ("PR #" + numVal) : Labels.t("cases.lineagePr", "PR");
+                dev.sayaya.nerv.components.LineageBar.addExternalNode(bar, Icons.CODE_BRANCH, prLbl, prUrl);
+            }
+        }
+
+        // 4. Target Release or Verification Target Release
+        String targetRelId = str(row, "target_release_id").trim();
+        JSONObject verifyTarget = obj(row, "verification_target");
+        String verifyRelId = verifyTarget == null ? "" : str(verifyTarget, "release_id").trim();
+        String verifyMsId = verifyTarget == null ? "" : str(verifyTarget, "milestone_id").trim();
+        String relIdToShow = !targetRelId.isEmpty() ? targetRelId : verifyRelId;
+        if (!relIdToShow.isEmpty()) {
+            String relLabel = relIdToShow;
+            for (JSONValue rv : values(payload, "active_releases")) {
+                JSONObject ro = rv.isObject();
+                if (ro != null && relIdToShow.equals(str(ro, "release_id"))) {
+                    String ver = str(ro, "version").trim();
+                    String br = str(ro, "release_branch").trim();
+                    if (!ver.isEmpty()) {
+                        relLabel = br.isEmpty() ? ver : (ver + " (" + br + ")");
+                    }
+                    break;
+                }
+            }
+            final String destRoute = !verifyRelId.isEmpty() && !verifyMsId.isEmpty()
+                    ? ("/releases/" + URL.encodePathSegment(verifyRelId) + "?milestone=" + URL.encodeQueryString(verifyMsId))
+                    : ("/releases/" + URL.encodePathSegment(relIdToShow));
+            dev.sayaya.nerv.components.LineageBar.addNode(bar, Icons.ROCKET_SOLID, relLabel, "done", false,
+                    () -> Host.go(destRoute));
+        }
+
+        // 5. Inline calibrated ETA chip for active/queued cases
+        String curState = str(row, "state");
+        boolean isFinal = "verified".equals(curState) || "closed".equals(curState);
+        String etaLabel = Cases.formatInlineCaseEta(row, isFinal);
+        if (!etaLabel.isEmpty()) {
+            HTMLElement etaNode = dev.sayaya.nerv.components.LineageBar.addNode(bar, Icons.CLOCK, etaLabel, "neutral", false, null);
+            if (etaNode != null) {
+                etaNode.classList.add("case-eta-chip");
+                etaNode.setAttribute("data-case-eta", etaLabel);
+            }
+        }
     }
 
     void selectTab(String id, String selected, boolean syncTabBar) {

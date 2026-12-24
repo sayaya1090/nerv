@@ -375,5 +375,10 @@
   "cases.verifyTargetOpenRelease": "Open Releases",
   "cases.verifyTargetReadOnly": "Read-only auto verification case (excluded from release included_cases)",
   "cases.workspace": "Workspace",
-  "cases.workspaceUnassignedHint": "This case has no workspace assigned. Assign it to a workspace to include it in that workspace's case list and releases."
+  "cases.workspaceUnassignedHint": "This case has no workspace assigned. Assign it to a workspace to include it in that workspace's case list and releases.",
+  "cases.lineageAria": "Case lineage",
+  "cases.lineageIssue": "Issue",
+  "cases.lineagePr": "PR",
+  "cases.vs.barAria": "Active release delivery workbench",
+  "cases.vs.barLabel": "Release Workbench"
 }

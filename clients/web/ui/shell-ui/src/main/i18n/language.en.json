@@ -916,5 +916,15 @@
   "shell.zone.open": "Open zone",
   "shell.zone.secure": "Secure zone",
   "theme.switch_to_dark": "Switch to dark theme",
-  "theme.switch_to_light": "Switch to light theme"
+  "theme.switch_to_light": "Switch to light theme",
+  "shell.railGroup.workflow": "Workflow",
+  "shell.railGroup.organization": "Team & Activity",
+  "shell.railGroup.scope": "Scope & Infra",
+  "shell.inboxDrawer.toggle": "Open global approval queue",
+  "shell.inboxDrawer.short": "Approvals",
+  "shell.inboxDrawer.title": "Global Approval Queue",
+  "shell.inboxDrawer.openFull": "Full Batch Triage (/inbox)",
+  "shell.inboxDrawer.close": "Close approval queue",
+  "shell.inboxDrawer.empty": "No pending approvals right now.",
+  "shell.inboxDrawer.openInInbox": "Detail / Batch"
 }

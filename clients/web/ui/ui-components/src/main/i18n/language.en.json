@@ -176,5 +176,13 @@
   "agent.state.idle_tip": "Agent process resident (idle)",
   "agent.state.stopped_tip": "Resident process stopped (auto-starts on demand)",
   "md.toolCalls": "Tool calls ",
-  "md.toolCallsUnit": ""
+  "md.toolCallsUnit": "",
+  "lineage.ariaLabel": "Domain lineage",
+  "topology.ariaLabel": "Cluster node topology",
+  "topology.localNode": "Local node",
+  "topology.publishedSeats": "Published companions",
+  "topology.online": "Online",
+  "topology.offline": "Offline",
+  "topology.remoteSeats": "Companions",
+  "topology.pendingHandoffs": "Remote handoffs"
 }

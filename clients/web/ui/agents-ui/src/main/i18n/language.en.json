@@ -107,5 +107,6 @@
   "agents.workloadStatusRunning": "Running",
   "agents.workloadStatusScheduled": "Scheduled",
   "agents.workloadSubtitle": "See each companion's recent activity volume, running/completed work, and scheduled cases or routines at a glance.",
-  "agents.workloadTitle": "Companion workloads"
+  "agents.workloadTitle": "Companion workloads",
+  "agents.openCompanionDetail": "View companion settings & memory"
 }

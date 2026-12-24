@@ -1294,6 +1294,8 @@
     drawCompanionSubtabs(currentId);
     syncScopeContextBadge();
     const layout = JSON.stringify([lang, zone, railActiveId, currentId, workspaceID, nodeAdmin, railMenus.map(m => [m.id, m.path, m.title])]);
+    const inboxMenu = menus.find(m => m.id === "inbox");
+    syncInboxDrawerToggle(inboxMenu ? Number(inboxMenu.badge || 0) : 0, Boolean(inboxMenu) && zone === "secure");
     if (layout === menuLayout) {
       const reduced = Boolean(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
       railMenus.forEach((menu, idx) => {
@@ -1335,14 +1337,35 @@
       railNav.activeIndex = activeIdx;
       if (railBar) railBar.activeIndex = activeIdx;
     };
+    const railGroupForMenu = id => {
+      if (id === "inbox" || id === "cases" || id === "releases" || id === "hub") return "workflow";
+      if (id === "seats" || id === "agents" || id === "cost") return "organization";
+      return "scope";
+    };
+    const railGroupLabel = group => {
+      if (group === "workflow") return t("shell.railGroup.workflow", "운영 흐름");
+      if (group === "organization") return t("shell.railGroup.organization", "조직 · 활동");
+      return t("shell.railGroup.scope", "범위 · 인프라");
+    };
+    let prevRailGroup = "";
     railMenus.forEach((menu, idx) => {
       const isCurrent = menu.id === railActiveId;
       if (isCurrent) activeIdx = idx;
+      const group = railGroupForMenu(menu.id);
       const fullTitle = t("menu." + menu.id, menu.title);
       const shortTitle = t("menu." + menu.id + ".short", fullTitle);
       const subTitle = t("menu." + menu.id + ".sub", fullTitle);
       const a = document.createElement("md-navigation-rail-item");
       a.className = "dest";
+      a.dataset.railGroup = group;
+      if (prevRailGroup && prevRailGroup !== group) {
+        a.classList.add("rail-group-start");
+        a.dataset.railGroupLabel = railGroupLabel(group);
+      } else if (idx === 0) {
+        a.classList.add("rail-group-first");
+        a.dataset.railGroupLabel = railGroupLabel(group);
+      }
+      prevRailGroup = group;
       a.href = BASE + menu.path; a.setAttribute("href", a.href);
       a.label = shortTitle; a.setAttribute("label", shortTitle);
       a.fullWidthIndicator = true;
@@ -2515,6 +2538,182 @@
     }
   }
 
+  // Global context-preserving Approval Queue Drawer (#inbox-drawer)
+  let inboxDrawerOpen = false;
+  let inboxDrawerBound = false;
+
+  function syncInboxDrawerToggle(pendingCount, allowed) {
+    const btn = $("inbox-drawer-toggle");
+    const badge = $("inbox-drawer-badge");
+    const countEl = $("inbox-drawer-count");
+    if (!btn) return;
+    bindInboxDrawerControls();
+    btn.hidden = !allowed;
+    const cap = pendingCount > 99 ? "99+" : String(pendingCount || 0);
+    if (badge) {
+      badge.textContent = cap;
+      badge.classList.toggle("has-pending", pendingCount > 0);
+    }
+    btn.classList.toggle("has-pending", pendingCount > 0);
+    if (countEl) countEl.textContent = cap;
+    if (inboxDrawerOpen && allowed) {
+      refreshInboxDrawer();
+    } else if (!allowed && inboxDrawerOpen) {
+      closeInboxDrawer();
+    }
+  }
+
+  function bindInboxDrawerControls() {
+    if (inboxDrawerBound) return;
+    const toggleBtn = $("inbox-drawer-toggle");
+    const closeBtn = $("inbox-drawer-close");
+    const openFullBtn = $("inbox-drawer-open-full");
+    if (!toggleBtn) return;
+    inboxDrawerBound = true;
+    toggleBtn.addEventListener("click", () => toggleInboxDrawer());
+    if (closeBtn) closeBtn.addEventListener("click", () => closeInboxDrawer());
+    if (openFullBtn) {
+      openFullBtn.addEventListener("click", () => {
+        closeInboxDrawer();
+        go("/inbox");
+      });
+    }
+    document.addEventListener("keydown", e => {
+      if (e.key === "Escape" && inboxDrawerOpen) {
+        closeInboxDrawer();
+      }
+    });
+    window.__nervInboxDrawer = {
+      open: openInboxDrawer,
+      close: closeInboxDrawer,
+      toggle: toggleInboxDrawer,
+      refresh: refreshInboxDrawer,
+      isOpen: () => inboxDrawerOpen
+    };
+  }
+
+  function openInboxDrawer() {
+    const drawer = $("inbox-drawer");
+    const toggleBtn = $("inbox-drawer-toggle");
+    if (!drawer) return;
+    inboxDrawerOpen = true;
+    drawer.hidden = false;
+    drawer.classList.add("is-open");
+    if (toggleBtn) toggleBtn.setAttribute("aria-expanded", "true");
+    refreshInboxDrawer();
+  }
+
+  function closeInboxDrawer() {
+    const drawer = $("inbox-drawer");
+    const toggleBtn = $("inbox-drawer-toggle");
+    inboxDrawerOpen = false;
+    if (drawer) {
+      drawer.classList.remove("is-open");
+      drawer.hidden = true;
+    }
+    if (toggleBtn) toggleBtn.setAttribute("aria-expanded", "false");
+  }
+
+  function toggleInboxDrawer() {
+    if (inboxDrawerOpen) closeInboxDrawer();
+    else openInboxDrawer();
+  }
+
+  async function refreshInboxDrawer() {
+    const body = $("inbox-drawer-body");
+    const countEl = $("inbox-drawer-count");
+    if (!body || !inboxDrawerOpen) return;
+    try {
+      const data = await request("/api/inbox?zone=" + encodeURIComponent(zone || "secure"));
+      if (!inboxDrawerOpen) return;
+      const items = Array.isArray(data?.items) ? data.items.filter(it => it && !it.resolved) : [];
+      const snapshot = String(data?.snapshot_token || "");
+      const goals = data?.case_goals || {};
+      if (countEl) countEl.textContent = String(items.length);
+      body.replaceChildren();
+      if (!items.length) {
+        const emptyEl = document.createElement("p");
+        emptyEl.className = "inbox-drawer-empty";
+        emptyEl.textContent = t("shell.inboxDrawer.empty", "현재 대기 중인 결재 항목이 없습니다.");
+        body.append(emptyEl);
+        return;
+      }
+      for (const item of items) {
+        const decId = String(item.decision_id || "");
+        const caseId = String(item.case_id || "");
+        const refId = String(item.ref_id || "");
+        const card = document.createElement("article");
+        card.className = "inbox-drawer-card";
+        card.dataset.drawerDecisionId = decId;
+
+        const head = document.createElement("div");
+        head.className = "inbox-drawer-card-head";
+        const kindBadge = document.createElement("span");
+        kindBadge.className = "badge neutral";
+        kindBadge.textContent = String(item.kind || "decision");
+        head.append(kindBadge);
+        if (caseId) {
+          const link = document.createElement("button");
+          link.type = "button";
+          link.className = "inbox-drawer-ref-link";
+          link.textContent = caseId;
+          link.onclick = () => go("/cases/" + encodeURIComponent(caseId));
+          head.append(link);
+        } else if (refId) {
+          const relId = refId.includes(":") ? refId.split(":")[0] : refId;
+          const link = document.createElement("button");
+          link.type = "button";
+          link.className = "inbox-drawer-ref-link";
+          link.textContent = relId;
+          link.onclick = () => go("/releases/" + encodeURIComponent(relId));
+          head.append(link);
+        }
+        card.append(head);
+
+        const title = document.createElement("h4");
+        title.className = "inbox-drawer-card-title";
+        title.textContent = String(item.headline || goals[caseId] || decId);
+        card.append(title);
+
+        const opts = Array.isArray(item.options) ? item.options : [];
+        const acts = document.createElement("div");
+        acts.className = "inbox-drawer-actions";
+        for (const opt of opts.slice(0, 3)) {
+          const optId = String(opt?.option_id || "");
+          const optLbl = String(opt?.label || optId);
+          if (!optId) continue;
+          const isApprove = !optId.startsWith("reject_") && optId !== "defer" && optId !== "abort_case";
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "inbox-drawer-act-btn" + (isApprove ? " is-primary" : "");
+          btn.textContent = optLbl;
+          btn.onclick = () => {
+            inspectEvidence(caseId, decId, tok => resolve(caseId, decId, optId, optLbl, snapshot, tok));
+          };
+          acts.append(btn);
+        }
+        const detailBtn = document.createElement("button");
+        detailBtn.type = "button";
+        detailBtn.className = "inbox-drawer-act-btn is-ghost";
+        detailBtn.textContent = t("shell.inboxDrawer.openInInbox", "상세/일괄");
+        detailBtn.onclick = () => {
+          closeInboxDrawer();
+          go("/inbox");
+        };
+        acts.append(detailBtn);
+        card.append(acts);
+        body.append(card);
+      }
+    } catch (err) {
+      if (!inboxDrawerOpen) return;
+      body.replaceChildren();
+      const errEl = document.createElement("p");
+      errEl.className = "inbox-drawer-empty";
+      errEl.textContent = String(err?.message || err || "Failed to load inbox");
+      body.append(errEl);
+    }
+  }
+
   function onEvidenceInvalidated(cb) {
     evidenceInvalidated = typeof cb === "function" ? cb : undefined;
   }
@@ -3294,7 +3493,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const titleRow = add(titleBox, "div", "", "wp-title-row");
     add(titleRow, "h2", t("releases.workProjects", "프로젝트"));
     add(titleRow, "span", t("projects.count", "{count}개", {count: projects.length}), "badge neutral");
-    add(titleBox, "p", t("projects.subtitle", "프로젝트별 저장소, 외부 자원, 배포 대상 및 연결된 케이스를 한눈에 보고 관리합니다."), "proj-manager-desc");
+    add(titleBox, "p", t("projects.subtitle", "프로젝트별 저장소, 외부 자원, 배포 스테이지 및 연결된 케이스를 한눈에 보고 관리합니다."), "proj-manager-desc");
 
     const headActions = add(head, "div", "", "wp-head-actions");
     const formSlot = add(section, "div", "", "wp-form-slot");
@@ -3665,7 +3864,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           add(badges, "span", `${t("projects.repositories", "저장소")} ${p.repositories.length}`, "badge neutral");
         }
         if ((p.deployment_targets || []).length) {
-          add(badges, "span", `${t("releases.tab.projects", "배포 대상")} ${p.deployment_targets.length}`, "badge neutral");
+          add(badges, "span", `${t("releases.tab.projects", "배포 스테이지")} ${p.deployment_targets.length}`, "badge neutral");
         }
         if (cases.length) {
           add(badges, "span", `${t("menu.cases", "케이스")} ${cases.length}`, "badge");
@@ -3686,17 +3885,24 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           if (!items.length) {
             add(list, "span", t("projects.noneLinked", "미지정"), "wp-meta-empty");
           } else {
-            for (const item of items) renderItem(list, item);
+            items.forEach((item, idx) => renderItem(list, item, idx, items));
           }
         };
 
         addMetaRow(t("projects.repositories", "저장소"), p.repositories || [], (list, repo) => {
           add(list, "code", repo, "wp-tag is-mono");
         });
-        addMetaRow(t("releases.tab.projects", "배포 대상"), p.deployment_targets || [], (list, tid) => {
+        addMetaRow(t("releases.tab.projects", "배포 스테이지"), p.deployment_targets || [], (list, tid, idx, arr) => {
           const tgt = targetById.get(tid);
           const text = tgt ? formatNamedId(tgt.name || tid, tgt.repo_id) : tid;
-          add(list, "span", text, "wp-tag");
+          const chip = add(list, "button", text, "wp-tag is-stage-link");
+          chip.type = "button";
+          chip.dataset.deployStageId = tid;
+          chip.onclick = () => go("/releases/stages");
+          if (idx < arr.length - 1) {
+            const arrow = add(list, "span", "→", "wp-stage-arrow");
+            arrow.setAttribute("aria-hidden", "true");
+          }
         });
         if ((p.resources || []).length) {
           addMetaRow(t("projects.resources", "외부 자원"), p.resources, (list, res) => {

@@ -70,6 +70,8 @@ final class SettingsPeersPanel {
             if (!localNode.isEmpty()) {
                 add(body, "div", localNode + " · " + (localPin.length() > 16 ? localPin.substring(0, 16) + "…" : localPin)).className = "panel-sub";
             }
+            HTMLElement topoSlot = add(body, "div", "");
+            topoSlot.className = "peer-topology-slot";
 
             HTMLElement grid = add(body, "div", "");
             grid.className = "peer-section-grid";
@@ -225,10 +227,40 @@ final class SettingsPeersPanel {
                         : Labels.t("settings.peersEmpty", "연결된 원격 노드가 없습니다.")).className = "panel-sub";
                 return;
             }
+            JSONObject topoObj = new JSONObject();
+            topoObj.put("local_node", new JSONString(localNode));
+            JSONObject localVerObj = obj(data, "local_version_info");
+            String localVerStr = localVerObj == null ? str(data, "local_version") : str(localVerObj, "version");
+            if (!localVerStr.isEmpty()) topoObj.put("local_version", new JSONString(localVerStr));
+            com.google.gwt.json.client.JSONArray topoPeers = new com.google.gwt.json.client.JSONArray();
+            java.util.Set<String> publishedSet = new java.util.HashSet<>();
+            for (JSONObject p : peers) {
+                JSONObject tp = new JSONObject();
+                tp.put("id", new JSONString(str(p, "id")));
+                tp.put("status", new JSONString(str(p, "status")));
+                String lat = str(p, "latency_ms");
+                if (!lat.isEmpty()) {
+                    try { tp.put("latency_ms", new com.google.gwt.json.client.JSONNumber(Double.parseDouble(lat))); } catch (Exception ignored) {}
+                }
+                for (JSONValue pubv : values(p, "publish")) {
+                    JSONObject pubo = pubv == null ? null : pubv.isObject();
+                    if (pubo != null && !str(pubo, "seat").isEmpty()) publishedSet.add(str(pubo, "seat"));
+                }
+                topoPeers.set(topoPeers.size(), tp);
+            }
+            topoObj.put("published_seats", new com.google.gwt.json.client.JSONNumber(publishedSet.size()));
+            topoObj.put("peers", topoPeers);
+            dev.sayaya.nerv.components.ClusterTopologyBar.render(topoSlot, topoObj, pid -> {
+                elemental2.dom.Element targetCard = listWrap.querySelector("[data-peer-card=\"" + pid + "\"]");
+                if (targetCard instanceof HTMLElement) {
+                    ((HTMLElement) targetCard).scrollIntoView();
+                }
+            }, () -> Host.go("/inbox"));
             for (JSONObject p : peers) {
                 String pid = str(p, "id");
                 HTMLElement row = add(listWrap, "div", "");
                 row.className = "peer-card-row";
+                row.setAttribute("data-peer-card", pid);
                 HTMLElement rowHead = add(row, "div", "");
                 rowHead.className = "peer-card-head";
                 HTMLElement rowTitleGroup = add(rowHead, "div", "");

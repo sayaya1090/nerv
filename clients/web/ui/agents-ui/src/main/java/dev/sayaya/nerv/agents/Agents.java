@@ -98,6 +98,11 @@ public class Agents implements EntryPoint {
         lastDetail = detail;
         syncRoutineDeepLink();
         JSONObject payload = parse(source);
+        JSONObject topo = obj(payload, "cluster_topology");
+        if (topo != null) {
+            panel("clusterTopology", () -> dev.sayaya.nerv.components.ClusterTopologyBar.render(
+                    root(), topo, pid -> Host.go("/settings"), () -> Host.go("/inbox")), topo);
+        }
         HTMLElement workloads = renderCompanionWorkloadsPanel(payload);
         JSONObject matrix = obj(payload, "squad_matrix");
         HTMLElement squads = panel("squads", () -> SquadMatrix.render(root(), matrix), matrix);
@@ -328,10 +333,17 @@ public class Agents implements EntryPoint {
 
         HTMLElement top = add(rowHead, "div", "");
         top.className = "workload-row-top";
-        HTMLElement seatCode = add(top, "strong", "");
-        seatCode.className = "workload-row-name";
+        HTMLElement seatCode = add(top, "button", "");
+        seatCode.setAttribute("type", "button");
+        seatCode.className = "workload-row-name is-link";
+        seatCode.setAttribute("data-seat-link", seatId);
+        seatCode.setAttribute("title", Labels.t("agents.openCompanionDetail", "컴패니언 설정 및 기억 보기"));
         Icons.inline(seatCode, Icons.USERS);
         seatCode.appendChild(DomGlobal.document.createTextNode(" " + seatId));
+        seatCode.addEventListener("click", evt -> {
+            evt.stopPropagation();
+            Host.go("/companions/" + com.google.gwt.http.client.URL.encodePathSegment(seatId) + "?tab=activity");
+        });
         HTMLElement stBadge = add(top, "small", statusText);
         stBadge.className = "workload-status-badge";
         stBadge.setAttribute("data-tone", statusTone);

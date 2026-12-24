@@ -576,6 +576,7 @@ func (s *Server) buildInboxPayload(
 		"active_releases":           activeReleases,
 		"proposal_drafts":           proposalDraftsByDec,
 		"seat_runtime_states":       s.seatRuntimeStatesForRequest(r, z, seats, s.svc.ListActiveRuns(z)),
+		"seat_dossiers":             s.loadScopedSeatDossiers(ctx, z, seats),
 		"case_sessions":             caseSessionsByCase,
 		"case_seats":                caseSeats,
 		"case_goals":                caseGoals,

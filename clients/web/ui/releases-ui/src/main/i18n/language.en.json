@@ -435,7 +435,7 @@
   "releases.strategy.rolling": "Rolling",
   "releases.syncHelp": "Sync deploys the approved commit to the GitOps application and tracks its health.",
   "releases.tab.board": "Release board",
-  "releases.tab.projects": "Deployment targets",
+  "releases.tab.projects": "Deploy Stages",
   "releases.target": "Release repository",
   "releases.testID": "Test ID",
   "releases.unarchive": "Unarchive",
@@ -443,5 +443,14 @@
   "releases.directBranch": "{0} direct",
   "releases.plan.releaseBranch": "Dedicated release branch (blank for main direct)",
   "releases.workProjects": "Projects",
-  "releases.workflowInputs": "CI inputs"
+  "releases.workflowInputs": "CI inputs",
+  "releases.lineageAria": "Release lineage",
+  "releases.vs.title": "Delivery Workbench",
+  "releases.vs.openCases": "Cases Board",
+  "releases.vs.colBacklog": "Issue Backlog",
+  "releases.vs.emptyBacklog": "No open backlog issues.",
+  "releases.vs.colCases": "Included Cases & PRs",
+  "releases.vs.emptyCases": "No included cases yet.",
+  "releases.vs.colGates": "Stages & Gate Pipeline",
+  "releases.vs.emptyGates": "No gates configured."
 }
