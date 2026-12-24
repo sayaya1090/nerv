@@ -1605,29 +1605,7 @@ md-chip-set:not(:last-child),
   }
 }
 
-/* Release-First Value Stream Delivery Workbench (#delivery-value-stream) */
-.delivery-value-stream {
-  margin-bottom: 0.9rem;
-}
-.vs-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
-}
-.vs-head-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.4rem;
-}
-.vs-sha-chip {
-  padding: 0.18rem 0.5rem;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--md-sys-color-surface-container-highest, #36343b) 80%, transparent);
-  font-size: 0.74rem;
-}
+/* Cases Active Release Quick-Switch Bar (#cases-release-workbench-bar) */
 .vs-release-chip {
   display: inline-flex;
   align-items: center;
@@ -1650,73 +1628,6 @@ md-chip-set:not(:last-child),
   color: var(--md-sys-color-primary, #d0bcff);
   outline: none;
 }
-.vs-columns {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0.75rem;
-  margin-top: 0.65rem;
-}
-.vs-column {
-  display: flex;
-  flex-direction: column;
-  gap: 0.45rem;
-  padding: 0.65rem;
-  border-radius: 12px;
-  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant, #79747e) 50%, transparent);
-  background: color-mix(in srgb, var(--md-sys-color-surface-container-low, #1d1b20) 72%, transparent);
-}
-.vs-col-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.4rem;
-  font-size: 0.8rem;
-  margin-bottom: 0.15rem;
-}
-.vs-item {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 0.28rem;
-  width: 100%;
-  padding: 0.48rem 0.6rem;
-  border-radius: 10px;
-  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant, #79747e) 50%, transparent);
-  background: color-mix(in srgb, var(--md-sys-color-surface-container, #211f26) 90%, transparent);
-  color: var(--md-sys-color-on-surface, #e6e0e9);
-  font-family: inherit;
-  font-size: 0.78rem;
-  text-align: left;
-  cursor: pointer;
-}
-.vs-item.is-gate {
-  cursor: default;
-}
-.vs-item:not(.is-gate):hover {
-  border-color: color-mix(in srgb, var(--md-sys-color-primary, #d0bcff) 65%, transparent);
-}
-.vs-item-top {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.35rem;
-  width: 100%;
-}
-.vs-item-id {
-  font-size: 0.73rem;
-  font-weight: 700;
-}
-.vs-item-title {
-  font-size: 0.78rem;
-  line-height: 1.35;
-  color: var(--md-sys-color-on-surface-variant, #cac4d0);
-}
-.vs-empty {
-  margin: 0.4rem 0;
-  font-size: 0.78rem;
-  color: var(--md-sys-color-on-surface-variant, #cac4d0);
-  opacity: 0.8;
-}
 .cases-release-workbench-bar {
   display: flex;
   flex-wrap: wrap;
@@ -1732,9 +1643,4 @@ md-chip-set:not(:last-child),
   font-size: 0.76rem;
   font-weight: 700;
   color: var(--md-sys-color-on-surface-variant, #cac4d0);
-}
-@media (max-width: 960px) {
-  .vs-columns {
-    grid-template-columns: 1fr;
-  }
 }
