@@ -11,16 +11,29 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
 )
 
 const (
-	peerUpgradeRoutePrefix = "/api/peers/upgrade/"
-	peerUpgradeStagedRoute = "/api/peers/upgrade/staged"
-	defaultPeerUpgradePoll = 20 * time.Second
+	peerUpgradeRoutePrefix      = "/api/peers/upgrade/"
+	peerUpgradeStagedRoute      = "/api/peers/upgrade/staged"
+	peerUpgradeTriggerSyncRoute = "/api/peers/upgrade/trigger-sync"
+	defaultPeerUpgradePoll      = 20 * time.Second
 )
+
+// SetUpgradeSyncTrigger registers a handler invoked when a paired coordinator asks this
+// peer over mTLS (POST /api/peers/upgrade/trigger-sync) to pull and apply staged upgrades immediately.
+func (c *Catalog) SetUpgradeSyncTrigger(fn func(context.Context) []PeerApplyResult) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.upgradeSyncTrigger = fn
+	c.mu.Unlock()
+}
 
 // SetUpgradeManager attaches a ClusterUpgradeManager so paired peers can fetch staged
 // upgrade manifests, download verified artifacts, and submit apply acknowledgements
@@ -86,6 +99,31 @@ func (c *Catalog) servePeerUpgrade(w http.ResponseWriter, r *http.Request, p Pee
 	mgr := c.UpgradeManager()
 	if mgr == nil {
 		http.Error(w, "cluster upgrade manager unavailable", http.StatusServiceUnavailable)
+		return
+	}
+
+	if r.URL.Path == peerUpgradeTriggerSyncRoute {
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", http.MethodPost)
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		c.mu.RLock()
+		trigger := c.upgradeSyncTrigger
+		c.mu.RUnlock()
+		if trigger == nil {
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			w.Header().Set("Cache-Control", "no-store")
+			_ = json.NewEncoder(w).Encode(map[string]any{"triggered": false, "results": []PeerApplyResult{}})
+			return
+		}
+		results := trigger(r.Context())
+		if results == nil {
+			results = []PeerApplyResult{}
+		}
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		_ = json.NewEncoder(w).Encode(map[string]any{"triggered": true, "results": results})
 		return
 	}
 
@@ -245,6 +283,62 @@ func AtomicReplaceBinary(stagedArtifactPath, targetPath string) error {
 	return nil
 }
 
+// TriggerPeerSync notifies a paired peer over mTLS to immediately pull and apply any staged
+// upgrades from its coordinators without waiting for the background poll interval.
+func (c *Catalog) TriggerPeerSync(ctx context.Context, peerID string, overrideClient *http.Client) ([]PeerApplyResult, error) {
+	if c == nil {
+		return nil, errors.New("node catalog unavailable")
+	}
+	pid := strings.TrimSpace(peerID)
+	var target *Peer
+	for _, p := range c.ListPeers() {
+		if p.ID == pid {
+			cp := p
+			target = &cp
+			break
+		}
+	}
+	if target == nil {
+		return nil, fmt.Errorf("peer %q not found", peerID)
+	}
+	baseURL := strings.TrimRight(strings.TrimSpace(target.URL), "/")
+	if baseURL == "" {
+		return nil, fmt.Errorf("peer %q has empty URL", peerID)
+	}
+	client := overrideClient
+	var tr *http.Transport
+	if client == nil {
+		client, tr = c.peerClient(*target)
+	}
+	if tr != nil {
+		defer tr.CloseIdleConnections()
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, defaultPeerUpgradePoll)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, baseURL+peerUpgradeTriggerSyncRoute, bytes.NewReader([]byte("{}")))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return nil, fmt.Errorf("peer trigger-sync returned HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(msg)))
+	}
+	var body struct {
+		Triggered bool              `json:"triggered"`
+		Results   []PeerApplyResult `json:"results"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&body); err != nil {
+		return nil, err
+	}
+	return body.Results, nil
+}
+
 // PollAndApplyUpgrades polls all registered peers for staged cluster upgrades targeting
 // this node, downloads and SHA-256 verifies each artifact via PullAndVerifyFromCoordinator,
 // applies the binary replacement, acknowledges completion to the coordinator over mTLS,
@@ -291,6 +385,12 @@ func (c *Catalog) PollAndApplyUpgrades(ctx context.Context, opts PeerApplyOption
 				CoordinatorID: p.ID,
 				UpgradeID:     man.UpgradeID,
 				Version:       man.Version,
+			}
+			localPlatform := runtime.GOOS + "/" + runtime.GOARCH
+			if stagedPlat := strings.TrimSpace(man.Platform); stagedPlat != "" && stagedPlat != localPlatform {
+				res.Error = fmt.Sprintf("arch_mismatch: peer is %s, staged artifact is %s", localPlatform, stagedPlat)
+				results = append(results, res)
+				continue
 			}
 			destPath := filepath.Join(stateDir, "staging", "peer-apply", man.UpgradeID, "nerv")
 			artURL := baseURL + peerUpgradeRoutePrefix + url.PathEscape(man.UpgradeID) + "/artifact"
@@ -383,4 +483,60 @@ func postPeerUpgradeAck(ctx context.Context, endpoint, localNodeID string, clien
 		return fmt.Errorf("ack returned HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(msg)))
 	}
 	return nil
+}
+
+// TriggerPeerSync notifies a paired peer over mTLS to immediately pull and apply any staged
+// upgrades from its coordinators without waiting for the background poll interval.
+func (c *Catalog) TriggerPeerSync(ctx context.Context, peerID string, overrideClient *http.Client) ([]PeerApplyResult, error) {
+	if c == nil {
+		return nil, errors.New("node catalog unavailable")
+	}
+	pid := strings.TrimSpace(peerID)
+	var target *Peer
+	for _, p := range c.ListPeers() {
+		if p.ID == pid {
+			cp := p
+			target = &cp
+			break
+		}
+	}
+	if target == nil {
+		return nil, fmt.Errorf("peer %q not found", peerID)
+	}
+	baseURL := strings.TrimRight(strings.TrimSpace(target.URL), "/")
+	if baseURL == "" {
+		return nil, fmt.Errorf("peer %q has empty URL", peerID)
+	}
+	client := overrideClient
+	var tr *http.Transport
+	if client == nil {
+		client, tr = c.peerClient(*target)
+	}
+	if tr != nil {
+		defer tr.CloseIdleConnections()
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, defaultPeerUpgradePoll)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, baseURL+peerUpgradeTriggerSyncRoute, bytes.NewReader([]byte("{}")))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return nil, fmt.Errorf("peer trigger-sync returned HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(msg)))
+	}
+	var body struct {
+		Triggered bool              `json:"triggered"`
+		Results   []PeerApplyResult `json:"results"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&body); err != nil {
+		return nil, err
+	}
+	return body.Results, nil
 }

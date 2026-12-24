@@ -34,6 +34,8 @@ type NodeVersionInfo struct {
 	CommitSHA       string `json:"commit_sha,omitempty"`
 	ProtocolVersion string `json:"protocol_version"`
 	ReleaseChannel  string `json:"release_channel,omitempty"`
+	OS              string `json:"os,omitempty"`
+	Arch            string `json:"arch,omitempty"`
 	IsDevBuild      bool   `json:"is_dev_build"`
 }
 
@@ -274,8 +276,10 @@ type UpgradeManifest struct {
 	DetectedPeer string            `json:"detected_peer,omitempty"`
 	State        UpgradeState      `json:"state"`
 	CancelReason string            `json:"cancel_reason,omitempty"`
-	TargetPeers  []string          `json:"target_peers,omitempty"`
-	PeerStatuses map[string]string `json:"peer_statuses,omitempty"`
+	TargetPeers    []string          `json:"target_peers,omitempty"`
+	PeerStatuses   map[string]string `json:"peer_statuses,omitempty"`
+	PeerErrors     map[string]string `json:"peer_errors,omitempty"`
+	Platform       string            `json:"platform,omitempty"`
 	DecisionID     string            `json:"decision_id,omitempty"`
 	LocalApplied   bool              `json:"local_applied,omitempty"`
 	LocalAppliedAt *time.Time        `json:"local_applied_at,omitempty"`
@@ -399,6 +403,12 @@ func cloneManifest(in UpgradeManifest) UpgradeManifest {
 		out.PeerStatuses = make(map[string]string, len(in.PeerStatuses))
 		for k, v := range in.PeerStatuses {
 			out.PeerStatuses[k] = v
+		}
+	}
+	if in.PeerErrors != nil {
+		out.PeerErrors = make(map[string]string, len(in.PeerErrors))
+		for k, v := range in.PeerErrors {
+			out.PeerErrors[k] = v
 		}
 	}
 	return out
@@ -731,6 +741,7 @@ func (m *ClusterUpgradeManager) ApproveAndStage(ctx context.Context, upgradeID s
 
 	m.mu.Lock()
 	man.ArtifactPath = artPath
+	man.Platform = runtime.GOOS + "/" + runtime.GOARCH
 	man.State = UpgradeStaged
 	man.ExpiresAt = time.Now().UTC().Add(m.stagingTTL)
 	snap := cloneManifest(*man)
@@ -841,6 +852,7 @@ func (m *ClusterUpgradeManager) MarkPeerApplied(upgradeID, peerID string) (Upgra
 			man.PeerStatuses = make(map[string]string)
 		}
 		man.PeerStatuses[pid] = "applied"
+		delete(man.PeerErrors, pid)
 	}
 	allDone := true
 	for _, tp := range man.TargetPeers {
@@ -1016,6 +1028,30 @@ func (m *ClusterUpgradeManager) recordLocalError(upgradeID, msg string) {
 	m.mu.Lock()
 	if man, ok := m.upgrades[strings.TrimSpace(upgradeID)]; ok {
 		man.LocalError = strings.TrimSpace(msg)
+	}
+	m.mu.Unlock()
+}
+
+// RecordPeerError records the latest apply/sync failure detail for a specific target peer.
+func (m *ClusterUpgradeManager) RecordPeerError(upgradeID, peerID, msg string) {
+	if m == nil {
+		return
+	}
+	pid := strings.TrimSpace(peerID)
+	if pid == "" {
+		return
+	}
+	m.mu.Lock()
+	if man, ok := m.upgrades[strings.TrimSpace(upgradeID)]; ok {
+		if man.PeerErrors == nil {
+			man.PeerErrors = make(map[string]string)
+		}
+		clean := strings.TrimSpace(msg)
+		if clean == "" {
+			delete(man.PeerErrors, pid)
+		} else {
+			man.PeerErrors[pid] = clean
+		}
 	}
 	m.mu.Unlock()
 }

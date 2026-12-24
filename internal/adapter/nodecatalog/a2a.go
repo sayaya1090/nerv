@@ -123,6 +123,8 @@ func (c *Catalog) serveA2ACard(w http.ResponseWriter, r *http.Request, p Peer) {
 			"commit_sha":       vInfo.CommitSHA,
 			"protocol_version": vInfo.ProtocolVersion,
 			"release_channel":  vInfo.ReleaseChannel,
+			"os":               vInfo.OS,
+			"arch":             vInfo.Arch,
 			"is_dev_build":     vInfo.IsDevBuild,
 		},
 	}
