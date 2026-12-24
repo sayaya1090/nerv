@@ -1750,7 +1750,7 @@
         }
         const files = Array.isArray(res && res.conflicted_files) ? res.conflicted_files.length : 0;
         const suffix = res && res.queued ? t("releases.prResolveConflictQueued", " (대기열 등록됨)") : "";
-        return tag + " — " + (files > 0 ? ("충돌 파일 " + files + "건 감지 · ") : "") + t("releases.prResolveConflictDelegated", "컴패니언에게 자동 해결을 위임했습니다") + suffix;
+        return tag + " — " + (files > 0 ? t("releases.prConflictFilesDetected", "충돌 파일 {n}건 감지 · ", {n: files}) : "") + t("releases.prResolveConflictDelegated", "컴패니언에게 자동 해결을 위임했습니다") + suffix;
       },
       loudRefresh: true
     });

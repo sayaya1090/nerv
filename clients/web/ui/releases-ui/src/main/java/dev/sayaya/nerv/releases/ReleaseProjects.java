@@ -237,7 +237,9 @@ final class ReleaseProjects {
             for (String repo : unregisteredRepos) {
                 JSONObject rdef = repoDefFor(payload, repo);
                 int wfCount = rdef == null ? 0 : strings(rdef, "workflows").size();
-                String chipLabel = repo + (wfCount > 0 ? " (CI " + wfCount + "개 감지)" : "");
+                String chipLabel = wfCount > 0
+                        ? Labels.t("releases.proj.repoCiDetected", "{0} (CI {1}개 감지)", repo, wfCount)
+                        : repo;
                 HTMLElement btn = actionWithIcon(chips, chipLabel, () -> openNewForm(payload, repo), false, Icons.PLUS, false);
                 btn.setAttribute("data-quick-repo", repo);
             }
@@ -330,9 +332,9 @@ final class ReleaseProjects {
             nodes.add(new FlowGraph.Node(
                     "repo:" + repo,
                     repo,
-                    "릴리즈 소스 저장소",
+                    Labels.t("releases.proj.sourceRepoDesc", "릴리즈 소스 저장소"),
                     "",
-                    "저장소",
+                    Labels.t("releases.proj.repoBadge", "저장소"),
                     "neutral",
                     0,
                     null
@@ -352,7 +354,7 @@ final class ReleaseProjects {
             String repo = str(p, "repo_id").trim();
             String branch = str(p, "default_branch").trim();
             if (branch.isEmpty()) branch = "main";
-            String meta = (repo.isEmpty() ? "" : repo + " / " + branch) + (gates > 0 ? " (검증 " + gates + "개)" : "");
+            String meta = (repo.isEmpty() ? "" : repo + " / " + branch) + (gates > 0 ? " " + Labels.t("releases.proj.gatesShortCount", "(검증 {0}개)", gates) : "");
             int col = depths.getOrDefault(pid, 1);
             Runnable onClick = canManage ? () -> openEditForm(p) : null;
             nodes.add(new FlowGraph.Node(
@@ -375,7 +377,7 @@ final class ReleaseProjects {
             }
             if (!validUps.isEmpty()) {
                 for (String up : validUps) {
-                    edges.add(new FlowGraph.Edge("st:" + up, "st:" + pid, isProd ? "active" : "normal", "승격"));
+                    edges.add(new FlowGraph.Edge("st:" + up, "st:" + pid, isProd ? "active" : "normal", Labels.t("releases.proj.promoteEdge", "승격")));
                 }
             } else if (!repo.isEmpty()) {
                 edges.add(new FlowGraph.Edge("repo:" + repo, "st:" + pid, "normal", ""));
@@ -383,15 +385,17 @@ final class ReleaseProjects {
         }
 
         String[] colHeaders = new String[maxDepth + 1];
-        colHeaders[0] = "소스 저장소";
+        colHeaders[0] = Labels.t("releases.proj.sourceRepoCol", "소스 저장소");
         for (int c = 1; c <= maxDepth; c++) {
-            colHeaders[c] = maxDepth == 1 ? "배포 스테이지" : (c + "단계 스테이지");
+            colHeaders[c] = maxDepth == 1 ? Labels.t("releases.graph.targetCol", "배포 스테이지") : Labels.t("releases.graph.stageStepCol", "{0}단계 스테이지", c);
         }
         FlowGraph.render(
                 parent,
                 "STAGE DEPENDENCY GRAPH",
-                "배포 스테이지 의존관계",
-                canManage ? "스테이지 노드를 클릭하면 해당 스테이지 편집 화면으로 이동합니다" : "저장소에서 각 배포 스테이지로의 승격 의존관계입니다",
+                Labels.t("releases.proj.depGraphTitle", "배포 스테이지 의존관계"),
+                canManage
+                        ? Labels.t("releases.proj.depGraphSubEdit", "스테이지 노드를 클릭하면 해당 스테이지 편집 화면으로 이동합니다")
+                        : Labels.t("releases.proj.depGraphSubView", "저장소에서 각 배포 스테이지로의 승격 의존관계입니다"),
                 "stage-dep-graph",
                 colHeaders,
                 nodes,
@@ -648,8 +652,10 @@ final class ReleaseProjects {
                 Labels.t("auth.workspace", "워크스페이스"), initialWorkspace, workspaceIds, true);
         String initId = isUpdate ? str(editing, "project_id").trim() : slugify(initRepo);
         String initName = isUpdate ? str(editing, "name").trim() : initRepo;
-        HTMLElement nameInput = textField(basicGrid, "proj-name", Labels.t("releases.proj.name", "스테이지 이름"), "예: 일본 운영", initName);
-        HTMLElement idInput = textField(basicGrid, "proj-id", Labels.t("releases.proj.id", "스테이지 ID"), "예: jp-prod", initId);
+        HTMLElement nameInput = textField(basicGrid, "proj-name", Labels.t("releases.proj.name", "스테이지 이름"),
+                Labels.t("releases.proj.namePlaceholder", "예: 일본 운영"), initName);
+        HTMLElement idInput = textField(basicGrid, "proj-id", Labels.t("releases.proj.id", "스테이지 ID"),
+                Labels.t("releases.proj.idPlaceholder", "예: jp-prod"), initId);
         if (isUpdate) idInput.setAttribute("disabled", "disabled");
 
         final Set<String> selectedUpstreams = new LinkedHashSet<>();
@@ -739,12 +745,12 @@ final class ReleaseProjects {
                 syncUpstreamsForRepo.run();
             }
             if (!blockedByCycle.isEmpty()) {
-                add(upWrap, "p", "하위 스테이지(" + String.join(", ", blockedByCycle) + ")는 순환 의존 방지를 위해 선행 스테이지 선택에서 제외됩니다.").className = "proj-form-hint";
+                add(upWrap, "p", Labels.t("releases.proj.cycleExcludedHint", "하위 스테이지({0})는 순환 의존 방지를 위해 선행 스테이지 선택에서 제외됩니다.", String.join(", ", blockedByCycle))).className = "proj-form-hint";
             }
         }
 
         HTMLElement descInput = textField(basicGrid, "proj-desc", Labels.t("releases.proj.descRequired", "스테이지 설명 (필수)"),
-                "서비스 릴리즈 범위, 환경 특성, 배포 절차 및 주의사항을 자유롭게 적어주세요 (에이전트 테스트 계획 제안에 활용)", isUpdate ? str(editing, "description").trim() : "");
+                Labels.t("releases.proj.descPlaceholder", "서비스 릴리즈 범위, 환경 특성, 배포 절차 및 주의사항을 자유롭게 적어주세요 (에이전트 테스트 계획 제안에 활용)"), isUpdate ? str(editing, "description").trim() : "");
         descInput.setAttribute("type", "textarea");
         descInput.setAttribute("rows", "5");
         descInput.classList.add("form-span-full", "proj-desc-textarea");
@@ -953,7 +959,8 @@ final class ReleaseProjects {
 
                 HTMLElement top = add(row, "div", "");
                 top.className = "proj-ms-card-top";
-                HTMLElement mTitleEl = textField(top, "", Labels.t("releases.proj.msTitle", "검증 항목 이름"), "예: 크로스 플랫폼 E2E", m.title);
+                HTMLElement mTitleEl = textField(top, "", Labels.t("releases.proj.msTitle", "검증 항목 이름"),
+                    Labels.t("releases.proj.msTitlePlaceholder", "예: 크로스 플랫폼 E2E"), m.title);
                 mTitleEl.addEventListener("input", e -> m.title = fieldValue(mTitleEl).trim());
 
                 HTMLElement mModeEl = selectField(top, "", Labels.t("releases.proj.msMode", "방식"), m.mode, Arrays.asList("ci_auto", "script", "agent_auto", "manual"), false);
@@ -1041,7 +1048,7 @@ final class ReleaseProjects {
                 mPlatEl.addEventListener("input", e -> m.platformsCsv = fieldValue(mPlatEl).trim());
                 HTMLElement report = textField(sub, "", Labels.t("releases.reportPath", "테스트 보고서 경로 (선택)"), "results.json", m.report);
                 report.addEventListener("input", e -> m.report = fieldValue(report).trim());
-                HTMLElement pubArt = textField(sub, "", "산출물 자동 수집 (CI 아티팩트, 선택)", "release-notes:release-notes.md", m.publishArtifact);
+                HTMLElement pubArt = textField(sub, "", Labels.t("releases.proj.publishArtifactLabel", "산출물 자동 수집 (CI 아티팩트, 선택)"), "release-notes:release-notes.md", m.publishArtifact);
                 pubArt.addEventListener("input", e -> m.publishArtifact = fieldValue(pubArt).trim());
 
                 HTMLElement rulesBox = add(sub, "div", "");
@@ -1063,7 +1070,7 @@ final class ReleaseProjects {
                 // 1. Labels
                 HTMLElement lblSection = add(trelloBox, "div", "");
                 lblSection.className = "proj-trello-sec";
-                add(lblSection, "span", "라벨").className = "proj-trello-k";
+                add(lblSection, "span", Labels.t("releases.proj.labelsTitle", "라벨")).className = "proj-trello-k";
                 HTMLElement lblRow = add(lblSection, "div", "");
                 lblRow.className = "ms-modal-labels";
                 Runnable[] rebuildLbls = new Runnable[1];
@@ -1071,7 +1078,14 @@ final class ReleaseProjects {
                     lblRow.innerHTML = "";
                     HTMLElement chipSet = add(lblRow, "md-chip-set", "");
                     chipSet.className = "ms-modal-label-chips";
-                    Set<String> choices = new LinkedHashSet<>(Arrays.asList("보안", "QA", "DB", "성능", "인프라", "긴급"));
+                    Set<String> choices = new LinkedHashSet<>(Arrays.asList(
+                    Labels.t("releases.label.security", "보안"),
+                    "QA",
+                    "DB",
+                    Labels.t("releases.label.perf", "성능"),
+                    Labels.t("releases.label.infra", "인프라"),
+                    Labels.t("releases.label.urgent", "긴급")
+            ));
                     choices.addAll(m.labels);
                     for (String c : choices) {
                         boolean on = m.labels.contains(c);
@@ -1121,9 +1135,9 @@ final class ReleaseProjects {
                     chkListWrap.innerHTML = "";
                     HTMLElement ch = add(chkListWrap, "div", "");
                     ch.className = "ms-chk-head";
-                    add(ch, "span", "체크리스트 템플릿").className = "ms-chk-title";
+                    add(ch, "span", Labels.t("releases.proj.checklistTemplate", "체크리스트 템플릿")).className = "ms-chk-title";
                     if (!m.checklist.isEmpty()) {
-                        add(ch, "span", m.checklist.size() + "개").className = "ms-chk-ratio";
+                        add(ch, "span", Labels.t("releases.proj.itemCount", "{0}개", m.checklist.size())).className = "ms-chk-ratio";
                     }
                     if (!m.checklist.isEmpty()) {
                         HTMLElement list = add(chkListWrap, "div", "");
@@ -1384,7 +1398,7 @@ final class ReleaseProjects {
 
             String descVal = fieldValue(descInput).trim();
             if (descVal.isEmpty()) {
-                showFormError(formErr, "배포 대상 설명을 입력해 주세요. 에이전트가 환경에 맞는 테스트 계획을 제안할 때 사용합니다.");
+                showFormError(formErr, Labels.t("releases.proj.descRequiredErr", "배포 대상 설명을 입력해 주세요. 에이전트가 환경에 맞는 테스트 계획을 제안할 때 사용합니다."));
                 descInput.focus();
                 return;
             }

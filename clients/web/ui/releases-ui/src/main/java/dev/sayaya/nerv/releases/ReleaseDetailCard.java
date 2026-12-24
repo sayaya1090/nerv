@@ -89,19 +89,19 @@ final class ReleaseDetailCard {
             stageAccentClass = "card-stage-error";
         } else if (stageDone || "released".equals(state)) {
             tone = "done";
-            cardBadge = stageDone ? "✓ 배포 완료" : Releases.releaseStateLabel(state);
+            cardBadge = stageDone ? "✓ " + Labels.t("releases.s053", "배포 완료") : Releases.releaseStateLabel(state);
             stageAccentClass = "card-stage-done";
         } else if (!blockedUps.isEmpty()) {
             tone = "warn";
-            cardBadge = "선행 대기 (" + String.join(", ", blockedUps) + ")";
+            cardBadge = Labels.t("releases.stage.waitingUpstreamList", "선행 대기 ({0})", String.join(", ", blockedUps));
             stageAccentClass = "card-stage-locked";
         } else if (Releases.stageHasFailedGate(r, cardStage)) {
             tone = "error";
-            cardBadge = "검증 실패";
+            cardBadge = Labels.t("releases.stage.verifyFailed", "검증 실패");
             stageAccentClass = "card-stage-error";
         } else if (isReady) {
             tone = "active";
-            cardBadge = "배포 준비 완료";
+            cardBadge = Labels.t("releases.s037", "배포 준비 완료");
             stageAccentClass = "card-stage-ready";
         } else {
             tone = "warn";
@@ -168,11 +168,11 @@ final class ReleaseDetailCard {
             }
             if (canManage && !inFlight) {
                 String archLabel = isArchived
-                        ? "아카이브 해제"
-                        : (isFinalized ? "아카이브" : "릴리즈만 아카이브");
+                        ? Labels.t("releases.archive.unarchive", "아카이브 해제")
+                        : (isFinalized ? Labels.t("releases.archive.archive", "아카이브") : Labels.t("releases.archive.releaseOnly", "릴리즈만 아카이브"));
                 HTMLElement archBtn = textAction(secondarySlot, archLabel, () -> host.setReleaseArchived(relId, !isArchived));
                 if (!isFinalized && !isArchived) {
-                    archBtn.setAttribute("title", "미종결 릴리즈만 단독 아카이브합니다 (연결된 케이스·이슈는 유지됨)");
+                    archBtn.setAttribute("title", Labels.t("releases.archive.releaseOnlyHint", "미종결 릴리즈만 단독 아카이브합니다 (연결된 케이스·이슈는 유지됨)"));
                 }
             }
             if (canVault) {
@@ -295,7 +295,7 @@ final class ReleaseDetailCard {
             bPanel.className = "rel-blocker-panel";
             HTMLElement bHead = add(bPanel, "div", "");
             bHead.className = "rel-blocker-head";
-            add(bHead, "strong", "차단 사유 " + blockerTexts.size() + "건").className = "rel-blocker-title";
+            add(bHead, "strong", Labels.t("releases.blockers.count", "차단 사유 {0}건", blockerTexts.size())).className = "rel-blocker-title";
             HTMLElement bList = add(bPanel, "div", "");
             bList.className = "rel-blocker-list";
             final int maxVisibleBlockers = 3;
@@ -311,11 +311,11 @@ final class ReleaseDetailCard {
                 }
                 add(bItem, "span", "•").className = "rel-blocker-bullet";
                 add(bItem, "span", bText).className = "rel-blocker-text";
-                add(bItem, "span", "이동 ↗").className = "rel-blocker-jump";
+                add(bItem, "span", Labels.t("releases.blockers.jump", "이동 ↗")).className = "rel-blocker-jump";
                 bItem.addEventListener("click", evt -> focusMilestoneFromBlocker(relId, bText));
             }
             if (!extraItems.isEmpty()) {
-                HTMLElement moreBtn = add(bHead, "button", "외 " + extraItems.size() + "건 더 보기");
+                HTMLElement moreBtn = add(bHead, "button", Labels.t("releases.blockers.showMore", "외 {0}건 더 보기", extraItems.size()));
                 moreBtn.setAttribute("type", "button");
                 moreBtn.className = "rel-blocker-more-btn";
                 final boolean[] expanded = {false};
@@ -325,7 +325,7 @@ final class ReleaseDetailCard {
                         if (expanded[0]) ex.removeAttribute("hidden");
                         else ex.setAttribute("hidden", "");
                     }
-                    moreBtn.textContent = expanded[0] ? "접기" : ("외 " + extraItems.size() + "건 더 보기");
+                    moreBtn.textContent = expanded[0] ? Labels.t("releases.blockers.collapse", "접기") : Labels.t("releases.blockers.showMore", "외 {0}건 더 보기", extraItems.size());
                 });
             }
         }
@@ -358,7 +358,7 @@ final class ReleaseDetailCard {
                 dSum.className = "form-summary";
                 Icons.inline(dSum, Icons.ROCKET_SOLID);
                 add(dSum, "span", Labels.t("releases.s078", "운영 배포 승인 요청")
-                        + (allStageMilestonesPassed ? "" : " (검증 관문 " + msPassed + "/" + msTotal + ")"));
+                        + (allStageMilestonesPassed ? "" : " " + Labels.t("releases.stage.gatesRatio", "(검증 관문 {0}/{1})", msPassed, msTotal)));
 
                 HTMLElement dGrid = add(dBox, "div", "");
                 dGrid.className = "form-grid";

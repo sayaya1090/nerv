@@ -503,11 +503,13 @@ public class Releases implements EntryPoint {
                 bar.removeAttribute("hidden");
                 Element infoEl = bar.querySelector(".trace-select-info");
                 if (infoEl != null) {
-                    infoEl.textContent = "선택된 케이스 " + selectedCases.size() + "개" + (selectedRepo.isEmpty() ? "" : " (저장소: " + selectedRepo + ")");
+                    infoEl.textContent = selectedRepo.isEmpty()
+                            ? Labels.t("releases.selection.count", "선택된 케이스 {0}개", selectedCases.size())
+                            : Labels.t("releases.selection.countWithRepo", "선택된 케이스 {0}개 (저장소: {1})", selectedCases.size(), selectedRepo);
                 }
                 Element createBtn = bar.querySelector(".trace-create-rel-btn");
                 if (createBtn != null) {
-                    createBtn.textContent = "선택한 " + selectedCases.size() + "개 케이스로 릴리즈 만들기";
+                    createBtn.textContent = Labels.t("releases.selection.createBtn", "선택한 {0}개 케이스로 릴리즈 만들기", selectedCases.size());
                 }
             }
         }

@@ -107,7 +107,7 @@
       if (el.dataset.i18nFallback === undefined) el.dataset.i18nFallback = el.textContent;
       el.textContent = t(el.dataset.i18n, el.dataset.i18nFallback);
     }
-    for (const [attr, data] of [["label", "i18nLabel"], ["aria-label", "i18nAriaLabel"], ["placeholder", "i18nPlaceholder"]]) {
+    for (const [attr, data] of [["label", "i18nLabel"], ["aria-label", "i18nAriaLabel"], ["placeholder", "i18nPlaceholder"], ["title", "i18nTitle"]]) {
       for (const el of document.querySelectorAll("[data-" + data.replace(/[A-Z]/g, c => "-" + c.toLowerCase()) + "]")) {
         const fb = "i18nFallback" + attr.replace("-", "");
         if (el.dataset[fb] === undefined) el.dataset[fb] = el.getAttribute(attr) || "";

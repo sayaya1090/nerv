@@ -82,7 +82,7 @@ final class ReleaseProposal {
         HTMLElement stepsHead = add(stepsWrap, "div", "");
         stepsHead.className = "rel-steps-head";
         add(stepsHead, "strong", Labels.t("releases.stepsTitle", "제안된 릴리즈 검증 단계"));
-        add(stepsHead, "span", "각 단계를 바로 수정하거나 삭제/추가할 수 있습니다").className = "rel-steps-sub";
+        add(stepsHead, "span", Labels.t("releases.prop.stepsHint", "각 단계를 바로 수정하거나 삭제/추가할 수 있습니다")).className = "rel-steps-sub";
         stepsList = add(stepsWrap, "div", "");
         stepsList.className = "rel-steps-list";
 

@@ -244,7 +244,7 @@ final class ReleasePlanForm {
                 if (firstGoal.length() > 42) firstGoal = firstGoal.substring(0, 42) + "...";
                 draftTitle = host.selectedCases.size() == 1
                         ? firstGoal
-                        : (firstGoal + " 외 " + (host.selectedCases.size() - 1) + "건");
+                        : Labels.t("releases.plan.titleMultiCase", "{0} 외 {1}건", firstGoal, host.selectedCases.size() - 1);
             }
         }
 
@@ -265,15 +265,17 @@ final class ReleasePlanForm {
         sum.className = "form-summary";
         Icons.inline(sum, isEditing ? Icons.COMPASS_DRAFTING : Icons.PLUS);
         add(sum, "span", isEditing
-                ? ("릴리즈 계획 수정: " + host.editingReleaseId)
+                ? Labels.t("releases.plan.editTitle", "릴리즈 계획 수정: {0}", host.editingReleaseId)
                 : Labels.t("releases.s057", "새 릴리즈 계획 수립"));
         if (isEditing) {
-            HTMLElement editBadge = add(sum, "span", "수정 중");
+            HTMLElement editBadge = add(sum, "span", Labels.t("releases.plan.editingBadge", "수정 중"));
             editBadge.className = "badge warn";
             editBadge.style.setProperty("margin-left", "8px");
         }
         if (!host.selectedCases.isEmpty()) {
-            HTMLElement selBadge = add(sum, "span", host.selectedCases.size() + "개 케이스 선택됨" + (activeRepo.isEmpty() ? "" : " (" + activeRepo + ")"));
+            HTMLElement selBadge = add(sum, "span", activeRepo.isEmpty()
+                    ? Labels.t("releases.plan.casesSelected", "{0}개 케이스 선택됨", host.selectedCases.size())
+                    : Labels.t("releases.plan.casesSelectedRepo", "{0}개 케이스 선택됨 ({1})", host.selectedCases.size(), activeRepo));
             selBadge.className = "badge active";
             selBadge.style.setProperty("margin-left", "8px");
         }
@@ -281,7 +283,7 @@ final class ReleasePlanForm {
         String stageLockedRepo = selectedProj == null ? "" : str(selectedProj, "repo_id").trim();
         if (isEditing) {
             HTMLElement notice = add(panel, "p",
-                    "계획을 수정해 저장하면 '계획 및 코드 프리즈' 단계로 되돌아가며 검증 관문과 배포 승인을 다시 받아야 합니다.");
+                    Labels.t("releases.plan.editResetWarning", "계획을 수정해 저장하면 '계획 및 코드 프리즈' 단계로 되돌아가며 검증 관문과 배포 승인을 다시 받아야 합니다."));
             notice.className = "inquiry-caution";
         } else if (!projects.isEmpty()) {
             Map<String, JSONObject> enabledTargets = new LinkedHashMap<>();
@@ -349,7 +351,7 @@ final class ReleasePlanForm {
             String pickerTitle = anyPlanStrategy
                     ? Labels.t("releases.proj.selectMulti", "배포 스테이지 및 전략 그래프 (노드를 클릭해 포함 여부와 전략을 선택)")
                     : Labels.t("releases.proj.selectStages", "배포 스테이지 선택 (노드를 클릭해 이번 릴리즈에 포함할 스테이지를 선택)");
-            add(projHead, "span", pickerTitle + " (" + host.selectedTargetIds.size() + "개 선택)").className = "rel-picker-label";
+            add(projHead, "span", Labels.t("releases.plan.targetsSelected", "{0} ({1}개 선택)", pickerTitle, host.selectedTargetIds.size())).className = "rel-picker-label";
 
             // Build topological depth & edges for interactive plan preview graph
             Map<String, Integer> planDepth = new LinkedHashMap<>();
@@ -420,7 +422,7 @@ final class ReleasePlanForm {
             for (int depth = 1; depth <= maxPlanDepth; depth++) {
                 HTMLElement stCol = add(pCols, "div", "");
                 stCol.className = "rel-pipe-col rel-pipe-plan-col";
-                add(stCol, "div", maxPlanDepth == 1 ? Labels.t("releases.graph.targetCol", "배포 스테이지") : (depth + "단계 스테이지")).className = "rel-pipe-col-head";
+                add(stCol, "div", maxPlanDepth == 1 ? Labels.t("releases.graph.targetCol", "배포 스테이지") : Labels.t("releases.graph.stageStepCol", "{0}단계 스테이지", depth)).className = "rel-pipe-col-head";
                 for (Map.Entry<String, Integer> ent : planDepth.entrySet()) {
                     if (ent.getValue() != depth) continue;
                     String pid = ent.getKey();
@@ -467,7 +469,7 @@ final class ReleasePlanForm {
                             if (!host.lastSource.isEmpty()) host.render(host.lastSource, host.lastDetail);
                         });
                     } else {
-                        node.setAttribute("title", "같은 저장소(" + lockedRepo + ")의 배포 대상만 하나의 릴리즈에 묶을 수 있습니다");
+                        node.setAttribute("title", Labels.t("releases.plan.sameRepoTargetOnly", "같은 저장소({0})의 배포 대상만 하나의 릴리즈에 묶을 수 있습니다", lockedRepo));
                     }
 
                     HTMLElement top = add(node, "div", "");
@@ -477,9 +479,15 @@ final class ReleasePlanForm {
                     if (!penv.isEmpty()) {
                         boolean isProdEnv = "production".equals(penv) || "prod".equals(penv);
                         boolean isPostEnv = "post_release".equals(penv);
-                        HTMLElement eb = add(top, "span", isProdEnv ? "운영 (승인 배포)" : (isPostEnv ? "후처리 (자동 완료)" : "스테이징 (자동 승격)"));
+                        HTMLElement eb = add(top, "span", isProdEnv
+                                ? Labels.t("releases.env.prodBadge", "운영 (승인 배포)")
+                                : (isPostEnv ? Labels.t("releases.env.postBadge", "후처리 (자동 완료)") : Labels.t("releases.env.stagingBadge", "스테이징 (자동 승격)")));
                         eb.className = "badge " + (isProdEnv ? "active" : (isPostEnv ? "warn" : "neutral"));
-                        eb.setAttribute("title", isProdEnv ? "결정 수신함의 관리자 승인 및 커밋 SHA 일치 후 수동 배포" : (isPostEnv ? "선행 운영 배포 완료 후 후처리 관문 통과 시 자동 완료" : "검증 관문 통과 시 자동 배포 후 다음 스테이지로 승격"));
+                        eb.setAttribute("title", isProdEnv
+                                ? Labels.t("releases.env.prodTooltip", "결정 수신함의 관리자 승인 및 커밋 SHA 일치 후 수동 배포")
+                                : (isPostEnv
+                                    ? Labels.t("releases.env.postTooltip", "선행 운영 배포 완료 후 후처리 관문 통과 시 자동 완료")
+                                    : Labels.t("releases.env.stagingTooltip", "검증 관문 통과 시 자동 배포 후 다음 스테이지로 승격")));
                     }
 
                     if (isSel && host.stageSupportsStrategy(p)) {
@@ -498,9 +506,9 @@ final class ReleasePlanForm {
                             });
                         }
                     } else if (isSel) {
-                        add(node, "span", "이번 릴리즈에 포함됨").className = "rel-pipe-node-sub";
+                        add(node, "span", Labels.t("releases.plan.stageIncluded", "이번 릴리즈에 포함됨")).className = "rel-pipe-node-sub";
                     } else {
-                        add(node, "span", "클릭하여 이 릴리즈에 포함").className = "rel-pipe-node-sub";
+                        add(node, "span", Labels.t("releases.plan.stageClickInclude", "클릭하여 이 릴리즈에 포함")).className = "rel-pipe-node-sub";
                     }
                 }
             }
@@ -534,7 +542,7 @@ final class ReleasePlanForm {
                 if (!lockedStageRepoFinal.isEmpty() && !defaultRepoBucket.equals(repoKey) && !lockedStageRepoFinal.equals(repoKey)) {
                     continue;
                 }
-                action(quickBtns, repoKey + " 전체 (" + repoCaseIds.size() + ")", () -> {
+                action(quickBtns, Labels.t("releases.plan.repoSelectAll", "{0} 전체 ({1})", repoKey, repoCaseIds.size()), () -> {
                     host.selectedCases.clear();
                     host.selectedCases.addAll(repoCaseIds);
                     if (!lockedStageRepoFinal.isEmpty()) {
@@ -582,7 +590,7 @@ final class ReleasePlanForm {
                     rb.className = "badge neutral";
                 }
                 if ("verified".equals(state) || "closed".equals(state)) {
-                    HTMLElement sb = add(chip, "span", "완료");
+                    HTMLElement sb = add(chip, "span", Labels.t("releases.plan.caseDoneShort", "완료"));
                     sb.className = "badge done";
                 }
                 String shortGoal = goal.length() > 36 ? goal.substring(0, 36) + "..." : goal;
@@ -632,12 +640,13 @@ final class ReleasePlanForm {
 
         HTMLElement bumpRow = add(verWrap, "div", "");
         bumpRow.className = "rel-bump-row";
-        add(bumpRow, "span", "빠른 올림").className = "rel-bump-label";
+        add(bumpRow, "span", Labels.t("releases.plan.quickBump", "빠른 올림")).className = "rel-bump-label";
         action(bumpRow, "+Patch", () -> { String nv = bumpSemVer(fieldValue(verInput), 2); setFieldValue(verInput, nv); host.draftRelVersion = nv; }, false);
         action(bumpRow, "+Minor", () -> { String nv = bumpSemVer(fieldValue(verInput), 1); setFieldValue(verInput, nv); host.draftRelVersion = nv; }, false);
         action(bumpRow, "+Major", () -> { String nv = bumpSemVer(fieldValue(verInput), 0); setFieldValue(verInput, nv); host.draftRelVersion = nv; }, false);
 
-        HTMLElement titleInput = relTextField(grid, "new-rel-title", Labels.t("releases.s060", "릴리즈 제목"), "정기 기능 출시 트레인", Icons.COMPASS_DRAFTING);
+        HTMLElement titleInput = relTextField(grid, "new-rel-title", Labels.t("releases.s060", "릴리즈 제목"),
+                Labels.t("releases.plan.titlePlaceholder", "정기 기능 출시 트레인"), Icons.COMPASS_DRAFTING);
         titleInput.classList.add("form-span-full");
         if (!initTitle.isEmpty()) setFieldValue(titleInput, initTitle);
         titleInput.addEventListener("input", evt -> host.draftRelTitle = fieldValue(titleInput).trim());
@@ -688,10 +697,10 @@ final class ReleasePlanForm {
         adv.addEventListener("toggle", evt -> host.advancedOpen = adv.open);
         String advSummary = Labels.t("releases.s103", "고급 설정")
                 + " ("
-                + (initDate.isEmpty() ? "날짜" : initDate)
+                + (initDate.isEmpty() ? Labels.t("releases.plan.dateShort", "날짜") : initDate)
                 + (initCI.isEmpty() ? "" : " | CI: " + initCI)
-                + " | 롤백: " + initRb
-                + (linkedIssues.isEmpty() ? "" : " | 연결 이슈 " + linkedIssues.size() + "건")
+                + " | " + Labels.t("releases.plan.rollbackShort", "롤백") + ": " + initRb
+                + (linkedIssues.isEmpty() ? "" : " | " + Labels.t("releases.plan.linkedIssuesCount", "연결 이슈 {0}건", linkedIssues.size()))
                 + ")";
         add(adv, "summary", advSummary).className = "rel-advanced-summary";
 
@@ -726,7 +735,7 @@ final class ReleasePlanForm {
         customGatesBox.className = "rel-custom-gates";
         HTMLElement cgHead = add(customGatesBox, "div", "");
         cgHead.className = "rel-custom-gates-head";
-        add(cgHead, "strong", "추가 수동 검증 항목 (선택)");
+        add(cgHead, "strong", Labels.t("releases.plan.extraManualGates", "추가 수동 검증 항목 (선택)"));
         HTMLElement cgRows = add(customGatesBox, "div", "");
         cgRows.className = "rel-custom-gates-rows";
         List<String> availStages = new ArrayList<>();
@@ -751,7 +760,7 @@ final class ReleasePlanForm {
                 top.className = "rel-custom-gate-top";
                 if (!availStages.isEmpty()) {
                     HTMLElement stSel = add(top, "md-outlined-select", "");
-                    stSel.setAttribute("label", "스테이지");
+                    stSel.setAttribute("label", Labels.t("releases.plan.stageLabel", "스테이지"));
                     for (String sid : availStages) {
                         HTMLElement opt = add(stSel, "md-select-option", "");
                         opt.setAttribute("value", sid);
@@ -761,19 +770,22 @@ final class ReleasePlanForm {
                     setFieldValue(stSel, g.stageId);
                     stSel.addEventListener("change", e -> g.stageId = fieldValue(stSel).trim());
                 }
-                HTMLElement ttlEl = relTextField(top, "", "검증 항목 이름", "예: DB 마이그레이션 백업 확인", Icons.CIRCLE_CHECK_SOLID);
+                HTMLElement ttlEl = relTextField(top, "", Labels.t("releases.proj.msTitle", "검증 항목 이름"),
+                        Labels.t("releases.plan.manualTitlePlaceholder", "예: DB 마이그레이션 백업 확인"), Icons.CIRCLE_CHECK_SOLID);
                 if (!g.title.isEmpty()) setFieldValue(ttlEl, g.title);
                 ttlEl.addEventListener("input", e -> g.title = fieldValue(ttlEl).trim());
-                HTMLElement ownEl = relTextField(top, "", "담당자 (선택)", "이름 또는 에이전트", Icons.USERS);
+                HTMLElement ownEl = relTextField(top, "", Labels.t("releases.plan.ownerOptional", "담당자 (선택)"),
+                        Labels.t("releases.plan.ownerPlaceholder", "이름 또는 에이전트"), Icons.USERS);
                 if (!g.owner.isEmpty()) setFieldValue(ownEl, g.owner);
                 ownEl.addEventListener("input", e -> g.owner = fieldValue(ownEl).trim());
-                HTMLElement lblEl = relTextField(top, "", "라벨 (쉼표 구분)", "보안, DB, QA", Icons.SHIELD_CHECK);
+                HTMLElement lblEl = relTextField(top, "", Labels.t("releases.plan.labelsCsv", "라벨 (쉼표 구분)"),
+                        Labels.t("releases.plan.labelsPlaceholder", "보안, DB, QA"), Icons.SHIELD_CHECK);
                 if (!g.labelsCsv.isEmpty()) setFieldValue(lblEl, g.labelsCsv);
                 lblEl.addEventListener("input", e -> g.labelsCsv = fieldValue(lblEl).trim());
-                HTMLElement dueEl = relTextField(top, "", "마감일 (YYYY-MM-DD)", initDate, Icons.CLOCK);
+                HTMLElement dueEl = relTextField(top, "", Labels.t("releases.plan.dueDateLabel", "마감일 (YYYY-MM-DD)"), initDate, Icons.CLOCK);
                 if (!g.dueDate.isEmpty()) setFieldValue(dueEl, g.dueDate);
                 dueEl.addEventListener("input", e -> g.dueDate = fieldValue(dueEl).trim());
-                action(top, "삭제", () -> {
+                action(top, Labels.t("releases.plan.deleteGate", "삭제"), () -> {
                     host.customPlanGates.remove(idx);
                     rebuildCustomGates[0].run();
                 }, false);
@@ -781,15 +793,15 @@ final class ReleasePlanForm {
                 HTMLElement chkEl = (HTMLElement) DomGlobal.document.createElement("md-outlined-text-field");
                 chkEl.setAttribute("type", "textarea");
                 chkEl.setAttribute("rows", "2");
-                chkEl.setAttribute("label", "체크리스트 (줄바꿈으로 구분, 선택)");
-                chkEl.setAttribute("placeholder", "스냅샷 백업 완료 확인\n롤백 스크립트 리허설");
+                chkEl.setAttribute("label", Labels.t("releases.plan.checklistLabel", "체크리스트 (줄바꿈으로 구분, 선택)"));
+                chkEl.setAttribute("placeholder", Labels.t("releases.plan.checklistPlaceholder", "스냅샷 백업 완료 확인\n롤백 스크립트 리허설"));
                 chkEl.className = "form-span-full";
                 row.appendChild(chkEl);
                 if (!g.checklistText.isEmpty()) setFieldValue(chkEl, g.checklistText);
                 chkEl.addEventListener("input", e -> g.checklistText = fieldValue(chkEl));
             }
         };
-        action(cgHead, "+ 수동 검증 항목 추가", () -> {
+        action(cgHead, Labels.t("releases.plan.addManualGate", "+ 수동 검증 항목 추가"), () -> {
             CustomGateDraft g = new CustomGateDraft();
             if (!availStages.isEmpty()) g.stageId = availStages.get(0);
             host.customPlanGates.add(g);
@@ -836,25 +848,25 @@ final class ReleasePlanForm {
             HTMLElement resetBox = add(panel, "div", "");
             resetBox.className = "proj-ms-card";
             resetBox.style.setProperty("margin-top", "4px");
-            add(resetBox, "strong", "재검증 범위 (선택적 초기화)").className = "proj-ms-label";
-            add(resetBox, "p", "배포 스크립트나 워크플로 수정처럼 선행 스테이지와 무관한 변경은 해당 스테이지부터만 재검증할 수 있습니다.").className = "hint";
+            add(resetBox, "strong", Labels.t("releases.plan.reverifyScope", "재검증 범위 (선택적 초기화)")).className = "proj-ms-label";
+            add(resetBox, "p", Labels.t("releases.plan.reverifyHint", "배포 스크립트나 워크플로 수정처럼 선행 스테이지와 무관한 변경은 해당 스테이지부터만 재검증할 수 있습니다.")).className = "hint";
             HTMLElement resetGrid = add(resetBox, "div", "");
             resetGrid.className = "proj-ms-card-sub";
             HTMLElement resetSel = add(resetGrid, "md-outlined-select", "");
             resetSel.id = "edit-rel-reset-stage";
-            resetSel.setAttribute("label", "초기화 시작 스테이지");
+            resetSel.setAttribute("label", Labels.t("releases.plan.resetStartStage", "초기화 시작 스테이지"));
             HTMLElement optAll = add(resetSel, "md-select-option", "");
             optAll.setAttribute("value", "");
             optAll.setAttribute("selected", "");
-            add(optAll, "div", "전체 스테이지 초기화 (기본, 권장)").setAttribute("slot", "headline");
+            add(optAll, "div", Labels.t("releases.plan.resetAllStages", "전체 스테이지 초기화 (기본, 권장)")).setAttribute("slot", "headline");
             for (int si = 1; si < availStages.size(); si++) {
                 String sid = availStages.get(si);
                 HTMLElement optSt = add(resetSel, "md-select-option", "");
                 optSt.setAttribute("value", sid);
-                add(optSt, "div", sid + " 부터만 재검증 (선행 스테이지 통과 이력 유지)").setAttribute("slot", "headline");
+                add(optSt, "div", Labels.t("releases.plan.resetFromStage", "{0} 부터만 재검증 (선행 스테이지 통과 이력 유지)", sid)).setAttribute("slot", "headline");
             }
-            HTMLElement reasonEl = relTextField(resetGrid, "edit-rel-reset-reason", "부분 재검증 사유 (선택)",
-                    "예: 배포 스크립트/워크플로 수정 (선행 스테이지 무관)", Icons.FILE_LINES);
+            HTMLElement reasonEl = relTextField(resetGrid, "edit-rel-reset-reason", Labels.t("releases.plan.partialReverifyReason", "부분 재검증 사유 (선택)"),
+                    Labels.t("releases.plan.partialReverifyPlaceholder", "예: 배포 스크립트/워크플로 수정 (선행 스테이지 무관)"), Icons.FILE_LINES);
             reasonEl.style.setProperty("display", "none");
             resetSel.addEventListener("change", evt -> {
                 String v = fieldValue(resetSel).trim();
@@ -901,7 +913,7 @@ final class ReleasePlanForm {
                 Host.updateReleasePlan(targetEditId, patch.toString());
                 Host.go("/releases");
             }, true, Icons.CIRCLE_CHECK_SOLID, false).id = "submit-new-release";
-            action(actions, "수정 취소", () -> {
+            action(actions, Labels.t("releases.plan.cancelEdit", "수정 취소"), () -> {
                 host.editingReleaseId = "";
                 host.hydratedEditReleaseId = "";
                 host.clearReleaseDraftInputs();
