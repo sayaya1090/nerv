@@ -283,62 +283,6 @@ func AtomicReplaceBinary(stagedArtifactPath, targetPath string) error {
 	return nil
 }
 
-// TriggerPeerSync notifies a paired peer over mTLS to immediately pull and apply any staged
-// upgrades from its coordinators without waiting for the background poll interval.
-func (c *Catalog) TriggerPeerSync(ctx context.Context, peerID string, overrideClient *http.Client) ([]PeerApplyResult, error) {
-	if c == nil {
-		return nil, errors.New("node catalog unavailable")
-	}
-	pid := strings.TrimSpace(peerID)
-	var target *Peer
-	for _, p := range c.ListPeers() {
-		if p.ID == pid {
-			cp := p
-			target = &cp
-			break
-		}
-	}
-	if target == nil {
-		return nil, fmt.Errorf("peer %q not found", peerID)
-	}
-	baseURL := strings.TrimRight(strings.TrimSpace(target.URL), "/")
-	if baseURL == "" {
-		return nil, fmt.Errorf("peer %q has empty URL", peerID)
-	}
-	client := overrideClient
-	var tr *http.Transport
-	if client == nil {
-		client, tr = c.peerClient(*target)
-	}
-	if tr != nil {
-		defer tr.CloseIdleConnections()
-	}
-	reqCtx, cancel := context.WithTimeout(ctx, defaultPeerUpgradePoll)
-	defer cancel()
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, baseURL+peerUpgradeTriggerSyncRoute, bytes.NewReader([]byte("{}")))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return nil, fmt.Errorf("peer trigger-sync returned HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(msg)))
-	}
-	var body struct {
-		Triggered bool              `json:"triggered"`
-		Results   []PeerApplyResult `json:"results"`
-	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&body); err != nil {
-		return nil, err
-	}
-	return body.Results, nil
-}
-
 // PollAndApplyUpgrades polls all registered peers for staged cluster upgrades targeting
 // this node, downloads and SHA-256 verifies each artifact via PullAndVerifyFromCoordinator,
 // applies the binary replacement, acknowledges completion to the coordinator over mTLS,

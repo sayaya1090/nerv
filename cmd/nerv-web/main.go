@@ -11,8 +11,10 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -48,6 +50,8 @@ func localBuildVersionInfo() nodecatalog.NodeVersionInfo {
 		CommitSHA:       commit,
 		ProtocolVersion: nodecatalog.DefaultProtocolVersion,
 		ReleaseChannel:  "stable",
+		OS:              runtime.GOOS,
+		Arch:            runtime.GOARCH,
 		IsDevBuild:      nodecatalog.IsDevVersion(ver),
 	}
 }
@@ -357,6 +361,27 @@ func main() {
 		}
 		fmt.Fprintln(os.Stderr, "============================================================")
 	}
+	var restartRequested atomic.Bool
+	defer func() {
+		if !restartRequested.Load() {
+			return
+		}
+		if isManagedByServiceSupervisor() {
+			fmt.Fprintln(os.Stderr, "nerv-web: exiting cleanly so service supervisor restarts updated binary")
+			return
+		}
+		if err := reexecSelf(); err != nil {
+			fmt.Fprintf(os.Stderr, "nerv-web: standalone re-exec failed: %v\n", err)
+		}
+	}()
+	srv.SetPeerUpgradeApplyOptions(nodecatalog.PeerApplyOptions{
+		RestartFunc: func(ctx context.Context, man nodecatalog.UpgradeManifest) error {
+			fmt.Fprintf(os.Stderr, "nerv-web: upgrade %s (%s) applied; scheduling graceful restart\n", man.UpgradeID, man.Version)
+			restartRequested.Store(true)
+			stopSched()
+			return nil
+		},
+	})
 	svc.Scheduler().Start(schedCtx, srv.NotifyZone)
 	go srv.MonitorReleaseRollouts(schedCtx)
 	srv.ResumeShutdownPausedCases(schedCtx)
@@ -367,6 +392,9 @@ func main() {
 	defer srv.Close()
 	if directory != nil {
 		directory.SetHandoffNotify(srv.NotifyNodeCatalog)
+		directory.SetUpgradeSyncTrigger(func(ctx context.Context) []nodecatalog.PeerApplyResult {
+			return srv.SyncPeerUpgradesNow(ctx)
+		})
 		stop, err := directory.Start(schedCtx, srv.NotifyNodeCatalog)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "node catalog:", err)

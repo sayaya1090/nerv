@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"os"
+	"runtime"
 	"strings"
 	"time"
 
@@ -21,6 +22,7 @@ func (s *Server) registerPeerUpgradeRoutes() {
 	s.mux.HandleFunc("POST /api/peers/upgrade/trigger", s.handleTriggerManualUpgrade)
 	s.mux.HandleFunc("POST /api/peers/upgrade/{upgradeID}/approve", s.handleApproveClusterUpgrade)
 	s.mux.HandleFunc("POST /api/peers/upgrade/{upgradeID}/apply-local", s.handleApplyLocalUpgrade)
+	s.mux.HandleFunc("POST /api/peers/upgrade/{upgradeID}/sync-peers", s.handleSyncUpgradeToPeers)
 	s.mux.HandleFunc("POST /api/peers/upgrade/{upgradeID}/cancel", s.handleCancelClusterUpgrade)
 	s.mux.HandleFunc("GET /api/peers/upgrade/{upgradeID}/artifact", s.handleDownloadStagedUpgradeArtifact)
 	s.mux.HandleFunc("POST /api/peers/upgrade/{upgradeID}/ack", s.handleAckPeerUpgrade)
@@ -75,6 +77,68 @@ func (s *Server) defaultTargetPeerIDs() []string {
 	return ids
 }
 
+type upgradePeerDetail struct {
+	PeerID         string `json:"peer_id"`
+	Status         string `json:"status"` // "applied" | "offline" | "arch_mismatch" | "error" | "pending"
+	CurrentVersion string `json:"current_version,omitempty"`
+	Platform       string `json:"platform,omitempty"`
+	Detail         string `json:"detail,omitempty"`
+}
+
+type upgradeManifestView struct {
+	nodecatalog.UpgradeManifest
+	PeerDetails []upgradePeerDetail `json:"peer_details,omitempty"`
+}
+
+func buildUpgradePeerDetails(man nodecatalog.UpgradeManifest, livePeers []nodecatalog.PeerLiveStatus) []upgradePeerDetail {
+	if len(man.TargetPeers) == 0 {
+		return nil
+	}
+	byID := make(map[string]nodecatalog.PeerLiveStatus, len(livePeers))
+	for _, lp := range livePeers {
+		byID[lp.PeerID] = lp
+	}
+	stagedPlat := strings.TrimSpace(man.Platform)
+	details := make([]upgradePeerDetail, 0, len(man.TargetPeers))
+	for _, pid := range man.TargetPeers {
+		d := upgradePeerDetail{PeerID: pid, Status: "pending"}
+		lp, hasLive := byID[pid]
+		if hasLive {
+			d.CurrentVersion = lp.Version
+			d.Platform = lp.Platform
+		}
+		if man.PeerStatuses[pid] == "applied" {
+			d.Status = "applied"
+			details = append(details, d)
+			continue
+		}
+		if errMsg := strings.TrimSpace(man.PeerErrors[pid]); errMsg != "" {
+			if strings.Contains(errMsg, "arch_mismatch") {
+				d.Status = "arch_mismatch"
+			} else {
+				d.Status = "error"
+			}
+			d.Detail = errMsg
+			details = append(details, d)
+			continue
+		}
+		if hasLive && lp.Status != "online" {
+			d.Status = "offline"
+			d.Detail = lp.Error
+			details = append(details, d)
+			continue
+		}
+		if hasLive && stagedPlat != "" && lp.Platform != "" && lp.Platform != stagedPlat {
+			d.Status = "arch_mismatch"
+			d.Detail = "peer=" + lp.Platform + ", staged=" + stagedPlat
+			details = append(details, d)
+			continue
+		}
+		details = append(details, d)
+	}
+	return details
+}
+
 func (s *Server) handleGetClusterUpgradeStatus(w http.ResponseWriter, r *http.Request) {
 	if s.authenticate(r) != privSecureManager {
 		writeJSONError(w, http.StatusForbidden, "node administrator required")
@@ -87,11 +151,22 @@ func (s *Server) handleGetClusterUpgradeStatus(w http.ResponseWriter, r *http.Re
 	} else {
 		livePeers = []nodecatalog.PeerLiveStatus{}
 	}
+	rawUpgrades := mgr.ListUpgrades()
+	upgrades := make([]upgradeManifestView, 0, len(rawUpgrades))
+	for _, u := range rawUpgrades {
+		upgrades = append(upgrades, upgradeManifestView{
+			UpgradeManifest: u,
+			PeerDetails:     buildUpgradePeerDetails(u, livePeers),
+		})
+	}
 	writeNoStoreJSON(w, http.StatusOK, map[string]any{
-		"local_version":    mgr.LocalVersion(),
-		"release_feed_url": mgr.FeedURL(),
-		"peers":            livePeers,
-		"upgrades":         mgr.ListUpgrades(),
+		"local_version":     mgr.LocalVersion(),
+		"local_platform":    runtime.GOOS + "/" + runtime.GOARCH,
+		"release_feed_url":  mgr.FeedURL(),
+		"auto_sync":         s.peerUpgradeAutoSyncEnabled(),
+		"restart_supported": s.buildPeerApplyOptions().RestartFunc != nil,
+		"peers":             livePeers,
+		"upgrades":          upgrades,
 	})
 }
 
@@ -280,6 +355,87 @@ func (s *Server) handleApplyLocalUpgrade(w http.ResponseWriter, r *http.Request)
 			_ = restartFn(context.Background(), snap)
 		}()
 	}
+}
+
+// SetPeerUpgradeApplyOptions configures the binary replacement and restart hooks used for
+// both local self-upgrade and peer upgrade polling.
+func (s *Server) SetPeerUpgradeApplyOptions(opts nodecatalog.PeerApplyOptions) {
+	if s == nil {
+		return
+	}
+	cp := opts
+	s.settingsMu.Lock()
+	s.peerUpgradeApplyOpts = &cp
+	if s.upgradeMgr != nil {
+		s.upgradeMgr.SetLocalApplyOptions(cp)
+	}
+	s.settingsMu.Unlock()
+}
+
+// SyncPeerUpgradesNow immediately polls paired coordinators for staged upgrades and applies them.
+func (s *Server) SyncPeerUpgradesNow(ctx context.Context) []nodecatalog.PeerApplyResult {
+	if s == nil || s.nodeCatalog == nil {
+		return nil
+	}
+	results := s.nodeCatalog.PollAndApplyUpgrades(ctx, s.buildPeerApplyOptions())
+	if len(results) > 0 {
+		s.broadcastSSE(zone.Secure)
+	}
+	return results
+}
+
+func (s *Server) handleSyncUpgradeToPeers(w http.ResponseWriter, r *http.Request) {
+	if s.authenticate(r) != privSecureManager {
+		writeJSONError(w, http.StatusForbidden, "node administrator required")
+		return
+	}
+	upgradeID := strings.TrimSpace(r.PathValue("upgradeID"))
+	mgr := s.ensureUpgradeManager()
+	man, ok := mgr.GetUpgrade(upgradeID)
+	if !ok {
+		writeJSONError(w, http.StatusNotFound, "upgrade not found")
+		return
+	}
+	if s.nodeCatalog == nil {
+		writeNoStoreJSON(w, http.StatusOK, map[string]any{
+			"triggered": false,
+			"upgrade":   man,
+			"results":   map[string]any{},
+		})
+		return
+	}
+	peerResults := make(map[string]any, len(man.TargetPeers))
+	for _, pid := range man.TargetPeers {
+		if man.PeerStatuses[pid] == "applied" {
+			continue
+		}
+		res, err := s.nodeCatalog.TriggerPeerSync(r.Context(), pid, s.peerPairClient)
+		if err != nil {
+			mgr.RecordPeerError(upgradeID, pid, err.Error())
+			peerResults[pid] = map[string]any{"error": err.Error()}
+			continue
+		}
+		var peerErr string
+		for _, item := range res {
+			if item.UpgradeID == upgradeID && strings.TrimSpace(item.Error) != "" {
+				peerErr = item.Error
+				break
+			}
+		}
+		if peerErr != "" {
+			mgr.RecordPeerError(upgradeID, pid, peerErr)
+		} else {
+			mgr.RecordPeerError(upgradeID, pid, "")
+		}
+		peerResults[pid] = map[string]any{"results": res}
+	}
+	updated, _ := mgr.GetUpgrade(upgradeID)
+	s.broadcastSSE(zone.Secure)
+	writeNoStoreJSON(w, http.StatusOK, map[string]any{
+		"triggered": true,
+		"upgrade":   updated,
+		"results":   peerResults,
+	})
 }
 
 func (s *Server) handleCancelClusterUpgrade(w http.ResponseWriter, r *http.Request) {

@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -94,8 +95,9 @@ type Catalog struct {
 	wsMetaProvider  func(string) *WorkspaceMetaSnapshot
 	mu              sync.RWMutex
 	nodes           map[string]Node
-	localVersion    NodeVersionInfo
-	upgradeMgr      *ClusterUpgradeManager
+	localVersion       NodeVersionInfo
+	upgradeMgr         *ClusterUpgradeManager
+	upgradeSyncTrigger func(context.Context) []PeerApplyResult
 }
 
 // LocalVersionInfo returns the NERV binary & protocol version advertised by this node.
@@ -105,6 +107,12 @@ func (c *Catalog) LocalVersionInfo() NodeVersionInfo {
 	v := c.localVersion
 	if strings.TrimSpace(v.ProtocolVersion) == "" {
 		v.ProtocolVersion = DefaultProtocolVersion
+	}
+	if strings.TrimSpace(v.OS) == "" {
+		v.OS = runtime.GOOS
+	}
+	if strings.TrimSpace(v.Arch) == "" {
+		v.Arch = runtime.GOARCH
 	}
 	v.IsDevBuild = v.IsDevBuild || IsDevVersion(v.Version)
 	return v
