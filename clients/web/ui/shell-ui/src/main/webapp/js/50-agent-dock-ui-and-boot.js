@@ -136,6 +136,29 @@
     return row;
   }
 
+  function formatDockMessageTime(rawIso, now = new Date()) {
+    const raw = String(rawIso || "").trim();
+    if (!raw) return {label: "", title: "", iso: ""};
+    const d = new Date(raw);
+    if (Number.isNaN(d.getTime())) return {label: "", title: "", iso: ""};
+    const pad2 = n => String(n).padStart(2, "0");
+    const yyyy = d.getFullYear();
+    const mm = pad2(d.getMonth() + 1);
+    const dd = pad2(d.getDate());
+    const hh = pad2(d.getHours());
+    const min = pad2(d.getMinutes());
+    const ss = pad2(d.getSeconds());
+    const ref = now instanceof Date && !Number.isNaN(now.getTime()) ? now : new Date();
+    const sameDay = d.getFullYear() === ref.getFullYear()
+      && d.getMonth() === ref.getMonth()
+      && d.getDate() === ref.getDate();
+    return {
+      label: sameDay ? `${hh}:${min}` : `${mm}-${dd} ${hh}:${min}`,
+      title: `${yyyy}-${mm}-${dd} ${hh}:${min}:${ss}`,
+      iso: d.toISOString()
+    };
+  }
+
   function buildDockMessageNode(msg) {
     const item = document.createElement("div");
     item.className = `dock-msg ${msg.role}${msg.pending ? " pending" : ""}${msg.error ? " error" : ""}${(msg.status === "cancelled" || msg.status === "interrupted") ? " cancelled" : ""}`;
@@ -459,8 +482,26 @@
         }
       }
     }
-    msg._el = item;
-    return item;
+    const row = document.createElement("div");
+    row.className = `dock-msg-row ${msg.role}`;
+    const timeInfo = msg.pending ? {label: "", title: "", iso: ""} : formatDockMessageTime(msg.createdAt || msg.created_at || msg.ts);
+    let timeEl = null;
+    if (timeInfo.label) {
+      timeEl = document.createElement("time");
+      timeEl.className = "dock-msg-time";
+      timeEl.setAttribute("datetime", timeInfo.iso);
+      timeEl.title = timeInfo.title;
+      timeEl.textContent = timeInfo.label;
+    }
+    if (msg.role === "user") {
+      if (timeEl) row.append(timeEl);
+      row.append(item);
+    } else {
+      row.append(item);
+      if (timeEl) row.append(timeEl);
+    }
+    msg._el = row;
+    return row;
   }
 
   function appendDockMessage(seatId, msg, before) {
@@ -761,7 +802,7 @@
       if (!entry?.steer_id) throw new Error(t("dock.noReceipt", "추가 지시의 접수를 확인할 수 없습니다."));
       const thread = getDockMessages(run.seat_id);
       if (!thread.some(m => m.inquiryId === entry.steer_id)) {
-        const msg = {role:"user", inquiryId:entry.steer_id, steeringStatus:entry.delivery_status || "registered", text:entry.directive, contextLabel:run.case_id};
+        const msg = {role:"user", inquiryId:entry.steer_id, steeringStatus:entry.delivery_status || "registered", text:entry.directive, contextLabel:run.case_id, createdAt:entry.created_at || new Date().toISOString()};
         thread.push(msg);
         appendDockMessage(run.seat_id, msg);
       }
@@ -1073,7 +1114,7 @@
           setDockDrawerOpen(true);
           const thread = getDockMessages(bridge.seatId);
           const reqId = `setup_${Date.now()}`;
-          const userMsg = {role: "user", requestId: reqId, text: question, contextLabel: bridge.seatLabel};
+          const userMsg = {role: "user", requestId: reqId, text: question, contextLabel: bridge.seatLabel, createdAt: new Date().toISOString()};
           thread.push(userMsg);
           appendDockMessage(bridge.seatId, userMsg);
           const pendingMsg = {role: "assistant", requestId: reqId, seatLabel: bridge.seatLabel, text: t("setup.dock.thinking", "프로비저닝 초안을 분석하는 중…"), pending: true};
@@ -1083,11 +1124,13 @@
             const reply = await bridge.send(question);
             pendingMsg.pending = false;
             pendingMsg.text = reply;
+            pendingMsg.createdAt = new Date().toISOString();
             replaceDockMessage(bridge.seatId, pendingMsg);
           } catch (err) {
             pendingMsg.pending = false;
             pendingMsg.error = true;
             pendingMsg.text = err?.message || String(err);
+            pendingMsg.createdAt = new Date().toISOString();
             replaceDockMessage(bridge.seatId, pendingMsg);
           }
           return;
@@ -1143,7 +1186,7 @@
         const thread = getDockMessages(targetSeatId);
         const waitingForAnswer = thread.some(m => m.role === "assistant" && m.pending && !m.caseId);
         const abortController = new AbortController();
-        const userMsg = {role: "user", requestId, text: question, contextLabel: contextChipText};
+        const userMsg = {role: "user", requestId, text: question, contextLabel: contextChipText, createdAt: new Date().toISOString()};
         thread.push(userMsg);
         appendDockMessage(targetSeatId, userMsg);
         const pendingMsg = {role: "assistant", requestId, seatLabel, text: waitingForAnswer ? t("dock.waitTurn", "앞선 대화 턴의 응답을 기다리는 중…") : t("dock.preparingAnswer", "응답을 정리하는 중입니다..."), pending: true, _abortController: abortController};
@@ -1177,6 +1220,7 @@
           pendingMsg.pending = false;
           pendingMsg.status = res?.status || "";
           pendingMsg.error = Boolean(res?.error);
+          pendingMsg.createdAt = res?.completed_at || res?.updated_at || res?.created_at || new Date().toISOString();
           pendingMsg.text = res?.error || res?.answer || res?.message || t("dock.replyReceived", "응답을 받았습니다.");
           if (res?.thinking) pendingMsg.thinking = res.thinking;
           if (Array.isArray(res?.tool_calls) && res.tool_calls.length > 0) {
@@ -1231,6 +1275,7 @@
           pendingMsg.pending = false;
           pendingMsg.status = classified.status;
           pendingMsg.error = classified.error;
+          pendingMsg.createdAt = new Date().toISOString();
           pendingMsg.text = classified.text;
           replaceDockMessage(targetSeatId, pendingMsg);
         } finally {

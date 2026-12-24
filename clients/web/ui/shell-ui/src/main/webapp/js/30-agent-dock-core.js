@@ -142,6 +142,9 @@
         const user = thread.find(m => m.role === "user" && matches(m));
         if (user) {
           if (!user.inquiryId) user.inquiryId = inq.inquiry_id;
+          if (!user.createdAt && (inq.created_at || inq.asked_at)) {
+            user.createdAt = inq.created_at || inq.asked_at;
+          }
           if (user.liveRunId && inq.run_id && user.liveRunId === inq.run_id) user.liveRunId = "";
           if (inq.steering_status && user.steeringStatus !== inq.steering_status) {
             user.steeringStatus = inq.steering_status;
@@ -151,7 +154,14 @@
         const audience = dockPrivateSession && !inq.case_id ? (inq.session_id === dockPrivateSession ? t("dock.privateMode","개인 대화") : t("dock.shared","워크스페이스 대화")) : "";
         const question = inq.case_id ? {text:inq.question} : parseStoredDockQuestion(inq.question);
         if (!user && question.text) {
-          const msg = {role:"user", inquiryId:inq.inquiry_id, steeringStatus:inq.steering_status, text:question.text, contextLabel:[audience,question.contextLabel || inq.case_id].filter(Boolean).join(" · ")};
+          const msg = {
+            role:"user",
+            inquiryId:inq.inquiry_id,
+            steeringStatus:inq.steering_status,
+            text:question.text,
+            contextLabel:[audience,question.contextLabel || inq.case_id].filter(Boolean).join(" · "),
+            createdAt:inq.created_at || inq.asked_at || inq.updated_at || ""
+          };
           const response = thread.find(m => m.role === "assistant" && matches(m));
           if (response) thread.splice(thread.indexOf(response), 0, msg);
           else thread.push(msg);
@@ -168,6 +178,7 @@
         Object.assign(msg, {
           seatLabel:s.display_name || s.name || id, inquiryId:inq.inquiry_id, status:inq.status,
           text:inq.error || inq.answer, preview:inq.error || inq.answer, pending:false, liveRunId:"",
+          createdAt:inq.completed_at || inq.answered_at || inq.updated_at || inq.created_at || msg.createdAt || new Date().toISOString(),
           _reconnecting:false, _reconnectMisses:0,
           caseId:inq.case_id, outputId:inq.output_id, completedRunId:inq.run_id, thinking:inq.thinking || msg.thinking || "",
           toolCalls:inq.tool_calls || msg.toolCalls || [],
@@ -380,7 +391,8 @@
                 requestId: run.request_id || "",
                 liveRunId: run.run_id,
                 text: parsed.text,
-                contextLabel: [audience, parsed.contextLabel || run.case_id].filter(Boolean).join(" · ")
+                contextLabel: [audience, parsed.contextLabel || run.case_id].filter(Boolean).join(" · "),
+                createdAt: run.started_at || run.created_at || ""
               };
               if (msg) {
                 thread.splice(thread.indexOf(msg), 0, userMsg);
