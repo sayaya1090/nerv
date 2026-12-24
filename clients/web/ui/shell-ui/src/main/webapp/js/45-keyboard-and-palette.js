@@ -1,5 +1,13 @@
-  // CASE-NERV-478 / CASE-NERV-626: Global Keyboard Shortcuts (Alt/Option + event.code),
-  // OS-aware shortcut formatting, Alt Hold-to-Peek Overlay, Cheatsheet (Alt+/ or ?), & Command Palette (Cmd/Ctrl+K)
+  // CASE-NERV-478 / CASE-NERV-626: Global Keyboard Shortcuts (Alt/Option + 1..6, G -> I/C/R/H/A/S,
+  // Control/Alt Hold-to-Peek Overlay with immediate execution, OS-aware labels, Cheatsheet, & Command Palette)
+  const SHORTCUT_GO_MAP = {
+    i: "/inbox",
+    c: "/cases",
+    r: "/releases",
+    h: "/hub",
+    a: "/companions",
+    s: "/settings"
+  };
   const SHORTCUT_ALT_NAV_ROUTES = [
     ["1", "/inbox"],
     ["2", "/cases"],
@@ -10,6 +18,8 @@
   ];
   const SHORTCUT_ALT_NAV_MAP = Object.fromEntries(SHORTCUT_ALT_NAV_ROUTES);
   const PEEK_HOLD_MS = 250;
+  let goSequenceArmed = false;
+  let goSequenceTimer = null;
   let peekHoldTimer = null;
   let peekActive = false;
   let peekHintTargets = [];
@@ -55,9 +65,18 @@
     return "";
   }
 
+  function isControlKeyEvent(e) {
+    if (!e) return false;
+    return e.key === "Control" || e.code === "ControlLeft" || e.code === "ControlRight";
+  }
+
   function isAltKeyEvent(e) {
     if (!e) return false;
     return e.key === "Alt" || e.code === "AltLeft" || e.code === "AltRight";
+  }
+
+  function isPeekHoldKeyEvent(e) {
+    return isAltKeyEvent(e) || isControlKeyEvent(e);
   }
 
   function isEditableShortcutTarget(el) {
@@ -71,12 +90,17 @@
     return false;
   }
 
+  function disarmGoSequence() {
+    goSequenceArmed = false;
+    if (goSequenceTimer) { clearTimeout(goSequenceTimer); goSequenceTimer = null; }
+  }
+
   const shortcutPeek$ = (typeof rx !== "undefined" && rx) ? new rx.BehaviorSubject(false) : null;
   if (shortcutPeek$ && typeof window !== "undefined") {
     window.__nerv_shortcut_peek$ = shortcutPeek$;
   }
 
-  // --- 1. Alt/Option Hold-to-Peek Keycap Hint Overlay ---
+  // --- 1. Alt/Option & Control Hold-to-Peek Keycap Hint Overlay ---
   function hideShortcutPeekOverlay() {
     if (peekHoldTimer) { clearTimeout(peekHoldTimer); peekHoldTimer = null; }
     peekActive = false;
@@ -210,14 +234,14 @@
     const rows = [
       [formatShortcut("mod+k"), t("shell.shortcut.palette", "커맨드 팔레트 열기")],
       [formatShortcut("mod+j"), t("shell.shortcut.dockToggle", "에이전트 독 열기 / 닫기")],
-      [formatShortcut("alt-hold"), t("shell.shortcut.peek", "실시간 단축키 힌트 보기")],
+      [formatShortcut("alt-hold") + " / Ctrl", t("shell.shortcut.peek", "실시간 단축키 힌트 보기")],
       ["↑ / ↓", t("shell.shortcut.dockHistory", "독 이전 메시지 히스토리 순회")],
-      [formatShortcut("alt+1"), t("shell.shortcut.goInbox", "결정 수신함으로 이동")],
-      [formatShortcut("alt+2"), t("shell.shortcut.goCases", "케이스 화면으로 이동")],
-      [formatShortcut("alt+3"), t("shell.shortcut.goReleases", "릴리즈 화면으로 이동")],
-      [formatShortcut("alt+4"), t("shell.shortcut.goCompanions", "컴패니언 화면으로 이동")],
-      [formatShortcut("alt+5"), t("shell.shortcut.goHub", "산출물 허브로 이동")],
-      [formatShortcut("alt+6"), t("shell.shortcut.goSettings", "설정 화면으로 이동")],
+      [formatShortcut("alt+1") + " / G I", t("shell.shortcut.goInbox", "결정 수신함으로 이동")],
+      [formatShortcut("alt+2") + " / G C", t("shell.shortcut.goCases", "케이스 화면으로 이동")],
+      [formatShortcut("alt+3") + " / G R", t("shell.shortcut.goReleases", "릴리즈 화면으로 이동")],
+      [formatShortcut("alt+4") + " / G A", t("shell.shortcut.goCompanions", "컴패니언 화면으로 이동")],
+      [formatShortcut("alt+5") + " / G H", t("shell.shortcut.goHub", "산출물 허브로 이동")],
+      [formatShortcut("alt+6") + " / G S", t("shell.shortcut.goSettings", "설정 화면으로 이동")],
       [formatShortcut("alt+/") + " / ?", t("shell.shortcut.help", "전체 단축키")],
       ["Esc", t("shell.shortcut.esc", "열린 팔레트·모달·독 닫기")]
     ];
@@ -248,14 +272,14 @@
     };
     // Screens
     const screens = [
-      ["/inbox", t("menu.inbox", "결정 수신함"), formatShortcut("alt+1") + " alt+1 inbox"],
-      ["/cases", t("menu.cases", "케이스"), formatShortcut("alt+2") + " alt+2 cases"],
-      ["/releases", t("menu.releases", "릴리즈 및 배포"), formatShortcut("alt+3") + " alt+3 releases"],
-      ["/companions", t("menu.seats", "컴패니언"), formatShortcut("alt+4") + " alt+4 companions seats"],
-      ["/hub", t("menu.hub", "산출물"), formatShortcut("alt+5") + " alt+5 hub docs"],
+      ["/inbox", t("menu.inbox", "결정 수신함"), formatShortcut("alt+1") + " alt+1 G I inbox"],
+      ["/cases", t("menu.cases", "케이스"), formatShortcut("alt+2") + " alt+2 G C cases"],
+      ["/releases", t("menu.releases", "릴리즈 및 배포"), formatShortcut("alt+3") + " alt+3 G R releases"],
+      ["/companions", t("menu.seats", "컴패니언"), formatShortcut("alt+4") + " alt+4 G A companions seats"],
+      ["/hub", t("menu.hub", "산출물"), formatShortcut("alt+5") + " alt+5 G H hub docs"],
       ["/agents", t("menu.agents", "런타임 · 스케줄러"), "agents runtime scheduler"],
       ["/cost", t("menu.cost", "비용 · 품질"), "cost tokens"],
-      ["/settings", t("menu.settings", "설정"), formatShortcut("alt+6") + " alt+6 settings"]
+      ["/settings", t("menu.settings", "설정"), formatShortcut("alt+6") + " alt+6 G S settings"]
     ];
     const catNav = t("shell.palette.catNav", "화면 이동");
     for (const [p, lbl, kw] of screens) {
@@ -425,9 +449,10 @@
   if (typeof document !== "undefined" && document.addEventListener) {
     document.addEventListener("keydown", e => {
       if (!zone) return;
-      // Alt/Option hold-to-peek detection: match e.key or physical e.code (for Korean IME Process events),
-      // ignore OS key repeats while held, and execute Alt+1..6 / Alt+/ immediately even while peek is active.
-      if (isAltKeyEvent(e) && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
+      // Alt/Option or Control hold-to-peek detection: match e.key or physical e.code (for Korean IME Process events),
+      // ignore OS key repeats while held.
+      if ((isAltKeyEvent(e) && !e.metaKey && !e.ctrlKey && !e.shiftKey)
+          || (isControlKeyEvent(e) && !e.metaKey && !e.altKey && !e.shiftKey)) {
         if (!e.repeat && !peekHoldTimer && !peekActive) {
           peekHoldTimer = setTimeout(() => {
             peekHoldTimer = null;
@@ -439,18 +464,40 @@
 
       const mod = e.metaKey || e.ctrlKey;
       const resolvedKey = resolveShortcutKey(e);
+      const wasPeekActive = peekActive;
 
       // Alt + 1..6 (screen navigation) & Alt + / (shortcut cheatsheet):
       // uses physical e.code so Korean IME and macOS Option special chars work identically.
       if (e.altKey && !mod && !e.shiftKey) {
         if (SHORTCUT_ALT_NAV_MAP[resolvedKey]) {
           e.preventDefault();
+          disarmGoSequence();
           hideShortcutPeekOverlay();
           go(SHORTCUT_ALT_NAV_MAP[resolvedKey]);
           return;
         }
         if (resolvedKey === "/") {
           e.preventDefault();
+          disarmGoSequence();
+          hideShortcutPeekOverlay();
+          if (cheatsheetOpen) closeShortcutCheatsheet();
+          else openShortcutCheatsheet();
+          return;
+        }
+      }
+
+      // Immediate execution while Control hold-to-peek overlay is active (Control + I/C/R/H/A/S/K/J/? or 1..6)
+      if (wasPeekActive && e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (SHORTCUT_GO_MAP[resolvedKey] || SHORTCUT_ALT_NAV_MAP[resolvedKey]) {
+          e.preventDefault();
+          disarmGoSequence();
+          hideShortcutPeekOverlay();
+          go(SHORTCUT_GO_MAP[resolvedKey] || SHORTCUT_ALT_NAV_MAP[resolvedKey]);
+          return;
+        }
+        if (resolvedKey === "?" || resolvedKey === "/") {
+          e.preventDefault();
+          disarmGoSequence();
           hideShortcutPeekOverlay();
           if (cheatsheetOpen) closeShortcutCheatsheet();
           else openShortcutCheatsheet();
@@ -462,17 +509,20 @@
 
       if (mod && !e.altKey && !e.shiftKey && resolvedKey === "k") {
         e.preventDefault();
+        disarmGoSequence();
         if (paletteOpen) closeCommandPalette();
         else openCommandPalette();
         return;
       }
       if (mod && !e.altKey && !e.shiftKey && resolvedKey === "j") {
         e.preventDefault();
+        disarmGoSequence();
         setDockDrawerOpen(!dockOpen);
         if (dockOpen) setTimeout(() => $("dock-input")?.focus?.(), 20);
         return;
       }
       if (e.key === "Escape") {
+        disarmGoSequence();
         if (paletteOpen) { e.preventDefault(); closeCommandPalette(); return; }
         if (cheatsheetOpen) { e.preventDefault(); closeShortcutCheatsheet(); return; }
         if (peekActive) { e.preventDefault(); hideShortcutPeekOverlay(); return; }
@@ -487,14 +537,29 @@
 
       if (resolvedKey === "?") {
         e.preventDefault();
+        disarmGoSequence();
         if (cheatsheetOpen) closeShortcutCheatsheet();
         else openShortcutCheatsheet();
         return;
       }
+      if (goSequenceArmed && SHORTCUT_GO_MAP[resolvedKey]) {
+        e.preventDefault();
+        const dest = SHORTCUT_GO_MAP[resolvedKey];
+        disarmGoSequence();
+        go(dest);
+        return;
+      }
+      if (resolvedKey === "g" && !e.shiftKey) {
+        goSequenceArmed = true;
+        if (goSequenceTimer) clearTimeout(goSequenceTimer);
+        goSequenceTimer = setTimeout(disarmGoSequence, 800);
+        return;
+      }
+      disarmGoSequence();
     });
 
     document.addEventListener("keyup", e => {
-      if (isAltKeyEvent(e)) hideShortcutPeekOverlay();
+      if (isPeekHoldKeyEvent(e)) hideShortcutPeekOverlay();
     });
     document.addEventListener("visibilitychange", () => {
       if (document.hidden) hideShortcutPeekOverlay();
@@ -502,6 +567,7 @@
   }
   if (typeof window !== "undefined" && window.addEventListener) {
     window.addEventListener("blur", () => {
+      disarmGoSequence();
       hideShortcutPeekOverlay();
     });
   }
