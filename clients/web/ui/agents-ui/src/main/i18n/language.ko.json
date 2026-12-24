@@ -28,6 +28,7 @@
   "agents.routineNewHeading": "새 컴패니언 자율 루틴 등록",
   "agents.routineNextRun": "다음 예정",
   "agents.routineNotifyLabel": "새 산출물 발행 시 알림",
+  "agents.routineProposeOnErrorLabel": "오류 시 수신함에 케이스 제안 자동 생성",
   "agents.routinePause": "일시정지",
   "agents.routinePromptField": "자율 탐색 지침",
   "agents.routinePromptPlaceholder": "최신 외부 자료를 탐색하고 직전 버전 대비 변화점만 요약해 /hub 산출물로 발행하세요.",

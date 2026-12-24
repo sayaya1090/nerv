@@ -28,6 +28,8 @@ type caseOpenedPayload struct {
 	AssignedSession    string                       `json:"assigned_session,omitempty"`
 	TargetReleaseID    string                       `json:"target_release_id,omitempty"`
 	AutoMergeOnVerify  bool                         `json:"auto_merge_on_verify,omitempty"`
+	SourceRoutineID    string                       `json:"source_routine_id,omitempty"`
+	SourceRoutineTitle string                       `json:"source_routine_title,omitempty"`
 	ExternalRef        string                       `json:"external_ref,omitempty"`
 	ExternalURL        string                       `json:"external_url,omitempty"`
 	ExternalPRRefs     []string                     `json:"external_pr_refs,omitempty"`
@@ -794,6 +796,8 @@ func (s *Service) LoadCaseWithEvents(ctx context.Context, caseID string) (*casef
 			c.AssignedSession = p.AssignedSession
 			c.TargetReleaseID = strings.TrimSpace(p.TargetReleaseID)
 			c.AutoMergeOnVerify = p.AutoMergeOnVerify
+			c.SourceRoutineID = strings.TrimSpace(p.SourceRoutineID)
+			c.SourceRoutineTitle = strings.TrimSpace(p.SourceRoutineTitle)
 			c.ExternalRef = p.ExternalRef
 			c.ExternalURL = p.ExternalURL
 			c.ExternalPRRefs = slices.Clone(p.ExternalPRRefs)

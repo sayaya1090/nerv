@@ -296,6 +296,22 @@ final class InboxDecisionCard {
             JSONObject draftObj = draftsMap != null ? obj(draftsMap, id) : null;
             JSONObject propGoalsMap = obj(payload, "case_goals");
             JSONObject propSpec = obj(row, "case_proposal");
+            String srcRoutineId = propSpec != null ? str(propSpec, "source_routine_id").trim() : "";
+            String srcRoutineTitle = propSpec != null ? str(propSpec, "source_routine_title").trim() : "";
+            if (!srcRoutineId.isEmpty()) {
+                HTMLElement rtBar = add(card, "div", "");
+                rtBar.className = "case-assign-chips";
+                HTMLElement rtChip = add(rtBar, "small", "");
+                rtChip.className = "case-seat-pill clickable-pill routine-source-badge";
+                rtChip.setAttribute("data-tone", "warn");
+                rtChip.setAttribute("data-source-routine-id", srcRoutineId);
+                rtChip.setAttribute("role", "link");
+                rtChip.setAttribute("tabindex", "0");
+                Icons.inline(rtChip, Icons.ARROWS_ROTATE);
+                String rtLabel = srcRoutineTitle.isEmpty() ? srcRoutineId : (srcRoutineTitle + " (" + srcRoutineId + ")");
+                add(rtChip, "span", Labels.t("inbox.caseProp.sourceRoutineBadge", "자율 루틴 출처: {0}", rtLabel)).className = "pill-text";
+                rtChip.addEventListener("click", evt -> Host.go("/agents"));
+            }
             propOrigGoal[0] = draftObj != null && !str(draftObj, "goal").isEmpty()
                     ? str(draftObj, "goal")
                     : (propGoalsMap != null ? str(propGoalsMap, caseId) : "");

@@ -39,6 +39,7 @@ type CompanionRoutine struct {
 	Prompt               string    `json:"prompt"`
 	ArtifactURI          string    `json:"artifact_uri,omitempty"`
 	NotifyOnChange       bool      `json:"notify_on_change,omitempty"`
+	ProposeCaseOnError   *bool     `json:"propose_case_on_error,omitempty"`
 	MaxCostUSD           float64   `json:"max_cost_usd,omitempty"`
 	MaxTurns             int       `json:"max_turns,omitempty"`
 	MaxConsecutiveErrors int       `json:"max_consecutive_errors,omitempty"`
@@ -55,6 +56,15 @@ type CompanionRoutine struct {
 	ConsecutiveErrors   int    `json:"consecutive_errors,omitempty"`
 	RunsTotal           int    `json:"runs_total"`
 	UpdatedAt           string `json:"updated_at,omitempty"`
+}
+
+// ShouldProposeCaseOnError reports whether a failed routine execution should automatically
+// propose a follow-up Case in the Manager Decision Inbox (defaults to true when omitted).
+func (rt CompanionRoutine) ShouldProposeCaseOnError() bool {
+	if rt.ProposeCaseOnError == nil {
+		return true
+	}
+	return *rt.ProposeCaseOnError
 }
 
 // RoutineExecutionRequest describes a single scheduled or manual invocation of a CompanionRoutine.
@@ -463,6 +473,12 @@ func (sc *Scheduler) UpsertRoutine(ctx context.Context, input CompanionRoutine) 
 		sc.routines = make(map[string]*CompanionRoutine)
 	}
 	prev := sc.routines[id]
+	proposeOnErr := true
+	if input.ProposeCaseOnError != nil {
+		proposeOnErr = *input.ProposeCaseOnError
+	} else if prev != nil && prev.ProposeCaseOnError != nil {
+		proposeOnErr = *prev.ProposeCaseOnError
+	}
 	rt := &CompanionRoutine{
 		ID:                   id,
 		Kind:                 "companion",
@@ -475,6 +491,7 @@ func (sc *Scheduler) UpsertRoutine(ctx context.Context, input CompanionRoutine) 
 		Prompt:               prompt,
 		ArtifactURI:          strings.TrimSpace(input.ArtifactURI),
 		NotifyOnChange:       input.NotifyOnChange,
+		ProposeCaseOnError:   &proposeOnErr,
 		MaxCostUSD:           maxCost,
 		MaxTurns:             maxTurns,
 		MaxConsecutiveErrors: maxErr,
@@ -731,6 +748,10 @@ func (sc *Scheduler) TriggerRoutineNow(ctx context.Context, id string) (Companio
 	snap := *live
 	notify := sc.onNotify
 	sc.mu.Unlock()
+
+	if err != nil && snap.ShouldProposeCaseOnError() && sc.svc != nil {
+		_, _, _ = sc.svc.ProposeCaseForRoutineError(ctx, snap, err.Error(), execRes.Summary)
+	}
 
 	if notify != nil {
 		notify(zone.Secure)

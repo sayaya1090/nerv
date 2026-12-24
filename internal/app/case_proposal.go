@@ -700,6 +700,12 @@ func (s *Service) validateCaseProposalIssuesAssignable(ctx context.Context, decI
 }
 
 func (s *Service) validateCaseProposalAdmit(ctx context.Context, c *caseflow.Case, decItem caseflow.DecisionItem) ([]string, error) {
+	if decItem.CaseProposal != nil && len(decItem.CaseProposal.IssueIDs) == 0 && strings.TrimSpace(decItem.CaseProposal.SourceRoutineID) != "" {
+		if err := s.checkZoneAllowedByTier(c.Zone); err != nil {
+			return nil, err
+		}
+		return nil, nil
+	}
 	return s.validateCaseProposalIssuesAssignable(ctx, decItem, c.ID, c.Zone)
 }
 
@@ -727,6 +733,9 @@ func (s *Service) applyCaseProposalResolution(ctx context.Context, c *caseflow.C
 		assignable, err := s.validateCaseProposalAdmit(ctx, c, decItem)
 		if err != nil {
 			return err
+		}
+		if len(assignable) == 0 {
+			return nil
 		}
 		_, err = s.AssignIssuesToCase(ctx, assignable, c.ID)
 		return err
@@ -835,4 +844,211 @@ func (s *Service) IncompleteCaseProposalRetries(ctx context.Context) ([]caseflow
 		}
 	}
 	return out, nil
+}
+
+// ProposeCaseForRoutineError creates a pending Triage Case Proposal (`KindCasePropose`) in the
+// Manager Decision Inbox when a CompanionRoutine fails or reports an actionable error.
+// If an unresolved proposal for the same SourceRoutineID already exists, it deduplicates and
+// returns the existing proposal instead of creating a duplicate card.
+func (s *Service) ProposeCaseForRoutineError(ctx context.Context, rt CompanionRoutine, errMsg, outputExcerpt string) (*caseflow.Case, *caseflow.DecisionItem, error) {
+	routineID := strings.TrimSpace(rt.ID)
+	if routineID == "" {
+		return nil, nil, errors.New("routine id is required")
+	}
+	targetZone := rt.Zone
+	if targetZone == "" {
+		targetZone = zone.Secure
+	}
+	if err := s.checkZoneAllowedByTier(targetZone); err != nil {
+		return nil, nil, err
+	}
+
+	// Deduplicate against any existing unresolved case_propose for the same routine.
+	existingCaseIDs, err := s.store.ListCases(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, cid := range existingCaseIDs {
+		c, cErr := s.LoadCase(ctx, cid)
+		if cErr != nil || c == nil || c.IsDismissedProposal() {
+			continue
+		}
+		for _, dec := range c.Decisions {
+			if !dec.Resolved && dec.Kind == caseflow.KindCasePropose && dec.CaseProposal != nil &&
+				strings.TrimSpace(dec.CaseProposal.SourceRoutineID) == routineID {
+				decCopy := dec
+				return c, &decCopy, nil
+			}
+		}
+	}
+
+	cleanErr := strings.TrimSpace(errMsg)
+	if cleanErr == "" {
+		cleanErr = strings.TrimSpace(rt.LastError)
+	}
+	if cleanErr == "" {
+		cleanErr = "실행 오류 발생"
+	}
+	shortErr := cleanErr
+	if idx := strings.IndexByte(shortErr, '\n'); idx >= 0 {
+		shortErr = strings.TrimSpace(shortErr[:idx])
+	}
+	if runes := []rune(shortErr); len(runes) > 90 {
+		shortErr = string(runes[:90]) + "…"
+	}
+	routineTitle := strings.TrimSpace(rt.Title)
+	if routineTitle == "" {
+		routineTitle = routineID
+	}
+	goal := fmt.Sprintf("[루틴 오류] %s — %s", routineTitle, shortErr)
+
+	var details strings.Builder
+	fmt.Fprintf(&details, "자율 루틴 실행 중 오류가 발생하여 후속 조치 케이스를 자동 제안합니다.\n\n")
+	fmt.Fprintf(&details, "- **원본 루틴**: `%s` (%s)\n", routineID, routineTitle)
+	if rt.SeatID != "" {
+		fmt.Fprintf(&details, "- **담당 컴패니언**: `%s`\n", rt.SeatID)
+	}
+	if rt.Schedule != "" {
+		fmt.Fprintf(&details, "- **실행 주기**: `%s`\n", rt.Schedule)
+	}
+	if rt.LastRunAt != "" {
+		fmt.Fprintf(&details, "- **발생 시각**: %s\n", rt.LastRunAt)
+	}
+	if rt.ConsecutiveErrors > 0 {
+		fmt.Fprintf(&details, "- **연속 실패 횟수**: %d회\n", rt.ConsecutiveErrors)
+	}
+	fmt.Fprintf(&details, "\n### 오류 내용\n```\n%s\n```\n", cleanErr)
+	if excerpt := strings.TrimSpace(outputExcerpt); excerpt != "" {
+		if len(excerpt) > 1500 {
+			excerpt = excerpt[:1500] + "\n...(truncated)"
+		}
+		fmt.Fprintf(&details, "\n### 최근 출력 발췌\n```\n%s\n```\n", excerpt)
+	}
+
+	maxMinutes := 60
+	maxCostUSD := 2.0
+	if rt.MaxCostUSD > 0 {
+		maxCostUSD = rt.MaxCostUSD
+	}
+	wsID := strings.TrimSpace(rt.WorkspaceID)
+	suggestedSeat := strings.TrimSpace(rt.SeatID)
+	evidence := []string{
+		fmt.Sprintf("원본 루틴: %s (%s)", routineTitle, routineID),
+		fmt.Sprintf("오류 메시지: %s", shortErr),
+	}
+	if rt.LastRunAt != "" {
+		evidence = append(evidence, fmt.Sprintf("실행 시각: %s", rt.LastRunAt))
+	}
+	if suggestedSeat != "" {
+		evidence = append(evidence, fmt.Sprintf("추천 담당 컴패니언: %s", suggestedSeat))
+	}
+
+	options := []caseflow.DecisionOption{
+		{
+			OptionID:        "admit_case",
+			Label:           "(권장) 케이스 개설 및 조사 착수",
+			ExpectedOutcome: "루틴 오류 원인을 추적하는 케이스를 개설하고 담당 컴패니언에게 배정합니다",
+			Risk:            "낮음 (수정·배포 단계는 별도 검증 및 승인 게이트를 거칩니다)",
+		},
+		{
+			OptionID:        "close_wontfix",
+			Label:           "무시 및 제안 닫기",
+			ExpectedOutcome: "케이스를 개설하지 않고 이 루틴 오류 제안을 닫습니다",
+			Risk:            "반복 오류 원인이 해소되지 않으면 루틴이 자동 일시정지될 수 있습니다",
+		},
+	}
+
+	existingSet := make(map[string]bool, len(existingCaseIDs))
+	for _, id := range existingCaseIDs {
+		existingSet[id] = true
+	}
+	baseToken := strings.ToUpper(sanitizeProposalToken(routineID))
+	if baseToken == "" {
+		baseToken = "ROUTINE"
+	}
+	if len(baseToken) > 24 {
+		baseToken = baseToken[:24]
+	}
+	for attempt := 0; attempt < 5; attempt++ {
+		if attempt > 0 {
+			if refreshed, lErr := s.store.ListCases(ctx); lErr == nil {
+				existingSet = make(map[string]bool, len(refreshed))
+				for _, id := range refreshed {
+					existingSet[id] = true
+				}
+			}
+		}
+		caseID := "CASE-RT-" + baseToken
+		if existingSet[caseID] {
+			for n := 2; n < 1000; n++ {
+				cand := fmt.Sprintf("CASE-RT-%s-%d", baseToken, n)
+				if !existingSet[cand] {
+					caseID = cand
+					break
+				}
+			}
+		}
+		c, err := caseflow.New(caseID, goal, targetZone, maxMinutes, maxCostUSD)
+		if err != nil {
+			return nil, nil, err
+		}
+		c.WorkspaceID = wsID
+		c.Details = details.String()
+		c.AssignedSeat = suggestedSeat
+		c.SourceRoutineID = routineID
+		c.SourceRoutineTitle = routineTitle
+
+		decID := "dec_propose_" + sanitizeProposalToken(strings.ToLower(caseID))
+		dec := caseflow.DecisionItem{
+			DecisionID:       decID,
+			Zone:             targetZone,
+			RefID:            "routine:" + routineID,
+			CaseID:           caseID,
+			Kind:             caseflow.KindCasePropose,
+			RiskTier:         caseflow.RiskLow,
+			BlockingCase:     false,
+			CaseProposal:     &caseflow.CaseProposalSpec{IssueIDs: nil, SuggestedSeat: suggestedSeat, SourceRoutineID: routineID, SourceRoutineTitle: routineTitle},
+			Headline:         fmt.Sprintf("자율 루틴 오류 후속 케이스 제안 — %s", routineTitle),
+			BlockingImpact:   "확인 전까지 에이전트가 오류 조치 케이스를 시작하지 않고 대기합니다",
+			TriedAndEvidence: evidence,
+			Options:          options,
+			ApproveOptions:   []string{"admit_case"},
+			SystemActions:    []string{"defer", "abort_case"},
+			Recommendation:   "admit_case",
+		}
+		if err := c.RequestDecision(dec); err != nil {
+			return nil, nil, err
+		}
+
+		openData, err := json.Marshal(caseOpenedPayload{
+			WorkspaceID:        c.WorkspaceID,
+			Goal:               c.Goal,
+			Details:            c.Details,
+			AssignedSeat:       c.AssignedSeat,
+			SourceRoutineID:    c.SourceRoutineID,
+			SourceRoutineTitle: c.SourceRoutineTitle,
+			Zone:               c.Zone,
+			MaxMinutes:         maxMinutes,
+			MaxCostUSD:         maxCostUSD,
+		})
+		if err != nil {
+			return nil, nil, err
+		}
+		decData, err := json.Marshal(c.Decisions[decID])
+		if err != nil {
+			return nil, nil, err
+		}
+		if err := s.appendCaseIfSeq(ctx, caseID, 0,
+			ledger.Event{Type: ledger.CaseOpened, CaseID: caseID, Zone: targetZone, Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: openData},
+			ledger.Event{Type: ledger.DecisionRequested, CaseID: caseID, Zone: targetZone, Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: decData},
+		); err != nil {
+			if errors.Is(err, port.ErrLedgerSeqConflict) {
+				continue
+			}
+			return nil, nil, err
+		}
+		savedDec := c.Decisions[decID]
+		return c, &savedDec, nil
+	}
+	return nil, nil, errors.New("could not allocate unique case id for routine error proposal")
 }

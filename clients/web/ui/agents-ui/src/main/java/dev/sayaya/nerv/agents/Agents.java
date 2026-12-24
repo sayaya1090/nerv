@@ -781,6 +781,14 @@ public class Agents implements EntryPoint {
         if (initNotify) notifyCb.setAttribute("checked", "");
         add(notifyWrap, "span", Labels.t("agents.routineNotifyLabel", "새 산출물 발행 시 알림"));
 
+        HTMLElement proposeWrap = add(checks, "label", "");
+        HTMLElement proposeCb = add(proposeWrap, "md-checkbox", "");
+        proposeCb.id = "routine-propose-on-error";
+        boolean initPropose = !isUpdate || !existing.containsKey("propose_case_on_error") || bool(existing, "propose_case_on_error");
+        jsinterop.base.Js.asPropertyMap(proposeCb).set("checked", initPropose);
+        if (initPropose) proposeCb.setAttribute("checked", "");
+        add(proposeWrap, "span", Labels.t("agents.routineProposeOnErrorLabel", "오류 시 수신함에 케이스 제안 자동 생성"));
+
         HTMLElement actions = add(footer, "div", "");
         actions.className = "routine-form-actions";
         final String existingId = isUpdate ? str(existing, "id") : "";
@@ -803,8 +811,10 @@ public class Agents implements EntryPoint {
             body.put("prompt", new com.google.gwt.json.client.JSONString(fieldValue(promptField).trim()));
             boolean en = Boolean.TRUE.equals(jsinterop.base.Js.asPropertyMap(enabledCb).get("checked"));
             boolean nf = Boolean.TRUE.equals(jsinterop.base.Js.asPropertyMap(notifyCb).get("checked"));
+            boolean pe = Boolean.TRUE.equals(jsinterop.base.Js.asPropertyMap(proposeCb).get("checked"));
             body.put("enabled", com.google.gwt.json.client.JSONBoolean.getInstance(en));
             body.put("notify_on_change", com.google.gwt.json.client.JSONBoolean.getInstance(nf));
+            body.put("propose_case_on_error", com.google.gwt.json.client.JSONBoolean.getInstance(pe));
             try {
                 double mc = Double.parseDouble(fieldValue(costField).trim());
                 if (mc > 0) body.put("max_cost_usd", new com.google.gwt.json.client.JSONNumber(mc));

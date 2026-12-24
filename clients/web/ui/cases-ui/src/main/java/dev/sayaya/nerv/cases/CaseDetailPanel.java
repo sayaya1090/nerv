@@ -145,7 +145,7 @@ final class CaseDetailPanel {
         String resolvedDetailSess = host.resolveCaseSessionTitle(str(row, "assigned_seat"), str(row, "assigned_session"), str(row, "goal"));
         panelAt(overview, "overview", () -> renderOverviewMetrics(payload, row), resolvedDetailSess,
                 fields(payload, "workspaces", "can_assign_case_workspace", "active_releases"),
-                fields(row, "workspace_id", "project_id", "target_release_id", "auto_merge_on_verify", "aborted", "details", "assigned_seat", "assigned_session",
+                fields(row, "workspace_id", "project_id", "target_release_id", "auto_merge_on_verify", "source_routine_id", "source_routine_title", "aborted", "details", "assigned_seat", "assigned_session",
                 "gates_passed", "gates_total", "appetite", "forecast", "max_retries", "evidence_secured", "pact_id", "gate_tasks", "decisions"));
         List<String> openDecisionIds = new ArrayList<>();
         for (JSONValue item : values(row, "decisions")) {
@@ -396,6 +396,29 @@ final class CaseDetailPanel {
         String caseWsId = str(row, "workspace_id").trim();
         if (!caseWsId.isEmpty()) field(metricsGrid, Labels.t("cases.workspace", "워크스페이스"), caseWsId);
         if (!str(row,"project_id").isEmpty()) field(metricsGrid, Labels.t("menu.projects","프로젝트"), str(row,"project_id"));
+        String srcRoutineId = str(row, "source_routine_id").trim();
+        String srcRoutineTitle = str(row, "source_routine_title").trim();
+        if (!srcRoutineId.isEmpty()) {
+            HTMLElement rtRow = add(metricsGrid, "div", "");
+            rtRow.className = "field";
+            HTMLElement rtLbl = add(rtRow, "span", "");
+            rtLbl.className = "field-label";
+            Icons.inline(rtLbl, Icons.ARROWS_ROTATE);
+            rtLbl.appendChild(DomGlobal.document.createTextNode(Labels.t("cases.sourceRoutineLabel", "원본 자율 루틴")));
+            HTMLElement rtChips = add(rtRow, "div", "");
+            rtChips.className = "case-assign-chips";
+            HTMLElement rtChip = add(rtChips, "small", "");
+            rtChip.id = "case-source-routine-badge";
+            rtChip.className = "case-seat-pill clickable-pill routine-source-badge";
+            rtChip.setAttribute("data-tone", "warn");
+            rtChip.setAttribute("data-source-routine-id", srcRoutineId);
+            rtChip.setAttribute("role", "link");
+            rtChip.setAttribute("tabindex", "0");
+            Icons.inline(rtChip, Icons.ARROWS_ROTATE);
+            String rtLabel = srcRoutineTitle.isEmpty() ? srcRoutineId : (srcRoutineTitle + " (" + srcRoutineId + ")");
+            add(rtChip, "span", rtLabel).className = "pill-text";
+            rtChip.addEventListener("click", evt -> Host.go("/agents"));
+        }
         String targetRelId = str(row, "target_release_id").trim();
         boolean autoMergeOnVerify = bool(row, "auto_merge_on_verify");
         if (!targetRelId.isEmpty() || autoMergeOnVerify) {
