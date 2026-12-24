@@ -210,6 +210,9 @@ func (s *Server) serveScopedAgents(w http.ResponseWriter, r *http.Request, z zon
 		"companion_workloads": workloads,
 		"scheduler":           schedStatus,
 	}
+	if topo := s.buildClusterTopology(z, ws); topo != nil {
+		resp["cluster_topology"] = topo
+	}
 	if ws != nil && wc != nil {
 		resp["workspace_id"] = ws.ID
 		resp["workspace_role"] = wc.current.Role
@@ -218,6 +221,75 @@ func (s *Server) serveScopedAgents(w http.ResponseWriter, r *http.Request, z zon
 		resp["can_manage_workspace_agents"] = (wc.nodeAdmin || wc.isAdmin()) && wc.isSecure()
 	}
 	writeETagJSON(w, r, resp)
+}
+
+type clusterTopologyPeer struct {
+	ID             string `json:"id"`
+	Status         string `json:"status"`
+	LatencyMS      int64  `json:"latency_ms,omitempty"`
+	RemoteSeats    int    `json:"remote_seats,omitempty"`
+	PublishedSeats int    `json:"published_seats,omitempty"`
+	Version        string `json:"version,omitempty"`
+}
+
+type clusterTopologySummary struct {
+	LocalNode       string                `json:"local_node"`
+	LocalVersion    string                `json:"local_version,omitempty"`
+	PublishedSeats  int                   `json:"published_seats,omitempty"`
+	PendingHandoffs int                   `json:"pending_handoffs,omitempty"`
+	Peers           []clusterTopologyPeer `json:"peers"`
+}
+
+func (s *Server) buildClusterTopology(z zone.Zone, ws *workspace.Workspace) *clusterTopologySummary {
+	if s.nodeCatalog == nil {
+		return nil
+	}
+	configured := s.nodeCatalog.ListPeers()
+	if len(configured) == 0 {
+		return nil
+	}
+	nodesByID := make(map[string]nodecatalog.Node)
+	for _, n := range s.nodeCatalog.Nodes(z) {
+		nodesByID[n.ID] = n
+	}
+	pubSet := make(map[string]bool)
+	peers := make([]clusterTopologyPeer, 0, len(configured))
+	for _, p := range configured {
+		if ws != nil && strings.TrimSpace(ws.ID) != "" && p.Project != "" && !strings.EqualFold(p.Project, ws.ID) {
+			continue
+		}
+		if p.Zone != "" && p.Zone != z {
+			continue
+		}
+		for _, pub := range p.Publish {
+			if strings.TrimSpace(pub.Seat) != "" {
+				pubSet[strings.TrimSpace(pub.Seat)] = true
+			}
+		}
+		item := clusterTopologyPeer{
+			ID:             p.ID,
+			Status:         "offline",
+			PublishedSeats: len(p.Publish),
+		}
+		if n, ok := nodesByID[p.ID]; ok {
+			if n.Online {
+				item.Status = "online"
+			}
+			item.RemoteSeats = len(n.Seats)
+		}
+		peers = append(peers, item)
+	}
+	if len(peers) == 0 {
+		return nil
+	}
+	localVer := strings.TrimSpace(s.nodeCatalog.LocalVersionInfo().Version)
+	return &clusterTopologySummary{
+		LocalNode:       s.nodeCatalog.LocalID(),
+		LocalVersion:    localVer,
+		PublishedSeats:  len(pubSet),
+		PendingHandoffs: s.nodeCatalog.PendingHandoffs(z),
+		Peers:           peers,
+	}
 }
 
 type companionWorkloadItem struct {
