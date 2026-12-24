@@ -1,108 +1,371 @@
+  // Multi-job non-blocking background operation progress store (keyed by opKey).
   let confirmProgressSub = null;
-  let activeConfirmProgress = null;
-  function renderConfirmProgressLabel() {
-    const lbl = $("confirm-progress-label");
-    if (!lbl || !activeConfirmProgress) return;
-    const sec = Math.max(0, Math.floor((Date.now() - activeConfirmProgress.startedAt) / 1000));
-    if (activeConfirmProgress.determinate && activeConfirmProgress.total > 0) {
-      const cur = Math.max(0, Math.min(activeConfirmProgress.total, activeConfirmProgress.current));
-      const pct = Math.round((cur / activeConfirmProgress.total) * 100);
-      const stage = activeConfirmProgress.label || t("shell.progress.generic", "서버에서 요청을 처리하고 있습니다…");
-      lbl.textContent = pct + "% (" + cur + "/" + activeConfirmProgress.total + ") · " + stage + " (" + sec + "s)";
+  const backgroundOpsMap = new Map();
+  let bgOpsPopoverOpen = false;
+  let bgOpsBound = false;
+  const backgroundOps$ = rx ? new rx.BehaviorSubject([]) : null;
+  if (typeof window !== "undefined" && backgroundOps$) {
+    window.__nerv_background_ops$ = backgroundOps$;
+  }
+
+  function buildBackgroundOpKey(action) {
+    const kind = String(action?.kind || "op").trim() || "op";
+    if (kind === "archive_releases_batch") return "archive_releases_batch";
+    if (kind === "decision") {
+      const cid = String(action?.body?.case_id || action?.caseId || "").trim();
+      const did = String(action?.body?.decision_id || action?.decisionId || action?.id || "").trim();
+      return "decision:" + (cid && did ? (cid + "/" + did) : (did || cid || Date.now()));
+    }
+    if (kind === "deploy") {
+      const rid = String(action?.releaseId || "").trim();
+      const sid = String(action?.stageId || "").trim();
+      return "deploy:" + rid + (sid ? (":" + sid) : "");
+    }
+    const targetId = String(
+      action?.releaseId || action?.seatId || action?.peerId || action?.projectId || action?.caseId || action?.id || ""
+    ).trim();
+    return targetId ? (kind + ":" + targetId) : (kind + ":" + Date.now());
+  }
+
+  function targetIdForBackgroundOp(action) {
+    if (!action) return "";
+    if (action.kind === "decision") {
+      return String(action?.body?.decision_id || action?.decisionId || action?.body?.case_id || "").trim();
+    }
+    return String(
+      action.releaseId || action.seatId || action.peerId || action.projectId || action.caseId || action.id || ""
+    ).trim();
+  }
+
+  function routeForBackgroundOp(action) {
+    const kind = String(action?.kind || "");
+    if (kind === "merge_release_prs" || kind === "deploy" || kind === "rollback" || kind === "retry_release_tests") {
+      const rid = String(action?.releaseId || "").trim();
+      return rid ? ("/releases/" + encodeURIComponent(rid)) : "/releases";
+    }
+    if (kind === "archive_releases_batch") return "/releases";
+    if (kind === "restart_seat" || kind === "delete_seat" || kind === "prune") {
+      const sid = String(action?.seatId || "").trim();
+      return sid ? ("/companions/" + encodeURIComponent(sid)) : "/companions";
+    }
+    if (kind === "decision") return "/inbox";
+    if (kind === "delete_peer") return "/settings";
+    if (kind === "delete_workspace_project" || kind === "delete_project") return "/projects";
+    return "";
+  }
+
+  function defaultTitleForBackgroundOp(action) {
+    if (action?.title) return String(action.title);
+    const kind = String(action?.kind || "");
+    if (kind === "merge_release_prs") return t("shell.progress.merging_prs", "PR Merge 중…");
+    if (kind === "archive_releases_batch") return t("shell.progress.archiving_batch", "일괄 아카이브 중…");
+    if (kind === "deploy") return t("shell.progress.deploying", "배포 진행 중…");
+    if (kind === "rollback") return t("shell.progress.rolling_back", "Rollback 진행 중…");
+    if (kind === "restart_seat") return t("shell.confirm.restart_seat_title", "에이전트 재부팅");
+    if (kind === "decision") return t("shell.confirm.title", "결정 확인");
+    return t("shell.progress.working", "진행 중…");
+  }
+
+  function formatBackgroundOpLabel(op) {
+    const sec = Math.max(0, Math.floor((Date.now() - op.startedAt) / 1000));
+    if (op.determinate && op.total > 0) {
+      const cur = Math.max(0, Math.min(op.total, op.current));
+      const pct = Math.round((cur / op.total) * 100);
+      const stage = op.label || t("shell.progress.generic", "서버에서 요청을 처리하고 있습니다…");
+      return pct + "% (" + cur + "/" + op.total + ") · " + stage + " (" + sec + "s)";
+    }
+    const kind = op.kind || "";
+    let stage = op.label || "";
+    if (!stage) {
+      if (kind === "merge_release_prs") {
+        if (sec < 4) stage = t("shell.progress.merge_stage1", "PR Merge 가능 여부 확인 및 GitHub 요청 중…");
+        else if (sec < 12) stage = t("shell.progress.merge_stage2", "포함 PR 순차 Merge 및 candidate_sha 갱신 중…");
+        else stage = t("shell.progress.merge_stage3", "원격 브랜치 반영 및 스테이징 CI 트리거 대기 중…");
+      } else if (kind === "deploy") {
+        stage = t("shell.progress.deploy_stage", "배포 스테이지 반영 및 상태 검증 중…");
+      } else if (kind === "rollback") {
+        stage = t("shell.progress.rollback_stage", "Rollback 참조 복원 및 상태 기록 중…");
+      } else {
+        stage = t("shell.progress.generic", "서버에서 요청을 처리하고 있습니다…");
+      }
+    }
+    return stage + " (" + sec + "s)";
+  }
+
+  function emitBackgroundOps() {
+    if (backgroundOps$) {
+      backgroundOps$.next(Array.from(backgroundOpsMap.values()).map(op => Object.assign({}, op)));
+    }
+  }
+
+  function bindBgOpsControls() {
+    if (bgOpsBound) return;
+    const toggleBtn = $("bg-ops-toggle");
+    if (!toggleBtn) return;
+    bgOpsBound = true;
+    toggleBtn.addEventListener("click", evt => {
+      evt.stopPropagation();
+      bgOpsPopoverOpen = !bgOpsPopoverOpen;
+      syncBgOpsPopover();
+    });
+    document.addEventListener("click", evt => {
+      if (!bgOpsPopoverOpen) return;
+      const pop = $("bg-ops-popover");
+      const btn = $("bg-ops-toggle");
+      if (pop && pop.contains(evt.target)) return;
+      if (btn && btn.contains(evt.target)) return;
+      bgOpsPopoverOpen = false;
+      syncBgOpsPopover();
+    });
+    document.addEventListener("keydown", evt => {
+      if (evt.key === "Escape" && bgOpsPopoverOpen) {
+        bgOpsPopoverOpen = false;
+        syncBgOpsPopover();
+      }
+    });
+  }
+
+  function resolveInlineMountTarget(op) {
+    const view = $("nerv-view");
+    const kind = op.kind || "";
+    const tid = op.targetId || "";
+    const esc = v => (typeof CSS !== "undefined" && typeof CSS.escape === "function") ? CSS.escape(v) : v;
+    if (kind === "decision" && tid) {
+      const card = document.querySelector(`[data-decision-id="${esc(tid)}"]`);
+      if (card) return {el: card, position: "append", disableButtons: true};
+    }
+    if ((kind === "restart_seat" || kind === "delete_seat" || kind === "prune") && tid) {
+      const seatEl = document.querySelector(`[data-seat-card="${esc(tid)}"], [data-seat-detail="${esc(tid)}"], [data-seat-id="${esc(tid)}"]`)
+        || document.querySelector(`[data-seat-restart="${esc(tid)}"]`)?.closest("md-outlined-card, md-filled-card, tr, .agent-card, .seat-card");
+      if (seatEl) return {el: seatEl, position: "append", disableButtons: kind === "delete_seat"};
+    }
+    if ((kind === "merge_release_prs" || kind === "deploy" || kind === "rollback" || kind === "retry_release_tests") && tid) {
+      const relEl = document.querySelector(`[data-release-id="${esc(tid)}"], [data-vs-release="${esc(tid)}"]`)
+        || $("release-detail-card")
+        || (view && view.dataset.screen === "releases" ? view : null);
+      if (relEl) return {el: relEl, position: relEl === view ? "prepend" : "append", disableButtons: false};
+    }
+    if (kind === "archive_releases_batch" && view && view.dataset.screen === "releases") {
+      return {el: view, position: "prepend", disableButtons: false};
+    }
+    if ((kind === "delete_peer" || kind === "delete_project" || kind === "delete_workspace_project") && view) {
+      const targetEl = tid ? document.querySelector(`[data-peer-id="${esc(tid)}"], [data-project-id="${esc(tid)}"]`) : null;
+      return {el: targetEl || view, position: targetEl ? "prepend" : "prepend", disableButtons: Boolean(targetEl)};
+    }
+    return null;
+  }
+
+  function syncInlineBackgroundOps() {
+    const activeKeys = new Set(backgroundOpsMap.keys());
+    for (const stale of Array.from(document.querySelectorAll(".nerv-inline-op-progress[data-op-key]"))) {
+      const key = stale.dataset.opKey || "";
+      if (!activeKeys.has(key)) {
+        const hostCard = stale.closest("[data-op-busy]");
+        if (hostCard && hostCard.dataset.opBusy === key) {
+          hostCard.removeAttribute("data-op-busy");
+        }
+        stale.remove();
+      }
+    }
+    for (const op of backgroundOpsMap.values()) {
+      const target = resolveInlineMountTarget(op);
+      if (!target || !target.el) continue;
+      const escKey = (typeof CSS !== "undefined" && typeof CSS.escape === "function") ? CSS.escape(op.key) : op.key;
+      let box = target.el.querySelector(`:scope > .nerv-inline-op-progress[data-op-key="${escKey}"]`);
+      if (!box) {
+        box = document.createElement("div");
+        box.className = "nerv-inline-op-progress";
+        box.dataset.opKey = op.key;
+        box.setAttribute("role", "status");
+        const head = document.createElement("div");
+        head.className = "nerv-inline-op-head";
+        const titleEl = document.createElement("strong");
+        titleEl.className = "nerv-inline-op-title";
+        const textEl = document.createElement("span");
+        textEl.className = "nerv-inline-op-label";
+        head.append(titleEl, textEl);
+        const bar = document.createElement("md-linear-progress");
+        bar.setAttribute("indeterminate", "");
+        bar.indeterminate = true;
+        box.append(head, bar);
+        if (target.position === "prepend") target.el.prepend(box);
+        else target.el.append(box);
+      }
+      if (target.disableButtons) {
+        target.el.setAttribute("data-op-busy", op.key);
+      }
+      const titleEl = box.querySelector(".nerv-inline-op-title");
+      const textEl = box.querySelector(".nerv-inline-op-label");
+      const bar = box.querySelector("md-linear-progress");
+      if (titleEl) titleEl.textContent = op.subtitle ? (op.title + " · " + op.subtitle) : op.title;
+      if (textEl) textEl.textContent = formatBackgroundOpLabel(op);
+      if (bar) {
+        if (op.determinate && op.total > 0) {
+          bar.removeAttribute("indeterminate");
+          bar.indeterminate = false;
+          bar.value = Math.max(0, Math.min(1, op.current / op.total));
+        } else {
+          bar.setAttribute("indeterminate", "");
+          bar.indeterminate = true;
+        }
+      }
+    }
+  }
+
+  function syncBgOpsPopover() {
+    bindBgOpsControls();
+    const toggleBtn = $("bg-ops-toggle");
+    const labelEl = $("bg-ops-label");
+    const countEl = $("bg-ops-count");
+    const pop = $("bg-ops-popover");
+    const list = $("bg-ops-list");
+    const ops = Array.from(backgroundOpsMap.values());
+    if (toggleBtn) {
+      toggleBtn.hidden = ops.length === 0;
+      toggleBtn.setAttribute("aria-expanded", bgOpsPopoverOpen && ops.length > 0 ? "true" : "false");
+    }
+    if (labelEl) {
+      labelEl.textContent = t("shell.bgOps.count", "진행 중 {count}건", {count: ops.length});
+    }
+    if (countEl) countEl.textContent = String(ops.length);
+    if (ops.length === 0) {
+      bgOpsPopoverOpen = false;
+    }
+    if (pop) {
+      pop.hidden = !bgOpsPopoverOpen || ops.length === 0;
+    }
+    if (!list) return;
+    list.replaceChildren();
+    if (!ops.length) {
+      const emptyEl = document.createElement("p");
+      emptyEl.className = "bg-ops-empty";
+      emptyEl.textContent = t("shell.bgOps.empty", "진행 중인 작업이 없습니다.");
+      list.append(emptyEl);
       return;
     }
-    const kind = activeConfirmProgress.kind || "";
-    let stage;
-    if (kind === "merge_release_prs") {
-      if (sec < 4) stage = t("shell.progress.merge_stage1", "PR Merge 가능 여부 확인 및 GitHub 요청 중…");
-      else if (sec < 12) stage = t("shell.progress.merge_stage2", "포함 PR 순차 Merge 및 candidate_sha 갱신 중…");
-      else stage = t("shell.progress.merge_stage3", "원격 브랜치 반영 및 스테이징 CI 트리거 대기 중…");
-    } else if (kind === "deploy") {
-      stage = t("shell.progress.deploy_stage", "배포 스테이지 반영 및 상태 검증 중…");
-    } else if (kind === "rollback") {
-      stage = t("shell.progress.rollback_stage", "Rollback 참조 복원 및 상태 기록 중…");
-    } else {
-      stage = t("shell.progress.generic", "서버에서 요청을 처리하고 있습니다…");
+    for (const op of ops) {
+      const item = document.createElement("div");
+      item.className = "bg-ops-item";
+      item.dataset.bgOpKey = op.key;
+      const head = document.createElement("div");
+      head.className = "bg-ops-item-head";
+      const title = document.createElement("strong");
+      title.className = "bg-ops-item-title";
+      title.textContent = op.subtitle ? (op.title + " · " + op.subtitle) : op.title;
+      head.append(title);
+      if (op.route) {
+        const navBtn = document.createElement("button");
+        navBtn.type = "button";
+        navBtn.className = "bg-ops-nav-btn";
+        navBtn.textContent = t("shell.bgOps.openTarget", "이동");
+        navBtn.addEventListener("click", () => {
+          bgOpsPopoverOpen = false;
+          syncBgOpsPopover();
+          go(op.route);
+        });
+        head.append(navBtn);
+      }
+      const lbl = document.createElement("p");
+      lbl.className = "bg-ops-item-label";
+      lbl.textContent = formatBackgroundOpLabel(op);
+      const bar = document.createElement("md-linear-progress");
+      if (op.determinate && op.total > 0) {
+        bar.value = Math.max(0, Math.min(1, op.current / op.total));
+      } else {
+        bar.setAttribute("indeterminate", "");
+        bar.indeterminate = true;
+      }
+      item.append(head, lbl, bar);
+      list.append(item);
     }
-    lbl.textContent = stage + " (" + sec + "s)";
   }
-  function updateConfirmProgress(current, total, label) {
-    if (!activeConfirmProgress || !(total > 0)) return;
-    activeConfirmProgress.determinate = true;
-    activeConfirmProgress.current = Math.max(0, Math.min(total, Number(current) || 0));
-    activeConfirmProgress.total = Number(total);
-    if (label) activeConfirmProgress.label = String(label);
-    const bar = $("confirm-progress");
-    if (bar) {
-      bar.removeAttribute("indeterminate");
-      bar.indeterminate = false;
-      bar.value = activeConfirmProgress.current / activeConfirmProgress.total;
-    }
-    renderConfirmProgressLabel();
-  }
-  function receiveOperationProgress(msg) {
-    if (!activeConfirmProgress || !msg) return;
-    if (msg.kind && activeConfirmProgress.kind && msg.kind !== activeConfirmProgress.kind) return;
-    if (msg.target_id && activeConfirmProgress.targetId && msg.target_id !== activeConfirmProgress.targetId) return;
-    if (typeof msg.total === "number" && msg.total > 0) {
-      updateConfirmProgress(msg.current, msg.total, msg.label || "");
-    }
-  }
-  function stopConfirmProgress() {
-    if (confirmProgressSub) {
-      confirmProgressSub.unsubscribe();
-      confirmProgressSub = null;
-    }
-    activeConfirmProgress = null;
-    const bar = $("confirm-progress");
-    if (bar) {
-      bar.value = 0;
-      bar.setAttribute("indeterminate", "");
-      bar.indeterminate = true;
-    }
-    const wrap = $("confirm-progress-wrap");
-    if (wrap) wrap.hidden = true;
-    const lbl = $("confirm-progress-label");
-    if (lbl) lbl.textContent = "";
-    const cancelBtn = $("cancel");
-    if (cancelBtn) cancelBtn.disabled = false;
+
+  function syncBackgroundOpsUI() {
+    syncBgOpsPopover();
+    syncInlineBackgroundOps();
     const pageProg = $("page-progress");
-    if (pageProg && !navInFlight) pageProg.hidden = true;
+    if (pageProg) {
+      pageProg.hidden = !navInFlight && backgroundOpsMap.size === 0;
+    }
   }
-  function startConfirmProgress(action) {
-    stopConfirmProgress();
-    const wrap = $("confirm-progress-wrap");
-    const cancelBtn = $("cancel");
-    const applyLabel = $("apply-label") || $("apply");
-    const pageProg = $("page-progress");
-    if (cancelBtn) cancelBtn.disabled = true;
-    if (pageProg) pageProg.hidden = false;
-    if (wrap) wrap.hidden = false;
-    const kind = action && action.kind ? action.kind : "";
-    const targetId = action && (action.releaseId || action.caseId || action.id) ? String(action.releaseId || action.caseId || action.id) : "";
-    activeConfirmProgress = {
+
+  function startBackgroundOp(action, meta = {}) {
+    const opKey = meta.opKey || buildBackgroundOpKey(action);
+    const kind = String(action?.kind || meta.kind || "").trim();
+    const targetId = String(meta.targetId || targetIdForBackgroundOp(action)).trim();
+    const op = {
+      key: opKey,
       kind,
       targetId,
+      title: meta.title || defaultTitleForBackgroundOp(action),
+      subtitle: meta.subtitle || String(action?.subtitle || targetId || ""),
+      route: meta.route || routeForBackgroundOp(action),
       determinate: false,
       current: 0,
       total: 0,
-      label: "",
+      label: meta.label || "",
       startedAt: Date.now()
     };
-    if (applyLabel) {
-      if (kind === "merge_release_prs") applyLabel.textContent = t("shell.progress.merging_prs", "PR Merge 중…");
-      else if (kind === "archive_releases_batch") applyLabel.textContent = t("shell.progress.archiving_batch", "일괄 아카이브 중…");
-      else if (kind === "deploy") applyLabel.textContent = t("shell.progress.deploying", "배포 진행 중…");
-      else if (kind === "rollback") applyLabel.textContent = t("shell.progress.rolling_back", "Rollback 진행 중…");
-      else applyLabel.textContent = t("shell.progress.working", "진행 중…");
+    backgroundOpsMap.set(opKey, op);
+    if (rx && !confirmProgressSub) {
+      confirmProgressSub = rx.interval(1000).subscribe(() => syncBackgroundOpsUI());
     }
-    renderConfirmProgressLabel();
-    if (rx) {
-      confirmProgressSub = rx.interval(1000).subscribe(() => renderConfirmProgressLabel());
+    emitBackgroundOps();
+    syncBackgroundOpsUI();
+    return opKey;
+  }
+
+  function updateBackgroundOpProgress(opKey, current, total, label) {
+    const op = backgroundOpsMap.get(opKey);
+    if (!op || !(total > 0)) return;
+    op.determinate = true;
+    op.current = Math.max(0, Math.min(total, Number(current) || 0));
+    op.total = Number(total);
+    if (label) op.label = String(label);
+    emitBackgroundOps();
+    syncBackgroundOpsUI();
+  }
+
+  function finishBackgroundOp(opKey) {
+    if (!opKey || !backgroundOpsMap.has(opKey)) return;
+    backgroundOpsMap.delete(opKey);
+    if (backgroundOpsMap.size === 0 && confirmProgressSub) {
+      confirmProgressSub.unsubscribe();
+      confirmProgressSub = null;
+    }
+    emitBackgroundOps();
+    syncBackgroundOpsUI();
+  }
+
+  function receiveOperationProgress(msg) {
+    if (!msg || backgroundOpsMap.size === 0) return;
+    const msgKind = String(msg.kind || "").trim();
+    const msgTarget = String(msg.target_id || msg.release_id || msg.seat_id || msg.decision_id || msg.case_id || "").trim();
+    for (const [opKey, op] of backgroundOpsMap.entries()) {
+      if (msgKind && op.kind && msgKind !== op.kind) continue;
+      if (msgTarget && op.targetId && msgTarget !== op.targetId) continue;
+      if (typeof msg.total === "number" && msg.total > 0) {
+        updateBackgroundOpProgress(opKey, msg.current, msg.total, msg.label || "");
+      } else if (msg.label) {
+        op.label = String(msg.label);
+        emitBackgroundOps();
+        syncBackgroundOpsUI();
+      }
     }
   }
+
+  if (typeof window !== "undefined") {
+    window.__nervBackgroundOps = {
+      start: startBackgroundOp,
+      update: updateBackgroundOpProgress,
+      finish: finishBackgroundOp,
+      receive: receiveOperationProgress,
+      list: () => Array.from(backgroundOpsMap.values()),
+      state$: backgroundOps$
+    };
+  }
+
   function closeConfirm() {
-    stopConfirmProgress();
     const dlg = $("confirm");
     if (dlg) dlg.classList.remove("is-danger");
     const applyBtn = $("apply");
@@ -110,6 +373,10 @@
       applyBtn.classList.remove("is-danger");
       applyBtn.disabled = false;
     }
+    const cancelBtn = $("cancel");
+    if (cancelBtn) cancelBtn.disabled = false;
+    const wrap = $("confirm-progress-wrap");
+    if (wrap) wrap.hidden = true;
     const guardWrap = $("confirm-guard");
     const guardCheck = $("confirm-guard-check");
     if (guardWrap) guardWrap.hidden = true;
@@ -1253,6 +1520,7 @@
         }
         $("nerv-view").dataset.screen = menu.id;
         drawSnapshot(draw, source, detail, update && opts.livePulse);
+        syncInlineBackgroundOps();
         if (menu.id === "inbox") {
           const pendingCount = Array.isArray(body?.items) ? body.items.filter(it => it && !it.resolved).length : 0;
           patchInboxState({payloadText: source, pendingCount, loading: false, error: ""});
@@ -2440,28 +2708,6 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     }
     if (sentEpoch === epoch) onDone(JSON.stringify(draft));
   }
-  function openProgressOnlyConfirm(titleText, bodyText, action) {
-    const dlg = $("confirm");
-    if (!dlg) return false;
-    const titleEl = $("confirm-title");
-    if (titleEl) titleEl.textContent = String(titleText || "");
-    const bodyEl = $("confirm-body");
-    if (bodyEl) bodyEl.textContent = String(bodyText || "");
-    const applyBtn = $("apply");
-    if (applyBtn) applyBtn.disabled = true;
-    const iconSvg = $("confirm-icon");
-    const spec = CONFIRM_ICONS[action?.kind] || CONFIRM_ICONS.merge_release_prs || CONFIRM_ICONS.decision;
-    if (iconSvg && spec) {
-      iconSvg.setAttribute("viewBox", spec[0]);
-      const p = iconSvg.querySelector("path");
-      if (p) p.setAttribute("d", spec[1]);
-    }
-    if (typeof dlg.show === "function") dlg.show();
-    else if (typeof dlg.showModal === "function") dlg.showModal();
-    else dlg.open = true;
-    startConfirmProgress(action);
-    return true;
-  }
   function planRelease(releaseJson) {
     const raw = String(releaseJson || "{}");
     let parsed = null;
@@ -2471,15 +2717,18 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       String(parsed?.cases_csv || "").trim()
     );
     const autoMergeEnabled = parsed?.auto_merge_prs !== false;
-    const showMergeProgress = Boolean(hasIncludedCases && autoMergeEnabled && !pending && !submitting);
-    let openedDialog = false;
+    const showMergeProgress = Boolean(hasIncludedCases && autoMergeEnabled);
+    let opKey = "";
     if (showMergeProgress) {
       const relId = String(parsed?.release_id || "").trim();
       const label = formatNamedId(parsed?.title || parsed?.version, relId);
-      openedDialog = openProgressOnlyConfirm(
-        t("shell.progress.plan_merge_title", "릴리즈 저장 및 PR 자동 Merge"),
-        label,
-        {kind: "merge_release_prs", releaseId: relId}
+      opKey = startBackgroundOp(
+        {kind: "merge_release_prs", releaseId: relId},
+        {
+          title: t("shell.progress.plan_merge_title", "릴리즈 저장 및 PR 자동 Merge"),
+          subtitle: label,
+          route: relId ? ("/releases/" + encodeURIComponent(relId)) : "/releases"
+        }
       );
     }
     const reqPromise = postManagerAction("/api/releases", raw, {
@@ -2494,11 +2743,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         return base;
       }
     });
-    if (!openedDialog) return reqPromise;
+    if (!opKey) return reqPromise;
     return Promise.resolve(reqPromise).finally(() => {
-      const applyBtn = $("apply");
-      if (applyBtn) applyBtn.disabled = false;
-      closeConfirm();
+      finishBackgroundOp(opKey);
     });
   }
   const wpUiState = {scope: "", formOpen: false, editingId: "", search: "", expandedCases: new Set()};

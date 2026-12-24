@@ -522,41 +522,38 @@
   async function submitDecision() {
     if (!pending || submitting) return;
     const action=pending, current=epoch;
-    submitting=true; $("apply").disabled=true;
-    startConfirmProgress(action);
-    try {
-      if (action.kind==="unlock_shared_workspace_edit") {
-        const cb = action.onConfirm;
-        closeConfirm();
-        pending = null;
-        submitting = false;
-        if (typeof cb === "function") cb();
-        return;
-      } else if (action.kind==="leave_dirty") {
-        clearFormDirty();
-        const nextPath = action.targetPath;
-        const nextWS = action.targetWorkspace;
-        closeConfirm();
-        pending = null;
-        submitting = false;
-        if (nextWS !== undefined) {
-          workspaceID = nextWS;
-          const sel = $("active-workspace");
-          if (sel) {
-            sel.value = workspaceID;
-            const chosenOpt = sel.querySelector(`md-select-option[value="${CSS.escape(workspaceID)}"]`);
-            if (chosenOpt) syncWorkspacePickerWidth(sel, chosenOpt.textContent || workspaceID);
-          }
-          saveWorkspaceID(workspaceID);
-          const resetPath = workspaceSwitchResetPath(appPath());
-          syncWorkspaceURL(false, resetPath);
-          evidenceInvalidated?.("*");
-          enter(zone);
-        } else if (nextPath) {
-          go(nextPath, {force: true});
+    pending=null;
+    submitting=false;
+    closeConfirm();
+    if (action.kind==="unlock_shared_workspace_edit") {
+      const cb = action.onConfirm;
+      if (typeof cb === "function") cb();
+      return;
+    } else if (action.kind==="leave_dirty") {
+      clearFormDirty();
+      const nextPath = action.targetPath;
+      const nextWS = action.targetWorkspace;
+      if (nextWS !== undefined) {
+        workspaceID = nextWS;
+        const sel = $("active-workspace");
+        if (sel) {
+          sel.value = workspaceID;
+          const chosenOpt = sel.querySelector(`md-select-option[value="${CSS.escape(workspaceID)}"]`);
+          if (chosenOpt) syncWorkspacePickerWidth(sel, chosenOpt.textContent || workspaceID);
         }
-        return;
-      } else if (action.kind==="delete_peer") {
+        saveWorkspaceID(workspaceID);
+        const resetPath = workspaceSwitchResetPath(appPath());
+        syncWorkspaceURL(false, resetPath);
+        evidenceInvalidated?.("*");
+        enter(zone);
+      } else if (nextPath) {
+        go(nextPath, {force: true});
+      }
+      return;
+    }
+    const opKey = startBackgroundOp(action);
+    try {
+      if (action.kind==="delete_peer") {
         const res = await request("/api/peers/" + encodeURIComponent(action.peerId), {method: "DELETE"});
         if (current===epoch) {
           await refresh();
@@ -605,18 +602,18 @@
       } else if (action.kind==="archive_releases_batch") {
         const ids = Array.isArray(action.releaseIds) ? action.releaseIds : [];
         const total = ids.length;
-        updateConfirmProgress(0, total, t("shell.progress.archive_batch_start", "릴리즈 {count}건 일괄 아카이브 준비 중…", {count: total}));
+        updateBackgroundOpProgress(opKey, 0, total, t("shell.progress.archive_batch_start", "릴리즈 {count}건 일괄 아카이브 준비 중…", {count: total}));
         let archivedCount = 0;
         for (let idx = 0; idx < total; idx++) {
           const rid = ids[idx];
-          updateConfirmProgress(idx, total, t("shell.progress.archive_batch_item", "{id} 아카이브 중…", {id: rid}));
+          updateBackgroundOpProgress(opKey, idx, total, t("shell.progress.archive_batch_item", "{id} 아카이브 중…", {id: rid}));
           await request("/api/releases/" + encodeURIComponent(rid) + "/archive", {
             method: "POST",
             headers: {"Content-Type": "application/json"},
             body: JSON.stringify({archived: true})
           });
           archivedCount++;
-          updateConfirmProgress(archivedCount, total, t("shell.progress.archive_batch_item_done", "{id} 아카이브 완료", {id: rid}));
+          updateBackgroundOpProgress(opKey, archivedCount, total, t("shell.progress.archive_batch_item_done", "{id} 아카이브 완료", {id: rid}));
         }
         try {
           const raw = localStorage.getItem("nerv.archivedReleases") || "";
@@ -688,8 +685,7 @@
       }
       else if(current===epoch) fail(err);
     } finally {
-      submitting=false; $("apply").disabled=false; pending=null;
-      closeConfirm();
+      finishBackgroundOp(opKey);
     }
   }
   function unwrapTokenInput(raw) {
