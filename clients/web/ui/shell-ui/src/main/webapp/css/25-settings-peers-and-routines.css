@@ -753,44 +753,84 @@ md-switch.scanline-switch {
   background: var(--md-sys-color-primary);
   color: var(--md-sys-color-on-primary);
 }
-/* CASE-NERV-577: Companion Workload Kanban Board & Waiting Card Deck Stack */
-.kanban-board.workload-board > .lanes {
-  --nerv-lane-min-w: 310px;
+/* CASE-NERV-581: Companion x Status Swimlane Matrix & Per-Cell Compact Card Deck */
+.workload-matrix-table {
+  width: 100%;
+  table-layout: fixed;
 }
-.workload-lane[data-workload-status="running"] {
-  border-color: color-mix(in srgb, var(--md-sys-color-primary) 45%, var(--md-sys-color-outline-variant));
+.workload-matrix-corner {
+  width: 230px;
+  min-width: 210px;
 }
-.workload-lane .lane-head {
+.workload-col-head {
+  min-width: 240px;
+  text-align: left;
+}
+.workload-col-head-inner {
+  display: inline-flex;
+  align-items: center;
   gap: 8px;
 }
-.workload-lane .lane-count {
-  margin-left: auto;
+.workload-col-title {
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--md-sys-color-on-surface);
 }
-.workload-lane-summary {
+.workload-col-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.workload-row-head {
+  width: 230px;
+  min-width: 210px;
+  vertical-align: top;
+}
+.workload-matrix-row[data-workload-status="running"] .workload-row-head {
+  box-shadow: inset 3px 0 0 var(--md-sys-color-primary);
+}
+.workload-row-top {
   display: flex;
-  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+.workload-row-name {
+  display: inline-flex;
+  align-items: center;
   gap: 5px;
-  padding: 0 2px 10px;
-  margin-bottom: 10px;
-  border-bottom: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant) 55%, transparent);
+  font-size: 0.88rem;
+  color: var(--md-sys-color-on-surface);
+  overflow-wrap: anywhere;
 }
-.workload-lane-group {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-width: 0;
+.workload-cell {
+  vertical-align: top;
+  min-width: 240px;
+  padding: 10px 12px;
 }
-.workload-lane-group + .workload-lane-group {
-  margin-top: 6px;
+.workload-cell-empty {
+  display: inline-block;
+  padding: 6px 2px;
+  font-size: 0.82rem;
+  color: var(--md-sys-color-on-surface-variant);
+  opacity: 0.48;
 }
 .workload-kcard {
   appearance: none;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
   width: 100%;
   min-width: 0;
-  padding: 10px 12px;
+  padding: 8px 10px;
   border: 1px solid var(--md-sys-color-outline-variant);
   border-radius: var(--md-sys-shape-corner-small, 10px);
   background: var(--md-sys-color-surface-container-low);
@@ -803,7 +843,7 @@ md-switch.scanline-switch {
 .workload-kcard:hover {
   border-color: color-mix(in srgb, var(--md-sys-color-primary) 50%, var(--md-sys-color-outline-variant));
   background: var(--md-sys-color-surface-container);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.12);
 }
 .workload-kcard.is-running {
   border-color: color-mix(in srgb, var(--md-sys-color-primary) 55%, var(--md-sys-color-outline-variant));
@@ -819,17 +859,32 @@ md-switch.scanline-switch {
   gap: 6px;
   min-width: 0;
 }
+.workload-kcard-id-cluster {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  overflow: hidden;
+}
+.workload-kcard-id {
+  font-family: var(--nerv-font-mono);
+  font-size: 0.7rem;
+  color: var(--md-sys-color-on-surface-variant);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .workload-kcard-state {
   flex-shrink: 0;
-  padding: 1px 7px;
+  padding: 1px 6px;
   border-radius: 999px;
-  font-size: 0.68rem;
+  font-size: 0.66rem;
   font-weight: 700;
 }
 .workload-kcard-title {
-  font-size: 0.83rem;
+  font-size: 0.8rem;
   font-weight: 600;
-  line-height: 1.38;
+  line-height: 1.35;
   color: var(--md-sys-color-on-surface);
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -839,21 +894,21 @@ md-switch.scanline-switch {
 }
 .workload-kcard-meta {
   font-family: var(--nerv-font-mono);
-  font-size: 0.71rem;
+  font-size: 0.69rem;
   color: var(--md-sys-color-on-surface-variant);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* Waiting / queued Card Deck stack */
+/* Per-cell Card Deck stack */
 .workload-deck {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
 }
 .workload-deck.is-stacked {
-  padding-bottom: 14px;
+  padding-bottom: 12px;
 }
 .workload-deck-trigger {
   appearance: none;
@@ -868,10 +923,10 @@ md-switch.scanline-switch {
 }
 .workload-deck-layer {
   position: absolute;
-  left: 6px;
-  right: 6px;
-  top: 6px;
-  bottom: -6px;
+  left: 5px;
+  right: 5px;
+  top: 5px;
+  bottom: -5px;
   border-radius: var(--md-sys-shape-corner-small, 10px);
   border: 1px solid var(--md-sys-color-outline-variant);
   background: var(--md-sys-color-surface-container);
@@ -883,10 +938,10 @@ md-switch.scanline-switch {
   opacity: 0.88;
 }
 .workload-deck-layer.layer-3 {
-  left: 12px;
-  right: 12px;
-  top: 12px;
-  bottom: -12px;
+  left: 10px;
+  right: 10px;
+  top: 10px;
+  bottom: -10px;
   z-index: 0;
   background: var(--md-sys-color-surface-container-high);
   opacity: 0.65;
@@ -894,7 +949,7 @@ md-switch.scanline-switch {
 .workload-deck-top {
   position: relative;
   z-index: 2;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.14);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.14);
 }
 .workload-deck-trigger:hover .workload-deck-top {
   transform: translateY(-2px);
@@ -903,40 +958,40 @@ md-switch.scanline-switch {
   transform: translateY(2px);
 }
 .workload-deck-trigger:hover .workload-deck-layer.layer-3 {
-  transform: translateY(5px);
+  transform: translateY(4px);
 }
 .workload-deck-footer {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding-top: 6px;
+  padding-top: 5px;
   margin-top: 2px;
   border-top: 1px dashed color-mix(in srgb, var(--md-sys-color-outline-variant) 70%, transparent);
 }
 .workload-deck-count-pill {
-  padding: 2px 8px;
+  padding: 1px 7px;
   border-radius: 999px;
-  font-size: 0.7rem;
+  font-size: 0.68rem;
   font-weight: 700;
   background: color-mix(in srgb, var(--md-sys-color-tertiary, var(--md-sys-color-primary)) 16%, transparent);
   color: var(--md-sys-color-tertiary, var(--md-sys-color-primary));
 }
 .workload-deck-hint {
-  font-size: 0.72rem;
+  font-size: 0.7rem;
   font-weight: 600;
   color: var(--md-sys-color-primary);
 }
 .workload-deck-collapse {
   appearance: none;
   align-self: flex-end;
-  padding: 4px 10px;
+  padding: 3px 9px;
   border-radius: 999px;
   border: 1px solid var(--md-sys-color-outline-variant);
   background: var(--md-sys-color-surface-container);
   color: var(--md-sys-color-on-surface-variant);
   font-family: inherit;
-  font-size: 0.72rem;
+  font-size: 0.7rem;
   font-weight: 600;
   cursor: pointer;
 }
@@ -947,7 +1002,7 @@ md-switch.scanline-switch {
 .workload-deck-list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
 }
 @media (prefers-reduced-motion: reduce) {
