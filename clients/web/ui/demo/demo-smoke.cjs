@@ -418,7 +418,8 @@ async function run() {
     await manager.locator(`#railNav .dest[href="${base}/companions"]`).click();
     await manager.locator('#companion-subtabs [data-companion-tab="agents"]').click();
     await manager.locator('#companion-workloads-panel table.workload-matrix-table').waitFor();
-    await manager.locator('.squad-matrix:not(#companion-workloads-panel) table.matrix-table').waitFor();
+    assert.equal(await manager.locator('.squad-matrix:not(#companion-workloads-panel)').count(), 0,
+      '/agents must not render redundant SquadMatrix alongside #companion-workloads-panel');
     await manager.locator('#scheduler-routines-section').waitFor();
     await manager.locator('#scheduler-routines-grid').getByText('일일 주문 조회 p99 지연 회귀 점검', {exact: false}).first().waitFor();
     await manager.locator('[data-agent-delegate="codex"] .agent-recent-output').waitFor();
