@@ -281,7 +281,11 @@ public class View {
             setTextIfChanged(lanes[i].parentElement.querySelector(".lane-count"), count);
             if (i < badges.getLength()) setTextIfChanged(badges.getAt(i), count);
             Element empty = lanes[i].querySelector(".lane-empty");
-            if (counts[i] == 0 && empty == null) add(lanes[i], "p", Labels.t("view.s001", "해당 단계 항목 없음")).className = "lane-empty";
+            if (counts[i] == 0 && empty == null) {
+                HTMLElement emptyEl = add(lanes[i], "p", Labels.t("view.s001", "해당 단계 항목 없음"));
+                emptyEl.className = "lane-empty nerv-empty-entering";
+                DomGlobal.setTimeout(args -> emptyEl.classList.remove("nerv-empty-entering"), 240);
+            }
             if (counts[i] > 0 && empty != null) lanes[i].removeChild(empty);
         }
     }
