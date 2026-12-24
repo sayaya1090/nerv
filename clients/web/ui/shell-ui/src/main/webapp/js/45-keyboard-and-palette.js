@@ -1,4 +1,5 @@
-  // CASE-NERV-478: Global Keyboard Shortcuts, Cheatsheet (?), Control Hold-to-Peek Overlay, & Command Palette (Cmd/Ctrl+K)
+  // CASE-NERV-478 / CASE-NERV-626: Global Keyboard Shortcuts (Alt/Option + 1..6, G -> I/C/R/H/A/S,
+  // Control/Alt Hold-to-Peek Overlay with immediate execution, OS-aware labels, Cheatsheet, & Command Palette)
   const SHORTCUT_GO_MAP = {
     i: "/inbox",
     c: "/cases",
@@ -7,6 +8,15 @@
     a: "/companions",
     s: "/settings"
   };
+  const SHORTCUT_ALT_NAV_ROUTES = [
+    ["1", "/inbox"],
+    ["2", "/cases"],
+    ["3", "/releases"],
+    ["4", "/companions"],
+    ["5", "/hub"],
+    ["6", "/settings"]
+  ];
+  const SHORTCUT_ALT_NAV_MAP = Object.fromEntries(SHORTCUT_ALT_NAV_ROUTES);
   const PEEK_HOLD_MS = 250;
   let goSequenceArmed = false;
   let goSequenceTimer = null;
@@ -17,6 +27,57 @@
   let paletteItems = [];
   let paletteIndex = 0;
   let cheatsheetOpen = false;
+
+  function isMacPlatform() {
+    try {
+      const nav = typeof navigator !== "undefined" ? navigator : null;
+      const plat = String(nav?.userAgentData?.platform || nav?.platform || nav?.userAgent || "");
+      return /mac|iphone|ipad|ipod/i.test(plat);
+    } catch {
+      return false;
+    }
+  }
+
+  function formatShortcut(spec) {
+    const mac = isMacPlatform();
+    if (!spec) return "";
+    if (spec === "alt-hold") return mac ? "⌥ (Hold)" : "Alt (Hold)";
+    if (spec.startsWith("mod+")) {
+      const key = spec.slice(4).toUpperCase();
+      return mac ? ("⌘" + key) : ("Ctrl+" + key);
+    }
+    if (spec.startsWith("alt+")) {
+      const key = spec.slice(4).toUpperCase();
+      return mac ? ("⌥" + key) : ("Alt+" + key);
+    }
+    return spec;
+  }
+
+  function resolveShortcutKey(e) {
+    if (!e) return "";
+    const code = String(e.code || "");
+    if (/^Digit[0-9]$/.test(code)) return code.slice(5);
+    if (/^Key[A-Z]$/.test(code)) return code.slice(3).toLowerCase();
+    if (code === "Slash") return e.shiftKey ? "?" : "/";
+    const raw = String(e.key || "");
+    if (raw === "?") return "?";
+    if (raw.length === 1) return raw.toLowerCase();
+    return "";
+  }
+
+  function isControlKeyEvent(e) {
+    if (!e) return false;
+    return e.key === "Control" || e.code === "ControlLeft" || e.code === "ControlRight";
+  }
+
+  function isAltKeyEvent(e) {
+    if (!e) return false;
+    return e.key === "Alt" || e.code === "AltLeft" || e.code === "AltRight";
+  }
+
+  function isPeekHoldKeyEvent(e) {
+    return isAltKeyEvent(e) || isControlKeyEvent(e);
+  }
 
   function isEditableShortcutTarget(el) {
     if (!el || el.nodeType !== 1) return false;
@@ -39,7 +100,7 @@
     window.__nerv_shortcut_peek$ = shortcutPeek$;
   }
 
-  // --- 1. Control Hold-to-Peek Keycap Hint Overlay ---
+  // --- 1. Alt/Option & Control Hold-to-Peek Keycap Hint Overlay ---
   function hideShortcutPeekOverlay() {
     if (peekHoldTimer) { clearTimeout(peekHoldTimer); peekHoldTimer = null; }
     peekActive = false;
@@ -63,14 +124,6 @@
       if (rect.width <= 0 || rect.height <= 0) return;
       hints.push({el, rect, keys, label});
     };
-    const railMap = [
-      ["/inbox", "G I"],
-      ["/cases", "G C"],
-      ["/releases", "G R"],
-      ["/hub", "G H"],
-      ["/companions", "G A"],
-      ["/settings", "G S"]
-    ];
     const railItems = Array.from(document.querySelectorAll("#railNav .dest, #railNav [data-path]"));
     const findRailTarget = route => {
       if (route === "/settings") {
@@ -83,13 +136,12 @@
         return cleanPath === route || cleanPath.endsWith(route);
       }) || null;
     };
-    for (const [route, keys] of railMap) {
+    for (const [digit, route] of SHORTCUT_ALT_NAV_ROUTES) {
       const link = findRailTarget(route);
-      if (link) addHint(link, keys, route);
+      if (link) addHint(link, formatShortcut("alt+" + digit), route);
     }
-    addHint($("active-workspace"), "⌘K", "workspace");
-    addHint($("refresh"), "R", "refresh");
-    addHint($("dock-toggle"), "⌘J", "dock");
+    addHint($("active-workspace"), formatShortcut("mod+k"), "workspace");
+    addHint($("dock-toggle"), formatShortcut("mod+j"), "dock");
     const primaryCta = document.querySelector("#release-primary-cta-bar md-filled-button, #case-primary-cta-bar md-filled-button");
     if (primaryCta) addHint(primaryCta, "CTA", "primary");
     return hints;
@@ -121,12 +173,12 @@
     const legend = document.createElement("div");
     legend.className = "shortcut-peek-legend";
     const items = [
-      ["G I", t("menu.inbox", "수신함")],
-      ["G C", t("menu.cases", "케이스")],
-      ["G R", t("menu.releases", "릴리즈")],
-      ["⌘K", t("shell.palette.short", "검색")],
-      ["⌘J", t("shell.shortcut.dock", "독")],
-      ["?", t("shell.shortcut.help", "전체 단축키")]
+      [formatShortcut("alt+1"), t("menu.inbox", "수신함")],
+      [formatShortcut("alt+2"), t("menu.cases", "케이스")],
+      [formatShortcut("alt+3"), t("menu.releases", "릴리즈")],
+      [formatShortcut("mod+k"), t("shell.palette.short", "검색")],
+      [formatShortcut("mod+j"), t("shell.shortcut.dock", "독")],
+      [formatShortcut("alt+/"), t("shell.shortcut.help", "전체 단축키")]
     ];
     for (const [k, lbl] of items) {
       const sp = document.createElement("span");
@@ -144,7 +196,7 @@
     shortcutPeek$?.next(true);
   }
 
-  // --- 2. Keyboard Shortcuts Cheatsheet Modal (?) ---
+  // --- 2. Keyboard Shortcuts Cheatsheet Modal (Alt+/ or ?) ---
   function closeShortcutCheatsheet() {
     cheatsheetOpen = false;
     const el = $("shortcut-cheatsheet");
@@ -180,17 +232,17 @@
     const list = document.createElement("div");
     list.className = "shortcut-modal-grid";
     const rows = [
-      ["⌘K / Ctrl+K", t("shell.shortcut.palette", "커맨드 팔레트 열기")],
-      ["⌘J / Ctrl+J", t("shell.shortcut.dockToggle", "에이전트 독 열기 / 닫기")],
-      ["Ctrl (Hold)", t("shell.shortcut.peek", "실시간 단축키 힌트 보기")],
+      [formatShortcut("mod+k"), t("shell.shortcut.palette", "커맨드 팔레트 열기")],
+      [formatShortcut("mod+j"), t("shell.shortcut.dockToggle", "에이전트 독 열기 / 닫기")],
+      [formatShortcut("alt-hold") + " / Ctrl", t("shell.shortcut.peek", "실시간 단축키 힌트 보기")],
       ["↑ / ↓", t("shell.shortcut.dockHistory", "독 이전 메시지 히스토리 순회")],
-      ["G I", t("shell.shortcut.goInbox", "결정 수신함으로 이동")],
-      ["G C", t("shell.shortcut.goCases", "케이스 화면으로 이동")],
-      ["G R", t("shell.shortcut.goReleases", "릴리즈 화면으로 이동")],
-      ["G H", t("shell.shortcut.goHub", "산출물 허브로 이동")],
-      ["G A", t("shell.shortcut.goCompanions", "컴패니언 화면으로 이동")],
-      ["G S", t("shell.shortcut.goSettings", "설정 화면으로 이동")],
-      ["?", t("shell.shortcut.help", "전체 단축키")],
+      [formatShortcut("alt+1") + " / G I", t("shell.shortcut.goInbox", "결정 수신함으로 이동")],
+      [formatShortcut("alt+2") + " / G C", t("shell.shortcut.goCases", "케이스 화면으로 이동")],
+      [formatShortcut("alt+3") + " / G R", t("shell.shortcut.goReleases", "릴리즈 화면으로 이동")],
+      [formatShortcut("alt+4") + " / G A", t("shell.shortcut.goCompanions", "컴패니언 화면으로 이동")],
+      [formatShortcut("alt+5") + " / G H", t("shell.shortcut.goHub", "산출물 허브로 이동")],
+      [formatShortcut("alt+6") + " / G S", t("shell.shortcut.goSettings", "설정 화면으로 이동")],
+      [formatShortcut("alt+/") + " / ?", t("shell.shortcut.help", "전체 단축키")],
       ["Esc", t("shell.shortcut.esc", "열린 팔레트·모달·독 닫기")]
     ];
     for (const [k, desc] of rows) {
@@ -220,14 +272,14 @@
     };
     // Screens
     const screens = [
-      ["/inbox", t("menu.inbox", "결정 수신함"), "G I inbox"],
-      ["/cases", t("menu.cases", "케이스"), "G C cases"],
-      ["/releases", t("menu.releases", "릴리즈 및 배포"), "G R releases"],
-      ["/hub", t("menu.hub", "산출물"), "G H hub docs"],
-      ["/companions", t("menu.seats", "컴패니언"), "G A companions seats"],
+      ["/inbox", t("menu.inbox", "결정 수신함"), formatShortcut("alt+1") + " alt+1 G I inbox"],
+      ["/cases", t("menu.cases", "케이스"), formatShortcut("alt+2") + " alt+2 G C cases"],
+      ["/releases", t("menu.releases", "릴리즈 및 배포"), formatShortcut("alt+3") + " alt+3 G R releases"],
+      ["/companions", t("menu.seats", "컴패니언"), formatShortcut("alt+4") + " alt+4 G A companions seats"],
+      ["/hub", t("menu.hub", "산출물"), formatShortcut("alt+5") + " alt+5 G H hub docs"],
       ["/agents", t("menu.agents", "런타임 · 스케줄러"), "agents runtime scheduler"],
       ["/cost", t("menu.cost", "비용 · 품질"), "cost tokens"],
-      ["/settings", t("menu.settings", "설정"), "G S settings"]
+      ["/settings", t("menu.settings", "설정"), formatShortcut("alt+6") + " alt+6 G S settings"]
     ];
     const catNav = t("shell.palette.catNav", "화면 이동");
     for (const [p, lbl, kw] of screens) {
@@ -270,11 +322,11 @@
     const catAct = t("shell.palette.catAction", "빠른 액션");
     pushItem(catAct, t("shell.palette.newCase", "새 케이스 개설"), "/cases/new", "new case", () => go("/cases/new"));
     pushItem(catAct, t("shell.palette.newRelease", "새 릴리즈 계획"), "/releases/new", "new release", () => go("/releases/new"));
-    pushItem(catAct, t("shell.shortcut.dockToggle", "에이전트 독 열기 / 닫기"), "⌘J", "dock chat", () => {
+    pushItem(catAct, t("shell.shortcut.dockToggle", "에이전트 독 열기 / 닫기"), formatShortcut("mod+j"), "dock chat", () => {
       setDockDrawerOpen(!dockOpen);
       if (dockOpen) $("dock-input")?.focus?.();
     });
-    pushItem(catAct, t("shell.shortcut.title", "키보드 단축키"), "?", "shortcut help", () => openShortcutCheatsheet());
+    pushItem(catAct, t("shell.shortcut.title", "키보드 단축키"), formatShortcut("alt+/"), "shortcut help", () => openShortcutCheatsheet());
     return out;
   }
 
@@ -394,17 +446,13 @@
   }
 
   // --- 4. Global Key Listeners ---
-  function isControlKeyEvent(e) {
-    if (!e) return false;
-    return e.key === "Control" || e.code === "ControlLeft" || e.code === "ControlRight";
-  }
-
   if (typeof document !== "undefined" && document.addEventListener) {
     document.addEventListener("keydown", e => {
       if (!zone) return;
-      // Control hold-to-peek detection: match e.key or physical e.code (for Korean IME Process events),
-      // ignore OS key repeats while held, and cancel immediately on any combo key!
-      if (isControlKeyEvent(e) && !e.metaKey && !e.altKey && !e.shiftKey) {
+      // Alt/Option or Control hold-to-peek detection: match e.key or physical e.code (for Korean IME Process events),
+      // ignore OS key repeats while held.
+      if ((isAltKeyEvent(e) && !e.metaKey && !e.ctrlKey && !e.shiftKey)
+          || (isControlKeyEvent(e) && !e.metaKey && !e.altKey && !e.shiftKey)) {
         if (!e.repeat && !peekHoldTimer && !peekActive) {
           peekHoldTimer = setTimeout(() => {
             peekHoldTimer = null;
@@ -413,18 +461,62 @@
         }
         return;
       }
-      if (peekHoldTimer || peekActive) hideShortcutPeekOverlay();
 
       const mod = e.metaKey || e.ctrlKey;
-      const lowerKey = String(e.key || "").toLowerCase();
-      if (mod && !e.altKey && !e.shiftKey && lowerKey === "k") {
+      const resolvedKey = resolveShortcutKey(e);
+      const wasPeekActive = peekActive;
+
+      // Alt + 1..6 (screen navigation) & Alt + / (shortcut cheatsheet):
+      // uses physical e.code so Korean IME and macOS Option special chars work identically.
+      if (e.altKey && !mod && !e.shiftKey) {
+        if (SHORTCUT_ALT_NAV_MAP[resolvedKey]) {
+          e.preventDefault();
+          disarmGoSequence();
+          hideShortcutPeekOverlay();
+          go(SHORTCUT_ALT_NAV_MAP[resolvedKey]);
+          return;
+        }
+        if (resolvedKey === "/") {
+          e.preventDefault();
+          disarmGoSequence();
+          hideShortcutPeekOverlay();
+          if (cheatsheetOpen) closeShortcutCheatsheet();
+          else openShortcutCheatsheet();
+          return;
+        }
+      }
+
+      // Immediate execution while Control hold-to-peek overlay is active (Control + I/C/R/H/A/S/K/J/? or 1..6)
+      if (wasPeekActive && e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (SHORTCUT_GO_MAP[resolvedKey] || SHORTCUT_ALT_NAV_MAP[resolvedKey]) {
+          e.preventDefault();
+          disarmGoSequence();
+          hideShortcutPeekOverlay();
+          go(SHORTCUT_GO_MAP[resolvedKey] || SHORTCUT_ALT_NAV_MAP[resolvedKey]);
+          return;
+        }
+        if (resolvedKey === "?" || resolvedKey === "/") {
+          e.preventDefault();
+          disarmGoSequence();
+          hideShortcutPeekOverlay();
+          if (cheatsheetOpen) closeShortcutCheatsheet();
+          else openShortcutCheatsheet();
+          return;
+        }
+      }
+
+      if (peekHoldTimer || peekActive) hideShortcutPeekOverlay();
+
+      if (mod && !e.altKey && !e.shiftKey && resolvedKey === "k") {
         e.preventDefault();
+        disarmGoSequence();
         if (paletteOpen) closeCommandPalette();
         else openCommandPalette();
         return;
       }
-      if (mod && !e.altKey && !e.shiftKey && lowerKey === "j") {
+      if (mod && !e.altKey && !e.shiftKey && resolvedKey === "j") {
         e.preventDefault();
+        disarmGoSequence();
         setDockDrawerOpen(!dockOpen);
         if (dockOpen) setTimeout(() => $("dock-input")?.focus?.(), 20);
         return;
@@ -441,23 +533,23 @@
         }
         return;
       }
-      if (mod || e.altKey || e.isComposing || isEditableShortcutTarget(e.target)) return;
+      if (mod || e.altKey || isEditableShortcutTarget(e.target)) return;
 
-      if (e.key === "?") {
+      if (resolvedKey === "?") {
         e.preventDefault();
         disarmGoSequence();
         if (cheatsheetOpen) closeShortcutCheatsheet();
         else openShortcutCheatsheet();
         return;
       }
-      if (goSequenceArmed && SHORTCUT_GO_MAP[lowerKey]) {
+      if (goSequenceArmed && SHORTCUT_GO_MAP[resolvedKey]) {
         e.preventDefault();
-        const dest = SHORTCUT_GO_MAP[lowerKey];
+        const dest = SHORTCUT_GO_MAP[resolvedKey];
         disarmGoSequence();
         go(dest);
         return;
       }
-      if (lowerKey === "g" && !e.shiftKey) {
+      if (resolvedKey === "g" && !e.shiftKey) {
         goSequenceArmed = true;
         if (goSequenceTimer) clearTimeout(goSequenceTimer);
         goSequenceTimer = setTimeout(disarmGoSequence, 800);
@@ -467,7 +559,7 @@
     });
 
     document.addEventListener("keyup", e => {
-      if (isControlKeyEvent(e)) hideShortcutPeekOverlay();
+      if (isPeekHoldKeyEvent(e)) hideShortcutPeekOverlay();
     });
     document.addEventListener("visibilitychange", () => {
       if (document.hidden) hideShortcutPeekOverlay();

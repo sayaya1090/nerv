@@ -563,7 +563,7 @@ async function run() {
     assert.match(new URL(manager.url()).pathname, at('/releases/new'));
     await manager.locator('#rel-back-btn').click();
 
-    // CASE-NERV-582: real Chromium E2E for Control hold-to-peek shortcut overlay
+    // CASE-NERV-582 / CASE-NERV-626: real Chromium E2E for Control & Alt hold-to-peek shortcut overlay
     await manager.keyboard.down('Control');
     await manager.locator('#shortcut-peek-overlay:not([hidden])').waitFor({state: 'visible', timeout: 3000});
     const peekCheck = await manager.evaluate(() => ({
