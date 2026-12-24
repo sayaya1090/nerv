@@ -104,9 +104,9 @@ test('CASE-NERV-561: auto-merge toggle hides redundant enabled subtitle and wrap
   const consoleCss = readText('shell-ui/src/main/webapp/console.css');
 
   assert.doesNotMatch(createSrc, /cases\.autoMergeOnVerifyHint/, 'CaseCreateForm must not show redundant enabled auto-merge subtitle');
-  assert.match(createSrc, /autoMergeHint\.hidden = true;/, 'CaseCreateForm must hide autoMergeHint when target release is selected');
+  assert.match(createSrc, /autoMergeHint\.setAttribute\("hidden", ""\);/, 'CaseCreateForm must hide autoMergeHint when target release is selected');
   assert.doesNotMatch(inboxSrc, /inbox\.caseProp\.autoMergeHint/, 'InboxDecisionCard must not show redundant enabled auto-merge subtitle');
-  assert.match(inboxSrc, /autoMergeHint\.hidden = true;/, 'InboxDecisionCard must hide autoMergeHint when target release is selected');
+  assert.match(inboxSrc, /autoMergeHint\.setAttribute\("hidden", ""\);/, 'InboxDecisionCard must hide autoMergeHint when target release is selected');
 
   assert.match(css, /\.case-auto-merge-copy small\s*\{[^}]*white-space:\s*normal;[^}]*overflow-wrap:\s*anywhere;/s);
   assert.match(css, /\.case-auto-merge-toggle\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;/s);

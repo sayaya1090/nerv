@@ -243,9 +243,9 @@ public class Agents implements EntryPoint {
         String delegateName = str(wl, "delegate");
         String modelName = str(wl, "model");
         String status = str(wl, "status");
-        int casesCount = num(wl, is24h ? "cases_count_24h" : "cases_count_7d");
-        int routinesCount = num(wl, is24h ? "routines_count_24h" : "routines_count_7d");
-        int activeMinutes = num(wl, is24h ? "active_minutes_24h" : "active_minutes_7d");
+        int casesCount = (int) num(wl, is24h ? "cases_count_24h" : "cases_count_7d");
+        int routinesCount = (int) num(wl, is24h ? "routines_count_24h" : "routines_count_7d");
+        int activeMinutes = (int) num(wl, is24h ? "active_minutes_24h" : "active_minutes_7d");
 
         String statusTone = "running".equals(status) ? "active" : ("scheduled".equals(status) ? "done" : "neutral");
         String statusText = "running".equals(status)

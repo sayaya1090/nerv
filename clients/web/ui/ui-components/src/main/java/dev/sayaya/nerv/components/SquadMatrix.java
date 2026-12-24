@@ -91,8 +91,8 @@ public final class SquadMatrix {
         for (JSONObject tm : teams) {
             String sid = str(tm, "seat_id");
             String agState = str(tm, "agent_state");
-            int activeRoutines = num(tm, "active_routines");
-            int runningRoutines = num(tm, "running_routines");
+            int activeRoutines = (int) num(tm, "active_routines");
+            int runningRoutines = (int) num(tm, "running_routines");
             String nextRoutineAt = str(tm, "next_routine_at");
             HTMLElement th = add(headRow, "th", "");
             th.className = "team-col";
