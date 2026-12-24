@@ -14,10 +14,10 @@ import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const webappDir = path.join(__dirname, "src", "main", "webapp");
+const demoDir = path.join(__dirname, "..", "demo");
 const checkOnly = process.argv.includes("--check");
 
-function assemble(subDir, ext, outFile) {
-  const dir = path.join(webappDir, subDir);
+function assembleDir(dir, ext, target, label) {
   const parts = fs
     .readdirSync(dir)
     .filter((f) => f.endsWith(ext))
@@ -28,24 +28,33 @@ function assemble(subDir, ext, outFile) {
   const combined = parts
     .map((f) => fs.readFileSync(path.join(dir, f), "utf8"))
     .join("");
-  const target = path.join(webappDir, outFile);
   if (checkOnly) {
     const current = fs.existsSync(target) ? fs.readFileSync(target, "utf8") : "";
     if (current !== combined) {
       throw new Error(
-        `${outFile} is out of sync with ${subDir}/*${ext}. Run: node clients/web/ui/shell-ui/assemble-assets.mjs`
+        `${label} is out of sync with ${path.relative(path.join(__dirname, ".."), dir)}/*${ext}. Run: node clients/web/ui/shell-ui/assemble-assets.mjs`
       );
     }
-    return { outFile, parts: parts.length, bytes: Buffer.byteLength(combined, "utf8") };
+    return { outFile: label, parts: parts.length, bytes: Buffer.byteLength(combined, "utf8") };
   }
   fs.writeFileSync(target, combined, "utf8");
-  return { outFile, parts: parts.length, bytes: Buffer.byteLength(combined, "utf8") };
+  return { outFile: label, parts: parts.length, bytes: Buffer.byteLength(combined, "utf8") };
+}
+
+function assemble(subDir, ext, outFile) {
+  return assembleDir(path.join(webappDir, subDir), ext, path.join(webappDir, outFile), outFile);
 }
 
 const jsInfo = assemble("js", ".js", "console.js");
 const cssInfo = assemble("css", ".css", "console.css");
+const demoMockDir = path.join(demoDir, "mock");
+const demoInfo = fs.existsSync(demoMockDir)
+  ? assembleDir(demoMockDir, ".js", path.join(demoDir, "demo-mock.js"), "demo-mock.js")
+  : null;
 if (checkOnly) {
-  console.log(`OK: ${jsInfo.outFile} (${jsInfo.parts} parts) & ${cssInfo.outFile} (${cssInfo.parts} parts) in sync`);
+  const demoSuffix = demoInfo ? ` & ${demoInfo.outFile} (${demoInfo.parts} parts)` : "";
+  console.log(`OK: ${jsInfo.outFile} (${jsInfo.parts} parts) & ${cssInfo.outFile} (${cssInfo.parts} parts)${demoSuffix} in sync`);
 } else {
-  console.log(`Assembled ${jsInfo.outFile} (${jsInfo.parts} parts, ${jsInfo.bytes}B) & ${cssInfo.outFile} (${cssInfo.parts} parts, ${cssInfo.bytes}B)`);
+  const demoSuffix = demoInfo ? ` & ${demoInfo.outFile} (${demoInfo.parts} parts, ${demoInfo.bytes}B)` : "";
+  console.log(`Assembled ${jsInfo.outFile} (${jsInfo.parts} parts, ${jsInfo.bytes}B) & ${cssInfo.outFile} (${cssInfo.parts} parts, ${cssInfo.bytes}B)${demoSuffix}`);
 }
