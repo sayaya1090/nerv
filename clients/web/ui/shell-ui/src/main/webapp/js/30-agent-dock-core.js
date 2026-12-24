@@ -313,7 +313,7 @@
         msg.cacheUsage?.last_input_tokens === usage?.last_input_tokens) return;
     const stream = parseLiveRunStream(raw);
     Object.assign(msg, {liveOutput:raw, liveHeadline:run.output_headline, tokensUsed:used, compacting, compactionNote,
-      text:stream.text || run.output_headline || (run.case_id ? `${run.case_id} 처리 중입니다...` : "응답을 정리하는 중입니다..."),
+      text:stream.text || run.output_headline || (run.case_id ? t("dock.caseProcessing", "{id} 처리 중입니다...", {id: run.case_id}) : t("dock.preparingAnswer", "응답을 정리하는 중입니다...")),
       toolCalls:stream.toolCalls, thinking:stream.thinking, streamBlocks:stream.blocks, cacheUsage:usage});
     if (fresh) appendDockMessage(seatId, msg);
     else replaceDockMessage(seatId, msg);
@@ -431,7 +431,7 @@
     } else {
       const page = currentPageLabel();
       labelEl.textContent = page;
-      if (boxEl) boxEl.title = `${page} (항목을 선택하면 해당 항목까지 맥락으로 전달합니다)`;
+      if (boxEl) boxEl.title = t("dock.contextPageHint", "{page} (항목을 선택하면 해당 항목까지 맥락으로 전달합니다)", {page});
       if (clearEl) clearEl.hidden = true;
       if (boxEl) boxEl.classList.remove("has-focus");
     }
@@ -561,8 +561,8 @@
       setDockIconBtn(
         posBtn,
         isRight ? "dock-bottom" : "dock-right",
-        isRight ? "하단 도킹" : "우측 도킹",
-        isRight ? "하단 고정 도크로 전환" : "우측 사이드 패널로 도킹 (본문과 나란히 보기)"
+        isRight ? t("dock.dockBottom", "하단 도킹") : t("dock.dockRight", "우측 도킹"),
+        isRight ? t("dock.dockBottomTitle", "하단 고정 도크로 전환") : t("dock.dockRightTitle", "우측 사이드 패널로 도킹 (본문과 나란히 보기)")
       );
     }
     requestAnimationFrame(syncDockClearance);

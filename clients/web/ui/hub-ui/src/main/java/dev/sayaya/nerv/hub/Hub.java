@@ -86,7 +86,7 @@ public class Hub implements EntryPoint {
     static String rowBadge(JSONObject row, boolean isLatest) {
         if ("true".equals(str(row, "tainted"))) return Labels.t("hub.s003", "정제 필요");
         if ("true".equals(str(row, "stale"))) return Labels.t("hub.s004", "재검토");
-        if (!isLatest) return "이전 버전";
+        if (!isLatest) return Labels.t("hub.olderVersion", "이전 버전");
         return "open".equals(str(row, "origin_zone")) ? Labels.t("hub.s005", "공개본") : Labels.t("hub.s006", "정본");
     }
 
@@ -264,7 +264,7 @@ public class Hub implements EntryPoint {
             if (supersededCount > 0) {
                 HTMLElement verToggle = add(sideBody, "button", showAllVersions
                         ? Labels.t("hub.wikiLatestOnly", "최신 정본만 보기")
-                        : ("이전 버전 " + supersededCount + "건 포함 보기"));
+                        : Labels.t("hub.showOlderVersionsCount", "이전 버전 {0}건 포함 보기", supersededCount));
                 verToggle.setAttribute("type", "button");
                 verToggle.className = "hub-wiki-ver-toggle";
                 verToggle.addEventListener("click", evt -> {

@@ -711,7 +711,7 @@ final class SeatEditorForm {
             startDirInput = null;
         }
 
-        HTMLElement nsInput = seatTextField(advGrid, "", Labels.t("seats.s005", "담당 범위") + " (쉼표 구분)", "services/**, docs/**", Icons.FOLDER_OPEN);
+        HTMLElement nsInput = seatTextField(advGrid, "", Labels.t("seats.namespacesCsv", "담당 범위 (쉼표 구분)"), "services/**, docs/**", Icons.FOLDER_OPEN);
         nsInput.classList.add("form-span-full");
         nsInput.classList.add("seat-switch-namespaces");
         setFieldValue(nsInput, curNamespacesCsv);
@@ -728,7 +728,8 @@ final class SeatEditorForm {
         consultWritableInput.setAttribute("supporting-text", Labels.t("seats.consultWritablePathsHint", "독(consult) 대화 중 에이전트 플러그인 메모리 저장용 상대 경로만 허용합니다. .git, .github, GEMINI.md 등 보호 경로와 .. 탈출은 차단됩니다."));
         setFieldValue(consultWritableInput, curConsultWritableCsv);
 
-        HTMLElement rsnInput = seatTextField(advGrid, "", Labels.t("seats.s028", "변경 사유"), "에이전트 구성 편집", Icons.FILE_LINES);
+        HTMLElement rsnInput = seatTextField(advGrid, "", Labels.t("seats.s028", "변경 사유"),
+                Labels.t("seats.editReasonPlaceholder", "에이전트 구성 편집"), Icons.FILE_LINES);
         rsnInput.classList.add("form-span-full");
         rsnInput.classList.add("seat-switch-reason");
 

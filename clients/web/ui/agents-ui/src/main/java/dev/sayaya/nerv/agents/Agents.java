@@ -522,7 +522,7 @@ public class Agents implements EntryPoint {
         HTMLElement schedField = add(row1, "md-outlined-text-field", "");
         schedField.id = "routine-schedule";
         schedField.setAttribute("label", Labels.t("agents.routineScheduleField", "실행 주기 (Cron 또는 24h / 7d)"));
-        schedField.setAttribute("placeholder", "0 9 * * 1,4 또는 24h");
+        schedField.setAttribute("placeholder", Labels.t("agents.routineSchedulePlaceholder", "0 9 * * 1,4 또는 24h"));
         setFieldValue(schedField, isUpdate ? str(existing, "schedule") : "24h");
 
         HTMLElement uriField = add(row1, "md-outlined-text-field", "");

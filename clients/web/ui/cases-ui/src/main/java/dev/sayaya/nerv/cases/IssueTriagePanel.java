@@ -168,8 +168,8 @@ final class IssueTriagePanel {
             if (toggleClosedWrap != null) {
                 toggleClosedWrap.textContent = "";
                 HTMLElement tglBtn = add(toggleClosedWrap, "md-text-button", host.showClosedIssues
-                        ? Labels.t("cases.hideClosedIssues", "종결된 이슈 숨기기 (" + finalizedCount + "건)")
-                        : Labels.t("cases.showClosedIssues", "종결된 이슈 보기 (" + finalizedCount + "건)"));
+                        ? Labels.t("cases.hideClosedIssuesCount", "종결된 이슈 숨기기 ({0}건)", finalizedCount)
+                        : Labels.t("cases.showClosedIssuesCount", "종결된 이슈 보기 ({0}건)", finalizedCount));
                 tglBtn.id = "toggle-closed-issues-btn";
                 Icons.slot(tglBtn, "icon", Icons.CIRCLE_CHECK);
                 tglBtn.addEventListener("click", evt -> {

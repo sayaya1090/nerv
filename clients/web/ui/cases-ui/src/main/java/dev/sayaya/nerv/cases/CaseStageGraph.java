@@ -186,7 +186,8 @@ final class CaseStageGraph {
                     .className = "panel-sub";
 
             add(editor, "p", Labels.t("cases.completionHint", "완료 조건은 담당자 뒤에 [report], [change], [go-test], [change+go-test]로 지정합니다.")).className = "panel-sub";
-            HTMLElement ta = host.textareaField(editor, Labels.t("view.s021", "진행 단계"), "- [ ] @backend 원인 파악 및 수정\n- [ ] @frontend UI 반영\n- [ ] 통합 검증", 4);
+            HTMLElement ta = host.textareaField(editor, Labels.t("view.s021", "진행 단계"),
+                Labels.t("cases.stepsPlaceholder", "- [ ] @backend 원인 파악 및 수정\n- [ ] @frontend UI 반영\n- [ ] 통합 검증"), 4);
             ta.id = "case-steps-textarea";
             StringBuilder initLines = new StringBuilder();
             for (CaseStepItem st : steps) {
