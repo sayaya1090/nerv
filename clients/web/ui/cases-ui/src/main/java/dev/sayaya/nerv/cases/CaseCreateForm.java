@@ -173,15 +173,32 @@ final class CaseCreateForm {
         HTMLElement autoMergeCopy = add(autoMergeLead, "span", "");
         autoMergeCopy.className = "case-auto-merge-copy";
         add(autoMergeCopy, "strong", Labels.t("cases.autoMergeOnVerifyLabel", "검증 완료 시 PR 자동 Merge"));
-        add(autoMergeCopy, "small", Labels.t("cases.autoMergeOnVerifyHint", "케이스가 검증 완료되고 PR이 준비되면 대상 릴리즈(또는 기본 브랜치)로 자동 Merge합니다."));
+        HTMLElement autoMergeHint = add(autoMergeCopy, "small", Labels.t("cases.autoMergeRequiresReleaseHint", "대상 릴리즈를 선택하면 활성화됩니다 (미지정 시 main 직접 자동 머지 방지)."));
         HTMLElement autoMergeSwitch = add(autoMergeWrap, "md-switch", "");
         autoMergeSwitch.id = "new-case-auto-merge";
         autoMergeSwitch.setAttribute("icons", "");
         autoMergeSwitch.setAttribute("aria-label", Labels.t("cases.autoMergeOnVerifyLabel", "검증 완료 시 PR 자동 Merge"));
-        autoMergeSwitch.addEventListener("change", evt -> {
-            if (isSwitchSelected(autoMergeSwitch)) autoMergeWrap.classList.add("is-active");
-            else autoMergeWrap.classList.remove("is-active");
-        });
+        Runnable syncCreateAutoMergeGuard = () -> {
+            boolean hasRel = !fieldValue(targetReleaseSelect).trim().isEmpty();
+            if (!hasRel) {
+                setSwitchSelected(autoMergeSwitch, false);
+                autoMergeSwitch.setAttribute("disabled", "");
+                Js.asPropertyMap(autoMergeSwitch).set("disabled", true);
+                autoMergeWrap.classList.add("is-disabled");
+                autoMergeWrap.classList.remove("is-active");
+                autoMergeHint.textContent = Labels.t("cases.autoMergeRequiresReleaseHint", "대상 릴리즈를 선택하면 활성화됩니다 (미지정 시 main 직접 자동 머지 방지).");
+            } else {
+                autoMergeSwitch.removeAttribute("disabled");
+                Js.asPropertyMap(autoMergeSwitch).set("disabled", false);
+                autoMergeWrap.classList.remove("is-disabled");
+                if (isSwitchSelected(autoMergeSwitch)) autoMergeWrap.classList.add("is-active");
+                else autoMergeWrap.classList.remove("is-active");
+                autoMergeHint.textContent = Labels.t("cases.autoMergeOnVerifyHint", "케이스가 검증 완료되고 PR이 준비되면 대상 릴리즈 브랜치로 자동 Merge합니다.");
+            }
+        };
+        targetReleaseSelect.addEventListener("change", evt -> syncCreateAutoMergeGuard.run());
+        autoMergeSwitch.addEventListener("change", evt -> syncCreateAutoMergeGuard.run());
+        syncCreateAutoMergeGuard.run();
 
         HTMLElement goalInput = textField(grid, Labels.t("cases.s193", "목표 요약 (필수)"),
                 Labels.t("cases.s074", "예: 결제 웹훅 지연 원인 조사 및 수정"), Icons.COMPASS_DRAFTING);
@@ -270,7 +287,8 @@ final class CaseCreateForm {
             try { cost = Double.parseDouble(fieldValue(costInput).trim()); } catch (Exception ignored) {}
             host.createOpen = false;
             String pickedSess = (createSessTouched[0] || createSessBox.isCreatingNew()) ? createSessBox.currentSession() : "";
-            Host.createCase(cid, goal, details, fieldValue(seatSelect), pickedSess, fieldValue(zoneSelect), fieldValue(extInput), mins, cost, fieldValue(project), fieldValue(targetReleaseSelect).trim(), isSwitchSelected(autoMergeSwitch));
+            String chosenRel = fieldValue(targetReleaseSelect).trim();
+            Host.createCase(cid, goal, details, fieldValue(seatSelect), pickedSess, fieldValue(zoneSelect), fieldValue(extInput), mins, cost, fieldValue(project), chosenRel, !chosenRel.isEmpty() && isSwitchSelected(autoMergeSwitch));
         }, true, Icons.PLUS, false).id = "submit-new-case";
 
         root().appendChild(panel);

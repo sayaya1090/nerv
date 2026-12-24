@@ -153,7 +153,8 @@
   "inbox.caseProp.targetRelease": "대상 릴리즈 자동 편입 (선택)",
   "inbox.caseProp.targetReleaseNone": "없음 (일반 케이스)",
   "inbox.caseProp.autoMergeLabel": "검증 완료 시 PR 자동 Merge",
-  "inbox.caseProp.autoMergeHint": "검증 완료 후 PR이 준비되면 대상 릴리즈(또는 기본 브랜치)로 자동 Merge합니다.",
+  "inbox.caseProp.autoMergeHint": "검증 완료 후 PR이 준비되면 대상 릴리즈 브랜치로 자동 Merge합니다.",
+  "inbox.caseProp.autoMergeRequiresReleaseHint": "대상 릴리즈를 선택하면 활성화됩니다 (미지정 시 main 직접 자동 Merge 방지).",
   "inbox.caseProp.reset": "원본으로 되돌리기",
   "inbox.ctx.inlinePreview": "인라인 근거 미리보기 (PR · 요약 · 상세 원문)"
 }

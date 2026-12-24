@@ -633,6 +633,7 @@ func (s *Service) deployReleaseByActor(ctx context.Context, releaseID, candidate
 			for _, cid := range rel.IncludedCases {
 				_, _ = s.SetCaseArchived(ctx, cid, true)
 			}
+			_ = s.BackMergeReleasedBranchToMain(ctx, rel)
 			if _, err := s.publishReleaseDeliverable(ctx, rel); err != nil {
 				return delivery.Release{}, err
 			}

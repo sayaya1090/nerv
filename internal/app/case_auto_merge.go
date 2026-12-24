@@ -2,13 +2,11 @@ package app
 
 import (
 	"context"
-	"fmt"
 	"strings"
 
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/core/zone"
-	"github.com/sayaya1090/nerv/internal/port"
 )
 
 // CaseAutoMergeResult summarizes automatic PR merging performed after a Case with
@@ -42,12 +40,12 @@ func (s *Service) getAutoMergeConflictResolver() func(ctx context.Context, relea
 }
 
 // AutoMergeVerifiedCasePR executes idempotent post-verify PR auto-merge when a Case has
-// AutoMergeOnVerify enabled:
-//   - If TargetReleaseID is set and the release is still unfinalized, ensures the case is included
-//     in the release and runs AutoMergeReleasePRsWithOptions (merging open PRs, resolving conflicts
-//     when a resolver is registered, and advancing candidate_sha).
-//   - If TargetReleaseID is empty, merges the case's open PR(s) directly into their base branch
-//     using squash merge and deletes temporary nerv/* branches on success.
+// AutoMergeOnVerify enabled AND is linked to an unfinalized TargetReleaseID:
+//   - Ensures the case is included in the target release and runs AutoMergeReleasePRsWithOptions
+//     (merging open PRs into the release branch, resolving conflicts when a resolver is registered,
+//     and advancing candidate_sha).
+//   - If TargetReleaseID is empty, auto-merge is skipped ("target_release_required") so standalone
+//     cases never silently merge into main and contaminate concurrent releases.
 func (s *Service) AutoMergeVerifiedCasePR(ctx context.Context, caseID string) CaseAutoMergeResult {
 	caseID = strings.TrimSpace(caseID)
 	if caseID == "" {
@@ -62,120 +60,41 @@ func (s *Service) AutoMergeVerifiedCasePR(ctx context.Context, caseID string) Ca
 	}
 
 	targetRelID := strings.TrimSpace(c.TargetReleaseID)
-	if targetRelID != "" {
-		rels, rErr := s.ListReleases(ctx, zone.Secure)
-		if rErr != nil {
-			return CaseAutoMergeResult{ReleaseID: targetRelID, Error: rErr.Error()}
-		}
-		rel, ok := rels[targetRelID]
-		if !ok {
-			return CaseAutoMergeResult{ReleaseID: targetRelID, SkippedReason: "release_not_found"}
-		}
-		if !rel.State.CanUpdateMilestones() {
-			return CaseAutoMergeResult{ReleaseID: targetRelID, SkippedReason: "release_finalized"}
-		}
-		_ = s.ensureCaseIncludedInRelease(ctx, rel.ReleaseID, c.ID)
+	if targetRelID == "" {
+		return CaseAutoMergeResult{SkippedReason: "target_release_required"}
+	}
+	rels, rErr := s.ListReleases(ctx, zone.Secure)
+	if rErr != nil {
+		return CaseAutoMergeResult{ReleaseID: targetRelID, Error: rErr.Error()}
+	}
+	rel, ok := rels[targetRelID]
+	if !ok {
+		return CaseAutoMergeResult{ReleaseID: targetRelID, SkippedReason: "release_not_found"}
+	}
+	if !rel.State.CanUpdateMilestones() {
+		return CaseAutoMergeResult{ReleaseID: targetRelID, SkippedReason: "release_finalized"}
+	}
+	_ = s.ensureCaseIncludedInRelease(ctx, rel.ReleaseID, c.ID)
 
-		autoResolve := true
-		am := s.AutoMergeReleasePRsWithOptions(ctx, rel.ReleaseID, "squash", "auto-merge", AutoMergeOptions{
-			AutoResolveConflicts: &autoResolve,
-			OnConflictResolve:    s.getAutoMergeConflictResolver(),
-		})
-		res := CaseAutoMergeResult{
-			Attempted:        am.Attempted,
-			Merged:           am.MergedCount > 0,
-			ReleaseID:        rel.ReleaseID,
-			CandidateSHA:     am.CandidateSHA,
-			MergedCount:      am.MergedCount,
-			ReleaseAutoMerge: &am,
-		}
-		if len(am.Merged) > 0 {
-			res.MergeSHA = am.Merged[len(am.Merged)-1].MergeSHA
-			res.PRNumber = am.Merged[len(am.Merged)-1].Number
-			res.PRURL = am.Merged[len(am.Merged)-1].URL
-		} else if !am.Attempted {
-			res.SkippedReason = "already_merged_or_no_open_pr"
-		}
-		return res
+	autoResolve := true
+	am := s.AutoMergeReleasePRsWithOptions(ctx, rel.ReleaseID, "squash", "auto-merge", AutoMergeOptions{
+		AutoResolveConflicts: &autoResolve,
+		OnConflictResolve:    s.getAutoMergeConflictResolver(),
+	})
+	res := CaseAutoMergeResult{
+		Attempted:        am.Attempted,
+		Merged:           am.MergedCount > 0,
+		ReleaseID:        rel.ReleaseID,
+		CandidateSHA:     am.CandidateSHA,
+		MergedCount:      am.MergedCount,
+		ReleaseAutoMerge: &am,
 	}
-
-	// Standalone general case auto-merge (no target release).
-	if len(c.PullRequests) == 0 {
-		return CaseAutoMergeResult{SkippedReason: "no_pr"}
-	}
-	scopeRel := delivery.Release{WorkspaceID: c.WorkspaceID, Zone: c.Zone}
-	var res CaseAutoMergeResult
-	alreadyMerged := 0
-	for i := len(c.PullRequests) - 1; i >= 0; i-- {
-		pr := c.PullRequests[i]
-		if pr.Number <= 0 {
-			continue
-		}
-		_, ops, ok := s.resolveGitHubOpsConnector(scopeRel, pr.Connector, pr.Repo)
-		if !ok {
-			if res.Error == "" {
-				res.Error = fmt.Sprintf("PR #%d connector unavailable", pr.Number)
-			}
-			continue
-		}
-		live, gErr := ops.GetPullRequestDetail(ctx, pr.Number)
-		if gErr != nil {
-			if res.Error == "" {
-				res.Error = gErr.Error()
-			}
-			continue
-		}
-		if live.Merged || !strings.EqualFold(strings.TrimSpace(live.State), "open") {
-			alreadyMerged++
-			continue
-		}
-		res.Attempted = true
-		if live.Draft {
-			res.SkippedReason = "draft"
-			continue
-		}
-		if live.Mergeable != nil && !*live.Mergeable {
-			res.SkippedReason = "conflict"
-			continue
-		}
-		mRes, mErr := ops.MergePullRequest(ctx, pr.Number, port.GitHubPRMergeRequest{
-			MergeMethod: "squash",
-			SHA:         strings.TrimSpace(live.HeadSHA),
-		})
-		if mErr != nil {
-			if isPRConflictError(mErr) {
-				res.SkippedReason = "conflict"
-			} else {
-				res.Error = mErr.Error()
-			}
-			continue
-		}
-		if !mRes.Merged {
-			res.Error = fmt.Sprintf("PR #%d: unconfirmed merge: %s", pr.Number, mRes.Message)
-			continue
-		}
-		headBranch := strings.TrimSpace(live.HeadRef)
-		if headBranch == "" {
-			headBranch = strings.TrimSpace(pr.HeadBranch)
-		}
-		if strings.HasPrefix(headBranch, "nerv/") {
-			if deleter, ok := ops.(interface {
-				DeleteBranch(ctx context.Context, branch string) error
-			}); ok {
-				_ = deleter.DeleteBranch(ctx, headBranch)
-			}
-		}
-		res.Merged = true
-		res.MergedCount++
-		res.MergeSHA = strings.TrimSpace(mRes.SHA)
-		res.PRNumber = pr.Number
-		res.PRURL = pr.URL
-		if res.PRURL == "" {
-			res.PRURL = live.URL
-		}
-	}
-	if !res.Attempted && alreadyMerged > 0 {
-		res.SkippedReason = "already_merged"
+	if len(am.Merged) > 0 {
+		res.MergeSHA = am.Merged[len(am.Merged)-1].MergeSHA
+		res.PRNumber = am.Merged[len(am.Merged)-1].Number
+		res.PRURL = am.Merged[len(am.Merged)-1].URL
+	} else if !am.Attempted {
+		res.SkippedReason = "already_merged_or_no_open_pr"
 	}
 	return res
 }

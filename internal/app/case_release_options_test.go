@@ -189,7 +189,7 @@ func TestCaseReleaseOptions_AutoMergeVerifiedCaseWithTargetReleaseUpdatesCandida
 	}
 }
 
-func TestCaseReleaseOptions_AutoMergeVerifiedStandaloneGeneralCase(t *testing.T) {
+func TestCaseReleaseOptions_AutoMergeRequiresTargetReleaseForStandaloneCase(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	st, err := jsonl.New(t.TempDir())
@@ -218,9 +218,10 @@ func TestCaseReleaseOptions_AutoMergeVerifiedStandaloneGeneralCase(t *testing.T)
 		"github-nerv": fakeGH,
 	})
 
+	// 1) Opening a standalone case without TargetReleaseID forces AutoMergeOnVerify=false.
 	c, err := svc.OpenCaseWithOptions(ctx, OpenCaseOptions{
 		ID:                "CASE-STANDALONE-AUTO",
-		Goal:              "Standalone auto-merge case without target release",
+		Goal:              "Standalone case without target release",
 		Zone:              zone.Secure,
 		AutoMergeOnVerify: true,
 		MaxMinutes:        30,
@@ -228,6 +229,9 @@ func TestCaseReleaseOptions_AutoMergeVerifiedStandaloneGeneralCase(t *testing.T)
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if c.AutoMergeOnVerify {
+		t.Fatalf("expected AutoMergeOnVerify=false when TargetReleaseID is empty")
 	}
 	prBytes, _ := json.Marshal(caseflow.CasePullRequest{
 		Connector:  "github-nerv",
@@ -250,17 +254,229 @@ func TestCaseReleaseOptions_AutoMergeVerifiedStandaloneGeneralCase(t *testing.T)
 	if err != nil {
 		t.Fatalf("completeAutonomousVerified failed: %v", err)
 	}
-	if solveRes.AutoMergeResult == nil || !solveRes.AutoMergeResult.Merged || solveRes.AutoMergeResult.PRNumber != 491 {
-		t.Fatalf("expected standalone PR #491 auto-merged, got %+v", solveRes.AutoMergeResult)
+	if solveRes.AutoMergeResult != nil && solveRes.AutoMergeResult.Merged {
+		t.Fatalf("standalone case without target release must NOT auto-merge into main, got %+v", solveRes.AutoMergeResult)
 	}
-	if solveRes.AutoMergeResult.MergeSHA != "fedcba0987654321fedcba0987654321fedcba09" {
-		t.Fatalf("unexpected standalone merge SHA: %q", solveRes.AutoMergeResult.MergeSHA)
+	if fakeGH.prs[491].Merged {
+		t.Fatalf("expected PR #491 to remain unmerged on main without target release")
 	}
 
-	// Second call is idempotent.
-	second := svc.AutoMergeVerifiedCasePR(ctx, c.ID)
-	if second.Merged || second.SkippedReason != "already_merged" {
-		t.Fatalf("expected already_merged on second call, got %+v", second)
+	// 2) Defense-in-depth: even if a legacy case has AutoMergeOnVerify=true with empty TargetReleaseID in the ledger,
+	// AutoMergeVerifiedCasePR skips with target_release_required.
+	legacyPayload, _ := json.Marshal(caseReleaseOptionsUpdatedPayload{TargetReleaseID: "", AutoMergeOnVerify: true})
+	if _, err := st.AppendCase(ctx, c.ID, ledger.Event{
+		Type:   ledger.CaseReleaseOptionsUpdated,
+		CaseID: c.ID,
+		Zone:   zone.Secure,
+		Data:   legacyPayload,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	res := svc.AutoMergeVerifiedCasePR(ctx, c.ID)
+	if res.Merged || res.SkippedReason != "target_release_required" {
+		t.Fatalf("expected SkippedReason=target_release_required, got %+v", res)
+	}
+}
+
+type fakeBackMergeConnector struct {
+	fakeReleasePRConnector
+	createdPRs []port.CreatePRRequest
+	nextPRNum  int
+}
+
+func (f *fakeBackMergeConnector) AutoPR() bool           { return true }
+func (f *fakeBackMergeConnector) AllowsPublicPush() bool { return true }
+func (f *fakeBackMergeConnector) PushAuthToken() string  { return "tok" }
+
+func (f *fakeBackMergeConnector) CreatePullRequest(_ context.Context, req port.CreatePRRequest) (port.CreatedPR, error) {
+	f.createdPRs = append(f.createdPRs, req)
+	if f.nextPRNum == 0 {
+		f.nextPRNum = 900
+	}
+	num := f.nextPRNum
+	f.nextPRNum++
+	if f.prs == nil {
+		f.prs = make(map[int]port.GitHubPRDetail)
+	}
+	if _, exists := f.prs[num]; !exists {
+		mTrue := true
+		f.prs[num] = port.GitHubPRDetail{
+			Number:    num,
+			State:     "open",
+			Mergeable: &mTrue,
+			HeadRef:   req.HeadBranch,
+			BaseRef:   req.BaseBranch,
+			HeadSHA:   "cccc0000cccc0000cccc0000cccc0000cccc0000",
+			URL:       "https://github.com/sayaya1090/nerv/pull/900",
+		}
+	}
+	return port.CreatedPR{
+		Number: num,
+		URL:    f.prs[num].URL,
+	}, nil
+}
+
+func TestReleaseBranchIsolation_ConcurrentReleasesDoNotMixCommits(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	mTrue := true
+	fakeGH := &fakeReleasePRConnector{
+		name:      "github-nerv",
+		target:    "sayaya1090/nerv",
+		allowPush: true,
+		mergeSHA:  "aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111",
+		prs: map[int]port.GitHubPRDetail{
+			501: {Number: 501, State: "open", Mergeable: &mTrue, HeadRef: "nerv/case-a", BaseRef: "release/v1.0", HeadSHA: "1111000011110000111100001111000011110000", URL: "https://github.com/sayaya1090/nerv/pull/501"},
+			502: {Number: 502, State: "open", Mergeable: &mTrue, HeadRef: "nerv/case-b", BaseRef: "release/v2.0", HeadSHA: "2222000022220000222200002222000022220000", URL: "https://github.com/sayaya1090/nerv/pull/502"},
+			503: {Number: 503, State: "open", Mergeable: &mTrue, HeadRef: "nerv/case-wrong", BaseRef: "release/v2.0", HeadSHA: "3333000033330000333300003333000033330000", URL: "https://github.com/sayaya1090/nerv/pull/503"},
+		},
+	}
+	svc := NewService(st, nil).WithConnectors(map[string]port.ExternalConnector{"github-nerv": fakeGH})
+
+	if _, err := svc.PlanRelease(ctx, delivery.Release{
+		ReleaseID:     "REL-A",
+		Version:       "v1.0",
+		Title:         "Release A",
+		Zone:          zone.Secure,
+		ReleaseBranch: "auto",
+		BaseBranch:    "main",
+		TestSchedule:  []delivery.TestMilestone{{MilestoneID: "ci", Title: "CI", Status: delivery.MilestonePending}},
+		Deployment:    delivery.DeploymentPlan{Environment: delivery.EnvStaging, Strategy: delivery.StrategyRolling, Connector: "github-nerv", RollbackRef: "v0.9"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.PlanRelease(ctx, delivery.Release{
+		ReleaseID:     "REL-B",
+		Version:       "v2.0",
+		Title:         "Release B",
+		Zone:          zone.Secure,
+		ReleaseBranch: "release/v2.0",
+		BaseBranch:    "main",
+		TestSchedule:  []delivery.TestMilestone{{MilestoneID: "ci", Title: "CI", Status: delivery.MilestonePending}},
+		Deployment:    delivery.DeploymentPlan{Environment: delivery.EnvStaging, Strategy: delivery.StrategyRolling, Connector: "github-nerv", RollbackRef: "v1.0"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	rels, _ := svc.ListReleases(ctx, zone.Secure)
+	if rels["REL-A"].EffectiveReleaseBranch() != "release/v1.0" || rels["REL-B"].EffectiveReleaseBranch() != "release/v2.0" {
+		t.Fatalf("expected dedicated release branches, got A=%q B=%q", rels["REL-A"].ReleaseBranch, rels["REL-B"].ReleaseBranch)
+	}
+
+	cA, err := svc.OpenCaseWithOptions(ctx, OpenCaseOptions{ID: "CASE-A", Goal: "Feature A", Zone: zone.Secure, TargetReleaseID: "REL-A", AutoMergeOnVerify: true, MaxMinutes: 30, MaxCostUSD: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cB, err := svc.OpenCaseWithOptions(ctx, OpenCaseOptions{ID: "CASE-B", Goal: "Feature B", Zone: zone.Secure, TargetReleaseID: "REL-B", AutoMergeOnVerify: true, MaxMinutes: 30, MaxCostUSD: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	linkPR := func(caseID string, num int, head, base string) {
+		b, _ := json.Marshal(caseflow.CasePullRequest{Connector: "github-nerv", Repo: "sayaya1090/nerv", Number: num, HeadBranch: head, BaseBranch: base})
+		if _, err := st.AppendCase(ctx, caseID, ledger.Event{Type: ledger.CasePRLinked, CaseID: caseID, Zone: zone.Secure, Data: b}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	linkPR(cA.ID, 501, "nerv/case-a", "release/v1.0")
+	linkPR(cA.ID, 503, "nerv/case-wrong", "release/v2.0") // mismatched branch must be skipped by REL-A
+	linkPR(cB.ID, 502, "nerv/case-b", "release/v2.0")
+
+	amA := svc.AutoMergeReleasePRs(ctx, "REL-A", "squash", "tester")
+	if amA.MergedCount != 1 || len(amA.Merged) != 1 || amA.Merged[0].Number != 501 {
+		t.Fatalf("REL-A should merge only PR #501 targeting release/v1.0, got %+v", amA)
+	}
+	if len(amA.SkippedPRs) != 1 || amA.SkippedPRs[0].Number != 503 || amA.SkippedPRs[0].Reason != "branch_mismatch" {
+		t.Fatalf("REL-A should skip PR #503 with branch_mismatch, got %+v", amA.SkippedPRs)
+	}
+	if fakeGH.prs[502].Merged {
+		t.Fatalf("REL-B PR #502 must NOT be touched by REL-A auto-merge")
+	}
+
+	fakeGH.mergeSHA = "bbbb2222bbbb2222bbbb2222bbbb2222bbbb2222"
+	amB := svc.AutoMergeReleasePRs(ctx, "REL-B", "squash", "tester")
+	if amB.MergedCount != 1 || len(amB.Merged) != 1 || amB.Merged[0].Number != 502 {
+		t.Fatalf("REL-B should merge only PR #502 targeting release/v2.0, got %+v", amB)
+	}
+}
+
+func TestReleaseBackMergeToMain_CleanAndConflictAutoResolve(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	mFalse := false
+	fakeGH := &fakeBackMergeConnector{
+		fakeReleasePRConnector: fakeReleasePRConnector{
+			name:      "github-nerv",
+			target:    "sayaya1090/nerv",
+			allowPush: true,
+			mergeSHA:  "9999000099990000999900009999000099990000",
+			prs: map[int]port.GitHubPRDetail{
+				901: {
+					Number:    901,
+					State:     "open",
+					Mergeable: &mFalse,
+					HeadRef:   "release/v1.1",
+					BaseRef:   "main",
+					HeadSHA:   "dddd0000dddd0000dddd0000dddd0000dddd0000",
+					URL:       "https://github.com/sayaya1090/nerv/pull/901",
+				},
+			},
+		},
+		nextPRNum: 900,
+	}
+	svc := NewService(st, nil).WithConnectors(map[string]port.ExternalConnector{"github-nerv": fakeGH})
+
+	var resolvedPRs []delivery.ReleasePRStatus
+	svc.SetAutoMergeConflictResolver(func(_ context.Context, releaseID string, pr delivery.ReleasePRStatus) ConflictResolvingPR {
+		resolvedPRs = append(resolvedPRs, pr)
+		return ConflictResolvingPR{
+			CaseID: releaseID,
+			Number: pr.Number,
+			Status: "resolving",
+			URL:    pr.URL,
+		}
+	})
+
+	// 1. Clean back-merge of release/v1.0 -> main (PR #900)
+	relClean := delivery.Release{
+		ReleaseID:     "REL-BM-CLEAN",
+		Version:       "v1.0",
+		Zone:          zone.Secure,
+		ReleaseBranch: "release/v1.0",
+		BaseBranch:    "main",
+		Deployment:    delivery.DeploymentPlan{Connector: "github-nerv"},
+	}
+	resClean := svc.BackMergeReleasedBranchToMain(ctx, relClean)
+	if !resClean.Merged || resClean.PRNumber != 900 || resClean.MergeSHA != "9999000099990000999900009999000099990000" {
+		t.Fatalf("expected clean back-merge of PR #900, got %+v", resClean)
+	}
+	if len(fakeGH.createdPRs) != 1 || fakeGH.createdPRs[0].HeadBranch != "release/v1.0" || fakeGH.createdPRs[0].BaseBranch != "main" {
+		t.Fatalf("unexpected back-merge PR request: %+v", fakeGH.createdPRs)
+	}
+
+	// 2. Conflicted back-merge of release/v1.1 -> main (PR #901) triggers AutoMergeConflictResolver
+	relConflict := delivery.Release{
+		ReleaseID:     "REL-BM-CONFLICT",
+		Version:       "v1.1",
+		Zone:          zone.Secure,
+		ReleaseBranch: "release/v1.1",
+		BaseBranch:    "main",
+		Deployment:    delivery.DeploymentPlan{Connector: "github-nerv"},
+	}
+	resConf := svc.BackMergeReleasedBranchToMain(ctx, relConflict)
+	if !resConf.ConflictTriggered || resConf.Merged || resConf.ConflictResolve == nil || resConf.ConflictResolve.Status != "resolving" {
+		t.Fatalf("expected conflict auto-resolver to trigger on PR #901, got %+v", resConf)
+	}
+	if len(resolvedPRs) != 1 || resolvedPRs[0].HeadBranch != "release/v1.1" || resolvedPRs[0].BaseBranch != "main" {
+		t.Fatalf("unexpected conflict resolver payload: %+v", resolvedPRs)
 	}
 }
 

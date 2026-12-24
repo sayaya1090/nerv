@@ -1163,8 +1163,18 @@ func (s *Service) AutoMergeReleasePRsWithOptions(ctx context.Context, releaseID,
 		return cr.Status == "auto_merged"
 	}
 
+	expectedReleaseBranch := rel.EffectiveReleaseBranch()
 	for _, pr := range prRep.PullRequests {
 		if pr.Merged || pr.State != "open" {
+			continue
+		}
+		if expectedReleaseBranch != "" && strings.TrimSpace(pr.BaseBranch) != "" && !strings.EqualFold(strings.TrimSpace(pr.BaseBranch), expectedReleaseBranch) {
+			res.SkippedPRs = append(res.SkippedPRs, AutoMergeSkippedPR{
+				CaseID: pr.CaseID, Repo: pr.Repo, Number: pr.Number, URL: pr.URL,
+				Reason: "branch_mismatch",
+				Detail: fmt.Sprintf("PR base branch %q does not match release branch %q", pr.BaseBranch, expectedReleaseBranch),
+			})
+			doneSteps++
 			continue
 		}
 		res.Attempted = true
