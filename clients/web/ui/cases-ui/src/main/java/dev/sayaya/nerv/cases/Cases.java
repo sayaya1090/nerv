@@ -163,6 +163,35 @@ public class Cases implements EntryPoint {
         }
         final int finalizedCount = finalizedUnarchived;
 
+        List<JSONValue> activeReleases = values(payload, "active_releases");
+        if (!activeReleases.isEmpty()) {
+            panel("cases-release-workbench", () -> {
+                HTMLElement bar = add(root(), "nav", "");
+                bar.id = "cases-release-workbench-bar";
+                bar.className = "cases-release-workbench-bar";
+                bar.setAttribute("aria-label", Labels.t("cases.vs.barAria", "활성 릴리즈 딜리버리 워크벤치"));
+                HTMLElement lbl = add(bar, "span", Labels.t("cases.vs.barLabel", "릴리즈 워크벤치"));
+                lbl.className = "cases-vs-label";
+                for (JSONValue rv : activeReleases) {
+                    JSONObject ro = rv == null ? null : rv.isObject();
+                    if (ro == null) continue;
+                    String rid = str(ro, "release_id").trim();
+                    String ver = str(ro, "version").trim();
+                    String br = str(ro, "release_branch").trim();
+                    if (rid.isEmpty()) continue;
+                    String text = (ver.isEmpty() ? rid : ver) + (br.isEmpty() ? "" : (" · " + br));
+                    HTMLElement chip = add(bar, "button", "");
+                    chip.setAttribute("type", "button");
+                    chip.className = "vs-release-chip";
+                    chip.setAttribute("data-cases-release-link", rid);
+                    Icons.inline(chip, Icons.ROCKET_SOLID);
+                    chip.appendChild(DomGlobal.document.createTextNode(" " + text));
+                    final String relDest = "/releases/" + URL.encodePathSegment(rid);
+                    chip.addEventListener("click", evt -> Host.go(relDest));
+                }
+            }, payload.get("active_releases"));
+        }
+
         if (!activeRows.isEmpty()) {
             List<CasePipelineRow> pipeRows = new ArrayList<>(activeRows.size());
             for (JSONObject row : activeRows) {

@@ -378,5 +378,7 @@
   "cases.workspaceUnassignedHint": "This case has no workspace assigned. Assign it to a workspace to include it in that workspace's case list and releases.",
   "cases.lineageAria": "Case lineage",
   "cases.lineageIssue": "Issue",
-  "cases.lineagePr": "PR"
+  "cases.lineagePr": "PR",
+  "cases.vs.barAria": "Active release delivery workbench",
+  "cases.vs.barLabel": "Release Workbench"
 }

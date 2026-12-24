@@ -444,5 +444,13 @@
   "releases.plan.releaseBranch": "Dedicated release branch (blank for main direct)",
   "releases.workProjects": "Projects",
   "releases.workflowInputs": "CI inputs",
-  "releases.lineageAria": "Release lineage"
+  "releases.lineageAria": "Release lineage",
+  "releases.vs.title": "Delivery Workbench",
+  "releases.vs.openCases": "Cases Board",
+  "releases.vs.colBacklog": "Issue Backlog",
+  "releases.vs.emptyBacklog": "No open backlog issues.",
+  "releases.vs.colCases": "Included Cases & PRs",
+  "releases.vs.emptyCases": "No included cases yet.",
+  "releases.vs.colGates": "Stages & Gate Pipeline",
+  "releases.vs.emptyGates": "No gates configured."
 }
