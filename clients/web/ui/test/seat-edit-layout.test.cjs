@@ -56,3 +56,14 @@ test("CASE-NERV-298: seats-ui KO/EN i18n keys for seat edit sections and preview
   }
   assert.deepEqual(Object.keys(ko).sort(), Object.keys(en).sort());
 });
+
+test("CASE-NERV-681: unifies seat edit entry point per view and aligns seats.s027 KO/EN labels", () => {
+  const seatsJava = read("seats-ui/src/main/java/dev/sayaya/nerv/seats/Seats.java");
+  const ko = JSON.parse(read("seats-ui/src/main/i18n/language.ko.json"));
+  const en = JSON.parse(read("seats-ui/src/main/i18n/language.en.json"));
+
+  assert.match(seatsJava, /if \(inDetail\)\s*\{[\s\S]*?seatEditorForm\.renderSeatSwitchBox\(/, "inline edit details box must only render in detail view");
+  assert.match(seatsJava, /if \(canManage && !inDetail\)\s*\{[\s\S]*?edit-seat-btn/, "footer edit button must only render on list cards");
+  assert.equal(ko["seats.s027"], "에이전트 편집 (이름·역할·런타임·모델)");
+  assert.equal(en["seats.s027"], "Edit agent (profile · runtime · model)");
+});
