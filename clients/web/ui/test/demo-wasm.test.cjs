@@ -235,3 +235,22 @@ test("CASE-NERV-546: demo-mock.js exposes refreshed seeds and mock APIs for rece
   const seatsAfterSw = await api("GET", "/api/seats?zone=secure");
   assert.deepEqual(seatsAfterSw.data.seats.find(s => s.seat_id === "orders-api").required_capabilities, ["vision_input", "external_publish"]);
 });
+
+test("CASE-305: demo-smoke.cjs capability labels stay synced with seats-ui ko i18n", () => {
+  const smokeSrc = fs.readFileSync(path.join(demoDir, "demo-smoke.cjs"), "utf8");
+  const seatsKo = JSON.parse(
+    fs.readFileSync(path.join(repoRoot, "clients/web/ui/seats-ui/src/main/i18n/language.ko.json"), "utf8"),
+  );
+  const visionLabel = seatsKo["seats.cap.vision_input"];
+  assert.ok(visionLabel, "expected seats.cap.vision_input in seats-ui language.ko.json");
+  assert.ok(
+    smokeSrc.includes(`hasText: '${visionLabel}'`),
+    `demo-smoke.cjs must assert current vision_input label (${visionLabel})`,
+  );
+  assert.equal(
+    smokeSrc.includes("이미지 입력 필수"),
+    false,
+    "demo-smoke.cjs must not reference removed '이미지 입력 필수' label",
+  );
+  execFileSync(process.execPath, ["--check", path.join(demoDir, "demo-smoke.cjs")]);
+});
