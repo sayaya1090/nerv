@@ -2,7 +2,11 @@ package dev.sayaya.nerv.inbox;
 
 import dev.sayaya.nerv.components.Icons;
 import dev.sayaya.nerv.components.Labels;
+import dev.sayaya.nerv.components.RxBindings;
 import dev.sayaya.nerv.components.SessionSuggestBox;
+import dev.sayaya.nerv.components.SubscriptionBag;
+import dev.sayaya.rx.Observable;
+import dev.sayaya.rx.subject.BehaviorSubject;
 
 import com.google.gwt.core.client.EntryPoint;
 import com.google.gwt.http.client.URL;
@@ -494,10 +498,31 @@ final class InboxDecisionCard {
             autoMergeSwitch.className = "case-propose-edit-auto-merge";
             autoMergeSwitch.setAttribute("icons", "");
             autoMergeSwitch.setAttribute("aria-label", Labels.t("inbox.caseProp.autoMergeLabel", "검증 완료 시 PR 자동 Merge"));
+            SubscriptionBag propBag = SubscriptionBag.forCurrentPage();
+            BehaviorSubject<String> goal$ = BehaviorSubject.behavior(curGoal);
+            BehaviorSubject<String> details$ = BehaviorSubject.behavior(curDetails);
+            BehaviorSubject<String> seat$ = BehaviorSubject.behavior(curSeat);
+            BehaviorSubject<String> minutes$ = BehaviorSubject.behavior(curMinutes);
+            BehaviorSubject<String> project$ = BehaviorSubject.behavior(curProject);
+            BehaviorSubject<String> release$ = BehaviorSubject.behavior(curRelease);
+            BehaviorSubject<Boolean> autoMerge$ = BehaviorSubject.behavior(!curRelease.isEmpty() && curAutoMerge);
+
+            propBag.add(RxBindings.bindTextField(goalIn, goal$));
+            propBag.add(RxBindings.bindTextField(detailsIn, details$));
+            propBag.add(RxBindings.bindSelect(seatSel, seat$));
+            propBag.add(RxBindings.bindTextField(minIn, minutes$));
+            propBag.add(RxBindings.bindSelect(projSel, project$));
+            propBag.add(RxBindings.bindSelect(relSel, release$));
+            propBag.add(RxBindings.bindSwitch(autoMergeSwitch, autoMerge$));
+
             setSwitchSelected(autoMergeSwitch, !curRelease.isEmpty() && curAutoMerge);
             Runnable syncInboxAutoMergeGuard = () -> {
-                boolean hasRel = !fieldValue(relSel).trim().isEmpty();
+                String relVal = release$.getValue() == null ? "" : release$.getValue().trim();
+                boolean hasRel = !relVal.isEmpty();
                 if (!hasRel) {
+                    if (Boolean.TRUE.equals(autoMerge$.getValue())) {
+                        autoMerge$.next(false);
+                    }
                     setSwitchSelected(autoMergeSwitch, false);
                     autoMergeSwitch.setAttribute("disabled", "");
                     jsinterop.base.Js.asPropertyMap(autoMergeSwitch).set("disabled", true);
@@ -513,13 +538,13 @@ final class InboxDecisionCard {
                     jsinterop.base.Js.asPropertyMap(autoMergeSwitch).set("disabled", false);
                     autoMergeWrap.classList.remove("is-disabled");
                     autoMergeWrap.removeAttribute("title");
-                    if (isSwitchSelected(autoMergeSwitch)) autoMergeWrap.classList.add("is-active");
+                    boolean isOn = Boolean.TRUE.equals(autoMerge$.getValue());
+                    if (isOn) autoMergeWrap.classList.add("is-active");
                     else autoMergeWrap.classList.remove("is-active");
                     autoMergeHint.textContent = "";
                     autoMergeHint.setAttribute("hidden", "");
                 }
             };
-            syncInboxAutoMergeGuard.run();
 
             HTMLElement editActions = add(form, "div", "");
             editActions.className = "case-proposal-edit-actions";
@@ -527,18 +552,14 @@ final class InboxDecisionCard {
             resetBtn.className = "case-propose-edit-reset";
 
             Runnable syncEditedBadge = () -> {
-                String g = host.draftProposalGoals.getOrDefault(cardKey, propOrigGoal[0]).trim();
-                String d = host.draftProposalDetails.getOrDefault(cardKey, propOrigDetails[0]).trim();
-                String s = host.draftProposalSeats.getOrDefault(cardKey, propOrigSeat[0]).trim();
-                String mStr = host.draftProposalMinutes.getOrDefault(cardKey, propOrigMinutes[0] > 0 ? String.valueOf(propOrigMinutes[0]) : "").trim();
+                String g = (goal$.getValue() == null ? "" : goal$.getValue()).trim();
+                String d = (details$.getValue() == null ? "" : details$.getValue()).trim();
+                String s = (seat$.getValue() == null ? "" : seat$.getValue()).trim();
+                String mStr = (minutes$.getValue() == null ? "" : minutes$.getValue()).trim();
                 String origMStr = propOrigMinutes[0] > 0 ? String.valueOf(propOrigMinutes[0]) : "";
-                String r = (host.draftProposalReleases.containsKey(cardKey)
-                        ? host.draftProposalReleases.get(cardKey)
-                        : propDefaultRelease[0]).trim();
-                boolean am = !r.isEmpty() && (host.draftProposalAutoMerge.containsKey(cardKey)
-                        ? host.draftProposalAutoMerge.get(cardKey)
-                        : propDefaultAutoMerge[0]);
-                String p = host.draftProposalProjects.getOrDefault(cardKey, propOrigProject[0]).trim();
+                String r = (release$.getValue() == null ? "" : release$.getValue()).trim();
+                boolean am = !r.isEmpty() && Boolean.TRUE.equals(autoMerge$.getValue());
+                String p = (project$.getValue() == null ? "" : project$.getValue()).trim();
                 boolean dirty = !g.equals(propOrigGoal[0].trim())
                         || !d.equals(propOrigDetails[0].trim())
                         || !s.equals(propOrigSeat[0].trim())
@@ -581,7 +602,6 @@ final class InboxDecisionCard {
                     minChip.className = "badge case-proposal-summary-chip";
                 }
             };
-            syncEditedBadge.run();
 
             String[][] minPresets = new String[][]{
                     {"45", Labels.t("inbox.caseProp.budgetPreset45m", "45분")},
@@ -595,51 +615,37 @@ final class InboxDecisionCard {
                 pBtn.setAttribute("type", "button");
                 pBtn.setAttribute("data-minutes", presetVal);
                 pBtn.className = "case-budget-preset-btn";
-                pBtn.addEventListener("click", evt -> {
-                    setFieldValue(minIn, presetVal);
-                    host.draftProposalMinutes.put(cardKey, presetVal);
-                    syncEditedBadge.run();
-                });
+                pBtn.addEventListener("click", evt -> minutes$.next(presetVal));
             }
 
-            goalIn.addEventListener("input", evt -> {
-                host.draftProposalGoals.put(cardKey, fieldValue(goalIn));
-                syncEditedBadge.run();
-            });
-            detailsIn.addEventListener("input", evt -> {
-                host.draftProposalDetails.put(cardKey, fieldValue(detailsIn));
-                syncEditedBadge.run();
-            });
-            seatSel.addEventListener("change", evt -> {
-                host.draftProposalSeats.put(cardKey, fieldValue(seatSel));
-                syncEditedBadge.run();
-            });
-            minIn.addEventListener("input", evt -> {
-                host.draftProposalMinutes.put(cardKey, fieldValue(minIn));
-                syncEditedBadge.run();
-            });
-            projSel.addEventListener("change", evt -> {
-                host.draftProposalProjects.put(cardKey, fieldValue(projSel));
-                syncEditedBadge.run();
-            });
+            propBag.add(goal$.skip(1).subscribe(v -> host.draftProposalGoals.put(cardKey, v == null ? "" : v)));
+            propBag.add(details$.skip(1).subscribe(v -> host.draftProposalDetails.put(cardKey, v == null ? "" : v)));
+            propBag.add(seat$.skip(1).subscribe(v -> host.draftProposalSeats.put(cardKey, v == null ? "" : v)));
+            propBag.add(minutes$.skip(1).subscribe(v -> host.draftProposalMinutes.put(cardKey, v == null ? "" : v)));
+            propBag.add(project$.skip(1).subscribe(v -> host.draftProposalProjects.put(cardKey, v == null ? "" : v)));
+
             final String[] prevInboxRel = new String[]{curRelease.trim()};
-            relSel.addEventListener("change", evt -> {
-                String nextRel = fieldValue(relSel).trim();
+            propBag.add(release$.skip(1).subscribe(rawRel -> {
+                String nextRel = rawRel == null ? "" : rawRel.trim();
                 host.draftProposalReleases.put(cardKey, nextRel);
                 if (prevInboxRel[0].isEmpty() && !nextRel.isEmpty()) {
                     setSwitchSelected(autoMergeSwitch, true);
                     host.draftProposalAutoMerge.put(cardKey, true);
+                    autoMerge$.next(true);
                 }
                 prevInboxRel[0] = nextRel;
                 syncInboxAutoMergeGuard.run();
-                syncEditedBadge.run();
-            });
-            autoMergeSwitch.addEventListener("change", evt -> {
-                syncInboxAutoMergeGuard.run();
-                boolean on = !fieldValue(relSel).trim().isEmpty() && isSwitchSelected(autoMergeSwitch);
+            }));
+            propBag.add(autoMerge$.skip(1).subscribe(rawOn -> {
+                String r = release$.getValue() == null ? "" : release$.getValue().trim();
+                boolean on = !r.isEmpty() && Boolean.TRUE.equals(rawOn);
                 host.draftProposalAutoMerge.put(cardKey, on);
-                syncEditedBadge.run();
-            });
+                syncInboxAutoMergeGuard.run();
+            }));
+            propBag.add(release$.combineLatestWith(autoMerge$, seat$, project$, minutes$, goal$, details$)
+                    .subscribe(ignore -> syncEditedBadge.run()));
+            syncInboxAutoMergeGuard.run();
+
             resetBtn.addEventListener("click", evt -> {
                 host.draftProposalGoals.remove(cardKey);
                 host.draftProposalDetails.remove(cardKey);
@@ -648,16 +654,22 @@ final class InboxDecisionCard {
                 host.draftProposalReleases.remove(cardKey);
                 host.draftProposalAutoMerge.remove(cardKey);
                 host.draftProposalProjects.remove(cardKey);
-                setFieldValue(goalIn, propOrigGoal[0]);
-                setFieldValue(detailsIn, propOrigDetails[0]);
-                setFieldValue(seatSel, propOrigSeat[0]);
-                setFieldValue(minIn, propOrigMinutes[0] > 0 ? String.valueOf(propOrigMinutes[0]) : "");
-                setFieldValue(projSel, propOrigProject[0]);
-                setFieldValue(relSel, propDefaultRelease[0]);
                 prevInboxRel[0] = propDefaultRelease[0];
-                setSwitchSelected(autoMergeSwitch, propDefaultAutoMerge[0]);
+                goal$.next(propOrigGoal[0]);
+                details$.next(propOrigDetails[0]);
+                seat$.next(propOrigSeat[0]);
+                minutes$.next(propOrigMinutes[0] > 0 ? String.valueOf(propOrigMinutes[0]) : "");
+                project$.next(propOrigProject[0]);
+                release$.next(propDefaultRelease[0]);
+                autoMerge$.next(propDefaultAutoMerge[0]);
+                host.draftProposalGoals.remove(cardKey);
+                host.draftProposalDetails.remove(cardKey);
+                host.draftProposalSeats.remove(cardKey);
+                host.draftProposalMinutes.remove(cardKey);
+                host.draftProposalReleases.remove(cardKey);
+                host.draftProposalAutoMerge.remove(cardKey);
+                host.draftProposalProjects.remove(cardKey);
                 syncInboxAutoMergeGuard.run();
-                syncEditedBadge.run();
             });
             editDetails.addEventListener("toggle", evt -> {
                 if (editDetails.open) host.expandedProposalEdits.add(cardKey);

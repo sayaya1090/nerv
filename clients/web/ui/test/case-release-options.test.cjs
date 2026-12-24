@@ -122,16 +122,16 @@ test('CASE-NERV-583: defaults to earliest active release and enables auto-merge 
   assert.match(createSrc, /String firstActiveReleaseId = "";/);
   assert.match(createSrc, /appendSelectOption\(targetReleaseSelect, rid, label, rid\.equals\(firstActiveReleaseId\)\);/);
   assert.match(createSrc, /setSwitchSelected\(autoMergeSwitch, !firstActiveReleaseId\.isEmpty\(\)\);/);
-  assert.match(createSrc, /if \(prevCreateRel\[0\]\.isEmpty\(\) && !nextRel\.isEmpty\(\)\)\s*\{\s*setSwitchSelected\(autoMergeSwitch, true\);\s*\}/s);
+  assert.match(createSrc, /if \(prevCreateRel\[0\]\.isEmpty\(\) && !nextRel\.isEmpty\(\)\)\s*\{[^}]*setSwitchSelected\(autoMergeSwitch, true\);/s);
 
   // 2. CaseDetailPanel turns auto-merge ON when transitioning from unassigned -> assigned release
   assert.match(detailSrc, /final String\[\] prevDetailRel = new String\[\]\{targetRelId\};/);
-  assert.match(detailSrc, /if \(prevDetailRel\[0\]\.isEmpty\(\) && !nextRel\.isEmpty\(\)\)\s*\{\s*CaseCreateForm\.setSwitchSelected\(amSwitch, true\);\s*\}/s);
+  assert.match(detailSrc, /if \(prevDetailRel\[0\]\.isEmpty\(\) && !nextRel\.isEmpty\(\)\)\s*\{[^}]*CaseCreateForm\.setSwitchSelected\(amSwitch, true\);/s);
 
   // 3. InboxDecisionCard defaults to first active release + auto-merge ON, turns ON on empty -> assigned, and submits defaults on approve
   assert.match(inboxSrc, /propDefaultRelease\[0\] = !propOrigRelease\[0\]\.trim\(\)\.isEmpty\(\)\s*\?\s*propOrigRelease\[0\]\.trim\(\)\s*:\s*firstActiveRelId;/s);
   assert.match(inboxSrc, /propDefaultAutoMerge\[0\] = !propDefaultRelease\[0\]\.isEmpty\(\)\s*&&\s*\(propOrigRelease\[0\]\.trim\(\)\.isEmpty\(\) \|\| propOrigAutoMerge\[0\]\);/s);
-  assert.match(inboxSrc, /if \(prevInboxRel\[0\]\.isEmpty\(\) && !nextRel\.isEmpty\(\)\)\s*\{\s*setSwitchSelected\(autoMergeSwitch, true\);\s*host\.draftProposalAutoMerge\.put\(cardKey, true\);\s*\}/s);
+  assert.match(inboxSrc, /if \(prevInboxRel\[0\]\.isEmpty\(\) && !nextRel\.isEmpty\(\)\)\s*\{[^}]*setSwitchSelected\(autoMergeSwitch, true\);\s*host\.draftProposalAutoMerge\.put\(cardKey, true\);/s);
   assert.match(inboxSrc, /String rel = \(host\.draftProposalReleases\.containsKey\(cardKey\)\s*\?\s*host\.draftProposalReleases\.get\(cardKey\)\s*:\s*propDefaultRelease\[0\]\)\.trim\(\);/s);
 });
 

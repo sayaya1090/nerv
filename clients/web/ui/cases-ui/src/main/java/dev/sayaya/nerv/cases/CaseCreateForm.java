@@ -2,7 +2,10 @@ package dev.sayaya.nerv.cases;
 
 import dev.sayaya.nerv.components.Icons;
 import dev.sayaya.nerv.components.Labels;
+import dev.sayaya.nerv.components.RxBindings;
 import dev.sayaya.nerv.components.SessionSuggestBox;
+import dev.sayaya.nerv.components.SubscriptionBag;
+import dev.sayaya.rx.subject.BehaviorSubject;
 
 import com.google.gwt.core.client.EntryPoint;
 import com.google.gwt.http.client.URL;
@@ -190,9 +193,18 @@ final class CaseCreateForm {
         autoMergeSwitch.id = "new-case-auto-merge";
         autoMergeSwitch.setAttribute("icons", "");
         autoMergeSwitch.setAttribute("aria-label", Labels.t("cases.autoMergeOnVerifyLabel", "검증 완료 시 PR 자동 Merge"));
+        SubscriptionBag createBag = SubscriptionBag.forCurrentPage();
+        BehaviorSubject<String> targetRelease$ = BehaviorSubject.behavior(firstActiveReleaseId);
+        BehaviorSubject<Boolean> autoMerge$ = BehaviorSubject.behavior(!firstActiveReleaseId.isEmpty());
+        createBag.add(RxBindings.bindSelect(targetReleaseSelect, targetRelease$));
+        createBag.add(RxBindings.bindSwitch(autoMergeSwitch, autoMerge$));
         Runnable syncCreateAutoMergeGuard = () -> {
-            boolean hasRel = !fieldValue(targetReleaseSelect).trim().isEmpty();
+            String relVal = targetRelease$.getValue() == null ? "" : targetRelease$.getValue().trim();
+            boolean hasRel = !relVal.isEmpty();
             if (!hasRel) {
+                if (Boolean.TRUE.equals(autoMerge$.getValue())) {
+                    autoMerge$.next(false);
+                }
                 setSwitchSelected(autoMergeSwitch, false);
                 autoMergeSwitch.setAttribute("disabled", "");
                 Js.asPropertyMap(autoMergeSwitch).set("disabled", true);
@@ -207,7 +219,7 @@ final class CaseCreateForm {
                 Js.asPropertyMap(autoMergeSwitch).set("disabled", false);
                 autoMergeWrap.classList.remove("is-disabled");
                 autoMergeWrap.removeAttribute("title");
-                if (isSwitchSelected(autoMergeSwitch)) autoMergeWrap.classList.add("is-active");
+                if (Boolean.TRUE.equals(autoMerge$.getValue())) autoMergeWrap.classList.add("is-active");
                 else autoMergeWrap.classList.remove("is-active");
                 autoMergeHint.textContent = "";
                 autoMergeHint.setAttribute("hidden", "");
@@ -215,15 +227,16 @@ final class CaseCreateForm {
         };
         setSwitchSelected(autoMergeSwitch, !firstActiveReleaseId.isEmpty());
         final String[] prevCreateRel = new String[]{firstActiveReleaseId};
-        targetReleaseSelect.addEventListener("change", evt -> {
-            String nextRel = fieldValue(targetReleaseSelect).trim();
+        createBag.add(targetRelease$.skip(1).subscribe(rawRel -> {
+            String nextRel = rawRel == null ? "" : rawRel.trim();
             if (prevCreateRel[0].isEmpty() && !nextRel.isEmpty()) {
                 setSwitchSelected(autoMergeSwitch, true);
+                autoMerge$.next(true);
             }
             prevCreateRel[0] = nextRel;
             syncCreateAutoMergeGuard.run();
-        });
-        autoMergeSwitch.addEventListener("change", evt -> syncCreateAutoMergeGuard.run());
+        }));
+        createBag.add(autoMerge$.skip(1).subscribe(ignore -> syncCreateAutoMergeGuard.run()));
         syncCreateAutoMergeGuard.run();
 
         HTMLElement goalInput = textField(grid, Labels.t("cases.s193", "목표 요약 (필수)"),

@@ -3,6 +3,8 @@ package dev.sayaya.nerv.cases;
 import dev.sayaya.nerv.components.Icons;
 import dev.sayaya.nerv.components.Labels;
 import dev.sayaya.nerv.components.SessionSuggestBox;
+import dev.sayaya.nerv.components.SubscriptionBag;
+import dev.sayaya.rx.subject.BehaviorSubject;
 
 import com.google.gwt.core.client.EntryPoint;
 import com.google.gwt.http.client.URL;
@@ -712,25 +714,9 @@ final class IssueTriagePanel {
         bundleBox.appendChild(bMore);
         modePanels.put("create", bundleBox);
 
-        Runnable applyBulkMode = () -> {
-            String cur = host.selectedBulkMode;
-            for (Map.Entry<String, HTMLElement> e : modeChips.entrySet()) {
-                boolean on = e.getKey().equals(cur);
-                e.getValue().className = "issue-bulk-mode-chip" + (on ? " is-active" : "");
-                e.getValue().setAttribute("aria-selected", on ? "true" : "false");
-            }
-            for (Map.Entry<String, HTMLElement> e : modePanels.entrySet()) {
-                if (e.getKey().equals(cur)) {
-                    e.getValue().removeAttribute("hidden");
-                    e.getValue().classList.remove("is-entering");
-                    final HTMLElement activePanel = e.getValue();
-                    DomGlobal.requestAnimationFrame(ts -> activePanel.classList.add("is-entering"));
-                } else {
-                    e.getValue().setAttribute("hidden", "");
-                    e.getValue().classList.remove("is-entering");
-                }
-            }
-        };
+        SubscriptionBag triageBag = SubscriptionBag.forCurrentPage();
+        BehaviorSubject<String> bulkMode$ = BehaviorSubject.behavior(host.selectedBulkMode);
+        BehaviorSubject<Integer> selectionVersion$ = BehaviorSubject.behavior(0);
 
         List<String[]> modeDefs = new ArrayList<>();
         modeDefs.add(new String[]{"propose", Labels.t("cases.bulkModePropose", "수신함에 초안 제안")});
@@ -745,15 +731,35 @@ final class IssueTriagePanel {
             chip.setAttribute("role", "tab");
             chip.setAttribute("data-bulk-mode", modeKey);
             chip.className = "issue-bulk-mode-chip";
-            chip.addEventListener("click", evt -> {
-                host.selectedBulkMode = modeKey;
-                applyBulkMode.run();
-            });
+            chip.addEventListener("click", evt -> bulkMode$.next(modeKey));
             modeChips.put(modeKey, chip);
         }
-        applyBulkMode.run();
+        triageBag.add(bulkMode$.subscribe(cur -> {
+            String nextMode = (cur == null || cur.isEmpty()) ? "propose" : cur;
+            host.selectedBulkMode = nextMode;
+            for (Map.Entry<String, HTMLElement> e : modeChips.entrySet()) {
+                boolean on = e.getKey().equals(nextMode);
+                e.getValue().className = "issue-bulk-mode-chip" + (on ? " is-active" : "");
+                e.getValue().setAttribute("aria-selected", on ? "true" : "false");
+            }
+            for (Map.Entry<String, HTMLElement> e : modePanels.entrySet()) {
+                if (e.getKey().equals(nextMode)) {
+                    e.getValue().removeAttribute("hidden");
+                    e.getValue().classList.remove("is-entering");
+                    final HTMLElement activePanel = e.getValue();
+                    DomGlobal.requestAnimationFrame(ts -> activePanel.classList.add("is-entering"));
+                } else {
+                    e.getValue().setAttribute("hidden", "");
+                    e.getValue().classList.remove("is-entering");
+                }
+            }
+        }));
 
         Runnable syncBulkSelectionState = () -> {
+            Integer v = selectionVersion$.getValue();
+            selectionVersion$.next((v == null ? 0 : v) + 1);
+        };
+        triageBag.add(selectionVersion$.subscribe(ignore -> {
             int count = host.selectedIssueIds.size();
             boolean hasSelection = count > 0;
             bulkStatus.className = "issue-bulk-status " + (hasSelection ? "is-active" : "is-empty");
@@ -775,7 +781,7 @@ final class IssueTriagePanel {
                         elemental2.dom.Element cbEl = r.querySelector(".issue-triage-cb");
                         if (cbEl != null) setChecked(cbEl, false);
                     }
-                    if (syncBulkRef[0] != null) syncBulkRef[0].run();
+                    syncBulkSelectionState.run();
                 });
 
                 HTMLElement chipWrap = add(bulkStatus, "div", "");
@@ -799,7 +805,7 @@ final class IssueTriagePanel {
                             elemental2.dom.Element cbEl = r.querySelector(".issue-triage-cb");
                             if (cbEl != null) setChecked(cbEl, false);
                         }
-                        if (syncBulkRef[0] != null) syncBulkRef[0].run();
+                        syncBulkSelectionState.run();
                     });
                 }
             }
@@ -808,9 +814,8 @@ final class IssueTriagePanel {
                 if (hasSelection) btn.removeAttribute("disabled");
                 else btn.setAttribute("disabled", "");
             }
-        };
+        }));
         syncBulkRef[0] = syncBulkSelectionState;
-        syncBulkSelectionState.run();
 
         root().appendChild(panel);
     }

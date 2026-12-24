@@ -2,7 +2,10 @@ package dev.sayaya.nerv.inbox;
 
 import dev.sayaya.nerv.components.Icons;
 import dev.sayaya.nerv.components.Labels;
+import dev.sayaya.nerv.components.Live;
 import dev.sayaya.nerv.components.SessionSuggestBox;
+import dev.sayaya.nerv.components.SubscriptionBag;
+import dev.sayaya.rx.Observable;
 
 import com.google.gwt.core.client.EntryPoint;
 import com.google.gwt.http.client.URL;
@@ -60,7 +63,12 @@ public class Inbox implements EntryPoint {
     final InboxDecisionCard decisionCard = new InboxDecisionCard(this);
 
     public void onModuleLoad() {
-        Host.onEvidenceInvalidated(this::clearToken);
+        Observable<String> inv$ = Live.evidenceInvalidations();
+        if (inv$ != null) {
+            inv$.subscribe(this::clearToken);
+        } else {
+            Host.onEvidenceInvalidated(this::clearToken);
+        }
         Host.register("inbox", this::render);
     }
 
@@ -87,6 +95,7 @@ public class Inbox implements EntryPoint {
     }
 
     private void render(String source, String detail) {
+        SubscriptionBag pageBag = SubscriptionBag.forCurrentPage();
         JSONObject payload = parse(source);
         Set<String> activeKeys = new HashSet<>();
 
