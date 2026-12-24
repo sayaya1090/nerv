@@ -257,3 +257,164 @@ func TestAutoMergeReleasePRs_AutoResolvesConflictsAndEnforcesRetryLimit(t *testi
 		t.Fatalf("expected attempt 3 limit_reached with resolveCalls still 2 (got %d): %+v", resolveCalls, res3.ConflictResolving)
 	}
 }
+
+type fakeAutoMergeDispatchConnector struct {
+	fakeReleasePRConnector
+	dispatchCalls int
+	lastWorkflow  string
+	lastRef       string
+}
+
+func (f *fakeAutoMergeDispatchConnector) FetchCommitCIStatus(_ context.Context, sha string, _ []string) ([]delivery.CIWorkflowCheck, error) {
+	return []delivery.CIWorkflowCheck{{
+		Workflow:  "release-verify.yml",
+		Repo:      f.target,
+		CommitSHA: sha,
+		Status:    delivery.CIStatusMissing,
+	}}, nil
+}
+
+func (f *fakeAutoMergeDispatchConnector) DispatchReleaseWorkflow(_ context.Context, workflow, ref, _ string, _ map[string]string) error {
+	f.dispatchCalls++
+	f.lastWorkflow = workflow
+	f.lastRef = ref
+	return nil
+}
+
+func TestAutoMergeReleasePRs_DispatchesVerificationWorkflowOnceAfterBatchMerge(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	mTrue := true
+	fakeGH := &fakeAutoMergeDispatchConnector{
+		fakeReleasePRConnector: fakeReleasePRConnector{
+			name:      "github-nerv",
+			target:    "sayaya1090/nerv",
+			allowPush: true,
+			mergeSHA:  "aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111",
+			prs: map[int]port.GitHubPRDetail{
+				301: {Number: 301, State: "open", Mergeable: &mTrue, HeadRef: "nerv/case-301", BaseRef: "main", HeadSHA: "1111000011110000111100001111000011110000", URL: "https://github.com/sayaya1090/nerv/pull/301"},
+				302: {Number: 302, State: "open", Mergeable: &mTrue, HeadRef: "nerv/case-302", BaseRef: "main", HeadSHA: "2222000022220000222200002222000022220000", URL: "https://github.com/sayaya1090/nerv/pull/302"},
+				303: {Number: 303, State: "open", Mergeable: &mTrue, HeadRef: "nerv/case-303", BaseRef: "main", HeadSHA: "3333000033330000333300003333000033330000", URL: "https://github.com/sayaya1090/nerv/pull/303"},
+			},
+		},
+	}
+	svc := NewService(st, nil).
+		WithConnectors(map[string]port.ExternalConnector{"github-nerv": fakeGH})
+
+	if _, err := svc.UpsertProject(ctx, delivery.Project{
+		ProjectID:     "nerv-staging",
+		Name:          "NERV Staging",
+		Zone:          zone.Secure,
+		RepoID:        "default",
+		DefaultBranch: "main",
+		CIConnector:   "github-nerv",
+		Milestones: []delivery.ProjectMilestoneSpec{
+			{
+				MilestoneID: "ci-verify",
+				Title:       "Staging Verification",
+				Workflow:    "release-verify.yml",
+				Trigger:     "dispatch",
+				Mode:        "ci_auto",
+			},
+		},
+	}); err != nil {
+		t.Fatalf("UpsertProject: %v", err)
+	}
+
+	linkCasePR := func(caseID string, num int, head string) {
+		b, _ := json.Marshal(caseflow.CasePullRequest{
+			Connector:  "github-nerv",
+			Repo:       "sayaya1090/nerv",
+			Number:     num,
+			HeadBranch: head,
+			BaseBranch: "main",
+			URL:        fakeGH.prs[num].URL,
+		})
+		if _, err := st.AppendCase(ctx, caseID, ledger.Event{Type: ledger.CasePRLinked, CaseID: caseID, Zone: zone.Secure, Data: b}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if _, err := svc.OpenCase(ctx, "CASE-301", "Batch PR 1", zone.Secure, 30, 1.0); err != nil {
+		t.Fatal(err)
+	}
+	linkCasePR("CASE-301", 301, "nerv/case-301")
+	if _, err := svc.OpenCase(ctx, "CASE-302", "Batch PR 2", zone.Secure, 30, 1.0); err != nil {
+		t.Fatal(err)
+	}
+	linkCasePR("CASE-302", 302, "nerv/case-302")
+
+	if _, err := svc.PlanRelease(ctx, delivery.Release{
+		ReleaseID:     "REL-AUTO-DISPATCH",
+		ProjectID:     "nerv-staging",
+		TargetRepoID:  "default",
+		Version:       "v0.10.76",
+		Title:         "Auto dispatch test",
+		Zone:          zone.Secure,
+		IncludedCases: []string{"CASE-301", "CASE-302"},
+		TestSchedule: []delivery.TestMilestone{
+			{
+				MilestoneID: "ci-verify",
+				Title:       "Staging Verification",
+				Workflow:    "release-verify.yml",
+				Trigger:     "dispatch",
+				Mode:        "ci_auto",
+				Status:      delivery.MilestonePending,
+			},
+		},
+		Deployment: delivery.DeploymentPlan{
+			Environment:  delivery.EnvStaging,
+			Strategy:     delivery.StrategyRolling,
+			Connector:    "github-nerv",
+			RollbackRef:  "v0.10.75",
+			CandidateSHA: "0000111100001111000011110000111100001111",
+		},
+	}); err != nil {
+		t.Fatalf("PlanRelease: %v", err)
+	}
+
+	// 1. Batch auto-merge of 2 PRs triggers StartReleaseTests exactly ONCE (not once per PR).
+	res := svc.AutoMergeReleasePRsWithOptions(ctx, "REL-AUTO-DISPATCH", "squash", "operator", AutoMergeOptions{})
+	if res.MergedCount != 2 {
+		t.Fatalf("expected 2 merged PRs, got %+v", res)
+	}
+	if !res.TestsChecked || res.TestDispatchError != "" {
+		t.Fatalf("expected TestsChecked=true with no dispatch error, got %+v", res)
+	}
+	if fakeGH.dispatchCalls != 1 {
+		t.Fatalf("expected verification workflow dispatched exactly 1 time after batch merge, got %d", fakeGH.dispatchCalls)
+	}
+	if fakeGH.lastWorkflow != "release-verify.yml" {
+		t.Fatalf("expected release-verify.yml dispatched, got %q", fakeGH.lastWorkflow)
+	}
+
+	// 2. Subsequent single-case AutoMergeVerifiedCasePR advances candidate_sha and dispatches workflow once more.
+	fakeGH.mergeSHA = "bbbb2222bbbb2222bbbb2222bbbb2222bbbb2222"
+	c3, err := svc.OpenCaseWithOptions(ctx, OpenCaseOptions{
+		ID:                "CASE-303",
+		Goal:              "Post-verify auto-merge trigger",
+		Zone:              zone.Secure,
+		TargetReleaseID:   "REL-AUTO-DISPATCH",
+		AutoMergeOnVerify: true,
+		MaxMinutes:        30,
+		MaxCostUSD:        1.0,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	linkCasePR(c3.ID, 303, "nerv/case-303")
+	solveRes, err := svc.completeAutonomousVerified(ctx, c3, "coder", "default", 3, "done", "33330000", fakeGH.prs[303].URL, "verified")
+	if err != nil {
+		t.Fatalf("completeAutonomousVerified: %v", err)
+	}
+	if solveRes.AutoMergeResult == nil || !solveRes.AutoMergeResult.Merged {
+		t.Fatalf("expected CASE-303 auto-merged, got %+v", solveRes.AutoMergeResult)
+	}
+	if fakeGH.dispatchCalls != 2 {
+		t.Fatalf("expected verification workflow dispatched a 2nd time for new candidate_sha, got %d", fakeGH.dispatchCalls)
+	}
+}

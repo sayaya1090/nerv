@@ -100,6 +100,8 @@ type AutoMergeReleasePRsResult struct {
 	ConflictResolving []ConflictResolvingPR `json:"conflict_resolving,omitempty"`
 	SkippedPRs        []AutoMergeSkippedPR  `json:"skipped_prs,omitempty"`
 	CandidateSHA      string                `json:"candidate_sha,omitempty"`
+	TestsChecked      bool                  `json:"tests_checked,omitempty"`
+	TestDispatchError string                `json:"test_dispatch_error,omitempty"`
 	Summary           string                `json:"summary,omitempty"`
 }
 
@@ -1250,13 +1252,27 @@ func (s *Service) AutoMergeReleasePRsWithOptions(ctx context.Context, releaseID,
 
 	if res.CandidateSHA != "" && res.MergedCount > 0 {
 		reportProgress(openCount+1, "candidate_sha 갱신 및 릴리즈 상태 반영 중…")
+		if strings.TrimSpace(rel.ProjectID) != "" || len(rel.TargetIDs) > 0 {
+			reportProgress(openCount+1, "스테이징 CI 검증 워크플로 트리거 중…")
+			res.TestsChecked = true
+			if dErr := s.StartReleaseTests(ctx, releaseID, false); dErr != nil {
+				res.TestDispatchError = dErr.Error()
+			}
+		}
 	}
 	reportProgress(totalSteps, "릴리즈 PR 자동 Merge 처리 완료")
 
 	if res.Attempted {
-		parts := make([]string, 0, 4)
+		parts := make([]string, 0, 5)
 		if res.MergedCount > 0 {
 			parts = append(parts, fmt.Sprintf("PR %d건 자동 Merge 완료", res.MergedCount))
+		}
+		if res.TestsChecked {
+			if res.TestDispatchError != "" {
+				parts = append(parts, fmt.Sprintf("검증 워크플로 트리거 오류: %s", res.TestDispatchError))
+			} else {
+				parts = append(parts, "검증 워크플로 자동 트리거 완료")
+			}
 		}
 		delegatedCount := 0
 		limitCount := 0
