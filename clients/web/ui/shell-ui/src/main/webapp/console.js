@@ -107,7 +107,7 @@
       if (el.dataset.i18nFallback === undefined) el.dataset.i18nFallback = el.textContent;
       el.textContent = t(el.dataset.i18n, el.dataset.i18nFallback);
     }
-    for (const [attr, data] of [["label", "i18nLabel"], ["aria-label", "i18nAriaLabel"], ["placeholder", "i18nPlaceholder"]]) {
+    for (const [attr, data] of [["label", "i18nLabel"], ["aria-label", "i18nAriaLabel"], ["placeholder", "i18nPlaceholder"], ["title", "i18nTitle"]]) {
       for (const el of document.querySelectorAll("[data-" + data.replace(/[A-Z]/g, c => "-" + c.toLowerCase()) + "]")) {
         const fb = "i18nFallback" + attr.replace("-", "");
         if (el.dataset[fb] === undefined) el.dataset[fb] = el.getAttribute(attr) || "";
@@ -2605,7 +2605,7 @@
         }
         const files = Array.isArray(res && res.conflicted_files) ? res.conflicted_files.length : 0;
         const suffix = res && res.queued ? t("releases.prResolveConflictQueued", " (대기열 등록됨)") : "";
-        return tag + " — " + (files > 0 ? ("충돌 파일 " + files + "건 감지 · ") : "") + t("releases.prResolveConflictDelegated", "컴패니언에게 자동 해결을 위임했습니다") + suffix;
+        return tag + " — " + (files > 0 ? t("releases.prConflictFilesDetected", "충돌 파일 {n}건 감지 · ", {n: files}) : "") + t("releases.prResolveConflictDelegated", "컴패니언에게 자동 해결을 위임했습니다") + suffix;
       },
       loudRefresh: true
     });
@@ -9020,7 +9020,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         msg.cacheUsage?.last_input_tokens === usage?.last_input_tokens) return;
     const stream = parseLiveRunStream(raw);
     Object.assign(msg, {liveOutput:raw, liveHeadline:run.output_headline, tokensUsed:used, compacting, compactionNote,
-      text:stream.text || run.output_headline || (run.case_id ? `${run.case_id} 처리 중입니다...` : "응답을 정리하는 중입니다..."),
+      text:stream.text || run.output_headline || (run.case_id ? t("dock.caseProcessing", "{id} 처리 중입니다...", {id: run.case_id}) : t("dock.preparingAnswer", "응답을 정리하는 중입니다...")),
       toolCalls:stream.toolCalls, thinking:stream.thinking, streamBlocks:stream.blocks, cacheUsage:usage});
     if (fresh) appendDockMessage(seatId, msg);
     else replaceDockMessage(seatId, msg);
@@ -9138,7 +9138,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     } else {
       const page = currentPageLabel();
       labelEl.textContent = page;
-      if (boxEl) boxEl.title = `${page} (항목을 선택하면 해당 항목까지 맥락으로 전달합니다)`;
+      if (boxEl) boxEl.title = t("dock.contextPageHint", "{page} (항목을 선택하면 해당 항목까지 맥락으로 전달합니다)", {page});
       if (clearEl) clearEl.hidden = true;
       if (boxEl) boxEl.classList.remove("has-focus");
     }
@@ -9268,8 +9268,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       setDockIconBtn(
         posBtn,
         isRight ? "dock-bottom" : "dock-right",
-        isRight ? "하단 도킹" : "우측 도킹",
-        isRight ? "하단 고정 도크로 전환" : "우측 사이드 패널로 도킹 (본문과 나란히 보기)"
+        isRight ? t("dock.dockBottom", "하단 도킹") : t("dock.dockRight", "우측 도킹"),
+        isRight ? t("dock.dockBottomTitle", "하단 고정 도크로 전환") : t("dock.dockRightTitle", "우측 사이드 패널로 도킹 (본문과 나란히 보기)")
       );
     }
     requestAnimationFrame(syncDockClearance);
@@ -10141,8 +10141,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           }
           canvas.classList.add("zoomable");
           canvas.title = canvas.classList.contains("scrollable")
-            ? "가로 스크롤 또는 클릭하여 크게 보기 (확대/축소 가능)"
-            : "클릭하여 크게 보기 (확대/축소 가능)";
+            ? t("shell.diagram.zoomHintScroll", "가로 스크롤 또는 클릭하여 크게 보기 (확대/축소 가능)")
+            : t("shell.diagram.zoomHint", "클릭하여 크게 보기 (확대/축소 가능)");
           expandBtn.hidden = false;
           if (scrollDock) scrollDockToBottom(false);
         })
@@ -10874,24 +10874,24 @@ Return JSON with title and milestones, a nonempty array of objects with descript
 
     const parts = [];
     if (lastIn > 0) {
-      parts.push(`컨텍스트 ${fmtCompactTok(lastIn)}`);
-      if (out > 0) parts.push(`출력 ${fmtCompactTok(out)}`);
-      if (cachePct > 0) parts.push(`캐시 ${cachePct}%`);
+      parts.push(t("dock.usage.context", "컨텍스트 {n}", {n: fmtCompactTok(lastIn)}));
+      if (out > 0) parts.push(t("dock.usage.output", "출력 {n}", {n: fmtCompactTok(out)}));
+      if (cachePct > 0) parts.push(t("dock.usage.cache", "캐시 {pct}%", {pct: cachePct}));
     } else {
-      if (inp > 0) parts.push(`누적 입력 ${fmtCompactTok(inp)}`);
-      if (out > 0) parts.push(`출력 ${fmtCompactTok(out)}`);
-      if (cachePct > 0) parts.push(`캐시 ${cachePct}%`);
+      if (inp > 0) parts.push(t("dock.usage.totalInput", "누적 입력 {n}", {n: fmtCompactTok(inp)}));
+      if (out > 0) parts.push(t("dock.usage.output", "출력 {n}", {n: fmtCompactTok(out)}));
+      if (cachePct > 0) parts.push(t("dock.usage.cache", "캐시 {pct}%", {pct: cachePct}));
     }
 
     const tip = [];
-    if (lastIn > 0) tip.push(`현재 컨텍스트(마지막 스텝): ${lastIn.toLocaleString()} tok`);
-    if (out > 0) tip.push(`응답 출력: ${out.toLocaleString()} tok`);
+    if (lastIn > 0) tip.push(t("dock.usage.tipContext", "현재 컨텍스트(마지막 스텝): {n} tok", {n: lastIn.toLocaleString()}));
+    if (out > 0) tip.push(t("dock.usage.tipOutput", "응답 출력: {n} tok", {n: out.toLocaleString()}));
     if (inp > 0 && (lastIn === 0 || inp > lastIn)) {
-      tip.push(`이번 턴 누적 입력(스텝 합계): ${inp.toLocaleString()} tok`);
+      tip.push(t("dock.usage.tipTotalInput", "이번 턴 누적 입력(스텝 합계): {n} tok", {n: inp.toLocaleString()}));
     }
     if (read > 0) {
-      tip.push(`캐시 재사용: ${read.toLocaleString()} tok (${cachePct}%)`);
-      tip.push(`비캐시 신규 입력(누적): ${uncached.toLocaleString()} tok`);
+      tip.push(t("dock.usage.tipCacheRead", "캐시 재사용: {n} tok ({pct}%)", {n: read.toLocaleString(), pct: cachePct}));
+      tip.push(t("dock.usage.tipUncached", "비캐시 신규 입력(누적): {n} tok", {n: uncached.toLocaleString()}));
     }
     return {label: parts.join(" / "), tooltip: tip.join("\n")};
   }
@@ -11723,11 +11723,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       } else if (cmd.type === "scroll") {
         const el = await waitForGuideTarget(cmd.selector, cmd.target_id);
         if (el) el.scrollIntoView({behavior: "auto", block: "center"});
-        else showToast("안내 대상 항목이 현재 화면에 없습니다. 상태가 변경되었을 수 있습니다.");
+        else showToast(t("guide.targetMissing", "안내 대상 항목이 현재 화면에 없습니다. 상태가 변경되었을 수 있습니다."));
       } else if (cmd.type === "highlight") {
         const el = await waitForGuideTarget(cmd.selector, cmd.target_id);
         if (el) showGuideOverlay(el, {style: "pulse"});
-        else showToast("강조할 항목이 현재 화면에 없습니다. 상태가 변경되었을 수 있습니다.");
+        else showToast(t("guide.highlightMissing", "강조할 항목이 현재 화면에 없습니다. 상태가 변경되었을 수 있습니다."));
       } else if (cmd.type === "attention") {
         hasFollowupFeedback = true;
         const style = cmd.style || "coachmark";
@@ -11746,7 +11746,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           }
         } else {
           const fallbackMsg = cmd.message || cmd.description;
-          showToast(fallbackMsg ? `${fallbackMsg} (현재 화면에서 대상 항목을 찾을 수 없습니다)` : "안내 대상 항목이 현재 화면에 없습니다. 상태가 변경되었을 수 있습니다.");
+          showToast(fallbackMsg ? t("guide.targetMissingWithMsg", "{msg} (현재 화면에서 대상 항목을 찾을 수 없습니다)", {msg: fallbackMsg}) : t("guide.targetMissing", "안내 대상 항목이 현재 화면에 없습니다. 상태가 변경되었을 수 있습니다."));
         }
       } else if (cmd.type === "notify" && cmd.message) {
         hasFollowupFeedback = true;
@@ -11754,10 +11754,10 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       }
     }
     if (totalFilled > 0 && !hasFollowupFeedback) {
-      const suffix = totalMissed > 0 ? ` (${totalMissed}개 항목은 현재 화면에서 찾지 못함)` : "";
-      showToast(`입력 항목 ${totalFilled}개를 채웠습니다. 내용을 확인한 뒤 직접 저장해 주세요.${suffix}`);
+      const suffix = totalMissed > 0 ? t("guide.fillMissedSuffix", " ({n}개 항목은 현재 화면에서 찾지 못함)", {n: totalMissed}) : "";
+      showToast(t("guide.fillSuccess", "입력 항목 {n}개를 채웠습니다. 내용을 확인한 뒤 직접 저장해 주세요.{suffix}", {n: totalFilled, suffix}));
     } else if (totalFilled === 0 && totalMissed > 0 && !hasFollowupFeedback) {
-      showToast("입력할 항목을 현재 화면에서 찾지 못했습니다. 화면 상태를 확인해 주세요.");
+      showToast(t("guide.fillNoneFound", "입력할 항목을 현재 화면에서 찾지 못했습니다. 화면 상태를 확인해 주세요."));
     }
     } finally {
       if (mySeq === dockGuideSeq) {
@@ -12484,7 +12484,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       const meta = document.createElement("div");
       meta.className = "dock-msg-meta";
       const metaLabel = document.createElement("span");
-      metaLabel.textContent = [msg.caseId, msg.taskId, msg.seatLabel || dockSeatId || "에이전트"].filter(Boolean).join(" / ");
+      metaLabel.textContent = [msg.caseId, msg.taskId, msg.seatLabel || dockSeatId || t("dock.agentDefault", "에이전트")].filter(Boolean).join(" / ");
       meta.append(metaLabel);
       const usageInfo = formatUsageInfo(msg.cacheUsage);
       if (usageInfo.label) {
@@ -12555,11 +12555,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         const sourceBtn = document.createElement("button");
         sourceBtn.type = "button";
         sourceBtn.className = "dock-mini-btn is-icon-only";
-        setDockIconBtn(sourceBtn, "code", "원문", "원문 보기");
+        setDockIconBtn(sourceBtn, "code", t("dock.raw", "원문"), t("dock.viewRaw", "원문 보기"));
         let showRaw = false;
         sourceBtn.onclick = () => {
           showRaw = !showRaw;
-          setDockIconBtn(sourceBtn, showRaw ? "doc" : "code", showRaw ? "서식" : "원문", showRaw ? "서식 보기" : "원문 보기");
+          setDockIconBtn(sourceBtn, showRaw ? "doc" : "code", showRaw ? t("dock.formatted", "서식") : t("dock.raw", "원문"), showRaw ? t("dock.viewFormatted", "서식 보기") : t("dock.viewRaw", "원문 보기"));
           if (showRaw) {
             body.classList.remove("dock-md");
             body.replaceChildren();
@@ -12574,14 +12574,14 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         const copyBtn = document.createElement("button");
         copyBtn.type = "button";
         copyBtn.className = "dock-mini-btn is-icon-only";
-        setDockIconBtn(copyBtn, "copy", "복사", "응답 복사");
+        setDockIconBtn(copyBtn, "copy", t("dock.copy", "복사"), t("dock.copyReply", "응답 복사"));
         copyBtn.onclick = async () => {
           try {
             await navigator.clipboard.writeText(parsed.answer || msg.text || "");
-            setDockIconBtn(copyBtn, "check", "복사됨", "복사됨");
-            setTimeout(() => { setDockIconBtn(copyBtn, "copy", "복사", "응답 복사"); }, 1400);
+            setDockIconBtn(copyBtn, "check", t("dock.copied", "복사됨"), t("dock.copied", "복사됨"));
+            setTimeout(() => { setDockIconBtn(copyBtn, "copy", t("dock.copy", "복사"), t("dock.copyReply", "응답 복사")); }, 1400);
           } catch {
-            showToast("클립보드에 복사하지 못했습니다.");
+            showToast(t("dock.copyFailed", "클립보드에 복사하지 못했습니다."));
           }
         };
         actions.append(sourceBtn, copyBtn);
@@ -12626,7 +12626,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         const prev = firstLine.length > 68 ? firstLine.slice(0, 67) + "…" : firstLine;
         parent.append(createDockFold({
           kind: "thinking",
-          title: "생각 과정",
+          title: t("dock.thinkingTitle", "생각 과정"),
           preview: prev,
           bodyText: thinkingText,
           isMarkdown: true,
@@ -12738,7 +12738,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           const btn = document.createElement("button");
           btn.type = "button";
           btn.className = "dock-change-link";
-          btn.textContent = "변경 보기";
+          btn.textContent = t("dock.viewChange", "변경 보기");
           btn.onclick = async () => {
             const targetPath = msg.changePath || appPath();
             if (targetPath && targetPath !== appPath()) {
@@ -12769,12 +12769,12 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           guideBtn.className = "dock-guide-replay";
           if (attentionCount > 1) {
             guideBtn.textContent = hasFill
-              ? `단계별 안내 및 입력 다시 적용 (${attentionCount}단계)`
-              : `단계별 화면 안내 다시 보기 (${attentionCount}단계)`;
+              ? t("dock.replayGuideAndFill", "단계별 안내 및 입력 다시 적용 ({n}단계)", {n: attentionCount})
+              : t("dock.replayGuide", "단계별 화면 안내 다시 보기 ({n}단계)", {n: attentionCount});
           } else {
             guideBtn.textContent = hasFill
-              ? (hasGuide ? "입력값 및 화면 안내 다시 적용" : "입력값 다시 채우기")
-              : "화면 안내 다시 보기";
+              ? (hasGuide ? t("dock.reapplyFillAndGuide", "입력값 및 화면 안내 다시 적용") : t("dock.reapplyFill", "입력값 다시 채우기"))
+              : t("dock.replayScreenGuide", "화면 안내 다시 보기");
           }
           guideBtn.onclick = () => executeDockUICommands(interactiveCmds);
           item.append(guideBtn);
@@ -12845,7 +12845,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       if (messages.length === 0) {
         const empty = document.createElement("p");
         empty.className = "dock-empty";
-        empty.textContent = "현재 화면이나 선택한 항목에 대해 질문하거나 수정을 요청해 보세요.";
+        empty.textContent = t("dock.emptyHint", "현재 화면이나 선택한 항목에 대해 질문하거나 수정을 요청해 보세요.");
         box.append(empty);
         return;
       }
@@ -13284,13 +13284,13 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         setDockIconBtn(
           expandBtn,
           dockExpanded ? "compress" : "expand",
-          dockExpanded ? "기본 크기" : "크게 보기",
-          dockExpanded ? "기본 크기로 복원" : "크게 보기"
+          dockExpanded ? t("dock.defaultSize", "기본 크기") : t("dock.expand", "크게 보기"),
+          dockExpanded ? t("dock.restoreDefaultSize", "기본 크기로 복원") : t("dock.expand", "크게 보기")
         );
       }
     };
-    setDockIconBtn(clearBtn, "clear", "대화 비우기", "대화 비우기");
-    setDockIconBtn(collapse, "collapse", "접기", "대화창 접기");
+    setDockIconBtn(clearBtn, "clear", t("dock.clear", "대화 비우기"), t("dock.clear", "대화 비우기"));
+    setDockIconBtn(collapse, "collapse", t("dock.collapse", "접기"), t("dock.collapseTitle", "대화창 접기"));
     syncExpandUI();
     if (posBtn) posBtn.onclick = () => {
       dockPosition = dockPosition === "right" ? "bottom" : "right";
@@ -13415,7 +13415,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           return;
         }
         if (!dockSeatId) {
-          showToast("대화할 에이전트를 먼저 선택해 주세요.");
+          showToast(t("dock.selectSeatFirst", "대화할 에이전트를 먼저 선택해 주세요."));
           return;
         }
         if (!destination.value) {
@@ -13468,7 +13468,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         const userMsg = {role: "user", requestId, text: question, contextLabel: contextChipText};
         thread.push(userMsg);
         appendDockMessage(targetSeatId, userMsg);
-        const pendingMsg = {role: "assistant", requestId, seatLabel, text: waitingForAnswer ? t("dock.waitTurn", "앞선 대화 턴의 응답을 기다리는 중…") : "응답을 정리하는 중입니다...", pending: true, _abortController: abortController};
+        const pendingMsg = {role: "assistant", requestId, seatLabel, text: waitingForAnswer ? t("dock.waitTurn", "앞선 대화 턴의 응답을 기다리는 중…") : t("dock.preparingAnswer", "응답을 정리하는 중입니다..."), pending: true, _abortController: abortController};
         thread.push(pendingMsg);
         appendDockMessage(targetSeatId, pendingMsg);
 
@@ -13499,7 +13499,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           pendingMsg.pending = false;
           pendingMsg.status = res?.status || "";
           pendingMsg.error = Boolean(res?.error);
-          pendingMsg.text = res?.error || res?.answer || res?.message || "응답을 받았습니다.";
+          pendingMsg.text = res?.error || res?.answer || res?.message || t("dock.replyReceived", "응답을 받았습니다.");
           if (res?.thinking) pendingMsg.thinking = res.thinking;
           if (Array.isArray(res?.tool_calls) && res.tool_calls.length > 0) {
             pendingMsg.toolCalls = res.tool_calls;

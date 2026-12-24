@@ -128,11 +128,11 @@ final class ReleasePipelineGraph {
             List<FlowGraph.Chip> fbChips = new ArrayList<>();
             String ch = str(fb, "channel").trim();
             if (!ch.isEmpty()) fbChips.add(new FlowGraph.Chip(ch, "neutral", null));
-            String fbStLabel = fbStatus.isEmpty() ? "접수됨" : host.issueStatusLabel(fbStatus);
+            String fbStLabel = fbStatus.isEmpty() ? Labels.t("releases.s048", "접수") : host.issueStatusLabel(fbStatus);
             String fbStTone = ("verified".equals(fbStatus) || "released".equals(fbStatus)) ? "done"
                     : ("in_case".equals(fbStatus) ? "active" : "warn");
             fbChips.add(new FlowGraph.Chip(fbStLabel, fbStTone, null));
-            fbChips.add(new FlowGraph.Chip(tainted ? "오염 격리" : "내부 신호", tainted ? "warn" : "done", null));
+            fbChips.add(new FlowGraph.Chip(tainted ? Labels.t("releases.s003", "오염 격리") : Labels.t("releases.s004", "내부 신호"), tainted ? "warn" : "done", null));
             nodes.add(new FlowGraph.Node(
                     fid,
                     rawFid,
@@ -314,11 +314,13 @@ final class ReleasePipelineGraph {
                 HTMLElement bar = (HTMLElement) DomGlobal.document.createElement("div");
                 bar.className = "trace-select-bar";
                 if (host.selectedCases.isEmpty()) bar.setAttribute("hidden", "");
-                String info = "선택된 케이스 " + host.selectedCases.size() + "개" + (host.selectedRepo.isEmpty() ? "" : " (저장소: " + host.selectedRepo + ")");
+                String info = host.selectedRepo.isEmpty()
+                    ? Labels.t("releases.selection.count", "선택된 케이스 {0}개", host.selectedCases.size())
+                    : Labels.t("releases.selection.countWithRepo", "선택된 케이스 {0}개 (저장소: {1})", host.selectedCases.size(), host.selectedRepo);
                 add(bar, "span", info).className = "trace-select-info";
                 HTMLElement barBtns = add(bar, "div", "");
                 barBtns.className = "trace-select-actions";
-                HTMLElement createBtn = actionWithIcon(barBtns, "선택한 " + host.selectedCases.size() + "개 케이스로 릴리즈 만들기", () -> {
+                HTMLElement createBtn = actionWithIcon(barBtns, Labels.t("releases.selection.createBtn", "선택한 {0}개 케이스로 릴리즈 만들기", host.selectedCases.size()), () -> {
                     host.planOpen = true;
                     Host.go("/releases/new");
                 }, true, Icons.ROCKET_SOLID, false);
@@ -362,8 +364,8 @@ final class ReleasePipelineGraph {
         boolean isSel = host.selectedCases.contains(cid);
         boolean disabled = selectable && !host.selectedRepo.isEmpty() && !repoId.isEmpty() && !host.selectedRepo.equals(repoId);
         String tip = disabled
-                ? ("같은 저장소(" + host.selectedRepo + ")의 케이스만 함께 릴리즈할 수 있습니다")
-                : (isSel ? "릴리즈 선택 해제" : "릴리즈에 포함할 케이스로 선택");
+                ? Labels.t("releases.selection.sameRepoOnly", "같은 저장소({0})의 케이스만 함께 릴리즈할 수 있습니다", host.selectedRepo)
+                : (isSel ? Labels.t("releases.selection.deselectCase", "릴리즈 선택 해제") : Labels.t("releases.selection.selectCase", "릴리즈에 포함할 케이스로 선택"));
         List<FlowGraph.Chip> caseChips = new ArrayList<>();
         if (!repoId.isEmpty()) caseChips.add(new FlowGraph.Chip(repoId, "neutral", null));
         if (c != null) {
@@ -539,9 +541,9 @@ final class ReleasePipelineGraph {
             add(head, "p", "RELEASE PIPELINE GRAPH").className = "panel-kicker";
             add(head, "h2", Labels.t("releases.graph.title", "릴리즈 승격 파이프라인")).className = "panel-title";
             int visibleReleases = host.showArchivedReleases ? releases.size() : Math.max(0, releases.size() - finalArchivedCount);
-            String metaText = Labels.t("releases.graph.stages", "배포 스테이지 ") + projects.size() + "개 / "
+            String metaText = Labels.t("releases.graph.stagesCount", "배포 스테이지 {0}개", projects.size()) + " / "
                     + Labels.t("releases.s019", "릴리즈 ") + visibleReleases + Labels.t("releases.s034", "건")
-                    + (finalArchivedCount > 0 && !host.showArchivedReleases ? (" (아카이브 " + finalArchivedCount + "건 숨김)") : "");
+                    + (finalArchivedCount > 0 && !host.showArchivedReleases ? " " + Labels.t("releases.graph.archivedHidden", "(아카이브 {0}건 숨김)", finalArchivedCount) : "");
             add(head, "span", metaText).className = "panel-meta";
             if (finalArchivedCount > 0) {
                 String archBtnLabel = host.showArchivedReleases
@@ -602,7 +604,7 @@ final class ReleasePipelineGraph {
             for (int depth = 1; depth <= finalMaxDepth; depth++) {
                 HTMLElement stCol = add(cols, "div", "");
                 stCol.className = "rel-pipe-col";
-                add(stCol, "div", finalMaxDepth == 1 ? Labels.t("releases.graph.targetCol", "배포 스테이지") : (depth + "단계 스테이지")).className = "rel-pipe-col-head";
+                add(stCol, "div", finalMaxDepth == 1 ? Labels.t("releases.graph.targetCol", "배포 스테이지") : Labels.t("releases.graph.stageStepCol", "{0}단계 스테이지", depth)).className = "rel-pipe-col-head";
             for (Map.Entry<String, Integer> ent : stageDepth.entrySet()) {
                 if (ent.getValue() != depth) continue;
                 String pid = ent.getKey();
@@ -631,16 +633,22 @@ final class ReleasePipelineGraph {
                 top.className = "rel-pipe-node-top";
                 add(top, "span", "").className = "rel-pipe-status-dot tone-" + tone;
                 String stageName = "__unassigned__".equals(pid)
-                        ? "미지정 배포 대상"
+                        ? Labels.t("releases.graph.unassignedTarget", "미지정 배포 대상")
                         : (proj != null && !str(proj, "name").isEmpty() ? str(proj, "name") : pid);
                 add(top, "strong", stageName).className = "rel-pipe-node-title";
                 String env = proj == null ? "" : str(proj, "default_environment").trim();
                 if (!env.isEmpty()) {
                     boolean isProdEnv = "production".equals(env) || "prod".equals(env);
                     boolean isPostEnv = "post_release".equals(env);
-                    HTMLElement eb = add(top, "span", isProdEnv ? "운영 (승인 배포)" : (isPostEnv ? "후처리 (자동 완료)" : "스테이징 (자동 승격)"));
+                    HTMLElement eb = add(top, "span", isProdEnv
+                            ? Labels.t("releases.env.prodBadge", "운영 (승인 배포)")
+                            : (isPostEnv ? Labels.t("releases.env.postBadge", "후처리 (자동 완료)") : Labels.t("releases.env.stagingBadge", "스테이징 (자동 승격)")));
                     eb.className = "badge " + (isProdEnv ? "active" : (isPostEnv ? "warn" : "neutral"));
-                    eb.setAttribute("title", isProdEnv ? "결정 수신함의 관리자 승인 및 커밋 SHA 일치 후 수동 배포" : (isPostEnv ? "선행 운영 배포 완료 후 후처리 관문 통과 시 자동 완료" : "검증 관문 통과 시 자동 배포 후 다음 스테이지로 승격"));
+                    eb.setAttribute("title", isProdEnv
+                            ? Labels.t("releases.env.prodTooltip", "결정 수신함의 관리자 승인 및 커밋 SHA 일치 후 수동 배포")
+                            : (isPostEnv
+                                ? Labels.t("releases.env.postTooltip", "선행 운영 배포 완료 후 후처리 관문 통과 시 자동 완료")
+                                : Labels.t("releases.env.stagingTooltip", "검증 관문 통과 시 자동 배포 후 다음 스테이지로 승격")));
                 }
 
                 // Live released candidate & active candidate candidate (stage-aware!)
@@ -650,7 +658,7 @@ final class ReleasePipelineGraph {
                     JSONObject lr = obj(liveRow, "release");
                     HTMLElement fl = add(node, "div", "");
                     fl.className = "rel-pipe-cand-line is-live";
-                    add(fl, "span", "✓ 배포 완료").className = "badge done";
+                    add(fl, "span", "✓ " + Labels.t("releases.s053", "배포 완료")).className = "badge done";
                     add(fl, "strong", str(lr, "version")).className = "rel-pipe-ver";
                     String sha = str(obj(lr, "deployment"), "candidate_sha");
                     if (sha.length() > 7) sha = sha.substring(0, 7);
@@ -658,8 +666,8 @@ final class ReleasePipelineGraph {
                 } else {
                     HTMLElement fl = add(node, "div", "");
                     fl.className = "rel-pipe-cand-line is-muted";
-                    add(fl, "span", "현재 배포").className = "rel-pipe-cand-k";
-                    add(fl, "span", "미배포");
+                    add(fl, "span", Labels.t("releases.graph.currentDeploy", "현재 배포")).className = "rel-pipe-cand-k";
+                    add(fl, "span", Labels.t("releases.graph.undeployed", "미배포"));
                 }
 
                 List<String> blockingUps = new ArrayList<>();
@@ -676,7 +684,9 @@ final class ReleasePipelineGraph {
                         JSONObject stStrats = obj(ar, "stage_strategies");
                         String stStrat = stStrats != null && !str(stStrats, pid).isEmpty() ? str(stStrats, pid) : str(obj(ar, "deployment"), "strategy");
                         if (!stStrat.isEmpty()) {
-                            String sLbl = "canary".equals(stStrat) ? "카나리" : ("blue_green".equals(stStrat) ? "블루-그린" : "롤링");
+                            String sLbl = "canary".equals(stStrat)
+                                    ? Labels.t("releases.strategy.canary", "카나리")
+                                    : ("blue_green".equals(stStrat) ? Labels.t("releases.strategy.blueGreen", "블루-그린") : Labels.t("releases.strategy.rolling", "롤링"));
                             add(candHead, "span", sLbl).className = "badge neutral";
                         }
                     }
@@ -685,11 +695,11 @@ final class ReleasePipelineGraph {
                     boolean candApprovalReq = bool(activeRow, "deploy_approval_requested");
                     boolean candApprovalApproved = bool(activeRow, "deploy_approval_approved");
                     if (!blockingUps.isEmpty()) {
-                        add(candHead, "span", "선행 대기: " + String.join(", ", blockingUps)).className = "badge warn";
+                        add(candHead, "span", Labels.t("releases.stage.waitingUpstreamPrefix", "선행 대기: {0}", String.join(", ", blockingUps))).className = "badge warn";
                     } else if (host.stageHasFailedGate(ar, pid)) {
-                        add(candHead, "span", "검증 실패").className = "badge error";
+                        add(candHead, "span", Labels.t("releases.stage.verifyFailed", "검증 실패")).className = "badge error";
                     } else if (bool(arReady, "ready")) {
-                        add(candHead, "span", "배포 준비 완료").className = "badge done";
+                        add(candHead, "span", Labels.t("releases.s037", "배포 준비 완료")).className = "badge done";
                     } else if (isProdCand && candApprovalApproved) {
                         add(candHead, "span", Labels.t("releases.gate.approvalApproved", "승인 완료 · 관문 대기")).className = "badge warn";
                     } else if (isProdCand && candApprovalReq) {
@@ -729,7 +739,7 @@ final class ReleasePipelineGraph {
                         gateBox.addEventListener("click", evt -> evt.stopPropagation());
                         gateBox.addEventListener("toggle", evt -> DomGlobal.requestAnimationFrame(ts ->
                                 drawPipelineEdges(canvas, edges, host.selectedGraphStage.isEmpty() ? "" : ("st:" + host.selectedGraphStage))));
-                        HTMLElement gSum = add(gateBox, "summary", "검증 항목 " + stageGates.size() + "개 (" + gatePassed + "/" + stageGates.size() + ")");
+                        HTMLElement gSum = add(gateBox, "summary", Labels.t("releases.stage.gatesSummary", "검증 항목 {0}개 ({1}/{0})", stageGates.size(), gatePassed));
                         gSum.className = "rel-pipe-node-gates-sum";
                         HTMLElement gList = add(gateBox, "ul", "");
                         gList.className = "rel-pipe-node-gate-list";
@@ -748,11 +758,11 @@ final class ReleasePipelineGraph {
                                     : (("passed".equals(gst) || "waived".equals(gst)) ? "done"
                                     : ("failed".equals(gst) ? "error"
                                     : ("running".equals(gst) ? "active" : "warn")));
-                            String gLbl = stageLockedNode ? "선행 대기"
-                                    : ("passed".equals(gst) ? "통과"
-                                    : ("waived".equals(gst) ? "면제"
-                                    : ("failed".equals(gst) ? "실패"
-                                    : ("running".equals(gst) ? "진행중" : "대기"))));
+                            String gLbl = stageLockedNode ? Labels.t("releases.stage.waitingUpstreamShort", "선행 대기")
+                                    : ("passed".equals(gst) ? Labels.t("releases.gate.passedShort", "통과")
+                                    : ("waived".equals(gst) ? Labels.t("releases.gate.waivedShort", "면제")
+                                    : ("failed".equals(gst) ? Labels.t("releases.s028", "실패")
+                                    : ("running".equals(gst) ? Labels.t("releases.s025", "진행 중") : Labels.t("releases.s029", "대기")))));
                             add(li, "span", "").className = "rel-pipe-gate-dot tone-" + gTone;
                             String gTitle = str(gm, "title").trim();
                             if (gTitle.isEmpty()) gTitle = str(gm, "milestone_id").trim();
@@ -998,7 +1008,7 @@ final class ReleasePipelineGraph {
                 HTMLElement detailHead = add(detailBox, "div", "");
                 detailHead.className = "rel-pipe-detail-head";
                 String selTitle = "__unassigned__".equals(host.selectedGraphStage)
-                        ? "미지정 배포 스테이지"
+                        ? Labels.t("releases.graph.unassignedStage", "미지정 배포 스테이지")
                         : (selProj != null && !str(selProj, "name").isEmpty() ? str(selProj, "name") : host.selectedGraphStage);
                 HTMLElement dhLeft = add(detailHead, "div", "");
                 dhLeft.className = "rel-pipe-detail-title";
@@ -1009,7 +1019,7 @@ final class ReleasePipelineGraph {
                     if (!repo.isEmpty()) add(dhLeft, "span", repo + (br.isEmpty() ? "" : " / " + br)).className = "badge neutral";
                 }
                 if (selRows.isEmpty()) {
-                    HTMLElement emptyNote = add(detailBox, "p", "이 스테이지에 등록된 릴리즈가 아직 없습니다. 상단의 새 릴리즈 계획 패널에서 릴리즈를 등록해 보세요.");
+                    HTMLElement emptyNote = add(detailBox, "p", Labels.t("releases.stage.noReleasesHint", "이 스테이지에 등록된 릴리즈가 아직 없습니다. 상단의 새 릴리즈 계획 패널에서 릴리즈를 등록해 보세요."));
                     emptyNote.className = "rel-pipe-detail-empty";
                     return;
                 }
@@ -1023,7 +1033,7 @@ final class ReleasePipelineGraph {
                         }
                     }
                     if (finUnassigned.size() > 1) {
-                        action(detailHead, "종료된 미지정 릴리즈 " + finUnassigned.size() + "건 모두 아카이브",
+                        action(detailHead, Labels.t("releases.archive.allUnassignedFinalized", "종료된 미지정 릴리즈 {0}건 모두 아카이브", finUnassigned.size()),
                                 () -> host.archiveReleasesBatch(finUnassigned), false);
                     }
                 }
@@ -1062,19 +1072,19 @@ final class ReleasePipelineGraph {
                             pillLabel = host.releaseStateLabel(st);
                             pillTone = "error";
                         } else if (pillStageDone || "released".equals(st)) {
-                            pillLabel = "배포 완료";
+                            pillLabel = Labels.t("releases.s053", "배포 완료");
                             pillTone = "done";
                         } else if (!pillBlockedUps.isEmpty()) {
-                            pillLabel = "선행 대기";
+                            pillLabel = Labels.t("releases.stage.waitingUpstreamShort", "선행 대기");
                             pillTone = "warn";
                         } else if (host.stageHasFailedGate(r, pillStage)) {
-                            pillLabel = "검증 실패";
+                            pillLabel = Labels.t("releases.stage.verifyFailed", "검증 실패");
                             pillTone = "error";
                         } else if (pillReady) {
-                            pillLabel = "배포 준비";
+                            pillLabel = Labels.t("releases.s039", "배포 준비");
                             pillTone = "active";
                         } else {
-                            pillLabel = "검증 중";
+                            pillLabel = Labels.t("releases.stage.verifyingShort", "검증 중");
                             pillTone = "warn";
                         }
                         add(pill, "span", pillLabel).className = "badge " + pillTone;

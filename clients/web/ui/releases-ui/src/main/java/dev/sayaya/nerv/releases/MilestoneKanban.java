@@ -145,8 +145,8 @@ final class MilestoneKanban {
             panel("milestones", () -> {
                 HTMLElement bar = add(root(), "div", "");
                 bar.className = "flow-panel rel-archive-bar";
-                add(bar, "span", "진행 중인 검증 항목이 없습니다. (종료된 릴리즈 관문 " + finalHidden + "건 아카이브됨)");
-                action(bar, "종료된 관문 보기", () -> {
+                add(bar, "span", Labels.t("releases.ms.noneActiveArchived", "진행 중인 검증 항목이 없습니다. (종료된 릴리즈 관문 {0}건 아카이브됨)", finalHidden));
+                action(bar, Labels.t("releases.ms.showFinalized", "종료된 관문 보기"), () -> {
                     host.showFinalizedMilestones = true;
                     if (!host.lastSource.isEmpty()) host.render(host.lastSource, host.lastDetail);
                 }, false);
@@ -169,7 +169,9 @@ final class MilestoneKanban {
             if (finalHidden > 0 || host.showFinalizedMilestones) {
                 Element panelHead = lanes.parentElement == null ? null : lanes.parentElement.querySelector(".panel-head");
                 if (panelHead != null) {
-                    action(panelHead, host.showFinalizedMilestones ? "종료된 관문 숨기기" : ("종료된 관문 " + finalHidden + "건 보기"), () -> {
+                    action(panelHead, host.showFinalizedMilestones
+                            ? Labels.t("releases.ms.hideFinalized", "종료된 관문 숨기기")
+                            : Labels.t("releases.ms.showFinalizedCount", "종료된 관문 {0}건 보기", finalHidden), () -> {
                         host.showFinalizedMilestones = !host.showFinalizedMilestones;
                         if (!host.lastSource.isEmpty()) host.render(host.lastSource, host.lastDetail);
                     }, false);
@@ -285,7 +287,7 @@ final class MilestoneKanban {
                     HTMLElement stChip = add(stRow, "button", stageId);
                     stChip.setAttribute("type", "button");
                     stChip.className = "ms-stage-chip is-link";
-                    stChip.setAttribute("title", "배포 스테이지 편집 화면으로 이동");
+                    stChip.setAttribute("title", Labels.t("releases.ms.openStageEdit", "배포 스테이지 편집 화면으로 이동"));
                     stChip.addEventListener("click", evt -> Host.go("/releases/stages/" + URL.encodePathSegment(stageId)));
                 }
                 if ("agent_auto".equals(msMode)) {
@@ -311,9 +313,11 @@ final class MilestoneKanban {
                     String dueTone = MilestoneDetailModal.dueDateUrgencyTone(dueDate, "passed".equals(status) || "waived".equals(status));
                     HTMLElement dc = add(stRow, "span", dueDate);
                     dc.className = "ms-due-chip " + dueTone;
-                    dc.setAttribute("title", "마감일: " + dueDate);
+                    dc.setAttribute("title", Labels.t("releases.ms.dueDateTitle", "마감일: {0}", dueDate));
                 }
-                HTMLElement openModalBtn = add(stRow, "button", modalEditable ? "상세 / 편집" : "상세 보기");
+                HTMLElement openModalBtn = add(stRow, "button", modalEditable
+                ? Labels.t("releases.ms.detailEdit", "상세 / 편집")
+                : Labels.t("releases.ms.detailView", "상세 보기"));
                 openModalBtn.setAttribute("type", "button");
                 openModalBtn.className = "ms-detail-open-btn ms-stage-row-action";
                 openModalBtn.addEventListener("mousedown", evt -> evt.stopPropagation());
@@ -326,7 +330,7 @@ final class MilestoneKanban {
                 HTMLElement lockBanner = add(card, "div", "");
                 lockBanner.className = "ms-lock-banner";
                 Icons.inline(lockBanner, Icons.LOCK);
-                add(lockBanner, "span", "선행 스테이지(" + String.join(", ", blockingUps) + ") 배포 완료 후 검증이 열립니다");
+                add(lockBanner, "span", Labels.t("releases.ms.upstreamLocked", "선행 스테이지({0}) 배포 완료 후 검증이 열립니다", String.join(", ", blockingUps)));
             }
             String ownerSeat = str(m, "owner_seat").trim();
             if (isManualEditable) {
@@ -379,7 +383,7 @@ final class MilestoneKanban {
                     HTMLElement cBtn = add(metaCounts, "button", "💬 " + comments.size());
                     cBtn.setAttribute("type", "button");
                     cBtn.className = "ms-meta-pill ms-meta-btn";
-                    cBtn.setAttribute("title", lastPreview.isEmpty() ? ("코멘트 " + comments.size() + "건 보기") : lastPreview);
+                    cBtn.setAttribute("title", lastPreview.isEmpty() ? Labels.t("releases.ms.viewComments", "코멘트 {0}건 보기", comments.size()) : lastPreview);
                     cBtn.addEventListener("mousedown", evt -> evt.stopPropagation());
                     cBtn.addEventListener("click", evt -> {
                         evt.stopPropagation();
@@ -394,7 +398,7 @@ final class MilestoneKanban {
                         String u = str(att, "url").trim();
                         String title = str(att, "title").trim();
                         if (title.isEmpty()) title = host.formatExternalLinkLabel(u);
-                        if (title.isEmpty()) title = "첨부파일 " + (ai + 1);
+                        if (title.isEmpty()) title = Labels.t("releases.ms.attachmentDefault", "첨부파일 {0}", ai + 1);
                         boolean isLocalApi = u.startsWith("/api/releases/") && u.contains("/attachments/");
                         if (host.isSafeHttpUrl(u) || isLocalApi) {
                             String href = isLocalApi ? (MilestoneDetailModal.basePathPrefix() + u) : u;
@@ -403,14 +407,14 @@ final class MilestoneKanban {
                             aLink.setAttribute("href", href);
                             aLink.setAttribute("target", "_blank");
                             aLink.setAttribute("rel", "noopener noreferrer");
-                            aLink.setAttribute("title", title + " 열기");
+                            aLink.setAttribute("title", Labels.t("releases.ms.openItem", "{0} 열기", title));
                             aLink.addEventListener("mousedown", evt -> evt.stopPropagation());
                             aLink.addEventListener("click", evt -> evt.stopPropagation());
                         } else {
                             HTMLElement aBtn = add(metaCounts, "button", "📎 " + title);
                             aBtn.setAttribute("type", "button");
                             aBtn.className = "ms-meta-pill ms-meta-btn";
-                            aBtn.setAttribute("title", title + " 상세 보기");
+                            aBtn.setAttribute("title", Labels.t("releases.ms.viewItemDetail", "{0} 상세 보기", title));
                             aBtn.addEventListener("mousedown", evt -> evt.stopPropagation());
                             aBtn.addEventListener("click", evt -> {
                                 evt.stopPropagation();
@@ -423,7 +427,7 @@ final class MilestoneKanban {
                         HTMLElement moreBtn = add(metaCounts, "button", "📎 +" + extra);
                         moreBtn.setAttribute("type", "button");
                         moreBtn.className = "ms-meta-pill ms-meta-btn";
-                        moreBtn.setAttribute("title", "첨부파일 " + attachments.size() + "건 전체 보기");
+                        moreBtn.setAttribute("title", Labels.t("releases.ms.viewAllAttachments", "첨부파일 {0}건 전체 보기", attachments.size()));
                         moreBtn.addEventListener("mousedown", evt -> evt.stopPropagation());
                         moreBtn.addEventListener("click", evt -> {
                             evt.stopPropagation();
@@ -569,7 +573,8 @@ final class MilestoneKanban {
                     add(wSum, "span", Labels.t("releases.s075", "면제 승인 요청"));
                     HTMLElement wGrid = add(wBox, "div", "");
                     wGrid.className = "ms-drawer-body";
-                    HTMLElement wReason = ReleasePlanForm.relTextField(wGrid, "", Labels.t("releases.s076", "면제 사유"), "긴급 보안 핫픽스 우선 배포", Icons.FILE_LINES);
+                    HTMLElement wReason = ReleasePlanForm.relTextField(wGrid, "", Labels.t("releases.s076", "면제 사유"),
+                Labels.t("releases.ms.waiveReasonPlaceholder", "긴급 보안 핫픽스 우선 배포"), Icons.FILE_LINES);
                     HTMLElement wAct = add(wGrid, "div", "");
                     wAct.className = "ms-drawer-actions";
                     actionWithIcon(wAct, Labels.t("releases.s077", "면제 결정 상정"), () -> {

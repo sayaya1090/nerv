@@ -266,7 +266,7 @@ final class HubViewerPanel {
             sumInput.setAttribute("rows", "3");
             sumInput.setAttribute("label", Labels.t("hub.s039", "비식별 공개 요약문 (시크릿/사내 호스트/5줄 초과 코드 금지)"));
             sumInput.setAttribute("aria-label", Labels.t("hub.s039", "비식별 공개 요약문 (시크릿/사내 호스트/5줄 초과 코드 금지)"));
-            sumInput.setAttribute("placeholder", docTitle + " — 공개 요약본");
+            sumInput.setAttribute("placeholder", Labels.t("hub.publicSummaryPlaceholder", "{0} — 공개 요약본", docTitle));
             dGrid.appendChild(sumInput);
 
             HTMLElement dAct = add(dBox, "div", "");

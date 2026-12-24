@@ -61,7 +61,7 @@ final class SettingsNodeConfigPanel {
             wsId.setAttribute("readonly", "");
         }
         HTMLElement wsName = workspaceField(wsForm, "workspace-name", "input", Labels.t("auth.workspaceName", "이름"));
-        wsName.setAttribute("placeholder", "예: 결제 서비스 팀");
+        wsName.setAttribute("placeholder", Labels.t("settings.wsNamePlaceholder", "예: 결제 서비스 팀"));
         wsName.setAttribute("required", "");
         wsName.setAttribute("data-cluster-shared", "true");
         if (wsName.parentElement != null) {
@@ -198,7 +198,8 @@ final class SettingsNodeConfigPanel {
 
         HTMLElement addRepoGrid = add(resourcesWrap, "div", "");
         addRepoGrid.className = "form-grid settings-add-grid";
-        HTMLElement rId = inputField(addRepoGrid, "add-repo-id", Labels.t("settings.repoId", "저장소 ID"), "", "예: nerv 또는 orders-service", Icons.CODE_BRANCH);
+        HTMLElement rId = inputField(addRepoGrid, "add-repo-id", Labels.t("settings.repoId", "저장소 ID"), "",
+                Labels.t("settings.repoIdPlaceholder", "예: nerv 또는 orders-service"), Icons.CODE_BRANCH);
         HTMLElement rPath = inputField(addRepoGrid, "add-repo-path", Labels.t("settings.repoPath", "로컬 디렉터리 경로"), "", "/Users/you/IdeaProjects/project", Icons.FOLDER_OPEN);
 
         Runnable[] redrawRepos = new Runnable[1];
@@ -355,7 +356,8 @@ final class SettingsNodeConfigPanel {
         addIntGrid.appendChild(iProv);
         HTMLElement iZone = zoneSelectField(addIntGrid, "add-int-zone", Labels.t("settings.s036", "구역"), "secure");
         HTMLElement iUrl = inputField(addIntGrid, "add-int-url", Labels.t("settings.s043", "API 주소 (api_base_url)"), "", "https://wiki.corp.internal", Icons.GLOBE);
-        HTMLElement iTarget = inputField(addIntGrid, "add-int-target", Labels.t("settings.s044", "저장소 / 스페이스 / 앱"), "", "acme/orders-service 또는 OPS", Icons.FOLDER_OPEN);
+        HTMLElement iTarget = inputField(addIntGrid, "add-int-target", Labels.t("settings.s044", "저장소 / 스페이스 / 앱"), "",
+                Labels.t("settings.intTargetPlaceholder", "acme/orders-service 또는 OPS"), Icons.FOLDER_OPEN);
         HTMLElement iAuth = inputField(addIntGrid, "add-int-auth", Labels.t("settings.s045", "인증 환경변수 (auth_env)"), "", "GITHUB_TOKEN", Icons.KEY);
         HTMLElement iWebhookEnv = inputField(addIntGrid, "add-int-webhook-env", Labels.t("settings.intWebhookEnv", "웹훅 시크릿 환경변수 (선택)"), "", "GITHUB_WEBHOOK_SECRET", Icons.LOCK);
 
@@ -581,8 +583,10 @@ final class SettingsNodeConfigPanel {
         }
         addEpGrid.appendChild(eAuthMode);
         HTMLElement eUrl = inputField(addEpGrid, "add-ep-url", Labels.t("settings.s055", "기본 URL (base_url)"), "", "http://127.0.0.1:11434/v1", Icons.GLOBE);
-        HTMLElement eAuthEnv = inputField(addEpGrid, "add-ep-auth-env", Labels.t("settings.s045", "인증 환경변수 (auth_env)"), "", "OPENAI_API_KEY (선택)", Icons.KEY);
-        HTMLElement eModel = inputField(addEpGrid, "add-ep-model", Labels.t("settings.s056", "기본 모델 (fallback_model)"), "", "예: gpt-5", Icons.LIGHTBULB);
+        HTMLElement eAuthEnv = inputField(addEpGrid, "add-ep-auth-env", Labels.t("settings.s045", "인증 환경변수 (auth_env)"), "",
+                Labels.t("settings.epAuthPlaceholder", "OPENAI_API_KEY (선택)"), Icons.KEY);
+        HTMLElement eModel = inputField(addEpGrid, "add-ep-model", Labels.t("settings.s056", "기본 모델 (fallback_model)"), "",
+                Labels.t("settings.epModelPlaceholder", "예: gpt-5"), Icons.LIGHTBULB);
         HTMLElement eHarnesses = inputField(addEpGrid, "add-ep-harnesses", Labels.t("settings.epHarnesses", "허용 하네스 (쉼표 구분)"), "", "agy, claude, codex, magi, opencode", Icons.GEARS);
         HTMLElement eApproved = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
         eApproved.id = "add-ep-approved-secure";
@@ -702,7 +706,8 @@ final class SettingsNodeConfigPanel {
 
         HTMLElement addDelGrid = add(panel, "div", "");
         addDelGrid.className = "form-grid settings-add-grid";
-        HTMLElement dName = inputField(addDelGrid, "add-del-name", Labels.t("settings.delName", "에이전트 런타임 이름"), "", "예: a2a-worker 또는 agy", Icons.SERVER);
+        HTMLElement dName = inputField(addDelGrid, "add-del-name", Labels.t("settings.delName", "에이전트 런타임 이름"), "",
+                Labels.t("settings.delNamePlaceholder", "예: a2a-worker 또는 agy"), Icons.SERVER);
         HTMLElement dProto = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
         dProto.id = "add-del-protocol";
         dProto.setAttribute("label", Labels.t("settings.delProtocol", "통신 프로토콜"));
@@ -710,8 +715,10 @@ final class SettingsNodeConfigPanel {
         appendOption(dProto, "cli", Labels.t("settings.protoCli", "CLI (로컬 하네스)"), false);
         addDelGrid.appendChild(dProto);
         HTMLElement dUrl = inputField(addDelGrid, "add-del-a2a-url", Labels.t("settings.delA2AUrl", "A2A 엔드포인트 URL (a2a_url)"), "", "http://127.0.0.1:9500", Icons.GLOBE);
-        HTMLElement dAuth = inputField(addDelGrid, "add-del-auth-env", Labels.t("settings.s045", "인증 환경변수 (auth_env)"), "", "NERV_A2A_TOKEN (선택)", Icons.KEY);
-        HTMLElement dModel = inputField(addDelGrid, "add-del-model", Labels.t("settings.delModel", "기본 모델 (선택)"), "", "예: claude-sonnet-4", Icons.LIGHTBULB);
+        HTMLElement dAuth = inputField(addDelGrid, "add-del-auth-env", Labels.t("settings.s045", "인증 환경변수 (auth_env)"), "",
+                Labels.t("settings.delAuthPlaceholder", "NERV_A2A_TOKEN (선택)"), Icons.KEY);
+        HTMLElement dModel = inputField(addDelGrid, "add-del-model", Labels.t("settings.delModel", "기본 모델 (선택)"), "",
+                Labels.t("settings.delModelPlaceholder", "예: claude-sonnet-4"), Icons.LIGHTBULB);
 
         Runnable[] redrawDels = new Runnable[1];
         redrawDels[0] = () -> {

@@ -56,8 +56,8 @@ final class ReleasePRAndCIPanel {
 
         String summaryBadge = allMerged
                 ? "✓ " + Labels.t("releases.prAllMerged", "PR 모두 Merged") + " (" + mergedCount + "/" + prs.size() + ")"
-                : Labels.t("releases.prOpenCount", "Open PR") + " " + openCount + "건"
-                    + (conflictCount > 0 ? " · " + Labels.t("releases.prConflictCount", "충돌") + " " + conflictCount + "건" : "");
+                : Labels.t("releases.prOpenCountNum", "Open PR {0}건", openCount)
+                    + (conflictCount > 0 ? " · " + Labels.t("releases.prConflictCountNum", "충돌 {0}건", conflictCount) : "");
         HTMLElement title = add(head, "strong", Labels.t("releases.prGateTitle", "포함 케이스 PR Merge 게이트") + " — " + summaryBadge);
         title.style.setProperty("font-size", "0.84rem");
 

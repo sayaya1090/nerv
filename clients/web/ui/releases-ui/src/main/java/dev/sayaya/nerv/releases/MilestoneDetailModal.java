@@ -303,7 +303,14 @@ final class MilestoneDetailModal {
             lblWrap.innerHTML = "";
             HTMLElement chipSet = add(lblWrap, "md-chip-set", "");
             chipSet.className = "ms-modal-label-chips";
-            Set<String> allChoices = new LinkedHashSet<>(java.util.Arrays.asList("보안", "QA", "DB", "성능", "인프라", "긴급"));
+            Set<String> allChoices = new LinkedHashSet<>(java.util.Arrays.asList(
+                Labels.t("releases.label.security", "보안"),
+                "QA",
+                "DB",
+                Labels.t("releases.label.perf", "성능"),
+                Labels.t("releases.label.infra", "인프라"),
+                Labels.t("releases.label.urgent", "긴급")
+        ));
             allChoices.addAll(activeLabels);
             for (String choice : allChoices) {
                 boolean on = activeLabels.contains(choice);
@@ -359,7 +366,7 @@ final class MilestoneDetailModal {
         // 4. Attachments section (external links)
         HTMLElement attSec = add(body, "section", "");
         attSec.className = "ms-modal-section";
-        add(attSec, "h4", "첨부 링크");
+        add(attSec, "h4", Labels.t("releases.ms.attachments", "첨부 링크"));
         List<JSONObject> atts = new ArrayList<>();
         for (JSONObject a : host.objects(m, "attachments")) {
             JSONObject copy = new JSONObject();
@@ -381,7 +388,7 @@ final class MilestoneDetailModal {
         rebuildAtts[0] = () -> {
             attList.innerHTML = "";
             if (atts.isEmpty()) {
-                add(attList, "span", "등록된 첨부 링크가 없습니다.").className = "ms-empty-muted";
+                add(attList, "span", Labels.t("releases.ms.noAttachments", "등록된 첨부 링크가 없습니다.")).className = "ms-empty-muted";
             }
             for (int i = 0; i < atts.size(); i++) {
                 final int pos = i;
@@ -560,7 +567,7 @@ final class MilestoneDetailModal {
             for (JSONObject it : items) if (bool(it, "checked")) doneCount++;
             HTMLElement head = add(box, "div", "");
             head.className = "ms-chk-head";
-            add(head, "span", "체크리스트").className = "ms-chk-title";
+            add(head, "span", Labels.t("releases.ms.checklist", "체크리스트")).className = "ms-chk-title";
             if (!items.isEmpty()) {
                 add(head, "span", doneCount + "/" + items.size()).className = "ms-chk-ratio" + (doneCount == items.size() ? " is-done" : "");
             }

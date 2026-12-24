@@ -786,11 +786,11 @@
       } else if (cmd.type === "scroll") {
         const el = await waitForGuideTarget(cmd.selector, cmd.target_id);
         if (el) el.scrollIntoView({behavior: "auto", block: "center"});
-        else showToast("안내 대상 항목이 현재 화면에 없습니다. 상태가 변경되었을 수 있습니다.");
+        else showToast(t("guide.targetMissing", "안내 대상 항목이 현재 화면에 없습니다. 상태가 변경되었을 수 있습니다."));
       } else if (cmd.type === "highlight") {
         const el = await waitForGuideTarget(cmd.selector, cmd.target_id);
         if (el) showGuideOverlay(el, {style: "pulse"});
-        else showToast("강조할 항목이 현재 화면에 없습니다. 상태가 변경되었을 수 있습니다.");
+        else showToast(t("guide.highlightMissing", "강조할 항목이 현재 화면에 없습니다. 상태가 변경되었을 수 있습니다."));
       } else if (cmd.type === "attention") {
         hasFollowupFeedback = true;
         const style = cmd.style || "coachmark";
@@ -809,7 +809,7 @@
           }
         } else {
           const fallbackMsg = cmd.message || cmd.description;
-          showToast(fallbackMsg ? `${fallbackMsg} (현재 화면에서 대상 항목을 찾을 수 없습니다)` : "안내 대상 항목이 현재 화면에 없습니다. 상태가 변경되었을 수 있습니다.");
+          showToast(fallbackMsg ? t("guide.targetMissingWithMsg", "{msg} (현재 화면에서 대상 항목을 찾을 수 없습니다)", {msg: fallbackMsg}) : t("guide.targetMissing", "안내 대상 항목이 현재 화면에 없습니다. 상태가 변경되었을 수 있습니다."));
         }
       } else if (cmd.type === "notify" && cmd.message) {
         hasFollowupFeedback = true;
@@ -817,10 +817,10 @@
       }
     }
     if (totalFilled > 0 && !hasFollowupFeedback) {
-      const suffix = totalMissed > 0 ? ` (${totalMissed}개 항목은 현재 화면에서 찾지 못함)` : "";
-      showToast(`입력 항목 ${totalFilled}개를 채웠습니다. 내용을 확인한 뒤 직접 저장해 주세요.${suffix}`);
+      const suffix = totalMissed > 0 ? t("guide.fillMissedSuffix", " ({n}개 항목은 현재 화면에서 찾지 못함)", {n: totalMissed}) : "";
+      showToast(t("guide.fillSuccess", "입력 항목 {n}개를 채웠습니다. 내용을 확인한 뒤 직접 저장해 주세요.{suffix}", {n: totalFilled, suffix}));
     } else if (totalFilled === 0 && totalMissed > 0 && !hasFollowupFeedback) {
-      showToast("입력할 항목을 현재 화면에서 찾지 못했습니다. 화면 상태를 확인해 주세요.");
+      showToast(t("guide.fillNoneFound", "입력할 항목을 현재 화면에서 찾지 못했습니다. 화면 상태를 확인해 주세요."));
     }
     } finally {
       if (mySeq === dockGuideSeq) {

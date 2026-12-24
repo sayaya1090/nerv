@@ -271,8 +271,8 @@
           }
           canvas.classList.add("zoomable");
           canvas.title = canvas.classList.contains("scrollable")
-            ? "가로 스크롤 또는 클릭하여 크게 보기 (확대/축소 가능)"
-            : "클릭하여 크게 보기 (확대/축소 가능)";
+            ? t("shell.diagram.zoomHintScroll", "가로 스크롤 또는 클릭하여 크게 보기 (확대/축소 가능)")
+            : t("shell.diagram.zoomHint", "클릭하여 크게 보기 (확대/축소 가능)");
           expandBtn.hidden = false;
           if (scrollDock) scrollDockToBottom(false);
         })
@@ -1004,24 +1004,24 @@
 
     const parts = [];
     if (lastIn > 0) {
-      parts.push(`컨텍스트 ${fmtCompactTok(lastIn)}`);
-      if (out > 0) parts.push(`출력 ${fmtCompactTok(out)}`);
-      if (cachePct > 0) parts.push(`캐시 ${cachePct}%`);
+      parts.push(t("dock.usage.context", "컨텍스트 {n}", {n: fmtCompactTok(lastIn)}));
+      if (out > 0) parts.push(t("dock.usage.output", "출력 {n}", {n: fmtCompactTok(out)}));
+      if (cachePct > 0) parts.push(t("dock.usage.cache", "캐시 {pct}%", {pct: cachePct}));
     } else {
-      if (inp > 0) parts.push(`누적 입력 ${fmtCompactTok(inp)}`);
-      if (out > 0) parts.push(`출력 ${fmtCompactTok(out)}`);
-      if (cachePct > 0) parts.push(`캐시 ${cachePct}%`);
+      if (inp > 0) parts.push(t("dock.usage.totalInput", "누적 입력 {n}", {n: fmtCompactTok(inp)}));
+      if (out > 0) parts.push(t("dock.usage.output", "출력 {n}", {n: fmtCompactTok(out)}));
+      if (cachePct > 0) parts.push(t("dock.usage.cache", "캐시 {pct}%", {pct: cachePct}));
     }
 
     const tip = [];
-    if (lastIn > 0) tip.push(`현재 컨텍스트(마지막 스텝): ${lastIn.toLocaleString()} tok`);
-    if (out > 0) tip.push(`응답 출력: ${out.toLocaleString()} tok`);
+    if (lastIn > 0) tip.push(t("dock.usage.tipContext", "현재 컨텍스트(마지막 스텝): {n} tok", {n: lastIn.toLocaleString()}));
+    if (out > 0) tip.push(t("dock.usage.tipOutput", "응답 출력: {n} tok", {n: out.toLocaleString()}));
     if (inp > 0 && (lastIn === 0 || inp > lastIn)) {
-      tip.push(`이번 턴 누적 입력(스텝 합계): ${inp.toLocaleString()} tok`);
+      tip.push(t("dock.usage.tipTotalInput", "이번 턴 누적 입력(스텝 합계): {n} tok", {n: inp.toLocaleString()}));
     }
     if (read > 0) {
-      tip.push(`캐시 재사용: ${read.toLocaleString()} tok (${cachePct}%)`);
-      tip.push(`비캐시 신규 입력(누적): ${uncached.toLocaleString()} tok`);
+      tip.push(t("dock.usage.tipCacheRead", "캐시 재사용: {n} tok ({pct}%)", {n: read.toLocaleString(), pct: cachePct}));
+      tip.push(t("dock.usage.tipUncached", "비캐시 신규 입력(누적): {n} tok", {n: uncached.toLocaleString()}));
     }
     return {label: parts.join(" / "), tooltip: tip.join("\n")};
   }

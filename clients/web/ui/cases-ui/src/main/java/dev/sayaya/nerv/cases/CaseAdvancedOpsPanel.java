@@ -339,7 +339,7 @@ final class CaseAdvancedOpsPanel {
             t0.put("max_minutes", new JSONString("15"));
             t0.put("max_retries", new JSONString("1"));
             t0.put("verify_runner", new JSONString("go-test"));
-            t0.put("non_goals", new JSONString("비호환 스키마 변경 금지"));
+            t0.put("non_goals", new JSONString(Labels.t("cases.pactDefaultNonGoal", "비호환 스키마 변경 금지")));
             t0.put("allow_protected_paths", JSONBoolean.getInstance(bool(row, "protected_paths_allowed")));
             draftTasks.add(t0);
         }
@@ -448,7 +448,8 @@ final class CaseAdvancedOpsPanel {
                 setFieldValue(tRunnerInput, str(td, "verify_runner"));
                 tRunnerInput.addEventListener("input", evt -> { td.put("verify_runner", new JSONString(fieldValue(tRunnerInput).trim())); syncVisualToJson.run(); });
 
-                HTMLElement tNonGoalsInput = host.textField(tGrid, Labels.t("cases.pactTaskNonGoals", "금지 사항 (쉼표 구분)"), "비호환 스키마 변경 금지", Icons.BAN);
+                HTMLElement tNonGoalsInput = host.textField(tGrid, Labels.t("cases.pactTaskNonGoals", "금지 사항 (쉼표 구분)"),
+                Labels.t("cases.pactDefaultNonGoal", "비호환 스키마 변경 금지"), Icons.BAN);
                 tNonGoalsInput.classList.add("form-span-full");
                 tNonGoalsInput.classList.add("pact-task-non-goals");
                 setFieldValue(tNonGoalsInput, str(td, "non_goals"));
@@ -682,7 +683,7 @@ final class CaseAdvancedOpsPanel {
               .append("      \"publish_artifacts\": [],\n")
               .append("      \"handoff\": {\n")
               .append("        \"answer_as\": \"diff_and_test_report\",\n")
-              .append("        \"so_that\": \"이종 교차 검증 및 통합 병합\"\n")
+              .append("        \"so_that\": \"").append(Labels.t("cases.pactDefaultSoThat", "이종 교차 검증 및 통합 병합")).append("\"\n")
               .append("      },\n")
               .append("      \"budget\": {\"max_minutes\": ").append(mins).append(", \"max_tokens\": 24000, \"max_retries\": ").append(retries).append("},\n");
             if (!runner.isEmpty()) {
@@ -756,12 +757,12 @@ final class CaseAdvancedOpsPanel {
                 + "      \"depends_on\": [],\n"
                 + "      \"hub_inputs\": [],\n"
                 + "      \"local_inputs\": [],\n"
-                + "      \"non_goals\": [\"비호환 스키마 변경 금지\"],\n"
+                + "      \"non_goals\": [\"" + Labels.t("cases.pactDefaultNonGoal", "비호환 스키마 변경 금지") + "\"],\n"
                 + "      \"local_outputs\": [],\n"
                 + "      \"publish_artifacts\": [],\n"
                 + "      \"handoff\": {\n"
                 + "        \"answer_as\": \"diff_and_test_report\",\n"
-                + "        \"so_that\": \"이종 교차 검증 및 통합 병합\"\n"
+                + "        \"so_that\": \"" + Labels.t("cases.pactDefaultSoThat", "이종 교차 검증 및 통합 병합") + "\"\n"
                 + "      },\n"
                 + "      \"budget\": {\"max_minutes\": 15, \"max_tokens\": 24000, \"max_retries\": 1},\n"
                 + "      \"verify_cmds\": [{\"runner_id\": \"go-test\", \"cwd\": \".\"}]\n"

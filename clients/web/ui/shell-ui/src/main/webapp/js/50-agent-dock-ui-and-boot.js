@@ -162,7 +162,7 @@
       const meta = document.createElement("div");
       meta.className = "dock-msg-meta";
       const metaLabel = document.createElement("span");
-      metaLabel.textContent = [msg.caseId, msg.taskId, msg.seatLabel || dockSeatId || "에이전트"].filter(Boolean).join(" / ");
+      metaLabel.textContent = [msg.caseId, msg.taskId, msg.seatLabel || dockSeatId || t("dock.agentDefault", "에이전트")].filter(Boolean).join(" / ");
       meta.append(metaLabel);
       const usageInfo = formatUsageInfo(msg.cacheUsage);
       if (usageInfo.label) {
@@ -233,11 +233,11 @@
         const sourceBtn = document.createElement("button");
         sourceBtn.type = "button";
         sourceBtn.className = "dock-mini-btn is-icon-only";
-        setDockIconBtn(sourceBtn, "code", "원문", "원문 보기");
+        setDockIconBtn(sourceBtn, "code", t("dock.raw", "원문"), t("dock.viewRaw", "원문 보기"));
         let showRaw = false;
         sourceBtn.onclick = () => {
           showRaw = !showRaw;
-          setDockIconBtn(sourceBtn, showRaw ? "doc" : "code", showRaw ? "서식" : "원문", showRaw ? "서식 보기" : "원문 보기");
+          setDockIconBtn(sourceBtn, showRaw ? "doc" : "code", showRaw ? t("dock.formatted", "서식") : t("dock.raw", "원문"), showRaw ? t("dock.viewFormatted", "서식 보기") : t("dock.viewRaw", "원문 보기"));
           if (showRaw) {
             body.classList.remove("dock-md");
             body.replaceChildren();
@@ -252,14 +252,14 @@
         const copyBtn = document.createElement("button");
         copyBtn.type = "button";
         copyBtn.className = "dock-mini-btn is-icon-only";
-        setDockIconBtn(copyBtn, "copy", "복사", "응답 복사");
+        setDockIconBtn(copyBtn, "copy", t("dock.copy", "복사"), t("dock.copyReply", "응답 복사"));
         copyBtn.onclick = async () => {
           try {
             await navigator.clipboard.writeText(parsed.answer || msg.text || "");
-            setDockIconBtn(copyBtn, "check", "복사됨", "복사됨");
-            setTimeout(() => { setDockIconBtn(copyBtn, "copy", "복사", "응답 복사"); }, 1400);
+            setDockIconBtn(copyBtn, "check", t("dock.copied", "복사됨"), t("dock.copied", "복사됨"));
+            setTimeout(() => { setDockIconBtn(copyBtn, "copy", t("dock.copy", "복사"), t("dock.copyReply", "응답 복사")); }, 1400);
           } catch {
-            showToast("클립보드에 복사하지 못했습니다.");
+            showToast(t("dock.copyFailed", "클립보드에 복사하지 못했습니다."));
           }
         };
         actions.append(sourceBtn, copyBtn);
@@ -304,7 +304,7 @@
         const prev = firstLine.length > 68 ? firstLine.slice(0, 67) + "…" : firstLine;
         parent.append(createDockFold({
           kind: "thinking",
-          title: "생각 과정",
+          title: t("dock.thinkingTitle", "생각 과정"),
           preview: prev,
           bodyText: thinkingText,
           isMarkdown: true,
@@ -416,7 +416,7 @@
           const btn = document.createElement("button");
           btn.type = "button";
           btn.className = "dock-change-link";
-          btn.textContent = "변경 보기";
+          btn.textContent = t("dock.viewChange", "변경 보기");
           btn.onclick = async () => {
             const targetPath = msg.changePath || appPath();
             if (targetPath && targetPath !== appPath()) {
@@ -447,12 +447,12 @@
           guideBtn.className = "dock-guide-replay";
           if (attentionCount > 1) {
             guideBtn.textContent = hasFill
-              ? `단계별 안내 및 입력 다시 적용 (${attentionCount}단계)`
-              : `단계별 화면 안내 다시 보기 (${attentionCount}단계)`;
+              ? t("dock.replayGuideAndFill", "단계별 안내 및 입력 다시 적용 ({n}단계)", {n: attentionCount})
+              : t("dock.replayGuide", "단계별 화면 안내 다시 보기 ({n}단계)", {n: attentionCount});
           } else {
             guideBtn.textContent = hasFill
-              ? (hasGuide ? "입력값 및 화면 안내 다시 적용" : "입력값 다시 채우기")
-              : "화면 안내 다시 보기";
+              ? (hasGuide ? t("dock.reapplyFillAndGuide", "입력값 및 화면 안내 다시 적용") : t("dock.reapplyFill", "입력값 다시 채우기"))
+              : t("dock.replayScreenGuide", "화면 안내 다시 보기");
           }
           guideBtn.onclick = () => executeDockUICommands(interactiveCmds);
           item.append(guideBtn);
@@ -523,7 +523,7 @@
       if (messages.length === 0) {
         const empty = document.createElement("p");
         empty.className = "dock-empty";
-        empty.textContent = "현재 화면이나 선택한 항목에 대해 질문하거나 수정을 요청해 보세요.";
+        empty.textContent = t("dock.emptyHint", "현재 화면이나 선택한 항목에 대해 질문하거나 수정을 요청해 보세요.");
         box.append(empty);
         return;
       }
@@ -962,13 +962,13 @@
         setDockIconBtn(
           expandBtn,
           dockExpanded ? "compress" : "expand",
-          dockExpanded ? "기본 크기" : "크게 보기",
-          dockExpanded ? "기본 크기로 복원" : "크게 보기"
+          dockExpanded ? t("dock.defaultSize", "기본 크기") : t("dock.expand", "크게 보기"),
+          dockExpanded ? t("dock.restoreDefaultSize", "기본 크기로 복원") : t("dock.expand", "크게 보기")
         );
       }
     };
-    setDockIconBtn(clearBtn, "clear", "대화 비우기", "대화 비우기");
-    setDockIconBtn(collapse, "collapse", "접기", "대화창 접기");
+    setDockIconBtn(clearBtn, "clear", t("dock.clear", "대화 비우기"), t("dock.clear", "대화 비우기"));
+    setDockIconBtn(collapse, "collapse", t("dock.collapse", "접기"), t("dock.collapseTitle", "대화창 접기"));
     syncExpandUI();
     if (posBtn) posBtn.onclick = () => {
       dockPosition = dockPosition === "right" ? "bottom" : "right";
@@ -1093,7 +1093,7 @@
           return;
         }
         if (!dockSeatId) {
-          showToast("대화할 에이전트를 먼저 선택해 주세요.");
+          showToast(t("dock.selectSeatFirst", "대화할 에이전트를 먼저 선택해 주세요."));
           return;
         }
         if (!destination.value) {
@@ -1146,7 +1146,7 @@
         const userMsg = {role: "user", requestId, text: question, contextLabel: contextChipText};
         thread.push(userMsg);
         appendDockMessage(targetSeatId, userMsg);
-        const pendingMsg = {role: "assistant", requestId, seatLabel, text: waitingForAnswer ? t("dock.waitTurn", "앞선 대화 턴의 응답을 기다리는 중…") : "응답을 정리하는 중입니다...", pending: true, _abortController: abortController};
+        const pendingMsg = {role: "assistant", requestId, seatLabel, text: waitingForAnswer ? t("dock.waitTurn", "앞선 대화 턴의 응답을 기다리는 중…") : t("dock.preparingAnswer", "응답을 정리하는 중입니다..."), pending: true, _abortController: abortController};
         thread.push(pendingMsg);
         appendDockMessage(targetSeatId, pendingMsg);
 
@@ -1177,7 +1177,7 @@
           pendingMsg.pending = false;
           pendingMsg.status = res?.status || "";
           pendingMsg.error = Boolean(res?.error);
-          pendingMsg.text = res?.error || res?.answer || res?.message || "응답을 받았습니다.";
+          pendingMsg.text = res?.error || res?.answer || res?.message || t("dock.replyReceived", "응답을 받았습니다.");
           if (res?.thinking) pendingMsg.thinking = res.thinking;
           if (Array.isArray(res?.tool_calls) && res.tool_calls.length > 0) {
             pendingMsg.toolCalls = res.tool_calls;
