@@ -114,7 +114,9 @@ async function run() {
       'archived cases must be sorted by archived_at descending: ' + JSON.stringify(archivedCaseOrder));
     await manager.locator('#archive-case-search input').fill('웹훅');
     await manager.locator('[data-archived-case="CASE-07"]').waitFor();
+    await manager.locator('[data-archived-case="CASE-05"]').waitFor({state: 'detached'});
     await manager.locator('#archive-case-search input').fill('존재하지않는검색어999');
+    await manager.locator('[data-archived-case="CASE-07"]').waitFor({state: 'detached'});
     assert.equal(await manager.locator('[data-archived-case="CASE-07"]').count(), 0, 'non-matching archive search must hide non-matching archived cases');
     await manager.locator('#archive-case-search input').fill('');
     await manager.locator('[data-archived-case="CASE-07"] .unarchive-case-btn').click();
