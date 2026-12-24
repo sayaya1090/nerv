@@ -70,20 +70,26 @@ test('CASE-NERV-532: main card grid, form grid, release pipeline columns, and hu
   }
 });
 
-test('CASE-NERV-567: .scheduler-grid stretches cards to equal height and pins footer action buttons to bottom right', () => {
+test('CASE-NERV-567 / CASE-NERV-647: .scheduler-grid stretches outlined/filled/subcard cards to equal height and pins footer action buttons to bottom right', () => {
   const settingsCss = readCss('20-settings-core.css');
+  const mobileCss = readCss('22-mobile-deck-responsive.css');
   const consoleCss = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/console.css'), 'utf8');
 
   assert.match(settingsCss, /\.scheduler-grid\s*\{[^}]*align-items:\s*stretch;/s, '.scheduler-grid must stretch cards to equal row height');
   assert.match(
     settingsCss,
-    /\.scheduler-grid > \[data-panel-key\],\s*\.scheduler-grid md-outlined-card\s*\{[^}]*display:\s*flex;[^}]*flex-direction:\s*column;[^}]*height:\s*100%;/s,
-    'scheduler cards must use full-height flex column layout'
+    /\.scheduler-grid > \[data-panel-key\],\s*\.scheduler-grid md-outlined-card,\s*\.scheduler-grid md-filled-card,\s*\.scheduler-grid \.subcard\s*\{[^}]*display:\s*flex;[^}]*flex-direction:\s*column;[^}]*height:\s*100%;/s,
+    'scheduler outlined/filled/subcard cards must use full-height flex column layout'
   );
   assert.match(
     settingsCss,
-    /\.scheduler-grid md-outlined-card > footer\s*\{[^}]*margin-top:\s*auto;[^}]*justify-content:\s*flex-end;/s,
-    'scheduler card footer must pin action buttons to bottom right'
+    /\.scheduler-grid md-outlined-card > footer,\s*\.scheduler-grid md-filled-card > footer,\s*\.scheduler-grid \.subcard > footer\s*\{[^}]*margin-top:\s*auto;[^}]*justify-content:\s*flex-end;/s,
+    'scheduler card footer must pin action buttons to bottom right for outlined, filled, and subcard elements'
   );
-  assert.ok(consoleCss.includes('.scheduler-grid md-outlined-card > footer'), 'assembled console.css must include scheduler card footer alignment');
+  assert.doesNotMatch(
+    mobileCss,
+    /\.scheduler-panel\s+\.subcard\s*>\s*footer/,
+    'duplicate .scheduler-panel .subcard > footer rule should be consolidated into 20-settings-core.css'
+  );
+  assert.ok(consoleCss.includes('.scheduler-grid .subcard > footer'), 'assembled console.css must include scheduler subcard footer alignment');
 });
