@@ -12,6 +12,8 @@ import (
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/app"
 	"github.com/sayaya1090/nerv/internal/core/archetype"
+	"github.com/sayaya1090/nerv/internal/core/caseflow"
+	"github.com/sayaya1090/nerv/internal/core/ledger"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 )
 
@@ -164,5 +166,115 @@ func TestCompanionWorkloadsAndSquadMatrixRoutines(t *testing.T) {
 		if wl.SeatID == "orders-api" {
 			t.Fatalf("open zone /api/agents leaked secure seat orders-api")
 		}
+	}
+}
+
+func TestCompanionWorkloads_ExcludesArchivedAndAbortedCasesFromActiveQueues(t *testing.T) {
+	ctx := context.Background()
+	store, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatalf("jsonl.New: %v", err)
+	}
+	svc := app.NewService(store, declass.New())
+	if err := svc.ProvisionSeat(ctx, archetype.Seat{
+		SeatID:            "orders-api",
+		ArchetypeID:       archetype.BackendDev,
+		Delegate:          "codex",
+		Zone:              zone.Secure,
+		EndpointProfile:   "local",
+		AllowedNamespaces: []string{"services/orders/**"},
+	}, zone.EndpointProfile{Name: "local", Zone: zone.Secure, ApprovedForSecure: true}); err != nil {
+		t.Fatalf("provision seat: %v", err)
+	}
+
+	// Open a case, transition to coordinating (like CASE-NERV-381), and archive it.
+	cArch, err := svc.OpenCaseWithOptions(ctx, app.OpenCaseOptions{
+		ID:           "CASE-ARCH-381",
+		Goal:         "아카이브된 coordinating 케이스",
+		Zone:         zone.Secure,
+		MaxMinutes:   60,
+		MaxCostUSD:   2.0,
+		AssignedSeat: "orders-api",
+	})
+	if err != nil {
+		t.Fatalf("open case: %v", err)
+	}
+	moveRaw, _ := json.Marshal(map[string]any{"from": cArch.State, "to": caseflow.Coordinating})
+	if _, err := store.AppendCase(ctx, cArch.ID, ledger.Event{
+		Type:   ledger.HillMoved,
+		Zone:   cArch.Zone,
+		CaseID: cArch.ID,
+		Data:   moveRaw,
+	}); err != nil {
+		t.Fatalf("append HillMoved coordinating: %v", err)
+	}
+	if _, err := svc.SetCaseArchived(ctx, "CASE-ARCH-381", true); err != nil {
+		t.Fatalf("SetCaseArchived: %v", err)
+	}
+
+	srv, err := NewServer(svc, store, Config{
+		SessionToken: "mgr-tok",
+		OpenToken:    "view-tok",
+		StaticRoot:   t.TempDir(),
+	})
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+
+	// 1. HTTP /api/agents must NOT include the archived case in upcoming_work or squad_matrix,
+	// and the companion must remain idle (not scheduled).
+	req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:18180/api/agents?zone=secure", nil)
+	req.Header.Set("X-Nerv-Token", "mgr-tok")
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/agents status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var agentsResp struct {
+		CompanionWorkloads []companionWorkloadSummary `json:"companion_workloads"`
+		SquadMatrix        squadMatrixView            `json:"squad_matrix"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &agentsResp); err != nil {
+		t.Fatalf("unmarshal /api/agents: %v", err)
+	}
+	if len(agentsResp.CompanionWorkloads) != 1 {
+		t.Fatalf("expected 1 companion workload, got %+v", agentsResp.CompanionWorkloads)
+	}
+	wl := agentsResp.CompanionWorkloads[0]
+	if wl.Status != "idle" {
+		t.Fatalf("archived case must not make companion scheduled/running: got status=%q (%+v)", wl.Status, wl)
+	}
+	if len(wl.UpcomingWork) != 0 || len(wl.CurrentWork) != 0 {
+		t.Fatalf("expected empty upcoming_work and current_work for archived case, got upcoming=%+v current=%+v", wl.UpcomingWork, wl.CurrentWork)
+	}
+	if len(agentsResp.SquadMatrix.Squads) != 0 {
+		t.Fatalf("expected archived case excluded from squad_matrix, got %+v", agentsResp.SquadMatrix.Squads)
+	}
+
+	// 2. Direct unit check: even if activeRuns references an archived or aborted case,
+	// buildCompanionWorkloads excludes it from current_work and upcoming_work.
+	allSeats, _ := svc.ListSeats(ctx, zone.Secure)
+	archivedCase := &caseflow.Case{
+		ID:           "CASE-ARCH-381",
+		Goal:         "아카이브된 케이스",
+		Zone:         zone.Secure,
+		State:        caseflow.Coordinating,
+		AssignedSeat: "orders-api",
+	}
+	abortedCase := &caseflow.Case{
+		ID:           "CASE-ABORT-1",
+		Goal:         "중단된 케이스",
+		Zone:         zone.Secure,
+		State:        caseflow.CellRunning,
+		Aborted:      true,
+		AssignedSeat: "orders-api",
+	}
+	staleRuns := []app.ActiveRunInfo{
+		{RunID: "run-arch", CaseID: "CASE-ARCH-381", SeatID: "orders-api", Zone: zone.Secure, Mode: "execute", StartedAt: time.Now().UTC().Format(time.RFC3339)},
+		{RunID: "run-abort", CaseID: "CASE-ABORT-1", SeatID: "orders-api", Zone: zone.Secure, Mode: "execute", StartedAt: time.Now().UTC().Format(time.RFC3339)},
+	}
+	directWL := srv.buildCompanionWorkloads(zone.Secure, allSeats, nil, []*caseflow.Case{archivedCase, abortedCase}, staleRuns, nil)
+	if len(directWL) != 1 || directWL[0].Status != "idle" || len(directWL[0].CurrentWork) != 0 || len(directWL[0].UpcomingWork) != 0 {
+		t.Fatalf("expected archived & aborted cases excluded from current_work/upcoming_work, got %+v", directWL)
 	}
 }
