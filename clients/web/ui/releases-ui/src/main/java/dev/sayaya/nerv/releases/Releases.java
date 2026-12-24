@@ -55,6 +55,8 @@ public class Releases implements EntryPoint {
     final BehaviorSubject<String> draftRelSha$ = BehaviorSubject.behavior("");
     final BehaviorSubject<String> draftRelDate$ = BehaviorSubject.behavior("");
     final BehaviorSubject<String> draftRelRollback$ = BehaviorSubject.behavior("");
+    final BehaviorSubject<String> draftRelBranch$ = BehaviorSubject.behavior("");
+    boolean draftRelBranchManual = false;
     final Set<String> selectedCases = new LinkedHashSet<>();
 
     void clearReleaseDraftInputs() {
@@ -64,6 +66,8 @@ public class Releases implements EntryPoint {
         draftRelSha$.next("");
         draftRelDate$.next("");
         draftRelRollback$.next("");
+        draftRelBranch$.next("");
+        draftRelBranchManual = false;
     }
     String selectedRepo = "";
     String selectedGraphStage = "";

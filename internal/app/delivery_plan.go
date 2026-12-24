@@ -515,12 +515,24 @@ func (s *Service) PlanRelease(ctx context.Context, rel delivery.Release) (string
 	if rel.State == "" {
 		rel.State = delivery.ReleasePlanning
 	}
-	if strings.EqualFold(strings.TrimSpace(rel.ReleaseBranch), "auto") {
+	rawBranch := strings.TrimSpace(rel.ReleaseBranch)
+	switch {
+	case strings.EqualFold(rawBranch, "none"), strings.EqualFold(rawBranch, "direct"), strings.EqualFold(rawBranch, "off"):
+		rel.ReleaseBranch = ""
+	case rawBranch == "", strings.EqualFold(rawBranch, "auto"):
 		rel.ReleaseBranch = delivery.DefaultReleaseBranch(rel.Version, rel.ReleaseID)
-	} else {
-		rel.ReleaseBranch = delivery.NormalizeReleaseBranch(rel.ReleaseBranch)
+	default:
+		rel.ReleaseBranch = delivery.NormalizeReleaseBranch(rawBranch)
 	}
 	rel.BaseBranch = delivery.NormalizeReleaseBranch(rel.BaseBranch)
+	if rel.BaseBranch == "" {
+		if defBr := strings.TrimSpace(s.ResolveDefaultBranchForRepo(rel.TargetRepoID)); defBr != "" {
+			rel.BaseBranch = delivery.NormalizeReleaseBranch(defBr)
+		}
+		if rel.BaseBranch == "" {
+			rel.BaseBranch = "main"
+		}
+	}
 	rel.PinnedPRs = delivery.NormalizePinnedReleasePRs(rel.PinnedPRs)
 	rel.Deployment.Candidates = delivery.NormalizeReleaseCandidates(rel.Deployment.Candidates)
 	if strings.TrimSpace(rel.Deployment.CandidateSHA) == "" && len(rel.Deployment.Candidates) > 0 {
@@ -578,6 +590,9 @@ func (s *Service) PlanRelease(ctx context.Context, rel delivery.Release) (string
 		if appErr != nil {
 			return "", appErr
 		}
+		if rb := rel.EffectiveReleaseBranch(); rb != "" {
+			_ = s.ensureRemoteReleaseBranch(ctx, "", rel.TargetRepoID, rb, rel.EffectiveBaseBranch())
+		}
 		return s.publishReleaseDeliverable(ctx, rel)
 	}
 	return "", port.ErrLedgerSeqConflict
@@ -590,6 +605,8 @@ type ReleasePlanPatch struct {
 	TestSchedule       []delivery.TestMilestone
 	Version            *string
 	Title              *string
+	ReleaseBranch      *string
+	BaseBranch         *string
 	FreezeDate         *string
 	ReleaseDate        *string
 	CandidateSHA       *string
@@ -676,6 +693,20 @@ func (s *Service) UpdateReleasePlan(ctx context.Context, releaseID string, patch
 			if t := strings.TrimSpace(*patch.Title); t != "" {
 				cur.Title = t
 			}
+		}
+		if patch.ReleaseBranch != nil {
+			rawBranch := strings.TrimSpace(*patch.ReleaseBranch)
+			switch {
+			case rawBranch == "", strings.EqualFold(rawBranch, "none"), strings.EqualFold(rawBranch, "direct"), strings.EqualFold(rawBranch, "off"):
+				cur.ReleaseBranch = ""
+			case strings.EqualFold(rawBranch, "auto"):
+				cur.ReleaseBranch = delivery.DefaultReleaseBranch(cur.Version, cur.ReleaseID)
+			default:
+				cur.ReleaseBranch = delivery.NormalizeReleaseBranch(rawBranch)
+			}
+		}
+		if patch.BaseBranch != nil {
+			cur.BaseBranch = delivery.NormalizeReleaseBranch(*patch.BaseBranch)
 		}
 		if patch.ReleaseDate != nil {
 			if d := strings.TrimSpace(*patch.ReleaseDate); d != "" {

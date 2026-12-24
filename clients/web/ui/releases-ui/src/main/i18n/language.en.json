@@ -439,6 +439,9 @@
   "releases.target": "Release repository",
   "releases.testID": "Test ID",
   "releases.unarchive": "Unarchive",
+  "releases.copyReleaseBranchTip": "Copy dedicated release branch: ",
+  "releases.directBranch": "{0} direct",
+  "releases.plan.releaseBranch": "Dedicated release branch (blank for main direct)",
   "releases.workProjects": "Projects",
   "releases.workflowInputs": "CI inputs"
 }

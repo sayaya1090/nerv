@@ -644,6 +644,8 @@ func (s *Server) handleUpdateReleasePlan(w http.ResponseWriter, r *http.Request)
 		TestSchedule      []delivery.TestMilestone          `json:"test_schedule,omitempty"`
 		Version           *string                           `json:"version,omitempty"`
 		Title             *string                           `json:"title,omitempty"`
+		ReleaseBranch     *string                           `json:"release_branch,omitempty"`
+		BaseBranch        *string                           `json:"base_branch,omitempty"`
 		FreezeDate        *string                           `json:"freeze_date,omitempty"`
 		ReleaseDate       *string                           `json:"release_date,omitempty"`
 		CandidateSHA      *string                           `json:"candidate_sha,omitempty"`
@@ -670,6 +672,8 @@ func (s *Server) handleUpdateReleasePlan(w http.ResponseWriter, r *http.Request)
 	patch := app.ReleasePlanPatch{TestPlanReview: req.TestPlanReview, TestSchedule: req.TestSchedule,
 		Version:        req.Version,
 		Title:          req.Title,
+		ReleaseBranch:  req.ReleaseBranch,
+		BaseBranch:     req.BaseBranch,
 		FreezeDate:     req.FreezeDate,
 		ReleaseDate:    req.ReleaseDate,
 		CandidateSHA:   req.CandidateSHA,

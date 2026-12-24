@@ -90,4 +90,24 @@ func TestPushWorkBranchPushesToBareOriginAndRejectsNonNervBranch(t *testing.T) {
 	if gotSHA != committed.HeadSHA {
 		t.Fatalf("remote branch SHA=%q, want %q", gotSHA, committed.HeadSHA)
 	}
+
+	// EnsureRemoteReleaseBranch rejects non-release branches and creates release/v0.10.80 from main idempotently.
+	if _, err := prov.EnsureRemoteReleaseBranch(ctx, "", "main", "main", ""); err == nil {
+		t.Fatalf("expected non-release branch creation to be rejected")
+	}
+	mainSHA := runGit(bare, "rev-parse", "refs/heads/main")
+	sha1, err := prov.EnsureRemoteReleaseBranch(ctx, "", "release/v0.10.80", "main", "")
+	if err != nil {
+		t.Fatalf("EnsureRemoteReleaseBranch first call failed: %v", err)
+	}
+	if sha1 != mainSHA {
+		t.Fatalf("EnsureRemoteReleaseBranch SHA=%q, want main=%q", sha1, mainSHA)
+	}
+	if gotRel := runGit(bare, "rev-parse", "refs/heads/release/v0.10.80"); gotRel != mainSHA {
+		t.Fatalf("bare origin release/v0.10.80 SHA=%q, want %q", gotRel, mainSHA)
+	}
+	sha2, err := prov.EnsureRemoteReleaseBranch(ctx, "", "release/v0.10.80", "main", "")
+	if err != nil || sha2 != mainSHA {
+		t.Fatalf("EnsureRemoteReleaseBranch idempotent call failed: sha=%q err=%v", sha2, err)
+	}
 }

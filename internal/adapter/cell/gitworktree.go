@@ -832,6 +832,48 @@ func (p *GitWorktreeProvider) PushWorkBranch(ctx context.Context, c port.Cell, r
 	return nil
 }
 
+// EnsureRemoteReleaseBranch verifies whether `origin/refs/heads/<releaseBranch>` exists and,
+// if absent, creates it from `baseBranch` (preferring `origin/<baseBranch>`, falling back to local)
+// without force-pushing or touching local checked-out branches.
+func (p *GitWorktreeProvider) EnsureRemoteReleaseBranch(ctx context.Context, repoID, releaseBranch, baseBranch, token string) (string, error) {
+	relBr := strings.TrimSpace(releaseBranch)
+	if relBr == "" || !strings.HasPrefix(relBr, "release/") || validateGitBranchName(relBr) != nil {
+		return "", fmt.Errorf("refusing to create invalid or non-release remote branch %q", relBr)
+	}
+	if sha, err := p.FetchRemoteBranch(ctx, repoID, relBr, token); err == nil && strings.TrimSpace(sha) != "" {
+		return strings.TrimSpace(sha), nil
+	}
+	baseBr := strings.TrimSpace(baseBranch)
+	if baseBr == "" {
+		baseBr = "main"
+	}
+	baseSHA, err := p.FetchRemoteBranch(ctx, repoID, baseBr, token)
+	if err != nil || strings.TrimSpace(baseSHA) == "" {
+		if out, rErr := p.git(ctx, p.repoRoot, "rev-parse", "--verify", "refs/heads/"+baseBr); rErr == nil {
+			baseSHA = strings.TrimSpace(out)
+		} else if out, hErr := p.git(ctx, p.repoRoot, "rev-parse", "--verify", "HEAD"); hErr == nil {
+			baseSHA = strings.TrimSpace(out)
+		} else if err != nil {
+			return "", err
+		} else {
+			return "", hErr
+		}
+	}
+	authArgs, extraSecrets, err := p.originAuthArgs(ctx, token)
+	if err != nil {
+		return "", err
+	}
+	args := append(append([]string{}, authArgs...), "push", "origin", baseSHA+":refs/heads/"+relBr)
+	if _, err := p.git(ctx, p.repoRoot, args...); err != nil {
+		// Re-check in case another concurrent caller just created the branch.
+		if sha, fErr := p.FetchRemoteBranch(ctx, repoID, relBr, token); fErr == nil && strings.TrimSpace(sha) != "" {
+			return strings.TrimSpace(sha), nil
+		}
+		return "", redactGitErr(err, extraSecrets)
+	}
+	return baseSHA, nil
+}
+
 // IsAncestor reports whether ancestorSHA is an ancestor of (or equal to) descendantSHA in the repository.
 // Exit code 1 from `git merge-base --is-ancestor` returns (false, nil); other git errors are returned.
 func (p *GitWorktreeProvider) IsAncestor(ctx context.Context, _ string, ancestorSHA, descendantSHA string) (bool, error) {

@@ -68,6 +68,11 @@ final class ReleasePlanForm {
         return (hasV || raw == null || raw.trim().isEmpty() ? "v" : "") + maj + "." + min + "." + pat;
     }
 
+    static String defaultReleaseBranchFor(String version) {
+        String v = version == null ? "" : version.trim().replaceAll("\\s+", "-");
+        return v.isEmpty() ? "" : ("release/" + v);
+    }
+
 
     void renderPlanReleasePanel(JSONObject payload, List<JSONObject> cases, List<JSONObject> issues, List<JSONObject> projects) {
         JSONObject editingRel = null;
@@ -615,10 +620,19 @@ final class ReleasePlanForm {
         String curDraftSha = host.draftRelSha$.getValue() == null ? "" : host.draftRelSha$.getValue().trim();
         String curDraftDate = host.draftRelDate$.getValue() == null ? "" : host.draftRelDate$.getValue().trim();
         String curDraftRb = host.draftRelRollback$.getValue() == null ? "" : host.draftRelRollback$.getValue().trim();
+        String curDraftBranch = host.draftRelBranch$.getValue() == null ? "" : host.draftRelBranch$.getValue().trim();
 
         String initId = isEditing ? host.editingReleaseId : (!curDraftId.isEmpty() ? curDraftId : nextRelId);
         String initVer = !curDraftVer.isEmpty() ? curDraftVer : (isEditing ? str(editingRel, "version").trim() : nextVer);
         String initTitle = !curDraftTitle.isEmpty() ? curDraftTitle : (isEditing ? str(editingRel, "title").trim() : draftTitle);
+        String initBranch = host.draftRelBranchManual
+                ? curDraftBranch
+                : (!curDraftBranch.isEmpty() ? curDraftBranch
+                    : (isEditing ? str(editingRel, "release_branch").trim() : defaultReleaseBranchFor(initVer)));
+        String initBaseBranch = (isEditing && !str(editingRel, "base_branch").trim().isEmpty())
+                ? str(editingRel, "base_branch").trim()
+                : (targetDefaults != null && !str(targetDefaults, "branch").trim().isEmpty()
+                    ? str(targetDefaults, "branch").trim() : "main");
         String initSha = !curDraftSha.isEmpty() ? curDraftSha : ((isEditing && editingDep != null && !str(editingDep, "candidate_sha").trim().isEmpty())
                 ? str(editingDep, "candidate_sha").trim() : defaultHeadSha);
         String initDate = !curDraftDate.isEmpty() ? curDraftDate : ((isEditing && !str(editingRel, "release_date").trim().isEmpty())
@@ -642,6 +656,7 @@ final class ReleasePlanForm {
         host.draftRelSha$.next(initSha);
         host.draftRelDate$.next(initDate);
         host.draftRelRollback$.next(initRb);
+        host.draftRelBranch$.next(initBranch);
 
         HTMLElement idInput = relTextField(grid, "new-rel-id", Labels.t("releases.s058", "릴리즈 ID"), initId.isEmpty() ? "REL-2026.12.15" : initId, Icons.ROCKET_SOLID);
         if (isEditing) idInput.setAttribute("disabled", "disabled");
@@ -663,6 +678,19 @@ final class ReleasePlanForm {
                 Labels.t("releases.plan.titlePlaceholder", "정기 기능 출시 트레인"), Icons.COMPASS_DRAFTING);
         titleInput.classList.add("form-span-full");
         planBag.add(RxBindings.bindTextField(titleInput, host.draftRelTitle$));
+
+        String branchPlaceholder = defaultReleaseBranchFor(initVer).isEmpty() ? "release/v0.1.0" : defaultReleaseBranchFor(initVer);
+        HTMLElement branchInput = relTextField(grid, "new-rel-branch",
+                Labels.t("releases.plan.releaseBranch", "릴리즈 전용 브랜치 (비우면 main 직접)"),
+                branchPlaceholder, Icons.CODE_BRANCH);
+        branchInput.classList.add("form-span-full");
+        planBag.add(RxBindings.bindTextField(branchInput, host.draftRelBranch$));
+        branchInput.addEventListener("input", evt -> host.draftRelBranchManual = true);
+        planBag.add(host.draftRelVersion$.subscribe(v -> {
+            if (!isEditing && !host.draftRelBranchManual) {
+                host.draftRelBranch$.next(defaultReleaseBranchFor(v));
+            }
+        }));
 
         HTMLElement shaWrap = add(grid, "div", "");
         shaWrap.className = "rel-sha-group form-span-full";
@@ -847,6 +875,7 @@ final class ReleasePlanForm {
         final String autoGitOps = defaultGitOps;
         final String autoCanary = defaultCanary;
         final String finalActiveRepo = activeRepo;
+        final String finalBaseBranch = initBaseBranch;
         final String targetEditId = host.editingReleaseId;
         final HTMLElement[] resetStageSelHolder = new HTMLElement[1];
         final HTMLElement[] resetReasonHolder = new HTMLElement[1];
@@ -892,6 +921,11 @@ final class ReleasePlanForm {
                 JSONObject patch = new JSONObject();
                 patch.put("version", new JSONString(ver));
                 patch.put("title", new JSONString(ttl));
+                String editBranchVal = fieldValue(branchInput).trim();
+                patch.put("release_branch", new JSONString(editBranchVal.isEmpty() ? "none" : editBranchVal));
+                if (!finalBaseBranch.isEmpty()) {
+                    patch.put("base_branch", new JSONString(finalBaseBranch));
+                }
                 patch.put("release_date", new JSONString(fieldValue(dateInput).trim()));
                 patch.put("candidate_sha", new JSONString(fieldValue(shaInput).trim()));
                 patch.put("connector", new JSONString(fieldValue(ciInput).trim()));
@@ -945,6 +979,11 @@ final class ReleasePlanForm {
                 body.put("release_id", new JSONString(rid));
                 body.put("version", new JSONString(ver));
                 body.put("title", new JSONString(ttl));
+                String relBranchVal = fieldValue(branchInput).trim();
+                body.put("release_branch", new JSONString(relBranchVal.isEmpty() ? "none" : relBranchVal));
+                if (!finalBaseBranch.isEmpty()) {
+                    body.put("base_branch", new JSONString(finalBaseBranch));
+                }
                 body.put("release_date", new JSONString(fieldValue(dateInput).trim()));
                 String primaryStrat = host.planStageStrategies.getOrDefault(host.selectedProjectId, "rolling");
                 if (!primaryStrat.isEmpty()) body.put("strategy", new JSONString(primaryStrat));

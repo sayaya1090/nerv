@@ -197,11 +197,12 @@ func TestHandlePlanRelease_AutoMergePRsOption(t *testing.T) {
 		t.Fatalf("expected 0 merge hits when auto_merge_prs=false, got %d", gh.mergeHits)
 	}
 
-	// 2. Default (omitted auto_merge_prs) MUST auto-merge PR #202 and update candidate_sha.
+	// 2. Default (omitted auto_merge_prs) MUST auto-merge PR #202 and update candidate_sha (explicit direct-main mode).
 	wOn := post(`{
 		"release_id":"REL-AUTO-MERGE",
 		"version":"v0.10.69",
 		"title":"Default auto merge",
+		"release_branch":"none",
 		"connector":"github-nerv",
 		"included_cases":["CASE-202"],
 		"test_schedule":[{"milestone_id":"ci-build","title":"CI Build","status":"pending"}]

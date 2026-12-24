@@ -114,6 +114,10 @@ func (s *Service) deliverCasePR(
 	}
 	body.WriteString(fmt.Sprintf("\n---\nCreated automatically by NERV (`%s`, commit `%s`).\n", seat.SeatID, shortSHA(committedCell.HeadSHA)))
 
+	if strings.HasPrefix(strings.TrimSpace(baseBranch), "release/") {
+		defaultBase := s.ResolveDefaultBranchForRepo(seat.RepoID)
+		_ = s.ensureRemoteReleaseBranch(ctx, c.WorkspaceID, seat.RepoID, baseBranch, defaultBase)
+	}
 	created, err := prCreator.CreatePullRequest(ctx, port.CreatePRRequest{
 		HeadBranch: remoteBranch,
 		BaseBranch: baseBranch,
@@ -213,4 +217,29 @@ func (s *Service) syncAutoPRBaseRef(ctx context.Context, workspaceID, repoID, ba
 		return baseRef
 	}
 	return strings.TrimSpace(remoteSHA)
+}
+
+// ensureRemoteReleaseBranch best-effort ensures a dedicated release branch (e.g. "release/v0.10.80")
+// exists on origin by branching from baseBranch when absent, so worktrees and case PRs can target it safely.
+func (s *Service) ensureRemoteReleaseBranch(ctx context.Context, workspaceID, repoID, releaseBranch, baseBranch string) string {
+	relBr := strings.TrimSpace(releaseBranch)
+	if !strings.HasPrefix(relBr, "release/") {
+		return ""
+	}
+	ensurer, ok := s.cells.(port.ReleaseBranchEnsurer)
+	if !ok {
+		return ""
+	}
+	_, prCreator, ok := s.findPRConnectorForRepo(ctx, workspaceID, repoID)
+	if !ok {
+		return ""
+	}
+	ensureCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	sha, err := ensurer.EnsureRemoteReleaseBranch(ensureCtx, repoID, relBr, baseBranch, prCreator.PushAuthToken())
+	if err != nil {
+		log.Printf("warn: ensure remote release branch %q (base=%q, repo=%q) failed: %v", relBr, baseBranch, repoID, err)
+		return ""
+	}
+	return strings.TrimSpace(sha)
 }
