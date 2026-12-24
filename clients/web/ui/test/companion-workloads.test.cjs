@@ -120,3 +120,20 @@ test('CASE-NERV-605: Agents.java uses payload companion_workloads cache key + se
   assert.match(apiCacheJs, /agents:\s*\/\^\(delegate\|seat\|cell\|gate\|hill\|case\|scheduler\|routine\|issue\|release\)\\\.\|\^stream\\\.output\$\//, 'relevantTo.agents must include scheduler/routine/issue/release events');
   assert.match(consoleJs, /agents:\s*\/\^\(delegate\|seat\|cell\|gate\|hill\|case\|scheduler\|routine\|issue\|release\)\\\.\|\^stream\\\.output\$\//, 'assembled console.js must include updated relevantTo.agents');
 });
+
+test('CASE-NERV-620: uniform workload card sizing, cell leave/deck-top-in animations, and in-place deck toggle without table blink', () => {
+  const agentsJava = fs.readFileSync(path.join(uiRoot, 'agents-ui/src/main/java/dev/sayaya/nerv/agents/Agents.java'), 'utf8');
+  const css = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/css/25-settings-peers-and-routines.css'), 'utf8');
+  const consoleCss = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/console.css'), 'utf8');
+
+  assert.match(agentsJava, /populateWorkloadMatrixCell\(td, seatId, colKey, cellItems, totalCount, true\)/, 'deck expand/collapse must update cell in-place without rebuilding whole table');
+  assert.doesNotMatch(agentsJava, /payload\.get\("companion_workloads"\),\s*workloadRange,\s*expandedWorkloadDecks/, 'panel("workloads") must not depend on expandedWorkloadDecks so deck toggles never blink the whole table');
+  assert.match(agentsJava, /is-card-leaving/, 'leaving card must apply .is-card-leaving fade-out');
+  assert.match(agentsJava, /is-deck-top-entering/, 'newly promoted deck top card must apply .is-deck-top-entering fade-in');
+
+  assert.match(css, /\.workload-kcard\s*\{[^}]*min-height:\s*98px;/s, '.workload-kcard must enforce uniform min-height');
+  assert.match(css, /@keyframes workloadCardFadeOut/, 'CSS must define workloadCardFadeOut keyframe');
+  assert.match(css, /@keyframes workloadDeckTopDropIn/, 'CSS must define workloadDeckTopDropIn keyframe');
+  assert.ok(consoleCss.includes('workloadCardFadeOut'), 'assembled console.css must include workloadCardFadeOut');
+  assert.ok(consoleCss.includes('workloadDeckTopDropIn'), 'assembled console.css must include workloadDeckTopDropIn');
+});
