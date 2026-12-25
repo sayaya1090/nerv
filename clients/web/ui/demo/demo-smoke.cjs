@@ -157,6 +157,7 @@ async function run() {
     await manager.locator(`#railNav .dest[href="${base}/companions"]`).click();
     await manager.locator('[data-seat-card="orders-api"]').filter({hasText: '이미지 입력'}).first().waitFor();
     await manager.locator('[data-seat-card="orders-api"] header').click();
+    await manager.locator('md-primary-tab[data-seat-hub-tab="routines"]').click();
     await manager.locator('#seat-routines-panel').filter({hasText: '일일 주문 조회 p99 지연 회귀 점검'}).waitFor();
     await manager.locator(`#railNav .dest[href="${base}/companions"]`).click();
     const zCheck = await manager.evaluate(() => {
