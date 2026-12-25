@@ -2779,6 +2779,308 @@
       body.append(errEl);
     }
   }
+  const BG_OP_DONE_TTL_MS = 60 * 1000;
+  const backgroundOpsMap = new Map();
+  const backgroundOps$ = rx ? new rx.BehaviorSubject([]) : null;
+  let bgOpsPopoverOpen = false;
+  let bgOpsBound = false;
+
+  function resolveBgOpRoute(kind, targetId) {
+    const id = String(targetId || "").trim();
+    if (kind === "merge_release_prs" || kind === "deploy" || kind === "rollback" || kind === "retry_release_tests") {
+      return id ? ("/releases/" + encodeURIComponent(id)) : "/releases";
+    }
+    if (kind === "archive_releases_batch") return "/releases";
+    if (kind === "delete_seat" || kind === "restart_seat" || kind === "prune") {
+      return id ? ("/companions/" + encodeURIComponent(id)) : "/companions";
+    }
+    if (kind === "decision") return "/inbox";
+    if (kind === "delete_peer") return "/settings";
+    if (kind === "delete_workspace_project" || kind === "delete_project") return "/projects";
+    return "";
+  }
+
+  function bgOpKeyForAction(action) {
+    const kind = String(action?.kind || "op").trim();
+    const targetId = String(action?.releaseId || action?.seatId || action?.projectId || action?.peerId || action?.body?.decision_id || action?.caseId || action?.id || "global").trim();
+    return `${kind}:${targetId}`;
+  }
+
+  function bgOpLabelForAction(action) {
+    const kind = String(action?.kind || "").trim();
+    const targetId = String(action?.releaseId || action?.seatId || action?.projectId || action?.peerId || action?.body?.decision_id || "").trim();
+    const base = kind === "merge_release_prs" ? t("shell.bgOps.kind.merge", "PR 자동 Merge")
+      : kind === "deploy" ? t("shell.bgOps.kind.deploy", "릴리즈 배포")
+      : kind === "rollback" ? t("shell.bgOps.kind.rollback", "릴리즈 Rollback")
+      : kind === "archive_releases_batch" ? t("shell.bgOps.kind.archiveBatch", "릴리즈 일괄 아카이브")
+      : kind === "retry_release_tests" ? t("shell.bgOps.kind.retryTests", "릴리즈 테스트 재실행")
+      : kind === "restart_seat" ? t("shell.bgOps.kind.restartSeat", "컴패니언 재부팅")
+      : kind === "decision" ? t("shell.bgOps.kind.decision", "결정 처리")
+      : t("shell.bgOps.kind.generic", "백그라운드 작업");
+    return targetId ? `${base} (${targetId})` : base;
+  }
+
+  function clearBgOpPruneTimer(entry) {
+    if (!entry) return;
+    if (entry.pruneSub && typeof entry.pruneSub.unsubscribe === "function") {
+      entry.pruneSub.unsubscribe();
+      entry.pruneSub = null;
+    }
+    if (entry.pruneTimer) {
+      clearTimeout(entry.pruneTimer);
+      entry.pruneTimer = null;
+    }
+  }
+
+  function emitBackgroundOps() {
+    if (backgroundOps$) backgroundOps$.next(Array.from(backgroundOpsMap.values()));
+    renderBgOpsPopover();
+  }
+
+  function bindBgOpsControls() {
+    if (bgOpsBound) return;
+    const toggleBtn = $("bg-ops-toggle");
+    const clearBtn = $("bg-ops-clear-done");
+    if (!toggleBtn) return;
+    bgOpsBound = true;
+    toggleBtn.addEventListener("click", evt => {
+      evt.stopPropagation();
+      toggleBgOpsPopover();
+    });
+    if (clearBtn) {
+      clearBtn.addEventListener("click", () => clearCompletedBackgroundOps());
+    }
+    document.addEventListener("click", evt => {
+      if (!bgOpsPopoverOpen) return;
+      const anchor = toggleBtn.closest ? toggleBtn.closest(".bg-ops-anchor") : null;
+      if (anchor && anchor.contains(evt.target)) return;
+      closeBgOpsPopover();
+    });
+    document.addEventListener("keydown", evt => {
+      if (evt.key === "Escape" && bgOpsPopoverOpen) closeBgOpsPopover();
+    });
+  }
+
+  function openBgOpsPopover() {
+    const pop = $("bg-ops-popover");
+    const toggleBtn = $("bg-ops-toggle");
+    if (!pop) return;
+    bgOpsPopoverOpen = true;
+    pop.hidden = false;
+    if (toggleBtn) toggleBtn.setAttribute("aria-expanded", "true");
+    renderBgOpsPopover();
+  }
+
+  function closeBgOpsPopover() {
+    const pop = $("bg-ops-popover");
+    const toggleBtn = $("bg-ops-toggle");
+    bgOpsPopoverOpen = false;
+    if (pop) pop.hidden = true;
+    if (toggleBtn) toggleBtn.setAttribute("aria-expanded", "false");
+  }
+
+  function toggleBgOpsPopover() {
+    if (bgOpsPopoverOpen) closeBgOpsPopover();
+    else openBgOpsPopover();
+  }
+
+  function startBackgroundOp(opKey, meta = {}) {
+    const key = String(opKey || "").trim();
+    if (!key) return null;
+    bindBgOpsControls();
+    const prev = backgroundOpsMap.get(key);
+    if (prev) clearBgOpPruneTimer(prev);
+    const kind = String(meta.kind || "").trim();
+    const targetId = String(meta.targetId || "").trim();
+    const entry = {
+      opKey: key,
+      kind,
+      targetId,
+      label: String(meta.label || key),
+      route: meta.route !== undefined ? String(meta.route || "") : resolveBgOpRoute(kind, targetId),
+      status: "running",
+      message: String(meta.message || ""),
+      determinate: false,
+      current: 0,
+      total: 0,
+      startedAt: Date.now(),
+      finishedAt: 0,
+      pruneTimer: null,
+      pruneSub: null
+    };
+    backgroundOpsMap.set(key, entry);
+    emitBackgroundOps();
+    return entry;
+  }
+
+  function updateBackgroundOp(opKey, patch = {}) {
+    const entry = backgroundOpsMap.get(String(opKey || "").trim());
+    if (!entry || entry.status !== "running") return;
+    if (typeof patch.total === "number" && patch.total > 0) {
+      entry.determinate = true;
+      entry.total = patch.total;
+      entry.current = Math.max(0, Math.min(patch.total, Number(patch.current) || 0));
+    }
+    if (patch.message !== undefined) entry.message = String(patch.message || "");
+    if (patch.label !== undefined && patch.label) entry.label = String(patch.label);
+    emitBackgroundOps();
+  }
+
+  function finishBackgroundOp(opKey, result = {}) {
+    const key = String(opKey || "").trim();
+    const entry = backgroundOpsMap.get(key);
+    if (!entry) return;
+    clearBgOpPruneTimer(entry);
+    const nextStatus = result && result.status === "error" ? "error" : "done";
+    entry.status = nextStatus;
+    entry.message = String(result?.message || entry.message || "");
+    entry.finishedAt = Date.now();
+    if (nextStatus === "done") {
+      const ttl = Number(result?.ttlMs) > 0 ? Number(result.ttlMs) : BG_OP_DONE_TTL_MS;
+      const prune = () => {
+        const cur = backgroundOpsMap.get(key);
+        if (cur === entry && cur.status === "done") {
+          backgroundOpsMap.delete(key);
+          emitBackgroundOps();
+        }
+      };
+      if (rx && typeof rx.timer === "function") {
+        entry.pruneSub = rx.timer(ttl).subscribe(prune);
+      } else {
+        entry.pruneTimer = setTimeout(prune, ttl);
+      }
+    }
+    emitBackgroundOps();
+  }
+
+  function dismissBackgroundOp(opKey) {
+    const key = String(opKey || "").trim();
+    const entry = backgroundOpsMap.get(key);
+    if (!entry) return;
+    clearBgOpPruneTimer(entry);
+    backgroundOpsMap.delete(key);
+    if (backgroundOpsMap.size === 0) closeBgOpsPopover();
+    emitBackgroundOps();
+  }
+
+  function clearCompletedBackgroundOps() {
+    let removed = false;
+    for (const [key, entry] of Array.from(backgroundOpsMap.entries())) {
+      if (entry.status !== "running") {
+        clearBgOpPruneTimer(entry);
+        backgroundOpsMap.delete(key);
+        removed = true;
+      }
+    }
+    if (backgroundOpsMap.size === 0) closeBgOpsPopover();
+    if (removed) emitBackgroundOps();
+  }
+
+  function renderBgOpsPopover() {
+    const toggleBtn = $("bg-ops-toggle");
+    const badgeEl = $("bg-ops-badge");
+    const clearBtn = $("bg-ops-clear-done");
+    const listEl = $("bg-ops-list");
+    const entries = Array.from(backgroundOpsMap.values());
+    const runningCount = entries.filter(e => e.status === "running").length;
+    const errorCount = entries.filter(e => e.status === "error").length;
+    const completedCount = entries.filter(e => e.status !== "running").length;
+
+    if (toggleBtn) {
+      toggleBtn.hidden = entries.length === 0;
+      toggleBtn.classList.toggle("is-running", runningCount > 0);
+      toggleBtn.classList.toggle("has-error", errorCount > 0);
+      if (badgeEl) {
+        badgeEl.textContent = errorCount > 0 ? `!${errorCount}` : String(runningCount > 0 ? runningCount : entries.length);
+        badgeEl.classList.toggle("is-error", errorCount > 0);
+      }
+    }
+    if (clearBtn) {
+      clearBtn.disabled = completedCount === 0;
+      clearBtn.hidden = completedCount === 0;
+    }
+    if (!listEl) return;
+    listEl.replaceChildren();
+    if (!entries.length) {
+      const emptyEl = document.createElement("p");
+      emptyEl.className = "bg-ops-empty";
+      emptyEl.textContent = t("shell.bgOps.empty", "진행 중이거나 최근 완료된 작업이 없습니다.");
+      listEl.append(emptyEl);
+      return;
+    }
+    const sorted = entries.slice().sort((a, b) => (b.finishedAt || b.startedAt) - (a.finishedAt || a.startedAt));
+    for (const op of sorted) {
+      const row = document.createElement("article");
+      row.className = `bg-op-item is-${op.status}`;
+      row.dataset.opKey = op.opKey;
+
+      const head = document.createElement("div");
+      head.className = "bg-op-head";
+      const pill = document.createElement("span");
+      pill.className = `badge ${op.status === "error" ? "warn" : (op.status === "done" ? "done" : "active")}`;
+      pill.textContent = op.status === "error"
+        ? t("shell.bgOps.status.error", "실패")
+        : (op.status === "done" ? t("shell.bgOps.status.done", "완료") : t("shell.bgOps.status.running", "진행 중"));
+      head.append(pill);
+
+      const title = document.createElement("span");
+      title.className = "bg-op-label";
+      title.textContent = op.label;
+      head.append(title);
+
+      if (op.status !== "running") {
+        const dismissBtn = document.createElement("button");
+        dismissBtn.type = "button";
+        dismissBtn.className = "bg-op-dismiss-btn";
+        dismissBtn.textContent = t("shell.bgOps.dismiss", "지우기");
+        dismissBtn.onclick = () => dismissBackgroundOp(op.opKey);
+        head.append(dismissBtn);
+      }
+      row.append(head);
+
+      if (op.status === "running") {
+        const prog = document.createElement("md-linear-progress");
+        if (op.determinate && op.total > 0) {
+          prog.value = op.current / op.total;
+        } else {
+          prog.setAttribute("indeterminate", "");
+        }
+        row.append(prog);
+      }
+      if (op.message) {
+        const msg = document.createElement("p");
+        msg.className = op.status === "error" ? "bg-op-error-msg" : "bg-op-msg";
+        msg.textContent = op.message;
+        row.append(msg);
+      }
+      if (op.route) {
+        const link = document.createElement("button");
+        link.type = "button";
+        link.className = "bg-op-link-btn";
+        link.textContent = t("shell.bgOps.openTarget", "대상 화면 이동 →");
+        link.onclick = () => {
+          closeBgOpsPopover();
+          go(op.route);
+        };
+        row.append(link);
+      }
+      listEl.append(row);
+    }
+  }
+
+  if (typeof window !== "undefined") {
+    window.__nervBgOps = {
+      ops$: backgroundOps$,
+      map: backgroundOpsMap,
+      start: startBackgroundOp,
+      update: updateBackgroundOp,
+      finish: finishBackgroundOp,
+      dismiss: dismissBackgroundOp,
+      clearCompleted: clearCompletedBackgroundOps,
+      toggle: toggleBgOpsPopover
+    };
+  }
+
   let confirmProgressSub = null;
   let activeConfirmProgress = null;
   function renderConfirmProgressLabel() {
@@ -2822,7 +3124,21 @@
     renderConfirmProgressLabel();
   }
   function receiveOperationProgress(msg) {
-    if (!activeConfirmProgress || !msg) return;
+    if (!msg) return;
+    if (msg.kind) {
+      const targetId = String(msg.target_id || "").trim();
+      for (const [k, op] of backgroundOpsMap.entries()) {
+        if (op.status !== "running") continue;
+        if (op.kind && op.kind !== msg.kind) continue;
+        if (targetId && op.targetId && op.targetId !== targetId) continue;
+        updateBackgroundOp(k, {
+          current: msg.current,
+          total: msg.total,
+          message: msg.label || op.message
+        });
+      }
+    }
+    if (!activeConfirmProgress) return;
     if (msg.kind && activeConfirmProgress.kind && msg.kind !== activeConfirmProgress.kind) return;
     if (msg.target_id && activeConfirmProgress.targetId && msg.target_id !== activeConfirmProgress.targetId) return;
     if (typeof msg.total === "number" && msg.total > 0) {
@@ -3728,9 +4044,16 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const autoMergeEnabled = parsed?.auto_merge_prs !== false;
     const showMergeProgress = Boolean(hasIncludedCases && autoMergeEnabled && !pending && !submitting);
     let openedDialog = false;
+    const relId = String(parsed?.release_id || "").trim();
+    const bgOpKey = showMergeProgress ? `merge_release_prs:${relId || "new"}` : "";
     if (showMergeProgress) {
-      const relId = String(parsed?.release_id || "").trim();
       const label = formatNamedId(parsed?.title || parsed?.version, relId);
+      startBackgroundOp(bgOpKey, {
+        kind: "merge_release_prs",
+        targetId: relId,
+        label: `${t("shell.progress.plan_merge_title", "릴리즈 저장 및 PR 자동 Merge")}${label ? " · " + label : ""}`,
+        route: relId ? ("/releases/" + encodeURIComponent(relId)) : "/releases"
+      });
       openedDialog = openProgressOnlyConfirm(
         t("shell.progress.plan_merge_title", "릴리즈 저장 및 PR 자동 Merge"),
         label,
@@ -3740,6 +4063,12 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const reqPromise = postManagerAction("/api/releases", raw, {
       workspaceCreate:Boolean(workspaceID),
       doneNotice: res => {
+        if (bgOpKey) {
+          finishBackgroundOp(bgOpKey, {
+            status: res?.test_dispatch_error ? "error" : "done",
+            message: res?.test_dispatch_error || res?.auto_merge_result?.summary || t("shell.done.release_planned", "새 릴리즈 계획을 등록했습니다 ({id}).", {id: res?.release?.release_id || ""})
+          });
+        }
         if (res?.test_dispatch_error) return res.test_dispatch_error;
         const base = t("shell.done.release_planned", "새 릴리즈 계획을 등록했습니다 ({id}).", {id: res?.release?.release_id || ""});
         const am = res?.auto_merge_result;
@@ -3747,6 +4076,14 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           return base + " " + am.summary;
         }
         return base;
+      },
+      onError: err => {
+        if (bgOpKey) {
+          finishBackgroundOp(bgOpKey, {
+            status: "error",
+            message: String(err?.message || err || "Failed")
+          });
+        }
       }
     });
     if (!openedDialog) return reqPromise;
@@ -5314,6 +5651,18 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const action=pending, current=epoch;
     submitting=true; $("apply").disabled=true;
     startConfirmProgress(action);
+    const trackBgOp = action.kind !== "unlock_shared_workspace_edit" && action.kind !== "leave_dirty";
+    const bgOpKey = trackBgOp ? bgOpKeyForAction(action) : "";
+    if (trackBgOp) {
+      const targetId = String(action.releaseId || action.seatId || action.projectId || action.peerId || action.body?.decision_id || "");
+      startBackgroundOp(bgOpKey, {
+        kind: action.kind,
+        targetId,
+        label: bgOpLabelForAction(action)
+      });
+    }
+    let bgOpFailed = false;
+    let bgOpErrMsg = "";
     try {
       if (action.kind==="unlock_shared_workspace_edit") {
         const cb = action.onConfirm;
@@ -5466,6 +5815,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         }
       }
     } catch(err) {
+      bgOpFailed = true;
+      bgOpErrMsg = String(err?.message || err || "");
       if (current===epoch && err.status===409 && action.kind==="decision") {await refresh(); if(current===epoch) showNotice(t("shell.conflict.inbox","수신함이 변경됐습니다. 최신 근거를 확인하고 다시 선택하세요."), true, true);}
       else if (current===epoch && err.status===400 && action.kind==="decision") {
         const key = action.body.case_id+"/"+action.body.decision_id;
@@ -5478,6 +5829,12 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       }
       else if(current===epoch) fail(err);
     } finally {
+      if (trackBgOp && bgOpKey) {
+        finishBackgroundOp(bgOpKey, {
+          status: bgOpFailed ? "error" : "done",
+          message: bgOpFailed ? bgOpErrMsg : ""
+        });
+      }
       submitting=false; $("apply").disabled=false; pending=null;
       closeConfirm();
     }
