@@ -1361,10 +1361,10 @@
     }
     mobileContextPopoverOpen = true;
     pop.hidden = false;
-    pop.setAttribute("data-popover-state", "open");
+    pop.setAttribute("data-popover-state", NERV_ENUMS.POPOVER_STATE.OPEN);
     if (chip) {
       chip.setAttribute("aria-expanded", "true");
-      chip.setAttribute("data-popover-state", "open");
+      chip.setAttribute("data-popover-state", NERV_ENUMS.POPOVER_STATE.OPEN);
     }
   }
 
@@ -1374,11 +1374,11 @@
     mobileContextPopoverOpen = false;
     if (pop) {
       pop.hidden = true;
-      pop.setAttribute("data-popover-state", "closed");
+      pop.setAttribute("data-popover-state", NERV_ENUMS.POPOVER_STATE.CLOSED);
     }
     if (chip) {
       chip.setAttribute("aria-expanded", "false");
-      chip.setAttribute("data-popover-state", "closed");
+      chip.setAttribute("data-popover-state", NERV_ENUMS.POPOVER_STATE.CLOSED);
     }
   }
 
@@ -1401,8 +1401,8 @@
     const workspaces = Array.isArray(data?.workspaces) ? data.workspaces : [];
     const hasWorkspaces = workspaces.length > 0;
     const canResetAll = Boolean(data?.node_admin);
-    const activeZone = zone === "open" ? "open" : "secure";
-    const zoneLabel = activeZone === "open"
+    const activeZone = zone === NERV_ENUMS.ZONE.OPEN ? NERV_ENUMS.ZONE.OPEN : NERV_ENUMS.ZONE.SECURE;
+    const zoneLabel = activeZone === NERV_ENUMS.ZONE.OPEN
       ? t("shell.zone.open", "개방 구역")
       : t("shell.zone.secure", "보안 구역");
     const allLabel = t("auth.nodeScope", "노드 전체");
@@ -1414,9 +1414,10 @@
     chip.hidden = !hasWorkspaces && !canSwitchZone;
     chip.setAttribute("data-zone", activeZone);
     chip.setAttribute("data-workspace-id", workspaceID || "");
-    chip.setAttribute("data-popover-state", mobileContextPopoverOpen ? "open" : "closed");
+    const popState = mobileContextPopoverOpen ? NERV_ENUMS.POPOVER_STATE.OPEN : NERV_ENUMS.POPOVER_STATE.CLOSED;
+    chip.setAttribute("data-popover-state", popState);
     const pop = $("mobile-context-popover");
-    if (pop) pop.setAttribute("data-popover-state", mobileContextPopoverOpen ? "open" : "closed");
+    if (pop) pop.setAttribute("data-popover-state", popState);
     if (labelEl) labelEl.textContent = chipLabel;
     if (iconEl) {
       iconEl.innerHTML = activeZone === "open"

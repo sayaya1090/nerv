@@ -14,6 +14,7 @@ import com.google.gwt.json.client.JSONArray;
 import com.google.gwt.json.client.JSONObject;
 import com.google.gwt.json.client.JSONString;
 import com.google.gwt.json.client.JSONValue;
+import dev.sayaya.nerv.bridge.DecisionKind;
 import dev.sayaya.nerv.bridge.Host;
 import elemental2.core.JsDate;
 import elemental2.dom.DomGlobal;
@@ -110,20 +111,22 @@ public class Inbox implements EntryPoint {
     }
 
     static String filterCategoryForDecisionKind(String kind) {
-        if ("case_propose".equals(kind)) return "case_propose";
-        if ("deploy_approve".equals(kind)) return "deploy_approve";
-        if ("protected_paths".equals(kind)) return "protected_paths";
+        DecisionKind k = DecisionKind.fromWire(kind);
+        if (k.isCaseProposal()) return DecisionKind.CASE_PROPOSE.wire();
+        if (k == DecisionKind.DEPLOY_APPROVE) return DecisionKind.DEPLOY_APPROVE.wire();
+        if (k == DecisionKind.PROTECTED_PATHS) return DecisionKind.PROTECTED_PATHS.wire();
         return "other";
     }
 
     static boolean isHighRiskOrRestrictedKind(String kind) {
         if (kind == null) return false;
+        DecisionKind k = DecisionKind.fromWire(kind);
+        if (k == DecisionKind.DECLASSIFY || k == DecisionKind.DEPLOY_APPROVE
+                || k == DecisionKind.PROTECTED_PATHS || k == DecisionKind.PACT_RATIFY) {
+            return true;
+        }
         switch (kind) {
-            case "declassify":
-            case "deploy_approve":
-            case "protected_paths":
             case "tainted_merge_approve":
-            case "pact_ratify":
             case "contract_retire":
             case "untaint_approve":
                 return true;
@@ -507,17 +510,18 @@ public class Inbox implements EntryPoint {
 
     static Icons.Icon decisionKindIcon(String kind) {
         if (kind == null) return Icons.INBOX;
+        DecisionKind k = DecisionKind.fromWire(kind);
+        if (k.isCaseProposal()) return Icons.LIGHTBULB;
+        if (k == DecisionKind.AGENT_CLARIFY) return Icons.COMMENT_QUESTION;
+        if (k == DecisionKind.PACT_RATIFY) return Icons.FILE_LINES;
+        if (k == DecisionKind.DECLASSIFY) return Icons.GLOBE;
+        if (k == DecisionKind.DEPLOY_APPROVE) return Icons.ROCKET_SOLID;
+        if (k == DecisionKind.RELEASE_FAILURE_TRIAGE) return Icons.TRIANGLE_EXCLAMATION_SOLID;
         switch (kind) {
-            case "case_propose": return Icons.LIGHTBULB;
-            case "agent_clarify": return Icons.COMMENT_QUESTION;
-            case "pact_ratify": return Icons.FILE_LINES;
-            case "declassify": return Icons.GLOBE;
             case "provision_seat": return Icons.USERS;
-            case "deploy_approve": return Icons.ROCKET_SOLID;
             case "contest":
             case "budget_tripped":
             case "retries_exhausted":
-            case "release_failure_triage":
             case "tainted_merge_approve": return Icons.TRIANGLE_EXCLAMATION_SOLID;
             default: return Icons.SHIELD_CHECK;
         }
@@ -525,11 +529,16 @@ public class Inbox implements EntryPoint {
 
     static String decisionKindLabel(String kind) {
         if (kind == null) return "";
+        DecisionKind k = DecisionKind.fromWire(kind);
+        if (k.isCaseProposal()) return Labels.t("inbox.s060", "케이스 제안");
+        if (k == DecisionKind.AGENT_CLARIFY) return Labels.t("inbox.s065", "에이전트 확인 요청");
+        if (k == DecisionKind.PACT_RATIFY) return Labels.t("inbox.s043", "실행 헌장 비준");
+        if (k == DecisionKind.DECLASSIFY) return Labels.t("inbox.s044", "공개 반출 심사");
+        if (k == DecisionKind.DEPLOY_APPROVE) return Labels.t("inbox.s052", "운영 배포 승인");
+        if (k == DecisionKind.MILESTONE_WAIVE) return Labels.t("inbox.s053", "검증 일정 면제");
+        if (k == DecisionKind.PROTECTED_PATHS) return Labels.t("inbox.s066", "보호 경로 쓰기 예외");
+        if (k == DecisionKind.RELEASE_FAILURE_TRIAGE) return Labels.t("inbox.s067", "릴리즈 실패 대응");
         switch (kind) {
-            case "case_propose": return Labels.t("inbox.s060", "케이스 제안");
-            case "agent_clarify": return Labels.t("inbox.s065", "에이전트 확인 요청");
-            case "pact_ratify": return Labels.t("inbox.s043", "실행 헌장 비준");
-            case "declassify": return Labels.t("inbox.s044", "공개 반출 심사");
             case "provision_seat": return Labels.t("inbox.s045", "전담 에이전트 배치");
             case "budget_tripped": return Labels.t("inbox.s046", "예산 한도 도달");
             case "retries_exhausted": return Labels.t("inbox.s047", "재시도 한도 도달");
@@ -537,11 +546,7 @@ public class Inbox implements EntryPoint {
             case "contract_retire": return Labels.t("inbox.s049", "계약 축소 승인");
             case "untaint_approve": return Labels.t("inbox.s050", "외부 입력 정제 승인");
             case "tainted_merge_approve": return Labels.t("inbox.s051", "오염 주의 병합 심사");
-            case "deploy_approve": return Labels.t("inbox.s052", "운영 배포 승인");
-            case "milestone_waive": return Labels.t("inbox.s053", "검증 일정 면제");
             case "delegate_failover": return Labels.t("inbox.s054", "에이전트 전환");
-            case "protected_paths": return Labels.t("inbox.s066", "보호 경로 쓰기 예외");
-            case "release_failure_triage": return Labels.t("inbox.s067", "릴리즈 실패 대응");
             default: return kind;
         }
     }

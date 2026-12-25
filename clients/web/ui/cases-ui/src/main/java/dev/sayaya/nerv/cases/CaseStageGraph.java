@@ -11,6 +11,7 @@ import com.google.gwt.json.client.JSONBoolean;
 import com.google.gwt.json.client.JSONObject;
 import com.google.gwt.json.client.JSONString;
 import com.google.gwt.json.client.JSONValue;
+import dev.sayaya.nerv.bridge.CaseState;
 import dev.sayaya.nerv.bridge.Host;
 import dev.sayaya.nerv.components.FlowGraph;
 import dev.sayaya.nerv.components.SquadMatrix;
@@ -40,8 +41,9 @@ final class CaseStageGraph {
     }
 
     HTMLElement renderDynamicCaseStageGraph(String caseId, String currentState, List<CaseStepItem> steps, List<JSONValue> handoffs, boolean canEditSteps) {
-        boolean isDone = "verified".equals(currentState) || "closed".equals(currentState);
-        boolean alert = "at_risk".equals(currentState) || "blocked_on_decision".equals(currentState);
+        CaseState stEnum = CaseState.fromWire(currentState);
+        boolean isDone = stEnum.isTerminal();
+        boolean alert = stEnum.isAlert();
         List<FlowGraph.Node> nodes = new ArrayList<>();
         List<FlowGraph.Edge> edges = new ArrayList<>();
 

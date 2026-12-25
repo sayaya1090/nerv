@@ -3,6 +3,8 @@ package dev.sayaya.nerv.agents;
 import com.google.gwt.json.client.JSONObject;
 import com.google.gwt.json.client.JSONValue;
 import dev.sayaya.nerv.bridge.Host;
+import dev.sayaya.nerv.bridge.WorkKind;
+import dev.sayaya.nerv.bridge.WorkloadCol;
 import dev.sayaya.nerv.components.Icons;
 import dev.sayaya.nerv.components.Labels;
 import elemental2.dom.DomGlobal;
@@ -99,9 +101,9 @@ final class AgentsWorkloadMatrix {
             corner.setAttribute("scope", "col");
             add(corner, "span", Labels.t("agents.workloadMatrixCorner", "컴패니언 ╲ 상태"));
 
-            appendWorkloadColHeader(headRow, "queued", Labels.t("agents.workloadColQueued", "대기"), "warn", totalQueued);
-            appendWorkloadColHeader(headRow, "running", Labels.t("agents.workloadColRunning", "진행 중"), "active", totalRunning);
-            appendWorkloadColHeader(headRow, "done", Labels.t("agents.workloadColDone", "완료"), "done", totalDone);
+            appendWorkloadColHeader(headRow, WorkloadCol.QUEUED.wire(), Labels.t("agents.workloadColQueued", "대기"), "warn", totalQueued);
+            appendWorkloadColHeader(headRow, WorkloadCol.RUNNING.wire(), Labels.t("agents.workloadColRunning", "진행 중"), "active", totalRunning);
+            appendWorkloadColHeader(headRow, WorkloadCol.DONE.wire(), Labels.t("agents.workloadColDone", "완료"), "done", totalDone);
 
             HTMLElement tbody = add(table, "tbody", "");
             boolean is24h = "24h".equals(workloadRange);
@@ -197,9 +199,9 @@ final class AgentsWorkloadMatrix {
         }
 
         RowBuckets buckets = deduplicateRowBuckets(wl);
-        renderWorkloadMatrixCell(tr, seatId, "queued", buckets.upcomingItems, buckets.upcomingTotal);
-        renderWorkloadMatrixCell(tr, seatId, "running", buckets.currentItems, buckets.currentItems.size());
-        renderWorkloadMatrixCell(tr, seatId, "done", buckets.recentItems, buckets.recentTotal);
+        renderWorkloadMatrixCell(tr, seatId, WorkloadCol.QUEUED.wire(), buckets.upcomingItems, buckets.upcomingTotal);
+        renderWorkloadMatrixCell(tr, seatId, WorkloadCol.RUNNING.wire(), buckets.currentItems, buckets.currentItems.size());
+        renderWorkloadMatrixCell(tr, seatId, WorkloadCol.DONE.wire(), buckets.recentItems, buckets.recentTotal);
     }
 
     private static final class RowBuckets {
@@ -440,13 +442,15 @@ final class AgentsWorkloadMatrix {
     }
 
     private static String resolveCardMode(String colKey, JSONObject item) {
-        if ("running".equals(colKey)) return "running";
-        if ("queued".equals(colKey)) return "queued";
-        return "error".equals(str(item, "status")) ? "error" : "done";
+        WorkloadCol col = WorkloadCol.fromWire(colKey);
+        if (col == WorkloadCol.RUNNING) return WorkloadCol.RUNNING.wire();
+        if (col == WorkloadCol.QUEUED) return WorkloadCol.QUEUED.wire();
+        return "error".equals(str(item, "status")) ? "error" : WorkloadCol.DONE.wire();
     }
 
     private HTMLElement appendWorkloadKCard(HTMLElement container, JSONObject item, String cardMode) {
-        String kind = str(item, "kind");
+        WorkKind workKind = WorkKind.fromWire(str(item, "kind"));
+        String kind = workKind.wire();
         String id = str(item, "id");
         HTMLElement card = add(container, "button", "");
         card.setAttribute("type", "button");
@@ -456,7 +460,7 @@ final class AgentsWorkloadMatrix {
         card.setAttribute("data-work-bucket", cardMode);
         populateWorkloadKCardContent(card, item, cardMode);
         card.addEventListener("click", evt -> {
-            if ("case".equals(kind) && !id.isEmpty()) {
+            if (workKind == WorkKind.CASE && !id.isEmpty()) {
                 Host.go("/cases/" + com.google.gwt.http.client.URL.encodePathSegment(id));
             } else {
                 elemental2.dom.Element rtSec = DomGlobal.document.getElementById("scheduler-routines-section");
@@ -467,7 +471,7 @@ final class AgentsWorkloadMatrix {
     }
 
     private void populateWorkloadKCardContent(HTMLElement card, JSONObject item, String cardMode) {
-        String kind = str(item, "kind");
+        WorkKind workKind = WorkKind.fromWire(str(item, "kind"));
         String id = str(item, "id");
         String title = str(item, "title");
         String schedule = str(item, "schedule");
@@ -477,26 +481,26 @@ final class AgentsWorkloadMatrix {
         topRow.className = "workload-kcard-top";
         HTMLElement idCluster = add(topRow, "span", "");
         idCluster.className = "workload-kcard-id-cluster";
-        String kindLabel = "routine".equals(kind)
+        String kindLabel = workKind == WorkKind.ROUTINE
                 ? Labels.t("agents.workloadKindRoutine", "루틴")
                 : Labels.t("agents.workloadKindCase", "케이스");
         HTMLElement kindBadge = add(idCluster, "span", kindLabel);
         kindBadge.className = "workload-kind-tag";
-        kindBadge.setAttribute("data-work-kind", "routine".equals(kind) ? "routine" : "case");
-        kindBadge.setAttribute("data-tone", "running".equals(cardMode) ? "active" : ("error".equals(cardMode) ? "error" : ("routine".equals(kind) ? "done" : "neutral")));
+        kindBadge.setAttribute("data-work-kind", workKind.wire());
+        kindBadge.setAttribute("data-tone", WorkloadCol.RUNNING.matches(cardMode) ? "active" : ("error".equals(cardMode) ? "error" : (workKind == WorkKind.ROUTINE ? "done" : "neutral")));
         if (!id.isEmpty()) {
             add(idCluster, "code", id).className = "workload-kcard-id";
         }
 
         String stateLabel;
         String stateTone;
-        if ("running".equals(cardMode)) {
+        if (WorkloadCol.RUNNING.matches(cardMode)) {
             stateLabel = Labels.t("agents.workloadStatusRunning", "실행 중");
             stateTone = "active";
         } else if ("error".equals(cardMode)) {
             stateLabel = Labels.t("agents.workloadOutcomeError", "오류");
             stateTone = "error";
-        } else if ("queued".equals(cardMode)) {
+        } else if (WorkloadCol.QUEUED.matches(cardMode)) {
             stateLabel = Labels.t("agents.workloadOutcomeQueued", "대기");
             stateTone = "warn";
         } else {

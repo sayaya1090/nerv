@@ -850,6 +850,7 @@
     });
   }
   window.NervConsole=Object.freeze({
+    ENUMS: NERV_ENUMS,
     register, renderPanel, onPageCleanup, start, go, syncURL, decideHandoff, openHandoffCase, openHandoffDock, consumePreferredCaseTab, manageUsers:()=>queueMicrotask(()=>{openUserManagement();}), configureOIDC,
     setContextFocus,
     goBack: () => go(lastMainPath || menus[0]?.path || "/cases"),

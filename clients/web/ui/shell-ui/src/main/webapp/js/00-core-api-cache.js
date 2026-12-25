@@ -21,6 +21,45 @@
     projects:"PROJECTS", inbox:"DECISIONS", cases:"CASES", seats:"COMPANIONS", releases:"RELEASES",
     agents:"RUNTIMES", hub:"ARTIFACTS", cost:"TELEMETRY", settings:"SETTINGS", onboarding:"ONBOARDING"
   };
+  // Shared domain & UI data-* Enum constants (CASE-NERV-820)
+  const NERV_ENUMS = Object.freeze({
+    ZONE: Object.freeze({ SECURE: "secure", OPEN: "open" }),
+    POPOVER_STATE: Object.freeze({ OPEN: "open", CLOSED: "closed" }),
+    DOCK_STATE: Object.freeze({ OPEN: "open", CLOSED: "closed" }),
+    CASE_STATE: Object.freeze({
+      TRIAGE: "triage",
+      INVESTIGATING: "investigating",
+      COORDINATING: "coordinating",
+      CELL_RUNNING: "cell_running",
+      BLOCKED_ON_DECISION: "blocked_on_decision",
+      AT_RISK: "at_risk",
+      VERIFIED: "verified",
+      CLOSED: "closed",
+    }),
+    DECISION_KIND: Object.freeze({
+      CASE_PROPOSE: "case_propose",
+      CASE_PROPOSAL: "case_proposal",
+      DEPLOY_APPROVE: "deploy_approve",
+      MILESTONE_WAIVE: "milestone_waive",
+      RELEASE_FAILURE_TRIAGE: "release_failure_triage",
+      AGENT_CLARIFY: "agent_clarify",
+      DECLASSIFY: "declassify",
+      PROTECTED_PATHS: "protected_paths",
+      PACT_RATIFY: "pact_ratify",
+    }),
+    RELEASE_STATE: Object.freeze({
+      PLANNING: "planning",
+      TESTING: "testing",
+      READY: "ready",
+      DEPLOYING: "deploying",
+      RELEASED: "released",
+      ROLLING_BACK: "rolling_back",
+      ROLLED_BACK: "rolled_back",
+      ABORTED: "aborted",
+    }),
+    WORKLOAD_COL: Object.freeze({ QUEUED: "queued", RUNNING: "running", DONE: "done" }),
+    WORK_KIND: Object.freeze({ CASE: "case", ROUTINE: "routine" }),
+  });
   const modules = new Map();
   const loading = new Map();
   let token = "", zone = "", manager = false, menus = [], epoch = 0, page = 0;
