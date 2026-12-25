@@ -213,15 +213,15 @@ func (s *Service) runPactProducerTurn(params pactProducerTurnParams) pactProduce
 	wasInterrupted := params.isInterrupted(attemptCtx, params.runCtx)
 	liveTail := s.ActiveRunOutputSnapshot(params.runID)
 
-	turnStatus := "completed"
+	turnStatus := OutputStatusCompleted
 	turnExcerpt := strings.TrimSpace(turnOut.Text)
 	if turnExcerpt == "" {
 		turnExcerpt = strings.TrimSpace(liveTail)
 	}
 	if wasInterrupted || errors.Is(err, ErrManagerInterrupted) {
-		turnStatus = "interrupted"
+		turnStatus = OutputStatusInterrupted
 	} else if err != nil {
-		turnStatus = "failed"
+		turnStatus = OutputStatusFailed
 		if turnExcerpt == "" {
 			turnExcerpt = err.Error()
 		}

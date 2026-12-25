@@ -345,21 +345,21 @@ func (s *Service) runInvestigationTurn(ctx context.Context, req InvestigateReque
 	interrupted := errors.Is(invCtx.Err(), context.Canceled) && ctx.Err() == nil
 	liveTail := s.ActiveRunOutputSnapshot(runID)
 
-	outStatus := "completed"
+	outStatus := OutputStatusCompleted
 	outText := strings.TrimSpace(out.Text)
 	if outText == "" {
 		outText = strings.TrimSpace(liveTail)
 	}
 	if out.NeedsUserInput {
-		outStatus = "awaiting_input"
+		outStatus = OutputStatusAwaitingInput
 		if outText == "" {
 			outText = out.QuestionText
 		}
 	}
 	if interrupted {
-		outStatus = "interrupted"
+		outStatus = OutputStatusInterrupted
 	} else if err != nil {
-		outStatus = "failed"
+		outStatus = OutputStatusFailed
 		if outText == "" {
 			outText = err.Error()
 		}

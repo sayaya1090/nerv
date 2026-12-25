@@ -96,6 +96,7 @@ func (s *Service) BackMergeReleasedBranchToMain(ctx context.Context, rel deliver
 		if resolver := s.getAutoMergeConflictResolver(); resolver != nil {
 			prStatus := delivery.ReleasePRStatus{
 				Kind:       delivery.ReleasePRKindBackMerge,
+				ReleaseID:  rel.ReleaseID,
 				Connector:  conn.Name(),
 				Repo:       conn.Target(),
 				Number:     created.Number,
@@ -114,7 +115,7 @@ func (s *Service) BackMergeReleasedBranchToMain(ctx context.Context, rel deliver
 				cr.URL = res.PRURL
 			}
 			res.ConflictResolve = &cr
-			if cr.Status == "auto_merged" {
+			if cr.Status == ConflictResolveAutoMerged {
 				res.Merged = true
 				res.SkippedReason = ""
 			}
@@ -129,7 +130,7 @@ func (s *Service) BackMergeReleasedBranchToMain(ctx context.Context, rel deliver
 	}
 
 	mRes, mErr := ops.MergePullRequest(ctx, created.Number, port.GitHubPRMergeRequest{
-		MergeMethod: "merge",
+		MergeMethod: string(delivery.PRMergeMethodMerge),
 		SHA:         strings.TrimSpace(live.HeadSHA),
 	})
 	if mErr != nil {

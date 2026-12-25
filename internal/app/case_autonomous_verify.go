@@ -266,12 +266,12 @@ func (s *Service) solveCaseBySteps(
 			if excerptText == "" {
 				excerptText = liveSnap
 			}
-			statusStr := "completed"
+			statusStr := OutputStatusCompleted
 			if out.NeedsUserInput {
-				statusStr = "awaiting_input"
+				statusStr = OutputStatusAwaitingInput
 			}
 			if len(tampered) > 0 || execErr != nil {
-				statusStr = "failed"
+				statusStr = OutputStatusFailed
 			}
 			_ = s.RecordCaseAgentOutput(c.Zone, CaseAgentOutputEntry{
 				RunID:          runID,

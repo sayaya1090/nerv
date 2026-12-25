@@ -186,7 +186,7 @@ func (s *Server) launchSolveGoroutine(c *caseflow.Case, req app.AutonomousSolveR
 				session = c.AssignedSession
 			}
 			// Manager-supplied parameters and validation errors may describe secure resources.
-			entry := app.CaseAgentOutputEntry{CaseID: c.ID, RunID: requestID, Zone: zone.Secure, TaskID: "case_solve", SeatID: seat, SessionID: session, Mode: "dispatch", Status: "failed", RequestSummary: c.Goal, Excerpt: err.Error()}
+			entry := app.CaseAgentOutputEntry{CaseID: c.ID, RunID: requestID, Zone: zone.Secure, TaskID: "case_solve", SeatID: seat, SessionID: session, Mode: "dispatch", Status: app.OutputStatusFailed, RequestSummary: c.Goal, Excerpt: err.Error()}
 			if writeErr := s.svc.RecordCaseAgentOutput(c.Zone, entry); writeErr != nil {
 				log.Printf("record solve error for %s (%s): %v", c.ID, requestID, writeErr)
 			}

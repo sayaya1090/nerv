@@ -397,12 +397,12 @@ func (s *Service) RetryReleaseBranchPRMerge(ctx context.Context, pending Pending
 		res.Error = fmt.Sprintf("PR #%d still has merge conflicts", pending.PRNumber)
 		return res
 	}
-	method := strings.TrimSpace(pending.MergeMethod)
-	if method == "" {
-		method = "merge"
+	method := pending.MergeMethod
+	if !method.Valid() {
+		method = delivery.PRMergeMethodMerge
 	}
 	mRes, mErr := ops.MergePullRequest(ctx, pending.PRNumber, port.GitHubPRMergeRequest{
-		MergeMethod: method,
+		MergeMethod: string(method),
 		SHA:         strings.TrimSpace(live.HeadSHA),
 	})
 	if mErr != nil {

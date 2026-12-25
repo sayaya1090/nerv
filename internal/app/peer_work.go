@@ -807,11 +807,11 @@ func (g *peerGroup) runPeer(st archetype.Seat, p PeerWork) peerResult {
 				excerpt = err.Error()
 			}
 			if turnOut.TokensUsed > 0 || turnOut.DurationMS > 0 || turnOut.CacheUsage != nil || excerpt != "" || err != nil {
-				peerStatus := "completed"
+				peerStatus := OutputStatusCompleted
 				if err != nil {
-					peerStatus = "failed"
+					peerStatus = OutputStatusFailed
 				} else if turnOut.NeedsUserInput {
-					peerStatus = "awaiting_input"
+					peerStatus = OutputStatusAwaitingInput
 				}
 				_ = s.RecordCaseAgentOutput(c.Zone, CaseAgentOutputEntry{
 					RunID:          turnRunID,

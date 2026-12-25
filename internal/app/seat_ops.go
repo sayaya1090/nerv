@@ -231,15 +231,15 @@ func (s *Service) ConsultPublishedSeat(ctx context.Context, task port.RemoteRequ
 		RequestPrompt:  fallbackPrompt,
 	})
 	answer, err := s.askSeat(fallbackCtx, task.Zone, task.Seat, sessID, fallbackPrompt, task.Project, "")
-	outStatus := "completed"
+	outStatus := OutputStatusCompleted
 	outText := strings.TrimSpace(answer.Answer)
 	if err != nil {
-		outStatus = "failed"
+		outStatus = OutputStatusFailed
 		if outText == "" {
 			outText = err.Error()
 		}
 	} else if answer.Source != "delegate_consult" || answer.Error != "" {
-		outStatus = "failed"
+		outStatus = OutputStatusFailed
 		if outText == "" {
 			outText = firstNonEmptyStr(answer.Error, "remote agent consultation failed")
 		}
@@ -1199,7 +1199,7 @@ func (s *Service) SeatInquiriesForRuns(ctx context.Context, readerZone zone.Zone
 			}
 		}
 		for _, r := range s.CaseAgentOutputsForLoaded(c, readerZone, active) {
-			appendCaseTurn(SeatInquiry{WorkspaceID: c.WorkspaceID, OutputID: r.OutputID, CacheUsage: r.CacheUsage, CaseID: c.ID, RunID: r.RunID, Status: r.Status, InquiryID: "case_" + firstNonEmptyStr(r.RunID, r.OutputID), Zone: r.Zone, SeatID: r.SeatID, SessionID: r.SessionID, Delegate: r.Delegate, AskedAt: r.CreatedAt, Question: firstNonEmptyStr(r.RequestSummary, r.RequestPrompt), Answer: firstNonEmptyStr(r.Excerpt, r.Headline)})
+			appendCaseTurn(SeatInquiry{WorkspaceID: c.WorkspaceID, OutputID: r.OutputID, CacheUsage: r.CacheUsage, CaseID: c.ID, RunID: r.RunID, Status: string(r.Status), InquiryID: "case_" + firstNonEmptyStr(r.RunID, r.OutputID), Zone: r.Zone, SeatID: r.SeatID, SessionID: r.SessionID, Delegate: r.Delegate, AskedAt: r.CreatedAt, Question: firstNonEmptyStr(r.RequestSummary, r.RequestPrompt), Answer: firstNonEmptyStr(r.Excerpt, r.Headline)})
 		}
 	}
 	for _, r := range active {
