@@ -148,3 +148,42 @@ test('CASE-NERV-707: inbox drawer syncs body.inbox-drawer-open, smart CSS offset
   assert.equal(api.isOpen(), true);
   assert.equal(dockOpen, true, 'desktop bottom-dock viewport must allow offset dock + drawer');
 });
+
+test('CASE-NERV-708: inbox drawer lazy-loads inbox module, includes remote handoffs/org proposals, compacts cards, and polishes mobile UX', () => {
+  const indexHtml = read('shell-ui/src/main/webapp/index.html');
+  const drawerJs = read('shell-ui/src/main/webapp/js/07-inbox-drawer.js');
+  const drawerCss = read('shell-ui/src/main/webapp/css/18-domain-hubs-and-drawers.css');
+  const inboxJava = read('inbox-ui/src/main/java/dev/sayaya/nerv/inbox/Inbox.java');
+  const cardJava = read('inbox-ui/src/main/java/dev/sayaya/nerv/inbox/InboxDecisionCard.java');
+  const remoteJava = read('inbox-ui/src/main/java/dev/sayaya/nerv/inbox/InboxRemotePanel.java');
+
+  // 1. Lazy-load inbox GWT module on drawer open + unified pending count
+  assert.match(drawerJs, /!modules\.has\("inbox_drawer"\)/, 'refreshInboxDrawer must check whether inbox_drawer surface is registered');
+  assert.match(drawerJs, /screen\("inbox"\)/, 'refreshInboxDrawer must lazy-load inbox GWT module when inbox_drawer is not yet registered');
+  assert.match(drawerJs, /mountInboxDrawerSurface\(data\)/, 'refreshInboxDrawer must mount unified inbox_drawer surface');
+  assert.match(drawerJs, /countInboxPendingItems\(data\)/, 'drawer badge/count must aggregate items, remote_requests, org_proposals, and org_provisions');
+
+  // 2. Inbox.java registers inbox_drawer and renders remote_requests + org_proposals + org_provisions in DRAWER mode
+  assert.match(inboxJava, /Host\.register\("inbox_drawer",\s*this::renderDrawer\)/);
+  assert.match(inboxJava, /enum InboxSurface/);
+  assert.match(inboxJava, /remotePanel\.renderHandoff\(container,\s*job,\s*hKey\)/);
+  assert.match(inboxJava, /remotePanel\.renderOrgProposal\(container,\s*prop,\s*pid,\s*canApproveOrg\)/);
+  assert.match(inboxJava, /remotePanel\.renderOrgProvision\(container,\s*prov,\s*provId,\s*canApproveOrg\)/);
+  assert.match(remoteJava, /void renderHandoff\(HTMLElement mountParent,/);
+  assert.match(remoteJava, /void renderOrgProposal\(HTMLElement mountParent,/);
+  assert.match(remoteJava, /void renderOrgProvision\(HTMLElement mountParent,/);
+
+  // 3. Compact drawer card density preserving high-risk inspectEvidence contract
+  assert.match(cardJava, /boolean compactDrawer = effSurface\.isDrawer\(\);/);
+  assert.match(cardJava, /inbox-card is-drawer-card/);
+  assert.match(cardJava, /drawerDetails\.className = "inbox-drawer-details"/);
+  assert.match(cardJava, /if \(compactDrawer\) evGate\.open = false;/);
+  assert.match(cardJava, /RxHost\.inspectEvidence\(caseId,\s*id\)/);
+
+  // 4. Mobile (<= 720px) toolbar compactness, scrim backdrop click-to-close, and safe-area-inset-bottom
+  assert.match(indexHtml, /id="inbox-drawer-scrim"/);
+  assert.match(drawerJs, /scrim\.addEventListener\("click",\s*\(\)\s*=>\s*closeInboxDrawer\(\)\)/);
+  assert.match(drawerCss, /@media\s*\(max-width:\s*720px\)[\s\S]*\.inbox-drawer-toggle-label\s*\{\s*display:\s*none;/s);
+  assert.match(drawerCss, /@media\s*\(max-width:\s*720px\)[\s\S]*\.inbox-drawer-scrim\s*\{/s);
+  assert.match(drawerCss, /padding-bottom:\s*calc\(12px\s*\+\s*env\(safe-area-inset-bottom,\s*0px\)\);/);
+});

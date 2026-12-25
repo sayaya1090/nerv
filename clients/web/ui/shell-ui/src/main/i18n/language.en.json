@@ -926,5 +926,6 @@
   "shell.inboxDrawer.openFull": "Full Batch Triage (/inbox)",
   "shell.inboxDrawer.close": "Close approval queue",
   "shell.inboxDrawer.empty": "No pending approvals right now.",
+  "shell.inboxDrawer.loading": "Loading approval queue…",
   "shell.inboxDrawer.openInInbox": "Detail / Batch"
 }
