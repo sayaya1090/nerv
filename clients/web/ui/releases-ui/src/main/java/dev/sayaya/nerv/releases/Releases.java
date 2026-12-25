@@ -418,11 +418,6 @@ public class Releases implements EntryPoint {
         boolean workspaceTests = bool(payload, "can_operate_workspace_release");
         Host.onPageCleanup(MilestoneDetailModal::closeModalSilently);
         syncGraphSelectionFromUrl(trimmedDetail, releases);
-        if (!releases.isEmpty()) {
-            Set<String> vsArchived = loadArchivedReleases();
-            panel("value-stream", panelRoot -> ReleaseValueStream.render(panelRoot, this, issues, cases, releases, vsArchived),
-                    selectedGraphReleaseId, releaseGraphSignature(releases), issues.size(), cases.size(), new ArrayList<>(vsArchived));
-        }
         if (!releases.isEmpty() || !projects.isEmpty()) {
             pipelineGraph.renderReleaseGraph(payload, projects, releases, cases, Host.canManage() || workspaceTests, Host.canManage() || bool(payload, "can_rollback_workspace_release"));
         }

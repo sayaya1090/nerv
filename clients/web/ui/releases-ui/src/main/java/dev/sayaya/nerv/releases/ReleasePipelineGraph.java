@@ -547,15 +547,6 @@ final class ReleasePipelineGraph {
                     + Labels.t("releases.s019", "릴리즈 ") + visibleReleases + Labels.t("releases.s034", "건")
                     + (finalArchivedCount > 0 && !host.showArchivedReleases ? " " + Labels.t("releases.graph.archivedHidden", "(아카이브 {0}건 숨김)", finalArchivedCount) : "");
             add(head, "span", metaText).className = "panel-meta";
-            if (finalArchivedCount > 0) {
-                String archBtnLabel = host.showArchivedReleases
-                        ? Labels.t("releases.graph.hideArchived", "아카이브 숨기기")
-                        : Labels.t("releases.graph.showArchived", "아카이브 {0}건 보기").replace("{0}", String.valueOf(finalArchivedCount));
-                action(head, archBtnLabel, () -> {
-                    host.showArchivedReleases = !host.showArchivedReleases;
-                    if (!host.lastSource.isEmpty()) host.render(host.lastSource, host.lastDetail);
-                }, false);
-            }
 
             // Prominent Production Gate CTA banner above the pipeline graph when a prod stage is unlocked.
             HTMLElement gateCtaSlot = add(graphBox, "div", "");
@@ -727,120 +718,6 @@ final class ReleasePipelineGraph {
                     if (total > 0) {
                         add(candHead, "span", passed + "/" + total).className = "rel-pipe-ms-ratio";
                         progress(cand, passed, total);
-                    }
-                }
-
-                // Collapsible per-stage verification items directly on the stage node
-                JSONObject gateRow = activeRow != null ? activeRow : liveRow;
-                if (gateRow != null) {
-                    JSONObject gr = obj(gateRow, "release");
-                    List<JSONObject> stageGates = new ArrayList<>();
-                    int gatePassed = 0;
-                    for (JSONObject m : host.objects(gr, "test_schedule")) {
-                        String mStage = str(m, "stage_id").trim();
-                        boolean match = "__unassigned__".equals(pid)
-                                ? mStage.isEmpty()
-                                : (pid.equals(mStage) || (mStage.isEmpty() && pid.equals(str(gr, "project_id").trim())));
-                        if (!match) continue;
-                        stageGates.add(m);
-                        String st = str(m, "status").trim();
-                        if ("passed".equals(st) || "waived".equals(st)) gatePassed++;
-                    }
-                    if (!stageGates.isEmpty()) {
-                        HTMLElement gateBox = add(node, "details", "");
-                        gateBox.className = "rel-pipe-node-gates";
-                        gateBox.addEventListener("click", evt -> evt.stopPropagation());
-                        gateBox.addEventListener("toggle", evt -> DomGlobal.requestAnimationFrame(ts ->
-                                drawPipelineEdges(canvas, edges, host.selectedGraphStage.isEmpty() ? "" : ("st:" + host.selectedGraphStage))));
-                        HTMLElement gSum = add(gateBox, "summary", Labels.t("releases.stage.gatesSummary", "검증 항목 {0}개 ({1}/{0})", stageGates.size(), gatePassed));
-                        gSum.className = "rel-pipe-node-gates-sum";
-                        HTMLElement gList = add(gateBox, "ul", "");
-                        gList.className = "rel-pipe-node-gate-list";
-                        boolean stageLockedNode = !blockingUps.isEmpty();
-                        String grState = str(gr, "state").trim();
-                        boolean grFinalized = "deployed".equals(grState) || "rolled_back".equals(grState) || "aborted".equals(grState);
-                        for (JSONObject gm : stageGates) {
-                            HTMLElement li = add(gList, "li", "");
-                            li.className = "rel-pipe-node-gate-item";
-                            String gst = str(gm, "status").trim();
-                            boolean gmManual = str(gm, "workflow").isEmpty() && str(gm, "script").isEmpty();
-                            if (!stageLockedNode && !grFinalized && gmManual && (gst.isEmpty() || "pending".equals(gst))) {
-                                gst = "running";
-                            }
-                            String gTone = stageLockedNode ? "locked"
-                                    : (("passed".equals(gst) || "waived".equals(gst)) ? "done"
-                                    : ("failed".equals(gst) ? "error"
-                                    : ("running".equals(gst) ? "active" : "warn")));
-                            String gLbl = stageLockedNode ? Labels.t("releases.stage.waitingUpstreamShort", "선행 대기")
-                                    : ("passed".equals(gst) ? Labels.t("releases.gate.passedShort", "통과")
-                                    : ("waived".equals(gst) ? Labels.t("releases.gate.waivedShort", "면제")
-                                    : ("failed".equals(gst) ? Labels.t("releases.s028", "실패")
-                                    : ("running".equals(gst) ? Labels.t("releases.s025", "진행 중") : Labels.t("releases.s029", "대기")))));
-                            add(li, "span", "").className = "rel-pipe-gate-dot tone-" + gTone;
-                            String gTitle = str(gm, "title").trim();
-                            if (gTitle.isEmpty()) gTitle = str(gm, "milestone_id").trim();
-                            add(li, "span", gTitle).className = "rel-pipe-gate-name";
-                            add(li, "span", gLbl).className = "rel-pipe-gate-st tone-" + gTone;
-                        }
-                    }
-                }
-
-                // Micro action footer on stage node (deploy when ready, or quick approval CTA on unlocked prod stage)
-                if (!"__unassigned__".equals(pid) && activeRow != null && blockingUps.isEmpty()) {
-                    JSONObject ar = obj(activeRow, "release");
-                    JSONObject arReady = host.stageReadinessFor(activeRow, pid);
-                    String arId = str(ar, "release_id");
-                    String arState = str(ar, "state");
-                    boolean arInFlight = "deploying".equals(arState) || "rolling_back".equals(arState);
-                    boolean arFinal = "released".equals(arState) || "rolled_back".equals(arState) || "rollback_failed".equals(arState) || host.isStageReleased(ar, pid);
-                    boolean isProdNode = "production".equals(env) || "prod".equals(env);
-                    boolean arApprovalReq = bool(activeRow, "deploy_approval_requested");
-                    boolean arApprovalApproved = bool(activeRow, "deploy_approval_approved");
-                    if (canManage && bool(arReady, "ready")) {
-                        HTMLElement foot = add(node, "div", "");
-                        foot.className = "rel-pipe-node-actions";
-                        String arLabel = host.formatReleaseLabel(arId, str(ar, "version")) + " [" + stageName + "]";
-                        HTMLElement depBtn = add(foot, "button", Labels.t("releases.gate.deployStageShort", "이 스테이지 배포"));
-                        depBtn.setAttribute("type", "button");
-                        depBtn.className = "rel-pipe-mini-btn is-promote";
-                        depBtn.addEventListener("click", evt -> {
-                            evt.stopPropagation();
-                            Host.deployReleaseStage(arId, arLabel, pid);
-                        });
-                    } else if (isProdNode && !arInFlight && !arFinal && arApprovalApproved) {
-                        HTMLElement foot = add(node, "div", "");
-                        foot.className = "rel-pipe-node-actions";
-                        HTMLElement checkBtn = add(foot, "button", Labels.t("releases.gate.checkGatesShort", "잔여 관문 확인"));
-                        checkBtn.setAttribute("type", "button");
-                        checkBtn.className = "rel-pipe-mini-btn";
-                        checkBtn.addEventListener("click", evt -> {
-                            evt.stopPropagation();
-                            HTMLElement nodeEl = stageNodes.get(pid);
-                            if (nodeEl != null) nodeEl.click();
-                        });
-                    } else if (isProdNode && !arInFlight && !arFinal && arApprovalReq) {
-                        HTMLElement foot = add(node, "div", "");
-                        foot.className = "rel-pipe-node-actions";
-                        HTMLElement inboxBtn = add(foot, "button", Labels.t("releases.gate.goInboxShort", "수신함 승인 확인"));
-                        inboxBtn.setAttribute("type", "button");
-                        inboxBtn.className = "rel-pipe-mini-btn is-approval";
-                        inboxBtn.addEventListener("click", evt -> {
-                            evt.stopPropagation();
-                            Host.go("/inbox");
-                        });
-                    } else if (canManage && isProdNode && !arInFlight && !arFinal && !arApprovalReq) {
-                        JSONObject arDep = obj(ar, "deployment");
-                        String defSha = arDep == null ? "" : str(arDep, "candidate_sha");
-                        HTMLElement foot = add(node, "div", "");
-                        foot.className = "rel-pipe-node-actions";
-                        final String reqSha = defSha;
-                        HTMLElement reqBtn = add(foot, "button", Labels.t("releases.gate.requestShort", "배포 승인 요청"));
-                        reqBtn.setAttribute("type", "button");
-                        reqBtn.className = "rel-pipe-mini-btn is-approval";
-                        reqBtn.addEventListener("click", evt -> {
-                            evt.stopPropagation();
-                            Host.requestReleaseDeploy(arId, "", reqSha);
-                        });
                     }
                 }
             }
