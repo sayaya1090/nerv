@@ -89,6 +89,7 @@ type securityAndCacheState struct {
 	harnessSessMu      sync.Mutex
 	harnessFileCache   map[string]cachedHarnessFileMeta
 	harnessListCache   map[string]cachedHarnessSessionList
+	projCache          ledgerProjectionCache
 }
 
 func newSecurityAndCacheState() securityAndCacheState {
