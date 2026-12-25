@@ -612,7 +612,7 @@ final class ReleasePipelineGraph {
                 String pid = ent.getKey();
                 JSONObject proj = stageById.get(pid);
                 List<JSONObject> rows = stageReleases.get(pid);
-                String tone = host.stageTone(rows, pid);
+                String tone = host.stageTone(rows, pid, proj);
                 boolean isSel = pid.equals(host.selectedGraphStage);
 
                 HTMLElement node = add(stCol, "div", "");
@@ -622,7 +622,18 @@ final class ReleasePipelineGraph {
                 node.addEventListener("click", evt -> {
                     if (pid.equals(host.selectedGraphStage)) return;
                     host.selectGraphStage(pid);
-                    host.selectGraphRelease("");
+                    boolean keepSelectedRelease = false;
+                    if (!host.selectedGraphReleaseId.isEmpty() && rows != null) {
+                        for (JSONObject rRow : rows) {
+                            if (host.selectedGraphReleaseId.equals(str(obj(rRow, "release"), "release_id"))) {
+                                keepSelectedRelease = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (!keepSelectedRelease) {
+                        host.selectGraphRelease("");
+                    }
                     for (Map.Entry<String, HTMLElement> ne : stageNodes.entrySet()) {
                         if (pid.equals(ne.getKey())) ne.getValue().classList.add("is-selected");
                         else ne.getValue().classList.remove("is-selected");
@@ -653,9 +664,9 @@ final class ReleasePipelineGraph {
                                 : Labels.t("releases.env.stagingTooltip", "검증 관문 통과 시 자동 배포 후 다음 스테이지로 승격")));
                 }
 
-                // Live released candidate & active candidate candidate (stage-aware!)
+                // Live released candidate & active candidate (stage-aware, preferring selected/unlocked release!)
                 JSONObject liveRow = host.findLatestReleasedForStage(rows, pid);
-                JSONObject activeRow = host.findFirstPendingForStage(rows, pid, archivedIds);
+                JSONObject activeRow = host.findFirstPendingForStage(rows, pid, archivedIds, proj, host.selectedGraphReleaseId);
                 if (liveRow != null) {
                     JSONObject lr = obj(liveRow, "release");
                     HTMLElement fl = add(node, "div", "");
@@ -843,7 +854,7 @@ final class ReleasePipelineGraph {
             String pEnv = str(proj, "default_environment").trim();
             if (!"production".equals(pEnv) && !"prod".equals(pEnv)) continue;
             List<JSONObject> pRows = stageReleases.get(pid);
-            JSONObject activeRow = host.findFirstPendingForStage(pRows, pid, archivedIds);
+            JSONObject activeRow = host.findFirstPendingForStage(pRows, pid, archivedIds, proj, host.selectedGraphReleaseId);
             if (activeRow == null) continue;
             JSONObject ar = obj(activeRow, "release");
             if (ar == null) continue;
@@ -947,7 +958,7 @@ final class ReleasePipelineGraph {
                         drawPipelineEdges(canvas, edges, host.selectedGraphStage.isEmpty() ? "" : ("st:" + host.selectedGraphStage));
                     }
                 }));
-        }, projects, host.releaseGraphSignature(releases), payload.get("repo_heads"), canManage, host.showArchivedReleases, host.selectedGraphStage, new ArrayList<>(archivedIds));
+        }, projects, host.releaseGraphSignature(releases), payload.get("repo_heads"), canManage, host.showArchivedReleases, host.selectedGraphStage, host.selectedGraphReleaseId, new ArrayList<>(archivedIds));
 
         // Selected Stage Detail Panel as an independent panelAt("releases-detail") so
         // unrelated releases or repo_heads updates never rebuild the active detail card.
@@ -972,9 +983,10 @@ final class ReleasePipelineGraph {
                     }
                 }
                 if (selectedRow == null) {
-                    selectedRow = host.findFirstActive(selRows, archivedIds);
+                    selectedRow = host.findFirstPendingForStage(selRows, host.selectedGraphStage, archivedIds, selProj, "");
+                    if (selectedRow == null) selectedRow = host.findFirstActive(selRows, archivedIds);
                     if (selectedRow == null) selectedRow = selRows.get(0);
-                    host.selectedGraphReleaseId = str(obj(selectedRow, "release"), "release_id");
+                    host.selectGraphRelease(str(obj(selectedRow, "release"), "release_id"));
                 }
             }
             final JSONObject finalSelectedRow = selectedRow;
