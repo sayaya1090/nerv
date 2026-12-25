@@ -37,12 +37,19 @@ test('CASE-NERV-780: shell-ui JS syncs workspace/zone into #mobile-context-chip 
   assert.match(assembledJs, /function syncMobileContextChip\(data\)/);
 });
 
-test('CASE-NERV-780: mobile CSS hides desktop #active-workspace/#zone selects at <=720px and shows compact ellipsis #mobile-context-chip', () => {
-  const css = read('shell-ui/src/main/webapp/console.css');
-  assert.match(css, /\.mobile-context-anchor\s*\{\s*display:\s*none;\s*\}/);
-  assert.match(css, /\.toolbar\s*>\s*#active-workspace,\s*\.toolbar-controls\s*>\s*#zone\s*\{\s*display:\s*none\s*!important;\s*\}/);
-  assert.match(css, /\.mobile-context-label\s*\{[^}]*text-overflow:\s*ellipsis;/);
-  assert.match(css, /\.mobile-context-popover\s*\{[^}]*position:\s*fixed;/);
+test('CASE-NERV-780 / CASE-NERV-813: mobile context chip exposes data-zone, data-workspace-id, data-popover-state and delegates real layout checks to Playwright E2E', () => {
+  const navJs = read('shell-ui/src/main/webapp/js/05-core-routing-nav.js');
+  const e2e = read('test/e2e-console-regressions.cjs');
+
+  assert.match(navJs, /setAttribute\("data-zone",\s*activeZone\)/);
+  assert.match(navJs, /setAttribute\("data-workspace-id",/);
+  assert.match(navJs, /setAttribute\("data-popover-state",\s*"open"\)/);
+  assert.match(navJs, /setAttribute\("data-popover-state",\s*"closed"\)/);
+
+  // Actual computed visibility, boundingBox height/width, and horizontal overflow are verified in real Chromium:
+  assert.match(e2e, /getComputedStyle\(anchor\)\.display/);
+  assert.match(e2e, /data-popover-state="open"/);
+  assert.match(e2e, /assertNoHorizontalOverflow/);
 });
 
 test('CASE-NERV-780: shell-ui KO/EN i18n bundles define symmetric mobile context keys', () => {

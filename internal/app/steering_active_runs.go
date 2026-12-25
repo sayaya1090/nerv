@@ -70,6 +70,51 @@ const (
 	delegateInterruptCallTimeout = 5 * time.Second
 )
 
+// OutputStatus declares the terminal outcome of a recorded agent turn or case execution output.
+type OutputStatus string
+
+const (
+	OutputStatusCompleted     OutputStatus = "completed"
+	OutputStatusFailed        OutputStatus = "failed"
+	OutputStatusInterrupted   OutputStatus = "interrupted"
+	OutputStatusAwaitingInput OutputStatus = "awaiting_input"
+	OutputStatusIncomplete    OutputStatus = "incomplete"
+)
+
+// Valid reports whether s is a recognized OutputStatus enum value.
+func (s OutputStatus) Valid() bool {
+	switch s {
+	case OutputStatusCompleted, OutputStatusFailed, OutputStatusInterrupted, OutputStatusAwaitingInput, OutputStatusIncomplete:
+		return true
+	default:
+		return false
+	}
+}
+
+// IsFailure reports whether the output represents an error or interrupted outcome.
+func (s OutputStatus) IsFailure() bool {
+	return s == OutputStatusFailed || s == OutputStatusInterrupted
+}
+
+// NormalizeOutputStatus maps raw/legacy status strings into a canonical OutputStatus,
+// explicitly falling back to OutputStatusFailed for unknown non-empty values.
+func NormalizeOutputStatus(raw string) OutputStatus {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "completed", "ok", "success":
+		return OutputStatusCompleted
+	case "awaiting_input":
+		return OutputStatusAwaitingInput
+	case "incomplete":
+		return OutputStatusIncomplete
+	case "interrupted", "cancelled", "canceled":
+		return OutputStatusInterrupted
+	case "failed", "error":
+		return OutputStatusFailed
+	default:
+		return OutputStatusFailed
+	}
+}
+
 // CaseAgentOutputEntry records bounded recent output (and the request sent to the agent) from an investigation,
 // execution, or verification turn on a Case so operators can inspect both request and output before steering.
 type CaseAgentOutputEntry struct {
@@ -88,7 +133,7 @@ type CaseAgentOutputEntry struct {
 	Delegate        string           `json:"delegate"`
 	Zone            zone.Zone        `json:"zone"`
 	Mode            string           `json:"mode"`   // "investigate" | "execute" | "consult_extract" | "verify"
-	Status          string           `json:"status"` // "completed" | "interrupted" | "failed"
+	Status          OutputStatus     `json:"status"` // OutputStatusCompleted | OutputStatusInterrupted | OutputStatusFailed
 	RequestSummary  string           `json:"request_summary,omitempty"`
 	RequestPrompt   string           `json:"request_prompt,omitempty"`
 	Headline        string           `json:"headline"`

@@ -6,48 +6,31 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const uiRoot = path.resolve(__dirname, '..');
+const read = rel => fs.readFileSync(path.join(uiRoot, rel), 'utf8');
 
-test('CASE-NERV-619: inbox summary grid and option detail fields align columns across cards', () => {
-  const baseCss = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/css/00-base-and-shell.css'), 'utf8');
-  const consoleCss = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/console.css'), 'utf8');
+// CASE-NERV-813: Layout geometry (toolbar toggle height alignment, drawer option stacking,
+// and Container Query width-aware wrapping at 1024/720/375px) is verified in real Chromium
+// by `inbox-drawer-layout.cjs` using getBoundingClientRect() / getComputedStyle().
+// This unit test enforces the structural DOM data-* contract and E2E wiring only.
 
-  assert.match(
-    baseCss,
-    /\.inbox-summary-grid\s*\{[^}]*grid-template-columns:\s*repeat\(4,\s*minmax\(0,\s*1fr\)\);/s,
-    '.inbox-summary-grid must use fixed equal-width tracks instead of auto-fit'
-  );
-  assert.match(
-    baseCss,
-    /\.inbox-option-detail\s+\.field\s*\{[^}]*grid-template-columns:\s*112px\s+minmax\(0,\s*1fr\);/s,
-    '.inbox-option-detail .field (예상 결과 / 검토 위험) must use a fixed label column width so values align vertically across different cards and rows'
-  );
-  assert.ok(consoleCss.includes('.inbox-option-detail .field'), 'assembled console.css must include .inbox-option-detail .field alignment rule');
+test('CASE-NERV-813: InboxDecisionCard emits standardized data-* attributes for cards and options', () => {
+  const java = read('inbox-ui/src/main/java/dev/sayaya/nerv/inbox/InboxDecisionCard.java');
+  assert.match(java, /setAttribute\("data-decision-id"/);
+  assert.match(java, /setAttribute\("data-decision-kind"/);
+  assert.match(java, /setAttribute\("data-risk-tier"/);
+  assert.match(java, /setAttribute\("data-inbox-surface"/);
+  assert.match(java, /setAttribute\("data-option-key"/);
+  assert.match(java, /setAttribute\("data-option-variant"/);
+  assert.match(java, /setAttribute\("data-recommended"/);
 });
 
-test('CASE-NERV-784: toolbar inbox toggle height matches dropdowns and drawer option detail fields stack cleanly', () => {
-  const drawerCss = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/css/18-domain-hubs-and-drawers.css'), 'utf8');
-  const consoleCss = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/console.css'), 'utf8');
-
-  assert.match(
-    drawerCss,
-    /\.inbox-drawer-toggle\s*\{[^}]*height:\s*56px;[^}]*\}/s,
-    '.inbox-drawer-toggle desktop height must align with toolbar md-outlined-select dropdowns (56px)'
-  );
-  assert.match(
-    drawerCss,
-    /#inbox-drawer\s+\.inbox-option-row\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\);/s,
-    '#inbox-drawer .inbox-option-row must stack into a single column so action buttons do not crush detail fields'
-  );
-  assert.match(
-    drawerCss,
-    /#inbox-drawer\s+\.inbox-option-detail\s+\.field\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\);/s,
-    '#inbox-drawer .inbox-option-detail .field must stack label above value so expected_outcome never wraps 1 character per line'
-  );
-  assert.match(
-    drawerCss,
-    /#inbox-drawer\s+\.inbox-option-detail\s+\.field\s*>\s*:last-child\s*\{[^}]*word-break:\s*keep-all;/s,
-    '#inbox-drawer .inbox-option-detail .field value must use word-break: keep-all'
-  );
-  assert.ok(consoleCss.includes('#inbox-drawer .inbox-option-row'), 'assembled console.css must include #inbox-drawer .inbox-option-row');
-  assert.ok(consoleCss.includes('#inbox-drawer .inbox-option-detail .field'), 'assembled console.css must include #inbox-drawer .inbox-option-detail .field');
+test('CASE-NERV-784 / CASE-NERV-809 / CASE-NERV-813: inbox-drawer-layout.cjs verifies real Chromium button height, drawer field width, and /inbox narrow-width wrapping', () => {
+  const e2e = read('test/inbox-drawer-layout.cjs');
+  assert.match(e2e, /getBoundingClientRect\(\)/);
+  assert.match(e2e, /getComputedStyle\(el\)/);
+  assert.match(e2e, /data-inbox-surface="drawer"/);
+  assert.match(e2e, /data-inbox-surface="page"/);
+  assert.match(e2e, /desktop-1024-dock-open/);
+  assert.match(e2e, /tablet-720/);
+  assert.match(e2e, /mobile-375/);
 });

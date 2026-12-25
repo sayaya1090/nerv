@@ -42,28 +42,48 @@ type ReleaseProgressEvent struct {
 // per (release, PR) pair to prevent infinite loops.
 const MaxAutoConflictResolveRetries = 2
 
+// ConflictResolveStatus declares the outcome of an automatic PR conflict-resolution attempt.
+type ConflictResolveStatus string
+
+const (
+	ConflictResolveAutoMerged   ConflictResolveStatus = "auto_merged"
+	ConflictResolveDelegated    ConflictResolveStatus = "delegated"
+	ConflictResolveLimitReached ConflictResolveStatus = "limit_reached"
+	ConflictResolveFailed       ConflictResolveStatus = "failed"
+)
+
+// Valid reports whether s is a recognized ConflictResolveStatus enum value.
+func (s ConflictResolveStatus) Valid() bool {
+	switch s {
+	case ConflictResolveAutoMerged, ConflictResolveDelegated, ConflictResolveLimitReached, ConflictResolveFailed:
+		return true
+	default:
+		return false
+	}
+}
+
 // ConflictResolvingPR reports the automatic conflict-resolution action taken for a conflicted PR.
 type ConflictResolvingPR struct {
-	CaseID          string   `json:"case_id"`
-	Repo            string   `json:"repo,omitempty"`
-	Number          int      `json:"number"`
-	URL             string   `json:"url,omitempty"`
-	Status          string   `json:"status"` // "auto_merged" | "delegated" | "limit_reached" | "failed"
-	HeadBranch      string   `json:"head_branch,omitempty"`
-	BaseBranch      string   `json:"base_branch,omitempty"`
-	ConflictedFiles []string `json:"conflicted_files,omitempty"`
-	SeatID          string   `json:"seat_id,omitempty"`
-	RequestID       string   `json:"request_id,omitempty"`
-	Queued          bool     `json:"queued,omitempty"`
-	Attempt         int      `json:"attempt,omitempty"`
-	Message         string   `json:"message,omitempty"`
+	CaseID          string                `json:"case_id"`
+	Repo            string                `json:"repo,omitempty"`
+	Number          int                   `json:"number"`
+	URL             string                `json:"url,omitempty"`
+	Status          ConflictResolveStatus `json:"status"`
+	HeadBranch      string                `json:"head_branch,omitempty"`
+	BaseBranch      string                `json:"base_branch,omitempty"`
+	ConflictedFiles []string              `json:"conflicted_files,omitempty"`
+	SeatID          string                `json:"seat_id,omitempty"`
+	RequestID       string                `json:"request_id,omitempty"`
+	Queued          bool                  `json:"queued,omitempty"`
+	Attempt         int                   `json:"attempt,omitempty"`
+	Message         string                `json:"message,omitempty"`
 }
 
 // MergeReleasePRsRequest requests merging one or all open Pull Requests belonging to a Release's included cases.
 type MergeReleasePRsRequest struct {
 	Repo                 string                                                                      `json:"repo,omitempty"`
 	PRNumber             int                                                                         `json:"pr_number,omitempty"`          // 0 merges all open PRs in the release
-	MergeMethod          string                                                                      `json:"merge_method,omitempty"`       // "squash" (default) | "merge" | "rebase"
+	MergeMethod          delivery.PRMergeMethod                                                      `json:"merge_method,omitempty"`       // "squash" (default) | "merge" | "rebase"
 	ExpectedHeadSHA      string                                                                      `json:"expected_head_sha,omitempty"`  // optional HEAD SHA guard for single-PR merge
 	ExpectedHeadSHAs     map[string]string                                                           `json:"expected_head_shas,omitempty"` // optional map["owner/repo#num" | "#num"] -> expected HEAD SHA
 	AutoResolveConflicts *bool                                                                       `json:"auto_resolve_conflicts,omitempty"`
@@ -160,22 +180,42 @@ func (s *Service) RecordAutoConflictResolveAttempt(releaseID, caseID string, prN
 
 // RegisterPendingReleaseRemerge records that caseID is undergoing delegated conflict resolution
 // for releaseID and should trigger an automatic PR re-merge once resolved and pushed.
-func (s *Service) RegisterPendingReleaseRemerge(caseID, releaseID, mergeMethod, actorID string) {
+func (s *Service) RegisterPendingReleaseRemerge(caseID, releaseID string, mergeMethod delivery.PRMergeMethod, actorID string) {
+	s.RegisterPendingReleaseRemergeSpec(caseID, PendingReleaseRemerge{
+		Kind:        RemergeKindReleasePRs,
+		ReleaseID:   releaseID,
+		MergeMethod: mergeMethod,
+		ActorID:     actorID,
+	})
+}
+
+// RegisterPendingReleaseRemergeSpec records a typed pending re-merge action (case PRs, back-merge,
+// or forward-merge) keyed by the conflict-resolution case ID.
+func (s *Service) RegisterPendingReleaseRemergeSpec(caseID string, spec PendingReleaseRemerge) {
 	caseID = strings.TrimSpace(caseID)
-	releaseID = strings.TrimSpace(releaseID)
-	if caseID == "" || releaseID == "" {
+	spec.ReleaseID = strings.TrimSpace(spec.ReleaseID)
+	if caseID == "" || spec.ReleaseID == "" {
 		return
 	}
+	if spec.Kind == "" {
+		spec.Kind = RemergeKindReleasePRs
+	}
+	spec.TargetReleaseID = strings.TrimSpace(spec.TargetReleaseID)
+	spec.Connector = strings.TrimSpace(spec.Connector)
+	spec.HeadBranch = strings.TrimSpace(spec.HeadBranch)
+	spec.BaseBranch = strings.TrimSpace(spec.BaseBranch)
+	if parsed, err := delivery.ParsePRMergeMethod(string(spec.MergeMethod)); err == nil {
+		spec.MergeMethod = parsed
+	} else {
+		spec.MergeMethod = delivery.PRMergeMethodSquash
+	}
+	spec.ActorID = strings.TrimSpace(spec.ActorID)
 	s.conflictRetryMu.Lock()
 	defer s.conflictRetryMu.Unlock()
 	if s.pendingRemerges == nil {
 		s.pendingRemerges = make(map[string]PendingReleaseRemerge)
 	}
-	s.pendingRemerges[caseID] = PendingReleaseRemerge{
-		ReleaseID:   releaseID,
-		MergeMethod: strings.TrimSpace(mergeMethod),
-		ActorID:     strings.TrimSpace(actorID),
-	}
+	s.pendingRemerges[caseID] = spec
 }
 
 // ConsumePendingReleaseRemerge removes and returns any pending automatic re-merge for caseID.
@@ -658,14 +698,9 @@ func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req Mer
 	if releaseID == "" {
 		return MergeReleasePRsResult{}, errors.New("release_id is required")
 	}
-	method := strings.ToLower(strings.TrimSpace(req.MergeMethod))
-	if method == "" {
-		method = "squash"
-	}
-	switch method {
-	case "squash", "merge", "rebase":
-	default:
-		return MergeReleasePRsResult{}, fmt.Errorf("unsupported merge_method %q (must be squash, merge, or rebase)", method)
+	method, err := delivery.ParsePRMergeMethod(string(req.MergeMethod))
+	if err != nil {
+		return MergeReleasePRsResult{}, err
 	}
 
 	rels, err := s.ListReleases(ctx, zone.Secure)
@@ -830,7 +865,7 @@ func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req Mer
 				Repo:    pr.Repo,
 				Number:  pr.Number,
 				URL:     pr.URL,
-				Status:  "limit_reached",
+				Status:  ConflictResolveLimitReached,
 				Attempt: attempt,
 				Message: fmt.Sprintf("PR #%d (%s) 자동 충돌 해소 최대 재시도(%d회) 초과 — 운영자 수동 확인 필요", pr.Number, pr.CaseID, MaxAutoConflictResolveRetries),
 			}
@@ -853,7 +888,7 @@ func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req Mer
 		}
 		cr.Attempt = attempt
 		conflictResolving = append(conflictResolving, cr)
-		return cr, cr.Status == "auto_merged"
+		return cr, cr.Status == ConflictResolveAutoMerged
 	}
 
 	var targetMergeSHAs []string
@@ -888,7 +923,7 @@ func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req Mer
 		if preConflicted[idx] {
 			cr, canRetryNow := triggerConflictResolve(pr)
 			if !canRetryNow {
-				if cr.Status == "limit_reached" || cr.Status == "failed" {
+				if cr.Status == ConflictResolveLimitReached || cr.Status == ConflictResolveFailed {
 					if firstErr == nil && cr.Message != "" {
 						firstErr = errors.New(cr.Message)
 					}
@@ -899,7 +934,7 @@ func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req Mer
 		}
 		reportProgress(doneSteps, fmt.Sprintf("PR #%d (%s) Merge 중…", pr.Number, pr.CaseID))
 		mRes, mErr := ops.MergePullRequest(ctx, pr.Number, port.GitHubPRMergeRequest{
-			MergeMethod: method,
+			MergeMethod: string(method),
 			SHA:         pr.HeadSHA,
 		})
 		if mErr == nil && (!mRes.Merged || mRes.SHA == "") {
@@ -909,13 +944,13 @@ func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req Mer
 			cr, canRetryNow := triggerConflictResolve(pr)
 			if canRetryNow {
 				mRes, mErr = ops.MergePullRequest(ctx, pr.Number, port.GitHubPRMergeRequest{
-					MergeMethod: method,
+					MergeMethod: string(method),
 				})
 				if mErr == nil && (!mRes.Merged || mRes.SHA == "") {
 					mErr = fmt.Errorf("PR #%d: unconfirmed merge: %s", pr.Number, mRes.Message)
 				}
 			} else {
-				if cr.Status == "delegated" {
+				if cr.Status == ConflictResolveDelegated {
 					doneSteps++
 					continue
 				}
@@ -1089,20 +1124,20 @@ func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req Mer
 
 // AutoMergeReleasePRs best-effort merges all conflict-free open PRs linked to a newly planned Release's
 // included cases without failing the release creation if any individual PR has merge conflicts or is draft.
-func (s *Service) AutoMergeReleasePRs(ctx context.Context, releaseID, mergeMethod, actorID string) AutoMergeReleasePRsResult {
+func (s *Service) AutoMergeReleasePRs(ctx context.Context, releaseID string, mergeMethod delivery.PRMergeMethod, actorID string) AutoMergeReleasePRsResult {
 	return s.AutoMergeReleasePRsWithOptions(ctx, releaseID, mergeMethod, actorID, AutoMergeOptions{})
 }
 
 // AutoMergeReleasePRsWithOptions merges open PRs for a release with optional live progress reporting
 // and automatic conflict resolution (with MaxAutoConflictResolveRetries guard per PR).
-func (s *Service) AutoMergeReleasePRsWithOptions(ctx context.Context, releaseID, mergeMethod, actorID string, opts AutoMergeOptions) AutoMergeReleasePRsResult {
+func (s *Service) AutoMergeReleasePRsWithOptions(ctx context.Context, releaseID string, mergeMethod delivery.PRMergeMethod, actorID string, opts AutoMergeOptions) AutoMergeReleasePRsResult {
 	releaseID = strings.TrimSpace(releaseID)
 	if releaseID == "" {
 		return AutoMergeReleasePRsResult{}
 	}
-	method := strings.ToLower(strings.TrimSpace(mergeMethod))
-	if method == "" {
-		method = "squash"
+	method, mErr := delivery.ParsePRMergeMethod(string(mergeMethod))
+	if mErr != nil {
+		method = delivery.PRMergeMethodSquash
 	}
 	rels, err := s.ListReleases(ctx, zone.Secure)
 	if err != nil {
@@ -1165,7 +1200,7 @@ func (s *Service) AutoMergeReleasePRsWithOptions(ctx context.Context, releaseID,
 				Repo:    pr.Repo,
 				Number:  pr.Number,
 				URL:     pr.URL,
-				Status:  "limit_reached",
+				Status:  ConflictResolveLimitReached,
 				Attempt: attempt,
 				Message: fmt.Sprintf("PR #%d (%s) 자동 충돌 해소 최대 재시도(%d회) 초과 — 운영자 수동 확인 필요", pr.Number, pr.CaseID, MaxAutoConflictResolveRetries),
 			})
@@ -1187,7 +1222,7 @@ func (s *Service) AutoMergeReleasePRsWithOptions(ctx context.Context, releaseID,
 		}
 		cr.Attempt = attempt
 		res.ConflictResolving = append(res.ConflictResolving, cr)
-		return cr.Status == "auto_merged"
+		return cr.Status == ConflictResolveAutoMerged
 	}
 
 	expectedReleaseBranch := rel.EffectiveReleaseBranch()

@@ -159,6 +159,10 @@ jobs:
           for i in $(seq 1 30); do curl -fs "http://127.0.0.1:${PORT}${DEMO_BASE}/" >/dev/null && break; sleep 1; done
           node demo/demo-smoke.cjs "http://127.0.0.1:${PORT}${DEMO_BASE}/"
 
+      - name: Run Playwright console E2E regression suite
+        working-directory: clients/web/ui/test
+        run: npm run test:e2e
+
   pr-gate:
     if: github.event_name == 'pull_request' && always()
     needs: [changes, pr-go-test, pr-ui-test]
@@ -259,3 +263,7 @@ jobs:
           trap 'kill "$SERVER_PID" 2>/dev/null || true; rm -rf "$site"' EXIT
           for i in $(seq 1 30); do curl -fs "http://127.0.0.1:${PORT}${DEMO_BASE}/" >/dev/null && break; sleep 1; done
           node demo/demo-smoke.cjs "http://127.0.0.1:${PORT}${DEMO_BASE}/"
+
+      - name: Run Playwright console E2E regression suite
+        working-directory: clients/web/ui/test
+        run: npm run test:e2e

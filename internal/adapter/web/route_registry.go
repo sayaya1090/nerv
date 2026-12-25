@@ -1,0 +1,726 @@
+package web
+
+import (
+	"fmt"
+	"net/http"
+)
+
+// ZoneScope declares the security zone boundary enforced by an HTTP route.
+type ZoneScope string
+
+const (
+	ZoneScopeSecureOnly ZoneScope = "secure_only"
+	ZoneScopeZoneParam  ZoneScope = "zone_param"
+	ZoneScopeOpenOnly   ZoneScope = "open_only"
+	ZoneScopePublic     ZoneScope = "public"
+)
+
+// Valid reports whether z is a recognized ZoneScope enum value.
+func (z ZoneScope) Valid() bool {
+	switch z {
+	case ZoneScopeSecureOnly, ZoneScopeZoneParam, ZoneScopeOpenOnly, ZoneScopePublic:
+		return true
+	default:
+		return false
+	}
+}
+
+// WorkspaceScope declares how an HTTP route participates in workspace isolation.
+type WorkspaceScope string
+
+const (
+	// WorkspaceScopeNodeOnly marks node-global, bootstrap, webhook, or external routes
+	// that are intentionally outside workspace-scoped dispatch.
+	WorkspaceScopeNodeOnly WorkspaceScope = "node_only"
+	// WorkspaceScopeRead marks read-only workspace-scoped endpoints served by workspaces*.go.
+	WorkspaceScopeRead WorkspaceScope = "read"
+	// WorkspaceScopeCaseMutation marks case mutation endpoints automatically delegated
+	// by serveWorkspaceMuxDelegation after workspace operator verification.
+	WorkspaceScopeCaseMutation WorkspaceScope = "case_mutation"
+	// WorkspaceScopeReleaseMutation marks release mutation endpoints automatically delegated
+	// by serveWorkspaceMuxDelegation after workspace role/ownership verification.
+	WorkspaceScopeReleaseMutation WorkspaceScope = "release_mutation"
+	// WorkspaceScopeCustom marks workspace-scoped endpoints with bespoke role/ownership
+	// handling in workspaces*.go.
+	WorkspaceScopeCustom WorkspaceScope = "custom"
+)
+
+// Valid reports whether w is a recognized WorkspaceScope enum value.
+func (w WorkspaceScope) Valid() bool {
+	switch w {
+	case WorkspaceScopeNodeOnly, WorkspaceScopeRead, WorkspaceScopeCaseMutation, WorkspaceScopeReleaseMutation, WorkspaceScopeCustom:
+		return true
+	default:
+		return false
+	}
+}
+
+// RouteSpec is the single source of truth for HTTP route registration,
+// workspace isolation classification, and surface security audits.
+type RouteSpec struct {
+	Method         string
+	Path           string
+	ZoneScope      ZoneScope
+	AuthRequired   bool
+	Mutates        bool
+	WorkspaceScope WorkspaceScope
+	Handler        http.HandlerFunc
+}
+
+// Pattern returns the net/http ServeMux registration pattern (e.g. "GET /api/cases" or "/").
+func (r RouteSpec) Pattern() string {
+	if r.Method == "" {
+		return r.Path
+	}
+	return r.Method + " " + r.Path
+}
+
+type routeDef struct {
+	spec RouteSpec
+	bind func(*Server) http.HandlerFunc
+}
+
+var httpRouteDefs = []routeDef{
+	// Health & Authentication
+	{
+		spec: RouteSpec{Method: http.MethodGet, Path: "/healthz", ZoneScope: ZoneScopePublic, AuthRequired: false, Mutates: false, WorkspaceScope: WorkspaceScopeNodeOnly},
+		bind: func(s *Server) http.HandlerFunc { return s.handleHealthz },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodGet, Path: "/auth/options", ZoneScope: ZoneScopePublic, AuthRequired: false, Mutates: false, WorkspaceScope: WorkspaceScopeNodeOnly},
+		bind: func(s *Server) http.HandlerFunc { return s.handleAuthOptions },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/auth/password", ZoneScope: ZoneScopePublic, AuthRequired: false, Mutates: true, WorkspaceScope: WorkspaceScopeNodeOnly},
+		bind: func(s *Server) http.HandlerFunc { return s.localPassword },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/auth/recover", ZoneScope: ZoneScopePublic, AuthRequired: false, Mutates: true, WorkspaceScope: WorkspaceScopeNodeOnly},
+		bind: func(s *Server) http.HandlerFunc { return s.localPassword },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodGet, Path: "/auth/login", ZoneScope: ZoneScopePublic, AuthRequired: false, Mutates: false, WorkspaceScope: WorkspaceScopeNodeOnly},
+		bind: func(s *Server) http.HandlerFunc { return s.login },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodGet, Path: "/auth/callback", ZoneScope: ZoneScopePublic, AuthRequired: false, Mutates: false, WorkspaceScope: WorkspaceScopeNodeOnly},
+		bind: func(s *Server) http.HandlerFunc { return s.callback },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/logout", ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCustom},
+		bind: func(s *Server) http.HandlerFunc { return s.logout },
+	},
+
+	// Zero-Config Setup & Workspace Provisioning
+	{
+		spec: RouteSpec{Method: http.MethodGet, Path: "/api/setup/status", ZoneScope: ZoneScopePublic, AuthRequired: true, Mutates: false, WorkspaceScope: WorkspaceScopeNodeOnly},
+		bind: func(s *Server) http.HandlerFunc { return s.handleSetupStatus },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/setup/unlock", ZoneScope: ZoneScopePublic, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeNodeOnly},
+		bind: func(s *Server) http.HandlerFunc { return s.handleSetupUnlock },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodGet, Path: "/api/setup/discover", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: false, WorkspaceScope: WorkspaceScopeNodeOnly},
+		bind: func(s *Server) http.HandlerFunc { return s.handleSetupDiscover },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/setup/analyze", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeNodeOnly},
+		bind: func(s *Server) http.HandlerFunc { return s.handleSetupAnalyze },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/setup/chat", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeNodeOnly},
+		bind: func(s *Server) http.HandlerFunc { return s.handleSetupChat },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/setup/apply", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeNodeOnly},
+		bind: func(s *Server) http.HandlerFunc { return s.handleSetupApply },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/workspaces/provision", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeNodeOnly},
+		bind: func(s *Server) http.HandlerFunc { return s.handleWorkspaceProvision },
+	},
+
+	// Users, Workspaces, Cluster & Remote Handoffs
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/users/recovery", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeNodeOnly},
+		bind: func(s *Server) http.HandlerFunc { return s.manageUsers },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/users/end-sessions", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeNodeOnly},
+		bind: func(s *Server) http.HandlerFunc { return s.manageUsers },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodGet, Path: "/api/users", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: false, WorkspaceScope: WorkspaceScopeNodeOnly},
+		bind: func(s *Server) http.HandlerFunc { return s.manageUsers },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPut, Path: "/api/users", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeNodeOnly},
+		bind: func(s *Server) http.HandlerFunc { return s.manageUsers },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodDelete, Path: "/api/users", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeNodeOnly},
+		bind: func(s *Server) http.HandlerFunc { return s.manageUsers },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPut, Path: "/api/workspaces", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCustom},
+		bind: func(s *Server) http.HandlerFunc { return s.saveWorkspace },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPut, Path: "/api/workspace/membership", ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCustom},
+		bind: func(s *Server) http.HandlerFunc { return s.serveWorkspace },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodGet, Path: "/api/cluster", ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: false, WorkspaceScope: WorkspaceScopeNodeOnly},
+		bind: func(s *Server) http.HandlerFunc { return s.cluster },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodGet, Path: "/api/remote-handoffs", ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: false, WorkspaceScope: WorkspaceScopeRead},
+		bind: func(s *Server) http.HandlerFunc { return s.remoteInbox },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/remote-handoffs", ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCustom},
+		bind: func(s *Server) http.HandlerFunc { return s.remoteInbox },
+	},
+
+	// Peers, Gossip & Cluster Upgrades
+	{
+		spec: RouteSpec{Method: http.MethodGet, Path: "/api/peers", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: false, WorkspaceScope: WorkspaceScopeNodeOnly},
+		bind: func(s *Server) http.HandlerFunc { return s.handleListPeers },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/peers/invite", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeNodeOnly},
+		bind: func(s *Server) http.HandlerFunc { return s.handleCreatePeerInvite },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/peers/pair", ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeNodeOnly},
+		bind: func(s *Server) http.HandlerFunc { return s.handleAcceptPeerPairing },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/peers/register", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeNodeOnly},
+		bind: func(s *Server) http.HandlerFunc { return s.handleRegisterPeerWithInvite },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPut, Path: "/api/peers/{peerID}/publish", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeNodeOnly},
+		bind: func(s *Server) http.HandlerFunc { return s.handleUpdatePeerPublish },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodDelete, Path: "/api/peers/{peerID}", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeNodeOnly},
+		bind: func(s *Server) http.HandlerFunc { return s.handleDeletePeer },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/peers/workspace-meta/gossip", ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeNodeOnly},
+		bind: func(s *Server) http.HandlerFunc { return s.handleWorkspaceMetaGossip },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodGet, Path: "/api/peers/workspace-meta/digest", ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: false, WorkspaceScope: WorkspaceScopeNodeOnly},
+		bind: func(s *Server) http.HandlerFunc { return s.handleWorkspaceMetaDigest },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodGet, Path: "/api/peers/upgrade", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: false, WorkspaceScope: WorkspaceScopeNodeOnly},
+		bind: func(s *Server) http.HandlerFunc { return s.handleGetClusterUpgradeStatus },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPut, Path: "/api/peers/upgrade/config", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeNodeOnly},
+		bind: func(s *Server) http.HandlerFunc { return s.handleUpdateUpgradeConfig },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/peers/upgrade/check", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeNodeOnly},
+		bind: func(s *Server) http.HandlerFunc { return s.handleCheckReleaseFeed },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/peers/upgrade/detect", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeNodeOnly},
+		bind: func(s *Server) http.HandlerFunc { return s.handleDetectPeerUpgrade },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/peers/upgrade/trigger", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeNodeOnly},
+		bind: func(s *Server) http.HandlerFunc { return s.handleTriggerManualUpgrade },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/peers/upgrade/{upgradeID}/approve", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeNodeOnly},
+		bind: func(s *Server) http.HandlerFunc { return s.handleApproveClusterUpgrade },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/peers/upgrade/{upgradeID}/apply-local", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeNodeOnly},
+		bind: func(s *Server) http.HandlerFunc { return s.handleApplyLocalUpgrade },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/peers/upgrade/{upgradeID}/sync-peers", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeNodeOnly},
+		bind: func(s *Server) http.HandlerFunc { return s.handleSyncUpgradeToPeers },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/peers/upgrade/{upgradeID}/cancel", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeNodeOnly},
+		bind: func(s *Server) http.HandlerFunc { return s.handleCancelClusterUpgrade },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodGet, Path: "/api/peers/upgrade/{upgradeID}/artifact", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: false, WorkspaceScope: WorkspaceScopeNodeOnly},
+		bind: func(s *Server) http.HandlerFunc { return s.handleDownloadStagedUpgradeArtifact },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/peers/upgrade/{upgradeID}/ack", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeNodeOnly},
+		bind: func(s *Server) http.HandlerFunc { return s.handleAckPeerUpgrade },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/peers/upgrade/sync", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeNodeOnly},
+		bind: func(s *Server) http.HandlerFunc { return s.handleSyncPeerUpgrades },
+	},
+
+	// Menus, Inbox & Decisions
+	{
+		spec: RouteSpec{Method: http.MethodGet, Path: "/api/menus", ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: false, WorkspaceScope: WorkspaceScopeRead},
+		bind: func(s *Server) http.HandlerFunc { return s.handleMenus },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodGet, Path: "/api/inbox", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: false, WorkspaceScope: WorkspaceScopeRead},
+		bind: func(s *Server) http.HandlerFunc { return s.handleInbox },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/decisions/ask", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCustom},
+		bind: func(s *Server) http.HandlerFunc { return s.handleAskDecision },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/decisions/evidence", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCustom},
+		bind: func(s *Server) http.HandlerFunc { return s.handleInspectDecisionEvidence },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/decisions/resolve", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCustom},
+		bind: func(s *Server) http.HandlerFunc { return s.handleResolveDecision },
+	},
+
+	// Cases & Issues
+	{
+		spec: RouteSpec{Method: http.MethodGet, Path: "/api/cases", ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: false, WorkspaceScope: WorkspaceScopeRead},
+		bind: func(s *Server) http.HandlerFunc { return s.handleCases },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/cases", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCaseMutation},
+		bind: func(s *Server) http.HandlerFunc { return s.handleCreateCase },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/cases/archive-completed", ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCaseMutation},
+		bind: func(s *Server) http.HandlerFunc { return s.handleArchiveCompletedCases },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/cases/{caseID}/archive", ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCaseMutation},
+		bind: func(s *Server) http.HandlerFunc { return s.handleArchiveCase },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/cases/{caseID}/extend-budget", ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCaseMutation},
+		bind: func(s *Server) http.HandlerFunc { return s.handleExtendCaseBudget },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/cases/{caseID}/workspace", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeNodeOnly},
+		bind: func(s *Server) http.HandlerFunc { return s.handleAssignCaseWorkspace },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/cases/{caseID}/release-options", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCaseMutation},
+		bind: func(s *Server) http.HandlerFunc { return s.handleUpdateCaseReleaseOptions },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/cases/{caseID}/protected-paths/request", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCaseMutation},
+		bind: func(s *Server) http.HandlerFunc { return s.handleRequestProtectedPaths },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/cases/{caseID}/solve", ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCaseMutation},
+		bind: func(s *Server) http.HandlerFunc { return s.handleSolveCase },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/cases/{caseID}/resolve-conflict", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCaseMutation},
+		bind: func(s *Server) http.HandlerFunc { return s.handleResolveCaseConflict },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/cases/{caseID}/steps", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCaseMutation},
+		bind: func(s *Server) http.HandlerFunc { return s.handleUpdateCaseSteps },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/cases/{caseID}/plan-steps", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCaseMutation},
+		bind: func(s *Server) http.HandlerFunc { return s.handlePlanCaseSteps },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/cases/{caseID}/investigate", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCaseMutation},
+		bind: func(s *Server) http.HandlerFunc { return s.handleInvestigateCase },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/cases/{caseID}/pact/submit", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCaseMutation},
+		bind: func(s *Server) http.HandlerFunc { return s.handleSubmitCasePact },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/cases/{caseID}/pact/ratify", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCaseMutation},
+		bind: func(s *Server) http.HandlerFunc { return s.handleRatifyCasePact },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/cases/{caseID}/run", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCaseMutation},
+		bind: func(s *Server) http.HandlerFunc { return s.handleRunCase },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/cases/{caseID}/steer", ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCaseMutation},
+		bind: func(s *Server) http.HandlerFunc { return s.handleSteerCase },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/cases/{caseID}/docs", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCaseMutation},
+		bind: func(s *Server) http.HandlerFunc { return s.handleAttachCaseDoc },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/cases/{caseID}/retro", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCaseMutation},
+		bind: func(s *Server) http.HandlerFunc { return s.handleExportCaseRetro },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/cases/{caseID}/sync-issues", ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCaseMutation},
+		bind: func(s *Server) http.HandlerFunc { return s.handleSyncCaseIssues },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/issues/triage", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCustom},
+		bind: func(s *Server) http.HandlerFunc { return s.handleTriageIssues },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/issues/propose", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCustom},
+		bind: func(s *Server) http.HandlerFunc { return s.handleProposeIssues },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/issues/{issueID}/close", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCustom},
+		bind: func(s *Server) http.HandlerFunc { return s.handleCloseIssue },
+	},
+
+	// Hub & Declassification
+	{
+		spec: RouteSpec{Method: http.MethodGet, Path: "/api/secure/hub", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: false, WorkspaceScope: WorkspaceScopeRead},
+		bind: func(s *Server) http.HandlerFunc { return s.handleSecureHub },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/hub/sync-docs", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCustom},
+		bind: func(s *Server) http.HandlerFunc { return s.handleHubSyncDocs },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodGet, Path: "/api/open/hub", ZoneScope: ZoneScopeOpenOnly, AuthRequired: true, Mutates: false, WorkspaceScope: WorkspaceScopeRead},
+		bind: func(s *Server) http.HandlerFunc { return s.handleOpenHub },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/declassify", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCustom},
+		bind: func(s *Server) http.HandlerFunc { return s.handleRequestDeclassify },
+	},
+
+	// Seats, Team Roles & Judges
+	{
+		spec: RouteSpec{Method: http.MethodGet, Path: "/api/seats", ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: false, WorkspaceScope: WorkspaceScopeRead},
+		bind: func(s *Server) http.HandlerFunc { return s.handleSeats },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodGet, Path: "/api/seats/{seatID}/sessions", ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: false, WorkspaceScope: WorkspaceScopeRead},
+		bind: func(s *Server) http.HandlerFunc { return s.handleSearchSeatSessions },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodGet, Path: "/api/seats/{seatID}/sessions/{sessionID}", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: false, WorkspaceScope: WorkspaceScopeRead},
+		bind: func(s *Server) http.HandlerFunc { return s.handleSeatSessionTranscript },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodGet, Path: "/api/seat-folder", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: false, WorkspaceScope: WorkspaceScopeNodeOnly},
+		bind: func(s *Server) http.HandlerFunc { return s.handleSeatFolder },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/seats", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCustom},
+		bind: func(s *Server) http.HandlerFunc { return s.handleProvisionSeat },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/team-roles", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeNodeOnly},
+		bind: func(s *Server) http.HandlerFunc { return s.handleTeamRoles },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/judges", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeNodeOnly},
+		bind: func(s *Server) http.HandlerFunc { return s.handleSaveJudge },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/judges/diagnose-roles", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeNodeOnly},
+		bind: func(s *Server) http.HandlerFunc { return s.handleDiagnoseRoleGaps },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodDelete, Path: "/api/seats/{seatID}", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCustom},
+		bind: func(s *Server) http.HandlerFunc { return s.handleDeleteSeat },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/seats/{seatID}/ask", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCustom},
+		bind: func(s *Server) http.HandlerFunc { return s.handleAskSeat },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/seats/{seatID}/cancel", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCustom},
+		bind: func(s *Server) http.HandlerFunc { return s.handleCancelSeatRun },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/seats/{seatID}/switch", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCustom},
+		bind: func(s *Server) http.HandlerFunc { return s.handleSwitchSeat },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/seats/{seatID}/dream", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCustom},
+		bind: func(s *Server) http.HandlerFunc { return s.handleDreamSeat },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/seats/{seatID}/restart", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCustom},
+		bind: func(s *Server) http.HandlerFunc { return s.handleRestartSeat },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodDelete, Path: "/api/seats/{seatID}/dossier/{entryID}", ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCustom},
+		bind: func(s *Server) http.HandlerFunc { return s.handlePruneDossier },
+	},
+
+	// Projects
+	{
+		spec: RouteSpec{Method: http.MethodGet, Path: "/api/projects", ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: false, WorkspaceScope: WorkspaceScopeRead},
+		bind: func(s *Server) http.HandlerFunc { return s.handleListProjects },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/projects", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCustom},
+		bind: func(s *Server) http.HandlerFunc { return s.handleUpsertProject },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPut, Path: "/api/projects/{projectID}", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCustom},
+		bind: func(s *Server) http.HandlerFunc { return s.handleUpsertProject },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodDelete, Path: "/api/projects/{projectID}", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCustom},
+		bind: func(s *Server) http.HandlerFunc { return s.handleDeleteProject },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/projects/{projectID}/validate", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCustom},
+		bind: func(s *Server) http.HandlerFunc { return s.handleValidateProject },
+	},
+
+	// Releases
+	{
+		spec: RouteSpec{Method: http.MethodGet, Path: "/api/releases", ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: false, WorkspaceScope: WorkspaceScopeRead},
+		bind: func(s *Server) http.HandlerFunc { return s.handleReleases },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodGet, Path: "/api/releases/ci", ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: false, WorkspaceScope: WorkspaceScopeRead},
+		bind: func(s *Server) http.HandlerFunc { return s.handleReleasesCI },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/releases/{releaseID}/tests", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeReleaseMutation},
+		bind: func(s *Server) http.HandlerFunc { return s.handleStartReleaseTests },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/releases", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCustom},
+		bind: func(s *Server) http.HandlerFunc { return s.handlePlanRelease },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPatch, Path: "/api/releases/{releaseID}", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeReleaseMutation},
+		bind: func(s *Server) http.HandlerFunc { return s.handleUpdateReleasePlan },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/releases/{releaseID}/milestones/{milestoneID}", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeReleaseMutation},
+		bind: func(s *Server) http.HandlerFunc { return s.handleUpdateReleaseMilestone },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/releases/{releaseID}/milestones/{milestoneID}/attachments", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeReleaseMutation},
+		bind: func(s *Server) http.HandlerFunc { return s.handleUploadMilestoneAttachment },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodGet, Path: "/api/releases/{releaseID}/milestones/{milestoneID}/attachments/{fileID}", ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: false, WorkspaceScope: WorkspaceScopeRead},
+		bind: func(s *Server) http.HandlerFunc { return s.handleGetMilestoneAttachment },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/releases/{releaseID}/request-deploy", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeReleaseMutation},
+		bind: func(s *Server) http.HandlerFunc { return s.handleRequestReleaseDeploy },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/releases/{releaseID}/request-waive", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeReleaseMutation},
+		bind: func(s *Server) http.HandlerFunc { return s.handleRequestMilestoneWaive },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/releases/{releaseID}/deploy", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeReleaseMutation},
+		bind: func(s *Server) http.HandlerFunc { return s.handleDeployRelease },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/releases/{releaseID}/merge-prs", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeReleaseMutation},
+		bind: func(s *Server) http.HandlerFunc { return s.handleMergeReleasePRs },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/releases/{releaseID}/merge-predecessor", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeReleaseMutation},
+		bind: func(s *Server) http.HandlerFunc { return s.handleMergePredecessorRelease },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/releases/{releaseID}/rollback", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeReleaseMutation},
+		bind: func(s *Server) http.HandlerFunc { return s.handleRollbackRelease },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/releases/{releaseID}/archive", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeReleaseMutation},
+		bind: func(s *Server) http.HandlerFunc { return s.handleArchiveRelease },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/releases/{releaseID}/docs", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeReleaseMutation},
+		bind: func(s *Server) http.HandlerFunc { return s.handlePublishReleaseDocs },
+	},
+
+	// Connectors & Webhooks
+	{
+		spec: RouteSpec{Method: http.MethodGet, Path: "/api/connectors", ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: false, WorkspaceScope: WorkspaceScopeNodeOnly},
+		bind: func(s *Server) http.HandlerFunc { return s.handleConnectors },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/connectors/{name}/sync", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeNodeOnly},
+		bind: func(s *Server) http.HandlerFunc { return s.handleConnectorSync },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/webhooks/{name}", ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeNodeOnly},
+		bind: func(s *Server) http.HandlerFunc { return s.handleExternalWebhook },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/webhooks/{name}/cases", ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeNodeOnly},
+		bind: func(s *Server) http.HandlerFunc { return s.handleExternalCaseWebhook },
+	},
+
+	// Telemetry & Org Optimization
+	{
+		spec: RouteSpec{Method: http.MethodGet, Path: "/api/telemetry/usage", ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: false, WorkspaceScope: WorkspaceScopeRead},
+		bind: func(s *Server) http.HandlerFunc { return s.handleTelemetryUsage },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodGet, Path: "/api/telemetry/org-coupling", ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: false, WorkspaceScope: WorkspaceScopeRead},
+		bind: func(s *Server) http.HandlerFunc { return s.handleTelemetryOrgCoupling },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodGet, Path: "/api/telemetry/org-impact", ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: false, WorkspaceScope: WorkspaceScopeRead},
+		bind: func(s *Server) http.HandlerFunc { return s.handleTelemetryOrgImpact },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/org-optimization/diagnose", ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCustom},
+		bind: func(s *Server) http.HandlerFunc { return s.handleOrgOptDiagnose },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodGet, Path: "/api/org-optimization/proposals", ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: false, WorkspaceScope: WorkspaceScopeRead},
+		bind: func(s *Server) http.HandlerFunc { return s.handleOrgOptListProposals },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/org-optimization/proposals", ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCustom},
+		bind: func(s *Server) http.HandlerFunc { return s.handleOrgOptCreateProposal },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/org-optimization/proposals/{proposalID}/decide", ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCustom},
+		bind: func(s *Server) http.HandlerFunc { return s.handleOrgOptDecideProposal },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/org-optimization/proposals/{proposalID}/provision", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCustom},
+		bind: func(s *Server) http.HandlerFunc { return s.handleOrgOptProvision },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodGet, Path: "/api/org-optimization/provisions", ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: false, WorkspaceScope: WorkspaceScopeRead},
+		bind: func(s *Server) http.HandlerFunc { return s.handleOrgOptListProvisions },
+	},
+
+	// Agents, Scheduler, Settings, Diagnostics, Stream & Static Assets
+	{
+		spec: RouteSpec{Method: http.MethodGet, Path: "/api/agents", ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: false, WorkspaceScope: WorkspaceScopeRead},
+		bind: func(s *Server) http.HandlerFunc { return s.handleAgents },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/scheduler/run", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCustom},
+		bind: func(s *Server) http.HandlerFunc { return s.handleSchedulerRun },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodGet, Path: "/api/scheduler/routines", ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: false, WorkspaceScope: WorkspaceScopeRead},
+		bind: func(s *Server) http.HandlerFunc { return s.handleListSchedulerRoutines },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/scheduler/routines", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCustom},
+		bind: func(s *Server) http.HandlerFunc { return s.handleCreateSchedulerRoutine },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPut, Path: "/api/scheduler/routines/{routineID}", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCustom},
+		bind: func(s *Server) http.HandlerFunc { return s.handleUpdateSchedulerRoutine },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodDelete, Path: "/api/scheduler/routines/{routineID}", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCustom},
+		bind: func(s *Server) http.HandlerFunc { return s.handleDeleteSchedulerRoutine },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/scheduler/routines/{routineID}/run", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCustom},
+		bind: func(s *Server) http.HandlerFunc { return s.handleRunSchedulerRoutine },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodGet, Path: "/api/settings/oidc", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: false, WorkspaceScope: WorkspaceScopeNodeOnly},
+		bind: func(s *Server) http.HandlerFunc { return s.oidcSettings },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPut, Path: "/api/settings/oidc", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeNodeOnly},
+		bind: func(s *Server) http.HandlerFunc { return s.oidcSettings },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodGet, Path: "/api/settings", ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: false, WorkspaceScope: WorkspaceScopeRead},
+		bind: func(s *Server) http.HandlerFunc { return s.handleGetSettings },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/settings", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeNodeOnly},
+		bind: func(s *Server) http.HandlerFunc { return s.handleSaveSettings },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodGet, Path: "/api/doctor", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: false, WorkspaceScope: WorkspaceScopeNodeOnly},
+		bind: func(s *Server) http.HandlerFunc { return s.handleDoctor },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodGet, Path: "/api/a2a/card", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: false, WorkspaceScope: WorkspaceScopeNodeOnly},
+		bind: func(s *Server) http.HandlerFunc { return s.handleGetA2ACard },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/stream/ticket", ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCustom},
+		bind: func(s *Server) http.HandlerFunc { return s.handleStreamTicket },
+	},
+	{
+		spec: RouteSpec{Method: http.MethodGet, Path: "/api/stream", ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: false, WorkspaceScope: WorkspaceScopeNodeOnly},
+		bind: func(s *Server) http.HandlerFunc { return s.handleStream },
+	},
+	{
+		spec: RouteSpec{Method: "", Path: "/", ZoneScope: ZoneScopePublic, AuthRequired: false, Mutates: false, WorkspaceScope: WorkspaceScopeNodeOnly},
+		bind: func(s *Server) http.HandlerFunc { return s.handleAssetsOrCleanURL },
+	},
+}
+
+var routeSpecsByPattern map[string]RouteSpec
+
+func init() {
+	routeSpecsByPattern = make(map[string]RouteSpec, len(httpRouteDefs))
+	for _, def := range httpRouteDefs {
+		pattern := def.spec.Pattern()
+		if pattern == "" {
+			panic("web: route spec has empty pattern")
+		}
+		if !def.spec.ZoneScope.Valid() {
+			panic(fmt.Sprintf("web: route %q has invalid ZoneScope %q", pattern, def.spec.ZoneScope))
+		}
+		if !def.spec.WorkspaceScope.Valid() {
+			panic(fmt.Sprintf("web: route %q has invalid WorkspaceScope %q", pattern, def.spec.WorkspaceScope))
+		}
+		if def.bind == nil {
+			panic(fmt.Sprintf("web: route %q has nil handler binder", pattern))
+		}
+		if _, dup := routeSpecsByPattern[pattern]; dup {
+			panic(fmt.Sprintf("web: duplicate HTTP route registration %q", pattern))
+		}
+		routeSpecsByPattern[pattern] = def.spec
+	}
+}
+
+// HTTPRouteSpecs returns a copy of all registered HTTP route metadata specs.
+// Used by architecture security audits and workspace coverage checks as the
+// single source of truth without requiring a live Server instance.
+func HTTPRouteSpecs() []RouteSpec {
+	out := make([]RouteSpec, len(httpRouteDefs))
+	for i, def := range httpRouteDefs {
+		out[i] = def.spec
+	}
+	return out
+}
+
+// LookupRouteSpec returns the RouteSpec registered for a ServeMux pattern.
+func LookupRouteSpec(pattern string) (RouteSpec, bool) {
+	spec, ok := routeSpecsByPattern[pattern]
+	return spec, ok
+}
+
+// RouteSpecs returns all HTTP RouteSpecs bound to this Server instance.
+func (s *Server) RouteSpecs() []RouteSpec {
+	out := make([]RouteSpec, len(httpRouteDefs))
+	for i, def := range httpRouteDefs {
+		spec := def.spec
+		spec.Handler = def.bind(s)
+		out[i] = spec
+	}
+	return out
+}

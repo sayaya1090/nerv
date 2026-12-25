@@ -11,6 +11,7 @@ import (
 
 	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
+	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
 )
@@ -230,4 +231,283 @@ func (s *Service) acquireConflictCaseWorkspace(ctx context.Context, c *caseflow.
 		_ = s.cells.Cleanup(cleanupCtx, cell)
 	}
 	return cell, release, k, nil
+}
+
+// ResolveReleaseBranchPRConflict handles conflict resolution for release-branch back-merge
+// (release/v* -> main) and forward-merge (release/vX -> release/vY) PRs that are not backed
+// by a regular feature Case. It first attempts a clean coordinator merge outside the sandbox;
+// when real conflicts remain, it ensures a dedicated conflict-resolution Case (explicitly
+// unbound from any target_release_id so it never routes into another release branch) and
+// returns it ready for immediate autonomous dispatch without manual inbox approval.
+func (s *Service) ResolveReleaseBranchPRConflict(
+	ctx context.Context,
+	releaseID string,
+	pr delivery.ReleasePRStatus,
+) (ResolveCasePRConflictResult, *caseflow.Case, error) {
+	releaseID = strings.TrimSpace(releaseID)
+	headBranch := strings.TrimSpace(pr.HeadBranch)
+	baseBranch := strings.TrimSpace(pr.BaseBranch)
+	if headBranch == "" || baseBranch == "" {
+		return ResolveCasePRConflictResult{}, nil, errors.New("head_branch and base_branch are required for release-branch PR conflict resolution")
+	}
+	if err := s.checkZoneAllowedByTier(zone.Secure); err != nil {
+		return ResolveCasePRConflictResult{}, nil, err
+	}
+	syncer, ok := s.cells.(port.RemoteBranchSyncer)
+	if !ok {
+		return ResolveCasePRConflictResult{}, nil, errors.New("현재 Git 작업트리 공급자가 원격 브랜치 동기화/충돌 해소를 지원하지 않습니다")
+	}
+
+	var rel delivery.Release
+	if releaseID != "" {
+		if rels, err := s.ListReleases(ctx, zone.Secure); err == nil {
+			if found, exists := rels[releaseID]; exists {
+				rel = found
+			}
+		}
+	}
+	repoID := strings.TrimSpace(rel.TargetRepoID)
+	seat, hasSeat := s.resolveReleaseConflictSeat(ctx, rel)
+	seatID := ""
+	if hasSeat {
+		seatID = seat.SeatID
+		if repoID == "" {
+			repoID = strings.TrimSpace(seat.RepoID)
+		}
+	}
+
+	workKey := releaseBranchConflictCaseID(pr.Kind, pr.Number, releaseID)
+	token := s.resolvePRPushToken(ctx, rel.WorkspaceID, repoID, pr.Connector)
+
+	mergeRes, err := syncer.AttemptPRBaseMerge(ctx, repoID, workKey, headBranch, baseBranch, token)
+	if err != nil {
+		return ResolveCasePRConflictResult{}, nil, err
+	}
+	if mergeRes.AutoMerged {
+		prLabel := fmt.Sprintf("PR #%d (%s ← %s)", pr.Number, headBranch, baseBranch)
+		if pr.Number <= 0 {
+			prLabel = fmt.Sprintf("%s ← %s", headBranch, baseBranch)
+		}
+		headline := fmt.Sprintf("%s 충돌 없이 자동 머지 및 푸시 완료", prLabel)
+		return ResolveCasePRConflictResult{
+			CaseID:     workKey,
+			Status:     "auto_merged",
+			Repo:       pr.Repo,
+			PRNumber:   pr.Number,
+			PRURL:      pr.URL,
+			HeadBranch: headBranch,
+			BaseBranch: baseBranch,
+			HeadSHA:    mergeRes.HeadSHA,
+			BaseSHA:    mergeRes.BaseSHA,
+			Pushed:     mergeRes.Pushed,
+			SeatID:     seatID,
+			Message:    headline,
+		}, nil, nil
+	}
+
+	c, err := s.ensureReleaseBranchConflictCase(ctx, rel, pr, workKey, seatID, headBranch, baseBranch)
+	if err != nil {
+		return ResolveCasePRConflictResult{}, nil, err
+	}
+	casePR := caseflow.CasePullRequest{
+		Connector:  pr.Connector,
+		Repo:       pr.Repo,
+		Number:     pr.Number,
+		URL:        pr.URL,
+		HeadBranch: headBranch,
+		BaseBranch: baseBranch,
+		HeadSHA:    pr.HeadSHA,
+		Title:      pr.Title,
+	}
+	prompt := buildPRConflictSolvePrompt(c, casePR, headBranch, baseBranch, mergeRes.BaseSHA, mergeRes.ConflictedFiles)
+	msg := fmt.Sprintf("백머지/전파 PR #%d 충돌 파일 %d건 감지 (%s) — 에이전트 자동 해소를 시작합니다", pr.Number, len(mergeRes.ConflictedFiles), strings.Join(mergeRes.ConflictedFiles, ", "))
+	return ResolveCasePRConflictResult{
+		CaseID:          c.ID,
+		Status:          "needs_agent",
+		Repo:            pr.Repo,
+		PRNumber:        pr.Number,
+		PRURL:           pr.URL,
+		HeadBranch:      headBranch,
+		BaseBranch:      baseBranch,
+		HeadSHA:         mergeRes.HeadSHA,
+		BaseSHA:         mergeRes.BaseSHA,
+		Pushed:          false,
+		ConflictedFiles: mergeRes.ConflictedFiles,
+		SolvePrompt:     prompt,
+		SeatID:          seatID,
+		Message:         msg,
+	}, c, nil
+}
+
+// RetryReleaseBranchPRMerge re-attempts merging a release back-merge or forward-merge PR
+// after its conflicts have been resolved and pushed to headBranch.
+func (s *Service) RetryReleaseBranchPRMerge(ctx context.Context, pending PendingReleaseRemerge) ReleaseBackMergeResult {
+	res := ReleaseBackMergeResult{
+		Attempted:     true,
+		ReleaseID:     strings.TrimSpace(pending.ReleaseID),
+		ReleaseBranch: strings.TrimSpace(pending.HeadBranch),
+		BaseBranch:    strings.TrimSpace(pending.BaseBranch),
+		PRNumber:      pending.PRNumber,
+	}
+	var rel delivery.Release
+	if res.ReleaseID != "" {
+		if rels, err := s.ListReleases(ctx, zone.Secure); err == nil {
+			if found, exists := rels[res.ReleaseID]; exists {
+				rel = found
+			}
+		}
+	}
+	if rel.Zone == "" {
+		rel.Zone = zone.Secure
+	}
+	connName := strings.TrimSpace(pending.Connector)
+	if connName == "" {
+		connName = strings.TrimSpace(rel.Deployment.Connector)
+	}
+	conn, ops, ok := s.resolveGitHubOpsConnector(rel, connName, "")
+	if !ok || conn == nil || ops == nil {
+		res.SkippedReason = "connector_unavailable"
+		return res
+	}
+	if pending.PRNumber <= 0 {
+		if pending.Kind == RemergeKindBackMerge && rel.ReleaseID != "" {
+			return s.BackMergeReleasedBranchToMain(ctx, rel)
+		}
+		res.SkippedReason = "pr_number_unavailable"
+		return res
+	}
+	live, err := ops.GetPullRequestDetail(ctx, pending.PRNumber)
+	if err != nil {
+		res.Error = fmt.Sprintf("inspect PR #%d failed: %v", pending.PRNumber, err)
+		return res
+	}
+	res.PRURL = strings.TrimSpace(live.URL)
+	if live.Merged {
+		res.Merged = true
+		res.SkippedReason = "already_merged"
+		return res
+	}
+	if !strings.EqualFold(strings.TrimSpace(live.State), "open") {
+		res.SkippedReason = "pr_not_open"
+		return res
+	}
+	if live.Mergeable != nil && !*live.Mergeable {
+		res.ConflictTriggered = true
+		res.SkippedReason = "conflict"
+		res.Error = fmt.Sprintf("PR #%d still has merge conflicts", pending.PRNumber)
+		return res
+	}
+	method := pending.MergeMethod
+	if !method.Valid() {
+		method = delivery.PRMergeMethodMerge
+	}
+	mRes, mErr := ops.MergePullRequest(ctx, pending.PRNumber, port.GitHubPRMergeRequest{
+		MergeMethod: string(method),
+		SHA:         strings.TrimSpace(live.HeadSHA),
+	})
+	if mErr != nil {
+		if isPRConflictError(mErr) {
+			res.ConflictTriggered = true
+			res.SkippedReason = "conflict"
+		}
+		res.Error = fmt.Sprintf("merge PR #%d failed: %v", pending.PRNumber, mErr)
+		return res
+	}
+	res.Merged = mRes.Merged
+	res.MergeSHA = strings.TrimSpace(mRes.SHA)
+	if !res.Merged {
+		res.Error = strings.TrimSpace(mRes.Message)
+	}
+	return res
+}
+
+func releaseBranchConflictCaseID(kind delivery.ReleasePRKind, prNumber int, releaseID string) string {
+	prefix := "CASE-BM"
+	if kind == delivery.ReleasePRKindForwardMerge {
+		prefix = "CASE-FM"
+	}
+	if prNumber > 0 {
+		return fmt.Sprintf("%s-PR-%d", prefix, prNumber)
+	}
+	cleanRel := strings.Map(func(r rune) rune {
+		if (r >= 'A' && r <= 'Z') || (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-' {
+			return r
+		}
+		return '-'
+	}, strings.TrimSpace(releaseID))
+	cleanRel = strings.Trim(cleanRel, "-")
+	if cleanRel == "" {
+		cleanRel = "SYNC"
+	}
+	return fmt.Sprintf("%s-%s", prefix, cleanRel)
+}
+
+func (s *Service) resolveReleaseConflictSeat(ctx context.Context, rel delivery.Release) (archetype.Seat, bool) {
+	seats, err := s.ListSeats(ctx, zone.Secure)
+	if err != nil || len(seats) == 0 {
+		return archetype.Seat{}, false
+	}
+	if strings.TrimSpace(rel.ProjectID) != "" {
+		for _, p := range s.ListProjects(zone.Secure) {
+			if p.ProjectID == rel.ProjectID {
+				if planner := strings.TrimSpace(p.DefaultPlannerSeat); planner != "" {
+					if st, ok := seats[planner]; ok && st.Zone == zone.Secure {
+						return st, true
+					}
+				}
+			}
+		}
+	}
+	keys := make([]string, 0, len(seats))
+	for k := range seats {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	for _, k := range keys {
+		st := seats[k]
+		if st.Zone != zone.Secure {
+			continue
+		}
+		if rel.TargetRepoID != "" && st.RepoID == rel.TargetRepoID {
+			return st, true
+		}
+	}
+	for _, k := range keys {
+		if seats[k].Zone == zone.Secure {
+			return seats[k], true
+		}
+	}
+	return archetype.Seat{}, false
+}
+
+func (s *Service) ensureReleaseBranchConflictCase(
+	ctx context.Context,
+	rel delivery.Release,
+	pr delivery.ReleasePRStatus,
+	caseID, seatID, headBranch, baseBranch string,
+) (*caseflow.Case, error) {
+	if existing, err := s.LoadCase(ctx, caseID); err == nil && existing != nil && !existing.Aborted && existing.State != caseflow.Closed {
+		return existing, nil
+	}
+	kindLabel := "백머지"
+	if pr.Kind == delivery.ReleasePRKindForwardMerge {
+		kindLabel = "선행 배포본 전파 병합"
+	}
+	goal := fmt.Sprintf("[자동 %s 충돌 해소] PR #%d (%s → %s)", kindLabel, pr.Number, headBranch, baseBranch)
+	if pr.Number <= 0 {
+		goal = fmt.Sprintf("[자동 %s 충돌 해소] %s → %s", kindLabel, headBranch, baseBranch)
+	}
+	// Explicitly leave TargetReleaseID empty and AutoMergeOnVerify false so this conflict-resolution
+	// case is never attached to a newer release branch; post-solve auto-remerge merges PR #pr.Number directly.
+	return s.OpenCaseWithOptions(ctx, OpenCaseOptions{
+		ID:                caseID,
+		Goal:              goal,
+		Zone:              zone.Secure,
+		WorkspaceID:       strings.TrimSpace(rel.WorkspaceID),
+		AssignedSeat:      strings.TrimSpace(seatID),
+		TargetReleaseID:   "",
+		AutoMergeOnVerify: false,
+		MaxMinutes:        45,
+		MaxCostUSD:        5.0,
+	})
 }

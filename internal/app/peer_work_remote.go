@@ -113,10 +113,10 @@ func (s *Service) HandleRemoteHandoffReply(ctx context.Context, reply port.Remot
 	if !changed {
 		return false, nil
 	}
-	obsStatus := "completed"
+	obsStatus := OutputStatusCompleted
 	excerpt := fmt.Sprintf("원격 핸드오프 회신 수신 (%s/%s): %s", updated.Node, updated.To, updated.Result)
 	if updated.Failed {
-		obsStatus = "failed"
+		obsStatus = OutputStatusFailed
 		excerpt = fmt.Sprintf("원격 핸드오프 실패/거절 수신 (%s/%s): %s", updated.Node, updated.To, updated.Result)
 	}
 	_ = s.RecordCaseAgentOutput(c.Zone, CaseAgentOutputEntry{
@@ -645,7 +645,7 @@ func buildRemotePeerWorkResponse(p PeerWork, remoteStatus, resolvedFrom string) 
 	}
 }
 
-func (g *peerGroup) recordRemoteObservability(p PeerWork, status, excerpt string) {
+func (g *peerGroup) recordRemoteObservability(p PeerWork, status OutputStatus, excerpt string) {
 	if g == nil || g.svc == nil || g.c == nil {
 		return
 	}

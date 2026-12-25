@@ -1313,24 +1313,6 @@ md-outlined-card .inquiry-send {
     padding: 8px var(--nerv-desk-pad-x);
     gap: 6px;
   }
-  .toolbar > #active-workspace,
-  .toolbar-controls > #zone {
-    display: none !important;
-  }
-  .mobile-context-anchor {
-    display: inline-flex;
-    align-items: center;
-    position: relative;
-    flex: 1 1 auto;
-    min-width: 0;
-    max-width: calc(100% - 124px);
-  }
-  .toolbar-controls {
-    width: auto;
-    flex: 0 0 auto;
-    gap: 6px;
-    flex-wrap: nowrap;
-  }
   .toolbar-controls md-outlined-select {
     flex: 1 1 0;
     min-width: 0;

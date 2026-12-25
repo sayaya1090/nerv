@@ -14,21 +14,6 @@ import (
 	"github.com/sayaya1090/nerv/internal/core/zone"
 )
 
-func (s *Server) registerPeerUpgradeRoutes() {
-	s.mux.HandleFunc("GET /api/peers/upgrade", s.handleGetClusterUpgradeStatus)
-	s.mux.HandleFunc("PUT /api/peers/upgrade/config", s.handleUpdateUpgradeConfig)
-	s.mux.HandleFunc("POST /api/peers/upgrade/check", s.handleCheckReleaseFeed)
-	s.mux.HandleFunc("POST /api/peers/upgrade/detect", s.handleDetectPeerUpgrade)
-	s.mux.HandleFunc("POST /api/peers/upgrade/trigger", s.handleTriggerManualUpgrade)
-	s.mux.HandleFunc("POST /api/peers/upgrade/{upgradeID}/approve", s.handleApproveClusterUpgrade)
-	s.mux.HandleFunc("POST /api/peers/upgrade/{upgradeID}/apply-local", s.handleApplyLocalUpgrade)
-	s.mux.HandleFunc("POST /api/peers/upgrade/{upgradeID}/sync-peers", s.handleSyncUpgradeToPeers)
-	s.mux.HandleFunc("POST /api/peers/upgrade/{upgradeID}/cancel", s.handleCancelClusterUpgrade)
-	s.mux.HandleFunc("GET /api/peers/upgrade/{upgradeID}/artifact", s.handleDownloadStagedUpgradeArtifact)
-	s.mux.HandleFunc("POST /api/peers/upgrade/{upgradeID}/ack", s.handleAckPeerUpgrade)
-	s.mux.HandleFunc("POST /api/peers/upgrade/sync", s.handleSyncPeerUpgrades)
-}
-
 func (s *Server) ensureUpgradeManager() *nodecatalog.ClusterUpgradeManager {
 	s.settingsMu.Lock()
 	defer s.settingsMu.Unlock()

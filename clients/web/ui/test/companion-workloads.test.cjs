@@ -71,7 +71,11 @@ test('CASE-NERV-558 / CASE-NERV-581: Agents.java renders companion x status swim
 
   const demoSmoke = fs.readFileSync(path.join(uiRoot, 'demo/demo-smoke.cjs'), 'utf8');
   assert.match(demoSmoke, /#companion-workloads-panel table\.workload-matrix-table/, 'demo-smoke.cjs must explicitly assert companion workloads swimlane matrix on /agents');
-  assert.match(demoSmoke, /\.squad-matrix:not\(#companion-workloads-panel\) table\.matrix-table/, 'demo-smoke.cjs must disambiguate SquadMatrix from #companion-workloads-panel on /agents');
+  assert.match(demoSmoke, /\.squad-matrix:not\(#companion-workloads-panel\)/, 'demo-smoke.cjs must verify duplicate SquadMatrix is absent on /agents');
+
+  const agentsEntry = fs.readFileSync(path.join(uiRoot, 'agents-ui/src/main/java/dev/sayaya/nerv/agents/Agents.java'), 'utf8');
+  assert.doesNotMatch(agentsEntry, /SquadMatrix\.render/, 'CASE-NERV-791: Agents.java must not render duplicate SquadMatrix alongside #companion-workloads-panel');
+  assert.doesNotMatch(agentsEntry, /panel\("squads"/, 'CASE-NERV-791: Agents.java must not mount duplicate squads panel');
 });
 
 test('CASE-NERV-558: SquadMatrix.java surfaces active/running autonomous routine badges linked to /agents', () => {
@@ -173,4 +177,35 @@ test('CASE-NERV-641: deck cards remove leading kind-tag gap, apply semantic stat
   assert.match(css, /\.workload-deck\.is-expanded\s*\{/, 'expanded deck must style container tray');
   assert.match(css, /@keyframes workloadLiveDotPulse/, 'CSS must define workloadLiveDotPulse keyframe');
   assert.ok(consoleCss.includes('workloadLiveDotPulse'), 'assembled console.css must include workloadLiveDotPulse');
+});
+
+test('CASE-NERV-790: workload cards render compact 1-line todo step progress (N/M · current step title) with ellipsis truncation', () => {
+  const workloadJava = fs.readFileSync(
+    path.join(uiRoot, 'agents-ui/src/main/java/dev/sayaya/nerv/agents/AgentsWorkloadMatrix.java'),
+    'utf8'
+  );
+  const css = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/css/25-settings-peers-and-routines.css'), 'utf8');
+  const consoleCss = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/console.css'), 'utf8');
+
+  assert.match(workloadJava, /num\(item,\s*"todo_total"\)/, 'AgentsWorkloadMatrix must read todo_total from workload items');
+  assert.match(workloadJava, /num\(item,\s*"todo_current_index"\)/, 'AgentsWorkloadMatrix must read todo_current_index');
+  assert.match(workloadJava, /str\(item,\s*"todo_current_title"\)/, 'AgentsWorkloadMatrix must read todo_current_title');
+  assert.match(workloadJava, /workload-kcard-todo-step/, 'AgentsWorkloadMatrix must render .workload-kcard-todo-step ratio badge');
+  assert.match(workloadJava, /workload-kcard-todo-title/, 'AgentsWorkloadMatrix must render .workload-kcard-todo-title');
+  assert.match(workloadJava, /todoRow\.title\s*=/, 'AgentsWorkloadMatrix must set tooltip title for truncated step names');
+  assert.match(css, /\.workload-kcard-todo\s*\{[^}]*display:\s*flex;/s, 'CSS must style .workload-kcard-todo as compact 1-line flex row');
+  assert.match(css, /\.workload-kcard-todo-title\s*\{[^}]*text-overflow:\s*ellipsis;[^}]*white-space:\s*nowrap;/s, 'CSS must truncate long todo step titles with ellipsis');
+  assert.ok(consoleCss.includes('.workload-kcard-todo-title'), 'assembled console.css must include .workload-kcard-todo-title');
+});
+
+test('CASE-NERV-792: AgentsWorkloadMatrix defensively deduplicates case_id across running/done/queued columns per row', () => {
+  const workloadJava = fs.readFileSync(
+    path.join(uiRoot, 'agents-ui/src/main/java/dev/sayaya/nerv/agents/AgentsWorkloadMatrix.java'),
+    'utf8'
+  );
+
+  assert.match(workloadJava, /private static RowBuckets deduplicateRowBuckets\(JSONObject wl\)/, 'AgentsWorkloadMatrix must define defensive deduplicateRowBuckets helper');
+  assert.match(workloadJava, /RowBuckets buckets = deduplicateRowBuckets\(wl\);/, 'AgentsWorkloadMatrix must apply deduplicateRowBuckets for totals and cells');
+  assert.match(workloadJava, /if \("case"\.equals\(str\(item, "kind"\)\)\)/, 'deduplicateRowBuckets must deduplicate case items across columns');
+  assert.match(workloadJava, /seenCaseIds\.add\(cid\)/, 'deduplicateRowBuckets must enforce per-row case_id mutual exclusion');
 });

@@ -294,7 +294,7 @@ func NewServer(svc *app.Service, store port.LedgerStore, cfg Config) (*Server, e
 		svc.AddUIGuideHook(func(ev app.UIGuideEvent) {
 			s.notifyDockUIGuide(ev)
 		})
-		svc.SetAutoMergeConflictResolver(s.makeReleaseConflictResolver("squash", "auto-merge"))
+		svc.SetAutoMergeConflictResolver(s.makeReleaseConflictResolver(delivery.PRMergeMethodSquash, "auto-merge"))
 		s.startSeatQueueWatchdog()
 	}
 	if err := s.initSetupBootstrap(cfg); err != nil {

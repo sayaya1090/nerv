@@ -16,19 +16,6 @@ import (
 	"github.com/sayaya1090/nerv/internal/core/zone"
 )
 
-func (s *Server) registerPeerRoutes() {
-	s.mux.HandleFunc("GET /api/peers", s.handleListPeers)
-	s.mux.HandleFunc("POST /api/peers/invite", s.handleCreatePeerInvite)
-	// Note: Standard remote pairing hits POST /api/peers/pair directly on the nodecatalog mTLS HTTPS listener.
-	// This console route is retained for backward compatibility when the web console itself serves HTTPS.
-	s.mux.HandleFunc("POST /api/peers/pair", s.handleAcceptPeerPairing)
-	s.mux.HandleFunc("POST /api/peers/register", s.handleRegisterPeerWithInvite)
-	s.mux.HandleFunc("PUT /api/peers/{peerID}/publish", s.handleUpdatePeerPublish)
-	s.mux.HandleFunc("DELETE /api/peers/{peerID}", s.handleDeletePeer)
-	s.registerPeerWorkspaceMetaRoutes()
-	s.registerPeerUpgradeRoutes()
-}
-
 func (s *Server) handleListPeers(w http.ResponseWriter, r *http.Request) {
 	if s.authenticate(r) != privSecureManager {
 		writeJSONError(w, http.StatusForbidden, "node administrator required")

@@ -220,6 +220,15 @@ async function run() {
     });
     assert.equal(labelMetrics.lines, 1, 'template label must fit on one line at mobile width');
     assert.equal(labelMetrics.clipped, false, 'template label must not be clipped at mobile width');
+    // CASE-NERV-804: mobile topbar must render visible #mobile-context-chip and open popover on tap
+    await manager.locator('#mobile-context-chip').waitFor({state: 'visible'});
+    const mobileChipBox = await manager.locator('#mobile-context-chip').boundingBox();
+    assert.ok(mobileChipBox && mobileChipBox.width > 40 && mobileChipBox.height >= 32,
+      `#mobile-context-chip must have visible dimensions on mobile, got ${JSON.stringify(mobileChipBox)}`);
+    await manager.locator('#mobile-context-chip').click();
+    await manager.locator('#mobile-context-popover:not([hidden])').waitFor({state: 'visible'});
+    await manager.keyboard.press('Escape');
+    await manager.locator('#mobile-context-popover[hidden]').waitFor({state: 'attached'});
     await manager.setViewportSize(desktopSize);
     await manager.locator('[data-seat-card="billing-api"] .dream-seat-btn').click();
     await manager.getByText('업무 기록을 정리했습니다', {exact: false}).first().waitFor();
@@ -420,7 +429,8 @@ async function run() {
     await manager.locator(`#railNav .dest[href="${base}/companions"]`).click();
     await manager.locator('#companion-subtabs [data-companion-tab="agents"]').click();
     await manager.locator('#companion-workloads-panel table.workload-matrix-table').waitFor();
-    await manager.locator('.squad-matrix:not(#companion-workloads-panel) table.matrix-table').waitFor();
+    assert.equal(await manager.locator('.squad-matrix:not(#companion-workloads-panel)').count(), 0,
+      '/agents must not render duplicate SquadMatrix alongside #companion-workloads-panel');
     await manager.locator('#scheduler-routines-section').waitFor();
     await manager.locator('#scheduler-routines-grid').getByText('일일 주문 조회 p99 지연 회귀 점검', {exact: false}).first().waitFor();
     await manager.locator('[data-agent-delegate="codex"] .agent-recent-output').waitFor();

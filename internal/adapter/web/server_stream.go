@@ -86,14 +86,42 @@ func (s *Server) hasPromotableNonProdStage(rel delivery.Release) bool {
 	return false
 }
 
+func releaseHasFailedMilestone(rel delivery.Release) bool {
+	for _, m := range rel.TestSchedule {
+		if m.Status == delivery.MilestoneFailed {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) reconcileFailedReleaseMilestones(ctx context.Context, rel delivery.Release, ciRep *delivery.ReleaseCIReport) int {
+	if s == nil || s.svc == nil || !rel.State.CanDeploy() || !releaseHasFailedMilestone(rel) {
+		return 0
+	}
+	created, err := s.svc.AutoRequestReleaseFailureTriage(ctx, rel.ReleaseID, ciRep)
+	if err != nil || created <= 0 {
+		return 0
+	}
+	s.broadcastSSE(zone.Secure)
+	if rel.Zone == zone.Open {
+		s.broadcastSSE(zone.Open)
+	}
+	return created
+}
+
 // reconcileReleaseCIAndPromote projects fresh CI results onto rel, triggers non-prod
 // auto-promotion if all stage milestones are now satisfied (unblocking downstream stages),
+// idempotently queues release_failure_triage cards when any CI milestone fails,
 // and ensures the background CI watcher is running whenever active/re-runnable CI gates exist.
 func (s *Server) reconcileReleaseCIAndPromote(ctx context.Context, rel *delivery.Release, ciRep *delivery.ReleaseCIReport, z zone.Zone) {
 	if rel == nil || !rel.State.CanDeploy() {
 		return
 	}
 	rel.ProjectCIMilestones(ciRep)
+	if ciRep != nil && ciRep.Error == "" {
+		s.reconcileFailedReleaseMilestones(ctx, *rel, ciRep)
+	}
 	if ciRep != nil && ciRep.Error == "" && s.hasPromotableNonProdStage(*rel) {
 		prevDecID := rel.Deployment.DeployDecisionID
 		if promotedRel, promoted, pErr := s.svc.AutoPromoteNonProdStages(ctx, rel.ReleaseID, ciRep); pErr == nil && (len(promoted) > 0 || promotedRel.Deployment.DeployDecisionID != prevDecID) {
@@ -207,6 +235,9 @@ func (s *Server) watchReleaseTests(releaseID string) {
 			}
 			rel.ProjectCIMilestones(rep)
 			promoteCtx, promoteCancel := context.WithTimeout(s.bgCtx, 20*time.Second)
+			if rep.Error == "" {
+				s.reconcileFailedReleaseMilestones(promoteCtx, rel, rep)
+			}
 			prevDecID := rel.Deployment.DeployDecisionID
 			promotedRel, promoted, pErr := s.svc.AutoPromoteNonProdStages(promoteCtx, rel.ReleaseID, rep)
 			promoteCancel()

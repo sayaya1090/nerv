@@ -299,10 +299,68 @@ type ReadinessReport struct {
 	Blockers         []string `json:"blockers"`
 }
 
-// ReleasePRStatus summarizes the live GitHub/GitLab Pull Request state for an included Case.
+// PRMergeMethod declares the allowed Pull Request merge strategies.
+type PRMergeMethod string
+
+const (
+	PRMergeMethodSquash PRMergeMethod = "squash"
+	PRMergeMethodMerge  PRMergeMethod = "merge"
+	PRMergeMethodRebase PRMergeMethod = "rebase"
+)
+
+// Valid reports whether m is a recognized PRMergeMethod enum value.
+func (m PRMergeMethod) Valid() bool {
+	switch m {
+	case PRMergeMethodSquash, PRMergeMethodMerge, PRMergeMethodRebase:
+		return true
+	default:
+		return false
+	}
+}
+
+// ParsePRMergeMethod normalizes and validates a raw merge method string.
+// An empty value defaults to PRMergeMethodSquash.
+func ParsePRMergeMethod(raw string) (PRMergeMethod, error) {
+	clean := PRMergeMethod(strings.ToLower(strings.TrimSpace(raw)))
+	if clean == "" {
+		return PRMergeMethodSquash, nil
+	}
+	if !clean.Valid() {
+		return "", fmt.Errorf("unsupported merge_method %q (must be squash, merge, or rebase)", clean)
+	}
+	return clean, nil
+}
+
+// ReleasePRKind distinguishes regular case PRs from release-branch back-merge and forward-merge PRs.
+type ReleasePRKind string
+
+const (
+	ReleasePRKindCase         ReleasePRKind = ""
+	ReleasePRKindBackMerge    ReleasePRKind = "back_merge"
+	ReleasePRKindForwardMerge ReleasePRKind = "forward_merge"
+)
+
+// Valid reports whether k is a recognized ReleasePRKind enum value.
+func (k ReleasePRKind) Valid() bool {
+	switch k {
+	case ReleasePRKindCase, ReleasePRKindBackMerge, ReleasePRKindForwardMerge:
+		return true
+	default:
+		return false
+	}
+}
+
+// IsReleaseBranchPR reports whether k represents a release-branch merge PR rather than a case PR.
+func (k ReleasePRKind) IsReleaseBranchPR() bool {
+	return k == ReleasePRKindBackMerge || k == ReleasePRKindForwardMerge
+}
+
+// ReleasePRStatus summarizes the live GitHub/GitLab Pull Request state for an included Case or release branch PR.
 type ReleasePRStatus struct {
-	MergeSHA       string `json:"merge_sha,omitempty"`
-	CaseID         string `json:"case_id"`
+	Kind           ReleasePRKind `json:"kind,omitempty"`
+	ReleaseID      string        `json:"release_id,omitempty"`
+	MergeSHA       string        `json:"merge_sha,omitempty"`
+	CaseID         string        `json:"case_id"`
 	Connector      string `json:"connector,omitempty"`
 	Repo           string `json:"repo,omitempty"`
 	Number         int    `json:"number"`

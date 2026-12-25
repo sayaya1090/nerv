@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sayaya1090/nerv/internal/adapter/web"
 	"github.com/sayaya1090/nerv/internal/core/ledger"
 )
 
@@ -178,32 +179,49 @@ func TestDocumentationLinksAndUseCaseTestRefs(t *testing.T) {
 	}
 }
 
-// TestSurfaceRegistryCompletenessAndAuthInvariants parses `internal/adapter/web/server.go` and `cmd/nerv/main.go`
-// via Go AST and fails the build if ANY new HTTP route or CLI subcommand is added without explicit registration
-// in SurfaceRegistry, or if ANY `/api/*` HTTP endpoint is declared with `AuthRequired: false`!
+// TestSurfaceRegistryCompletenessAndAuthInvariants validates the single-source-of-truth HTTP
+// RouteSpec registry (`web.HTTPRouteSpecs()`), ensures no raw `HandleFunc("<literal>", ...)`
+// registrations bypass `route_registry.go`, and audits `cmd/nerv/main.go` CLI subcommands.
 func TestSurfaceRegistryCompletenessAndAuthInvariants(t *testing.T) {
 	root := filepath.Clean(filepath.Join("..", ".."))
 	fset := token.NewFileSet()
 
-	// 1. Every registered /api/* HTTP route MUST require authentication and match HTTP verb mutability!
-	for route, spec := range RegisteredHTTPsurfaces {
-		if strings.Contains(route, "/api/") && !spec.AuthRequired {
+	// 1. Validate every RouteSpec in the single-source-of-truth HTTP route table.
+	specs := web.HTTPRouteSpecs()
+	if len(specs) < 90 {
+		t.Fatalf("HTTP route registry self-check failed: expected >= 90 routes, got %d", len(specs))
+	}
+	seenPatterns := make(map[string]bool, len(specs))
+	for _, spec := range specs {
+		route := spec.Pattern()
+		if seenPatterns[route] {
+			t.Fatalf("duplicate HTTP route spec %q", route)
+		}
+		seenPatterns[route] = true
+		if !spec.ZoneScope.Valid() {
+			t.Fatalf("surface security violation: route %q has invalid ZoneScope %q", route, spec.ZoneScope)
+		}
+		if !spec.WorkspaceScope.Valid() {
+			t.Fatalf("surface security violation: route %q has invalid WorkspaceScope %q", route, spec.WorkspaceScope)
+		}
+		if strings.Contains(spec.Path, "/api/") && !spec.AuthRequired {
 			t.Fatalf("surface security violation: API route %q declared with AuthRequired=false", route)
 		}
-		if verb, _, ok := strings.Cut(route, " "); ok {
-			verbMutates := verb == "POST" || verb == "PUT" || verb == "DELETE" || verb == "PATCH"
+		if spec.Method != "" {
+			verbMutates := spec.Method == "POST" || spec.Method == "PUT" || spec.Method == "DELETE" || spec.Method == "PATCH"
 			if spec.Mutates != verbMutates {
-				t.Fatalf("surface mutability mismatch on %q: verb=%s vs Mutates=%v", route, verb, spec.Mutates)
+				t.Fatalf("surface mutability mismatch on %q: verb=%s vs Mutates=%v", route, spec.Method, spec.Mutates)
 			}
 		}
 	}
 
-	// 2. AST scan of internal/adapter/web/server*.go `mux.HandleFunc("<pattern>", ...)` calls.
-	webFiles, err := filepath.Glob(filepath.Join(root, "internal", "adapter", "web", "server*.go"))
+	// 2. AST scan of all internal/adapter/web/*.go files to ensure NO raw string-literal
+	// `HandleFunc("<pattern>", ...)` bypasses the single RouteSpec table.
+	webFiles, err := filepath.Glob(filepath.Join(root, "internal", "adapter", "web", "*.go"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	foundRoutes := 0
+	tableRegistrationCalls := 0
 	for _, webPath := range webFiles {
 		if strings.HasSuffix(webPath, "_test.go") {
 			continue
@@ -221,20 +239,17 @@ func TestSurfaceRegistryCompletenessAndAuthInvariants(t *testing.T) {
 			if !ok || sel.Sel.Name != "HandleFunc" {
 				return true
 			}
-			lit, ok := call.Args[0].(*ast.BasicLit)
-			if !ok || lit.Kind != token.STRING {
+			if lit, ok := call.Args[0].(*ast.BasicLit); ok && lit.Kind == token.STRING {
+				pattern := strings.Trim(lit.Value, `"`)
+				t.Errorf("raw HandleFunc(%q) in %s bypasses RouteSpec registry — declare it in internal/adapter/web/route_registry.go instead", pattern, filepath.Base(webPath))
 				return true
 			}
-			pattern := strings.Trim(lit.Value, `"`)
-			foundRoutes++
-			if _, declared := RegisteredHTTPsurfaces[pattern]; !declared {
-				t.Errorf("unregistered HTTP surface %q in %s — must be declared in RegisteredHTTPsurfaces with ZoneScope & AuthRequired", pattern, filepath.Base(webPath))
-			}
+			tableRegistrationCalls++
 			return true
 		})
 	}
-	if foundRoutes < 10 {
-		t.Fatalf("AST route scanner self-check failed: found only %d routes", foundRoutes)
+	if tableRegistrationCalls == 0 {
+		t.Fatalf("AST route scanner self-check failed: expected table-driven mux.HandleFunc registration in server_routes.go")
 	}
 
 	// 3. AST scan of cmd/nerv/main.go top-level `switch args[0]` CLI subcommands.
