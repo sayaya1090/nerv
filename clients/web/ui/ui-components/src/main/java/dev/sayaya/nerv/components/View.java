@@ -10,20 +10,6 @@ import java.util.function.Consumer;
 public class View {
     private static final String SVG_NS = "http://www.w3.org/2000/svg";
 
-    public static final class HillPin {
-        public final String id;
-        public final String label;
-        public final String state;
-        public final Runnable onClick;
-
-        public HillPin(String id, String label, String state, Runnable onClick) {
-            this.id = id == null ? "" : id;
-            this.label = label == null ? "" : label;
-            this.state = state == null ? "" : state;
-            this.onClick = onClick;
-        }
-    }
-
     public static final class CaseStepItem {
         public final String stepId;
         public final String title;
@@ -401,10 +387,6 @@ public class View {
         wrap.className = "meter-wrap";
         HTMLElement bar = add(wrap, "md-linear-progress", "");
         Js.asPropertyMap(bar).set("value", ratio);
-    }
-
-    public static void stagePipeline(Element parent, List<HillPin> pins) {
-        ViewPipeline.stagePipeline(parent, pins);
     }
 
     public static void dynamicCasePipeline(Element parent, List<CasePipelineRow> rows) {

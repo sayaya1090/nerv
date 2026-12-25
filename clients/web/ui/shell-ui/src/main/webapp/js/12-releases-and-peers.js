@@ -157,7 +157,7 @@
         }
         toast(t("shell.upload.done", "파일을 첨부했습니다."));
         if (typeof onDone === "function") onDone(JSON.stringify(data));
-        refreshCurrentView();
+        refresh();
       })
       .catch(err => {
         toast(t("shell.upload.error", "파일 업로드 오류: {err}", {err: (err && err.message) || err}), true);
