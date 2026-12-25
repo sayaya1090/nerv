@@ -194,6 +194,10 @@ final class ReleasePRAndCIPanel {
     }
 
     HTMLElement renderConnectorWorkflowsPanel(List<JSONObject> connectorCI, boolean loading) {
+        return renderConnectorWorkflowsPanel(connectorCI, loading, null);
+    }
+
+    HTMLElement renderConnectorWorkflowsPanel(List<JSONObject> connectorCI, boolean loading, JSONObject scopedRelease) {
         HTMLDetailsElement section = (HTMLDetailsElement) DomGlobal.document.createElement("details");
         section.className = "flow-panel connector-workflows-panel";
         root().appendChild(section);
@@ -203,11 +207,15 @@ final class ReleasePRAndCIPanel {
         add(head, "h2", Labels.t("releases.s080", "연결 저장소 GitHub 워크플로 현황")).className = "panel-title";
         HTMLElement bodyWrap = add(section, "div", "");
         bodyWrap.className = "connector-workflows-body";
-        populateConnectorWorkflowsBody(section, connectorCI, loading);
+        populateConnectorWorkflowsBody(section, connectorCI, loading, scopedRelease);
         return section;
     }
 
     void populateConnectorWorkflowsBody(HTMLElement section, List<JSONObject> connectorCI, boolean loading) {
+        populateConnectorWorkflowsBody(section, connectorCI, loading, null);
+    }
+
+    void populateConnectorWorkflowsBody(HTMLElement section, List<JSONObject> connectorCI, boolean loading, JSONObject scopedRelease) {
         HTMLElement bodyWrap = (HTMLElement) section.querySelector(".connector-workflows-body");
         if (bodyWrap == null) return;
         while (bodyWrap.firstChild != null) bodyWrap.removeChild(bodyWrap.firstChild);
@@ -219,9 +227,41 @@ final class ReleasePRAndCIPanel {
             section.remove();
             return;
         }
+        List<JSONObject> displayList = connectorCI;
+        boolean matchedOnly = false;
+        if (scopedRelease != null) {
+            String relSha = str(scopedRelease, "candidate_sha").trim().toLowerCase();
+            String relBranch = str(scopedRelease, "release_branch").trim();
+            String relRepo = str(scopedRelease, "target_repo_id").trim().toLowerCase();
+            List<JSONObject> matched = new ArrayList<>();
+            for (JSONObject rep : connectorCI) {
+                String repSha = str(rep, "candidate_sha").trim().toLowerCase();
+                String repBranch = str(rep, "branch").trim();
+                String repRepo = str(rep, "repo").trim().toLowerCase();
+                boolean shaHit = !relSha.isEmpty() && !repSha.isEmpty()
+                        && (repSha.startsWith(relSha) || relSha.startsWith(repSha));
+                boolean branchHit = !relBranch.isEmpty() && !repBranch.isEmpty() && relBranch.equals(repBranch);
+                boolean repoHit = !relRepo.isEmpty() && !repRepo.isEmpty()
+                        && (repRepo.equals(relRepo) || repRepo.endsWith("/" + relRepo));
+                if (shaHit || branchHit || repoHit) {
+                    matched.add(rep);
+                }
+            }
+            if (!matched.isEmpty()) {
+                displayList = matched;
+                matchedOnly = true;
+            } else {
+                String ver = str(scopedRelease, "version").trim();
+                String rid = str(scopedRelease, "release_id").trim();
+                String lbl = ver.isEmpty() ? rid : ver;
+                add(bodyWrap, "p", Labels.t("releases.ci.scopeFallback",
+                        "선택한 릴리즈({0})와 일치하는 워크플로 실행이 없어 전체 저장소 현황을 표시합니다.", lbl))
+                        .className = "panel-sub ci-scope-fallback";
+            }
+        }
         HTMLElement grid = add(bodyWrap, "div", "");
         grid.className = "form-grid";
-        for (JSONObject rep : connectorCI) {
+        for (JSONObject rep : displayList) {
             String overall = str(rep, "overall_status");
             String errText = str(rep, "error");
             boolean hasErr = !errText.isEmpty() && ("missing".equals(overall) || overall.isEmpty());
@@ -234,6 +274,7 @@ final class ReleasePRAndCIPanel {
             if (sha.length() > 7) sha = sha.substring(0, 7);
             String sub = str(rep, "repo") + (sha.isEmpty() ? "" : (" @ " + sha));
             HTMLElement card = cardIn(grid, str(rep, "connector"), sub, badge, tone);
+            if (matchedOnly) card.classList.add("is-release-scope-match");
             renderCIReport(card, rep);
         }
     }

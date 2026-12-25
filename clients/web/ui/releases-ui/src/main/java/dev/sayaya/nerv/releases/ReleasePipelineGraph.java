@@ -71,11 +71,62 @@ final class ReleasePipelineGraph {
             if (bool(c, "archived")) archivedCaseIds.add(cid);
         }
         Set<String> archivedRelIds = host.loadArchivedReleases();
+        String scopedRelId = host.activeScopedReleaseId();
+        Set<String> scopedCaseIds = new LinkedHashSet<>();
+        Set<String> scopedIssueIds = new LinkedHashSet<>();
+        Set<String> scopedFeedbackIds = new LinkedHashSet<>();
+        if (!scopedRelId.isEmpty()) {
+            for (JSONObject row : releases) {
+                JSONObject r = obj(row, "release");
+                if (r == null || !scopedRelId.equals(str(r, "release_id").trim())) continue;
+                for (JSONValue cref : values(r, "included_cases")) {
+                    if (cref.isString() != null && !cref.isString().stringValue().trim().isEmpty()) {
+                        scopedCaseIds.add(cref.isString().stringValue().trim());
+                    }
+                }
+                String depCid = str(obj(r, "deployment"), "deploy_case_id").trim();
+                if (!depCid.isEmpty()) scopedCaseIds.add(depCid);
+                for (JSONValue iref : values(r, "included_issues")) {
+                    if (iref.isString() != null && !iref.isString().stringValue().trim().isEmpty()) {
+                        scopedIssueIds.add(iref.isString().stringValue().trim());
+                    }
+                }
+            }
+            for (JSONObject c : cases) {
+                if (scopedRelId.equals(str(c, "target_release_id").trim())) {
+                    String cid = str(c, "case_id").trim();
+                    if (!cid.isEmpty()) scopedCaseIds.add(cid);
+                }
+            }
+            for (JSONObject iss : issues) {
+                String iid = str(iss, "issue_id").trim();
+                String tRel = str(iss, "target_release_id").trim();
+                String actCase = str(iss, "active_case_id").trim();
+                if (scopedIssueIds.contains(iid) || scopedRelId.equals(tRel)
+                        || (!actCase.isEmpty() && scopedCaseIds.contains(actCase))) {
+                    scopedIssueIds.add(iid);
+                    if (!actCase.isEmpty()) scopedCaseIds.add(actCase);
+                    for (JSONValue fref : values(iss, "feedback_ids")) {
+                        if (fref.isString() != null && !fref.isString().stringValue().trim().isEmpty()) {
+                            scopedFeedbackIds.add(fref.isString().stringValue().trim());
+                        }
+                    }
+                }
+            }
+            for (JSONObject fb : feedbacks) {
+                String linkedIss = str(fb, "linked_issue_id").trim();
+                if (!linkedIss.isEmpty() && scopedIssueIds.contains(linkedIss)) {
+                    String fidRaw = str(fb, "feedback_id").trim();
+                    if (!fidRaw.isEmpty()) scopedFeedbackIds.add(fidRaw);
+                }
+            }
+        }
         Set<String> archivedRelIssueIds = new LinkedHashSet<>();
         for (JSONObject row : releases) {
             JSONObject r = obj(row, "release");
             if (r == null) continue;
-            if (!archivedRelIds.contains(str(r, "release_id"))) continue;
+            String rid = str(r, "release_id").trim();
+            if (!archivedRelIds.contains(rid) || rid.equals(scopedRelId)) continue;
             for (JSONValue cref : values(r, "included_cases")) {
                 if (cref.isString() != null && !cref.isString().stringValue().trim().isEmpty()) {
                     archivedCaseIds.add(cref.isString().stringValue().trim());
@@ -99,11 +150,16 @@ final class ReleasePipelineGraph {
             String iid = str(iss, "issue_id");
             String issTargetRel = str(iss, "target_release_id").trim();
             String issActiveCase = str(iss, "active_case_id").trim();
-            boolean visible = isVisibleGraphIssue(iss)
-                    && !bool(iss, "archived")
-                    && !archivedRelIssueIds.contains(iid)
-                    && (issTargetRel.isEmpty() || !archivedRelIds.contains(issTargetRel))
-                    && (issActiveCase.isEmpty() || !archivedCaseIds.contains(issActiveCase));
+            boolean visible;
+            if (!scopedRelId.isEmpty()) {
+                visible = scopedIssueIds.contains(iid);
+            } else {
+                visible = isVisibleGraphIssue(iss)
+                        && !bool(iss, "archived")
+                        && !archivedRelIssueIds.contains(iid)
+                        && (issTargetRel.isEmpty() || !archivedRelIds.contains(issTargetRel))
+                        && (issActiveCase.isEmpty() || !archivedCaseIds.contains(issActiveCase));
+            }
             if (!visible) {
                 hiddenIssues.put(iid, true);
             }
@@ -121,10 +177,14 @@ final class ReleasePipelineGraph {
             String rawFid = str(fb, "feedback_id");
             String linkedIss = str(fb, "linked_issue_id");
             String fbStatus = str(fb, "status").trim().toLowerCase();
-            if (bool(fb, "archived")) continue;
-            if ("closed".equals(fbStatus) || "wontfix".equals(fbStatus)) continue;
-            if (!linkedIss.isEmpty() && hiddenIssues.containsKey(linkedIss)) continue;
-            if (hiddenFeedbacks.containsKey(rawFid) && !visibleFeedbacks.containsKey(rawFid)) continue;
+            if (!scopedRelId.isEmpty()) {
+                if (!scopedFeedbackIds.contains(rawFid)) continue;
+            } else {
+                if (bool(fb, "archived")) continue;
+                if ("closed".equals(fbStatus) || "wontfix".equals(fbStatus)) continue;
+                if (!linkedIss.isEmpty() && hiddenIssues.containsKey(linkedIss)) continue;
+                if (hiddenFeedbacks.containsKey(rawFid) && !visibleFeedbacks.containsKey(rawFid)) continue;
+            }
             String fid = "fb:" + rawFid;
             boolean tainted = bool(fb, "tainted");
             List<FlowGraph.Chip> fbChips = new ArrayList<>();
@@ -247,10 +307,14 @@ final class ReleasePipelineGraph {
         for (JSONObject row : releases) {
             JSONObject r = obj(row, "release");
             String cardStage = "__unassigned__".equals(host.selectedGraphStage) ? "" : host.selectedGraphStage;
-        JSONObject ready = host.stageReadinessFor(row, cardStage);
+            JSONObject ready = host.stageReadinessFor(row, cardStage);
             if (r == null) continue;
-            String rid = str(r, "release_id");
-            if (archivedRelIds.contains(rid)) continue;
+            String rid = str(r, "release_id").trim();
+            if (!scopedRelId.isEmpty()) {
+                if (!scopedRelId.equals(rid)) continue;
+            } else if (archivedRelIds.contains(rid)) {
+                continue;
+            }
             String nid = "rel:" + rid;
             boolean isReady = bool(ready, "ready");
             String rState = str(r, "state");
@@ -276,7 +340,7 @@ final class ReleasePipelineGraph {
             for (JSONValue cref : values(r, "included_cases")) {
                 if (cref.isString() == null) continue;
                 String cid = cref.isString().stringValue();
-                if (archivedCaseIds.contains(cid)) continue;
+                if (scopedRelId.isEmpty() && archivedCaseIds.contains(cid)) continue;
                 ensureCaseNode(cid, caseById, placedCases, knownNodes, nodes);
                 addUniqueEdge(edges, seenEdges, "case:" + cid, nid, "active", "");
             }
@@ -292,11 +356,13 @@ final class ReleasePipelineGraph {
             }
         }
 
-        // Also place unreleased, non-archived cases so operators can check them directly in the graph to bundle a release.
-        for (JSONObject c : cases) {
-            String cid = str(c, "case_id");
-            if (cid.isEmpty() || bool(c, "released") || bool(c, "archived") || archivedCaseIds.contains(cid)) continue;
-            ensureCaseNode(cid, caseById, placedCases, knownNodes, nodes);
+        // Also place unreleased, non-archived cases when viewing all active releases so operators can bundle a release.
+        if (scopedRelId.isEmpty()) {
+            for (JSONObject c : cases) {
+                String cid = str(c, "case_id");
+                if (cid.isEmpty() || bool(c, "released") || bool(c, "archived") || archivedCaseIds.contains(cid)) continue;
+                ensureCaseNode(cid, caseById, placedCases, knownNodes, nodes);
+            }
         }
 
         if (!nodes.isEmpty()) {
@@ -1082,9 +1148,9 @@ final class ReleasePipelineGraph {
                         }
                         add(pill, "span", pillLabel).className = "badge " + pillTone;
                         pill.addEventListener("click", evt -> {
-                            if (rid.equals(host.selectedGraphReleaseId)) return;
+                            if (rid.equals(host.selectedGraphReleaseId) && !host.releaseScopeAll) return;
                             host.selectGraphRelease(rid);
-                            refreshDetail[0].run();
+                            host.setReleaseScope(rid, false, true);
                         });
                     };
                     for (JSONObject row : chipRows) appendPill.accept(row);
@@ -1116,9 +1182,8 @@ final class ReleasePipelineGraph {
                         }
                         histSel.addEventListener("change", evt -> {
                             String nextId = fieldValue(histSel);
-                            if (nextId != null && !nextId.isEmpty() && !nextId.equals(host.selectedGraphReleaseId)) {
-                                host.selectGraphRelease(nextId);
-                                refreshDetail[0].run();
+                            if (nextId != null && !nextId.isEmpty() && (!nextId.equals(host.selectedGraphReleaseId) || host.releaseScopeAll)) {
+                                host.setReleaseScope(nextId, false, true);
                             }
                         });
                     }

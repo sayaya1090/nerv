@@ -584,9 +584,10 @@ final class ReleaseDetailCard {
                 String firstStage = !targetIds.isEmpty() ? targetIds.get(0) : projectId;
                 actionWithIcon(acts, Labels.t("releases.archiveInspect", "상세 보기"), () -> {
                     host.showArchivedReleases = true;
-                    host.selectGraphRelease(relId);
                     if (!firstStage.isEmpty()) host.selectGraphStage(firstStage);
-                    if (!host.lastSource.isEmpty()) host.render(host.lastSource, host.lastDetail);
+                    host.setReleaseScope(relId, false, true);
+                    Element topBar = DomGlobal.document.getElementById("release-scope-bar");
+                    if (topBar != null) topBar.scrollIntoView();
                 }, false, Icons.ARROW_RIGHT, true);
             }
             countEl.textContent = Labels.t("releases.archiveResultCount", "표시 ")

@@ -452,5 +452,15 @@
   "releases.vs.colCases": "Included Cases & PRs",
   "releases.vs.emptyCases": "No included cases yet.",
   "releases.vs.colGates": "Stages & Gate Pipeline",
-  "releases.vs.emptyGates": "No gates configured."
+  "releases.vs.emptyGates": "No gates configured.",
+  "releases.scope.aria": "Release version filter",
+  "releases.scope.label": "Release filter",
+  "releases.scope.allActive": "All active",
+  "releases.scope.viewAllActive": "View all active",
+  "releases.scope.archiveSearchLabel": "Quick search archived releases",
+  "releases.scope.archiveSearchPlaceholder": "Search archived releases ({0})…",
+  "releases.scope.archivedViewing": "Viewing archived release",
+  "releases.scope.backToLatestActive": "Back to latest active",
+  "releases.ms.noneForScoped": "No verification gates registered for {0}.",
+  "releases.ci.scopeFallback": "No workflow runs matched {0}; showing all repository workflows."
 }
