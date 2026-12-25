@@ -633,9 +633,11 @@ func (s *Service) InspectReleasePRsWithCases(ctx context.Context, rel delivery.R
 	return rep
 }
 
-// filterReleasePRItemsByBranch excludes out-of-scope PRs targeting another branch (e.g. a legacy
-// back-merge PR targeting main) when a release has a dedicated release branch and the same case
-// already has a PR targeting that release branch.
+// filterReleasePRItemsByBranch excludes out-of-scope external/back-merge PRs (non-nerv/* head
+// branches targeting another branch, e.g. release/v0.10.86 -> main) when a release has a dedicated
+// release branch and the same case already has a PR targeting that release branch. Case PRs on
+// nerv/* branches targeting a mismatched branch are preserved so release merge gates can report
+// explicit branch_mismatch skips.
 func filterReleasePRItemsByBranch(items []delivery.ReleasePRStatus, releaseBranch string) []delivery.ReleasePRStatus {
 	releaseBranch = strings.TrimSpace(releaseBranch)
 	if releaseBranch == "" || len(items) == 0 {
@@ -656,7 +658,9 @@ func filterReleasePRItemsByBranch(items []delivery.ReleasePRStatus, releaseBranc
 	filtered := make([]delivery.ReleasePRStatus, 0, len(items))
 	for _, it := range items {
 		base := strings.TrimSpace(it.BaseBranch)
-		if hasMatchingBranch[scopeKey(it)] && base != "" && !strings.EqualFold(base, releaseBranch) {
+		head := strings.TrimSpace(it.HeadBranch)
+		isExternalHead := head != "" && !strings.HasPrefix(head, "nerv/")
+		if hasMatchingBranch[scopeKey(it)] && isExternalHead && base != "" && !strings.EqualFold(base, releaseBranch) {
 			continue
 		}
 		filtered = append(filtered, it)
