@@ -390,6 +390,26 @@ async function testReleasesMultiActiveAndPlanForm(browser) {
 
   await loginTo(page, '/releases/REL-2026.12.25-v0.10.89');
   await page.locator('.rel-pipe-wrap .rel-pipe-stage').first().waitFor({state: 'visible'});
+  const stageAttrs = await page.evaluate(() => {
+    const stages = Array.from(document.querySelectorAll('.rel-pipe-wrap .rel-pipe-stage')).map(el => ({
+      nodeId: el.getAttribute('data-node-id'),
+      tone: el.getAttribute('data-stage-tone'),
+      selected: el.getAttribute('data-selected'),
+    }));
+    const gates = Array.from(document.querySelectorAll('.rel-pipe-gate-cta')).map(el => el.getAttribute('data-gate-state'));
+    return {stages, gates};
+  });
+  assert.ok(stageAttrs.stages.length > 0, 'Expected at least one .rel-pipe-stage');
+  for (const st of stageAttrs.stages) {
+    assert.ok(st.tone && st.tone.length > 0, `stage ${st.nodeId} must declare data-stage-tone`);
+    assert.ok(st.selected === 'true' || st.selected === 'false', `stage ${st.nodeId} must declare data-selected boolean`);
+  }
+  for (const gs of stageAttrs.gates) {
+    assert.ok(
+      ['ready', 'approved_blocked', 'pending', 'request_required', 'predecessor_gap'].includes(gs),
+      `unexpected data-gate-state: ${gs}`
+    );
+  }
   await assertNoHorizontalOverflow(page, 'Suite2 /releases desktop');
 
   // Visit /releases/new and check form & optional back-merge warning banner (#771)
@@ -533,16 +553,31 @@ async function testMobileResponsiveAndSwimboard(browser) {
     assert.equal(chipMetrics.wsDisplay, 'none', `#active-workspace must be hidden at ${width}px`);
     assert.equal(chipMetrics.zoneDisplay, 'none', `#zone must be hidden at ${width}px`);
     assert.ok(chipMetrics.width > 40 && chipMetrics.height >= 32, `unexpected #mobile-context-chip size at ${width}px: ${JSON.stringify(chipMetrics)}`);
+    assert.equal(await chip.getAttribute('data-zone'), 'secure', `#mobile-context-chip data-zone at ${width}px`);
+    assert.equal(await chip.getAttribute('data-popover-state'), 'closed', `#mobile-context-chip initial data-popover-state at ${width}px`);
     await chip.click();
-    await page.locator('#mobile-context-popover:not([hidden])').waitFor({state: 'visible'});
+    await page.locator('#mobile-context-popover[data-popover-state="open"]:not([hidden])').waitFor({state: 'visible'});
+    assert.equal(await chip.getAttribute('data-popover-state'), 'open', `#mobile-context-chip open data-popover-state at ${width}px`);
     await page.keyboard.press('Escape');
-    await page.locator('#mobile-context-popover[hidden]').waitFor({state: 'attached'});
+    await page.locator('#mobile-context-popover[data-popover-state="closed"][hidden]').waitFor({state: 'attached'});
+    assert.equal(await chip.getAttribute('data-popover-state'), 'closed', `#mobile-context-chip closed data-popover-state at ${width}px`);
   }
 
-  // Check /inbox mobile 1-column stack and zero horizontal overflow
+  // Verify standardized data-* attributes on /agents workload matrix columns/cards
+  const workloadCols = await page.locator('#companion-workloads-panel td[data-workload-col]').count();
+  assert.ok(workloadCols >= 3, `Expected workload columns with data-workload-col, got ${workloadCols}`);
+
+  // Check /inbox mobile 1-column stack, standardized data-* attributes, and zero horizontal overflow
   await page.setViewportSize({width: 375, height: 812});
   await loginTo(page, '/inbox');
-  await page.locator('.inbox-option-row').first().waitFor({state: 'visible'});
+  const firstInboxCard = page.locator('#nerv-view .inbox-card[data-inbox-surface="page"]').first();
+  await firstInboxCard.waitFor({state: 'visible'});
+  assert.ok(await firstInboxCard.getAttribute('data-decision-kind'), 'inbox card must declare data-decision-kind');
+  assert.ok(await firstInboxCard.getAttribute('data-risk-tier'), 'inbox card must declare data-risk-tier');
+  const firstOption = firstInboxCard.locator('.inbox-option-row[data-option-key]').first();
+  await firstOption.waitFor({state: 'visible'});
+  assert.ok(await firstOption.getAttribute('data-option-variant'), 'inbox option row must declare data-option-variant');
+  assert.ok(['true', 'false'].includes(await firstOption.getAttribute('data-recommended')), 'inbox option row must declare data-recommended');
   await assertNoHorizontalOverflow(page, 'Suite3 /inbox at 375px');
 
   assert.deepEqual(pageErrors, [], `Suite 3 pageerrors: ${pageErrors.join('; ')}`);
@@ -613,7 +648,10 @@ async function testDockStreamActivityReconnectAndShortcuts(browser) {
 
   await loginTo(page, '/cases');
   await page.locator('#dock-toggle').click();
-  await page.locator('#dock-drawer:not([hidden])').waitFor({state: 'visible'});
+  await page.locator('#dock-drawer[data-dock-state="open"]:not([hidden])').waitFor({state: 'visible'});
+  const dockSeatAttr = await page.locator('#dock-drawer').getAttribute('data-dock-seat');
+  assert.ok(dockSeatAttr !== null, '#dock-drawer must declare data-dock-seat');
+  assert.ok((await page.locator('#dock-drawer').getAttribute('data-dock-destination')) !== null, '#dock-drawer must declare data-dock-destination');
 
   // Push live tool + thinking + final text stream update
   await page.waitForFunction(() => true);

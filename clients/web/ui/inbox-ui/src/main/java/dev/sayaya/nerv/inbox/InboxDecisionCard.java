@@ -93,6 +93,9 @@ final class InboxDecisionCard {
                 : (!refId.isEmpty() ? (refId + " / " + id) : id);
         HTMLElement c = cardIn(effParent, headerCode, cardTitle, decisionKindLabel(kind), "");
         c.setAttribute("data-decision-id", id);
+        c.setAttribute("data-decision-kind", kind);
+        c.setAttribute("data-risk-tier", riskTier.isEmpty() ? "low" : riskTier);
+        c.setAttribute("data-inbox-surface", compactDrawer ? "drawer" : "page");
         c.className = compactDrawer ? "inbox-card is-drawer-card" : "inbox-card";
         decorateCardBadge(c, decisionKindIcon(kind));
         if (!compactDrawer && isBatchApproveEligible(row)) {
@@ -471,8 +474,12 @@ final class InboxDecisionCard {
             }
             boolean isApproval = isApprovalChoice(row, key);
             boolean isClarifyAnswer = "agent_clarify".equals(kind) && key.startsWith("answer_");
+            boolean primary = key.equals(str(row, "recommendation"));
             HTMLElement choice = add(optionsStack, "section", "");
             choice.className = isClarifyAnswer ? "inbox-option-row is-clarify-choice" : "inbox-option-row";
+            choice.setAttribute("data-option-key", key);
+            choice.setAttribute("data-option-variant", isClarifyAnswer ? "clarify" : (isApproval ? "approve" : "action"));
+            choice.setAttribute("data-recommended", primary ? "true" : "false");
             HTMLElement detailCol = add(choice, "div", "");
             detailCol.className = "inbox-option-detail";
             String outcome = str(option, "expected_outcome").trim();
@@ -499,7 +506,6 @@ final class InboxDecisionCard {
             }
             HTMLElement actionCol = add(choice, "div", "");
             actionCol.className = "inbox-option-action";
-            boolean primary = key.equals(str(row, "recommendation"));
             String btnLabel = isClarifyAnswer ? Labels.t("inbox.selectChoice", "선택") : label;
             HTMLElement btn = add(actionCol, primary ? "md-filled-button" : "md-filled-tonal-button", btnLabel);
             if (isClarifyAnswer) {

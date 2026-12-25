@@ -2325,15 +2325,25 @@
     }
     mobileContextPopoverOpen = true;
     pop.hidden = false;
-    if (chip) chip.setAttribute("aria-expanded", "true");
+    pop.setAttribute("data-popover-state", "open");
+    if (chip) {
+      chip.setAttribute("aria-expanded", "true");
+      chip.setAttribute("data-popover-state", "open");
+    }
   }
 
   function closeMobileContextPopover() {
     const pop = $("mobile-context-popover");
     const chip = $("mobile-context-chip");
     mobileContextPopoverOpen = false;
-    if (pop) pop.hidden = true;
-    if (chip) chip.setAttribute("aria-expanded", "false");
+    if (pop) {
+      pop.hidden = true;
+      pop.setAttribute("data-popover-state", "closed");
+    }
+    if (chip) {
+      chip.setAttribute("aria-expanded", "false");
+      chip.setAttribute("data-popover-state", "closed");
+    }
   }
 
   function toggleMobileContextPopover() {
@@ -2367,6 +2377,10 @@
 
     chip.hidden = !hasWorkspaces && !canSwitchZone;
     chip.setAttribute("data-zone", activeZone);
+    chip.setAttribute("data-workspace-id", workspaceID || "");
+    chip.setAttribute("data-popover-state", mobileContextPopoverOpen ? "open" : "closed");
+    const pop = $("mobile-context-popover");
+    if (pop) pop.setAttribute("data-popover-state", mobileContextPopoverOpen ? "open" : "closed");
     if (labelEl) labelEl.textContent = chipLabel;
     if (iconEl) {
       iconEl.innerHTML = activeZone === "open"
@@ -10686,6 +10700,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const wasVisible = Boolean(drawer && !drawer.hidden && !drawer.classList.contains("is-closing"));
 
     dockOpen = nextOpen;
+    const dockStateAttr = dockOpen ? "open" : "closed";
+    if (dock) dock.setAttribute("data-dock-state", dockStateAttr);
+    if (drawer) drawer.setAttribute("data-dock-state", dockStateAttr);
     if (dockOpen$ && dockOpen$.getValue() !== nextOpen) dockOpen$.next(nextOpen);
     if (typeof onDockDrawerOpenChanged === "function") onDockDrawerOpenChanged(nextOpen);
     clearDockAnimState(dock, drawer);
@@ -15076,6 +15093,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       sel.dataset.options = signature;
     }
     syncDockMdSelectValue(sel, value);
+    const drawer = $("dock-drawer");
+    if (drawer) {
+      drawer.setAttribute("data-dock-seat", dockSeatId || "");
+      drawer.setAttribute("data-dock-destination", value || "");
+    }
     const activeOpt = options.find(([id]) => id === value);
     sel.title = activeOpt ? activeOpt[1] : "";
     sel.disabled = Boolean(dockSteerSubmission);
