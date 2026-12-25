@@ -101,15 +101,37 @@ type AutoMergeOptions struct {
 	OnConflictResolve    func(ctx context.Context, releaseID string, pr delivery.ReleasePRStatus) ConflictResolvingPR
 }
 
+// AutoMergeSkipReason declares why an open PR was skipped during automatic release PR merging.
+type AutoMergeSkipReason string
+
+const (
+	AutoMergeSkipConflict       AutoMergeSkipReason = "conflict"
+	AutoMergeSkipDraft          AutoMergeSkipReason = "draft"
+	AutoMergeSkipCIFailed       AutoMergeSkipReason = "ci_failed"
+	AutoMergeSkipCIPending      AutoMergeSkipReason = "ci_pending"
+	AutoMergeSkipBranchMismatch AutoMergeSkipReason = "branch_mismatch"
+	AutoMergeSkipError          AutoMergeSkipReason = "error"
+)
+
+// Valid reports whether r is a recognized AutoMergeSkipReason enum value.
+func (r AutoMergeSkipReason) Valid() bool {
+	switch r {
+	case AutoMergeSkipConflict, AutoMergeSkipDraft, AutoMergeSkipCIFailed, AutoMergeSkipCIPending, AutoMergeSkipBranchMismatch, AutoMergeSkipError:
+		return true
+	default:
+		return false
+	}
+}
+
 // AutoMergeSkippedPR records an open PR that was skipped during automatic merge on release creation
 // (e.g. merge conflict, draft PR, CI failure/pending, branch mismatch, or connector error) so the release still succeeds safely.
 type AutoMergeSkippedPR struct {
-	CaseID string `json:"case_id,omitempty"`
-	Repo   string `json:"repo"`
-	Number int    `json:"number"`
-	URL    string `json:"url,omitempty"`
-	Reason string `json:"reason"` // "conflict" | "draft" | "branch_mismatch" | "ci_failed" | "ci_pending" | "error"
-	Detail string `json:"detail,omitempty"`
+	CaseID string              `json:"case_id,omitempty"`
+	Repo   string              `json:"repo"`
+	Number int                 `json:"number"`
+	URL    string              `json:"url,omitempty"`
+	Reason AutoMergeSkipReason `json:"reason"`
+	Detail string              `json:"detail,omitempty"`
 }
 
 // AutoMergeReleasePRsResult summarizes automatic PR merging performed right after PlanRelease.
