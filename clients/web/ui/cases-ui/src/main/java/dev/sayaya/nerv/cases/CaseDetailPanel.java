@@ -158,7 +158,29 @@ final class CaseDetailPanel {
             bar.setAttribute("role", "group");
             bar.setAttribute("aria-label", Labels.t("view.s021", "진행 단계"));
         });
-        dynamicStageStepper(track, parseCaseSteps(row), state);
+        List<CaseStepItem> parsedSteps = parseCaseSteps(row);
+        dynamicStageStepper(track, parsedSteps, state);
+
+        HTMLElement strip = panelAt(summary, "summary-stage-strip", () -> {
+            HTMLElement el = add(root(), "div", "");
+            el.id = "case-stage-strip";
+            el.className = "nerv-stage-strip case-stage-strip";
+            el.setAttribute("role", "region");
+            el.setAttribute("aria-label", Labels.t("view.s021", "진행 단계"));
+        });
+        JSONArray stepsArr = new JSONArray();
+        for (int i = 0; i < parsedSteps.size(); i++) {
+            CaseStepItem item = parsedSteps.get(i);
+            JSONObject obj = new JSONObject();
+            obj.put("key", new JSONString(item.stepId == null || item.stepId.isEmpty() ? ("step-" + i) : item.stepId));
+            obj.put("title", new JSONString(item.title == null ? "" : item.title));
+            obj.put("status", new JSONString(item.status == null ? "pending" : item.status));
+            stepsArr.set(i, obj);
+        }
+        Host.patchStageStrip(strip, stepsArr.toString(), state);
+        boolean caseHasActiveRun = !values(row, "active_runs").isEmpty() || "cell_running".equals(state);
+        Host.setCaseTurnActive(caseHasActiveRun);
+        Host.onPageCleanup(() -> Host.setCaseTurnActive(false));
 
         HTMLElement sessionCtrlSlotEl = (HTMLElement) detailCard.querySelector("#case-session-controls");
         if (sessionCtrlSlotEl != null) {

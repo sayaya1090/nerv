@@ -1,6 +1,7 @@
   // Unified Reactive Inbox Store (inboxState$) shared across /inbox, rail badge, and #inbox-drawer.
   let inboxDrawerOpen = false;
   let inboxDrawerBound = false;
+  let inboxDrawerFocusDecisionId = "";
   const inboxState$ = rx ? new rx.BehaviorSubject({
     open: false,
     allowed: false,
@@ -71,10 +72,11 @@
     };
   }
 
-  function openInboxDrawer() {
+  function openInboxDrawer(focusDecisionId = "") {
     const drawer = $("inbox-drawer");
     const toggleBtn = $("inbox-drawer-toggle");
     if (!drawer) return;
+    inboxDrawerFocusDecisionId = String(focusDecisionId || "").trim();
     inboxDrawerOpen = true;
     drawer.hidden = false;
     drawer.classList.add("is-open");
@@ -109,6 +111,18 @@
     const drawerRenderer = screens.get("inbox_drawer");
     if (typeof drawerRenderer === "function") {
       drawerRenderer(payloadText, "");
+      if (inboxDrawerFocusDecisionId) {
+        const targetId = inboxDrawerFocusDecisionId;
+        inboxDrawerFocusDecisionId = "";
+        queueMicrotask(() => {
+          const card = body.querySelector(`[data-decision-id="${CSS.escape ? CSS.escape(targetId) : targetId}"]`);
+          if (card && typeof card.scrollIntoView === "function") {
+            card.scrollIntoView({behavior: "smooth", block: "center"});
+            card.classList.add("is-focused");
+            setTimeout(() => card.classList.remove("is-focused"), 2400);
+          }
+        });
+      }
       return;
     }
     body.replaceChildren();
