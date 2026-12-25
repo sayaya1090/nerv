@@ -300,7 +300,7 @@ func TestCompanionWorkloads_DedupRunningLatestTimestampAndUncappedTotals(t *test
 
 	now := time.Now().UTC()
 	outSeq := 0
-	appendOutput := func(caseID, status, at string) {
+	appendOutput := func(caseID string, status app.OutputStatus, at string) {
 		outSeq++
 		if err := svc.RecordCaseAgentOutput(zone.Secure, app.CaseAgentOutputEntry{
 			OutputID:   fmt.Sprintf("out-%d", outSeq),

@@ -4,6 +4,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
 )
@@ -142,7 +143,7 @@ type PendingReleaseRemerge struct {
 	PRNumber        int
 	HeadBranch      string
 	BaseBranch      string
-	MergeMethod     string
+	MergeMethod     delivery.PRMergeMethod
 	ActorID         string
 }
 

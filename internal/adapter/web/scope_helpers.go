@@ -293,17 +293,17 @@ func (s *Server) buildClusterTopology(z zone.Zone, ws *workspace.Workspace) *clu
 }
 
 type companionWorkloadItem struct {
-	Kind             string `json:"kind"` // "case" | "routine"
-	ID               string `json:"id"`
-	Title            string `json:"title"`
-	Status           string `json:"status"` // "running" | "queued" | "pending" | "ok" | "error" | "scheduled"
-	At               string `json:"at,omitempty"`
-	Schedule         string `json:"schedule,omitempty"`
-	DurationMS       int64  `json:"duration_ms,omitempty"`
-	TodoTotal        int    `json:"todo_total,omitempty"`
-	TodoCompleted    int    `json:"todo_completed,omitempty"`
-	TodoCurrentIndex int    `json:"todo_current_index,omitempty"`
-	TodoCurrentTitle string `json:"todo_current_title,omitempty"`
+	Kind             WorkloadItemKind   `json:"kind"` // WorkloadItemKindCase | WorkloadItemKindRoutine
+	ID               string             `json:"id"`
+	Title            string             `json:"title"`
+	Status           WorkloadItemStatus `json:"status"` // "running" | "queued" | "pending" | "ok" | "error" | "scheduled"
+	At               string             `json:"at,omitempty"`
+	Schedule         string             `json:"schedule,omitempty"`
+	DurationMS       int64              `json:"duration_ms,omitempty"`
+	TodoTotal        int                `json:"todo_total,omitempty"`
+	TodoCompleted    int                `json:"todo_completed,omitempty"`
+	TodoCurrentIndex int                `json:"todo_current_index,omitempty"`
+	TodoCurrentTitle string             `json:"todo_current_title,omitempty"`
 }
 
 func summarizeCaseTodoProgress(steps []app.CaseStep) (total, completed, currentIdx int, currentTitle string) {
@@ -364,7 +364,7 @@ type companionWorkloadSummary struct {
 	Delegate            string                  `json:"delegate"`
 	Model               string                  `json:"model,omitempty"`
 	Zone                zone.Zone               `json:"zone"`
-	Status              string                  `json:"status"` // "running" | "scheduled" | "idle"
+	Status              WorkloadSeatStatus      `json:"status"` // "running" | "scheduled" | "idle"
 	CasesCount24h       int                     `json:"cases_count_24h"`
 	RoutinesCount24h    int                     `json:"routines_count_24h"`
 	CasesCount7d        int                     `json:"cases_count_7d"`
@@ -420,7 +420,7 @@ func (s *Server) buildCompanionWorkloads(
 	}
 	todoProgressByCase := make(map[string]todoProgress)
 	applyCaseTodoProgress := func(item *companionWorkloadItem, c *caseflow.Case) {
-		if item == nil || item.Kind != "case" || c == nil || s.svc == nil {
+		if item == nil || item.Kind != WorkloadItemKindCase || c == nil || s.svc == nil {
 			return
 		}
 		prog, cached := todoProgressByCase[c.ID]
@@ -501,11 +501,11 @@ func (s *Server) buildCompanionWorkloads(
 			acc.summary.Delegate = run.Delegate
 		}
 		isRoutine := run.Mode == "routine" || strings.HasPrefix(run.TaskID, "routine:")
-		kind := "case"
+		kind := WorkloadItemKindCase
 		itemID := strings.TrimSpace(run.CaseID)
 		title := strings.TrimSpace(run.RequestSummary)
 		if isRoutine {
-			kind = "routine"
+			kind = WorkloadItemKindRoutine
 			itemID = strings.TrimPrefix(run.TaskID, "routine:")
 			if itemID == "" {
 				itemID = run.RunID
@@ -529,17 +529,17 @@ func (s *Server) buildCompanionWorkloads(
 		if title == "" {
 			title = itemID
 		}
-		key := kind + ":" + itemID
+		key := workloadItemKey(kind, itemID)
 		if !acc.seenCurrent[key] {
 			acc.seenCurrent[key] = true
 			wItem := companionWorkloadItem{
 				Kind:   kind,
 				ID:     itemID,
 				Title:  title,
-				Status: "running",
+				Status: WorkloadItemStatusRunning,
 				At:     run.StartedAt,
 			}
-			if kind == "case" {
+			if kind == WorkloadItemKindCase {
 				applyCaseTodoProgress(&wItem, caseByID[itemID])
 			}
 			acc.summary.CurrentWork = append(acc.summary.CurrentWork, wItem)
@@ -585,10 +585,10 @@ func (s *Server) buildCompanionWorkloads(
 			}
 			// A non-final case still assigned to this seat belongs in upcoming_work (queued),
 			// not in recent_work (done), so it never appears in both columns at once.
-			if !isArchived && !runningCasesBySeat[sid][c.ID] && (isFinal || sid != assignedSeat) {
-				st := "ok"
-				if out.Status == "failed" || out.Status == "interrupted" {
-					st = "error"
+			if bucket, ok := classifyCaseWorkloadBucket(runningCasesBySeat[sid][c.ID], isFinal, isArchived, sid == assignedSeat); ok && bucket == WorkloadBucketDone {
+				st := WorkloadItemStatusOK
+				if out.Status.IsFailure() {
+					st = WorkloadItemStatusError
 				}
 				title := strings.TrimSpace(c.Goal)
 				if title == "" {
@@ -598,7 +598,7 @@ func (s *Server) buildCompanionWorkloads(
 					title = c.ID
 				}
 				cand := companionWorkloadItem{
-					Kind:       "case",
+					Kind:       WorkloadItemKindCase,
 					ID:         c.ID,
 					Title:      title,
 					Status:     st,
@@ -621,29 +621,34 @@ func (s *Server) buildCompanionWorkloads(
 		if !ok {
 			continue
 		}
-		if !isFinal && !runningCasesBySeat[sid][c.ID] {
-			uItem := companionWorkloadItem{
-				Kind:   "case",
-				ID:     c.ID,
-				Title:  c.Goal,
-				Status: string(c.State),
-			}
-			applyCaseTodoProgress(&uItem, c)
-			acc.upcomingCases = append(acc.upcomingCases, uItem)
-		} else if !isArchived && !c.Aborted && (c.State == caseflow.Verified || c.State == caseflow.Closed) && !runningCasesBySeat[sid][c.ID] {
-			if _, exists := acc.recentCaseByID[c.ID]; !exists {
-				title := strings.TrimSpace(c.Goal)
-				if title == "" {
-					title = c.ID
-				}
-				rItem := companionWorkloadItem{
-					Kind:   "case",
+		if bucket, ok := classifyCaseWorkloadBucket(runningCasesBySeat[sid][c.ID], isFinal, isArchived, true); ok {
+			switch bucket {
+			case WorkloadBucketQueued:
+				uItem := companionWorkloadItem{
+					Kind:   WorkloadItemKindCase,
 					ID:     c.ID,
-					Title:  title,
-					Status: "ok",
+					Title:  c.Goal,
+					Status: WorkloadItemStatus(c.State),
 				}
-				applyCaseTodoProgress(&rItem, c)
-				acc.recentCaseByID[c.ID] = rItem
+				applyCaseTodoProgress(&uItem, c)
+				acc.upcomingCases = append(acc.upcomingCases, uItem)
+			case WorkloadBucketDone:
+				if !c.Aborted && (c.State == caseflow.Verified || c.State == caseflow.Closed) {
+					if _, exists := acc.recentCaseByID[c.ID]; !exists {
+						title := strings.TrimSpace(c.Goal)
+						if title == "" {
+							title = c.ID
+						}
+						rItem := companionWorkloadItem{
+							Kind:   WorkloadItemKindCase,
+							ID:     c.ID,
+							Title:  title,
+							Status: WorkloadItemStatusOK,
+						}
+						applyCaseTodoProgress(&rItem, c)
+						acc.recentCaseByID[c.ID] = rItem
+					}
+				}
 			}
 		}
 		if c.Appetite.SpentMinutes > 0 && acc.durationMs7d == 0 && len(outputs) == 0 {
@@ -666,14 +671,14 @@ func (s *Server) buildCompanionWorkloads(
 			continue
 		}
 		if rt.LastStatus == "running" {
-			key := "routine:" + rt.ID
+			key := workloadItemKey(WorkloadItemKindRoutine, rt.ID)
 			if !acc.seenCurrent[key] {
 				acc.seenCurrent[key] = true
 				acc.summary.CurrentWork = append(acc.summary.CurrentWork, companionWorkloadItem{
-					Kind:     "routine",
+					Kind:     WorkloadItemKindRoutine,
 					ID:       rt.ID,
 					Title:    rt.Title,
-					Status:   "running",
+					Status:   WorkloadItemStatusRunning,
 					At:       rt.LastRunAt,
 					Schedule: rt.Schedule,
 				})
@@ -682,27 +687,27 @@ func (s *Server) buildCompanionWorkloads(
 		if rt.Enabled && !rt.AutoPaused {
 			acc.summary.ActiveRoutinesCount++
 			acc.upcomingRoutines = append(acc.upcomingRoutines, companionWorkloadItem{
-				Kind:     "routine",
+				Kind:     WorkloadItemKindRoutine,
 				ID:       rt.ID,
 				Title:    rt.Title,
-				Status:   "scheduled",
+				Status:   WorkloadItemStatusScheduled,
 				At:       rt.NextRunAt,
 				Schedule: rt.Schedule,
 			})
 		}
-		if ts := parseTS(rt.LastRunAt); !ts.IsZero() && rt.LastStatus != "running" && !acc.seenCurrent["routine:"+rt.ID] {
+		if ts := parseTS(rt.LastRunAt); !ts.IsZero() && rt.LastStatus != "running" && !acc.seenCurrent[workloadItemKey(WorkloadItemKindRoutine, rt.ID)] {
 			if !ts.Before(cutoff7d) {
 				acc.summary.RoutinesCount7d++
 			}
 			if !ts.Before(cutoff24h) {
 				acc.summary.RoutinesCount24h++
 			}
-			st := "ok"
+			st := WorkloadItemStatusOK
 			if rt.LastStatus == "backoff" || rt.LastStatus == "paused" || rt.LastError != "" {
-				st = "error"
+				st = WorkloadItemStatusError
 			}
 			acc.recentCandidates = append(acc.recentCandidates, companionWorkloadItem{
-				Kind:     "routine",
+				Kind:     WorkloadItemKindRoutine,
 				ID:       rt.ID,
 				Title:    rt.Title,
 				Status:   st,
@@ -722,19 +727,18 @@ func (s *Server) buildCompanionWorkloads(
 		sum.RunningCount = len(sum.CurrentWork)
 
 		// Enforce strict per-companion mutual exclusion across buckets for cases:
-		// running (current_work) > done (recent_work) > queued (upcoming_work).
-		runningCaseIDs := make(map[string]bool, len(sum.CurrentWork))
+		// WorkloadBucketRunning.Priority() > WorkloadBucketDone.Priority() > WorkloadBucketQueued.Priority().
+		caseBucketByID := make(map[string]WorkloadBucket, len(sum.CurrentWork)+len(acc.recentCaseByID)+len(acc.upcomingCases))
 		for _, item := range sum.CurrentWork {
-			if item.Kind == "case" && item.ID != "" {
-				runningCaseIDs[item.ID] = true
+			if item.Kind == WorkloadItemKindCase && item.ID != "" {
+				caseBucketByID[item.ID] = WorkloadBucketRunning
 			}
 		}
-		doneCaseIDs := make(map[string]bool, len(acc.recentCaseByID))
 		for cid, item := range acc.recentCaseByID {
-			if runningCaseIDs[cid] {
+			if prev, exists := caseBucketByID[cid]; exists && prev.Priority() >= WorkloadBucketDone.Priority() {
 				continue
 			}
-			doneCaseIDs[cid] = true
+			caseBucketByID[cid] = WorkloadBucketDone
 			acc.recentCandidates = append(acc.recentCandidates, item)
 		}
 		slices.SortFunc(acc.recentCandidates, func(a, b companionWorkloadItem) int {
@@ -763,13 +767,12 @@ func (s *Server) buildCompanionWorkloads(
 			return strings.Compare(a.At, b.At)
 		})
 		upcoming := make([]companionWorkloadItem, 0, len(acc.upcomingCases)+len(acc.upcomingRoutines))
-		seenUpcomingCase := make(map[string]bool, len(acc.upcomingCases))
 		for _, item := range acc.upcomingCases {
-			if item.Kind == "case" && item.ID != "" {
-				if runningCaseIDs[item.ID] || doneCaseIDs[item.ID] || seenUpcomingCase[item.ID] {
+			if item.Kind == WorkloadItemKindCase && item.ID != "" {
+				if prev, exists := caseBucketByID[item.ID]; exists && prev.Priority() >= WorkloadBucketQueued.Priority() {
 					continue
 				}
-				seenUpcomingCase[item.ID] = true
+				caseBucketByID[item.ID] = WorkloadBucketQueued
 			}
 			upcoming = append(upcoming, item)
 		}
@@ -782,20 +785,20 @@ func (s *Server) buildCompanionWorkloads(
 
 		switch {
 		case sum.RunningCount > 0:
-			sum.Status = "running"
+			sum.Status = WorkloadSeatStatusRunning
 		case len(sum.UpcomingWork) > 0 || sum.ActiveRoutinesCount > 0:
-			sum.Status = "scheduled"
+			sum.Status = WorkloadSeatStatusScheduled
 		default:
-			sum.Status = "idle"
+			sum.Status = WorkloadSeatStatusIdle
 		}
 		out = append(out, sum)
 	}
 
-	statusRank := func(st string) int {
+	statusRank := func(st WorkloadSeatStatus) int {
 		switch st {
-		case "running":
+		case WorkloadSeatStatusRunning:
 			return 0
-		case "scheduled":
+		case WorkloadSeatStatusScheduled:
 			return 1
 		default:
 			return 2

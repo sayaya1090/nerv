@@ -77,7 +77,7 @@ func (s *Service) AutoMergeVerifiedCasePR(ctx context.Context, caseID string) Ca
 	_ = s.ensureCaseIncludedInRelease(ctx, rel.ReleaseID, c.ID)
 
 	autoResolve := true
-	am := s.AutoMergeReleasePRsWithOptions(ctx, rel.ReleaseID, "squash", "auto-merge", AutoMergeOptions{
+	am := s.AutoMergeReleasePRsWithOptions(ctx, rel.ReleaseID, delivery.PRMergeMethodSquash, "auto-merge", AutoMergeOptions{
 		AutoResolveConflicts: &autoResolve,
 		OnConflictResolve:    s.getAutoMergeConflictResolver(),
 	})

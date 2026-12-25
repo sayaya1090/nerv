@@ -541,12 +541,12 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 		if excerptText == "" {
 			excerptText = liveSnap
 		}
-		statusStr := "completed"
+		statusStr := OutputStatusCompleted
 		if out.NeedsUserInput {
-			statusStr = "awaiting_input"
+			statusStr = OutputStatusAwaitingInput
 		}
 		if execErr != nil {
-			statusStr = "failed"
+			statusStr = OutputStatusFailed
 			if excerptText == "" {
 				excerptText = execErr.Error()
 			}

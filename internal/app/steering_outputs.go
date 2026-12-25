@@ -63,9 +63,10 @@ func (s *Service) RecordCaseAgentOutput(caseZone zone.Zone, entry CaseAgentOutpu
 			entry.CacheUsage = live.info.CacheUsage
 		}
 	}
+	entry.Status = NormalizeOutputStatus(string(entry.Status))
 	rawExcerpt := strings.TrimSpace(zone.RedactSecrets(entry.Excerpt, secrets...))
 	entry.RuntimeError = strings.TrimSpace(zone.RedactSecrets(entry.RuntimeError, secrets...))
-	if entry.Status == "failed" || entry.Status == "interrupted" {
+	if entry.Status.IsFailure() {
 		entry.UsageStatus = "unreported"
 		if entry.TokensUsed > 0 || entry.CacheUsage != nil {
 			entry.UsageStatus = "reported_before_stop"
@@ -74,10 +75,10 @@ func (s *Service) RecordCaseAgentOutput(caseZone zone.Zone, entry CaseAgentOutpu
 			rawExcerpt = strings.TrimSpace(rawExcerpt + "\n" + entry.RuntimeError)
 		}
 	}
-	if rawExcerpt == "" && entry.Status != "interrupted" {
+	if rawExcerpt == "" && entry.Status != OutputStatusInterrupted {
 		return nil
 	}
-	if rawExcerpt == "" && entry.Status == "interrupted" {
+	if rawExcerpt == "" && entry.Status == OutputStatusInterrupted {
 		rawExcerpt = "(출력 생성 전 관리자 즉시 중단됨)"
 	}
 	entry.Zone = effectiveVisibilityZone(caseZone, entry.Zone)
@@ -229,7 +230,7 @@ func (s *Service) recordVerifierTurnOutput(
 	wasInterrupted bool,
 ) {
 	liveTail := s.ActiveRunOutputSnapshot(runID)
-	status := "completed"
+	status := OutputStatusCompleted
 	excerpt := strings.TrimSpace(verOut.Text)
 	if excerpt == "" && verOut.Verdict != nil {
 		excerpt = strings.TrimSpace(verOut.Verdict.Summary)
@@ -238,14 +239,14 @@ func (s *Service) recordVerifierTurnOutput(
 		excerpt = strings.TrimSpace(liveTail)
 	}
 	if wasInterrupted || errors.Is(verErr, ErrManagerInterrupted) {
-		status = "interrupted"
+		status = OutputStatusInterrupted
 	} else if verErr != nil {
-		status = "failed"
+		status = OutputStatusFailed
 		if excerpt == "" {
 			excerpt = verErr.Error()
 		}
 	} else if verOut.Verdict != nil && !verOut.Verdict.Passed {
-		status = "failed"
+		status = OutputStatusFailed
 	}
 	_ = s.RecordCaseAgentOutput(caseZone, CaseAgentOutputEntry{
 		RunID:          runID,
