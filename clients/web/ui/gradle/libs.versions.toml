@@ -1,3 +1,5 @@
 [libraries]
 elemento-core = { module = "org.jboss.elemento:elemento-core", version = "2.5.14" }
 rx = { module = "dev.sayaya:rx", version = "3.0.0" }
+junit-jupiter = { module = "org.junit.jupiter:junit-jupiter", version = "5.13.4" }
+junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher", version = "1.13.4" }
