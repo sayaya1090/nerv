@@ -741,6 +741,45 @@ async function testDockStreamActivityReconnectAndShortcuts(browser) {
   assert.ok(dockSeatAttr !== null, '#dock-drawer must declare data-dock-seat');
   assert.ok((await page.locator('#dock-drawer').getAttribute('data-dock-destination')) !== null, '#dock-drawer must declare data-dock-destination');
 
+  // #824 regression guard: #dock-destination trailing padding, ellipsis, title tooltip, and mobile 375px layout
+  const checkDockDestLayout = async (label) => {
+    const m = await page.evaluate(() => {
+      const dest = document.getElementById('dock-destination');
+      if (!dest) return null;
+      const destRect = dest.getBoundingClientRect();
+      const sr = dest.shadowRoot;
+      const labelEl = sr ? sr.getElementById('label') : null;
+      const labelStyle = labelEl ? getComputedStyle(labelEl) : null;
+      const labelRect = labelEl ? labelEl.getBoundingClientRect() : null;
+      return {
+        hidden: dest.hidden,
+        title: dest.title || '',
+        width: destRect.width,
+        overflowDelta: dest.scrollWidth - dest.clientWidth,
+        labelPadEnd: labelStyle ? parseFloat(labelStyle.paddingInlineEnd || labelStyle.paddingRight || '0') : -1,
+        labelOverflow: labelStyle ? labelStyle.textOverflow : '',
+        trailingGap: (destRect && labelRect && labelRect.width > 0) ? (destRect.right - labelRect.right) : -1,
+      };
+    });
+    assert.ok(m && !m.hidden, `${label}: #dock-destination must be visible`);
+    assert.ok(m.title.length > 0, `${label}: #dock-destination must sync title tooltip`);
+    assert.ok(m.overflowDelta <= 2, `${label}: #dock-destination must not overflow (delta=${m.overflowDelta})`);
+    assert.ok(m.labelPadEnd >= 8, `${label}: #dock-destination #label paddingInlineEnd must be >= 8px (got ${m.labelPadEnd})`);
+    assert.equal(m.labelOverflow, 'ellipsis', `${label}: #dock-destination #label must use text-overflow: ellipsis`);
+    if (m.trailingGap >= 0) {
+      assert.ok(m.trailingGap >= 16, `${label}: #dock-destination text right edge must keep breathing room before arrow/edge (got ${m.trailingGap}px)`);
+    }
+    return m;
+  };
+  await checkDockDestLayout('Suite4 desktop 1440px');
+  await page.setViewportSize({width: 375, height: 812});
+  await page.waitForTimeout(200);
+  const mobileDest = await checkDockDestLayout('Suite4 mobile 375px');
+  assert.ok(mobileDest.width > 136, `Suite4 mobile 375px: #dock-destination must expand beyond cramped 136px cap (got ${mobileDest.width}px)`);
+  await assertNoHorizontalOverflow(page, 'Suite4 mobile 375px dock open');
+  await page.setViewportSize({width: 1440, height: 900});
+  await page.waitForTimeout(150);
+
   // Push live tool + thinking + final text stream update
   await page.waitForFunction(() => true);
   if (activeWs) {

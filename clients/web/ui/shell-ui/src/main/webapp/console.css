@@ -14121,6 +14121,29 @@ md-outlined-select.dock-seat,
   --md-outlined-select-text-field-input-text-color: var(--md-sys-color-on-surface);
   --md-outlined-select-text-field-trailing-icon-size: 18px;
   --md-menu-container-color: var(--md-sys-color-surface-container-high);
+  --md-menu-item-leading-space: 14px;
+  --md-menu-item-trailing-space: 16px;
+}
+md-outlined-select#dock-destination {
+  max-width: min(240px, 100%);
+  --md-outlined-field-trailing-space: 16px;
+  --md-outlined-field-with-trailing-content-trailing-space: 16px;
+}
+md-outlined-select.dock-seat md-select-option {
+  --md-menu-item-leading-space: 14px;
+  --md-menu-item-trailing-space: 16px;
+}
+.dock-select-headline,
+.dock-select-supporting {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dock-select-supporting {
+  font-size: 0.74rem;
+  color: var(--md-sys-color-on-surface-variant);
 }
 md-outlined-select.dock-seat[hidden],
 .dock-seat[hidden] {
@@ -14500,14 +14523,20 @@ md-outlined-select.dock-seat[hidden],
   }
   md-outlined-select.dock-seat,
   .dock-seat {
+    flex: 1 1 0;
     height: 36px;
     min-height: 36px;
-    min-width: 96px;
-    max-width: 136px;
+    min-width: 0;
+    max-width: none;
     --md-menu-container-max-height: min(44dvh, 280px);
   }
+  md-outlined-select#dock-destination {
+    flex: 1.35 1 0;
+    min-width: 0;
+    max-width: none;
+  }
   .dock-context {
-    flex: 1 1 0;
+    flex: 1 0 100%;
     min-width: 0;
     max-width: 100%;
   }
