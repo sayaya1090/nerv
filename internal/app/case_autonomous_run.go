@@ -785,7 +785,7 @@ func (s *Service) solveConsultation(ctx context.Context, c *caseflow.Case, seat 
 		next, reason := caseflow.Verified, "consultation report delivered"
 		if verdict.Verdict == "incomplete" {
 			reason = s.redactObservabilityText(verdict.Reason)
-			assessment := CaseAgentOutputEntry{CaseID: c.ID, TaskID: "uphill_consult", SeatID: seat.SeatID, SessionID: session, Mode: "assessment", Status: "incomplete", Excerpt: reason}
+			assessment := CaseAgentOutputEntry{CaseID: c.ID, TaskID: "uphill_consult", SeatID: seat.SeatID, SessionID: session, Mode: "assessment", Status: OutputStatusIncomplete, Excerpt: reason}
 			if err := s.RecordCaseAgentOutput(c.Zone, assessment); err != nil {
 				return AutonomousSolveResult{}, err
 			}
