@@ -71,20 +71,21 @@
       else value = runs.length ? "" : shared ? "workspace" : "chat";
     }
     const options = [];
-    if (value === "") options.push(["", t("dock.choose", "받는 작업 선택")]);
-    if (shared) options.push(["workspace", t("dock.shared", "워크스페이스 대화")]);
-    options.push(["chat", shared ? t("dock.privateMode","개인 대화") : t("dock.private", "일반 대화")]);
-    if (caseTarget) options.push([caseTarget, bound.case_id + " · " + t("dock.caseChat","케이스 대화")]);
+    if (value === "") options.push(["", t("dock.choose", "받는 작업 선택"), ""]);
+    if (shared) options.push(["workspace", t("dock.shared", "워크스페이스 대화"), ""]);
+    options.push(["chat", shared ? t("dock.privateMode","개인 대화") : t("dock.private", "일반 대화"), ""]);
+    if (caseTarget) options.push([caseTarget, bound.case_id, t("dock.caseChat","케이스 대화")]);
     for (const run of runs) {
-      const parts = [run.case_id, run.task_id, run.delegate].filter(Boolean);
-      if (runs.some(other => other !== run && other.case_id === run.case_id && other.task_id === run.task_id && other.delegate === run.delegate)) parts.push(run.run_id);
-      options.push([run.run_id, parts.join(" · ")]);
+      const headline = run.case_id || run.task_id || run.run_id;
+      const meta = [run.case_id ? run.task_id : "", run.delegate].filter(Boolean);
+      if (runs.some(other => other !== run && other.case_id === run.case_id && other.task_id === run.task_id && other.delegate === run.delegate)) meta.push(run.run_id);
+      options.push([run.run_id, headline, meta.join(" · ")]);
     }
     const expired = value && !options.some(([id]) => id === value);
-    if (expired) options.push([value, t("dock.runEnded", "선택한 실행이 종료되었습니다.")]);
+    if (expired) options.push([value, t("dock.runEnded", "선택한 실행이 종료되었습니다."), ""]);
     const signature = JSON.stringify(options);
     if (sel.dataset.options !== signature) {
-      sel.replaceChildren(...options.map(([id, label]) => makeDockMdSelectOption(id, label, id === value)));
+      sel.replaceChildren(...options.map(([id, label, sup]) => makeDockMdSelectOption(id, label, id === value, sup)));
       sel.dataset.options = signature;
     }
     syncDockMdSelectValue(sel, value);
@@ -94,7 +95,7 @@
       drawer.setAttribute("data-dock-destination", value || "");
     }
     const activeOpt = options.find(([id]) => id === value);
-    sel.title = activeOpt ? activeOpt[1] : "";
+    sel.title = activeOpt ? (activeOpt[2] ? `${activeOpt[1]} · ${activeOpt[2]}` : activeOpt[1]) : "";
     sel.disabled = Boolean(dockSteerSubmission);
     sel.hidden = options.length === 1;
     const sendBtn = $("dock-send");

@@ -988,7 +988,7 @@
     if (stillWaiting) scheduleDockRecoverySync(epoch, 1500);
   }
 
-  function makeDockMdSelectOption(value, label, selected = false) {
+  function makeDockMdSelectOption(value, label, selected = false, supportingText = "") {
     const opt = document.createElement("md-select-option");
     opt.setAttribute("value", value);
     if (selected) {
@@ -997,8 +997,19 @@
     }
     const headline = document.createElement("div");
     headline.setAttribute("slot", "headline");
+    headline.className = "dock-select-headline";
     headline.textContent = label;
     opt.append(headline);
+    if (supportingText) {
+      const sup = document.createElement("div");
+      sup.setAttribute("slot", "supporting-text");
+      sup.className = "dock-select-supporting";
+      sup.textContent = supportingText;
+      opt.append(sup);
+      opt.title = `${label} · ${supportingText}`;
+    } else {
+      opt.title = String(label || "");
+    }
     return opt;
   }
 
@@ -1038,6 +1049,8 @@
         if (labelText && sel.displayText !== labelText) {
           try { sel.displayText = labelText; } catch {}
         }
+        const fullTitle = (matchedOpt.title || labelText || "").trim();
+        if (fullTitle) sel.title = fullTitle;
       }
       if (typeof sel.requestUpdate === "function") {
         try { sel.requestUpdate(); } catch {}
