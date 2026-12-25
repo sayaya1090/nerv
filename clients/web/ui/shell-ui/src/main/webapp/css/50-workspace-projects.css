@@ -1,3 +1,4 @@
+@layer components {
 /* Workspace Projects (/projects) */
 .wp-manager {
   gap: 18px;
@@ -311,6 +312,8 @@
   --md-outlined-button-label-text-color: var(--md-sys-color-error);
   --md-outlined-button-outline-color: color-mix(in srgb, var(--md-sys-color-error) 55%, var(--md-sys-color-outline));
 }
+}
+@layer responsive {
 @media (max-width: 640px) {
   .wp-search-wrap {
     min-width: 0;
@@ -332,6 +335,8 @@
     justify-self: start;
   }
 }
+}
+@layer components {
 
 .case-workspace-assign-box {
   margin-top: 12px;
@@ -491,4 +496,5 @@
   color: var(--md-sys-color-on-primary-container);
   border-color: transparent;
   font-weight: 600;
+}
 }

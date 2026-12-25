@@ -1,3 +1,4 @@
+@layer components {
 /* Mobile Carousel Controls, Mobile Case Squad Deck, & Touch Target Ergonomics */
 details > summary {
   min-height: 40px;
@@ -724,6 +725,8 @@ details.agent-response-expand[open] {
     border-top: none;
   }
 }
+}
+@layer responsive {
 @media (min-width: 761px) and (max-width: 959px) {
   #nerv-view:has([data-case-detail]) {
     grid-template-columns: minmax(0, 1fr);
@@ -734,6 +737,8 @@ details.agent-response-expand[open] {
     grid-column: 1 / -1;
   }
 }
+}
+@layer components {
 @media (min-width: 960px) {
   #nerv-view:has([data-seat-detail]) {
     grid-template-columns: minmax(0, 1fr) minmax(320px, 400px);
@@ -785,6 +790,8 @@ details.agent-response-expand[open] {
     grid-column: 1 / -1;
   }
 }
+}
+@layer responsive {
 @media (max-width: 760px) {
   .case-stage-panel[data-has-dag="true"] {
     display: none;
@@ -821,6 +828,8 @@ details.agent-response-expand[open] {
     width: 100%;
   }
 }
+}
+@layer components {
 .case-report-actions {
   display: flex;
   flex-wrap: wrap;
@@ -1148,6 +1157,8 @@ md-outlined-card.kcard > footer md-filled-tonal-button {
   padding-top: 10px;
   border-top: 1px solid var(--md-sys-color-outline-variant);
 }
+}
+@layer responsive {
 @media (max-width: 760px) {
   .case-pipeline-row {
     grid-template-columns: minmax(0, 1fr);
@@ -1164,6 +1175,8 @@ md-outlined-card.kcard > footer md-filled-tonal-button {
     transition: none !important;
   }
 }
+}
+@layer components {
 
 .runtime-outputs, .case-detail-actions, .case-stage-summary, .case-output-slot { display: contents; }
 
@@ -1316,6 +1329,8 @@ md-filter-chip.issue-tag-chip[data-tag-tone="error"] {
   width: 100%;
   min-width: 0;
 }
+}
+@layer responsive {
 @media (max-width: 760px) {
   .team-role-row,
   .team-role-add-row {
@@ -1362,3 +1377,4 @@ md-filter-chip.issue-tag-chip[data-tag-tone="error"] {
   }
 }
 
+}

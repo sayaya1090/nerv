@@ -1,3 +1,4 @@
+@layer components {
 /* Directed Flow Graphs, Squad × Team Matrix, & Kanban Boards (Material Design 3) */
 .flow-panel, .kanban-board, .squad-matrix {
   grid-column: 1 / -1;
@@ -97,6 +98,8 @@ p.panel-sub {
   stroke: var(--md-sys-color-primary);
   animation: nerv-node-breathe 2.4s ease-in-out infinite;
 }
+}
+@layer responsive {
 @media (prefers-reduced-motion: reduce) {
   .flow-edge.is-live-flow {
     animation: none;
@@ -107,6 +110,8 @@ p.panel-sub {
     filter: none;
   }
 }
+}
+@layer components {
 .flow-arrow { fill: var(--md-sys-color-outline); }
 .flow-arrow.active { fill: var(--md-sys-color-primary); }
 .flow-arrow.warn, .flow-arrow.dashed { fill: var(--md-sys-color-tertiary); }
@@ -1147,3 +1152,4 @@ md-outlined-card.kcard h2 {
   color: var(--md-sys-color-on-surface);
 }
 
+}

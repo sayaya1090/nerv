@@ -1,3 +1,4 @@
+@layer components {
 /* Clickable agent pill in Case detail */
 .clickable-pill {
   cursor: pointer;
@@ -429,6 +430,8 @@ details[open] > .doc-reader-summary,
   display: inline-flex;
   margin-top: 4px;
 }
+}
+@layer responsive {
 @media (max-width: 860px) {
   #user-form.user-form-grid,
   #workspace-membership.user-form-grid {
@@ -507,6 +510,8 @@ details[open] > .doc-reader-summary,
     overflow-x: clip;
   }
 }
+}
+@layer components {
 
 /* Release Tabs & Project Management UX (MD3 md-tabs) */
 .rel-tabs-bar {
@@ -990,6 +995,8 @@ details[open] > .doc-reader-summary,
   color: var(--nerv-red);
   font-size: 0.86rem;
 }
+}
+@layer responsive {
 
 @media (max-width: 720px) {
   .proj-form-grid,
@@ -999,6 +1006,8 @@ details[open] > .doc-reader-summary,
     grid-template-columns: 1fr;
   }
 }
+}
+@layer components {
 
 .toolbar .wire { margin-inline-end: auto; }
 
@@ -1202,6 +1211,8 @@ details.nerv-details-opening[open] > :not(summary) {
   font-size: 0.8rem;
   color: var(--md-sys-color-on-surface-variant);
 }
+}
+@layer responsive {
 @media (max-width: 768px) {
   .rel-pipe-wrap {
     overflow-x: visible;
@@ -1239,3 +1250,4 @@ details.nerv-details-opening[open] > :not(summary) {
   }
 }
 
+}

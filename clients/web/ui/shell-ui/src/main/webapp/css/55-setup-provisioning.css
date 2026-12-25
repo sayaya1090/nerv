@@ -1,3 +1,4 @@
+@layer components {
 
 /* Setup & Workspace Provisioning Step Wizard (CASE-NERV-321 / CASE-NERV-330 / CASE-NERV-333) */
 /* Positioned below #agent-dock (z-index: 45) so the live Agent Dock stays accessible at all times */
@@ -601,11 +602,15 @@ body.dock-side-right:not(.dock-collapsed) .provision-overlay {
   color: var(--md-sys-color-on-surface);
   cursor: pointer;
 }
+}
+@layer responsive {
 @media (max-width: 720px) {
   .provision-start-mode-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+}
+@layer components {
 .provision-modules-summary {
   margin: 0;
   font-size: 0.84rem;
@@ -877,6 +882,8 @@ body.dock-side-right:not(.dock-collapsed) .provision-overlay {
 .provision-check-row.is-staggered {
   animation: provision-check-in 180ms var(--nerv-ease-emphasized, cubic-bezier(0.2, 0, 0, 1)) both;
 }
+}
+@layer responsive {
 @media (prefers-reduced-motion: reduce) {
   .provision-shell,
   .provision-section.is-entering-forward,
@@ -892,6 +899,8 @@ body.dock-side-right:not(.dock-collapsed) .provision-overlay {
     transition: none !important;
   }
 }
+}
+@layer components {
 .provision-module-card {
   display: flex;
   flex-direction: column;
@@ -955,11 +964,15 @@ body.dock-side-right:not(.dock-collapsed) .provision-overlay {
 .provision-module-off strong {
   color: var(--md-sys-color-on-surface);
 }
+}
+@layer responsive {
 @media (max-width: 720px) {
   .provision-modules-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+}
+@layer components {
 .provision-checks {
   display: flex;
   flex-direction: column;
@@ -998,6 +1011,8 @@ body.dock-side-right:not(.dock-collapsed) .provision-overlay {
   gap: 8px;
   flex-wrap: wrap;
 }
+}
+@layer responsive {
 @media (max-width: 960px) {
   .provision-split {
     grid-template-columns: minmax(0, 1fr);
@@ -1033,6 +1048,8 @@ body.dock-side-right:not(.dock-collapsed) .provision-overlay {
     display: none;
   }
 }
+}
+@layer components {
 
 /* First-Provisioning System Overview & Onboarding Page (/onboarding, CASE-NERV-339) */
 .settings-provision-bar {
@@ -1262,6 +1279,8 @@ body.dock-side-right:not(.dock-collapsed) .provision-overlay {
   font-size: 0.8rem;
   color: var(--md-sys-color-on-surface-variant);
 }
+}
+@layer responsive {
 @media (max-width: 720px) {
   .onboarding-hero,
   .onboarding-section {
@@ -1270,4 +1289,5 @@ body.dock-side-right:not(.dock-collapsed) .provision-overlay {
   .onboarding-check-item {
     flex-wrap: wrap;
   }
+}
 }

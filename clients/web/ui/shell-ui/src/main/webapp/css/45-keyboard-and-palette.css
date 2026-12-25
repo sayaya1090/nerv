@@ -1,3 +1,4 @@
+@layer drawers {
 /* CASE-NERV-478: Command Palette (Cmd/Ctrl+K), Shortcut Cheatsheet (?), & Control Hold-to-Peek Overlay */
 .command-palette-backdrop,
 .shortcut-modal-backdrop {
@@ -203,6 +204,8 @@
   align-items: center;
   gap: 6px;
 }
+}
+@layer responsive {
 @media (max-width: 720px) {
   .command-palette-backdrop,
   .shortcut-modal-backdrop {
@@ -225,4 +228,5 @@
     padding: 10px 12px 14px;
     gap: 8px;
   }
+}
 }

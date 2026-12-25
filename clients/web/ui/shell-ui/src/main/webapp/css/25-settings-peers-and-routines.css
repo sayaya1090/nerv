@@ -1,3 +1,4 @@
+@layer components {
 /* Live Agent Runtime Status Badge (working / booting / idle / stopped) */
 .agent-runtime-badge {
   display: inline-flex;
@@ -1234,6 +1235,8 @@ md-switch.scanline-switch {
 .workload-cell-empty.is-empty-entering {
   animation: workloadEmptyFadeIn 200ms ease both;
 }
+}
+@layer responsive {
 @media (prefers-reduced-motion: reduce) {
   .workload-kcard,
   .workload-deck,
@@ -1251,6 +1254,8 @@ md-switch.scanline-switch {
     transform: none !important;
   }
 }
+}
+@layer components {
 .workload-card-meta {
   font-size: 0.76rem;
   color: var(--md-sys-color-on-surface-variant);
@@ -1351,4 +1356,5 @@ md-switch.scanline-switch {
   width: 11px;
   height: 11px;
   flex-shrink: 0;
+}
 }
