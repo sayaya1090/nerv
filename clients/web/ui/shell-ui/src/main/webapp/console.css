@@ -6142,16 +6142,17 @@ md-chip-set:not(:last-child),
 .bg-ops-toggle {
   display: inline-flex;
   align-items: center;
-  gap: 0.35rem;
-  height: 36px;
+  gap: 0.45rem;
+  height: 56px;
+  min-height: 56px;
   box-sizing: border-box;
-  padding: 0 0.65rem;
+  padding: 0 0.9rem;
   border-radius: var(--md-sys-shape-corner-small, 4px);
   border: 1px solid var(--md-sys-color-outline-variant);
   background: var(--md-sys-color-surface-container);
   color: var(--md-sys-color-on-surface);
   font-family: inherit;
-  font-size: 0.78rem;
+  font-size: 0.85rem;
   font-weight: 600;
   cursor: pointer;
 }
@@ -6536,8 +6537,11 @@ md-chip-set:not(:last-child),
     padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px));
   }
   .bg-ops-toggle {
-    padding: 0 0.5rem;
-    gap: 0.25rem;
+    min-height: 40px;
+    height: 44px;
+    min-width: 44px;
+    padding: 0 0.65rem;
+    gap: 0.3rem;
   }
   .bg-ops-toggle-label {
     display: none;
