@@ -177,6 +177,7 @@
   }
   function endSession(message = "", opts = {}) {
     epoch++;
+    sessionEnd$?.next("endSession");
     managerActionQueue.length = 0;
     managerActionNeedsRefresh = false;
     activeManagerActionKey = "";
@@ -184,6 +185,7 @@
     externalLogin = false; canOperate = false; canSwitchZone = false;
     token = ""; zone = ""; menus = []; manager = false;
     lastMenuId = ""; lastMenuIdx = -1; lastDetail = ""; navInFlight = false;
+    emitContextState({workspace: "", zone: "", route: appPath(), role: "", dirty: false});
     evidenceInvalidated?.("*");
     emitEvidenceInvalidated("*");
     resetAgentDock();

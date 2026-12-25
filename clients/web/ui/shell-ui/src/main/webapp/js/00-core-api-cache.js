@@ -259,6 +259,9 @@
   const prefsSubject = rx ? new rx.BehaviorSubject({lang: lang || "ko", theme: effectiveTheme(), scanline: getScanline()}) : null;
   const sessionSubject = rx ? new rx.BehaviorSubject({zone: "", workspace: "", canManage: false, canOperate: false}) : null;
   const routeSubject = rx ? new rx.BehaviorSubject({path: appPath(), menuId: "", detail: "", query: location.search || ""}) : null;
+  const contextSubject = rx ? new rx.BehaviorSubject({workspace: "", zone: "", route: appPath(), role: "", dirty: false}) : null;
+  const navIntent$ = rx ? new rx.Subject() : null;
+  const sessionEnd$ = rx ? new rx.Subject() : null;
   const evidenceInvalidationsSubject = rx ? new rx.Subject() : null;
   const refreshRequests$ = rx ? new rx.Subject() : null;
   const refreshCancel$ = rx ? new rx.Subject() : null;
@@ -267,6 +270,27 @@
   function emitPrefsState() {
     prefsSubject?.next({lang: lang || "ko", theme: effectiveTheme(), scanline: getScanline()});
   }
+  function emitContextState(overrides = {}) {
+    if (!contextSubject) return;
+    const prev = contextSubject.getValue() || {};
+    const next = {
+      workspace: overrides.workspace !== undefined ? String(overrides.workspace || "") : String(workspaceID || ""),
+      zone: overrides.zone !== undefined ? String(overrides.zone || "") : String(zone || ""),
+      route: overrides.route !== undefined ? String(overrides.route || "/") : String(appPath() || "/"),
+      role: overrides.role !== undefined ? String(overrides.role || "") : String(workspaceRole || (manager ? "admin" : "")),
+      dirty: overrides.dirty !== undefined
+        ? Boolean(overrides.dirty)
+        : (typeof hasActiveDirtyForm === "function" ? hasActiveDirtyForm() : Boolean(prev.dirty))
+    };
+    if (prev.workspace === next.workspace &&
+        prev.zone === next.zone &&
+        prev.route === next.route &&
+        prev.role === next.role &&
+        prev.dirty === next.dirty) {
+      return;
+    }
+    contextSubject.next(next);
+  }
   function emitSessionState() {
     sessionSubject?.next({
       zone: zone || "",
@@ -274,6 +298,7 @@
       canManage: Boolean(manager || workspaceRole === "admin"),
       canOperate: Boolean(manager || workspaceRole === "admin" || workspaceRole === "operator")
     });
+    emitContextState();
   }
   function emitRouteState(path, menuId, detail) {
     routeSubject?.next({
@@ -282,6 +307,7 @@
       detail: String(detail || lastDetail || ""),
       query: location.search || ""
     });
+    emitContextState({route: String(path || appPath())});
   }
   function emitEvidenceInvalidated(scope) {
     evidenceInvalidationsSubject?.next(String(scope || "*"));
@@ -306,6 +332,9 @@
     window.__nerv_prefs$ = prefsSubject;
     window.__nerv_session$ = sessionSubject;
     window.__nerv_route$ = routeSubject;
+    window.__nerv_context$ = contextSubject;
+    window.__nerv_nav_intent$ = navIntent$;
+    window.__nerv_session_end$ = sessionEnd$;
     window.__nerv_evidence_invalidations$ = evidenceInvalidationsSubject;
     window.__nerv_slice_cases = sliceOf(/^(case|hill|cell|gate|evidence)\.|^stream\.output$/, e => e.case_id || e.stream || e.type);
     window.__nerv_slice_inbox = sliceOf(/^decision\./, e => (e.data && e.data.decision_id) || e.stream + ":" + e.seq);
