@@ -315,6 +315,13 @@ async function testReleasesMultiActiveAndPlanForm(browser) {
       },
       deploy_approval_requested: true,
       deploy_approval_approved: true,
+      predecessor_gap: {
+        predecessor_release_id: 'REL-2026.12.25-v0.10.88',
+        predecessor_version: 'v0.10.88',
+        predecessor_branch: 'release/v0.10.88',
+        target_branch: 'release/v0.10.89',
+        missing_commits: 3,
+      },
       readiness: {ready: true, milestones_passed: 2, milestones_total: 2, blockers: []},
       stage_readiness: {
         'nerv-staging': {ready: true, milestones_passed: 1, milestones_total: 1, blockers: []},
@@ -324,6 +331,7 @@ async function testReleasesMultiActiveAndPlanForm(browser) {
   ];
 
   let plannedBody = null;
+  let mergePredecessorReq = null;
 
   await page.routeWebSocket('**/api/stream?*', ws => {
     ws.onMessage(() => ws.send(JSON.stringify({type: 'stream.ready', zone: 'secure', cursors: {}})));
@@ -381,6 +389,10 @@ async function testReleasesMultiActiveAndPlanForm(browser) {
       plannedBody = req.postDataJSON();
       return route.fulfill({status: 201, json: {planned: true, release: plannedBody}});
     }
+    if (url.pathname.endsWith('/releases/REL-2026.12.25-v0.10.89/merge-predecessor') && req.method() === 'POST') {
+      mergePredecessorReq = req.postDataJSON();
+      return route.fulfill({status: 200, json: {merged: true, predecessor_release_id: 'REL-2026.12.25-v0.10.88'}});
+    }
     if (url.pathname === '/api/seats') {
       return route.fulfill({json: {seats: {operator: {seat_id: 'operator'}}, active_runs: [], inquiries: {}}});
     }
@@ -391,6 +403,17 @@ async function testReleasesMultiActiveAndPlanForm(browser) {
   await loginTo(page, '/releases/REL-2026.12.25-v0.10.89');
   await page.locator('.rel-pipe-wrap .rel-pipe-stage').first().waitFor({state: 'visible'});
   await assertNoHorizontalOverflow(page, 'Suite2 /releases desktop');
+
+  // #793 regression guard: predecessor_gap warning banner & one-click merge-predecessor button
+  const gapBanner = page.locator('#release-predecessor-gap-banner');
+  await gapBanner.waitFor({state: 'visible'});
+  const mergePredBtn = page.locator('#merge-predecessor-release-btn');
+  await mergePredBtn.waitFor({state: 'visible'});
+  await mergePredBtn.click();
+  await page.waitForFunction(() => true);
+  await page.waitForTimeout(250);
+  assert.ok(mergePredecessorReq, '#merge-predecessor-release-btn must trigger POST .../merge-predecessor');
+  assert.equal(mergePredecessorReq.predecessor_release_id, 'REL-2026.12.25-v0.10.88');
 
   // Visit /releases/new and check form & optional back-merge warning banner (#771)
   await loginTo(page, '/releases/new');
@@ -460,10 +483,49 @@ async function testMobileResponsiveAndSwimboard(browser) {
           companion_workloads: [
             {
               seat_id: 'operator',
-              display_name: 'Operator',
-              running_cases: [{case_id: 'CASE-901', goal: '모바일 스윔보드 점검', state: 'cell_running'}],
-              waiting_cases: [],
-              blocked_cases: [],
+              delegate: 'agy',
+              model: 'Gemini Neon',
+              status: 'running',
+              current_work: [
+                {
+                  kind: 'case',
+                  id: 'CASE-901',
+                  title: '모바일 스윔보드 점검',
+                  status: 'running',
+                  todo_total: 4,
+                  todo_completed: 1,
+                  todo_current_index: 2,
+                  todo_current_title: '실브라우저 E2E 검증 보강',
+                },
+              ],
+              recent_work: [
+                {
+                  kind: 'case',
+                  id: 'CASE-DUP-792',
+                  title: '중복 노출 방지 케이스',
+                  status: 'ok',
+                },
+              ],
+              recent_total: 1,
+              upcoming_work: [
+                {
+                  kind: 'case',
+                  id: 'CASE-DUP-792',
+                  title: '중복 노출 방지 케이스',
+                  status: 'coordinating',
+                },
+                {
+                  kind: 'case',
+                  id: 'CASE-QUEUE-790',
+                  title: '대기 중인 todo 케이스',
+                  status: 'coordinating',
+                  todo_total: 3,
+                  todo_completed: 1,
+                  todo_current_index: 2,
+                  todo_current_title: '다음 단계 작업',
+                },
+              ],
+              upcoming_total: 2,
               cases_count_24h: 3,
               routines_count_24h: 1,
             },
@@ -510,6 +572,32 @@ async function testMobileResponsiveAndSwimboard(browser) {
     await swimboard.waitFor({state: 'visible'});
     assert.equal(await swimboard.isVisible(), true, `#companion-workloads-panel must be visible at ${width}px`);
     await assertNoHorizontalOverflow(page, `Suite3 /agents at ${width}px`);
+
+    // #790 regression guard: companion workload cards render 1-line todo progress (N/M · current step title)
+    const todoStepText = await page.locator('#companion-workloads-panel .workload-kcard-todo-step').first().textContent();
+    const todoTitleText = await page.locator('#companion-workloads-panel .workload-kcard-todo-title').first().textContent();
+    assert.ok(String(todoStepText || '').includes('/'), `expected todo ratio badge (N/M), got "${todoStepText}"`);
+    assert.ok(String(todoTitleText || '').trim().length > 0, `expected non-empty todo current step title, got "${todoTitleText}"`);
+
+    // #792 regression guard: duplicate case_id across recent_work and upcoming_work renders ONLY once (done wins over queued)
+    const dupCheck = await page.evaluate(() => {
+      const row = document.querySelector('#companion-workloads-panel tr[data-seat-workload="operator"]');
+      if (!row) return null;
+      const queuedCell = row.querySelector('td[data-workload-col="queued"]');
+      const doneCell = row.querySelector('td[data-workload-col="done"]');
+      const queuedMatches = queuedCell ? (queuedCell.textContent || '').split('CASE-DUP-792').length - 1 : -1;
+      const doneMatches = doneCell ? (doneCell.textContent || '').split('CASE-DUP-792').length - 1 : -1;
+      const toolbar = document.querySelector('header.toolbar');
+      return {
+        queuedMatches,
+        doneMatches,
+        toolbarOverflow: toolbar ? toolbar.scrollWidth - toolbar.clientWidth : 0,
+      };
+    });
+    assert.ok(dupCheck, 'operator row must exist in #companion-workloads-panel');
+    assert.equal(dupCheck.doneMatches, 1, `CASE-DUP-792 must appear once in done column, got ${dupCheck.doneMatches}`);
+    assert.equal(dupCheck.queuedMatches, 0, `CASE-DUP-792 must not duplicate in queued column, got ${dupCheck.queuedMatches}`);
+    assert.ok(dupCheck.toolbarOverflow <= 2, `mobile .toolbar must not horizontally overflow at ${width}px (delta=${dupCheck.toolbarOverflow}px)`);
 
     // #780 / #804 regression guard: #mobile-context-chip MUST be visible with non-zero boundingBox at <=720px
     const chip = page.locator('#mobile-context-chip');
