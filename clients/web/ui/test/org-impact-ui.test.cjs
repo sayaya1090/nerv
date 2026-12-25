@@ -30,12 +30,17 @@ test("CASE-212: /seats org-impact-panel & /cost org-impact summary share /api/te
   assert.match(seatsJava, /review_keep_or_reassign/);
   assert.match(seatsJava, /specialized_sessions/);
 
+  const seatsMainJava = read("seats-ui/src/main/java/dev/sayaya/nerv/seats/Seats.java");
+  assert.doesNotMatch(seatsMainJava, /panel\("org-impact"/, "Seats.java must not render duplicate org-impact panel on /companions list");
+
   const costJava = read("cost-ui/src/main/java/dev/sayaya/nerv/cost/Cost.java");
   assert.match(costJava, /cost-org-impact-panel/);
   assert.match(costJava, /Host\.loadOrgImpact\(/);
   assert.match(costJava, /cost_per_completed_case_usd/);
   assert.match(costJava, /tokens_per_completed_case/);
-  assert.match(costJava, /Host\.go\("\/companions"\)/);
+  assert.match(costJava, /cost-org-impact-refresh-btn/);
+  assert.match(costJava, /org-impact-confounder/);
+  assert.doesNotMatch(costJava, /cost-org-impact-seats-btn/, "Cost.java must not link back to removed /companions org-impact panel");
 
   const css = read("shell-ui/src/main/webapp/console.css");
   assert.match(css, /\.org-impact-panel/);

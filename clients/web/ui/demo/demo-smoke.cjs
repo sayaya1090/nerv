@@ -62,8 +62,9 @@ async function run() {
     await manager.setViewportSize({width: 1280, height: 720});
 
     await manager.locator(`#railNav .dest[href="${base}/cases"]`).click();
-    await manager.locator('.stage-pipeline .pipeline-chip').first().waitFor();
     await manager.locator('.squad-matrix table.matrix-table').waitFor();
+    assert.equal(await manager.locator('.stage-pipeline').count(), 0,
+      '/cases must not render duplicate dynamicCasePipeline alongside SquadMatrix and kanbanBoard');
     await manager.locator('details.new-case-panel > summary').waitFor();
     assert.equal(await manager.locator('.case-board .lane').count(), 4);
     await manager.locator('#nerv-view md-outlined-card').first().waitFor();
@@ -418,7 +419,8 @@ async function run() {
     await manager.locator(`#railNav .dest[href="${base}/companions"]`).click();
     await manager.locator('#companion-subtabs [data-companion-tab="agents"]').click();
     await manager.locator('#companion-workloads-panel table.workload-matrix-table').waitFor();
-    await manager.locator('.squad-matrix:not(#companion-workloads-panel) table.matrix-table').waitFor();
+    assert.equal(await manager.locator('.squad-matrix:not(#companion-workloads-panel)').count(), 0,
+      '/agents must not render redundant SquadMatrix alongside #companion-workloads-panel');
     await manager.locator('#scheduler-routines-section').waitFor();
     await manager.locator('#scheduler-routines-grid').getByText('일일 주문 조회 p99 지연 회귀 점검', {exact: false}).first().waitFor();
     await manager.locator('[data-agent-delegate="codex"] .agent-recent-output').waitFor();

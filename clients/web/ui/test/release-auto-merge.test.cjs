@@ -22,12 +22,12 @@ test('CASE-NERV-426: /releases/new exposes #new-rel-auto-merge (default ON) and 
   assert.deepEqual(Object.keys(ko).sort(), Object.keys(en).sort(), 'releases-ui KO/EN i18n keys must match');
 });
 
-test('CASE-NERV-455: planRelease opens live merge progress dialog and handlePlanRelease wires OnProgress & auto conflict resolution', () => {
+test('CASE-NERV-455 / CASE-NERV-676: planRelease tracks non-blocking live merge progress via backgroundOps$ and handlePlanRelease wires OnProgress & auto conflict resolution', () => {
   const routingJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/08-confirm-and-actions.js'), 'utf8');
-  assert.match(routingJs, /function openProgressOnlyConfirm\(/, '05-core-routing-nav.js should define openProgressOnlyConfirm');
-  assert.match(routingJs, /openProgressOnlyConfirm\(\s*t\("shell\.progress\.plan_merge_title"/, 'planRelease should open progress dialog for auto-merge');
+  assert.match(routingJs, /function startBackgroundOp\(/, '08-confirm-and-actions.js should define startBackgroundOp');
+  assert.match(routingJs, /title:\s*t\("shell\.progress\.plan_merge_title"/, 'planRelease should start non-blocking background progress for auto-merge');
   assert.match(routingJs, /\{kind:\s*"merge_release_prs",\s*releaseId:\s*relId\}/, 'planRelease should subscribe to merge_release_prs operation.progress events');
-  assert.match(routingJs, /closeConfirm\(\);/, 'planRelease should close progress dialog when finished');
+  assert.match(routingJs, /finishBackgroundOp\(opKey\);/, 'planRelease should clear background progress when finished');
   const planReleaseBody = routingJs.match(/function planRelease\(releaseJson\) \{[\s\S]*?\n  \}/);
   assert.ok(planReleaseBody, 'planRelease function must exist');
   assert.doesNotMatch(planReleaseBody[0], /submitting\s*=\s*true/, 'planRelease must not set submitting=true before calling postManagerAction (which aborts when submitting is true)');

@@ -434,13 +434,20 @@ public class Cost implements EntryPoint {
         add(titles, "p", "ORG OPTIMIZATION COST EFFICIENCY").className = "eyebrow";
         add(titles, "h3", Labels.t("cost.orgImpactTitle", "에이전트 구성 변경 전후 비용 효율 요약"));
 
-        HTMLElement openSeatsBtn = add(head, "md-outlined-button", Labels.t("cost.orgImpactOpenSeats", "에이전트 화면에서 상세 평가 보기"));
-        openSeatsBtn.className = "cost-org-impact-seats-btn";
-        openSeatsBtn.addEventListener("click", e -> Host.go("/companions"));
-
         HTMLElement body = add(section, "div", "");
         body.className = "cost-org-impact-body";
         orgImpactBody = body;
+
+        HTMLElement refreshBtn = add(head, "md-outlined-button", Labels.t("cost.orgImpactRefresh", "재평가"));
+        refreshBtn.className = "cost-org-impact-refresh-btn";
+        refreshBtn.addEventListener("click", e -> {
+            int windowDays = "7d".equals(activeWindow) ? 7 : 30;
+            Host.loadOrgImpact("", windowDays, json -> {
+                lastOrgImpactScope = scopeKey;
+                lastOrgImpact = parse(json);
+                renderCostOrgImpactBody(body, lastOrgImpact);
+            });
+        });
 
         if (!scopeKey.equals(lastOrgImpactScope) || lastOrgImpact == null) {
             renderCostOrgImpactBody(body, null);
@@ -489,6 +496,18 @@ public class Cost implements EntryPoint {
         kpiCell(strip, Labels.t("cost.orgImpactConfounders", "교란 요인 경고"),
                 confounders.size() + " · " + statusVal,
                 confounders.isEmpty() ? Icons.SHIELD_CHECK_SOLID : Icons.TRIANGLE_EXCLAMATION_SOLID);
+
+        if (!confounders.isEmpty()) {
+            HTMLElement cfWrap = add(body, "div", "");
+            cfWrap.className = "org-impact-confounders";
+            for (JSONValue cv : confounders) {
+                JSONObject cf = cv == null ? null : cv.isObject();
+                String msg = cf != null ? str(cf, "message").trim() : (cv != null && cv.isString() != null ? cv.isString().stringValue().trim() : "");
+                if (msg.isEmpty()) continue;
+                HTMLElement item = add(cfWrap, "div", msg);
+                item.className = "org-impact-confounder";
+            }
+        }
     }
 
     private static boolean hasNumber(JSONObject o, String key) {

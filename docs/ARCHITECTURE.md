@@ -405,7 +405,7 @@ NERV가 Jira/GitHub Issues/Confluence 같은 범용 트래커나 위키의 편�
   4. **인바운드 전 구역 오염 강제**: `zone = "open"`뿐 아니라 `zone = "secure"` 커넥터로 수렴된 외부 이슈/웹훅 텍스트도 항상 `external_sourced: true`(`is_tainted == true`)로 기록해, 외부 입력이 `Extractor Quarantine` 없이 `secure` 쓰기 태스크로 유입되는 경로를 차단합니다.
   5. **아웃바운드 반출 통제 및 전 구역 SSRF 차단**: `secure` 커넥터의 외부 공개 호스트 상태 전송(`PushGovernanceStatus`)은 기본 차단되며(`ErrSecurePublicPushBlocked`), `hybrid-zones`에서 운영자가 `allow_outbound_push = true`를 명시한 경우에만 허용됩니다(`vpc-private`, `airgapped`에서는 퍼블릭 호스트 전송 원천 금지). 루프백/링크로컬(`169.254.0.0/16`)/미지정 주소(`0.0.0.0`) SSRF 차단과 HTTPS→HTTP 다운그레이드 리다이렉트 거부는 `open`, `secure` 전 구역 커넥터에 동일 적용됩니다.
   6. **웹훅 2단계 재전송 차단/이슈 재개 동기화/비밀 URL 마스킹**: 서명 검증(`X-Hub-Signature-256`, `X-Slack-Signature` + `X-Slack-Request-Timestamp`, 상수 시간 SHA-256 `X-Gitlab-Token`, `X-Nerv-Signature-256` + `X-Nerv-Timestamp` `±300s`) 후 `<stateRoot>/webhook-deliveries.json`(`flock` 보호)에 `in_flight` 임대를 먼저 잡아 동시 중복 요청을 차단하고, 원장 반영이 성공했을 때만 `committed`로 확정하며 실패 시 임대를 해제해 공급자 재시도가 누락 없이 재개되게 합니다. 또한 외부 종료로 `verified` 처리된 이슈(`externally_verified`)가 다시 열리면 즉시 미해결 상태로 되돌려 릴리즈 준비 관문을 차단합니다. Slack/일반 웹훅의 비밀 토큰이 포함된 URL 경로/쿼리는 `Target()`, HTTP 클라이언트 오류, 웹 응답에서 모두 `RedactedOrigin`으로 마스킹됩니다.
-  7. **N:1 다중 이슈 묶음 배정, 교차 구역 비노출 매핑 및 에이전트 댓글 종결 (`internal/app/issue_seat_ops.go`)**: 인입된 여러 유사 이슈를 하나의 신규 케이스로 묶어 발행하거나(`BundleIssuesIntoNewCase`, 구역별 배치 기록 및 부분 실패 시 멱등 재개) 진행 중인 케이스에 배정(`AssignIssuesToCase`)합니다. 이때 `open` 이슈를 `secure` 케이스에 배정하는 교차 구역 연결은 `ledger/open/global.jsonl`에 쓰지 않고 `ledger/secure/cross-zone-issue-cases.json`에만 기록해 `open` 릴리즈 산출물에 비공개 케이스 ID가 새지 않게 합니다. 케이스 없이 처리 가능한 중복/불필요 이슈나 검증이 완료된 이슈는 에이전트가 종결 댓글을 작성해 GitHub 이슈, GitLab 이슈/MR(`state_event=close`)까지 닫을 수 있되, 미지원 커넥터는 댓글 게시 전에 `SupportsIssueClose`로 거절하고 조사 중인 미검증 이슈의 `completed` 종결은 `ErrIssueVerificationRequired`로 차단합니다.
+  7. **N:1 다중 이슈 묶음 배정, 교차 구역 비노출 매핑 및 에이전트 댓글 종결 (`internal/app/issue_ops.go`, `internal/app/seat_ops.go`)**: 인입된 여러 유사 이슈를 하나의 신규 케이스로 묶어 발행하거나(`BundleIssuesIntoNewCase`, 구역별 배치 기록 및 부분 실패 시 멱등 재개) 진행 중인 케이스에 배정(`AssignIssuesToCase`)합니다. 이때 `open` 이슈를 `secure` 케이스에 배정하는 교차 구역 연결은 `ledger/open/global.jsonl`에 쓰지 않고 `ledger/secure/cross-zone-issue-cases.json`에만 기록해 `open` 릴리즈 산출물에 비공개 케이스 ID가 새지 않게 합니다. 케이스 없이 처리 가능한 중복/불필요 이슈나 검증이 완료된 이슈는 에이전트가 종결 댓글을 작성해 GitHub 이슈, GitLab 이슈/MR(`state_event=close`)까지 닫을 수 있되, 미지원 커넥터는 댓글 게시 전에 `SupportsIssueClose`로 거절하고 조사 중인 미검증 이슈의 `completed` 종결은 `ErrIssueVerificationRequired`로 차단합니다.
   8. **실시간 에이전트 요청-출력 대조 테일링과 결정 전 스티어링/선점 중단 (`internal/app/steering.go`, `internal/adapter/delegate/cli.go`)**: 코디네이터는 에이전트 실행 등록 시 전달된 요청 요약과 프롬프트(`RequestSummary`, `RequestPrompt` — 주입된 스티어링 지시 및 회상된 보관함 수칙 포함)를 기록하고, `CLIDelegate`는 하위 프로세스 실행 중 표준출력을 실시간 탭(`streamTapWriter`, `stream-json`/`opencode` JSON 이벤트 정규화 및 프록시 토큰 마스킹 포함)해 `ActiveRunInfo.LatestOutput`(`3KB` UTF-8 테일 상한)을 갱신하며, 완료/중단/실패 시 `case-outputs/<zone>/<caseID>.jsonl`에 요청과 최근 출력 쌍(`CaseAgentOutputEntry`, `secure` 케이스 또는 `secure` 좌석/태스크 항목은 `secure`에만 보관)을 남깁니다. 관리자는 `/cases`, `/cases/<id>`, `/agents`(또는 `nerv case outputs`)에서 에이전트가 받은 요청과 실제 출력을 나란히 읽고 `SteerCase`를 호출해 무중단 방향 교정(`nudge`) 또는 즉시 선점 중단(`interrupt` / `interrupt_and_steer`, `ErrManagerInterrupted` 단락으로 오탐 페일오버 카드 없이 `coordinating` 전환)을 수행합니다.
 
 ---
@@ -427,14 +427,14 @@ NERV가 Jira/GitHub Issues/Confluence 같은 범용 트래커나 위키의 편�
 
 ## 11. 최근 구조 정비 및 아카이브 불변식 (`v0.9.0` 기준)
 
-- **모듈 경계 정비 (`CASE-69`)**: `internal/adapter/config/toml.go`의 대형 파서를 섹션별 메서드(`toml_parse.go`)로 분리하고, `internal/app/delivery.go`의 결정 소비/취소 리플레이를 단일 헬퍼로 통합했으며, `internal/adapter/web/server.go`를 핵심 라우팅/인증(`server.go`)과 도메인별 핸들러(`server_cases.go`, `server_releases.go`, `server_seats.go`, `server_settings.go`)로 분리했습니다.
+- **모듈 경계 정비 (`CASE-69`, `#633`)**: `internal/adapter/config/toml.go`의 대형 파서를 섹션별 메서드(`toml_parse.go`)로 분리하고, `internal/app`의 대형 오케스트레이션 파일들을 도메인별 모듈(`delivery_plan.go`/`delivery_deploy.go`/`delivery_ci.go`, `case_autonomous_run.go`/`case_autonomous_pr.go`/`case_autonomous_verify.go`/`case_autonomous_helpers.go`, `pipeline_case.go`/`pipeline_decisions.go`/`pipeline_integrate.go`/`pipeline_artifacts.go`, `issue_ops.go`/`seat_ops.go`/`seat_folder.go`/`seat_session.go`)로 분할했으며, `internal/adapter/web/server.go`를 핵심 라우팅/인증(`server.go`)과 도메인별 핸들러(`server_cases.go`, `server_releases.go`, `server_seats.go`, `server_settings.go`)로 분리했습니다. `clients/web/ui/shell-ui` 자산도 `assemble-assets.mjs`로 조립하는 16개 JS 파트·14개 CSS 파트와 `demo/mock/` 5개 파트로 모듈화했습니다.
 - **미종결 릴리즈 단독 아카이브 (`CASE-66`)**: `SetReleaseArchived`는 실제 배포·롤백 진행 중인 `deploying`/`rolling_back` 상태만 차단하며, 미종결 릴리즈(`planning`/`testing`/`ready_for_deploy`)를 아카이브할 때는 후속 릴리즈에 포함될 수 있는 연결 케이스·이슈를 보호하기 위해 연쇄 아카이브를 건너뛰고 해당 릴리즈만 단독 아카이브하며 CI 워처·영수증 정산·자동 승격 대상에서 제외합니다. 종결된 릴리즈(`released`/`rolled_back`)는 기존 연쇄 아카이브를 유지합니다.
 
 ---
 
 ## 12. 자율 수행 체크포인트 불변식·하네스 스트림 정규화 및 릴리즈 캐시 고도화 (`v0.10.19`~`v0.10.23`)
 
-- **자율 수행 비정상 종료 자동 체크포인트 및 무통합 `verified` 차단 가드 (`CASE-166`, `internal/app/case_autonomous.go`, `case_checkpoint.go`)**:
+- **자율 수행 비정상 종료 자동 체크포인트 및 무통합 `verified` 차단 가드 (`CASE-166`, `internal/app/case_autonomous_run.go`, `internal/app/case_autonomous_pr.go`, `case_checkpoint.go`)**:
   - `workCell.RepoBacked` 자율 수행에서 시간 예산 초과(`errCaseTimeExhausted`), 중단/종료(`pauseCaseForShutdown`), 실패 에스컬레이션(`escalateAutonomousSolveFailure`)으로 반환하기 직전 `checkpointDirtyWorkCell`이 `context.WithoutCancel` 기반 짧은 타임아웃으로 임시 하네스 파일 정리 → `CommitWorkCell` → `ledger.CellCheckpoint` 기록을 보장합니다(턴 종료 직전 시간 초과 시에도 커밋·체크포인트 누락 차단).
   - 재개 턴이나 완료 판정 시 `pendingCaseCheckpoint`가 미통합 체크포인트 또는 워크트리 커밋 잔존을 감지하면 변경 없음으로 오인한 무통합 `verified` 전환을 원천 차단하고 통합/PR 생성 경로를 강제합니다.
 - **Magi 샌드박스 `config.toml` `disabled_tools` 자동 주입 (`CASE-168`, `internal/adapter/delegate/harnesses.go`)**:
@@ -443,7 +443,7 @@ NERV가 Jira/GitHub Issues/Confluence 같은 범용 트래커나 위키의 편�
 - **5개 하네스(Magi·Claude·Codex·OpenCode·AGY) 공통 스트림 정규화 및 실시간 사용량 (`CASE-170`, `171`, `174`, `175`, `176`, `177`, `179`)**:
   - **컨텍스트 압축 (`CASE-170`)**: 5개 하네스의 압축 시작/완료 이벤트를 `[compaction:start]` / `[compaction:done]`으로 정규화하고 `ActiveRunInfo.Compacting`·`CompactionNote`를 `/api/stream`으로 실시간 전파합니다.
   - **서브에이전트 진행 (`CASE-171`)**: Magi(`spawn`/`spawn_all`), Claude(`Task`/`Agent`), AGY(`invoke_subagent`) 이벤트를 `[subagent:start|done|fail] <role> | <detail>`로 정규화합니다.
-  - **추론·도구 실패 통일 (`CASE-174`, `CASE-175`)**: 5개 하네스 추론 이벤트를 `[thinking] ` 접두사로, Magi·Claude·Codex·OpenCode의 도구 오류 및 비정상 종료코드를 `[tool:fail] ` 접두사로 통일하고 웹 타임라인(`View.java`, `40-ui-guide-and-modals.js`)과 동기화합니다.
+  - **추론·도구 실패 통일 (`CASE-174`, `CASE-175`)**: 5개 하네스 추론 이벤트를 `[thinking] ` 접두사로, Magi·Claude·Codex·OpenCode의 도구 오류 및 비정상 종료코드를 `[tool:fail] ` 접두사로 통일하고 웹 타임라인(`View.java`, `40-modals.js`, `42-ui-guide.js`)과 동기화합니다.
   - **스텝별 실시간 컨텍스트 사용량 (`CASE-176`)**: `cli.go` 스트리밍 루프에 `liveUsageTracker`를 도입해 Magi·Claude·OpenCode·Codex 스텝 usage를 누적 즉시 `port.ReportLiveUsage`로 보고합니다.
   - **툴콜 파라미터 보존 및 중복 억제 (`CASE-177`, `CASE-179`)**: `formatToolArgsJSON`(2,048B UTF-8 안전 절단, `zone.RedactSecrets` 마스킹)으로 전 하네스 툴콜 파라미터를 `[tool] <name> | <json>`으로 보존하고, 선행 `part.appended(tool-call)`과 중복되는 Magi의 파라미터 없는 `tool.started` 이벤트는 억제합니다.
 - **릴리즈 외부 CI/PR 캐시 stale-while-revalidate 유지 (`CASE-178`, `internal/adapter/web/release_cache.go`, `server.go`)**:
@@ -455,9 +455,9 @@ NERV가 Jira/GitHub Issues/Confluence 같은 범용 트래커나 위키의 편�
 
 - **상주·원샷 공통 실시간 사용량 추적 (`CASE-185`, `internal/adapter/delegate/`)**:
   - `cli.go` 원샷 경로와 `resident_native.go` 상주(AGY ACP·Codex JSON-RPC) 경로가 공통 `liveUsageTracker`를 공유해, 스텝별 실시간 컨텍스트·캐시 토큰 사용량이 실행 방식에 관계없이 일관되게 `port.ReportLiveUsage`로 집계·전파됩니다.
-- **중단 체크포인트 단일화 및 보호 경로 변조 폐기 불변식 (`CASE-186`, `internal/app/case_checkpoint.go`, `case_autonomous.go`)**:
+- **중단 체크포인트 단일화 및 보호 경로 변조 폐기 불변식 (`CASE-186`, `internal/app/case_checkpoint.go`, `case_autonomous_run.go`)**:
   - 시간 예산 초과·중단·실패 에스컬레이션 종료 경로를 단일 헬퍼 `finalizeHaltedTurn`으로 통합해 미커밋 변경 체크포인트 보존을 일관되게 보장하되, 보호 경로 변조(`ErrProtectedPathTampered`)가 감지된 경우에는 변경을 체크포인트로 보존하지 않고 즉시 폐기하는 불변식을 강제합니다.
-- **수신함 배포 후보 단일 해석 (`CASE-187`, `internal/app/delivery.go`, `internal/adapter/web/`)**:
+- **수신함 배포 후보 단일 해석 (`CASE-187`, `internal/app/delivery_deploy.go`, `internal/adapter/web/`)**:
   - 결정 수신함의 `deploy_approve` 카드 컨텍스트 조립(`decision_contexts`)과 실제 운영 배포 승인/실행 경로가 단일 헬퍼 `resolveInboxDeployCandidate`를 공유해, 화면에 표시된 후보 SHA·스테이지 정보와 실제 배포 대상이 어긋나는 불일치를 원천 차단합니다.
 - **Magi `disabled_tools` `go-toml/v2` 구조화 병합 (`CASE-188`, `internal/adapter/delegate/harnesses.go`)**:
   - `.magi-cfg/config.toml`의 `disabled_tools` 주입을 문자열 치환 대신 `github.com/pelletier/go-toml/v2` 파싱·병합·재직렬화로 전환해, 멀티라인 배열·주석·중첩 테이블이 포함된 기존 호스트 설정에서도 구문 손상이나 중복 키 없이 안전하게 병합합니다.

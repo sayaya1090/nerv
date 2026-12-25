@@ -777,7 +777,7 @@ md-dialog#confirm md-divider {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin: 6px 0 8px;
+  margin: 14px 0 10px;
   gap: 10px;
 }
 .page-heading h1 {
@@ -791,8 +791,11 @@ md-dialog#confirm md-divider {
   flex-shrink: 0;
 }
 .page-help-btn {
+  box-sizing: border-box;
   width: 36px;
   height: 36px;
+  padding: 0;
+  line-height: 1;
   border-radius: 999px;
   border: 1px solid var(--md-sys-color-outline-variant);
   background: var(--md-sys-color-surface-container-low);
@@ -812,9 +815,11 @@ md-dialog#confirm md-divider {
   background: color-mix(in srgb, var(--md-sys-color-primary) 10%, var(--md-sys-color-surface));
 }
 #refresh.page-icon-btn {
+  box-sizing: border-box;
   width: 36px;
   height: 36px;
   min-width: 36px;
+  padding: 0;
   border-radius: 999px;
   border: 1px solid var(--md-sys-color-outline-variant);
   background: var(--md-sys-color-surface-container-low);
@@ -1028,18 +1033,22 @@ md-dialog#confirm md-divider {
   min-width: 0;
 }
 .case-proposal-summary {
-  display: inline-flex;
+  display: flex;
   align-items: center;
+  justify-content: flex-start;
   flex-wrap: wrap;
-  gap: 5px;
-  margin-left: auto;
+  flex-basis: 100%;
+  gap: 6px;
+  margin-left: 0;
+  margin-top: 2px;
   min-width: 0;
   max-width: 100%;
 }
 .case-proposal-summary-chip {
-  font-size: 0.72rem;
+  font-size: 0.79rem;
   font-weight: 500;
-  line-height: 1.25;
+  line-height: 1.35;
+  padding: 3px 9px;
   white-space: nowrap;
   max-width: 100%;
   overflow: hidden;

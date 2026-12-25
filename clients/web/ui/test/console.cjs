@@ -187,9 +187,10 @@ async function run() {
     await manager.waitForFunction(() => !document.body.hasAttribute('nav') && !document.body.hasAttribute('nav-wide'));
 
     await manager.locator('#railNav .dest[href="/cases"]').click();
-    await manager.locator('.stage-pipeline .pipeline-chip').first().waitFor();
-    assert((await motions()).includes('lateral-next'),'cases navigation motion: '+JSON.stringify(await motions()));
     await manager.locator('.squad-matrix table.matrix-table').waitFor();
+    assert.equal(await manager.locator('.stage-pipeline').count(), 0,
+      '/cases must not render duplicate dynamicCasePipeline alongside SquadMatrix and kanbanBoard');
+    assert((await motions()).includes('lateral-next'),'cases navigation motion: '+JSON.stringify(await motions()));
     assert.equal(await manager.locator('.case-board .lane').count(), 4);
     const caseCardFooterBox = await manager.evaluate(() => {
       const foot = document.querySelector('md-outlined-card[data-case-id="CASE-UI"] > footer');

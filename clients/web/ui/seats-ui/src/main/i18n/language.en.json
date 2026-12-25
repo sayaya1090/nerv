@@ -156,7 +156,7 @@
   "seats.s024": "Model identifier (optional)",
   "seats.s025": "Assigned artifact namespaces (CSV)",
   "seats.s026": "Register companion",
-  "seats.s027": "Switch runtime / model",
+  "seats.s027": "Edit agent (profile · runtime · model)",
   "seats.s028": "Switch reason",
   "seats.s029": "Apply routing change",
   "seats.s030": "Review work records",

@@ -424,9 +424,13 @@ final class InboxProposalEditor {
         }
         if (!rel.isEmpty() && !rel.equals(base.origRelease.trim())) {
             ov.put("target_release_id", new com.google.gwt.json.client.JSONString(rel));
+        } else if (rel.isEmpty() && host.draftProposalReleases.containsKey(cardKey)) {
+            ov.put("target_release_id", new com.google.gwt.json.client.JSONString(""));
         }
         if (!rel.isEmpty() && autoMerge && autoMerge != base.origAutoMerge) {
             ov.put("auto_merge_on_verify", com.google.gwt.json.client.JSONBoolean.getInstance(true));
+        } else if (!autoMerge && host.draftProposalAutoMerge.containsKey(cardKey)) {
+            ov.put("auto_merge_on_verify", com.google.gwt.json.client.JSONBoolean.getInstance(false));
         }
         if (!proj.isEmpty() && !proj.equals(base.origProject.trim())) {
             ov.put("project_id", new com.google.gwt.json.client.JSONString(proj));

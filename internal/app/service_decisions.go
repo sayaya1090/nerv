@@ -462,7 +462,8 @@ func (s *Service) resolveDecisionRecordOnly(ctx context.Context, c *caseflow.Cas
 			if _, err := s.validateCaseProposalAdmit(ctx, c, decItem); err != nil {
 				return err
 			}
-			if norm := override.Normalized(); norm != nil {
+			norm := override.Normalized()
+			if norm != nil {
 				if norm.MaxMinutes < 0 {
 					return errors.New("max_minutes must be non-negative")
 				}
@@ -506,17 +507,26 @@ func (s *Service) resolveDecisionRecordOnly(ctx context.Context, c *caseflow.Cas
 					}
 					c.ProjectID = norm.ProjectID
 				}
-				if norm.TargetReleaseID != "" {
-					if err := s.validateTargetReleaseForCase(ctx, norm.TargetReleaseID, c.WorkspaceID); err != nil {
-						return err
-					}
-					c.TargetReleaseID = norm.TargetReleaseID
-				}
-				if norm.AutoMergeOnVerify {
-					c.AutoMergeOnVerify = true
-				}
-				appliedOverride = norm
 			}
+			activeRelIDs := s.ActiveReleaseIDsForWorkspace(ctx, c.Zone, c.WorkspaceID)
+			resolvedDefaults := ResolveCaseProposalDefaults(c.TargetReleaseID, c.AutoMergeOnVerify, activeRelIDs, norm)
+			if resolvedDefaults.TargetReleaseID != "" {
+				if err := s.validateTargetReleaseForCase(ctx, resolvedDefaults.TargetReleaseID, c.WorkspaceID); err != nil {
+					return err
+				}
+			}
+			if resolvedDefaults.TargetReleaseID != c.TargetReleaseID || resolvedDefaults.AutoMergeOnVerify != c.AutoMergeOnVerify {
+				c.TargetReleaseID = resolvedDefaults.TargetReleaseID
+				c.AutoMergeOnVerify = resolvedDefaults.AutoMergeOnVerify
+				if norm == nil {
+					norm = &CaseProposalOverride{}
+				}
+				norm.TargetReleaseID = resolvedDefaults.TargetReleaseID
+				norm.TargetReleaseIDSet = true
+				norm.AutoMergeOnVerify = resolvedDefaults.AutoMergeOnVerify
+				norm.AutoMergeOnVerifySet = true
+			}
+			appliedOverride = norm
 			postAppendProposalAdmit = true
 		} else {
 			if err := s.applyCaseProposalResolution(ctx, c, decItem, option); err != nil {
