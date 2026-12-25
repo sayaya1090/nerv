@@ -25,6 +25,9 @@ type zoneFeed struct {
 }
 
 func (s *Server) wakeFeed(z zone.Zone, runtimeOnly bool) {
+	if s == nil || s.stream == nil {
+		return
+	}
 	s.subMu.Lock()
 	defer s.subMu.Unlock()
 	if feed := s.stream.feeds[z]; feed != nil {
