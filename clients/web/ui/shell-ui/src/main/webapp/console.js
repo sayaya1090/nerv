@@ -10673,6 +10673,12 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       if (drawer) drawer.hidden = false;
       if (toggle) toggle.setAttribute("aria-expanded", "true");
       syncDockPositionClasses();
+      ensureDockSelectionSynced();
+      if (typeof requestAnimationFrame === "function") {
+        requestAnimationFrame(() => {
+          if (dockOpen) ensureDockSelectionSynced();
+        });
+      }
       if (!wasVisible && !dockPrefersReducedMotion()) {
         if (dock) {
           void dock.offsetWidth;
@@ -10959,13 +10965,75 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   function syncDockMdSelectValue(sel, value) {
     if (!sel) return;
     const strVal = String(value ?? "");
-    for (const opt of sel.querySelectorAll("md-select-option")) {
-      const match = opt.getAttribute("value") === strVal;
-      if (match) opt.setAttribute("selected", "");
-      else opt.removeAttribute("selected");
-      opt.selected = match;
+    if (sel.dataset) sel.dataset.syncTarget = strVal;
+    const applySelection = () => {
+      if (sel.isConnected === false) return;
+      const opts = typeof sel.querySelectorAll === "function"
+        ? Array.from(sel.querySelectorAll("md-select-option"))
+        : [];
+      let matchedOpt = null;
+      let matchedIdx = -1;
+      opts.forEach((opt, idx) => {
+        const match = opt.getAttribute("value") === strVal;
+        if (match) {
+          opt.setAttribute("selected", "");
+          matchedOpt = opt;
+          matchedIdx = idx;
+        } else {
+          opt.removeAttribute("selected");
+        }
+        opt.selected = match;
+      });
+      if (matchedOpt && typeof sel.select === "function") {
+        try { sel.select(strVal); } catch {}
+      } else if (matchedIdx >= 0 && typeof sel.selectIndex === "function") {
+        try { sel.selectIndex(matchedIdx); } catch {}
+      }
+      sel.value = strVal;
+      if (matchedIdx >= 0 && typeof sel.selectedIndex === "number" && sel.selectedIndex !== matchedIdx) {
+        try { sel.selectedIndex = matchedIdx; } catch {}
+      }
+      if (matchedOpt && "displayText" in sel) {
+        const labelText = (matchedOpt.querySelector?.('[slot="headline"]')?.textContent || matchedOpt.textContent || "").trim();
+        if (labelText && sel.displayText !== labelText) {
+          try { sel.displayText = labelText; } catch {}
+        }
+      }
+      if (typeof sel.requestUpdate === "function") {
+        try { sel.requestUpdate(); } catch {}
+      }
+    };
+    applySelection();
+    if (sel.updateComplete && typeof sel.updateComplete.then === "function") {
+      sel.updateComplete.then(() => {
+        if (sel.dataset && String(sel.dataset.syncTarget ?? strVal) !== strVal) return;
+        applySelection();
+      }).catch(() => {});
     }
-    sel.value = strVal;
+  }
+
+  function ensureDockSelectionSynced() {
+    const seatSel = $("dock-seat");
+    const hasSeatOptions = Boolean(
+      seatSel && typeof seatSel.querySelectorAll === "function" && seatSel.querySelectorAll("md-select-option").length > 0
+    );
+    if (!dockSeats.length) return;
+    if (!dockSeatId || !dockSeats.some(s => s.seat_id === dockSeatId)) {
+      dockSeatId = dockSeats[0]?.seat_id || "";
+    }
+    if (seatSel && dockSeatId) {
+      if (!hasSeatOptions && typeof seatSel.append === "function") {
+        for (const s of dockSeats) {
+          const displayName = s.display_name || s.name || "";
+          const label = displayName && displayName !== s.seat_id ? `${displayName} (${s.seat_id})` : s.seat_id;
+          seatSel.append(makeDockMdSelectOption(s.seat_id, label, s.seat_id === dockSeatId));
+        }
+      }
+      syncDockMdSelectValue(seatSel, dockSeatId);
+    }
+    if (typeof syncDockDestination === "function") {
+      syncDockDestination();
+    }
   }
 
   function applyDockSeatsRefreshResult(data, err, incremental, current) {
@@ -10998,14 +11066,6 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       let seatsChanged = nextSeats.length !== dockSeats.length ||
         nextSeats.some((s, i) => s.seat_id !== dockSeats[i]?.seat_id);
       dockSeats = nextSeats;
-      if (sel && (!incremental || seatsChanged)) {
-        sel.replaceChildren();
-        for (const s of dockSeats) {
-          const displayName = s.display_name || s.name || "";
-          const label = displayName && displayName !== s.seat_id ? `${displayName} (${s.seat_id})` : s.seat_id;
-          sel.append(makeDockMdSelectOption(s.seat_id, label, s.seat_id === dockSeatId));
-        }
-      }
       let autoOpenDock = false;
       if (pendingDockSeatTarget && dockSeats.some(s => s.seat_id === pendingDockSeatTarget)) {
         if (dockSeatId !== pendingDockSeatTarget) {
@@ -11019,6 +11079,17 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         resetDockDestination();
         if ($("dock-input")) $("dock-input").value = "";
         dockSeatId = dockSeats[0]?.seat_id || "";
+      }
+      const hasRenderedOptions = Boolean(
+        sel && typeof sel.querySelectorAll === "function" && sel.querySelectorAll("md-select-option").length > 0
+      );
+      if (sel && (!incremental || seatsChanged || !hasRenderedOptions)) {
+        sel.replaceChildren();
+        for (const s of dockSeats) {
+          const displayName = s.display_name || s.name || "";
+          const label = displayName && displayName !== s.seat_id ? `${displayName} (${s.seat_id})` : s.seat_id;
+          sel.append(makeDockMdSelectOption(s.seat_id, label, s.seat_id === dockSeatId));
+        }
       }
       if (dockSeatId && sel) syncDockMdSelectValue(sel, dockSeatId);
       const prefSessions = data?.preferred_sessions && typeof data.preferred_sessions === "object"
@@ -15390,7 +15461,13 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     }
     syncDockPositionClasses();
 
-    if (toggle) toggle.onclick = () => setDockDrawerOpen(!dockOpen);
+    if (toggle) toggle.onclick = () => {
+      const opening = !dockOpen;
+      if (opening && !dockSeats.length && zone && (canOperate || manager)) {
+        refreshDockSeats();
+      }
+      setDockDrawerOpen(opening);
+    };
     if (collapse) collapse.onclick = () => setDockDrawerOpen(false);
     if (clearBtn) clearBtn.onclick = () => {
       if (dockSeatId) {
