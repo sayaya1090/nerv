@@ -26,9 +26,28 @@ type workspaceRequestContext struct {
 	pattern   string
 }
 
-func (wc workspaceRequestContext) canOperate() bool { return wc.current.Role != "viewer" }
-func (wc workspaceRequestContext) isAdmin() bool    { return wc.current.Role == "admin" }
-func (wc workspaceRequestContext) isSecure() bool   { return wc.zone == zone.Secure }
+func (wc workspaceRequestContext) role() WorkspaceRole { return WorkspaceRole(wc.current.Role) }
+func (wc workspaceRequestContext) canOperate() bool    { return wc.role().Allows(WorkspaceRoleOperator) }
+func (wc workspaceRequestContext) isAdmin() bool       { return wc.role().Allows(WorkspaceRoleAdmin) }
+func (wc workspaceRequestContext) isSecure() bool      { return wc.zone == zone.Secure }
+
+// enforceWorkspaceRoutePolicy centrally enforces declarative RouteSpec.MinWorkspaceRole
+// and RouteSpec.EffectiveWorkspaceZoneScope before any workspace handler executes.
+func (s *Server) enforceWorkspaceRoutePolicy(w http.ResponseWriter, wc workspaceRequestContext, spec RouteSpec) bool {
+	if !wc.role().Allows(spec.MinWorkspaceRole) {
+		if spec.Path == "/api/releases/{releaseID}/rollback" {
+			writeJSONError(w, 403, "workspace administrator required to roll back")
+			return false
+		}
+		writeJSONError(w, 403, "action unavailable for this workspace role")
+		return false
+	}
+	if spec.WorkspaceScope != WorkspaceScopeCaseMutation && spec.EffectiveWorkspaceZoneScope() == ZoneScopeSecureOnly && !wc.isSecure() {
+		writeJSONError(w, 403, "action unavailable for this workspace role")
+		return false
+	}
+	return true
+}
 
 func (s *Server) resolveWorkspaceRequest(w http.ResponseWriter, r *http.Request) (workspaceRequestContext, bool) {
 	session := requestSession(r)
@@ -135,57 +154,51 @@ func (s *Server) canViewWorkspaceDecisionCard(r *http.Request, wc workspaceReque
 	return c, true, nil
 }
 
-// serveWorkspaceMuxDelegation forwards workspace-scoped routes that reuse node mux handlers
-// after verifying workspace role, zone, and resource ownership.
-func (s *Server) serveWorkspaceMuxDelegation(w http.ResponseWriter, r *http.Request, wc workspaceRequestContext) bool {
-	if wc.canOperate() && isWorkspaceCaseMutationPattern(wc.pattern) {
-		r.Header.Set("X-Nerv-Workspace", wc.current.ID)
-		s.mux.ServeHTTP(w, r)
-		return true
-	}
-	if wc.canOperate() && wc.isSecure() && (wc.pattern == "POST /api/releases" ||
-		wc.pattern == "POST /api/seats/{seatID}/ask" ||
-		wc.pattern == "POST /api/seats/{seatID}/cancel" ||
-		wc.pattern == "POST /api/decisions/ask") {
-		r.Header.Set("X-Nerv-Workspace", wc.current.ID)
-		if wc.pattern == "POST /api/seats/{seatID}/ask" {
-			r = r.WithContext(app.WithMCPCallerScope(r.Context(), app.MCPCallerScope{
-				WorkspaceID: wc.current.ID,
-				Role:        wc.current.Role,
-			}))
-		}
-		s.mux.ServeHTTP(w, r)
-		return true
-	}
+func (s *Server) wsMuxDelegate(w http.ResponseWriter, r *http.Request, wc workspaceRequestContext) {
 	r.Header.Set("X-Nerv-Workspace", wc.current.ID)
-	if wc.isAdmin() && wc.isSecure() && (wc.pattern == "POST /api/decisions/evidence" || wc.pattern == "POST /api/decisions/resolve") {
+	s.mux.ServeHTTP(w, r)
+}
+
+func (s *Server) wsSeatAskDelegate(w http.ResponseWriter, r *http.Request, wc workspaceRequestContext) {
+	r.Header.Set("X-Nerv-Workspace", wc.current.ID)
+	r = r.WithContext(app.WithMCPCallerScope(r.Context(), app.MCPCallerScope{
+		WorkspaceID: wc.current.ID,
+		Role:        wc.current.Role,
+	}))
+	s.mux.ServeHTTP(w, r)
+}
+
+func (s *Server) wsReleaseAttachmentDelegate(w http.ResponseWriter, r *http.Request, wc workspaceRequestContext) {
+	r.Header.Set("X-Nerv-Workspace", wc.current.ID)
+	segment, _, _ := strings.Cut(strings.TrimPrefix(r.URL.EscapedPath(), "/api/releases/"), "/")
+	id, err := url.PathUnescape(segment)
+	if err != nil {
+		writeJSONError(w, 404, "release unavailable")
+		return
+	}
+	rels, err := s.svc.ListReleases(r.Context(), wc.zone)
+	if err != nil {
+		writeJSONError(w, 500, "cannot read workspace releases")
+		return
+	}
+	if rel, ok := rels[id]; !ok || rel.WorkspaceID != wc.current.ID || (wc.zone != zone.Secure && rel.Zone != zone.Open) {
+		writeJSONError(w, 404, "attachment not found")
+		return
+	}
+	s.mux.ServeHTTP(w, r)
+}
+
+// serveWorkspaceMuxDelegation forwards WorkspaceScopeCaseMutation and
+// WorkspaceScopeReleaseMutation routes to node mux handlers after
+// enforceWorkspaceRoutePolicy has verified role and zone preconditions.
+func (s *Server) serveWorkspaceMuxDelegation(w http.ResponseWriter, r *http.Request, wc workspaceRequestContext, spec RouteSpec) bool {
+	switch spec.WorkspaceScope {
+	case WorkspaceScopeCaseMutation:
+		r.Header.Set("X-Nerv-Workspace", wc.current.ID)
 		s.mux.ServeHTTP(w, r)
 		return true
-	}
-	if wc.pattern == "GET /api/releases/{releaseID}/milestones/{milestoneID}/attachments/{fileID}" {
-		segment, _, _ := strings.Cut(strings.TrimPrefix(r.URL.EscapedPath(), "/api/releases/"), "/")
-		id, err := url.PathUnescape(segment)
-		if err != nil {
-			writeJSONError(w, 404, "release unavailable")
-			return true
-		}
-		rels, err := s.svc.ListReleases(r.Context(), wc.zone)
-		if err != nil {
-			writeJSONError(w, 500, "cannot read workspace releases")
-			return true
-		}
-		if rel, ok := rels[id]; !ok || rel.WorkspaceID != wc.current.ID || (wc.zone != zone.Secure && rel.Zone != zone.Open) {
-			writeJSONError(w, 404, "attachment not found")
-			return true
-		}
-		s.mux.ServeHTTP(w, r)
-		return true
-	}
-	if wc.canOperate() && (wc.isSecure() || wc.pattern == "POST /api/releases/{releaseID}/tests") && isWorkspaceReleaseMutationPattern(wc.pattern) {
-		if wc.pattern == "POST /api/releases/{releaseID}/rollback" && !wc.isAdmin() {
-			writeJSONError(w, 403, "workspace administrator required to roll back")
-			return true
-		}
+	case WorkspaceScopeReleaseMutation:
+		r.Header.Set("X-Nerv-Workspace", wc.current.ID)
 		segment, _, _ := strings.Cut(strings.TrimPrefix(r.URL.EscapedPath(), "/api/releases/"), "/")
 		id, err := url.PathUnescape(segment)
 		if err != nil {
@@ -199,8 +212,9 @@ func (s *Server) serveWorkspaceMuxDelegation(w http.ResponseWriter, r *http.Requ
 		}
 		s.mux.ServeHTTP(w, r)
 		return true
+	default:
+		return false
 	}
-	return false
 }
 
 func isWorkspaceCaseMutationPattern(pattern string) bool {
