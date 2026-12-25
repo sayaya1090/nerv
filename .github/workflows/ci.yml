@@ -1,8 +1,14 @@
-# 스테이징 검증 워크플로: Go 백엔드 테스트 + GWT 콘솔 빌드 + 정적 데모 스모크를 실행합니다.
+# 스테이징 검증 및 PR 단위 경량 사전 검증 워크플로:
+# - pull_request (main, release/**): 변경 경로(path filter)를 감지해 Go 변경 패키지 테스트 또는 UI 테스트+GWT 빌드+데모 스모크만 실행하고, 문서 전용 PR은 무거운 빌드를 스킵합니다.
+# - workflow_dispatch: Go 전체 테스트 + GWT 콘솔 빌드 + 정적 데모 스모크를 실행합니다.
 # (gh-pages 실제 배포는 nerv-prod 스테이지의 console-demo-pages.yml에서 수행합니다.)
 name: ci
 
 on:
+  pull_request:
+    branches:
+      - main
+      - 'release/**'
   workflow_dispatch:
     inputs:
       stage:
@@ -18,11 +24,175 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}-${{ inputs.stage || 'default' }}
+  group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('{0}-{1}', github.ref, inputs.stage || 'default') }}
   cancel-in-progress: true
 
 jobs:
+  changes:
+    if: github.event_name == 'pull_request'
+    runs-on: [self-hosted, nerv-local]
+    outputs:
+      go: ${{ steps.filter.outputs.go }}
+      go_packages: ${{ steps.filter.outputs.go_packages }}
+      ui: ${{ steps.filter.outputs.ui }}
+      docs_only: ${{ steps.filter.outputs.docs_only }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Detect changed paths for PR verification
+        id: filter
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          CHANGED="$(git diff --name-only "${BASE_SHA}...HEAD" || true)"
+          echo "Changed files:"
+          printf '%s\n' "$CHANGED"
+
+          GO_CHANGED="false"
+          GO_MOD_CHANGED="false"
+          UI_CHANGED="false"
+          GO_DIRS=""
+
+          while IFS= read -r f; do
+            [ -z "$f" ] && continue
+            case "$f" in
+              go.mod|go.sum)
+                GO_CHANGED="true"
+                GO_MOD_CHANGED="true"
+                ;;
+              internal/*|cmd/*|*.go)
+                GO_CHANGED="true"
+                dir="$(dirname "$f")"
+                if [ -d "$dir" ] && ls "$dir"/*.go >/dev/null 2>&1; then
+                  GO_DIRS="${GO_DIRS} ./${dir}"
+                fi
+                ;;
+            esac
+            case "$f" in
+              clients/web/ui/*)
+                UI_CHANGED="true"
+                ;;
+            esac
+          done <<< "$CHANGED"
+
+          GO_PKGS=""
+          if [ "$GO_CHANGED" = "true" ]; then
+            if [ "$GO_MOD_CHANGED" = "true" ]; then
+              GO_PKGS="./..."
+            else
+              GO_PKGS="$(printf '%s\n' $GO_DIRS | sort -u | tr '\n' ' ' | xargs)"
+              if [ -z "$GO_PKGS" ]; then
+                GO_PKGS="./cmd/... ./internal/..."
+              fi
+            fi
+          fi
+
+          DOCS_ONLY="false"
+          if [ "$GO_CHANGED" = "false" ] && [ "$UI_CHANGED" = "false" ]; then
+            DOCS_ONLY="true"
+          fi
+
+          {
+            echo "go=${GO_CHANGED}"
+            echo "go_packages=${GO_PKGS}"
+            echo "ui=${UI_CHANGED}"
+            echo "docs_only=${DOCS_ONLY}"
+          } >> "$GITHUB_OUTPUT"
+
+  pr-go-test:
+    if: github.event_name == 'pull_request' && needs.changes.outputs.go == 'true'
+    needs: [changes]
+    runs-on: [self-hosted, nerv-local]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run changed Go package tests
+        env:
+          GO_PACKAGES: ${{ needs.changes.outputs.go_packages }}
+        run: |
+          go version
+          echo "Testing changed Go packages: ${GO_PACKAGES}"
+          go test -race -p 1 -parallel 1 -timeout 20m ${GO_PACKAGES}
+
+  pr-ui-test:
+    if: github.event_name == 'pull_request' && needs.changes.outputs.ui == 'true'
+    needs: [changes]
+    runs-on: [self-hosted, nerv-local]
+    defaults:
+      run:
+        working-directory: clients/web/ui
+    env:
+      DEMO_BASE: /nerv-demo
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run UI unit and static regression tests
+        run: node --test test/*.test.*
+
+      - name: Build console (GWT)
+        run: |
+          java -version
+          ./gradlew assembleConsole --no-daemon --build-cache --console=plain
+
+      - name: Build static demo
+        run: node demo/build-demo.mjs build/console build/demo "$DEMO_BASE"
+
+      - name: Smoke test demo in Chromium
+        run: |
+          (
+            cd test
+            LOCK_SHA="$(shasum -a 256 package-lock.json 2>/dev/null | awk '{print $1}' || sha256sum package-lock.json | awk '{print $1}')"
+            if [ ! -d node_modules ] || [ "$(cat node_modules/.nerv-lock.sha256 2>/dev/null || true)" != "$LOCK_SHA" ]; then
+              npm ci --no-audit --no-fund --prefer-offline
+              printf '%s\n' "$LOCK_SHA" > node_modules/.nerv-lock.sha256
+            fi
+            if ! node -e "const fs=require('fs'),{chromium}=require('playwright'); process.exit(fs.existsSync(chromium.executablePath())?0:1)" 2>/dev/null; then
+              npx playwright install chromium
+            fi
+          )
+          site="$(mktemp -d)"
+          ln -s "$PWD/build/demo" "$site${DEMO_BASE}"
+          PORT="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')"
+          python3 -m http.server "$PORT" --bind 127.0.0.1 --directory "$site" &
+          SERVER_PID=$!
+          trap 'kill "$SERVER_PID" 2>/dev/null || true; rm -rf "$site"' EXIT
+          for i in $(seq 1 30); do curl -fs "http://127.0.0.1:${PORT}${DEMO_BASE}/" >/dev/null && break; sleep 1; done
+          node demo/demo-smoke.cjs "http://127.0.0.1:${PORT}${DEMO_BASE}/"
+
+  pr-gate:
+    if: github.event_name == 'pull_request' && always()
+    needs: [changes, pr-go-test, pr-ui-test]
+    runs-on: [self-hosted, nerv-local]
+    steps:
+      - name: Verify PR verification gate
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          GO_RESULT: ${{ needs.pr-go-test.result }}
+          UI_RESULT: ${{ needs.pr-ui-test.result }}
+          DOCS_ONLY: ${{ needs.changes.outputs.docs_only }}
+        run: |
+          echo "changes=${CHANGES_RESULT} pr-go-test=${GO_RESULT} pr-ui-test=${UI_RESULT} docs_only=${DOCS_ONLY}"
+          if [ "$CHANGES_RESULT" != "success" ]; then
+            echo "::error::PR path-filter job failed (${CHANGES_RESULT})"
+            exit 1
+          fi
+          case "$GO_RESULT" in
+            success|skipped) ;;
+            *)
+              echo "::error::pr-go-test did not pass (${GO_RESULT})"
+              exit 1
+              ;;
+          esac
+          case "$UI_RESULT" in
+            success|skipped) ;;
+            *)
+              echo "::error::pr-ui-test did not pass (${UI_RESULT})"
+              exit 1
+              ;;
+          esac
+
   go-test-core:
+    if: github.event_name != 'pull_request'
     runs-on: [self-hosted, nerv-local]
     steps:
       - uses: actions/checkout@v4
@@ -32,6 +202,7 @@ jobs:
           go test -race -p 1 -parallel 1 -timeout 20m ./cmd/... ./internal/core/... ./internal/port/... ./internal/arch/... ./internal/adapter/...
 
   go-test-app:
+    if: github.event_name != 'pull_request'
     runs-on: [self-hosted, nerv-local]
     steps:
       - uses: actions/checkout@v4
@@ -41,6 +212,7 @@ jobs:
           go test -race -p 1 -parallel 1 -timeout 30m ./internal/app/...
 
   go-test:
+    if: github.event_name != 'pull_request'
     runs-on: [self-hosted, nerv-local]
     needs: [go-test-core, go-test-app]
     steps:
@@ -48,6 +220,7 @@ jobs:
         run: echo "go-test-core and go-test-app passed"
 
   console-smoke:
+    if: github.event_name != 'pull_request'
     runs-on: [self-hosted, nerv-local]
     defaults:
       run:
