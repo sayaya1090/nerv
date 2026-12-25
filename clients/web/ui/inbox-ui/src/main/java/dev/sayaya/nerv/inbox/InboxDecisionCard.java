@@ -59,6 +59,12 @@ final class InboxDecisionCard {
     }
 
     void renderDecision(JSONObject payload, JSONObject row, String id, String caseId, String cardKey) {
+        renderDecision(payload, row, id, caseId, cardKey, InboxSurface.PAGE, root());
+    }
+
+    void renderDecision(JSONObject payload, JSONObject row, String id, String caseId, String cardKey, InboxSurface surface, HTMLElement mountParent) {
+        InboxSurface effSurface = surface == null ? InboxSurface.PAGE : surface;
+        HTMLElement effParent = mountParent == null ? root() : mountParent;
         JSONObject inquiriesMap = obj(payload, "inquiries");
         JSONObject assigneesMap = obj(payload, "assignees");
         JSONObject caseLinksMap = obj(payload, "case_links");
@@ -80,9 +86,9 @@ final class InboxDecisionCard {
         String headerCode = !caseId.isEmpty()
                 ? (caseId + " / " + id)
                 : (!refId.isEmpty() ? (refId + " / " + id) : id);
-        HTMLElement c = card(headerCode, cardTitle, decisionKindLabel(kind));
+        HTMLElement c = cardIn(effParent, headerCode, cardTitle, decisionKindLabel(kind), "");
         c.setAttribute("data-decision-id", id);
-        c.className = "inbox-card";
+        c.className = effSurface.cardClassName();
         decorateCardBadge(c, decisionKindIcon(kind));
         if (!caseGoal.isEmpty() && !decisionHeadline.isEmpty() && !caseGoal.equals(decisionHeadline)) {
             HTMLElement subH = add(c, "div", "");

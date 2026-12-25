@@ -920,11 +920,17 @@
   "shell.railGroup.workflow": "Workflow",
   "shell.railGroup.organization": "Team & Activity",
   "shell.railGroup.scope": "Scope & Infra",
+  "shell.bgOps.toggle": "View running operations",
+  "shell.bgOps.count": "{count} running",
+  "shell.bgOps.title": "Running Operations",
+  "shell.bgOps.empty": "No running operations.",
+  "shell.bgOps.openTarget": "Open",
   "shell.inboxDrawer.toggle": "Open global approval queue",
   "shell.inboxDrawer.short": "Approvals",
   "shell.inboxDrawer.title": "Global Approval Queue",
   "shell.inboxDrawer.openFull": "Full Batch Triage (/inbox)",
   "shell.inboxDrawer.close": "Close approval queue",
   "shell.inboxDrawer.empty": "No pending approvals right now.",
+  "shell.inboxDrawer.loading": "Loading approval queue…",
   "shell.inboxDrawer.openInInbox": "Detail / Batch"
 }

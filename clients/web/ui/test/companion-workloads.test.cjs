@@ -67,7 +67,10 @@ test('CASE-NERV-558 / CASE-NERV-581: Agents.java renders companion x status swim
 
   const demoSmoke = fs.readFileSync(path.join(uiRoot, 'demo/demo-smoke.cjs'), 'utf8');
   assert.match(demoSmoke, /#companion-workloads-panel table\.workload-matrix-table/, 'demo-smoke.cjs must explicitly assert companion workloads swimlane matrix on /agents');
-  assert.match(demoSmoke, /\.squad-matrix:not\(#companion-workloads-panel\) table\.matrix-table/, 'demo-smoke.cjs must disambiguate SquadMatrix from #companion-workloads-panel on /agents');
+  assert.match(demoSmoke, /\.squad-matrix:not\(#companion-workloads-panel\)'\)\.count\(\),\s*0/, 'demo-smoke.cjs must assert redundant SquadMatrix is omitted on /agents');
+  assert.doesNotMatch(agentsJava, /SquadMatrix\.render\(/, 'Agents.java must not render redundant SquadMatrix alongside #companion-workloads-panel');
+  const casesJava = fs.readFileSync(path.join(uiRoot, 'cases-ui/src/main/java/dev/sayaya/nerv/cases/Cases.java'), 'utf8');
+  assert.match(casesJava, /SquadMatrix\.render\(/, 'Cases.java must keep SquadMatrix on /cases');
 });
 
 test('CASE-NERV-558: SquadMatrix.java surfaces active/running autonomous routine badges linked to /agents', () => {

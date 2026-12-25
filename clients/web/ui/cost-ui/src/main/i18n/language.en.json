@@ -34,6 +34,7 @@
   "cost.caseCount": "{0} cases",
   "cost.orgImpactTitle": "Before/after agent org change cost efficiency",
   "cost.orgImpactOpenSeats": "View full evaluation in Companions",
+  "cost.orgImpactRefresh": "Re-evaluate",
   "cost.orgImpactCostPerCase": "Cost per completed case (before → after)",
   "cost.orgImpactTokensPerCase": "Tokens per completed case (before → after)",
   "cost.orgImpactSamples": "Comparable samples (before / after)",

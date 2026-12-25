@@ -1038,6 +1038,12 @@
         }
         $("nerv-view").dataset.screen = menu.id;
         drawSnapshot(draw, source, detail, update && opts.livePulse);
+        syncInlineBackgroundOps();
+        if (menu.id === "inbox") {
+          const pendingCount = Array.isArray(body?.items) ? body.items.filter(it => it && !it.resolved).length : 0;
+          patchInboxState({payloadText: source, pendingCount, loading: false, error: ""});
+          if (inboxDrawerOpen) mountInboxDrawerSurface(source, body);
+        }
         if (!update) applyStaggerEnter($("nerv-view"));
         mountedRoute = routeKey;
         mountedWorkspace = workspaceID;

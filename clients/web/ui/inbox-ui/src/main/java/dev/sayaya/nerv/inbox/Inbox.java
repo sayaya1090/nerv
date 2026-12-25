@@ -71,6 +71,7 @@ public class Inbox implements EntryPoint {
             Host.onEvidenceInvalidated(this::clearToken);
         }
         Host.register("inbox", this::render);
+        Host.register("inbox_drawer", this::renderDrawer);
     }
 
     boolean hasFreshToken(String cardKey) {
@@ -96,29 +97,58 @@ public class Inbox implements EntryPoint {
     }
 
     private void render(String source, String detail) {
-        SubscriptionBag pageBag = SubscriptionBag.forCurrentPage();
-        Observable<JsPropertyMap<Object>> inboxSlice$ = Live.inboxSlice();
-        if (inboxSlice$ != null) {
-            pageBag.add(inboxSlice$.skip(1).subscribe(slice -> {
-                String key = Live.text(slice, "key");
-                if (!key.isEmpty()) Live.mark("data-decision-id", key, "updated");
-            }));
+        renderSurface(root(), InboxSurface.PAGE, source, detail);
+    }
+
+    private void renderDrawer(String source, String detail) {
+        Element el = DomGlobal.document.getElementById("inbox-drawer-body");
+        if (!(el instanceof HTMLElement)) return;
+        renderSurface((HTMLElement) el, InboxSurface.DRAWER, source, detail);
+    }
+
+    private void renderSurface(HTMLElement container, InboxSurface surface, String source, String detail) {
+        if (!surface.isDrawer()) {
+            SubscriptionBag pageBag = SubscriptionBag.forCurrentPage();
+            Observable<JsPropertyMap<Object>> inboxSlice$ = Live.inboxSlice();
+            if (inboxSlice$ != null) {
+                pageBag.add(inboxSlice$.skip(1).subscribe(slice -> {
+                    String key = Live.text(slice, "key");
+                    if (!key.isEmpty()) Live.mark("data-decision-id", key, "updated");
+                }));
+            }
         }
         JSONObject payload = parse(source);
         Set<String> activeKeys = new HashSet<>();
 
+        if (surface.isDrawer()) {
+            container.innerHTML = "";
+        }
+
         for (JSONValue value : values(payload, "items")) {
             JSONObject row = value.isObject();
+            if (row == null) continue;
+            if (surface.isDrawer() && bool(row, "resolved")) continue;
             String id = str(row, "decision_id"), caseId = str(row, "case_id");
             String cardKey = caseId + "/" + id;
             activeKeys.add(cardKey);
+            if (surface.isDrawer()) {
+                decisionCard.renderDecision(payload, row, id, caseId, cardKey, surface, container);
+                continue;
+            }
             JSONObject inputs = fields(payload, "seat_sessions", "seat_session_meta", "preferred_sessions", "seat_runtime_states", "snapshot_token", "available_seats");
             for (String name : new String[]{"inquiries", "assignees", "seat_dossiers", "ci_reports", "gitops_reports", "canary_reports", "doc_refs", "decision_contexts", "proposal_drafts", "case_links", "case_sessions","case_seats"}) {
                 JSONObject map = obj(payload, name);
                 String key = name.equals("case_links") || name.equals("case_sessions") || name.equals("case_seats") ? caseId : id;
                 if (map != null && map.get(key) != null) inputs.put(name, map.get(key));
             }
-            panel("decision/" + cardKey, () -> decisionCard.renderDecision(payload, row, id, caseId, cardKey), row, inputs);
+            panel("decision/" + cardKey, () -> decisionCard.renderDecision(payload, row, id, caseId, cardKey, surface, root()), row, inputs);
+        }
+        if (surface.isDrawer()) {
+            if (activeKeys.isEmpty()) {
+                HTMLElement emptyEl = add(container, "p", Labels.t("inbox.s021", "대기 중인 결정이 없습니다."));
+                emptyEl.className = "inbox-drawer-empty";
+            }
+            return;
         }
         evidenceTokens.keySet().retainAll(activeKeys);
         evidenceTokenMintedAtMs.keySet().retainAll(activeKeys);
