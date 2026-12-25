@@ -146,6 +146,7 @@ async function testInboxDrawerAndBatchResolve(browser) {
         json: {
           zone: 'secure',
           can_manage: true,
+          manager: true,
           can_operate: true,
           can_switch_zone: true,
           node_admin: true,
@@ -243,7 +244,7 @@ async function testInboxDrawerAndBatchResolve(browser) {
     if (await applyConfirm.isVisible({timeout: 2000}).catch(() => false)) {
       await applyConfirm.click();
     }
-    await page.waitForFunction(() => !document.body.textContent.includes('저위험 케이스 제안 2'), null, {timeout: 8000});
+    await page.waitForFunction(() => !(document.getElementById('nerv-view')?.textContent || '').includes('저위험 케이스 제안 2'), null, {timeout: 8000});
     assert.equal(conflictCount, 0, 'Batch resolve must not hit 409 Conflict on 2nd item');
     assert.equal(resolvedCalls.length, 2, 'Both low-risk items must be resolved (high-risk excluded)');
     assert.ok(resolvedCalls.every(c => c.decId.startsWith('dec-low-')), 'Only low-risk items should be batch-resolved');
@@ -338,6 +339,7 @@ async function testReleasesMultiActiveAndPlanForm(browser) {
         json: {
           zone: 'secure',
           can_manage: true,
+          manager: true,
           can_operate: true,
           can_switch_zone: true,
           node_admin: true,
@@ -391,8 +393,8 @@ async function testReleasesMultiActiveAndPlanForm(browser) {
   await assertNoHorizontalOverflow(page, 'Suite2 /releases desktop');
 
   // Visit /releases/new and check form & optional back-merge warning banner (#771)
-  await page.goto(origin + '/releases/new');
-  await page.locator('#new-rel-id').waitFor({state: 'visible'});
+  await loginTo(page, '/releases/new');
+  await page.locator('#submit-new-release').waitFor({state: 'visible'});
   const bmWarn = page.locator('#new-rel-backmerge-warning');
   if (await bmWarn.isVisible({timeout: 1500}).catch(() => false)) {
     await bmWarn.locator('button', {hasText: 'release/v0.10.89'}).first().click();
@@ -434,6 +436,7 @@ async function testMobileResponsiveAndSwimboard(browser) {
         json: {
           zone: currentZone,
           can_manage: true,
+          manager: true,
           can_operate: true,
           can_switch_zone: true,
           node_admin: true,
@@ -518,7 +521,7 @@ async function testMobileResponsiveAndSwimboard(browser) {
 
   // Check /inbox mobile 1-column stack and zero horizontal overflow
   await page.setViewportSize({width: 375, height: 812});
-  await page.goto(origin + '/inbox');
+  await loginTo(page, '/inbox');
   await page.locator('.inbox-option-row').first().waitFor({state: 'visible'});
   await assertNoHorizontalOverflow(page, 'Suite3 /inbox at 375px');
 
@@ -555,6 +558,7 @@ async function testDockStreamActivityReconnectAndShortcuts(browser) {
         json: {
           zone: 'secure',
           can_manage: true,
+          manager: true,
           can_operate: true,
           can_switch_zone: true,
           node_admin: true,
