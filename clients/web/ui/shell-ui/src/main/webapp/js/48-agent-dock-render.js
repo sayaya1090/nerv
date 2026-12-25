@@ -409,6 +409,13 @@
     const item = document.createElement("div");
     item.className = `dock-msg ${msg.role}${msg.pending ? " pending" : ""}${msg.error ? " error" : ""}${(msg.status === "cancelled" || msg.status === "interrupted") ? " cancelled" : ""}`;
     if (msg.role === "user") {
+      if (msg.isSteer || msg.steeringStatus) {
+        item.classList.add("is-steer");
+        const steerBadge = document.createElement("span");
+        steerBadge.className = "dock-steer-badge";
+        steerBadge.textContent = "STEER";
+        item.append(steerBadge);
+      }
       if (msg.contextLabel) {
         const ctx = document.createElement("span");
         ctx.className = "dock-msg-ctx";
@@ -473,7 +480,7 @@
         stopBtn.disabled = Boolean(msg._stopping);
         const stopLabel = msg._stopping ? t("dock.stopping", "중단 중…") : t("dock.stop", "중단");
         setDockIconBtn(stopBtn, msg._stopping ? "stopping" : "stop", stopLabel, stopLabel);
-        stopBtn.onclick = () => stopDockMessage(dockSeatId, msg);
+        stopBtn.onclick = () => confirmStopDockMessage(dockSeatId, msg);
         headActions.append(stopBtn);
         if (msg.compacting) {
           const compactBadge = document.createElement("span");

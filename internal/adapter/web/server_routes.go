@@ -134,7 +134,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			_, pattern := s.mux.Handler(r)
 			allowed := pattern == "POST /api/stream/ticket" || pattern == "POST /api/logout"
 			if session != nil && session.grant.Role == "operator" {
-				allowed = allowed || pattern == "POST /api/remote-handoffs" || pattern == "POST /api/cases/{caseID}/solve" || pattern == "POST /api/cases/{caseID}/steer"
+				allowed = allowed || pattern == "POST /api/remote-handoffs" || pattern == "POST /api/cases/{caseID}/solve" || pattern == "POST /api/cases/{caseID}/steer" || pattern == "POST /api/runs/{runID}/interrupt" || pattern == "POST /api/runs/{runID}/steer"
 			}
 			if priv != privSecureManager && !allowed {
 				writeJSONError(w, http.StatusForbidden, "mutation requires secure manager session token")
@@ -220,6 +220,8 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("DELETE /api/seats/{seatID}", s.handleDeleteSeat)
 	s.mux.HandleFunc("POST /api/seats/{seatID}/ask", s.handleAskSeat)
 	s.mux.HandleFunc("POST /api/seats/{seatID}/cancel", s.handleCancelSeatRun)
+	s.mux.HandleFunc("POST /api/runs/{runID}/interrupt", s.handleInterruptRun)
+	s.mux.HandleFunc("POST /api/runs/{runID}/steer", s.handleSteerRun)
 	s.mux.HandleFunc("POST /api/seats/{seatID}/switch", s.handleSwitchSeat)
 	s.mux.HandleFunc("POST /api/seats/{seatID}/dream", s.handleDreamSeat)
 	s.mux.HandleFunc("POST /api/seats/{seatID}/restart", s.handleRestartSeat)

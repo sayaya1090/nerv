@@ -988,6 +988,75 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
   font-weight: 600;
   cursor: pointer;
 }
+/* CASE-NERV-739: StopDialog, STEER badge, and /cases/{id} live Stop button */
+.dock-steer-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  margin-right: 6px;
+  border-radius: var(--md-sys-shape-corner-small, 4px);
+  font-family: var(--nerv-font-mono);
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  background: var(--md-sys-color-tertiary-container);
+  color: var(--md-sys-color-on-tertiary-container);
+}
+.dock-msg.user.is-steer {
+  border-left: 3px solid var(--md-sys-color-tertiary);
+}
+.stop-turn-content {
+  min-width: min(360px, 80vw);
+}
+.stop-turn-desc {
+  margin: 0 0 12px 0;
+  font-size: 0.88rem;
+  color: var(--md-sys-color-on-surface-variant);
+}
+.stop-turn-meta {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--md-sys-shape-corner-small, 4px);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface-container-low);
+  font-size: 0.82rem;
+}
+.stop-turn-meta > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+.stop-turn-meta dt {
+  color: var(--md-sys-color-on-surface-variant);
+}
+.stop-turn-meta dd {
+  margin: 0;
+  font-family: var(--nerv-font-mono);
+  font-weight: 600;
+  color: var(--md-sys-color-on-surface);
+  text-align: right;
+}
+.stop-turn-dialog .danger-btn {
+  --md-filled-button-container-color: var(--md-sys-color-error);
+  --md-filled-button-label-text-color: var(--md-sys-color-on-error);
+}
+.case-live-stop-btn {
+  margin-left: auto;
+  padding: 2px 9px;
+  border-radius: var(--md-sys-shape-corner-small, 4px);
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-error) 55%, var(--md-sys-color-outline-variant));
+  background: color-mix(in srgb, var(--md-sys-color-error) 12%, transparent);
+  color: var(--md-sys-color-error);
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.case-live-stop-btn:hover {
+  background: var(--md-sys-color-error);
+  color: var(--md-sys-color-on-error);
+}
 @media (prefers-reduced-motion: reduce) {
   .dock-mk.running,
   .nerv-turnbar-spinner,

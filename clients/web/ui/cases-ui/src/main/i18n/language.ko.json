@@ -380,5 +380,6 @@
   "cases.lineageIssue": "이슈",
   "cases.lineagePr": "PR",
   "cases.vs.barAria": "활성 릴리즈 딜리버리 워크벤치",
-  "cases.vs.barLabel": "릴리즈 워크벤치"
+  "cases.vs.barLabel": "릴리즈 워크벤치",
+  "cases.stopRun": "중단"
 }

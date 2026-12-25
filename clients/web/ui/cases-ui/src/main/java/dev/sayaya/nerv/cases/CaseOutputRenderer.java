@@ -209,6 +209,20 @@ final class CaseOutputRenderer {
         } else {
             add(meta, "small", bool(ar, "waiting_for_peers") ? Labels.t("cases.peerWait", "동료 응답 대기") : Labels.t("cases.s159", "실시간 출력 중")).setAttribute("data-tone", "active");
         }
+        if (Host.canOperate() || Host.canManage()) {
+            String runId = str(ar, "run_id");
+            String caseId = str(ar, "case_id");
+            String seatId = str(ar, "seat_id");
+            String startedAt = str(ar, "started_at");
+            String phaseText = bool(ar, "compacting")
+                    ? Labels.t("cases.compacting", "컨텍스트 압축 중")
+                    : (str(ar, "task_id").isEmpty() ? Labels.t("cases.s159", "실시간 출력 중") : str(ar, "task_id"));
+            HTMLElement stopBtn = add(meta, "button", Labels.t("cases.stopRun", "중단"));
+            stopBtn.setAttribute("type", "button");
+            stopBtn.className = "case-live-stop-btn";
+            final String actorLabel = who;
+            stopBtn.addEventListener("click", evt -> Host.requestStopRun(runId, caseId, seatId, actorLabel, phaseText, startedAt));
+        }
 
         renderRequestBlock(item, reqSum, reqFull);
         renderCurrentTaskBlock(item, str(ar, "task_id"), str(ar, "mode"));
