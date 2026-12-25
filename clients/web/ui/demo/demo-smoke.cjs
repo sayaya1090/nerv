@@ -402,10 +402,6 @@ async function run() {
       await rel20Pill.first().click();
     }
     const newRelCard = manager.locator('#nerv-view md-outlined-card', {hasText: 'REL-2026.12.20'});
-    const deployReqBox = newRelCard.locator('details.deploy-request-box');
-    if (!(await deployReqBox.evaluate(el => el.open))) {
-      await deployReqBox.locator('summary').click();
-    }
     await newRelCard.locator('.request-deploy-btn').click();
     await manager.getByText('배포 승인을 요청했습니다', {exact: false}).first().waitFor();
     assert.equal(await manager.locator('.milestone-board .lane').count(), 4);
