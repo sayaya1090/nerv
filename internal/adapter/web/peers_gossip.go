@@ -20,11 +20,6 @@ import (
 	"github.com/sayaya1090/nerv/internal/core/zone"
 )
 
-func (s *Server) registerPeerWorkspaceMetaRoutes() {
-	s.mux.HandleFunc("POST /api/peers/workspace-meta/gossip", s.handleWorkspaceMetaGossip)
-	s.mux.HandleFunc("GET /api/peers/workspace-meta/digest", s.handleWorkspaceMetaDigest)
-}
-
 func readSanitizedGitRemote(repoPath string) string {
 	cleanPath := strings.TrimSpace(repoPath)
 	if cleanPath == "" {

@@ -147,162 +147,59 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) registerRoutes() {
-	s.mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
-		writeNoStoreJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	for _, spec := range s.RouteSpecs() {
+		s.mux.HandleFunc(spec.Pattern(), spec.Handler)
+	}
+}
+
+func (s *Server) handleHealthz(w http.ResponseWriter, _ *http.Request) {
+	writeNoStoreJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (s *Server) handleAuthOptions(w http.ResponseWriter, _ *http.Request) {
+	writeNoStoreJSON(w, http.StatusOK, map[string]bool{
+		"oidc":           s.users.externalIssuer() != "",
+		"local":          s.users != nil,
+		"setup_required": s.IsSetupRequired(),
 	})
-	s.mux.HandleFunc("GET /auth/options", func(w http.ResponseWriter, r *http.Request) {
-		writeNoStoreJSON(w, 200, map[string]bool{
-			"oidc":           s.users.externalIssuer() != "",
-			"local":          s.users != nil,
-			"setup_required": s.IsSetupRequired(),
-		})
-	})
-	s.registerSetupRoutes()
-	s.mux.HandleFunc("POST /auth/password", s.localPassword)
-	s.mux.HandleFunc("POST /auth/recover", s.localPassword)
-	s.mux.HandleFunc("POST /api/users/recovery", s.manageUsers)
-	s.mux.HandleFunc("GET /auth/login", s.login)
-	s.mux.HandleFunc("GET /auth/callback", s.callback)
-	s.mux.HandleFunc("POST /api/logout", s.logout)
-	s.mux.HandleFunc("POST /api/users/end-sessions", s.manageUsers)
-	s.mux.HandleFunc("PUT /api/workspaces", s.saveWorkspace)
-	s.mux.HandleFunc("PUT /api/workspace/membership", s.serveWorkspace)
-	s.mux.HandleFunc("GET /api/users", s.manageUsers)
-	s.mux.HandleFunc("PUT /api/users", s.manageUsers)
-	s.mux.HandleFunc("DELETE /api/users", s.manageUsers)
-	s.mux.HandleFunc("GET /api/cluster", s.cluster)
-	s.mux.HandleFunc("GET /api/remote-handoffs", s.remoteInbox)
-	s.mux.HandleFunc("POST /api/remote-handoffs", s.remoteInbox)
-	s.registerPeerRoutes()
-	s.mux.HandleFunc("GET /api/menus", s.handleMenus)
-	s.mux.HandleFunc("GET /api/inbox", s.handleInbox)
-	s.mux.HandleFunc("POST /api/decisions/ask", s.handleAskDecision)
-	s.mux.HandleFunc("POST /api/decisions/evidence", s.handleInspectDecisionEvidence)
-	s.mux.HandleFunc("POST /api/decisions/resolve", s.handleResolveDecision)
-	s.mux.HandleFunc("GET /api/cases", s.handleCases)
-	s.mux.HandleFunc("POST /api/cases", s.handleCreateCase)
-	s.mux.HandleFunc("POST /api/cases/archive-completed", s.handleArchiveCompletedCases)
-	s.mux.HandleFunc("POST /api/cases/{caseID}/archive", s.handleArchiveCase)
-	s.mux.HandleFunc("POST /api/cases/{caseID}/extend-budget", s.handleExtendCaseBudget)
-	s.mux.HandleFunc("POST /api/cases/{caseID}/workspace", s.handleAssignCaseWorkspace)
-	s.mux.HandleFunc("POST /api/cases/{caseID}/release-options", s.handleUpdateCaseReleaseOptions)
-	s.mux.HandleFunc("POST /api/cases/{caseID}/protected-paths/request", s.handleRequestProtectedPaths)
-	s.mux.HandleFunc("POST /api/cases/{caseID}/solve", s.handleSolveCase)
-	s.mux.HandleFunc("POST /api/cases/{caseID}/resolve-conflict", s.handleResolveCaseConflict)
-	s.mux.HandleFunc("POST /api/cases/{caseID}/steps", s.handleUpdateCaseSteps)
-	s.mux.HandleFunc("POST /api/cases/{caseID}/plan-steps", s.handlePlanCaseSteps)
-	s.mux.HandleFunc("POST /api/cases/{caseID}/investigate", s.handleInvestigateCase)
-	s.mux.HandleFunc("POST /api/cases/{caseID}/pact/submit", s.handleSubmitCasePact)
-	s.mux.HandleFunc("POST /api/cases/{caseID}/pact/ratify", s.handleRatifyCasePact)
-	s.mux.HandleFunc("POST /api/cases/{caseID}/run", s.handleRunCase)
-	s.mux.HandleFunc("POST /api/cases/{caseID}/steer", s.handleSteerCase)
-	s.mux.HandleFunc("POST /api/cases/{caseID}/docs", s.handleAttachCaseDoc)
-	s.mux.HandleFunc("POST /api/cases/{caseID}/retro", s.handleExportCaseRetro)
-	s.mux.HandleFunc("POST /api/cases/{caseID}/sync-issues", s.handleSyncCaseIssues)
-	s.mux.HandleFunc("POST /api/issues/triage", s.handleTriageIssues)
-	s.mux.HandleFunc("POST /api/issues/propose", s.handleProposeIssues)
-	s.mux.HandleFunc("POST /api/issues/{issueID}/close", s.handleCloseIssue)
-	s.mux.HandleFunc("GET /api/secure/hub", s.handleSecureHub)
-	s.mux.HandleFunc("POST /api/hub/sync-docs", s.handleHubSyncDocs)
-	s.mux.HandleFunc("GET /api/open/hub", s.handleOpenHub)
-	s.mux.HandleFunc("POST /api/declassify", s.handleRequestDeclassify)
-	s.mux.HandleFunc("GET /api/seats", s.handleSeats)
-	s.mux.HandleFunc("GET /api/seats/{seatID}/sessions", s.handleSearchSeatSessions)
-	s.mux.HandleFunc("GET /api/seats/{seatID}/sessions/{sessionID}", s.handleSeatSessionTranscript)
-	s.mux.HandleFunc("GET /api/seat-folder", s.handleSeatFolder)
-	s.mux.HandleFunc("POST /api/seats", s.handleProvisionSeat)
-	s.mux.HandleFunc("POST /api/team-roles", s.handleTeamRoles)
-	s.mux.HandleFunc("POST /api/judges", s.handleSaveJudge)
-	s.mux.HandleFunc("POST /api/judges/diagnose-roles", s.handleDiagnoseRoleGaps)
-	s.mux.HandleFunc("DELETE /api/seats/{seatID}", s.handleDeleteSeat)
-	s.mux.HandleFunc("POST /api/seats/{seatID}/ask", s.handleAskSeat)
-	s.mux.HandleFunc("POST /api/seats/{seatID}/cancel", s.handleCancelSeatRun)
-	s.mux.HandleFunc("POST /api/seats/{seatID}/switch", s.handleSwitchSeat)
-	s.mux.HandleFunc("POST /api/seats/{seatID}/dream", s.handleDreamSeat)
-	s.mux.HandleFunc("POST /api/seats/{seatID}/restart", s.handleRestartSeat)
-	s.mux.HandleFunc("DELETE /api/seats/{seatID}/dossier/{entryID}", s.handlePruneDossier)
-	s.mux.HandleFunc("GET /api/projects", s.handleListProjects)
-	s.mux.HandleFunc("POST /api/projects", s.handleUpsertProject)
-	s.mux.HandleFunc("PUT /api/projects/{projectID}", s.handleUpsertProject)
-	s.mux.HandleFunc("DELETE /api/projects/{projectID}", s.handleDeleteProject)
-	s.mux.HandleFunc("POST /api/projects/{projectID}/validate", s.handleValidateProject)
-	s.mux.HandleFunc("GET /api/releases", s.handleReleases)
-	s.mux.HandleFunc("GET /api/releases/ci", s.handleReleasesCI)
-	s.mux.HandleFunc("POST /api/releases/{releaseID}/tests", func(w http.ResponseWriter, r *http.Request) {
-		var req struct {
-			Confirm     string `json:"confirm,omitempty"`
-			StageID     string `json:"stage_id,omitempty"`
-			Workflow    string `json:"workflow,omitempty"`
-			MilestoneID string `json:"milestone_id,omitempty"`
-			Force       bool   `json:"force,omitempty"`
-		}
-		if err := decodeOptionalJSONBody(w, r, &req); err != nil {
-			writeJSONDecodeError(w, err)
+}
+
+func (s *Server) handleStartReleaseTests(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Confirm     string `json:"confirm,omitempty"`
+		StageID     string `json:"stage_id,omitempty"`
+		Workflow    string `json:"workflow,omitempty"`
+		MilestoneID string `json:"milestone_id,omitempty"`
+		Force       bool   `json:"force,omitempty"`
+	}
+	if err := decodeOptionalJSONBody(w, r, &req); err != nil {
+		writeJSONDecodeError(w, err)
+		return
+	}
+	relID := r.PathValue("releaseID")
+	var confirmSlice []string
+	if strings.TrimSpace(req.Confirm) != "" {
+		confirmSlice = []string{req.Confirm}
+	}
+	if err := s.svc.StartReleaseTestsWithOptions(r.Context(), relID, app.ReleaseTestStartOptions{
+		StageID:     req.StageID,
+		Workflow:    req.Workflow,
+		MilestoneID: req.MilestoneID,
+		Retry:       true,
+		Force:       req.Force,
+		Confirm:     confirmSlice,
+	}); err != nil {
+		var unknown *app.UnconfirmedTestRequest
+		if errors.As(err, &unknown) {
+			writeNoStoreJSON(w, 409, map[string]string{"error": err.Error(), "confirm": unknown.Token, "workflow": unknown.Workflow})
 			return
 		}
-		relID := r.PathValue("releaseID")
-		var confirmSlice []string
-		if strings.TrimSpace(req.Confirm) != "" {
-			confirmSlice = []string{req.Confirm}
-		}
-		if err := s.svc.StartReleaseTestsWithOptions(r.Context(), relID, app.ReleaseTestStartOptions{
-			StageID:     req.StageID,
-			Workflow:    req.Workflow,
-			MilestoneID: req.MilestoneID,
-			Retry:       true,
-			Force:       req.Force,
-			Confirm:     confirmSlice,
-		}); err != nil {
-			var unknown *app.UnconfirmedTestRequest
-			if errors.As(err, &unknown) {
-				writeNoStoreJSON(w, 409, map[string]string{"error": err.Error(), "confirm": unknown.Token, "workflow": unknown.Workflow})
-				return
-			}
-			writeJSONError(w, 409, err.Error())
-			return
-		}
-		s.broadcastSSE(zone.Secure)
-		s.watchReleaseTests(relID)
-		writeNoStoreJSON(w, 200, map[string]bool{"checked": true})
-	})
-	s.mux.HandleFunc("POST /api/releases", s.handlePlanRelease)
-	s.mux.HandleFunc("PATCH /api/releases/{releaseID}", s.handleUpdateReleasePlan)
-	s.mux.HandleFunc("POST /api/releases/{releaseID}/milestones/{milestoneID}", s.handleUpdateReleaseMilestone)
-	s.mux.HandleFunc("POST /api/releases/{releaseID}/milestones/{milestoneID}/attachments", s.handleUploadMilestoneAttachment)
-	s.mux.HandleFunc("GET /api/releases/{releaseID}/milestones/{milestoneID}/attachments/{fileID}", s.handleGetMilestoneAttachment)
-	s.mux.HandleFunc("POST /api/releases/{releaseID}/request-deploy", s.handleRequestReleaseDeploy)
-	s.mux.HandleFunc("POST /api/releases/{releaseID}/request-waive", s.handleRequestMilestoneWaive)
-	s.mux.HandleFunc("POST /api/releases/{releaseID}/deploy", s.handleDeployRelease)
-	s.mux.HandleFunc("POST /api/releases/{releaseID}/merge-prs", s.handleMergeReleasePRs)
-	s.mux.HandleFunc("POST /api/releases/{releaseID}/merge-predecessor", s.handleMergePredecessorRelease)
-	s.mux.HandleFunc("POST /api/releases/{releaseID}/rollback", s.handleRollbackRelease)
-	s.mux.HandleFunc("POST /api/releases/{releaseID}/archive", s.handleArchiveRelease)
-	s.mux.HandleFunc("POST /api/releases/{releaseID}/docs", s.handlePublishReleaseDocs)
-	s.mux.HandleFunc("GET /api/connectors", s.handleConnectors)
-	s.mux.HandleFunc("POST /api/connectors/{name}/sync", s.handleConnectorSync)
-	s.mux.HandleFunc("POST /webhooks/{name}", s.handleExternalWebhook)
-	s.mux.HandleFunc("POST /webhooks/{name}/cases", s.handleExternalCaseWebhook)
-	s.mux.HandleFunc("GET /api/telemetry/usage", s.handleTelemetryUsage)
-	s.mux.HandleFunc("GET /api/telemetry/org-coupling", s.handleTelemetryOrgCoupling)
-	s.mux.HandleFunc("GET /api/telemetry/org-impact", s.handleTelemetryOrgImpact)
-	s.registerOrgOptimizationRoutes()
-	s.registerOrgProvisionRoutes()
-	s.mux.HandleFunc("GET /api/agents", s.handleAgents)
-	s.mux.HandleFunc("POST /api/scheduler/run", s.handleSchedulerRun)
-	s.mux.HandleFunc("GET /api/scheduler/routines", s.handleListSchedulerRoutines)
-	s.mux.HandleFunc("POST /api/scheduler/routines", s.handleCreateSchedulerRoutine)
-	s.mux.HandleFunc("PUT /api/scheduler/routines/{routineID}", s.handleUpdateSchedulerRoutine)
-	s.mux.HandleFunc("DELETE /api/scheduler/routines/{routineID}", s.handleDeleteSchedulerRoutine)
-	s.mux.HandleFunc("POST /api/scheduler/routines/{routineID}/run", s.handleRunSchedulerRoutine)
-	s.mux.HandleFunc("GET /api/settings/oidc", s.oidcSettings)
-	s.mux.HandleFunc("PUT /api/settings/oidc", s.oidcSettings)
-	s.mux.HandleFunc("GET /api/settings", s.handleGetSettings)
-	s.mux.HandleFunc("POST /api/settings", s.handleSaveSettings)
-	s.mux.HandleFunc("GET /api/doctor", s.handleDoctor)
-	s.mux.HandleFunc("GET /api/a2a/card", s.handleGetA2ACard)
-	s.mux.HandleFunc("POST /api/stream/ticket", s.handleStreamTicket)
-	s.mux.HandleFunc("GET /api/stream", s.handleStream)
-	s.mux.HandleFunc("/", s.handleAssetsOrCleanURL)
+		writeJSONError(w, 409, err.Error())
+		return
+	}
+	s.broadcastSSE(zone.Secure)
+	s.watchReleaseTests(relID)
+	writeNoStoreJSON(w, 200, map[string]bool{"checked": true})
 }
 
 func (s *Server) rewriteIndexHTML(raw []byte) []byte {

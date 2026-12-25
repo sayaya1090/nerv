@@ -16,11 +16,6 @@ import (
 	"github.com/sayaya1090/nerv/internal/core/zone"
 )
 
-func (s *Server) registerOrgProvisionRoutes() {
-	s.mux.HandleFunc("POST /api/org-optimization/proposals/{proposalID}/provision", s.handleOrgOptProvision)
-	s.mux.HandleFunc("GET /api/org-optimization/provisions", s.handleOrgOptListProvisions)
-}
-
 func (s *Server) handleOrgOptListProvisions(w http.ResponseWriter, r *http.Request) {
 	z, ok := s.authorizeZoneParam(w, r)
 	if !ok {
