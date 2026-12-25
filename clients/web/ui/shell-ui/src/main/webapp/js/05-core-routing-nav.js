@@ -381,16 +381,22 @@
       if (!m || m.tabId === dockTabId) return;
       if (m.type === "guide_claim" && m.key) {
         if (typeof recordDockGuideKey === "function") recordDockGuideKey(m.key);
-        if (dockActiveGuideKey === m.key && typeof hideGuideOverlay === "function") {
-          dockGuideSeq++;
-          hideGuideOverlay();
+        if (dockActiveGuideKey === m.key) {
+          if (typeof cancelActiveGuide === "function") cancelActiveGuide("broadcast_claim");
+          else if (typeof hideGuideOverlay === "function") {
+            dockGuideSeq++;
+            hideGuideOverlay();
+          }
           dockActiveGuideKey = "";
         }
       } else if (m.type === "guide_submitted") {
         if (m.key && typeof recordDockGuideKey === "function") recordDockGuideKey(m.key);
-        if ((!m.key || dockActiveGuideKey === m.key) && typeof hideGuideOverlay === "function") {
-          dockGuideSeq++;
-          hideGuideOverlay();
+        if (!m.key || dockActiveGuideKey === m.key) {
+          if (typeof cancelActiveGuide === "function") cancelActiveGuide("broadcast_submitted");
+          else if (typeof hideGuideOverlay === "function") {
+            dockGuideSeq++;
+            hideGuideOverlay();
+          }
         }
         if (!m.key || dockActiveGuideKey === m.key) dockActiveGuideKey = "";
         if (!m.path || dockFilledPath === m.path) dockFilledPath = "";
