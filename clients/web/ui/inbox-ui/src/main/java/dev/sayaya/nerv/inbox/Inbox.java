@@ -33,6 +33,12 @@ import java.util.function.Consumer;
 import static dev.sayaya.nerv.components.View.*;
 
 public class Inbox implements EntryPoint {
+    enum InboxSurface {
+        PAGE,
+        DRAWER;
+        boolean isDrawer() { return this == DRAWER; }
+    }
+
     // Expire client-cached tokens 10 minutes before the server's 2-hour TTL so operators can re-mint seamlessly.
     private static final double EVIDENCE_TOKEN_MAX_AGE_MS = 110.0 * 60.0 * 1000.0;
 
@@ -71,6 +77,7 @@ public class Inbox implements EntryPoint {
             Host.onEvidenceInvalidated(this::clearToken);
         }
         Host.register("inbox", this::render);
+        Host.register("inbox_drawer", this::renderDrawer);
     }
 
     boolean hasFreshToken(String cardKey) {
@@ -96,39 +103,63 @@ public class Inbox implements EntryPoint {
     }
 
     private void render(String source, String detail) {
-        SubscriptionBag pageBag = SubscriptionBag.forCurrentPage();
-        Observable<JsPropertyMap<Object>> inboxSlice$ = Live.inboxSlice();
-        if (inboxSlice$ != null) {
-            pageBag.add(inboxSlice$.skip(1).subscribe(slice -> {
-                String key = Live.text(slice, "key");
-                if (!key.isEmpty()) Live.mark("data-decision-id", key, "updated");
-            }));
+        renderSurface(InboxSurface.PAGE, null, source, detail);
+    }
+
+    private void renderDrawer(String source, String containerId) {
+        String targetId = (containerId == null || containerId.trim().isEmpty()) ? "inbox-drawer-body" : containerId.trim();
+        Element el = DomGlobal.document.getElementById(targetId);
+        if (el == null) return;
+        renderSurface(InboxSurface.DRAWER, Js.uncheckedCast(el), source, "");
+    }
+
+    private void renderSurface(InboxSurface surface, HTMLElement container, String source, String detail) {
+        InboxSurface effSurface = surface == null ? InboxSurface.PAGE : surface;
+        if (!effSurface.isDrawer()) {
+            SubscriptionBag pageBag = SubscriptionBag.forCurrentPage();
+            Observable<JsPropertyMap<Object>> inboxSlice$ = Live.inboxSlice();
+            if (inboxSlice$ != null) {
+                pageBag.add(inboxSlice$.skip(1).subscribe(slice -> {
+                    String key = Live.text(slice, "key");
+                    if (!key.isEmpty()) Live.mark("data-decision-id", key, "updated");
+                }));
+            }
+        } else if (container != null) {
+            container.innerHTML = "";
         }
         JSONObject payload = parse(source);
         Set<String> activeKeys = new HashSet<>();
 
         for (JSONValue value : values(payload, "items")) {
             JSONObject row = value.isObject();
+            if (row == null) continue;
+            if (effSurface.isDrawer() && bool(row, "resolved")) continue;
             String id = str(row, "decision_id"), caseId = str(row, "case_id");
             String cardKey = caseId + "/" + id;
             activeKeys.add(cardKey);
-            JSONObject inputs = fields(payload, "seat_sessions", "seat_session_meta", "preferred_sessions", "seat_runtime_states", "snapshot_token", "available_seats");
-            for (String name : new String[]{"inquiries", "assignees", "seat_dossiers", "ci_reports", "gitops_reports", "canary_reports", "doc_refs", "decision_contexts", "proposal_drafts", "case_links", "case_sessions","case_seats"}) {
-                JSONObject map = obj(payload, name);
-                String key = name.equals("case_links") || name.equals("case_sessions") || name.equals("case_seats") ? caseId : id;
-                if (map != null && map.get(key) != null) inputs.put(name, map.get(key));
+            if (effSurface.isDrawer()) {
+                decisionCard.renderDecision(container, payload, row, id, caseId, cardKey, InboxSurface.DRAWER);
+            } else {
+                JSONObject inputs = fields(payload, "seat_sessions", "seat_session_meta", "preferred_sessions", "seat_runtime_states", "snapshot_token", "available_seats");
+                for (String name : new String[]{"inquiries", "assignees", "seat_dossiers", "ci_reports", "gitops_reports", "canary_reports", "doc_refs", "decision_contexts", "proposal_drafts", "case_links", "case_sessions","case_seats"}) {
+                    JSONObject map = obj(payload, name);
+                    String key = name.equals("case_links") || name.equals("case_sessions") || name.equals("case_seats") ? caseId : id;
+                    if (map != null && map.get(key) != null) inputs.put(name, map.get(key));
+                }
+                panel("decision/" + cardKey, panelRoot -> decisionCard.renderDecision(panelRoot, payload, row, id, caseId, cardKey, InboxSurface.PAGE), row, inputs);
             }
-            panel("decision/" + cardKey, panelRoot -> decisionCard.renderDecision(panelRoot, payload, row, id, caseId, cardKey), row, inputs);
         }
-        evidenceTokens.keySet().retainAll(activeKeys);
-        evidenceTokenMintedAtMs.keySet().retainAll(activeKeys);
-        collapsedEvidenceGates.retainAll(activeKeys);
-        failedEvidenceGates.retainAll(activeKeys);
-        expandedInquiries.retainAll(activeKeys);
-        draftQuestions.keySet().retainAll(activeKeys);
-        draftInstructions.keySet().retainAll(activeKeys);
-        draftSeats.keySet().retainAll(activeKeys);
-        draftSessions.keySet().retainAll(activeKeys);
+        if (!effSurface.isDrawer()) {
+            evidenceTokens.keySet().retainAll(activeKeys);
+            evidenceTokenMintedAtMs.keySet().retainAll(activeKeys);
+            collapsedEvidenceGates.retainAll(activeKeys);
+            failedEvidenceGates.retainAll(activeKeys);
+            expandedInquiries.retainAll(activeKeys);
+            draftQuestions.keySet().retainAll(activeKeys);
+            draftInstructions.keySet().retainAll(activeKeys);
+            draftSeats.keySet().retainAll(activeKeys);
+            draftSessions.keySet().retainAll(activeKeys);
+        }
         List<JSONValue> handoffs = values(payload, "remote_requests");
         Set<String> activeHandoffKeys = new HashSet<>();
         for (JSONValue value : handoffs) {
@@ -136,9 +167,15 @@ public class Inbox implements EntryPoint {
             if (job == null) continue;
             String hKey = str(job, "node") + "/" + str(job, "id");
             activeHandoffKeys.add(hKey);
-            panel("handoff/" + hKey, () -> remotePanel.renderHandoff(job, hKey), job);
+            if (effSurface.isDrawer()) {
+                remotePanel.renderHandoff(container, job, hKey);
+            } else {
+                panel("handoff/" + hKey, panelRoot -> remotePanel.renderHandoff(panelRoot, job, hKey), job);
+            }
         }
-        draftHandoffReports.keySet().retainAll(activeHandoffKeys);
+        if (!effSurface.isDrawer()) {
+            draftHandoffReports.keySet().retainAll(activeHandoffKeys);
+        }
         List<JSONValue> orgProposals = values(payload, "org_proposals");
         boolean canApproveOrg = bool(payload, "can_approve_org_proposals");
         for (JSONValue value : orgProposals) {
@@ -146,7 +183,11 @@ public class Inbox implements EntryPoint {
             if (prop == null) continue;
             String pid = str(prop, "proposal_id");
             if (pid.isEmpty()) continue;
-            panel("org_proposal/" + pid, () -> remotePanel.renderOrgProposal(prop, pid, canApproveOrg), prop, canApproveOrg);
+            if (effSurface.isDrawer()) {
+                remotePanel.renderOrgProposal(container, prop, pid, canApproveOrg);
+            } else {
+                panel("org_proposal/" + pid, panelRoot -> remotePanel.renderOrgProposal(panelRoot, prop, pid, canApproveOrg), prop, canApproveOrg);
+            }
         }
         List<JSONObject> incompleteProvisions = new ArrayList<>();
         for (JSONValue value : values(payload, "org_provisions")) {
@@ -159,10 +200,19 @@ public class Inbox implements EntryPoint {
         for (JSONObject prov : incompleteProvisions) {
             String provId = str(prov, "provision_id");
             if (provId.isEmpty()) continue;
-            panel("org_provision/" + provId, () -> remotePanel.renderOrgProvision(prov, provId, canApproveOrg), prov, canApproveOrg);
+            if (effSurface.isDrawer()) {
+                remotePanel.renderOrgProvision(container, prov, provId, canApproveOrg);
+            } else {
+                panel("org_provision/" + provId, panelRoot -> remotePanel.renderOrgProvision(panelRoot, prov, provId, canApproveOrg), prov, canApproveOrg);
+            }
         }
         if (activeKeys.isEmpty() && handoffs.isEmpty() && orgProposals.isEmpty() && incompleteProvisions.isEmpty()) {
-            panel("empty", () -> empty(detail.isEmpty() ? Labels.t("inbox.s021", "대기 중인 결정이 없습니다.") : Labels.t("inbox.s022", "이 구역에서 해당 항목을 찾을 수 없습니다.")));
+            if (effSurface.isDrawer()) {
+                HTMLElement emptyEl = add(container, "p", Labels.t("shell.inboxDrawer.empty", "현재 대기 중인 결재 항목이 없습니다."));
+                emptyEl.className = "inbox-drawer-empty";
+            } else {
+                panel("empty", () -> empty(detail.isEmpty() ? Labels.t("inbox.s021", "대기 중인 결정이 없습니다.") : Labels.t("inbox.s022", "이 구역에서 해당 항목을 찾을 수 없습니다.")));
+            }
         }
     }
 

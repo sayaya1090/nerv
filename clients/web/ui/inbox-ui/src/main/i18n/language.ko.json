@@ -166,5 +166,6 @@
   "inbox.dossierPrefix": "기억",
   "inbox.dossierPrinciples": "원칙",
   "inbox.dossierCorrections": "교정",
-  "inbox.dossierChipTooltip": "컴패니언 장기 기억(RoleDossier) 보기"
+  "inbox.dossierChipTooltip": "컴패니언 장기 기억(RoleDossier) 보기",
+  "inbox.drawer.moreDetails": "상세 근거 및 메타 정보"
 }
