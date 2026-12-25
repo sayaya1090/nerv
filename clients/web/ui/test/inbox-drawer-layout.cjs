@@ -34,44 +34,36 @@ async function main() {
     const pageErrors = [];
     page.on('pageerror', err => pageErrors.push(err.message));
 
+    await page.routeWebSocket('**/api/stream?*', ws => {
+      ws.onMessage(() => ws.send(JSON.stringify({type: 'stream.ready', zone: 'secure', cursors: {}})));
+    });
+
     await page.route('**/*', async route => {
       const req = route.request();
       const url = new URL(req.url());
       if (url.origin !== ORIGIN) return route.abort();
 
+      if (url.pathname === '/auth/options') return route.fulfill({json: {}});
+      if (url.pathname === '/api/stream/ticket') return route.fulfill({json: {ticket: 'test-784'}});
       if (url.pathname === '/api/health') {
         return route.fulfill({json: {ok: true, node_id: 'nerv-local', role: 'primary', setup_required: false}});
-      }
-      if (url.pathname === '/api/session') {
-        return route.fulfill({
-          json: {
-            authenticated: true,
-            manager: true,
-            can_operate: true,
-            workspace_role: 'admin',
-            zones: ['secure', 'open'],
-            zone: 'secure',
-            workspace_id: 'nerv',
-            node_id: 'nerv-local',
-          },
-        });
-      }
-      if (url.pathname === '/api/workspaces') {
-        return route.fulfill({
-          json: {
-            workspaces: [{workspace_id: 'nerv', name: 'nerv', role: 'admin'}],
-            active_workspace_id: 'nerv',
-          },
-        });
       }
       if (url.pathname === '/api/menus') {
         return route.fulfill({
           json: {
-            menus: [
-              {id: 'inbox', label: '결정 수신함', path: '/inbox', module: 'inbox', badge: 1},
-              {id: 'cases', label: '케이스', path: '/cases', module: 'cases'},
+            workspace: {workspace_id: 'nerv', name: 'nerv', role: 'admin'},
+            workspaces: [
+              {workspace_id: 'nerv', name: 'nerv', role: 'admin'},
+              {workspace_id: 'demo', name: 'demo', role: 'admin'},
             ],
-            inbox_pending: 1,
+            can_operate: true,
+            manager: true,
+            zone: 'secure',
+            zones: ['secure', 'open'],
+            menus: [
+              {id: 'inbox', title: '결정 수신함', path: '/inbox', script: '/inbox/inbox.nocache.js', badge: 1},
+              {id: 'cases', title: '케이스', path: '/cases', script: '/cases/cases.nocache.js', badge: 0},
+            ],
           },
         });
       }
@@ -86,7 +78,7 @@ async function main() {
                 case_id: 'CASE-784',
                 kind: 'case_proposal',
                 risk_tier: 'low',
-                title: '결재 드로어 레이아웃 검증 카드',
+                headline: '결재 드로어 레이아웃 검증 카드',
                 summary: '좁은 드로어 폭에서도 예상 결과가 한 줄에 한 글자씩 깨지지 않아야 합니다.',
                 options: [
                   {
@@ -124,26 +116,22 @@ async function main() {
       return route.fulfill({path: resolveStaticAsset(url.pathname)});
     });
 
-    await page.addInitScript(() => {
-      try {
-        localStorage.setItem('nerv.token', 'test-token-784');
-        localStorage.setItem('nerv.zone', 'secure');
-      } catch {}
-    });
-
     await page.goto(`${ORIGIN}/cases`, {waitUntil: 'domcontentloaded'});
+    await page.locator('#token input').fill('test-token-784');
+    await page.locator('#token input').press('Enter');
     const toggle = page.locator('#inbox-drawer-toggle');
     await toggle.waitFor({state: 'visible', timeout: 10000});
-    const zoneSelect = page.locator('#zone');
-    await zoneSelect.waitFor({state: 'visible', timeout: 10000});
+    const toolbarSelect = page.locator('header.toolbar md-outlined-select:not([hidden])').first();
+    await toolbarSelect.waitFor({state: 'visible', timeout: 10000});
 
-    // 1. Desktop button height aligns with adjacent md-outlined-select (#zone)
+    // 1. Desktop button height aligns with adjacent md-outlined-select
     const desktopMetrics = await page.evaluate(() => {
       const btn = document.getElementById('inbox-drawer-toggle');
-      const sel = document.getElementById('zone');
+      const sel = document.querySelector('header.toolbar md-outlined-select:not([hidden])');
       return {
         btnHeight: Math.round(btn.getBoundingClientRect().height),
         selHeight: Math.round(sel.getBoundingClientRect().height),
+        selId: sel.id,
       };
     });
     assert.ok(
@@ -152,7 +140,7 @@ async function main() {
     );
     assert.ok(
       Math.abs(desktopMetrics.btnHeight - desktopMetrics.selHeight) <= 6,
-      `#inbox-drawer-toggle (${desktopMetrics.btnHeight}px) must align with #zone (${desktopMetrics.selHeight}px)`
+      `#inbox-drawer-toggle (${desktopMetrics.btnHeight}px) must align with #${desktopMetrics.selId} (${desktopMetrics.selHeight}px)`
     );
 
     // 2. Open #inbox-drawer and expand details if collapsed; verify expected_outcome field is wide & readable
