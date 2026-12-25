@@ -20,7 +20,7 @@ test('CASE-NERV-653: ReleaseValueStream renders 3-column Backlog -> Cases/PR -> 
   for (const col of ['vs-col-backlog', 'vs-col-cases', 'vs-col-gates']) {
     assert.ok(vsJava.includes(col), `ReleaseValueStream must include ${col}`);
   }
-  assert.match(relJava, /ReleaseValueStream\.render/, 'Releases.java must mount ReleaseValueStream');
+  assert.doesNotMatch(relJava, /ReleaseValueStream\.render/, 'CASE-NERV-778: Releases.java must not mount redundant ReleaseValueStream panel');
   assert.match(casesJava, /id\s*=\s*"cases-release-workbench-bar"/, 'Cases.java must render #cases-release-workbench-bar linking to active releases');
   assert.match(cssPart, /\.vs-columns\s*\{/, '15-chips-markdown-overlays.css must define .vs-columns grid');
   assert.ok(consoleCss.includes('.delivery-value-stream'), 'assembled console.css must include .delivery-value-stream styles');

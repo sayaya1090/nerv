@@ -18,7 +18,7 @@ test("CASE-NERV-307: releases-ui removes deploy_case_id input (#new-rel-deploy-c
   assert.doesNotMatch(planForm, /deploy_case_id/);
   assert.doesNotMatch(releasesJava, /new-rel-deploy-case/);
   assert.doesNotMatch(releasesJava, /req-deploy-case/);
-  assert.match(releasesJava, /Host\.requestReleaseDeploy\(relId, "", fieldValue\(dSha\)\.trim\(\)\)/);
+  assert.match(releasesJava, /Host\.requestReleaseDeploy\(relId, "", defSha\)/);
   assert.doesNotMatch(kanbanJava, /releases\.s069/);
   assert.match(kanbanJava, /Host\.requestMilestoneWaive\(relId, msId, "", rsn\)/);
   assert.match(graphJava, /Host\.requestReleaseDeploy\(arId, "", reqSha\)/);

@@ -38,3 +38,13 @@ test('CASE-NERV-778: demo-smoke.cjs triggers .request-deploy-btn directly withou
   assert.doesNotMatch(src, /deploy-request-box/);
   assert.match(src, /newRelCard\.locator\('\.request-deploy-btn'\)\.click\(\)/);
 });
+
+test('CASE-NERV-778: Releases.java removes redundant top ReleaseValueStream workbench panel', () => {
+  const releasesJavaPath = path.resolve(
+    __dirname,
+    '../releases-ui/src/main/java/dev/sayaya/nerv/releases/Releases.java',
+  );
+  const src = fs.readFileSync(releasesJavaPath, 'utf8');
+  assert.doesNotMatch(src, /panel\("value-stream"/);
+  assert.doesNotMatch(src, /ReleaseValueStream\.render/);
+});
