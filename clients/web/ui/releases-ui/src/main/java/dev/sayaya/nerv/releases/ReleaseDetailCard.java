@@ -169,6 +169,7 @@ final class ReleaseDetailCard {
             HTMLElement gapBanner = add(c, "div", "");
             gapBanner.id = "release-predecessor-gap-banner";
             gapBanner.className = "rel-pipe-gate-cta is-warn";
+            gapBanner.setAttribute("data-gate-state", "predecessor_gap");
             HTMLElement gapText = add(gapBanner, "span",
                     Labels.t("releases.predecessorGapWarning",
                             "선행 배포본 {0}({1})의 커밋 {2}건이 현재 릴리즈 브랜치({3})에 포함되지 않아 운영 배포가 차단됩니다.",

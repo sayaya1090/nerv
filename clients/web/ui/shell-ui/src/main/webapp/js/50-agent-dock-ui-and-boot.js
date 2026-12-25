@@ -88,6 +88,11 @@
       sel.dataset.options = signature;
     }
     syncDockMdSelectValue(sel, value);
+    const drawer = $("dock-drawer");
+    if (drawer) {
+      drawer.setAttribute("data-dock-seat", dockSeatId || "");
+      drawer.setAttribute("data-dock-destination", value || "");
+    }
     const activeOpt = options.find(([id]) => id === value);
     sel.title = activeOpt ? activeOpt[1] : "";
     sel.disabled = Boolean(dockSteerSubmission);

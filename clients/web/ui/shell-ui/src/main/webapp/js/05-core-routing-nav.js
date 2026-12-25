@@ -1361,15 +1361,25 @@
     }
     mobileContextPopoverOpen = true;
     pop.hidden = false;
-    if (chip) chip.setAttribute("aria-expanded", "true");
+    pop.setAttribute("data-popover-state", "open");
+    if (chip) {
+      chip.setAttribute("aria-expanded", "true");
+      chip.setAttribute("data-popover-state", "open");
+    }
   }
 
   function closeMobileContextPopover() {
     const pop = $("mobile-context-popover");
     const chip = $("mobile-context-chip");
     mobileContextPopoverOpen = false;
-    if (pop) pop.hidden = true;
-    if (chip) chip.setAttribute("aria-expanded", "false");
+    if (pop) {
+      pop.hidden = true;
+      pop.setAttribute("data-popover-state", "closed");
+    }
+    if (chip) {
+      chip.setAttribute("aria-expanded", "false");
+      chip.setAttribute("data-popover-state", "closed");
+    }
   }
 
   function toggleMobileContextPopover() {
@@ -1403,6 +1413,10 @@
 
     chip.hidden = !hasWorkspaces && !canSwitchZone;
     chip.setAttribute("data-zone", activeZone);
+    chip.setAttribute("data-workspace-id", workspaceID || "");
+    chip.setAttribute("data-popover-state", mobileContextPopoverOpen ? "open" : "closed");
+    const pop = $("mobile-context-popover");
+    if (pop) pop.setAttribute("data-popover-state", mobileContextPopoverOpen ? "open" : "closed");
     if (labelEl) labelEl.textContent = chipLabel;
     if (iconEl) {
       iconEl.innerHTML = activeZone === "open"

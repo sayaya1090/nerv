@@ -609,6 +609,8 @@ final class ReleasePipelineGraph {
                 HTMLElement node = add(stCol, "div", "");
                 node.className = "rel-pipe-node rel-pipe-stage tone-" + tone + (isSel ? " is-selected" : "");
                 node.setAttribute("data-node-id", "st:" + pid);
+                node.setAttribute("data-stage-tone", tone);
+                node.setAttribute("data-selected", isSel ? "true" : "false");
                 stageNodes.put(pid, node);
                 node.addEventListener("click", evt -> {
                     if (pid.equals(host.selectedGraphStage)) return;
@@ -626,8 +628,10 @@ final class ReleasePipelineGraph {
                         host.selectGraphRelease("");
                     }
                     for (Map.Entry<String, HTMLElement> ne : stageNodes.entrySet()) {
-                        if (pid.equals(ne.getKey())) ne.getValue().classList.add("is-selected");
+                        boolean selectedNow = pid.equals(ne.getKey());
+                        if (selectedNow) ne.getValue().classList.add("is-selected");
                         else ne.getValue().classList.remove("is-selected");
+                        ne.getValue().setAttribute("data-selected", selectedNow ? "true" : "false");
                     }
                     drawPipelineEdges(canvas, edges, "st:" + pid);
                     if (refreshDetail[0] != null) refreshDetail[0].run();
@@ -757,10 +761,14 @@ final class ReleasePipelineGraph {
             if (!canManage && !approvalReq && !approvalApproved) continue;
 
             String bannerTone = isReady ? "done" : (approvalPending ? "active" : "warn");
+            String gateState = isReady ? "ready"
+                    : (approvalApproved ? "approved_blocked"
+                            : (approvalPending ? "pending" : "request_required"));
             HTMLElement banner = add(gateCtaSlot, "div", "");
             banner.className = "rel-pipe-gate-cta tone-" + bannerTone;
             banner.setAttribute("data-gate-stage", pid);
             banner.setAttribute("data-gate-release", arId);
+            banner.setAttribute("data-gate-state", gateState);
 
             HTMLElement info = add(banner, "div", "");
             info.className = "rel-pipe-gate-cta-info";

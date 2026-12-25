@@ -452,6 +452,8 @@ final class AgentsWorkloadMatrix {
         card.setAttribute("type", "button");
         card.className = "workload-kcard is-" + cardMode;
         card.setAttribute("data-work-kind", kind);
+        card.setAttribute("data-work-id", id);
+        card.setAttribute("data-work-bucket", cardMode);
         populateWorkloadKCardContent(card, item, cardMode);
         card.addEventListener("click", evt -> {
             if ("case".equals(kind) && !id.isEmpty()) {
@@ -508,6 +510,7 @@ final class AgentsWorkloadMatrix {
         add(card, "div", title.isEmpty() ? id : title).className = "workload-kcard-title";
 
         int todoTotal = (int) num(item, "todo_total");
+        card.setAttribute("data-has-todo", todoTotal > 0 ? "true" : "false");
         if (todoTotal > 0) {
             int todoCurrentIdx = (int) num(item, "todo_current_index");
             int todoCompleted = (int) num(item, "todo_completed");
