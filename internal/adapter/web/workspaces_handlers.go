@@ -204,49 +204,13 @@ func (s *Server) serveWorkspaceMuxDelegation(w http.ResponseWriter, r *http.Requ
 }
 
 func isWorkspaceCaseMutationPattern(pattern string) bool {
-	switch pattern {
-	case "POST /api/cases",
-		"POST /api/cases/archive-completed",
-		"POST /api/cases/{caseID}/solve",
-		"POST /api/cases/{caseID}/resolve-conflict",
-		"POST /api/cases/{caseID}/steer",
-		"POST /api/cases/{caseID}/archive",
-		"POST /api/cases/{caseID}/extend-budget",
-		"POST /api/cases/{caseID}/release-options",
-		"POST /api/cases/{caseID}/protected-paths/request",
-		"POST /api/cases/{caseID}/steps",
-		"POST /api/cases/{caseID}/plan-steps",
-		"POST /api/cases/{caseID}/investigate",
-		"POST /api/cases/{caseID}/pact/submit",
-		"POST /api/cases/{caseID}/pact/ratify",
-		"POST /api/cases/{caseID}/run",
-		"POST /api/cases/{caseID}/docs",
-		"POST /api/cases/{caseID}/retro",
-		"POST /api/cases/{caseID}/sync-issues":
-		return true
-	default:
-		return false
-	}
+	spec, ok := LookupRouteSpec(pattern)
+	return ok && spec.WorkspaceScope == WorkspaceScopeCaseMutation
 }
 
 func isWorkspaceReleaseMutationPattern(pattern string) bool {
-	switch pattern {
-	case "POST /api/releases/{releaseID}/tests",
-		"POST /api/releases/{releaseID}/milestones/{milestoneID}",
-		"POST /api/releases/{releaseID}/milestones/{milestoneID}/attachments",
-		"POST /api/releases/{releaseID}/request-deploy",
-		"POST /api/releases/{releaseID}/request-waive",
-		"POST /api/releases/{releaseID}/deploy",
-		"POST /api/releases/{releaseID}/merge-prs",
-		"POST /api/releases/{releaseID}/merge-predecessor",
-		"POST /api/releases/{releaseID}/rollback",
-		"POST /api/releases/{releaseID}/archive",
-		"POST /api/releases/{releaseID}/docs",
-		"PATCH /api/releases/{releaseID}":
-		return true
-	default:
-		return false
-	}
+	spec, ok := LookupRouteSpec(pattern)
+	return ok && spec.WorkspaceScope == WorkspaceScopeReleaseMutation
 }
 
 func (s *Server) workspaceRoutineOwned(wc workspaceRequestContext, routineID string) bool {

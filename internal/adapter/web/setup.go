@@ -134,16 +134,6 @@ func (s *Server) authorizeSetupOrManager(r *http.Request) (isInitial bool, ok bo
 	return false, s.authenticate(r) == privSecureManager
 }
 
-func (s *Server) registerSetupRoutes() {
-	s.mux.HandleFunc("GET /api/setup/status", s.handleSetupStatus)
-	s.mux.HandleFunc("POST /api/setup/unlock", s.handleSetupUnlock)
-	s.mux.HandleFunc("GET /api/setup/discover", s.handleSetupDiscover)
-	s.mux.HandleFunc("POST /api/setup/analyze", s.handleSetupAnalyze)
-	s.mux.HandleFunc("POST /api/setup/chat", s.handleSetupChat)
-	s.mux.HandleFunc("POST /api/setup/apply", s.handleSetupApply)
-	s.mux.HandleFunc("POST /api/workspaces/provision", s.handleWorkspaceProvision)
-}
-
 func (s *Server) handleSetupStatus(w http.ResponseWriter, _ *http.Request) {
 	req := s.IsSetupRequired()
 	mode := "ready"

@@ -10,13 +10,6 @@ import (
 	"github.com/sayaya1090/nerv/internal/port"
 )
 
-func (s *Server) registerOrgOptimizationRoutes() {
-	s.mux.HandleFunc("POST /api/org-optimization/diagnose", s.handleOrgOptDiagnose)
-	s.mux.HandleFunc("GET /api/org-optimization/proposals", s.handleOrgOptListProposals)
-	s.mux.HandleFunc("POST /api/org-optimization/proposals", s.handleOrgOptCreateProposal)
-	s.mux.HandleFunc("POST /api/org-optimization/proposals/{proposalID}/decide", s.handleOrgOptDecideProposal)
-}
-
 func (s *Server) serveWorkspaceOrgOpt(w http.ResponseWriter, r *http.Request, wc workspaceRequestContext) bool {
 	p := r.URL.Path
 	switch {
@@ -33,7 +26,7 @@ func (s *Server) serveWorkspaceOrgOpt(w http.ResponseWriter, r *http.Request, wc
 		}
 		s.handleOrgOptCreateProposalScoped(w, r, wc.zone, wc.current.ID, s.webActorID(r))
 		return true
-	case r.Method == http.MethodPost && strings.HasPrefix(p, "/api/org-optimization/proposals/") && strings.HasSuffix(p, "/decide"):
+	case wc.pattern == "POST /api/org-optimization/proposals/{proposalID}/decide":
 		propID := strings.TrimSuffix(strings.TrimPrefix(p, "/api/org-optimization/proposals/"), "/decide")
 		if wc.current.Role == "viewer" {
 			writeJSONError(w, http.StatusForbidden, "workspace operator or admin required")
@@ -41,7 +34,7 @@ func (s *Server) serveWorkspaceOrgOpt(w http.ResponseWriter, r *http.Request, wc
 		}
 		s.handleOrgOptDecideProposalScoped(w, r, wc.zone, wc.current.ID, propID, wc.nodeAdmin)
 		return true
-	case r.Method == http.MethodPost && strings.HasPrefix(p, "/api/org-optimization/proposals/") && strings.HasSuffix(p, "/provision"):
+	case wc.pattern == "POST /api/org-optimization/proposals/{proposalID}/provision":
 		propID := strings.TrimSuffix(strings.TrimPrefix(p, "/api/org-optimization/proposals/"), "/provision")
 		s.handleOrgOptProvisionScoped(w, r, wc.zone, wc.current.ID, propID, wc.nodeAdmin)
 		return true

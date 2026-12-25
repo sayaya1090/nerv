@@ -9,7 +9,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -1377,11 +1376,7 @@ func TestWorkspaceSchedulerAndRoutinesAccessControl(t *testing.T) {
 // as node-only, preventing future accidental 403 "action unavailable for this workspace role" regressions.
 func TestWorkspaceRouteCoverageAudit(t *testing.T) {
 	t.Parallel()
-	routesSrc, err := os.ReadFile("server_routes.go")
-	if err != nil {
-		t.Fatalf("read server_routes.go: %v", err)
-	}
-	wsFiles := []string{"workspaces.go", "workspaces_handlers.go", "workspaces_seats_agents.go"}
+	wsFiles := []string{"workspaces.go", "workspaces_handlers.go", "workspaces_seats_agents.go", "org_proposals.go", "org_provisioning.go"}
 	var wsAll strings.Builder
 	for _, f := range wsFiles {
 		b, rErr := os.ReadFile(f)
@@ -1393,49 +1388,42 @@ func TestWorkspaceRouteCoverageAudit(t *testing.T) {
 	}
 	wsText := wsAll.String()
 
-	// Routes explicitly restricted to node-global management or handled outside serveWorkspace (e.g. WebSocket upgrade).
-	nodeOnlyOrExternal := map[string]bool{
-		"POST /api/users/recovery":      true,
-		"POST /api/users/end-sessions":  true,
-		"PUT /api/workspaces":           true,
-		"GET /api/users":                true,
-		"PUT /api/users":                true,
-		"DELETE /api/users":             true,
-		"GET /api/cluster":              true,
-		"POST /api/cases/{caseID}/workspace": true,
-		"GET /api/seat-folder":          true,
-		"POST /api/team-roles":          true,
-		"POST /api/judges":              true,
-		"POST /api/judges/diagnose-roles": true,
-		"GET /api/connectors":           true,
-		"POST /api/connectors/{name}/sync": true,
-		"GET /api/settings/oidc":        true,
-		"PUT /api/settings/oidc":        true,
-		"POST /api/settings":            true,
-		"GET /api/doctor":               true,
-		"GET /api/a2a/card":             true,
-		"GET /api/stream":               true,
-		// Handled by prefix/suffix matching in workspaces_handlers.go:
-		"PUT /api/projects/{projectID}":           true,
-		"DELETE /api/projects/{projectID}":        true,
-		"POST /api/projects/{projectID}/validate": true,
-	}
-
-	re := regexp.MustCompile(`HandleFunc\("((?:GET|POST|PUT|PATCH|DELETE) /api/[^"]+)"`)
-	matches := re.FindAllStringSubmatch(string(routesSrc), -1)
-	if len(matches) == 0 {
-		t.Fatalf("expected /api/* HandleFunc registrations in server_routes.go")
-	}
-	for _, m := range matches {
-		pattern := m[1]
-		if nodeOnlyOrExternal[pattern] {
+	specs := HTTPRouteSpecs()
+	apiCount := 0
+	for _, spec := range specs {
+		if !strings.HasPrefix(spec.Path, "/api/") {
 			continue
 		}
-		_, pathOnly, _ := strings.Cut(pattern, " ")
-		if strings.Contains(wsText, `"`+pattern+`"`) || strings.Contains(wsText, `"`+pathOnly+`"`) {
+		apiCount++
+		pattern := spec.Pattern()
+		if !spec.WorkspaceScope.Valid() {
+			t.Errorf("route %q has invalid WorkspaceScope %q", pattern, spec.WorkspaceScope)
 			continue
 		}
-		t.Errorf("route %q in server_routes.go is neither handled in workspaces*.go nor explicitly classified in nodeOnlyOrExternal", pattern)
+		switch spec.WorkspaceScope {
+		case WorkspaceScopeNodeOnly:
+			continue
+		case WorkspaceScopeCaseMutation:
+			if !isWorkspaceCaseMutationPattern(pattern) {
+				t.Errorf("route %q declared WorkspaceScopeCaseMutation but isWorkspaceCaseMutationPattern returned false", pattern)
+			}
+		case WorkspaceScopeReleaseMutation:
+			if !isWorkspaceReleaseMutationPattern(pattern) {
+				t.Errorf("route %q declared WorkspaceScopeReleaseMutation but isWorkspaceReleaseMutationPattern returned false", pattern)
+			}
+		case WorkspaceScopeRead, WorkspaceScopeCustom:
+			// Prefix-dispatched routes (e.g. /api/projects/{projectID}*) are handled via strings.HasPrefix in workspaces_handlers.go.
+			if strings.HasPrefix(spec.Path, "/api/projects/{projectID}") {
+				continue
+			}
+			if strings.Contains(wsText, `"`+pattern+`"`) || strings.Contains(wsText, `"`+spec.Path+`"`) {
+				continue
+			}
+			t.Errorf("route %q declared WorkspaceScope=%q in route_registry.go but no matching handler dispatch was found in workspace files", pattern, spec.WorkspaceScope)
+		}
+	}
+	if apiCount == 0 {
+		t.Fatalf("expected /api/* routes in HTTPRouteSpecs()")
 	}
 }
 
