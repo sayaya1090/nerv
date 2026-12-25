@@ -12,7 +12,7 @@ function read(rel) {
 test('CASE-NERV-651: SeatHubTabs provides unified 5-tab companion detail view and live team strip', () => {
   const hubJava = read('seats-ui/src/main/java/dev/sayaya/nerv/seats/SeatHubTabs.java');
   const seatsJava = read('seats-ui/src/main/java/dev/sayaya/nerv/seats/Seats.java');
-  const agentsJava = read('agents-ui/src/main/java/dev/sayaya/nerv/agents/Agents.java');
+  const agentsJava = [read('agents-ui/src/main/java/dev/sayaya/nerv/agents/Agents.java'), read('agents-ui/src/main/java/dev/sayaya/nerv/agents/AgentsWorkloadMatrix.java'), read('agents-ui/src/main/java/dev/sayaya/nerv/agents/AgentsSchedulerPanel.java')].join('\n');
   const cssPart = read('shell-ui/src/main/webapp/css/18-domain-hubs-and-drawers.css');
   const consoleCss = read('shell-ui/src/main/webapp/console.css');
 

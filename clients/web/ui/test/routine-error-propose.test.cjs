@@ -8,7 +8,11 @@ const path = require('node:path');
 const uiRoot = path.resolve(__dirname, '..');
 
 test('CASE-NERV-559: Agents routine editor wires #routine-propose-on-error and Inbox/Cases display routine source badges', () => {
-  const agentsJava = fs.readFileSync(path.join(uiRoot, 'agents-ui/src/main/java/dev/sayaya/nerv/agents/Agents.java'), 'utf8');
+  const agentsJava = [
+    'agents-ui/src/main/java/dev/sayaya/nerv/agents/Agents.java',
+    'agents-ui/src/main/java/dev/sayaya/nerv/agents/AgentsWorkloadMatrix.java',
+    'agents-ui/src/main/java/dev/sayaya/nerv/agents/AgentsSchedulerPanel.java',
+  ].map(p => fs.readFileSync(path.join(uiRoot, p), 'utf8')).join('\n');
   const inboxJava = fs.readFileSync(path.join(uiRoot, 'inbox-ui/src/main/java/dev/sayaya/nerv/inbox/InboxDecisionCard.java'), 'utf8')
     + '\n' + fs.readFileSync(path.join(uiRoot, 'inbox-ui/src/main/java/dev/sayaya/nerv/inbox/InboxProposalEditor.java'), 'utf8');
   const caseDetailJava = fs.readFileSync(path.join(uiRoot, 'cases-ui/src/main/java/dev/sayaya/nerv/cases/CaseDetailPanel.java'), 'utf8');
