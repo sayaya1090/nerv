@@ -98,6 +98,7 @@
       closeBtn.textContent = t("shell.close", "닫기");
       closeBtn.onclick = () => {
         if (typeof hideGuideOverlay === "function") hideGuideOverlay();
+        if (typeof overlay._nervCleanupWizard === "function") overlay._nervCleanupWizard();
         deactivateSetupDockBridge();
         if (window.__nervProvisionBridge) window.__nervProvisionBridge = null;
         overlay.remove();

@@ -82,10 +82,20 @@
       sIcon.setAttribute("slot", "leading-icon");
       searchInput.append(sIcon);
       searchInput.value = wpUiState.search;
-      searchInput.addEventListener("input", () => {
-        wpUiState.search = searchInput.value;
-        renderCards();
-      });
+      if (rx && typeof rx.fromEvent === "function") {
+        const sub = rx.fromEvent(searchInput, "input")
+          .pipe(rx.map(() => searchInput.value), rx.debounceTime(140), rx.distinctUntilChanged())
+          .subscribe(val => {
+            wpUiState.search = val;
+            renderCards();
+          });
+        onPageCleanup(() => sub.unsubscribe());
+      } else {
+        searchInput.addEventListener("input", () => {
+          wpUiState.search = searchInput.value;
+          renderCards();
+        });
+      }
     }
 
     const newBtnSlot = add(headActions, "div", "", "wp-new-btn-slot");
