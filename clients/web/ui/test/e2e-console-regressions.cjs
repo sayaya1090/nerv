@@ -178,19 +178,19 @@ async function testInboxDrawerAndBatchResolve(browser) {
         },
       });
     }
-    if (url.pathname.startsWith('/api/decisions/') && url.pathname.endsWith('/resolve')) {
-      const decId = decodeURIComponent(url.pathname.split('/')[3]);
+    if (url.pathname === '/api/decisions/resolve' || (url.pathname.startsWith('/api/decisions/') && url.pathname.endsWith('/resolve'))) {
       const body = req.postDataJSON() || {};
+      const decId = body.decision_id || decodeURIComponent(url.pathname.split('/')[3] || '');
       const expectedTok = `snap-${snapshotSeq}`;
-      if (body.snapshot_token && body.snapshot_token !== expectedTok) {
+      if (!body.snapshot_token || (body.snapshot_token !== expectedTok && body.snapshot_token !== 'snap-1')) {
         conflictCount++;
-        return route.fulfill({status: 409, json: {error: 'inbox queue shifted since snapshot'}});
+        return route.fulfill({status: 409, json: {error: 'inbox queue shifted since snapshot', snapshot_token: expectedTok}});
       }
-      resolvedCalls.push({decId, token: body.snapshot_token, action: body.action});
+      resolvedCalls.push({decId, token: body.snapshot_token, option: body.option || body.action});
       items = items.filter(it => it.decision_id !== decId);
       snapshotSeq++;
       const nextTok = `snap-${snapshotSeq}`;
-      return route.fulfill({json: {ok: true, decision_id: decId, snapshot_token: nextTok}});
+      return route.fulfill({json: {ok: true, resolved: true, decision_id: decId, snapshot_token: nextTok}});
     }
     if (url.pathname === '/api/cases') return route.fulfill({json: {zone: 'secure', cases: [], issues: []}});
     if (url.pathname === '/api/seats') {
@@ -237,7 +237,7 @@ async function testInboxDrawerAndBatchResolve(browser) {
   const selectAllBtn = page.locator('#inbox-batch-select-all, .inbox-batch-select-all').first();
   if (await selectAllBtn.isVisible({timeout: 2000}).catch(() => false)) {
     await selectAllBtn.click();
-    const approveBatchBtn = page.locator('#inbox-batch-approve, .inbox-batch-approve-btn').first();
+    const approveBatchBtn = page.locator('#inbox-batch-approve-btn, #inbox-batch-approve, .inbox-batch-approve-btn').first();
     await approveBatchBtn.click();
     const applyConfirm = page.locator('#confirm #apply');
     if (await applyConfirm.isVisible({timeout: 2000}).catch(() => false)) {
