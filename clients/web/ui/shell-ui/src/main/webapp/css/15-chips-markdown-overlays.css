@@ -835,7 +835,7 @@ md-chip-set:not(:last-child),
 .card-meta-details {
   margin-top: 0.6rem;
   padding-top: 0.5rem;
-  border-top: 1px dashed var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.14));
+  border-top: 1px dashed var(--md-sys-color-outline-variant);
 }
 .card-meta-details > summary {
   cursor: pointer;
@@ -851,15 +851,15 @@ md-chip-set:not(:last-child),
 .inbox-inline-preview {
   margin: 0.65rem 0;
   padding: 0.55rem 0.75rem;
-  border-radius: 10px;
-  border: 1px solid var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.14));
-  background: var(--md-sys-color-surface-container-low, rgba(255, 255, 255, 0.03));
+  border-radius: var(--md-sys-shape-corner-small, 4px);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface-container-low);
 }
 .inbox-inline-preview > summary {
   cursor: pointer;
   font-size: 0.82rem;
   font-weight: 600;
-  color: var(--md-sys-color-primary, #d0bcff);
+  color: var(--md-sys-color-primary);
 }
 .inbox-inline-preview-body {
   margin-top: 0.6rem;
