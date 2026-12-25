@@ -6093,6 +6093,40 @@ md-chip-set:not(:last-child),
 .inbox-drawer-details[open] > .inbox-drawer-details-summary {
   margin-bottom: 0.45rem;
 }
+.inbox-triage-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  padding: 0.75rem 0.9rem;
+  margin-bottom: 0.85rem;
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant, #79747e) 60%, transparent);
+  background: color-mix(in srgb, var(--md-sys-color-surface-container, #211f26) 92%, transparent);
+}
+.inbox-filter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+.inbox-batch-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  padding-top: 0.5rem;
+  border-top: 1px dashed color-mix(in srgb, var(--md-sys-color-outline-variant, #79747e) 45%, transparent);
+}
+.inbox-batch-select {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin-right: 0.4rem;
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--md-sys-color-on-surface-variant, #cac4d0);
+  cursor: pointer;
+  user-select: none;
+}
 @media (min-width: 1440px) {
   body.inbox-drawer-open.dock-side-right:not(.dock-collapsed) .inbox-drawer {
     right: var(--nerv-dock-w, var(--dock-side-w, 420px));
