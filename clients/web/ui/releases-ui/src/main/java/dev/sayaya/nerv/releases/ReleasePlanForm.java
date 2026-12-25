@@ -1030,12 +1030,20 @@ final class ReleasePlanForm {
                 }
                 if (proposal != null) proposal.addTo(body);
                 appendCustomGatesToPayload(body, null, projects, fieldValue(dateInput).trim());
+                String createdRelId = fieldValue(idInput).trim();
                 host.customPlanGates.clear();
                 host.clearReleaseDraftInputs();
                 host.planOpen = false;
                 host.selectedCases.clear();
                 host.selectedRepo = "";
                 host.selectedProjectId = "";
+                if (!createdRelId.isEmpty()) {
+                    host.pendingCreatedReleaseId = createdRelId;
+                    host.releaseScopeAll = false;
+                    host.selectGraphRelease(createdRelId);
+                } else {
+                    host.releaseScopeAll = true;
+                }
                 Host.planRelease(body.toString());
                 Host.go("/releases");
             }, true, Icons.PLUS, false).id = "submit-new-release";
