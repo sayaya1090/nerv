@@ -174,3 +174,22 @@ test('CASE-NERV-641: deck cards remove leading kind-tag gap, apply semantic stat
   assert.match(css, /@keyframes workloadLiveDotPulse/, 'CSS must define workloadLiveDotPulse keyframe');
   assert.ok(consoleCss.includes('workloadLiveDotPulse'), 'assembled console.css must include workloadLiveDotPulse');
 });
+
+test('CASE-NERV-790: workload cards render compact 1-line todo step progress (N/M · current step title) with ellipsis truncation', () => {
+  const workloadJava = fs.readFileSync(
+    path.join(uiRoot, 'agents-ui/src/main/java/dev/sayaya/nerv/agents/AgentsWorkloadMatrix.java'),
+    'utf8'
+  );
+  const css = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/css/25-settings-peers-and-routines.css'), 'utf8');
+  const consoleCss = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/console.css'), 'utf8');
+
+  assert.match(workloadJava, /num\(item,\s*"todo_total"\)/, 'AgentsWorkloadMatrix must read todo_total from workload items');
+  assert.match(workloadJava, /num\(item,\s*"todo_current_index"\)/, 'AgentsWorkloadMatrix must read todo_current_index');
+  assert.match(workloadJava, /str\(item,\s*"todo_current_title"\)/, 'AgentsWorkloadMatrix must read todo_current_title');
+  assert.match(workloadJava, /workload-kcard-todo-step/, 'AgentsWorkloadMatrix must render .workload-kcard-todo-step ratio badge');
+  assert.match(workloadJava, /workload-kcard-todo-title/, 'AgentsWorkloadMatrix must render .workload-kcard-todo-title');
+  assert.match(workloadJava, /todoRow\.title\s*=/, 'AgentsWorkloadMatrix must set tooltip title for truncated step names');
+  assert.match(css, /\.workload-kcard-todo\s*\{[^}]*display:\s*flex;/s, 'CSS must style .workload-kcard-todo as compact 1-line flex row');
+  assert.match(css, /\.workload-kcard-todo-title\s*\{[^}]*text-overflow:\s*ellipsis;[^}]*white-space:\s*nowrap;/s, 'CSS must truncate long todo step titles with ellipsis');
+  assert.ok(consoleCss.includes('.workload-kcard-todo-title'), 'assembled console.css must include .workload-kcard-todo-title');
+});
