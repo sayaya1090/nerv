@@ -922,6 +922,9 @@ func (s *Service) UpdateReleasePlan(ctx context.Context, releaseID string, patch
 			return delivery.Release{}, appErr
 		}
 		_, _ = s.publishReleaseDeliverable(ctx, cur)
+		if shaChanged && strings.TrimSpace(cur.Deployment.CandidateSHA) != "" {
+			_, _ = s.CleanupObsoleteReleaseFailureTriageCases(ctx, cur.ReleaseID, releaseCandidateBinding(cur))
+		}
 		return cur, nil
 	}
 	return delivery.Release{}, port.ErrLedgerSeqConflict

@@ -843,7 +843,23 @@ func (s *Service) LoadCaseWithEvents(ctx context.Context, caseID string) (*casef
 			}
 		case ledger.EvidenceRecorded:
 			if c != nil {
-				c.RecordEvidence()
+				var p struct {
+					Kind        string `json:"kind"`
+					MilestoneID string `json:"milestone_id"`
+					Workflow    string `json:"workflow"`
+					ArtifactURI string `json:"artifact_uri"`
+				}
+				if json.Unmarshal(ev.Data, &p) == nil && p.Kind == "release_failure_linked" && strings.TrimSpace(p.MilestoneID) != "" {
+					line := formatLinkedReleaseFailureLine(p.MilestoneID, p.Workflow, p.ArtifactURI)
+					if !strings.Contains(c.Details, line) {
+						if !strings.Contains(c.Details, "## 연결된 동일 실패 마일스톤") {
+							c.Details = strings.TrimRight(c.Details, "\n") + "\n\n## 연결된 동일 실패 마일스톤\n"
+						}
+						c.Details = strings.TrimRight(c.Details, "\n") + "\n" + line + "\n"
+					}
+				} else {
+					c.RecordEvidence()
+				}
 			}
 		case ledger.PactDrafted, ledger.PactRevised:
 			if c == nil {

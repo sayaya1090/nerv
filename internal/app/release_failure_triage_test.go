@@ -203,6 +203,7 @@ func TestExecuteReleaseFailureTriageAction_CreateFixCaseIdempotentAndStale(t *te
 		Deployment: delivery.DeploymentPlan{
 			Environment:  delivery.EnvStaging,
 			CandidateSHA: sha,
+			RollbackRef:  "v0.10.85",
 		},
 	}
 	raw, _ := json.Marshal(rel)
@@ -270,5 +271,135 @@ func TestExecuteReleaseFailureTriageAction_CreateFixCaseIdempotentAndStale(t *te
 	relsAfter, _ := svc.ListReleases(ctx, zone.Secure)
 	if !svc.IsReleaseFailureTriageStale(card, relsAfter, nil) {
 		t.Fatalf("expected card to become stale once milestone passes")
+	}
+}
+
+func TestExecuteReleaseFailureTriageAction_DeduplicatesSameSignatureAcrossMilestones(t *testing.T) {
+	ctx := context.Background()
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatalf("jsonl.New: %v", err)
+	}
+	svc := app.NewService(st, nil)
+	svc.WithWorkspaces(map[string]workspace.Workspace{
+		"ws-nerv": {ID: "ws-nerv", Name: "NERV"},
+	})
+
+	sha := "7f363ee9de09aa86b7b6bf0c0b2e712345bfad8d"
+	rel := delivery.Release{
+		ReleaseID:   "REL-2026.12.25-v0.10.86",
+		Version:     "v0.10.86",
+		Title:       "Dedup Smoke Triage Test",
+		Zone:        zone.Secure,
+		WorkspaceID: "ws-nerv",
+		State:       delivery.ReleaseTesting,
+		TestSchedule: []delivery.TestMilestone{
+			{
+				MilestoneID:    "console-build",
+				StageID:        "nerv-staging",
+				Title:          "Console Build",
+				Workflow:       "ci.yml",
+				Status:         delivery.MilestoneFailed,
+				VerifiedSHA:    sha,
+				ArtifactURI:    "https://github.com/sayaya1090/nerv/actions/runs/51676070808",
+				FailureSummary: "console-smoke (Smoke test demo in Chromium)",
+				FailureLog:     "5 !== 2 at demo-smoke.cjs:40",
+			},
+			{
+				MilestoneID:    "demo-deploy",
+				StageID:        "nerv-staging",
+				Title:          "Demo Deploy",
+				Workflow:       "console-demo-pages.yml",
+				Status:         delivery.MilestoneFailed,
+				VerifiedSHA:    sha,
+				ArtifactURI:    "https://github.com/sayaya1090/nerv/actions/runs/51676077136",
+				FailureSummary: "build (Smoke test demo in Chromium)",
+				FailureLog:     "5 !== 2 at demo-smoke.cjs:40",
+			},
+		},
+		Deployment: delivery.DeploymentPlan{
+			Environment:  delivery.EnvStaging,
+			CandidateSHA: sha,
+			RollbackRef:  "v0.10.85",
+		},
+	}
+	raw, _ := json.Marshal(rel)
+	if _, err := st.AppendGlobal(ctx, zone.Secure, ledger.Event{
+		Type:  ledger.ReleasePlanned,
+		Zone:  zone.Secure,
+		Actor: ledger.Actor{Kind: "manager", ID: "test"},
+		Data:  raw,
+	}); err != nil {
+		t.Fatalf("AppendGlobal: %v", err)
+	}
+
+	created, err := svc.AutoRequestReleaseFailureTriage(ctx, rel.ReleaseID, nil)
+	if err != nil || created != 2 {
+		t.Fatalf("AutoRequestReleaseFailureTriage: created=%d err=%v", created, err)
+	}
+	globalDecs, _ := svc.GlobalDecisions(ctx)
+	var cardBuild, cardDemo caseflow.DecisionItem
+	for _, d := range globalDecs {
+		if strings.HasSuffix(d.RefID, ":console-build") {
+			cardBuild = d
+		} else if strings.HasSuffix(d.RefID, ":demo-deploy") {
+			cardDemo = d
+		}
+	}
+	if cardBuild.DecisionID == "" || cardDemo.DecisionID == "" {
+		t.Fatalf("expected triage cards for both console-build and demo-deploy")
+	}
+
+	// First milestone opens a new fix case.
+	res1, err := svc.ExecuteReleaseFailureTriageAction(ctx, cardBuild, "create_fix_case")
+	if err != nil {
+		t.Fatalf("ExecuteReleaseFailureTriageAction(console-build): %v", err)
+	}
+	if res1.CreatedCaseID == "" || res1.Deduplicated {
+		t.Fatalf("expected fresh case for console-build, got %+v", res1)
+	}
+
+	// Second milestone with identical step signature reuses the same case and links its milestone/run URL.
+	res2, err := svc.ExecuteReleaseFailureTriageAction(ctx, cardDemo, "create_fix_case")
+	if err != nil {
+		t.Fatalf("ExecuteReleaseFailureTriageAction(demo-deploy): %v", err)
+	}
+	if res2.CreatedCaseID != res1.CreatedCaseID || !res2.Deduplicated {
+		t.Fatalf("expected deduplicated reuse of %q, got %+v", res1.CreatedCaseID, res2)
+	}
+
+	caseIDs, err := st.ListCases(ctx)
+	if err != nil {
+		t.Fatalf("ListCases: %v", err)
+	}
+	if len(caseIDs) != 1 {
+		t.Fatalf("expected exactly 1 triage case for duplicate signature, got %d (%v)", len(caseIDs), caseIDs)
+	}
+	loaded, err := svc.LoadCase(ctx, res1.CreatedCaseID)
+	if err != nil || loaded == nil {
+		t.Fatalf("LoadCase: %v", err)
+	}
+	for _, want := range []string{"console-build", "demo-deploy", "console-demo-pages.yml", "actions/runs/51676077136"} {
+		if !strings.Contains(loaded.Details, want) {
+			t.Fatalf("expected deduplicated case details to link %q, got:\n%s", want, loaded.Details)
+		}
+	}
+
+	// Advancing candidate_sha cleans up unstarted waiting triage cases from the old SHA.
+	newSHA := "05e01b758985aaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	if _, err := svc.UpdateReleasePlan(ctx, rel.ReleaseID, app.ReleasePlanPatch{
+		CandidateSHA: &newSHA,
+	}); err != nil {
+		t.Fatalf("UpdateReleasePlan(newSHA): %v", err)
+	}
+	afterCleanup, err := svc.LoadCase(ctx, res1.CreatedCaseID)
+	if err != nil || afterCleanup == nil {
+		t.Fatalf("LoadCase after cleanup: %v", err)
+	}
+	if afterCleanup.State != caseflow.Closed {
+		t.Fatalf("expected obsolete waiting triage case to be closed on SHA advance, got state=%q", afterCleanup.State)
+	}
+	if !svc.GetCaseArchive(res1.CreatedCaseID, zone.Secure, zone.Secure).Archived {
+		t.Fatalf("expected obsolete waiting triage case to be archived on SHA advance")
 	}
 }
