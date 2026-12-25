@@ -81,6 +81,7 @@ test('CASE-NERV-631: behavioral RxJS dock state propagation, switchMap stale-res
     $: id => elements.get(id) || null,
     t: (_k, fb) => fb,
     epoch: 1,
+    NERV_ENUMS: Object.freeze({ DOCK_STATE: Object.freeze({ OPEN: 'open', CLOSED: 'closed' }) }),
     zone: 'secure',
     token: 'test-tok',
     authMode: 'token',

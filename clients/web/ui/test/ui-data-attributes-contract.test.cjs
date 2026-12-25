@@ -63,3 +63,26 @@ test('CASE-NERV-813: Playwright E2E scripts assert standardized data-* attribute
   assert.match(inboxE2e, /data-decision-kind/);
   assert.match(inboxE2e, /data-option-key/);
 });
+
+test('CASE-NERV-820: shared domain Enums exist in nerv-bridge and shell-ui and are consumed by screen modules', () => {
+  for (const enumName of ['CaseState', 'DecisionKind', 'ReleaseState', 'WorkloadCol', 'WorkKind']) {
+    const src = read(`nerv-bridge/src/main/java/dev/sayaya/nerv/bridge/${enumName}.java`);
+    assert.match(src, new RegExp(`public enum ${enumName}\\b`), `${enumName}.java must declare enum ${enumName}`);
+    assert.match(src, /public String wire\(\)/, `${enumName}.java must expose wire()`);
+    assert.match(src, new RegExp(`public static ${enumName} fromWire\\(`), `${enumName}.java must expose fromWire()`);
+  }
+
+  assert.match(read('cases-ui/src/main/java/dev/sayaya/nerv/cases/Cases.java'), /CaseState\.fromWire/);
+  assert.match(read('cases-ui/src/main/java/dev/sayaya/nerv/cases/CaseStageGraph.java'), /CaseState\.fromWire/);
+  assert.match(read('inbox-ui/src/main/java/dev/sayaya/nerv/inbox/Inbox.java'), /DecisionKind\.fromWire/);
+  assert.match(read('inbox-ui/src/main/java/dev/sayaya/nerv/inbox/InboxDecisionCard.java'), /DecisionKind\.fromWire/);
+  assert.match(read('releases-ui/src/main/java/dev/sayaya/nerv/releases/ReleaseDetailCard.java'), /ReleaseState\.fromWire/);
+  assert.match(read('releases-ui/src/main/java/dev/sayaya/nerv/releases/ReleasePipelineGraph.java'), /ReleaseState\.fromWire/);
+  assert.match(read('agents-ui/src/main/java/dev/sayaya/nerv/agents/AgentsWorkloadMatrix.java'), /WorkloadCol\.QUEUED/);
+  assert.match(read('agents-ui/src/main/java/dev/sayaya/nerv/agents/AgentsWorkloadMatrix.java'), /WorkKind\.fromWire/);
+
+  const coreApiJs = read('shell-ui/src/main/webapp/js/00-core-api-cache.js');
+  assert.match(coreApiJs, /const NERV_ENUMS = Object\.freeze\(/);
+  const bootJs = read('shell-ui/src/main/webapp/js/50-agent-dock-ui-and-boot.js');
+  assert.match(bootJs, /ENUMS:\s*NERV_ENUMS/);
+});

@@ -40,8 +40,15 @@ test("CASE-NERV-709: high-risk and restricted decision kinds are blocked from ba
   const bootJs = read("shell-ui/src/main/webapp/js/50-agent-dock-ui-and-boot.js");
   const consoleJs = read("shell-ui/src/main/webapp/console.js");
 
-  for (const kind of ["declassify", "deploy_approve", "protected_paths"]) {
-    assert.ok(inboxJava.includes(`case "${kind}":`), `Inbox.java must block ${kind} from batch approve`);
+  for (const [kind, enumConst] of [
+    ["declassify", "DecisionKind.DECLASSIFY"],
+    ["deploy_approve", "DecisionKind.DEPLOY_APPROVE"],
+    ["protected_paths", "DecisionKind.PROTECTED_PATHS"],
+  ]) {
+    assert.ok(
+      inboxJava.includes(enumConst) || inboxJava.includes(`case "${kind}":`),
+      `Inbox.java must block ${kind} from batch approve`
+    );
     assert.ok(actionsJs.includes(`"${kind}"`), `08-confirm-and-actions.js must block ${kind} from batch approve`);
   }
   assert.match(inboxJava, /if \("high"\.equals\(riskTier\)\) return false;/);

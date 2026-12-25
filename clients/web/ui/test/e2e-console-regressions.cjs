@@ -85,16 +85,16 @@ async function testInboxDrawerAndBatchResolve(browser) {
       decision_id: 'dec-low-1',
       case_id: 'CASE-801',
       zone: 'secure',
-      kind: 'case_proposal',
+      kind: 'case_propose',
       risk_tier: 'low',
       headline: '저위험 케이스 제안 1',
       blocking_impact: '낮음',
       options: [
-        {option_id: 'approve_case', label: '케이스 승인', expected_outcome: '케이스 생성', risk: '낮음'},
+        {option_id: 'admit_case', label: '케이스 승인', expected_outcome: '케이스 생성', risk: '낮음'},
         {option_id: 'defer', label: '보류', expected_outcome: '대기 유지', risk: '없음'},
       ],
-      approve_options: ['approve_case'],
-      recommendation: 'approve_case',
+      approve_options: ['admit_case'],
+      recommendation: 'admit_case',
       snapshot_token: 'snap-1',
     },
     {
@@ -229,11 +229,24 @@ async function testInboxDrawerAndBatchResolve(browser) {
   await page.locator('#inbox-drawer:not([hidden])').waitFor({state: 'visible'});
   await page.waitForFunction(() => document.querySelector('#dock-drawer')?.hidden === true);
 
-  // 3. Dedicated /inbox page: filter chips + multi-item low-risk batch approve (0 x 409, #709/#734)
+  // 3. Dedicated /inbox page: filter chips + case_propose inline edit form + multi-item low-risk batch approve (0 x 409, #709/#734/#820)
   await page.setViewportSize({width: 1440, height: 900});
   await page.locator('#inbox-drawer-open-full').click();
   await page.locator('#nerv-view').getByText('저위험 케이스 제안 1', {exact: false}).waitFor({timeout: 8000});
   await page.locator('#nerv-view').getByText('고위험 운영 배포 승인', {exact: false}).waitFor({timeout: 6000});
+
+  // #820 real-browser layout check for .case-proposal-edit-details & .case-proposal-edit-row
+  if (await page.locator('#dock-drawer:not([hidden])').isVisible().catch(() => false)) {
+    await page.locator('#dock-close, #dock-toggle').first().click();
+    await page.waitForTimeout(250);
+  }
+  const propDetails = page.locator('#nerv-view .case-proposal-edit-details').first();
+  await propDetails.waitFor({state: 'visible', timeout: 6000});
+  await propDetails.locator('summary').evaluate(el => el.scrollIntoView({block: 'center'}));
+  await propDetails.locator('summary').click();
+  const editRowBox = await propDetails.locator('.case-proposal-edit-row').first().boundingBox();
+  assert.ok(editRowBox && editRowBox.width > 120 && editRowBox.height > 24, `case-proposal-edit-row must render with valid geometry: ${JSON.stringify(editRowBox)}`);
+  await assertNoHorizontalOverflow(page, 'Suite1 /inbox case-proposal-edit open');
 
   const selectAllBtn = page.locator('#inbox-batch-select-all, .inbox-batch-select-all').first();
   if (await selectAllBtn.isVisible({timeout: 2000}).catch(() => false)) {
@@ -394,7 +407,27 @@ async function testReleasesMultiActiveAndPlanForm(browser) {
       return route.fulfill({status: 200, json: {merged: true, predecessor_release_id: 'REL-2026.12.25-v0.10.88'}});
     }
     if (url.pathname === '/api/seats') {
-      return route.fulfill({json: {seats: {operator: {seat_id: 'operator'}}, active_runs: [], inquiries: {}}});
+      return route.fulfill({
+        json: {
+          seats: {operator: {seat_id: 'operator', display_name: 'Operator Long Display Name'}},
+          private_session: 'priv-nerv-very-long-session-identifier-for-overflow-check',
+          preferred_sessions: {operator: 'ws-nerv-very-long-session-identifier-for-overflow-check'},
+          active_runs: [],
+          inquiries: {operator: []},
+        },
+      });
+    }
+    if (url.pathname === '/api/cases') {
+      return route.fulfill({
+        json: {
+          zone: currentZone,
+          cases: [
+            {case_id: 'CASE-M1', goal: '모바일 캐러셀 높이 동기화 테스트', state: 'cell_running', assigned_seat: 'operator'},
+            {case_id: 'CASE-M2', goal: '완료된 케이스 샘플', state: 'verified', assigned_seat: 'operator'},
+          ],
+          issues: [],
+        },
+      });
     }
     if (url.pathname.startsWith('/api/')) return route.fulfill({json: {}});
     return route.fulfill({path: resolveStaticAsset(url.pathname)});
@@ -423,6 +456,31 @@ async function testReleasesMultiActiveAndPlanForm(browser) {
     );
   }
   await assertNoHorizontalOverflow(page, 'Suite2 /releases desktop');
+
+  // #820 real-browser FlowGraph responsive check (horizontal on 1440px desktop -> vertical on 375px mobile)
+  const flowDesktop = await page.evaluate(() => {
+    const svg = document.querySelector('#nerv-view .flow-svg');
+    const scroller = svg?.closest('.flow-scroll');
+    return svg ? {
+      isHorizontal: svg.classList.contains('flow-horizontal'),
+      maxWidth: getComputedStyle(svg).maxWidth,
+      overflowX: scroller ? getComputedStyle(scroller).overflowX : '',
+    } : null;
+  });
+  if (flowDesktop) {
+    assert.equal(flowDesktop.isHorizontal, true, `FlowGraph should render horizontal on 1440px desktop: ${JSON.stringify(flowDesktop)}`);
+    assert.ok(['auto', 'scroll'].includes(flowDesktop.overflowX), `.flow-scroll must allow horizontal scrolling, got ${flowDesktop.overflowX}`);
+    await page.setViewportSize({width: 375, height: 812});
+    await page.waitForTimeout(250);
+    const flowMobile = await page.evaluate(() => {
+      const svg = document.querySelector('#nerv-view .flow-svg');
+      return svg ? { isVertical: svg.classList.contains('flow-vertical') } : null;
+    });
+    assert.equal(flowMobile?.isVertical, true, `FlowGraph should switch to flow-vertical on 375px mobile: ${JSON.stringify(flowMobile)}`);
+    await assertNoHorizontalOverflow(page, 'Suite2 /releases FlowGraph mobile 375px');
+    await page.setViewportSize({width: 1440, height: 900});
+    await page.waitForTimeout(150);
+  }
 
   // #793 regression guard: predecessor_gap warning banner & one-click merge-predecessor button
   const gapBanner = page.locator('#release-predecessor-gap-banner');
@@ -577,7 +635,27 @@ async function testMobileResponsiveAndSwimboard(browser) {
       });
     }
     if (url.pathname === '/api/seats') {
-      return route.fulfill({json: {seats: {operator: {seat_id: 'operator'}}, active_runs: [], inquiries: {}}});
+      return route.fulfill({
+        json: {
+          seats: {operator: {seat_id: 'operator', display_name: 'Operator Long Display Name'}},
+          private_session: 'priv-nerv-very-long-session-identifier-for-overflow-check',
+          preferred_sessions: {operator: 'ws-nerv-very-long-session-identifier-for-overflow-check'},
+          active_runs: [],
+          inquiries: {operator: []},
+        },
+      });
+    }
+    if (url.pathname === '/api/cases') {
+      return route.fulfill({
+        json: {
+          zone: currentZone,
+          cases: [
+            {case_id: 'CASE-M1', goal: '모바일 캐러셀 높이 동기화 테스트', state: 'cell_running', assigned_seat: 'operator'},
+            {case_id: 'CASE-M2', goal: '완료된 케이스 샘플', state: 'verified', assigned_seat: 'operator'},
+          ],
+          issues: [],
+        },
+      });
     }
     if (url.pathname.startsWith('/api/')) return route.fulfill({json: {}});
     return route.fulfill({path: resolveStaticAsset(url.pathname)});
@@ -668,6 +746,58 @@ async function testMobileResponsiveAndSwimboard(browser) {
   assert.ok(['true', 'false'].includes(await firstOption.getAttribute('data-recommended')), 'inbox option row must declare data-recommended');
   await assertNoHorizontalOverflow(page, 'Suite3 /inbox at 375px');
 
+  // #820 real-browser mobile dock fullscreen (100dvh) + fixed menu-positioning + collapsed FAB check
+  await page.locator('#dock-toggle').click();
+  await page.locator('#dock-drawer[data-dock-state="open"]:not([hidden])').waitFor({state: 'visible'});
+  await page.waitForTimeout(200);
+  const mobileDockMetrics = await page.evaluate(() => {
+    const dock = document.getElementById('agent-dock');
+    const expand = document.getElementById('dock-expand');
+    const pos = document.getElementById('dock-position');
+    const seat = document.getElementById('dock-seat');
+    const dest = document.getElementById('dock-destination');
+    const r = dock?.getBoundingClientRect();
+    const sr = seat?.getBoundingClientRect();
+    return {
+      width: r ? r.width : 0,
+      height: r ? r.height : 0,
+      top: r ? r.top : -1,
+      left: r ? r.left : -1,
+      expandDisplay: expand ? getComputedStyle(expand).display : 'missing',
+      posDisplay: pos ? getComputedStyle(pos).display : 'missing',
+      seatMenuPos: seat?.getAttribute('menu-positioning') || '',
+      destMenuPos: dest?.getAttribute('menu-positioning') || '',
+      seatHeight: sr ? sr.height : 0,
+    };
+  });
+  assert.ok(mobileDockMetrics.width >= 370 && mobileDockMetrics.height >= 780, `mobile open dock must fill viewport: ${JSON.stringify(mobileDockMetrics)}`);
+  assert.equal(mobileDockMetrics.expandDisplay, 'none', '#dock-expand must be hidden on mobile');
+  assert.equal(mobileDockMetrics.posDisplay, 'none', '#dock-position must be hidden on mobile');
+  assert.equal(mobileDockMetrics.seatMenuPos, 'fixed', '#dock-seat must switch menu-positioning to fixed on mobile');
+  assert.equal(mobileDockMetrics.destMenuPos, 'fixed', '#dock-destination must switch menu-positioning to fixed on mobile');
+  assert.ok(mobileDockMetrics.seatHeight >= 30 && mobileDockMetrics.seatHeight <= 44, `#dock-seat height must be ~36px: ${mobileDockMetrics.seatHeight}`);
+  await page.locator('#dock-close, #dock-toggle').first().click();
+  await page.waitForTimeout(320);
+
+  // #820 real-browser mobile /cases carousel active slide height sync check
+  await loginTo(page, '/cases');
+  await page.waitForTimeout(200);
+  const carouselMetrics = await page.evaluate(() => {
+    const lanes = document.querySelector('#nerv-view .kanban-board.case-board > .lanes');
+    const activeSlide = lanes?.querySelector('[data-carousel-active="true"]');
+    return {
+      hasLanes: Boolean(lanes),
+      hasActiveSlide: Boolean(activeSlide),
+      lanesHeight: lanes ? lanes.getBoundingClientRect().height : 0,
+      activeHeight: activeSlide ? activeSlide.getBoundingClientRect().height : 0,
+    };
+  });
+  assert.equal(carouselMetrics.hasLanes, true, 'mobile /cases must render .kanban-board.case-board > .lanes');
+  if (carouselMetrics.hasActiveSlide) {
+    assert.ok(carouselMetrics.lanesHeight > 0 && carouselMetrics.activeHeight > 0, `mobile carousel must have positive height: ${JSON.stringify(carouselMetrics)}`);
+  }
+  await assertNoHorizontalOverflow(page, 'Suite3 /cases mobile carousel at 375px');
+
   assert.deepEqual(pageErrors, [], `Suite 3 pageerrors: ${pageErrors.join('; ')}`);
   await page.close();
   console.log('PASS Suite 3: Mobile (360/375/430px) swimboard visibility, inbox stack, and zero overflow');
@@ -740,6 +870,32 @@ async function testDockStreamActivityReconnectAndShortcuts(browser) {
   const dockSeatAttr = await page.locator('#dock-drawer').getAttribute('data-dock-seat');
   assert.ok(dockSeatAttr !== null, '#dock-drawer must declare data-dock-seat');
   assert.ok((await page.locator('#dock-drawer').getAttribute('data-dock-destination')) !== null, '#dock-drawer must declare data-dock-destination');
+
+  // #820 real-browser desktop workspace picker width, dock select 36px height, and NervConsole.ENUMS check
+  const desktopShellMetrics = await page.evaluate(() => {
+    const ws = document.getElementById('active-workspace');
+    const seat = document.getElementById('dock-seat');
+    const dest = document.getElementById('dock-destination');
+    const wsRect = ws?.getBoundingClientRect();
+    const seatRect = seat?.getBoundingClientRect();
+    const destRect = dest?.getBoundingClientRect();
+    return {
+      wsWidth: wsRect ? wsRect.width : 0,
+      seatHeight: seatRect ? seatRect.height : 0,
+      destHeight: destRect ? destRect.height : 0,
+      seatOverflow: seat ? seat.scrollWidth - seat.clientWidth : 0,
+      destOverflow: dest ? dest.scrollWidth - dest.clientWidth : 0,
+      enumsFrozen: Boolean(window.NervConsole?.ENUMS && Object.isFrozen(window.NervConsole.ENUMS)),
+      dockOpenEnum: window.NervConsole?.ENUMS?.DOCK_STATE?.OPEN || '',
+    };
+  });
+  assert.ok(desktopShellMetrics.wsWidth >= 140 && desktopShellMetrics.wsWidth <= 395, `desktop #active-workspace width out of bounds: ${JSON.stringify(desktopShellMetrics)}`);
+  assert.ok(desktopShellMetrics.seatHeight >= 30 && desktopShellMetrics.seatHeight <= 44, `desktop #dock-seat height must be ~36px: ${desktopShellMetrics.seatHeight}`);
+  assert.ok(desktopShellMetrics.destHeight >= 30 && desktopShellMetrics.destHeight <= 44, `desktop #dock-destination height must be ~36px: ${desktopShellMetrics.destHeight}`);
+  assert.ok(desktopShellMetrics.seatOverflow <= 2, `desktop #dock-seat must not overflow: ${desktopShellMetrics.seatOverflow}`);
+  assert.ok(desktopShellMetrics.destOverflow <= 2, `desktop #dock-destination must not overflow: ${desktopShellMetrics.destOverflow}`);
+  assert.equal(desktopShellMetrics.enumsFrozen, true, 'window.NervConsole.ENUMS must be Object.freeze');
+  assert.equal(desktopShellMetrics.dockOpenEnum, 'open', 'NervConsole.ENUMS.DOCK_STATE.OPEN must be "open"');
 
   // Push live tool + thinking + final text stream update
   await page.waitForFunction(() => true);
