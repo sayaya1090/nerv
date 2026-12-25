@@ -348,6 +348,34 @@ func runtimeFrame(z zone.Zone, old, next []app.ActiveRunInfo, historyChanged boo
 	return frame
 }
 
+func (s *Server) activeOutputTails(z zone.Zone) []outputTail {
+	if s.svc == nil {
+		return nil
+	}
+	runs := s.svc.ListActiveRuns(z)
+	if len(runs) == 0 {
+		return nil
+	}
+	tails := make([]outputTail, 0, len(runs))
+	for _, run := range runs {
+		tails = append(tails, outputTail{
+			RunID:          run.RunID,
+			CaseID:         run.CaseID,
+			LatestOutput:   run.LatestOutput,
+			OutputHeadline: run.OutputHeadline,
+			Compacting:     run.Compacting,
+			CompactionNote: run.CompactionNote,
+			UpdatedAt:      run.UpdatedAt,
+			workspaceID:    run.WorkspaceID,
+			seatID:         run.SeatID,
+			sessionID:      run.SessionID,
+			CacheUsage:     run.CacheUsage,
+			TokensUsed:     run.TokensUsed,
+		})
+	}
+	return tails
+}
+
 func watchedDirectory(root, name string, z zone.Zone) bool {
 	rel, err := filepath.Rel(root, name)
 	if err != nil {

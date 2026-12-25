@@ -791,7 +791,18 @@
       kids[i].style.setProperty("--layer-order", String(Math.min(i, 5)));
     }
   }
+  let lastRenderedDraw = null;
+  let lastRenderedSource = "";
+  let lastRenderedDetail = "";
+  function rerender() {
+    if (typeof lastRenderedDraw === "function" && lastRenderedSource) {
+      drawSnapshot(lastRenderedDraw, lastRenderedSource, lastRenderedDetail, false);
+    }
+  }
   function drawSnapshot(draw, source, detail, preserveEdit) {
+    lastRenderedDraw = draw;
+    lastRenderedSource = source;
+    lastRenderedDetail = detail || "";
     editRetry.abort();
     editRetry = new AbortController();
     livePanelMotion = panels.size > 0 && !isReducedMotion();
@@ -1282,16 +1293,82 @@
     if (!el) return;
     el.classList.toggle("live", Boolean(connected));
     el.hidden = Boolean(connected);
-    el.textContent = connected ? t("shell.stream.live", "실시간 연결") : t("shell.stream.reconnecting", "다시 연결 중");
+    el.dataset.state = connected ? "live" : "reconnecting";
+    const textEl = $("stream-text");
+    const retryBtn = $("stream-retry");
+    const msg = connected ? t("shell.stream.live", "실시간 연결") : t("shell.stream.reconnecting", "다시 연결 중");
+    if (textEl) textEl.textContent = msg;
+    else el.textContent = msg;
+    if (retryBtn) retryBtn.hidden = Boolean(connected);
+  }
+  function setStreamCountdownBanner(remainingSec, onRetryNow) {
+    const el = $("stream");
+    if (!el) return;
+    el.hidden = false;
+    el.dataset.state = "reconnecting";
+    const textEl = $("stream-text");
+    const retryBtn = $("stream-retry");
+    const sec = Math.max(0, Math.ceil(Number(remainingSec) || 0));
+    const msg = sec > 0
+      ? t("shell.stream.reconnectCountdown", "연결 끊김 · {sec}초 후 재연결…", {sec})
+      : t("shell.stream.reconnecting", "다시 연결 중");
+    if (textEl) textEl.textContent = msg;
+    else el.textContent = msg;
+    if (retryBtn) {
+      retryBtn.hidden = false;
+      retryBtn.onclick = typeof onRetryNow === "function" ? onRetryNow : null;
+    }
+  }
+  function computeReconnectBackoffMs(attempt, baseMs = 1000, maxMs = 15000) {
+    const n = Math.max(0, Math.floor(Number(attempt) || 0));
+    return Math.min(maxMs, baseMs * Math.pow(2, n));
   }
   // WebSocket stream: one-time ticket (browsers cannot send X-Nerv-Token on upgrade) -> /api/stream -> resume.
   async function startStream(current, streamZone) {
     connection?.abort();
-    let delay=1000, ws=null, aborted=false, resumeFailed=false;
+    let attempt=0, ws=null, aborted=false, resumeFailed=false, hadConnectedOnce=false, wasDisconnected=false;
     const cursors={};
     const RESUME_LIMIT=3584;
     const wsAbort$ = rx ? new rx.Subject() : null;
-    connection={abort(){ aborted=true; wsAbort$?.next(); wsAbort$?.complete(); try { ws?.close(); } catch { /* already closed */ } }};
+    const retryNow$ = rx ? new rx.Subject() : null;
+    let manualWake = null;
+    const triggerImmediateReconnect = (resetBackoff = false) => {
+      if (resetBackoff) attempt = 0;
+      retryNow$?.next();
+      if (manualWake) {
+        const fn = manualWake;
+        manualWake = null;
+        fn();
+      }
+    };
+    const onOnline = () => { if (alive() && wasDisconnected) triggerImmediateReconnect(true); };
+    const onVisibility = () => {
+      if (alive() && wasDisconnected && typeof document !== "undefined" && document.visibilityState === "visible") {
+        triggerImmediateReconnect(true);
+      }
+    };
+    if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+      window.addEventListener("online", onOnline);
+    }
+    if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+      document.addEventListener("visibilitychange", onVisibility);
+    }
+    const cleanupListeners = () => {
+      if (typeof window !== "undefined" && typeof window.removeEventListener === "function") {
+        window.removeEventListener("online", onOnline);
+      }
+      if (typeof document !== "undefined" && typeof document.removeEventListener === "function") {
+        document.removeEventListener("visibilitychange", onVisibility);
+      }
+    };
+    connection={abort(){
+      aborted=true;
+      cleanupListeners();
+      wsAbort$?.next(); wsAbort$?.complete();
+      retryNow$?.complete();
+      if (manualWake) { const fn = manualWake; manualWake = null; fn(); }
+      try { ws?.close(); } catch { /* already closed */ }
+    }};
     const alive=()=>!aborted && current===epoch && zone===streamZone;
     const publish=env=>{
       if (env && (env.type === "decision.opened" || env.type === "decision.requested") && env.case_id && pendingAsyncCases.has(String(env.case_id))) {
@@ -1308,12 +1385,14 @@
       if (liveEvents) liveEvents.next(env);
       else if (isRelevant(env)) queueRefresh();
     };
+    const globalCursorKey = "global:" + streamZone;
     while (alive()) {
       await new Promise(done => {
-        request("/api/stream/ticket?zone="+streamZone,{method:"POST"}).then(t => {
+        request("/api/stream/ticket?zone="+streamZone,{method:"POST"}).then(tk => {
           if (!alive()) return done();
           const proto = location.protocol==="https:" ? "wss:" : "ws:";
-          ws = new WebSocket(proto+"//"+location.host+BASE+"/api/stream?ticket="+encodeURIComponent(t.ticket));
+          const seqParam = cursors[globalCursorKey] > 0 ? ("&seq=" + encodeURIComponent(String(cursors[globalCursorKey]))) : "";
+          ws = new WebSocket(proto+"//"+location.host+BASE+"/api/stream?ticket="+encodeURIComponent(tk.ticket)+seqParam);
           let ready=false, sentCursors=false;
           ws.onopen = () => {
             let hello = JSON.stringify({op:"resume", after:cursors});
@@ -1333,13 +1412,21 @@
               const confirmed = m.cursors && typeof m.cursors === "object" ? m.cursors : {};
               for (const k of Object.keys(cursors)) if (!(k in confirmed)) delete cursors[k];
               for (const [k,v] of Object.entries(confirmed)) if (typeof v === "number") cursors[k]=v;
+              if (typeof m.seq === "number" && m.seq > 0) cursors[globalCursorKey] = Math.max(cursors[globalCursorKey] || 0, m.seq);
+              const recovered = hadConnectedOnce && wasDisconnected;
               ready=true;
-              streamState(true); streamStatus?.next({state:"live", zone:streamZone}); delay=1000;
-              queueDockLiveRefresh();
+              hadConnectedOnce=true;
+              wasDisconnected=false;
+              attempt=0;
+              streamState(true); streamStatus?.next({state:"live", zone:streamZone});
+              queueDockLiveRefresh(0);
               queueRefresh();
+              if (recovered) {
+                showToast(t("shell.stream.recovered", "실시간 연결이 복구되어 최신 상태를 동기화했습니다."), {level: "success", timeout: 3000});
+              }
               return;
             }
-            if (m.type === "stream.resync") { streamStatus?.next({state:"resyncing", zone:streamZone}); queueDockLiveRefresh(); queueRefresh(); return; }
+            if (m.type === "stream.resync") { streamStatus?.next({state:"resyncing", zone:streamZone}); queueDockLiveRefresh(0); queueRefresh(); return; }
             if (m.stream && typeof m.seq === "number") {
               if (cursors[m.stream] >= m.seq) return;
               cursors[m.stream] = m.seq;
@@ -1365,17 +1452,40 @@
           done();
         });
       });
-      if (!alive()) return;
-      streamState(false); streamStatus?.next({state:"offline", zone:streamZone});
-      if (rx && wsAbort$) {
+      if (!alive()) { cleanupListeners(); return; }
+      wasDisconnected = true;
+      const delay = computeReconnectBackoffMs(attempt);
+      attempt++;
+      streamStatus?.next({state:"offline", zone:streamZone, retryInMs: delay});
+      const totalSec = Math.max(1, Math.ceil(delay / 1000));
+      setStreamCountdownBanner(totalSec, () => triggerImmediateReconnect(true));
+      if (rx && wsAbort$ && retryNow$) {
         await new Promise(resolve => {
-          rx.timer(delay).pipe(rx.takeUntil(wsAbort$)).subscribe({ next: resolve, complete: resolve });
+          const tickSub = rx.timer(0, 1000).pipe(
+            rx.switchMap(tick => {
+              const rem = Math.max(0, totalSec - tick);
+              setStreamCountdownBanner(rem, () => triggerImmediateReconnect(true));
+              return rx.of(rem);
+            }),
+            rx.takeUntil(rx.merge(wsAbort$, retryNow$))
+          ).subscribe();
+          const doneWait = () => { tickSub.unsubscribe(); resolve(); };
+          const waitSub = rx.timer(delay).pipe(rx.takeUntil(wsAbort$)).subscribe({ next: doneWait, complete: doneWait });
+          manualWake = () => { waitSub.unsubscribe(); doneWait(); };
         });
+        manualWake = null;
       } else {
-        await new Promise(r=>setTimeout(r,delay));
+        await new Promise(resolve => {
+          const timerId = setTimeout(resolve, delay);
+          manualWake = () => { clearTimeout(timerId); resolve(); };
+        });
+        manualWake = null;
       }
-      delay=Math.min(15000,delay*2);
+      if (alive()) {
+        setStreamCountdownBanner(0, null);
+      }
     }
+    cleanupListeners();
   }
   async function enter(selected) {
     const current=++epoch, prevZone=zone, prevMenus=menus;

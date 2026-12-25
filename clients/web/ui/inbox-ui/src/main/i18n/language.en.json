@@ -166,5 +166,18 @@
   "inbox.dossierPrefix": "Memory",
   "inbox.dossierPrinciples": "Principles",
   "inbox.dossierCorrections": "Corrections",
-  "inbox.dossierChipTooltip": "View companion long-term memory (RoleDossier)"
+  "inbox.dossierChipTooltip": "View companion long-term memory (RoleDossier)",
+  "inbox.triage.toolbarAria": "Approval type filters and batch actions",
+  "inbox.filter.all": "All",
+  "inbox.filter.casePropose": "Case proposals",
+  "inbox.filter.deployApprove": "Deploy approvals",
+  "inbox.filter.handoff": "Remote handoffs",
+  "inbox.filter.protectedPaths": "Protected paths",
+  "inbox.filter.other": "Other",
+  "inbox.batch.selectAllLowRisk": "Select all low-risk",
+  "inbox.batch.clearSelection": "Clear selection",
+  "inbox.batch.approveSelected": "Approve selected",
+  "inbox.batch.deferSelected": "Defer selected",
+  "inbox.batch.selectCard": "Select for batch triage",
+  "inbox.batch.selectShort": "Select"
 }

@@ -128,6 +128,114 @@
     setDockIconBtn(stopBtn, target?._stopping ? "stopping" : "stop", label, label);
   }
 
+  let stopTurnConfirmHandler = null;
+  let stopTurnDialogBound = false;
+
+  function describeTurnPhaseForStop(turnState) {
+    if (!turnState || typeof turnState !== "object") {
+      return t("dock.stopDialog.phaseRunning", "실행 중");
+    }
+    if (turnState.phase === "compacting") return t("dock.turnbar.compacting", "컨텍스트 압축 중");
+    if (turnState.phase === "tool") {
+      const toolName = turnState.activeToolName || (Array.isArray(turnState.runningTools) && turnState.runningTools[0]) || "tool";
+      return t("dock.turnbar.tool", "도구 실행 중 · {tool}", {tool: toolName});
+    }
+    if (turnState.phase === "subagent") {
+      return t("dock.turnbar.subagent", "서브에이전트 실행 중 · {role}", {role: turnState.activeSubagent || "subagent"});
+    }
+    if (turnState.phase === "thinking") return t("dock.turnbar.thinking", "생각 중");
+    return t("dock.turnbar.answering", "응답 생성 중");
+  }
+
+  function openStopTurnDialog({seatLabel = "", phase = "", startedAt = "", onConfirm = null} = {}) {
+    const dlg = $("stop-turn-dialog");
+    if (!dlg) {
+      if (typeof onConfirm === "function") onConfirm();
+      return;
+    }
+    if (!stopTurnDialogBound) {
+      stopTurnDialogBound = true;
+      const cancelBtn = $("stop-turn-cancel");
+      const confirmBtn = $("stop-turn-confirm");
+      if (cancelBtn) {
+        cancelBtn.addEventListener("click", () => {
+          stopTurnConfirmHandler = null;
+          if (typeof dlg.close === "function") dlg.close();
+          else dlg.open = false;
+        });
+      }
+      if (confirmBtn) {
+        confirmBtn.addEventListener("click", () => {
+          const fn = stopTurnConfirmHandler;
+          stopTurnConfirmHandler = null;
+          if (typeof dlg.close === "function") dlg.close();
+          else dlg.open = false;
+          if (typeof fn === "function") fn();
+        });
+      }
+    }
+    const seatEl = $("stop-turn-seat");
+    const phaseEl = $("stop-turn-phase");
+    const elapsedEl = $("stop-turn-elapsed");
+    if (seatEl) seatEl.textContent = seatLabel || dockSeatId || t("dock.agentDefault", "에이전트");
+    if (phaseEl) phaseEl.textContent = phase || t("dock.stopDialog.phaseRunning", "실행 중");
+    if (elapsedEl) {
+      const elapsed = typeof formatElapsedDuration === "function" ? formatElapsedDuration(startedAt) : "";
+      elapsedEl.textContent = elapsed || "0s";
+    }
+    stopTurnConfirmHandler = onConfirm;
+    if (typeof dlg.show === "function") dlg.show();
+    else dlg.open = true;
+  }
+
+  function confirmStopDockMessage(seatId, msg) {
+    if (!seatId || !msg || !msg.pending || msg._stopping || !canOperate) return;
+    const seatObj = Array.isArray(dockSeats) ? dockSeats.find(s => s && s.seat_id === seatId) : null;
+    const seatLabel = [msg.caseId, msg.seatLabel || seatObj?.display_name || seatObj?.name || seatId].filter(Boolean).join(" · ");
+    openStopTurnDialog({
+      seatLabel,
+      phase: describeTurnPhaseForStop(msg.turnState),
+      startedAt: msg.startedAt || msg.createdAt || "",
+      onConfirm: () => stopDockMessage(seatId, msg)
+    });
+  }
+
+  function requestStopRun(runId, caseId, seatId, seatLabel, phase, startedAtIso) {
+    if (!canOperate) return;
+    const label = [caseId, seatLabel || seatId].filter(Boolean).join(" · ");
+    openStopTurnDialog({
+      seatLabel: label,
+      phase: phase || t("dock.stopDialog.phaseRunning", "실행 중"),
+      startedAt: startedAtIso || "",
+      onConfirm: async () => {
+        const current = epoch;
+        try {
+          if (runId) {
+            await request("/api/runs/" + encodeURIComponent(runId) + "/interrupt", {
+              method: "POST",
+              headers: {"Content-Type": "application/json"},
+              body: JSON.stringify({reason: "operator_stop_dialog"})
+            });
+          } else if (caseId) {
+            await request("/api/cases/" + encodeURIComponent(caseId) + "/steer?zone=" + encodeURIComponent(zone), {
+              method: "POST",
+              headers: {"Content-Type": "application/json"},
+              body: JSON.stringify({action: "interrupt", seat_id: seatId || ""})
+            });
+          }
+          if (current !== epoch) return;
+          showToast((caseId ? `${caseId} · ` : "") + t("dock.stopped", "사용자에 의해 실행이 중단되었습니다."));
+          queueDockLiveRefresh(0);
+          await refresh({silent: true});
+        } catch (err) {
+          if (current === epoch) {
+            showToast(err?.message || t("dock.stopFailed", "실행 중단에 실패했습니다."), {level: "error"});
+          }
+        }
+      }
+    });
+  }
+
   async function stopDockMessage(seatId, msg) {
     if (!seatId || !msg || !msg.pending || msg._stopping || !canOperate) return;
     const current = epoch;
@@ -136,6 +244,21 @@
     replaceDockMessage(seatId, msg);
     syncDockStopButton();
     try {
+      if (msg.liveRunId) {
+        const res = await request("/api/runs/" + encodeURIComponent(msg.liveRunId) + "/interrupt", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({reason: "operator_stop_dialog"})
+        });
+        if (current !== epoch) return;
+        if (!msg.caseId && !res?.interrupted_count && msg._abortController) {
+          msg._abortController.abort();
+        } else if (!msg._abortController) {
+          queueDockLiveRefresh(0);
+        }
+        showToast((msg.caseId ? `${msg.caseId} · ` : "") + t("dock.stopped", "사용자에 의해 실행이 중단되었습니다."));
+        return;
+      }
       if (msg.caseId) {
         await request("/api/cases/" + encodeURIComponent(msg.caseId) + "/steer?zone=" + encodeURIComponent(zone), {
           method: "POST",
@@ -217,16 +340,17 @@
     syncDockDestination();
     setDockDrawerOpen(true);
     try {
-      const res = await request("/api/cases/" + encodeURIComponent(run.case_id) + "/steer?zone=" + encodeURIComponent(zone), {
+      const res = await request("/api/runs/" + encodeURIComponent(run.run_id) + "/steer", {
         method:"POST", headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({action:"nudge", run_id:run.run_id, seat_id:run.seat_id, session_id:run.session_id, directive})
+        body:JSON.stringify({directive})
       });
       if (current !== epoch) return;
       const entry = res.entry;
-      if (!entry?.steer_id) throw new Error(t("dock.noReceipt", "추가 지시의 접수를 확인할 수 없습니다."));
+      const steerId = entry?.steer_id || `steer_${Date.now()}`;
+      const deliveryStatus = entry?.delivery_status || res.delivery_status || "registered";
       const thread = getDockMessages(run.seat_id);
-      if (!thread.some(m => m.inquiryId === entry.steer_id)) {
-        const msg = {role:"user", inquiryId:entry.steer_id, steeringStatus:entry.delivery_status || "registered", text:entry.directive, contextLabel:run.case_id, createdAt:entry.created_at || new Date().toISOString()};
+      if (!thread.some(m => m.inquiryId === steerId)) {
+        const msg = {role:"user", isSteer:true, inquiryId:steerId, steeringStatus:deliveryStatus, text:entry?.directive || directive, contextLabel:run.case_id || "", createdAt:entry?.created_at || new Date().toISOString()};
         thread.push(msg);
         appendDockMessage(run.seat_id, msg);
       }
@@ -235,7 +359,7 @@
         $("dock-input").dispatchEvent(new Event("input"));
         dockDestination = null;
       }
-      showToast(run.case_id + " · " + dockSteeringLabel(entry.delivery_status));
+      showToast((run.case_id ? run.case_id + " · " : "") + dockSteeringLabel(deliveryStatus));
     } catch (err) {
       if (current === epoch) {
         if (err.status === 409) {
@@ -301,7 +425,7 @@
     if (stopBtn) {
       stopBtn.onclick = () => {
         const target = findDockStoppableMsg(dockSeatId);
-        if (target) stopDockMessage(dockSeatId, target);
+        if (target) confirmStopDockMessage(dockSeatId, target);
       };
     }
     const scrollBottomBtn = $("dock-scroll-bottom");
@@ -612,7 +736,7 @@
         const thread = getDockMessages(targetSeatId);
         const waitingForAnswer = thread.some(m => m.role === "assistant" && m.pending && !m.caseId);
         const abortController = new AbortController();
-        const userMsg = {role: "user", requestId, text: question, contextLabel: contextChipText, createdAt: new Date().toISOString()};
+        const userMsg = {role: "user", isSteer: waitingForAnswer, steeringStatus: waitingForAnswer ? "queued_next_turn" : "", requestId, text: question, contextLabel: contextChipText, createdAt: new Date().toISOString()};
         thread.push(userMsg);
         appendDockMessage(targetSeatId, userMsg);
         const pendingMsg = {role: "assistant", requestId, seatLabel, text: waitingForAnswer ? t("dock.waitTurn", "앞선 대화 턴의 응답을 기다리는 중…") : t("dock.preparingAnswer", "응답을 정리하는 중입니다..."), pending: true, _abortController: abortController};
@@ -856,7 +980,7 @@
     getHazardBar: getScanline,
     setHazardBar: setScanline,
     syncPreferenceControls: () => { applyStaticLabels(); queueMicrotask(applyStaticLabels); },
-    resolve, resolveQuick, resolveCaseProposal, resolveDirective, prune, deployRelease, deployReleaseStage: deployRelease, mergeReleasePRs, resolveCaseConflict, rollbackRelease, archiveRelease, archiveReleasesBatch,
+    resolve, resolveQuick, resolveCaseProposal, resolveDirective, resolveBatch, rerender, prune, deployRelease, deployReleaseStage: deployRelease, mergeReleasePRs, resolveCaseConflict, rollbackRelease, archiveRelease, archiveReleasesBatch,
     exportRetro, publishCaseReport, publishReleaseDoc,
     startReleaseTests:id=>postManagerAction("/api/releases/"+encodeURIComponent(id)+"/tests",{},{
       workspaceCreate:Boolean(workspaceID),
@@ -898,7 +1022,7 @@
     runSchedulerJob, apiRequest, saveSchedulerRoutine, toggleSchedulerRoutine, deleteSchedulerRoutine, runSchedulerRoutine, saveSettings, runDoctor,
     steerCase, openCaseSteer, consumeSteerFocusCase,
     triageIssues, proposeIssues, syncWorkspaceIssues, closeIssue, askSeat,
-    ask, inspectEvidence, onEvidenceInvalidated, renderMermaid, renderMarkdown
+    ask, inspectEvidence, onEvidenceInvalidated, renderMermaid, renderMarkdown, renderLiveActivity: renderLiveActivityStream, patchStageStrip, setCaseTurnActive, requestStopRun, openStopTurnDialog
   });
   window.__nervRenderMarkdown = renderMarkdown;
 })();

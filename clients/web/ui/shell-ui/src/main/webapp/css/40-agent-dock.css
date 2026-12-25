@@ -472,6 +472,25 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
 .dock-mk.ok { color: var(--md-sys-color-primary); }
 .dock-mk.fail { color: var(--md-sys-color-error); }
 .dock-mk.think { color: var(--md-sys-color-tertiary); }
+.dock-mk.running {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid color-mix(in srgb, var(--md-sys-color-primary) 26%, transparent);
+  border-top-color: var(--md-sys-color-primary);
+  animation: nerv-spin 0.8s linear infinite;
+}
+.dock-fold-duration {
+  flex: 0 0 auto;
+  font-family: var(--nerv-font-mono);
+  font-size: 0.7rem;
+  color: var(--md-sys-color-on-surface-variant);
+  padding: 0 4px;
+}
+@keyframes nerv-spin {
+  to { transform: rotate(360deg); }
+}
 .dock-msg-meta {
   display: inline-flex;
   flex-wrap: wrap;
@@ -712,6 +731,341 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
 .dock-subagent-detail {
   color: var(--md-sys-color-on-surface-variant);
   word-break: break-word;
+}
+.dock-harness-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  margin: 5px 0;
+  padding: 6px 10px;
+  border-radius: var(--md-sys-shape-corner-small, 4px);
+  font-size: 0.78rem;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-left: 3px solid var(--md-sys-color-secondary);
+  background: var(--md-sys-color-surface-container-low);
+}
+.dock-harness-row.is-council {
+  border-left-color: var(--md-sys-color-tertiary);
+}
+.dock-harness-row.is-warning,
+.dock-harness-row.is-permission {
+  border-left-color: var(--md-sys-color-error);
+}
+.dock-harness-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: var(--md-sys-shape-corner-small, 4px);
+  font-family: var(--nerv-font-mono);
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  background: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+}
+.dock-harness-row.is-council .dock-harness-badge {
+  background: var(--md-sys-color-tertiary-container);
+  color: var(--md-sys-color-on-tertiary-container);
+}
+.dock-harness-row.is-warning .dock-harness-badge,
+.dock-harness-row.is-permission .dock-harness-badge {
+  background: var(--md-sys-color-error-container);
+  color: var(--md-sys-color-on-error-container);
+}
+.dock-harness-text {
+  color: var(--md-sys-color-on-surface);
+  word-break: break-word;
+  flex: 1 1 180px;
+}
+.nerv-turnbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 8px 0;
+  padding: 5px 10px;
+  border-radius: var(--md-sys-shape-corner-small, 4px);
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-primary) 34%, var(--md-sys-color-outline-variant));
+  background: color-mix(in srgb, var(--md-sys-color-primary) 8%, var(--md-sys-color-surface-container-low));
+  font-size: 0.76rem;
+  color: var(--md-sys-color-on-surface);
+}
+.nerv-turnbar.is-thinking {
+  border-color: color-mix(in srgb, var(--md-sys-color-tertiary) 40%, var(--md-sys-color-outline-variant));
+}
+.nerv-turnbar-spinner {
+  flex: 0 0 auto;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  border: 2px solid color-mix(in srgb, var(--md-sys-color-primary) 26%, transparent);
+  border-top-color: var(--md-sys-color-primary);
+  animation: nerv-spin 0.8s linear infinite;
+}
+.nerv-turnbar-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+.nerv-turnbar-elapsed {
+  flex: 0 0 auto;
+  font-family: var(--nerv-font-mono);
+  font-size: 0.72rem;
+  color: var(--md-sys-color-on-surface-variant);
+}
+.agent-live-activity {
+  margin-top: 6px;
+}
+/* CASE-NERV-738: Global top turnbar, StageStrip, Session Facts Bar, Pending Inbox Banner */
+.global-turnbar {
+  position: fixed;
+  top: var(--nerv-top-offset, 0px);
+  left: 0;
+  right: 0;
+  width: 100%;
+  height: 3px;
+  --md-linear-progress-track-height: 3px;
+  --md-linear-progress-active-indicator-height: 3px;
+  --md-linear-progress-active-indicator-color: var(--md-sys-color-primary);
+  --md-linear-progress-track-color: transparent;
+  z-index: 95;
+  pointer-events: none;
+}
+.dock-facts-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-bottom: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface-container-lowest);
+  font-size: 0.72rem;
+}
+.dock-fact-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  border-radius: var(--md-sys-shape-corner-small, 4px);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface-container-low);
+  color: var(--md-sys-color-on-surface);
+  max-width: 200px;
+}
+.dock-fact-chip.is-active {
+  border-color: var(--md-sys-color-primary);
+  color: var(--md-sys-color-primary);
+}
+.dock-fact-chip.is-warn {
+  border-color: var(--md-sys-color-error);
+  color: var(--md-sys-color-error);
+}
+.dock-fact-chip.is-ok {
+  border-color: color-mix(in srgb, var(--md-sys-color-primary) 35%, var(--md-sys-color-outline-variant));
+}
+.dock-fact-key {
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: 0.68rem;
+}
+.dock-fact-val {
+  font-family: var(--nerv-font-mono);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.nerv-stage-strip {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  overflow-x: auto;
+  white-space: nowrap;
+  padding: 5px 12px;
+  font-size: 0.74rem;
+  border-bottom: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface-container-low);
+  scrollbar-width: thin;
+}
+.case-stage-strip {
+  margin-top: 6px;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: var(--md-sys-shape-corner-small, 4px);
+  padding: 6px 10px;
+}
+.stage-strip-arrow {
+  color: var(--md-sys-color-on-surface-variant);
+  opacity: 0.65;
+  flex: 0 0 auto;
+}
+.stage-strip-node {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: var(--md-sys-shape-corner-small, 4px);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface-container);
+  color: var(--md-sys-color-on-surface-variant);
+  flex: 0 0 auto;
+}
+.stage-strip-node.is-boundary {
+  font-weight: 600;
+}
+.stage-strip-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--md-sys-color-outline);
+  flex: 0 0 auto;
+}
+.stage-strip-node[data-status="done"] {
+  border-color: color-mix(in srgb, var(--md-sys-color-primary) 45%, var(--md-sys-color-outline-variant));
+  color: var(--md-sys-color-on-surface);
+}
+.stage-strip-node[data-status="done"] .stage-strip-dot {
+  background: var(--md-sys-color-primary);
+}
+.stage-strip-node[data-status="running"] {
+  border-color: var(--md-sys-color-primary);
+  background: color-mix(in srgb, var(--md-sys-color-primary) 12%, var(--md-sys-color-surface-container));
+  color: var(--md-sys-color-primary);
+  font-weight: 600;
+}
+.stage-strip-node[data-status="running"] .stage-strip-dot {
+  background: var(--md-sys-color-primary);
+  animation: nerv-pulse-dot 1.2s ease-in-out infinite;
+}
+.stage-strip-node[data-status="failed"] {
+  border-color: var(--md-sys-color-error);
+  background: color-mix(in srgb, var(--md-sys-color-error) 10%, var(--md-sys-color-surface-container));
+  color: var(--md-sys-color-error);
+  font-weight: 600;
+}
+.stage-strip-node[data-status="failed"] .stage-strip-dot {
+  background: var(--md-sys-color-error);
+}
+.stage-strip-label {
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@keyframes nerv-pulse-dot {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.8); }
+}
+.dock-pending-inbox-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 12px;
+  border-top: 1px solid color-mix(in srgb, var(--md-sys-color-tertiary) 45%, var(--md-sys-color-outline-variant));
+  background: color-mix(in srgb, var(--md-sys-color-tertiary) 10%, var(--md-sys-color-surface-container));
+  font-size: 0.78rem;
+}
+.dock-pending-inbox-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  color: var(--md-sys-color-on-surface);
+}
+.dock-pending-inbox-btn {
+  flex: 0 0 auto;
+  padding: 3px 10px;
+  border-radius: var(--md-sys-shape-corner-small, 4px);
+  border: 1px solid var(--md-sys-color-primary);
+  background: var(--md-sys-color-primary);
+  color: var(--md-sys-color-on-primary);
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+/* CASE-NERV-739: StopDialog, STEER badge, and /cases/{id} live Stop button */
+.dock-steer-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  margin-right: 6px;
+  border-radius: var(--md-sys-shape-corner-small, 4px);
+  font-family: var(--nerv-font-mono);
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  background: var(--md-sys-color-tertiary-container);
+  color: var(--md-sys-color-on-tertiary-container);
+}
+.dock-msg.user.is-steer {
+  border-left: 3px solid var(--md-sys-color-tertiary);
+}
+.stop-turn-content {
+  min-width: min(360px, 80vw);
+}
+.stop-turn-desc {
+  margin: 0 0 12px 0;
+  font-size: 0.88rem;
+  color: var(--md-sys-color-on-surface-variant);
+}
+.stop-turn-meta {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--md-sys-shape-corner-small, 4px);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface-container-low);
+  font-size: 0.82rem;
+}
+.stop-turn-meta > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+.stop-turn-meta dt {
+  color: var(--md-sys-color-on-surface-variant);
+}
+.stop-turn-meta dd {
+  margin: 0;
+  font-family: var(--nerv-font-mono);
+  font-weight: 600;
+  color: var(--md-sys-color-on-surface);
+  text-align: right;
+}
+.stop-turn-dialog .danger-btn {
+  --md-filled-button-container-color: var(--md-sys-color-error);
+  --md-filled-button-label-text-color: var(--md-sys-color-on-error);
+}
+.case-live-stop-btn {
+  margin-left: auto;
+  padding: 2px 9px;
+  border-radius: var(--md-sys-shape-corner-small, 4px);
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-error) 55%, var(--md-sys-color-outline-variant));
+  background: color-mix(in srgb, var(--md-sys-color-error) 12%, transparent);
+  color: var(--md-sys-color-error);
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.case-live-stop-btn:hover {
+  background: var(--md-sys-color-error);
+  color: var(--md-sys-color-on-error);
+}
+@media (prefers-reduced-motion: reduce) {
+  .dock-mk.running,
+  .nerv-turnbar-spinner,
+  .stage-strip-node[data-status="running"] .stage-strip-dot {
+    animation: none;
+  }
+  .global-turnbar {
+    background: var(--md-sys-color-primary);
+  }
 }
 .dock-empty {
   color: var(--md-sys-color-on-surface-variant);

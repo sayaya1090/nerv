@@ -134,7 +134,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			_, pattern := s.mux.Handler(r)
 			allowed := pattern == "POST /api/stream/ticket" || pattern == "POST /api/logout"
 			if session != nil && session.grant.Role == "operator" {
-				allowed = allowed || pattern == "POST /api/remote-handoffs" || pattern == "POST /api/cases/{caseID}/solve" || pattern == "POST /api/cases/{caseID}/steer"
+				allowed = allowed || pattern == "POST /api/remote-handoffs" || pattern == "POST /api/cases/{caseID}/solve" || pattern == "POST /api/cases/{caseID}/steer" || pattern == "POST /api/runs/{runID}/interrupt" || pattern == "POST /api/runs/{runID}/steer"
 			}
 			if priv != privSecureManager && !allowed {
 				writeJSONError(w, http.StatusForbidden, "mutation requires secure manager session token")
@@ -209,6 +209,9 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/seats", s.handleSeats)
 	s.mux.HandleFunc("GET /api/seats/{seatID}/sessions", s.handleSearchSeatSessions)
 	s.mux.HandleFunc("GET /api/seats/{seatID}/sessions/{sessionID}", s.handleSeatSessionTranscript)
+	s.mux.HandleFunc("GET /api/seats/{seatID}/sessions/{sessionID}/controls", s.handleGetSeatSessionControls)
+	s.mux.HandleFunc("POST /api/seats/{seatID}/sessions/{sessionID}/compact", s.handleCompactSeatSession)
+	s.mux.HandleFunc("POST /api/seats/{seatID}/sessions/{sessionID}/council-mode", s.handleSetSeatSessionCouncilMode)
 	s.mux.HandleFunc("GET /api/seat-folder", s.handleSeatFolder)
 	s.mux.HandleFunc("POST /api/seats", s.handleProvisionSeat)
 	s.mux.HandleFunc("POST /api/team-roles", s.handleTeamRoles)
@@ -217,6 +220,8 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("DELETE /api/seats/{seatID}", s.handleDeleteSeat)
 	s.mux.HandleFunc("POST /api/seats/{seatID}/ask", s.handleAskSeat)
 	s.mux.HandleFunc("POST /api/seats/{seatID}/cancel", s.handleCancelSeatRun)
+	s.mux.HandleFunc("POST /api/runs/{runID}/interrupt", s.handleInterruptRun)
+	s.mux.HandleFunc("POST /api/runs/{runID}/steer", s.handleSteerRun)
 	s.mux.HandleFunc("POST /api/seats/{seatID}/switch", s.handleSwitchSeat)
 	s.mux.HandleFunc("POST /api/seats/{seatID}/dream", s.handleDreamSeat)
 	s.mux.HandleFunc("POST /api/seats/{seatID}/restart", s.handleRestartSeat)

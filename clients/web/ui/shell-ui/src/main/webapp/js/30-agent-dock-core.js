@@ -259,10 +259,77 @@
     const blocks = [];
     let curKind = "";
     let curBuf = [];
+    let curToolItems = [];
+    const runningByCallId = new Map();
+    const allToolItems = [];
+
+    const parseToolInline = (raw) => {
+      const isStart = raw.startsWith("[tool:start] ");
+      const isDone = raw.startsWith("[tool:done] ");
+      const failed = raw.startsWith("[tool:fail] ");
+      const isCmd = /^\[cmd\]\s*/i.test(raw);
+      const status = isStart ? "running" : (failed ? "fail" : "done");
+      const cleaned = raw.replace(/^\[(tool:start|tool:done|tool:fail|tool|cmd)\]\s*/i, "");
+      let arrowIdx = -1;
+      if (!isCmd) {
+        let depth = 0, inQ = false, esc = false;
+        for (let i = 0; i < cleaned.length; i++) {
+          const ch = cleaned[i];
+          if (inQ) {
+            if (esc) esc = false;
+            else if (ch === "\\") esc = true;
+            else if (ch === "\"") inQ = false;
+            continue;
+          }
+          if (ch === "\"") { inQ = true; continue; }
+          if (ch === "{" || ch === "[") { depth++; continue; }
+          if (ch === "}" || ch === "]") { if (depth > 0) depth--; continue; }
+          if (depth === 0 && cleaned.startsWith(" => ", i)) { arrowIdx = i; break; }
+        }
+      }
+      const left = arrowIdx >= 0 ? cleaned.slice(0, arrowIdx).trim() : cleaned;
+      const out = arrowIdx >= 0 ? cleaned.slice(arrowIdx + 4).trim() : "";
+      const pipeIdx = left.indexOf(" | ");
+      let name = left, args = "", duration = "", callId = "";
+      if (pipeIdx > 0) {
+        name = left.slice(0, pipeIdx).trim();
+        args = left.slice(pipeIdx + 3).trim();
+      } else {
+        if (!isCmd && (isDone || failed)) {
+          const durMatch = name.match(/\s+\((\d+(?:\.\d+)?(?:ms|s)|\d+m\d{2}s)\)\s*$/);
+          if (durMatch) {
+            duration = durMatch[1];
+            name = name.slice(0, durMatch.index).trim();
+          }
+        }
+        const sp = name.indexOf(" ");
+        if (sp > 0 && !/^\(exit\s+\d+\)$/.test(name.slice(sp + 1).trim())) {
+          args = name.slice(sp + 1).trim();
+          name = name.slice(0, sp).trim();
+        }
+      }
+      if (isStart || isDone || failed) {
+        const hashIdx = name.indexOf("#");
+        if (hashIdx >= 0) {
+          const afterHash = name.slice(hashIdx + 1);
+          const sp = afterHash.indexOf(" ");
+          callId = (sp >= 0 ? afterHash.slice(0, sp) : afterHash).trim();
+          const trailing = sp >= 0 ? afterHash.slice(sp).trim() : "";
+          name = (name.slice(0, hashIdx).trim() + (trailing ? " " + trailing : "")).trim();
+        }
+      }
+      return {name: name || (callId ? "" : "tool"), callId, args, out, duration, status, failed, raw};
+    };
+
     const flushBlock = () => {
-      if (!curKind || curBuf.length === 0) { curKind = ""; curBuf = []; return; }
+      if (!curKind || (curBuf.length === 0 && curToolItems.length === 0)) {
+        curKind = "";
+        curBuf = [];
+        curToolItems = [];
+        return;
+      }
       if (curKind === "tool") {
-        blocks.push({kind: "tool", lines: curBuf.slice()});
+        blocks.push({kind: "tool", lines: curBuf.slice(), items: curToolItems.slice()});
       } else if (curKind === "thinking") {
         const joined = curBuf.join("\n").trim();
         if (joined) blocks.push({kind: "thinking", text: joined});
@@ -272,6 +339,7 @@
       }
       curKind = "";
       curBuf = [];
+      curToolItems = [];
     };
     const splitLines = [];
     let inFence = false;
@@ -283,7 +351,7 @@
       }
       if (!inFence) {
         const unglued = ln.replace(
-          /([^\n])(\[(?:tool:fail|tool|cmd|thinking)\]\s|\[(?:subagent:(?:start|done|fail)|compaction:(?:start|done))\])/g,
+          /([^\n])(\[(?:tool:start|tool:done|tool:fail|tool|cmd|thinking|harness|council(?:\/[^\]]+)?|permission|warning|note)\]\s|\[(?:subagent:(?:start|done|fail)|compaction:(?:start|done))\])/g,
           "$1\n$2"
         );
         for (const sub of unglued.split("\n")) splitLines.push(sub);
@@ -298,11 +366,57 @@
     };
     for (const rawLine of splitLines) {
       const line = rawLine.trim();
-      if (line.startsWith("[tool] ") || line.startsWith("[tool:fail] ") || line.startsWith("[cmd] ")) {
+      if (line.startsWith("[tool:start] ") || line.startsWith("[tool:done] ") || line.startsWith("[tool:fail] ") || line.startsWith("[tool] ") || line.startsWith("[cmd] ")) {
         finishActiveCompactions();
         toolCalls.push(line);
+        const parsedTool = parseToolInline(line);
+        if (parsedTool.status === "done" || parsedTool.status === "fail") {
+          let target = null;
+          if (parsedTool.callId && runningByCallId.has(parsedTool.callId)) {
+            target = runningByCallId.get(parsedTool.callId);
+            runningByCallId.delete(parsedTool.callId);
+          } else if (parsedTool.name) {
+            const wantLower = parsedTool.name.toLowerCase();
+            for (let i = allToolItems.length - 1; i >= 0; i--) {
+              const cand = allToolItems[i];
+              if (cand.status === "running" && cand.name && cand.name.toLowerCase() === wantLower) {
+                target = cand;
+                if (cand.callId) runningByCallId.delete(cand.callId);
+                break;
+              }
+            }
+          }
+          if (target) {
+            target.status = parsedTool.status;
+            target.failed = parsedTool.failed;
+            if (parsedTool.out) target.out = parsedTool.out;
+            if (parsedTool.duration) target.duration = parsedTool.duration;
+            if (!target.name && parsedTool.name) target.name = parsedTool.name;
+            continue;
+          }
+        }
         if (curKind !== "tool") { flushBlock(); curKind = "tool"; }
         if (curBuf[curBuf.length - 1] !== line) curBuf.push(line);
+        if (!parsedTool.name) parsedTool.name = parsedTool.callId || "tool";
+        curToolItems.push(parsedTool);
+        allToolItems.push(parsedTool);
+        if (parsedTool.status === "running" && parsedTool.callId) {
+          runningByCallId.set(parsedTool.callId, parsedTool);
+        }
+      } else if (line.startsWith("[harness] ") || line.startsWith("[council] ") || line.startsWith("[council/") || line.startsWith("[permission] ") || line.startsWith("[warning] ") || line.startsWith("[note] ")) {
+        finishActiveCompactions();
+        flushBlock();
+        const closeIdx = line.indexOf("]");
+        const rawTag = closeIdx > 1 ? line.slice(1, closeIdx).trim() : "harness";
+        const body = closeIdx > 1 ? line.slice(closeIdx + 1).trim() : line;
+        const lowerTag = rawTag.toLowerCase();
+        const category = lowerTag.startsWith("council") ? "council"
+          : (lowerTag === "permission" ? "permission"
+            : (lowerTag === "warning" ? "warning"
+              : (lowerTag === "note" ? "note" : "harness")));
+        if (body) {
+          blocks.push({kind: "harness", category, tag: rawTag, text: body});
+        }
       } else if (line.startsWith("[compaction:start]") || line.startsWith("[compaction:done]")) {
         flushBlock();
         const active = line.startsWith("[compaction:start]");
@@ -353,11 +467,35 @@
       }
     }
     flushBlock();
+
+    const runningTools = allToolItems.filter(it => it.status === "running").map(it => it.name || it.callId || "tool");
+    const activeCompaction = blocks.some(b => b.kind === "compaction" && b.active);
+    let activeSubagent = "";
+    for (let i = blocks.length - 1; i >= 0; i--) {
+      if (blocks[i].kind === "subagent" && blocks[i].status === "running") {
+        activeSubagent = blocks[i].role || "subagent";
+        break;
+      }
+    }
+    const lastBlock = blocks[blocks.length - 1];
+    let phase = "answering";
+    if (activeCompaction) phase = "compacting";
+    else if (runningTools.length > 0) phase = "tool";
+    else if (activeSubagent) phase = "subagent";
+    else if (lastBlock && lastBlock.kind === "thinking") phase = "thinking";
+
     return {
       blocks,
       toolCalls,
       thinking: thinkingLines.join("\n"),
-      text: textLines.join("\n")
+      text: textLines.join("\n"),
+      turnState: {
+        phase,
+        runningTools,
+        activeToolName: runningTools[runningTools.length - 1] || "",
+        activeCompaction,
+        activeSubagent
+      }
     };
   }
 
@@ -376,9 +514,10 @@
         msg.cacheUsage?.output_tokens === usage?.output_tokens &&
         msg.cacheUsage?.last_input_tokens === usage?.last_input_tokens) return;
     const stream = parseLiveRunStream(raw);
+    if (!msg.startedAt) msg.startedAt = run.started_at || new Date().toISOString();
     Object.assign(msg, {liveOutput:raw, liveHeadline:run.output_headline, tokensUsed:used, compacting, compactionNote,
       text:stream.text || run.output_headline || (run.case_id ? t("dock.caseProcessing", "{id} 처리 중입니다...", {id: run.case_id}) : t("dock.preparingAnswer", "응답을 정리하는 중입니다...")),
-      toolCalls:stream.toolCalls, thinking:stream.thinking, streamBlocks:stream.blocks, cacheUsage:usage});
+      toolCalls:stream.toolCalls, thinking:stream.thinking, streamBlocks:stream.blocks, turnState:stream.turnState, cacheUsage:usage});
     if (fresh) appendDockMessage(seatId, msg);
     else replaceDockMessage(seatId, msg);
   }

@@ -1,3 +1,249 @@
+  function formatElapsedDuration(startedAtIso) {
+    const startMs = startedAtIso ? Date.parse(startedAtIso) : NaN;
+    if (!Number.isFinite(startMs) || startMs <= 0) return "";
+    const diffSec = Math.max(0, Math.floor((Date.now() - startMs) / 1000));
+    if (diffSec < 60) return `${diffSec}s`;
+    const min = Math.floor(diffSec / 60);
+    const sec = diffSec % 60;
+    return `${min}m ${String(sec).padStart(2, "0")}s`;
+  }
+
+  function renderTurnProgressBar(turnState, startedAtIso) {
+    const st = turnState && typeof turnState === "object" ? turnState : {phase: "answering", runningTools: []};
+    const phase = st.phase || "answering";
+    const bar = document.createElement("div");
+    bar.className = `nerv-turnbar is-${phase}`;
+    bar.dataset.phase = phase;
+    bar.setAttribute("role", "status");
+    bar.setAttribute("aria-live", "polite");
+
+    const dot = document.createElement("span");
+    dot.className = "nerv-turnbar-spinner";
+    dot.setAttribute("aria-hidden", "true");
+
+    const label = document.createElement("span");
+    label.className = "nerv-turnbar-label";
+    if (phase === "compacting") {
+      label.textContent = t("dock.turnbar.compacting", "컨텍스트 압축 중");
+    } else if (phase === "tool") {
+      const toolName = st.activeToolName || (Array.isArray(st.runningTools) && st.runningTools[0]) || "tool";
+      const extra = Array.isArray(st.runningTools) && st.runningTools.length > 1
+        ? ` (+${st.runningTools.length - 1})`
+        : "";
+      label.textContent = t("dock.turnbar.tool", "도구 실행 중 · {tool}", {tool: toolName + extra});
+    } else if (phase === "subagent") {
+      label.textContent = t("dock.turnbar.subagent", "서브에이전트 실행 중 · {role}", {role: st.activeSubagent || "subagent"});
+    } else if (phase === "thinking") {
+      label.textContent = t("dock.turnbar.thinking", "생각 중");
+    } else {
+      label.textContent = t("dock.turnbar.answering", "응답 생성 중");
+    }
+    bar.append(dot, label);
+
+    const elapsedEl = document.createElement("span");
+    elapsedEl.className = "nerv-turnbar-elapsed";
+    const initialElapsed = formatElapsedDuration(startedAtIso);
+    if (initialElapsed) {
+      elapsedEl.textContent = initialElapsed;
+      bar.append(elapsedEl);
+      if (typeof setInterval === "function") {
+        const timer = setInterval(() => {
+          if (!bar.isConnected) {
+            clearInterval(timer);
+            return;
+          }
+          elapsedEl.textContent = formatElapsedDuration(startedAtIso);
+        }, 1000);
+      }
+    }
+    return bar;
+  }
+
+  function renderDockHarnessCard(blk) {
+    const rawTag = String(blk?.tag || blk?.category || "harness").trim();
+    const lowerTag = rawTag.toLowerCase();
+    const category = blk?.category || (
+      lowerTag.startsWith("council") ? "council"
+        : (lowerTag === "permission" ? "permission"
+          : (lowerTag === "warning" ? "warning"
+            : (lowerTag === "note" ? "note" : "harness")))
+    );
+    const row = document.createElement("div");
+    row.className = `dock-harness-row is-${category}`;
+    row.dataset.harnessCategory = category;
+
+    const badge = document.createElement("span");
+    badge.className = "dock-harness-badge";
+    if (category === "council") {
+      badge.textContent = rawTag.includes("/") ? `COUNCIL · ${rawTag.slice(rawTag.indexOf("/") + 1)}` : "COUNCIL";
+    } else if (category === "permission") {
+      badge.textContent = "PERMISSION";
+    } else if (category === "warning") {
+      badge.textContent = "WARNING";
+    } else if (category === "note") {
+      badge.textContent = "NOTE";
+    } else {
+      badge.textContent = "HARNESS";
+    }
+
+    const body = document.createElement("span");
+    body.className = "dock-harness-text";
+    body.textContent = String(blk?.text || "");
+    row.append(badge, body);
+    return row;
+  }
+
+  function mergeToolBlockItems(blk) {
+    if (Array.isArray(blk?.items) && blk.items.length > 0) return blk.items;
+    const lines = Array.isArray(blk?.lines) ? blk.lines : [];
+    const items = [];
+    const byCallId = new Map();
+    for (const line of lines) {
+      const tc = parseToolCallLine(line);
+      if (tc.status === "done" || tc.status === "fail") {
+        let target = null;
+        if (tc.callId && byCallId.has(tc.callId)) {
+          target = byCallId.get(tc.callId);
+          byCallId.delete(tc.callId);
+        } else if (tc.name) {
+          const low = tc.name.toLowerCase();
+          for (let i = items.length - 1; i >= 0; i--) {
+            if (items[i].status === "running" && items[i].name && items[i].name.toLowerCase() === low) {
+              target = items[i];
+              if (target.callId) byCallId.delete(target.callId);
+              break;
+            }
+          }
+        }
+        if (target) {
+          target.status = tc.status;
+          target.failed = tc.failed;
+          if (tc.out) target.out = tc.out;
+          if (tc.duration) target.duration = tc.duration;
+          continue;
+        }
+      }
+      if (!tc.name) tc.name = tc.callId || "tool";
+      items.push(tc);
+      if (tc.status === "running" && tc.callId) byCallId.set(tc.callId, tc);
+    }
+    return items;
+  }
+
+  function renderActivityBlocks(parent, blocks, opts = {}) {
+    if (!parent || !Array.isArray(blocks) || blocks.length === 0) return;
+    const foldState = opts.foldState || null;
+    const isLive = Boolean(opts.isLive);
+    const seatId = opts.seatId || (typeof dockSeatId !== "undefined" ? dockSeatId : "");
+    const mdFn = typeof opts.markdownRenderer === "function" ? opts.markdownRenderer : renderDockMarkdown;
+    let thinkingIdx = 0;
+    let toolIdx = 0;
+
+    for (const blk of blocks) {
+      if (!blk || !blk.kind) continue;
+      if (blk.kind === "thinking" && blk.text) {
+        const firstLine = blk.text.split("\n").map(s => s.trim()).find(Boolean) || "";
+        const prev = firstLine.length > 68 ? firstLine.slice(0, 67) + "…" : firstLine;
+        parent.append(createDockFold({
+          kind: "thinking",
+          title: t("dock.thinkingTitle", "생각 과정"),
+          preview: prev,
+          bodyText: blk.text,
+          isMarkdown: true,
+          foldState,
+          foldKey: `thinking:${thinkingIdx++}`
+        }));
+      } else if (blk.kind === "tool") {
+        const items = mergeToolBlockItems(blk);
+        if (items.length === 0) continue;
+        const toolsWrap = document.createElement("div");
+        toolsWrap.className = "dock-tools-list";
+        for (const tc of items) {
+          const effStatus = (tc.status === "running" && !isLive) ? "done" : (tc.status || (tc.failed ? "fail" : "done"));
+          const effFailed = effStatus === "fail" || Boolean(tc.failed);
+          const previewSrc = summarizeToolArgsPreview(tc.args) || tc.out || "";
+          const preview = previewSrc.length > 68 ? previewSrc.slice(0, 67) + "…" : previewSrc;
+          const foldKey = tc.callId ? `tool:${tc.callId}` : `tool:${toolIdx++}`;
+          toolsWrap.append(createDockFold({
+            kind: effFailed ? "failed" : "tool",
+            title: tc.name || "tool",
+            preview,
+            status: effStatus,
+            duration: tc.duration || "",
+            renderBody: (bodyEl) => {
+              if (tc.args) {
+                renderMdToolArgs(bodyEl, tc.args);
+              }
+              if (tc.out) {
+                const resEl = document.createElement("pre");
+                resEl.className = "md-tool-args";
+                resEl.textContent = tc.out;
+                bodyEl.append(resEl);
+              }
+              if (!tc.args && !tc.out) {
+                const rawEl = document.createElement("pre");
+                rawEl.className = "md-tool-args";
+                rawEl.textContent = tc.raw || tc.name || "";
+                bodyEl.append(rawEl);
+              }
+            },
+            failed: effFailed,
+            foldState,
+            foldKey
+          }));
+        }
+        parent.append(toolsWrap);
+      } else if (blk.kind === "harness") {
+        parent.append(renderDockHarnessCard(blk));
+      } else if (blk.kind === "compaction") {
+        const msg = {pending: isLive};
+        const isActiveCompaction = Boolean(blk.active && msg.pending);
+        parent.append(renderDockCompactionCard(isActiveCompaction, blk.detail || "", seatId));
+      } else if (blk.kind === "subagent") {
+        const row = document.createElement("div");
+        const st = blk.status === "fail" ? "fail" : (blk.status === "done" ? "done" : (isLive ? "running" : "done"));
+        row.className = `dock-subagent-row is-${st}`;
+        const badge = document.createElement("span");
+        badge.className = "dock-subagent-badge";
+        badge.textContent = st === "fail"
+          ? t("dock.subagentFail", "서브에이전트 실패")
+          : (st === "done" ? t("dock.subagentDone", "서브에이전트 완료") : t("dock.subagentRunning", "서브에이전트 실행"));
+        const roleEl = document.createElement("strong");
+        roleEl.className = "dock-subagent-role";
+        roleEl.textContent = blk.role || "subagent";
+        row.append(badge, roleEl);
+        if (blk.detail) {
+          const detEl = document.createElement("span");
+          detEl.className = "dock-subagent-detail";
+          detEl.textContent = blk.detail;
+          row.append(detEl);
+        }
+        parent.append(row);
+      } else if (blk.kind === "text" && blk.text) {
+        const segBody = document.createElement("div");
+        segBody.className = "dock-msg-body";
+        mdFn(segBody, blk.text);
+        parent.append(segBody);
+      }
+    }
+  }
+
+  function renderLiveActivityStream(container, rawOutput, isLive = true, startedAtIso = "") {
+    if (!container) return;
+    if (!container._nervFoldState) container._nervFoldState = Object.create(null);
+    const stream = parseLiveRunStream(rawOutput || "");
+    container.replaceChildren();
+    container.classList.add("nerv-live-activity");
+    if (isLive) {
+      container.append(renderTurnProgressBar(stream.turnState, startedAtIso));
+    }
+    renderActivityBlocks(container, stream.blocks, {
+      foldState: container._nervFoldState,
+      isLive: Boolean(isLive),
+      markdownRenderer: (el, txt) => renderMarkdown(el, txt, { className: "dock-md" })
+    });
+  }
+
   function parseCompactTok(raw) {
     const m = /^(\d+(?:\.\d+)?)([kKmM])?$/.exec(String(raw || "").trim());
     if (!m) return 0;
@@ -163,6 +409,13 @@
     const item = document.createElement("div");
     item.className = `dock-msg ${msg.role}${msg.pending ? " pending" : ""}${msg.error ? " error" : ""}${(msg.status === "cancelled" || msg.status === "interrupted") ? " cancelled" : ""}`;
     if (msg.role === "user") {
+      if (msg.isSteer || msg.steeringStatus) {
+        item.classList.add("is-steer");
+        const steerBadge = document.createElement("span");
+        steerBadge.className = "dock-steer-badge";
+        steerBadge.textContent = "STEER";
+        item.append(steerBadge);
+      }
       if (msg.contextLabel) {
         const ctx = document.createElement("span");
         ctx.className = "dock-msg-ctx";
@@ -227,7 +480,7 @@
         stopBtn.disabled = Boolean(msg._stopping);
         const stopLabel = msg._stopping ? t("dock.stopping", "중단 중…") : t("dock.stop", "중단");
         setDockIconBtn(stopBtn, msg._stopping ? "stopping" : "stop", stopLabel, stopLabel);
-        stopBtn.onclick = () => stopDockMessage(dockSeatId, msg);
+        stopBtn.onclick = () => confirmStopDockMessage(dockSeatId, msg);
         headActions.append(stopBtn);
         if (msg.compacting) {
           const compactBadge = document.createElement("span");
@@ -285,7 +538,21 @@
             showToast(t("dock.copyFailed", "클립보드에 복사하지 못했습니다."));
           }
         };
-        actions.append(sourceBtn, copyBtn);
+        const plainCopyBtn = document.createElement("button");
+        plainCopyBtn.type = "button";
+        plainCopyBtn.className = "dock-mini-btn dock-copy-plain-btn";
+        plainCopyBtn.textContent = t("dock.copyPlain", "서식 없이 복사");
+        plainCopyBtn.title = t("dock.copyPlainTitle", "마크다운 서식을 제거한 순수 원문 복사");
+        plainCopyBtn.onclick = async () => {
+          try {
+            await navigator.clipboard.writeText(stripMarkdownToPlainText(parsed.answer || msg.text || ""));
+            plainCopyBtn.textContent = t("dock.copied", "복사됨");
+            setTimeout(() => { plainCopyBtn.textContent = t("dock.copyPlain", "서식 없이 복사"); }, 1400);
+          } catch {
+            showToast(t("dock.copyFailed", "클립보드에 복사하지 못했습니다."));
+          }
+        };
+        actions.append(sourceBtn, copyBtn, plainCopyBtn);
         if (msg.caseId && msg.outputId && !msg.fullReportLoaded) {
           const reportBtn = document.createElement("button");
           reportBtn.type = "button";
@@ -318,102 +585,31 @@
         msg._foldState = Object.create(null);
       }
       const foldState = msg._foldState;
-      let thinkingIdx = 0;
-      let toolIdx = 0;
-
-      const appendThinkingBlock = (parent, thinkingText) => {
-        if (!thinkingText) return;
-        const firstLine = thinkingText.split("\n").map(s => s.trim()).find(Boolean) || "";
-        const prev = firstLine.length > 68 ? firstLine.slice(0, 67) + "…" : firstLine;
-        parent.append(createDockFold({
-          kind: "thinking",
-          title: t("dock.thinkingTitle", "생각 과정"),
-          preview: prev,
-          bodyText: thinkingText,
-          isMarkdown: true,
-          foldState,
-          foldKey: `thinking:${thinkingIdx++}`
-        }));
-      };
-      const appendToolCallsBlock = (parent, lines) => {
-        if (!Array.isArray(lines) || lines.length === 0) return;
-        const toolsWrap = document.createElement("div");
-        toolsWrap.className = "dock-tools-list";
-        for (const line of lines) {
-          const tc = parseToolCallLine(line);
-          const previewSrc = summarizeToolArgsPreview(tc.args) || tc.out || "";
-          const preview = previewSrc.length > 68 ? previewSrc.slice(0, 67) + "…" : previewSrc;
-          toolsWrap.append(createDockFold({
-            kind: tc.failed ? "failed" : "tool",
-            title: tc.name,
-            preview,
-            renderBody: (bodyEl) => {
-              if (tc.args) {
-                renderMdToolArgs(bodyEl, tc.args);
-              }
-              if (tc.out) {
-                const resEl = document.createElement("pre");
-                resEl.className = "md-tool-args";
-                resEl.textContent = tc.out;
-                bodyEl.append(resEl);
-              }
-              if (!tc.args && !tc.out) {
-                const rawEl = document.createElement("pre");
-                rawEl.className = "md-tool-args";
-                rawEl.textContent = tc.raw;
-                bodyEl.append(rawEl);
-              }
-            },
-            failed: tc.failed,
-            foldState,
-            foldKey: `tool:${toolIdx++}`
-          }));
-        }
-        parent.append(toolsWrap);
-      };
-
       const hasStreamBlocks = !msg.error && Array.isArray(msg.streamBlocks) && msg.streamBlocks.length > 0;
+      if (msg.pending) {
+        item.append(renderTurnProgressBar(msg.turnState || null, msg.startedAt || msg.createdAt || ""));
+      }
       if (hasStreamBlocks) {
-        for (const blk of msg.streamBlocks) {
-          if (!blk || !blk.kind) continue;
-          if (blk.kind === "thinking") {
-            appendThinkingBlock(item, blk.text);
-          } else if (blk.kind === "tool") {
-            appendToolCallsBlock(item, blk.lines);
-          } else if (blk.kind === "compaction") {
-            const isActiveCompaction = Boolean(blk.active && msg.pending);
-            item.append(renderDockCompactionCard(isActiveCompaction, blk.detail || "", dockSeatId));
-          } else if (blk.kind === "subagent") {
-            const row = document.createElement("div");
-            const st = blk.status === "fail" ? "fail" : (blk.status === "done" ? "done" : "running");
-            row.className = `dock-subagent-row is-${st}`;
-            const badge = document.createElement("span");
-            badge.className = "dock-subagent-badge";
-            badge.textContent = st === "fail"
-              ? t("dock.subagentFail", "서브에이전트 실패")
-              : (st === "done" ? t("dock.subagentDone", "서브에이전트 완료") : t("dock.subagentRunning", "서브에이전트 실행"));
-            const roleEl = document.createElement("strong");
-            roleEl.className = "dock-subagent-role";
-            roleEl.textContent = blk.role || "subagent";
-            row.append(badge, roleEl);
-            if (blk.detail) {
-              const detEl = document.createElement("span");
-              detEl.className = "dock-subagent-detail";
-              detEl.textContent = blk.detail;
-              row.append(detEl);
-            }
-            item.append(row);
-          } else if (blk.kind === "text" && blk.text) {
-            const segBody = document.createElement("div");
-            segBody.className = "dock-msg-body";
-            renderDockMarkdown(segBody, blk.text);
-            item.append(segBody);
-          }
-        }
+        renderActivityBlocks(item, msg.streamBlocks, {
+          foldState,
+          isLive: Boolean(msg.pending),
+          seatId: dockSeatId,
+          markdownRenderer: renderDockMarkdown
+        });
       } else {
-        appendThinkingBlock(item, parsed.thinking);
-        appendToolCallsBlock(item, msg.toolCalls);
-
+        const fallbackBlocks = [];
+        if (parsed.thinking) fallbackBlocks.push({kind: "thinking", text: parsed.thinking});
+        if (Array.isArray(msg.toolCalls) && msg.toolCalls.length > 0) {
+          fallbackBlocks.push({kind: "tool", lines: msg.toolCalls});
+        }
+        if (fallbackBlocks.length > 0) {
+          renderActivityBlocks(item, fallbackBlocks, {
+            foldState,
+            isLive: Boolean(msg.pending),
+            seatId: dockSeatId,
+            markdownRenderer: renderDockMarkdown
+          });
+        }
         if (msg.pending || msg.error) {
           body.textContent = msg.text;
         } else {
@@ -552,6 +748,9 @@
     });
     if (wasPinned) scrollDockToBottom(true);
     syncDockStopButton();
+    syncDockFactsBar();
+    syncDockStageStrip();
+    syncGlobalTurnbar();
   }
 
   function renderDockMessages() {
@@ -574,5 +773,574 @@
     });
     if (messages.length > 0) scrollDockToBottom(true);
     syncDockStopButton();
+    syncDockSessionControlsBar();
+    syncDockFactsBar();
+    syncDockStageStrip();
+    syncDockPendingInboxBanner();
+    syncGlobalTurnbar();
+  }
+
+  // --- MAGI Session Context Compaction & Council Mode Controls (CASE-NERV-736) ---
+  function stripMarkdownToPlainText(raw) {
+    let text = String(raw || "");
+    text = text.replace(/```[a-zA-Z0-9_-]*\n?([\s\S]*?)```/g, "$1");
+    text = text.replace(/`([^`]+)`/g, "$1");
+    text = text.replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1");
+    text = text.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1");
+    text = text.replace(/^#{1,6}\s+/gm, "");
+    text = text.replace(/^\s*>\s?/gm, "");
+    text = text.replace(/(\*\*|__)(.*?)\1/g, "$2");
+    text = text.replace(/(\*|_)(.*?)\1/g, "$2");
+    text = text.replace(/~~(.*?)~~/g, "$1");
+    text = text.replace(/^\s*[-*+]\s+/gm, "• ");
+    return text.replace(/\n{3,}/g, "\n\n").trim();
+  }
+
+  const sessionControlStateMap = new Map();
+  let dockSessionControlsBound = false;
+
+  function sessionControlKey(seatId, sessionId) {
+    return String(seatId || "").trim() + "::" + String(sessionId || "").trim();
+  }
+
+  function getSessionControlEntry(seatId, sessionId) {
+    const key = sessionControlKey(seatId, sessionId);
+    let entry = sessionControlStateMap.get(key);
+    if (!entry) {
+      entry = {
+        seatId: String(seatId || "").trim(),
+        sessionId: String(sessionId || "").trim(),
+        supported: false,
+        loaded: false,
+        contextPercent: 0,
+        councilEnabled: null,
+        councilReadable: false,
+        compacting: false,
+        togglingCouncil: false,
+        error: ""
+      };
+      sessionControlStateMap.set(key, entry);
+    }
+    return entry;
+  }
+
+  async function loadSessionControls(seatId, sessionId, onUpdate) {
+    const cleanSeat = String(seatId || "").trim();
+    const cleanSess = String(sessionId || "").trim();
+    if (!cleanSeat || !cleanSess) return null;
+    const entry = getSessionControlEntry(cleanSeat, cleanSess);
+    try {
+      const url = "/api/seats/" + encodeURIComponent(cleanSeat) + "/sessions/" + encodeURIComponent(cleanSess)
+        + "/controls?zone=" + encodeURIComponent(zone || "secure");
+      const data = await request(url);
+      entry.loaded = true;
+      entry.supported = Boolean(data?.supported);
+      entry.contextPercent = Number(data?.context_percent || 0);
+      entry.councilReadable = Boolean(data?.council_readable);
+      entry.councilEnabled = entry.councilReadable && typeof data?.council_enabled === "boolean"
+        ? data.council_enabled
+        : null;
+      if (!entry.compacting && Boolean(data?.compacting)) {
+        entry.compacting = true;
+      }
+      entry.error = data?.error ? String(data.error) : "";
+    } catch (err) {
+      entry.loaded = true;
+      entry.error = String(err?.message || err || "");
+    }
+    if (typeof onUpdate === "function") onUpdate(entry);
+    return entry;
+  }
+
+  async function triggerSessionCompact(seatId, sessionId, onUpdate) {
+    const cleanSeat = String(seatId || "").trim();
+    const cleanSess = String(sessionId || "").trim();
+    if (!cleanSeat || !cleanSess) return false;
+    const entry = getSessionControlEntry(cleanSeat, cleanSess);
+    // In-flight guard keyed by (seatId, sessionId) survives panel re-renders.
+    if (entry.compacting) return false;
+    entry.compacting = true;
+    entry.error = "";
+    if (typeof onUpdate === "function") onUpdate(entry);
+    try {
+      const url = "/api/seats/" + encodeURIComponent(cleanSeat) + "/sessions/" + encodeURIComponent(cleanSess)
+        + "/compact?zone=" + encodeURIComponent(zone || "secure");
+      await request(url, {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({session_id: cleanSess})
+      });
+      showToast(t("dock.sessionControls.compactDone", "세션 컨텍스트를 압축했습니다."), {level: "success"});
+      return true;
+    } catch (err) {
+      entry.error = String(err?.message || err || t("dock.sessionControls.compactFailed", "컨텍스트 압축에 실패했습니다."));
+      showToast(entry.error, {level: "error"});
+      return false;
+    } finally {
+      entry.compacting = false;
+      if (typeof onUpdate === "function") onUpdate(entry);
+    }
+  }
+
+  async function toggleSessionCouncilMode(seatId, sessionId, onUpdate) {
+    const cleanSeat = String(seatId || "").trim();
+    const cleanSess = String(sessionId || "").trim();
+    if (!cleanSeat || !cleanSess) return false;
+    const entry = getSessionControlEntry(cleanSeat, cleanSess);
+    if (entry.togglingCouncil || !entry.councilReadable) return false;
+    const nextEnabled = !Boolean(entry.councilEnabled);
+    const confirmMsg = nextEnabled
+      ? t("dock.sessionControls.councilEnableConfirm", "카운슬 중간 검토를 켜면 프롬프트·컨텍스트 캐시 적중률에 영향을 줄 수 있습니다. 계속할까요?")
+      : t("dock.sessionControls.councilDisableConfirm", "카운슬 중간 검토를 끄면 프롬프트·컨텍스트 캐시 구성이 바뀝니다. 계속할까요?");
+    if (typeof window !== "undefined" && typeof window.confirm === "function" && !window.confirm(confirmMsg)) {
+      return false;
+    }
+    entry.togglingCouncil = true;
+    entry.error = "";
+    if (typeof onUpdate === "function") onUpdate(entry);
+    try {
+      const url = "/api/seats/" + encodeURIComponent(cleanSeat) + "/sessions/" + encodeURIComponent(cleanSess)
+        + "/council-mode?zone=" + encodeURIComponent(zone || "secure");
+      const res = await request(url, {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({session_id: cleanSess, enabled: nextEnabled})
+      });
+      entry.councilEnabled = typeof res?.council_enabled === "boolean" ? res.council_enabled : nextEnabled;
+      entry.councilReadable = true;
+      showToast(entry.councilEnabled
+        ? t("dock.sessionControls.councilEnabledToast", "카운슬 모드를 켰습니다.")
+        : t("dock.sessionControls.councilDisabledToast", "카운슬 모드를 껐습니다."), {level: "success"});
+      return true;
+    } catch (err) {
+      entry.error = String(err?.message || err || t("dock.sessionControls.councilFailed", "카운슬 모드 변경에 실패했습니다."));
+      showToast(entry.error, {level: "error"});
+      return false;
+    } finally {
+      entry.togglingCouncil = false;
+      if (typeof onUpdate === "function") onUpdate(entry);
+    }
+  }
+
+  function applySessionControlsToElements(bar, ctxEl, compactBtn, councilBtn, errEl, entry) {
+    if (!bar) return;
+    if (!entry || !entry.supported) {
+      bar.hidden = true;
+      return;
+    }
+    bar.hidden = false;
+    if (ctxEl) {
+      const pct = Math.max(0, Math.min(100, Math.round(Number(entry.contextPercent || 0))));
+      ctxEl.textContent = t("dock.sessionControls.contextPct", "컨텍스트 {pct}%", {pct});
+    }
+    if (compactBtn) {
+      compactBtn.disabled = Boolean(entry.compacting);
+      compactBtn.textContent = entry.compacting
+        ? t("dock.sessionControls.compacting", "압축 중…")
+        : t("dock.sessionControls.compact", "압축");
+    }
+    if (councilBtn) {
+      councilBtn.disabled = Boolean(entry.togglingCouncil || !entry.councilReadable);
+      if (entry.togglingCouncil) {
+        councilBtn.textContent = t("dock.sessionControls.councilApplying", "카운슬 적용 중…");
+      } else if (!entry.councilReadable) {
+        councilBtn.textContent = t("dock.sessionControls.councilUnknown", "카운슬: 확인 불가");
+      } else {
+        councilBtn.textContent = entry.councilEnabled
+          ? t("dock.sessionControls.councilOn", "카운슬: ON")
+          : t("dock.sessionControls.councilOff", "카운슬: OFF");
+      }
+      councilBtn.classList.toggle("is-active", Boolean(entry.councilReadable && entry.councilEnabled));
+    }
+    if (errEl) {
+      errEl.textContent = entry.error || "";
+      errEl.hidden = !entry.error;
+    }
+  }
+
+  function activeDockSessionIdForSeat(seatId) {
+    const clean = String(seatId || "").trim();
+    if (!clean) return "";
+    return String(dockSessionBySeat?.[clean] || dockPrivateSession || "").trim();
+  }
+
+  function syncDockSessionControlsBar() {
+    const bar = $("dock-session-controls");
+    const ctxEl = $("dock-ctx-usage");
+    const compactBtn = $("dock-compact-btn");
+    const councilBtn = $("dock-council-btn");
+    const errEl = $("dock-session-ctrl-err");
+    if (!bar) return;
+    if (!dockSessionControlsBound) {
+      dockSessionControlsBound = true;
+      if (compactBtn) {
+        compactBtn.addEventListener("click", () => {
+          const sid = dockSeatId;
+          const sess = activeDockSessionIdForSeat(sid);
+          triggerSessionCompact(sid, sess, e => applySessionControlsToElements(bar, ctxEl, compactBtn, councilBtn, errEl, e));
+        });
+      }
+      if (councilBtn) {
+        councilBtn.addEventListener("click", () => {
+          const sid = dockSeatId;
+          const sess = activeDockSessionIdForSeat(sid);
+          toggleSessionCouncilMode(sid, sess, e => applySessionControlsToElements(bar, ctxEl, compactBtn, councilBtn, errEl, e));
+        });
+      }
+    }
+    const sid = String(dockSeatId || "").trim();
+    const sess = activeDockSessionIdForSeat(sid);
+    if (!sid || !sess) {
+      bar.hidden = true;
+      return;
+    }
+    const entry = getSessionControlEntry(sid, sess);
+    applySessionControlsToElements(bar, ctxEl, compactBtn, councilBtn, errEl, entry);
+    if (!entry.loaded) {
+      loadSessionControls(sid, sess, e => {
+        if (dockSeatId === sid && activeDockSessionIdForSeat(sid) === sess) {
+          applySessionControlsToElements(bar, ctxEl, compactBtn, councilBtn, errEl, e);
+        }
+      });
+    }
+  }
+
+  function mountCaseSessionControlsBar(hostEl, seatId, sessionId) {
+    if (!hostEl) return;
+    const sid = String(seatId || "").trim();
+    const sess = String(sessionId || "").trim();
+    hostEl.replaceChildren();
+    if (!sid || !sess) return;
+    const bar = document.createElement("div");
+    bar.className = "case-session-controls";
+    bar.hidden = true;
+    const ctxEl = document.createElement("span");
+    ctxEl.className = "badge neutral dock-ctx-usage";
+    const compactBtn = document.createElement("button");
+    compactBtn.type = "button";
+    compactBtn.className = "session-ctrl-btn";
+    const councilBtn = document.createElement("button");
+    councilBtn.type = "button";
+    councilBtn.className = "session-ctrl-btn";
+    const errEl = document.createElement("span");
+    errEl.className = "session-ctrl-err";
+    errEl.hidden = true;
+    bar.append(ctxEl, compactBtn, councilBtn, errEl);
+    hostEl.append(bar);
+
+    const redraw = e => {
+      if (!bar.isConnected) return;
+      applySessionControlsToElements(bar, ctxEl, compactBtn, councilBtn, errEl, e);
+    };
+    compactBtn.addEventListener("click", () => triggerSessionCompact(sid, sess, redraw));
+    councilBtn.addEventListener("click", () => toggleSessionCouncilMode(sid, sess, redraw));
+    const entry = getSessionControlEntry(sid, sess);
+    redraw(entry);
+    loadSessionControls(sid, sess, redraw);
+  }
+
+  // --- CASE-NERV-738: StageStrip, Session Facts Bar, Global Turnbar, Pending Inbox Banner ---
+  let caseTurnActive = false;
+  let dockPendingBannerBound = false;
+
+  function normalizeStageStepStatus(raw) {
+    const s = String(raw || "").trim().toLowerCase();
+    if (s === "done" || s === "completed" || s === "passed") return "done";
+    if (s === "running" || s === "in_progress" || s === "active") return "running";
+    if (s === "failed" || s === "error" || s === "blocked" || s === "alert") return "failed";
+    return "waiting";
+  }
+
+  function patchStageStrip(container, stepsInput, caseState = "") {
+    if (!container) return;
+    let steps = [];
+    if (typeof stepsInput === "string") {
+      try {
+        const parsed = JSON.parse(stepsInput);
+        if (Array.isArray(parsed)) steps = parsed;
+      } catch { steps = []; }
+    } else if (Array.isArray(stepsInput)) {
+      steps = stepsInput;
+    }
+    if (!steps.length) {
+      container.hidden = true;
+      return;
+    }
+    container.hidden = false;
+    container.classList.add("nerv-stage-strip");
+
+    const normalized = steps.map((st, idx) => ({
+      key: String(st?.key || st?.step_id || st?.id || `step-${idx}`),
+      title: String(st?.title || st?.content || st?.step || st?.text || `${idx + 1}`).trim(),
+      status: normalizeStageStepStatus(st?.status || (st?.completed ? "done" : "waiting"))
+    }));
+
+    const anyStarted = normalized.some(s => s.status !== "waiting");
+    const allDone = normalized.length > 0 && normalized.every(s => s.status === "done");
+    const anyFailed = normalized.some(s => s.status === "failed");
+    const endDone = allDone || caseState === "verified" || caseState === "closed";
+
+    const flow = [
+      {key: "__start__", title: t("dock.stageStrip.start", "시작"), status: anyStarted ? "done" : "waiting", boundary: true},
+      ...normalized,
+      {key: "__end__", title: t("dock.stageStrip.end", "끝"), status: endDone ? "done" : (anyFailed ? "failed" : "waiting"), boundary: true}
+    ];
+
+    if (!container._stageStripNodes) {
+      container._stageStripNodes = new Map();
+    }
+    const nodeMap = container._stageStripNodes;
+    const keepKeys = new Set(flow.map(f => f.key));
+    for (const [k, rec] of nodeMap.entries()) {
+      if (!keepKeys.has(k)) {
+        rec.arrow?.remove();
+        rec.node?.remove();
+        nodeMap.delete(k);
+      }
+    }
+
+    for (let i = 0; i < flow.length; i++) {
+      const item = flow[i];
+      let rec = nodeMap.get(item.key);
+      if (!rec) {
+        let arrow = null;
+        if (i > 0) {
+          arrow = document.createElement("span");
+          arrow.className = "stage-strip-arrow";
+          arrow.setAttribute("aria-hidden", "true");
+          arrow.textContent = "→";
+        }
+        const node = document.createElement("span");
+        node.className = item.boundary ? "stage-strip-node is-boundary" : "stage-strip-node";
+        node.dataset.stepKey = item.key;
+        const dot = document.createElement("span");
+        dot.className = "stage-strip-dot";
+        dot.setAttribute("aria-hidden", "true");
+        const label = document.createElement("span");
+        label.className = "stage-strip-label";
+        node.append(dot, label);
+        rec = {arrow, node, label};
+        nodeMap.set(item.key, rec);
+        if (arrow) container.append(arrow);
+        container.append(node);
+      }
+      if (rec.node.dataset.status !== item.status) {
+        rec.node.dataset.status = item.status;
+      }
+      if (rec.label.textContent !== item.title) {
+        rec.label.textContent = item.title;
+      }
+      if (rec.node.title !== item.title) {
+        rec.node.title = item.title;
+      }
+    }
+  }
+
+  function extractTodosFromStreamOutput(rawOutput) {
+    if (!rawOutput) return [];
+    const lines = String(rawOutput).split("\n");
+    for (let i = lines.length - 1; i >= 0; i--) {
+      const ln = lines[i].trim();
+      if (!ln.startsWith("{") || !ln.endsWith("}")) continue;
+      if (!ln.includes('"todos"') && !ln.includes('"plan"')) continue;
+      try {
+        const obj = JSON.parse(ln);
+        const list = Array.isArray(obj?.todos) ? obj.todos : (Array.isArray(obj?.plan) ? obj.plan : null);
+        if (list && list.length > 0) return list;
+      } catch {}
+    }
+    return [];
+  }
+
+  function syncDockStageStrip() {
+    const strip = $("dock-stage-strip");
+    if (!strip) return;
+    const thread = getDockMessages(dockSeatId);
+    let steps = [];
+    for (let i = thread.length - 1; i >= 0; i--) {
+      const m = thread[i];
+      if (m && m.liveOutput) {
+        steps = extractTodosFromStreamOutput(m.liveOutput);
+        if (steps.length > 0) break;
+      }
+    }
+    patchStageStrip(strip, steps);
+  }
+
+  function shortFolderLabel(rawPath) {
+    const clean = String(rawPath || "").trim().replace(/\/+$/, "");
+    if (!clean) return "";
+    const parts = clean.split("/").filter(Boolean);
+    if (parts.length <= 2) return clean;
+    return "…/" + parts.slice(-2).join("/");
+  }
+
+  function syncDockFactsBar() {
+    const bar = $("dock-facts-bar");
+    if (!bar) return;
+    const sid = String(dockSeatId || "").trim();
+    const seat = Array.isArray(dockSeats) ? dockSeats.find(s => s && s.seat_id === sid) : null;
+    if (!seat) {
+      bar.hidden = true;
+      return;
+    }
+    bar.hidden = false;
+    const sess = activeDockSessionIdForSeat(sid);
+    const ctrl = sess ? getSessionControlEntry(sid, sess) : null;
+    const thread = getDockMessages(sid);
+    let usage = null;
+    for (let i = thread.length - 1; i >= 0; i--) {
+      if (thread[i]?.cacheUsage) { usage = thread[i].cacheUsage; break; }
+    }
+
+    const facts = [];
+    const model = String(seat.model || seat.delegate || "").trim();
+    if (model) {
+      facts.push({key: "model", label: t("dock.facts.model", "모델"), value: model, title: model});
+    }
+    const ctxLimit = resolveCompactionContextLimit(sid);
+    let ctxPct = null;
+    if (ctrl && typeof ctrl.context_ratio === "number" && ctrl.context_ratio >= 0) {
+      ctxPct = Math.round(ctrl.context_ratio * 100);
+    } else if (usage?.last_input_tokens > 0 && ctxLimit > 0) {
+      ctxPct = Math.min(100, Math.round((usage.last_input_tokens / ctxLimit) * 100));
+    }
+    if (ctxPct !== null) {
+      facts.push({key: "context", label: t("dock.facts.context", "컨텍스트"), value: `${ctxPct}%`, tone: ctxPct >= 80 ? "warn" : ""});
+    }
+    const inp = Number(usage?.input_tokens || 0);
+    const read = Number(usage?.read_tokens || 0);
+    if (inp > 0 && read >= 0) {
+      const cachePct = Math.round((read / inp) * 100);
+      facts.push({key: "cache", label: t("dock.facts.cache", "캐시"), value: `${cachePct}%`});
+    }
+    const folder = String(seat.folder || seat.start_dir || "").trim();
+    if (folder) {
+      facts.push({key: "folder", label: t("dock.facts.folder", "폴더"), value: shortFolderLabel(folder), title: folder});
+    }
+    const isBusy = Boolean(typeof dockBusy$ !== "undefined" && dockBusy$ ? dockBusy$.getValue() : false);
+    const streamEl = $("stream");
+    const streamOffline = Boolean(streamEl && (streamEl.dataset?.state === "offline" || streamEl.dataset?.state === "reconnecting" || streamEl.classList?.contains("offline") || streamEl.classList?.contains("reconnecting")));
+    const connVal = isBusy
+      ? t("dock.facts.running", "실행 중")
+      : (streamOffline ? t("dock.facts.reconnecting", "재연결 중") : t("dock.facts.connected", "연결됨"));
+    facts.push({key: "conn", label: t("dock.facts.status", "상태"), value: connVal, tone: isBusy ? "active" : (streamOffline ? "warn" : "ok")});
+
+    bar.replaceChildren();
+    for (const f of facts) {
+      const chip = document.createElement("span");
+      chip.className = "dock-fact-chip" + (f.tone ? ` is-${f.tone}` : "");
+      chip.dataset.fact = f.key;
+      if (f.title) chip.title = f.title;
+      const k = document.createElement("span");
+      k.className = "dock-fact-key";
+      k.textContent = f.label;
+      const v = document.createElement("strong");
+      v.className = "dock-fact-val";
+      v.textContent = f.value;
+      chip.append(k, v);
+      bar.append(chip);
+    }
+  }
+
+  function syncGlobalTurnbar() {
+    const bar = $("global-turnbar");
+    const dockActive = Boolean(typeof dockBusy$ !== "undefined" && dockBusy$ ? dockBusy$.getValue() : false);
+    const active = dockActive || Boolean(caseTurnActive);
+    if (bar) {
+      bar.hidden = !active;
+    }
+    if (typeof document !== "undefined" && document.body) {
+      document.body.classList.toggle("is-turn-active", active);
+    }
+  }
+
+  function setCaseTurnActive(active) {
+    caseTurnActive = Boolean(active);
+    syncGlobalTurnbar();
+  }
+
+  function findMatchingPendingInboxItems(payloadText, seatId, focusedCaseId, activeCaseRuns) {
+    if (!payloadText) return [];
+    let data = null;
+    try { data = JSON.parse(payloadText); } catch { return []; }
+    const items = Array.isArray(data?.items) ? data.items.filter(it => it && !it.resolved) : [];
+    if (!items.length) return [];
+    const assignees = data?.assignees || {};
+    const caseSeats = data?.case_seats || {};
+    const activeCaseIds = new Set();
+    if (focusedCaseId) activeCaseIds.add(focusedCaseId);
+    for (const r of (activeCaseRuns || [])) {
+      if (r && r.case_id && (!seatId || r.seat_id === seatId)) activeCaseIds.add(r.case_id);
+    }
+    return items.filter(it => {
+      const cid = String(it.case_id || "");
+      const did = String(it.decision_id || "");
+      if (cid && activeCaseIds.has(cid)) return true;
+      if (seatId) {
+        const assigned = String(assignees[did] || caseSeats[cid] || it.seat_id || "");
+        if (assigned && assigned === seatId) return true;
+      }
+      return false;
+    });
+  }
+
+  function syncDockPendingInboxBanner() {
+    const banner = $("dock-pending-inbox-banner");
+    const textEl = $("dock-pending-inbox-text");
+    const openBtn = $("dock-open-inbox-drawer-btn");
+    if (!banner || !textEl) return;
+    if (!dockPendingBannerBound && openBtn) {
+      dockPendingBannerBound = true;
+      openBtn.addEventListener("click", () => {
+        const focusId = banner.dataset.focusDecisionId || "";
+        if (typeof openInboxDrawer === "function") {
+          openInboxDrawer(focusId);
+        }
+      });
+    }
+    const inboxSnap = inboxState$ ? inboxState$.getValue() : null;
+    const payloadText = inboxSnap?.payloadText || "";
+    const focusedCaseId = (dockFocused && dockFocused.kind === "case") ? String(dockFocused.id || "") : "";
+    const matched = findMatchingPendingInboxItems(payloadText, dockSeatId, focusedCaseId, dockCaseRuns);
+    if (!matched.length) {
+      banner.hidden = true;
+      banner.dataset.focusDecisionId = "";
+      return;
+    }
+    const first = matched[0];
+    const summary = String(first.title || first.summary || first.kind || "").trim();
+    textEl.textContent = matched.length === 1
+      ? t("dock.pendingInbox.single", "결재 대기 1건 · {summary}", {summary: summary || first.decision_id})
+      : t("dock.pendingInbox.multi", "결재 대기 {count}건 · {summary}", {count: matched.length, summary: summary || first.decision_id});
+    banner.dataset.focusDecisionId = String(first.decision_id || "");
+    banner.hidden = false;
+  }
+
+  if (typeof dockBusy$ !== "undefined" && dockBusy$) {
+    dockBusy$.subscribe(() => {
+      syncGlobalTurnbar();
+      syncDockFactsBar();
+    });
+  }
+  if (typeof inboxState$ !== "undefined" && inboxState$) {
+    inboxState$.subscribe(() => {
+      syncDockPendingInboxBanner();
+    });
+  }
+
+  if (typeof window !== "undefined") {
+    window.__nervSessionControls = {
+      load: loadSessionControls,
+      compact: triggerSessionCompact,
+      toggleCouncil: toggleSessionCouncilMode,
+      getState: getSessionControlEntry,
+      mountCaseControls: mountCaseSessionControlsBar,
+      patchStageStrip,
+      setCaseTurnActive,
+      syncDockFactsBar,
+      syncDockPendingInboxBanner,
+      stripMarkdownToPlainText
+    };
   }
 

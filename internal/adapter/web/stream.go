@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -186,7 +187,14 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 
 	// Initial resume frame (optional; absent within streamHelloWait means "start from now").
+	// Also accepts an optional `?seq=<n>` query parameter as a fallback cursor for this zone's global stream.
+	globalKey := "global:" + string(z)
 	after := map[string]int64{}
+	if rawSeq := strings.TrimSpace(r.URL.Query().Get("seq")); rawSeq != "" {
+		if parsedSeq, pErr := strconv.ParseInt(rawSeq, 10, 64); pErr == nil && parsedSeq > 0 {
+			after[globalKey] = parsedSeq
+		}
+	}
 	_ = conn.SetReadDeadline(time.Now().Add(streamHelloWait))
 	if mt, msg, rErr := conn.ReadMessage(); rErr == nil && mt == websocket.TextMessage {
 		var hello struct {
@@ -194,7 +202,9 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 			After map[string]int64 `json:"after"`
 		}
 		if json.Unmarshal(msg, &hello) == nil && hello.Op == "resume" && hello.After != nil {
-			after = hello.After
+			for k, v := range hello.After {
+				after[k] = v
+			}
 		}
 	} else if rErr != nil {
 		if ne, isTimeout := rErr.(interface{ Timeout() bool }); !isTimeout || !ne.Timeout() {
@@ -233,8 +243,22 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if err := send(map[string]any{"type": "stream.ready", "zone": z, "cursors": cursors}); err != nil {
+	if err := send(map[string]any{"type": "stream.ready", "zone": z, "seq": cursors[globalKey], "cursors": cursors}); err != nil {
 		return
+	}
+	// On reconnect (after cursors provided), immediately push current active run tails so
+	// #agent-dock and /cases/{id} resume live output without waiting for the next output delta.
+	if len(after) > 0 && s.svc != nil {
+		if tails := s.activeOutputTails(z); len(tails) > 0 {
+			outFrame := map[string]any{"type": "stream.output", "zone": z, "tails": tails}
+			if ticket.workspace != "" {
+				if projected := s.workspaceStreamFrame(ctx, ticket, outFrame); projected != nil {
+					_ = send(projected)
+				}
+			} else {
+				_ = send(outFrame)
+			}
+		}
 	}
 
 	ping := time.NewTicker(streamPingPeriod)
