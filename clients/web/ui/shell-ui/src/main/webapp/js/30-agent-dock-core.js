@@ -695,6 +695,7 @@
 
     dockOpen = nextOpen;
     if (dockOpen$ && dockOpen$.getValue() !== nextOpen) dockOpen$.next(nextOpen);
+    if (typeof onDockDrawerOpenChanged === "function") onDockDrawerOpenChanged(nextOpen);
     clearDockAnimState(dock, drawer);
 
     if (dockOpen) {
