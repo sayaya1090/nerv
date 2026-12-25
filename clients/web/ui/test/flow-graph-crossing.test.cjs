@@ -4,10 +4,10 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const uiRoot = path.resolve(__dirname, "..");
-const flowGraphJava = fs.readFileSync(
-  path.join(uiRoot, "ui-components/src/main/java/dev/sayaya/nerv/components/FlowGraph.java"),
-  "utf8"
-);
+const flowGraphJava = [
+  "ui-components/src/main/java/dev/sayaya/nerv/components/FlowGraph.java",
+  "ui-components/src/main/java/dev/sayaya/nerv/components/FlowGraphLayout.java",
+].map(p => fs.readFileSync(path.join(uiRoot, p), "utf8")).join("\n");
 
 test("FlowGraph invokes orderRanksToMinimizeCrossings before layout", () => {
   assert.match(flowGraphJava, /orderRanksToMinimizeCrossings\(ranks,\s*maxRank,\s*edges\);/);

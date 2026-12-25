@@ -44,7 +44,7 @@ test('CASE-NERV-648: /projects displays Deploy Stage chain chips and aligns term
 });
 
 test('CASE-NERV-648: /agents and /companions provide bidirectional companion deep links', () => {
-  const agentsJava = read('agents-ui/src/main/java/dev/sayaya/nerv/agents/Agents.java');
+  const agentsJava = [read('agents-ui/src/main/java/dev/sayaya/nerv/agents/Agents.java'), read('agents-ui/src/main/java/dev/sayaya/nerv/agents/AgentsWorkloadMatrix.java'), read('agents-ui/src/main/java/dev/sayaya/nerv/agents/AgentsSchedulerPanel.java')].join('\n');
   const seatsJava = read('seats-ui/src/main/java/dev/sayaya/nerv/seats/Seats.java');
 
   assert.match(agentsJava, /workload-row-name is-link/, 'Agents.java workload row name must be a clickable link');

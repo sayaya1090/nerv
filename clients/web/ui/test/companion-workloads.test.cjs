@@ -8,7 +8,11 @@ const path = require('node:path');
 const uiRoot = path.resolve(__dirname, '..');
 
 test('CASE-NERV-558 / CASE-NERV-581: Agents.java renders companion x status swimlane matrix with per-cell compact card decks and demo-mock wiring', () => {
-  const agentsJava = fs.readFileSync(path.join(uiRoot, 'agents-ui/src/main/java/dev/sayaya/nerv/agents/Agents.java'), 'utf8');
+  const agentsJava = [
+    'agents-ui/src/main/java/dev/sayaya/nerv/agents/Agents.java',
+    'agents-ui/src/main/java/dev/sayaya/nerv/agents/AgentsWorkloadMatrix.java',
+    'agents-ui/src/main/java/dev/sayaya/nerv/agents/AgentsSchedulerPanel.java',
+  ].map(p => fs.readFileSync(path.join(uiRoot, p), 'utf8')).join('\n');
   const agentsKo = JSON.parse(fs.readFileSync(path.join(uiRoot, 'agents-ui/src/main/i18n/language.ko.json'), 'utf8'));
   const agentsEn = JSON.parse(fs.readFileSync(path.join(uiRoot, 'agents-ui/src/main/i18n/language.en.json'), 'utf8'));
   const css = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/css/25-settings-peers-and-routines.css'), 'utf8');
@@ -89,7 +93,11 @@ test('CASE-NERV-558: SquadMatrix.java surfaces active/running autonomous routine
 });
 
 test('CASE-NERV-603: card deck deal/restack and empty<->card fade transitions with prefers-reduced-motion guard', () => {
-  const agentsJava = fs.readFileSync(path.join(uiRoot, 'agents-ui/src/main/java/dev/sayaya/nerv/agents/Agents.java'), 'utf8');
+  const agentsJava = [
+    'agents-ui/src/main/java/dev/sayaya/nerv/agents/Agents.java',
+    'agents-ui/src/main/java/dev/sayaya/nerv/agents/AgentsWorkloadMatrix.java',
+    'agents-ui/src/main/java/dev/sayaya/nerv/agents/AgentsSchedulerPanel.java',
+  ].map(p => fs.readFileSync(path.join(uiRoot, p), 'utf8')).join('\n');
   const css = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/css/25-settings-peers-and-routines.css'), 'utf8');
   const consoleCss = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/console.css'), 'utf8');
 
@@ -110,7 +118,11 @@ test('CASE-NERV-603: card deck deal/restack and empty<->card fade transitions wi
 });
 
 test('CASE-NERV-605: Agents.java uses payload companion_workloads cache key + server totals and WS filter covers scheduler/routine events', () => {
-  const agentsJava = fs.readFileSync(path.join(uiRoot, 'agents-ui/src/main/java/dev/sayaya/nerv/agents/Agents.java'), 'utf8');
+  const agentsJava = [
+    'agents-ui/src/main/java/dev/sayaya/nerv/agents/Agents.java',
+    'agents-ui/src/main/java/dev/sayaya/nerv/agents/AgentsWorkloadMatrix.java',
+    'agents-ui/src/main/java/dev/sayaya/nerv/agents/AgentsSchedulerPanel.java',
+  ].map(p => fs.readFileSync(path.join(uiRoot, p), 'utf8')).join('\n');
   const apiCacheJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/00-core-api-cache.js'), 'utf8');
   const consoleJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/console.js'), 'utf8');
 
@@ -122,7 +134,11 @@ test('CASE-NERV-605: Agents.java uses payload companion_workloads cache key + se
 });
 
 test('CASE-NERV-620: uniform workload card sizing, cell leave/deck-top-in animations, and in-place deck toggle without table blink', () => {
-  const agentsJava = fs.readFileSync(path.join(uiRoot, 'agents-ui/src/main/java/dev/sayaya/nerv/agents/Agents.java'), 'utf8');
+  const agentsJava = [
+    'agents-ui/src/main/java/dev/sayaya/nerv/agents/Agents.java',
+    'agents-ui/src/main/java/dev/sayaya/nerv/agents/AgentsWorkloadMatrix.java',
+    'agents-ui/src/main/java/dev/sayaya/nerv/agents/AgentsSchedulerPanel.java',
+  ].map(p => fs.readFileSync(path.join(uiRoot, p), 'utf8')).join('\n');
   const css = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/css/25-settings-peers-and-routines.css'), 'utf8');
   const consoleCss = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/console.css'), 'utf8');
 
@@ -139,7 +155,11 @@ test('CASE-NERV-620: uniform workload card sizing, cell leave/deck-top-in animat
 });
 
 test('CASE-NERV-641: deck cards remove leading kind-tag gap, apply semantic status/kind colors, and polish 3D deck & expanded tray', () => {
-  const agentsJava = fs.readFileSync(path.join(uiRoot, 'agents-ui/src/main/java/dev/sayaya/nerv/agents/Agents.java'), 'utf8');
+  const agentsJava = [
+    'agents-ui/src/main/java/dev/sayaya/nerv/agents/Agents.java',
+    'agents-ui/src/main/java/dev/sayaya/nerv/agents/AgentsWorkloadMatrix.java',
+    'agents-ui/src/main/java/dev/sayaya/nerv/agents/AgentsSchedulerPanel.java',
+  ].map(p => fs.readFileSync(path.join(uiRoot, p), 'utf8')).join('\n');
   const css = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/css/25-settings-peers-and-routines.css'), 'utf8');
   const consoleCss = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/console.css'), 'utf8');
 

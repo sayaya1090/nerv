@@ -1,0 +1,614 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/sayaya1090/nerv/internal/core/caseflow"
+	"github.com/sayaya1090/nerv/internal/core/delivery"
+	"github.com/sayaya1090/nerv/internal/core/ledger"
+	"github.com/sayaya1090/nerv/internal/core/zone"
+	"github.com/sayaya1090/nerv/internal/port"
+)
+
+// UpdateReleaseMilestone updates a test milestone status/evidence on a non-finalized Release,
+// enforcing resolved approve_waive decisions when status == waived, and publishes version N+1!
+func (s *Service) UpdateReleaseMilestone(
+	ctx context.Context,
+	releaseID, milestoneID string,
+	status delivery.MilestoneStatus,
+	artifactURI, waiveDecisionID, actorID string,
+	evidence ...delivery.TestEvidence,
+) (delivery.Release, string, error) {
+	return s.UpdateReleaseMilestoneWithMeta(ctx, releaseID, milestoneID, status, artifactURI, waiveDecisionID, actorID, nil, evidence...)
+}
+
+// UpdateReleaseMilestoneWithMeta atomically validates and applies both metadata (labels, comments,
+// attachments, due date, owner, checklist) and status/evidence changes in a single ledger CAS write.
+func (s *Service) UpdateReleaseMilestoneWithMeta(
+	ctx context.Context,
+	releaseID, milestoneID string,
+	status delivery.MilestoneStatus,
+	artifactURI, waiveDecisionID, actorID string,
+	meta *MilestoneMetaPatch,
+	evidence ...delivery.TestEvidence,
+) (delivery.Release, string, error) {
+	if !status.Valid() {
+		return delivery.Release{}, "", fmt.Errorf("invalid milestone status %q", status)
+	}
+	for _, e := range evidence {
+		if strings.TrimSpace(e.Name) == "" || strings.TrimSpace(e.Value) == "" || (e.URL != "" && delivery.SanitizeExternalHTTPURL(e.URL) == "") {
+			return delivery.Release{}, "", errors.New("test evidence requires a name, value and valid optional HTTP URL")
+		}
+	}
+	if strings.TrimSpace(actorID) == "" {
+		actorID = "local"
+	}
+	s.releaseMu.Lock()
+	defer s.releaseMu.Unlock()
+
+	for casAttempt := 0; casAttempt < 3; casAttempt++ {
+		var (
+			snap    consistentDeliverySnapshot
+			snapErr error
+		)
+		if status == delivery.MilestoneWaived {
+			snap, snapErr = s.loadConsistentDeliverySnapshot(ctx)
+		} else {
+			snap, snapErr = s.loadReleaseGlobalSnapshot(ctx)
+		}
+		if snapErr != nil {
+			return delivery.Release{}, "", snapErr
+		}
+		rel, ok := snap.releases[releaseID]
+		if !ok {
+			return delivery.Release{}, "", fmt.Errorf("release %q not found", releaseID)
+		}
+		if !rel.State.CanUpdateMilestones() {
+			return delivery.Release{}, "", fmt.Errorf("%w: %s is %s", ErrReleaseFinalized, releaseID, rel.State)
+		}
+		expectedSeq := snap.seqByZone[rel.Zone]
+		if status == delivery.MilestoneWaived {
+			expectedRef := releaseID + ":" + milestoneID
+			vd, exists := snap.resolved[waiveDecisionID]
+			if waiveDecisionID == "" || !exists ||
+				vd.Kind != string(caseflow.KindMilestoneWaive) ||
+				vd.RefID != expectedRef ||
+				vd.SelectedOption != "approve_waive" ||
+				(vd.ConsumedByEntity != "" && vd.ConsumedByEntity != expectedRef) {
+				return delivery.Release{}, "", fmt.Errorf("%w: decision_id=%q target=%s", ErrWaiveApprovalRequired, waiveDecisionID, expectedRef)
+			}
+		}
+
+		found := false
+		linkedVerificationCaseID := ""
+		for i := range rel.TestSchedule {
+			if rel.TestSchedule[i].MilestoneID == milestoneID {
+				if rel.TestSchedule[i].StageID != "" && rel.StageBlockedByUpstream(rel.TestSchedule[i].StageID) {
+					return delivery.Release{}, "", fmt.Errorf("%w: 선행 스테이지가 배포 완료되기 전에는 %s 스테이지 마일스톤을 변경할 수 없습니다", ErrInvalidReleaseState, rel.TestSchedule[i].StageID)
+				}
+				if rel.TestSchedule[i].Workflow != "" {
+					return delivery.Release{}, "", errors.New("automatic test status is supplied by candidate CI")
+				}
+				if len(evidence) > 0 && rel.TestSchedule[i].Status != status {
+					return delivery.Release{}, "", errors.New("test status changed; refresh before recording evidence")
+				}
+				if meta != nil {
+					metaActor := strings.TrimSpace(actorID)
+					if metaActor == "" {
+						metaActor = "local"
+					}
+					if err := applyMilestoneMetaPatch(&rel, &rel.TestSchedule[i], *meta, metaActor, time.Now().UTC().Format(time.RFC3339), false); err != nil {
+						return delivery.Release{}, "", err
+					}
+				}
+				rel.TestSchedule[i].Status = status
+				if evidence != nil {
+					rel.TestSchedule[i].Evidence = append(rel.TestSchedule[i].Evidence, evidence...)
+				}
+				if status == delivery.MilestoneWaived {
+					rel.TestSchedule[i].WaiveDecisionID = waiveDecisionID
+				} else {
+					rel.TestSchedule[i].WaiveDecisionID = ""
+				}
+				if artifactURI != "" {
+					rel.TestSchedule[i].ArtifactURI = artifactURI
+				}
+				if status == delivery.MilestonePassed {
+					if exp, hasExp := rel.ExpectedCandidateForMilestone(rel.TestSchedule[i]); hasExp {
+						rel.TestSchedule[i].VerifiedSHA = exp.CommitSHA
+						rel.TestSchedule[i].VerifiedRepo = exp.Repo
+						rel.TestSchedule[i].VerifiedArtifactID = exp.ArtifactID
+						rel.TestSchedule[i].VerifiedArtifactDigest = exp.ArtifactDigest
+					}
+					verEnv := strings.TrimSpace(rel.TestSchedule[i].Environment)
+					if verEnv == "" && strings.TrimSpace(rel.TestSchedule[i].StageID) != "" {
+						if proj, hasProj := s.GetProject(rel.TestSchedule[i].StageID, rel.Zone); hasProj && proj.DefaultEnvironment != "" {
+							verEnv = string(proj.DefaultEnvironment)
+						}
+					}
+					if verEnv == "" {
+						verEnv = string(rel.Deployment.Environment)
+					}
+					rel.TestSchedule[i].VerifiedEnvironment = verEnv
+				} else {
+					rel.TestSchedule[i].VerifiedSHA = ""
+					rel.TestSchedule[i].VerifiedRepo = ""
+					rel.TestSchedule[i].VerifiedEnvironment = ""
+					rel.TestSchedule[i].VerifiedArtifactID = ""
+					rel.TestSchedule[i].VerifiedArtifactDigest = ""
+				}
+				if status == delivery.MilestonePassed || status == delivery.MilestoneWaived {
+					rel.TestSchedule[i].CompletedAt = time.Now().Format(time.RFC3339)
+				} else {
+					rel.TestSchedule[i].CompletedAt = ""
+				}
+				linkedVerificationCaseID = strings.TrimSpace(rel.TestSchedule[i].VerificationCaseID)
+				found = true
+				break
+			}
+		}
+		if !found {
+			return delivery.Release{}, "", fmt.Errorf("milestone %q not found in release %s", milestoneID, releaseID)
+		}
+		rel.State = delivery.ReleaseTesting
+		b, err := json.Marshal(rel)
+		if err != nil {
+			return delivery.Release{}, "", err
+		}
+		appErr := s.appendGlobalIfSeq(ctx, rel.Zone, expectedSeq, ledger.Event{
+			Type:  ledger.ReleaseTestUpdated,
+			Zone:  rel.Zone,
+			Actor: ledger.Actor{Kind: "manager", ID: actorID},
+			Data:  b,
+		})
+		if errors.Is(appErr, port.ErrLedgerSeqConflict) && casAttempt < 2 {
+			continue
+		}
+		if appErr != nil {
+			return delivery.Release{}, "", appErr
+		}
+		uri, err := s.publishReleaseDeliverable(ctx, rel)
+		if err == nil && status == delivery.MilestonePassed && linkedVerificationCaseID != "" {
+			if vc, vErr := s.LoadCase(ctx, linkedVerificationCaseID); vErr == nil && vc != nil && vc.VerificationTarget != nil {
+				_, _ = s.persistCaseArchive(vc, true)
+			}
+		}
+		return rel, uri, err
+	}
+	return delivery.Release{}, "", port.ErrLedgerSeqConflict
+}
+
+// UpdateReleaseMilestoneOwner sets or clears the free-text assignee (person or seat) on a milestone.
+func (s *Service) UpdateReleaseMilestoneOwner(ctx context.Context, releaseID, milestoneID, ownerSeat, actorID string) (delivery.Release, error) {
+	if strings.TrimSpace(actorID) == "" {
+		actorID = "local"
+	}
+	s.releaseMu.Lock()
+	defer s.releaseMu.Unlock()
+
+	for casAttempt := 0; casAttempt < 3; casAttempt++ {
+		snap, err := s.loadReleaseGlobalSnapshot(ctx)
+		if err != nil {
+			return delivery.Release{}, err
+		}
+		rel, ok := snap.releases[releaseID]
+		if !ok {
+			return delivery.Release{}, fmt.Errorf("release %q not found", releaseID)
+		}
+		if !rel.State.CanUpdateMilestones() {
+			return delivery.Release{}, fmt.Errorf("%w: %s is %s", ErrReleaseFinalized, releaseID, rel.State)
+		}
+		found := false
+		for i := range rel.TestSchedule {
+			if rel.TestSchedule[i].MilestoneID == milestoneID {
+				rel.TestSchedule[i].OwnerSeat = strings.TrimSpace(ownerSeat)
+				found = true
+				break
+			}
+		}
+		if !found {
+			return delivery.Release{}, fmt.Errorf("milestone %q not found in release %s", milestoneID, releaseID)
+		}
+		b, err := json.Marshal(rel)
+		if err != nil {
+			return delivery.Release{}, err
+		}
+		appErr := s.appendGlobalIfSeq(ctx, rel.Zone, snap.seqByZone[rel.Zone], ledger.Event{
+			Type:  ledger.ReleaseTestUpdated,
+			Zone:  rel.Zone,
+			Actor: ledger.Actor{Kind: "manager", ID: actorID},
+			Data:  b,
+		})
+		if errors.Is(appErr, port.ErrLedgerSeqConflict) && casAttempt < 2 {
+			continue
+		}
+		if appErr != nil {
+			return delivery.Release{}, appErr
+		}
+		_, _ = s.publishReleaseDeliverable(ctx, rel)
+		return rel, nil
+	}
+	return delivery.Release{}, port.ErrLedgerSeqConflict
+}
+
+// MilestoneMetaPatch carries Trello-style metadata updates that apply to both manual and CI-auto gates.
+type MilestoneMetaPatch struct {
+	StageID     *string
+	OwnerSeat   *string
+	DueDate     *string
+	Labels      *[]string
+	AddComment  string
+	Attachments *[]delivery.MilestoneAttachment
+	Checklist   *[]delivery.ChecklistItem
+}
+
+func applyMilestoneMetaPatch(rel *delivery.Release, m *delivery.TestMilestone, patch MilestoneMetaPatch, actorID, now string, autoAdvancePending bool) error {
+	if patch.StageID != nil {
+		if strings.TrimSpace(m.Workflow) != "" {
+			return errors.New("cannot change stage_id on CI-auto milestone")
+		}
+		cleanStage := strings.TrimSpace(*patch.StageID)
+		if cleanStage != "" && rel != nil {
+			allowed := rel.ProjectID == cleanStage || slices.Contains(rel.TargetIDs, cleanStage)
+			if !allowed {
+				return fmt.Errorf("stage %q is not included in release %s", cleanStage, rel.ReleaseID)
+			}
+		}
+		m.StageID = cleanStage
+	}
+	if patch.OwnerSeat != nil {
+		m.OwnerSeat = strings.TrimSpace(*patch.OwnerSeat)
+	}
+	if patch.DueDate != nil {
+		m.DueDate = strings.TrimSpace(*patch.DueDate)
+	}
+	if patch.Labels != nil {
+		seen := make(map[string]bool, len(*patch.Labels))
+		clean := make([]string, 0, len(*patch.Labels))
+		for _, raw := range *patch.Labels {
+			lbl := strings.TrimSpace(raw)
+			if lbl != "" && !seen[lbl] {
+				seen[lbl] = true
+				clean = append(clean, lbl)
+			}
+		}
+		m.Labels = clean
+	}
+	if txt := strings.TrimSpace(patch.AddComment); txt != "" {
+		m.Comments = append(m.Comments, delivery.MilestoneComment{
+			ID:        fmt.Sprintf("cmt-%d", len(m.Comments)+1),
+			Author:    actorID,
+			Text:      txt,
+			CreatedAt: now,
+		})
+	}
+	if patch.Attachments != nil {
+		cleanAtt := make([]delivery.MilestoneAttachment, 0, len(*patch.Attachments))
+		for idx, att := range *patch.Attachments {
+			rawURL := strings.TrimSpace(att.URL)
+			u := delivery.SanitizeExternalHTTPURL(rawURL)
+			if u == "" && strings.HasPrefix(rawURL, "/api/releases/") && strings.Contains(rawURL, "/attachments/") && !strings.Contains(rawURL, "..") {
+				u = rawURL
+			}
+			if u == "" {
+				return errors.New("attachment requires a valid http(s) URL or uploaded file path")
+			}
+			title := strings.TrimSpace(att.Title)
+			if title == "" {
+				title = u
+			}
+			id := strings.TrimSpace(att.ID)
+			if id == "" {
+				id = fmt.Sprintf("att-%d", idx+1)
+			}
+			addedBy := strings.TrimSpace(att.AddedBy)
+			if addedBy == "" {
+				addedBy = actorID
+			}
+			addedAt := strings.TrimSpace(att.AddedAt)
+			if addedAt == "" {
+				addedAt = now
+			}
+			cleanAtt = append(cleanAtt, delivery.MilestoneAttachment{
+				ID: id, Title: title, URL: u, AddedBy: addedBy, AddedAt: addedAt,
+			})
+		}
+		m.Attachments = cleanAtt
+	}
+	if patch.Checklist != nil {
+		prevByID := make(map[string]delivery.ChecklistItem, len(m.Checklist))
+		for _, prev := range m.Checklist {
+			prevByID[prev.ID] = prev
+		}
+		cleaned := make([]delivery.ChecklistItem, 0, len(*patch.Checklist))
+		anyChecked := false
+		for idx, it := range *patch.Checklist {
+			lbl := strings.TrimSpace(it.Label)
+			if lbl == "" {
+				continue
+			}
+			id := strings.TrimSpace(it.ID)
+			if id == "" {
+				id = fmt.Sprintf("chk-%d", idx+1)
+			}
+			item := delivery.ChecklistItem{ID: id, Label: lbl, Checked: it.Checked}
+			if it.Checked {
+				anyChecked = true
+				if prev, existed := prevByID[id]; existed && prev.Checked {
+					item.CheckedBy = prev.CheckedBy
+					item.CheckedAt = prev.CheckedAt
+				} else {
+					item.CheckedBy = actorID
+					item.CheckedAt = now
+				}
+			}
+			cleaned = append(cleaned, item)
+		}
+		m.Checklist = cleaned
+		if autoAdvancePending && m.Workflow == "" && anyChecked && (m.Status == "" || m.Status == delivery.MilestonePending) {
+			m.Status = delivery.MilestoneRunning
+		}
+	}
+	return nil
+}
+
+// UpdateReleaseMilestoneMeta updates non-status metadata (labels, comments, attachments, due date,
+// owner, checklist) on either manual or CI-automated verification gates without mutating CI status.
+func (s *Service) UpdateReleaseMilestoneMeta(ctx context.Context, releaseID, milestoneID string, patch MilestoneMetaPatch, actorID string) (delivery.Release, error) {
+	if strings.TrimSpace(actorID) == "" {
+		actorID = "local"
+	}
+	s.releaseMu.Lock()
+	defer s.releaseMu.Unlock()
+
+	for casAttempt := 0; casAttempt < 3; casAttempt++ {
+		snap, err := s.loadReleaseGlobalSnapshot(ctx)
+		if err != nil {
+			return delivery.Release{}, err
+		}
+		rel, ok := snap.releases[releaseID]
+		if !ok {
+			return delivery.Release{}, fmt.Errorf("release %q not found", releaseID)
+		}
+		if !rel.State.CanUpdateMilestones() {
+			return delivery.Release{}, fmt.Errorf("%w: %s is %s", ErrReleaseFinalized, releaseID, rel.State)
+		}
+		found := false
+		now := time.Now().UTC().Format(time.RFC3339)
+		for i := range rel.TestSchedule {
+			if rel.TestSchedule[i].MilestoneID != milestoneID {
+				continue
+			}
+			prevStatus := rel.TestSchedule[i].Status
+			if err := applyMilestoneMetaPatch(&rel, &rel.TestSchedule[i], patch, actorID, now, true); err != nil {
+				return delivery.Release{}, err
+			}
+			if prevStatus == delivery.MilestonePending && rel.TestSchedule[i].Status == delivery.MilestoneRunning {
+				rel.State = delivery.ReleaseTesting
+			}
+			found = true
+			break
+		}
+		if !found {
+			return delivery.Release{}, fmt.Errorf("milestone %q not found in release %s", milestoneID, releaseID)
+		}
+		b, err := json.Marshal(rel)
+		if err != nil {
+			return delivery.Release{}, err
+		}
+		appErr := s.appendGlobalIfSeq(ctx, rel.Zone, snap.seqByZone[rel.Zone], ledger.Event{
+			Type:  ledger.ReleaseTestUpdated,
+			Zone:  rel.Zone,
+			Actor: ledger.Actor{Kind: "manager", ID: actorID},
+			Data:  b,
+		})
+		if errors.Is(appErr, port.ErrLedgerSeqConflict) && casAttempt < 2 {
+			continue
+		}
+		if appErr != nil {
+			return delivery.Release{}, appErr
+		}
+		_, _ = s.publishReleaseDeliverable(ctx, rel)
+		return rel, nil
+	}
+	return delivery.Release{}, port.ErrLedgerSeqConflict
+}
+
+// UpdateReleaseMilestoneChecklist updates checklist items on a milestone.
+// Checking any item while a manual milestone is pending automatically moves it to running;
+// manual pass/fail remains flexible (B-mode).
+func (s *Service) UpdateReleaseMilestoneChecklist(ctx context.Context, releaseID, milestoneID string, items []delivery.ChecklistItem, actorID string) (delivery.Release, error) {
+	return s.UpdateReleaseMilestoneMeta(ctx, releaseID, milestoneID, MilestoneMetaPatch{Checklist: &items}, actorID)
+}
+
+// RequestDeployApproval queues a target-bound `deploy_approve` DecisionItem (`ref_id == releaseID`,
+// `target_sha256 == rel.Deployment.CandidateSHA`) required to unlock production deployment for releaseID.
+func (s *Service) RequestDeployApproval(ctx context.Context, caseID, decisionID, releaseID string) error {
+	return s.RequestDeployApprovalWithCandidate(ctx, caseID, decisionID, releaseID, "")
+}
+
+// RequestDeployApprovalWithCandidate pins both `releaseID` and `candidateSHA` onto a `deploy_approve` DecisionItem
+// stored on the secure global ledger (independent of any Case) so post-approval candidate swaps are blocked fail-closed.
+func (s *Service) RequestDeployApprovalWithCandidate(ctx context.Context, _ string, decisionID, releaseID, candidateSHA string) error {
+	snap, err := s.loadReleaseGlobalSnapshot(ctx)
+	if err != nil {
+		return err
+	}
+	rel, exists := snap.releases[releaseID]
+	if !exists {
+		return fmt.Errorf("release %q does not exist", releaseID)
+	}
+	if !rel.State.CanUpdateMilestones() {
+		return fmt.Errorf("%w: %s is %s", ErrReleaseFinalized, releaseID, rel.State)
+	}
+	if !strings.HasPrefix(decisionID, "dec_") {
+		decisionID = "dec_" + decisionID
+	}
+	if snap.consumedDeploy[decisionID] {
+		return errors.New("deploy approval was already consumed; request a fresh decision")
+	}
+	pinnedSHA := strings.TrimSpace(candidateSHA)
+	effectiveRel := rel
+	if pinnedSHA != "" && len(effectiveRel.Deployment.Candidates) == 0 {
+		effectiveRel.Deployment.CandidateSHA = pinnedSHA
+	}
+	pinnedBinding := effectiveRel.Deployment.CandidateBindingHash()
+	if pinnedBinding == "" {
+		pinnedBinding = pinnedSHA
+	}
+	if pinnedSHA == "" {
+		pinnedSHA = strings.TrimSpace(rel.Deployment.CandidateSHA)
+	}
+	if rel.Deployment.Environment == delivery.EnvProduction && pinnedBinding == "" {
+		return fmt.Errorf("%w: release %q requires candidate_sha before requesting production deploy approval", delivery.ErrCandidateSHARequired, releaseID)
+	}
+	// Block deploy approval requests when passed milestones belong to a stale candidate,
+	// or when a multi-repo candidate snapshot has unverified milestones.
+	for _, m := range effectiveRel.TestSchedule {
+		if m.Status == delivery.MilestonePassed {
+			if ok, reason := effectiveRel.MilestoneVerificationMatchesCandidate(m); !ok {
+				return fmt.Errorf("%w: %s", delivery.ErrReleaseNotReady, reason)
+			}
+			continue
+		}
+		if len(effectiveRel.Deployment.Candidates) > 0 && m.Status != delivery.MilestoneWaived {
+			return fmt.Errorf("%w: 후보 검증 미완료로 배포 승인을 요청할 수 없습니다: %s (%s)", delivery.ErrReleaseNotReady, m.Title, m.Status)
+		}
+	}
+	needPlanUpdate := false
+	if pinnedSHA != "" && len(rel.Deployment.Candidates) == 0 && rel.Deployment.CandidateSHA != pinnedSHA {
+		needPlanUpdate = true
+	}
+	if rel.Deployment.DeployDecisionID != decisionID {
+		needPlanUpdate = true
+	}
+	if needPlanUpdate {
+		if _, err := s.updateExistingReleaseDeploymentCAS(ctx, releaseID, func(cur *delivery.Release) error {
+			if len(cur.Deployment.Candidates) == 0 && pinnedSHA != cur.Deployment.CandidateSHA && (cur.ProjectID != "" || cur.TestPlanReview != nil) {
+				return errors.New("update candidate in release plan before requesting approval")
+			}
+			if len(cur.Deployment.Candidates) == 0 && pinnedSHA != "" {
+				cur.Deployment.CandidateSHA = pinnedSHA
+			}
+			cur.Deployment.DeployDecisionID = decisionID
+			return nil
+		}); err != nil {
+			return err
+		}
+	}
+	evLines := []string{fmt.Sprintf("target_release: %s", releaseID)}
+	if pinnedBinding != "" {
+		label := "candidate_sha"
+		if strings.HasPrefix(pinnedBinding, "cand:") {
+			label = "candidate_binding"
+		}
+		evLines = append(evLines, label+": "+pinnedBinding)
+	}
+	var targets []caseflow.ApprovalCandidate
+	for _, c := range effectiveRel.Deployment.Candidates {
+		targets = append(targets, caseflow.ApprovalCandidate{Repo: c.Repo, CommitSHA: c.CommitSHA})
+		line := fmt.Sprintf("candidate_target: %s@%s", c.Repo, c.CommitSHA)
+		if c.ArtifactID != "" {
+			line += " (artifact=" + c.ArtifactID + ")"
+		}
+		evLines = append(evLines, line)
+	}
+	dec := caseflow.DecisionItem{
+		DecisionID:       decisionID,
+		Zone:             zone.Secure,
+		RefID:            releaseID,
+		TargetSHA256:     pinnedBinding,
+		CandidateTargets: targets,
+		CaseID:           "",
+		Kind:             caseflow.KindDeployApprove,
+		RiskTier:         caseflow.DefaultRiskTier(caseflow.KindDeployApprove),
+		BlockingCase:     false,
+		Headline:         fmt.Sprintf("릴리즈 %s 운영(production) 배포 승인 요청", releaseID),
+		BlockingImpact:   "승인 전까지 운영 배포 잠금 유지",
+		TriedAndEvidence: evLines,
+		Options: []caseflow.DecisionOption{
+			{OptionID: "approve_deploy", Label: "(권장) 운영 배포 승인", ExpectedOutcome: "배포 잠금 해제 (고정 후보 SHA 1회 유효)", Risk: "운영 트래픽 반영"},
+			{OptionID: "reject_deploy", Label: "배포 보류/거절", ExpectedOutcome: "배포 차단 유지", Risk: "출시 일정 연기"},
+		},
+		ApproveOptions: []string{"approve_deploy"},
+		SystemActions:  []string{"defer"},
+		Recommendation: "approve_deploy",
+	}
+	b, err := json.Marshal(dec)
+	if err != nil {
+		return err
+	}
+	_, err = s.store.AppendGlobal(ctx, zone.Secure, ledger.Event{
+		Type:  ledger.DecisionRequested,
+		Zone:  zone.Secure,
+		Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"},
+		Data:  b,
+	})
+	return err
+}
+
+// RequestMilestoneWaive queues a target-bound `milestone_waive` DecisionItem (`ref_id == releaseID:milestoneID`)
+// on the secure global ledger (independent of any Case) required before a milestone can be marked `waived`.
+func (s *Service) RequestMilestoneWaive(ctx context.Context, _ string, decisionID, releaseID, milestoneID, reason string) error {
+	rels, err := s.ListReleases(ctx, zone.Secure)
+	if err != nil {
+		return err
+	}
+	rel, exists := rels[releaseID]
+	if !exists {
+		return fmt.Errorf("release %q does not exist", releaseID)
+	}
+	if !rel.State.CanUpdateMilestones() {
+		return fmt.Errorf("%w: %s is %s", ErrReleaseFinalized, releaseID, rel.State)
+	}
+	msFound := false
+	for _, ms := range rel.TestSchedule {
+		if ms.MilestoneID == milestoneID {
+			msFound = true
+			break
+		}
+	}
+	if !msFound {
+		return fmt.Errorf("milestone %q does not exist in release %q", milestoneID, releaseID)
+	}
+	if !strings.HasPrefix(decisionID, "dec_") {
+		decisionID = "dec_" + decisionID
+	}
+	targetRef := releaseID + ":" + milestoneID
+	dec := caseflow.DecisionItem{
+		DecisionID:       decisionID,
+		Zone:             zone.Secure,
+		RefID:            targetRef,
+		CaseID:           "",
+		Kind:             caseflow.KindMilestoneWaive,
+		RiskTier:         caseflow.DefaultRiskTier(caseflow.KindMilestoneWaive),
+		BlockingCase:     false,
+		Headline:         fmt.Sprintf("릴리즈 %s 테스트 관문 %s 면제(waive) 승인 요청", releaseID, milestoneID),
+		BlockingImpact:   "승인 전까지 waived 처리 및 배포 진행 불가",
+		TriedAndEvidence: []string{fmt.Sprintf("target: %s, 사유: %s", targetRef, reason)},
+		Options: []caseflow.DecisionOption{
+			{OptionID: "approve_waive", Label: "해당 마일스톤 1회 면제 승인", ExpectedOutcome: "관문 예외 통과", Risk: "미검증 경로 잔존 위험"},
+			{OptionID: "reject_waive", Label: "면제 거절 (정식 테스트 수행 강제)", ExpectedOutcome: "차단 유지", Risk: "일정 지연"},
+		},
+		ApproveOptions: []string{"approve_waive"},
+		SystemActions:  []string{"defer"},
+		Recommendation: "reject_waive",
+	}
+	b, err := json.Marshal(dec)
+	if err != nil {
+		return err
+	}
+	_, err = s.store.AppendGlobal(ctx, zone.Secure, ledger.Event{
+		Type:  ledger.DecisionRequested,
+		Zone:  zone.Secure,
+		Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"},
+		Data:  b,
+	})
+	return err
+}
