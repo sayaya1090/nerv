@@ -215,14 +215,14 @@ public class Cases implements EntryPoint {
                 item.put("running", JSONBoolean.getInstance(!values(row, "active_runs").isEmpty()));
                 pipeline.set(pipeline.size(), item);
             }
-            panel("pipeline", () -> dynamicCasePipeline(root(), pipeRows), pipeline);
-            panel("squads", () -> SquadMatrix.render(root(), squadMatrix), squadMatrix);
+            panel("pipeline", panelRoot -> dynamicCasePipeline(panelRoot, pipeRows), pipeline);
+            panel("squads", panelRoot -> SquadMatrix.render(panelRoot, squadMatrix), squadMatrix);
             int[] counts = new int[4];
             for (JSONObject row : activeRows) counts[operationalLaneForRow(row)]++;
             String subtitle = Labels.t("cases.s004", "총 ") + activeRows.size() + Labels.t("cases.s005", "건");
-            HTMLElement board = panel("board", () -> {
+            HTMLElement board = panel("board", panelRoot -> {
                 HTMLElement lanes = kanbanBoard(
-                        root(),
+                        panelRoot,
                         "CASE KANBAN BOARD",
                         Labels.t("cases.s003", "진행 단계별 케이스 칸반"),
                         subtitle,
@@ -254,7 +254,7 @@ public class Cases implements EntryPoint {
                 HTMLElement card = panelAt(targetLane, "card/" + id, () -> renderOverviewCard(payload, row),
                         cardInputs, resolvedCardSess, !activeRuns.isEmpty(), values(row, "steering_notes").size());
                 HTMLElement preview = (HTMLElement) card.querySelector(".case-output-slot");
-                panelAt(preview, "preview/" + id, () -> detailPanel.renderCaseCardOutputSnippet(root(), activeRuns, recentOutputs), activeRuns, recentOutputs);
+                panelAt(preview, "preview/" + id, panelRoot -> detailPanel.renderCaseCardOutputSnippet(panelRoot, activeRuns, recentOutputs), activeRuns, recentOutputs);
             }
         } else {
             panel("empty-active", () -> empty(Labels.t("cases.archiveEmpty", "현재 활성 칸반 보드의 케이스가 모두 아카이브되었습니다.")));

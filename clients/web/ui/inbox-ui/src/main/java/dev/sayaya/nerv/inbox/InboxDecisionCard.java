@@ -59,6 +59,11 @@ final class InboxDecisionCard {
     }
 
     void renderDecision(JSONObject payload, JSONObject row, String id, String caseId, String cardKey) {
+        renderDecision(root(), payload, row, id, caseId, cardKey);
+    }
+
+    void renderDecision(HTMLElement mountParent, JSONObject payload, JSONObject row, String id, String caseId, String cardKey) {
+        HTMLElement effParent = mountParent == null ? root() : mountParent;
         JSONObject inquiriesMap = obj(payload, "inquiries");
         JSONObject assigneesMap = obj(payload, "assignees");
         JSONObject caseLinksMap = obj(payload, "case_links");
@@ -80,7 +85,7 @@ final class InboxDecisionCard {
         String headerCode = !caseId.isEmpty()
                 ? (caseId + " / " + id)
                 : (!refId.isEmpty() ? (refId + " / " + id) : id);
-        HTMLElement c = card(headerCode, cardTitle, decisionKindLabel(kind));
+        HTMLElement c = cardIn(effParent, headerCode, cardTitle, decisionKindLabel(kind), "");
         c.setAttribute("data-decision-id", id);
         c.className = "inbox-card";
         decorateCardBadge(c, decisionKindIcon(kind));
