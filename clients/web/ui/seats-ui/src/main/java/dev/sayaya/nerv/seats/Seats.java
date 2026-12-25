@@ -149,8 +149,6 @@ public class Seats implements EntryPoint {
             } else {
                 panel("seat-detail/" + seatId, () -> renderSeatCard(payload, seatRow, dossiers, seatId, seatZone, canManageSeats, canOperateSeats, true, openEditorOnRoute),
                         scopeKey, seatRow, obj(dossiers, seatId), payload.get("native_routes"), payload.get("runtime_providers"), seatRuntimeState, str(obj(obj(payload,"seat_runtime_states"),seatId),"workdir"), openEditorOnRoute);
-                panel("seat-routines/" + seatId, () -> renderSeatRoutinesPanel(payload, seatId, canManageSeats),
-                        scopeKey, seatId, payload.get("routines"), canManageSeats);
             }
             return;
         }

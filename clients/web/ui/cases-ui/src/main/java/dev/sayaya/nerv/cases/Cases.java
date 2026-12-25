@@ -22,6 +22,7 @@ import dev.sayaya.nerv.components.SquadMatrix;
 import dev.sayaya.nerv.components.View.CasePipelineRow;
 import dev.sayaya.nerv.components.View.CaseStepItem;
 import elemental2.dom.DomGlobal;
+import elemental2.dom.Element;
 import elemental2.dom.HTMLDetailsElement;
 import elemental2.dom.HTMLElement;
 import elemental2.dom.HTMLInputElement;
@@ -85,27 +86,71 @@ public class Cases implements EntryPoint {
             rows.add(row);
         }
 
-        if (detail.isEmpty() && (Host.canManage() || bool(payload, "can_create_workspace_case"))) {
-            panel("create", () -> createForm.renderCreateCasePanel(payload, rows.isEmpty()), suggestNextCaseId(payload), fields(payload, "deployment_tier", "seats", "workspace_seats", "workspace_projects", "active_releases", "zone", "can_create_workspace_case"));
-        }
-        if (detail.isEmpty() && (Host.canManage() || bool(payload, "can_sync_workspace_issues") || !values(payload, "issues").isEmpty())) {
-            JSONArray targets = new JSONArray();
-            for (JSONObject row : rows) {
-                if (!bool(row, "aborted")) targets.set(targets.size(), fields(row, "case_id", "zone", "goal"));
-            }
-            panel("triage", () -> issueTriagePanel.renderIssueTriagePanel(payload, rows), targets, fields(payload, "issues", "seats", "deployment_tier", "connectors", "can_sync_workspace_issues", "can_create_workspace_case", "issues_syncing", "issues_syncing_connectors"));
-        }
+        boolean canCreateCase = detail.isEmpty() && (Host.canManage() || bool(payload, "can_create_workspace_case"));
+        mountNewCaseHeadingCta(canCreateCase);
 
         if (rows.isEmpty()) {
+            if (canCreateCase) {
+                panel("create", () -> createForm.renderCreateCasePanel(payload, true), suggestNextCaseId(payload), fields(payload, "deployment_tier", "seats", "workspace_seats", "workspace_projects", "active_releases", "zone", "can_create_workspace_case"));
+            }
+            if (detail.isEmpty() && (Host.canManage() || bool(payload, "can_sync_workspace_issues") || !values(payload, "issues").isEmpty())) {
+                JSONArray targets = new JSONArray();
+                panel("triage", () -> issueTriagePanel.renderIssueTriagePanel(payload, rows), targets, fields(payload, "issues", "seats", "deployment_tier", "connectors", "can_sync_workspace_issues", "can_create_workspace_case", "issues_syncing", "issues_syncing_connectors"));
+            }
             panel("empty", () -> empty(detail.isEmpty() ? Labels.t("cases.s001", "등록된 케이스가 없습니다.") : Labels.t("cases.s002", "이 구역에서 해당 항목을 찾을 수 없습니다.")));
             return;
         }
 
         if (detail.isEmpty()) {
             renderOverview(payload, rows, obj(payload, "squad_matrix"));
+            if (canCreateCase) {
+                panel("create", () -> createForm.renderCreateCasePanel(payload, false), suggestNextCaseId(payload), fields(payload, "deployment_tier", "seats", "workspace_seats", "workspace_projects", "active_releases", "zone", "can_create_workspace_case"));
+            }
+            if (Host.canManage() || bool(payload, "can_sync_workspace_issues") || !values(payload, "issues").isEmpty()) {
+                JSONArray targets = new JSONArray();
+                for (JSONObject row : rows) {
+                    if (!bool(row, "aborted")) targets.set(targets.size(), fields(row, "case_id", "zone", "goal"));
+                }
+                panel("triage", () -> issueTriagePanel.renderIssueTriagePanel(payload, rows), targets, fields(payload, "issues", "seats", "deployment_tier", "connectors", "can_sync_workspace_issues", "can_create_workspace_case", "issues_syncing", "issues_syncing_connectors"));
+            }
         } else {
             detailPanel.renderDetail(rows.get(0), payload);
         }
+    }
+
+    private void mountNewCaseHeadingCta(boolean enabled) {
+        Element actions = DomGlobal.document.querySelector(".page-heading-actions");
+        if (actions == null) return;
+        Element existing = DomGlobal.document.getElementById("cases-new-cta-btn");
+        if (!enabled) {
+            if (existing != null && existing.parentNode != null) existing.parentNode.removeChild(existing);
+            return;
+        }
+        if (existing != null) return;
+        HTMLElement btn = (HTMLElement) DomGlobal.document.createElement("md-filled-button");
+        btn.id = "cases-new-cta-btn";
+        btn.className = "page-heading-primary-cta";
+        btn.setAttribute("type", "button");
+        btn.textContent = Labels.t("cases.s070", "새 케이스 만들기");
+        Icons.slot(btn, "icon", Icons.PLUS);
+        btn.addEventListener("click", evt -> {
+            Element panelEl = DomGlobal.document.querySelector("details.new-case-panel");
+            if (panelEl != null) {
+                HTMLDetailsElement det = Js.uncheckedCast(panelEl);
+                det.open = !det.open;
+                createOpen = det.open;
+                if (det.open) {
+                    det.scrollIntoView();
+                    Element goalEl = DomGlobal.document.getElementById("new-case-goal");
+                    if (goalEl != null) Js.<HTMLElement>uncheckedCast(goalEl).focus();
+                }
+            }
+        });
+        actions.insertBefore(btn, actions.firstChild);
+        Host.onPageCleanup(() -> {
+            Element cur = DomGlobal.document.getElementById("cases-new-cta-btn");
+            if (cur != null && cur.parentNode != null) cur.parentNode.removeChild(cur);
+        });
     }
 
     String resolveCaseSessionTitle(String seatId, String sessionId, String caseGoal) {
