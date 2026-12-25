@@ -68,7 +68,7 @@ async function run() {
     await manager.locator('#inbox-drawer.is-open').waitFor();
     await manager.locator('#inbox-drawer-body md-outlined-card, #inbox-drawer-body .inbox-drawer-empty').first().waitFor();
     await manager.locator('#inbox-drawer-close').click();
-    await manager.locator('#inbox-drawer:not(.is-open)').waitFor();
+    await manager.locator('#inbox-drawer').waitFor({state: 'hidden'});
     await manager.locator('details.new-case-panel > summary').waitFor();
     assert.equal(await manager.locator('.case-board .lane').count(), 4);
     await manager.locator('#nerv-view md-outlined-card').first().waitFor();
