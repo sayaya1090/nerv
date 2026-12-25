@@ -948,5 +948,8 @@
   "shell.bgOps.kind.retryTests": "Retry release tests",
   "shell.bgOps.kind.restartSeat": "Restart companion",
   "shell.bgOps.kind.decision": "Resolve decision",
-  "shell.bgOps.kind.generic": "Background operation"
+  "shell.bgOps.kind.generic": "Background operation",
+  "shell.mobileContext.toggle": "Switch workspace and security zone",
+  "shell.mobileContext.title": "Workspace and Security Zone",
+  "shell.mobileContext.newWorkspace": "+ New workspace"
 }

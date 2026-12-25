@@ -948,5 +948,8 @@
   "shell.bgOps.kind.retryTests": "릴리즈 테스트 재실행",
   "shell.bgOps.kind.restartSeat": "컴패니언 재부팅",
   "shell.bgOps.kind.decision": "결정 처리",
-  "shell.bgOps.kind.generic": "백그라운드 작업"
+  "shell.bgOps.kind.generic": "백그라운드 작업",
+  "shell.mobileContext.toggle": "워크스페이스 및 보안 구역 전환",
+  "shell.mobileContext.title": "워크스페이스 및 보안 구역",
+  "shell.mobileContext.newWorkspace": "+ 새 워크스페이스"
 }
