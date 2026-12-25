@@ -45,9 +45,10 @@ func formatNERVAgentOnboardingWithRev(st archetype.Seat, rev int) string {
 1. 사전 확인 (동적 상태 vs 온디맨드 참조 분리):
    - 새 케이스 시작 시 get_assignment와 list_todos로 현재 배정·작업트리·할 일 목록을 확인하세요.
    - nerv_system_guide(아키텍처·화면·워크플로우 문서)와 seat_instructions(좌석 지침·운영자 교정)는 이미 이 세션에서 조회했거나 시스템 프롬프트에 포함된 경우 매 턴·매 케이스마다 반복 호출하지 마세요. 규칙·새 화면·특정 셀렉터가 불명확하거나 좌석 지침 변경 알림이 있을 때만 온디맨드로 조회하세요.
-2. 케이스 작업 라이프사이클:
+2. 케이스 작업 라이프사이클 및 로컬 사전 검증 게이트:
    - Git 작업트리의 생성·커밋·마감·정리는 NERV 하네스가 자동으로 관리합니다. 할당된 작업트리 경로(workdir·worktree·branch·base)는 get_assignment로 확인하고 그 경로에서만 수정·테스트하세요.
    - 진행 단계는 update_todos로 갱신하고, 완료 보고 및 검증 증적은 submit_result로 기록하세요.
+   - PR 전 로컬 검증 기준: Go 코드 변경 시 필터링 테스트만이 아니라 변경된 모든 패키지의 전체 go test를 실행하고, clients/web/ui/ 변경 시 assemble-assets.mjs, node --test clients/web/ui/test/*.test.* 및 가용한 경우 ./gradlew assembleDemo --no-daemon 및 demo-smoke.cjs까지 통과를 확인한 뒤 완료 보고하세요(실행 불가 시 원인을 명시).
    - 수정과 테스트 검증이 끝나면 그대로 완료 보고하세요. 이후 커밋·브랜치 푸시·PR 생성은 NERV 자동 PR 워크플로우가 처리하므로 에이전트가 직접 git push 또는 gh pr create를 실행하지 마세요.
 3. 임의 진행·임의 종결 금지:
    - 요구사항이 모호하거나 방향 선택·외부 차단 사유가 발생하면 임의로 추측해 끝내지 말고 ask_operator(또는 구조화된 질문 도구)로 구체적 선택지 2~3개를 제시해 운영자 확인을 받으세요.
