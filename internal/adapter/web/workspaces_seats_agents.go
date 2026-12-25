@@ -69,6 +69,41 @@ func (s *Server) serveWorkspaceSeatActions(w http.ResponseWriter, r *http.Reques
 		})
 		return true
 
+	case "GET /api/seats/{seatID}/sessions/{sessionID}/controls":
+		seatID, _, ok := s.requireWorkspaceSeat(w, r, wc)
+		if !ok {
+			return true
+		}
+		sessionID := strings.TrimSpace(r.PathValue("sessionID"))
+		s.serveSeatSessionControls(w, r, wc.zone, seatID, sessionID)
+		return true
+
+	case "POST /api/seats/{seatID}/sessions/{sessionID}/compact":
+		if !wc.canOperate() || !wc.isSecure() {
+			writeJSONError(w, http.StatusForbidden, "workspace operator or administrator in secure zone required")
+			return true
+		}
+		seatID, _, ok := s.requireWorkspaceSeat(w, r, wc)
+		if !ok {
+			return true
+		}
+		sessionID := strings.TrimSpace(r.PathValue("sessionID"))
+		s.serveCompactSeatSession(w, r, wc.zone, seatID, sessionID)
+		return true
+
+	case "POST /api/seats/{seatID}/sessions/{sessionID}/council-mode":
+		if !wc.canOperate() || !wc.isSecure() {
+			writeJSONError(w, http.StatusForbidden, "workspace operator or administrator in secure zone required")
+			return true
+		}
+		seatID, _, ok := s.requireWorkspaceSeat(w, r, wc)
+		if !ok {
+			return true
+		}
+		sessionID := strings.TrimSpace(r.PathValue("sessionID"))
+		s.serveSetSeatSessionCouncilMode(w, r, wc.zone, seatID, sessionID)
+		return true
+
 	case "GET /api/seats/{seatID}/sessions/{sessionID}":
 		if !wc.isSecure() {
 			writeJSONError(w, http.StatusForbidden, "seat session transcript requires secure zone")

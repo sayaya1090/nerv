@@ -285,7 +285,21 @@
             showToast(t("dock.copyFailed", "클립보드에 복사하지 못했습니다."));
           }
         };
-        actions.append(sourceBtn, copyBtn);
+        const plainCopyBtn = document.createElement("button");
+        plainCopyBtn.type = "button";
+        plainCopyBtn.className = "dock-mini-btn dock-copy-plain-btn";
+        plainCopyBtn.textContent = t("dock.copyPlain", "서식 없이 복사");
+        plainCopyBtn.title = t("dock.copyPlainTitle", "마크다운 서식을 제거한 순수 원문 복사");
+        plainCopyBtn.onclick = async () => {
+          try {
+            await navigator.clipboard.writeText(stripMarkdownToPlainText(parsed.answer || msg.text || ""));
+            plainCopyBtn.textContent = t("dock.copied", "복사됨");
+            setTimeout(() => { plainCopyBtn.textContent = t("dock.copyPlain", "서식 없이 복사"); }, 1400);
+          } catch {
+            showToast(t("dock.copyFailed", "클립보드에 복사하지 못했습니다."));
+          }
+        };
+        actions.append(sourceBtn, copyBtn, plainCopyBtn);
         if (msg.caseId && msg.outputId && !msg.fullReportLoaded) {
           const reportBtn = document.createElement("button");
           reportBtn.type = "button";
@@ -574,5 +588,276 @@
     });
     if (messages.length > 0) scrollDockToBottom(true);
     syncDockStopButton();
+    syncDockSessionControlsBar();
+  }
+
+  // --- MAGI Session Context Compaction & Council Mode Controls (CASE-NERV-736) ---
+  function stripMarkdownToPlainText(raw) {
+    let text = String(raw || "");
+    text = text.replace(/```[a-zA-Z0-9_-]*\n?([\s\S]*?)```/g, "$1");
+    text = text.replace(/`([^`]+)`/g, "$1");
+    text = text.replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1");
+    text = text.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1");
+    text = text.replace(/^#{1,6}\s+/gm, "");
+    text = text.replace(/^\s*>\s?/gm, "");
+    text = text.replace(/(\*\*|__)(.*?)\1/g, "$2");
+    text = text.replace(/(\*|_)(.*?)\1/g, "$2");
+    text = text.replace(/~~(.*?)~~/g, "$1");
+    text = text.replace(/^\s*[-*+]\s+/gm, "• ");
+    return text.replace(/\n{3,}/g, "\n\n").trim();
+  }
+
+  const sessionControlStateMap = new Map();
+  let dockSessionControlsBound = false;
+
+  function sessionControlKey(seatId, sessionId) {
+    return String(seatId || "").trim() + "::" + String(sessionId || "").trim();
+  }
+
+  function getSessionControlEntry(seatId, sessionId) {
+    const key = sessionControlKey(seatId, sessionId);
+    let entry = sessionControlStateMap.get(key);
+    if (!entry) {
+      entry = {
+        seatId: String(seatId || "").trim(),
+        sessionId: String(sessionId || "").trim(),
+        supported: false,
+        loaded: false,
+        contextPercent: 0,
+        councilEnabled: null,
+        councilReadable: false,
+        compacting: false,
+        togglingCouncil: false,
+        error: ""
+      };
+      sessionControlStateMap.set(key, entry);
+    }
+    return entry;
+  }
+
+  async function loadSessionControls(seatId, sessionId, onUpdate) {
+    const cleanSeat = String(seatId || "").trim();
+    const cleanSess = String(sessionId || "").trim();
+    if (!cleanSeat || !cleanSess) return null;
+    const entry = getSessionControlEntry(cleanSeat, cleanSess);
+    try {
+      const url = "/api/seats/" + encodeURIComponent(cleanSeat) + "/sessions/" + encodeURIComponent(cleanSess)
+        + "/controls?zone=" + encodeURIComponent(zone || "secure");
+      const data = await request(url);
+      entry.loaded = true;
+      entry.supported = Boolean(data?.supported);
+      entry.contextPercent = Number(data?.context_percent || 0);
+      entry.councilReadable = Boolean(data?.council_readable);
+      entry.councilEnabled = entry.councilReadable && typeof data?.council_enabled === "boolean"
+        ? data.council_enabled
+        : null;
+      if (!entry.compacting && Boolean(data?.compacting)) {
+        entry.compacting = true;
+      }
+      entry.error = data?.error ? String(data.error) : "";
+    } catch (err) {
+      entry.loaded = true;
+      entry.error = String(err?.message || err || "");
+    }
+    if (typeof onUpdate === "function") onUpdate(entry);
+    return entry;
+  }
+
+  async function triggerSessionCompact(seatId, sessionId, onUpdate) {
+    const cleanSeat = String(seatId || "").trim();
+    const cleanSess = String(sessionId || "").trim();
+    if (!cleanSeat || !cleanSess) return false;
+    const entry = getSessionControlEntry(cleanSeat, cleanSess);
+    // In-flight guard keyed by (seatId, sessionId) survives panel re-renders.
+    if (entry.compacting) return false;
+    entry.compacting = true;
+    entry.error = "";
+    if (typeof onUpdate === "function") onUpdate(entry);
+    try {
+      const url = "/api/seats/" + encodeURIComponent(cleanSeat) + "/sessions/" + encodeURIComponent(cleanSess)
+        + "/compact?zone=" + encodeURIComponent(zone || "secure");
+      await request(url, {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({session_id: cleanSess})
+      });
+      showToast(t("dock.sessionControls.compactDone", "세션 컨텍스트를 압축했습니다."), {level: "success"});
+      return true;
+    } catch (err) {
+      entry.error = String(err?.message || err || t("dock.sessionControls.compactFailed", "컨텍스트 압축에 실패했습니다."));
+      showToast(entry.error, {level: "error"});
+      return false;
+    } finally {
+      entry.compacting = false;
+      if (typeof onUpdate === "function") onUpdate(entry);
+    }
+  }
+
+  async function toggleSessionCouncilMode(seatId, sessionId, onUpdate) {
+    const cleanSeat = String(seatId || "").trim();
+    const cleanSess = String(sessionId || "").trim();
+    if (!cleanSeat || !cleanSess) return false;
+    const entry = getSessionControlEntry(cleanSeat, cleanSess);
+    if (entry.togglingCouncil || !entry.councilReadable) return false;
+    const nextEnabled = !Boolean(entry.councilEnabled);
+    const confirmMsg = nextEnabled
+      ? t("dock.sessionControls.councilEnableConfirm", "카운슬 중간 검토를 켜면 프롬프트·컨텍스트 캐시 적중률에 영향을 줄 수 있습니다. 계속할까요?")
+      : t("dock.sessionControls.councilDisableConfirm", "카운슬 중간 검토를 끄면 프롬프트·컨텍스트 캐시 구성이 바뀝니다. 계속할까요?");
+    if (typeof window !== "undefined" && typeof window.confirm === "function" && !window.confirm(confirmMsg)) {
+      return false;
+    }
+    entry.togglingCouncil = true;
+    entry.error = "";
+    if (typeof onUpdate === "function") onUpdate(entry);
+    try {
+      const url = "/api/seats/" + encodeURIComponent(cleanSeat) + "/sessions/" + encodeURIComponent(cleanSess)
+        + "/council-mode?zone=" + encodeURIComponent(zone || "secure");
+      const res = await request(url, {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({session_id: cleanSess, enabled: nextEnabled})
+      });
+      entry.councilEnabled = typeof res?.council_enabled === "boolean" ? res.council_enabled : nextEnabled;
+      entry.councilReadable = true;
+      showToast(entry.councilEnabled
+        ? t("dock.sessionControls.councilEnabledToast", "카운슬 모드를 켰습니다.")
+        : t("dock.sessionControls.councilDisabledToast", "카운슬 모드를 껐습니다."), {level: "success"});
+      return true;
+    } catch (err) {
+      entry.error = String(err?.message || err || t("dock.sessionControls.councilFailed", "카운슬 모드 변경에 실패했습니다."));
+      showToast(entry.error, {level: "error"});
+      return false;
+    } finally {
+      entry.togglingCouncil = false;
+      if (typeof onUpdate === "function") onUpdate(entry);
+    }
+  }
+
+  function applySessionControlsToElements(bar, ctxEl, compactBtn, councilBtn, errEl, entry) {
+    if (!bar) return;
+    if (!entry || !entry.supported) {
+      bar.hidden = true;
+      return;
+    }
+    bar.hidden = false;
+    if (ctxEl) {
+      const pct = Math.max(0, Math.min(100, Math.round(Number(entry.contextPercent || 0))));
+      ctxEl.textContent = t("dock.sessionControls.contextPct", "컨텍스트 {pct}%", {pct});
+    }
+    if (compactBtn) {
+      compactBtn.disabled = Boolean(entry.compacting);
+      compactBtn.textContent = entry.compacting
+        ? t("dock.sessionControls.compacting", "압축 중…")
+        : t("dock.sessionControls.compact", "압축");
+    }
+    if (councilBtn) {
+      councilBtn.disabled = Boolean(entry.togglingCouncil || !entry.councilReadable);
+      if (entry.togglingCouncil) {
+        councilBtn.textContent = t("dock.sessionControls.councilApplying", "카운슬 적용 중…");
+      } else if (!entry.councilReadable) {
+        councilBtn.textContent = t("dock.sessionControls.councilUnknown", "카운슬: 확인 불가");
+      } else {
+        councilBtn.textContent = entry.councilEnabled
+          ? t("dock.sessionControls.councilOn", "카운슬: ON")
+          : t("dock.sessionControls.councilOff", "카운슬: OFF");
+      }
+      councilBtn.classList.toggle("is-active", Boolean(entry.councilReadable && entry.councilEnabled));
+    }
+    if (errEl) {
+      errEl.textContent = entry.error || "";
+      errEl.hidden = !entry.error;
+    }
+  }
+
+  function activeDockSessionIdForSeat(seatId) {
+    const clean = String(seatId || "").trim();
+    if (!clean) return "";
+    return String(dockSessionBySeat?.[clean] || dockPrivateSession || "").trim();
+  }
+
+  function syncDockSessionControlsBar() {
+    const bar = $("dock-session-controls");
+    const ctxEl = $("dock-ctx-usage");
+    const compactBtn = $("dock-compact-btn");
+    const councilBtn = $("dock-council-btn");
+    const errEl = $("dock-session-ctrl-err");
+    if (!bar) return;
+    if (!dockSessionControlsBound) {
+      dockSessionControlsBound = true;
+      if (compactBtn) {
+        compactBtn.addEventListener("click", () => {
+          const sid = dockSeatId;
+          const sess = activeDockSessionIdForSeat(sid);
+          triggerSessionCompact(sid, sess, e => applySessionControlsToElements(bar, ctxEl, compactBtn, councilBtn, errEl, e));
+        });
+      }
+      if (councilBtn) {
+        councilBtn.addEventListener("click", () => {
+          const sid = dockSeatId;
+          const sess = activeDockSessionIdForSeat(sid);
+          toggleSessionCouncilMode(sid, sess, e => applySessionControlsToElements(bar, ctxEl, compactBtn, councilBtn, errEl, e));
+        });
+      }
+    }
+    const sid = String(dockSeatId || "").trim();
+    const sess = activeDockSessionIdForSeat(sid);
+    if (!sid || !sess) {
+      bar.hidden = true;
+      return;
+    }
+    const entry = getSessionControlEntry(sid, sess);
+    applySessionControlsToElements(bar, ctxEl, compactBtn, councilBtn, errEl, entry);
+    if (!entry.loaded) {
+      loadSessionControls(sid, sess, e => {
+        if (dockSeatId === sid && activeDockSessionIdForSeat(sid) === sess) {
+          applySessionControlsToElements(bar, ctxEl, compactBtn, councilBtn, errEl, e);
+        }
+      });
+    }
+  }
+
+  function mountCaseSessionControlsBar(hostEl, seatId, sessionId) {
+    if (!hostEl) return;
+    const sid = String(seatId || "").trim();
+    const sess = String(sessionId || "").trim();
+    hostEl.replaceChildren();
+    if (!sid || !sess) return;
+    const bar = document.createElement("div");
+    bar.className = "case-session-controls";
+    bar.hidden = true;
+    const ctxEl = document.createElement("span");
+    ctxEl.className = "badge neutral dock-ctx-usage";
+    const compactBtn = document.createElement("button");
+    compactBtn.type = "button";
+    compactBtn.className = "session-ctrl-btn";
+    const councilBtn = document.createElement("button");
+    councilBtn.type = "button";
+    councilBtn.className = "session-ctrl-btn";
+    const errEl = document.createElement("span");
+    errEl.className = "session-ctrl-err";
+    errEl.hidden = true;
+    bar.append(ctxEl, compactBtn, councilBtn, errEl);
+    hostEl.append(bar);
+
+    const redraw = e => {
+      if (!bar.isConnected) return;
+      applySessionControlsToElements(bar, ctxEl, compactBtn, councilBtn, errEl, e);
+    };
+    compactBtn.addEventListener("click", () => triggerSessionCompact(sid, sess, redraw));
+    councilBtn.addEventListener("click", () => toggleSessionCouncilMode(sid, sess, redraw));
+    const entry = getSessionControlEntry(sid, sess);
+    redraw(entry);
+    loadSessionControls(sid, sess, redraw);
+  }
+
+  if (typeof window !== "undefined") {
+    window.__nervSessionControls = {
+      load: loadSessionControls,
+      compact: triggerSessionCompact,
+      toggleCouncil: toggleSessionCouncilMode,
+      getState: getSessionControlEntry,
+      mountCaseControls: mountCaseSessionControlsBar,
+      stripMarkdownToPlainText
+    };
   }
 

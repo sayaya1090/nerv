@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/sayaya1090/nerv/internal/adapter/delegate"
 	"github.com/sayaya1090/nerv/internal/adapter/nodecatalog"
 	"github.com/sayaya1090/nerv/internal/app"
 	"github.com/sayaya1090/nerv/internal/core/archetype"
@@ -114,6 +115,8 @@ type Server struct {
 	peerUpgradeApplyOpts *nodecatalog.PeerApplyOptions
 	svc                  *app.Service
 	store                port.LedgerStore
+	magiControls         delegate.MagiControlClient
+	sessionControls      *delegate.SessionControlRegistry
 	secureToken          string
 	caseIdemMu           sync.Mutex
 	caseIdem             map[string]caseIdemEntry

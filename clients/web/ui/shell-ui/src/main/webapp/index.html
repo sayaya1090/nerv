@@ -53,6 +53,12 @@
           <button type="button" id="dock-collapse" class="dock-icon-btn" aria-label="접기" data-i18n-aria-label="dock.collapse" title="대화창 접기" data-i18n-title="dock.collapseTitle"></button>
         </div>
       </header>
+      <div id="dock-session-controls" class="dock-session-controls" role="region" aria-label="세션 컨텍스트 및 카운슬 제어" data-i18n-aria-label="dock.sessionControls.aria" hidden>
+        <span id="dock-ctx-usage" class="badge neutral dock-ctx-usage"></span>
+        <button type="button" id="dock-compact-btn" class="session-ctrl-btn" data-i18n="dock.sessionControls.compact">압축</button>
+        <button type="button" id="dock-council-btn" class="session-ctrl-btn" data-i18n="dock.sessionControls.councilUnknown">카운슬: 확인 불가</button>
+        <span id="dock-session-ctrl-err" class="session-ctrl-err" role="alert" hidden></span>
+      </div>
       <div id="dock-messages" class="dock-messages" role="log" aria-live="polite"></div>
       <button type="button" id="dock-scroll-bottom" class="dock-scroll-bottom" hidden aria-label="최신 메시지로 이동" data-i18n-aria-label="dock.scrollBottom" title="최신 메시지로 이동" data-i18n-title="dock.scrollBottom">↓</button>
     </div>

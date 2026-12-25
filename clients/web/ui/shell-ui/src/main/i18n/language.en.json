@@ -932,5 +932,22 @@
   "shell.inboxDrawer.close": "Close approval queue",
   "shell.inboxDrawer.empty": "No pending approvals right now.",
   "shell.inboxDrawer.loading": "Loading approval queue…",
-  "shell.inboxDrawer.openInInbox": "Detail / Batch"
+  "shell.inboxDrawer.openInInbox": "Detail / Batch",
+  "dock.copyPlain": "Copy plain",
+  "dock.copyPlainTitle": "Copy plain text without Markdown formatting",
+  "dock.sessionControls.aria": "Session context and council controls",
+  "dock.sessionControls.contextPct": "Context {pct}%",
+  "dock.sessionControls.compact": "Compact",
+  "dock.sessionControls.compacting": "Compacting…",
+  "dock.sessionControls.compactDone": "Session context compacted.",
+  "dock.sessionControls.compactFailed": "Failed to compact session context.",
+  "dock.sessionControls.councilOn": "Council: ON",
+  "dock.sessionControls.councilOff": "Council: OFF",
+  "dock.sessionControls.councilUnknown": "Council: unavailable",
+  "dock.sessionControls.councilApplying": "Updating council…",
+  "dock.sessionControls.councilEnableConfirm": "Enabling council review may affect prompt/context cache hit rate. Continue?",
+  "dock.sessionControls.councilDisableConfirm": "Disabling council review changes prompt/context cache layout. Continue?",
+  "dock.sessionControls.councilEnabledToast": "Council mode enabled.",
+  "dock.sessionControls.councilDisabledToast": "Council mode disabled.",
+  "dock.sessionControls.councilFailed": "Failed to update council mode."
 }
