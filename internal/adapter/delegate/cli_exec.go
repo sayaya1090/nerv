@@ -324,6 +324,8 @@ func (d *CLIDelegate) runProcessInternal(
 		!d.cfg.IsolateSecureNetwork
 	allowHostKeychainRead := false
 	childEnv := BuildSanitizedEnv(os.Environ(), sandboxHome, sandboxTmp, effectiveZone, effectiveEP, allowedLocalURL, proxy.ProxyToken, d.cfg.PassEnvPrefixes)
+	buildCacheEnv, buildCacheReadSubpaths := PrepareSandboxBuildCaches(sandboxHome, effectiveZone)
+	childEnv = mergeEnvVars(childEnv, buildCacheEnv)
 	if nativeHarnessBin {
 		if nativeHarnessAuth {
 			credSyncState := newNativeCredentialSyncState()
@@ -424,6 +426,10 @@ func (d *CLIDelegate) runProcessInternal(
 			childEnv = append(childEnv, "OPENCODE_CONFIG_CONTENT="+inlineCfg)
 			execArgv = adjusted
 		}
+	}
+
+	if len(buildCacheReadSubpaths) > 0 {
+		allowedReadSubpaths = append(allowedReadSubpaths, buildCacheReadSubpaths...)
 	}
 
 	sbSpec := SandboxSpec{

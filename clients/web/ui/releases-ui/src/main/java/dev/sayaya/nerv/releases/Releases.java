@@ -418,11 +418,6 @@ public class Releases implements EntryPoint {
         boolean workspaceTests = bool(payload, "can_operate_workspace_release");
         Host.onPageCleanup(MilestoneDetailModal::closeModalSilently);
         syncGraphSelectionFromUrl(trimmedDetail, releases);
-        if (!releases.isEmpty()) {
-            Set<String> vsArchived = loadArchivedReleases();
-            panel("value-stream", panelRoot -> ReleaseValueStream.render(panelRoot, this, issues, cases, releases, vsArchived),
-                    selectedGraphReleaseId, releaseGraphSignature(releases), issues.size(), cases.size(), new ArrayList<>(vsArchived));
-        }
         if (!releases.isEmpty() || !projects.isEmpty()) {
             pipelineGraph.renderReleaseGraph(payload, projects, releases, cases, Host.canManage() || workspaceTests, Host.canManage() || bool(payload, "can_rollback_workspace_release"));
         }
@@ -701,13 +696,17 @@ public class Releases implements EntryPoint {
     }
 
     String stageTone(List<JSONObject> rows, String stageId) {
+        return stageTone(rows, stageId, null);
+    }
+
+    String stageTone(List<JSONObject> rows, String stageId, JSONObject stageProj) {
         if (rows == null || rows.isEmpty()) return "neutral";
         for (JSONObject row : rows) {
             JSONObject rel = obj(row, "release");
             String st = str(rel, "state");
             if (st.endsWith("_failed") || "rolled_back".equals(st)) return "error";
         }
-        JSONObject active = findFirstPendingForStage(rows, stageId);
+        JSONObject active = findFirstPendingForStage(rows, stageId, null, stageProj, selectedGraphReleaseId);
         if (active != null) {
             if (stageHasFailedGate(obj(active, "release"), stageId)) return "error";
             return bool(stageReadinessFor(active, stageId), "ready") ? "active" : "warn";
@@ -939,20 +938,61 @@ public class Releases implements EntryPoint {
         return null;
     }
 
+    String firstActiveStageForRelease(JSONObject rel) {
+        if (rel == null) return "";
+        List<String> tids = strings(rel, "target_ids");
+        for (String tid : tids) {
+            if (!tid.isEmpty() && !isStageReleased(rel, tid)) {
+                return tid;
+            }
+        }
+        String pid = str(rel, "project_id").trim();
+        if (!pid.isEmpty() && !isStageReleased(rel, pid)) {
+            return pid;
+        }
+        if (!pid.isEmpty()) return pid;
+        return tids.isEmpty() ? "" : tids.get(0);
+    }
+
     JSONObject findFirstPendingForStage(List<JSONObject> rows, String stageId) {
-        return findFirstPendingForStage(rows, stageId, null);
+        return findFirstPendingForStage(rows, stageId, null, null, "");
     }
 
     JSONObject findFirstPendingForStage(List<JSONObject> rows, String stageId, Set<String> archivedIds) {
+        return findFirstPendingForStage(rows, stageId, archivedIds, null, "");
+    }
+
+    JSONObject findFirstPendingForStage(List<JSONObject> rows, String stageId, Set<String> archivedIds, JSONObject stageProj, String preferredReleaseId) {
         if (rows == null) return null;
+        String pref = preferredReleaseId == null ? "" : preferredReleaseId.trim();
+        // 1. Honor explicitly selected release if it belongs to this stage and is still pending here.
+        if (!pref.isEmpty()) {
+            for (JSONObject row : rows) {
+                JSONObject r = obj(row, "release");
+                if (r == null) continue;
+                String rid = str(r, "release_id").trim();
+                if (!pref.equals(rid)) continue;
+                if (archivedIds != null && archivedIds.contains(rid)) break;
+                String st = str(r, "state");
+                if (!"rolled_back".equals(st) && !isStageReleased(r, stageId)) return row;
+                break;
+            }
+        }
+        // 2. Prefer an unlocked pending release (upstream stages all released) over a newer upstream-blocked release.
+        JSONObject firstPending = null;
         for (JSONObject row : rows) {
             JSONObject r = obj(row, "release");
-            String rid = str(r, "release_id");
+            if (r == null) continue;
+            String rid = str(r, "release_id").trim();
             if (archivedIds != null && archivedIds.contains(rid)) continue;
             String st = str(r, "state");
-            if (!"rolled_back".equals(st) && !isStageReleased(r, stageId)) return row;
+            if ("rolled_back".equals(st) || isStageReleased(r, stageId)) continue;
+            if (firstPending == null) firstPending = row;
+            if (stageProj == null || pendingUpstreamStages(r, stageId, stageProj).isEmpty()) {
+                return row;
+            }
         }
-        return null;
+        return firstPending;
     }
 
     JSONObject findFirstActive(List<JSONObject> rows, Set<String> archivedIds) {
@@ -1109,14 +1149,11 @@ public class Releases implements EntryPoint {
             if (!routeRelId.equals(relId)) continue;
             handledDeepLinkReleaseId = routeRelId;
             selectedGraphReleaseId = relId;
+            selectGraphRelease(relId);
             if (loadArchivedReleases().contains(relId)) {
                 showArchivedReleases = true;
             }
-            String stageId = str(rel, "project_id").trim();
-            if (stageId.isEmpty()) {
-                List<String> tids = strings(rel, "target_ids");
-                if (!tids.isEmpty()) stageId = tids.get(0);
-            }
+            String stageId = firstActiveStageForRelease(rel);
             selectedGraphStage = stageId.isEmpty() ? "__unassigned__" : stageId;
             return;
         }

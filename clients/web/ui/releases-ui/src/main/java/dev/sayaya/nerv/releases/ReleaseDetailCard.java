@@ -169,6 +169,20 @@ final class ReleaseDetailCard {
                 prodBadge.className = "rel-prod-badge";
                 prodBadge.setAttribute("title", Labels.t("releases.prodWarning", "운영(PROD) 환경 스테이지입니다. 배포 전 검증 상태를 다시 확인하세요."));
             }
+            JSONObject depForCta = obj(r, "deployment");
+            JSONObject cardStageObj = cardStage.isEmpty() ? null : stageById.get(cardStage);
+            String cardStageEnv = cardStageObj != null
+                    ? str(cardStageObj, "default_environment").trim()
+                    : (depForCta == null ? "" : str(depForCta, "environment").trim());
+            boolean isProdCardStage = cardStageEnv.isEmpty()
+                    || "production".equalsIgnoreCase(cardStageEnv)
+                    || "prod".equalsIgnoreCase(cardStageEnv);
+            boolean deployApprovalRequested = bool(row, "deploy_approval_requested");
+            boolean deployApprovalApproved = bool(row, "deploy_approval_approved");
+            boolean needsProdApprovalRequest = canEdit && isProdCardStage && !canDeploy && !isReady
+                    && !stageDone && blockedUps.isEmpty() && !deployApprovalRequested && !deployApprovalApproved;
+            boolean awaitingProdApproval = canEdit && isProdCardStage && !canDeploy && !isReady
+                    && !stageDone && blockedUps.isEmpty() && deployApprovalRequested && !deployApprovalApproved;
             if (canDeploy) {
                 if (!cardStage.isEmpty()) {
                     actionWithIcon(primarySlot, Labels.t("releases.deployStage", "이 스테이지 배포 실행"),
@@ -177,6 +191,14 @@ final class ReleaseDetailCard {
                     actionWithIcon(primarySlot, Labels.t("releases.s042", "배포 실행"),
                             () -> Host.deployRelease(relId, relLabel), true, Icons.ROCKET_SOLID, false);
                 }
+            } else if (needsProdApprovalRequest) {
+                String defSha = depForCta == null ? "" : str(depForCta, "candidate_sha").trim();
+                HTMLElement reqBtn = actionWithIcon(primarySlot, Labels.t("releases.gateCta.requestBtn", "운영 배포 승인 요청"),
+                        () -> Host.requestReleaseDeploy(relId, "", defSha), true, Icons.ROCKET_SOLID, false);
+                reqBtn.classList.add("request-deploy-btn");
+            } else if (awaitingProdApproval) {
+                actionWithIcon(primarySlot, Labels.t("releases.gateCta.inboxBtn", "수신함에서 배포 승인 확인"),
+                        () -> Host.go("/inbox"), true, Icons.SHIELD_CHECK, false);
             } else if (canEdit && !stageDone && blockedUps.isEmpty()) {
                 actionWithIcon(primarySlot, Labels.t("releases.cta.startTests", "검증 테스트 실행"),
                         () -> Host.startReleaseTests(relId), true, Icons.BOLT, false);
@@ -370,42 +392,6 @@ final class ReleaseDetailCard {
         if (rollout != null && !str(rollout, "error").isEmpty()) add(c, "blockquote", str(rollout, "error"));
         renderCanaryReport(c, obj(row, "canary_report"));
         renderPublishedDocs(c, values(row, "published_docs"));
-
-        // 6. Production deploy approval request (auto-open ONLY when all stage milestones passed)
-        if (canManage) {
-            JSONObject cardStageObj = cardStage.isEmpty() ? null : stageById.get(cardStage);
-            String cardStageEnv = cardStageObj != null ? str(cardStageObj, "default_environment").trim() : (dep == null ? "" : str(dep, "environment").trim());
-            boolean isProdCardStage = cardStageEnv.isEmpty() || "production".equals(cardStageEnv) || "prod".equals(cardStageEnv);
-            boolean deployApprovalRequested = bool(row, "deploy_approval_requested");
-            if (isProdCardStage && !deployApprovalRequested && !canDeploy && !isReady && !stageDone && blockedUps.isEmpty() && !isFinalized && !inFlight && !rollbackFailed) {
-                String defSha = dep == null ? "" : str(dep, "candidate_sha");
-
-                HTMLElement dBox = add(c, "details", "");
-                dBox.className = "inquiry-box deploy-request-box";
-                boolean allStageMilestonesPassed = msTotal > 0 && msPassed >= msTotal;
-                if (allStageMilestonesPassed) {
-                    dBox.setAttribute("open", "");
-                }
-                HTMLElement dSum = add(dBox, "summary", "");
-                dSum.className = "form-summary";
-                Icons.inline(dSum, Icons.ROCKET_SOLID);
-                add(dSum, "span", Labels.t("releases.s078", "운영 배포 승인 요청")
-                        + (allStageMilestonesPassed ? "" : " " + Labels.t("releases.stage.gatesRatio", "(검증 관문 {0}/{1})", msPassed, msTotal)));
-
-                HTMLElement dGrid = add(dBox, "div", "");
-                dGrid.className = "form-grid";
-                HTMLElement dSha = ReleasePlanForm.relTextField(dGrid, "", Labels.t("releases.s062", "배포 후보 커밋 SHA"), defSha.isEmpty() ? "7f4e2a9c18b304d5e6f7a8b9c0d1e2f3a4b5c6d7" : defSha, Icons.SHIELD_CHECK);
-                dSha.classList.add("req-deploy-sha");
-                if (!defSha.isEmpty()) setFieldValue(dSha, defSha);
-
-                HTMLElement dAct = add(dBox, "div", "");
-                dAct.className = "form-actions";
-                HTMLElement reqBtn = actionWithIcon(dAct, Labels.t("releases.s079", "배포 승인 카드 상정"), () -> {
-                    Host.requestReleaseDeploy(relId, "", fieldValue(dSha).trim());
-                }, true, Icons.ROCKET_SOLID, false);
-                reqBtn.classList.add("request-deploy-btn");
-            }
-        }
     }
 
     void focusMilestoneFromBlocker(String relId, String blockerText) {
