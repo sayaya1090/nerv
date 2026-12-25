@@ -187,3 +187,97 @@ test('CASE-NERV-708: inbox drawer lazy-loads inbox module, includes remote hando
   assert.match(drawerCss, /@media\s*\(max-width:\s*720px\)[\s\S]*\.inbox-drawer-scrim\s*\{/s);
   assert.match(drawerCss, /padding-bottom:\s*calc\(12px\s*\+\s*env\(safe-area-inset-bottom,\s*0px\)\);/);
 });
+
+test('CASE-NERV-765: refreshInboxDrawer and mountInboxDrawerSurface execute without ReferenceError: screens/screen is not defined', async () => {
+  const vm = require('node:vm');
+  const drawerJs = read('shell-ui/src/main/webapp/js/07-inbox-drawer.js');
+  const navJs = read('shell-ui/src/main/webapp/js/05-core-routing-nav.js');
+  const consoleJs = read('shell-ui/src/main/webapp/console.js');
+
+  assert.doesNotMatch(drawerJs, /\bscreens\.get\s*\(/, '07-inbox-drawer.js must never reference undeclared screens.get(...)');
+  assert.doesNotMatch(navJs, /\bscreens\.get\s*\(/, '05-core-routing-nav.js must never reference undeclared screens.get(...)');
+  assert.doesNotMatch(consoleJs, /\bscreens\.get\s*\(/, 'assembled console.js must never reference undeclared screens.get(...)');
+
+  const start = drawerJs.indexOf('  function countInboxPendingItems(');
+  assert.ok(start >= 0, 'countInboxPendingItems not found in 07-inbox-drawer.js');
+  const snippet = drawerJs.slice(start);
+
+  const makeEl = () => {
+    const cls = new Set();
+    return {
+      textContent: '',
+      className: '',
+      children: [],
+      classList: {
+        toggle(c, f) { if (f) cls.add(c); else cls.delete(c); },
+        contains(c) { return cls.has(c); }
+      },
+      replaceChildren(...nodes) { this.children = nodes; },
+      append(...nodes) { this.children.push(...nodes); },
+      setAttribute() {}
+    };
+  };
+
+  // 1) Lazy-load path: modules initially lacks inbox_drawer -> screen("inbox") loads & registers it, zero ReferenceError.
+  const bodyEl = makeEl();
+  const countEl = makeEl();
+  const badgeEl = makeEl();
+  const toggleBtn = makeEl();
+  const modules = new Map();
+  let screenCalls = 0;
+  let mountedPayload = null;
+
+  const sandbox = {
+    inboxDrawerOpen: true,
+    zone: 'secure',
+    modules,
+    $: (id) => ({
+      'inbox-drawer-body': bodyEl,
+      'inbox-drawer-count': countEl,
+      'inbox-drawer-badge': badgeEl,
+      'inbox-drawer-toggle': toggleBtn
+    }[id] || null),
+    document: { createElement: () => makeEl() },
+    t: (_k, fb) => fb,
+    request: async () => ({
+      items: [{ decision_id: 'dec_1', case_id: 'CASE-1', resolved: false, headline: '승인 요청' }],
+      remote_requests: [],
+      org_proposals: [],
+      org_provisions: [],
+      snapshot_token: 'snap-1',
+      case_goals: { 'CASE-1': '목표' }
+    }),
+    screen: async (id) => {
+      screenCalls++;
+      assert.equal(id, 'inbox');
+      modules.set('inbox_drawer', (jsonStr, targetId) => {
+        mountedPayload = { jsonStr, targetId };
+      });
+    },
+    inspectEvidence: async () => ({}),
+    resolve: async () => ({}),
+    go: () => {},
+    closeInboxDrawer: () => {}
+  };
+  vm.runInNewContext(`${snippet}\nthis.__run = refreshInboxDrawer;`, sandbox);
+  await sandbox.__run();
+
+  assert.equal(screenCalls, 1, 'refreshInboxDrawer must lazily call screen("inbox") once');
+  assert.ok(mountedPayload, 'inbox_drawer renderer must be mounted after lazy load');
+  assert.equal(mountedPayload.targetId, 'inbox-drawer-body');
+  assert.equal(countEl.textContent, '1');
+  assert.equal(badgeEl.textContent, '1');
+
+  // 2) Defensive path: even when screen loader is absent, refreshInboxDrawer must fall back cleanly without ReferenceError.
+  const fallbackBody = makeEl();
+  const fallbackSandbox = {
+    ...sandbox,
+    modules: new Map(),
+    $: (id) => (id === 'inbox-drawer-body' ? fallbackBody : makeEl()),
+    screen: undefined
+  };
+  delete fallbackSandbox.screen;
+  vm.runInNewContext(`${snippet}\nthis.__run = refreshInboxDrawer;`, fallbackSandbox);
+  await fallbackSandbox.__run();
+  assert.ok(fallbackBody.children.length > 0, 'fallback drawer renderer must render items without throwing');
+});
