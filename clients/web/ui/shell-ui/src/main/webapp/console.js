@@ -1345,16 +1345,22 @@
       if (!m || m.tabId === dockTabId) return;
       if (m.type === "guide_claim" && m.key) {
         if (typeof recordDockGuideKey === "function") recordDockGuideKey(m.key);
-        if (dockActiveGuideKey === m.key && typeof hideGuideOverlay === "function") {
-          dockGuideSeq++;
-          hideGuideOverlay();
+        if (dockActiveGuideKey === m.key) {
+          if (typeof cancelActiveGuide === "function") cancelActiveGuide("broadcast_claim");
+          else if (typeof hideGuideOverlay === "function") {
+            dockGuideSeq++;
+            hideGuideOverlay();
+          }
           dockActiveGuideKey = "";
         }
       } else if (m.type === "guide_submitted") {
         if (m.key && typeof recordDockGuideKey === "function") recordDockGuideKey(m.key);
-        if ((!m.key || dockActiveGuideKey === m.key) && typeof hideGuideOverlay === "function") {
-          dockGuideSeq++;
-          hideGuideOverlay();
+        if (!m.key || dockActiveGuideKey === m.key) {
+          if (typeof cancelActiveGuide === "function") cancelActiveGuide("broadcast_submitted");
+          else if (typeof hideGuideOverlay === "function") {
+            dockGuideSeq++;
+            hideGuideOverlay();
+          }
         }
         if (!m.key || dockActiveGuideKey === m.key) dockActiveGuideKey = "";
         if (!m.path || dockFilledPath === m.path) dockFilledPath = "";
@@ -10553,9 +10559,16 @@ Return JSON with title and milestones, a nonempty array of objects with descript
 
   async function collapseOverlayDockForGuide() {
     if (!isDockOverlayCoveringViewport()) return false;
+    const drawer = $("dock-drawer");
     setDockDrawerOpen(false);
     if (!dockPrefersReducedMotion()) {
-      await new Promise(r => setTimeout(r, DOCK_CLOSE_ANIM_MS + 20));
+      const waitMs = DOCK_CLOSE_ANIM_MS + 20;
+      const abort$ = (typeof activeGuideRun !== "undefined" && activeGuideRun) ? activeGuideRun.abort$ : null;
+      if (typeof guideWaitDockClose === "function") {
+        await guideWaitDockClose(drawer, waitMs, abort$);
+      } else {
+        await new Promise(r => setTimeout(r, waitMs));
+      }
     }
     return true;
   }
@@ -12165,6 +12178,237 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     };
   }
 
+  // --- RxJS Guide Command & Cancellation Pipeline (CASE-NERV-704) ---
+  const guideHasRx = typeof rx !== "undefined" && rx && typeof rx.Subject === "function";
+  const guideCommand$ = guideHasRx ? new rx.Subject() : null;
+  const cancelGuide$ = guideHasRx ? new rx.Subject() : null;
+  let activeGuideRun = null;
+
+  function buildGuideCancel$(abort$) {
+    if (!guideHasRx) return null;
+    if (cancelGuide$ && abort$ && typeof rx.merge === "function") {
+      return rx.merge(cancelGuide$, abort$);
+    }
+    return abort$ || cancelGuide$ || null;
+  }
+
+  function cancelActiveGuide(reason = "cancel") {
+    if (typeof dockGuideSeq !== "undefined") dockGuideSeq++;
+    activeGuideRun = null;
+    if (typeof hideGuideOverlay === "function") hideGuideOverlay();
+    if (cancelGuide$) cancelGuide$.next(reason);
+  }
+
+  function guideDelay(ms, abort$ = null) {
+    const delayMs = Math.max(0, Number(ms) || 0);
+    if (guideHasRx && typeof rx.timer === "function") {
+      const cancelObs = buildGuideCancel$(abort$);
+      return new Promise(resolve => {
+        let completed = false;
+        const obs = cancelObs
+          ? rx.timer(delayMs).pipe(rx.takeUntil(cancelObs))
+          : rx.timer(delayMs);
+        obs.subscribe({
+          next: () => { completed = true; },
+          complete: () => resolve(completed),
+          error: () => resolve(false)
+        });
+      });
+    }
+    return new Promise(resolve => setTimeout(() => resolve(true), delayMs));
+  }
+
+  function guideAfterFrame(ms, abort$ = null) {
+    if (typeof requestAnimationFrame === "function") {
+      return new Promise(resolve => {
+        requestAnimationFrame(() => {
+          guideDelay(ms, abort$).then(resolve);
+        });
+      });
+    }
+    return guideDelay(ms, abort$);
+  }
+
+  function guideRacePromise(promise, timeoutMs, abort$ = null) {
+    const wrapped = Promise.resolve(promise).catch(() => {});
+    if (guideHasRx && typeof rx.race === "function" && typeof rx.from === "function" && typeof rx.timer === "function") {
+      const cancelObs = buildGuideCancel$(abort$);
+      const raced = rx.race(rx.from(wrapped), rx.timer(timeoutMs)).pipe(rx.take(1));
+      const obs = cancelObs ? raced.pipe(rx.takeUntil(cancelObs)) : raced;
+      return new Promise(resolve => {
+        let settled = false;
+        obs.subscribe({
+          next: () => { settled = true; },
+          complete: () => resolve(settled),
+          error: () => resolve(false)
+        });
+      });
+    }
+    return Promise.race([wrapped, guideDelay(timeoutMs, abort$)]).then(() => true, () => false);
+  }
+
+  function guideWaitDockClose(drawer, timeoutMs, abort$ = null) {
+    const waitMs = Math.max(0, Number(timeoutMs) || 0);
+    if (guideHasRx && drawer && typeof rx.race === "function" && typeof rx.fromEvent === "function" && typeof rx.timer === "function") {
+      const cancelObs = buildGuideCancel$(abort$);
+      const raced = rx.race(rx.fromEvent(drawer, "transitionend"), rx.timer(waitMs)).pipe(rx.take(1));
+      const obs = cancelObs ? raced.pipe(rx.takeUntil(cancelObs)) : raced;
+      return new Promise(resolve => {
+        let settled = false;
+        obs.subscribe({
+          next: () => { settled = true; },
+          complete: () => resolve(settled),
+          error: () => resolve(false)
+        });
+      });
+    }
+    return guideDelay(waitMs, abort$);
+  }
+
+  function guidePollUntil(checkFn, timeoutMs = 5000, intervalMs = 100, abort$ = null) {
+    if (guideHasRx && typeof rx.timer === "function") {
+      const cancelObs = buildGuideCancel$(abort$);
+      const timeoutObs = rx.timer(Math.max(0, Number(timeoutMs) || 0));
+      const stopObs = cancelObs && typeof rx.merge === "function"
+        ? rx.merge(timeoutObs, cancelObs)
+        : timeoutObs;
+      return new Promise(resolve => {
+        let found = null;
+        rx.timer(0, Math.max(10, Number(intervalMs) || 100))
+          .pipe(
+            rx.map(() => checkFn()),
+            rx.filter(Boolean),
+            rx.take(1),
+            rx.takeUntil(stopObs)
+          )
+          .subscribe({
+            next: val => { found = val; },
+            complete: () => resolve(found),
+            error: () => resolve(null)
+          });
+      });
+    }
+    return (async () => {
+      const start = Date.now();
+      while (Date.now() - start < timeoutMs) {
+        const res = checkFn();
+        if (res) return res;
+        await guideDelay(intervalMs, abort$);
+      }
+      return checkFn() || null;
+    })();
+  }
+
+  function guidePulseClass(el, className, durationMs) {
+    if (!el || !el.classList) return;
+    el.classList.remove(className);
+    void el.offsetWidth;
+    el.classList.add(className);
+    if (guideHasRx && typeof rx.timer === "function") {
+      const obs = cancelGuide$
+        ? rx.timer(durationMs).pipe(rx.takeUntil(cancelGuide$))
+        : rx.timer(durationMs);
+      obs.subscribe({
+        next: () => el.classList.remove(className),
+        complete: () => el.classList.remove(className)
+      });
+    } else {
+      setTimeout(() => el.classList.remove(className), durationMs);
+    }
+  }
+
+  function runGuidePayload$(payload) {
+    return new rx.Observable(observer => {
+      const runAbort$ = new rx.Subject();
+      let disposed = false;
+      const runState = {
+        anchor: String(payload.anchor || ""),
+        pendingBatches: [],
+        abort$: runAbort$
+      };
+      activeGuideRun = runState;
+
+      const task = payload.kind === "help-tour"
+        ? executeScreenHelpTour(payload.resolved || [], runAbort$)
+        : (async () => {
+            await executeDockUICommands(payload.commands || [], runAbort$, runState);
+            while (!disposed && runState.pendingBatches.length > 0) {
+              const nextBatch = runState.pendingBatches.shift();
+              if (Array.isArray(nextBatch) && nextBatch.length > 0) {
+                await executeDockUICommands(nextBatch, runAbort$, runState);
+              }
+            }
+          })();
+
+      Promise.resolve(task).then(
+        () => {
+          if (activeGuideRun === runState) activeGuideRun = null;
+          if (!disposed) {
+            observer.next(true);
+            observer.complete();
+          }
+        },
+        err => {
+          if (activeGuideRun === runState) activeGuideRun = null;
+          if (!disposed) observer.error(err);
+        }
+      );
+
+      return () => {
+        disposed = true;
+        if (activeGuideRun === runState) activeGuideRun = null;
+        runAbort$.next("teardown");
+        runAbort$.complete();
+        if (typeof hideGuideOverlay === "function") hideGuideOverlay();
+        if (typeof dockGuideExecuting !== "undefined") dockGuideExecuting = false;
+        screenHelpTourRunning = false;
+      };
+    });
+  }
+
+  if (guideCommand$ && cancelGuide$ && typeof rx.switchMap === "function") {
+    guideCommand$
+      .pipe(
+        rx.switchMap(payload =>
+          rx.defer(() => runGuidePayload$(payload)).pipe(
+            rx.takeUntil(cancelGuide$),
+            rx.catchError(() => rx.EMPTY)
+          )
+        )
+      )
+      .subscribe();
+  }
+
+  function dispatchGuideCommand(commands, opts = {}) {
+    if (!Array.isArray(commands) || commands.length === 0) return false;
+    const anchor = String(opts.anchor || "");
+    if (opts.sameTurnBatch && activeGuideRun && anchor && activeGuideRun.anchor === anchor) {
+      activeGuideRun.pendingBatches.push(commands);
+      return true;
+    }
+    if (guideCommand$) {
+      guideCommand$.next({ kind: "commands", commands, anchor });
+      return true;
+    }
+    executeDockUICommands(commands);
+    return true;
+  }
+
+  if (typeof window !== "undefined") {
+    window.__nervGuideRx = {
+      command$: guideCommand$,
+      cancel$: cancelGuide$,
+      cancel: cancelActiveGuide,
+      dispatch: dispatchGuideCommand,
+      waitForElement: waitForGuideTarget,
+      delay: guideDelay,
+      isRunning: () => Boolean(
+        (typeof dockGuideExecuting !== "undefined" && dockGuideExecuting) ||
+        screenHelpTourRunning
+      )
+    };
+  }
+
   function showGuideOverlay(el, opts = {}) {
     hideGuideOverlay();
     const target = revealAndCheckVisible(el);
@@ -12174,10 +12418,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const scrollBlock = initRect.height > window.innerHeight * 0.7 ? "start" : "center";
     target.scrollIntoView({behavior: "auto", block: scrollBlock, inline: "nearest"});
     if (style === "pulse") {
-      target.classList.remove("dock-highlight");
-      void target.offsetWidth;
-      target.classList.add("dock-highlight");
-      setTimeout(() => target.classList.remove("dock-highlight"), 2400);
+      guidePulseClass(target, "dock-highlight", 2400);
       return Promise.resolve("next");
     }
 
@@ -12337,35 +12578,51 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       const moRoot = $("nerv-view") || document.body;
       const mo = typeof MutationObserver !== "undefined" ? new MutationObserver(positionAll) : null;
       if (mo) mo.observe(moRoot, {childList: true, subtree: true, attributes: true, attributeFilter: ["hidden", "style", "class"]});
-      window.addEventListener("resize", positionAll);
+      const overlaySub = guideHasRx && typeof rx.Subscription === "function" ? new rx.Subscription() : null;
+      if (overlaySub && typeof rx.fromEvent === "function") {
+        overlaySub.add(rx.fromEvent(window, "resize").subscribe(positionAll));
+        overlaySub.add(rx.fromEvent(document, "keydown").subscribe(onKey));
+        overlaySub.add(rx.fromEvent(root, "click").subscribe(onOutside));
+        const cancelObs = buildGuideCancel$(opts.abort$);
+        if (cancelObs) {
+          overlaySub.add(cancelObs.subscribe(() => {
+            finish("cancel");
+            hideGuideOverlay();
+          }));
+        }
+      } else {
+        window.addEventListener("resize", positionAll);
+        document.addEventListener("keydown", onKey);
+        root.addEventListener("click", onOutside);
+      }
       window.addEventListener("scroll", positionAll, true);
-      document.addEventListener("keydown", onKey);
-      root.addEventListener("click", onOutside);
 
       activeGuideCleanup = () => {
         disposed = true;
         if (rafId) cancelAnimationFrame(rafId);
         if (ro) ro.disconnect();
         if (mo) mo.disconnect();
-        window.removeEventListener("resize", positionAll);
+        if (overlaySub) {
+          overlaySub.unsubscribe();
+        } else {
+          window.removeEventListener("resize", positionAll);
+          document.removeEventListener("keydown", onKey);
+          root.removeEventListener("click", onOutside);
+        }
         window.removeEventListener("scroll", positionAll, true);
-        document.removeEventListener("keydown", onKey);
         root.remove();
         finish("cancel");
       };
     });
   }
 
-  async function waitForGuideTarget(selector, targetId, timeoutMs = 5000) {
-    const start = Date.now();
-    while (Date.now() - start < timeoutMs) {
-      if (!navInFlight) {
-        const el = resolveGuideTarget(selector, targetId);
-        if (el) return el;
-      }
-      await new Promise(r => setTimeout(r, 100));
-    }
-    return resolveGuideTarget(selector, targetId);
+  async function waitForGuideTarget(selector, targetId, timeoutMs = 5000, abort$ = null) {
+    const found = await guidePollUntil(() => {
+      if (navInFlight) return null;
+      return resolveGuideTarget(selector, targetId);
+    }, timeoutMs, 100, abort$);
+    if (found) return found;
+    return navInFlight ? null : resolveGuideTarget(selector, targetId);
   }
 
   function isSensitiveFillTarget(el, selector = "") {
@@ -12378,60 +12635,58 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     return pattern.test(idName);
   }
 
-  async function prepareFillContext(selector) {
+  async function prepareFillContext(selector, abort$ = null) {
     if (!selector) return;
     // Automatically prepare provisioning wizard step & auto-select fork module when filling #prov-* fields
     if (/^#prov-/.test(selector)) {
       if (!$("nerv-provision-overlay") && (appPath() === "/workspaces/new" || appPath() === "/setup")) {
         if (typeof syncProvisionRoute === "function") syncProvisionRoute(appPath());
-        await new Promise(r => setTimeout(r, 80));
+        if (!(await guideDelay(80, abort$))) return;
       }
       if (window.__nervProvisionBridge && typeof window.__nervProvisionBridge.prepareForSelector === "function") {
         window.__nervProvisionBridge.prepareForSelector(selector);
-        await new Promise(r => requestAnimationFrame(() => setTimeout(r, 40)));
+        if (!(await guideAfterFrame(40, abort$))) return;
       }
     }
     // Automatically navigate to the dedicated stage/release form route when filling #proj-* or #new-rel-* fields
     if (/^#proj-/.test(selector) && appPath().startsWith("/releases") && !$("proj-form")) {
-      await Promise.race([Promise.resolve(go("/releases/stages/new")).catch(() => {}), new Promise(r => setTimeout(r, 5000))]);
-      await new Promise(r => setTimeout(r, 120));
+      if (!(await guideRacePromise(go("/releases/stages/new"), 5000, abort$))) return;
+      if (!(await guideDelay(120, abort$))) return;
     }
     if (/^#new-rel-/.test(selector) && appPath().startsWith("/releases") && !$("submit-new-release")) {
-      await Promise.race([Promise.resolve(go("/releases/new")).catch(() => {}), new Promise(r => setTimeout(r, 5000))]);
-      await new Promise(r => setTimeout(r, 120));
+      if (!(await guideRacePromise(go("/releases/new"), 5000, abort$))) return;
+      if (!(await guideDelay(120, abort$))) return;
     }
     // Automatically navigate to /seats and open seat-switch-box when filling a specific seat card
     const seatCardMatch = selector.match(/\[data-seat-card=["']?([^"'\]]+)["']?\]/);
     if (seatCardMatch) {
       if (!appPath().startsWith("/companions") && !appPath().startsWith("/seats")) {
-        await Promise.race([Promise.resolve(go("/companions")).catch(() => {}), new Promise(r => setTimeout(r, 5000))]);
-        await new Promise(r => setTimeout(r, 120));
+        if (!(await guideRacePromise(go("/companions"), 5000, abort$))) return;
+        if (!(await guideDelay(120, abort$))) return;
       }
-      const cardStart = Date.now();
-      while (Date.now() - cardStart < 2500) {
-        const card = document.querySelector(`[data-seat-card="${seatCardMatch[1]}"]`);
-        if (card) {
-          const editBox = card.querySelector("details.seat-switch-box");
-          if (editBox && !editBox.open) editBox.open = true;
-          break;
-        }
-        await new Promise(r => setTimeout(r, 80));
+      const card = await guidePollUntil(
+        () => document.querySelector(`[data-seat-card="${seatCardMatch[1]}"]`),
+        2500,
+        80,
+        abort$
+      );
+      if (card) {
+        const editBox = card.querySelector("details.seat-switch-box");
+        if (editBox && !editBox.open) editBox.open = true;
       }
     }
     // Wait for async workspace/user chip sets and workspace-role selects on /settings to finish hydrating before filling
     if (/^#(workspace-|seat-owners|user-workspaces)/.test(selector) && appPath() === "/settings") {
-      const start = Date.now();
-      while (Date.now() - start < 2500) {
+      await guidePollUntil(() => {
         const seatsBox = $("workspace-seats");
         const reposBox = $("workspace-repos");
         const userWsBox = $("user-workspaces");
-        const ready =
+        return Boolean(
           (seatsBox && seatsBox.querySelector("md-filter-chip, .panel-sub")) ||
           (reposBox && reposBox.querySelector("md-filter-chip, .panel-sub")) ||
-          (userWsBox && userWsBox.querySelector("md-outlined-select[data-workspace], select[data-workspace]"));
-        if (ready) break;
-        await new Promise(r => setTimeout(r, 100));
-      }
+          (userWsBox && userWsBox.querySelector("md-outlined-select[data-workspace], select[data-workspace]"))
+        );
+      }, 2500, 100, abort$);
     }
   }
 
@@ -12606,10 +12861,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       mayRerender = touched > 0;
     }
 
-    el.classList.remove("dock-filled");
-    void el.offsetWidth;
-    el.classList.add("dock-filled");
-    setTimeout(() => el.classList.remove("dock-filled"), 3000);
+    guidePulseClass(el, "dock-filled", 3000);
     return {ok: true, mayRerender};
   }
 
@@ -12640,7 +12892,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     ).toLowerCase();
   }
 
-  async function applyGuideChipContainer(selector, rawValue) {
+  async function applyGuideChipContainer(selector, rawValue, abort$ = null) {
     const val = rawValue == null ? "" : String(rawValue);
     const wanted = val.split(",").map(s => s.trim().toLowerCase()).filter(Boolean);
     const initialContainer = resolveGuideTarget(selector, "");
@@ -12651,7 +12903,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const chipKeys = initialChips.map((c, idx) => chipIdentityKey(c, idx));
     let touched = 0;
     for (let ci = 0; ci < chipKeys.length; ci++) {
-      const container = await waitForGuideTarget(selector, "", 1500);
+      const container = await waitForGuideTarget(selector, "", 1500, abort$);
       if (!container) break;
       const liveChips = Array.from(container.querySelectorAll("md-filter-chip, button[data-case-id], button.rel-case-chip"));
       const chip = liveChips.find((c, idx) => chipIdentityKey(c, idx) === chipKeys[ci]) || liveChips[ci];
@@ -12666,16 +12918,13 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         }
         touched++;
         if (!container.isConnected || !chip.isConnected) {
-          await new Promise(r => setTimeout(r, 90));
+          if (!(await guideDelay(90, abort$))) break;
         }
       }
     }
     const finalContainer = resolveGuideTarget(selector, "");
     if (finalContainer) {
-      finalContainer.classList.remove("dock-filled");
-      void finalContainer.offsetWidth;
-      finalContainer.classList.add("dock-filled");
-      setTimeout(() => finalContainer.classList.remove("dock-filled"), 3000);
+      guidePulseClass(finalContainer, "dock-filled", 3000);
     }
     return {ok: true, mayRerender: touched > 0, el: finalContainer || initialContainer};
   }
@@ -12810,6 +13059,10 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       if (typeof dockGuideSeq !== "undefined") dockGuideSeq++;
       if (typeof hideGuideOverlay === "function") hideGuideOverlay();
     }
+    if (typeof dispatchGuideCommand === "function") {
+      dispatchGuideCommand(interactiveCmds, { sameTurnBatch, anchor: batchAnchor });
+      return true;
+    }
     const scheduledSeq = typeof dockGuideSeq !== "undefined" ? dockGuideSeq : 0;
     dockGuideLiveChain = dockGuideLiveChain
       .then(() => {
@@ -12845,6 +13098,10 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       if (typeof dockGuideSeq !== "undefined") dockGuideSeq++;
       if (typeof hideGuideOverlay === "function") hideGuideOverlay();
     }
+    if (typeof dispatchGuideCommand === "function") {
+      dispatchGuideCommand(remaining, { sameTurnBatch, anchor });
+      return true;
+    }
     const scheduledSeq = typeof dockGuideSeq !== "undefined" ? dockGuideSeq : 0;
     dockGuideLiveChain = dockGuideLiveChain
       .then(() => {
@@ -12855,9 +13112,10 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     return true;
   }
 
-  async function executeDockUICommands(commands) {
+  async function executeDockUICommands(commands, abort$ = null) {
     if (!Array.isArray(commands) || commands.length === 0) return;
     const mySeq = ++dockGuideSeq;
+    const isCancelled = () => mySeq !== dockGuideSeq || Boolean(abort$ && abort$.closed);
     hideGuideOverlay();
     dockGuideExecuting = true;
     let totalFilled = 0;
@@ -12871,21 +13129,19 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     try {
     if (hasVisualGuideCmd) {
       dockAutoCollapsed = await collapseOverlayDockForGuide();
-      if (mySeq !== dockGuideSeq) return;
+      if (isCancelled()) return;
     }
     for (let i = 0; i < commands.length; i++) {
-      if (mySeq !== dockGuideSeq) return;
+      if (isCancelled()) return;
       const cmd = commands[i];
       if (!cmd || !cmd.type) continue;
       if (cmd.type === "navigate" && cmd.path && cmd.path.startsWith("/")) {
         if (normalizeGuideNavPath(cmd.path) !== normalizeGuideNavPath(appPath())) {
-          const navPromise = Promise.resolve(go(cmd.path)).catch(() => {});
-          await Promise.race([navPromise, new Promise(r => setTimeout(r, 8000))]);
-          const waitStart = Date.now();
-          while (navInFlight && Date.now() - waitStart < 5000) {
-            await new Promise(r => setTimeout(r, 80));
-          }
-          await new Promise(r => requestAnimationFrame(() => setTimeout(r, 120)));
+          if (!(await guideRacePromise(go(cmd.path), 8000, abort$))) return;
+          if (isCancelled()) return;
+          await guidePollUntil(() => !navInFlight, 5000, 80, abort$);
+          if (isCancelled()) return;
+          if (!(await guideAfterFrame(120, abort$))) return;
         }
       } else if (cmd.type === "fill") {
         const entries = (cmd.fields && typeof cmd.fields === "object" && Object.keys(cmd.fields).length > 0)
@@ -12898,8 +13154,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         let sawRerender = false;
         const appliedScalarEntries = [];
         for (const [sel, val] of entries) {
-          await prepareFillContext(sel);
-          const el = await waitForGuideTarget(sel, "");
+          if (isCancelled()) return;
+          await prepareFillContext(sel, abort$);
+          if (isCancelled()) return;
+          const el = await waitForGuideTarget(sel, "", 5000, abort$);
+          if (isCancelled()) return;
           if (!el) {
             totalMissed++;
             continue;
@@ -12907,8 +13166,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           openAncestorDetails(el);
           const chipContainer = isGuideChipContainer(el);
           const res = chipContainer
-            ? await applyGuideChipContainer(sel, val)
+            ? await applyGuideChipContainer(sel, val, abort$)
             : applyGuideFillValue(el, val, sel);
+          if (isCancelled()) return;
           if (res.ok) {
             totalFilled++;
             dockFilledPath = appPath();
@@ -12921,15 +13181,15 @@ Return JSON with title and milestones, a nonempty array of objects with descript
             }
             if (res.mayRerender) {
               sawRerender = true;
-              await new Promise(r => requestAnimationFrame(() => setTimeout(r, 140)));
+              if (!(await guideAfterFrame(140, abort$))) return;
             }
           } else {
             totalMissed++;
           }
         }
-        if (sawRerender && appliedScalarEntries.length > 0 && mySeq === dockGuideSeq) {
-          await new Promise(r => requestAnimationFrame(() => setTimeout(r, 80)));
-          if (mySeq !== dockGuideSeq) return;
+        if (sawRerender && appliedScalarEntries.length > 0 && !isCancelled()) {
+          if (!(await guideAfterFrame(80, abort$))) return;
+          if (isCancelled()) return;
           for (const [sel, val] of appliedScalarEntries) {
             const curEl = resolveGuideTarget(sel, "");
             if (!curEl) continue;
@@ -12951,27 +13211,31 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           hasFollowupFeedback = true;
         }
       } else if (cmd.type === "scroll") {
-        const el = await waitForGuideTarget(cmd.selector, cmd.target_id);
+        const el = await waitForGuideTarget(cmd.selector, cmd.target_id, 5000, abort$);
+        if (isCancelled()) return;
         if (el) el.scrollIntoView({behavior: "auto", block: "center"});
         else showToast(t("guide.targetMissing", "안내 대상 항목이 현재 화면에 없습니다. 상태가 변경되었을 수 있습니다."));
       } else if (cmd.type === "highlight") {
-        const el = await waitForGuideTarget(cmd.selector, cmd.target_id);
-        if (el) showGuideOverlay(el, {style: "pulse"});
+        const el = await waitForGuideTarget(cmd.selector, cmd.target_id, 5000, abort$);
+        if (isCancelled()) return;
+        if (el) showGuideOverlay(el, {style: "pulse", abort$});
         else showToast(t("guide.highlightMissing", "강조할 항목이 현재 화면에 없습니다. 상태가 변경되었을 수 있습니다."));
       } else if (cmd.type === "attention") {
         hasFollowupFeedback = true;
         const style = cmd.style || "coachmark";
         if (style !== "pulse") attentionIdx++;
-        const el = await waitForGuideTarget(cmd.selector, cmd.target_id);
+        const el = await waitForGuideTarget(cmd.selector, cmd.target_id, 5000, abort$);
+        if (isCancelled()) return;
         if (el) {
           const outcome = await showGuideOverlay(el, {
             style,
             message: cmd.message || cmd.description,
             position: cmd.position,
             stepIndex: attentionIdx,
-            stepTotal: attentionTotal
+            stepTotal: attentionTotal,
+            abort$
           });
-          if (attentionTotal > 1 && outcome === "cancel") {
+          if (isCancelled() || (attentionTotal > 1 && outcome === "cancel")) {
             break;
           }
         } else {
@@ -12992,8 +13256,10 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     } finally {
       if (mySeq === dockGuideSeq) {
         dockGuideExecuting = false;
-        if (dockAutoCollapsed && !hasFillCmd && totalFilled === 0) {
-          restoreDockAfterGuide();
+        if (!(abort$ && abort$.closed)) {
+          if (dockAutoCollapsed && !hasFillCmd && totalFilled === 0) {
+            restoreDockAfterGuide();
+          }
         }
       }
     }
@@ -13057,6 +13323,28 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   }
 
   let screenHelpTourRunning = false;
+  async function executeScreenHelpTour(resolved, abort$ = null) {
+    if (!Array.isArray(resolved) || !resolved.length) return;
+    screenHelpTourRunning = true;
+    try {
+      for (let i = 0; i < resolved.length; i++) {
+        if (abort$ && abort$.closed) break;
+        const {el, item} = resolved[i];
+        const outcome = await showGuideOverlay(el, {
+          style: "spotlight",
+          overview: Boolean(item.overview),
+          stepIndex: i + 1,
+          stepTotal: resolved.length,
+          message: t(item.msgKey, item.msgKey),
+          abort$
+        });
+        if (outcome === "cancel" || (abort$ && abort$.closed)) break;
+      }
+    } finally {
+      screenHelpTourRunning = false;
+    }
+  }
+
   async function runScreenHelpTour() {
     const provOverlay = $("nerv-provision-overlay");
     if (provOverlay && provOverlay.isConnected) {
@@ -13074,22 +13362,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       }
     }
     if (!resolved.length) return;
-    screenHelpTourRunning = true;
-    try {
-      for (let i = 0; i < resolved.length; i++) {
-        const {el, item} = resolved[i];
-        const outcome = await showGuideOverlay(el, {
-          style: "spotlight",
-          overview: Boolean(item.overview),
-          stepIndex: i + 1,
-          stepTotal: resolved.length,
-          message: t(item.msgKey, item.msgKey),
-        });
-        if (outcome === "cancel") break;
-      }
-    } finally {
-      screenHelpTourRunning = false;
+    if (guideCommand$) {
+      guideCommand$.next({ kind: "help-tour", resolved, anchor: "screen-help-tour" });
+      return;
     }
+    await executeScreenHelpTour(resolved, null);
   }
 
   // CASE-NERV-478 / CASE-NERV-626: Global Keyboard Shortcuts (Alt/Option + 1..6, G -> I/C/R/H/A/S,

@@ -758,9 +758,16 @@
 
   async function collapseOverlayDockForGuide() {
     if (!isDockOverlayCoveringViewport()) return false;
+    const drawer = $("dock-drawer");
     setDockDrawerOpen(false);
     if (!dockPrefersReducedMotion()) {
-      await new Promise(r => setTimeout(r, DOCK_CLOSE_ANIM_MS + 20));
+      const waitMs = DOCK_CLOSE_ANIM_MS + 20;
+      const abort$ = (typeof activeGuideRun !== "undefined" && activeGuideRun) ? activeGuideRun.abort$ : null;
+      if (typeof guideWaitDockClose === "function") {
+        await guideWaitDockClose(drawer, waitMs, abort$);
+      } else {
+        await new Promise(r => setTimeout(r, waitMs));
+      }
     }
     return true;
   }
