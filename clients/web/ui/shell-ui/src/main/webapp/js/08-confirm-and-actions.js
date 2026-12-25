@@ -84,6 +84,7 @@
     const pop = $("bg-ops-popover");
     const toggleBtn = $("bg-ops-toggle");
     if (!pop) return;
+    if (typeof closeMobileContextPopover === "function") closeMobileContextPopover();
     bgOpsPopoverOpen = true;
     pop.hidden = false;
     if (toggleBtn) toggleBtn.setAttribute("aria-expanded", "true");

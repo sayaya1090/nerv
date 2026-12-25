@@ -95,6 +95,7 @@
     const drawer = $("inbox-drawer");
     const toggleBtn = $("inbox-drawer-toggle");
     if (!drawer) return;
+    if (typeof closeMobileContextPopover === "function") closeMobileContextPopover();
     inboxDrawerOpen = true;
     if (typeof document !== "undefined" && document.body) {
       document.body.classList.toggle("inbox-drawer-open", true);
