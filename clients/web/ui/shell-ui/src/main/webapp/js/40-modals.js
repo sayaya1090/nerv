@@ -848,12 +848,14 @@
     };
   }
 
-  function createDockFold({kind, title, preview, bodyText, failed = false, isMarkdown = false, renderBody = null, foldState = null, foldKey = ""}) {
+  function createDockFold({kind, title, preview, bodyText, failed = false, status = "", duration = "", isMarkdown = false, renderBody = null, foldState = null, foldKey = ""}) {
     const det = document.createElement("details");
     det.className = "dock-fold";
+    const effStatus = status || (failed ? "fail" : (kind === "thinking" ? "think" : "done"));
     det.dataset.kind = kind;
+    det.dataset.status = effStatus;
     const hasSaved = Boolean(foldState && foldKey && Object.prototype.hasOwnProperty.call(foldState, foldKey));
-    const shouldOpen = hasSaved ? Boolean(foldState[foldKey]) : Boolean(failed);
+    const shouldOpen = hasSaved ? Boolean(foldState[foldKey]) : Boolean(failed || effStatus === "fail");
     if (shouldOpen) det.open = true;
     let ready = false;
     det.addEventListener("toggle", () => {
@@ -866,9 +868,12 @@
 
     const sum = document.createElement("summary");
     const mk = document.createElement("span");
-    mk.className = `dock-mk ${failed ? "fail" : (kind === "thinking" ? "think" : "ok")}`;
+    const mkClass = effStatus === "running"
+      ? "running"
+      : (failed || effStatus === "fail" ? "fail" : (kind === "thinking" ? "think" : "ok"));
+    mk.className = `dock-mk ${mkClass}`;
     mk.setAttribute("aria-hidden", "true");
-    mk.textContent = failed ? "✕" : (kind === "thinking" ? "✦" : "✓");
+    mk.textContent = mkClass === "running" ? "" : (mkClass === "fail" ? "✕" : (mkClass === "think" ? "✦" : "✓"));
     const titleEl = document.createElement("span");
     titleEl.className = "dock-fold-title";
     titleEl.textContent = title;
@@ -878,6 +883,12 @@
       prevEl.className = "dock-fold-preview";
       prevEl.textContent = preview;
       sum.append(prevEl);
+    }
+    if (duration) {
+      const durEl = document.createElement("span");
+      durEl.className = "dock-fold-duration";
+      durEl.textContent = duration;
+      sum.append(durEl);
     }
     det.append(sum);
 
@@ -900,9 +911,12 @@
 
   function parseToolCallLine(line) {
     const raw = String(line || "").trim();
+    const isStart = raw.startsWith("[tool:start] ");
+    const isDone = raw.startsWith("[tool:done] ");
     const failed = raw.startsWith("[tool:fail] ");
     const isCmd = /^\[cmd\]\s*/i.test(raw);
-    const cleaned = raw.replace(/^\[(tool:fail|tool|cmd)\]\s*/i, "");
+    const status = isStart ? "running" : (failed ? "fail" : "done");
+    const cleaned = raw.replace(/^\[(tool:start|tool:done|tool:fail|tool|cmd)\]\s*/i, "");
     let arrowIdx = -1;
     if (!isCmd) {
       let depth = 0;
@@ -943,17 +957,36 @@
     const pipeIdx = left.indexOf(" | ");
     let name = left;
     let args = "";
+    let duration = "";
+    let callId = "";
     if (pipeIdx > 0) {
       name = left.slice(0, pipeIdx).trim();
       args = left.slice(pipeIdx + 3).trim();
     } else {
-      const spaceIdx = left.indexOf(" ");
-      if (spaceIdx > 0) {
-        name = left.slice(0, spaceIdx).trim();
-        args = left.slice(spaceIdx + 1).trim();
+      if (!isCmd && (isDone || failed)) {
+        const durMatch = name.match(/\s+\((\d+(?:\.\d+)?(?:ms|s)|\d+m\d{2}s)\)\s*$/);
+        if (durMatch) {
+          duration = durMatch[1];
+          name = name.slice(0, durMatch.index).trim();
+        }
+      }
+      const spaceIdx = name.indexOf(" ");
+      if (spaceIdx > 0 && !/^\(exit\s+\d+\)$/.test(name.slice(spaceIdx + 1).trim())) {
+        args = name.slice(spaceIdx + 1).trim();
+        name = name.slice(0, spaceIdx).trim();
       }
     }
-    return {name: name || "tool", args, out, failed, raw};
+    if (isStart || isDone || failed) {
+      const hashIdx = name.indexOf("#");
+      if (hashIdx >= 0) {
+        const afterHash = name.slice(hashIdx + 1);
+        const sp = afterHash.indexOf(" ");
+        callId = (sp >= 0 ? afterHash.slice(0, sp) : afterHash).trim();
+        const trailing = sp >= 0 ? afterHash.slice(sp).trim() : "";
+        name = (name.slice(0, hashIdx).trim() + (trailing ? " " + trailing : "")).trim();
+      }
+    }
+    return {name: name || (callId ? "" : "tool"), callId, args, out, duration, status, failed, raw};
   }
 
   function summarizeToolArgsPreview(rawArgs) {

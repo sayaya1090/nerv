@@ -23,9 +23,10 @@ import (
 var validSessionIDPattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 
 // InquiryStreamBlock preserves chronological interleaving of thinking, tool calls,
-// and intermediate/final text blocks emitted during an agent turn.
+// harness interventions, and intermediate/final text blocks emitted during an agent turn.
 type InquiryStreamBlock struct {
-	Kind  string   `json:"kind"` // "thinking" | "tool" | "text"
+	Kind  string   `json:"kind"` // "thinking" | "tool" | "harness" | "text"
+	Tag   string   `json:"tag,omitempty"`
 	Text  string   `json:"text,omitempty"`
 	Lines []string `json:"lines,omitempty"`
 }

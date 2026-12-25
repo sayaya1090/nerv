@@ -13262,6 +13262,25 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
 .dock-mk.ok { color: var(--md-sys-color-primary); }
 .dock-mk.fail { color: var(--md-sys-color-error); }
 .dock-mk.think { color: var(--md-sys-color-tertiary); }
+.dock-mk.running {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid color-mix(in srgb, var(--md-sys-color-primary) 26%, transparent);
+  border-top-color: var(--md-sys-color-primary);
+  animation: nerv-spin 0.8s linear infinite;
+}
+.dock-fold-duration {
+  flex: 0 0 auto;
+  font-family: var(--nerv-font-mono);
+  font-size: 0.7rem;
+  color: var(--md-sys-color-on-surface-variant);
+  padding: 0 4px;
+}
+@keyframes nerv-spin {
+  to { transform: rotate(360deg); }
+}
 .dock-msg-meta {
   display: inline-flex;
   flex-wrap: wrap;
@@ -13502,6 +13521,100 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
 .dock-subagent-detail {
   color: var(--md-sys-color-on-surface-variant);
   word-break: break-word;
+}
+.dock-harness-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  margin: 5px 0;
+  padding: 6px 10px;
+  border-radius: var(--md-sys-shape-corner-small, 4px);
+  font-size: 0.78rem;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-left: 3px solid var(--md-sys-color-secondary);
+  background: var(--md-sys-color-surface-container-low);
+}
+.dock-harness-row.is-council {
+  border-left-color: var(--md-sys-color-tertiary);
+}
+.dock-harness-row.is-warning,
+.dock-harness-row.is-permission {
+  border-left-color: var(--md-sys-color-error);
+}
+.dock-harness-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: var(--md-sys-shape-corner-small, 4px);
+  font-family: var(--nerv-font-mono);
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  background: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+}
+.dock-harness-row.is-council .dock-harness-badge {
+  background: var(--md-sys-color-tertiary-container);
+  color: var(--md-sys-color-on-tertiary-container);
+}
+.dock-harness-row.is-warning .dock-harness-badge,
+.dock-harness-row.is-permission .dock-harness-badge {
+  background: var(--md-sys-color-error-container);
+  color: var(--md-sys-color-on-error-container);
+}
+.dock-harness-text {
+  color: var(--md-sys-color-on-surface);
+  word-break: break-word;
+  flex: 1 1 180px;
+}
+.nerv-turnbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 8px 0;
+  padding: 5px 10px;
+  border-radius: var(--md-sys-shape-corner-small, 4px);
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-primary) 34%, var(--md-sys-color-outline-variant));
+  background: color-mix(in srgb, var(--md-sys-color-primary) 8%, var(--md-sys-color-surface-container-low));
+  font-size: 0.76rem;
+  color: var(--md-sys-color-on-surface);
+}
+.nerv-turnbar.is-thinking {
+  border-color: color-mix(in srgb, var(--md-sys-color-tertiary) 40%, var(--md-sys-color-outline-variant));
+}
+.nerv-turnbar-spinner {
+  flex: 0 0 auto;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  border: 2px solid color-mix(in srgb, var(--md-sys-color-primary) 26%, transparent);
+  border-top-color: var(--md-sys-color-primary);
+  animation: nerv-spin 0.8s linear infinite;
+}
+.nerv-turnbar-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+.nerv-turnbar-elapsed {
+  flex: 0 0 auto;
+  font-family: var(--nerv-font-mono);
+  font-size: 0.72rem;
+  color: var(--md-sys-color-on-surface-variant);
+}
+.agent-live-activity {
+  margin-top: 6px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .dock-mk.running,
+  .nerv-turnbar-spinner {
+    animation: none;
+  }
 }
 .dock-empty {
   color: var(--md-sys-color-on-surface-variant);
