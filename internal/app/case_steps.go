@@ -606,13 +606,26 @@ func (s *Service) GetCaseArchive(caseID string, readerZone, caseZone zone.Zone) 
 	if s.stateRoot == "" {
 		return s.memCaseArchives[memKey]
 	}
-	raw, err := os.ReadFile(s.caseArchiveFilePath(caseZone, cleanID))
-	if err != nil {
-		return CaseArchiveMeta{}
+	if s.caseArchiveLoaded != nil && s.caseArchiveLoaded[memKey] {
+		return s.memCaseArchives[memKey]
 	}
 	var meta CaseArchiveMeta
-	if json.Unmarshal(raw, &meta) != nil {
-		return CaseArchiveMeta{}
+	if raw, err := os.ReadFile(s.caseArchiveFilePath(caseZone, cleanID)); err == nil {
+		if json.Unmarshal(raw, &meta) != nil {
+			meta = CaseArchiveMeta{}
+		}
+	}
+	if s.caseArchiveLoaded == nil {
+		s.caseArchiveLoaded = make(map[string]bool)
+	}
+	if s.memCaseArchives == nil {
+		s.memCaseArchives = make(map[string]CaseArchiveMeta)
+	}
+	s.caseArchiveLoaded[memKey] = true
+	if meta.Archived {
+		s.memCaseArchives[memKey] = meta
+	} else {
+		delete(s.memCaseArchives, memKey)
 	}
 	return meta
 }
@@ -697,8 +710,17 @@ func (s *Service) persistCaseArchive(c *caseflow.Case, archived bool) (CaseArchi
 	defer s.inquiryMu.Unlock()
 	memKey := string(c.Zone) + "/" + c.ID
 	if s.stateRoot != "" {
-		return meta, writeArchiveFileAtomically(s.caseArchiveFilePath(c.Zone, c.ID), archived, meta)
+		if err := writeArchiveFileAtomically(s.caseArchiveFilePath(c.Zone, c.ID), archived, meta); err != nil {
+			return meta, err
+		}
 	}
+	if s.memCaseArchives == nil {
+		s.memCaseArchives = make(map[string]CaseArchiveMeta)
+	}
+	if s.caseArchiveLoaded == nil {
+		s.caseArchiveLoaded = make(map[string]bool)
+	}
+	s.caseArchiveLoaded[memKey] = true
 	if archived {
 		s.memCaseArchives[memKey] = meta
 	} else {

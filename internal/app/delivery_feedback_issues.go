@@ -15,6 +15,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/core/ledger"
 	"github.com/sayaya1090/nerv/internal/core/zone"
+	"github.com/sayaya1090/nerv/internal/port"
 )
 
 // RecordFeedback stores an inbound customer or operational feedback signal in its Zone's global ledger.
@@ -210,7 +211,10 @@ func (s *Service) ListIssues(ctx context.Context, readerZone zone.Zone) (map[str
 }
 
 type zoneIssueCache struct {
+	store          port.LedgerStore
 	lastSeq        int64
+	fileSize       int64
+	hasFileSize    bool
 	rawIssues      map[string]delivery.Issue
 	openReleaseIDs map[string]bool
 }
@@ -252,16 +256,34 @@ func (s *Service) syncZoneIssueCache(ctx context.Context, readerZone, targetZone
 		s.issueCache = make(map[zone.Zone]*zoneIssueCache)
 	}
 	cache := s.issueCache[targetZone]
-	if cache == nil {
+	if cache == nil || cache.store != s.store {
 		cache = &zoneIssueCache{
+			store:          s.store,
 			rawIssues:      make(map[string]delivery.Issue),
 			openReleaseIDs: make(map[string]bool),
 		}
 		s.issueCache[targetZone] = cache
 	}
+	curSize, hasSize := s.globalLedgerFileSize(targetZone)
+	if cache.hasFileSize && (!hasSize || curSize < cache.fileSize) {
+		cache.lastSeq = 0
+		cache.fileSize = 0
+		cache.hasFileSize = false
+		cache.rawIssues = make(map[string]delivery.Issue)
+		cache.openReleaseIDs = make(map[string]bool)
+	}
 	evs, err := s.store.ReadGlobal(ctx, readerZone, targetZone, cache.lastSeq)
 	if err != nil {
 		return nil, nil, err
+	}
+	if cache.lastSeq > 0 && len(evs) > 0 && evs[0].Seq > 0 && evs[0].Seq <= cache.lastSeq {
+		cache.lastSeq = 0
+		cache.rawIssues = make(map[string]delivery.Issue)
+		cache.openReleaseIDs = make(map[string]bool)
+		evs, err = s.store.ReadGlobal(ctx, readerZone, targetZone, 0)
+		if err != nil {
+			return nil, nil, err
+		}
 	}
 	for _, ev := range evs {
 		if ev.Seq > 0 && ev.Seq <= cache.lastSeq {
@@ -295,6 +317,10 @@ func (s *Service) syncZoneIssueCache(ctx context.Context, readerZone, targetZone
 		if ev.Seq > cache.lastSeq {
 			cache.lastSeq = ev.Seq
 		}
+	}
+	if hasSize {
+		cache.fileSize = curSize
+		cache.hasFileSize = true
 	}
 	issuesOut := make(map[string]delivery.Issue, len(cache.rawIssues))
 	for id, iss := range cache.rawIssues {

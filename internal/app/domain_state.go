@@ -22,19 +22,27 @@ type peerRuntimeState struct {
 
 // archiveRegistryState owns in-memory archive caches guarded by archiveMu.
 type archiveRegistryState struct {
-	archiveMu           sync.Mutex
-	memCaseArchives     map[string]CaseArchiveMeta
-	memReleaseArchives  map[string]ReleaseArchiveMeta
-	memIssueArchives    map[string]IssueArchiveMeta
-	memFeedbackArchives map[string]FeedbackArchiveMeta
+	archiveMu             sync.Mutex
+	memCaseArchives       map[string]CaseArchiveMeta
+	caseArchiveLoaded     map[string]bool
+	memReleaseArchives    map[string]ReleaseArchiveMeta
+	releaseArchiveLoaded  map[string]bool
+	memIssueArchives      map[string]IssueArchiveMeta
+	issueArchiveLoaded    map[string]bool
+	memFeedbackArchives   map[string]FeedbackArchiveMeta
+	feedbackArchiveLoaded map[string]bool
 }
 
 func newArchiveRegistryState() archiveRegistryState {
 	return archiveRegistryState{
-		memCaseArchives:     make(map[string]CaseArchiveMeta),
-		memReleaseArchives:  make(map[string]ReleaseArchiveMeta),
-		memIssueArchives:    make(map[string]IssueArchiveMeta),
-		memFeedbackArchives: make(map[string]FeedbackArchiveMeta),
+		memCaseArchives:       make(map[string]CaseArchiveMeta),
+		caseArchiveLoaded:     make(map[string]bool),
+		memReleaseArchives:    make(map[string]ReleaseArchiveMeta),
+		releaseArchiveLoaded:  make(map[string]bool),
+		memIssueArchives:      make(map[string]IssueArchiveMeta),
+		issueArchiveLoaded:    make(map[string]bool),
+		memFeedbackArchives:   make(map[string]FeedbackArchiveMeta),
+		feedbackArchiveLoaded: make(map[string]bool),
 	}
 }
 
@@ -89,6 +97,7 @@ type securityAndCacheState struct {
 	harnessSessMu      sync.Mutex
 	harnessFileCache   map[string]cachedHarnessFileMeta
 	harnessListCache   map[string]cachedHarnessSessionList
+	projCache          ledgerProjectionCache
 }
 
 func newSecurityAndCacheState() securityAndCacheState {

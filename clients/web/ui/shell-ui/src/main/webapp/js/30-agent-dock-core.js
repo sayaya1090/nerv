@@ -283,7 +283,7 @@
       }
       if (!inFence) {
         const unglued = ln.replace(
-          /([^\n])(\[(?:tool:fail|tool|cmd|thinking)\]\s|\[(?:subagent:(?:start|done|fail)|compaction:(?:start|done))\])/g,
+          /([^\n])(\[(?:tool:start|tool:done|tool:fail|tool|cmd|thinking)\]\s|\[(?:subagent:(?:start|done|fail)|compaction:(?:start|done)|council(?::[^\]]+)?|harness(?::[^\]]+)?)\])/g,
           "$1\n$2"
         );
         for (const sub of unglued.split("\n")) splitLines.push(sub);
@@ -298,11 +298,18 @@
     };
     for (const rawLine of splitLines) {
       const line = rawLine.trim();
-      if (line.startsWith("[tool] ") || line.startsWith("[tool:fail] ") || line.startsWith("[cmd] ")) {
+      if (line.startsWith("[tool] ") || line.startsWith("[tool:start] ") || line.startsWith("[tool:done] ") || line.startsWith("[tool:fail] ") || line.startsWith("[cmd] ")) {
         finishActiveCompactions();
         toolCalls.push(line);
         if (curKind !== "tool") { flushBlock(); curKind = "tool"; }
         if (curBuf[curBuf.length - 1] !== line) curBuf.push(line);
+      } else if (line.startsWith("[council") || line.startsWith("[harness")) {
+        finishActiveCompactions();
+        flushBlock();
+        const close = line.indexOf("]");
+        const tag = close > 1 ? line.slice(1, close).trim() : "harness";
+        const detail = close > 1 ? line.slice(close + 1).trim() : line;
+        blocks.push({kind: "harness", tag, detail});
       } else if (line.startsWith("[compaction:start]") || line.startsWith("[compaction:done]")) {
         flushBlock();
         const active = line.startsWith("[compaction:start]");

@@ -373,7 +373,7 @@ button.hub-wiki-space-title:hover {
 }
 .hub-home-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
   gap: 14px;
 }
 .hub-home-folder-card {
@@ -464,6 +464,34 @@ button.hub-wiki-space-title:hover {
   border-radius: 4px;
   background: var(--md-sys-color-secondary-container);
   color: var(--md-sys-color-on-secondary-container);
+}
+@media (max-width: 720px) {
+  .hub-wiki-topbar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .hub-home-head {
+    gap: 8px;
+  }
+  .hub-home-title {
+    font-size: 1.2rem;
+  }
+  .hub-home-folder-inner {
+    padding: 12px;
+  }
+  .hub-home-doc-row {
+    padding: 6px;
+    gap: 6px;
+    font-size: 0.8rem;
+  }
+  .hub-home-doc-right {
+    gap: 4px;
+  }
+  .hub-home-derived-chip {
+    font-size: 0.64rem;
+    padding: 1px 4px;
+  }
 }
 .hub-search-results {
   display: flex;

@@ -35,6 +35,8 @@ type offsetCheckpoint struct {
 }
 
 type streamCache struct {
+	mu     sync.RWMutex
+	warm   bool
 	size   int64
 	events []ledger.Event
 }
@@ -45,11 +47,32 @@ type streamCache struct {
 //   - <root>/cases/<caseId>/events.jsonl
 //
 // Cross-process safety is enforced via OS-level exclusive flock (<path>.lock), and read scalability
-// is maintained via incremental byte-offset delta tailing plus sparse checkpoint indexes (<path>.idx.json).
+// is maintained via per-stream RWMutex locking, incremental byte-offset delta tailing, and sparse
+// checkpoint indexes (<path>.idx.json).
 type Store struct {
 	root    string
-	mu      sync.Mutex
+	mu      sync.RWMutex
 	streams map[string]*streamCache
+}
+
+func (s *Store) getStream(path string) *streamCache {
+	s.mu.RLock()
+	sc := s.streams[path]
+	s.mu.RUnlock()
+	if sc != nil {
+		return sc
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.streams == nil {
+		s.streams = make(map[string]*streamCache)
+	}
+	sc = s.streams[path]
+	if sc == nil {
+		sc = &streamCache{}
+		s.streams[path] = sc
+	}
+	return sc
 }
 
 // New opens or initializes a 2-tier zone-separated JSONL store at root.
@@ -178,13 +201,13 @@ func (s *Store) appendFile(path, stream string, forceZone zone.Zone, expectedLas
 	if len(evs) == 0 {
 		return nil, nil
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	sc := s.getStream(path)
+	sc.mu.Lock()
+	defer sc.mu.Unlock()
 
 	var assigned []int64
 	lockErr := withExclusiveFileLock(path+".lock", func() error {
-		sc, err := s.syncCacheLocked(path)
-		if err != nil {
+		if err := s.syncStreamLocked(sc, path); err != nil {
 			return err
 		}
 		var lastSeq int64
@@ -245,6 +268,7 @@ func (s *Store) appendFile(path, stream string, forceZone zone.Zone, expectedLas
 		}
 		sc.size = currOffset
 		sc.events = append(sc.events, appendedEvents...)
+		sc.warm = true
 		if len(newCheckpoints) > 0 {
 			_ = appendIndexCheckpoints(path+".idx.json", newCheckpoints)
 		}
@@ -257,12 +281,33 @@ func (s *Store) appendFile(path, stream string, forceZone zone.Zone, expectedLas
 }
 
 func (s *Store) readStreamFrom(path string, fromSeq int64) ([]ledger.Event, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	sc := s.getStream(path)
+
+	// Fast concurrent read path: when the stream cache is warm and on-disk file size
+	// is unchanged, serve directly under per-stream RLock without blocking other readers
+	// or touching any other stream.
+	sc.mu.RLock()
+	if sc.warm {
+		info, statErr := os.Stat(path)
+		if statErr == nil && info.Size() == sc.size {
+			out := sliceEventsAfter(sc.events, fromSeq)
+			sc.mu.RUnlock()
+			return out, nil
+		}
+		if errors.Is(statErr, os.ErrNotExist) && sc.size == 0 && len(sc.events) == 0 {
+			sc.mu.RUnlock()
+			return nil, nil
+		}
+	}
+	sc.mu.RUnlock()
+
+	// Slow path: cold start or on-disk size changed (external append / truncation).
+	sc.mu.Lock()
+	defer sc.mu.Unlock()
 
 	// Fast cold-start path when caller requests only tail events (fromSeq > 0) and cache is cold:
 	// jump directly to the nearest sparse byte-offset checkpoint instead of scanning from byte 0.
-	if _, warm := s.streams[path]; !warm && fromSeq > 0 {
+	if !sc.warm && fromSeq > 0 {
 		if startOffset, ok := lookupIndexOffset(path+".idx.json", fromSeq); ok && startOffset > 0 {
 			evs, _, err := readDeltaFromOffset(path, startOffset)
 			if err != nil {
@@ -278,51 +323,64 @@ func (s *Store) readStreamFrom(path string, fromSeq int64) ([]ledger.Event, erro
 		}
 	}
 
-	sc, err := s.syncCacheLocked(path)
-	if err != nil {
+	if err := s.syncStreamLocked(sc, path); err != nil {
 		return nil, err
 	}
-	if len(sc.events) == 0 {
-		return nil, nil
-	}
-	idx := sort.Search(len(sc.events), func(i int) bool {
-		return sc.events[i].Seq > fromSeq
-	})
-	if idx >= len(sc.events) {
-		return nil, nil
-	}
-	out := make([]ledger.Event, len(sc.events)-idx)
-	copy(out, sc.events[idx:])
-	return out, nil
+	return sliceEventsAfter(sc.events, fromSeq), nil
 }
 
-// syncCacheLocked ensures s.streams[path] reflects the exact on-disk file length by reading ONLY
-// newly appended bytes since sc.size (O(delta) incremental tailing).
-func (s *Store) syncCacheLocked(path string) (*streamCache, error) {
+func sliceEventsAfter(events []ledger.Event, fromSeq int64) []ledger.Event {
+	n := len(events)
+	if n == 0 {
+		return nil
+	}
+	if fromSeq > 0 && events[n-1].Seq <= fromSeq {
+		return nil
+	}
+	idx := 0
+	if fromSeq > 0 {
+		idx = sort.Search(n, func(i int) bool {
+			return events[i].Seq > fromSeq
+		})
+		if idx >= n {
+			return nil
+		}
+	}
+	out := make([]ledger.Event, n-idx)
+	copy(out, events[idx:])
+	return out
+}
+
+// syncStreamLocked ensures sc reflects the exact on-disk file length by reading ONLY
+// newly appended bytes since sc.size (O(delta) incremental tailing). Caller must hold sc.mu.Lock().
+func (s *Store) syncStreamLocked(sc *streamCache, path string) error {
 	info, err := os.Stat(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			sc := &streamCache{}
-			s.streams[path] = sc
-			return sc, nil
+			sc.size = 0
+			sc.events = nil
+			sc.warm = true
+			return nil
 		}
-		return nil, err
+		return err
 	}
-	sc, ok := s.streams[path]
-	if !ok || info.Size() < sc.size {
-		sc = &streamCache{}
-		s.streams[path] = sc
+	if !sc.warm || info.Size() < sc.size {
+		sc.size = 0
+		sc.events = nil
 	}
-	if info.Size() == sc.size {
-		return sc, nil
+	if sc.warm && info.Size() == sc.size {
+		return nil
 	}
 	delta, newOffset, err := readDeltaFromOffset(path, sc.size)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	sc.events = append(sc.events, delta...)
+	if len(delta) > 0 {
+		sc.events = append(sc.events, delta...)
+	}
 	sc.size = newOffset
-	return sc, nil
+	sc.warm = true
+	return nil
 }
 
 func readDeltaFromOffset(path string, offset int64) ([]ledger.Event, int64, error) {
