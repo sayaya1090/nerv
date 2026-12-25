@@ -19,6 +19,27 @@
     if (method === "POST" && path === "/api/logout") {
       return json(200, {ok: true});
     }
+    if (method === "GET" && /^\/api\/seats\/[^/]+\/sessions\/[^/]+\/controls$/.test(path)) {
+      return json(200, {
+        supported: false,
+        context_percent: 0,
+        council_readable: false,
+        council_enabled: false,
+        compacting: false
+      });
+    }
+    if (method === "POST" && /^\/api\/seats\/[^/]+\/sessions\/[^/]+\/(compact|council-mode)$/.test(path)) {
+      return json(200, {ok: true, supported: false});
+    }
+    if (method === "POST" && /^\/api\/runs\/[^/]+\/interrupt$/.test(path)) {
+      const runId = decodeURIComponent(path.split("/")[3] || "");
+      return json(200, {run_id: runId, interrupted: true, interrupted_count: 1});
+    }
+    if (method === "POST" && /^\/api\/runs\/[^/]+\/steer$/.test(path)) {
+      const runId = decodeURIComponent(path.split("/")[3] || "");
+      const body = parseBody(init);
+      return json(200, {run_id: runId, delivery_status: "queued_next_turn", fallback_queued: true, directive: body?.directive || ""});
+    }
     if (method === "POST" && path === "/api/stream/ticket") {
       const zt = zoneFor(role, params);
       if (zt.error) return json(zt.status, {error: zt.error});

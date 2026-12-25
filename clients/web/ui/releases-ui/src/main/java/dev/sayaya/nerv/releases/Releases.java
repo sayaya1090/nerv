@@ -80,6 +80,7 @@ public class Releases implements EntryPoint {
     String archiveReleaseQuery = "";
     String scopeArchiveQuery = "";
     boolean releaseScopeAll = false;
+    String pendingCreatedReleaseId = "";
 
     String activeScopedReleaseId() {
         return releaseScopeAll ? "" : (selectedGraphReleaseId == null ? "" : selectedGraphReleaseId.trim());
@@ -1149,6 +1150,12 @@ public class Releases implements EntryPoint {
         String routeRelId = trimmedDetail == null || trimmedDetail.isEmpty() ? "" : URL.decodePathSegment(trimmedDetail).trim();
         if (routeRelId.isEmpty()) {
             handledDeepLinkReleaseId = "";
+            if (!pendingCreatedReleaseId.isEmpty() && findReleaseRowById(releases, pendingCreatedReleaseId) != null) {
+                releaseScopeAll = false;
+                selectGraphRelease(pendingCreatedReleaseId);
+                pendingCreatedReleaseId = "";
+                return;
+            }
             if (!releaseScopeAll && (selectedGraphReleaseId == null || selectedGraphReleaseId.trim().isEmpty()
                     || findReleaseRowById(releases, selectedGraphReleaseId) == null)) {
                 JSONObject first = findFirstActive(releases, loadArchivedReleases());
