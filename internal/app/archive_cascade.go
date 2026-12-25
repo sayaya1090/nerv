@@ -61,13 +61,26 @@ func (s *Service) GetReleaseArchive(releaseID string, readerZone, relZone zone.Z
 	if s.stateRoot == "" {
 		return s.memReleaseArchives[memKey]
 	}
-	raw, err := os.ReadFile(s.releaseArchiveFilePath(relZone, cleanID))
-	if err != nil {
-		return ReleaseArchiveMeta{}
+	if s.releaseArchiveLoaded != nil && s.releaseArchiveLoaded[memKey] {
+		return s.memReleaseArchives[memKey]
 	}
 	var meta ReleaseArchiveMeta
-	if json.Unmarshal(raw, &meta) != nil || !meta.Archived {
-		return ReleaseArchiveMeta{}
+	if raw, err := os.ReadFile(s.releaseArchiveFilePath(relZone, cleanID)); err == nil {
+		if json.Unmarshal(raw, &meta) != nil || !meta.Archived {
+			meta = ReleaseArchiveMeta{}
+		}
+	}
+	if s.releaseArchiveLoaded == nil {
+		s.releaseArchiveLoaded = make(map[string]bool)
+	}
+	if s.memReleaseArchives == nil {
+		s.memReleaseArchives = make(map[string]ReleaseArchiveMeta)
+	}
+	s.releaseArchiveLoaded[memKey] = true
+	if meta.Archived {
+		s.memReleaseArchives[memKey] = meta
+	} else {
+		delete(s.memReleaseArchives, memKey)
 	}
 	return meta
 }
@@ -84,13 +97,26 @@ func (s *Service) GetIssueArchive(issueID string, readerZone, issueZone zone.Zon
 	if s.stateRoot == "" {
 		return s.memIssueArchives[memKey]
 	}
-	raw, err := os.ReadFile(s.issueArchiveFilePath(issueZone, cleanID))
-	if err != nil {
-		return IssueArchiveMeta{}
+	if s.issueArchiveLoaded != nil && s.issueArchiveLoaded[memKey] {
+		return s.memIssueArchives[memKey]
 	}
 	var meta IssueArchiveMeta
-	if json.Unmarshal(raw, &meta) != nil || !meta.Archived {
-		return IssueArchiveMeta{}
+	if raw, err := os.ReadFile(s.issueArchiveFilePath(issueZone, cleanID)); err == nil {
+		if json.Unmarshal(raw, &meta) != nil || !meta.Archived {
+			meta = IssueArchiveMeta{}
+		}
+	}
+	if s.issueArchiveLoaded == nil {
+		s.issueArchiveLoaded = make(map[string]bool)
+	}
+	if s.memIssueArchives == nil {
+		s.memIssueArchives = make(map[string]IssueArchiveMeta)
+	}
+	s.issueArchiveLoaded[memKey] = true
+	if meta.Archived {
+		s.memIssueArchives[memKey] = meta
+	} else {
+		delete(s.memIssueArchives, memKey)
 	}
 	return meta
 }
@@ -107,13 +133,26 @@ func (s *Service) GetFeedbackArchive(feedbackID string, readerZone, fbZone zone.
 	if s.stateRoot == "" {
 		return s.memFeedbackArchives[memKey]
 	}
-	raw, err := os.ReadFile(s.feedbackArchiveFilePath(fbZone, cleanID))
-	if err != nil {
-		return FeedbackArchiveMeta{}
+	if s.feedbackArchiveLoaded != nil && s.feedbackArchiveLoaded[memKey] {
+		return s.memFeedbackArchives[memKey]
 	}
 	var meta FeedbackArchiveMeta
-	if json.Unmarshal(raw, &meta) != nil || !meta.Archived {
-		return FeedbackArchiveMeta{}
+	if raw, err := os.ReadFile(s.feedbackArchiveFilePath(fbZone, cleanID)); err == nil {
+		if json.Unmarshal(raw, &meta) != nil || !meta.Archived {
+			meta = FeedbackArchiveMeta{}
+		}
+	}
+	if s.feedbackArchiveLoaded == nil {
+		s.feedbackArchiveLoaded = make(map[string]bool)
+	}
+	if s.memFeedbackArchives == nil {
+		s.memFeedbackArchives = make(map[string]FeedbackArchiveMeta)
+	}
+	s.feedbackArchiveLoaded[memKey] = true
+	if meta.Archived {
+		s.memFeedbackArchives[memKey] = meta
+	} else {
+		delete(s.memFeedbackArchives, memKey)
 	}
 	return meta
 }
@@ -156,15 +195,24 @@ func (s *Service) setIssueArchiveFlag(issueID string, z zone.Zone, archived bool
 	memKey := string(z) + "/" + cleanID
 	s.inquiryMu.Lock()
 	defer s.inquiryMu.Unlock()
-	if s.stateRoot == "" {
-		if archived {
-			s.memIssueArchives[memKey] = meta
-		} else {
-			delete(s.memIssueArchives, memKey)
+	if s.stateRoot != "" {
+		if err := writeArchiveFileAtomically(s.issueArchiveFilePath(z, cleanID), archived, meta); err != nil {
+			return err
 		}
-		return nil
 	}
-	return writeArchiveFileAtomically(s.issueArchiveFilePath(z, cleanID), archived, meta)
+	if s.memIssueArchives == nil {
+		s.memIssueArchives = make(map[string]IssueArchiveMeta)
+	}
+	if s.issueArchiveLoaded == nil {
+		s.issueArchiveLoaded = make(map[string]bool)
+	}
+	s.issueArchiveLoaded[memKey] = true
+	if archived {
+		s.memIssueArchives[memKey] = meta
+	} else {
+		delete(s.memIssueArchives, memKey)
+	}
+	return nil
 }
 
 func (s *Service) setFeedbackArchiveFlag(feedbackID string, z zone.Zone, archived bool) error {
@@ -179,15 +227,24 @@ func (s *Service) setFeedbackArchiveFlag(feedbackID string, z zone.Zone, archive
 	memKey := string(z) + "/" + cleanID
 	s.inquiryMu.Lock()
 	defer s.inquiryMu.Unlock()
-	if s.stateRoot == "" {
-		if archived {
-			s.memFeedbackArchives[memKey] = meta
-		} else {
-			delete(s.memFeedbackArchives, memKey)
+	if s.stateRoot != "" {
+		if err := writeArchiveFileAtomically(s.feedbackArchiveFilePath(z, cleanID), archived, meta); err != nil {
+			return err
 		}
-		return nil
 	}
-	return writeArchiveFileAtomically(s.feedbackArchiveFilePath(z, cleanID), archived, meta)
+	if s.memFeedbackArchives == nil {
+		s.memFeedbackArchives = make(map[string]FeedbackArchiveMeta)
+	}
+	if s.feedbackArchiveLoaded == nil {
+		s.feedbackArchiveLoaded = make(map[string]bool)
+	}
+	s.feedbackArchiveLoaded[memKey] = true
+	if archived {
+		s.memFeedbackArchives[memKey] = meta
+	} else {
+		delete(s.memFeedbackArchives, memKey)
+	}
+	return nil
 }
 
 // cascadeArchiveForCase archives (or unarchives) all Issues linked to `caseID` and all Feedbacks linked to those Issues.
@@ -293,21 +350,26 @@ func (s *Service) SetReleaseArchived(ctx context.Context, releaseID string, arch
 	}
 	memKey := string(rel.Zone) + "/" + rel.ReleaseID
 	s.inquiryMu.Lock()
-	if s.stateRoot == "" {
-		if archived {
-			s.memReleaseArchives[memKey] = meta
-		} else {
-			delete(s.memReleaseArchives, memKey)
-		}
-		s.inquiryMu.Unlock()
-	} else {
-		writeErr := writeArchiveFileAtomically(s.releaseArchiveFilePath(rel.Zone, rel.ReleaseID), archived, meta)
-		s.inquiryMu.Unlock()
-		if writeErr != nil {
+	if s.stateRoot != "" {
+		if writeErr := writeArchiveFileAtomically(s.releaseArchiveFilePath(rel.Zone, rel.ReleaseID), archived, meta); writeErr != nil {
+			s.inquiryMu.Unlock()
 			s.notifyRuntimeChange(rel.Zone)
 			return ReleaseArchiveMeta{}, fmt.Errorf("linked items processed; release %s archive: %w", rel.ReleaseID, writeErr)
 		}
 	}
+	if s.memReleaseArchives == nil {
+		s.memReleaseArchives = make(map[string]ReleaseArchiveMeta)
+	}
+	if s.releaseArchiveLoaded == nil {
+		s.releaseArchiveLoaded = make(map[string]bool)
+	}
+	s.releaseArchiveLoaded[memKey] = true
+	if archived {
+		s.memReleaseArchives[memKey] = meta
+	} else {
+		delete(s.memReleaseArchives, memKey)
+	}
+	s.inquiryMu.Unlock()
 
 	s.notifyRuntimeChange(rel.Zone)
 	return meta, nil
