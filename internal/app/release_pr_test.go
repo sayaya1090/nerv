@@ -801,3 +801,92 @@ func TestMergeReleasePRs_BlocksOutOfScopeRepoAndUnincludedCasePRs(t *testing.T) 
 		t.Fatalf("expected 0 merges on out-of-scope connector, got %+v", connOther.mergedLog)
 	}
 }
+
+func TestReleasePRReportFiltersOutOfScopeBranchWhenReleaseBranchPRMatches(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatalf("jsonl.New: %v", err)
+	}
+	svc := NewService(st, nil).WithDeploymentTier("hybrid-zones")
+
+	conn := &fakeReleasePRConnector{
+		name:      "github-nerv",
+		target:    "sayaya1090/nerv",
+		allowPush: true,
+		prs: map[int]port.GitHubPRDetail{
+			// Legacy back-merge PR targeting main with a merge conflict.
+			699: {
+				Number:    699,
+				Title:     "nerv(REL-2026.12.25-v0.10.86): back-merge release/v0.10.86 into main",
+				State:     "open",
+				Merged:    false,
+				Mergeable: boolPtr(false),
+				HeadRef:   "release/v0.10.86",
+				BaseRef:   "main",
+				HeadSHA:   "05e01b7589858a757f3f3b56b33a62deabe2b9af",
+				URL:       "https://github.com/sayaya1090/nerv/pull/699",
+			},
+			// Current release branch PR for the same case, already merged.
+			741: {
+				Number:   741,
+				Title:    "[CASE-NERV-699] nerv(REL-2026.12.25-v0.10.86): back-merge release/v0.10.86 into main",
+				State:    "closed",
+				Merged:   true,
+				MergeSHA: "ee8569ae9d414bda45f5a77bd8eec11a59c39d62",
+				HeadRef:  "nerv/case-nerv-699",
+				BaseRef:  "release/v0.10.88",
+				HeadSHA:  "80e205f711af27697d24f95b0343323038c7e248",
+				URL:      "https://github.com/sayaya1090/nerv/pull/741",
+			},
+		},
+	}
+	svc.WithConnectors(map[string]port.ExternalConnector{conn.Name(): conn})
+
+	c, err := svc.OpenCase(ctx, "CASE-NERV-699", "back-merge", zone.Secure, 30, 5.0)
+	if err != nil {
+		t.Fatalf("OpenCase: %v", err)
+	}
+	for _, pr := range []caseflow.CasePullRequest{
+		{Connector: "github-nerv", Repo: "sayaya1090/nerv", Number: 741, HeadBranch: "nerv/case-nerv-699", BaseBranch: "release/v0.10.88"},
+		{Connector: "github-nerv", Repo: "sayaya1090/nerv", Number: 699, HeadBranch: "release/v0.10.86", BaseBranch: "main"},
+	} {
+		payload, _ := json.Marshal(pr)
+		if _, err := svc.store.AppendCase(ctx, c.ID, ledger.Event{
+			Type:   ledger.CasePRLinked,
+			CaseID: c.ID,
+			Zone:   zone.Secure,
+			Actor:  ledger.Actor{Kind: "coordinator", ID: "auto_pr"},
+			Data:   payload,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	rel := delivery.Release{
+		ReleaseID:     "REL-2026.12.25-v0.10.88",
+		Version:       "v0.10.88",
+		Title:         "NERV v0.10.88",
+		Zone:          zone.Secure,
+		ReleaseBranch: "release/v0.10.88",
+		IncludedCases: []string{"CASE-NERV-699"},
+		Deployment: delivery.DeploymentPlan{
+			Environment: delivery.EnvStaging,
+			Strategy:    delivery.StrategyRolling,
+			Connector:   "github-nerv",
+			RollbackRef: "v0.10.87",
+		},
+	}
+
+	prRep := svc.InspectReleasePRs(ctx, rel)
+	if prRep == nil {
+		t.Fatalf("expected non-nil ReleasePRReport")
+	}
+	if len(prRep.PullRequests) != 1 || prRep.PullRequests[0].Number != 741 {
+		t.Fatalf("expected only release-branch PR #741 in report, got %+v", prRep.PullRequests)
+	}
+	if !prRep.AllMerged || prRep.MergedCount != 1 || prRep.OpenCount != 0 || prRep.ConflictCount != 0 {
+		t.Fatalf("expected all_merged=true, merged=1, open=0, conflict=0; got %+v", prRep)
+	}
+}

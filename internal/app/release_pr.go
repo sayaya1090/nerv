@@ -607,6 +607,7 @@ func (s *Service) InspectReleasePRsWithCases(ctx context.Context, rel delivery.R
 		}(idx, job)
 	}
 	wg.Wait()
+	items = filterReleasePRItemsByBranch(items, rel.EffectiveReleaseBranch())
 	if len(items) == 0 && len(referenceURLs) == 0 {
 		return nil
 	}
@@ -630,6 +631,37 @@ func (s *Service) InspectReleasePRsWithCases(ctx context.Context, rel delivery.R
 		}
 	}
 	return rep
+}
+
+// filterReleasePRItemsByBranch excludes out-of-scope PRs targeting another branch (e.g. a legacy
+// back-merge PR targeting main) when a release has a dedicated release branch and the same case
+// already has a PR targeting that release branch.
+func filterReleasePRItemsByBranch(items []delivery.ReleasePRStatus, releaseBranch string) []delivery.ReleasePRStatus {
+	releaseBranch = strings.TrimSpace(releaseBranch)
+	if releaseBranch == "" || len(items) == 0 {
+		return items
+	}
+	hasMatchingBranch := make(map[string]bool)
+	scopeKey := func(it delivery.ReleasePRStatus) string {
+		return strings.ToLower(strings.TrimSpace(it.CaseID)) + "|" + strings.ToLower(strings.TrimSpace(it.Repo))
+	}
+	for _, it := range items {
+		if strings.EqualFold(strings.TrimSpace(it.BaseBranch), releaseBranch) {
+			hasMatchingBranch[scopeKey(it)] = true
+		}
+	}
+	if len(hasMatchingBranch) == 0 {
+		return items
+	}
+	filtered := make([]delivery.ReleasePRStatus, 0, len(items))
+	for _, it := range items {
+		base := strings.TrimSpace(it.BaseBranch)
+		if hasMatchingBranch[scopeKey(it)] && base != "" && !strings.EqualFold(base, releaseBranch) {
+			continue
+		}
+		filtered = append(filtered, it)
+	}
+	return filtered
 }
 
 func firstNonEmptyString(vals ...string) string {
