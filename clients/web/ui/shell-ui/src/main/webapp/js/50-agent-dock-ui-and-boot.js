@@ -898,7 +898,7 @@
     runSchedulerJob, apiRequest, saveSchedulerRoutine, toggleSchedulerRoutine, deleteSchedulerRoutine, runSchedulerRoutine, saveSettings, runDoctor,
     steerCase, openCaseSteer, consumeSteerFocusCase,
     triageIssues, proposeIssues, syncWorkspaceIssues, closeIssue, askSeat,
-    ask, inspectEvidence, onEvidenceInvalidated, renderMermaid, renderMarkdown, renderLiveActivity: renderLiveActivityStream
+    ask, inspectEvidence, onEvidenceInvalidated, renderMermaid, renderMarkdown, renderLiveActivity: renderLiveActivityStream, patchStageStrip, setCaseTurnActive
   });
   window.__nervRenderMarkdown = renderMarkdown;
 })();

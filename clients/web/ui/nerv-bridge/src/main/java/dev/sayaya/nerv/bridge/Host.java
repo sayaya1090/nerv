@@ -137,4 +137,6 @@ public final class Host {
     public static native void renderMermaid(elemental2.dom.Element parent, String source, String title);
     public static native void renderMarkdown(elemental2.dom.Element container, String markdown);
     public static native void renderLiveActivity(elemental2.dom.Element container, String rawOutput, boolean isLive, String startedAtIso);
+    public static native void patchStageStrip(elemental2.dom.Element container, String stepsJson, String caseState);
+    public static native void setCaseTurnActive(boolean active);
 }

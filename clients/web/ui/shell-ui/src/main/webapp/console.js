@@ -2342,6 +2342,7 @@
   // Unified Reactive Inbox Store (inboxState$) shared across /inbox, rail badge, and #inbox-drawer.
   let inboxDrawerOpen = false;
   let inboxDrawerBound = false;
+  let inboxDrawerFocusDecisionId = "";
   const inboxState$ = rx ? new rx.BehaviorSubject({
     open: false,
     allowed: false,
@@ -2412,10 +2413,11 @@
     };
   }
 
-  function openInboxDrawer() {
+  function openInboxDrawer(focusDecisionId = "") {
     const drawer = $("inbox-drawer");
     const toggleBtn = $("inbox-drawer-toggle");
     if (!drawer) return;
+    inboxDrawerFocusDecisionId = String(focusDecisionId || "").trim();
     inboxDrawerOpen = true;
     drawer.hidden = false;
     drawer.classList.add("is-open");
@@ -2450,6 +2452,18 @@
     const drawerRenderer = screens.get("inbox_drawer");
     if (typeof drawerRenderer === "function") {
       drawerRenderer(payloadText, "");
+      if (inboxDrawerFocusDecisionId) {
+        const targetId = inboxDrawerFocusDecisionId;
+        inboxDrawerFocusDecisionId = "";
+        queueMicrotask(() => {
+          const card = body.querySelector(`[data-decision-id="${CSS.escape ? CSS.escape(targetId) : targetId}"]`);
+          if (card && typeof card.scrollIntoView === "function") {
+            card.scrollIntoView({behavior: "smooth", block: "center"});
+            card.classList.add("is-focused");
+            setTimeout(() => card.classList.remove("is-focused"), 2400);
+          }
+        });
+      }
       return;
     }
     body.replaceChildren();
@@ -14131,6 +14145,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     });
     if (wasPinned) scrollDockToBottom(true);
     syncDockStopButton();
+    syncDockFactsBar();
+    syncDockStageStrip();
+    syncGlobalTurnbar();
   }
 
   function renderDockMessages() {
@@ -14154,6 +14171,10 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     if (messages.length > 0) scrollDockToBottom(true);
     syncDockStopButton();
     syncDockSessionControlsBar();
+    syncDockFactsBar();
+    syncDockStageStrip();
+    syncDockPendingInboxBanner();
+    syncGlobalTurnbar();
   }
 
   // --- MAGI Session Context Compaction & Council Mode Controls (CASE-NERV-736) ---
@@ -14415,6 +14436,296 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     loadSessionControls(sid, sess, redraw);
   }
 
+  // --- CASE-NERV-738: StageStrip, Session Facts Bar, Global Turnbar, Pending Inbox Banner ---
+  let caseTurnActive = false;
+  let dockPendingBannerBound = false;
+
+  function normalizeStageStepStatus(raw) {
+    const s = String(raw || "").trim().toLowerCase();
+    if (s === "done" || s === "completed" || s === "passed") return "done";
+    if (s === "running" || s === "in_progress" || s === "active") return "running";
+    if (s === "failed" || s === "error" || s === "blocked" || s === "alert") return "failed";
+    return "waiting";
+  }
+
+  function patchStageStrip(container, stepsInput, caseState = "") {
+    if (!container) return;
+    let steps = [];
+    if (typeof stepsInput === "string") {
+      try {
+        const parsed = JSON.parse(stepsInput);
+        if (Array.isArray(parsed)) steps = parsed;
+      } catch { steps = []; }
+    } else if (Array.isArray(stepsInput)) {
+      steps = stepsInput;
+    }
+    if (!steps.length) {
+      container.hidden = true;
+      return;
+    }
+    container.hidden = false;
+    container.classList.add("nerv-stage-strip");
+
+    const normalized = steps.map((st, idx) => ({
+      key: String(st?.key || st?.step_id || st?.id || `step-${idx}`),
+      title: String(st?.title || st?.content || st?.step || st?.text || `${idx + 1}`).trim(),
+      status: normalizeStageStepStatus(st?.status || (st?.completed ? "done" : "waiting"))
+    }));
+
+    const anyStarted = normalized.some(s => s.status !== "waiting");
+    const allDone = normalized.length > 0 && normalized.every(s => s.status === "done");
+    const anyFailed = normalized.some(s => s.status === "failed");
+    const endDone = allDone || caseState === "verified" || caseState === "closed";
+
+    const flow = [
+      {key: "__start__", title: t("dock.stageStrip.start", "시작"), status: anyStarted ? "done" : "waiting", boundary: true},
+      ...normalized,
+      {key: "__end__", title: t("dock.stageStrip.end", "끝"), status: endDone ? "done" : (anyFailed ? "failed" : "waiting"), boundary: true}
+    ];
+
+    if (!container._stageStripNodes) {
+      container._stageStripNodes = new Map();
+    }
+    const nodeMap = container._stageStripNodes;
+    const keepKeys = new Set(flow.map(f => f.key));
+    for (const [k, rec] of nodeMap.entries()) {
+      if (!keepKeys.has(k)) {
+        rec.arrow?.remove();
+        rec.node?.remove();
+        nodeMap.delete(k);
+      }
+    }
+
+    for (let i = 0; i < flow.length; i++) {
+      const item = flow[i];
+      let rec = nodeMap.get(item.key);
+      if (!rec) {
+        let arrow = null;
+        if (i > 0) {
+          arrow = document.createElement("span");
+          arrow.className = "stage-strip-arrow";
+          arrow.setAttribute("aria-hidden", "true");
+          arrow.textContent = "→";
+        }
+        const node = document.createElement("span");
+        node.className = item.boundary ? "stage-strip-node is-boundary" : "stage-strip-node";
+        node.dataset.stepKey = item.key;
+        const dot = document.createElement("span");
+        dot.className = "stage-strip-dot";
+        dot.setAttribute("aria-hidden", "true");
+        const label = document.createElement("span");
+        label.className = "stage-strip-label";
+        node.append(dot, label);
+        rec = {arrow, node, label};
+        nodeMap.set(item.key, rec);
+        if (arrow) container.append(arrow);
+        container.append(node);
+      }
+      if (rec.node.dataset.status !== item.status) {
+        rec.node.dataset.status = item.status;
+      }
+      if (rec.label.textContent !== item.title) {
+        rec.label.textContent = item.title;
+      }
+      if (rec.node.title !== item.title) {
+        rec.node.title = item.title;
+      }
+    }
+  }
+
+  function extractTodosFromStreamOutput(rawOutput) {
+    if (!rawOutput) return [];
+    const lines = String(rawOutput).split("\n");
+    for (let i = lines.length - 1; i >= 0; i--) {
+      const ln = lines[i].trim();
+      if (!ln.startsWith("{") || !ln.endsWith("}")) continue;
+      if (!ln.includes('"todos"') && !ln.includes('"plan"')) continue;
+      try {
+        const obj = JSON.parse(ln);
+        const list = Array.isArray(obj?.todos) ? obj.todos : (Array.isArray(obj?.plan) ? obj.plan : null);
+        if (list && list.length > 0) return list;
+      } catch {}
+    }
+    return [];
+  }
+
+  function syncDockStageStrip() {
+    const strip = $("dock-stage-strip");
+    if (!strip) return;
+    const thread = getDockMessages(dockSeatId);
+    let steps = [];
+    for (let i = thread.length - 1; i >= 0; i--) {
+      const m = thread[i];
+      if (m && m.liveOutput) {
+        steps = extractTodosFromStreamOutput(m.liveOutput);
+        if (steps.length > 0) break;
+      }
+    }
+    patchStageStrip(strip, steps);
+  }
+
+  function shortFolderLabel(rawPath) {
+    const clean = String(rawPath || "").trim().replace(/\/+$/, "");
+    if (!clean) return "";
+    const parts = clean.split("/").filter(Boolean);
+    if (parts.length <= 2) return clean;
+    return "…/" + parts.slice(-2).join("/");
+  }
+
+  function syncDockFactsBar() {
+    const bar = $("dock-facts-bar");
+    if (!bar) return;
+    const sid = String(dockSeatId || "").trim();
+    const seat = Array.isArray(dockSeats) ? dockSeats.find(s => s && s.seat_id === sid) : null;
+    if (!seat) {
+      bar.hidden = true;
+      return;
+    }
+    bar.hidden = false;
+    const sess = activeDockSessionIdForSeat(sid);
+    const ctrl = sess ? getSessionControlEntry(sid, sess) : null;
+    const thread = getDockMessages(sid);
+    let usage = null;
+    for (let i = thread.length - 1; i >= 0; i--) {
+      if (thread[i]?.cacheUsage) { usage = thread[i].cacheUsage; break; }
+    }
+
+    const facts = [];
+    const model = String(seat.model || seat.delegate || "").trim();
+    if (model) {
+      facts.push({key: "model", label: t("dock.facts.model", "모델"), value: model, title: model});
+    }
+    const ctxLimit = resolveCompactionContextLimit(sid);
+    let ctxPct = null;
+    if (ctrl && typeof ctrl.context_ratio === "number" && ctrl.context_ratio >= 0) {
+      ctxPct = Math.round(ctrl.context_ratio * 100);
+    } else if (usage?.last_input_tokens > 0 && ctxLimit > 0) {
+      ctxPct = Math.min(100, Math.round((usage.last_input_tokens / ctxLimit) * 100));
+    }
+    if (ctxPct !== null) {
+      facts.push({key: "context", label: t("dock.facts.context", "컨텍스트"), value: `${ctxPct}%`, tone: ctxPct >= 80 ? "warn" : ""});
+    }
+    const inp = Number(usage?.input_tokens || 0);
+    const read = Number(usage?.read_tokens || 0);
+    if (inp > 0 && read >= 0) {
+      const cachePct = Math.round((read / inp) * 100);
+      facts.push({key: "cache", label: t("dock.facts.cache", "캐시"), value: `${cachePct}%`});
+    }
+    const folder = String(seat.folder || seat.start_dir || "").trim();
+    if (folder) {
+      facts.push({key: "folder", label: t("dock.facts.folder", "폴더"), value: shortFolderLabel(folder), title: folder});
+    }
+    const isBusy = Boolean(typeof dockBusy$ !== "undefined" && dockBusy$ ? dockBusy$.getValue() : false);
+    const streamEl = $("stream");
+    const streamOffline = Boolean(streamEl && (streamEl.dataset?.state === "offline" || streamEl.dataset?.state === "reconnecting" || streamEl.classList?.contains("offline") || streamEl.classList?.contains("reconnecting")));
+    const connVal = isBusy
+      ? t("dock.facts.running", "실행 중")
+      : (streamOffline ? t("dock.facts.reconnecting", "재연결 중") : t("dock.facts.connected", "연결됨"));
+    facts.push({key: "conn", label: t("dock.facts.status", "상태"), value: connVal, tone: isBusy ? "active" : (streamOffline ? "warn" : "ok")});
+
+    bar.replaceChildren();
+    for (const f of facts) {
+      const chip = document.createElement("span");
+      chip.className = "dock-fact-chip" + (f.tone ? ` is-${f.tone}` : "");
+      chip.dataset.fact = f.key;
+      if (f.title) chip.title = f.title;
+      const k = document.createElement("span");
+      k.className = "dock-fact-key";
+      k.textContent = f.label;
+      const v = document.createElement("strong");
+      v.className = "dock-fact-val";
+      v.textContent = f.value;
+      chip.append(k, v);
+      bar.append(chip);
+    }
+  }
+
+  function syncGlobalTurnbar() {
+    const bar = $("global-turnbar");
+    const dockActive = Boolean(typeof dockBusy$ !== "undefined" && dockBusy$ ? dockBusy$.getValue() : false);
+    const active = dockActive || Boolean(caseTurnActive);
+    if (bar) {
+      bar.hidden = !active;
+    }
+    if (typeof document !== "undefined" && document.body) {
+      document.body.classList.toggle("is-turn-active", active);
+    }
+  }
+
+  function setCaseTurnActive(active) {
+    caseTurnActive = Boolean(active);
+    syncGlobalTurnbar();
+  }
+
+  function findMatchingPendingInboxItems(payloadText, seatId, focusedCaseId, activeCaseRuns) {
+    if (!payloadText) return [];
+    let data = null;
+    try { data = JSON.parse(payloadText); } catch { return []; }
+    const items = Array.isArray(data?.items) ? data.items.filter(it => it && !it.resolved) : [];
+    if (!items.length) return [];
+    const assignees = data?.assignees || {};
+    const caseSeats = data?.case_seats || {};
+    const activeCaseIds = new Set();
+    if (focusedCaseId) activeCaseIds.add(focusedCaseId);
+    for (const r of (activeCaseRuns || [])) {
+      if (r && r.case_id && (!seatId || r.seat_id === seatId)) activeCaseIds.add(r.case_id);
+    }
+    return items.filter(it => {
+      const cid = String(it.case_id || "");
+      const did = String(it.decision_id || "");
+      if (cid && activeCaseIds.has(cid)) return true;
+      if (seatId) {
+        const assigned = String(assignees[did] || caseSeats[cid] || it.seat_id || "");
+        if (assigned && assigned === seatId) return true;
+      }
+      return false;
+    });
+  }
+
+  function syncDockPendingInboxBanner() {
+    const banner = $("dock-pending-inbox-banner");
+    const textEl = $("dock-pending-inbox-text");
+    const openBtn = $("dock-open-inbox-drawer-btn");
+    if (!banner || !textEl) return;
+    if (!dockPendingBannerBound && openBtn) {
+      dockPendingBannerBound = true;
+      openBtn.addEventListener("click", () => {
+        const focusId = banner.dataset.focusDecisionId || "";
+        if (typeof openInboxDrawer === "function") {
+          openInboxDrawer(focusId);
+        }
+      });
+    }
+    const inboxSnap = inboxState$ ? inboxState$.getValue() : null;
+    const payloadText = inboxSnap?.payloadText || "";
+    const focusedCaseId = (dockFocused && dockFocused.kind === "case") ? String(dockFocused.id || "") : "";
+    const matched = findMatchingPendingInboxItems(payloadText, dockSeatId, focusedCaseId, dockCaseRuns);
+    if (!matched.length) {
+      banner.hidden = true;
+      banner.dataset.focusDecisionId = "";
+      return;
+    }
+    const first = matched[0];
+    const summary = String(first.title || first.summary || first.kind || "").trim();
+    textEl.textContent = matched.length === 1
+      ? t("dock.pendingInbox.single", "결재 대기 1건 · {summary}", {summary: summary || first.decision_id})
+      : t("dock.pendingInbox.multi", "결재 대기 {count}건 · {summary}", {count: matched.length, summary: summary || first.decision_id});
+    banner.dataset.focusDecisionId = String(first.decision_id || "");
+    banner.hidden = false;
+  }
+
+  if (typeof dockBusy$ !== "undefined" && dockBusy$) {
+    dockBusy$.subscribe(() => {
+      syncGlobalTurnbar();
+      syncDockFactsBar();
+    });
+  }
+  if (typeof inboxState$ !== "undefined" && inboxState$) {
+    inboxState$.subscribe(() => {
+      syncDockPendingInboxBanner();
+    });
+  }
+
   if (typeof window !== "undefined") {
     window.__nervSessionControls = {
       load: loadSessionControls,
@@ -14422,6 +14733,10 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       toggleCouncil: toggleSessionCouncilMode,
       getState: getSessionControlEntry,
       mountCaseControls: mountCaseSessionControlsBar,
+      patchStageStrip,
+      setCaseTurnActive,
+      syncDockFactsBar,
+      syncDockPendingInboxBanner,
       stripMarkdownToPlainText
     };
   }
@@ -15326,7 +15641,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     runSchedulerJob, apiRequest, saveSchedulerRoutine, toggleSchedulerRoutine, deleteSchedulerRoutine, runSchedulerRoutine, saveSettings, runDoctor,
     steerCase, openCaseSteer, consumeSteerFocusCase,
     triageIssues, proposeIssues, syncWorkspaceIssues, closeIssue, askSeat,
-    ask, inspectEvidence, onEvidenceInvalidated, renderMermaid, renderMarkdown, renderLiveActivity: renderLiveActivityStream
+    ask, inspectEvidence, onEvidenceInvalidated, renderMermaid, renderMarkdown, renderLiveActivity: renderLiveActivityStream, patchStageStrip, setCaseTurnActive
   });
   window.__nervRenderMarkdown = renderMarkdown;
 })();
