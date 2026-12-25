@@ -557,6 +557,8 @@ func (s *Server) buildCompanionWorkloads(
 			continue
 		}
 		isArchived := s.svc.GetCaseArchive(c.ID, z, c.Zone).Archived
+		isFinal := isArchived || c.Aborted || c.State == caseflow.Verified || c.State == caseflow.Closed
+		assignedSeat := strings.TrimSpace(c.AssignedSeat)
 		outputs := s.svc.CaseAgentOutputsForLoaded(c, z, activeRuns)
 		for _, out := range outputs {
 			sid := strings.TrimSpace(out.SeatID)
@@ -581,7 +583,9 @@ func (s *Server) buildCompanionWorkloads(
 					acc.durationMs24h += out.DurationMS
 				}
 			}
-			if !isArchived && !runningCasesBySeat[sid][c.ID] {
+			// A non-final case still assigned to this seat belongs in upcoming_work (queued),
+			// not in recent_work (done), so it never appears in both columns at once.
+			if !isArchived && !runningCasesBySeat[sid][c.ID] && (isFinal || sid != assignedSeat) {
 				st := "ok"
 				if out.Status == "failed" || out.Status == "interrupted" {
 					st = "error"
@@ -609,7 +613,7 @@ func (s *Server) buildCompanionWorkloads(
 		}
 
 		// Assigned waiting / active cases not currently running
-		sid := strings.TrimSpace(c.AssignedSeat)
+		sid := assignedSeat
 		if sid == "" || (allowedSeats != nil && !allowedSeats[sid]) {
 			continue
 		}
@@ -617,7 +621,6 @@ func (s *Server) buildCompanionWorkloads(
 		if !ok {
 			continue
 		}
-		isFinal := isArchived || c.Aborted || c.State == caseflow.Verified || c.State == caseflow.Closed
 		if !isFinal && !runningCasesBySeat[sid][c.ID] {
 			uItem := companionWorkloadItem{
 				Kind:   "case",
@@ -718,7 +721,20 @@ func (s *Server) buildCompanionWorkloads(
 		sum.ActiveMinutes7d = int((acc.durationMs7d + 30_000) / 60_000)
 		sum.RunningCount = len(sum.CurrentWork)
 
-		for _, item := range acc.recentCaseByID {
+		// Enforce strict per-companion mutual exclusion across buckets for cases:
+		// running (current_work) > done (recent_work) > queued (upcoming_work).
+		runningCaseIDs := make(map[string]bool, len(sum.CurrentWork))
+		for _, item := range sum.CurrentWork {
+			if item.Kind == "case" && item.ID != "" {
+				runningCaseIDs[item.ID] = true
+			}
+		}
+		doneCaseIDs := make(map[string]bool, len(acc.recentCaseByID))
+		for cid, item := range acc.recentCaseByID {
+			if runningCaseIDs[cid] {
+				continue
+			}
+			doneCaseIDs[cid] = true
 			acc.recentCandidates = append(acc.recentCandidates, item)
 		}
 		slices.SortFunc(acc.recentCandidates, func(a, b companionWorkloadItem) int {
@@ -747,7 +763,16 @@ func (s *Server) buildCompanionWorkloads(
 			return strings.Compare(a.At, b.At)
 		})
 		upcoming := make([]companionWorkloadItem, 0, len(acc.upcomingCases)+len(acc.upcomingRoutines))
-		upcoming = append(upcoming, acc.upcomingCases...)
+		seenUpcomingCase := make(map[string]bool, len(acc.upcomingCases))
+		for _, item := range acc.upcomingCases {
+			if item.Kind == "case" && item.ID != "" {
+				if runningCaseIDs[item.ID] || doneCaseIDs[item.ID] || seenUpcomingCase[item.ID] {
+					continue
+				}
+				seenUpcomingCase[item.ID] = true
+			}
+			upcoming = append(upcoming, item)
+		}
 		upcoming = append(upcoming, acc.upcomingRoutines...)
 		sum.UpcomingTotal = len(upcoming)
 		if len(upcoming) > maxWorkloadListItems {
