@@ -420,7 +420,7 @@ public class Releases implements EntryPoint {
         syncGraphSelectionFromUrl(trimmedDetail, releases);
         if (!releases.isEmpty()) {
             Set<String> vsArchived = loadArchivedReleases();
-            panel("value-stream", () -> ReleaseValueStream.render(root(), this, issues, cases, releases, vsArchived),
+            panel("value-stream", panelRoot -> ReleaseValueStream.render(panelRoot, this, issues, cases, releases, vsArchived),
                     selectedGraphReleaseId, releaseGraphSignature(releases), issues.size(), cases.size(), new ArrayList<>(vsArchived));
         }
         if (!releases.isEmpty() || !projects.isEmpty()) {
