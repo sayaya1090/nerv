@@ -5,6 +5,12 @@ import dev.sayaya.nerv.components.Labels;
 import dev.sayaya.nerv.components.Live;
 import dev.sayaya.nerv.components.SessionSuggestBox;
 import dev.sayaya.nerv.components.SubscriptionBag;
+import dev.sayaya.nerv.inbox.domain.BatchPolicy;
+import dev.sayaya.nerv.inbox.domain.DecisionCardModel;
+import dev.sayaya.nerv.inbox.domain.DecisionFilter;
+import dev.sayaya.nerv.inbox.interfaces.HostInboxSource;
+import dev.sayaya.nerv.inbox.usecase.InboxSource;
+import dev.sayaya.nerv.inbox.usecase.InboxStore;
 import dev.sayaya.rx.Observable;
 import jsinterop.base.JsPropertyMap;
 
@@ -60,6 +66,8 @@ public class Inbox implements EntryPoint {
     final Map<String, String> draftHandoffReports = new HashMap<>();
     final Map<String, String[]> pendingQuestions = new HashMap<>();
     final Map<String, String[]> failedQuestions = new HashMap<>();
+    final InboxSource inboxSource = new HostInboxSource();
+    final InboxStore store = new InboxStore(inboxSource);
     final InboxRemotePanel remotePanel = new InboxRemotePanel(this);
     final InboxDecisionCard decisionCard = new InboxDecisionCard(this);
 
@@ -68,7 +76,7 @@ public class Inbox implements EntryPoint {
         if (inv$ != null) {
             inv$.subscribe(this::clearToken);
         } else {
-            Host.onEvidenceInvalidated(this::clearToken);
+            inboxSource.subscribeEvidenceInvalidations(this::clearToken);
         }
         Host.register("inbox", this::render);
         Host.register("inbox_drawer", this::renderDrawer);
@@ -122,8 +130,17 @@ public class Inbox implements EntryPoint {
 
         if (surface.isDrawer()) {
             container.innerHTML = "";
+        } else {
+            List<DecisionCardModel> models = new ArrayList<>();
+            for (JSONValue value : values(payload, "items")) {
+                JSONObject row = value.isObject();
+                if (row == null) continue;
+                models.add(toDecisionCardModel(row));
+            }
+            store.loadSnapshot(str(payload, "snapshot_token"), models);
         }
 
+        String activeFilter = surface.isDrawer() ? DecisionFilter.ALL : store.activeFilter$.get();
         for (JSONValue value : values(payload, "items")) {
             JSONObject row = value.isObject();
             if (row == null) continue;
@@ -131,6 +148,9 @@ public class Inbox implements EntryPoint {
             String id = str(row, "decision_id"), caseId = str(row, "case_id");
             String cardKey = caseId + "/" + id;
             activeKeys.add(cardKey);
+            if (!surface.isDrawer() && !DecisionFilter.matches(toDecisionCardModel(row), activeFilter)) {
+                continue;
+            }
             if (surface.isDrawer()) {
                 decisionCard.renderDecision(payload, row, id, caseId, cardKey, surface, container);
                 continue;
@@ -267,8 +287,29 @@ public class Inbox implements EntryPoint {
         return t;
     }
 
+    static DecisionCardModel toDecisionCardModel(JSONObject row) {
+        List<String> optIds = new ArrayList<>();
+        for (JSONValue v : values(row, "options")) {
+            JSONObject opt = v.isObject();
+            if (opt != null) {
+                String oid = str(opt, "option_id");
+                if (!oid.isEmpty()) optIds.add(oid);
+            }
+        }
+        return new DecisionCardModel(
+                str(row, "decision_id"),
+                str(row, "case_id"),
+                str(row, "kind"),
+                str(row, "risk_tier"),
+                bool(row, "resolved"),
+                str(row, "recommendation"),
+                optIds,
+                str(row, "summary")
+        );
+    }
+
     static boolean isApprovalChoice(JSONObject row, String optionId) {
-        if (optionId == null || optionId.isEmpty() || "defer".equals(optionId) || "abort_case".equals(optionId)) {
+        if (!BatchPolicy.isApprovalOption(optionId)) {
             return false;
         }
         List<JSONValue> allow = values(row, "approve_options");
@@ -278,6 +319,6 @@ public class Inbox implements EntryPoint {
             }
             return false;
         }
-        return !optionId.startsWith("reject_");
+        return true;
     }
 }
