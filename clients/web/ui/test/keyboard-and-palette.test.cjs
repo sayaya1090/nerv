@@ -178,7 +178,7 @@ test('CASE-NERV-478 / CASE-NERV-626: global keyboard shortcuts wire resolveShort
   assert.match(kbJs, /function isEditableShortcutTarget\(/, 'must guard editable targets from single-key shortcuts');
   assert.match(kbJs, /MD-OUTLINED-TEXT-FIELD/, 'focus guard must include Material text fields');
   assert.match(kbJs, /resolvedKey === "k"/, 'must bind Cmd/Ctrl+K for command palette');
-  assert.match(kbJs, /resolvedKey === "j"/, 'must bind Cmd/Ctrl+J for agent dock toggle');
+  assert.match(kbJs, /resolvedKey === "\."/, 'must bind Cmd/Ctrl+. for agent dock toggle');
   assert.match(kbJs, /SHORTCUT_GO_MAP\s*=\s*\{[\s\S]*?i:\s*"\/inbox"[\s\S]*?s:\s*"\/settings"/, 'must define G sequence map');
   assert.match(kbJs, /SHORTCUT_ALT_NAV_ROUTES/, 'must define Alt+1..6 navigation routes');
   assert.match(kbJs, /resolvedKey === "\?"/, 'must bind ? for shortcut cheatsheet');
@@ -213,11 +213,11 @@ test('CASE-NERV-626: Korean IME G->I/C/R/H/A/S, Cmd/Ctrl+K/J, ?, and Control hol
   h.fireDoc('keydown', { key: 'Escape', preventDefault() {} });
   assert.equal(palette.hidden, true);
 
-  // 3. Korean IME Cmd+J (e.key="ㅓ", code="KeyJ") toggles agent dock
-  h.fireDoc('keydown', { key: 'ㅓ', code: 'KeyJ', isComposing: true, repeat: false, metaKey: true, ctrlKey: false, altKey: false, shiftKey: false, preventDefault() {} });
-  assert.equal(h.getDockToggleCount(), 1, 'Korean IME Cmd+J must toggle agent dock');
+  // 3. Korean IME Cmd+. (code="Period") toggles agent dock (Ctrl+J is no longer intercepted)
+  h.fireDoc('keydown', { key: '.', code: 'Period', isComposing: true, repeat: false, metaKey: true, ctrlKey: false, altKey: false, shiftKey: false, preventDefault() {} });
+  assert.equal(h.getDockToggleCount(), 1, 'Korean IME Cmd+. must toggle agent dock');
 
-  // 4. Control hold-to-peek (including Korean IME Process/ControlLeft) + immediate navigation on Control+C while peekActive
+  // 4. Control hold-to-peek (including Korean IME Process/ControlLeft) shows hint overlay only and never intercepts Ctrl+C
   const prevTimers = h.timers.length;
   h.fireDoc('keydown', { key: 'Process', code: 'ControlLeft', repeat: false, metaKey: false, ctrlKey: true, altKey: false, shiftKey: false });
   assert.equal(h.timers.length, prevTimers + 1);
@@ -227,20 +227,12 @@ test('CASE-NERV-626: Korean IME G->I/C/R/H/A/S, Cmd/Ctrl+K/J, ?, and Control hol
   const ov = h.elementsById.get('shortcut-peek-overlay');
   assert.ok(ov && ov.hidden === false, 'Control hold must open #shortcut-peek-overlay');
 
-  // Press C while still holding Control (peekActive) -> immediately navigates to /cases and hides overlay!
-  h.fireDoc('keydown', { key: 'ㅊ', code: 'KeyC', repeat: false, metaKey: false, ctrlKey: true, altKey: false, shiftKey: false, preventDefault() {} });
-  assert.equal(ov.hidden, true, 'Control+C while peeking must close peek overlay');
-  assert.deepEqual(h.navigated, ['/inbox', '/cases'], 'Control+C while peeking must immediately navigate to /cases');
-
-  // Press ? (Shift+Slash) while holding Control (peekActive) -> opens cheatsheet!
-  h.fireDoc('keydown', { key: 'Control', code: 'ControlLeft', repeat: false, metaKey: false, ctrlKey: true, altKey: false, shiftKey: false });
-  h.timers[h.timers.length - 1].fn();
-  assert.equal(ov.hidden, false);
-  h.fireDoc('keydown', { key: '?', code: 'Slash', repeat: false, metaKey: false, ctrlKey: true, altKey: false, shiftKey: true, preventDefault() {} });
-  const sheet = h.elementsById.get('shortcut-cheatsheet');
-  assert.ok(sheet && sheet.hidden === false, 'Control+? while peeking must open shortcut cheatsheet');
-  assert.equal(ov.hidden, true);
-  h.fireDoc('keydown', { key: 'Escape', preventDefault() {} });
+  // Press C while holding Control (Ctrl+C copy) -> hides peek overlay WITHOUT preventing default or navigating!
+  let copyPrevented = false;
+  h.fireDoc('keydown', { key: 'c', code: 'KeyC', repeat: false, metaKey: false, ctrlKey: true, altKey: false, shiftKey: false, preventDefault() { copyPrevented = true; } });
+  assert.equal(ov.hidden, true, 'Control+C while peeking must hide peek overlay');
+  assert.equal(copyPrevented, false, 'Control+C must NOT call preventDefault()');
+  assert.deepEqual(h.navigated, ['/inbox'], 'Control+C must NOT hijack navigation to /cases');
 
   // Control keyup hides active overlay
   h.fireDoc('keydown', { key: 'Control', code: 'ControlLeft', repeat: false, metaKey: false, ctrlKey: true, altKey: false, shiftKey: false });
@@ -261,7 +253,7 @@ test('CASE-NERV-626: Alt(⌥) hold + Alt+1..6/Alt+/ work with macOS Option chars
   assert.ok(macBadges.includes('⌥1'), `expected ⌥1 on macOS, got ${JSON.stringify(macBadges)}`);
   assert.ok(macBadges.includes('⌥6'), `expected ⌥6 on macOS, got ${JSON.stringify(macBadges)}`);
   assert.ok(macBadges.includes('⌘K'), `expected ⌘K on macOS, got ${JSON.stringify(macBadges)}`);
-  assert.ok(macBadges.includes('⌘J'), `expected ⌘J on macOS, got ${JSON.stringify(macBadges)}`);
+  assert.ok(macBadges.includes('⌘.'), `expected ⌘. on macOS, got ${JSON.stringify(macBadges)}`);
 
   let prevented = false;
   mac.fireDoc('keydown', { key: '¡', code: 'Digit1', repeat: false, metaKey: false, ctrlKey: false, altKey: true, shiftKey: false, preventDefault() { prevented = true; } });
@@ -281,7 +273,7 @@ test('CASE-NERV-626: Alt(⌥) hold + Alt+1..6/Alt+/ work with macOS Option chars
   assert.ok(winBadges.includes('Alt+1'), `expected Alt+1 on Windows, got ${JSON.stringify(winBadges)}`);
   assert.ok(winBadges.includes('Alt+6'), `expected Alt+6 on Windows, got ${JSON.stringify(winBadges)}`);
   assert.ok(winBadges.includes('Ctrl+K'), `expected Ctrl+K on Windows, got ${JSON.stringify(winBadges)}`);
-  assert.ok(winBadges.includes('Ctrl+J'), `expected Ctrl+J on Windows, got ${JSON.stringify(winBadges)}`);
+  assert.ok(winBadges.includes('Ctrl+.'), `expected Ctrl+. on Windows, got ${JSON.stringify(winBadges)}`);
 });
 
 test('CASE-NERV-582 / CASE-NERV-626: demo-smoke.cjs verifies Control hold-to-peek overlay in real Chromium', () => {
