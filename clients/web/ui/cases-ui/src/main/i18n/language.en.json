@@ -380,5 +380,6 @@
   "cases.lineageIssue": "Issue",
   "cases.lineagePr": "PR",
   "cases.vs.barAria": "Active release delivery workbench",
-  "cases.vs.barLabel": "Release Workbench"
+  "cases.vs.barLabel": "Release Workbench",
+  "cases.stopRun": "Stop"
 }

@@ -146,6 +146,8 @@ func (s *Server) serveWorkspaceMuxDelegation(w http.ResponseWriter, r *http.Requ
 	if wc.canOperate() && wc.isSecure() && (wc.pattern == "POST /api/releases" ||
 		wc.pattern == "POST /api/seats/{seatID}/ask" ||
 		wc.pattern == "POST /api/seats/{seatID}/cancel" ||
+		wc.pattern == "POST /api/runs/{runID}/interrupt" ||
+		wc.pattern == "POST /api/runs/{runID}/steer" ||
 		wc.pattern == "POST /api/decisions/ask") {
 		r.Header.Set("X-Nerv-Workspace", wc.current.ID)
 		if wc.pattern == "POST /api/seats/{seatID}/ask" {

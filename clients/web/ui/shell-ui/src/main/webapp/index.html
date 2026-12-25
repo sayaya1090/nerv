@@ -103,6 +103,21 @@
   </aside>
 </div>
 <md-dialog id="confirm" type="alert"><svg slot="icon" id="confirm-icon" class="fa-icon" viewBox="0 0 512 512" aria-hidden="true"><path fill="currentColor" d="M267.6 4.5l207.5 80.5 19.2 7.4 1.2 20.5c2.9 50-4.9 126.3-37.3 200.9-32.7 75.2-91.1 150-189.4 192.6l-12.7 5.5-12.7-5.5C144.9 463.9 86.6 389.2 53.9 313.9 21.5 239.3 13.7 162.9 16.6 113L17.8 92.5 37 85 244.5 4.5 256 0 267.6 4.5zm45.8 165.3L227.8 287.6c-19.3-20-33.7-34.9-43.2-44.7l-34.5 33.3c6.2 6.4 27.2 28.1 63.1 65.2l19.8 20.6 16.8-23.1 102.4-140.8 14.1-19.4-38.8-28.2-14.1 19.4z"/></svg><div slot="headline" id="confirm-title" data-i18n="shell.confirm.title">결정 확인</div><div slot="content"><p id="confirm-body"></p><div id="confirm-guard" class="confirm-guard" hidden><label class="confirm-guard-label"><input type="checkbox" id="confirm-guard-check" /><span id="confirm-guard-text" data-i18n="shell.confirm.guard_default">위험 작업을 이해했으며 계속 진행합니다.</span></label></div><div id="confirm-progress-wrap" class="confirm-progress-wrap" hidden role="status" aria-live="polite"><md-linear-progress id="confirm-progress" indeterminate></md-linear-progress><p id="confirm-progress-label" class="confirm-progress-label"></p></div></div><div slot="actions"><md-outlined-button id="cancel" type="button" data-i18n="shell.cancel">취소</md-outlined-button><md-filled-button id="apply" type="button"><svg slot="icon" class="fa-icon" viewBox="0 0 512 512" aria-hidden="true"><path fill="currentColor" d="M493 88.9l-18.8 25.9-256 352-22 30.3c-.7-.7-52.2-52.2-154.5-154.5L19 320 64.3 274.7c1.9 1.9 43.3 43.3 124.1 124.1l234-321.7 18.8-25.9 51.8 37.6z"/></svg><span id="apply-label" data-i18n="shell.apply">적용</span></md-filled-button></div></md-dialog>
+<md-dialog id="stop-turn-dialog" class="stop-turn-dialog" type="alert">
+  <div slot="headline" data-i18n="dock.stopDialog.title">실행 중인 턴 중단</div>
+  <div slot="content" class="stop-turn-content">
+    <p class="stop-turn-desc" data-i18n="dock.stopDialog.desc">현재 진행 중인 에이전트 턴을 안전하게 중단하시겠습니까?</p>
+    <dl class="stop-turn-meta">
+      <div><dt data-i18n="dock.stopDialog.seat">컴패니언</dt><dd id="stop-turn-seat">-</dd></div>
+      <div><dt data-i18n="dock.stopDialog.phase">진행 단계</dt><dd id="stop-turn-phase">-</dd></div>
+      <div><dt data-i18n="dock.stopDialog.elapsed">경과 시간</dt><dd id="stop-turn-elapsed">-</dd></div>
+    </dl>
+  </div>
+  <div slot="actions">
+    <md-outlined-button id="stop-turn-cancel" type="button" data-i18n="shell.cancel">취소</md-outlined-button>
+    <md-filled-button id="stop-turn-confirm" type="button" class="danger-btn" data-i18n="dock.stopDialog.confirm">중단하기</md-filled-button>
+  </div>
+</md-dialog>
 <md-snackbar id="snackbar" closeable></md-snackbar>
 <noscript>운영 콘솔을 사용하려면 JavaScript를 활성화하세요. / Enable JavaScript to use the operations console.</noscript>
 </body></html>
