@@ -95,6 +95,7 @@ func (s *Server) handleDeployRelease(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case errors.Is(err, app.ErrReleaseFinalized),
 			errors.Is(err, app.ErrInvalidReleaseState),
+			errors.Is(err, app.ErrPredecessorReleaseNotIncluded),
 			errors.Is(err, delivery.ErrDeployDecisionReused),
 			errors.Is(err, delivery.ErrStaleRollout),
 			errors.Is(err, delivery.ErrPostDeployUnhealthy):
@@ -134,6 +135,38 @@ func (s *Server) handleDeployRelease(w http.ResponseWriter, r *http.Request) {
 	s.broadcastSSE(zone.Secure)
 	s.broadcastSSE(zone.Open)
 	writeNoStoreJSON(w, http.StatusOK, map[string]any{"released": true, "release": rel})
+}
+
+func (s *Server) handleMergePredecessorRelease(w http.ResponseWriter, r *http.Request) {
+	if s.authenticate(r) != privSecureManager {
+		writeJSONError(w, http.StatusForbidden, "manager privilege required")
+		return
+	}
+	releaseID := strings.TrimSpace(r.PathValue("releaseID"))
+	if releaseID == "" {
+		writeJSONError(w, http.StatusBadRequest, "missing releaseID")
+		return
+	}
+	var req struct {
+		PredecessorReleaseID string `json:"predecessor_release_id,omitempty"`
+	}
+	if err := decodeOptionalJSONBody(w, r, &req); err != nil {
+		writeJSONDecodeError(w, err)
+		return
+	}
+	res, err := s.svc.MergePredecessorReleaseInto(r.Context(), releaseID, strings.TrimSpace(req.PredecessorReleaseID))
+	if err != nil {
+		status := http.StatusBadRequest
+		if strings.Contains(err.Error(), "not found") {
+			status = http.StatusNotFound
+		}
+		writeJSONError(w, status, err.Error())
+		return
+	}
+	s.invalidateReleaseExternalCache(releaseID)
+	s.broadcastSSE(zone.Secure)
+	s.NotifyZone(zone.Secure)
+	writeNoStoreJSON(w, http.StatusOK, res)
 }
 
 func (s *Server) makeReleaseProgressNotifier() func(app.ReleaseProgressEvent) {

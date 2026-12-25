@@ -664,6 +664,34 @@ func (g *GitHubConnector) MergePullRequest(ctx context.Context, number int, req 
 	return out, nil
 }
 
+// CompareRefs inspects the ancestry relationship between baseRef and headRef via GitHub's Compare API.
+func (g *GitHubConnector) CompareRefs(ctx context.Context, baseRef, headRef string) (port.GitHubCompareResult, error) {
+	base := strings.TrimSpace(baseRef)
+	head := strings.TrimSpace(headRef)
+	if base == "" || head == "" {
+		return port.GitHubCompareResult{}, errors.New("both baseRef and headRef are required")
+	}
+	fullURL := fmt.Sprintf("%s/repos/%s/compare/%s...%s",
+		g.prof.APIBaseURL,
+		g.prof.Repo,
+		url.PathEscape(base),
+		url.PathEscape(head),
+	)
+	var out struct {
+		Status   string `json:"status"`
+		AheadBy  int    `json:"ahead_by"`
+		BehindBy int    `json:"behind_by"`
+	}
+	if err := g.doJSON(ctx, http.MethodGet, fullURL, nil, &out); err != nil {
+		return port.GitHubCompareResult{}, err
+	}
+	return port.GitHubCompareResult{
+		Status:   strings.TrimSpace(out.Status),
+		AheadBy:  out.AheadBy,
+		BehindBy: out.BehindBy,
+	}, nil
+}
+
 // DeleteBranch deletes a remote NERV-owned head branch (`nerv/*`) after PR merge.
 // Refuses non-nerv branches (e.g. main/master/develop) fail-closed and treats
 // already-deleted branches (HTTP 404/422) as idempotent success.

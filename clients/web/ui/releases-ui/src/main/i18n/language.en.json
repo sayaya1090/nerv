@@ -452,5 +452,7 @@
   "releases.vs.colCases": "Included Cases & PRs",
   "releases.vs.emptyCases": "No included cases yet.",
   "releases.vs.colGates": "Stages & Gate Pipeline",
-  "releases.vs.emptyGates": "No gates configured."
+  "releases.vs.emptyGates": "No gates configured.",
+  "releases.predecessorGapWarning": "{2} commit(s) from released predecessor {0} ({1}) are missing in current release branch ({3}); production deploy is blocked.",
+  "releases.mergePredecessorAction": "Merge predecessor ({0})"
 }
