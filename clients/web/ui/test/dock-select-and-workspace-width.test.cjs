@@ -32,9 +32,9 @@ test('CASE-NERV-319: dock pickers populate md-select-option and sync selected at
 });
 
 test('CASE-NERV-319: computeWorkspacePickerWidthPx scales cleanly for short, long, and CJK workspace names', () => {
-  const src = read('shell-ui/src/main/webapp/js/05-core-routing-nav.js');
+  const src = read('shell-ui/src/main/webapp/js/06-mobile-context-and-workspace.js');
   const m = src.match(/function computeWorkspacePickerWidthPx\(label\)\s*\{[\s\S]*?\n  \}/);
-  assert.ok(m, 'computeWorkspacePickerWidthPx must exist in 05-core-routing-nav.js');
+  assert.ok(m, 'computeWorkspacePickerWidthPx must exist in 06-mobile-context-and-workspace.js');
   const ctx = vm.createContext({});
   vm.runInContext(`${m[0]}\n__fn = computeWorkspacePickerWidthPx;`, ctx);
   const fn = ctx.__fn;

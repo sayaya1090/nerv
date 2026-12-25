@@ -1,9 +1,4 @@
-  // Global context-preserving Approval Queue Drawer (#inbox-drawer)
-  let inboxDrawerOpen = false;
-  let inboxDrawerBound = false;
-  let dockCollapsedByInboxDrawer = false;
-  let inboxDrawerDockMutation = false;
-
+  // Global context-preserving Approval Queue Drawer (#inbox-drawer) — state owned by DrawerStore (CASE-NERV-823)
   function isInboxDrawerMutuallyExclusiveWithDock() {
     if (typeof window === "undefined") return false;
     const vw = Number(window.innerWidth || 0);
@@ -19,9 +14,9 @@
   }
 
   function onDockDrawerOpenChanged(isOpen) {
-    if (inboxDrawerDockMutation) return;
-    dockCollapsedByInboxDrawer = false;
-    if (isOpen && inboxDrawerOpen && isInboxDrawerMutuallyExclusiveWithDock()) {
+    if (DrawerStore.isInboxDockMutation()) return;
+    DrawerStore.setDockCollapsedByInbox(false);
+    if (isOpen && DrawerStore.isInboxOpen() && isInboxDrawerMutuallyExclusiveWithDock()) {
       closeInboxDrawer({skipDockRestore: true});
     }
   }
@@ -33,7 +28,7 @@
         rx.distinctUntilChanged()
       )
       .subscribe(() => {
-        if (!inboxDrawerOpen) return;
+        if (!DrawerStore.isInboxOpen()) return;
         if (zone !== "secure") closeInboxDrawer();
         else refreshInboxDrawer();
       });
@@ -53,21 +48,21 @@
     }
     btn.classList.toggle("has-pending", pendingCount > 0);
     if (countEl) countEl.textContent = cap;
-    if (inboxDrawerOpen && allowed) {
+    if (DrawerStore.isInboxOpen() && allowed) {
       refreshInboxDrawer();
-    } else if (!allowed && inboxDrawerOpen) {
+    } else if (!allowed && DrawerStore.isInboxOpen()) {
       closeInboxDrawer();
     }
   }
 
   function bindInboxDrawerControls() {
-    if (inboxDrawerBound) return;
+    if (DrawerStore.isInboxBound()) return;
     const toggleBtn = $("inbox-drawer-toggle");
     const closeBtn = $("inbox-drawer-close");
     const openFullBtn = $("inbox-drawer-open-full");
     const scrim = $("inbox-drawer-scrim");
     if (!toggleBtn) return;
-    inboxDrawerBound = true;
+    DrawerStore.setInboxBound(true);
     toggleBtn.addEventListener("click", () => toggleInboxDrawer());
     if (closeBtn) closeBtn.addEventListener("click", () => closeInboxDrawer());
     if (scrim) scrim.addEventListener("click", () => closeInboxDrawer());
@@ -78,7 +73,7 @@
       });
     }
     document.addEventListener("keydown", e => {
-      if (e.key === "Escape" && inboxDrawerOpen) {
+      if (e.key === "Escape" && DrawerStore.isInboxOpen()) {
         closeInboxDrawer();
       }
     });
@@ -87,7 +82,7 @@
       close: closeInboxDrawer,
       toggle: toggleInboxDrawer,
       refresh: refreshInboxDrawer,
-      isOpen: () => inboxDrawerOpen
+      isOpen: () => DrawerStore.isInboxOpen()
     };
   }
 
@@ -96,17 +91,17 @@
     const toggleBtn = $("inbox-drawer-toggle");
     if (!drawer) return;
     if (typeof closeMobileContextPopover === "function") closeMobileContextPopover();
-    inboxDrawerOpen = true;
+    DrawerStore.setInboxOpen(true);
     if (typeof document !== "undefined" && document.body) {
       document.body.classList.toggle("inbox-drawer-open", true);
     }
     if (isInboxDrawerMutuallyExclusiveWithDock() && typeof dockOpen !== "undefined" && dockOpen && typeof setDockDrawerOpen === "function") {
-      dockCollapsedByInboxDrawer = true;
-      inboxDrawerDockMutation = true;
+      DrawerStore.setDockCollapsedByInbox(true);
+      DrawerStore.setInboxDockMutation(true);
       try {
         setDockDrawerOpen(false);
       } finally {
-        inboxDrawerDockMutation = false;
+        DrawerStore.setInboxDockMutation(false);
       }
     }
     drawer.hidden = false;
@@ -121,7 +116,7 @@
     const drawer = $("inbox-drawer");
     const toggleBtn = $("inbox-drawer-toggle");
     const scrim = $("inbox-drawer-scrim");
-    inboxDrawerOpen = false;
+    DrawerStore.setInboxOpen(false);
     if (typeof document !== "undefined" && document.body) {
       document.body.classList.toggle("inbox-drawer-open", false);
     }
@@ -131,20 +126,20 @@
     }
     if (scrim) scrim.hidden = true;
     if (toggleBtn) toggleBtn.setAttribute("aria-expanded", "false");
-    const shouldRestoreDock = dockCollapsedByInboxDrawer && !opts.skipDockRestore;
-    dockCollapsedByInboxDrawer = false;
+    const shouldRestoreDock = DrawerStore.isDockCollapsedByInbox() && !opts.skipDockRestore;
+    DrawerStore.setDockCollapsedByInbox(false);
     if (shouldRestoreDock && typeof dockOpen !== "undefined" && !dockOpen && typeof setDockDrawerOpen === "function") {
-      inboxDrawerDockMutation = true;
+      DrawerStore.setInboxDockMutation(true);
       try {
         setDockDrawerOpen(true);
       } finally {
-        inboxDrawerDockMutation = false;
+        DrawerStore.setInboxDockMutation(false);
       }
     }
   }
 
   function toggleInboxDrawer() {
-    if (inboxDrawerOpen) closeInboxDrawer();
+    if (DrawerStore.isInboxOpen()) closeInboxDrawer();
     else openInboxDrawer();
   }
 
@@ -170,7 +165,7 @@
     const countEl = $("inbox-drawer-count");
     const badgeEl = $("inbox-drawer-badge");
     const toggleBtn = $("inbox-drawer-toggle");
-    if (!body || !inboxDrawerOpen) return;
+    if (!body || !DrawerStore.isInboxOpen()) return;
     try {
       const needModule = !modules.has("inbox_drawer") && typeof screen === "function";
       if (needModule && !body.children.length) {
@@ -183,7 +178,7 @@
         request("/api/inbox?zone=" + encodeURIComponent(zone || "secure")),
         needModule ? screen("inbox").catch(() => null) : Promise.resolve(null)
       ]);
-      if (!inboxDrawerOpen) return;
+      if (!DrawerStore.isInboxOpen()) return;
       const totalPending = countInboxPendingItems(data);
       const cap = totalPending > 99 ? "99+" : String(totalPending);
       if (countEl) countEl.textContent = cap;
@@ -273,7 +268,7 @@
         body.append(card);
       }
     } catch (err) {
-      if (!inboxDrawerOpen) return;
+      if (!DrawerStore.isInboxOpen()) return;
       body.replaceChildren();
       const errEl = document.createElement("p");
       errEl.className = "inbox-drawer-empty";
