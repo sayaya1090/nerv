@@ -62,22 +62,15 @@ func (s *Service) ListReleases(ctx context.Context, readerZone zone.Zone) (map[s
 	}
 	rels := make(map[string]delivery.Release)
 	for _, z := range zones {
-		evs, err := s.store.ReadGlobal(ctx, readerZone, z, 0)
+		zRels, err := s.syncZoneReleaseCache(ctx, readerZone, z)
 		if err != nil {
 			return nil, err
 		}
-		for _, ev := range evs {
-			switch ev.Type {
-			case ledger.ReleasePlanned, ledger.ReleaseTestUpdated, ledger.ReleaseDeployed, ledger.ReleaseRolledBack:
-				var r delivery.Release
-				if err := json.Unmarshal(ev.Data, &r); err != nil {
-					return nil, err
-				}
-				if prev, exists := rels[r.ReleaseID]; exists && prev.Zone == zone.Secure && z == zone.Open {
-					continue
-				}
-				rels[r.ReleaseID] = r
+		for id, r := range zRels {
+			if prev, exists := rels[id]; exists && prev.Zone == zone.Secure && z == zone.Open {
+				continue
 			}
+			rels[id] = r
 		}
 	}
 	return rels, nil
