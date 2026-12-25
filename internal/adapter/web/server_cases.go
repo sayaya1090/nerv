@@ -151,10 +151,16 @@ func (s *Server) serveCases(w http.ResponseWriter, r *http.Request, wsScope *wor
 	var allSteeringNotes []app.CaseSteeringEntry
 	var allRecentOutputs []app.CaseAgentOutputEntry
 	visibleCaseIDs := make(map[string]bool, len(preloaded))
+	reportCaseID := strings.TrimSpace(r.URL.Query().Get("report_case"))
+	includeArchived := r.URL.Query().Get("include_archived") != "0"
 	for _, pc := range preloaded {
 		c := pc.c
 		evs := pc.evs
 		visibleCaseIDs[c.ID] = true
+		archMeta := s.svc.GetCaseArchive(c.ID, z, c.Zone)
+		if archMeta.Archived && !includeArchived && reportCaseID != c.ID {
+			continue
+		}
 		cCopy := *c
 		cCopy.Decisions = make(map[string]caseflow.DecisionItem, len(c.Decisions))
 		for decID, decision := range c.Decisions {
@@ -176,6 +182,31 @@ func (s *Server) serveCases(w http.ResponseWriter, r *http.Request, wsScope *wor
 				}
 			}
 			cCopy.Decisions[decID] = decision
+		}
+		// Fast-path for archived cases in list view: omit heavy detail-only fields
+		// (DAG, doc_refs, steering_notes, recent_outputs, steps) to avoid N+1 disk I/O
+		// and keep the /api/cases payload compact. Detail view (?report_case=<id>) still
+		// computes and returns all fields.
+		if archMeta.Archived && reportCaseID != c.ID {
+			isClosedCase := cCopy.State == caseflow.Verified || cCopy.State == caseflow.Closed
+			ownActiveRuns := activeRunsByCase[cCopy.ID]
+			cases = append(cases, caseView{
+				Case:                  &cCopy,
+				MaxRetries:            2,
+				Forecast:              forecast.Compute(&cCopy, nil, nil, nil, nil, 1),
+				ExternalLinks:         s.svc.ResolveCaseExternalLinks(&cCopy, zoneIssues, origins, z),
+				ActiveRuns:            ownActiveRuns,
+				CanArchive:            app.CanArchiveCase(c, len(ownActiveRuns) > 0),
+				Archived:              true,
+				ArchivedAt:            archMeta.ArchivedAt,
+				ProtectedPathsAllowed: c.ProtectedPathsAllowed(),
+				ProtectedPathsPending: c.HasPendingProtectedPathsRequest(),
+				Queued:                queuedPositions[c.ID] > 0,
+				QueuePosition:         queuedPositions[c.ID],
+				CanExportRetro:        z == zone.Secure && isClosedCase && hasVaultByZone[cCopy.Zone],
+				CanPublishWiki:        z == zone.Secure && isClosedCase && hasConfluenceForZone(cCopy.Zone),
+			})
+			continue
 		}
 		var gateTasks []taskGateSummary
 		byTask := make(map[string]taskGateSummary)
@@ -420,14 +451,13 @@ func (s *Server) serveCases(w http.ResponseWriter, r *http.Request, wsScope *wor
 		allSteeringNotes = append(allSteeringNotes, steeringNotes...)
 		allRecentOutputs = append(allRecentOutputs, ownRecentOutputs...)
 		var submissions []app.AssignmentResult
-		if r.URL.Query().Get("report_case") == cCopy.ID {
+		if reportCaseID == cCopy.ID {
 			submissions = app.AssignmentResults(pc.evs)
 			for i := range recentOutputs {
 				recentOutputs[i].Report = s.svc.LoadOutputReport(recentOutputs[i], z)
 			}
 		}
 		steps, removedSteps := s.svc.CaseStepPlan(c.ID, z, c.Zone)
-		archMeta := s.svc.GetCaseArchive(c.ID, z, c.Zone)
 		cases = append(cases, caseView{
 			Case:                  &cCopy,
 			PactID:                latestPactID,

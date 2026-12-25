@@ -300,7 +300,7 @@ func (s *Server) serveScopedReleases(w http.ResponseWriter, r *http.Request, z z
 			}
 		}
 		var approvedWaives map[string]string
-		if z == zone.Secure && len(resolved) > 0 {
+		if z == zone.Secure && len(resolved) > 0 && !(relArch.Archived && !rel.State.CanDeploy()) {
 			for decID, vd := range resolved {
 				if vd.Kind == string(caseflow.KindMilestoneWaive) && vd.SelectedOption == "approve_waive" && vd.ConsumedByEntity == "" {
 					if msID, ok := strings.CutPrefix(vd.RefID, rel.ReleaseID+":"); ok && msID != "" {
@@ -313,9 +313,15 @@ func (s *Server) serveScopedReleases(w http.ResponseWriter, r *http.Request, z z
 			}
 		}
 		prRep := extSnap.PRReport
-		effectiveIssues := s.svc.EffectiveIssuesForReadiness(r.Context(), rel, issues)
-		readiness := rel.CheckReadiness(effectiveIssues, resolved)
-		stageReadiness := s.computeStageReadiness(rel, effectiveIssues, resolved)
+		var readiness delivery.ReadinessReport
+		var stageReadiness map[string]delivery.ReadinessReport
+		if relArch.Archived && !rel.State.CanDeploy() {
+			readiness = rel.CheckReadiness(issues, nil)
+		} else {
+			effectiveIssues := s.svc.EffectiveIssuesForReadiness(r.Context(), rel, issues)
+			readiness = rel.CheckReadiness(effectiveIssues, resolved)
+			stageReadiness = s.computeStageReadiness(rel, effectiveIssues, resolved)
+		}
 		if rel.State.CanDeploy() && prRep != nil {
 			delivery.ApplyPRReadinessBlockers(&readiness, prRep)
 			for stID, stRep := range stageReadiness {
