@@ -99,9 +99,9 @@ async function run() {
     assert.equal(steers.length, 1);
     assert.equal(asks, 0);
     await destination.click().then(() => destination.locator('md-select-option[value="chat"]').click());
-    await messages.locator(".assistant").filter({hasText:"Final report"}).getByRole("button", {name:/전체 보고서|Full report/}).click();
+    await messages.locator(".dock-msg.assistant").filter({hasText:"Final report"}).getByRole("button", {name:/전체 보고서|Full report/}).click();
     await bubble("Complete report from disk").waitFor();
-    assert.equal(await messages.locator(".assistant").count(), 2);
+    assert.equal(await messages.locator(".dock-msg.assistant").count(), 2);
     assert.equal(await messages.locator(".pending").count(), 0);
     assert(await previous.evaluate(el => el.isConnected));
     await input.fill("Private question");
@@ -144,13 +144,13 @@ async function run() {
     assert.equal(asks, 2);
     assert.equal(privateRequests[1].session_id, request.session_id);
     assert.notEqual(privateRequests[1].request_id, request.request_id);
-    assert.equal(await destination.inputValue(), "");
+    assert.equal(await destination.evaluate(el => el.value), "");
     await input.fill("choose only once");
     await input.press("Enter");
     assert.equal(await input.inputValue(), "choose only once");
     assert.equal(asks, 2);
     assert.equal(steers.length, 2);
-    const note = messages.locator(".user").filter({hasText:"before retrying."});
+    const note = messages.locator(".dock-msg.user").filter({hasText:"before retrying."});
     await note.getByText(/지시 접수|Instruction queued/).waitFor();
     const receipt = {...runs[1], inquiry_id:"note-2", run_id:"", question:directive, steering_status:"delivered"};
     history.push(receipt);
@@ -176,7 +176,7 @@ async function run() {
     await page.locator("#dock-toggle").click();
     await page.waitForTimeout(150);
     assert.equal(await messages.locator(".dock-msg").count(), 0);
-    assert.equal(await destination.inputValue(), "workspace");
+    assert.equal(await destination.evaluate(el => el.value), "workspace");
     const sharedPost = page.waitForRequest(req => req.url().endsWith("/ask"));
     await input.fill("Shared follow-up");
     await input.press("Enter");
