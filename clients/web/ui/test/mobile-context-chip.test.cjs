@@ -39,10 +39,27 @@ test('CASE-NERV-780: shell-ui JS syncs workspace/zone into #mobile-context-chip 
 
 test('CASE-NERV-780: mobile CSS hides desktop #active-workspace/#zone selects at <=720px and shows compact ellipsis #mobile-context-chip', () => {
   const css = read('shell-ui/src/main/webapp/console.css');
-  assert.match(css, /\.mobile-context-anchor\s*\{\s*display:\s*none;\s*\}/);
+  const hideMatch = /\.mobile-context-anchor\s*\{\s*display:\s*none;\s*\}/.exec(css);
+  assert.ok(hideMatch, 'base .mobile-context-anchor { display: none; } must exist');
   assert.match(css, /\.toolbar\s*>\s*#active-workspace,\s*\.toolbar-controls\s*>\s*#zone\s*\{\s*display:\s*none\s*!important;\s*\}/);
   assert.match(css, /\.mobile-context-label\s*\{[^}]*text-overflow:\s*ellipsis;/);
   assert.match(css, /\.mobile-context-popover\s*\{[^}]*position:\s*fixed;/);
+
+  // CASE-NERV-804: mobile @media (max-width: 720px) display: inline-flex must come AFTER base display: none in assembled console.css
+  const showMatch = /\.mobile-context-anchor\s*\{\s*display:\s*inline-flex;/.exec(css);
+  assert.ok(showMatch, 'mobile .mobile-context-anchor { display: inline-flex; } must exist');
+  assert.ok(
+    hideMatch.index < showMatch.index,
+    `CASE-NERV-804: base .mobile-context-anchor { display: none; } (idx ${hideMatch.index}) must appear before mobile inline-flex override (idx ${showMatch.index}) in console.css`
+  );
+
+  const baseToolbarControls = /\.toolbar-controls\s*\{\s*display:\s*flex;[^}]*flex-wrap:\s*wrap;\s*\}/.exec(css);
+  const mobileToolbarControls = /\.toolbar-controls\s*\{\s*width:\s*auto;[^}]*flex-wrap:\s*nowrap;\s*\}/.exec(css);
+  assert.ok(baseToolbarControls && mobileToolbarControls, 'base and mobile .toolbar-controls rules must exist');
+  assert.ok(
+    baseToolbarControls.index < mobileToolbarControls.index,
+    `CASE-NERV-804: base .toolbar-controls (idx ${baseToolbarControls.index}) must appear before mobile nowrap override (idx ${mobileToolbarControls.index}) in console.css`
+  );
 });
 
 test('CASE-NERV-780: shell-ui KO/EN i18n bundles define symmetric mobile context keys', () => {

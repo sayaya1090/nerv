@@ -397,7 +397,10 @@ async function testReleasesMultiActiveAndPlanForm(browser) {
   await page.locator('#submit-new-release').waitFor({state: 'visible'});
   const bmWarn = page.locator('#new-rel-backmerge-warning');
   if (await bmWarn.isVisible({timeout: 1500}).catch(() => false)) {
-    await bmWarn.locator('button', {hasText: 'release/v0.10.89'}).first().click();
+    const useBranchBtn = bmWarn.locator('md-outlined-button, button', {hasText: 'release/v0.10.89'}).first();
+    if (await useBranchBtn.count()) {
+      await useBranchBtn.click();
+    }
     await page.locator('#new-rel-title input').fill('NERV v0.10.91');
     await page.locator('#submit-new-release').click();
     await page.waitForFunction(() => window.location.pathname === '/releases', null, {timeout: 5000}).catch(() => {});
@@ -508,15 +511,32 @@ async function testMobileResponsiveAndSwimboard(browser) {
     assert.equal(await swimboard.isVisible(), true, `#companion-workloads-panel must be visible at ${width}px`);
     await assertNoHorizontalOverflow(page, `Suite3 /agents at ${width}px`);
 
-    // #780 regression guard (when #mobile-context-chip is present)
+    // #780 / #804 regression guard: #mobile-context-chip MUST be visible with non-zero boundingBox at <=720px
     const chip = page.locator('#mobile-context-chip');
-    if (await chip.count()) {
-      assert.equal(await chip.isVisible(), true, `#mobile-context-chip must be visible at ${width}px`);
-      await chip.click();
-      await page.locator('#mobile-context-popover:not([hidden])').waitFor({state: 'visible'});
-      await page.keyboard.press('Escape');
-      await page.locator('#mobile-context-popover[hidden]').waitFor({state: 'attached'});
-    }
+    assert.equal(await chip.count(), 1, `#mobile-context-chip must exist at ${width}px`);
+    assert.equal(await chip.isVisible(), true, `#mobile-context-chip must be visible at ${width}px`);
+    const chipMetrics = await page.evaluate(() => {
+      const chipEl = document.getElementById('mobile-context-chip');
+      const anchor = chipEl?.closest('.mobile-context-anchor');
+      const wsSel = document.getElementById('active-workspace');
+      const zoneSel = document.getElementById('zone');
+      const rect = chipEl?.getBoundingClientRect();
+      return {
+        anchorDisplay: anchor ? getComputedStyle(anchor).display : 'missing',
+        wsDisplay: wsSel ? getComputedStyle(wsSel).display : 'missing',
+        zoneDisplay: zoneSel ? getComputedStyle(zoneSel).display : 'missing',
+        width: rect ? rect.width : 0,
+        height: rect ? rect.height : 0,
+      };
+    });
+    assert.notEqual(chipMetrics.anchorDisplay, 'none', `.mobile-context-anchor must not be display:none at ${width}px`);
+    assert.equal(chipMetrics.wsDisplay, 'none', `#active-workspace must be hidden at ${width}px`);
+    assert.equal(chipMetrics.zoneDisplay, 'none', `#zone must be hidden at ${width}px`);
+    assert.ok(chipMetrics.width > 40 && chipMetrics.height >= 32, `unexpected #mobile-context-chip size at ${width}px: ${JSON.stringify(chipMetrics)}`);
+    await chip.click();
+    await page.locator('#mobile-context-popover:not([hidden])').waitFor({state: 'visible'});
+    await page.keyboard.press('Escape');
+    await page.locator('#mobile-context-popover[hidden]').waitFor({state: 'attached'});
   }
 
   // Check /inbox mobile 1-column stack and zero horizontal overflow
