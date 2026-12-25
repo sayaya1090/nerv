@@ -1,6 +1,30 @@
   // Global context-preserving Approval Queue Drawer (#inbox-drawer)
   let inboxDrawerOpen = false;
   let inboxDrawerBound = false;
+  let dockCollapsedByInboxDrawer = false;
+  let inboxDrawerDockMutation = false;
+
+  function isInboxDrawerMutuallyExclusiveWithDock() {
+    if (typeof window === "undefined") return false;
+    const vw = Number(window.innerWidth || 0);
+    const isNarrow = vw > 0
+      ? vw <= 960
+      : Boolean(window.matchMedia && window.matchMedia("(max-width: 960px)").matches);
+    if (isNarrow) return true;
+    const isRightDocked = Boolean(typeof document !== "undefined" && document.body && document.body.classList.contains("dock-side-right"));
+    if (isRightDocked && (vw > 0 ? vw < 1440 : Boolean(window.matchMedia && window.matchMedia("(max-width: 1439px)").matches))) {
+      return true;
+    }
+    return false;
+  }
+
+  function onDockDrawerOpenChanged(isOpen) {
+    if (inboxDrawerDockMutation) return;
+    dockCollapsedByInboxDrawer = false;
+    if (isOpen && inboxDrawerOpen && isInboxDrawerMutuallyExclusiveWithDock()) {
+      closeInboxDrawer({skipDockRestore: true});
+    }
+  }
 
   if (rx && contextSubject && typeof rx.distinctUntilChanged === "function") {
     contextSubject
@@ -70,21 +94,46 @@
     const toggleBtn = $("inbox-drawer-toggle");
     if (!drawer) return;
     inboxDrawerOpen = true;
+    if (typeof document !== "undefined" && document.body) {
+      document.body.classList.toggle("inbox-drawer-open", true);
+    }
+    if (isInboxDrawerMutuallyExclusiveWithDock() && typeof dockOpen !== "undefined" && dockOpen && typeof setDockDrawerOpen === "function") {
+      dockCollapsedByInboxDrawer = true;
+      inboxDrawerDockMutation = true;
+      try {
+        setDockDrawerOpen(false);
+      } finally {
+        inboxDrawerDockMutation = false;
+      }
+    }
     drawer.hidden = false;
     drawer.classList.add("is-open");
     if (toggleBtn) toggleBtn.setAttribute("aria-expanded", "true");
     refreshInboxDrawer();
   }
 
-  function closeInboxDrawer() {
+  function closeInboxDrawer(opts = {}) {
     const drawer = $("inbox-drawer");
     const toggleBtn = $("inbox-drawer-toggle");
     inboxDrawerOpen = false;
+    if (typeof document !== "undefined" && document.body) {
+      document.body.classList.toggle("inbox-drawer-open", false);
+    }
     if (drawer) {
       drawer.classList.remove("is-open");
       drawer.hidden = true;
     }
     if (toggleBtn) toggleBtn.setAttribute("aria-expanded", "false");
+    const shouldRestoreDock = dockCollapsedByInboxDrawer && !opts.skipDockRestore;
+    dockCollapsedByInboxDrawer = false;
+    if (shouldRestoreDock && typeof dockOpen !== "undefined" && !dockOpen && typeof setDockDrawerOpen === "function") {
+      inboxDrawerDockMutation = true;
+      try {
+        setDockDrawerOpen(true);
+      } finally {
+        inboxDrawerDockMutation = false;
+      }
+    }
   }
 
   function toggleInboxDrawer() {

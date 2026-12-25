@@ -5945,13 +5945,14 @@ md-chip-set:not(:last-child),
   top: 56px;
   right: 0;
   bottom: 0;
-  width: min(420px, 94vw);
+  width: min(var(--inbox-drawer-w, 420px), 94vw);
   z-index: 48;
   display: flex;
   flex-direction: column;
   background: var(--md-sys-color-surface-container-high, #2b2930);
   border-left: 1px solid var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.14));
   box-shadow: -8px 0 28px rgba(0, 0, 0, 0.28);
+  transition: right 200ms cubic-bezier(0.2, 0.9, 0.2, 1);
   animation: nerv-drawer-slide-in 190ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 .inbox-drawer[hidden] {
@@ -6060,6 +6061,11 @@ md-chip-set:not(:last-child),
   margin-left: auto;
   opacity: 0.8;
 }
+@media (min-width: 1440px) {
+  body.inbox-drawer-open.dock-side-right:not(.dock-collapsed) .inbox-drawer {
+    right: var(--nerv-dock-w, var(--dock-side-w, 420px));
+  }
+}
 @media (max-width: 720px) {
   .inbox-drawer {
     top: auto;
@@ -6076,6 +6082,7 @@ md-chip-set:not(:last-child),
 @media (prefers-reduced-motion: reduce) {
   .inbox-drawer {
     animation: none;
+    transition: none;
   }
 }
 
@@ -12300,6 +12307,18 @@ details.nerv-details-opening[open] > :not(summary) {
   flex-direction: column;
   gap: 8px;
   pointer-events: none;
+  transition: right 200ms cubic-bezier(0.2, 0.9, 0.2, 1);
+}
+@media (min-width: 961px) {
+  body.inbox-drawer-open:not(.dock-side-right) .agent-dock {
+    right: calc(var(--inbox-drawer-w, 420px) + 16px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .agent-dock,
+  body.inbox-drawer-open:not(.dock-side-right) .agent-dock {
+    transition: none;
+  }
 }
 .agent-dock > * {
   pointer-events: auto;
