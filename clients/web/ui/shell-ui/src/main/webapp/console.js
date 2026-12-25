@@ -2272,8 +2272,169 @@
     canOperate = Boolean(data.can_operate ?? manager) && (!manager || zone === "secure");
     $("zone").disabled=!canSwitchZone;
     $("zone").hidden=!canSwitchZone;
+    syncMobileContextChip(data);
     emitSessionState();
     syncAgentDockVisibility();
+  }
+
+  let mobileContextPopoverOpen = false;
+  let mobileContextBound = false;
+
+  function bindMobileContextControls() {
+    if (mobileContextBound) return;
+    const chip = $("mobile-context-chip");
+    const pop = $("mobile-context-popover");
+    if (!chip || !pop) return;
+    mobileContextBound = true;
+    chip.addEventListener("click", evt => {
+      evt.stopPropagation();
+      toggleMobileContextPopover();
+    });
+    const zoneList = $("mobile-context-zone-list");
+    if (zoneList) {
+      zoneList.addEventListener("click", evt => {
+        const btn = evt.target && evt.target.closest ? evt.target.closest(".mobile-context-zone-btn") : null;
+        if (!btn || btn.disabled) return;
+        const nextZone = btn.getAttribute("data-zone-value") || "";
+        closeMobileContextPopover();
+        if (!nextZone || nextZone === zone) return;
+        const zoneSel = $("zone");
+        if (zoneSel) zoneSel.value = nextZone;
+        enter(nextZone);
+      });
+    }
+    document.addEventListener("click", evt => {
+      if (!mobileContextPopoverOpen) return;
+      const anchor = chip.closest ? chip.closest(".mobile-context-anchor") : null;
+      if (anchor && anchor.contains(evt.target)) return;
+      closeMobileContextPopover();
+    });
+    document.addEventListener("keydown", evt => {
+      if (evt.key === "Escape" && mobileContextPopoverOpen) closeMobileContextPopover();
+    });
+  }
+
+  function openMobileContextPopover() {
+    const pop = $("mobile-context-popover");
+    const chip = $("mobile-context-chip");
+    if (!pop) return;
+    if (typeof closeBgOpsPopover === "function") closeBgOpsPopover();
+    if (typeof closeInboxDrawer === "function") closeInboxDrawer({skipDockRestore: true});
+    if (typeof dockOpen !== "undefined" && dockOpen && typeof setDockDrawerOpen === "function" && window.innerWidth <= 960) {
+      setDockDrawerOpen(false);
+    }
+    mobileContextPopoverOpen = true;
+    pop.hidden = false;
+    if (chip) chip.setAttribute("aria-expanded", "true");
+  }
+
+  function closeMobileContextPopover() {
+    const pop = $("mobile-context-popover");
+    const chip = $("mobile-context-chip");
+    mobileContextPopoverOpen = false;
+    if (pop) pop.hidden = true;
+    if (chip) chip.setAttribute("aria-expanded", "false");
+  }
+
+  function toggleMobileContextPopover() {
+    if (mobileContextPopoverOpen) closeMobileContextPopover();
+    else openMobileContextPopover();
+  }
+
+  function syncMobileContextChip(data) {
+    bindMobileContextControls();
+    const chip = $("mobile-context-chip");
+    const iconEl = $("mobile-context-zone-icon");
+    const labelEl = $("mobile-context-label");
+    const wsSec = $("mobile-context-ws-section");
+    const wsList = $("mobile-context-ws-list");
+    const zoneSec = $("mobile-context-zone-section");
+    const zoneList = $("mobile-context-zone-list");
+    if (!chip) return;
+
+    const workspaces = Array.isArray(data?.workspaces) ? data.workspaces : [];
+    const hasWorkspaces = workspaces.length > 0;
+    const canResetAll = Boolean(data?.node_admin);
+    const activeZone = zone === "open" ? "open" : "secure";
+    const zoneLabel = activeZone === "open"
+      ? t("shell.zone.open", "개방 구역")
+      : t("shell.zone.secure", "보안 구역");
+    const allLabel = t("auth.nodeScope", "노드 전체");
+    const selectedWs = workspaces.find(ws => ws.workspace_id === workspaceID);
+    const chipLabel = selectedWs
+      ? selectedWs.name
+      : (hasWorkspaces ? (canResetAll ? allLabel : t("auth.selectWorkspace", "워크스페이스 선택")) : zoneLabel);
+
+    chip.hidden = !hasWorkspaces && !canSwitchZone;
+    chip.setAttribute("data-zone", activeZone);
+    if (labelEl) labelEl.textContent = chipLabel;
+    if (iconEl) {
+      iconEl.innerHTML = activeZone === "open"
+        ? '<svg class="fa-icon" viewBox="0 0 512 512" aria-hidden="true"><path fill="currentColor" d="M352 256c0 22.2-1.2 43.6-3.3 64l-185.4 0c-2.2-20.4-3.3-41.8-3.3-64s1.2-43.6 3.3-64l185.4 0c2.2 20.4 3.3 41.8 3.3 64zm28.8-64l123.1 0c5.3 20.5 8.1 41.9 8.1 64s-2.8 43.5-8.1 64l-123.1 0c2.1-20.6 3.2-42 3.2-64s-1.1-43.4-3.2-64zm112.6-32l-116.7 0c-10-63.9-29.8-117.4-55.3-151.6c78.3 20.7 142 77.5 171.9 151.6zm-149.1 0l-176.6 0c6.1-36.4 15.5-68.6 27-94.7c10.5-23.6 22.2-40.7 33.5-51.5C239.4 3.2 248.7 0 256 0s16.6 3.2 27.8 13.8c11.3 10.8 23 27.9 33.5 51.5c11.6 26 20.9 58.2 27 94.7zm-209 0L18.6 160C48.6 85.9 112.2 29.1 190.6 8.4C165.1 42.6 145.3 96.1 135.3 160zM8.1 192l123.1 0c-2.1 20.6-3.2 42-3.2 64s1.1 43.4 3.2 64L8.1 320C2.8 299.5 0 278.1 0 256s2.8-43.5 8.1-64zM194.7 446.6c-11.6-26-20.9-58.2-27-94.6l176.6 0c-6.1 36.4-15.5 68.6-27 94.6c-10.5 23.6-22.2 40.7-33.5 51.5C272.6 508.8 263.3 512 256 512s-16.6-3.2-27.8-13.8c-11.3-10.8-23-27.9-33.5-51.5zM135.3 352c10 63.9 29.8 117.4 55.3 151.6C112.2 482.9 48.6 426.1 18.6 352l116.7 0zm358.1 0c-30 74.1-93.6 130.9-171.9 151.6c25.5-34.2 45.2-87.7 55.3-151.6l116.7 0z"/></svg>'
+        : '<svg class="fa-icon" viewBox="0 0 512 512" aria-hidden="true"><path fill="currentColor" d="M267.6 4.5L256 0 244.5 4.5 37 85 17.8 92.5 16.6 113c-2.9 49.9 4.9 126.3 37.3 200.9 32.7 75.3 91 150 189.4 192.6l12.7 5.5 12.7-5.5c98.4-42.6 156.7-117.3 189.4-192.6 32.4-74.7 40.2-151 37.3-200.9L494.3 92.5 475.1 85 267.6 4.5zM256 68.7l0 0 176 68.3c-.5 40.9-8.8 96.8-32.6 151.5-26.2 60.3-70.6 118-143.5 153.5l0-373.2z"/></svg>';
+    }
+
+    if (wsSec && wsList) {
+      wsSec.hidden = !hasWorkspaces;
+      wsList.replaceChildren();
+      if (hasWorkspaces) {
+        const makeWsBtn = (val, text, selected) => {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "mobile-context-ws-btn" + (selected ? " is-active" : "");
+          btn.setAttribute("role", "option");
+          btn.setAttribute("aria-selected", selected ? "true" : "false");
+          btn.setAttribute("data-workspace-value", val);
+          const lbl = document.createElement("span");
+          lbl.className = "mobile-context-ws-name";
+          lbl.textContent = text;
+          btn.append(lbl);
+          if (selected) {
+            const chk = document.createElement("span");
+            chk.className = "mobile-context-ws-check";
+            chk.textContent = "✓";
+            btn.append(chk);
+          }
+          btn.addEventListener("click", () => {
+            closeMobileContextPopover();
+            const selector = $("active-workspace");
+            if (selector && val !== workspaceID) {
+              selector.value = val;
+              selector.dispatchEvent(new Event("change", {bubbles: true}));
+            }
+          });
+          return btn;
+        };
+        if (canResetAll) {
+          wsList.append(makeWsBtn("", allLabel, !workspaceID));
+        }
+        for (const ws of workspaces) {
+          wsList.append(makeWsBtn(ws.workspace_id, ws.name || ws.workspace_id, ws.workspace_id === workspaceID));
+        }
+        if (nodeAdmin || manager) {
+          const addBtn = document.createElement("button");
+          addBtn.type = "button";
+          addBtn.className = "mobile-context-ws-btn is-action";
+          addBtn.textContent = t("shell.mobileContext.newWorkspace", "+ 새 워크스페이스");
+          addBtn.addEventListener("click", () => {
+            closeMobileContextPopover();
+            go("/workspaces/new");
+          });
+          wsList.append(addBtn);
+        }
+      }
+    }
+
+    if (zoneSec && zoneList) {
+      zoneSec.hidden = !canSwitchZone;
+      for (const btn of zoneList.querySelectorAll(".mobile-context-zone-btn")) {
+        const val = btn.getAttribute("data-zone-value") || "";
+        const isCurrent = val === activeZone;
+        btn.classList.toggle("is-active", isCurrent);
+        btn.setAttribute("aria-checked", isCurrent ? "true" : "false");
+        btn.disabled = !canSwitchZone;
+      }
+    }
   }
   function isGuideFormProtected() {
     if (dockGuideExecuting) return true;
@@ -2600,6 +2761,7 @@
     const drawer = $("inbox-drawer");
     const toggleBtn = $("inbox-drawer-toggle");
     if (!drawer) return;
+    if (typeof closeMobileContextPopover === "function") closeMobileContextPopover();
     inboxDrawerOpen = true;
     if (typeof document !== "undefined" && document.body) {
       document.body.classList.toggle("inbox-drawer-open", true);
@@ -2871,6 +3033,7 @@
     const pop = $("bg-ops-popover");
     const toggleBtn = $("bg-ops-toggle");
     if (!pop) return;
+    if (typeof closeMobileContextPopover === "function") closeMobileContextPopover();
     bgOpsPopoverOpen = true;
     pop.hidden = false;
     if (toggleBtn) toggleBtn.setAttribute("aria-expanded", "true");
@@ -10531,6 +10694,12 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       if (drawer) drawer.hidden = false;
       if (toggle) toggle.setAttribute("aria-expanded", "true");
       syncDockPositionClasses();
+      ensureDockSelectionSynced();
+      if (typeof requestAnimationFrame === "function") {
+        requestAnimationFrame(() => {
+          if (dockOpen) ensureDockSelectionSynced();
+        });
+      }
       if (!wasVisible && !dockPrefersReducedMotion()) {
         if (dock) {
           void dock.offsetWidth;
@@ -10817,13 +10986,75 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   function syncDockMdSelectValue(sel, value) {
     if (!sel) return;
     const strVal = String(value ?? "");
-    for (const opt of sel.querySelectorAll("md-select-option")) {
-      const match = opt.getAttribute("value") === strVal;
-      if (match) opt.setAttribute("selected", "");
-      else opt.removeAttribute("selected");
-      opt.selected = match;
+    if (sel.dataset) sel.dataset.syncTarget = strVal;
+    const applySelection = () => {
+      if (sel.isConnected === false) return;
+      const opts = typeof sel.querySelectorAll === "function"
+        ? Array.from(sel.querySelectorAll("md-select-option"))
+        : [];
+      let matchedOpt = null;
+      let matchedIdx = -1;
+      opts.forEach((opt, idx) => {
+        const match = opt.getAttribute("value") === strVal;
+        if (match) {
+          opt.setAttribute("selected", "");
+          matchedOpt = opt;
+          matchedIdx = idx;
+        } else {
+          opt.removeAttribute("selected");
+        }
+        opt.selected = match;
+      });
+      if (matchedOpt && typeof sel.select === "function") {
+        try { sel.select(strVal); } catch {}
+      } else if (matchedIdx >= 0 && typeof sel.selectIndex === "function") {
+        try { sel.selectIndex(matchedIdx); } catch {}
+      }
+      sel.value = strVal;
+      if (matchedIdx >= 0 && typeof sel.selectedIndex === "number" && sel.selectedIndex !== matchedIdx) {
+        try { sel.selectedIndex = matchedIdx; } catch {}
+      }
+      if (matchedOpt && "displayText" in sel) {
+        const labelText = (matchedOpt.querySelector?.('[slot="headline"]')?.textContent || matchedOpt.textContent || "").trim();
+        if (labelText && sel.displayText !== labelText) {
+          try { sel.displayText = labelText; } catch {}
+        }
+      }
+      if (typeof sel.requestUpdate === "function") {
+        try { sel.requestUpdate(); } catch {}
+      }
+    };
+    applySelection();
+    if (sel.updateComplete && typeof sel.updateComplete.then === "function") {
+      sel.updateComplete.then(() => {
+        if (sel.dataset && String(sel.dataset.syncTarget ?? strVal) !== strVal) return;
+        applySelection();
+      }).catch(() => {});
     }
-    sel.value = strVal;
+  }
+
+  function ensureDockSelectionSynced() {
+    const seatSel = $("dock-seat");
+    const hasSeatOptions = Boolean(
+      seatSel && typeof seatSel.querySelectorAll === "function" && seatSel.querySelectorAll("md-select-option").length > 0
+    );
+    if (!dockSeats.length) return;
+    if (!dockSeatId || !dockSeats.some(s => s.seat_id === dockSeatId)) {
+      dockSeatId = dockSeats[0]?.seat_id || "";
+    }
+    if (seatSel && dockSeatId) {
+      if (!hasSeatOptions && typeof seatSel.append === "function") {
+        for (const s of dockSeats) {
+          const displayName = s.display_name || s.name || "";
+          const label = displayName && displayName !== s.seat_id ? `${displayName} (${s.seat_id})` : s.seat_id;
+          seatSel.append(makeDockMdSelectOption(s.seat_id, label, s.seat_id === dockSeatId));
+        }
+      }
+      syncDockMdSelectValue(seatSel, dockSeatId);
+    }
+    if (typeof syncDockDestination === "function") {
+      syncDockDestination();
+    }
   }
 
   function applyDockSeatsRefreshResult(data, err, incremental, current) {
@@ -10856,14 +11087,6 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       let seatsChanged = nextSeats.length !== dockSeats.length ||
         nextSeats.some((s, i) => s.seat_id !== dockSeats[i]?.seat_id);
       dockSeats = nextSeats;
-      if (sel && (!incremental || seatsChanged)) {
-        sel.replaceChildren();
-        for (const s of dockSeats) {
-          const displayName = s.display_name || s.name || "";
-          const label = displayName && displayName !== s.seat_id ? `${displayName} (${s.seat_id})` : s.seat_id;
-          sel.append(makeDockMdSelectOption(s.seat_id, label, s.seat_id === dockSeatId));
-        }
-      }
       let autoOpenDock = false;
       if (pendingDockSeatTarget && dockSeats.some(s => s.seat_id === pendingDockSeatTarget)) {
         if (dockSeatId !== pendingDockSeatTarget) {
@@ -10877,6 +11100,17 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         resetDockDestination();
         if ($("dock-input")) $("dock-input").value = "";
         dockSeatId = dockSeats[0]?.seat_id || "";
+      }
+      const hasRenderedOptions = Boolean(
+        sel && typeof sel.querySelectorAll === "function" && sel.querySelectorAll("md-select-option").length > 0
+      );
+      if (sel && (!incremental || seatsChanged || !hasRenderedOptions)) {
+        sel.replaceChildren();
+        for (const s of dockSeats) {
+          const displayName = s.display_name || s.name || "";
+          const label = displayName && displayName !== s.seat_id ? `${displayName} (${s.seat_id})` : s.seat_id;
+          sel.append(makeDockMdSelectOption(s.seat_id, label, s.seat_id === dockSeatId));
+        }
       }
       if (dockSeatId && sel) syncDockMdSelectValue(sel, dockSeatId);
       const prefSessions = data?.preferred_sessions && typeof data.preferred_sessions === "object"
@@ -15248,7 +15482,13 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     }
     syncDockPositionClasses();
 
-    if (toggle) toggle.onclick = () => setDockDrawerOpen(!dockOpen);
+    if (toggle) toggle.onclick = () => {
+      const opening = !dockOpen;
+      if (opening && !dockSeats.length && zone && (canOperate || manager)) {
+        refreshDockSeats();
+      }
+      setDockDrawerOpen(opening);
+    };
     if (collapse) collapse.onclick = () => setDockDrawerOpen(false);
     if (clearBtn) clearBtn.onclick = () => {
       if (dockSeatId) {

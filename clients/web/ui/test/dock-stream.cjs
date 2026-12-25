@@ -69,6 +69,12 @@ async function run() {
     await page.locator("#token input").fill("test");
     await page.locator("#token input").press("Enter");
     await page.locator("#dock-toggle").click();
+    // CASE-NERV-785: first open must immediately show selected companion & destination displayText
+    await page.waitForFunction(() => {
+      const s = document.getElementById("dock-seat");
+      const d = document.getElementById("dock-destination");
+      return Boolean(s && s.value === "operator" && String(s.displayText || "").trim() && d && d.value && String(d.displayText || "").trim());
+    });
     const messages = page.locator("#dock-messages");
     const bubble = text => messages.locator(".dock-msg-body").getByText(text, {exact:true});
     await bubble("Preview").waitFor();
@@ -177,6 +183,21 @@ async function run() {
     await page.waitForTimeout(150);
     assert.equal(await messages.locator(".dock-msg").count(), 0);
     assert.equal(await destination.evaluate(el => el.value), "workspace");
+    // CASE-NERV-785: idle workspace open must auto-select companion & workspace virtual session with visible displayText
+    const idleDockState = await page.evaluate(() => {
+      const s = document.getElementById("dock-seat");
+      const d = document.getElementById("dock-destination");
+      return {
+        seatValue: s?.value || "",
+        seatDisplay: String(s?.displayText || "").trim(),
+        destValue: d?.value || "",
+        destDisplay: String(d?.displayText || "").trim(),
+      };
+    });
+    assert.equal(idleDockState.seatValue, "operator");
+    assert.ok(idleDockState.seatDisplay.includes("operator"), `expected non-empty #dock-seat displayText, got "${idleDockState.seatDisplay}"`);
+    assert.equal(idleDockState.destValue, "workspace");
+    assert.ok(idleDockState.destDisplay.length > 0, `expected non-empty #dock-destination displayText, got "${idleDockState.destDisplay}"`);
     const sharedPost = page.waitForRequest(req => req.url().endsWith("/ask"));
     await input.fill("Shared follow-up");
     await input.press("Enter");

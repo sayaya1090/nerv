@@ -1307,13 +1307,28 @@ md-outlined-card .inquiry-send {
   #rail .sub { display: none !important; }
   .toolbar {
     min-height: 0;
-    flex-wrap: wrap;
-    padding: 12px var(--nerv-desk-pad-x);
-    gap: 10px;
+    flex-wrap: nowrap;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px var(--nerv-desk-pad-x);
+    gap: 6px;
+  }
+  .toolbar > #active-workspace,
+  .toolbar-controls > #zone {
+    display: none !important;
+  }
+  .mobile-context-anchor {
+    display: inline-flex;
+    align-items: center;
+    position: relative;
+    flex: 1 1 auto;
+    min-width: 0;
+    max-width: calc(100% - 124px);
   }
   .toolbar-controls {
-    width: 100%;
-    gap: 8px;
+    width: auto;
+    flex: 0 0 auto;
+    gap: 6px;
     flex-wrap: nowrap;
   }
   .toolbar-controls md-outlined-select {

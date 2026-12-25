@@ -659,6 +659,14 @@ func (s *Server) handlePlanRelease(w http.ResponseWriter, r *http.Request) {
 	if autoMergeRes != nil {
 		resp["auto_merge_result"] = autoMergeRes
 	}
+	if bmWarnings := s.planReleaseBackMergeWarnings(r.Context(), rel); len(bmWarnings) > 0 {
+		resp["unmerged_backmerge_warnings"] = bmWarnings
+		msgs := make([]string, 0, len(bmWarnings))
+		for _, w := range bmWarnings {
+			msgs = append(msgs, w.Message)
+		}
+		resp["warnings"] = msgs
+	}
 	writeNoStoreJSON(w, http.StatusCreated, resp)
 }
 

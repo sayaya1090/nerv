@@ -432,18 +432,25 @@ func (s *Server) serveScopedReleases(w http.ResponseWriter, r *http.Request, z z
 		suggestedBase = s.svc.SuggestReleaseBaseBranch(r.Context(), z, firstRel.TargetRepoID, firstRel.Deployment.Connector, firstRel.EffectiveBaseBranch())
 	}
 
+	visibleRelMap := make(map[string]delivery.Release, len(relIDs))
+	for _, id := range relIDs {
+		visibleRelMap[id] = rels[id]
+	}
+	unmergedWarnings := s.detectUnmergedBackMergeWarningsForScope(z, visibleRelMap, loadedCases)
+
 	resp := map[string]any{
-		"zone":                  z,
-		"releases":              out,
-		"issues":                issViews,
-		"feedbacks":             fbViews,
-		"cases":                 caseList,
-		"today":                 todayStr,
-		"next_release_id":       nextRelID,
-		"next_version":          nextVersion,
-		"has_connector_ci":      s.svc.HasLatestWorkflowConnectors(z),
-		"external_refreshing":   extRefreshing,
-		"suggested_base_branch": suggestedBase,
+		"zone":                        z,
+		"releases":                    out,
+		"issues":                      issViews,
+		"feedbacks":                   fbViews,
+		"cases":                       caseList,
+		"today":                       todayStr,
+		"next_release_id":             nextRelID,
+		"next_version":                nextVersion,
+		"has_connector_ci":            s.svc.HasLatestWorkflowConnectors(z),
+		"external_refreshing":         extRefreshing,
+		"suggested_base_branch":       suggestedBase,
+		"unmerged_backmerge_warnings": unmergedWarnings,
 	}
 
 	if isWS {
