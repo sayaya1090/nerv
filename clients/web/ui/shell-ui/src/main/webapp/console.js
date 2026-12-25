@@ -12482,8 +12482,10 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     } finally {
       if (mySeq === dockGuideSeq) {
         dockGuideExecuting = false;
-        if (dockAutoCollapsed && !hasFillCmd && totalFilled === 0 && !(abort$ && abort$.closed)) {
-          restoreDockAfterGuide();
+        if (!(abort$ && abort$.closed)) {
+          if (dockAutoCollapsed && !hasFillCmd && totalFilled === 0) {
+            restoreDockAfterGuide();
+          }
         }
       }
     }
