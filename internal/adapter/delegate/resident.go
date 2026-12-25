@@ -39,6 +39,8 @@ type turnResult struct {
 	err error
 }
 type consultWorker struct {
+	seatID        string
+	zone          zone.Zone
 	peers         peerMCP
 	retire        chan struct{}
 	serverExited  <-chan struct{}
@@ -304,6 +306,10 @@ func (d *CLIDelegate) serveResident(w *consultWorker, cmd *exec.Cmd, socketDir, 
 			}
 		}
 		defer daemon.close()
+		if strings.TrimSpace(w.seatID) != "" {
+			DefaultSessionControlRegistry().RegisterMagiSocket(string(w.zone), w.seatID, daemon.socket, daemon.id)
+			defer DefaultSessionControlRegistry().UnregisterMagiSocket(string(w.zone), w.seatID, daemon.socket)
+		}
 		stopRead := context.AfterFunc(w.ctx, daemon.close)
 		defer stopRead()
 	}

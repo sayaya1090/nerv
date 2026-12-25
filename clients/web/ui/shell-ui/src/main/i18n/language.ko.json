@@ -932,5 +932,22 @@
   "shell.inboxDrawer.close": "결재 큐 닫기",
   "shell.inboxDrawer.empty": "현재 대기 중인 결재 항목이 없습니다.",
   "shell.inboxDrawer.loading": "결재 화면을 불러오는 중입니다…",
-  "shell.inboxDrawer.openInInbox": "상세/일괄"
+  "shell.inboxDrawer.openInInbox": "상세/일괄",
+  "dock.copyPlain": "서식 없이 복사",
+  "dock.copyPlainTitle": "마크다운 서식을 제거한 순수 원문 복사",
+  "dock.sessionControls.aria": "세션 컨텍스트 및 카운슬 제어",
+  "dock.sessionControls.contextPct": "컨텍스트 {pct}%",
+  "dock.sessionControls.compact": "압축",
+  "dock.sessionControls.compacting": "압축 중…",
+  "dock.sessionControls.compactDone": "세션 컨텍스트를 압축했습니다.",
+  "dock.sessionControls.compactFailed": "컨텍스트 압축에 실패했습니다.",
+  "dock.sessionControls.councilOn": "카운슬: ON",
+  "dock.sessionControls.councilOff": "카운슬: OFF",
+  "dock.sessionControls.councilUnknown": "카운슬: 확인 불가",
+  "dock.sessionControls.councilApplying": "카운슬 적용 중…",
+  "dock.sessionControls.councilEnableConfirm": "카운슬 중간 검토를 켜면 프롬프트·컨텍스트 캐시 적중률에 영향을 줄 수 있습니다. 계속할까요?",
+  "dock.sessionControls.councilDisableConfirm": "카운슬 중간 검토를 끄면 프롬프트·컨텍스트 캐시 구성이 바뀝니다. 계속할까요?",
+  "dock.sessionControls.councilEnabledToast": "카운슬 모드를 켰습니다.",
+  "dock.sessionControls.councilDisabledToast": "카운슬 모드를 껐습니다.",
+  "dock.sessionControls.councilFailed": "카운슬 모드 변경에 실패했습니다."
 }

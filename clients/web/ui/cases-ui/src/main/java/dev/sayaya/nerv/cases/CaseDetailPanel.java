@@ -126,6 +126,9 @@ final class CaseDetailPanel {
             });
             overview = section(c, "overview");
             runs = section(c, "runs");
+            HTMLElement sessionCtrlSlot = add(runs, "div", "");
+            sessionCtrlSlot.id = "case-session-controls";
+            sessionCtrlSlot.className = "case-session-controls-slot";
             feedParent = add(runs, "div", "");
             feedParent.className = "case-runs-feed-slot";
             runsControls = add(runs, "div", "");
@@ -157,6 +160,21 @@ final class CaseDetailPanel {
         });
         dynamicStageStepper(track, parseCaseSteps(row), state);
 
+        HTMLElement sessionCtrlSlotEl = (HTMLElement) detailCard.querySelector("#case-session-controls");
+        if (sessionCtrlSlotEl != null) {
+            String assignedSeat = str(row, "assigned_seat").trim();
+            String assignedSess = str(row, "assigned_session").trim();
+            panelAt(sessionCtrlSlotEl, "case-session-controls", () -> {
+                Object ctrlBridge = jsinterop.base.Js.asPropertyMap(DomGlobal.window).get("__nervSessionControls");
+                if (ctrlBridge != null && !assignedSeat.isEmpty() && !assignedSess.isEmpty()) {
+                    jsinterop.base.JsPropertyMap<Object> bridgeMap = jsinterop.base.Js.asPropertyMap(ctrlBridge);
+                    Object fn = bridgeMap.get("mountCaseControls");
+                    if (fn != null) {
+                        ((elemental2.core.Function) fn).call(ctrlBridge, root(), assignedSeat, assignedSess);
+                    }
+                }
+            }, assignedSeat, assignedSess);
+        }
         String resolvedDetailSess = host.resolveCaseSessionTitle(str(row, "assigned_seat"), str(row, "assigned_session"), str(row, "goal"));
         panelAt(overview, "overview", () -> renderOverviewMetrics(payload, row), resolvedDetailSess,
                 fields(payload, "workspaces", "can_assign_case_workspace", "active_releases"),
