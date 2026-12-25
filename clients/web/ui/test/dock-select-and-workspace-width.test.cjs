@@ -120,3 +120,18 @@ test('CASE-NERV-524: .dock-bar, .dock-seat, and .dock-context preserve right pad
     'right-docked .dock-bar must maintain 14px horizontal padding'
   );
 });
+
+test('CASE-NERV-785: opening agent dock auto-syncs default companion (#dock-seat) and virtual session (#dock-destination) displayText', () => {
+  const coreJs = read('shell-ui/src/main/webapp/js/30-agent-dock-core.js');
+  const bundledJs = read('shell-ui/src/main/webapp/console.js');
+
+  assert.match(coreJs, /function ensureDockSelectionSynced\(\)/, 'must define ensureDockSelectionSynced helper');
+  assert.match(coreJs, /if \(dockOpen\) \{[\s\S]*?ensureDockSelectionSynced\(\);/, 'setDockDrawerOpen(true) must sync seat and destination selection');
+  assert.match(coreJs, /sel\.updateComplete\.then\(/, 'syncDockMdSelectValue must re-sync selection after md-outlined-select updateComplete');
+  assert.match(coreJs, /sel\.displayText !== labelText/, 'syncDockMdSelectValue must sync displayText so visible label is never blank');
+
+  const resolveDefaultIdx = coreJs.indexOf('dockSeatId = dockSeats[0]?.seat_id || "";');
+  const replaceChildrenIdx = coreJs.indexOf('sel.replaceChildren();', coreJs.indexOf('function applyDockSeatsRefreshResult'));
+  assert.ok(resolveDefaultIdx > 0 && replaceChildrenIdx > resolveDefaultIdx, 'applyDockSeatsRefreshResult must resolve default dockSeatId before populating #dock-seat options');
+  assert.ok(bundledJs.includes('function ensureDockSelectionSynced()'), 'assembled console.js must include ensureDockSelectionSynced');
+});
