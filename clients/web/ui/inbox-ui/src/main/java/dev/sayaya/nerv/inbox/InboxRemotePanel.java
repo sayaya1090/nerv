@@ -35,6 +35,11 @@ final class InboxRemotePanel {
     InboxRemotePanel(Inbox host) { this.host = host; }
 
     void renderOrgProvision(JSONObject prov, String provId, boolean canApprove) {
+        renderOrgProvision(root(), prov, provId, canApprove);
+    }
+
+    void renderOrgProvision(HTMLElement mountParent, JSONObject prov, String provId, boolean canApprove) {
+        HTMLElement effParent = mountParent == null ? root() : mountParent;
         String seatId = str(prov, "seat_id");
         String propId = str(prov, "proposal_id");
         String state = str(prov, "state");
@@ -48,7 +53,7 @@ final class InboxRemotePanel {
                 ? Labels.t("inbox.orgProv.failed", "프로비저닝 실패")
                 : Labels.t("inbox.orgProv.inProgress", "프로비저닝 진행/복구 대기");
         String tone = "failed".equals(state) ? "error" : "warn";
-        HTMLElement c = cardIn(root(), Labels.t("inbox.orgProv.badge", "에이전트 프로비저닝 복구"),
+        HTMLElement c = cardIn(effParent, Labels.t("inbox.orgProv.badge", "에이전트 프로비저닝 복구"),
                 seatId.isEmpty() ? provId : seatId + " (" + propId + " · v" + approvedVer + ")", badgeLabel, tone);
         c.setAttribute("data-org-provision-id", provId);
         c.classList.add("org-provision-card");
@@ -70,6 +75,11 @@ final class InboxRemotePanel {
     }
 
     void renderOrgProposal(JSONObject prop, String pid, boolean canApprove) {
+        renderOrgProposal(root(), prop, pid, canApprove);
+    }
+
+    void renderOrgProposal(HTMLElement mountParent, JSONObject prop, String pid, boolean canApprove) {
+        HTMLElement effParent = mountParent == null ? root() : mountParent;
         String title = str(prop, "title");
         if (title.isEmpty()) title = pid;
         String state = str(prop, "state");
@@ -78,7 +88,7 @@ final class InboxRemotePanel {
                 ? Labels.t("inbox.orgProp.needsEdit", "편집 필요") + " · v" + ver
                 : Labels.t("inbox.orgProp.badge", "에이전트 구성 제안") + " · v" + ver;
         String tone = "needs_edit".equals(state) ? "warn" : "active";
-        HTMLElement c = cardIn(root(), Labels.t("inbox.orgProp.badge", "에이전트 구성 제안"), title, badgeLabel, tone);
+        HTMLElement c = cardIn(effParent, Labels.t("inbox.orgProp.badge", "에이전트 구성 제안"), title, badgeLabel, tone);
         c.setAttribute("data-org-proposal-id", pid);
         c.classList.add("org-proposal-card");
 
@@ -272,6 +282,11 @@ final class InboxRemotePanel {
     }
 
     void renderHandoff(JSONObject job, String hKey) {
+        renderHandoff(root(), job, hKey);
+    }
+
+    void renderHandoff(HTMLElement mountParent, JSONObject job, String hKey) {
+        HTMLElement effParent = mountParent == null ? root() : mountParent;
         String node = str(job, "node"), id = str(job, "id"), state = str(job, "status");
         String zone = str(job, "zone"), project = str(job, "project"), expires = str(job, "expires");
         String badgeLabel = "review".equals(state)
@@ -280,7 +295,7 @@ final class InboxRemotePanel {
                 ? Labels.t("remote.status.running", "실행 중")
                 : Labels.t("remote.status.pending", "승인 대기"));
         String tone = "running".equals(state) ? "active" : "warn";
-        HTMLElement c = cardIn(root(), Labels.t("remote.request", "원격 작업 요청"),
+        HTMLElement c = cardIn(effParent, Labels.t("remote.request", "원격 작업 요청"),
                 node + " / " + str(job, "parent") + " → " + str(job, "seat"), badgeLabel, tone);
         c.setAttribute("data-handoff", hKey);
         c.classList.add("handoff-card");

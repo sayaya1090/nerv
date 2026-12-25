@@ -1286,9 +1286,26 @@ md-dialog#confirm md-divider {
 }
 @media (max-width: 760px) {
   .inbox-option-row { grid-template-columns: minmax(0, 1fr); }
+  .inbox-option-action { width: 100%; }
   .inbox-option-action md-filled-button,
   .inbox-option-action md-filled-tonal-button,
   .inbox-option-action md-outlined-button { width: 100%; }
+}
+@media (max-width: 640px) {
+  .inbox-option-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+    padding: 10px 12px;
+  }
+  .inbox-option-detail .field {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+  .inbox-option-action {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+  }
 }
 md-filled-button, md-filled-tonal-button, md-outlined-button, md-text-button, md-icon-button {
   max-width: 100%;

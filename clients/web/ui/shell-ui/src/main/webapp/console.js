@@ -259,6 +259,9 @@
   const prefsSubject = rx ? new rx.BehaviorSubject({lang: lang || "ko", theme: effectiveTheme(), scanline: getScanline()}) : null;
   const sessionSubject = rx ? new rx.BehaviorSubject({zone: "", workspace: "", canManage: false, canOperate: false}) : null;
   const routeSubject = rx ? new rx.BehaviorSubject({path: appPath(), menuId: "", detail: "", query: location.search || ""}) : null;
+  const contextSubject = rx ? new rx.BehaviorSubject({workspace: "", zone: "", route: appPath(), role: "", dirty: false}) : null;
+  const navIntent$ = rx ? new rx.Subject() : null;
+  const sessionEnd$ = rx ? new rx.Subject() : null;
   const evidenceInvalidationsSubject = rx ? new rx.Subject() : null;
   const refreshRequests$ = rx ? new rx.Subject() : null;
   const refreshCancel$ = rx ? new rx.Subject() : null;
@@ -267,6 +270,27 @@
   function emitPrefsState() {
     prefsSubject?.next({lang: lang || "ko", theme: effectiveTheme(), scanline: getScanline()});
   }
+  function emitContextState(overrides = {}) {
+    if (!contextSubject) return;
+    const prev = contextSubject.getValue() || {};
+    const next = {
+      workspace: overrides.workspace !== undefined ? String(overrides.workspace || "") : String(workspaceID || ""),
+      zone: overrides.zone !== undefined ? String(overrides.zone || "") : String(zone || ""),
+      route: overrides.route !== undefined ? String(overrides.route || "/") : String(appPath() || "/"),
+      role: overrides.role !== undefined ? String(overrides.role || "") : String(workspaceRole || (manager ? "admin" : "")),
+      dirty: overrides.dirty !== undefined
+        ? Boolean(overrides.dirty)
+        : (typeof hasActiveDirtyForm === "function" ? hasActiveDirtyForm() : Boolean(prev.dirty))
+    };
+    if (prev.workspace === next.workspace &&
+        prev.zone === next.zone &&
+        prev.route === next.route &&
+        prev.role === next.role &&
+        prev.dirty === next.dirty) {
+      return;
+    }
+    contextSubject.next(next);
+  }
   function emitSessionState() {
     sessionSubject?.next({
       zone: zone || "",
@@ -274,6 +298,7 @@
       canManage: Boolean(manager || workspaceRole === "admin"),
       canOperate: Boolean(manager || workspaceRole === "admin" || workspaceRole === "operator")
     });
+    emitContextState();
   }
   function emitRouteState(path, menuId, detail) {
     routeSubject?.next({
@@ -282,6 +307,7 @@
       detail: String(detail || lastDetail || ""),
       query: location.search || ""
     });
+    emitContextState({route: String(path || appPath())});
   }
   function emitEvidenceInvalidated(scope) {
     evidenceInvalidationsSubject?.next(String(scope || "*"));
@@ -306,6 +332,9 @@
     window.__nerv_prefs$ = prefsSubject;
     window.__nerv_session$ = sessionSubject;
     window.__nerv_route$ = routeSubject;
+    window.__nerv_context$ = contextSubject;
+    window.__nerv_nav_intent$ = navIntent$;
+    window.__nerv_session_end$ = sessionEnd$;
     window.__nerv_evidence_invalidations$ = evidenceInvalidationsSubject;
     window.__nerv_slice_cases = sliceOf(/^(case|hill|cell|gate|evidence)\.|^stream\.output$/, e => e.case_id || e.stream || e.type);
     window.__nerv_slice_inbox = sliceOf(/^decision\./, e => (e.data && e.data.decision_id) || e.stream + ":" + e.seq);
@@ -442,6 +471,7 @@
   let mountedOutput, fetchingOutput, mountedReleases;
   const panels = new Map();
   const leavingPanels = new Map();
+  const panelMotionCancel$ = rx ? new rx.Subject() : null;
   let visitedPanels, deferEditingPanel, panelDeferred;
   let livePanelMotion = false;
   let panelPrevRects = new Map();
@@ -463,10 +493,48 @@
     if (!el || el.nodeType !== 1 || typeof el.matches !== "function") return false;
     return el.matches("md-outlined-card, md-filled-card, .nerv-card, .kcard, .inbox-card, .handoff-card, .agent-card, .seat-card");
   }
+  function raceElementEnd(el, eventName, fallbackMs, cancel$, onDone) {
+    let finished = false;
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      onDone();
+    };
+    if (rx && el && typeof rx.race === "function" && typeof rx.fromEvent === "function" && typeof rx.timer === "function") {
+      let obs = rx.race(rx.fromEvent(el, eventName), rx.timer(fallbackMs)).pipe(rx.take(1));
+      if (cancel$) obs = obs.pipe(rx.takeUntil(cancel$));
+      return obs.subscribe({
+        next: finish,
+        complete: finish,
+        error: finish
+      });
+    }
+    const timer = setTimeout(finish, fallbackMs);
+    const onEnd = () => {
+      clearTimeout(timer);
+      finish();
+    };
+    if (el && typeof el.addEventListener === "function") {
+      el.addEventListener(eventName, onEnd, {once: true});
+    }
+    return {
+      unsubscribe() {
+        clearTimeout(timer);
+        if (el && typeof el.removeEventListener === "function") {
+          el.removeEventListener(eventName, onEnd);
+        }
+      }
+    };
+  }
   function cancelLeavingPanel(key) {
     const entry = leavingPanels.get(key);
     if (!entry) return;
-    clearTimeout(entry.timer);
+    if (entry.cancel$) {
+      entry.cancel$.next();
+      entry.cancel$.complete();
+    }
+    if (entry.sub && typeof entry.sub.unsubscribe === "function") entry.sub.unsubscribe();
+    if (entry.timer) clearTimeout(entry.timer);
     leavingPanels.delete(key);
     for (const n of entry.nodes) n.remove();
   }
@@ -495,12 +563,9 @@
     el.classList.remove(cls);
     void el.offsetWidth;
     el.classList.add(cls);
-    const done = () => {
-      clearTimeout(timer);
+    raceElementEnd(el, "animationend", fallbackMs, panelMotionCancel$, () => {
       el.classList.remove(cls);
-    };
-    const timer = setTimeout(done, fallbackMs);
-    el.addEventListener("animationend", done, {once: true});
+    });
   }
   if (typeof document !== "undefined" && document.addEventListener) {
     document.addEventListener("click", evt => {
@@ -509,7 +574,16 @@
       const details = summary && summary.parentElement && summary.parentElement.tagName === "DETAILS" ? summary.parentElement : null;
       if (!details || details.open) return;
       details.classList.add("nerv-details-opening");
-      setTimeout(() => details.classList.remove("nerv-details-opening"), 220);
+      if (rx && typeof rx.timer === "function") {
+        let obs = rx.timer(220);
+        if (panelMotionCancel$) obs = obs.pipe(rx.takeUntil(panelMotionCancel$));
+        obs.subscribe({
+          next: () => details.classList.remove("nerv-details-opening"),
+          complete: () => details.classList.remove("nerv-details-opening")
+        });
+      } else {
+        setTimeout(() => details.classList.remove("nerv-details-opening"), 220);
+      }
     }, true);
   }
 
@@ -639,9 +713,10 @@
         ghost.append(clone);
         document.body.append(ghost);
         const finishLeave = () => cancelLeavingPanel(key);
-        const timer = setTimeout(finishLeave, 190);
-        leavingPanels.set(key, {nodes: [ghost], timer});
-        ghost.addEventListener("animationend", finishLeave, {once: true});
+        const leaveCancel$ = rx ? new rx.Subject() : null;
+        const entry = {nodes: [ghost], cancel$: leaveCancel$, sub: null};
+        leavingPanels.set(key, entry);
+        entry.sub = raceElementEnd(ghost, "animationend", 190, leaveCancel$, finishLeave);
       }
       for (const node of panel.nodes) node.remove();
     }
@@ -692,12 +767,9 @@
             el.classList.add("nerv-card-flip");
             el.style.transition = "";
             el.style.transform = "";
-            const clearFlip = () => {
-              clearTimeout(t);
+            raceElementEnd(el, "transitionend", 280, panelMotionCancel$, () => {
               el.classList.remove("nerv-card-flip");
-            };
-            const t = setTimeout(clearFlip, 280);
-            el.addEventListener("transitionend", clearFlip, {once: true});
+            });
           });
         }
       }
@@ -833,13 +905,10 @@
       el.classList.remove("nerv-stagger-in");
       void el.offsetWidth;
       el.classList.add("nerv-stagger-in");
-      const cleanup = () => {
-        clearTimeout(tm);
+      raceElementEnd(el, "animationend", 260 + i * 25, panelMotionCancel$, () => {
         el.classList.remove("nerv-stagger-in");
         el.style.removeProperty("--stagger-i");
-      };
-      const tm = setTimeout(cleanup, 260 + i * 25);
-      el.addEventListener("animationend", cleanup, {once: true});
+      });
     }
   }
 
@@ -871,6 +940,7 @@
     if (typeof fn === "function") cleanupScope.push(fn);
   }
   function runPageCleanups() {
+    panelMotionCancel$?.next();
     clearLeavingPanels();
     for (const panel of panels.values()) dispose(panel.cleanups);
     panels.clear();
@@ -1275,16 +1345,22 @@
       if (!m || m.tabId === dockTabId) return;
       if (m.type === "guide_claim" && m.key) {
         if (typeof recordDockGuideKey === "function") recordDockGuideKey(m.key);
-        if (dockActiveGuideKey === m.key && typeof hideGuideOverlay === "function") {
-          dockGuideSeq++;
-          hideGuideOverlay();
+        if (dockActiveGuideKey === m.key) {
+          if (typeof cancelActiveGuide === "function") cancelActiveGuide("broadcast_claim");
+          else if (typeof hideGuideOverlay === "function") {
+            dockGuideSeq++;
+            hideGuideOverlay();
+          }
           dockActiveGuideKey = "";
         }
       } else if (m.type === "guide_submitted") {
         if (m.key && typeof recordDockGuideKey === "function") recordDockGuideKey(m.key);
-        if ((!m.key || dockActiveGuideKey === m.key) && typeof hideGuideOverlay === "function") {
-          dockGuideSeq++;
-          hideGuideOverlay();
+        if (!m.key || dockActiveGuideKey === m.key) {
+          if (typeof cancelActiveGuide === "function") cancelActiveGuide("broadcast_submitted");
+          else if (typeof hideGuideOverlay === "function") {
+            dockGuideSeq++;
+            hideGuideOverlay();
+          }
         }
         if (!m.key || dockActiveGuideKey === m.key) dockActiveGuideKey = "";
         if (!m.path || dockFilledPath === m.path) dockFilledPath = "";
@@ -1460,6 +1536,7 @@
     if (typeof document !== "undefined" && document.body) {
       document.body.classList.toggle("has-dirty-form", dirty);
     }
+    if (typeof emitContextState === "function") emitContextState({dirty});
     return dirty;
   }
   function resetFormDirtyBaseline(rootEl = null) {
@@ -1791,12 +1868,108 @@
     }
   }
 
-  async function render(opts = {}) {
+  // Reactive shell context subscriptions driven by window.__nerv_context$ (CASE-NERV-705)
+  if (rx && contextSubject && typeof rx.distinctUntilChanged === "function") {
+    contextSubject
+      .pipe(
+        rx.map(c => c.zone),
+        rx.distinctUntilChanged()
+      )
+      .subscribe(nextZone => {
+        const toolbarEl = typeof document !== "undefined" ? document.querySelector("header.toolbar") : null;
+        if (toolbarEl) toolbarEl.classList.toggle("is-open-zone", nextZone === "open");
+        if (typeof document !== "undefined" && document.documentElement) {
+          document.documentElement.setAttribute("data-zone", nextZone || "");
+        }
+      });
+
+    contextSubject
+      .pipe(
+        rx.map(c => `${c.workspace}|${c.zone}|${c.route}|${c.role}`),
+        rx.distinctUntilChanged()
+      )
+      .subscribe(() => {
+        syncScopeContextBadge();
+        const curMenu = menuPath();
+        if (curMenu) drawCompanionSubtabs(curMenu.id);
+      });
+
+    contextSubject
+      .pipe(
+        rx.map(c => Boolean(c.dirty)),
+        rx.distinctUntilChanged()
+      )
+      .subscribe(dirty => {
+        if (typeof document !== "undefined" && document.body) {
+          document.body.classList.toggle("has-dirty-form", dirty);
+        }
+      });
+  }
+
+  let activeRenderAbort = null;
+  function createRenderIntent$(intent) {
+    return new rx.Observable(observer => {
+      const abortCtrl = typeof AbortController === "function" ? new AbortController() : null;
+      activeRenderAbort = abortCtrl;
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        if (activeRenderAbort === abortCtrl) activeRenderAbort = null;
+        intent.resolve();
+      };
+      Promise.resolve(executeRender(intent.opts, abortCtrl)).then(
+        () => {
+          done();
+          observer.next(true);
+          observer.complete();
+        },
+        err => {
+          done();
+          if (err && err.name === "AbortError") {
+            observer.complete();
+          } else {
+            observer.error(err);
+          }
+        }
+      );
+      return () => {
+        if (abortCtrl && !abortCtrl.signal.aborted) {
+          try { abortCtrl.abort(); } catch { /* ignore */ }
+        }
+        done();
+      };
+    });
+  }
+  if (rx && navIntent$ && sessionEnd$ && typeof rx.switchMap === "function") {
+    navIntent$
+      .pipe(
+        rx.switchMap(intent =>
+          rx.defer(() => createRenderIntent$(intent)).pipe(
+            rx.takeUntil(sessionEnd$),
+            rx.catchError(() => rx.EMPTY)
+          )
+        )
+      )
+      .subscribe();
+  }
+
+  function render(opts = {}) {
+    if (rx && navIntent$ && sessionEnd$ && typeof rx.switchMap === "function") {
+      return new Promise(resolve => {
+        navIntent$.next({opts, resolve});
+      });
+    }
+    return executeRender(opts, null);
+  }
+
+  async function executeRender(opts = {}, abortCtrl = null) {
     if (syncProvisionRoute(appPath()) && provisionModeForPath(appPath())) {
       if (mountedRoute) return;
     }
     syncOnboardingLayout(appPath());
     if (!zone) return;
+    const isAborted = () => Boolean(abortCtrl && abortCtrl.signal.aborted);
     const silent = Boolean(opts.silent) && !navInFlight;
     if (!silent) navInFlight = true;
     const version = ++page, menu = menuPath();
@@ -1836,6 +2009,7 @@
       lastMenuId = "onboarding";
       lastDetail = "";
       navInFlight = false;
+      emitContextState({route: "/onboarding"});
       return;
     }
     const route = menu.id === "hub" ? zone + "/hub" : endpoints[menu.id];
@@ -1862,7 +2036,7 @@
             curView.classList.add("nerv-view-leaving");
             leaveSkeletonTimer = setTimeout(() => {
               leaveSkeletonTimer = null;
-              if (page !== version || swapped) return;
+              if (page !== version || swapped || isAborted()) return;
               runPageCleanups();
               curView.classList.remove("nerv-view-leaving");
               renderRouteSkeleton(curView, menu.id);
@@ -1882,8 +2056,9 @@
       const wsQuery = workspaceID ? "&workspace_id=" + encodeURIComponent(workspaceID) : "";
       const reportQuery = menu.id==="cases" && detail ? "&report_case="+encodeURIComponent(detail) : "";
       const releaseQuery = menu.id==="releases" ? (opts.forceExternalRefresh ? "&refresh=1" : "&async=1") : "";
-      const [body, draw] = await Promise.all([request("/api/"+route+"?zone="+zone+wsQuery+reportQuery+releaseQuery),screen(menu.id)]);
-      if (page !== version) { clearRouteLeaveState(); return; }
+      const reqOpts = abortCtrl ? {signal: abortCtrl.signal} : {};
+      const [body, draw] = await Promise.all([request("/api/"+route+"?zone="+zone+wsQuery+reportQuery+releaseQuery, reqOpts),screen(menu.id)]);
+      if (page !== version || isAborted()) { clearRouteLeaveState(); return; }
       clearRouteLeaveState();
       hideProgress();
       const nextIdx = menus.findIndex(m => m.id === menu.id);
@@ -1892,7 +2067,7 @@
 
       if ((opts.livePulse && ((submitting || managerActionQueue.length > 0) || isGuideFormProtected() || (!panels.size && hasActiveFormInteractionInView()))) ||
           (opts.silent && isGuideFormProtected())) {
-        if (version === page) {
+        if (version === page && !isAborted()) {
         navInFlight = false;
         hideProgress();
         syncDockRouteContext();
@@ -1905,7 +2080,7 @@
       }
 
       const commitSwap = () => {
-        if (page !== version) return;
+        if (page !== version || isAborted()) return;
         if ((opts.livePulse && ((submitting || managerActionQueue.length > 0) || isGuideFormProtected() || (!panels.size && hasActiveFormInteractionInView()))) ||
             (opts.silent && isGuideFormProtected())) {
           queueRefresh(300);
@@ -1968,8 +2143,9 @@
       if (swapped) {
         lastMenuId = menu.id; lastMenuIdx = nextIdx; lastDetail = detail;
         if (menu.id !== "settings") lastMainPath = menu.path;
+        emitContextState({route: curAppPath});
       }
-      if (version === page) {
+      if (version === page && !isAborted()) {
         navInFlight = false;
         hideProgress();
         syncDockRouteContext();
@@ -1979,7 +2155,8 @@
       }
     } catch (err) {
       clearRouteLeaveState();
-      if (version === page) {
+      if (err && err.name === "AbortError") return;
+      if (version === page && !isAborted()) {
         navInFlight = false;
         hideProgress();
         const curView = $("nerv-view");
@@ -2095,6 +2272,7 @@
     canOperate = Boolean(data.can_operate ?? manager) && (!manager || zone === "secure");
     $("zone").disabled=!canSwitchZone;
     $("zone").hidden=!canSwitchZone;
+    emitSessionState();
     syncAgentDockVisibility();
   }
   function isGuideFormProtected() {
@@ -2268,6 +2446,9 @@
   async function enter(selected) {
     const current=++epoch, prevZone=zone, prevMenus=menus;
     zone=""; menus=[]; $("refresh").disabled=true;
+    if (activeRenderAbort && !activeRenderAbort.signal.aborted) {
+      try { activeRenderAbort.abort(); } catch { /* ignore */ }
+    }
     pending=null; closeConfirm();
     streamState(false);
     connection?.abort(); resetLive(); cancelQueuedRefresh(); cancelDockLiveRefresh();
@@ -2325,6 +2506,43 @@
   // Global context-preserving Approval Queue Drawer (#inbox-drawer)
   let inboxDrawerOpen = false;
   let inboxDrawerBound = false;
+  let dockCollapsedByInboxDrawer = false;
+  let inboxDrawerDockMutation = false;
+
+  function isInboxDrawerMutuallyExclusiveWithDock() {
+    if (typeof window === "undefined") return false;
+    const vw = Number(window.innerWidth || 0);
+    const isNarrow = vw > 0
+      ? vw <= 960
+      : Boolean(window.matchMedia && window.matchMedia("(max-width: 960px)").matches);
+    if (isNarrow) return true;
+    const isRightDocked = Boolean(typeof document !== "undefined" && document.body && document.body.classList.contains("dock-side-right"));
+    if (isRightDocked && (vw > 0 ? vw < 1440 : Boolean(window.matchMedia && window.matchMedia("(max-width: 1439px)").matches))) {
+      return true;
+    }
+    return false;
+  }
+
+  function onDockDrawerOpenChanged(isOpen) {
+    if (inboxDrawerDockMutation) return;
+    dockCollapsedByInboxDrawer = false;
+    if (isOpen && inboxDrawerOpen && isInboxDrawerMutuallyExclusiveWithDock()) {
+      closeInboxDrawer({skipDockRestore: true});
+    }
+  }
+
+  if (rx && contextSubject && typeof rx.distinctUntilChanged === "function") {
+    contextSubject
+      .pipe(
+        rx.map(c => `${c.zone}|${c.workspace}`),
+        rx.distinctUntilChanged()
+      )
+      .subscribe(() => {
+        if (!inboxDrawerOpen) return;
+        if (zone !== "secure") closeInboxDrawer();
+        else refreshInboxDrawer();
+      });
+  }
 
   function syncInboxDrawerToggle(pendingCount, allowed) {
     const btn = $("inbox-drawer-toggle");
@@ -2352,10 +2570,12 @@
     const toggleBtn = $("inbox-drawer-toggle");
     const closeBtn = $("inbox-drawer-close");
     const openFullBtn = $("inbox-drawer-open-full");
+    const scrim = $("inbox-drawer-scrim");
     if (!toggleBtn) return;
     inboxDrawerBound = true;
     toggleBtn.addEventListener("click", () => toggleInboxDrawer());
     if (closeBtn) closeBtn.addEventListener("click", () => closeInboxDrawer());
+    if (scrim) scrim.addEventListener("click", () => closeInboxDrawer());
     if (openFullBtn) {
       openFullBtn.addEventListener("click", () => {
         closeInboxDrawer();
@@ -2381,21 +2601,50 @@
     const toggleBtn = $("inbox-drawer-toggle");
     if (!drawer) return;
     inboxDrawerOpen = true;
+    if (typeof document !== "undefined" && document.body) {
+      document.body.classList.toggle("inbox-drawer-open", true);
+    }
+    if (isInboxDrawerMutuallyExclusiveWithDock() && typeof dockOpen !== "undefined" && dockOpen && typeof setDockDrawerOpen === "function") {
+      dockCollapsedByInboxDrawer = true;
+      inboxDrawerDockMutation = true;
+      try {
+        setDockDrawerOpen(false);
+      } finally {
+        inboxDrawerDockMutation = false;
+      }
+    }
     drawer.hidden = false;
     drawer.classList.add("is-open");
+    const scrim = $("inbox-drawer-scrim");
+    if (scrim) scrim.hidden = false;
     if (toggleBtn) toggleBtn.setAttribute("aria-expanded", "true");
     refreshInboxDrawer();
   }
 
-  function closeInboxDrawer() {
+  function closeInboxDrawer(opts = {}) {
     const drawer = $("inbox-drawer");
     const toggleBtn = $("inbox-drawer-toggle");
+    const scrim = $("inbox-drawer-scrim");
     inboxDrawerOpen = false;
+    if (typeof document !== "undefined" && document.body) {
+      document.body.classList.toggle("inbox-drawer-open", false);
+    }
     if (drawer) {
       drawer.classList.remove("is-open");
       drawer.hidden = true;
     }
+    if (scrim) scrim.hidden = true;
     if (toggleBtn) toggleBtn.setAttribute("aria-expanded", "false");
+    const shouldRestoreDock = dockCollapsedByInboxDrawer && !opts.skipDockRestore;
+    dockCollapsedByInboxDrawer = false;
+    if (shouldRestoreDock && typeof dockOpen !== "undefined" && !dockOpen && typeof setDockDrawerOpen === "function") {
+      inboxDrawerDockMutation = true;
+      try {
+        setDockDrawerOpen(true);
+      } finally {
+        inboxDrawerDockMutation = false;
+      }
+    }
   }
 
   function toggleInboxDrawer() {
@@ -2403,17 +2652,56 @@
     else openInboxDrawer();
   }
 
+  function countInboxPendingItems(data) {
+    const items = Array.isArray(data?.items) ? data.items.filter(it => it && !it.resolved).length : 0;
+    const handoffs = Array.isArray(data?.remote_requests) ? data.remote_requests.filter(Boolean).length : 0;
+    const orgProposals = Array.isArray(data?.org_proposals) ? data.org_proposals.filter(Boolean).length : 0;
+    const orgProvisions = Array.isArray(data?.org_provisions)
+      ? data.org_provisions.filter(p => p && p.state !== "completed").length
+      : 0;
+    return items + handoffs + orgProposals + orgProvisions;
+  }
+
+  function mountInboxDrawerSurface(data) {
+    const drawerRenderer = modules.get("inbox_drawer");
+    if (typeof drawerRenderer !== "function") return false;
+    drawerRenderer(JSON.stringify(data || {}), "inbox-drawer-body");
+    return true;
+  }
+
   async function refreshInboxDrawer() {
     const body = $("inbox-drawer-body");
     const countEl = $("inbox-drawer-count");
+    const badgeEl = $("inbox-drawer-badge");
+    const toggleBtn = $("inbox-drawer-toggle");
     if (!body || !inboxDrawerOpen) return;
     try {
-      const data = await request("/api/inbox?zone=" + encodeURIComponent(zone || "secure"));
+      const needModule = !modules.has("inbox_drawer") && typeof screen === "function";
+      if (needModule && !body.children.length) {
+        const loadingEl = document.createElement("p");
+        loadingEl.className = "inbox-drawer-empty inbox-drawer-loading";
+        loadingEl.textContent = t("shell.inboxDrawer.loading", "결재 화면을 불러오는 중입니다…");
+        body.replaceChildren(loadingEl);
+      }
+      const [data] = await Promise.all([
+        request("/api/inbox?zone=" + encodeURIComponent(zone || "secure")),
+        needModule ? screen("inbox").catch(() => null) : Promise.resolve(null)
+      ]);
       if (!inboxDrawerOpen) return;
+      const totalPending = countInboxPendingItems(data);
+      const cap = totalPending > 99 ? "99+" : String(totalPending);
+      if (countEl) countEl.textContent = cap;
+      if (badgeEl) {
+        badgeEl.textContent = cap;
+        badgeEl.classList.toggle("has-pending", totalPending > 0);
+      }
+      if (toggleBtn) toggleBtn.classList.toggle("has-pending", totalPending > 0);
+      if (mountInboxDrawerSurface(data)) {
+        return;
+      }
       const items = Array.isArray(data?.items) ? data.items.filter(it => it && !it.resolved) : [];
       const snapshot = String(data?.snapshot_token || "");
       const goals = data?.case_goals || {};
-      if (countEl) countEl.textContent = String(items.length);
       body.replaceChildren();
       if (!items.length) {
         const emptyEl = document.createElement("p");
@@ -2497,6 +2785,308 @@
       body.append(errEl);
     }
   }
+  const BG_OP_DONE_TTL_MS = 60 * 1000;
+  const backgroundOpsMap = new Map();
+  const backgroundOps$ = rx ? new rx.BehaviorSubject([]) : null;
+  let bgOpsPopoverOpen = false;
+  let bgOpsBound = false;
+
+  function resolveBgOpRoute(kind, targetId) {
+    const id = String(targetId || "").trim();
+    if (kind === "merge_release_prs" || kind === "deploy" || kind === "rollback" || kind === "retry_release_tests") {
+      return id ? ("/releases/" + encodeURIComponent(id)) : "/releases";
+    }
+    if (kind === "archive_releases_batch") return "/releases";
+    if (kind === "delete_seat" || kind === "restart_seat" || kind === "prune") {
+      return id ? ("/companions/" + encodeURIComponent(id)) : "/companions";
+    }
+    if (kind === "decision") return "/inbox";
+    if (kind === "delete_peer") return "/settings";
+    if (kind === "delete_workspace_project" || kind === "delete_project") return "/projects";
+    return "";
+  }
+
+  function bgOpKeyForAction(action) {
+    const kind = String(action?.kind || "op").trim();
+    const targetId = String(action?.releaseId || action?.seatId || action?.projectId || action?.peerId || action?.body?.decision_id || action?.caseId || action?.id || "global").trim();
+    return `${kind}:${targetId}`;
+  }
+
+  function bgOpLabelForAction(action) {
+    const kind = String(action?.kind || "").trim();
+    const targetId = String(action?.releaseId || action?.seatId || action?.projectId || action?.peerId || action?.body?.decision_id || "").trim();
+    const base = kind === "merge_release_prs" ? t("shell.bgOps.kind.merge", "PR 자동 Merge")
+      : kind === "deploy" ? t("shell.bgOps.kind.deploy", "릴리즈 배포")
+      : kind === "rollback" ? t("shell.bgOps.kind.rollback", "릴리즈 Rollback")
+      : kind === "archive_releases_batch" ? t("shell.bgOps.kind.archiveBatch", "릴리즈 일괄 아카이브")
+      : kind === "retry_release_tests" ? t("shell.bgOps.kind.retryTests", "릴리즈 테스트 재실행")
+      : kind === "restart_seat" ? t("shell.bgOps.kind.restartSeat", "컴패니언 재부팅")
+      : kind === "decision" ? t("shell.bgOps.kind.decision", "결정 처리")
+      : t("shell.bgOps.kind.generic", "백그라운드 작업");
+    return targetId ? `${base} (${targetId})` : base;
+  }
+
+  function clearBgOpPruneTimer(entry) {
+    if (!entry) return;
+    if (entry.pruneSub && typeof entry.pruneSub.unsubscribe === "function") {
+      entry.pruneSub.unsubscribe();
+      entry.pruneSub = null;
+    }
+    if (entry.pruneTimer) {
+      clearTimeout(entry.pruneTimer);
+      entry.pruneTimer = null;
+    }
+  }
+
+  function emitBackgroundOps() {
+    if (backgroundOps$) backgroundOps$.next(Array.from(backgroundOpsMap.values()));
+    renderBgOpsPopover();
+  }
+
+  function bindBgOpsControls() {
+    if (bgOpsBound) return;
+    const toggleBtn = $("bg-ops-toggle");
+    const clearBtn = $("bg-ops-clear-done");
+    if (!toggleBtn) return;
+    bgOpsBound = true;
+    toggleBtn.addEventListener("click", evt => {
+      evt.stopPropagation();
+      toggleBgOpsPopover();
+    });
+    if (clearBtn) {
+      clearBtn.addEventListener("click", () => clearCompletedBackgroundOps());
+    }
+    document.addEventListener("click", evt => {
+      if (!bgOpsPopoverOpen) return;
+      const anchor = toggleBtn.closest ? toggleBtn.closest(".bg-ops-anchor") : null;
+      if (anchor && anchor.contains(evt.target)) return;
+      closeBgOpsPopover();
+    });
+    document.addEventListener("keydown", evt => {
+      if (evt.key === "Escape" && bgOpsPopoverOpen) closeBgOpsPopover();
+    });
+  }
+
+  function openBgOpsPopover() {
+    const pop = $("bg-ops-popover");
+    const toggleBtn = $("bg-ops-toggle");
+    if (!pop) return;
+    bgOpsPopoverOpen = true;
+    pop.hidden = false;
+    if (toggleBtn) toggleBtn.setAttribute("aria-expanded", "true");
+    renderBgOpsPopover();
+  }
+
+  function closeBgOpsPopover() {
+    const pop = $("bg-ops-popover");
+    const toggleBtn = $("bg-ops-toggle");
+    bgOpsPopoverOpen = false;
+    if (pop) pop.hidden = true;
+    if (toggleBtn) toggleBtn.setAttribute("aria-expanded", "false");
+  }
+
+  function toggleBgOpsPopover() {
+    if (bgOpsPopoverOpen) closeBgOpsPopover();
+    else openBgOpsPopover();
+  }
+
+  function startBackgroundOp(opKey, meta = {}) {
+    const key = String(opKey || "").trim();
+    if (!key) return null;
+    bindBgOpsControls();
+    const prev = backgroundOpsMap.get(key);
+    if (prev) clearBgOpPruneTimer(prev);
+    const kind = String(meta.kind || "").trim();
+    const targetId = String(meta.targetId || "").trim();
+    const entry = {
+      opKey: key,
+      kind,
+      targetId,
+      label: String(meta.label || key),
+      route: meta.route !== undefined ? String(meta.route || "") : resolveBgOpRoute(kind, targetId),
+      status: "running",
+      message: String(meta.message || ""),
+      determinate: false,
+      current: 0,
+      total: 0,
+      startedAt: Date.now(),
+      finishedAt: 0,
+      pruneTimer: null,
+      pruneSub: null
+    };
+    backgroundOpsMap.set(key, entry);
+    emitBackgroundOps();
+    return entry;
+  }
+
+  function updateBackgroundOp(opKey, patch = {}) {
+    const entry = backgroundOpsMap.get(String(opKey || "").trim());
+    if (!entry || entry.status !== "running") return;
+    if (typeof patch.total === "number" && patch.total > 0) {
+      entry.determinate = true;
+      entry.total = patch.total;
+      entry.current = Math.max(0, Math.min(patch.total, Number(patch.current) || 0));
+    }
+    if (patch.message !== undefined) entry.message = String(patch.message || "");
+    if (patch.label !== undefined && patch.label) entry.label = String(patch.label);
+    emitBackgroundOps();
+  }
+
+  function finishBackgroundOp(opKey, result = {}) {
+    const key = String(opKey || "").trim();
+    const entry = backgroundOpsMap.get(key);
+    if (!entry) return;
+    clearBgOpPruneTimer(entry);
+    const nextStatus = result && result.status === "error" ? "error" : "done";
+    entry.status = nextStatus;
+    entry.message = String(result?.message || entry.message || "");
+    entry.finishedAt = Date.now();
+    if (nextStatus === "done") {
+      const ttl = Number(result?.ttlMs) > 0 ? Number(result.ttlMs) : BG_OP_DONE_TTL_MS;
+      const prune = () => {
+        const cur = backgroundOpsMap.get(key);
+        if (cur === entry && cur.status === "done") {
+          backgroundOpsMap.delete(key);
+          emitBackgroundOps();
+        }
+      };
+      if (rx && typeof rx.timer === "function") {
+        entry.pruneSub = rx.timer(ttl).subscribe(prune);
+      } else {
+        entry.pruneTimer = setTimeout(prune, ttl);
+      }
+    }
+    emitBackgroundOps();
+  }
+
+  function dismissBackgroundOp(opKey) {
+    const key = String(opKey || "").trim();
+    const entry = backgroundOpsMap.get(key);
+    if (!entry) return;
+    clearBgOpPruneTimer(entry);
+    backgroundOpsMap.delete(key);
+    if (backgroundOpsMap.size === 0) closeBgOpsPopover();
+    emitBackgroundOps();
+  }
+
+  function clearCompletedBackgroundOps() {
+    let removed = false;
+    for (const [key, entry] of Array.from(backgroundOpsMap.entries())) {
+      if (entry.status !== "running") {
+        clearBgOpPruneTimer(entry);
+        backgroundOpsMap.delete(key);
+        removed = true;
+      }
+    }
+    if (backgroundOpsMap.size === 0) closeBgOpsPopover();
+    if (removed) emitBackgroundOps();
+  }
+
+  function renderBgOpsPopover() {
+    const toggleBtn = $("bg-ops-toggle");
+    const badgeEl = $("bg-ops-badge");
+    const clearBtn = $("bg-ops-clear-done");
+    const listEl = $("bg-ops-list");
+    const entries = Array.from(backgroundOpsMap.values());
+    const runningCount = entries.filter(e => e.status === "running").length;
+    const errorCount = entries.filter(e => e.status === "error").length;
+    const completedCount = entries.filter(e => e.status !== "running").length;
+
+    if (toggleBtn) {
+      toggleBtn.hidden = entries.length === 0;
+      toggleBtn.classList.toggle("is-running", runningCount > 0);
+      toggleBtn.classList.toggle("has-error", errorCount > 0);
+      if (badgeEl) {
+        badgeEl.textContent = errorCount > 0 ? `!${errorCount}` : String(runningCount > 0 ? runningCount : entries.length);
+        badgeEl.classList.toggle("is-error", errorCount > 0);
+      }
+    }
+    if (clearBtn) {
+      clearBtn.disabled = completedCount === 0;
+      clearBtn.hidden = completedCount === 0;
+    }
+    if (!listEl) return;
+    listEl.replaceChildren();
+    if (!entries.length) {
+      const emptyEl = document.createElement("p");
+      emptyEl.className = "bg-ops-empty";
+      emptyEl.textContent = t("shell.bgOps.empty", "진행 중이거나 최근 완료된 작업이 없습니다.");
+      listEl.append(emptyEl);
+      return;
+    }
+    const sorted = entries.slice().sort((a, b) => (b.finishedAt || b.startedAt) - (a.finishedAt || a.startedAt));
+    for (const op of sorted) {
+      const row = document.createElement("article");
+      row.className = `bg-op-item is-${op.status}`;
+      row.dataset.opKey = op.opKey;
+
+      const head = document.createElement("div");
+      head.className = "bg-op-head";
+      const pill = document.createElement("span");
+      pill.className = `badge ${op.status === "error" ? "warn" : (op.status === "done" ? "done" : "active")}`;
+      pill.textContent = op.status === "error"
+        ? t("shell.bgOps.status.error", "실패")
+        : (op.status === "done" ? t("shell.bgOps.status.done", "완료") : t("shell.bgOps.status.running", "진행 중"));
+      head.append(pill);
+
+      const title = document.createElement("span");
+      title.className = "bg-op-label";
+      title.textContent = op.label;
+      head.append(title);
+
+      if (op.status !== "running") {
+        const dismissBtn = document.createElement("button");
+        dismissBtn.type = "button";
+        dismissBtn.className = "bg-op-dismiss-btn";
+        dismissBtn.textContent = t("shell.bgOps.dismiss", "지우기");
+        dismissBtn.onclick = () => dismissBackgroundOp(op.opKey);
+        head.append(dismissBtn);
+      }
+      row.append(head);
+
+      if (op.status === "running") {
+        const prog = document.createElement("md-linear-progress");
+        if (op.determinate && op.total > 0) {
+          prog.value = op.current / op.total;
+        } else {
+          prog.setAttribute("indeterminate", "");
+        }
+        row.append(prog);
+      }
+      if (op.message) {
+        const msg = document.createElement("p");
+        msg.className = op.status === "error" ? "bg-op-error-msg" : "bg-op-msg";
+        msg.textContent = op.message;
+        row.append(msg);
+      }
+      if (op.route) {
+        const link = document.createElement("button");
+        link.type = "button";
+        link.className = "bg-op-link-btn";
+        link.textContent = t("shell.bgOps.openTarget", "대상 화면 이동 →");
+        link.onclick = () => {
+          closeBgOpsPopover();
+          go(op.route);
+        };
+        row.append(link);
+      }
+      listEl.append(row);
+    }
+  }
+
+  if (typeof window !== "undefined") {
+    window.__nervBgOps = {
+      ops$: backgroundOps$,
+      map: backgroundOpsMap,
+      start: startBackgroundOp,
+      update: updateBackgroundOp,
+      finish: finishBackgroundOp,
+      dismiss: dismissBackgroundOp,
+      clearCompleted: clearCompletedBackgroundOps,
+      toggle: toggleBgOpsPopover
+    };
+  }
+
   let confirmProgressSub = null;
   let activeConfirmProgress = null;
   function renderConfirmProgressLabel() {
@@ -2540,7 +3130,21 @@
     renderConfirmProgressLabel();
   }
   function receiveOperationProgress(msg) {
-    if (!activeConfirmProgress || !msg) return;
+    if (!msg) return;
+    if (msg.kind) {
+      const targetId = String(msg.target_id || "").trim();
+      for (const [k, op] of backgroundOpsMap.entries()) {
+        if (op.status !== "running") continue;
+        if (op.kind && op.kind !== msg.kind) continue;
+        if (targetId && op.targetId && op.targetId !== targetId) continue;
+        updateBackgroundOp(k, {
+          current: msg.current,
+          total: msg.total,
+          message: msg.label || op.message
+        });
+      }
+    }
+    if (!activeConfirmProgress) return;
     if (msg.kind && activeConfirmProgress.kind && msg.kind !== activeConfirmProgress.kind) return;
     if (msg.target_id && activeConfirmProgress.targetId && msg.target_id !== activeConfirmProgress.targetId) return;
     if (typeof msg.total === "number" && msg.total > 0) {
@@ -2676,6 +3280,7 @@
   }
   function endSession(message = "", opts = {}) {
     epoch++;
+    sessionEnd$?.next("endSession");
     managerActionQueue.length = 0;
     managerActionNeedsRefresh = false;
     activeManagerActionKey = "";
@@ -2683,6 +3288,7 @@
     externalLogin = false; canOperate = false; canSwitchZone = false;
     token = ""; zone = ""; menus = []; manager = false;
     lastMenuId = ""; lastMenuIdx = -1; lastDetail = ""; navInFlight = false;
+    emitContextState({workspace: "", zone: "", route: appPath(), role: "", dirty: false});
     evidenceInvalidated?.("*");
     emitEvidenceInvalidated("*");
     resetAgentDock();
@@ -2741,6 +3347,65 @@
   }
   async function resolveQuick(caseId,decisionId,option,snapshot,answer) {
     return resolveDirective(caseId,decisionId,option,snapshot,answer,"","","");
+  }
+  const BATCH_APPROVE_BLOCKED_KINDS = new Set([
+    "declassify", "deploy_approve", "protected_paths",
+    "tainted_merge_approve", "pact_ratify", "contract_retire", "untaint_approve"
+  ]);
+  function isBatchApproveAllowedItem(item) {
+    if (!item || typeof item !== "object") return false;
+    if (String(item.risk_tier || "").trim() === "high") return false;
+    if (BATCH_APPROVE_BLOCKED_KINDS.has(String(item.kind || "").trim())) return false;
+    return true;
+  }
+  async function resolveBatch(itemsJson, mode = "approve") {
+    if (submitting || pending || (!manager && workspaceRole !== "admin") || zone !== "secure") return;
+    let items = [];
+    try {
+      const parsed = typeof itemsJson === "string" ? JSON.parse(itemsJson) : itemsJson;
+      if (Array.isArray(parsed)) items = parsed;
+    } catch { return; }
+    const isDefer = mode === "defer";
+    const eligible = items.filter(it => it && it.decision_id && (isDefer || isBatchApproveAllowedItem(it)));
+    if (!eligible.length) return;
+    const current = epoch;
+    submitting = true;
+    let okCount = 0;
+    let failCount = 0;
+    try {
+      for (const it of eligible) {
+        if (current !== epoch) break;
+        const opt = isDefer ? "defer" : String(it.option || "").trim();
+        if (!opt) continue;
+        try {
+          await request("/api/decisions/resolve", {
+            method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({
+              case_id: String(it.case_id || ""),
+              decision_id: String(it.decision_id || ""),
+              option: opt,
+              snapshot_token: String(it.snapshot_token || "")
+            })
+          });
+          okCount++;
+        } catch {
+          failCount++;
+        }
+      }
+      if (current === epoch) {
+        await refresh();
+        if (okCount > 0 && failCount === 0) {
+          showToast(isDefer
+            ? t("shell.done.batch_defer", "선택한 결재 {count}건을 일괄 보류했습니다.", {count: okCount})
+            : t("shell.done.batch_approve", "선택한 저위험 결재 {count}건을 일괄 승인했습니다.", {count: okCount}), {level: "success"});
+        } else if (okCount > 0 || failCount > 0) {
+          showToast(t("shell.done.batch_partial", "일괄 결재 완료: 성공 {ok}건, 실패 {fail}건", {ok: okCount, fail: failCount}), {level: "warning"});
+        }
+      }
+    } finally {
+      if (current === epoch) submitting = false;
+    }
   }
   async function resolveCaseProposal(caseId,decisionId,option,snapshot,overrideJson) {
     let parsedOverride;
@@ -3385,9 +4050,16 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const autoMergeEnabled = parsed?.auto_merge_prs !== false;
     const showMergeProgress = Boolean(hasIncludedCases && autoMergeEnabled && !pending && !submitting);
     let openedDialog = false;
+    const relId = String(parsed?.release_id || "").trim();
+    const bgOpKey = showMergeProgress ? `merge_release_prs:${relId || "new"}` : "";
     if (showMergeProgress) {
-      const relId = String(parsed?.release_id || "").trim();
       const label = formatNamedId(parsed?.title || parsed?.version, relId);
+      startBackgroundOp(bgOpKey, {
+        kind: "merge_release_prs",
+        targetId: relId,
+        label: `${t("shell.progress.plan_merge_title", "릴리즈 저장 및 PR 자동 Merge")}${label ? " · " + label : ""}`,
+        route: relId ? ("/releases/" + encodeURIComponent(relId)) : "/releases"
+      });
       openedDialog = openProgressOnlyConfirm(
         t("shell.progress.plan_merge_title", "릴리즈 저장 및 PR 자동 Merge"),
         label,
@@ -3397,6 +4069,12 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const reqPromise = postManagerAction("/api/releases", raw, {
       workspaceCreate:Boolean(workspaceID),
       doneNotice: res => {
+        if (bgOpKey) {
+          finishBackgroundOp(bgOpKey, {
+            status: res?.test_dispatch_error ? "error" : "done",
+            message: res?.test_dispatch_error || res?.auto_merge_result?.summary || t("shell.done.release_planned", "새 릴리즈 계획을 등록했습니다 ({id}).", {id: res?.release?.release_id || ""})
+          });
+        }
         if (res?.test_dispatch_error) return res.test_dispatch_error;
         const base = t("shell.done.release_planned", "새 릴리즈 계획을 등록했습니다 ({id}).", {id: res?.release?.release_id || ""});
         const am = res?.auto_merge_result;
@@ -3404,6 +4082,14 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           return base + " " + am.summary;
         }
         return base;
+      },
+      onError: err => {
+        if (bgOpKey) {
+          finishBackgroundOp(bgOpKey, {
+            status: "error",
+            message: String(err?.message || err || "Failed")
+          });
+        }
       }
     });
     if (!openedDialog) return reqPromise;
@@ -3512,10 +4198,20 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       sIcon.setAttribute("slot", "leading-icon");
       searchInput.append(sIcon);
       searchInput.value = wpUiState.search;
-      searchInput.addEventListener("input", () => {
-        wpUiState.search = searchInput.value;
-        renderCards();
-      });
+      if (rx && typeof rx.fromEvent === "function") {
+        const sub = rx.fromEvent(searchInput, "input")
+          .pipe(rx.map(() => searchInput.value), rx.debounceTime(140), rx.distinctUntilChanged())
+          .subscribe(val => {
+            wpUiState.search = val;
+            renderCards();
+          });
+        onPageCleanup(() => sub.unsubscribe());
+      } else {
+        searchInput.addEventListener("input", () => {
+          wpUiState.search = searchInput.value;
+          renderCards();
+        });
+      }
     }
 
     const newBtnSlot = add(headActions, "div", "", "wp-new-btn-slot");
@@ -4166,7 +4862,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         }
         toast(t("shell.upload.done", "파일을 첨부했습니다."));
         if (typeof onDone === "function") onDone(JSON.stringify(data));
-        refreshCurrentView();
+        refresh();
       })
       .catch(err => {
         toast(t("shell.upload.error", "파일 업로드 오류: {err}", {err: (err && err.message) || err}), true);
@@ -4961,6 +5657,18 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const action=pending, current=epoch;
     submitting=true; $("apply").disabled=true;
     startConfirmProgress(action);
+    const trackBgOp = action.kind !== "unlock_shared_workspace_edit" && action.kind !== "leave_dirty";
+    const bgOpKey = trackBgOp ? bgOpKeyForAction(action) : "";
+    if (trackBgOp) {
+      const targetId = String(action.releaseId || action.seatId || action.projectId || action.peerId || action.body?.decision_id || "");
+      startBackgroundOp(bgOpKey, {
+        kind: action.kind,
+        targetId,
+        label: bgOpLabelForAction(action)
+      });
+    }
+    let bgOpFailed = false;
+    let bgOpErrMsg = "";
     try {
       if (action.kind==="unlock_shared_workspace_edit") {
         const cb = action.onConfirm;
@@ -5113,6 +5821,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         }
       }
     } catch(err) {
+      bgOpFailed = true;
+      bgOpErrMsg = String(err?.message || err || "");
       if (current===epoch && err.status===409 && action.kind==="decision") {await refresh(); if(current===epoch) showNotice(t("shell.conflict.inbox","수신함이 변경됐습니다. 최신 근거를 확인하고 다시 선택하세요."), true, true);}
       else if (current===epoch && err.status===400 && action.kind==="decision") {
         const key = action.body.case_id+"/"+action.body.decision_id;
@@ -5125,6 +5835,12 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       }
       else if(current===epoch) fail(err);
     } finally {
+      if (trackBgOp && bgOpKey) {
+        finishBackgroundOp(bgOpKey, {
+          status: bgOpFailed ? "error" : "done",
+          message: bgOpFailed ? bgOpErrMsg : ""
+        });
+      }
       submitting=false; $("apply").disabled=false; pending=null;
       closeConfirm();
     }
@@ -6435,6 +7151,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       closeBtn.textContent = t("shell.close", "닫기");
       closeBtn.onclick = () => {
         if (typeof hideGuideOverlay === "function") hideGuideOverlay();
+        if (typeof overlay._nervCleanupWizard === "function") overlay._nervCleanupWizard();
         deactivateSetupDockBridge();
         if (window.__nervProvisionBridge) window.__nervProvisionBridge = null;
         overlay.remove();
@@ -7921,6 +8638,16 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     let reviewVerifyState = "pending"; // pending | running | ok | fail | missing
     let lastReviewCheckMap = Object.create(null);
     let reviewDryRunSeq = 0;
+    const dryRunTrigger$ = rx ? new rx.Subject() : null;
+    const dryRunImmediate$ = rx ? new rx.Subject() : null;
+    const wizardDestroy$ = rx ? new rx.Subject() : null;
+    const cleanupWizardRx = () => {
+      if (wizardDestroy$ && !wizardDestroy$.closed) {
+        wizardDestroy$.next();
+        wizardDestroy$.complete();
+      }
+    };
+    overlay._nervCleanupWizard = cleanupWizardRx;
 
     // --- Existing #agent-dock Bridge for Initial /setup and /workspaces/new Reuse ---
     const activateSetupDockBridge = (bridgeMode = isInitial ? "initial" : "workspace") => {
@@ -8378,8 +9105,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       }
     };
 
-    const runAutoReviewDryRun = async () => {
-      const seq = ++reviewDryRunSeq;
+    const executeReviewDryRun = async (seq, abortCtrl = null) => {
       lastReviewCheckMap = Object.create(null);
       checksBox.replaceChildren();
       statusMsg.textContent = "";
@@ -8391,7 +9117,56 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       }
       setVerifyBannerState("running");
       renderReviewSummary();
-      await submitPlan(true, seq);
+      await submitPlan(true, seq, abortCtrl);
+    };
+
+    const runDryRun$ = () => new rx.Observable(observer => {
+      const seq = ++reviewDryRunSeq;
+      const abortCtrl = typeof AbortController === "function" ? new AbortController() : null;
+      Promise.resolve(executeReviewDryRun(seq, abortCtrl)).then(
+        () => { observer.next(true); observer.complete(); },
+        err => {
+          if (err && err.name === "AbortError") observer.complete();
+          else observer.error(err);
+        }
+      );
+      return () => {
+        if (abortCtrl && !abortCtrl.signal.aborted) {
+          try { abortCtrl.abort(); } catch { /* ignore */ }
+        }
+      };
+    });
+
+    if (rx && dryRunTrigger$ && dryRunImmediate$ && wizardDestroy$ && typeof rx.switchMap === "function") {
+      rx.merge(
+        dryRunTrigger$.pipe(rx.debounceTime(300)),
+        dryRunImmediate$
+      )
+        .pipe(
+          rx.switchMap(() => rx.defer(() => runDryRun$()).pipe(rx.catchError(() => rx.EMPTY))),
+          rx.takeUntil(wizardDestroy$)
+        )
+        .subscribe();
+
+      if (body && typeof rx.fromEvent === "function") {
+        rx.merge(rx.fromEvent(body, "input"), rx.fromEvent(body, "change"))
+          .pipe(rx.takeUntil(wizardDestroy$))
+          .subscribe(() => {
+            const cur = wizard.steps[wizard.index];
+            if (cur && cur.id === "review") {
+              dryRunTrigger$.next();
+            }
+          });
+      }
+    }
+
+    const runAutoReviewDryRun = async () => {
+      if (rx && dryRunImmediate$ && wizardDestroy$ && !wizardDestroy$.closed) {
+        dryRunImmediate$.next();
+        return;
+      }
+      const seq = ++reviewDryRunSeq;
+      await executeReviewDryRun(seq, null);
     };
 
     const syncWizardView = (direction = "none") => {
@@ -8654,16 +9429,18 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       }
     };
 
-    const submitPlan = async (dryRun, seq = reviewDryRunSeq) => {
+    const submitPlan = async (dryRun, seq = reviewDryRunSeq, abortCtrl = null) => {
       statusMsg.textContent = "";
       try {
         const endpoint = isInitial ? "/api/setup/apply" : "/api/workspaces/provision";
-        const res = await setupFetch(endpoint, {
+        const fetchOpts = {
           method: "POST",
           headers: {"Content-Type": "application/json"},
           body: JSON.stringify(collectPlan(dryRun)),
-        });
-        if (dryRun && seq !== reviewDryRunSeq) return;
+        };
+        if (abortCtrl) fetchOpts.signal = abortCtrl.signal;
+        const res = await setupFetch(endpoint, fetchOpts);
+        if (dryRun && (seq !== reviewDryRunSeq || (abortCtrl && abortCtrl.signal.aborted))) return;
         renderChecks(res.checks || [], res.workspace_meta || null);
         if (dryRun) {
           lastReviewCheckMap = mapChecksToSteps(res.checks || []);
@@ -8680,6 +9457,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           saveWorkspaceID(workspaceID);
         }
         if (typeof hideGuideOverlay === "function") hideGuideOverlay();
+        cleanupWizardRx();
         deactivateSetupDockBridge();
         if (window.__nervProvisionBridge) window.__nervProvisionBridge = null;
         showToast(t("setup.appliedToast", "워크스페이스 프로비저닝을 완료했습니다 ({id}).", {id: res.workspace_id || ""}));
@@ -8697,8 +9475,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           go("/cases");
         }
       } catch (err) {
+        if (err && err.name === "AbortError") return;
         if (dryRun) {
-          if (seq !== reviewDryRunSeq) return;
+          if (seq !== reviewDryRunSeq || (abortCtrl && abortCtrl.signal.aborted)) return;
           setVerifyBannerState("fail", err?.message || String(err));
           renderReviewSummary();
         } else {
@@ -9717,6 +10496,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
 
     dockOpen = nextOpen;
     if (dockOpen$ && dockOpen$.getValue() !== nextOpen) dockOpen$.next(nextOpen);
+    if (typeof onDockDrawerOpenChanged === "function") onDockDrawerOpenChanged(nextOpen);
     clearDockAnimState(dock, drawer);
 
     if (dockOpen) {
@@ -9779,9 +10559,16 @@ Return JSON with title and milestones, a nonempty array of objects with descript
 
   async function collapseOverlayDockForGuide() {
     if (!isDockOverlayCoveringViewport()) return false;
+    const drawer = $("dock-drawer");
     setDockDrawerOpen(false);
     if (!dockPrefersReducedMotion()) {
-      await new Promise(r => setTimeout(r, DOCK_CLOSE_ANIM_MS + 20));
+      const waitMs = DOCK_CLOSE_ANIM_MS + 20;
+      const abort$ = (typeof activeGuideRun !== "undefined" && activeGuideRun) ? activeGuideRun.abort$ : null;
+      if (typeof guideWaitDockClose === "function") {
+        await guideWaitDockClose(drawer, waitMs, abort$);
+      } else {
+        await new Promise(r => setTimeout(r, waitMs));
+      }
     }
     return true;
   }
@@ -10085,7 +10872,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       emitDockTarget();
       emitDockBusy();
       if (seatsChanged) renderDockMessages();
-      if (autoOpenDock) setDockOpen(true);
+      if (autoOpenDock) setDockDrawerOpen(true);
     } finally {
       if (current === epoch) dockSnapshotTails = null;
     }
@@ -10190,11 +10977,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         emitDockBusy();
         renderDockMessages();
       }
-      setDockOpen(true);
+      setDockDrawerOpen(true);
       return;
     }
-    setDockOpen(true);
-    loadDockSeats(zone, { incremental: true });
+    setDockDrawerOpen(true);
+    refreshDockSeats({ incremental: true });
   }
 
   function consumePreferredCaseTab(caseId) {
@@ -11391,6 +12178,237 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     };
   }
 
+  // --- RxJS Guide Command & Cancellation Pipeline (CASE-NERV-704) ---
+  const guideHasRx = typeof rx !== "undefined" && rx && typeof rx.Subject === "function";
+  const guideCommand$ = guideHasRx ? new rx.Subject() : null;
+  const cancelGuide$ = guideHasRx ? new rx.Subject() : null;
+  let activeGuideRun = null;
+
+  function buildGuideCancel$(abort$) {
+    if (!guideHasRx) return null;
+    if (cancelGuide$ && abort$ && typeof rx.merge === "function") {
+      return rx.merge(cancelGuide$, abort$);
+    }
+    return abort$ || cancelGuide$ || null;
+  }
+
+  function cancelActiveGuide(reason = "cancel") {
+    if (typeof dockGuideSeq !== "undefined") dockGuideSeq++;
+    activeGuideRun = null;
+    if (typeof hideGuideOverlay === "function") hideGuideOverlay();
+    if (cancelGuide$) cancelGuide$.next(reason);
+  }
+
+  function guideDelay(ms, abort$ = null) {
+    const delayMs = Math.max(0, Number(ms) || 0);
+    if (guideHasRx && typeof rx.timer === "function") {
+      const cancelObs = buildGuideCancel$(abort$);
+      return new Promise(resolve => {
+        let completed = false;
+        const obs = cancelObs
+          ? rx.timer(delayMs).pipe(rx.takeUntil(cancelObs))
+          : rx.timer(delayMs);
+        obs.subscribe({
+          next: () => { completed = true; },
+          complete: () => resolve(completed),
+          error: () => resolve(false)
+        });
+      });
+    }
+    return new Promise(resolve => setTimeout(() => resolve(true), delayMs));
+  }
+
+  function guideAfterFrame(ms, abort$ = null) {
+    if (typeof requestAnimationFrame === "function") {
+      return new Promise(resolve => {
+        requestAnimationFrame(() => {
+          guideDelay(ms, abort$).then(resolve);
+        });
+      });
+    }
+    return guideDelay(ms, abort$);
+  }
+
+  function guideRacePromise(promise, timeoutMs, abort$ = null) {
+    const wrapped = Promise.resolve(promise).catch(() => {});
+    if (guideHasRx && typeof rx.race === "function" && typeof rx.from === "function" && typeof rx.timer === "function") {
+      const cancelObs = buildGuideCancel$(abort$);
+      const raced = rx.race(rx.from(wrapped), rx.timer(timeoutMs)).pipe(rx.take(1));
+      const obs = cancelObs ? raced.pipe(rx.takeUntil(cancelObs)) : raced;
+      return new Promise(resolve => {
+        let settled = false;
+        obs.subscribe({
+          next: () => { settled = true; },
+          complete: () => resolve(settled),
+          error: () => resolve(false)
+        });
+      });
+    }
+    return Promise.race([wrapped, guideDelay(timeoutMs, abort$)]).then(() => true, () => false);
+  }
+
+  function guideWaitDockClose(drawer, timeoutMs, abort$ = null) {
+    const waitMs = Math.max(0, Number(timeoutMs) || 0);
+    if (guideHasRx && drawer && typeof rx.race === "function" && typeof rx.fromEvent === "function" && typeof rx.timer === "function") {
+      const cancelObs = buildGuideCancel$(abort$);
+      const raced = rx.race(rx.fromEvent(drawer, "transitionend"), rx.timer(waitMs)).pipe(rx.take(1));
+      const obs = cancelObs ? raced.pipe(rx.takeUntil(cancelObs)) : raced;
+      return new Promise(resolve => {
+        let settled = false;
+        obs.subscribe({
+          next: () => { settled = true; },
+          complete: () => resolve(settled),
+          error: () => resolve(false)
+        });
+      });
+    }
+    return guideDelay(waitMs, abort$);
+  }
+
+  function guidePollUntil(checkFn, timeoutMs = 5000, intervalMs = 100, abort$ = null) {
+    if (guideHasRx && typeof rx.timer === "function") {
+      const cancelObs = buildGuideCancel$(abort$);
+      const timeoutObs = rx.timer(Math.max(0, Number(timeoutMs) || 0));
+      const stopObs = cancelObs && typeof rx.merge === "function"
+        ? rx.merge(timeoutObs, cancelObs)
+        : timeoutObs;
+      return new Promise(resolve => {
+        let found = null;
+        rx.timer(0, Math.max(10, Number(intervalMs) || 100))
+          .pipe(
+            rx.map(() => checkFn()),
+            rx.filter(Boolean),
+            rx.take(1),
+            rx.takeUntil(stopObs)
+          )
+          .subscribe({
+            next: val => { found = val; },
+            complete: () => resolve(found),
+            error: () => resolve(null)
+          });
+      });
+    }
+    return (async () => {
+      const start = Date.now();
+      while (Date.now() - start < timeoutMs) {
+        const res = checkFn();
+        if (res) return res;
+        await guideDelay(intervalMs, abort$);
+      }
+      return checkFn() || null;
+    })();
+  }
+
+  function guidePulseClass(el, className, durationMs) {
+    if (!el || !el.classList) return;
+    el.classList.remove(className);
+    void el.offsetWidth;
+    el.classList.add(className);
+    if (guideHasRx && typeof rx.timer === "function") {
+      const obs = cancelGuide$
+        ? rx.timer(durationMs).pipe(rx.takeUntil(cancelGuide$))
+        : rx.timer(durationMs);
+      obs.subscribe({
+        next: () => el.classList.remove(className),
+        complete: () => el.classList.remove(className)
+      });
+    } else {
+      setTimeout(() => el.classList.remove(className), durationMs);
+    }
+  }
+
+  function runGuidePayload$(payload) {
+    return new rx.Observable(observer => {
+      const runAbort$ = new rx.Subject();
+      let disposed = false;
+      const runState = {
+        anchor: String(payload.anchor || ""),
+        pendingBatches: [],
+        abort$: runAbort$
+      };
+      activeGuideRun = runState;
+
+      const task = payload.kind === "help-tour"
+        ? executeScreenHelpTour(payload.resolved || [], runAbort$)
+        : (async () => {
+            await executeDockUICommands(payload.commands || [], runAbort$, runState);
+            while (!disposed && runState.pendingBatches.length > 0) {
+              const nextBatch = runState.pendingBatches.shift();
+              if (Array.isArray(nextBatch) && nextBatch.length > 0) {
+                await executeDockUICommands(nextBatch, runAbort$, runState);
+              }
+            }
+          })();
+
+      Promise.resolve(task).then(
+        () => {
+          if (activeGuideRun === runState) activeGuideRun = null;
+          if (!disposed) {
+            observer.next(true);
+            observer.complete();
+          }
+        },
+        err => {
+          if (activeGuideRun === runState) activeGuideRun = null;
+          if (!disposed) observer.error(err);
+        }
+      );
+
+      return () => {
+        disposed = true;
+        if (activeGuideRun === runState) activeGuideRun = null;
+        runAbort$.next("teardown");
+        runAbort$.complete();
+        if (typeof hideGuideOverlay === "function") hideGuideOverlay();
+        if (typeof dockGuideExecuting !== "undefined") dockGuideExecuting = false;
+        screenHelpTourRunning = false;
+      };
+    });
+  }
+
+  if (guideCommand$ && cancelGuide$ && typeof rx.switchMap === "function") {
+    guideCommand$
+      .pipe(
+        rx.switchMap(payload =>
+          rx.defer(() => runGuidePayload$(payload)).pipe(
+            rx.takeUntil(cancelGuide$),
+            rx.catchError(() => rx.EMPTY)
+          )
+        )
+      )
+      .subscribe();
+  }
+
+  function dispatchGuideCommand(commands, opts = {}) {
+    if (!Array.isArray(commands) || commands.length === 0) return false;
+    const anchor = String(opts.anchor || "");
+    if (opts.sameTurnBatch && activeGuideRun && anchor && activeGuideRun.anchor === anchor) {
+      activeGuideRun.pendingBatches.push(commands);
+      return true;
+    }
+    if (guideCommand$) {
+      guideCommand$.next({ kind: "commands", commands, anchor });
+      return true;
+    }
+    executeDockUICommands(commands);
+    return true;
+  }
+
+  if (typeof window !== "undefined") {
+    window.__nervGuideRx = {
+      command$: guideCommand$,
+      cancel$: cancelGuide$,
+      cancel: cancelActiveGuide,
+      dispatch: dispatchGuideCommand,
+      waitForElement: waitForGuideTarget,
+      delay: guideDelay,
+      isRunning: () => Boolean(
+        (typeof dockGuideExecuting !== "undefined" && dockGuideExecuting) ||
+        screenHelpTourRunning
+      )
+    };
+  }
+
   function showGuideOverlay(el, opts = {}) {
     hideGuideOverlay();
     const target = revealAndCheckVisible(el);
@@ -11400,10 +12418,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const scrollBlock = initRect.height > window.innerHeight * 0.7 ? "start" : "center";
     target.scrollIntoView({behavior: "auto", block: scrollBlock, inline: "nearest"});
     if (style === "pulse") {
-      target.classList.remove("dock-highlight");
-      void target.offsetWidth;
-      target.classList.add("dock-highlight");
-      setTimeout(() => target.classList.remove("dock-highlight"), 2400);
+      guidePulseClass(target, "dock-highlight", 2400);
       return Promise.resolve("next");
     }
 
@@ -11563,35 +12578,51 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       const moRoot = $("nerv-view") || document.body;
       const mo = typeof MutationObserver !== "undefined" ? new MutationObserver(positionAll) : null;
       if (mo) mo.observe(moRoot, {childList: true, subtree: true, attributes: true, attributeFilter: ["hidden", "style", "class"]});
-      window.addEventListener("resize", positionAll);
+      const overlaySub = guideHasRx && typeof rx.Subscription === "function" ? new rx.Subscription() : null;
+      if (overlaySub && typeof rx.fromEvent === "function") {
+        overlaySub.add(rx.fromEvent(window, "resize").subscribe(positionAll));
+        overlaySub.add(rx.fromEvent(document, "keydown").subscribe(onKey));
+        overlaySub.add(rx.fromEvent(root, "click").subscribe(onOutside));
+        const cancelObs = buildGuideCancel$(opts.abort$);
+        if (cancelObs) {
+          overlaySub.add(cancelObs.subscribe(() => {
+            finish("cancel");
+            hideGuideOverlay();
+          }));
+        }
+      } else {
+        window.addEventListener("resize", positionAll);
+        document.addEventListener("keydown", onKey);
+        root.addEventListener("click", onOutside);
+      }
       window.addEventListener("scroll", positionAll, true);
-      document.addEventListener("keydown", onKey);
-      root.addEventListener("click", onOutside);
 
       activeGuideCleanup = () => {
         disposed = true;
         if (rafId) cancelAnimationFrame(rafId);
         if (ro) ro.disconnect();
         if (mo) mo.disconnect();
-        window.removeEventListener("resize", positionAll);
+        if (overlaySub) {
+          overlaySub.unsubscribe();
+        } else {
+          window.removeEventListener("resize", positionAll);
+          document.removeEventListener("keydown", onKey);
+          root.removeEventListener("click", onOutside);
+        }
         window.removeEventListener("scroll", positionAll, true);
-        document.removeEventListener("keydown", onKey);
         root.remove();
         finish("cancel");
       };
     });
   }
 
-  async function waitForGuideTarget(selector, targetId, timeoutMs = 5000) {
-    const start = Date.now();
-    while (Date.now() - start < timeoutMs) {
-      if (!navInFlight) {
-        const el = resolveGuideTarget(selector, targetId);
-        if (el) return el;
-      }
-      await new Promise(r => setTimeout(r, 100));
-    }
-    return resolveGuideTarget(selector, targetId);
+  async function waitForGuideTarget(selector, targetId, timeoutMs = 5000, abort$ = null) {
+    const found = await guidePollUntil(() => {
+      if (navInFlight) return null;
+      return resolveGuideTarget(selector, targetId);
+    }, timeoutMs, 100, abort$);
+    if (found) return found;
+    return navInFlight ? null : resolveGuideTarget(selector, targetId);
   }
 
   function isSensitiveFillTarget(el, selector = "") {
@@ -11604,60 +12635,58 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     return pattern.test(idName);
   }
 
-  async function prepareFillContext(selector) {
+  async function prepareFillContext(selector, abort$ = null) {
     if (!selector) return;
     // Automatically prepare provisioning wizard step & auto-select fork module when filling #prov-* fields
     if (/^#prov-/.test(selector)) {
       if (!$("nerv-provision-overlay") && (appPath() === "/workspaces/new" || appPath() === "/setup")) {
         if (typeof syncProvisionRoute === "function") syncProvisionRoute(appPath());
-        await new Promise(r => setTimeout(r, 80));
+        if (!(await guideDelay(80, abort$))) return;
       }
       if (window.__nervProvisionBridge && typeof window.__nervProvisionBridge.prepareForSelector === "function") {
         window.__nervProvisionBridge.prepareForSelector(selector);
-        await new Promise(r => requestAnimationFrame(() => setTimeout(r, 40)));
+        if (!(await guideAfterFrame(40, abort$))) return;
       }
     }
     // Automatically navigate to the dedicated stage/release form route when filling #proj-* or #new-rel-* fields
     if (/^#proj-/.test(selector) && appPath().startsWith("/releases") && !$("proj-form")) {
-      await Promise.race([Promise.resolve(go("/releases/stages/new")).catch(() => {}), new Promise(r => setTimeout(r, 5000))]);
-      await new Promise(r => setTimeout(r, 120));
+      if (!(await guideRacePromise(go("/releases/stages/new"), 5000, abort$))) return;
+      if (!(await guideDelay(120, abort$))) return;
     }
     if (/^#new-rel-/.test(selector) && appPath().startsWith("/releases") && !$("submit-new-release")) {
-      await Promise.race([Promise.resolve(go("/releases/new")).catch(() => {}), new Promise(r => setTimeout(r, 5000))]);
-      await new Promise(r => setTimeout(r, 120));
+      if (!(await guideRacePromise(go("/releases/new"), 5000, abort$))) return;
+      if (!(await guideDelay(120, abort$))) return;
     }
     // Automatically navigate to /seats and open seat-switch-box when filling a specific seat card
     const seatCardMatch = selector.match(/\[data-seat-card=["']?([^"'\]]+)["']?\]/);
     if (seatCardMatch) {
       if (!appPath().startsWith("/companions") && !appPath().startsWith("/seats")) {
-        await Promise.race([Promise.resolve(go("/companions")).catch(() => {}), new Promise(r => setTimeout(r, 5000))]);
-        await new Promise(r => setTimeout(r, 120));
+        if (!(await guideRacePromise(go("/companions"), 5000, abort$))) return;
+        if (!(await guideDelay(120, abort$))) return;
       }
-      const cardStart = Date.now();
-      while (Date.now() - cardStart < 2500) {
-        const card = document.querySelector(`[data-seat-card="${seatCardMatch[1]}"]`);
-        if (card) {
-          const editBox = card.querySelector("details.seat-switch-box");
-          if (editBox && !editBox.open) editBox.open = true;
-          break;
-        }
-        await new Promise(r => setTimeout(r, 80));
+      const card = await guidePollUntil(
+        () => document.querySelector(`[data-seat-card="${seatCardMatch[1]}"]`),
+        2500,
+        80,
+        abort$
+      );
+      if (card) {
+        const editBox = card.querySelector("details.seat-switch-box");
+        if (editBox && !editBox.open) editBox.open = true;
       }
     }
     // Wait for async workspace/user chip sets and workspace-role selects on /settings to finish hydrating before filling
     if (/^#(workspace-|seat-owners|user-workspaces)/.test(selector) && appPath() === "/settings") {
-      const start = Date.now();
-      while (Date.now() - start < 2500) {
+      await guidePollUntil(() => {
         const seatsBox = $("workspace-seats");
         const reposBox = $("workspace-repos");
         const userWsBox = $("user-workspaces");
-        const ready =
+        return Boolean(
           (seatsBox && seatsBox.querySelector("md-filter-chip, .panel-sub")) ||
           (reposBox && reposBox.querySelector("md-filter-chip, .panel-sub")) ||
-          (userWsBox && userWsBox.querySelector("md-outlined-select[data-workspace], select[data-workspace]"));
-        if (ready) break;
-        await new Promise(r => setTimeout(r, 100));
-      }
+          (userWsBox && userWsBox.querySelector("md-outlined-select[data-workspace], select[data-workspace]"))
+        );
+      }, 2500, 100, abort$);
     }
   }
 
@@ -11832,10 +12861,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       mayRerender = touched > 0;
     }
 
-    el.classList.remove("dock-filled");
-    void el.offsetWidth;
-    el.classList.add("dock-filled");
-    setTimeout(() => el.classList.remove("dock-filled"), 3000);
+    guidePulseClass(el, "dock-filled", 3000);
     return {ok: true, mayRerender};
   }
 
@@ -11866,7 +12892,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     ).toLowerCase();
   }
 
-  async function applyGuideChipContainer(selector, rawValue) {
+  async function applyGuideChipContainer(selector, rawValue, abort$ = null) {
     const val = rawValue == null ? "" : String(rawValue);
     const wanted = val.split(",").map(s => s.trim().toLowerCase()).filter(Boolean);
     const initialContainer = resolveGuideTarget(selector, "");
@@ -11877,7 +12903,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const chipKeys = initialChips.map((c, idx) => chipIdentityKey(c, idx));
     let touched = 0;
     for (let ci = 0; ci < chipKeys.length; ci++) {
-      const container = await waitForGuideTarget(selector, "", 1500);
+      const container = await waitForGuideTarget(selector, "", 1500, abort$);
       if (!container) break;
       const liveChips = Array.from(container.querySelectorAll("md-filter-chip, button[data-case-id], button.rel-case-chip"));
       const chip = liveChips.find((c, idx) => chipIdentityKey(c, idx) === chipKeys[ci]) || liveChips[ci];
@@ -11892,16 +12918,13 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         }
         touched++;
         if (!container.isConnected || !chip.isConnected) {
-          await new Promise(r => setTimeout(r, 90));
+          if (!(await guideDelay(90, abort$))) break;
         }
       }
     }
     const finalContainer = resolveGuideTarget(selector, "");
     if (finalContainer) {
-      finalContainer.classList.remove("dock-filled");
-      void finalContainer.offsetWidth;
-      finalContainer.classList.add("dock-filled");
-      setTimeout(() => finalContainer.classList.remove("dock-filled"), 3000);
+      guidePulseClass(finalContainer, "dock-filled", 3000);
     }
     return {ok: true, mayRerender: touched > 0, el: finalContainer || initialContainer};
   }
@@ -12036,6 +13059,10 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       if (typeof dockGuideSeq !== "undefined") dockGuideSeq++;
       if (typeof hideGuideOverlay === "function") hideGuideOverlay();
     }
+    if (typeof dispatchGuideCommand === "function") {
+      dispatchGuideCommand(interactiveCmds, { sameTurnBatch, anchor: batchAnchor });
+      return true;
+    }
     const scheduledSeq = typeof dockGuideSeq !== "undefined" ? dockGuideSeq : 0;
     dockGuideLiveChain = dockGuideLiveChain
       .then(() => {
@@ -12071,6 +13098,10 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       if (typeof dockGuideSeq !== "undefined") dockGuideSeq++;
       if (typeof hideGuideOverlay === "function") hideGuideOverlay();
     }
+    if (typeof dispatchGuideCommand === "function") {
+      dispatchGuideCommand(remaining, { sameTurnBatch, anchor });
+      return true;
+    }
     const scheduledSeq = typeof dockGuideSeq !== "undefined" ? dockGuideSeq : 0;
     dockGuideLiveChain = dockGuideLiveChain
       .then(() => {
@@ -12081,9 +13112,10 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     return true;
   }
 
-  async function executeDockUICommands(commands) {
+  async function executeDockUICommands(commands, abort$ = null) {
     if (!Array.isArray(commands) || commands.length === 0) return;
     const mySeq = ++dockGuideSeq;
+    const isCancelled = () => mySeq !== dockGuideSeq || Boolean(abort$ && abort$.closed);
     hideGuideOverlay();
     dockGuideExecuting = true;
     let totalFilled = 0;
@@ -12097,21 +13129,19 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     try {
     if (hasVisualGuideCmd) {
       dockAutoCollapsed = await collapseOverlayDockForGuide();
-      if (mySeq !== dockGuideSeq) return;
+      if (isCancelled()) return;
     }
     for (let i = 0; i < commands.length; i++) {
-      if (mySeq !== dockGuideSeq) return;
+      if (isCancelled()) return;
       const cmd = commands[i];
       if (!cmd || !cmd.type) continue;
       if (cmd.type === "navigate" && cmd.path && cmd.path.startsWith("/")) {
         if (normalizeGuideNavPath(cmd.path) !== normalizeGuideNavPath(appPath())) {
-          const navPromise = Promise.resolve(go(cmd.path)).catch(() => {});
-          await Promise.race([navPromise, new Promise(r => setTimeout(r, 8000))]);
-          const waitStart = Date.now();
-          while (navInFlight && Date.now() - waitStart < 5000) {
-            await new Promise(r => setTimeout(r, 80));
-          }
-          await new Promise(r => requestAnimationFrame(() => setTimeout(r, 120)));
+          if (!(await guideRacePromise(go(cmd.path), 8000, abort$))) return;
+          if (isCancelled()) return;
+          await guidePollUntil(() => !navInFlight, 5000, 80, abort$);
+          if (isCancelled()) return;
+          if (!(await guideAfterFrame(120, abort$))) return;
         }
       } else if (cmd.type === "fill") {
         const entries = (cmd.fields && typeof cmd.fields === "object" && Object.keys(cmd.fields).length > 0)
@@ -12124,8 +13154,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         let sawRerender = false;
         const appliedScalarEntries = [];
         for (const [sel, val] of entries) {
-          await prepareFillContext(sel);
-          const el = await waitForGuideTarget(sel, "");
+          if (isCancelled()) return;
+          await prepareFillContext(sel, abort$);
+          if (isCancelled()) return;
+          const el = await waitForGuideTarget(sel, "", 5000, abort$);
+          if (isCancelled()) return;
           if (!el) {
             totalMissed++;
             continue;
@@ -12133,8 +13166,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           openAncestorDetails(el);
           const chipContainer = isGuideChipContainer(el);
           const res = chipContainer
-            ? await applyGuideChipContainer(sel, val)
+            ? await applyGuideChipContainer(sel, val, abort$)
             : applyGuideFillValue(el, val, sel);
+          if (isCancelled()) return;
           if (res.ok) {
             totalFilled++;
             dockFilledPath = appPath();
@@ -12147,15 +13181,15 @@ Return JSON with title and milestones, a nonempty array of objects with descript
             }
             if (res.mayRerender) {
               sawRerender = true;
-              await new Promise(r => requestAnimationFrame(() => setTimeout(r, 140)));
+              if (!(await guideAfterFrame(140, abort$))) return;
             }
           } else {
             totalMissed++;
           }
         }
-        if (sawRerender && appliedScalarEntries.length > 0 && mySeq === dockGuideSeq) {
-          await new Promise(r => requestAnimationFrame(() => setTimeout(r, 80)));
-          if (mySeq !== dockGuideSeq) return;
+        if (sawRerender && appliedScalarEntries.length > 0 && !isCancelled()) {
+          if (!(await guideAfterFrame(80, abort$))) return;
+          if (isCancelled()) return;
           for (const [sel, val] of appliedScalarEntries) {
             const curEl = resolveGuideTarget(sel, "");
             if (!curEl) continue;
@@ -12177,27 +13211,31 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           hasFollowupFeedback = true;
         }
       } else if (cmd.type === "scroll") {
-        const el = await waitForGuideTarget(cmd.selector, cmd.target_id);
+        const el = await waitForGuideTarget(cmd.selector, cmd.target_id, 5000, abort$);
+        if (isCancelled()) return;
         if (el) el.scrollIntoView({behavior: "auto", block: "center"});
         else showToast(t("guide.targetMissing", "안내 대상 항목이 현재 화면에 없습니다. 상태가 변경되었을 수 있습니다."));
       } else if (cmd.type === "highlight") {
-        const el = await waitForGuideTarget(cmd.selector, cmd.target_id);
-        if (el) showGuideOverlay(el, {style: "pulse"});
+        const el = await waitForGuideTarget(cmd.selector, cmd.target_id, 5000, abort$);
+        if (isCancelled()) return;
+        if (el) showGuideOverlay(el, {style: "pulse", abort$});
         else showToast(t("guide.highlightMissing", "강조할 항목이 현재 화면에 없습니다. 상태가 변경되었을 수 있습니다."));
       } else if (cmd.type === "attention") {
         hasFollowupFeedback = true;
         const style = cmd.style || "coachmark";
         if (style !== "pulse") attentionIdx++;
-        const el = await waitForGuideTarget(cmd.selector, cmd.target_id);
+        const el = await waitForGuideTarget(cmd.selector, cmd.target_id, 5000, abort$);
+        if (isCancelled()) return;
         if (el) {
           const outcome = await showGuideOverlay(el, {
             style,
             message: cmd.message || cmd.description,
             position: cmd.position,
             stepIndex: attentionIdx,
-            stepTotal: attentionTotal
+            stepTotal: attentionTotal,
+            abort$
           });
-          if (attentionTotal > 1 && outcome === "cancel") {
+          if (isCancelled() || (attentionTotal > 1 && outcome === "cancel")) {
             break;
           }
         } else {
@@ -12218,8 +13256,10 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     } finally {
       if (mySeq === dockGuideSeq) {
         dockGuideExecuting = false;
-        if (dockAutoCollapsed && !hasFillCmd && totalFilled === 0) {
-          restoreDockAfterGuide();
+        if (!(abort$ && abort$.closed)) {
+          if (dockAutoCollapsed && !hasFillCmd && totalFilled === 0) {
+            restoreDockAfterGuide();
+          }
         }
       }
     }
@@ -12283,6 +13323,28 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   }
 
   let screenHelpTourRunning = false;
+  async function executeScreenHelpTour(resolved, abort$ = null) {
+    if (!Array.isArray(resolved) || !resolved.length) return;
+    screenHelpTourRunning = true;
+    try {
+      for (let i = 0; i < resolved.length; i++) {
+        if (abort$ && abort$.closed) break;
+        const {el, item} = resolved[i];
+        const outcome = await showGuideOverlay(el, {
+          style: "spotlight",
+          overview: Boolean(item.overview),
+          stepIndex: i + 1,
+          stepTotal: resolved.length,
+          message: t(item.msgKey, item.msgKey),
+          abort$
+        });
+        if (outcome === "cancel" || (abort$ && abort$.closed)) break;
+      }
+    } finally {
+      screenHelpTourRunning = false;
+    }
+  }
+
   async function runScreenHelpTour() {
     const provOverlay = $("nerv-provision-overlay");
     if (provOverlay && provOverlay.isConnected) {
@@ -12300,22 +13362,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       }
     }
     if (!resolved.length) return;
-    screenHelpTourRunning = true;
-    try {
-      for (let i = 0; i < resolved.length; i++) {
-        const {el, item} = resolved[i];
-        const outcome = await showGuideOverlay(el, {
-          style: "spotlight",
-          overview: Boolean(item.overview),
-          stepIndex: i + 1,
-          stepTotal: resolved.length,
-          message: t(item.msgKey, item.msgKey),
-        });
-        if (outcome === "cancel") break;
-      }
-    } finally {
-      screenHelpTourRunning = false;
+    if (guideCommand$) {
+      guideCommand$.next({ kind: "help-tour", resolved, anchor: "screen-help-tour" });
+      return;
     }
+    await executeScreenHelpTour(resolved, null);
   }
 
   // CASE-NERV-478 / CASE-NERV-626: Global Keyboard Shortcuts (Alt/Option + 1..6, G -> I/C/R/H/A/S,
@@ -12373,11 +13424,26 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     return spec;
   }
 
+  function isPrimaryMod(e) {
+    if (!e) return false;
+    return isMacPlatform() ? Boolean(e.metaKey && !e.ctrlKey) : Boolean(e.ctrlKey && !e.metaKey);
+  }
+
+  function hasActiveTextSelection() {
+    try {
+      if (typeof window === "undefined" || typeof window.getSelection !== "function") return false;
+      return String(window.getSelection() || "").trim().length > 0;
+    } catch {
+      return false;
+    }
+  }
+
   function resolveShortcutKey(e) {
     if (!e) return "";
     const code = String(e.code || "");
     if (/^Digit[0-9]$/.test(code)) return code.slice(5);
     if (/^Key[A-Z]$/.test(code)) return code.slice(3).toLowerCase();
+    if (code === "Period") return ".";
     if (code === "Slash") return e.shiftKey ? "?" : "/";
     const raw = String(e.key || "");
     if (raw === "?") return "?";
@@ -12461,7 +13527,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       if (link) addHint(link, formatShortcut("alt+" + digit), route);
     }
     addHint($("active-workspace"), formatShortcut("mod+k"), "workspace");
-    addHint($("dock-toggle"), formatShortcut("mod+j"), "dock");
+    addHint($("dock-toggle"), formatShortcut("mod+."), "dock");
     const primaryCta = document.querySelector("#release-primary-cta-bar md-filled-button, #case-primary-cta-bar md-filled-button");
     if (primaryCta) addHint(primaryCta, "CTA", "primary");
     return hints;
@@ -12497,7 +13563,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       [formatShortcut("alt+2"), t("menu.cases", "케이스")],
       [formatShortcut("alt+3"), t("menu.releases", "릴리즈")],
       [formatShortcut("mod+k"), t("shell.palette.short", "검색")],
-      [formatShortcut("mod+j"), t("shell.shortcut.dock", "독")],
+      [formatShortcut("mod+."), t("shell.shortcut.dock", "독")],
       [formatShortcut("alt+/"), t("shell.shortcut.help", "전체 단축키")]
     ];
     for (const [k, lbl] of items) {
@@ -12553,7 +13619,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     list.className = "shortcut-modal-grid";
     const rows = [
       [formatShortcut("mod+k"), t("shell.shortcut.palette", "커맨드 팔레트 열기")],
-      [formatShortcut("mod+j"), t("shell.shortcut.dockToggle", "에이전트 독 열기 / 닫기")],
+      [formatShortcut("mod+."), t("shell.shortcut.dockToggle", "에이전트 독 열기 / 닫기")],
       [formatShortcut("alt-hold") + " / Ctrl", t("shell.shortcut.peek", "실시간 단축키 힌트 보기")],
       ["↑ / ↓", t("shell.shortcut.dockHistory", "독 이전 메시지 히스토리 순회")],
       [formatShortcut("alt+1") + " / G I", t("shell.shortcut.goInbox", "결정 수신함으로 이동")],
@@ -12642,7 +13708,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const catAct = t("shell.palette.catAction", "빠른 액션");
     pushItem(catAct, t("shell.palette.newCase", "새 케이스 개설"), "/cases/new", "new case", () => go("/cases/new"));
     pushItem(catAct, t("shell.palette.newRelease", "새 릴리즈 계획"), "/releases/new", "new release", () => go("/releases/new"));
-    pushItem(catAct, t("shell.shortcut.dockToggle", "에이전트 독 열기 / 닫기"), formatShortcut("mod+j"), "dock chat", () => {
+    pushItem(catAct, t("shell.shortcut.dockToggle", "에이전트 독 열기 / 닫기"), formatShortcut("mod+."), "dock chat", () => {
       setDockDrawerOpen(!dockOpen);
       if (dockOpen) $("dock-input")?.focus?.();
     });
@@ -12782,70 +13848,25 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         return;
       }
 
-      const mod = e.metaKey || e.ctrlKey;
+      const primaryMod = isPrimaryMod(e);
+      const anyMod = e.metaKey || e.ctrlKey;
       const resolvedKey = resolveShortcutKey(e);
-      const wasPeekActive = peekActive;
+      const editableTarget = isEditableShortcutTarget(e.target);
 
-      // Alt + 1..6 (screen navigation) & Alt + / (shortcut cheatsheet):
-      // uses physical e.code so Korean IME and macOS Option special chars work identically.
-      if (e.altKey && !mod && !e.shiftKey) {
-        if (SHORTCUT_ALT_NAV_MAP[resolvedKey]) {
-          e.preventDefault();
-          disarmGoSequence();
-          hideShortcutPeekOverlay();
-          go(SHORTCUT_ALT_NAV_MAP[resolvedKey]);
-          return;
-        }
-        if (resolvedKey === "/") {
-          e.preventDefault();
-          disarmGoSequence();
-          hideShortcutPeekOverlay();
-          if (cheatsheetOpen) closeShortcutCheatsheet();
-          else openShortcutCheatsheet();
-          return;
-        }
-      }
+      // Control hold-to-peek is hint-overlay display only: never intercept standard Ctrl+C/A/R/S/etc.
+      const hadPeek = Boolean(peekHoldTimer || peekActive);
+      if (hadPeek) hideShortcutPeekOverlay();
 
-      // Immediate execution while Control hold-to-peek overlay is active (Control + I/C/R/H/A/S/K/J/? or 1..6)
-      if (wasPeekActive && e.ctrlKey && !e.metaKey && !e.altKey) {
-        if (SHORTCUT_GO_MAP[resolvedKey] || SHORTCUT_ALT_NAV_MAP[resolvedKey]) {
-          e.preventDefault();
-          disarmGoSequence();
-          hideShortcutPeekOverlay();
-          go(SHORTCUT_GO_MAP[resolvedKey] || SHORTCUT_ALT_NAV_MAP[resolvedKey]);
-          return;
-        }
-        if (resolvedKey === "?" || resolvedKey === "/") {
-          e.preventDefault();
-          disarmGoSequence();
-          hideShortcutPeekOverlay();
-          if (cheatsheetOpen) closeShortcutCheatsheet();
-          else openShortcutCheatsheet();
-          return;
-        }
-      }
-
-      if (peekHoldTimer || peekActive) hideShortcutPeekOverlay();
-
-      if (mod && !e.altKey && !e.shiftKey && resolvedKey === "k") {
-        e.preventDefault();
-        disarmGoSequence();
-        if (paletteOpen) closeCommandPalette();
-        else openCommandPalette();
-        return;
-      }
-      if (mod && !e.altKey && !e.shiftKey && resolvedKey === "j") {
-        e.preventDefault();
-        disarmGoSequence();
-        setDockDrawerOpen(!dockOpen);
-        if (dockOpen) setTimeout(() => $("dock-input")?.focus?.(), 20);
-        return;
-      }
       if (e.key === "Escape") {
         disarmGoSequence();
         if (paletteOpen) { e.preventDefault(); closeCommandPalette(); return; }
         if (cheatsheetOpen) { e.preventDefault(); closeShortcutCheatsheet(); return; }
-        if (peekActive) { e.preventDefault(); hideShortcutPeekOverlay(); return; }
+        if (hadPeek) { e.preventDefault(); return; }
+        if (typeof window !== "undefined" && window.__nervInboxDrawer && typeof window.__nervInboxDrawer.isOpen === "function" && window.__nervInboxDrawer.isOpen()) {
+          e.preventDefault();
+          window.__nervInboxDrawer.close();
+          return;
+        }
         const confirmDlg = $("confirm");
         if (confirmDlg && confirmDlg.open) { closeConfirm(); return; }
         if (dockOpen && (window.innerWidth <= 960 || document.body.classList.contains("dock-overlay"))) {
@@ -12853,7 +13874,41 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         }
         return;
       }
-      if (mod || e.altKey || isEditableShortcutTarget(e.target)) return;
+
+      // Alt + 1..6 (screen navigation) & Alt + / (shortcut cheatsheet):
+      // uses physical e.code so Korean IME and macOS Option special chars work identically,
+      // but never intercepts while typing inside an editable input/textarea/select.
+      if (!editableTarget && e.altKey && !anyMod && !e.shiftKey) {
+        if (SHORTCUT_ALT_NAV_MAP[resolvedKey]) {
+          e.preventDefault();
+          disarmGoSequence();
+          go(SHORTCUT_ALT_NAV_MAP[resolvedKey]);
+          return;
+        }
+        if (resolvedKey === "/") {
+          e.preventDefault();
+          disarmGoSequence();
+          if (cheatsheetOpen) closeShortcutCheatsheet();
+          else openShortcutCheatsheet();
+          return;
+        }
+      }
+
+      if (primaryMod && !e.altKey && !e.shiftKey && resolvedKey === "k") {
+        e.preventDefault();
+        disarmGoSequence();
+        if (paletteOpen) closeCommandPalette();
+        else openCommandPalette();
+        return;
+      }
+      if (primaryMod && !e.altKey && !e.shiftKey && resolvedKey === ".") {
+        e.preventDefault();
+        disarmGoSequence();
+        setDockDrawerOpen(!dockOpen);
+        if (dockOpen) setTimeout(() => $("dock-input")?.focus?.(), 20);
+        return;
+      }
+      if (anyMod || e.altKey || editableTarget || hasActiveTextSelection()) return;
 
       if (resolvedKey === "?") {
         e.preventDefault();
@@ -14327,7 +15382,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     getHazardBar: getScanline,
     setHazardBar: setScanline,
     syncPreferenceControls: () => { applyStaticLabels(); queueMicrotask(applyStaticLabels); },
-    resolve, resolveQuick, resolveCaseProposal, resolveDirective, prune, deployRelease, deployReleaseStage: deployRelease, mergeReleasePRs, resolveCaseConflict, rollbackRelease, archiveRelease, archiveReleasesBatch,
+    resolve, resolveQuick, resolveCaseProposal, resolveDirective, resolveBatch, prune, deployRelease, deployReleaseStage: deployRelease, mergeReleasePRs, resolveCaseConflict, rollbackRelease, archiveRelease, archiveReleasesBatch,
     exportRetro, publishCaseReport, publishReleaseDoc,
     startReleaseTests:id=>postManagerAction("/api/releases/"+encodeURIComponent(id)+"/tests",{},{
       workspaceCreate:Boolean(workspaceID),

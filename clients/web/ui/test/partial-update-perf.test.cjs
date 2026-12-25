@@ -12,7 +12,11 @@ test('CASE-NERV-436: coarse panels are split in releases, hub, and agents; rende
   const releasesJava = fs.readFileSync(path.join(uiRoot, 'releases-ui/src/main/java/dev/sayaya/nerv/releases/Releases.java'), 'utf8');
   const pipelineJava = fs.readFileSync(path.join(uiRoot, 'releases-ui/src/main/java/dev/sayaya/nerv/releases/ReleasePipelineGraph.java'), 'utf8');
   const hubJava = fs.readFileSync(path.join(uiRoot, 'hub-ui/src/main/java/dev/sayaya/nerv/hub/Hub.java'), 'utf8');
-  const agentsJava = fs.readFileSync(path.join(uiRoot, 'agents-ui/src/main/java/dev/sayaya/nerv/agents/Agents.java'), 'utf8');
+  const agentsJava = [
+    'agents-ui/src/main/java/dev/sayaya/nerv/agents/Agents.java',
+    'agents-ui/src/main/java/dev/sayaya/nerv/agents/AgentsWorkloadMatrix.java',
+    'agents-ui/src/main/java/dev/sayaya/nerv/agents/AgentsSchedulerPanel.java',
+  ].map(p => fs.readFileSync(path.join(uiRoot, p), 'utf8')).join('\n');
 
   // 1. Releases: separate pipeline graph & selected stage/release detail panelAt
   assert.match(releasesJava, /pipelineGraph\.renderReleaseGraph\(/, 'Releases.java should delegate panel splitting to ReleasePipelineGraph');

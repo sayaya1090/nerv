@@ -17,7 +17,6 @@ import com.google.gwt.json.client.JSONValue;
 import dev.sayaya.nerv.bridge.Host;
 import dev.sayaya.nerv.components.FlowGraph;
 import dev.sayaya.nerv.components.SquadMatrix;
-import dev.sayaya.nerv.components.View.CasePipelineRow;
 import dev.sayaya.nerv.components.View.CaseStepItem;
 import elemental2.dom.DomGlobal;
 import elemental2.dom.HTMLDetailsElement;
@@ -143,14 +142,14 @@ final class CaseDetailPanel {
         if (badge != null && !stateLabel(state).equals(badge.textContent)) badge.textContent = stateLabel(state);
         HTMLElement lineageSlot = (HTMLElement) detailCard.querySelector(".case-lineage-slot");
         if (lineageSlot != null) {
-            panelAt(lineageSlot, "case-lineage-bar", () -> renderCaseLineageBar(root(), payload, row, id),
+            panelAt(lineageSlot, "case-lineage-bar", panelRoot -> renderCaseLineageBar(panelRoot, payload, row, id),
                     id, state, str(row, "target_release_id"), row.get("pull_request"), row.get("pull_requests"),
                     row.get("verification_target"), row.get("external_links"), row.get("forecast"), payload.get("active_releases"));
         }
         HTMLElement summary = (HTMLElement) detailCard.querySelector(".case-stage-summary");
-        panelAt(summary, "summary-links", () -> externalLinks(root(), values(row, "external_links")), row.get("external_links"));
-        HTMLElement track = panelAt(summary, "summary-steps", () -> {
-            HTMLElement bar = add(root(), "div", "");
+        panelAt(summary, "summary-links", panelRoot -> externalLinks(panelRoot, values(row, "external_links")), row.get("external_links"));
+        HTMLElement track = panelAt(summary, "summary-steps", panelRoot -> {
+            HTMLElement bar = add(panelRoot, "div", "");
             bar.className = "stage-stepper";
             bar.setAttribute("role", "group");
             bar.setAttribute("aria-label", Labels.t("view.s021", "진행 단계"));
@@ -170,10 +169,10 @@ final class CaseDetailPanel {
         HTMLElement ctaBarHost = (HTMLElement) detailCard.querySelector("#case-primary-cta-bar");
         if (ctaBarHost != null) {
             boolean isArchived = bool(row, "archived");
-            panelAt(ctaBarHost, "primary-cta", () -> {
-                HTMLElement labelWrap = add(root(), "div", "");
+            panelAt(ctaBarHost, "primary-cta", panelRoot -> {
+                HTMLElement labelWrap = add(panelRoot, "div", "");
                 labelWrap.className = "case-cta-copy";
-                HTMLElement actionsWrap = add(root(), "div", "");
+                HTMLElement actionsWrap = add(panelRoot, "div", "");
                 actionsWrap.className = "case-cta-actions";
                 if (!openDecisionIds.isEmpty()) {
                     add(labelWrap, "strong", Labels.t("cases.cta.decisionTitle", "확인이 필요한 결정이 대기 중입니다."));
@@ -202,10 +201,10 @@ final class CaseDetailPanel {
         for (JSONValue value : values(payload, "issues")) {
             if (id.equals(str(value.isObject(), "active_case_id"))) linked.set(linked.size(), value);
         }
-        panelAt(issues, "issues", () -> renderCaseLinkedIssues(root(), id, payload), linked);
-        panelAt(artifacts, "submitted-results", () -> {
+        panelAt(issues, "issues", panelRoot -> renderCaseLinkedIssues(panelRoot, id, payload), linked);
+        panelAt(artifacts, "submitted-results", panelRoot -> {
             if (values(row, "submitted_results").isEmpty()) return;
-            HTMLElement section = add(root(), "section", "");
+            HTMLElement section = add(panelRoot, "section", "");
             add(section, "h3", Labels.t("cases.submittedResults", "에이전트 제출 결과"));
             for (JSONValue value : values(row, "submitted_results")) {
                 JSONObject result = value.isObject();
@@ -217,27 +216,27 @@ final class CaseDetailPanel {
                 renderMarkdown(item, str(result, "report"));
             }
         }, row.get("submitted_results"));
-        panelAt(artifacts, "documents", () -> {
-            renderDocReferences(root(), values(row, "doc_refs"));
-            renderPublishedDocs(root(), values(row, "published_docs"));
+        panelAt(artifacts, "documents", panelRoot -> {
+            renderDocReferences(panelRoot, values(row, "doc_refs"));
+            renderPublishedDocs(panelRoot, values(row, "published_docs"));
         }, fields(row, "doc_refs", "published_docs"));
         boolean finalized = "verified".equals(state) || "closed".equals(state) || bool(row, "aborted");
         if (Host.canManage()) {
-            panelAt(artifacts, "attach", () -> host.advancedOpsPanel.renderAttachDocBox(root(), id, openDecisionIds, payload),
+            panelAt(artifacts, "attach", panelRoot -> host.advancedOpsPanel.renderAttachDocBox(panelRoot, id, openDecisionIds, payload),
                     openDecisionIds, fields(payload, "vaults", "connectors"));
         }
         List<JSONValue> active = values(row, "active_runs"), recent = values(row, "recent_outputs");
         JSONObject routing = fields(payload, "seats", "seat_sessions", "seat_session_meta", "preferred_sessions", "repo_default_branches");
         JSONArray runTargets = targets(active), recentTargets = targets(recent);
         if (Host.canOperate() && str(row,"parent_case").isEmpty()) {
-            panelAt(overview, "solve", () -> host.renderAutonomousSolvePanel(root(), id, row, payload),
+            panelAt(overview, "solve", panelRoot -> host.renderAutonomousSolvePanel(panelRoot, id, row, payload),
                     routing, runTargets, recentTargets,
                     fields(row, "state", "aborted", "zone", "assigned_seat", "assigned_session", "goal", "protected_paths_allowed", "protected_paths_pending"));
             if (!finalized) {
-                panelAt(runsControls, "controls", () -> renderMidFlightSteeringCockpit(root(), id, state, row, payload, focusSteer),
+                panelAt(runsControls, "controls", panelRoot -> renderMidFlightSteeringCockpit(panelRoot, id, state, row, payload, focusSteer),
                         routing, runTargets, recentTargets, fields(row, "state", "zone", "assigned_seat", "assigned_session", "dag_nodes", "steering_notes"));
             }
-            if (Host.canManage()) panelAt(plan, "execution", () -> host.advancedOpsPanel.renderAdvancedCaseOpsPanel(root(), id, row, payload),
+            if (Host.canManage()) panelAt(plan, "execution", panelRoot -> host.advancedOpsPanel.renderAdvancedCaseOpsPanel(panelRoot, id, row, payload),
                     routing, runTargets, recentTargets, fields(payload, "execution_enabled", "investigate_enabled"),
                     fields(row, "state", "aborted", "zone", "assigned_seat", "assigned_session", "goal", "steering_notes", "pact_id", "pact_ratified", "can_ratify_pact", "ratify_decision_id"));
         }

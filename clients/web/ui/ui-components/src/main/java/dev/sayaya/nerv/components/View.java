@@ -5,23 +5,10 @@ import elemental2.dom.*;
 import jsinterop.base.Js;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Consumer;
 
 public class View {
     private static final String SVG_NS = "http://www.w3.org/2000/svg";
-
-    public static final class HillPin {
-        public final String id;
-        public final String label;
-        public final String state;
-        public final Runnable onClick;
-
-        public HillPin(String id, String label, String state, Runnable onClick) {
-            this.id = id == null ? "" : id;
-            this.label = label == null ? "" : label;
-            this.state = state == null ? "" : state;
-            this.onClick = onClick;
-        }
-    }
 
     public static final class CaseStepItem {
         public final String stepId;
@@ -89,14 +76,29 @@ public class View {
         return panelAt(root(), key, draw, inputs);
     }
 
+    public static HTMLElement panel(String key, Consumer<HTMLElement> draw, Object... inputs) {
+        return panelAt(root(), key, draw, inputs);
+    }
+
     public static HTMLElement panelAt(HTMLElement parent, String key, Runnable draw, Object... inputs) {
+        return panelAt(parent, key, (Consumer<HTMLElement>) (staging -> {
+            if (draw != null) draw.run();
+        }), inputs);
+    }
+
+    public static HTMLElement panelAt(HTMLElement parent, String key, Consumer<HTMLElement> draw, Object... inputs) {
         JSONArray signature = new JSONArray();
         for (int i = 0; i < inputs.length; i++) {
             signature.set(i, inputs[i] == null ? JSONNull.getInstance() : new JSONString(inputs[i].toString()));
         }
         HTMLElement mounted = dev.sayaya.nerv.bridge.Host.renderPanel(parent, key, signature.toString(), staging -> {
+            HTMLElement prev = panelRoot;
             panelRoot = staging;
-            try { draw.run(); } finally { panelRoot = null; }
+            try {
+                if (draw != null) draw.accept(staging);
+            } finally {
+                panelRoot = prev;
+            }
         });
         if (mounted != null && key != null && !key.isEmpty()) {
             mounted.setAttribute("data-panel-key", key);
@@ -385,10 +387,6 @@ public class View {
         wrap.className = "meter-wrap";
         HTMLElement bar = add(wrap, "md-linear-progress", "");
         Js.asPropertyMap(bar).set("value", ratio);
-    }
-
-    public static void stagePipeline(Element parent, List<HillPin> pins) {
-        ViewPipeline.stagePipeline(parent, pins);
     }
 
     public static void dynamicCasePipeline(Element parent, List<CasePipelineRow> rows) {

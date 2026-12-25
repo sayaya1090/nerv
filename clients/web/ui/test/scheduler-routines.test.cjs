@@ -8,7 +8,11 @@ const path = require('node:path');
 const uiRoot = path.resolve(__dirname, '..');
 
 test('Unified scheduler routines UI: /agents canonical editor + /companions linked view + bridge + i18n parity', () => {
-  const agentsJava = fs.readFileSync(path.join(uiRoot, 'agents-ui/src/main/java/dev/sayaya/nerv/agents/Agents.java'), 'utf8');
+  const agentsJava = [
+    'agents-ui/src/main/java/dev/sayaya/nerv/agents/Agents.java',
+    'agents-ui/src/main/java/dev/sayaya/nerv/agents/AgentsWorkloadMatrix.java',
+    'agents-ui/src/main/java/dev/sayaya/nerv/agents/AgentsSchedulerPanel.java',
+  ].map(p => fs.readFileSync(path.join(uiRoot, p), 'utf8')).join('\n');
   const seatsJava = fs.readFileSync(path.join(uiRoot, 'seats-ui/src/main/java/dev/sayaya/nerv/seats/Seats.java'), 'utf8')
     + '\n' + fs.readFileSync(path.join(uiRoot, 'seats-ui/src/main/java/dev/sayaya/nerv/seats/SeatRoutinesPanel.java'), 'utf8');
   const hostJava = fs.readFileSync(path.join(uiRoot, 'nerv-bridge/src/main/java/dev/sayaya/nerv/bridge/Host.java'), 'utf8');
@@ -48,7 +52,11 @@ test('Unified scheduler routines UI: /agents canonical editor + /companions link
 });
 
 test('CASE-NERV-508: #routine-editor-form aligns MD3 checkboxes on left and cancel/save actions on right in a single footer row', () => {
-  const agentsJava = fs.readFileSync(path.join(uiRoot, 'agents-ui/src/main/java/dev/sayaya/nerv/agents/Agents.java'), 'utf8');
+  const agentsJava = [
+    'agents-ui/src/main/java/dev/sayaya/nerv/agents/Agents.java',
+    'agents-ui/src/main/java/dev/sayaya/nerv/agents/AgentsWorkloadMatrix.java',
+    'agents-ui/src/main/java/dev/sayaya/nerv/agents/AgentsSchedulerPanel.java',
+  ].map(p => fs.readFileSync(path.join(uiRoot, p), 'utf8')).join('\n');
   const css = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/css/25-settings-peers-and-routines.css'), 'utf8');
 
   assert.match(agentsJava, /footer\.className\s*=\s*"routine-form-footer"/, 'Agents.java should wrap checks and actions in .routine-form-footer');
@@ -91,7 +99,11 @@ test('CASE-NERV-530: apiRequest uses showNotice() instead of undefined notice() 
 });
 
 test('CASE-NERV-533: system background scheduler lives in /settings diagnostics tab while /agents focuses on runtime activity and routines', () => {
-  const agentsJava = fs.readFileSync(path.join(uiRoot, 'agents-ui/src/main/java/dev/sayaya/nerv/agents/Agents.java'), 'utf8');
+  const agentsJava = [
+    'agents-ui/src/main/java/dev/sayaya/nerv/agents/Agents.java',
+    'agents-ui/src/main/java/dev/sayaya/nerv/agents/AgentsWorkloadMatrix.java',
+    'agents-ui/src/main/java/dev/sayaya/nerv/agents/AgentsSchedulerPanel.java',
+  ].map(p => fs.readFileSync(path.join(uiRoot, p), 'utf8')).join('\n');
   const settingsJava = fs.readFileSync(path.join(uiRoot, 'settings-ui/src/main/java/dev/sayaya/nerv/settings/Settings.java'), 'utf8');
   const doctorJava = fs.readFileSync(path.join(uiRoot, 'settings-ui/src/main/java/dev/sayaya/nerv/settings/SettingsDoctorPanel.java'), 'utf8');
 

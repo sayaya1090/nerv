@@ -29,3 +29,161 @@ test('CASE-NERV-652: global approval queue drawer markup, controller, and styles
   assert.match(cssPart, /@media\s*\(max-width:\s*720px\)\s*\{[^}]*\.inbox-drawer/s, 'mobile layout must present drawer as bottom sheet');
   assert.ok(consoleCss.includes('.inbox-drawer'), 'assembled console.css must include .inbox-drawer styles');
 });
+
+test('CASE-NERV-707: inbox drawer syncs body.inbox-drawer-open, smart CSS offsets, and narrow mutual exclusion with agent dock', () => {
+  const drawerJs = read('shell-ui/src/main/webapp/js/07-inbox-drawer.js');
+  const dockJs = read('shell-ui/src/main/webapp/js/30-agent-dock-core.js');
+  const drawerCss = read('shell-ui/src/main/webapp/css/18-domain-hubs-and-drawers.css');
+  const dockCss = read('shell-ui/src/main/webapp/css/40-agent-dock.css');
+  const consoleCss = read('shell-ui/src/main/webapp/console.css');
+
+  assert.match(drawerJs, /document\.body\.classList\.toggle\("inbox-drawer-open",\s*true\)/);
+  assert.match(drawerJs, /document\.body\.classList\.toggle\("inbox-drawer-open",\s*false\)/);
+  assert.match(drawerJs, /dockCollapsedByInboxDrawer/);
+  assert.match(dockJs, /onDockDrawerOpenChanged\(nextOpen\)/);
+
+  // Desktop bottom-dock smart offset + reduced-motion guard
+  assert.match(
+    dockCss,
+    /@media\s*\(min-width:\s*961px\)\s*\{\s*body\.inbox-drawer-open:not\(\.dock-side-right\)\s+\.agent-dock\s*\{\s*right:\s*calc\(var\(--inbox-drawer-w,\s*420px\)\s*\+\s*16px\);/s,
+    '40-agent-dock.css must offset bottom dock left of open inbox drawer on desktop'
+  );
+  assert.match(dockCss, /@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*body\.inbox-drawer-open:not\(\.dock-side-right\)\s+\.agent-dock/s);
+
+  // Wide right-docked side-by-side offset
+  assert.match(
+    drawerCss,
+    /@media\s*\(min-width:\s*1440px\)\s*\{\s*body\.inbox-drawer-open\.dock-side-right:not\(\.dock-collapsed\)\s+\.inbox-drawer\s*\{\s*right:\s*var\(--nerv-dock-w,\s*var\(--dock-side-w,\s*420px\)\);/s,
+    '18-domain-hubs-and-drawers.css must place inbox drawer beside right-docked agent dock on wide viewports'
+  );
+  assert.ok(consoleCss.includes('body.inbox-drawer-open:not(.dock-side-right) .agent-dock'));
+  assert.ok(consoleCss.includes('body.inbox-drawer-open.dock-side-right:not(.dock-collapsed) .inbox-drawer'));
+
+  // Behavioral simulation of mutual exclusion and restore logic
+  const makeClassList = () => {
+    const set = new Set();
+    return {
+      add: (c) => set.add(c),
+      remove: (c) => set.delete(c),
+      contains: (c) => set.has(c),
+      toggle: (c, force) => {
+        const next = force !== undefined ? Boolean(force) : !set.has(c);
+        if (next) set.add(c);
+        else set.delete(c);
+        return next;
+      }
+    };
+  };
+
+  const bodyClassList = makeClassList();
+  const drawerEl = { hidden: true, classList: makeClassList() };
+  const toggleBtn = { attrs: {}, setAttribute(k, v) { this.attrs[k] = v; } };
+  const win = { innerWidth: 800 };
+  const doc = { body: { classList: bodyClassList } };
+  let dockOpen = true;
+  const dockCalls = [];
+
+  const start = drawerJs.indexOf('  let inboxDrawerOpen = false;');
+  const end = drawerJs.indexOf('  function toggleInboxDrawer()', start);
+  assert.ok(start >= 0 && end > start, 'inbox drawer state block not found');
+  // Extract only the state + mutual exclusion + open/close functions (skip RxJS subscription and bindInboxDrawerControls)
+  const helperBlock = drawerJs.slice(start, drawerJs.indexOf('  if (rx && contextSubject', start)) +
+    '\n' + drawerJs.slice(drawerJs.indexOf('  function openInboxDrawer()', start), end);
+
+  const factory = new Function(
+    'window', 'document', '$', 'getDockOpen', 'setDockDrawerOpen', 'refreshInboxDrawer',
+    helperBlock
+      .replace(/\bdockOpen\b/g, 'getDockOpen()')
+      .replace(/typeof getDockOpen\(\) !== "undefined"/g, 'true') +
+    '\nreturn { openInboxDrawer, closeInboxDrawer, onDockDrawerOpenChanged, isInboxDrawerMutuallyExclusiveWithDock, isOpen: () => inboxDrawerOpen };'
+  );
+
+  let api;
+  const setDockDrawerOpen = (open) => {
+    dockOpen = Boolean(open);
+    dockCalls.push(dockOpen);
+    api.onDockDrawerOpenChanged(dockOpen);
+  };
+  api = factory(
+    win,
+    doc,
+    (id) => (id === 'inbox-drawer' ? drawerEl : id === 'inbox-drawer-toggle' ? toggleBtn : null),
+    () => dockOpen,
+    setDockDrawerOpen,
+    () => {}
+  );
+
+  // 1. Mobile (<= 960px): opening drawer collapses dock, closing restores dock
+  win.innerWidth = 800;
+  dockOpen = true;
+  api.openInboxDrawer();
+  assert.equal(bodyClassList.contains('inbox-drawer-open'), true);
+  assert.equal(dockOpen, false, 'narrow viewport must collapse open dock when drawer opens');
+  api.closeInboxDrawer();
+  assert.equal(bodyClassList.contains('inbox-drawer-open'), false);
+  assert.equal(dockOpen, true, 'closing drawer must restore previously collapsed dock');
+
+  // 2. Narrow right-dock (< 1440px + dock-side-right): manual dock open closes drawer
+  win.innerWidth = 1280;
+  bodyClassList.add('dock-side-right');
+  dockOpen = false;
+  api.openInboxDrawer();
+  assert.equal(api.isOpen(), true);
+  setDockDrawerOpen(true);
+  assert.equal(api.isOpen(), false, 'opening dock under mutual exclusion must auto-close inbox drawer');
+  assert.equal(bodyClassList.contains('inbox-drawer-open'), false);
+
+  // 3. Wide right-dock (>= 1440px) & desktop bottom-dock (1280px): both stay open simultaneously
+  win.innerWidth = 1600;
+  dockOpen = true;
+  api.openInboxDrawer();
+  assert.equal(api.isOpen(), true);
+  assert.equal(dockOpen, true, 'wide right-dock viewport must allow side-by-side dock + drawer');
+  api.closeInboxDrawer();
+
+  bodyClassList.remove('dock-side-right');
+  win.innerWidth = 1280;
+  dockOpen = true;
+  api.openInboxDrawer();
+  assert.equal(api.isOpen(), true);
+  assert.equal(dockOpen, true, 'desktop bottom-dock viewport must allow offset dock + drawer');
+});
+
+test('CASE-NERV-708: inbox drawer lazy-loads inbox module, includes remote handoffs/org proposals, compacts cards, and polishes mobile UX', () => {
+  const indexHtml = read('shell-ui/src/main/webapp/index.html');
+  const drawerJs = read('shell-ui/src/main/webapp/js/07-inbox-drawer.js');
+  const drawerCss = read('shell-ui/src/main/webapp/css/18-domain-hubs-and-drawers.css');
+  const inboxJava = read('inbox-ui/src/main/java/dev/sayaya/nerv/inbox/Inbox.java');
+  const cardJava = read('inbox-ui/src/main/java/dev/sayaya/nerv/inbox/InboxDecisionCard.java');
+  const remoteJava = read('inbox-ui/src/main/java/dev/sayaya/nerv/inbox/InboxRemotePanel.java');
+
+  // 1. Lazy-load inbox GWT module on drawer open + unified pending count
+  assert.match(drawerJs, /!modules\.has\("inbox_drawer"\)/, 'refreshInboxDrawer must check whether inbox_drawer surface is registered');
+  assert.match(drawerJs, /screen\("inbox"\)/, 'refreshInboxDrawer must lazy-load inbox GWT module when inbox_drawer is not yet registered');
+  assert.match(drawerJs, /mountInboxDrawerSurface\(data\)/, 'refreshInboxDrawer must mount unified inbox_drawer surface');
+  assert.match(drawerJs, /countInboxPendingItems\(data\)/, 'drawer badge/count must aggregate items, remote_requests, org_proposals, and org_provisions');
+
+  // 2. Inbox.java registers inbox_drawer and renders remote_requests + org_proposals + org_provisions in DRAWER mode
+  assert.match(inboxJava, /Host\.register\("inbox_drawer",\s*this::renderDrawer\)/);
+  assert.match(inboxJava, /enum InboxSurface/);
+  assert.match(inboxJava, /remotePanel\.renderHandoff\(container,\s*job,\s*hKey\)/);
+  assert.match(inboxJava, /remotePanel\.renderOrgProposal\(container,\s*prop,\s*pid,\s*canApproveOrg\)/);
+  assert.match(inboxJava, /remotePanel\.renderOrgProvision\(container,\s*prov,\s*provId,\s*canApproveOrg\)/);
+  assert.match(remoteJava, /void renderHandoff\(HTMLElement mountParent,/);
+  assert.match(remoteJava, /void renderOrgProposal\(HTMLElement mountParent,/);
+  assert.match(remoteJava, /void renderOrgProvision\(HTMLElement mountParent,/);
+
+  // 3. Compact drawer card density preserving high-risk inspectEvidence contract
+  assert.match(cardJava, /boolean compactDrawer = effSurface\.isDrawer\(\);/);
+  assert.match(cardJava, /inbox-card is-drawer-card/);
+  assert.match(cardJava, /drawerDetails\.className = "inbox-drawer-details"/);
+  assert.match(cardJava, /if \(compactDrawer\) evGate\.open = false;/);
+  assert.match(cardJava, /RxHost\.inspectEvidence\(caseId,\s*id\)/);
+
+  // 4. Mobile (<= 720px) toolbar compactness, scrim backdrop click-to-close, and safe-area-inset-bottom
+  assert.match(indexHtml, /id="inbox-drawer-scrim"/);
+  assert.match(drawerJs, /scrim\.addEventListener\("click",\s*\(\)\s*=>\s*closeInboxDrawer\(\)\)/);
+  assert.match(drawerCss, /@media\s*\(max-width:\s*720px\)[\s\S]*\.inbox-drawer-toggle-label\s*\{\s*display:\s*none;/s);
+  assert.match(drawerCss, /@media\s*\(max-width:\s*720px\)[\s\S]*\.inbox-drawer-scrim\s*\{/s);
+  assert.match(drawerCss, /padding-bottom:\s*calc\(12px\s*\+\s*env\(safe-area-inset-bottom,\s*0px\)\);/);
+});

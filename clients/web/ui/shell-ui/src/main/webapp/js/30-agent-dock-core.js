@@ -695,6 +695,7 @@
 
     dockOpen = nextOpen;
     if (dockOpen$ && dockOpen$.getValue() !== nextOpen) dockOpen$.next(nextOpen);
+    if (typeof onDockDrawerOpenChanged === "function") onDockDrawerOpenChanged(nextOpen);
     clearDockAnimState(dock, drawer);
 
     if (dockOpen) {
@@ -757,9 +758,16 @@
 
   async function collapseOverlayDockForGuide() {
     if (!isDockOverlayCoveringViewport()) return false;
+    const drawer = $("dock-drawer");
     setDockDrawerOpen(false);
     if (!dockPrefersReducedMotion()) {
-      await new Promise(r => setTimeout(r, DOCK_CLOSE_ANIM_MS + 20));
+      const waitMs = DOCK_CLOSE_ANIM_MS + 20;
+      const abort$ = (typeof activeGuideRun !== "undefined" && activeGuideRun) ? activeGuideRun.abort$ : null;
+      if (typeof guideWaitDockClose === "function") {
+        await guideWaitDockClose(drawer, waitMs, abort$);
+      } else {
+        await new Promise(r => setTimeout(r, waitMs));
+      }
     }
     return true;
   }
@@ -1063,7 +1071,7 @@
       emitDockTarget();
       emitDockBusy();
       if (seatsChanged) renderDockMessages();
-      if (autoOpenDock) setDockOpen(true);
+      if (autoOpenDock) setDockDrawerOpen(true);
     } finally {
       if (current === epoch) dockSnapshotTails = null;
     }
@@ -1168,11 +1176,11 @@
         emitDockBusy();
         renderDockMessages();
       }
-      setDockOpen(true);
+      setDockDrawerOpen(true);
       return;
     }
-    setDockOpen(true);
-    loadDockSeats(zone, { incremental: true });
+    setDockDrawerOpen(true);
+    refreshDockSeats({ incremental: true });
   }
 
   function consumePreferredCaseTab(caseId) {

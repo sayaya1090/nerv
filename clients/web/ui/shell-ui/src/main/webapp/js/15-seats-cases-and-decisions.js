@@ -524,6 +524,18 @@
     const action=pending, current=epoch;
     submitting=true; $("apply").disabled=true;
     startConfirmProgress(action);
+    const trackBgOp = action.kind !== "unlock_shared_workspace_edit" && action.kind !== "leave_dirty";
+    const bgOpKey = trackBgOp ? bgOpKeyForAction(action) : "";
+    if (trackBgOp) {
+      const targetId = String(action.releaseId || action.seatId || action.projectId || action.peerId || action.body?.decision_id || "");
+      startBackgroundOp(bgOpKey, {
+        kind: action.kind,
+        targetId,
+        label: bgOpLabelForAction(action)
+      });
+    }
+    let bgOpFailed = false;
+    let bgOpErrMsg = "";
     try {
       if (action.kind==="unlock_shared_workspace_edit") {
         const cb = action.onConfirm;
@@ -676,6 +688,8 @@
         }
       }
     } catch(err) {
+      bgOpFailed = true;
+      bgOpErrMsg = String(err?.message || err || "");
       if (current===epoch && err.status===409 && action.kind==="decision") {await refresh(); if(current===epoch) showNotice(t("shell.conflict.inbox","수신함이 변경됐습니다. 최신 근거를 확인하고 다시 선택하세요."), true, true);}
       else if (current===epoch && err.status===400 && action.kind==="decision") {
         const key = action.body.case_id+"/"+action.body.decision_id;
@@ -688,6 +702,12 @@
       }
       else if(current===epoch) fail(err);
     } finally {
+      if (trackBgOp && bgOpKey) {
+        finishBackgroundOp(bgOpKey, {
+          status: bgOpFailed ? "error" : "done",
+          message: bgOpFailed ? bgOpErrMsg : ""
+        });
+      }
       submitting=false; $("apply").disabled=false; pending=null;
       closeConfirm();
     }

@@ -22,6 +22,80 @@ type ReleaseFailureTriageActionResult struct {
 	CreatedCaseID   string `json:"created_case_id,omitempty"`
 	ExternalRef     string `json:"external_ref,omitempty"`
 	RerunDispatched bool   `json:"rerun_dispatched,omitempty"`
+	Deduplicated    bool   `json:"deduplicated,omitempty"`
+}
+
+// ParseReleaseFailureExternalRef parses "release-failure:<releaseID>:<milestoneID>:<shortBinding>".
+func ParseReleaseFailureExternalRef(extRef string) (releaseID, milestoneID, shortBinding string, ok bool) {
+	rest, matched := strings.CutPrefix(strings.TrimSpace(extRef), "release-failure:")
+	if !matched || rest == "" {
+		return "", "", "", false
+	}
+	parts := strings.Split(rest, ":")
+	if len(parts) < 3 {
+		return "", "", "", false
+	}
+	shortBinding = strings.TrimSpace(parts[len(parts)-1])
+	milestoneID = strings.TrimSpace(parts[len(parts)-2])
+	releaseID = strings.TrimSpace(strings.Join(parts[:len(parts)-2], ":"))
+	if releaseID == "" || milestoneID == "" || shortBinding == "" {
+		return "", "", "", false
+	}
+	return releaseID, milestoneID, shortBinding, true
+}
+
+func shortReleaseBinding(binding string) string {
+	b := strings.TrimSpace(binding)
+	if len(b) > 12 {
+		return b[:12]
+	}
+	return b
+}
+
+// NormalizeReleaseFailureSignature extracts a canonical, job-agnostic failure signature
+// from a CI/script failure summary (e.g., "console-smoke (Smoke test demo in Chromium)" and
+// "build (Smoke test demo in Chromium)" both normalize to "smoke test demo in chromium").
+func NormalizeReleaseFailureSignature(summary string) string {
+	var firstLine string
+	for _, raw := range strings.Split(summary, "\n") {
+		if trimmed := strings.TrimSpace(raw); trimmed != "" {
+			firstLine = trimmed
+			break
+		}
+	}
+	if firstLine == "" {
+		return ""
+	}
+	candidate := firstLine
+	if openIdx := strings.LastIndexByte(firstLine, '('); openIdx >= 0 {
+		if closeIdx := strings.LastIndexByte(firstLine, ')'); closeIdx > openIdx+1 {
+			inner := strings.TrimSpace(firstLine[openIdx+1 : closeIdx])
+			// Ignore trivial parentheticals such as timings "(0.01s)" or empty parens "()".
+			if len(inner) >= 4 && !strings.HasSuffix(inner, "s") || len(strings.Fields(inner)) >= 2 {
+				candidate = inner
+			}
+		}
+	}
+	return strings.ToLower(strings.Join(strings.Fields(candidate), " "))
+}
+
+func extractCaseFailureSignature(c *caseflow.Case) string {
+	if c == nil {
+		return ""
+	}
+	if idx := strings.Index(c.Details, "## 실패 요약\n"); idx >= 0 {
+		rest := c.Details[idx+len("## 실패 요약\n"):]
+		if end := strings.Index(rest, "\n## "); end >= 0 {
+			rest = rest[:end]
+		}
+		if sig := NormalizeReleaseFailureSignature(rest); sig != "" {
+			return sig
+		}
+	}
+	if _, after, ok := strings.Cut(c.Goal, " — "); ok {
+		return NormalizeReleaseFailureSignature(after)
+	}
+	return ""
 }
 
 // ParseReleaseFailureTriageRef splits a "<releaseID>:<milestoneID>" RefID into its components.
@@ -331,26 +405,9 @@ func (s *Service) ExecuteReleaseFailureTriageAction(ctx context.Context, card ca
 		if binding == "" {
 			binding = releaseCandidateBinding(rel)
 		}
-		shortBinding := binding
-		if len(shortBinding) > 12 {
-			shortBinding = shortBinding[:12]
-		}
+		shortBinding := shortReleaseBinding(binding)
 		extRef := fmt.Sprintf("release-failure:%s:%s:%s", releaseID, milestoneID, shortBinding)
 		res.ExternalRef = extRef
-
-		// Prevent duplicate fix cases for the same (release, milestone, candidate).
-		if existingIDs, lErr := s.store.ListCases(ctx); lErr == nil {
-			for _, cid := range existingIDs {
-				c, cErr := s.LoadCase(ctx, cid)
-				if cErr != nil || c == nil {
-					continue
-				}
-				if c.ExternalRef == extRef && c.State != caseflow.Closed {
-					res.CreatedCaseID = c.ID
-					return res, nil
-				}
-			}
-		}
 
 		var ms delivery.TestMilestone
 		for _, m := range rel.TestSchedule {
@@ -370,6 +427,39 @@ func (s *Service) ExecuteReleaseFailureTriageAction(ctx context.Context, card ca
 		artifactURI := strings.TrimSpace(ms.ArtifactURI)
 		if artifactURI == "" {
 			artifactURI = extractEvidenceField(card.TriedAndEvidence, "artifact_uri:")
+		}
+		failSig := NormalizeReleaseFailureSignature(summary)
+
+		// Prevent duplicate fix cases for:
+		// (1) the exact same (release, milestone, candidate), or
+		// (2) the same (release, candidate) with an identical failure step signature
+		//     (e.g. ci.yml console-smoke and console-demo-pages.yml build failing on the same step).
+		if existingIDs, lErr := s.store.ListCases(ctx); lErr == nil {
+			var sigMatch *caseflow.Case
+			for _, cid := range existingIDs {
+				c, cErr := s.LoadCase(ctx, cid)
+				if cErr != nil || c == nil || c.State == caseflow.Closed || c.Aborted {
+					continue
+				}
+				if c.ExternalRef == extRef {
+					res.CreatedCaseID = c.ID
+					return res, nil
+				}
+				if sigMatch == nil && failSig != "" && c.State != caseflow.Verified && !s.GetCaseArchive(c.ID, zone.Secure, c.Zone).Archived {
+					refRel, _, refBind, ok := ParseReleaseFailureExternalRef(c.ExternalRef)
+					if ok && refRel == releaseID && refBind == shortBinding {
+						if extractCaseFailureSignature(c) == failSig {
+							sigMatch = c
+						}
+					}
+				}
+			}
+			if sigMatch != nil {
+				_ = s.linkDuplicateReleaseFailureToCase(ctx, sigMatch, releaseID, milestoneID, ms.StageID, ms.Workflow, artifactURI, binding, failSig, summary)
+				res.CreatedCaseID = sigMatch.ID
+				res.Deduplicated = true
+				return res, nil
+			}
 		}
 		verLabel := strings.TrimSpace(rel.Version)
 		if verLabel == "" {
@@ -477,4 +567,136 @@ func (s *Service) ExecuteReleaseFailureTriageAction(ctx context.Context, card ca
 	default:
 		return res, fmt.Errorf("unsupported release_failure_triage option %q", option)
 	}
+}
+
+func formatLinkedReleaseFailureLine(milestoneID, workflow, artifactURI string) string {
+	var parts []string
+	if wf := strings.TrimSpace(workflow); wf != "" {
+		parts = append(parts, "`"+wf+"`")
+	}
+	if uri := strings.TrimSpace(artifactURI); uri != "" {
+		parts = append(parts, uri)
+	}
+	if len(parts) == 0 {
+		return fmt.Sprintf("- `%s`", strings.TrimSpace(milestoneID))
+	}
+	return fmt.Sprintf("- `%s` (%s)", strings.TrimSpace(milestoneID), strings.Join(parts, " · "))
+}
+
+func (s *Service) linkDuplicateReleaseFailureToCase(ctx context.Context, existing *caseflow.Case, releaseID, milestoneID, stageID, workflow, artifactURI, binding, failureSig, summary string) error {
+	if existing == nil || strings.TrimSpace(existing.ID) == "" {
+		return nil
+	}
+	line := formatLinkedReleaseFailureLine(milestoneID, workflow, artifactURI)
+	if strings.Contains(existing.Details, line) {
+		return nil
+	}
+	raw, err := json.Marshal(map[string]any{
+		"kind":              "release_failure_linked",
+		"release_id":        strings.TrimSpace(releaseID),
+		"milestone_id":      strings.TrimSpace(milestoneID),
+		"stage_id":          strings.TrimSpace(stageID),
+		"workflow":          strings.TrimSpace(workflow),
+		"artifact_uri":      strings.TrimSpace(artifactURI),
+		"candidate_sha":     strings.TrimSpace(binding),
+		"failure_signature": strings.TrimSpace(failureSig),
+		"summary":           strings.TrimSpace(summary),
+	})
+	if err != nil {
+		return err
+	}
+	_, err = s.store.AppendCase(ctx, existing.ID, ledger.Event{
+		Type:   ledger.EvidenceRecorded,
+		Zone:   existing.Zone,
+		CaseID: existing.ID,
+		Actor:  ledger.Actor{Kind: "system", ID: "release_ci"},
+		Data:   raw,
+	})
+	if err == nil {
+		s.notifyRuntimeChange(existing.Zone)
+	}
+	return err
+}
+
+// CleanupObsoleteReleaseFailureTriageCases closes and archives unstarted (waiting)
+// release-failure triage cases bound to an older candidate_sha once releaseID advances
+// to newCandidateBinding, preventing redundant triage runs after a fix PR has merged.
+func (s *Service) CleanupObsoleteReleaseFailureTriageCases(ctx context.Context, releaseID, newCandidateBinding string) ([]string, error) {
+	cleanRel := strings.TrimSpace(releaseID)
+	newShort := shortReleaseBinding(newCandidateBinding)
+	if cleanRel == "" || newShort == "" {
+		return nil, nil
+	}
+	caseIDs, err := s.store.ListCases(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var cleaned []string
+	for _, cid := range caseIDs {
+		c, cErr := s.LoadCase(ctx, cid)
+		if cErr != nil || c == nil {
+			continue
+		}
+		if c.State == caseflow.Closed || c.State == caseflow.Verified || c.Aborted {
+			continue
+		}
+		if s.GetCaseArchive(c.ID, zone.Secure, c.Zone).Archived {
+			continue
+		}
+		refRel, _, refBind, ok := ParseReleaseFailureExternalRef(c.ExternalRef)
+		if !ok || refRel != cleanRel || refBind == "" || refBind == newShort {
+			continue
+		}
+		// Only clean up waiting/unstarted triage cases (never interrupt running or PR-backed work).
+		if c.State != caseflow.Triage && !(c.State == caseflow.Investigating && !c.EvidenceSecured) {
+			continue
+		}
+		if len(c.PullRequests) > 0 {
+			continue
+		}
+		if slices.ContainsFunc(s.ListActiveRuns(zone.Secure), func(run ActiveRunInfo) bool { return run.CaseID == c.ID }) {
+			continue
+		}
+		reason := fmt.Sprintf("release %s candidate_sha advanced to %s", cleanRel, newShort)
+		rawMove, mErr := json.Marshal(map[string]any{
+			"from":   string(c.State),
+			"to":     string(caseflow.Closed),
+			"reason": reason,
+		})
+		if mErr != nil {
+			continue
+		}
+		rawClose, mErr := json.Marshal(map[string]any{
+			"resolution":           "superseded",
+			"reason":               reason,
+			"superseded_candidate": newShort,
+		})
+		if mErr != nil {
+			continue
+		}
+		if _, aErr := s.store.AppendCase(ctx, c.ID,
+			ledger.Event{
+				Type:   ledger.HillMoved,
+				Zone:   c.Zone,
+				CaseID: c.ID,
+				Actor:  ledger.Actor{Kind: "system", ID: "release_ci"},
+				Data:   rawMove,
+			},
+			ledger.Event{
+				Type:   ledger.CaseClosed,
+				Zone:   c.Zone,
+				CaseID: c.ID,
+				Actor:  ledger.Actor{Kind: "system", ID: "release_ci"},
+				Data:   rawClose,
+			},
+		); aErr != nil {
+			continue
+		}
+		_, _ = s.SetCaseArchived(ctx, c.ID, true)
+		cleaned = append(cleaned, c.ID)
+	}
+	if len(cleaned) > 0 {
+		s.notifyRuntimeChange(zone.Secure)
+	}
+	return cleaned, nil
 }

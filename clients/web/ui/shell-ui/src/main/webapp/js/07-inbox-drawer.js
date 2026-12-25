@@ -1,6 +1,43 @@
   // Global context-preserving Approval Queue Drawer (#inbox-drawer)
   let inboxDrawerOpen = false;
   let inboxDrawerBound = false;
+  let dockCollapsedByInboxDrawer = false;
+  let inboxDrawerDockMutation = false;
+
+  function isInboxDrawerMutuallyExclusiveWithDock() {
+    if (typeof window === "undefined") return false;
+    const vw = Number(window.innerWidth || 0);
+    const isNarrow = vw > 0
+      ? vw <= 960
+      : Boolean(window.matchMedia && window.matchMedia("(max-width: 960px)").matches);
+    if (isNarrow) return true;
+    const isRightDocked = Boolean(typeof document !== "undefined" && document.body && document.body.classList.contains("dock-side-right"));
+    if (isRightDocked && (vw > 0 ? vw < 1440 : Boolean(window.matchMedia && window.matchMedia("(max-width: 1439px)").matches))) {
+      return true;
+    }
+    return false;
+  }
+
+  function onDockDrawerOpenChanged(isOpen) {
+    if (inboxDrawerDockMutation) return;
+    dockCollapsedByInboxDrawer = false;
+    if (isOpen && inboxDrawerOpen && isInboxDrawerMutuallyExclusiveWithDock()) {
+      closeInboxDrawer({skipDockRestore: true});
+    }
+  }
+
+  if (rx && contextSubject && typeof rx.distinctUntilChanged === "function") {
+    contextSubject
+      .pipe(
+        rx.map(c => `${c.zone}|${c.workspace}`),
+        rx.distinctUntilChanged()
+      )
+      .subscribe(() => {
+        if (!inboxDrawerOpen) return;
+        if (zone !== "secure") closeInboxDrawer();
+        else refreshInboxDrawer();
+      });
+  }
 
   function syncInboxDrawerToggle(pendingCount, allowed) {
     const btn = $("inbox-drawer-toggle");
@@ -28,10 +65,12 @@
     const toggleBtn = $("inbox-drawer-toggle");
     const closeBtn = $("inbox-drawer-close");
     const openFullBtn = $("inbox-drawer-open-full");
+    const scrim = $("inbox-drawer-scrim");
     if (!toggleBtn) return;
     inboxDrawerBound = true;
     toggleBtn.addEventListener("click", () => toggleInboxDrawer());
     if (closeBtn) closeBtn.addEventListener("click", () => closeInboxDrawer());
+    if (scrim) scrim.addEventListener("click", () => closeInboxDrawer());
     if (openFullBtn) {
       openFullBtn.addEventListener("click", () => {
         closeInboxDrawer();
@@ -57,21 +96,50 @@
     const toggleBtn = $("inbox-drawer-toggle");
     if (!drawer) return;
     inboxDrawerOpen = true;
+    if (typeof document !== "undefined" && document.body) {
+      document.body.classList.toggle("inbox-drawer-open", true);
+    }
+    if (isInboxDrawerMutuallyExclusiveWithDock() && typeof dockOpen !== "undefined" && dockOpen && typeof setDockDrawerOpen === "function") {
+      dockCollapsedByInboxDrawer = true;
+      inboxDrawerDockMutation = true;
+      try {
+        setDockDrawerOpen(false);
+      } finally {
+        inboxDrawerDockMutation = false;
+      }
+    }
     drawer.hidden = false;
     drawer.classList.add("is-open");
+    const scrim = $("inbox-drawer-scrim");
+    if (scrim) scrim.hidden = false;
     if (toggleBtn) toggleBtn.setAttribute("aria-expanded", "true");
     refreshInboxDrawer();
   }
 
-  function closeInboxDrawer() {
+  function closeInboxDrawer(opts = {}) {
     const drawer = $("inbox-drawer");
     const toggleBtn = $("inbox-drawer-toggle");
+    const scrim = $("inbox-drawer-scrim");
     inboxDrawerOpen = false;
+    if (typeof document !== "undefined" && document.body) {
+      document.body.classList.toggle("inbox-drawer-open", false);
+    }
     if (drawer) {
       drawer.classList.remove("is-open");
       drawer.hidden = true;
     }
+    if (scrim) scrim.hidden = true;
     if (toggleBtn) toggleBtn.setAttribute("aria-expanded", "false");
+    const shouldRestoreDock = dockCollapsedByInboxDrawer && !opts.skipDockRestore;
+    dockCollapsedByInboxDrawer = false;
+    if (shouldRestoreDock && typeof dockOpen !== "undefined" && !dockOpen && typeof setDockDrawerOpen === "function") {
+      inboxDrawerDockMutation = true;
+      try {
+        setDockDrawerOpen(true);
+      } finally {
+        inboxDrawerDockMutation = false;
+      }
+    }
   }
 
   function toggleInboxDrawer() {
@@ -79,17 +147,56 @@
     else openInboxDrawer();
   }
 
+  function countInboxPendingItems(data) {
+    const items = Array.isArray(data?.items) ? data.items.filter(it => it && !it.resolved).length : 0;
+    const handoffs = Array.isArray(data?.remote_requests) ? data.remote_requests.filter(Boolean).length : 0;
+    const orgProposals = Array.isArray(data?.org_proposals) ? data.org_proposals.filter(Boolean).length : 0;
+    const orgProvisions = Array.isArray(data?.org_provisions)
+      ? data.org_provisions.filter(p => p && p.state !== "completed").length
+      : 0;
+    return items + handoffs + orgProposals + orgProvisions;
+  }
+
+  function mountInboxDrawerSurface(data) {
+    const drawerRenderer = modules.get("inbox_drawer");
+    if (typeof drawerRenderer !== "function") return false;
+    drawerRenderer(JSON.stringify(data || {}), "inbox-drawer-body");
+    return true;
+  }
+
   async function refreshInboxDrawer() {
     const body = $("inbox-drawer-body");
     const countEl = $("inbox-drawer-count");
+    const badgeEl = $("inbox-drawer-badge");
+    const toggleBtn = $("inbox-drawer-toggle");
     if (!body || !inboxDrawerOpen) return;
     try {
-      const data = await request("/api/inbox?zone=" + encodeURIComponent(zone || "secure"));
+      const needModule = !modules.has("inbox_drawer") && typeof screen === "function";
+      if (needModule && !body.children.length) {
+        const loadingEl = document.createElement("p");
+        loadingEl.className = "inbox-drawer-empty inbox-drawer-loading";
+        loadingEl.textContent = t("shell.inboxDrawer.loading", "결재 화면을 불러오는 중입니다…");
+        body.replaceChildren(loadingEl);
+      }
+      const [data] = await Promise.all([
+        request("/api/inbox?zone=" + encodeURIComponent(zone || "secure")),
+        needModule ? screen("inbox").catch(() => null) : Promise.resolve(null)
+      ]);
       if (!inboxDrawerOpen) return;
+      const totalPending = countInboxPendingItems(data);
+      const cap = totalPending > 99 ? "99+" : String(totalPending);
+      if (countEl) countEl.textContent = cap;
+      if (badgeEl) {
+        badgeEl.textContent = cap;
+        badgeEl.classList.toggle("has-pending", totalPending > 0);
+      }
+      if (toggleBtn) toggleBtn.classList.toggle("has-pending", totalPending > 0);
+      if (mountInboxDrawerSurface(data)) {
+        return;
+      }
       const items = Array.isArray(data?.items) ? data.items.filter(it => it && !it.resolved) : [];
       const snapshot = String(data?.snapshot_token || "");
       const goals = data?.case_goals || {};
-      if (countEl) countEl.textContent = String(items.length);
       body.replaceChildren();
       if (!items.length) {
         const emptyEl = document.createElement("p");

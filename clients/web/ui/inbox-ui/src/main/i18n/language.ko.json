@@ -166,5 +166,19 @@
   "inbox.dossierPrefix": "기억",
   "inbox.dossierPrinciples": "원칙",
   "inbox.dossierCorrections": "교정",
-  "inbox.dossierChipTooltip": "컴패니언 장기 기억(RoleDossier) 보기"
+  "inbox.dossierChipTooltip": "컴패니언 장기 기억(RoleDossier) 보기",
+  "inbox.drawer.moreDetails": "상세 근거 및 메타 정보",
+  "inbox.triage.toolbarAria": "결재 유형 필터 및 일괄 처리",
+  "inbox.filter.all": "전체",
+  "inbox.filter.casePropose": "케이스 제안",
+  "inbox.filter.deployApprove": "배포 승인",
+  "inbox.filter.handoff": "원격 핸드오프",
+  "inbox.filter.protectedPaths": "보호 경로",
+  "inbox.filter.other": "기타",
+  "inbox.batch.selectAllLowRisk": "저위험 전체 선택",
+  "inbox.batch.clearSelection": "선택 해제",
+  "inbox.batch.approveSelected": "선택 일괄 승인",
+  "inbox.batch.deferSelected": "선택 일괄 보류",
+  "inbox.batch.selectCard": "일괄 결재 선택",
+  "inbox.batch.selectShort": "선택"
 }

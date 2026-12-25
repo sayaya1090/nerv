@@ -59,6 +59,17 @@ final class InboxDecisionCard {
     }
 
     void renderDecision(JSONObject payload, JSONObject row, String id, String caseId, String cardKey) {
+        renderDecision(root(), payload, row, id, caseId, cardKey, InboxSurface.PAGE);
+    }
+
+    void renderDecision(HTMLElement mountParent, JSONObject payload, JSONObject row, String id, String caseId, String cardKey) {
+        renderDecision(mountParent, payload, row, id, caseId, cardKey, InboxSurface.PAGE);
+    }
+
+    void renderDecision(HTMLElement mountParent, JSONObject payload, JSONObject row, String id, String caseId, String cardKey, InboxSurface surface) {
+        HTMLElement effParent = mountParent == null ? root() : mountParent;
+        InboxSurface effSurface = surface == null ? InboxSurface.PAGE : surface;
+        boolean compactDrawer = effSurface.isDrawer();
         JSONObject inquiriesMap = obj(payload, "inquiries");
         JSONObject assigneesMap = obj(payload, "assignees");
         JSONObject caseLinksMap = obj(payload, "case_links");
@@ -80,10 +91,32 @@ final class InboxDecisionCard {
         String headerCode = !caseId.isEmpty()
                 ? (caseId + " / " + id)
                 : (!refId.isEmpty() ? (refId + " / " + id) : id);
-        HTMLElement c = card(headerCode, cardTitle, decisionKindLabel(kind));
+        HTMLElement c = cardIn(effParent, headerCode, cardTitle, decisionKindLabel(kind), "");
         c.setAttribute("data-decision-id", id);
-        c.className = "inbox-card";
+        c.className = compactDrawer ? "inbox-card is-drawer-card" : "inbox-card";
         decorateCardBadge(c, decisionKindIcon(kind));
+        if (!compactDrawer && isBatchApproveEligible(row)) {
+            Element hdr = c.querySelector("header");
+            if (hdr != null) {
+                HTMLElement selWrap = (HTMLElement) DomGlobal.document.createElement("label");
+                selWrap.className = "inbox-batch-select";
+                selWrap.setAttribute("data-dirty-ignore", "true");
+                HTMLElement cb = add(selWrap, "md-checkbox", "");
+                cb.setAttribute("aria-label", Labels.t("inbox.batch.selectCard", "일괄 결재 선택"));
+                boolean checked = host.selectedBatchKeys.contains(cardKey);
+                Js.asPropertyMap(cb).set("checked", checked);
+                if (checked) cb.setAttribute("checked", "");
+                cb.addEventListener("change", evt -> {
+                    Object v = Js.asPropertyMap(cb).get("checked");
+                    boolean isChecked = v instanceof Boolean ? (Boolean) v : cb.hasAttribute("checked");
+                    if (isChecked) host.selectedBatchKeys.add(cardKey);
+                    else host.selectedBatchKeys.remove(cardKey);
+                    host.syncBatchToolbar();
+                });
+                add(selWrap, "span", Labels.t("inbox.batch.selectShort", "선택"));
+                hdr.insertBefore(selWrap, hdr.firstChild);
+            }
+        }
         if (!caseGoal.isEmpty() && !decisionHeadline.isEmpty() && !caseGoal.equals(decisionHeadline)) {
             HTMLElement subH = add(c, "div", "");
             subH.className = "inbox-decision-sub";
@@ -183,7 +216,25 @@ final class InboxDecisionCard {
             externalLinks(c, values(caseLinksMap, caseId));
         }
 
-        HTMLElement summaryStrip = add(c, "div", "");
+        HTMLElement detailTarget = c;
+        HTMLDetailsElement drawerDetails = null;
+        if (compactDrawer) {
+            HTMLElement chipRow = add(c, "div", "");
+            chipRow.className = "inbox-drawer-meta-chips";
+            HTMLElement riskChip = add(chipRow, "span", riskTierLabel(riskTier));
+            riskChip.className = highRisk ? "badge warn" : "badge neutral";
+            if (!str(row, "ref_id").isEmpty()) {
+                HTMLElement refChip = add(chipRow, "span", str(row, "ref_id"));
+                refChip.className = "badge neutral";
+            }
+            drawerDetails = (HTMLDetailsElement) DomGlobal.document.createElement("details");
+            drawerDetails.className = "inbox-drawer-details";
+            HTMLElement sum = add(drawerDetails, "summary", Labels.t("inbox.drawer.moreDetails", "상세 근거 및 메타 정보"));
+            sum.className = "inbox-drawer-details-summary";
+            detailTarget = drawerDetails;
+        }
+
+        HTMLElement summaryStrip = add(detailTarget, "div", "");
         summaryStrip.className = "inbox-summary-grid";
         summaryCell(summaryStrip, Labels.t("inbox.s001", "결정 유형"), decisionKindLabel(kind), Icons.COMPASS_DRAFTING);
         summaryCell(summaryStrip, Labels.t("inbox.s002", "위험 등급"), riskTierLabel(riskTier), highRisk ? Icons.TRIANGLE_EXCLAMATION_SOLID : Icons.SHIELD_CHECK);
@@ -220,36 +271,40 @@ final class InboxDecisionCard {
 
         JSONObject decisionContextsMap = obj(payload, "decision_contexts");
         if (decisionContextsMap != null) {
-            InboxDecisionContextRenderer.renderDecisionContextBrief(c, obj(decisionContextsMap, id), kind);
+            if (compactDrawer) {
+                InboxDecisionContextRenderer.renderDecisionContextBrief(detailTarget, obj(decisionContextsMap, id), kind);
+            } else {
+                InboxDecisionContextRenderer.renderDecisionContextBrief(c, obj(decisionContextsMap, id), kind);
+            }
         }
 
         JSONObject review = obj(row, "declassify");
         boolean declass = "declassify".equals(kind);
         boolean reviewable = review != null && !str(review, "source_sha256").isEmpty() && !str(review, "public_payload_sha256").isEmpty();
         if (reviewable) {
-            HTMLElement declassMeta = add(c, "div", "");
+            HTMLElement declassMeta = add(detailTarget, "div", "");
             declassMeta.className = "inbox-summary-grid";
             summaryCell(declassMeta, Labels.t("inbox.s005", "사내 원본"), str(review, "source_uri"), Icons.LOCK);
             summaryCell(declassMeta, Labels.t("inbox.s006", "외부 게시 경로"), str(review, "target_public_uri"), Icons.GLOBE);
             summaryCell(declassMeta, Labels.t("inbox.s007", "무결성 대조"), Labels.t("inbox.s008", "원본 및 공개본 위변조 방지 고정됨"), Icons.SHIELD_CHECK_SOLID);
-            add(c, "pre", str(review, "public_payload"));
+            add(detailTarget, "pre", str(review, "public_payload"));
         } else if (declass) {
-            add(c, "p", Labels.t("inbox.s009", "검토할 공개본이 없습니다. 원본을 확인하고 반출을 다시 요청하세요."));
+            add(detailTarget, "p", Labels.t("inbox.s009", "검토할 공개본이 없습니다. 원본을 확인하고 반출을 다시 요청하세요."));
         } else if (!str(row, "target_sha256").isEmpty()) {
-            fieldWithIcon(c, Labels.t("inbox.s007", "무결성 대조"), Labels.t("inbox.s010", "승인 대상 스냅샷 고정됨"), Icons.SHIELD_CHECK_SOLID);
+            fieldWithIcon(detailTarget, Labels.t("inbox.s007", "무결성 대조"), Labels.t("inbox.s010", "승인 대상 스냅샷 고정됨"), Icons.SHIELD_CHECK_SOLID);
         }
 
         if (ciReportsMap != null) {
-            renderCIReport(c, obj(ciReportsMap, id));
+            renderCIReport(detailTarget, obj(ciReportsMap, id));
         }
         if (gitopsReportsMap != null) {
-            renderGitOpsReport(c, obj(gitopsReportsMap, id));
+            renderGitOpsReport(detailTarget, obj(gitopsReportsMap, id));
         }
         if (canaryReportsMap != null) {
-            renderCanaryReport(c, obj(canaryReportsMap, id));
+            renderCanaryReport(detailTarget, obj(canaryReportsMap, id));
         }
         if (docRefsMap != null) {
-            renderDocReferences(c, values(docRefsMap, id));
+            renderDocReferences(detailTarget, values(docRefsMap, id));
         }
 
         // High-risk unresolved approvals require a server-issued one-time `evidence_token` minted by
@@ -318,6 +373,7 @@ final class InboxDecisionCard {
             boolean defaultOpen = !host.collapsedEvidenceGates.contains(cardKey);
             boolean hadFailedMint = host.failedEvidenceGates.contains(cardKey) && !tokenReady[0];
             if (defaultOpen) evGate.open = true;
+            if (compactDrawer) evGate.open = false;
             HTMLElement gateSummary = add(evGate, "summary", "");
             Element gateIcon = Icons.inline(gateSummary,
                     tokenReady[0] ? Icons.SHIELD_CHECK_SOLID : (hadFailedMint ? Icons.TRIANGLE_EXCLAMATION_SOLID : Icons.SHIELD_CHECK));
@@ -360,9 +416,9 @@ final class InboxDecisionCard {
         } else {
             for (JSONValue item : evItems) {
                 String line = humanizeEvidenceLine(item.isString().stringValue());
-                if ("agent_clarify".equals(kind)) renderMarkdown(c, item.isString().stringValue());
+                if ("agent_clarify".equals(kind)) renderMarkdown(detailTarget, item.isString().stringValue());
                 else if (!line.isEmpty()) {
-                    HTMLElement bq = add(c, "blockquote", "");
+                    HTMLElement bq = add(detailTarget, "blockquote", "");
                     bq.className = "md-quote";
                     renderMarkdown(bq, line);
                 }
@@ -489,6 +545,9 @@ final class InboxDecisionCard {
                 }
                 Host.resolve(caseId, id, key, label, snapshot, host.evidenceTokens.getOrDefault(cardKey, ""));
             });
+        }
+        if (drawerDetails != null) {
+            c.appendChild(drawerDetails);
         }
         List<JSONValue> sysActions = values(row, "system_actions");
         if (!clarifySecondary.isEmpty() || !sysActions.isEmpty()) {
