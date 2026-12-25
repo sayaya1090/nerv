@@ -17,8 +17,13 @@ subprojects {
         add("compileOnly", "org.gwtproject:gwt-user:2.13.1")
         add("implementation", catalog.findLibrary("elemento-core").get())
         add("implementation", catalog.findLibrary("rx").get())
+        add("testImplementation", catalog.findLibrary("junit-jupiter").get())
+        add("testRuntimeOnly", catalog.findLibrary("junit-platform-launcher").get())
         if (name != "nerv-bridge") add("implementation", project(":nerv-bridge"))
         if (name in screenProjects) add("implementation", project(":ui-components"))
+    }
+    tasks.withType<Test>().configureEach {
+        useJUnitPlatform()
     }
     extensions.getByName("gwt").withGroovyBuilder {
         setProperty("gwtVersion", "2.13.1")
@@ -88,6 +93,7 @@ val uiUnitTest = tasks.register<Exec>("uiUnitTest") {
 }
 tasks.named("check") {
     dependsOn(uiUnitTest)
+    subprojects.forEach { dependsOn(":${it.name}:test") }
 }
 tasks.register<Sync>("assembleConsole") {
     dependsOn(mergeI18n, assembleShellAssets, uiUnitTest)

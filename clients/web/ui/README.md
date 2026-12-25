@@ -21,3 +21,29 @@ Material Web 컴포넌트는 [sayaya-ui v2.5.0.9](https://github.com/sayaya1090/
 - 로컬: 저장소 루트에서 `make console-demo` 후 http://127.0.0.1:18571/nerv/
 - 배포: `main`에 `clients/web/ui/**` 변경이 들어오면 `.github/workflows/console-demo-pages.yml`이 콘솔을 빌드하고, `demo/demo-smoke.cjs` 브라우저 검증을 통과한 경우에만 공개 저장소 `sayaya1090/nerv-demo`의 `gh-pages`에 게시합니다(https://sayaya1090.github.io/nerv-demo/). nerv는 비공개라 요금제상 Pages를 직접 쓸 수 없어 빌드 결과물만 별도 저장소에 올립니다. 시크릿 `NERV_DEMO_DEPLOY_KEY`가 필요합니다.
 - 데모 토큰: 관리자 `demo-manager`, 열람자(open 구역) `demo-viewer`. 로그인 화면의 체험 버튼으로도 들어갈 수 있습니다.
+
+## GWT 모듈 클린 아키텍처 가이드 (`domain` · `usecase` · `interfaces`)
+
+신규 기능 추가나 리팩토링 시 MAGI 웹 콘솔과 동일한 3계층 구조를 적용해 정책·상태 로직을 GWT/DOM 의존 없이 JVM 단위 테스트(JUnit 5)로 빠르게 검증합니다. 1차 파일럿은 `inbox-ui`에 적용되어 있습니다.
+
+### 계층 구조 및 의존 방향
+```
+interfaces (DOM 뷰 · Host*Source 어댑터)
+    ↓
+usecase (*Store 상태 저장소 · *Source 포트 인터페이스)
+    ↓
+domain (순수 Java 판정·분류·정렬 정책 · 불변 DTO)
+```
+
+- **`domain`**: GWT(`com.google.gwt.*`), `elemental2`, `Host.*` import를 금지합니다. 순수 Java로 분류(`DecisionFilter`), 정책(`BatchPolicy`), 불변 모델(`DecisionCardModel`)을 정의합니다.
+- **`usecase`**: `ui-components`의 순수 Java 반응형 상태 셀 `StateValue<T>`(`BehaviorSubject` 의미론)로 `*Store`를 구현하고, 외부 부작용(JS 브리지·API 호출·이벤트 구독)은 `*Source` 포트 인터페이스 뒤에 둡니다.
+- **`interfaces`**: `Host*Source`가 `Host.*` / `Live.*` 호출을 캡슐화하고, 진입점·뷰 클래스는 Store 상태를 구독해 DOM만 렌더링합니다.
+- **JVM 단위 테스트 (`<module>/src/test/java`)**: `Fake*Source` 테스트 더블을 주입해 GWT 컴파일 없이 `./gradlew test`로 정책과 상태 전이를 직접 검증합니다.
+
+### 후속 화면 확산 로드맵
+| 모듈 | 권장 `domain` | 권장 `usecase` | 권장 `interfaces` |
+|---|---|---|---|
+| `inbox-ui` (1차 완료) | `DecisionFilter`, `BatchPolicy`, `DecisionCardModel` | `InboxStore`, `InboxSource` | `HostInboxSource`, `Inbox`, `InboxDecisionCard` |
+| `releases-ui` | `ReleaseFilter`, `MilestoneGatePolicy`, `ReleaseSummaryModel` | `ReleaseStore`, `ReleaseSource` | `HostReleaseSource`, `Releases`, `ReleaseDetailCard` |
+| `cases-ui` | `CaseFilter`, `CaseStepPolicy`, `CaseCardModel` | `CasesStore`, `CasesSource` | `HostCasesSource`, `Cases`, `CaseDetailPanel` |
+| `seats-ui` | `SeatFilter`, `RoleEditorPolicy`, `SeatCardModel` | `SeatsStore`, `SeatsSource` | `HostSeatsSource`, `Seats`, `SeatEditorForm` |

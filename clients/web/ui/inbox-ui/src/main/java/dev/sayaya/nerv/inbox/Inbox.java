@@ -5,6 +5,12 @@ import dev.sayaya.nerv.components.Labels;
 import dev.sayaya.nerv.components.Live;
 import dev.sayaya.nerv.components.SessionSuggestBox;
 import dev.sayaya.nerv.components.SubscriptionBag;
+import dev.sayaya.nerv.inbox.domain.BatchPolicy;
+import dev.sayaya.nerv.inbox.domain.DecisionCardModel;
+import dev.sayaya.nerv.inbox.domain.DecisionFilter;
+import dev.sayaya.nerv.inbox.interfaces.HostInboxSource;
+import dev.sayaya.nerv.inbox.usecase.InboxSource;
+import dev.sayaya.nerv.inbox.usecase.InboxStore;
 import dev.sayaya.rx.Observable;
 import jsinterop.base.JsPropertyMap;
 
@@ -62,7 +68,9 @@ public class Inbox implements EntryPoint {
     final Map<String, String> draftHandoffReports = new HashMap<>();
     final Map<String, String[]> pendingQuestions = new HashMap<>();
     final Map<String, String[]> failedQuestions = new HashMap<>();
-    String activeFilter = "all";
+    final InboxSource inboxSource = new HostInboxSource();
+    final InboxStore store = new InboxStore(inboxSource);
+    String activeFilter = DecisionFilter.ALL;
     final Set<String> selectedBatchKeys = new LinkedHashSet<>();
     private Runnable batchToolbarSync;
     final InboxRemotePanel remotePanel = new InboxRemotePanel(this);
@@ -73,7 +81,7 @@ public class Inbox implements EntryPoint {
         if (inv$ != null) {
             inv$.subscribe(this::clearToken);
         } else {
-            Host.onEvidenceInvalidated(this::clearToken);
+            inboxSource.subscribeEvidenceInvalidations(this::clearToken);
         }
         Host.register("inbox", this::render);
         Host.register("inbox_drawer", this::renderDrawer);
@@ -127,6 +135,14 @@ public class Inbox implements EntryPoint {
 
         if (surface.isDrawer()) {
             container.innerHTML = "";
+        } else {
+            List<DecisionCardModel> models = new ArrayList<>();
+            for (JSONValue value : values(payload, "items")) {
+                JSONObject row = value.isObject();
+                if (row == null) continue;
+                models.add(toDecisionCardModel(row));
+            }
+            store.loadSnapshot(str(payload, "snapshot_token"), models);
         }
 
         List<JSONObject> decisionRows = new ArrayList<>();
@@ -187,6 +203,7 @@ public class Inbox implements EntryPoint {
                     activeFilter = "all";
                 }
             }
+            store.setFilter(activeFilter);
             if (totalCount > 0) {
                 final int fTotal = totalCount;
                 final int fCasePropose = countCasePropose;
@@ -290,29 +307,11 @@ public class Inbox implements EntryPoint {
     }
 
     static String filterCategoryForDecisionKind(String kind) {
-        if (kind == null) return "other";
-        switch (kind) {
-            case "case_propose": return "case_propose";
-            case "deploy_approve": return "deploy_approve";
-            case "protected_paths": return "protected_paths";
-            default: return "other";
-        }
+        return DecisionFilter.categoryForKind(kind);
     }
 
     static boolean isHighRiskOrRestrictedKind(String kind) {
-        if (kind == null) return false;
-        switch (kind) {
-            case "declassify":
-            case "deploy_approve":
-            case "protected_paths":
-            case "tainted_merge_approve":
-            case "pact_ratify":
-            case "contract_retire":
-            case "untaint_approve":
-                return true;
-            default:
-                return false;
-        }
+        return BatchPolicy.isHighRiskOrRestrictedKind(kind);
     }
 
     static String resolveBatchApproveOption(JSONObject row) {
@@ -583,8 +582,29 @@ public class Inbox implements EntryPoint {
         return t;
     }
 
+    static DecisionCardModel toDecisionCardModel(JSONObject row) {
+        List<String> optIds = new ArrayList<>();
+        for (JSONValue v : values(row, "options")) {
+            JSONObject opt = v.isObject();
+            if (opt != null) {
+                String oid = str(opt, "option_id");
+                if (!oid.isEmpty()) optIds.add(oid);
+            }
+        }
+        return new DecisionCardModel(
+                str(row, "decision_id"),
+                str(row, "case_id"),
+                str(row, "kind"),
+                str(row, "risk_tier"),
+                bool(row, "resolved"),
+                str(row, "recommendation"),
+                optIds,
+                str(row, "summary")
+        );
+    }
+
     static boolean isApprovalChoice(JSONObject row, String optionId) {
-        if (optionId == null || optionId.isEmpty() || "defer".equals(optionId) || "abort_case".equals(optionId)) {
+        if (!BatchPolicy.isApprovalOption(optionId)) {
             return false;
         }
         List<JSONValue> allow = values(row, "approve_options");
@@ -594,6 +614,6 @@ public class Inbox implements EntryPoint {
             }
             return false;
         }
-        return !optionId.startsWith("reject_");
+        return true;
     }
 }
