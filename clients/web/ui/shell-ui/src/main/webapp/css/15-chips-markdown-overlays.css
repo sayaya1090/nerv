@@ -795,6 +795,27 @@ nav md-list-item:hover .nav-icon {
   background: color-mix(in srgb, var(--md-sys-color-primary) 14%, var(--md-sys-color-surface-container-low));
   color: var(--md-sys-color-primary);
 }
+/* CASE-NERV-804: Keep mobile <=720px overrides AFTER base .toolbar-controls / .mobile-context-anchor declarations */
+@media (max-width: 720px) {
+  .toolbar > #active-workspace,
+  .toolbar-controls > #zone {
+    display: none !important;
+  }
+  .mobile-context-anchor {
+    display: inline-flex;
+    align-items: center;
+    position: relative;
+    flex: 1 1 auto;
+    min-width: 0;
+    max-width: calc(100% - 124px);
+  }
+  .toolbar-controls {
+    width: auto;
+    flex: 0 0 auto;
+    gap: 6px;
+    flex-wrap: nowrap;
+  }
+}
 .toolbar-controls md-outlined-select {
   min-width: 136px;
   --md-outlined-select-text-field-container-shape: var(--md-sys-shape-corner-small, 0px);
