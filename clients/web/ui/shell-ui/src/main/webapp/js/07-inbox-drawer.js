@@ -2,6 +2,19 @@
   let inboxDrawerOpen = false;
   let inboxDrawerBound = false;
 
+  if (rx && contextSubject && typeof rx.distinctUntilChanged === "function") {
+    contextSubject
+      .pipe(
+        rx.map(c => `${c.zone}|${c.workspace}`),
+        rx.distinctUntilChanged()
+      )
+      .subscribe(() => {
+        if (!inboxDrawerOpen) return;
+        if (zone !== "secure") closeInboxDrawer();
+        else refreshInboxDrawer();
+      });
+  }
+
   function syncInboxDrawerToggle(pendingCount, allowed) {
     const btn = $("inbox-drawer-toggle");
     const badge = $("inbox-drawer-badge");

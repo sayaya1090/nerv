@@ -566,6 +566,7 @@
     if (typeof document !== "undefined" && document.body) {
       document.body.classList.toggle("has-dirty-form", dirty);
     }
+    if (typeof emitContextState === "function") emitContextState({dirty});
     return dirty;
   }
   function resetFormDirtyBaseline(rootEl = null) {
@@ -897,12 +898,108 @@
     }
   }
 
-  async function render(opts = {}) {
+  // Reactive shell context subscriptions driven by window.__nerv_context$ (CASE-NERV-705)
+  if (rx && contextSubject && typeof rx.distinctUntilChanged === "function") {
+    contextSubject
+      .pipe(
+        rx.map(c => c.zone),
+        rx.distinctUntilChanged()
+      )
+      .subscribe(nextZone => {
+        const toolbarEl = typeof document !== "undefined" ? document.querySelector("header.toolbar") : null;
+        if (toolbarEl) toolbarEl.classList.toggle("is-open-zone", nextZone === "open");
+        if (typeof document !== "undefined" && document.documentElement) {
+          document.documentElement.setAttribute("data-zone", nextZone || "");
+        }
+      });
+
+    contextSubject
+      .pipe(
+        rx.map(c => `${c.workspace}|${c.zone}|${c.route}|${c.role}`),
+        rx.distinctUntilChanged()
+      )
+      .subscribe(() => {
+        syncScopeContextBadge();
+        const curMenu = menuPath();
+        if (curMenu) drawCompanionSubtabs(curMenu.id);
+      });
+
+    contextSubject
+      .pipe(
+        rx.map(c => Boolean(c.dirty)),
+        rx.distinctUntilChanged()
+      )
+      .subscribe(dirty => {
+        if (typeof document !== "undefined" && document.body) {
+          document.body.classList.toggle("has-dirty-form", dirty);
+        }
+      });
+  }
+
+  let activeRenderAbort = null;
+  function createRenderIntent$(intent) {
+    return new rx.Observable(observer => {
+      const abortCtrl = typeof AbortController === "function" ? new AbortController() : null;
+      activeRenderAbort = abortCtrl;
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        if (activeRenderAbort === abortCtrl) activeRenderAbort = null;
+        intent.resolve();
+      };
+      Promise.resolve(executeRender(intent.opts, abortCtrl)).then(
+        () => {
+          done();
+          observer.next(true);
+          observer.complete();
+        },
+        err => {
+          done();
+          if (err && err.name === "AbortError") {
+            observer.complete();
+          } else {
+            observer.error(err);
+          }
+        }
+      );
+      return () => {
+        if (abortCtrl && !abortCtrl.signal.aborted) {
+          try { abortCtrl.abort(); } catch { /* ignore */ }
+        }
+        done();
+      };
+    });
+  }
+  if (rx && navIntent$ && sessionEnd$ && typeof rx.switchMap === "function") {
+    navIntent$
+      .pipe(
+        rx.switchMap(intent =>
+          rx.defer(() => createRenderIntent$(intent)).pipe(
+            rx.takeUntil(sessionEnd$),
+            rx.catchError(() => rx.EMPTY)
+          )
+        )
+      )
+      .subscribe();
+  }
+
+  function render(opts = {}) {
+    if (rx && navIntent$ && sessionEnd$ && typeof rx.switchMap === "function") {
+      return new Promise(resolve => {
+        navIntent$.next({opts, resolve});
+      });
+    }
+    return executeRender(opts, null);
+  }
+
+  async function executeRender(opts = {}, abortCtrl = null) {
     if (syncProvisionRoute(appPath()) && provisionModeForPath(appPath())) {
       if (mountedRoute) return;
     }
     syncOnboardingLayout(appPath());
     if (!zone) return;
+    const isAborted = () => Boolean(abortCtrl && abortCtrl.signal.aborted);
     const silent = Boolean(opts.silent) && !navInFlight;
     if (!silent) navInFlight = true;
     const version = ++page, menu = menuPath();
@@ -942,6 +1039,7 @@
       lastMenuId = "onboarding";
       lastDetail = "";
       navInFlight = false;
+      emitContextState({route: "/onboarding"});
       return;
     }
     const route = menu.id === "hub" ? zone + "/hub" : endpoints[menu.id];
@@ -968,7 +1066,7 @@
             curView.classList.add("nerv-view-leaving");
             leaveSkeletonTimer = setTimeout(() => {
               leaveSkeletonTimer = null;
-              if (page !== version || swapped) return;
+              if (page !== version || swapped || isAborted()) return;
               runPageCleanups();
               curView.classList.remove("nerv-view-leaving");
               renderRouteSkeleton(curView, menu.id);
@@ -988,8 +1086,9 @@
       const wsQuery = workspaceID ? "&workspace_id=" + encodeURIComponent(workspaceID) : "";
       const reportQuery = menu.id==="cases" && detail ? "&report_case="+encodeURIComponent(detail) : "";
       const releaseQuery = menu.id==="releases" ? (opts.forceExternalRefresh ? "&refresh=1" : "&async=1") : "";
-      const [body, draw] = await Promise.all([request("/api/"+route+"?zone="+zone+wsQuery+reportQuery+releaseQuery),screen(menu.id)]);
-      if (page !== version) { clearRouteLeaveState(); return; }
+      const reqOpts = abortCtrl ? {signal: abortCtrl.signal} : {};
+      const [body, draw] = await Promise.all([request("/api/"+route+"?zone="+zone+wsQuery+reportQuery+releaseQuery, reqOpts),screen(menu.id)]);
+      if (page !== version || isAborted()) { clearRouteLeaveState(); return; }
       clearRouteLeaveState();
       hideProgress();
       const nextIdx = menus.findIndex(m => m.id === menu.id);
@@ -998,7 +1097,7 @@
 
       if ((opts.livePulse && ((submitting || managerActionQueue.length > 0) || isGuideFormProtected() || (!panels.size && hasActiveFormInteractionInView()))) ||
           (opts.silent && isGuideFormProtected())) {
-        if (version === page) {
+        if (version === page && !isAborted()) {
         navInFlight = false;
         hideProgress();
         syncDockRouteContext();
@@ -1011,7 +1110,7 @@
       }
 
       const commitSwap = () => {
-        if (page !== version) return;
+        if (page !== version || isAborted()) return;
         if ((opts.livePulse && ((submitting || managerActionQueue.length > 0) || isGuideFormProtected() || (!panels.size && hasActiveFormInteractionInView()))) ||
             (opts.silent && isGuideFormProtected())) {
           queueRefresh(300);
@@ -1074,8 +1173,9 @@
       if (swapped) {
         lastMenuId = menu.id; lastMenuIdx = nextIdx; lastDetail = detail;
         if (menu.id !== "settings") lastMainPath = menu.path;
+        emitContextState({route: curAppPath});
       }
-      if (version === page) {
+      if (version === page && !isAborted()) {
         navInFlight = false;
         hideProgress();
         syncDockRouteContext();
@@ -1085,7 +1185,8 @@
       }
     } catch (err) {
       clearRouteLeaveState();
-      if (version === page) {
+      if (err && err.name === "AbortError") return;
+      if (version === page && !isAborted()) {
         navInFlight = false;
         hideProgress();
         const curView = $("nerv-view");
@@ -1201,6 +1302,7 @@
     canOperate = Boolean(data.can_operate ?? manager) && (!manager || zone === "secure");
     $("zone").disabled=!canSwitchZone;
     $("zone").hidden=!canSwitchZone;
+    emitSessionState();
     syncAgentDockVisibility();
   }
   function isGuideFormProtected() {
@@ -1374,6 +1476,9 @@
   async function enter(selected) {
     const current=++epoch, prevZone=zone, prevMenus=menus;
     zone=""; menus=[]; $("refresh").disabled=true;
+    if (activeRenderAbort && !activeRenderAbort.signal.aborted) {
+      try { activeRenderAbort.abort(); } catch { /* ignore */ }
+    }
     pending=null; closeConfirm();
     streamState(false);
     connection?.abort(); resetLive(); cancelQueuedRefresh(); cancelDockLiveRefresh();
