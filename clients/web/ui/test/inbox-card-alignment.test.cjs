@@ -23,3 +23,31 @@ test('CASE-NERV-619: inbox summary grid and option detail fields align columns a
   );
   assert.ok(consoleCss.includes('.inbox-option-detail .field'), 'assembled console.css must include .inbox-option-detail .field alignment rule');
 });
+
+test('CASE-NERV-784: toolbar inbox toggle height matches dropdowns and drawer option detail fields stack cleanly', () => {
+  const drawerCss = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/css/18-domain-hubs-and-drawers.css'), 'utf8');
+  const consoleCss = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/console.css'), 'utf8');
+
+  assert.match(
+    drawerCss,
+    /\.inbox-drawer-toggle\s*\{[^}]*height:\s*56px;[^}]*\}/s,
+    '.inbox-drawer-toggle desktop height must align with toolbar md-outlined-select dropdowns (56px)'
+  );
+  assert.match(
+    drawerCss,
+    /#inbox-drawer\s+\.inbox-option-row\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\);/s,
+    '#inbox-drawer .inbox-option-row must stack into a single column so action buttons do not crush detail fields'
+  );
+  assert.match(
+    drawerCss,
+    /#inbox-drawer\s+\.inbox-option-detail\s+\.field\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\);/s,
+    '#inbox-drawer .inbox-option-detail .field must stack label above value so expected_outcome never wraps 1 character per line'
+  );
+  assert.match(
+    drawerCss,
+    /#inbox-drawer\s+\.inbox-option-detail\s+\.field\s*>\s*:last-child\s*\{[^}]*word-break:\s*keep-all;/s,
+    '#inbox-drawer .inbox-option-detail .field value must use word-break: keep-all'
+  );
+  assert.ok(consoleCss.includes('#inbox-drawer .inbox-option-row'), 'assembled console.css must include #inbox-drawer .inbox-option-row');
+  assert.ok(consoleCss.includes('#inbox-drawer .inbox-option-detail .field'), 'assembled console.css must include #inbox-drawer .inbox-option-detail .field');
+});

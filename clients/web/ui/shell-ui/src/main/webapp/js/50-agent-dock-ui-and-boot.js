@@ -494,7 +494,13 @@
     }
     syncDockPositionClasses();
 
-    if (toggle) toggle.onclick = () => setDockDrawerOpen(!dockOpen);
+    if (toggle) toggle.onclick = () => {
+      const opening = !dockOpen;
+      if (opening && !dockSeats.length && zone && (canOperate || manager)) {
+        refreshDockSeats();
+      }
+      setDockDrawerOpen(opening);
+    };
     if (collapse) collapse.onclick = () => setDockDrawerOpen(false);
     if (clearBtn) clearBtn.onclick = () => {
       if (dockSeatId) {

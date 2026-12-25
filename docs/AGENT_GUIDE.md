@@ -159,6 +159,10 @@
   - **배포 스테이지·릴리즈 저장소 정합성 및 에이전트 검증 안정화 (`CASE-233`, `236`)**:
     - `/releases/stages/new`·편집 폼은 `#proj-repo` 변경 시 동일 `repo_id` 선행 스테이지만 `#proj-upstream-targets`에 노출하고 타 저장소 선행 선택을 자동 해제합니다. `/releases/new`에서 배포 스테이지를 선택하면 `target_repo_id`와 `.rel-case-chips`가 해당 스테이지의 `repo_id`로 즉시 잠기므로, `nerv_ui_guide`로 스테이지·릴리즈를 채울 때도 동일 저장소 정합성을 유지하세요.
     - `agent_auto` 검증 케이스는 전용 세션(`verify-...`)으로 독 세션과 격리되며, 단일 좌석 워크스페이스 등에서 `ErrSeatWorkspaceBusy`가 발생하면 즉시 실패하지 않고 락 해제를 지수 백오프로 대기한 뒤 자동 수행합니다.
+- **로컬 사전 검증 완료 기준 및 샌드박스 빌드 캐시 (`CASE-NERV-769`)**:
+  - **샌드박스 빌드·테스트 캐시 자동 구성**: 에이전트 실행 샌드박스(`internal/adapter/delegate/sandbox_build_caches.go`)는 모든 구역에서 세션 홈 내부의 쓰기 가능한 `GRADLE_USER_HOME`(`<sandboxHome>/.gradle`)과 `GOCACHE`(`<sandboxHome>/.cache/go-build`)를 주입해 호스트 `~/.gradle` 락 충돌(`*.lck: Operation not permitted`)을 방지합니다. `secure` 구역에서는 추가로 호스트의 읽기 전용 의존성·브라우저 캐시(`GRADLE_RO_DEP_CACHE`, Gradle wrapper dist 심볼릭 스테이징, `PLAYWRIGHT_BROWSERS_PATH`, `GOMODCACHE`)를 읽기 전용(`AllowedReadSubpaths`)으로만 연결하며, `open` 구역은 호스트 캐시를 일절 노출하지 않습니다.
+  - **Go 변경 시 완료 기준**: 일부 `-run` 필터링 테스트만 실행하고 종료하지 말고, 변경이 포함된 **모든 Go 패키지의 전체 `go test`**를 실행해 동일 패키지 내 회귀를 사전에 차단합니다.
+  - **웹 UI(`clients/web/ui/`) 변경 시 완료 기준**: `node clients/web/ui/shell-ui/scripts/assemble-assets.mjs`로 에셋을 재조립하고 `node --test clients/web/ui/test/*.test.*`를 통과시킨 뒤, 환경에서 가용한 경우 `cd clients/web/ui && ./gradlew assembleDemo --no-daemon` 및 Playwright 데모 스모크 테스트(`demo-smoke.cjs`)까지 검증합니다(도구 미설치 등 실행 불가 사유가 있으면 완료 보고에 명시).
 - **통합 실시간 스트림 마커, 압축 UI 및 다중 탭 가이드 동기화 (`CASE-170`~`179`, `220`, `226`, `228`)**: 5개 하네스(Magi·Claude·Codex·OpenCode·AGY)의 출력은 `[compaction:start|done]`(요약 진행률 바 및 압축 완료 후 Before → After 컨텍스트 윈도우 겹침 게이지 표시), `[subagent:start|done|fail]`, `[thinking]`, `[tool:fail]`, `[tool] <name> | <json>`(2,048B 파라미터 보존) 및 스텝별 실시간 컨텍스트 사용량으로 정규화됩니다. `nerv_ui_guide`는 `BroadcastChannel("nerv-ui-guide")`로 활성 탭 1곳에서만 최신 1건을 실행(백그라운드 탭 지연 재생 차단)하고, `POST /api/cases`는 `idempotency_key`로 다중 창 중복 제출을 방어합니다.
 
 ### 에이전트 구성 최적화 (결합도 관측 · 3대안 진단 · 승인 프로비저닝 · 전후 효과 평가)

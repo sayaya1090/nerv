@@ -1,0 +1,212 @@
+#!/usr/bin/env node
+'use strict';
+
+// CASE-NERV-784: Real Chromium Playwright E2E verifying:
+// 1. Topbar #inbox-drawer-toggle button height matches adjacent md-outlined-select (#zone) on desktop & mobile.
+// 2. Opening #inbox-drawer on desktop renders .inbox-option-detail .field ("예상 결과" / "검토 위험")
+//    with full readable width (>= 180px) instead of crushing to 1 character per line.
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const {chromium} = require('playwright');
+
+const uiRoot = path.resolve(__dirname, '..');
+const buildRoot = path.join(uiRoot, 'build', 'console');
+const ORIGIN = 'http://127.0.0.1:18084';
+
+function resolveStaticAsset(pathname) {
+  let rel = pathname === '/' ? '/index.html' : pathname;
+  let candidate = path.join(buildRoot, rel);
+  if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) return candidate;
+  return path.join(buildRoot, 'index.html');
+}
+
+async function main() {
+  if (!fs.existsSync(path.join(buildRoot, 'index.html'))) {
+    throw new Error(`Console build not found at ${buildRoot}. Run ./gradlew assembleConsole first.`);
+  }
+
+  const browser = await chromium.launch({headless: true});
+  try {
+    const page = await browser.newPage({viewport: {width: 1440, height: 900}});
+    page.setDefaultTimeout(10000);
+    const pageErrors = [];
+    page.on('pageerror', err => pageErrors.push(err.message));
+
+    await page.routeWebSocket('**/api/stream?*', ws => {
+      ws.onMessage(() => ws.send(JSON.stringify({type: 'stream.ready', zone: 'secure', cursors: {}})));
+    });
+
+    await page.route('**/*', async route => {
+      const req = route.request();
+      const url = new URL(req.url());
+      if (url.origin !== ORIGIN) return route.abort();
+
+      if (url.pathname === '/auth/options') return route.fulfill({json: {}});
+      if (url.pathname === '/api/stream/ticket') return route.fulfill({json: {ticket: 'test-784'}});
+      if (url.pathname === '/api/health') {
+        return route.fulfill({json: {ok: true, node_id: 'nerv-local', role: 'primary', setup_required: false}});
+      }
+      if (url.pathname === '/api/menus') {
+        return route.fulfill({
+          json: {
+            workspace: {workspace_id: 'nerv', name: 'nerv', role: 'admin'},
+            workspaces: [
+              {workspace_id: 'nerv', name: 'nerv', role: 'admin'},
+              {workspace_id: 'demo', name: 'demo', role: 'admin'},
+            ],
+            can_operate: true,
+            manager: true,
+            zone: 'secure',
+            zones: ['secure', 'open'],
+            menus: [
+              {id: 'inbox', title: '결정 수신함', path: '/inbox', script: '/inbox/inbox.nocache.js', badge: 1},
+              {id: 'cases', title: '케이스', path: '/cases', script: '/cases/cases.nocache.js', badge: 0},
+            ],
+          },
+        });
+      }
+      if (url.pathname === '/api/inbox') {
+        return route.fulfill({
+          json: {
+            zone: 'secure',
+            snapshot_token: 'snap-784-1',
+            items: [
+              {
+                decision_id: 'dec-784-1',
+                case_id: 'CASE-784',
+                kind: 'case_proposal',
+                risk_tier: 'low',
+                headline: '결재 드로어 레이아웃 검증 카드',
+                summary: '좁은 드로어 폭에서도 예상 결과가 한 줄에 한 글자씩 깨지지 않아야 합니다.',
+                options: [
+                  {
+                    option_id: 'admit_case',
+                    label: '(권장) 제안된 케이스 생성 확인',
+                    expected_outcome: 'CASE-784 케이스를 개설하고 연결 이슈 1건 조사를 시작합니다',
+                    risk: '실제 코드 변경 전 별도 실행 계획 승인 단계를 거칩니다',
+                  },
+                ],
+              },
+            ],
+            decision_contexts: {},
+            remote_requests: [],
+            org_proposals: [],
+          },
+        });
+      }
+      if (url.pathname === '/api/cases') {
+        return route.fulfill({json: {zone: 'secure', cases: [], issues: []}});
+      }
+      if (url.pathname === '/api/seats') {
+        return route.fulfill({
+          json: {
+            seats: {operator: {seat_id: 'operator', display_name: 'Operator'}},
+            private_session: 'priv-nerv',
+            preferred_sessions: {operator: 'ws-nerv'},
+            active_runs: [],
+            inquiries: {operator: []},
+          },
+        });
+      }
+      if (url.pathname.startsWith('/api/')) {
+        return route.fulfill({json: {}});
+      }
+      return route.fulfill({path: resolveStaticAsset(url.pathname)});
+    });
+
+    await page.goto(`${ORIGIN}/cases`, {waitUntil: 'domcontentloaded'});
+    await page.locator('#token input').fill('test-token-784');
+    await page.locator('#token input').press('Enter');
+    const toggle = page.locator('#inbox-drawer-toggle');
+    await toggle.waitFor({state: 'visible', timeout: 10000});
+    const toolbarSelect = page.locator('header.toolbar md-outlined-select:not([hidden])').first();
+    await toolbarSelect.waitFor({state: 'visible', timeout: 10000});
+
+    // 1. Desktop button height aligns with adjacent md-outlined-select
+    const desktopMetrics = await page.evaluate(() => {
+      const btn = document.getElementById('inbox-drawer-toggle');
+      const sel = document.querySelector('header.toolbar md-outlined-select:not([hidden])');
+      return {
+        btnHeight: Math.round(btn.getBoundingClientRect().height),
+        selHeight: Math.round(sel.getBoundingClientRect().height),
+        selId: sel.id,
+      };
+    });
+    assert.ok(
+      desktopMetrics.btnHeight >= 48,
+      `#inbox-drawer-toggle desktop height must be >= 48px, got ${desktopMetrics.btnHeight}px`
+    );
+    assert.ok(
+      Math.abs(desktopMetrics.btnHeight - desktopMetrics.selHeight) <= 6,
+      `#inbox-drawer-toggle (${desktopMetrics.btnHeight}px) must align with #${desktopMetrics.selId} (${desktopMetrics.selHeight}px)`
+    );
+
+    // 2. Open #inbox-drawer and expand details if collapsed; verify expected_outcome field is wide & readable
+    await toggle.click();
+    await page.locator('#inbox-drawer:not([hidden])').waitFor({state: 'visible'});
+    await page.locator('#inbox-drawer-body').getByText('결재 드로어 레이아웃 검증 카드', {exact: false}).waitFor({timeout: 8000});
+
+    const detailsToggle = page.locator('#inbox-drawer-body details.inbox-drawer-details > summary').first();
+    if (await detailsToggle.isVisible({timeout: 1500}).catch(() => false)) {
+      await detailsToggle.click();
+    }
+    const outcomeText = page.locator('#inbox-drawer-body .inbox-option-detail .field').first();
+    await outcomeText.waitFor({state: 'visible', timeout: 6000});
+
+    const fieldMetrics = await page.evaluate(() => {
+      const fields = Array.from(document.querySelectorAll('#inbox-drawer .inbox-option-detail .field'));
+      return fields.map(f => {
+        const val = f.lastElementChild;
+        const rect = val ? val.getBoundingClientRect() : {width: 0, height: 0};
+        return {
+          text: val ? val.textContent.trim() : '',
+          width: Math.round(rect.width),
+          height: Math.round(rect.height),
+        };
+      });
+    });
+    assert.ok(fieldMetrics.length > 0, 'Expected at least one .inbox-option-detail .field inside #inbox-drawer');
+    for (const m of fieldMetrics) {
+      assert.ok(
+        m.width >= 180,
+        `Drawer option field value ("${m.text}") must have readable width >= 180px (not 1-char column), got ${m.width}px`
+      );
+      assert.ok(
+        m.height <= 120,
+        `Drawer option field value ("${m.text}") must not wrap into 1-char vertical tower, got height ${m.height}px`
+      );
+    }
+
+    // 3. Mobile viewport check: toggle height >= 40px and no horizontal overflow
+    await page.setViewportSize({width: 390, height: 844});
+    await page.waitForTimeout(150);
+    const mobileMetrics = await page.evaluate(() => {
+      const btn = document.getElementById('inbox-drawer-toggle');
+      return {
+        btnHeight: Math.round(btn.getBoundingClientRect().height),
+        scrollWidth: document.documentElement.scrollWidth,
+        innerWidth: window.innerWidth,
+      };
+    });
+    assert.ok(
+      mobileMetrics.btnHeight >= 40,
+      `#inbox-drawer-toggle mobile height must be >= 40px, got ${mobileMetrics.btnHeight}px`
+    );
+    assert.ok(
+      mobileMetrics.scrollWidth <= mobileMetrics.innerWidth + 2,
+      `Mobile viewport must have no horizontal overflow (${mobileMetrics.scrollWidth} > ${mobileMetrics.innerWidth})`
+    );
+
+    assert.deepEqual(pageErrors, [], `Unexpected pageerrors: ${pageErrors.join('; ')}`);
+    console.log('PASS CASE-NERV-784: inbox toggle height =', desktopMetrics, 'drawer fields =', fieldMetrics, 'mobile =', mobileMetrics);
+  } finally {
+    await browser.close();
+  }
+}
+
+main().catch(err => {
+  console.error(err);
+  process.exit(1);
+});
