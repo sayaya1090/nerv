@@ -177,7 +177,7 @@ final class ReleaseDetailCard {
             if (canManage) {
                 HTMLElement mergePredBtn = actionWithIcon(gapBanner,
                         Labels.t("releases.mergePredecessorAction", "선행 배포본({0}) 병합", predLabel),
-                        () -> Host.mergePredecessorRelease(id, predId, predLabel),
+                        () -> Host.mergePredecessorRelease(relId, predId, predLabel),
                         true, Icons.CODE_BRANCH, false);
                 mergePredBtn.id = "merge-predecessor-release-btn";
             }

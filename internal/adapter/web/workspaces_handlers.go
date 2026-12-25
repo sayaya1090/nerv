@@ -238,6 +238,7 @@ func isWorkspaceReleaseMutationPattern(pattern string) bool {
 		"POST /api/releases/{releaseID}/request-waive",
 		"POST /api/releases/{releaseID}/deploy",
 		"POST /api/releases/{releaseID}/merge-prs",
+		"POST /api/releases/{releaseID}/merge-predecessor",
 		"POST /api/releases/{releaseID}/rollback",
 		"POST /api/releases/{releaseID}/archive",
 		"POST /api/releases/{releaseID}/docs",

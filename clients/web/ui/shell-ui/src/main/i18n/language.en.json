@@ -956,5 +956,8 @@
   "shell.bgOps.kind.retryTests": "Retry release tests",
   "shell.bgOps.kind.restartSeat": "Restart companion",
   "shell.bgOps.kind.decision": "Resolve decision",
-  "shell.bgOps.kind.generic": "Background operation"
+  "shell.bgOps.kind.generic": "Background operation",
+  "shell.done.merge_predecessor": "Merged predecessor release ({pred}) into {id}.",
+  "shell.done.merge_predecessor_conflict": "Merge conflict detected while merging predecessor ({pred}); started automatic conflict resolution.",
+  "shell.done.merge_predecessor_synced": "Verified predecessor release ({pred}) inclusion status."
 }

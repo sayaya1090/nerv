@@ -956,5 +956,8 @@
   "shell.bgOps.kind.retryTests": "릴리즈 테스트 재실행",
   "shell.bgOps.kind.restartSeat": "컴패니언 재부팅",
   "shell.bgOps.kind.decision": "결정 처리",
-  "shell.bgOps.kind.generic": "백그라운드 작업"
+  "shell.bgOps.kind.generic": "백그라운드 작업",
+  "shell.done.merge_predecessor": "선행 배포본({pred})을 {id}에 병합했습니다.",
+  "shell.done.merge_predecessor_conflict": "선행 배포본({pred}) 병합 중 충돌이 감지되어 자동 충돌 해결을 시작했습니다.",
+  "shell.done.merge_predecessor_synced": "선행 배포본({pred}) 포함 상태를 확인했습니다."
 }
