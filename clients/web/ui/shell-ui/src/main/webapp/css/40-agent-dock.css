@@ -1619,5 +1619,52 @@ md-outlined-select.dock-seat[hidden],
   .dock-form {
     flex: 1 0 100%;
   }
+  .dock-facts-bar {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+    white-space: nowrap;
+    padding: 4px 8px;
+    gap: 5px;
+  }
+  .dock-facts-bar::-webkit-scrollbar {
+    display: none;
+  }
+  .dock-facts-bar > * {
+    flex: 0 0 auto;
+    max-width: 180px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .dock-facts-bar [data-fact="workdir"],
+  .dock-facts-bar .dock-fact-workdir {
+    display: none;
+  }
+  .nerv-stage-strip {
+    padding: 4px 8px;
+    font-size: 0.72rem;
+    scrollbar-width: none;
+  }
+  .nerv-stage-strip::-webkit-scrollbar {
+    display: none;
+  }
+  .dock-session-controls,
+  .case-session-controls {
+    padding: 5px 8px;
+    gap: 6px;
+  }
+  .dock-session-controls .session-ctrl-btn,
+  .case-session-controls .session-ctrl-btn {
+    min-height: 32px;
+    height: auto;
+    padding: 4px 10px;
+  }
+  .nerv-turnbar {
+    padding: 4px 8px;
+    gap: 6px;
+    font-size: 0.74rem;
+  }
 }
 

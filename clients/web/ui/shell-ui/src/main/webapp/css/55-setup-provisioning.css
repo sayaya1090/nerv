@@ -451,7 +451,7 @@ body.dock-side-right:not(.dock-collapsed) .provision-overlay {
 }
 .provision-review-summary {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
   gap: 10px;
 }
 .provision-review-row {
@@ -1141,7 +1141,7 @@ body.dock-side-right:not(.dock-collapsed) .provision-overlay {
 }
 .onboarding-zone-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
   gap: 14px;
 }
 .onboarding-zone-card {
