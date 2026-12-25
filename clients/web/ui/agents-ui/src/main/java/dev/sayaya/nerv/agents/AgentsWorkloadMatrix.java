@@ -78,9 +78,10 @@ final class AgentsWorkloadMatrix {
                 JSONObject wl = iv == null ? null : iv.isObject();
                 if (wl == null) continue;
                 wlRows.add(wl);
-                totalQueued += Math.max(values(wl, "upcoming_work").size(), (int) num(wl, "upcoming_total"));
-                totalRunning += values(wl, "current_work").size();
-                totalDone += Math.max(values(wl, "recent_work").size(), (int) num(wl, "recent_total"));
+                RowBuckets buckets = deduplicateRowBuckets(wl);
+                totalQueued += buckets.upcomingTotal;
+                totalRunning += buckets.currentItems.size();
+                totalDone += buckets.recentTotal;
             }
 
             HTMLElement scroll = add(sec, "div", "");
@@ -195,14 +196,79 @@ final class AgentsWorkloadMatrix {
             }
         }
 
-        List<JSONObject> upcomingItems = toJsonObjects(values(wl, "upcoming_work"));
-        List<JSONObject> currentItems = toJsonObjects(values(wl, "current_work"));
-        List<JSONObject> recentItems = toJsonObjects(values(wl, "recent_work"));
-        int upcomingTotal = Math.max(upcomingItems.size(), (int) num(wl, "upcoming_total"));
-        int recentTotal = Math.max(recentItems.size(), (int) num(wl, "recent_total"));
-        renderWorkloadMatrixCell(tr, seatId, "queued", upcomingItems, upcomingTotal);
-        renderWorkloadMatrixCell(tr, seatId, "running", currentItems, currentItems.size());
-        renderWorkloadMatrixCell(tr, seatId, "done", recentItems, recentTotal);
+        RowBuckets buckets = deduplicateRowBuckets(wl);
+        renderWorkloadMatrixCell(tr, seatId, "queued", buckets.upcomingItems, buckets.upcomingTotal);
+        renderWorkloadMatrixCell(tr, seatId, "running", buckets.currentItems, buckets.currentItems.size());
+        renderWorkloadMatrixCell(tr, seatId, "done", buckets.recentItems, buckets.recentTotal);
+    }
+
+    private static final class RowBuckets {
+        final List<JSONObject> upcomingItems;
+        final List<JSONObject> currentItems;
+        final List<JSONObject> recentItems;
+        final int upcomingTotal;
+        final int recentTotal;
+
+        RowBuckets(List<JSONObject> upcomingItems, List<JSONObject> currentItems, List<JSONObject> recentItems,
+                   int upcomingTotal, int recentTotal) {
+            this.upcomingItems = upcomingItems;
+            this.currentItems = currentItems;
+            this.recentItems = recentItems;
+            this.upcomingTotal = upcomingTotal;
+            this.recentTotal = recentTotal;
+        }
+    }
+
+    /**
+     * Defensive per-row deduplication across status buckets so the same case_id can never
+     * render in multiple columns simultaneously (priority: running > done > queued).
+     */
+    private static RowBuckets deduplicateRowBuckets(JSONObject wl) {
+        List<JSONObject> rawCurrent = toJsonObjects(values(wl, "current_work"));
+        List<JSONObject> rawRecent = toJsonObjects(values(wl, "recent_work"));
+        List<JSONObject> rawUpcoming = toJsonObjects(values(wl, "upcoming_work"));
+
+        Set<String> seenCaseIds = new LinkedHashSet<>();
+        List<JSONObject> currentItems = new ArrayList<>(rawCurrent.size());
+        for (JSONObject item : rawCurrent) {
+            if ("case".equals(str(item, "kind"))) {
+                String cid = str(item, "id");
+                if (!cid.isEmpty() && !seenCaseIds.add(cid)) continue;
+            }
+            currentItems.add(item);
+        }
+
+        int removedRecent = 0;
+        List<JSONObject> recentItems = new ArrayList<>(rawRecent.size());
+        for (JSONObject item : rawRecent) {
+            if ("case".equals(str(item, "kind"))) {
+                String cid = str(item, "id");
+                if (!cid.isEmpty() && !seenCaseIds.add(cid)) {
+                    removedRecent++;
+                    continue;
+                }
+            }
+            recentItems.add(item);
+        }
+
+        int removedUpcoming = 0;
+        List<JSONObject> upcomingItems = new ArrayList<>(rawUpcoming.size());
+        for (JSONObject item : rawUpcoming) {
+            if ("case".equals(str(item, "kind"))) {
+                String cid = str(item, "id");
+                if (!cid.isEmpty() && !seenCaseIds.add(cid)) {
+                    removedUpcoming++;
+                    continue;
+                }
+            }
+            upcomingItems.add(item);
+        }
+
+        int rawRecentTotal = Math.max(rawRecent.size(), (int) num(wl, "recent_total"));
+        int rawUpcomingTotal = Math.max(rawUpcoming.size(), (int) num(wl, "upcoming_total"));
+        int recentTotal = Math.max(recentItems.size(), rawRecentTotal - removedRecent);
+        int upcomingTotal = Math.max(upcomingItems.size(), rawUpcomingTotal - removedUpcoming);
+        return new RowBuckets(upcomingItems, currentItems, recentItems, upcomingTotal, recentTotal);
     }
 
     private static List<JSONObject> toJsonObjects(List<JSONValue> vals) {
@@ -229,6 +295,12 @@ final class AgentsWorkloadMatrix {
             JSONObject it = cellItems.get(i);
             if (i > 0) sb.append(',');
             sb.append(str(it, "kind")).append(':').append(str(it, "id"));
+            int todoTotal = (int) num(it, "todo_total");
+            if (todoTotal > 0) {
+                sb.append('#').append((int) num(it, "todo_current_index"))
+                  .append('/').append(todoTotal)
+                  .append(':').append(str(it, "todo_current_title"));
+            }
         }
         return sb.toString();
     }
@@ -434,6 +506,23 @@ final class AgentsWorkloadMatrix {
         stTag.setAttribute("data-tone", stateTone);
 
         add(card, "div", title.isEmpty() ? id : title).className = "workload-kcard-title";
+
+        int todoTotal = (int) num(item, "todo_total");
+        if (todoTotal > 0) {
+            int todoCurrentIdx = (int) num(item, "todo_current_index");
+            int todoCompleted = (int) num(item, "todo_completed");
+            String todoCurrentTitle = str(item, "todo_current_title").trim();
+            int stepNum = todoCurrentIdx > 0 ? todoCurrentIdx : Math.min(todoCompleted, todoTotal);
+            String stepRatio = stepNum + "/" + todoTotal;
+            HTMLElement todoRow = add(card, "div", "");
+            todoRow.className = "workload-kcard-todo";
+            todoRow.setAttribute("data-tone", "running".equals(cardMode) ? "active" : ("error".equals(cardMode) ? "error" : "neutral"));
+            todoRow.title = todoCurrentTitle.isEmpty() ? stepRatio : (stepRatio + " · " + todoCurrentTitle);
+            add(todoRow, "span", stepRatio).className = "workload-kcard-todo-step";
+            if (!todoCurrentTitle.isEmpty()) {
+                add(todoRow, "span", todoCurrentTitle).className = "workload-kcard-todo-title";
+            }
+        }
 
         String trail = "";
         if (!schedule.isEmpty()) {

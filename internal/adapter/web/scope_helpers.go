@@ -293,13 +293,69 @@ func (s *Server) buildClusterTopology(z zone.Zone, ws *workspace.Workspace) *clu
 }
 
 type companionWorkloadItem struct {
-	Kind       string `json:"kind"` // "case" | "routine"
-	ID         string `json:"id"`
-	Title      string `json:"title"`
-	Status     string `json:"status"` // "running" | "queued" | "pending" | "ok" | "error" | "scheduled"
-	At         string `json:"at,omitempty"`
-	Schedule   string `json:"schedule,omitempty"`
-	DurationMS int64  `json:"duration_ms,omitempty"`
+	Kind             string `json:"kind"` // "case" | "routine"
+	ID               string `json:"id"`
+	Title            string `json:"title"`
+	Status           string `json:"status"` // "running" | "queued" | "pending" | "ok" | "error" | "scheduled"
+	At               string `json:"at,omitempty"`
+	Schedule         string `json:"schedule,omitempty"`
+	DurationMS       int64  `json:"duration_ms,omitempty"`
+	TodoTotal        int    `json:"todo_total,omitempty"`
+	TodoCompleted    int    `json:"todo_completed,omitempty"`
+	TodoCurrentIndex int    `json:"todo_current_index,omitempty"`
+	TodoCurrentTitle string `json:"todo_current_title,omitempty"`
+}
+
+func summarizeCaseTodoProgress(steps []app.CaseStep) (total, completed, currentIdx int, currentTitle string) {
+	list := steps
+	if len(list) == 1 && len(list[0].Todos) > 0 {
+		list = list[0].Todos
+	}
+	if len(list) == 0 {
+		return 0, 0, 0, ""
+	}
+	total = len(list)
+	firstPendingIdx := 0
+	firstPendingTitle := ""
+	firstFailedIdx := 0
+	firstFailedTitle := ""
+	for i, st := range list {
+		status := strings.TrimSpace(st.Status)
+		title := strings.TrimSpace(st.Title)
+		switch status {
+		case "done", "skipped":
+			completed++
+		case "in_progress":
+			if currentIdx == 0 {
+				currentIdx = i + 1
+				currentTitle = title
+			}
+		case "pending":
+			if firstPendingIdx == 0 {
+				firstPendingIdx = i + 1
+				firstPendingTitle = title
+			}
+		case "failed":
+			if firstFailedIdx == 0 {
+				firstFailedIdx = i + 1
+				firstFailedTitle = title
+			}
+		}
+	}
+	if currentIdx == 0 {
+		switch {
+		case firstPendingIdx > 0:
+			currentIdx = firstPendingIdx
+			currentTitle = firstPendingTitle
+		case firstFailedIdx > 0:
+			currentIdx = firstFailedIdx
+			currentTitle = firstFailedTitle
+		default:
+			currentIdx = total
+			currentTitle = strings.TrimSpace(list[total-1].Title)
+		}
+	}
+	return total, completed, currentIdx, currentTitle
 }
 
 type companionWorkloadSummary struct {
@@ -353,6 +409,32 @@ func (s *Server) buildCompanionWorkloads(
 	for _, c := range loadedCases {
 		if c != nil {
 			caseByID[c.ID] = c
+		}
+	}
+
+	type todoProgress struct {
+		total        int
+		completed    int
+		currentIndex int
+		currentTitle string
+	}
+	todoProgressByCase := make(map[string]todoProgress)
+	applyCaseTodoProgress := func(item *companionWorkloadItem, c *caseflow.Case) {
+		if item == nil || item.Kind != "case" || c == nil || s.svc == nil {
+			return
+		}
+		prog, cached := todoProgressByCase[c.ID]
+		if !cached {
+			steps := s.svc.ListCaseSteps(c.ID, z, c.Zone)
+			t, comp, idx, title := summarizeCaseTodoProgress(steps)
+			prog = todoProgress{total: t, completed: comp, currentIndex: idx, currentTitle: title}
+			todoProgressByCase[c.ID] = prog
+		}
+		if prog.total > 0 {
+			item.TodoTotal = prog.total
+			item.TodoCompleted = prog.completed
+			item.TodoCurrentIndex = prog.currentIndex
+			item.TodoCurrentTitle = prog.currentTitle
 		}
 	}
 
@@ -450,13 +532,17 @@ func (s *Server) buildCompanionWorkloads(
 		key := kind + ":" + itemID
 		if !acc.seenCurrent[key] {
 			acc.seenCurrent[key] = true
-			acc.summary.CurrentWork = append(acc.summary.CurrentWork, companionWorkloadItem{
+			wItem := companionWorkloadItem{
 				Kind:   kind,
 				ID:     itemID,
 				Title:  title,
 				Status: "running",
 				At:     run.StartedAt,
-			})
+			}
+			if kind == "case" {
+				applyCaseTodoProgress(&wItem, caseByID[itemID])
+			}
+			acc.summary.CurrentWork = append(acc.summary.CurrentWork, wItem)
 		}
 		if ts := parseTS(run.StartedAt); !ts.IsZero() && now.After(ts) {
 			elapsedMs := now.Sub(ts).Milliseconds()
@@ -471,6 +557,8 @@ func (s *Server) buildCompanionWorkloads(
 			continue
 		}
 		isArchived := s.svc.GetCaseArchive(c.ID, z, c.Zone).Archived
+		isFinal := isArchived || c.Aborted || c.State == caseflow.Verified || c.State == caseflow.Closed
+		assignedSeat := strings.TrimSpace(c.AssignedSeat)
 		outputs := s.svc.CaseAgentOutputsForLoaded(c, z, activeRuns)
 		for _, out := range outputs {
 			sid := strings.TrimSpace(out.SeatID)
@@ -495,7 +583,9 @@ func (s *Server) buildCompanionWorkloads(
 					acc.durationMs24h += out.DurationMS
 				}
 			}
-			if !isArchived && !runningCasesBySeat[sid][c.ID] {
+			// A non-final case still assigned to this seat belongs in upcoming_work (queued),
+			// not in recent_work (done), so it never appears in both columns at once.
+			if !isArchived && !runningCasesBySeat[sid][c.ID] && (isFinal || sid != assignedSeat) {
 				st := "ok"
 				if out.Status == "failed" || out.Status == "interrupted" {
 					st = "error"
@@ -515,6 +605,7 @@ func (s *Server) buildCompanionWorkloads(
 					At:         out.CreatedAt,
 					DurationMS: out.DurationMS,
 				}
+				applyCaseTodoProgress(&cand, c)
 				if prev, exists := acc.recentCaseByID[c.ID]; !exists || strings.Compare(cand.At, prev.At) >= 0 {
 					acc.recentCaseByID[c.ID] = cand
 				}
@@ -522,7 +613,7 @@ func (s *Server) buildCompanionWorkloads(
 		}
 
 		// Assigned waiting / active cases not currently running
-		sid := strings.TrimSpace(c.AssignedSeat)
+		sid := assignedSeat
 		if sid == "" || (allowedSeats != nil && !allowedSeats[sid]) {
 			continue
 		}
@@ -530,26 +621,29 @@ func (s *Server) buildCompanionWorkloads(
 		if !ok {
 			continue
 		}
-		isFinal := isArchived || c.Aborted || c.State == caseflow.Verified || c.State == caseflow.Closed
 		if !isFinal && !runningCasesBySeat[sid][c.ID] {
-			acc.upcomingCases = append(acc.upcomingCases, companionWorkloadItem{
+			uItem := companionWorkloadItem{
 				Kind:   "case",
 				ID:     c.ID,
 				Title:  c.Goal,
 				Status: string(c.State),
-			})
+			}
+			applyCaseTodoProgress(&uItem, c)
+			acc.upcomingCases = append(acc.upcomingCases, uItem)
 		} else if !isArchived && !c.Aborted && (c.State == caseflow.Verified || c.State == caseflow.Closed) && !runningCasesBySeat[sid][c.ID] {
 			if _, exists := acc.recentCaseByID[c.ID]; !exists {
 				title := strings.TrimSpace(c.Goal)
 				if title == "" {
 					title = c.ID
 				}
-				acc.recentCaseByID[c.ID] = companionWorkloadItem{
+				rItem := companionWorkloadItem{
 					Kind:   "case",
 					ID:     c.ID,
 					Title:  title,
 					Status: "ok",
 				}
+				applyCaseTodoProgress(&rItem, c)
+				acc.recentCaseByID[c.ID] = rItem
 			}
 		}
 		if c.Appetite.SpentMinutes > 0 && acc.durationMs7d == 0 && len(outputs) == 0 {
@@ -627,7 +721,20 @@ func (s *Server) buildCompanionWorkloads(
 		sum.ActiveMinutes7d = int((acc.durationMs7d + 30_000) / 60_000)
 		sum.RunningCount = len(sum.CurrentWork)
 
-		for _, item := range acc.recentCaseByID {
+		// Enforce strict per-companion mutual exclusion across buckets for cases:
+		// running (current_work) > done (recent_work) > queued (upcoming_work).
+		runningCaseIDs := make(map[string]bool, len(sum.CurrentWork))
+		for _, item := range sum.CurrentWork {
+			if item.Kind == "case" && item.ID != "" {
+				runningCaseIDs[item.ID] = true
+			}
+		}
+		doneCaseIDs := make(map[string]bool, len(acc.recentCaseByID))
+		for cid, item := range acc.recentCaseByID {
+			if runningCaseIDs[cid] {
+				continue
+			}
+			doneCaseIDs[cid] = true
 			acc.recentCandidates = append(acc.recentCandidates, item)
 		}
 		slices.SortFunc(acc.recentCandidates, func(a, b companionWorkloadItem) int {
@@ -656,7 +763,16 @@ func (s *Server) buildCompanionWorkloads(
 			return strings.Compare(a.At, b.At)
 		})
 		upcoming := make([]companionWorkloadItem, 0, len(acc.upcomingCases)+len(acc.upcomingRoutines))
-		upcoming = append(upcoming, acc.upcomingCases...)
+		seenUpcomingCase := make(map[string]bool, len(acc.upcomingCases))
+		for _, item := range acc.upcomingCases {
+			if item.Kind == "case" && item.ID != "" {
+				if runningCaseIDs[item.ID] || doneCaseIDs[item.ID] || seenUpcomingCase[item.ID] {
+					continue
+				}
+				seenUpcomingCase[item.ID] = true
+			}
+			upcoming = append(upcoming, item)
+		}
 		upcoming = append(upcoming, acc.upcomingRoutines...)
 		sum.UpcomingTotal = len(upcoming)
 		if len(upcoming) > maxWorkloadListItems {

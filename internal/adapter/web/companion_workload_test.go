@@ -519,3 +519,276 @@ func TestCompanionWorkloads_ExcludesArchivedCasesFromRecentWork(t *testing.T) {
 		t.Fatalf("expected archived case excluded from recent_work, got recent_total=%d recent_work=%+v", wl.RecentTotal, wl.RecentWork)
 	}
 }
+
+func TestCompanionWorkloads_TodoProgressSummary(t *testing.T) {
+	ctx := context.Background()
+	store, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatalf("jsonl.New: %v", err)
+	}
+	svc := app.NewService(store, declass.New())
+	if err := svc.ProvisionSeat(ctx, archetype.Seat{
+		SeatID:            "seat-todo",
+		ArchetypeID:       archetype.BackendDev,
+		Delegate:          "agy",
+		Model:             "gemini",
+		Zone:              zone.Secure,
+		EndpointProfile:   "local",
+		AllowedNamespaces: []string{"services/orders/**"},
+	}, zone.EndpointProfile{Name: "local", Zone: zone.Secure, ApprovedForSecure: true}); err != nil {
+		t.Fatalf("ProvisionSeat: %v", err)
+	}
+
+	cRun, err := svc.OpenCaseWithOptions(ctx, app.OpenCaseOptions{
+		ID:           "CASE-TODO-RUN",
+		Goal:         "진행 중 케이스",
+		Zone:         zone.Secure,
+		MaxMinutes:   30,
+		MaxCostUSD:   1.0,
+		AssignedSeat: "seat-todo",
+	})
+	if err != nil {
+		t.Fatalf("OpenCase run: %v", err)
+	}
+	if _, err := svc.SaveCaseSteps(cRun.ID, zone.Secure, []app.CaseStep{
+		{Title: "설계 확인", Status: "done"},
+		{Title: "백엔드 API 확장", Status: "in_progress"},
+		{Title: "UI 카드 반영", Status: "pending"},
+		{Title: "테스트 검증", Status: "pending"},
+	}); err != nil {
+		t.Fatalf("SaveCaseSteps run: %v", err)
+	}
+
+	cQueue, err := svc.OpenCaseWithOptions(ctx, app.OpenCaseOptions{
+		ID:           "CASE-TODO-QUEUE",
+		Goal:         "대기 중 케이스",
+		Zone:         zone.Secure,
+		MaxMinutes:   30,
+		MaxCostUSD:   1.0,
+		AssignedSeat: "seat-todo",
+	})
+	if err != nil {
+		t.Fatalf("OpenCase queue: %v", err)
+	}
+	if _, err := svc.SaveCaseSteps(cQueue.ID, zone.Secure, []app.CaseStep{
+		{Title: "원인 분석", Status: "done"},
+		{Title: "패치 작성", Status: "pending"},
+		{Title: "회귀 테스트", Status: "pending"},
+	}); err != nil {
+		t.Fatalf("SaveCaseSteps queue: %v", err)
+	}
+
+	cEmpty, err := svc.OpenCaseWithOptions(ctx, app.OpenCaseOptions{
+		ID:           "CASE-TODO-EMPTY",
+		Goal:         "todo 없는 케이스",
+		Zone:         zone.Secure,
+		MaxMinutes:   30,
+		MaxCostUSD:   1.0,
+		AssignedSeat: "seat-todo",
+	})
+	if err != nil {
+		t.Fatalf("OpenCase empty: %v", err)
+	}
+
+	srv, err := NewServer(svc, store, Config{
+		SessionToken: "mgr-tok",
+		OpenToken:    "view-tok",
+		StaticRoot:   t.TempDir(),
+	})
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	allSeats := map[string]archetype.Seat{
+		"seat-todo": {
+			SeatID:   "seat-todo",
+			Zone:     zone.Secure,
+			Delegate: "agy",
+			Model:    "gemini",
+		},
+	}
+	activeRuns := []app.ActiveRunInfo{{
+		RunID:     "run-todo-1",
+		CaseID:    cRun.ID,
+		SeatID:    "seat-todo",
+		Delegate:  "agy",
+		Zone:      zone.Secure,
+		StartedAt: time.Now().UTC().Format(time.RFC3339),
+	}}
+	wls := srv.buildCompanionWorkloads(zone.Secure, allSeats, nil, []*caseflow.Case{cRun, cQueue, cEmpty}, activeRuns, nil)
+	if len(wls) != 1 {
+		t.Fatalf("expected 1 workload, got %d", len(wls))
+	}
+	wl := wls[0]
+	if len(wl.CurrentWork) != 1 {
+		t.Fatalf("expected 1 current_work, got %+v", wl.CurrentWork)
+	}
+	cur := wl.CurrentWork[0]
+	if cur.TodoTotal != 4 || cur.TodoCompleted != 1 || cur.TodoCurrentIndex != 2 || cur.TodoCurrentTitle != "백엔드 API 확장" {
+		t.Fatalf("unexpected running todo summary: %+v", cur)
+	}
+
+	var queueItem, emptyItem *companionWorkloadItem
+	for i := range wl.UpcomingWork {
+		switch wl.UpcomingWork[i].ID {
+		case cQueue.ID:
+			queueItem = &wl.UpcomingWork[i]
+		case cEmpty.ID:
+			emptyItem = &wl.UpcomingWork[i]
+		}
+	}
+	if queueItem == nil {
+		t.Fatalf("missing queued case %s in upcoming_work: %+v", cQueue.ID, wl.UpcomingWork)
+	}
+	if queueItem.TodoTotal != 3 || queueItem.TodoCompleted != 1 || queueItem.TodoCurrentIndex != 2 || queueItem.TodoCurrentTitle != "패치 작성" {
+		t.Fatalf("unexpected queued todo summary (should pick first pending): %+v", queueItem)
+	}
+	if emptyItem == nil {
+		t.Fatalf("missing empty case %s in upcoming_work: %+v", cEmpty.ID, wl.UpcomingWork)
+	}
+	if emptyItem.TodoTotal != 0 || emptyItem.TodoCurrentIndex != 0 || emptyItem.TodoCurrentTitle != "" {
+		t.Fatalf("expected empty todo fields when no steps exist, got %+v", emptyItem)
+	}
+}
+
+func TestCompanionWorkloads_MutualExclusionBetweenQueuedAndDone(t *testing.T) {
+	ctx := context.Background()
+	store, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatalf("jsonl.New: %v", err)
+	}
+	svc := app.NewService(store, declass.New())
+	if err := svc.ProvisionSeat(ctx, archetype.Seat{
+		SeatID:            "seat-dedup",
+		ArchetypeID:       archetype.BackendDev,
+		Delegate:          "agy",
+		Model:             "gemini",
+		Zone:              zone.Secure,
+		EndpointProfile:   "local",
+		AllowedNamespaces: []string{"services/orders/**"},
+	}, zone.EndpointProfile{Name: "local", Zone: zone.Secure, ApprovedForSecure: true}); err != nil {
+		t.Fatalf("ProvisionSeat: %v", err)
+	}
+
+	now := time.Now().UTC()
+
+	// 1. Non-final (coordinating) case assigned to seat-dedup with prior interrupted output:
+	//    must appear ONLY in upcoming_work (queued), NEVER in recent_work (done).
+	cInterrupted, err := svc.OpenCaseWithOptions(ctx, app.OpenCaseOptions{
+		ID:           "CASE-DEDUP-QUEUED",
+		Goal:         "중단 후 대기 중인 케이스",
+		Zone:         zone.Secure,
+		MaxMinutes:   30,
+		MaxCostUSD:   1.0,
+		AssignedSeat: "seat-dedup",
+	})
+	if err != nil {
+		t.Fatalf("OpenCase interrupted: %v", err)
+	}
+	cInterrupted.State = caseflow.Coordinating
+	if err := svc.RecordCaseAgentOutput(zone.Secure, app.CaseAgentOutputEntry{
+		OutputID:   "out-dedup-interrupted",
+		CaseID:     cInterrupted.ID,
+		SeatID:     "seat-dedup",
+		Delegate:   "agy",
+		Zone:       zone.Secure,
+		Mode:       "execute",
+		Status:     "interrupted",
+		Headline:   "context canceled",
+		Excerpt:    "interrupted turn",
+		CreatedAt:  now.Add(-5 * time.Minute).Format(time.RFC3339),
+		DurationMS: 12000,
+	}); err != nil {
+		t.Fatalf("RecordCaseAgentOutput interrupted: %v", err)
+	}
+
+	// 2. Completed (Verified) case with AssignedSeat + prior output:
+	//    must appear ONLY in recent_work (done), NEVER in upcoming_work (queued).
+	cVerified, err := svc.OpenCaseWithOptions(ctx, app.OpenCaseOptions{
+		ID:           "CASE-DEDUP-DONE",
+		Goal:         "완료된 케이스",
+		Zone:         zone.Secure,
+		MaxMinutes:   30,
+		MaxCostUSD:   1.0,
+		AssignedSeat: "seat-dedup",
+	})
+	if err != nil {
+		t.Fatalf("OpenCase verified: %v", err)
+	}
+	cVerified.State = caseflow.Verified
+	if err := svc.RecordCaseAgentOutput(zone.Secure, app.CaseAgentOutputEntry{
+		OutputID:   "out-dedup-verified",
+		CaseID:     cVerified.ID,
+		SeatID:     "seat-dedup",
+		Delegate:   "agy",
+		Zone:       zone.Secure,
+		Mode:       "execute",
+		Status:     "completed",
+		Headline:   "done",
+		Excerpt:    "completed turn",
+		CreatedAt:  now.Add(-2 * time.Minute).Format(time.RFC3339),
+		DurationMS: 18000,
+	}); err != nil {
+		t.Fatalf("RecordCaseAgentOutput verified: %v", err)
+	}
+
+	// 3. Closed case without outputs (AssignedSeat still set):
+	//    must appear ONLY in recent_work (done), NEVER in upcoming_work (queued).
+	cClosed, err := svc.OpenCaseWithOptions(ctx, app.OpenCaseOptions{
+		ID:           "CASE-DEDUP-CLOSED",
+		Goal:         "종료된 케이스",
+		Zone:         zone.Secure,
+		MaxMinutes:   30,
+		MaxCostUSD:   1.0,
+		AssignedSeat: "seat-dedup",
+	})
+	if err != nil {
+		t.Fatalf("OpenCase closed: %v", err)
+	}
+	cClosed.State = caseflow.Closed
+
+	srv, err := NewServer(svc, store, Config{
+		SessionToken: "mgr-tok",
+		OpenToken:    "view-tok",
+		StaticRoot:   t.TempDir(),
+	})
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	allSeats, _ := svc.ListSeats(ctx, zone.Secure)
+	// Include duplicate cInterrupted entry to also verify in-bucket dedup.
+	wls := srv.buildCompanionWorkloads(zone.Secure, allSeats, nil, []*caseflow.Case{cInterrupted, cInterrupted, cVerified, cClosed}, nil, nil)
+	if len(wls) != 1 {
+		t.Fatalf("expected 1 workload summary, got %d", len(wls))
+	}
+	wl := wls[0]
+
+	bucketOf := make(map[string]string)
+	record := func(bucket string, items []companionWorkloadItem) {
+		for _, it := range items {
+			if it.Kind != "case" {
+				continue
+			}
+			if prev, exists := bucketOf[it.ID]; exists {
+				t.Fatalf("case %s appeared in multiple buckets or duplicated (%s and %s): upcoming=%+v current=%+v recent=%+v",
+					it.ID, prev, bucket, wl.UpcomingWork, wl.CurrentWork, wl.RecentWork)
+			}
+			bucketOf[it.ID] = bucket
+		}
+	}
+	record("current", wl.CurrentWork)
+	record("recent", wl.RecentWork)
+	record("upcoming", wl.UpcomingWork)
+
+	if bucketOf[cInterrupted.ID] != "upcoming" {
+		t.Fatalf("expected %s only in upcoming, got %q (upcoming=%+v recent=%+v)", cInterrupted.ID, bucketOf[cInterrupted.ID], wl.UpcomingWork, wl.RecentWork)
+	}
+	if bucketOf[cVerified.ID] != "recent" {
+		t.Fatalf("expected %s only in recent, got %q (upcoming=%+v recent=%+v)", cVerified.ID, bucketOf[cVerified.ID], wl.UpcomingWork, wl.RecentWork)
+	}
+	if bucketOf[cClosed.ID] != "recent" {
+		t.Fatalf("expected %s only in recent, got %q (upcoming=%+v recent=%+v)", cClosed.ID, bucketOf[cClosed.ID], wl.UpcomingWork, wl.RecentWork)
+	}
+	if wl.UpcomingTotal != 1 || wl.RecentTotal != 2 {
+		t.Fatalf("unexpected totals: upcoming_total=%d recent_total=%d", wl.UpcomingTotal, wl.RecentTotal)
+	}
+}

@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/sayaya1090/nerv/internal/app"
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/core/zone"
@@ -25,10 +26,11 @@ type releaseExternalSnapshot struct {
 	Fingerprint   string
 	FetchedAt     time.Time
 	IncludedCases []string
-	CIReport      *delivery.ReleaseCIReport
-	PRReport      *delivery.ReleasePRReport
-	GitOpsReport  *delivery.ReleaseGitOpsReport
-	CanaryReport  *delivery.ReleaseCanaryReport
+	CIReport       *delivery.ReleaseCIReport
+	PRReport       *delivery.ReleasePRReport
+	GitOpsReport   *delivery.ReleaseGitOpsReport
+	CanaryReport   *delivery.ReleaseCanaryReport
+	PredecessorGap *app.PredecessorReleaseGap
 }
 
 type releaseExternalTarget struct {
@@ -185,6 +187,15 @@ func (s *Server) fetchReleaseExternalSnapshot(ctx context.Context, z zone.Zone, 
 			defer wg.Done()
 			if rep, err := s.svc.InspectPlanCanary(ctx, rel, z); err == nil && rep != nil {
 				snap.CanaryReport = rep
+			}
+		}()
+	}
+	if !target.Archived && rel.State != delivery.ReleaseReleased && rel.State != delivery.ReleaseRolledBack {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if gap, err := s.svc.CheckPredecessorReleaseInclusion(ctx, rel, ""); err == nil && gap != nil {
+				snap.PredecessorGap = gap
 			}
 		}()
 	}

@@ -493,6 +493,21 @@ func (s *Service) deployReleaseByActor(ctx context.Context, releaseID, candidate
 			if !rep.Ready {
 				return rel, fmt.Errorf("%w: %s", delivery.ErrReleaseNotReady, strings.Join(rep.Blockers, "; "))
 			}
+			isProdStage := rel.Deployment.Environment == delivery.EnvProduction
+			if targetStage != "" {
+				if proj, ok := s.GetProject(targetStage, rel.Zone); ok && proj.DefaultEnvironment != "" {
+					isProdStage = proj.DefaultEnvironment == delivery.EnvProduction
+				}
+			}
+			if isProdStage || targetStage == "" {
+				if gap, gErr := s.CheckPredecessorReleaseInclusion(ctx, rel, targetStage); gErr == nil && gap != nil {
+					return rel, fmt.Errorf("%w: %s (%s) is missing %d commit(s) from released predecessor %s (%s); merge %s into %s first",
+						ErrPredecessorReleaseNotIncluded,
+						rel.ReleaseID, gap.TargetBranch, gap.MissingCommits,
+						gap.PredecessorReleaseID, gap.PredecessorVersion,
+						gap.PredecessorBranch, gap.TargetBranch)
+				}
+			}
 		}
 
 		var completedRollout *delivery.Rollout
@@ -644,6 +659,7 @@ func (s *Service) deployReleaseByActor(ctx context.Context, releaseID, candidate
 				_, _ = s.SetCaseArchived(ctx, cid, true)
 			}
 			_ = s.BackMergeReleasedBranchToMain(ctx, rel)
+			_ = s.ForwardMergeReleasedBranchToActiveReleases(ctx, rel)
 			if _, err := s.publishReleaseDeliverable(ctx, rel); err != nil {
 				return delivery.Release{}, err
 			}

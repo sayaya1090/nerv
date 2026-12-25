@@ -274,6 +274,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/releases/{releaseID}/request-waive", s.handleRequestMilestoneWaive)
 	s.mux.HandleFunc("POST /api/releases/{releaseID}/deploy", s.handleDeployRelease)
 	s.mux.HandleFunc("POST /api/releases/{releaseID}/merge-prs", s.handleMergeReleasePRs)
+	s.mux.HandleFunc("POST /api/releases/{releaseID}/merge-predecessor", s.handleMergePredecessorRelease)
 	s.mux.HandleFunc("POST /api/releases/{releaseID}/rollback", s.handleRollbackRelease)
 	s.mux.HandleFunc("POST /api/releases/{releaseID}/archive", s.handleArchiveRelease)
 	s.mux.HandleFunc("POST /api/releases/{releaseID}/docs", s.handlePublishReleaseDocs)

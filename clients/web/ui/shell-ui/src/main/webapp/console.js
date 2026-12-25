@@ -3714,6 +3714,27 @@
       guardLabel: t("shell.confirm.guard_prod_deploy", "운영(PROD) 환경 배포({id})를 실행함을 확인합니다.", {id: releaseId})
     } : {});
   }
+  function mergePredecessorRelease(releaseId, predecessorReleaseId, label) {
+    if (submitting || pending || (!manager && !["admin","operator"].includes(workspaceRole)) || zone!=="secure") return;
+    const rid = String(releaseId || "").trim();
+    if (!rid) return;
+    const pid = String(predecessorReleaseId || "").trim();
+    const display = String(label || pid || rid).trim();
+    return postManagerAction("/api/releases/" + encodeURIComponent(rid) + "/merge-predecessor", {
+      predecessor_release_id: pid
+    }, {
+      workspaceCreate: Boolean(workspaceID),
+      doneNotice: res => {
+        if (res?.merged) {
+          return t("shell.done.merge_predecessor", "선행 배포본({pred})을 {id}에 병합했습니다.", {pred: display, id: rid});
+        }
+        if (res?.conflict_triggered) {
+          return t("shell.done.merge_predecessor_conflict", "선행 배포본({pred}) 병합 중 충돌이 감지되어 자동 충돌 해결을 시작했습니다.", {pred: display});
+        }
+        return t("shell.done.merge_predecessor_synced", "선행 배포본({pred}) 포함 상태를 확인했습니다.", {pred: display});
+      }
+    });
+  }
   function mergeReleasePRs(releaseId, prNumber, repo, mergeMethod, label) {
     if (submitting || pending || (!manager && !["admin","operator"].includes(workspaceRole)) || zone!=="secure") return;
     const num = Number(prNumber) || 0;
@@ -15829,7 +15850,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     getHazardBar: getScanline,
     setHazardBar: setScanline,
     syncPreferenceControls: () => { applyStaticLabels(); queueMicrotask(applyStaticLabels); },
-    resolve, resolveQuick, resolveCaseProposal, resolveDirective, resolveBatch, prune, deployRelease, deployReleaseStage: deployRelease, mergeReleasePRs, resolveCaseConflict, rollbackRelease, archiveRelease, archiveReleasesBatch,
+    resolve, resolveQuick, resolveCaseProposal, resolveDirective, resolveBatch, prune, deployRelease, deployReleaseStage: deployRelease, mergeReleasePRs, mergePredecessorRelease, resolveCaseConflict, rollbackRelease, archiveRelease, archiveReleasesBatch,
     exportRetro, publishCaseReport, publishReleaseDoc,
     startReleaseTests:id=>postManagerAction("/api/releases/"+encodeURIComponent(id)+"/tests",{},{
       workspaceCreate:Boolean(workspaceID),
