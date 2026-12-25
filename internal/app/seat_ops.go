@@ -1354,13 +1354,24 @@ func buildInquiryStreamBlocks(timeline []string, finalAnswer string) []InquirySt
 	for _, rawLine := range timeline {
 		trimmed := strings.TrimSpace(rawLine)
 		switch {
-		case strings.HasPrefix(trimmed, "[tool] "), strings.HasPrefix(trimmed, "[tool:fail] "), strings.HasPrefix(trimmed, "[cmd] "):
+		case strings.HasPrefix(trimmed, "[tool] "), strings.HasPrefix(trimmed, "[tool:start] "), strings.HasPrefix(trimmed, "[tool:done] "), strings.HasPrefix(trimmed, "[tool:fail] "), strings.HasPrefix(trimmed, "[cmd] "):
 			if curKind != "tool" {
 				flush()
 				curKind = "tool"
 			}
 			if len(curBuf) == 0 || curBuf[len(curBuf)-1] != trimmed {
 				curBuf = append(curBuf, trimmed)
+			}
+		case strings.HasPrefix(trimmed, "[harness] "), strings.HasPrefix(trimmed, "[council] "), strings.HasPrefix(trimmed, "[council/"), strings.HasPrefix(trimmed, "[permission] "), strings.HasPrefix(trimmed, "[warning] "), strings.HasPrefix(trimmed, "[note] "):
+			flush()
+			tag := "harness"
+			text := trimmed
+			if closeIdx := strings.IndexByte(trimmed, ']'); closeIdx > 1 {
+				tag = trimmed[1:closeIdx]
+				text = strings.TrimSpace(trimmed[closeIdx+1:])
+			}
+			if text != "" {
+				blocks = append(blocks, InquiryStreamBlock{Kind: "harness", Tag: tag, Text: text})
 			}
 		case strings.HasPrefix(trimmed, "[thinking] "):
 			tLine := strings.TrimPrefix(trimmed, "[thinking] ")
@@ -1382,20 +1393,20 @@ func buildInquiryStreamBlocks(timeline []string, finalAnswer string) []InquirySt
 	}
 	flush()
 
-	hasTool := false
+	hasStructured := false
 	hasText := false
 	lastTextIdx := -1
 	for i, b := range blocks {
-		if b.Kind == "tool" {
-			hasTool = true
+		if b.Kind == "tool" || b.Kind == "harness" {
+			hasStructured = true
 		} else if b.Kind == "text" {
 			hasText = true
 			lastTextIdx = i
 		}
 	}
-	// Only persist stream_blocks when tools and text are interleaved (or multiple blocks exist),
+	// Only persist stream_blocks when tools/harness interventions and text are interleaved (or multiple blocks exist),
 	// keeping simple text-only inquiries compact.
-	if !hasTool {
+	if !hasStructured {
 		return nil
 	}
 	cleanAnswer := strings.TrimSpace(finalAnswer)

@@ -136,4 +136,5 @@ public final class Host {
     public static native void setContextFocus(String kind, String id, String label);
     public static native void renderMermaid(elemental2.dom.Element parent, String source, String title);
     public static native void renderMarkdown(elemental2.dom.Element container, String markdown);
+    public static native void renderLiveActivity(elemental2.dom.Element container, String rawOutput, boolean isLive, String startedAtIso);
 }

@@ -479,12 +479,14 @@ type nativeUpdate struct {
 		Error      *struct{ Message string }
 	}
 	Item struct {
-		Type, Text, Phase, Command, Name, Tool, Server string
-		Status, Error, Output                          string
-		AggregatedOutput                               string `json:"aggregated_output"`
-		ExitCode                                       *int   `json:"exit_code"`
-		ExitCodeCamel                                  *int   `json:"exitCode"`
-		Arguments                                      json.RawMessage
+		ID, Type, Text, Phase, Command, Name, Tool, Server string
+		Status, Error, Output                              string
+		AggregatedOutput                                   string `json:"aggregated_output"`
+		ExitCode                                           *int   `json:"exit_code"`
+		ExitCodeCamel                                      *int   `json:"exitCode"`
+		DurationMs                                         int    `json:"duration_ms"`
+		DurationMsCamel                                    int    `json:"durationMs"`
+		Arguments                                          json.RawMessage
 	}
 	TokenUsage struct {
 		Last struct{ TotalTokens, InputTokens, CachedInputTokens, OutputTokens int }
@@ -492,8 +494,11 @@ type nativeUpdate struct {
 	Questions []struct{ ID, Question string }
 	Update    struct {
 		SessionUpdate, Title string
+		ToolCallID           string          `json:"toolCallId"`
+		Status               string          `json:"status"`
 		Content              json.RawMessage
 		RawInput             json.RawMessage `json:"rawInput"`
+		RawOutput            json.RawMessage `json:"rawOutput"`
 		Entries              []struct{ Content, Status string }
 	}
 	Plan []struct {
@@ -746,7 +751,11 @@ func (r *nativeRPC) turn(ctx, lifetime context.Context, harness, id string, args
 					continue
 				}
 				if cmd := formatSingleLineText(ev.Item.Command); cmd != "" {
-					emitStructuredLine("[cmd] " + cmd)
+					if cleanID := cleanToolCallID(ev.Item.ID); cleanID != "" {
+						emitStructuredLine(formatToolStartLine("cmd", cleanID, map[string]string{"command": cmd}))
+					} else {
+						emitStructuredLine("[cmd] " + cmd)
+					}
 				} else {
 					tn := formatSingleLineText(ev.Item.Tool)
 					if tn == "" {
@@ -760,7 +769,7 @@ func (r *nativeRPC) turn(ctx, lifetime context.Context, harness, id string, args
 						if srv := formatSingleLineText(ev.Item.Server); srv != "" {
 							tn = srv + "/" + tn
 						}
-						if line := formatToolCallLine("[tool] ", tn, ev.Item.Arguments); line != "" {
+						if line := formatToolStartLine(tn, ev.Item.ID, ev.Item.Arguments); line != "" {
 							emitStructuredLine(line)
 						}
 					}
@@ -772,6 +781,10 @@ func (r *nativeRPC) turn(ctx, lifetime context.Context, harness, id string, args
 					exitCode = *ev.Item.ExitCode
 				} else if ev.Item.ExitCodeCamel != nil {
 					exitCode = *ev.Item.ExitCodeCamel
+				}
+				durMs := ev.Item.DurationMs
+				if durMs == 0 {
+					durMs = ev.Item.DurationMsCamel
 				}
 				stLower := strings.ToLower(strings.TrimSpace(ev.Item.Status))
 				if itemType == "compaction" || itemType == "context_compaction" {
@@ -797,13 +810,28 @@ func (r *nativeRPC) turn(ctx, lifetime context.Context, harness, id string, args
 					if detail == "" {
 						detail = strings.TrimSpace(ev.Item.Text)
 					}
-					emitStructuredLine(formatToolFailLine(name, exitCode, detail))
+					emitStructuredLine(formatToolFailLineWithMeta(name, ev.Item.ID, exitCode, durMs, detail))
 				} else if itemType == "reasoning" && strings.TrimSpace(ev.Item.Text) != "" {
 					if tl := formatThinkingLine(ev.Item.Text); tl != "" {
 						emitStructuredLine(tl)
 					}
 				} else if ev.Item.Type == "agentMessage" && ev.Item.Text != "" {
 					out.Text = zone.RedactSecrets(ev.Item.Text, secrets...)
+				} else if cleanID := cleanToolCallID(ev.Item.ID); cleanID != "" && (ev.Item.Command != "" || ev.Item.Tool != "" || ev.Item.Name != "") {
+					name := strings.TrimSpace(ev.Item.Tool)
+					if name == "" {
+						name = strings.TrimSpace(ev.Item.Name)
+					}
+					if name == "" && ev.Item.Command != "" {
+						name = "cmd"
+					}
+					detail := strings.TrimSpace(ev.Item.AggregatedOutput)
+					if detail == "" {
+						detail = strings.TrimSpace(ev.Item.Output)
+					}
+					if line := formatToolDoneLine(name, cleanID, durMs, detail); line != "" {
+						emitStructuredLine(line)
+					}
 				}
 			case "thread/compacted", "context/compacted", "thread/contextCompacted":
 				emitStructuredLine(formatCompactionDone(0, 0, ""))
@@ -893,8 +921,23 @@ func (r *nativeRPC) turn(ctx, lifetime context.Context, harness, id string, args
 					title := formatSingleLineText(ev.Update.Title)
 					if line, ok := formatSubagentToolCall(title, ev.Update.RawInput); ok {
 						emitStructuredLine(line)
-					} else if line := formatToolCallLine("[tool] ", title, ev.Update.RawInput); line != "" {
+					} else if line := formatToolStartLine(title, ev.Update.ToolCallID, ev.Update.RawInput); line != "" {
 						emitStructuredLine(line)
+					}
+				case "tool_call_update":
+					title := formatSingleLineText(ev.Update.Title)
+					stLower := strings.ToLower(strings.TrimSpace(ev.Update.Status))
+					outSummary := extractUpdateText(ev.Update.RawOutput)
+					if outSummary == "" {
+						outSummary = extractUpdateText(ev.Update.Content)
+					}
+					switch stLower {
+					case "completed", "done", "success":
+						if line := formatToolDoneLine(title, ev.Update.ToolCallID, 0, outSummary); line != "" {
+							emitStructuredLine(line)
+						}
+					case "failed", "error":
+						emitStructuredLine(formatToolFailLineWithMeta(title, ev.Update.ToolCallID, 0, 0, outSummary))
 					}
 				case "plan":
 					rows := make([]map[string]string, 0, len(ev.Update.Entries))

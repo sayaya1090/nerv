@@ -9606,10 +9606,77 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const blocks = [];
     let curKind = "";
     let curBuf = [];
+    let curToolItems = [];
+    const runningByCallId = new Map();
+    const allToolItems = [];
+
+    const parseToolInline = (raw) => {
+      const isStart = raw.startsWith("[tool:start] ");
+      const isDone = raw.startsWith("[tool:done] ");
+      const failed = raw.startsWith("[tool:fail] ");
+      const isCmd = /^\[cmd\]\s*/i.test(raw);
+      const status = isStart ? "running" : (failed ? "fail" : "done");
+      const cleaned = raw.replace(/^\[(tool:start|tool:done|tool:fail|tool|cmd)\]\s*/i, "");
+      let arrowIdx = -1;
+      if (!isCmd) {
+        let depth = 0, inQ = false, esc = false;
+        for (let i = 0; i < cleaned.length; i++) {
+          const ch = cleaned[i];
+          if (inQ) {
+            if (esc) esc = false;
+            else if (ch === "\\") esc = true;
+            else if (ch === "\"") inQ = false;
+            continue;
+          }
+          if (ch === "\"") { inQ = true; continue; }
+          if (ch === "{" || ch === "[") { depth++; continue; }
+          if (ch === "}" || ch === "]") { if (depth > 0) depth--; continue; }
+          if (depth === 0 && cleaned.startsWith(" => ", i)) { arrowIdx = i; break; }
+        }
+      }
+      const left = arrowIdx >= 0 ? cleaned.slice(0, arrowIdx).trim() : cleaned;
+      const out = arrowIdx >= 0 ? cleaned.slice(arrowIdx + 4).trim() : "";
+      const pipeIdx = left.indexOf(" | ");
+      let name = left, args = "", duration = "", callId = "";
+      if (pipeIdx > 0) {
+        name = left.slice(0, pipeIdx).trim();
+        args = left.slice(pipeIdx + 3).trim();
+      } else {
+        if (!isCmd && (isDone || failed)) {
+          const durMatch = name.match(/\s+\((\d+(?:\.\d+)?(?:ms|s)|\d+m\d{2}s)\)\s*$/);
+          if (durMatch) {
+            duration = durMatch[1];
+            name = name.slice(0, durMatch.index).trim();
+          }
+        }
+        const sp = name.indexOf(" ");
+        if (sp > 0 && !/^\(exit\s+\d+\)$/.test(name.slice(sp + 1).trim())) {
+          args = name.slice(sp + 1).trim();
+          name = name.slice(0, sp).trim();
+        }
+      }
+      if (isStart || isDone || failed) {
+        const hashIdx = name.indexOf("#");
+        if (hashIdx >= 0) {
+          const afterHash = name.slice(hashIdx + 1);
+          const sp = afterHash.indexOf(" ");
+          callId = (sp >= 0 ? afterHash.slice(0, sp) : afterHash).trim();
+          const trailing = sp >= 0 ? afterHash.slice(sp).trim() : "";
+          name = (name.slice(0, hashIdx).trim() + (trailing ? " " + trailing : "")).trim();
+        }
+      }
+      return {name: name || (callId ? "" : "tool"), callId, args, out, duration, status, failed, raw};
+    };
+
     const flushBlock = () => {
-      if (!curKind || curBuf.length === 0) { curKind = ""; curBuf = []; return; }
+      if (!curKind || (curBuf.length === 0 && curToolItems.length === 0)) {
+        curKind = "";
+        curBuf = [];
+        curToolItems = [];
+        return;
+      }
       if (curKind === "tool") {
-        blocks.push({kind: "tool", lines: curBuf.slice()});
+        blocks.push({kind: "tool", lines: curBuf.slice(), items: curToolItems.slice()});
       } else if (curKind === "thinking") {
         const joined = curBuf.join("\n").trim();
         if (joined) blocks.push({kind: "thinking", text: joined});
@@ -9619,6 +9686,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       }
       curKind = "";
       curBuf = [];
+      curToolItems = [];
     };
     const splitLines = [];
     let inFence = false;
@@ -9630,7 +9698,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       }
       if (!inFence) {
         const unglued = ln.replace(
-          /([^\n])(\[(?:tool:fail|tool|cmd|thinking)\]\s|\[(?:subagent:(?:start|done|fail)|compaction:(?:start|done))\])/g,
+          /([^\n])(\[(?:tool:start|tool:done|tool:fail|tool|cmd|thinking|harness|council(?:\/[^\]]+)?|permission|warning|note)\]\s|\[(?:subagent:(?:start|done|fail)|compaction:(?:start|done))\])/g,
           "$1\n$2"
         );
         for (const sub of unglued.split("\n")) splitLines.push(sub);
@@ -9645,11 +9713,57 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     };
     for (const rawLine of splitLines) {
       const line = rawLine.trim();
-      if (line.startsWith("[tool] ") || line.startsWith("[tool:fail] ") || line.startsWith("[cmd] ")) {
+      if (line.startsWith("[tool:start] ") || line.startsWith("[tool:done] ") || line.startsWith("[tool:fail] ") || line.startsWith("[tool] ") || line.startsWith("[cmd] ")) {
         finishActiveCompactions();
         toolCalls.push(line);
+        const parsedTool = parseToolInline(line);
+        if (parsedTool.status === "done" || parsedTool.status === "fail") {
+          let target = null;
+          if (parsedTool.callId && runningByCallId.has(parsedTool.callId)) {
+            target = runningByCallId.get(parsedTool.callId);
+            runningByCallId.delete(parsedTool.callId);
+          } else if (parsedTool.name) {
+            const wantLower = parsedTool.name.toLowerCase();
+            for (let i = allToolItems.length - 1; i >= 0; i--) {
+              const cand = allToolItems[i];
+              if (cand.status === "running" && cand.name && cand.name.toLowerCase() === wantLower) {
+                target = cand;
+                if (cand.callId) runningByCallId.delete(cand.callId);
+                break;
+              }
+            }
+          }
+          if (target) {
+            target.status = parsedTool.status;
+            target.failed = parsedTool.failed;
+            if (parsedTool.out) target.out = parsedTool.out;
+            if (parsedTool.duration) target.duration = parsedTool.duration;
+            if (!target.name && parsedTool.name) target.name = parsedTool.name;
+            continue;
+          }
+        }
         if (curKind !== "tool") { flushBlock(); curKind = "tool"; }
         if (curBuf[curBuf.length - 1] !== line) curBuf.push(line);
+        if (!parsedTool.name) parsedTool.name = parsedTool.callId || "tool";
+        curToolItems.push(parsedTool);
+        allToolItems.push(parsedTool);
+        if (parsedTool.status === "running" && parsedTool.callId) {
+          runningByCallId.set(parsedTool.callId, parsedTool);
+        }
+      } else if (line.startsWith("[harness] ") || line.startsWith("[council] ") || line.startsWith("[council/") || line.startsWith("[permission] ") || line.startsWith("[warning] ") || line.startsWith("[note] ")) {
+        finishActiveCompactions();
+        flushBlock();
+        const closeIdx = line.indexOf("]");
+        const rawTag = closeIdx > 1 ? line.slice(1, closeIdx).trim() : "harness";
+        const body = closeIdx > 1 ? line.slice(closeIdx + 1).trim() : line;
+        const lowerTag = rawTag.toLowerCase();
+        const category = lowerTag.startsWith("council") ? "council"
+          : (lowerTag === "permission" ? "permission"
+            : (lowerTag === "warning" ? "warning"
+              : (lowerTag === "note" ? "note" : "harness")));
+        if (body) {
+          blocks.push({kind: "harness", category, tag: rawTag, text: body});
+        }
       } else if (line.startsWith("[compaction:start]") || line.startsWith("[compaction:done]")) {
         flushBlock();
         const active = line.startsWith("[compaction:start]");
@@ -9700,11 +9814,35 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       }
     }
     flushBlock();
+
+    const runningTools = allToolItems.filter(it => it.status === "running").map(it => it.name || it.callId || "tool");
+    const activeCompaction = blocks.some(b => b.kind === "compaction" && b.active);
+    let activeSubagent = "";
+    for (let i = blocks.length - 1; i >= 0; i--) {
+      if (blocks[i].kind === "subagent" && blocks[i].status === "running") {
+        activeSubagent = blocks[i].role || "subagent";
+        break;
+      }
+    }
+    const lastBlock = blocks[blocks.length - 1];
+    let phase = "answering";
+    if (activeCompaction) phase = "compacting";
+    else if (runningTools.length > 0) phase = "tool";
+    else if (activeSubagent) phase = "subagent";
+    else if (lastBlock && lastBlock.kind === "thinking") phase = "thinking";
+
     return {
       blocks,
       toolCalls,
       thinking: thinkingLines.join("\n"),
-      text: textLines.join("\n")
+      text: textLines.join("\n"),
+      turnState: {
+        phase,
+        runningTools,
+        activeToolName: runningTools[runningTools.length - 1] || "",
+        activeCompaction,
+        activeSubagent
+      }
     };
   }
 
@@ -9723,9 +9861,10 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         msg.cacheUsage?.output_tokens === usage?.output_tokens &&
         msg.cacheUsage?.last_input_tokens === usage?.last_input_tokens) return;
     const stream = parseLiveRunStream(raw);
+    if (!msg.startedAt) msg.startedAt = run.started_at || new Date().toISOString();
     Object.assign(msg, {liveOutput:raw, liveHeadline:run.output_headline, tokensUsed:used, compacting, compactionNote,
       text:stream.text || run.output_headline || (run.case_id ? t("dock.caseProcessing", "{id} 처리 중입니다...", {id: run.case_id}) : t("dock.preparingAnswer", "응답을 정리하는 중입니다...")),
-      toolCalls:stream.toolCalls, thinking:stream.thinking, streamBlocks:stream.blocks, cacheUsage:usage});
+      toolCalls:stream.toolCalls, thinking:stream.thinking, streamBlocks:stream.blocks, turnState:stream.turnState, cacheUsage:usage});
     if (fresh) appendDockMessage(seatId, msg);
     else replaceDockMessage(seatId, msg);
   }
@@ -11499,12 +11638,14 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     };
   }
 
-  function createDockFold({kind, title, preview, bodyText, failed = false, isMarkdown = false, renderBody = null, foldState = null, foldKey = ""}) {
+  function createDockFold({kind, title, preview, bodyText, failed = false, status = "", duration = "", isMarkdown = false, renderBody = null, foldState = null, foldKey = ""}) {
     const det = document.createElement("details");
     det.className = "dock-fold";
+    const effStatus = status || (failed ? "fail" : (kind === "thinking" ? "think" : "done"));
     det.dataset.kind = kind;
+    det.dataset.status = effStatus;
     const hasSaved = Boolean(foldState && foldKey && Object.prototype.hasOwnProperty.call(foldState, foldKey));
-    const shouldOpen = hasSaved ? Boolean(foldState[foldKey]) : Boolean(failed);
+    const shouldOpen = hasSaved ? Boolean(foldState[foldKey]) : Boolean(failed || effStatus === "fail");
     if (shouldOpen) det.open = true;
     let ready = false;
     det.addEventListener("toggle", () => {
@@ -11517,9 +11658,12 @@ Return JSON with title and milestones, a nonempty array of objects with descript
 
     const sum = document.createElement("summary");
     const mk = document.createElement("span");
-    mk.className = `dock-mk ${failed ? "fail" : (kind === "thinking" ? "think" : "ok")}`;
+    const mkClass = effStatus === "running"
+      ? "running"
+      : (failed || effStatus === "fail" ? "fail" : (kind === "thinking" ? "think" : "ok"));
+    mk.className = `dock-mk ${mkClass}`;
     mk.setAttribute("aria-hidden", "true");
-    mk.textContent = failed ? "✕" : (kind === "thinking" ? "✦" : "✓");
+    mk.textContent = mkClass === "running" ? "" : (mkClass === "fail" ? "✕" : (mkClass === "think" ? "✦" : "✓"));
     const titleEl = document.createElement("span");
     titleEl.className = "dock-fold-title";
     titleEl.textContent = title;
@@ -11529,6 +11673,12 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       prevEl.className = "dock-fold-preview";
       prevEl.textContent = preview;
       sum.append(prevEl);
+    }
+    if (duration) {
+      const durEl = document.createElement("span");
+      durEl.className = "dock-fold-duration";
+      durEl.textContent = duration;
+      sum.append(durEl);
     }
     det.append(sum);
 
@@ -11551,9 +11701,12 @@ Return JSON with title and milestones, a nonempty array of objects with descript
 
   function parseToolCallLine(line) {
     const raw = String(line || "").trim();
+    const isStart = raw.startsWith("[tool:start] ");
+    const isDone = raw.startsWith("[tool:done] ");
     const failed = raw.startsWith("[tool:fail] ");
     const isCmd = /^\[cmd\]\s*/i.test(raw);
-    const cleaned = raw.replace(/^\[(tool:fail|tool|cmd)\]\s*/i, "");
+    const status = isStart ? "running" : (failed ? "fail" : "done");
+    const cleaned = raw.replace(/^\[(tool:start|tool:done|tool:fail|tool|cmd)\]\s*/i, "");
     let arrowIdx = -1;
     if (!isCmd) {
       let depth = 0;
@@ -11594,17 +11747,36 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const pipeIdx = left.indexOf(" | ");
     let name = left;
     let args = "";
+    let duration = "";
+    let callId = "";
     if (pipeIdx > 0) {
       name = left.slice(0, pipeIdx).trim();
       args = left.slice(pipeIdx + 3).trim();
     } else {
-      const spaceIdx = left.indexOf(" ");
-      if (spaceIdx > 0) {
-        name = left.slice(0, spaceIdx).trim();
-        args = left.slice(spaceIdx + 1).trim();
+      if (!isCmd && (isDone || failed)) {
+        const durMatch = name.match(/\s+\((\d+(?:\.\d+)?(?:ms|s)|\d+m\d{2}s)\)\s*$/);
+        if (durMatch) {
+          duration = durMatch[1];
+          name = name.slice(0, durMatch.index).trim();
+        }
+      }
+      const spaceIdx = name.indexOf(" ");
+      if (spaceIdx > 0 && !/^\(exit\s+\d+\)$/.test(name.slice(spaceIdx + 1).trim())) {
+        args = name.slice(spaceIdx + 1).trim();
+        name = name.slice(0, spaceIdx).trim();
       }
     }
-    return {name: name || "tool", args, out, failed, raw};
+    if (isStart || isDone || failed) {
+      const hashIdx = name.indexOf("#");
+      if (hashIdx >= 0) {
+        const afterHash = name.slice(hashIdx + 1);
+        const sp = afterHash.indexOf(" ");
+        callId = (sp >= 0 ? afterHash.slice(0, sp) : afterHash).trim();
+        const trailing = sp >= 0 ? afterHash.slice(sp).trim() : "";
+        name = (name.slice(0, hashIdx).trim() + (trailing ? " " + trailing : "")).trim();
+      }
+    }
+    return {name: name || (callId ? "" : "tool"), callId, args, out, duration, status, failed, raw};
   }
 
   function summarizeToolArgsPreview(rawArgs) {
@@ -13216,6 +13388,252 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       hideShortcutPeekOverlay();
     });
   }
+  function formatElapsedDuration(startedAtIso) {
+    const startMs = startedAtIso ? Date.parse(startedAtIso) : NaN;
+    if (!Number.isFinite(startMs) || startMs <= 0) return "";
+    const diffSec = Math.max(0, Math.floor((Date.now() - startMs) / 1000));
+    if (diffSec < 60) return `${diffSec}s`;
+    const min = Math.floor(diffSec / 60);
+    const sec = diffSec % 60;
+    return `${min}m ${String(sec).padStart(2, "0")}s`;
+  }
+
+  function renderTurnProgressBar(turnState, startedAtIso) {
+    const st = turnState && typeof turnState === "object" ? turnState : {phase: "answering", runningTools: []};
+    const phase = st.phase || "answering";
+    const bar = document.createElement("div");
+    bar.className = `nerv-turnbar is-${phase}`;
+    bar.dataset.phase = phase;
+    bar.setAttribute("role", "status");
+    bar.setAttribute("aria-live", "polite");
+
+    const dot = document.createElement("span");
+    dot.className = "nerv-turnbar-spinner";
+    dot.setAttribute("aria-hidden", "true");
+
+    const label = document.createElement("span");
+    label.className = "nerv-turnbar-label";
+    if (phase === "compacting") {
+      label.textContent = t("dock.turnbar.compacting", "컨텍스트 압축 중");
+    } else if (phase === "tool") {
+      const toolName = st.activeToolName || (Array.isArray(st.runningTools) && st.runningTools[0]) || "tool";
+      const extra = Array.isArray(st.runningTools) && st.runningTools.length > 1
+        ? ` (+${st.runningTools.length - 1})`
+        : "";
+      label.textContent = t("dock.turnbar.tool", "도구 실행 중 · {tool}", {tool: toolName + extra});
+    } else if (phase === "subagent") {
+      label.textContent = t("dock.turnbar.subagent", "서브에이전트 실행 중 · {role}", {role: st.activeSubagent || "subagent"});
+    } else if (phase === "thinking") {
+      label.textContent = t("dock.turnbar.thinking", "생각 중");
+    } else {
+      label.textContent = t("dock.turnbar.answering", "응답 생성 중");
+    }
+    bar.append(dot, label);
+
+    const elapsedEl = document.createElement("span");
+    elapsedEl.className = "nerv-turnbar-elapsed";
+    const initialElapsed = formatElapsedDuration(startedAtIso);
+    if (initialElapsed) {
+      elapsedEl.textContent = initialElapsed;
+      bar.append(elapsedEl);
+      if (typeof setInterval === "function") {
+        const timer = setInterval(() => {
+          if (!bar.isConnected) {
+            clearInterval(timer);
+            return;
+          }
+          elapsedEl.textContent = formatElapsedDuration(startedAtIso);
+        }, 1000);
+      }
+    }
+    return bar;
+  }
+
+  function renderDockHarnessCard(blk) {
+    const rawTag = String(blk?.tag || blk?.category || "harness").trim();
+    const lowerTag = rawTag.toLowerCase();
+    const category = blk?.category || (
+      lowerTag.startsWith("council") ? "council"
+        : (lowerTag === "permission" ? "permission"
+          : (lowerTag === "warning" ? "warning"
+            : (lowerTag === "note" ? "note" : "harness")))
+    );
+    const row = document.createElement("div");
+    row.className = `dock-harness-row is-${category}`;
+    row.dataset.harnessCategory = category;
+
+    const badge = document.createElement("span");
+    badge.className = "dock-harness-badge";
+    if (category === "council") {
+      badge.textContent = rawTag.includes("/") ? `COUNCIL · ${rawTag.slice(rawTag.indexOf("/") + 1)}` : "COUNCIL";
+    } else if (category === "permission") {
+      badge.textContent = "PERMISSION";
+    } else if (category === "warning") {
+      badge.textContent = "WARNING";
+    } else if (category === "note") {
+      badge.textContent = "NOTE";
+    } else {
+      badge.textContent = "HARNESS";
+    }
+
+    const body = document.createElement("span");
+    body.className = "dock-harness-text";
+    body.textContent = String(blk?.text || "");
+    row.append(badge, body);
+    return row;
+  }
+
+  function mergeToolBlockItems(blk) {
+    if (Array.isArray(blk?.items) && blk.items.length > 0) return blk.items;
+    const lines = Array.isArray(blk?.lines) ? blk.lines : [];
+    const items = [];
+    const byCallId = new Map();
+    for (const line of lines) {
+      const tc = parseToolCallLine(line);
+      if (tc.status === "done" || tc.status === "fail") {
+        let target = null;
+        if (tc.callId && byCallId.has(tc.callId)) {
+          target = byCallId.get(tc.callId);
+          byCallId.delete(tc.callId);
+        } else if (tc.name) {
+          const low = tc.name.toLowerCase();
+          for (let i = items.length - 1; i >= 0; i--) {
+            if (items[i].status === "running" && items[i].name && items[i].name.toLowerCase() === low) {
+              target = items[i];
+              if (target.callId) byCallId.delete(target.callId);
+              break;
+            }
+          }
+        }
+        if (target) {
+          target.status = tc.status;
+          target.failed = tc.failed;
+          if (tc.out) target.out = tc.out;
+          if (tc.duration) target.duration = tc.duration;
+          continue;
+        }
+      }
+      if (!tc.name) tc.name = tc.callId || "tool";
+      items.push(tc);
+      if (tc.status === "running" && tc.callId) byCallId.set(tc.callId, tc);
+    }
+    return items;
+  }
+
+  function renderActivityBlocks(parent, blocks, opts = {}) {
+    if (!parent || !Array.isArray(blocks) || blocks.length === 0) return;
+    const foldState = opts.foldState || null;
+    const isLive = Boolean(opts.isLive);
+    const seatId = opts.seatId || (typeof dockSeatId !== "undefined" ? dockSeatId : "");
+    const mdFn = typeof opts.markdownRenderer === "function" ? opts.markdownRenderer : renderDockMarkdown;
+    let thinkingIdx = 0;
+    let toolIdx = 0;
+
+    for (const blk of blocks) {
+      if (!blk || !blk.kind) continue;
+      if (blk.kind === "thinking" && blk.text) {
+        const firstLine = blk.text.split("\n").map(s => s.trim()).find(Boolean) || "";
+        const prev = firstLine.length > 68 ? firstLine.slice(0, 67) + "…" : firstLine;
+        parent.append(createDockFold({
+          kind: "thinking",
+          title: t("dock.thinkingTitle", "생각 과정"),
+          preview: prev,
+          bodyText: blk.text,
+          isMarkdown: true,
+          foldState,
+          foldKey: `thinking:${thinkingIdx++}`
+        }));
+      } else if (blk.kind === "tool") {
+        const items = mergeToolBlockItems(blk);
+        if (items.length === 0) continue;
+        const toolsWrap = document.createElement("div");
+        toolsWrap.className = "dock-tools-list";
+        for (const tc of items) {
+          const effStatus = (tc.status === "running" && !isLive) ? "done" : (tc.status || (tc.failed ? "fail" : "done"));
+          const effFailed = effStatus === "fail" || Boolean(tc.failed);
+          const previewSrc = summarizeToolArgsPreview(tc.args) || tc.out || "";
+          const preview = previewSrc.length > 68 ? previewSrc.slice(0, 67) + "…" : previewSrc;
+          const foldKey = tc.callId ? `tool:${tc.callId}` : `tool:${toolIdx++}`;
+          toolsWrap.append(createDockFold({
+            kind: effFailed ? "failed" : "tool",
+            title: tc.name || "tool",
+            preview,
+            status: effStatus,
+            duration: tc.duration || "",
+            renderBody: (bodyEl) => {
+              if (tc.args) {
+                renderMdToolArgs(bodyEl, tc.args);
+              }
+              if (tc.out) {
+                const resEl = document.createElement("pre");
+                resEl.className = "md-tool-args";
+                resEl.textContent = tc.out;
+                bodyEl.append(resEl);
+              }
+              if (!tc.args && !tc.out) {
+                const rawEl = document.createElement("pre");
+                rawEl.className = "md-tool-args";
+                rawEl.textContent = tc.raw || tc.name || "";
+                bodyEl.append(rawEl);
+              }
+            },
+            failed: effFailed,
+            foldState,
+            foldKey
+          }));
+        }
+        parent.append(toolsWrap);
+      } else if (blk.kind === "harness") {
+        parent.append(renderDockHarnessCard(blk));
+      } else if (blk.kind === "compaction") {
+        const msg = {pending: isLive};
+        const isActiveCompaction = Boolean(blk.active && msg.pending);
+        parent.append(renderDockCompactionCard(isActiveCompaction, blk.detail || "", seatId));
+      } else if (blk.kind === "subagent") {
+        const row = document.createElement("div");
+        const st = blk.status === "fail" ? "fail" : (blk.status === "done" ? "done" : (isLive ? "running" : "done"));
+        row.className = `dock-subagent-row is-${st}`;
+        const badge = document.createElement("span");
+        badge.className = "dock-subagent-badge";
+        badge.textContent = st === "fail"
+          ? t("dock.subagentFail", "서브에이전트 실패")
+          : (st === "done" ? t("dock.subagentDone", "서브에이전트 완료") : t("dock.subagentRunning", "서브에이전트 실행"));
+        const roleEl = document.createElement("strong");
+        roleEl.className = "dock-subagent-role";
+        roleEl.textContent = blk.role || "subagent";
+        row.append(badge, roleEl);
+        if (blk.detail) {
+          const detEl = document.createElement("span");
+          detEl.className = "dock-subagent-detail";
+          detEl.textContent = blk.detail;
+          row.append(detEl);
+        }
+        parent.append(row);
+      } else if (blk.kind === "text" && blk.text) {
+        const segBody = document.createElement("div");
+        segBody.className = "dock-msg-body";
+        mdFn(segBody, blk.text);
+        parent.append(segBody);
+      }
+    }
+  }
+
+  function renderLiveActivityStream(container, rawOutput, isLive = true, startedAtIso = "") {
+    if (!container) return;
+    if (!container._nervFoldState) container._nervFoldState = Object.create(null);
+    const stream = parseLiveRunStream(rawOutput || "");
+    container.replaceChildren();
+    container.classList.add("nerv-live-activity");
+    if (isLive) {
+      container.append(renderTurnProgressBar(stream.turnState, startedAtIso));
+    }
+    renderActivityBlocks(container, stream.blocks, {
+      foldState: container._nervFoldState,
+      isLive: Boolean(isLive),
+      markdownRenderer: (el, txt) => renderMarkdown(el, txt, { className: "dock-md" })
+    });
+  }
+
   function parseCompactTok(raw) {
     const m = /^(\d+(?:\.\d+)?)([kKmM])?$/.exec(String(raw || "").trim());
     if (!m) return 0;
@@ -13550,102 +13968,31 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         msg._foldState = Object.create(null);
       }
       const foldState = msg._foldState;
-      let thinkingIdx = 0;
-      let toolIdx = 0;
-
-      const appendThinkingBlock = (parent, thinkingText) => {
-        if (!thinkingText) return;
-        const firstLine = thinkingText.split("\n").map(s => s.trim()).find(Boolean) || "";
-        const prev = firstLine.length > 68 ? firstLine.slice(0, 67) + "…" : firstLine;
-        parent.append(createDockFold({
-          kind: "thinking",
-          title: t("dock.thinkingTitle", "생각 과정"),
-          preview: prev,
-          bodyText: thinkingText,
-          isMarkdown: true,
-          foldState,
-          foldKey: `thinking:${thinkingIdx++}`
-        }));
-      };
-      const appendToolCallsBlock = (parent, lines) => {
-        if (!Array.isArray(lines) || lines.length === 0) return;
-        const toolsWrap = document.createElement("div");
-        toolsWrap.className = "dock-tools-list";
-        for (const line of lines) {
-          const tc = parseToolCallLine(line);
-          const previewSrc = summarizeToolArgsPreview(tc.args) || tc.out || "";
-          const preview = previewSrc.length > 68 ? previewSrc.slice(0, 67) + "…" : previewSrc;
-          toolsWrap.append(createDockFold({
-            kind: tc.failed ? "failed" : "tool",
-            title: tc.name,
-            preview,
-            renderBody: (bodyEl) => {
-              if (tc.args) {
-                renderMdToolArgs(bodyEl, tc.args);
-              }
-              if (tc.out) {
-                const resEl = document.createElement("pre");
-                resEl.className = "md-tool-args";
-                resEl.textContent = tc.out;
-                bodyEl.append(resEl);
-              }
-              if (!tc.args && !tc.out) {
-                const rawEl = document.createElement("pre");
-                rawEl.className = "md-tool-args";
-                rawEl.textContent = tc.raw;
-                bodyEl.append(rawEl);
-              }
-            },
-            failed: tc.failed,
-            foldState,
-            foldKey: `tool:${toolIdx++}`
-          }));
-        }
-        parent.append(toolsWrap);
-      };
-
       const hasStreamBlocks = !msg.error && Array.isArray(msg.streamBlocks) && msg.streamBlocks.length > 0;
+      if (msg.pending) {
+        item.append(renderTurnProgressBar(msg.turnState || null, msg.startedAt || msg.createdAt || ""));
+      }
       if (hasStreamBlocks) {
-        for (const blk of msg.streamBlocks) {
-          if (!blk || !blk.kind) continue;
-          if (blk.kind === "thinking") {
-            appendThinkingBlock(item, blk.text);
-          } else if (blk.kind === "tool") {
-            appendToolCallsBlock(item, blk.lines);
-          } else if (blk.kind === "compaction") {
-            const isActiveCompaction = Boolean(blk.active && msg.pending);
-            item.append(renderDockCompactionCard(isActiveCompaction, blk.detail || "", dockSeatId));
-          } else if (blk.kind === "subagent") {
-            const row = document.createElement("div");
-            const st = blk.status === "fail" ? "fail" : (blk.status === "done" ? "done" : "running");
-            row.className = `dock-subagent-row is-${st}`;
-            const badge = document.createElement("span");
-            badge.className = "dock-subagent-badge";
-            badge.textContent = st === "fail"
-              ? t("dock.subagentFail", "서브에이전트 실패")
-              : (st === "done" ? t("dock.subagentDone", "서브에이전트 완료") : t("dock.subagentRunning", "서브에이전트 실행"));
-            const roleEl = document.createElement("strong");
-            roleEl.className = "dock-subagent-role";
-            roleEl.textContent = blk.role || "subagent";
-            row.append(badge, roleEl);
-            if (blk.detail) {
-              const detEl = document.createElement("span");
-              detEl.className = "dock-subagent-detail";
-              detEl.textContent = blk.detail;
-              row.append(detEl);
-            }
-            item.append(row);
-          } else if (blk.kind === "text" && blk.text) {
-            const segBody = document.createElement("div");
-            segBody.className = "dock-msg-body";
-            renderDockMarkdown(segBody, blk.text);
-            item.append(segBody);
-          }
-        }
+        renderActivityBlocks(item, msg.streamBlocks, {
+          foldState,
+          isLive: Boolean(msg.pending),
+          seatId: dockSeatId,
+          markdownRenderer: renderDockMarkdown
+        });
       } else {
-        appendThinkingBlock(item, parsed.thinking);
-        appendToolCallsBlock(item, msg.toolCalls);
-
+        const fallbackBlocks = [];
+        if (parsed.thinking) fallbackBlocks.push({kind: "thinking", text: parsed.thinking});
+        if (Array.isArray(msg.toolCalls) && msg.toolCalls.length > 0) {
+          fallbackBlocks.push({kind: "tool", lines: msg.toolCalls});
+        }
+        if (fallbackBlocks.length > 0) {
+          renderActivityBlocks(item, fallbackBlocks, {
+            foldState,
+            isLive: Boolean(msg.pending),
+            seatId: dockSeatId,
+            markdownRenderer: renderDockMarkdown
+          });
+        }
         if (msg.pending || msg.error) {
           body.textContent = msg.text;
         } else {
@@ -14979,7 +15326,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     runSchedulerJob, apiRequest, saveSchedulerRoutine, toggleSchedulerRoutine, deleteSchedulerRoutine, runSchedulerRoutine, saveSettings, runDoctor,
     steerCase, openCaseSteer, consumeSteerFocusCase,
     triageIssues, proposeIssues, syncWorkspaceIssues, closeIssue, askSeat,
-    ask, inspectEvidence, onEvidenceInvalidated, renderMermaid, renderMarkdown
+    ask, inspectEvidence, onEvidenceInvalidated, renderMermaid, renderMarkdown, renderLiveActivity: renderLiveActivityStream
   });
   window.__nervRenderMarkdown = renderMarkdown;
 })();

@@ -159,8 +159,8 @@ final class CaseOutputRenderer {
             String key = str(ar, "run_id");
             String arSessTitle = host.resolveCaseSessionTitle(str(ar, "seat_id"), str(ar, "session_id"), "");
             HTMLElement item = panelAt(outputList, "live/" + (key.isEmpty() ? i : key), () -> renderLiveOutput(ar, reqSum, reqFull),
-                    fields(ar, "seat_id", "delegate", "task_id", "session_id", "mode", "waiting_for_peers", "compacting", "compaction_note"), arSessTitle, reqSum, reqFull);
-            updateLiveOutput(item, rawOut);
+                    fields(ar, "seat_id", "delegate", "task_id", "session_id", "mode", "waiting_for_peers", "compacting", "compaction_note", "started_at"), arSessTitle, reqSum, reqFull);
+            updateLiveOutput(item, rawOut, str(ar, "started_at"));
         }
 
         int shown = 0;
@@ -213,6 +213,7 @@ final class CaseOutputRenderer {
         renderRequestBlock(item, reqSum, reqFull);
         renderCurrentTaskBlock(item, str(ar, "task_id"), str(ar, "mode"));
         add(item, "span", Labels.t("cases.s165", "최근 출력") + ":").className = "agent-io-kicker agent-response-label";
+        add(item, "div", "").className = "agent-live-activity";
         add(item, "div", "").className = "agent-output-tail";
         HTMLDetailsElement exp = (HTMLDetailsElement) DomGlobal.document.createElement("details");
         exp.className = "agent-output-expand agent-response-expand";
@@ -222,12 +223,25 @@ final class CaseOutputRenderer {
         bindOutputExpandToggle(item, exp);
     }
 
-    void updateLiveOutput(HTMLElement item, String text) {
+    void updateLiveOutput(HTMLElement item, String text, String startedAtIso) {
         String clean = text == null ? "" : text.trim();
-        String tail = markdownTail(clean, 4);
+        HTMLElement liveEl = (HTMLElement) item.querySelector(":scope > .agent-live-activity");
         HTMLElement tailEl = (HTMLElement) item.querySelector(":scope > .agent-output-tail");
         HTMLDetailsElement exp = (HTMLDetailsElement) item.querySelector(":scope > details.agent-response-expand");
         HTMLElement fullEl = exp == null ? null : (HTMLElement) exp.querySelector(":scope > .agent-output-full");
+        if (liveEl != null) {
+            String prev = liveEl.getAttribute("data-live-raw");
+            if (prev == null || !prev.equals(clean)) {
+                liveEl.setAttribute("data-live-raw", clean);
+                Host.renderLiveActivity(liveEl, clean, true, startedAtIso == null ? "" : startedAtIso);
+            }
+            CaseDetailPanel.setElementVisible(liveEl, true);
+            CaseDetailPanel.setElementVisible(tailEl, false);
+            CaseDetailPanel.setElementVisible((HTMLElement) item.querySelector(":scope > .agent-response-label"), !clean.isEmpty());
+            CaseDetailPanel.setElementVisible(exp, false);
+            return;
+        }
+        String tail = markdownTail(clean, 4);
         boolean expandedTextAvailable = isExpandedOutputNeeded(clean, tail);
         if (!expandedTextAvailable && exp != null && exp.open) {
             exp.open = false;
