@@ -37,3 +37,19 @@ test('CASE-NERV-783 / CASE-NERV-805: test/package.json exposes test:e2e script w
   assert.match(src, /CASE-DUP-792/, 'E2E must verify #792 per-row done/queued deduplication');
   assert.match(src, /#mobile-context-chip/, 'E2E must verify #780/#804 mobile context chip');
 });
+
+test('CASE-NERV-805: .github/workflows/ci.yml runs npm run test:e2e in both pr-ui-test and console-smoke jobs', () => {
+  const ciYml = fs.readFileSync(path.resolve(testDir, '../../../../.github/workflows/ci.yml'), 'utf8');
+  const prUiIdx = ciYml.indexOf('  pr-ui-test:');
+  const prGateIdx = ciYml.indexOf('  pr-gate:');
+  const consoleSmokeIdx = ciYml.indexOf('  console-smoke:');
+  assert.ok(prUiIdx >= 0 && prGateIdx > prUiIdx, 'pr-ui-test job must exist in ci.yml');
+  assert.ok(consoleSmokeIdx > prGateIdx, 'console-smoke job must exist in ci.yml');
+
+  const prUiSection = ciYml.slice(prUiIdx, prGateIdx);
+  const consoleSmokeSection = ciYml.slice(consoleSmokeIdx);
+  assert.match(prUiSection, /working-directory:\s*clients\/web\/ui\/test/, 'pr-ui-test must set working-directory to clients/web/ui/test');
+  assert.match(prUiSection, /npm run test:e2e/, 'pr-ui-test must run npm run test:e2e');
+  assert.match(consoleSmokeSection, /working-directory:\s*clients\/web\/ui\/test/, 'console-smoke must set working-directory to clients/web/ui/test');
+  assert.match(consoleSmokeSection, /npm run test:e2e/, 'console-smoke must run npm run test:e2e');
+});
