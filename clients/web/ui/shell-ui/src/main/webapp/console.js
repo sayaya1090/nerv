@@ -471,6 +471,7 @@
   let mountedOutput, fetchingOutput, mountedReleases;
   const panels = new Map();
   const leavingPanels = new Map();
+  const panelMotionCancel$ = rx ? new rx.Subject() : null;
   let visitedPanels, deferEditingPanel, panelDeferred;
   let livePanelMotion = false;
   let panelPrevRects = new Map();
@@ -492,10 +493,48 @@
     if (!el || el.nodeType !== 1 || typeof el.matches !== "function") return false;
     return el.matches("md-outlined-card, md-filled-card, .nerv-card, .kcard, .inbox-card, .handoff-card, .agent-card, .seat-card");
   }
+  function raceElementEnd(el, eventName, fallbackMs, cancel$, onDone) {
+    let finished = false;
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      onDone();
+    };
+    if (rx && el && typeof rx.race === "function" && typeof rx.fromEvent === "function" && typeof rx.timer === "function") {
+      let obs = rx.race(rx.fromEvent(el, eventName), rx.timer(fallbackMs)).pipe(rx.take(1));
+      if (cancel$) obs = obs.pipe(rx.takeUntil(cancel$));
+      return obs.subscribe({
+        next: finish,
+        complete: finish,
+        error: finish
+      });
+    }
+    const timer = setTimeout(finish, fallbackMs);
+    const onEnd = () => {
+      clearTimeout(timer);
+      finish();
+    };
+    if (el && typeof el.addEventListener === "function") {
+      el.addEventListener(eventName, onEnd, {once: true});
+    }
+    return {
+      unsubscribe() {
+        clearTimeout(timer);
+        if (el && typeof el.removeEventListener === "function") {
+          el.removeEventListener(eventName, onEnd);
+        }
+      }
+    };
+  }
   function cancelLeavingPanel(key) {
     const entry = leavingPanels.get(key);
     if (!entry) return;
-    clearTimeout(entry.timer);
+    if (entry.cancel$) {
+      entry.cancel$.next();
+      entry.cancel$.complete();
+    }
+    if (entry.sub && typeof entry.sub.unsubscribe === "function") entry.sub.unsubscribe();
+    if (entry.timer) clearTimeout(entry.timer);
     leavingPanels.delete(key);
     for (const n of entry.nodes) n.remove();
   }
@@ -524,12 +563,9 @@
     el.classList.remove(cls);
     void el.offsetWidth;
     el.classList.add(cls);
-    const done = () => {
-      clearTimeout(timer);
+    raceElementEnd(el, "animationend", fallbackMs, panelMotionCancel$, () => {
       el.classList.remove(cls);
-    };
-    const timer = setTimeout(done, fallbackMs);
-    el.addEventListener("animationend", done, {once: true});
+    });
   }
   if (typeof document !== "undefined" && document.addEventListener) {
     document.addEventListener("click", evt => {
@@ -538,7 +574,16 @@
       const details = summary && summary.parentElement && summary.parentElement.tagName === "DETAILS" ? summary.parentElement : null;
       if (!details || details.open) return;
       details.classList.add("nerv-details-opening");
-      setTimeout(() => details.classList.remove("nerv-details-opening"), 220);
+      if (rx && typeof rx.timer === "function") {
+        let obs = rx.timer(220);
+        if (panelMotionCancel$) obs = obs.pipe(rx.takeUntil(panelMotionCancel$));
+        obs.subscribe({
+          next: () => details.classList.remove("nerv-details-opening"),
+          complete: () => details.classList.remove("nerv-details-opening")
+        });
+      } else {
+        setTimeout(() => details.classList.remove("nerv-details-opening"), 220);
+      }
     }, true);
   }
 
@@ -668,9 +713,10 @@
         ghost.append(clone);
         document.body.append(ghost);
         const finishLeave = () => cancelLeavingPanel(key);
-        const timer = setTimeout(finishLeave, 190);
-        leavingPanels.set(key, {nodes: [ghost], timer});
-        ghost.addEventListener("animationend", finishLeave, {once: true});
+        const leaveCancel$ = rx ? new rx.Subject() : null;
+        const entry = {nodes: [ghost], cancel$: leaveCancel$, sub: null};
+        leavingPanels.set(key, entry);
+        entry.sub = raceElementEnd(ghost, "animationend", 190, leaveCancel$, finishLeave);
       }
       for (const node of panel.nodes) node.remove();
     }
@@ -721,12 +767,9 @@
             el.classList.add("nerv-card-flip");
             el.style.transition = "";
             el.style.transform = "";
-            const clearFlip = () => {
-              clearTimeout(t);
+            raceElementEnd(el, "transitionend", 280, panelMotionCancel$, () => {
               el.classList.remove("nerv-card-flip");
-            };
-            const t = setTimeout(clearFlip, 280);
-            el.addEventListener("transitionend", clearFlip, {once: true});
+            });
           });
         }
       }
@@ -862,13 +905,10 @@
       el.classList.remove("nerv-stagger-in");
       void el.offsetWidth;
       el.classList.add("nerv-stagger-in");
-      const cleanup = () => {
-        clearTimeout(tm);
+      raceElementEnd(el, "animationend", 260 + i * 25, panelMotionCancel$, () => {
         el.classList.remove("nerv-stagger-in");
         el.style.removeProperty("--stagger-i");
-      };
-      const tm = setTimeout(cleanup, 260 + i * 25);
-      el.addEventListener("animationend", cleanup, {once: true});
+      });
     }
   }
 
@@ -900,6 +940,7 @@
     if (typeof fn === "function") cleanupScope.push(fn);
   }
   function runPageCleanups() {
+    panelMotionCancel$?.next();
     clearLeavingPanels();
     for (const panel of panels.values()) dispose(panel.cleanups);
     panels.clear();
@@ -3661,10 +3702,20 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       sIcon.setAttribute("slot", "leading-icon");
       searchInput.append(sIcon);
       searchInput.value = wpUiState.search;
-      searchInput.addEventListener("input", () => {
-        wpUiState.search = searchInput.value;
-        renderCards();
-      });
+      if (rx && typeof rx.fromEvent === "function") {
+        const sub = rx.fromEvent(searchInput, "input")
+          .pipe(rx.map(() => searchInput.value), rx.debounceTime(140), rx.distinctUntilChanged())
+          .subscribe(val => {
+            wpUiState.search = val;
+            renderCards();
+          });
+        onPageCleanup(() => sub.unsubscribe());
+      } else {
+        searchInput.addEventListener("input", () => {
+          wpUiState.search = searchInput.value;
+          renderCards();
+        });
+      }
     }
 
     const newBtnSlot = add(headActions, "div", "", "wp-new-btn-slot");
@@ -6584,6 +6635,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       closeBtn.textContent = t("shell.close", "닫기");
       closeBtn.onclick = () => {
         if (typeof hideGuideOverlay === "function") hideGuideOverlay();
+        if (typeof overlay._nervCleanupWizard === "function") overlay._nervCleanupWizard();
         deactivateSetupDockBridge();
         if (window.__nervProvisionBridge) window.__nervProvisionBridge = null;
         overlay.remove();
@@ -8070,6 +8122,16 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     let reviewVerifyState = "pending"; // pending | running | ok | fail | missing
     let lastReviewCheckMap = Object.create(null);
     let reviewDryRunSeq = 0;
+    const dryRunTrigger$ = rx ? new rx.Subject() : null;
+    const dryRunImmediate$ = rx ? new rx.Subject() : null;
+    const wizardDestroy$ = rx ? new rx.Subject() : null;
+    const cleanupWizardRx = () => {
+      if (wizardDestroy$ && !wizardDestroy$.closed) {
+        wizardDestroy$.next();
+        wizardDestroy$.complete();
+      }
+    };
+    overlay._nervCleanupWizard = cleanupWizardRx;
 
     // --- Existing #agent-dock Bridge for Initial /setup and /workspaces/new Reuse ---
     const activateSetupDockBridge = (bridgeMode = isInitial ? "initial" : "workspace") => {
@@ -8527,8 +8589,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       }
     };
 
-    const runAutoReviewDryRun = async () => {
-      const seq = ++reviewDryRunSeq;
+    const executeReviewDryRun = async (seq, abortCtrl = null) => {
       lastReviewCheckMap = Object.create(null);
       checksBox.replaceChildren();
       statusMsg.textContent = "";
@@ -8540,7 +8601,56 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       }
       setVerifyBannerState("running");
       renderReviewSummary();
-      await submitPlan(true, seq);
+      await submitPlan(true, seq, abortCtrl);
+    };
+
+    const runDryRun$ = () => new rx.Observable(observer => {
+      const seq = ++reviewDryRunSeq;
+      const abortCtrl = typeof AbortController === "function" ? new AbortController() : null;
+      Promise.resolve(executeReviewDryRun(seq, abortCtrl)).then(
+        () => { observer.next(true); observer.complete(); },
+        err => {
+          if (err && err.name === "AbortError") observer.complete();
+          else observer.error(err);
+        }
+      );
+      return () => {
+        if (abortCtrl && !abortCtrl.signal.aborted) {
+          try { abortCtrl.abort(); } catch { /* ignore */ }
+        }
+      };
+    });
+
+    if (rx && dryRunTrigger$ && dryRunImmediate$ && wizardDestroy$ && typeof rx.switchMap === "function") {
+      rx.merge(
+        dryRunTrigger$.pipe(rx.debounceTime(300)),
+        dryRunImmediate$
+      )
+        .pipe(
+          rx.switchMap(() => rx.defer(() => runDryRun$()).pipe(rx.catchError(() => rx.EMPTY))),
+          rx.takeUntil(wizardDestroy$)
+        )
+        .subscribe();
+
+      if (body && typeof rx.fromEvent === "function") {
+        rx.merge(rx.fromEvent(body, "input"), rx.fromEvent(body, "change"))
+          .pipe(rx.takeUntil(wizardDestroy$))
+          .subscribe(() => {
+            const cur = wizard.steps[wizard.index];
+            if (cur && cur.id === "review") {
+              dryRunTrigger$.next();
+            }
+          });
+      }
+    }
+
+    const runAutoReviewDryRun = async () => {
+      if (rx && dryRunImmediate$ && wizardDestroy$ && !wizardDestroy$.closed) {
+        dryRunImmediate$.next();
+        return;
+      }
+      const seq = ++reviewDryRunSeq;
+      await executeReviewDryRun(seq, null);
     };
 
     const syncWizardView = (direction = "none") => {
@@ -8803,16 +8913,18 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       }
     };
 
-    const submitPlan = async (dryRun, seq = reviewDryRunSeq) => {
+    const submitPlan = async (dryRun, seq = reviewDryRunSeq, abortCtrl = null) => {
       statusMsg.textContent = "";
       try {
         const endpoint = isInitial ? "/api/setup/apply" : "/api/workspaces/provision";
-        const res = await setupFetch(endpoint, {
+        const fetchOpts = {
           method: "POST",
           headers: {"Content-Type": "application/json"},
           body: JSON.stringify(collectPlan(dryRun)),
-        });
-        if (dryRun && seq !== reviewDryRunSeq) return;
+        };
+        if (abortCtrl) fetchOpts.signal = abortCtrl.signal;
+        const res = await setupFetch(endpoint, fetchOpts);
+        if (dryRun && (seq !== reviewDryRunSeq || (abortCtrl && abortCtrl.signal.aborted))) return;
         renderChecks(res.checks || [], res.workspace_meta || null);
         if (dryRun) {
           lastReviewCheckMap = mapChecksToSteps(res.checks || []);
@@ -8829,6 +8941,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           saveWorkspaceID(workspaceID);
         }
         if (typeof hideGuideOverlay === "function") hideGuideOverlay();
+        cleanupWizardRx();
         deactivateSetupDockBridge();
         if (window.__nervProvisionBridge) window.__nervProvisionBridge = null;
         showToast(t("setup.appliedToast", "워크스페이스 프로비저닝을 완료했습니다 ({id}).", {id: res.workspace_id || ""}));
@@ -8846,8 +8959,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           go("/cases");
         }
       } catch (err) {
+        if (err && err.name === "AbortError") return;
         if (dryRun) {
-          if (seq !== reviewDryRunSeq) return;
+          if (seq !== reviewDryRunSeq || (abortCtrl && abortCtrl.signal.aborted)) return;
           setVerifyBannerState("fail", err?.message || String(err));
           renderReviewSummary();
         } else {

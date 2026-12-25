@@ -123,11 +123,16 @@ public final class RxBindings {
         });
     }
 
+    /** Returns a debounced, deduplicated trimmed input stream from a text input element. */
+    public static Observable<String> debouncedInput(HTMLElement el, int ms) {
+        Observable<String> raw = Observable.fromEvent(el, "input")
+                .map(evt -> View.fieldValue(el).trim());
+        return (ms > 0 ? raw.debounceTime(ms) : raw).distinctUntilChanged();
+    }
+
     /** Returns a debounced, deduplicated trimmed search-query stream from a text input element. */
     public static Observable<String> searchInput(HTMLElement input, int debounceMs) {
-        Observable<String> raw = Observable.fromEvent(input, "input")
-                .map(evt -> View.fieldValue(input).trim());
-        return (debounceMs > 0 ? raw.debounceTime(debounceMs) : raw).distinctUntilChanged();
+        return debouncedInput(input, debounceMs);
     }
 
     /**

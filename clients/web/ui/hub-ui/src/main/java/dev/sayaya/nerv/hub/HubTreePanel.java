@@ -8,6 +8,8 @@ import dev.sayaya.nerv.bridge.Host;
 import dev.sayaya.nerv.components.FlowGraph;
 import dev.sayaya.nerv.components.Icons;
 import dev.sayaya.nerv.components.Labels;
+import dev.sayaya.nerv.components.RxBindings;
+import dev.sayaya.nerv.components.SubscriptionBag;
 import elemental2.dom.DomGlobal;
 import elemental2.dom.Element;
 import elemental2.dom.HTMLElement;
@@ -134,8 +136,7 @@ final class HubTreePanel {
             homeSearch.setAttribute("aria-label", ph);
             Icons.slot(homeSearch, "leading-icon", Icons.MAGNIFYING_GLASS);
             if (!host.searchQuery.isEmpty()) setFieldValue(homeSearch, host.searchQuery);
-            final HTMLElement hsRef = homeSearch;
-            homeSearch.addEventListener("input", evt -> onSearchChange.accept(fieldValue(hsRef)));
+            SubscriptionBag.forCurrentPage().add(RxBindings.debouncedInput(homeSearch, 140).subscribe(onSearchChange::accept));
 
             resultsHost = add(homeRoot, "div", "");
             resultsHost.id = "hub-home-results";

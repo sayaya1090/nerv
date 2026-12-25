@@ -7,6 +7,16 @@
     let reviewVerifyState = "pending"; // pending | running | ok | fail | missing
     let lastReviewCheckMap = Object.create(null);
     let reviewDryRunSeq = 0;
+    const dryRunTrigger$ = rx ? new rx.Subject() : null;
+    const dryRunImmediate$ = rx ? new rx.Subject() : null;
+    const wizardDestroy$ = rx ? new rx.Subject() : null;
+    const cleanupWizardRx = () => {
+      if (wizardDestroy$ && !wizardDestroy$.closed) {
+        wizardDestroy$.next();
+        wizardDestroy$.complete();
+      }
+    };
+    overlay._nervCleanupWizard = cleanupWizardRx;
 
     // --- Existing #agent-dock Bridge for Initial /setup and /workspaces/new Reuse ---
     const activateSetupDockBridge = (bridgeMode = isInitial ? "initial" : "workspace") => {
@@ -464,8 +474,7 @@
       }
     };
 
-    const runAutoReviewDryRun = async () => {
-      const seq = ++reviewDryRunSeq;
+    const executeReviewDryRun = async (seq, abortCtrl = null) => {
       lastReviewCheckMap = Object.create(null);
       checksBox.replaceChildren();
       statusMsg.textContent = "";
@@ -477,7 +486,56 @@
       }
       setVerifyBannerState("running");
       renderReviewSummary();
-      await submitPlan(true, seq);
+      await submitPlan(true, seq, abortCtrl);
+    };
+
+    const runDryRun$ = () => new rx.Observable(observer => {
+      const seq = ++reviewDryRunSeq;
+      const abortCtrl = typeof AbortController === "function" ? new AbortController() : null;
+      Promise.resolve(executeReviewDryRun(seq, abortCtrl)).then(
+        () => { observer.next(true); observer.complete(); },
+        err => {
+          if (err && err.name === "AbortError") observer.complete();
+          else observer.error(err);
+        }
+      );
+      return () => {
+        if (abortCtrl && !abortCtrl.signal.aborted) {
+          try { abortCtrl.abort(); } catch { /* ignore */ }
+        }
+      };
+    });
+
+    if (rx && dryRunTrigger$ && dryRunImmediate$ && wizardDestroy$ && typeof rx.switchMap === "function") {
+      rx.merge(
+        dryRunTrigger$.pipe(rx.debounceTime(300)),
+        dryRunImmediate$
+      )
+        .pipe(
+          rx.switchMap(() => rx.defer(() => runDryRun$()).pipe(rx.catchError(() => rx.EMPTY))),
+          rx.takeUntil(wizardDestroy$)
+        )
+        .subscribe();
+
+      if (body && typeof rx.fromEvent === "function") {
+        rx.merge(rx.fromEvent(body, "input"), rx.fromEvent(body, "change"))
+          .pipe(rx.takeUntil(wizardDestroy$))
+          .subscribe(() => {
+            const cur = wizard.steps[wizard.index];
+            if (cur && cur.id === "review") {
+              dryRunTrigger$.next();
+            }
+          });
+      }
+    }
+
+    const runAutoReviewDryRun = async () => {
+      if (rx && dryRunImmediate$ && wizardDestroy$ && !wizardDestroy$.closed) {
+        dryRunImmediate$.next();
+        return;
+      }
+      const seq = ++reviewDryRunSeq;
+      await executeReviewDryRun(seq, null);
     };
 
     const syncWizardView = (direction = "none") => {
@@ -740,16 +798,18 @@
       }
     };
 
-    const submitPlan = async (dryRun, seq = reviewDryRunSeq) => {
+    const submitPlan = async (dryRun, seq = reviewDryRunSeq, abortCtrl = null) => {
       statusMsg.textContent = "";
       try {
         const endpoint = isInitial ? "/api/setup/apply" : "/api/workspaces/provision";
-        const res = await setupFetch(endpoint, {
+        const fetchOpts = {
           method: "POST",
           headers: {"Content-Type": "application/json"},
           body: JSON.stringify(collectPlan(dryRun)),
-        });
-        if (dryRun && seq !== reviewDryRunSeq) return;
+        };
+        if (abortCtrl) fetchOpts.signal = abortCtrl.signal;
+        const res = await setupFetch(endpoint, fetchOpts);
+        if (dryRun && (seq !== reviewDryRunSeq || (abortCtrl && abortCtrl.signal.aborted))) return;
         renderChecks(res.checks || [], res.workspace_meta || null);
         if (dryRun) {
           lastReviewCheckMap = mapChecksToSteps(res.checks || []);
@@ -766,6 +826,7 @@
           saveWorkspaceID(workspaceID);
         }
         if (typeof hideGuideOverlay === "function") hideGuideOverlay();
+        cleanupWizardRx();
         deactivateSetupDockBridge();
         if (window.__nervProvisionBridge) window.__nervProvisionBridge = null;
         showToast(t("setup.appliedToast", "워크스페이스 프로비저닝을 완료했습니다 ({id}).", {id: res.workspace_id || ""}));
@@ -783,8 +844,9 @@
           go("/cases");
         }
       } catch (err) {
+        if (err && err.name === "AbortError") return;
         if (dryRun) {
-          if (seq !== reviewDryRunSeq) return;
+          if (seq !== reviewDryRunSeq || (abortCtrl && abortCtrl.signal.aborted)) return;
           setVerifyBannerState("fail", err?.message || String(err));
           renderReviewSummary();
         } else {
