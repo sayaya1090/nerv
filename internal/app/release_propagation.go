@@ -136,7 +136,7 @@ func (s *Service) mergeReleaseBranchViaPR(
 		res.SkippedReason = "conflict"
 		if resolver := s.getAutoMergeConflictResolver(); resolver != nil {
 			prStatus := delivery.ReleasePRStatus{
-				CaseID:     rel.ReleaseID,
+				Kind:       delivery.ReleasePRKindForwardMerge,
 				Connector:  conn.Name(),
 				Repo:       conn.Target(),
 				Number:     created.Number,

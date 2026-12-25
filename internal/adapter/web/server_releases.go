@@ -186,6 +186,82 @@ func (s *Server) makeReleaseConflictResolver(mergeMethod, actorID string) func(c
 			Number: pr.Number,
 			URL:    pr.URL,
 		}
+		isReleaseBranchPR := pr.Kind == delivery.ReleasePRKindBackMerge ||
+			pr.Kind == delivery.ReleasePRKindForwardMerge ||
+			strings.TrimSpace(pr.CaseID) == "" ||
+			strings.TrimSpace(pr.CaseID) == strings.TrimSpace(releaseID)
+		if isReleaseBranchPR {
+			res, cLoaded, err := s.svc.ResolveReleaseBranchPRConflict(ctx, releaseID, pr)
+			if err != nil {
+				out.Status = "failed"
+				out.Message = err.Error()
+				return out
+			}
+			out.CaseID = res.CaseID
+			out.HeadBranch = res.HeadBranch
+			out.BaseBranch = res.BaseBranch
+			out.ConflictedFiles = res.ConflictedFiles
+			out.SeatID = res.SeatID
+			remergeKind := app.RemergeKindBackMerge
+			if pr.Kind == delivery.ReleasePRKindForwardMerge {
+				remergeKind = app.RemergeKindForwardMerge
+			}
+			pendingSpec := app.PendingReleaseRemerge{
+				Kind:        remergeKind,
+				ReleaseID:   releaseID,
+				Connector:   pr.Connector,
+				PRNumber:    pr.Number,
+				HeadBranch:  res.HeadBranch,
+				BaseBranch:  res.BaseBranch,
+				MergeMethod: "merge",
+				ActorID:     actorID,
+			}
+			if res.Status == "auto_merged" {
+				retryRes := s.svc.RetryReleaseBranchPRMerge(ctx, pendingSpec)
+				s.invalidateReleaseExternalCache(releaseID)
+				if retryRes.Merged {
+					out.Status = "auto_merged"
+					out.Message = res.Message
+					return out
+				}
+				out.Status = "failed"
+				out.Message = retryRes.Error
+				if out.Message == "" {
+					out.Message = "자동 병합 푸시 후 PR 머지에 실패했습니다"
+				}
+				return out
+			}
+			if !s.svc.HasInvestigationEngine() || s.bgCtx == nil || s.bgCtx.Err() != nil {
+				out.Status = "failed"
+				out.Message = "충돌 해소를 위임할 실행 엔진이 비활성 상태입니다"
+				return out
+			}
+			if cLoaded == nil {
+				out.Status = "failed"
+				out.Message = fmt.Sprintf("백머지 충돌 해소 케이스 %q를 준비할 수 없습니다", res.CaseID)
+				return out
+			}
+			s.svc.RegisterPendingReleaseRemergeSpec(cLoaded.ID, pendingSpec)
+			solveReq := app.AutonomousSolveRequest{
+				CaseID:             cLoaded.ID,
+				SeatID:             strings.TrimSpace(res.SeatID),
+				TargetBranch:       strings.TrimSpace(res.BaseBranch),
+				Prompt:             res.SolvePrompt,
+				ConflictHeadBranch: res.HeadBranch,
+				ConflictBaseBranch: res.BaseBranch,
+			}
+			requestID, queued, _, accepted := s.enqueueOrDispatchSolve(cLoaded, solveReq)
+			if !accepted {
+				out.Status = "failed"
+				out.Message = "해당 백머지 충돌 해소 케이스에서 이미 에이전트 작업이 실행 중이거나 대기열에 등록되어 있습니다"
+				return out
+			}
+			out.Status = "delegated"
+			out.RequestID = requestID
+			out.Queued = queued
+			out.Message = res.Message
+			return out
+		}
 		res, err := s.svc.ResolveCasePRConflict(ctx, pr.CaseID)
 		if err != nil {
 			out.Status = "failed"
@@ -238,6 +314,15 @@ func (s *Server) makeReleaseConflictResolver(mergeMethod, actorID string) func(c
 
 func (s *Server) runPostConflictAutoRemerge(ctx context.Context, pending app.PendingReleaseRemerge) {
 	if ctx == nil || ctx.Err() != nil || strings.TrimSpace(pending.ReleaseID) == "" {
+		return
+	}
+	switch pending.Kind {
+	case app.RemergeKindBackMerge, app.RemergeKindForwardMerge:
+		bm := s.svc.RetryReleaseBranchPRMerge(ctx, pending)
+		if bm.Merged {
+			s.invalidateReleaseExternalCache(pending.ReleaseID)
+		}
+		s.broadcastSSE(zone.Secure)
 		return
 	}
 	am := s.svc.AutoMergeReleasePRsWithOptions(ctx, pending.ReleaseID, pending.MergeMethod, pending.ActorID, app.AutoMergeOptions{
