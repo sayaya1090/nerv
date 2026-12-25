@@ -154,3 +154,17 @@ type GitHubOperations interface {
 	UpdatePullRequest(ctx context.Context, number int, req GitHubPRUpdateRequest) (GitHubPRDetail, error)
 	MergePullRequest(ctx context.Context, number int, req GitHubPRMergeRequest) (GitHubPRMergeResult, error)
 }
+
+// GitHubCompareResult summarizes the commit ancestry relationship between baseRef and headRef.
+type GitHubCompareResult struct {
+	Status   string `json:"status"` // "identical" | "ahead" | "behind" | "diverged"
+	AheadBy  int    `json:"ahead_by"`
+	BehindBy int    `json:"behind_by"`
+}
+
+// BranchComparator is an optional connector capability that compares two git refs/branches/SHAs.
+// Calling CompareRefs(ctx, targetRef, predecessorRef) returns AheadBy == 0 ("identical" or "behind")
+// when predecessorRef is already an ancestor of targetRef.
+type BranchComparator interface {
+	CompareRefs(ctx context.Context, baseRef, headRef string) (GitHubCompareResult, error)
+}
