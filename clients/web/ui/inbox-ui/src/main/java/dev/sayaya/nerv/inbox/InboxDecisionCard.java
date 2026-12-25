@@ -95,6 +95,28 @@ final class InboxDecisionCard {
         c.setAttribute("data-decision-id", id);
         c.className = compactDrawer ? "inbox-card is-drawer-card" : "inbox-card";
         decorateCardBadge(c, decisionKindIcon(kind));
+        if (!compactDrawer && isBatchApproveEligible(row)) {
+            Element hdr = c.querySelector("header");
+            if (hdr != null) {
+                HTMLElement selWrap = (HTMLElement) DomGlobal.document.createElement("label");
+                selWrap.className = "inbox-batch-select";
+                selWrap.setAttribute("data-dirty-ignore", "true");
+                HTMLElement cb = add(selWrap, "md-checkbox", "");
+                cb.setAttribute("aria-label", Labels.t("inbox.batch.selectCard", "일괄 결재 선택"));
+                boolean checked = host.selectedBatchKeys.contains(cardKey);
+                Js.asPropertyMap(cb).set("checked", checked);
+                if (checked) cb.setAttribute("checked", "");
+                cb.addEventListener("change", evt -> {
+                    Object v = Js.asPropertyMap(cb).get("checked");
+                    boolean isChecked = v instanceof Boolean ? (Boolean) v : cb.hasAttribute("checked");
+                    if (isChecked) host.selectedBatchKeys.add(cardKey);
+                    else host.selectedBatchKeys.remove(cardKey);
+                    host.syncBatchToolbar();
+                });
+                add(selWrap, "span", Labels.t("inbox.batch.selectShort", "선택"));
+                hdr.insertBefore(selWrap, hdr.firstChild);
+            }
+        }
         if (!caseGoal.isEmpty() && !decisionHeadline.isEmpty() && !caseGoal.equals(decisionHeadline)) {
             HTMLElement subH = add(c, "div", "");
             subH.className = "inbox-decision-sub";

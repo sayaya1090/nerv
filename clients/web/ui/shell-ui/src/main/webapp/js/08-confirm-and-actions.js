@@ -245,6 +245,65 @@
   async function resolveQuick(caseId,decisionId,option,snapshot,answer) {
     return resolveDirective(caseId,decisionId,option,snapshot,answer,"","","");
   }
+  const BATCH_APPROVE_BLOCKED_KINDS = new Set([
+    "declassify", "deploy_approve", "protected_paths",
+    "tainted_merge_approve", "pact_ratify", "contract_retire", "untaint_approve"
+  ]);
+  function isBatchApproveAllowedItem(item) {
+    if (!item || typeof item !== "object") return false;
+    if (String(item.risk_tier || "").trim() === "high") return false;
+    if (BATCH_APPROVE_BLOCKED_KINDS.has(String(item.kind || "").trim())) return false;
+    return true;
+  }
+  async function resolveBatch(itemsJson, mode = "approve") {
+    if (submitting || pending || (!manager && workspaceRole !== "admin") || zone !== "secure") return;
+    let items = [];
+    try {
+      const parsed = typeof itemsJson === "string" ? JSON.parse(itemsJson) : itemsJson;
+      if (Array.isArray(parsed)) items = parsed;
+    } catch { return; }
+    const isDefer = mode === "defer";
+    const eligible = items.filter(it => it && it.decision_id && (isDefer || isBatchApproveAllowedItem(it)));
+    if (!eligible.length) return;
+    const current = epoch;
+    submitting = true;
+    let okCount = 0;
+    let failCount = 0;
+    try {
+      for (const it of eligible) {
+        if (current !== epoch) break;
+        const opt = isDefer ? "defer" : String(it.option || "").trim();
+        if (!opt) continue;
+        try {
+          await request("/api/decisions/resolve", {
+            method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({
+              case_id: String(it.case_id || ""),
+              decision_id: String(it.decision_id || ""),
+              option: opt,
+              snapshot_token: String(it.snapshot_token || "")
+            })
+          });
+          okCount++;
+        } catch {
+          failCount++;
+        }
+      }
+      if (current === epoch) {
+        await refresh();
+        if (okCount > 0 && failCount === 0) {
+          showToast(isDefer
+            ? t("shell.done.batch_defer", "선택한 결재 {count}건을 일괄 보류했습니다.", {count: okCount})
+            : t("shell.done.batch_approve", "선택한 저위험 결재 {count}건을 일괄 승인했습니다.", {count: okCount}), {level: "success"});
+        } else if (okCount > 0 || failCount > 0) {
+          showToast(t("shell.done.batch_partial", "일괄 결재 완료: 성공 {ok}건, 실패 {fail}건", {ok: okCount, fail: failCount}), {level: "warning"});
+        }
+      }
+    } finally {
+      if (current === epoch) submitting = false;
+    }
+  }
   async function resolveCaseProposal(caseId,decisionId,option,snapshot,overrideJson) {
     let parsedOverride;
     if (overrideJson && typeof overrideJson === "string") {
