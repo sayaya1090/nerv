@@ -229,6 +229,12 @@ final class AgentsWorkloadMatrix {
             JSONObject it = cellItems.get(i);
             if (i > 0) sb.append(',');
             sb.append(str(it, "kind")).append(':').append(str(it, "id"));
+            int todoTotal = (int) num(it, "todo_total");
+            if (todoTotal > 0) {
+                sb.append('#').append((int) num(it, "todo_current_index"))
+                  .append('/').append(todoTotal)
+                  .append(':').append(str(it, "todo_current_title"));
+            }
         }
         return sb.toString();
     }
@@ -434,6 +440,23 @@ final class AgentsWorkloadMatrix {
         stTag.setAttribute("data-tone", stateTone);
 
         add(card, "div", title.isEmpty() ? id : title).className = "workload-kcard-title";
+
+        int todoTotal = (int) num(item, "todo_total");
+        if (todoTotal > 0) {
+            int todoCurrentIdx = (int) num(item, "todo_current_index");
+            int todoCompleted = (int) num(item, "todo_completed");
+            String todoCurrentTitle = str(item, "todo_current_title").trim();
+            int stepNum = todoCurrentIdx > 0 ? todoCurrentIdx : Math.min(todoCompleted, todoTotal);
+            String stepRatio = stepNum + "/" + todoTotal;
+            HTMLElement todoRow = add(card, "div", "");
+            todoRow.className = "workload-kcard-todo";
+            todoRow.setAttribute("data-tone", "running".equals(cardMode) ? "active" : ("error".equals(cardMode) ? "error" : "neutral"));
+            todoRow.title = todoCurrentTitle.isEmpty() ? stepRatio : (stepRatio + " · " + todoCurrentTitle);
+            add(todoRow, "span", stepRatio).className = "workload-kcard-todo-step";
+            if (!todoCurrentTitle.isEmpty()) {
+                add(todoRow, "span", todoCurrentTitle).className = "workload-kcard-todo-title";
+            }
+        }
 
         String trail = "";
         if (!schedule.isEmpty()) {
