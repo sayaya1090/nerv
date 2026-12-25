@@ -199,8 +199,55 @@ async function main() {
       `Mobile viewport must have no horizontal overflow (${mobileMetrics.scrollWidth} > ${mobileMetrics.innerWidth})`
     );
 
+    // 4. CASE-NERV-809: Full /inbox page at narrow desktop (1024px with dock open), tablet (720px), and mobile (375px)
+    //    must keep .inbox-option-detail .field strong wide & readable (never 1-char vertical tower).
+    await page.setViewportSize({width: 1024, height: 840});
+    await page.locator('#inbox-drawer-open-full').click();
+    await page.locator('#nerv-view .inbox-option-detail .field strong').first().waitFor({state: 'visible', timeout: 8000});
+
+    const dockToggle = page.locator('#dock-toggle');
+    if (await dockToggle.isVisible({timeout: 1500}).catch(() => false)) {
+      await dockToggle.click();
+      await page.waitForTimeout(200);
+    }
+
+    const inboxViewports = [
+      {label: 'desktop-1024-dock-open', width: 1024, height: 840},
+      {label: 'tablet-720', width: 720, height: 840},
+      {label: 'mobile-375', width: 375, height: 812},
+    ];
+    for (const vp of inboxViewports) {
+      await page.setViewportSize({width: vp.width, height: vp.height});
+      await page.waitForTimeout(150);
+      const pageFields = await page.evaluate(() => {
+        const nodes = Array.from(document.querySelectorAll('#nerv-view .inbox-option-detail .field strong'));
+        return nodes.map(el => {
+          const r = el.getBoundingClientRect();
+          const cs = getComputedStyle(el);
+          return {
+            text: el.textContent.trim(),
+            width: Math.round(r.width),
+            height: Math.round(r.height),
+            wordBreak: cs.wordBreak,
+          };
+        });
+      });
+      assert.ok(pageFields.length > 0, `Expected .inbox-option-detail .field strong on /inbox (${vp.label})`);
+      for (const f of pageFields) {
+        assert.ok(
+          f.width >= 160,
+          `/inbox (${vp.label}) field "${f.text}" must have readable width >= 160px, got ${f.width}px`
+        );
+        assert.ok(
+          f.height <= 120,
+          `/inbox (${vp.label}) field "${f.text}" must not wrap into 1-char vertical column, got height ${f.height}px`
+        );
+        assert.equal(f.wordBreak, 'keep-all', `/inbox (${vp.label}) field must use word-break: keep-all`);
+      }
+    }
+
     assert.deepEqual(pageErrors, [], `Unexpected pageerrors: ${pageErrors.join('; ')}`);
-    console.log('PASS CASE-NERV-784: inbox toggle height =', desktopMetrics, 'drawer fields =', fieldMetrics, 'mobile =', mobileMetrics);
+    console.log('PASS CASE-NERV-784 / CASE-NERV-809: inbox toggle height =', desktopMetrics, 'drawer fields =', fieldMetrics, 'mobile =', mobileMetrics);
   } finally {
     await browser.close();
   }
