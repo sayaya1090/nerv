@@ -3709,7 +3709,7 @@ button.hub-wiki-space-title:hover {
 }
 .hub-home-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
   gap: 14px;
 }
 .hub-home-folder-card {
@@ -3800,6 +3800,34 @@ button.hub-wiki-space-title:hover {
   border-radius: 4px;
   background: var(--md-sys-color-secondary-container);
   color: var(--md-sys-color-on-secondary-container);
+}
+@media (max-width: 720px) {
+  .hub-wiki-topbar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .hub-home-head {
+    gap: 8px;
+  }
+  .hub-home-title {
+    font-size: 1.2rem;
+  }
+  .hub-home-folder-inner {
+    padding: 12px;
+  }
+  .hub-home-doc-row {
+    padding: 6px;
+    gap: 6px;
+    font-size: 0.8rem;
+  }
+  .hub-home-doc-right {
+    gap: 4px;
+  }
+  .hub-home-derived-chip {
+    font-size: 0.64rem;
+    padding: 1px 4px;
+  }
 }
 .hub-search-results {
   display: flex;
@@ -6302,6 +6330,8 @@ md-chip-set:not(:last-child),
     scrollbar-width: none;
     -webkit-overflow-scrolling: touch;
     white-space: nowrap;
+    padding: 0.3rem 0.5rem;
+    gap: 0.3rem;
   }
   .lineage-bar::-webkit-scrollbar,
   .cluster-topology-bar::-webkit-scrollbar,
@@ -6314,6 +6344,34 @@ md-chip-set:not(:last-child),
   #cases-release-workbench-bar > *,
   .cases-release-workbench-bar > * {
     flex: 0 0 auto;
+  }
+  .inbox-filter-chips {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+    padding-bottom: 2px;
+  }
+  .inbox-filter-chips::-webkit-scrollbar {
+    display: none;
+  }
+  .inbox-filter-chips > * {
+    flex: 0 0 auto;
+  }
+  .inbox-batch-bar {
+    gap: 0.4rem;
+  }
+  .inbox-batch-select {
+    flex: 1 0 100%;
+    margin-right: 0;
+  }
+  .inbox-batch-bar > md-filled-tonal-button,
+  .inbox-batch-bar > md-outlined-button,
+  .inbox-batch-bar > md-filled-button,
+  .inbox-batch-bar > button {
+    flex: 1 1 0;
+    min-width: 0;
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -8840,7 +8898,7 @@ md-switch.scanline-switch {
 /* Remote peer pairing (/settings) and per-seat remote publish toggles (/seats) */
 .peer-pairing-panel .peer-section-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
   gap: 14px;
 }
 .settings-category-tabs {
@@ -14191,6 +14249,53 @@ md-outlined-select.dock-seat[hidden],
   .dock-form {
     flex: 1 0 100%;
   }
+  .dock-facts-bar {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+    white-space: nowrap;
+    padding: 4px 8px;
+    gap: 5px;
+  }
+  .dock-facts-bar::-webkit-scrollbar {
+    display: none;
+  }
+  .dock-facts-bar > * {
+    flex: 0 0 auto;
+    max-width: 180px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .dock-facts-bar [data-fact="workdir"],
+  .dock-facts-bar .dock-fact-workdir {
+    display: none;
+  }
+  .nerv-stage-strip {
+    padding: 4px 8px;
+    font-size: 0.72rem;
+    scrollbar-width: none;
+  }
+  .nerv-stage-strip::-webkit-scrollbar {
+    display: none;
+  }
+  .dock-session-controls,
+  .case-session-controls {
+    padding: 5px 8px;
+    gap: 6px;
+  }
+  .dock-session-controls .session-ctrl-btn,
+  .case-session-controls .session-ctrl-btn {
+    min-height: 32px;
+    height: auto;
+    padding: 4px 10px;
+  }
+  .nerv-turnbar {
+    padding: 4px 8px;
+    gap: 6px;
+    font-size: 0.74rem;
+  }
 }
 
 /* CASE-NERV-478: Command Palette (Cmd/Ctrl+K), Shortcut Cheatsheet (?), & Control Hold-to-Peek Overlay */
@@ -14397,6 +14502,29 @@ md-outlined-select.dock-seat[hidden],
   display: inline-flex;
   align-items: center;
   gap: 6px;
+}
+@media (max-width: 720px) {
+  .command-palette-backdrop,
+  .shortcut-modal-backdrop {
+    padding: 12px 8px;
+  }
+  .command-palette-card,
+  .shortcut-modal-card {
+    max-height: 82dvh;
+    border-radius: 10px;
+  }
+  .command-palette-input {
+    padding: 12px 14px;
+    font-size: 0.92rem;
+  }
+  .shortcut-modal-head {
+    padding: 12px 14px;
+  }
+  .shortcut-modal-grid {
+    grid-template-columns: 1fr;
+    padding: 10px 12px 14px;
+    gap: 8px;
+  }
 }
 /* Workspace Projects (/projects) */
 .wp-manager {
@@ -14760,7 +14888,7 @@ md-outlined-select.dock-seat[hidden],
 }
 .case-release-options-group {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
   align-items: stretch;
   gap: 12px;
 }
@@ -15345,7 +15473,7 @@ body.dock-side-right:not(.dock-collapsed) .provision-overlay {
 }
 .provision-review-summary {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
   gap: 10px;
 }
 .provision-review-row {
@@ -16035,7 +16163,7 @@ body.dock-side-right:not(.dock-collapsed) .provision-overlay {
 }
 .onboarding-zone-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
   gap: 14px;
 }
 .onboarding-zone-card {
