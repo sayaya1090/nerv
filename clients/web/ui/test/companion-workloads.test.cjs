@@ -157,3 +157,25 @@ test('CASE-NERV-641: deck cards remove leading kind-tag gap, apply semantic stat
   assert.match(css, /@keyframes workloadLiveDotPulse/, 'CSS must define workloadLiveDotPulse keyframe');
   assert.ok(consoleCss.includes('workloadLiveDotPulse'), 'assembled console.css must include workloadLiveDotPulse');
 });
+
+test('CASE-NERV-732: /agents companion workloads swimboard stays visible on mobile (<=760px) with min-width scroll and sticky first column', () => {
+  const kanbanCss = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/css/12-kanban-and-cards.css'), 'utf8');
+  const mobileCss = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/css/22-mobile-deck-responsive.css'), 'utf8');
+  const consoleCss = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/console.css'), 'utf8');
+
+  // Neither 12-kanban-and-cards.css nor 22-mobile-deck-responsive.css may blindly hide .squad-matrix .matrix-scroll
+  assert.doesNotMatch(kanbanCss, /\.squad-matrix\s+\.matrix-scroll\s*\{\s*display:\s*none;/, '12-kanban-and-cards.css must exclude .workload-matrix from mobile .matrix-scroll hide rule');
+  assert.doesNotMatch(mobileCss, /\.squad-matrix\s+\.matrix-scroll\s*\{\s*display:\s*none;/, '22-mobile-deck-responsive.css must exclude .workload-matrix from mobile .matrix-scroll hide rule');
+  assert.match(kanbanCss, /\.squad-matrix:not\(\.workload-matrix\)\s+\.matrix-scroll\s*\{\s*display:\s*none;/, '12-kanban-and-cards.css must scope mobile hide rule to :not(.workload-matrix)');
+  assert.match(mobileCss, /\.squad-matrix:not\(\.workload-matrix\)\s+\.matrix-scroll\s*\{\s*display:\s*none;/, '22-mobile-deck-responsive.css must scope mobile hide rule to :not(.workload-matrix)');
+
+  // Mobile workload matrix keeps horizontal scroll, readable min-width, narrow corner, and sticky first column
+  assert.match(mobileCss, /\.workload-matrix\s+\.workload-matrix-scroll\s*\{[^}]*display:\s*block;[^}]*overflow-x:\s*auto;/s, 'mobile CSS must force .workload-matrix-scroll display:block with overflow-x:auto');
+  assert.match(mobileCss, /table\.workload-matrix-table\s*\{[^}]*min-width:\s*760px;/s, 'mobile CSS must set readable min-width on table.workload-matrix-table');
+  assert.match(mobileCss, /\.workload-matrix-corner,\s*\n\s*\.workload-row-head\s*\{[^}]*width:\s*136px;/s, 'mobile CSS must narrow .workload-matrix-corner/.workload-row-head');
+  assert.match(mobileCss, /table\.workload-matrix-table\s+th:first-child,\s*\n\s*table\.workload-matrix-table\s+td:first-child\s*\{[^}]*position:\s*sticky;[^}]*left:\s*0;/s, 'mobile CSS must keep first column sticky while scrolling horizontally');
+
+  // Assembled console.css must be in sync
+  assert.doesNotMatch(consoleCss, /\.squad-matrix\s+\.matrix-scroll\s*\{\s*display:\s*none;/, 'assembled console.css must not contain unscoped .squad-matrix .matrix-scroll { display: none; }');
+  assert.ok(consoleCss.includes('.workload-matrix .workload-matrix-scroll'), 'assembled console.css must include mobile .workload-matrix-scroll rule');
+});

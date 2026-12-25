@@ -1404,10 +1404,10 @@ md-outlined-card .inquiry-send {
   .pipeline-step[data-empty="true"] .pipeline-items {
     display: none;
   }
-  .squad-matrix .matrix-scroll {
+  .squad-matrix:not(.workload-matrix) .matrix-scroll {
     display: none;
   }
-  .squad-matrix .matrix-mobile {
+  .squad-matrix:not(.workload-matrix) .matrix-mobile {
     display: block;
   }
 }

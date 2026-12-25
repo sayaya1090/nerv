@@ -832,11 +832,36 @@ details.agent-response-expand[open] {
   .pipeline-step[data-empty="true"] .pipeline-items {
     display: none;
   }
-  .squad-matrix .matrix-scroll {
+  .squad-matrix:not(.workload-matrix) .matrix-scroll {
     display: none;
   }
-  .squad-matrix .matrix-mobile {
+  .squad-matrix:not(.workload-matrix) .matrix-mobile {
     display: block;
+  }
+  /* CASE-NERV-732: Keep /agents companion workloads swimboard visible on mobile with horizontal scroll + sticky first column */
+  .workload-matrix .workload-matrix-scroll {
+    display: block;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+  table.workload-matrix-table {
+    min-width: 760px;
+  }
+  .workload-matrix-corner,
+  .workload-row-head {
+    width: 136px;
+    min-width: 136px;
+  }
+  table.workload-matrix-table th:first-child,
+  table.workload-matrix-table td:first-child {
+    position: sticky;
+    left: 0;
+    z-index: 2;
+    background: var(--md-sys-color-surface-container-low);
+    box-shadow: 2px 0 6px rgba(0, 0, 0, 0.16);
+  }
+  table.workload-matrix-table thead th:first-child {
+    z-index: 3;
   }
 }
 @media (max-width: 520px) {
