@@ -5898,6 +5898,158 @@ md-chip-set:not(:last-child),
 }
 
 /* Global Context-Preserving Approval Queue Drawer (#inbox-drawer) */
+.bg-ops-anchor {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+.bg-ops-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  height: 36px;
+  padding: 0 0.65rem;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant, #79747e) 70%, transparent);
+  background: color-mix(in srgb, var(--md-sys-color-surface-container, #211f26) 90%, transparent);
+  color: var(--md-sys-color-on-surface, #e6e0e9);
+  font-family: inherit;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.bg-ops-toggle.has-error {
+  border-color: color-mix(in srgb, var(--md-sys-color-error, #f2b8b5) 75%, transparent);
+  background: color-mix(in srgb, var(--md-sys-color-error, #f2b8b5) 16%, transparent);
+}
+.bg-ops-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--md-sys-color-primary, #d0bcff);
+}
+.bg-ops-toggle.has-error .bg-ops-dot {
+  background: var(--md-sys-color-error, #f2b8b5);
+}
+.bg-ops-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--md-sys-color-outline-variant, #79747e) 40%, transparent);
+  font-size: 0.72rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.bg-ops-badge.is-error {
+  background: var(--md-sys-color-error, #f2b8b5);
+  color: #111;
+}
+.bg-ops-popover {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  width: min(360px, 90vw);
+  max-height: 65vh;
+  z-index: 52;
+  display: flex;
+  flex-direction: column;
+  border-radius: 14px;
+  border: 1px solid var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.16));
+  background: var(--md-sys-color-surface-container-high, #2b2930);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.34);
+  overflow: hidden;
+}
+.bg-ops-popover[hidden] {
+  display: none !important;
+}
+.bg-ops-popover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.65rem 0.85rem;
+  border-bottom: 1px solid var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.12));
+  font-size: 0.84rem;
+}
+.bg-ops-clear-btn {
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant, #79747e) 70%, transparent);
+  background: transparent;
+  color: var(--md-sys-color-primary, #d0bcff);
+  border-radius: 999px;
+  padding: 0.2rem 0.6rem;
+  font-family: inherit;
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.bg-ops-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.7rem;
+  overflow-y: auto;
+}
+.bg-ops-empty {
+  margin: 0.8rem 0;
+  text-align: center;
+  font-size: 0.8rem;
+  color: var(--md-sys-color-on-surface-variant, #cac4d0);
+}
+.bg-op-item {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding: 0.6rem 0.7rem;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant, #79747e) 55%, transparent);
+  background: color-mix(in srgb, var(--md-sys-color-surface-container, #211f26) 92%, transparent);
+}
+.bg-op-item.is-error {
+  border-color: color-mix(in srgb, var(--md-sys-color-error, #f2b8b5) 65%, transparent);
+}
+.bg-op-head {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+.bg-op-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 0.8rem;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bg-op-dismiss-btn,
+.bg-op-link-btn {
+  border: none;
+  background: transparent;
+  color: var(--md-sys-color-primary, #d0bcff);
+  font-family: inherit;
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 0.1rem 0.3rem;
+}
+.bg-op-link-btn {
+  align-self: flex-start;
+  padding-left: 0;
+}
+.bg-op-msg,
+.bg-op-error-msg {
+  margin: 0;
+  font-size: 0.75rem;
+  line-height: 1.38;
+  color: var(--md-sys-color-on-surface-variant, #cac4d0);
+}
+.bg-op-error-msg {
+  color: var(--md-sys-color-error, #f2b8b5);
+}
 .inbox-drawer-toggle {
   display: inline-flex;
   align-items: center;
