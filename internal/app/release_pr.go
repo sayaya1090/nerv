@@ -76,18 +76,19 @@ type MergeReleasePRsRequest struct {
 // AutoMergeOptions customizes progress reporting and automatic conflict resolution during AutoMergeReleasePRs.
 type AutoMergeOptions struct {
 	AutoResolveConflicts *bool
+	RequireCIPassed      bool
 	OnProgress           func(ReleaseProgressEvent)
 	OnConflictResolve    func(ctx context.Context, releaseID string, pr delivery.ReleasePRStatus) ConflictResolvingPR
 }
 
 // AutoMergeSkippedPR records an open PR that was skipped during automatic merge on release creation
-// (e.g. merge conflict, draft PR, or connector error) so the release still succeeds safely.
+// (e.g. merge conflict, draft PR, CI failure/pending, branch mismatch, or connector error) so the release still succeeds safely.
 type AutoMergeSkippedPR struct {
 	CaseID string `json:"case_id,omitempty"`
 	Repo   string `json:"repo"`
 	Number int    `json:"number"`
 	URL    string `json:"url,omitempty"`
-	Reason string `json:"reason"` // "conflict" | "draft" | "error"
+	Reason string `json:"reason"` // "conflict" | "draft" | "branch_mismatch" | "ci_failed" | "ci_pending" | "error"
 	Detail string `json:"detail,omitempty"`
 }
 
@@ -348,13 +349,15 @@ func summarizePRCI(checks []delivery.CIWorkflowCheck) (string, string) {
 	if len(checks) == 0 {
 		return "unknown", ""
 	}
-	passed, failed, running := 0, 0, 0
+	passed, failed, running, missing := 0, 0, 0, 0
 	for _, chk := range checks {
 		switch strings.ToLower(strings.TrimSpace(string(chk.Status))) {
-		case "passed", "success", "completed":
+		case "passed", "success", "completed", "skipped", "neutral":
 			passed++
 		case "failed", "failure", "cancelled", "timed_out", "error":
 			failed++
+		case "missing":
+			missing++
 		default:
 			running++
 		}
@@ -365,6 +368,12 @@ func summarizePRCI(checks []delivery.CIWorkflowCheck) (string, string) {
 	}
 	if running > 0 {
 		return "running", fmt.Sprintf("%d/%d 진행 중", running, total)
+	}
+	if missing > 0 {
+		if passed > 0 {
+			return "pending", fmt.Sprintf("%d/%d 대기 중", missing, total)
+		}
+		return "missing", fmt.Sprintf("%d/%d 미실행", missing, total)
 	}
 	return "passed", fmt.Sprintf("%d/%d 통과", passed, total)
 }
@@ -1212,6 +1221,34 @@ func (s *Service) AutoMergeReleasePRsWithOptions(ctx context.Context, releaseID,
 			doneSteps++
 			continue
 		}
+		switch ciStatus := strings.ToLower(strings.TrimSpace(pr.CIStatus)); ciStatus {
+		case "failed":
+			res.SkippedPRs = append(res.SkippedPRs, AutoMergeSkippedPR{
+				CaseID: pr.CaseID, Repo: pr.Repo, Number: pr.Number, URL: pr.URL,
+				Reason: "ci_failed",
+				Detail: fmt.Sprintf("PR CI 실패 (%s)", firstNonEmptyString(pr.CISummary, "failed")),
+			})
+			doneSteps++
+			continue
+		case "running", "pending":
+			res.SkippedPRs = append(res.SkippedPRs, AutoMergeSkippedPR{
+				CaseID: pr.CaseID, Repo: pr.Repo, Number: pr.Number, URL: pr.URL,
+				Reason: "ci_pending",
+				Detail: fmt.Sprintf("PR CI 완료 대기 중 (%s)", firstNonEmptyString(pr.CISummary, ciStatus)),
+			})
+			doneSteps++
+			continue
+		case "missing", "unknown", "":
+			if opts.RequireCIPassed {
+				res.SkippedPRs = append(res.SkippedPRs, AutoMergeSkippedPR{
+					CaseID: pr.CaseID, Repo: pr.Repo, Number: pr.Number, URL: pr.URL,
+					Reason: "ci_pending",
+					Detail: fmt.Sprintf("PR CI 체크 결과 대기 중 (%s)", firstNonEmptyString(pr.CISummary, firstNonEmptyString(ciStatus, "unknown"))),
+				})
+				doneSteps++
+				continue
+			}
+		}
 		if pr.Mergeable != nil && !*pr.Mergeable {
 			if !handleConflict(pr, "Merge conflict") {
 				doneSteps++
@@ -1308,7 +1345,21 @@ func (s *Service) AutoMergeReleasePRsWithOptions(ctx context.Context, releaseID,
 			parts = append(parts, fmt.Sprintf("재시도 한도 초과 %d건", limitCount))
 		}
 		if len(res.SkippedPRs) > 0 {
-			parts = append(parts, fmt.Sprintf("기타 %d건 건너뜀", len(res.SkippedPRs)))
+			ciBlocked := 0
+			otherSkipped := 0
+			for _, sk := range res.SkippedPRs {
+				if sk.Reason == "ci_failed" || sk.Reason == "ci_pending" {
+					ciBlocked++
+				} else {
+					otherSkipped++
+				}
+			}
+			if ciBlocked > 0 {
+				parts = append(parts, fmt.Sprintf("PR CI 미통과/대기 %d건 건너뜀", ciBlocked))
+			}
+			if otherSkipped > 0 {
+				parts = append(parts, fmt.Sprintf("기타 %d건 건너뜀", otherSkipped))
+			}
 		}
 		res.Summary = strings.Join(parts, " · ")
 	}

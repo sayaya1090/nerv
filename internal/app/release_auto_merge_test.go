@@ -558,3 +558,142 @@ func TestAutoMergeReleasePRs_DedicatedReleaseBranchUpdatesCandidateSHAAndDispatc
 		t.Fatalf("expected ci.yml dispatched on ref %q, got %+v", relBranch, fakeGH.dispatchLog[0])
 	}
 }
+
+func TestAutoMergeReleasePRs_BlocksFailedAndPendingCIAndMergesPassedCI(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	mergeableTrue := true
+	shaPassed := "1111111111111111111111111111111111111111"
+	shaFailed := "2222222222222222222222222222222222222222"
+	shaRunning := "3333333333333333333333333333333333333333"
+	shaMissing := "4444444444444444444444444444444444444444"
+	mergeSHA := "5555555555555555555555555555555555555555"
+
+	fakeGH := &fakeReleasePRConnector{
+		name:      "github-nerv",
+		target:    "sayaya1090/nerv",
+		allowPush: true,
+		mergeSHA:  mergeSHA,
+		prs: map[int]port.GitHubPRDetail{
+			701: {
+				Number: 701, State: "open", Mergeable: &mergeableTrue,
+				HeadRef: "nerv/case-701", BaseRef: "release/v0.10.90", HeadSHA: shaPassed,
+				URL: "https://github.com/sayaya1090/nerv/pull/701",
+			},
+			702: {
+				Number: 702, State: "open", Mergeable: &mergeableTrue,
+				HeadRef: "nerv/case-702", BaseRef: "release/v0.10.90", HeadSHA: shaFailed,
+				URL: "https://github.com/sayaya1090/nerv/pull/702",
+			},
+			703: {
+				Number: 703, State: "open", Mergeable: &mergeableTrue,
+				HeadRef: "nerv/case-703", BaseRef: "release/v0.10.90", HeadSHA: shaRunning,
+				URL: "https://github.com/sayaya1090/nerv/pull/703",
+			},
+			704: {
+				Number: 704, State: "open", Mergeable: &mergeableTrue,
+				HeadRef: "nerv/case-704", BaseRef: "release/v0.10.90", HeadSHA: shaMissing,
+				URL: "https://github.com/sayaya1090/nerv/pull/704",
+			},
+		},
+		ciChecks: map[string][]delivery.CIWorkflowCheck{
+			shaPassed:  {{Workflow: "ci.yml", Status: delivery.CIStatusPassed}},
+			shaFailed:  {{Workflow: "ci.yml", Status: delivery.CIStatusFailed}},
+			shaRunning: {{Workflow: "ci.yml", Status: delivery.CIStatusRunning}},
+			shaMissing: {{Workflow: "ci.yml", Status: delivery.CIStatusMissing}},
+		},
+	}
+
+	svc := NewService(st, nil).WithConnectors(map[string]port.ExternalConnector{
+		"github-nerv": fakeGH,
+	})
+
+	for _, tc := range []struct {
+		caseID string
+		prNum  int
+	}{
+		{"CASE-701", 701},
+		{"CASE-702", 702},
+		{"CASE-703", 703},
+		{"CASE-704", 704},
+	} {
+		if _, err := svc.OpenCase(ctx, tc.caseID, "ci gate "+tc.caseID, zone.Secure, 30, 5); err != nil {
+			t.Fatal(err)
+		}
+		prBytes, _ := json.Marshal(caseflow.CasePullRequest{
+			Connector:  "github-nerv",
+			Repo:       "sayaya1090/nerv",
+			Number:     tc.prNum,
+			BaseBranch: "release/v0.10.90",
+			URL:        fakeGH.prs[tc.prNum].URL,
+		})
+		if _, err := st.AppendCase(ctx, tc.caseID, ledger.Event{
+			Type:   ledger.CasePRLinked,
+			CaseID: tc.caseID,
+			Zone:   zone.Secure,
+			Data:   prBytes,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if _, err := svc.PlanRelease(ctx, delivery.Release{
+		ReleaseID:     "REL-CI-GATE-770",
+		Version:       "v0.10.90",
+		Title:         "PR CI gate verification",
+		ReleaseBranch: "release/v0.10.90",
+		Zone:          zone.Secure,
+		IncludedCases: []string{"CASE-701", "CASE-702", "CASE-703", "CASE-704"},
+		TestSchedule: []delivery.TestMilestone{
+			{MilestoneID: "console-build", Title: "CI", Status: delivery.MilestonePending},
+		},
+		Deployment: delivery.DeploymentPlan{
+			Environment:  delivery.EnvStaging,
+			Strategy:     delivery.StrategyRolling,
+			Connector:    "github-nerv",
+			RollbackRef:  "v0.10.89",
+			CandidateSHA: "0000000000000000000000000000000000000000",
+		},
+	}); err != nil {
+		t.Fatalf("PlanRelease: %v", err)
+	}
+
+	res := svc.AutoMergeReleasePRsWithOptions(ctx, "REL-CI-GATE-770", "squash", "operator", AutoMergeOptions{
+		RequireCIPassed: true,
+	})
+	if !res.Attempted {
+		t.Fatal("expected Attempted=true")
+	}
+	if res.MergedCount != 1 || len(res.Merged) != 1 || res.Merged[0].Number != 701 {
+		t.Fatalf("expected only PR #701 (passed CI) to merge, got %+v", res)
+	}
+	if len(res.SkippedPRs) != 3 {
+		t.Fatalf("expected 3 CI-blocked PRs in SkippedPRs, got %+v", res.SkippedPRs)
+	}
+	reasons := map[int]string{}
+	for _, sk := range res.SkippedPRs {
+		reasons[sk.Number] = sk.Reason
+	}
+	if reasons[702] != "ci_failed" {
+		t.Fatalf("PR #702 reason = %q, want ci_failed", reasons[702])
+	}
+	if reasons[703] != "ci_pending" {
+		t.Fatalf("PR #703 reason = %q, want ci_pending", reasons[703])
+	}
+	if reasons[704] != "ci_pending" {
+		t.Fatalf("PR #704 reason = %q, want ci_pending", reasons[704])
+	}
+
+	// Verify summarizePRCI handles skipped/neutral checks as passed (docs-only PR path filter).
+	status, _ := summarizePRCI([]delivery.CIWorkflowCheck{
+		{Workflow: "ci.yml", Status: "skipped"},
+		{Workflow: "pr-gate", Status: delivery.CIStatusPassed},
+	})
+	if status != "passed" {
+		t.Fatalf("expected skipped+passed checks to summarize as passed, got %q", status)
+	}
+}
