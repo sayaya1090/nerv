@@ -78,12 +78,13 @@ const (
 	OutputStatusFailed        OutputStatus = "failed"
 	OutputStatusInterrupted   OutputStatus = "interrupted"
 	OutputStatusAwaitingInput OutputStatus = "awaiting_input"
+	OutputStatusIncomplete    OutputStatus = "incomplete"
 )
 
 // Valid reports whether s is a recognized OutputStatus enum value.
 func (s OutputStatus) Valid() bool {
 	switch s {
-	case OutputStatusCompleted, OutputStatusFailed, OutputStatusInterrupted, OutputStatusAwaitingInput:
+	case OutputStatusCompleted, OutputStatusFailed, OutputStatusInterrupted, OutputStatusAwaitingInput, OutputStatusIncomplete:
 		return true
 	default:
 		return false
@@ -103,6 +104,8 @@ func NormalizeOutputStatus(raw string) OutputStatus {
 		return OutputStatusCompleted
 	case "awaiting_input":
 		return OutputStatusAwaitingInput
+	case "incomplete":
+		return OutputStatusIncomplete
 	case "interrupted", "cancelled", "canceled":
 		return OutputStatusInterrupted
 	case "failed", "error":

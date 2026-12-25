@@ -9,6 +9,7 @@ func TestOutputStatusValidationAndNormalization(t *testing.T) {
 		OutputStatusFailed,
 		OutputStatusInterrupted,
 		OutputStatusAwaitingInput,
+		OutputStatusIncomplete,
 	} {
 		if !valid.Valid() {
 			t.Errorf("expected %q to be valid OutputStatus", valid)
@@ -17,8 +18,8 @@ func TestOutputStatusValidationAndNormalization(t *testing.T) {
 	if OutputStatus("").Valid() || OutputStatus("bogus").Valid() {
 		t.Errorf("expected invalid OutputStatus to return false")
 	}
-	if OutputStatusCompleted.IsFailure() || OutputStatusAwaitingInput.IsFailure() {
-		t.Errorf("completed/awaiting_input must not report IsFailure=true")
+	if OutputStatusCompleted.IsFailure() || OutputStatusAwaitingInput.IsFailure() || OutputStatusIncomplete.IsFailure() {
+		t.Errorf("completed/awaiting_input/incomplete must not report IsFailure=true")
 	}
 	if !OutputStatusFailed.IsFailure() || !OutputStatusInterrupted.IsFailure() {
 		t.Errorf("failed/interrupted must report IsFailure=true")
@@ -32,6 +33,7 @@ func TestOutputStatusValidationAndNormalization(t *testing.T) {
 		{"ok", OutputStatusCompleted},
 		{"COMPLETED", OutputStatusCompleted},
 		{"awaiting_input", OutputStatusAwaitingInput},
+		{"incomplete", OutputStatusIncomplete},
 		{"interrupted", OutputStatusInterrupted},
 		{"cancelled", OutputStatusInterrupted},
 		{"failed", OutputStatusFailed},
