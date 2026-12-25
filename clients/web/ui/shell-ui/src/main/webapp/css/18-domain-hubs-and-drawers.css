@@ -694,6 +694,45 @@
   .inbox-drawer-body {
     padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px));
   }
+  .bg-ops-toggle {
+    padding: 0 0.5rem;
+    gap: 0.25rem;
+  }
+  .bg-ops-toggle-label {
+    display: none;
+  }
+  #bg-ops-popover,
+  .bg-ops-popover {
+    position: fixed;
+    left: 12px;
+    right: 12px;
+    top: calc(var(--nerv-top-offset, 0px) + 60px);
+    width: auto;
+    max-width: none;
+  }
+  .lineage-bar,
+  .cluster-topology-bar,
+  #cases-release-workbench-bar,
+  .cases-release-workbench-bar {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+    white-space: nowrap;
+  }
+  .lineage-bar::-webkit-scrollbar,
+  .cluster-topology-bar::-webkit-scrollbar,
+  #cases-release-workbench-bar::-webkit-scrollbar,
+  .cases-release-workbench-bar::-webkit-scrollbar {
+    display: none;
+  }
+  .lineage-bar > *,
+  .cluster-topology-bar > *,
+  #cases-release-workbench-bar > *,
+  .cases-release-workbench-bar > * {
+    flex: 0 0 auto;
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   .inbox-drawer {

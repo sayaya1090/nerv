@@ -1321,5 +1321,44 @@ md-filter-chip.issue-tag-chip[data-tag-tone="error"] {
   .team-role-add-row {
     grid-template-columns: minmax(0, 1fr);
   }
+  #companion-subtabs,
+  .companion-subtabs,
+  .seat-hub-tabs,
+  .case-detail-tabs {
+    overflow-x: auto;
+    overflow-y: hidden;
+    white-space: nowrap;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+    max-width: 100%;
+  }
+  #companion-subtabs::-webkit-scrollbar,
+  .companion-subtabs::-webkit-scrollbar,
+  .seat-hub-tabs::-webkit-scrollbar,
+  .case-detail-tabs::-webkit-scrollbar {
+    display: none;
+  }
+  #companion-subtabs md-primary-tab,
+  .companion-subtabs md-primary-tab,
+  .seat-hub-tabs md-primary-tab,
+  .case-detail-tabs md-primary-tab {
+    flex: 0 0 auto;
+    --md-primary-tab-container-height: 40px;
+    padding-inline: 10px;
+  }
+  table.workload-matrix-table th:first-child,
+  table.workload-matrix-table td:first-child,
+  table.matrix-table th:first-child,
+  table.matrix-table td:first-child {
+    position: sticky;
+    left: 0;
+    z-index: 2;
+    background: var(--md-sys-color-surface-container-low);
+    box-shadow: 2px 0 6px rgba(0, 0, 0, 0.16);
+  }
+  table.workload-matrix-table thead th:first-child,
+  table.matrix-table thead th:first-child {
+    z-index: 3;
+  }
 }
 
