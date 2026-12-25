@@ -4166,7 +4166,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         }
         toast(t("shell.upload.done", "파일을 첨부했습니다."));
         if (typeof onDone === "function") onDone(JSON.stringify(data));
-        refreshCurrentView();
+        refresh();
       })
       .catch(err => {
         toast(t("shell.upload.error", "파일 업로드 오류: {err}", {err: (err && err.message) || err}), true);
@@ -10085,7 +10085,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       emitDockTarget();
       emitDockBusy();
       if (seatsChanged) renderDockMessages();
-      if (autoOpenDock) setDockOpen(true);
+      if (autoOpenDock) setDockDrawerOpen(true);
     } finally {
       if (current === epoch) dockSnapshotTails = null;
     }
@@ -10190,11 +10190,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         emitDockBusy();
         renderDockMessages();
       }
-      setDockOpen(true);
+      setDockDrawerOpen(true);
       return;
     }
-    setDockOpen(true);
-    loadDockSeats(zone, { incremental: true });
+    setDockDrawerOpen(true);
+    refreshDockSeats({ incremental: true });
   }
 
   function consumePreferredCaseTab(caseId) {

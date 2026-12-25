@@ -16,7 +16,6 @@ import com.google.gwt.json.client.JSONValue;
 import dev.sayaya.nerv.bridge.Host;
 import dev.sayaya.nerv.components.FlowGraph;
 import dev.sayaya.nerv.components.SquadMatrix;
-import dev.sayaya.nerv.components.View.CasePipelineRow;
 import dev.sayaya.nerv.components.View.CaseStepItem;
 import elemental2.dom.DomGlobal;
 import elemental2.dom.HTMLDetailsElement;

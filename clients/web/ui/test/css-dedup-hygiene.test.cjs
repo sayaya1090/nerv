@@ -40,9 +40,6 @@ test('CASE-NERV-635: consolidated CSS primitives have single authoritative top-l
     '.issue-triage-row',
     '.dock-drawer',
     '.dock-msg-meta',
-    '.pipeline-step[data-tone="active"]',
-    '.pipeline-step[data-tone="warn"]',
-    '.pipeline-step[data-tone="done"]',
     '.theme-toggle svg',
   ]) {
     assert.equal(countTopLevelSelector(allCss, sel), 1, `${sel} must have a single top-level definition across css/*.css`);

@@ -1063,7 +1063,7 @@
       emitDockTarget();
       emitDockBusy();
       if (seatsChanged) renderDockMessages();
-      if (autoOpenDock) setDockOpen(true);
+      if (autoOpenDock) setDockDrawerOpen(true);
     } finally {
       if (current === epoch) dockSnapshotTails = null;
     }
@@ -1168,11 +1168,11 @@
         emitDockBusy();
         renderDockMessages();
       }
-      setDockOpen(true);
+      setDockDrawerOpen(true);
       return;
     }
-    setDockOpen(true);
-    loadDockSeats(zone, { incremental: true });
+    setDockDrawerOpen(true);
+    refreshDockSeats({ incremental: true });
   }
 
   function consumePreferredCaseTab(caseId) {
