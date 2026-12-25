@@ -14,7 +14,6 @@ import com.google.gwt.json.client.JSONArray;
 import com.google.gwt.json.client.JSONObject;
 import com.google.gwt.json.client.JSONValue;
 import dev.sayaya.nerv.bridge.Host;
-import dev.sayaya.nerv.components.SquadMatrix;
 import elemental2.dom.DomGlobal;
 import elemental2.dom.HTMLDetailsElement;
 import elemental2.dom.HTMLElement;
@@ -102,8 +101,6 @@ public class Agents implements EntryPoint {
                     root(), topo, pid -> Host.go("/settings"), () -> Host.go("/inbox")), topo);
         }
         HTMLElement workloads = workloadMatrix.render(payload);
-        JSONObject matrix = obj(payload, "squad_matrix");
-        HTMLElement squads = panel("squads", () -> SquadMatrix.render(root(), matrix), matrix);
 
         HTMLElement scheduler = schedulerPanel.render(payload, obj(payload, "scheduler"));
 
@@ -209,7 +206,7 @@ public class Agents implements EntryPoint {
                 HTMLElement outputs = (HTMLElement) card.querySelector(".runtime-outputs");
                 renderRunPanels(outputs, key, payload, row, delegateName, agentZone, matchedRuns);
             }
-        } else if (workloads == null && squads == null && scheduler == null) {
+        } else if (workloads == null && scheduler == null) {
             panel("empty", () -> empty(detail.isEmpty() ? Labels.t("agents.s013", "보고된 런타임 상태가 없습니다.") : Labels.t("agents.s014", "이 구역에서 해당 항목을 찾을 수 없습니다.")));
         }
     }
