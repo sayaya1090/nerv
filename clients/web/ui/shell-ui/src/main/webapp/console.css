@@ -9790,6 +9790,40 @@ md-switch.scanline-switch {
   overflow: hidden;
   overflow-wrap: anywhere;
 }
+.workload-kcard-todo {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  font-size: 0.7rem;
+  line-height: 1.25;
+  color: var(--md-sys-color-on-surface-variant);
+}
+.workload-kcard-todo-step {
+  flex: 0 0 auto;
+  font-family: var(--nerv-font-mono);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  padding: 1px 5px;
+  border-radius: var(--md-sys-shape-corner-extra-small, 2px);
+  background: color-mix(in srgb, var(--md-sys-color-on-surface) 8%, transparent);
+  color: var(--md-sys-color-on-surface);
+}
+.workload-kcard-todo[data-tone="active"] .workload-kcard-todo-step {
+  background: color-mix(in srgb, var(--md-sys-color-primary) 18%, transparent);
+  color: var(--md-sys-color-primary);
+}
+.workload-kcard-todo[data-tone="error"] .workload-kcard-todo-step {
+  background: color-mix(in srgb, var(--md-sys-color-error) 18%, transparent);
+  color: var(--md-sys-color-error);
+}
+.workload-kcard-todo-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .workload-kcard-meta {
   font-family: var(--nerv-font-mono);
   font-size: 0.69rem;

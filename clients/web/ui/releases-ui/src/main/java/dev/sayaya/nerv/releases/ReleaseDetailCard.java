@@ -158,6 +158,30 @@ final class ReleaseDetailCard {
         boolean canWiki = canManage && bool(row, "can_publish_wiki");
         boolean showProdCue = isProdStage && (canDeploy || inFlight);
         if (showProdCue) c.classList.add("is-prod-stage");
+        JSONObject predGap = obj(row, "predecessor_gap");
+        if (predGap != null && (int) num(predGap, "missing_commits") > 0) {
+            String predId = str(predGap, "predecessor_release_id");
+            String predVer = str(predGap, "predecessor_version");
+            String predBranch = str(predGap, "predecessor_branch");
+            String targetBranch = str(predGap, "target_branch");
+            int missing = (int) num(predGap, "missing_commits");
+            String predLabel = !predVer.isEmpty() ? predVer : predId;
+            HTMLElement gapBanner = add(c, "div", "");
+            gapBanner.id = "release-predecessor-gap-banner";
+            gapBanner.className = "rel-pipe-gate-cta is-warn";
+            HTMLElement gapText = add(gapBanner, "span",
+                    Labels.t("releases.predecessorGapWarning",
+                            "선행 배포본 {0}({1})의 커밋 {2}건이 현재 릴리즈 브랜치({3})에 포함되지 않아 운영 배포가 차단됩니다.",
+                            predLabel, predBranch, String.valueOf(missing), targetBranch));
+            gapText.className = "rel-pipe-gate-cta-text";
+            if (canManage) {
+                HTMLElement mergePredBtn = actionWithIcon(gapBanner,
+                        Labels.t("releases.mergePredecessorAction", "선행 배포본({0}) 병합", predLabel),
+                        () -> Host.mergePredecessorRelease(relId, predId, predLabel),
+                        true, Icons.CODE_BRANCH, false);
+                mergePredBtn.id = "merge-predecessor-release-btn";
+            }
+        }
         if (canEdit || canDeploy || canRollback || canVault || canWiki || (canManage && !inFlight)) {
             HTMLElement topBar = add(c, "div", "");
             topBar.id = "release-primary-cta-bar";

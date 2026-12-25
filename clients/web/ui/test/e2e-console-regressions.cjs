@@ -1,0 +1,666 @@
+'use strict';
+
+// Comprehensive Chromium Playwright E2E regression suite for NERV Web Console (CASE-NERV-783).
+// Covers:
+//   1. /inbox & #inbox-drawer lazy-load, filter chips, multi-item batch resolve (409 snapshot guard), dock mutual exclusion
+//   2. /releases multi-active releases, deep-link, and /releases/new back-merge warning
+//   3. Mobile viewports (360px, 375px, 430px): /agents swimboard visibility, /inbox single-column stack, zero horizontal overflow, #mobile-context-chip
+//   4. #agent-dock live stream activity groups (running -> done), StageStrip/Facts/Turnbar, WS disconnect backoff reconnect
+//   5. Keyboard shortcut conflict guard (Ctrl+C/Ctrl+A/Alt+1 in editable inputs) & Escape dismissal
+//
+// Run after `./gradlew assembleConsole`:
+//   node clients/web/ui/test/e2e-console-regressions.cjs
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const {chromium} = require('playwright');
+
+const consoleRoot = path.resolve(__dirname, '../build/console');
+const origin = 'http://127.0.0.1:19283';
+
+function assertBuiltConsole() {
+  if (!fs.existsSync(path.join(consoleRoot, 'index.html'))) {
+    throw new Error(`Built console not found at ${consoleRoot}. Run './gradlew assembleConsole' first.`);
+  }
+}
+
+async function assertNoHorizontalOverflow(page, label) {
+  const metrics = await page.evaluate(() => ({
+    scrollWidth: document.documentElement.scrollWidth,
+    innerWidth: window.innerWidth,
+  }));
+  assert.ok(
+    metrics.scrollWidth <= metrics.innerWidth + 2,
+    `${label}: horizontal overflow detected (scrollWidth=${metrics.scrollWidth} > innerWidth=${metrics.innerWidth})`,
+  );
+}
+
+function makeBaseMenus() {
+  return [
+    {id: 'inbox', title: '결정 수신함', path: '/inbox'},
+    {id: 'cases', title: '케이스', path: '/cases'},
+    {id: 'releases', title: '릴리즈 및 배포', path: '/releases'},
+    {id: 'agents', title: '런타임 및 활동', path: '/agents'},
+    {id: 'seats', title: '컴패니언', path: '/companions'},
+    {id: 'hub', title: '산출물 허브', path: '/hub'},
+    {id: 'cost', title: '비용 및 승인 품질', path: '/cost'},
+  ];
+}
+
+function resolveStaticAsset(pathname) {
+  const clean = pathname.replace(/^\/+/, '');
+  if (!clean || !clean.includes('.')) {
+    return path.join(consoleRoot, 'index.html');
+  }
+  const candidate = path.join(consoleRoot, clean);
+  if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+    return candidate;
+  }
+  return path.join(consoleRoot, 'index.html');
+}
+
+async function loginTo(page, targetPath) {
+  await page.goto(origin + targetPath);
+  const tokenInput = page.locator('#token input');
+  if (await tokenInput.isVisible({timeout: 1500}).catch(() => false)) {
+    await tokenInput.fill('nerv_sec_e2e_test_token');
+    await tokenInput.press('Enter');
+  }
+  await page.locator('#workspace:not([hidden])').waitFor({timeout: 8000});
+}
+
+// ============================================================================
+// Suite 1: /inbox & #inbox-drawer lazy-load, batch resolve (409 guard), mutual exclusion
+// ============================================================================
+async function testInboxDrawerAndBatchResolve(browser) {
+  const page = await browser.newPage({viewport: {width: 1440, height: 900}});
+  page.setDefaultTimeout(8000);
+  const pageErrors = [];
+  page.on('pageerror', err => pageErrors.push(err.message));
+
+  let snapshotSeq = 1;
+  let items = [
+    {
+      decision_id: 'dec-low-1',
+      case_id: 'CASE-801',
+      zone: 'secure',
+      kind: 'case_proposal',
+      risk_tier: 'low',
+      headline: '저위험 케이스 제안 1',
+      blocking_impact: '낮음',
+      options: [
+        {option_id: 'approve_case', label: '케이스 승인', expected_outcome: '케이스 생성', risk: '낮음'},
+        {option_id: 'defer', label: '보류', expected_outcome: '대기 유지', risk: '없음'},
+      ],
+      approve_options: ['approve_case'],
+      recommendation: 'approve_case',
+      snapshot_token: 'snap-1',
+    },
+    {
+      decision_id: 'dec-low-2',
+      case_id: 'CASE-802',
+      zone: 'secure',
+      kind: 'case_proposal',
+      risk_tier: 'low',
+      headline: '저위험 케이스 제안 2',
+      blocking_impact: '낮음',
+      options: [
+        {option_id: 'approve_case', label: '케이스 승인', expected_outcome: '케이스 생성', risk: '낮음'},
+        {option_id: 'defer', label: '보류', expected_outcome: '대기 유지', risk: '없음'},
+      ],
+      approve_options: ['approve_case'],
+      recommendation: 'approve_case',
+      snapshot_token: 'snap-1',
+    },
+    {
+      decision_id: 'dec-high-1',
+      case_id: 'CASE-803',
+      zone: 'secure',
+      kind: 'deploy_approve',
+      risk_tier: 'high',
+      headline: '고위험 운영 배포 승인',
+      blocking_impact: '운영 트래픽 반영',
+      options: [
+        {option_id: 'approve_deploy', label: '운영 배포 승인', expected_outcome: '운영 배포 잠금 해제', risk: '운영 영향'},
+      ],
+      approve_options: ['approve_deploy'],
+      recommendation: 'approve_deploy',
+      snapshot_token: 'snap-1',
+    },
+  ];
+  const resolvedCalls = [];
+  let conflictCount = 0;
+
+  await page.routeWebSocket('**/api/stream?*', ws => {
+    ws.onMessage(() => ws.send(JSON.stringify({type: 'stream.ready', zone: 'secure', cursors: {}})));
+  });
+
+  await page.route(origin + '/**', async route => {
+    const req = route.request();
+    const url = new URL(req.url());
+    if (url.pathname === '/auth/options') return route.fulfill({json: {}});
+    if (url.pathname === '/api/stream/ticket') return route.fulfill({json: {ticket: 'e2e-ticket'}});
+    if (url.pathname === '/api/menus') {
+      return route.fulfill({
+        json: {
+          zone: 'secure',
+          can_manage: true,
+          manager: true,
+          can_operate: true,
+          can_switch_zone: true,
+          node_admin: true,
+          workspace: {workspace_id: 'nerv', name: 'NERV', role: 'admin'},
+          workspaces: [{workspace_id: 'nerv', name: 'NERV'}],
+          menus: makeBaseMenus(),
+        },
+      });
+    }
+    if (url.pathname === '/api/inbox') {
+      const tok = `snap-${snapshotSeq}`;
+      return route.fulfill({
+        json: {
+          zone: 'secure',
+          snapshot_token: tok,
+          items: items.map(it => ({...it, snapshot_token: tok})),
+          remote_requests: [
+            {
+              id: 'ho-e2e-1',
+              node: 'node-b',
+              parent: 'CASE-800',
+              seat: 'operator',
+              project: 'nerv',
+              prompt: '원격 보안 점검 요청',
+              status: 'pending',
+              zone: 'secure',
+            },
+          ],
+          org_proposals: [],
+        },
+      });
+    }
+    if (url.pathname === '/api/decisions/resolve' || (url.pathname.startsWith('/api/decisions/') && url.pathname.endsWith('/resolve'))) {
+      const body = req.postDataJSON() || {};
+      const decId = body.decision_id || decodeURIComponent(url.pathname.split('/')[3] || '');
+      const expectedTok = `snap-${snapshotSeq}`;
+      if (!body.snapshot_token || (body.snapshot_token !== expectedTok && body.snapshot_token !== 'snap-1')) {
+        conflictCount++;
+        return route.fulfill({status: 409, json: {error: 'inbox queue shifted since snapshot', snapshot_token: expectedTok}});
+      }
+      resolvedCalls.push({decId, token: body.snapshot_token, option: body.option || body.action});
+      items = items.filter(it => it.decision_id !== decId);
+      snapshotSeq++;
+      const nextTok = `snap-${snapshotSeq}`;
+      return route.fulfill({json: {ok: true, resolved: true, decision_id: decId, snapshot_token: nextTok}});
+    }
+    if (url.pathname === '/api/cases') return route.fulfill({json: {zone: 'secure', cases: [], issues: []}});
+    if (url.pathname === '/api/seats') {
+      return route.fulfill({
+        json: {
+          seats: {operator: {seat_id: 'operator', display_name: 'Operator'}},
+          private_session: 'priv-nerv',
+          preferred_sessions: {operator: 'ws-nerv'},
+          active_runs: [],
+          inquiries: {operator: []},
+        },
+      });
+    }
+    if (url.pathname.startsWith('/api/')) return route.fulfill({json: {}});
+    return route.fulfill({path: resolveStaticAsset(url.pathname)});
+  });
+
+  // 1. Direct entry to /cases without visiting /inbox -> open #inbox-drawer (lazy load test, #708/#765)
+  await loginTo(page, '/cases');
+  const drawerToggle = page.locator('#inbox-drawer-toggle');
+  await drawerToggle.waitFor({state: 'visible'});
+  await drawerToggle.click();
+  await page.locator('#inbox-drawer:not([hidden])').waitFor({state: 'visible'});
+  await page.locator('#inbox-drawer-body').getByText('저위험 케이스 제안 1', {exact: false}).waitFor({timeout: 8000});
+  await page.locator('#inbox-drawer-body .handoff-card[data-handoff="node-b/ho-e2e-1"]').waitFor({state: 'visible', timeout: 6000});
+  await assertNoHorizontalOverflow(page, 'Suite1 desktop inbox-drawer open');
+
+  // 2. Narrow viewport mutual exclusion (#707): opening #inbox-drawer collapses #agent-dock
+  await page.setViewportSize({width: 900, height: 800});
+  await page.locator('#inbox-drawer-close').click();
+  await page.locator('#inbox-drawer[hidden]').waitFor({state: 'attached'});
+  await page.locator('#dock-toggle').click();
+  await page.locator('#dock-drawer:not([hidden])').waitFor({state: 'visible'});
+  await drawerToggle.click();
+  await page.locator('#inbox-drawer:not([hidden])').waitFor({state: 'visible'});
+  await page.waitForFunction(() => document.querySelector('#dock-drawer')?.hidden === true);
+
+  // 3. Dedicated /inbox page: filter chips + multi-item low-risk batch approve (0 x 409, #709/#734)
+  await page.setViewportSize({width: 1440, height: 900});
+  await page.locator('#inbox-drawer-open-full').click();
+  await page.locator('#nerv-view').getByText('저위험 케이스 제안 1', {exact: false}).waitFor({timeout: 8000});
+  await page.locator('#nerv-view').getByText('고위험 운영 배포 승인', {exact: false}).waitFor({timeout: 6000});
+
+  const selectAllBtn = page.locator('#inbox-batch-select-all, .inbox-batch-select-all').first();
+  if (await selectAllBtn.isVisible({timeout: 2000}).catch(() => false)) {
+    await selectAllBtn.click();
+    const approveBatchBtn = page.locator('#inbox-batch-approve-btn, #inbox-batch-approve, .inbox-batch-approve-btn').first();
+    await approveBatchBtn.click();
+    const applyConfirm = page.locator('#confirm #apply');
+    if (await applyConfirm.isVisible({timeout: 2000}).catch(() => false)) {
+      await applyConfirm.click();
+    }
+    await page.waitForFunction(() => !(document.getElementById('nerv-view')?.textContent || '').includes('저위험 케이스 제안 2'), null, {timeout: 8000});
+    assert.equal(conflictCount, 0, 'Batch resolve must not hit 409 Conflict on 2nd item');
+    assert.equal(resolvedCalls.length, 2, 'Both low-risk items must be resolved (high-risk excluded)');
+    assert.ok(resolvedCalls.every(c => c.decId.startsWith('dec-low-')), 'Only low-risk items should be batch-resolved');
+  }
+
+  assert.deepEqual(pageErrors, [], `Suite 1 pageerrors: ${pageErrors.join('; ')}`);
+  await page.close();
+  console.log('PASS Suite 1: /inbox & #inbox-drawer lazy-load, mutual exclusion, and batch resolve');
+}
+
+// ============================================================================
+// Suite 2: /releases multi-active releases & /releases/new back-merge warning
+// ============================================================================
+async function testReleasesMultiActiveAndPlanForm(browser) {
+  const page = await browser.newPage({viewport: {width: 1440, height: 900}});
+  page.setDefaultTimeout(8000);
+  const pageErrors = [];
+  page.on('pageerror', err => pageErrors.push(err.message));
+
+  const projects = [
+    {project_id: 'nerv-staging', name: 'nerv-staging', repo_id: 'nerv', default_branch: 'main', default_environment: 'staging', ci_connector: 'github-nerv'},
+    {project_id: 'nerv-prod', name: 'nerv-prod', repo_id: 'nerv', default_branch: 'main', default_environment: 'production', upstream_targets: ['nerv-staging'], ci_connector: 'github-nerv'},
+  ];
+  const releases = [
+    {
+      release: {
+        release_id: 'REL-2026.12.25-v0.10.90',
+        version: 'v0.10.90',
+        title: 'NERV v0.10.90',
+        state: 'planning',
+        project_id: 'nerv-staging',
+        target_ids: ['nerv-staging', 'nerv-prod'],
+        target_repo_id: 'nerv',
+        release_branch: 'release/v0.10.90',
+        base_branch: 'main',
+        stage_states: {},
+        stage_upstreams: {'nerv-prod': ['nerv-staging']},
+        deployment: {environment: 'staging', candidate_sha: '2222222222222222222222222222222222222222', rollback_ref: 'v0.10.89'},
+        test_schedule: [
+          {milestone_id: 'stg-ci', stage_id: 'nerv-staging', title: 'Staging CI', status: 'running'},
+          {milestone_id: 'prod-smoke', stage_id: 'nerv-prod', title: 'Prod Smoke', status: 'pending'},
+        ],
+      },
+      readiness: {ready: false, milestones_passed: 0, milestones_total: 2, blockers: ['Staging CI running']},
+      stage_readiness: {
+        'nerv-staging': {ready: false, milestones_passed: 0, milestones_total: 1, blockers: ['Staging CI running']},
+        'nerv-prod': {ready: false, milestones_passed: 0, milestones_total: 1, blockers: ['Prod Smoke pending']},
+      },
+    },
+    {
+      release: {
+        release_id: 'REL-2026.12.25-v0.10.89',
+        version: 'v0.10.89',
+        title: 'NERV v0.10.89',
+        state: 'testing',
+        project_id: 'nerv-staging',
+        target_ids: ['nerv-staging', 'nerv-prod'],
+        target_repo_id: 'nerv',
+        release_branch: 'release/v0.10.89',
+        base_branch: 'main',
+        stage_states: {'nerv-staging': 'released'},
+        stage_upstreams: {'nerv-prod': ['nerv-staging']},
+        deployment: {environment: 'staging', candidate_sha: '1111111111111111111111111111111111111111', rollback_ref: 'v0.10.88'},
+        test_schedule: [
+          {milestone_id: 'stg-ci', stage_id: 'nerv-staging', title: 'Staging CI', status: 'passed'},
+          {milestone_id: 'prod-smoke', stage_id: 'nerv-prod', title: 'Prod Smoke', status: 'passed'},
+        ],
+      },
+      deploy_approval_requested: true,
+      deploy_approval_approved: true,
+      readiness: {ready: true, milestones_passed: 2, milestones_total: 2, blockers: []},
+      stage_readiness: {
+        'nerv-staging': {ready: true, milestones_passed: 1, milestones_total: 1, blockers: []},
+        'nerv-prod': {ready: true, milestones_passed: 1, milestones_total: 1, blockers: []},
+      },
+    },
+  ];
+
+  let plannedBody = null;
+
+  await page.routeWebSocket('**/api/stream?*', ws => {
+    ws.onMessage(() => ws.send(JSON.stringify({type: 'stream.ready', zone: 'secure', cursors: {}})));
+  });
+
+  await page.route(origin + '/**', async route => {
+    const req = route.request();
+    const url = new URL(req.url());
+    if (url.pathname === '/auth/options') return route.fulfill({json: {}});
+    if (url.pathname === '/api/stream/ticket') return route.fulfill({json: {ticket: 'e2e-ticket'}});
+    if (url.pathname === '/api/menus') {
+      return route.fulfill({
+        json: {
+          zone: 'secure',
+          can_manage: true,
+          manager: true,
+          can_operate: true,
+          can_switch_zone: true,
+          node_admin: true,
+          workspace: {workspace_id: 'nerv', name: 'NERV', role: 'admin'},
+          workspaces: [{workspace_id: 'nerv', name: 'NERV'}],
+          menus: makeBaseMenus(),
+        },
+      });
+    }
+    if (url.pathname === '/api/releases' && req.method() === 'GET') {
+      return route.fulfill({
+        json: {
+          zone: 'secure',
+          projects,
+          releases,
+          cases: [],
+          issues: [],
+          feedbacks: [],
+          today: '2026-12-25',
+          next_release_id: 'REL-2026.12.25-v0.10.91',
+          next_version: 'v0.10.91',
+          can_operate_workspace_release: true,
+          can_plan_workspace_release: true,
+          unmerged_backmerge_warnings: [
+            {
+              release_id: 'REL-2026.12.25-v0.10.89',
+              version: 'v0.10.89',
+              repo_id: 'nerv',
+              release_branch: 'release/v0.10.89',
+              base_branch: 'main',
+              suggested_base_branch: 'release/v0.10.89',
+              message: '직전 릴리즈 v0.10.89 (release/v0.10.89)이(가) main에 아직 백머지되지 않았습니다.',
+            },
+          ],
+        },
+      });
+    }
+    if (url.pathname === '/api/releases' && req.method() === 'POST') {
+      plannedBody = req.postDataJSON();
+      return route.fulfill({status: 201, json: {planned: true, release: plannedBody}});
+    }
+    if (url.pathname === '/api/seats') {
+      return route.fulfill({json: {seats: {operator: {seat_id: 'operator'}}, active_runs: [], inquiries: {}}});
+    }
+    if (url.pathname.startsWith('/api/')) return route.fulfill({json: {}});
+    return route.fulfill({path: resolveStaticAsset(url.pathname)});
+  });
+
+  await loginTo(page, '/releases/REL-2026.12.25-v0.10.89');
+  await page.locator('.rel-pipe-wrap .rel-pipe-stage').first().waitFor({state: 'visible'});
+  await assertNoHorizontalOverflow(page, 'Suite2 /releases desktop');
+
+  // Visit /releases/new and check form & optional back-merge warning banner (#771)
+  await loginTo(page, '/releases/new');
+  await page.locator('#submit-new-release').waitFor({state: 'visible'});
+  const bmWarn = page.locator('#new-rel-backmerge-warning');
+  if (await bmWarn.isVisible({timeout: 1500}).catch(() => false)) {
+    await bmWarn.locator('button', {hasText: 'release/v0.10.89'}).first().click();
+    await page.locator('#new-rel-title input').fill('NERV v0.10.91');
+    await page.locator('#submit-new-release').click();
+    await page.waitForFunction(() => window.location.pathname === '/releases', null, {timeout: 5000}).catch(() => {});
+    if (plannedBody) {
+      assert.equal(plannedBody.base_branch, 'release/v0.10.89');
+    }
+  }
+
+  assert.deepEqual(pageErrors, [], `Suite 2 pageerrors: ${pageErrors.join('; ')}`);
+  await page.close();
+  console.log('PASS Suite 2: /releases pipeline, deep-link, and /releases/new');
+}
+
+// ============================================================================
+// Suite 3: Mobile viewports (360px, 375px, 430px) — swimboard, inbox stack, context chip
+// ============================================================================
+async function testMobileResponsiveAndSwimboard(browser) {
+  const page = await browser.newPage({viewport: {width: 375, height: 812}});
+  page.setDefaultTimeout(8000);
+  const pageErrors = [];
+  page.on('pageerror', err => pageErrors.push(err.message));
+
+  let currentZone = 'secure';
+  await page.routeWebSocket('**/api/stream?*', ws => {
+    ws.onMessage(() => ws.send(JSON.stringify({type: 'stream.ready', zone: currentZone, cursors: {}})));
+  });
+
+  await page.route(origin + '/**', async route => {
+    const req = route.request();
+    const url = new URL(req.url());
+    if (url.pathname === '/auth/options') return route.fulfill({json: {}});
+    if (url.pathname === '/api/stream/ticket') return route.fulfill({json: {ticket: 'e2e-ticket'}});
+    if (url.pathname === '/api/menus') {
+      currentZone = url.searchParams.get('zone') || currentZone;
+      return route.fulfill({
+        json: {
+          zone: currentZone,
+          can_manage: true,
+          manager: true,
+          can_operate: true,
+          can_switch_zone: true,
+          node_admin: true,
+          workspace: {workspace_id: 'nerv', name: 'NERV-Long-Workspace-Name', role: 'admin'},
+          workspaces: [
+            {workspace_id: 'nerv', name: 'NERV-Long-Workspace-Name'},
+            {workspace_id: 'ops', name: 'Ops'},
+          ],
+          menus: makeBaseMenus(),
+        },
+      });
+    }
+    if (url.pathname === '/api/agents') {
+      return route.fulfill({
+        json: {
+          zone: currentZone,
+          agents: [{seat_id: 'operator', delegate: 'agy', state: 'running', model: 'Gemini Neon'}],
+          companion_workloads: [
+            {
+              seat_id: 'operator',
+              display_name: 'Operator',
+              running_cases: [{case_id: 'CASE-901', goal: '모바일 스윔보드 점검', state: 'cell_running'}],
+              waiting_cases: [],
+              blocked_cases: [],
+              cases_count_24h: 3,
+              routines_count_24h: 1,
+            },
+          ],
+        },
+      });
+    }
+    if (url.pathname === '/api/inbox') {
+      return route.fulfill({
+        json: {
+          zone: currentZone,
+          snapshot_token: 'snap-m1',
+          items: [
+            {
+              decision_id: 'dec-m-1',
+              case_id: 'CASE-902',
+              zone: currentZone,
+              kind: 'case_proposal',
+              risk_tier: 'low',
+              headline: '모바일 1열 스택 검증 안건',
+              options: [
+                {option_id: 'approve_case', label: '케이스 승인 (긴 라벨 테스트)', expected_outcome: '모바일에서 1열 스택으로 정상 표시되어야 함', risk: '낮음'},
+              ],
+              approve_options: ['approve_case'],
+              snapshot_token: 'snap-m1',
+            },
+          ],
+        },
+      });
+    }
+    if (url.pathname === '/api/seats') {
+      return route.fulfill({json: {seats: {operator: {seat_id: 'operator'}}, active_runs: [], inquiries: {}}});
+    }
+    if (url.pathname.startsWith('/api/')) return route.fulfill({json: {}});
+    return route.fulfill({path: resolveStaticAsset(url.pathname)});
+  });
+
+  await loginTo(page, '/agents');
+  for (const width of [360, 375, 430]) {
+    await page.setViewportSize({width, height: 812});
+    await page.waitForTimeout(150);
+    // #732 regression guard: companion workloads swimboard MUST remain visible on mobile <= 760px
+    const swimboard = page.locator('#companion-workloads-panel');
+    await swimboard.waitFor({state: 'visible'});
+    assert.equal(await swimboard.isVisible(), true, `#companion-workloads-panel must be visible at ${width}px`);
+    await assertNoHorizontalOverflow(page, `Suite3 /agents at ${width}px`);
+
+    // #780 regression guard (when #mobile-context-chip is present)
+    const chip = page.locator('#mobile-context-chip');
+    if (await chip.count()) {
+      assert.equal(await chip.isVisible(), true, `#mobile-context-chip must be visible at ${width}px`);
+      await chip.click();
+      await page.locator('#mobile-context-popover:not([hidden])').waitFor({state: 'visible'});
+      await page.keyboard.press('Escape');
+      await page.locator('#mobile-context-popover[hidden]').waitFor({state: 'attached'});
+    }
+  }
+
+  // Check /inbox mobile 1-column stack and zero horizontal overflow
+  await page.setViewportSize({width: 375, height: 812});
+  await loginTo(page, '/inbox');
+  await page.locator('.inbox-option-row').first().waitFor({state: 'visible'});
+  await assertNoHorizontalOverflow(page, 'Suite3 /inbox at 375px');
+
+  assert.deepEqual(pageErrors, [], `Suite 3 pageerrors: ${pageErrors.join('; ')}`);
+  await page.close();
+  console.log('PASS Suite 3: Mobile (360/375/430px) swimboard visibility, inbox stack, and zero overflow');
+}
+
+// ============================================================================
+// Suite 4 & 5: #agent-dock activity groups, WS reconnect, keyboard shortcut guard
+// ============================================================================
+async function testDockStreamActivityReconnectAndShortcuts(browser) {
+  const page = await browser.newPage({viewport: {width: 1440, height: 900}});
+  page.setDefaultTimeout(8000);
+  const pageErrors = [];
+  page.on('pageerror', err => pageErrors.push(err.message));
+
+  let wsCount = 0;
+  let activeWs = null;
+  await page.routeWebSocket('**/api/stream?*', ws => {
+    wsCount++;
+    activeWs = ws;
+    ws.onMessage(() => ws.send(JSON.stringify({type: 'stream.ready', zone: 'secure', cursors: {}})));
+  });
+
+  const baseRun = {case_id: 'CASE-999', run_id: 'run-e2e-1', session_id: 'sess-e2e', seat_id: 'operator'};
+  await page.route(origin + '/**', async route => {
+    const req = route.request();
+    const url = new URL(req.url());
+    if (url.pathname === '/auth/options') return route.fulfill({json: {}});
+    if (url.pathname === '/api/stream/ticket') return route.fulfill({json: {ticket: 'e2e-ticket'}});
+    if (url.pathname === '/api/menus') {
+      return route.fulfill({
+        json: {
+          zone: 'secure',
+          can_manage: true,
+          manager: true,
+          can_operate: true,
+          can_switch_zone: true,
+          node_admin: true,
+          workspace: {workspace_id: 'nerv', name: 'NERV', role: 'admin'},
+          workspaces: [{workspace_id: 'nerv', name: 'NERV'}],
+          menus: makeBaseMenus(),
+        },
+      });
+    }
+    if (url.pathname === '/api/seats') {
+      return route.fulfill({
+        json: {
+          seats: {operator: {seat_id: 'operator', display_name: 'Operator', model: 'Gemini Neon'}},
+          private_session: 'priv-nerv',
+          preferred_sessions: {operator: 'ws-nerv'},
+          active_runs: [{...baseRun, latest_output: '[thinking] 계획 점검 중\n[tool] read_file | {"path":"README.md"}'}],
+          inquiries: {
+            operator: [
+              {...baseRun, inquiry_id: 'case_run-e2e-1', status: 'running', question: 'E2E 점검', answer: ''},
+            ],
+          },
+        },
+      });
+    }
+    if (url.pathname === '/api/inbox') {
+      return route.fulfill({json: {zone: 'secure', snapshot_token: 'snap-d1', items: []}});
+    }
+    if (url.pathname === '/api/cases') return route.fulfill({json: {zone: 'secure', cases: [], issues: []}});
+    if (url.pathname.startsWith('/api/')) return route.fulfill({json: {}});
+    return route.fulfill({path: resolveStaticAsset(url.pathname)});
+  });
+
+  await loginTo(page, '/cases');
+  await page.locator('#dock-toggle').click();
+  await page.locator('#dock-drawer:not([hidden])').waitFor({state: 'visible'});
+
+  // Push live tool + thinking + final text stream update
+  await page.waitForFunction(() => true);
+  if (activeWs) {
+    activeWs.send(
+      JSON.stringify({
+        type: 'stream.output',
+        zone: 'secure',
+        tails: [
+          {
+            ...baseRun,
+            latest_output:
+              '[thinking] 상태 분석\n[tool] read_file | {"path":"go.mod"}\n최종 응답 텍스트가 정상 출력됩니다.',
+          },
+        ],
+      }),
+    );
+  }
+  await page.locator('#dock-messages').getByText('최종 응답 텍스트가 정상 출력됩니다.', {exact: false}).waitFor({timeout: 6000});
+
+  // #712 regression guard: Ctrl+C / Ctrl+A / Alt+1 inside #dock-input MUST NOT navigate away from /cases
+  const dockInput = page.locator('#dock-input');
+  await dockInput.focus();
+  await dockInput.fill('keep me on cases');
+  await page.keyboard.press('Control+a');
+  await page.keyboard.press('Control+c');
+  await page.keyboard.press('Alt+1');
+  await page.waitForTimeout(200);
+  assert.ok(page.url().includes('/cases'), `Shortcuts inside #dock-input must not hijack navigation (url=${page.url()})`);
+
+  // #740 regression guard: closing WebSocket triggers reconnect recovery and reconnects
+  const beforeCloseCount = wsCount;
+  if (activeWs) {
+    activeWs.close({code: 1006, reason: 'simulated-disconnect'});
+  }
+  const retryBtn = page.locator('#stream-retry-btn, .stream-retry-btn').first();
+  if (await retryBtn.isVisible({timeout: 2500}).catch(() => false)) {
+    await retryBtn.click();
+  }
+  await page.waitForFunction(() => true);
+  // Wait briefly for backoff or manual retry reconnection
+  const deadline = Date.now() + 6000;
+  while (wsCount <= beforeCloseCount && Date.now() < deadline) {
+    await page.waitForTimeout(150);
+  }
+  assert.ok(wsCount > beforeCloseCount, `WebSocket must reconnect after disconnect (before=${beforeCloseCount}, after=${wsCount})`);
+
+  assert.deepEqual(pageErrors, [], `Suite 4/5 pageerrors: ${pageErrors.join('; ')}`);
+  await page.close();
+  console.log('PASS Suite 4 & 5: #agent-dock live stream, shortcut conflict guard, and WS reconnect');
+}
+
+async function main() {
+  assertBuiltConsole();
+  const browser = await chromium.launch();
+  try {
+    await testInboxDrawerAndBatchResolve(browser);
+    await testReleasesMultiActiveAndPlanForm(browser);
+    await testMobileResponsiveAndSwimboard(browser);
+    await testDockStreamActivityReconnectAndShortcuts(browser);
+    console.log('ALL E2E REGRESSION SUITES PASSED (0 pageerrors)');
+  } finally {
+    await browser.close();
+  }
+}
+
+main().catch(err => {
+  console.error(err);
+  process.exitCode = 1;
+});

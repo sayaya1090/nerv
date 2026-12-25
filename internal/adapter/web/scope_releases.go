@@ -47,6 +47,7 @@ type releaseView struct {
 	Archived                bool                                `json:"archived,omitempty"`
 	ArchivedAt              string                              `json:"archived_at,omitempty"`
 	ExternalLinks           []delivery.ExternalLink             `json:"external_links,omitempty"`
+	PredecessorGap          *app.PredecessorReleaseGap          `json:"predecessor_gap,omitempty"`
 }
 
 type releaseFeedbackView struct {
@@ -336,6 +337,7 @@ func (s *Server) serveScopedReleases(w http.ResponseWriter, r *http.Request, z z
 		if postDeployVer == nil && (rel.State == delivery.ReleaseReleased || len(rel.StageDeployedSHA) > 0) {
 			postDeployVer = delivery.EvaluatePostDeployVerification(rel, "", goRep, canRep)
 		}
+		predGap := extSnap.PredecessorGap
 		out = append(out, releaseView{
 			Release:                 rel,
 			Readiness:               readiness,
@@ -354,6 +356,7 @@ func (s *Server) serveScopedReleases(w http.ResponseWriter, r *http.Request, z z
 			Archived:                relArch.Archived,
 			ArchivedAt:              relArch.ArchivedAt,
 			ExternalLinks:           rLinks,
+			PredecessorGap:          predGap,
 		})
 	}
 
@@ -423,6 +426,12 @@ func (s *Server) serveScopedReleases(w http.ResponseWriter, r *http.Request, z z
 	}
 	nextVersion := suggestNextReleaseVersion(rels)
 
+	var suggestedBase *app.SuggestedBaseBranch
+	if !asyncMode && !extRefreshing && len(out) > 0 {
+		firstRel := out[0].Release
+		suggestedBase = s.svc.SuggestReleaseBaseBranch(r.Context(), z, firstRel.TargetRepoID, firstRel.Deployment.Connector, firstRel.EffectiveBaseBranch())
+	}
+
 	visibleRelMap := make(map[string]delivery.Release, len(relIDs))
 	for _, id := range relIDs {
 		visibleRelMap[id] = rels[id]
@@ -440,6 +449,7 @@ func (s *Server) serveScopedReleases(w http.ResponseWriter, r *http.Request, z z
 		"next_version":                nextVersion,
 		"has_connector_ci":            s.svc.HasLatestWorkflowConnectors(z),
 		"external_refreshing":         extRefreshing,
+		"suggested_base_branch":       suggestedBase,
 		"unmerged_backmerge_warnings": unmergedWarnings,
 	}
 
