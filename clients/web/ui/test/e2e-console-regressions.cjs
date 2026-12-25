@@ -666,6 +666,29 @@ async function testMobileResponsiveAndSwimboard(browser) {
   await firstOption.waitFor({state: 'visible'});
   assert.ok(await firstOption.getAttribute('data-option-variant'), 'inbox option row must declare data-option-variant');
   assert.ok(['true', 'false'].includes(await firstOption.getAttribute('data-recommended')), 'inbox option row must declare data-recommended');
+
+  // #829 regression guard: mobile .inbox-batch-select must stay compact inline (< 50% of card header width) with >= 32px touch height
+  const batchSelectMetrics = await page.evaluate(() => {
+    const sel = document.querySelector('#nerv-view .inbox-card[data-inbox-surface="page"] .inbox-batch-select');
+    if (!sel) return null;
+    const hdr = sel.closest('header') || sel.parentElement;
+    const selRect = sel.getBoundingClientRect();
+    const hdrRect = hdr ? hdr.getBoundingClientRect() : null;
+    return {
+      selWidth: selRect.width,
+      selHeight: sel.offsetHeight,
+      hdrWidth: hdrRect ? hdrRect.width : 0,
+    };
+  });
+  assert.ok(batchSelectMetrics && batchSelectMetrics.hdrWidth > 0, 'mobile /inbox low-risk card must render .inbox-batch-select');
+  assert.ok(
+    batchSelectMetrics.selWidth < batchSelectMetrics.hdrWidth * 0.5,
+    `mobile .inbox-batch-select must not monopolize full header row (selWidth=${batchSelectMetrics.selWidth}, hdrWidth=${batchSelectMetrics.hdrWidth})`
+  );
+  assert.ok(
+    batchSelectMetrics.selHeight >= 32,
+    `mobile .inbox-batch-select must preserve >= 32px touch height (got ${batchSelectMetrics.selHeight})`
+  );
   await assertNoHorizontalOverflow(page, 'Suite3 /inbox at 375px');
 
   assert.deepEqual(pageErrors, [], `Suite 3 pageerrors: ${pageErrors.join('; ')}`);
