@@ -658,6 +658,59 @@ final class ReleasePlanForm {
         host.draftRelRollback$.next(initRb);
         host.draftRelBranch$.next(initBranch);
 
+        final String[] selectedBaseBranch = new String[]{ initBaseBranch };
+        if (!isEditing) {
+            List<JSONObject> bmWarnings = host.objects(payload, "unmerged_backmerge_warnings");
+            List<JSONObject> matchedWarnings = new ArrayList<>();
+            for (JSONObject w : bmWarnings) {
+                String wRepo = str(w, "repo_id").trim();
+                if (wRepo.isEmpty() || activeRepo.isEmpty() || wRepo.equalsIgnoreCase(activeRepo)) {
+                    matchedWarnings.add(w);
+                }
+            }
+            if (!matchedWarnings.isEmpty()) {
+                HTMLElement warnBox = add(grid, "div", "");
+                warnBox.id = "new-rel-backmerge-warning";
+                warnBox.className = "rel-backmerge-warning form-span-full";
+                warnBox.setAttribute("role", "alert");
+                warnBox.setAttribute("style", "padding:10px 12px;border:1px solid var(--md-sys-color-error, #ffb4ab);background:color-mix(in srgb, var(--md-sys-color-error, #ffb4ab) 10%, transparent);display:flex;flex-direction:column;gap:8px;");
+                HTMLElement warnTitle = add(warnBox, "strong",
+                        Labels.t("releases.plan.backmergeWarnTitle", "직전 릴리즈 미병합 경고"));
+                warnTitle.setAttribute("style", "color:var(--md-sys-color-error, #ffb4ab);font-size:0.9rem;");
+                HTMLElement baseStatus = add(warnBox, "span",
+                        Labels.t("releases.plan.currentBaseBranch", "현재 분기 기준 브랜치: {0}", selectedBaseBranch[0]));
+                baseStatus.id = "new-rel-base-branch-status";
+                baseStatus.className = "hint";
+                for (JSONObject w : matchedWarnings) {
+                    String msg = str(w, "message").trim();
+                    String suggestedBase = str(w, "suggested_base_branch").trim();
+                    if (suggestedBase.isEmpty()) suggestedBase = str(w, "release_branch").trim();
+                    String bmCaseId = str(w, "backmerge_case_id").trim();
+                    if (!msg.isEmpty()) {
+                        add(warnBox, "p", msg).setAttribute("style", "margin:0;font-size:0.84rem;line-height:1.45;");
+                    }
+                    HTMLElement warnActions = add(warnBox, "div", "");
+                    warnActions.setAttribute("style", "display:flex;flex-wrap:wrap;gap:8px;align-items:center;");
+                    if (!suggestedBase.isEmpty()) {
+                        final String targetBase = suggestedBase;
+                        action(warnActions,
+                                Labels.t("releases.plan.useSuggestedBase", "{0} 기준 브랜치로 사용", targetBase),
+                                () -> {
+                                    selectedBaseBranch[0] = targetBase;
+                                    baseStatus.textContent = Labels.t("releases.plan.appliedBaseBranch",
+                                            "현재 분기 기준 브랜치: {0} (적용됨)", targetBase);
+                                }, false);
+                    }
+                    if (!bmCaseId.isEmpty()) {
+                        final String targetCase = bmCaseId;
+                        action(warnActions,
+                                Labels.t("releases.plan.openBackmergeCase", "Back-Merge 케이스 보기 ({0})", targetCase),
+                                () -> Host.go("/cases/" + targetCase), false);
+                    }
+                }
+            }
+        }
+
         HTMLElement idInput = relTextField(grid, "new-rel-id", Labels.t("releases.s058", "릴리즈 ID"), initId.isEmpty() ? "REL-2026.12.15" : initId, Icons.ROCKET_SOLID);
         if (isEditing) idInput.setAttribute("disabled", "disabled");
         planBag.add(RxBindings.bindTextField(idInput, host.draftRelId$));
@@ -981,8 +1034,9 @@ final class ReleasePlanForm {
                 body.put("title", new JSONString(ttl));
                 String relBranchVal = fieldValue(branchInput).trim();
                 body.put("release_branch", new JSONString(relBranchVal.isEmpty() ? "none" : relBranchVal));
-                if (!finalBaseBranch.isEmpty()) {
-                    body.put("base_branch", new JSONString(finalBaseBranch));
+                String chosenBaseBranch = selectedBaseBranch[0] == null ? "" : selectedBaseBranch[0].trim();
+                if (!chosenBaseBranch.isEmpty()) {
+                    body.put("base_branch", new JSONString(chosenBaseBranch));
                 }
                 body.put("release_date", new JSONString(fieldValue(dateInput).trim()));
                 String primaryStrat = host.planStageStrategies.getOrDefault(host.selectedProjectId, "rolling");
