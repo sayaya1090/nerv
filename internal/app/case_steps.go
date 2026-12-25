@@ -152,7 +152,7 @@ func normalizeCaseStepsSlice(in []CaseStep, nowISO string) []CaseStep {
 			Todos:           slices.Clone(st.Todos),
 			StepID:          id,
 			Title:           title,
-			Status:          NormalizeCaseStepStatus(st.Status),
+			Status:          NormalizeCaseStepStatus(string(st.Status)),
 			AssignedSeat:    assignedSeat,
 			AssignedSession: strings.TrimSpace(st.AssignedSession),
 			Completion:      completion,
@@ -186,22 +186,22 @@ func parseStepListFromAnySlice(arr []any) []CaseStep {
 		if title == "" {
 			continue
 		}
-		status := "pending"
+		status := CaseStepPending
 		if s, isStr := m["status"].(string); isStr && strings.TrimSpace(s) != "" {
 			hasExplicitStringStatus = true
 			status = NormalizeCaseStepStatus(s)
 		} else if done, isBool := m["completed"].(bool); isBool {
 			if done {
-				status = "done"
+				status = CaseStepDone
 			}
 		} else if done, isBool := m["done"].(bool); isBool {
 			if done {
-				status = "done"
+				status = CaseStepDone
 			}
 		}
-		if status == "done" {
+		if status == CaseStepDone {
 			hasDone = true
-		} else if status == "in_progress" {
+		} else if status == CaseStepInProgress {
 			hasInProgress = true
 		}
 		stepID := ""
@@ -352,14 +352,14 @@ func extractTodoUpdate(raw string) ([]CaseStep, bool) {
 		if key == "" {
 			continue
 		}
-		st := "pending"
+		st := CaseStepPending
 		switch mark {
 		case "x", "X":
-			st = "done"
+			st = CaseStepDone
 		case "-", "~", ">":
-			st = "in_progress"
+			st = CaseStepInProgress
 		case "!":
-			st = "failed"
+			st = CaseStepFailed
 		}
 		if idx, exists := indexByTitle[key]; exists {
 			mdSteps[idx].Status = st
@@ -554,7 +554,7 @@ func (s *Service) writeCaseSteps(cleanID string, caseZone zone.Zone, change func
 			return nil, err
 		}
 		for j, todo := range normalized[i].Todos {
-			normalized[i].Todos[j] = CaseStep{Title: s.redactObservabilityText(compactOneLineTitle(todo.Title, 120)), Status: NormalizeCaseStepStatus(todo.Status), StepID: todo.StepID}
+			normalized[i].Todos[j] = CaseStep{Title: s.redactObservabilityText(compactOneLineTitle(todo.Title, 120)), Status: NormalizeCaseStepStatus(string(todo.Status)), StepID: todo.StepID}
 		}
 		normalized[i].Title = s.redactObservabilityText(normalized[i].Title)
 		normalized[i].Detail = s.redactObservabilityText(normalized[i].Detail)

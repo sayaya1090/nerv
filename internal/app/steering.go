@@ -104,7 +104,7 @@ func (s *Service) SteerCase(ctx context.Context, req SteerCaseRequest) (SteerCas
 				toStopLocal = append(toStopLocal, ent)
 				targetsByID[ent.info.RunID] = stopTarget{
 					runID:   ent.info.RunID,
-					mode:    ent.info.Mode,
+					mode:    string(ent.info.Mode),
 					runFile: ent.runFile,
 				}
 			}
@@ -145,7 +145,7 @@ func (s *Service) SteerCase(ctx context.Context, req SteerCaseRequest) (SteerCas
 			}
 			targetsByID[rec.RunID] = stopTarget{
 				runID:   rec.RunID,
-				mode:    rec.Mode,
+				mode:    string(rec.Mode),
 				runFile: runFile,
 			}
 			if runFile != "" {

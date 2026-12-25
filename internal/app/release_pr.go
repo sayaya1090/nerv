@@ -407,18 +407,18 @@ func (s *Service) resolveGitHubOpsConnector(rel delivery.Release, preferredConn,
 	return nil, nil, false
 }
 
-func summarizePRCI(checks []delivery.CIWorkflowCheck) (string, string) {
+func summarizePRCI(checks []delivery.CIWorkflowCheck) (delivery.CIStatusState, string) {
 	if len(checks) == 0 {
-		return "unknown", ""
+		return delivery.CIStatusUnknown, ""
 	}
 	passed, failed, running, missing := 0, 0, 0, 0
 	for _, chk := range checks {
-		switch strings.ToLower(strings.TrimSpace(string(chk.Status))) {
-		case "passed", "success", "completed", "skipped", "neutral":
+		switch delivery.NormalizeCIStatusState(string(chk.Status)) {
+		case delivery.CIStatusPassed:
 			passed++
-		case "failed", "failure", "cancelled", "timed_out", "error":
+		case delivery.CIStatusFailed, delivery.CIStatusCancelled:
 			failed++
-		case "missing":
+		case delivery.CIStatusMissing:
 			missing++
 		default:
 			running++
@@ -426,18 +426,18 @@ func summarizePRCI(checks []delivery.CIWorkflowCheck) (string, string) {
 	}
 	total := len(checks)
 	if failed > 0 {
-		return "failed", fmt.Sprintf("%d/%d 실패", failed, total)
+		return delivery.CIStatusFailed, fmt.Sprintf("%d/%d 실패", failed, total)
 	}
 	if running > 0 {
-		return "running", fmt.Sprintf("%d/%d 진행 중", running, total)
+		return delivery.CIStatusRunning, fmt.Sprintf("%d/%d 진행 중", running, total)
 	}
 	if missing > 0 {
 		if passed > 0 {
-			return "pending", fmt.Sprintf("%d/%d 대기 중", missing, total)
+			return delivery.CIStatusPending, fmt.Sprintf("%d/%d 대기 중", missing, total)
 		}
-		return "missing", fmt.Sprintf("%d/%d 미실행", missing, total)
+		return delivery.CIStatusMissing, fmt.Sprintf("%d/%d 미실행", missing, total)
 	}
-	return "passed", fmt.Sprintf("%d/%d 통과", passed, total)
+	return delivery.CIStatusPassed, fmt.Sprintf("%d/%d 통과", passed, total)
 }
 
 // InspectReleasePRs inspects live Pull Request states (open/merged/closed, mergeable/conflict, CI status)
@@ -659,15 +659,8 @@ func (s *Service) InspectReleasePRsWithCases(ctx context.Context, rel delivery.R
 				st.MergeSHA = detail.MergeSHA
 			}
 			st.Mergeable = detail.Mergeable
-			if detail.Merged {
-				st.State = "merged"
-			} else {
-				st.State = strings.ToLower(strings.TrimSpace(detail.State))
-				if st.State == "" {
-					st.State = "unknown"
-				}
-			}
-			if !detail.Merged && st.State == "open" && st.HeadSHA != "" {
+			st.State = delivery.NormalizePRState(detail.State, detail.Merged)
+			if !detail.Merged && st.State == delivery.PRStateOpen && st.HeadSHA != "" {
 				if ciProv, hasCI := conn.(port.CIStatusProvider); hasCI {
 					if checks, ciErr := ciProv.FetchCommitCIStatus(ctx, st.HeadSHA, nil); ciErr == nil {
 						st.CIStatus, st.CISummary = summarizePRCI(checks)
@@ -1278,29 +1271,29 @@ func (s *Service) AutoMergeReleasePRsWithOptions(ctx context.Context, releaseID 
 			doneSteps++
 			continue
 		}
-		switch ciStatus := strings.ToLower(strings.TrimSpace(pr.CIStatus)); ciStatus {
-		case "failed":
+		switch ciStatus := delivery.NormalizeCIStatusState(string(pr.CIStatus)); ciStatus {
+		case delivery.CIStatusFailed, delivery.CIStatusCancelled:
 			res.SkippedPRs = append(res.SkippedPRs, AutoMergeSkippedPR{
 				CaseID: pr.CaseID, Repo: pr.Repo, Number: pr.Number, URL: pr.URL,
-				Reason: "ci_failed",
-				Detail: fmt.Sprintf("PR CI 실패 (%s)", firstNonEmptyString(pr.CISummary, "failed")),
+				Reason: AutoMergeSkipCIFailed,
+				Detail: fmt.Sprintf("PR CI 실패 (%s)", firstNonEmptyString(pr.CISummary, string(ciStatus))),
 			})
 			doneSteps++
 			continue
-		case "running", "pending":
+		case delivery.CIStatusRunning, delivery.CIStatusPending:
 			res.SkippedPRs = append(res.SkippedPRs, AutoMergeSkippedPR{
 				CaseID: pr.CaseID, Repo: pr.Repo, Number: pr.Number, URL: pr.URL,
-				Reason: "ci_pending",
-				Detail: fmt.Sprintf("PR CI 완료 대기 중 (%s)", firstNonEmptyString(pr.CISummary, ciStatus)),
+				Reason: AutoMergeSkipCIPending,
+				Detail: fmt.Sprintf("PR CI 완료 대기 중 (%s)", firstNonEmptyString(pr.CISummary, string(ciStatus))),
 			})
 			doneSteps++
 			continue
-		case "missing", "unknown", "":
+		case delivery.CIStatusMissing, delivery.CIStatusUnknown:
 			if opts.RequireCIPassed {
 				res.SkippedPRs = append(res.SkippedPRs, AutoMergeSkippedPR{
 					CaseID: pr.CaseID, Repo: pr.Repo, Number: pr.Number, URL: pr.URL,
-					Reason: "ci_pending",
-					Detail: fmt.Sprintf("PR CI 체크 결과 대기 중 (%s)", firstNonEmptyString(pr.CISummary, firstNonEmptyString(ciStatus, "unknown"))),
+					Reason: AutoMergeSkipCIPending,
+					Detail: fmt.Sprintf("PR CI 체크 결과 대기 중 (%s)", firstNonEmptyString(pr.CISummary, string(ciStatus))),
 				})
 				doneSteps++
 				continue

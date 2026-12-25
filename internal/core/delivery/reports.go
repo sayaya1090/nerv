@@ -14,6 +14,7 @@ const (
 	CIStatusPassed    CIStatusState = "passed"
 	CIStatusFailed    CIStatusState = "failed"
 	CIStatusRunning   CIStatusState = "running"
+	CIStatusPending   CIStatusState = "pending"
 	CIStatusCancelled CIStatusState = "cancelled"
 	CIStatusMissing   CIStatusState = "missing"
 	CIStatusAmbiguous CIStatusState = "ambiguous"
@@ -23,7 +24,7 @@ const (
 // Valid reports whether s is a recognized CIStatusState enum value.
 func (s CIStatusState) Valid() bool {
 	switch s {
-	case CIStatusPassed, CIStatusFailed, CIStatusRunning, CIStatusCancelled, CIStatusMissing, CIStatusAmbiguous, CIStatusUnknown:
+	case CIStatusPassed, CIStatusFailed, CIStatusRunning, CIStatusPending, CIStatusCancelled, CIStatusMissing, CIStatusAmbiguous, CIStatusUnknown:
 		return true
 	default:
 		return false
@@ -33,12 +34,14 @@ func (s CIStatusState) Valid() bool {
 // NormalizeCIStatusState maps raw CI status strings onto a canonical CIStatusState.
 func NormalizeCIStatusState(raw string) CIStatusState {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "passed", "success", "completed":
+	case "passed", "success", "completed", "skipped", "neutral":
 		return CIStatusPassed
 	case "failed", "failure", "error", "timed_out":
 		return CIStatusFailed
-	case "running", "in_progress", "queued", "pending":
+	case "running", "in_progress", "queued":
 		return CIStatusRunning
+	case "pending":
+		return CIStatusPending
 	case "cancelled", "canceled":
 		return CIStatusCancelled
 	case "missing":

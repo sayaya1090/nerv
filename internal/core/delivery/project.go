@@ -141,10 +141,7 @@ func NormalizeProject(p Project) Project {
 			if m.Title == "" {
 				m.Title = m.MilestoneID
 			}
-			m.Mode = strings.TrimSpace(m.Mode)
-			if m.Mode == "" {
-				m.Mode = "manual"
-			}
+			m.Mode = NormalizeMilestoneMode(string(m.Mode))
 			m.Workflow = strings.TrimSpace(m.Workflow)
 			m.Script = strings.TrimSpace(m.Script)
 			if len(m.ScriptArgs) > 0 {

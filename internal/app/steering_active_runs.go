@@ -604,7 +604,7 @@ func (s *Service) registerActiveRun(parent context.Context, info ActiveRunInfo) 
 					}
 				}
 			}
-		}(cancelFile, info.RunID, info.Delegate, info.CaseID, info.Mode)
+		}(cancelFile, info.RunID, info.Delegate, info.CaseID, string(info.Mode))
 	}
 
 	var once sync.Once
