@@ -701,6 +701,7 @@
     const wasVisible = Boolean(drawer && !drawer.hidden && !drawer.classList.contains("is-closing"));
 
     dockOpen = nextOpen;
+    if (typeof DockStore !== "undefined") DockStore.setOpen(nextOpen);
     const dockStateAttr = dockOpen ? "open" : "closed";
     if (dock) dock.setAttribute("data-dock-state", dockStateAttr);
     if (drawer) drawer.setAttribute("data-dock-state", dockStateAttr);
