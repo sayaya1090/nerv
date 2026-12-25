@@ -34,9 +34,9 @@ test("CASE-NERV-760: dock top bars, inbox filter/batch bar, hub home, palette mo
   assert.match(mobileCss, /\.nerv-stage-strip\s*\{/);
   assert.match(mobileCss, /\.nerv-turnbar\s*\{/);
 
-  // 2. /inbox filter chips rail & batch bar equal-width actions
+  // 2. /inbox filter chips rail, inline compact batch select (CASE-NERV-829), & batch bar equal-width actions
   assert.match(mobileCss, /\.inbox-filter-chips\s*\{[^}]*flex-wrap:\s*nowrap;[^}]*overflow-x:\s*auto;/s);
-  assert.match(mobileCss, /\.inbox-batch-select\s*\{[^}]*flex:\s*1\s+0\s+100%;/s);
+  assert.match(mobileCss, /\.inbox-batch-select\s*\{[^}]*flex:\s*0\s+0\s+auto;[^}]*min-height:\s*32px;/s);
   assert.match(mobileCss, /\.inbox-batch-bar\s*>\s*button\s*\{[^}]*flex:\s*1\s+1\s+0;/s);
 
   // 3. /hub wiki topbar & home doc rows
