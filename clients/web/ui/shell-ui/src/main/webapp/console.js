@@ -13147,11 +13147,26 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     return spec;
   }
 
+  function isPrimaryMod(e) {
+    if (!e) return false;
+    return isMacPlatform() ? Boolean(e.metaKey && !e.ctrlKey) : Boolean(e.ctrlKey && !e.metaKey);
+  }
+
+  function hasActiveTextSelection() {
+    try {
+      if (typeof window === "undefined" || typeof window.getSelection !== "function") return false;
+      return String(window.getSelection() || "").trim().length > 0;
+    } catch {
+      return false;
+    }
+  }
+
   function resolveShortcutKey(e) {
     if (!e) return "";
     const code = String(e.code || "");
     if (/^Digit[0-9]$/.test(code)) return code.slice(5);
     if (/^Key[A-Z]$/.test(code)) return code.slice(3).toLowerCase();
+    if (code === "Period") return ".";
     if (code === "Slash") return e.shiftKey ? "?" : "/";
     const raw = String(e.key || "");
     if (raw === "?") return "?";
@@ -13235,7 +13250,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       if (link) addHint(link, formatShortcut("alt+" + digit), route);
     }
     addHint($("active-workspace"), formatShortcut("mod+k"), "workspace");
-    addHint($("dock-toggle"), formatShortcut("mod+j"), "dock");
+    addHint($("dock-toggle"), formatShortcut("mod+."), "dock");
     const primaryCta = document.querySelector("#release-primary-cta-bar md-filled-button, #case-primary-cta-bar md-filled-button");
     if (primaryCta) addHint(primaryCta, "CTA", "primary");
     return hints;
@@ -13271,7 +13286,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       [formatShortcut("alt+2"), t("menu.cases", "케이스")],
       [formatShortcut("alt+3"), t("menu.releases", "릴리즈")],
       [formatShortcut("mod+k"), t("shell.palette.short", "검색")],
-      [formatShortcut("mod+j"), t("shell.shortcut.dock", "독")],
+      [formatShortcut("mod+."), t("shell.shortcut.dock", "독")],
       [formatShortcut("alt+/"), t("shell.shortcut.help", "전체 단축키")]
     ];
     for (const [k, lbl] of items) {
@@ -13327,7 +13342,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     list.className = "shortcut-modal-grid";
     const rows = [
       [formatShortcut("mod+k"), t("shell.shortcut.palette", "커맨드 팔레트 열기")],
-      [formatShortcut("mod+j"), t("shell.shortcut.dockToggle", "에이전트 독 열기 / 닫기")],
+      [formatShortcut("mod+."), t("shell.shortcut.dockToggle", "에이전트 독 열기 / 닫기")],
       [formatShortcut("alt-hold") + " / Ctrl", t("shell.shortcut.peek", "실시간 단축키 힌트 보기")],
       ["↑ / ↓", t("shell.shortcut.dockHistory", "독 이전 메시지 히스토리 순회")],
       [formatShortcut("alt+1") + " / G I", t("shell.shortcut.goInbox", "결정 수신함으로 이동")],
@@ -13416,7 +13431,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const catAct = t("shell.palette.catAction", "빠른 액션");
     pushItem(catAct, t("shell.palette.newCase", "새 케이스 개설"), "/cases/new", "new case", () => go("/cases/new"));
     pushItem(catAct, t("shell.palette.newRelease", "새 릴리즈 계획"), "/releases/new", "new release", () => go("/releases/new"));
-    pushItem(catAct, t("shell.shortcut.dockToggle", "에이전트 독 열기 / 닫기"), formatShortcut("mod+j"), "dock chat", () => {
+    pushItem(catAct, t("shell.shortcut.dockToggle", "에이전트 독 열기 / 닫기"), formatShortcut("mod+."), "dock chat", () => {
       setDockDrawerOpen(!dockOpen);
       if (dockOpen) $("dock-input")?.focus?.();
     });
@@ -13556,70 +13571,25 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         return;
       }
 
-      const mod = e.metaKey || e.ctrlKey;
+      const primaryMod = isPrimaryMod(e);
+      const anyMod = e.metaKey || e.ctrlKey;
       const resolvedKey = resolveShortcutKey(e);
-      const wasPeekActive = peekActive;
+      const editableTarget = isEditableShortcutTarget(e.target);
 
-      // Alt + 1..6 (screen navigation) & Alt + / (shortcut cheatsheet):
-      // uses physical e.code so Korean IME and macOS Option special chars work identically.
-      if (e.altKey && !mod && !e.shiftKey) {
-        if (SHORTCUT_ALT_NAV_MAP[resolvedKey]) {
-          e.preventDefault();
-          disarmGoSequence();
-          hideShortcutPeekOverlay();
-          go(SHORTCUT_ALT_NAV_MAP[resolvedKey]);
-          return;
-        }
-        if (resolvedKey === "/") {
-          e.preventDefault();
-          disarmGoSequence();
-          hideShortcutPeekOverlay();
-          if (cheatsheetOpen) closeShortcutCheatsheet();
-          else openShortcutCheatsheet();
-          return;
-        }
-      }
+      // Control hold-to-peek is hint-overlay display only: never intercept standard Ctrl+C/A/R/S/etc.
+      const hadPeek = Boolean(peekHoldTimer || peekActive);
+      if (hadPeek) hideShortcutPeekOverlay();
 
-      // Immediate execution while Control hold-to-peek overlay is active (Control + I/C/R/H/A/S/K/J/? or 1..6)
-      if (wasPeekActive && e.ctrlKey && !e.metaKey && !e.altKey) {
-        if (SHORTCUT_GO_MAP[resolvedKey] || SHORTCUT_ALT_NAV_MAP[resolvedKey]) {
-          e.preventDefault();
-          disarmGoSequence();
-          hideShortcutPeekOverlay();
-          go(SHORTCUT_GO_MAP[resolvedKey] || SHORTCUT_ALT_NAV_MAP[resolvedKey]);
-          return;
-        }
-        if (resolvedKey === "?" || resolvedKey === "/") {
-          e.preventDefault();
-          disarmGoSequence();
-          hideShortcutPeekOverlay();
-          if (cheatsheetOpen) closeShortcutCheatsheet();
-          else openShortcutCheatsheet();
-          return;
-        }
-      }
-
-      if (peekHoldTimer || peekActive) hideShortcutPeekOverlay();
-
-      if (mod && !e.altKey && !e.shiftKey && resolvedKey === "k") {
-        e.preventDefault();
-        disarmGoSequence();
-        if (paletteOpen) closeCommandPalette();
-        else openCommandPalette();
-        return;
-      }
-      if (mod && !e.altKey && !e.shiftKey && resolvedKey === "j") {
-        e.preventDefault();
-        disarmGoSequence();
-        setDockDrawerOpen(!dockOpen);
-        if (dockOpen) setTimeout(() => $("dock-input")?.focus?.(), 20);
-        return;
-      }
       if (e.key === "Escape") {
         disarmGoSequence();
         if (paletteOpen) { e.preventDefault(); closeCommandPalette(); return; }
         if (cheatsheetOpen) { e.preventDefault(); closeShortcutCheatsheet(); return; }
-        if (peekActive) { e.preventDefault(); hideShortcutPeekOverlay(); return; }
+        if (hadPeek) { e.preventDefault(); return; }
+        if (typeof window !== "undefined" && window.__nervInboxDrawer && typeof window.__nervInboxDrawer.isOpen === "function" && window.__nervInboxDrawer.isOpen()) {
+          e.preventDefault();
+          window.__nervInboxDrawer.close();
+          return;
+        }
         const confirmDlg = $("confirm");
         if (confirmDlg && confirmDlg.open) { closeConfirm(); return; }
         if (dockOpen && (window.innerWidth <= 960 || document.body.classList.contains("dock-overlay"))) {
@@ -13627,7 +13597,41 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         }
         return;
       }
-      if (mod || e.altKey || isEditableShortcutTarget(e.target)) return;
+
+      // Alt + 1..6 (screen navigation) & Alt + / (shortcut cheatsheet):
+      // uses physical e.code so Korean IME and macOS Option special chars work identically,
+      // but never intercepts while typing inside an editable input/textarea/select.
+      if (!editableTarget && e.altKey && !anyMod && !e.shiftKey) {
+        if (SHORTCUT_ALT_NAV_MAP[resolvedKey]) {
+          e.preventDefault();
+          disarmGoSequence();
+          go(SHORTCUT_ALT_NAV_MAP[resolvedKey]);
+          return;
+        }
+        if (resolvedKey === "/") {
+          e.preventDefault();
+          disarmGoSequence();
+          if (cheatsheetOpen) closeShortcutCheatsheet();
+          else openShortcutCheatsheet();
+          return;
+        }
+      }
+
+      if (primaryMod && !e.altKey && !e.shiftKey && resolvedKey === "k") {
+        e.preventDefault();
+        disarmGoSequence();
+        if (paletteOpen) closeCommandPalette();
+        else openCommandPalette();
+        return;
+      }
+      if (primaryMod && !e.altKey && !e.shiftKey && resolvedKey === ".") {
+        e.preventDefault();
+        disarmGoSequence();
+        setDockDrawerOpen(!dockOpen);
+        if (dockOpen) setTimeout(() => $("dock-input")?.focus?.(), 20);
+        return;
+      }
+      if (anyMod || e.altKey || editableTarget || hasActiveTextSelection()) return;
 
       if (resolvedKey === "?") {
         e.preventDefault();
