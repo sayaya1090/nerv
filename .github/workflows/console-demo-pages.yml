@@ -2,6 +2,9 @@
 # (nerv는 비공개 저장소라 요금제상 Pages를 쓸 수 없어, 빌드 결과물만 별도 공개 저장소에 게시합니다.)
 # 데모는 가짜 API(clients/web/ui/demo/demo-mock.js)로만 동작하며 실제 NERV 서버나 토큰과 연결되지 않습니다.
 # 필요한 시크릿: NERV_DEMO_DEPLOY_KEY — nerv-demo 저장소에 쓰기 권한으로 등록된 deploy key의 개인키.
+#
+# Chromium 스모크(demo-smoke.cjs)는 동일 커밋의 ci.yml(console-smoke)에서 이미 검증하므로
+# 기본 배포 경로에서는 중복 실행하지 않습니다(수동 실행 시 run_smoke=true로 선택 실행 가능).
 name: console-demo-pages
 
 # push 자동 실행은 끕니다. 비공개 저장소의 Actions 결제가 막혀 있어 job이 시작조차 못 하고 매 push마다 실패했습니다
@@ -19,6 +22,11 @@ on:
         description: "데모에 표시할 릴리즈 버전 (예: v0.2.0)"
         required: false
         default: ""
+      run_smoke:
+        description: "Chromium 데모 스모크 실행 여부 (기본: false — ci.yml console-smoke에서 이미 검증)"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -42,16 +50,27 @@ jobs:
       - name: Build console (GWT)
         run: |
           java -version
-          ./gradlew assembleConsole --no-daemon --console=plain
+          ./gradlew assembleConsole --no-daemon --build-cache --console=plain
 
       - name: Build static demo
         env:
           DEMO_VERSION: ${{ inputs.version }}
         run: node demo/build-demo.mjs build/console build/demo "$DEMO_BASE" "$DEMO_VERSION"
 
-      - name: Smoke test demo in Chromium
+      - name: Smoke test demo in Chromium (optional)
+        if: ${{ inputs.run_smoke == true }}
         run: |
-          (cd test && npm ci --no-audit --no-fund && npx playwright install chromium)
+          (
+            cd test
+            LOCK_SHA="$(shasum -a 256 package-lock.json 2>/dev/null | awk '{print $1}' || sha256sum package-lock.json | awk '{print $1}')"
+            if [ ! -d node_modules ] || [ "$(cat node_modules/.nerv-lock.sha256 2>/dev/null || true)" != "$LOCK_SHA" ]; then
+              npm ci --no-audit --no-fund --prefer-offline
+              printf '%s\n' "$LOCK_SHA" > node_modules/.nerv-lock.sha256
+            fi
+            if ! node -e "const fs=require('fs'),{chromium}=require('playwright'); process.exit(fs.existsSync(chromium.executablePath())?0:1)" 2>/dev/null; then
+              npx playwright install chromium
+            fi
+          )
           site="$(mktemp -d)"
           ln -s "$PWD/build/demo" "$site${DEMO_BASE}"
           PORT="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')"
