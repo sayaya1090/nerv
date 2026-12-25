@@ -299,10 +299,20 @@ type ReadinessReport struct {
 	Blockers         []string `json:"blockers"`
 }
 
+// ReleasePRKind distinguishes regular case PRs from release-branch back-merge and forward-merge PRs.
+type ReleasePRKind string
+
+const (
+	ReleasePRKindCase         ReleasePRKind = ""
+	ReleasePRKindBackMerge    ReleasePRKind = "back_merge"
+	ReleasePRKindForwardMerge ReleasePRKind = "forward_merge"
+)
+
 // ReleasePRStatus summarizes the live GitHub/GitLab Pull Request state for an included Case.
 type ReleasePRStatus struct {
-	MergeSHA       string `json:"merge_sha,omitempty"`
-	CaseID         string `json:"case_id"`
+	Kind           ReleasePRKind `json:"kind,omitempty"`
+	MergeSHA       string        `json:"merge_sha,omitempty"`
+	CaseID         string        `json:"case_id"`
 	Connector      string `json:"connector,omitempty"`
 	Repo           string `json:"repo,omitempty"`
 	Number         int    `json:"number"`

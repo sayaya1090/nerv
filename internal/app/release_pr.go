@@ -161,21 +161,37 @@ func (s *Service) RecordAutoConflictResolveAttempt(releaseID, caseID string, prN
 // RegisterPendingReleaseRemerge records that caseID is undergoing delegated conflict resolution
 // for releaseID and should trigger an automatic PR re-merge once resolved and pushed.
 func (s *Service) RegisterPendingReleaseRemerge(caseID, releaseID, mergeMethod, actorID string) {
+	s.RegisterPendingReleaseRemergeSpec(caseID, PendingReleaseRemerge{
+		Kind:        RemergeKindReleasePRs,
+		ReleaseID:   releaseID,
+		MergeMethod: mergeMethod,
+		ActorID:     actorID,
+	})
+}
+
+// RegisterPendingReleaseRemergeSpec records a typed pending re-merge action (case PRs, back-merge,
+// or forward-merge) keyed by the conflict-resolution case ID.
+func (s *Service) RegisterPendingReleaseRemergeSpec(caseID string, spec PendingReleaseRemerge) {
 	caseID = strings.TrimSpace(caseID)
-	releaseID = strings.TrimSpace(releaseID)
-	if caseID == "" || releaseID == "" {
+	spec.ReleaseID = strings.TrimSpace(spec.ReleaseID)
+	if caseID == "" || spec.ReleaseID == "" {
 		return
 	}
+	if spec.Kind == "" {
+		spec.Kind = RemergeKindReleasePRs
+	}
+	spec.TargetReleaseID = strings.TrimSpace(spec.TargetReleaseID)
+	spec.Connector = strings.TrimSpace(spec.Connector)
+	spec.HeadBranch = strings.TrimSpace(spec.HeadBranch)
+	spec.BaseBranch = strings.TrimSpace(spec.BaseBranch)
+	spec.MergeMethod = strings.TrimSpace(spec.MergeMethod)
+	spec.ActorID = strings.TrimSpace(spec.ActorID)
 	s.conflictRetryMu.Lock()
 	defer s.conflictRetryMu.Unlock()
 	if s.pendingRemerges == nil {
 		s.pendingRemerges = make(map[string]PendingReleaseRemerge)
 	}
-	s.pendingRemerges[caseID] = PendingReleaseRemerge{
-		ReleaseID:   releaseID,
-		MergeMethod: strings.TrimSpace(mergeMethod),
-		ActorID:     strings.TrimSpace(actorID),
-	}
+	s.pendingRemerges[caseID] = spec
 }
 
 // ConsumePendingReleaseRemerge removes and returns any pending automatic re-merge for caseID.

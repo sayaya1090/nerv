@@ -122,12 +122,28 @@ type connectorState struct {
 	issueCache        map[zone.Zone]*zoneIssueCache
 }
 
+// RemergeKind identifies what kind of PR merge should be retried once a delegated
+// conflict-resolution case_solve finishes pushing its branch.
+type RemergeKind string
+
+const (
+	RemergeKindReleasePRs   RemergeKind = "release_prs"
+	RemergeKindBackMerge    RemergeKind = "back_merge"
+	RemergeKindForwardMerge RemergeKind = "forward_merge"
+)
+
 // PendingReleaseRemerge records a release waiting to automatically retry PR merge
 // once a delegated PR conflict resolution case_solve finishes pushing its branch.
 type PendingReleaseRemerge struct {
-	ReleaseID   string
-	MergeMethod string
-	ActorID     string
+	Kind            RemergeKind
+	ReleaseID       string
+	TargetReleaseID string
+	Connector       string
+	PRNumber        int
+	HeadBranch      string
+	BaseBranch      string
+	MergeMethod     string
+	ActorID         string
 }
 
 // releaseState encapsulates serialization mutexes for release mutations,

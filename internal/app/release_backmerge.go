@@ -95,7 +95,7 @@ func (s *Service) BackMergeReleasedBranchToMain(ctx context.Context, rel deliver
 		res.SkippedReason = "conflict"
 		if resolver := s.getAutoMergeConflictResolver(); resolver != nil {
 			prStatus := delivery.ReleasePRStatus{
-				CaseID:     rel.ReleaseID,
+				Kind:       delivery.ReleasePRKindBackMerge,
 				Connector:  conn.Name(),
 				Repo:       conn.Target(),
 				Number:     created.Number,
