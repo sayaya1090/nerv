@@ -904,6 +904,8 @@ md-dialog#confirm md-divider {
   flex-direction: column;
   gap: 10px;
   margin-top: 16px;
+  container-type: inline-size;
+  container-name: inbox-options;
 }
 .inbox-directive-box {
   margin-top: 14px;
@@ -963,10 +965,17 @@ md-dialog#confirm md-divider {
   gap: 10px;
   align-items: baseline;
 }
+.inbox-option-detail .field > :last-child,
+.inbox-option-detail .field strong {
+  min-width: 0;
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
 @media (max-width: 760px) {
   .inbox-option-detail .field {
-    grid-template-columns: 92px minmax(0, 1fr);
-    gap: 8px;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 3px;
+    align-items: start;
   }
 }
 .inbox-option-title-row {
@@ -1283,6 +1292,34 @@ md-dialog#confirm md-divider {
   --md-filled-tonal-button-trailing-space: 16px;
   --md-outlined-button-leading-space: 16px;
   --md-outlined-button-trailing-space: 16px;
+}
+@container inbox-options (max-width: 640px) {
+  .inbox-option-row {
+    grid-template-columns: minmax(0, 1fr);
+    align-items: stretch;
+    gap: 10px;
+    padding: 10px 12px;
+  }
+  .inbox-option-detail {
+    min-width: 0;
+    width: 100%;
+  }
+  .inbox-option-detail .field {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 3px;
+    align-items: start;
+  }
+  .inbox-option-action {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .inbox-option-action md-filled-button,
+  .inbox-option-action md-filled-tonal-button,
+  .inbox-option-action md-outlined-button {
+    width: 100%;
+  }
 }
 @media (max-width: 760px) {
   .inbox-option-row { grid-template-columns: minmax(0, 1fr); }
