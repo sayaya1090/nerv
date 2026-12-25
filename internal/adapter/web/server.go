@@ -868,6 +868,9 @@ func (s *Server) handleResolveDecision(w http.ResponseWriter, r *http.Request) {
 			resp["auto_investigating"] = started
 		}
 	}
+	if updatedInbox, snapErr := s.reviewInbox(r.Context()); snapErr == nil {
+		resp["snapshot_token"] = webInboxSnapshot(updatedInbox)
+	}
 	writeNoStoreJSON(w, http.StatusOK, resp)
 }
 

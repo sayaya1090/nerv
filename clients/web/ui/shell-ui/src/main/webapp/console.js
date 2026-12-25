@@ -1685,7 +1685,18 @@
       kids[i].style.setProperty("--layer-order", String(Math.min(i, 5)));
     }
   }
+  let lastRenderedDraw = null;
+  let lastRenderedSource = "";
+  let lastRenderedDetail = "";
+  function rerender() {
+    if (typeof lastRenderedDraw === "function" && lastRenderedSource) {
+      drawSnapshot(lastRenderedDraw, lastRenderedSource, lastRenderedDetail, false);
+    }
+  }
   function drawSnapshot(draw, source, detail, preserveEdit) {
+    lastRenderedDraw = draw;
+    lastRenderedSource = source;
+    lastRenderedDetail = detail || "";
     editRetry.abort();
     editRetry = new AbortController();
     livePanelMotion = panels.size > 0 && !isReducedMotion();
@@ -2991,6 +3002,95 @@
   }
   async function resolveQuick(caseId,decisionId,option,snapshot,answer) {
     return resolveDirective(caseId,decisionId,option,snapshot,answer,"","","");
+  }
+  const BATCH_APPROVE_BLOCKED_KINDS = new Set([
+    "declassify", "deploy_approve", "protected_paths",
+    "tainted_merge_approve", "pact_ratify", "contract_retire", "untaint_approve"
+  ]);
+  function isBatchApproveAllowedItem(item) {
+    if (!item || typeof item !== "object") return false;
+    if (String(item.risk_tier || "").trim() === "high") return false;
+    if (BATCH_APPROVE_BLOCKED_KINDS.has(String(item.kind || "").trim())) return false;
+    return true;
+  }
+  async function resolveBatch(itemsJson, mode = "approve") {
+    if (submitting || pending || (!manager && workspaceRole !== "admin") || zone !== "secure") return;
+    let items = [];
+    try {
+      const parsed = typeof itemsJson === "string" ? JSON.parse(itemsJson) : itemsJson;
+      if (Array.isArray(parsed)) items = parsed;
+    } catch { return; }
+    const isDefer = mode === "defer";
+    const eligible = items.filter(it => it && it.decision_id && (isDefer || isBatchApproveAllowedItem(it)));
+    if (!eligible.length) return;
+    const current = epoch;
+    submitting = true;
+    let okCount = 0;
+    let failCount = 0;
+    let lastError = "";
+    let currentSnapshot = String(eligible[0]?.snapshot_token || "").trim();
+    const resolveOne = async (it, opt, snapTok) => request("/api/decisions/resolve", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({
+        case_id: String(it.case_id || ""),
+        decision_id: String(it.decision_id || ""),
+        option: opt,
+        snapshot_token: snapTok
+      })
+    });
+    try {
+      for (const it of eligible) {
+        if (current !== epoch) break;
+        const opt = isDefer ? "defer" : String(it.option || it.option_id || "").trim();
+        if (!opt) continue;
+        const snapToUse = currentSnapshot || String(it.snapshot_token || "").trim();
+        try {
+          const res = await resolveOne(it, opt, snapToUse);
+          if (res && res.snapshot_token) {
+            currentSnapshot = String(res.snapshot_token).trim();
+          }
+          okCount++;
+        } catch (err) {
+          // On 409 snapshot shift (e.g. concurrent queue change), refresh snapshot_token once and retry.
+          const msg = String(err?.message || err || "");
+          if (/snapshot|shifted|409/i.test(msg)) {
+            try {
+              const latestInbox = await request("/api/inbox?zone=" + encodeURIComponent(zone || "secure"));
+              const freshSnap = String(latestInbox?.snapshot_token || "").trim();
+              if (freshSnap) {
+                currentSnapshot = freshSnap;
+                const retryRes = await resolveOne(it, opt, freshSnap);
+                if (retryRes && retryRes.snapshot_token) {
+                  currentSnapshot = String(retryRes.snapshot_token).trim();
+                }
+                okCount++;
+                continue;
+              }
+            } catch (retryErr) {
+              lastError = String(retryErr?.message || retryErr || msg);
+              failCount++;
+              continue;
+            }
+          }
+          lastError = msg;
+          failCount++;
+        }
+      }
+      if (current === epoch) {
+        await refresh();
+        if (okCount > 0 && failCount === 0) {
+          showToast(isDefer
+            ? t("shell.done.batch_defer", "선택한 결재 {count}건을 일괄 보류했습니다.", {count: okCount})
+            : t("shell.done.batch_approve", "선택한 저위험 결재 {count}건을 일괄 승인했습니다.", {count: okCount}), {level: "success"});
+        } else if (failCount > 0) {
+          const base = t("shell.done.batch_partial", "일괄 결재 완료: 성공 {ok}건, 실패 {fail}건", {ok: okCount, fail: failCount});
+          showToast(lastError ? (base + " (" + lastError + ")") : base, {level: okCount > 0 ? "warning" : "error"});
+        }
+      }
+    } finally {
+      submitting = false;
+    }
   }
   async function resolveCaseProposal(caseId,decisionId,option,snapshot,overrideJson) {
     let parsedOverride;
@@ -14837,7 +14937,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     getHazardBar: getScanline,
     setHazardBar: setScanline,
     syncPreferenceControls: () => { applyStaticLabels(); queueMicrotask(applyStaticLabels); },
-    resolve, resolveQuick, resolveCaseProposal, resolveDirective, prune, deployRelease, deployReleaseStage: deployRelease, mergeReleasePRs, resolveCaseConflict, rollbackRelease, archiveRelease, archiveReleasesBatch,
+    resolve, resolveQuick, resolveCaseProposal, resolveDirective, resolveBatch, rerender, prune, deployRelease, deployReleaseStage: deployRelease, mergeReleasePRs, resolveCaseConflict, rollbackRelease, archiveRelease, archiveReleasesBatch,
     exportRetro, publishCaseReport, publishReleaseDoc,
     startReleaseTests:id=>postManagerAction("/api/releases/"+encodeURIComponent(id)+"/tests",{},{
       workspaceCreate:Boolean(workspaceID),

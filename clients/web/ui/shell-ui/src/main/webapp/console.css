@@ -6259,6 +6259,40 @@ md-chip-set:not(:last-child),
   color: var(--md-sys-color-on-surface-variant, #cac4d0);
   font-size: 0.85rem;
 }
+.inbox-triage-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  padding: 0.75rem 0.9rem;
+  margin-bottom: 0.85rem;
+  border-radius: var(--md-sys-shape-corner-small, 4px);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface-container);
+}
+.inbox-filter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+.inbox-batch-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  padding-top: 0.5rem;
+  border-top: 1px dashed var(--md-sys-color-outline-variant);
+}
+.inbox-batch-select {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin-right: 0.4rem;
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--md-sys-color-on-surface-variant);
+  cursor: pointer;
+  user-select: none;
+}
 .inbox-drawer-body md-outlined-card.inbox-drawer-gwt-card {
   margin: 0;
   padding: 12px 14px;
