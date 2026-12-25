@@ -318,101 +318,60 @@
         msg._foldState = Object.create(null);
       }
       const foldState = msg._foldState;
-      let thinkingIdx = 0;
-      let toolIdx = 0;
+      const foldCounters = {thinking: 0, tool: 0};
+      let activityGroupIdx = 0;
+      const elapsedSec = msg.startedAt && msg.updatedAt
+        ? Math.max(0, (Date.parse(msg.updatedAt) - Date.parse(msg.startedAt)) / 1000)
+        : 0;
 
-      const appendThinkingBlock = (parent, thinkingText) => {
-        if (!thinkingText) return;
-        const firstLine = thinkingText.split("\n").map(s => s.trim()).find(Boolean) || "";
-        const prev = firstLine.length > 68 ? firstLine.slice(0, 67) + "…" : firstLine;
-        parent.append(createDockFold({
-          kind: "thinking",
-          title: t("dock.thinkingTitle", "생각 과정"),
-          preview: prev,
-          bodyText: thinkingText,
-          isMarkdown: true,
+      const flushActivityEntries = (entries, isTrailing) => {
+        if (!entries || entries.length === 0) return;
+        const grp = createDockActivityGroup({
+          entries,
+          running: Boolean(msg.pending && isTrailing),
           foldState,
-          foldKey: `thinking:${thinkingIdx++}`
-        }));
-      };
-      const appendToolCallsBlock = (parent, lines) => {
-        if (!Array.isArray(lines) || lines.length === 0) return;
-        const toolsWrap = document.createElement("div");
-        toolsWrap.className = "dock-tools-list";
-        for (const line of lines) {
-          const tc = parseToolCallLine(line);
-          const previewSrc = summarizeToolArgsPreview(tc.args) || tc.out || "";
-          const preview = previewSrc.length > 68 ? previewSrc.slice(0, 67) + "…" : previewSrc;
-          toolsWrap.append(createDockFold({
-            kind: tc.failed ? "failed" : "tool",
-            title: tc.name,
-            preview,
-            renderBody: (bodyEl) => {
-              if (tc.args) {
-                renderMdToolArgs(bodyEl, tc.args);
-              }
-              if (tc.out) {
-                const resEl = document.createElement("pre");
-                resEl.className = "md-tool-args";
-                resEl.textContent = tc.out;
-                bodyEl.append(resEl);
-              }
-              if (!tc.args && !tc.out) {
-                const rawEl = document.createElement("pre");
-                rawEl.className = "md-tool-args";
-                rawEl.textContent = tc.raw;
-                bodyEl.append(rawEl);
-              }
-            },
-            failed: tc.failed,
-            foldState,
-            foldKey: `tool:${toolIdx++}`
-          }));
-        }
-        parent.append(toolsWrap);
+          foldKey: `activity:${activityGroupIdx++}`,
+          seatId: dockSeatId,
+          elapsedSec: isTrailing ? elapsedSec : 0,
+          counters: foldCounters
+        });
+        if (grp) item.append(grp);
       };
 
       const hasStreamBlocks = !msg.error && Array.isArray(msg.streamBlocks) && msg.streamBlocks.length > 0;
       if (hasStreamBlocks) {
+        let pendingEntries = [];
         for (const blk of msg.streamBlocks) {
           if (!blk || !blk.kind) continue;
           if (blk.kind === "thinking") {
-            appendThinkingBlock(item, blk.text);
+            if (blk.text) pendingEntries.push({kind: "thinking", text: blk.text});
           } else if (blk.kind === "tool") {
-            appendToolCallsBlock(item, blk.lines);
-          } else if (blk.kind === "compaction") {
-            const isActiveCompaction = Boolean(blk.active && msg.pending);
-            item.append(renderDockCompactionCard(isActiveCompaction, blk.detail || "", dockSeatId));
-          } else if (blk.kind === "subagent") {
-            const row = document.createElement("div");
-            const st = blk.status === "fail" ? "fail" : (blk.status === "done" ? "done" : "running");
-            row.className = `dock-subagent-row is-${st}`;
-            const badge = document.createElement("span");
-            badge.className = "dock-subagent-badge";
-            badge.textContent = st === "fail"
-              ? t("dock.subagentFail", "서브에이전트 실패")
-              : (st === "done" ? t("dock.subagentDone", "서브에이전트 완료") : t("dock.subagentRunning", "서브에이전트 실행"));
-            const roleEl = document.createElement("strong");
-            roleEl.className = "dock-subagent-role";
-            roleEl.textContent = blk.role || "subagent";
-            row.append(badge, roleEl);
-            if (blk.detail) {
-              const detEl = document.createElement("span");
-              detEl.className = "dock-subagent-detail";
-              detEl.textContent = blk.detail;
-              row.append(detEl);
+            if (Array.isArray(blk.lines)) {
+              for (const line of blk.lines) pendingEntries.push({kind: "tool", line});
             }
-            item.append(row);
+          } else if (blk.kind === "compaction") {
+            pendingEntries.push({kind: "compaction", active: Boolean(blk.active && msg.pending), detail: blk.detail || ""});
+          } else if (blk.kind === "subagent") {
+            pendingEntries.push({kind: "subagent", status: blk.status, role: blk.role || "subagent", detail: blk.detail || ""});
+          } else if (blk.kind === "harness") {
+            pendingEntries.push({kind: "harness", tag: blk.tag || "harness", detail: blk.detail || ""});
           } else if (blk.kind === "text" && blk.text) {
+            flushActivityEntries(pendingEntries, false);
+            pendingEntries = [];
             const segBody = document.createElement("div");
             segBody.className = "dock-msg-body";
             renderDockMarkdown(segBody, blk.text);
             item.append(segBody);
           }
         }
+        flushActivityEntries(pendingEntries, true);
       } else {
-        appendThinkingBlock(item, parsed.thinking);
-        appendToolCallsBlock(item, msg.toolCalls);
+        const fallbackEntries = [];
+        if (parsed.thinking) fallbackEntries.push({kind: "thinking", text: parsed.thinking});
+        if (Array.isArray(msg.toolCalls)) {
+          for (const line of msg.toolCalls) fallbackEntries.push({kind: "tool", line});
+        }
+        flushActivityEntries(fallbackEntries, true);
 
         if (msg.pending || msg.error) {
           body.textContent = msg.text;
