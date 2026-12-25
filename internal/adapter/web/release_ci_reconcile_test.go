@@ -333,3 +333,95 @@ func TestReconcileReleaseCIAndPromote_ObserveRerunUnblocksProdDispatch(t *testin
 		t.Fatalf("expected magi-production goreleaser passed once magi-staging auto-promoted, got %s", cur.TestSchedule[1].Status)
 	}
 }
+
+func TestReconcileReleaseCIAndPromote_AutoQueuesFailureTriageIdempotentlyWithoutWatcher(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := app.NewService(st, declass.New())
+
+	sha := "761243a162b39302d6cb4e7d15a2606b36ef472a"
+	rel := delivery.Release{
+		ReleaseID:   "REL-825-FAIL",
+		ProjectID:   "nerv-staging",
+		TargetIDs:   []string{"nerv-staging", "nerv-prod"},
+		Version:     "v0.10.92",
+		Title:       "NERV v0.10.92",
+		Zone:        zone.Secure,
+		State:       delivery.ReleaseTesting,
+		StageStates: map[string]delivery.ReleaseState{"nerv-staging": delivery.ReleaseTesting, "nerv-prod": delivery.ReleasePlanning},
+		Deployment: delivery.DeploymentPlan{
+			Mode:         "record",
+			Environment:  "staging",
+			CandidateSHA: sha,
+			RollbackRef:  "v0.10.91",
+			Connector:    "github-nerv",
+		},
+		TestSchedule: []delivery.TestMilestone{
+			{
+				MilestoneID: "console-build",
+				StageID:     "nerv-staging",
+				Title:       "Go 테스트(-race) · GWT 콘솔 빌드",
+				Mode:        "ci_auto",
+				Workflow:    "ci.yml",
+				Status:      delivery.MilestonePending,
+			},
+		},
+	}
+	if _, err := svc.PlanRelease(ctx, rel); err != nil {
+		t.Fatal(err)
+	}
+	rels, err := svc.ListReleases(ctx, zone.Secure)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cur := rels[rel.ReleaseID]
+
+	// Server with no active watchReleaseTests background watcher: observing a failed workflow
+	// via /api/releases (reconcileReleaseCIAndPromote) must still queue release_failure_triage once.
+	srv := &Server{svc: svc}
+	failedCIRep := &delivery.ReleaseCIReport{
+		Connector:    "github-nerv",
+		Repo:         "sayaya1090/nerv",
+		CandidateSHA: sha,
+		Checks: []delivery.CIWorkflowCheck{
+			{
+				Provider:    "github",
+				Repo:        "sayaya1090/nerv",
+				Workflow:    "ci.yml",
+				CommitSHA:   sha,
+				Status:      delivery.CIStatusFailed,
+				RunID:       "520000001",
+				RunURL:      "https://github.com/sayaya1090/nerv/actions/runs/520000001",
+				CompletedAt: "2026-12-26T07:35:00Z",
+			},
+		},
+	}
+
+	// First observation: creates exactly 1 release_failure_triage card.
+	srv.reconcileReleaseCIAndPromote(ctx, &cur, failedCIRep, zone.Secure)
+	if cur.TestSchedule[0].Status != delivery.MilestoneFailed {
+		t.Fatalf("expected console-build projected as failed, got %s", cur.TestSchedule[0].Status)
+	}
+
+	// Second observation (e.g. next /api/releases poll): must remain idempotent (no duplicate card).
+	cur2 := rels[rel.ReleaseID]
+	srv.reconcileReleaseCIAndPromote(ctx, &cur2, failedCIRep, zone.Secure)
+
+	decs, err := svc.GlobalDecisions(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var triageCount int
+	for _, d := range decs {
+		if d.Kind == caseflow.KindReleaseFailureTriage && d.RefID == "REL-825-FAIL:console-build" {
+			triageCount++
+		}
+	}
+	if triageCount != 1 {
+		t.Fatalf("expected exactly 1 release_failure_triage decision card for REL-825-FAIL:console-build, got %d (all=%+v)", triageCount, decs)
+	}
+}
