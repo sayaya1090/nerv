@@ -772,6 +772,27 @@ md-dialog#confirm md-divider {
 }
 .wire.live,
 .wire[hidden] { display: none; }
+.wire-text {
+  white-space: nowrap;
+}
+.wire-retry-btn {
+  margin-left: 8px;
+  padding: 2px 8px;
+  border-radius: var(--md-sys-shape-corner-small, 4px);
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-primary) 55%, var(--md-sys-color-outline-variant));
+  background: color-mix(in srgb, var(--md-sys-color-primary) 14%, transparent);
+  color: var(--md-sys-color-on-surface);
+  font-family: inherit;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: none;
+  cursor: pointer;
+}
+.wire-retry-btn:hover {
+  background: var(--md-sys-color-primary);
+  color: var(--md-sys-color-on-primary);
+}
 
 .page-heading {
   display: flex;
