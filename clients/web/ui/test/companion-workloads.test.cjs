@@ -71,7 +71,11 @@ test('CASE-NERV-558 / CASE-NERV-581: Agents.java renders companion x status swim
 
   const demoSmoke = fs.readFileSync(path.join(uiRoot, 'demo/demo-smoke.cjs'), 'utf8');
   assert.match(demoSmoke, /#companion-workloads-panel table\.workload-matrix-table/, 'demo-smoke.cjs must explicitly assert companion workloads swimlane matrix on /agents');
-  assert.match(demoSmoke, /\.squad-matrix:not\(#companion-workloads-panel\) table\.matrix-table/, 'demo-smoke.cjs must disambiguate SquadMatrix from #companion-workloads-panel on /agents');
+  assert.match(demoSmoke, /\.squad-matrix:not\(#companion-workloads-panel\)/, 'demo-smoke.cjs must verify duplicate SquadMatrix is absent on /agents');
+
+  const agentsEntry = fs.readFileSync(path.join(uiRoot, 'agents-ui/src/main/java/dev/sayaya/nerv/agents/Agents.java'), 'utf8');
+  assert.doesNotMatch(agentsEntry, /SquadMatrix\.render/, 'CASE-NERV-791: Agents.java must not render duplicate SquadMatrix alongside #companion-workloads-panel');
+  assert.doesNotMatch(agentsEntry, /panel\("squads"/, 'CASE-NERV-791: Agents.java must not mount duplicate squads panel');
 });
 
 test('CASE-NERV-558: SquadMatrix.java surfaces active/running autonomous routine badges linked to /agents', () => {
