@@ -949,5 +949,8 @@
   "dock.sessionControls.councilDisableConfirm": "카운슬 중간 검토를 끄면 프롬프트·컨텍스트 캐시 구성이 바뀝니다. 계속할까요?",
   "dock.sessionControls.councilEnabledToast": "카운슬 모드를 켰습니다.",
   "dock.sessionControls.councilDisabledToast": "카운슬 모드를 껐습니다.",
-  "dock.sessionControls.councilFailed": "카운슬 모드 변경에 실패했습니다."
+  "dock.sessionControls.councilFailed": "카운슬 모드 변경에 실패했습니다.",
+  "shell.done.batch_approve": "선택한 저위험 결재 {count}건을 일괄 승인했습니다.",
+  "shell.done.batch_defer": "선택한 결재 {count}건을 일괄 보류했습니다.",
+  "shell.done.batch_partial": "일괄 결재 완료: 성공 {ok}건, 실패 {fail}건"
 }

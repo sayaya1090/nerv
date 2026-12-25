@@ -949,5 +949,8 @@
   "dock.sessionControls.councilDisableConfirm": "Disabling council review changes prompt/context cache layout. Continue?",
   "dock.sessionControls.councilEnabledToast": "Council mode enabled.",
   "dock.sessionControls.councilDisabledToast": "Council mode disabled.",
-  "dock.sessionControls.councilFailed": "Failed to update council mode."
+  "dock.sessionControls.councilFailed": "Failed to update council mode.",
+  "shell.done.batch_approve": "Batch approved {count} low-risk decisions.",
+  "shell.done.batch_defer": "Batch deferred {count} decisions.",
+  "shell.done.batch_partial": "Batch triage complete: {ok} succeeded, {fail} failed."
 }

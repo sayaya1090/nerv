@@ -791,7 +791,18 @@
       kids[i].style.setProperty("--layer-order", String(Math.min(i, 5)));
     }
   }
+  let lastRenderedDraw = null;
+  let lastRenderedSource = "";
+  let lastRenderedDetail = "";
+  function rerender() {
+    if (typeof lastRenderedDraw === "function" && lastRenderedSource) {
+      drawSnapshot(lastRenderedDraw, lastRenderedSource, lastRenderedDetail, false);
+    }
+  }
   function drawSnapshot(draw, source, detail, preserveEdit) {
+    lastRenderedDraw = draw;
+    lastRenderedSource = source;
+    lastRenderedDetail = detail || "";
     editRetry.abort();
     editRetry = new AbortController();
     livePanelMotion = panels.size > 0 && !isReducedMotion();
