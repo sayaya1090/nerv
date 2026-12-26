@@ -182,7 +182,9 @@ func (s *Server) launchSolveGoroutine(c *caseflow.Case, req app.AutonomousSolveR
 				}
 			}
 		}
-		_, err := s.svc.SolveCaseAutonomously(s.bgCtx, req)
+		// Preserve the authorized case binding across the seat queue.
+		ctx := app.WithMCPCallerScope(s.bgCtx, app.MCPCallerScope{WorkspaceID: c.WorkspaceID, CaseID: c.ID, Role: zone.RoleOperator, VerificationTarget: c.VerificationTarget})
+		_, err := s.svc.SolveCaseAutonomously(ctx, req)
 		if err != nil && s.bgCtx.Err() == nil && !errors.Is(err, app.ErrManagerInterrupted) {
 			seat, session := req.SeatID, req.SessionID
 			if seat == "" {
