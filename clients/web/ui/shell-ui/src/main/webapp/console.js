@@ -377,6 +377,7 @@
       err.status = res.status;
       err.confirm = body.confirm;
       err.workflow = body.workflow;
+      err.snapshot_token = body.snapshot_token || "";
       throw err;
     }
     const data = await res.json();
@@ -3733,24 +3734,55 @@
     submitting = true;
     let okCount = 0;
     let failCount = 0;
+    let currentSnapshot = String(eligible[0]?.snapshot_token || "").trim();
+    const resolveOne = (it, opt, snap) => request("/api/decisions/resolve", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({
+        case_id: String(it.case_id || ""),
+        decision_id: String(it.decision_id || ""),
+        option: opt,
+        snapshot_token: snap
+      })
+    });
+    const refreshInboxSnapshot = async () => {
+      try {
+        const fresh = await request("/api/inbox?zone=" + encodeURIComponent(zone || "secure"), {skipEtag: true});
+        return String(fresh?.snapshot_token || "").trim();
+      } catch {
+        return "";
+      }
+    };
     try {
       for (const it of eligible) {
         if (current !== epoch) break;
         const opt = isDefer ? "defer" : String(it.option || "").trim();
         if (!opt) continue;
+        const usedSnap = currentSnapshot || String(it.snapshot_token || "").trim();
         try {
-          await request("/api/decisions/resolve", {
-            method: "POST",
-            headers: {"Content-Type": "application/json"},
-            body: JSON.stringify({
-              case_id: String(it.case_id || ""),
-              decision_id: String(it.decision_id || ""),
-              option: opt,
-              snapshot_token: String(it.snapshot_token || "")
-            })
-          });
+          const res = await resolveOne(it, opt, usedSnap);
+          const nextSnap = String(res?.next_snapshot_token || res?.snapshot_token || "").trim();
+          if (nextSnap) currentSnapshot = nextSnap;
           okCount++;
-        } catch {
+        } catch (err) {
+          if (err && err.status === 409) {
+            let retrySnap = String(err.snapshot_token || "").trim();
+            if (!retrySnap || retrySnap === usedSnap) {
+              retrySnap = await refreshInboxSnapshot();
+            }
+            if (retrySnap && retrySnap !== usedSnap) {
+              currentSnapshot = retrySnap;
+              try {
+                const retryRes = await resolveOne(it, opt, retrySnap);
+                const nextSnap = String(retryRes?.next_snapshot_token || retryRes?.snapshot_token || "").trim();
+                if (nextSnap) currentSnapshot = nextSnap;
+                okCount++;
+                continue;
+              } catch {
+                // fall through to failCount++
+              }
+            }
+          }
           failCount++;
         }
       }
