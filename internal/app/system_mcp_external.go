@@ -22,7 +22,7 @@ func (s *Service) resolveConfluenceConnectorForMCP(ctx context.Context, st arche
 	}
 	var allowed map[string]bool
 	if wsScope, role, scoped := s.mcpScopedWorkspace(ctx); scoped {
-		if requireWrite && role == "viewer" {
+		if requireWrite && role.IsReadOnly() {
 			return nil, errors.New("viewer role cannot publish to Confluence")
 		}
 		allowed = make(map[string]bool, len(wsScope.Connectors))

@@ -2,93 +2,67 @@ package delivery
 
 import "testing"
 
-func TestPRMergeMethodValidationAndParsing(t *testing.T) {
+func TestDeliveryEnumsValidationAndDefaults(t *testing.T) {
 	t.Parallel()
-	for _, valid := range []PRMergeMethod{PRMergeMethodSquash, PRMergeMethodMerge, PRMergeMethodRebase} {
-		if !valid.Valid() {
-			t.Errorf("expected %q to be valid PRMergeMethod", valid)
+
+	// MilestoneTrigger
+	for _, tr := range []MilestoneTrigger{"", TriggerObserve, TriggerDispatch} {
+		if !tr.Valid() {
+			t.Fatalf("expected MilestoneTrigger %q to be valid", tr)
 		}
 	}
-	if PRMergeMethod("").Valid() || PRMergeMethod("fast-forward").Valid() {
-		t.Errorf("expected invalid PRMergeMethod to return false")
+	if MilestoneTrigger("manual_push").Valid() {
+		t.Fatalf("expected unknown MilestoneTrigger to be invalid")
+	}
+	if MilestoneTrigger("").Effective() != TriggerObserve || MilestoneTrigger("unknown").Effective() != TriggerObserve {
+		t.Fatalf("expected unknown/empty MilestoneTrigger to fall back to observe")
+	}
+	if TriggerDispatch.Effective() != TriggerDispatch {
+		t.Fatalf("expected TriggerDispatch.Effective() == TriggerDispatch")
+	}
+	if NormalizeMilestoneTrigger("  DISPATCH ") != TriggerDispatch {
+		t.Fatalf("NormalizeMilestoneTrigger failed")
 	}
 
-	got, err := ParsePRMergeMethod("")
-	if err != nil || got != PRMergeMethodSquash {
-		t.Fatalf("ParsePRMergeMethod(\"\") = (%q, %v), want (%q, nil)", got, err, PRMergeMethodSquash)
-	}
-	got, err = ParsePRMergeMethod("  MERGE ")
-	if err != nil || got != PRMergeMethodMerge {
-		t.Fatalf("ParsePRMergeMethod(\"  MERGE \") = (%q, %v), want (%q, nil)", got, err, PRMergeMethodMerge)
-	}
-	if _, err := ParsePRMergeMethod("ff-only"); err == nil {
-		t.Fatalf("expected error for unsupported merge method")
-	}
-}
-
-func TestReleasePRKindValidation(t *testing.T) {
-	t.Parallel()
-	if !ReleasePRKindCase.Valid() || ReleasePRKindCase.IsReleaseBranchPR() {
-		t.Errorf("ReleasePRKindCase should be valid and not a release-branch PR")
-	}
-	if !ReleasePRKindBackMerge.Valid() || !ReleasePRKindBackMerge.IsReleaseBranchPR() {
-		t.Errorf("ReleasePRKindBackMerge should be valid and a release-branch PR")
-	}
-	if !ReleasePRKindForwardMerge.Valid() || !ReleasePRKindForwardMerge.IsReleaseBranchPR() {
-		t.Errorf("ReleasePRKindForwardMerge should be valid and a release-branch PR")
-	}
-	if ReleasePRKind("unknown").Valid() || ReleasePRKind("unknown").IsReleaseBranchPR() {
-		t.Errorf("unknown ReleasePRKind should be invalid")
-	}
-}
-
-func TestPRStateCIStatusAndMilestoneModeEnums(t *testing.T) {
-	t.Parallel()
-	for _, st := range []PRState{PRStateOpen, PRStateMerged, PRStateClosed, PRStateUnknown} {
-		if !st.Valid() {
-			t.Errorf("expected %q to be valid PRState", st)
+	// DeploymentMode
+	for _, dm := range []DeploymentMode{"", DeployModeRecord, DeployModeSync} {
+		if !dm.Valid() {
+			t.Fatalf("expected DeploymentMode %q to be valid", dm)
 		}
 	}
-	if PRState("").Valid() || PRState("draft").Valid() {
-		t.Errorf("expected invalid PRState to return false")
+	if DeploymentMode("canary_push").Valid() {
+		t.Fatalf("expected unknown DeploymentMode to be invalid")
 	}
-	if got := NormalizePRState("open", true); got != PRStateMerged {
-		t.Errorf("NormalizePRState(open, merged=true) = %q, want merged", got)
+	if DeploymentMode("").Effective() != DeployModeRecord || DeploymentMode("unknown").Effective() != DeployModeRecord {
+		t.Fatalf("expected unknown/empty DeploymentMode to fall back to record")
 	}
-	if got := NormalizePRState("OPENED", false); got != PRStateOpen {
-		t.Errorf("NormalizePRState(OPENED, false) = %q, want open", got)
+	if DeployModeSync.Effective() != DeployModeSync {
+		t.Fatalf("expected DeployModeSync.Effective() == DeployModeSync")
 	}
-	if got := NormalizePRState("bogus", false); got != PRStateUnknown {
-		t.Errorf("NormalizePRState(bogus, false) = %q, want unknown", got)
-	}
-
-	for _, ci := range []CIStatusState{CIStatusPassed, CIStatusFailed, CIStatusRunning, CIStatusPending, CIStatusCancelled, CIStatusMissing, CIStatusAmbiguous, CIStatusUnknown} {
-		if !ci.Valid() {
-			t.Errorf("expected %q to be valid CIStatusState", ci)
-		}
-	}
-	if CIStatusState("bogus").Valid() {
-		t.Errorf("expected bogus CIStatusState to be invalid")
-	}
-	if got := NormalizeCIStatusState("success"); got != CIStatusPassed {
-		t.Errorf("NormalizeCIStatusState(success) = %q, want passed", got)
-	}
-	if got := NormalizeCIStatusState("bogus"); got != CIStatusUnknown {
-		t.Errorf("NormalizeCIStatusState(bogus) = %q, want unknown", got)
+	if NormalizeDeploymentMode("  SYNC ") != DeployModeSync {
+		t.Fatalf("NormalizeDeploymentMode failed")
 	}
 
-	for _, mm := range []MilestoneMode{MilestoneModeManual, MilestoneModeCIAuto, MilestoneModeScript, MilestoneModeAgentAuto} {
-		if !mm.Valid() {
-			t.Errorf("expected %q to be valid MilestoneMode", mm)
+	// IssueHandling
+	for _, h := range []IssueHandling{
+		HandlingDefect, HandlingEnvironment, HandlingEnhancement,
+		HandlingQuestion, HandlingOther, HandlingUnclassified,
+		HandlingAutoCase, HandlingManual, HandlingIgnore,
+	} {
+		if !h.Valid() {
+			t.Fatalf("expected IssueHandling %q to be valid", h)
 		}
 	}
-	if MilestoneMode("").Valid() || MilestoneMode("bogus").Valid() {
-		t.Errorf("expected invalid MilestoneMode to return false")
+	if IssueHandling("").Valid() || IssueHandling("bogus").Valid() {
+		t.Fatalf("expected empty/unknown IssueHandling to be invalid")
 	}
-	if got := NormalizeMilestoneMode("  CI_AUTO "); got != MilestoneModeCIAuto {
-		t.Errorf("NormalizeMilestoneMode(CI_AUTO) = %q, want ci_auto", got)
+	if !IssueHandling("").ValidTriageCategory() || !HandlingEnvironment.ValidTriageCategory() {
+		t.Fatalf("expected empty and environment to be valid triage categories")
 	}
-	if got := NormalizeMilestoneMode("unknown"); got != MilestoneModeManual {
-		t.Errorf("NormalizeMilestoneMode(unknown) = %q, want manual fallback", got)
+	if IssueHandling("bogus").ValidTriageCategory() {
+		t.Fatalf("expected bogus to be invalid triage category")
+	}
+	if NormalizeIssueHandling("  Auto_Case ") != HandlingAutoCase {
+		t.Fatalf("NormalizeIssueHandling failed")
 	}
 }

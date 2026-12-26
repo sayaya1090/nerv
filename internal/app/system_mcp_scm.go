@@ -41,7 +41,7 @@ func (spec scmProviderSpec) resolveConnector(s *Service, ctx context.Context, st
 	}
 	var allowed map[string]bool
 	if wsScope, role, scoped := s.mcpScopedWorkspace(ctx); scoped {
-		if requireWrite && role == "viewer" {
+		if requireWrite && role.IsReadOnly() {
 			return nil, nil, fmt.Errorf("viewer role cannot modify %s issues or pull/merge requests", spec.name)
 		}
 		allowed = make(map[string]bool, len(wsScope.Connectors))

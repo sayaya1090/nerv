@@ -155,7 +155,7 @@ func (s *Server) wsSeatAskDelegate(w http.ResponseWriter, r *http.Request, wc wo
 	r.Header.Set("X-Nerv-Workspace", wc.current.ID)
 	r = r.WithContext(app.WithMCPCallerScope(r.Context(), app.MCPCallerScope{
 		WorkspaceID: wc.current.ID,
-		Role:        wc.current.Role,
+		Role:        zone.NormalizeCallerRole(wc.current.Role),
 	}))
 	s.mux.ServeHTTP(w, r)
 }
@@ -446,7 +446,7 @@ func (s *Server) serveWorkspaceInbox(w http.ResponseWriter, r *http.Request, wc 
 }
 
 func (s *Server) serveWorkspaceSyncIssues(w http.ResponseWriter, r *http.Request, wc workspaceRequestContext) {
-	if s.svc.DeploymentTier() == "airgapped" {
+	if s.svc.DeploymentTier().ForbidsExternalConnectors() {
 		writeJSONError(w, 403, "external connector sync is disabled in airgapped tier")
 		return
 	}
@@ -664,7 +664,7 @@ func (s *Server) serveWorkspaceMembership(w http.ResponseWriter, r *http.Request
 		return
 	}
 	i := grantIndex(s.users.grants, userGrant{Issuer: req.Issuer, Subject: strings.TrimSpace(req.Subject)})
-	if i < 0 || s.users.grants[i].Role != "member" || s.users.grants[i].Scope == zone.Secure && s.authenticate(r) == privOpenOnly {
+	if i < 0 || s.users.grants[i].Role != zone.RoleMember || s.users.grants[i].Scope == zone.Secure && s.authenticate(r) == privOpenOnly {
 		writeJSONError(w, 404, "workspace account unavailable")
 		return
 	}

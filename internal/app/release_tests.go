@@ -96,7 +96,7 @@ func (opts ReleaseTestStartOptions) matches(r *delivery.Release, m *delivery.Tes
 // checklists use Mode to distinguish agent verification from manual review.
 func milestoneModes(m delivery.TestMilestone) []delivery.MilestoneMode {
 	var modes []delivery.MilestoneMode
-	if m.Workflow != "" && m.Trigger == "dispatch" {
+	if m.Workflow != "" && m.Trigger == delivery.TriggerDispatch {
 		modes = append(modes, delivery.MilestoneModeCIAuto)
 	}
 	if strings.TrimSpace(m.Script) != "" {
@@ -388,7 +388,7 @@ func (s *Service) recordTestDispatch(ctx context.Context, plan delivery.Release,
 			curDisp = r.TestDispatches[workflow]
 		}
 		if !ok || !r.State.CanDeploy() || r.Deployment.CandidateSHA != plan.Deployment.CandidateSHA || r.Deployment.Connector != plan.Deployment.Connector || curDisp != before || !slices.ContainsFunc(r.TestSchedule, func(m delivery.TestMilestone) bool {
-			return m.Workflow == workflow && m.StageID == stage && m.Trigger == "dispatch"
+			return m.Workflow == workflow && m.StageID == stage && m.Trigger == delivery.TriggerDispatch
 		}) {
 			return port.ErrLedgerSeqConflict
 		}
@@ -425,7 +425,7 @@ func (s *Service) RecoverReleaseTests(ctx context.Context) error {
 			continue
 		}
 		if r.State.CanDeploy() && slices.ContainsFunc(r.TestSchedule, func(m delivery.TestMilestone) bool {
-			if m.Trigger == "dispatch" {
+			if m.Trigger == delivery.TriggerDispatch {
 				return true
 			}
 			isPending := m.Status == "" || m.Status == delivery.MilestonePending

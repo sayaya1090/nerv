@@ -118,7 +118,7 @@ func TestExternalNodeAccess(t *testing.T) {
 		}
 		return nil
 	}
-	body := func(role string) string {
+	body := func(role zone.CallerRole) string {
 		raw, _ := json.Marshal(userGrant{Issuer: issuer, Subject: "user-1", Role: role, Scope: zone.Open})
 		return string(raw)
 	}

@@ -314,7 +314,7 @@ func (s *Service) deployReleaseByActor(ctx context.Context, releaseID, candidate
 		if observing && stageID == "" && len(rel.TargetIDs) > 1 {
 			return rel, errors.New("cannot identify stage of legacy rollout")
 		}
-		if (observing || rel.Deployment.Mode == "sync") && candidateSHA != "" && candidateSHA != rel.Deployment.CandidateSHA {
+		if (observing || rel.Deployment.Mode == delivery.DeployModeSync) && candidateSHA != "" && candidateSHA != rel.Deployment.CandidateSHA {
 			return rel, delivery.ErrDeployCandidateMismatch
 		}
 		if observing && rel.Deployment.Rollout != nil {
@@ -455,7 +455,7 @@ func (s *Service) deployReleaseByActor(ctx context.Context, releaseID, candidate
 					}
 				}
 			}
-			requireCI := targetMode == "sync" && len(rel.Deployment.RequiredWorkflows) > 0
+			requireCI := targetMode == delivery.DeployModeSync && len(rel.Deployment.RequiredWorkflows) > 0
 			if requireCI || slices.ContainsFunc(rel.TestSchedule, func(m delivery.TestMilestone) bool { return m.Workflow != "" }) {
 				report, err := s.InspectCommitCI(ctx, rel, rel.Deployment.CandidateSHA, rel.Zone)
 				if err != nil {
@@ -511,7 +511,7 @@ func (s *Service) deployReleaseByActor(ctx context.Context, releaseID, candidate
 		}
 
 		var completedRollout *delivery.Rollout
-		if observing || targetMode == "sync" {
+		if observing || targetMode == delivery.DeployModeSync {
 			if !observing {
 				return s.beginRollout(ctx, snap, rel, targetStage, rel.Deployment.CandidateSHA, delivery.ReleaseDeploying, actor)
 			}
@@ -1004,12 +1004,12 @@ func (s *Service) rollbackRelease(ctx context.Context, releaseID, reason string,
 			if len(rel.TargetIDs) > 1 {
 				for _, stage := range rel.TargetIDs {
 					target, ok := s.GetProject(stage, rel.Zone)
-					if !ok || target.DeploymentMode == "sync" || rel.Deployment.Mode == "sync" {
+					if !ok || target.DeploymentMode == delivery.DeployModeSync || rel.Deployment.Mode == delivery.DeployModeSync {
 						return rel, errors.New("cannot identify deployed apps for legacy multi-stage rollback")
 					}
 				}
 			}
-			if rel.Deployment.Mode == "sync" {
+			if rel.Deployment.Mode == delivery.DeployModeSync {
 				revision, err := s.rollbackRevision(ctx, rel)
 				if err != nil {
 					return rel, err

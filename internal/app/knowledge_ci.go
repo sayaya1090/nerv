@@ -67,10 +67,10 @@ func (s *Service) ListVaults(readerZone zone.Zone) []VaultConfig {
 }
 
 // DeploymentTier returns the currently enforced deployment_tier on s (or empty when undeclared).
-func (s *Service) DeploymentTier() string {
+func (s *Service) DeploymentTier() zone.DeploymentTier {
 	s.cfgMu.RLock()
 	defer s.cfgMu.RUnlock()
-	return s.deploymentTier
+	return zone.NormalizeDeploymentTier(s.deploymentTier)
 }
 
 // InspectReleaseCI evaluates read-only CI workflow runs strictly matching `(repo, required_workflow, candidate_sha)`

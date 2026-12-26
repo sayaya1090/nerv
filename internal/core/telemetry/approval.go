@@ -1,10 +1,12 @@
 package telemetry
 
+import "github.com/sayaya1090/nerv/internal/core/caseflow"
+
 // DecisionAuditSample summarizes one resolved manager decision for rubber-stamp / incident telemetry.
 type DecisionAuditSample struct {
 	DecisionID             string
 	Kind                   string
-	RiskTier               string
+	RiskTier               caseflow.RiskTier
 	DurationMS             int64
 	AcceptedRecommendation bool
 	FollowedByIncident     bool // true if Pact/Release subsequently rolled back, reverted, or exhausted retries
@@ -35,7 +37,7 @@ func ComputeApprovalQuality(samples []DecisionAuditSample) ApprovalQualityMetric
 		if s.FollowedByIncident {
 			incidents++
 		}
-		if s.RiskTier == "high" && s.DurationMS > 0 && s.DurationMS < 3000 {
+		if s.RiskTier == caseflow.RiskHigh && s.DurationMS > 0 && s.DurationMS < 3000 {
 			fastHighRisk++
 		}
 	}

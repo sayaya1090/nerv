@@ -185,7 +185,7 @@ func (s *Service) mcpRuntimeOverview(ctx context.Context, st archetype.Seat, arg
 		out["vaults"] = s.ListVaults(z)
 	}
 	if want("doctor") && z == zone.Secure && !scoped {
-		out["doctor"] = s.RunDoctor(ctx, s.DeploymentTier(), "", nil, nil)
+		out["doctor"] = s.RunDoctor(ctx, string(s.DeploymentTier()), "", nil, nil)
 	}
 	return out, nil
 }

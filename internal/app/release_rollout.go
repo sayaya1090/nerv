@@ -59,13 +59,13 @@ func (s *Service) beginRollout(ctx context.Context, snap consistentDeliverySnaps
 			return r, errors.New("missing recorded GitOps target")
 		}
 	} else if stageID != "" && stageID != r.ProjectID {
-		if !ok || p.Zone != r.Zone || p.WorkspaceID != r.WorkspaceID || p.RepoID != r.TargetRepoID || p.DeploymentMode != "sync" || p.GitOpsConnector == "" || p.GitOpsApp == "" {
+		if !ok || p.Zone != r.Zone || p.WorkspaceID != r.WorkspaceID || p.RepoID != r.TargetRepoID || p.DeploymentMode != delivery.DeployModeSync || p.GitOpsConnector == "" || p.GitOpsApp == "" {
 			return r, errors.New("stage deployment target or sync configuration changed")
 		}
 		gitopsConn = p.GitOpsConnector
 		gitopsApp = p.GitOpsApp
 	} else {
-		if !ok || p.Zone != r.Zone || p.WorkspaceID != r.WorkspaceID || p.RepoID != r.TargetRepoID || p.DefaultEnvironment != d.Environment || p.DeploymentMode != "sync" || p.GitOpsConnector != d.GitOpsConnector || p.GitOpsApp != d.GitOpsApp || d.GitOpsApp == "" || d.GitOpsConnector == "" {
+		if !ok || p.Zone != r.Zone || p.WorkspaceID != r.WorkspaceID || p.RepoID != r.TargetRepoID || p.DefaultEnvironment != d.Environment || p.DeploymentMode != delivery.DeployModeSync || p.GitOpsConnector != d.GitOpsConnector || p.GitOpsApp != d.GitOpsApp || d.GitOpsApp == "" || d.GitOpsConnector == "" {
 			return r, errors.New("deployment target or sync configuration changed")
 		}
 	}

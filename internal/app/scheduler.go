@@ -89,7 +89,7 @@ func (sc *Scheduler) resetJobEntriesLocked() {
 	}
 	for _, d := range defs {
 		enabled := sc.cfg.Enabled && d.dur > 0
-		if d.name == "connector_sync" && sc.svc.DeploymentTier() == "airgapped" {
+		if d.name == "connector_sync" && sc.svc.DeploymentTier().ForbidsExternalConnectors() {
 			enabled = false
 		}
 		prev := sc.jobs[d.name]
@@ -209,7 +209,7 @@ func (sc *Scheduler) startLoopsLocked() {
 		name string
 		dur  time.Duration
 	}
-	if sc.cfg.SyncInterval > 0 && sc.svc.DeploymentTier() != "airgapped" {
+	if sc.cfg.SyncInterval > 0 && !sc.svc.DeploymentTier().ForbidsExternalConnectors() {
 		activeJobs = append(activeJobs, struct {
 			name string
 			dur  time.Duration
@@ -389,7 +389,7 @@ func (sc *Scheduler) TriggerNow(ctx context.Context, jobName string) (SchedulerJ
 }
 
 func (sc *Scheduler) execConnectorSync(ctx context.Context) (string, bool, error) {
-	if sc.svc.DeploymentTier() == "airgapped" {
+	if sc.svc.DeploymentTier().ForbidsExternalConnectors() {
 		return "폐쇄망 등급으로 외부 동기화 비활성", false, nil
 	}
 	conns, err := sc.svc.ListConnectors(zone.Secure)

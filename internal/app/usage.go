@@ -506,7 +506,7 @@ func (s *Service) computeUsageProjection(ctx context.Context, readerZone zone.Zo
 				caseSamples = append(caseSamples, telemetry.DecisionAuditSample{
 					DecisionID:             rp.DecisionID,
 					Kind:                   string(reqItem.Kind),
-					RiskTier:               string(reqItem.EffectiveRiskTier()),
+					RiskTier:               reqItem.EffectiveRiskTier(),
 					DurationMS:             durMS,
 					AcceptedRecommendation: reqItem.Recommendation != "" && rp.Action == reqItem.Recommendation,
 				})

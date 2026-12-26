@@ -680,7 +680,7 @@ func (s *Server) serveCases(w http.ResponseWriter, r *http.Request, wsScope *wor
 		resp["workspace_seats"] = workspaceSeatIDs
 		resp["workspace_projects"] = workspaceProjectList(*wsScope, z)
 		resp["can_create_workspace_case"] = wsRole != "viewer"
-		resp["can_sync_workspace_issues"] = wsRole != "viewer" && len(zoneConns) > 0 && s.svc.DeploymentTier() != "airgapped"
+		resp["can_sync_workspace_issues"] = zone.NormalizeCallerRole(wsRole).CanOperate() && len(zoneConns) > 0 && !s.svc.DeploymentTier().ForbidsExternalConnectors()
 	} else if z == zone.Secure && s.authenticate(r) == privSecureManager {
 		allWS := s.svc.Workspaces()
 		wsOptions := make([]map[string]any, 0, len(allWS))

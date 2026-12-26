@@ -815,7 +815,7 @@ func FormatTOML(c *Config) string {
 			fmt.Fprintf(&b, "ci_connector = %s\n", strconv.Quote(pr.CIConnector))
 		}
 		if pr.DeploymentMode != "" {
-			fmt.Fprintf(&b, "deployment_mode = %s\n", strconv.Quote(pr.DeploymentMode))
+			fmt.Fprintf(&b, "deployment_mode = %s\n", strconv.Quote(string(pr.DeploymentMode)))
 		}
 		if pr.GitOpsConnector != "" {
 			fmt.Fprintf(&b, "gitops_connector = %s\n", strconv.Quote(pr.GitOpsConnector))
@@ -876,7 +876,7 @@ func FormatTOML(c *Config) string {
 				fmt.Fprintf(&b, "detached = true\n")
 			}
 			if m.Trigger != "" {
-				fmt.Fprintf(&b, "trigger = %s\n", strconv.Quote(m.Trigger))
+				fmt.Fprintf(&b, "trigger = %s\n", strconv.Quote(string(m.Trigger)))
 			}
 			if m.Report != "" {
 				fmt.Fprintf(&b, "report = %s\n", strconv.Quote(m.Report))

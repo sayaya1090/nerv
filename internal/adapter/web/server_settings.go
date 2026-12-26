@@ -135,7 +135,7 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if cfg == nil {
 		cfg = &config.Config{
-			DeploymentTier: s.svc.DeploymentTier(),
+			DeploymentTier: string(s.svc.DeploymentTier()),
 			Endpoints:      make(map[string]zone.EndpointProfile),
 			Integrations:   make(map[string]config.IntegrationProfile),
 			Vaults:         make(map[string]config.VaultProfile),

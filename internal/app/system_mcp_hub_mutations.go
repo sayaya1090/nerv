@@ -33,7 +33,7 @@ func (s *Service) mcpHubRequestDeclassify(ctx context.Context, st archetype.Seat
 		return nil, errors.New("source_uri, summary, and case_id are required")
 	}
 	wsScope, role, scoped := s.mcpScopedWorkspace(ctx)
-	if scoped && role == "viewer" {
+	if scoped && role.IsReadOnly() {
 		return nil, errors.New("viewer role cannot request declassification")
 	}
 	c, cErr := s.LoadCase(ctx, caseID)
@@ -87,7 +87,7 @@ func (s *Service) mcpHubPublishArtifact(ctx context.Context, st archetype.Seat, 
 	}
 
 	wsScope, role, scoped := s.mcpScopedWorkspace(ctx)
-	if scoped && role == "viewer" {
+	if scoped && role.IsReadOnly() {
 		return nil, errors.New("viewer role cannot publish artifacts")
 	}
 
