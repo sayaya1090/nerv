@@ -320,7 +320,7 @@ test('CASE-NERV-341: md-outlined-text-field supporting-text wraps cleanly withou
 });
 
 test('CASE-NERV-351: expanded #rail floats above .provision-overlay.is-workspace and below .agent-dock', () => {
-  const shellCss = read('shell-ui/src/main/webapp/css/00-base-and-shell.css');
+  const shellCss = read('shell-ui/src/main/webapp/css/01-base-and-shell.css');
   const provCss = read('shell-ui/src/main/webapp/css/55-setup-provisioning.css');
   const dockCss = read('shell-ui/src/main/webapp/css/40-agent-dock.css');
 

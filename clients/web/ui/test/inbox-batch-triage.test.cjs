@@ -36,7 +36,7 @@ test("CASE-NERV-709: /inbox renders type filter chips (all/case_propose/deploy_a
 
 test("CASE-NERV-709: high-risk and restricted decision kinds are blocked from batch approval in both Java and shell-ui", () => {
   const inboxJava = read("inbox-ui/src/main/java/dev/sayaya/nerv/inbox/Inbox.java");
-  const actionsJs = read("shell-ui/src/main/webapp/js/08-confirm-and-actions.js");
+  const actionsJs = read("shell-ui/src/main/webapp/js/09-manager-actions.js");
   const bootJs = read("shell-ui/src/main/webapp/js/50-agent-dock-ui-and-boot.js");
   const consoleJs = read("shell-ui/src/main/webapp/console.js");
 
@@ -49,7 +49,7 @@ test("CASE-NERV-709: high-risk and restricted decision kinds are blocked from ba
       inboxJava.includes(enumConst) || inboxJava.includes(`case "${kind}":`),
       `Inbox.java must block ${kind} from batch approve`
     );
-    assert.ok(actionsJs.includes(`"${kind}"`), `08-confirm-and-actions.js must block ${kind} from batch approve`);
+    assert.ok(actionsJs.includes(`"${kind}"`), `09-manager-actions.js must block ${kind} from batch approve`);
   }
   assert.match(inboxJava, /if \("high"\.equals\(riskTier\)\) return false;/);
   assert.match(bootJs, /\bresolveBatch\b/);
@@ -58,7 +58,7 @@ test("CASE-NERV-709: high-risk and restricted decision kinds are blocked from ba
   // Behavioral check of shell-ui's isBatchApproveAllowedItem guard
   const start = actionsJs.indexOf("  const BATCH_APPROVE_BLOCKED_KINDS = new Set([");
   const end = actionsJs.indexOf("  async function resolveBatch(", start);
-  assert.ok(start >= 0 && end > start, "batch guard helpers not found in 08-confirm-and-actions.js");
+  assert.ok(start >= 0 && end > start, "batch guard helpers not found in 09-manager-actions.js");
   const guardFn = new Function(actionsJs.slice(start, end) + "\nreturn isBatchApproveAllowedItem;")();
 
   assert.equal(guardFn({ kind: "case_propose", risk_tier: "low" }), true, "low-risk case_propose must be batch-eligible");
@@ -70,7 +70,7 @@ test("CASE-NERV-709: high-risk and restricted decision kinds are blocked from ba
 });
 
 test("CASE-NERV-833: resolveBatch chains next_snapshot_token across sequential resolves and retries once on 409", () => {
-  const actionsJs = read("shell-ui/src/main/webapp/js/08-confirm-and-actions.js");
+  const actionsJs = read("shell-ui/src/main/webapp/js/09-manager-actions.js");
   const coreJs = read("shell-ui/src/main/webapp/js/00-core-api-cache.js");
   assert.match(coreJs, /err\.snapshot_token\s*=\s*body\.snapshot_token\s*\|\|\s*""/);
   assert.match(actionsJs, /res\?\.next_snapshot_token\s*\|\|\s*res\?\.snapshot_token/);

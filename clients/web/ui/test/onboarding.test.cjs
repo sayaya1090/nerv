@@ -138,7 +138,7 @@ test('CASE-NERV-351: syncOnboardingLayout hides #rail on /onboarding and /setup 
   assert.equal(sync('/'), true);
   assert.equal(classes.has('is-onboarding-view'), true);
 
-  const shellCss = read('shell-ui/src/main/webapp/css/00-base-and-shell.css');
+  const shellCss = read('shell-ui/src/main/webapp/css/01-base-and-shell.css');
   assert.match(shellCss, /body\.is-onboarding-view\s*\{[^}]*--nerv-rail-w:\s*0px;[^}]*--nerv-rail-now:\s*0px;/s, 'onboarding view must zero rail width variables');
   assert.match(shellCss, /body\.is-onboarding-view #rail,\s*body\.is-onboarding-view #scrim\s*\{[^}]*display:\s*none !important;/s, 'onboarding view must hide #rail and #scrim');
   assert.match(shellCss, /body\.is-onboarding-view #workspace\s*\{[^}]*padding-left:\s*0;/s, 'onboarding view must remove #workspace left rail padding');

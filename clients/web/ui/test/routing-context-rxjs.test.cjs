@@ -10,7 +10,7 @@ const uiRoot = path.resolve(__dirname, "..");
 const coreApiSrc = fs.readFileSync(path.join(uiRoot, "shell-ui/src/main/webapp/js/00-core-api-cache.js"), "utf8");
 const navSrc = fs.readFileSync(path.join(uiRoot, "shell-ui/src/main/webapp/js/05-core-routing-nav.js"), "utf8");
 const drawerSrc = fs.readFileSync(path.join(uiRoot, "shell-ui/src/main/webapp/js/07-inbox-drawer.js"), "utf8");
-const actionsSrc = fs.readFileSync(path.join(uiRoot, "shell-ui/src/main/webapp/js/08-confirm-and-actions.js"), "utf8");
+const actionsSrc = fs.readFileSync(path.join(uiRoot, "shell-ui/src/main/webapp/js/08-confirm-and-toast.js"), "utf8");
 const consoleSrc = fs.readFileSync(path.join(uiRoot, "shell-ui/src/main/webapp/console.js"), "utf8");
 const rxjsPath = path.join(uiRoot, "shell-ui/src/main/webapp/vendor/rxjs.umd.min.js");
 

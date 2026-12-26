@@ -23,7 +23,7 @@ test('CASE-NERV-780: index.html renders #mobile-context-chip and #mobile-context
 test('CASE-NERV-780: shell-ui JS syncs workspace/zone into #mobile-context-chip and enforces mutual exclusion with inbox drawer and bg-ops popover', () => {
   const navJs = read('shell-ui/src/main/webapp/js/06-mobile-context-and-workspace.js');
   const inboxJs = read('shell-ui/src/main/webapp/js/07-inbox-drawer.js');
-  const actionsJs = read('shell-ui/src/main/webapp/js/08-confirm-and-actions.js');
+  const actionsJs = read('shell-ui/src/main/webapp/js/08-confirm-and-toast.js');
   const assembledJs = read('shell-ui/src/main/webapp/console.js');
 
   assert.match(navJs, /function syncMobileContextChip\(data\)/);

@@ -162,7 +162,8 @@
     --md-sys-color-scrim: #000000;
   }
 }
-
+}
+@layer base {
 * { box-sizing: border-box; }
 body {
   margin: 0;

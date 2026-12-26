@@ -21,8 +21,8 @@ test('CASE-NERV-360 / CASE-NERV-820: Inbox renders inline editable proposal form
   const hostJava = read('nerv-bridge/src/main/java/dev/sayaya/nerv/bridge/Host.java');
   assert.match(hostJava, /resolveCaseProposal\(String caseId, String decisionId, String option, String snapshot, String overrideJson\)/, 'Host.java must declare resolveCaseProposal native bridge');
 
-  const apiJs = read('shell-ui/src/main/webapp/js/08-confirm-and-actions.js');
-  assert.match(apiJs, /async function resolveCaseProposal\(/, '08-confirm-and-actions.js must implement resolveCaseProposal');
+  const apiJs = read('shell-ui/src/main/webapp/js/09-manager-actions.js');
+  assert.match(apiJs, /async function resolveCaseProposal\(/, '09-manager-actions.js must implement resolveCaseProposal');
   assert.match(apiJs, /proposal_override:\s*proposalOverride\|\|undefined/, 'resolveDirective must pass proposal_override to /api/decisions/resolve');
 
   const bootJs = read('shell-ui/src/main/webapp/js/50-agent-dock-ui-and-boot.js');

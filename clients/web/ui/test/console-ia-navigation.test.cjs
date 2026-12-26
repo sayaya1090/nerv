@@ -11,7 +11,7 @@ test('CASE-NERV-427 / CASE-NERV-464: rail compresses to 6 destinations, /compani
   const indexHtml = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/index.html'), 'utf8');
   const routingJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/05-core-routing-nav.js'), 'utf8');
   const bootJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/50-agent-dock-ui-and-boot.js'), 'utf8');
-  const baseCss = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/css/00-base-and-shell.css'), 'utf8');
+  const baseCss = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/css/01-base-and-shell.css'), 'utf8');
 
   // 1. Companion sub-tabs container and rail compression
   assert.match(indexHtml, /id="companion-subtabs"/, 'index.html should declare #companion-subtabs');
@@ -25,11 +25,11 @@ test('CASE-NERV-427 / CASE-NERV-464: rail compresses to 6 destinations, /compani
   assert.doesNotMatch(indexHtml, /id="section-code"/, 'index.html .page-heading must remove redundant #section-code eyebrow');
   assert.doesNotMatch(bootJs, /\$\("open-node-admin"\)/, '50-agent-dock-ui-and-boot.js must not bind removed #open-node-admin');
   assert.match(routingJs, /el\.hidden = Boolean\(connected\);/, 'streamState should hide #stream when connected');
-  assert.match(baseCss, /\.wire\.live,\s*\.wire\[hidden\]\s*\{\s*display:\s*none;\s*\}/, '00-base-and-shell.css should hide .wire when live or hidden');
-  assert.doesNotMatch(baseCss, /\.scope-context-badge/, '00-base-and-shell.css must remove .scope-context-badge styles');
+  assert.match(baseCss, /\.wire\.live,\s*\.wire\[hidden\]\s*\{\s*display:\s*none;\s*\}/, '01-base-and-shell.css should hide .wire when live or hidden');
+  assert.doesNotMatch(baseCss, /\.scope-context-badge/, '01-base-and-shell.css must remove .scope-context-badge styles');
 
   // 3. CSS styles exist
-  assert.match(baseCss, /\.companion-subtabs/, '00-base-and-shell.css should style .companion-subtabs');
+  assert.match(baseCss, /\.companion-subtabs/, '01-base-and-shell.css should style .companion-subtabs');
 
   // 4. KO/EN i18n symmetry
   const ko = JSON.parse(fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/i18n/language.ko.json'), 'utf8'));
