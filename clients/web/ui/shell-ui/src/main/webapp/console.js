@@ -8060,7 +8060,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       rHead.className = "provision-dyn-row-head";
       const rTitle = document.createElement("span");
       rTitle.className = "provision-dyn-row-title";
-      const rmBtn = document.createElement("button");
+      const rmBtn = document.createElement("md-text-button");
       rmBtn.type = "button";
       rmBtn.className = "provision-row-remove";
       rmBtn.textContent = t("setup.row.remove", "삭제");
@@ -8166,7 +8166,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       rHead.className = "provision-dyn-row-head";
       const rTitle = document.createElement("span");
       rTitle.className = "provision-dyn-row-title";
-      const rmBtn = document.createElement("button");
+      const rmBtn = document.createElement("md-text-button");
       rmBtn.type = "button";
       rmBtn.className = "provision-row-remove";
       rmBtn.textContent = t("setup.row.remove", "삭제");
@@ -8861,7 +8861,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           if (checkBadge.textContent) info.append(checkBadge);
         }
 
-        const actBtn = document.createElement("button");
+        const actBtn = document.createElement(r.selected ? "md-text-button" : "md-outlined-button");
         actBtn.type = "button";
         if (r.selected) {
           actBtn.className = "provision-review-edit";

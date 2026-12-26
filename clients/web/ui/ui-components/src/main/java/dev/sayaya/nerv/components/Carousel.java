@@ -99,7 +99,7 @@ public final class Carousel {
         HTMLElement pager = add(nav, "div", "");
         pager.className = "carousel-pager";
 
-        HTMLElement prevBtn = add(pager, "button", "‹");
+        HTMLElement prevBtn = add(pager, "md-icon-button", "‹");
         prevBtn.setAttribute("type", "button");
         prevBtn.className = "carousel-arrow";
         prevBtn.setAttribute("aria-label", Labels.t("carousel.s002", "이전 항목"));
@@ -117,12 +117,12 @@ public final class Carousel {
             dotEls.add(dot);
         }
 
-        HTMLElement nextBtn = add(pager, "button", "›");
+        HTMLElement nextBtn = add(pager, "md-icon-button", "›");
         nextBtn.setAttribute("type", "button");
         nextBtn.className = "carousel-arrow";
         nextBtn.setAttribute("aria-label", Labels.t("carousel.s003", "다음 항목"));
 
-        HTMLElement modeBtn = add(nav, "button", Labels.t("carousel.s004", "세로 전체 보기"));
+        HTMLElement modeBtn = add(nav, "md-outlined-button", Labels.t("carousel.s004", "세로 전체 보기"));
         modeBtn.setAttribute("type", "button");
         modeBtn.className = "carousel-mode-btn";
         modeBtn.setAttribute("aria-pressed", "false");
