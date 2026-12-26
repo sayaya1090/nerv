@@ -57,6 +57,9 @@ func (s *Service) PlanRelease(ctx context.Context, rel delivery.Release) (string
 		rel.ReleaseBranch = delivery.DefaultReleaseBranch(rel.Version, rel.ReleaseID)
 	default:
 		rel.ReleaseBranch = delivery.NormalizeReleaseBranch(rawBranch)
+		if rel.ReleaseBranch == "" {
+			return "", errors.New("invalid release branch")
+		}
 	}
 	rel.BaseBranch = delivery.NormalizeReleaseBranch(rel.BaseBranch)
 	if rel.BaseBranch == "" {
@@ -107,6 +110,28 @@ func (s *Service) PlanRelease(ctx context.Context, rel delivery.Release) (string
 			}
 			return "", fmt.Errorf("%w: %s (state=%s)", ErrReleaseAlreadyExists, rel.ReleaseID, prev.State)
 		}
+		if rb := rel.EffectiveReleaseBranch(); rb != "" {
+			verified := false
+			if _, ok := s.cells.(port.ReleaseBranchEnsurer); ok {
+				if conn, _, auto := s.findPRConnectorForRepo(ctx, rel.WorkspaceID, rel.TargetRepoID); auto {
+					branchSHA, ensureErr := s.ensureRemoteReleaseBranch(ctx, rel.WorkspaceID, rel.TargetRepoID, rb, rel.EffectiveBaseBranch())
+					if ensureErr != nil {
+						return "", ensureErr
+					}
+					verified = true
+					if rel.Deployment.CandidateSHA == "" {
+						rel.Deployment.CandidateSHA = branchSHA
+					} else if err := releaseContains(ctx, conn, branchSHA, rel.Deployment.CandidateSHA); err != nil {
+						return "", fmt.Errorf("%s 후보 확인 실패: %w", rb, err)
+					}
+				}
+			}
+			if !verified && rel.Deployment.CandidateSHA != "" {
+				if err := s.checkReleaseCandidate(ctx, rel, nil); err != nil {
+					return "", err
+				}
+			}
+		}
 		b, err := json.Marshal(rel)
 		if err != nil {
 			return "", err
@@ -124,19 +149,6 @@ func (s *Service) PlanRelease(ctx context.Context, rel delivery.Release) (string
 		if appErr != nil {
 			return "", appErr
 		}
-		if rb := rel.EffectiveReleaseBranch(); rb != "" {
-			if branchSHA := s.ensureRemoteReleaseBranch(ctx, rel.WorkspaceID, rel.TargetRepoID, rb, rel.EffectiveBaseBranch()); branchSHA != "" && !strings.EqualFold(strings.TrimSpace(rel.Deployment.CandidateSHA), branchSHA) {
-				rel.Deployment.CandidateSHA = branchSHA
-				if ub, mErr := json.Marshal(rel); mErr == nil {
-					_ = s.appendGlobalIfSeq(ctx, rel.Zone, expectedSeq+1, ledger.Event{
-						Type:  ledger.ReleasePlanned,
-						Zone:  rel.Zone,
-						Actor: ledger.Actor{Kind: "manager", ID: "local"},
-						Data:  ub,
-					})
-				}
-			}
-		}
 		return s.publishReleaseDeliverable(ctx, rel)
 	}
 	return "", port.ErrLedgerSeqConflict
@@ -144,6 +156,7 @@ func (s *Service) PlanRelease(ctx context.Context, rel delivery.Release) (string
 
 // ReleasePlanPatch specifies editable fields for an existing non-finalized Release plan.
 type ReleasePlanPatch struct {
+	expectedBranch     *string
 	expectedDeployment *delivery.DeploymentPlan
 	TestPlanReview     *delivery.TestPlanReview
 	TestSchedule       []delivery.TestMilestone
@@ -210,6 +223,9 @@ func (s *Service) UpdateReleasePlan(ctx context.Context, releaseID string, patch
 		if !cur.State.CanUpdateMilestones() {
 			return delivery.Release{}, fmt.Errorf("%w: release %s is already %s", ErrReleaseFinalized, cleanID, cur.State)
 		}
+		if patch.expectedBranch != nil && *patch.expectedBranch != cur.EffectiveReleaseBranch() {
+			return delivery.Release{}, errors.New("release branch changed concurrently")
+		}
 		if expected := patch.expectedDeployment; expected != nil && (expected.CandidateSHA != cur.Deployment.CandidateSHA || expected.Connector != cur.Deployment.Connector) {
 			return delivery.Release{}, errors.New("release candidate changed concurrently; retry merge reconciliation")
 		}
@@ -261,6 +277,9 @@ func (s *Service) UpdateReleasePlan(ctx context.Context, releaseID string, patch
 				cur.ReleaseBranch = delivery.DefaultReleaseBranch(cur.Version, cur.ReleaseID)
 			default:
 				cur.ReleaseBranch = delivery.NormalizeReleaseBranch(rawBranch)
+				if cur.ReleaseBranch == "" {
+					return delivery.Release{}, errors.New("invalid release branch")
+				}
 			}
 		}
 		if patch.BaseBranch != nil {
@@ -466,6 +485,11 @@ func (s *Service) UpdateReleasePlan(ctx context.Context, releaseID string, patch
 		}
 		if err := s.validateReleaseWorkspace(ctx, cur); err != nil {
 			return delivery.Release{}, err
+		}
+		if (shaChanged || patch.ReleaseBranch != nil || patch.Connector != nil) && cur.Deployment.CandidateSHA != "" {
+			if err := s.checkReleaseCandidate(ctx, cur, nil); err != nil {
+				return delivery.Release{}, err
+			}
 		}
 		if err := delivery.ValidateRelease(cur); err != nil {
 			return delivery.Release{}, err

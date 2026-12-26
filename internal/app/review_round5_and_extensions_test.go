@@ -217,6 +217,7 @@ func TestReviewRound5_AllSixFindingsAndAuditFixes(t *testing.T) {
 	relPinned.ReleaseID = "REL-PINNED"
 	relPinned.Deployment.Connector = "gh-b"
 	relPinned.Deployment.Environment = delivery.EnvStaging
+	relPinned.ReleaseBranch = "none" // Legacy approval bound to a short SHA.
 	if _, err := svc.PlanRelease(ctx, relPinned); err != nil {
 		t.Fatal(err)
 	}

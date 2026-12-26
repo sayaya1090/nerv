@@ -98,23 +98,7 @@ func (s *Service) resolveAndVerifyReleaseCandidate(ctx context.Context, rel deli
 		refspec := fmt.Sprintf("+refs/heads/%s:refs/remotes/origin/%s", targetBranch, targetBranch)
 		if out, err := exec.CommandContext(ctx, "git", "-C", sourceRepo, "fetch", "--no-tags", "origin", refspec).CombinedOutput(); err != nil {
 			outStr := strings.TrimSpace(string(out))
-			// If a dedicated release branch has not been pushed to origin yet, fall back to the
-			// repository default branch (e.g. main) while keeping hard fetch errors as ErrReleaseRemoteFetchFailed.
-			if relBranch := rel.EffectiveReleaseBranch(); relBranch != "" && targetBranch == relBranch && strings.Contains(strings.ToLower(outStr), "couldn't find remote ref") {
-				fallbackBranch := s.resolveReleaseDefaultBranch(ctx, rel, stageID, sourceRepo)
-				if fallbackBranch != "" && fallbackBranch != targetBranch {
-					fbRefspec := fmt.Sprintf("+refs/heads/%s:refs/remotes/origin/%s", fallbackBranch, fallbackBranch)
-					if fbOut, fbErr := exec.CommandContext(ctx, "git", "-C", sourceRepo, "fetch", "--no-tags", "origin", fbRefspec).CombinedOutput(); fbErr == nil {
-						targetBranch = fallbackBranch
-					} else {
-						return "", fmt.Errorf("%w: git fetch origin %s: %v: %s", ErrReleaseRemoteFetchFailed, fallbackBranch, fbErr, strings.TrimSpace(string(fbOut)))
-					}
-				} else {
-					return "", fmt.Errorf("%w: git fetch origin %s: %v: %s", ErrReleaseRemoteFetchFailed, targetBranch, err, outStr)
-				}
-			} else {
-				return "", fmt.Errorf("%w: git fetch origin %s: %v: %s", ErrReleaseRemoteFetchFailed, targetBranch, err, outStr)
-			}
+			return "", fmt.Errorf("%w: git fetch origin %s: %v: %s", ErrReleaseRemoteFetchFailed, targetBranch, err, outStr)
 		}
 	}
 

@@ -42,6 +42,15 @@ type ResolveCasePRConflictResult struct {
 // If real merge conflicts exist, it returns Status="needs_agent" with ConflictedFiles and a
 // targeted SolvePrompt so the caller can dispatch autonomous conflict resolution to the seat.
 func (s *Service) ResolveCasePRConflict(ctx context.Context, caseID string) (ResolveCasePRConflictResult, error) {
+	return s.resolveCasePRConflict(ctx, caseID, "", nil)
+}
+
+// ResolveIncludedPRConflict prevents a release retry from pushing to a different case PR.
+func (s *Service) ResolveIncludedPRConflict(ctx context.Context, releaseID string, pr delivery.ReleasePRStatus) (ResolveCasePRConflictResult, error) {
+	return s.resolveCasePRConflict(ctx, pr.CaseID, releaseID, &pr)
+}
+
+func (s *Service) resolveCasePRConflict(ctx context.Context, caseID, releaseID string, selected *delivery.ReleasePRStatus) (ResolveCasePRConflictResult, error) {
 	caseID = strings.TrimSpace(caseID)
 	if caseID == "" {
 		return ResolveCasePRConflictResult{}, errors.New("case_id is required")
@@ -77,11 +86,29 @@ func (s *Service) ResolveCasePRConflict(ctx context.Context, caseID string) (Res
 	if headBranch == "" {
 		headBranch = casePRBranchName(c.ID)
 	}
-	baseBranch := strings.TrimSpace(latestPR.BaseBranch)
-	if baseBranch == "" {
-		baseBranch = s.ResolveDefaultBranchForRepo(repoID)
+	r, err := s.caseRelease(ctx, c)
+	if err != nil {
+		return ResolveCasePRConflictResult{}, err
 	}
-
+	if selected != nil && (releaseID != r.ReleaseID || selected.Number != latestPR.Number ||
+		latestPR.Repo != "" && !strings.EqualFold(selected.Repo, latestPR.Repo) ||
+		selected.HeadBranch != "" && selected.HeadBranch != headBranch) {
+		return ResolveCasePRConflictResult{}, errors.New("충돌 해소 대상 릴리즈 또는 PR이 변경되었습니다. 다시 조회하세요")
+	}
+	baseBranch := r.EffectiveReleaseBranch()
+	if baseBranch != "" {
+		if latestPR.Number == 0 {
+			return ResolveCasePRConflictResult{}, errors.New("릴리즈 충돌 해소 대상 PR을 확인할 수 없습니다")
+		}
+		if err := s.checkCasePRBase(ctx, c, r, &latestPR); err != nil {
+			return ResolveCasePRConflictResult{}, err
+		}
+	} else {
+		baseBranch = strings.TrimSpace(latestPR.BaseBranch)
+		if baseBranch == "" {
+			baseBranch = s.ResolveDefaultBranchForRepo(repoID)
+		}
+	}
 	token := s.resolvePRPushToken(ctx, c.WorkspaceID, repoID, latestPR.Connector)
 
 	mergeRes, err := syncer.AttemptPRBaseMerge(ctx, repoID, c.ID, headBranch, baseBranch, token)
@@ -379,6 +406,11 @@ func (s *Service) RetryReleaseBranchPRMerge(ctx context.Context, pending Pending
 	live, err := ops.GetPullRequestDetail(ctx, pending.PRNumber)
 	if err != nil {
 		res.Error = fmt.Sprintf("inspect PR #%d failed: %v", pending.PRNumber, err)
+		return res
+	}
+	if live.BaseRef != "" && pending.BaseBranch != "" && live.BaseRef != pending.BaseBranch {
+		res.Error = branchMismatch(live.BaseRef, pending.BaseBranch).Error()
+		res.SkippedReason = "branch_mismatch"
 		return res
 	}
 	res.PRURL = strings.TrimSpace(live.URL)

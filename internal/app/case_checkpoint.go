@@ -19,11 +19,11 @@ import (
 // A paused step can own edits that have not been integrated. Only a matching assignment
 // resumes that checkpoint, even when a different case uses the same resident session.
 type caseCheckpoint struct {
-	Step           string `json:"step"`
-	Seat           string `json:"seat"`
-	Session        string `json:"session"`
-	Repo           string `json:"repo"`
-	Branch         string `json:"branch"`
+	Step    string `json:"step"`
+	Seat    string `json:"seat"`
+	Session string `json:"session"`
+	Repo    string `json:"repo"`
+	Branch  string `json:"branch"`
 	Base    string `json:"base,omitempty"`
 	Head    string `json:"head,omitempty"`
 }
@@ -257,10 +257,21 @@ func (s *Service) acquireCaseWorkspace(ctx context.Context, c *caseflow.Case, se
 		}
 	}
 	base := branch
+	if r, lookupErr := s.caseRelease(ctx, c); lookupErr != nil {
+		return port.Cell{}, nil, k, lookupErr
+	} else if rb := r.EffectiveReleaseBranch(); rb != "" {
+		if branch != rb {
+			return port.Cell{}, nil, k, branchMismatch(branch, rb)
+		}
+		base, err = s.ensureRemoteReleaseBranch(ctx, c.WorkspaceID, seat.RepoID, rb, r.EffectiveBaseBranch())
+		if err != nil {
+			return port.Cell{}, nil, k, err
+		}
+	} else if k.Head == "" {
+		base = s.syncAutoPRBaseRef(ctx, c.WorkspaceID, seat.RepoID, base)
+	}
 	if k.Head != "" {
 		base = k.Head
-	} else {
-		base = s.syncAutoPRBaseRef(ctx, c.WorkspaceID, seat.RepoID, base)
 	}
 	var cell port.Cell
 	var release func()

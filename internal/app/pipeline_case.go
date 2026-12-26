@@ -94,10 +94,6 @@ func (s *Service) validateAndPreparePactExecution(ctx context.Context, p pact.Pa
 	if s.cells == nil || s.runners == nil || s.artifacts == nil || len(s.delegates) == 0 {
 		return nil, "", ErrEngineNotConfigured
 	}
-	if opts.TargetBranch == "" {
-		opts.TargetBranch = "main"
-	}
-
 	// SECURITY INVARIANT (Critical #2): always verify p's digest against the persisted pact.ratified event in the Case ledger!
 	ledgerSHA, err := s.loadRatifiedPactDigest(ctx, p.CaseID, p.PactID)
 	if err != nil {
@@ -131,6 +127,14 @@ func (s *Service) validateAndPreparePactExecution(ctx context.Context, p pact.Pa
 	}
 
 	seats, err := s.ListSeats(ctx, zone.Secure)
+	if err != nil {
+		return nil, "", err
+	}
+	repoHint := ""
+	if len(p.Tasks) > 0 {
+		repoHint = seats[p.Tasks[0].Seat].RepoID
+	}
+	opts.TargetBranch, err = s.caseBranch(ctx, c, repoHint, opts.TargetBranch)
 	if err != nil {
 		return nil, "", err
 	}

@@ -277,19 +277,12 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 	if err != nil {
 		return AutonomousSolveResult{}, err
 	}
-	targetBranch := strings.TrimSpace(req.TargetBranch)
-	if targetBranch == "" && strings.TrimSpace(c.TargetReleaseID) != "" {
-		if rels, rErr := s.ListReleases(ctx, zone.Secure); rErr == nil {
-			if rel, ok := rels[strings.TrimSpace(c.TargetReleaseID)]; ok {
-				if rb := rel.EffectiveReleaseBranch(); rb != "" {
-					_ = s.ensureRemoteReleaseBranch(ctx, c.WorkspaceID, seat.RepoID, rb, rel.EffectiveBaseBranch())
-					targetBranch = rb
-				}
-			}
-		}
+	targetBranch, err := s.caseBranch(ctx, c, seat.RepoID, req.TargetBranch)
+	if err != nil {
+		return AutonomousSolveResult{}, err
 	}
-	if targetBranch == "" {
-		targetBranch = s.ResolveDefaultBranchForRepo(seat.RepoID)
+	if b := strings.TrimSpace(req.ConflictBaseBranch); b != "" && b != targetBranch {
+		return AutonomousSolveResult{}, branchMismatch(b, targetBranch)
 	}
 	seatEP, err := s.resolveSeatEndpoint(seat.Zone, seat.EndpointProfile)
 	if err != nil {

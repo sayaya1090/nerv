@@ -364,7 +364,25 @@ func (s *Service) validateSeatRepoID(repoID string) error {
 
 func (s *Service) createTaskWorkCell(ctx context.Context, repoID, caseID, taskID string, z zone.Zone, baseRef string) (port.Cell, error) {
 	if z == zone.Secure {
-		baseRef = s.syncAutoPRBaseRef(ctx, "", repoID, baseRef)
+		c, err := s.LoadCase(ctx, caseID)
+		if err != nil {
+			return port.Cell{}, err
+		}
+		r, err := s.caseRelease(ctx, c)
+		if err != nil {
+			return port.Cell{}, err
+		}
+		if rb := r.EffectiveReleaseBranch(); rb != "" {
+			if rb != baseRef {
+				return port.Cell{}, branchMismatch(baseRef, rb)
+			}
+			baseRef, err = s.ensureRemoteReleaseBranch(ctx, c.WorkspaceID, repoID, rb, r.EffectiveBaseBranch())
+			if err != nil {
+				return port.Cell{}, err
+			}
+		} else {
+			baseRef = s.syncAutoPRBaseRef(ctx, c.WorkspaceID, repoID, baseRef)
+		}
 	}
 	if repoID != "" {
 		rcp, ok := s.cells.(port.RepoCellProvider)

@@ -14,6 +14,9 @@ import (
 )
 
 func (f *fakeReleasePRConnector) BranchHead(context.Context, string) (string, error) {
+	if len(f.mergedLog) == 0 && f.initialTip != "" {
+		return f.initialTip, nil
+	}
 	return f.mergeSHA, nil
 }
 
@@ -49,7 +52,7 @@ func TestReleasePRRepositoryScopeAndRecovery(t *testing.T) {
 		}
 	}
 	old := strings.Repeat("c", 40)
-	rel := delivery.Release{ReleaseID: "REL-17", Version: "1.0", Title: "scoped merge", Zone: zone.Secure, IncludedCases: []string{c.ID, ref.ID}, TestSchedule: []delivery.TestMilestone{{MilestoneID: "qa", Title: "QA", Status: delivery.MilestonePassed}}, Deployment: delivery.DeploymentPlan{Environment: delivery.EnvStaging, Connector: app.name, CandidateSHA: old, RollbackRef: "v0"}}
+	rel := delivery.Release{ReleaseID: "REL-17", ReleaseBranch: "none", Version: "1.0", Title: "scoped merge", Zone: zone.Secure, IncludedCases: []string{c.ID, ref.ID}, TestSchedule: []delivery.TestMilestone{{MilestoneID: "qa", Title: "QA", Status: delivery.MilestonePassed}}, Deployment: delivery.DeploymentPlan{Environment: delivery.EnvStaging, Connector: app.name, CandidateSHA: old, RollbackRef: "v0"}}
 	if _, err := s.PlanRelease(ctx, rel); err != nil {
 		t.Fatal(err)
 	}

@@ -104,6 +104,7 @@ func setupSlowReleaseTestServer(t *testing.T, apiDelay time.Duration) (*web.Serv
 	// Active release (planning) with 3 included cases + candidate SHA
 	if _, err := svc.PlanRelease(ctx, delivery.Release{
 		ReleaseID:     "REL-ACTIVE-1",
+		ReleaseBranch: "none",
 		Version:       "v1.2.0",
 		Title:         "Active Release",
 		Zone:          zone.Secure,
@@ -126,6 +127,7 @@ func setupSlowReleaseTestServer(t *testing.T, apiDelay time.Duration) (*web.Serv
 	// Finalized release (released) — should NOT trigger live PR/CI probes
 	if _, err := svc.PlanRelease(ctx, delivery.Release{
 		ReleaseID:     "REL-DONE-1",
+		ReleaseBranch: "none",
 		Version:       "v1.1.0",
 		Title:         "Already Released",
 		Zone:          zone.Secure,
