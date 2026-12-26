@@ -101,9 +101,21 @@
       const body = JSON.parse(source);
       const data = body.workData || {};
       delete body.workData;
+      let parent = $("nerv-view"), panelKey = "work";
       if (owner) {
         draw(JSON.stringify(body), detail);
-        if (!body.seats?.some(s => s.seat_id === owner)) return;
+        parent = $("seat-hub-body");
+        if (!Object.values(body.seats || {}).some(s => s?.seat_id === owner) || parent?.dataset.seatHubPanel !== "work") return;
+        panelKey = "seat-hub-content/" + owner;
+        if (!data.history) {
+          renderPanel(parent, panelKey, "loading", root => {
+            const status = document.createElement("p");
+            status.setAttribute("role", "status");
+            status.textContent = t("shell.loading", "Loading…");
+            root.append(status);
+          });
+          return;
+        }
       }
       const cases = (owner ? data.cases : body)?.cases || [];
       const history = data.history || {};
@@ -127,7 +139,7 @@
       });
       const manage = zone === "secure" && (manager || workspaceRole === "admin");
       const related = id ? cases.filter(c => tab === "routines" ? c.source_routine_id === id : tab === "cases" && c.parent_case === id) : [];
-      renderPanel($("nerv-view"), "work", JSON.stringify([route, params.toString(), scoped, related, history.next_cursor, manage, body.can_create_workspace_case]), root => {
+      renderPanel(parent, panelKey, JSON.stringify([route, params.toString(), scoped, related, history.next_cursor, manage, body.can_create_workspace_case]), root => {
         renderWork(root, route, params, scoped, filtered, history, manage, body.can_create_workspace_case, related);
       });
       if (nativeCases) {

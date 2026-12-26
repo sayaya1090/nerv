@@ -1696,6 +1696,7 @@
     ".new-case-panel",
     ".new-release-panel",
     ".new-seat-panel",
+    ".seat-switch-box",
     "#routine-editor-form",
     "#proj-form",
     "#workspace-form",
@@ -2300,6 +2301,22 @@
     const work = workRoute(menu.id, curAppPath, detail);
     const routeKey = routeIdentity(menu.id, detail);
     const sameRoute = mountedRoute === routeKey && mountedWorkspace === workspaceID;
+    // Tab navigation uses the last authorized snapshot immediately. Keep the
+    // normal cancellable request for fresh data, including history navigation.
+    const sameSeat = menu.id === "seats" && detail && mountedOutput?.menu === "seats" &&
+      mountedWorkspace === workspaceID && mountedOutput.zone === zone &&
+      mountedOutput.lang === lang &&
+      detail.replace(/\/edit$/, "") === mountedOutput.detail.replace(/\/edit$/, "") &&
+      $("seat-hub-tabs") && panels.size > 0;
+    if (sameSeat && !opts.refreshing) {
+      // A cached work renderer closes over the previous tab and filters.
+      // Rebind it before drawing so a late stream update cannot restore old content.
+      const seatDraw = modules.get("seats");
+      mountedOutput.draw = work ? workRenderer(work, seatDraw) : seatDraw;
+      mountedOutput.detail = detail;
+      mountedRoute = routeKey;
+      drawSnapshot(mountedOutput.draw, JSON.stringify(mountedOutput.body), detail, false);
+    }
     const reduced = Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
     const ROUTE_LEAVE_MS = 110;
     let swapped = false;
@@ -2311,7 +2328,7 @@
     if (!silent) {
       showNotice("");
       scheduleProgress();
-      if (!sameRoute) {
+      if (!sameRoute && !sameSeat) {
         const curView = $("nerv-view");
         if (curView) {
           const hasExisting = Boolean(curView.firstElementChild) && !curView.querySelector(".nerv-skeleton-grid");
@@ -2387,9 +2404,10 @@
         }
         if (pendingOutput) mergeOutput(menu.id, body, pendingOutput.tails);
         if (fetchingOutput === pendingOutput) fetchingOutput = undefined;
+        if (sameSeat && hasActiveDirtyForm()) return;
         if (workData?.history) body.workData = workData;
         const source = JSON.stringify(body);
-        const update = opts.refreshing && sameRoute && panels.size > 0;
+        const update = (sameSeat || (opts.refreshing && sameRoute)) && panels.size > 0;
         if (update && lastBody === source) return;
         if (!update) {
           runPageCleanups();
@@ -2400,7 +2418,7 @@
         if (!update) applyStaggerEnter($("nerv-view"));
         mountedRoute = routeKey;
         mountedWorkspace = workspaceID;
-        mountedOutput = outputView ? {menu:menu.id, body, draw, detail, zone} : undefined;
+        mountedOutput = outputView ? {menu:menu.id, body, draw, detail, zone, lang} : undefined;
         mountedReleases = menu.id === "releases" ? {body, draw, detail, zone} : undefined;
         if (!silent && (menu.id !== lastMenuId || detail !== lastDetail)) {
           window.scrollTo(0, 0);
@@ -6075,9 +6093,21 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       const body = JSON.parse(source);
       const data = body.workData || {};
       delete body.workData;
+      let parent = $("nerv-view"), panelKey = "work";
       if (owner) {
         draw(JSON.stringify(body), detail);
-        if (!body.seats?.some(s => s.seat_id === owner)) return;
+        parent = $("seat-hub-body");
+        if (!Object.values(body.seats || {}).some(s => s?.seat_id === owner) || parent?.dataset.seatHubPanel !== "work") return;
+        panelKey = "seat-hub-content/" + owner;
+        if (!data.history) {
+          renderPanel(parent, panelKey, "loading", root => {
+            const status = document.createElement("p");
+            status.setAttribute("role", "status");
+            status.textContent = t("shell.loading", "Loading…");
+            root.append(status);
+          });
+          return;
+        }
       }
       const cases = (owner ? data.cases : body)?.cases || [];
       const history = data.history || {};
@@ -6101,7 +6131,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       });
       const manage = zone === "secure" && (manager || workspaceRole === "admin");
       const related = id ? cases.filter(c => tab === "routines" ? c.source_routine_id === id : tab === "cases" && c.parent_case === id) : [];
-      renderPanel($("nerv-view"), "work", JSON.stringify([route, params.toString(), scoped, related, history.next_cursor, manage, body.can_create_workspace_case]), root => {
+      renderPanel(parent, panelKey, JSON.stringify([route, params.toString(), scoped, related, history.next_cursor, manage, body.can_create_workspace_case]), root => {
         renderWork(root, route, params, scoped, filtered, history, manage, body.can_create_workspace_case, related);
       });
       if (nativeCases) {
@@ -14545,7 +14575,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           return;
         }
         const confirmDlg = $("confirm");
-        if (confirmDlg && confirmDlg.open) { closeConfirm(); return; }
+        if (confirmDlg && confirmDlg.open) { e.preventDefault(); closeConfirm(); return; }
         if (dockOpen && (window.innerWidth <= 960 || document.body.classList.contains("dock-overlay"))) {
           setDockDrawerOpen(false);
         }
@@ -15997,6 +16027,17 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       }
     });
     window.addEventListener("popstate",()=>{
+      // Browser history bypasses go(). Keep an unsaved companion editor mounted
+      // when the operator declines to leave, before switching workspace or view.
+      const editor = document.querySelector("#seat-hub-body .seat-switch-box[open]");
+      if (editor && mountedOutput?.menu === "seats" && hasActiveDirtyForm()) {
+        if (!window.confirm(t("shell.confirm.leave_dirty_body", "저장하지 않은 변경 사항이 있습니다. 페이지를 이동하면 입력 내용이 사라집니다."))) {
+          const seat = mountedOutput.detail.replace(/\/edit$/, "");
+          history.pushState(null, "", buildAppURL("/companions/" + encodeURIComponent(seat) + "/edit"));
+          return;
+        }
+        clearFormDirty();
+      }
       if (typeof syncProvisionRoute === "function") {
         syncProvisionRoute(appPath());
       }
