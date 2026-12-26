@@ -29,8 +29,17 @@ function extractFunction(name) {
   throw new Error(`unterminated function ${name}`);
 }
 
+function extractConstBlock(name) {
+  const sig = `  const ${name} = `;
+  const start = src.indexOf(sig);
+  assert(start > 0, `const ${name} not found in console.js`);
+  const end = src.indexOf("  });", start);
+  assert(end > start, `unterminated const ${name}`);
+  return src.slice(start, end + 5);
+}
+
 const applyOptimisticMilestonePatch = new Function(
-  `${extractFunction("applyOptimisticMilestonePatch")}\nreturn applyOptimisticMilestonePatch;`
+  `${extractConstBlock("NERV_ENUMS")}\n${extractFunction("applyOptimisticMilestonePatch")}\nreturn applyOptimisticMilestonePatch;`
 )();
 
 function makeReleaseRow() {

@@ -13,7 +13,9 @@ import com.google.gwt.json.client.JSONArray;
 import com.google.gwt.json.client.JSONValue;
 import com.google.gwt.storage.client.Storage;
 import dev.sayaya.nerv.bridge.CaseState;
+import dev.sayaya.nerv.bridge.EnvironmentKind;
 import dev.sayaya.nerv.bridge.Host;
+import dev.sayaya.nerv.bridge.MilestoneMode;
 import dev.sayaya.nerv.bridge.ReleaseState;
 import dev.sayaya.nerv.components.FlowGraph;
 import com.google.gwt.json.client.JSONString;
@@ -187,7 +189,7 @@ final class ReleasePlanForm {
         if (selectedProj != null) {
             Set<String> projWfs = new LinkedHashSet<>();
             for (JSONObject ms : host.objects(selectedProj, "milestones")) {
-                if (!"ci_auto".equals(str(ms, "mode").trim())) continue;
+                if (!MilestoneMode.CI_AUTO.matches(str(ms, "mode"))) continue;
                 String wf = str(ms, "workflow").trim();
                 if (!wf.isEmpty()) projWfs.add(wf);
             }
@@ -487,8 +489,8 @@ final class ReleasePlanForm {
                     add(top, "span", isSel ? "✓" : "○").className = "rel-case-chip-check";
                     add(top, "strong", pname.isEmpty() ? pid : pname).className = "rel-pipe-node-title";
                     if (!penv.isEmpty()) {
-                        boolean isProdEnv = "production".equals(penv) || "prod".equals(penv);
-                        boolean isPostEnv = "post_release".equals(penv);
+                        boolean isProdEnv = EnvironmentKind.PRODUCTION.matches(penv);
+                        boolean isPostEnv = EnvironmentKind.POST_RELEASE.matches(penv);
                         HTMLElement eb = add(top, "span", isProdEnv
                                 ? Labels.t("releases.env.prodBadge", "운영 (승인 배포)")
                                 : (isPostEnv ? Labels.t("releases.env.postBadge", "후처리 (자동 완료)") : Labels.t("releases.env.stagingBadge", "스테이징 (자동 승격)")));
@@ -1150,7 +1152,7 @@ final class ReleasePlanForm {
                 String pid = str(p, "project_id").trim();
                 if (!host.selectedTargetIds.contains(pid) && !pid.equals(host.selectedProjectId)) continue;
                 for (JSONObject ms : host.objects(p, "milestones")) {
-                    if ("ci_auto".equals(str(ms, "mode"))) continue;
+                    if (MilestoneMode.CI_AUTO.matches(str(ms, "mode"))) continue;
                     JSONObject item = new JSONObject();
                     item.put("milestone_id", new JSONString(str(ms, "milestone_id")));
                     item.put("stage_id", new JSONString(pid));

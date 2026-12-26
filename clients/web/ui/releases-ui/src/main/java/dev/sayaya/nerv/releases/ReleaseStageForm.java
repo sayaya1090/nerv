@@ -11,7 +11,9 @@ import com.google.gwt.json.client.JSONValue;
 import dev.sayaya.nerv.components.SubscriptionBag;
 import dev.sayaya.rx.Observable;
 import dev.sayaya.rx.subject.BehaviorSubject;
+import dev.sayaya.nerv.bridge.EnvironmentKind;
 import dev.sayaya.nerv.bridge.Host;
+import dev.sayaya.nerv.bridge.MilestoneMode;
 import dev.sayaya.nerv.components.FlowGraph;
 import dev.sayaya.nerv.components.Icons;
 import dev.sayaya.nerv.components.Labels;
@@ -378,8 +380,8 @@ final class ReleaseStageForm {
             branchInput.style.setProperty("display", hasUpstreams ? "none" : "");
             String sourceLabel = hasUpstreams ? Labels.t("releases.proj.candidateInherit", "선행 후보 상속") + " (" + String.join(", ", selectedUpstreams) + ")" : (br.isEmpty() ? "main" : br);
             recPill(recSummaryEl, hasUpstreams ? Labels.t("releases.proj.deploySource", "배포 소스") : Labels.t("releases.proj.branchShort", "브랜치"), sourceLabel, true);
-            boolean isProdSummary = "production".equalsIgnoreCase(env) || "prod".equalsIgnoreCase(env) || env.isEmpty();
-            boolean isPostSummary = "post_release".equalsIgnoreCase(env);
+            boolean isProdSummary = EnvironmentKind.PRODUCTION.matches(env) || env.isEmpty();
+            boolean isPostSummary = EnvironmentKind.POST_RELEASE.matches(env);
             String envLabel = isProdSummary ? Labels.t("releases.env.prodBadge", "운영 (승인 배포)") : (isPostSummary ? Labels.t("releases.env.postBadge", "후처리 (자동 완료)") : Labels.t("releases.env.stagingBadge", "스테이징 (자동 승격)"));
             String envShort = isProdSummary ? Labels.t("releases.env.prodShort", "운영") : (isPostSummary ? Labels.t("releases.env.postShort", "후처리") : Labels.t("releases.env.stagingShort", "스테이징"));
             recPill(recSummaryEl, Labels.t("releases.proj.policyStrategy", "승인 정책 / 전략"), envLabel + " / " + strategyLabel(strat), true);
@@ -543,7 +545,7 @@ final class ReleaseStageForm {
                         mo.put("test_kind", new JSONString(m.testKind));
                         mo.put("trigger", new JSONString(m.trigger.isEmpty() ? "observe" : m.trigger));
                     }
-                    if ("script".equals(m.mode) && !m.script.trim().isEmpty()) {
+                    if (MilestoneMode.SCRIPT.matches(m.mode) && !m.script.trim().isEmpty()) {
                         mo.put("script", new JSONString(m.script.trim()));
                         if (!m.scriptArgsCsv.trim().isEmpty()) {
                             JSONArray sa = new JSONArray();
@@ -555,7 +557,7 @@ final class ReleaseStageForm {
                         }
                         if (m.detached) mo.put("detached", JSONBoolean.getInstance(true));
                     }
-                    if ("ci_auto".equals(m.mode)) {
+                    if (MilestoneMode.CI_AUTO.matches(m.mode)) {
                         if (!m.report.isEmpty()) mo.put("report", new JSONString(m.report));
                         if (!m.publishArtifact.isEmpty()) mo.put("publish_artifact", new JSONString(m.publishArtifact));
                         JSONArray required = new JSONArray();
@@ -732,10 +734,10 @@ final class ReleaseStageForm {
         if ("repo_file_with_fallback".equals(v)) return Labels.t("releases.fileFallback", "저장소 파일 우선, 없으면 콘솔 설정 사용");
         if ("inline".equals(v)) return Labels.t("releases.proj.srcInline", "콘솔 직접 관리 (inline)");
         if ("repo_file".equals(v)) return Labels.t("releases.proj.srcRepoFile", "저장소 파일 참조 (repo_file)");
-        if ("ci_auto".equals(v)) return Labels.t("releases.proj.modeAuto", "CI 자동 판정");
-        if ("script".equals(v)) return Labels.t("releases.proj.modeScript", "로컬 스크립트 실행");
-        if ("agent_auto".equals(v)) return Labels.t("releases.proj.modeAgentAuto", "에이전트 자동 검증");
-        if ("manual".equals(v)) return Labels.t("releases.proj.modeManual", "수동 확인");
+        if (MilestoneMode.CI_AUTO.matches(v)) return Labels.t("releases.proj.modeAuto", "CI 자동 판정");
+        if (MilestoneMode.SCRIPT.matches(v)) return Labels.t("releases.proj.modeScript", "로컬 스크립트 실행");
+        if (MilestoneMode.AGENT_AUTO.matches(v)) return Labels.t("releases.proj.modeAgentAuto", "에이전트 자동 검증");
+        if (MilestoneMode.MANUAL.matches(v)) return Labels.t("releases.proj.modeManual", "수동 확인");
         if ("sync".equals(v)) return Labels.t("releases.proj.scriptSync", "동기 실행 (종료 코드 판정)");
         if ("detached".equals(v)) return Labels.t("releases.proj.scriptDetached", "독립 실행 (detached · 재시작 허용)");
         if ("rolling".equals(v)) return "Rolling";

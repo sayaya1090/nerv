@@ -20,7 +20,7 @@ test('ReleaseProjects exposes agent_auto milestone mode option, hint, and stage 
   assert.match(src, /Arrays\.asList\("ci_auto",\s*"script",\s*"agent_auto",\s*"manual"\)/);
   assert.match(src, /releases\.proj\.modeAgentAuto/);
   assert.match(src, /releases\.proj\.agentAutoHint/);
-  assert.match(src, /"agent_auto"\.equals\(mode\)/);
+  assert.match(src, /MilestoneMode\.AGENT_AUTO\.matches\(mode\)/);
 });
 
 test('MilestoneKanban and MilestoneDetailModal link verification_case_id and show agent_auto badge', () => {

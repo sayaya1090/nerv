@@ -12,6 +12,7 @@ import com.google.gwt.json.client.JSONArray;
 import com.google.gwt.json.client.JSONValue;
 import com.google.gwt.storage.client.Storage;
 import dev.sayaya.nerv.bridge.CaseState;
+import dev.sayaya.nerv.bridge.EnvironmentKind;
 import dev.sayaya.nerv.bridge.Host;
 import dev.sayaya.nerv.bridge.ReleaseState;
 import dev.sayaya.nerv.components.FlowGraph;
@@ -649,8 +650,8 @@ final class ReleasePipelineGraph {
                 add(top, "strong", stageName).className = "rel-pipe-node-title";
                 String env = proj == null ? "" : str(proj, "default_environment").trim();
                 if (!env.isEmpty()) {
-                    boolean isProdEnv = "production".equals(env) || "prod".equals(env);
-                    boolean isPostEnv = "post_release".equals(env);
+                    boolean isProdEnv = EnvironmentKind.PRODUCTION.matches(env);
+                    boolean isPostEnv = EnvironmentKind.POST_RELEASE.matches(env);
                     HTMLElement eb = add(top, "span", isProdEnv
                             ? Labels.t("releases.env.prodBadge", "운영 (승인 배포)")
                             : (isPostEnv ? Labels.t("releases.env.postBadge", "후처리 (자동 완료)") : Labels.t("releases.env.stagingBadge", "스테이징 (자동 승격)")));
@@ -702,7 +703,7 @@ final class ReleasePipelineGraph {
                         }
                     }
                     String candEnv = proj == null ? "" : str(proj, "default_environment").trim();
-                    boolean isProdCand = "production".equals(candEnv) || "prod".equals(candEnv);
+                    boolean isProdCand = EnvironmentKind.PRODUCTION.matches(candEnv);
                     boolean candApprovalReq = bool(activeRow, "deploy_approval_requested");
                     boolean candApprovalApproved = bool(activeRow, "deploy_approval_approved");
                     if (!blockingUps.isEmpty()) {
@@ -736,7 +737,7 @@ final class ReleasePipelineGraph {
             JSONObject proj = stageById.get(pid);
             if (proj == null) continue;
             String pEnv = str(proj, "default_environment").trim();
-            if (!"production".equals(pEnv) && !"prod".equals(pEnv)) continue;
+            if (!EnvironmentKind.PRODUCTION.matches(pEnv)) continue;
             List<JSONObject> pRows = stageReleases.get(pid);
             JSONObject activeRow = host.findFirstPendingForStage(pRows, pid, archivedIds, proj, host.selectedGraphReleaseId);
             if (activeRow == null) continue;

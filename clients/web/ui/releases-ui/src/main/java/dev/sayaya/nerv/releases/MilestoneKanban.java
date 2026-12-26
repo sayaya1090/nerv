@@ -10,6 +10,8 @@ import com.google.gwt.json.client.JSONArray;
 import com.google.gwt.json.client.JSONValue;
 import com.google.gwt.storage.client.Storage;
 import dev.sayaya.nerv.bridge.Host;
+import dev.sayaya.nerv.bridge.MilestoneMode;
+import dev.sayaya.nerv.bridge.MilestoneStatus;
 import dev.sayaya.nerv.components.FlowGraph;
 import com.google.gwt.json.client.JSONString;
 import elemental2.dom.DOMRect;
@@ -212,7 +214,7 @@ final class MilestoneKanban {
             String defCase = defaultCaseIds.get(i);
             String status = str(m, "status");
             boolean isManualMilestone = str(m, "workflow").isEmpty() && str(m, "script").isEmpty();
-            String effectiveStatus = (!stageLocked && !relFin && isManualMilestone && (status.isEmpty() || "pending".equals(status)))
+            String effectiveStatus = (!stageLocked && !relFin && isManualMilestone && (status.isEmpty() || MilestoneStatus.PENDING.matches(status)))
                     ? "running" : status;
             HTMLElement target;
             String laneKey;
@@ -291,7 +293,7 @@ final class MilestoneKanban {
                     stChip.setAttribute("title", Labels.t("releases.ms.openStageEdit", "배포 스테이지 편집 화면으로 이동"));
                     stChip.addEventListener("click", evt -> Host.go("/releases/stages/" + URL.encodePathSegment(stageId)));
                 }
-                if ("agent_auto".equals(msMode)) {
+                if (MilestoneMode.AGENT_AUTO.matches(msMode)) {
                     HTMLElement agentBadge = add(stRow, "span", Labels.t("releases.ms.agentAutoBadge", "에이전트 자동"));
                     agentBadge.className = "badge active";
                 }
@@ -311,7 +313,7 @@ final class MilestoneKanban {
                     lc.className = "ms-label-chip " + MilestoneDetailModal.labelColorClass(lbl);
                 }
                 if (!dueDate.isEmpty()) {
-                    String dueTone = MilestoneDetailModal.dueDateUrgencyTone(dueDate, "passed".equals(status) || "waived".equals(status));
+                    String dueTone = MilestoneDetailModal.dueDateUrgencyTone(dueDate, MilestoneStatus.fromWire(status).isDone());
                     HTMLElement dc = add(stRow, "span", dueDate);
                     dc.className = "ms-due-chip " + dueTone;
                     dc.setAttribute("title", Labels.t("releases.ms.dueDateTitle", "마감일: {0}", dueDate));
@@ -547,25 +549,25 @@ final class MilestoneKanban {
                 },false);
                 HTMLElement foot = add(card, "footer", "");
                 foot.className = "ms-card-footer";
-                if (!"passed".equals(effectiveStatus)) {
+                if (!MilestoneStatus.PASSED.matches(effectiveStatus)) {
                     HTMLElement passBtn = textActionWithIcon(foot, Labels.t("releases.s071", "통과 처리"),
                             () -> Host.updateReleaseMilestone(relId, msId, "passed", "", ""), Icons.CIRCLE_CHECK_SOLID);
                     passBtn.classList.add("ms-pass-btn");
                 }
-                if (!"running".equals(effectiveStatus) && !"passed".equals(effectiveStatus) && !"waived".equals(effectiveStatus)) {
+                if (!MilestoneStatus.RUNNING.matches(effectiveStatus) && !MilestoneStatus.fromWire(effectiveStatus).isDone()) {
                     textActionWithIcon(foot, Labels.t("releases.s072", "진행 시작"),
                             () -> Host.updateReleaseMilestone(relId, msId, "running", "", ""), Icons.GEARS);
                 }
-                if (!"failed".equals(status) && !"passed".equals(status) && !"waived".equals(status)) {
+                if (!MilestoneStatus.FAILED.matches(status) && !MilestoneStatus.fromWire(status).isDone()) {
                     HTMLElement failBtn = textActionWithIcon(foot, Labels.t("releases.s073", "실패 처리"),
                             () -> Host.updateReleaseMilestone(relId, msId, "failed", "", ""), Icons.BAN);
                     failBtn.classList.add("ms-fail-btn");
                 }
-                if (!approvedWaiveId.isEmpty() && !"waived".equals(status) && !"passed".equals(status)) {
+                if (!approvedWaiveId.isEmpty() && !MilestoneStatus.fromWire(status).isDone()) {
                     textActionWithIcon(foot, Labels.t("releases.s074", "승인 면제 적용"),
                             () -> Host.updateReleaseMilestone(relId, msId, "waived", "", approvedWaiveId), Icons.SHIELD_CHECK);
                 }
-                if (!"passed".equals(status) && !"waived".equals(status) && approvedWaiveId.isEmpty()) {
+                if (!MilestoneStatus.fromWire(status).isDone() && approvedWaiveId.isEmpty()) {
                     HTMLElement wBox = add(card, "details", "");
                     wBox.className = "ms-drawer-box waive-request-box";
                     HTMLElement wSum = add(wBox, "summary", "");

@@ -59,8 +59,8 @@
         changed = true;
         const anyChecked = m.checklist.some(it => it.checked);
         const curStatus = String(m.status || "").trim();
-        if (!String(m.workflow || "").trim() && anyChecked && (!curStatus || curStatus === "pending")) {
-          m.status = "running";
+        if (!String(m.workflow || "").trim() && anyChecked && (!curStatus || curStatus === NERV_ENUMS.MILESTONE_STATUS.PENDING)) {
+          m.status = NERV_ENUMS.MILESTONE_STATUS.RUNNING;
         }
       }
       break;
@@ -68,7 +68,7 @@
     if (!changed || !targetMilestone) return false;
     const relProj = String(rel.project_id || "").trim();
     const targetStage = String(targetMilestone.stage_id || relProj).trim();
-    const isPassed = st => st === "passed" || st === "waived";
+    const isPassed = st => st === NERV_ENUMS.MILESTONE_STATUS.PASSED || st === NERV_ENUMS.MILESTONE_STATUS.WAIVED;
     let allPassed = 0, allTotal = 0, allFailed = 0;
     let stagePassed = 0, stageTotal = 0, stageFailed = 0;
     for (const m of sched) {
@@ -76,16 +76,16 @@
       const st = String(m.status || "").trim();
       allTotal++;
       if (isPassed(st)) allPassed++;
-      else if (st === "failed") allFailed++;
+      else if (st === NERV_ENUMS.MILESTONE_STATUS.FAILED) allFailed++;
       const mStage = String(m.stage_id || "").trim();
       if (targetStage && (mStage === targetStage || (!mStage && targetStage === relProj))) {
         stageTotal++;
         if (isPassed(st)) stagePassed++;
-        else if (st === "failed") stageFailed++;
+        else if (st === NERV_ENUMS.MILESTONE_STATUS.FAILED) stageFailed++;
       }
     }
-    if (rel.state === "planning" && ["running", "passed", "failed", "waived"].includes(String(targetMilestone.status || "").trim())) {
-      rel.state = "testing";
+    if (rel.state === NERV_ENUMS.RELEASE_STATE.PLANNING && [NERV_ENUMS.MILESTONE_STATUS.RUNNING, NERV_ENUMS.MILESTONE_STATUS.PASSED, NERV_ENUMS.MILESTONE_STATUS.FAILED, NERV_ENUMS.MILESTONE_STATUS.WAIVED].includes(String(targetMilestone.status || "").trim())) {
+      rel.state = NERV_ENUMS.RELEASE_STATE.TESTING;
     }
     if (row && typeof row === "object") {
       if (row.readiness && typeof row.readiness === "object") {
