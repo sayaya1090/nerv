@@ -20,7 +20,8 @@ test("CASE-NERV-304: shell-ui menuPath, detailOf, syncURL, and NervConsole bridg
   assert.match(routingJs, /function syncURL\(path, replace = false\)/);
   assert.match(routingJs, /history\.pushState\(null, "", next\)/);
   assert.match(routingJs, /history\.replaceState\(null, "", next\)/);
-  assert.match(routingJs, /mountedRoute = JSON\.stringify\(\[zone, lang, menu\.id, nextDetail\]\)/);
+  assert.match(routingJs, /mountedRoute = routeIdentity\(menu\.id, nextDetail\)/);
+  assert.match(routingJs, /const routeKey = routeIdentity\(menu\.id, detail\)/);
   assert.match(routingJs, /function resolveLegacyProjectsRedirect\(rawPath\)/);
   assert.doesNotMatch(routingJs, /register\("projects",/);
 
