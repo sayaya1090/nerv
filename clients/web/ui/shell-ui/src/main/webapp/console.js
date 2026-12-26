@@ -5825,6 +5825,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       else if (current===epoch && err.status===400 && action.kind==="decision") {
         const key = action.body.case_id+"/"+action.body.decision_id;
         evidenceInvalidated?.(key);
+        emitEvidenceInvalidated(key);
         const card = panels.get("decision/" + key);
         if (card) card.inputs = null;
         lastBody = "";
@@ -6291,7 +6292,6 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       }
     });
   });
-
   // ============================================================================
   // CASE-NERV-861: Routine Execution History (/routines & /routines/<id>?run=RRUN-...)
   // ============================================================================

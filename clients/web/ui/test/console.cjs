@@ -48,6 +48,12 @@ async function run() {
     if(existsSync(join(state,'web-open.token'))) Object.assign(tokens,JSON.parse(readFileSync(join(state,'web-open.token'))));
     browser=await chromium.launch();
     const errors=[];
+    // Mocked responses need a JSON body even when the browser has an ETag.
+    function fetchFixture(route) {
+      const headers = {...route.request().headers()};
+      delete headers['if-none-match'];
+      return route.fetch({headers});
+    }
     async function login(value,path='/',setup,locale='ko-KR') {
       const page=await browser.newPage({locale});
       page.on('pageerror',err=>errors.push(err.message));
@@ -64,7 +70,8 @@ async function run() {
       return page;
     }
     // Verify JSON token unwrap (`web-session.token` pasted directly) AND raw token login!
-    const manager=await login(rawSessionJson);
+    // The empty test installation can redirect first-time users to onboarding.
+    const manager=await login(rawSessionJson,'/',page=>page.addInitScript(() => localStorage.setItem('nerv.onboarding.dismissed','1')));
     const observer=await login(tokens.secure_token,'/inbox');
     await manager.locator('.dash-actions').waitFor();
     await manager.locator('#railNav .dest[href="/inbox"]').click();
@@ -96,11 +103,18 @@ async function run() {
     const assertDecisionActionsAligned = async () => {
       const footer = manager.locator('md-outlined-card[data-decision-id] > footer').first();
       const aligned = await footer.evaluate(el => {
-        const last = el.lastElementChild.getBoundingClientRect();
         const row = el.getBoundingClientRect();
+        if (matchMedia('(max-width: 520px)').matches) {
+          // Mobile card actions stack at full width (22-mobile-deck-responsive.css).
+          return Array.from(el.children).every(child => {
+            const box = child.getBoundingClientRect();
+            return Math.abs(box.left - row.left) < 2 && Math.abs(box.right - row.right) < 2;
+          });
+        }
+        const last = el.lastElementChild.getBoundingClientRect();
         return Math.abs(last.right - row.right) < 2 && last.width < row.width;
       });
-      assert(aligned, 'decision controls should sit at the right edge at their natural width');
+      assert(aligned, 'decision controls must fill mobile rows or align right at natural width on desktop');
     };
     await assertDecisionActionsAligned();
     await manager.setViewportSize({width: 375, height: 800});
@@ -147,6 +161,9 @@ async function run() {
     const expiredAttempt = manager.waitForResponse(r => r.url().endsWith('/api/decisions/resolve'));
     await manager.locator('#apply').click();
     assert.equal((await expiredAttempt).status(), 400);
+    // A response arrives before the invalidated card has refreshed.
+    await manager.locator('#apply').waitFor({state:'hidden'});
+    await manager.waitForFunction(() => !document.getElementById('apply').disabled);
     const reminted = manager.waitForResponse(r => r.url().endsWith('/api/decisions/evidence'));
     await approveBtn.click();
     assert.equal((await reminted).status(), 200);
@@ -246,7 +263,7 @@ async function run() {
     let outputVersion = 1;
     const casesApi = '**/api/cases?zone=secure*';
     await manager.route(casesApi, async route => {
-      const response = await route.fetch();
+      const response = await fetchFixture(route);
       const snapshot = await response.json();
       const row = snapshot.cases.find(item => item.case_id === 'CASE-UI');
       row.active_runs = [{run_id:'run-a', seat_id:'orders-api', latest_output:'unchanged output'},
@@ -276,7 +293,7 @@ async function run() {
 
     // Verify Markdown rendering in [최근 출력] (.agent-output-tail) and mutual replacement with [최근 출력 전문 펼치기]!
     await manager.route(casesApi, async route => {
-      const response = await route.fetch();
+      const response = await fetchFixture(route);
       const snapshot = await response.json();
       const row = snapshot.cases.find(item => item.case_id === 'CASE-UI');
       row.active_runs = [{
@@ -612,7 +629,7 @@ async function run() {
     await manager.locator('.connector-workflows-panel').getByText('NERV_MISSING_GH_TOKEN_P23', {exact: false}).first().waitFor();
 
     const tagPage=await login(tokens.secure_token,'/cases',page=>page.route('**/api/cases?zone=secure',async route=>{
-      const response=await route.fetch();
+      const response=await fetchFixture(route);
       const payload=await response.json();
       payload.issues=[
         {issue_id:'ISS-FIRST',title:'Earlier report',source_created_at:'2026-12-01T10:00:00+09:00',tags:{handling:'question',labels:['docs']}},
@@ -712,7 +729,7 @@ async function run() {
     assert.equal(darkSurface, '#07090b');
     const handoff = await login(tokens.secure_token, '/cases/CASE-UI', page =>
       page.route('**/api/cases?zone=secure*', async route => {
-        const response = await route.fetch();
+        const response = await fetchFixture(route);
         const body = await response.json();
         const parent = body.cases.find(c => c.case_id === 'CASE-UI');
         parent.submitted_results = [{seat:'lead',step:'review',report:'**Verified evidence**'}];
@@ -737,7 +754,7 @@ async function run() {
 
     const usersPage=await login(tokens.secure_token,'/cases',async page=>{
       await page.route('**/api/menus*',async route=>{
-        const response=await route.fetch(), data=await response.json();
+        const response=await fetchFixture(route), data=await response.json();
         await route.fulfill({response,json:{...data,user_management:true,external_login:true,remote_work:true}});
       });
       let users=[];
@@ -760,7 +777,7 @@ async function run() {
       }else await route.fulfill({json:{requests:returned?[]:[handoffJob]}});
     });
     await usersPage.route('**/api/inbox?zone=secure', async route=>{
-      const response=await route.fetch(), body=await response.json();
+      const response=await fetchFixture(route), body=await response.json();
       await route.fulfill({response,json:{...body,remote_requests:returned?[]:[handoffJob]}});
     });
     await usersPage.evaluate(()=>window.NervConsole.go('/inbox'));
@@ -804,7 +821,7 @@ async function run() {
     await reviewer.close();
 
     const create = await login(tokens.secure_token,'/seats',page => page.route('**/api/seats?zone=secure',async route => {
-      const response = await route.fetch();
+      const response = await fetchFixture(route);
       const body = await response.json();
       body.remote_nodes = [{node_id:'node-b',zone:'secure',project:'payments',online:true,
         seats:[{id:'orders-api',role:'Remote review',environment:'Windows',busy:false}]}];

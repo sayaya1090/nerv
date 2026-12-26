@@ -285,7 +285,14 @@ func (s *Service) checkPredecessorInclusion(ctx context.Context, target delivery
 	}
 	var preds []delivery.Release
 	for _, cand := range rels {
-		if cand.ReleaseID == target.ReleaseID || cand.State != delivery.ReleaseReleased {
+		if cand.ReleaseID == target.ReleaseID || cand.WorkspaceID != target.WorkspaceID {
+			continue
+		}
+		// A production deployment can be live while the overall release
+		// is still testing post-production milestones. Use the stage receipt
+		// binding, not a later plan revision, for that predecessor.
+		stageReleased := stageID != "" && cand.StageStates[stageID] == delivery.ReleaseReleased
+		if cand.State != delivery.ReleaseReleased && !(stageReleased && cand.State.CanDeploy() && compareReleaseSemVer(cand.Version, target.Version) < 0) {
 			continue
 		}
 		if s.GetReleaseArchive(cand.ReleaseID, target.Zone, cand.Zone).Archived {
@@ -317,6 +324,11 @@ func (s *Service) checkPredecessorInclusion(ctx context.Context, target delivery
 	pred := preds[0]
 	predBranch := pred.EffectiveReleaseBranch()
 	predRef := strings.TrimSpace(pred.Deployment.CandidateSHA)
+	if stageID != "" && len(pred.Deployment.Candidates) == 0 {
+		if deployed := strings.TrimSpace(pred.StageDeployedSHA[stageID]); deployed != "" {
+			predRef = deployed
+		}
+	}
 	if predRef == "" {
 		predRef = predBranch
 	}
@@ -334,6 +346,9 @@ func (s *Service) checkPredecessorInclusion(ctx context.Context, target delivery
 		return nil, cErr
 	}
 	if cmp.AheadBy <= 0 {
+		if deploying && cmp.Status != "behind" && cmp.Status != "identical" {
+			return nil, fmt.Errorf("predecessor inclusion unconfirmed: %q", cmp.Status)
+		}
 		return nil, nil
 	}
 	// If target's stored CandidateSHA is stale compared to its own live release/v* branch,
@@ -352,7 +367,7 @@ func (s *Service) checkPredecessorInclusion(ctx context.Context, target delivery
 		PredecessorReleaseID: pred.ReleaseID,
 		PredecessorVersion:   pred.Version,
 		PredecessorBranch:    predBranch,
-		PredecessorSHA:       strings.TrimSpace(pred.Deployment.CandidateSHA),
+		PredecessorSHA:       predRef,
 		TargetReleaseID:      target.ReleaseID,
 		TargetBranch:         targetBranch,
 		TargetSHA:            targetSHA,

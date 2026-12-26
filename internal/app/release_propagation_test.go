@@ -487,3 +487,35 @@ func TestCheckPredecessorReleaseInclusion_SelectsHighestSemVerWhenDeployedAtEmpt
 		t.Fatalf("expected highest SemVer predecessor v0.10.93 (REL-2026.12.26), got %s (%s)", gap.PredecessorVersion, gap.PredecessorReleaseID)
 	}
 }
+
+func TestPredecessorStageReleasedBeforePostProductionFinishes(t *testing.T) {
+	ctx := t.Context()
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	gh := &fakePropagationConnector{
+		fakeBackMergeConnector: fakeBackMergeConnector{fakeReleasePRConnector: fakeReleasePRConnector{name: "gh", target: "org/repo", allowPush: true}},
+		compareTable:           map[string]port.GitHubCompareResult{shaV91 + "..." + shaV90: {Status: "diverged", AheadBy: 4}},
+	}
+	s := NewService(st, nil).WithConnectors(map[string]port.ExternalConnector{"gh": gh})
+	prev := delivery.Release{
+		ReleaseID: "REL-PREV", Version: "v0.10.90", Title: "previous", Zone: zone.Secure, State: delivery.ReleaseTesting,
+		ReleaseBranch: "release/v0.10.90", TargetIDs: []string{"prod", "post"},
+		StageStates:      map[string]delivery.ReleaseState{"prod": delivery.ReleaseReleased},
+		StageDeployedSHA: map[string]string{"prod": shaV90},
+		TestSchedule:     []delivery.TestMilestone{{MilestoneID: "after", StageID: "post", Title: "after", Status: delivery.MilestonePending}},
+		Deployment:       delivery.DeploymentPlan{Environment: delivery.EnvStaging, Connector: "gh", CandidateSHA: shaV90, RollbackRef: "v0.10.89"},
+	}
+	if _, err := s.PlanRelease(ctx, prev); err != nil {
+		t.Fatal(err)
+	}
+	next := delivery.Release{ReleaseID: "REL-NEXT", Version: "v0.10.91", Zone: zone.Secure, ReleaseBranch: "release/v0.10.91", Deployment: delivery.DeploymentPlan{Connector: "gh", CandidateSHA: shaV91}}
+	gap, err := s.checkPredecessorInclusion(ctx, next, "prod", true)
+	if err != nil || gap == nil || gap.MissingCommits != 4 || gap.PredecessorSHA != shaV90 {
+		t.Fatal(gap, err)
+	}
+	if gap, err := s.checkPredecessorInclusion(ctx, next, "post", true); err != nil || gap != nil {
+		t.Fatal(gap, err)
+	}
+}

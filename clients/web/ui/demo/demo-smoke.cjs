@@ -613,7 +613,7 @@ async function run() {
     await viewer.locator('#workspace').waitFor();
     await viewer.locator('.dash-actions').waitFor();
     assert.match(new URL(viewer.url()).pathname, at('/dashboard'));
-    await viewer.locator(`#railNav .dest[href="${base}/cases"]`).click();
+    await viewer.locator(`#railNav .dest[href="${base}/work"]`).click();
     assert.equal(await viewer.locator('#zone').evaluate(el=>el.disabled===true), true);
     assert.equal(await viewer.locator(`#railNav .dest[href="${base}/inbox"]`).count(), 0);
     await viewer.locator('.work-card').first().waitFor();

@@ -519,7 +519,16 @@ func (s *Service) RequestDeployApprovalWithCandidate(ctx context.Context, _ stri
 		}
 	}
 	if effectiveRel.Deployment.CandidateSHA != "" {
-		if err := s.checkReleaseCandidate(ctx, effectiveRel, nil); err != nil {
+		var prs *delivery.ReleasePRReport
+		if effectiveRel.EffectiveReleaseBranch() != "" && effectiveRel.Deployment.Connector != "" {
+			prs = s.InspectReleasePRs(ctx, effectiveRel)
+			gate := delivery.ReadinessReport{Ready: true}
+			delivery.ApplyPRReadinessBlockers(&gate, prs)
+			if !gate.Ready {
+				return fmt.Errorf("%w: %s", delivery.ErrReleaseNotReady, strings.Join(gate.Blockers, "; "))
+			}
+		}
+		if err := s.checkReleaseCandidate(ctx, effectiveRel, prs); err != nil {
 			return fmt.Errorf("%w: %w", delivery.ErrReleaseNotReady, err)
 		}
 	}

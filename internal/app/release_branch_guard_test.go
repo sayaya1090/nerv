@@ -189,3 +189,81 @@ func TestDedicatedBranchPreparationFailure(t *testing.T) {
 		t.Fatal(err, rels)
 	}
 }
+
+func TestRecordStageRequiresPRAndPinnedCandidate(t *testing.T) {
+	for _, scenario := range []string{"unlinked", "lookup", "not propagated", "changed candidate", "valid"} {
+		t.Run(scenario, func(t *testing.T) {
+			ctx := t.Context()
+			var ids []int
+			if scenario != "unlinked" {
+				ids = []int{2}
+			}
+			s, conn, r := newBranchGuardFixture(t, ids...)
+			if _, _, err := s.UpdateReleaseMilestone(ctx, r.ReleaseID, "qa", delivery.MilestonePassed, "https://example.org/qa", "", "operator"); err != nil {
+				t.Fatal(err)
+			}
+			sha := r.Deployment.CandidateSHA
+			if len(ids) > 0 {
+				pr := conn.prs[2]
+				pr.State, pr.Merged, pr.MergeSHA = "closed", true, sha
+				if scenario == "not propagated" {
+					pr.BaseRef, pr.MergeSHA = "main", strings.Repeat("b", 40)
+				}
+				conn.prs[2] = pr
+			}
+			if scenario == "lookup" {
+				delete(conn.prs, 2)
+			}
+			if scenario == "changed candidate" {
+				sha = strings.Repeat("e", 40)
+			}
+			if scenario == "lookup" || scenario == "unlinked" || scenario == "not propagated" {
+				if err := s.RequestDeployApproval(ctx, "CASE-TEST", "dec_guard", r.ReleaseID); !errors.Is(err, delivery.ErrReleaseNotReady) {
+					t.Fatalf("unexpected approval result %v", err)
+				}
+			}
+			got, err := s.DeployReleaseStage(ctx, r.ReleaseID, sha, "")
+			if scenario == "valid" {
+				if err != nil || len(got.DeploymentReceipts) != 1 {
+					t.Fatalf("valid deployment: %v receipts=%d", err, len(got.DeploymentReceipts))
+				}
+				return
+			}
+			want := delivery.ErrReleaseNotReady
+			if scenario == "changed candidate" {
+				want = delivery.ErrDeployCandidateMismatch
+			}
+			if !errors.Is(err, want) {
+				t.Fatalf("got %v, want %v", err, want)
+			}
+			rels, err := s.ListReleases(ctx, r.Zone)
+			if err != nil || len(rels[r.ReleaseID].DeploymentReceipts) != 0 {
+				t.Fatal("deployment recorded despite failed gate", err)
+			}
+		})
+	}
+}
+
+func TestDedicatedInspectionMissingCaseAndPin(t *testing.T) {
+	s, conn, r := newBranchGuardFixture(t)
+	r.IncludedCases = []string{"CASE-UNKNOWN"}
+	r.PinnedPRs = []delivery.PinnedReleasePR{{Repo: conn.target, Number: 4, HeadSHA: strings.Repeat("d", 40)}}
+	rep := s.InspectReleasePRs(t.Context(), r)
+	gate := delivery.ReadinessReport{Ready: true}
+	delivery.ApplyPRReadinessBlockers(&gate, rep)
+	if gate.Ready || len(gate.Blockers) != 2 || rep.AllMerged {
+		t.Fatalf("missing evidence: %+v", gate)
+	}
+}
+
+func TestMergedPRCannotBypassPinnedHead(t *testing.T) {
+	s, conn, r := newBranchGuardFixture(t, 2)
+	p := conn.prs[2]
+	p.Merged, p.State, p.MergeSHA = true, "closed", conn.mergeSHA
+	conn.prs[2] = p
+	r.PinnedPRs = []delivery.PinnedReleasePR{{Repo: conn.target, Number: 2, HeadSHA: strings.Repeat("e", 40)}}
+	report := s.InspectReleasePRs(t.Context(), r)
+	if report.AllMerged || !report.PullRequests[0].HeadSHADrifted || report.PullRequests[0].Error == "" {
+		t.Fatalf("stale pin %+v", report)
+	}
+}

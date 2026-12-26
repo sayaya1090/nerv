@@ -24,7 +24,7 @@ async function check(browser, width) {
       case '/api/menus': return send({
         zone:'secure', workspace:{workspace_id:'nerv',name:'Nerv',role:viewer?'viewer':'admin'},
         workspaces:[{workspace_id:'nerv',name:'Nerv'}],can_operate:!viewer,
-        menus:['dashboard',...viewer?[]:['inbox'],'cases','releases','seats','hub'].map(id => ({id,title:id,path:id==='seats'?'/companions':'/'+id}))
+        menus:['dashboard',...viewer?[]:['inbox'],'cases','releases','seats','hub'].map(id => ({id,title:id,path:id==='seats'?'/companions':id==='cases'?'/work':'/'+id}))
       });
       case '/api/inbox':
         calls++;
@@ -85,9 +85,11 @@ async function check(browser, width) {
     assert.equal(new URL(page.url()).searchParams.get('ws'),'nerv');
     assert.equal(new URL(page.url()).searchParams.get('seat_id'),'qa');
     await page.locator('.dash-flow article a').last().click();
-    await page.waitForURL(/cases\/CASE-2/);
-    assert.equal(new URL(page.url()).searchParams.get('run'),'RUN-2');
-    await page.locator('[data-case-run="RUN-2"]').waitFor();
+    await page.waitForURL(url => url.pathname === '/work/runs/RUN-2');
+    assert.equal(new URL(page.url()).searchParams.get('ws'),'nerv');
+    const detail = page.locator('.work-view');
+    await detail.getByText('RUN-2', {exact:true}).waitFor();
+    assert.match(await detail.innerText(), /CASE-2/);
     await page.goBack();
     await page.locator('.dash-flow article').waitFor();
     assert.equal(new URL(page.url()).searchParams.get('type'),'case');
@@ -105,7 +107,7 @@ async function check(browser, width) {
     if (width>430) {
       viewer=true;
       await login('/cases/CASE-2?ws=nerv');
-      assert.equal(new URL(page.url()).pathname,'/cases/CASE-2');
+      assert.equal(new URL(page.url()).pathname,'/work/cases/CASE-2');
       const before=calls;
       await page.evaluate(()=>window.NervConsole.go('/dashboard'));
       await board.waitFor();
