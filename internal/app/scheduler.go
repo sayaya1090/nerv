@@ -26,16 +26,16 @@ type SchedulerConfig struct {
 
 // SchedulerJobStatus reports runtime state and last outcome of one periodic background job.
 type SchedulerJobStatus struct {
-	Job               string `json:"job"`
-	Kind              string `json:"kind,omitempty"` // "system"
-	Enabled           bool   `json:"enabled"`
-	Interval          string `json:"interval"`
+	Job               string        `json:"job"`
+	Kind              string        `json:"kind,omitempty"` // "system"
+	Enabled           bool          `json:"enabled"`
+	Interval          string        `json:"interval"`
 	LastRunAt         string        `json:"last_run_at,omitempty"`
 	NextRunAt         string        `json:"next_run_at,omitempty"`
 	LastStatus        RoutineStatus `json:"last_status"`
-	LastSummary       string `json:"last_summary,omitempty"`
-	ConsecutiveErrors int    `json:"consecutive_errors,omitempty"`
-	RunsTotal         int    `json:"runs_total"`
+	LastSummary       string        `json:"last_summary,omitempty"`
+	ConsecutiveErrors int           `json:"consecutive_errors,omitempty"`
+	RunsTotal         int           `json:"runs_total"`
 }
 
 // SchedulerStatus summarizes the background daemon's live state for Web Console Runtime (`/agents`) and CLI inspection.
@@ -75,6 +75,7 @@ func newScheduler(svc *Service, cfg SchedulerConfig) *Scheduler {
 	sc.resetJobEntriesLocked()
 	sc.loadRoutinesLocked()
 	sc.loadRoutineRunsLocked()
+	sc.recoverInterruptedRoutines()
 	return sc
 }
 

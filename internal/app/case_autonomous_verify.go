@@ -13,6 +13,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/ledger"
 	"github.com/sayaya1090/nerv/internal/core/pact"
+	"github.com/sayaya1090/nerv/internal/core/work"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
 )
@@ -169,7 +170,7 @@ func (s *Service) solveCaseBySteps(
 			c, stepSeat, stepSessID, req.ResetFresh, i, len(workingSteps), workingSteps[i].Title, prevSummary, extraPrompt, prNote,
 		)
 		protectedBefore := snapshotProtectedCellPaths(workCell.Path)
-		var runID string
+		runID := s.previousSolveRun(c, stepSeat.Zone, req.attempt, "step", workingSteps[i].StepID)
 		var stepPrompt string
 		var out port.RunOutput
 		var excerptText string
@@ -181,6 +182,11 @@ func (s *Service) solveCaseBySteps(
 		stepResumePrompt := ""
 
 		for stepTurn := 0; ; stepTurn++ {
+			previousRunID := runID
+			attempt := req.attempt
+			if stepTurn > 0 {
+				attempt = work.Resume
+			}
 			runID = fmt.Sprintf("%s-%s-%x", c.ID, workingSteps[i].StepID, time.Now().UTC().UnixNano())
 			stepOwnedRunIDs[runID] = struct{}{}
 			s.registerSteeringLoopRun(runID)
@@ -199,14 +205,11 @@ func (s *Service) solveCaseBySteps(
 			} else {
 				stepPrompt = fmt.Sprintf("현재 담당 단계 (%d/%d): %s\n\n%s", i+1, len(workingSteps), workingSteps[i].Title, claimedSteer)
 			}
-			execCtx, finishRun := s.registerActiveRun(ctx, ActiveRunInfo{
+			execCtx, finishRun := s.registerWorkTurn(ctx, stepSeat, stepSessID, ActiveRunInfo{
+				Trigger: "step", Attempt: attempt, PreviousRunID: previousRunID,
 				RunID:          runID,
 				CaseID:         c.ID,
 				TaskID:         workingSteps[i].StepID,
-				SeatID:         stepSeat.SeatID,
-				SessionID:      stepSessID,
-				Delegate:       stepSeat.Delegate,
-				Zone:           effectiveVisibilityZone(c.Zone, stepSeat.Zone),
 				Mode:           "execute",
 				RequestSummary: workingSteps[i].Title,
 				RequestPrompt:  stepPrompt,

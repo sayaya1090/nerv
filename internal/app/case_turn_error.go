@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -39,9 +40,23 @@ func (s *Service) caseTurnError(ctx context.Context, runID string, out port.RunO
 	if text == "" {
 		text = strings.TrimSpace(s.ActiveRunOutputSnapshot(runID))
 	}
+	return workResponseError(text)
+}
+
+var errWorkQuota = errors.New("quota_exhausted")
+var errWorkEmpty = errors.New("에이전트 응답이 비어 있습니다 (empty_response)")
+
+func workResponseError(text string) error {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return errWorkEmpty
+	}
 	if !providerNotice.MatchString(text) {
 		return nil
 	}
 	failure := telemetry.ClassifyDelegateError(text)
+	if failure.State == telemetry.StateQuotaExhausted {
+		return fmt.Errorf("%w: %s (%s)", errWorkQuota, text, failure.RecoveryHint)
+	}
 	return fmt.Errorf("%s: %s (%s)", failure.State, text, failure.RecoveryHint)
 }

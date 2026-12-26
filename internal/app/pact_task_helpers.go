@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/sayaya1090/nerv/internal/core/work"
 	"os"
 	"path/filepath"
 	"slices"
@@ -109,6 +110,8 @@ func resolveConsultSchemaPath(cellPath string, task pact.Task, defaultSchemaPath
 
 // pactProducerTurnParams configures one producer Consult or Execute turn inside a work cell.
 type pactProducerTurnParams struct {
+	attempt           work.Attempt
+	previousRunID     string
 	runCtx            context.Context
 	isInterrupted     func(stepCtx, parentRunCtx context.Context) bool
 	p                 pact.Pact
@@ -140,6 +143,8 @@ type pactProducerTurnResult struct {
 // registration, output recording, steering acknowledgement, and interrupt detection.
 func (s *Service) runPactProducerTurn(params pactProducerTurnParams) pactProducerTurnResult {
 	attemptCtx, finishAttemptRun := s.registerActiveRun(params.runCtx, ActiveRunInfo{
+		Trigger: "pact", Attempt: params.attempt, PreviousRunID: params.previousRunID,
+		Model:          params.seat.Model,
 		RunID:          params.runID,
 		CaseID:         params.p.CaseID,
 		TaskID:         params.task.TaskID,

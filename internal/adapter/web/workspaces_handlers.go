@@ -422,7 +422,8 @@ func (s *Server) handleWorkspaceRunSchedulerRoutine(w http.ResponseWriter, r *ht
 		writeJSONError(w, http.StatusNotFound, "routine not found")
 		return
 	}
-	rt, err := s.svc.TriggerRoutineNow(r.Context(), id)
+	ctx := app.WithMCPCallerScope(r.Context(), app.MCPCallerScope{WorkspaceID: wc.current.ID, Role: zone.NormalizeCallerRole(wc.current.Role)})
+	rt, err := s.svc.TriggerRoutineNow(ctx, id)
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
