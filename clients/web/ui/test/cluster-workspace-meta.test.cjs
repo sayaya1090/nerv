@@ -29,7 +29,7 @@ test('CASE-NERV-522: join_cluster wizard previews workspace_meta and settings ma
 
   // 3. Shared-field edit confirm guard when paired peers > 0
   assert.match(authJs, /kind:\s*"unlock_shared_workspace_edit"/, '20-settings-auth.js must prompt confirm before editing shared fields when peers > 0');
-  assert.match(wsJs, /action\.kind==="unlock_shared_workspace_edit"/, 'submitDecision must handle unlock_shared_workspace_edit');
+  assert.match(wsJs, /unlock_shared_workspace_edit\(action\b/, 'submitDecision must handle unlock_shared_workspace_edit');
 
   // 4. CSS styles
   assert.match(css, /\.sync-scope-badge\.is-shared\s*\{/, 'CSS must style .sync-scope-badge.is-shared');
