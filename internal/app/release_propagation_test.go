@@ -24,6 +24,27 @@ type fakePropagationConnector struct {
 	nextNum      int
 }
 
+const (
+	shaV81 = "8181818181818181818181818181818181818181"
+	shaV83 = "8383838383838383838383838383838383838383"
+	shaV90 = "9090909090909090909090909090909090909090"
+	shaV91 = "9191919191919191919191919191919191919191"
+	shaV92 = "9292929292929292929292929292929292929292"
+	shaV93 = "9393939393939393939393939393939393939393"
+	shaV94 = "9494949494949494949494949494949494949494"
+)
+
+func (f *fakePropagationConnector) BranchHead(_ context.Context, branch string) (string, error) {
+	return map[string]string{
+		"release/v0.10.83": shaV83,
+		"release/v0.10.90": shaV90,
+		"release/v0.10.91": shaV91,
+		"release/v0.10.92": shaV92,
+		"release/v0.10.93": shaV93,
+		"release/v0.10.94": shaV94,
+	}[branch], nil
+}
+
 func (f *fakePropagationConnector) CompareRefs(_ context.Context, baseRef, headRef string) (port.GitHubCompareResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -90,9 +111,9 @@ func TestForwardMergeReleasedBranchToActiveReleases_PropagatesSkipsAndHandlesCon
 			},
 		},
 		compareTable: map[string]port.GitHubCompareResult{
-			"release/v0.10.91...sha-v90": {Status: "ahead", AheadBy: 3},
-			"release/v0.10.92...sha-v90": {Status: "identical", AheadBy: 0},
-			"release/v0.10.93...sha-v90": {Status: "diverged", AheadBy: 2, BehindBy: 1},
+			"release/v0.10.91..." + shaV90: {Status: "ahead", AheadBy: 3},
+			"release/v0.10.92..." + shaV90: {Status: "identical", AheadBy: 0},
+			"release/v0.10.93..." + shaV90: {Status: "diverged", AheadBy: 2, BehindBy: 1},
 		},
 		conflictBase: map[string]bool{
 			"release/v0.10.93": true,
@@ -132,10 +153,10 @@ func TestForwardMergeReleasedBranchToActiveReleases_PropagatesSkipsAndHandlesCon
 		return rels[id]
 	}
 
-	rel90 := planRel("REL-2026.12.25-v0.10.90", "v0.10.90", "release/v0.10.90", "sha-v90")
-	_ = planRel("REL-2026.12.25-v0.10.91", "v0.10.91", "release/v0.10.91", "sha-v91")
-	_ = planRel("REL-2026.12.25-v0.10.92", "v0.10.92", "release/v0.10.92", "sha-v92")
-	_ = planRel("REL-2026.12.25-v0.10.93", "v0.10.93", "release/v0.10.93", "sha-v93")
+	rel90 := planRel("REL-2026.12.25-v0.10.90", "v0.10.90", "release/v0.10.90", shaV90)
+	_ = planRel("REL-2026.12.25-v0.10.91", "v0.10.91", "release/v0.10.91", shaV91)
+	_ = planRel("REL-2026.12.25-v0.10.92", "v0.10.92", "release/v0.10.92", shaV92)
+	_ = planRel("REL-2026.12.25-v0.10.93", "v0.10.93", "release/v0.10.93", shaV93)
 
 	res := svc.ForwardMergeReleasedBranchToActiveReleases(ctx, rel90)
 	if len(res.Targets) != 3 {
@@ -171,7 +192,7 @@ func TestDeployRelease_PredecessorInclusionGateBlocksAndAllowsAfterMerge(t *test
 			},
 		},
 		compareTable: map[string]port.GitHubCompareResult{
-			"sha-v91...sha-v90": {Status: "ahead", AheadBy: 2},
+			shaV91 + "..." + shaV90: {Status: "ahead", AheadBy: 2},
 		},
 	}
 	svc := NewService(store, nil).WithConnectors(map[string]port.ExternalConnector{"github-nerv": fakeGH})
@@ -186,18 +207,18 @@ func TestDeployRelease_PredecessorInclusionGateBlocksAndAllowsAfterMerge(t *test
 		BaseBranch:    "main",
 		ReleaseBranch: "release/v0.10.90",
 		TestSchedule: []delivery.TestMilestone{
-			{MilestoneID: "ms-1", Title: "CI", Status: delivery.MilestonePassed, VerifiedSHA: "sha-v90"},
+			{MilestoneID: "ms-1", Title: "CI", Status: delivery.MilestonePassed, VerifiedSHA: shaV90},
 		},
 		Deployment: delivery.DeploymentPlan{
 			Connector:    "github-nerv",
 			Environment:  delivery.EnvStaging,
-			CandidateSHA: "sha-v90",
+			CandidateSHA: shaV90,
 			RollbackRef:  "v0.10.89",
 		},
 	}); err != nil {
 		t.Fatalf("PlanRelease v90: %v", err)
 	}
-	if _, err := svc.DeployRelease(ctx, "REL-2026.12.25-v0.10.90", "sha-v90"); err != nil {
+	if _, err := svc.DeployRelease(ctx, "REL-2026.12.25-v0.10.90", shaV90); err != nil {
 		t.Fatalf("DeployRelease v90 failed: %v", err)
 	}
 
@@ -211,12 +232,12 @@ func TestDeployRelease_PredecessorInclusionGateBlocksAndAllowsAfterMerge(t *test
 		BaseBranch:    "main",
 		ReleaseBranch: "release/v0.10.91",
 		TestSchedule: []delivery.TestMilestone{
-			{MilestoneID: "ms-1", Title: "CI", Status: delivery.MilestonePassed, VerifiedSHA: "sha-v91"},
+			{MilestoneID: "ms-1", Title: "CI", Status: delivery.MilestonePassed, VerifiedSHA: shaV91},
 		},
 		Deployment: delivery.DeploymentPlan{
 			Connector:    "github-nerv",
 			Environment:  delivery.EnvStaging,
-			CandidateSHA: "sha-v91",
+			CandidateSHA: shaV91,
 			RollbackRef:  "v0.10.90",
 		},
 	}); err != nil {
@@ -231,7 +252,7 @@ func TestDeployRelease_PredecessorInclusionGateBlocksAndAllowsAfterMerge(t *test
 	}
 
 	// Deploy must be BLOCKED with ErrPredecessorReleaseNotIncluded
-	if _, err := svc.DeployRelease(ctx, rel91.ReleaseID, "sha-v91"); !errors.Is(err, ErrPredecessorReleaseNotIncluded) {
+	if _, err := svc.DeployRelease(ctx, rel91.ReleaseID, shaV91); !errors.Is(err, ErrPredecessorReleaseNotIncluded) {
 		t.Fatalf("expected ErrPredecessorReleaseNotIncluded, got %v", err)
 	}
 
@@ -243,10 +264,10 @@ func TestDeployRelease_PredecessorInclusionGateBlocksAndAllowsAfterMerge(t *test
 
 	// 4. Once predecessor commits are included (AheadBy == 0), DeployRelease succeeds!
 	fakeGH.mu.Lock()
-	fakeGH.compareTable["sha-v91...sha-v90"] = port.GitHubCompareResult{Status: "behind", AheadBy: 0, BehindBy: 1}
+	fakeGH.compareTable[shaV91+"..."+shaV90] = port.GitHubCompareResult{Status: "behind", AheadBy: 0, BehindBy: 1}
 	fakeGH.mu.Unlock()
 
-	deployed91, err := svc.DeployRelease(ctx, rel91.ReleaseID, "sha-v91")
+	deployed91, err := svc.DeployRelease(ctx, rel91.ReleaseID, shaV91)
 	if err != nil {
 		t.Fatalf("DeployRelease v91 after merge failed: %v", err)
 	}
@@ -326,9 +347,9 @@ func TestCheckPredecessorReleaseInclusion_StaleCandidateSHAIgnoredWhenReleaseBra
 		compareTable: map[string]port.GitHubCompareResult{
 			// Stale local HEAD (sha-v81) is behind predecessor sha-v83 by 7 commits,
 			// but live release/v0.10.94 is ahead of sha-v81 and already includes sha-v83.
-			"sha-v81...sha-v83":          {Status: "ahead", AheadBy: 7},
-			"sha-v81...release/v0.10.94": {Status: "ahead", AheadBy: 120},
-			"release/v0.10.94...sha-v83": {Status: "behind", AheadBy: 0, BehindBy: 113},
+			shaV81 + "..." + shaV83:        {Status: "ahead", AheadBy: 7},
+			shaV81 + "...release/v0.10.94": {Status: "ahead", AheadBy: 120},
+			"release/v0.10.94..." + shaV83: {Status: "behind", AheadBy: 0, BehindBy: 113},
 		},
 	}
 	svc := NewService(store, nil).WithConnectors(map[string]port.ExternalConnector{"github-nerv": fakeGH})
@@ -342,18 +363,18 @@ func TestCheckPredecessorReleaseInclusion_StaleCandidateSHAIgnoredWhenReleaseBra
 		BaseBranch:    "main",
 		ReleaseBranch: "release/v0.10.83",
 		TestSchedule: []delivery.TestMilestone{
-			{MilestoneID: "ms-1", Title: "CI", Status: delivery.MilestonePassed, VerifiedSHA: "sha-v83"},
+			{MilestoneID: "ms-1", Title: "CI", Status: delivery.MilestonePassed, VerifiedSHA: shaV83},
 		},
 		Deployment: delivery.DeploymentPlan{
 			Connector:    "github-nerv",
 			Environment:  delivery.EnvStaging,
-			CandidateSHA: "sha-v83",
+			CandidateSHA: shaV83,
 			RollbackRef:  "v0.10.82",
 		},
 	}); err != nil {
 		t.Fatalf("PlanRelease v83: %v", err)
 	}
-	if _, err := svc.DeployRelease(ctx, "REL-2026.12.24-v0.10.83", "sha-v83"); err != nil {
+	if _, err := svc.DeployRelease(ctx, "REL-2026.12.24-v0.10.83", shaV83); err != nil {
 		t.Fatalf("DeployRelease v83: %v", err)
 	}
 
@@ -371,7 +392,7 @@ func TestCheckPredecessorReleaseInclusion_StaleCandidateSHAIgnoredWhenReleaseBra
 		Deployment: delivery.DeploymentPlan{
 			Connector:    "github-nerv",
 			Environment:  delivery.EnvStaging,
-			CandidateSHA: "sha-v81",
+			CandidateSHA: shaV81,
 			RollbackRef:  "v0.10.93",
 		},
 	}); err != nil {
@@ -407,8 +428,8 @@ func TestCheckPredecessorReleaseInclusion_SelectsHighestSemVerWhenDeployedAtEmpt
 			},
 		},
 		compareTable: map[string]port.GitHubCompareResult{
-			"sha-v94...sha-v92": {Status: "ahead", AheadBy: 5},
-			"sha-v94...sha-v93": {Status: "ahead", AheadBy: 1},
+			shaV94 + "..." + shaV92: {Status: "ahead", AheadBy: 5},
+			shaV94 + "..." + shaV93: {Status: "ahead", AheadBy: 1},
 		},
 	}
 	svc := NewService(store, nil).WithConnectors(map[string]port.ExternalConnector{"github-nerv": fakeGH})
@@ -426,7 +447,7 @@ func TestCheckPredecessorReleaseInclusion_SelectsHighestSemVerWhenDeployedAtEmpt
 			BaseBranch:    "main",
 			ReleaseBranch: "release/v0.10.92",
 			TestSchedule:  []delivery.TestMilestone{{MilestoneID: "ms-1", Title: "CI", Status: delivery.MilestonePassed}},
-			Deployment:    delivery.DeploymentPlan{Connector: "github-nerv", Environment: delivery.EnvStaging, CandidateSHA: "sha-v92", RollbackRef: "v0.10.91"},
+			Deployment:    delivery.DeploymentPlan{Connector: "github-nerv", Environment: delivery.EnvStaging, CandidateSHA: shaV92, RollbackRef: "v0.10.91"},
 		},
 		{
 			ReleaseID:     "REL-2026.12.26",
@@ -438,7 +459,7 @@ func TestCheckPredecessorReleaseInclusion_SelectsHighestSemVerWhenDeployedAtEmpt
 			BaseBranch:    "main",
 			ReleaseBranch: "release/v0.10.93",
 			TestSchedule:  []delivery.TestMilestone{{MilestoneID: "ms-1", Title: "CI", Status: delivery.MilestonePassed}},
-			Deployment:    delivery.DeploymentPlan{Connector: "github-nerv", Environment: delivery.EnvStaging, CandidateSHA: "sha-v93", RollbackRef: "v0.10.92"},
+			Deployment:    delivery.DeploymentPlan{Connector: "github-nerv", Environment: delivery.EnvStaging, CandidateSHA: shaV93, RollbackRef: "v0.10.92"},
 		},
 		{
 			ReleaseID:     "REL-2026.12.26-v0.10.94",
@@ -450,7 +471,7 @@ func TestCheckPredecessorReleaseInclusion_SelectsHighestSemVerWhenDeployedAtEmpt
 			BaseBranch:    "main",
 			ReleaseBranch: "release/v0.10.94",
 			TestSchedule:  []delivery.TestMilestone{{MilestoneID: "ms-1", Title: "CI", Status: delivery.MilestonePending}},
-			Deployment:    delivery.DeploymentPlan{Connector: "github-nerv", Environment: delivery.EnvStaging, CandidateSHA: "sha-v94", RollbackRef: "v0.10.93"},
+			Deployment:    delivery.DeploymentPlan{Connector: "github-nerv", Environment: delivery.EnvStaging, CandidateSHA: shaV94, RollbackRef: "v0.10.93"},
 		},
 	} {
 		if _, err := svc.PlanRelease(ctx, spec); err != nil {

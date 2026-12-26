@@ -473,7 +473,7 @@ func ApplyPRReadinessBlockers(rep *ReadinessReport, prRep *ReleasePRReport) {
 	}
 	var added []string
 	for _, pr := range prRep.PullRequests {
-		if pr.Merged {
+		if pr.Merged && pr.Error == "" {
 			continue
 		}
 		switch {

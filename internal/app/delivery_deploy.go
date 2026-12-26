@@ -488,11 +488,15 @@ func (s *Service) deployReleaseByActor(ctx context.Context, releaseID, candidate
 			} else {
 				rep = rel.CheckReadiness(effectiveIssues, snap.resolved)
 			}
-			if prRep := s.InspectReleasePRs(ctx, rel); prRep != nil {
+			prRep := s.InspectReleasePRs(ctx, rel)
+			if prRep != nil {
 				delivery.ApplyPRReadinessBlockers(&rep, prRep)
 			}
 			if !rep.Ready {
 				return rel, fmt.Errorf("%w: %s", delivery.ErrReleaseNotReady, strings.Join(rep.Blockers, "; "))
+			}
+			if err := s.checkReleaseCandidate(ctx, rel, prRep); err != nil {
+				return rel, fmt.Errorf("%w: %w", delivery.ErrReleaseNotReady, err)
 			}
 			if gap, gErr := s.checkPredecessorInclusion(ctx, rel, targetStage, true); gErr != nil {
 				return rel, fmt.Errorf("%w: %v", ErrPredecessorReleaseNotIncluded, gErr)

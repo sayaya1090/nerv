@@ -242,6 +242,7 @@ func TestReconcileReleaseCIAndPromote_ObserveRerunUnblocksProdDispatch(t *testin
 
 	rel := delivery.Release{
 		ReleaseID: "REL-v0.43.0",
+		ReleaseBranch: "none",
 		Version:   "v0.43.0",
 		Title:     "MAGI v0.43.0",
 		Zone:      zone.Secure,

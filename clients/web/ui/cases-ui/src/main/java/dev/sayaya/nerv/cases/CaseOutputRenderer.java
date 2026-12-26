@@ -196,6 +196,7 @@ final class CaseOutputRenderer {
     void renderLiveOutput(JSONObject ar, String reqSum, String reqFull) {
         HTMLElement item = add(root(), "div", "");
         item.className = "agent-output-item";
+        item.setAttribute("data-case-run", str(ar, "run_id"));
         item.setAttribute("data-live-run", "true");
         HTMLElement meta = add(item, "div", "");
         meta.className = "agent-output-meta";
@@ -251,6 +252,7 @@ final class CaseOutputRenderer {
         String mode = str(ro, "mode");
         boolean isAutoPR = "auto_pr".equals(mode) || ("nerv".equals(str(ro, "delegate")) && str(ro, "run_id").contains("-pr-"));
         boolean isAssessment = "assessment".equals(mode);
+        item.setAttribute("data-case-run", str(ro, "run_id"));
         item.setAttribute("data-output-status", status);
         item.setAttribute("data-output-kind", isAutoPR ? "auto_pr" : (isAssessment ? "assessment" : "agent"));
 

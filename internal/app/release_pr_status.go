@@ -413,13 +413,10 @@ func (s *Service) InspectReleasePRsWithCases(ctx context.Context, rel delivery.R
 			}
 			st.Draft = detail.Draft
 			st.Merged = detail.Merged
-			if branch := rel.EffectiveReleaseBranch(); branch != "" && st.BaseBranch != "" && branch != st.BaseBranch {
+			if rb := rel.EffectiveReleaseBranch(); rb != "" && st.BaseBranch != rb {
 				st.BaseMismatch = true
-				if cmp, ok := conn.(port.BranchComparator); ok && detail.Merged && detail.MergeSHA != "" {
-					if diff, e := cmp.CompareRefs(ctx, branch, detail.MergeSHA); e == nil {
-						included := diff.AheadBy == 0
-						st.IncludedInRelease = &included
-					}
+				if !st.Merged {
+					st.Error = branchMismatch(st.BaseBranch, rb).Error()
 				}
 			}
 			if detail.Merged {
@@ -438,6 +435,37 @@ func (s *Service) InspectReleasePRsWithCases(ctx context.Context, rel delivery.R
 		}(idx, job)
 	}
 	wg.Wait()
+	if rb := rel.EffectiveReleaseBranch(); rb != "" {
+		// Compare all merges in a repository to the same immutable tip.
+		type snapshot struct {
+			tip string
+			err error
+		}
+		tips := make(map[string]snapshot)
+		for i := range items {
+			pr := &items[i]
+			if !pr.Merged {
+				continue
+			}
+			conn := jobs[i].conn
+			head, ok := tips[pr.Connector]
+			if !ok {
+				head.tip, head.err = releaseTip(ctx, conn, rb)
+				tips[pr.Connector] = head
+			}
+			err := head.err
+			if err == nil {
+				err = releaseContains(ctx, conn, head.tip, pr.MergeSHA)
+				if pr.BaseMismatch && err == nil {
+					included := true
+					pr.IncludedInRelease = &included
+				}
+			}
+			if err != nil {
+				pr.Error = fmt.Sprintf("PR #%d (%s) → %s 전파 및 포함 확인 필요: %v", pr.Number, pr.BaseBranch, rb, err)
+			}
+		}
+	}
 	if len(items) == 0 && len(referenceURLs) == 0 {
 		return nil
 	}
@@ -448,7 +476,7 @@ func (s *Service) InspectReleasePRsWithCases(ctx context.Context, rel delivery.R
 		CheckedAt:     time.Now().UTC(),
 	}
 	for _, it := range items {
-		if it.Merged {
+		if it.Merged && it.Error == "" {
 			rep.MergedCount++
 			continue
 		}

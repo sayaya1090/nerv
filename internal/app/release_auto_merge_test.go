@@ -438,6 +438,7 @@ func TestAutoMergeReleasePRs_DedicatedReleaseBranchUpdatesCandidateSHAAndDispatc
 		name:      "github-nerv",
 		target:    "sayaya1090/nerv",
 		allowPush: true,
+		initialTip: "66fd2df4803da2d8fb8816729ca5ea8c9ca9c34b",
 		mergeSHA:  mergeSHA,
 		ciChecks: map[string][]delivery.CIWorkflowCheck{
 			mergeSHA: {{
@@ -577,6 +578,7 @@ func TestAutoMergeReleasePRs_BlocksFailedAndPendingCIAndMergesPassedCI(t *testin
 		name:      "github-nerv",
 		target:    "sayaya1090/nerv",
 		allowPush: true,
+		initialTip: "0000000000000000000000000000000000000000",
 		mergeSHA:  mergeSHA,
 		prs: map[int]port.GitHubPRDetail{
 			701: {

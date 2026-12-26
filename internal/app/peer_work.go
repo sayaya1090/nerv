@@ -682,8 +682,12 @@ func (g *peerGroup) runPeer(st archetype.Seat, p PeerWork) peerResult {
 				return err
 			}
 		}
-		branch := s.ResolveDefaultBranchForRepo(st.RepoID)
+		var branch string
 		if writable {
+			branch, err = s.caseBranch(ctx, c, st.RepoID, "")
+			if err != nil {
+				return err
+			}
 			for {
 				wc, release, _, err = s.acquireCaseWorkspace(ctx, c, st, p.ToSession, p.ID, branch)
 				if !errors.Is(err, syscall.EWOULDBLOCK) {

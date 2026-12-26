@@ -65,7 +65,9 @@ async function run() {
     }
     // Verify JSON token unwrap (`web-session.token` pasted directly) AND raw token login!
     const manager=await login(rawSessionJson);
-    const observer=await login(tokens.secure_token);
+    const observer=await login(tokens.secure_token,'/inbox');
+    await manager.locator('.dash-actions').waitFor();
+    await manager.locator('#railNav .dest[href="/inbox"]').click();
     await observer.getByText('반출 거절',{exact:true}).waitFor();
     await manager.locator('pre').getByText('공개 요약',{exact:true}).waitFor();
     await manager.locator('md-assist-chip.ext-link[href="https://github.com/acme/orders-service/issues/42"]').first().waitFor();
