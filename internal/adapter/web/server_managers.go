@@ -46,6 +46,7 @@ func newSSEHub(maxClients int, ticketTTL time.Duration) sseHub {
 // releaseWatcher encapsulates CI workflow watch tracking and external
 // release PR/CI cache state for Server.
 type releaseWatcher struct {
+	mergePreviews   sync.Map
 	ciWatchMu       sync.Mutex
 	ciWatching      map[string]bool
 	releaseExtCache *releaseExternalCache

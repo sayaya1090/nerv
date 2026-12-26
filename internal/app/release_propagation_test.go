@@ -326,9 +326,9 @@ func TestCheckPredecessorReleaseInclusion_StaleCandidateSHAIgnoredWhenReleaseBra
 		compareTable: map[string]port.GitHubCompareResult{
 			// Stale local HEAD (sha-v81) is behind predecessor sha-v83 by 7 commits,
 			// but live release/v0.10.94 is ahead of sha-v81 and already includes sha-v83.
-			"sha-v81...sha-v83":                {Status: "ahead", AheadBy: 7},
-			"sha-v81...release/v0.10.94":       {Status: "ahead", AheadBy: 120},
-			"release/v0.10.94...sha-v83":       {Status: "behind", AheadBy: 0, BehindBy: 113},
+			"sha-v81...sha-v83":          {Status: "ahead", AheadBy: 7},
+			"sha-v81...release/v0.10.94": {Status: "ahead", AheadBy: 120},
+			"release/v0.10.94...sha-v83": {Status: "behind", AheadBy: 0, BehindBy: 113},
 		},
 	}
 	svc := NewService(store, nil).WithConnectors(map[string]port.ExternalConnector{"github-nerv": fakeGH})
@@ -380,6 +380,9 @@ func TestCheckPredecessorReleaseInclusion_StaleCandidateSHAIgnoredWhenReleaseBra
 	rels, _ := svc.ListReleases(ctx, zone.Secure)
 	rel94 := rels["REL-2026.12.26-v0.10.94"]
 
+	if actual, err := svc.checkPredecessorInclusion(ctx, rel94, "", true); err != nil || actual == nil || actual.MissingCommits != 7 {
+		t.Fatalf("stale deployment candidate must remain blocked: %+v %v", actual, err)
+	}
 	gap, err := svc.CheckPredecessorReleaseInclusion(ctx, rel94, "")
 	if err != nil {
 		t.Fatalf("CheckPredecessorReleaseInclusion err: %v", err)

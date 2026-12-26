@@ -150,6 +150,7 @@ type PendingReleaseRemerge struct {
 // releaseState encapsulates serialization mutexes for release mutations,
 // hub artifact publishing, automated issue-to-case proposals, and conflict re-merge tracking.
 type releaseState struct {
+	backMergeActive     sync.Map
 	verificationMu      sync.Mutex
 	releaseMu           sync.Mutex
 	hubPublishMu        sync.Mutex

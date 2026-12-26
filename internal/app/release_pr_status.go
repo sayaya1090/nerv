@@ -413,6 +413,15 @@ func (s *Service) InspectReleasePRsWithCases(ctx context.Context, rel delivery.R
 			}
 			st.Draft = detail.Draft
 			st.Merged = detail.Merged
+			if branch := rel.EffectiveReleaseBranch(); branch != "" && st.BaseBranch != "" && branch != st.BaseBranch {
+				st.BaseMismatch = true
+				if cmp, ok := conn.(port.BranchComparator); ok && detail.Merged && detail.MergeSHA != "" {
+					if diff, e := cmp.CompareRefs(ctx, branch, detail.MergeSHA); e == nil {
+						included := diff.AheadBy == 0
+						st.IncludedInRelease = &included
+					}
+				}
+			}
 			if detail.Merged {
 				st.MergeSHA = detail.MergeSHA
 			}

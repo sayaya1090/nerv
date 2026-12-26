@@ -214,7 +214,15 @@ func (s *Service) acquireConflictCaseWorkspace(ctx context.Context, c *caseflow.
 		connectorName = prs[len(prs)-1].Connector
 	}
 	token := s.resolvePRPushToken(ctx, c.WorkspaceID, seat.RepoID, connectorName)
-	cell, _, err := syncer.PrepareConflictWorkCell(ctx, seat.RepoID, c.ID, step, headBranch, baseBranch, token)
+	prepare := syncer.PrepareConflictWorkCell
+	if c.BackMerge != nil {
+		provider, ok := s.cells.(port.ReleaseConflictProvider)
+		if !ok {
+			return port.Cell{}, nil, k, errors.New("release conflict worktree unavailable")
+		}
+		prepare = provider.PrepareReleaseConflict
+	}
+	cell, _, err := prepare(ctx, seat.RepoID, c.ID, step, headBranch, baseBranch, token)
 	if err != nil {
 		return port.Cell{}, nil, k, err
 	}
@@ -277,9 +285,36 @@ func (s *Service) ResolveReleaseBranchPRConflict(
 	}
 
 	workKey := releaseBranchConflictCaseID(pr.Kind, pr.Number, releaseID)
+	if pr.Kind == delivery.ReleasePRKindBackMerge && pr.CaseID != "" && pr.CaseID == backMergeCaseID(rel) {
+		workKey = pr.CaseID
+	}
 	token := s.resolvePRPushToken(ctx, rel.WorkspaceID, repoID, pr.Connector)
 
-	mergeRes, err := syncer.AttemptPRBaseMerge(ctx, repoID, workKey, headBranch, baseBranch, token)
+	var mergeRes port.PRConflictMergeResult
+	var err error
+	if provider, ok := s.cells.(port.ReleaseConflictProvider); ok && pr.Kind == delivery.ReleasePRKindBackMerge && pr.CaseID != "" {
+		if workKey != rel.BackMergeCaseID || workKey != pr.CaseID || rel.State != delivery.ReleaseReleased || headBranch != rel.EffectiveReleaseBranch() || baseBranch != rel.EffectiveBaseBranch() {
+			return ResolveCasePRConflictResult{}, nil, errors.New("release PR binding changed")
+		}
+		c, e := s.LoadCase(ctx, workKey)
+		if e != nil || c.BackMerge == nil || c.BackMerge.PRNumber != pr.Number {
+			return ResolveCasePRConflictResult{}, nil, errors.New("missing back-merge case binding")
+		}
+		wc, files, e := provider.PrepareReleaseConflict(ctx, repoID, workKey, "probe", headBranch, baseBranch, token)
+		if e != nil {
+			return ResolveCasePRConflictResult{}, nil, e
+		}
+		defer s.cells.Cleanup(context.WithoutCancel(ctx), wc)
+		if wc.BaseSHA != pr.HeadSHA || len(files) == 0 {
+			return ResolveCasePRConflictResult{Status: string(ConflictResolveRecheck), CaseID: workKey}, nil, nil
+		}
+		if !hasSeat || seat.RepoID != repoID || !s.CanSeatExecuteCaseAutonomously(seat) {
+			return ResolveCasePRConflictResult{}, nil, errors.New("no writable release conflict seat")
+		}
+		mergeRes = port.PRConflictMergeResult{HeadSHA: wc.BaseSHA, BaseSHA: c.BackMerge.BaseSHA, ConflictedFiles: files}
+	} else {
+		mergeRes, err = syncer.AttemptPRBaseMerge(ctx, repoID, workKey, headBranch, baseBranch, token)
+	}
 	if err != nil {
 		return ResolveCasePRConflictResult{}, nil, err
 	}
@@ -359,6 +394,13 @@ func (s *Service) RetryReleaseBranchPRMerge(ctx context.Context, pending Pending
 	}
 	if rel.Zone == "" {
 		rel.Zone = zone.Secure
+	}
+	if pending.Kind == RemergeKindBackMerge && rel.BackMergeCaseID != "" {
+		if rel.State != delivery.ReleaseReleased || rel.BackMergeCaseID != backMergeCaseID(rel) {
+			res.Error = "release no longer eligible"
+			return res
+		}
+		return s.runBackMerge(ctx, rel, true)
 	}
 	connName := strings.TrimSpace(pending.Connector)
 	if connName == "" {
@@ -447,6 +489,14 @@ func (s *Service) resolveReleaseConflictSeat(ctx context.Context, rel delivery.R
 	if err != nil || len(seats) == 0 {
 		return archetype.Seat{}, false
 	}
+	if rel.BackMergeCaseID != "" {
+		ws, found := s.Workspace(rel.WorkspaceID)
+		for id, st := range seats {
+			if !s.CanSeatExecuteCaseAutonomously(st) || st.RepoID != rel.TargetRepoID || (rel.WorkspaceID != "" && (!found || !slices.Contains(ws.Seats, id))) {
+				delete(seats, id)
+			}
+		}
+	}
 	if strings.TrimSpace(rel.ProjectID) != "" {
 		for _, p := range s.ListProjects(zone.Secure) {
 			if p.ProjectID == rel.ProjectID {
@@ -510,4 +560,39 @@ func (s *Service) ensureReleaseBranchConflictCase(
 		MaxMinutes:        45,
 		MaxCostUSD:        5.0,
 	})
+}
+
+func (s *Service) pushBackMergeResolution(ctx context.Context, c *caseflow.Case, seat archetype.Seat, cell port.Cell, step string) error {
+	p := c.BackMerge
+	rels, err := s.ListReleases(ctx, c.Zone)
+	if err != nil {
+		return err
+	}
+	r := rels[p.ReleaseID]
+	if r.State != delivery.ReleaseReleased || r.BackMergeCaseID != c.ID || backMergeCaseID(r) != c.ID || seat.RepoID != r.TargetRepoID || r.WorkspaceID != c.WorkspaceID {
+		return errors.New("release binding changed")
+	}
+	provider, ok := s.cells.(port.ReleaseConflictProvider)
+	if !ok {
+		return errors.New("release resolution push unavailable")
+	}
+	conn, creator, ok := s.findPRConnectorForRepo(ctx, c.WorkspaceID, seat.RepoID)
+	if !ok || (r.Deployment.Connector != "" && conn.Name() != r.Deployment.Connector) {
+		return errors.New("release push not permitted")
+	}
+	ops, ok := conn.(port.GitHubOperations)
+	if !ok {
+		return errors.New("release PR operations unavailable")
+	}
+	if err = s.checkStepTests(ctx, cell, step); err != nil {
+		return err
+	}
+	pr, err := ops.GetPullRequestDetail(ctx, p.PRNumber)
+	if err != nil {
+		return err
+	}
+	if pr.State != "open" || pr.HeadRef != r.EffectiveReleaseBranch() || pr.BaseRef != r.EffectiveBaseBranch() || pr.HeadSHA != p.HeadSHA || pr.BaseSHA != p.BaseSHA {
+		return errors.New("release PR changed during verification")
+	}
+	return provider.PushReleaseResolution(ctx, cell, pr.HeadRef, pr.BaseRef, p.HeadSHA, p.BaseSHA, creator.PushAuthToken())
 }

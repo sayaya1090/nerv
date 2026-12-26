@@ -96,6 +96,12 @@ func (s *Server) ResumeShutdownPausedCases(ctx context.Context) int {
 	}
 	resumed := 0
 	for _, c := range paused {
+		if c.BackMerge != nil {
+			if res, err := s.svc.ResumeBackMerge(ctx, c.ID); err == nil && res.Attempted {
+				resumed++
+			}
+			continue
+		}
 		if _, _, _, ok := s.enqueueOrDispatchSolve(c, app.AutonomousSolveRequest{
 			CaseID:    c.ID,
 			SeatID:    c.AssignedSeat,
@@ -442,12 +448,12 @@ func (s *Server) handleSolveCase(w http.ResponseWriter, r *http.Request) {
 	}
 	solveReq := app.AutonomousSolveRequest{
 		OperatorResume: true,
-		CaseID:       caseID,
-		SeatID:       strings.TrimSpace(req.SeatID),
-		SessionID:    strings.TrimSpace(req.SessionID),
-		TargetBranch: strings.TrimSpace(req.TargetBranch),
-		Prompt:       strings.TrimSpace(req.Prompt),
-		ResetFresh:   req.ResetFresh,
+		CaseID:         caseID,
+		SeatID:         strings.TrimSpace(req.SeatID),
+		SessionID:      strings.TrimSpace(req.SessionID),
+		TargetBranch:   strings.TrimSpace(req.TargetBranch),
+		Prompt:         strings.TrimSpace(req.Prompt),
+		ResetFresh:     req.ResetFresh,
 	}
 	if wsID := r.Header.Get("X-Nerv-Workspace"); wsID != "" {
 		seat := solveReq.SeatID
@@ -461,6 +467,16 @@ func (s *Server) handleSolveCase(w http.ResponseWriter, r *http.Request) {
 		if seat != cLoaded.AssignedSeat || solveReq.SessionID != "" && solveReq.SessionID != cLoaded.AssignedSession {
 			solveReq.SessionID = workspaceCaseSession(wsID, seat, solveReq.SessionID)
 		}
+	}
+	if cLoaded.BackMerge != nil {
+		res, err := s.svc.ResumeBackMerge(r.Context(), cLoaded.ID)
+		if err != nil {
+			writeJSONError(w, http.StatusConflict, err.Error())
+			return
+		}
+		s.broadcastSSE(zone.Secure)
+		writeNoStoreJSON(w, http.StatusOK, res)
+		return
 	}
 	requestID, queued, queuePos, accepted := s.enqueueOrDispatchSolve(cLoaded, solveReq)
 	if !accepted {

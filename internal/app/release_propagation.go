@@ -265,6 +265,12 @@ func (s *Service) ForwardMergeReleasedBranchToActiveReleases(ctx context.Context
 // Returns (nil, nil) when included, when no predecessor exists, or when the connector does not
 // implement port.BranchComparator.
 func (s *Service) CheckPredecessorReleaseInclusion(ctx context.Context, target delivery.Release, stageID string) (*PredecessorReleaseGap, error) {
+	return s.checkPredecessorInclusion(ctx, target, stageID, false)
+}
+
+// The planning view may follow an advanced branch. A deployment must verify
+// the exact revision being deployed, even if a newer commit fixes the gap.
+func (s *Service) checkPredecessorInclusion(ctx context.Context, target delivery.Release, stageID string, deploying bool) (*PredecessorReleaseGap, error) {
 	conn, _, ok := s.resolveGitHubOpsConnector(target, target.Deployment.Connector, "")
 	if !ok || conn == nil {
 		return nil, nil
@@ -332,7 +338,7 @@ func (s *Service) CheckPredecessorReleaseInclusion(ctx context.Context, target d
 	}
 	// If target's stored CandidateSHA is stale compared to its own live release/v* branch,
 	// re-check against targetBranch so an outdated local HEAD does not raise a false predecessor gap.
-	if targetBranch != "" && targetSHA != "" && !strings.EqualFold(targetBranch, targetSHA) {
+	if !deploying && targetBranch != "" && targetSHA != "" && !strings.EqualFold(targetBranch, targetSHA) {
 		if adv, aErr := comp.CompareRefs(ctx, targetSHA, targetBranch); aErr == nil && adv.AheadBy > 0 {
 			if branchCmp, bErr := comp.CompareRefs(ctx, targetBranch, predRef); bErr == nil {
 				if branchCmp.AheadBy <= 0 {
