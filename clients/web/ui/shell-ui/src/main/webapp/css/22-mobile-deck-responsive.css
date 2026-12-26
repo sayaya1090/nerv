@@ -806,11 +806,17 @@ details.agent-response-expand[open] {
     overflow-x: visible;
     scroll-snap-type: none;
   }
-  .squad-matrix .matrix-scroll {
+  .squad-matrix:not(.companion-workloads-panel) .matrix-scroll {
     display: none;
   }
-  .squad-matrix .matrix-mobile {
+  .squad-matrix:not(.companion-workloads-panel) .matrix-mobile {
     display: block;
+  }
+  .companion-workloads-panel .matrix-scroll,
+  #companion-workloads-grid {
+    display: block;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
   }
 }
 @media (max-width: 520px) {
