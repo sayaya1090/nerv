@@ -27,11 +27,7 @@ test("CASE-NERV-713: mobile (360~720px) toolbar, #bg-ops-popover, /inbox option 
   // 3. Multi-tab bar horizontal scroll on mobile
   assert.match(mobileCss, /#companion-subtabs,\s*\.companion-subtabs,\s*\.seat-hub-tabs,\s*\.case-detail-tabs\s*\{[\s\S]*overflow-x:\s*auto;[\s\S]*white-space:\s*nowrap;/s);
 
-  // 4. Non-workload matrix tables sticky first column; workload matrix stacks as mobile cards (#848)
-  assert.match(
-    mobileCss,
-    /table\.matrix-table:not\(\.workload-matrix-table\) th:first-child,\s*table\.matrix-table:not\(\.workload-matrix-table\) td:first-child\s*\{[\s\S]*position:\s*sticky;[\s\S]*left:\s*0;[\s\S]*z-index:\s*2;[\s\S]*background:\s*var\(--md-sys-color-surface-container-low\);/s
-  );
+  // 4. Workload matrix stacks as mobile cards (#848)
   assert.match(mobileCss, /#companion-workloads-panel \.workload-mobile-filters\s*\{[\s\S]*display:\s*flex;/s);
   assert.match(mobileCss, /table\.workload-matrix-table tr\.workload-matrix-row\s*\{[\s\S]*display:\s*flex;[\s\S]*flex-direction:\s*column;/s);
 

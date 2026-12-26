@@ -32,12 +32,14 @@ test("CASE-NERV-711: /cases mounts compact #cases-new-cta-btn in .page-heading-a
     "non-empty /cases overview must render Kanban/overview before create and triage panels");
 });
 
-test("CASE-NERV-711: /companions/{id} renders seat-routines panel only in routines tab (no duplicate in config tab) and demo-smoke switches tab", () => {
+test("CASE-NERV-711: /companions/{id} uses shared work tab (no duplicate in config tab) and demo-smoke switches tab", () => {
   const seatsJava = read("seats-ui/src/main/java/dev/sayaya/nerv/seats/Seats.java");
   const smokeJs = read("demo/demo-smoke.cjs");
 
-  assert.equal((seatsJava.match(/-> renderSeatRoutinesPanel\(/g) || []).length, 1);
-  assert.match(seatsJava, /else if \("routines"\.equals\(currentHubTab\)\) \{\s*panelAt\(body, contentKey, \(\) -> renderSeatRoutinesPanel/);
-  assert.equal((seatsJava.match(/panelAt\(body, contentKey,/g) || []).length, 5);
-  assert.match(smokeJs, /data-seat-hub-tab="routines"[\s\S]*#seat-routines-panel/);
+  assert.match(seatsJava, /"work".equals\(currentHubTab\)/);
+  assert.equal((seatsJava.match(/panelAt\(body, contentKey,/g) || []).length, 4);
+  const work = read("shell-ui/src/main/webapp/js/16-work.js");
+  assert.match(work, /panelKey = "seat-hub-content\/" \+ owner/);
+  assert.doesNotMatch(seatsJava, /SeatRoutinesPanel/);
+  assert.match(smokeJs, /data-seat-hub-tab="work"[\s\S]*work-view/);
 });

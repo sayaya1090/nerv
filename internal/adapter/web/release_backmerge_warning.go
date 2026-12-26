@@ -91,6 +91,9 @@ func detectUnmergedBackMergeWarnings(
 		if baseBranch == "" {
 			baseBranch = "main"
 		}
+		if bc := loadedCases[rel.BackMergeCaseID]; bc != nil && bc.BackMerge != nil && bc.BackMerge.Status == "merged" && bc.State == caseflow.Verified {
+			continue
+		}
 		backMergeCaseID := findOpenBackMergeCaseID(loadedCases, relBranch)
 		unmerged := backMergeCaseID != ""
 		if !unmerged && repoPathFor != nil && checkMerged != nil {

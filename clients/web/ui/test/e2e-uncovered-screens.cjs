@@ -36,7 +36,7 @@ async function assertNoHorizontalOverflow(page, label) {
 function makeBaseMenus() {
   return [
     {id: 'inbox', title: '결정 수신함', path: '/inbox'},
-    {id: 'cases', title: '케이스', path: '/cases'},
+    {id: 'cases', title: '업무', path: '/work'},
     {id: 'releases', title: '릴리즈 및 배포', path: '/releases'},
     {id: 'agents', title: '런타임 및 활동', path: '/agents'},
     {id: 'seats', title: '컴패니언', path: '/companions'},
@@ -205,7 +205,7 @@ async function testSettingsAndWorkspaceProvisioning(browser) {
 
   // 3. Workspace switch resets detail URL (/cases/CASE-1 -> /cases)
   await page.evaluate(() => window.NervConsole?.go?.('/cases/CASE-1'));
-  await page.waitForFunction(() => window.location.pathname === '/cases/CASE-1', null, {timeout: 5000});
+  await page.waitForFunction(() => window.location.pathname === '/work/cases/CASE-1', null, {timeout: 5000});
   await page.evaluate(() => {
     const wsSel = document.getElementById('active-workspace');
     if (wsSel) {
@@ -213,7 +213,7 @@ async function testSettingsAndWorkspaceProvisioning(browser) {
       wsSel.dispatchEvent(new Event('change', {bubbles: true}));
     }
   });
-  await page.waitForFunction(() => window.location.pathname === '/cases', null, {timeout: 5000});
+  await page.waitForFunction(() => window.location.pathname === '/work', null, {timeout: 5000});
 
   // 4. /workspaces/new provisioning wizard: fork toggle, step nav, Dry-Run, mobile 375px zero overflow
   await page.evaluate(() => window.NervConsole?.go?.('/workspaces/new'));
@@ -253,7 +253,7 @@ async function verifySeatTabs(page, width) {
   await page.setViewportSize({width, height: 812});
   const tabs = page.locator('#seat-hub-tabs');
   const tab = key => tabs.locator('[data-seat-hub-tab="' + key + '"]');
-  const keys = ['activity', 'memory', 'routines', 'config', 'cost'];
+  const keys = ['activity', 'memory', 'work', 'config', 'cost'];
   const check = async key => {
     await page.waitForFunction(key => {
       const bar = document.querySelector('#seat-hub-tabs');
@@ -265,10 +265,10 @@ async function verifySeatTabs(page, width) {
     }, key);
     assert.equal(await page.locator('[data-seat-hub-panel]').count(), 1);
     assert.equal(await tabs.locator('[active]').count(), 1);
-    assert.equal(await page.locator('#nerv-view .seat-hub-panel, #seat-routines-panel, #nerv-view .seat-detail-aside').count(), 1);
+    if (key === 'work') await page.locator('#seat-hub-body .work-view').waitFor();
+    assert.equal(await page.locator('#nerv-view .seat-hub-panel, .work-view, #nerv-view .seat-detail-aside').count(), 1);
     if (key === 'config') await page.locator('#seat-hub-body .seat-detail-aside').waitFor();
-    else if (key === 'routines') await page.locator('#seat-hub-body #seat-routines-panel').waitFor();
-    else assert.equal(await page.locator('#seat-hub-body h3').first().textContent(), await tab(key).textContent());
+    else if (key !== 'work') assert.equal(await page.locator('#seat-hub-body h3').first().textContent(), await tab(key).textContent());
     await assertNoHorizontalOverflow(page, 'seat ' + key + ' ' + width);
   };
   const bar = await tabs.elementHandle();
@@ -321,19 +321,19 @@ async function verifySeatTabs(page, width) {
   await tab('memory').tap();
   await started;
   await tabs.evaluate(el => {
-    for (const key of ['activity', 'cost', 'routines']) el.querySelector('[data-seat-hub-tab="' + key + '"]').click();
+    for (const key of ['activity', 'cost', 'work']) el.querySelector('[data-seat-hub-tab="' + key + '"]').click();
   });
   release();
-  await check('routines');
+  await check('work');
   await page.waitForLoadState('networkidle');
-  await check('routines');
-  assert.equal(new URL(page.url()).searchParams.get('tab'), 'routines');
+  await check('work');
+  assert.equal(new URL(page.url()).searchParams.get('tab'), 'work');
   await page.reload();
   if (await page.locator('#token input').isVisible()) {
     await page.locator('#token input').fill('nerv_sec_e2e_862_token');
     await page.locator('#token input').press('Enter');
   }
-  await check('routines');
+  await check('work');
   await loginTo(page, '/companions/operator?tab=cost');
   await check('cost');
   console.log('PASS companion tabs ' + width, geometry.map(b => Math.round(b.width)));
@@ -490,7 +490,7 @@ async function testCompanionsHubAndCost(browser) {
   const caseBacklink = page.locator('#nerv-view .hub-wiki-byline').getByText('CASE-862', {exact: false});
   await caseBacklink.waitFor({state: 'visible'});
   await caseBacklink.click();
-  await page.waitForFunction(() => window.location.pathname === '/cases/CASE-862', null, {timeout: 5000});
+  await page.waitForFunction(() => window.location.pathname === '/work/cases/CASE-862', null, {timeout: 5000});
 
   // 3. /cost desktop 1440px + mobile 375px zero overflow
   await page.evaluate(() => window.NervConsole?.go?.('/cost'));
@@ -610,7 +610,7 @@ async function testCaseDetailDirtyGuardErrorsAuthAndEscape(browser) {
   // Escape closes confirm modal without leaving
   await page.keyboard.press('Escape');
   await page.waitForFunction(() => !document.getElementById('confirm')?.open, null, {timeout: 4000});
-  assert.equal(new URL(page.url()).pathname, '/cases', 'canceling dirty-form dialog must keep user on /cases');
+  assert.equal(new URL(page.url()).pathname, '/work/cases', 'canceling dirty-form dialog must keep user on /cases');
 
   // Revert input back to baseline -> leaving must NOT trigger dirty-form dialog
   await goalInput.fill('');

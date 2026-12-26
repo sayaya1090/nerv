@@ -101,3 +101,45 @@ func TestDetectUnmergedBackMergeWarnings_GitAncestryAndBackMergeCase(t *testing.
 		t.Fatalf("expected warning linked to CASE-NERV-699, got %+v", caseWarnings)
 	}
 }
+
+func TestBackMergePreviewTwoFilesAndVerifiedWarning(t *testing.T) {
+	root := t.TempDir()
+	git := func(args ...string) string { return runGitForBackMergeTest(t, root, args...) }
+	git("init", "-b", "main")
+	files := []string{"internal/adapter/delegate/resident_native.go", "internal/core/delivery/project.go"}
+	commit := func(value string) string {
+		for _, file := range files {
+			if err := os.MkdirAll(filepath.Dir(filepath.Join(root, file)), 0755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(root, file), []byte(value+"\n"), 0644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		git("add", ".")
+		git("commit", "-m", value)
+		return git("rev-parse", "HEAD")
+	}
+	commit("common")
+	git("checkout", "-b", "release/v1")
+	head := commit("release #913")
+	git("checkout", "main")
+	base := commit("refactor #894")
+	preview := previewReleaseMerge(t.Context(), root, head, base)
+	if preview == nil || len(preview.Files) != 2 || len(preview.PRs) != 2 || git("rev-parse", "HEAD") != base || git("status", "--porcelain") != "" {
+		t.Fatalf("unsafe preview: %+v", preview)
+	}
+	r := delivery.Release{ReleaseID: "REL-A", BackMergeCaseID: "CASE-BM-A", ReleaseBranch: "release/v1", BaseBranch: "main", State: delivery.ReleaseReleased}
+	c := &caseflow.Case{ID: r.BackMergeCaseID, Goal: "백머지 release/v1", State: caseflow.AtRisk, BackMerge: &caseflow.BackMergeProgress{Status: "blocked"}}
+	warnings := func() int {
+		return len(detectUnmergedBackMergeWarnings(map[string]delivery.Release{r.ReleaseID: r}, map[string]*caseflow.Case{c.ID: c}, func(string) string { return root }, gitBranchIsAncestorOfBase))
+	}
+	if warnings() != 1 {
+		t.Fatal("missing warning")
+	}
+	c.State = caseflow.Verified
+	c.BackMerge.Status = "merged"
+	if warnings() != 0 {
+		t.Fatal("warning survived remote confirmation")
+	}
+}

@@ -994,7 +994,7 @@
     const list = [];
     if (z === "secure" && role === "manager") list.push({id: "inbox", title: "결정 수신함", path: "/inbox", badge: pending().length + pendingRemoteHandoffs(z).length});
     list.push(
-      {id: "cases", title: "케이스", path: "/cases", badge: visibleCases(z).filter(c => !c.archived).length},
+      {id: "cases", title: "업무", path: "/work", badge: visibleCases(z).filter(c => !c.archived).length},
       {id: "releases", title: "릴리즈 및 배포", path: "/releases", badge: state.releases.filter(r => (z === "secure" || r.release.zone === "open") && r.release.state !== "released" && r.release.state !== "rolled_back" && !r.archived).length},
       {id: "hub", title: "산출물 위키", path: "/hub"},
       {id: "seats", title: "컴패니언", path: "/companions"},
@@ -4115,6 +4115,8 @@
           seats: state.seats || []
         });
       }
+      case "/api/routines/runs":
+        return json(200, {runs: [], total: 0, routines: byZone(state.routines || [], z)});
       case "/api/scheduler/routines": {
         const seatFilter = String(params.get("seat_id") || "").trim();
         const st = schedulerStatusFor(z, seatFilter);

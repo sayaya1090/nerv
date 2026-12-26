@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/sayaya1090/nerv/internal/app"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
@@ -90,6 +92,10 @@ func (s *Server) makeReleaseConflictResolver(mergeMethod delivery.PRMergeMethod,
 				BaseBranch:  res.BaseBranch,
 				MergeMethod: delivery.PRMergeMethodMerge,
 				ActorID:     actorID,
+			}
+			if res.Status == string(app.ConflictResolveRecheck) {
+				out.Status = app.ConflictResolveRecheck
+				return out
 			}
 			if res.Status == string(app.ConflictResolveAutoMerged) {
 				retryRes := s.svc.RetryReleaseBranchPRMerge(ctx, pendingSpec)
@@ -267,4 +273,23 @@ func (s *Server) handleMergeReleasePRs(w http.ResponseWriter, r *http.Request) {
 	s.broadcastSSE(zone.Secure)
 	s.broadcastSSE(zone.Open)
 	writeNoStoreJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) watchBackMerges() {
+	timer := time.NewTimer(5 * time.Second)
+	defer timer.Stop()
+	for {
+		select {
+		case <-s.bgCtx.Done():
+			return
+		case <-timer.C:
+			ctx, cancel := context.WithTimeout(s.bgCtx, 50*time.Second)
+			if err := s.svc.ReconcileBackMerges(ctx); err != nil && ctx.Err() == nil {
+				log.Printf("back-merge reconciliation: %v", err)
+			}
+			s.refreshMergePreviews(ctx)
+			cancel()
+			timer.Reset(time.Minute)
+		}
+	}
 }

@@ -13,6 +13,12 @@ Chromium에서 Suite B의 모의 응답으로 `/companions/operator`를 열고 �
 | 데스크톱 1440px | [본문 5개, 탭 폭 171·230·162·222·124px](before-1440.png) | [본문 1개, 탭 폭 각 258px](after-1440.png) |
 | 모바일 360px | [비용 탭 아래 설정 카드가 남음](before-360.png) | [비용 탭과 일치하는 본문만 표시](after-360.png) |
 
+## PR #928 병합 검증
+
+`main`의 `4016b4d8`을 통합하면서 세 번째 탭을 #921의 업무 탭으로 전환했다. 기존 `?tab=routines` 링크는 업무 탭의 루틴 목록으로 연결된다. 업무 목록을 불러오는 동안에도 다른 네 탭과 같은 본문 키를 사용한다. 수정 후 화면은 병합된 빌드에서 다시 촬영했다.
+
+`work-navigation.cjs`는 배열로 받은 좌석 목록에서 담당자의 업무와 실행 이력을 확인한다. `e2e-uncovered-screens.cjs`는 좌석 ID를 키로 하는 객체 응답에서도 업무 탭이 표시되는지 확인한다. 두 검사 모두 동일한 본문 영역 하나를 유지해야 한다.
+
 ## 자동 회귀 검사
 
 `clients/web/ui/test/e2e-uncovered-screens.cjs`의 Suite B에서 360·375·390·430·1440px를 검사한다. 각 너비에서 정순과 역순 터치, 재선택, 키보드 End와 Enter, 뒤로가기와 앞으로가기, 응답 지연 중 연속 전환, 새로고침과 직접 링크를 확인한다. 활성 탭과 본문 일치, 이전 DOM 제거, 탭 높이·정렬·가시성, 페이지 가로 넘침을 검사한다. 설정 편집 중에는 탭 이동과 뒤로가기를 취소한 뒤 입력값을 확인하고, 이동을 승인하면 새 탭으로 전환되는지 확인한다.
@@ -39,4 +45,4 @@ npm --prefix test run test:e2e
 ```
 
 
-UI 단위 테스트 355건, `assembleConsole`, Playwright `test:e2e` 전체, 에셋 동기화 검사와 `git diff --check`가 통과했다. Gradle에 `assembleDemo` 태스크가 없어 `node demo/build-demo.mjs build/console build/demo/nerv /nerv`로 WASM 데모를 생성한 뒤 로컬 서버에서 `demo-smoke.cjs` 통과를 확인했다. 화면은 영문 모의 데이터로 촬영했다.
+UI 단위 테스트 354건, `assembleConsole`, Playwright `test:e2e` 전체, 에셋 동기화 검사와 `git diff --check`가 통과했다. Gradle에 `assembleDemo` 태스크가 없어 `node demo/build-demo.mjs build/console build/demo/nerv /nerv`로 WASM 데모를 생성한 뒤 로컬 서버에서 `demo-smoke.cjs` 통과를 확인했다. 화면은 영문 모의 데이터로 촬영했다.

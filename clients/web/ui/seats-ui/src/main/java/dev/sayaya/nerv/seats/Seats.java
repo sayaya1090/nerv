@@ -144,9 +144,9 @@ public class Seats implements EntryPoint {
             } else if ("memory".equals(currentHubTab)) {
                 panelAt(body, contentKey, panelRoot -> SeatHubTabs.renderMemoryTab(panelRoot, payload, seatId, seatZone, canOperateSeats),
                         currentHubTab, scopeKey, seatId, obj(dossiers, seatId), canOperateSeats);
-            } else if ("routines".equals(currentHubTab)) {
-                panelAt(body, contentKey, () -> renderSeatRoutinesPanel(payload, seatId, canManageSeats),
-                        currentHubTab, scopeKey, seatId, payload.get("routines"), canManageSeats);
+            } else if ("work".equals(currentHubTab)) {
+                // The shell mounts the shared work list inside this tab panel.
+                return;
             } else if ("cost".equals(currentHubTab)) {
                 panelAt(body, contentKey, panelRoot -> SeatHubTabs.renderCostTab(panelRoot, payload, seatId),
                         currentHubTab, scopeKey, seatId, obj(dossiers, seatId));
@@ -213,10 +213,6 @@ public class Seats implements EntryPoint {
         if (seatCards == 0 && values(payload, "remote_nodes").isEmpty()) {
             panel("empty", () -> empty(Labels.t("seats.s016", "등록된 컴패니언이 없습니다.")), scopeKey);
         }
-    }
-
-    private void renderSeatRoutinesPanel(JSONObject payload, String seatId, boolean canManage) {
-        SeatRoutinesPanel.render(payload, seatId, canManage);
     }
 
     private void nodeHeading(String title, String subtitle, String tone){

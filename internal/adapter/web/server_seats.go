@@ -261,7 +261,7 @@ func (s *Server) handleAskSeat(w http.ResponseWriter, r *http.Request) {
 				focusedCaseID = strings.TrimSpace(req.Context.FocusedID)
 			}
 			if focusedCaseID == "" {
-				if rest, ok := strings.CutPrefix(strings.TrimSpace(req.Context.Path), "/cases/"); ok {
+				if rest, ok := strings.CutPrefix(strings.TrimPrefix(strings.TrimSpace(req.Context.Path), "/work"), "/cases/"); ok {
 					focusedCaseID = strings.TrimSpace(strings.SplitN(rest, "/", 2)[0])
 				}
 			}

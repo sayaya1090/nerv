@@ -15,9 +15,6 @@ details > summary {
 .workload-mobile-filters {
   display: none;
 }
-.matrix-mobile {
-  display: none;
-}
 .carousel-pills {
   display: flex;
   flex-wrap: wrap;
@@ -152,52 +149,6 @@ details > summary {
   background: var(--md-sys-color-secondary-container);
   color: var(--md-sys-color-on-secondary-container);
   border-color: var(--md-sys-color-secondary);
-}
-.matrix-slides {
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: 100%;
-  gap: 12px;
-  overflow-x: auto;
-  overscroll-behavior-x: contain;
-  scroll-snap-type: x mandatory;
-  scroll-behavior: smooth;
-  scrollbar-width: none;
-  -ms-overflow-style: none;
-}
-.matrix-slides::-webkit-scrollbar { display: none; }
-.matrix-slide {
-  min-width: 0;
-  scroll-snap-align: start;
-  scroll-snap-stop: always;
-  background: var(--md-sys-color-surface-container);
-  border: 1px solid var(--md-sys-color-outline-variant);
-  border-radius: var(--md-sys-shape-corner-medium);
-  padding: 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.mslide-head {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding-bottom: 8px;
-  border-bottom: 1px solid var(--md-sys-color-outline-variant);
-  cursor: pointer;
-}
-.mslide-assignments {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.mslide-task {
-  margin: 0;
-}
-.mslide-seat {
-  font-family: var(--nerv-font-mono);
-  font-size: var(--md-sys-typescale-label-medium-size);
-  color: var(--nerv-orange);
 }
 .issue-triage-list {
   display: flex;
@@ -809,18 +760,11 @@ details.agent-response-expand[open] {
   [data-carousel-mode="stack"] > .carousel-chrome .carousel-pager {
     display: none;
   }
-  .kanban-board[data-carousel-mode="stack"] .lanes,
-  .matrix-mobile[data-carousel-mode="stack"] .matrix-slides {
+  .kanban-board[data-carousel-mode="stack"] .lanes {
     grid-auto-flow: row;
     grid-template-columns: minmax(0, 1fr);
     overflow-x: visible;
     scroll-snap-type: none;
-  }
-  .squad-matrix:not(.companion-workloads-panel) .matrix-scroll {
-    display: none;
-  }
-  .squad-matrix:not(.companion-workloads-panel) .matrix-mobile {
-    display: block;
   }
   .companion-workloads-panel .matrix-scroll,
   #companion-workloads-grid {
@@ -1175,8 +1119,7 @@ md-outlined-card.kcard > footer md-filled-tonal-button {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .lanes,
-  .matrix-slides {
+  .lanes {
     scroll-behavior: auto !important;
   }
   .carousel-pill,
@@ -1370,18 +1313,6 @@ md-filter-chip.issue-tag-chip[data-tag-tone="error"] {
     --md-primary-tab-container-height: 40px;
     padding-inline: 10px;
   }
-  table.matrix-table:not(.workload-matrix-table) th:first-child,
-  table.matrix-table:not(.workload-matrix-table) td:first-child {
-    position: sticky;
-    left: 0;
-    z-index: 2;
-    background: var(--md-sys-color-surface-container-low);
-    box-shadow: 2px 0 6px rgba(0, 0, 0, 0.16);
-  }
-  table.matrix-table:not(.workload-matrix-table) thead th:first-child {
-    z-index: 3;
-  }
-
   /* CASE-NERV-848: Mobile-friendly Companion Workload Card Stack (<= 720px) */
   #companion-workloads-panel .workload-panel-head {
     flex-direction: column;

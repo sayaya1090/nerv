@@ -30,6 +30,8 @@ type releaseCaseSummary struct {
 }
 
 type releaseView struct {
+	BackMerge               *caseflow.BackMergeProgress         `json:"back_merge,omitempty"`
+	MergePreview            *mergePreview                       `json:"merge_preview,omitempty"`
 	Release                 delivery.Release                    `json:"release"`
 	Readiness               delivery.ReadinessReport            `json:"readiness"`
 	StageReadiness          map[string]delivery.ReadinessReport `json:"stage_readiness,omitempty"`
@@ -140,6 +142,9 @@ func (s *Server) serveScopedReleases(w http.ResponseWriter, r *http.Request, z z
 			}
 			visibleCases[c.ID] = true
 			loadedCases[c.ID] = c
+			if c.BackMerge != nil {
+				continue
+			}
 			cLinks := s.svc.ResolveCaseExternalLinks(c, issues, origins, z)
 			caseLinksByID[c.ID] = cLinks
 			repoID := ""
@@ -338,7 +343,16 @@ func (s *Server) serveScopedReleases(w http.ResponseWriter, r *http.Request, z z
 			postDeployVer = delivery.EvaluatePostDeployVerification(rel, "", goRep, canRep)
 		}
 		predGap := extSnap.PredecessorGap
+		var bm *caseflow.BackMergeProgress
+		if bc := loadedCases[rel.BackMergeCaseID]; bc != nil && bc.WorkspaceID == rel.WorkspaceID && bc.Zone == rel.Zone {
+			bm = bc.BackMerge
+		} else if rel.State == delivery.ReleaseReleased && (rel.EffectiveReleaseBranch() == "" || rel.EffectiveBaseBranch() == rel.EffectiveReleaseBranch()) {
+			bm = &caseflow.BackMergeProgress{Status: "skipped", Reason: "전용 릴리즈 브랜치 없음"}
+		} else if rel.BackMergeCaseID != "" {
+			bm = &caseflow.BackMergeProgress{Status: "pending", Reason: "백머지 케이스 복구 대기"}
+		}
 		out = append(out, releaseView{
+			BackMerge: bm, MergePreview: s.releaseMergePreview(rel),
 			Release:                 rel,
 			Readiness:               readiness,
 			StageReadiness:          stageReadiness,

@@ -398,9 +398,7 @@ md-filter-chip svg[slot="icon"] {
 .inbox-summary-cell span svg.fa-icon,
 small svg.fa-icon,
 .stepper-pill svg.fa-icon,
-.pipeline-step-title svg.fa-icon,
-.team-top code svg.fa-icon,
-.squad-top code svg.fa-icon {
+.pipeline-step-title svg.fa-icon {
   width: 14px;
   height: 14px;
   min-width: 14px;

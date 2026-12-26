@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"slices"
@@ -493,20 +494,14 @@ func (s *Service) deployReleaseByActor(ctx context.Context, releaseID, candidate
 			if !rep.Ready {
 				return rel, fmt.Errorf("%w: %s", delivery.ErrReleaseNotReady, strings.Join(rep.Blockers, "; "))
 			}
-			isProdStage := rel.Deployment.Environment == delivery.EnvProduction
-			if targetStage != "" {
-				if proj, ok := s.GetProject(targetStage, rel.Zone); ok && proj.DefaultEnvironment != "" {
-					isProdStage = proj.DefaultEnvironment == delivery.EnvProduction
-				}
-			}
-			if isProdStage || targetStage == "" {
-				if gap, gErr := s.CheckPredecessorReleaseInclusion(ctx, rel, targetStage); gErr == nil && gap != nil {
-					return rel, fmt.Errorf("%w: %s (%s) is missing %d commit(s) from released predecessor %s (%s); merge %s into %s first",
-						ErrPredecessorReleaseNotIncluded,
-						rel.ReleaseID, gap.TargetBranch, gap.MissingCommits,
-						gap.PredecessorReleaseID, gap.PredecessorVersion,
-						gap.PredecessorBranch, gap.TargetBranch)
-				}
+			if gap, gErr := s.checkPredecessorInclusion(ctx, rel, targetStage, true); gErr != nil {
+				return rel, fmt.Errorf("%w: %v", ErrPredecessorReleaseNotIncluded, gErr)
+			} else if gap != nil {
+				return rel, fmt.Errorf("%w: %s (%s) is missing %d commit(s) from released predecessor %s (%s); merge %s into %s first",
+					ErrPredecessorReleaseNotIncluded,
+					rel.ReleaseID, gap.TargetBranch, gap.MissingCommits,
+					gap.PredecessorReleaseID, gap.PredecessorVersion,
+					gap.PredecessorBranch, gap.TargetBranch)
 			}
 		}
 
@@ -598,6 +593,7 @@ func (s *Service) deployReleaseByActor(ctx context.Context, releaseID, candidate
 		}
 		if allStagesReleased {
 			rel.State = delivery.ReleaseReleased
+			rel.BackMergeCaseID = backMergeCaseID(rel)
 			if strings.TrimSpace(rel.Deployment.DeployedAt) == "" {
 				rel.Deployment.DeployedAt = time.Now().UTC().Format(time.RFC3339)
 			}
@@ -658,7 +654,9 @@ func (s *Service) deployReleaseByActor(ctx context.Context, releaseID, candidate
 			for _, cid := range rel.IncludedCases {
 				_, _ = s.SetCaseArchived(ctx, cid, true)
 			}
-			_ = s.BackMergeReleasedBranchToMain(ctx, rel)
+			if res := s.BackMergeReleasedBranchToMain(ctx, rel); res.Error != "" {
+				log.Printf("back-merge %s: %s", rel.ReleaseID, res.Error)
+			}
 			_ = s.ForwardMergeReleasedBranchToActiveReleases(ctx, rel)
 			if _, err := s.publishReleaseDeliverable(ctx, rel); err != nil {
 				return delivery.Release{}, err

@@ -20,7 +20,7 @@ import static dev.sayaya.nerv.components.View.*;
  * Unified 5-tab detail hub for a single Companion (Seat):
  *   1. activity — Real-time runs, runtime state, active sessions
  *   2. memory   — RoleDossier long-term principles, corrections, episodes
- *   3. routines — Autonomous scheduled routines (SeatRoutinesPanel)
+ *   3. work — Assigned cases, routines and runs
  *   4. config   — Profile, runtime/model, R&R, instructions, remote publish & editor
  *   5. cost     — Maturity progress, token usage & cost telemetry link
  */
@@ -40,7 +40,8 @@ final class SeatHubTabs {
             case "dossier":
                 return "memory";
             case "routines":
-                return "routines";
+            case "work":
+                return "work";
             case "cost":
             case "metrics":
                 return "cost";
@@ -145,7 +146,7 @@ final class SeatHubTabs {
         String[][] defs = new String[][]{
                 {"activity", Labels.t("seats.hub.tabActivity", "실시간 활동·세션")},
                 {"memory", Labels.t("seats.hub.tabMemory", "장기 기억 (RoleDossier)")},
-                {"routines", Labels.t("seats.hub.tabRoutines", "자율 루틴")},
+                {"work", Labels.t("seats.hub.tabWork", "업무")},
                 {"config", Labels.t("seats.hub.tabConfig", "설정·모델·원격 공개")},
                 {"cost", Labels.t("seats.hub.tabCost", "비용·성숙도")}
         };
@@ -166,7 +167,7 @@ final class SeatHubTabs {
             Object active = Js.asPropertyMap(tabs).get("activeTab");
             if (!(active instanceof Element)) return;
             String picked = ((Element) active).getAttribute("data-seat-hub-tab");
-            if (picked == null || picked.equals(normalizeTab(readTabFromUrl(), DomGlobal.window.location.pathname.endsWith("/edit")))) return;
+            if (picked == null || picked.isEmpty() || picked.equals(normalizeTab(readTabFromUrl(), DomGlobal.window.location.pathname.endsWith("/edit")))) return;
             // MD3 restores the previous selection when its change is cancelled.
             if (DomGlobal.document.body.classList.contains("has-dirty-form")) evt.preventDefault();
             Host.go("/companions/" + URL.encodePathSegment(seatId) + "?tab=" + picked);

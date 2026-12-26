@@ -1,5 +1,5 @@
 @layer components {
-/* Directed Flow Graphs, Squad × Team Matrix, & Kanban Boards (Material Design 3) */
+/* Directed Flow Graphs, Companion workloads, & Kanban Boards (Material Design 3) */
 .flow-panel, .kanban-board, .squad-matrix {
   grid-column: 1 / -1;
   min-width: 0;
@@ -1039,7 +1039,7 @@ md-outlined-card.kcard h2 {
   margin-bottom: 8px;
 }
 
-/* Squad (Case Rail) × Team (Seat / Delegate) 2D Matrix */
+/* Companion workloads */
 .matrix-scroll {
   overflow-x: auto;
   max-width: 100%;
@@ -1061,7 +1061,7 @@ md-outlined-card.kcard h2 {
 }
 .matrix-table th:last-child, .matrix-table td:last-child { border-right: none; }
 .matrix-table tbody tr:last-child th, .matrix-table tbody tr:last-child td { border-bottom: none; }
-.matrix-corner, .team-col {
+.matrix-corner {
   background: var(--md-sys-color-surface-container-high);
   color: var(--md-sys-color-on-surface);
   min-width: 176px;
@@ -1073,83 +1073,9 @@ md-outlined-card.kcard h2 {
   line-height: var(--md-sys-typescale-label-medium-line-height);
   color: var(--md-sys-color-on-surface-variant);
 }
-.team-top, .squad-top, .mcell-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-}
-.team-top code, .squad-top code {
-  font-size: var(--md-sys-typescale-label-medium-size);
-  line-height: var(--md-sys-typescale-label-medium-line-height);
-  color: var(--md-sys-color-on-surface);
-  font-weight: var(--md-sys-typescale-label-medium-weight);
-}
-.team-meta, .team-load, .squad-gates, .mcell-note, .mcell-del {
-  font-family: var(--nerv-font-mono);
-  font-size: var(--md-sys-typescale-label-small-size);
-  line-height: var(--md-sys-typescale-label-small-line-height);
-  color: var(--md-sys-color-on-surface-variant);
-  font-variant-numeric: tabular-nums;
-}
-.team-meta { margin-top: 6px; }
-.team-load { margin-top: 4px; color: var(--md-sys-color-primary); }
 .squad-row-head {
   background: var(--md-sys-color-surface-container-low);
   min-width: 224px;
   max-width: 280px;
 }
-.squad-link, .mcell-task {
-  cursor: pointer;
-  border-radius: var(--md-sys-shape-corner-small);
-}
-.squad-link { padding: 4px; margin: -4px; }
-.squad-link:hover {
-  background: color-mix(in srgb, var(--md-sys-color-on-surface) 8%, transparent);
-}
-.squad-link:focus-visible, .mcell-task:focus-visible {
-  outline: 2px solid var(--md-sys-color-primary);
-  outline-offset: 2px;
-}
-.squad-goal {
-  margin-top: 6px;
-  font-size: var(--md-sys-typescale-body-small-size);
-  line-height: var(--md-sys-typescale-body-small-line-height);
-  font-weight: var(--md-sys-typescale-label-large-weight);
-  color: var(--md-sys-color-on-surface);
-}
-.squad-gates { margin-top: 6px; }
-.matrix-cell {
-  background: var(--md-sys-color-surface-container-lowest);
-  min-width: 176px;
-}
-.cell-idle {
-  display: block;
-  text-align: center;
-  padding: 14px 0;
-  color: var(--md-sys-color-outline-variant);
-  font-family: var(--nerv-font-mono);
-}
-.mcell-task {
-  background: var(--md-sys-color-surface-container);
-  border: none;
-  border-left: 3px solid var(--md-sys-color-outline);
-  padding: 8px 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.mcell-task + .mcell-task { margin-top: 8px; }
-.mcell-task:hover {
-  background: color-mix(in srgb, var(--md-sys-color-on-surface) 8%, var(--md-sys-color-surface-container));
-}
-.mcell-task[data-tone="active"] { border-left-color: var(--md-sys-color-primary); }
-.mcell-task[data-tone="warn"] { border-left-color: var(--md-sys-color-tertiary); }
-.mcell-task[data-tone="error"] { border-left-color: var(--md-sys-color-error); }
-.mcell-id {
-  font-size: var(--md-sys-typescale-label-medium-size);
-  line-height: var(--md-sys-typescale-label-medium-line-height);
-  color: var(--md-sys-color-on-surface);
-}
-
 }

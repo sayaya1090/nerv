@@ -106,12 +106,12 @@ type CacheUsage struct {
 
 // RunOutput captures normalized output and resource consumption from a Delegate turn.
 type RunOutput struct {
-	QuestionText   string         `json:"question_text,omitempty"`
-	CacheUsage     *CacheUsage    `json:"cache_usage,omitempty"`
-	Text           string         `json:"text"`
-	ModelFamily    string         `json:"model_family"`
-	TokensUsed     int            `json:"tokens_used"`
-	DurationMS     int64          `json:"duration_ms"`
+	QuestionText       string         `json:"question_text,omitempty"`
+	CacheUsage         *CacheUsage    `json:"cache_usage,omitempty"`
+	Text               string         `json:"text"`
+	ModelFamily        string         `json:"model_family"`
+	TokensUsed         int            `json:"tokens_used"`
+	DurationMS         int64          `json:"duration_ms"`
 	NeedsUserInput     bool           `json:"needs_user_input,omitempty"`
 	AwaitingRemotePeer bool           `json:"awaiting_remote_peer,omitempty"`
 	Verdict            *VerifyVerdict `json:"verdict,omitempty"`
@@ -644,4 +644,11 @@ func ReportLiveUsage(ctx context.Context, tokensUsed int, cache *CacheUsage) {
 		copyCache = &c
 	}
 	fn(tokensUsed, copyCache)
+}
+
+// ReleaseConflictProvider is distinct from WorkBranchPusher: the latter
+// force-updates disposable nerv/* branches and must never handle a release.
+type ReleaseConflictProvider interface {
+	PrepareReleaseConflict(ctx context.Context, repoID, caseID, taskID, head, base, token string) (Cell, []string, error)
+	PushReleaseResolution(ctx context.Context, cell Cell, head, base, expectedHead, expectedBase, token string) error
 }

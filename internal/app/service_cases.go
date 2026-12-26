@@ -39,17 +39,18 @@ type caseOpenedPayload struct {
 }
 
 type hillMovedPayload struct {
-	HandoffResult   *caseflow.HandoffResult `json:"handoff_result,omitempty"`
-	Interrupted     bool                    `json:"interrupted,omitempty"`
-	From            caseflow.HillState      `json:"from"`
-	To              caseflow.HillState      `json:"to"`
-	AssignedSeat    string                  `json:"assigned_seat,omitempty"`
-	AssignedSession string                  `json:"assigned_session,omitempty"`
-	ResumeTarget    caseflow.HillState      `json:"resume_target,omitempty"`
-	SpentMinutes    int                     `json:"spent_minutes,omitempty"`
-	SpentCostUSD    float64                 `json:"spent_cost_usd,omitempty"`
-	ExtendMinutes   int                     `json:"extend_minutes,omitempty"`
-	Reason          string                  `json:"reason,omitempty"`
+	BackMerge       *caseflow.BackMergeProgress `json:"back_merge,omitempty"`
+	HandoffResult   *caseflow.HandoffResult     `json:"handoff_result,omitempty"`
+	Interrupted     bool                        `json:"interrupted,omitempty"`
+	From            caseflow.HillState          `json:"from"`
+	To              caseflow.HillState          `json:"to"`
+	AssignedSeat    string                      `json:"assigned_seat,omitempty"`
+	AssignedSession string                      `json:"assigned_session,omitempty"`
+	ResumeTarget    caseflow.HillState          `json:"resume_target,omitempty"`
+	SpentMinutes    int                         `json:"spent_minutes,omitempty"`
+	SpentCostUSD    float64                     `json:"spent_cost_usd,omitempty"`
+	ExtendMinutes   int                         `json:"extend_minutes,omitempty"`
+	Reason          string                      `json:"reason,omitempty"`
 }
 
 // MaxBudgetExtendMinutes caps a single manual or decision-driven time budget extension (24 hours).
@@ -196,6 +197,7 @@ type caseReleaseOptionsUpdatedPayload struct {
 
 // OpenCaseOptions configures direct Case creation with optional multi-line Markdown details and explicit Seat/Session binding.
 type OpenCaseOptions struct {
+	coordinatorOnly    bool
 	ProjectID          string
 	WorkspaceID        string
 	VerificationTarget *caseflow.VerificationTarget
@@ -387,7 +389,7 @@ func (s *Service) OpenCaseWithOptions(ctx context.Context, opts OpenCaseOptions)
 		} else {
 			c.AssignedSession = s.preferredCaseSession(ctx, c, st)
 		}
-	} else {
+	} else if !opts.coordinatorOnly {
 		if autoSeat, judgeErr := s.pickDefaultSeatForCaseInWorkspace(ctx, c.WorkspaceID, z, c.ExternalRef, cleanGoal+" "+cleanDetails); judgeErr != nil {
 			return nil, judgeErr
 		} else if autoSeat != "" {

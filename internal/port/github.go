@@ -76,25 +76,27 @@ type GitHubPRReviewComment struct {
 
 // GitHubPRDetail provides a complete read-only view of a Pull Request for code review.
 type GitHubPRDetail struct {
-	MergeSHA  string                  `json:"merge_sha,omitempty"`
-	Number    int                     `json:"number"`
-	Title     string                  `json:"title"`
-	Body      string                  `json:"body,omitempty"`
-	State     string                  `json:"state"`
-	Draft     bool                    `json:"draft"`
-	Merged    bool                    `json:"merged"`
-	Mergeable *bool                   `json:"mergeable,omitempty"`
-	URL       string                  `json:"url"`
-	Author    string                  `json:"author,omitempty"`
-	HeadRef   string                  `json:"head_ref"`
-	HeadSHA   string                  `json:"head_sha"`
-	BaseRef   string                  `json:"base_ref"`
-	Labels    []string                `json:"labels,omitempty"`
-	Assignees []string                `json:"assignees,omitempty"`
-	Reviewers []string                `json:"requested_reviewers,omitempty"`
-	Files     []GitHubPRFile          `json:"files,omitempty"`
-	Reviews   []GitHubPRReviewEntry   `json:"reviews,omitempty"`
-	Comments  []GitHubPRReviewComment `json:"review_comments,omitempty"`
+	BaseSHA        string                  `json:"base_sha,omitempty"`
+	MergeableState string                  `json:"mergeable_state,omitempty"`
+	MergeSHA       string                  `json:"merge_sha,omitempty"`
+	Number         int                     `json:"number"`
+	Title          string                  `json:"title"`
+	Body           string                  `json:"body,omitempty"`
+	State          string                  `json:"state"`
+	Draft          bool                    `json:"draft"`
+	Merged         bool                    `json:"merged"`
+	Mergeable      *bool                   `json:"mergeable,omitempty"`
+	URL            string                  `json:"url"`
+	Author         string                  `json:"author,omitempty"`
+	HeadRef        string                  `json:"head_ref"`
+	HeadSHA        string                  `json:"head_sha"`
+	BaseRef        string                  `json:"base_ref"`
+	Labels         []string                `json:"labels,omitempty"`
+	Assignees      []string                `json:"assignees,omitempty"`
+	Reviewers      []string                `json:"requested_reviewers,omitempty"`
+	Files          []GitHubPRFile          `json:"files,omitempty"`
+	Reviews        []GitHubPRReviewEntry   `json:"reviews,omitempty"`
+	Comments       []GitHubPRReviewComment `json:"review_comments,omitempty"`
 }
 
 // GitHubInlineComment specifies a line-level review comment attached to a PR review.

@@ -18,7 +18,7 @@
     agents:"agents", routines:"routines/runs", hub:"hub", cost:"telemetry/usage", settings:"settings"
   };
   const sections = {
-    projects:"PROJECTS", inbox:"DECISIONS", cases:"CASES", seats:"COMPANIONS", releases:"RELEASES",
+    projects:"PROJECTS", inbox:"DECISIONS", cases:"WORK", seats:"COMPANIONS", releases:"RELEASES",
     agents:"RUNTIMES", routines:"ROUTINES", hub:"ARTIFACTS", cost:"TELEMETRY", settings:"SETTINGS", onboarding:"ONBOARDING"
   };
   // Shared domain & UI data-* Enum constants (CASE-NERV-820)
@@ -412,8 +412,8 @@
     window.__nerv_slice_releases = sliceOf(/^(release|milestone|deploy|issue|feedback)\./, e => (e.data && (e.data.release_id || e.data.milestone_id)) || e.stream + ":" + e.seq);
   }
   const relevantTo = {
-    inbox: /^(node\.catalog|decision|pact|artifact|doc)\./, cases: /^(case|hill|cell|gate|evidence|decision|pact|doc|retro|issue)\.|^stream\.output$/,
-    agents: /^(delegate|seat|cell|gate|hill|case|scheduler|routine|issue|release)\.|^stream\.output$/, seats: /^(seat|node\.catalog|dossier|reflection|dream)\.|^stream\.output$/,
+    inbox: /^(node\.catalog|decision|pact|artifact|doc)\./, cases: /^(case|hill|cell|gate|evidence|decision|pact|doc|retro|issue|scheduler|routine)\.|^stream\.output$/,
+    agents: /^(delegate|seat|cell|gate|hill|case|scheduler|routine|issue|release)\.|^stream\.output$/, seats: /^(seat|node\.catalog|dossier|reflection|dream|routine|case)\.|^stream\.output$/,
     hub: /^artifact\./, releases: /^(release|issue|feedback)\./,
     cost: /^(cell|gate|decision|case|release)\./, settings: /^(connector|seat)\./
   };
@@ -1244,9 +1244,8 @@
     const path = appPath();
     if (path === "/settings") return {id: "settings", title: t("menu.settings", "설정 및 환경 진단"), path: "/settings"};
     if (path === "/onboarding") return {id: "onboarding", title: t("menu.onboarding", "시작하기 · 온보딩"), path: "/onboarding"};
-    if (path === "/routines" || path.startsWith("/routines/")) return {id: "routines", title: t("menu.routines", "루틴 실행 이력"), path: "/routines"};
     return menus.find(m => m.path === path ||
-      (m.id === "cases" && path.startsWith("/cases/")) ||
+      (m.id === "cases" && (path === "/work" || path.startsWith("/work/"))) ||
       (m.id === "seats" && (path === "/companions" || path.startsWith("/companions/") || path === "/seats" || path.startsWith("/seats/"))) ||
       (m.id === "releases" && path.startsWith("/releases/")) ||
       (m.id === "hub" && path.startsWith("/hub/")) ||
@@ -1256,12 +1255,11 @@
     try { return decodeURIComponent(value); } catch { return value; }
   }
   function detailOf(menuId, curAppPath) {
-    if (menuId === "cases" && curAppPath.startsWith("/cases/")) return safeDecodeURIComponent(curAppPath.slice(7));
+    if (menuId === "cases" && curAppPath.startsWith("/work/cases/")) return safeDecodeURIComponent(curAppPath.slice(12));
     if (menuId === "seats" && curAppPath.startsWith("/companions/")) return safeDecodeURIComponent(curAppPath.slice(12));
     if (menuId === "seats" && curAppPath.startsWith("/seats/")) return safeDecodeURIComponent(curAppPath.slice(7));
     if (menuId === "releases" && curAppPath.startsWith("/releases/")) return curAppPath.slice(10);
     if (menuId === "hub" && curAppPath.startsWith("/hub/")) return safeDecodeURIComponent(curAppPath.slice(5));
-    if (menuId === "routines" && curAppPath.startsWith("/routines/")) return safeDecodeURIComponent(curAppPath.slice(10));
     if (menuId === "projects" && curAppPath.startsWith("/projects/")) return curAppPath.slice(10);
     return "";
   }
@@ -1281,7 +1279,7 @@
     wrap.append(svg);
     return wrap;
   }
-  const COMPANION_SUBTAB_IDS = new Set(["seats", "agents", "routines", "cost"]);
+  const COMPANION_SUBTAB_IDS = new Set(["seats", "agents", "cost"]);
   let nodeAdmin = false;
   let activeWorkspaceName = "";
 
@@ -1318,13 +1316,11 @@
   const COMPANION_TAB_PATHS = {
     seats: "/companions",
     agents: "/agents",
-    routines: "/routines",
     cost: "/cost"
   };
   const COMPANION_TAB_ICONS = {
     seats: ["0 0 640 512", "M384 128a64 64 0 1 0 -128 0 64 64 0 1 0 128 0zm-176 0a112 112 0 1 1 224 0 112 112 0 1 1 -224 0zm252.8 76c5.9 2.6 12.4 4 19.2 4 26.5 0 48-21.5 48-48s-21.5-48-48-48l-.8 0c-1.6-16.6-5.8-32.4-12.1-47.1 4.2-.6 8.6-.9 12.9-.9 53 0 96 43 96 96s-43 96-96 96c-17.7 0-34.3-4.8-48.6-13.2 11.7-11.3 21.6-24.4 29.4-38.8zM208.6 242.8c-14.2 8.4-30.8 13.2-48.6 13.2-53 0-96-43-96-96s43-96 96-96c4.4 0 8.7 .3 12.9 .9-6.3 14.7-10.5 30.6-12.1 47.1l-.8 0c-26.5 0-48 21.5-48 48s21.5 48 48 48c6.8 0 13.3-1.4 19.2-4 7.8 14.4 17.7 27.5 29.4 38.8zM432 288l69.8 192-51.1 0-52.4-144-156.8 0-52.4 144-51.1 0 69.8-192 224 0zM151.2 304l-17.3 48-36.3 0-46.5 128-51.1 0 64-176 87.2 0zm354.8 48l-17.3-48 87.2 0 64 176-51.1 0-46.5-128-36.3 0z"],
     agents: ["0 0 512 512", "M464 256a208 208 0 1 1 -416 0 208 208 0 1 1 416 0zM0 256a256 256 0 1 0 512 0 256 256 0 1 0 -512 0zM232 120l0 148.8 10.7 7.1 96 64 20 13.3 26.6-39.9c-2.4-1.6-37.5-25-105.3-70.2l0-147.2-48 0 0 24z"],
-    routines: ["0 0 512 512", "M105.1 202.6c7.7-21.8 20.2-42.3 37.8-59.8c62.5-62.5 163.8-62.5 226.3 0L386.3 160H352c-17.7 0-32 14.3-32 32s14.3 32 32 32H463.5c0 0 0 0 0 0h.4c17.7 0 32-14.3 32-32V80c0-17.7-14.3-32-32-32s-32 14.3-32 32v35.2L414.4 97.6c-87.5-87.5-229.3-87.5-316.8 0C73.2 122 55.6 150.7 44.8 181.4c-5.9 16.7 2.9 34.9 19.5 40.8s34.9-2.9 40.8-19.5zM39 289.3c-5 1.5-9.8 4.2-13.7 8.2c-4 4-6.7 8.8-8.1 14c-.3 1.2-.6 2.5-.8 3.8c-.3 1.7-.4 3.4-.4 5.1V432c0 17.7 14.3 32 32 32s32-14.3 32-32V396.9l17.6 17.5 0 0c87.5 87.4 229.3 87.4 316.7 0c24.4-24.4 42.1-53.1 52.9-83.7c5.9-16.7-2.9-34.9-19.5-40.8s-34.9 2.9-40.8 19.5c-7.7 21.8-20.2 42.3-37.8 59.8c-62.5 62.5-163.8 62.5-226.3 0l-.1-.1L125.6 352H160c17.7 0 32-14.3 32-32s-14.3-32-32-32H48.4c-1.6 0-3.2 .1-4.8 .3s-3.1 .5-4.6 1z"],
     cost: ["0 0 512 512", "M64 64c0-17.7-14.3-32-32-32S0 46.3 0 64V400c0 44.2 35.8 80 80 80H480c17.7 0 32-14.3 32-32s-14.3-32-32-32H80c-8.8 0-16-7.2-16-16V64zm406.6 86.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0L320 210.7l-57.4-57.4c-12.5-12.5-32.8-12.5-45.3 0l-112 112c-12.5 12.5-12.5 32.8 0 45.3s32.8 12.5 45.3 0L240 221.3l57.4 57.4c12.5 12.5 32.8 12.5 45.3 0l128-128z"]
   };
   function makeTabIconSvg(spec) {
@@ -1352,9 +1348,8 @@
     const tabs = [
       {id: "seats", path: "/companions", label: t("shell.companionTabs.seats", "컴패니언")},
       {id: "agents", path: "/agents", label: t("shell.companionTabs.agents", "런타임 · 스케줄러")},
-      {id: "routines", path: "/routines", label: t("shell.companionTabs.routines", "루틴")},
       {id: "cost", path: "/cost", label: t("shell.companionTabs.cost", "비용 · 품질")}
-    ].filter(tab => tab.id === "seats" || tab.id === "routines" || avail.has(tab.id) || tab.id === currentId);
+    ].filter(tab => tab.id === "seats" || avail.has(tab.id) || tab.id === currentId);
     bar.hidden = tabs.length <= 1;
     if (!bar._nervTabBound) {
       bar._nervTabBound = true;
@@ -1575,7 +1570,7 @@
     } catch {}
   }
   function buildAppURL(path, ws = workspaceID) {
-    const raw = String(path || "/");
+    const raw = canonicalWorkPath(String(path || "/"));
     const hashIdx = raw.indexOf("#");
     const hash = hashIdx >= 0 ? raw.slice(hashIdx) : "";
     const withoutHash = hashIdx >= 0 ? raw.slice(0, hashIdx) : raw;
@@ -1945,7 +1940,7 @@
   }
 
   function go(path, opts = {}) {
-    const resolvedTarget = resolveLegacyProjectsRedirect(path) || path;
+    const resolvedTarget = resolveLegacyProjectsRedirect(path) || canonicalWorkPath(path);
     if (!opts.force && hasActiveDirtyForm() && String(resolvedTarget || "") !== appPath() && !pending) {
       pending = {kind: "leave_dirty", targetPath: String(resolvedTarget || "")};
       $("confirm-body").textContent = t("shell.confirm.leave_dirty_body", "저장하지 않은 변경 사항이 있습니다. 페이지를 이동하면 입력 내용이 사라집니다.");
@@ -1965,6 +1960,12 @@
     emitRouteState(resolvedTarget, menuPath()?.id || "", "");
     return render();
   }
+  function routeIdentity(menu, detail) {
+    // Case sub-tabs update their URL in place. Keep the mounted editor on live refresh.
+    const path = menu === "cases" || menu === "seats" ? appPath() : "";
+    const includeQuery = menu === "seats" || (menu === "cases" && !detail);
+    return JSON.stringify([zone, lang, menu, detail, includeQuery ? path + location.search : path]);
+  }
   function syncURL(path, replace = false) {
     if (!zone) return;
     const next = buildAppURL(path);
@@ -1976,7 +1977,7 @@
     const menu = menuPath();
     if (menu) {
       const nextDetail = detailOf(menu.id, appPath());
-      mountedRoute = JSON.stringify([zone, lang, menu.id, nextDetail]);
+      mountedRoute = routeIdentity(menu.id, nextDetail);
       mountedWorkspace = workspaceID;
       lastDetail = nextDetail;
       if (mountedOutput && mountedOutput.menu === menu.id) mountedOutput.detail = nextDetail;
@@ -2241,6 +2242,9 @@
     }
     syncOnboardingLayout(appPath());
     if (!zone) return;
+    const current = appPath() + location.search + location.hash;
+    const canonical = canonicalWorkPath(current);
+    if (canonical !== current) history.replaceState(history.state, "", BASE + canonical);
     const isAborted = () => Boolean(abortCtrl && abortCtrl.signal.aborted);
     const silent = Boolean(opts.silent) && !navInFlight;
     if (!silent) navInFlight = true;
@@ -2294,16 +2298,21 @@
     const route = menu.id === "hub" ? zone + "/hub" : endpoints[menu.id];
     const curAppPath = appPath();
     const detail = detailOf(menu.id, curAppPath);
-    const routeKey = JSON.stringify([zone, lang, menu.id, detail]);
+    const work = workRoute(menu.id, curAppPath, detail);
+    const routeKey = routeIdentity(menu.id, detail);
     const sameRoute = mountedRoute === routeKey && mountedWorkspace === workspaceID;
     // Tab navigation uses the last authorized snapshot immediately. Keep the
     // normal cancellable request for fresh data, including history navigation.
     const sameSeat = menu.id === "seats" && detail && mountedOutput?.menu === "seats" &&
       mountedWorkspace === workspaceID && mountedOutput.zone === zone &&
-      mountedRoute === JSON.stringify([zone, lang, "seats", mountedOutput.detail]) &&
+      mountedOutput.lang === lang &&
       detail.replace(/\/edit$/, "") === mountedOutput.detail.replace(/\/edit$/, "") &&
       $("seat-hub-tabs") && panels.size > 0;
     if (sameSeat && !opts.refreshing) {
+      // A cached work renderer closes over the previous tab and filters.
+      // Rebind it before drawing so a late stream update cannot restore old content.
+      const seatDraw = modules.get("seats");
+      mountedOutput.draw = work ? workRenderer(work, seatDraw) : seatDraw;
       mountedOutput.detail = detail;
       mountedRoute = routeKey;
       drawSnapshot(mountedOutput.draw, JSON.stringify(mountedOutput.body), detail, false);
@@ -2346,10 +2355,15 @@
       fetchingOutput = pendingOutput;
       const wsQuery = workspaceID ? "&workspace_id=" + encodeURIComponent(workspaceID) : "";
       const reportQuery = menu.id==="cases" && detail ? "&report_case="+encodeURIComponent(detail) : "";
-      const routineQuery = menu.id==="routines" && detail ? "&routine_id="+encodeURIComponent(detail) : "";
       const releaseQuery = menu.id==="releases" ? (opts.forceExternalRefresh ? "&refresh=1" : "&async=1") : "";
       const reqOpts = abortCtrl ? {signal: abortCtrl.signal} : {};
-      const [body, draw] = await Promise.all([request("/api/"+route+"?zone="+zone+wsQuery+reportQuery+routineQuery+releaseQuery, reqOpts),screen(menu.id)]);
+      const scope = "?zone=" + zone + wsQuery;
+      const [body, nativeDraw, workData] = await Promise.all([
+        request("/api/" + route + scope + reportQuery + releaseQuery, reqOpts),
+        screen(menu.id),
+        work && loadWork(work, scope, reqOpts)
+      ]);
+      const draw = work ? workRenderer(work, nativeDraw) : nativeDraw;
       if (page !== version || isAborted()) { clearRouteLeaveState(); return; }
       clearRouteLeaveState();
       hideProgress();
@@ -2391,6 +2405,7 @@
         if (pendingOutput) mergeOutput(menu.id, body, pendingOutput.tails);
         if (fetchingOutput === pendingOutput) fetchingOutput = undefined;
         if (sameSeat && hasActiveDirtyForm()) return;
+        if (workData?.history) body.workData = workData;
         const source = JSON.stringify(body);
         const update = (sameSeat || (opts.refreshing && sameRoute)) && panels.size > 0;
         if (update && lastBody === source) return;
@@ -2403,7 +2418,7 @@
         if (!update) applyStaggerEnter($("nerv-view"));
         mountedRoute = routeKey;
         mountedWorkspace = workspaceID;
-        mountedOutput = outputView ? {menu:menu.id, body, draw, detail, zone} : undefined;
+        mountedOutput = outputView ? {menu:menu.id, body, draw, detail, zone, lang} : undefined;
         mountedReleases = menu.id === "releases" ? {body, draw, detail, zone} : undefined;
         if (!silent && (menu.id !== lastMenuId || detail !== lastDetail)) {
           window.scrollTo(0, 0);
@@ -2711,6 +2726,7 @@
 
   function workspaceSwitchResetPath(curPath = appPath()) {
     const p = String(curPath || "");
+    if (p.startsWith("/work/")) return "/work";
     if (p.startsWith("/cases/")) return "/cases";
     if (p.startsWith("/releases/")) return "/releases";
     if (p.startsWith("/companions/") || p.startsWith("/seats/")) return "/companions";
@@ -2794,7 +2810,8 @@
     }
     document.documentElement.setAttribute("data-zone", zone || "");
     onboardingStatus = data?.onboarding || null;
-    menus = (data.menus || []).filter(m => Object.hasOwn(endpoints, m.id) && (m.path === "/" + m.id || (m.id === "seats" && m.path === "/companions")));
+    menus = (data.menus || []).filter(m => Object.hasOwn(endpoints, m.id) && (m.path === "/" + m.id || (m.id === "seats" && m.path === "/companions") || (m.id === "cases" && m.path === "/work")))
+      .map(m => m.id === "cases" ? {...m, path: "/work"} : m);
     NavStore.setMenus(menus);
     if ($("zone").value !== zone) $("zone").value = zone;
     manager = Boolean(data.can_manage);
@@ -4283,7 +4300,7 @@
     const cleanTargetRel = String(targetReleaseId || "").trim();
     const autoMerge = Boolean(autoMergeOnVerify);
     const targetZone = String(caseZone || "secure").trim();
-    const guideIdemKey = (dockActiveGuideKey && (!dockFilledPath || dockFilledPath === "/cases"))
+    const guideIdemKey = (dockActiveGuideKey && (!dockFilledPath || dockFilledPath === "/cases" || dockFilledPath === "/work/cases"))
       ? ("guide:" + dockActiveGuideKey)
       : "";
     return postManagerAction("/api/cases?zone=" + encodeURIComponent(targetZone), {
@@ -5953,7 +5970,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const s = String(status || "").toLowerCase();
     if (s === NERV_ENUMS.ROUTINE_STATUS.OK) return {label: t("routines.status.ok", "성공"), tone: "done"};
     if (s === NERV_ENUMS.ROUTINE_STATUS.RUNNING) return {label: t("routines.status.running", "실행 중"), tone: "active"};
-    if (s === NERV_ENUMS.ROUTINE_STATUS.BACKOFF || s === NERV_ENUMS.ROUTINE_STATUS.PAUSED || s === "error") return {label: t("routines.status.error", "오류"), tone: "danger"};
+    if (s === NERV_ENUMS.ROUTINE_STATUS.PAUSED) return {label: t("work.paused", "일시 중지"), tone: "neutral"};
+    if (s === NERV_ENUMS.ROUTINE_STATUS.BACKOFF || s === "error") return {label: t("routines.status.error", "오류"), tone: "danger"};
     return {label: s || NERV_ENUMS.ROUTINE_STATUS.IDLE, tone: "neutral"};
   }
 
@@ -5972,431 +5990,297 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       runs: Array.isArray(data.runs) ? data.runs : [],
     };
   }
-
-  register("routines", (source, detail) => {
-    let initialData = {};
-    try {
-      initialData = typeof source === "string" ? JSON.parse(source || "{}") : (source || {});
-    } catch {
-      initialData = {};
+  // Preserve legacy links at the UI boundary. API paths retain their own namespace.
+  function canonicalWorkPath(path) {
+    if (!/^\/(cases|routines|companions|seats)(?:[/?#]|$)/.test(path)) return path;
+    const u = new URL(path, location.origin);
+    const p = u.searchParams;
+    if (/^\/cases(?:\/|$)/.test(u.pathname)) {
+      u.pathname = "/work" + u.pathname;
+      if (u.pathname === "/work/cases/new") {
+        u.pathname = "/work/cases";
+        p.set("create", "1");
+      }
+    } else if (/^\/routines(?:\/|$)/.test(u.pathname)) {
+      const run = p.get("run");
+      if (run) {
+        u.pathname = "/work/runs/" + encodeURIComponent(run);
+        p.delete("run");
+      } else if (/^\/routines\/?$/.test(u.pathname)) {
+        u.pathname = "/work/runs";
+        p.set("type", "routine");
+      } else {
+        u.pathname = "/work" + u.pathname;
+      }
+    } else if (p.get("tab") === "routines") {
+      p.set("tab", "work");
+      p.set("view", "routines");
     }
-    updateRoutinesPaletteCache(initialData);
+    return u.pathname + u.search + u.hash;
+  }
 
-    const urlParams = new URLSearchParams(location.search || "");
-    const state = {
-      routineId: String(detail || "").trim(),
-      selectedRunId: String(urlParams.get("run") || "").trim(),
-      query: String(urlParams.get("q") || "").trim(),
-      status: String(urlParams.get("status") || "all").trim() || "all",
-      range: String(urlParams.get("range") || "7d").trim() || "7d",
-      seatId: String(urlParams.get("seat_id") || "").trim(),
-      runs: Array.isArray(initialData.runs) ? initialData.runs.slice() : [],
-      total: Number(initialData.total || 0),
-      nextCursor: String(initialData.next_cursor || ""),
-      routines: Array.isArray(initialData.routines) ? initialData.routines : [],
-      seats: Array.isArray(initialData.seats) ? initialData.seats : [],
-      selectedRunDetail: null,
-      loading: false,
+  function workRoute(menu, path, detail) {
+    const query = new URLSearchParams(location.search);
+    if (menu === "seats" && detail && query.get("tab")?.toLowerCase() === "work") {
+      return {owner: detail, tab: query.get("view") || "", id: ""};
+    }
+    if (menu !== "cases") return null;
+    const [, , tab = "", id = ""] = path.split("/");
+    return {owner: "", tab, id: safeDecodeURIComponent(id)};
+  }
+
+  // Fetch the same zone/workspace projections as the native screens. The router
+  // owns cancellation and commits these together, including on live refresh.
+  async function loadWork({owner, tab, id}, scope, opts) {
+    if (!owner && tab === "cases") return {};
+    const p = new URLSearchParams(location.search);
+    const params = new URLSearchParams(scope);
+    params.set("range", p.get("range") || "all");
+    if (owner) params.set("seat_id", owner);
+    if (tab === "routines" && id) params.set("routine_id", id);
+    if (tab === "runs" && !id) {
+      for (const key of ["seat_id", "routine_id", "cursor", "q", "status"]) {
+        if (p.get(key) && p.get(key) !== "all" && !params.has(key)) params.set(key, p.get(key));
+      }
+    }
+    const [cases, history, selected] = await Promise.all([
+      owner ? request("/api/cases" + scope, opts) : null,
+      request("/api/routines/runs?" + params, opts),
+      tab === "runs" && /^RRUN-/i.test(id)
+        ? request("/api/routines/runs/" + encodeURIComponent(id) + scope, opts) : null
+    ]);
+    return {cases, history, selected: selected?.run};
+  }
+
+  // Use the same case labels as Cases.stateLabel in the combined list and filters.
+  const workStatusKeys = new Map(Object.entries({
+    triage: "cases.s052", investigating: "cases.s053", at_risk: "cases.s054",
+    coordinating: "cases.s055", pact_drafted: "cases.s056", crest_review: "cases.s057",
+    blocked_on_decision: "cases.s058", cell_running: "cases.s059", gate_checking: "cases.s060",
+    integrating: "cases.s047", verified: "cases.s061", closed: "cases.s062",
+    failed: "cases.s019", interrupted: "cases.s068", idle: "cases.s016", completed: "work.completed"
+  }));
+  function workStatusLabel(status) {
+    const key = workStatusKeys.get(status);
+    return key ? t(key, status) : routineStatusMeta(status).label;
+  }
+
+  function workRows(cases, history) {
+    const rows = [];
+    const runs = new Map();
+    for (const c of cases) {
+      rows.push({type: "case", id: c.case_id, title: c.goal, seat: c.assigned_seat, status: c.state, data: c});
+      for (const r of [...(c.active_runs || []), ...(c.recent_outputs || [])]) {
+        const id = r.run_id || r.output_id;
+        if (!id) continue;
+        runs.set(id, {...r, run_id: id, case_id: r.case_id || c.case_id, title: r.headline || c.goal,
+          seat_id: r.seat_id || r.delegate || c.assigned_seat, status: r.status || "running"});
+      }
+    }
+    for (const r of history.routines || []) {
+      rows.push({type: "routine", id: r.id, title: r.title, seat: r.seat_id,
+        status: r.enabled === false ? "paused" : r.last_status || "idle", data: r});
+    }
+    for (const r of history.runs || []) runs.set(r.run_id, r);
+    return {rows, runs};
+  }
+
+  function workRenderer(route, draw) {
+    const {owner, tab, id} = route;
+    const params = new URLSearchParams(location.search);
+    const nativeCases = !owner && tab === "cases";
+    return (source, detail) => {
+      const body = JSON.parse(source);
+      const data = body.workData || {};
+      delete body.workData;
+      let parent = $("nerv-view"), panelKey = "work";
+      if (owner) {
+        draw(JSON.stringify(body), detail);
+        parent = $("seat-hub-body");
+        if (!Object.values(body.seats || {}).some(s => s?.seat_id === owner) || parent?.dataset.seatHubPanel !== "work") return;
+        panelKey = "seat-hub-content/" + owner;
+        if (!data.history) {
+          renderPanel(parent, panelKey, "loading", root => {
+            const status = document.createElement("p");
+            status.setAttribute("role", "status");
+            status.textContent = t("shell.loading", "Loading…");
+            root.append(status);
+          });
+          return;
+        }
+      }
+      const cases = (owner ? data.cases : body)?.cases || [];
+      const history = data.history || {};
+      if (data.history) updateRoutinesPaletteCache(history);
+      const {rows, runs} = workRows(cases, history);
+      if (data.selected) runs.set(data.selected.run_id, data.selected);
+      const items = tab === "runs" ? Array.from(runs.values(), r => ({
+        type: "run", id: r.run_id, title: r.routine_title || r.title, seat: r.seat_id, status: r.status, data: r
+      })).sort((a,b) => (b.data.started_at || b.data.created_at || "").localeCompare(a.data.started_at || a.data.created_at || "")) : rows;
+      const scoped = items.filter(r => (!owner || r.seat === owner) &&
+        (!tab || tab === "runs" || r.type + "s" === tab));
+      const q = (params.get("q") || "").trim().toLowerCase();
+      const days = {"24h": 1, "7d": 7, "30d": 30}[params.get("range")];
+      const matches = (key, val) => !params.get(key) || params.get(key) === "all" || params.get(key) === val;
+      const filtered = scoped.filter(r => {
+        if (tab === "runs" && days && Date.parse(r.data.started_at || r.data.created_at) < Date.now() - days * 86400000) return false;
+        const type = r.type === "run" ? (r.data.routine_id ? "routine" : "case") : r.type;
+        return matches("status", r.status) && matches("seat_id", r.seat) && matches("type", type) &&
+          matches("case_id", r.data.case_id) && matches("routine_id", r.data.routine_id || r.id) &&
+          [r.id, r.title, r.seat, r.data.summary, r.data.case_id, r.data.routine_id, r.data.error, ...(r.data.artifacts || []).map(a => a.uri)].join(" ").toLowerCase().includes(q);
+      });
+      const manage = zone === "secure" && (manager || workspaceRole === "admin");
+      const related = id ? cases.filter(c => tab === "routines" ? c.source_routine_id === id : tab === "cases" && c.parent_case === id) : [];
+      renderPanel(parent, panelKey, JSON.stringify([route, params.toString(), scoped, related, history.next_cursor, manage, body.can_create_workspace_case]), root => {
+        renderWork(root, route, params, scoped, filtered, history, manage, body.can_create_workspace_case, related);
+      });
+      if (nativeCases) {
+        if (!id) body.cases = filtered.map(r => r.data);
+        draw(id ? source : JSON.stringify(body), detail);
+        if (!id && params.get("create") === "1") requestAnimationFrame(() => {
+          const form = document.querySelector("details.new-case-panel");
+          if (form && !form.open) $("cases-new-cta-btn")?.click();
+        });
+      } else if (!owner) $("cases-new-cta-btn")?.remove();
     };
+  }
 
-    const view = $("nerv-view");
-    if (!view) return;
-    renderPanel(view, "routines-history", JSON.stringify([zone, workspaceID, state.routineId, state.selectedRunId, state.runs.length]), (root) => {
-      root.replaceChildren();
-      const wrap = document.createElement("section");
-      wrap.id = "routines-history-view";
-      wrap.className = "routines-view";
-      root.append(wrap);
-
-      const head = document.createElement("div");
-      head.className = "routines-head";
-      const titleBox = document.createElement("div");
-      const h2 = document.createElement("h2");
-      h2.className = "routines-title";
-      h2.textContent = t("routines.title", "루틴 실행 이력");
-      const sub = document.createElement("p");
-      sub.className = "routines-subtitle";
-      sub.textContent = t("routines.subtitle", "정기·수동 컴패니언 루틴 실행 ID(RRUN), 소요시간, 요약, 발행 산출물(/hub)을 조회합니다.");
-      titleBox.append(h2, sub);
-      head.append(titleBox);
-
-      const countBadge = document.createElement("span");
-      countBadge.id = "routine-runs-count";
-      countBadge.className = "badge neutral";
-      head.append(countBadge);
-      wrap.append(head);
-
-      // Active routine deep-link filter banner
-      const routineBanner = document.createElement("div");
-      routineBanner.className = "routines-active-filter";
-      routineBanner.hidden = !state.routineId;
-      const renderRoutineBanner = () => {
-        routineBanner.replaceChildren();
-        routineBanner.hidden = !state.routineId;
-        if (!state.routineId) return;
-        const matched = state.routines.find(r => r.id === state.routineId);
-        const lbl = document.createElement("span");
-        lbl.textContent = matched ? `${matched.title} (${state.routineId})` : state.routineId;
-        const clearBtn = document.createElement("md-text-button");
-        clearBtn.textContent = t("routines.clearRoutineFilter", "전체 루틴 보기");
-        clearBtn.addEventListener("click", () => {
-          state.routineId = "";
-          state.selectedRunId = "";
-          state.selectedRunDetail = null;
-          history.replaceState(null, "", buildAppURL("/routines"));
-          renderRoutineBanner();
-          fetchRuns(false);
-        });
-        routineBanner.append(lbl, clearBtn);
+  function renderWork(root, {owner, tab, id}, params, scoped, filtered, history, manage, canCreate, related) {
+    const text = key => t("work." + key, key);
+    const enc = encodeURIComponent;
+    function add(parent, tag, label, cls) {
+      const el = document.createElement(tag);
+      if (label) el.textContent = label;
+      if (cls) el.className = cls;
+      parent.append(el);
+      return el;
+    }
+    function link(parent, label, path, cls) {
+      const a = add(parent, "a", label, cls);
+      a.href = buildAppURL(path);
+      a.onclick = e => {
+        if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+        e.preventDefault();
+        go(path);
       };
-      renderRoutineBanner();
-      wrap.append(routineBanner);
-
-      // MD3 Filter Bar: search field + status chips + range chips + companion select
-      const filters = document.createElement("div");
-      filters.className = "routines-filter-bar";
-
-      const searchField = document.createElement("md-outlined-text-field");
-      searchField.id = "routine-runs-search";
-      searchField.className = "routines-search-field";
-      searchField.setAttribute("label", t("routines.searchLabel", "실행 ID(RRUN) · 루틴명 · 산출물 검색"));
-      searchField.setAttribute("placeholder", "RRUN-20261226-... / docs/...");
-      searchField.value = state.query;
-      let searchTimer = null;
-      searchField.addEventListener("input", () => {
-        state.query = String(searchField.value || "").trim();
-        if (searchTimer) clearTimeout(searchTimer);
-        searchTimer = setTimeout(() => fetchRuns(false), 220);
-      });
-      filters.append(searchField);
-
-      const seatSelect = document.createElement("md-outlined-select");
-      seatSelect.id = "routine-runs-seat";
-      seatSelect.className = "routines-seat-select";
-      seatSelect.setAttribute("label", t("routines.seatFilter", "컴패니언"));
-      const allOpt = document.createElement("md-select-option");
-      allOpt.value = "";
-      if (!state.seatId) allOpt.selected = true;
-      const allSpan = document.createElement("div");
-      allSpan.setAttribute("slot", "headline");
-      allSpan.textContent = t("routines.allSeats", "전체 컴패니언");
-      allOpt.append(allSpan);
-      seatSelect.append(allOpt);
-      for (const s of state.seats) {
-        const opt = document.createElement("md-select-option");
-        opt.value = s.seat_id || "";
-        if (state.seatId && state.seatId === opt.value) opt.selected = true;
-        const sp = document.createElement("div");
-        sp.setAttribute("slot", "headline");
-        sp.textContent = s.seat_id || "";
-        opt.append(sp);
-        seatSelect.append(opt);
+      return a;
+    }
+    const wrap = add(root, "section", "", "work-view");
+    const tabs = add(wrap, "nav", "", "work-tabs");
+    tabs.setAttribute("aria-label", text("all"));
+    for (const key of ["", "cases", "routines", "runs"]) {
+      const path = owner ? appPath() + "?tab=work&view=" + key : "/work" + (key ? "/" + key : "");
+      const a = link(tabs, text(key || "all"), path);
+      if (key === tab) a.setAttribute("aria-current", "page");
+    }
+    if (tab === "cases" && id) {
+      const c = scoped.find(row => row.id === id)?.data;
+      if (c) {
+        const links = add(wrap, "div", "", "work-links");
+        if (c.assigned_seat) link(links, c.assigned_seat, "/companions/" + enc(c.assigned_seat) + "?tab=work");
+        if (c.source_routine_id) link(links, c.source_routine_id, "/work/routines/" + enc(c.source_routine_id));
+        if (c.parent_case) link(links, c.parent_case, "/work/cases/" + enc(c.parent_case));
+        for (const child of related) link(links, child.case_id, "/work/cases/" + enc(child.case_id));
+        link(links, text("runs"), "/work/runs?case_id=" + enc(id));
       }
-      seatSelect.addEventListener("change", () => {
-        state.seatId = String(seatSelect.value || "").trim();
-        fetchRuns(false);
-      });
-      filters.append(seatSelect);
-
-      const chipRow = document.createElement("div");
-      chipRow.className = "routines-chip-row";
-
-      const statusSet = document.createElement("md-chip-set");
-      statusSet.className = "routines-status-chips";
-      const statusDefs = [
-        ["all", t("routines.filter.all", "전체")],
-        ["ok", t("routines.status.ok", "성공")],
-        ["running", t("routines.status.running", "실행 중")],
-        ["error", t("routines.status.error", "오류")],
-      ];
-      const statusChips = [];
-      for (const [val, label] of statusDefs) {
-        const chip = document.createElement("md-filter-chip");
-        chip.setAttribute("label", label);
-        chip.dataset.routineStatusFilter = val;
-        chip.selected = state.status === val;
-        chip.addEventListener("click", () => {
-          state.status = val;
-          for (const c of statusChips) c.selected = c.dataset.routineStatusFilter === val;
-          fetchRuns(false);
-        });
-        statusChips.push(chip);
-        statusSet.append(chip);
+      return;
+    }
+    if (!id) {
+      const bar = add(wrap, "form", "", "work-tools");
+      const query = add(bar, "input");
+      query.type = "search";
+      query.name = "q";
+      query.placeholder = text("search");
+      query.setAttribute("aria-label", query.placeholder);
+      query.value = params.get("q") || "";
+      function filter(key, label, values) {
+        const field = add(bar, "select");
+        field.name = key;
+        field.setAttribute("aria-label", label);
+        field.add(new Option(label, ""));
+        const current = params.get(key);
+        for (const value of new Set([...values, current])) {
+          if (!value || value === "all") continue;
+          const caption = key === "type" ? text(value + "s") : key === "status" ? workStatusLabel(value) : value;
+          field.add(new Option(caption, value));
+        }
+        field.value = current === "all" ? "" : current || "";
+        field.onchange = () => bar.requestSubmit();
       }
-
-      const rangeSet = document.createElement("md-chip-set");
-      rangeSet.className = "routines-range-chips";
-      const rangeDefs = [
-        ["24h", "24h"],
-        ["7d", "7d"],
-        ["30d", "30d"],
-        ["all", t("routines.range.all", "전체 기간")],
-      ];
-      const rangeChips = [];
-      for (const [val, label] of rangeDefs) {
-        const chip = document.createElement("md-filter-chip");
-        chip.setAttribute("label", label);
-        chip.dataset.routineRangeFilter = val;
-        chip.selected = state.range === val;
-        chip.addEventListener("click", () => {
-          state.range = val;
-          for (const c of rangeChips) c.selected = c.dataset.routineRangeFilter === val;
-          fetchRuns(false);
-        });
-        rangeChips.push(chip);
-        rangeSet.append(chip);
-      }
-
-      chipRow.append(statusSet, rangeSet);
-      filters.append(chipRow);
-      wrap.append(filters);
-
-      const detailHost = document.createElement("div");
-      detailHost.id = "routine-run-detail";
-      detailHost.className = "routine-run-detail";
-      detailHost.hidden = true;
-      wrap.append(detailHost);
-
-      const listHost = document.createElement("div");
-      listHost.id = "routine-runs-list";
-      listHost.className = "routine-runs-list";
-      wrap.append(listHost);
-
-      const pager = document.createElement("div");
-      pager.className = "routines-pager";
-      const moreBtn = document.createElement("md-outlined-button");
-      moreBtn.id = "routine-runs-more";
-      moreBtn.textContent = t("routines.loadMore", "이전 실행 더 보기");
-      moreBtn.hidden = true;
-      moreBtn.addEventListener("click", () => fetchRuns(true));
-      pager.append(moreBtn);
-      wrap.append(pager);
-
-      function renderDetail(rec) {
-        detailHost.replaceChildren();
-        if (!rec) {
-          detailHost.hidden = true;
-          return;
+      if (!tab || tab === "runs") filter("type", text("type"), ["case","routine"]);
+      if (!owner) filter("seat_id", text("owner"), scoped.map(r => r.seat));
+      filter("status", text("status"), scoped.map(r => r.status));
+      if (tab === "runs") filter("range", text("range"), ["24h","7d","30d"]);
+      add(bar, "button", text("search"));
+      bar.onsubmit = e => {
+        e.preventDefault();
+        const next = new URLSearchParams(params);
+        next.delete("cursor");
+        next.delete("create");
+        for (const [key, value] of new FormData(bar)) {
+          if (value) next.set(key, value);
+          else next.delete(key);
         }
-        detailHost.hidden = false;
-        const st = routineStatusMeta(rec.status);
-        const top = document.createElement("div");
-        top.className = "routine-detail-head";
-        const idEl = document.createElement("code");
-        idEl.className = "routine-run-id";
-        idEl.textContent = rec.run_id || "";
-        const titleEl = document.createElement("strong");
-        titleEl.textContent = rec.routine_title || rec.routine_id || "";
-        const badge = document.createElement("span");
-        badge.className = "badge " + st.tone;
-        badge.textContent = st.label;
-        const closeBtn = document.createElement("md-text-button");
-        closeBtn.textContent = t("shell.close", "닫기");
-        closeBtn.addEventListener("click", () => {
-          state.selectedRunId = "";
-          state.selectedRunDetail = null;
-          const base = state.routineId ? `/routines/${encodeURIComponent(state.routineId)}` : "/routines";
-          history.replaceState(null, "", buildAppURL(base));
-          renderDetail(null);
-          renderRows();
-        });
-        top.append(idEl, titleEl, badge, closeBtn);
-        detailHost.append(top);
-
-        const meta = document.createElement("div");
-        meta.className = "routine-detail-meta";
-        const trigLabel = rec.trigger === "scheduled" ? t("routines.trigger.scheduled", "정기") : t("routines.trigger.manual", "수동");
-        meta.textContent = `${trigLabel} · ${rec.seat_id || "—"} · ${formatRoutineDuration(rec.duration_ms)} · ${rec.started_at || ""}`
-          + (rec.tokens_used > 0 ? ` · ${rec.tokens_used.toLocaleString()} tok` : "")
-          + (rec.cost_usd > 0 ? ` · $${Number(rec.cost_usd).toFixed(3)}` : "");
-        detailHost.append(meta);
-
-        if (rec.summary) {
-          const p = document.createElement("p");
-          p.className = "routine-detail-summary";
-          p.textContent = rec.summary;
-          detailHost.append(p);
-        }
-        if (rec.error) {
-          const errP = document.createElement("p");
-          errP.className = "routine-detail-error";
-          errP.textContent = rec.error;
-          detailHost.append(errP);
-        }
-        if (Array.isArray(rec.artifacts) && rec.artifacts.length > 0) {
-          const artRow = document.createElement("div");
-          artRow.className = "routine-run-artifacts";
-          for (const art of rec.artifacts) {
-            const a = document.createElement("a");
-            a.className = "routine-artifact-link";
-            const href = buildRoutineHubLink(art);
-            a.href = buildAppURL(href);
-            a.textContent = `${art.uri}@v${art.version}`;
-            a.addEventListener("click", (e) => {
-              e.preventDefault();
-              go(href);
-            });
-            artRow.append(a);
-          }
-          detailHost.append(artRow);
+        go(appPath() + "?" + next);
+      };
+      if (!tab && !owner && ((manager && zone === "secure") || canCreate)) link(bar, text("newCase"), "/work/cases?create=1");
+      if (manage && (!tab || tab === "routines")) link(bar, text("newRoutine"), "/agents?seat=" + enc(owner) + "&new_routine=1");
+      if (tab === "cases" && !owner) return;
+    }
+    const list = add(wrap, "div", "", "work-list");
+    const visible = id ? scoped.filter(row => row.id === id) : filtered;
+    if (!visible.length) add(list, "p", text("empty"));
+    for (const {type, id: key, title, seat, status, data: r} of visible) {
+      const card = add(list, "article", "", "work-card");
+      const info = add(card, "div", "", "work-meta");
+      add(info, "strong", text(type + "s"));
+      add(info, "span", workStatusLabel(status));
+      if (seat) link(info, seat, "/companions/" + enc(seat) + "?tab=work");
+      if (id) add(card, "h2", title || key);
+      else link(card, title || key, "/work/" + type + "s/" + enc(key), "work-title");
+      add(card, "small", [key, r.schedule, r.started_at || r.created_at, r.duration_ms && formatRoutineDuration(r.duration_ms)].filter(Boolean).join(" · "));
+      if (id) {
+        for (const value of [r.prompt, r.next_run_at, r.last_summary, r.last_error, r.summary, r.error, r.report || r.excerpt]) {
+          if (value) add(card, "p", value);
         }
       }
-
-      function renderRows() {
-        countBadge.textContent = t("routines.countBadge", "{n}건", {n: state.total || state.runs.length});
-        moreBtn.hidden = !state.nextCursor;
-        listHost.replaceChildren();
-        if (!state.runs.length) {
-          const empty = document.createElement("div");
-          empty.className = "empty";
-          empty.textContent = state.loading
-            ? t("routines.loading", "실행 이력을 불러오는 중...")
-            : t("routines.empty", "조건에 해당하는 루틴 실행 이력이 없습니다.");
-          listHost.append(empty);
-          return;
-        }
-        for (const rec of state.runs) {
-          const row = document.createElement("article");
-          row.className = "routine-run-row" + (state.selectedRunId && rec.run_id === state.selectedRunId ? " is-selected" : "");
-          row.dataset.routineRunId = rec.run_id || "";
-          row.dataset.routineId = rec.routine_id || "";
-          row.dataset.runStatus = rec.status || "";
-
-          const top = document.createElement("div");
-          top.className = "routine-run-row-head";
-
-          const idBtn = document.createElement("button");
-          idBtn.type = "button";
-          idBtn.className = "routine-run-id-btn";
-          idBtn.textContent = rec.run_id || "";
-          idBtn.addEventListener("click", () => selectRun(rec));
-
-          const title = document.createElement("span");
-          title.className = "routine-run-title";
-          title.textContent = rec.routine_title || rec.routine_id || "";
-
-          const st = routineStatusMeta(rec.status);
-          const stBadge = document.createElement("span");
-          stBadge.className = "badge " + st.tone;
-          stBadge.textContent = st.label;
-
-          const trigBadge = document.createElement("span");
-          trigBadge.className = "badge neutral";
-          trigBadge.textContent = rec.trigger === "scheduled" ? t("routines.trigger.scheduled", "정기") : t("routines.trigger.manual", "수동");
-
-          top.append(idBtn, title, stBadge, trigBadge);
-          row.append(top);
-
-          const meta = document.createElement("div");
-          meta.className = "routine-run-row-meta";
-          if (rec.seat_id) {
-            const seatLink = document.createElement("a");
-            seatLink.className = "routine-seat-link";
-            const seatHref = `/companions/${encodeURIComponent(rec.seat_id)}`;
-            seatLink.href = buildAppURL(seatHref);
-            seatLink.textContent = rec.seat_id;
-            seatLink.addEventListener("click", (e) => {
-              e.preventDefault();
-              go(seatHref);
-            });
-            meta.append(seatLink);
-          }
-          const metaText = document.createElement("span");
-          metaText.textContent = `· ${formatRoutineDuration(rec.duration_ms)} · ${rec.started_at || ""}`;
-          meta.append(metaText);
-          row.append(meta);
-
-          if (rec.summary || rec.error) {
-            const bodyP = document.createElement("p");
-            bodyP.className = rec.error ? "routine-run-error" : "routine-run-summary";
-            bodyP.textContent = rec.error || rec.summary;
-            row.append(bodyP);
-          }
-
-          if (Array.isArray(rec.artifacts) && rec.artifacts.length > 0) {
-            const artRow = document.createElement("div");
-            artRow.className = "routine-run-artifacts";
-            for (const art of rec.artifacts) {
-              const a = document.createElement("a");
-              a.className = "routine-artifact-link";
-              const href = buildRoutineHubLink(art);
-              a.href = buildAppURL(href);
-              a.textContent = `${art.uri}@v${art.version}`;
-              a.addEventListener("click", (e) => {
-                e.preventDefault();
-                go(href);
-              });
-              artRow.append(a);
-            }
-            row.append(artRow);
-          }
-
-          listHost.append(row);
+      const links = add(card, "div", "", "work-links");
+      if (type === "run" && r.routine_id) {
+        card.dataset.routineRunId = key;
+        link(links, r.routine_id, "/work/routines/" + enc(r.routine_id));
+      }
+      if (type === "run" && r.case_id) link(links, r.case_id, "/work/cases/" + enc(r.case_id));
+      if (r.source_routine_id) link(links, r.source_routine_id, "/work/routines/" + enc(r.source_routine_id));
+      for (const art of r.artifacts || r.published_docs || []) {
+        if (art.uri) link(links, art.uri, buildRoutineHubLink(art), "routine-artifact-link");
+        else if (/^https?:\/\//i.test(art.url || "")) {
+          const doc = add(links, "a", art.title || art.url);
+          doc.href = art.url;
+          doc.rel = "noopener noreferrer";
+          doc.target = "_blank";
         }
       }
-
-      function selectRun(rec) {
-        if (!rec || !rec.run_id) return;
-        state.selectedRunId = rec.run_id;
-        state.selectedRunDetail = rec;
-        const target = rec.routine_id
-          ? `/routines/${encodeURIComponent(rec.routine_id)}?run=${encodeURIComponent(rec.run_id)}`
-          : `/routines?run=${encodeURIComponent(rec.run_id)}`;
-        history.replaceState(null, "", buildAppURL(target));
-        renderDetail(rec);
-        renderRows();
-      }
-
-      async function fetchRuns(append) {
-        state.loading = true;
-        if (!append) renderRows();
-        const params = new URLSearchParams();
-        params.set("zone", zone || "secure");
-        if (workspaceID) params.set("workspace_id", workspaceID);
-        if (state.routineId) params.set("routine_id", state.routineId);
-        if (state.seatId) params.set("seat_id", state.seatId);
-        if (state.status && state.status !== "all") params.set("status", state.status);
-        if (state.range && state.range !== "all") params.set("range", state.range);
-        if (state.query) params.set("q", state.query);
-        if (append && state.nextCursor) params.set("cursor", state.nextCursor);
-        params.set("limit", "50");
-        try {
-          const data = await request(`/api/routines/runs?${params.toString()}`);
-          const incoming = Array.isArray(data?.runs) ? data.runs : [];
-          state.runs = append ? state.runs.concat(incoming) : incoming;
-          state.total = Number(data?.total ?? state.runs.length);
-          state.nextCursor = String(data?.next_cursor || "");
-          if (Array.isArray(data?.routines)) state.routines = data.routines;
-          updateRoutinesPaletteCache({routines: state.routines, runs: state.runs});
-        } catch {
-          // Keep current view on transient fetch errors.
-        } finally {
-          state.loading = false;
-          renderRows();
+      if (type === "routine" && id) {
+        for (const child of related) link(links, child.case_id, "/work/cases/" + enc(child.case_id));
+        link(links, text("runs"), "/work/runs?routine_id=" + enc(key));
+        if (r.last_run_id) link(links, r.last_run_id, "/work/runs/" + enc(r.last_run_id));
+        const uri = r.last_artifact_uri || r.artifact_uri;
+        if (uri) link(links, uri, buildRoutineHubLink({uri, version: r.last_artifact_version}));
+        if (manage) link(links, text("edit"), "/agents?seat=" + enc(seat) + "&edit_routine=" + enc(key));
+        if (manage && manager) {
+          // Use the existing secure manager actions. Deletion stays in the scheduler with confirmation.
+          add(links, "md-outlined-button", text("run")).onclick = () => runSchedulerRoutine(key);
+          add(links, "md-outlined-button", text(r.enabled ? "pause" : "resume")).onclick = () => toggleSchedulerRoutine(key, !r.enabled);
         }
       }
-
-      // Resolve deep-linked ?run=RRUN-... either from initial runs or via GET /api/routines/runs/{run_id}
-      if (state.selectedRunId) {
-        const hit = state.runs.find(r => r.run_id === state.selectedRunId);
-        if (hit) {
-          state.selectedRunDetail = hit;
-          renderDetail(hit);
-        } else {
-          const wsQ = workspaceID ? `&workspace_id=${encodeURIComponent(workspaceID)}` : "";
-          request(`/api/routines/runs/${encodeURIComponent(state.selectedRunId)}?zone=${encodeURIComponent(zone || "secure")}${wsQ}`)
-            .then(data => {
-              if (data?.run) {
-                state.selectedRunDetail = data.run;
-                renderDetail(data.run);
-              }
-            })
-            .catch(() => {});
-        }
-      }
-      renderRows();
-    });
-  });
+    }
+    if (!id && tab === "runs" && !params.has("case_id") && history.next_cursor && params.get("type") !== "case") {
+      const next = new URLSearchParams(params);
+      next.set("cursor", history.next_cursor);
+      next.set("type", "routine");
+      link(wrap, text("more"), appPath() + "?" + next);
+    }
+  }
   async function configureOIDC() {
     const form=$("oidc-form"), panel=$("oidc-panel"), current=epoch;
     if(!form)return;
@@ -10791,7 +10675,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   function syncDockRouteContext() {
     hideGuideOverlay();
     const p = appPath();
-    const caseMatch = p.match(/^\/cases\/([^/?#]+)/);
+    const caseMatch = p.match(/^\/(?:work\/)?cases\/([^/?#]+)/);
     if (caseMatch) {
       const id = decodeURIComponent(caseMatch[1]);
       setContextFocus({kind: "case", id, label: id, path: p});
@@ -13735,7 +13619,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   }
 
   function normalizeGuideNavPath(raw) {
-    const s = String(raw || "").trim().split(/[?#]/)[0];
+    const s = canonicalWorkPath(String(raw || "").trim()).split(/[?#]/)[0];
     if (s.length > 1 && s.endsWith("/")) return s.slice(0, -1);
     return s;
   }
@@ -14171,7 +14055,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   // Control/Alt Hold-to-Peek Overlay with immediate execution, OS-aware labels, Cheatsheet, & Command Palette)
   const SHORTCUT_GO_MAP = {
     i: "/inbox",
-    c: "/cases",
+    c: "/work",
     r: "/releases",
     h: "/hub",
     a: "/companions",
@@ -14179,7 +14063,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   };
   const SHORTCUT_ALT_NAV_ROUTES = [
     ["1", "/inbox"],
-    ["2", "/cases"],
+    ["2", "/work"],
     ["3", "/releases"],
     ["4", "/companions"],
     ["5", "/hub"],
@@ -14457,7 +14341,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     // Screens
     const screens = [
       ["/inbox", t("menu.inbox", "결정 수신함"), formatShortcut("alt+1") + " alt+1 G I inbox"],
-      ["/cases", t("menu.cases", "케이스"), formatShortcut("alt+2") + " alt+2 G C cases"],
+      ["/work", t("menu.cases", "업무"), formatShortcut("alt+2") + " alt+2 G C cases"],
       ["/releases", t("menu.releases", "릴리즈 및 배포"), formatShortcut("alt+3") + " alt+3 G R releases"],
       ["/companions", t("menu.seats", "컴패니언"), formatShortcut("alt+4") + " alt+4 G A companions seats"],
       ["/hub", t("menu.hub", "산출물"), formatShortcut("alt+5") + " alt+5 G H hub docs"],
@@ -14510,18 +14394,14 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       for (const run of rtCache.runs.slice(0, 20)) {
         if (!run?.run_id) continue;
         seenRoutineRuns.add(String(run.run_id).toUpperCase());
-        const target = run.routine_id
-          ? `/routines/${encodeURIComponent(run.routine_id)}?run=${encodeURIComponent(run.run_id)}`
-          : `/routines?run=${encodeURIComponent(run.run_id)}`;
+        const target = `/work/runs/${encodeURIComponent(run.run_id)}`;
         pushItem(catEntity, `${run.run_id} — ${run.routine_title || run.routine_id || ""}`, run.seat_id || "", `routine rrun ${run.run_id} ${run.routine_id || ""} ${run.routine_title || ""}`, () => go(target));
       }
     }
     if (rtCache && Array.isArray(rtCache.routines)) {
       for (const rt of rtCache.routines.slice(0, 20)) {
         if (!rt?.id) continue;
-        const target = rt.last_run_id
-          ? `/routines/${encodeURIComponent(rt.id)}?run=${encodeURIComponent(rt.last_run_id)}`
-          : `/routines/${encodeURIComponent(rt.id)}`;
+        const target = `/work/routines/${encodeURIComponent(rt.id)}`;
         pushItem(catEntity, `${rt.title || rt.id}`, rt.last_run_id || rt.id, `routine ${rt.id} ${rt.title || ""} ${rt.last_run_id || ""}`, () => go(target));
       }
     }

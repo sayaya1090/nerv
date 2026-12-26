@@ -16,8 +16,8 @@ test('CASE-NERV-651: SeatHubTabs provides unified 5-tab companion detail view an
   const cssPart = read('shell-ui/src/main/webapp/css/18-domain-hubs-and-drawers.css');
   const consoleCss = read('shell-ui/src/main/webapp/console.css');
 
-  for (const tabKey of ['"activity"', '"memory"', '"routines"', '"config"', '"cost"']) {
-    assert.ok(hubJava.includes(tabKey), `SeatHubTabs must define ${tabKey} tab`);
+  for (const tabKey of ['"activity"', '"memory"', '"work"', '"config"', '"cost"']) {
+    assert.ok(hubJava.includes(`{${tabKey}, Labels.t(`), `SeatHubTabs must define ${tabKey} tab`);
   }
   assert.match(hubJava, /id\s*=\s*"team-hub-live-strip"/, 'SeatHubTabs must render #team-hub-live-strip');
   assert.match(hubJava, /id\s*=\s*"seat-hub-tabs"/, 'SeatHubTabs must render #seat-hub-tabs');

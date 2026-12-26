@@ -43,19 +43,19 @@ func (s HillState) IsUphill() bool {
 type DecisionKind string
 
 const (
-	KindCasePropose         DecisionKind = "case_propose"
-	KindPactRatify          DecisionKind = "pact_ratify"
-	KindDeclassify          DecisionKind = "declassify"
-	KindProvisionSeat       DecisionKind = "provision_seat"
-	KindBudgetTripped       DecisionKind = "budget_tripped"
-	KindRetriesExhausted    DecisionKind = "retries_exhausted"
-	KindContest             DecisionKind = "contest"
-	KindContractRetire      DecisionKind = "contract_retire"
-	KindUntaintApprove      DecisionKind = "untaint_approve"
-	KindTaintedMergeApprove DecisionKind = "tainted_merge_approve"
-	KindDeployApprove       DecisionKind = "deploy_approve"
-	KindMilestoneWaive      DecisionKind = "milestone_waive"
-	KindDelegateFailover    DecisionKind = "delegate_failover"
+	KindCasePropose          DecisionKind = "case_propose"
+	KindPactRatify           DecisionKind = "pact_ratify"
+	KindDeclassify           DecisionKind = "declassify"
+	KindProvisionSeat        DecisionKind = "provision_seat"
+	KindBudgetTripped        DecisionKind = "budget_tripped"
+	KindRetriesExhausted     DecisionKind = "retries_exhausted"
+	KindContest              DecisionKind = "contest"
+	KindContractRetire       DecisionKind = "contract_retire"
+	KindUntaintApprove       DecisionKind = "untaint_approve"
+	KindTaintedMergeApprove  DecisionKind = "tainted_merge_approve"
+	KindDeployApprove        DecisionKind = "deploy_approve"
+	KindMilestoneWaive       DecisionKind = "milestone_waive"
+	KindDelegateFailover     DecisionKind = "delegate_failover"
 	KindAgentClarify         DecisionKind = "agent_clarify"
 	KindProtectedPaths       DecisionKind = "protected_paths"
 	KindReleaseFailureTriage DecisionKind = "release_failure_triage"
@@ -334,38 +334,54 @@ type RemoteHandoffRef struct {
 	Project    string `json:"project,omitempty"`
 }
 
+type BackMergeProgress struct {
+	CaseID     string `json:"case_id"`
+	ReleaseID  string `json:"release_id"`
+	Status     string `json:"status"`
+	PRNumber   int    `json:"pr_number,omitempty"`
+	PRURL      string `json:"pr_url,omitempty"`
+	HeadSHA    string `json:"head_sha,omitempty"`
+	BaseSHA    string `json:"base_sha,omitempty"`
+	MergeSHA   string `json:"merge_sha,omitempty"`
+	Reason     string `json:"reason,omitempty"`
+	NextAction string `json:"next_action,omitempty"`
+	Attempts   int    `json:"attempts,omitempty"`
+	RetryAt    int64  `json:"retry_at,omitempty"`
+}
+
 type Case struct {
+	BackMerge          *BackMergeProgress      `json:"back_merge,omitempty"`
 	ProjectID          string                  `json:"project_id,omitempty"`
 	WorkspaceID        string                  `json:"workspace_id,omitempty"`
 	HandoffResult      *HandoffResult          `json:"handoff_result,omitempty"`
 	VerificationTarget *VerificationTarget     `json:"verification_target,omitempty"`
 	RemoteHandoff      *RemoteHandoffRef       `json:"remote_handoff,omitempty"`
 	ParentCase         string                  `json:"parent_case,omitempty"`
-	ID              string                  `json:"case_id"`
-	Goal            string                  `json:"goal"`
-	Details         string                  `json:"details,omitempty"`
-	AssignedSeat      string                  `json:"assigned_seat,omitempty"`
-	AssignedSession   string                  `json:"assigned_session,omitempty"`
-	TargetBranch      string                  `json:"target_branch,omitempty"`
+	ID                 string                  `json:"case_id"`
+	Goal               string                  `json:"goal"`
+	Details            string                  `json:"details,omitempty"`
+	AssignedSeat       string                  `json:"assigned_seat,omitempty"`
+	AssignedSession    string                  `json:"assigned_session,omitempty"`
+	TargetBranch       string                  `json:"target_branch,omitempty"`
 	TargetReleaseID    string                  `json:"target_release_id,omitempty"`
 	AutoMergeOnVerify  bool                    `json:"auto_merge_on_verify,omitempty"`
 	SourceRoutineID    string                  `json:"source_routine_id,omitempty"`
 	SourceRoutineTitle string                  `json:"source_routine_title,omitempty"`
-	ExternalRef       string                  `json:"external_ref,omitempty"`
-	ExternalURL     string                  `json:"external_url,omitempty"`
-	ExternalPRRefs  []string                `json:"external_pr_refs,omitempty"`
-	ExternalPRURLs  map[string]string       `json:"external_pr_urls,omitempty"`
-	PullRequests    []CasePullRequest       `json:"pull_requests,omitempty"`
-	Zone            zone.Zone               `json:"zone"`
-	State           HillState               `json:"state"`
-	Interrupted     bool                    `json:"interrupted,omitempty"`
-	Aborted         bool                    `json:"aborted,omitempty"`
-	ResumeTarget    HillState               `json:"resume_target,omitempty"`
-	EvidenceSecured bool                    `json:"evidence_secured"`
-	Appetite        Appetite                `json:"appetite"`
-	GatesPassed     int                     `json:"gates_passed"`
-	GatesTotal      int                     `json:"gates_total"`
-	Decisions       map[string]DecisionItem `json:"decisions"`
+	ExternalRef        string                  `json:"external_ref,omitempty"`
+	ExternalURL        string                  `json:"external_url,omitempty"`
+	ExternalPRRefs     []string                `json:"external_pr_refs,omitempty"`
+	ExternalPRURLs     map[string]string       `json:"external_pr_urls,omitempty"`
+	PullRequests       []CasePullRequest       `json:"pull_requests,omitempty"`
+	Zone               zone.Zone               `json:"zone"`
+	State              HillState               `json:"state"`
+	Interrupted        bool                    `json:"interrupted,omitempty"`
+	Aborted            bool                    `json:"aborted,omitempty"`
+	ResumeTarget       HillState               `json:"resume_target,omitempty"`
+	EvidenceSecured    bool                    `json:"evidence_secured"`
+	Appetite           Appetite                `json:"appetite"`
+	GatesPassed        int                     `json:"gates_passed"`
+	GatesTotal         int                     `json:"gates_total"`
+	Decisions          map[string]DecisionItem `json:"decisions"`
 }
 
 // New creates a Case in Triage state.

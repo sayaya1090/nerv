@@ -16,7 +16,6 @@ import com.google.gwt.json.client.JSONString;
 import com.google.gwt.json.client.JSONValue;
 import dev.sayaya.nerv.bridge.Host;
 import dev.sayaya.nerv.components.FlowGraph;
-import dev.sayaya.nerv.components.SquadMatrix;
 import dev.sayaya.nerv.components.View.CaseStepItem;
 import elemental2.dom.DomGlobal;
 import elemental2.dom.HTMLDetailsElement;
@@ -37,6 +36,13 @@ import static dev.sayaya.nerv.components.View.*;
 import static dev.sayaya.nerv.cases.Cases.*;
 
 final class CaseOutputRenderer {
+    private static String runDelegate(JSONObject run) {
+        String name = str(run, "delegate").trim();
+        if ("agy".equals(name)) return "Antigravity (agy)";
+        if ("codex".equals(name)) return "Codex";
+        return name.isEmpty() ? Labels.t("cases.unknownDelegate", "미상") : name;
+    }
+
     private final Cases host;
     private final CaseDetailPanel detail;
 
@@ -57,7 +63,7 @@ final class CaseOutputRenderer {
             if (hl.isEmpty()) hl = lastLines(str(ar, "latest_output"), 1);
             String rl = str(ar, "request_summary");
             if (!hl.isEmpty() || !rl.isEmpty()) {
-                actor = str(ar, "seat_id") + " / " + str(ar, "delegate");
+                actor = str(ar, "seat_id") + " / " + runDelegate(ar);
                 reqLine = rl;
                 line = hl;
                 isLive = true;
@@ -69,7 +75,7 @@ final class CaseOutputRenderer {
             if (last != null) {
                 String lastMode = str(last, "mode");
                 boolean lastAutoPR = "auto_pr".equals(lastMode) || ("nerv".equals(str(last, "delegate")) && str(last, "run_id").contains("-pr-"));
-                actor = lastAutoPR ? Labels.t("cases.autoPrActor", "NERV 자동 PR") : (str(last, "seat_id") + " / " + str(last, "delegate"));
+                actor = lastAutoPR ? Labels.t("cases.autoPrActor", "NERV 자동 PR") : (str(last, "seat_id") + " / " + runDelegate(last));
                 reqLine = lastAutoPR ? "" : str(last, "request_summary");
                 line = str(last, "headline");
                 if (line.isEmpty()) line = lastLines(str(last, "excerpt"), 1);
@@ -193,7 +199,7 @@ final class CaseOutputRenderer {
         item.setAttribute("data-live-run", "true");
         HTMLElement meta = add(item, "div", "");
         meta.className = "agent-output-meta";
-        String who = str(ar, "seat_id") + " / " + str(ar, "delegate");
+        String who = str(ar, "seat_id") + " / " + runDelegate(ar);
         if (!str(ar, "task_id").isEmpty()) who += " [" + str(ar, "task_id") + "]";
         add(meta, "strong", who);
         String arSess = str(ar, "session_id");
@@ -256,7 +262,7 @@ final class CaseOutputRenderer {
         } else if (isAssessment) {
             who = Labels.t("cases.assessmentActor", "판정 심사 (Judge)");
         } else {
-            who = str(ro, "seat_id") + " / " + str(ro, "delegate");
+            who = str(ro, "seat_id") + " / " + runDelegate(ro);
             if (!str(ro, "task_id").isEmpty()) who += " [" + str(ro, "task_id") + "]";
         }
         add(meta, "strong", who);

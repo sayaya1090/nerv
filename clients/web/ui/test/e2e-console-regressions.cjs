@@ -39,7 +39,7 @@ async function assertNoHorizontalOverflow(page, label) {
 function makeBaseMenus() {
   return [
     {id: 'inbox', title: '결정 수신함', path: '/inbox'},
-    {id: 'cases', title: '케이스', path: '/cases'},
+    {id: 'cases', title: '업무', path: '/work'},
     {id: 'releases', title: '릴리즈 및 배포', path: '/releases'},
     {id: 'agents', title: '런타임 및 활동', path: '/agents'},
     {id: 'seats', title: '컴패니언', path: '/companions'},
@@ -61,7 +61,8 @@ function resolveStaticAsset(pathname) {
 }
 
 async function loginTo(page, targetPath) {
-  await page.goto(origin + targetPath);
+  if (targetPath) await page.goto(origin + targetPath);
+  else await page.reload();
   const tokenInput = page.locator('#token input');
   if (await tokenInput.isVisible({timeout: 1500}).catch(() => false)) {
     await tokenInput.fill('nerv_sec_e2e_test_token');
@@ -709,7 +710,7 @@ async function testMobileResponsiveAndSwimboard(browser) {
     if (url.pathname === '/api/seats') {
       return route.fulfill({
         json: {
-          seats: {operator: {seat_id: 'operator', display_name: 'Operator Long Display Name'}},
+          seats: {operator: {seat_id: 'operator', delegate: 'codex', display_name: 'Operator Long Display Name'}},
           private_session: 'priv-nerv-very-long-session-identifier-for-overflow-check',
           preferred_sessions: {operator: 'ws-nerv-very-long-session-identifier-for-overflow-check'},
           active_runs: [],
@@ -723,7 +724,12 @@ async function testMobileResponsiveAndSwimboard(browser) {
           zone: currentZone,
           cases: [
             {case_id: 'CASE-M1', goal: '모바일 캐러셀 높이 동기화 테스트', state: 'cell_running', assigned_seat: 'operator'},
-            {case_id: 'CASE-M2', goal: '완료된 케이스 샘플', state: 'verified', assigned_seat: 'operator'},
+            {case_id: 'CASE-M2', goal: '완료된 케이스 샘플', state: 'verified', assigned_seat: 'operator',
+              recent_outputs: [
+                {run_id: 'old', delegate: 'agy', status: 'completed'},
+                {run_id: 'legacy', status: 'interrupted'},
+                {run_id: 'new', delegate: 'codex', status: 'failed'},
+              ].map(run => ({...run, seat_id: 'operator', output_id: run.run_id, excerpt: run.run_id}))},
           ],
           issues: [],
         },
@@ -954,6 +960,20 @@ async function testMobileResponsiveAndSwimboard(browser) {
     assert.ok(carouselMetrics.lanesHeight > 0 && carouselMetrics.activeHeight > 0, `mobile carousel must have positive height: ${JSON.stringify(carouselMetrics)}`);
   }
   await assertNoHorizontalOverflow(page, 'Suite3 /cases mobile carousel at 375px');
+
+  // The current seat uses Codex. Old and unknown runs must survive a fresh load.
+  await loginTo(page, '/cases/CASE-M2');
+  for (let pass = 0; pass < 2; pass++) {
+    if (pass) await loginTo(page);
+    await page.locator('.case-tab-btn[data-case-tab="runs"]').click();
+    const actors = page.locator('#case-agent-output-feed .agent-output-meta strong');
+    await actors.nth(2).waitFor();
+    const names = await actors.allTextContents();
+    assert.equal(names.length, 3);
+    assert.equal(names[0], 'operator / Codex');
+    assert.match(names[1], /^operator \/ (미상|Unknown)$/);
+    assert.equal(names[2], 'operator / Antigravity (agy)');
+  }
 
   assert.deepEqual(pageErrors, [], `Suite 3 pageerrors: ${pageErrors.join('; ')}`);
   await page.close();
@@ -1228,12 +1248,10 @@ async function testRoutinesHistoryAndHubBacklinks(browser) {
   });
 
   await loginTo(page, '/routines');
-  await page.locator('#routines-history-view').waitFor({state: 'visible'});
-  // Verify companion subtabs include "루틴" tab
-  const routineSubtab = page.locator('#companion-subtabs [data-companion-tab="routines"]');
-  assert.equal(await routineSubtab.count(), 1, 'companion subtabs must include routines tab');
+  await page.locator('.work-view').waitFor({state: 'visible'});
+  assert.equal(new URL(page.url()).pathname, '/work/runs');
   // Verify RRUN row & artifact link render
-  const runRow = page.locator('#routine-runs-list [data-routine-run-id="RRUN-20261226-ABCD1234"]');
+  const runRow = page.locator('.work-list [data-routine-run-id="RRUN-20261226-ABCD1234"]');
   await runRow.waitFor({state: 'visible'});
   await assertNoHorizontalOverflow(page, 'Suite6 /routines desktop');
 
@@ -1245,8 +1263,8 @@ async function testRoutinesHistoryAndHubBacklinks(browser) {
 
   // Click backlink -> navigates back to /routines/daily-audit?run=RRUN-20261226-ABCD1234 and opens detail
   await backlink.click();
-  await page.waitForFunction(() => window.location.pathname.includes('/routines/daily-audit') && window.location.search.includes('RRUN-20261226-ABCD1234'), null, {timeout: 5000});
-  await page.locator('#routine-run-detail').waitFor({state: 'visible'});
+  await page.waitForFunction(() => window.location.pathname.endsWith('/work/runs/RRUN-20261226-ABCD1234'), null, {timeout: 5000});
+  await page.locator('.work-card h2').waitFor({state: 'visible'});
 
   // Mobile 375px zero horizontal overflow on /routines
   await page.setViewportSize({width: 375, height: 812});
