@@ -340,6 +340,7 @@ func (s *Service) runInvestigationTurn(ctx context.Context, req InvestigateReque
 		out, err = s.withCasePeers(invCtx, c, seat, sessID, "uphill_consult", runID, workCell, prompt, consult)
 	} else {
 		out, err = consult(invCtx, prompt)
+		err = s.caseTurnError(invCtx, runID, out, err)
 	}
 
 	interrupted := errors.Is(invCtx.Err(), context.Canceled) && ctx.Err() == nil
@@ -376,6 +377,7 @@ func (s *Service) runInvestigationTurn(ctx context.Context, req InvestigateReque
 		Zone:           seat.Zone,
 		Mode:           "investigate",
 		Status:         outStatus,
+		RuntimeError:   errorMessage(err),
 		RequestSummary: req.Question,
 		RequestPrompt:  prompt,
 		Excerpt:        outText,

@@ -217,6 +217,9 @@ func (d *CLIDelegate) serveOpenCodeTurns(w *consultWorker, home, bin, cwd string
 		if msg := ExtractHarnessErrorMessage("opencode", result); msg != "" {
 			return port.RunOutput{}, errors.New(zone.RedactSecrets(msg, secrets...))
 		}
+		if err := checkCLICompletion("opencode", result); err != nil {
+			return port.RunOutput{}, err
+		}
 		text, tokens := NormalizeOpenCodeOutput(result, false)
 		return port.RunOutput{Text: zone.RedactSecrets(text, secrets...), TokensUsed: tokens, CacheUsage: readCacheUsage("opencode", result), NeedsUserInput: DetectHarnessUserInputRequest(result), QuestionText: zone.RedactSecrets(harnessQuestionText(result), secrets...)}, nil
 	})
@@ -674,8 +677,14 @@ func (r *nativeRPC) turn(ctx, lifetime context.Context, harness, id string, args
 					if err := json.Unmarshal(m.Result, &result); err != nil {
 						return out, err
 					}
-					if result.StopReason == "cancelled" {
+					switch result.StopReason {
+					case "end_turn":
+					case "cancelled", "canceled":
 						return out, context.Canceled
+					case "":
+						return out, fmt.Errorf("ACP missing stopReason: %w", io.ErrUnexpectedEOF)
+					default:
+						return out, fmt.Errorf("ACP turn stopped: %s", zone.RedactSecrets(result.StopReason, secrets...))
 					}
 					if u := result.Usage; u != nil {
 						out.TokensUsed = u.TotalTokens

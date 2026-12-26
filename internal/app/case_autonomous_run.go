@@ -494,7 +494,10 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 			}
 		}
 
-		if ctx.Err() != nil || (execErr != nil && execCtx.Err() != nil) {
+		if ctx.Err() != nil || execCtx.Err() != nil {
+			if liveSnap == "" {
+				liveSnap = out.Text
+			}
 			_ = s.RecordCaseAgentOutput(c.Zone, CaseAgentOutputEntry{
 				RunID:          runID,
 				CaseID:         c.ID,

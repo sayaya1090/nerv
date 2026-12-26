@@ -273,6 +273,12 @@ func (s *Service) solveCaseBySteps(
 			if len(tampered) > 0 || execErr != nil {
 				statusStr = OutputStatusFailed
 			}
+			if len(tampered) == 0 && execCtx.Err() != nil {
+				statusStr = OutputStatusInterrupted
+				if execErr == nil {
+					execErr = execCtx.Err()
+				}
+			}
 			_ = s.RecordCaseAgentOutput(c.Zone, CaseAgentOutputEntry{
 				RunID:          runID,
 				CaseID:         c.ID,
@@ -294,7 +300,9 @@ func (s *Service) solveCaseBySteps(
 			stillAssigned := false
 			for _, step := range s.ListCaseSteps(c.ID, c.Zone, c.Zone) {
 				if step.StepID == workingSteps[i].StepID {
-					stillAssigned = step.Status == "in_progress" && step.AssignedSeat == stepSeatID && step.AssignedSession == stepSessID
+					// A streamed done marker cannot turn a failed execution into success.
+					sameOwner := step.AssignedSeat == stepSeatID && step.AssignedSession == stepSessID
+					stillAssigned = sameOwner && (step.Status == "in_progress" || execErr != nil)
 					workingSteps[i].Todos = step.Todos
 					break
 				}

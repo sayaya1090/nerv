@@ -8,6 +8,20 @@ import (
 	"github.com/sayaya1090/nerv/internal/core/zone"
 )
 
+func TestProviderFailureClassification(t *testing.T) {
+	for msg, want := range map[string]telemetry.HealthState{
+		"⚠ Individual quota reached.":                   telemetry.StateQuotaExhausted,
+		"⚠ 5-hour third-party usage limit reached.":     telemetry.StateQuotaExhausted,
+		"⚠ Authentication expired. Please log back in.": telemetry.StateAuthExpired,
+		"oauth2: token expired":                         telemetry.StateAuthExpired,
+	} {
+		got := telemetry.ClassifyDelegateError(msg)
+		if got.State != want || got.RetryableSameDelegate {
+			t.Errorf("%s: %+v", msg, got)
+		}
+	}
+}
+
 func TestClassifyDelegateErrorsAndFailoverCandidates(t *testing.T) {
 	t.Parallel()
 	// 1. Hard quota exhaustion must be classified as non-retryable on the same delegate.

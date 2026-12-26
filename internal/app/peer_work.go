@@ -823,6 +823,7 @@ func (g *peerGroup) runPeer(st archetype.Seat, p PeerWork) peerResult {
 					Zone:           st.Zone,
 					Mode:           "peer",
 					Status:         peerStatus,
+					RuntimeError:   errorMessage(err),
 					RequestSummary: p.Request,
 					RequestPrompt:  turnPrompt,
 					Excerpt:        excerpt,
@@ -958,7 +959,8 @@ func (g *peerGroup) runPeer(st archetype.Seat, p PeerWork) peerResult {
 // they arrive, but only between native turns on the owner's original session.
 func (s *Service) withCasePeers(ctx context.Context, c *caseflow.Case, seat archetype.Seat, session, step, runID string, cell port.Cell, prompt string, call func(context.Context, string) (port.RunOutput, error)) (result port.RunOutput, turnErr error) {
 	if seat.Zone != c.Zone {
-		return call(ctx, prompt)
+		out, err := call(ctx, prompt)
+		return out, s.caseTurnError(ctx, runID, out, err)
 	}
 	remaining := c.Appetite.MaxMinutes - c.Appetite.SpentMinutes
 	if remaining <= 0 {
@@ -1103,6 +1105,7 @@ func (s *Service) withCasePeers(ctx context.Context, c *caseflow.Case, seat arch
 			}
 		}
 		out, err := s.roleTurn(turnCtx, seat, session, turnPrompt, call)
+		err = s.caseTurnError(turnCtx, runID, out, err)
 		end()
 		if err == nil {
 			markOnboardingDelivered()
