@@ -2,7 +2,7 @@
   // Control/Alt Hold-to-Peek Overlay with immediate execution, OS-aware labels, Cheatsheet, & Command Palette)
   const SHORTCUT_GO_MAP = {
     i: "/inbox",
-    c: "/cases",
+    c: "/work",
     r: "/releases",
     h: "/hub",
     a: "/companions",
@@ -10,7 +10,7 @@
   };
   const SHORTCUT_ALT_NAV_ROUTES = [
     ["1", "/inbox"],
-    ["2", "/cases"],
+    ["2", "/work"],
     ["3", "/releases"],
     ["4", "/companions"],
     ["5", "/hub"],
@@ -288,7 +288,7 @@
     // Screens
     const screens = [
       ["/inbox", t("menu.inbox", "결정 수신함"), formatShortcut("alt+1") + " alt+1 G I inbox"],
-      ["/cases", t("menu.cases", "케이스"), formatShortcut("alt+2") + " alt+2 G C cases"],
+      ["/work", t("menu.cases", "업무"), formatShortcut("alt+2") + " alt+2 G C cases"],
       ["/releases", t("menu.releases", "릴리즈 및 배포"), formatShortcut("alt+3") + " alt+3 G R releases"],
       ["/companions", t("menu.seats", "컴패니언"), formatShortcut("alt+4") + " alt+4 G A companions seats"],
       ["/hub", t("menu.hub", "산출물"), formatShortcut("alt+5") + " alt+5 G H hub docs"],
@@ -341,18 +341,14 @@
       for (const run of rtCache.runs.slice(0, 20)) {
         if (!run?.run_id) continue;
         seenRoutineRuns.add(String(run.run_id).toUpperCase());
-        const target = run.routine_id
-          ? `/routines/${encodeURIComponent(run.routine_id)}?run=${encodeURIComponent(run.run_id)}`
-          : `/routines?run=${encodeURIComponent(run.run_id)}`;
+        const target = `/work/runs/${encodeURIComponent(run.run_id)}`;
         pushItem(catEntity, `${run.run_id} — ${run.routine_title || run.routine_id || ""}`, run.seat_id || "", `routine rrun ${run.run_id} ${run.routine_id || ""} ${run.routine_title || ""}`, () => go(target));
       }
     }
     if (rtCache && Array.isArray(rtCache.routines)) {
       for (const rt of rtCache.routines.slice(0, 20)) {
         if (!rt?.id) continue;
-        const target = rt.last_run_id
-          ? `/routines/${encodeURIComponent(rt.id)}?run=${encodeURIComponent(rt.last_run_id)}`
-          : `/routines/${encodeURIComponent(rt.id)}`;
+        const target = `/work/routines/${encodeURIComponent(rt.id)}`;
         pushItem(catEntity, `${rt.title || rt.id}`, rt.last_run_id || rt.id, `routine ${rt.id} ${rt.title || ""} ${rt.last_run_id || ""}`, () => go(target));
       }
     }

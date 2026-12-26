@@ -42,7 +42,6 @@ public class Seats implements EntryPoint {
     String activeAskSeat = "";
     String activeAskSession = "default";
     String lastInitializedSeat = "";
-    final Map<String, String> activeHubTabBySeat = new HashMap<>();
     final Map<String, List<JSONObject>> loadedResumeTurns = new HashMap<>();
     final Set<String> fetchedResumeKeys = new LinkedHashSet<>();
     final Map<String, String> pendingQuestions = new HashMap<>();
@@ -113,9 +112,8 @@ public class Seats implements EntryPoint {
             final boolean openEditorOnRoute = editRouteOpen;
             String urlTab = SeatHubTabs.readTabFromUrl();
             String currentHubTab = SeatHubTabs.normalizeTab(
-                    !urlTab.isEmpty() ? urlTab : activeHubTabBySeat.getOrDefault(seatId, "config"),
+                    urlTab,
                     openEditorOnRoute);
-            activeHubTabBySeat.put(seatId, currentHubTab);
             String seatRuntimeState = resolveSeatRuntimeState(payload, seatId, "");
             panel("crumb/" + seatId, () -> {
                 HTMLElement crumb = add(root(), "nav", "");
@@ -130,9 +128,7 @@ public class Seats implements EntryPoint {
                 appendAgentStatusBadge(crumb, payload, seatId, "");
             }, seatId, seatRuntimeState);
             panel("seat-hub-tabs/" + seatId, panelRoot -> SeatHubTabs.renderHubTabBar(
-                    panelRoot, seatId, currentHubTab, openEditorOnRoute,
-                    () -> render(source, detail),
-                    picked -> activeHubTabBySeat.put(seatId, picked)),
+                    panelRoot, seatId, currentHubTab),
                     seatId, currentHubTab, openEditorOnRoute);
             if ("activity".equals(currentHubTab)) {
                 panel("seat-hub-activity/" + seatId, panelRoot -> SeatHubTabs.renderActivityTab(panelRoot, payload, seatId),
@@ -140,9 +136,9 @@ public class Seats implements EntryPoint {
             } else if ("memory".equals(currentHubTab)) {
                 panel("seat-hub-memory/" + seatId, panelRoot -> SeatHubTabs.renderMemoryTab(panelRoot, payload, seatId, seatZone, canOperateSeats),
                         scopeKey, seatId, obj(dossiers, seatId), canOperateSeats);
-            } else if ("routines".equals(currentHubTab)) {
-                panel("seat-routines/" + seatId, () -> renderSeatRoutinesPanel(payload, seatId, canManageSeats),
-                        scopeKey, seatId, payload.get("routines"), canManageSeats);
+            } else if ("work".equals(currentHubTab)) {
+                // The shell mounts the shared work list after the tab bar.
+                return;
             } else if ("cost".equals(currentHubTab)) {
                 panel("seat-hub-cost/" + seatId, panelRoot -> SeatHubTabs.renderCostTab(panelRoot, payload, seatId),
                         scopeKey, seatId, obj(dossiers, seatId));
@@ -209,10 +205,6 @@ public class Seats implements EntryPoint {
         if (seatCards == 0 && values(payload, "remote_nodes").isEmpty()) {
             panel("empty", () -> empty(Labels.t("seats.s016", "등록된 컴패니언이 없습니다.")), scopeKey);
         }
-    }
-
-    private void renderSeatRoutinesPanel(JSONObject payload, String seatId, boolean canManage) {
-        SeatRoutinesPanel.render(payload, seatId, canManage);
     }
 
     private void nodeHeading(String title, String subtitle, String tone){

@@ -20,7 +20,8 @@ test("CASE-NERV-304: shell-ui menuPath, detailOf, syncURL, and NervConsole bridg
   assert.match(routingJs, /function syncURL\(path, replace = false\)/);
   assert.match(routingJs, /history\.pushState\(null, "", next\)/);
   assert.match(routingJs, /history\.replaceState\(null, "", next\)/);
-  assert.match(routingJs, /mountedRoute = JSON\.stringify\(\[zone, lang, menu\.id, nextDetail\]\)/);
+  assert.match(routingJs, /mountedRoute = routeIdentity\(menu\.id, nextDetail\)/);
+  assert.match(routingJs, /const routeKey = routeIdentity\(menu\.id, detail\)/);
   assert.match(routingJs, /function resolveLegacyProjectsRedirect\(rawPath\)/);
   assert.doesNotMatch(routingJs, /register\("projects",/);
 
@@ -91,10 +92,13 @@ test("CASE-NERV-304: behavioral history push/popstate simulation for menuPath, d
   const detailOfMatch = routingJs.match(/function detailOf\(menuId, curAppPath\) \{[\s\S]*?\n  \}/);
   assert.ok(buildMatch && safeDecodeMatch && detailOfMatch, "expected routing helpers in 05-core-routing-nav.js");
 
+  const canonical = read("shell-ui/src/main/webapp/js/16-work.js").match(/function canonicalWorkPath[\s\S]*?\n  \}/)[0];
   const harness = new Function(
     "BASE",
     "workspaceID",
-    `${buildMatch[0]}\n${safeDecodeMatch[0]}\n${detailOfMatch[0]}\nreturn { buildAppURL, detailOf };`
+    `const location = {origin:"https://example.test"};
+${canonical}
+${buildMatch[0]}\n${safeDecodeMatch[0]}\n${detailOfMatch[0]}\nreturn { buildAppURL, detailOf };`
   )("/nerv", "ws-1");
 
   assert.equal(harness.buildAppURL("/hub/docs%2Fguide.md?v=2"), "/nerv/hub/docs%2Fguide.md?v=2&ws=ws-1");
@@ -102,7 +106,12 @@ test("CASE-NERV-304: behavioral history push/popstate simulation for menuPath, d
   assert.equal(harness.buildAppURL("/seats/agy/edit"), "/nerv/seats/agy/edit?ws=ws-1");
   assert.equal(harness.buildAppURL("/projects/new"), "/nerv/projects/new?ws=ws-1");
   assert.equal(harness.buildAppURL("/projects/proj-1/edit"), "/nerv/projects/proj-1/edit?ws=ws-1");
-  assert.equal(harness.buildAppURL("/cases/CASE-1?tab=runs"), "/nerv/cases/CASE-1?tab=runs&ws=ws-1");
+  assert.equal(harness.buildAppURL("/cases?q=abc#top"), "/nerv/work/cases?q=abc&ws=ws-1#top");
+  assert.equal(harness.buildAppURL("/routines?q=abc"), "/nerv/work/runs?q=abc&type=routine&ws=ws-1");
+  assert.equal(harness.buildAppURL("/routines/daily"), "/nerv/work/routines/daily?ws=ws-1");
+  assert.equal(harness.buildAppURL("/routines/daily?run=RRUN-1&status=ok"), "/nerv/work/runs/RRUN-1?status=ok&ws=ws-1");
+  assert.equal(harness.buildAppURL("/companions/a?tab=routines"), "/nerv/companions/a?tab=work&view=routines&ws=ws-1");
+  assert.equal(harness.buildAppURL("/cases/CASE-1?tab=runs"), "/nerv/work/cases/CASE-1?tab=runs&ws=ws-1");
   assert.equal(harness.buildAppURL("/releases/REL-1?milestone=ms-1"), "/nerv/releases/REL-1?milestone=ms-1&ws=ws-1");
 
   assert.equal(harness.detailOf("hub", "/hub/docs%2Fguide.md"), "docs/guide.md");
@@ -111,7 +120,7 @@ test("CASE-NERV-304: behavioral history push/popstate simulation for menuPath, d
   assert.equal(harness.detailOf("seats", "/seats/Gemini%204/edit"), "Gemini 4/edit");
   assert.equal(harness.detailOf("projects", "/projects/new"), "new");
   assert.equal(harness.detailOf("projects", "/projects/proj-1/edit"), "proj-1/edit");
-  assert.equal(harness.detailOf("cases", "/cases/CASE-1"), "CASE-1");
+  assert.equal(harness.detailOf("cases", "/work/cases/CASE-1"), "CASE-1");
   assert.equal(harness.detailOf("releases", "/releases/REL-1"), "REL-1");
 
   // CASE-284 / CASE-285 / CASE-NERV-381: rail menu filter must retain {id: "seats", path: "/companions"}

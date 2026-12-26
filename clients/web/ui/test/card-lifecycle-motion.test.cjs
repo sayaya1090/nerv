@@ -46,7 +46,7 @@ test('console.js and View.java wire panel enter/leave/updated lifecycle and Kanb
   assert.match(viewJava, /c\.setAttribute\("data-card-id", id\)/);
 });
 
-test('CASE-NERV-624: empty-state motion and Kanban/SquadMatrix card transitions are wired without unchanged-refresh flicker', () => {
+test('CASE-NERV-624: empty-state motion and Kanban card transitions are wired without unchanged-refresh flicker', () => {
   const css = fs.readFileSync(
     path.join(uiRoot, 'shell-ui/src/main/webapp/console.css'),
     'utf8'
@@ -77,12 +77,4 @@ test('CASE-NERV-624: empty-state motion and Kanban/SquadMatrix card transitions 
   assert.match(milestoneKanbanJava, /card\.classList\.add\("nerv-card-flip"\)/);
   assert.match(milestoneKanbanJava, /card\.classList\.add\("nerv-card-entering"\)/);
   assert.match(milestoneKanbanJava, /el\.classList\.add\("nerv-card-leaving"\)/);
-
-  const squadMatrixJava = fs.readFileSync(
-    path.join(uiRoot, 'ui-components/src/main/java/dev/sayaya/nerv/components/SquadMatrix.java'),
-    'utf8'
-  );
-  assert.match(squadMatrixJava, /lastCellSignatures/);
-  assert.match(squadMatrixJava, /pill\.classList\.add\("nerv-card-entering"\)/);
-  assert.match(squadMatrixJava, /idle\.classList\.add\("nerv-empty-entering"\)/);
 });

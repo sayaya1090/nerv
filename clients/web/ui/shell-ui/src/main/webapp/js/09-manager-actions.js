@@ -489,7 +489,7 @@
     const cleanTargetRel = String(targetReleaseId || "").trim();
     const autoMerge = Boolean(autoMergeOnVerify);
     const targetZone = String(caseZone || "secure").trim();
-    const guideIdemKey = (dockActiveGuideKey && (!dockFilledPath || dockFilledPath === "/cases"))
+    const guideIdemKey = (dockActiveGuideKey && (!dockFilledPath || dockFilledPath === "/cases" || dockFilledPath === "/work/cases"))
       ? ("guide:" + dockActiveGuideKey)
       : "";
     return postManagerAction("/api/cases?zone=" + encodeURIComponent(targetZone), {

@@ -20,6 +20,7 @@
 
   function workspaceSwitchResetPath(curPath = appPath()) {
     const p = String(curPath || "");
+    if (p.startsWith("/work/")) return "/work";
     if (p.startsWith("/cases/")) return "/cases";
     if (p.startsWith("/releases/")) return "/releases";
     if (p.startsWith("/companions/") || p.startsWith("/seats/")) return "/companions";
@@ -103,7 +104,8 @@
     }
     document.documentElement.setAttribute("data-zone", zone || "");
     onboardingStatus = data?.onboarding || null;
-    menus = (data.menus || []).filter(m => Object.hasOwn(endpoints, m.id) && (m.path === "/" + m.id || (m.id === "seats" && m.path === "/companions")));
+    menus = (data.menus || []).filter(m => Object.hasOwn(endpoints, m.id) && (m.path === "/" + m.id || (m.id === "seats" && m.path === "/companions") || (m.id === "cases" && m.path === "/work")))
+      .map(m => m.id === "cases" ? {...m, path: "/work"} : m);
     NavStore.setMenus(menus);
     if ($("zone").value !== zone) $("zone").value = zone;
     manager = Boolean(data.can_manage);

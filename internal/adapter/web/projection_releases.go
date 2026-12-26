@@ -60,7 +60,7 @@ func (s *Server) serveScopedMenus(w http.ResponseWriter, r *http.Request, z zone
 		}
 		menus = []MenuEntry{
 			{ID: "inbox", Title: "결정 수신함", Path: "/inbox", Badge: inboxBadge},
-			{ID: "cases", Title: "케이스", Path: "/cases", Badge: visibleCases},
+			{ID: "cases", Title: "업무", Path: "/work", Badge: visibleCases},
 			{ID: "releases", Title: "릴리즈 및 배포", Path: "/releases", Badge: activeReleases},
 			{ID: "seats", Title: "컴패니언", Path: "/companions"},
 			{ID: "agents", Title: "런타임 및 활동", Path: "/agents"},
@@ -89,7 +89,7 @@ func (s *Server) serveScopedMenus(w http.ResponseWriter, r *http.Request, z zone
 		menus = append(menus, MenuEntry{ID: "inbox", Title: "결정 수신함", Path: "/inbox", Badge: remoteCount})
 	}
 	menus = append(menus,
-		MenuEntry{ID: "cases", Title: "케이스", Path: "/cases", Badge: visibleCases},
+		MenuEntry{ID: "cases", Title: "업무", Path: "/work", Badge: visibleCases},
 		MenuEntry{ID: "releases", Title: "릴리즈 및 배포", Path: "/releases", Badge: activeReleases},
 		MenuEntry{ID: "hub", Title: "산출물 저장소", Path: "/hub"},
 		MenuEntry{ID: "seats", Title: "컴패니언", Path: "/companions"},

@@ -771,7 +771,7 @@
   }
 
   function normalizeGuideNavPath(raw) {
-    const s = String(raw || "").trim().split(/[?#]/)[0];
+    const s = canonicalWorkPath(String(raw || "").trim()).split(/[?#]/)[0];
     if (s.length > 1 && s.endsWith("/")) return s.slice(0, -1);
     return s;
   }
