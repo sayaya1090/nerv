@@ -306,3 +306,34 @@ func TestCompanionRoutine_DuplicateLockAndAutoPause(t *testing.T) {
 		t.Fatalf("expected clean reset on re-enable, got %+v", reEnabled)
 	}
 }
+
+func TestWorkRoutineInterruptedAndRemoved(t *testing.T) {
+	svc, _ := setupRoutineTestService(t)
+	ctx := t.Context()
+	rt, err := svc.UpsertCompanionRoutine(ctx, app.CompanionRoutine{ID: "audit", SeatID: "architect-secure", Title: "audit", Schedule: "1h", Enabled: true, Prompt: "audit"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sc := svc.Scheduler()
+	sc.SetRoutineExecutor(func(context.Context, app.RoutineExecutionRequest) (app.RoutineExecutionResult, error) {
+		return app.RoutineExecutionResult{}, context.Canceled
+	})
+	paused, err := svc.TriggerRoutineNow(ctx, rt.ID)
+	if !errors.Is(err, context.Canceled) || paused.Enabled || paused.NextRunAt != "" || !paused.AutoPaused || paused.ConsecutiveErrors != 0 {
+		t.Fatalf("unexpected interruption %+v %v", paused, err)
+	}
+	if _, err := svc.ToggleCompanionRoutine(rt.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	sc.SetRoutineExecutor(func(context.Context, app.RoutineExecutionRequest) (app.RoutineExecutionResult, error) {
+		return app.RoutineExecutionResult{Summary: "finished"}, svc.DeleteCompanionRoutine(rt.ID)
+	})
+	finished, err := svc.TriggerRoutineNow(ctx, rt.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, ok := svc.GetRoutineRun(zone.Secure, finished.LastRunID)
+	if !ok || run.FinishedAt == "" || run.Summary != "finished" || run.RunID == paused.LastRunID || len(svc.ListCompanionRoutines(zone.Secure, "", "")) != 0 {
+		t.Fatalf("lost final run %+v", run)
+	}
+}

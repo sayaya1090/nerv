@@ -200,6 +200,7 @@ func (s *Service) solveCaseBySteps(
 				stepPrompt = fmt.Sprintf("현재 담당 단계 (%d/%d): %s\n\n%s", i+1, len(workingSteps), workingSteps[i].Title, claimedSteer)
 			}
 			execCtx, finishRun := s.registerActiveRun(ctx, ActiveRunInfo{
+				Model:          stepSeat.Model,
 				RunID:          runID,
 				CaseID:         c.ID,
 				TaskID:         workingSteps[i].StepID,

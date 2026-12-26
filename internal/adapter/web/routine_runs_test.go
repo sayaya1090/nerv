@@ -139,6 +139,31 @@ func TestRoutineRunsAPI_SearchDetailAndWorkspaceIsolation(t *testing.T) {
 
 	// 4. Workspace-scoped viewer for ws-a can access rtA but receives 404 for ws-b's rtB
 	viewerCookie := createWorkspaceTestSession(t, srv, "viewer-a", "ws-a", "viewer")
+	for _, tc := range []struct {
+		zone, run string
+		want      int
+	}{
+		{"secure", rtA.LastRunID, 1}, {"secure", rtB.LastRunID, 0}, {"open", rtA.LastRunID, 0},
+	} {
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/work?zone="+tc.zone+"&run_id="+tc.run, nil)
+		req.Header.Set("X-Nerv-Workspace", "ws-a")
+		req.AddCookie(viewerCookie)
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		var view app.WorkView
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &view) != nil || len(view.Runs) != tc.want {
+			t.Fatalf("work scope %v: %d %s", tc, rec.Code, rec.Body.String())
+		}
+		if tc.zone == "secure" && (len(view.Items) != 1 || view.Items[0].ID != "rt-a" || len(view.Routines) != 1) {
+			t.Fatalf("workspace leak %+v", view)
+		}
+		if tc.zone == "open" && (len(view.Items) != 0 || len(view.Routines) != 0) {
+			t.Fatal("secure definitions in open")
+		}
+		if tc.want == 1 && (view.Runs[0].Delegate != "codex" || view.Runs[0].RunID != tc.run) {
+			t.Fatalf("snapshot %+v", view.Runs)
+		}
+	}
 	reqWSList := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/routines/runs?zone=secure", nil)
 	reqWSList.Header.Set("X-Nerv-Workspace", "ws-a")
 	reqWSList.AddCookie(viewerCookie)
