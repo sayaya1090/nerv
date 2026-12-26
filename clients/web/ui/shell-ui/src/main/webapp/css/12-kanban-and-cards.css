@@ -1,3 +1,4 @@
+@layer components {
 /* Chips, Dossier M3 List, and Hub Document Reader */
 .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .lineage-chip {
@@ -465,6 +466,8 @@ button.hub-wiki-space-title:hover {
   background: var(--md-sys-color-secondary-container);
   color: var(--md-sys-color-on-secondary-container);
 }
+}
+@layer responsive {
 @media (max-width: 720px) {
   .hub-wiki-topbar {
     flex-direction: column;
@@ -493,6 +496,8 @@ button.hub-wiki-space-title:hover {
     padding: 1px 4px;
   }
 }
+}
+@layer components {
 .hub-search-results {
   display: flex;
   flex-direction: column;
@@ -725,6 +730,8 @@ button.hub-wiki-space-title:hover {
   padding-top: var(--nerv-footer-gap, 14px);
   border-top: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant) 65%, transparent);
 }
+}
+@layer responsive {
 @media (max-width: 1220px) {
   body.dock-side-right .hub-wiki {
     grid-template-columns: minmax(0, 1fr);
@@ -778,6 +785,8 @@ button.hub-wiki-space-title:hover {
     gap: 8px 14px;
   }
 }
+}
+@layer components {
 .dossier-list {
   margin-top: 10px;
   display: flex;
@@ -1230,6 +1239,8 @@ md-outlined-card .inquiry-send {
   margin-top: 0;
 }
 #confirm-body { white-space: pre-wrap; }
+}
+@layer responsive {
 
 @media (max-width: 760px) {
   #workspace {
@@ -1411,3 +1422,4 @@ md-outlined-card .inquiry-send {
   }
 }
 
+}

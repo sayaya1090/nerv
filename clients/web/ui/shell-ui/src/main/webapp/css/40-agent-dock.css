@@ -1,3 +1,4 @@
+@layer drawers {
 /* Persistent Agent Copilot Dock */
 .agent-dock {
   position: fixed;
@@ -18,12 +19,16 @@
     right: calc(var(--inbox-drawer-w, 420px) + 16px);
   }
 }
+}
+@layer responsive {
 @media (prefers-reduced-motion: reduce) {
   .agent-dock,
   body.inbox-drawer-open:not(.dock-side-right) .agent-dock {
     transition: none;
   }
 }
+}
+@layer drawers {
 .agent-dock > * {
   pointer-events: auto;
 }
@@ -152,6 +157,8 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
 .agent-dock.pos-right.collapsed .dock-input {
   min-width: 220px;
 }
+}
+@layer responsive {
 @media (max-width: 960px) {
   body.dock-side-right:not(.dock-collapsed),
   body.dock-side-right:not(.dock-collapsed) #workspace,
@@ -161,6 +168,8 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
     margin-right: 0;
   }
 }
+}
+@layer drawers {
 @keyframes dock-drawer-expand-up {
   from {
     opacity: 0;
@@ -269,6 +278,8 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
   transition: none !important;
   animation: none !important;
 }
+}
+@layer responsive {
 @media (prefers-reduced-motion: reduce) {
   .agent-dock,
   .agent-dock.pos-right:not(.collapsed),
@@ -283,6 +294,8 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
     animation: none !important;
   }
 }
+}
+@layer drawers {
 .dock-resize-handle {
   flex: 0 0 auto;
   height: 12px;
@@ -501,9 +514,13 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
 @keyframes dock-activity-spin {
   to { transform: rotate(360deg); }
 }
+}
+@layer responsive {
 @media (prefers-reduced-motion: reduce) {
   .dock-activity-spinner { animation: none; }
 }
+}
+@layer drawers {
 .dock-activity-title {
   flex: 0 1 auto;
   min-width: 0;
@@ -573,6 +590,8 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
   white-space: nowrap;
   color: var(--md-sys-color-on-surface-variant);
 }
+}
+@layer responsive {
 @media (max-width: 720px) {
   .dock-activity-summary {
     padding: 6px 8px;
@@ -586,6 +605,8 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
     padding: 5px 6px 6px;
   }
 }
+}
+@layer drawers {
 .dock-fold {
   margin: 4px 0 6px;
   border: 1px solid var(--md-sys-color-outline-variant);
@@ -812,12 +833,16 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
   0% { transform: translateX(-100%); }
   100% { transform: translateX(300%); }
 }
+}
+@layer responsive {
 @media (prefers-reduced-motion: reduce) {
   .dock-compaction-dot,
   .dock-compaction-progress.is-indeterminate .dock-compaction-progress-fill {
     animation: none;
   }
 }
+}
+@layer drawers {
 .dock-subagent-row {
   display: flex;
   flex-wrap: wrap;
@@ -1370,6 +1395,8 @@ md-outlined-select.dock-seat[hidden],
   opacity: 0.55;
   cursor: default;
 }
+}
+@layer responsive {
 @media (max-width: 720px) {
   #refresh {
     width: 40px;
@@ -1379,6 +1406,8 @@ md-outlined-select.dock-seat[hidden],
     --md-icon-button-state-layer-height: 40px;
   }
 }
+}
+@layer drawers {
 .dock-head-actions {
   display: inline-flex;
   align-items: center;
@@ -1504,6 +1533,8 @@ md-outlined-select.dock-seat[hidden],
   font-size: 0.8rem;
   font-weight: 600;
 }
+}
+@layer responsive {
 
 @media (max-width: 760px) {
   html {
@@ -1697,3 +1728,4 @@ md-outlined-select.dock-seat[hidden],
   }
 }
 
+}

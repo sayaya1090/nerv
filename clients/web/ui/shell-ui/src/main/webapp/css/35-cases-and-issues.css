@@ -1,3 +1,4 @@
+@layer components {
 /* CASE-242: Long-running case time budget presets & proactive extension bar */
 .case-budget-field {
   display: flex;
@@ -368,6 +369,8 @@
 .issue-bulk-panel.is-entering {
   animation: issue-panel-fade-in 160ms cubic-bezier(0.2, 0, 0, 1);
 }
+}
+@layer responsive {
 @media (prefers-reduced-motion: reduce) {
   .issue-triage-list.is-page-entering,
   .issue-selected-chip,
@@ -381,4 +384,5 @@
   .issue-selected-chip {
     transition: none !important;
   }
+}
 }

@@ -35,3 +35,56 @@ test("console.css matches concatenated shell-ui/src/main/webapp/css/*.css module
     assert.equal(opens, closes, `CSS module ${f} has unbalanced braces (${opens} '{' vs ${closes} '}')`);
   }
 });
+
+test("CASE-NERV-821: console.css declares @layer base, components, drawers, responsive and wraps all css modules in declared layers", () => {
+  const { files } = concatParts("css", ".css");
+  const bundle = fs.readFileSync(path.join(webappDir, "console.css"), "utf8");
+  assert.match(
+    bundle,
+    /^\s*@layer\s+base,\s*components,\s*drawers,\s*responsive;/,
+    "console.css must declare '@layer base, components, drawers, responsive;' at the top"
+  );
+
+  const allowedLayers = new Set(["base", "components", "drawers", "responsive"]);
+  for (const f of files) {
+    const src = fs.readFileSync(path.join(webappDir, "css", f), "utf8");
+    // Strip the top-level layer order statement if present
+    const stripped = src.replace(/^\s*@layer\s+base,\s*components,\s*drawers,\s*responsive;\s*/, "");
+    // Verify every top-level block opens a declared @layer
+    let depth = 0;
+    let inComment = false;
+    let quote = null;
+    let prelude = "";
+    for (let i = 0; i < stripped.length; i++) {
+      const ch = stripped[i];
+      const next = stripped[i + 1];
+      if (inComment) {
+        if (ch === "*" && next === "/") { inComment = false; i++; }
+        continue;
+      }
+      if (quote) {
+        if (ch === "\\") { i++; continue; }
+        if (ch === quote) quote = null;
+        continue;
+      }
+      if (ch === "/" && next === "*") { inComment = true; i++; continue; }
+      if (ch === '"' || ch === "'") { quote = ch; continue; }
+      if (ch === "{") {
+        if (depth === 0) {
+          const m = prelude.trim().match(/^@layer\s+([a-z]+)$/);
+          assert.ok(m && allowedLayers.has(m[1]), `${f}: top-level CSS block must be wrapped in a declared @layer, found "${prelude.trim().slice(0, 60)}"`);
+          prelude = "";
+        }
+        depth++;
+        continue;
+      }
+      if (ch === "}") {
+        depth--;
+        continue;
+      }
+      if (depth === 0) prelude += ch;
+    }
+    assert.equal(depth, 0, `${f}: unbalanced braces`);
+    assert.equal(prelude.trim(), "", `${f}: unexpected trailing unlayered tokens: "${prelude.trim().slice(0, 60)}"`);
+  }
+});

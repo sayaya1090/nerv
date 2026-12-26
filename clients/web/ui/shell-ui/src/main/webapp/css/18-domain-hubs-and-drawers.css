@@ -1,3 +1,4 @@
+@layer drawers {
 /* Shared 1-line Domain Lineage Bar (.lineage-bar) & Project Stage Chain */
 .lineage-bar {
   display: flex;
@@ -646,6 +647,8 @@
     right: var(--nerv-dock-w, var(--dock-side-w, 420px));
   }
 }
+}
+@layer responsive {
 @media (max-width: 720px) {
   .inbox-drawer-toggle {
     min-height: 40px;
@@ -761,6 +764,8 @@
     transition: none;
   }
 }
+}
+@layer drawers {
 
 /* Release-First Value Stream Delivery Workbench (#delivery-value-stream) */
 .delivery-value-stream {
@@ -890,8 +895,11 @@
   font-weight: 700;
   color: var(--md-sys-color-on-surface-variant);
 }
+}
+@layer responsive {
 @media (max-width: 960px) {
   .vs-columns {
     grid-template-columns: 1fr;
   }
+}
 }

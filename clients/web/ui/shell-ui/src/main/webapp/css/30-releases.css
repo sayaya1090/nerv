@@ -1,3 +1,4 @@
+@layer components {
 /* Release creation UX: visual case picker, version/commit chips, advanced settings & graph checkboxes (Material Design 3 spacing rhythm) */
 .rel-case-picker {
   margin: 16px 0 20px;
@@ -200,11 +201,15 @@
   align-items: start;
   gap: 14px 16px;
 }
+}
+@layer responsive {
 @media (max-width: 720px) {
   .rel-primary-grid {
     grid-template-columns: 1fr;
   }
 }
+}
+@layer components {
 .rel-version-group, .rel-sha-group {
   display: flex;
   flex-direction: column;
@@ -1042,4 +1047,5 @@ md-outlined-text-field.proj-desc-textarea {
   color: var(--md-sys-color-on-error);
   background: var(--md-sys-color-error);
   border: 1px solid color-mix(in srgb, var(--md-sys-color-error) 75%, #000);
+}
 }

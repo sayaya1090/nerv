@@ -1,3 +1,4 @@
+@layer base {
 /* Login & Token Entry Gate Styles */
 .entry {
   max-width: 1040px;
@@ -69,3 +70,4 @@
   line-height: var(--md-sys-typescale-body-medium-line-height);
 }
 #login-error:not(:empty) { margin-top: 16px; }
+}
