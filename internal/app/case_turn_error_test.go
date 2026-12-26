@@ -51,6 +51,7 @@ func TestCaseTurnFailureAndRetry(t *testing.T) {
 		err        error
 		live, edit bool
 	}{
+		{"empty", "", nil, false, false},
 		{"quota", quotaNotice, nil, false, false},
 		{"assigned step", quotaNotice, nil, false, false},
 		{"live quota", "⚠ 5-hour third-party usage limit reached. Switch to Gemini models or wait for your limit to reset. Resets in 4h59m58s.", nil, true, false},
@@ -113,6 +114,14 @@ func TestCaseTurnFailureAndRetry(t *testing.T) {
 			}
 			if retry == "" {
 				t.Fatal("no retry decision")
+			}
+			viewer := WithMCPCallerScope(ctx, MCPCallerScope{Role: zone.RoleViewer})
+			if _, err := svc.SolveCaseAutonomously(viewer, req); !errors.Is(err, zone.ErrZoneReadDenied) {
+				t.Fatal(err)
+			}
+			replay, err := svc.LoadCase(ctx, id)
+			if err != nil || replay.Decisions[retry].Resolved {
+				t.Fatal("unauthorized solve consumed decision")
 			}
 			if err := svc.ResolveDecision(ctx, id, retry, "retry_autonomous"); err != nil {
 				t.Fatal(err)

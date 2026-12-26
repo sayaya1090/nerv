@@ -65,6 +65,9 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 	if err != nil {
 		return InvestigateResult{}, err
 	}
+	if err := authorizeWork(ctx, c.WorkspaceID, c.ID); err != nil {
+		return InvestigateResult{}, err
+	}
 	if err := s.checkZoneAllowedByTier(c.Zone); err != nil {
 		return InvestigateResult{}, err
 	}
@@ -76,18 +79,12 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 	if !ok {
 		return InvestigateResult{}, fmt.Errorf("seat %q is not provisioned", req.SeatID)
 	}
+	if err := s.prepareWorkSeat(c.WorkspaceID, c.Zone, seat); err != nil {
+		return InvestigateResult{}, err
+	}
 	sessID, err := s.caseRunSession(ctx, req.SessionID, c, seat)
 	if err != nil {
 		return InvestigateResult{}, err
-	}
-	if err := s.checkZoneAllowedByTier(seat.Zone); err != nil {
-		return InvestigateResult{}, err
-	}
-	if !zone.CanFlowDirect(c.Zone, seat.Zone) {
-		return InvestigateResult{}, fmt.Errorf("%w: cannot run %s seat %q on %s case %q", zone.ErrZoneWriteDownDenied, seat.Zone, seat.SeatID, c.Zone, c.ID)
-	}
-	if seat.Zone == zone.Secure && c.Zone == zone.Open {
-		return InvestigateResult{}, errors.New("cannot run secure seat inside an open-zone case")
 	}
 	if c.State != caseflow.Investigating && c.State != caseflow.AtRisk && c.State != caseflow.Coordinating {
 		return InvestigateResult{}, fmt.Errorf("%w: current state is %s", ErrNotInUphillState, c.State)
@@ -291,16 +288,11 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 }
 
 func (s *Service) runInvestigationTurn(ctx context.Context, req InvestigateRequest, c *caseflow.Case, seat archetype.Seat, sessID, runID string, workCell port.Cell, seatEP *zone.EndpointProfile, del port.DelegateAdapter, prompt string) (port.RunOutput, error) {
-	invCtx, finishRun := s.registerActiveRun(ctx, ActiveRunInfo{
+	invCtx, finishRun := s.registerWorkTurn(ctx, seat, sessID, ActiveRunInfo{
 		Trigger: "investigate", Attempt: req.attempt,
-		Model:          seat.Model,
 		RunID:          runID,
 		CaseID:         c.ID,
 		TaskID:         "uphill_consult",
-		SeatID:         seat.SeatID,
-		SessionID:      sessID,
-		Delegate:       seat.Delegate,
-		Zone:           effectiveVisibilityZone(c.Zone, seat.Zone),
 		Mode:           "investigate",
 		RequestSummary: req.Question,
 		RequestPrompt:  prompt,

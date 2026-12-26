@@ -85,6 +85,9 @@ func (s *Service) prepareAutonomousSolveContext(ctx context.Context, req Autonom
 	if err != nil {
 		return nil, err
 	}
+	if err := authorizeWork(ctx, c.WorkspaceID, c.ID); err != nil {
+		return nil, err
+	}
 	if err := s.checkZoneAllowedByTier(c.Zone); err != nil {
 		return nil, err
 	}
@@ -167,12 +170,8 @@ func (s *Service) prepareAutonomousSolveContext(ctx context.Context, req Autonom
 	if !hasSeat {
 		return nil, fmt.Errorf("no compatible seat provisioned for case %s", c.ID)
 	}
-	if err := s.checkZoneAllowedByTier(seat.Zone); err != nil {
+	if err := s.prepareWorkSeat(c.WorkspaceID, c.Zone, seat); err != nil {
 		return nil, err
-	}
-	if !zone.CanFlowDirect(c.Zone, seat.Zone) || (seat.Zone == zone.Secure && c.Zone == zone.Open) {
-		return nil, fmt.Errorf("%w: cannot run %s seat %q on %s case %q",
-			zone.ErrZoneWriteDownDenied, seat.Zone, seat.SeatID, c.Zone, c.ID)
 	}
 	del, ok := s.delegates[seat.Delegate]
 	if !ok {

@@ -77,6 +77,11 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 	if !exists || (readerZone == zone.Open && st.Zone != zone.Open) {
 		return SeatInquiry{}, fmt.Errorf("seat %q is not provisioned", cleanSeatID)
 	}
+	if rc, ok := routineRunContextFrom(ctx); ok {
+		if err := s.prepareWorkSeat(rc.WorkspaceID, readerZone, st); err != nil {
+			return SeatInquiry{}, err
+		}
+	}
 	if s.IsSeatProvisionIncomplete(ctx, st.Zone, cleanSeatID) {
 		return SeatInquiry{}, fmt.Errorf("%w: %s", ErrSeatProvisionIncomplete, cleanSeatID)
 	}
@@ -239,6 +244,8 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 	var inquiryStatus string
 	var cancelled bool
 	var interrupted bool
+	_, routine := routineRunContextFrom(ctx)
+	var routineFailure error
 	source := "runtime_unavailable"
 	recordedDelegate := "coordinator"
 
@@ -258,6 +265,11 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 			}
 			if dErr != nil {
 				consultErrStr = dErr.Error()
+				if errors.Is(dErr, port.ErrSeatWorkspaceBusy) {
+					routineFailure = errors.New("작업 공간 사용 중 (workspace_busy)")
+				} else {
+					routineFailure = errors.New("작업 공간 준비 실패 (workspace_error)")
+				}
 			} else {
 				defer cleanupDir()
 				stagedHostSess, syncBackHostSess := s.StageExistingHarnessSession(ctx, st, sessID, askDir)
@@ -310,13 +322,9 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 					var capturedThinking []string
 					var capturedTimeline []string
 					secrets := s.collectRuntimeSecretLiterals()
-					runCtx, finishRun := s.registerActiveRun(ctx, ActiveRunInfo{
+					runCtx, finishRun := s.registerWorkTurn(ctx, st, sessID, ActiveRunInfo{
 						WorkspaceID: scope.WorkspaceID, RequestID: requestID,
 						RunID:          inqID,
-						SeatID:         st.SeatID,
-						SessionID:      sessID,
-						Delegate:       st.Delegate,
-						Zone:           st.Zone,
 						Mode:           "consult",
 						RequestSummary: compactOneLineTitle(q, 140),
 						Question:       s.redactObservabilityText(q),
@@ -423,6 +431,9 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 						}
 					})
 					tokensUsed = out.TokensUsed
+					if routine && cErr == nil && strings.TrimSpace(out.Text) != "" {
+						cErr = workResponseError(out.Text)
+					}
 					if errors.Is(cErr, context.Canceled) || errors.Is(runCtx.Err(), context.Canceled) {
 						if s.isRunUserCancelled(inqID) {
 							cancelled = true
@@ -471,6 +482,21 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 					}
 				} else if cErr != nil {
 					consultErrStr = cErr.Error()
+					switch {
+					case errors.Is(cErr, errWorkQuota):
+						routineFailure = errWorkQuota
+					case epErr != nil:
+						routineFailure = errors.New("엔드포인트 확인 실패 (endpoint_error)")
+					case errors.Is(cErr, context.DeadlineExceeded):
+						routineFailure = errors.New("응답 시간 초과 (timeout)")
+					case errors.Is(cErr, port.ErrConsultMutatedTree):
+						routineFailure = errors.New("작업 디렉터리 변조 감지 (security_alert)")
+					default:
+						routineFailure = errors.New("에이전트 실행 실패 (runtime_error)")
+					}
+					if routine {
+						consultErrStr = routineFailure.Error()
+					}
 					if errors.Is(cErr, port.ErrConsultMutatedTree) {
 						alertInq := SeatInquiry{
 							WorkspaceID: scope.WorkspaceID, RequestID: requestID, RunID: inqID,
@@ -486,6 +512,10 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 							AskedAt:   time.Now().Format(time.RFC3339),
 						}
 						_ = s.appendSeatInquiryRecord(alertInq)
+						if routine {
+							alertInq.routineFailure = routineFailure
+							return alertInq, port.ErrConsultMutatedTree
+						}
 						return SeatInquiry{}, fmt.Errorf("%w: %v", port.ErrConsultMutatedTree, cErr)
 					}
 				} else if strings.TrimSpace(out.Text) != "" {
@@ -499,6 +529,7 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 					source = "delegate_consult"
 					recordedDelegate = st.Delegate
 				} else {
+					routineFailure = errors.New("에이전트 응답이 비어 있습니다 (empty_response)")
 					consultErrStr = fmt.Sprintf("%s returned an empty response", st.Delegate)
 				}
 			}
@@ -514,6 +545,12 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 		}
 	}
 
+	if routine && source == "runtime_unavailable" {
+		if routineFailure == nil {
+			routineFailure = errors.New("에이전트 실행기 미등록 (runtime_unavailable)")
+		}
+		consultErrStr = routineFailure.Error()
+	}
 	streamBlocks := buildInquiryStreamBlocks(timelineLines, answer)
 	inq := SeatInquiry{
 		WorkspaceID: scope.WorkspaceID, RequestID: requestID, RunID: inqID,
@@ -541,7 +578,14 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 		inq.ChangePath = mcpChange.Path
 	}
 	if err := s.appendSeatInquiryRecord(inq); err != nil {
+		if routine {
+			inq.routineFailure = errors.New("질의 이력 저장 실패 (inquiry_store)")
+			return inq, err
+		}
 		return SeatInquiry{}, err
+	}
+	if routine {
+		inq.routineFailure = routineFailure
 	}
 	return inq, nil
 }
