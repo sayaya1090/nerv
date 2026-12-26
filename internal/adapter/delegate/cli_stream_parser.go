@@ -11,6 +11,7 @@ import (
 )
 
 type streamTapWriter struct {
+	strategy      HarnessStrategy
 	buf           io.Writer
 	redactSecrets []string
 	onOutput      func(string)
@@ -27,6 +28,7 @@ func newStreamTapWriter(buf io.Writer, redactSecrets []string, onOutput func(str
 		}
 	}
 	return &streamTapWriter{
+		strategy:      strategyFor(""),
 		buf:           buf,
 		redactSecrets: cleaned,
 		onOutput:      onOutput,
@@ -34,6 +36,7 @@ func newStreamTapWriter(buf io.Writer, redactSecrets []string, onOutput func(str
 }
 
 func (w *streamTapWriter) withLiveUsage(harness string, onUsage func(int, *port.CacheUsage)) *streamTapWriter {
+	w.strategy = strategyFor(harness)
 	if onUsage != nil {
 		w.usageTracker = newLiveUsageTracker(harness)
 		w.onUsage = onUsage
@@ -98,7 +101,7 @@ func (w *streamTapWriter) emitLine(rawLine string, withNewline bool) {
 	if w.onOutput == nil {
 		return
 	}
-	norm := normalizeAgentStreamLine(rawLine)
+	norm := w.strategy.parseLine(rawLine)
 	if norm == "" {
 		return
 	}
@@ -204,8 +207,6 @@ func frameRequestsUserInput(raw []byte) bool {
 	return false
 }
 
-// normalizeAgentStreamLine extracts human-readable agent output from stream-json / opencode JSONL events
-// while preserving plain text output lines as-is.
 func nativeTodoSnapshot(list any) string {
 	items, ok := list.([]any)
 	if !ok {
@@ -269,6 +270,8 @@ func formatMagiHarnessNotice(tag, toolName, decision, msg string) string {
 	}
 }
 
+// normalizeAgentStreamLine extracts human-readable agent output from stream-json / opencode JSONL events
+// while preserving plain text output lines as-is.
 func normalizeAgentStreamLine(raw string) string {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
@@ -319,41 +322,71 @@ func normalizeAgentStreamLine(raw string) string {
 			return formatCompactionStart(jsonStringField(obj, "trigger", "reason", "message"))
 		}
 	}
+	// Nested tools can emit another CLI's envelope. Preserve precedence and
+	// distinguish suppressed events ("", true) from unrecognized ones.
+	if line, handled := parseMagiFrame(tp, tpLower, obj); handled {
+		return line
+	}
+	if line, handled := parseOpenCodeFrame(obj); handled {
+		return line
+	}
+	if line, handled := parseClaudeFrame(obj); handled {
+		return line
+	}
+	if line, handled := parseCodexFrame(tpLower, obj); handled {
+		return line
+	}
+	for _, k := range []string{"text", "result", "answer", "output", "summary", "message"} {
+		if s, ok := obj[k].(string); ok && strings.TrimSpace(s) != "" {
+			trimmedVal := strings.TrimSpace(s)
+			if strings.Contains(trimmedVal, "<CONTEXT_SUMMARY>") {
+				return formatCompactionDone(0, 0, "context summary")
+			}
+			return trimmedVal
+		}
+	}
+	if tp != "" {
+		return ""
+	}
+	return trimmed
+}
+
+func parseMagiFrame(tp, tpLower string, obj map[string]any) (string, bool) {
 	// Magi `-output json` wraps event payloads inside `data` (`part.appended`, `tool.started`, `compaction`, `council.*`).
 	if dataMap, ok := obj["data"].(map[string]any); ok {
 		switch tpLower {
 		case "todos.changed":
-			return nativeTodoSnapshot(dataMap["todos"])
+			return nativeTodoSnapshot(dataMap["todos"]), true
 		case "compaction.started", "compaction_started", "compaction.running":
-			return formatCompactionStart(jsonStringField(dataMap, "trigger", "reason", "message"))
+			return formatCompactionStart(jsonStringField(dataMap, "trigger", "reason", "message")), true
 		case "tool.progress":
 			if strings.EqualFold(jsonStringField(dataMap, "name", "tool"), "compact") {
-				return formatCompactionProgress(dataMap)
+				return formatCompactionProgress(dataMap), true
 			}
-			return ""
+			return "", true
 		case "compaction", "compaction.completed", "compaction.finished", "compaction_completed":
 			before := jsonIntField(dataMap, "tokensBefore", "tokens_before", "pre_tokens")
 			after := jsonIntField(dataMap, "tokensAfter", "tokens_after", "post_tokens")
-			return formatCompactionDone(before, after, jsonStringField(dataMap, "trigger", "reason"))
+			return formatCompactionDone(before, after, jsonStringField(dataMap, "trigger", "reason")), true
 		case "status":
 			if strings.EqualFold(jsonStringField(dataMap, "status", "state"), "compacting") {
-				return formatCompactionStart(jsonStringField(dataMap, "message", "detail"))
+				return formatCompactionStart(jsonStringField(dataMap, "message", "detail")), true
 			}
 			if msg := jsonStringField(dataMap, "message", "detail", "note", "text"); msg != "" {
-				return formatMagiHarnessNotice("[note]", "", "", msg)
+				return formatMagiHarnessNotice("[note]", "", "", msg), true
 			}
-			return ""
+			return "", true
 		case "permission.requested", "permission.resolved", "permission.note", "permission_note":
 			toolName := jsonStringField(dataMap, "name", "tool", "toolName", "command")
 			dec := jsonStringField(dataMap, "decision", "outcome", "status")
 			msg := jsonStringField(dataMap, "note", "message", "reason", "detail", "text")
-			return formatMagiHarnessNotice("[permission]", toolName, dec, msg)
+			return formatMagiHarnessNotice("[permission]", toolName, dec, msg), true
 		case "note", "system.note", "notice", "harness.note":
 			msg := jsonStringField(dataMap, "note", "message", "detail", "text", "reason")
-			return formatMagiHarnessNotice("[note]", "", "", msg)
+			return formatMagiHarnessNotice("[note]", "", "", msg), true
 		case "warning", "harness.warning":
 			msg := jsonStringField(dataMap, "message", "note", "detail", "text", "reason")
-			return formatMagiHarnessNotice("[warning]", "", "", msg)
+			return formatMagiHarnessNotice("[warning]", "", "", msg), true
 		case "part.appended":
 			role, _ := dataMap["role"].(string)
 			if part, ok := dataMap["part"].(map[string]any); ok {
@@ -364,13 +397,13 @@ func normalizeAgentStreamLine(raw string) string {
 						txt, _ = part["thinking"].(string)
 					}
 					if line := formatThinkingLine(txt); line != "" {
-						return line
+						return line, true
 					}
-					return ""
+					return "", true
 				}
 				if role == "assistant" && (kind == "" || kind == "text") {
 					if txt, _ := part["text"].(string); strings.TrimSpace(txt) != "" {
-						return strings.TrimSpace(txt)
+						return strings.TrimSpace(txt), true
 					}
 				}
 				if kind == "tool-call" {
@@ -378,9 +411,9 @@ func normalizeAgentStreamLine(raw string) string {
 						if name, _ := tc["name"].(string); strings.TrimSpace(name) != "" {
 							rawArgs := firstNonNilField(tc, "args", "input", "arguments")
 							if line, ok := formatSubagentToolCall(name, rawArgs); ok {
-								return line
+								return line, true
 							}
-							return formatToolCallLine("[tool] ", name, rawArgs)
+							return formatToolCallLine("[tool] ", name, rawArgs), true
 						}
 					}
 				}
@@ -407,7 +440,7 @@ func normalizeAgentStreamLine(raw string) string {
 						if detail == "" {
 							detail = toolFailMapString(tr, "text", "message")
 						}
-						return formatToolFailLine(name, exitCode, detail)
+						return formatToolFailLine(name, exitCode, detail), true
 					}
 				}
 				kindLower := strings.ToLower(strings.TrimSpace(kind))
@@ -417,36 +450,36 @@ func normalizeAgentStreamLine(raw string) string {
 					toolName := jsonStringField(part, "name", "tool", "toolName")
 					dec := jsonStringField(part, "decision", "outcome", "status")
 					msg := jsonStringField(part, "text", "note", "message", "reason", "detail")
-					return formatMagiHarnessNotice("[permission]", toolName, dec, msg)
+					return formatMagiHarnessNotice("[permission]", toolName, dec, msg), true
 				case "warning":
 					msg := jsonStringField(part, "text", "message", "note", "detail")
-					return formatMagiHarnessNotice("[warning]", "", "", msg)
+					return formatMagiHarnessNotice("[warning]", "", "", msg), true
 				case "note", "notice", "system", "system-note", "system_note":
 					msg := jsonStringField(part, "text", "note", "message", "detail")
-					return formatMagiHarnessNotice("[note]", "", "", msg)
+					return formatMagiHarnessNotice("[note]", "", "", msg), true
 				default:
 					if roleLower != "" && roleLower != "assistant" && roleLower != "user" && roleLower != "tool" {
 						if msg := jsonStringField(part, "text", "note", "message", "detail"); msg != "" {
-							return formatMagiHarnessNotice("[note]", "", "", msg)
+							return formatMagiHarnessNotice("[note]", "", "", msg), true
 						}
 					}
 				}
 			}
-			return ""
+			return "", true
 		case "tool.started":
 			if toolName, _ := dataMap["tool"].(string); strings.TrimSpace(toolName) != "" {
 				rawArgs := firstNonNilField(dataMap, "args", "input", "arguments")
 				if rawArgs == nil {
 					// Magi emits `tool.started` (callId+tool only, no args) immediately after
 					// `part.appended(tool-call)` which already carries full JSON args.
-					return ""
+					return "", true
 				}
 				if line, ok := formatSubagentToolCall(toolName, rawArgs); ok {
-					return line
+					return line, true
 				}
-				return formatToolCallLine("[tool] ", toolName, rawArgs)
+				return formatToolCallLine("[tool] ", toolName, rawArgs), true
 			}
-			return ""
+			return "", true
 		case "tool.finished", "tool.failed", "tool.error":
 			errMsg := toolFailMapString(dataMap, "error", "err", "message")
 			exitCode, _ := toolFailMapInt(dataMap, "exitCode", "exit_code")
@@ -461,57 +494,61 @@ func normalizeAgentStreamLine(raw string) string {
 				if detail == "" {
 					detail = extractToolResultText(dataMap["output"])
 				}
-				return formatToolFailLine(name, exitCode, detail)
+				return formatToolFailLine(name, exitCode, detail), true
 			}
-			return ""
+			return "", true
 		case "child.started", "subagent.started", "spawn.started":
 			role := subagentMapString(dataMap, "role", "name", "agent", "session", "child")
 			detail := subagentMapString(dataMap, "task", "prompt", "goal", "description", "title")
-			return formatSubagentLine("start", role, detail)
+			return formatSubagentLine("start", role, detail), true
 		case "child.finished", "child.completed", "subagent.finished", "subagent.completed", "spawn.finished":
 			role := subagentMapString(dataMap, "role", "name", "agent", "session", "child")
 			errMsg := subagentMapString(dataMap, "err", "error", "failure")
 			failed, _ := dataMap["failed"].(bool)
 			if failed || errMsg != "" {
-				return formatSubagentLine("fail", role, errMsg)
+				return formatSubagentLine("fail", role, errMsg), true
 			}
 			summary := subagentMapString(dataMap, "summary", "text", "result", "output", "title")
-			return formatSubagentLine("done", role, summary)
+			return formatSubagentLine("done", role, summary), true
 		case "child.failed", "subagent.failed", "spawn.failed":
 			role := subagentMapString(dataMap, "role", "name", "agent", "session", "child")
 			errMsg := subagentMapString(dataMap, "err", "error", "message", "failure")
-			return formatSubagentLine("fail", role, errMsg)
+			return formatSubagentLine("fail", role, errMsg), true
 		case "council.convened":
-			return "[council] consensus review started"
+			return "[council] consensus review started", true
 		case "council.verdict":
 			member, _ := dataMap["member"].(string)
 			decision, _ := dataMap["decision"].(string)
 			if member != "" && decision != "" {
-				return "[council/" + member + "] " + decision
+				return "[council/" + member + "] " + decision, true
 			}
-			return ""
+			return "", true
 		case "council.decided":
 			if dec, _ := dataMap["closingDecision"].(string); strings.TrimSpace(dec) != "" {
-				return "[council] " + strings.TrimSpace(dec)
+				return "[council] " + strings.TrimSpace(dec), true
 			}
-			return ""
+			return "", true
 		case "error", "turn.failed":
 			if msg, _ := dataMap["message"].(string); strings.TrimSpace(msg) != "" {
-				return strings.TrimSpace(msg)
+				return strings.TrimSpace(msg), true
 			}
 			if errStr, _ := dataMap["error"].(string); strings.TrimSpace(errStr) != "" {
-				return strings.TrimSpace(errStr)
+				return strings.TrimSpace(errStr), true
 			}
 		default:
-			return ""
+			return "", true
 		}
 	}
+	return "", false
+}
+
+func parseOpenCodeFrame(obj map[string]any) (string, bool) {
 	if part, ok := obj["part"].(map[string]any); ok {
 		partType, _ := part["type"].(string)
 		if strings.EqualFold(partType, "compaction") {
 			partStatus := strings.ToLower(jsonStringField(part, "status", "state"))
 			if partStatus == "running" || partStatus == "started" || partStatus == "compacting" || partStatus == "pending" {
-				return formatCompactionStart(jsonStringField(part, "trigger", "reason"))
+				return formatCompactionStart(jsonStringField(part, "trigger", "reason")), true
 			}
 			before := jsonIntField(part, "tokens_before", "tokensBefore", "pre_tokens")
 			after := jsonIntField(part, "tokens_after", "tokensAfter", "post_tokens")
@@ -521,14 +558,14 @@ func normalizeAgentStreamLine(raw string) string {
 					detail = "auto"
 				}
 			}
-			return formatCompactionDone(before, after, detail)
+			return formatCompactionDone(before, after, detail), true
 		}
 		if name, _ := part["tool"].(string); strings.TrimSpace(name) != "" {
 			state, _ := part["state"].(map[string]any)
 			if strings.EqualFold(name, "todowrite") && state != nil && state["status"] == "completed" {
 				input, _ := state["input"].(map[string]any)
 				if snap := nativeTodoSnapshot(input["todos"]); snap != "" {
-					return snap
+					return snap, true
 				}
 			}
 			if isSubagentToolName(name) {
@@ -543,15 +580,15 @@ func normalizeAgentStreamLine(raw string) string {
 				switch strings.ToLower(strings.TrimSpace(st)) {
 				case "error", "failed":
 					if line, ok := formatSubagentToolResult(name, inp, true, errStr); ok {
-						return line
+						return line, true
 					}
 				case "completed", "done":
 					if line, ok := formatSubagentToolResult(name, inp, false, outStr); ok {
-						return line
+						return line, true
 					}
 				default:
 					if line, ok := formatSubagentToolCall(name, inp); ok {
-						return line
+						return line, true
 					}
 				}
 			}
@@ -579,24 +616,28 @@ func normalizeAgentStreamLine(raw string) string {
 			if outStr != "" {
 				line += " => " + outStr
 			}
-			return line
+			return line, true
 		}
 		if txt, _ := part["text"].(string); strings.TrimSpace(txt) != "" {
 			if strings.EqualFold(partType, "reasoning") || strings.EqualFold(partType, "thinking") {
-				return formatThinkingLine(txt)
+				return formatThinkingLine(txt), true
 			}
-			return strings.TrimSpace(txt)
+			return strings.TrimSpace(txt), true
 		}
 	}
+	return "", false
+}
+
+func parseClaudeFrame(obj map[string]any) (string, bool) {
 	if delta, ok := obj["delta"].(map[string]any); ok {
 		deltaType, _ := delta["type"].(string)
 		if thinking, _ := delta["thinking"].(string); strings.TrimSpace(thinking) != "" || strings.EqualFold(deltaType, "thinking_delta") {
 			if line := formatThinkingLine(thinking); line != "" {
-				return line
+				return line, true
 			}
 		}
 		if txt, _ := delta["text"].(string); strings.TrimSpace(txt) != "" {
-			return strings.TrimSpace(txt)
+			return strings.TrimSpace(txt), true
 		}
 	}
 	if msg, ok := obj["message"].(map[string]any); ok {
@@ -640,28 +681,32 @@ func normalizeAgentStreamLine(raw string) string {
 				}
 			}
 			if len(parts) > 0 {
-				return strings.Join(parts, "\n")
+				return strings.Join(parts, "\n"), true
 			}
 		}
 	}
+	return "", false
+}
+
+func parseCodexFrame(tpLower string, obj map[string]any) (string, bool) {
 	if item, ok := obj["item"].(map[string]any); ok {
 		itemType := strings.ToLower(jsonStringField(item, "type"))
 		if itemType == "todo_list" {
-			return nativeTodoSnapshot(item["items"])
+			return nativeTodoSnapshot(item["items"]), true
 		}
 		if itemType == "compaction" || itemType == "context_compaction" {
 			if tpLower == "item.started" {
-				return formatCompactionStart(jsonStringField(item, "trigger", "reason"))
+				return formatCompactionStart(jsonStringField(item, "trigger", "reason")), true
 			}
 			before := jsonIntField(item, "tokens_before", "tokensBefore", "pre_tokens")
 			after := jsonIntField(item, "tokens_after", "tokensAfter", "post_tokens")
-			return formatCompactionDone(before, after, jsonStringField(item, "trigger", "reason"))
+			return formatCompactionDone(before, after, jsonStringField(item, "trigger", "reason")), true
 		}
 		if itemType == "reasoning" || itemType == "thinking" {
 			if line := formatThinkingLine(extractCodexReasoningText(item)); line != "" {
-				return line
+				return line, true
 			}
-			return ""
+			return "", true
 		}
 		exitCode, hasExit := toolFailMapInt(item, "exit_code", "exitCode")
 		itemStatus := strings.ToLower(toolFailMapString(item, "status"))
@@ -672,28 +717,16 @@ func normalizeAgentStreamLine(raw string) string {
 			if detail == "" {
 				detail = toolFailMapString(item, "aggregated_output", "output", "text")
 			}
-			return formatToolFailLine(name, exitCode, detail)
+			return formatToolFailLine(name, exitCode, detail), true
 		}
 		if txt, _ := item["text"].(string); strings.TrimSpace(txt) != "" {
-			return strings.TrimSpace(txt)
+			return strings.TrimSpace(txt), true
 		}
 		if cmdStr, _ := item["command"].(string); formatSingleLineText(cmdStr) != "" {
-			return "[cmd] " + formatSingleLineText(cmdStr)
+			return "[cmd] " + formatSingleLineText(cmdStr), true
 		}
 	}
-	for _, k := range []string{"text", "result", "answer", "output", "summary", "message"} {
-		if s, ok := obj[k].(string); ok && strings.TrimSpace(s) != "" {
-			trimmedVal := strings.TrimSpace(s)
-			if strings.Contains(trimmedVal, "<CONTEXT_SUMMARY>") {
-				return formatCompactionDone(0, 0, "context summary")
-			}
-			return trimmedVal
-		}
-	}
-	if tp != "" {
-		return ""
-	}
-	return trimmed
+	return "", false
 }
 
 func harnessQuestionText(raw string) string {

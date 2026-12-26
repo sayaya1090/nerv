@@ -216,29 +216,58 @@ func (c *consultOnlyDelegate) ResetOAuthCache() {
 	}
 }
 
-func residentArgs(harness string, argv []string) []string {
+func (codexStrategy) residentArgs(_ []string, _ bool) []string {
+	return []string{"app-server", "--listen", "stdio://"}
+}
+
+func (agyStrategy) residentArgs(argv []string, _ bool) []string {
+	if hasFlagArg(argv, "--sandbox") {
+		return []string{"acp", "--sandbox"}
+	}
+	return []string{"acp"}
+}
+
+func (openCodeStrategy) residentArgs(argv []string, darwinSandbox bool) []string {
+	if darwinSandbox {
+		return argv
+	}
+	return []string{"acp"}
+}
+
+func (baseStrategy) residentArgs(argv []string, _ bool) []string {
+	return streamJSONArgs(argv, false)
+}
+
+func (claudeStrategy) residentArgs(argv []string, _ bool) []string {
+	return streamJSONArgs(argv, true)
+}
+
+func streamJSONArgs(argv []string, stripVerbose bool) []string {
 	out := make([]string, 0, len(argv)+5)
 	for i := 0; i < len(argv); i++ {
-		a := argv[i]
-		if harness == "magi" && (a == "-p" || a == "-output" || a == "-session") {
+		if argv[i] == "--output-format" {
 			i++
 			continue
 		}
-		if a == "--verbose" && harness == "claude" {
+		if stripVerbose && argv[i] == "--verbose" {
 			continue
 		}
-		if a == "--output-format" {
+		out = append(out, argv[i])
+	}
+	return append(out, "--input-format", "stream-json", "--output-format", "stream-json", "--verbose")
+}
+
+func (magiStrategy) residentArgs(argv []string, _ bool) []string {
+	out := make([]string, 0, len(argv)+3)
+	for i := 0; i < len(argv); i++ {
+		switch argv[i] {
+		case "-p", "-output", "-session", "--output-format":
 			i++
-			continue
+		default:
+			out = append(out, argv[i])
 		}
-		out = append(out, a)
 	}
-	switch harness {
-	case "magi":
-		return append(out, "-daemon", "-client-owned", "-no-update-check")
-	default:
-		return append(out, "--input-format", "stream-json", "--output-format", "stream-json", "--verbose")
-	}
+	return append(out, "-daemon", "-client-owned", "-no-update-check")
 }
 
 func (d *CLIDelegate) serveResident(w *consultWorker, cmd *exec.Cmd, socketDir, home string, secrets []string) error {
@@ -417,7 +446,7 @@ func newResidentStreamEmitter(
 			port.ReportLiveUsage(ctx, tokens, cache)
 		}
 		if output != nil {
-			if normalized := normalizeAgentStreamLine(line); normalized != "" {
+			if normalized := tracker.strategy.parseLine(line); normalized != "" {
 				output(zone.RedactSecrets(normalized, secrets...) + "\n")
 				if emitted != nil {
 					*emitted = true

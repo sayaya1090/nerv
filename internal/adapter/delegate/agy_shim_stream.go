@@ -469,7 +469,7 @@ func parseAgyModelStdout(raw string) (agyModelResult, error) {
 	}
 
 	if !parsedAnyJSON {
-		text, total := NormalizeAgyOutput(raw, false)
+		text, total := NormalizeHarnessOutput("agy", raw, false)
 		return agyModelResult{Response: text, InputTokens: total}, nil
 	}
 
