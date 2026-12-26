@@ -1,0 +1,165 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/sayaya1090/nerv/internal/core/archetype"
+	"github.com/sayaya1090/nerv/internal/core/delivery"
+	"github.com/sayaya1090/nerv/internal/core/zone"
+)
+
+func (s *Service) mcpReleaseUpdateMilestone(ctx context.Context, st archetype.Seat, args json.RawMessage) (any, error) {
+	if st.Zone != zone.Secure {
+		return nil, zone.ErrZoneWriteDownDenied
+	}
+	var a struct {
+		ReleaseID    string `json:"release_id"`
+		MilestoneID  string `json:"milestone_id"`
+		Status       string `json:"status"`
+		ArtifactURI  string `json:"artifact_uri"`
+		EvidenceName string `json:"evidence_name"`
+		EvidenceVal  string `json:"evidence_value"`
+		EvidenceURL  string `json:"evidence_url"`
+		Comment      string `json:"comment"`
+		Report       string `json:"report"`
+		Checklist    []struct {
+			ID      string `json:"id"`
+			Label   string `json:"label"`
+			Checked bool   `json:"checked"`
+		} `json:"checklist"`
+	}
+	if err := json.Unmarshal(args, &a); err != nil {
+		return nil, fmt.Errorf("invalid arguments: %w", err)
+	}
+	relID := strings.TrimSpace(a.ReleaseID)
+	msID := strings.TrimSpace(a.MilestoneID)
+	if relID == "" || msID == "" {
+		return nil, errors.New("release_id and milestone_id are required")
+	}
+	// Hard Constraint 4: Verification case sessions may only update their own bound (release_id, milestone_id).
+	if scope, ok := ctx.Value(mcpCallerScopeKey{}).(MCPCallerScope); ok && scope.VerificationTarget != nil {
+		if relID != strings.TrimSpace(scope.VerificationTarget.ReleaseID) || msID != strings.TrimSpace(scope.VerificationTarget.MilestoneID) {
+			return nil, fmt.Errorf("%w: allowed=%s:%s requested=%s:%s",
+				ErrVerificationMilestoneScopeDenied,
+				scope.VerificationTarget.ReleaseID, scope.VerificationTarget.MilestoneID,
+				relID, msID)
+		}
+	}
+	rels, err := s.ListReleases(ctx, st.Zone)
+	if err != nil {
+		return nil, err
+	}
+	rel, relFound := rels[relID]
+	if wsScope, role, scoped := s.mcpScopedWorkspace(ctx); scoped {
+		if role == "viewer" {
+			return nil, errors.New("viewer role cannot modify releases")
+		}
+		if !relFound || rel.WorkspaceID != wsScope.ID {
+			return nil, fmt.Errorf("release %q not found", relID)
+		}
+	}
+	status := delivery.MilestoneStatus(strings.TrimSpace(a.Status))
+	if status == delivery.MilestoneWaived {
+		return nil, errors.New("waived status requires operator approval in inbox")
+	}
+	var evs []delivery.TestEvidence
+	if strings.TrimSpace(a.EvidenceName) != "" && strings.TrimSpace(a.EvidenceVal) != "" {
+		evs = append(evs, delivery.TestEvidence{
+			Name:  strings.TrimSpace(a.EvidenceName),
+			Value: strings.TrimSpace(a.EvidenceVal),
+			URL:   strings.TrimSpace(a.EvidenceURL),
+		})
+	}
+	var metaPatch *MilestoneMetaPatch
+	commentText := strings.TrimSpace(a.Comment)
+	reportText := strings.TrimSpace(a.Report)
+	if reportText != "" {
+		if commentText != "" {
+			commentText = commentText + "\n\n" + reportText
+		} else {
+			commentText = reportText
+		}
+	}
+	if commentText != "" || len(a.Checklist) > 0 {
+		mp := MilestoneMetaPatch{AddComment: commentText}
+		if len(a.Checklist) > 0 {
+			var existing []delivery.ChecklistItem
+			if relFound {
+				for _, m := range rel.TestSchedule {
+					if m.MilestoneID == msID {
+						existing = slices.Clone(m.Checklist)
+						break
+					}
+				}
+			}
+			byID := make(map[string]int, len(existing))
+			for i, item := range existing {
+				byID[strings.TrimSpace(item.ID)] = i
+			}
+			for _, upd := range a.Checklist {
+				uid := strings.TrimSpace(upd.ID)
+				ulbl := strings.TrimSpace(upd.Label)
+				if idx, ok := byID[uid]; ok && uid != "" {
+					existing[idx].Checked = upd.Checked
+					if ulbl != "" {
+						existing[idx].Label = ulbl
+					}
+				} else if ulbl != "" || uid != "" {
+					if uid == "" {
+						uid = fmt.Sprintf("chk-%d", len(existing)+1)
+					}
+					if ulbl == "" {
+						ulbl = uid
+					}
+					byID[uid] = len(existing)
+					existing = append(existing, delivery.ChecklistItem{
+						ID:      uid,
+						Label:   ulbl,
+						Checked: upd.Checked,
+					})
+				}
+			}
+			mp.Checklist = &existing
+		}
+		metaPatch = &mp
+	}
+	var curStatus delivery.MilestoneStatus
+	if relFound {
+		for _, m := range rel.TestSchedule {
+			if m.MilestoneID == msID {
+				curStatus = m.Status
+				break
+			}
+		}
+	}
+	var updated delivery.Release
+	if len(evs) > 0 && curStatus != "" && curStatus != status {
+		// Transition status and checklist/comment first, then attach evidence in the target status.
+		updated, _, err = s.UpdateReleaseMilestoneWithMeta(ctx, relID, msID, status, a.ArtifactURI, "", "agent:"+st.SeatID, metaPatch)
+		if err != nil {
+			return nil, err
+		}
+		updated, _, err = s.UpdateReleaseMilestone(ctx, relID, msID, status, a.ArtifactURI, "", "agent:"+st.SeatID, evs...)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		updated, _, err = s.UpdateReleaseMilestoneWithMeta(ctx, relID, msID, status, a.ArtifactURI, "", "agent:"+st.SeatID, metaPatch, evs...)
+		if err != nil {
+			return nil, err
+		}
+	}
+	recordMCPChange(ctx, updated.ReleaseID, fmt.Sprintf("릴리즈 %s 검증 단계 %s 상태를 %s로 변경했습니다.", updated.ReleaseID, msID, status), "/releases")
+	return map[string]any{
+		"updated":      true,
+		"release_id":   updated.ReleaseID,
+		"milestone_id": msID,
+		"status":       status,
+		"release":      updated,
+	}, nil
+}
