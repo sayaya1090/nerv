@@ -467,6 +467,34 @@ func (s *Server) serveScopedReleases(w http.ResponseWriter, r *http.Request, z z
 		"unmerged_backmerge_warnings": unmergedWarnings,
 	}
 
+	verificationSeats := func(scope string, workspaces []workspace.Workspace) []map[string]any {
+		var result []map[string]any
+		zones := []zone.Zone{z}
+		if !isWS && z == zone.Secure {
+			zones = append(zones, zone.Open)
+		}
+		for _, seatZone := range zones {
+			eligible, err := s.svc.VerificationSeats(r.Context(), seatZone, scope, allSeats)
+			if err != nil {
+				continue
+			}
+			ids := make([]string, 0, len(eligible))
+			for id := range eligible {
+				ids = append(ids, id)
+			}
+			slices.Sort(ids)
+			for _, id := range ids {
+				var memberships []string
+				for _, w := range workspaces {
+					if slices.Contains(w.Seats, id) {
+						memberships = append(memberships, w.ID)
+					}
+				}
+				result = append(result, map[string]any{"seat_id": id, "zone": seatZone, "workspace_ids": memberships})
+			}
+		}
+		return result
+	}
 	if isWS {
 		profiles := slices.DeleteFunc(s.svc.ListProjects(z), func(p delivery.Project) bool { return p.WorkspaceID != ws.ID })
 		targets := slices.DeleteFunc(slices.Clone(profiles), func(p delivery.Project) bool { return !slices.Contains(ws.Repositories, p.RepoID) })
@@ -493,6 +521,8 @@ func (s *Server) serveScopedReleases(w http.ResponseWriter, r *http.Request, z z
 		resp["workspace_contexts"] = workspaceContexts(wsList, z)
 		resp["target_projects"] = targetProjectMap(wsList, z)
 		resp["release_targets"] = s.releaseTargetDefaults(r.Context(), targets, rels, z)
+		resp["verification_workspace_id"] = ws.ID
+		resp["verification_seats"] = verificationSeats(ws.ID, wsList)
 		resp["seat_ids"] = wsSeatIDs
 		resp["release_planners"] = planners
 		resp["repo_heads"] = repoHeads
@@ -520,6 +550,7 @@ func (s *Server) serveScopedReleases(w http.ResponseWriter, r *http.Request, z z
 	resp["workspaces"] = allWS
 	resp["workspace_contexts"] = workspaceContexts(allWS, z)
 	resp["target_projects"] = targetProjectMap(allWS, z)
+	resp["verification_seats"] = verificationSeats("", allWS)
 	resp["seat_ids"] = seatIDs
 	resp["release_planners"] = planners
 	resp["repo_heads"] = repoHeads

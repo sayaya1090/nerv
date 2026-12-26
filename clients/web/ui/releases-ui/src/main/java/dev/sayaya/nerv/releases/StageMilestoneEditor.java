@@ -34,11 +34,12 @@ final class StageMilestoneEditor {
             HTMLElement inlineRows,
             List<MilestoneDraft> drafts,
             List<String> detectedWorkflows,
+            List<String> verifiers,
             Runnable onRebuild,
             Runnable onSummaryChanged) {
         inlineRows.innerHTML = "";
         for (int i = 0; i < drafts.size(); i++) {
-            renderMilestoneCard(inlineRows, drafts, i, detectedWorkflows, onRebuild, onSummaryChanged);
+            renderMilestoneCard(inlineRows, drafts, i, detectedWorkflows, verifiers, onRebuild, onSummaryChanged);
         }
         onSummaryChanged.run();
     }
@@ -48,6 +49,7 @@ final class StageMilestoneEditor {
             List<MilestoneDraft> drafts,
             int idx,
             List<String> detectedWorkflows,
+            List<String> verifiers,
             Runnable onRebuild,
             Runnable onSummaryChanged) {
         MilestoneDraft m = drafts.get(idx);
@@ -85,9 +87,29 @@ final class StageMilestoneEditor {
         renderChecklistEditor(trelloBox, m);
         renderAttachmentsEditor(trelloBox, m);
 
-        HTMLElement agentSub = add(row, "p", Labels.t("releases.proj.agentAutoHint",
+        HTMLElement agentSub = add(row, "div", "");
+        agentSub.className = "proj-ms-card-sub";
+        boolean stale = !m.ownerSeat.isEmpty() && !verifiers.contains(m.ownerSeat);
+        HTMLElement executor = selectField(agentSub, "", Labels.t("releases.proj.verifier", "실행 컴패니언 (선택)"),
+                stale ? "" : m.ownerSeat, verifiers, true);
+        executor.setAttribute("data-ms-field", "owner_seat");
+        HTMLElement warning = add(agentSub, "small", "");
+        if (stale) {
+            warning.setAttribute("role", "alert");
+            warning.textContent = m.ownerSeat + " · " + Labels.t("releases.proj.verifierUnavailable",
+                    "삭제되었거나 현재 범위에서 검증할 수 없습니다. 실행자를 다시 지정하거나 자동 선택으로 변경하세요.");
+            action(warning, Labels.t("releases.proj.autoVerifier", "자동 선택"), () -> {
+                m.ownerSeat = "";
+                onRebuild.run();
+            }, false);
+        }
+        executor.addEventListener("change", e -> {
+            m.ownerSeat = fieldValue(executor).trim();
+            warning.innerHTML = "";
+        });
+        HTMLElement hint = add(agentSub, "p", Labels.t("releases.proj.agentAutoHint",
                 "스테이지 진입 시 컴패니언(미지정 시 교차 검증 시트)로 읽기 전용 검증 케이스가 자동 생성·실행되며, 체크리스트 통과 시 자동 아카이브됩니다."));
-        agentSub.className = "proj-agent-auto-hint";
+        hint.className = "proj-agent-auto-hint";
 
         BehaviorSubject<String> rowMode$ = BehaviorSubject.behavior(m.mode);
         SubscriptionBag rowBag = SubscriptionBag.forCurrentPage();
@@ -444,6 +466,7 @@ final class StageMilestoneEditor {
                     String platCsv = str(mo, "platforms_csv").trim();
                     if (platCsv.isEmpty()) platCsv = formatPlatformsCsv(obj(mo, "platforms"));
                     MilestoneDraft draft = new MilestoneDraft(mid, title, mode, wf, platCsv);
+                    draft.ownerSeat = str(mo, "owner_seat").trim();
                     draft.script = sc;
                     draft.detached = bool(mo, "detached");
                     List<String> scArgs = strings(mo, "script_args");

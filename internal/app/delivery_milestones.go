@@ -128,6 +128,9 @@ func (s *Service) UpdateReleaseMilestoneWithMeta(
 					return delivery.Release{}, "", errors.New("test status changed; refresh before recording evidence")
 				}
 				if meta != nil {
+					if err := s.validateOwnerChange(ctx, rel, rel.TestSchedule[i], meta.OwnerSeat); err != nil {
+						return delivery.Release{}, "", err
+					}
 					metaActor := strings.TrimSpace(actorID)
 					if metaActor == "" {
 						metaActor = "local"
@@ -234,6 +237,9 @@ func (s *Service) UpdateReleaseMilestoneOwner(ctx context.Context, releaseID, mi
 		found := false
 		for i := range rel.TestSchedule {
 			if rel.TestSchedule[i].MilestoneID == milestoneID {
+				if err := s.validateOwnerChange(ctx, rel, rel.TestSchedule[i], &ownerSeat); err != nil {
+					return delivery.Release{}, err
+				}
 				rel.TestSchedule[i].OwnerSeat = strings.TrimSpace(ownerSeat)
 				found = true
 				break
@@ -412,6 +418,9 @@ func (s *Service) UpdateReleaseMilestoneMeta(ctx context.Context, releaseID, mil
 		for i := range rel.TestSchedule {
 			if rel.TestSchedule[i].MilestoneID != milestoneID {
 				continue
+			}
+			if err := s.validateOwnerChange(ctx, rel, rel.TestSchedule[i], patch.OwnerSeat); err != nil {
+				return delivery.Release{}, err
 			}
 			prevStatus := rel.TestSchedule[i].Status
 			if err := applyMilestoneMetaPatch(&rel, &rel.TestSchedule[i], patch, actorID, now, true); err != nil {

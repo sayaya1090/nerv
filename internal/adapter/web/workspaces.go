@@ -77,7 +77,7 @@ func (s *Server) serveWorkspaceSettings(w http.ResponseWriter, _ *http.Request, 
 
 func (s *Server) serveWorkspaceCases(w http.ResponseWriter, r *http.Request, wc workspaceRequestContext) {
 	ws, _ := s.svc.Workspace(wc.current.ID)
-	s.serveCases(w, r, &ws, wc.current.Role)
+	s.serveCases(w, r, &ws, wc.current.Role, false)
 }
 
 func (s *Server) serveWorkspaceOrgCoupling(w http.ResponseWriter, r *http.Request, wc workspaceRequestContext) {

@@ -34,24 +34,25 @@ func (m MilestoneSource) Valid() bool {
 
 // ProjectMilestoneSpec defines one default release verification milestone on a Project.
 type ProjectMilestoneSpec struct {
-	Required    []TestRequirement `json:"required,omitempty"`
-	Environment string            `json:"environment,omitempty"`
-	TestKind    string            `json:"test_kind,omitempty"`
-	MilestoneID string            `json:"milestone_id"`
-	Title       string            `json:"title"`
-	Mode        MilestoneMode     `json:"mode,omitempty"`      // MilestoneModeManual | MilestoneModeCIAuto | MilestoneModeScript | MilestoneModeAgentAuto
-	Workflow    string            `json:"workflow,omitempty"`  // CI workflow path/name when mode == "ci_auto"
-	Script      string            `json:"script,omitempty"`    // repo-relative script path when mode == "script"
-	ScriptArgs  []string          `json:"script_args,omitempty"` // optional arguments when mode == "script"
-	Detached    bool              `json:"detached,omitempty"`  // run in independent process group when mode == "script"
-	Trigger        MilestoneTrigger      `json:"trigger,omitempty"`         // TriggerObserve (default) | TriggerDispatch
+	Required        []TestRequirement     `json:"required,omitempty"`
+	Environment     string                `json:"environment,omitempty"`
+	TestKind        string                `json:"test_kind,omitempty"`
+	OwnerSeat       string                `json:"owner_seat,omitempty"`
+	MilestoneID     string                `json:"milestone_id"`
+	Title           string                `json:"title"`
+	Mode            MilestoneMode         `json:"mode,omitempty"`             // MilestoneModeManual | MilestoneModeCIAuto | MilestoneModeScript | MilestoneModeAgentAuto
+	Workflow        string                `json:"workflow,omitempty"`         // CI workflow path/name when mode == "ci_auto"
+	Script          string                `json:"script,omitempty"`           // repo-relative script path when mode == "script"
+	ScriptArgs      []string              `json:"script_args,omitempty"`      // optional arguments when mode == "script"
+	Detached        bool                  `json:"detached,omitempty"`         // run in independent process group when mode == "script"
+	Trigger         MilestoneTrigger      `json:"trigger,omitempty"`          // TriggerObserve (default) | TriggerDispatch
 	Report          string                `json:"report,omitempty"`           // normalized report filename
 	PublishArtifact string                `json:"publish_artifact,omitempty"` // CI artifact deliverable to pull & publish to Hub ("<artifact>:<path>" or "<path>")
-	Platforms      map[string]string     `json:"platforms,omitempty"`       // platform -> CI job name
-	WorkflowInputs map[string]string     `json:"workflow_inputs,omitempty"` // CI workflow dispatch inputs (constants or {var} templates)
-	Labels         []string              `json:"labels,omitempty"`          // Trello-style tags inherited by releases
-	Checklist      []string              `json:"checklist,omitempty"`       // verification checklist item labels
-	Attachments    []MilestoneAttachment `json:"attachments,omitempty"`     // runbook/dashboard links inherited by releases
+	Platforms       map[string]string     `json:"platforms,omitempty"`        // platform -> CI job name
+	WorkflowInputs  map[string]string     `json:"workflow_inputs,omitempty"`  // CI workflow dispatch inputs (constants or {var} templates)
+	Labels          []string              `json:"labels,omitempty"`           // Trello-style tags inherited by releases
+	Checklist       []string              `json:"checklist,omitempty"`        // verification checklist item labels
+	Attachments     []MilestoneAttachment `json:"attachments,omitempty"`      // runbook/dashboard links inherited by releases
 }
 
 // Project groups a repository, CI/GitOps/canary/doc connectors, default planner seat,
@@ -143,6 +144,11 @@ func NormalizeProject(p Project) Project {
 				m.Title = m.MilestoneID
 			}
 			m.Mode = NormalizeMilestoneMode(string(m.Mode))
+			if m.Mode == MilestoneModeAgentAuto {
+				m.OwnerSeat = strings.TrimSpace(m.OwnerSeat)
+			} else {
+				m.OwnerSeat = ""
+			}
 			m.Workflow = strings.TrimSpace(m.Workflow)
 			m.Script = strings.TrimSpace(m.Script)
 			if len(m.ScriptArgs) > 0 {
