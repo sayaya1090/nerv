@@ -77,8 +77,7 @@ func (d *CLIDelegate) runProcessWithSession(
 			workerArgs := tryArgv
 			turn := residentTurn{id: runID, prompt: stdinText, output: onOutput, question: onQuestion}
 			sessionArgs := baseArgv
-			switch d.cfg.Harness {
-			case "codex", "opencode", "agy":
+			if strategyFor(d.cfg.Harness).capabilities().protocol != noRPC {
 				sessionArgs = nil
 				for i := 0; i < len(baseArgv); i++ {
 					if (baseArgv[i] == "--file" || baseArgv[i] == "--image") && i+1 < len(baseArgv) {
@@ -476,20 +475,11 @@ func (d *CLIDelegate) runProcessInternal(
 	var openCodePW string
 	var socketDir string
 	if len(resident) > 0 {
-		switch d.cfg.Harness {
-		case "agy", "codex", "opencode":
+		strategy := strategyFor(d.cfg.Harness)
+		if strategy.capabilities().protocol != noRPC {
 			resident[0].nativeArgs = slices.Clone(execArgv)
-			if d.cfg.Harness == "codex" {
-				execArgv = []string{"app-server", "--listen", "stdio://"}
-			} else if d.cfg.Harness == "agy" || runtime.GOOS != "darwin" || d.cfg.DisableOSSandbox {
-				execArgv = []string{"acp"}
-				if d.cfg.Harness == "agy" && hasFlagArg(resident[0].nativeArgs, "--sandbox") {
-					execArgv = append(execArgv, "--sandbox")
-				}
-			}
-		default:
-			execArgv = residentArgs(d.cfg.Harness, execArgv)
 		}
+		execArgv = strategy.residentArgs(execArgv, runtime.GOOS == "darwin" && !d.cfg.DisableOSSandbox)
 		if d.cfg.Harness == "magi" {
 			// Magi locks the directory containing its executable even with automatic
 			// updates disabled. Give the daemon a private install, never write access to the host install.

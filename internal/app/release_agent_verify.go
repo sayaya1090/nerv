@@ -175,6 +175,38 @@ func (s *Service) bindVerificationCaseToMilestone(ctx context.Context, releaseID
 	return delivery.Release{}, port.ErrLedgerSeqConflict
 }
 
+// finalizeVerificationCaseOnMilestonePassed transitions an active agent_auto verification case
+// to caseflow.Verified (unless already verified/closed/aborted) before auto-archiving it.
+func (s *Service) finalizeVerificationCaseOnMilestonePassed(ctx context.Context, caseID, releaseID, milestoneID string) {
+	vc, vErr := s.LoadCase(ctx, caseID)
+	if vErr != nil || vc == nil || vc.VerificationTarget == nil {
+		return
+	}
+	if !vc.Aborted && vc.State != caseflow.Verified && vc.State != caseflow.Closed {
+		reason := fmt.Sprintf("agent_auto milestone %s/%s passed", strings.TrimSpace(releaseID), strings.TrimSpace(milestoneID))
+		data, mErr := json.Marshal(hillMovedPayload{
+			From:            vc.State,
+			To:              caseflow.Verified,
+			AssignedSeat:    vc.AssignedSeat,
+			AssignedSession: vc.AssignedSession,
+			Reason:          reason,
+		})
+		if mErr == nil {
+			if _, aErr := s.store.AppendCase(ctx, vc.ID, ledger.Event{
+				Type:   ledger.HillMoved,
+				CaseID: vc.ID,
+				Zone:   vc.Zone,
+				Actor:  ledger.Actor{Kind: "coordinator", ID: "nerv"},
+				Data:   data,
+			}); aErr == nil {
+				vc.State = caseflow.Verified
+			}
+		}
+	}
+	_, _ = s.persistCaseArchive(vc, true)
+	s.notifyRuntimeChange(vc.Zone)
+}
+
 func (s *Service) pickVerificationSeatForRelease(ctx context.Context, rel delivery.Release, ms delivery.TestMilestone) (string, archetype.Seat, error) {
 	seats, err := s.ListSeats(ctx, rel.Zone)
 	if err != nil {

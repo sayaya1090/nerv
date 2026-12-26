@@ -4,6 +4,7 @@ import com.google.gwt.json.client.JSONArray;
 import com.google.gwt.json.client.JSONObject;
 import com.google.gwt.json.client.JSONValue;
 import dev.sayaya.nerv.bridge.Host;
+import dev.sayaya.nerv.bridge.RoutineStatus;
 import dev.sayaya.nerv.components.Icons;
 import dev.sayaya.nerv.components.Labels;
 import elemental2.dom.DomGlobal;
@@ -129,11 +130,12 @@ final class AgentsSchedulerPanel {
         String rtZone = str(rt, "zone");
         String status = str(rt, "last_status");
         boolean rtEnabled = bool(rt, "enabled");
-        String tone = "ok".equals(status) ? "done"
-                : ("paused".equals(status) || "backoff".equals(status) ? "warn"
-                : ("running".equals(status) ? "active" : "neutral"));
+        RoutineStatus rtStatus = RoutineStatus.fromWire(status);
+        String tone = rtStatus == RoutineStatus.OK ? "done"
+                : (rtStatus.isWarn() ? "warn"
+                : (rtStatus == RoutineStatus.RUNNING ? "active" : "neutral"));
         HTMLElement card = subCardIn(parent, seatId + (rtZone.isEmpty() ? "" : " · " + rtZone),
-                title.isEmpty() ? id : title, status.isEmpty() ? (rtEnabled ? "idle" : "disabled") : status, tone);
+                title.isEmpty() ? id : title, status.isEmpty() ? (rtEnabled ? RoutineStatus.IDLE.wire() : RoutineStatus.DISABLED.wire()) : status, tone);
         card.setAttribute("data-routine-id", id);
         field(card, Labels.t("agents.s018", "실행 주기"), str(rt, "schedule"));
         if (!str(rt, "artifact_uri").isEmpty()) {

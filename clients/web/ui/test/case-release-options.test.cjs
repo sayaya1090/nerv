@@ -22,7 +22,7 @@ test('CaseCreateForm exposes target release dropdown and MD3 md-switch auto-merg
 });
 
 test('CaseDetailPanel renders target release badge, auto-merge badge, and inline MD3 md-switch options editor', () => {
-  const detailSrc = readText('cases-ui/src/main/java/dev/sayaya/nerv/cases/CaseDetailPanel.java');
+  const detailSrc = readText('cases-ui/src/main/java/dev/sayaya/nerv/cases/CaseDetailPanel.java') + '\n' + readText('cases-ui/src/main/java/dev/sayaya/nerv/cases/CaseDetailOverviewTab.java');
   assert.match(detailSrc, /id = "case-target-release-badge"/);
   assert.match(detailSrc, /id = "case-auto-merge-badge"/);
   assert.match(detailSrc, /id = "case-release-options-box"/);
@@ -70,7 +70,7 @@ test('cases-ui and shell-ui i18n bundles define symmetric release-option keys in
 
 test('CASE-NERV-537: auto-merge switch is disabled and guarded when target release is unassigned across create, detail, and inbox forms', () => {
   const createSrc = readText('cases-ui/src/main/java/dev/sayaya/nerv/cases/CaseCreateForm.java');
-  const detailSrc = readText('cases-ui/src/main/java/dev/sayaya/nerv/cases/CaseDetailPanel.java');
+  const detailSrc = readText('cases-ui/src/main/java/dev/sayaya/nerv/cases/CaseDetailPanel.java') + '\n' + readText('cases-ui/src/main/java/dev/sayaya/nerv/cases/CaseDetailOverviewTab.java');
   const inboxSrc = readText('inbox-ui/src/main/java/dev/sayaya/nerv/inbox/InboxDecisionCard.java') + '\n' + readText('inbox-ui/src/main/java/dev/sayaya/nerv/inbox/InboxProposalEditor.java');
   const css = readText('shell-ui/src/main/webapp/css/50-workspace-projects.css');
 
@@ -114,7 +114,7 @@ test('CASE-NERV-561: auto-merge toggle hides redundant enabled subtitle and wrap
 
 test('CASE-NERV-583: defaults to earliest active release and enables auto-merge ON when release is assigned', () => {
   const createSrc = readText('cases-ui/src/main/java/dev/sayaya/nerv/cases/CaseCreateForm.java');
-  const detailSrc = readText('cases-ui/src/main/java/dev/sayaya/nerv/cases/CaseDetailPanel.java');
+  const detailSrc = readText('cases-ui/src/main/java/dev/sayaya/nerv/cases/CaseDetailPanel.java') + '\n' + readText('cases-ui/src/main/java/dev/sayaya/nerv/cases/CaseDetailOverviewTab.java');
   const inboxSrc = readText('inbox-ui/src/main/java/dev/sayaya/nerv/inbox/InboxDecisionCard.java') + '\n' + readText('inbox-ui/src/main/java/dev/sayaya/nerv/inbox/InboxProposalEditor.java');
 
   const rxBindingsSrc = readText('ui-components/src/main/java/dev/sayaya/nerv/components/RxBindings.java');
@@ -140,7 +140,7 @@ test('CASE-NERV-583: defaults to earliest active release and enables auto-merge 
 test('CASE-NERV-593: syncs md-outlined-select initial value before auto-merge guard and renders release/auto-merge summary chips in inbox', () => {
   const createSrc = readText('cases-ui/src/main/java/dev/sayaya/nerv/cases/CaseCreateForm.java');
   const inboxSrc = readText('inbox-ui/src/main/java/dev/sayaya/nerv/inbox/InboxDecisionCard.java') + '\n' + readText('inbox-ui/src/main/java/dev/sayaya/nerv/inbox/InboxProposalEditor.java');
-  const css = readText('shell-ui/src/main/webapp/css/01-base-and-shell.css');
+  const css = readText('shell-ui/src/main/webapp/css/01-shell-layout.css') + '\n' + readText('shell-ui/src/main/webapp/css/01b-base-controls.css');
   const consoleCss = readText('shell-ui/src/main/webapp/console.css');
 
   // 1. Both forms must call setFieldValue on the target release select before running initial auto-merge guard

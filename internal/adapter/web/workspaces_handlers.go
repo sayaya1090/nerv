@@ -99,14 +99,6 @@ func (s *Server) requireWorkspace(w http.ResponseWriter, id, notFoundMsg string)
 	return ws, true
 }
 
-func (s *Server) requireWorkspaceSecureOperator(w http.ResponseWriter, wc workspaceRequestContext) (workspace.Workspace, bool) {
-	if !wc.canOperate() || !wc.isSecure() {
-		writeJSONError(w, 403, "workspace operator or admin in secure zone required")
-		return workspace.Workspace{}, false
-	}
-	return s.requireWorkspace(w, wc.current.ID, "workspace unavailable")
-}
-
 func (s *Server) canViewWorkspaceDecisionCard(r *http.Request, wc workspaceRequestContext, card caseflow.DecisionItem) (*caseflow.Case, bool, error) {
 	if strings.TrimSpace(card.CaseID) == "" && (card.Kind == caseflow.KindDeployApprove || card.Kind == caseflow.KindMilestoneWaive || card.Kind == caseflow.KindReleaseFailureTriage) {
 		if wc.zone == zone.Open || card.Zone != zone.Secure {
@@ -236,240 +228,213 @@ func (s *Server) workspaceRoutineOwned(wc workspaceRequestContext, routineID str
 	return false
 }
 
-func (s *Server) serveWorkspaceScheduler(w http.ResponseWriter, r *http.Request, wc workspaceRequestContext) bool {
-	switch wc.pattern {
-	case "GET /api/scheduler/routines":
-		ws, ok := s.requireWorkspace(w, wc.current.ID, "workspace not found")
-		if !ok {
-			return true
-		}
-		seatID := strings.TrimSpace(r.URL.Query().Get("seat_id"))
-		if seatID != "" && !slices.Contains(ws.Seats, seatID) {
-			writeJSONError(w, http.StatusNotFound, "seat not found in workspace")
-			return true
-		}
-		st := s.svc.Scheduler().StatusFiltered(wc.zone, wc.current.ID, seatID)
-		writeNoStoreJSON(w, http.StatusOK, map[string]any{
-			"zone":      wc.zone,
-			"scheduler": st,
-			"routines":  st.Routines,
-		})
-		return true
-
-	case "POST /api/scheduler/run":
-		if !wc.canOperate() || !wc.isSecure() {
-			writeJSONError(w, http.StatusForbidden, "workspace operator or admin in secure zone required")
-			return true
-		}
-		var req struct {
-			Job string `json:"job"`
-		}
-		if !decodeRequiredJSONBody(w, r, &req) {
-			return true
-		}
-		st, err := s.svc.Scheduler().TriggerNow(r.Context(), req.Job)
-		if err != nil {
-			writeJSONError(w, http.StatusBadRequest, err.Error())
-			return true
-		}
-		s.broadcastSSE(zone.Secure)
-		s.broadcastSSE(zone.Open)
-		writeNoStoreJSON(w, http.StatusOK, map[string]any{
-			"job_status": st,
-			"scheduler":  s.svc.Scheduler().StatusFiltered(wc.zone, wc.current.ID, ""),
-		})
-		return true
-
-	case "POST /api/scheduler/routines":
-		if !wc.canOperate() || !wc.isSecure() {
-			writeJSONError(w, http.StatusForbidden, "workspace operator or admin in secure zone required")
-			return true
-		}
-		ws, ok := s.requireWorkspace(w, wc.current.ID, "workspace not found")
-		if !ok {
-			return true
-		}
-		var req app.CompanionRoutine
-		if !decodeRequiredJSONBody(w, r, &req) {
-			return true
-		}
-		req.WorkspaceID = wc.current.ID
-		if seatID := strings.TrimSpace(req.SeatID); seatID != "" && !slices.Contains(ws.Seats, seatID) {
-			writeJSONError(w, http.StatusForbidden, "seat outside workspace")
-			return true
-		}
-		rt, err := s.svc.UpsertCompanionRoutine(r.Context(), req)
-		if err != nil {
-			writeJSONError(w, http.StatusBadRequest, err.Error())
-			return true
-		}
-		s.broadcastSSE(zone.Secure)
-		if rt.Zone == zone.Open {
-			s.broadcastSSE(zone.Open)
-		}
-		writeNoStoreJSON(w, http.StatusCreated, map[string]any{
-			"routine":   rt,
-			"scheduler": s.svc.Scheduler().StatusFiltered(wc.zone, wc.current.ID, ""),
-		})
-		return true
-
-	case "PUT /api/scheduler/routines/{routineID}":
-		if !wc.canOperate() || !wc.isSecure() {
-			writeJSONError(w, http.StatusForbidden, "workspace operator or admin in secure zone required")
-			return true
-		}
-		ws, ok := s.requireWorkspace(w, wc.current.ID, "workspace not found")
-		if !ok {
-			return true
-		}
-		id := strings.TrimSpace(strings.TrimPrefix(r.URL.Path, "/api/scheduler/routines/"))
-		if id == "" || strings.Contains(id, "/") {
-			writeJSONError(w, http.StatusBadRequest, "routine id is required")
-			return true
-		}
-		if !s.workspaceRoutineOwned(wc, id) {
-			writeJSONError(w, http.StatusNotFound, "routine not found")
-			return true
-		}
-		var payload struct {
-			SeatID               string   `json:"seat_id"`
-			WorkspaceID          string   `json:"workspace_id"`
-			Title                string   `json:"title"`
-			Enabled              *bool    `json:"enabled"`
-			Schedule             string   `json:"schedule"`
-			Prompt               string   `json:"prompt"`
-			ArtifactURI          string   `json:"artifact_uri"`
-			NotifyOnChange       *bool    `json:"notify_on_change"`
-			MaxCostUSD           *float64 `json:"max_cost_usd"`
-			MaxTurns             *int     `json:"max_turns"`
-			MaxConsecutiveErrors *int     `json:"max_consecutive_errors"`
-		}
-		if !decodeRequiredJSONBody(w, r, &payload) {
-			return true
-		}
-		if payload.Enabled != nil &&
-			strings.TrimSpace(payload.SeatID) == "" &&
-			strings.TrimSpace(payload.Title) == "" &&
-			strings.TrimSpace(payload.Schedule) == "" &&
-			strings.TrimSpace(payload.Prompt) == "" {
-			rt, err := s.svc.ToggleCompanionRoutine(id, *payload.Enabled)
-			if err != nil {
-				writeJSONError(w, http.StatusBadRequest, err.Error())
-				return true
-			}
-			s.broadcastSSE(zone.Secure)
-			if rt.Zone == zone.Open {
-				s.broadcastSSE(zone.Open)
-			}
-			writeNoStoreJSON(w, http.StatusOK, map[string]any{
-				"routine":   rt,
-				"scheduler": s.svc.Scheduler().StatusFiltered(wc.zone, wc.current.ID, ""),
-			})
-			return true
-		}
-		if seatID := strings.TrimSpace(payload.SeatID); seatID != "" && !slices.Contains(ws.Seats, seatID) {
-			writeJSONError(w, http.StatusForbidden, "seat outside workspace")
-			return true
-		}
-		in := app.CompanionRoutine{
-			ID:          id,
-			SeatID:      payload.SeatID,
-			WorkspaceID: wc.current.ID,
-			Title:       payload.Title,
-			Schedule:    payload.Schedule,
-			Prompt:      payload.Prompt,
-			ArtifactURI: payload.ArtifactURI,
-		}
-		if payload.Enabled != nil {
-			in.Enabled = *payload.Enabled
-		}
-		if payload.NotifyOnChange != nil {
-			in.NotifyOnChange = *payload.NotifyOnChange
-		}
-		if payload.MaxCostUSD != nil {
-			in.MaxCostUSD = *payload.MaxCostUSD
-		}
-		if payload.MaxTurns != nil {
-			in.MaxTurns = *payload.MaxTurns
-		}
-		if payload.MaxConsecutiveErrors != nil {
-			in.MaxConsecutiveErrors = *payload.MaxConsecutiveErrors
-		}
-		rt, err := s.svc.UpsertCompanionRoutine(r.Context(), in)
-		if err != nil {
-			writeJSONError(w, http.StatusBadRequest, err.Error())
-			return true
-		}
-		s.broadcastSSE(zone.Secure)
-		if rt.Zone == zone.Open {
-			s.broadcastSSE(zone.Open)
-		}
-		writeNoStoreJSON(w, http.StatusOK, map[string]any{
-			"routine":   rt,
-			"scheduler": s.svc.Scheduler().StatusFiltered(wc.zone, wc.current.ID, ""),
-		})
-		return true
-
-	case "DELETE /api/scheduler/routines/{routineID}":
-		if !wc.canOperate() || !wc.isSecure() {
-			writeJSONError(w, http.StatusForbidden, "workspace operator or admin in secure zone required")
-			return true
-		}
-		id := strings.TrimSpace(strings.TrimPrefix(r.URL.Path, "/api/scheduler/routines/"))
-		if id == "" || strings.Contains(id, "/") {
-			writeJSONError(w, http.StatusBadRequest, "routine id is required")
-			return true
-		}
-		if !s.workspaceRoutineOwned(wc, id) {
-			writeJSONError(w, http.StatusNotFound, "routine not found")
-			return true
-		}
-		if err := s.svc.DeleteCompanionRoutine(id); err != nil {
-			writeJSONError(w, http.StatusNotFound, err.Error())
-			return true
-		}
-		s.broadcastSSE(zone.Secure)
-		s.broadcastSSE(zone.Open)
-		writeNoStoreJSON(w, http.StatusOK, map[string]any{
-			"deleted":   true,
-			"id":        id,
-			"scheduler": s.svc.Scheduler().StatusFiltered(wc.zone, wc.current.ID, ""),
-		})
-		return true
-
-	case "POST /api/scheduler/routines/{routineID}/run":
-		if !wc.canOperate() || !wc.isSecure() {
-			writeJSONError(w, http.StatusForbidden, "workspace operator or admin in secure zone required")
-			return true
-		}
-		trimmed := strings.TrimPrefix(r.URL.Path, "/api/scheduler/routines/")
-		id := strings.TrimSpace(strings.TrimSuffix(trimmed, "/run"))
-		if id == "" || strings.Contains(id, "/") {
-			writeJSONError(w, http.StatusBadRequest, "routine id is required")
-			return true
-		}
-		if !s.workspaceRoutineOwned(wc, id) {
-			writeJSONError(w, http.StatusNotFound, "routine not found")
-			return true
-		}
-		rt, err := s.svc.TriggerRoutineNow(r.Context(), id)
-		if err != nil {
-			writeJSONError(w, http.StatusBadRequest, err.Error())
-			return true
-		}
-		s.broadcastSSE(zone.Secure)
-		if rt.Zone == zone.Open {
-			s.broadcastSSE(zone.Open)
-		}
-		writeNoStoreJSON(w, http.StatusOK, map[string]any{
-			"routine":   rt,
-			"scheduler": s.svc.Scheduler().StatusFiltered(wc.zone, wc.current.ID, ""),
-		})
-		return true
-
-	default:
-		return false
+func (s *Server) handleWorkspaceListSchedulerRoutines(w http.ResponseWriter, r *http.Request, wc workspaceRequestContext) {
+	ws, ok := s.requireWorkspace(w, wc.current.ID, "workspace not found")
+	if !ok {
+		return
 	}
+	seatID := strings.TrimSpace(r.URL.Query().Get("seat_id"))
+	if seatID != "" && !slices.Contains(ws.Seats, seatID) {
+		writeJSONError(w, http.StatusNotFound, "seat not found in workspace")
+		return
+	}
+	st := s.svc.Scheduler().StatusFiltered(wc.zone, wc.current.ID, seatID)
+	writeNoStoreJSON(w, http.StatusOK, map[string]any{
+		"zone":      wc.zone,
+		"scheduler": st,
+		"routines":  st.Routines,
+	})
+}
+
+func (s *Server) handleWorkspaceSchedulerRun(w http.ResponseWriter, r *http.Request, wc workspaceRequestContext) {
+	var req struct {
+		Job string `json:"job"`
+	}
+	if !decodeRequiredJSONBody(w, r, &req) {
+		return
+	}
+	st, err := s.svc.Scheduler().TriggerNow(r.Context(), req.Job)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.broadcastSSE(zone.Secure)
+	s.broadcastSSE(zone.Open)
+	writeNoStoreJSON(w, http.StatusOK, map[string]any{
+		"job_status": st,
+		"scheduler":  s.svc.Scheduler().StatusFiltered(wc.zone, wc.current.ID, ""),
+	})
+}
+
+func (s *Server) handleWorkspaceCreateSchedulerRoutine(w http.ResponseWriter, r *http.Request, wc workspaceRequestContext) {
+	ws, ok := s.requireWorkspace(w, wc.current.ID, "workspace not found")
+	if !ok {
+		return
+	}
+	var req app.CompanionRoutine
+	if !decodeRequiredJSONBody(w, r, &req) {
+		return
+	}
+	req.WorkspaceID = wc.current.ID
+	if seatID := strings.TrimSpace(req.SeatID); seatID != "" && !slices.Contains(ws.Seats, seatID) {
+		writeJSONError(w, http.StatusForbidden, "seat outside workspace")
+		return
+	}
+	rt, err := s.svc.UpsertCompanionRoutine(r.Context(), req)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.broadcastSSE(zone.Secure)
+	if rt.Zone == zone.Open {
+		s.broadcastSSE(zone.Open)
+	}
+	writeNoStoreJSON(w, http.StatusCreated, map[string]any{
+		"routine":   rt,
+		"scheduler": s.svc.Scheduler().StatusFiltered(wc.zone, wc.current.ID, ""),
+	})
+}
+
+func (s *Server) handleWorkspaceUpdateSchedulerRoutine(w http.ResponseWriter, r *http.Request, wc workspaceRequestContext) {
+	ws, ok := s.requireWorkspace(w, wc.current.ID, "workspace not found")
+	if !ok {
+		return
+	}
+	id := strings.TrimSpace(strings.TrimPrefix(r.URL.Path, "/api/scheduler/routines/"))
+	if id == "" || strings.Contains(id, "/") {
+		writeJSONError(w, http.StatusBadRequest, "routine id is required")
+		return
+	}
+	if !s.workspaceRoutineOwned(wc, id) {
+		writeJSONError(w, http.StatusNotFound, "routine not found")
+		return
+	}
+	var payload struct {
+		SeatID               string   `json:"seat_id"`
+		WorkspaceID          string   `json:"workspace_id"`
+		Title                string   `json:"title"`
+		Enabled              *bool    `json:"enabled"`
+		Schedule             string   `json:"schedule"`
+		Prompt               string   `json:"prompt"`
+		ArtifactURI          string   `json:"artifact_uri"`
+		NotifyOnChange       *bool    `json:"notify_on_change"`
+		MaxCostUSD           *float64 `json:"max_cost_usd"`
+		MaxTurns             *int     `json:"max_turns"`
+		MaxConsecutiveErrors *int     `json:"max_consecutive_errors"`
+	}
+	if !decodeRequiredJSONBody(w, r, &payload) {
+		return
+	}
+	if payload.Enabled != nil &&
+		strings.TrimSpace(payload.SeatID) == "" &&
+		strings.TrimSpace(payload.Title) == "" &&
+		strings.TrimSpace(payload.Schedule) == "" &&
+		strings.TrimSpace(payload.Prompt) == "" {
+		rt, err := s.svc.ToggleCompanionRoutine(id, *payload.Enabled)
+		if err != nil {
+			writeJSONError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		s.broadcastSSE(zone.Secure)
+		if rt.Zone == zone.Open {
+			s.broadcastSSE(zone.Open)
+		}
+		writeNoStoreJSON(w, http.StatusOK, map[string]any{
+			"routine":   rt,
+			"scheduler": s.svc.Scheduler().StatusFiltered(wc.zone, wc.current.ID, ""),
+		})
+		return
+	}
+	if seatID := strings.TrimSpace(payload.SeatID); seatID != "" && !slices.Contains(ws.Seats, seatID) {
+		writeJSONError(w, http.StatusForbidden, "seat outside workspace")
+		return
+	}
+	in := app.CompanionRoutine{
+		ID:          id,
+		SeatID:      payload.SeatID,
+		WorkspaceID: wc.current.ID,
+		Title:       payload.Title,
+		Schedule:    payload.Schedule,
+		Prompt:      payload.Prompt,
+		ArtifactURI: payload.ArtifactURI,
+	}
+	if payload.Enabled != nil {
+		in.Enabled = *payload.Enabled
+	}
+	if payload.NotifyOnChange != nil {
+		in.NotifyOnChange = *payload.NotifyOnChange
+	}
+	if payload.MaxCostUSD != nil {
+		in.MaxCostUSD = *payload.MaxCostUSD
+	}
+	if payload.MaxTurns != nil {
+		in.MaxTurns = *payload.MaxTurns
+	}
+	if payload.MaxConsecutiveErrors != nil {
+		in.MaxConsecutiveErrors = *payload.MaxConsecutiveErrors
+	}
+	rt, err := s.svc.UpsertCompanionRoutine(r.Context(), in)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.broadcastSSE(zone.Secure)
+	if rt.Zone == zone.Open {
+		s.broadcastSSE(zone.Open)
+	}
+	writeNoStoreJSON(w, http.StatusOK, map[string]any{
+		"routine":   rt,
+		"scheduler": s.svc.Scheduler().StatusFiltered(wc.zone, wc.current.ID, ""),
+	})
+}
+
+func (s *Server) handleWorkspaceDeleteSchedulerRoutine(w http.ResponseWriter, r *http.Request, wc workspaceRequestContext) {
+	id := strings.TrimSpace(strings.TrimPrefix(r.URL.Path, "/api/scheduler/routines/"))
+	if id == "" || strings.Contains(id, "/") {
+		writeJSONError(w, http.StatusBadRequest, "routine id is required")
+		return
+	}
+	if !s.workspaceRoutineOwned(wc, id) {
+		writeJSONError(w, http.StatusNotFound, "routine not found")
+		return
+	}
+	if err := s.svc.DeleteCompanionRoutine(id); err != nil {
+		writeJSONError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	s.broadcastSSE(zone.Secure)
+	s.broadcastSSE(zone.Open)
+	writeNoStoreJSON(w, http.StatusOK, map[string]any{
+		"deleted":   true,
+		"id":        id,
+		"scheduler": s.svc.Scheduler().StatusFiltered(wc.zone, wc.current.ID, ""),
+	})
+}
+
+func (s *Server) handleWorkspaceRunSchedulerRoutine(w http.ResponseWriter, r *http.Request, wc workspaceRequestContext) {
+	trimmed := strings.TrimPrefix(r.URL.Path, "/api/scheduler/routines/")
+	id := strings.TrimSpace(strings.TrimSuffix(trimmed, "/run"))
+	if id == "" || strings.Contains(id, "/") {
+		writeJSONError(w, http.StatusBadRequest, "routine id is required")
+		return
+	}
+	if !s.workspaceRoutineOwned(wc, id) {
+		writeJSONError(w, http.StatusNotFound, "routine not found")
+		return
+	}
+	rt, err := s.svc.TriggerRoutineNow(r.Context(), id)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.broadcastSSE(zone.Secure)
+	if rt.Zone == zone.Open {
+		s.broadcastSSE(zone.Open)
+	}
+	writeNoStoreJSON(w, http.StatusOK, map[string]any{
+		"routine":   rt,
+		"scheduler": s.svc.Scheduler().StatusFiltered(wc.zone, wc.current.ID, ""),
+	})
 }
 
 func (s *Server) serveWorkspaceMenus(w http.ResponseWriter, r *http.Request, wc workspaceRequestContext) {
@@ -481,10 +446,6 @@ func (s *Server) serveWorkspaceInbox(w http.ResponseWriter, r *http.Request, wc 
 }
 
 func (s *Server) serveWorkspaceSyncIssues(w http.ResponseWriter, r *http.Request, wc workspaceRequestContext) {
-	if !wc.canOperate() {
-		writeJSONError(w, 403, "workspace operator or admin required")
-		return
-	}
 	if s.svc.DeploymentTier().ForbidsExternalConnectors() {
 		writeJSONError(w, 403, "external connector sync is disabled in airgapped tier")
 		return
@@ -546,24 +507,8 @@ func (s *Server) serveWorkspaceSyncIssues(w http.ResponseWriter, r *http.Request
 	})
 }
 
-func (s *Server) serveWorkspaceIssues(w http.ResponseWriter, r *http.Request, wc workspaceRequestContext) bool {
-	switch {
-	case r.Method == "POST" && r.URL.Path == "/api/issues/propose":
-		s.handleWorkspaceIssuesPropose(w, r, wc)
-		return true
-	case r.Method == "POST" && r.URL.Path == "/api/issues/triage":
-		s.handleWorkspaceIssuesTriage(w, r, wc)
-		return true
-	case r.Method == "POST" && wc.pattern == "POST /api/issues/{issueID}/close":
-		s.handleWorkspaceIssueClose(w, r, wc)
-		return true
-	default:
-		return false
-	}
-}
-
 func (s *Server) handleWorkspaceIssuesPropose(w http.ResponseWriter, r *http.Request, wc workspaceRequestContext) {
-	ws, ok := s.requireWorkspaceSecureOperator(w, wc)
+	ws, ok := s.requireWorkspace(w, wc.current.ID, "workspace unavailable")
 	if !ok {
 		return
 	}
@@ -571,7 +516,7 @@ func (s *Server) handleWorkspaceIssuesPropose(w http.ResponseWriter, r *http.Req
 }
 
 func (s *Server) handleWorkspaceIssuesTriage(w http.ResponseWriter, r *http.Request, wc workspaceRequestContext) {
-	ws, ok := s.requireWorkspaceSecureOperator(w, wc)
+	ws, ok := s.requireWorkspace(w, wc.current.ID, "workspace unavailable")
 	if !ok {
 		return
 	}
@@ -579,7 +524,7 @@ func (s *Server) handleWorkspaceIssuesTriage(w http.ResponseWriter, r *http.Requ
 }
 
 func (s *Server) handleWorkspaceIssueClose(w http.ResponseWriter, r *http.Request, wc workspaceRequestContext) {
-	ws, ok := s.requireWorkspaceSecureOperator(w, wc)
+	ws, ok := s.requireWorkspace(w, wc.current.ID, "workspace unavailable")
 	if !ok {
 		return
 	}
@@ -598,70 +543,55 @@ func (s *Server) handleWorkspaceIssueClose(w http.ResponseWriter, r *http.Reques
 	s.mux.ServeHTTP(w, r)
 }
 
-func (s *Server) serveWorkspaceHub(w http.ResponseWriter, r *http.Request, wc workspaceRequestContext) bool {
-	switch {
-	case r.Method == "GET" && r.URL.Path == "/api/secure/hub":
-		if !wc.isSecure() {
-			writeJSONError(w, http.StatusForbidden, "secure hub requires secure zone access")
-			return true
-		}
-		s.serveHubForZone(w, r, zone.Secure, wc.current.ID)
-		return true
-	case r.Method == "GET" && r.URL.Path == "/api/open/hub":
-		s.serveHubForZone(w, r, zone.Open, wc.current.ID)
-		return true
-	case r.Method == "POST" && r.URL.Path == "/api/hub/sync-docs":
-		if !wc.canOperate() {
-			writeJSONError(w, http.StatusForbidden, "workspace operator access required")
-			return true
-		}
-		defZone := zone.Open
-		if wc.isSecure() {
-			defZone = zone.Secure
-		}
-		actorID := "operator"
-		if wc.session != nil && strings.TrimSpace(wc.session.grant.Subject) != "" {
-			actorID = strings.TrimSpace(wc.session.grant.Subject)
-		}
-		s.serveHubSyncDocs(w, r, defZone, wc.current.ID, actorID)
-		return true
-	case r.Method == "POST" && r.URL.Path == "/api/declassify":
-		if !wc.canOperate() || !wc.isSecure() {
-			writeJSONError(w, http.StatusForbidden, "workspace operator access in secure zone required")
-			return true
-		}
-		rawBody, readErr := io.ReadAll(io.LimitReader(r.Body, 1<<20))
-		if readErr != nil {
-			writeJSONError(w, http.StatusBadRequest, "cannot read request body")
-			return true
-		}
-		var req struct {
-			CaseID    string `json:"case_id"`
-			SourceURI string `json:"source_uri"`
-		}
-		if err := json.Unmarshal(rawBody, &req); err != nil {
-			writeJSONError(w, http.StatusBadRequest, "invalid JSON body")
-			return true
-		}
-		cObj, cErr := s.svc.LoadCase(r.Context(), strings.TrimSpace(req.CaseID))
-		if cErr != nil || cObj == nil || cObj.WorkspaceID != wc.current.ID {
-			writeJSONError(w, http.StatusForbidden, "case outside workspace")
-			return true
-		}
-		if s.svc.Artifacts() != nil {
-			rec, ok, lErr := s.svc.Artifacts().Lookup(r.Context(), zone.Secure, strings.TrimSpace(req.SourceURI))
-			wsCases, wsReleases, wsSeats := s.workspaceArtifactScope(r.Context(), zone.Secure, wc.current.ID)
-			if lErr != nil || !ok || !artifactBelongsToWorkspace(rec, wc.current.ID, wsCases, wsReleases, wsSeats) {
-				writeJSONError(w, http.StatusForbidden, "artifact outside workspace")
-				return true
-			}
-		}
-		r.Body = io.NopCloser(bytes.NewReader(rawBody))
-		s.handleRequestDeclassify(w, r)
-		return true
-	default:
-		return false
+func (s *Server) handleWorkspaceSecureHub(w http.ResponseWriter, r *http.Request, wc workspaceRequestContext) {
+	s.serveHubForZone(w, r, zone.Secure, wc.current.ID)
+}
+
+func (s *Server) handleWorkspaceOpenHub(w http.ResponseWriter, r *http.Request, wc workspaceRequestContext) {
+	s.serveHubForZone(w, r, zone.Open, wc.current.ID)
+}
+
+func (s *Server) handleWorkspaceHubSyncDocs(w http.ResponseWriter, r *http.Request, wc workspaceRequestContext) {
+	defZone := zone.Open
+	if wc.isSecure() {
+		defZone = zone.Secure
 	}
+	actorID := "operator"
+	if wc.session != nil && strings.TrimSpace(wc.session.grant.Subject) != "" {
+		actorID = strings.TrimSpace(wc.session.grant.Subject)
+	}
+	s.serveHubSyncDocs(w, r, defZone, wc.current.ID, actorID)
+}
+
+func (s *Server) handleWorkspaceDeclassify(w http.ResponseWriter, r *http.Request, wc workspaceRequestContext) {
+	rawBody, readErr := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	if readErr != nil {
+		writeJSONError(w, http.StatusBadRequest, "cannot read request body")
+		return
+	}
+	var req struct {
+		CaseID    string `json:"case_id"`
+		SourceURI string `json:"source_uri"`
+	}
+	if err := json.Unmarshal(rawBody, &req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+	cObj, cErr := s.svc.LoadCase(r.Context(), strings.TrimSpace(req.CaseID))
+	if cErr != nil || cObj == nil || cObj.WorkspaceID != wc.current.ID {
+		writeJSONError(w, http.StatusForbidden, "case outside workspace")
+		return
+	}
+	if s.svc.Artifacts() != nil {
+		rec, ok, lErr := s.svc.Artifacts().Lookup(r.Context(), zone.Secure, strings.TrimSpace(req.SourceURI))
+		wsCases, wsReleases, wsSeats := s.workspaceArtifactScope(r.Context(), zone.Secure, wc.current.ID)
+		if lErr != nil || !ok || !artifactBelongsToWorkspace(rec, wc.current.ID, wsCases, wsReleases, wsSeats) {
+			writeJSONError(w, http.StatusForbidden, "artifact outside workspace")
+			return
+		}
+	}
+	r.Body = io.NopCloser(bytes.NewReader(rawBody))
+	s.handleRequestDeclassify(w, r)
 }
 
 func (s *Server) serveWorkspaceReleasesCI(w http.ResponseWriter, r *http.Request, wc workspaceRequestContext) {
@@ -684,42 +614,37 @@ func (s *Server) serveWorkspaceReleases(w http.ResponseWriter, r *http.Request, 
 	s.serveScopedReleases(w, r, wc.zone, &ws, &wc)
 }
 
-func (s *Server) serveWorkspaceProjects(w http.ResponseWriter, r *http.Request, wc workspaceRequestContext) bool {
-	switch {
-	case r.URL.Path == "/api/workspace/projects" && wc.isSecure():
-		s.workspaceProjects(w, r, wc.current)
-		return true
-	case r.Method == "GET" && r.URL.Path == "/api/projects":
-		profiles := s.svc.ListProjects(wc.zone)
-		writeNoStoreJSON(w, 200, map[string]any{
-			"zone":     wc.zone,
-			"projects": slices.DeleteFunc(profiles, func(p delivery.Project) bool { return p.WorkspaceID != wc.current.ID }),
-		})
-		return true
-	case r.Method == "POST" && r.URL.Path == "/api/projects" && wc.isAdmin() && wc.isSecure():
-		if ws, ok := s.requireWorkspace(w, wc.current.ID, "workspace not found"); ok {
-			s.upsertProject(w, r, &ws)
-		}
-		return true
-	case r.Method == "PUT" && strings.HasPrefix(r.URL.Path, "/api/projects/") && !strings.Contains(strings.TrimPrefix(r.URL.Path, "/api/projects/"), "/") && wc.isAdmin() && wc.isSecure():
-		if ws, ok := s.requireWorkspace(w, wc.current.ID, "workspace not found"); ok {
-			r.SetPathValue("projectID", strings.TrimPrefix(r.URL.Path, "/api/projects/"))
-			s.upsertProject(w, r, &ws)
-		}
-		return true
-	case r.Method == "DELETE" && strings.HasPrefix(r.URL.Path, "/api/projects/") && !strings.Contains(strings.TrimPrefix(r.URL.Path, "/api/projects/"), "/") && wc.isAdmin() && wc.isSecure():
-		if ws, ok := s.requireWorkspace(w, wc.current.ID, "workspace not found"); ok {
-			s.deleteProject(w, r, strings.TrimPrefix(r.URL.Path, "/api/projects/"), &ws)
-		}
-		return true
-	case r.Method == "POST" && strings.HasPrefix(r.URL.Path, "/api/projects/") && strings.HasSuffix(r.URL.Path, "/validate") && wc.isAdmin() && wc.isSecure():
-		if ws, ok := s.requireWorkspace(w, wc.current.ID, "workspace not found"); ok {
-			pid := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api/projects/"), "/validate")
-			s.validateProject(w, r, pid, &ws)
-		}
-		return true
-	default:
-		return false
+func (s *Server) handleWorkspaceListProjects(w http.ResponseWriter, _ *http.Request, wc workspaceRequestContext) {
+	profiles := s.svc.ListProjects(wc.zone)
+	writeNoStoreJSON(w, 200, map[string]any{
+		"zone":     wc.zone,
+		"projects": slices.DeleteFunc(profiles, func(p delivery.Project) bool { return p.WorkspaceID != wc.current.ID }),
+	})
+}
+
+func (s *Server) handleWorkspaceCreateProject(w http.ResponseWriter, r *http.Request, wc workspaceRequestContext) {
+	if ws, ok := s.requireWorkspace(w, wc.current.ID, "workspace not found"); ok {
+		s.upsertProject(w, r, &ws)
+	}
+}
+
+func (s *Server) handleWorkspaceUpdateProject(w http.ResponseWriter, r *http.Request, wc workspaceRequestContext) {
+	if ws, ok := s.requireWorkspace(w, wc.current.ID, "workspace not found"); ok {
+		r.SetPathValue("projectID", strings.TrimPrefix(r.URL.Path, "/api/projects/"))
+		s.upsertProject(w, r, &ws)
+	}
+}
+
+func (s *Server) handleWorkspaceDeleteProject(w http.ResponseWriter, r *http.Request, wc workspaceRequestContext) {
+	if ws, ok := s.requireWorkspace(w, wc.current.ID, "workspace not found"); ok {
+		s.deleteProject(w, r, strings.TrimPrefix(r.URL.Path, "/api/projects/"), &ws)
+	}
+}
+
+func (s *Server) handleWorkspaceValidateProject(w http.ResponseWriter, r *http.Request, wc workspaceRequestContext) {
+	if ws, ok := s.requireWorkspace(w, wc.current.ID, "workspace not found"); ok {
+		pid := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api/projects/"), "/validate")
+		s.validateProject(w, r, pid, &ws)
 	}
 }
 

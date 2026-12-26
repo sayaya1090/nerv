@@ -45,7 +45,7 @@ func (d *CLIDelegate) nativeTurns(w *consultWorker, exited <-chan struct{}, run 
 			stopShutdown := context.AfterFunc(w.ctx, cancel)
 			done := make(chan struct{})
 			ap := &activeProc{cancel: cancel, done: done}
-			if d.cfg.Harness == "codex" || d.cfg.Harness == "agy" || d.cfg.Harness == "opencode" {
+			if strategyFor(d.cfg.Harness).capabilities().protocol != noRPC {
 				steerCh := make(chan steerRequest, 4)
 				t.steerCh = steerCh
 				ap.steer = func(sctx context.Context, directive string) error {
@@ -173,6 +173,7 @@ func (d *CLIDelegate) serveOpenCodeTurns(w *consultWorker, home, bin, cwd string
 		}
 		lines := bufio.NewScanner(io.TeeReader(output, raw))
 		lines.Buffer(make([]byte, 65536), maxDelegateCaptureBytes)
+		strategy := strategyFor("opencode")
 		bound := readPersistedNativeSessionID(home, "opencode")
 		liveTokens := 0
 		var liveCache *port.CacheUsage
@@ -183,7 +184,7 @@ func (d *CLIDelegate) serveOpenCodeTurns(w *consultWorker, home, bin, cwd string
 				bound = id
 			}
 			if strings.Contains(line, `"tokens"`) {
-				if _, stepTok := NormalizeOpenCodeOutput(line, false); stepTok > 0 {
+				if _, stepTok := strategy.normalize(line, false); stepTok > 0 {
 					liveTokens += stepTok
 					if cu := readCacheUsage("opencode", line); cu != nil {
 						if liveCache == nil {
@@ -199,7 +200,7 @@ func (d *CLIDelegate) serveOpenCodeTurns(w *consultWorker, home, bin, cwd string
 					port.ReportLiveUsage(ctx, liveTokens, liveCache)
 				}
 			}
-			if text := normalizeAgentStreamLine(line); t.output != nil && text != "" {
+			if text := strategy.parseLine(line); t.output != nil && text != "" {
 				t.output(zone.RedactSecrets(text, secrets...) + "\n")
 			}
 		}
@@ -217,7 +218,7 @@ func (d *CLIDelegate) serveOpenCodeTurns(w *consultWorker, home, bin, cwd string
 		if msg := ExtractHarnessErrorMessage("opencode", result); msg != "" {
 			return port.RunOutput{}, errors.New(zone.RedactSecrets(msg, secrets...))
 		}
-		text, tokens := NormalizeOpenCodeOutput(result, false)
+		text, tokens := strategy.normalize(result, false)
 		return port.RunOutput{Text: zone.RedactSecrets(text, secrets...), TokensUsed: tokens, CacheUsage: readCacheUsage("opencode", result), NeedsUserInput: DetectHarnessUserInputRequest(result), QuestionText: zone.RedactSecrets(harnessQuestionText(result), secrets...)}, nil
 	})
 }
@@ -323,7 +324,8 @@ func (d *CLIDelegate) serveRPCTurns(w *consultWorker, cwd, home string, in io.Wr
 	id := binding.NativeSessionID
 	cwdChanged := binding.Cwd != "" && evalOrAbs(binding.Cwd) != evalOrAbs(cwd)
 	var err error
-	if d.cfg.Harness == "codex" {
+	caps := strategyFor(d.cfg.Harness).capabilities()
+	if caps.protocol == codexAppServer {
 		id, err = r.codexSession(setup, cwd, id, cwdChanged, w.nativeArgs)
 	} else {
 		id, err = r.acpSession(setup, cwd, id, cwdChanged, w.nativeArgs, &w.peers)
@@ -345,7 +347,7 @@ func (d *CLIDelegate) serveRPCTurns(w *consultWorker, cwd, home string, in io.Wr
 	return d.nativeTurns(w, exited, func(ctx context.Context, t residentTurn) (port.RunOutput, error) {
 		var transcript string
 		var offset int64
-		if d.cfg.Harness == "agy" {
+		if caps.transcriptUsage {
 			transcript = agyTranscript(home, id)
 			if info, e := os.Stat(transcript); e == nil {
 				offset = info.Size()
@@ -508,7 +510,8 @@ func (r *nativeRPC) turn(ctx, lifetime context.Context, harness, id string, args
 	if err := ctx.Err(); err != nil {
 		return out, err
 	}
-	codex := harness == "codex"
+	caps := strategyFor(harness).capabilities()
+	codex := caps.protocol == codexAppServer
 	input := []map[string]string{{"type": "text", "text": t.prompt}}
 	method := "session/prompt"
 	params := map[string]any{"sessionId": id}
@@ -570,7 +573,7 @@ func (r *nativeRPC) turn(ctx, lifetime context.Context, harness, id string, args
 				"expectedTurnId": turnID,
 				"input":          []map[string]string{{"type": "text", "text": sr.directive}},
 			}, true)
-		} else if harness == "opencode" {
+		} else if caps.protocol == acpWithSteeringExtension {
 			// OpenCode ACP rejects concurrent session/prompt requests; use its advertised
 			// _session/steering extension to inject into the active session loop safely.
 			useACPSteering = true
@@ -625,13 +628,13 @@ func (r *nativeRPC) turn(ctx, lifetime context.Context, harness, id string, args
 				return out, err
 			}
 		case sr := <-t.steerCh:
-			if !codex && harness != "agy" && harness != "opencode" {
+			if caps.protocol == noRPC {
 				sr.reply <- port.ErrInFlightSteerUnsupported
 				continue
 			}
 			// OpenCode ACP serializes one session/prompt per session; only allow in-flight
 			// steering when the server advertises the _session/steering extension.
-			if harness == "opencode" && !r.acpSteering {
+			if caps.protocol == acpWithSteeringExtension && !r.acpSteering {
 				sr.reply <- port.ErrInFlightSteerUnsupported
 				continue
 			}

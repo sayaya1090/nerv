@@ -26,7 +26,7 @@ test('CASE-NERV-635: consolidated CSS primitives have single authoritative top-l
     .map(f => fs.readFileSync(path.join(cssDir, f), 'utf8'))
     .join('\n');
 
-  const baseCss = fs.readFileSync(path.join(cssDir, '01-base-and-shell.css'), 'utf8');
+  const baseCss = fs.readFileSync(path.join(cssDir, '01-shell-layout.css'), 'utf8') + '\n' + fs.readFileSync(path.join(cssDir, '01b-base-controls.css'), 'utf8');
   assert.equal(countTopLevelSelector(baseCss, '.eyebrow'), 1, '.eyebrow must not be duplicated in 01-base-and-shell.css');
   assert.equal(countTopLevelSelector(baseCss, '.empty'), 1, '.empty must not be duplicated in 01-base-and-shell.css');
   assert.equal(countTopLevelSelector(baseCss, '.inbox-option-detail'), 1, '.inbox-option-detail must not be duplicated');

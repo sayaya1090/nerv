@@ -11,7 +11,7 @@ function read(rel) {
 
 test('CASE-NERV-649: left navigation rail separates 3 domain groups without breaking rail child indexing', () => {
   const navJs = read('shell-ui/src/main/webapp/js/05-core-routing-nav.js');
-  const baseCss = read('shell-ui/src/main/webapp/css/01-base-and-shell.css');
+  const baseCss = read('shell-ui/src/main/webapp/css/01-shell-layout.css') + '\n' + read('shell-ui/src/main/webapp/css/01b-base-controls.css');
   const consoleCss = read('shell-ui/src/main/webapp/console.css');
 
   assert.match(navJs, /railGroupForMenu/, '05-core-routing-nav.js must classify rail items into 3 domain groups');

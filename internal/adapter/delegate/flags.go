@@ -20,12 +20,7 @@ var (
 
 // SupportsImageInput reports whether the CLI harness has native local image file attachment flags.
 func SupportsImageInput(harness string) bool {
-	switch harness {
-	case "codex", "opencode":
-		return true
-	default:
-		return false
-	}
+	return strategyFor(harness).capabilities().imageFlag != ""
 }
 
 // AppendImageInputArgs appends verified local image attachment flags for harnesses that support vision file delivery.
@@ -34,17 +29,12 @@ func AppendImageInputArgs(harness string, argv []string, imageFiles []string) ([
 		return slices.Clone(argv), nil
 	}
 	out := slices.Clone(argv)
-	switch harness {
-	case "codex":
-		for _, img := range imageFiles {
-			out = append(out, "--image", img)
-		}
-	case "opencode":
-		for _, img := range imageFiles {
-			out = append(out, "--file", img)
-		}
-	default:
+	flag := strategyFor(harness).capabilities().imageFlag
+	if flag == "" {
 		return nil, fmt.Errorf("%w: %q", ErrImageInputUnsupported, harness)
+	}
+	for _, img := range imageFiles {
+		out = append(out, flag, img)
 	}
 	if err := AssertSafeArgs(out); err != nil {
 		return nil, err
@@ -70,20 +60,7 @@ var forbiddenFlags = []string{
 }
 
 func DefaultModelFamily(harness string) string {
-	switch harness {
-	case "agy":
-		return "google-gemini"
-	case "claude":
-		return "anthropic-claude"
-	case "codex":
-		return "openai-gpt"
-	case "magi":
-		return "magi-council"
-	case "opencode":
-		return "opencode-multi"
-	default:
-		return "unknown"
-	}
+	return strategyFor(harness).capabilities().family
 }
 
 var forbiddenPlanModeFlags = []string{
@@ -120,64 +97,78 @@ func BuildConsultArgsWithModel(harness, workdir, jsonSchemaPath, model string) (
 	if err := ValidateModelName(model); err != nil {
 		return nil, err
 	}
-	var args []string
-	switch harness {
-	case "agy":
-		// Use --mode auto with --sandbox (plus NERV's OS read-only sandbox and ErrConsultMutatedTree
-		// tree-hash guard) instead of --mode plan so read-only verification agents do not refuse
-		// read-only checks or MCP tool calls (request_work, nerv_release_update_milestone).
-		args = []string{"--mode", "auto", "--disable-slash-commands", "--sandbox", "--output-format", "json"}
-		if model != "" {
-			args = append(args, "--model", model)
-		}
-		if jsonSchemaPath != "" {
-			args = append(args, "--json-schema", jsonSchemaPath)
-		}
-	case "claude":
-		// Use --restricted + --permission-mode default (with OS read-only sandbox and tree-hash
-		// verification) instead of --permission-mode plan so Claude does not refuse MCP tool calls
-		// during read-only verification runs.
-		args = []string{"-p", "--restricted", "--permission-mode", "default", "--permission-prompts", "none", "--strict-mcp-config"}
-		if model != "" {
-			args = append(args, "--model", model)
-		}
-		if jsonSchemaPath != "" {
-			schemaArg := strings.TrimSpace(jsonSchemaPath)
-			if !strings.HasPrefix(schemaArg, "{") {
-				if raw, rErr := os.ReadFile(schemaArg); rErr == nil && len(bytes.TrimSpace(raw)) > 0 {
-					schemaArg = string(bytes.TrimSpace(raw))
-				}
-			}
-			args = append(args, "--output-format", "json", "--json-schema", schemaArg)
-		}
-	case "codex":
-		args = []string{"exec", "--json", "-C", workdir, "--sandbox", "read-only", "--ephemeral"}
-		if model != "" {
-			args = append(args, "--model", model)
-		}
-		if jsonSchemaPath != "" {
-			args = append(args, "--output-schema", jsonSchemaPath)
-		}
-	case "magi":
-		args = []string{"-p", "-", "-output", "json", "-profile", "safe", "-permission", "deny"}
-		if model != "" {
-			args = append(args, "-model", model)
-		}
-	case "opencode":
-		// Use --agent build (with NERV's OS read-only sandbox and ErrConsultMutatedTree
-		// tree-hash guard) instead of --agent plan so resident OpenCode sessions do not
-		// imprint plan-mode refusals into conversation history across Consult -> Execute.
-		args = []string{"run", "--standalone", "--archived", "--agent", "build", "--format", "json"}
-		if model != "" {
-			args = append(args, "--model", model)
-		}
-	default:
+	args := strategyFor(harness).consultArgs(workdir, jsonSchemaPath, model)
+	if args == nil {
 		return nil, fmt.Errorf("unsupported harness %q", harness)
 	}
 	if err := AssertSafeArgs(args); err != nil {
 		return nil, err
 	}
 	return slices.Clone(args), nil
+}
+
+func (agyStrategy) consultArgs(workdir, jsonSchemaPath, model string) []string {
+	// Use --mode auto with --sandbox (plus NERV's OS read-only sandbox and ErrConsultMutatedTree
+	// tree-hash guard) instead of --mode plan so read-only verification agents do not refuse
+	// read-only checks or MCP tool calls (request_work, nerv_release_update_milestone).
+	args := []string{"--mode", "auto", "--disable-slash-commands", "--sandbox", "--output-format", "json"}
+	if model != "" {
+		args = append(args, "--model", model)
+	}
+	if jsonSchemaPath != "" {
+		args = append(args, "--json-schema", jsonSchemaPath)
+	}
+	return args
+}
+
+func (claudeStrategy) consultArgs(workdir, jsonSchemaPath, model string) []string {
+	// Use --restricted + --permission-mode default (with OS read-only sandbox and tree-hash
+	// verification) instead of --permission-mode plan so Claude does not refuse MCP tool calls
+	// during read-only verification runs.
+	args := []string{"-p", "--restricted", "--permission-mode", "default", "--permission-prompts", "none", "--strict-mcp-config"}
+	if model != "" {
+		args = append(args, "--model", model)
+	}
+	if jsonSchemaPath != "" {
+		schemaArg := strings.TrimSpace(jsonSchemaPath)
+		if !strings.HasPrefix(schemaArg, "{") {
+			if raw, rErr := os.ReadFile(schemaArg); rErr == nil && len(bytes.TrimSpace(raw)) > 0 {
+				schemaArg = string(bytes.TrimSpace(raw))
+			}
+		}
+		args = append(args, "--output-format", "json", "--json-schema", schemaArg)
+	}
+	return args
+}
+
+func (codexStrategy) consultArgs(workdir, jsonSchemaPath, model string) []string {
+	args := []string{"exec", "--json", "-C", workdir, "--sandbox", "read-only", "--ephemeral"}
+	if model != "" {
+		args = append(args, "--model", model)
+	}
+	if jsonSchemaPath != "" {
+		args = append(args, "--output-schema", jsonSchemaPath)
+	}
+	return args
+}
+
+func (magiStrategy) consultArgs(workdir, jsonSchemaPath, model string) []string {
+	args := []string{"-p", "-", "-output", "json", "-profile", "safe", "-permission", "deny"}
+	if model != "" {
+		args = append(args, "-model", model)
+	}
+	return args
+}
+
+func (openCodeStrategy) consultArgs(workdir, jsonSchemaPath, model string) []string {
+	// Use --agent build (with NERV's OS read-only sandbox and ErrConsultMutatedTree
+	// tree-hash guard) instead of --agent plan so resident OpenCode sessions do not
+	// imprint plan-mode refusals into conversation history across Consult -> Execute.
+	args := []string{"run", "--standalone", "--archived", "--agent", "build", "--format", "json"}
+	if model != "" {
+		args = append(args, "--model", model)
+	}
+	return args
 }
 
 func BuildVerifyArgs(harness, verifyCellPath, jsonSchemaPath string) ([]string, error) {
@@ -193,47 +184,61 @@ func BuildExecuteArgsWithModel(harness, cellPath string, maxBudgetUSD float64, m
 	if err := ValidateModelName(model); err != nil {
 		return nil, err
 	}
-	var args []string
-	switch harness {
-	case "agy":
-		args = []string{"--mode", "auto", "--disable-slash-commands", "--sandbox", "--output-format", "json"}
-		if model != "" {
-			args = append(args, "--model", model)
-		}
-		if maxMinutes > 0 {
-			args = append(args, "--print-timeout", fmt.Sprintf("%dm", maxMinutes))
-		}
-	case "claude":
-		args = []string{"-p", "--verbose", "--permission-mode", "acceptEdits", "--permission-prompts", "none", "--output-format", "stream-json"}
-		if model != "" {
-			args = append(args, "--model", model)
-		}
-		if maxBudgetUSD > 0 {
-			args = append(args, "--max-budget-usd", strconv.FormatFloat(maxBudgetUSD, 'f', 2, 64))
-		}
-	case "codex":
-		args = []string{"exec", "--json", "-C", cellPath, "-c", "approval_policy=\"never\"", "--sandbox", "workspace-write"}
-		if model != "" {
-			args = append(args, "--model", model)
-		}
-	case "magi":
-		args = []string{"-daemon", "-client-owned", "-profile", "standard"}
-		if model != "" {
-			args = append(args, "-model", model)
-		}
-		if maxMinutes > 0 {
-			args = append(args, "-time-budget", fmt.Sprintf("%dm", maxMinutes))
-		}
-	case "opencode":
-		args = []string{"run", "--standalone", "--archived", "--agent", "build", "--auto", "--format", "json"}
-		if model != "" {
-			args = append(args, "--model", model)
-		}
-	default:
+	args := strategyFor(harness).executeArgs(cellPath, maxBudgetUSD, maxMinutes, model)
+	if args == nil {
 		return nil, fmt.Errorf("unsupported harness %q", harness)
 	}
 	if err := AssertSafeArgs(args); err != nil {
 		return nil, err
 	}
 	return slices.Clone(args), nil
+}
+
+func (agyStrategy) executeArgs(cellPath string, maxBudgetUSD float64, maxMinutes int, model string) []string {
+	args := []string{"--mode", "auto", "--disable-slash-commands", "--sandbox", "--output-format", "json"}
+	if model != "" {
+		args = append(args, "--model", model)
+	}
+	if maxMinutes > 0 {
+		args = append(args, "--print-timeout", fmt.Sprintf("%dm", maxMinutes))
+	}
+	return args
+}
+
+func (claudeStrategy) executeArgs(cellPath string, maxBudgetUSD float64, maxMinutes int, model string) []string {
+	args := []string{"-p", "--verbose", "--permission-mode", "acceptEdits", "--permission-prompts", "none", "--output-format", "stream-json"}
+	if model != "" {
+		args = append(args, "--model", model)
+	}
+	if maxBudgetUSD > 0 {
+		args = append(args, "--max-budget-usd", strconv.FormatFloat(maxBudgetUSD, 'f', 2, 64))
+	}
+	return args
+}
+
+func (codexStrategy) executeArgs(cellPath string, maxBudgetUSD float64, maxMinutes int, model string) []string {
+	args := []string{"exec", "--json", "-C", cellPath, "-c", "approval_policy=\"never\"", "--sandbox", "workspace-write"}
+	if model != "" {
+		args = append(args, "--model", model)
+	}
+	return args
+}
+
+func (magiStrategy) executeArgs(cellPath string, maxBudgetUSD float64, maxMinutes int, model string) []string {
+	args := []string{"-daemon", "-client-owned", "-profile", "standard"}
+	if model != "" {
+		args = append(args, "-model", model)
+	}
+	if maxMinutes > 0 {
+		args = append(args, "-time-budget", fmt.Sprintf("%dm", maxMinutes))
+	}
+	return args
+}
+
+func (openCodeStrategy) executeArgs(cellPath string, maxBudgetUSD float64, maxMinutes int, model string) []string {
+	args := []string{"run", "--standalone", "--archived", "--agent", "build", "--auto", "--format", "json"}
+	if model != "" {
+		args = append(args, "--model", model)
+	}
+	return args
 }

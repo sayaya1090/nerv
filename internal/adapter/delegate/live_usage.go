@@ -16,7 +16,7 @@ type liveClaudeStepUsage struct {
 // harness stdout streams (Magi, Claude, OpenCode, Codex) so NERV can report live
 // context gauge updates via port.ReportLiveUsage during long turns.
 type liveUsageTracker struct {
-	harness           string
+	strategy          HarnessStrategy
 	magiSteps         port.CacheUsage
 	magiAllCacheKnown bool
 	claudeByMsg       map[string]liveClaudeStepUsage
@@ -28,7 +28,7 @@ type liveUsageTracker struct {
 
 func newLiveUsageTracker(harness string) *liveUsageTracker {
 	return &liveUsageTracker{
-		harness:           strings.ToLower(strings.TrimSpace(harness)),
+		strategy:          strategyFor(strings.ToLower(strings.TrimSpace(harness))),
 		magiAllCacheKnown: true,
 		claudeByMsg:       make(map[string]liveClaudeStepUsage),
 	}
@@ -54,18 +54,7 @@ func (t *liveUsageTracker) FeedLine(rawLine string) (int, *port.CacheUsage, bool
 	if !strings.HasPrefix(trimmed, "{") || (!strings.Contains(trimmed, `"usage"`) && !strings.Contains(trimmed, `"tokens"`)) {
 		return 0, nil, false
 	}
-	switch t.harness {
-	case "magi":
-		return t.feedMagi(trimmed)
-	case "claude":
-		return t.feedClaude(trimmed)
-	case "opencode":
-		return t.feedOpenCode(trimmed)
-	case "codex":
-		return t.feedCodex(trimmed)
-	default:
-		return 0, nil, false
-	}
+	return t.strategy.feedUsage(t, trimmed)
 }
 
 func (t *liveUsageTracker) feedMagi(line string) (int, *port.CacheUsage, bool) {

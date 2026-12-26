@@ -175,9 +175,7 @@ func (s *Service) UpdateReleaseMilestoneWithMeta(
 		}
 		uri, err := s.publishReleaseDeliverable(ctx, rel)
 		if err == nil && status == delivery.MilestonePassed && linkedVerificationCaseID != "" {
-			if vc, vErr := s.LoadCase(ctx, linkedVerificationCaseID); vErr == nil && vc != nil && vc.VerificationTarget != nil {
-				_, _ = s.persistCaseArchive(vc, true)
-			}
+			s.finalizeVerificationCaseOnMilestonePassed(ctx, linkedVerificationCaseID, releaseID, milestoneID)
 		}
 		return rel, uri, err
 	}

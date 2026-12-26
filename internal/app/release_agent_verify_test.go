@@ -9,7 +9,9 @@ import (
 
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/core/archetype"
+	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
+	"github.com/sayaya1090/nerv/internal/core/ledger"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
 )
@@ -300,5 +302,119 @@ func TestReleaseAgentVerification_FourHardConstraintsAndMCPChecklist(t *testing.
 	}
 	if !svc.GetCaseArchive(vcID, zone.Secure, zone.Secure).Archived {
 		t.Fatalf("expected verification case %s to be auto-archived when milestone passed", vcID)
+	}
+	finalVC, err := svc.LoadCase(ctx, vcID)
+	if err != nil {
+		t.Fatalf("LoadCase(%s) after milestone pass: %v", vcID, err)
+	}
+	if finalVC.State != caseflow.Verified {
+		t.Fatalf("expected verification case %s state=verified after milestone pass, got %s", vcID, finalVC.State)
+	}
+}
+
+func TestReleaseAgentVerify_AutoArchiveTransitionsCaseToVerified(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(st, nil)
+	svc.stateRoot = t.TempDir()
+
+	ep := zone.EndpointProfile{Name: "local", Zone: zone.Secure, ApprovedForSecure: true}
+	if err := svc.ProvisionSeat(ctx, archetype.Seat{
+		SeatID: "qa-soak", ArchetypeID: archetype.BackendDev, Zone: zone.Secure,
+		EndpointProfile: "local", Delegate: "spy", AllowedNamespaces: []string{"services/**"},
+	}, ep); err != nil {
+		t.Fatal(err)
+	}
+
+	rel := delivery.Release{
+		ReleaseID:    "REL-SOAK-880",
+		ProjectID:    "nerv-prod",
+		TargetIDs:    []string{"nerv-prod"},
+		TargetRepoID: "nerv",
+		Version:      "v0.10.95",
+		Title:        "Post-prod soak verification",
+		Zone:         zone.Secure,
+		FreezeDate:   "2026-12-26",
+		ReleaseDate:  "2026-12-26",
+		TestSchedule: []delivery.TestMilestone{
+			{
+				MilestoneID: "post-prod-soak",
+				StageID:     "nerv-prod",
+				Mode:        "agent_auto",
+				Title:       "운영 배포 후 안정화 모니터링",
+				PlannedDate: "2026-12-26",
+				Status:      delivery.MilestonePending,
+			},
+		},
+		Deployment: delivery.DeploymentPlan{
+			Environment:  delivery.EnvProduction,
+			Strategy:     delivery.StrategyRolling,
+			CandidateSHA: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+			RollbackRef:  "v0.10.94",
+		},
+	}
+	if _, err := svc.PlanRelease(ctx, rel); err != nil {
+		t.Fatalf("PlanRelease: %v", err)
+	}
+
+	_, vcID, err := svc.RunReleaseAgentVerificationMilestone(ctx, "REL-SOAK-880", "post-prod-soak", false)
+	if err != nil {
+		t.Fatalf("RunReleaseAgentVerificationMilestone: %v", err)
+	}
+	vc, err := svc.LoadCase(ctx, vcID)
+	if err != nil {
+		t.Fatalf("LoadCase(%s): %v", vcID, err)
+	}
+	// Simulate the verification case currently running in investigating state (as during an active consult turn).
+	moveData, _ := json.Marshal(hillMovedPayload{
+		From:            vc.State,
+		To:              caseflow.Investigating,
+		AssignedSeat:    vc.AssignedSeat,
+		AssignedSession: vc.AssignedSession,
+		Reason:          "starting soak verification",
+	})
+	if _, err := st.AppendCase(ctx, vcID, ledger.Event{
+		Type:   ledger.HillMoved,
+		CaseID: vcID,
+		Zone:   vc.Zone,
+		Actor:  ledger.Actor{Kind: "coordinator", ID: "nerv"},
+		Data:   moveData,
+	}); err != nil {
+		t.Fatalf("AppendCase(HillMoved -> investigating): %v", err)
+	}
+	vcBefore, err := svc.LoadCase(ctx, vcID)
+	if err != nil || vcBefore.State != caseflow.Investigating {
+		t.Fatalf("expected case state=investigating before milestone pass, got state=%v err=%v", vcBefore.State, err)
+	}
+
+	qaSeat := archetype.Seat{SeatID: "qa-soak", Zone: zone.Secure}
+	scopedCtx := WithMCPCallerScope(ctx, MCPCallerScope{
+		Role:               "operator",
+		CaseID:             vcID,
+		VerificationTarget: vcBefore.VerificationTarget,
+	})
+	passArgs, _ := json.Marshal(map[string]any{
+		"release_id":   "REL-SOAK-880",
+		"milestone_id": "post-prod-soak",
+		"status":       "passed",
+		"report":       "운영 안정화 지표 정상 확인",
+	})
+	if _, _, err := svc.handleSystemMCP(scopedCtx, qaSeat, "nerv_release_update_milestone", passArgs); err != nil {
+		t.Fatalf("nerv_release_update_milestone(passed): %v", err)
+	}
+
+	vcAfter, err := svc.LoadCase(ctx, vcID)
+	if err != nil {
+		t.Fatalf("LoadCase(%s) after pass: %v", vcID, err)
+	}
+	if vcAfter.State != caseflow.Verified {
+		t.Fatalf("expected verification case %s state=verified, got %s", vcID, vcAfter.State)
+	}
+	if !svc.GetCaseArchive(vcID, zone.Secure, zone.Secure).Archived {
+		t.Fatalf("expected verification case %s to be auto-archived", vcID)
 	}
 }

@@ -89,7 +89,7 @@ test('CASE-NERV-595: inbox-ui and cases-ui use BehaviorSubject, RxBindings, Subs
   assert.match(createSrc, /BehaviorSubject<String> targetRelease\$/);
   assert.match(createSrc, /RxBindings\.bindReleaseAutoMergeGuard\(/);
 
-  const detailSrc = readText('cases-ui/src/main/java/dev/sayaya/nerv/cases/CaseDetailPanel.java');
+  const detailSrc = readText('cases-ui/src/main/java/dev/sayaya/nerv/cases/CaseDetailPanel.java') + '\n' + readText('cases-ui/src/main/java/dev/sayaya/nerv/cases/CaseDetailOverviewTab.java');
   assert.match(detailSrc, /BehaviorSubject<String> detailRelease\$/);
   assert.match(detailSrc, /RxBindings\.bindReleaseAutoMergeGuard\(/);
 
@@ -215,7 +215,7 @@ test('CASE-NERV-614: async Host lookups use RxHost+switchMap, resize/layout debo
   assert.ok(!shellSrc.includes('widePending'), 'Shell.java must not keep manual widePending timeout');
 
   const navJs = readText('shell-ui/src/main/webapp/js/05-core-routing-nav.js') + '\n' + readText('shell-ui/src/main/webapp/js/08-confirm-and-toast.js') + '\n' + readText('shell-ui/src/main/webapp/js/09-manager-actions.js');
-  const dockJs = readText('shell-ui/src/main/webapp/js/30-agent-dock-core.js');
+  const dockJs = readText('shell-ui/src/main/webapp/js/30-agent-dock-core.js') + '\n' + readText('shell-ui/src/main/webapp/js/31-agent-dock-sync.js');
   const consoleJs = readText('shell-ui/src/main/webapp/console.js');
   assert.match(navJs, /rx\.timer\(delay\)\.pipe\(rx\.takeUntil\(wsAbort\$\)\)/);
   assert.match(dockJs, /dockRecoveryReq\$\s*\.pipe\(rx\.exhaustMap\(/);

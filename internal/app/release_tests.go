@@ -16,7 +16,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/port"
 )
 
-// ReleaseTestStartOptions controls targeted or forced re-dispatch of release CI workflows and script milestones.
+// ReleaseTestStartOptions controls targeted or forced release verification.
 type ReleaseTestStartOptions struct {
 	StageID     string
 	Workflow    string
@@ -35,14 +35,89 @@ func (s *Service) StartReleaseTests(ctx context.Context, id string, retry bool, 
 	})
 }
 
-// StartReleaseTestsWithOptions dispatches operator-configured workflows, optionally scoped to
-// a single stage or workflow (and optionally forced) without resetting upstream stages.
+// MilestoneRunner executes one eligible milestone. A runner belongs to one
+// StartReleaseTestsWithOptions call so concurrent releases never share CI state.
+type MilestoneRunner interface {
+	Mode() delivery.MilestoneMode
+	Run(context.Context, *Service, *delivery.Release, *delivery.TestMilestone, ReleaseTestStartOptions) (MilestoneRunControl, error)
+}
+
+// MilestoneRunControl distinguishes a failed check from a failure of the
+// provider or the release snapshot itself.
+type MilestoneRunControl uint8
+
+const (
+	nextMilestone MilestoneRunControl = iota
+	stopMode
+	stopRelease
+)
+
+type ciAutoRunner struct {
+	project    delivery.Project
+	report     *delivery.ReleaseCIReport
+	dispatched map[string]bool
+}
+type scriptRunner struct{}
+type agentAutoRunner struct{}
+type manualRunner struct{}
+
+func (*ciAutoRunner) Mode() delivery.MilestoneMode   { return delivery.MilestoneModeCIAuto }
+func (scriptRunner) Mode() delivery.MilestoneMode    { return delivery.MilestoneModeScript }
+func (agentAutoRunner) Mode() delivery.MilestoneMode { return delivery.MilestoneModeAgentAuto }
+func (manualRunner) Mode() delivery.MilestoneMode    { return delivery.MilestoneModeManual }
+
+type milestoneRegistry struct {
+	byMode map[delivery.MilestoneMode]MilestoneRunner
+	order  []delivery.MilestoneMode
+}
+
+func newMilestoneRegistry(p delivery.Project) milestoneRegistry {
+	registry := milestoneRegistry{byMode: make(map[delivery.MilestoneMode]MilestoneRunner)}
+	for _, runner := range []MilestoneRunner{
+		&ciAutoRunner{project: p, dispatched: make(map[string]bool)},
+		scriptRunner{},
+		agentAutoRunner{},
+		manualRunner{},
+	} {
+		registry.byMode[runner.Mode()] = runner
+		registry.order = append(registry.order, runner.Mode())
+	}
+	return registry
+}
+
+func (opts ReleaseTestStartOptions) matches(r *delivery.Release, m *delivery.TestMilestone) bool {
+	return (opts.StageID == "" || opts.StageID == m.StageID) &&
+		(opts.MilestoneID == "" || opts.MilestoneID == m.MilestoneID) &&
+		(opts.Workflow == "" || opts.Workflow == m.Workflow) &&
+		(m.StageID == "" || !r.StageBlockedByUpstream(m.StageID))
+}
+
+// Workflow and script bindings predate Mode and can coexist. Only unbound
+// checklists use Mode to distinguish agent verification from manual review.
+func milestoneModes(m delivery.TestMilestone) []delivery.MilestoneMode {
+	var modes []delivery.MilestoneMode
+	if m.Workflow != "" && m.Trigger == delivery.TriggerDispatch {
+		modes = append(modes, delivery.MilestoneModeCIAuto)
+	}
+	if strings.TrimSpace(m.Script) != "" {
+		modes = append(modes, delivery.MilestoneModeScript)
+	}
+	if strings.TrimSpace(m.Workflow) == "" && strings.TrimSpace(m.Script) == "" {
+		mode := m.Mode
+		if !mode.Valid() || mode == delivery.MilestoneModeCIAuto || mode == delivery.MilestoneModeScript {
+			mode = delivery.MilestoneModeManual
+		}
+		modes = append(modes, mode)
+	}
+	return modes
+}
+
+// StartReleaseTestsWithOptions preserves phase order even when the schedule
+// interleaves milestones. A workflow filter selects CI dispatches exclusively.
 func (s *Service) StartReleaseTestsWithOptions(ctx context.Context, id string, opts ReleaseTestStartOptions) error {
-	retry := opts.Retry || opts.Force
-	confirmed := opts.Confirm
-	filterStage := strings.TrimSpace(opts.StageID)
-	filterWorkflow := strings.TrimSpace(opts.Workflow)
-	filterMilestone := strings.TrimSpace(opts.MilestoneID)
+	opts.StageID = strings.TrimSpace(opts.StageID)
+	opts.Workflow = strings.TrimSpace(opts.Workflow)
+	opts.MilestoneID = strings.TrimSpace(opts.MilestoneID)
 	snap, err := s.loadConsistentDeliverySnapshot(ctx)
 	if err != nil {
 		return err
@@ -56,215 +131,208 @@ func (s *Service) StartReleaseTestsWithOptions(ctx context.Context, id string, o
 	}
 	p, hasProj := s.GetProject(r.ProjectID, r.Zone)
 	projValid := hasProj && p.Zone == r.Zone && p.WorkspaceID == r.WorkspaceID && p.RepoID == r.TargetRepoID
-	hasDispatchCI := slices.ContainsFunc(r.TestSchedule, func(m delivery.TestMilestone) bool {
-		return m.Workflow != "" && m.Trigger == delivery.TriggerDispatch
-	})
-	if !projValid && (hasDispatchCI || filterWorkflow != "") {
+	// Build the phase queues from the initial snapshot. Manual activation
+	// reloads its schedule inside the ledger retry loop below.
+	queues := make(map[delivery.MilestoneMode][]*delivery.TestMilestone)
+	for i := range r.TestSchedule {
+		m := &r.TestSchedule[i]
+		for _, mode := range milestoneModes(*m) {
+			queues[mode] = append(queues[mode], m)
+		}
+	}
+	if !projValid && (len(queues[delivery.MilestoneModeCIAuto]) != 0 || opts.Workflow != "") {
 		return errors.New("deployment target unavailable")
 	}
-	var report *delivery.ReleaseCIReport
-	var workflowErrs []error
-	dispatched := map[string]bool{}
-	for _, m := range r.TestSchedule {
-		if filterMilestone != "" && m.MilestoneID != filterMilestone {
+
+	registry := newMilestoneRegistry(p)
+	var failures []error
+	for _, mode := range registry.order {
+		if opts.Workflow != "" && mode != delivery.MilestoneModeCIAuto {
 			continue
 		}
-		stageScope := ""
-		if len(r.TargetIDs) > 1 {
-			stageScope = m.StageID
-		}
-		dispatchKey := delivery.TestDispatchKey(stageScope, m.Workflow)
-		if m.Workflow == "" || m.Trigger != delivery.TriggerDispatch || dispatched[dispatchKey] {
+		runner := registry.byMode[mode]
+		if mode == delivery.MilestoneModeManual {
+			if err := s.activateUnlockedManualMilestones(ctx, r.ReleaseID, opts, runner); err != nil {
+				failures = append(failures, err)
+			}
 			continue
 		}
-		if filterStage != "" && m.StageID != filterStage {
-			continue
-		}
-		if filterWorkflow != "" && m.Workflow != filterWorkflow {
-			continue
-		}
-		if m.StageID != "" && r.StageBlockedByUpstream(m.StageID) {
-			continue
-		}
-		if p.CIConnector == "" || p.CIConnector != r.Deployment.Connector {
-			workflowErrs = append(workflowErrs, errors.New("target CI connector mismatch"))
-			break
-		}
-		if report == nil {
-			report, err = s.InspectCommitCI(ctx, r, r.Deployment.CandidateSHA, r.Zone)
+		for _, m := range queues[mode] {
+			if !opts.matches(&r, m) {
+				continue
+			}
+			control, err := runner.Run(ctx, s, &r, m, opts)
+			if control == stopRelease {
+				return err
+			}
 			if err != nil {
-				workflowErrs = append(workflowErrs, err)
+				failures = append(failures, err)
+			}
+			if control == stopMode {
 				break
 			}
-			if report == nil || report.Error != "" || report.Connector != p.CIConnector {
-				workflowErrs = append(workflowErrs, errors.New("candidate CI unavailable for dispatch"))
-				break
-			}
 		}
-		shared := r.SharedWorkflow(m.StageID, m.Workflow)
-		last, hasReceipt := r.TestDispatchFor(m.StageID, m.Workflow)
-		needed := false
-		previousRun := ""
-		for _, check := range report.Checks {
-			if check.Workflow != m.Workflow || check.CommitSHA != r.Deployment.CandidateSHA {
-				continue
-			}
-			if last.CandidateSHA == r.Deployment.CandidateSHA && last.RunID != "" && check.RunID != last.RunID {
-				continue
-			}
-			previousRun = check.RunID
-			if !shared && last.RunID == "" && last.CandidateSHA == check.CommitSHA && check.RunID != "" && check.RunID != last.PreviousRun {
-				observed := last
-				observed.State, observed.RunID = "observed", check.RunID
-				if err := s.recordTestDispatch(ctx, r, dispatchKey, m.StageID, m.Workflow, last, observed); err != nil {
-					return err
-				}
-				if r.TestDispatches == nil {
-					r.TestDispatches = map[string]delivery.TestDispatch{}
-				}
-				r.TestDispatches[dispatchKey] = observed
-				last = observed
-			}
-			needed = opts.Force || check.Status == delivery.CIStatusMissing || retry && (check.Status == delivery.CIStatusFailed || check.Status == delivery.CIStatusCancelled)
-			if !needed && retry && check.Status == delivery.CIStatusPassed {
-				projected := r
-				projected.TestSchedule = slices.Clone(r.TestSchedule)
-				projected.ProjectCIMilestones(report)
-				needed = slices.ContainsFunc(projected.TestSchedule, func(step delivery.TestMilestone) bool {
-					return step.Workflow == m.Workflow && step.StageID == m.StageID && step.Status == delivery.MilestoneFailed
-				})
-			}
-			break
+	}
+	return errors.Join(failures...)
+}
+
+func (scriptRunner) Run(ctx context.Context, s *Service, r *delivery.Release, m *delivery.TestMilestone, opts ReleaseTestStartOptions) (MilestoneRunControl, error) {
+	_, err := s.RunReleaseScriptMilestone(ctx, r.ReleaseID, m.MilestoneID, opts.Force || opts.Retry)
+	return nextMilestone, err
+}
+
+func (agentAutoRunner) Run(ctx context.Context, s *Service, r *delivery.Release, m *delivery.TestMilestone, opts ReleaseTestStartOptions) (MilestoneRunControl, error) {
+	_, _, err := s.RunReleaseAgentVerificationMilestone(ctx, r.ReleaseID, m.MilestoneID, opts.Force || opts.Retry)
+	return nextMilestone, err
+}
+
+func (manualRunner) Run(_ context.Context, _ *Service, _ *delivery.Release, m *delivery.TestMilestone, _ ReleaseTestStartOptions) (MilestoneRunControl, error) {
+	if m.Status == "" || m.Status == delivery.MilestonePending {
+		m.Status = delivery.MilestoneRunning
+	}
+	return nextMilestone, nil
+}
+
+func (runner *ciAutoRunner) Run(ctx context.Context, s *Service, r *delivery.Release, m *delivery.TestMilestone, opts ReleaseTestStartOptions) (MilestoneRunControl, error) {
+	p := runner.project
+	retry := opts.Retry || opts.Force
+	stageScope := ""
+	if len(r.TargetIDs) > 1 {
+		stageScope = m.StageID
+	}
+	dispatchKey := delivery.TestDispatchKey(stageScope, m.Workflow)
+	if runner.dispatched[dispatchKey] {
+		return nextMilestone, nil
+	}
+	if p.CIConnector == "" || p.CIConnector != r.Deployment.Connector {
+		return stopMode, errors.New("target CI connector mismatch")
+	}
+	if runner.report == nil {
+		var err error
+		runner.report, err = s.InspectCommitCI(ctx, *r, r.Deployment.CandidateSHA, r.Zone)
+		if err != nil {
+			return stopMode, err
 		}
-		if shared && (!hasReceipt || last.CandidateSHA != r.Deployment.CandidateSHA) {
-			needed = true
+		if runner.report == nil || runner.report.Error != "" || runner.report.Connector != p.CIConnector {
+			return stopMode, errors.New("candidate CI unavailable for dispatch")
 		}
-		if opts.Force {
-			needed = true
-		}
-		if !needed {
+	}
+	shared := r.SharedWorkflow(m.StageID, m.Workflow)
+	last, hasReceipt := r.TestDispatchFor(m.StageID, m.Workflow)
+	needed := false
+	previousRun := ""
+	for _, check := range runner.report.Checks {
+		if check.Workflow != m.Workflow || check.CommitSHA != r.Deployment.CandidateSHA {
 			continue
 		}
-		conn, _, _ := s.selectCIConnectorForRelease(ctx, r, r.Zone)
-		dispatch, ok := conn.(port.ReleaseWorkflowDispatcher)
-		if !ok {
-			workflowErrs = append(workflowErrs, fmt.Errorf("connector %s does not support workflow dispatch", p.CIConnector))
-			break
+		if last.CandidateSHA == r.Deployment.CandidateSHA && last.RunID != "" && check.RunID != last.RunID {
+			continue
 		}
-		branch := r.EffectiveReleaseBranch()
+		previousRun = check.RunID
+		if !shared && last.RunID == "" && last.CandidateSHA == check.CommitSHA && check.RunID != "" && check.RunID != last.PreviousRun {
+			observed := last
+			observed.State, observed.RunID = "observed", check.RunID
+			if err := s.recordTestDispatch(ctx, *r, dispatchKey, m.StageID, m.Workflow, last, observed); err != nil {
+				return stopRelease, err
+			}
+			if r.TestDispatches == nil {
+				r.TestDispatches = map[string]delivery.TestDispatch{}
+			}
+			r.TestDispatches[dispatchKey] = observed
+			last = observed
+		}
+		needed = opts.Force || check.Status == delivery.CIStatusMissing || retry && (check.Status == delivery.CIStatusFailed || check.Status == delivery.CIStatusCancelled)
+		if !needed && retry && check.Status == delivery.CIStatusPassed {
+			projected := *r
+			projected.TestSchedule = slices.Clone(r.TestSchedule)
+			projected.ProjectCIMilestones(runner.report)
+			needed = slices.ContainsFunc(projected.TestSchedule, func(step delivery.TestMilestone) bool {
+				return step.Workflow == m.Workflow && step.StageID == m.StageID && step.Status == delivery.MilestoneFailed
+			})
+		}
+		break
+	}
+	if shared && (!hasReceipt || last.CandidateSHA != r.Deployment.CandidateSHA) {
+		needed = true
+	}
+	if opts.Force {
+		needed = true
+	}
+	if !needed {
+		return nextMilestone, nil
+	}
+	conn, _, _ := s.selectCIConnectorForRelease(ctx, *r, r.Zone)
+	dispatch, ok := conn.(port.ReleaseWorkflowDispatcher)
+	if !ok {
+		return stopMode, fmt.Errorf("connector %s does not support workflow dispatch", p.CIConnector)
+	}
+	branch := r.EffectiveReleaseBranch()
+	if branch == "" {
+		branch = p.DefaultBranch
 		if branch == "" {
-			branch = p.DefaultBranch
-			if branch == "" {
-				branch = s.ResolveDefaultBranchForRepo(p.RepoID)
-			}
-		}
-		if !opts.Force && last.CandidateSHA == r.Deployment.CandidateSHA && last.PreviousRun == previousRun && (!retry || time.Since(last.RequestedAt) < time.Minute) {
-			continue
-		}
-		if !opts.Force && last.CandidateSHA == r.Deployment.CandidateSHA && last.PreviousRun == previousRun && last.RunID == "" {
-			token := last.RequestedAt.Format(time.RFC3339Nano)
-			if !slices.Contains(confirmed, token) {
-				workflowErrs = append(workflowErrs, &UnconfirmedTestRequest{Token: token, Workflow: m.Workflow})
-				continue
-			}
-		}
-		runDispatch, supportsRun := conn.(port.ReleaseRunDispatcher)
-		if shared && !supportsRun {
-			workflowErrs = append(workflowErrs, errors.New("shared workflows require a CI provider that returns run IDs"))
-			continue
-		}
-		stageProj := p
-		if m.StageID != "" {
-			if sp, hasSP := s.GetProject(m.StageID, r.Zone); hasSP {
-				stageProj = sp
-			}
-		}
-		expandedInputs, expErr := delivery.ExpandWorkflowInputs(m.WorkflowInputs, buildWorkflowInputVars(r, stageProj, m, branch))
-		if expErr != nil {
-			workflowErrs = append(workflowErrs, expErr)
-			continue
-		}
-		receipt := delivery.TestDispatch{State: "sending", CandidateSHA: r.Deployment.CandidateSHA, PreviousRun: previousRun, RequestedAt: time.Now().UTC()}
-		if err := s.recordTestDispatch(ctx, r, dispatchKey, m.StageID, m.Workflow, last, receipt); err != nil {
-			workflowErrs = append(workflowErrs, err)
-			continue
-		}
-		var finalRunID string
-		var sendErr error
-		if shared {
-			receiptID, err := runDispatch.DispatchReleaseRun(ctx, m.Workflow, branch, r.Deployment.CandidateSHA, expandedInputs)
-			sendErr = err
-			if sendErr == nil && receiptID == "" {
-				sendErr = errors.New("dispatch response missing run ID")
-			}
-			finalRunID = receiptID
-		} else {
-			sendErr = dispatch.DispatchReleaseWorkflow(ctx, m.Workflow, branch, r.Deployment.CandidateSHA, expandedInputs)
-		}
-		final := receipt
-		final.RunID = finalRunID
-		final.State = "accepted"
-		if sendErr != nil {
-			final.State = "unconfirmed"
-		}
-		if err := s.recordTestDispatch(ctx, r, dispatchKey, m.StageID, m.Workflow, receipt, final); err != nil {
-			workflowErrs = append(workflowErrs, errors.Join(sendErr, err))
-			continue
-		}
-		if sendErr != nil {
-			workflowErrs = append(workflowErrs, sendErr)
-			continue
-		}
-		dispatched[dispatchKey] = true
-	}
-	var allErrs []error
-	allErrs = append(allErrs, workflowErrs...)
-	if filterWorkflow == "" {
-		for _, m := range r.TestSchedule {
-			if strings.TrimSpace(m.Script) == "" {
-				continue
-			}
-			if filterStage != "" && m.StageID != filterStage {
-				continue
-			}
-			if filterMilestone != "" && m.MilestoneID != filterMilestone {
-				continue
-			}
-			if m.StageID != "" && r.StageBlockedByUpstream(m.StageID) {
-				continue
-			}
-			if _, sErr := s.RunReleaseScriptMilestone(ctx, r.ReleaseID, m.MilestoneID, opts.Force || opts.Retry); sErr != nil {
-				allErrs = append(allErrs, sErr)
-			}
-		}
-		for _, m := range r.TestSchedule {
-			if m.Mode != "agent_auto" || strings.TrimSpace(m.Workflow) != "" || strings.TrimSpace(m.Script) != "" {
-				continue
-			}
-			if filterStage != "" && m.StageID != filterStage {
-				continue
-			}
-			if filterMilestone != "" && m.MilestoneID != filterMilestone {
-				continue
-			}
-			if m.StageID != "" && r.StageBlockedByUpstream(m.StageID) {
-				continue
-			}
-			if _, _, vErr := s.RunReleaseAgentVerificationMilestone(ctx, r.ReleaseID, m.MilestoneID, opts.Force || opts.Retry); vErr != nil {
-				allErrs = append(allErrs, vErr)
-			}
-		}
-		if mErr := s.activateUnlockedManualMilestones(ctx, r.ReleaseID, filterStage, filterMilestone); mErr != nil {
-			allErrs = append(allErrs, mErr)
+			branch = s.ResolveDefaultBranchForRepo(p.RepoID)
 		}
 	}
-	return errors.Join(allErrs...)
+	if !opts.Force && last.CandidateSHA == r.Deployment.CandidateSHA && last.PreviousRun == previousRun && (!retry || time.Since(last.RequestedAt) < time.Minute) {
+		return nextMilestone, nil
+	}
+	if !opts.Force && last.CandidateSHA == r.Deployment.CandidateSHA && last.PreviousRun == previousRun && last.RunID == "" {
+		token := last.RequestedAt.Format(time.RFC3339Nano)
+		if !slices.Contains(opts.Confirm, token) {
+			return nextMilestone, &UnconfirmedTestRequest{Token: token, Workflow: m.Workflow}
+		}
+	}
+	runDispatch, supportsRun := conn.(port.ReleaseRunDispatcher)
+	if shared && !supportsRun {
+		return nextMilestone, errors.New("shared workflows require a CI provider that returns run IDs")
+	}
+	stageProj := p
+	if m.StageID != "" {
+		if sp, hasSP := s.GetProject(m.StageID, r.Zone); hasSP {
+			stageProj = sp
+		}
+	}
+	expandedInputs, expErr := delivery.ExpandWorkflowInputs(m.WorkflowInputs, buildWorkflowInputVars(*r, stageProj, *m, branch))
+	if expErr != nil {
+		return nextMilestone, expErr
+	}
+	receipt := delivery.TestDispatch{State: "sending", CandidateSHA: r.Deployment.CandidateSHA, PreviousRun: previousRun, RequestedAt: time.Now().UTC()}
+	if err := s.recordTestDispatch(ctx, *r, dispatchKey, m.StageID, m.Workflow, last, receipt); err != nil {
+		return nextMilestone, err
+	}
+	var finalRunID string
+	var sendErr error
+	if shared {
+		receiptID, err := runDispatch.DispatchReleaseRun(ctx, m.Workflow, branch, r.Deployment.CandidateSHA, expandedInputs)
+		sendErr = err
+		if sendErr == nil && receiptID == "" {
+			sendErr = errors.New("dispatch response missing run ID")
+		}
+		finalRunID = receiptID
+	} else {
+		sendErr = dispatch.DispatchReleaseWorkflow(ctx, m.Workflow, branch, r.Deployment.CandidateSHA, expandedInputs)
+	}
+	final := receipt
+	final.RunID = finalRunID
+	final.State = "accepted"
+	if sendErr != nil {
+		final.State = "unconfirmed"
+	}
+	if err := s.recordTestDispatch(ctx, *r, dispatchKey, m.StageID, m.Workflow, receipt, final); err != nil {
+		return nextMilestone, errors.Join(sendErr, err)
+	}
+	if sendErr != nil {
+		return nextMilestone, sendErr
+	}
+
+	runner.dispatched[dispatchKey] = true
+	return nextMilestone, nil
 }
 
 // activateUnlockedManualMilestones transitions checkable manual milestones (no CI workflow or script,
 // and not blocked by undeployed upstream stages) from pending to running so operators immediately
 // see them in the active verification lane as soon as their stage unlocks.
-func (s *Service) activateUnlockedManualMilestones(ctx context.Context, releaseID, filterStage, filterMilestone string) error {
+func (s *Service) activateUnlockedManualMilestones(ctx context.Context, releaseID string, opts ReleaseTestStartOptions, runner MilestoneRunner) error {
 	for range 4 {
 		snap, err := s.loadConsistentDeliverySnapshot(ctx)
 		if err != nil {
@@ -277,22 +345,14 @@ func (s *Service) activateUnlockedManualMilestones(ctx context.Context, releaseI
 		changed := false
 		for i := range r.TestSchedule {
 			m := &r.TestSchedule[i]
-			if strings.TrimSpace(m.Workflow) != "" || strings.TrimSpace(m.Script) != "" || m.Mode == "agent_auto" {
+			if !slices.Contains(milestoneModes(*m), runner.Mode()) || !opts.matches(&r, m) {
 				continue
 			}
-			if filterStage != "" && m.StageID != filterStage {
-				continue
+			before := m.Status
+			if _, err := runner.Run(ctx, s, &r, m, opts); err != nil {
+				return err
 			}
-			if filterMilestone != "" && m.MilestoneID != filterMilestone {
-				continue
-			}
-			if m.StageID != "" && r.StageBlockedByUpstream(m.StageID) {
-				continue
-			}
-			if m.Status == "" || m.Status == delivery.MilestonePending {
-				m.Status = delivery.MilestoneRunning
-				changed = true
-			}
+			changed = changed || before != m.Status
 		}
 		if !changed {
 			return nil

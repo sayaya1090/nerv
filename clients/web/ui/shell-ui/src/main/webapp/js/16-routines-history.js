@@ -14,10 +14,10 @@
 
   function routineStatusMeta(status) {
     const s = String(status || "").toLowerCase();
-    if (s === "ok") return {label: t("routines.status.ok", "성공"), tone: "done"};
-    if (s === "running") return {label: t("routines.status.running", "실행 중"), tone: "active"};
-    if (s === "backoff" || s === "paused" || s === "error") return {label: t("routines.status.error", "오류"), tone: "danger"};
-    return {label: s || "idle", tone: "neutral"};
+    if (s === NERV_ENUMS.ROUTINE_STATUS.OK) return {label: t("routines.status.ok", "성공"), tone: "done"};
+    if (s === NERV_ENUMS.ROUTINE_STATUS.RUNNING) return {label: t("routines.status.running", "실행 중"), tone: "active"};
+    if (s === NERV_ENUMS.ROUTINE_STATUS.BACKOFF || s === NERV_ENUMS.ROUTINE_STATUS.PAUSED || s === "error") return {label: t("routines.status.error", "오류"), tone: "danger"};
+    return {label: s || NERV_ENUMS.ROUTINE_STATUS.IDLE, tone: "neutral"};
   }
 
   function buildRoutineHubLink(art) {

@@ -15,6 +15,7 @@ import com.google.gwt.json.client.JSONObject;
 import com.google.gwt.json.client.JSONString;
 import com.google.gwt.json.client.JSONValue;
 import dev.sayaya.nerv.bridge.DecisionKind;
+import dev.sayaya.nerv.bridge.RiskTier;
 import dev.sayaya.nerv.bridge.Host;
 import elemental2.core.JsDate;
 import elemental2.dom.DomGlobal;
@@ -156,7 +157,7 @@ public class Inbox implements EntryPoint {
         if (row == null) return false;
         if (bool(row, "resolved")) return false;
         String riskTier = str(row, "risk_tier").trim();
-        if ("high".equals(riskTier)) return false;
+        if (RiskTier.HIGH.matches(riskTier)) return false;
         String kind = str(row, "kind").trim();
         if (isHighRiskOrRestrictedKind(kind)) return false;
         return !resolveBatchApproveOption(row).isEmpty();
@@ -552,9 +553,9 @@ public class Inbox implements EntryPoint {
     }
 
     static String riskTierLabel(String tier) {
-        if ("high".equals(tier)) return Labels.t("inbox.s055", "높음 - 근거 열람 필수");
-        if ("medium".equals(tier)) return Labels.t("inbox.s056", "보통");
-        if ("low".equals(tier)) return Labels.t("inbox.s057", "낮음");
+        if (RiskTier.HIGH.matches(tier)) return Labels.t("inbox.s055", "높음 - 근거 열람 필수");
+        if (RiskTier.MEDIUM.matches(tier)) return Labels.t("inbox.s056", "보통");
+        if (RiskTier.LOW.matches(tier)) return Labels.t("inbox.s057", "낮음");
         return tier == null ? "" : tier;
     }
 

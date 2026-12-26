@@ -33,7 +33,7 @@
   ]);
   function isBatchApproveAllowedItem(item) {
     if (!item || typeof item !== "object") return false;
-    if (String(item.risk_tier || "").trim() === "high") return false;
+    if (String(item.risk_tier || "").trim() === NERV_ENUMS.RISK_TIER.HIGH) return false;
     if (BATCH_APPROVE_BLOCKED_KINDS.has(String(item.kind || "").trim())) return false;
     return true;
   }

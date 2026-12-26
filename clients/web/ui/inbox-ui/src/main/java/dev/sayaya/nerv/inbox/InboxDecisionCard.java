@@ -15,6 +15,7 @@ import com.google.gwt.http.client.URL;
 import com.google.gwt.json.client.JSONObject;
 import com.google.gwt.json.client.JSONValue;
 import dev.sayaya.nerv.bridge.DecisionKind;
+import dev.sayaya.nerv.bridge.RiskTier;
 import dev.sayaya.nerv.bridge.Host;
 import elemental2.core.JsDate;
 import elemental2.dom.DomGlobal;
@@ -79,7 +80,7 @@ final class InboxDecisionCard {
         JSONObject canaryReportsMap = obj(payload, "canary_reports");
         JSONObject docRefsMap = obj(payload, "doc_refs");
         String riskTier = str(row, "risk_tier");
-        boolean highRisk = "high".equals(riskTier);
+        boolean highRisk = RiskTier.HIGH.matches(riskTier);
         boolean alreadyResolved = row != null && row.get("resolved") != null
                 && row.get("resolved").isBoolean() != null && row.get("resolved").isBoolean().booleanValue();
 

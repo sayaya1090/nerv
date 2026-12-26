@@ -17,7 +17,7 @@ test('CASE-NERV-319: index.html has no native <select> and uses md-outlined-sele
 
 test('CASE-NERV-319: dock pickers populate md-select-option and sync selected attribute in console.js', () => {
   for (const rel of [
-    'shell-ui/src/main/webapp/js/30-agent-dock-core.js',
+    'shell-ui/src/main/webapp/js/31-agent-dock-sync.js',
     'shell-ui/src/main/webapp/console.js',
   ]) {
     const js = read(rel);
@@ -47,7 +47,7 @@ test('CASE-NERV-319: computeWorkspacePickerWidthPx scales cleanly for short, lon
 });
 
 test('CASE-NERV-785: opening agent dock auto-syncs default companion (#dock-seat) and virtual session (#dock-destination) displayText', () => {
-  const coreJs = read('shell-ui/src/main/webapp/js/30-agent-dock-core.js');
+  const coreJs = read('shell-ui/src/main/webapp/js/30-agent-dock-core.js') + '\n' + read('shell-ui/src/main/webapp/js/31-agent-dock-sync.js');
   const bundledJs = read('shell-ui/src/main/webapp/console.js');
 
   assert.match(coreJs, /function ensureDockSelectionSynced\(\)/, 'must define ensureDockSelectionSynced helper');
@@ -73,7 +73,7 @@ test('CASE-NERV-820: workspace picker width, dock-seat 36px height, overflow, an
 test('CASE-NERV-824: #dock-destination keeps right padding, 2-line supporting-text options, title tooltip, and flexible mobile layout', () => {
   const dockCss = read('shell-ui/src/main/webapp/css/40-agent-dock.css');
   const guardJs = read('shell-ui/src/main/webapp/js/15-seats-cases-and-decisions.js');
-  const coreJs = read('shell-ui/src/main/webapp/js/30-agent-dock-core.js');
+  const coreJs = read('shell-ui/src/main/webapp/js/30-agent-dock-core.js') + '\n' + read('shell-ui/src/main/webapp/js/31-agent-dock-sync.js');
   const e2e = read('test/e2e-console-regressions.cjs');
 
   assert.match(dockCss, /md-outlined-select#dock-destination\s*\{[\s\S]*?max-width:\s*min\(240px,\s*100%\)/);

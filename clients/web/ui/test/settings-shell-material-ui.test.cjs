@@ -40,7 +40,7 @@ test("shell-ui uses md-outlined-select for #active-workspace and workspace role/
 test("CASE-NERV-855: shell, dock, inbox drawer, and modal controls use MD3 MWC components instead of raw checkboxes/icon buttons", () => {
   const indexHtml = fs.readFileSync(path.join(uiRoot, "shell-ui/src/main/webapp/index.html"), "utf8");
   const drawerJs = fs.readFileSync(path.join(uiRoot, "shell-ui/src/main/webapp/js/07-inbox-drawer.js"), "utf8");
-  const modalsJs = fs.readFileSync(path.join(uiRoot, "shell-ui/src/main/webapp/js/40-modals.js"), "utf8");
+  const modalsJs = fs.readFileSync(path.join(uiRoot, "shell-ui/src/main/webapp/js/40-modals.js"), "utf8") + "\n" + fs.readFileSync(path.join(uiRoot, "shell-ui/src/main/webapp/js/40b-mermaid-modal.js"), "utf8") + "\n" + fs.readFileSync(path.join(uiRoot, "shell-ui/src/main/webapp/js/41-dock-activity-format.js"), "utf8");
   const paletteJs = fs.readFileSync(path.join(uiRoot, "shell-ui/src/main/webapp/js/45-keyboard-and-palette.js"), "utf8");
   const dockRenderJs = fs.readFileSync(path.join(uiRoot, "shell-ui/src/main/webapp/js/48-agent-dock-render.js"), "utf8");
 
@@ -66,7 +66,7 @@ test("CASE-NERV-856: workload matrix, carousel, issue triage, and setup wizard u
   const workloadJava = fs.readFileSync(path.join(uiRoot, "agents-ui/src/main/java/dev/sayaya/nerv/agents/AgentsWorkloadMatrix.java"), "utf8");
   const carouselJava = fs.readFileSync(path.join(uiRoot, "ui-components/src/main/java/dev/sayaya/nerv/components/Carousel.java"), "utf8");
   const triageJava = fs.readFileSync(path.join(uiRoot, "cases-ui/src/main/java/dev/sayaya/nerv/cases/IssueTriagePanel.java"), "utf8");
-  const wizardStepsJs = fs.readFileSync(path.join(uiRoot, "shell-ui/src/main/webapp/js/25-setup-wizard-steps.js"), "utf8");
+  const wizardStepsJs = fs.readFileSync(path.join(uiRoot, "shell-ui/src/main/webapp/js/25-setup-wizard-steps.js"), "utf8") + "\n" + fs.readFileSync(path.join(uiRoot, "shell-ui/src/main/webapp/js/25b-setup-wizard-integrations.js"), "utf8");
   const wizardReviewJs = fs.readFileSync(path.join(uiRoot, "shell-ui/src/main/webapp/js/26-setup-wizard-review.js"), "utf8");
   const mobileCss = fs.readFileSync(path.join(uiRoot, "shell-ui/src/main/webapp/css/22-mobile-deck-responsive.css"), "utf8");
 
