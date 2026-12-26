@@ -8,24 +8,7 @@ import (
 )
 
 func NormalizeHarnessOutput(harness, raw string, stripCodeFence bool) (string, int) {
-	switch harness {
-	case "opencode":
-		return NormalizeOpenCodeOutput(raw, stripCodeFence)
-	case "codex":
-		return NormalizeCodexOutput(raw, stripCodeFence)
-	case "claude":
-		return NormalizeClaudeOutput(raw, stripCodeFence)
-	case "agy":
-		return NormalizeAgyOutput(raw, stripCodeFence)
-	case "magi":
-		return NormalizeMagiOutput(raw, stripCodeFence)
-	default:
-		text := strings.TrimSpace(raw)
-		if stripCodeFence {
-			text = unwrapMarkdownFence(text)
-		}
-		return text, 0
-	}
+	return strategyFor(harness).normalize(raw, stripCodeFence)
 }
 
 // NormalizeClaudeOutput extracts clean assistant text (or `structured_output` JSON when `--json-schema` is active)
@@ -268,289 +251,312 @@ func NormalizeMagiOutput(raw string, stripCodeFence bool) (string, int) {
 // ExtractHarnessErrorMessage inspects structured JSON / JSONL stdout from CLI harnesses (`magi`, `agy`, `codex`)
 // when a child process exits non-zero without writing a human-readable message to stderr.
 func ExtractHarnessErrorMessage(harness, rawStdout string) string {
-	switch harness {
-	case "magi":
-		var lastErr string
-		sc := bufio.NewScanner(strings.NewReader(rawStdout))
-		sc.Buffer(make([]byte, 64*1024), 2*1024*1024)
-		for sc.Scan() {
-			line := strings.TrimSpace(sc.Text())
-			if !strings.HasPrefix(line, "{") {
-				continue
+	return strategyFor(harness).errorMessage(rawStdout)
+}
+
+func (magiStrategy) errorMessage(rawStdout string) string {
+	var lastErr string
+	sc := bufio.NewScanner(strings.NewReader(rawStdout))
+	sc.Buffer(make([]byte, 64*1024), 2*1024*1024)
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if !strings.HasPrefix(line, "{") {
+			continue
+		}
+		var ev struct {
+			Type string `json:"type"`
+			Data struct {
+				Message string `json:"message"`
+				Error   string `json:"error"`
+			} `json:"data"`
+		}
+		if json.Unmarshal([]byte(line), &ev) == nil && (ev.Type == "error" || ev.Type == "turn.failed") {
+			if m := strings.TrimSpace(ev.Data.Message); m != "" {
+				lastErr = m
+			} else if e := strings.TrimSpace(ev.Data.Error); e != "" {
+				lastErr = e
 			}
+		}
+	}
+	return lastErr
+}
+
+func (agyStrategy) errorMessage(rawStdout string) string {
+	trimmed := strings.TrimSpace(rawStdout)
+	if strings.HasPrefix(trimmed, "{") {
+		var env struct {
+			Status        string `json:"status"`
+			Response      string `json:"response"`
+			Error         string `json:"error"`
+			DeniedActions []struct {
+				Action      string `json:"action"`
+				DisplayName string `json:"display_name"`
+			} `json:"denied_actions"`
+		}
+		if json.Unmarshal([]byte(trimmed), &env) == nil {
+			if env.Status != "SUCCESS" && strings.TrimSpace(env.Error) != "" {
+				return strings.TrimSpace(env.Error)
+			}
+			if strings.TrimSpace(env.Response) == "" && len(env.DeniedActions) > 0 {
+				act := strings.TrimSpace(env.DeniedActions[0].Action)
+				if act == "" {
+					act = strings.TrimSpace(env.DeniedActions[0].DisplayName)
+				}
+				return "headless permission denied for action " + act
+			}
+		}
+	}
+	return ""
+}
+
+func (claudeStrategy) errorMessage(rawStdout string) string {
+	var lastErr string
+	sc := bufio.NewScanner(strings.NewReader(rawStdout))
+	sc.Buffer(make([]byte, 64*1024), 2*1024*1024)
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" {
+			continue
+		}
+		if strings.HasPrefix(line, "{") {
 			var ev struct {
-				Type string `json:"type"`
-				Data struct {
-					Message string `json:"message"`
-					Error   string `json:"error"`
-				} `json:"data"`
+				Type    string `json:"type"`
+				IsError bool   `json:"is_error"`
+				Result  string `json:"result"`
+				Error   string `json:"error"`
 			}
-			if json.Unmarshal([]byte(line), &ev) == nil && (ev.Type == "error" || ev.Type == "turn.failed") {
-				if m := strings.TrimSpace(ev.Data.Message); m != "" {
-					lastErr = m
-				} else if e := strings.TrimSpace(ev.Data.Error); e != "" {
+			if json.Unmarshal([]byte(line), &ev) == nil && (ev.IsError || ev.Type == "error") {
+				if r := strings.TrimSpace(ev.Result); r != "" {
+					lastErr = r
+				} else if e := strings.TrimSpace(ev.Error); e != "" {
 					lastErr = e
 				}
 			}
+			continue
 		}
-		return lastErr
-	case "agy":
-		trimmed := strings.TrimSpace(rawStdout)
-		if strings.HasPrefix(trimmed, "{") {
-			var env struct {
-				Status        string `json:"status"`
-				Response      string `json:"response"`
-				Error         string `json:"error"`
-				DeniedActions []struct {
-					Action      string `json:"action"`
-					DisplayName string `json:"display_name"`
-				} `json:"denied_actions"`
-			}
-			if json.Unmarshal([]byte(trimmed), &env) == nil {
-				if env.Status != "SUCCESS" && strings.TrimSpace(env.Error) != "" {
-					return strings.TrimSpace(env.Error)
-				}
-				if strings.TrimSpace(env.Response) == "" && len(env.DeniedActions) > 0 {
-					act := strings.TrimSpace(env.DeniedActions[0].Action)
-					if act == "" {
-						act = strings.TrimSpace(env.DeniedActions[0].DisplayName)
-					}
-					return "headless permission denied for action " + act
-				}
-			}
+		if lastErr == "" {
+			lastErr = line
 		}
-	case "claude":
-		var lastErr string
-		sc := bufio.NewScanner(strings.NewReader(rawStdout))
-		sc.Buffer(make([]byte, 64*1024), 2*1024*1024)
-		for sc.Scan() {
-			line := strings.TrimSpace(sc.Text())
-			if line == "" {
-				continue
-			}
-			if strings.HasPrefix(line, "{") {
-				var ev struct {
-					Type    string `json:"type"`
-					IsError bool   `json:"is_error"`
-					Result  string `json:"result"`
-					Error   string `json:"error"`
-				}
-				if json.Unmarshal([]byte(line), &ev) == nil && (ev.IsError || ev.Type == "error") {
-					if r := strings.TrimSpace(ev.Result); r != "" {
-						lastErr = r
-					} else if e := strings.TrimSpace(ev.Error); e != "" {
-						lastErr = e
-					}
-				}
-				continue
-			}
-			if lastErr == "" {
-				lastErr = line
-			}
-		}
-		return lastErr
-	case "codex":
-		var lastErr string
-		sc := bufio.NewScanner(strings.NewReader(rawStdout))
-		sc.Buffer(make([]byte, 64*1024), 2*1024*1024)
-		for sc.Scan() {
-			line := strings.TrimSpace(sc.Text())
-			if !strings.HasPrefix(line, "{") {
-				continue
-			}
-			var ev struct {
-				Type    string `json:"type"`
-				Message string `json:"message"`
-				Error   struct {
-					Message string `json:"message"`
-				} `json:"error"`
-			}
-			if json.Unmarshal([]byte(line), &ev) == nil && (ev.Type == "error" || ev.Type == "turn.failed") {
-				if m := strings.TrimSpace(ev.Message); m != "" {
-					lastErr = m
-				} else if m2 := strings.TrimSpace(ev.Error.Message); m2 != "" {
-					lastErr = m2
-				}
-			}
-		}
-		return lastErr
 	}
-	return ""
+	return lastErr
+}
+
+func (codexStrategy) errorMessage(rawStdout string) string {
+	var lastErr string
+	sc := bufio.NewScanner(strings.NewReader(rawStdout))
+	sc.Buffer(make([]byte, 64*1024), 2*1024*1024)
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if !strings.HasPrefix(line, "{") {
+			continue
+		}
+		var ev struct {
+			Type    string `json:"type"`
+			Message string `json:"message"`
+			Error   struct {
+				Message string `json:"message"`
+			} `json:"error"`
+		}
+		if json.Unmarshal([]byte(line), &ev) == nil && (ev.Type == "error" || ev.Type == "turn.failed") {
+			if m := strings.TrimSpace(ev.Message); m != "" {
+				lastErr = m
+			} else if m2 := strings.TrimSpace(ev.Error.Message); m2 != "" {
+				lastErr = m2
+			}
+		}
+	}
+	return lastErr
 }
 
 // ExtractNativeSessionID extracts the underlying CLI harness's native conversation/session identifier
 // from structured JSON / JSONL stdout so subsequent turns in the same NERV `(zone, seat, session)` can
 // pass `--conversation` (`agy`) or `-session` (`magi`) against the isolated session home directory.
 func ExtractNativeSessionID(harness, rawStdout string) string {
-	switch harness {
-	case "agy":
-		sc := bufio.NewScanner(strings.NewReader(rawStdout))
-		sc.Buffer(make([]byte, 64*1024), 2*1024*1024)
-		var found string
-		for sc.Scan() {
-			line := strings.TrimSpace(sc.Text())
-			if !strings.HasPrefix(line, "{") {
-				continue
-			}
-			var env struct {
-				ConversationID string `json:"conversation_id"`
-			}
-			if json.Unmarshal([]byte(line), &env) == nil && strings.TrimSpace(env.ConversationID) != "" {
-				found = strings.TrimSpace(env.ConversationID)
-			}
+	return strategyFor(harness).sessionID(rawStdout)
+}
+
+func (agyStrategy) sessionID(rawStdout string) string {
+	sc := bufio.NewScanner(strings.NewReader(rawStdout))
+	sc.Buffer(make([]byte, 64*1024), 2*1024*1024)
+	var found string
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if !strings.HasPrefix(line, "{") {
+			continue
 		}
-		return found
-	case "magi":
-		sc := bufio.NewScanner(strings.NewReader(rawStdout))
-		sc.Buffer(make([]byte, 64*1024), 2*1024*1024)
-		for sc.Scan() {
-			line := strings.TrimSpace(sc.Text())
-			if strings.HasPrefix(line, "{") {
-				var ev struct {
-					SessionID string `json:"sessionId"`
-				}
-				if json.Unmarshal([]byte(line), &ev) == nil && strings.TrimSpace(ev.SessionID) != "" {
-					return strings.TrimSpace(ev.SessionID)
-				}
-			} else if strings.HasPrefix(line, "[magi] session:") {
-				if cand := strings.TrimSpace(strings.TrimPrefix(line, "[magi] session:")); cand != "" {
-					return cand
-				}
-			}
+		var env struct {
+			ConversationID string `json:"conversation_id"`
 		}
-	case "claude":
-		sc := bufio.NewScanner(strings.NewReader(rawStdout))
-		sc.Buffer(make([]byte, 64*1024), 2*1024*1024)
-		var found string
-		for sc.Scan() {
-			line := strings.TrimSpace(sc.Text())
-			if !strings.HasPrefix(line, "{") {
-				continue
-			}
+		if json.Unmarshal([]byte(line), &env) == nil && strings.TrimSpace(env.ConversationID) != "" {
+			found = strings.TrimSpace(env.ConversationID)
+		}
+	}
+	return found
+}
+
+func (magiStrategy) sessionID(rawStdout string) string {
+	sc := bufio.NewScanner(strings.NewReader(rawStdout))
+	sc.Buffer(make([]byte, 64*1024), 2*1024*1024)
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if strings.HasPrefix(line, "{") {
 			var ev struct {
-				SessionID string `json:"session_id"`
+				SessionID string `json:"sessionId"`
 			}
 			if json.Unmarshal([]byte(line), &ev) == nil && strings.TrimSpace(ev.SessionID) != "" {
-				found = strings.TrimSpace(ev.SessionID)
+				return strings.TrimSpace(ev.SessionID)
+			}
+		} else if strings.HasPrefix(line, "[magi] session:") {
+			if cand := strings.TrimSpace(strings.TrimPrefix(line, "[magi] session:")); cand != "" {
+				return cand
 			}
 		}
-		return found
-	case "codex":
-		sc := bufio.NewScanner(strings.NewReader(rawStdout))
-		sc.Buffer(make([]byte, 64*1024), 2*1024*1024)
-		for sc.Scan() {
-			line := strings.TrimSpace(sc.Text())
-			if !strings.HasPrefix(line, "{") {
-				continue
-			}
-			var ev struct {
-				Type      string `json:"type"`
-				ThreadID  string `json:"thread_id"`
-				SessionID string `json:"session_id"`
-			}
-			if json.Unmarshal([]byte(line), &ev) == nil {
-				if ev.Type == "thread.started" && strings.TrimSpace(ev.ThreadID) != "" {
-					return strings.TrimSpace(ev.ThreadID)
-				}
-				if strings.TrimSpace(ev.SessionID) != "" {
-					return strings.TrimSpace(ev.SessionID)
-				}
-			}
-		}
-	case "opencode":
-		sc := bufio.NewScanner(strings.NewReader(rawStdout))
-		sc.Buffer(make([]byte, 64*1024), 2*1024*1024)
-		var found string
-		for sc.Scan() {
-			line := strings.TrimSpace(sc.Text())
-			if !strings.HasPrefix(line, "{") {
-				continue
-			}
-			var ev struct {
-				SessionID string `json:"sessionID"`
-			}
-			if json.Unmarshal([]byte(line), &ev) == nil && strings.TrimSpace(ev.SessionID) != "" {
-				found = strings.TrimSpace(ev.SessionID)
-			}
-		}
-		return found
 	}
 	return ""
 }
 
-// MagiUsesAntigravityProvider reports whether `argv` selects the `antigravity` shim plugin inside `magi`.
+func (claudeStrategy) sessionID(rawStdout string) string {
+	sc := bufio.NewScanner(strings.NewReader(rawStdout))
+	sc.Buffer(make([]byte, 64*1024), 2*1024*1024)
+	var found string
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if !strings.HasPrefix(line, "{") {
+			continue
+		}
+		var ev struct {
+			SessionID string `json:"session_id"`
+		}
+		if json.Unmarshal([]byte(line), &ev) == nil && strings.TrimSpace(ev.SessionID) != "" {
+			found = strings.TrimSpace(ev.SessionID)
+		}
+	}
+	return found
+}
 
+func (codexStrategy) sessionID(rawStdout string) string {
+	sc := bufio.NewScanner(strings.NewReader(rawStdout))
+	sc.Buffer(make([]byte, 64*1024), 2*1024*1024)
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if !strings.HasPrefix(line, "{") {
+			continue
+		}
+		var ev struct {
+			Type      string `json:"type"`
+			ThreadID  string `json:"thread_id"`
+			SessionID string `json:"session_id"`
+		}
+		if json.Unmarshal([]byte(line), &ev) == nil {
+			if ev.Type == "thread.started" && strings.TrimSpace(ev.ThreadID) != "" {
+				return strings.TrimSpace(ev.ThreadID)
+			}
+			if strings.TrimSpace(ev.SessionID) != "" {
+				return strings.TrimSpace(ev.SessionID)
+			}
+		}
+	}
+	return ""
+}
+
+func (openCodeStrategy) sessionID(rawStdout string) string {
+	sc := bufio.NewScanner(strings.NewReader(rawStdout))
+	sc.Buffer(make([]byte, 64*1024), 2*1024*1024)
+	var found string
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if !strings.HasPrefix(line, "{") {
+			continue
+		}
+		var ev struct {
+			SessionID string `json:"sessionID"`
+		}
+		if json.Unmarshal([]byte(line), &ev) == nil && strings.TrimSpace(ev.SessionID) != "" {
+			found = strings.TrimSpace(ev.SessionID)
+		}
+	}
+	return found
+}
+
+// InjectNativeResumeArg validates the session ID before applying CLI-specific syntax.
 func InjectNativeResumeArg(harness string, argv []string, nativeSessionID string) ([]string, bool) {
 	id := strings.TrimSpace(nativeSessionID)
 	if id == "" || strings.HasPrefix(id, "-") || strings.ContainsAny(id, " \t\r\n()\"';|&$`") || ValidateModelName(id) != nil {
 		return argv, false
 	}
-	switch harness {
-	case "agy":
-		if slices.Contains(argv, "--conversation") || slices.Contains(argv, "--resume") || slices.Contains(argv, "-r") {
-			return argv, false
-		}
-		out := make([]string, 0, len(argv)+2)
-		if len(argv) > 0 && argv[0] == "chat" {
-			out = append(out, "chat", "--conversation", id)
-			out = append(out, argv[1:]...)
-		} else {
-			out = append(out, "--conversation", id)
-			out = append(out, argv...)
-		}
-		return out, true
-	case "magi":
-		if slices.Contains(argv, "-session") {
-			return argv, false
-		}
-		out := make([]string, 0, len(argv)+2)
-		out = append(out, "-session", id)
-		out = append(out, argv...)
-		return out, true
-	case "claude":
-		if slices.Contains(argv, "--resume") || slices.Contains(argv, "-r") || slices.Contains(argv, "--continue") {
-			return argv, false
-		}
-		out := make([]string, 0, len(argv)+2)
-		out = append(out, "--resume", id)
-		out = append(out, argv...)
-		return out, true
-	case "codex":
-		if len(argv) == 0 || argv[0] != "exec" || slices.Contains(argv, "resume") {
-			return argv, false
-		}
-		out := make([]string, 0, len(argv)+3)
-		for _, a := range argv {
-			if a == "--ephemeral" || a == "-" {
-				continue
-			}
-			out = append(out, a)
-		}
-		out = append(out, "resume", id, "-")
-		return out, true
-	case "opencode":
-		if slices.Contains(argv, "--session") || slices.Contains(argv, "-s") || slices.Contains(argv, "--continue") {
-			return argv, false
-		}
-		out := make([]string, 0, len(argv)+2)
-		inserted := false
-		for i, a := range argv {
-			if a == "--archived" {
-				continue
-			}
-			out = append(out, a)
-			if i == 0 && a == "run" {
-				out = append(out, "--session", id)
-				inserted = true
-			}
-		}
-		if !inserted {
-			out = append([]string{"--session", id}, out...)
-		}
-		return out, true
-	default:
+	return strategyFor(harness).resumeArgs(argv, id)
+}
+
+func (agyStrategy) resumeArgs(argv []string, id string) ([]string, bool) {
+	if slices.Contains(argv, "--conversation") || slices.Contains(argv, "--resume") || slices.Contains(argv, "-r") {
 		return argv, false
 	}
+	out := make([]string, 0, len(argv)+2)
+	if len(argv) > 0 && argv[0] == "chat" {
+		out = append(out, "chat", "--conversation", id)
+		out = append(out, argv[1:]...)
+	} else {
+		out = append(out, "--conversation", id)
+		out = append(out, argv...)
+	}
+	return out, true
+}
+
+func (magiStrategy) resumeArgs(argv []string, id string) ([]string, bool) {
+	if slices.Contains(argv, "-session") {
+		return argv, false
+	}
+	out := make([]string, 0, len(argv)+2)
+	out = append(out, "-session", id)
+	out = append(out, argv...)
+	return out, true
+}
+
+func (claudeStrategy) resumeArgs(argv []string, id string) ([]string, bool) {
+	if slices.Contains(argv, "--resume") || slices.Contains(argv, "-r") || slices.Contains(argv, "--continue") {
+		return argv, false
+	}
+	out := make([]string, 0, len(argv)+2)
+	out = append(out, "--resume", id)
+	out = append(out, argv...)
+	return out, true
+}
+
+func (codexStrategy) resumeArgs(argv []string, id string) ([]string, bool) {
+	if len(argv) == 0 || argv[0] != "exec" || slices.Contains(argv, "resume") {
+		return argv, false
+	}
+	out := make([]string, 0, len(argv)+3)
+	for _, a := range argv {
+		if a == "--ephemeral" || a == "-" {
+			continue
+		}
+		out = append(out, a)
+	}
+	out = append(out, "resume", id, "-")
+	return out, true
+}
+
+func (openCodeStrategy) resumeArgs(argv []string, id string) ([]string, bool) {
+	if slices.Contains(argv, "--session") || slices.Contains(argv, "-s") || slices.Contains(argv, "--continue") {
+		return argv, false
+	}
+	out := make([]string, 0, len(argv)+2)
+	inserted := false
+	for i, a := range argv {
+		if a == "--archived" {
+			continue
+		}
+		out = append(out, a)
+		if i == 0 && a == "run" {
+			out = append(out, "--session", id)
+			inserted = true
+		}
+	}
+	if !inserted {
+		out = append([]string{"--session", id}, out...)
+	}
+	return out, true
 }
 
 func unwrapMarkdownFence(text string) string {
