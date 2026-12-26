@@ -612,8 +612,8 @@ func (s *Service) CheckDeploymentTierTransition(configuredTier string, hasConfig
 // ValidateLedgerForTier ensures switching to airgapped or vpc-private is rejected if open-zone Seats,
 // Cases, or Issues already exist in the ledger.
 func (s *Service) ValidateLedgerForTier(ctx context.Context, tier string) error {
-	clean := strings.TrimSpace(tier)
-	if clean != "airgapped" && clean != "vpc-private" {
+	clean := zone.NormalizeDeploymentTier(tier)
+	if !clean.ForbidsOpenZone() {
 		return nil
 	}
 	seats, err := s.ListSeats(ctx, zone.Secure)
@@ -837,16 +837,7 @@ func (s *Service) EnforcePersistedDeploymentTier(configuredTier string, hasConfi
 }
 
 func deploymentTierRank(tier string) int {
-	switch strings.TrimSpace(tier) {
-	case "airgapped":
-		return 3
-	case "vpc-private":
-		return 2
-	case "hybrid-zones":
-		return 1
-	default:
-		return 0
-	}
+	return zone.NormalizeDeploymentTier(tier).Rank()
 }
 
 func readPersistedDeploymentTier(stateRoot string) string {
@@ -887,11 +878,8 @@ func writePersistedDeploymentTier(stateRoot, tier string) error {
 
 func (s *Service) checkZoneAllowedByTier(z zone.Zone) error {
 	tier := s.DeploymentTier()
-	switch tier {
-	case "airgapped", "vpc-private":
-		if z == zone.Open {
-			return fmt.Errorf("%w (%s)", ErrTierForbidsOpenZone, tier)
-		}
+	if tier.ForbidsOpenZone() && z == zone.Open {
+		return fmt.Errorf("%w (%s)", ErrTierForbidsOpenZone, tier)
 	}
 	return nil
 }

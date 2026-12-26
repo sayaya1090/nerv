@@ -157,9 +157,8 @@ func (s *Service) tagImportedIssue(ctx context.Context, iss *delivery.Issue, ei 
 		restorePrevious()
 		return
 	}
-	switch r.Verdict {
-	case "defect", "environment", "enhancement", "question", "other", "unclassified":
-	default:
+	verdictHandling := delivery.NormalizeIssueHandling(r.Verdict)
+	if !verdictHandling.ValidTriageCategory() || verdictHandling == "" {
 		restorePrevious()
 		return
 	}
@@ -176,21 +175,20 @@ func (s *Service) tagImportedIssue(ctx context.Context, iss *delivery.Issue, ei 
 			return
 		}
 	}
-	iss.Tags.Handling = r.Verdict
+	iss.Tags.Handling = verdictHandling
 	iss.Tags.Features = mergeUniqueStrings(nil, chosenFeatures)
 	iss.Tags.TargetRepos = mergeUniqueStrings(nil, chosenRepos)
 	iss.ClassificationKey = key
 }
 
 type issueHandlingChange struct {
-	IssueID  string `json:"issue_id"`
-	Handling string `json:"handling"`
+	IssueID  string                 `json:"issue_id"`
+	Handling delivery.IssueHandling `json:"handling"`
 }
 
 func (s *Service) SetIssueHandling(ctx context.Context, id, handling string) (zone.Zone, error) {
-	switch handling {
-	case "", "defect", "environment", "enhancement", "question", "other", "unclassified":
-	default:
+	norm := delivery.NormalizeIssueHandling(handling)
+	if !norm.ValidTriageCategory() {
 		return "", fmt.Errorf("unknown handling type %q", handling)
 	}
 	issues, err := s.ListIssues(ctx, zone.Secure)
@@ -201,7 +199,7 @@ func (s *Service) SetIssueHandling(ctx context.Context, id, handling string) (zo
 	if !ok {
 		return "", ErrIssueNotFound
 	}
-	data, _ := json.Marshal(issueHandlingChange{id, handling})
+	data, _ := json.Marshal(issueHandlingChange{id, norm})
 	_, err = s.store.AppendGlobal(ctx, iss.Zone, ledger.Event{Type: ledger.IssueHandlingSet, Zone: iss.Zone, Actor: ledger.Actor{Kind: "manager", ID: "local"}, Data: data})
 	return iss.Zone, err
 }

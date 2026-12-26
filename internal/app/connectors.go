@@ -119,7 +119,7 @@ func (s *Service) ListConnectors(readerZone zone.Zone) ([]ConnectorInfo, error) 
 }
 
 func (s *Service) resolveConnector(name string) (port.ExternalConnector, error) {
-	if s.DeploymentTier() == "airgapped" {
+	if s.DeploymentTier().ForbidsExternalConnectors() {
 		return nil, ErrTierForbidsExternalConnect
 	}
 	conn, ok := s.connectorByName(name)
@@ -219,7 +219,7 @@ func (s *Service) checkOutboundConnectorPolicy(conn port.ExternalConnector) erro
 	if isPrivateOrInternalOrigin(origin) {
 		return nil
 	}
-	if s.DeploymentTier() == "vpc-private" {
+	if s.DeploymentTier() == zone.TierVPCPrivate {
 		return fmt.Errorf("%w: %s (%s) under vpc-private tier", ErrSecurePublicPushBlocked, conn.Name(), origin)
 	}
 	if !insp.AllowsPublicPush() {

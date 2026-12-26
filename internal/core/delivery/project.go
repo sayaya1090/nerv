@@ -43,7 +43,7 @@ type ProjectMilestoneSpec struct {
 	Script      string            `json:"script,omitempty"`    // repo-relative script path when mode == "script"
 	ScriptArgs  []string          `json:"script_args,omitempty"` // optional arguments when mode == "script"
 	Detached    bool              `json:"detached,omitempty"`  // run in independent process group when mode == "script"
-	Trigger        string            `json:"trigger,omitempty"`         // "observe" (default) | "dispatch"
+	Trigger        MilestoneTrigger      `json:"trigger,omitempty"`         // TriggerObserve (default) | TriggerDispatch
 	Report          string                `json:"report,omitempty"`           // normalized report filename
 	PublishArtifact string                `json:"publish_artifact,omitempty"` // CI artifact deliverable to pull & publish to Hub ("<artifact>:<path>" or "<path>")
 	Platforms      map[string]string     `json:"platforms,omitempty"`       // platform -> CI job name
@@ -56,7 +56,7 @@ type ProjectMilestoneSpec struct {
 // Project groups a repository, CI/GitOps/canary/doc connectors, default planner seat,
 // deployment defaults, and release milestone policy into a reusable release automation profile.
 type Project struct {
-	DeploymentMode     string                 `json:"deployment_mode,omitempty"`
+	DeploymentMode     DeploymentMode         `json:"deployment_mode,omitempty"`
 	WorkspaceID        string                 `json:"workspace_id,omitempty"`
 	ProjectID          string                 `json:"project_id"`
 	Name               string                 `json:"name"`
@@ -153,9 +153,9 @@ func NormalizeProject(p Project) Project {
 				}
 				m.ScriptArgs = args
 			}
-			m.Trigger = strings.TrimSpace(m.Trigger)
-			if m.Mode == "ci_auto" && m.Trigger == "" {
-				m.Trigger = "observe"
+			m.Trigger = NormalizeMilestoneTrigger(string(m.Trigger))
+			if m.Mode == MilestoneModeCIAuto && m.Trigger == "" {
+				m.Trigger = TriggerObserve
 			}
 			m.Report = strings.TrimSpace(m.Report)
 			if len(m.Platforms) > 0 {
@@ -226,10 +226,10 @@ func NormalizeProject(p Project) Project {
 
 // ValidateProject enforces structural invariants for a release Project profile.
 func ValidateProject(p Project) error {
-	if p.DeploymentMode != "" && p.DeploymentMode != "record" && p.DeploymentMode != "sync" {
+	if !p.DeploymentMode.Valid() {
 		return errors.New("invalid deployment mode")
 	}
-	if p.DeploymentMode == "sync" && (p.GitOpsConnector == "" || p.GitOpsApp == "") {
+	if p.DeploymentMode == DeployModeSync && (p.GitOpsConnector == "" || p.GitOpsApp == "") {
 		return errors.New("sync requires a GitOps connector and application")
 	}
 	p = NormalizeProject(p)
@@ -303,7 +303,7 @@ func ValidateProject(p Project) error {
 			if m.Workflow == "" {
 				return fmt.Errorf("workflow is required for ci_auto milestone %q", m.MilestoneID)
 			}
-			if m.Trigger != "observe" && m.Trigger != "dispatch" {
+			if m.Trigger != TriggerObserve && m.Trigger != TriggerDispatch {
 				return fmt.Errorf("invalid trigger %q for milestone %q", m.Trigger, m.MilestoneID)
 			}
 		}
@@ -358,7 +358,7 @@ func (p Project) LastDeployedTag(releases map[string]Release) string {
 			latest, chosen = at, r
 		}
 	}
-	if p.DeploymentMode == "sync" && ValidCommitRevision(chosen.Deployment.CandidateSHA) {
+	if p.DeploymentMode == DeployModeSync && ValidCommitRevision(chosen.Deployment.CandidateSHA) {
 		return chosen.Deployment.CandidateSHA
 	}
 	return chosen.Version

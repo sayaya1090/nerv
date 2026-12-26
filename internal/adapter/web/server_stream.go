@@ -36,7 +36,7 @@ func releaseHasActiveCITests(rel delivery.Release) bool {
 		}
 		// Keep watching unblocked observe-mode workflows while pending or failed so manual
 		// GitHub Actions re-runs (attempt 2+) are observed automatically without manual refresh.
-		if m.Trigger == "observe" && cleanSHA != "" && (m.Status == delivery.MilestonePending || m.Status == delivery.MilestoneFailed) {
+		if m.Trigger == delivery.TriggerObserve && cleanSHA != "" && (m.Status == delivery.MilestonePending || m.Status == delivery.MilestoneFailed) {
 			if d, ok := rel.TestDispatchFor(m.StageID, m.Workflow); !ok || strings.EqualFold(strings.TrimSpace(d.CandidateSHA), cleanSHA) {
 				return true
 			}

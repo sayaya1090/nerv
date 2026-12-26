@@ -79,7 +79,7 @@ func (s *Service) candidateTestPolicy(ctx context.Context, p delivery.Project, s
 	p.Milestones = nil
 	for _, id := range slices.Sorted(maps.Keys(manifest.Milestones)) {
 		m := manifest.Milestones[id]
-		p.Milestones = append(p.Milestones, delivery.ProjectMilestoneSpec{MilestoneID: id, Title: m.Title, Mode: "ci_auto", Environment: m.Environment, TestKind: m.TestKind, Workflow: m.Workflow, Trigger: m.Trigger, Platforms: m.Platforms, WorkflowInputs: m.WorkflowInputs, Report: m.Report, Required: m.Required})
+		p.Milestones = append(p.Milestones, delivery.ProjectMilestoneSpec{MilestoneID: id, Title: m.Title, Mode: delivery.MilestoneModeCIAuto, Environment: m.Environment, TestKind: m.TestKind, Workflow: m.Workflow, Trigger: delivery.NormalizeMilestoneTrigger(m.Trigger), Platforms: m.Platforms, WorkflowInputs: m.WorkflowInputs, Report: m.Report, Required: m.Required})
 	}
 	p = delivery.NormalizeProject(p)
 	return p, delivery.ValidateProject(p)

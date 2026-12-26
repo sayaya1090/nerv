@@ -128,12 +128,12 @@ const (
 // Issue connects inbound Feedback signals to problem-solving Cases and outbound Releases.
 // IssueTags separates observed source metadata from optional model classifications.
 type IssueTags struct {
-	Labels      []string `json:"labels,omitempty"`
-	ErrorCodes  []string `json:"error_codes,omitempty"`
-	Attachments []string `json:"attachments,omitempty"`
-	Handling    string   `json:"handling,omitempty"`
-	Features    []string `json:"features,omitempty"`
-	TargetRepos []string `json:"target_repos,omitempty"`
+	Labels      []string      `json:"labels,omitempty"`
+	ErrorCodes  []string      `json:"error_codes,omitempty"`
+	Attachments []string      `json:"attachments,omitempty"`
+	Handling    IssueHandling `json:"handling,omitempty"`
+	Features    []string      `json:"features,omitempty"`
+	TargetRepos []string      `json:"target_repos,omitempty"`
 }
 
 // IssueComment records a discussion comment synchronized from an external tracker issue
@@ -147,7 +147,7 @@ type IssueComment struct {
 }
 
 type Issue struct {
-	HandlingOverride   string            `json:"handling_override,omitempty"`
+	HandlingOverride   IssueHandling     `json:"handling_override,omitempty"`
 	SourceConnector    string            `json:"source_connector,omitempty"`
 	SourceRepo         string            `json:"source_repo,omitempty"`
 	SourceCreatedAt    string            `json:"source_created_at,omitempty"`

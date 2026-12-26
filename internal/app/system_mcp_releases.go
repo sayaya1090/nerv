@@ -147,7 +147,7 @@ func (s *Service) mcpReleaseUpdatePlan(ctx context.Context, st archetype.Seat, a
 		return nil, errors.New("release_id is required")
 	}
 	if wsScope, role, scoped := s.mcpScopedWorkspace(ctx); scoped {
-		if role == "viewer" {
+		if role.IsReadOnly() {
 			return nil, errors.New("viewer role cannot modify releases")
 		}
 		rels, err := s.ListReleases(ctx, st.Zone)
@@ -200,7 +200,7 @@ func (s *Service) mcpReleaseRequestDeploy(ctx context.Context, st archetype.Seat
 		return nil, errors.New("release_id is required")
 	}
 	wsScope, role, scoped := s.mcpScopedWorkspace(ctx)
-	if scoped && role == "viewer" {
+	if scoped && role.IsReadOnly() {
 		return nil, errors.New("viewer role cannot request deployment approval")
 	}
 	rels, err := s.ListReleases(ctx, st.Zone)
@@ -253,7 +253,7 @@ func (s *Service) mcpReleaseRequestWaive(ctx context.Context, st archetype.Seat,
 		return nil, errors.New("release_id, milestone_id, and reason are required")
 	}
 	wsScope, role, scoped := s.mcpScopedWorkspace(ctx)
-	if scoped && role == "viewer" {
+	if scoped && role.IsReadOnly() {
 		return nil, errors.New("viewer role cannot request milestone waive")
 	}
 	rels, err := s.ListReleases(ctx, st.Zone)

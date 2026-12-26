@@ -92,7 +92,7 @@ func NormalizeReleaseCandidates(in []ReleaseCandidateTarget) []ReleaseCandidateT
 }
 
 type DeploymentPlan struct {
-	Mode              string                   `json:"mode,omitempty"`
+	Mode              DeploymentMode           `json:"mode,omitempty"`
 	Rollout           *Rollout                 `json:"rollout,omitempty"`
 	Environment       DeployEnvironment        `json:"environment"`
 	Strategy          DeployStrategy           `json:"strategy"`

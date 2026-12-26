@@ -296,7 +296,7 @@ func buildJudgesFromConfig(cfg *config.Config, opts Options) (map[zone.Zone]port
 					binOverride = strings.TrimSpace(dp.Binary)
 					familyOverride = strings.TrimSpace(dp.ModelFamily)
 				}
-				isolateSecNet := cfg.DeploymentTier == "airgapped" || cfg.DeploymentTier == "vpc-private"
+				isolateSecNet := zone.NormalizeDeploymentTier(cfg.DeploymentTier).ForbidsOpenZone()
 				d := delegate.NewCLIDelegate(delegate.Config{
 					Harness:              harness,
 					WorkerContext:        opts.WorkerContext,

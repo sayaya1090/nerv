@@ -13,8 +13,36 @@ import (
 	"sync"
 )
 
+// UICommandType classifies interactive console UI commands emitted by nerv_ui_guide / nerv_render_diagram.
+type UICommandType string
+
+const (
+	UICmdNavigate  UICommandType = "navigate"
+	UICmdHighlight UICommandType = "highlight"
+	UICmdAttention UICommandType = "attention"
+	UICmdScroll    UICommandType = "scroll"
+	UICmdNotify    UICommandType = "notify"
+	UICmdFill      UICommandType = "fill"
+	UICmdDiagram   UICommandType = "diagram"
+)
+
+// NormalizeUICommandType trims whitespace and lowercases a raw UI command type.
+func NormalizeUICommandType(raw string) UICommandType {
+	return UICommandType(strings.ToLower(strings.TrimSpace(raw)))
+}
+
+// Valid reports whether t is a recognized UICommandType enum value.
+func (t UICommandType) Valid() bool {
+	switch t {
+	case UICmdNavigate, UICmdHighlight, UICmdAttention, UICmdScroll, UICmdNotify, UICmdFill, UICmdDiagram:
+		return true
+	default:
+		return false
+	}
+}
+
 type UICommand struct {
-	Type        string            `json:"type"`                  // navigate | highlight | attention | scroll | notify | fill
+	Type        UICommandType     `json:"type"`                  // navigate | highlight | attention | scroll | notify | fill | diagram
 	Path        string            `json:"path,omitempty"`        // internal console path for navigate (e.g. /releases)
 	Selector    string            `json:"selector,omitempty"`    // canonical CSS selector
 	TargetID    string            `json:"target_id,omitempty"`   // domain ID (REL-42, CASE-18, etc.)
@@ -89,7 +117,7 @@ func withUICommandCollector(ctx context.Context, col *uiCommandCollector) contex
 // so read and write MCP tools enforce the exact same workspace isolation as the web API.
 type MCPCallerScope struct {
 	WorkspaceID        string
-	Role               string // "node_admin", "admin", "operator", "viewer", ""
+	Role               zone.CallerRole // RoleNodeAdmin, RoleAdmin, RoleOperator, RoleViewer, ""
 	CaseID             string
 	VerificationTarget *caseflow.VerificationTarget
 }
@@ -108,14 +136,14 @@ func mcpCallerScopeFrom(ctx context.Context) (MCPCallerScope, bool) {
 
 // mcpScopedWorkspace returns the bound workspace and role when the MCP turn is restricted
 // to a specific workspace (i.e. non-node-admin workspace user, or explicit workspace scope).
-func (s *Service) mcpScopedWorkspace(ctx context.Context) (workspace.Workspace, string, bool) {
+func (s *Service) mcpScopedWorkspace(ctx context.Context) (workspace.Workspace, zone.CallerRole, bool) {
 	sc, ok := mcpCallerScopeFrom(ctx)
 	if !ok {
 		return workspace.Workspace{}, "", false
 	}
 	wsID := strings.TrimSpace(sc.WorkspaceID)
-	role := strings.ToLower(strings.TrimSpace(sc.Role))
-	if wsID == "" || role == "node_admin" {
+	role := zone.NormalizeCallerRole(string(sc.Role))
+	if wsID == "" || role == zone.RoleNodeAdmin {
 		return workspace.Workspace{}, role, false
 	}
 	ws, exists := s.Workspace(wsID)
@@ -202,7 +230,7 @@ func (s *Service) mcpUIGuide(ctx context.Context, args json.RawMessage) (any, er
 	var accepted []UICommand
 	for _, raw := range a.Commands {
 		cmd := UICommand{
-			Type:        strings.ToLower(strings.TrimSpace(raw.Type)),
+			Type:        NormalizeUICommandType(string(raw.Type)),
 			Path:        strings.TrimSpace(raw.Path),
 			Selector:    normalizeGuideSelector(raw.Selector),
 			TargetID:    strings.TrimSpace(raw.TargetID),
@@ -214,29 +242,29 @@ func (s *Service) mcpUIGuide(ctx context.Context, args json.RawMessage) (any, er
 			Value:       raw.Value,
 		}
 		switch cmd.Type {
-		case "navigate":
+		case UICmdNavigate:
 			if !strings.HasPrefix(cmd.Path, "/") || strings.Contains(cmd.Path, "..") || strings.Contains(cmd.Path, "://") {
 				return nil, fmt.Errorf("invalid navigate path %q", cmd.Path)
 			}
-		case "highlight", "scroll":
+		case UICmdHighlight, UICmdScroll:
 			if cmd.Selector == "" && cmd.TargetID == "" {
 				return nil, fmt.Errorf("%s requires selector or target_id", cmd.Type)
 			}
-		case "attention":
+		case UICmdAttention:
 			if cmd.Selector == "" && cmd.TargetID == "" {
 				return nil, errors.New("attention requires selector or target_id")
 			}
 			if cmd.Style == "" {
 				cmd.Style = "coachmark"
 			}
-		case "notify":
+		case UICmdNotify:
 			if cmd.Message == "" {
 				return nil, errors.New("notify requires message")
 			}
 			if cmd.Level == "" {
 				cmd.Level = "info"
 			}
-		case "fill":
+		case UICmdFill:
 			if len(raw.Fields) > 0 {
 				if len(raw.Fields) > 20 {
 					return nil, errors.New("fill fields cannot exceed 20 entries per command")
@@ -301,7 +329,7 @@ func (s *Service) mcpRenderDiagram(ctx context.Context, args json.RawMessage) (a
 		return nil, errors.New("mermaid source exceeds 32 KiB limit")
 	}
 	cmd := UICommand{
-		Type:        "diagram",
+		Type:        UICmdDiagram,
 		Description: strings.TrimSpace(a.Title),
 		Message:     src,
 	}

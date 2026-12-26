@@ -260,7 +260,7 @@ func (s *Service) handleSystemMCP(ctx context.Context, st archetype.Seat, method
 		return nil, true, zone.ErrZoneWriteDownDenied
 	}
 	if spec.Mutates {
-		if _, role, scoped := s.mcpScopedWorkspace(ctx); scoped && role == "viewer" {
+		if _, role, scoped := s.mcpScopedWorkspace(ctx); scoped && role.IsReadOnly() {
 			return nil, true, fmt.Errorf("viewer role cannot invoke mutating tool %q", spec.Name)
 		}
 	}

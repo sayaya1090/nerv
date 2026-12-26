@@ -85,14 +85,33 @@ type Appetite struct {
 	SpentCostUSD float64 `json:"spent_cost_usd"`
 }
 
-// RiskTier classifies manager decision cards to prevent rubber-stamp approval fatigue.
+// RiskTier (aliased as DecisionRiskTier) classifies manager decision cards to prevent rubber-stamp approval fatigue.
 type RiskTier string
+
+// DecisionRiskTier is an explicit alias for RiskTier.
+type DecisionRiskTier = RiskTier
 
 const (
 	RiskLow    RiskTier = "low"
 	RiskMedium RiskTier = "medium"
 	RiskHigh   RiskTier = "high"
 )
+
+// Valid reports whether r is a recognized non-empty RiskTier enum value.
+func (r RiskTier) Valid() bool {
+	switch r {
+	case RiskLow, RiskMedium, RiskHigh:
+		return true
+	default:
+		return false
+	}
+}
+
+// ParseRiskTier normalizes raw and returns the matching RiskTier if valid.
+func ParseRiskTier(raw string) (RiskTier, bool) {
+	t := RiskTier(strings.ToLower(strings.TrimSpace(raw)))
+	return t, t.Valid()
+}
 
 // DefaultRiskTier assigns canonical risk tiers based on blast radius and security boundary impact.
 func DefaultRiskTier(kind DecisionKind) RiskTier {
@@ -175,9 +194,9 @@ type DecisionItem struct {
 	SelectedOption   string              `json:"selected_option,omitempty"`
 }
 
-// EffectiveRiskTier returns d.RiskTier when explicitly set, or DefaultRiskTier(d.Kind) otherwise.
+// EffectiveRiskTier returns d.RiskTier when explicitly set to a valid RiskTier, or DefaultRiskTier(d.Kind) otherwise.
 func (d DecisionItem) EffectiveRiskTier() RiskTier {
-	if d.RiskTier != "" {
+	if d.RiskTier.Valid() {
 		return d.RiskTier
 	}
 	return DefaultRiskTier(d.Kind)

@@ -69,7 +69,7 @@ func (s *Service) HandleExternalCaseWebhook(
 	headers map[string]string,
 	body []byte,
 ) (WebhookCaseTriggerResult, error) {
-	if s.DeploymentTier() == "airgapped" {
+	if s.DeploymentTier().ForbidsExternalConnectors() {
 		return WebhookCaseTriggerResult{}, ErrTierForbidsExternalConnect
 	}
 	conn, err := s.resolveConnector(name)

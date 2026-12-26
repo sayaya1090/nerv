@@ -444,7 +444,7 @@ func (p *tomlParser) applyProjectField(key, val string, lineNo int) error {
 	case "ci_connector":
 		pr.CIConnector = strings.TrimSpace(s)
 	case "deployment_mode":
-		pr.DeploymentMode = s
+		pr.DeploymentMode = delivery.NormalizeDeploymentMode(s)
 	case "gitops_connector":
 		pr.GitOpsConnector = strings.TrimSpace(s)
 	case "gitops_app":
@@ -574,7 +574,7 @@ func (p *tomlParser) applyProjectMilestoneField(key, val string, lineNo int) err
 		case "script":
 			pr.Milestones[idx].Script = strings.TrimSpace(s)
 		case "trigger":
-			pr.Milestones[idx].Trigger = strings.TrimSpace(s)
+			pr.Milestones[idx].Trigger = delivery.NormalizeMilestoneTrigger(s)
 		case "report":
 			pr.Milestones[idx].Report = strings.TrimSpace(s)
 		case "publish_artifact":

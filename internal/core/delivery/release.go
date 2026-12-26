@@ -111,7 +111,7 @@ type TestMilestone struct {
 	Attachments            []MilestoneAttachment `json:"attachments,omitempty"`
 	DueDate                string                `json:"due_date,omitempty"`
 	VerifyWith             string                `json:"verify_with,omitempty"`
-	Trigger                string                `json:"trigger,omitempty"`
+	Trigger                MilestoneTrigger      `json:"trigger,omitempty"`
 	Workflow               string                `json:"workflow,omitempty"`
 	Script                 string                `json:"script,omitempty"`
 	ScriptArgs             []string              `json:"script_args,omitempty"`

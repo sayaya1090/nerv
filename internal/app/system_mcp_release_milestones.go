@@ -56,7 +56,7 @@ func (s *Service) mcpReleaseUpdateMilestone(ctx context.Context, st archetype.Se
 	}
 	rel, relFound := rels[relID]
 	if wsScope, role, scoped := s.mcpScopedWorkspace(ctx); scoped {
-		if role == "viewer" {
+		if role.IsReadOnly() {
 			return nil, errors.New("viewer role cannot modify releases")
 		}
 		if !relFound || rel.WorkspaceID != wsScope.ID {

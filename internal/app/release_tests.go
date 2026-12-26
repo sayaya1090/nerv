@@ -57,7 +57,7 @@ func (s *Service) StartReleaseTestsWithOptions(ctx context.Context, id string, o
 	p, hasProj := s.GetProject(r.ProjectID, r.Zone)
 	projValid := hasProj && p.Zone == r.Zone && p.WorkspaceID == r.WorkspaceID && p.RepoID == r.TargetRepoID
 	hasDispatchCI := slices.ContainsFunc(r.TestSchedule, func(m delivery.TestMilestone) bool {
-		return m.Workflow != "" && m.Trigger == "dispatch"
+		return m.Workflow != "" && m.Trigger == delivery.TriggerDispatch
 	})
 	if !projValid && (hasDispatchCI || filterWorkflow != "") {
 		return errors.New("deployment target unavailable")
@@ -74,7 +74,7 @@ func (s *Service) StartReleaseTestsWithOptions(ctx context.Context, id string, o
 			stageScope = m.StageID
 		}
 		dispatchKey := delivery.TestDispatchKey(stageScope, m.Workflow)
-		if m.Workflow == "" || m.Trigger != "dispatch" || dispatched[dispatchKey] {
+		if m.Workflow == "" || m.Trigger != delivery.TriggerDispatch || dispatched[dispatchKey] {
 			continue
 		}
 		if filterStage != "" && m.StageID != filterStage {
@@ -328,7 +328,7 @@ func (s *Service) recordTestDispatch(ctx context.Context, plan delivery.Release,
 			curDisp = r.TestDispatches[workflow]
 		}
 		if !ok || !r.State.CanDeploy() || r.Deployment.CandidateSHA != plan.Deployment.CandidateSHA || r.Deployment.Connector != plan.Deployment.Connector || curDisp != before || !slices.ContainsFunc(r.TestSchedule, func(m delivery.TestMilestone) bool {
-			return m.Workflow == workflow && m.StageID == stage && m.Trigger == "dispatch"
+			return m.Workflow == workflow && m.StageID == stage && m.Trigger == delivery.TriggerDispatch
 		}) {
 			return port.ErrLedgerSeqConflict
 		}
@@ -365,7 +365,7 @@ func (s *Service) RecoverReleaseTests(ctx context.Context) error {
 			continue
 		}
 		if r.State.CanDeploy() && slices.ContainsFunc(r.TestSchedule, func(m delivery.TestMilestone) bool {
-			if m.Trigger == "dispatch" {
+			if m.Trigger == delivery.TriggerDispatch {
 				return true
 			}
 			isPending := m.Status == "" || m.Status == delivery.MilestonePending

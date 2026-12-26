@@ -25,7 +25,7 @@ func (s *Service) resolveForgeConnectorForMCP(ctx context.Context, st archetype.
 	}
 	var allowed map[string]bool
 	if wsScope, role, scoped := s.mcpScopedWorkspace(ctx); scoped {
-		if requireWrite && role == "viewer" {
+		if requireWrite && role.IsReadOnly() {
 			return nil, nil, fmt.Errorf("viewer role cannot modify %s issues or pull/merge requests", displayName)
 		}
 		allowed = make(map[string]bool, len(wsScope.Connectors))

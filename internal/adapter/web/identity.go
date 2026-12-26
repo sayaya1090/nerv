@@ -95,12 +95,12 @@ type userGrant struct {
 	ManagedSeats   []string          `json:"managed_seats,omitempty"`
 	Issuer         string            `json:"issuer"`
 	Subject        string            `json:"subject"`
-	Role           string            `json:"role"`
+	Role           zone.CallerRole   `json:"role"`
 	Scope          zone.Zone         `json:"scope"`
 }
 
 func (g userGrant) valid() bool {
-	if g.Role == "member" {
+	if g.Role == zone.RoleMember {
 		for id, role := range g.WorkspaceRoles {
 			if !workspace.ValidID(id) || !validWorkspaceRole(role) {
 				return false
@@ -109,7 +109,7 @@ func (g userGrant) valid() bool {
 	} else if len(g.WorkspaceRoles) != 0 {
 		return false
 	}
-	return g.Issuer != "" && strings.TrimSpace(g.Subject) != "" && len(g.Subject) <= 255 && g.Scope.Valid() && (g.Role == "member" || g.Role == "viewer" || g.Role == "operator" || g.Role == "admin" && g.Scope == zone.Secure)
+	return g.Issuer != "" && strings.TrimSpace(g.Subject) != "" && len(g.Subject) <= 255 && g.Scope.Valid() && (g.Role == zone.RoleMember || g.Role == zone.RoleViewer || g.Role == zone.RoleOperator || g.Role == zone.RoleAdmin && g.Scope == zone.Secure)
 }
 
 type loginSession struct {
@@ -347,7 +347,7 @@ func (s *Server) manageUsers(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == "PUT" {
-		if s.svc.HasWorkspaces() && g.Role != "member" && g.Role != "admin" {
+		if s.svc.HasWorkspaces() && g.Role != zone.RoleMember && g.Role != zone.RoleAdmin {
 			writeJSONError(w, 400, "select workspace roles for this account")
 			return
 		}
@@ -365,7 +365,7 @@ func (s *Server) manageUsers(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		for _, id := range g.ManagedSeats {
-			if _, ok := seats[id]; !ok || g.Role == "viewer" {
+			if _, ok := seats[id]; !ok || g.Role == zone.RoleViewer {
 				writeJSONError(w, 400, "agent manager must have work access to the selected seats")
 				return
 			}
@@ -423,7 +423,7 @@ func requestSession(r *http.Request) *loginSession {
 }
 func canOperate(r *http.Request) bool {
 	s := requestSession(r)
-	return s != nil && s.grant.Role == "operator"
+	return s != nil && s.grant.Role == zone.RoleOperator
 }
 func (s *Server) allowCaseWork(w http.ResponseWriter, r *http.Request, id string) bool {
 	if id := r.Header.Get("X-Nerv-Workspace"); id != "" {
