@@ -417,6 +417,7 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 		permHeader := s.formatCaseTurnPermissionHeader(ctx, c, "execute", true)
 		turnPrompt = permHeader + "\n\n" + turnPrompt
 		execCtx, finishRun := s.registerActiveRun(ctx, ActiveRunInfo{
+			Model:          seat.Model,
 			RunID:          runID,
 			CaseID:         c.ID,
 			TaskID:         "case_solve",

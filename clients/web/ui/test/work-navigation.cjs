@@ -74,9 +74,40 @@ async function check(browser, width) {
   console.log('PASS work navigation ' + width);
 }
 
+async function checkUnifiedHistory(browser) {
+  const page = await open(browser, 390);
+  await page.evaluate(() => {
+    const original = window.fetch;
+    const first = {run_id: 'case-turn', case_id: 'CASE-1', status: 'completed', title: 'Case turn'};
+    const second = {run_id: 'RRUN-old', routine_id: 'rt', title: 'Scheduled turn', status: 'ok', delegate: 'agy', model: 'model-at-start'};
+    window.fetch = (url, opts) => {
+      const u = new URL(url, location.href);
+      if (u.pathname !== '/api/work') return original(url, opts);
+      const detail = u.searchParams.get('run_id');
+      const more = u.searchParams.get('cursor') === first.run_id;
+      const runs = detail ? [first, second].filter(r => r.run_id === detail) : [more ? second : first];
+      return Response.json({items: [], routines: [], runs, next_cursor: more || detail ? '' : first.run_id});
+    };
+  });
+  const view = page.locator('.work-view');
+  await view.locator('.work-tabs a').last().tap();
+  await view.locator('a[href*="cursor=case-turn"]').tap();
+  await view.locator('a.work-title[href*="RRUN-old"]').waitFor();
+  assert.equal(await view.locator('.work-title').count(), 1);
+  assert.equal(new URL(page.url()).searchParams.has('type'), false);
+  await view.locator('.work-title').tap();
+  await view.locator('h2').waitFor();
+  assert.match(await view.textContent(), /agy .*model-at-start/);
+  await page.goBack();
+  await view.locator('a.work-title[href*="RRUN-old"]').waitFor();
+  await page.close();
+  console.log('PASS unified work history pagination and detail');
+}
+
 (async () => {
   const browser = await chromium.launch();
   try {
+    await checkUnifiedHistory(browser);
     for (const width of [360, 375, 390, 430, 1440]) await check(browser, width);
   } finally {
     await browser.close();

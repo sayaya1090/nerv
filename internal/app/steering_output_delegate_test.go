@@ -1,10 +1,13 @@
 package app
 
 import (
+	"fmt"
+	"github.com/sayaya1090/nerv/internal/core/workspace"
 	"testing"
 
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/core/archetype"
+	"github.com/sayaya1090/nerv/internal/core/work"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 )
 
@@ -42,7 +45,7 @@ func TestCaseOutputDelegateSurvivesRoutingChangeAndRestart(t *testing.T) {
 				t.Fatalf("seat before %s: %v, %v", tc.run, seats, err)
 			}
 		}
-		_, finish := svc.registerActiveRun(ctx, ActiveRunInfo{CaseID: c.ID, RunID: tc.run, Zone: c.Zone, SeatID: "operator", Delegate: tc.start, Mode: "execute"})
+		_, finish := svc.registerActiveRun(ctx, ActiveRunInfo{CaseID: c.ID, RunID: tc.run, Zone: c.Zone, SeatID: "operator", Delegate: tc.start, Model: tc.start, Mode: "execute"})
 		if tc.run == "before" {
 			if err := svc.SwitchSeatDelegate(ctx, "operator", c.Zone, "codex", "test switch", ""); err != nil {
 				t.Fatal(err)
@@ -55,6 +58,19 @@ func TestCaseOutputDelegateSurvivesRoutingChangeAndRestart(t *testing.T) {
 		}
 	}
 	for _, reader := range []*Service{svc, open()} {
+		visible := []WorkCase{{Case: c}}
+		view := reader.WorkView(zone.Secure, "", visible, work.Query{}, "all", true)
+		if len(view.Runs) != 4 || len(view.Items) != 1 {
+			t.Fatal(view)
+		}
+		for _, r := range view.Runs {
+			if r.Model != r.Delegate || r.StartedAt == "" {
+				t.Errorf("snapshot %+v", r)
+			}
+		}
+		if got := reader.WorkView(zone.Open, "", visible, work.Query{}, "all", true); len(got.Runs)+len(got.Items) != 0 {
+			t.Fatal(got)
+		}
 		rows, err := reader.ListCaseAgentOutputs(ctx, c.ID, c.Zone)
 		if err != nil {
 			t.Fatal(err)
@@ -99,5 +115,48 @@ func TestRestoreRunDelegatesRequiresUnambiguousEvidence(t *testing.T) {
 	restoreRunDelegates(entries)
 	if entries[1].Delegate != "" {
 		t.Fatal("conflicting evidence must remain unknown")
+	}
+}
+
+func TestWorkHistoryBeyondRecentWindow(t *testing.T) {
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(st, nil)
+	c, err := svc.OpenCase(t.Context(), "CASE-916", "audit", zone.Open, 30, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < maxRecentCaseOutputs+3; i++ {
+		entry := CaseAgentOutputEntry{CaseID: c.ID, RunID: fmt.Sprintf("run-%02d", i), TaskID: "allowed", SeatID: "qa", Zone: c.Zone, Status: OutputStatusCompleted, Excerpt: "done", Mode: "execute"}
+		if i == 1 {
+			entry.TaskID = "hidden"
+		}
+		if err := svc.RecordCaseAgentOutput(c.Zone, entry); err != nil {
+			t.Fatal(err)
+		}
+	}
+	source := WorkCase{Case: c, PublicTasks: map[string]bool{"allowed": true}, Active: []ActiveRunInfo{{CaseID: c.ID, RunID: "run-00", TaskID: "allowed", Zone: c.Zone}}}
+	view := svc.WorkView(zone.Open, "", []WorkCase{source}, work.Query{}, "all", true)
+	if view.Total != maxRecentCaseOutputs+2 {
+		t.Fatal(view.Total)
+	}
+	old := svc.WorkView(zone.Open, "", []WorkCase{source}, work.Query{RunID: "run-00"}, "all", true)
+	if len(old.Runs) != 1 || old.Runs[0].Status != "completed" {
+		t.Fatalf("old run %+v", old)
+	}
+	svc.WithWorkspaces(map[string]workspace.Workspace{"a": {ID: "a", Seats: []string{"qa"}}})
+	sc := svc.Scheduler()
+	sc.mu.Lock()
+	sc.upsertRoutineRunLocked(RoutineRunRecord{RunID: "RRUN-old", RoutineID: "daily", SeatID: "qa", Zone: zone.Open})
+	sc.mu.Unlock()
+	for _, tc := range []struct {
+		ws   string
+		want int
+	}{{"a", 1}, {"b", 0}} {
+		if got := svc.WorkView(zone.Open, tc.ws, nil, work.Query{RunID: "RRUN-old"}, "all", true); got.Total != tc.want {
+			t.Fatalf("legacy %s: %+v", tc.ws, got)
+		}
 	}
 }

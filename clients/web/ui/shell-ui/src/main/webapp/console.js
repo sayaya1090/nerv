@@ -6025,6 +6025,19 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         if (p.get(key) && p.get(key) !== "all" && !params.has(key)) params.set(key, p.get(key));
       }
     }
+    const query = new URLSearchParams(params);
+    if (tab !== "runs") query.set("history", "0");
+    else if (id) query.set("run_id", id);
+    else for (const key of ["case_id", "type"]) {
+      if (p.get(key) && p.get(key) !== "all") query.set(key, p.get(key));
+    }
+    try {
+      const history = await request("/api/work?" + query, opts);
+      return {history};
+    } catch (err) {
+      // Older servers and the static demo expose only the legacy projections.
+      if (err.status !== 404) throw err;
+    }
     const [cases, history, selected] = await Promise.all([
       owner ? request("/api/cases" + scope, opts) : null,
       request("/api/routines/runs?" + params, opts),
@@ -6050,6 +6063,16 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   function workRows(cases, history) {
     const rows = [];
     const runs = new Map();
+    if (history.items) {
+      const definitions = new Map(history.routines.map(r => [r.id, r]));
+      const byCase = new Map(cases.map(c => [c.case_id, c]));
+      for (const item of history.items) {
+        const data = item.type === "case" ? byCase.get(item.id) : definitions.get(item.id);
+        rows.push({...item, seat: item.seat_id, data: data || item});
+      }
+      for (const run of history.runs) runs.set(run.run_id, run);
+      return {rows, runs};
+    }
     for (const c of cases) {
       rows.push({type: "case", id: c.case_id, title: c.goal, seat: c.assigned_seat, status: c.state, data: c});
       for (const r of [...(c.active_runs || []), ...(c.recent_outputs || [])]) {
@@ -6086,13 +6109,15 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       if (data.selected) runs.set(data.selected.run_id, data.selected);
       const items = tab === "runs" ? Array.from(runs.values(), r => ({
         type: "run", id: r.run_id, title: r.routine_title || r.title, seat: r.seat_id, status: r.status, data: r
-      })).sort((a,b) => (b.data.started_at || b.data.created_at || "").localeCompare(a.data.started_at || a.data.created_at || "")) : rows;
+      })) : rows;
+      if (tab === "runs" && !history.items) items.sort((a,b) => (b.data.started_at || b.data.created_at || "").localeCompare(a.data.started_at || a.data.created_at || ""));
       const scoped = items.filter(r => (!owner || r.seat === owner) &&
         (!tab || tab === "runs" || r.type + "s" === tab));
       const q = (params.get("q") || "").trim().toLowerCase();
       const days = {"24h": 1, "7d": 7, "30d": 30}[params.get("range")];
       const matches = (key, val) => !params.get(key) || params.get(key) === "all" || params.get(key) === val;
       const filtered = scoped.filter(r => {
+        if (tab === "runs" && history.items) return true;
         if (tab === "runs" && days && Date.parse(r.data.started_at || r.data.created_at) < Date.now() - days * 86400000) return false;
         const type = r.type === "run" ? (r.data.routine_id ? "routine" : "case") : r.type;
         return matches("status", r.status) && matches("seat_id", r.seat) && matches("type", type) &&
@@ -6208,7 +6233,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       if (seat) link(info, seat, "/companions/" + enc(seat) + "?tab=work");
       if (id) add(card, "h2", title || key);
       else link(card, title || key, "/work/" + type + "s/" + enc(key), "work-title");
-      add(card, "small", [key, r.schedule, r.started_at || r.created_at, r.duration_ms && formatRoutineDuration(r.duration_ms)].filter(Boolean).join(" · "));
+      add(card, "small", [key, r.schedule, r.started_at || r.finished_at || r.created_at, r.delegate, r.model, r.duration_ms && formatRoutineDuration(r.duration_ms)].filter(Boolean).join(" · "));
       if (id) {
         for (const value of [r.prompt, r.next_run_at, r.last_summary, r.last_error, r.summary, r.error, r.report || r.excerpt]) {
           if (value) add(card, "p", value);
@@ -6244,10 +6269,10 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         }
       }
     }
-    if (!id && tab === "runs" && !params.has("case_id") && history.next_cursor && params.get("type") !== "case") {
+    if (!id && tab === "runs" && history.next_cursor && (history.items || (!params.has("case_id") && params.get("type") !== "case"))) {
       const next = new URLSearchParams(params);
       next.set("cursor", history.next_cursor);
-      next.set("type", "routine");
+      if (!history.items) next.set("type", "routine");
       link(wrap, text("more"), appPath() + "?" + next);
     }
   }

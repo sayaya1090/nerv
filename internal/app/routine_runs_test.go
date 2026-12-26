@@ -87,6 +87,9 @@ func TestRoutineRuns_RRUNPersistenceSearchAndHubBidirectionalLinks(t *testing.T)
 
 	// Executor invokes nerv_hub_publish_artifact inside the routine's execution context.
 	svc.Scheduler().SetRoutineExecutor(func(execCtx context.Context, req RoutineExecutionRequest) (RoutineExecutionResult, error) {
+		if live, ok := svc.GetRoutineRun(req.Seat.Zone, req.RunID); !ok || live.Status != RoutineStatusRunning || live.Delegate != req.Seat.Delegate || live.Model != req.Seat.Model {
+			t.Errorf("missing start snapshot %+v", live)
+		}
 		if !strings.HasPrefix(req.RunID, "RRUN-") {
 			t.Errorf("expected RRUN- prefix in RoutineExecutionRequest.RunID, got %q", req.RunID)
 		}
