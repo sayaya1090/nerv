@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"slices"
 	"strings"
@@ -16,6 +17,23 @@ import (
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
 )
+
+// Never persist raw judge stderr, credentials or local paths in inbox evidence.
+func proposalJudgeFailureReason(err error) string {
+	msg := strings.ToLower(err.Error())
+	switch {
+	case errors.Is(err, fs.ErrPermission), strings.Contains(msg, "permission denied"), strings.Contains(msg, "operation not permitted"):
+		return "판정 실행 권한 부족"
+	case strings.Contains(msg, "cannot open session workspace"), strings.Contains(msg, "cannot resume bound"):
+		return "판정 세션 준비 실패"
+	case errors.Is(err, fs.ErrNotExist), strings.Contains(msg, "no such file or directory"), strings.Contains(msg, "(os error 2)"), strings.Contains(msg, "executable file not found"):
+		return "판정 실행 파일 또는 작업 경로를 찾을 수 없음"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "판정 시간 초과"
+	default:
+		return "판정 실행 또는 응답 검증 실패"
+	}
+}
 
 // ProposeCaseForIssues creates a Triage-state Case Proposal (`KindCasePropose`) in the Manager Decision Inbox
 // for one or more unlinked Issues so the operator can confirm Case creation with a single click (`admit_case`),
@@ -117,6 +135,9 @@ func (s *Service) ProposeCaseForIssuesInWorkspace(ctx context.Context, issueIDs 
 					prevIDs := slices.Clone(dec.CaseProposal.IssueIDs)
 					slices.Sort(prevIDs)
 					if slices.Equal(prevIDs, cleanIDs) {
+						if !zone.CanFlowDirect(c.Zone, targetZone) || (resolvedWS != "" && c.WorkspaceID != resolvedWS) {
+							return nil, nil, zone.ErrZoneReadDenied
+						}
 						decCopy := dec
 						return c, &decCopy, nil
 					}
@@ -221,6 +242,7 @@ func (s *Service) ProposeCaseForIssuesInWorkspace(ctx context.Context, issueIDs 
 		slices.SortFunc(activeMergeCandidates, func(a, b *caseflow.Case) int {
 			return strings.Compare(a.ID, b.ID)
 		})
+		recommendation := "admit_case"
 		if j := s.judgeFor(targetZone); j != nil && len(activeMergeCandidates) > 0 {
 			candidates := map[string]string{}
 			byID := map[string]*caseflow.Case{}
@@ -229,14 +251,24 @@ func (s *Service) ProposeCaseForIssuesInWorkspace(ctx context.Context, issueIDs 
 				byID[candidate.ID] = candidate
 			}
 			ranking, err := judgeRanking(ctx, j, "Identify up to two existing cases that address the same issue. Return an empty ids array if none match.", issueContext, candidates, 2)
-			if err != nil {
-				return nil, nil, err
-			}
 			activeMergeCandidates = nil
-			for _, id := range ranking.IDs {
-				activeMergeCandidates = append(activeMergeCandidates, byID[id])
+			if err != nil {
+				if ctx.Err() != nil {
+					return nil, nil, ctx.Err()
+				}
+				if errors.Is(err, zone.ErrZoneReadDenied) || errors.Is(err, zone.ErrZoneWriteDownDenied) {
+					return nil, nil, err
+				}
+				headline = "[중복 미확인] " + headline
+				evidence = append(evidence, "중복 미확인 · "+proposalJudgeFailureReason(err)+". 승인 전에 기존 케이스를 확인하세요.")
+				options[0].Label = "중복 검토 후 케이스 생성 확인"
+				recommendation = ""
+			} else {
+				for _, id := range ranking.IDs {
+					activeMergeCandidates = append(activeMergeCandidates, byID[id])
+				}
+				evidence = append(evidence, ranking.Reason)
 			}
-			evidence = append(evidence, ranking.Reason)
 		}
 		if len(activeMergeCandidates) > 2 {
 			activeMergeCandidates = activeMergeCandidates[:2]
@@ -272,7 +304,7 @@ func (s *Service) ProposeCaseForIssuesInWorkspace(ctx context.Context, issueIDs 
 			Options:          options,
 			ApproveOptions:   []string{"admit_case"},
 			SystemActions:    []string{"defer", "abort_case"},
-			Recommendation:   "admit_case",
+			Recommendation:   recommendation,
 		}
 		if err := c.RequestDecision(dec); err != nil {
 			return nil, nil, err
