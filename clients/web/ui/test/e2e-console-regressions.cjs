@@ -587,10 +587,28 @@ async function testMobileResponsiveAndSwimboard(browser) {
   for (const width of [360, 375, 430]) {
     await page.setViewportSize({width, height: 812});
     await page.waitForTimeout(150);
-    // #732 regression guard: companion workloads swimboard MUST remain visible on mobile <= 760px
+    // #732 / #832 regression guard: companion workloads swimboard table, cells, and cards MUST actually render on mobile <= 760px
     const swimboard = page.locator('#companion-workloads-panel');
     await swimboard.waitFor({state: 'visible'});
     assert.equal(await swimboard.isVisible(), true, `#companion-workloads-panel must be visible at ${width}px`);
+    const swimRender = await page.evaluate(() => {
+      const grid = document.getElementById('companion-workloads-grid');
+      const table = document.querySelector('#companion-workloads-panel table.workload-matrix-table');
+      const cell = document.querySelector('#companion-workloads-panel td[data-workload-col="running"]');
+      const card = document.querySelector('#companion-workloads-panel .workload-kcard');
+      const info = (el) => {
+        if (!el) return null;
+        const cs = getComputedStyle(el);
+        const r = el.getBoundingClientRect();
+        return { display: cs.display, visibility: cs.visibility, width: r.width, height: r.height };
+      };
+      return { grid: info(grid), table: info(table), cell: info(cell), card: info(card) };
+    });
+    assert.ok(swimRender.grid && swimRender.grid.display !== 'none' && swimRender.grid.visibility !== 'hidden', `#companion-workloads-grid must not be display:none at ${width}px: ${JSON.stringify(swimRender.grid)}`);
+    assert.ok(swimRender.grid.width >= 200 && swimRender.grid.height >= 80, `#companion-workloads-grid must have rendered geometry at ${width}px: ${JSON.stringify(swimRender.grid)}`);
+    assert.ok(swimRender.cell && swimRender.cell.display !== 'none' && swimRender.cell.height >= 40, `td[data-workload-col="running"] must render at ${width}px: ${JSON.stringify(swimRender.cell)}`);
+    assert.ok(swimRender.card && swimRender.card.display !== 'none' && swimRender.card.visibility !== 'hidden', `.workload-kcard must be visible at ${width}px: ${JSON.stringify(swimRender.card)}`);
+    assert.ok(swimRender.card.height >= 40 && swimRender.card.width >= 100, `.workload-kcard must have height>=40 & width>=100 at ${width}px: ${JSON.stringify(swimRender.card)}`);
     await assertNoHorizontalOverflow(page, `Suite3 /agents at ${width}px`);
 
     // #790 regression guard: companion workload cards render 1-line todo progress (N/M · current step title)
