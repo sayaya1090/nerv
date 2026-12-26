@@ -101,6 +101,12 @@
       "artifact_uri": "docs/scenarios",
       "title": "NERV 종단 간 운영 시나리오 명세",
       "derived_from": ["docs/usecases"]
+    },
+    {
+      "path": "docs/ADR-917-work-model.md",
+      "artifact_uri": "docs/adr-917-work-model",
+      "title": "업무 정의와 개별 실행의 경계 (ADR 917)",
+      "derived_from": ["docs/architecture"]
     }
   ],
   "ignore": []
