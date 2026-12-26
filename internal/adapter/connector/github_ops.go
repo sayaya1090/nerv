@@ -310,6 +310,7 @@ func (g *GitHubConnector) GetPullRequestSummary(ctx context.Context, number int)
 		Draft              bool      `json:"draft"`
 		Merged             bool      `json:"merged"`
 		MergeCommitSHA     string    `json:"merge_commit_sha"`
+		MergeableState     string    `json:"mergeable_state"`
 		Mergeable          *bool     `json:"mergeable"`
 		HTMLURL            string    `json:"html_url"`
 		User               ghUser    `json:"user"`
@@ -321,6 +322,7 @@ func (g *GitHubConnector) GetPullRequestSummary(ctx context.Context, number int)
 			SHA string `json:"sha"`
 		} `json:"head"`
 		Base struct {
+			SHA string `json:"sha"`
 			Ref string `json:"ref"`
 		} `json:"base"`
 	}
@@ -328,19 +330,21 @@ func (g *GitHubConnector) GetPullRequestSummary(ctx context.Context, number int)
 		return port.GitHubPRDetail{}, err
 	}
 	detail := port.GitHubPRDetail{
-		Number:    rawPR.Number,
-		Title:     rawPR.Title,
-		Body:      rawPR.Body,
-		State:     rawPR.State,
-		Draft:     rawPR.Draft,
-		Merged:    rawPR.Merged,
-		MergeSHA:  strings.TrimSpace(rawPR.MergeCommitSHA),
-		Mergeable: rawPR.Mergeable,
-		URL:       rawPR.HTMLURL,
-		Author:    rawPR.User.Login,
-		HeadRef:   rawPR.Head.Ref,
-		HeadSHA:   rawPR.Head.SHA,
-		BaseRef:   rawPR.Base.Ref,
+		Number:         rawPR.Number,
+		Title:          rawPR.Title,
+		Body:           rawPR.Body,
+		State:          rawPR.State,
+		Draft:          rawPR.Draft,
+		Merged:         rawPR.Merged,
+		MergeSHA:       strings.TrimSpace(rawPR.MergeCommitSHA),
+		Mergeable:      rawPR.Mergeable,
+		URL:            rawPR.HTMLURL,
+		Author:         rawPR.User.Login,
+		HeadRef:        rawPR.Head.Ref,
+		HeadSHA:        rawPR.Head.SHA,
+		BaseRef:        rawPR.Base.Ref,
+		BaseSHA:        rawPR.Base.SHA,
+		MergeableState: rawPR.MergeableState,
 	}
 	for _, l := range rawPR.Labels {
 		detail.Labels = append(detail.Labels, l.Name)
@@ -380,6 +384,7 @@ func (g *GitHubConnector) GetPullRequestDetail(ctx context.Context, number int) 
 		State              string    `json:"state"`
 		Draft              bool      `json:"draft"`
 		Merged             bool      `json:"merged"`
+		MergeableState     string    `json:"mergeable_state"`
 		Mergeable          *bool     `json:"mergeable"`
 		HTMLURL            string    `json:"html_url"`
 		User               ghUser    `json:"user"`
@@ -391,6 +396,7 @@ func (g *GitHubConnector) GetPullRequestDetail(ctx context.Context, number int) 
 			SHA string `json:"sha"`
 		} `json:"head"`
 		Base struct {
+			SHA string `json:"sha"`
 			Ref string `json:"ref"`
 		} `json:"base"`
 	}
@@ -398,19 +404,21 @@ func (g *GitHubConnector) GetPullRequestDetail(ctx context.Context, number int) 
 		return port.GitHubPRDetail{}, err
 	}
 	detail := port.GitHubPRDetail{
-		Number:    rawPR.Number,
-		Title:     rawPR.Title,
-		Body:      rawPR.Body,
-		State:     rawPR.State,
-		Draft:     rawPR.Draft,
-		Merged:    rawPR.Merged,
-		MergeSHA:  rawPR.MergeSHA,
-		Mergeable: rawPR.Mergeable,
-		URL:       rawPR.HTMLURL,
-		Author:    rawPR.User.Login,
-		HeadRef:   rawPR.Head.Ref,
-		HeadSHA:   rawPR.Head.SHA,
-		BaseRef:   rawPR.Base.Ref,
+		Number:         rawPR.Number,
+		Title:          rawPR.Title,
+		Body:           rawPR.Body,
+		State:          rawPR.State,
+		Draft:          rawPR.Draft,
+		Merged:         rawPR.Merged,
+		MergeSHA:       rawPR.MergeSHA,
+		Mergeable:      rawPR.Mergeable,
+		URL:            rawPR.HTMLURL,
+		Author:         rawPR.User.Login,
+		HeadRef:        rawPR.Head.Ref,
+		HeadSHA:        rawPR.Head.SHA,
+		BaseRef:        rawPR.Base.Ref,
+		BaseSHA:        rawPR.Base.SHA,
+		MergeableState: rawPR.MergeableState,
 	}
 	for _, l := range rawPR.Labels {
 		detail.Labels = append(detail.Labels, l.Name)

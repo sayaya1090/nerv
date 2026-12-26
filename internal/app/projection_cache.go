@@ -269,6 +269,9 @@ func applyCaseLedgerEvent(caseID string, c *caseflow.Case, passedTasks map[strin
 		if err := json.Unmarshal(ev.Data, &p); err != nil {
 			return nil, err
 		}
+		if p.BackMerge != nil {
+			c.BackMerge = p.BackMerge
+		}
 		if p.HandoffResult != nil {
 			hr := *p.HandoffResult
 			c.HandoffResult = &hr
@@ -581,6 +584,10 @@ func cloneCase(src *caseflow.Case) *caseflow.Case {
 		return nil
 	}
 	cp := *src
+	if src.BackMerge != nil {
+		bm := *src.BackMerge
+		cp.BackMerge = &bm
+	}
 	if src.HandoffResult != nil {
 		hr := *src.HandoffResult
 		cp.HandoffResult = &hr

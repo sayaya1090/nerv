@@ -389,3 +389,20 @@ func (m *MultiRepoProvider) PrepareConflictWorkCell(ctx context.Context, repoID,
 	wc.RepoID = resolvedID
 	return wc, conflicted, nil
 }
+
+func (m *MultiRepoProvider) PrepareReleaseConflict(ctx context.Context, repoID, caseID, taskID, head, base, token string) (port.Cell, []string, error) {
+	p, id, err := m.ForRepo(repoID)
+	if err != nil {
+		return port.Cell{}, nil, err
+	}
+	c, files, err := p.PrepareReleaseConflict(ctx, id, caseID, taskID, head, base, token)
+	c.RepoID = id
+	return c, files, err
+}
+func (m *MultiRepoProvider) PushReleaseResolution(ctx context.Context, c port.Cell, head, base, expectedHead, expectedBase, token string) error {
+	p, _, err := m.ForRepo(c.RepoID)
+	if err != nil {
+		return err
+	}
+	return p.PushReleaseResolution(ctx, c, head, base, expectedHead, expectedBase, token)
+}

@@ -206,6 +206,9 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 	c := prep.c
 	seats := prep.seats
 	seat := prep.seat
+	if c.BackMerge != nil && !s.CanSeatExecuteCaseAutonomously(seat) {
+		return AutonomousSolveResult{}, errors.New("back-merge requires a writable seat")
+	}
 	if s.IsSeatProvisionIncomplete(ctx, c.Zone, seat.SeatID) {
 		return AutonomousSolveResult{}, fmt.Errorf("%w: %s", ErrSeatProvisionIncomplete, seat.SeatID)
 	}
@@ -351,7 +354,9 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 	_ = s.appendCaseHillMove(ctx, c, c.State, caseflow.CellRunning, 0, seat.SeatID, sessID, "autonomous seat execution started")
 
 	prConn, prCreator, usePR := s.findPRConnectorForRepo(ctx, c.WorkspaceID, seat.RepoID)
-	if usePR {
+	if c.BackMerge != nil {
+		directPrompt += "\n기존 백머지 PR에 해소 커밋을 반영합니다. 직접 커밋·푸시하거나 새 PR을 만들지 마세요."
+	} else if usePR {
 		directPrompt += "\n\n" + prWorkflowPromptNote(prConn.Name(), prConn.Target(), targetBranch, c.ID)
 	}
 	allowProtected := c.ProtectedPathsAllowed()

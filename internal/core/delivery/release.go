@@ -247,6 +247,7 @@ func NormalizePinnedReleasePRs(in []PinnedReleasePR) []PinnedReleasePR {
 }
 
 type Release struct {
+	BackMergeCaseID    string                    `json:"back_merge_case_id,omitempty"`
 	TestPlanReview     *TestPlanReview           `json:"test_plan_review,omitempty"`
 	TestDispatches     map[string]TestDispatch   `json:"test_dispatches,omitempty"`
 	WorkspaceID        string                    `json:"workspace_id,omitempty"`
@@ -428,27 +429,29 @@ func NormalizePRState(raw string, merged bool) PRState {
 
 // ReleasePRStatus summarizes the live GitHub/GitLab Pull Request state for an included Case or release branch PR.
 type ReleasePRStatus struct {
-	Kind           ReleasePRKind `json:"kind,omitempty"`
-	ReleaseID      string        `json:"release_id,omitempty"`
-	MergeSHA       string        `json:"merge_sha,omitempty"`
-	CaseID         string        `json:"case_id"`
-	Connector      string        `json:"connector,omitempty"`
-	Repo           string        `json:"repo,omitempty"`
-	Number         int           `json:"number"`
-	Title          string        `json:"title,omitempty"`
-	URL            string        `json:"url,omitempty"`
-	HeadBranch     string        `json:"head_branch,omitempty"`
-	BaseBranch     string        `json:"base_branch,omitempty"`
-	HeadSHA        string        `json:"head_sha,omitempty"`
-	PinnedHeadSHA  string        `json:"pinned_head_sha,omitempty"`
-	HeadSHADrifted bool          `json:"head_sha_drifted,omitempty"`
-	State          PRState       `json:"state"`
-	Draft          bool          `json:"draft,omitempty"`
-	Merged         bool          `json:"merged"`
-	Mergeable      *bool         `json:"mergeable,omitempty"`
-	CIStatus       CIStatusState `json:"ci_status,omitempty"`
-	CISummary      string        `json:"ci_summary,omitempty"`
-	Error          string        `json:"error,omitempty"`
+	BaseMismatch      bool          `json:"base_mismatch,omitempty"`
+	IncludedInRelease *bool         `json:"included_in_release,omitempty"`
+	Kind              ReleasePRKind `json:"kind,omitempty"`
+	ReleaseID         string        `json:"release_id,omitempty"`
+	MergeSHA          string        `json:"merge_sha,omitempty"`
+	CaseID            string        `json:"case_id"`
+	Connector         string        `json:"connector,omitempty"`
+	Repo              string        `json:"repo,omitempty"`
+	Number            int           `json:"number"`
+	Title             string        `json:"title,omitempty"`
+	URL               string        `json:"url,omitempty"`
+	HeadBranch        string        `json:"head_branch,omitempty"`
+	BaseBranch        string        `json:"base_branch,omitempty"`
+	HeadSHA           string        `json:"head_sha,omitempty"`
+	PinnedHeadSHA     string        `json:"pinned_head_sha,omitempty"`
+	HeadSHADrifted    bool          `json:"head_sha_drifted,omitempty"`
+	State             PRState       `json:"state"`
+	Draft             bool          `json:"draft,omitempty"`
+	Merged            bool          `json:"merged"`
+	Mergeable         *bool         `json:"mergeable,omitempty"`
+	CIStatus          CIStatusState `json:"ci_status,omitempty"`
+	CISummary         string        `json:"ci_summary,omitempty"`
+	Error             string        `json:"error,omitempty"`
 }
 
 // ReleasePRReport aggregates Pull Request merge-gate readiness across all included Cases of a Release.

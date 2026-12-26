@@ -35,6 +35,7 @@ const MaxAutoConflictResolveRetries = 2
 type ConflictResolveStatus string
 
 const (
+	ConflictResolveRecheck      ConflictResolveStatus = "recheck"
 	ConflictResolveAutoMerged   ConflictResolveStatus = "auto_merged"
 	ConflictResolveDelegated    ConflictResolveStatus = "delegated"
 	ConflictResolveLimitReached ConflictResolveStatus = "limit_reached"
@@ -44,7 +45,7 @@ const (
 // Valid reports whether s is a recognized ConflictResolveStatus enum value.
 func (s ConflictResolveStatus) Valid() bool {
 	switch s {
-	case ConflictResolveAutoMerged, ConflictResolveDelegated, ConflictResolveLimitReached, ConflictResolveFailed:
+	case ConflictResolveRecheck, ConflictResolveAutoMerged, ConflictResolveDelegated, ConflictResolveLimitReached, ConflictResolveFailed:
 		return true
 	default:
 		return false

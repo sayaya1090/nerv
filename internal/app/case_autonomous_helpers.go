@@ -46,6 +46,9 @@ func (s *Service) prepareAutonomousSolveContext(ctx context.Context, req Autonom
 	if err := s.checkZoneAllowedByTier(c.Zone); err != nil {
 		return nil, err
 	}
+	if c.BackMerge != nil && (req.ConflictHeadBranch == "" || c.BackMerge.Status != "resolving") {
+		return nil, errors.New("back-merge requires a pending conflict")
+	}
 	if c.ParentCase != "" {
 		return nil, fmt.Errorf("handoff execution is managed by case %s", c.ParentCase)
 	}
@@ -283,6 +286,19 @@ func (s *Service) integrateAutonomousCommittedCell(
 	usePR bool,
 	stepCondition string,
 ) autonomousIntegrationResult {
+	if c.BackMerge != nil {
+		if err := s.pushBackMergeResolution(ctx, c, seat, committedCell, stepID); err != nil {
+			if e := checkpoint.record(ctx, s, c, committedCell); e != nil {
+				return autonomousIntegrationResult{fatalErr: e}
+			}
+			return autonomousIntegrationResult{escalateMsg: err.Error()}
+		}
+		if err := s.clearCaseCheckpointsForScope(ctx, c, *checkpoint, committedCell.HeadSHA); err != nil {
+			return autonomousIntegrationResult{fatalErr: err}
+		}
+		checkpoint.Head, checkpoint.Base = "", ""
+		return autonomousIntegrationResult{mergeSHA: committedCell.HeadSHA, prURL: c.BackMerge.PRURL}
+	}
 	needStepTests := stepCondition == "go-test" || stepCondition == "change+go-test"
 	if usePR {
 		if needStepTests {
@@ -388,6 +404,10 @@ func (s *Service) completeAutonomousVerified(
 	}
 	if checkpoint.Head != "" {
 		return s.escalateAutonomousSolveFailure(ctx, c, archetype.Seat{SeatID: seatID}, sessID, spentMinutes, fmt.Sprintf("미통합 작업 체크포인트(%s, %s, %s)가 남아 있어 verified 전이를 차단했습니다", checkpoint.Step, checkpoint.Seat, shortSHA(checkpoint.Head)))
+	}
+	if c.BackMerge != nil {
+		err := s.appendCaseIfSeq(ctx, c.ID, seq, hillMoveEvent(c, caseflow.CellRunning, caseflow.Coordinating, spentMinutes, seatID, sessID, "충돌 해소 작업 종료 · 원격 병합 확인 대기"))
+		return AutonomousSolveResult{CaseID: c.ID, SeatID: seatID, SessionID: sessID, Mode: "execute", Output: outputText, MergeCommitSHA: mergeSHA, PullRequestURL: prURL, ResultingHillState: caseflow.Coordinating}, err
 	}
 	if err := s.appendCaseIfSeq(ctx, c.ID, seq, hillMoveEvent(c, caseflow.CellRunning, caseflow.Verified, spentMinutes, seatID, sessID, reason)); err != nil {
 		return AutonomousSolveResult{}, err

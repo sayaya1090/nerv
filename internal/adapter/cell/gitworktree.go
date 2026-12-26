@@ -904,10 +904,22 @@ func (p *GitWorktreeProvider) AttemptPRBaseMerge(ctx context.Context, _ string, 
 // `origin/<baseBranch>` merged in (`--no-commit --no-ff`) so conflict markers and MERGE_HEAD are
 // ready in the worktree for an autonomous agent to resolve before harness auto-commit.
 func (p *GitWorktreeProvider) PrepareConflictWorkCell(ctx context.Context, _ string, caseID, taskID, headBranch, baseBranch, token string) (port.Cell, []string, error) {
-	headBranch = strings.TrimSpace(headBranch)
-	baseBranch = strings.TrimSpace(baseBranch)
-	if headBranch == "" || !strings.HasPrefix(headBranch, "nerv/") || validateGitBranchName(headBranch) != nil {
-		return port.Cell{}, nil, fmt.Errorf("refusing to prepare conflict worktree on invalid or non-nerv branch %q", headBranch)
+	if !strings.HasPrefix(headBranch, "nerv/") {
+		return port.Cell{}, nil, fmt.Errorf("refusing non-nerv work branch %q", headBranch)
+	}
+	return p.prepareMergeCell(ctx, caseID, taskID, headBranch, baseBranch, token)
+}
+
+func (p *GitWorktreeProvider) PrepareReleaseConflict(ctx context.Context, _ string, caseID, taskID, headBranch, baseBranch, token string) (port.Cell, []string, error) {
+	if !strings.HasPrefix(headBranch, "release/") || headBranch == baseBranch {
+		return port.Cell{}, nil, errors.New("invalid release head")
+	}
+	return p.prepareMergeCell(ctx, caseID, taskID, headBranch, baseBranch, token)
+}
+
+func (p *GitWorktreeProvider) prepareMergeCell(ctx context.Context, caseID, taskID, headBranch, baseBranch, token string) (port.Cell, []string, error) {
+	if err := validateGitBranchName(headBranch); err != nil {
+		return port.Cell{}, nil, err
 	}
 	if err := validateGitBranchName(baseBranch); err != nil {
 		return port.Cell{}, nil, err
@@ -1126,4 +1138,36 @@ func sanitizeToken(s string) string {
 		}
 	}
 	return b.String()
+}
+
+func (p *GitWorktreeProvider) PushReleaseResolution(ctx context.Context, c port.Cell, head, base, expectedHead, expectedBase, token string) error {
+	if !c.RepoBacked || !strings.HasPrefix(head, "release/") || validateGitBranchName(head) != nil || validateGitBranchName(base) != nil || head == base || c.BaseSHA != expectedHead || expectedHead == "" || expectedBase == "" {
+		return errors.New("invalid release conflict binding")
+	}
+	parents, err := p.git(ctx, p.repoRoot, "show", "-s", "--format=%P", c.HeadSHA)
+	if err != nil || parents != expectedHead+" "+expectedBase {
+		return errors.New("resolution must merge the exact PR and base heads")
+	}
+	if _, err = p.git(ctx, p.repoRoot, "diff", "--check", expectedHead, c.HeadSHA); err != nil {
+		return err
+	}
+	for branch, want := range map[string]string{base: expectedBase, head: expectedHead} {
+		got, err := p.FetchRemoteBranch(ctx, c.RepoID, branch, token)
+		if err != nil {
+			return err
+		}
+		if got != want {
+			return fmt.Errorf("branch %s moved; revalidation required", branch)
+		}
+	}
+	auth, secrets, err := p.originAuthArgs(ctx, token)
+	if err != nil {
+		return err
+	}
+	args := append(auth, "push", "origin", c.HeadSHA+":refs/heads/"+head)
+	if _, err = p.git(ctx, p.repoRoot, args...); err != nil {
+		return redactGitErr(err, secrets)
+	}
+	p.recordPushedBranch(c.Branch, c.HeadSHA)
+	return nil
 }
