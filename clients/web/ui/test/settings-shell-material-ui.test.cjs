@@ -26,13 +26,13 @@ test("shell-ui uses md-outlined-select for #active-workspace and workspace role/
   const indexHtml = fs.readFileSync(path.join(uiRoot, "shell-ui/src/main/webapp/index.html"), "utf8");
   const coreJs = ["00-core-api-cache.js", "01-domain-stores.js", "02-core-panel-engine.js", "05-core-routing-nav.js", "06-mobile-context-and-workspace.js"].map(f => fs.readFileSync(path.join(uiRoot, "shell-ui/src/main/webapp/js", f), "utf8")).join("\n");
   const authJs = fs.readFileSync(path.join(uiRoot, "shell-ui/src/main/webapp/js/20-settings-auth.js"), "utf8");
-  const wsJs = fs.readFileSync(path.join(uiRoot, "shell-ui/src/main/webapp/js/10-workspace-projects.js"), "utf8");
+  const stageFormJava = readModuleJava(uiRoot, "releases-ui/src/main/java/dev/sayaya/nerv/releases/ReleaseStageForm.java");
 
   assert.match(indexHtml, /<md-outlined-select id="active-workspace"/);
   assert.match(coreJs, /createElement\("md-select-option"\)/);
   assert.match(authJs, /createElement\("md-outlined-select"\)/);
   assert.match(authJs, /\$\("keep-secret"\)\.selected/);
-  assert.match(wsJs, /add\(searchWrap,\s*"md-outlined-text-field"/);
-  assert.match(wsJs, /add\(row,\s*"md-outlined-select"/);
-  assert.match(wsJs, /add\(row,\s*"md-outlined-text-field"/);
+  assert.match(stageFormJava, /selectField\(/);
+  assert.match(stageFormJava, /textField\(/);
+  assert.equal(fs.existsSync(path.join(uiRoot, "shell-ui/src/main/webapp/js/10-workspace-projects.js")), false);
 });

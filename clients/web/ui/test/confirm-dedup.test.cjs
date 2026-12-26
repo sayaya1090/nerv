@@ -45,6 +45,5 @@ test('console.js openConfirm callers and dock header use deduplicated helpers', 
   assert.match(consoleSrc, /formatConfirmBody\(releaseId,\s*t\("shell\.confirm\.deploy"/);
   assert.match(consoleSrc, /formatConfirmBody\(releaseId,\s*t\("shell\.confirm\.rollback"/);
   assert.match(consoleSrc, /formatNamedId\(label,\s*pid\)/);
-  assert.match(consoleSrc, /formatNamedId\(project\.name,\s*pid\)/);
   assert.match(consoleSrc, /formatNamedId\(selected\.name,\s*selected\.seat_id\)/);
 });

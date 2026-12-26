@@ -1,3 +1,37 @@
+  function saveProject(projectJson, isUpdate, projectId, onDone) {
+    const pid = String(projectId || "").trim();
+    const path = isUpdate && pid ? ("/api/projects/" + encodeURIComponent(pid)) : "/api/projects";
+    return postManagerAction(path, String(projectJson || "{}"), {
+      workspaceAdmin: Boolean(workspaceID),
+      method: isUpdate && pid ? "PUT" : "POST",
+      onResult: res => { if (typeof onDone === "function") onDone(JSON.stringify(res || {})); },
+      onError: err => { if (typeof onDone === "function") onDone(JSON.stringify({__nerv_error: String(err?.message || err || "error")})); },
+      doneNotice: res => isUpdate
+        ? t("shell.done.project_updated", "배포 대상을 수정했습니다 ({id}).", {id: res?.project?.project_id || pid})
+        : t("shell.done.project_created", "새 배포 대상을 추가했습니다 ({id}).", {id: res?.project?.project_id || pid})
+    });
+  }
+  async function validateProject(projectId, onResult) {
+    const pid = String(projectId || "").trim();
+    if (!pid || (!manager && workspaceRole !== "admin") || zone !== "secure") {
+      if (typeof onResult === "function") onResult("{}");
+      return;
+    }
+    const current = epoch;
+    try {
+      const rep = await request("/api/projects/" + encodeURIComponent(pid) + "/validate", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: "{}"
+      });
+      if (current === epoch && typeof onResult === "function") onResult(JSON.stringify(rep || {}));
+    } catch (err) {
+      if (current === epoch) {
+        fail(err);
+        if (typeof onResult === "function") onResult(JSON.stringify({__nerv_error: String(err?.message || err || "error")}));
+      }
+    }
+  }
   function updateReleasePlan(releaseId, patchJson) {
     return postManagerAction("/api/releases/" + encodeURIComponent(releaseId), String(patchJson || "{}"), {
       workspaceCreate:Boolean(workspaceID), method: "PATCH",

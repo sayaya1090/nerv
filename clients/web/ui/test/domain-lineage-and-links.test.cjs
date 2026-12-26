@@ -31,16 +31,15 @@ test('CASE-NERV-648: shared LineageBar component and CSS are wired across cases,
   assert.match(releaseDetail, /verification_case_id/, 'ReleaseDetailCard lineage bar must surface verification case links');
 });
 
-test('CASE-NERV-648: /projects displays Deploy Stage chain chips and aligns terminology with /releases', () => {
-  const projectsJs = read('shell-ui/src/main/webapp/js/10-workspace-projects.js');
+test('CASE-NERV-648 / CASE-NERV-854: /releases/stages unifies Deploy Stages and legacy 10-workspace-projects.js is removed', () => {
+  const relProjectsJava = read('releases-ui/src/main/java/dev/sayaya/nerv/releases/ReleaseProjects.java');
   const enI18n = JSON.parse(read('releases-ui/src/main/i18n/language.en.json'));
   const koI18n = JSON.parse(read('releases-ui/src/main/i18n/language.ko.json'));
 
   assert.equal(koI18n['releases.tab.projects'], '배포 스테이지');
   assert.equal(enI18n['releases.tab.projects'], 'Deploy Stages');
-  assert.match(projectsJs, /wp-tag is-stage-link/, '10-workspace-projects.js must render clickable deploy stage chips');
-  assert.match(projectsJs, /wp-stage-arrow/, '10-workspace-projects.js must connect stage chips with chain arrows');
-  assert.match(projectsJs, /go\("\/releases\/stages"\)/, 'stage chips must navigate to /releases/stages');
+  assert.match(relProjectsJava, /\/releases\/stages\//, 'ReleaseProjects.java must route stage editing via /releases/stages/<id>');
+  assert.equal(fs.existsSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/10-workspace-projects.js')), false, 'legacy 10-workspace-projects.js must be removed');
 });
 
 test('CASE-NERV-648: /agents and /companions provide bidirectional companion deep links', () => {
