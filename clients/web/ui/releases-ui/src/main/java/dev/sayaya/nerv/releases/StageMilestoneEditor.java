@@ -4,6 +4,7 @@ import com.google.gwt.json.client.JSONArray;
 import com.google.gwt.json.client.JSONObject;
 import com.google.gwt.json.client.JSONParser;
 import com.google.gwt.json.client.JSONValue;
+import dev.sayaya.nerv.bridge.MilestoneMode;
 import dev.sayaya.nerv.components.Icons;
 import dev.sayaya.nerv.components.Labels;
 import dev.sayaya.nerv.components.SubscriptionBag;
@@ -92,9 +93,9 @@ final class StageMilestoneEditor {
         SubscriptionBag rowBag = SubscriptionBag.forCurrentPage();
         rowBag.add(rowMode$.subscribe(mode -> {
             m.mode = mode == null ? "" : mode;
-            boolean auto = "ci_auto".equals(m.mode);
-            boolean isScript = "script".equals(m.mode);
-            boolean isAgentAuto = "agent_auto".equals(m.mode);
+            boolean auto = MilestoneMode.CI_AUTO.matches(m.mode);
+            boolean isScript = MilestoneMode.SCRIPT.matches(m.mode);
+            boolean isAgentAuto = MilestoneMode.AGENT_AUTO.matches(m.mode);
             sub.style.setProperty("display", auto ? "" : "none");
             scriptSub.style.setProperty("display", isScript ? "" : "none");
             agentSub.style.setProperty("display", isAgentAuto ? "" : "none");

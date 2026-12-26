@@ -59,6 +59,37 @@
     }),
     WORKLOAD_COL: Object.freeze({ QUEUED: "queued", RUNNING: "running", DONE: "done" }),
     WORK_KIND: Object.freeze({ CASE: "case", ROUTINE: "routine" }),
+    MILESTONE_STATUS: Object.freeze({
+      PENDING: "pending",
+      RUNNING: "running",
+      PASSED: "passed",
+      FAILED: "failed",
+      WAIVED: "waived",
+    }),
+    MILESTONE_MODE: Object.freeze({
+      CI_AUTO: "ci_auto",
+      SCRIPT: "script",
+      AGENT_AUTO: "agent_auto",
+      MANUAL: "manual",
+    }),
+    RISK_TIER: Object.freeze({
+      LOW: "low",
+      MEDIUM: "medium",
+      HIGH: "high",
+    }),
+    ROUTINE_STATUS: Object.freeze({
+      IDLE: "idle",
+      RUNNING: "running",
+      OK: "ok",
+      BACKOFF: "backoff",
+      PAUSED: "paused",
+      DISABLED: "disabled",
+    }),
+    ENVIRONMENT_KIND: Object.freeze({
+      STAGING: "staging",
+      PRODUCTION: "production",
+      POST_RELEASE: "post_release",
+    }),
   });
   const modules = new Map();
   const loading = new Map();

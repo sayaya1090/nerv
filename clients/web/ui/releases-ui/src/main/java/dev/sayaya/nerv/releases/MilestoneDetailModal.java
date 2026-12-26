@@ -10,6 +10,7 @@ import com.google.gwt.json.client.JSONArray;
 import com.google.gwt.json.client.JSONValue;
 import com.google.gwt.storage.client.Storage;
 import dev.sayaya.nerv.bridge.Host;
+import dev.sayaya.nerv.bridge.MilestoneMode;
 import dev.sayaya.nerv.components.FlowGraph;
 import com.google.gwt.json.client.JSONString;
 import elemental2.dom.DOMRect;
@@ -171,7 +172,7 @@ final class MilestoneDetailModal {
         if (!stageId.isEmpty()) add(subMeta, "span", stageId).className = "ms-stage-chip";
         add(subMeta, "code", relId + " / " + msId);
         add(subMeta, "span", badgeText).className = "badge " + badgeTone;
-        if ("agent_auto".equals(str(m, "mode").trim())) {
+        if (MilestoneMode.AGENT_AUTO.matches(str(m, "mode"))) {
             add(subMeta, "span", Labels.t("releases.ms.agentAutoBadge", "에이전트 자동")).className = "badge active";
         }
         String verificationCaseId = str(m, "verification_case_id").trim();

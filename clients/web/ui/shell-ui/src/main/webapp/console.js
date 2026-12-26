@@ -59,6 +59,37 @@
     }),
     WORKLOAD_COL: Object.freeze({ QUEUED: "queued", RUNNING: "running", DONE: "done" }),
     WORK_KIND: Object.freeze({ CASE: "case", ROUTINE: "routine" }),
+    MILESTONE_STATUS: Object.freeze({
+      PENDING: "pending",
+      RUNNING: "running",
+      PASSED: "passed",
+      FAILED: "failed",
+      WAIVED: "waived",
+    }),
+    MILESTONE_MODE: Object.freeze({
+      CI_AUTO: "ci_auto",
+      SCRIPT: "script",
+      AGENT_AUTO: "agent_auto",
+      MANUAL: "manual",
+    }),
+    RISK_TIER: Object.freeze({
+      LOW: "low",
+      MEDIUM: "medium",
+      HIGH: "high",
+    }),
+    ROUTINE_STATUS: Object.freeze({
+      IDLE: "idle",
+      RUNNING: "running",
+      OK: "ok",
+      BACKOFF: "backoff",
+      PAUSED: "paused",
+      DISABLED: "disabled",
+    }),
+    ENVIRONMENT_KIND: Object.freeze({
+      STAGING: "staging",
+      PRODUCTION: "production",
+      POST_RELEASE: "post_release",
+    }),
   });
   const modules = new Map();
   const loading = new Map();
@@ -3782,7 +3813,7 @@
   ]);
   function isBatchApproveAllowedItem(item) {
     if (!item || typeof item !== "object") return false;
-    if (String(item.risk_tier || "").trim() === "high") return false;
+    if (String(item.risk_tier || "").trim() === NERV_ENUMS.RISK_TIER.HIGH) return false;
     if (BATCH_APPROVE_BLOCKED_KINDS.has(String(item.kind || "").trim())) return false;
     return true;
   }
@@ -4640,8 +4671,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         changed = true;
         const anyChecked = m.checklist.some(it => it.checked);
         const curStatus = String(m.status || "").trim();
-        if (!String(m.workflow || "").trim() && anyChecked && (!curStatus || curStatus === "pending")) {
-          m.status = "running";
+        if (!String(m.workflow || "").trim() && anyChecked && (!curStatus || curStatus === NERV_ENUMS.MILESTONE_STATUS.PENDING)) {
+          m.status = NERV_ENUMS.MILESTONE_STATUS.RUNNING;
         }
       }
       break;
@@ -4649,7 +4680,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     if (!changed || !targetMilestone) return false;
     const relProj = String(rel.project_id || "").trim();
     const targetStage = String(targetMilestone.stage_id || relProj).trim();
-    const isPassed = st => st === "passed" || st === "waived";
+    const isPassed = st => st === NERV_ENUMS.MILESTONE_STATUS.PASSED || st === NERV_ENUMS.MILESTONE_STATUS.WAIVED;
     let allPassed = 0, allTotal = 0, allFailed = 0;
     let stagePassed = 0, stageTotal = 0, stageFailed = 0;
     for (const m of sched) {
@@ -4657,16 +4688,16 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       const st = String(m.status || "").trim();
       allTotal++;
       if (isPassed(st)) allPassed++;
-      else if (st === "failed") allFailed++;
+      else if (st === NERV_ENUMS.MILESTONE_STATUS.FAILED) allFailed++;
       const mStage = String(m.stage_id || "").trim();
       if (targetStage && (mStage === targetStage || (!mStage && targetStage === relProj))) {
         stageTotal++;
         if (isPassed(st)) stagePassed++;
-        else if (st === "failed") stageFailed++;
+        else if (st === NERV_ENUMS.MILESTONE_STATUS.FAILED) stageFailed++;
       }
     }
-    if (rel.state === "planning" && ["running", "passed", "failed", "waived"].includes(String(targetMilestone.status || "").trim())) {
-      rel.state = "testing";
+    if (rel.state === NERV_ENUMS.RELEASE_STATE.PLANNING && [NERV_ENUMS.MILESTONE_STATUS.RUNNING, NERV_ENUMS.MILESTONE_STATUS.PASSED, NERV_ENUMS.MILESTONE_STATUS.FAILED, NERV_ENUMS.MILESTONE_STATUS.WAIVED].includes(String(targetMilestone.status || "").trim())) {
+      rel.state = NERV_ENUMS.RELEASE_STATE.TESTING;
     }
     if (row && typeof row === "object") {
       if (row.readiness && typeof row.readiness === "object") {
@@ -5889,10 +5920,10 @@ Return JSON with title and milestones, a nonempty array of objects with descript
 
   function routineStatusMeta(status) {
     const s = String(status || "").toLowerCase();
-    if (s === "ok") return {label: t("routines.status.ok", "성공"), tone: "done"};
-    if (s === "running") return {label: t("routines.status.running", "실행 중"), tone: "active"};
-    if (s === "backoff" || s === "paused" || s === "error") return {label: t("routines.status.error", "오류"), tone: "danger"};
-    return {label: s || "idle", tone: "neutral"};
+    if (s === NERV_ENUMS.ROUTINE_STATUS.OK) return {label: t("routines.status.ok", "성공"), tone: "done"};
+    if (s === NERV_ENUMS.ROUTINE_STATUS.RUNNING) return {label: t("routines.status.running", "실행 중"), tone: "active"};
+    if (s === NERV_ENUMS.ROUTINE_STATUS.BACKOFF || s === NERV_ENUMS.ROUTINE_STATUS.PAUSED || s === "error") return {label: t("routines.status.error", "오류"), tone: "danger"};
+    return {label: s || NERV_ENUMS.ROUTINE_STATUS.IDLE, tone: "neutral"};
   }
 
   function buildRoutineHubLink(art) {

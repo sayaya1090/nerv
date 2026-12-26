@@ -51,7 +51,7 @@ test("CASE-NERV-709: high-risk and restricted decision kinds are blocked from ba
     );
     assert.ok(actionsJs.includes(`"${kind}"`), `09-manager-actions.js must block ${kind} from batch approve`);
   }
-  assert.match(inboxJava, /if \("high"\.equals\(riskTier\)\) return false;/);
+  assert.match(inboxJava, /if \(RiskTier\.HIGH\.matches\(riskTier\)\) return false;/);
   assert.match(bootJs, /\bresolveBatch\b/);
   assert.ok(consoleJs.includes("async function resolveBatch("));
 
@@ -59,7 +59,10 @@ test("CASE-NERV-709: high-risk and restricted decision kinds are blocked from ba
   const start = actionsJs.indexOf("  const BATCH_APPROVE_BLOCKED_KINDS = new Set([");
   const end = actionsJs.indexOf("  async function resolveBatch(", start);
   assert.ok(start >= 0 && end > start, "batch guard helpers not found in 09-manager-actions.js");
-  const guardFn = new Function(actionsJs.slice(start, end) + "\nreturn isBatchApproveAllowedItem;")();
+  const enumsStart = consoleJs.indexOf("  const NERV_ENUMS = ");
+  const enumsEnd = consoleJs.indexOf("  });", enumsStart);
+  assert.ok(enumsStart >= 0 && enumsEnd > enumsStart, "NERV_ENUMS not found in console.js");
+  const guardFn = new Function(consoleJs.slice(enumsStart, enumsEnd + 5) + "\n" + actionsJs.slice(start, end) + "\nreturn isBatchApproveAllowedItem;")();
 
   assert.equal(guardFn({ kind: "case_propose", risk_tier: "low" }), true, "low-risk case_propose must be batch-eligible");
   assert.equal(guardFn({ kind: "case_propose", risk_tier: "medium" }), true, "medium-risk non-restricted decision must be batch-eligible");

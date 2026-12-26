@@ -11,7 +11,9 @@ import com.google.gwt.json.client.JSONValue;
 import dev.sayaya.nerv.components.SubscriptionBag;
 import dev.sayaya.rx.Observable;
 import dev.sayaya.rx.subject.BehaviorSubject;
+import dev.sayaya.nerv.bridge.EnvironmentKind;
 import dev.sayaya.nerv.bridge.Host;
+import dev.sayaya.nerv.bridge.MilestoneMode;
 import dev.sayaya.nerv.components.FlowGraph;
 import dev.sayaya.nerv.components.Icons;
 import dev.sayaya.nerv.components.Labels;
@@ -304,8 +306,8 @@ final class ReleaseProjects {
     }
 
     private static int stageEnvSortRank(String env) {
-        if ("post_release".equalsIgnoreCase(env)) return 2;
-        if ("production".equalsIgnoreCase(env) || "prod".equalsIgnoreCase(env)) return 1;
+        if (EnvironmentKind.POST_RELEASE.matches(env)) return 2;
+        if (EnvironmentKind.PRODUCTION.matches(env)) return 1;
         return 0;
     }
 
@@ -350,8 +352,8 @@ final class ReleaseProjects {
             String name = str(p, "name").trim();
             if (name.isEmpty()) name = pid;
             String env = str(p, "default_environment").trim();
-            boolean isProd = "production".equals(env) || "prod".equals(env);
-            boolean isPost = "post_release".equals(env);
+            boolean isProd = EnvironmentKind.PRODUCTION.matches(env);
+            boolean isPost = EnvironmentKind.POST_RELEASE.matches(env);
             String badge = isProd ? Labels.t("releases.env.prodBadge", "운영 (승인 배포)") : (isPost ? Labels.t("releases.env.postBadge", "후처리 (자동 완료)") : Labels.t("releases.env.stagingBadge", "스테이징 (자동 승격)"));
             String tone = isProd ? "active" : (isPost ? "warn" : "done");
             int gates = objects(p, "milestones").size();
@@ -464,8 +466,8 @@ final class ReleaseProjects {
 
         HTMLElement badges = add(cardHead, "div", "");
         badges.className = "proj-card-badges";
-        boolean isProdCard = "production".equalsIgnoreCase(env) || "prod".equalsIgnoreCase(env);
-        boolean isPostCard = "post_release".equalsIgnoreCase(env);
+        boolean isProdCard = EnvironmentKind.PRODUCTION.matches(env);
+        boolean isPostCard = EnvironmentKind.POST_RELEASE.matches(env);
         HTMLElement envBadge = add(badges, "span", isProdCard ? Labels.t("releases.env.prodBadge", "운영 (승인 배포)") : (isPostCard ? Labels.t("releases.env.postBadge", "후처리 (자동 완료)") : Labels.t("releases.env.stagingBadge", "스테이징 (자동 승격)")));
         envBadge.className = "badge " + (isProdCard ? "active" : (isPostCard ? "warn" : "neutral"));
         HTMLElement stratBadge = add(badges, "span", strategyLabel(strategy));
@@ -514,16 +516,16 @@ final class ReleaseProjects {
                 String mode = str(ms, "mode").trim();
                 JSONObject platforms = obj(ms, "platforms");
                 int pCount = platforms == null ? 0 : platforms.keySet().size();
-                String modeSuffix = "ci_auto".equals(mode)
+                String modeSuffix = MilestoneMode.CI_AUTO.matches(mode)
                         ? " · CI"
-                        : ("script".equals(mode)
+                        : (MilestoneMode.SCRIPT.matches(mode)
                         ? (" · " + Labels.t("releases.proj.modeScriptShort", "스크립트"))
-                        : ("agent_auto".equals(mode)
+                        : (MilestoneMode.AGENT_AUTO.matches(mode)
                         ? (" · " + Labels.t("releases.proj.modeAgentShort", "에이전트"))
                         : (" · " + Labels.t("releases.proj.modeManualShort", "수동"))));
                 String label = mt + modeSuffix + (pCount > 0 ? " (" + pCount + " OS)" : "");
                 HTMLElement pill = add(msBox, "span", label);
-                pill.className = "badge " + (("ci_auto".equals(mode) || "script".equals(mode)) ? "done" : ("agent_auto".equals(mode) ? "active" : "neutral"));
+                pill.className = "badge " + ((MilestoneMode.CI_AUTO.matches(mode) || MilestoneMode.SCRIPT.matches(mode)) ? "done" : (MilestoneMode.AGENT_AUTO.matches(mode) ? "active" : "neutral"));
             }
         }
 
