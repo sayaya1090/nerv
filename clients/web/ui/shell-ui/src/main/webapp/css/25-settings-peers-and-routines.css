@@ -628,14 +628,6 @@ md-switch.scanline-switch {
   justify-content: flex-end;
   margin-left: auto;
 }
-.seat-routines-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-  align-items: center;
-  justify-content: flex-end;
-  margin-left: auto;
-}
 .sync-scope-badge {
   display: inline-flex;
   align-items: center;
@@ -1324,37 +1316,5 @@ md-switch.scanline-switch {
   border-color: color-mix(in srgb, var(--md-sys-color-tertiary, #7c3aed) 32%, transparent);
   background: color-mix(in srgb, var(--md-sys-color-tertiary, #7c3aed) 13%, transparent);
   color: var(--md-sys-color-tertiary, #7c3aed);
-}
-.team-routine-badge {
-  appearance: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  margin-top: 4px;
-  padding: 2px 7px;
-  max-width: 100%;
-  border-radius: 999px;
-  border: 1px solid var(--md-sys-color-outline-variant);
-  background: var(--md-sys-color-surface-container);
-  color: var(--md-sys-color-on-surface-variant);
-  font-family: inherit;
-  font-size: 0.7rem;
-  font-weight: 600;
-  cursor: pointer;
-  transition: border-color 120ms ease, background-color 120ms ease;
-}
-.team-routine-badge:hover {
-  border-color: var(--md-sys-color-primary);
-  color: var(--md-sys-color-primary);
-}
-.team-routine-badge[data-tone="active"] {
-  border-color: color-mix(in srgb, var(--md-sys-color-primary) 45%, transparent);
-  background: color-mix(in srgb, var(--md-sys-color-primary) 14%, transparent);
-  color: var(--md-sys-color-primary);
-}
-.team-routine-badge .fa-icon {
-  width: 11px;
-  height: 11px;
-  flex-shrink: 0;
 }
 }

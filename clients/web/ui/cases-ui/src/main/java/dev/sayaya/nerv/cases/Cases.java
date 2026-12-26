@@ -19,7 +19,6 @@ import com.google.gwt.json.client.JSONValue;
 import dev.sayaya.nerv.bridge.CaseState;
 import dev.sayaya.nerv.bridge.Host;
 import dev.sayaya.nerv.components.FlowGraph;
-import dev.sayaya.nerv.components.SquadMatrix;
 import dev.sayaya.nerv.components.View.CasePipelineRow;
 import dev.sayaya.nerv.components.View.CaseStepItem;
 import elemental2.dom.DomGlobal;
@@ -103,7 +102,7 @@ public class Cases implements EntryPoint {
         }
 
         if (detail.isEmpty()) {
-            renderOverview(payload, rows, obj(payload, "squad_matrix"));
+            renderOverview(payload, rows);
             if (canCreateCase) {
                 panel("create", () -> createForm.renderCreateCasePanel(payload, false), suggestNextCaseId(payload), fields(payload, "deployment_tier", "seats", "workspace_seats", "workspace_projects", "active_releases", "zone", "can_create_workspace_case"));
             }
@@ -192,7 +191,7 @@ public class Cases implements EntryPoint {
 
     final HTMLElement[] caseLanes = new HTMLElement[4];
 
-    void renderOverview(JSONObject payload, List<JSONObject> rows, JSONObject squadMatrix) {
+    void renderOverview(JSONObject payload, List<JSONObject> rows) {
         List<JSONObject> activeRows = new ArrayList<>();
         List<JSONObject> archivedRows = new ArrayList<>();
         int finalizedUnarchived = 0;
@@ -262,7 +261,6 @@ public class Cases implements EntryPoint {
                 pipeline.set(pipeline.size(), item);
             }
             panel("pipeline", panelRoot -> dynamicCasePipeline(panelRoot, pipeRows), pipeline);
-            panel("squads", panelRoot -> SquadMatrix.render(panelRoot, squadMatrix), squadMatrix);
             int[] counts = new int[4];
             for (JSONObject row : activeRows) counts[operationalLaneForRow(row)]++;
             String subtitle = Labels.t("cases.s004", "총 ") + activeRows.size() + Labels.t("cases.s005", "건");

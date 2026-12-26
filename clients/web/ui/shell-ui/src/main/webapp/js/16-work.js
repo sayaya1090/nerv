@@ -1,0 +1,263 @@
+  // Preserve legacy links at the UI boundary. API paths retain their own namespace.
+  function canonicalWorkPath(path) {
+    if (!/^\/(cases|routines|companions|seats)(?:[/?#]|$)/.test(path)) return path;
+    const u = new URL(path, location.origin);
+    const p = u.searchParams;
+    if (/^\/cases(?:\/|$)/.test(u.pathname)) {
+      u.pathname = "/work" + u.pathname;
+      if (u.pathname === "/work/cases/new") {
+        u.pathname = "/work/cases";
+        p.set("create", "1");
+      }
+    } else if (/^\/routines(?:\/|$)/.test(u.pathname)) {
+      const run = p.get("run");
+      if (run) {
+        u.pathname = "/work/runs/" + encodeURIComponent(run);
+        p.delete("run");
+      } else if (/^\/routines\/?$/.test(u.pathname)) {
+        u.pathname = "/work/runs";
+        p.set("type", "routine");
+      } else {
+        u.pathname = "/work" + u.pathname;
+      }
+    } else if (p.get("tab") === "routines") {
+      p.set("tab", "work");
+      p.set("view", "routines");
+    }
+    return u.pathname + u.search + u.hash;
+  }
+
+  function workRoute(menu, path, detail) {
+    const query = new URLSearchParams(location.search);
+    if (menu === "seats" && detail && query.get("tab") === "work") {
+      return {owner: detail, tab: query.get("view") || "", id: ""};
+    }
+    if (menu !== "cases") return null;
+    const [, , tab = "", id = ""] = path.split("/");
+    return {owner: "", tab, id: safeDecodeURIComponent(id)};
+  }
+
+  // Fetch the same zone/workspace projections as the native screens. The router
+  // owns cancellation and commits these together, including on live refresh.
+  async function loadWork({owner, tab, id}, scope, opts) {
+    if (!owner && tab === "cases") return {};
+    const p = new URLSearchParams(location.search);
+    const params = new URLSearchParams(scope);
+    params.set("range", p.get("range") || "all");
+    if (owner) params.set("seat_id", owner);
+    if (tab === "routines" && id) params.set("routine_id", id);
+    if (tab === "runs" && !id) {
+      for (const key of ["seat_id", "routine_id", "cursor", "q", "status"]) {
+        if (p.get(key) && p.get(key) !== "all" && !params.has(key)) params.set(key, p.get(key));
+      }
+    }
+    const [cases, history, selected] = await Promise.all([
+      owner ? request("/api/cases" + scope, opts) : null,
+      request("/api/routines/runs?" + params, opts),
+      tab === "runs" && /^RRUN-/i.test(id)
+        ? request("/api/routines/runs/" + encodeURIComponent(id) + scope, opts) : null
+    ]);
+    return {cases, history, selected: selected?.run};
+  }
+
+  function workRows(cases, history) {
+    const rows = [];
+    const runs = new Map();
+    for (const c of cases) {
+      rows.push({type: "case", id: c.case_id, title: c.goal, seat: c.assigned_seat, status: c.state, data: c});
+      for (const r of [...(c.active_runs || []), ...(c.recent_outputs || [])]) {
+        const id = r.run_id || r.output_id;
+        if (!id) continue;
+        runs.set(id, {...r, run_id: id, case_id: r.case_id || c.case_id, title: r.headline || c.goal,
+          seat_id: r.seat_id || r.delegate || c.assigned_seat, status: r.status || "running"});
+      }
+    }
+    for (const r of history.routines || []) {
+      rows.push({type: "routine", id: r.id, title: r.title, seat: r.seat_id,
+        status: r.enabled === false ? "paused" : r.last_status || "idle", data: r});
+    }
+    for (const r of history.runs || []) runs.set(r.run_id, r);
+    return {rows, runs};
+  }
+
+  function workRenderer(route, draw) {
+    const {owner, tab, id} = route;
+    const params = new URLSearchParams(location.search);
+    const nativeCases = !owner && tab === "cases";
+    return (source, detail) => {
+      const body = JSON.parse(source);
+      const data = body.workData || {};
+      delete body.workData;
+      if (owner) {
+        draw(JSON.stringify(body), detail);
+        if (!body.seats?.some(s => s.seat_id === owner)) return;
+      }
+      const cases = (owner ? data.cases : body)?.cases || [];
+      const history = data.history || {};
+      if (data.history) updateRoutinesPaletteCache(history);
+      const {rows, runs} = workRows(cases, history);
+      if (data.selected) runs.set(data.selected.run_id, data.selected);
+      const items = tab === "runs" ? Array.from(runs.values(), r => ({
+        type: "run", id: r.run_id, title: r.routine_title || r.title, seat: r.seat_id, status: r.status, data: r
+      })).sort((a,b) => (b.data.started_at || b.data.created_at || "").localeCompare(a.data.started_at || a.data.created_at || "")) : rows;
+      const scoped = items.filter(r => (!owner || r.seat === owner) &&
+        (!tab || tab === "runs" || r.type + "s" === tab));
+      const q = (params.get("q") || "").trim().toLowerCase();
+      const days = {"24h": 1, "7d": 7, "30d": 30}[params.get("range")];
+      const filtered = scoped.filter(r => {
+        if (tab === "runs" && days && Date.parse(r.data.started_at || r.data.created_at) < Date.now() - days * 86400000) return false;
+        const type = r.type === "run" ? (r.data.routine_id ? "routine" : "case") : r.type;
+        const matches = (key, val) => !params.get(key) || params.get(key) === "all" || params.get(key) === val;
+        return matches("status", r.status) && matches("seat_id", r.seat) && matches("type", type) &&
+          matches("case_id", r.data.case_id) && matches("routine_id", r.data.routine_id || r.id) &&
+          [r.id, r.title, r.seat, r.data.summary, r.data.case_id, r.data.routine_id, r.data.error, ...(r.data.artifacts || []).map(a => a.uri)].join(" ").toLowerCase().includes(q);
+      });
+      const manage = zone === "secure" && (manager || workspaceRole === "admin");
+      const related = id ? cases.filter(c => tab === "routines" ? c.source_routine_id === id : tab === "cases" && c.parent_case === id) : [];
+      renderPanel($("nerv-view"), "work", JSON.stringify([route, params.toString(), scoped, related, history.next_cursor, manage, body.can_create_workspace_case]), root => {
+        renderWork(root, route, params, scoped, filtered, history, manage, body.can_create_workspace_case, related);
+      });
+      if (nativeCases) {
+        if (!id) body.cases = filtered.map(r => r.data);
+        draw(id ? source : JSON.stringify(body), detail);
+        if (!id && params.has("create")) requestAnimationFrame(() => {
+          const form = document.querySelector("details.new-case-panel");
+          if (form && !form.open) $("cases-new-cta-btn")?.click();
+        });
+      } else if (!owner) $("cases-new-cta-btn")?.remove();
+    };
+  }
+
+  function renderWork(root, {owner, tab, id}, params, scoped, filtered, history, manage, canCreate, related) {
+    const text = key => t("work." + key, key);
+    const enc = encodeURIComponent;
+    function add(parent, tag, label, cls) {
+      const el = document.createElement(tag);
+      if (label) el.textContent = label;
+      if (cls) el.className = cls;
+      parent.append(el);
+      return el;
+    }
+    function link(parent, label, path, cls) {
+      const a = add(parent, "a", label, cls);
+      a.href = buildAppURL(path);
+      a.onclick = e => {
+        if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+        e.preventDefault();
+        go(path);
+      };
+      return a;
+    }
+    const wrap = add(root, "section", "", "work-view");
+    const tabs = add(wrap, "nav", "", "work-tabs");
+    tabs.setAttribute("aria-label", text("all"));
+    for (const key of ["", "cases", "routines", "runs"]) {
+      const path = owner ? appPath() + "?tab=work&view=" + key : "/work" + (key ? "/" + key : "");
+      const a = link(tabs, text(key || "all"), path);
+      if (key === tab) a.setAttribute("aria-current", "page");
+    }
+    if (tab === "cases" && id) {
+      const c = scoped.find(row => row.id === id)?.data;
+      if (c) {
+        const links = add(wrap, "div", "", "work-links");
+        if (c.assigned_seat) link(links, c.assigned_seat, "/companions/" + enc(c.assigned_seat) + "?tab=work");
+        if (c.source_routine_id) link(links, c.source_routine_id, "/work/routines/" + enc(c.source_routine_id));
+        if (c.parent_case) link(links, c.parent_case, "/work/cases/" + enc(c.parent_case));
+        for (const child of related) link(links, child.case_id, "/work/cases/" + enc(child.case_id));
+        link(links, text("runs"), "/work/runs?case_id=" + enc(id));
+      }
+      return;
+    }
+    if (!id) {
+      const bar = add(wrap, "form", "", "work-tools");
+      const query = add(bar, "input");
+      query.type = "search";
+      query.name = "q";
+      query.placeholder = text("search");
+      query.setAttribute("aria-label", query.placeholder);
+      query.value = params.get("q") || "";
+      function filter(key, label, values) {
+        const field = add(bar, "select");
+        field.name = key;
+        field.setAttribute("aria-label", label);
+        field.add(new Option(label, ""));
+        const current = params.get(key);
+        for (const value of new Set([...values, current])) {
+          if (value && value !== "all") field.add(new Option(key === "type" ? text(value + "s") : value, value));
+        }
+        field.value = current === "all" ? "" : current || "";
+        field.onchange = () => bar.requestSubmit();
+      }
+      if (!tab || tab === "runs") filter("type", text("type"), ["case","routine"]);
+      if (!owner) filter("seat_id", text("owner"), scoped.map(r => r.seat));
+      filter("status", text("status"), scoped.map(r => r.status));
+      if (tab === "runs") filter("range", text("range"), ["24h","7d","30d"]);
+      add(bar, "button", text("search"));
+      bar.onsubmit = e => {
+        e.preventDefault();
+        const next = new URLSearchParams(params);
+        next.delete("cursor");
+        for (const [key, value] of new FormData(bar)) {
+          if (value) next.set(key, value);
+          else next.delete(key);
+        }
+        go(appPath() + "?" + next);
+      };
+      if (!tab && !owner && (manage || canCreate)) link(bar, text("newCase"), "/work/cases?create=1");
+      if (manage && (!tab || tab === "routines")) link(bar, text("newRoutine"), "/agents?seat=" + enc(owner) + "&new_routine=1");
+      if (tab === "cases" && !owner) return;
+    }
+    const list = add(wrap, "div", "", "work-list");
+    const visible = id ? scoped.filter(row => row.id === id) : filtered;
+    if (!visible.length) add(list, "p", text("empty"));
+    for (const {type, id: key, title, seat, status, data: r} of visible) {
+      const card = add(list, "article", "", "work-card");
+      const info = add(card, "div", "", "work-meta");
+      add(info, "strong", text(type + "s"));
+      add(info, "span", r.routine_id || type === "routine" ? routineStatusMeta(status).label : status);
+      if (seat) link(info, seat, "/companions/" + enc(seat) + "?tab=work");
+      if (id) add(card, "h2", title || key);
+      else link(card, title || key, "/work/" + type + "s/" + enc(key), "work-title");
+      add(card, "small", [key, r.schedule, r.started_at || r.created_at, r.duration_ms && formatRoutineDuration(r.duration_ms)].filter(Boolean).join(" · "));
+      if (id) {
+        for (const value of [r.prompt, r.next_run_at, r.last_summary, r.last_error, r.summary, r.error, r.report || r.excerpt]) {
+          if (value) add(card, "p", value);
+        }
+      }
+      const links = add(card, "div", "", "work-links");
+      if (type === "run" && r.routine_id) {
+        card.dataset.routineRunId = key;
+        link(links, r.routine_id, "/work/routines/" + enc(r.routine_id));
+      }
+      if (type === "run" && r.case_id) link(links, r.case_id, "/work/cases/" + enc(r.case_id));
+      if (r.source_routine_id) link(links, r.source_routine_id, "/work/routines/" + enc(r.source_routine_id));
+      for (const art of r.artifacts || r.published_docs || []) {
+        if (art.uri) link(links, art.uri, buildRoutineHubLink(art), "routine-artifact-link");
+        else if (/^https?:\/\//i.test(art.url || "")) {
+          const doc = add(links, "a", art.title || art.url);
+          doc.href = art.url;
+          doc.rel = "noopener noreferrer";
+          doc.target = "_blank";
+        }
+      }
+      if (type === "routine" && id) {
+        for (const child of related) link(links, child.case_id, "/work/cases/" + enc(child.case_id));
+        link(links, text("runs"), "/work/runs?routine_id=" + enc(key));
+        if (r.last_run_id) link(links, r.last_run_id, "/work/runs/" + enc(r.last_run_id));
+        const uri = r.last_artifact_uri || r.artifact_uri;
+        if (uri) link(links, uri, buildRoutineHubLink({uri, version: r.last_artifact_version}));
+        if (manage) link(links, text("edit"), "/agents?seat=" + enc(seat) + "&edit_routine=" + enc(key));
+        if (manage && manager) {
+          // Use the existing secure manager actions. Deletion stays in the scheduler with confirmation.
+          add(links, "md-outlined-button", text("run")).onclick = () => runSchedulerRoutine(key);
+          add(links, "md-outlined-button", text(r.enabled ? "pause" : "resume")).onclick = () => toggleSchedulerRoutine(key, !r.enabled);
+        }
+      }
+    }
+    if (!id && tab === "runs" && !params.has("case_id") && history.next_cursor && params.get("type") !== "case") {
+      const next = new URLSearchParams(params);
+      next.set("cursor", history.next_cursor);
+      next.set("type", "routine");
+      link(wrap, text("more"), appPath() + "?" + next);
+    }
+  }

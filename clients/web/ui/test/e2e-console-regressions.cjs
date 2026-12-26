@@ -39,7 +39,7 @@ async function assertNoHorizontalOverflow(page, label) {
 function makeBaseMenus() {
   return [
     {id: 'inbox', title: '결정 수신함', path: '/inbox'},
-    {id: 'cases', title: '케이스', path: '/cases'},
+    {id: 'cases', title: '업무', path: '/work'},
     {id: 'releases', title: '릴리즈 및 배포', path: '/releases'},
     {id: 'agents', title: '런타임 및 활동', path: '/agents'},
     {id: 'seats', title: '컴패니언', path: '/companions'},
@@ -1228,12 +1228,10 @@ async function testRoutinesHistoryAndHubBacklinks(browser) {
   });
 
   await loginTo(page, '/routines');
-  await page.locator('#routines-history-view').waitFor({state: 'visible'});
-  // Verify companion subtabs include "루틴" tab
-  const routineSubtab = page.locator('#companion-subtabs [data-companion-tab="routines"]');
-  assert.equal(await routineSubtab.count(), 1, 'companion subtabs must include routines tab');
+  await page.locator('.work-view').waitFor({state: 'visible'});
+  assert.equal(new URL(page.url()).pathname, '/work/runs');
   // Verify RRUN row & artifact link render
-  const runRow = page.locator('#routine-runs-list [data-routine-run-id="RRUN-20261226-ABCD1234"]');
+  const runRow = page.locator('.work-list [data-routine-run-id="RRUN-20261226-ABCD1234"]');
   await runRow.waitFor({state: 'visible'});
   await assertNoHorizontalOverflow(page, 'Suite6 /routines desktop');
 
@@ -1245,8 +1243,8 @@ async function testRoutinesHistoryAndHubBacklinks(browser) {
 
   // Click backlink -> navigates back to /routines/daily-audit?run=RRUN-20261226-ABCD1234 and opens detail
   await backlink.click();
-  await page.waitForFunction(() => window.location.pathname.includes('/routines/daily-audit') && window.location.search.includes('RRUN-20261226-ABCD1234'), null, {timeout: 5000});
-  await page.locator('#routine-run-detail').waitFor({state: 'visible'});
+  await page.waitForFunction(() => window.location.pathname.endsWith('/work/runs/RRUN-20261226-ABCD1234'), null, {timeout: 5000});
+  await page.locator('.work-card h2').waitFor({state: 'visible'});
 
   // Mobile 375px zero horizontal overflow on /routines
   await page.setViewportSize({width: 375, height: 812});

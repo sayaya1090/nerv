@@ -541,7 +541,7 @@
   function syncDockRouteContext() {
     hideGuideOverlay();
     const p = appPath();
-    const caseMatch = p.match(/^\/cases\/([^/?#]+)/);
+    const caseMatch = p.match(/^\/(?:work\/)?cases\/([^/?#]+)/);
     if (caseMatch) {
       const id = decodeURIComponent(caseMatch[1]);
       setContextFocus({kind: "case", id, label: id, path: p});

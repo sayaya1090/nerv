@@ -14,7 +14,7 @@ test('Unified scheduler routines UI: /agents canonical editor + /companions link
     'agents-ui/src/main/java/dev/sayaya/nerv/agents/AgentsSchedulerPanel.java',
   ].map(p => fs.readFileSync(path.join(uiRoot, p), 'utf8')).join('\n');
   const seatsJava = fs.readFileSync(path.join(uiRoot, 'seats-ui/src/main/java/dev/sayaya/nerv/seats/Seats.java'), 'utf8')
-    + '\n' + fs.readFileSync(path.join(uiRoot, 'seats-ui/src/main/java/dev/sayaya/nerv/seats/SeatRoutinesPanel.java'), 'utf8');
+    + '\n' + fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/16-work.js'), 'utf8');
   const hostJava = fs.readFileSync(path.join(uiRoot, 'nerv-bridge/src/main/java/dev/sayaya/nerv/bridge/Host.java'), 'utf8');
   const shellJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/15-seats-cases-and-decisions.js'), 'utf8');
 
@@ -30,11 +30,10 @@ test('Unified scheduler routines UI: /agents canonical editor + /companions link
   assert.match(agentsJava, /Host\.runSchedulerRoutine/, 'Agents.java should call Host.runSchedulerRoutine');
 
   // 2. Linked companion routines view in /companions/<id> (Pattern B: no duplicate editor form, deep-link to /agents)
-  assert.match(seatsJava, /renderSeatRoutinesPanel/, 'Seats.java should render assigned routines panel');
-  assert.match(seatsJava, /seat-routines-panel/, 'Seats.java should include #seat-routines-panel');
-  assert.match(seatsJava, /\/agents\?seat=/, 'Seats.java should deep-link to /agents?seat= for adding/editing routines');
-  assert.match(seatsJava, /Host\.toggleSchedulerRoutine/, 'Seats.java should allow inline routine pause/enable toggle');
-  assert.match(seatsJava, /Host\.runSchedulerRoutine/, 'Seats.java should allow inline routine immediate run');
+  assert.match(seatsJava, /workRenderer/);
+  assert.match(seatsJava, /\/agents\?seat=/);
+  assert.match(seatsJava, /toggleSchedulerRoutine/);
+  assert.match(seatsJava, /runSchedulerRoutine/);
 
   // 3. Bridge & JS API wiring
   for (const fn of ['saveSchedulerRoutine', 'toggleSchedulerRoutine', 'deleteSchedulerRoutine', 'runSchedulerRoutine']) {

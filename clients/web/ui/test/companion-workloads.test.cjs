@@ -78,24 +78,6 @@ test('CASE-NERV-558 / CASE-NERV-581: Agents.java renders companion x status swim
   assert.doesNotMatch(agentsEntry, /panel\("squads"/, 'CASE-NERV-791: Agents.java must not mount duplicate squads panel');
 });
 
-test('CASE-NERV-558: SquadMatrix.java surfaces active/running autonomous routine badges linked to /agents', () => {
-  const matrixJava = fs.readFileSync(path.join(uiRoot, 'ui-components/src/main/java/dev/sayaya/nerv/components/SquadMatrix.java'), 'utf8');
-  const compKo = JSON.parse(fs.readFileSync(path.join(uiRoot, 'ui-components/src/main/i18n/language.ko.json'), 'utf8'));
-  const compEn = JSON.parse(fs.readFileSync(path.join(uiRoot, 'ui-components/src/main/i18n/language.en.json'), 'utf8'));
-  const consoleCss = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/console.css'), 'utf8');
-
-  assert.match(matrixJava, /\(int\)\s*num\(tm,\s*"active_routines"\)/, 'SquadMatrix must cast num() to int for active_routines');
-  assert.match(matrixJava, /\(int\)\s*num\(tm,\s*"running_routines"\)/, 'SquadMatrix must cast num() to int for running_routines');
-  assert.match(matrixJava, /rtBadge\.className\s*=\s*"team-routine-badge"/, 'SquadMatrix must render .team-routine-badge');
-  assert.match(matrixJava, /Host\.go\("\/agents"\)/, 'clicking .team-routine-badge must navigate to /agents');
-
-  for (const key of ['matrix.routineActive', 'matrix.routineRunning', 'matrix.routineBusy', 'matrix.routineNextHint']) {
-    assert.ok(compKo[key], `missing ko i18n key: ${key}`);
-    assert.ok(compEn[key], `missing en i18n key: ${key}`);
-  }
-  assert.ok(consoleCss.includes('.team-routine-badge'), 'assembled console.css must include .team-routine-badge');
-});
-
 test('CASE-NERV-603: card deck deal/restack and empty<->card fade transitions with prefers-reduced-motion guard', () => {
   const agentsJava = [
     'agents-ui/src/main/java/dev/sayaya/nerv/agents/Agents.java',

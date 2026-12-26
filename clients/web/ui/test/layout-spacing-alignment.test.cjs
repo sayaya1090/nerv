@@ -46,7 +46,6 @@ test('CASE-NERV-532: card footers and form/panel action bars default to right al
   assert.match(settingsCss, /\.archived-case-actions\s*\{[^}]*justify-content:\s*flex-end;/s);
   assert.match(routinesCss, /\.upgrade-actions-row,\s*\.upgrade-session-actions\s*\{[^}]*justify-content:\s*flex-end;/s);
   assert.match(routinesCss, /\.org-impact-panel \.org-impact-actions\s*\{[^}]*justify-content:\s*flex-end;/s);
-  assert.match(routinesCss, /\.seat-routines-actions\s*\{[^}]*justify-content:\s*flex-end;/s);
   assert.match(projectsCss, /\.proj-card-actions\s*\{[^}]*justify-content:\s*flex-end;/s);
   assert.match(wpCss, /\.wp-form-actions\s*\{[^}]*justify-content:\s*flex-end;/s);
   assert.match(setupCss, /\.provision-dyn-actions\s*\{[^}]*justify-content:\s*flex-end;/s);

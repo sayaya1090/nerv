@@ -36,7 +36,7 @@ async function assertNoHorizontalOverflow(page, label) {
 function makeBaseMenus() {
   return [
     {id: 'inbox', title: '결정 수신함', path: '/inbox'},
-    {id: 'cases', title: '케이스', path: '/cases'},
+    {id: 'cases', title: '업무', path: '/work'},
     {id: 'releases', title: '릴리즈 및 배포', path: '/releases'},
     {id: 'agents', title: '런타임 및 활동', path: '/agents'},
     {id: 'seats', title: '컴패니언', path: '/companions'},
@@ -205,7 +205,7 @@ async function testSettingsAndWorkspaceProvisioning(browser) {
 
   // 3. Workspace switch resets detail URL (/cases/CASE-1 -> /cases)
   await page.evaluate(() => window.NervConsole?.go?.('/cases/CASE-1'));
-  await page.waitForFunction(() => window.location.pathname === '/cases/CASE-1', null, {timeout: 5000});
+  await page.waitForFunction(() => window.location.pathname === '/work/cases/CASE-1', null, {timeout: 5000});
   await page.evaluate(() => {
     const wsSel = document.getElementById('active-workspace');
     if (wsSel) {
@@ -213,7 +213,7 @@ async function testSettingsAndWorkspaceProvisioning(browser) {
       wsSel.dispatchEvent(new Event('change', {bubbles: true}));
     }
   });
-  await page.waitForFunction(() => window.location.pathname === '/cases', null, {timeout: 5000});
+  await page.waitForFunction(() => window.location.pathname === '/work', null, {timeout: 5000});
 
   // 4. /workspaces/new provisioning wizard: fork toggle, step nav, Dry-Run, mobile 375px zero overflow
   await page.evaluate(() => window.NervConsole?.go?.('/workspaces/new'));
@@ -389,7 +389,7 @@ async function testCompanionsHubAndCost(browser) {
   const caseBacklink = page.locator('#nerv-view .hub-wiki-byline').getByText('CASE-862', {exact: false});
   await caseBacklink.waitFor({state: 'visible'});
   await caseBacklink.click();
-  await page.waitForFunction(() => window.location.pathname === '/cases/CASE-862', null, {timeout: 5000});
+  await page.waitForFunction(() => window.location.pathname === '/work/cases/CASE-862', null, {timeout: 5000});
 
   // 3. /cost desktop 1440px + mobile 375px zero overflow
   await page.evaluate(() => window.NervConsole?.go?.('/cost'));
@@ -509,7 +509,7 @@ async function testCaseDetailDirtyGuardErrorsAuthAndEscape(browser) {
   // Escape closes confirm modal without leaving
   await page.keyboard.press('Escape');
   await page.waitForFunction(() => !document.getElementById('confirm')?.open, null, {timeout: 4000});
-  assert.equal(new URL(page.url()).pathname, '/cases', 'canceling dirty-form dialog must keep user on /cases');
+  assert.equal(new URL(page.url()).pathname, '/work/cases', 'canceling dirty-form dialog must keep user on /cases');
 
   // Revert input back to baseline -> leaving must NOT trigger dirty-form dialog
   await goalInput.fill('');

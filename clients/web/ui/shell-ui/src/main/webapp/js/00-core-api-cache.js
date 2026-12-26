@@ -18,7 +18,7 @@
     agents:"agents", routines:"routines/runs", hub:"hub", cost:"telemetry/usage", settings:"settings"
   };
   const sections = {
-    projects:"PROJECTS", inbox:"DECISIONS", cases:"CASES", seats:"COMPANIONS", releases:"RELEASES",
+    projects:"PROJECTS", inbox:"DECISIONS", cases:"WORK", seats:"COMPANIONS", releases:"RELEASES",
     agents:"RUNTIMES", routines:"ROUTINES", hub:"ARTIFACTS", cost:"TELEMETRY", settings:"SETTINGS", onboarding:"ONBOARDING"
   };
   // Shared domain & UI data-* Enum constants (CASE-NERV-820)
@@ -412,8 +412,8 @@
     window.__nerv_slice_releases = sliceOf(/^(release|milestone|deploy|issue|feedback)\./, e => (e.data && (e.data.release_id || e.data.milestone_id)) || e.stream + ":" + e.seq);
   }
   const relevantTo = {
-    inbox: /^(node\.catalog|decision|pact|artifact|doc)\./, cases: /^(case|hill|cell|gate|evidence|decision|pact|doc|retro|issue)\.|^stream\.output$/,
-    agents: /^(delegate|seat|cell|gate|hill|case|scheduler|routine|issue|release)\.|^stream\.output$/, seats: /^(seat|node\.catalog|dossier|reflection|dream)\.|^stream\.output$/,
+    inbox: /^(node\.catalog|decision|pact|artifact|doc)\./, cases: /^(case|hill|cell|gate|evidence|decision|pact|doc|retro|issue|scheduler|routine)\.|^stream\.output$/,
+    agents: /^(delegate|seat|cell|gate|hill|case|scheduler|routine|issue|release)\.|^stream\.output$/, seats: /^(seat|node\.catalog|dossier|reflection|dream|routine|case)\.|^stream\.output$/,
     hub: /^artifact\./, releases: /^(release|issue|feedback)\./,
     cost: /^(cell|gate|decision|case|release)\./, settings: /^(connector|seat)\./
   };

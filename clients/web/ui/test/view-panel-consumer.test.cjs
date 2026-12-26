@@ -40,7 +40,7 @@ test('CASE-NERV-700: core screen panels pass explicit panelRoot parameter instea
 
   assert.match(inboxJava, /panel\("decision\/"\s*\+\s*cardKey,\s*panelRoot\s*->\s*decisionCard\.renderDecision\(panelRoot,/, 'Inbox.java must mount decision card via panelRoot consumer');
   assert.match(inboxCardJava, /void renderDecision\(HTMLElement mountParent,/, 'InboxDecisionCard must accept explicit mountParent');
-  assert.match(casesJava, /panel\("squads",\s*panelRoot\s*->\s*SquadMatrix\.render\(panelRoot,/, 'Cases.java must pass panelRoot to SquadMatrix');
+  assert.doesNotMatch(casesJava, /SquadMatrix/);
   assert.match(casesJava, /panelAt\(preview,\s*"preview\/"\s*\+\s*id,\s*panelRoot\s*->/, 'Cases.java preview panelAt must pass panelRoot');
   assert.match(caseDetailJava, /panelAt\(lineageSlot,\s*"case-lineage-bar",\s*panelRoot\s*->/, 'CaseDetailPanel lineage bar must pass panelRoot');
   assert.match(seatsJava, /panel\("team-hub-live-strip",\s*panelRoot\s*->\s*SeatHubTabs\.renderLiveTeamStrip\(panelRoot,/, 'Seats.java live strip must pass panelRoot');

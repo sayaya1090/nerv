@@ -61,8 +61,8 @@ async function run() {
     await manager.evaluate(() => window.scrollTo(0, 0));
     await manager.setViewportSize({width: 1280, height: 720});
 
-    await manager.locator(`#railNav .dest[href="${base}/cases"]`).click();
-    await manager.locator('.squad-matrix table.matrix-table').waitFor();
+    await manager.locator(`#railNav .dest[href="${base}/work"]`).click();
+    await manager.locator('.work-tabs a[href$="/work/cases"]').click();
     // CASE-NERV-765: verify global #inbox-drawer opens from non-/inbox route without ReferenceError (screens/screen is not defined)
     await manager.locator('#inbox-drawer-toggle').click();
     await manager.locator('#inbox-drawer.is-open').waitFor();
@@ -96,22 +96,23 @@ async function run() {
       assert(gs.some(g=>g.vb<g.box-40),'case dag: need a graph narrower than its panel to test upscaling: '+JSON.stringify(gs));
       assert(gs.every(g=>g.w<=g.vb+1),'case dag: flow graph upscaled beyond its drawn size: '+JSON.stringify(gs)); }
     assert.equal(await manager.locator('.task-board .lane').count(), 4);
-    assert.match(new URL(manager.url()).pathname, at('/cases/CASE-11'));
+    assert.match(new URL(manager.url()).pathname, at('/work/cases/CASE-11'));
 
     // Closed case CASE-07: verify Confluence & Obsidian completion report publishing, plus Case Archiving & Archive Search!
-    await manager.locator(`#railNav .dest[href="${base}/cases"]`).click();
+    await manager.locator(`#railNav .dest[href="${base}/work"]`).click();
+    await manager.locator('.work-tabs a[href$="/work/cases"]').click();
     await manager.locator('#nerv-view md-outlined-card', {hasText: 'CASE-07'}).locator('h2.card-link-title').click();
     await manager.locator('[data-case-tab="resources"]').click();
     await manager.locator('.published-docs-panel').waitFor();
     await manager.getByText('보고서 발행 (Confluence)', {exact: true}).click();
     await manager.getByText('컨플루언스 완료 보고서를 발행했습니다', {exact: false}).waitFor();
-    await manager.locator(`#railNav .dest[href="${base}/cases"]`).click();
-    const casesBadgeBeforeArch = await manager.evaluate(href => Number(document.querySelector(`#railNav .dest[href="${href}"]`)?.badgeValue || 0), `${base}/cases`);
+    await manager.locator(`#railNav .dest[href="${base}/work"]`).click();
+    await manager.locator('.work-tabs a[href$="/work/cases"]').click();
+    const casesBadgeBeforeArch = await manager.evaluate(href => Number(document.querySelector(`#railNav .dest[href="${href}"]`)?.badgeValue || 0), `${base}/work`);
     await manager.locator('md-outlined-card[data-case-id="CASE-07"] .archive-case-btn').click();
     await manager.getByText('케이스(CASE-07)를 아카이브했습니다.', {exact: false}).first().waitFor();
     assert.equal(await manager.locator('.case-board md-outlined-card[data-case-id="CASE-07"]').count(), 0, 'archived case must disappear from active Kanban board');
-    assert.equal(await manager.locator('.squad-matrix .squad-row-head', {hasText: 'CASE-07'}).count(), 0, 'archived case must disappear from squad matrix');
-    const casesBadgeAfterArch = await manager.evaluate(href => Number(document.querySelector(`#railNav .dest[href="${href}"]`)?.badgeValue || 0), `${base}/cases`);
+    const casesBadgeAfterArch = await manager.evaluate(href => Number(document.querySelector(`#railNav .dest[href="${href}"]`)?.badgeValue || 0), `${base}/work`);
     assert.equal(casesBadgeAfterArch, casesBadgeBeforeArch - 1, 'archiving a case must decrement the Cases menu badge count');
     await manager.locator('#archived-cases-panel > summary').click();
     const archivedCaseOrder = await manager.locator('#archived-cases-panel [data-archived-case]').evaluateAll(els => els.map(el => el.getAttribute('data-archived-case')));
@@ -126,8 +127,7 @@ async function run() {
     await manager.locator('#archive-case-search input').fill('');
     await manager.locator('[data-archived-case="CASE-07"] .unarchive-case-btn').click();
     await manager.locator('.case-board md-outlined-card[data-case-id="CASE-07"]').waitFor();
-    await manager.locator('.squad-matrix .squad-row-head', {hasText: 'CASE-07'}).waitFor();
-    const casesBadgeRestored = await manager.evaluate(href => Number(document.querySelector(`#railNav .dest[href="${href}"]`)?.badgeValue || 0), `${base}/cases`);
+    const casesBadgeRestored = await manager.evaluate(href => Number(document.querySelector(`#railNav .dest[href="${href}"]`)?.badgeValue || 0), `${base}/work`);
     assert.equal(casesBadgeRestored, casesBadgeBeforeArch, 'unarchiving a case must restore the Cases menu badge count');
     const emptyBoxSpan = await manager.evaluate(() => {
       const view = document.getElementById('nerv-view');
@@ -162,8 +162,8 @@ async function run() {
     await manager.locator(`#railNav .dest[href="${base}/companions"]`).click();
     await manager.locator('[data-seat-card="orders-api"]').filter({hasText: '이미지 입력'}).first().waitFor();
     await manager.locator('[data-seat-card="orders-api"] header').click();
-    await manager.locator('md-primary-tab[data-seat-hub-tab="routines"]').click();
-    await manager.locator('#seat-routines-panel').filter({hasText: '일일 주문 조회 p99 지연 회귀 점검'}).waitFor();
+    await manager.locator('md-primary-tab[data-seat-hub-tab="work"]').click();
+    await manager.locator('.work-view').filter({hasText: '일일 주문 조회 p99 지연 회귀 점검'}).waitFor();
     await manager.locator(`#railNav .dest[href="${base}/companions"]`).click();
     const zCheck = await manager.evaluate(() => {
       const railZ = Number(getComputedStyle(document.querySelector('#rail')).zIndex || 0);
@@ -242,7 +242,8 @@ async function run() {
     assert.equal(await manager.locator('[data-seat-card="billing-api"]').count(), 0, 'deleted seat card must disappear');
 
     // Multi-issue bundling, active-case assignment, and agent comment + external tracker issue closing:
-    await manager.locator(`#railNav .dest[href="${base}/cases"]`).click();
+    await manager.locator(`#railNav .dest[href="${base}/work"]`).click();
+    await manager.locator('.work-tabs a[href$="/work/cases"]').click();
     await manager.locator('details.issue-triage-panel > summary').click();
     await manager.locator('.issue-triage-cb[data-issue-id="ISS-58"]').click();
     await manager.locator('.issue-triage-cb[data-issue-id="ISS-59"]').click();
@@ -284,11 +285,13 @@ async function run() {
     await manager.locator('#case-agent-output-feed').getByText('방향 재정렬 응답', {exact: false}).first().waitFor();
     await manager.locator('#case-steering-thread').getByText('실행 중단 후 새 지시 적용', {exact: true}).waitFor();
     await manager.locator('#case-steering-thread').getByText('운영 지침 고정됨', {exact: true}).waitFor();
-    await manager.locator(`#railNav .dest[href="${base}/cases"]`).click();
+    await manager.locator(`#railNav .dest[href="${base}/work"]`).click();
+    await manager.locator('.work-tabs a[href$="/work/cases"]').click();
     await manager.locator('#nerv-view md-outlined-card[data-case-id="CASE-BUNDLE-58"]').getByText('추가 지시 1건 등록됨').waitFor();
 
     // End-to-end Case lifecycle from Web UI (Create -> Investigate -> Submit Pact -> Inbox Approve -> Ratify -> Run):
-    await manager.locator(`#railNav .dest[href="${base}/cases"]`).click();
+    await manager.locator(`#railNav .dest[href="${base}/work"]`).click();
+    await manager.locator('.work-tabs a[href$="/work/cases"]').click();
     await manager.locator('details.new-case-panel > summary').click();
     await manager.locator('details.new-case-panel details.rel-advanced > summary').click();
     await manager.locator('#new-case-id input').fill('CASE-WEB-01');
@@ -326,7 +329,8 @@ async function run() {
     await pactCard.getByText('(권장) 실행 계획 승인', {exact: true}).click();
     await manager.locator('#apply').click();
     await manager.getByText('결정을 기록했습니다.').first().waitFor();
-    await manager.locator(`#railNav .dest[href="${base}/cases"]`).click();
+    await manager.locator(`#railNav .dest[href="${base}/work"]`).click();
+    await manager.locator('.work-tabs a[href$="/work/cases"]').click();
     await manager.locator('#nerv-view md-outlined-card', {hasText: 'CASE-WEB-01'}).locator('h2.card-link-title').click();
     await manager.locator('[data-case-tab="resources"]').click();
     await manager.locator('#ratify-pact-btn').waitFor();
@@ -348,7 +352,8 @@ async function run() {
     await manager.getByText('케이스 격리 작업공간 실행 및 검증을 완료했습니다', {exact: false}).first().waitFor();
 
     // Direct end-to-end autonomous agent solve with multi-line Markdown details AND auto-generated Case ID (omitting BOTH #new-case-id and #new-case-goal!):
-    await manager.locator(`#railNav .dest[href="${base}/cases"]`).click();
+    await manager.locator(`#railNav .dest[href="${base}/work"]`).click();
+    await manager.locator('.work-tabs a[href$="/work/cases"]').click();
     await manager.locator('details.new-case-panel > summary').click();
     assert.equal(await manager.locator('#new-case-details').getAttribute('type'), 'textarea', 'new case details must be multi-line textarea');
     await manager.locator('#new-case-details textarea').fill('# 담당 에이전트 자율 수행 직결 검증\n- 재현 조건: 배치 웹훅 3회 연속 재시도\n- [ ] 멱등성 키 검증 추가\n- [ ] 통합 테스트 통과');

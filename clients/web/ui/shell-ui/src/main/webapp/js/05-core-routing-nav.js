@@ -28,9 +28,8 @@
     const path = appPath();
     if (path === "/settings") return {id: "settings", title: t("menu.settings", "설정 및 환경 진단"), path: "/settings"};
     if (path === "/onboarding") return {id: "onboarding", title: t("menu.onboarding", "시작하기 · 온보딩"), path: "/onboarding"};
-    if (path === "/routines" || path.startsWith("/routines/")) return {id: "routines", title: t("menu.routines", "루틴 실행 이력"), path: "/routines"};
     return menus.find(m => m.path === path ||
-      (m.id === "cases" && path.startsWith("/cases/")) ||
+      (m.id === "cases" && (path === "/work" || path.startsWith("/work/"))) ||
       (m.id === "seats" && (path === "/companions" || path.startsWith("/companions/") || path === "/seats" || path.startsWith("/seats/"))) ||
       (m.id === "releases" && path.startsWith("/releases/")) ||
       (m.id === "hub" && path.startsWith("/hub/")) ||
@@ -40,12 +39,11 @@
     try { return decodeURIComponent(value); } catch { return value; }
   }
   function detailOf(menuId, curAppPath) {
-    if (menuId === "cases" && curAppPath.startsWith("/cases/")) return safeDecodeURIComponent(curAppPath.slice(7));
+    if (menuId === "cases" && curAppPath.startsWith("/work/cases/")) return safeDecodeURIComponent(curAppPath.slice(12));
     if (menuId === "seats" && curAppPath.startsWith("/companions/")) return safeDecodeURIComponent(curAppPath.slice(12));
     if (menuId === "seats" && curAppPath.startsWith("/seats/")) return safeDecodeURIComponent(curAppPath.slice(7));
     if (menuId === "releases" && curAppPath.startsWith("/releases/")) return curAppPath.slice(10);
     if (menuId === "hub" && curAppPath.startsWith("/hub/")) return safeDecodeURIComponent(curAppPath.slice(5));
-    if (menuId === "routines" && curAppPath.startsWith("/routines/")) return safeDecodeURIComponent(curAppPath.slice(10));
     if (menuId === "projects" && curAppPath.startsWith("/projects/")) return curAppPath.slice(10);
     return "";
   }
@@ -65,7 +63,7 @@
     wrap.append(svg);
     return wrap;
   }
-  const COMPANION_SUBTAB_IDS = new Set(["seats", "agents", "routines", "cost"]);
+  const COMPANION_SUBTAB_IDS = new Set(["seats", "agents", "cost"]);
   let nodeAdmin = false;
   let activeWorkspaceName = "";
 
@@ -102,13 +100,11 @@
   const COMPANION_TAB_PATHS = {
     seats: "/companions",
     agents: "/agents",
-    routines: "/routines",
     cost: "/cost"
   };
   const COMPANION_TAB_ICONS = {
     seats: ["0 0 640 512", "M384 128a64 64 0 1 0 -128 0 64 64 0 1 0 128 0zm-176 0a112 112 0 1 1 224 0 112 112 0 1 1 -224 0zm252.8 76c5.9 2.6 12.4 4 19.2 4 26.5 0 48-21.5 48-48s-21.5-48-48-48l-.8 0c-1.6-16.6-5.8-32.4-12.1-47.1 4.2-.6 8.6-.9 12.9-.9 53 0 96 43 96 96s-43 96-96 96c-17.7 0-34.3-4.8-48.6-13.2 11.7-11.3 21.6-24.4 29.4-38.8zM208.6 242.8c-14.2 8.4-30.8 13.2-48.6 13.2-53 0-96-43-96-96s43-96 96-96c4.4 0 8.7 .3 12.9 .9-6.3 14.7-10.5 30.6-12.1 47.1l-.8 0c-26.5 0-48 21.5-48 48s21.5 48 48 48c6.8 0 13.3-1.4 19.2-4 7.8 14.4 17.7 27.5 29.4 38.8zM432 288l69.8 192-51.1 0-52.4-144-156.8 0-52.4 144-51.1 0 69.8-192 224 0zM151.2 304l-17.3 48-36.3 0-46.5 128-51.1 0 64-176 87.2 0zm354.8 48l-17.3-48 87.2 0 64 176-51.1 0-46.5-128-36.3 0z"],
     agents: ["0 0 512 512", "M464 256a208 208 0 1 1 -416 0 208 208 0 1 1 416 0zM0 256a256 256 0 1 0 512 0 256 256 0 1 0 -512 0zM232 120l0 148.8 10.7 7.1 96 64 20 13.3 26.6-39.9c-2.4-1.6-37.5-25-105.3-70.2l0-147.2-48 0 0 24z"],
-    routines: ["0 0 512 512", "M105.1 202.6c7.7-21.8 20.2-42.3 37.8-59.8c62.5-62.5 163.8-62.5 226.3 0L386.3 160H352c-17.7 0-32 14.3-32 32s14.3 32 32 32H463.5c0 0 0 0 0 0h.4c17.7 0 32-14.3 32-32V80c0-17.7-14.3-32-32-32s-32 14.3-32 32v35.2L414.4 97.6c-87.5-87.5-229.3-87.5-316.8 0C73.2 122 55.6 150.7 44.8 181.4c-5.9 16.7 2.9 34.9 19.5 40.8s34.9-2.9 40.8-19.5zM39 289.3c-5 1.5-9.8 4.2-13.7 8.2c-4 4-6.7 8.8-8.1 14c-.3 1.2-.6 2.5-.8 3.8c-.3 1.7-.4 3.4-.4 5.1V432c0 17.7 14.3 32 32 32s32-14.3 32-32V396.9l17.6 17.5 0 0c87.5 87.4 229.3 87.4 316.7 0c24.4-24.4 42.1-53.1 52.9-83.7c5.9-16.7-2.9-34.9-19.5-40.8s-34.9 2.9-40.8 19.5c-7.7 21.8-20.2 42.3-37.8 59.8c-62.5 62.5-163.8 62.5-226.3 0l-.1-.1L125.6 352H160c17.7 0 32-14.3 32-32s-14.3-32-32-32H48.4c-1.6 0-3.2 .1-4.8 .3s-3.1 .5-4.6 1z"],
     cost: ["0 0 512 512", "M64 64c0-17.7-14.3-32-32-32S0 46.3 0 64V400c0 44.2 35.8 80 80 80H480c17.7 0 32-14.3 32-32s-14.3-32-32-32H80c-8.8 0-16-7.2-16-16V64zm406.6 86.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0L320 210.7l-57.4-57.4c-12.5-12.5-32.8-12.5-45.3 0l-112 112c-12.5 12.5-12.5 32.8 0 45.3s32.8 12.5 45.3 0L240 221.3l57.4 57.4c12.5 12.5 32.8 12.5 45.3 0l128-128z"]
   };
   function makeTabIconSvg(spec) {
@@ -136,9 +132,8 @@
     const tabs = [
       {id: "seats", path: "/companions", label: t("shell.companionTabs.seats", "컴패니언")},
       {id: "agents", path: "/agents", label: t("shell.companionTabs.agents", "런타임 · 스케줄러")},
-      {id: "routines", path: "/routines", label: t("shell.companionTabs.routines", "루틴")},
       {id: "cost", path: "/cost", label: t("shell.companionTabs.cost", "비용 · 품질")}
-    ].filter(tab => tab.id === "seats" || tab.id === "routines" || avail.has(tab.id) || tab.id === currentId);
+    ].filter(tab => tab.id === "seats" || avail.has(tab.id) || tab.id === currentId);
     bar.hidden = tabs.length <= 1;
     if (!bar._nervTabBound) {
       bar._nervTabBound = true;
@@ -359,7 +354,7 @@
     } catch {}
   }
   function buildAppURL(path, ws = workspaceID) {
-    const raw = String(path || "/");
+    const raw = canonicalWorkPath(String(path || "/"));
     const hashIdx = raw.indexOf("#");
     const hash = hashIdx >= 0 ? raw.slice(hashIdx) : "";
     const withoutHash = hashIdx >= 0 ? raw.slice(0, hashIdx) : raw;
@@ -728,7 +723,7 @@
   }
 
   function go(path, opts = {}) {
-    const resolvedTarget = resolveLegacyProjectsRedirect(path) || path;
+    const resolvedTarget = resolveLegacyProjectsRedirect(path) || canonicalWorkPath(path);
     if (!opts.force && hasActiveDirtyForm() && String(resolvedTarget || "") !== appPath() && !pending) {
       pending = {kind: "leave_dirty", targetPath: String(resolvedTarget || "")};
       $("confirm-body").textContent = t("shell.confirm.leave_dirty_body", "저장하지 않은 변경 사항이 있습니다. 페이지를 이동하면 입력 내용이 사라집니다.");
@@ -748,6 +743,11 @@
     emitRouteState(resolvedTarget, menuPath()?.id || "", "");
     return render();
   }
+  function routeIdentity(menu, detail) {
+    // Case sub-tabs update their URL in place. Keep the mounted editor on live refresh.
+    const path = menu === "cases" || menu === "seats" ? appPath() : "";
+    return JSON.stringify([zone, lang, menu, detail, path && !detail || menu === "seats" ? path + location.search : path]);
+  }
   function syncURL(path, replace = false) {
     if (!zone) return;
     const next = buildAppURL(path);
@@ -759,7 +759,7 @@
     const menu = menuPath();
     if (menu) {
       const nextDetail = detailOf(menu.id, appPath());
-      mountedRoute = JSON.stringify([zone, lang, menu.id, nextDetail]);
+      mountedRoute = routeIdentity(menu.id, nextDetail);
       mountedWorkspace = workspaceID;
       lastDetail = nextDetail;
       if (mountedOutput && mountedOutput.menu === menu.id) mountedOutput.detail = nextDetail;
@@ -1024,6 +1024,9 @@
     }
     syncOnboardingLayout(appPath());
     if (!zone) return;
+    const current = appPath() + location.search + location.hash;
+    const canonical = canonicalWorkPath(current);
+    if (canonical !== current) history.replaceState(history.state, "", BASE + canonical);
     const isAborted = () => Boolean(abortCtrl && abortCtrl.signal.aborted);
     const silent = Boolean(opts.silent) && !navInFlight;
     if (!silent) navInFlight = true;
@@ -1077,7 +1080,8 @@
     const route = menu.id === "hub" ? zone + "/hub" : endpoints[menu.id];
     const curAppPath = appPath();
     const detail = detailOf(menu.id, curAppPath);
-    const routeKey = JSON.stringify([zone, lang, menu.id, detail]);
+    const work = workRoute(menu.id, curAppPath, detail);
+    const routeKey = routeIdentity(menu.id, detail);
     const sameRoute = mountedRoute === routeKey && mountedWorkspace === workspaceID;
     const reduced = Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
     const ROUTE_LEAVE_MS = 110;
@@ -1117,10 +1121,15 @@
       fetchingOutput = pendingOutput;
       const wsQuery = workspaceID ? "&workspace_id=" + encodeURIComponent(workspaceID) : "";
       const reportQuery = menu.id==="cases" && detail ? "&report_case="+encodeURIComponent(detail) : "";
-      const routineQuery = menu.id==="routines" && detail ? "&routine_id="+encodeURIComponent(detail) : "";
       const releaseQuery = menu.id==="releases" ? (opts.forceExternalRefresh ? "&refresh=1" : "&async=1") : "";
       const reqOpts = abortCtrl ? {signal: abortCtrl.signal} : {};
-      const [body, draw] = await Promise.all([request("/api/"+route+"?zone="+zone+wsQuery+reportQuery+routineQuery+releaseQuery, reqOpts),screen(menu.id)]);
+      const scope = "?zone=" + zone + wsQuery;
+      const [body, nativeDraw, workData] = await Promise.all([
+        request("/api/" + route + scope + reportQuery + releaseQuery, reqOpts),
+        screen(menu.id),
+        work && loadWork(work, scope, reqOpts)
+      ]);
+      const draw = work ? workRenderer(work, nativeDraw) : nativeDraw;
       if (page !== version || isAborted()) { clearRouteLeaveState(); return; }
       clearRouteLeaveState();
       hideProgress();
@@ -1161,6 +1170,7 @@
         }
         if (pendingOutput) mergeOutput(menu.id, body, pendingOutput.tails);
         if (fetchingOutput === pendingOutput) fetchingOutput = undefined;
+        if (workData?.history) body.workData = workData;
         const source = JSON.stringify(body);
         const update = opts.refreshing && sameRoute && panels.size > 0;
         if (update && lastBody === source) return;

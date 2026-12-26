@@ -186,10 +186,11 @@ async function run() {
     await manager.locator('#scrim').click({position: {x: 600, y: 300}});
     await manager.waitForFunction(() => !document.body.hasAttribute('nav') && !document.body.hasAttribute('nav-wide'));
 
-    await manager.locator('#railNav .dest[href="/cases"]').click();
+    await manager.locator('#railNav .dest[href="/work"]').click();
+    await manager.locator('.work-tabs a[href*="/work/cases"]').click();
     await manager.locator('.stage-pipeline .pipeline-chip').first().waitFor();
     assert((await motions()).includes('lateral-next'),'cases navigation motion: '+JSON.stringify(await motions()));
-    await manager.locator('.squad-matrix table.matrix-table').waitFor();
+    assert.equal(await manager.locator('.squad-matrix').count(), 0);
     assert.equal(await manager.locator('.case-board .lane').count(), 4);
     const caseCardFooterBox = await manager.evaluate(() => {
       const foot = document.querySelector('md-outlined-card[data-case-id="CASE-UI"] > footer');
@@ -400,7 +401,8 @@ async function run() {
     await manager.locator('.case-stage-panel details > summary').filter({hasText:'계획에서 제외된 Todo'}).waitFor();
 
     // Verify direct Case creation with multi-line Markdown details + auto-generated Case ID (omitting BOTH #new-case-id and #new-case-goal) + explicit seat selection!
-    await manager.locator('#railNav .dest[href="/cases"]').click();
+    await manager.locator('#railNav .dest[href="/work"]').click();
+    await manager.locator('.work-tabs a[href*="/work/cases"]').click();
     await manager.locator('details.new-case-panel > summary').click();
     assert.equal(await manager.locator('#new-case-details').getAttribute('type'), 'textarea', 'new-case-details must be multi-line textarea');
     await manager.locator('#new-case-seat').click().then(() => manager.locator('#new-case-seat md-select-option[value="orders-api"]').click());
@@ -411,7 +413,8 @@ async function run() {
     await manager.locator('.case-stage-panel text').filter({hasText: '유니크 키 검증 추가'}).first().waitFor();
 
     // Verify Case Kanban rail minimum width (>= 320px on desktop) and compact card chips staying strictly within card bounds!
-    await manager.locator('#railNav .dest[href="/cases"]').click();
+    await manager.locator('#railNav .dest[href="/work"]').click();
+    await manager.locator('.work-tabs a[href*="/work/cases"]').click();
     await manager.locator('.case-board md-outlined-card[data-case-id="CASE-01"]').waitFor();
     const kanbanAudit = await manager.evaluate(() => {
       const laneWidths = [...document.querySelectorAll('.case-board .lane')].map(l => l.offsetWidth);
@@ -637,7 +640,8 @@ async function run() {
 
     // Case Proposal (`case_propose`): open an unlinked issue, propose to Inbox, and confirm in 1 single click (no #apply modal)!
     execFileSync(cli, ['issue', 'new', '-id', 'ISS-PROP-1', '-title', '웹훅 재시도 대기열 정체 조사', '-ext-ref', 'github:acme/orders-service#77'], {cwd: state, env});
-    await manager.locator('#railNav .dest[href="/cases"]').click();
+    await manager.locator('#railNav .dest[href="/work"]').click();
+    await manager.locator('.work-tabs a[href*="/work/cases"]').click();
     await manager.locator('details.issue-triage-panel > summary').click();
     await manager.locator('.issue-triage-cb[data-issue-id="ISS-PROP-1"]').click();
     await manager.locator('button[data-bulk-mode="propose"]').click();
@@ -929,7 +933,8 @@ async function run() {
     await english.locator('#lang').click();
     await english.locator('#lang md-select-option[value="ko"]').click();
     await english.waitForFunction(()=>document.querySelector('#railNav .dest[href="/inbox"]')?.label==='수신함');
-    await english.locator('#railNav .dest[href="/cases"]').click();
+    await english.locator('#railNav .dest[href="/work"]').click();
+    await english.locator('.work-tabs a[href*="/work/cases"]').click();
     await english.getByText('단계별 케이스 진행 파이프라인',{exact:true}).waitFor();
     assert.equal(await english.evaluate(()=>localStorage.getItem('nerv.lang')),'ko');
     assert.equal(await english.evaluate(()=>document.documentElement.lang),'ko');
