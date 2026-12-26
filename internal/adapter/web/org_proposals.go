@@ -10,39 +10,30 @@ import (
 	"github.com/sayaya1090/nerv/internal/port"
 )
 
-func (s *Server) serveWorkspaceOrgOpt(w http.ResponseWriter, r *http.Request, wc workspaceRequestContext) bool {
-	p := r.URL.Path
-	switch {
-	case r.Method == http.MethodPost && p == "/api/org-optimization/diagnose":
-		s.handleOrgOptDiagnoseScoped(w, r, wc.zone, wc.current.ID)
-		return true
-	case r.Method == http.MethodGet && p == "/api/org-optimization/proposals":
-		s.handleOrgOptListProposalsScoped(w, r, wc.zone, wc.current.ID)
-		return true
-	case r.Method == http.MethodPost && p == "/api/org-optimization/proposals":
-		if wc.current.Role == "viewer" {
-			writeJSONError(w, http.StatusForbidden, "workspace operator or admin required")
-			return true
-		}
-		s.handleOrgOptCreateProposalScoped(w, r, wc.zone, wc.current.ID, s.webActorID(r))
-		return true
-	case wc.pattern == "POST /api/org-optimization/proposals/{proposalID}/decide":
-		propID := strings.TrimSuffix(strings.TrimPrefix(p, "/api/org-optimization/proposals/"), "/decide")
-		if wc.current.Role == "viewer" {
-			writeJSONError(w, http.StatusForbidden, "workspace operator or admin required")
-			return true
-		}
-		s.handleOrgOptDecideProposalScoped(w, r, wc.zone, wc.current.ID, propID, wc.nodeAdmin)
-		return true
-	case wc.pattern == "POST /api/org-optimization/proposals/{proposalID}/provision":
-		propID := strings.TrimSuffix(strings.TrimPrefix(p, "/api/org-optimization/proposals/"), "/provision")
-		s.handleOrgOptProvisionScoped(w, r, wc.zone, wc.current.ID, propID, wc.nodeAdmin)
-		return true
-	case r.Method == http.MethodGet && p == "/api/org-optimization/provisions":
-		s.handleOrgOptListProvisionsScoped(w, r, wc.zone, wc.current.ID)
-		return true
-	}
-	return false
+func (s *Server) handleWorkspaceOrgOptDiagnose(w http.ResponseWriter, r *http.Request, wc workspaceRequestContext) {
+	s.handleOrgOptDiagnoseScoped(w, r, wc.zone, wc.current.ID)
+}
+
+func (s *Server) handleWorkspaceOrgOptListProposals(w http.ResponseWriter, r *http.Request, wc workspaceRequestContext) {
+	s.handleOrgOptListProposalsScoped(w, r, wc.zone, wc.current.ID)
+}
+
+func (s *Server) handleWorkspaceOrgOptCreateProposal(w http.ResponseWriter, r *http.Request, wc workspaceRequestContext) {
+	s.handleOrgOptCreateProposalScoped(w, r, wc.zone, wc.current.ID, s.webActorID(r))
+}
+
+func (s *Server) handleWorkspaceOrgOptDecideProposal(w http.ResponseWriter, r *http.Request, wc workspaceRequestContext) {
+	propID := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api/org-optimization/proposals/"), "/decide")
+	s.handleOrgOptDecideProposalScoped(w, r, wc.zone, wc.current.ID, propID, wc.nodeAdmin)
+}
+
+func (s *Server) handleWorkspaceOrgOptProvision(w http.ResponseWriter, r *http.Request, wc workspaceRequestContext) {
+	propID := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api/org-optimization/proposals/"), "/provision")
+	s.handleOrgOptProvisionScoped(w, r, wc.zone, wc.current.ID, propID, wc.nodeAdmin)
+}
+
+func (s *Server) handleWorkspaceOrgOptListProvisions(w http.ResponseWriter, r *http.Request, wc workspaceRequestContext) {
+	s.handleOrgOptListProvisionsScoped(w, r, wc.zone, wc.current.ID)
 }
 
 func (s *Server) handleOrgOptDiagnose(w http.ResponseWriter, r *http.Request) {

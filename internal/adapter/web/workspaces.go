@@ -59,22 +59,7 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 	if s.serveWorkspaceMuxDelegation(w, r, wc, spec) {
 		return
 	}
-	switch {
-	case s.serveWorkspaceSeatActions(w, r, wc):
-		return
-	case s.serveWorkspaceScheduler(w, r, wc):
-		return
-	case s.serveWorkspaceIssues(w, r, wc):
-		return
-	case s.serveWorkspaceHub(w, r, wc):
-		return
-	case s.serveWorkspaceProjects(w, r, wc):
-		return
-	case s.serveWorkspaceOrgOpt(w, r, wc):
-		return
-	default:
-		writeJSONError(w, 403, "action unavailable for this workspace role")
-	}
+	writeJSONError(w, 403, "action unavailable for this workspace role")
 }
 
 func (s *Server) serveWorkspaceSettings(w http.ResponseWriter, _ *http.Request, wc workspaceRequestContext) {

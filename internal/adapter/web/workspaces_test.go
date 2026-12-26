@@ -1371,22 +1371,11 @@ func TestWorkspaceSchedulerAndRoutinesAccessControl(t *testing.T) {
 	}
 }
 
-// TestWorkspaceRouteCoverageAudit enforces that every /api/* route registered in server_routes.go
-// is either explicitly handled by the workspace dispatcher (workspaces*.go) or explicitly classified
-// as node-only, preventing future accidental 403 "action unavailable for this workspace role" regressions.
+// TestWorkspaceRouteCoverageAudit enforces that every /api/* route registered in route_registry.go
+// is declaratively bound to a WorkspaceHandler (for read/custom scopes), covered by case/release
+// mux delegation, or explicitly classified as node-only.
 func TestWorkspaceRouteCoverageAudit(t *testing.T) {
 	t.Parallel()
-	wsFiles := []string{"workspaces.go", "workspaces_handlers.go", "workspaces_seats_agents.go", "org_proposals.go", "org_provisioning.go"}
-	var wsAll strings.Builder
-	for _, f := range wsFiles {
-		b, rErr := os.ReadFile(f)
-		if rErr != nil {
-			t.Fatalf("read %s: %v", f, rErr)
-		}
-		wsAll.Write(b)
-		wsAll.WriteByte('\n')
-	}
-	wsText := wsAll.String()
 
 	specs := HTTPRouteSpecs()
 	apiCount := 0
@@ -1415,18 +1404,14 @@ func TestWorkspaceRouteCoverageAudit(t *testing.T) {
 			if !spec.MinWorkspaceRole.Valid() {
 				t.Errorf("route %q declared WorkspaceScope=%q without valid MinWorkspaceRole (%q)", pattern, spec.WorkspaceScope, spec.MinWorkspaceRole)
 			}
-			// Declaratively bound WorkspaceHandler in route_registry.go is compile-time verified.
-			if spec.WorkspaceHandler != nil {
+			// /api/logout is handled in serveWorkspace before workspace session resolution.
+			if pattern == "POST /api/logout" {
 				continue
 			}
-			// Prefix-dispatched routes (e.g. /api/projects/{projectID}*) are handled via strings.HasPrefix in workspaces_handlers.go.
-			if strings.HasPrefix(spec.Path, "/api/projects/{projectID}") {
-				continue
+			// All read/custom workspace routes must bind a declarative WorkspaceHandler directly in route_registry.go.
+			if spec.WorkspaceHandler == nil {
+				t.Errorf("route %q declared WorkspaceScope=%q in route_registry.go without declarative WorkspaceHandler", pattern, spec.WorkspaceScope)
 			}
-			if strings.Contains(wsText, `"`+pattern+`"`) || strings.Contains(wsText, `"`+spec.Path+`"`) {
-				continue
-			}
-			t.Errorf("route %q declared WorkspaceScope=%q in route_registry.go but no matching handler dispatch was found in workspace files", pattern, spec.WorkspaceScope)
 		}
 	}
 	if apiCount == 0 {
