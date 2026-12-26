@@ -36,3 +36,28 @@ test("shell-ui uses md-outlined-select for #active-workspace and workspace role/
   assert.match(wsJs, /add\(row,\s*"md-outlined-select"/);
   assert.match(wsJs, /add\(row,\s*"md-outlined-text-field"/);
 });
+
+test("CASE-NERV-855: shell, dock, inbox drawer, and modal controls use MD3 MWC components instead of raw checkboxes/icon buttons", () => {
+  const indexHtml = fs.readFileSync(path.join(uiRoot, "shell-ui/src/main/webapp/index.html"), "utf8");
+  const drawerJs = fs.readFileSync(path.join(uiRoot, "shell-ui/src/main/webapp/js/07-inbox-drawer.js"), "utf8");
+  const modalsJs = fs.readFileSync(path.join(uiRoot, "shell-ui/src/main/webapp/js/40-modals.js"), "utf8");
+  const paletteJs = fs.readFileSync(path.join(uiRoot, "shell-ui/src/main/webapp/js/45-keyboard-and-palette.js"), "utf8");
+  const dockRenderJs = fs.readFileSync(path.join(uiRoot, "shell-ui/src/main/webapp/js/48-agent-dock-render.js"), "utf8");
+
+  assert.match(indexHtml, /<md-checkbox id="confirm-guard-check"/);
+  assert.doesNotMatch(indexHtml, /<input type="checkbox" id="confirm-guard-check"/);
+  assert.match(indexHtml, /<md-icon-button id="page-help-tour"/);
+  assert.match(indexHtml, /<md-icon-button type="button" id="dock-position"/);
+  assert.match(indexHtml, /<md-icon-button type="button" id="dock-expand"/);
+  assert.match(indexHtml, /<md-icon-button type="button" id="dock-clear"/);
+  assert.match(indexHtml, /<md-icon-button type="button" id="dock-collapse"/);
+  assert.match(indexHtml, /<md-icon-button type="button" id="inbox-drawer-close"/);
+  assert.match(indexHtml, /<md-text-button type="button" id="inbox-drawer-open-full"/);
+
+  assert.match(drawerJs, /createElement\(isApprove \? "md-filled-tonal-button" : "md-outlined-button"\)/);
+  assert.match(drawerJs, /createElement\("md-text-button"\)/);
+  assert.match(modalsJs, /createElement\("md-checkbox"\)/);
+  assert.match(modalsJs, /createElement\("md-icon-button"\)/);
+  assert.match(paletteJs, /createElement\("md-outlined-text-field"\)/);
+  assert.match(dockRenderJs, /createElement\("md-icon-button"\)/);
+});

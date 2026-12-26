@@ -136,7 +136,7 @@ test("GFM tables, task lists, mermaid blocks, and collapsible tool calls render 
   const aligned = findAll(tables[0], el => el.dataset && el.dataset.align === "right");
   assert.ok(aligned.length >= 1);
 
-  const checks = findAll(root, el => el.tagName === "INPUT" && el.type === "checkbox");
+  const checks = findAll(root, el => el.tagName === "MD-CHECKBOX");
   assert.equal(checks.length, 2);
   assert.equal(checks[0].checked, true);
   assert.equal(checks[1].checked, false);
