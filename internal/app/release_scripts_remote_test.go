@@ -123,13 +123,14 @@ echo "VERSION_FILE=$(cat version.txt)"
 
 	// Release with an already-passed milestone (must preserve existing evidence) + script milestone pinned to candidateSHA.
 	rel := delivery.Release{
-		ReleaseID:    "REL-REMOTE-FETCH-1",
-		TargetRepoID: "demo",
-		Version:      "v2.0.0",
-		Title:        "Remote PR Candidate Fetch Test",
-		Zone:         zone.Secure,
-		FreezeDate:   "2026-12-17",
-		ReleaseDate:  "2026-12-17",
+		ReleaseID:     "REL-REMOTE-FETCH-1",
+		ReleaseBranch: "none",
+		TargetRepoID:  "demo",
+		Version:       "v2.0.0",
+		Title:         "Remote PR Candidate Fetch Test",
+		Zone:          zone.Secure,
+		FreezeDate:    "2026-12-17",
+		ReleaseDate:   "2026-12-17",
 		TestSchedule: []delivery.TestMilestone{
 			{
 				MilestoneID: "existing-qa",
@@ -157,6 +158,11 @@ echo "VERSION_FILE=$(cat version.txt)"
 	}
 	if _, err := svc.PlanRelease(ctx, rel); err != nil {
 		t.Fatalf("PlanRelease: %v", err)
+	}
+
+	// The same commit on main is not proof that a dedicated branch exists.
+	if _, err := svc.resolveAndVerifyReleaseCandidate(ctx, delivery.Release{ReleaseBranch: "release/missing"}, "", cloneA, candidateSHA); !errors.Is(err, ErrReleaseRemoteFetchFailed) {
+		t.Fatalf("missing release branch fell back to main: %v", err)
 	}
 
 	// 2. Run script milestone: must auto-fetch origin/main, verify candidateSHA is in origin/main even though

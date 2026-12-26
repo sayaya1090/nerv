@@ -137,7 +137,7 @@ func (s *Server) makeReleaseConflictResolver(mergeMethod delivery.PRMergeMethod,
 			out.Message = res.Message
 			return out
 		}
-		res, err := s.svc.ResolveCasePRConflict(ctx, pr.CaseID)
+		res, err := s.svc.ResolveIncludedPRConflict(ctx, targetReleaseID, pr)
 		if err != nil {
 			out.Status = app.ConflictResolveFailed
 			out.Message = err.Error()

@@ -90,7 +90,9 @@ func releaseExternalFingerprint(rel delivery.Release, archived bool) string {
 		b.WriteString("arch")
 	}
 	b.WriteByte('|')
-	b.WriteString(strings.TrimSpace(rel.Deployment.CandidateSHA))
+	b.WriteString(rel.EffectiveReleaseBranch())
+ b.WriteByte('|')
+ b.WriteString(strings.TrimSpace(rel.Deployment.CandidateSHA))
 	b.WriteByte('|')
 	b.WriteString(strings.TrimSpace(rel.Deployment.Connector))
 	b.WriteByte('|')

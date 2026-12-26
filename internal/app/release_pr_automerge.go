@@ -91,6 +91,12 @@ func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req Mer
 
 	// Pre-validate targets (scope, pinned HEAD SHA lock, mergeability, connector permissions) before mutating GitHub state.
 	for i, pr := range targets {
+		if pr.Error != "" {
+			return MergeReleasePRsResult{}, fmt.Errorf("%s#%d: %s", pr.Repo, pr.Number, pr.Error)
+		}
+		if rb := rel.EffectiveReleaseBranch(); rb != "" && !pr.Merged && pr.BaseBranch != rb {
+			return MergeReleasePRsResult{}, branchMismatch(pr.BaseBranch, rb)
+		}
 		if !slices.Contains(rel.IncludedCases, pr.CaseID) {
 			return MergeReleasePRsResult{}, fmt.Errorf("%w: PR #%d (%s)는 릴리즈 %s의 포함 케이스 범위에 속하지 않습니다", delivery.ErrPROutOfScope, pr.Number, pr.CaseID, releaseID)
 		}
@@ -219,19 +225,8 @@ func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req Mer
 	}
 
 	var targetMergeSHAs []string
-	candidateBranch := branch
 	for idx, pr := range targets {
-		baseBr := strings.TrimSpace(pr.BaseBranch)
-		matchesReleaseBranch := releaseBranch != "" && strings.EqualFold(baseBr, releaseBranch)
-		matchesDefaultBranch := defaultBranch != "" && strings.EqualFold(baseBr, defaultBranch)
-		candidateTarget := deployConn != nil && deployConn.Provider() == "github" && strings.EqualFold(pr.Repo, deployConn.Target()) && (matchesReleaseBranch || matchesDefaultBranch)
-		if candidateTarget {
-			if matchesReleaseBranch {
-				candidateBranch = releaseBranch
-			} else if matchesDefaultBranch {
-				candidateBranch = defaultBranch
-			}
-		}
+		candidateTarget := deployConn != nil && deployConn.Provider() == "github" && strings.EqualFold(pr.Repo, deployConn.Target()) && (releaseBranch != "" || strings.EqualFold(strings.TrimSpace(pr.BaseBranch), branch))
 		if pr.Merged {
 			if candidateTarget {
 				targetMergeSHAs = append(targetMergeSHAs, pr.MergeSHA)
@@ -260,22 +255,30 @@ func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req Mer
 			}
 		}
 		reportProgress(doneSteps, fmt.Sprintf("PR #%d (%s) Merge 중…", pr.Number, pr.CaseID))
-		mRes, mErr := ops.MergePullRequest(ctx, pr.Number, port.GitHubPRMergeRequest{
-			MergeMethod: string(method),
-			SHA:         pr.HeadSHA,
-		})
-		if mErr == nil && (!mRes.Merged || mRes.SHA == "") {
-			mErr = fmt.Errorf("PR #%d: unconfirmed merge: %s", pr.Number, mRes.Message)
+		merge := func() (port.GitHubPRMergeResult, error) {
+			if releaseBranch != "" {
+				live, err := ops.GetPullRequestDetail(ctx, pr.Number)
+				if err != nil {
+					return port.GitHubPRMergeResult{}, err
+				}
+				if live.BaseRef != releaseBranch {
+					return port.GitHubPRMergeResult{}, branchMismatch(live.BaseRef, releaseBranch)
+				}
+				if live.HeadSHA == "" || live.HeadSHA != pr.HeadSHA {
+					return port.GitHubPRMergeResult{}, delivery.ErrPRHeadSHAMismatch
+				}
+			}
+			out, err := ops.MergePullRequest(ctx, pr.Number, port.GitHubPRMergeRequest{MergeMethod: string(method), SHA: pr.HeadSHA})
+			if err == nil && (!out.Merged || out.SHA == "") {
+				err = fmt.Errorf("PR #%d: unconfirmed merge: %s", pr.Number, out.Message)
+			}
+			return out, err
 		}
+		mRes, mErr := merge()
 		if mErr != nil && autoResolve && isPRConflictError(mErr) && !preConflicted[idx] {
 			cr, canRetryNow := triggerConflictResolve(pr)
 			if canRetryNow {
-				mRes, mErr = ops.MergePullRequest(ctx, pr.Number, port.GitHubPRMergeRequest{
-					MergeMethod: string(method),
-				})
-				if mErr == nil && (!mRes.Merged || mRes.SHA == "") {
-					mErr = fmt.Errorf("PR #%d: unconfirmed merge: %s", pr.Number, mRes.Message)
-				}
+				mRes, mErr = merge()
 			} else {
 				if cr.Status == ConflictResolveDelegated {
 					doneSteps++
@@ -360,23 +363,30 @@ func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req Mer
 	}
 
 	// A retry may follow a successful remote merge and a failed local write.
-	// Only recover a linked merge that is still the deployment branch tip.
+	// Dedicated branches may also contain verified forwards from the default branch.
 	reportProgress(doneSteps, "대상 브랜치 HEAD 및 candidate_sha 갱신 중…")
-	if len(targetMergeSHAs) > 0 {
-		reader, ok := deployConn.(interface {
-			BranchHead(context.Context, string) (string, error)
-		})
-		if !ok {
-			return MergeReleasePRsResult{}, errors.New("deployment connector cannot verify the merged branch")
+	if len(targetMergeSHAs) > 0 && releaseBranch != "" {
+		// A single-PR merge must not publish a candidate that omits earlier merges.
+		for _, pr := range prRep.PullRequests {
+			if pr.Merged && strings.EqualFold(pr.Repo, deployConn.Target()) && !slices.Contains(targetMergeSHAs, pr.MergeSHA) {
+				targetMergeSHAs = append(targetMergeSHAs, pr.MergeSHA)
+			}
 		}
-		head, err := reader.BranchHead(ctx, candidateBranch)
+	}
+	if len(targetMergeSHAs) > 0 {
+		head, err := releaseTip(ctx, deployConn, branch)
 		if err != nil {
 			return MergeReleasePRsResult{}, errors.Join(firstErr, err)
 		}
-		if head != "" && slices.Contains(targetMergeSHAs, head) {
+		if releaseBranch != "" {
+			if verifyErr := verifyReleaseMerges(ctx, deployConn, head, targetMergeSHAs); verifyErr != nil {
+				return MergeReleasePRsResult{}, errors.Join(firstErr, verifyErr)
+			}
+			latestMergeSHA = head
+		} else if head != "" && slices.Contains(targetMergeSHAs, head) {
 			latestMergeSHA = head
 		} else {
-			firstErr = errors.Join(firstErr, fmt.Errorf("cannot recover candidate: branch %s does not point to a selected merge", candidateBranch))
+			firstErr = errors.Join(firstErr, fmt.Errorf("cannot recover candidate: branch %s does not point to a selected merge", branch))
 		}
 	}
 	updatedRel := rel
@@ -385,6 +395,7 @@ func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req Mer
 		if patched, pErr := s.UpdateReleasePlan(ctx, releaseID, ReleasePlanPatch{
 			CandidateSHA:       &latestMergeSHA,
 			expectedDeployment: &rel.Deployment,
+			expectedBranch:     &releaseBranch,
 		}); pErr == nil {
 			updatedRel = patched
 			updatedSHA = true
@@ -557,7 +568,7 @@ func (s *Service) AutoMergeReleasePRsWithOptions(ctx context.Context, releaseID 
 		if pr.Merged || pr.State != "open" {
 			continue
 		}
-		if expectedReleaseBranch != "" && strings.TrimSpace(pr.BaseBranch) != "" && !strings.EqualFold(strings.TrimSpace(pr.BaseBranch), expectedReleaseBranch) {
+		if expectedReleaseBranch != "" && strings.TrimSpace(pr.BaseBranch) != expectedReleaseBranch {
 			res.SkippedPRs = append(res.SkippedPRs, AutoMergeSkippedPR{
 				CaseID: pr.CaseID, Repo: pr.Repo, Number: pr.Number, URL: pr.URL,
 				Reason: "branch_mismatch",
