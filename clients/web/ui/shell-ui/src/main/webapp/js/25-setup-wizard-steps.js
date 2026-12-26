@@ -1099,7 +1099,7 @@
       rHead.className = "provision-dyn-row-head";
       const rTitle = document.createElement("span");
       rTitle.className = "provision-dyn-row-title";
-      const rmBtn = document.createElement("button");
+      const rmBtn = document.createElement("md-text-button");
       rmBtn.type = "button";
       rmBtn.className = "provision-row-remove";
       rmBtn.textContent = t("setup.row.remove", "삭제");
@@ -1205,7 +1205,7 @@
       rHead.className = "provision-dyn-row-head";
       const rTitle = document.createElement("span");
       rTitle.className = "provision-dyn-row-title";
-      const rmBtn = document.createElement("button");
+      const rmBtn = document.createElement("md-text-button");
       rmBtn.type = "button";
       rmBtn.className = "provision-row-remove";
       rmBtn.textContent = t("setup.row.remove", "삭제");

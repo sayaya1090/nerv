@@ -52,7 +52,7 @@ final class AgentsWorkloadMatrix {
             add(titles, "h3", Labels.t("agents.workloadTitle", "컴패니언 업무 현황"));
             add(titles, "span", Labels.t("agents.workloadSubtitle", "각 컴패니언의 최근 활동량, 수행 중·완료 작업 및 예정된 케이스·루틴을 한눈에 확인합니다.")).className = "panel-sub";
 
-            HTMLElement rangeGroup = add(head, "div", "");
+            HTMLElement rangeGroup = add(head, "md-chip-set", "");
             rangeGroup.className = "workload-range-toggle";
             rangeGroup.setAttribute("role", "group");
             rangeGroup.setAttribute("aria-label", Labels.t("agents.workloadRangeAria", "집계 기간 선택"));
@@ -62,13 +62,23 @@ final class AgentsWorkloadMatrix {
             };
             for (String[] rg : ranges) {
                 final String rKey = rg[0];
-                HTMLElement btn = add(rangeGroup, "button", rg[1]);
-                btn.setAttribute("type", "button");
-                btn.className = "workload-range-btn" + (rKey.equals(workloadRange) ? " is-active" : "");
+                boolean isSel = rKey.equals(workloadRange);
+                HTMLElement btn = add(rangeGroup, "md-filter-chip", "");
+                btn.setAttribute("label", rg[1]);
+                btn.className = "workload-range-btn" + (isSel ? " is-active" : "");
                 btn.setAttribute("data-workload-range", rKey);
-                btn.setAttribute("aria-pressed", rKey.equals(workloadRange) ? "true" : "false");
+                btn.setAttribute("aria-pressed", isSel ? "true" : "false");
+                if (isSel) {
+                    jsinterop.base.Js.asPropertyMap(btn).set("selected", true);
+                    btn.setAttribute("selected", "");
+                }
                 btn.addEventListener("click", evt -> {
-                    if (rKey.equals(workloadRange)) return;
+                    evt.preventDefault();
+                    if (rKey.equals(workloadRange)) {
+                        jsinterop.base.Js.asPropertyMap(btn).set("selected", true);
+                        btn.setAttribute("selected", "");
+                        return;
+                    }
                     workloadRange = rKey;
                     host.rerender();
                 });
@@ -89,7 +99,7 @@ final class AgentsWorkloadMatrix {
             }
 
             int totalAll = totalRunning + totalQueued + totalDone;
-            HTMLElement mobileFilterBar = add(sec, "div", "");
+            HTMLElement mobileFilterBar = add(sec, "md-chip-set", "");
             mobileFilterBar.className = "workload-mobile-filters";
             mobileFilterBar.setAttribute("role", "tablist");
             mobileFilterBar.setAttribute("aria-label", Labels.t("agents.workloadTitle", "컴패니언 업무 현황"));
@@ -102,25 +112,30 @@ final class AgentsWorkloadMatrix {
             List<HTMLElement> filterBtns = new ArrayList<>();
             for (String[] mf : mobileFilters) {
                 final String fKey = mf[0];
-                HTMLElement btn = add(mobileFilterBar, "button", "");
-                btn.setAttribute("type", "button");
+                HTMLElement btn = add(mobileFilterBar, "md-filter-chip", "");
                 btn.setAttribute("role", "tab");
+                btn.setAttribute("label", mf[1] + " (" + mf[2] + ")");
                 boolean isAct = fKey.equals(mobileStatusFilter);
                 btn.className = "workload-mobile-filter-btn" + (isAct ? " is-active" : "");
                 btn.setAttribute("data-workload-mobile-filter", fKey);
                 btn.setAttribute("data-tone", mf[3]);
                 btn.setAttribute("aria-selected", isAct ? "true" : "false");
-                add(btn, "span", mf[1]).className = "workload-mobile-filter-label";
-                HTMLElement cnt = add(btn, "span", mf[2]);
-                cnt.className = "workload-mobile-filter-count";
+                if (isAct) {
+                    jsinterop.base.Js.asPropertyMap(btn).set("selected", true);
+                    btn.setAttribute("selected", "");
+                }
                 filterBtns.add(btn);
                 btn.addEventListener("click", evt -> {
+                    evt.preventDefault();
                     mobileStatusFilter = fKey;
                     sec.setAttribute("data-mobile-status", fKey);
                     for (HTMLElement other : filterBtns) {
                         boolean sel = fKey.equals(other.getAttribute("data-workload-mobile-filter"));
                         other.classList.toggle("is-active", sel);
                         other.setAttribute("aria-selected", sel ? "true" : "false");
+                        jsinterop.base.Js.asPropertyMap(other).set("selected", sel);
+                        if (sel) other.setAttribute("selected", "");
+                        else other.removeAttribute("selected");
                     }
                 });
             }

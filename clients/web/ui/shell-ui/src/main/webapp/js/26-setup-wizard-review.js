@@ -322,7 +322,7 @@
           if (checkBadge.textContent) info.append(checkBadge);
         }
 
-        const actBtn = document.createElement("button");
+        const actBtn = document.createElement(r.selected ? "md-text-button" : "md-outlined-button");
         actBtn.type = "button";
         if (r.selected) {
           actBtn.className = "provision-review-edit";
