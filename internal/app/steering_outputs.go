@@ -59,6 +59,18 @@ func (s *Service) RecordCaseAgentOutput(caseZone zone.Zone, entry CaseAgentOutpu
 		if strings.TrimSpace(live.info.Delegate) != "" {
 			entry.Delegate = live.info.Delegate
 		}
+		entry.Trigger, entry.Attempt, entry.PreviousRunID = live.info.Trigger, live.info.Attempt, live.info.PreviousRunID
+		if live.info.SessionID != "" {
+			entry.SessionID = live.info.SessionID
+		}
+		if entry.CostUSD == 0 {
+			entry.CostUSD = live.info.CostUSD
+		}
+		if len(live.artifacts) > 0 {
+			entry.Artifacts = live.artifacts
+		}
+		entry.Model = live.info.Model
+		entry.StartedAt = live.info.StartedAt
 		entry.QuotaAtStart, entry.QuotaObservedAt = live.info.QuotaAtStart, live.info.QuotaObservedAt
 		if entry.TokensUsed == 0 {
 			entry.TokensUsed = live.info.TokensUsed
@@ -78,6 +90,15 @@ func (s *Service) RecordCaseAgentOutput(caseZone zone.Zone, entry CaseAgentOutpu
 		if entry.RuntimeError != "" && !strings.Contains(rawExcerpt, entry.RuntimeError) {
 			rawExcerpt = strings.TrimSpace(rawExcerpt + "\n" + entry.RuntimeError)
 		}
+	}
+	if rawExcerpt == "" && entry.RunID != "" && entry.Status != OutputStatusInterrupted {
+		if entry.Status == OutputStatusCompleted {
+			entry.Status = OutputStatusIncomplete
+		}
+		if entry.RuntimeError == "" && entry.Status != OutputStatusAwaitingInput {
+			entry.RuntimeError = "empty_response"
+		}
+		rawExcerpt = firstNonEmptyStr(entry.RuntimeError, string(entry.Status))
 	}
 	if rawExcerpt == "" && entry.Status != OutputStatusInterrupted {
 		return nil
@@ -334,6 +355,10 @@ func (s *Service) ListCaseAgentOutputs(ctx context.Context, caseID string, reade
 // CaseAgentOutputsForLoaded returns recent completed/interrupted agent turn outputs for an already-loaded Case
 // without re-reading the case ledger, deduplicating any `run_id` still present in `activeRuns`.
 func (s *Service) CaseAgentOutputsForLoaded(c *caseflow.Case, readerZone zone.Zone, activeRuns []ActiveRunInfo) []CaseAgentOutputEntry {
+	return s.caseOutputHistory(c, readerZone, activeRuns, false)
+}
+
+func (s *Service) caseOutputHistory(c *caseflow.Case, readerZone zone.Zone, activeRuns []ActiveRunInfo, full bool) []CaseAgentOutputEntry {
 	if c == nil || !readerZone.Valid() || (readerZone == zone.Open && c.Zone != zone.Open) {
 		return nil
 	}
@@ -344,14 +369,22 @@ func (s *Service) CaseAgentOutputsForLoaded(c *caseflow.Case, readerZone zone.Zo
 		}
 	}
 
+	read := func(z zone.Zone, id string) []CaseAgentOutputEntry {
+		if !full || s.stateRoot == "" {
+			return s.readCaseOutputEntries(z, id)
+		}
+		s.inquiryMu.Lock()
+		defer s.inquiryMu.Unlock()
+		return scanCaseOutputFileBounded(s.caseOutputFilePath(z, id), 0)
+	}
 	var raw []CaseAgentOutputEntry
 	if readerZone == zone.Secure {
-		raw = append(raw, s.readCaseOutputEntries(zone.Secure, c.ID)...)
+		raw = append(raw, read(zone.Secure, c.ID)...)
 		if c.Zone == zone.Open {
-			raw = append(raw, s.readCaseOutputEntries(zone.Open, c.ID)...)
+			raw = append(raw, read(zone.Open, c.ID)...)
 		}
 	} else {
-		raw = s.readCaseOutputEntries(zone.Open, c.ID)
+		raw = read(zone.Open, c.ID)
 	}
 	combined := make([]CaseAgentOutputEntry, 0, len(raw))
 	for _, item := range raw {
@@ -367,7 +400,7 @@ func (s *Service) CaseAgentOutputsForLoaded(c *caseflow.Case, readerZone zone.Zo
 	slices.SortFunc(combined, func(a, b CaseAgentOutputEntry) int {
 		return strings.Compare(a.CreatedAt, b.CreatedAt)
 	})
-	if len(combined) > maxRecentCaseOutputs {
+	if !full && len(combined) > maxRecentCaseOutputs {
 		combined = combined[len(combined)-maxRecentCaseOutputs:]
 	}
 	return combined

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/sayaya1090/nerv/internal/core/work"
 	"os"
 	"path/filepath"
 	"strings"
@@ -490,6 +491,7 @@ func (s *Service) runSinglePactTask(env *pactExecutionEnv, runCtx context.Contex
 		}
 	}
 
+	var previousRunID string
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		workCell, err := s.createTaskWorkCell(runCtx, repoID, p.CaseID, task.TaskID, task.Zone, opts.TargetBranch)
 		if err != nil {
@@ -567,7 +569,16 @@ func (s *Service) runSinglePactTask(env *pactExecutionEnv, runCtx context.Contex
 				}
 			}
 
+			kind := work.Start
+			if nudgeTurn > 0 {
+				kind = work.Resume
+			} else if attempt > 1 {
+				kind = work.Retry
+			}
+			prior := previousRunID
+			previousRunID = runID
 			turnRes := s.runPactProducerTurn(pactProducerTurnParams{
+				attempt: kind, previousRunID: prior,
 				runCtx:            runCtx,
 				isInterrupted:     isInterruptedCtx,
 				p:                 p,

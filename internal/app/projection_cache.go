@@ -251,6 +251,7 @@ func applyCaseLedgerEvent(caseID string, c *caseflow.Case, passedTasks map[strin
 		c.TargetReleaseID = strings.TrimSpace(p.TargetReleaseID)
 		c.AutoMergeOnVerify = p.AutoMergeOnVerify
 		c.SourceRoutineID = strings.TrimSpace(p.SourceRoutineID)
+		c.SourceRoutineRunID = strings.TrimSpace(p.SourceRoutineRunID)
 		c.SourceRoutineTitle = strings.TrimSpace(p.SourceRoutineTitle)
 		c.ExternalRef = p.ExternalRef
 		c.ExternalURL = p.ExternalURL

@@ -74,10 +74,108 @@ async function check(browser, width) {
   console.log('PASS work navigation ' + width);
 }
 
+// Exercise a fresh document, as opened from an inbox or an external link.
+// The demo has no persisted RRUNs, so supply a retained record at its API boundary.
+async function checkBookmarks(browser, width) {
+  const page = await open(browser, width);
+  const origin = new URL(page.url()).origin;
+  const mock = require('node:fs').readFileSync(require.resolve('../demo/demo-mock.js'), 'utf8');
+  await page.route('**/demo-mock.js', route => route.fulfill({
+    contentType: 'application/javascript',
+    body: mock + "\n;" + (function installHistory() {
+      const original = window.fetch;
+      window.legacyReads = 0;
+      window.fetch = (url, opts) => {
+        const u = new URL(url, location.href);
+        if (u.pathname === '/api/work') {
+          const status = Number(new URLSearchParams(location.search).get('deny')) || 404;
+          if (status !== 404) window.deniedWork = true;
+          return Promise.resolve(Response.json({error: 'unsupported'}, {status}));
+        }
+        if (u.pathname.startsWith('/api/routines/runs')) {
+          window.legacyReads++;
+          if (u.pathname.endsWith('/RRUN-old')) return Promise.resolve(Response.json({run: {
+            run_id: 'RRUN-old', routine_id: 'daily', routine_title: 'Old report', status: 'ok',
+            artifacts: [{uri: 'reports/daily', version: 3}, {title: 'external', url: 'https://example.org/report'}]
+          }}));
+        }
+        return original(url, opts);
+      };
+    }).toString() + ';installHistory();'
+  }));
+  async function visit(path, canonical) {
+    await page.goto(origin + path);
+    await page.getByText('관리자로 체험', {exact: true}).click();
+    await page.waitForURL(url => url.pathname === canonical);
+  }
+  await visit('/cases/CASE-18?q=old#summary', '/work/cases/CASE-18');
+  await page.locator('.work-links a[href*="case_id=CASE-18"]').first().waitFor();
+  assert.equal(new URL(page.url()).searchParams.get('q'), 'old');
+  assert.equal(new URL(page.url()).hash, '#summary');
+  await visit('/routines?run=RRUN-old', '/work/runs/RRUN-old');
+  const view = page.locator('.work-view');
+  await view.getByRole('heading', {name: 'Old report'}).waitFor();
+  assert.equal(new URL(page.url()).searchParams.has('run'), false);
+  const hub = new URL(await view.locator('.routine-artifact-link').getAttribute('href'), origin);
+  assert.equal(hub.pathname, '/hub/reports/daily');
+  assert.equal(hub.searchParams.get('v'), '3');
+  const external = view.locator('a[href="https://example.org/report"]');
+  assert.equal(await external.getAttribute('target'), '_blank');
+  assert.match(await external.getAttribute('rel'), /noopener/);
+  await visit('/routines?range=7d', '/work/runs');
+  await view.locator('.work-tabs').waitFor();
+  assert.equal(new URL(page.url()).searchParams.get('type'), 'routine');
+  assert.equal(new URL(page.url()).searchParams.get('range'), '7d');
+  if (width === 1440) {
+    for (const status of [401, 403]) {
+      await visit('/routines?run=RRUN-old&deny=' + status, '/work/runs/RRUN-old');
+      await page.waitForFunction(() => window.deniedWork);
+      assert.equal(await page.evaluate(() => window.legacyReads), 0);
+    }
+  }
+  await page.close();
+  console.log('PASS legacy bookmarks ' + width);
+}
+
+async function checkUnifiedHistory(browser) {
+  const page = await open(browser, 390);
+  await page.evaluate(() => {
+    const original = window.fetch;
+    const first = {run_id: 'case-turn', case_id: 'CASE-1', status: 'completed', title: 'Case turn'};
+    const second = {run_id: 'RRUN-old', routine_id: 'rt', title: 'Scheduled turn', status: 'ok', delegate: 'agy', model: 'model-at-start'};
+    window.fetch = (url, opts) => {
+      const u = new URL(url, location.href);
+      if (u.pathname !== '/api/work') return original(url, opts);
+      const detail = u.searchParams.get('run_id');
+      const more = u.searchParams.get('cursor') === first.run_id;
+      const runs = detail ? [first, second].filter(r => r.run_id === detail) : [more ? second : first];
+      return Response.json({items: [], routines: [], runs, next_cursor: more || detail ? '' : first.run_id});
+    };
+  });
+  const view = page.locator('.work-view');
+  await view.locator('.work-tabs a').last().tap();
+  await view.locator('a[href*="cursor=case-turn"]').tap();
+  await view.locator('a.work-title[href*="RRUN-old"]').waitFor();
+  assert.equal(await view.locator('.work-title').count(), 1);
+  assert.equal(new URL(page.url()).searchParams.has('type'), false);
+  await view.locator('.work-title').tap();
+  await view.locator('h2').waitFor();
+  assert.match(await view.textContent(), /agy .*model-at-start/);
+  assert.equal(new URL(page.url()).searchParams.get('routine_id'), 'rt');
+  await page.goBack();
+  await view.locator('a.work-title[href*="RRUN-old"]').waitFor();
+  await page.close();
+  console.log('PASS unified work history pagination and detail');
+}
+
 (async () => {
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH});
   try {
-    for (const width of [360, 375, 390, 430, 1440]) await check(browser, width);
+    await checkUnifiedHistory(browser);
+    for (const width of [360, 375, 390, 430, 1440]) {
+      await checkBookmarks(browser, width);
+      await check(browser, width);
+    }
   } finally {
     await browser.close();
   }

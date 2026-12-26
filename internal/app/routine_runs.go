@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/sayaya1090/nerv/internal/core/work"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 )
 
@@ -32,31 +33,34 @@ const (
 )
 
 // RoutineRunArtifactRef links a routine run to a published Artifact Hub version.
-type RoutineRunArtifactRef struct {
-	URI     string `json:"uri"`
-	Version int    `json:"version"`
-	Title   string `json:"title,omitempty"`
-}
+type RoutineRunArtifactRef = work.Artifact
 
 // RoutineRunRecord persists a single autonomous CompanionRoutine execution with
 // its unique RRUN ID, timing, outcome, cost, and published /hub artifacts.
 type RoutineRunRecord struct {
-	RunID        string                  `json:"run_id"`
-	RoutineID    string                  `json:"routine_id"`
-	RoutineTitle string                  `json:"routine_title"`
-	SeatID       string                  `json:"seat_id"`
-	WorkspaceID  string                  `json:"workspace_id,omitempty"`
-	Zone         zone.Zone               `json:"zone"`
-	Trigger      RoutineRunTrigger       `json:"trigger"`
-	StartedAt    string                  `json:"started_at"`
-	FinishedAt   string                  `json:"finished_at,omitempty"`
-	DurationMS   int64                   `json:"duration_ms,omitempty"`
-	Status       RoutineStatus           `json:"status"`
-	Summary      string                  `json:"summary,omitempty"`
-	Error        string                  `json:"error,omitempty"`
-	TokensUsed   int                     `json:"tokens_used,omitempty"`
-	CostUSD      float64                 `json:"cost_usd,omitempty"`
-	Artifacts    []RoutineRunArtifactRef `json:"artifacts,omitempty"`
+	SessionID     string                  `json:"session_id,omitempty"`
+	InquiryID     string                  `json:"inquiry_id,omitempty"`
+	Attempt       work.Attempt            `json:"attempt,omitempty"`
+	PreviousRunID string                  `json:"previous_run_id,omitempty"`
+	Reason        string                  `json:"reason,omitempty"`
+	Delegate      string                  `json:"delegate,omitempty"`
+	Model         string                  `json:"model,omitempty"`
+	RunID         string                  `json:"run_id"`
+	RoutineID     string                  `json:"routine_id"`
+	RoutineTitle  string                  `json:"routine_title"`
+	SeatID        string                  `json:"seat_id"`
+	WorkspaceID   string                  `json:"workspace_id,omitempty"`
+	Zone          zone.Zone               `json:"zone"`
+	Trigger       RoutineRunTrigger       `json:"trigger"`
+	StartedAt     string                  `json:"started_at"`
+	FinishedAt    string                  `json:"finished_at,omitempty"`
+	DurationMS    int64                   `json:"duration_ms,omitempty"`
+	Status        RoutineStatus           `json:"status"`
+	Summary       string                  `json:"summary,omitempty"`
+	Error         string                  `json:"error,omitempty"`
+	TokensUsed    int                     `json:"tokens_used,omitempty"`
+	CostUSD       float64                 `json:"cost_usd,omitempty"`
+	Artifacts     []RoutineRunArtifactRef `json:"artifacts,omitempty"`
 }
 
 // RoutineRunQuery filters and paginates persisted RoutineRunRecords.
@@ -84,6 +88,10 @@ type routineRunContextKey struct{}
 // so MCP tools (e.g. nerv_hub_publish_artifact) automatically stamp source_routine_id
 // and source_routine_run_id and register published artifacts back onto the run record.
 type routineRunContext struct {
+	// Bound by the scheduler only for the default seat executor.
+	captureOnce sync.Once
+	captureSeat func(inquiryID, sessionID, delegate, model string)
+
 	RoutineID   string
 	RunID       string
 	WorkspaceID string
@@ -223,42 +231,6 @@ func parseRoutineRunCutoff(rangeSpec string, now time.Time) time.Time {
 	}
 }
 
-func routineRunMatchesStatus(recStatus RoutineStatus, filter string) bool {
-	f := strings.ToLower(strings.TrimSpace(filter))
-	if f == "" || f == "all" {
-		return true
-	}
-	if f == "error" || f == "failed" {
-		return recStatus == RoutineStatusBackoff || recStatus == RoutineStatusPaused
-	}
-	return strings.EqualFold(string(recStatus), f)
-}
-
-func routineRunMatchesQuery(rec RoutineRunRecord, q string) bool {
-	if q == "" {
-		return true
-	}
-	var b strings.Builder
-	b.WriteString(rec.RunID)
-	b.WriteByte(' ')
-	b.WriteString(rec.RoutineID)
-	b.WriteByte(' ')
-	b.WriteString(rec.RoutineTitle)
-	b.WriteByte(' ')
-	b.WriteString(rec.SeatID)
-	b.WriteByte(' ')
-	b.WriteString(rec.Summary)
-	b.WriteByte(' ')
-	b.WriteString(rec.Error)
-	for _, a := range rec.Artifacts {
-		b.WriteByte(' ')
-		b.WriteString(a.URI)
-		b.WriteByte(' ')
-		b.WriteString(a.Title)
-	}
-	return strings.Contains(strings.ToLower(b.String()), q)
-}
-
 // ListRoutineRuns returns zone-filtered, searchable, cursor-paginated routine execution history.
 func (sc *Scheduler) ListRoutineRuns(readerZone zone.Zone, q RoutineRunQuery) RoutineRunPage {
 	sc.mu.Lock()
@@ -266,11 +238,7 @@ func (sc *Scheduler) ListRoutineRuns(readerZone zone.Zone, q RoutineRunQuery) Ro
 	sc.mu.Unlock()
 
 	wsFilter := strings.TrimSpace(q.WorkspaceID)
-	rtFilter := strings.TrimSpace(q.RoutineID)
-	seatFilter := strings.TrimSpace(q.SeatID)
-	statusFilter := strings.TrimSpace(q.Status)
-	kw := strings.ToLower(strings.TrimSpace(q.Query))
-	cutoff := parseRoutineRunCutoff(q.Range, time.Now().UTC())
+	filter := work.Query{RoutineID: strings.TrimSpace(q.RoutineID), SeatID: strings.TrimSpace(q.SeatID), Status: q.Status, Search: q.Query, Since: parseRoutineRunCutoff(q.Range, time.Now().UTC())}
 
 	filtered := make([]RoutineRunRecord, 0, len(snapshot))
 	// Iterate newest-first.
@@ -282,21 +250,7 @@ func (sc *Scheduler) ListRoutineRuns(readerZone zone.Zone, q RoutineRunQuery) Ro
 		if wsFilter != "" && rec.WorkspaceID != wsFilter {
 			continue
 		}
-		if rtFilter != "" && rec.RoutineID != rtFilter {
-			continue
-		}
-		if seatFilter != "" && rec.SeatID != seatFilter {
-			continue
-		}
-		if !routineRunMatchesStatus(rec.Status, statusFilter) {
-			continue
-		}
-		if !cutoff.IsZero() {
-			if ts, err := time.Parse(time.RFC3339, rec.StartedAt); err == nil && ts.Before(cutoff) {
-				continue
-			}
-		}
-		if !routineRunMatchesQuery(rec, kw) {
+		if !filter.Matches(rec.workRun()) {
 			continue
 		}
 		filtered = append(filtered, rec)

@@ -11,6 +11,7 @@ import (
 
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
+	"github.com/sayaya1090/nerv/internal/core/work"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
 )
@@ -50,6 +51,7 @@ func TestCaseTurnFailureAndRetry(t *testing.T) {
 		err        error
 		live, edit bool
 	}{
+		{"empty", "", nil, false, false},
 		{"quota", quotaNotice, nil, false, false},
 		{"assigned step", quotaNotice, nil, false, false},
 		{"live quota", "⚠ 5-hour third-party usage limit reached. Switch to Gemini models or wait for your limit to reset. Resets in 4h59m58s.", nil, true, false},
@@ -113,6 +115,14 @@ func TestCaseTurnFailureAndRetry(t *testing.T) {
 			if retry == "" {
 				t.Fatal("no retry decision")
 			}
+			viewer := WithMCPCallerScope(ctx, MCPCallerScope{Role: zone.RoleViewer})
+			if _, err := svc.SolveCaseAutonomously(viewer, req); !errors.Is(err, zone.ErrZoneReadDenied) {
+				t.Fatal(err)
+			}
+			replay, err := svc.LoadCase(ctx, id)
+			if err != nil || replay.Decisions[retry].Resolved {
+				t.Fatal("unauthorized solve consumed decision")
+			}
 			if err := svc.ResolveDecision(ctx, id, retry, "retry_autonomous"); err != nil {
 				t.Fatal(err)
 			}
@@ -122,6 +132,10 @@ func TestCaseTurnFailureAndRetry(t *testing.T) {
 			result, err := svc.SolveCaseAutonomously(ctx, req)
 			if err != nil || result.ResultingHillState != caseflow.Verified {
 				t.Fatalf("retry=%+v err=%v", result, err)
+			}
+			history, err := svc.ListCaseAgentOutputs(ctx, id, zone.Secure)
+			if err != nil || len(history) != 2 || history[1].Attempt != work.Retry || history[1].PreviousRunID != outputs[0].RunID {
+				t.Fatalf("resolved retry history=%+v err=%v", history, err)
 			}
 			issues, err = svc.ListIssues(ctx, zone.Secure)
 			if err != nil || issues[issue.IssueID].Status != delivery.IssueVerified {
