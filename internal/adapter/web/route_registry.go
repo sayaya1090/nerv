@@ -477,6 +477,51 @@ var httpRouteDefs = []routeDef{
 	},
 	{
 		spec: RouteSpec{
+			Method: http.MethodGet, Path: "/api/work-items",
+			ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: false,
+			WorkspaceScope: WorkspaceScopeRead, MinWorkspaceRole: WorkspaceRoleViewer,
+			WorkspaceHandler: (*Server).serveWorkspaceWork,
+		},
+		bind: func(s *Server) http.HandlerFunc { return s.handleWork },
+	},
+	{
+		spec: RouteSpec{
+			Method: http.MethodGet, Path: "/api/work-items/{id}",
+			ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: false,
+			WorkspaceScope: WorkspaceScopeRead, MinWorkspaceRole: WorkspaceRoleViewer,
+			WorkspaceHandler: (*Server).serveWorkspaceWork,
+		},
+		bind: func(s *Server) http.HandlerFunc { return s.handleWork },
+	},
+	{
+		spec: RouteSpec{
+			Method: http.MethodGet, Path: "/api/work-items/{id}/runs",
+			ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: false,
+			WorkspaceScope: WorkspaceScopeRead, MinWorkspaceRole: WorkspaceRoleViewer,
+			WorkspaceHandler: (*Server).serveWorkspaceWork,
+		},
+		bind: func(s *Server) http.HandlerFunc { return s.handleWork },
+	},
+	{
+		spec: RouteSpec{
+			Method: http.MethodGet, Path: "/api/work-runs/{id}",
+			ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: false,
+			WorkspaceScope: WorkspaceScopeRead, MinWorkspaceRole: WorkspaceRoleViewer,
+			WorkspaceHandler: (*Server).serveWorkspaceWork,
+		},
+		bind: func(s *Server) http.HandlerFunc { return s.handleWork },
+	},
+	{
+		spec: RouteSpec{
+			Method: http.MethodGet, Path: "/api/seats/{seatID}/work-items",
+			ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: false,
+			WorkspaceScope: WorkspaceScopeRead, MinWorkspaceRole: WorkspaceRoleViewer,
+			WorkspaceHandler: (*Server).serveWorkspaceWork,
+		},
+		bind: func(s *Server) http.HandlerFunc { return s.handleWork },
+	},
+	{
+		spec: RouteSpec{
 			Method: http.MethodGet, Path: "/api/cases",
 			ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: false,
 			WorkspaceScope: WorkspaceScopeRead, MinWorkspaceRole: WorkspaceRoleViewer,

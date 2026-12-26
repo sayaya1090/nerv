@@ -46,3 +46,18 @@ func TestWorkRunIdentityCollision(t *testing.T) {
 		t.Fatal(p)
 	}
 }
+
+func TestWorkItemCollision(t *testing.T) {
+	items := []WorkItem{{Kind: Case, ID: "same"}, {Kind: Routine, ID: "same"}}
+	if _, ok := FindItem(items, "", "same"); ok {
+		t.Fatal("ambiguous lookup")
+	}
+	if it, ok := FindItem(items, Routine, "same"); !ok || it.Kind != Routine {
+		t.Fatal(it)
+	}
+	a := PageItems(items, Query{Limit: 1})
+	b := PageItems(items, Query{Limit: 1, Cursor: a.NextCursor})
+	if a.Total != 2 || b.Total != 2 || len(a.Items) != 1 || len(b.Items) != 1 || a.Items[0].Kind == b.Items[0].Kind {
+		t.Fatal(a, b)
+	}
+}

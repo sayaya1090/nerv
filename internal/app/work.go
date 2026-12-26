@@ -29,10 +29,30 @@ func (s *Service) WorkView(z zone.Zone, ws string, cases []WorkCase, q work.Quer
 		return view
 	}
 	var raw []work.WorkRun
+	// Resolve links only between visible records in the same original scope.
+	type binding struct {
+		ws      string
+		z       zone.Zone
+		routine string
+	}
+	type execution struct {
+		binding
+		run string
+	}
+	definitions := map[binding]int{}
+	derived := map[execution][]string{}
+	sources := map[int]execution{}
 	for _, source := range cases {
 		c := source.Case
 		if c == nil || (ws != "" && c.WorkspaceID != ws) || (z == zone.Open && c.Zone != zone.Open) || c.IsDismissedProposal() {
 			continue
+		}
+		if c.SourceRoutineID != "" {
+			src := execution{binding{c.WorkspaceID, c.Zone, c.SourceRoutineID}, c.SourceRoutineRunID}
+			sources[len(view.Items)] = src
+			if src.run != "" {
+				derived[src] = append(derived[src], c.ID)
+			}
 		}
 		view.Items = append(view.Items, work.WorkItem{Kind: work.Case, ID: c.ID, SeatID: c.AssignedSeat, Title: c.Goal, Status: string(c.State)})
 		if !history || q.Kind == work.Routine || q.RoutineID != "" || (q.CaseID != "" && q.CaseID != c.ID) {
@@ -98,7 +118,7 @@ func (s *Service) WorkView(z zone.Zone, ws string, cases []WorkCase, q work.Quer
 	sc.mu.Lock()
 	routines := sc.listRoutinesLocked(z, ws, "")
 	var records []RoutineRunRecord
-	if history && q.Kind != work.Case && q.CaseID == "" {
+	if len(derived) > 0 || history && q.Kind != work.Case && q.CaseID == "" {
 		records = slices.Clone(sc.routineRuns)
 	}
 	sc.mu.Unlock()
@@ -107,40 +127,83 @@ func (s *Service) WorkView(z zone.Zone, ws string, cases []WorkCase, q work.Quer
 			continue
 		}
 		status := string(r.LastStatus)
-		if !r.Enabled {
-			status = "paused"
-		} else if status == "" {
+		if status == "" {
 			status = "idle"
+			if !r.Enabled {
+				status = "disabled"
+			}
+			if r.AutoPaused {
+				status = "paused"
+			}
 		}
+		definitions[binding{r.WorkspaceID, r.Zone, r.ID}] = len(view.Items)
 		view.Items = append(view.Items, work.WorkItem{Kind: work.Routine, ID: r.ID, Title: r.Title, SeatID: r.SeatID, Status: status})
 		view.Routines = append(view.Routines, r)
 	}
+	for _, ids := range derived {
+		slices.Sort(ids)
+	}
+	visibleRuns := map[execution]bool{}
 	for _, r := range records {
 		if !visibleRoutine(r.WorkspaceID, r.SeatID) || (z == zone.Open && r.Zone != zone.Open) {
 			continue
 		}
+		src := execution{binding{r.WorkspaceID, r.Zone, r.RoutineID}, r.RunID}
+		if _, ok := derived[src]; ok {
+			visibleRuns[src] = true
+		}
+		if !history || q.Kind == work.Case || q.CaseID != "" {
+			continue
+		}
 		raw = append(raw, work.WorkRun{
-			Trigger:       string(r.Trigger),
-			Attempt:       r.Attempt,
-			PreviousRunID: r.PreviousRunID,
-			SessionID:     r.SessionID,
-			CostUSD:       r.CostUSD,
-			TokensUsed:    r.TokensUsed,
-			Reason:        r.Reason,
-			RunID:         r.RunID,
-			RoutineID:     r.RoutineID,
-			Title:         r.RoutineTitle,
-			SeatID:        r.SeatID,
-			Delegate:      r.Delegate,
-			Model:         r.Model,
-			StartedAt:     r.StartedAt,
-			FinishedAt:    r.FinishedAt,
-			DurationMS:    r.DurationMS,
-			Status:        string(r.Status),
-			Summary:       r.Summary,
-			Error:         r.Error,
-			Artifacts:     slices.Clone(r.Artifacts),
+			DerivedCaseIDs: derived[src],
+			Trigger:        string(r.Trigger),
+			Attempt:        r.Attempt,
+			PreviousRunID:  r.PreviousRunID,
+			SessionID:      r.SessionID,
+			CostUSD:        r.CostUSD,
+			TokensUsed:     r.TokensUsed,
+			Reason:         r.Reason,
+			RunID:          r.RunID,
+			RoutineID:      r.RoutineID,
+			Title:          r.RoutineTitle,
+			SeatID:         r.SeatID,
+			Delegate:       r.Delegate,
+			Model:          r.Model,
+			StartedAt:      r.StartedAt,
+			FinishedAt:     r.FinishedAt,
+			DurationMS:     r.DurationMS,
+			Status:         string(r.Status),
+			Summary:        r.Summary,
+			Error:          r.Error,
+			Artifacts:      slices.Clone(r.Artifacts),
 		})
+	}
+	for idx, src := range sources {
+		item := &view.Items[idx]
+		if i, ok := definitions[src.binding]; ok {
+			item.SourceRoutineID = src.routine
+			parent := &view.Items[i]
+			parent.DerivedCaseIDs = append(parent.DerivedCaseIDs, item.ID)
+		}
+		if visibleRuns[src] {
+			item.SourceRoutineRunID = src.run
+		}
+	}
+	for _, i := range definitions {
+		slices.Sort(view.Items[i].DerivedCaseIDs)
+	}
+	// A previous attempt can belong to a task hidden from this reader.
+	// Resolve navigation against visible history before applying search filters.
+	type runKey struct{ caseID, routineID, id string }
+	allowed := make(map[runKey]bool, len(raw))
+	for _, r := range raw {
+		allowed[runKey{r.CaseID, r.RoutineID, r.RunID}] = true
+	}
+	for i, r := range raw {
+		if r.PreviousRunID != "" && !allowed[runKey{r.CaseID, r.RoutineID, r.PreviousRunID}] {
+			raw[i].PreviousRunID = ""
+		}
 	}
 	q.Since = parseRoutineRunCutoff(period, time.Now().UTC())
 	view.Page = work.PageRuns(raw, q)

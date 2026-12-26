@@ -137,6 +137,9 @@ func TestWorkHistoryBeyondRecentWindow(t *testing.T) {
 	}
 	for i := 0; i < maxRecentCaseOutputs+3; i++ {
 		entry := CaseAgentOutputEntry{CaseID: c.ID, RunID: fmt.Sprintf("run-%02d", i), TaskID: "allowed", SeatID: "qa", Zone: c.Zone, Status: OutputStatusCompleted, Excerpt: "done", Mode: "execute"}
+		if i == 2 {
+			entry.PreviousRunID = "run-01"
+		}
 		if i == 1 {
 			entry.TaskID = "hidden"
 		}
@@ -146,6 +149,11 @@ func TestWorkHistoryBeyondRecentWindow(t *testing.T) {
 	}
 	source := WorkCase{Case: c, PublicTasks: map[string]bool{"allowed": true}, Active: []ActiveRunInfo{{CaseID: c.ID, RunID: "run-00", TaskID: "allowed", Zone: c.Zone}}}
 	view := svc.WorkView(zone.Open, "", []WorkCase{source}, work.Query{}, "all", true)
+	for _, r := range view.Runs {
+		if r.PreviousRunID == "run-01" {
+			t.Fatal("hidden predecessor exposed")
+		}
+	}
 	if view.Total != maxRecentCaseOutputs+2 {
 		t.Fatal(view.Total)
 	}
@@ -201,6 +209,35 @@ func TestWorkLegacyAndEmptyCaseOutput(t *testing.T) {
 		}
 		if r.RunID != "no-text" && r.RunID != "old-output" {
 			t.Fatal(r)
+		}
+	}
+}
+
+func TestWorkSourceRequiresVisibleEvidence(t *testing.T) {
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(st, nil)
+	c, err := svc.OpenCase(t.Context(), "CASE-920", "legacy", zone.Open, 30, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.WorkspaceID = "a"
+	c.SourceRoutineID = "daily"
+	sc := svc.Scheduler()
+	sc.routines["daily"] = &CompanionRoutine{ID: "daily", SeatID: "now", WorkspaceID: "a", Zone: zone.Open, LastRunID: "latest", LastStatus: RoutineStatusDisabled}
+	sc.routineRuns = []RoutineRunRecord{
+		{RunID: "latest", RoutineID: "daily", SeatID: "before", WorkspaceID: "a", Zone: zone.Open},
+		{RunID: "private", RoutineID: "daily", WorkspaceID: "a", Zone: zone.Secure},
+		{RunID: "foreign", RoutineID: "daily", WorkspaceID: "b", Zone: zone.Open},
+	}
+	for _, id := range []string{"", "private", "foreign", "expired"} {
+		c.SourceRoutineRunID = id
+		got := svc.WorkView(zone.Open, "a", []WorkCase{{Case: c}}, work.Query{}, "all", true)
+		if len(got.Items) != 2 || got.Items[0].SourceRoutineID != "daily" || got.Items[0].SourceRoutineRunID != "" ||
+			got.Items[1].Status != "disabled" || got.Items[1].SeatID != "now" || got.Total != 1 || got.Runs[0].SeatID != "before" || len(got.Runs[0].DerivedCaseIDs) != 0 {
+			t.Fatal(got)
 		}
 	}
 }

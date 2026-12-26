@@ -17,6 +17,10 @@ const (
 )
 
 type WorkItem struct {
+	SourceRoutineID    string   `json:"source_routine_id,omitempty"`
+	SourceRoutineRunID string   `json:"source_routine_run_id,omitempty"`
+	DerivedCaseIDs     []string `json:"derived_case_ids,omitempty"`
+
 	Kind   Kind   `json:"type"`
 	ID     string `json:"id"`
 	Title  string `json:"title"`
@@ -41,6 +45,8 @@ const (
 )
 
 type WorkRun struct {
+	DerivedCaseIDs []string `json:"derived_case_ids,omitempty"`
+
 	WorkType      Kind       `json:"work_type"`
 	WorkID        string     `json:"work_id"`
 	Trigger       string     `json:"trigger,omitempty"`

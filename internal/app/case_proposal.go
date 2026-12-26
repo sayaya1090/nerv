@@ -870,7 +870,7 @@ func (s *Service) ProposeCaseForRoutineError(ctx context.Context, rt CompanionRo
 	}
 	for _, cid := range existingCaseIDs {
 		c, cErr := s.LoadCase(ctx, cid)
-		if cErr != nil || c == nil || c.IsDismissedProposal() {
+		if cErr != nil || c == nil || c.Zone != targetZone || c.WorkspaceID != strings.TrimSpace(rt.WorkspaceID) || c.IsDismissedProposal() {
 			continue
 		}
 		for _, dec := range c.Decisions {
@@ -996,6 +996,7 @@ func (s *Service) ProposeCaseForRoutineError(ctx context.Context, rt CompanionRo
 		c.Details = details.String()
 		c.AssignedSeat = suggestedSeat
 		c.SourceRoutineID = routineID
+		c.SourceRoutineRunID = strings.TrimSpace(rt.LastRunID)
 		c.SourceRoutineTitle = routineTitle
 
 		decID := "dec_propose_" + sanitizeProposalToken(strings.ToLower(caseID))
@@ -1007,7 +1008,7 @@ func (s *Service) ProposeCaseForRoutineError(ctx context.Context, rt CompanionRo
 			Kind:             caseflow.KindCasePropose,
 			RiskTier:         caseflow.RiskLow,
 			BlockingCase:     false,
-			CaseProposal:     &caseflow.CaseProposalSpec{IssueIDs: nil, SuggestedSeat: suggestedSeat, SourceRoutineID: routineID, SourceRoutineTitle: routineTitle},
+			CaseProposal:     &caseflow.CaseProposalSpec{IssueIDs: nil, SuggestedSeat: suggestedSeat, SourceRoutineID: routineID, SourceRoutineRunID: c.SourceRoutineRunID, SourceRoutineTitle: routineTitle},
 			Headline:         fmt.Sprintf("자율 루틴 오류 후속 케이스 제안 — %s", routineTitle),
 			BlockingImpact:   "확인 전까지 에이전트가 오류 조치 케이스를 시작하지 않고 대기합니다",
 			TriedAndEvidence: evidence,
@@ -1026,6 +1027,7 @@ func (s *Service) ProposeCaseForRoutineError(ctx context.Context, rt CompanionRo
 			Details:            c.Details,
 			AssignedSeat:       c.AssignedSeat,
 			SourceRoutineID:    c.SourceRoutineID,
+			SourceRoutineRunID: c.SourceRoutineRunID,
 			SourceRoutineTitle: c.SourceRoutineTitle,
 			Zone:               c.Zone,
 			MaxMinutes:         maxMinutes,

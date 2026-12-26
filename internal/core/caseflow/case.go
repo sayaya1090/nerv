@@ -152,6 +152,7 @@ type CaseProposalSpec struct {
 	IssueIDs           []string `json:"issue_ids"`
 	SuggestedSeat      string   `json:"suggested_seat,omitempty"`
 	SourceRoutineID    string   `json:"source_routine_id,omitempty"`
+	SourceRoutineRunID string   `json:"source_routine_run_id,omitempty"`
 	SourceRoutineTitle string   `json:"source_routine_title,omitempty"`
 }
 
@@ -366,6 +367,7 @@ type Case struct {
 	TargetReleaseID    string                  `json:"target_release_id,omitempty"`
 	AutoMergeOnVerify  bool                    `json:"auto_merge_on_verify,omitempty"`
 	SourceRoutineID    string                  `json:"source_routine_id,omitempty"`
+	SourceRoutineRunID string                  `json:"source_routine_run_id,omitempty"`
 	SourceRoutineTitle string                  `json:"source_routine_title,omitempty"`
 	ExternalRef        string                  `json:"external_ref,omitempty"`
 	ExternalURL        string                  `json:"external_url,omitempty"`

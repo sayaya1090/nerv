@@ -911,6 +911,22 @@
 }
 ```
 
+### 9.1 업무 및 실행 이력 조회
+
+아래 GET 경로는 로그인한 사용자의 읽기 구역과 워크스페이스 권한을 먼저 적용합니다. 워크스페이스의 최소 역할은 viewer입니다. 목록의 `total`은 접근 범위와 검색 조건을 적용한 후 페이지를 나누기 전의 건수입니다. 범위 밖이거나 한 건으로 식별할 수 없는 상세 요청은 404를 반환합니다.
+
+| 경로 | 응답 |
+|---|---|
+| `/api/work-items` | `items`, `total`, 다음 페이지가 있으면 `next_cursor` |
+| `/api/seats/{seatID}/work-items` | 현재 담당자가 해당 컴패니언인 업무 목록 |
+| `/api/work-items/{id}` | 단일 업무 객체. 같은 ID가 두 유형에 있으면 `type=case` 또는 `type=routine`으로 구분 |
+| `/api/work-items/{id}/runs` | 해당 업무의 `runs`, `total`, 선택적 `next_cursor`. 담당 필터는 실행 당시 좌석 기준 |
+| `/api/work-runs/{id}` | 단일 실행 객체. 실행 ID가 겹치면 `case_id` 또는 `routine_id`로 원본 지정 |
+
+목록은 `type`, `seat_id`, `status`, `q`, `limit`(기본 50, 최대 200), `cursor`를 받습니다. 업무는 유형과 ID 순으로, 실행은 최신순으로 정렬합니다. 실행 목록은 `range=24h` 등의 기간 조건도 받습니다. 다음 요청에는 같은 조건으로 `next_cursor` 값을 URL 인코딩해 `cursor`로 전달합니다.
+
+파생 케이스는 조회 가능한 `source_routine_id`와 `source_routine_run_id`를 제공합니다. 루틴과 실행의 `derived_case_ids`에는 조회 가능한 케이스만 포함합니다. 기존 제안에 실행 근거가 없으면 루틴의 최근 실행을 연결하지 않습니다. 기존 통합 화면은 `/api/work`에서 정의와 실행을 함께 받을 수 있고 `history=0`으로 실행 조회를 생략할 수 있습니다.
+
 ---
 
 ## 10. 승인 대상 고정, 일회성 소비, 중단 복구 및 경합 수용 기준
