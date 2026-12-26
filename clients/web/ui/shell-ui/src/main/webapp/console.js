@@ -1962,7 +1962,8 @@
   function routeIdentity(menu, detail) {
     // Case sub-tabs update their URL in place. Keep the mounted editor on live refresh.
     const path = menu === "cases" || menu === "seats" ? appPath() : "";
-    return JSON.stringify([zone, lang, menu, detail, path && !detail || menu === "seats" ? path + location.search : path]);
+    const includeQuery = menu === "seats" || (menu === "cases" && !detail);
+    return JSON.stringify([zone, lang, menu, detail, includeQuery ? path + location.search : path]);
   }
   function syncURL(path, replace = false) {
     if (!zone) return;
@@ -6002,7 +6003,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
 
   function workRoute(menu, path, detail) {
     const query = new URLSearchParams(location.search);
-    if (menu === "seats" && detail && query.get("tab") === "work") {
+    if (menu === "seats" && detail && query.get("tab")?.toLowerCase() === "work") {
       return {owner: detail, tab: query.get("view") || "", id: ""};
     }
     if (menu !== "cases") return null;
@@ -6031,6 +6032,19 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         ? request("/api/routines/runs/" + encodeURIComponent(id) + scope, opts) : null
     ]);
     return {cases, history, selected: selected?.run};
+  }
+
+  // Use the same case labels as Cases.stateLabel in the combined list and filters.
+  const workStatusKeys = new Map(Object.entries({
+    triage: "cases.s052", investigating: "cases.s053", at_risk: "cases.s054",
+    coordinating: "cases.s055", pact_drafted: "cases.s056", crest_review: "cases.s057",
+    blocked_on_decision: "cases.s058", cell_running: "cases.s059", gate_checking: "cases.s060",
+    integrating: "cases.s047", verified: "cases.s061", closed: "cases.s062",
+    failed: "cases.s019", interrupted: "cases.s068", idle: "cases.s016", completed: "work.completed"
+  }));
+  function workStatusLabel(status) {
+    const key = workStatusKeys.get(status);
+    return key ? t(key, status) : routineStatusMeta(status).label;
   }
 
   function workRows(cases, history) {
@@ -6077,10 +6091,10 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         (!tab || tab === "runs" || r.type + "s" === tab));
       const q = (params.get("q") || "").trim().toLowerCase();
       const days = {"24h": 1, "7d": 7, "30d": 30}[params.get("range")];
+      const matches = (key, val) => !params.get(key) || params.get(key) === "all" || params.get(key) === val;
       const filtered = scoped.filter(r => {
         if (tab === "runs" && days && Date.parse(r.data.started_at || r.data.created_at) < Date.now() - days * 86400000) return false;
         const type = r.type === "run" ? (r.data.routine_id ? "routine" : "case") : r.type;
-        const matches = (key, val) => !params.get(key) || params.get(key) === "all" || params.get(key) === val;
         return matches("status", r.status) && matches("seat_id", r.seat) && matches("type", type) &&
           matches("case_id", r.data.case_id) && matches("routine_id", r.data.routine_id || r.id) &&
           [r.id, r.title, r.seat, r.data.summary, r.data.case_id, r.data.routine_id, r.data.error, ...(r.data.artifacts || []).map(a => a.uri)].join(" ").toLowerCase().includes(q);
@@ -6093,7 +6107,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       if (nativeCases) {
         if (!id) body.cases = filtered.map(r => r.data);
         draw(id ? source : JSON.stringify(body), detail);
-        if (!id && params.has("create")) requestAnimationFrame(() => {
+        if (!id && params.get("create") === "1") requestAnimationFrame(() => {
           const form = document.querySelector("details.new-case-panel");
           if (form && !form.open) $("cases-new-cta-btn")?.click();
         });
@@ -6156,7 +6170,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         field.add(new Option(label, ""));
         const current = params.get(key);
         for (const value of new Set([...values, current])) {
-          if (value && value !== "all") field.add(new Option(key === "type" ? text(value + "s") : value, value));
+          if (!value || value === "all") continue;
+          const caption = key === "type" ? text(value + "s") : key === "status" ? workStatusLabel(value) : value;
+          field.add(new Option(caption, value));
         }
         field.value = current === "all" ? "" : current || "";
         field.onchange = () => bar.requestSubmit();
@@ -6170,13 +6186,14 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         e.preventDefault();
         const next = new URLSearchParams(params);
         next.delete("cursor");
+        next.delete("create");
         for (const [key, value] of new FormData(bar)) {
           if (value) next.set(key, value);
           else next.delete(key);
         }
         go(appPath() + "?" + next);
       };
-      if (!tab && !owner && (manage || canCreate)) link(bar, text("newCase"), "/work/cases?create=1");
+      if (!tab && !owner && ((manager && zone === "secure") || canCreate)) link(bar, text("newCase"), "/work/cases?create=1");
       if (manage && (!tab || tab === "routines")) link(bar, text("newRoutine"), "/agents?seat=" + enc(owner) + "&new_routine=1");
       if (tab === "cases" && !owner) return;
     }
@@ -6187,7 +6204,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       const card = add(list, "article", "", "work-card");
       const info = add(card, "div", "", "work-meta");
       add(info, "strong", text(type + "s"));
-      add(info, "span", r.routine_id || type === "routine" ? routineStatusMeta(status).label : status);
+      add(info, "span", workStatusLabel(status));
       if (seat) link(info, seat, "/companions/" + enc(seat) + "?tab=work");
       if (id) add(card, "h2", title || key);
       else link(card, title || key, "/work/" + type + "s/" + enc(key), "work-title");

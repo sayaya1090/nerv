@@ -610,7 +610,12 @@ async function run() {
     await viewer.locator('#workspace').waitFor();
     assert.equal(await viewer.locator('#zone').evaluate(el=>el.disabled===true), true);
     assert.equal(await viewer.locator(`#railNav .dest[href="${base}/inbox"]`).count(), 0);
-    await viewer.locator('#nerv-view md-outlined-card').first().waitFor();
+    await viewer.locator('.work-card').first().waitFor();
+    assert.match(new URL(viewer.url()).pathname, at('/work'));
+    assert.equal(await viewer.locator('.work-tools a').count(), 0, 'viewer must not have registration actions');
+    assert.equal(await viewer.locator('.work-card', {hasText: 'CASE-18'}).count(), 0);
+    await viewer.locator('.work-tabs a[href$="/work/cases"]').click();
+    await viewer.locator('.case-board md-outlined-card').first().waitFor();
     assert.equal(await viewer.locator('#nerv-view md-outlined-card', {hasText: 'CASE-18'}).count(), 0, 'viewer must not see secure cases');
     assert.equal(await viewer.locator('#nerv-view', {hasText: 'ALTER TABLE'}).count(), 0, 'viewer must not see secure agent outputs');
     await viewer.setViewportSize({width: 375, height: 760});

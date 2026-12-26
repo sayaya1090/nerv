@@ -22,6 +22,18 @@ async function check(browser, width) {
   assert.equal(new URL(page.url()).pathname, '/work/cases');
   assert.equal(await page.locator('.squad-matrix').count(), 0);
   await tap(0, '/work');
+  if (width === 1440) {
+    await page.evaluate(() => window.NervConsole.setLang('en'));
+    await view.getByRole('link', {name: 'All work', exact: true}).waitFor();
+    assert.deepEqual(await view.locator('.work-tabs a').allTextContents(), ['All work', 'Cases', 'Routines', 'Run history']);
+    await view.getByRole('link', {name: 'New case', exact: true}).click();
+    await page.locator('details.new-case-panel[open] #new-case-goal').waitFor();
+    await page.goBack();
+    await view.getByRole('link', {name: 'New routine', exact: true}).click();
+    await page.locator('#routine-editor-form').waitFor();
+    await page.goBack();
+    await view.getByRole('link', {name: 'All work', exact: true}).waitFor();
+  }
   const query = view.locator('input[type=search]');
   await query.fill('rt_daily_perf_regression');
   await query.press('Enter');

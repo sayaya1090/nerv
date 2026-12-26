@@ -106,6 +106,11 @@ ${buildMatch[0]}\n${safeDecodeMatch[0]}\n${detailOfMatch[0]}\nreturn { buildAppU
   assert.equal(harness.buildAppURL("/seats/agy/edit"), "/nerv/seats/agy/edit?ws=ws-1");
   assert.equal(harness.buildAppURL("/projects/new"), "/nerv/projects/new?ws=ws-1");
   assert.equal(harness.buildAppURL("/projects/proj-1/edit"), "/nerv/projects/proj-1/edit?ws=ws-1");
+  assert.equal(harness.buildAppURL("/cases?q=abc#top"), "/nerv/work/cases?q=abc&ws=ws-1#top");
+  assert.equal(harness.buildAppURL("/routines?q=abc"), "/nerv/work/runs?q=abc&type=routine&ws=ws-1");
+  assert.equal(harness.buildAppURL("/routines/daily"), "/nerv/work/routines/daily?ws=ws-1");
+  assert.equal(harness.buildAppURL("/routines/daily?run=RRUN-1&status=ok"), "/nerv/work/runs/RRUN-1?status=ok&ws=ws-1");
+  assert.equal(harness.buildAppURL("/companions/a?tab=routines"), "/nerv/companions/a?tab=work&view=routines&ws=ws-1");
   assert.equal(harness.buildAppURL("/cases/CASE-1?tab=runs"), "/nerv/work/cases/CASE-1?tab=runs&ws=ws-1");
   assert.equal(harness.buildAppURL("/releases/REL-1?milestone=ms-1"), "/nerv/releases/REL-1?milestone=ms-1&ws=ws-1");
 

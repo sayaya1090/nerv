@@ -1,9 +1,7 @@
 'use strict';
 
-
 const fs = require('node:fs');
 const path = require('node:path');
-
 
 const root = path.resolve(__dirname, '../build/console');
 const origin = 'http://127.0.0.1:19006';

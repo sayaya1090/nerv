@@ -746,7 +746,8 @@
   function routeIdentity(menu, detail) {
     // Case sub-tabs update their URL in place. Keep the mounted editor on live refresh.
     const path = menu === "cases" || menu === "seats" ? appPath() : "";
-    return JSON.stringify([zone, lang, menu, detail, path && !detail || menu === "seats" ? path + location.search : path]);
+    const includeQuery = menu === "seats" || (menu === "cases" && !detail);
+    return JSON.stringify([zone, lang, menu, detail, includeQuery ? path + location.search : path]);
   }
   function syncURL(path, replace = false) {
     if (!zone) return;

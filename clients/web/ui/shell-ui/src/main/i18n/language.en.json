@@ -1,4 +1,5 @@
 {
+  "work.completed": "Completed",
   "work.paused": "Paused",
   "work.all": "All work",
   "work.cases": "Cases",
@@ -819,7 +820,7 @@
   "shell.help.agents.stream": "[Live Stream Status]\nDisplays WebSocket/SSE connection health and automatically reconnects to resync live events after drops.",
   "shell.help.aria": "Open screen help tour",
   "shell.help.cases.create": "[Case Creation & Optional Controls]\n• Companion (optional): when set, assigns that companion immediately; when blank, uses R&R recommendation or leaves unassigned.\n• Time budget (optional): when set, enforces that limit; when blank, uses the system default budget.",
-  "shell.help.cases.overview": "[Overview · Cases (/cases)]\nThis screen manages autonomous agent execution inside isolated Git worktrees.\n• System role: core execution hub connecting issue intake -> case runs -> verification -> automated PRs.\n• Key features: create cases, track Kanban phases, inspect live run logs/timelines, and extend time budgets.",
+  "shell.help.cases.overview": "[Work (/work)] Find cases and routines by type, owner and status. Open Routines for settings or Run history for individual results and artifacts.",
   "shell.help.common.dock": "[Bottom Agent Dock]\nChat with companions from any screen while automatically sharing your current page and item context.",
   "shell.help.common.refresh": "[Refresh]\nReloads live ledger state and external connectors (GitHub issues, PRs, and CI runs) immediately.",
   "shell.help.common.zone": "[Security Zone Switcher (secure / open)]\n• secure: internal operations zone controlling source code, secrets, and approval decisions.\n• open: read-only zone exposing only declassified artifacts approved by operators.",
