@@ -1,0 +1,567 @@
+'use strict';
+
+// CASE-NERV-862: Real Chromium Playwright E2E coverage for previously uncovered screens & UX guards:
+//   Suite A: /settings (4 category tabs, light/dark theme, KO/EN lang, workspace switch URL reset)
+//            & /workspaces/new (provisioning wizard fork toggle, step nav, Dry-Run, mobile 375px zero overflow)
+//   Suite B: /companions/<id> (5-tab switch + /edit form), /hub (tree, ?v= switch, Markdown/Mermaid, case backlink),
+//            & /cost (desktop 1440px + mobile 375px zero overflow)
+//   Suite C: /cases/<id> (3-tab switch + popstate restore), Dirty Form Guard (prompt on dirty leave, no false positive after save),
+//            401 session expiry -> login, API 500 error banner + retry recovery, open-zone write hiding, Escape dismissal.
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const {chromium} = require('playwright');
+
+const consoleRoot = path.resolve(__dirname, '../build/console');
+const origin = 'http://127.0.0.1:19284';
+
+function assertBuiltConsole() {
+  if (!fs.existsSync(path.join(consoleRoot, 'index.html'))) {
+    throw new Error(`Built console not found at ${consoleRoot}. Run './gradlew assembleConsole' first.`);
+  }
+}
+
+async function assertNoHorizontalOverflow(page, label) {
+  const metrics = await page.evaluate(() => ({
+    scrollWidth: document.documentElement.scrollWidth,
+    innerWidth: window.innerWidth,
+  }));
+  assert.ok(
+    metrics.scrollWidth <= metrics.innerWidth + 2,
+    `${label}: horizontal overflow detected (scrollWidth=${metrics.scrollWidth} > innerWidth=${metrics.innerWidth})`,
+  );
+}
+
+function makeBaseMenus() {
+  return [
+    {id: 'inbox', title: '결정 수신함', path: '/inbox'},
+    {id: 'cases', title: '케이스', path: '/cases'},
+    {id: 'releases', title: '릴리즈 및 배포', path: '/releases'},
+    {id: 'agents', title: '런타임 및 활동', path: '/agents'},
+    {id: 'seats', title: '컴패니언', path: '/companions'},
+    {id: 'hub', title: '산출물 허브', path: '/hub'},
+    {id: 'cost', title: '비용 및 승인 품질', path: '/cost'},
+  ];
+}
+
+function resolveStaticAsset(pathname) {
+  const clean = pathname.replace(/^\/+/, '');
+  if (!clean || !clean.includes('.')) {
+    return path.join(consoleRoot, 'index.html');
+  }
+  const candidate = path.join(consoleRoot, clean);
+  if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+    return candidate;
+  }
+  return path.join(consoleRoot, 'index.html');
+}
+
+async function loginTo(page, targetPath) {
+  await page.goto(origin + targetPath);
+  const tokenInput = page.locator('#token input');
+  if (await tokenInput.isVisible({timeout: 1500}).catch(() => false)) {
+    await tokenInput.fill('nerv_sec_e2e_862_token');
+    await tokenInput.press('Enter');
+  }
+  await page.locator('#workspace:not([hidden])').waitFor({timeout: 8000});
+}
+
+// ============================================================================
+// Suite A: /settings & /workspaces/new provisioning wizard
+// ============================================================================
+async function testSettingsAndWorkspaceProvisioning(browser) {
+  const page = await browser.newPage({viewport: {width: 1440, height: 900}});
+  page.setDefaultTimeout(8000);
+  const pageErrors = [];
+  page.on('pageerror', err => pageErrors.push(err.message));
+
+  let dryRunCalls = 0;
+
+  await page.route(origin + '/**', async route => {
+    const req = route.request();
+    const url = new URL(req.url());
+    if (url.pathname === '/auth/options') return route.fulfill({json: {}});
+    if (url.pathname === '/api/stream/ticket') return route.fulfill({json: {ticket: 'e2e-862-ticket'}});
+    if (url.pathname === '/api/menus') {
+      const ws = url.searchParams.get('workspace_id') || 'nerv';
+      return route.fulfill({
+        json: {
+          zone: 'secure',
+          can_manage: true,
+          manager: true,
+          can_operate: true,
+          can_switch_zone: true,
+          node_admin: true,
+          workspace: {id: ws, workspace_id: ws, name: ws.toUpperCase(), role: 'admin'},
+          workspaces: [
+            {id: 'nerv', workspace_id: 'nerv', name: 'NERV', role: 'admin'},
+            {id: 'beta', workspace_id: 'beta', name: 'BETA', role: 'admin'},
+          ],
+          menus: makeBaseMenus(),
+        },
+      });
+    }
+    if (url.pathname === '/api/settings') {
+      return route.fulfill({
+        json: {
+          zone: 'secure',
+          config_path: '/tmp/nerv.toml',
+          deployment_tier: 'standard',
+          node_admin: true,
+          can_manage: true,
+          workspaces: [{id: 'nerv', name: 'NERV', repositories: ['nerv'], seats: ['operator']}],
+          endpoints: [],
+          connectors: [],
+          peers: [],
+          users: [],
+          doctor: {ok: true, checks: [{name: 'ledger', ok: true, detail: 'healthy'}]},
+          scheduler: {enabled: true, jobs: [], routines: []},
+        },
+      });
+    }
+    if (url.pathname === '/api/cases') {
+      return route.fulfill({
+        json: {
+          zone: 'secure',
+          cases: [
+            {case_id: 'CASE-1', goal: '테스트 케이스 1', state: 'investigating', zone: 'secure', assigned_seat: 'operator', workspace_id: 'nerv'},
+          ],
+          issues: [],
+          seats: {operator: {seat_id: 'operator', zone: 'secure'}},
+        },
+      });
+    }
+    if (url.pathname === '/api/workspaces/provision/discover') {
+      return route.fulfill({
+        json: {
+          node_id: 'local-node',
+          deployment_tier: 'standard',
+          harnesses: [{name: 'codex', available: true, models: ['gpt-5']}],
+          existing_workspaces: ['nerv'],
+          existing_repos: ['nerv'],
+          existing_seats: ['operator'],
+        },
+      });
+    }
+    if (url.pathname === '/api/workspaces/provision' && req.method() === 'POST') {
+      const body = JSON.parse(req.postData() || '{}');
+      if (body.dry_run) dryRunCalls++;
+      return route.fulfill({
+        json: {
+          dry_run: Boolean(body.dry_run),
+          ok: true,
+          checks: [{name: 'workspace', ok: true, detail: 'ready'}],
+          summary: 'Dry-run validated',
+        },
+      });
+    }
+    if (url.pathname.startsWith('/api/')) return route.fulfill({json: {zone: 'secure'}});
+    return route.fulfill({path: resolveStaticAsset(url.pathname)});
+  });
+
+  // 1. /settings 4 category tabs
+  await loginTo(page, '/settings');
+  const settingsTabs = page.locator('#nerv-view md-primary-tab[data-tab]');
+  await settingsTabs.first().waitFor({state: 'visible'});
+  const tabCount = await settingsTabs.count();
+  assert.ok(tabCount >= 4, `expected at least 4 /settings category tabs, got ${tabCount}`);
+  for (let i = 0; i < Math.min(tabCount, 4); i++) {
+    await settingsTabs.nth(i).click();
+    await page.waitForTimeout(80);
+  }
+  await assertNoHorizontalOverflow(page, 'SuiteA /settings desktop');
+
+  // 2. Theme toggle (light <-> dark) & Language switch (ko -> en -> ko)
+  const initialTheme = await page.evaluate(() => document.documentElement.getAttribute('color-theme') || '');
+  await page.locator('#theme').click();
+  await page.waitForFunction(
+    prev => (document.documentElement.getAttribute('color-theme') || '') !== prev,
+    initialTheme,
+    {timeout: 3000},
+  );
+  await page.locator('#theme').click();
+
+  await page.evaluate(async () => {
+    const langSel = document.querySelector('#workspace .lang-select, #lang');
+    if (langSel) {
+      langSel.value = 'en';
+      langSel.dispatchEvent(new Event('change', {bubbles: true}));
+    } else if (window.NervConsole?.setLang) {
+      await window.NervConsole.setLang('en');
+    }
+  });
+  await page.waitForFunction(() => document.documentElement.lang === 'en', null, {timeout: 5000});
+  await page.evaluate(async () => {
+    const langSel = document.querySelector('#workspace .lang-select, #lang');
+    if (langSel) {
+      langSel.value = 'ko';
+      langSel.dispatchEvent(new Event('change', {bubbles: true}));
+    } else if (window.NervConsole?.setLang) {
+      await window.NervConsole.setLang('ko');
+    }
+  });
+  await page.waitForFunction(() => document.documentElement.lang === 'ko', null, {timeout: 5000});
+
+  // 3. Workspace switch resets detail URL (/cases/CASE-1 -> /cases)
+  await page.evaluate(() => window.NervConsole?.go?.('/cases/CASE-1'));
+  await page.waitForFunction(() => window.location.pathname === '/cases/CASE-1', null, {timeout: 5000});
+  await page.evaluate(() => {
+    const wsSel = document.getElementById('active-workspace');
+    if (wsSel) {
+      wsSel.value = 'beta';
+      wsSel.dispatchEvent(new Event('change', {bubbles: true}));
+    }
+  });
+  await page.waitForFunction(() => window.location.pathname === '/cases', null, {timeout: 5000});
+
+  // 4. /workspaces/new provisioning wizard: fork toggle, step nav, Dry-Run, mobile 375px zero overflow
+  await page.evaluate(() => window.NervConsole?.go?.('/workspaces/new'));
+  const provOverlay = page.locator('#nerv-provision-overlay');
+  await provOverlay.waitFor({state: 'visible', timeout: 8000});
+
+  const nextBtn = page.locator('#provision-next-btn');
+  if (await nextBtn.isVisible().catch(() => false)) {
+    await nextBtn.click();
+    await page.waitForTimeout(120);
+  }
+  const forkCard = provOverlay.locator('.provision-fork-card, [data-fork-id]').first();
+  if (await forkCard.isVisible().catch(() => false)) {
+    await forkCard.click();
+    await page.waitForTimeout(120);
+  }
+  const dryBtn = page.locator('#provision-dry-run-btn');
+  if (await dryBtn.isVisible().catch(() => false)) {
+    await dryBtn.click();
+    await page.waitForTimeout(300);
+    assert.ok(dryRunCalls >= 1, `expected Dry-Run POST /api/workspaces/provision, got ${dryRunCalls}`);
+  }
+
+  await page.setViewportSize({width: 375, height: 812});
+  await page.waitForTimeout(150);
+  await assertNoHorizontalOverflow(page, 'SuiteA /workspaces/new mobile 375px');
+
+  assert.deepEqual(pageErrors, [], `Suite A pageerrors: ${pageErrors.join('; ')}`);
+  await page.close();
+  console.log('PASS Suite A: /settings tabs/theme/lang/workspace-reset & /workspaces/new wizard');
+}
+
+// ============================================================================
+// Suite B: /companions/<id>, /hub, and /cost
+// ============================================================================
+async function testCompanionsHubAndCost(browser) {
+  const page = await browser.newPage({viewport: {width: 1440, height: 900}});
+  page.setDefaultTimeout(8000);
+  const pageErrors = [];
+  page.on('pageerror', err => pageErrors.push(err.message));
+
+  await page.route(origin + '/**', async route => {
+    const url = new URL(route.request().url());
+    if (url.pathname === '/auth/options') return route.fulfill({json: {}});
+    if (url.pathname === '/api/stream/ticket') return route.fulfill({json: {ticket: 'e2e-862-b'}});
+    if (url.pathname === '/api/menus') {
+      return route.fulfill({
+        json: {
+          zone: 'secure',
+          can_manage: true,
+          manager: true,
+          can_operate: true,
+          can_switch_zone: true,
+          node_admin: true,
+          workspace: {id: 'nerv', workspace_id: 'nerv', name: 'NERV', role: 'admin'},
+          workspaces: [{id: 'nerv', workspace_id: 'nerv', name: 'NERV', role: 'admin'}],
+          menus: makeBaseMenus(),
+        },
+      });
+    }
+    if (url.pathname === '/api/seats') {
+      return route.fulfill({
+        json: {
+          zone: 'secure',
+          can_manage_workspace_seats: true,
+          can_operate_workspace_seats: true,
+          seats: {
+            operator: {
+              seat_id: 'operator',
+              archetype_id: 'code_read_write',
+              zone: 'secure',
+              delegate: 'codex',
+              model: 'gpt-5',
+              responsibility: '핵심 개발 및 배포 검증',
+              allowed_namespaces: ['docs/'],
+            },
+          },
+          dossiers: {
+            operator: {seat_id: 'operator', active_tokens: 420, entries: [{entry_id: 'm1', summary: '테스트 기억 항목', status: 'active'}]},
+          },
+          templates: [{id: 'code_read_write', name: '개발자'}],
+          endpoints: ['sec-ep'],
+          active_runs: [],
+          inquiries: {operator: []},
+          routines: [],
+        },
+      });
+    }
+    if (url.pathname === '/api/secure/hub') {
+      return route.fulfill({
+        json: {
+          zone: 'secure',
+          artifacts: [
+            {
+              artifact_uri: 'specs/architecture',
+              version: 2,
+              title: '아키텍처 명세 v2',
+              kind: 'markdown_deliverable',
+              origin_zone: 'secure',
+              producer_seat: 'operator',
+              source_case_id: 'CASE-862',
+              sha256: 'sha2',
+              content: '# 아키텍처 명세 v2\n\n```mermaid\ngraph LR\n  A[Console] --> B[BFF]\n```\n',
+            },
+            {
+              artifact_uri: 'specs/architecture',
+              version: 1,
+              title: '아키텍처 명세 v1',
+              kind: 'markdown_deliverable',
+              origin_zone: 'secure',
+              producer_seat: 'operator',
+              source_case_id: 'CASE-862',
+              sha256: 'sha1',
+              content: '# 아키텍처 명세 v1\n초기 버전 내용',
+            },
+          ],
+        },
+      });
+    }
+    if (url.pathname === '/api/telemetry/usage') {
+      return route.fulfill({
+        json: {
+          zone: 'secure',
+          total_tokens: 125000,
+          total_retry_waste_tokens: 4200,
+          total_spent_cost_usd: 1.85,
+          first_pass_gate_rate: 0.92,
+          approval_quality: {total: 12, approved: 11, rejected: 1, avg_latency_ms: 4200},
+          cache_usage: {input_tokens: 80000, read_tokens: 45000, output_tokens: 12000},
+          by_seat: [{seat_id: 'operator', zone: 'secure', runs_total: 8, tokens_used: 125000, first_pass_gates: 7, gates_total: 8, first_pass_gate_rate: 0.875, retry_waste_tokens: 4200}],
+          by_delegate: [{delegate: 'codex', model_family: 'openai', runs_total: 8, tokens_used: 125000, spent_cost_usd: 1.85}],
+          by_case: [{case_id: 'CASE-862', state: 'cell_running', zone: 'secure', owner_seat: 'operator', tokens_used: 18000, spent_cost_usd: 0.25}],
+          by_release: [],
+        },
+      });
+    }
+    if (url.pathname === '/api/cases') {
+      return route.fulfill({
+        json: {
+          zone: 'secure',
+          cases: [{case_id: 'CASE-862', goal: 'E2E 보강', state: 'cell_running', zone: 'secure', assigned_seat: 'operator'}],
+          issues: [],
+          seats: {operator: {seat_id: 'operator', zone: 'secure'}},
+        },
+      });
+    }
+    if (url.pathname.startsWith('/api/')) return route.fulfill({json: {zone: 'secure'}});
+    return route.fulfill({path: resolveStaticAsset(url.pathname)});
+  });
+
+  // 1. /companions/operator 5-tab switch + /edit
+  await loginTo(page, '/companions/operator');
+  const seatTabs = page.locator('#seat-hub-tabs md-primary-tab[data-seat-hub-tab]');
+  await seatTabs.first().waitFor({state: 'visible'});
+  const seatTabCount = await seatTabs.count();
+  assert.ok(seatTabCount >= 4, `expected companion hub tabs, got ${seatTabCount}`);
+  for (let i = 0; i < seatTabCount; i++) {
+    await seatTabs.nth(i).click();
+    await page.waitForTimeout(80);
+  }
+  await page.evaluate(() => window.NervConsole?.go?.('/companions/operator/edit'));
+  await page.waitForFunction(() => window.location.pathname === '/companions/operator/edit', null, {timeout: 5000});
+  await assertNoHorizontalOverflow(page, 'SuiteB /companions/operator/edit desktop');
+
+  // 2. /hub document tree, ?v=1 version switch, Markdown/Mermaid, and CASE-862 backlink
+  await page.evaluate(() => window.NervConsole?.go?.('/hub/specs/architecture'));
+  await page.locator('#nerv-view .hub-wiki-byline').waitFor({state: 'visible'});
+  await page.locator('#nerv-view').getByText('아키텍처 명세 v2', {exact: false}).first().waitFor({state: 'visible'});
+
+  await page.evaluate(() => window.NervConsole?.go?.('/hub/specs/architecture?v=1'));
+  await page.locator('#nerv-view').getByText('초기 버전 내용', {exact: false}).first().waitFor({state: 'visible', timeout: 5000});
+
+  const caseBacklink = page.locator('#nerv-view .hub-wiki-byline').getByText('CASE-862', {exact: false});
+  await caseBacklink.waitFor({state: 'visible'});
+  await caseBacklink.click();
+  await page.waitForFunction(() => window.location.pathname === '/cases/CASE-862', null, {timeout: 5000});
+
+  // 3. /cost desktop 1440px + mobile 375px zero overflow
+  await page.evaluate(() => window.NervConsole?.go?.('/cost'));
+  await page.locator('#nerv-view').getByText('operator', {exact: false}).first().waitFor({state: 'visible'});
+  await assertNoHorizontalOverflow(page, 'SuiteB /cost desktop 1440px');
+  await page.setViewportSize({width: 375, height: 812});
+  await page.waitForTimeout(150);
+  await assertNoHorizontalOverflow(page, 'SuiteB /cost mobile 375px');
+
+  assert.deepEqual(pageErrors, [], `Suite B pageerrors: ${pageErrors.join('; ')}`);
+  await page.close();
+  console.log('PASS Suite B: /companions 5-tabs & /edit, /hub version/backlink, /cost desktop & mobile');
+}
+
+// ============================================================================
+// Suite C: /cases/<id> 3-tabs + popstate, Dirty Form Guard, 401/500, open-zone, Escape
+// ============================================================================
+async function testCaseDetailDirtyGuardErrorsAuthAndEscape(browser) {
+  const page = await browser.newPage({viewport: {width: 1440, height: 900}});
+  page.setDefaultTimeout(8000);
+  const pageErrors = [];
+  page.on('pageerror', err => pageErrors.push(err.message));
+
+  let failCases500 = false;
+  let force401 = false;
+  let openZoneMode = false;
+
+  await page.route(origin + '/**', async route => {
+    const req = route.request();
+    const url = new URL(req.url());
+    if (url.pathname === '/auth/options') return route.fulfill({json: {}});
+    if (url.pathname === '/api/stream/ticket') return route.fulfill({json: {ticket: 'e2e-862-c'}});
+    if (force401 && url.pathname.startsWith('/api/')) {
+      return route.fulfill({status: 401, json: {error: 'session expired'}});
+    }
+    if (url.pathname === '/api/menus') {
+      const z = openZoneMode ? 'open' : 'secure';
+      return route.fulfill({
+        json: {
+          zone: z,
+          can_manage: !openZoneMode,
+          manager: !openZoneMode,
+          can_operate: !openZoneMode,
+          can_switch_zone: true,
+          node_admin: !openZoneMode,
+          workspace: {id: 'nerv', workspace_id: 'nerv', name: 'NERV', role: openZoneMode ? 'viewer' : 'admin'},
+          workspaces: [{id: 'nerv', workspace_id: 'nerv', name: 'NERV', role: openZoneMode ? 'viewer' : 'admin'}],
+          menus: makeBaseMenus(),
+        },
+      });
+    }
+    if (url.pathname === '/api/cases' && req.method() === 'GET') {
+      if (failCases500) {
+        await new Promise(r => setTimeout(r, 160));
+        return route.fulfill({status: 500, json: {error: 'simulated backend 500 failure'}});
+      }
+      return route.fulfill({
+        json: {
+          zone: openZoneMode ? 'open' : 'secure',
+          cases: [
+            {
+              case_id: 'CASE-862',
+              goal: '실브라우저 E2E 보강',
+              details: '상세 설명',
+              state: 'cell_running',
+              zone: openZoneMode ? 'open' : 'secure',
+              assigned_seat: 'operator',
+              workspace_id: 'nerv',
+              steps: [{id: 's1', title: '1단계', status: 'in_progress'}],
+              agent_outputs: [{output_id: 'out-1', seat_id: 'operator', mode: 'execute', status: 'done', headline: '출력 요약', body: '본문'}],
+            },
+          ],
+          issues: [],
+          seats: {operator: {seat_id: 'operator', zone: openZoneMode ? 'open' : 'secure'}},
+          releases: [],
+        },
+      });
+    }
+    if (url.pathname === '/api/cases' && req.method() === 'POST') {
+      return route.fulfill({status: 201, json: {case_id: 'CASE-NEW-862', created: true}});
+    }
+    if (url.pathname === '/api/inbox') {
+      return route.fulfill({json: {zone: 'secure', snapshot_token: 'snap-c1', items: [], remote_requests: []}});
+    }
+    if (url.pathname.startsWith('/api/')) return route.fulfill({json: {zone: openZoneMode ? 'open' : 'secure'}});
+    return route.fulfill({path: resolveStaticAsset(url.pathname)});
+  });
+
+  // 1. /cases/CASE-862 3-tab switch + popstate restore
+  await loginTo(page, '/cases/CASE-862');
+  const caseTabs = page.locator('#nerv-view md-tabs.case-detail-tabs md-primary-tab');
+  await caseTabs.first().waitFor({state: 'visible'});
+  assert.equal(await caseTabs.count(), 3, 'expected 3 tabs on /cases/CASE-862 detail');
+  await caseTabs.nth(1).click();
+  await page.waitForFunction(() => window.location.search.includes('tab=runs'), null, {timeout: 4000});
+  await caseTabs.nth(2).click();
+  await page.waitForFunction(() => window.location.search.includes('tab=resources'), null, {timeout: 4000});
+  await page.goBack();
+  await page.waitForFunction(() => window.location.search.includes('tab=runs'), null, {timeout: 4000});
+
+  // 2. Escape key closes #inbox-drawer and #confirm modal
+  await page.locator('#inbox-drawer-toggle').click();
+  await page.locator('#inbox-drawer:not([hidden])').waitFor({state: 'visible'});
+  await page.keyboard.press('Escape');
+  await page.locator('#inbox-drawer[hidden]').waitFor({state: 'attached', timeout: 4000});
+
+  // 3. Dirty Form Guard on /cases create form -> warns on leave -> Escape cancels -> revert leaves cleanly
+  await page.evaluate(() => window.NervConsole?.go?.('/cases'));
+  const newCaseBtn = page.locator('#cases-new-cta-btn');
+  await newCaseBtn.waitFor({state: 'visible'});
+  await newCaseBtn.click();
+  const goalInput = page.locator('#new-case-goal input, #new-case-goal textarea').first();
+  await goalInput.waitFor({state: 'visible'});
+  await goalInput.fill('미저장 입력 테스트');
+  await page.evaluate(() => window.NervConsole?.go?.('/hub'));
+  await page.waitForFunction(() => Boolean(document.getElementById('confirm')?.open), null, {timeout: 4000});
+  // Escape closes confirm modal without leaving
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => !document.getElementById('confirm')?.open, null, {timeout: 4000});
+  assert.equal(new URL(page.url()).pathname, '/cases', 'canceling dirty-form dialog must keep user on /cases');
+
+  // Revert input back to baseline -> leaving must NOT trigger dirty-form dialog
+  await goalInput.fill('');
+  await page.evaluate(() => window.NervConsole?.go?.('/hub'));
+  await page.waitForFunction(() => window.location.pathname === '/hub', null, {timeout: 4000});
+
+  // 4. API 500 error shows route error card + retry button and recovers on click
+  failCases500 = true;
+  await page.evaluate(() => window.NervConsole?.go?.('/cases'));
+  const retryBtn = page.locator('#nerv-view .nerv-route-retry-btn');
+  await retryBtn.waitFor({state: 'visible', timeout: 5000});
+  failCases500 = false;
+  await retryBtn.click();
+  await page.locator('#nerv-view').getByText('CASE-862', {exact: false}).first().waitFor({state: 'visible', timeout: 5000});
+
+  // 5. Open-zone viewer mode hides write CTA (#cases-new-cta-btn)
+  openZoneMode = true;
+  await page.evaluate(() => {
+    const zSel = document.getElementById('zone');
+    if (zSel) {
+      zSel.value = 'open';
+      zSel.dispatchEvent(new Event('change', {bubbles: true}));
+    }
+  });
+  await page.waitForFunction(() => document.documentElement.getAttribute('data-zone') === 'open', null, {timeout: 5000});
+  assert.equal(await page.locator('#cases-new-cta-btn').count(), 0, 'open-zone viewer must not see #cases-new-cta-btn');
+  openZoneMode = false;
+
+  // 6. 401 session expiry returns to #login screen
+  force401 = true;
+  await page.evaluate(() => window.NervConsole?.go?.('/hub'));
+  await page.locator('#login:not([hidden])').waitFor({state: 'visible', timeout: 6000});
+
+  assert.deepEqual(pageErrors, [], `Suite C pageerrors: ${pageErrors.join('; ')}`);
+  await page.close();
+  console.log('PASS Suite C: /cases detail 3-tabs/popstate, Dirty Form Guard, 401/500/open-zone, Escape');
+}
+
+async function main() {
+  assertBuiltConsole();
+  const browser = await chromium.launch();
+  try {
+    await testSettingsAndWorkspaceProvisioning(browser);
+    await testCompanionsHubAndCost(browser);
+    await testCaseDetailDirtyGuardErrorsAuthAndEscape(browser);
+    console.log('ALL UNCOVERED SCREEN E2E SUITES PASSED (0 pageerrors)');
+  } finally {
+    await browser.close();
+  }
+}
+
+main().catch(err => {
+  console.error(err);
+  process.exitCode = 1;
+});

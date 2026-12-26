@@ -24,7 +24,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 )
 
@@ -103,55 +102,20 @@ type caseIdemEntry struct {
 }
 
 type Server struct {
-	oidcFile             string
-	envOIDC              bool
-	users                *nodeUsers
-	nodeCatalog          *nodecatalog.Catalog
-	peerPairClient       *http.Client
-	wsMetaMu             sync.Mutex
-	wsMetaState          map[string]nodecatalog.WorkspaceMetaSnapshot
-	upgradeMgr           *nodecatalog.ClusterUpgradeManager
-	peerUpgradeApplyOpts *nodecatalog.PeerApplyOptions
-	svc                  *app.Service
-	store                port.LedgerStore
-	secureToken          string
-	caseIdemMu           sync.Mutex
-	caseIdem             map[string]caseIdemEntry
-	openToken            string
-	allowedHosts         map[string]bool
-	explicitAllowedHosts map[string]bool
-	basePath             string
-	proxyRoutes          []subpathProxyRoute
-	hostRoutes           map[string]*httputil.ReverseProxy
-	staticRoot           string
-	staticFS             fs.FS
-	configPath           string
-	setupMu              sync.Mutex
-	setupStateDir        string
-	setupToken           string
-	setupTokenFile       string
-	setupRequired        bool
-	allowLoopback        bool
-	settingsMu           sync.Mutex
-	maxSSEClients        int32
-	activeSSE            atomic.Int32
+	authState
+	clusterState
+	routingState
+	setupState
+	caseExecManager
+	releaseWatcher
+	sseHub
 
-	resolveMu       sync.Mutex
-	caseExecMu      sync.Mutex
-	caseRunning     map[string]caseExecutionKind
-	seatRunning     map[string]string
-	seatQueues      map[string][]*queuedCaseSolve
-	caseQueued      map[string]string
-	bgCtx           context.Context
-	bgCancel        context.CancelFunc
-	bgWG            sync.WaitGroup
-	ciWatchMu       sync.Mutex
-	ciWatching      map[string]bool
-	releaseExtCache *releaseExternalCache
-	subMu           sync.Mutex
-	stream          *streamHub
-
-	mux *http.ServeMux
+	svc           *app.Service
+	store         port.LedgerStore
+	configPath    string
+	allowLoopback bool
+	settingsMu    sync.Mutex
+	mux           *http.ServeMux
 }
 
 // NewServer constructs a hardened NERV Web BFF handler around svc and store.
@@ -258,33 +222,33 @@ func NewServer(svc *app.Service, store port.LedgerStore, cfg Config) (*Server, e
 		_ = svc.ReconcileStalledAgentClarifyCases(bgCtx)
 	}
 	s := &Server{
-		oidcFile: cfg.OIDCFile, envOIDC: cfg.EnvironmentOIDC,
-		users:                users,
-		nodeCatalog:          cfg.NodeCatalog,
-		svc:                  svc,
-		store:                store,
-		secureToken:          secTok,
-		openToken:            opTok,
-		allowedHosts:         hosts,
-		explicitAllowedHosts: explicitHosts,
-		basePath:             basePath,
-		proxyRoutes:          proxyRoutes,
-		hostRoutes:           hostRoutes,
-		staticRoot:           strings.TrimSpace(cfg.StaticRoot),
-		staticFS:             cfg.StaticFS,
-		configPath:           strings.TrimSpace(cfg.ConfigPath),
-		allowLoopback:        cfg.AllowLoopbackConnectors,
-		maxSSEClients:        int32(maxSSE),
-		caseRunning:          make(map[string]caseExecutionKind),
-		seatRunning:          make(map[string]string),
-		seatQueues:           make(map[string][]*queuedCaseSolve),
-		caseQueued:           make(map[string]string),
-		bgCtx:                bgCtx,
-		bgCancel:             bgCancel,
-		ciWatching:           make(map[string]bool),
-		releaseExtCache:      newReleaseExternalCache(defaultReleaseExternalCacheTTL),
-		stream:               newStreamHub(cfg.StreamTicketTTL),
-		mux:                  http.NewServeMux(),
+		authState: authState{
+			oidcFile:             cfg.OIDCFile,
+			envOIDC:              cfg.EnvironmentOIDC,
+			users:                users,
+			secureToken:          secTok,
+			openToken:            opTok,
+			allowedHosts:         hosts,
+			explicitAllowedHosts: explicitHosts,
+		},
+		clusterState: clusterState{
+			nodeCatalog: cfg.NodeCatalog,
+		},
+		routingState: routingState{
+			basePath:    basePath,
+			proxyRoutes: proxyRoutes,
+			hostRoutes:  hostRoutes,
+			staticRoot:  strings.TrimSpace(cfg.StaticRoot),
+			staticFS:    cfg.StaticFS,
+		},
+		caseExecManager: newCaseExecManager(bgCtx, bgCancel),
+		releaseWatcher:  newReleaseWatcher(defaultReleaseExternalCacheTTL),
+		sseHub:          newSSEHub(maxSSE, cfg.StreamTicketTTL),
+		svc:             svc,
+		store:           store,
+		configPath:      strings.TrimSpace(cfg.ConfigPath),
+		allowLoopback:   cfg.AllowLoopbackConnectors,
+		mux:             http.NewServeMux(),
 	}
 	if svc != nil {
 		svc.AddRuntimeNotifyHook(func(z zone.Zone) {

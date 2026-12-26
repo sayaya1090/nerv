@@ -830,18 +830,3 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       closeConfirm();
     });
   }
-  const wpUiState = {scope: "", formOpen: false, editingId: "", search: "", expandedCases: new Set()};
-  register("projects", (source, detail) => renderPanel($("nerv-view"), "workspace-projects", JSON.stringify([source, detail || ""]),
-    holder => renderWorkspaceProjects(holder, source, detail || "")));
-  function deleteWorkspaceProject(project, scope) {
-    if (submitting || pending || !project?.project_id) return;
-    const pid = String(project.project_id).trim();
-    const display = formatNamedId(project.name, pid);
-    pending = {kind: "delete_workspace_project", projectId: pid, scope};
-    $("confirm-body").textContent = t("projects.confirmDelete", "프로젝트를 삭제할까요?") + "\n" + display;
-    openConfirm("projects.delete", "프로젝트 삭제", "projects.delete", "프로젝트 삭제", {
-      tone: "danger",
-      requireGuard: true,
-      guardLabel: t("shell.confirm.guard_delete_project", "프로젝트({id})를 삭제함을 확인합니다.", {id: pid})
-    });
-  }

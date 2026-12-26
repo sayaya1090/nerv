@@ -12,6 +12,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/ledger"
+	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
 )
 
@@ -136,6 +137,7 @@ func (s *Service) clearCaseCheckpointsForScope(ctx context.Context, c *caseflow.
 	ancChecker, hasAncChecker := s.cells.(interface {
 		IsAncestor(ctx context.Context, repoID, ancestorSHA, descendantSHA string) (bool, error)
 	})
+	clearedAny := false
 	for _, cp := range pending {
 		if cp.Step != current.Step || cp.Repo != current.Repo || cp.Branch != current.Branch {
 			continue
@@ -165,8 +167,75 @@ func (s *Service) clearCaseCheckpointsForScope(ctx context.Context, c *caseflow.
 		if err := cleared.record(ctx, s, c, port.Cell{}); err != nil {
 			return err
 		}
+		clearedAny = true
+	}
+	if clearedAny {
+		s.pruneCaseWorkBranchesBestEffort(context.WithoutCancel(ctx), c.ID)
 	}
 	return nil
+}
+
+// pruneCaseWorkBranchesBestEffort removes leftover non-checked-out nerv/work/<caseID>-* branches
+// after a case completes, pushes a PR, or integrates its checkpoints.
+func (s *Service) pruneCaseWorkBranchesBestEffort(ctx context.Context, caseID string) {
+	if s.cells == nil || strings.TrimSpace(caseID) == "" {
+		return
+	}
+	pruner, ok := s.cells.(interface {
+		PruneCaseWorkBranches(context.Context, string) error
+	})
+	if !ok {
+		return
+	}
+	if err := pruner.PruneCaseWorkBranches(ctx, caseID); err != nil {
+		log.Printf("warn: pruneCaseWorkBranches(%s): %v", caseID, err)
+	}
+}
+
+// PruneStaleWorktreesAndBranches sweeps orphaned worktrees and leftover nerv/work/* branches
+// belonging to already-terminated, archived, or non-existent cases while preserving active runs
+// and in-progress cases.
+func (s *Service) PruneStaleWorktreesAndBranches(ctx context.Context) (prunedBranches int, prunedWorktrees int) {
+	if s.cells == nil {
+		return 0, 0
+	}
+	// Accept any provider implementing PruneStaleWorkBranches returning a struct with PrunedBranches/PrunedWorktrees
+	// (avoids importing internal/adapter/cell from internal/app).
+	type stalePruner interface {
+		PruneStaleWorkBranches(context.Context, func(caseID string) bool) (int, int, error)
+	}
+	pruner, ok := s.cells.(stalePruner)
+	if !ok {
+		return 0, 0
+	}
+	activeIDs := map[string]bool{}
+	for _, run := range s.ListActiveRuns(zone.Secure) {
+		if id := strings.TrimSpace(run.CaseID); id != "" {
+			activeIDs[id] = true
+		}
+	}
+	if ids, err := s.store.ListCases(ctx); err == nil {
+		for _, id := range ids {
+			c, lErr := s.LoadCase(ctx, id)
+			if lErr != nil || c == nil || c.IsDismissedProposal() {
+				continue
+			}
+			if c.Aborted || c.State == caseflow.Verified || c.State == caseflow.Closed {
+				continue
+			}
+			if s.GetCaseArchive(c.ID, zone.Secure, c.Zone).Archived {
+				continue
+			}
+			activeIDs[c.ID] = true
+		}
+	}
+	b, w, err := pruner.PruneStaleWorkBranches(ctx, func(caseID string) bool {
+		return activeIDs[strings.TrimSpace(caseID)]
+	})
+	if err != nil {
+		log.Printf("warn: PruneStaleWorktreesAndBranches: %v", err)
+	}
+	return b, w
 }
 
 func (s *Service) acquireCaseWorkspace(ctx context.Context, c *caseflow.Case, seat archetype.Seat, session, step, branch string) (port.Cell, func(), caseCheckpoint, error) {

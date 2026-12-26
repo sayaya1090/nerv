@@ -136,7 +136,7 @@ test("GFM tables, task lists, mermaid blocks, and collapsible tool calls render 
   const aligned = findAll(tables[0], el => el.dataset && el.dataset.align === "right");
   assert.ok(aligned.length >= 1);
 
-  const checks = findAll(root, el => el.tagName === "INPUT" && el.type === "checkbox");
+  const checks = findAll(root, el => el.tagName === "MD-CHECKBOX");
   assert.equal(checks.length, 2);
   assert.equal(checks[0].checked, true);
   assert.equal(checks[1].checked, false);
@@ -170,7 +170,6 @@ test("XSS payloads (<script>, <img onerror>, javascript: links) are completely n
 test("all 13 previously plain-text UI locations now render via Markdown", () => {
   const checks = [
     ["releases-ui/src/main/java/dev/sayaya/nerv/releases/ReleaseProjects.java", /renderMarkdown\(descEl,\s*desc\)/],
-    ["shell-ui/src/main/webapp/js/10-workspace-projects.js", /renderMarkdown\(desc,\s*p\.description\)/],
     ["releases-ui/src/main/java/dev/sayaya/nerv/releases/MilestoneDetailModal.java", /renderMarkdown\(cmtText,\s*str\(c,\s*"text"\)\)/],
     ["seats-ui/src/main/java/dev/sayaya/nerv/seats/Seats.java", /fieldMarkdown\(c,\s*Labels\.t\("seats\.responsibility"/],
     ["seats-ui/src/main/java/dev/sayaya/nerv/seats/Seats.java", /fieldMarkdown\(c,\s*Labels\.t\("seats\.instructions"/],

@@ -15,7 +15,7 @@
     }
     if (kind === "decision") return "/inbox";
     if (kind === "delete_peer") return "/settings";
-    if (kind === "delete_workspace_project" || kind === "delete_project") return "/projects";
+    if (kind === "delete_project") return "/releases/stages";
     return "";
   }
 

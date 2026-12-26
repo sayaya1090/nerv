@@ -299,6 +299,44 @@ func (m *MultiRepoProvider) ReleaseCaseWorktree(ctx context.Context, c port.Cell
 	return p.ReleaseCaseWorktree(ctx, c)
 }
 
+// PruneCaseWorkBranches prunes leftover non-checked-out nerv/work/<caseID>-* branches across all registered repos.
+func (m *MultiRepoProvider) PruneCaseWorkBranches(ctx context.Context, caseID string) error {
+	m.mu.RLock()
+	provs := make([]*GitWorktreeProvider, 0, len(m.providers))
+	for _, p := range m.providers {
+		provs = append(provs, p)
+	}
+	m.mu.RUnlock()
+	var firstErr error
+	for _, p := range provs {
+		if err := p.PruneCaseWorkBranches(ctx, caseID); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
+}
+
+// PruneStaleWorkBranches prunes orphaned worktrees and stale nerv/work/* branches across all registered repos.
+func (m *MultiRepoProvider) PruneStaleWorkBranches(ctx context.Context, isCaseActive func(caseID string) bool) (int, int, error) {
+	m.mu.RLock()
+	provs := make([]*GitWorktreeProvider, 0, len(m.providers))
+	for _, p := range m.providers {
+		provs = append(provs, p)
+	}
+	m.mu.RUnlock()
+	var totalBranches, totalWorktrees int
+	var firstErr error
+	for _, p := range provs {
+		b, w, err := p.PruneStaleWorkBranches(ctx, isCaseActive)
+		totalBranches += b
+		totalWorktrees += w
+		if err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return totalBranches, totalWorktrees, firstErr
+}
+
 func (m *MultiRepoProvider) RemoteRepoSlug(ctx context.Context, repoID string) (string, error) {
 	p, _, err := m.ForRepo(repoID)
 	if err != nil {

@@ -1,0 +1,729 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/sayaya1090/nerv/internal/core/caseflow"
+	"github.com/sayaya1090/nerv/internal/core/delivery"
+	"github.com/sayaya1090/nerv/internal/core/ledger"
+	"github.com/sayaya1090/nerv/internal/core/zone"
+	"github.com/sayaya1090/nerv/internal/port"
+)
+
+// MergeReleasePRs merges one or all open Pull Requests linked to a Release's included cases
+// via NERV's governed GitHub connector, records audit events, and updates candidate_sha to the
+// latest merge commit SHA on the target branch.
+func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req MergeReleasePRsRequest) (MergeReleasePRsResult, error) {
+	releaseID = strings.TrimSpace(releaseID)
+	if releaseID == "" {
+		return MergeReleasePRsResult{}, errors.New("release_id is required")
+	}
+	method, err := delivery.ParsePRMergeMethod(string(req.MergeMethod))
+	if err != nil {
+		return MergeReleasePRsResult{}, err
+	}
+
+	rels, err := s.ListReleases(ctx, zone.Secure)
+	if err != nil {
+		return MergeReleasePRsResult{}, err
+	}
+	rel, ok := rels[releaseID]
+	if !ok {
+		return MergeReleasePRsResult{}, fmt.Errorf("release %q not found", releaseID)
+	}
+	if err := s.checkZoneAllowedByTier(rel.Zone); err != nil {
+		return MergeReleasePRsResult{}, err
+	}
+	if !rel.State.CanDeploy() {
+		return MergeReleasePRsResult{}, fmt.Errorf("%w: %s is %s", ErrReleaseFinalized, releaseID, rel.State)
+	}
+
+	prRep := s.InspectReleasePRs(ctx, rel)
+	if prRep == nil || len(prRep.PullRequests) == 0 {
+		return MergeReleasePRsResult{}, errors.New("이 릴리즈의 포함 케이스에 연결된 PR이 없습니다")
+	}
+
+	if req.PRNumber < 0 || (req.Repo != "" && req.PRNumber == 0) {
+		return MergeReleasePRsResult{}, errors.New("invalid PR selector")
+	}
+	allowedRepos := s.releaseAllowedPRRepos(rel)
+	if req.Repo != "" && len(allowedRepos) > 0 && !allowedRepos[strings.ToLower(strings.TrimSpace(req.Repo))] {
+		return MergeReleasePRsResult{}, fmt.Errorf("%w: 저장소 %s는 릴리즈 %s의 대상 저장소 범위에 속하지 않습니다", delivery.ErrPROutOfScope, req.Repo, releaseID)
+	}
+	var targets []delivery.ReleasePRStatus
+	for _, pr := range prRep.PullRequests {
+		if req.PRNumber > 0 {
+			if pr.Number == req.PRNumber && (req.Repo == "" || strings.EqualFold(pr.Repo, req.Repo)) {
+				targets = append(targets, pr)
+			}
+			continue
+		}
+		if pr.Error != "" {
+			return MergeReleasePRsResult{}, fmt.Errorf("%s#%d: %s", pr.Repo, pr.Number, pr.Error)
+		}
+		if pr.Merged || pr.State == "open" {
+			targets = append(targets, pr)
+		}
+	}
+	if req.PRNumber > 0 && len(targets) > 1 {
+		return MergeReleasePRsResult{}, fmt.Errorf("PR #%d is ambiguous; specify its repository", req.PRNumber)
+	}
+	if len(targets) == 0 {
+		if req.PRNumber > 0 {
+			return MergeReleasePRsResult{}, fmt.Errorf("%w: PR #%d는 릴리즈 %s의 포함 케이스 또는 대상 저장소 범위에 속하지 않습니다", delivery.ErrPROutOfScope, req.PRNumber, releaseID)
+		}
+		return MergeReleasePRsResult{
+			Release:      rel,
+			CandidateSHA: rel.Deployment.CandidateSHA,
+			PRReport:     prRep,
+		}, nil
+	}
+
+	autoResolve := (req.AutoResolveConflicts == nil || *req.AutoResolveConflicts) && req.OnConflictResolve != nil
+	preConflicted := make(map[int]bool)
+
+	// Pre-validate targets (scope, pinned HEAD SHA lock, mergeability, connector permissions) before mutating GitHub state.
+	for i, pr := range targets {
+		if !slices.Contains(rel.IncludedCases, pr.CaseID) {
+			return MergeReleasePRsResult{}, fmt.Errorf("%w: PR #%d (%s)는 릴리즈 %s의 포함 케이스 범위에 속하지 않습니다", delivery.ErrPROutOfScope, pr.Number, pr.CaseID, releaseID)
+		}
+		if len(allowedRepos) > 0 && !allowedRepos[strings.ToLower(strings.TrimSpace(pr.Repo))] {
+			return MergeReleasePRsResult{}, fmt.Errorf("%w: %s#%d (%s)는 릴리즈 %s의 대상 저장소 범위에 속하지 않습니다", delivery.ErrPROutOfScope, pr.Repo, pr.Number, pr.CaseID, releaseID)
+		}
+		if pr.Merged {
+			continue
+		}
+		if len(rel.PinnedPRs) > 0 {
+			pinned, hasPinned := rel.PinnedPRFor(pr.Repo, pr.Number)
+			if !hasPinned {
+				return MergeReleasePRsResult{}, fmt.Errorf("%w: %s#%d (%s)는 릴리즈 %s의 고정 병합 대상(pinned_prs)에 포함되어 있지 않습니다", delivery.ErrPROutOfScope, pr.Repo, pr.Number, pr.CaseID, releaseID)
+			}
+			if pinned.CaseID != "" && !strings.EqualFold(pinned.CaseID, pr.CaseID) {
+				return MergeReleasePRsResult{}, fmt.Errorf("%w: %s#%d의 고정 케이스(%s)와 현재 케이스(%s)가 일치하지 않습니다", delivery.ErrPROutOfScope, pr.Repo, pr.Number, pinned.CaseID, pr.CaseID)
+			}
+			if strings.TrimSpace(pinned.HeadSHA) == "" || strings.TrimSpace(pr.HeadSHA) == "" || !strings.EqualFold(strings.TrimSpace(pr.HeadSHA), strings.TrimSpace(pinned.HeadSHA)) {
+				return MergeReleasePRsResult{}, fmt.Errorf("%w: %s#%d (%s)의 현재 HEAD SHA(%s)가 고정된 SHA(%s)와 다릅니다 — 추가 커밋을 재검토한 뒤 병합 대상을 재고정하세요",
+					delivery.ErrPRHeadSHAMismatch, pr.Repo, pr.Number, pr.CaseID, shortSHALabel(pr.HeadSHA), shortSHALabel(pinned.HeadSHA))
+			}
+		}
+		if expectedSHA := lookupExpectedPRHeadSHA(req, pr, len(targets)); expectedSHA != "" && !strings.EqualFold(strings.TrimSpace(pr.HeadSHA), expectedSHA) {
+			return MergeReleasePRsResult{}, fmt.Errorf("%w: %s#%d (%s)의 현재 HEAD SHA(%s)가 기대 SHA(%s)와 다릅니다 — 추가 커밋을 재검토한 뒤 다시 시도하세요",
+				delivery.ErrPRHeadSHAMismatch, pr.Repo, pr.Number, pr.CaseID, shortSHALabel(pr.HeadSHA), shortSHALabel(expectedSHA))
+		}
+		if pr.State != "open" {
+			return MergeReleasePRsResult{}, fmt.Errorf("PR #%d (%s) 상태가 open이 아닙니다 (%s)", pr.Number, pr.CaseID, pr.State)
+		}
+		if pr.Draft {
+			return MergeReleasePRsResult{}, fmt.Errorf("PR #%d (%s)는 Draft 상태이므로 Merge할 수 없습니다", pr.Number, pr.CaseID)
+		}
+		if pr.Mergeable != nil && !*pr.Mergeable {
+			if autoResolve {
+				preConflicted[i] = true
+			} else {
+				return MergeReleasePRsResult{}, fmt.Errorf("PR #%d (%s)에 Merge 충돌이 있어 진행할 수 없습니다", pr.Number, pr.CaseID)
+			}
+		}
+		_, ops, ok := s.resolveGitHubOpsConnector(rel, pr.Connector, pr.Repo)
+		if !ok {
+			return MergeReleasePRsResult{}, fmt.Errorf("PR #%d (%s)의 GitHub 커넥터를 찾을 수 없습니다", pr.Number, pr.CaseID)
+		}
+		if !ops.AllowsPublicPush() {
+			return MergeReleasePRsResult{}, fmt.Errorf("커넥터 %q에 외부 쓰기(allow_outbound_push) 권한이 없어 PR #%d를 Merge할 수 없습니다", pr.Connector, pr.Number)
+		}
+	}
+
+	actorID := strings.TrimSpace(req.ActorID)
+	if actorID == "" {
+		actorID = "operator"
+	}
+
+	var mergedItems []MergedPRItem
+	var conflictResolving []ConflictResolvingPR
+	var latestMergeSHA string
+	var firstErr error
+	deployConn := s.connectorsSnapshot()[rel.Deployment.Connector]
+	defaultBranch := s.ResolveDefaultBranchForRepo(rel.TargetRepoID)
+	if p, ok := s.GetProject(rel.ProjectID, rel.Zone); ok && p.DefaultBranch != "" {
+		defaultBranch = p.DefaultBranch
+	}
+	releaseBranch := rel.EffectiveReleaseBranch()
+	branch := releaseBranch
+	if branch == "" {
+		branch = defaultBranch
+	}
+	openTargets := 0
+	for _, pr := range targets {
+		if !pr.Merged {
+			openTargets++
+		}
+	}
+	totalSteps := openTargets + 2 // each open PR merge + candidate_sha update + CI check/dispatch
+	doneSteps := 0
+	reportProgress := func(cur int, label string) {
+		if req.OnProgress == nil {
+			return
+		}
+		if cur > totalSteps {
+			cur = totalSteps
+		}
+		req.OnProgress(ReleaseProgressEvent{
+			Zone:        rel.Zone,
+			WorkspaceID: rel.WorkspaceID,
+			ReleaseID:   rel.ReleaseID,
+			Current:     cur,
+			Total:       totalSteps,
+			Label:       label,
+		})
+	}
+	reportProgress(0, fmt.Sprintf("포함 PR %d건 Merge 준비 중…", openTargets))
+
+	triggerConflictResolve := func(pr delivery.ReleasePRStatus) (ConflictResolvingPR, bool) {
+		attempt, allowed := s.RecordAutoConflictResolveAttempt(releaseID, pr.CaseID, pr.Number)
+		if !allowed {
+			cr := ConflictResolvingPR{
+				CaseID:  pr.CaseID,
+				Repo:    pr.Repo,
+				Number:  pr.Number,
+				URL:     pr.URL,
+				Status:  ConflictResolveLimitReached,
+				Attempt: attempt,
+				Message: fmt.Sprintf("PR #%d (%s) 자동 충돌 해소 최대 재시도(%d회) 초과 — 운영자 수동 확인 필요", pr.Number, pr.CaseID, MaxAutoConflictResolveRetries),
+			}
+			conflictResolving = append(conflictResolving, cr)
+			return cr, false
+		}
+		reportProgress(doneSteps, fmt.Sprintf("PR #%d (%s) 충돌 감지 — 자동 해소 시작…", pr.Number, pr.CaseID))
+		cr := req.OnConflictResolve(ctx, releaseID, pr)
+		if cr.CaseID == "" {
+			cr.CaseID = pr.CaseID
+		}
+		if cr.Repo == "" {
+			cr.Repo = pr.Repo
+		}
+		if cr.Number == 0 {
+			cr.Number = pr.Number
+		}
+		if cr.URL == "" {
+			cr.URL = pr.URL
+		}
+		cr.Attempt = attempt
+		conflictResolving = append(conflictResolving, cr)
+		return cr, cr.Status == ConflictResolveAutoMerged
+	}
+
+	var targetMergeSHAs []string
+	candidateBranch := branch
+	for idx, pr := range targets {
+		baseBr := strings.TrimSpace(pr.BaseBranch)
+		matchesReleaseBranch := releaseBranch != "" && strings.EqualFold(baseBr, releaseBranch)
+		matchesDefaultBranch := defaultBranch != "" && strings.EqualFold(baseBr, defaultBranch)
+		candidateTarget := deployConn != nil && deployConn.Provider() == "github" && strings.EqualFold(pr.Repo, deployConn.Target()) && (matchesReleaseBranch || matchesDefaultBranch)
+		if candidateTarget {
+			if matchesReleaseBranch {
+				candidateBranch = releaseBranch
+			} else if matchesDefaultBranch {
+				candidateBranch = defaultBranch
+			}
+		}
+		if pr.Merged {
+			if candidateTarget {
+				targetMergeSHAs = append(targetMergeSHAs, pr.MergeSHA)
+			}
+			continue
+		}
+		conn, ops, ok := s.resolveGitHubOpsConnector(rel, pr.Connector, pr.Repo)
+		if !ok {
+			item := MergedPRItem{CaseID: pr.CaseID, Connector: pr.Connector, Number: pr.Number, URL: pr.URL, Error: "connector unavailable"}
+			mergedItems = append(mergedItems, item)
+			if firstErr == nil {
+				firstErr = errors.New(item.Error)
+			}
+			continue
+		}
+		if preConflicted[idx] {
+			cr, canRetryNow := triggerConflictResolve(pr)
+			if !canRetryNow {
+				if cr.Status == ConflictResolveLimitReached || cr.Status == ConflictResolveFailed {
+					if firstErr == nil && cr.Message != "" {
+						firstErr = errors.New(cr.Message)
+					}
+				}
+				doneSteps++
+				continue
+			}
+		}
+		reportProgress(doneSteps, fmt.Sprintf("PR #%d (%s) Merge 중…", pr.Number, pr.CaseID))
+		mRes, mErr := ops.MergePullRequest(ctx, pr.Number, port.GitHubPRMergeRequest{
+			MergeMethod: string(method),
+			SHA:         pr.HeadSHA,
+		})
+		if mErr == nil && (!mRes.Merged || mRes.SHA == "") {
+			mErr = fmt.Errorf("PR #%d: unconfirmed merge: %s", pr.Number, mRes.Message)
+		}
+		if mErr != nil && autoResolve && isPRConflictError(mErr) && !preConflicted[idx] {
+			cr, canRetryNow := triggerConflictResolve(pr)
+			if canRetryNow {
+				mRes, mErr = ops.MergePullRequest(ctx, pr.Number, port.GitHubPRMergeRequest{
+					MergeMethod: string(method),
+				})
+				if mErr == nil && (!mRes.Merged || mRes.SHA == "") {
+					mErr = fmt.Errorf("PR #%d: unconfirmed merge: %s", pr.Number, mRes.Message)
+				}
+			} else {
+				if cr.Status == ConflictResolveDelegated {
+					doneSteps++
+					continue
+				}
+				if cr.Message != "" {
+					mErr = errors.New(cr.Message)
+				}
+			}
+		}
+		if mErr != nil {
+			item := MergedPRItem{CaseID: pr.CaseID, Connector: conn.Name(), Number: pr.Number, URL: pr.URL, Error: mErr.Error()}
+			mergedItems = append(mergedItems, item)
+			if firstErr == nil {
+				firstErr = fmt.Errorf("PR #%d Merge 실패: %w", pr.Number, mErr)
+			}
+			continue
+		}
+		mergeSHA := strings.TrimSpace(mRes.SHA)
+		branchDeleted := false
+		if mRes.Merged && strings.HasPrefix(strings.TrimSpace(pr.HeadBranch), "nerv/") {
+			if deleter, ok := ops.(interface {
+				DeleteBranch(ctx context.Context, branch string) error
+			}); ok {
+				if dErr := deleter.DeleteBranch(ctx, pr.HeadBranch); dErr == nil {
+					branchDeleted = true
+				}
+			}
+		}
+		mergedItems = append(mergedItems, MergedPRItem{
+			CaseID:        pr.CaseID,
+			Connector:     conn.Name(),
+			Number:        pr.Number,
+			URL:           pr.URL,
+			Merged:        mRes.Merged,
+			MergeSHA:      mergeSHA,
+			BranchDeleted: branchDeleted,
+		})
+		if candidateTarget {
+			targetMergeSHAs = append(targetMergeSHAs, mergeSHA)
+		}
+		if evData, jErr := json.Marshal(map[string]any{
+			"release_id":   rel.ReleaseID,
+			"case_id":      pr.CaseID,
+			"connector":    conn.Name(),
+			"repo":         pr.Repo,
+			"pr_number":    pr.Number,
+			"pr_url":       pr.URL,
+			"merge_method": method,
+			"merge_sha":    mergeSHA,
+			"merged":       mRes.Merged,
+		}); jErr == nil {
+			_, auditErr := s.store.AppendGlobal(ctx, rel.Zone, ledger.Event{
+				Type:  ledger.ReleasePRMerged,
+				Zone:  rel.Zone,
+				Actor: ledger.Actor{Kind: "manager", ID: actorID},
+				Data:  evData,
+			})
+			if auditErr != nil {
+				firstErr = errors.Join(firstErr, auditErr)
+			}
+		}
+		if mergeSHA != "" && strings.TrimSpace(pr.CaseID) != "" {
+			if prPatch, mErr := json.Marshal(caseflow.CasePullRequest{
+				Connector: strings.TrimSpace(conn.Name()),
+				Repo:      strings.TrimSpace(pr.Repo),
+				Number:    pr.Number,
+				URL:       strings.TrimSpace(pr.URL),
+				MergeSHA:  mergeSHA,
+			}); mErr == nil {
+				_, _ = s.store.AppendCase(ctx, pr.CaseID, ledger.Event{
+					Type:   ledger.CasePRLinked,
+					CaseID: pr.CaseID,
+					Zone:   rel.Zone,
+					Actor:  ledger.Actor{Kind: "manager", ID: actorID},
+					Data:   prPatch,
+				})
+			}
+		}
+		doneSteps++
+		reportProgress(doneSteps, fmt.Sprintf("PR #%d (%s) Merge 완료", pr.Number, pr.CaseID))
+	}
+
+	// A retry may follow a successful remote merge and a failed local write.
+	// Only recover a linked merge that is still the deployment branch tip.
+	reportProgress(doneSteps, "대상 브랜치 HEAD 및 candidate_sha 갱신 중…")
+	if len(targetMergeSHAs) > 0 {
+		reader, ok := deployConn.(interface {
+			BranchHead(context.Context, string) (string, error)
+		})
+		if !ok {
+			return MergeReleasePRsResult{}, errors.New("deployment connector cannot verify the merged branch")
+		}
+		head, err := reader.BranchHead(ctx, candidateBranch)
+		if err != nil {
+			return MergeReleasePRsResult{}, errors.Join(firstErr, err)
+		}
+		if head != "" && slices.Contains(targetMergeSHAs, head) {
+			latestMergeSHA = head
+		} else {
+			firstErr = errors.Join(firstErr, fmt.Errorf("cannot recover candidate: branch %s does not point to a selected merge", candidateBranch))
+		}
+	}
+	updatedRel := rel
+	updatedSHA := false
+	if latestMergeSHA != "" && latestMergeSHA != strings.TrimSpace(rel.Deployment.CandidateSHA) {
+		if patched, pErr := s.UpdateReleasePlan(ctx, releaseID, ReleasePlanPatch{
+			CandidateSHA:       &latestMergeSHA,
+			expectedDeployment: &rel.Deployment,
+		}); pErr == nil {
+			updatedRel = patched
+			updatedSHA = true
+		} else {
+			firstErr = errors.Join(firstErr, fmt.Errorf("PR Merge는 완료되었으나 candidate_sha 갱신 실패: %w", pErr))
+		}
+	}
+
+	doneSteps++
+	var dispatchErr string
+	checkTests := !req.SkipTestDispatch && latestMergeSHA != "" && latestMergeSHA == updatedRel.Deployment.CandidateSHA &&
+		(strings.TrimSpace(updatedRel.ProjectID) != "" || len(updatedRel.TargetIDs) > 0)
+	if checkTests {
+		reportProgress(doneSteps, "스테이징 CI 검증 워크플로 트리거 중…")
+		if dErr := s.StartReleaseTests(ctx, updatedRel.ReleaseID, false); dErr != nil {
+			dispatchErr = dErr.Error()
+		} else if rels, lErr := s.ListReleases(ctx, updatedRel.Zone); lErr == nil {
+			if latest, ok := rels[updatedRel.ReleaseID]; ok {
+				updatedRel = latest
+			}
+		}
+	}
+	reportProgress(totalSteps, "PR Merge 및 상태 동기화 완료")
+
+	// Best-effort background fetch of origin/<default_branch> so subsequent managed worktree cells
+	// immediately see the just-merged commit without waiting on the HTTP response.
+	anyMerged := false
+	for _, it := range mergedItems {
+		if it.Merged {
+			anyMerged = true
+			break
+		}
+	}
+	if (anyMerged || latestMergeSHA != "") && strings.TrimSpace(branch) != "" {
+		deployCaseID := strings.TrimSpace(updatedRel.Deployment.DeployCaseID)
+		if deployCaseID == "" && len(updatedRel.IncludedCases) > 0 {
+			deployCaseID = strings.TrimSpace(updatedRel.IncludedCases[0])
+		}
+		go func(relZone zone.Zone, wsID, repoID, targetBranch, caseID string) {
+			bgCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			fetchedRef := s.syncAutoPRBaseRef(bgCtx, wsID, repoID, targetBranch)
+			if repoPath := s.ConfiguredRepoPath(relZone, repoID); repoPath != "" && isHexCommitSHA(latestMergeSHA) && isHexCommitSHA(fetchedRef) {
+				_, err := s.SyncRepoDocsToHubAtRef(bgCtx, relZone, wsID, repoPath, latestMergeSHA, caseID, "nerv-pr-sync", nil)
+				if err != nil {
+					log.Printf("release %s: sync docs at %s: %v", releaseID, latestMergeSHA, err)
+				}
+			}
+		}(updatedRel.Zone, updatedRel.WorkspaceID, updatedRel.TargetRepoID, branch, deployCaseID)
+	}
+
+	refreshedPRs := s.InspectReleasePRs(ctx, updatedRel)
+	return MergeReleasePRsResult{
+		Release:           updatedRel,
+		Merged:            mergedItems,
+		ConflictResolving: conflictResolving,
+		CandidateSHA:      updatedRel.Deployment.CandidateSHA,
+		UpdatedSHA:        updatedSHA,
+		PRReport:          refreshedPRs,
+		TestsChecked:      checkTests,
+		TestDispatchError: dispatchErr,
+	}, firstErr
+}
+
+// AutoMergeReleasePRs best-effort merges all conflict-free open PRs linked to a newly planned Release's
+// included cases without failing the release creation if any individual PR has merge conflicts or is draft.
+func (s *Service) AutoMergeReleasePRs(ctx context.Context, releaseID string, mergeMethod delivery.PRMergeMethod, actorID string) AutoMergeReleasePRsResult {
+	return s.AutoMergeReleasePRsWithOptions(ctx, releaseID, mergeMethod, actorID, AutoMergeOptions{})
+}
+
+// AutoMergeReleasePRsWithOptions merges open PRs for a release with optional live progress reporting
+// and automatic conflict resolution (with MaxAutoConflictResolveRetries guard per PR).
+func (s *Service) AutoMergeReleasePRsWithOptions(ctx context.Context, releaseID string, mergeMethod delivery.PRMergeMethod, actorID string, opts AutoMergeOptions) AutoMergeReleasePRsResult {
+	releaseID = strings.TrimSpace(releaseID)
+	if releaseID == "" {
+		return AutoMergeReleasePRsResult{}
+	}
+	method, mErr := delivery.ParsePRMergeMethod(string(mergeMethod))
+	if mErr != nil {
+		method = delivery.PRMergeMethodSquash
+	}
+	rels, err := s.ListReleases(ctx, zone.Secure)
+	if err != nil {
+		return AutoMergeReleasePRsResult{}
+	}
+	rel, ok := rels[releaseID]
+	if !ok {
+		return AutoMergeReleasePRsResult{}
+	}
+	prRep := s.InspectReleasePRs(ctx, rel)
+	if prRep == nil || len(prRep.PullRequests) == 0 {
+		return AutoMergeReleasePRsResult{}
+	}
+
+	var res AutoMergeReleasePRsResult
+	res.CandidateSHA = strings.TrimSpace(rel.Deployment.CandidateSHA)
+
+	openCount := 0
+	for _, pr := range prRep.PullRequests {
+		if !pr.Merged && pr.State == "open" {
+			openCount++
+		}
+	}
+	if openCount == 0 {
+		return res
+	}
+	totalSteps := openCount + 2
+	doneSteps := 0
+	reportProgress := func(cur int, label string) {
+		if opts.OnProgress == nil {
+			return
+		}
+		if cur > totalSteps {
+			cur = totalSteps
+		}
+		opts.OnProgress(ReleaseProgressEvent{
+			Zone:        rel.Zone,
+			WorkspaceID: rel.WorkspaceID,
+			ReleaseID:   rel.ReleaseID,
+			Current:     cur,
+			Total:       totalSteps,
+			Label:       label,
+		})
+	}
+	reportProgress(0, fmt.Sprintf("포함 PR %d건 자동 Merge 준비 중…", openCount))
+
+	autoResolve := (opts.AutoResolveConflicts == nil || *opts.AutoResolveConflicts) && opts.OnConflictResolve != nil
+	handleConflict := func(pr delivery.ReleasePRStatus, detail string) (canRetryMerge bool) {
+		res.ConflictPRs = append(res.ConflictPRs, AutoMergeSkippedPR{
+			CaseID: pr.CaseID, Repo: pr.Repo, Number: pr.Number, URL: pr.URL,
+			Reason: "conflict", Detail: detail,
+		})
+		if !autoResolve {
+			return false
+		}
+		attempt, allowed := s.RecordAutoConflictResolveAttempt(releaseID, pr.CaseID, pr.Number)
+		if !allowed {
+			res.ConflictResolving = append(res.ConflictResolving, ConflictResolvingPR{
+				CaseID:  pr.CaseID,
+				Repo:    pr.Repo,
+				Number:  pr.Number,
+				URL:     pr.URL,
+				Status:  ConflictResolveLimitReached,
+				Attempt: attempt,
+				Message: fmt.Sprintf("PR #%d (%s) 자동 충돌 해소 최대 재시도(%d회) 초과 — 운영자 수동 확인 필요", pr.Number, pr.CaseID, MaxAutoConflictResolveRetries),
+			})
+			return false
+		}
+		reportProgress(doneSteps, fmt.Sprintf("PR #%d (%s) 충돌 감지 — 자동 해소 시작…", pr.Number, pr.CaseID))
+		cr := opts.OnConflictResolve(ctx, releaseID, pr)
+		if cr.CaseID == "" {
+			cr.CaseID = pr.CaseID
+		}
+		if cr.Repo == "" {
+			cr.Repo = pr.Repo
+		}
+		if cr.Number == 0 {
+			cr.Number = pr.Number
+		}
+		if cr.URL == "" {
+			cr.URL = pr.URL
+		}
+		cr.Attempt = attempt
+		res.ConflictResolving = append(res.ConflictResolving, cr)
+		return cr.Status == ConflictResolveAutoMerged
+	}
+
+	expectedReleaseBranch := rel.EffectiveReleaseBranch()
+	for _, pr := range prRep.PullRequests {
+		if pr.Merged || pr.State != "open" {
+			continue
+		}
+		if expectedReleaseBranch != "" && strings.TrimSpace(pr.BaseBranch) != "" && !strings.EqualFold(strings.TrimSpace(pr.BaseBranch), expectedReleaseBranch) {
+			res.SkippedPRs = append(res.SkippedPRs, AutoMergeSkippedPR{
+				CaseID: pr.CaseID, Repo: pr.Repo, Number: pr.Number, URL: pr.URL,
+				Reason: "branch_mismatch",
+				Detail: fmt.Sprintf("PR base branch %q does not match release branch %q", pr.BaseBranch, expectedReleaseBranch),
+			})
+			doneSteps++
+			continue
+		}
+		res.Attempted = true
+		if pr.Error != "" {
+			res.SkippedPRs = append(res.SkippedPRs, AutoMergeSkippedPR{
+				CaseID: pr.CaseID, Repo: pr.Repo, Number: pr.Number, URL: pr.URL,
+				Reason: "error", Detail: pr.Error,
+			})
+			doneSteps++
+			continue
+		}
+		if pr.Draft {
+			res.SkippedPRs = append(res.SkippedPRs, AutoMergeSkippedPR{
+				CaseID: pr.CaseID, Repo: pr.Repo, Number: pr.Number, URL: pr.URL,
+				Reason: "draft", Detail: "Draft PR",
+			})
+			doneSteps++
+			continue
+		}
+		switch ciStatus := delivery.NormalizeCIStatusState(string(pr.CIStatus)); ciStatus {
+		case delivery.CIStatusFailed, delivery.CIStatusCancelled:
+			res.SkippedPRs = append(res.SkippedPRs, AutoMergeSkippedPR{
+				CaseID: pr.CaseID, Repo: pr.Repo, Number: pr.Number, URL: pr.URL,
+				Reason: AutoMergeSkipCIFailed,
+				Detail: fmt.Sprintf("PR CI 실패 (%s)", firstNonEmptyString(pr.CISummary, string(ciStatus))),
+			})
+			doneSteps++
+			continue
+		case delivery.CIStatusRunning, delivery.CIStatusPending:
+			res.SkippedPRs = append(res.SkippedPRs, AutoMergeSkippedPR{
+				CaseID: pr.CaseID, Repo: pr.Repo, Number: pr.Number, URL: pr.URL,
+				Reason: AutoMergeSkipCIPending,
+				Detail: fmt.Sprintf("PR CI 완료 대기 중 (%s)", firstNonEmptyString(pr.CISummary, string(ciStatus))),
+			})
+			doneSteps++
+			continue
+		case delivery.CIStatusMissing, delivery.CIStatusUnknown:
+			if opts.RequireCIPassed {
+				res.SkippedPRs = append(res.SkippedPRs, AutoMergeSkippedPR{
+					CaseID: pr.CaseID, Repo: pr.Repo, Number: pr.Number, URL: pr.URL,
+					Reason: AutoMergeSkipCIPending,
+					Detail: fmt.Sprintf("PR CI 체크 결과 대기 중 (%s)", firstNonEmptyString(pr.CISummary, string(ciStatus))),
+				})
+				doneSteps++
+				continue
+			}
+		}
+		if pr.Mergeable != nil && !*pr.Mergeable {
+			if !handleConflict(pr, "Merge conflict") {
+				doneSteps++
+				continue
+			}
+		}
+
+		reportProgress(doneSteps, fmt.Sprintf("PR #%d (%s) Merge 중…", pr.Number, pr.CaseID))
+		autoResolveFalse := false
+		mRes, mErr := s.MergeReleasePRs(ctx, releaseID, MergeReleasePRsRequest{
+			Repo:                 pr.Repo,
+			PRNumber:             pr.Number,
+			MergeMethod:          method,
+			AutoResolveConflicts: &autoResolveFalse,
+			ActorID:              actorID,
+			SkipTestDispatch:     true,
+		})
+		if mErr != nil {
+			if isPRConflictError(mErr) {
+				if handleConflict(pr, mErr.Error()) {
+					mRes, mErr = s.MergeReleasePRs(ctx, releaseID, MergeReleasePRsRequest{
+						Repo:                 pr.Repo,
+						PRNumber:             pr.Number,
+						MergeMethod:          method,
+						AutoResolveConflicts: &autoResolveFalse,
+						ActorID:              actorID,
+						SkipTestDispatch:     true,
+					})
+				}
+			} else {
+				res.SkippedPRs = append(res.SkippedPRs, AutoMergeSkippedPR{
+					CaseID: pr.CaseID, Repo: pr.Repo, Number: pr.Number, URL: pr.URL,
+					Reason: "error", Detail: mErr.Error(),
+				})
+				doneSteps++
+				continue
+			}
+			if mErr != nil {
+				doneSteps++
+				continue
+			}
+		}
+		for _, item := range mRes.Merged {
+			if item.Merged {
+				res.Merged = append(res.Merged, item)
+				res.MergedCount++
+			}
+		}
+		if strings.TrimSpace(mRes.CandidateSHA) != "" {
+			res.CandidateSHA = strings.TrimSpace(mRes.CandidateSHA)
+		}
+		doneSteps++
+	}
+
+	if res.CandidateSHA != "" && res.MergedCount > 0 {
+		reportProgress(openCount+1, "candidate_sha 갱신 및 릴리즈 상태 반영 중…")
+		if strings.TrimSpace(rel.ProjectID) != "" || len(rel.TargetIDs) > 0 {
+			reportProgress(openCount+1, "스테이징 CI 검증 워크플로 트리거 중…")
+			res.TestsChecked = true
+			if dErr := s.StartReleaseTests(ctx, releaseID, false); dErr != nil {
+				res.TestDispatchError = dErr.Error()
+			}
+		}
+	}
+	reportProgress(totalSteps, "릴리즈 PR 자동 Merge 처리 완료")
+
+	if res.Attempted {
+		parts := make([]string, 0, 5)
+		if res.MergedCount > 0 {
+			parts = append(parts, fmt.Sprintf("PR %d건 자동 Merge 완료", res.MergedCount))
+		}
+		if res.TestsChecked {
+			if res.TestDispatchError != "" {
+				parts = append(parts, fmt.Sprintf("검증 워크플로 트리거 오류: %s", res.TestDispatchError))
+			} else {
+				parts = append(parts, "검증 워크플로 자동 트리거 완료")
+			}
+		}
+		delegatedCount := 0
+		limitCount := 0
+		for _, cr := range res.ConflictResolving {
+			if cr.Status == "delegated" {
+				delegatedCount++
+			} else if cr.Status == "limit_reached" {
+				limitCount++
+			}
+		}
+		if delegatedCount > 0 {
+			parts = append(parts, fmt.Sprintf("충돌 PR %d건 자동 해소 시작", delegatedCount))
+		} else if len(res.ConflictPRs) > 0 && res.MergedCount < openCount {
+			parts = append(parts, fmt.Sprintf("충돌 PR %d건 건너뜀", len(res.ConflictPRs)))
+		}
+		if limitCount > 0 {
+			parts = append(parts, fmt.Sprintf("재시도 한도 초과 %d건", limitCount))
+		}
+		if len(res.SkippedPRs) > 0 {
+			ciBlocked := 0
+			otherSkipped := 0
+			for _, sk := range res.SkippedPRs {
+				if sk.Reason == "ci_failed" || sk.Reason == "ci_pending" {
+					ciBlocked++
+				} else {
+					otherSkipped++
+				}
+			}
+			if ciBlocked > 0 {
+				parts = append(parts, fmt.Sprintf("PR CI 미통과/대기 %d건 건너뜀", ciBlocked))
+			}
+			if otherSkipped > 0 {
+				parts = append(parts, fmt.Sprintf("기타 %d건 건너뜀", otherSkipped))
+			}
+		}
+		res.Summary = strings.Join(parts, " · ")
+	}
+	return res
+}

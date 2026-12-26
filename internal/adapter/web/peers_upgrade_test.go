@@ -484,7 +484,7 @@ func TestProbeJoinPeerReachability_ValidatesAgentCardPathAndRejects404(t *testin
 		t.Helper()
 		ts := httptest.NewTLSServer(h)
 		t.Cleanup(ts.Close)
-		return &Server{peerPairClient: ts.Client()}, ts
+		return &Server{clusterState: clusterState{peerPairClient: ts.Client()}}, ts
 	}
 
 	// 1. Standard /.well-known/agent.json returning 200 OK succeeds.

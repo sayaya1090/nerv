@@ -2,8 +2,8 @@
   "name": "nerv-console-browser-test",
   "private": true,
   "scripts": {
-    "test": "node dock-stream.cjs && node e2e-console-regressions.cjs && node inbox-drawer-layout.cjs && node console.cjs",
-    "test:e2e": "node dock-stream.cjs && node e2e-console-regressions.cjs && node inbox-drawer-layout.cjs"
+    "test": "node dock-stream.cjs && node e2e-console-regressions.cjs && node e2e-uncovered-screens.cjs && node inbox-drawer-layout.cjs && node console.cjs",
+    "test:e2e": "node dock-stream.cjs && node e2e-console-regressions.cjs && node e2e-uncovered-screens.cjs && node inbox-drawer-layout.cjs"
   },
   "devDependencies": {
     "playwright": "1.65.1"

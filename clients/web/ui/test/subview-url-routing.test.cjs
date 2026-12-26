@@ -21,7 +21,8 @@ test("CASE-NERV-304: shell-ui menuPath, detailOf, syncURL, and NervConsole bridg
   assert.match(routingJs, /history\.pushState\(null, "", next\)/);
   assert.match(routingJs, /history\.replaceState\(null, "", next\)/);
   assert.match(routingJs, /mountedRoute = JSON\.stringify\(\[zone, lang, menu\.id, nextDetail\]\)/);
-  assert.match(routingJs, /register\("projects", \(source, detail\) =>/);
+  assert.match(routingJs, /function resolveLegacyProjectsRedirect\(rawPath\)/);
+  assert.doesNotMatch(routingJs, /register\("projects",/);
 
   assert.match(bootJs, /window\.addEventListener\("popstate"/);
   assert.match(bootJs, /start, go, syncURL,/);
@@ -51,15 +52,12 @@ test("CASE-NERV-304: Seats.java and switchSeat sync /companions/{seatID}/edit an
   assert.match(wsJs, /syncURL\("\/companions\/" \+ encodeURIComponent\(nextId\), true\)/);
 });
 
-test("CASE-NERV-304: Projects editor syncs /projects/new and /projects/{projectID}/edit with URL-driven restore", () => {
-  const wsJs = read("shell-ui/src/main/webapp/js/10-workspace-projects.js");
-
-  assert.match(wsJs, /function renderWorkspaceProjects\(holder, source, detail = ""\)/);
-  assert.match(wsJs, /if \(routeDetail === "new"\)/);
-  assert.match(wsJs, /else if \(routeDetail\.endsWith\("\/edit"\)\)/);
-  assert.match(wsJs, /syncURL\(projectId \? \("\/projects\/" \+ encodeURIComponent\(projectId\) \+ "\/edit"\) : "\/projects\/new", false\)/);
-  assert.match(wsJs, /syncURL\("\/projects", false\)/);
-  assert.match(wsJs, /syncURL\("\/projects", true\)/);
+test("CASE-NERV-304 / CASE-NERV-854: Deploy stages editor lives under /releases/stages and legacy /projects/* redirects cleanly", () => {
+  const relProjects = readModuleJava(uiRoot, "releases-ui/src/main/java/dev/sayaya/nerv/releases/ReleaseProjects.java");
+  assert.match(relProjects, /Host\.go\("\/releases\/stages\/new"\)/);
+  assert.match(relProjects, /Host\.go\("\/releases\/stages\/" \+ URL\.encodePathSegment\(pid\)\)/);
+  assert.match(relProjects, /Host\.go\("\/releases\/stages"\)/);
+  assert.equal(fs.existsSync(path.join(uiRoot, "shell-ui/src/main/webapp/js/10-workspace-projects.js")), false);
 });
 
 test("CASE-NERV-304: Cases.java syncs /cases/{caseID}?tab=... and normalizes plan/advanced aliases", () => {

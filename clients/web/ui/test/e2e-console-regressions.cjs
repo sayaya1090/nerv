@@ -498,7 +498,11 @@ async function testReleasesMultiActiveAndPlanForm(browser) {
     assert.equal(flowDesktop.isHorizontal, true, `FlowGraph should render horizontal on 1440px desktop: ${JSON.stringify(flowDesktop)}`);
     assert.ok(['auto', 'scroll'].includes(flowDesktop.overflowX), `.flow-scroll must allow horizontal scrolling, got ${flowDesktop.overflowX}`);
     await page.setViewportSize({width: 375, height: 812});
-    await page.waitForTimeout(250);
+    await page.waitForFunction(
+      () => document.querySelector('#nerv-view .flow-svg')?.classList.contains('flow-vertical'),
+      null,
+      {timeout: 3000}
+    ).catch(() => {});
     const flowMobile = await page.evaluate(() => {
       const svg = document.querySelector('#nerv-view .flow-svg');
       return svg ? { isVertical: svg.classList.contains('flow-vertical') } : null;
@@ -781,7 +785,13 @@ async function testMobileResponsiveAndSwimboard(browser) {
     assert.ok(swimRender.card.height >= 40 && swimRender.card.width >= width - 100, `.workload-kcard must fill mobile card width (height>=40, width>=${width - 100}) at ${width}px: ${JSON.stringify(swimRender.card)}`);
     await assertNoHorizontalOverflow(page, `Suite3 /agents at ${width}px`);
 
-    // #848 mobile status filter interaction: switch to "running" -> only running cell visible, then restore "all"
+    // #848 / #856 mobile status filter & period toggle MD3 md-filter-chip verification
+    const md3ChipTags = await page.evaluate(() => ({
+      rangeTag: document.querySelector('#companion-workloads-panel [data-workload-range="24h"]')?.tagName,
+      mobileTag: document.querySelector('#companion-workloads-panel [data-workload-mobile-filter="running"]')?.tagName,
+    }));
+    assert.equal(md3ChipTags.rangeTag, 'MD-FILTER-CHIP', `workload range toggle must be md-filter-chip at ${width}px`);
+    assert.equal(md3ChipTags.mobileTag, 'MD-FILTER-CHIP', `workload mobile filter must be md-filter-chip at ${width}px`);
     await page.locator('#companion-workloads-panel [data-workload-mobile-filter="running"]').click();
     const filteredState = await page.evaluate(() => ({
       panelStatus: document.getElementById('companion-workloads-panel')?.getAttribute('data-mobile-status'),

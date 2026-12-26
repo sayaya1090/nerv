@@ -50,31 +50,31 @@
 
     const controls = document.createElement("div");
     controls.className = "mermaid-modal-controls";
-    const zoomOutBtn = document.createElement("button");
+    const zoomOutBtn = document.createElement("md-icon-button");
     zoomOutBtn.type = "button";
     zoomOutBtn.className = "dock-icon-btn";
     zoomOutBtn.textContent = "−";
     zoomOutBtn.title = t("shell.mermaid.zoomOut", "축소");
 
-    const zoomResetBtn = document.createElement("button");
+    const zoomResetBtn = document.createElement("md-text-button");
     zoomResetBtn.type = "button";
     zoomResetBtn.className = "dock-icon-btn";
     zoomResetBtn.textContent = "100%";
     zoomResetBtn.title = t("shell.mermaid.zoomReset", "원래 크기 (100%)");
 
-    const zoomFitBtn = document.createElement("button");
+    const zoomFitBtn = document.createElement("md-text-button");
     zoomFitBtn.type = "button";
     zoomFitBtn.className = "dock-icon-btn";
     zoomFitBtn.textContent = t("shell.mermaid.fit", "맞춤");
     zoomFitBtn.title = t("shell.mermaid.fitTitle", "화면에 맞추기");
 
-    const zoomInBtn = document.createElement("button");
+    const zoomInBtn = document.createElement("md-icon-button");
     zoomInBtn.type = "button";
     zoomInBtn.className = "dock-icon-btn";
     zoomInBtn.textContent = "+";
     zoomInBtn.title = t("shell.mermaid.zoomIn", "확대");
 
-    const closeBtn = document.createElement("button");
+    const closeBtn = document.createElement("md-text-button");
     closeBtn.type = "button";
     closeBtn.className = "dock-icon-btn";
     closeBtn.textContent = t("shell.mermaid.close", "닫기");
@@ -694,8 +694,7 @@
             const itemTokens = (item.tokens || []).filter(t => t && t.type !== "checkbox");
             if (item.task) {
               li.className = "md-task-item";
-              const cb = document.createElement("input");
-              cb.type = "checkbox";
+              const cb = document.createElement("md-checkbox");
               cb.className = "md-task-check";
               cb.disabled = true;
               cb.checked = Boolean(item.checked);

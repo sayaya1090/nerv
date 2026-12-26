@@ -342,13 +342,22 @@ final class IssueTriagePanel {
                 for (String[] choiceOpt : handlingChoices) {
                     final String val = choiceOpt[0];
                     boolean active = override.equals(val);
-                    HTMLElement chip = add(handlingChips, "button", choiceOpt[1]);
-                    chip.setAttribute("type", "button");
+                    HTMLElement chip = add(handlingChips, "md-filter-chip", "");
+                    chip.setAttribute("label", choiceOpt[1]);
                     chip.setAttribute("data-handling", val);
                     chip.setAttribute("aria-pressed", active ? "true" : "false");
                     chip.className = "issue-handling-chip" + (active ? " is-active" : "");
+                    if (active) {
+                        jsinterop.base.Js.asPropertyMap(chip).set("selected", true);
+                        chip.setAttribute("selected", "");
+                    }
                     chip.addEventListener("click", evt -> {
-                        if (override.equals(val)) return;
+                        evt.preventDefault();
+                        if (override.equals(val)) {
+                            jsinterop.base.Js.asPropertyMap(chip).set("selected", true);
+                            chip.setAttribute("selected", "");
+                            return;
+                        }
                         host.triageOpen = true;
                         JSONObject body = new JSONObject();
                         body.put("mode", new JSONString("set_handling"));
@@ -725,12 +734,15 @@ final class IssueTriagePanel {
         modeDefs.add(new String[]{"create", Labels.t("cases.bulkModeCreate", "즉시 케이스 생성")});
         for (String[] def : modeDefs) {
             final String modeKey = def[0];
-            HTMLElement chip = add(modeBar, "button", def[1]);
-            chip.setAttribute("type", "button");
+            HTMLElement chip = add(modeBar, "md-filter-chip", "");
+            chip.setAttribute("label", def[1]);
             chip.setAttribute("role", "tab");
             chip.setAttribute("data-bulk-mode", modeKey);
             chip.className = "issue-bulk-mode-chip";
-            chip.addEventListener("click", evt -> bulkMode$.next(modeKey));
+            chip.addEventListener("click", evt -> {
+                evt.preventDefault();
+                bulkMode$.next(modeKey);
+            });
             modeChips.put(modeKey, chip);
         }
         triageBag.add(bulkMode$.subscribe(cur -> {
@@ -740,6 +752,9 @@ final class IssueTriagePanel {
                 boolean on = e.getKey().equals(nextMode);
                 e.getValue().className = "issue-bulk-mode-chip" + (on ? " is-active" : "");
                 e.getValue().setAttribute("aria-selected", on ? "true" : "false");
+                jsinterop.base.Js.asPropertyMap(e.getValue()).set("selected", on);
+                if (on) e.getValue().setAttribute("selected", "");
+                else e.getValue().removeAttribute("selected");
             }
             for (Map.Entry<String, HTMLElement> e : modePanels.entrySet()) {
                 if (e.getKey().equals(nextMode)) {
@@ -771,7 +786,7 @@ final class IssueTriagePanel {
                 headRow.className = "issue-selected-head";
                 add(headRow, "span", Labels.t("cases.bulkSelectedLabel", "선택된 이슈") + " (" + count + ")")
                         .className = "issue-selected-count";
-                HTMLElement clearAllBtn = add(headRow, "button", Labels.t("cases.bulkClearSelected", "전체 해제"));
+                HTMLElement clearAllBtn = add(headRow, "md-text-button", Labels.t("cases.bulkClearSelected", "전체 해제"));
                 clearAllBtn.setAttribute("type", "button");
                 clearAllBtn.className = "issue-selected-clear-btn";
                 clearAllBtn.addEventListener("click", evt -> {
