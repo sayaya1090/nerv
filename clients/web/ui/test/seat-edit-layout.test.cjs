@@ -26,7 +26,7 @@ test("CASE-NERV-298: Seats.java organizes seat edit into 4 sections with Markdow
 });
 
 test("CASE-NERV-298: CSS expands seat editor to full width on open with 2-col desktop grid and 1-col mobile fallback", () => {
-  const baseCss = read("shell-ui/src/main/webapp/css/00-base-and-shell.css");
+  const baseCss = read("shell-ui/src/main/webapp/css/01-base-and-shell.css");
   const deckCss = ["20-settings-core.css", "22-mobile-deck-responsive.css", "25-settings-peers-and-routines.css"].map(f => read("shell-ui/src/main/webapp/css/" + f)).join("\n");
 
   assert.match(deckCss, /\.seat-detail-aside\.is-editing[\s\S]*grid-column:\s*1\s*\/\s*-1/);

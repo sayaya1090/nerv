@@ -20,7 +20,8 @@ test("MilestoneDetailModal uses md-dialog, md-outlined-text-field, md-outlined-s
 test("MilestoneKanban, ReleaseProjects, ReleaseProposal, and ReleasePipelineGraph use Material controls", () => {
   const kanban = fs.readFileSync(path.join(uiRoot, "releases-ui/src/main/java/dev/sayaya/nerv/releases/MilestoneKanban.java"), "utf8");
   const projects = fs.readFileSync(path.join(uiRoot, "releases-ui/src/main/java/dev/sayaya/nerv/releases/ReleaseProjects.java"), "utf8")
-    + "\n" + fs.readFileSync(path.join(uiRoot, "releases-ui/src/main/java/dev/sayaya/nerv/releases/ReleaseStageForm.java"), "utf8");
+    + "\n" + fs.readFileSync(path.join(uiRoot, "releases-ui/src/main/java/dev/sayaya/nerv/releases/ReleaseStageForm.java"), "utf8")
+    + "\n" + fs.readFileSync(path.join(uiRoot, "releases-ui/src/main/java/dev/sayaya/nerv/releases/StageMilestoneEditor.java"), "utf8");
   const proposal = fs.readFileSync(path.join(uiRoot, "releases-ui/src/main/java/dev/sayaya/nerv/releases/ReleaseProposal.java"), "utf8");
   const graph = fs.readFileSync(path.join(uiRoot, "releases-ui/src/main/java/dev/sayaya/nerv/releases/ReleasePipelineGraph.java"), "utf8");
 

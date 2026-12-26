@@ -48,7 +48,7 @@ function makeFakeEl(tag = "div") {
 
 test("CASE-NERV-710: #bg-ops-toggle / #bg-ops-popover markup, controller, and styles are wired", () => {
   const indexHtml = read("shell-ui/src/main/webapp/index.html");
-  const actionsJs = read("shell-ui/src/main/webapp/js/08-confirm-and-actions.js");
+  const actionsJs = read("shell-ui/src/main/webapp/js/08-confirm-and-toast.js");
   const decisionsJs = read("shell-ui/src/main/webapp/js/15-seats-cases-and-decisions.js");
   const consoleJs = read("shell-ui/src/main/webapp/console.js");
   const cssPart = read("shell-ui/src/main/webapp/css/18-domain-hubs-and-drawers.css");
@@ -69,10 +69,10 @@ test("CASE-NERV-710: #bg-ops-toggle / #bg-ops-popover markup, controller, and st
 });
 
 test("CASE-NERV-710: finishBackgroundOp retains done/error history, auto-prunes done after TTL, keeps errors until cleared", async () => {
-  const actionsJs = read("shell-ui/src/main/webapp/js/08-confirm-and-actions.js");
+  const actionsJs = read("shell-ui/src/main/webapp/js/08-confirm-and-toast.js");
   const start = actionsJs.indexOf("  const BG_OP_DONE_TTL_MS = 60 * 1000;");
   const end = actionsJs.indexOf("  let confirmProgressSub = null;", start);
-  assert.ok(start >= 0 && end > start, "bg-ops block not found in 08-confirm-and-actions.js");
+  assert.ok(start >= 0 && end > start, "bg-ops block not found in 08-confirm-and-toast.js");
   const snippet = actionsJs.slice(start, end);
 
   const els = {

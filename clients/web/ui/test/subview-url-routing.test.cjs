@@ -8,7 +8,7 @@ const uiRoot = path.resolve(__dirname, "..");
 const read = (rel) => fs.readFileSync(path.join(uiRoot, rel), "utf8");
 
 test("CASE-NERV-304: shell-ui menuPath, detailOf, syncURL, and NervConsole bridge support all subview routes", () => {
-  const routingJs = read("shell-ui/src/main/webapp/js/05-core-routing-nav.js") + "\n" + read("shell-ui/src/main/webapp/js/06-mobile-context-and-workspace.js") + "\n" + read("shell-ui/src/main/webapp/js/08-confirm-and-actions.js");
+  const routingJs = read("shell-ui/src/main/webapp/js/05-core-routing-nav.js") + "\n" + read("shell-ui/src/main/webapp/js/06-mobile-context-and-workspace.js") + "\n" + read("shell-ui/src/main/webapp/js/08-confirm-and-toast.js") + "\n" + read("shell-ui/src/main/webapp/js/09-manager-actions.js");
   const bootJs = read("shell-ui/src/main/webapp/js/50-agent-dock-ui-and-boot.js");
   const hostJava = read("nerv-bridge/src/main/java/dev/sayaya/nerv/bridge/Host.java");
 
@@ -86,7 +86,7 @@ test("CASE-NERV-304: Releases.java & MilestoneDetailModal.java sync /releases/{r
 });
 
 test("CASE-NERV-304: behavioral history push/popstate simulation for menuPath, detailOf, and syncURL", () => {
-  const routingJs = read("shell-ui/src/main/webapp/js/05-core-routing-nav.js") + "\n" + read("shell-ui/src/main/webapp/js/06-mobile-context-and-workspace.js") + "\n" + read("shell-ui/src/main/webapp/js/08-confirm-and-actions.js");
+  const routingJs = read("shell-ui/src/main/webapp/js/05-core-routing-nav.js") + "\n" + read("shell-ui/src/main/webapp/js/06-mobile-context-and-workspace.js") + "\n" + read("shell-ui/src/main/webapp/js/08-confirm-and-toast.js") + "\n" + read("shell-ui/src/main/webapp/js/09-manager-actions.js");
   // Extract pure helper implementations from 05-core-routing-nav.js to verify runtime behavior directly.
   const buildMatch = routingJs.match(/function buildAppURL\(path, ws = workspaceID\) \{[\s\S]*?\n  \}/);
   const safeDecodeMatch = routingJs.match(/function safeDecodeURIComponent\(value\) \{[\s\S]*?\n  \}/);
@@ -124,7 +124,7 @@ test("CASE-NERV-304: behavioral history push/popstate simulation for menuPath, d
 });
 
 test("CASE-NERV-401: workspace switch resets /companions/* and /seats/* detail paths and refreshes workspace-scoped companions", () => {
-  const routingJs = read("shell-ui/src/main/webapp/js/05-core-routing-nav.js") + "\n" + read("shell-ui/src/main/webapp/js/06-mobile-context-and-workspace.js") + "\n" + read("shell-ui/src/main/webapp/js/08-confirm-and-actions.js");
+  const routingJs = read("shell-ui/src/main/webapp/js/05-core-routing-nav.js") + "\n" + read("shell-ui/src/main/webapp/js/06-mobile-context-and-workspace.js") + "\n" + read("shell-ui/src/main/webapp/js/08-confirm-and-toast.js") + "\n" + read("shell-ui/src/main/webapp/js/09-manager-actions.js");
   const seatsJava = readModuleJava(uiRoot, "seats-ui/src/main/java/dev/sayaya/nerv/seats/Seats.java");
 
   const resetMatch = routingJs.match(/function workspaceSwitchResetPath\(curPath = appPath\(\)\) \{[\s\S]*?\n  \}/);
@@ -168,7 +168,7 @@ test("CASE-NERV-578: Releases.java syncs /releases/{releaseId} deep link to grap
 test("CASE-NERV-846: legacy /projects/* routes redirect to /releases/stages/*, guide fill preserves stage edit route, and milestone cards expose data-* attributes", () => {
   const routingJs = read("shell-ui/src/main/webapp/js/05-core-routing-nav.js");
   const guideJs = read("shell-ui/src/main/webapp/js/42-ui-guide.js");
-  const stageFormJava = read("releases-ui/src/main/java/dev/sayaya/nerv/releases/ReleaseStageForm.java");
+  const stageFormJava = read("releases-ui/src/main/java/dev/sayaya/nerv/releases/ReleaseStageForm.java") + "\n" + read("releases-ui/src/main/java/dev/sayaya/nerv/releases/StageMilestoneEditor.java");
 
   const fnMatch = routingJs.match(/function resolveLegacyProjectsRedirect\(rawPath\) \{[\s\S]*?\n  \}/);
   assert.ok(fnMatch, "resolveLegacyProjectsRedirect must exist in 05-core-routing-nav.js");

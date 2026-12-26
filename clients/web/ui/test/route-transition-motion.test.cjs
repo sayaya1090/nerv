@@ -10,7 +10,7 @@ const uiRoot = path.resolve(__dirname, '..');
 test('CASE-NERV-482: route transition implements 110ms Leave -> Shimmer Skeleton Enter -> Stagger Enter, error recovery, and reduced-motion guards', () => {
   const panelJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/02-core-panel-engine.js'), 'utf8');
   const navJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/05-core-routing-nav.js'), 'utf8');
-  const baseCss = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/css/00-base-and-shell.css'), 'utf8');
+  const baseCss = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/css/01-base-and-shell.css'), 'utf8');
 
   // 1. Leave (110ms) -> Skeleton Enter while API request starts immediately
   assert.match(navJs, /const ROUTE_LEAVE_MS = 110;/, 'routing must define 110ms leave duration before skeleton');
@@ -43,7 +43,7 @@ test('CASE-NERV-482: route transition implements 110ms Leave -> Shimmer Skeleton
 
 test('CASE-NERV-502: renderRouteSkeleton tailors skeleton layout by screen and detail route', () => {
   const panelJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/02-core-panel-engine.js'), 'utf8');
-  const baseCss = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/css/00-base-and-shell.css'), 'utf8');
+  const baseCss = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/css/01-base-and-shell.css'), 'utf8');
 
   const startIdx = panelJs.indexOf('function resolveSkeletonVariant(');
   const endIdx = panelJs.indexOf('function renderRouteErrorState(');

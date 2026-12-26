@@ -140,7 +140,7 @@ test('CASE-NERV-583: defaults to earliest active release and enables auto-merge 
 test('CASE-NERV-593: syncs md-outlined-select initial value before auto-merge guard and renders release/auto-merge summary chips in inbox', () => {
   const createSrc = readText('cases-ui/src/main/java/dev/sayaya/nerv/cases/CaseCreateForm.java');
   const inboxSrc = readText('inbox-ui/src/main/java/dev/sayaya/nerv/inbox/InboxDecisionCard.java') + '\n' + readText('inbox-ui/src/main/java/dev/sayaya/nerv/inbox/InboxProposalEditor.java');
-  const css = readText('shell-ui/src/main/webapp/css/00-base-and-shell.css');
+  const css = readText('shell-ui/src/main/webapp/css/01-base-and-shell.css');
   const consoleCss = readText('shell-ui/src/main/webapp/console.css');
 
   // 1. Both forms must call setFieldValue on the target release select before running initial auto-merge guard

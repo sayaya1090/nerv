@@ -13,7 +13,7 @@ function readCss(name) {
 }
 
 test('CASE-NERV-532: shared layout inset/padding tokens are defined and applied across cards and footers', () => {
-  const baseCss = readCss('00-base-and-shell.css');
+  const baseCss = readCss('01-base-and-shell.css');
   const projectsCss = readCss('32-cases-detail-and-projects.css');
   const wpCss = readCss('50-workspace-projects.css');
   const consoleCss = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/console.css'), 'utf8');
@@ -31,7 +31,7 @@ test('CASE-NERV-532: shared layout inset/padding tokens are defined and applied 
 });
 
 test('CASE-NERV-532: card footers and form/panel action bars default to right alignment (justify-content: flex-end)', () => {
-  const baseCss = readCss('00-base-and-shell.css');
+  const baseCss = readCss('01-base-and-shell.css');
   const chipsCss = readCss('15-chips-markdown-overlays.css');
   const settingsCss = readCss('20-settings-core.css');
   const routinesCss = readCss('25-settings-peers-and-routines.css');
@@ -54,7 +54,7 @@ test('CASE-NERV-532: card footers and form/panel action bars default to right al
 });
 
 test('CASE-NERV-532: main card grid, form grid, release pipeline columns, and hub wiki widths are expanded', () => {
-  const baseCss = readCss('00-base-and-shell.css');
+  const baseCss = readCss('01-base-and-shell.css');
   const kanbanCss = readCss('12-kanban-and-cards.css');
   const settingsCss = readCss('20-settings-core.css');
   const releasesCss = readCss('30-releases.css');
