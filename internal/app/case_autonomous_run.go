@@ -737,6 +737,9 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 func (s *Service) solveConsultation(ctx context.Context, c *caseflow.Case, seat archetype.Seat, session, request string) (AutonomousSolveResult, error) {
 	question := request
 	for attempt := 0; ; attempt++ {
+		if err := s.checkConsultationTarget(ctx, c); err != nil {
+			return AutonomousSolveResult{}, err
+		}
 		turn, err := s.InvestigateCase(ctx, InvestigateRequest{autonomous: true, CaseID: c.ID, SeatID: seat.SeatID, SessionID: session, Question: question})
 		if errors.Is(err, errCaseTimeExhausted) {
 			return s.pauseForCaseTime(ctx, c, seat.SeatID, session, c.Appetite.MaxMinutes-c.Appetite.SpentMinutes)
@@ -752,6 +755,10 @@ func (s *Service) solveConsultation(ctx context.Context, c *caseflow.Case, seat 
 		result := AutonomousSolveResult{CaseID: c.ID, SeatID: seat.SeatID, SessionID: session, Mode: "consult", Output: turn.Findings, ResultingHillState: turn.ResultingHillState, Steps: s.ListCaseSteps(c.ID, c.Zone, c.Zone)}
 		if turn.AwaitingRemotePeer || turn.ResultingHillState == caseflow.BlockedOnDecision || turn.ResultingHillState == caseflow.Closed {
 			return result, nil
+		}
+		// A reset during the turn must not lead to a retry or a verified case.
+		if err := s.checkConsultationTarget(ctx, c); err != nil {
+			return result, err
 		}
 		var verdict port.Judgment
 		if !turn.NeedsUserInput {

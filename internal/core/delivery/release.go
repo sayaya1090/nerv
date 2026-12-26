@@ -556,28 +556,35 @@ func ValidateRelease(r Release) error {
 // StageBlockedByUpstream reports whether stageID cannot run its tests or deploy
 // yet because at least one in-release upstream stage has not reached released.
 func (r Release) StageBlockedByUpstream(stageID string) bool {
+	_, blocked := r.BlockingUpstream(stageID)
+	return blocked
+}
+
+// BlockingUpstream identifies the first unmet prerequisite in the current plan.
+// Receipts describe historical deployments and cannot satisfy this check.
+func (r Release) BlockingUpstream(stageID string) (string, bool) {
 	stageID = strings.TrimSpace(stageID)
 	if stageID == "" || len(r.StageUpstreams) == 0 {
-		return false
+		return "", false
 	}
 	ups := r.StageUpstreams[stageID]
 	if len(ups) == 0 {
-		return false
+		return "", false
 	}
 	for _, up := range ups {
 		if len(r.TargetIDs) > 0 && !slices.Contains(r.TargetIDs, up) {
 			continue
 		}
 		if r.StageStates == nil || r.StageStates[up] != ReleaseReleased {
-			return true
+			return up, true
 		}
 		if binding := r.Deployment.CandidateBindingHash(); binding != "" && r.StageDeployedSHA != nil {
 			if deployedSHA := strings.TrimSpace(r.StageDeployedSHA[up]); deployedSHA != "" && !strings.EqualFold(deployedSHA, binding) && !strings.EqualFold(deployedSHA, strings.TrimSpace(r.Deployment.CandidateSHA)) {
-				return true
+				return up, true
 			}
 		}
 	}
-	return false
+	return "", false
 }
 
 // CheckStageReadiness evaluates readiness strictly for a single stage in a
