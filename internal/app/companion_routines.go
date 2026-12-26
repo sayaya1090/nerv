@@ -322,6 +322,42 @@ func (sc *Scheduler) loadRoutinesLocked() {
 	}
 }
 
+// Called once when opening the scheduler, after loading both stores. If
+// the terminal record reached disk first, preserve it. The schedule remains
+// paused until an operator decides whether another attempt is safe.
+func (sc *Scheduler) recoverInterruptedRoutines() {
+	changed := false
+	for _, rt := range sc.routines {
+		if rt.LastStatus != RoutineStatusRunning || rt.LastRunID == "" {
+			continue
+		}
+		rt.LastStatus = RoutineStatusPaused
+		rt.Enabled = false
+		rt.AutoPaused = true
+		rt.NextRunAt = ""
+		rt.LastError = "재시작 전 실행 결과를 확인하고 명시적으로 재개하세요 (interrupted)"
+		rt.LastSummary = rt.LastError
+		changed = true
+		for i := range sc.routineRuns {
+			r := &sc.routineRuns[i]
+			if r.RunID != rt.LastRunID || r.RoutineID != rt.ID || r.WorkspaceID != rt.WorkspaceID || r.Zone != rt.Zone {
+				continue
+			}
+			if r.Status == RoutineStatusRunning {
+				r.Status = RoutineStatusPaused
+				r.Reason = "interrupted"
+				r.Error = rt.LastError
+				r.FinishedAt = time.Now().UTC().Format(time.RFC3339)
+			}
+			break
+		}
+	}
+	if changed {
+		_ = sc.persistRoutineRunsLocked()
+		_ = sc.persistRoutinesLocked()
+	}
+}
+
 func (sc *Scheduler) persistRoutinesLocked() error {
 	path := sc.routinesPath()
 	if path == "" {
@@ -473,7 +509,10 @@ func (sc *Scheduler) UpsertRoutine(ctx context.Context, input CompanionRoutine) 
 	if !ok {
 		return CompanionRoutine{}, fmt.Errorf("seat %q not found", seatID)
 	}
-	if err := sc.svc.checkZoneAllowedByTier(st.Zone); err != nil {
+	if err := authorizeWork(ctx, strings.TrimSpace(input.WorkspaceID), ""); err != nil {
+		return CompanionRoutine{}, err
+	}
+	if err := sc.svc.prepareWorkSeat(strings.TrimSpace(input.WorkspaceID), st.Zone, st); err != nil {
 		return CompanionRoutine{}, err
 	}
 
@@ -504,6 +543,9 @@ func (sc *Scheduler) UpsertRoutine(ctx context.Context, input CompanionRoutine) 
 		sc.routines = make(map[string]*CompanionRoutine)
 	}
 	prev := sc.routines[id]
+	if prev != nil && prev.WorkspaceID != strings.TrimSpace(input.WorkspaceID) {
+		return CompanionRoutine{}, zone.ErrZoneReadDenied
+	}
 	proposeOnErr := true
 	if input.ProposeCaseOnError != nil {
 		proposeOnErr = *input.ProposeCaseOnError
@@ -637,6 +679,7 @@ func (sc *Scheduler) runRoutineLoop(ctx context.Context) {
 func (sc *Scheduler) EvaluateDueRoutines(ctx context.Context, now time.Time) []string {
 	sc.mu.Lock()
 	var dueIDs []string
+	claims := make(map[string]routineClaim)
 	for id, rt := range sc.routines {
 		if rt == nil || !rt.Enabled || rt.AutoPaused {
 			continue
@@ -653,6 +696,7 @@ func (sc *Scheduler) EvaluateDueRoutines(ctx context.Context, now time.Time) []s
 		nextT, err := time.Parse(time.RFC3339, rt.NextRunAt)
 		if err != nil || !now.Before(nextT) {
 			dueIDs = append(dueIDs, id)
+			claims[id] = routineClaim{rt.LastRunID, rt.NextRunAt}
 		}
 	}
 	sc.mu.Unlock()
@@ -662,7 +706,7 @@ func (sc *Scheduler) EvaluateDueRoutines(ctx context.Context, now time.Time) []s
 		if ctx.Err() != nil {
 			break
 		}
-		if _, err := sc.triggerRoutine(ctx, id, RoutineTriggerScheduled); err == nil {
+		if rt, err := sc.triggerRoutine(ctx, id, RoutineTriggerScheduled, claims[id]); err == nil && rt.LastRunID != "" {
 			triggered = append(triggered, id)
 		}
 	}
@@ -672,10 +716,13 @@ func (sc *Scheduler) EvaluateDueRoutines(ctx context.Context, now time.Time) []s
 // TriggerRoutineNow executes a single CompanionRoutine immediately, enforcing duplicate-run locking,
 // zone isolation, prior artifact context injection, and consecutive-failure auto-pause.
 func (sc *Scheduler) TriggerRoutineNow(ctx context.Context, id string) (CompanionRoutine, error) {
-	return sc.triggerRoutine(ctx, id, RoutineTriggerManual)
+	return sc.triggerRoutine(ctx, id, RoutineTriggerManual, routineClaim{})
 }
 
-func (sc *Scheduler) triggerRoutine(ctx context.Context, id string, trigger RoutineRunTrigger) (CompanionRoutine, error) {
+// A scheduled claim goes stale when another tick or a manual run wins.
+type routineClaim struct{ lastRunID, nextRunAt string }
+
+func (sc *Scheduler) triggerRoutine(ctx context.Context, id string, trigger RoutineRunTrigger, claim routineClaim) (CompanionRoutine, error) {
 	clean := strings.TrimSpace(id)
 	flightKey := "routine:" + clean
 	if trigger == "" {
@@ -690,11 +737,20 @@ func (sc *Scheduler) triggerRoutine(ctx context.Context, id string, trigger Rout
 		sc.mu.Unlock()
 		return CompanionRoutine{}, fmt.Errorf("routine %q not found", clean)
 	}
+	if err := authorizeWork(ctx, rt.WorkspaceID, ""); err != nil {
+		sc.mu.Unlock()
+		return CompanionRoutine{}, err
+	}
+	if trigger == RoutineTriggerScheduled && (!rt.Enabled || rt.AutoPaused || sc.inFlight[flightKey] || rt.LastRunID != claim.lastRunID || rt.NextRunAt != claim.nextRunAt) {
+		sc.mu.Unlock()
+		return CompanionRoutine{}, nil
+	}
 	if sc.inFlight[flightKey] {
 		snap := *rt
 		sc.mu.Unlock()
 		return snap, nil
 	}
+	before := *rt
 	sc.inFlight[flightKey] = true
 	attempt := work.Start
 	previous := ""
@@ -708,6 +764,14 @@ func (sc *Scheduler) triggerRoutine(ctx context.Context, id string, trigger Rout
 	rt.ResumePending = false
 	rt.LastStatus = "running"
 	rt.LastRunID = runID
+	// Persist ownership before dispatch. A restart must never reissue an
+	// uncertain side effect merely because the old schedule is still due.
+	if err := sc.persistRoutinesLocked(); err != nil {
+		*rt = before
+		delete(sc.inFlight, flightKey)
+		sc.mu.Unlock()
+		return CompanionRoutine{}, err
+	}
 	rtSnap := *rt
 	execFn := sc.routineExec
 	record := RoutineRunRecord{
@@ -737,6 +801,9 @@ func (sc *Scheduler) triggerRoutine(ctx context.Context, id string, trigger Rout
 		WorkspaceID: rtSnap.WorkspaceID,
 	}
 	execCtx := withRoutineRunContext(ctx, rc)
+	if rtSnap.WorkspaceID != "" {
+		execCtx = WithMCPCallerScope(execCtx, MCPCallerScope{WorkspaceID: rtSnap.WorkspaceID, Role: zone.RoleOperator})
+	}
 	execReq, err := sc.prepareRoutineExecution(execCtx, rtSnap)
 	execReq.RunID = runID
 	execReq.Trigger = trigger
@@ -749,15 +816,27 @@ func (sc *Scheduler) triggerRoutine(ctx context.Context, id string, trigger Rout
 			sc.upsertRoutineRunLocked(record)
 			sc.mu.Unlock()
 		}
-		if execFn == nil {
-			// askSeat resolves the preferred session and re-reads the seat. Capture
+		defaultExecutor := execFn == nil
+		if defaultExecutor {
+			// askSeat re-reads the seat. Capture
 			// that selection before dispatch, even if the delegate returns no text.
 			rc.captureSeat = capture
 			execFn = sc.svc.defaultRoutineExecutor
 		} else {
 			capture("", "", execReq.Seat.Delegate, execReq.Seat.Model)
 		}
-		execRes, err = executeWorkAttempt(execCtx, func(ctx context.Context) (RoutineExecutionResult, error) { return execFn(ctx, execReq) })
+		execRes, err = executeWorkAttempt(execCtx, func(ctx context.Context) (RoutineExecutionResult, error) {
+			res, err := execFn(ctx, execReq)
+			if err == nil && res.Reason != "" {
+				err = errors.New("루틴 실행 미완료")
+			}
+			// The default path already validated the entire response before
+			// summarizing it. Its first line alone may be a quoted notice.
+			if err == nil && !defaultExecutor && (strings.TrimSpace(res.Summary) != "" || res.ArtifactURI == "" && len(res.Artifacts) == 0 && len(rc.snapshotArtifacts()) == 0) {
+				err = workResponseError(res.Summary)
+			}
+			return res, err
+		})
 	}
 
 	// Collect all artifacts published via MCP during this run, plus any explicitly returned.
@@ -872,6 +951,9 @@ func (sc *Scheduler) triggerRoutine(ctx context.Context, id string, trigger Rout
 			record.Reason = "interrupted"
 		}
 	}
+	if errors.Is(err, errWorkQuota) {
+		record.Reason = "quota_exhausted"
+	}
 	if execRes.Reason != "" {
 		record.Reason = execRes.Reason
 	}
@@ -900,17 +982,14 @@ func (sc *Scheduler) triggerRoutine(ctx context.Context, id string, trigger Rout
 func (sc *Scheduler) prepareRoutineExecution(ctx context.Context, rt CompanionRoutine) (RoutineExecutionRequest, error) {
 	seats, err := sc.svc.ListSeats(ctx, zone.Secure)
 	if err != nil {
-		return RoutineExecutionRequest{}, fmt.Errorf("failed to list seats: %w", err)
+		return RoutineExecutionRequest{}, errors.New("컴패니언 목록 조회 실패 (seat_lookup)")
 	}
 	st, ok := seats[rt.SeatID]
 	if !ok {
-		return RoutineExecutionRequest{}, fmt.Errorf("seat %q not found", rt.SeatID)
+		return RoutineExecutionRequest{}, errors.New("담당 컴패니언을 찾을 수 없습니다 (seat_unavailable)")
 	}
-	if err := sc.svc.checkZoneAllowedByTier(st.Zone); err != nil {
+	if err := sc.svc.prepareWorkSeat(rt.WorkspaceID, rt.Zone, st); err != nil {
 		return RoutineExecutionRequest{}, err
-	}
-	if rt.Zone != "" && rt.Zone != st.Zone {
-		return RoutineExecutionRequest{}, fmt.Errorf("zone mismatch: routine %q is bound to %s, seat %q is in %s", rt.ID, rt.Zone, st.SeatID, st.Zone)
 	}
 
 	var priorVer int
@@ -981,15 +1060,20 @@ func buildRoutinePrompt(rt CompanionRoutine, st archetype.Seat, priorVer int, pr
 }
 
 func (s *Service) defaultRoutineExecutor(ctx context.Context, req RoutineExecutionRequest) (RoutineExecutionResult, error) {
-	inq, err := s.AskSeatDirectly(ctx, req.Seat.Zone, req.Seat.SeatID, "", req.Prompt)
-	if err != nil {
-		return RoutineExecutionResult{}, err
+	session := s.workSession(ctx, req.Routine.WorkspaceID, req.Seat)
+	inq, err := s.AskSeatDirectly(ctx, req.Seat.Zone, req.Seat.SeatID, session, req.Prompt)
+	if stop := ctx.Err(); stop != nil {
+		return RoutineExecutionResult{Reason: "interrupted", TokensUsed: inq.TokensUsed}, stop
 	}
-	if inq.Status == "cancelled" || inq.Status == "interrupted" || inq.Source == "cancelled" || inq.Source == "interrupted" {
-		return RoutineExecutionResult{Reason: "interrupted", TokensUsed: inq.TokensUsed}, context.Canceled
-	}
-	if inq.Source != "delegate_consult" || inq.Error != "" || (inq.Status != "" && inq.Status != "completed") || strings.TrimSpace(inq.Answer) == "" {
-		return RoutineExecutionResult{Reason: "runtime_unavailable", TokensUsed: inq.TokensUsed}, errors.New("에이전트 실행 미완료 (runtime_unavailable)")
+	if failure := routineInquiryFailure(inq, err); failure != nil {
+		if workInterrupted(ctx, failure) {
+			return RoutineExecutionResult{Reason: "interrupted", TokensUsed: inq.TokensUsed}, failure
+		}
+		reason := "runtime_unavailable"
+		if errors.Is(failure, errWorkQuota) {
+			reason = "quota_exhausted"
+		}
+		return RoutineExecutionResult{Reason: reason, TokensUsed: inq.TokensUsed}, failure
 	}
 	summary := strings.TrimSpace(inq.Answer)
 	if idx := strings.IndexByte(summary, '\n'); idx > 0 {
@@ -997,4 +1081,30 @@ func (s *Service) defaultRoutineExecutor(ctx context.Context, req RoutineExecuti
 	}
 	summary = trimUTF8Head(summary, 180)
 	return RoutineExecutionResult{Summary: summary, TokensUsed: inq.TokensUsed}, nil
+}
+
+// A direct inquiry can return a displayable fallback with nil error. Never
+// classify by answer text or copy raw delegate errors into history/proposals.
+func routineInquiryFailure(inq SeatInquiry, err error) error {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return fmt.Errorf("응답 시간 초과 (timeout): %w", context.DeadlineExceeded)
+	case errors.Is(err, context.Canceled), inq.Status == "cancelled", inq.Source == "cancelled":
+		return fmt.Errorf("에이전트 실행 취소 (cancelled): %w", context.Canceled)
+	case inq.Status == "interrupted", inq.Source == "interrupted":
+		return fmt.Errorf("에이전트 실행 중단 (interrupted): %w", context.Canceled)
+	case inq.routineFailure != nil:
+		return inq.routineFailure
+	case errors.Is(err, zone.ErrZoneWriteDownDenied), errors.Is(err, zone.ErrZoneReadDenied), errors.Is(err, ErrTierForbidsOpenZone):
+		return errors.New("구역 정책으로 질의 차단 (zone_denied)")
+	case err != nil:
+		return errors.New("에이전트 질의 실패 (inquiry_error)")
+	case inq.Source == "runtime_unavailable":
+		return errors.New("에이전트 실행 불가 (runtime_unavailable)")
+	case inq.Source != "delegate_consult", strings.TrimSpace(inq.Error) != "", inq.Status != "" && inq.Status != "completed":
+		return errors.New("에이전트 실행 실패 (runtime_error)")
+	case strings.TrimSpace(inq.Answer) == "":
+		return errors.New("에이전트 응답이 비어 있습니다 (empty_response)")
+	}
+	return nil
 }

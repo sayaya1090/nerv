@@ -249,6 +249,8 @@ func routineRunMatchesQuery(rec RoutineRunRecord, q string) bool {
 	var b strings.Builder
 	b.WriteString(rec.RunID)
 	b.WriteByte(' ')
+	b.WriteString(rec.InquiryID)
+	b.WriteByte(' ')
 	b.WriteString(rec.RoutineID)
 	b.WriteByte(' ')
 	b.WriteString(rec.RoutineTitle)

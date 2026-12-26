@@ -37,6 +37,9 @@ test("CASE-NERV-711: /companions/{id} uses shared work tab (no duplicate in conf
   const smokeJs = read("demo/demo-smoke.cjs");
 
   assert.match(seatsJava, /"work".equals\(currentHubTab\)/);
+  assert.equal((seatsJava.match(/panelAt\(body, contentKey,/g) || []).length, 4);
+  const work = read("shell-ui/src/main/webapp/js/16-work.js");
+  assert.match(work, /panelKey = "seat-hub-content\/" \+ owner/);
   assert.doesNotMatch(seatsJava, /SeatRoutinesPanel/);
   assert.match(smokeJs, /data-seat-hub-tab="work"[\s\S]*work-view/);
 });

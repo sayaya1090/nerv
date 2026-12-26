@@ -205,16 +205,11 @@ func (s *Service) solveCaseBySteps(
 			} else {
 				stepPrompt = fmt.Sprintf("현재 담당 단계 (%d/%d): %s\n\n%s", i+1, len(workingSteps), workingSteps[i].Title, claimedSteer)
 			}
-			execCtx, finishRun := s.registerActiveRun(ctx, ActiveRunInfo{
+			execCtx, finishRun := s.registerWorkTurn(ctx, stepSeat, stepSessID, ActiveRunInfo{
 				Trigger: "step", Attempt: attempt, PreviousRunID: previousRunID,
-				Model:          stepSeat.Model,
 				RunID:          runID,
 				CaseID:         c.ID,
 				TaskID:         workingSteps[i].StepID,
-				SeatID:         stepSeat.SeatID,
-				SessionID:      stepSessID,
-				Delegate:       stepSeat.Delegate,
-				Zone:           effectiveVisibilityZone(c.Zone, stepSeat.Zone),
 				Mode:           "execute",
 				RequestSummary: workingSteps[i].Title,
 				RequestPrompt:  stepPrompt,

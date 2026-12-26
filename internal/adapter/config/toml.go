@@ -857,6 +857,9 @@ func FormatTOML(c *Config) string {
 		for _, m := range pr.Milestones {
 			fmt.Fprintf(&b, "[[projects.%s.milestones]]\n", pr.ProjectID)
 			fmt.Fprintf(&b, "milestone_id = %s\n", strconv.Quote(m.MilestoneID))
+			if m.Mode == delivery.MilestoneModeAgentAuto && m.OwnerSeat != "" {
+				fmt.Fprintf(&b, "owner_seat = %s\n", strconv.Quote(m.OwnerSeat))
+			}
 			if m.Title != "" {
 				fmt.Fprintf(&b, "title = %s\n", strconv.Quote(m.Title))
 			}
