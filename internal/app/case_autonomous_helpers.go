@@ -295,6 +295,7 @@ func (s *Service) integrateAutonomousCommittedCell(
 		}
 		checkpoint.Head, checkpoint.Base = "", ""
 		_ = s.cells.Cleanup(context.WithoutCancel(ctx), committedCell)
+		s.pruneCaseWorkBranchesBestEffort(context.WithoutCancel(ctx), c.ID)
 		return autonomousIntegrationResult{
 			mergeSHA: committedCell.HeadSHA,
 			prURL:    createdPR.URL,
@@ -330,6 +331,7 @@ func (s *Service) integrateAutonomousCommittedCell(
 		return autonomousIntegrationResult{fatalErr: err}
 	}
 	checkpoint.Head, checkpoint.Base = "", ""
+	s.pruneCaseWorkBranchesBestEffort(context.WithoutCancel(ctx), c.ID)
 	return autonomousIntegrationResult{mergeSHA: mergedHead}
 }
 
