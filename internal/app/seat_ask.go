@@ -232,7 +232,11 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 	}
 
 	inqID := newRandomInquiryID("seat_" + st.SeatID)
+	if rc, ok := routineRunContextFrom(ctx); ok && rc.captureSeat != nil {
+		rc.captureOnce.Do(func() { rc.captureSeat(inqID, sessID, st.Delegate, st.Model) })
+	}
 	var cacheUsage *port.CacheUsage
+	var tokensUsed int
 	var answer, consultErrStr string
 	var toolCalls []string
 	var thinkingText string
@@ -425,6 +429,7 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 							return del.Consult(ctx, req)
 						}
 					})
+					tokensUsed = out.TokensUsed
 					if errors.Is(cErr, context.Canceled) || errors.Is(runCtx.Err(), context.Canceled) {
 						if s.isRunUserCancelled(inqID) {
 							cancelled = true
@@ -520,6 +525,7 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 	inq := SeatInquiry{
 		WorkspaceID: scope.WorkspaceID, RequestID: requestID, RunID: inqID,
 		Status:       inquiryStatus,
+		TokensUsed:   tokensUsed,
 		CacheUsage:   cacheUsage,
 		InquiryID:    inqID,
 		SeatID:       st.SeatID,

@@ -41,6 +41,7 @@ final class ReleaseProjects {
         String id;
         String title;
         String mode;
+        String ownerSeat = "";
         String workflow;
         String script = "";
         String scriptArgsCsv = "";
@@ -119,6 +120,7 @@ final class ReleaseProjects {
                     formatPlatformsCsv(obj(ms, "platforms"))
             ));
             MilestoneDraft draft = draftMilestones.get(draftMilestones.size() - 1);
+            draft.ownerSeat = str(ms, "owner_seat").trim();
             draft.environment = str(ms, "environment");
             draft.testKind = str(ms, "test_kind");
             draft.trigger = str(ms, "trigger");

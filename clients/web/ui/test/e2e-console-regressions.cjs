@@ -298,13 +298,15 @@ async function testReleasesMultiActiveAndPlanForm(browser) {
   const projects = [
     {
       project_id: 'nerv-staging',
-      name: 'nerv-staging',
+      name: 'nerv-staging', workspace_id: 'nerv', description: 'Staging environment',
       repo_id: 'nerv',
       default_branch: 'main',
       default_environment: 'staging',
       ci_connector: 'github-nerv',
       milestones: [
         {milestone_id: 'stg-ci', title: 'Staging CI', mode: 'manual', workflow: 'ci.yml', checklist: ['기존 점검 1']},
+        {milestone_id: 'qa', title: 'QA', mode: 'agent_auto', owner_seat: 'qa-b', checklist: ['verify']},
+        {milestone_id: 'old', title: 'Old', mode: 'agent_auto', owner_seat: 'retired', checklist: ['verify']},
       ],
     },
     {project_id: 'nerv-prod', name: 'nerv-prod', repo_id: 'nerv', default_branch: 'main', default_environment: 'production', upstream_targets: ['nerv-staging'], ci_connector: 'github-nerv'},
@@ -403,6 +405,12 @@ async function testReleasesMultiActiveAndPlanForm(browser) {
         json: {
           zone: 'secure',
           projects,
+          verification_seats: [
+            {seat_id: 'qa-a', zone: 'secure', workspace_ids: ['nerv']},
+            {seat_id: 'qa-b', zone: 'secure', workspace_ids: ['nerv']},
+            {seat_id: 'outside', zone: 'secure', workspace_ids: ['other']},
+            {seat_id: 'public', zone: 'open', workspace_ids: ['nerv']},
+          ],
           releases,
           cases: [],
           issues: [],
@@ -548,6 +556,15 @@ async function testReleasesMultiActiveAndPlanForm(browser) {
   await page.locator('#proj-form').waitFor({state: 'visible', timeout: 8000});
   assert.equal(new URL(page.url()).pathname, '/releases/stages/nerv-staging', 'legacy /projects/<id>/edit must redirect to /releases/stages/<id>');
   const msCard = page.locator('[data-milestone-id="stg-ci"]');
+  const verifier = msCard.locator('[data-ms-field="owner_seat"]');
+  await verifier.waitFor({state: 'attached'});
+  assert.equal(await verifier.isVisible(), false);
+  const saved = page.locator('[data-milestone-id="qa"] [data-ms-field="owner_seat"]');
+  await saved.waitFor({state: 'visible'});
+  assert.equal(await saved.evaluate(el => el.value), 'qa-b');
+  const stale = page.locator('[data-milestone-id="old"] [role="alert"]');
+  assert.match(await stale.textContent(), /retired/);
+  await stale.getByRole('button').click();
   await msCard.waitFor({state: 'visible', timeout: 6000});
   await page.evaluate(() => {
     window.__nervGuideRx.dispatch([
@@ -582,6 +599,15 @@ async function testReleasesMultiActiveAndPlanForm(browser) {
   assert.equal(filledState.modeVal, 'agent_auto');
   assert.deepEqual(filledState.chkInputs, ['자동 점검 A', '자동 점검 B']);
   assert.equal(filledState.hasRemove, true);
+  await verifier.waitFor({state: 'visible'});
+  assert.deepEqual(await verifier.locator('md-select-option').evaluateAll(opts => opts.map(o => o.value)), ['', 'qa-a', 'qa-b']);
+  await verifier.click();
+  await verifier.locator('[value="qa-a"]').click();
+  await page.route('**/api/projects/nerv-staging', route => route.fulfill({json: {}}));
+  const request = page.waitForRequest(req => req.url().endsWith('/api/projects/nerv-staging'));
+  await page.locator('#proj-submit-btn').click();
+  const body = (await request).postDataJSON();
+  assert.deepEqual(body.milestones.map(m => m.owner_seat), ['qa-a', 'qa-b', undefined]);
 
   assert.deepEqual(pageErrors, [], `Suite 2 pageerrors: ${pageErrors.join('; ')}`);
   await page.close();
@@ -1207,6 +1233,9 @@ async function testRoutinesHistoryAndHubBacklinks(browser) {
         },
       });
     }
+    // Model a legacy server explicitly. A generic 200 here masks the
+    // /api/routines/runs fallback used by the bookmarked RRUN links below.
+    if (url.pathname === '/api/work') return route.fulfill({status: 404, json: {error: 'not found'}});
     if (url.pathname === '/api/routines/runs') {
       return route.fulfill({
         json: {

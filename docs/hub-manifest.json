@@ -13,6 +13,12 @@
       "derived_from": ["docs/requirements"]
     },
     {
+      "path": "docs/ADR-916-work.md",
+      "artifact_uri": "docs/adr-916-work",
+      "title": "업무 조회와 실행 경계 (ADR 916)",
+      "derived_from": ["docs/architecture"]
+    },
+    {
       "path": "docs/CLASS_DIAGRAM.md",
       "artifact_uri": "docs/class-diagram",
       "title": "NERV 도메인 모델 및 클래스 다이어그램",
@@ -95,6 +101,12 @@
       "artifact_uri": "docs/scenarios",
       "title": "NERV 종단 간 운영 시나리오 명세",
       "derived_from": ["docs/usecases"]
+    },
+    {
+      "path": "docs/ADR-917-work-model.md",
+      "artifact_uri": "docs/adr-917-work-model",
+      "title": "업무 정의와 개별 실행의 경계 (ADR 917)",
+      "derived_from": ["docs/architecture"]
     }
   ],
   "ignore": []

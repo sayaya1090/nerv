@@ -624,24 +624,24 @@ final class ReleaseDetailCard {
     private static void renderMergeStatus(HTMLElement card, HTMLElement lineage, JSONObject row) {
         JSONObject bm = obj(row, "back_merge");
         if (bm != null && str(bm, "case_id").isEmpty()) {
-            add(card, "small", ("skipped".equals(str(bm, "status")) ? Labels.t("releases.mergeStatus.skipped", "역병합 생략 · ") : "") + str(bm, "reason"));
+            add(card, "small", ("skipped".equals(str(bm, "status")) ? Labels.t("releases.backMerge.skipped", "역병합 생략 · ") : "") + str(bm, "reason"));
         } else if (bm != null) {
             String id = str(bm, "case_id");
             String state = str(bm, "status");
             String label;
             switch (state) {
-                case "merged": label = Labels.t("releases.mergeStatus.merged", "병합 완료"); break;
-                case "resolving": label = Labels.t("releases.mergeStatus.resolving", "충돌 해소 중"); break;
-                case "blocked": label = Labels.t("releases.mergeStatus.blocked", "조치 필요"); break;
-                case "retry": label = Labels.t("releases.mergeStatus.retry", "재시도 예정"); break;
-                case "waiting": label = Labels.t("releases.mergeStatus.waiting", "병합 대기"); break;
-                default: label = Labels.t("releases.mergeStatus.checking", "확인 중");
+                case "merged": label = Labels.t("releases.backMerge.merged", "병합 완료"); break;
+                case "resolving": label = Labels.t("releases.backMerge.resolving", "충돌 해소 중"); break;
+                case "blocked": label = Labels.t("releases.backMerge.blocked", "조치 필요"); break;
+                case "retry": label = Labels.t("releases.backMerge.retry", "재시도 예정"); break;
+                case "waiting": label = Labels.t("releases.backMerge.waiting", "병합 대기"); break;
+                default: label = Labels.t("releases.backMerge.checking", "확인 중");
             }
             dev.sayaya.nerv.components.LineageBar.addNode(lineage, Icons.CODE_BRANCH,
-                    Labels.t("releases.mergeStatus.prefix", "역병합 · ") + label, "blocked".equals(state) ? "danger" : "active", false,
+                    Labels.t("releases.backMerge.prefix", "역병합 · ") + label, "blocked".equals(state) ? "danger" : "active", false,
                     () -> Host.go("/cases/" + URL.encodePathSegment(id)));
             String url = str(bm, "pr_url");
-            if (url.startsWith("https://")) Releases.fieldExternalLink(card, Labels.t("releases.mergeStatus.title", "역병합"), "PR #" + str(bm, "pr_number"), url);
+            if (url.startsWith("https://")) Releases.fieldExternalLink(card, Labels.t("releases.backMerge.title", "역병합"), "PR #" + str(bm, "pr_number"), url);
             String note = (str(bm, "reason") + " " + str(bm, "next_action")).trim();
             if (!note.isEmpty()) {
                 HTMLElement message = add(card, "p", note);
@@ -649,22 +649,22 @@ final class ReleaseDetailCard {
             }
             String head = str(bm, "head_sha"), base = str(bm, "base_sha");
             if (!head.isEmpty() && !base.isEmpty()) {
-                add(card, "small", Labels.t("releases.mergeStatus.sha", "역병합 SHA ") + head.substring(0, Math.min(8, head.length()))
+                add(card, "small", Labels.t("releases.backMerge.sha", "역병합 SHA ") + head.substring(0, Math.min(8, head.length()))
                         + " → " + base.substring(0, Math.min(8, base.length())));
             }
         }
         JSONObject preview = obj(row, "merge_preview");
         if (preview != null && !str(preview, "files").isEmpty()) {
-            add(card, "p", Labels.t("releases.mergeStatus.conflict", "역병합 충돌 예상 ") + str(preview, "files") + " " + str(preview, "prs"));
+            add(card, "p", Labels.t("releases.backMerge.preview", "역병합 충돌 예상 ") + str(preview, "files") + " " + str(preview, "prs"));
         }
         JSONObject report = obj(row, "pr_report");
         if (report == null) return;
         for (JSONValue value : values(report, "pull_requests")) {
             JSONObject pr = value.isObject();
             if (pr == null || !bool(pr, "base_mismatch")) continue;
-            String inclusion = pr.get("included_in_release") == null ? Labels.t("releases.mergeStatus.unknown", "포함 여부 미확인")
-                    : bool(pr, "included_in_release") ? Labels.t("releases.mergeStatus.included", "포함됨") : Labels.t("releases.mergeStatus.missing", "미포함");
-            add(card, "p", "PR #" + str(pr, "number") + Labels.t("releases.mergeStatus.mismatch", " 대상 브랜치 불일치 · ")
+            String inclusion = pr.get("included_in_release") == null ? Labels.t("releases.backMerge.unknown", "포함 여부 미확인")
+                    : bool(pr, "included_in_release") ? Labels.t("releases.backMerge.included", "포함됨") : Labels.t("releases.backMerge.missing", "미포함");
+            add(card, "p", "PR #" + str(pr, "number") + Labels.t("releases.backMerge.mismatch", " 대상 브랜치 불일치 · ")
                     + str(pr, "base_branch") + " · " + inclusion);
         }
     }

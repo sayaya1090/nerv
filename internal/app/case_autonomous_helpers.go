@@ -14,11 +14,13 @@ import (
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/core/ledger"
+	"github.com/sayaya1090/nerv/internal/core/work"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
 )
 
 type autonomousSolvePrep struct {
+	attempt    work.Attempt
 	c          *caseflow.Case
 	seats      map[string]archetype.Seat
 	seat       archetype.Seat
@@ -26,6 +28,46 @@ type autonomousSolvePrep struct {
 	sessID     string
 	resetSteps bool
 	resetFresh bool
+}
+
+func (s *Service) previousSolveRun(c *caseflow.Case, reader zone.Zone, attempt work.Attempt, trigger, task string) string {
+	if attempt != work.Retry && attempt != work.Resume {
+		return ""
+	}
+	history := s.caseOutputHistory(c, reader, nil, true)
+	for i := len(history) - 1; i >= 0; i-- {
+		if history[i].Trigger == trigger && history[i].TaskID == task {
+			return history[i].RunID
+		}
+	}
+	return ""
+}
+
+// An operator may resolve the card before starting the solve. A subsequent
+// execution consumes that decision, including when the ledger is replayed.
+func resolvedSolveAttempt(events []ledger.Event) work.Attempt {
+	for i := len(events) - 1; i >= 0; i-- {
+		ev := events[i]
+		switch ev.Type {
+		case ledger.HillMoved:
+			var move hillMovedPayload
+			if json.Unmarshal(ev.Data, &move) == nil && move.To == caseflow.CellRunning {
+				return work.Start
+			}
+		case ledger.DecisionResolved:
+			var decision decisionResolvedPayload
+			if json.Unmarshal(ev.Data, &decision) != nil {
+				continue
+			}
+			switch decision.Action {
+			case "retry_autonomous":
+				return work.Retry
+			case "resume_autonomous":
+				return work.Resume
+			}
+		}
+	}
+	return work.Start
 }
 
 // prepareAutonomousSolveContext validates the solve request, auto-resolves resumable
@@ -52,7 +94,9 @@ func (s *Service) prepareAutonomousSolveContext(ctx context.Context, req Autonom
 	if c.ParentCase != "" {
 		return nil, fmt.Errorf("handoff execution is managed by case %s", c.ParentCase)
 	}
+	attempt := resolvedSolveAttempt(events)
 	if hold := operatorHold(c, events); hold != "" {
+		attempt = work.Resume
 		if !req.OperatorResume {
 			return nil, fmt.Errorf("%w: %s", errOperatorHold, hold)
 		}
@@ -68,8 +112,12 @@ func (s *Service) prepareAutonomousSolveContext(ctx context.Context, req Autonom
 		}
 		switch d.Kind {
 		case caseflow.KindAgentClarify:
+			if attempt != work.Retry {
+				attempt = work.Resume
+			}
 			_ = s.ResolveDecision(ctx, c.ID, d.DecisionID, "resume_autonomous")
 		case caseflow.KindRetriesExhausted:
+			attempt = work.Retry
 			_ = s.ResolveDecision(ctx, c.ID, d.DecisionID, "retry_autonomous")
 		case caseflow.KindCasePropose:
 			_ = s.ResolveDecision(ctx, c.ID, d.DecisionID, "admit_case")
@@ -148,7 +196,11 @@ func (s *Service) prepareAutonomousSolveContext(ctx context.Context, req Autonom
 			}
 		}
 	}
+	if req.ResetFresh {
+		attempt = work.Start
+	}
 	return &autonomousSolvePrep{
+		attempt:    attempt,
 		c:          c,
 		seats:      seats,
 		seat:       seat,

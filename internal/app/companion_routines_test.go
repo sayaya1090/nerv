@@ -13,6 +13,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/app"
 	"github.com/sayaya1090/nerv/internal/core/archetype"
+	"github.com/sayaya1090/nerv/internal/core/work"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
 )
@@ -304,5 +305,86 @@ func TestCompanionRoutine_DuplicateLockAndAutoPause(t *testing.T) {
 	}
 	if !reEnabled.Enabled || reEnabled.AutoPaused || reEnabled.ConsecutiveErrors != 0 || reEnabled.NextRunAt == "" {
 		t.Fatalf("expected clean reset on re-enable, got %+v", reEnabled)
+	}
+}
+
+func TestWorkRoutineInterruptedAndRemoved(t *testing.T) {
+	svc, _ := setupRoutineTestService(t)
+	ctx := t.Context()
+	rt, err := svc.UpsertCompanionRoutine(ctx, app.CompanionRoutine{ID: "audit", SeatID: "architect-secure", Title: "audit", Schedule: "1h", Enabled: true, Prompt: "audit"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sc := svc.Scheduler()
+	sc.SetRoutineExecutor(func(context.Context, app.RoutineExecutionRequest) (app.RoutineExecutionResult, error) {
+		return app.RoutineExecutionResult{}, context.Canceled
+	})
+	paused, err := svc.TriggerRoutineNow(ctx, rt.ID)
+	if !errors.Is(err, context.Canceled) || paused.Enabled || paused.NextRunAt != "" || !paused.AutoPaused || paused.ConsecutiveErrors != 0 {
+		t.Fatalf("unexpected interruption %+v %v", paused, err)
+	}
+	if _, err := svc.ToggleCompanionRoutine(rt.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	sc.SetRoutineExecutor(func(context.Context, app.RoutineExecutionRequest) (app.RoutineExecutionResult, error) {
+		return app.RoutineExecutionResult{Summary: "finished"}, svc.DeleteCompanionRoutine(rt.ID)
+	})
+	finished, err := svc.TriggerRoutineNow(ctx, rt.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, ok := svc.GetRoutineRun(zone.Secure, finished.LastRunID)
+	if !ok || run.Attempt != work.Resume || run.PreviousRunID != paused.LastRunID || run.FinishedAt == "" || run.Summary != "finished" || run.RunID == paused.LastRunID || len(svc.ListCompanionRoutines(zone.Secure, "", "")) != 0 {
+		t.Fatalf("lost final run %+v", run)
+	}
+}
+
+type workReply struct{ stubRoutineDelegate }
+
+func (workReply) Consult(context.Context, port.ConsultRequest) (port.RunOutput, error) {
+	return port.RunOutput{Text: "에이전트 응답 없음 문구 검토 완료", TokensUsed: 321}, nil
+}
+
+func TestWorkRoutineRetryHistory(t *testing.T) {
+	ctx := t.Context()
+	svc, root := setupRoutineTestService(t)
+	propose := false
+	rt, err := svc.UpsertCompanionRoutine(ctx, app.CompanionRoutine{ID: "audit", SeatID: "researcher-open", Title: "audit", Schedule: "1h", Enabled: true, Prompt: "audit", ProposeCaseOnError: &propose})
+	if err != nil {
+		t.Fatal(err)
+	}
+	failed, err := svc.TriggerRoutineNow(ctx, rt.ID)
+	if err == nil || failed.LastStatus != "backoff" {
+		t.Fatalf("empty response: %+v %v", failed, err)
+	}
+	first, ok := svc.GetRoutineRun(zone.Open, failed.LastRunID)
+	if !ok || first.Reason != "runtime_unavailable" || first.SessionID == "" || first.Delegate != "agy" || first.InquiryID == "" || first.Attempt != work.Start {
+		t.Fatalf("empty reply snapshot: %+v", first)
+	}
+	svc.WithExecutionEngine(nil, nil, map[string]port.DelegateAdapter{"agy": workReply{}})
+	next, err := time.Parse(time.RFC3339, failed.NextRunAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ids := svc.Scheduler().EvaluateDueRoutines(ctx, next); len(ids) != 1 {
+		t.Fatal(ids)
+	}
+	st, err := jsonl.New(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after := app.NewService(st, declass.New())
+	view := after.WorkView(zone.Open, "", nil, work.Query{RoutineID: rt.ID}, "all", true)
+	if view.Total != 2 || len(view.Runs) != 2 {
+		t.Fatal(view)
+	}
+	for _, r := range view.Runs {
+		if r.RunID == first.RunID {
+			if r.Error == "" || r.Status == "ok" || r.Reason != first.Reason {
+				t.Fatal(r)
+			}
+		} else if r.PreviousRunID != first.RunID || r.Attempt != work.Retry || r.Trigger != "scheduled" || r.TokensUsed != 321 || r.Status != "ok" || r.SessionID == "" {
+			t.Fatal(r)
+		}
 	}
 }

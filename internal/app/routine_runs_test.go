@@ -10,6 +10,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/adapter/declass"
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/core/archetype"
+	"github.com/sayaya1090/nerv/internal/core/work"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
 )
@@ -87,6 +88,9 @@ func TestRoutineRuns_RRUNPersistenceSearchAndHubBidirectionalLinks(t *testing.T)
 
 	// Executor invokes nerv_hub_publish_artifact inside the routine's execution context.
 	svc.Scheduler().SetRoutineExecutor(func(execCtx context.Context, req RoutineExecutionRequest) (RoutineExecutionResult, error) {
+		if live, ok := svc.GetRoutineRun(req.Seat.Zone, req.RunID); !ok || live.Status != RoutineStatusRunning || live.Delegate != req.Seat.Delegate || live.Model != req.Seat.Model {
+			t.Errorf("missing start snapshot %+v", live)
+		}
 		if !strings.HasPrefix(req.RunID, "RRUN-") {
 			t.Errorf("expected RRUN- prefix in RoutineExecutionRequest.RunID, got %q", req.RunID)
 		}
@@ -159,6 +163,14 @@ func TestRoutineRuns_RRUNPersistenceSearchAndHubBidirectionalLinks(t *testing.T)
 
 	// Reload a fresh Service against the same store/stateRoot and confirm persistence.
 	reloaded := NewService(st, declass.New())
+	view := reloaded.WorkView(zone.Secure, "", nil, work.Query{RunID: updated.LastRunID}, "all", true)
+	if view.Total != 1 {
+		t.Fatal(view)
+	}
+	row := view.Runs[0]
+	if row.Trigger != "manual" || row.WorkType != work.Routine || row.WorkID != rtSec.ID || row.CostUSD != 0.042 || row.TokensUsed != 1234 || len(row.Artifacts) != 1 || row.Delegate != "codex" || row.FinishedAt == "" {
+		t.Fatalf("routine snapshot: %+v", row)
+	}
 	persisted, ok := reloaded.GetRoutineRun(zone.Secure, updated.LastRunID)
 	if !ok || persisted.RoutineID != "daily-audit" || len(persisted.Artifacts) != 1 {
 		t.Fatalf("expected persisted run after reload, got ok=%v rec=%+v", ok, persisted)

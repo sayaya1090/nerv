@@ -836,6 +836,17 @@
       }
     });
     window.addEventListener("popstate",()=>{
+      // Browser history bypasses go(). Keep an unsaved companion editor mounted
+      // when the operator declines to leave, before switching workspace or view.
+      const editor = document.querySelector("#seat-hub-body .seat-switch-box[open]");
+      if (editor && mountedOutput?.menu === "seats" && hasActiveDirtyForm()) {
+        if (!window.confirm(t("shell.confirm.leave_dirty_body", "저장하지 않은 변경 사항이 있습니다. 페이지를 이동하면 입력 내용이 사라집니다."))) {
+          const seat = mountedOutput.detail.replace(/\/edit$/, "");
+          history.pushState(null, "", buildAppURL("/companions/" + encodeURIComponent(seat) + "/edit"));
+          return;
+        }
+        clearFormDirty();
+      }
       if (typeof syncProvisionRoute === "function") {
         syncProvisionRoute(appPath());
       }

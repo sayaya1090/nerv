@@ -52,6 +52,12 @@ func (s *Service) PlanRelease(ctx context.Context, rel delivery.Release) (string
 	if rel.State == "" {
 		rel.State = delivery.ReleasePlanning
 	}
+	validateOwner := s.verificationOwnerValidator(ctx, rel.Zone, rel.WorkspaceID)
+	for _, m := range rel.TestSchedule {
+		if err := validateOwner(m.Mode, m.MilestoneID, m.OwnerSeat); err != nil {
+			return "", err
+		}
+	}
 	rawBranch := strings.TrimSpace(rel.ReleaseBranch)
 	switch {
 	case strings.EqualFold(rawBranch, "none"), strings.EqualFold(rawBranch, "direct"), strings.EqualFold(rawBranch, "off"):

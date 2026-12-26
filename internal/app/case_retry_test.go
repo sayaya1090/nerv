@@ -12,6 +12,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/core/ledger"
+	"github.com/sayaya1090/nerv/internal/core/work"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
 )
@@ -178,6 +179,19 @@ func TestConsultTransientRetry(t *testing.T) {
 				t.Fatal(err)
 			}
 			res, err := s.SolveCaseAutonomously(ctx, AutonomousSolveRequest{CaseID: c.ID, SeatID: "reader"})
+			history := s.WorkView(zone.Secure, "", []WorkCase{{Case: c}}, work.Query{}, "all", true)
+			if history.Total != tc.calls {
+				t.Fatalf("attempts %+v", history.Runs)
+			}
+			retries := 0
+			for _, r := range history.Runs {
+				if r.Attempt == work.Retry {
+					retries++
+				}
+			}
+			if retries != tc.calls-1 {
+				t.Fatalf("unexpected retries %+v", history.Runs)
+			}
 			if calls != tc.calls {
 				t.Fatalf("calls=%d err=%v", calls, err)
 			}
