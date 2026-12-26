@@ -57,7 +57,8 @@ async function check(browser, width) {
   for (const tab of ['activity', 'memory', 'cost', 'work', 'activity', 'work']) {
     await page.locator('[data-seat-hub-tab="' + tab + '"]').tap();
     await page.locator(tab === 'work' ? '.work-view' : '[data-seat-hub-panel="' + tab + '"]').waitFor();
-    assert.equal(await page.locator('.work-view, [data-seat-hub-panel]').count(), 1);
+    assert.equal(await page.locator('[data-seat-hub-panel]').count(), 1);
+    assert.equal(await page.locator('.work-view').count(), tab === 'work' ? 1 : 0);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
   }
   await view.locator('.work-tabs a').last().tap();

@@ -250,7 +250,7 @@ func (sc *Scheduler) ListRoutineRuns(readerZone zone.Zone, q RoutineRunQuery) Ro
 		if wsFilter != "" && rec.WorkspaceID != wsFilter {
 			continue
 		}
-		if !filter.Matches(rec.workRun()) {
+		if !filter.Matches(rec.workRun(), rec.InquiryID) {
 			continue
 		}
 		filtered = append(filtered, rec)

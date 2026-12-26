@@ -176,17 +176,52 @@ func (s *Server) handleAskSeat(w http.ResponseWriter, r *http.Request) {
 	}
 	wsID := strings.TrimSpace(r.Header.Get("X-Nerv-Workspace"))
 	askCtx := r.Context() // serveWorkspace binds the authenticated workspace and role.
+	askZone := zone.Secure
 	if wsID != "" {
-		ws, ok := s.svc.Workspace(wsID)
-		seats, err := s.svc.ListSeats(askCtx, zone.Secure)
-		st := seats[seatID]
-		inWS := ok && err == nil && st.Zone == zone.Secure && slices.Contains(ws.Seats, seatID)
-		isPlanner := inWS && slices.ContainsFunc(s.svc.ListProjects(zone.Secure), func(p delivery.Project) bool {
-			return p.WorkspaceID == wsID && p.Zone == zone.Secure && p.RepoID == st.RepoID && p.DefaultPlannerSeat == seatID
-		})
-		if !(inWS && (req.Context != nil || isPlanner)) {
-			writeJSONError(w, 403, "planner outside workspace")
+		z, authorized := s.authorizeZoneParam(w, r)
+		if !authorized {
 			return
+		}
+		askZone = z
+		ws, ok := s.svc.Workspace(wsID)
+		if !ok || !slices.Contains(ws.Seats, seatID) {
+			writeJSONError(w, http.StatusForbidden, "companion unavailable in this workspace")
+			return
+		}
+		seats, err := s.svc.ListSeats(askCtx, askZone)
+		if err != nil {
+			writeJSONError(w, http.StatusInternalServerError, "cannot read workspace companions")
+			return
+		}
+		st, found := seats[seatID]
+		if !found || st.Zone != askZone {
+			writeJSONError(w, http.StatusForbidden, "companion unavailable in this zone")
+			return
+		}
+		if req.Context == nil {
+			// Context-free requests are reserved for the repository's deployment planner.
+			isPlanner := askZone == zone.Secure && st.RepoID != "" && slices.Contains(ws.Repositories, st.RepoID) &&
+				slices.ContainsFunc(s.svc.ListProjects(askZone), func(p delivery.Project) bool {
+					return p.WorkspaceID == wsID && p.Zone == askZone && p.RepoID == st.RepoID && p.DefaultPlannerSeat == seatID
+				})
+			if !isPlanner {
+				writeJSONError(w, http.StatusForbidden, "planning requires the designated workspace repository planner")
+				return
+			}
+		} else {
+			if claimed := strings.TrimSpace(req.Context.Zone); claimed != "" && claimed != string(askZone) {
+				writeJSONError(w, http.StatusForbidden, "conversation context zone mismatch")
+				return
+			}
+			if askZone == zone.Open {
+				if req.Conversation == "case" || req.CaseID != "" {
+					writeJSONError(w, http.StatusForbidden, "case conversation unavailable in this zone")
+					return
+				}
+				// A browser may retain secure focus, paths and change summaries after
+				// switching zones. Never enrich an open prompt from those fields.
+				req.Context = nil
+			}
 		}
 	}
 	if req.RequestID != "" && !workspace.ValidID(req.RequestID) {
@@ -265,6 +300,13 @@ func (s *Server) handleAskSeat(w http.ResponseWriter, r *http.Request) {
 					focusedCaseID = strings.TrimSpace(strings.SplitN(rest, "/", 2)[0])
 				}
 			}
+			if focusedCaseID != "" && wsID != "" {
+				focused, err := s.svc.LoadCase(askCtx, focusedCaseID)
+				if err != nil || focused == nil || focused.WorkspaceID != wsID || focused.Zone != askZone {
+					// Treat an inaccessible case exactly like an unknown case.
+					focusedCaseID = ""
+				}
+			}
 			var permSnap app.TurnPermissionSnapshot
 			if focusedCaseID != "" {
 				permSnap = s.svc.CaseTurnPermissionSnapshot(askCtx, focusedCaseID, nil, "consult", false)
@@ -290,7 +332,7 @@ func (s *Server) handleAskSeat(w http.ResponseWriter, r *http.Request) {
 			defer stopBg()
 		}
 	}
-	inq, err := s.svc.AskSeatFromDock(runCtx, zone.Secure, seatID, req.SessionID, question, req.RequestID)
+	inq, err := s.svc.AskSeatFromDock(runCtx, askZone, seatID, req.SessionID, question, req.RequestID)
 	if err != nil {
 		status := http.StatusBadRequest
 		if errors.Is(err, app.ErrTierForbidsOpenZone) || errors.Is(err, zone.ErrZoneWriteDownDenied) {

@@ -113,6 +113,7 @@ func TestRunReleaseAgentVerificationMilestoneIsolatesSessionAndPrompt(t *testing
 		ArchetypeID:       archetype.BackendDev,
 		Zone:              zone.Secure,
 		EndpointProfile:   "local",
+		Delegate:          "spy",
 		AllowedNamespaces: []string{"services/**"},
 	}, ep); err != nil {
 		t.Fatal(err)

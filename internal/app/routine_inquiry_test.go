@@ -82,6 +82,10 @@ func TestRoutineInquiryOutcome(t *testing.T) {
 					matched = inq.Zone == tc.z && inq.Source == "runtime_unavailable" && inq.Error == run.Error
 				}
 			}
+			page := svc.ListRoutineRuns(tc.z, app.RoutineRunQuery{Query: run.InquiryID})
+			if page.Total != 1 || len(page.Runs) != 1 || page.Runs[0].RunID != run.RunID {
+				t.Fatalf("inquiry lookup returned wrong run: %+v", page)
+			}
 			if !matched {
 				t.Fatalf("missing or unsafe inquiry for run %s inquiry %s", run.RunID, run.InquiryID)
 			}
@@ -100,6 +104,37 @@ func TestRoutineInquiryOutcome(t *testing.T) {
 				t.Fatalf("recovery %v %+v", err, rt)
 			}
 		})
+	}
+}
+
+func TestRoutineInquiryInterruptedSnapshot(t *testing.T) {
+	ctx := t.Context()
+	svc, root := setupRoutineTestService(t)
+	rt, err := svc.UpsertCompanionRoutine(ctx, app.CompanionRoutine{
+		ID: "rt-interrupted", SeatID: "researcher-open", Zone: zone.Open,
+		Title: "점검", Prompt: "점검하세요", Schedule: "1h", Enabled: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.WithExecutionEngine(nil, nil, map[string]port.DelegateAdapter{
+		"agy": routineReply{text: "partial", err: context.Canceled},
+	})
+	rt, err = svc.TriggerRoutineNow(ctx, rt.ID)
+	if !errors.Is(err, context.Canceled) || !rt.AutoPaused || rt.Enabled || rt.NextRunAt != "" || rt.ConsecutiveErrors != 0 {
+		t.Fatalf("interruption counted as a failure: %+v %v", rt, err)
+	}
+	run, ok := svc.GetRoutineRun(zone.Open, rt.LastRunID)
+	if !ok || run.Status != app.RoutineStatusPaused || run.InquiryID == "" || run.Delegate != "agy" ||
+		run.Reason != "interrupted" || run.SeatID != rt.SeatID || run.FinishedAt == "" || !strings.Contains(run.Error, "interrupted") {
+		t.Fatalf("lost interrupted run metadata: %+v", run)
+	}
+	st, err := jsonl.New(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ids, err := st.ListCases(ctx); err != nil || len(ids) != 0 {
+		t.Fatalf("unexpected error proposal: %v %v", ids, err)
 	}
 }
 
@@ -171,7 +206,8 @@ func TestWorkRoutineScopeQuotaAndRestart(t *testing.T) {
 		t.Fatalf("%+v %v", failed, err)
 	}
 	first, ok := svc.GetRoutineRun(zone.Open, failed.LastRunID)
-	if !ok || first.Reason != "quota_exhausted" || first.SessionID != workspace.SeatSessionID(ws, seat) {
+	if !ok || first.Reason != "quota_exhausted" || first.SessionID != workspace.SeatSessionID(ws, seat) ||
+		first.InquiryID == "" || first.Delegate != "agy" || first.Attempt != work.Start {
 		t.Fatal(first)
 	}
 	store, err := jsonl.New(root)
@@ -195,7 +231,11 @@ func TestWorkRoutineScopeQuotaAndRestart(t *testing.T) {
 		t.Fatal(runs)
 	}
 	for _, r := range runs.Runs {
-		if r.RunID != first.RunID && (r.Attempt != work.Retry || r.PreviousRunID != first.RunID || r.Status != "ok") {
+		if r.RunID == first.RunID {
+			if r.Reason != first.Reason || r.SessionID != first.SessionID || r.Delegate != first.Delegate || r.Status != "backoff" {
+				t.Fatal(r)
+			}
+		} else if r.Attempt != work.Retry || r.PreviousRunID != first.RunID || r.Status != "ok" || r.Trigger != "scheduled" {
 			t.Fatal(r)
 		}
 	}

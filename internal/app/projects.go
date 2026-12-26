@@ -89,7 +89,7 @@ func (s *Service) GetProject(projectID string, readerZone zone.Zone) (delivery.P
 }
 
 // UpsertProject validates and registers/updates a release Project in memory.
-func (s *Service) UpsertProject(_ context.Context, p delivery.Project) (delivery.Project, error) {
+func (s *Service) UpsertProject(ctx context.Context, p delivery.Project) (delivery.Project, error) {
 	p = delivery.NormalizeProject(p)
 	if p.WorkspaceID != "" {
 		ws, ok := s.Workspace(p.WorkspaceID)
@@ -105,6 +105,12 @@ func (s *Service) UpsertProject(_ context.Context, p delivery.Project) (delivery
 	}
 	if err := s.checkZoneAllowedByTier(p.Zone); err != nil {
 		return delivery.Project{}, err
+	}
+	validateOwner := s.verificationOwnerValidator(ctx, p.Zone, p.WorkspaceID)
+	for _, m := range p.Milestones {
+		if err := validateOwner(m.Mode, m.MilestoneID, m.OwnerSeat); err != nil {
+			return delivery.Project{}, err
+		}
 	}
 	s.cfgMu.Lock()
 	if s.projects == nil {
@@ -276,6 +282,12 @@ func (s *Service) ValidateProject(ctx context.Context, projectID string) (Projec
 		}
 	}
 
+	validateOwner := s.verificationOwnerValidator(ctx, p.Zone, p.WorkspaceID)
+	for _, m := range p.Milestones {
+		if err := validateOwner(m.Mode, m.MilestoneID, m.OwnerSeat); err != nil {
+			addCheck("owner_seat", "error", err.Error())
+		}
+	}
 	// 5. Default planner seat
 	if p.DefaultPlannerSeat != "" {
 		seats, err := s.ListSeats(ctx, zone.Secure)
@@ -441,6 +453,9 @@ func (s *Service) ResolveReleaseDefaultsFromProject(ctx context.Context, project
 				if ownerSeat == "" {
 					ownerSeat = p.DefaultPlannerSeat
 				}
+				if spec.Mode == delivery.MilestoneModeAgentAuto {
+					ownerSeat = spec.OwnerSeat
+				}
 				rel.TestSchedule = append(rel.TestSchedule, delivery.TestMilestone{MilestoneID: spec.MilestoneID, StageID: st.ProjectID, Mode: spec.Mode, Title: spec.Title, OwnerSeat: ownerSeat, PlannedDate: relDate, Status: delivery.MilestonePending})
 				pos = len(rel.TestSchedule) - 1
 			} else {
@@ -450,6 +465,12 @@ func (s *Service) ResolveReleaseDefaultsFromProject(ctx context.Context, project
 				if rel.TestSchedule[pos].Mode == "" && spec.Mode != "" {
 					rel.TestSchedule[pos].Mode = spec.Mode
 				}
+			}
+			// A new plan can include placeholders supplied by the custom-gate editor.
+			if m := &rel.TestSchedule[pos]; spec.Mode == delivery.MilestoneModeAgentAuto && m.Mode == spec.Mode &&
+				m.StageID == st.ProjectID && m.OwnerSeat == "" && m.VerificationCaseID == "" &&
+				(m.Status == "" || m.Status == delivery.MilestonePending) {
+				m.OwnerSeat = spec.OwnerSeat
 			}
 			if len(rel.TestSchedule[pos].Labels) == 0 && len(spec.Labels) > 0 {
 				rel.TestSchedule[pos].Labels = slices.Clone(spec.Labels)

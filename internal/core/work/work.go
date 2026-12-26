@@ -87,7 +87,7 @@ type Query struct {
 }
 
 // Matches applies the same history filters to legacy and unified readers.
-func (q Query) Matches(r WorkRun) bool {
+func (q Query) Matches(r WorkRun, extraSearchFields ...string) bool {
 	kind := Case
 	if r.RoutineID != "" {
 		kind = Routine
@@ -114,7 +114,8 @@ func (q Query) Matches(r WorkRun) bool {
 	if needle == "" {
 		return true
 	}
-	fields := []string{r.RunID, r.RoutineID, r.Title, r.SeatID, r.Summary, r.Error}
+	fields := append([]string{r.RunID}, extraSearchFields...)
+	fields = append(fields, r.RoutineID, r.Title, r.SeatID, r.Summary, r.Error)
 	for _, a := range r.Artifacts {
 		fields = append(fields, a.URI, a.Title)
 	}

@@ -276,7 +276,7 @@ func TestReleaseVerificationPromptIncludesRemotePeersAndAllowsFailedRetry(t *tes
 		},
 	})
 	ep := zone.EndpointProfile{Name: "local", Zone: zone.Secure, ApprovedForSecure: true}
-	if err := svc.ProvisionSeat(ctx, archetype.Seat{SeatID: "verifier", ArchetypeID: archetype.BackendDev, Zone: zone.Secure, EndpointProfile: "local", AllowedNamespaces: []string{"services/**"}}, ep); err != nil {
+	if err := svc.ProvisionSeat(ctx, archetype.Seat{SeatID: "verifier", ArchetypeID: archetype.BackendDev, Zone: zone.Secure, EndpointProfile: "local", Delegate: "spy", AllowedNamespaces: []string{"services/**"}}, ep); err != nil {
 		t.Fatal(err)
 	}
 	rel := delivery.Release{
