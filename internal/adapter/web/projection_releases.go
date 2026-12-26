@@ -48,7 +48,8 @@ func (s *Server) serveScopedMenus(w http.ResponseWriter, r *http.Request, z zone
 	}
 	visibleCases, activeReleases := s.countScopedMenuBadges(r.Context(), z, wsID)
 
-	var menus []MenuEntry
+	dashboard := MenuEntry{ID: "dashboard", Title: "대시보드", Path: "/dashboard"}
+	menus := []MenuEntry{dashboard}
 	if wc != nil {
 		inboxBadge := len(s.managedHandoffsForWorkspace(r, z, wsID))
 		if cards, err := s.reviewInbox(r.Context()); err == nil {
@@ -58,7 +59,7 @@ func (s *Server) serveScopedMenus(w http.ResponseWriter, r *http.Request, z zone
 				}
 			}
 		}
-		menus = []MenuEntry{
+		menus = []MenuEntry{dashboard,
 			{ID: "inbox", Title: "결정 수신함", Path: "/inbox", Badge: inboxBadge},
 			{ID: "cases", Title: "케이스", Path: "/cases", Badge: visibleCases},
 			{ID: "releases", Title: "릴리즈 및 배포", Path: "/releases", Badge: activeReleases},

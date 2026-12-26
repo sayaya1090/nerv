@@ -30,6 +30,7 @@ type releaseCaseSummary struct {
 }
 
 type releaseView struct {
+	BlockingUpstreams       map[string]string                   `json:"blocking_upstreams,omitempty"`
 	Release                 delivery.Release                    `json:"release"`
 	Readiness               delivery.ReadinessReport            `json:"readiness"`
 	StageReadiness          map[string]delivery.ReadinessReport `json:"stage_readiness,omitempty"`
@@ -338,7 +339,17 @@ func (s *Server) serveScopedReleases(w http.ResponseWriter, r *http.Request, z z
 			postDeployVer = delivery.EvaluatePostDeployVerification(rel, "", goRep, canRep)
 		}
 		predGap := extSnap.PredecessorGap
+		var upstreams map[string]string
+		if r.URL.Query().Get("dashboard") == "1" {
+			upstreams = make(map[string]string)
+			for stage := range rel.StageUpstreams {
+				if upstream, blocked := rel.BlockingUpstream(stage); blocked {
+					upstreams[stage] = upstream
+				}
+			}
+		}
 		out = append(out, releaseView{
+			BlockingUpstreams:       upstreams,
 			Release:                 rel,
 			Readiness:               readiness,
 			StageReadiness:          stageReadiness,

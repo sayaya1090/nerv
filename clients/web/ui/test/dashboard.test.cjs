@@ -1,0 +1,73 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const fs = require('node:fs');
+const vm = require('node:vm');
+
+const context = vm.createContext({register() {}, menus:[], t: (_,fallback) => fallback});
+vm.runInContext(fs.readFileSync(path.join(__dirname,'../shell-ui/src/main/webapp/js/16-dashboard.js'),'utf8'), context);
+const at = Date.parse('2026-12-26T12:00:00Z');
+function model(data,filters={}) {
+  return context.dashboardModel({at,...data},'secure','nerv',filters);
+}
+
+test('Dashboard groups distinct attempts, orders by impact then wait and preserves the source', () => {
+  const item = {case_id:'C',kind:'review',headline:'approve',zone:'secure'};
+  const data = {inbox:[
+    {...item, decision_id:'1',requested_at:'2026-12-20'},
+    {...item, decision_id:'1',requested_at:'2026-12-20'},
+    {...item, decision_id:'2',requested_at:'2026-12-22'},
+    {...item, decision_id:'3',headline:'newer',requested_at:'2026-12-21'},
+    {...item, decision_id:'4',risk_tier:'high',headline:'high',requested_at:'2026-12-23'},
+    {...item, decision_id:'5',resolved:true},
+    {...item, decision_id:'6',zone:'open'},
+    {...item, decision_id:'7',workspace_id:'other'}
+  ]};
+  const actions = model(data).actions;
+  assert.equal(actions.length,3);
+  assert.equal(actions[0].reason,'high');
+  assert.equal(actions[1].count,2);
+  assert.equal(actions[1].last, Date.parse('2026-12-22'));
+  assert.equal(data.inbox.length,8);
+});
+
+test('CASE-337 remains a single actionable hold with a structured prerequisite and execution link', () => {
+  const row = {case_id:'CASE-337', dashboard:{held:true,attempts:2,checked:3},
+    verification_target:{release_id:'v',stage_id:'prod'}};
+  const actions = model({cases:[row,row],releases:[{release:{release_id:'v',state:'testing'},
+    blocking_upstreams:{prod:'staging'}}]}).actions;
+  assert.equal(actions.length,1);
+  assert.equal(actions[0].count,2);
+  assert.match(actions[0].reason,/prod.*3.*staging.*held/);
+  assert.equal(actions[0].path,'/cases/CASE-337?tab=runs');
+  assert.equal(actions[0].stage,'/releases/stages/staging');
+});
+
+test('Dashboard flow uses one current state per item and filters before counting', () => {
+  const data = {cases:[{case_id:'C',active_runs:[{case_id:'C',seat_id:'qa',updated_at:'2026-12-26T11:40:00Z'}]},
+    {case_id:'X',zone:'open',state:'cell_running'}],
+    routines:[{id:'R',seat_id:'qa',last_status:'backoff',last_run_at:'2026-12-26T10:00:00Z',enabled:true,next_run_at:'2026-12-27'},
+      {id:'S',seat_id:'ops',enabled:true,next_run_at:'2026-12-28'}]};
+  assert.equal(model(data).work.map(row=>row.status).join(','),'delayed,failed,scheduled');
+  assert.equal(model(data,{type:'routine',seat_id:'qa'}).work.length,1);
+  assert.equal(model(data,{seat_id:'missing'}).work.length,0);
+});
+
+test('Latest receipt wins across releases, rollback and back-merge remain independent', () => {
+  const receipt = (version, deployed_at) => ({stage_id:'prod',version,deployed_at});
+  const data = {releases:[
+    {release:{release_id:'v3',state:'testing',version:'v3'}},
+    {release:{release_id:'v2',state:'released',deployment_receipts:[receipt('v2','2026-12-25')]}, back_merge:{status:'blocked',reason:'CI'}},
+    {release:{release_id:'v1',state:'released',deployment_receipts:[receipt('v1','2026-12-21')]}}
+  ]};
+  const first = model(data);
+  assert.equal(first.deployed.length,1);
+  assert.equal(first.deployed[0].version,'v2');
+  assert.equal(first.actions[0].reason,'CI');
+  data.releases[1].back_merge.status='merged';
+  assert.equal(model(data).actions.length,0);
+  data.releases[1].release.state='rolled_back';
+  data.releases[1].release.deployment={rollback_sha:'abc'};
+  assert.equal(model(data).deployed[0].version,'abc');
+});

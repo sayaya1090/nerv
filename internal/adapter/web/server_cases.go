@@ -51,6 +51,7 @@ func (s *Server) serveCases(w http.ResponseWriter, r *http.Request, wsScope *wor
 	}
 	type caseView struct {
 		*caseflow.Case
+		Dashboard             *app.CaseDashboard             `json:"dashboard,omitempty"`
 		PactID                string                         `json:"pact_id,omitempty"`
 		PactRatified          bool                           `json:"pact_ratified,omitempty"`
 		CanRatifyPact         bool                           `json:"can_ratify_pact,omitempty"`
@@ -458,6 +459,10 @@ func (s *Server) serveCases(w http.ResponseWriter, r *http.Request, wsScope *wor
 			}
 		}
 		steps, removedSteps := s.svc.CaseStepPlan(c.ID, z, c.Zone)
+		var dashboard *app.CaseDashboard
+		if r.URL.Query().Get("dashboard") == "1" && cCopy.Zone == z {
+			dashboard = app.ProjectCaseDashboard(&cCopy, evs)
+		}
 		cases = append(cases, caseView{
 			Case:                  &cCopy,
 			PactID:                latestPactID,
@@ -473,6 +478,7 @@ func (s *Server) serveCases(w http.ResponseWriter, r *http.Request, wsScope *wor
 			PublishedDocs:         pubDocs,
 			SteeringNotes:         steeringNotes,
 			ActiveRuns:            caseActiveRuns,
+			Dashboard:             dashboard,
 			RecentOutputs:         recentOutputs,
 			Steps:                 steps,
 			RemovedSteps:          removedSteps,

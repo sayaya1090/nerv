@@ -992,6 +992,7 @@
   }
   function menus(role, z) {
     const list = [];
+    list.push({id: "dashboard", title: "대시보드", path: "/dashboard"});
     if (z === "secure" && role === "manager") list.push({id: "inbox", title: "결정 수신함", path: "/inbox", badge: pending().length + pendingRemoteHandoffs(z).length});
     list.push(
       {id: "cases", title: "케이스", path: "/cases", badge: visibleCases(z).filter(c => !c.archived).length},
@@ -4115,6 +4116,8 @@
           seats: state.seats || []
         });
       }
+      case "/api/routines/runs":
+        return json(200, {zone:z, runs:[], total:0, routines:byZone(state.routines || [], z)});
       case "/api/scheduler/routines": {
         const seatFilter = String(params.get("seat_id") || "").trim();
         const st = schedulerStatusFor(z, seatFilter);
