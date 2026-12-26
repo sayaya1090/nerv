@@ -114,6 +114,22 @@ async function testInboxDrawerAndBatchResolve(browser) {
       snapshot_token: 'snap-1',
     },
     {
+      decision_id: 'dec-low-3',
+      case_id: 'CASE-804',
+      zone: 'secure',
+      kind: 'case_proposal',
+      risk_tier: 'low',
+      headline: '저위험 케이스 제안 3',
+      blocking_impact: '낮음',
+      options: [
+        {option_id: 'approve_case', label: '케이스 승인', expected_outcome: '케이스 생성', risk: '낮음'},
+        {option_id: 'defer', label: '보류', expected_outcome: '대기 유지', risk: '없음'},
+      ],
+      approve_options: ['approve_case'],
+      recommendation: 'approve_case',
+      snapshot_token: 'snap-1',
+    },
+    {
       decision_id: 'dec-high-1',
       case_id: 'CASE-803',
       zone: 'secure',
@@ -183,7 +199,7 @@ async function testInboxDrawerAndBatchResolve(browser) {
       const body = req.postDataJSON() || {};
       const decId = body.decision_id || decodeURIComponent(url.pathname.split('/')[3] || '');
       const expectedTok = `snap-${snapshotSeq}`;
-      if (!body.snapshot_token || (body.snapshot_token !== expectedTok && body.snapshot_token !== 'snap-1')) {
+      if (!body.snapshot_token || body.snapshot_token !== expectedTok) {
         conflictCount++;
         return route.fulfill({status: 409, json: {error: 'inbox queue shifted since snapshot', snapshot_token: expectedTok}});
       }
@@ -191,7 +207,7 @@ async function testInboxDrawerAndBatchResolve(browser) {
       items = items.filter(it => it.decision_id !== decId);
       snapshotSeq++;
       const nextTok = `snap-${snapshotSeq}`;
-      return route.fulfill({json: {ok: true, resolved: true, decision_id: decId, snapshot_token: nextTok}});
+      return route.fulfill({json: {ok: true, resolved: true, decision_id: decId, snapshot_token: nextTok, next_snapshot_token: nextTok}});
     }
     if (url.pathname === '/api/cases') return route.fulfill({json: {zone: 'secure', cases: [], issues: []}});
     if (url.pathname === '/api/seats') {
@@ -235,20 +251,21 @@ async function testInboxDrawerAndBatchResolve(browser) {
   await page.locator('#nerv-view').getByText('저위험 케이스 제안 1', {exact: false}).waitFor({timeout: 8000});
   await page.locator('#nerv-view').getByText('고위험 운영 배포 승인', {exact: false}).waitFor({timeout: 6000});
 
-  const selectAllBtn = page.locator('#inbox-batch-select-all, .inbox-batch-select-all').first();
-  if (await selectAllBtn.isVisible({timeout: 2000}).catch(() => false)) {
-    await selectAllBtn.click();
-    const approveBatchBtn = page.locator('#inbox-batch-approve-btn, #inbox-batch-approve, .inbox-batch-approve-btn').first();
-    await approveBatchBtn.click();
-    const applyConfirm = page.locator('#confirm #apply');
-    if (await applyConfirm.isVisible({timeout: 2000}).catch(() => false)) {
-      await applyConfirm.click();
-    }
-    await page.waitForFunction(() => !(document.getElementById('nerv-view')?.textContent || '').includes('저위험 케이스 제안 2'), null, {timeout: 8000});
-    assert.equal(conflictCount, 0, 'Batch resolve must not hit 409 Conflict on 2nd item');
-    assert.equal(resolvedCalls.length, 2, 'Both low-risk items must be resolved (high-risk excluded)');
-    assert.ok(resolvedCalls.every(c => c.decId.startsWith('dec-low-')), 'Only low-risk items should be batch-resolved');
+  const selectAllBtn = page.locator('#inbox-batch-select-all');
+  await selectAllBtn.waitFor({state: 'visible', timeout: 6000});
+  await selectAllBtn.click();
+  const approveBatchBtn = page.locator('#inbox-batch-approve-btn');
+  await approveBatchBtn.waitFor({state: 'visible', timeout: 6000});
+  await approveBatchBtn.click();
+  const applyConfirm = page.locator('#confirm #apply');
+  if (await applyConfirm.isVisible({timeout: 1000}).catch(() => false)) {
+    await applyConfirm.click();
   }
+  await page.waitForFunction(() => !(document.getElementById('nerv-view')?.textContent || '').includes('저위험 케이스 제안 3'), null, {timeout: 8000});
+  assert.equal(conflictCount, 0, 'Batch resolve must not hit 409 Conflict across 3 sequential items');
+  assert.equal(resolvedCalls.length, 3, 'All 3 low-risk items must be resolved (high-risk excluded)');
+  assert.deepEqual(resolvedCalls.map(c => c.token), ['snap-1', 'snap-2', 'snap-3'], 'resolveBatch must chain next_snapshot_token across all 3 resolves');
+  assert.ok(resolvedCalls.every(c => c.decId.startsWith('dec-low-')), 'Only low-risk items should be batch-resolved');
 
   assert.deepEqual(pageErrors, [], `Suite 1 pageerrors: ${pageErrors.join('; ')}`);
   await page.close();
