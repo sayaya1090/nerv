@@ -1097,6 +1097,7 @@ printf '{"type":"response_item","payload":{"type":"message","role":"user","conte
 printf '{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"CODEX_APPENDED cwd=%s prompt=%s"}]}}\n' "$CWD" "$ONE_LINE" >> "$SFILE"
 printf '{"type":"thread.started","thread_id":"%s"}\n' "$SESS"
 printf '{"type":"item.completed","item":{"type":"agent_message","text":"CODEX_APPENDED cwd=%s prompt=%s"}}\n' "$CWD" "$ONE_LINE"
+printf '{"type":"turn.completed"}\n'
 `)
 
 	stateDir := filepath.Join(fakeHome, "nerv-state")
