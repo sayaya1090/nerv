@@ -8596,6 +8596,127 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     repoActions.append(addRepoBtn);
     repoContent.append(repoActions);
 
+    const { reindexSeatRows, addSeatRow } = buildProvisionIntegrationSteps({
+      isInitial, stepById, stepIndexOf, makeStepCard, addText, addSelect, fields, seatEntries, provState, harnessSelectOptions, syncSeatRepoOptions,
+    });
+
+    // --- Join Step: review (Auto Dry-Run Banner + Inline Verification Badges) ---
+    const reviewContent = makeStepCard(stepById.review, stepIndexOf("review"));
+    reviewContent.className = "provision-review-pane";
+
+    const verifyBanner = document.createElement("div");
+    verifyBanner.id = "provision-verify-banner";
+    verifyBanner.className = "provision-verify-banner is-running";
+    const verifyIcon = document.createElement("span");
+    verifyIcon.className = "provision-verify-icon";
+    verifyIcon.setAttribute("aria-hidden", "true");
+    verifyIcon.textContent = "⟳";
+    const verifyCopy = document.createElement("div");
+    verifyCopy.className = "provision-verify-copy";
+    const verifyTitle = document.createElement("strong");
+    verifyTitle.id = "provision-verify-title";
+    verifyTitle.textContent = t("setup.review.verify.runningTitle", "구성 사전 검증 중…");
+    const verifyDesc = document.createElement("span");
+    verifyDesc.id = "provision-verify-desc";
+    verifyDesc.textContent = t("setup.review.verify.runningDesc", "경로, 커넥터, 컴패니언 유효성을 자동으로 확인하고 있습니다.");
+    verifyCopy.append(verifyTitle, verifyDesc);
+    verifyBanner.append(verifyIcon, verifyCopy);
+
+    const reviewSummary = document.createElement("div");
+    reviewSummary.id = "provision-review-summary";
+    reviewSummary.className = "provision-review-summary";
+    const checksBox = document.createElement("div");
+    checksBox.id = "provision-checks";
+    checksBox.className = "provision-checks";
+    const statusMsg = document.createElement("p");
+    statusMsg.id = "provision-status";
+    statusMsg.className = "panel-sub";
+    reviewContent.append(verifyBanner, reviewSummary, checksBox, statusMsg);
+
+    // --- Sticky Footer ---
+    const footer = document.createElement("footer");
+    footer.className = "provision-footer";
+    footer.hidden = isInitial && !activeSetupToken;
+
+    const prevBtn = document.createElement("md-outlined-button");
+    prevBtn.id = "provision-prev-btn";
+    prevBtn.type = "button";
+    prevBtn.textContent = t("setup.wizard.prev", "← 이전");
+    prevBtn.onclick = () => {
+      stepProvisionWizard(wizard, "prev");
+      syncWizardView("back");
+    };
+
+    const footerMeta = document.createElement("span");
+    footerMeta.id = "provision-footer-meta";
+    footerMeta.className = "provision-footer-meta";
+
+    const footerRight = document.createElement("div");
+    footerRight.className = "provision-footer-actions";
+
+    const skipBtn = document.createElement("md-text-button");
+    skipBtn.id = "provision-skip-btn";
+    skipBtn.type = "button";
+    skipBtn.textContent = t("setup.wizard.dropModule", "이번엔 제외하고 넘어가기");
+    skipBtn.onclick = () => {
+      const cur = wizard.steps[wizard.index];
+      if (!cur || cur.phase !== "fork") return;
+      const mod = PROVISION_FORK_MODULES.find(m => m.id === cur.id);
+      if (mod) {
+        toggles[mod.toggleKey] = false;
+        clearStepErrors(cur.id);
+        const ctrl = moduleCardControls[mod.id];
+        if (ctrl) {
+          ctrl.checkbox.checked = false;
+          ctrl.card.classList.remove("is-selected");
+        }
+      }
+      stepProvisionWizard(wizard, "drop");
+      syncWizardView("drop");
+    };
+
+    const nextBtn = document.createElement("md-filled-button");
+    nextBtn.id = "provision-next-btn";
+    nextBtn.type = "button";
+    nextBtn.textContent = t("setup.wizard.next", "다음 →");
+    nextBtn.onclick = () => {
+      const cur = wizard.steps[wizard.index];
+      if (!checkAndShowStepErrors(cur.id)) return;
+      if (isInitial && cur.id === "agent") {
+        activateSetupDockBridge();
+      }
+      stepProvisionWizard(wizard, "next");
+      syncWizardView("forward");
+    };
+
+    const dryBtn = document.createElement("md-outlined-button");
+    dryBtn.id = "provision-dry-run-btn";
+    dryBtn.type = "button";
+    dryBtn.hidden = true;
+    dryBtn.textContent = t("setup.review.verify.retryBtn", "다시 검증");
+
+    const applyBtn = document.createElement("md-filled-button");
+    applyBtn.id = "provision-apply-btn";
+    applyBtn.type = "button";
+    applyBtn.textContent = isInitial
+      ? t("setup.applyInitialBtn", "구성 적용 및 NERV 시작")
+      : t("setup.applyWorkspaceBtn", "워크스페이스 일괄 생성");
+
+    footerRight.append(skipBtn, nextBtn, dryBtn, applyBtn);
+    footer.append(prevBtn, footerMeta, footerRight);
+    shell.append(footer);
+
+
+    reviewCtrl = initProvisionReviewAndLifecycle({
+      mode, isInitial, opts, toggles, wizard, provState, overlay, stepPill, allHelpBtn, stepper, body, syncContextAside, fields, stepCards, stepHeadings, stepWhatEls, stepPhaseBadges, toggleControls, moduleCardControls, clearFieldError, collectRepoRows, collectSeatRows, checkAndShowStepErrors, repoEntries, seatEntries, setForkModuleSelected, syncSeatRepoOptions, syncAllHarnessSelects, harnessBadges, wsModeBlock, joinPublishSeatsCb, joinSendHandoffsCb, modulesSummary, reindexRepoRows, addRepoRow, reindexSeatRows, addSeatRow, verifyBanner, verifyIcon, verifyTitle, verifyDesc, reviewSummary, checksBox, statusMsg, prevBtn, footerMeta, skipBtn, nextBtn, dryBtn, applyBtn,
+    });
+    return overlay;
+  }
+  function buildProvisionIntegrationSteps(ctx) {
+    const {
+      isInitial, stepById, stepIndexOf, makeStepCard, addText, addSelect, fields, seatEntries, provState, harnessSelectOptions, syncSeatRepoOptions
+    } = ctx;
+
     // --- Fork Step: seats (Dynamic Multi-Seat Team Cards) ---
     const seatContent = makeStepCard(stepById.seats, stepIndexOf("seats"));
     const seatsList = document.createElement("div");
@@ -8893,117 +9014,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       }
     );
 
-    // --- Join Step: review (Auto Dry-Run Banner + Inline Verification Badges) ---
-    const reviewContent = makeStepCard(stepById.review, stepIndexOf("review"));
-    reviewContent.className = "provision-review-pane";
-
-    const verifyBanner = document.createElement("div");
-    verifyBanner.id = "provision-verify-banner";
-    verifyBanner.className = "provision-verify-banner is-running";
-    const verifyIcon = document.createElement("span");
-    verifyIcon.className = "provision-verify-icon";
-    verifyIcon.setAttribute("aria-hidden", "true");
-    verifyIcon.textContent = "⟳";
-    const verifyCopy = document.createElement("div");
-    verifyCopy.className = "provision-verify-copy";
-    const verifyTitle = document.createElement("strong");
-    verifyTitle.id = "provision-verify-title";
-    verifyTitle.textContent = t("setup.review.verify.runningTitle", "구성 사전 검증 중…");
-    const verifyDesc = document.createElement("span");
-    verifyDesc.id = "provision-verify-desc";
-    verifyDesc.textContent = t("setup.review.verify.runningDesc", "경로, 커넥터, 컴패니언 유효성을 자동으로 확인하고 있습니다.");
-    verifyCopy.append(verifyTitle, verifyDesc);
-    verifyBanner.append(verifyIcon, verifyCopy);
-
-    const reviewSummary = document.createElement("div");
-    reviewSummary.id = "provision-review-summary";
-    reviewSummary.className = "provision-review-summary";
-    const checksBox = document.createElement("div");
-    checksBox.id = "provision-checks";
-    checksBox.className = "provision-checks";
-    const statusMsg = document.createElement("p");
-    statusMsg.id = "provision-status";
-    statusMsg.className = "panel-sub";
-    reviewContent.append(verifyBanner, reviewSummary, checksBox, statusMsg);
-
-    // --- Sticky Footer ---
-    const footer = document.createElement("footer");
-    footer.className = "provision-footer";
-    footer.hidden = isInitial && !activeSetupToken;
-
-    const prevBtn = document.createElement("md-outlined-button");
-    prevBtn.id = "provision-prev-btn";
-    prevBtn.type = "button";
-    prevBtn.textContent = t("setup.wizard.prev", "← 이전");
-    prevBtn.onclick = () => {
-      stepProvisionWizard(wizard, "prev");
-      syncWizardView("back");
-    };
-
-    const footerMeta = document.createElement("span");
-    footerMeta.id = "provision-footer-meta";
-    footerMeta.className = "provision-footer-meta";
-
-    const footerRight = document.createElement("div");
-    footerRight.className = "provision-footer-actions";
-
-    const skipBtn = document.createElement("md-text-button");
-    skipBtn.id = "provision-skip-btn";
-    skipBtn.type = "button";
-    skipBtn.textContent = t("setup.wizard.dropModule", "이번엔 제외하고 넘어가기");
-    skipBtn.onclick = () => {
-      const cur = wizard.steps[wizard.index];
-      if (!cur || cur.phase !== "fork") return;
-      const mod = PROVISION_FORK_MODULES.find(m => m.id === cur.id);
-      if (mod) {
-        toggles[mod.toggleKey] = false;
-        clearStepErrors(cur.id);
-        const ctrl = moduleCardControls[mod.id];
-        if (ctrl) {
-          ctrl.checkbox.checked = false;
-          ctrl.card.classList.remove("is-selected");
-        }
-      }
-      stepProvisionWizard(wizard, "drop");
-      syncWizardView("drop");
-    };
-
-    const nextBtn = document.createElement("md-filled-button");
-    nextBtn.id = "provision-next-btn";
-    nextBtn.type = "button";
-    nextBtn.textContent = t("setup.wizard.next", "다음 →");
-    nextBtn.onclick = () => {
-      const cur = wizard.steps[wizard.index];
-      if (!checkAndShowStepErrors(cur.id)) return;
-      if (isInitial && cur.id === "agent") {
-        activateSetupDockBridge();
-      }
-      stepProvisionWizard(wizard, "next");
-      syncWizardView("forward");
-    };
-
-    const dryBtn = document.createElement("md-outlined-button");
-    dryBtn.id = "provision-dry-run-btn";
-    dryBtn.type = "button";
-    dryBtn.hidden = true;
-    dryBtn.textContent = t("setup.review.verify.retryBtn", "다시 검증");
-
-    const applyBtn = document.createElement("md-filled-button");
-    applyBtn.id = "provision-apply-btn";
-    applyBtn.type = "button";
-    applyBtn.textContent = isInitial
-      ? t("setup.applyInitialBtn", "구성 적용 및 NERV 시작")
-      : t("setup.applyWorkspaceBtn", "워크스페이스 일괄 생성");
-
-    footerRight.append(skipBtn, nextBtn, dryBtn, applyBtn);
-    footer.append(prevBtn, footerMeta, footerRight);
-    shell.append(footer);
-
-
-    reviewCtrl = initProvisionReviewAndLifecycle({
-      mode, isInitial, opts, toggles, wizard, provState, overlay, stepPill, allHelpBtn, stepper, body, syncContextAside, fields, stepCards, stepHeadings, stepWhatEls, stepPhaseBadges, toggleControls, moduleCardControls, clearFieldError, collectRepoRows, collectSeatRows, checkAndShowStepErrors, repoEntries, seatEntries, setForkModuleSelected, syncSeatRepoOptions, syncAllHarnessSelects, harnessBadges, wsModeBlock, joinPublishSeatsCb, joinSendHandoffsCb, modulesSummary, reindexRepoRows, addRepoRow, reindexSeatRows, addSeatRow, verifyBanner, verifyIcon, verifyTitle, verifyDesc, reviewSummary, checksBox, statusMsg, prevBtn, footerMeta, skipBtn, nextBtn, dryBtn, applyBtn,
-    });
-    return overlay;
+    return { reindexSeatRows, addSeatRow };
   }
   function initProvisionReviewAndLifecycle(ctx) {
     const {
@@ -11582,322 +11593,6 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     }
   }
 
-  let mermaidLoaderPromise = null;
-  let mermaidRenderSeq = 0;
-
-  function ensureMermaid() {
-    if (window.mermaid) return Promise.resolve(window.mermaid);
-    if (mermaidLoaderPromise) return mermaidLoaderPromise;
-    mermaidLoaderPromise = new Promise((resolve, reject) => {
-      const s = document.createElement("script");
-      s.src = BASE + "/vendor/mermaid.min.js";
-      s.async = true;
-      s.onload = () => {
-        if (window.mermaid) resolve(window.mermaid);
-        else reject(new Error("mermaid unavailable"));
-      };
-      s.onerror = () => reject(new Error("failed to load mermaid"));
-      document.head.append(s);
-    });
-    return mermaidLoaderPromise;
-  }
-
-  function parseSvgNaturalSize(svgEl) {
-    if (!svgEl) return {w: 0, h: 0};
-    const vb = svgEl.getAttribute("viewBox");
-    if (vb) {
-      const parts = vb.trim().split(/[\s,]+/).map(Number);
-      if (parts.length === 4 && parts[2] > 0 && parts[3] > 0) {
-        return {w: parts[2], h: parts[3]};
-      }
-    }
-    const w = parseFloat(svgEl.getAttribute("width")) || 0;
-    const h = parseFloat(svgEl.getAttribute("height")) || 0;
-    return {w, h};
-  }
-
-  function openMermaidModal(svgText, title = "") {
-    if (!svgText) return;
-    const backdrop = document.createElement("div");
-    backdrop.className = "mermaid-modal-backdrop";
-    backdrop.setAttribute("role", "dialog");
-    backdrop.setAttribute("aria-modal", "true");
-    backdrop.setAttribute("aria-label", title || t("shell.mermaid.modalAria", "Mermaid 다이어그램 확대 보기"));
-
-    const modal = document.createElement("div");
-    modal.className = "mermaid-modal";
-
-    const head = document.createElement("header");
-    head.className = "mermaid-modal-head";
-    const heading = document.createElement("strong");
-    heading.textContent = title || t("shell.mermaid.title", "Mermaid 다이어그램");
-
-    const controls = document.createElement("div");
-    controls.className = "mermaid-modal-controls";
-    const zoomOutBtn = document.createElement("md-icon-button");
-    zoomOutBtn.type = "button";
-    zoomOutBtn.className = "dock-icon-btn";
-    zoomOutBtn.textContent = "−";
-    zoomOutBtn.title = t("shell.mermaid.zoomOut", "축소");
-
-    const zoomResetBtn = document.createElement("md-text-button");
-    zoomResetBtn.type = "button";
-    zoomResetBtn.className = "dock-icon-btn";
-    zoomResetBtn.textContent = "100%";
-    zoomResetBtn.title = t("shell.mermaid.zoomReset", "원래 크기 (100%)");
-
-    const zoomFitBtn = document.createElement("md-text-button");
-    zoomFitBtn.type = "button";
-    zoomFitBtn.className = "dock-icon-btn";
-    zoomFitBtn.textContent = t("shell.mermaid.fit", "맞춤");
-    zoomFitBtn.title = t("shell.mermaid.fitTitle", "화면에 맞추기");
-
-    const zoomInBtn = document.createElement("md-icon-button");
-    zoomInBtn.type = "button";
-    zoomInBtn.className = "dock-icon-btn";
-    zoomInBtn.textContent = "+";
-    zoomInBtn.title = t("shell.mermaid.zoomIn", "확대");
-
-    const closeBtn = document.createElement("md-text-button");
-    closeBtn.type = "button";
-    closeBtn.className = "dock-icon-btn";
-    closeBtn.textContent = t("shell.mermaid.close", "닫기");
-
-    controls.append(zoomOutBtn, zoomResetBtn, zoomFitBtn, zoomInBtn, closeBtn);
-    head.append(heading, controls);
-
-    const stage = document.createElement("div");
-    stage.className = "mermaid-modal-stage";
-    const canvas = document.createElement("div");
-    canvas.className = "mermaid-modal-canvas";
-    canvas.innerHTML = svgText;
-    const svgEl = canvas.querySelector("svg");
-    const natural = parseSvgNaturalSize(svgEl);
-    if (svgEl && natural.w > 0 && natural.h > 0) {
-      svgEl.removeAttribute("width");
-      svgEl.removeAttribute("height");
-      svgEl.style.maxWidth = "none";
-      svgEl.style.width = `${Math.round(natural.w)}px`;
-      svgEl.style.height = `${Math.round(natural.h)}px`;
-    }
-    stage.append(canvas);
-
-    modal.append(head, stage);
-    backdrop.append(modal);
-
-    let scale = 1;
-    let panX = 0;
-    let panY = 0;
-    const applyTransform = () => {
-      canvas.style.transform = `translate(${panX}px, ${panY}px) scale(${scale})`;
-      zoomResetBtn.textContent = `${Math.round(scale * 100)}%`;
-    };
-    const setScale = next => {
-      scale = Math.max(0.25, Math.min(4.0, Math.round(next * 100) / 100));
-      applyTransform();
-    };
-    const fitToStage = () => {
-      panX = 0;
-      panY = 0;
-      if (natural.w > 0 && natural.h > 0) {
-        const stageW = Math.max(320, stage.clientWidth - 64);
-        const stageH = Math.max(240, stage.clientHeight - 64);
-        const fit = Math.min(stageW / natural.w, stageH / natural.h, 1.5);
-        scale = Math.max(0.35, Math.min(2.5, Math.round(fit * 100) / 100));
-      } else {
-        scale = 1;
-      }
-      applyTransform();
-    };
-    zoomOutBtn.onclick = () => setScale(scale - 0.2);
-    zoomInBtn.onclick = () => setScale(scale + 0.2);
-    zoomResetBtn.onclick = () => { scale = 1; panX = 0; panY = 0; applyTransform(); };
-    zoomFitBtn.onclick = fitToStage;
-
-    stage.addEventListener("wheel", e => {
-      e.preventDefault();
-      const delta = e.deltaY < 0 ? 0.15 : -0.15;
-      setScale(scale + delta);
-    }, {passive: false});
-
-    let dragging = false;
-    let dragX = 0;
-    let dragY = 0;
-    stage.addEventListener("mousedown", e => {
-      dragging = true;
-      dragX = e.clientX - panX;
-      dragY = e.clientY - panY;
-      stage.classList.add("panning");
-    });
-    const onMove = e => {
-      if (!dragging) return;
-      panX = e.clientX - dragX;
-      panY = e.clientY - dragY;
-      applyTransform();
-    };
-    const onUp = () => {
-      dragging = false;
-      stage.classList.remove("panning");
-    };
-    const close = () => {
-      document.removeEventListener("keydown", onKey);
-      window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
-      backdrop.remove();
-    };
-    const onKey = e => { if (e.key === "Escape") close(); };
-    closeBtn.onclick = close;
-    backdrop.addEventListener("click", e => { if (e.target === backdrop) close(); });
-    document.addEventListener("keydown", onKey);
-    window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
-
-    document.body.append(backdrop);
-    fitToStage();
-  }
-
-  function createMermaidBlock(source, title = "", opts = {}) {
-    const scrollDock = opts.scrollDock !== false;
-    const wrap = document.createElement("div");
-    wrap.className = "dock-mermaid-wrap";
-    const head = document.createElement("div");
-    head.className = "dock-mermaid-head";
-    const label = document.createElement("span");
-    label.textContent = title || t("shell.mermaid.title", "Mermaid 다이어그램");
-    const headBtns = document.createElement("div");
-    headBtns.className = "dock-mermaid-btns";
-    const expandBtn = document.createElement("button");
-    expandBtn.type = "button";
-    expandBtn.className = "dock-mermaid-toggle";
-    expandBtn.textContent = t("shell.mermaid.zoomIn", "확대");
-    expandBtn.hidden = true;
-    const toggleBtn = document.createElement("button");
-    toggleBtn.type = "button";
-    toggleBtn.className = "dock-mermaid-toggle";
-    toggleBtn.textContent = t("shell.mermaid.viewCode", "코드 보기");
-    headBtns.append(expandBtn, toggleBtn);
-    head.append(label, headBtns);
-
-    const canvas = document.createElement("div");
-    canvas.className = "dock-mermaid-canvas";
-    canvas.textContent = t("shell.mermaid.rendering", "다이어그램을 렌더링하는 중...");
-    let renderedSvg = "";
-
-    const pre = document.createElement("pre");
-    pre.className = "dock-mermaid-source";
-    pre.hidden = true;
-    const code = document.createElement("code");
-    code.textContent = source;
-    pre.append(code);
-
-    toggleBtn.onclick = () => {
-      const showSource = pre.hidden;
-      pre.hidden = !showSource;
-      canvas.hidden = showSource;
-      toggleBtn.textContent = showSource ? t("shell.mermaid.viewDiagram", "다이어그램 보기") : t("shell.mermaid.viewCode", "코드 보기");
-    };
-    const openModal = () => { if (renderedSvg) openMermaidModal(renderedSvg, title || t("shell.mermaid.title", "Mermaid 다이어그램")); };
-    expandBtn.onclick = openModal;
-    canvas.onclick = openModal;
-
-    wrap.append(head, canvas, pre);
-
-    let renderStarted = false;
-    const runRender = () => {
-      if (renderStarted) return;
-      renderStarted = true;
-      let id = "";
-      ensureMermaid()
-        .then(async mmd => {
-          const isDark = document.documentElement.dataset.theme === "dark" ||
-            (!document.documentElement.dataset.theme && window.matchMedia?.("(prefers-color-scheme: dark)")?.matches);
-          const fontFamily = (getComputedStyle(document.documentElement).getPropertyValue("--nerv-font-sans") || "").trim()
-            || 'Inter, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif';
-          mmd.initialize({
-            startOnLoad: false,
-            securityLevel: "strict",
-            suppressErrorRendering: true,
-            theme: isDark ? "dark" : "default",
-            fontFamily,
-            flowchart: { useMaxWidth: false, htmlLabels: true },
-            sequence: { useMaxWidth: false },
-            state: { useMaxWidth: false },
-            class: { useMaxWidth: false },
-            er: { useMaxWidth: false },
-            themeVariables: {
-              fontFamily
-            }
-          });
-          if (typeof mmd.parse === "function") {
-            const valid = await mmd.parse(source, {suppressErrors: true});
-            if (!valid) throw new Error("invalid mermaid syntax");
-          }
-          id = "dock-mmd-" + (++mermaidRenderSeq);
-          const out = await mmd.render(id, source);
-          const svgText = typeof out === "string" ? out : out?.svg || "";
-          if (!svgText || /Syntax error in text/i.test(svgText)) throw new Error("invalid mermaid svg");
-          renderedSvg = svgText;
-          canvas.innerHTML = svgText;
-          const svgEl = canvas.querySelector("svg");
-          const natural = parseSvgNaturalSize(svgEl);
-          if (svgEl && natural.w > 0 && natural.h > 0) {
-            const availW = Math.max(260, (canvas.clientWidth || 340) - 24);
-            const targetW = natural.w <= availW
-              ? Math.round(natural.w)
-              : Math.min(Math.round(natural.w), Math.max(availW, Math.round(natural.w * 0.72)));
-            const targetH = Math.round(targetW * (natural.h / natural.w));
-            svgEl.removeAttribute("width");
-            svgEl.removeAttribute("height");
-            svgEl.style.maxWidth = "none";
-            svgEl.style.width = `${targetW}px`;
-            svgEl.style.height = `${targetH}px`;
-            canvas.classList.toggle("scrollable", targetW > availW);
-          }
-          canvas.classList.add("zoomable");
-          canvas.title = canvas.classList.contains("scrollable")
-            ? t("shell.diagram.zoomHintScroll", "가로 스크롤 또는 클릭하여 크게 보기 (확대/축소 가능)")
-            : t("shell.diagram.zoomHint", "클릭하여 크게 보기 (확대/축소 가능)");
-          expandBtn.hidden = false;
-          if (scrollDock) scrollDockToBottom(false);
-        })
-        .catch(() => {
-          canvas.hidden = true;
-          pre.hidden = false;
-          toggleBtn.hidden = true;
-          if (scrollDock) scrollDockToBottom(false);
-        })
-        .finally(() => {
-          if (id) {
-            document.getElementById("d" + id)?.remove();
-            const orphan = document.getElementById(id);
-            if (orphan && !canvas.contains(orphan)) orphan.remove();
-          }
-        });
-    };
-
-    const scheduleRender = () => {
-      const closedDetails = wrap.closest?.("details:not([open])");
-      if (closedDetails) {
-        const onToggle = () => {
-          if (closedDetails.open) {
-            closedDetails.removeEventListener("toggle", onToggle);
-            scheduleRender();
-          }
-        };
-        closedDetails.addEventListener("toggle", onToggle);
-        return;
-      }
-      runRender();
-    };
-    queueMicrotask(scheduleRender);
-    return wrap;
-  }
-
-  function renderMermaid(parent, source, title = "") {
-    if (!parent) return;
-    parent.append(createMermaidBlock(String(source || ""), String(title || ""), {scrollDock: false}));
-  }
-
   function isSafeMarkdownHref(href) {
     const u = String(href || "").trim();
     if (!u) return false;
@@ -12429,6 +12124,322 @@ Return JSON with title and milestones, a nonempty array of objects with descript
 
   function renderDockMarkdown(container, raw) {
     renderMarkdown(container, raw, { className: "dock-md", scrollDock: true });
+  }
+
+  let mermaidLoaderPromise = null;
+  let mermaidRenderSeq = 0;
+
+  function ensureMermaid() {
+    if (window.mermaid) return Promise.resolve(window.mermaid);
+    if (mermaidLoaderPromise) return mermaidLoaderPromise;
+    mermaidLoaderPromise = new Promise((resolve, reject) => {
+      const s = document.createElement("script");
+      s.src = BASE + "/vendor/mermaid.min.js";
+      s.async = true;
+      s.onload = () => {
+        if (window.mermaid) resolve(window.mermaid);
+        else reject(new Error("mermaid unavailable"));
+      };
+      s.onerror = () => reject(new Error("failed to load mermaid"));
+      document.head.append(s);
+    });
+    return mermaidLoaderPromise;
+  }
+
+  function parseSvgNaturalSize(svgEl) {
+    if (!svgEl) return {w: 0, h: 0};
+    const vb = svgEl.getAttribute("viewBox");
+    if (vb) {
+      const parts = vb.trim().split(/[\s,]+/).map(Number);
+      if (parts.length === 4 && parts[2] > 0 && parts[3] > 0) {
+        return {w: parts[2], h: parts[3]};
+      }
+    }
+    const w = parseFloat(svgEl.getAttribute("width")) || 0;
+    const h = parseFloat(svgEl.getAttribute("height")) || 0;
+    return {w, h};
+  }
+
+  function openMermaidModal(svgText, title = "") {
+    if (!svgText) return;
+    const backdrop = document.createElement("div");
+    backdrop.className = "mermaid-modal-backdrop";
+    backdrop.setAttribute("role", "dialog");
+    backdrop.setAttribute("aria-modal", "true");
+    backdrop.setAttribute("aria-label", title || t("shell.mermaid.modalAria", "Mermaid 다이어그램 확대 보기"));
+
+    const modal = document.createElement("div");
+    modal.className = "mermaid-modal";
+
+    const head = document.createElement("header");
+    head.className = "mermaid-modal-head";
+    const heading = document.createElement("strong");
+    heading.textContent = title || t("shell.mermaid.title", "Mermaid 다이어그램");
+
+    const controls = document.createElement("div");
+    controls.className = "mermaid-modal-controls";
+    const zoomOutBtn = document.createElement("md-icon-button");
+    zoomOutBtn.type = "button";
+    zoomOutBtn.className = "dock-icon-btn";
+    zoomOutBtn.textContent = "−";
+    zoomOutBtn.title = t("shell.mermaid.zoomOut", "축소");
+
+    const zoomResetBtn = document.createElement("md-text-button");
+    zoomResetBtn.type = "button";
+    zoomResetBtn.className = "dock-icon-btn";
+    zoomResetBtn.textContent = "100%";
+    zoomResetBtn.title = t("shell.mermaid.zoomReset", "원래 크기 (100%)");
+
+    const zoomFitBtn = document.createElement("md-text-button");
+    zoomFitBtn.type = "button";
+    zoomFitBtn.className = "dock-icon-btn";
+    zoomFitBtn.textContent = t("shell.mermaid.fit", "맞춤");
+    zoomFitBtn.title = t("shell.mermaid.fitTitle", "화면에 맞추기");
+
+    const zoomInBtn = document.createElement("md-icon-button");
+    zoomInBtn.type = "button";
+    zoomInBtn.className = "dock-icon-btn";
+    zoomInBtn.textContent = "+";
+    zoomInBtn.title = t("shell.mermaid.zoomIn", "확대");
+
+    const closeBtn = document.createElement("md-text-button");
+    closeBtn.type = "button";
+    closeBtn.className = "dock-icon-btn";
+    closeBtn.textContent = t("shell.mermaid.close", "닫기");
+
+    controls.append(zoomOutBtn, zoomResetBtn, zoomFitBtn, zoomInBtn, closeBtn);
+    head.append(heading, controls);
+
+    const stage = document.createElement("div");
+    stage.className = "mermaid-modal-stage";
+    const canvas = document.createElement("div");
+    canvas.className = "mermaid-modal-canvas";
+    canvas.innerHTML = svgText;
+    const svgEl = canvas.querySelector("svg");
+    const natural = parseSvgNaturalSize(svgEl);
+    if (svgEl && natural.w > 0 && natural.h > 0) {
+      svgEl.removeAttribute("width");
+      svgEl.removeAttribute("height");
+      svgEl.style.maxWidth = "none";
+      svgEl.style.width = `${Math.round(natural.w)}px`;
+      svgEl.style.height = `${Math.round(natural.h)}px`;
+    }
+    stage.append(canvas);
+
+    modal.append(head, stage);
+    backdrop.append(modal);
+
+    let scale = 1;
+    let panX = 0;
+    let panY = 0;
+    const applyTransform = () => {
+      canvas.style.transform = `translate(${panX}px, ${panY}px) scale(${scale})`;
+      zoomResetBtn.textContent = `${Math.round(scale * 100)}%`;
+    };
+    const setScale = next => {
+      scale = Math.max(0.25, Math.min(4.0, Math.round(next * 100) / 100));
+      applyTransform();
+    };
+    const fitToStage = () => {
+      panX = 0;
+      panY = 0;
+      if (natural.w > 0 && natural.h > 0) {
+        const stageW = Math.max(320, stage.clientWidth - 64);
+        const stageH = Math.max(240, stage.clientHeight - 64);
+        const fit = Math.min(stageW / natural.w, stageH / natural.h, 1.5);
+        scale = Math.max(0.35, Math.min(2.5, Math.round(fit * 100) / 100));
+      } else {
+        scale = 1;
+      }
+      applyTransform();
+    };
+    zoomOutBtn.onclick = () => setScale(scale - 0.2);
+    zoomInBtn.onclick = () => setScale(scale + 0.2);
+    zoomResetBtn.onclick = () => { scale = 1; panX = 0; panY = 0; applyTransform(); };
+    zoomFitBtn.onclick = fitToStage;
+
+    stage.addEventListener("wheel", e => {
+      e.preventDefault();
+      const delta = e.deltaY < 0 ? 0.15 : -0.15;
+      setScale(scale + delta);
+    }, {passive: false});
+
+    let dragging = false;
+    let dragX = 0;
+    let dragY = 0;
+    stage.addEventListener("mousedown", e => {
+      dragging = true;
+      dragX = e.clientX - panX;
+      dragY = e.clientY - panY;
+      stage.classList.add("panning");
+    });
+    const onMove = e => {
+      if (!dragging) return;
+      panX = e.clientX - dragX;
+      panY = e.clientY - dragY;
+      applyTransform();
+    };
+    const onUp = () => {
+      dragging = false;
+      stage.classList.remove("panning");
+    };
+    const close = () => {
+      document.removeEventListener("keydown", onKey);
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+      backdrop.remove();
+    };
+    const onKey = e => { if (e.key === "Escape") close(); };
+    closeBtn.onclick = close;
+    backdrop.addEventListener("click", e => { if (e.target === backdrop) close(); });
+    document.addEventListener("keydown", onKey);
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+
+    document.body.append(backdrop);
+    fitToStage();
+  }
+
+  function createMermaidBlock(source, title = "", opts = {}) {
+    const scrollDock = opts.scrollDock !== false;
+    const wrap = document.createElement("div");
+    wrap.className = "dock-mermaid-wrap";
+    const head = document.createElement("div");
+    head.className = "dock-mermaid-head";
+    const label = document.createElement("span");
+    label.textContent = title || t("shell.mermaid.title", "Mermaid 다이어그램");
+    const headBtns = document.createElement("div");
+    headBtns.className = "dock-mermaid-btns";
+    const expandBtn = document.createElement("button");
+    expandBtn.type = "button";
+    expandBtn.className = "dock-mermaid-toggle";
+    expandBtn.textContent = t("shell.mermaid.zoomIn", "확대");
+    expandBtn.hidden = true;
+    const toggleBtn = document.createElement("button");
+    toggleBtn.type = "button";
+    toggleBtn.className = "dock-mermaid-toggle";
+    toggleBtn.textContent = t("shell.mermaid.viewCode", "코드 보기");
+    headBtns.append(expandBtn, toggleBtn);
+    head.append(label, headBtns);
+
+    const canvas = document.createElement("div");
+    canvas.className = "dock-mermaid-canvas";
+    canvas.textContent = t("shell.mermaid.rendering", "다이어그램을 렌더링하는 중...");
+    let renderedSvg = "";
+
+    const pre = document.createElement("pre");
+    pre.className = "dock-mermaid-source";
+    pre.hidden = true;
+    const code = document.createElement("code");
+    code.textContent = source;
+    pre.append(code);
+
+    toggleBtn.onclick = () => {
+      const showSource = pre.hidden;
+      pre.hidden = !showSource;
+      canvas.hidden = showSource;
+      toggleBtn.textContent = showSource ? t("shell.mermaid.viewDiagram", "다이어그램 보기") : t("shell.mermaid.viewCode", "코드 보기");
+    };
+    const openModal = () => { if (renderedSvg) openMermaidModal(renderedSvg, title || t("shell.mermaid.title", "Mermaid 다이어그램")); };
+    expandBtn.onclick = openModal;
+    canvas.onclick = openModal;
+
+    wrap.append(head, canvas, pre);
+
+    let renderStarted = false;
+    const runRender = () => {
+      if (renderStarted) return;
+      renderStarted = true;
+      let id = "";
+      ensureMermaid()
+        .then(async mmd => {
+          const isDark = document.documentElement.dataset.theme === "dark" ||
+            (!document.documentElement.dataset.theme && window.matchMedia?.("(prefers-color-scheme: dark)")?.matches);
+          const fontFamily = (getComputedStyle(document.documentElement).getPropertyValue("--nerv-font-sans") || "").trim()
+            || 'Inter, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif';
+          mmd.initialize({
+            startOnLoad: false,
+            securityLevel: "strict",
+            suppressErrorRendering: true,
+            theme: isDark ? "dark" : "default",
+            fontFamily,
+            flowchart: { useMaxWidth: false, htmlLabels: true },
+            sequence: { useMaxWidth: false },
+            state: { useMaxWidth: false },
+            class: { useMaxWidth: false },
+            er: { useMaxWidth: false },
+            themeVariables: {
+              fontFamily
+            }
+          });
+          if (typeof mmd.parse === "function") {
+            const valid = await mmd.parse(source, {suppressErrors: true});
+            if (!valid) throw new Error("invalid mermaid syntax");
+          }
+          id = "dock-mmd-" + (++mermaidRenderSeq);
+          const out = await mmd.render(id, source);
+          const svgText = typeof out === "string" ? out : out?.svg || "";
+          if (!svgText || /Syntax error in text/i.test(svgText)) throw new Error("invalid mermaid svg");
+          renderedSvg = svgText;
+          canvas.innerHTML = svgText;
+          const svgEl = canvas.querySelector("svg");
+          const natural = parseSvgNaturalSize(svgEl);
+          if (svgEl && natural.w > 0 && natural.h > 0) {
+            const availW = Math.max(260, (canvas.clientWidth || 340) - 24);
+            const targetW = natural.w <= availW
+              ? Math.round(natural.w)
+              : Math.min(Math.round(natural.w), Math.max(availW, Math.round(natural.w * 0.72)));
+            const targetH = Math.round(targetW * (natural.h / natural.w));
+            svgEl.removeAttribute("width");
+            svgEl.removeAttribute("height");
+            svgEl.style.maxWidth = "none";
+            svgEl.style.width = `${targetW}px`;
+            svgEl.style.height = `${targetH}px`;
+            canvas.classList.toggle("scrollable", targetW > availW);
+          }
+          canvas.classList.add("zoomable");
+          canvas.title = canvas.classList.contains("scrollable")
+            ? t("shell.diagram.zoomHintScroll", "가로 스크롤 또는 클릭하여 크게 보기 (확대/축소 가능)")
+            : t("shell.diagram.zoomHint", "클릭하여 크게 보기 (확대/축소 가능)");
+          expandBtn.hidden = false;
+          if (scrollDock) scrollDockToBottom(false);
+        })
+        .catch(() => {
+          canvas.hidden = true;
+          pre.hidden = false;
+          toggleBtn.hidden = true;
+          if (scrollDock) scrollDockToBottom(false);
+        })
+        .finally(() => {
+          if (id) {
+            document.getElementById("d" + id)?.remove();
+            const orphan = document.getElementById(id);
+            if (orphan && !canvas.contains(orphan)) orphan.remove();
+          }
+        });
+    };
+
+    const scheduleRender = () => {
+      const closedDetails = wrap.closest?.("details:not([open])");
+      if (closedDetails) {
+        const onToggle = () => {
+          if (closedDetails.open) {
+            closedDetails.removeEventListener("toggle", onToggle);
+            scheduleRender();
+          }
+        };
+        closedDetails.addEventListener("toggle", onToggle);
+        return;
+      }
+      runRender();
+    };
+    queueMicrotask(scheduleRender);
+    return wrap;
+  }
+
+  function renderMermaid(parent, source, title = "") {
+    if (!parent) return;
+    parent.append(createMermaidBlock(String(source || ""), String(title || ""), {scrollDock: false}));
   }
 
   function splitThinkingFromText(rawText, explicitThinking = "") {

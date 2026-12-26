@@ -8,7 +8,7 @@ const vm = require("node:vm");
 const uiRoot = path.resolve(__dirname, "..");
 const webappDir = path.join(uiRoot, "shell-ui/src/main/webapp");
 const markedUmd = require(path.join(webappDir, "vendor/marked.umd.js"));
-const modalsJs = fs.readFileSync(path.join(webappDir, "js/40-modals.js"), "utf8");
+const modalsJs = fs.readFileSync(path.join(webappDir, "js/40-modals.js"), "utf8") + "\n" + fs.readFileSync(path.join(webappDir, "js/41-dock-activity-format.js"), "utf8");
 
 function makeFakeElement(tag) {
   const classes = new Set();
@@ -50,7 +50,7 @@ function makeFakeElement(tag) {
 function loadRenderer() {
   const start = modalsJs.indexOf("  function isSafeMarkdownHref(");
   const end = modalsJs.indexOf("  function splitThinkingFromText(");
-  assert.ok(start > 0 && end > start, "could not locate unified markdown renderer in 40-modals.js");
+  assert.ok(start >= 0 && end > start, "could not locate unified markdown renderer in 40-modals.js");
   const snippet = modalsJs.slice(start, end) + "\nmodule.exports = { renderMarkdown, renderDockMarkdown, isSafeMarkdownHref };";
   const mermaidBlocks = [];
   const sandbox = {

@@ -12,7 +12,7 @@ function read(rel) {
 }
 
 test("CASE-NERV-713: mobile (360~720px) toolbar, #bg-ops-popover, /inbox option stack, tab scroll, sticky matrix first column, and 1-line chip bars", () => {
-  const baseCss = read("shell-ui/src/main/webapp/css/01-base-and-shell.css");
+  const baseCss = read("shell-ui/src/main/webapp/css/01-shell-layout.css") + "\n" + read("shell-ui/src/main/webapp/css/01b-base-controls.css");
   const drawerCss = read("shell-ui/src/main/webapp/css/18-domain-hubs-and-drawers.css");
   const mobileCss = read("shell-ui/src/main/webapp/css/22-mobile-deck-responsive.css");
   const consoleCss = read("shell-ui/src/main/webapp/console.css");
