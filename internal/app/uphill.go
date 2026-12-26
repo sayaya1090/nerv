@@ -198,11 +198,11 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 		markInstDelivered()
 		more := turn < maxFollowUpNudgeTurns && !out.NeedsUserInput && s.hasPendingCaseSteering(c.ID, seat.Zone, seat.SeatID, sessID, owned)
 		if req.autonomous || more {
-			fresh, err := s.LoadCase(ctx, c.ID)
+			fresh, events, err := s.LoadCaseWithEvents(ctx, c.ID)
 			if err != nil {
 				return InvestigateResult{}, err
 			}
-			if fresh.Aborted || hasUnresolvedBlockingDecision(fresh) {
+			if fresh.Aborted || hasUnresolvedBlockingDecision(fresh) || operatorHold(fresh, events) != "" {
 				return InvestigateResult{CaseID: c.ID, SeatID: seat.SeatID, SessionID: sessID, RunID: runID, Findings: out.Text, ResultingHillState: fresh.State}, nil
 			}
 		}

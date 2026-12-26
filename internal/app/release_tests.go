@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/core/ledger"
 	"github.com/sayaya1090/nerv/internal/core/zone"
@@ -363,6 +364,33 @@ func (s *Service) RecoverReleaseTests(ctx context.Context) error {
 		r := rels[id]
 		if s.GetReleaseArchive(r.ReleaseID, zone.Secure, r.Zone).Archived {
 			continue
+		}
+		if r.State.CanDeploy() {
+			for _, m := range r.TestSchedule {
+				if m.Mode != delivery.MilestoneModeAgentAuto || (m.Status != delivery.MilestoneRunning && m.Status != delivery.MilestonePassed) || m.VerificationCaseID == "" || r.StageBlockedByUpstream(m.StageID) {
+					continue
+				}
+				current, events, err := s.LoadCaseWithEvents(ctx, m.VerificationCaseID)
+				if err != nil {
+					failures = append(failures, err)
+					continue
+				}
+				save := pendingVerification(events)
+				if save == nil || current.State == caseflow.Verified || operatorHold(current, events) != "" {
+					continue
+				}
+				if m.Status == delivery.MilestonePassed {
+					if current.VerificationTarget == nil || current.VerificationTarget.CandidateSHA != r.Deployment.CandidateSHA {
+						continue
+					}
+					_, err = s.savePendingVerification(ctx, current, save)
+				} else {
+					_, _, err = s.RunReleaseAgentVerificationMilestone(ctx, id, m.MilestoneID, false)
+				}
+				if err != nil {
+					failures = append(failures, err)
+				}
+			}
 		}
 		if r.State.CanDeploy() && slices.ContainsFunc(r.TestSchedule, func(m delivery.TestMilestone) bool {
 			if m.Trigger == "dispatch" {

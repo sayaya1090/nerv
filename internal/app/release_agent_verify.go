@@ -42,7 +42,7 @@ func checkVerificationBinding(rel delivery.Release, m delivery.TestMilestone, ca
 	return nil
 }
 
-func (s *Service) checkConsultationTarget(ctx context.Context, c *caseflow.Case) error {
+func (s *Service) checkConsultationTarget(ctx context.Context, c *caseflow.Case, requireResult bool) error {
 	target := c.VerificationTarget
 	if target == nil {
 		return nil
@@ -58,7 +58,13 @@ func (s *Service) checkConsultationTarget(ctx context.Context, c *caseflow.Case)
 	}
 	for _, m := range rel.TestSchedule {
 		if m.MilestoneID == target.MilestoneID {
-			return checkVerificationBinding(rel, m, c.ID, target)
+			if err := checkVerificationBinding(rel, m, c.ID, target); err != nil {
+				return err
+			}
+			if requireResult && m.Status != delivery.MilestonePassed && m.Status != delivery.MilestoneFailed {
+				return fmt.Errorf("%w: %s 검증 결과가 아직 저장되지 않았습니다. 선행 조건과 검증 근거를 확인한 뒤 재개하세요.", ErrInvalidReleaseState, m.MilestoneID)
+			}
+			return nil
 		}
 	}
 	return fmt.Errorf("%w: 현재 계획에 검증 항목 %s이 없습니다", ErrVerificationMilestoneScopeDenied, target.MilestoneID)
@@ -69,6 +75,10 @@ func (s *Service) checkConsultationTarget(ctx context.Context, c *caseflow.Case)
 // transitions the milestone to `running`, and launches asynchronous read-only verification
 // when a delegate harness is registered for the assigned seat.
 func (s *Service) RunReleaseAgentVerificationMilestone(ctx context.Context, releaseID, milestoneID string, force bool) (delivery.Release, string, error) {
+	// Serialize lookup through binding so concurrent scheduler passes cannot
+	// create orphan cases before the release CAS chooses a winner.
+	s.verificationMu.Lock()
+	defer s.verificationMu.Unlock()
 	releaseID = strings.TrimSpace(releaseID)
 	milestoneID = strings.TrimSpace(milestoneID)
 	if releaseID == "" || milestoneID == "" {
@@ -99,6 +109,34 @@ func (s *Service) RunReleaseAgentVerificationMilestone(ctx context.Context, rele
 		return delivery.Release{}, "", err
 	}
 
+	if ms.VerificationCaseID != "" && ms.Status == delivery.MilestoneRunning {
+		current, events, err := s.LoadCaseWithEvents(ctx, ms.VerificationCaseID)
+		if err != nil {
+			return delivery.Release{}, "", err
+		}
+		if current.Aborted || current.State == caseflow.Closed || current.State == caseflow.Verified || unfinishedTodoReason(s.ListCaseSteps(current.ID, current.Zone, current.Zone)) != "" {
+			if !force {
+				return rel, current.ID, nil
+			}
+		}
+		if operatorHold(current, events) != "" || hasUnresolvedBlockingDecision(current) {
+			return rel, current.ID, nil
+		}
+		if save := pendingVerification(events); save != nil && !force && current.VerificationTarget != nil {
+			if current.VerificationTarget.CandidateSHA == rel.Deployment.CandidateSHA {
+				saved, err := s.savePendingVerification(ctx, current, save)
+				if err != nil {
+					return rel, current.ID, err
+				}
+				if saved {
+					releases, err := s.ListReleases(ctx, rel.Zone)
+					return releases[releaseID], current.ID, err
+				}
+			}
+			// A stale submission requires a fresh verification, not the old session.
+			force = true
+		}
+	}
 	candSHA := strings.TrimSpace(rel.Deployment.CandidateSHA)
 	// Hard Constraint 2 (Idempotency): Do not create duplicate verification cases for the same
 	// (release_id, milestone_id, candidate_sha) when an active or passed verification case exists.

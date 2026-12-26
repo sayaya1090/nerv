@@ -203,8 +203,8 @@ func (g *peerGroup) tool(ctx context.Context, method string, args json.RawMessag
 		return g.manageTodos(method, args)
 	}
 	systemCtx := ctx
-	if g.c.WorkspaceID != "" {
-		systemCtx = WithMCPCallerScope(ctx, MCPCallerScope{WorkspaceID: g.c.WorkspaceID, Role: "operator"})
+	if g.c.WorkspaceID != "" || g.c.VerificationTarget != nil {
+		systemCtx = WithMCPCallerScope(ctx, MCPCallerScope{WorkspaceID: g.c.WorkspaceID, Role: "operator", CaseID: g.c.ID, VerificationTarget: g.c.VerificationTarget})
 	}
 	if res, handled, err := g.svc.handleSystemMCP(systemCtx, g.owner, method, args); handled {
 		return res, err

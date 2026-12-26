@@ -972,7 +972,7 @@ func TestReleaseReplanInvalidatesVerificationAcrossReplay(t *testing.T) {
 			if err := write(scoped); !errors.Is(err, ErrInvalidReleaseState) || !strings.Contains(err.Error(), "st-stg") || !strings.Contains(err.Error(), "영수증") {
 				t.Fatalf("expected upstream guidance: %v", err)
 			}
-			if err := svc.checkConsultationTarget(ctx, &caseflow.Case{ID: caseID, Zone: zone.Secure, VerificationTarget: target}); !errors.Is(err, ErrInvalidReleaseState) {
+			if err := svc.checkConsultationTarget(ctx, &caseflow.Case{ID: caseID, Zone: zone.Secure, VerificationTarget: target}, false); !errors.Is(err, ErrInvalidReleaseState) {
 				t.Fatalf("stale consultation could resume: %v", err)
 			}
 			updated.StageStates = map[string]delivery.ReleaseState{"st-stg": delivery.ReleaseReleased}
@@ -995,6 +995,9 @@ func TestReleaseReplanInvalidatesVerificationAcrossReplay(t *testing.T) {
 			}
 			newTarget := *target
 			newTarget.CandidateSHA = updated.Deployment.CandidateSHA
+			if _, err := svc.OpenCaseWithOptions(ctx, OpenCaseOptions{ID: "CASE-NEW", Goal: "reverify", Zone: zone.Secure, MaxMinutes: 30, MaxCostUSD: 2, VerificationTarget: &newTarget}); err != nil {
+				t.Fatal(err)
+			}
 			current := WithMCPCallerScope(ctx, MCPCallerScope{CaseID: "CASE-NEW", VerificationTarget: &newTarget})
 			if err := write(current); err != nil {
 				t.Fatalf("valid deployment: %v", err)

@@ -1706,7 +1706,7 @@ func TestReadOnlyReviewKeepsIncompleteReason(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if judge.calls != 2 || res.ResultingHillState != caseflow.Coordinating {
+	if judge.calls != 1 || res.ResultingHillState != caseflow.Coordinating {
 		t.Fatalf("calls %d, result %+v", judge.calls, res)
 	}
 	count := 0
@@ -1715,8 +1715,8 @@ func TestReadOnlyReviewKeepsIncompleteReason(t *testing.T) {
 			count++
 		}
 	}
-	if count != 2 {
-		t.Fatalf("expected two assessments, got %d", count)
+	if count != 1 {
+		t.Fatalf("expected a single assessment without an automatic retry, got %d", count)
 	}
 }
 
