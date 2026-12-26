@@ -11,6 +11,19 @@
   function shouldRedirectToOnboarding(menuData, dismissed) {
     return Boolean(menuData?.onboarding?.needs_onboarding) && !dismissed;
   }
+  function resolveLegacyProjectsRedirect(rawPath) {
+    const clean = String(rawPath || "").split(/[?#]/)[0].replace(/\/+$/, "");
+    if (!clean || (clean !== "/projects" && !clean.startsWith("/projects/"))) return "";
+    if (Array.isArray(menus) && menus.some(m => m.id === "projects")) return "";
+    if (clean === "/projects") return "/releases/stages";
+    const rest = clean.slice(10);
+    if (!rest || rest === "new") return "/releases/stages/new";
+    if (rest.endsWith("/edit")) {
+      const stageId = rest.slice(0, -5).replace(/\/+$/, "");
+      return stageId ? ("/releases/stages/" + stageId) : "/releases/stages";
+    }
+    return "/releases/stages/" + rest;
+  }
   function menuPath() {
     const path = appPath();
     if (path === "/settings") return {id: "settings", title: t("menu.settings", "설정 및 환경 진단"), path: "/settings"};
@@ -710,23 +723,24 @@
   }
 
   function go(path, opts = {}) {
-    if (!opts.force && hasActiveDirtyForm() && String(path || "") !== appPath() && !pending) {
-      pending = {kind: "leave_dirty", targetPath: String(path || "")};
+    const resolvedTarget = resolveLegacyProjectsRedirect(path) || path;
+    if (!opts.force && hasActiveDirtyForm() && String(resolvedTarget || "") !== appPath() && !pending) {
+      pending = {kind: "leave_dirty", targetPath: String(resolvedTarget || "")};
       $("confirm-body").textContent = t("shell.confirm.leave_dirty_body", "저장하지 않은 변경 사항이 있습니다. 페이지를 이동하면 입력 내용이 사라집니다.");
       openConfirm("shell.confirm.leave_dirty_title", "저장되지 않은 변경 사항", "shell.apply.leave_dirty", "저장하지 않고 이동", {tone: "danger"});
       return Promise.resolve();
     }
     clearFormDirty();
-    if (provisionModeForPath(path)) {
+    if (provisionModeForPath(resolvedTarget)) {
       dockFilledPath = "";
-      history.pushState(null, "", buildAppURL(path));
-      syncProvisionRoute(path);
+      history.pushState(null, "", buildAppURL(resolvedTarget));
+      syncProvisionRoute(resolvedTarget);
       return Promise.resolve();
     }
     if (!zone) return Promise.resolve();
     dockFilledPath = "";
-    history.pushState(null,"",buildAppURL(path));
-    emitRouteState(path, menuPath()?.id || "", "");
+    history.pushState(null,"",buildAppURL(resolvedTarget));
+    emitRouteState(resolvedTarget, menuPath()?.id || "", "");
     return render();
   }
   function syncURL(path, replace = false) {
@@ -1011,6 +1025,13 @@
     const version = ++page, menu = menuPath();
     drawMenu();
     if (!menu) {
+      const legacyTarget = resolveLegacyProjectsRedirect(appPath());
+      if (legacyTarget) {
+        navInFlight = false;
+        history.replaceState(null, "", buildAppURL(legacyTarget));
+        emitRouteState(legacyTarget, menuPath()?.id || "", "");
+        return executeRender(opts, abortCtrl);
+      }
       navInFlight = false;
       runPageCleanups();
       $("nerv-view").replaceChildren();

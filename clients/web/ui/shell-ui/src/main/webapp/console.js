@@ -1157,6 +1157,19 @@
   function shouldRedirectToOnboarding(menuData, dismissed) {
     return Boolean(menuData?.onboarding?.needs_onboarding) && !dismissed;
   }
+  function resolveLegacyProjectsRedirect(rawPath) {
+    const clean = String(rawPath || "").split(/[?#]/)[0].replace(/\/+$/, "");
+    if (!clean || (clean !== "/projects" && !clean.startsWith("/projects/"))) return "";
+    if (Array.isArray(menus) && menus.some(m => m.id === "projects")) return "";
+    if (clean === "/projects") return "/releases/stages";
+    const rest = clean.slice(10);
+    if (!rest || rest === "new") return "/releases/stages/new";
+    if (rest.endsWith("/edit")) {
+      const stageId = rest.slice(0, -5).replace(/\/+$/, "");
+      return stageId ? ("/releases/stages/" + stageId) : "/releases/stages";
+    }
+    return "/releases/stages/" + rest;
+  }
   function menuPath() {
     const path = appPath();
     if (path === "/settings") return {id: "settings", title: t("menu.settings", "설정 및 환경 진단"), path: "/settings"};
@@ -1856,23 +1869,24 @@
   }
 
   function go(path, opts = {}) {
-    if (!opts.force && hasActiveDirtyForm() && String(path || "") !== appPath() && !pending) {
-      pending = {kind: "leave_dirty", targetPath: String(path || "")};
+    const resolvedTarget = resolveLegacyProjectsRedirect(path) || path;
+    if (!opts.force && hasActiveDirtyForm() && String(resolvedTarget || "") !== appPath() && !pending) {
+      pending = {kind: "leave_dirty", targetPath: String(resolvedTarget || "")};
       $("confirm-body").textContent = t("shell.confirm.leave_dirty_body", "저장하지 않은 변경 사항이 있습니다. 페이지를 이동하면 입력 내용이 사라집니다.");
       openConfirm("shell.confirm.leave_dirty_title", "저장되지 않은 변경 사항", "shell.apply.leave_dirty", "저장하지 않고 이동", {tone: "danger"});
       return Promise.resolve();
     }
     clearFormDirty();
-    if (provisionModeForPath(path)) {
+    if (provisionModeForPath(resolvedTarget)) {
       dockFilledPath = "";
-      history.pushState(null, "", buildAppURL(path));
-      syncProvisionRoute(path);
+      history.pushState(null, "", buildAppURL(resolvedTarget));
+      syncProvisionRoute(resolvedTarget);
       return Promise.resolve();
     }
     if (!zone) return Promise.resolve();
     dockFilledPath = "";
-    history.pushState(null,"",buildAppURL(path));
-    emitRouteState(path, menuPath()?.id || "", "");
+    history.pushState(null,"",buildAppURL(resolvedTarget));
+    emitRouteState(resolvedTarget, menuPath()?.id || "", "");
     return render();
   }
   function syncURL(path, replace = false) {
@@ -2157,6 +2171,13 @@
     const version = ++page, menu = menuPath();
     drawMenu();
     if (!menu) {
+      const legacyTarget = resolveLegacyProjectsRedirect(appPath());
+      if (legacyTarget) {
+        navInFlight = false;
+        history.replaceState(null, "", buildAppURL(legacyTarget));
+        emitRouteState(legacyTarget, menuPath()?.id || "", "");
+        return executeRender(opts, abortCtrl);
+      }
       navInFlight = false;
       runPageCleanups();
       $("nerv-view").replaceChildren();
@@ -13413,10 +13434,23 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         if (!(await guideAfterFrame(40, abort$))) return;
       }
     }
-    // Automatically navigate to the dedicated stage/release form route when filling #proj-* or #new-rel-* fields
-    if (/^#proj-/.test(selector) && appPath().startsWith("/releases") && !$("proj-form")) {
-      if (!(await guideRacePromise(go("/releases/stages/new"), 5000, abort$))) return;
-      if (!(await guideDelay(120, abort$))) return;
+    // Automatically prepare the dedicated stage/release form route when filling #proj-*, milestone card, or #new-rel-* fields.
+    // CASE-NERV-846: never overwrite an existing stage edit route (/releases/stages/<id>) with /releases/stages/new.
+    const isProjField = /^#proj-/.test(selector) || /\[data-milestone-id=/.test(selector) || /\[data-ms-field=/.test(selector);
+    if (isProjField && appPath().startsWith("/releases")) {
+      const onStageFormRoute = /^\/releases\/stages\/[^/?#]+/.test(appPath());
+      if (onStageFormRoute) {
+        if (!$("proj-form")) {
+          await guidePollUntil(() => Boolean($("proj-form")), 5000, 80, abort$);
+        }
+        const adv = $("proj-advanced");
+        if (adv && !adv.open && (/\[data-milestone-id=|\[data-ms-field=|#proj-(branch|env|ci|planner|ms-|milestones|strategy|canary|gitops)/.test(selector))) {
+          adv.open = true;
+        }
+      } else if (!$("proj-form")) {
+        if (!(await guideRacePromise(go("/releases/stages/new"), 5000, abort$))) return;
+        if (!(await guideDelay(120, abort$))) return;
+      }
     }
     if (/^#new-rel-/.test(selector) && appPath().startsWith("/releases") && !$("submit-new-release")) {
       if (!(await guideRacePromise(go("/releases/new"), 5000, abort$))) return;
@@ -13901,8 +13935,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       const cmd = commands[i];
       if (!cmd || !cmd.type) continue;
       if (cmd.type === "navigate" && cmd.path && cmd.path.startsWith("/")) {
-        if (normalizeGuideNavPath(cmd.path) !== normalizeGuideNavPath(appPath())) {
-          if (!(await guideRacePromise(go(cmd.path), 8000, abort$))) return;
+        const navTarget = (typeof resolveLegacyProjectsRedirect === "function" && resolveLegacyProjectsRedirect(cmd.path)) || cmd.path;
+        if (normalizeGuideNavPath(navTarget) !== normalizeGuideNavPath(appPath())) {
+          if (!(await guideRacePromise(go(navTarget), 8000, abort$))) return;
           if (isCancelled()) return;
           await guidePollUntil(() => !navInFlight, 5000, 80, abort$);
           if (isCancelled()) return;

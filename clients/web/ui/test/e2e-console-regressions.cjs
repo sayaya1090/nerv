@@ -282,7 +282,17 @@ async function testReleasesMultiActiveAndPlanForm(browser) {
   page.on('pageerror', err => pageErrors.push(err.message));
 
   const projects = [
-    {project_id: 'nerv-staging', name: 'nerv-staging', repo_id: 'nerv', default_branch: 'main', default_environment: 'staging', ci_connector: 'github-nerv'},
+    {
+      project_id: 'nerv-staging',
+      name: 'nerv-staging',
+      repo_id: 'nerv',
+      default_branch: 'main',
+      default_environment: 'staging',
+      ci_connector: 'github-nerv',
+      milestones: [
+        {milestone_id: 'stg-ci', title: 'Staging CI', mode: 'manual', workflow: 'ci.yml', checklist: ['기존 점검 1']},
+      ],
+    },
     {project_id: 'nerv-prod', name: 'nerv-prod', repo_id: 'nerv', default_branch: 'main', default_environment: 'production', upstream_targets: ['nerv-staging'], ci_connector: 'github-nerv'},
   ];
   const releases = [
@@ -468,6 +478,47 @@ async function testReleasesMultiActiveAndPlanForm(browser) {
       assert.equal(plannedBody.base_branch, 'release/v0.10.89');
     }
   }
+
+  // CASE-NERV-846: legacy /projects/<id>/edit redirects to /releases/stages/<id> without 404,
+  // and nerv_ui_guide fill updates #proj-* and [data-milestone-id] [data-ms-field] without bouncing to /releases/stages/new.
+  await page.evaluate(() => window.NervConsole.go('/projects/nerv-staging/edit', {force: true}));
+  await page.locator('#proj-form').waitFor({state: 'visible', timeout: 8000});
+  assert.equal(new URL(page.url()).pathname, '/releases/stages/nerv-staging', 'legacy /projects/<id>/edit must redirect to /releases/stages/<id>');
+  const msCard = page.locator('[data-milestone-id="stg-ci"]');
+  await msCard.waitFor({state: 'visible', timeout: 6000});
+  await page.evaluate(() => {
+    window.__nervGuideRx.dispatch([
+      {
+        type: 'fill',
+        fields: {
+          '#proj-name': 'nerv-staging-v2',
+          '[data-milestone-id="stg-ci"] [data-ms-field="title"]': 'Go + UI + E2E CI',
+          '[data-milestone-id="stg-ci"] [data-ms-field="mode"]': 'agent_auto',
+          '[data-milestone-id="stg-ci"] [data-ms-field="checklist"]': JSON.stringify(['자동 점검 A', '자동 점검 B']),
+        },
+      },
+    ]);
+  });
+  await page.waitForFunction(() => {
+    const modeEl = document.querySelector('[data-milestone-id="stg-ci"] [data-ms-field="mode"]');
+    const titleEl = document.querySelector('[data-milestone-id="stg-ci"] [data-ms-field="title"]');
+    const chks = document.querySelectorAll('[data-milestone-id="stg-ci"] [data-ms-field="checklist"] .proj-chk-edit');
+    return modeEl?.value === 'agent_auto' && titleEl?.value === 'Go + UI + E2E CI' && chks.length === 2;
+  }, null, {timeout: 8000});
+  assert.equal(new URL(page.url()).pathname, '/releases/stages/nerv-staging', 'guide fill on existing stage edit must not bounce to /releases/stages/new');
+  const filledState = await page.evaluate(() => {
+    const nameVal = document.getElementById('proj-name')?.value || '';
+    const titleVal = document.querySelector('[data-milestone-id="stg-ci"] [data-ms-field="title"]')?.value || '';
+    const modeVal = document.querySelector('[data-milestone-id="stg-ci"] [data-ms-field="mode"]')?.value || '';
+    const chkInputs = Array.from(document.querySelectorAll('[data-milestone-id="stg-ci"] [data-ms-field="checklist"] .proj-chk-edit')).map(el => el.value);
+    const hasRemove = Boolean(document.querySelector('[data-milestone-id="stg-ci"] [data-ms-field="remove"]'));
+    return {nameVal, titleVal, modeVal, chkInputs, hasRemove};
+  });
+  assert.equal(filledState.nameVal, 'nerv-staging-v2');
+  assert.equal(filledState.titleVal, 'Go + UI + E2E CI');
+  assert.equal(filledState.modeVal, 'agent_auto');
+  assert.deepEqual(filledState.chkInputs, ['자동 점검 A', '자동 점검 B']);
+  assert.equal(filledState.hasRemove, true);
 
   assert.deepEqual(pageErrors, [], `Suite 2 pageerrors: ${pageErrors.join('; ')}`);
   await page.close();
