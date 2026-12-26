@@ -367,7 +367,8 @@ func (s *Service) buildLinkedCaseContextForSession(ctx context.Context, st arche
 			}
 		}
 	}
-	if targetCase == nil || !zone.CanFlowDirect(targetCase.Zone, st.Zone) {
+	scope, _ := mcpCallerScopeFrom(ctx)
+	if targetCase == nil || !zone.CanFlowDirect(targetCase.Zone, st.Zone) || (scope.WorkspaceID != "" && targetCase.WorkspaceID != scope.WorkspaceID) {
 		return ""
 	}
 	var lines []string

@@ -1233,6 +1233,9 @@ async function testRoutinesHistoryAndHubBacklinks(browser) {
         },
       });
     }
+    // Model a legacy server explicitly. A generic 200 here masks the
+    // /api/routines/runs fallback used by the bookmarked RRUN links below.
+    if (url.pathname === '/api/work') return route.fulfill({status: 404, json: {error: 'not found'}});
     if (url.pathname === '/api/routines/runs') {
       return route.fulfill({
         json: {

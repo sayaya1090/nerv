@@ -15851,7 +15851,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
 
 
         try {
-          const res = await request(`/api/seats/${encodeURIComponent(targetSeatId)}/ask`, {
+          const askZone = workspaceID && zone === "open" ? "?zone=open" : "";
+          const res = await request(`/api/seats/${encodeURIComponent(targetSeatId)}/ask${askZone}`, {
             method: "POST",
             signal: abortController.signal,
             headers: {"Content-Type": "application/json"},

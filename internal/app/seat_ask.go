@@ -77,6 +77,12 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 	if !exists || (readerZone == zone.Open && st.Zone != zone.Open) {
 		return SeatInquiry{}, fmt.Errorf("seat %q is not provisioned", cleanSeatID)
 	}
+	// Recheck the actual destination after the web layer's workspace lookup.
+	// A secure reader can list open seats, but cannot send secure dock context to one.
+	scope, _ := mcpCallerScopeFrom(ctx)
+	if scope.WorkspaceID != "" && st.Zone != readerZone {
+		return SeatInquiry{}, zone.ErrZoneWriteDownDenied
+	}
 	if rc, ok := routineRunContextFrom(ctx); ok {
 		if err := s.prepareWorkSeat(rc.WorkspaceID, readerZone, st); err != nil {
 			return SeatInquiry{}, err
@@ -103,7 +109,9 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 	// instead of blocking on ErrSeatWorkspaceBusy until the case turn ends.
 	if requestID != "" {
 		if active, ok := s.findActiveCaseRunForSession(st.Zone, st.SeatID, sessID); ok {
-			scope, _ := mcpCallerScopeFrom(ctx)
+			if scope.WorkspaceID != "" && (active.WorkspaceID != scope.WorkspaceID || active.SessionID != sessID) {
+				return SeatInquiry{}, zone.ErrZoneWriteDownDenied
+			}
 			targetSess := strings.TrimSpace(active.SessionID)
 			if targetSess == "" {
 				targetSess = sessID
@@ -193,7 +201,7 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 		}
 		priorTurns := s.readSeatInquiriesForSeat(st.Zone, st.SeatID)
 		for _, turn := range priorTurns {
-			if turn.SessionID == sessID && isSubstantiveSessionTurn(turn) {
+			if turn.SessionID == sessID && (scope.WorkspaceID == "" || turn.WorkspaceID == scope.WorkspaceID) && isSubstantiveSessionTurn(turn) {
 				sessionTurns = append(sessionTurns, turn)
 			}
 		}
@@ -228,7 +236,6 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 		}
 	}
 
-	scope, _ := mcpCallerScopeFrom(ctx)
 	inqID := newRandomInquiryID("seat_" + st.SeatID)
 	if rc, ok := routineRunContextFrom(ctx); ok && rc.captureSeat != nil {
 		rc.captureOnce.Do(func() { rc.captureSeat(inqID, sessID, st.Delegate, st.Model) })
