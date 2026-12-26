@@ -18,7 +18,11 @@ const stageFormPath = path.join(
 );
 
 test('ReleasePlanForm locks activeRepo and case chips strictly to selected stage repo_id', () => {
-    const src = fs.readFileSync(planFormPath, 'utf8');
+    const scopeBuilderPath = path.join(
+        root,
+        'clients/web/ui/releases-ui/src/main/java/dev/sayaya/nerv/releases/ReleasePlanScopeBuilder.java'
+    );
+    const src = fs.readFileSync(planFormPath, 'utf8') + '\n' + fs.readFileSync(scopeBuilderPath, 'utf8');
 
     // Initial resolution: when selectedProj != null, never fall back to host.selectedRepo or case repo
     assert.match(

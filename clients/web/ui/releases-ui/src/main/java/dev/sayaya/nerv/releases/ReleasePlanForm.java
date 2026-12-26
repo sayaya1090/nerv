@@ -527,90 +527,7 @@ final class ReleasePlanForm {
         }
 
         // Interactive visual case picker grouped/locked by project (repo_id).
-        if (!selectableCases.isEmpty()) {
-            HTMLElement pickerWrap = add(panel, "div", "");
-            pickerWrap.className = "rel-case-picker";
-            HTMLElement pickerHead = add(pickerWrap, "div", "");
-            pickerHead.className = "rel-case-picker-head";
-            add(pickerHead, "span", Labels.t("releases.s101", "포함할 케이스 선택 (같은 저장소만 묶을 수 있습니다)")).className = "rel-picker-label";
-
-            // Quick "select all unreleased in repo" buttons per distinct repo
-            final String defaultRepoBucket = Labels.t("releases.plan.repoDefault", "(기본)");
-            Map<String, List<String>> byRepo = new LinkedHashMap<>();
-            for (JSONObject c : selectableCases) {
-                String r = str(c, "repo_id").trim();
-                String key = r.isEmpty() ? defaultRepoBucket : r;
-                byRepo.computeIfAbsent(key, k -> new ArrayList<>()).add(str(c, "case_id"));
-            }
-            final String lockedStageRepoFinal = stageLockedRepo;
-            final String effectiveRepoLock = !lockedStageRepoFinal.isEmpty() ? lockedStageRepoFinal : host.selectedRepo;
-            HTMLElement quickBtns = add(pickerHead, "div", "");
-            quickBtns.className = "rel-picker-actions";
-            for (Map.Entry<String, List<String>> entry : byRepo.entrySet()) {
-                final String repoKey = entry.getKey();
-                final List<String> repoCaseIds = entry.getValue();
-                if (!lockedStageRepoFinal.isEmpty() && !defaultRepoBucket.equals(repoKey) && !lockedStageRepoFinal.equals(repoKey)) {
-                    continue;
-                }
-                action(quickBtns, Labels.t("releases.plan.repoSelectAll", "{0} 전체 ({1})", repoKey, repoCaseIds.size()), () -> {
-                    host.selectedCases.clear();
-                    host.selectedCases.addAll(repoCaseIds);
-                    if (!lockedStageRepoFinal.isEmpty()) {
-                        host.selectedRepo = lockedStageRepoFinal;
-                    } else {
-                        host.recomputeSelectedRepo(caseById);
-                    }
-                    host.planOpen = true;
-                    if (!host.lastSource.isEmpty()) host.render(host.lastSource, host.lastDetail);
-                }, false);
-            }
-            if (!host.selectedCases.isEmpty()) {
-                action(quickBtns, Labels.t("releases.s102", "선택 해제"), () -> {
-                    host.selectedCases.clear();
-                    host.selectedRepo = lockedStageRepoFinal;
-                    host.planOpen = true;
-                    if (!host.lastSource.isEmpty()) host.render(host.lastSource, host.lastDetail);
-                }, false);
-            }
-
-            HTMLElement chipGrid = add(pickerWrap, "div", "");
-            chipGrid.className = "rel-case-chips";
-            for (JSONObject c : selectableCases) {
-                String cid = str(c, "case_id");
-                String cRepo = str(c, "repo_id").trim();
-                String goal = str(c, "goal").trim();
-                String state = str(c, "state");
-                boolean isSel = host.selectedCases.contains(cid);
-                boolean disabled = !effectiveRepoLock.isEmpty() && !cRepo.isEmpty() && !effectiveRepoLock.equals(cRepo);
-
-                HTMLElement chip = add(chipGrid, "button", "");
-                chip.setAttribute("type", "button");
-                chip.setAttribute("data-case-id", cid);
-                chip.className = "rel-case-chip" + (isSel ? " is-selected" : "") + (disabled ? " is-disabled" : "");
-                if (disabled) {
-                    chip.setAttribute("disabled", "disabled");
-                    chip.setAttribute("title", !lockedStageRepoFinal.isEmpty()
-                            ? Labels.t("releases.plan.stageRepoLockHint", "선택한 배포 스테이지 저장소({0})와 같은 저장소의 케이스만 포함할 수 있습니다", lockedStageRepoFinal)
-                            : Labels.t("releases.plan.caseRepoLockHint", "선택한 케이스({0})와 같은 저장소만 함께 묶을 수 있습니다", effectiveRepoLock));
-                }
-                add(chip, "span", isSel ? "✓" : "○").className = "rel-case-chip-check";
-                add(chip, "strong", cid);
-                if (!cRepo.isEmpty()) {
-                    HTMLElement rb = add(chip, "span", cRepo);
-                    rb.className = "badge neutral";
-                }
-                if (CaseState.fromWire(state).isTerminal()) {
-                    HTMLElement sb = add(chip, "span", Labels.t("releases.plan.caseDoneShort", "완료"));
-                    sb.className = "badge done";
-                }
-                String shortGoal = goal.length() > 36 ? goal.substring(0, 36) + "..." : goal;
-                add(chip, "span", shortGoal).className = "rel-case-chip-goal";
-                chip.addEventListener("click", evt -> {
-                    host.planOpen = true;
-                    host.toggleCaseSelection(cid, caseById);
-                });
-            }
-        }
+        ReleasePlanScopeBuilder.renderCasePicker(panel, host, selectableCases, caseById, stageLockedRepo);
 
         // Compact primary form grid (aligned ID + Version on row 1, quick SemVer bump chips, Title, Commit SHA).
         HTMLElement grid = add(panel, "div", "");
@@ -662,55 +579,7 @@ final class ReleasePlanForm {
 
         final String[] selectedBaseBranch = new String[]{ initBaseBranch };
         if (!isEditing) {
-            List<JSONObject> bmWarnings = host.objects(payload, "unmerged_backmerge_warnings");
-            List<JSONObject> matchedWarnings = new ArrayList<>();
-            for (JSONObject w : bmWarnings) {
-                String wRepo = str(w, "repo_id").trim();
-                if (wRepo.isEmpty() || activeRepo.isEmpty() || wRepo.equalsIgnoreCase(activeRepo)) {
-                    matchedWarnings.add(w);
-                }
-            }
-            if (!matchedWarnings.isEmpty()) {
-                HTMLElement warnBox = add(grid, "div", "");
-                warnBox.id = "new-rel-backmerge-warning";
-                warnBox.className = "rel-backmerge-warning form-span-full";
-                warnBox.setAttribute("role", "alert");
-                warnBox.setAttribute("style", "padding:10px 12px;border:1px solid var(--md-sys-color-error, #ffb4ab);background:color-mix(in srgb, var(--md-sys-color-error, #ffb4ab) 10%, transparent);display:flex;flex-direction:column;gap:8px;");
-                HTMLElement warnTitle = add(warnBox, "strong",
-                        Labels.t("releases.plan.backmergeWarnTitle", "직전 릴리즈 미병합 경고"));
-                warnTitle.setAttribute("style", "color:var(--md-sys-color-error, #ffb4ab);font-size:0.9rem;");
-                HTMLElement baseStatus = add(warnBox, "span",
-                        Labels.t("releases.plan.currentBaseBranch", "현재 분기 기준 브랜치: {0}", selectedBaseBranch[0]));
-                baseStatus.id = "new-rel-base-branch-status";
-                baseStatus.className = "hint";
-                for (JSONObject w : matchedWarnings) {
-                    String msg = str(w, "message").trim();
-                    String suggestedBase = str(w, "suggested_base_branch").trim();
-                    if (suggestedBase.isEmpty()) suggestedBase = str(w, "release_branch").trim();
-                    String bmCaseId = str(w, "backmerge_case_id").trim();
-                    if (!msg.isEmpty()) {
-                        add(warnBox, "p", msg).setAttribute("style", "margin:0;font-size:0.84rem;line-height:1.45;");
-                    }
-                    HTMLElement warnActions = add(warnBox, "div", "");
-                    warnActions.setAttribute("style", "display:flex;flex-wrap:wrap;gap:8px;align-items:center;");
-                    if (!suggestedBase.isEmpty()) {
-                        final String targetBase = suggestedBase;
-                        action(warnActions,
-                                Labels.t("releases.plan.useSuggestedBase", "{0} 기준 브랜치로 사용", targetBase),
-                                () -> {
-                                    selectedBaseBranch[0] = targetBase;
-                                    baseStatus.textContent = Labels.t("releases.plan.appliedBaseBranch",
-                                            "현재 분기 기준 브랜치: {0} (적용됨)", targetBase);
-                                }, false);
-                    }
-                    if (!bmCaseId.isEmpty()) {
-                        final String targetCase = bmCaseId;
-                        action(warnActions,
-                                Labels.t("releases.plan.openBackmergeCase", "Back-Merge 케이스 보기 ({0})", targetCase),
-                                () -> Host.go("/cases/" + targetCase), false);
-                    }
-                }
-            }
+            ReleasePlanBackmergeBanner.render(grid, host, payload, activeRepo, selectedBaseBranch);
         }
 
         HTMLElement idInput = relTextField(grid, "new-rel-id", Labels.t("releases.s058", "릴리즈 ID"), initId.isEmpty() ? "REL-2026.12.15" : initId, Icons.ROCKET_SOLID);
@@ -820,83 +689,7 @@ final class ReleasePlanForm {
         panel.appendChild(adv);
 
         // Custom one-off manual verification gates + checklists for this release
-        HTMLElement customGatesBox = add(panel, "div", "");
-        customGatesBox.className = "rel-custom-gates";
-        HTMLElement cgHead = add(customGatesBox, "div", "");
-        cgHead.className = "rel-custom-gates-head";
-        add(cgHead, "strong", Labels.t("releases.plan.extraManualGates", "추가 수동 검증 항목 (선택)"));
-        HTMLElement cgRows = add(customGatesBox, "div", "");
-        cgRows.className = "rel-custom-gates-rows";
-        List<String> availStages = new ArrayList<>();
-        if (!host.selectedTargetIds.isEmpty()) {
-            availStages.addAll(host.selectedTargetIds);
-        } else if (!host.selectedProjectId.isEmpty()) {
-            availStages.add(host.selectedProjectId);
-        } else if (editingRel != null) {
-            availStages.addAll(host.strings(editingRel, "target_ids"));
-            if (availStages.isEmpty() && !str(editingRel, "project_id").isEmpty()) availStages.add(str(editingRel, "project_id"));
-        }
-        Runnable[] rebuildCustomGates = new Runnable[1];
-        rebuildCustomGates[0] = () -> {
-            cgRows.innerHTML = "";
-            for (int ci = 0; ci < host.customPlanGates.size(); ci++) {
-                final int idx = ci;
-                CustomGateDraft g = host.customPlanGates.get(ci);
-                if (g.stageId.isEmpty() && !availStages.isEmpty()) g.stageId = availStages.get(0);
-                HTMLElement row = add(cgRows, "div", "");
-                row.className = "rel-custom-gate-row";
-                HTMLElement top = add(row, "div", "");
-                top.className = "rel-custom-gate-top";
-                if (!availStages.isEmpty()) {
-                    HTMLElement stSel = add(top, "md-outlined-select", "");
-                    stSel.setAttribute("label", Labels.t("releases.plan.stageLabel", "스테이지"));
-                    for (String sid : availStages) {
-                        HTMLElement opt = add(stSel, "md-select-option", "");
-                        opt.setAttribute("value", sid);
-                        if (sid.equals(g.stageId)) opt.setAttribute("selected", "");
-                        add(opt, "div", sid).setAttribute("slot", "headline");
-                    }
-                    setFieldValue(stSel, g.stageId);
-                    stSel.addEventListener("change", e -> g.stageId = fieldValue(stSel).trim());
-                }
-                HTMLElement ttlEl = relTextField(top, "", Labels.t("releases.proj.msTitle", "검증 항목 이름"),
-                        Labels.t("releases.plan.manualTitlePlaceholder", "예: DB 마이그레이션 백업 확인"), Icons.CIRCLE_CHECK_SOLID);
-                if (!g.title.isEmpty()) setFieldValue(ttlEl, g.title);
-                ttlEl.addEventListener("input", e -> g.title = fieldValue(ttlEl).trim());
-                HTMLElement ownEl = relTextField(top, "", Labels.t("releases.plan.ownerOptional", "담당자 (선택)"),
-                        Labels.t("releases.plan.ownerPlaceholder", "이름 또는 에이전트"), Icons.USERS);
-                if (!g.owner.isEmpty()) setFieldValue(ownEl, g.owner);
-                ownEl.addEventListener("input", e -> g.owner = fieldValue(ownEl).trim());
-                HTMLElement lblEl = relTextField(top, "", Labels.t("releases.plan.labelsCsv", "라벨 (쉼표 구분)"),
-                        Labels.t("releases.plan.labelsPlaceholder", "보안, DB, QA"), Icons.SHIELD_CHECK);
-                if (!g.labelsCsv.isEmpty()) setFieldValue(lblEl, g.labelsCsv);
-                lblEl.addEventListener("input", e -> g.labelsCsv = fieldValue(lblEl).trim());
-                HTMLElement dueEl = relTextField(top, "", Labels.t("releases.plan.dueDateLabel", "마감일 (YYYY-MM-DD)"), initDate, Icons.CLOCK);
-                if (!g.dueDate.isEmpty()) setFieldValue(dueEl, g.dueDate);
-                dueEl.addEventListener("input", e -> g.dueDate = fieldValue(dueEl).trim());
-                action(top, Labels.t("releases.plan.deleteGate", "삭제"), () -> {
-                    host.customPlanGates.remove(idx);
-                    rebuildCustomGates[0].run();
-                }, false);
-
-                HTMLElement chkEl = (HTMLElement) DomGlobal.document.createElement("md-outlined-text-field");
-                chkEl.setAttribute("type", "textarea");
-                chkEl.setAttribute("rows", "2");
-                chkEl.setAttribute("label", Labels.t("releases.plan.checklistLabel", "체크리스트 (줄바꿈으로 구분, 선택)"));
-                chkEl.setAttribute("placeholder", Labels.t("releases.plan.checklistPlaceholder", "스냅샷 백업 완료 확인\n롤백 스크립트 리허설"));
-                chkEl.className = "form-span-full";
-                row.appendChild(chkEl);
-                if (!g.checklistText.isEmpty()) setFieldValue(chkEl, g.checklistText);
-                chkEl.addEventListener("input", e -> g.checklistText = fieldValue(chkEl));
-            }
-        };
-        action(cgHead, Labels.t("releases.plan.addManualGate", "+ 수동 검증 항목 추가"), () -> {
-            CustomGateDraft g = new CustomGateDraft();
-            if (!availStages.isEmpty()) g.stageId = availStages.get(0);
-            host.customPlanGates.add(g);
-            rebuildCustomGates[0].run();
-        }, false);
-        rebuildCustomGates[0].run();
+        List<String> availStages = ReleasePlanScopeBuilder.renderCustomManualGates(panel, host, editingRel, initDate);
 
         final JSONObject targetProfile=selectedProj;
         final JSONObject previousPlan = editingRel;
