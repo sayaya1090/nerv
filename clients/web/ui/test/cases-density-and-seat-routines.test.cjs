@@ -36,8 +36,8 @@ test("CASE-NERV-711: /companions/{id} renders seat-routines panel only in routin
   const seatsJava = read("seats-ui/src/main/java/dev/sayaya/nerv/seats/Seats.java");
   const smokeJs = read("demo/demo-smoke.cjs");
 
-  const matches = seatsJava.match(/panel\("seat-routines\/"\s*\+\s*seatId/g) || [];
-  assert.equal(matches.length, 1, `expected exactly 1 seat-routines panel registration in Seats.java, found ${matches.length}`);
-  assert.match(seatsJava, /else if \("routines"\.equals\(currentHubTab\)\) \{\s*panel\("seat-routines\/" \+ seatId,/);
+  assert.equal((seatsJava.match(/-> renderSeatRoutinesPanel\(/g) || []).length, 1);
+  assert.match(seatsJava, /else if \("routines"\.equals\(currentHubTab\)\) \{\s*panelAt\(body, contentKey, \(\) -> renderSeatRoutinesPanel/);
+  assert.equal((seatsJava.match(/panelAt\(body, contentKey,/g) || []).length, 5);
   assert.match(smokeJs, /data-seat-hub-tab="routines"[\s\S]*#seat-routines-panel/);
 });

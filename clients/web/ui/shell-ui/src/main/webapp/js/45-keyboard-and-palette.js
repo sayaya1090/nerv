@@ -526,7 +526,7 @@
           return;
         }
         const confirmDlg = $("confirm");
-        if (confirmDlg && confirmDlg.open) { closeConfirm(); return; }
+        if (confirmDlg && confirmDlg.open) { e.preventDefault(); closeConfirm(); return; }
         if (dockOpen && (window.innerWidth <= 960 || document.body.classList.contains("dock-overlay"))) {
           setDockDrawerOpen(false);
         }

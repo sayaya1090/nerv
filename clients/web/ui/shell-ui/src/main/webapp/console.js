@@ -1701,6 +1701,7 @@
     ".new-case-panel",
     ".new-release-panel",
     ".new-seat-panel",
+    ".seat-switch-box",
     "#routine-editor-form",
     "#proj-form",
     "#workspace-form",
@@ -2295,6 +2296,18 @@
     const detail = detailOf(menu.id, curAppPath);
     const routeKey = JSON.stringify([zone, lang, menu.id, detail]);
     const sameRoute = mountedRoute === routeKey && mountedWorkspace === workspaceID;
+    // Tab navigation uses the last authorized snapshot immediately. Keep the
+    // normal cancellable request for fresh data, including history navigation.
+    const sameSeat = menu.id === "seats" && detail && mountedOutput?.menu === "seats" &&
+      mountedWorkspace === workspaceID && mountedOutput.zone === zone &&
+      mountedRoute === JSON.stringify([zone, lang, "seats", mountedOutput.detail]) &&
+      detail.replace(/\/edit$/, "") === mountedOutput.detail.replace(/\/edit$/, "") &&
+      $("seat-hub-tabs") && panels.size > 0;
+    if (sameSeat && !opts.refreshing) {
+      mountedOutput.detail = detail;
+      mountedRoute = routeKey;
+      drawSnapshot(mountedOutput.draw, JSON.stringify(mountedOutput.body), detail, false);
+    }
     const reduced = Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
     const ROUTE_LEAVE_MS = 110;
     let swapped = false;
@@ -2306,7 +2319,7 @@
     if (!silent) {
       showNotice("");
       scheduleProgress();
-      if (!sameRoute) {
+      if (!sameRoute && !sameSeat) {
         const curView = $("nerv-view");
         if (curView) {
           const hasExisting = Boolean(curView.firstElementChild) && !curView.querySelector(".nerv-skeleton-grid");
@@ -2377,8 +2390,9 @@
         }
         if (pendingOutput) mergeOutput(menu.id, body, pendingOutput.tails);
         if (fetchingOutput === pendingOutput) fetchingOutput = undefined;
+        if (sameSeat && hasActiveDirtyForm()) return;
         const source = JSON.stringify(body);
-        const update = opts.refreshing && sameRoute && panels.size > 0;
+        const update = (sameSeat || (opts.refreshing && sameRoute)) && panels.size > 0;
         if (update && lastBody === source) return;
         if (!update) {
           runPageCleanups();
@@ -14681,7 +14695,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           return;
         }
         const confirmDlg = $("confirm");
-        if (confirmDlg && confirmDlg.open) { closeConfirm(); return; }
+        if (confirmDlg && confirmDlg.open) { e.preventDefault(); closeConfirm(); return; }
         if (dockOpen && (window.innerWidth <= 960 || document.body.classList.contains("dock-overlay"))) {
           setDockDrawerOpen(false);
         }
@@ -16133,6 +16147,17 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       }
     });
     window.addEventListener("popstate",()=>{
+      // Browser history bypasses go(). Keep an unsaved companion editor mounted
+      // when the operator declines to leave, before switching workspace or view.
+      const editor = document.querySelector("#seat-hub-body .seat-switch-box[open]");
+      if (editor && mountedOutput?.menu === "seats" && hasActiveDirtyForm()) {
+        if (!window.confirm(t("shell.confirm.leave_dirty_body", "저장하지 않은 변경 사항이 있습니다. 페이지를 이동하면 입력 내용이 사라집니다."))) {
+          const seat = mountedOutput.detail.replace(/\/edit$/, "");
+          history.pushState(null, "", buildAppURL("/companions/" + encodeURIComponent(seat) + "/edit"));
+          return;
+        }
+        clearFormDirty();
+      }
       if (typeof syncProvisionRoute === "function") {
         syncProvisionRoute(appPath());
       }

@@ -138,7 +138,7 @@ final class SeatHubTabs {
         }
     }
 
-    static void renderHubTabBar(HTMLElement holder, String seatId, String activeTab, boolean editRouteOpen, Runnable onTabSwitch, java.util.function.Consumer<String> setActiveTab) {
+    static void renderHubTabBar(HTMLElement holder, String seatId, String activeTab) {
         HTMLElement tabs = add(holder, "md-tabs", "");
         tabs.id = "seat-hub-tabs";
         tabs.className = "seat-hub-tabs";
@@ -149,36 +149,39 @@ final class SeatHubTabs {
                 {"config", Labels.t("seats.hub.tabConfig", "설정·모델·원격 공개")},
                 {"cost", Labels.t("seats.hub.tabCost", "비용·성숙도")}
         };
-        int activeIdx = 3;
         for (int i = 0; i < defs.length; i++) {
             String key = defs[i][0];
-            HTMLElement tab = add(tabs, "md-primary-tab", defs[i][1]);
+            HTMLElement tab = add(tabs, "md-primary-tab", "");
+            add(tab, "span", defs[i][1]).className = "seat-tab-label";
+            tab.id = "seat-tab-" + key;
             tab.setAttribute("data-seat-hub-tab", key);
+            tab.setAttribute("aria-controls", "seat-hub-body");
+            tab.setAttribute("aria-label", defs[i][1]);
+            tab.title = defs[i][1];
             if (key.equals(activeTab)) {
-                activeIdx = i;
                 tab.setAttribute("active", "");
             }
         }
-        Js.asPropertyMap(tabs).set("activeTabIndex", activeIdx);
         tabs.addEventListener("change", evt -> {
-            Object activeObj = Js.asPropertyMap(tabs).get("activeTab");
-            if (activeObj instanceof Element) {
-                String picked = ((Element) activeObj).getAttribute("data-seat-hub-tab");
-                if (picked != null && !picked.isEmpty()) {
-                    setActiveTab.accept(picked);
-                    if (!editRouteOpen || !"config".equals(picked)) {
-                        Host.syncURL("/companions/" + URL.encodePathSegment(seatId) + "?tab=" + picked, false);
-                    }
-                    if (onTabSwitch != null) onTabSwitch.run();
-                }
-            }
+            Object active = Js.asPropertyMap(tabs).get("activeTab");
+            if (!(active instanceof Element)) return;
+            String picked = ((Element) active).getAttribute("data-seat-hub-tab");
+            if (picked == null || picked.equals(normalizeTab(readTabFromUrl(), DomGlobal.window.location.pathname.endsWith("/edit")))) return;
+            // MD3 restores the previous selection when its change is cancelled.
+            if (DomGlobal.document.body.classList.contains("has-dirty-form")) evt.preventDefault();
+            Host.go("/companions/" + URL.encodePathSegment(seatId) + "?tab=" + picked);
         });
+    }
+
+    static void selectTab(HTMLElement tabs, String key) {
+        Element selected = tabs.querySelector("#seat-tab-" + key);
+        if (selected == null || Js.asPropertyMap(tabs).get("activeTab") == selected) return;
+        Js.asPropertyMap(tabs).set("activeTab", selected);
     }
 
     static void renderActivityTab(HTMLElement holder, JSONObject payload, String seatId) {
         HTMLElement sec = add(holder, "section", "");
         sec.className = "flow-panel seat-hub-panel";
-        sec.setAttribute("data-seat-hub-panel", "activity");
         HTMLElement head = add(sec, "header", "");
         head.className = "panel-head";
         add(head, "h3", Labels.t("seats.hub.tabActivity", "실시간 활동·세션"));
@@ -220,7 +223,6 @@ final class SeatHubTabs {
     static void renderMemoryTab(HTMLElement holder, JSONObject payload, String seatId, String seatZone, boolean canOperate) {
         HTMLElement sec = add(holder, "section", "");
         sec.className = "flow-panel seat-hub-panel";
-        sec.setAttribute("data-seat-hub-panel", "memory");
         HTMLElement head = add(sec, "header", "");
         head.className = "panel-head";
         add(head, "h3", Labels.t("seats.hub.tabMemory", "장기 기억 (RoleDossier)"));
@@ -262,7 +264,6 @@ final class SeatHubTabs {
     static void renderCostTab(HTMLElement holder, JSONObject payload, String seatId) {
         HTMLElement sec = add(holder, "section", "");
         sec.className = "flow-panel seat-hub-panel";
-        sec.setAttribute("data-seat-hub-panel", "cost");
         HTMLElement head = add(sec, "header", "");
         head.className = "panel-head";
         add(head, "h3", Labels.t("seats.hub.tabCost", "비용·성숙도"));

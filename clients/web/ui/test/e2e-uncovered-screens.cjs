@@ -249,8 +249,98 @@ async function testSettingsAndWorkspaceProvisioning(browser) {
 // ============================================================================
 // Suite B: /companions/<id>, /hub, and /cost
 // ============================================================================
+async function verifySeatTabs(page, width) {
+  await page.setViewportSize({width, height: 812});
+  const tabs = page.locator('#seat-hub-tabs');
+  const tab = key => tabs.locator('[data-seat-hub-tab="' + key + '"]');
+  const keys = ['activity', 'memory', 'routines', 'config', 'cost'];
+  const check = async key => {
+    await page.waitForFunction(key => {
+      const bar = document.querySelector('#seat-hub-tabs');
+      const active = bar?.activeTab;
+      if (!active || active.dataset.seatHubTab !== key ||
+          document.querySelector('#seat-hub-body')?.dataset.seatHubPanel !== key) return false;
+      const box = active.getBoundingClientRect(), strip = bar.getBoundingClientRect();
+      return box.left >= strip.left - 1 && box.right <= strip.right + 1;
+    }, key);
+    assert.equal(await page.locator('[data-seat-hub-panel]').count(), 1);
+    assert.equal(await tabs.locator('[active]').count(), 1);
+    assert.equal(await page.locator('#nerv-view .seat-hub-panel, #seat-routines-panel, #nerv-view .seat-detail-aside').count(), 1);
+    if (key === 'config') await page.locator('#seat-hub-body .seat-detail-aside').waitFor();
+    else if (key === 'routines') await page.locator('#seat-hub-body #seat-routines-panel').waitFor();
+    else assert.equal(await page.locator('#seat-hub-body h3').first().textContent(), await tab(key).textContent());
+    await assertNoHorizontalOverflow(page, 'seat ' + key + ' ' + width);
+  };
+  const bar = await tabs.elementHandle();
+  const crumb = await page.locator('#nerv-view .depth-crumb').first().elementHandle();
+  for (const key of [...keys, ...keys.slice().reverse()]) {
+    await tab(key).tap();
+    await check(key);
+  }
+  assert.ok(await bar.evaluate(el => el.isConnected));
+  assert.ok(await crumb.evaluate(el => el.isConnected));
+  const geometry = await tabs.locator('md-primary-tab').evaluateAll(items => items.map(el => {
+    const {x, y, width, height} = el.getBoundingClientRect();
+    const label = el.querySelector('.seat-tab-label');
+    const rect = label.getBoundingClientRect();
+    return {x, y, width, height, clipped: label.scrollWidth > label.clientWidth + 1,
+      centered: Math.abs(rect.y + rect.height / 2 - y - height / 2) < 4,
+      named: el.title === el.textContent && el.getAttribute('aria-label') === el.title};
+  }));
+  assert.equal(geometry.length, 5);
+  for (const [i, box] of geometry.entries()) {
+    assert.ok(box.height >= 44 && box.height === geometry[0].height && box.y === geometry[0].y && box.centered && box.named, JSON.stringify(geometry));
+    if (i) assert.ok(box.x >= geometry[i - 1].x + geometry[i - 1].width - 1);
+    if (width >= 960) assert.ok(Math.abs(box.width - geometry[0].width) <= 1, JSON.stringify(geometry));
+    else assert.ok(!box.clipped, JSON.stringify(geometry));
+  }
+  const firstBody = await page.locator('#seat-hub-body > :first-child').elementHandle();
+  const depth = await page.evaluate(() => history.length);
+  await tab('activity').tap();
+  assert.ok(await firstBody.evaluate(el => el.isConnected));
+  assert.equal(await page.evaluate(() => history.length), depth);
+
+  await tab('activity').focus();
+  await page.keyboard.press('End');
+  await page.keyboard.press('Enter');
+  await check('cost');
+  assert.ok(await tab('cost').evaluate(el => el.matches(':focus-within')));
+  await page.goBack();
+  await check('activity');
+  await page.goForward();
+  await check('cost');
+
+  // Hold one response while newer selections complete.
+  let release;
+  const waiting = new Promise(resolve => { release = resolve; });
+  const started = page.waitForRequest('**/api/seats?*');
+  await page.route('**/api/seats?*', async route => {
+    await waiting;
+    await route.fallback();
+  }, {times: 1});
+  await tab('memory').tap();
+  await started;
+  await tabs.evaluate(el => {
+    for (const key of ['activity', 'cost', 'routines']) el.querySelector('[data-seat-hub-tab="' + key + '"]').click();
+  });
+  release();
+  await check('routines');
+  await page.waitForLoadState('networkidle');
+  await check('routines');
+  assert.equal(new URL(page.url()).searchParams.get('tab'), 'routines');
+  await page.reload();
+  if (await page.locator('#token input').isVisible()) {
+    await page.locator('#token input').fill('nerv_sec_e2e_862_token');
+    await page.locator('#token input').press('Enter');
+  }
+  await check('routines');
+  await loginTo(page, '/companions/operator?tab=cost');
+  await check('cost');
+  console.log('PASS companion tabs ' + width, geometry.map(b => Math.round(b.width)));
+}
+
 async function testCompanionsHubAndCost(browser) {
-  const page = await browser.newPage({viewport: {width: 1440, height: 900}});
+  const page = await browser.newPage({hasTouch: true, viewport: {width: 1440, height: 900}});
   page.setDefaultTimeout(8000);
   const pageErrors = [];
   page.on('pageerror', err => pageErrors.push(err.message));
@@ -366,17 +456,28 @@ async function testCompanionsHubAndCost(browser) {
 
   // 1. /companions/operator 5-tab switch + /edit
   await loginTo(page, '/companions/operator');
-  const seatTabs = page.locator('#seat-hub-tabs md-primary-tab[data-seat-hub-tab]');
-  await seatTabs.first().waitFor({state: 'visible'});
-  const seatTabCount = await seatTabs.count();
-  assert.ok(seatTabCount >= 4, `expected companion hub tabs, got ${seatTabCount}`);
-  for (let i = 0; i < seatTabCount; i++) {
-    await seatTabs.nth(i).click();
-    await page.waitForTimeout(80);
-  }
+  for (const width of [360, 375, 390, 430, 1440]) await verifySeatTabs(page, width);
   await page.evaluate(() => window.NervConsole?.go?.('/companions/operator/edit'));
   await page.waitForFunction(() => window.location.pathname === '/companions/operator/edit', null, {timeout: 5000});
   await assertNoHorizontalOverflow(page, 'SuiteB /companions/operator/edit desktop');
+  const field = page.locator('.seat-switch-responsibility input, .seat-switch-responsibility textarea').first();
+  await field.fill('unsaved responsibility');
+  await page.locator('#seat-tab-memory').click();
+  await page.waitForFunction(() => document.getElementById('confirm').open);
+  await page.evaluate(() => {
+    window.confirmClosed = new Promise(resolve => document.getElementById('confirm')
+      .addEventListener('closed', () => resolve(true), {once: true}));
+  });
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => window.confirmClosed);
+  page.once('dialog', dialog => dialog.dismiss());
+  await page.goBack();
+  await page.waitForURL(url => url.pathname.endsWith('/operator/edit'));
+  assert.equal(await field.inputValue(), 'unsaved responsibility');
+  assert.equal(await page.locator('#seat-hub-tabs [active]').getAttribute('data-seat-hub-tab'), 'config');
+  await page.locator('#seat-tab-memory').click();
+  await page.locator('#apply').click();
+  await page.locator('#seat-hub-body[data-seat-hub-panel="memory"]').waitFor();
 
   // 2. /hub document tree, ?v=1 version switch, Markdown/Mermaid, and CASE-862 backlink
   await page.evaluate(() => window.NervConsole?.go?.('/hub/specs/architecture'));

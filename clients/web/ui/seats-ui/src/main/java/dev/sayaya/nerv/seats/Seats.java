@@ -42,7 +42,6 @@ public class Seats implements EntryPoint {
     String activeAskSeat = "";
     String activeAskSession = "default";
     String lastInitializedSeat = "";
-    final Map<String, String> activeHubTabBySeat = new HashMap<>();
     final Map<String, List<JSONObject>> loadedResumeTurns = new HashMap<>();
     final Set<String> fetchedResumeKeys = new LinkedHashSet<>();
     final Map<String, String> pendingQuestions = new HashMap<>();
@@ -111,11 +110,7 @@ public class Seats implements EntryPoint {
             final String seatId = str(seatRow, "seat_id");
             final String seatZone = str(seatRow, "zone");
             final boolean openEditorOnRoute = editRouteOpen;
-            String urlTab = SeatHubTabs.readTabFromUrl();
-            String currentHubTab = SeatHubTabs.normalizeTab(
-                    !urlTab.isEmpty() ? urlTab : activeHubTabBySeat.getOrDefault(seatId, "config"),
-                    openEditorOnRoute);
-            activeHubTabBySeat.put(seatId, currentHubTab);
+            String currentHubTab = SeatHubTabs.normalizeTab(SeatHubTabs.readTabFromUrl(), openEditorOnRoute);
             String seatRuntimeState = resolveSeatRuntimeState(payload, seatId, "");
             panel("crumb/" + seatId, () -> {
                 HTMLElement crumb = add(root(), "nav", "");
@@ -129,26 +124,35 @@ public class Seats implements EntryPoint {
                 add(crumb, "strong", seatId).className = "crumb-current";
                 appendAgentStatusBadge(crumb, payload, seatId, "");
             }, seatId, seatRuntimeState);
-            panel("seat-hub-tabs/" + seatId, panelRoot -> SeatHubTabs.renderHubTabBar(
-                    panelRoot, seatId, currentHubTab, openEditorOnRoute,
-                    () -> render(source, detail),
-                    picked -> activeHubTabBySeat.put(seatId, picked)),
-                    seatId, currentHubTab, openEditorOnRoute);
+            HTMLElement tabs = panel("seat-hub-tabs/" + seatId, panelRoot ->
+                    SeatHubTabs.renderHubTabBar(panelRoot, seatId, currentHubTab), scopeKey, seatId);
+            SeatHubTabs.selectTab(tabs, currentHubTab);
+
+            // Keep the header and tab strip mounted. A single panel owns all nodes
+            // of the selected tab (including both columns of the settings view).
+            HTMLElement body = panel("seat-hub-body/" + seatId, holder -> {
+                HTMLElement section = add(holder, "section", "");
+                section.id = "seat-hub-body";
+                section.setAttribute("role", "tabpanel");
+            }, scopeKey, seatId);
+            body.setAttribute("data-seat-hub-panel", currentHubTab);
+            body.setAttribute("aria-labelledby", "seat-tab-" + currentHubTab);
+            String contentKey = "seat-hub-content/" + seatId;
             if ("activity".equals(currentHubTab)) {
-                panel("seat-hub-activity/" + seatId, panelRoot -> SeatHubTabs.renderActivityTab(panelRoot, payload, seatId),
-                        scopeKey, seatId, seatRuntimeState, payload.get("active_runs"), str(obj(obj(payload, "seat_runtime_states"), seatId), "workdir"));
+                panelAt(body, contentKey, panelRoot -> SeatHubTabs.renderActivityTab(panelRoot, payload, seatId),
+                        currentHubTab, scopeKey, seatId, seatRuntimeState, payload.get("active_runs"), str(obj(obj(payload, "seat_runtime_states"), seatId), "workdir"));
             } else if ("memory".equals(currentHubTab)) {
-                panel("seat-hub-memory/" + seatId, panelRoot -> SeatHubTabs.renderMemoryTab(panelRoot, payload, seatId, seatZone, canOperateSeats),
-                        scopeKey, seatId, obj(dossiers, seatId), canOperateSeats);
+                panelAt(body, contentKey, panelRoot -> SeatHubTabs.renderMemoryTab(panelRoot, payload, seatId, seatZone, canOperateSeats),
+                        currentHubTab, scopeKey, seatId, obj(dossiers, seatId), canOperateSeats);
             } else if ("routines".equals(currentHubTab)) {
-                panel("seat-routines/" + seatId, () -> renderSeatRoutinesPanel(payload, seatId, canManageSeats),
-                        scopeKey, seatId, payload.get("routines"), canManageSeats);
+                panelAt(body, contentKey, () -> renderSeatRoutinesPanel(payload, seatId, canManageSeats),
+                        currentHubTab, scopeKey, seatId, payload.get("routines"), canManageSeats);
             } else if ("cost".equals(currentHubTab)) {
-                panel("seat-hub-cost/" + seatId, panelRoot -> SeatHubTabs.renderCostTab(panelRoot, payload, seatId),
-                        scopeKey, seatId, obj(dossiers, seatId));
+                panelAt(body, contentKey, panelRoot -> SeatHubTabs.renderCostTab(panelRoot, payload, seatId),
+                        currentHubTab, scopeKey, seatId, obj(dossiers, seatId));
             } else {
-                panel("seat-detail/" + seatId, () -> renderSeatCard(payload, seatRow, dossiers, seatId, seatZone, canManageSeats, canOperateSeats, true, openEditorOnRoute),
-                        scopeKey, seatRow, obj(dossiers, seatId), payload.get("native_routes"), payload.get("runtime_providers"), seatRuntimeState, str(obj(obj(payload,"seat_runtime_states"),seatId),"workdir"), openEditorOnRoute);
+                panelAt(body, contentKey, () -> renderSeatCard(payload, seatRow, dossiers, seatId, seatZone, canManageSeats, canOperateSeats, true, openEditorOnRoute),
+                        currentHubTab, scopeKey, seatRow, obj(dossiers, seatId), payload.get("native_routes"), payload.get("runtime_providers"), seatRuntimeState, str(obj(obj(payload,"seat_runtime_states"),seatId),"workdir"), openEditorOnRoute);
             }
             return;
         }

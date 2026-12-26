@@ -743,29 +743,29 @@ details.agent-response-expand[open] {
 }
 @layer components {
 @media (min-width: 960px) {
-  #nerv-view:has([data-seat-detail]) {
+  #seat-hub-body:has([data-seat-detail]) {
     grid-template-columns: minmax(0, 1fr) minmax(320px, 400px);
     gap: 14px 20px;
     align-items: start;
   }
-  #nerv-view:has([data-seat-detail]) > [data-seat-detail] {
+  #seat-hub-body:has([data-seat-detail]) > [data-seat-detail] {
     grid-column: 1;
     min-width: 0;
   }
-  #nerv-view:has([data-seat-detail]) > .seat-detail-aside {
+  #seat-hub-body:has([data-seat-detail]) > .seat-detail-aside {
     grid-column: 2;
     position: sticky;
     top: 16px;
   }
-  #nerv-view:has([data-seat-detail]) > .seat-detail-aside.is-editing,
-  #nerv-view:has([data-seat-detail]) > .seat-detail-aside:has(details.seat-switch-box[open]) {
+  #seat-hub-body:has([data-seat-detail]) > .seat-detail-aside.is-editing,
+  #seat-hub-body:has([data-seat-detail]) > .seat-detail-aside:has(details.seat-switch-box[open]) {
     grid-column: 1 / -1;
     order: -1;
     position: static;
     max-width: none;
   }
-  #nerv-view:has([data-seat-detail]):has(.seat-detail-aside.is-editing) > [data-seat-detail],
-  #nerv-view:has([data-seat-detail]):has(.seat-detail-aside details.seat-switch-box[open]) > [data-seat-detail] {
+  #seat-hub-body:has([data-seat-detail]):has(.seat-detail-aside.is-editing) > [data-seat-detail],
+  #seat-hub-body:has([data-seat-detail]):has(.seat-detail-aside details.seat-switch-box[open]) > [data-seat-detail] {
     grid-column: 1 / -1;
   }
   #nerv-view:has([data-case-detail]) {

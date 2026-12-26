@@ -6188,8 +6188,45 @@ md-chip-set:not(:last-child),
   font-size: 0.74rem;
   color: var(--md-sys-color-on-surface-variant);
 }
-.seat-hub-tabs {
+#nerv-view:has(> #seat-hub-tabs) {
+  grid-template-columns: minmax(0, 1fr);
+}
+#seat-hub-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  min-width: 0;
+}
+#seat-hub-tabs {
+  width: 100%;
+  min-width: 0;
   margin: 0.5rem 0 0.75rem;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scroll-behavior: auto;
+}
+#seat-hub-tabs md-primary-tab {
+  box-sizing: border-box;
+  flex: 1 1 0;
+  min-width: 0;
+  height: 48px;
+  --md-primary-tab-container-height: 48px;
+  padding-inline: 8px;
+  text-align: center;
+}
+#seat-hub-tabs .seat-tab-label {
+  pointer-events: none;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media (max-width: 959px) {
+  #seat-hub-tabs md-primary-tab {
+    flex: 0 0 auto;
+    min-width: max-content;
+    padding-inline: 14px;
+  }
 }
 .seat-hub-panel {
   margin-bottom: 0.85rem;
@@ -8364,29 +8401,29 @@ details.agent-response-expand[open] {
 }
 @layer components {
 @media (min-width: 960px) {
-  #nerv-view:has([data-seat-detail]) {
+  #seat-hub-body:has([data-seat-detail]) {
     grid-template-columns: minmax(0, 1fr) minmax(320px, 400px);
     gap: 14px 20px;
     align-items: start;
   }
-  #nerv-view:has([data-seat-detail]) > [data-seat-detail] {
+  #seat-hub-body:has([data-seat-detail]) > [data-seat-detail] {
     grid-column: 1;
     min-width: 0;
   }
-  #nerv-view:has([data-seat-detail]) > .seat-detail-aside {
+  #seat-hub-body:has([data-seat-detail]) > .seat-detail-aside {
     grid-column: 2;
     position: sticky;
     top: 16px;
   }
-  #nerv-view:has([data-seat-detail]) > .seat-detail-aside.is-editing,
-  #nerv-view:has([data-seat-detail]) > .seat-detail-aside:has(details.seat-switch-box[open]) {
+  #seat-hub-body:has([data-seat-detail]) > .seat-detail-aside.is-editing,
+  #seat-hub-body:has([data-seat-detail]) > .seat-detail-aside:has(details.seat-switch-box[open]) {
     grid-column: 1 / -1;
     order: -1;
     position: static;
     max-width: none;
   }
-  #nerv-view:has([data-seat-detail]):has(.seat-detail-aside.is-editing) > [data-seat-detail],
-  #nerv-view:has([data-seat-detail]):has(.seat-detail-aside details.seat-switch-box[open]) > [data-seat-detail] {
+  #seat-hub-body:has([data-seat-detail]):has(.seat-detail-aside.is-editing) > [data-seat-detail],
+  #seat-hub-body:has([data-seat-detail]):has(.seat-detail-aside details.seat-switch-box[open]) > [data-seat-detail] {
     grid-column: 1 / -1;
   }
   #nerv-view:has([data-case-detail]) {

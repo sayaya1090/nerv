@@ -485,6 +485,7 @@
     ".new-case-panel",
     ".new-release-panel",
     ".new-seat-panel",
+    ".seat-switch-box",
     "#routine-editor-form",
     "#proj-form",
     "#workspace-form",
@@ -1079,6 +1080,18 @@
     const detail = detailOf(menu.id, curAppPath);
     const routeKey = JSON.stringify([zone, lang, menu.id, detail]);
     const sameRoute = mountedRoute === routeKey && mountedWorkspace === workspaceID;
+    // Tab navigation uses the last authorized snapshot immediately. Keep the
+    // normal cancellable request for fresh data, including history navigation.
+    const sameSeat = menu.id === "seats" && detail && mountedOutput?.menu === "seats" &&
+      mountedWorkspace === workspaceID && mountedOutput.zone === zone &&
+      mountedRoute === JSON.stringify([zone, lang, "seats", mountedOutput.detail]) &&
+      detail.replace(/\/edit$/, "") === mountedOutput.detail.replace(/\/edit$/, "") &&
+      $("seat-hub-tabs") && panels.size > 0;
+    if (sameSeat && !opts.refreshing) {
+      mountedOutput.detail = detail;
+      mountedRoute = routeKey;
+      drawSnapshot(mountedOutput.draw, JSON.stringify(mountedOutput.body), detail, false);
+    }
     const reduced = Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
     const ROUTE_LEAVE_MS = 110;
     let swapped = false;
@@ -1090,7 +1103,7 @@
     if (!silent) {
       showNotice("");
       scheduleProgress();
-      if (!sameRoute) {
+      if (!sameRoute && !sameSeat) {
         const curView = $("nerv-view");
         if (curView) {
           const hasExisting = Boolean(curView.firstElementChild) && !curView.querySelector(".nerv-skeleton-grid");
@@ -1161,8 +1174,9 @@
         }
         if (pendingOutput) mergeOutput(menu.id, body, pendingOutput.tails);
         if (fetchingOutput === pendingOutput) fetchingOutput = undefined;
+        if (sameSeat && hasActiveDirtyForm()) return;
         const source = JSON.stringify(body);
-        const update = opts.refreshing && sameRoute && panels.size > 0;
+        const update = (sameSeat || (opts.refreshing && sameRoute)) && panels.size > 0;
         if (update && lastBody === source) return;
         if (!update) {
           runPageCleanups();
