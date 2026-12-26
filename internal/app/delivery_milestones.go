@@ -90,13 +90,33 @@ func (s *Service) UpdateReleaseMilestoneWithMeta(
 		for i := range rel.TestSchedule {
 			if rel.TestSchedule[i].MilestoneID == milestoneID {
 				scope, _ := mcpCallerScopeFrom(ctx)
-				if err := checkVerificationBinding(rel, rel.TestSchedule[i], scope.CaseID, scope.VerificationTarget); err != nil {
+				m := rel.TestSchedule[i]
+				replaying := meta != nil && meta.retryScope != ""
+				if err := checkVerificationBinding(rel, m, scope.CaseID, scope.VerificationTarget); err != nil {
+					if !replaying && status == delivery.MilestonePassed && errors.Is(err, ErrInvalidReleaseState) {
+						if saveErr := s.rememberVerification(ctx, scope, rel, m, actorID, artifactURI, meta, evidence, err.Error()); saveErr != nil {
+							return delivery.Release{}, "", errors.Join(err, saveErr)
+						}
+					}
 					return delivery.Release{}, "", err
+				}
+				if scope.VerificationTarget != nil {
+					if err := s.checkOperatorHold(ctx, scope.CaseID); err != nil {
+						return delivery.Release{}, "", err
+					}
+				}
+				if replaying {
+					if m.Status == delivery.MilestonePassed {
+						return rel, "", nil
+					}
+					if m.Status != delivery.MilestoneRunning || verificationScope(rel, m) != meta.retryScope {
+						return delivery.Release{}, "", errStaleVerification
+					}
 				}
 				if rel.TestSchedule[i].Workflow != "" {
 					return delivery.Release{}, "", errors.New("automatic test status is supplied by candidate CI")
 				}
-				if len(evidence) > 0 && rel.TestSchedule[i].Status != status {
+				if len(evidence) > 0 && m.Status != status && scope.VerificationTarget == nil {
 					return delivery.Release{}, "", errors.New("test status changed; refresh before recording evidence")
 				}
 				if meta != nil {
@@ -240,6 +260,7 @@ func (s *Service) UpdateReleaseMilestoneOwner(ctx context.Context, releaseID, mi
 
 // MilestoneMetaPatch carries Trello-style metadata updates that apply to both manual and CI-auto gates.
 type MilestoneMetaPatch struct {
+	retryScope  string
 	StageID     *string
 	OwnerSeat   *string
 	DueDate     *string

@@ -441,6 +441,7 @@ func (s *Server) handleSolveCase(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	solveReq := app.AutonomousSolveRequest{
+		OperatorResume: true,
 		CaseID:       caseID,
 		SeatID:       strings.TrimSpace(req.SeatID),
 		SessionID:    strings.TrimSpace(req.SessionID),

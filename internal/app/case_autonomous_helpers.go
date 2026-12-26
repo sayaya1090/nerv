@@ -39,7 +39,7 @@ func (s *Service) prepareAutonomousSolveContext(ctx context.Context, req Autonom
 	if _, err := normalizeOptionalSessionID(req.SessionID); err != nil {
 		return nil, err
 	}
-	c, err := s.LoadCase(ctx, cleanCaseID)
+	c, events, err := s.LoadCaseWithEvents(ctx, cleanCaseID)
 	if err != nil {
 		return nil, err
 	}
@@ -48,6 +48,14 @@ func (s *Service) prepareAutonomousSolveContext(ctx context.Context, req Autonom
 	}
 	if c.ParentCase != "" {
 		return nil, fmt.Errorf("handoff execution is managed by case %s", c.ParentCase)
+	}
+	if hold := operatorHold(c, events); hold != "" {
+		if !req.OperatorResume {
+			return nil, fmt.Errorf("%w: %s", errOperatorHold, hold)
+		}
+		if err := s.resumeHeldCase(ctx, c, events); err != nil {
+			return nil, err
+		}
 	}
 	// Auto-resolve pending agent-clarify / retries-exhausted decisions when the operator explicitly starts or reassigns
 	// an autonomous solve from the Case detail screen, while keeping governance decisions (declassify/deploy/pact) blocking.

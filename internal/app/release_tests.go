@@ -364,6 +364,23 @@ func (s *Service) RecoverReleaseTests(ctx context.Context) error {
 		if s.GetReleaseArchive(r.ReleaseID, zone.Secure, r.Zone).Archived {
 			continue
 		}
+		if r.State.CanDeploy() {
+			for _, m := range r.TestSchedule {
+				if m.Mode != delivery.MilestoneModeAgentAuto || m.Status != delivery.MilestoneRunning || m.VerificationCaseID == "" || r.StageBlockedByUpstream(m.StageID) {
+					continue
+				}
+				_, events, err := s.LoadCaseWithEvents(ctx, m.VerificationCaseID)
+				if err != nil {
+					failures = append(failures, err)
+					continue
+				}
+				if pendingVerification(events) != nil {
+					if _, _, err := s.RunReleaseAgentVerificationMilestone(ctx, id, m.MilestoneID, false); err != nil {
+						failures = append(failures, err)
+					}
+				}
+			}
+		}
 		if r.State.CanDeploy() && slices.ContainsFunc(r.TestSchedule, func(m delivery.TestMilestone) bool {
 			if m.Trigger == "dispatch" {
 				return true
