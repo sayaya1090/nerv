@@ -11,7 +11,7 @@ test('CASE-NERV-427 / CASE-NERV-464: rail compresses to 6 destinations, /compani
   const indexHtml = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/index.html'), 'utf8');
   const routingJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/05-core-routing-nav.js'), 'utf8');
   const bootJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/50-agent-dock-ui-and-boot.js'), 'utf8');
-  const baseCss = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/css/01-base-and-shell.css'), 'utf8');
+  const baseCss = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/css/01-shell-layout.css'), 'utf8') + '\n' + fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/css/01b-base-controls.css'), 'utf8');
 
   // 1. Companion sub-tabs container and rail compression
   assert.match(indexHtml, /id="companion-subtabs"/, 'index.html should declare #companion-subtabs');

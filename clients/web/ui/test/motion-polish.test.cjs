@@ -16,10 +16,10 @@ test('CASE-NERV-477: FlowGraph live edge flow, node breathing glow, sliding tabs
     path.join(uiRoot, 'shell-ui/src/main/webapp/css/10-graphs-and-matrix.css'),
     'utf8'
   );
-  const baseCss = fs.readFileSync(
-    path.join(uiRoot, 'shell-ui/src/main/webapp/css/01-base-and-shell.css'),
-    'utf8'
-  );
+  const baseCss =
+    fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/css/01-shell-layout.css'), 'utf8') +
+    '\n' +
+    fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/css/01b-base-controls.css'), 'utf8');
   const panelJs = fs.readFileSync(
     path.join(uiRoot, 'shell-ui/src/main/webapp/js/02-core-panel-engine.js'),
     'utf8'

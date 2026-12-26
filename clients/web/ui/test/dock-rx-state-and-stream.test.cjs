@@ -9,7 +9,7 @@ const vm = require('node:vm');
 const uiRoot = path.resolve(__dirname, '..');
 
 test('CASE-NERV-631: 30-agent-dock-core.js and 50-agent-dock-ui-and-boot.js expose unified RxJS dock state streams and switchMap refresh pipeline', () => {
-  const coreJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/30-agent-dock-core.js'), 'utf8');
+  const coreJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/30-agent-dock-core.js'), 'utf8') + '\n' + fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/31-agent-dock-sync.js'), 'utf8');
   const bootJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/50-agent-dock-ui-and-boot.js'), 'utf8');
 
   assert.match(coreJs, /const dockOpen\$ = dockHasRx \? new rx\.BehaviorSubject\(false\) : null;/);
@@ -27,7 +27,7 @@ test('CASE-NERV-631: 30-agent-dock-core.js and 50-agent-dock-ui-and-boot.js expo
 
 test('CASE-NERV-631: behavioral RxJS dock state propagation, switchMap stale-response drop, and live tail streaming', async () => {
   const rxjsSrc = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/vendor/rxjs.umd.min.js'), 'utf8');
-  const coreJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/30-agent-dock-core.js'), 'utf8');
+  const coreJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/30-agent-dock-core.js'), 'utf8') + '\n' + fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/31-agent-dock-sync.js'), 'utf8');
 
   // Load RxJS into a VM context and extract dock core up to renderDockOtherWorkspaceBanner
   const endMarker = '  function renderDockOtherWorkspaceBanner(';

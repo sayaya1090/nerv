@@ -30,7 +30,7 @@ function extractFunction(src, name) {
 }
 
 test("CASE-NERV-313: classifyDockAskFailure marks network drops as recoverable and user stop as non-recoverable", () => {
-  const src = read("shell-ui/src/main/webapp/js/40-modals.js");
+  const src = read("shell-ui/src/main/webapp/js/41-dock-activity-format.js");
   const classifyDockAskFailure = new Function(
     "t",
     `${extractFunction(src, "classifyDockAskFailure")}\nreturn classifyDockAskFailure;`
@@ -50,7 +50,7 @@ test("CASE-NERV-313: classifyDockAskFailure marks network drops as recoverable a
 });
 
 test("CASE-NERV-313: reconcileReconnectingDockMessages resumes active runs and only interrupts after 2 misses", () => {
-  const src = read("shell-ui/src/main/webapp/js/30-agent-dock-core.js");
+  const src = read("shell-ui/src/main/webapp/js/31-agent-dock-sync.js");
   const bootSrc = read("shell-ui/src/main/webapp/js/50-agent-dock-ui-and-boot.js");
 
   assert.match(bootSrc, /if \(classified\.recoverable\)/);
