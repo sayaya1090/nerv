@@ -768,7 +768,7 @@ func (g *peerGroup) runPeer(st archetype.Seat, p PeerWork) peerResult {
 			if claimedSteer != "" {
 				turnPrompt += "\n\n" + claimedSteer
 			}
-			runCtx, finish := s.registerActiveRun(ctx, ActiveRunInfo{WorkspaceID: firstNonEmptyStr(c.WorkspaceID, g.c.WorkspaceID), RunID: turnRunID, CaseID: c.ID, TaskID: p.ID, SeatID: st.SeatID, SessionID: p.ToSession, Delegate: st.Delegate, Zone: c.Zone, Mode: "peer", RequestSummary: p.Request, RequestPrompt: turnPrompt})
+			runCtx, finish := s.registerActiveRun(ctx, ActiveRunInfo{Model: st.Model, WorkspaceID: firstNonEmptyStr(c.WorkspaceID, g.c.WorkspaceID), RunID: turnRunID, CaseID: c.ID, TaskID: p.ID, SeatID: st.SeatID, SessionID: p.ToSession, Delegate: st.Delegate, Zone: c.Zone, Mode: "peer", RequestSummary: p.Request, RequestPrompt: turnPrompt})
 			outFn := func(chunk string) {
 				s.UpdateActiveRunOutput(turnRunID, chunk)
 				todoMu.Lock()
@@ -959,7 +959,7 @@ func (g *peerGroup) runPeer(st archetype.Seat, p PeerWork) peerResult {
 // they arrive, but only between native turns on the owner's original session.
 func (s *Service) withCasePeers(ctx context.Context, c *caseflow.Case, seat archetype.Seat, session, step, runID string, cell port.Cell, prompt string, call func(context.Context, string) (port.RunOutput, error)) (result port.RunOutput, turnErr error) {
 	if seat.Zone != c.Zone {
-		out, err := call(ctx, prompt)
+		out, err := executeWorkAttempt(ctx, func(c context.Context) (port.RunOutput, error) { return call(c, prompt) })
 		return out, s.caseTurnError(ctx, runID, out, err)
 	}
 	remaining := c.Appetite.MaxMinutes - c.Appetite.SpentMinutes
@@ -1104,7 +1104,9 @@ func (s *Service) withCasePeers(ctx context.Context, c *caseflow.Case, seat arch
 				turnPrompt = onboardingForTurn + "\n\n" + turnPrompt
 			}
 		}
-		out, err := s.roleTurn(turnCtx, seat, session, turnPrompt, call)
+		out, err := executeWorkAttempt(turnCtx, func(ctx context.Context) (port.RunOutput, error) {
+			return s.roleTurn(ctx, seat, session, turnPrompt, call)
+		})
 		err = s.caseTurnError(turnCtx, runID, out, err)
 		end()
 		if err == nil {

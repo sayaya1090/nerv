@@ -13,6 +13,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/core/ledger"
+	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
 )
 
@@ -239,7 +240,7 @@ func (s *Service) bindVerificationCaseToMilestone(ctx context.Context, plan deli
 		}
 		if !rel.State.CanUpdateMilestones() || rel.Deployment.CandidateBindingHash() != plan.Deployment.CandidateBindingHash() ||
 			!slices.Equal(rel.IncludedCases, plan.IncludedCases) || m.StageID != expected.StageID ||
-			m.VerificationCaseID != expected.VerificationCaseID || m.Status != expected.Status {
+			m.OwnerSeat != expected.OwnerSeat || m.VerificationCaseID != expected.VerificationCaseID || m.Status != expected.Status {
 			return delivery.Release{}, fmt.Errorf("%w: verification plan changed before binding %s", ErrInvalidReleaseState, caseID)
 		}
 		rel.TestSchedule[idx].VerificationCaseID = caseID
@@ -303,35 +304,91 @@ func (s *Service) finalizeVerificationCaseOnMilestonePassed(ctx context.Context,
 	s.notifyRuntimeChange(vc.Zone)
 }
 
+// VerificationSeats filters a single ledger snapshot for both stage editing and dispatch.
+// A scoped workspace with no members must never fall back to node-wide selection.
+func (s *Service) VerificationSeats(ctx context.Context, z zone.Zone, workspaceID string, seats map[string]archetype.Seat) (map[string]archetype.Seat, error) {
+	if err := s.checkZoneAllowedByTier(z); err != nil {
+		return nil, err
+	}
+	ws, ok := s.Workspace(workspaceID)
+	if workspaceID != "" && !ok {
+		return nil, errors.New("워크스페이스를 확인하고 실행 컴패니언을 다시 지정하세요")
+	}
+	provisions, _, err := s.replayAllOrgProvisionsLocked(ctx, z)
+	if err != nil {
+		return nil, err
+	}
+	eligible := make(map[string]archetype.Seat)
+	for id, st := range seats {
+		if st.Zone != z || (workspaceID != "" && !slices.Contains(ws.Seats, id)) || strings.TrimSpace(st.Delegate) == "" || (s.delegates != nil && s.delegates[st.Delegate] == nil) {
+			continue
+		}
+		if _, err := s.resolveSeatEndpoint(z, st.EndpointProfile); err != nil {
+			continue
+		}
+		eligible[id] = st
+	}
+	for _, r := range provisions {
+		if st, ok := eligible[r.SeatID]; ok && r.State != OrgProvisionStateCompleted && (r.CorrelationID == "" || seatMatchesCorrelation(st, r.CorrelationID)) {
+			delete(eligible, r.SeatID)
+		}
+	}
+	return eligible, nil
+}
+
+func unavailableVerifier(id, owner string) error {
+	return fmt.Errorf("마일스톤 %q의 실행 컴패니언 %q이 삭제되었거나 이 워크스페이스·구역에서 검증할 수 없습니다. 실행자를 다시 지정하거나 자동 선택으로 변경하세요", id, owner)
+}
+
+func (s *Service) loadVerificationSeats(ctx context.Context, z zone.Zone, ws string) (map[string]archetype.Seat, error) {
+	seats, err := s.ListSeats(ctx, z)
+	if err != nil {
+		return nil, err
+	}
+	return s.VerificationSeats(ctx, z, ws, seats)
+}
+
+// Reuse one eligibility snapshot per write, without replaying the ledger for unassigned milestones.
+func (s *Service) verificationOwnerValidator(ctx context.Context, z zone.Zone, ws string) func(delivery.MilestoneMode, string, string) error {
+	var eligible map[string]archetype.Seat
+	return func(mode delivery.MilestoneMode, id, owner string) error {
+		owner = strings.TrimSpace(owner)
+		if mode != delivery.MilestoneModeAgentAuto || owner == "" {
+			return nil
+		}
+		if eligible == nil {
+			seats, err := s.loadVerificationSeats(ctx, z, ws)
+			if err != nil {
+				return err
+			}
+			eligible = seats
+		}
+		if _, ok := eligible[owner]; !ok {
+			return unavailableVerifier(id, owner)
+		}
+		return nil
+	}
+}
+
+func (s *Service) validateOwnerChange(ctx context.Context, rel delivery.Release, m delivery.TestMilestone, owner *string) error {
+	if owner == nil || m.OwnerSeat == strings.TrimSpace(*owner) {
+		return nil
+	}
+	return s.verificationOwnerValidator(ctx, rel.Zone, rel.WorkspaceID)(m.Mode, m.MilestoneID, *owner)
+}
+
 func (s *Service) pickVerificationSeatForRelease(ctx context.Context, rel delivery.Release, ms delivery.TestMilestone) (string, archetype.Seat, error) {
-	seats, err := s.ListSeats(ctx, rel.Zone)
+	seats, err := s.loadVerificationSeats(ctx, rel.Zone, rel.WorkspaceID)
 	if err != nil {
 		return "", archetype.Seat{}, err
 	}
-	var wsSeats []string
-	if rel.WorkspaceID != "" {
-		if ws, ok := s.Workspace(rel.WorkspaceID); ok {
-			wsSeats = ws.Seats
-		}
-	}
-	allowed := func(st archetype.Seat) bool {
-		if st.Zone != rel.Zone {
-			return false
-		}
-		if len(wsSeats) > 0 && !slices.Contains(wsSeats, st.SeatID) {
-			return false
-		}
-		return true
-	}
-
-	// 1. Honor explicit owner_seat on the milestone when provisioned and allowed.
 	if explicit := strings.TrimSpace(ms.OwnerSeat); explicit != "" {
-		if st, ok := seats[explicit]; ok && allowed(st) {
-			return st.SeatID, st, nil
+		if st, ok := seats[explicit]; ok {
+			return explicit, st, nil
 		}
+		return "", archetype.Seat{}, unavailableVerifier(ms.MilestoneID, explicit)
 	}
-
-	// 2. Prefer cross-verification: pick a seat that did NOT author the release's included cases.
+	// Prefer cross-verification: pick a seat that did NOT author the release's included cases.
 	authorSeats := make(map[string]bool)
 	for _, cid := range rel.IncludedCases {
 		if c, lErr := s.LoadCase(ctx, cid); lErr == nil && c != nil && strings.TrimSpace(c.AssignedSeat) != "" {
@@ -341,9 +398,7 @@ func (s *Service) pickVerificationSeatForRelease(ctx context.Context, rel delive
 
 	var candidates []archetype.Seat
 	for _, st := range seats {
-		if allowed(st) {
-			candidates = append(candidates, st)
-		}
+		candidates = append(candidates, st)
 	}
 	slices.SortFunc(candidates, func(a, b archetype.Seat) int {
 		return strings.Compare(a.SeatID, b.SeatID)

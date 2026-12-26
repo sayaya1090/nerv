@@ -526,7 +526,7 @@ func (sc *Scheduler) UpsertRoutine(ctx context.Context, input CompanionRoutine) 
 		MaxConsecutiveErrors: maxErr,
 		UpdatedAt:            now.Format(time.RFC3339),
 	}
-	if prev != nil {
+	if prev != nil && prev.Zone == rt.Zone && prev.WorkspaceID == rt.WorkspaceID {
 		rt.LastRunID = prev.LastRunID
 		rt.LastRunAt = prev.LastRunAt
 		rt.LastSummary = prev.LastSummary
@@ -694,7 +694,7 @@ func (sc *Scheduler) triggerRoutine(ctx context.Context, id string, trigger Rout
 	rt.LastRunID = runID
 	rtSnap := *rt
 	execFn := sc.routineExec
-	sc.upsertRoutineRunLocked(RoutineRunRecord{
+	record := RoutineRunRecord{
 		RunID:        runID,
 		RoutineID:    rtSnap.ID,
 		RoutineTitle: rtSnap.Title,
@@ -704,7 +704,8 @@ func (sc *Scheduler) triggerRoutine(ctx context.Context, id string, trigger Rout
 		Trigger:      trigger,
 		StartedAt:    startedAt.Format(time.RFC3339),
 		Status:       RoutineStatusRunning,
-	})
+	}
+	sc.upsertRoutineRunLocked(record)
 	sc.mu.Unlock()
 
 	defer func() {
@@ -724,10 +725,14 @@ func (sc *Scheduler) triggerRoutine(ctx context.Context, id string, trigger Rout
 	execReq.Trigger = trigger
 	var execRes RoutineExecutionResult
 	if err == nil {
+		record.Delegate, record.Model = execReq.Seat.Delegate, execReq.Seat.Model
+		sc.mu.Lock()
+		sc.upsertRoutineRunLocked(record)
+		sc.mu.Unlock()
 		if execFn == nil {
 			execFn = sc.svc.defaultRoutineExecutor
 		}
-		execRes, err = execFn(execCtx, execReq)
+		execRes, err = executeWorkAttempt(execCtx, func(ctx context.Context) (RoutineExecutionResult, error) { return execFn(ctx, execReq) })
 	}
 
 	// Collect all artifacts published via MCP during this run, plus any explicitly returned.
@@ -762,16 +767,25 @@ func (sc *Scheduler) triggerRoutine(ctx context.Context, id string, trigger Rout
 	}
 	sc.mu.Lock()
 	live, stillExists := sc.routines[clean]
-	if !stillExists {
-		sc.mu.Unlock()
-		return rtSnap, err
+	detached := !stillExists || live.WorkspaceID != rtSnap.WorkspaceID || live.Zone != rtSnap.Zone || live.LastRunID != runID
+	if detached {
+		// A deletion or scope change cannot leave a running record behind or
+		// copy its result into the replacement definition.
+		live = &rtSnap
 	}
 	live.LastRunID = runID
 	live.LastRunAt = now.Format(time.RFC3339)
 	live.UpdatedAt = live.LastRunAt
 	live.RunsTotal++
 
-	if err != nil {
+	if err != nil && workInterrupted(ctx, err) {
+		live.LastStatus = RoutineStatusPaused
+		live.LastError = err.Error()
+		live.LastSummary = live.LastError
+		live.AutoPaused = true
+		live.Enabled = false
+		live.NextRunAt = ""
+	} else if err != nil {
 		live.ConsecutiveErrors++
 		live.LastError = err.Error()
 		maxErr := live.MaxConsecutiveErrors
@@ -823,31 +837,21 @@ func (sc *Scheduler) triggerRoutine(ctx context.Context, id string, trigger Rout
 			live.NextRunAt = ""
 		}
 	}
-	sc.upsertRoutineRunLocked(RoutineRunRecord{
-		RunID:        runID,
-		RoutineID:    live.ID,
-		RoutineTitle: live.Title,
-		InquiryID:    execRes.InquiryID,
-		SeatID:       live.SeatID,
-		WorkspaceID:  live.WorkspaceID,
-		Zone:         live.Zone,
-		Trigger:      trigger,
-		StartedAt:    startedAt.Format(time.RFC3339),
-		FinishedAt:   now.Format(time.RFC3339),
-		DurationMS:   durationMS,
-		Status:       live.LastStatus,
-		Summary:      live.LastSummary,
-		Error:        live.LastError,
-		TokensUsed:   execRes.TokensUsed,
-		CostUSD:      execRes.CostUSD,
-		Artifacts:    publishedArtifacts,
-	})
+	// Keep the original seat, zone and workspace even if the definition changed mid-run.
+	record.InquiryID = execRes.InquiryID
+	record.FinishedAt = now.Format(time.RFC3339)
+	record.DurationMS = durationMS
+	record.Status = live.LastStatus
+	record.Summary, record.Error = live.LastSummary, live.LastError
+	record.TokensUsed, record.CostUSD = execRes.TokensUsed, execRes.CostUSD
+	record.Artifacts = publishedArtifacts
+	sc.upsertRoutineRunLocked(record)
 	_ = sc.persistRoutinesLocked()
 	snap := *live
 	notify := sc.onNotify
 	sc.mu.Unlock()
 
-	if err != nil && snap.ShouldProposeCaseOnError() && sc.svc != nil {
+	if !detached && err != nil && !workInterrupted(ctx, err) && snap.ShouldProposeCaseOnError() && sc.svc != nil {
 		_, _, _ = sc.svc.ProposeCaseForRoutineError(ctx, snap, err.Error(), execRes.Summary)
 	}
 
@@ -966,11 +970,11 @@ func routineInquiryFailure(inq SeatInquiry, err error) error {
 	case errors.Is(err, zone.ErrZoneWriteDownDenied), errors.Is(err, zone.ErrZoneReadDenied), errors.Is(err, ErrTierForbidsOpenZone):
 		return errors.New("구역 정책으로 질의 차단 (zone_denied)")
 	case errors.Is(err, context.DeadlineExceeded):
-		return errors.New("응답 시간 초과 (timeout)")
+		return fmt.Errorf("응답 시간 초과 (timeout): %w", context.DeadlineExceeded)
 	case errors.Is(err, context.Canceled), inq.Status == "cancelled", inq.Source == "cancelled":
-		return errors.New("에이전트 실행 취소 (cancelled)")
+		return fmt.Errorf("에이전트 실행 취소 (cancelled): %w", context.Canceled)
 	case inq.Status == "interrupted", inq.Source == "interrupted":
-		return errors.New("에이전트 실행 중단 (interrupted)")
+		return fmt.Errorf("에이전트 실행 중단 (interrupted): %w", context.Canceled)
 	case err != nil:
 		return errors.New("에이전트 질의 실패 (inquiry_error)")
 	case inq.Source == "runtime_unavailable":

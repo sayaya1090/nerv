@@ -6,11 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/ledger"
-	"github.com/sayaya1090/nerv/internal/port"
 )
 
 var errOperatorHold = errors.New("운영자 보류 중입니다. 케이스에서 명시적으로 재개하세요")
@@ -96,24 +94,4 @@ func (s *Service) checkOperatorHold(ctx context.Context, id string) error {
 		return fmt.Errorf("%w: %s", errOperatorHold, hold)
 	}
 	return nil
-}
-
-// Only retry errors with an explicit transient signal. Never infer retryability
-// from an incomplete verdict, a quota warning or an arbitrary report string.
-func waitTransientRetry(ctx context.Context, err error, attempt int) bool {
-	if attempt >= 1 || ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		return false
-	}
-	var temporary interface{ Temporary() bool }
-	if !errors.Is(err, port.ErrSeatWorkspaceBusy) && !(errors.As(err, &temporary) && temporary.Temporary()) {
-		return false
-	}
-	timer := time.NewTimer(500 * time.Millisecond)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		return false
-	case <-timer.C:
-		return ctx.Err() == nil
-	}
 }

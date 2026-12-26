@@ -242,8 +242,45 @@
   font-size: 0.74rem;
   color: var(--md-sys-color-on-surface-variant);
 }
-.seat-hub-tabs {
+#nerv-view:has(> #seat-hub-tabs) {
+  grid-template-columns: minmax(0, 1fr);
+}
+#seat-hub-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  min-width: 0;
+}
+#seat-hub-tabs {
+  width: 100%;
+  min-width: 0;
   margin: 0.5rem 0 0.75rem;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scroll-behavior: auto;
+}
+#seat-hub-tabs md-primary-tab {
+  box-sizing: border-box;
+  flex: 1 1 0;
+  min-width: 0;
+  height: 48px;
+  --md-primary-tab-container-height: 48px;
+  padding-inline: 8px;
+  text-align: center;
+}
+#seat-hub-tabs .seat-tab-label {
+  pointer-events: none;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media (max-width: 959px) {
+  #seat-hub-tabs md-primary-tab {
+    flex: 0 0 auto;
+    min-width: max-content;
+    padding-inline: 14px;
+  }
 }
 .seat-hub-panel {
   margin-bottom: 0.85rem;

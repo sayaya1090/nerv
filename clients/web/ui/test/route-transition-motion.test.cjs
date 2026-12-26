@@ -15,7 +15,7 @@ test('CASE-NERV-482: route transition implements 110ms Leave -> Shimmer Skeleton
   // 1. Leave (110ms) -> Skeleton Enter while API request starts immediately
   assert.match(navJs, /const ROUTE_LEAVE_MS = 110;/, 'routing must define 110ms leave duration before skeleton');
   assert.match(navJs, /curView\.classList\.add\("nerv-view-leaving"\)/, 'routing must add .nerv-view-leaving on route switch');
-  assert.match(navJs, /if \(!silent\)[\s\S]*?if \(!sameRoute\)[\s\S]*?renderRouteSkeleton\(curView,\s*menu\.id\)/, 'routing must show skeleton only on non-silent different-route transitions');
+  assert.match(navJs, /if \(!silent\)[\s\S]*?if \(!sameRoute && !sameSeat\)[\s\S]*?renderRouteSkeleton\(curView,\s*menu\.id\)/, 'routing must show skeleton only on non-silent different-route transitions');
   assert.match(panelJs, /function renderRouteSkeleton\(/, 'panel engine must define renderRouteSkeleton');
   assert.match(panelJs, /nerv-skeleton-grid nerv-skeleton-enter/, 'skeleton grid must apply .nerv-skeleton-enter animation');
 

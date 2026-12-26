@@ -140,6 +140,7 @@ type pactProducerTurnResult struct {
 // registration, output recording, steering acknowledgement, and interrupt detection.
 func (s *Service) runPactProducerTurn(params pactProducerTurnParams) pactProducerTurnResult {
 	attemptCtx, finishAttemptRun := s.registerActiveRun(params.runCtx, ActiveRunInfo{
+		Model:          params.seat.Model,
 		RunID:          params.runID,
 		CaseID:         params.p.CaseID,
 		TaskID:         params.task.TaskID,

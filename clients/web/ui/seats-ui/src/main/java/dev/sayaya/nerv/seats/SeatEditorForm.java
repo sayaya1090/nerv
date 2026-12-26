@@ -373,7 +373,7 @@ final class SeatEditorForm {
         final String seatBaseUrl = "/companions/" + com.google.gwt.http.client.URL.encodePathSegment(seatId);
         box.addEventListener("toggle", evt -> {
             cardEl.classList.toggle("is-editing", box.open);
-            if (inDetail) {
+            if (inDetail && box.isConnected) {
                 Host.syncURL(box.open ? (seatBaseUrl + "/edit") : seatBaseUrl, false);
             }
         });

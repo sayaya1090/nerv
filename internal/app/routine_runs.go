@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/sayaya1090/nerv/internal/core/work"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 )
 
@@ -32,15 +33,13 @@ const (
 )
 
 // RoutineRunArtifactRef links a routine run to a published Artifact Hub version.
-type RoutineRunArtifactRef struct {
-	URI     string `json:"uri"`
-	Version int    `json:"version"`
-	Title   string `json:"title,omitempty"`
-}
+type RoutineRunArtifactRef = work.Artifact
 
 // RoutineRunRecord persists a single autonomous CompanionRoutine execution with
 // its unique RRUN ID, timing, outcome, cost, and published /hub artifacts.
 type RoutineRunRecord struct {
+	Delegate     string                  `json:"delegate,omitempty"`
+	Model        string                  `json:"model,omitempty"`
 	RunID        string                  `json:"run_id"`
 	InquiryID    string                  `json:"inquiry_id,omitempty"`
 	RoutineID    string                  `json:"routine_id"`
