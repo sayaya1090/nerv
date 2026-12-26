@@ -111,7 +111,8 @@ final class ReleaseStageForm {
         for (JSONValue value : values(payload, "workspaces")) {
             if (value.isObject() != null) workspaceIds.add(str(value.isObject(), "workspace_id"));
         }
-        String initialWorkspace = isUpdate ? str(editing, "workspace_id") : "";
+        String initialWorkspace = isUpdate ? str(editing, "workspace_id") : str(payload, "verification_workspace_id");
+        String stageZone = isUpdate && !str(editing, "zone").isEmpty() ? str(editing, "zone") : "secure";
         HTMLElement workspaceInput = workspaceIds.isEmpty() ? null : selectField(basicGrid, "proj-workspace",
                 Labels.t("auth.workspace", "워크스페이스"), initialWorkspace, workspaceIds, true);
         String initId = isUpdate ? str(editing, "project_id").trim() : slugify(initRepo);
@@ -413,12 +414,18 @@ final class ReleaseStageForm {
         });
 
         Runnable[] rebuildRows = new Runnable[1];
-        rebuildRows[0] = () -> StageMilestoneEditor.renderMilestoneCards(
-                inlineRows,
-                owner.draftMilestones,
-                detectedWorkflows,
-                () -> rebuildRows[0].run(),
-                refreshSummary);
+        rebuildRows[0] = () -> {
+            String workspace = workspaceInput == null ? initialWorkspace : fieldValue(workspaceInput).trim();
+            List<String> verifiers = new ArrayList<>();
+            for (JSONObject candidate : objects(payload, "verification_seats")) {
+                if (!stageZone.equals(str(candidate, "zone"))) continue;
+                if (!workspace.isEmpty() && !strings(candidate, "workspace_ids").contains(workspace)) continue;
+                verifiers.add(str(candidate, "seat_id"));
+            }
+            StageMilestoneEditor.renderMilestoneCards(inlineRows, owner.draftMilestones, detectedWorkflows,
+                    verifiers, () -> rebuildRows[0].run(), refreshSummary);
+        };
+        if (workspaceInput != null) workspaceInput.addEventListener("change", e -> rebuildRows[0].run());
 
         SubscriptionBag projBag = SubscriptionBag.forCurrentPage();
         BehaviorSubject<Integer> projFormTick$ = BehaviorSubject.behavior(0);
@@ -496,6 +503,7 @@ final class ReleaseStageForm {
             }
             JSONObject body = new JSONObject();
             body.put("project_id", new JSONString(pid));
+            body.put("zone", new JSONString(stageZone));
             body.put("name", new JSONString(pname.isEmpty() ? pid : pname));
             body.put("description", new JSONString(descVal));
             body.put("repo_id", new JSONString(repo));
@@ -539,6 +547,9 @@ final class ReleaseStageForm {
                     mo.put("milestone_id", new JSONString(mid));
                     mo.put("title", new JSONString(m.title.trim().isEmpty() ? mid : m.title.trim()));
                     mo.put("mode", new JSONString(m.mode.trim().isEmpty() ? "manual" : m.mode.trim()));
+                    if (MilestoneMode.AGENT_AUTO.matches(m.mode) && !m.ownerSeat.isEmpty()) {
+                        mo.put("owner_seat", new JSONString(m.ownerSeat));
+                    }
                     if (!m.workflow.trim().isEmpty()) {
                         mo.put("workflow", new JSONString(m.workflow.trim()));
                         mo.put("environment", new JSONString(m.environment));

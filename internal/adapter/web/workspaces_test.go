@@ -1501,10 +1501,10 @@ func TestWorkspaceScopedConfigGetAndSaveIsolation(t *testing.T) {
 		t.Fatalf("alpha admin GET /api/workspace/config = %d (%s), want 200", getW.Code, getW.Body.String())
 	}
 	var cfgResp struct {
-		Workspaces        []workspace.Workspace      `json:"workspaces"`
-		WorkspaceContexts map[string]map[string]any  `json:"workspace_contexts"`
-		Repositories      []string                   `json:"repositories"`
-		Seats             map[string]any             `json:"seats"`
+		Workspaces        []workspace.Workspace     `json:"workspaces"`
+		WorkspaceContexts map[string]map[string]any `json:"workspace_contexts"`
+		Repositories      []string                  `json:"repositories"`
+		Seats             map[string]any            `json:"seats"`
 	}
 	if err := json.Unmarshal(getW.Body.Bytes(), &cfgResp); err != nil {
 		t.Fatalf("decode config resp: %v", err)
@@ -1578,5 +1578,70 @@ func TestWorkspaceScopedConfigGetAndSaveIsolation(t *testing.T) {
 	}
 	if canRun, _ := viewerSettings["can_manage_workspace_scheduler"].(bool); canRun {
 		t.Fatalf("expected can_manage_workspace_scheduler=false for alpha viewer, got %+v", viewerSettings)
+	}
+}
+
+func TestWorkspaceVerificationSeats(t *testing.T) {
+	t.Parallel()
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "nerv.toml")
+	ws := workspace.Workspace{ID: "alpha", Name: "Alpha", Seats: []string{"qa", "open-qa", "unconfigured"}, Repositories: []string{"api"}}
+	target := delivery.Project{ProjectID: "api-staging", Zone: zone.Secure, WorkspaceID: ws.ID, RepoID: "api"}
+	cfg := &config.Config{Repos: map[string]string{"api": t.TempDir()}, Workspaces: map[string]workspace.Workspace{ws.ID: ws}, Projects: map[string]delivery.Project{target.ProjectID: target}}
+	if err := config.SaveAtomic(path, cfg); err != nil {
+		t.Fatal(err)
+	}
+	svc := app.NewService(st, nil).WithProjects(cfg.Projects)
+	svc.WithWorkspaces(cfg.Workspaces)
+	for _, id := range []string{"qa", "open-qa", "outside", "unconfigured"} {
+		z := zone.Secure
+		if id == "open-qa" {
+			z = zone.Open
+		}
+		seat := archetype.Seat{SeatID: id, Zone: z, Delegate: "codex"}
+		if id == "unconfigured" {
+			seat.Delegate = ""
+		}
+		data, _ := json.Marshal(seat)
+		if _, err := st.AppendGlobal(t.Context(), z, ledger.Event{Type: ledger.SeatProvisioned, Zone: z, Actor: ledger.Actor{Kind: "manager", ID: "test"}, Data: data}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s, err := NewServer(svc, st, Config{ConfigPath: path, SessionToken: "mgr"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	request := func(method, url, body string, want int) string {
+		t.Helper()
+		r := httptest.NewRequest(method, "https://localhost"+url, strings.NewReader(body))
+		r.Header.Set("X-Nerv-Token", "mgr")
+		r.Header.Set("X-Nerv-Workspace", ws.ID)
+		r.Header.Set("Origin", "https://localhost")
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatalf("%s %s: %d %s", method, url, w.Code, w.Body)
+		}
+		return w.Body.String()
+	}
+
+	body := `{"project_id":"api-staging","repo_id":"api","name":"Stage","milestones":[{"milestone_id":"verify","mode":"agent_auto","title":"Verify","checklist":["test"],"owner_seat":"qa"}]}`
+	for _, id := range []string{"open-qa", "outside", "unconfigured"} {
+		request("PUT", "/api/projects/api-staging", strings.Replace(body, `"qa"`, `"`+id+`"`, 1), 400)
+	}
+	request("PUT", "/api/projects/api-staging", body, 200)
+	var res struct {
+		Seats    []archetype.Seat   `json:"verification_seats"`
+		Projects []delivery.Project `json:"projects"`
+	}
+	if err := json.Unmarshal([]byte(request("GET", "/api/releases", "", 200)), &res); err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Seats) != 1 || res.Seats[0].SeatID != "qa" || len(res.Projects) != 1 || len(res.Projects[0].Milestones) != 1 || res.Projects[0].Milestones[0].OwnerSeat != "qa" {
+		t.Fatal(res)
 	}
 }

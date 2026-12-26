@@ -20,10 +20,10 @@ import (
 )
 
 func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
-	s.serveCases(w, r, nil, "")
+	s.serveCases(w, r, nil, "", false)
 }
 
-func (s *Server) serveCases(w http.ResponseWriter, r *http.Request, wsScope *workspace.Workspace, wsRole string) {
+func (s *Server) serveCases(w http.ResponseWriter, r *http.Request, wsScope *workspace.Workspace, wsRole string, workOnly bool) {
 	z, ok := s.authorizeZoneParam(w, r)
 	if !ok {
 		return
@@ -79,10 +79,6 @@ func (s *Server) serveCases(w http.ResponseWriter, r *http.Request, wsScope *wor
 		CanExportRetro        bool                           `json:"can_export_retro,omitempty"`
 		CanPublishWiki        bool                           `json:"can_publish_wiki,omitempty"`
 	}
-	type preloadedCase struct {
-		c   *caseflow.Case
-		evs []ledger.Event
-	}
 	preloaded := make([]preloadedCase, 0, len(ids))
 	openCaseIDs := make(map[string]bool)
 	for _, id := range ids {
@@ -115,6 +111,10 @@ func (s *Server) serveCases(w http.ResponseWriter, r *http.Request, wsScope *wor
 	activeRunsByCase := make(map[string][]app.ActiveRunInfo)
 	for _, ar := range activeRunsAll {
 		activeRunsByCase[ar.CaseID] = append(activeRunsByCase[ar.CaseID], ar)
+	}
+	if workOnly {
+		s.writeWork(w, r, z, wsScope, preloaded, activeRunsByCase)
+		return
 	}
 	preloadedByID := make(map[string]*caseflow.Case, len(preloaded))
 	childrenByParent := make(map[string][]*caseflow.Case)

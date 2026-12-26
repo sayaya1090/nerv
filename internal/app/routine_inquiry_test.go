@@ -171,7 +171,8 @@ func TestWorkRoutineScopeQuotaAndRestart(t *testing.T) {
 		t.Fatalf("%+v %v", failed, err)
 	}
 	first, ok := svc.GetRoutineRun(zone.Open, failed.LastRunID)
-	if !ok || first.Reason != "quota_exhausted" || first.SessionID != workspace.SeatSessionID(ws, seat) {
+	if !ok || first.Reason != "quota_exhausted" || first.SessionID != workspace.SeatSessionID(ws, seat) ||
+		first.InquiryID == "" || first.Delegate != "agy" || first.Attempt != work.Start {
 		t.Fatal(first)
 	}
 	store, err := jsonl.New(root)
@@ -195,7 +196,11 @@ func TestWorkRoutineScopeQuotaAndRestart(t *testing.T) {
 		t.Fatal(runs)
 	}
 	for _, r := range runs.Runs {
-		if r.RunID != first.RunID && (r.Attempt != work.Retry || r.PreviousRunID != first.RunID || r.Status != "ok") {
+		if r.RunID == first.RunID {
+			if r.Reason != first.Reason || r.SessionID != first.SessionID || r.Delegate != first.Delegate || r.Status != "backoff" {
+				t.Fatal(r)
+			}
+		} else if r.Attempt != work.Retry || r.PreviousRunID != first.RunID || r.Status != "ok" || r.Trigger != "scheduled" {
 			t.Fatal(r)
 		}
 	}
