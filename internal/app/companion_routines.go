@@ -1062,10 +1062,13 @@ func buildRoutinePrompt(rt CompanionRoutine, st archetype.Seat, priorVer int, pr
 func (s *Service) defaultRoutineExecutor(ctx context.Context, req RoutineExecutionRequest) (RoutineExecutionResult, error) {
 	session := s.workSession(ctx, req.Routine.WorkspaceID, req.Seat)
 	inq, err := s.AskSeatDirectly(ctx, req.Seat.Zone, req.Seat.SeatID, session, req.Prompt)
-	if workInterrupted(ctx, err) || inq.Status == "cancelled" || inq.Status == "interrupted" || inq.Source == "cancelled" || inq.Source == "interrupted" {
-		return RoutineExecutionResult{Reason: "interrupted", TokensUsed: inq.TokensUsed}, context.Canceled
+	if stop := ctx.Err(); stop != nil {
+		return RoutineExecutionResult{Reason: "interrupted", TokensUsed: inq.TokensUsed}, stop
 	}
 	if failure := routineInquiryFailure(inq, err); failure != nil {
+		if workInterrupted(ctx, failure) {
+			return RoutineExecutionResult{Reason: "interrupted", TokensUsed: inq.TokensUsed}, failure
+		}
 		reason := "runtime_unavailable"
 		if errors.Is(failure, errWorkQuota) {
 			reason = "quota_exhausted"
@@ -1084,16 +1087,16 @@ func (s *Service) defaultRoutineExecutor(ctx context.Context, req RoutineExecuti
 // classify by answer text or copy raw delegate errors into history/proposals.
 func routineInquiryFailure(inq SeatInquiry, err error) error {
 	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return fmt.Errorf("응답 시간 초과 (timeout): %w", context.DeadlineExceeded)
+	case errors.Is(err, context.Canceled), inq.Status == "cancelled", inq.Source == "cancelled":
+		return fmt.Errorf("에이전트 실행 취소 (cancelled): %w", context.Canceled)
+	case inq.Status == "interrupted", inq.Source == "interrupted":
+		return fmt.Errorf("에이전트 실행 중단 (interrupted): %w", context.Canceled)
 	case inq.routineFailure != nil:
 		return inq.routineFailure
 	case errors.Is(err, zone.ErrZoneWriteDownDenied), errors.Is(err, zone.ErrZoneReadDenied), errors.Is(err, ErrTierForbidsOpenZone):
 		return errors.New("구역 정책으로 질의 차단 (zone_denied)")
-	case errors.Is(err, context.DeadlineExceeded):
-		return errors.New("응답 시간 초과 (timeout)")
-	case errors.Is(err, context.Canceled), inq.Status == "cancelled", inq.Source == "cancelled":
-		return errors.New("에이전트 실행 취소 (cancelled)")
-	case inq.Status == "interrupted", inq.Source == "interrupted":
-		return errors.New("에이전트 실행 중단 (interrupted)")
 	case err != nil:
 		return errors.New("에이전트 질의 실패 (inquiry_error)")
 	case inq.Source == "runtime_unavailable":
