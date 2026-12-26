@@ -234,7 +234,7 @@ func (s *Server) buildRepoReleaseDefaults(ctx context.Context, z zone.Zone, repo
 					def.DefaultBranch = br
 				}
 			}
-			def.Commits = releaseCommits(gitCtx, repoPath, "HEAD")
+			def.Commits = releaseCommitsPreferRemote(gitCtx, repoPath, def.DefaultBranch)
 			if len(def.Commits) > 0 {
 				def.HeadSHA = def.Commits[0].SHA
 				def.ShortSHA = def.Commits[0].ShortSHA

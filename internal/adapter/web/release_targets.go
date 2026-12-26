@@ -31,6 +31,21 @@ func releaseCommits(ctx context.Context, dir, ref string) []repoCommitSummary {
 	return commits
 }
 
+// releaseCommitsPreferRemote prefers the remote-tracking branch (refs/remotes/origin/<branch>)
+// so stale local checkouts do not seed new releases with outdated candidate SHAs.
+func releaseCommitsPreferRemote(ctx context.Context, dir, branch string) []repoCommitSummary {
+	br := strings.TrimSpace(branch)
+	if br != "" {
+		if commits := releaseCommits(ctx, dir, "refs/remotes/origin/"+br); len(commits) > 0 {
+			return commits
+		}
+		if commits := releaseCommits(ctx, dir, "refs/heads/"+br); len(commits) > 0 {
+			return commits
+		}
+	}
+	return releaseCommits(ctx, dir, "HEAD")
+}
+
 type releaseTargetDefaults struct {
 	HeadSHA     string              `json:"head_sha,omitempty"`
 	Branch      string              `json:"branch,omitempty"`
@@ -64,7 +79,7 @@ func (s *Server) releaseTargetDefaults(ctx context.Context, projects []delivery.
 			commits, ok := history[key]
 			if !ok {
 				readCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-				commits = releaseCommits(readCtx, dir, "refs/heads/"+branch)
+				commits = releaseCommitsPreferRemote(readCtx, dir, branch)
 				cancel()
 				history[key] = commits
 			}
