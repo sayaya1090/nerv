@@ -35,7 +35,8 @@ async function backgroundOps(page, width) {
       const box = label.getBoundingClientRect();
       return {
         key: row.dataset.opKey, badge: badge.textContent, badgeLines: lines(badge),
-        dismissLines: dismiss && lines(dismiss), msgLines: msg && lines(msg),
+        dismiss: dismiss?.textContent, dismissLines: dismiss && lines(dismiss),
+        labelLines: lines(label), msgLines: msg && lines(msg),
         fits: box.width > 0 && badge.getBoundingClientRect().right <= box.left &&
           (!dismiss || box.right <= dismiss.getBoundingClientRect().left),
         truncated: label.scrollWidth > label.clientWidth && getComputedStyle(label).textOverflow === 'ellipsis',
@@ -45,14 +46,18 @@ async function backgroundOps(page, width) {
     const overflow = [document.documentElement, el, ...el.querySelectorAll(
       '.bg-ops-list, .bg-op-item, .bg-op-head, .badge, button, p'
     )].some(node => node.scrollWidth > node.clientWidth + 1);
-    return {rows, overflow, fits: bounds.left >= 0 && bounds.right <= innerWidth};
+    return {rows, overflow, fits: bounds.left >= 0 && bounds.right <= innerWidth,
+      clearLines: lines(el.querySelector('#bg-ops-clear-done'))};
   });
   const info = width + 'px ' + JSON.stringify(metrics);
   assert.ok(metrics.fits && !metrics.overflow, info);
+  assert.equal(metrics.clearLines, 1, info);
   assert.equal(metrics.rows.length, 4, info);
   for (const row of metrics.rows) {
     assert.equal(row.badge, {short: '완료', running: '진행 중', done: '완료', error: '실패'}[row.key], info);
     assert.ok(row.fits && row.badgeLines === 1, info);
+    assert.equal(row.labelLines, 1, info);
+    assert.equal(row.dismiss, row.key === 'running' ? undefined : '지우기', info);
     assert.equal(row.dismissLines, row.key === 'running' ? null : 1, info);
     assert.equal(row.truncated, row.key !== 'short', info);
     if (row.key !== 'short') assert.ok(row.msgLines > 1, info);
@@ -66,13 +71,20 @@ async function backgroundOps(page, width) {
     const rect = await pop.boundingBox();
     assert.ok(rect.x >= 0 && rect.x + rect.width <= width, JSON.stringify(rect));
   }
+  let remaining = ['done', 'error', 'running', 'short'];
+  const keys = () => pop.locator('.bg-op-item').evaluateAll(rows => rows.map(row => row.dataset.opKey).sort());
+  assert.deepEqual(await keys(), remaining);
   for (const key of ['done', 'error']) {
     const item = pop.locator('[data-op-key="' + key + '"]');
     await item.locator('.bg-op-dismiss-btn').tap();
     await item.waitFor({state: 'detached'});
     if (await pop.isHidden()) await page.locator('#bg-ops-toggle').tap();
-    await pop.locator('[data-op-key="short"]').waitFor();
+    remaining = remaining.filter(id => id !== key);
+    assert.deepEqual(await keys(), remaining);
   }
+  await pop.locator('#bg-ops-clear-done').tap();
+  assert.deepEqual(await keys(), ['running']);
+  await pop.locator('#bg-ops-clear-done').waitFor({state: 'hidden'});
   await pop.locator('.is-running .bg-op-link-btn').tap();
   await pop.waitFor({state: 'hidden'});
   await page.waitForURL(url => url.pathname === '/inbox');
