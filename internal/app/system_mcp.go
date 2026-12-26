@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/workspace"
 	"github.com/sayaya1090/nerv/internal/core/zone"
@@ -170,93 +169,7 @@ func recordMCPChange(ctx context.Context, target, summary, path string) {
 	}
 }
 
-// handleSystemMCP dispatches NERV system specification, operational inspection,
-// and safe release-update tools exposed on the per-worker `nerv` MCP server.
-// It returns (result, handled, err).
-func (s *Service) handleSystemMCP(ctx context.Context, st archetype.Seat, method string, args json.RawMessage) (any, bool, error) {
-	switch method {
-	case "nerv_system_guide":
-		res, err := s.mcpSystemGuide(args)
-		return res, true, err
-	case "nerv_workspace_overview":
-		res, err := s.mcpWorkspaceOverview(ctx, st)
-		return res, true, err
-	case "nerv_runtime_overview":
-		res, err := s.mcpRuntimeOverview(ctx, st, args)
-		return res, true, err
-	case "nerv_case_overview":
-		res, err := s.mcpCaseOverview(ctx, st, args)
-		return res, true, err
-	case "nerv_release_overview":
-		res, err := s.mcpReleaseOverview(ctx, st, args)
-		return res, true, err
-	case "nerv_hub_overview":
-		res, err := s.mcpHubOverview(ctx, st, args)
-		return res, true, err
-	case "nerv_release_update_plan":
-		res, err := s.mcpReleaseUpdatePlan(ctx, st, args)
-		return res, true, err
-	case "nerv_release_update_milestone":
-		res, err := s.mcpReleaseUpdateMilestone(ctx, st, args)
-		return res, true, err
-	case "nerv_release_request_deploy":
-		res, err := s.mcpReleaseRequestDeploy(ctx, st, args)
-		return res, true, err
-	case "nerv_release_request_waive":
-		res, err := s.mcpReleaseRequestWaive(ctx, st, args)
-		return res, true, err
-	case "nerv_hub_request_declassify":
-		res, err := s.mcpHubRequestDeclassify(ctx, st, args)
-		return res, true, err
-	case "nerv_hub_publish_artifact":
-		res, err := s.mcpHubPublishArtifact(ctx, st, args)
-		return res, true, err
-	case "nerv_ui_guide":
-		res, err := s.mcpUIGuide(ctx, args)
-		return res, true, err
-	case "nerv_render_diagram":
-		res, err := s.mcpRenderDiagram(ctx, args)
-		return res, true, err
-	case "nerv_github_issue_comment":
-		res, err := s.mcpGitHubIssueComment(ctx, st, args)
-		return res, true, err
-	case "nerv_github_issue_update":
-		res, err := s.mcpGitHubIssueUpdate(ctx, st, args)
-		return res, true, err
-	case "nerv_github_pr_inspect":
-		res, err := s.mcpGitHubPRInspect(ctx, st, args)
-		return res, true, err
-	case "nerv_github_pr_review":
-		res, err := s.mcpGitHubPRReview(ctx, st, args)
-		return res, true, err
-	case "nerv_gitlab_issue_comment":
-		res, err := s.mcpGitLabIssueComment(ctx, st, args)
-		return res, true, err
-	case "nerv_gitlab_issue_update":
-		res, err := s.mcpGitLabIssueUpdate(ctx, st, args)
-		return res, true, err
-	case "nerv_gitlab_mr_inspect":
-		res, err := s.mcpGitLabMRInspect(ctx, st, args)
-		return res, true, err
-	case "nerv_gitlab_mr_review":
-		res, err := s.mcpGitLabMRReview(ctx, st, args)
-		return res, true, err
-	case "nerv_confluence_search":
-		res, err := s.mcpConfluenceSearch(ctx, st, args)
-		return res, true, err
-	case "nerv_confluence_read":
-		res, err := s.mcpConfluenceRead(ctx, st, args)
-		return res, true, err
-	case "nerv_confluence_publish":
-		res, err := s.mcpConfluencePublish(ctx, st, args)
-		return res, true, err
-	case "nerv_prometheus_query":
-		res, err := s.mcpPrometheusQuery(ctx, st, args)
-		return res, true, err
-	default:
-		return nil, false, nil
-	}
-}
+// handleSystemMCP is implemented in system_mcp_registry.go via the declarative SystemMCPToolSpec table.
 
 func normalizeGuideSelector(sel string) string {
 	s := strings.TrimSpace(sel)
