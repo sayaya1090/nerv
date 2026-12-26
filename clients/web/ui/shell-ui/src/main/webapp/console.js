@@ -3146,7 +3146,7 @@
         kindBadge.textContent = String(item.kind || "decision");
         head.append(kindBadge);
         if (caseId) {
-          const link = document.createElement("button");
+          const link = document.createElement("md-text-button");
           link.type = "button";
           link.className = "inbox-drawer-ref-link";
           link.textContent = caseId;
@@ -3154,7 +3154,7 @@
           head.append(link);
         } else if (refId) {
           const relId = refId.includes(":") ? refId.split(":")[0] : refId;
-          const link = document.createElement("button");
+          const link = document.createElement("md-text-button");
           link.type = "button";
           link.className = "inbox-drawer-ref-link";
           link.textContent = relId;
@@ -3176,7 +3176,7 @@
           const optLbl = String(opt?.label || optId);
           if (!optId) continue;
           const isApprove = !optId.startsWith("reject_") && optId !== "defer" && optId !== "abort_case";
-          const btn = document.createElement("button");
+          const btn = document.createElement(isApprove ? "md-filled-tonal-button" : "md-outlined-button");
           btn.type = "button";
           btn.className = "inbox-drawer-act-btn" + (isApprove ? " is-primary" : "");
           btn.textContent = optLbl;
@@ -3185,7 +3185,7 @@
           };
           acts.append(btn);
         }
-        const detailBtn = document.createElement("button");
+        const detailBtn = document.createElement("md-text-button");
         detailBtn.type = "button";
         detailBtn.className = "inbox-drawer-act-btn is-ghost";
         detailBtn.textContent = t("shell.inboxDrawer.openInInbox", "상세/일괄");
@@ -11166,31 +11166,31 @@ Return JSON with title and milestones, a nonempty array of objects with descript
 
     const controls = document.createElement("div");
     controls.className = "mermaid-modal-controls";
-    const zoomOutBtn = document.createElement("button");
+    const zoomOutBtn = document.createElement("md-icon-button");
     zoomOutBtn.type = "button";
     zoomOutBtn.className = "dock-icon-btn";
     zoomOutBtn.textContent = "−";
     zoomOutBtn.title = t("shell.mermaid.zoomOut", "축소");
 
-    const zoomResetBtn = document.createElement("button");
+    const zoomResetBtn = document.createElement("md-text-button");
     zoomResetBtn.type = "button";
     zoomResetBtn.className = "dock-icon-btn";
     zoomResetBtn.textContent = "100%";
     zoomResetBtn.title = t("shell.mermaid.zoomReset", "원래 크기 (100%)");
 
-    const zoomFitBtn = document.createElement("button");
+    const zoomFitBtn = document.createElement("md-text-button");
     zoomFitBtn.type = "button";
     zoomFitBtn.className = "dock-icon-btn";
     zoomFitBtn.textContent = t("shell.mermaid.fit", "맞춤");
     zoomFitBtn.title = t("shell.mermaid.fitTitle", "화면에 맞추기");
 
-    const zoomInBtn = document.createElement("button");
+    const zoomInBtn = document.createElement("md-icon-button");
     zoomInBtn.type = "button";
     zoomInBtn.className = "dock-icon-btn";
     zoomInBtn.textContent = "+";
     zoomInBtn.title = t("shell.mermaid.zoomIn", "확대");
 
-    const closeBtn = document.createElement("button");
+    const closeBtn = document.createElement("md-text-button");
     closeBtn.type = "button";
     closeBtn.className = "dock-icon-btn";
     closeBtn.textContent = t("shell.mermaid.close", "닫기");
@@ -11810,8 +11810,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
             const itemTokens = (item.tokens || []).filter(t => t && t.type !== "checkbox");
             if (item.task) {
               li.className = "md-task-item";
-              const cb = document.createElement("input");
-              cb.type = "checkbox";
+              const cb = document.createElement("md-checkbox");
               cb.className = "md-task-check";
               cb.disabled = true;
               cb.checked = Boolean(item.checked);
@@ -14031,11 +14030,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       ov.addEventListener("click", evt => { if (evt.target === ov) closeCommandPalette(); });
       const card = document.createElement("div");
       card.className = "command-palette-card";
-      const input = document.createElement("input");
+      const input = document.createElement("md-outlined-text-field");
       input.id = "command-palette-input";
       input.type = "search";
       input.className = "command-palette-input";
-      input.autocomplete = "off";
+      input.setAttribute("autocomplete", "off");
       input.placeholder = t("shell.palette.placeholder", "화면, 워크스페이스, 케이스, 릴리즈, 액션 검색…");
       if (typeof rx !== "undefined" && rx && rx.fromEvent) {
         rx.fromEvent(input, "input")
@@ -14417,7 +14416,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         const headActions = document.createElement("div");
         headActions.className = "dock-head-actions";
         if (msg.caseId && msg.runSession) {
-          const steerBtn = document.createElement("button");
+          const steerBtn = document.createElement("md-icon-button");
           steerBtn.type = "button";
           steerBtn.className = "dock-mini-btn is-icon-only";
           steerBtn.dataset.steerRun = msg.liveRunId;
@@ -14425,7 +14424,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           steerBtn.onclick = () => selectDockDestination(msg.liveRunId);
           headActions.append(steerBtn);
         }
-        const stopBtn = document.createElement("button");
+        const stopBtn = document.createElement("md-icon-button");
         stopBtn.type = "button";
         stopBtn.className = "dock-mini-btn is-icon-only dock-stop-btn";
         if (msg.liveRunId) stopBtn.dataset.stopRun = msg.liveRunId;
@@ -14459,7 +14458,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       if (!msg.pending && !msg.error) {
         const actions = document.createElement("div");
         actions.className = "dock-msg-actions";
-        const sourceBtn = document.createElement("button");
+        const sourceBtn = document.createElement("md-icon-button");
         sourceBtn.type = "button";
         sourceBtn.className = "dock-mini-btn is-icon-only";
         setDockIconBtn(sourceBtn, "code", t("dock.raw", "원문"), t("dock.viewRaw", "원문 보기"));
@@ -14478,7 +14477,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
             renderDockMarkdown(body, parsed.answer);
           }
         };
-        const copyBtn = document.createElement("button");
+        const copyBtn = document.createElement("md-icon-button");
         copyBtn.type = "button";
         copyBtn.className = "dock-mini-btn is-icon-only";
         setDockIconBtn(copyBtn, "copy", t("dock.copy", "복사"), t("dock.copyReply", "응답 복사"));
@@ -14493,7 +14492,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         };
         actions.append(sourceBtn, copyBtn);
         if (msg.caseId && msg.outputId && !msg.fullReportLoaded) {
-          const reportBtn = document.createElement("button");
+          const reportBtn = document.createElement("md-icon-button");
           reportBtn.type = "button";
           reportBtn.className = "dock-mini-btn is-icon-only";
           const reportLabel = t("dock.report", "전체 보고서");

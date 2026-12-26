@@ -1729,3 +1729,53 @@ md-outlined-select.dock-seat[hidden],
 }
 
 }
+
+@layer components {
+/* CASE-NERV-855: MD3 MWC sizing & alignment for shell/dock/drawer/modal controls */
+md-icon-button.dock-icon-btn {
+  --md-icon-button-state-layer-width: 34px;
+  --md-icon-button-state-layer-height: 34px;
+  --md-icon-button-icon-size: 16px;
+  width: 34px;
+  height: 34px;
+  min-width: 34px;
+  padding: 0;
+  border: none;
+  background: transparent;
+}
+md-icon-button.dock-mini-btn {
+  --md-icon-button-state-layer-width: 30px;
+  --md-icon-button-state-layer-height: 30px;
+  --md-icon-button-icon-size: 14px;
+  width: 30px;
+  height: 30px;
+  min-width: 30px;
+  padding: 0;
+  border: none;
+  background: transparent;
+}
+md-icon-button.page-help-btn {
+  --md-icon-button-state-layer-width: 36px;
+  --md-icon-button-state-layer-height: 36px;
+  --md-icon-button-icon-size: 16px;
+  width: 36px;
+  height: 36px;
+  font-weight: 700;
+}
+md-checkbox#confirm-guard-check,
+md-checkbox.md-task-check {
+  flex: 0 0 auto;
+  vertical-align: middle;
+}
+md-outlined-text-field.command-palette-input {
+  width: 100%;
+  --md-outlined-text-field-container-shape: var(--md-sys-shape-corner-small, 10px);
+}
+md-filled-tonal-button.inbox-drawer-act-btn,
+md-outlined-button.inbox-drawer-act-btn,
+md-text-button.inbox-drawer-act-btn,
+md-text-button.inbox-drawer-ref-link,
+md-text-button.inbox-drawer-link-btn {
+  min-height: 34px;
+}
+}

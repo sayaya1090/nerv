@@ -211,7 +211,7 @@
         const headActions = document.createElement("div");
         headActions.className = "dock-head-actions";
         if (msg.caseId && msg.runSession) {
-          const steerBtn = document.createElement("button");
+          const steerBtn = document.createElement("md-icon-button");
           steerBtn.type = "button";
           steerBtn.className = "dock-mini-btn is-icon-only";
           steerBtn.dataset.steerRun = msg.liveRunId;
@@ -219,7 +219,7 @@
           steerBtn.onclick = () => selectDockDestination(msg.liveRunId);
           headActions.append(steerBtn);
         }
-        const stopBtn = document.createElement("button");
+        const stopBtn = document.createElement("md-icon-button");
         stopBtn.type = "button";
         stopBtn.className = "dock-mini-btn is-icon-only dock-stop-btn";
         if (msg.liveRunId) stopBtn.dataset.stopRun = msg.liveRunId;
@@ -253,7 +253,7 @@
       if (!msg.pending && !msg.error) {
         const actions = document.createElement("div");
         actions.className = "dock-msg-actions";
-        const sourceBtn = document.createElement("button");
+        const sourceBtn = document.createElement("md-icon-button");
         sourceBtn.type = "button";
         sourceBtn.className = "dock-mini-btn is-icon-only";
         setDockIconBtn(sourceBtn, "code", t("dock.raw", "원문"), t("dock.viewRaw", "원문 보기"));
@@ -272,7 +272,7 @@
             renderDockMarkdown(body, parsed.answer);
           }
         };
-        const copyBtn = document.createElement("button");
+        const copyBtn = document.createElement("md-icon-button");
         copyBtn.type = "button";
         copyBtn.className = "dock-mini-btn is-icon-only";
         setDockIconBtn(copyBtn, "copy", t("dock.copy", "복사"), t("dock.copyReply", "응답 복사"));
@@ -287,7 +287,7 @@
         };
         actions.append(sourceBtn, copyBtn);
         if (msg.caseId && msg.outputId && !msg.fullReportLoaded) {
-          const reportBtn = document.createElement("button");
+          const reportBtn = document.createElement("md-icon-button");
           reportBtn.type = "button";
           reportBtn.className = "dock-mini-btn is-icon-only";
           const reportLabel = t("dock.report", "전체 보고서");
