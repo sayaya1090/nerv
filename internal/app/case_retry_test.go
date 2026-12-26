@@ -138,3 +138,87 @@ func TestTransientRetryBound(t *testing.T) {
 		t.Fatal("retry delay/cap violated")
 	}
 }
+
+type retryConsultDelegate struct{ *asyncRemoteTestDelegate }
+
+func (retryConsultDelegate) TemplateCapabilities() []archetype.Capability {
+	return []archetype.Capability{archetype.CapRepoRead}
+}
+
+func TestConsultTransientRetry(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		failure error
+		recover bool
+		calls   int
+	}{
+		{"normal", nil, false, 1},
+		{"success after busy", port.ErrSeatWorkspaceBusy, true, 2},
+		{"still busy", port.ErrSeatWorkspaceBusy, false, 2},
+		{"permanent", ErrInvalidReleaseState, false, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			s, _ := newStagedRelease(t)
+			calls := 0
+			spy := &asyncRemoteTestDelegate{consultFunc: func(context.Context, port.ConsultRequest) (port.RunOutput, error) {
+				calls++
+				if tc.failure != nil && (!tc.recover || calls == 1) {
+					return port.RunOutput{}, tc.failure
+				}
+				return port.RunOutput{Text: "review complete"}, nil
+			}}
+			s.WithExecutionEngine(&spyCellProvider{dir: t.TempDir()}, nil, map[string]port.DelegateAdapter{"codex": retryConsultDelegate{spy}})
+			ep := zone.EndpointProfile{Name: "local", Zone: zone.Secure, ApprovedForSecure: true, Harnesses: []string{"codex"}}
+			if err := s.ProvisionSeat(ctx, archetype.Seat{SeatID: "reader", Zone: zone.Secure, Delegate: "codex", ArchetypeID: archetype.CodeReadOnly, EndpointProfile: "local", AllowedNamespaces: []string{"services/**"}}, ep); err != nil {
+				t.Fatal(err)
+			}
+			c, err := s.OpenCase(ctx, "CASE-TEST", "review", zone.Secure, 30, 2)
+			if err != nil {
+				t.Fatal(err)
+			}
+			res, err := s.SolveCaseAutonomously(ctx, AutonomousSolveRequest{CaseID: c.ID, SeatID: "reader"})
+			if calls != tc.calls {
+				t.Fatalf("calls=%d err=%v", calls, err)
+			}
+			if tc.failure == nil || tc.recover {
+				if err != nil || res.ResultingHillState != caseflow.Verified {
+					t.Fatalf("result=%+v err=%v", res, err)
+				}
+			} else if !errors.Is(err, tc.failure) {
+				t.Fatalf("expected %v, got %v", tc.failure, err)
+			}
+		})
+	}
+}
+
+func TestVerificationRecoveryAfterReleaseWrite(t *testing.T) {
+	for _, match := range []bool{true, false} {
+		s, r, c := blockedSubmission(t)
+		ctx := t.Context()
+		_, events, err := s.LoadCaseWithEvents(ctx, c.ID)
+		if err != nil || s.CaseRetryBlocker(ctx, c, events) == "" {
+			t.Fatalf("missing blocker: %v", err)
+		}
+		save := pendingVerification(events)
+		r.StageStates = map[string]delivery.ReleaseState{"st-stg": delivery.ReleaseReleased}
+		r.StageDeployedSHA = map[string]string{"st-stg": r.Deployment.CandidateSHA}
+		m := &r.TestSchedule[1]
+		m.Status = delivery.MilestonePassed
+		m.Checklist = save.Checklist
+		m.Comments = []delivery.MilestoneComment{{Author: save.Actor, Text: save.Report}}
+		m.Evidence = save.Evidence
+		if !match {
+			m.Evidence[0].Value = "different"
+		}
+		retryReleaseEvent(t, s, r)
+		s = NewService(s.store, nil)
+		if err := s.RecoverReleaseTests(ctx); err != nil {
+			t.Fatal(err)
+		}
+		fresh, err := s.LoadCase(ctx, c.ID)
+		if err != nil || (fresh.State == caseflow.Verified) != match {
+			t.Fatalf("match=%v case=%+v err=%v", match, fresh, err)
+		}
+	}
+}

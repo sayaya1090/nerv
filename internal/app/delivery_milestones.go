@@ -106,7 +106,15 @@ func (s *Service) UpdateReleaseMilestoneWithMeta(
 					}
 				}
 				if replaying {
+					if rel.WorkspaceID != scope.WorkspaceID || rel.Zone != zone.Secure {
+						return delivery.Release{}, "", ErrVerificationMilestoneScopeDenied
+					}
 					if m.Status == delivery.MilestonePassed {
+						// The release CAS may have succeeded before a restart interrupted
+						// the case transition. Require the original submission to match.
+						if !matchesVerificationSubmission(m, meta, actorID, artifactURI, evidence) {
+							return delivery.Release{}, "", errStaleVerification
+						}
 						return rel, "", nil
 					}
 					if m.Status != delivery.MilestoneRunning || verificationScope(rel, m) != meta.retryScope {

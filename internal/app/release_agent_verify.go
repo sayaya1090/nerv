@@ -75,6 +75,10 @@ func (s *Service) checkConsultationTarget(ctx context.Context, c *caseflow.Case,
 // transitions the milestone to `running`, and launches asynchronous read-only verification
 // when a delegate harness is registered for the assigned seat.
 func (s *Service) RunReleaseAgentVerificationMilestone(ctx context.Context, releaseID, milestoneID string, force bool) (delivery.Release, string, error) {
+	// Serialize lookup through binding so concurrent scheduler passes cannot
+	// create orphan cases before the release CAS chooses a winner.
+	s.verificationMu.Lock()
+	defer s.verificationMu.Unlock()
 	releaseID = strings.TrimSpace(releaseID)
 	milestoneID = strings.TrimSpace(milestoneID)
 	if releaseID == "" || milestoneID == "" {
@@ -109,6 +113,11 @@ func (s *Service) RunReleaseAgentVerificationMilestone(ctx context.Context, rele
 		current, events, err := s.LoadCaseWithEvents(ctx, ms.VerificationCaseID)
 		if err != nil {
 			return delivery.Release{}, "", err
+		}
+		if current.Aborted || current.State == caseflow.Closed || current.State == caseflow.Verified || unfinishedTodoReason(s.ListCaseSteps(current.ID, current.Zone, current.Zone)) != "" {
+			if !force {
+				return rel, current.ID, nil
+			}
 		}
 		if operatorHold(current, events) != "" || hasUnresolvedBlockingDecision(current) {
 			return rel, current.ID, nil

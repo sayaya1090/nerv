@@ -581,9 +581,9 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 
 		minutesElapsed += turnElapsedMinutes(out.DurationMS)
 
-		if fresh, err := s.LoadCase(ctx, c.ID); err != nil {
+		if fresh, events, err := s.LoadCaseWithEvents(ctx, c.ID); err != nil {
 			return AutonomousSolveResult{}, err
-		} else if fresh.Aborted || hasUnresolvedBlockingDecision(fresh) {
+		} else if fresh.Aborted || hasUnresolvedBlockingDecision(fresh) || operatorHold(fresh, events) != "" {
 			return s.finalizeHaltedTurn(ctx, turnHaltRequest{
 				Reason:        turnHaltCaseBlockedOrAborted,
 				Case:          c,
@@ -633,9 +633,6 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 			})
 		}
 
-		if err := s.checkOperatorHold(ctx, c.ID); err != nil {
-			return AutonomousSolveResult{}, err
-		}
 		// Consume any nudge that arrived after this turn's prompt was built before accepting/integrating.
 		if !out.NeedsUserInput && nudgeTurn < maxFollowUpNudgeTurns && s.hasPendingCaseSteering(c.ID, seat.Zone, seat.SeatID, sessID, ownedRunIDs) {
 			continue
@@ -797,12 +794,12 @@ func (s *Service) solveConsultation(ctx context.Context, c *caseflow.Case, seat 
 				verdict = v
 			}
 		}
-		fresh, err := s.LoadCase(ctx, c.ID)
+		fresh, events, err := s.LoadCaseWithEvents(ctx, c.ID)
 		if err != nil {
 			return AutonomousSolveResult{}, err
 		}
 		result.ResultingHillState = fresh.State
-		if fresh.Aborted || hasUnresolvedBlockingDecision(fresh) || (fresh.State != caseflow.Coordinating && fresh.State != caseflow.Investigating && fresh.State != caseflow.AtRisk) {
+		if fresh.Aborted || hasUnresolvedBlockingDecision(fresh) || operatorHold(fresh, events) != "" || (fresh.State != caseflow.Coordinating && fresh.State != caseflow.Investigating && fresh.State != caseflow.AtRisk) {
 			return result, nil
 		}
 		if turn.NeedsUserInput || verdict.Verdict == "needs_input" {

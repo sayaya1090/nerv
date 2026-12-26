@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/core/ledger"
 	"github.com/sayaya1090/nerv/internal/core/zone"
@@ -366,18 +367,28 @@ func (s *Service) RecoverReleaseTests(ctx context.Context) error {
 		}
 		if r.State.CanDeploy() {
 			for _, m := range r.TestSchedule {
-				if m.Mode != delivery.MilestoneModeAgentAuto || m.Status != delivery.MilestoneRunning || m.VerificationCaseID == "" || r.StageBlockedByUpstream(m.StageID) {
+				if m.Mode != delivery.MilestoneModeAgentAuto || (m.Status != delivery.MilestoneRunning && m.Status != delivery.MilestonePassed) || m.VerificationCaseID == "" || r.StageBlockedByUpstream(m.StageID) {
 					continue
 				}
-				_, events, err := s.LoadCaseWithEvents(ctx, m.VerificationCaseID)
+				current, events, err := s.LoadCaseWithEvents(ctx, m.VerificationCaseID)
 				if err != nil {
 					failures = append(failures, err)
 					continue
 				}
-				if pendingVerification(events) != nil {
-					if _, _, err := s.RunReleaseAgentVerificationMilestone(ctx, id, m.MilestoneID, false); err != nil {
-						failures = append(failures, err)
+				save := pendingVerification(events)
+				if save == nil || current.State == caseflow.Verified || operatorHold(current, events) != "" {
+					continue
+				}
+				if m.Status == delivery.MilestonePassed {
+					if current.VerificationTarget == nil || current.VerificationTarget.CandidateSHA != r.Deployment.CandidateSHA {
+						continue
 					}
+					_, err = s.savePendingVerification(ctx, current, save)
+				} else {
+					_, _, err = s.RunReleaseAgentVerificationMilestone(ctx, id, m.MilestoneID, false)
+				}
+				if err != nil {
+					failures = append(failures, err)
 				}
 			}
 		}

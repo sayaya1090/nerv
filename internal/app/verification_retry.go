@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
@@ -87,7 +88,7 @@ func (s *Service) savePendingVerification(ctx context.Context, c *caseflow.Case,
 	if save == nil || c.VerificationTarget == nil || c.Aborted || c.State == caseflow.Closed || hasUnresolvedBlockingDecision(c) {
 		return false, nil
 	}
-	if c.State == caseflow.Verified {
+	if c.State == caseflow.Verified || unfinishedTodoReason(s.ListCaseSteps(c.ID, c.Zone, c.Zone)) != "" {
 		return false, nil
 	}
 	target := c.VerificationTarget
@@ -118,4 +119,24 @@ func (s *Service) savePendingVerification(ctx context.Context, c *caseflow.Case,
 		}
 	}
 	return true, err
+}
+
+func matchesVerificationSubmission(m delivery.TestMilestone, meta *MilestoneMetaPatch, actor, artifact string, evidence []delivery.TestEvidence) bool {
+	if artifact != "" && artifact != m.ArtifactURI || len(m.Checklist) != len(*meta.Checklist) || len(m.Evidence) < len(evidence) || !slices.Equal(m.Evidence[len(m.Evidence)-len(evidence):], evidence) {
+		return false
+	}
+	for i, item := range *meta.Checklist {
+		got := m.Checklist[i]
+		if item.ID != got.ID || item.Label != got.Label || !got.Checked {
+			return false
+		}
+	}
+	if report := strings.TrimSpace(meta.AddComment); report != "" {
+		if len(m.Comments) == 0 {
+			return false
+		}
+		last := m.Comments[len(m.Comments)-1]
+		return last.Author == actor && last.Text == report
+	}
+	return len(evidence) > 0
 }

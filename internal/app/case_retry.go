@@ -69,12 +69,15 @@ func operatorHold(c *caseflow.Case, events []ledger.Event) string {
 	return ""
 }
 
-func retryBlocker(c *caseflow.Case, events []ledger.Event) string {
+// CaseRetryBlocker returns the current reason automatic dispatch must wait.
+func (s *Service) CaseRetryBlocker(ctx context.Context, c *caseflow.Case, events []ledger.Event) string {
 	if hold := operatorHold(c, events); hold != "" {
 		return errOperatorHold.Error() + " (" + hold + ")"
 	}
-	if pending := pendingVerification(events); pending != nil && c.State != caseflow.Verified {
-		return pending.Reason
+	if c.State != caseflow.Verified {
+		if err := s.checkConsultationTarget(ctx, c, false); err != nil {
+			return err.Error()
+		}
 	}
 	return ""
 }
