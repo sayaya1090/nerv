@@ -383,6 +383,8 @@ func (s *Service) ResolveReleaseDefaultsFromProject(ctx context.Context, project
 	}
 	if strings.TrimSpace(rel.Deployment.RollbackRef) == "" && p.RollbackRefPolicy == "last_deployed_tag" && s.store != nil {
 		if rels, err := s.ListReleases(ctx, zone.Secure); err == nil {
+			// A plan under revision must never become its own rollback target.
+			delete(rels, rel.ReleaseID)
 			ref := p.LastDeployedTag(rels)
 			if ref != "" && !delivery.ValidCommitRevision(ref) {
 				if repoPath := strings.TrimSpace(s.repos[p.RepoID]); repoPath != "" {
