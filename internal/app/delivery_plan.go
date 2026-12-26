@@ -171,6 +171,20 @@ type ReleasePlanPatch struct {
 	ResetReason        string
 }
 
+// A verification case belongs to one plan, even when the candidate SHA is unchanged.
+func invalidateVerificationCase(m *delivery.TestMilestone, reason string) {
+	if m.VerificationCaseID == "" {
+		return
+	}
+	now := time.Now().UTC()
+	m.Comments = append(m.Comments, delivery.MilestoneComment{
+		ID: fmt.Sprintf("cmt-reset-%d", now.UnixNano()), Author: "nerv",
+		Text:      fmt.Sprintf("%s으로 %s 검증 연결이 해제됐습니다. 현재 계획의 선행 배포를 확인한 뒤 검증을 다시 실행하세요.", reason, m.VerificationCaseID),
+		CreatedAt: now.Format(time.RFC3339),
+	})
+	m.VerificationCaseID = ""
+}
+
 // UpdateReleasePlan updates mutable fields (version, title, schedule dates, included cases/issues,
 // candidate SHA, rollback ref, CI settings) of an existing non-finalized Release atomically via CAS.
 func (s *Service) UpdateReleasePlan(ctx context.Context, releaseID string, patch ReleasePlanPatch) (delivery.Release, error) {
@@ -352,6 +366,12 @@ func (s *Service) UpdateReleasePlan(ctx context.Context, releaseID string, patch
 		cur.Deployment.RollbackSHA = ""
 		cur.Deployment.DeployDecisionID = ""
 		cur.PostDeploy = nil
+		resetCause := "릴리즈 계획 변경"
+		if shaChanged || candidatesChanged {
+			resetCause = "배포 후보 변경"
+		} else if patch.HasCases || patch.HasIssues || patch.HasPinnedPRs {
+			resetCause = "릴리즈 범위 재설정"
+		}
 		if len(resetStages) == 0 {
 			cur.State = delivery.ReleasePlanning
 			cur.StageStates = nil
@@ -369,6 +389,7 @@ func (s *Service) UpdateReleasePlan(ctx context.Context, releaseID string, patch
 						continue
 					}
 				}
+				invalidateVerificationCase(&cur.TestSchedule[i], resetCause)
 				cur.TestSchedule[i].Status = delivery.MilestonePending
 				cur.TestSchedule[i].Evidence = nil
 				cur.TestSchedule[i].VerifiedSHA = ""
@@ -417,6 +438,7 @@ func (s *Service) UpdateReleasePlan(ctx context.Context, releaseID string, patch
 					delete(cur.TestDispatches, delivery.TestDispatchKey(m.StageID, m.Workflow))
 					delete(cur.TestDispatches, m.Workflow)
 				}
+				invalidateVerificationCase(&cur.TestSchedule[i], resetCause)
 				cur.TestSchedule[i].Status = delivery.MilestonePending
 				cur.TestSchedule[i].Evidence = nil
 				cur.TestSchedule[i].VerifiedSHA = ""

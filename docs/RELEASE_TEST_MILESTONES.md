@@ -141,3 +141,13 @@ PR #128에서는 “실행 중 받은 지시가 같은 작업 폴더의 후속 �
 - **실행 흐름**: `mode = "agent_auto"` 마일스톤은 스테이지가 활성화(`testing` 진입 또는 선행 스테이지 통과)될 때 `StartReleaseTestsWithOptions`가 담당 시트(`owner_seat`, 미지정 시 포함 케이스 주 작성 시트와 다른 교차 검증 시트 우선 선택)로 읽기 전용 검증 전용 케이스(`case.verification_target`, 마일스톤 `verification_case_id`)를 멱등 생성·연결해 실행한다.
 - **MCP 체크리스트 갱신**: 검증 에이전트는 읽기 전용(`Consult`) 환경에서 릴리즈 버전·후보 SHA·포함 케이스·체크리스트 항목을 점검한 뒤 `nerv_release_update_milestone`에 `checklist: [{"id": "<item_id>", "checked": true|false}]`, `comment`/`report`, 최종 `status`(`passed`/`failed`)를 기록한다. 마일스톤이 `passed`로 전이되면 연결된 검증 케이스는 자동 아카이브되며(`failed` 시 원인 분석용으로 활성 유지), 검증 케이스는 `included_cases` 혼입(`ErrVerificationCaseNotReleasable`), 쓰기 워크트리/자동 PR, 스코프 외 마일스톤 수정(`ErrVerificationMilestoneScopeDenied`)이 시스템 차원에서 차단된다.
 - **콘솔 양방향 연동**: `/releases/stages` 편집 화면에서 `agent_auto` 모드와 체크리스트 템플릿을 설정하고, `/releases` 마일스톤 카드·상세 모달의 `검증 케이스` 링크(`.ms-verify-case-link`)와 `/cases` 검증 케이스의 `릴리즈 검증` 배지·`/releases` 바로가기 배너(`.case-verify-banner`)로 실시간 실행 로그와 릴리즈 보드를 한 번에 오간다. `/releases/new` 포함 케이스 선택기에서는 검증 전용 케이스가 자동 제외된다.
+
+### 배포 영수증이 있는데 선행 스테이지가 차단되는 경우
+
+전체 계획을 다시 저장하면 후보 SHA가 같아도 현재 단계별 배포 상태와 배포 SHA가 초기화된다. 배포 영수증은 이전 실행 이력으로 남는다. 이벤트를 재생할 때는 마지막 릴리즈 스냅샷을 적용하므로 이전 영수증으로 완료 상태를 복원하지 않는다.
+
+1. 릴리즈에서 후보와 포함 케이스를 확인하고, 차단 메시지에 표시된 선행 스테이지의 테스트와 배포를 현재 계획으로 진행한다.
+2. 선행 스테이지가 `released`로 기록되고 현재 후보와 일치하는지 확인한다. CI 통과만으로는 배포가 완료되지 않는다.
+3. 후속 `agent_auto` 마일스톤에 새로 연결된 검증 케이스를 확인한다. 자동 실행되지 않았다면 릴리즈에서 해당 마일스톤을 다시 실행한다. 초기화된 검증 케이스의 보고서는 새 계획에 저장할 수 없다.
+
+후보와 선행 단계에 영향이 없는 변경은 계획 변경 시 `reset_from_stage`로 재검증 시작 단계를 지정할 수 있다. 이미 초기화된 선행 단계는 이 옵션으로 복구할 수 없다.

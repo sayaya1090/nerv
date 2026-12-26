@@ -89,8 +89,9 @@ func (s *Service) UpdateReleaseMilestoneWithMeta(
 		linkedVerificationCaseID := ""
 		for i := range rel.TestSchedule {
 			if rel.TestSchedule[i].MilestoneID == milestoneID {
-				if rel.TestSchedule[i].StageID != "" && rel.StageBlockedByUpstream(rel.TestSchedule[i].StageID) {
-					return delivery.Release{}, "", fmt.Errorf("%w: 선행 스테이지가 배포 완료되기 전에는 %s 스테이지 마일스톤을 변경할 수 없습니다", ErrInvalidReleaseState, rel.TestSchedule[i].StageID)
+				scope, _ := mcpCallerScopeFrom(ctx)
+				if err := checkVerificationBinding(rel, rel.TestSchedule[i], scope.CaseID, scope.VerificationTarget); err != nil {
+					return delivery.Release{}, "", err
 				}
 				if rel.TestSchedule[i].Workflow != "" {
 					return delivery.Release{}, "", errors.New("automatic test status is supplied by candidate CI")
