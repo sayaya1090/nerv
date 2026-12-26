@@ -9161,6 +9161,39 @@ md-filter-chip.issue-tag-chip[data-tag-tone="error"] {
 
 }
 @layer components {
+/* Operations dashboard */
+.dash { width:100%; min-width:0; grid-column:1/-1; overflow-wrap:anywhere; padding-bottom:96px; }
+.dash-grid { display:grid; grid-template-columns:minmax(0,1.2fr) minmax(0,1fr); gap:16px; align-items:start; }
+.dash-box { min-width:0; border-radius:20px; padding:20px; border:1px solid var(--md-sys-color-outline-variant); background:var(--md-sys-color-surface-container-low); }
+.dash-actions { grid-row:span 2; }
+.dash-box:only-child { grid-column:1/-1; }
+.dash h2 { font-size:1.2rem; margin:0 0 12px; }
+.dash h3 { font-size:1rem; margin:16px 0 4px; }
+.dash p { line-height:1.55; margin:6px 0; }
+.dash-top,.dash-head,.dash-bar { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.dash-top { justify-content:space-between; margin-bottom:12px; }
+.dash small,.dash-top { color:var(--md-sys-color-on-surface-variant); font-size:.85rem; }
+.dash-head small { margin-inline-start:auto; }
+.dash-row { border-top:1px solid var(--md-sys-color-outline-variant); padding-block:14px 6px; }
+.dash-row small { display:block; }
+.dash .dash-alert { color:var(--md-sys-color-error); }
+.dash a,.dash button,.dash select { box-sizing:border-box; min-height:44px; max-width:100%; color:var(--md-sys-color-primary); cursor:pointer; font:inherit; }
+.dash a { display:flex; align-items:center; text-decoration:none; font-weight:500; }
+.dash a:hover { text-decoration:underline; }
+.dash button,.dash select { border:1px solid var(--md-sys-color-outline); background:var(--md-sys-color-surface); border-radius:22px; padding:0 14px; }
+.dash select { flex:1 1 120px; min-width:0; font-size:.9rem; }
+.dash :focus-visible { outline:3px solid var(--md-sys-color-primary); outline-offset:2px; }
+.dash-metrics { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; margin:12px 0; }
+.dash-metrics a { background:var(--md-sys-color-surface-container-high); border-radius:14px; padding:12px; justify-content:space-between; gap:8px; font-size:.9rem; }
+.dash-metrics strong { font-size:1.45rem; }
+.dash progress { accent-color:var(--md-sys-color-primary); width:100%; height:8px; }
+@media(max-width:880px) {
+  .dash-grid { grid-template-columns:minmax(0,1fr); gap:12px; }
+  .dash-box { padding:14px; }
+  .dash-metrics a { flex-direction:column; align-items:start; }
+}
+}
+@layer components {
 /* Live Agent Runtime Status Badge (working / booting / idle / stopped) */
 .agent-runtime-badge {
   display: inline-flex;

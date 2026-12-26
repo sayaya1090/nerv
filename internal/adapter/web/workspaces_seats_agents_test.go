@@ -151,6 +151,9 @@ func TestWorkspaceSeatsAgentsAndUsageScoping(t *testing.T) {
 	if err := json.Unmarshal([]byte(call(viewerTok, "GET", "/api/menus?zone=secure", "", 200)), &menuResp); err != nil {
 		t.Fatal(err)
 	}
+	if len(menuResp.Menus) == 0 || menuResp.Menus[0].Path != "/dashboard" {
+		t.Fatalf("dashboard must be the workspace entry point: %v", menuResp.Menus)
+	}
 	menuIDs := make([]string, 0, len(menuResp.Menus))
 	for _, m := range menuResp.Menus {
 		menuIDs = append(menuIDs, m.ID)

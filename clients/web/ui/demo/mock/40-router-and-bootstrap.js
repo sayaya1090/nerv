@@ -991,6 +991,8 @@
           seats: state.seats || []
         });
       }
+      case "/api/routines/runs":
+        return json(200, {zone:z, runs:[], total:0, routines:byZone(state.routines || [], z)});
       case "/api/scheduler/routines": {
         const seatFilter = String(params.get("seat_id") || "").trim();
         const st = schedulerStatusFor(z, seatFilter);

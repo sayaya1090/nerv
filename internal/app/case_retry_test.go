@@ -69,6 +69,14 @@ func TestVerificationHoldAndSaveAfterRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	s = NewService(s.store, nil)
+	freshCase, events, err := s.LoadCaseWithEvents(ctx, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	status := ProjectCaseDashboard(freshCase, events)
+	if !status.Held || status.Attempts != 1 || status.Checked == 0 || status.LastAt == "" || len(status.Requested) != 0 {
+		t.Fatalf("unexpected dashboard projection after restart: %+v", status)
+	}
 	spy := &spyConsultDelegate{}
 	s.WithExecutionEngine(&spyCellProvider{dir: t.TempDir()}, nil, map[string]port.DelegateAdapter{"spy": spy})
 	req := AutonomousSolveRequest{CaseID: c.ID, SeatID: "qa"}
