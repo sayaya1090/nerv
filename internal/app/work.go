@@ -46,14 +46,20 @@ func (s *Service) WorkView(z zone.Zone, ws string, cases []WorkCase, q work.Quer
 				continue
 			}
 			raw = append(raw, work.WorkRun{
-				RunID:     a.RunID,
-				CaseID:    c.ID,
-				Title:     c.Goal,
-				SeatID:    a.SeatID,
-				Delegate:  a.Delegate,
-				Model:     a.Model,
-				StartedAt: a.StartedAt,
-				Status:    "running",
+				Trigger:       string(a.Trigger),
+				Attempt:       a.Attempt,
+				PreviousRunID: a.PreviousRunID,
+				SessionID:     a.SessionID,
+				CostUSD:       a.CostUSD,
+				TokensUsed:    a.TokensUsed,
+				RunID:         a.RunID,
+				CaseID:        c.ID,
+				Title:         c.Goal,
+				SeatID:        a.SeatID,
+				Delegate:      a.Delegate,
+				Model:         a.Model,
+				StartedAt:     a.StartedAt,
+				Status:        "running",
 			})
 		}
 		for _, o := range s.caseOutputHistory(c, z, nil, true) {
@@ -61,18 +67,25 @@ func (s *Service) WorkView(z zone.Zone, ws string, cases []WorkCase, q work.Quer
 				continue
 			}
 			raw = append(raw, work.WorkRun{
-				RunID:      firstNonEmptyStr(o.RunID, o.OutputID),
-				CaseID:     c.ID,
-				Title:      firstNonEmptyStr(o.Headline, c.Goal),
-				SeatID:     o.SeatID,
-				Delegate:   o.Delegate,
-				Model:      o.Model,
-				StartedAt:  o.StartedAt,
-				FinishedAt: o.CreatedAt,
-				DurationMS: o.DurationMS,
-				Status:     string(o.Status),
-				Summary:    o.Excerpt,
-				Error:      o.RuntimeError,
+				Trigger:       string(o.Trigger),
+				Attempt:       o.Attempt,
+				PreviousRunID: o.PreviousRunID,
+				SessionID:     o.SessionID,
+				CostUSD:       o.CostUSD,
+				TokensUsed:    o.TokensUsed,
+				Artifacts:     slices.Clone(o.Artifacts),
+				RunID:         firstNonEmptyStr(o.RunID, o.OutputID),
+				CaseID:        c.ID,
+				Title:         firstNonEmptyStr(o.Headline, c.Goal),
+				SeatID:        o.SeatID,
+				Delegate:      o.Delegate,
+				Model:         o.Model,
+				StartedAt:     o.StartedAt,
+				FinishedAt:    o.CreatedAt,
+				DurationMS:    o.DurationMS,
+				Status:        string(o.Status),
+				Summary:       o.Excerpt,
+				Error:         o.RuntimeError,
 			})
 		}
 	}
@@ -107,22 +120,48 @@ func (s *Service) WorkView(z zone.Zone, ws string, cases []WorkCase, q work.Quer
 			continue
 		}
 		raw = append(raw, work.WorkRun{
-			RunID:      r.RunID,
-			RoutineID:  r.RoutineID,
-			Title:      r.RoutineTitle,
-			SeatID:     r.SeatID,
-			Delegate:   r.Delegate,
-			Model:      r.Model,
-			StartedAt:  r.StartedAt,
-			FinishedAt: r.FinishedAt,
-			DurationMS: r.DurationMS,
-			Status:     string(r.Status),
-			Summary:    r.Summary,
-			Error:      r.Error,
-			Artifacts:  r.Artifacts,
+			Trigger:       string(r.Trigger),
+			Attempt:       r.Attempt,
+			PreviousRunID: r.PreviousRunID,
+			SessionID:     r.SessionID,
+			CostUSD:       r.CostUSD,
+			TokensUsed:    r.TokensUsed,
+			Reason:        r.Reason,
+			RunID:         r.RunID,
+			RoutineID:     r.RoutineID,
+			Title:         r.RoutineTitle,
+			SeatID:        r.SeatID,
+			Delegate:      r.Delegate,
+			Model:         r.Model,
+			StartedAt:     r.StartedAt,
+			FinishedAt:    r.FinishedAt,
+			DurationMS:    r.DurationMS,
+			Status:        string(r.Status),
+			Summary:       r.Summary,
+			Error:         r.Error,
+			Artifacts:     slices.Clone(r.Artifacts),
 		})
 	}
 	q.Since = parseRoutineRunCutoff(period, time.Now().UTC())
 	view.Page = work.PageRuns(raw, q)
 	return view
+}
+
+type caseArtifactRunKey struct{}
+
+// Capture only publications made by this turn. Keep earlier snapshots immutable.
+func (s *Service) recordWorkArtifact(runID, caseID, seatID string, z zone.Zone, ref work.Artifact) {
+	s.activeRunsMu.Lock()
+	defer s.activeRunsMu.Unlock()
+	e, ok := s.activeRuns[runID]
+	if !ok || e.info.CaseID != caseID || e.info.SeatID != seatID || e.info.Zone != z {
+		return
+	}
+	for _, a := range e.artifacts {
+		if a.URI == ref.URI && a.Version == ref.Version {
+			return
+		}
+	}
+	e.artifacts = append(slices.Clone(e.artifacts), ref)
+	s.activeRuns[runID] = e
 }

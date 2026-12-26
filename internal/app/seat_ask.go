@@ -77,6 +77,11 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 	if !exists || (readerZone == zone.Open && st.Zone != zone.Open) {
 		return SeatInquiry{}, fmt.Errorf("seat %q is not provisioned", cleanSeatID)
 	}
+	if rc, ok := routineRunContextFrom(ctx); ok {
+		if err := s.prepareWorkSeat(rc.WorkspaceID, readerZone, st); err != nil {
+			return SeatInquiry{}, err
+		}
+	}
 	if s.IsSeatProvisionIncomplete(ctx, st.Zone, cleanSeatID) {
 		return SeatInquiry{}, fmt.Errorf("%w: %s", ErrSeatProvisionIncomplete, cleanSeatID)
 	}
@@ -225,7 +230,11 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 
 	scope, _ := mcpCallerScopeFrom(ctx)
 	inqID := newRandomInquiryID("seat_" + st.SeatID)
+	if rc, ok := routineRunContextFrom(ctx); ok && rc.captureSeat != nil {
+		rc.captureOnce.Do(func() { rc.captureSeat(inqID, sessID, st.Delegate, st.Model) })
+	}
 	var cacheUsage *port.CacheUsage
+	var tokensUsed int
 	var answer, consultErrStr string
 	var toolCalls []string
 	var thinkingText string
@@ -313,13 +322,9 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 					var capturedThinking []string
 					var capturedTimeline []string
 					secrets := s.collectRuntimeSecretLiterals()
-					runCtx, finishRun := s.registerActiveRun(ctx, ActiveRunInfo{
+					runCtx, finishRun := s.registerWorkTurn(ctx, st, sessID, ActiveRunInfo{
 						WorkspaceID: scope.WorkspaceID, RequestID: requestID,
 						RunID:          inqID,
-						SeatID:         st.SeatID,
-						SessionID:      sessID,
-						Delegate:       st.Delegate,
-						Zone:           st.Zone,
 						Mode:           "consult",
 						RequestSummary: compactOneLineTitle(q, 140),
 						Question:       s.redactObservabilityText(q),
@@ -425,6 +430,10 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 							return del.Consult(ctx, req)
 						}
 					})
+					tokensUsed = out.TokensUsed
+					if routine && cErr == nil && strings.TrimSpace(out.Text) != "" {
+						cErr = workResponseError(out.Text)
+					}
 					if errors.Is(cErr, context.Canceled) || errors.Is(runCtx.Err(), context.Canceled) {
 						if s.isRunUserCancelled(inqID) {
 							cancelled = true
@@ -474,6 +483,8 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 				} else if cErr != nil {
 					consultErrStr = cErr.Error()
 					switch {
+					case errors.Is(cErr, errWorkQuota):
+						routineFailure = errWorkQuota
 					case epErr != nil:
 						routineFailure = errors.New("엔드포인트 확인 실패 (endpoint_error)")
 					case errors.Is(cErr, context.DeadlineExceeded):
@@ -544,6 +555,7 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 	inq := SeatInquiry{
 		WorkspaceID: scope.WorkspaceID, RequestID: requestID, RunID: inqID,
 		Status:       inquiryStatus,
+		TokensUsed:   tokensUsed,
 		CacheUsage:   cacheUsage,
 		InquiryID:    inqID,
 		SeatID:       st.SeatID,

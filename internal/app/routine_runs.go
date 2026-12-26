@@ -38,25 +38,29 @@ type RoutineRunArtifactRef = work.Artifact
 // RoutineRunRecord persists a single autonomous CompanionRoutine execution with
 // its unique RRUN ID, timing, outcome, cost, and published /hub artifacts.
 type RoutineRunRecord struct {
-	Delegate     string                  `json:"delegate,omitempty"`
-	Model        string                  `json:"model,omitempty"`
-	RunID        string                  `json:"run_id"`
-	InquiryID    string                  `json:"inquiry_id,omitempty"`
-	RoutineID    string                  `json:"routine_id"`
-	RoutineTitle string                  `json:"routine_title"`
-	SeatID       string                  `json:"seat_id"`
-	WorkspaceID  string                  `json:"workspace_id,omitempty"`
-	Zone         zone.Zone               `json:"zone"`
-	Trigger      RoutineRunTrigger       `json:"trigger"`
-	StartedAt    string                  `json:"started_at"`
-	FinishedAt   string                  `json:"finished_at,omitempty"`
-	DurationMS   int64                   `json:"duration_ms,omitempty"`
-	Status       RoutineStatus           `json:"status"`
-	Summary      string                  `json:"summary,omitempty"`
-	Error        string                  `json:"error,omitempty"`
-	TokensUsed   int                     `json:"tokens_used,omitempty"`
-	CostUSD      float64                 `json:"cost_usd,omitempty"`
-	Artifacts    []RoutineRunArtifactRef `json:"artifacts,omitempty"`
+	SessionID     string                  `json:"session_id,omitempty"`
+	InquiryID     string                  `json:"inquiry_id,omitempty"`
+	Attempt       work.Attempt            `json:"attempt,omitempty"`
+	PreviousRunID string                  `json:"previous_run_id,omitempty"`
+	Reason        string                  `json:"reason,omitempty"`
+	Delegate      string                  `json:"delegate,omitempty"`
+	Model         string                  `json:"model,omitempty"`
+	RunID         string                  `json:"run_id"`
+	RoutineID     string                  `json:"routine_id"`
+	RoutineTitle  string                  `json:"routine_title"`
+	SeatID        string                  `json:"seat_id"`
+	WorkspaceID   string                  `json:"workspace_id,omitempty"`
+	Zone          zone.Zone               `json:"zone"`
+	Trigger       RoutineRunTrigger       `json:"trigger"`
+	StartedAt     string                  `json:"started_at"`
+	FinishedAt    string                  `json:"finished_at,omitempty"`
+	DurationMS    int64                   `json:"duration_ms,omitempty"`
+	Status        RoutineStatus           `json:"status"`
+	Summary       string                  `json:"summary,omitempty"`
+	Error         string                  `json:"error,omitempty"`
+	TokensUsed    int                     `json:"tokens_used,omitempty"`
+	CostUSD       float64                 `json:"cost_usd,omitempty"`
+	Artifacts     []RoutineRunArtifactRef `json:"artifacts,omitempty"`
 }
 
 // RoutineRunQuery filters and paginates persisted RoutineRunRecords.
@@ -84,6 +88,10 @@ type routineRunContextKey struct{}
 // so MCP tools (e.g. nerv_hub_publish_artifact) automatically stamp source_routine_id
 // and source_routine_run_id and register published artifacts back onto the run record.
 type routineRunContext struct {
+	// Bound by the scheduler only for the default seat executor.
+	captureOnce sync.Once
+	captureSeat func(inquiryID, sessionID, delegate, model string)
+
 	RoutineID   string
 	RunID       string
 	WorkspaceID string

@@ -8,8 +8,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sayaya1090/nerv/internal/adapter/declass"
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/app"
+	"github.com/sayaya1090/nerv/internal/core/work"
+	"github.com/sayaya1090/nerv/internal/core/workspace"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
 )
@@ -79,6 +82,10 @@ func TestRoutineInquiryOutcome(t *testing.T) {
 					matched = inq.Zone == tc.z && inq.Source == "runtime_unavailable" && inq.Error == run.Error
 				}
 			}
+			page := svc.ListRoutineRuns(tc.z, app.RoutineRunQuery{Query: run.InquiryID})
+			if page.Total != 1 || len(page.Runs) != 1 || page.Runs[0].RunID != run.RunID {
+				t.Fatalf("inquiry lookup returned wrong run: %+v", page)
+			}
 			if !matched {
 				t.Fatalf("missing or unsafe inquiry for run %s inquiry %s", run.RunID, run.InquiryID)
 			}
@@ -119,7 +126,7 @@ func TestRoutineInquiryInterruptedSnapshot(t *testing.T) {
 	}
 	run, ok := svc.GetRoutineRun(zone.Open, rt.LastRunID)
 	if !ok || run.Status != app.RoutineStatusPaused || run.InquiryID == "" || run.Delegate != "agy" ||
-		run.SeatID != rt.SeatID || run.FinishedAt == "" || !strings.Contains(run.Error, "interrupted") {
+		run.Reason != "interrupted" || run.SeatID != rt.SeatID || run.FinishedAt == "" || !strings.Contains(run.Error, "interrupted") {
 		t.Fatalf("lost interrupted run metadata: %+v", run)
 	}
 	st, err := jsonl.New(root)
@@ -170,5 +177,70 @@ func TestRoutineInquiryProposal(t *testing.T) {
 	data, err := json.Marshal(c)
 	if err != nil || strings.Contains(string(data), "private-runtime-detail") || !strings.Contains(string(data), "runtime_error") {
 		t.Fatalf("unsafe or missing proposal reason: %v", err)
+	}
+}
+
+func TestWorkRoutineScopeQuotaAndRestart(t *testing.T) {
+	ctx := t.Context()
+	svc, root := setupRoutineTestService(t)
+	const ws = "project"
+	const seat = "researcher-open"
+	catalog := map[string]workspace.Workspace{ws: {ID: ws, Seats: []string{seat}}}
+	svc.WithWorkspaces(catalog)
+	propose := false
+	rt, err := svc.UpsertCompanionRoutine(ctx, app.CompanionRoutine{ID: "rt-scope", WorkspaceID: ws, SeatID: seat, Title: "test", Prompt: "test", Enabled: true, Schedule: "1h", ProposeCaseOnError: &propose})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, scope := range []app.MCPCallerScope{{WorkspaceID: ws, Role: zone.RoleViewer}, {WorkspaceID: "other", Role: zone.RoleOperator}} {
+		if _, err := svc.TriggerRoutineNow(app.WithMCPCallerScope(ctx, scope), rt.ID); !errors.Is(err, zone.ErrZoneReadDenied) {
+			t.Fatal(err)
+		}
+	}
+	if got := svc.WorkView(zone.Open, ws, nil, work.Query{}, "all", true); got.Total != 0 {
+		t.Fatal(got)
+	}
+	svc.WithExecutionEngine(nil, nil, map[string]port.DelegateAdapter{"agy": routineReply{text: "Individual quota reached."}})
+	failed, err := svc.TriggerRoutineNow(app.WithMCPCallerScope(ctx, app.MCPCallerScope{WorkspaceID: ws, Role: zone.RoleOperator}), rt.ID)
+	if err == nil || failed.LastStatus != "backoff" {
+		t.Fatalf("%+v %v", failed, err)
+	}
+	first, ok := svc.GetRoutineRun(zone.Open, failed.LastRunID)
+	if !ok || first.Reason != "quota_exhausted" || first.SessionID != workspace.SeatSessionID(ws, seat) ||
+		first.InquiryID == "" || first.Delegate != "agy" || first.Attempt != work.Start {
+		t.Fatal(first)
+	}
+	store, err := jsonl.New(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after := app.NewService(store, declass.New()).WithDeploymentTier("hybrid-zones").WithExecutionEngine(nil, nil, map[string]port.DelegateAdapter{"agy": routineReply{text: "quota exceeded 설명 완료"}})
+	after.WithWorkspaces(catalog)
+	next, err := time.Parse(time.RFC3339, failed.NextRunAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ids := after.Scheduler().EvaluateDueRoutines(ctx, next.Add(-time.Second)); len(ids) != 0 {
+		t.Fatal(ids)
+	}
+	if ids := after.Scheduler().EvaluateDueRoutines(ctx, next); len(ids) != 1 {
+		t.Fatal(ids, after.ListCompanionRoutines(zone.Open, ws, seat))
+	}
+	runs := after.WorkView(zone.Open, ws, nil, work.Query{}, "all", true)
+	if runs.Total != 2 {
+		t.Fatal(runs)
+	}
+	for _, r := range runs.Runs {
+		if r.RunID == first.RunID {
+			if r.Reason != first.Reason || r.SessionID != first.SessionID || r.Delegate != first.Delegate || r.Status != "backoff" {
+				t.Fatal(r)
+			}
+		} else if r.Attempt != work.Retry || r.PreviousRunID != first.RunID || r.Status != "ok" || r.Trigger != "scheduled" {
+			t.Fatal(r)
+		}
+	}
+	after.WithWorkspaces(map[string]workspace.Workspace{ws: {ID: ws}})
+	if _, err := after.TriggerRoutineNow(ctx, rt.ID); !errors.Is(err, zone.ErrZoneReadDenied) {
+		t.Fatalf("removed seat dispatched: %v", err)
 	}
 }

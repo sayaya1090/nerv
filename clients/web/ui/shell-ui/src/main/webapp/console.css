@@ -6235,7 +6235,7 @@ md-chip-set:not(:last-child),
 .bg-ops-popover {
   position: absolute;
   top: calc(100% + 8px);
-  right: 0;
+  left: 0;
   width: min(360px, 90vw);
   max-height: 65vh;
   z-index: 52;
@@ -6246,6 +6246,13 @@ md-chip-set:not(:last-child),
   background: var(--md-sys-color-surface-container-high);
   box-shadow: 0 8px 24px color-mix(in srgb, var(--md-sys-color-shadow, #000) 18%, transparent);
   overflow: hidden;
+}
+/* The workspace picker pushes the controls to the right edge of the toolbar. */
+@media (min-width: 721px) {
+  #active-workspace:not([hidden]) ~ .toolbar-controls .bg-ops-popover {
+    left: auto;
+    right: 0;
+  }
 }
 .bg-ops-popover[hidden] {
   display: none !important;
@@ -6300,8 +6307,13 @@ md-chip-set:not(:last-child),
   align-items: center;
   gap: 0.4rem;
 }
+.bg-op-head > .badge,
+.bg-op-head > .bg-op-dismiss-btn {
+  flex: none;
+  white-space: nowrap;
+}
 .bg-op-label {
-  flex: 1 1 auto;
+  flex: 1 1 0;
   min-width: 0;
   font-size: 0.8rem;
   font-weight: 600;
@@ -6326,6 +6338,7 @@ md-chip-set:not(:last-child),
 }
 .bg-op-msg,
 .bg-op-error-msg {
+  overflow-wrap: anywhere;
   margin: 0;
   font-size: 0.75rem;
   line-height: 1.38;

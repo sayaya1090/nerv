@@ -13,7 +13,7 @@ func TestPageRuns(t *testing.T) {
 	if first.Total != 3 || len(first.Runs) != 1 || first.NextCursor != "2" {
 		t.Fatal(first)
 	}
-	raw = append(raw, WorkRun{RunID: "4", StartedAt: "2026-01-03T00:00:00Z"})
+	raw = append(raw, WorkRun{RunID: "4", CaseID: "C", StartedAt: "2026-01-03T00:00:00Z"})
 	next := PageRuns(raw, Query{Cursor: first.NextCursor})
 	if len(next.Runs) != 2 || next.Runs[0].RunID != "3" || next.Runs[1].Status != "failed" {
 		t.Fatal(next)
@@ -23,5 +23,26 @@ func TestPageRuns(t *testing.T) {
 	}
 	if got := PageRuns(raw, Query{SeatID: "qa", Kind: Routine, Search: "CHECK"}); got.Total != 1 || got.Runs[0].RunID != "2" {
 		t.Fatal(got)
+	}
+}
+
+func TestWorkRunIdentityCollision(t *testing.T) {
+	runs := []WorkRun{{RunID: "same", CaseID: "C"}, {RunID: "same", RoutineID: "R"}, {RunID: "same", CaseID: "D"}}
+	if got := PageRuns(runs, Query{RunID: "same"}); got.Total != 0 {
+		t.Fatal(got)
+	}
+	q := Query{Limit: 1}
+	for _, want := range []string{"C", "D", "R"} {
+		p := PageRuns(runs, q)
+		if p.Total != 3 || len(p.Runs) != 1 || p.Runs[0].WorkID != want || p.Runs[0].RunID != "same" {
+			t.Fatal(p)
+		}
+		q.Cursor = p.NextCursor
+	}
+	if q.Cursor != "" {
+		t.Fatal(q)
+	}
+	if p := PageRuns(runs, Query{RunID: "same", RoutineID: "R"}); p.Total != 1 || p.Runs[0].WorkType != Routine {
+		t.Fatal(p)
 	}
 }

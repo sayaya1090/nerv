@@ -9,7 +9,7 @@ import (
 	"fmt"
 	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
-	"github.com/sayaya1090/nerv/internal/core/workspace"
+
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
 	"os"
@@ -32,32 +32,32 @@ type InquiryStreamBlock struct {
 
 // SeatInquiry records a direct free-form consultation turn between an operator and a provisioned Seat.
 type SeatInquiry struct {
-	routineFailure error // Safe diagnostic for the calling scheduler only.
-
-	OutputID      string               `json:"output_id,omitempty"`
-	WorkspaceID   string               `json:"workspace_id,omitempty"`
-	RequestID     string               `json:"request_id,omitempty"`
-	CaseID        string               `json:"case_id,omitempty"`
-	RunID         string               `json:"run_id,omitempty"`
-	Status        string               `json:"status,omitempty"`
-	CacheUsage    *port.CacheUsage     `json:"cache_usage,omitempty"`
-	InquiryID     string               `json:"inquiry_id"`
-	SeatID        string               `json:"seat_id"`
-	SessionID     string               `json:"session_id"`
-	Zone          zone.Zone            `json:"zone"`
-	Delegate      string               `json:"delegate"`
-	Question      string               `json:"question"`
-	Answer        string               `json:"answer"`
-	ToolCalls     []string             `json:"tool_calls,omitempty"`
-	Thinking      string               `json:"thinking,omitempty"`
-	StreamBlocks  []InquiryStreamBlock `json:"stream_blocks,omitempty"`
-	UICommands    []UICommand          `json:"ui_commands,omitempty"`
-	ChangeTarget  string               `json:"change_target,omitempty"`
-	ChangeSummary string               `json:"change_summary,omitempty"`
-	ChangePath    string               `json:"change_path,omitempty"`
-	Source        string               `json:"source"` // delegate_consult, runtime_unavailable, security_alert, or a historical source
-	Error         string               `json:"error,omitempty"`
-	AskedAt       string               `json:"asked_at"`
+	routineFailure error                // Safe scheduler diagnostic, never serialized.
+	TokensUsed     int                  `json:"tokens_used,omitempty"`
+	OutputID       string               `json:"output_id,omitempty"`
+	WorkspaceID    string               `json:"workspace_id,omitempty"`
+	RequestID      string               `json:"request_id,omitempty"`
+	CaseID         string               `json:"case_id,omitempty"`
+	RunID          string               `json:"run_id,omitempty"`
+	Status         string               `json:"status,omitempty"`
+	CacheUsage     *port.CacheUsage     `json:"cache_usage,omitempty"`
+	InquiryID      string               `json:"inquiry_id"`
+	SeatID         string               `json:"seat_id"`
+	SessionID      string               `json:"session_id"`
+	Zone           zone.Zone            `json:"zone"`
+	Delegate       string               `json:"delegate"`
+	Question       string               `json:"question"`
+	Answer         string               `json:"answer"`
+	ToolCalls      []string             `json:"tool_calls,omitempty"`
+	Thinking       string               `json:"thinking,omitempty"`
+	StreamBlocks   []InquiryStreamBlock `json:"stream_blocks,omitempty"`
+	UICommands     []UICommand          `json:"ui_commands,omitempty"`
+	ChangeTarget   string               `json:"change_target,omitempty"`
+	ChangeSummary  string               `json:"change_summary,omitempty"`
+	ChangePath     string               `json:"change_path,omitempty"`
+	Source         string               `json:"source"` // delegate_consult, runtime_unavailable, security_alert, or a historical source
+	Error          string               `json:"error,omitempty"`
+	AskedAt        string               `json:"asked_at"`
 
 	SteeringStatus string `json:"steering_status,omitempty"`
 }
@@ -100,10 +100,10 @@ func (s *Service) caseRunSession(ctx context.Context, explicit string, c *casefl
 }
 
 func (s *Service) preferredCaseSession(ctx context.Context, c *caseflow.Case, st archetype.Seat) string {
-	if c != nil && c.WorkspaceID != "" {
-		return workspace.SeatSessionID(c.WorkspaceID, st.SeatID)
+	if c != nil {
+		return s.workSession(ctx, c.WorkspaceID, st)
 	}
-	return s.PreferredSeatSessionForSeat(ctx, st)
+	return s.workSession(ctx, "", st)
 }
 
 func (s *Service) consultSessionLock(key string) *sync.Mutex {
