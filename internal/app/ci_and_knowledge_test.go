@@ -50,6 +50,10 @@ func TestCIStatusStrictSHAMatchAndInProgressRerunPriority(t *testing.T) {
 
 	var rerunCompleted atomic.Bool
 	ghSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/repos/acme/orders/branches/release/v2.0.0" {
+			_ = json.NewEncoder(w).Encode(map[string]any{"commit": map[string]string{"sha": candSHA}})
+			return
+		}
 		if r.URL.Path != "/repos/acme/orders/actions/runs" {
 			http.NotFound(w, r)
 			return

@@ -350,8 +350,10 @@ func (s *Service) deployReleaseByActor(ctx context.Context, releaseID, candidate
 				return rel, fmt.Errorf("%w: %w (expected=%s, requested=%s)",
 					delivery.ErrReleaseNotReady, delivery.ErrDeployCandidateMismatch, rel.Deployment.CandidateBindingHash(), reqSHA)
 			}
-			if reqSHA != rel.Deployment.CandidateSHA && slices.ContainsFunc(rel.TestSchedule, func(m delivery.TestMilestone) bool { return m.Workflow != "" }) {
-				return rel, delivery.ErrDeployCandidateMismatch
+			if reqSHA != rel.Deployment.CandidateSHA &&
+				(rel.EffectiveReleaseBranch() != "" && rel.Deployment.CandidateSHA != "" && len(rel.Deployment.Candidates) == 0 ||
+					slices.ContainsFunc(rel.TestSchedule, func(m delivery.TestMilestone) bool { return m.Workflow != "" })) {
+				return rel, fmt.Errorf("%w: %w", delivery.ErrReleaseNotReady, delivery.ErrDeployCandidateMismatch)
 			}
 			if rel.Deployment.Environment == delivery.EnvProduction {
 				approvedSHA := ""
@@ -411,6 +413,10 @@ func (s *Service) deployReleaseByActor(ctx context.Context, releaseID, candidate
 					}
 				}
 			}
+		}
+
+		if up, blocked := rel.BlockingUpstream(targetStage); blocked && !observing {
+			return rel, fmt.Errorf("%w: 선행 스테이지 %s의 동일 후보 배포 필요", delivery.ErrReleaseNotReady, up)
 		}
 
 		targetMode := rel.Deployment.Mode
@@ -488,11 +494,18 @@ func (s *Service) deployReleaseByActor(ctx context.Context, releaseID, candidate
 			} else {
 				rep = rel.CheckReadiness(effectiveIssues, snap.resolved)
 			}
-			if prRep := s.InspectReleasePRs(ctx, rel); prRep != nil {
+			prRep := s.InspectReleasePRs(ctx, rel)
+			if prRep != nil {
 				delivery.ApplyPRReadinessBlockers(&rep, prRep)
 			}
 			if !rep.Ready {
 				return rel, fmt.Errorf("%w: %s", delivery.ErrReleaseNotReady, strings.Join(rep.Blockers, "; "))
+			}
+			if rel.EffectiveReleaseBranch() != "" && rel.Deployment.Connector != "" && s.connectorsSnapshot()[rel.Deployment.Connector] == nil {
+				return rel, fmt.Errorf("%w: 배포 커넥터 미확인", delivery.ErrReleaseNotReady)
+			}
+			if err := s.checkReleaseCandidate(ctx, rel, prRep); err != nil {
+				return rel, fmt.Errorf("%w: %w", delivery.ErrReleaseNotReady, err)
 			}
 			if gap, gErr := s.checkPredecessorInclusion(ctx, rel, targetStage, true); gErr != nil {
 				return rel, fmt.Errorf("%w: %v", ErrPredecessorReleaseNotIncluded, gErr)

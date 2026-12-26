@@ -32,6 +32,7 @@ type releaseCaseSummary struct {
 type releaseView struct {
 	BackMerge               *caseflow.BackMergeProgress         `json:"back_merge,omitempty"`
 	MergePreview            *mergePreview                       `json:"merge_preview,omitempty"`
+	BlockingUpstreams       map[string]string                   `json:"blocking_upstreams,omitempty"`
 	Release                 delivery.Release                    `json:"release"`
 	Readiness               delivery.ReadinessReport            `json:"readiness"`
 	StageReadiness          map[string]delivery.ReadinessReport `json:"stage_readiness,omitempty"`
@@ -351,8 +352,18 @@ func (s *Server) serveScopedReleases(w http.ResponseWriter, r *http.Request, z z
 		} else if rel.BackMergeCaseID != "" {
 			bm = &caseflow.BackMergeProgress{Status: "pending", Reason: "백머지 케이스 복구 대기"}
 		}
+		var upstreams map[string]string
+		if r.URL.Query().Get("dashboard") == "1" {
+			upstreams = make(map[string]string)
+			for stage := range rel.StageUpstreams {
+				if upstream, blocked := rel.BlockingUpstream(stage); blocked {
+					upstreams[stage] = upstream
+				}
+			}
+		}
 		out = append(out, releaseView{
-			BackMerge: bm, MergePreview: s.releaseMergePreview(rel),
+			BlockingUpstreams: upstreams,
+			BackMerge:         bm, MergePreview: s.releaseMergePreview(rel),
 			Release:                 rel,
 			Readiness:               readiness,
 			StageReadiness:          stageReadiness,

@@ -518,6 +518,20 @@ func (s *Service) RequestDeployApprovalWithCandidate(ctx context.Context, _ stri
 			return fmt.Errorf("%w: 후보 검증 미완료로 배포 승인을 요청할 수 없습니다: %s (%s)", delivery.ErrReleaseNotReady, m.Title, m.Status)
 		}
 	}
+	if effectiveRel.Deployment.CandidateSHA != "" {
+		var prs *delivery.ReleasePRReport
+		if effectiveRel.EffectiveReleaseBranch() != "" && effectiveRel.Deployment.Connector != "" {
+			prs = s.InspectReleasePRs(ctx, effectiveRel)
+			gate := delivery.ReadinessReport{Ready: true}
+			delivery.ApplyPRReadinessBlockers(&gate, prs)
+			if !gate.Ready {
+				return fmt.Errorf("%w: %s", delivery.ErrReleaseNotReady, strings.Join(gate.Blockers, "; "))
+			}
+		}
+		if err := s.checkReleaseCandidate(ctx, effectiveRel, prs); err != nil {
+			return fmt.Errorf("%w: %w", delivery.ErrReleaseNotReady, err)
+		}
+	}
 	needPlanUpdate := false
 	if pinnedSHA != "" && len(rel.Deployment.Candidates) == 0 && rel.Deployment.CandidateSHA != pinnedSHA {
 		needPlanUpdate = true

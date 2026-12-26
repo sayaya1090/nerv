@@ -204,8 +204,6 @@ func (s *Service) InspectReleasePRs(ctx context.Context, rel delivery.Release) *
 	return s.InspectReleasePRsWithCases(ctx, rel, nil)
 }
 
-// InspectReleasePRsWithCases inspects live Pull Request states in parallel using optional preloaded cases
-// to avoid redundant ledger disk replays across multiple releases.
 // releaseAllowedPRRepos returns the lowercased set of GitHub repository slugs
 // explicitly in scope when rel pins a TargetRepoID (or stage target repos).
 // Returns nil when the release does not restrict target_repo_id (allowing multi-repo case PRs).
@@ -285,8 +283,9 @@ func lookupExpectedPRHeadSHA(req MergeReleasePRsRequest, pr delivery.ReleasePRSt
 	return ""
 }
 
+// InspectReleasePRsWithCases inspects live PRs, optionally reusing preloaded cases.
 func (s *Service) InspectReleasePRsWithCases(ctx context.Context, rel delivery.Release, preloaded map[string]*caseflow.Case) *delivery.ReleasePRReport {
-	if len(rel.IncludedCases) == 0 {
+	if len(rel.IncludedCases) == 0 && len(rel.PinnedPRs) == 0 {
 		return nil
 	}
 	allowedRepos := s.releaseAllowedPRRepos(rel)
@@ -299,6 +298,13 @@ func (s *Service) InspectReleasePRsWithCases(ctx context.Context, rel delivery.R
 	}
 	referenceURLs := map[string]bool{}
 	var jobs []prJob
+	var blockers []string
+	// A case may be added before its PR exists. Never interpret that gap
+	// as a successful GitHub inspection during staging or production.
+	requirePR := rel.EffectiveReleaseBranch() != "" && rel.Deployment.Connector != ""
+	if conn := s.connectorsSnapshot()[rel.Deployment.Connector]; conn != nil && conn.Provider() != "github" {
+		requirePR = false
+	}
 	seenGlobal := make(map[string]bool)
 	for _, cid := range rel.IncludedCases {
 		var c *caseflow.Case
@@ -306,13 +312,16 @@ func (s *Service) InspectReleasePRsWithCases(ctx context.Context, rel delivery.R
 			c = preloaded[cid]
 		}
 		if c == nil {
-			var err error
-			c, err = s.LoadCase(ctx, cid)
-			if err != nil || c == nil {
-				continue
+			loaded, err := s.LoadCase(ctx, cid)
+			if err == nil {
+				c = loaded
 			}
 		}
-		if rel.Zone == zone.Open && c.Zone != zone.Open {
+		if c == nil || rel.Zone == zone.Open && c.Zone != zone.Open ||
+			rel.WorkspaceID != "" && c.WorkspaceID != rel.WorkspaceID {
+			if requirePR {
+				blockers = append(blockers, fmt.Sprintf("포함 케이스 %s 조회 불가", cid))
+			}
 			continue
 		}
 		prs := collectCasePullRequests(c)
@@ -323,6 +332,7 @@ func (s *Service) InspectReleasePRsWithCases(ctx context.Context, rel delivery.R
 				}
 			}
 		}
+		hasScopedPR := false
 		for _, pr := range prs {
 			conn, ops, ok := s.resolveGitHubOpsConnector(rel, pr.Connector, pr.Repo)
 			if ok && pr.Repo == "" {
@@ -337,6 +347,7 @@ func (s *Service) InspectReleasePRsWithCases(ctx context.Context, rel delivery.R
 					continue
 				}
 			}
+			hasScopedPR = true
 			dedupKey := fmt.Sprintf("%s#%d", strings.ToLower(strings.TrimSpace(pr.Repo)), pr.Number)
 			if pr.Repo == "" {
 				dedupKey = fmt.Sprintf("conn:%s#%d", strings.ToLower(strings.TrimSpace(pr.Connector)), pr.Number)
@@ -347,8 +358,18 @@ func (s *Service) InspectReleasePRsWithCases(ctx context.Context, rel delivery.R
 			seenGlobal[dedupKey] = true
 			jobs = append(jobs, prJob{caseID: c.ID, pr: pr, conn: conn, ops: ops, ok: ok})
 		}
+		if requirePR && !hasScopedPR {
+			blockers = append(blockers, fmt.Sprintf("포함 케이스 %s의 배포 대상 PR 연결 필요", cid))
+		}
 	}
-	if len(jobs) == 0 && len(referenceURLs) == 0 {
+	for _, pin := range rel.PinnedPRs {
+		if !slices.ContainsFunc(jobs, func(j prJob) bool {
+			return j.pr.Number == pin.Number && strings.EqualFold(j.pr.Repo, pin.Repo)
+		}) {
+			blockers = append(blockers, fmt.Sprintf("고정 PR %s#%d 연결 미확인", pin.Repo, pin.Number))
+		}
+	}
+	if len(jobs) == 0 && len(referenceURLs) == 0 && len(blockers) == 0 {
 		return nil
 	}
 	items := make([]delivery.ReleasePRStatus, len(jobs))
@@ -407,19 +428,19 @@ func (s *Service) InspectReleasePRsWithCases(ctx context.Context, rel delivery.R
 			st.HeadSHA = firstNonEmptyString(strings.TrimSpace(detail.HeadSHA), st.HeadSHA)
 			if pinned, hasPinned := rel.PinnedPRFor(st.Repo, st.Number); hasPinned {
 				st.PinnedHeadSHA = pinned.HeadSHA
-				if !detail.Merged && st.HeadSHA != "" && pinned.HeadSHA != "" && !strings.EqualFold(st.HeadSHA, pinned.HeadSHA) {
+				if pinned.HeadSHA != "" && !strings.EqualFold(detail.HeadSHA, pinned.HeadSHA) {
 					st.HeadSHADrifted = true
+					if detail.Merged {
+						st.Error = "병합된 PR의 HEAD와 고정 SHA가 일치하지 않거나 확인할 수 없습니다"
+					}
 				}
 			}
 			st.Draft = detail.Draft
 			st.Merged = detail.Merged
-			if branch := rel.EffectiveReleaseBranch(); branch != "" && st.BaseBranch != "" && branch != st.BaseBranch {
+			if rb := rel.EffectiveReleaseBranch(); rb != "" && st.BaseBranch != rb {
 				st.BaseMismatch = true
-				if cmp, ok := conn.(port.BranchComparator); ok && detail.Merged && detail.MergeSHA != "" {
-					if diff, e := cmp.CompareRefs(ctx, branch, detail.MergeSHA); e == nil {
-						included := diff.AheadBy == 0
-						st.IncludedInRelease = &included
-					}
+				if !st.Merged {
+					st.Error = branchMismatch(st.BaseBranch, rb).Error()
 				}
 			}
 			if detail.Merged {
@@ -438,17 +459,46 @@ func (s *Service) InspectReleasePRsWithCases(ctx context.Context, rel delivery.R
 		}(idx, job)
 	}
 	wg.Wait()
-	if len(items) == 0 && len(referenceURLs) == 0 {
-		return nil
+	if rb := rel.EffectiveReleaseBranch(); rb != "" {
+		// Compare all merges in a repository to the same immutable tip.
+		type snapshot struct {
+			tip string
+			err error
+		}
+		tips := make(map[string]snapshot)
+		for i := range items {
+			pr := &items[i]
+			if !pr.Merged {
+				continue
+			}
+			conn := jobs[i].conn
+			head, ok := tips[pr.Connector]
+			if !ok {
+				head.tip, head.err = releaseTip(ctx, conn, rb)
+				tips[pr.Connector] = head
+			}
+			err := head.err
+			if err == nil {
+				err = releaseContains(ctx, conn, head.tip, pr.MergeSHA)
+				if pr.BaseMismatch && err == nil {
+					included := true
+					pr.IncludedInRelease = &included
+				}
+			}
+			if err != nil {
+				pr.Error = fmt.Sprintf("PR #%d (%s) → %s 전파 및 포함 확인 필요: %v", pr.Number, pr.BaseBranch, rb, err)
+			}
+		}
 	}
 	rep := &delivery.ReleasePRReport{
+		ScopeBlockers: blockers,
 		ReferenceURLs: slices.Sorted(maps.Keys(referenceURLs)),
 		PullRequests:  items,
-		AllMerged:     len(items) > 0,
+		AllMerged:     len(items) > 0 && len(blockers) == 0,
 		CheckedAt:     time.Now().UTC(),
 	}
 	for _, it := range items {
-		if it.Merged {
+		if it.Merged && it.Error == "" {
 			rep.MergedCount++
 			continue
 		}

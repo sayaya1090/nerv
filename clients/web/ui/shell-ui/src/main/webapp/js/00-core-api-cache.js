@@ -14,10 +14,12 @@
     return p;
   }
   const endpoints = {
+    dashboard:"dashboard",
     projects:"workspace/projects", inbox:"inbox", cases:"cases", seats:"seats", releases:"releases",
     agents:"agents", routines:"routines/runs", hub:"hub", cost:"telemetry/usage", settings:"settings"
   };
   const sections = {
+    dashboard:"DASHBOARD",
     projects:"PROJECTS", inbox:"DECISIONS", cases:"WORK", seats:"COMPANIONS", releases:"RELEASES",
     agents:"RUNTIMES", routines:"ROUTINES", hub:"ARTIFACTS", cost:"TELEMETRY", settings:"SETTINGS", onboarding:"ONBOARDING"
   };
@@ -104,6 +106,11 @@
   // Font Awesome Pro+ 7.3.1 Sharp Regular (unselected) & Sharp Solid (selected) M3 destination pairs:
   // [viewBox, regularPath, solidPath] so active nav items communicate state via indicator + filled icon + bold label.
   const MENU_ICONS = {
+    dashboard: [
+      "0 0 24 24",
+      "M2 2h9v12H2zm2 2v8h5V4zm9-2h9v7h-9zm2 2v3h5V4zM2 16h9v6H2zm2 2v2h5v-2zm9-7h9v11h-9zm2 2v7h5v-7z",
+      "M2 2h9v12H2zm11 0h9v7h-9zM2 16h9v6H2zm11-5h9v11h-9z"
+    ],
     inbox: [
       "0 0 512 512",
       "M48 336l0 96 416 0 0-96-83.2 0c-19.5 29.3-30.2 45.3-32 48l-185.7 0c-1.8-2.7-12.5-18.7-32-48L48 336zm415.6-48l-26-208-363.3 0-26 208 108.5 0c1.8 2.7 12.5 18.7 32 48l134.3 0c19.5-29.3 30.2-45.3 32-48l108.5 0zM0 288l32-256 448 0 32 256 0 192-512 0 0-192z",

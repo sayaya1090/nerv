@@ -6,7 +6,6 @@ import (
 
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
-	"github.com/sayaya1090/nerv/internal/core/zone"
 )
 
 // CaseAutoMergeResult summarizes automatic PR merging performed after a Case with
@@ -40,11 +39,11 @@ func (s *Service) getAutoMergeConflictResolver() func(ctx context.Context, relea
 }
 
 // AutoMergeVerifiedCasePR executes idempotent post-verify PR auto-merge when a Case has
-// AutoMergeOnVerify enabled AND is linked to an unfinalized TargetReleaseID:
+// AutoMergeOnVerify enabled and an unambiguous active release assignment:
 //   - Ensures the case is included in the target release and runs AutoMergeReleasePRsWithOptions
 //     (merging open PRs into the release branch, resolving conflicts when a resolver is registered,
 //     and advancing candidate_sha).
-//   - If TargetReleaseID is empty, auto-merge is skipped ("target_release_required") so standalone
+//   - If no release includes or is assigned to the case, auto-merge is skipped ("target_release_required") so standalone
 //     cases never silently merge into main and contaminate concurrent releases.
 func (s *Service) AutoMergeVerifiedCasePR(ctx context.Context, caseID string) CaseAutoMergeResult {
 	caseID = strings.TrimSpace(caseID)
@@ -59,22 +58,19 @@ func (s *Service) AutoMergeVerifiedCasePR(ctx context.Context, caseID string) Ca
 		return CaseAutoMergeResult{}
 	}
 
-	targetRelID := strings.TrimSpace(c.TargetReleaseID)
-	if targetRelID == "" {
+	rel, rErr := s.caseRelease(ctx, c)
+	if rErr != nil {
+		return CaseAutoMergeResult{ReleaseID: c.TargetReleaseID, Error: rErr.Error()}
+	}
+	if rel.ReleaseID == "" {
 		return CaseAutoMergeResult{SkippedReason: "target_release_required"}
 	}
-	rels, rErr := s.ListReleases(ctx, zone.Secure)
-	if rErr != nil {
-		return CaseAutoMergeResult{ReleaseID: targetRelID, Error: rErr.Error()}
-	}
-	rel, ok := rels[targetRelID]
-	if !ok {
-		return CaseAutoMergeResult{ReleaseID: targetRelID, SkippedReason: "release_not_found"}
-	}
 	if !rel.State.CanUpdateMilestones() {
-		return CaseAutoMergeResult{ReleaseID: targetRelID, SkippedReason: "release_finalized"}
+		return CaseAutoMergeResult{ReleaseID: rel.ReleaseID, SkippedReason: "release_finalized"}
 	}
-	_ = s.ensureCaseIncludedInRelease(ctx, rel.ReleaseID, c.ID)
+	if err := s.ensureCaseIncludedInRelease(ctx, rel.ReleaseID, c.ID); err != nil {
+		return CaseAutoMergeResult{ReleaseID: rel.ReleaseID, Error: err.Error()}
+	}
 
 	autoResolve := true
 	am := s.AutoMergeReleasePRsWithOptions(ctx, rel.ReleaseID, delivery.PRMergeMethodSquash, "auto-merge", AutoMergeOptions{
