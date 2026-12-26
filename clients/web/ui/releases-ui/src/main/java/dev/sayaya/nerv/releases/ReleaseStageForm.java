@@ -418,14 +418,18 @@ final class ReleaseStageForm {
                 MilestoneDraft m = owner.draftMilestones.get(i);
                 HTMLElement row = add(inlineRows, "div", "");
                 row.className = "proj-ms-card";
+                String cardMilestoneId = (m.id == null || m.id.trim().isEmpty()) ? ("ms-" + (idx + 1)) : m.id.trim();
+                row.setAttribute("data-milestone-id", cardMilestoneId);
 
                 HTMLElement top = add(row, "div", "");
                 top.className = "proj-ms-card-top";
                 HTMLElement mTitleEl = textField(top, "", Labels.t("releases.proj.msTitle", "검증 항목 이름"),
                     Labels.t("releases.proj.msTitlePlaceholder", "예: 크로스 플랫폼 E2E"), m.title);
+                mTitleEl.setAttribute("data-ms-field", "title");
                 mTitleEl.addEventListener("input", e -> m.title = fieldValue(mTitleEl).trim());
 
                 HTMLElement mModeEl = selectField(top, "", Labels.t("releases.proj.msMode", "방식"), m.mode, Arrays.asList("ci_auto", "script", "agent_auto", "manual"), false);
+                mModeEl.setAttribute("data-ms-field", "mode");
 
                 HTMLElement rmBtn = action(top, Labels.t("releases.proj.msRemove", "삭제"), () -> {
                     owner.draftMilestones.remove(idx);
@@ -433,6 +437,7 @@ final class ReleaseStageForm {
                     refreshSummary.run();
                 }, false);
                 rmBtn.classList.add("proj-ms-remove");
+                rmBtn.setAttribute("data-ms-field", "remove");
 
                 HTMLElement sub = add(row, "div", "");
                 sub.className = "proj-ms-card-sub";
@@ -452,6 +457,7 @@ final class ReleaseStageForm {
                 HTMLElement wfWrap = add(sub, "div", "");
                 wfWrap.className = "proj-field-with-chips form-span-full";
                 HTMLElement mWfEl = textField(wfWrap, "", Labels.t("releases.proj.msWorkflow", "CI 워크플로"), "ci.yml", m.workflow);
+                mWfEl.setAttribute("data-ms-field", "workflow");
                 mWfEl.addEventListener("input", e -> m.workflow = fieldValue(mWfEl).trim());
                 if (!detectedWorkflows.isEmpty()) {
                     HTMLElement wfChips = add(wfWrap, "div", "");
@@ -592,7 +598,37 @@ final class ReleaseStageForm {
                 chkSection.className = "proj-trello-sec";
                 HTMLElement chkListWrap = add(chkSection, "div", "");
                 chkListWrap.className = "ms-checklist";
+                chkListWrap.setAttribute("data-ms-field", "checklist");
+                chkListWrap.setAttribute("data-guide-json", "true");
                 Runnable[] rebuildChk = new Runnable[1];
+                chkListWrap.addEventListener("nerv-guide-fill", evt -> {
+                    String rawChk = chkListWrap.getAttribute("data-guide-value");
+                    if (rawChk == null) return;
+                    String trimmedChk = rawChk.trim();
+                    List<String> nextItems = new ArrayList<>();
+                    if (trimmedChk.startsWith("[")) {
+                        try {
+                            JSONValue parsedChk = JSONParser.parseStrict(trimmedChk);
+                            if (parsedChk != null && parsedChk.isArray() != null) {
+                                JSONArray ca = parsedChk.isArray();
+                                for (int ci = 0; ci < ca.size(); ci++) {
+                                    JSONValue cv = ca.get(ci);
+                                    if (cv != null && cv.isString() != null && !cv.isString().stringValue().trim().isEmpty()) {
+                                        nextItems.add(cv.isString().stringValue().trim());
+                                    }
+                                }
+                            }
+                        } catch (Exception ignored) { /* fallback below */ }
+                    } else if (!trimmedChk.isEmpty()) {
+                        for (String line : trimmedChk.split("\n")) {
+                            String itemTxt = line.trim();
+                            if (!itemTxt.isEmpty()) nextItems.add(itemTxt);
+                        }
+                    }
+                    m.checklist.clear();
+                    m.checklist.addAll(nextItems);
+                    if (rebuildChk[0] != null) rebuildChk[0].run();
+                });
                 rebuildChk[0] = () -> {
                     chkListWrap.innerHTML = "";
                     HTMLElement ch = add(chkListWrap, "div", "");
