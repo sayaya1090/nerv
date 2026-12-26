@@ -32,7 +32,7 @@ test('CASE-NERV-476: Danger confirm tone, 2-step guard, peer delete confirm, Und
   // 3. Dirty Form Guard (beforeunload + in-app navigation guard)
   assert.match(navJs, /window\.addEventListener\("beforeunload"/, 'shell must register beforeunload dirty form guard');
   assert.match(navJs, /kind:\s*"leave_dirty"/, 'go() must prompt before discarding dirty form edits');
-  assert.match(wsJs, /action\.kind==="leave_dirty"/, 'submitDecision must handle leave_dirty confirmation');
+  assert.match(wsJs, /leave_dirty\(action\b/, 'submitDecision must handle leave_dirty confirmation');
   assert.match(
     navJs,
     /async function postManagerAction[\s\S]*?clearFormDirty\(\);[\s\S]*?submitting = true;[\s\S]*?await request\(/,

@@ -713,15 +713,16 @@ func (s *Server) handleResolveDecision(w http.ResponseWriter, r *http.Request) {
 	targetSeat := strings.TrimSpace(req.SeatID)
 	targetSess := strings.TrimSpace(req.SessionID)
 	directive := strings.TrimSpace(req.Directive)
-	if req.Option == "custom_directive" {
-		if card.Kind == caseflow.KindDeclassify {
-			writeJSONError(w, http.StatusBadRequest, "반출 승인 카드는 수기 지침으로 대체할 수 없습니다.")
+	handler := decisionResolveHandlers[card.Kind]
+	if handler.validate != nil {
+		if err := handler.validate(card, req.Option); err != nil {
+			writeJSONError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		if directive == "" {
-			writeJSONError(w, http.StatusBadRequest, "실행 지침을 입력하세요.")
-			return
-		}
+	}
+	if req.Option == "custom_directive" && directive == "" {
+		writeJSONError(w, http.StatusBadRequest, "실행 지침을 입력하세요.")
+		return
 	}
 	if targetSeat != "" {
 		seats, sErr := s.svc.ListSeats(r.Context(), zone.Secure)
@@ -739,13 +740,9 @@ func (s *Server) handleResolveDecision(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	isApproval := card.IsApprovalOption(req.Option)
-	publish := card.Kind == caseflow.KindDeclassify && isApproval
-	if publish && (card.Declassify == nil || card.Declassify.SourceSHA256 == "" || card.Declassify.PublicPayloadSHA256 == "") {
-		writeJSONError(w, http.StatusBadRequest, "원본과 개방 구역 게시본의 검토 해시가 필요합니다. 반출 승인을 다시 요청하세요.")
-		return
-	}
-	wasLiveQuestion := card.NativeQuestion != nil && !card.NativeQuestion.NextTurn && s.svc.HasLiveQuestion(req.DecisionID)
+	// Resolving a live question removes it, so decide whether to restart now.
+	shouldDispatch := req.Option == "custom_directive" ||
+		(handler.dispatch != nil && handler.dispatch(s, card, req.Option))
 	if req.Option == "answer_text" && card.NativeQuestion != nil {
 		err = s.svc.AnswerNativeQuestion(r.Context(), req.CaseID, req.DecisionID, req.Answer)
 	} else {
@@ -771,43 +768,12 @@ func (s *Server) handleResolveDecision(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	resp := map[string]any{"resolved": true, "published": publish, "decision_id": req.DecisionID}
-	if publish {
-		resp["published_uri"] = card.Declassify.TargetPublicURI
-	}
-	if card.Kind == caseflow.KindReleaseFailureTriage {
-		triageRes, triageErr := s.svc.ExecuteReleaseFailureTriageAction(r.Context(), *card, req.Option)
-		if triageRes.ReleaseID != "" {
-			resp["release_id"] = triageRes.ReleaseID
-		}
-		if triageRes.MilestoneID != "" {
-			resp["milestone_id"] = triageRes.MilestoneID
-		}
-		if triageRes.CreatedCaseID != "" {
-			resp["created_case_id"] = triageRes.CreatedCaseID
-			if seatID, started := s.startAutoInvestigationWithTarget(triageRes.CreatedCaseID, targetSeat, targetSess); seatID != "" {
-				resp["assigned_seat"] = seatID
-				resp["auto_investigating"] = started
-			}
-		}
-		if triageRes.RerunDispatched {
-			resp["rerun_dispatched"] = true
-			if triageRes.ReleaseID != "" {
-				s.watchReleaseTests(triageRes.ReleaseID)
-			}
-		}
-		if triageErr != nil {
-			resp["action_error"] = triageErr.Error()
-		}
+	resp := map[string]any{"resolved": true, "published": false, "decision_id": req.DecisionID}
+	if handler.afterResolve != nil {
+		handler.afterResolve(s, r.Context(), card, req.Option, targetSeat, targetSess, resp)
 	}
 	s.broadcastSSE(zone.Secure)
 	s.broadcastSSE(zone.Open)
-	shouldDispatch := req.Option == "custom_directive" ||
-		(card.Kind == caseflow.KindCasePropose && req.Option == "admit_case") ||
-		(card.Kind == caseflow.KindRetriesExhausted && req.Option == "retry_autonomous") ||
-		(card.Kind == caseflow.KindBudgetTripped && card.RefID == "autonomous_time" && isBudgetExtendOption(req.Option)) ||
-		(card.Kind == caseflow.KindProtectedPaths && card.IsApprovalOption(req.Option)) ||
-		(card.Kind == caseflow.KindAgentClarify && (req.Option == "resume_autonomous" || (strings.HasPrefix(req.Option, "answer_") && card.NativeQuestion != nil && (card.NativeQuestion.NextTurn || !wasLiveQuestion))))
 	if shouldDispatch {
 		if cLoaded, lErr := s.svc.LoadCase(r.Context(), req.CaseID); lErr == nil && cLoaded != nil {
 			if targetSeat != "" {

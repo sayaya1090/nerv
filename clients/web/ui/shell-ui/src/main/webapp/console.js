@@ -5593,6 +5593,159 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       }
     });
   }
+  const CONFIRM_ACTION_HANDLERS = Object.freeze({
+    __proto__: null,
+    unlock_shared_workspace_edit(action) {
+      const cb = action.onConfirm;
+      closeConfirm();
+      pending = null;
+      submitting = false;
+      if (typeof cb === "function") cb();
+    },
+    leave_dirty(action) {
+      clearFormDirty();
+      const nextPath = action.targetPath;
+      const nextWS = action.targetWorkspace;
+      closeConfirm();
+      pending = null;
+      submitting = false;
+      if (nextWS !== undefined) {
+        workspaceID = nextWS;
+        const sel = $("active-workspace");
+        if (sel) {
+          sel.value = workspaceID;
+          const chosenOpt = sel.querySelector(`md-select-option[value="${CSS.escape(workspaceID)}"]`);
+          if (chosenOpt) syncWorkspacePickerWidth(sel, chosenOpt.textContent || workspaceID);
+        }
+        saveWorkspaceID(workspaceID);
+        const resetPath = workspaceSwitchResetPath(appPath());
+        syncWorkspaceURL(false, resetPath);
+        evidenceInvalidated?.("*");
+        enter(zone);
+      } else if (nextPath) {
+        go(nextPath, {force: true});
+      }
+    },
+    async delete_peer(action, current) {
+      const res = await request("/api/peers/" + encodeURIComponent(action.peerId), {method: "DELETE"});
+      if (current===epoch) {
+        await refresh();
+        if (current===epoch) showNotice(t("shell.done.peer_deleted", "피어 노드를 삭제했습니다 ({id}).", {id: action.peerId}), false, true, "success");
+        if (typeof action.onDone === "function") action.onDone(JSON.stringify(res || {}));
+      }
+    },
+    async prune(action, current) {
+      await request("/api/seats/"+encodeURIComponent(action.seatId)+"/dossier/"+encodeURIComponent(action.entryId)+"?zone="+encodeURIComponent(action.seatZone),{method:"DELETE"});
+      if (current===epoch) {await refresh(); if(current===epoch) showNotice(t("shell.done.prune","업무 지침·기록 항목을 삭제했습니다 ({id}).",{id:action.entryId}), false, true, "success");}
+    },
+    async delete_seat(action, current) {
+      await request("/api/seats/"+encodeURIComponent(action.seatId)+"?zone="+encodeURIComponent(action.seatZone),{method:"DELETE"});
+      if (current===epoch) {
+        if (location.pathname === "/companions/" + encodeURIComponent(action.seatId) || location.pathname === "/seats/" + encodeURIComponent(action.seatId)) {
+          history.replaceState(null, "", "/companions");
+        }
+        await refresh();
+        if(current===epoch) showNotice(t("shell.done.seat_deleted","컴패니언을 삭제했습니다 ({id}).",{id:action.seatId}), false, true, "success");
+      }
+    },
+    async restart_seat(action, current) {
+      await request("/api/seats/"+encodeURIComponent(action.seatId)+"/restart",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({zone:action.seatZone})});
+      if (current===epoch) {
+        await refresh();
+        if(current===epoch) showNotice(t("shell.done.seat_restart","에이전트 프로세스를 재부팅했습니다 ({id}). 다음 턴에 새 프로세스로 기동됩니다.",{id:action.seatId}), false, true, "success");
+      }
+    },
+    async delete_project(action, current) {
+      await request("/api/projects/"+encodeURIComponent(action.projectId),{method:"DELETE"});
+      if (current===epoch) {await refresh(); if(current===epoch) showNotice(t("shell.done.project_deleted","배포 대상을 삭제했습니다 ({id}).",{id:action.projectId}), false, true, "success");}
+    },
+    async retry_release_tests(action, current) {
+      await request("/api/releases/"+encodeURIComponent(action.releaseId)+"/tests",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({confirm:action.confirm})});
+      if (current===epoch) await refresh();
+    },
+    async deploy(action, current) {
+      const body = action.stageId ? {stage_id: action.stageId} : {};
+      const result=await request("/api/releases/"+encodeURIComponent(action.releaseId)+"/deploy",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+      if (current===epoch) {await refresh(); if(current===epoch) showNotice(result.released === false ? t("releases.deploying","배포 반영 확인 중") : (action.stageId ? t("shell.done.deploy_stage","스테이지 배포를 완료했습니다 ({id} / {stage}).",{id:action.releaseId, stage:action.stageId}) : t("shell.done.deploy","릴리즈 배포를 기록했습니다 ({id}).",{id:action.releaseId})), false, true, "success");}
+    },
+    async archive_releases_batch(action, current) {
+      const ids = Array.isArray(action.releaseIds) ? action.releaseIds : [];
+      const total = ids.length;
+      updateConfirmProgress(0, total, t("shell.progress.archive_batch_start", "릴리즈 {count}건 일괄 아카이브 준비 중…", {count: total}));
+      let archivedCount = 0;
+      for (let idx = 0; idx < total; idx++) {
+        const rid = ids[idx];
+        updateConfirmProgress(idx, total, t("shell.progress.archive_batch_item", "{id} 아카이브 중…", {id: rid}));
+        await request("/api/releases/" + encodeURIComponent(rid) + "/archive", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({archived: true})
+        });
+        archivedCount++;
+        updateConfirmProgress(archivedCount, total, t("shell.progress.archive_batch_item_done", "{id} 아카이브 완료", {id: rid}));
+      }
+      try {
+        const raw = localStorage.getItem("nerv.archivedReleases") || "";
+        const set = new Set(raw.split(",").map(s => s.trim()).filter(Boolean));
+        ids.forEach(id => set.add(id));
+        localStorage.setItem("nerv.archivedReleases", Array.from(set).join(","));
+      } catch { /* ignore storage errors */ }
+      if (current===epoch) {
+        await refresh();
+        if (current===epoch) showNotice(t("shell.done.release_archived_batch", "릴리즈 {count}건을 일괄 아카이브했습니다.", {count: archivedCount}), false, true, "success");
+      }
+    },
+    async merge_release_prs(action, current) {
+      const body = {merge_method: action.mergeMethod || "squash"};
+      if (action.prNumber > 0) { body.pr_number = action.prNumber; body.repo = action.repo; }
+      const result = await request("/api/releases/"+encodeURIComponent(action.releaseId)+"/merge-prs",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+      if (current===epoch) {
+        await refresh();
+        if (current===epoch) {
+          const count = Array.isArray(result.merged) ? result.merged.filter(m => m && m.merged).length : 0;
+          const sha = result.candidate_sha ? String(result.candidate_sha).slice(0, 7) : "";
+          const msg = !count && !result.updated_sha
+            ? t("shell.done.merge_prs_sync", "PR 병합 상태를 확인했습니다.")
+            : result.updated_sha && sha
+            ? t("shell.done.merge_prs_sha", "PR {count}건 Merge 완료 · candidate_sha 갱신 ({sha})", {count, sha})
+            : t("shell.done.merge_prs", "PR {count}건 Merge를 완료했습니다.", {count});
+          showNotice(result.test_dispatch_error || msg, !!result.test_dispatch_error, true);
+        }
+      }
+    },
+    async rollback(action, current) {
+      const result=await request("/api/releases/"+encodeURIComponent(action.releaseId)+"/rollback",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({reason:action.reason})});
+      if (current===epoch) {await refresh(); if(current===epoch) showNotice(result.rolled_back === false ? t("releases.rollingBack","롤백 반영 확인 중") : t("shell.done.rollback","릴리즈 롤백을 기록했습니다 ({id}).",{id:action.releaseId}), false, true, "success");}
+    },
+    async decision(action, current) {
+      const result=await request("/api/decisions/resolve",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(action.body)});
+      if (current===epoch) {
+        await refresh();
+        if (current===epoch) {
+          const createdCaseId = String(result?.created_case_id || "").trim();
+          if (createdCaseId) {
+            const seat = String(result?.assigned_seat || "").trim();
+            const cMsg = seat
+              ? t("shell.done.release_failure_case_seat", "릴리즈 실패 수정 케이스({id})를 생성하고 {companion} 컴패니언 실행을 시작했습니다.", {id: createdCaseId, companion: seat})
+              : t("shell.done.release_failure_case", "릴리즈 실패 수정 케이스({id})를 생성했습니다.", {id: createdCaseId});
+            showToast(cMsg, {
+              level: "success",
+              timeout: 7000,
+              action: t("shell.open_case", "케이스 열기"),
+              onAction: () => go("/cases/" + encodeURIComponent(createdCaseId))
+            });
+          } else if (result?.action_error) {
+            showNotice(String(result.action_error), true, true, "error");
+          } else if (result?.rerun_dispatched) {
+            showNotice(t("shell.done.release_failure_rerun", "실패한 마일스톤({id}) 재실행을 시작했습니다.", {id: result.milestone_id || ""}), false, true, "success");
+          } else {
+            showNotice(result.published?t("shell.done.published","산출물을 개방 구역에 게시했습니다."):t("shell.done.decision","결정을 기록했습니다."), false, true, "success");
+          }
+        }
+      }
+    },
+  });
+
   async function submitDecision() {
     if (!pending || submitting) return;
     const action=pending, current=epoch;
@@ -5611,145 +5764,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     let bgOpFailed = false;
     let bgOpErrMsg = "";
     try {
-      if (action.kind==="unlock_shared_workspace_edit") {
-        const cb = action.onConfirm;
-        closeConfirm();
-        pending = null;
-        submitting = false;
-        if (typeof cb === "function") cb();
-        return;
-      } else if (action.kind==="leave_dirty") {
-        clearFormDirty();
-        const nextPath = action.targetPath;
-        const nextWS = action.targetWorkspace;
-        closeConfirm();
-        pending = null;
-        submitting = false;
-        if (nextWS !== undefined) {
-          workspaceID = nextWS;
-          const sel = $("active-workspace");
-          if (sel) {
-            sel.value = workspaceID;
-            const chosenOpt = sel.querySelector(`md-select-option[value="${CSS.escape(workspaceID)}"]`);
-            if (chosenOpt) syncWorkspacePickerWidth(sel, chosenOpt.textContent || workspaceID);
-          }
-          saveWorkspaceID(workspaceID);
-          const resetPath = workspaceSwitchResetPath(appPath());
-          syncWorkspaceURL(false, resetPath);
-          evidenceInvalidated?.("*");
-          enter(zone);
-        } else if (nextPath) {
-          go(nextPath, {force: true});
-        }
-        return;
-      } else if (action.kind==="delete_peer") {
-        const res = await request("/api/peers/" + encodeURIComponent(action.peerId), {method: "DELETE"});
-        if (current===epoch) {
-          await refresh();
-          if (current===epoch) showNotice(t("shell.done.peer_deleted", "피어 노드를 삭제했습니다 ({id}).", {id: action.peerId}), false, true, "success");
-          if (typeof action.onDone === "function") action.onDone(JSON.stringify(res || {}));
-        }
-      } else if (action.kind==="prune") {
-        await request("/api/seats/"+encodeURIComponent(action.seatId)+"/dossier/"+encodeURIComponent(action.entryId)+"?zone="+encodeURIComponent(action.seatZone),{method:"DELETE"});
-        if (current===epoch) {await refresh(); if(current===epoch) showNotice(t("shell.done.prune","업무 지침·기록 항목을 삭제했습니다 ({id}).",{id:action.entryId}), false, true, "success");}
-      } else if (action.kind==="delete_seat") {
-        await request("/api/seats/"+encodeURIComponent(action.seatId)+"?zone="+encodeURIComponent(action.seatZone),{method:"DELETE"});
-        if (current===epoch) {
-          if (location.pathname === "/companions/" + encodeURIComponent(action.seatId) || location.pathname === "/seats/" + encodeURIComponent(action.seatId)) {
-            history.replaceState(null, "", "/companions");
-          }
-          await refresh();
-          if(current===epoch) showNotice(t("shell.done.seat_deleted","컴패니언을 삭제했습니다 ({id}).",{id:action.seatId}), false, true, "success");
-        }
-      } else if (action.kind==="restart_seat") {
-        await request("/api/seats/"+encodeURIComponent(action.seatId)+"/restart",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({zone:action.seatZone})});
-        if (current===epoch) {
-          await refresh();
-          if(current===epoch) showNotice(t("shell.done.seat_restart","에이전트 프로세스를 재부팅했습니다 ({id}). 다음 턴에 새 프로세스로 기동됩니다.",{id:action.seatId}), false, true, "success");
-        }
-      } else if (action.kind==="delete_project") {
-        await request("/api/projects/"+encodeURIComponent(action.projectId),{method:"DELETE"});
-        if (current===epoch) {await refresh(); if(current===epoch) showNotice(t("shell.done.project_deleted","배포 대상을 삭제했습니다 ({id}).",{id:action.projectId}), false, true, "success");}
-      } else if (action.kind==="retry_release_tests") {
-        await request("/api/releases/"+encodeURIComponent(action.releaseId)+"/tests",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({confirm:action.confirm})});
-        if (current===epoch) await refresh();
-      } else if (action.kind==="deploy") {
-        const body = action.stageId ? {stage_id: action.stageId} : {};
-        const result=await request("/api/releases/"+encodeURIComponent(action.releaseId)+"/deploy",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
-        if (current===epoch) {await refresh(); if(current===epoch) showNotice(result.released === false ? t("releases.deploying","배포 반영 확인 중") : (action.stageId ? t("shell.done.deploy_stage","스테이지 배포를 완료했습니다 ({id} / {stage}).",{id:action.releaseId, stage:action.stageId}) : t("shell.done.deploy","릴리즈 배포를 기록했습니다 ({id}).",{id:action.releaseId})), false, true, "success");}
-      } else if (action.kind==="archive_releases_batch") {
-        const ids = Array.isArray(action.releaseIds) ? action.releaseIds : [];
-        const total = ids.length;
-        updateConfirmProgress(0, total, t("shell.progress.archive_batch_start", "릴리즈 {count}건 일괄 아카이브 준비 중…", {count: total}));
-        let archivedCount = 0;
-        for (let idx = 0; idx < total; idx++) {
-          const rid = ids[idx];
-          updateConfirmProgress(idx, total, t("shell.progress.archive_batch_item", "{id} 아카이브 중…", {id: rid}));
-          await request("/api/releases/" + encodeURIComponent(rid) + "/archive", {
-            method: "POST",
-            headers: {"Content-Type": "application/json"},
-            body: JSON.stringify({archived: true})
-          });
-          archivedCount++;
-          updateConfirmProgress(archivedCount, total, t("shell.progress.archive_batch_item_done", "{id} 아카이브 완료", {id: rid}));
-        }
-        try {
-          const raw = localStorage.getItem("nerv.archivedReleases") || "";
-          const set = new Set(raw.split(",").map(s => s.trim()).filter(Boolean));
-          ids.forEach(id => set.add(id));
-          localStorage.setItem("nerv.archivedReleases", Array.from(set).join(","));
-        } catch { /* ignore storage errors */ }
-        if (current===epoch) {
-          await refresh();
-          if (current===epoch) showNotice(t("shell.done.release_archived_batch", "릴리즈 {count}건을 일괄 아카이브했습니다.", {count: archivedCount}), false, true, "success");
-        }
-      } else if (action.kind==="merge_release_prs") {
-        const body = {merge_method: action.mergeMethod || "squash"};
-        if (action.prNumber > 0) { body.pr_number = action.prNumber; body.repo = action.repo; }
-        const result = await request("/api/releases/"+encodeURIComponent(action.releaseId)+"/merge-prs",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
-        if (current===epoch) {
-          await refresh();
-          if (current===epoch) {
-            const count = Array.isArray(result.merged) ? result.merged.filter(m => m && m.merged).length : 0;
-            const sha = result.candidate_sha ? String(result.candidate_sha).slice(0, 7) : "";
-            const msg = !count && !result.updated_sha
-              ? t("shell.done.merge_prs_sync", "PR 병합 상태를 확인했습니다.")
-              : result.updated_sha && sha
-              ? t("shell.done.merge_prs_sha", "PR {count}건 Merge 완료 · candidate_sha 갱신 ({sha})", {count, sha})
-              : t("shell.done.merge_prs", "PR {count}건 Merge를 완료했습니다.", {count});
-            showNotice(result.test_dispatch_error || msg, !!result.test_dispatch_error, true);
-          }
-        }
-      } else if (action.kind==="rollback") {
-        const result=await request("/api/releases/"+encodeURIComponent(action.releaseId)+"/rollback",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({reason:action.reason})});
-        if (current===epoch) {await refresh(); if(current===epoch) showNotice(result.rolled_back === false ? t("releases.rollingBack","롤백 반영 확인 중") : t("shell.done.rollback","릴리즈 롤백을 기록했습니다 ({id}).",{id:action.releaseId}), false, true, "success");}
-      } else {
-        const result=await request("/api/decisions/resolve",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(action.body)});
-        if (current===epoch) {
-          await refresh();
-          if (current===epoch) {
-            const createdCaseId = String(result?.created_case_id || "").trim();
-            if (createdCaseId) {
-              const seat = String(result?.assigned_seat || "").trim();
-              const cMsg = seat
-                ? t("shell.done.release_failure_case_seat", "릴리즈 실패 수정 케이스({id})를 생성하고 {companion} 컴패니언 실행을 시작했습니다.", {id: createdCaseId, companion: seat})
-                : t("shell.done.release_failure_case", "릴리즈 실패 수정 케이스({id})를 생성했습니다.", {id: createdCaseId});
-              showToast(cMsg, {
-                level: "success",
-                timeout: 7000,
-                action: t("shell.open_case", "케이스 열기"),
-                onAction: () => go("/cases/" + encodeURIComponent(createdCaseId))
-              });
-            } else if (result?.action_error) {
-              showNotice(String(result.action_error), true, true, "error");
-            } else if (result?.rerun_dispatched) {
-              showNotice(t("shell.done.release_failure_rerun", "실패한 마일스톤({id}) 재실행을 시작했습니다.", {id: result.milestone_id || ""}), false, true, "success");
-            } else {
-              showNotice(result.published?t("shell.done.published","산출물을 개방 구역에 게시했습니다."):t("shell.done.decision","결정을 기록했습니다."), false, true, "success");
-            }
-          }
-        }
-      }
+      const handler = CONFIRM_ACTION_HANDLERS[action.kind];
+      if (!handler) throw new Error("Unknown confirmation action: " + action.kind);
+      await handler(action, current);
     } catch(err) {
       bgOpFailed = true;
       bgOpErrMsg = String(err?.message || err || "");

@@ -41,7 +41,7 @@ test("CASE-NERV-295: shell-ui wires restartSeat to POST /api/seats/{seatID}/rest
   assert.match(coreJs, /function restartSeat\(seatId,\s*seatZone,\s*busy\)/);
   assert.match(coreJs, /pending = \{kind: "restart_seat"/);
   assert.match(coreJs, /\/api\/seats\/"\s*\+\s*encodeURIComponent\(sid\)\s*\+\s*"\/restart"/);
-  assert.match(wsJs, /action\.kind==="restart_seat"/);
+  assert.match(wsJs, /restart_seat\(action\b/);
   assert.match(wsJs, /\/api\/seats\/"\+encodeURIComponent\(action\.seatId\)\+"\/restart"/);
   assert.match(bootJs, /\brestartSeat\b/);
 });
