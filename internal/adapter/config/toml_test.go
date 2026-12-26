@@ -223,3 +223,25 @@ func TestEndpointModelTokenLimitRoundTrip(t *testing.T) {
 		}
 	}
 }
+
+func TestProjectVerificationOwnerRoundTrip(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "nerv.toml")
+	p := delivery.Project{ProjectID: "p", RepoID: "repo", Milestones: []delivery.ProjectMilestoneSpec{
+		{MilestoneID: "first", Mode: "agent_auto", OwnerSeat: "qa-a"},
+		{MilestoneID: "second", Mode: "agent_auto", OwnerSeat: "qa-b"},
+		{MilestoneID: "legacy", Mode: "agent_auto"},
+		{MilestoneID: "manual", Mode: "manual", OwnerSeat: "ignored"},
+	}}
+	if err := config.SaveAtomic(file, &config.Config{Projects: map[string]delivery.Project{"p": p}}); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []string{"qa-a", "qa-b", "", ""} {
+		if got := cfg.Projects["p"].Milestones[i].OwnerSeat; got != want {
+			t.Errorf("%d = %q, want %q", i, got, want)
+		}
+	}
+}

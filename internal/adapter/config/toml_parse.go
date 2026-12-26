@@ -565,6 +565,8 @@ func (p *tomlParser) applyProjectMilestoneField(key, val string, lineNo int) err
 			pr.Milestones[idx].TestKind = s
 		case "milestone_id":
 			pr.Milestones[idx].MilestoneID = strings.TrimSpace(s)
+		case "owner_seat":
+			pr.Milestones[idx].OwnerSeat = strings.TrimSpace(s)
 		case "title":
 			pr.Milestones[idx].Title = strings.TrimSpace(s)
 		case "mode":

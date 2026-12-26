@@ -12,6 +12,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/core/ledger"
+	"github.com/sayaya1090/nerv/internal/core/workspace"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
 )
@@ -419,5 +420,86 @@ func TestReleaseAgentVerify_AutoArchiveTransitionsCaseToVerified(t *testing.T) {
 	}
 	if !svc.GetCaseArchive(vcID, zone.Secure, zone.Secure).Archived {
 		t.Fatalf("expected verification case %s to be auto-archived", vcID)
+	}
+}
+
+func TestReleaseAgentStageOwners(t *testing.T) {
+	ctx := context.Background()
+	store, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(store, nil)
+	svc.stateRoot = t.TempDir()
+	ws := workspace.Workspace{ID: "w", Repositories: []string{"nerv"}, Seats: []string{"author", "qa-a", "qa-b", "open-qa"}}
+	svc.WithWorkspaces(map[string]workspace.Workspace{"w": ws})
+	for _, id := range []string{"author", "qa-a", "qa-b", "outside", "open-qa"} {
+		z := zone.Secure
+		if id == "open-qa" {
+			z = zone.Open
+		}
+		ep := zone.EndpointProfile{Name: string(z), Zone: z, ApprovedForSecure: z == zone.Secure}
+		if err := svc.ProvisionSeat(ctx, archetype.Seat{SeatID: id, ArchetypeID: archetype.BackendDev, Zone: z, EndpointProfile: ep.Name, Delegate: "spy", AllowedNamespaces: []string{"services/**"}}, ep); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p := delivery.Project{ProjectID: "st", Name: "Stage", Zone: zone.Secure, WorkspaceID: "w", RepoID: "nerv", DefaultPlannerSeat: "author", DefaultEnvironment: delivery.EnvStaging, DefaultStrategy: delivery.StrategyRolling}
+	for _, id := range []string{"one", "two", "auto"} {
+		p.Milestones = append(p.Milestones, delivery.ProjectMilestoneSpec{MilestoneID: id, Title: id, Mode: "agent_auto", Checklist: []string{"verify"}})
+	}
+	for _, id := range []string{"missing", "outside", "open-qa"} {
+		p.Milestones[0].OwnerSeat = id
+		if _, err := svc.UpsertProject(ctx, p); err == nil || !strings.Contains(err.Error(), "다시 지정") {
+			t.Fatalf("invalid %s: %v", id, err)
+		}
+	}
+	p.Milestones[0].OwnerSeat = " qa-b "
+	p.Milestones[1].OwnerSeat = "qa-a"
+	p.Milestones = append(p.Milestones, delivery.ProjectMilestoneSpec{MilestoneID: "manual", Title: "manual", Mode: "manual", OwnerSeat: "outside"})
+	if _, err := svc.UpsertProject(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	saved, ok := svc.GetProject("st", zone.Secure)
+	if !ok || saved.Milestones[0].OwnerSeat != "qa-b" || saved.Milestones[3].OwnerSeat != "" {
+		t.Fatal(saved)
+	}
+	rel := delivery.Release{ReleaseID: "REL-924", Version: "v1.2.3", Title: "Verification", FreezeDate: "2026-12-13", ReleaseDate: "2026-12-14", Deployment: delivery.DeploymentPlan{CandidateSHA: strings.Repeat("1", 40), RollbackRef: "v1.2.2"}}
+	resolve := func(r *delivery.Release) {
+		t.Helper()
+		if err := svc.ResolveReleaseDefaultsFromProject(ctx, "st", r, r.FreezeDate, r.ReleaseDate); err != nil {
+			t.Fatal(err)
+		}
+	}
+	existing := rel
+	existing.TestSchedule = []delivery.TestMilestone{{MilestoneID: "one", OwnerSeat: "author"}, {MilestoneID: "two", VerificationCaseID: "CASE-OLD", Status: delivery.MilestonePassed}}
+	resolve(&existing)
+	if existing.TestSchedule[0].OwnerSeat != "author" || existing.TestSchedule[1].OwnerSeat != "" || existing.TestSchedule[1].VerificationCaseID != "CASE-OLD" {
+		t.Fatal(existing.TestSchedule)
+	}
+	resolve(&rel)
+	for i, want := range []string{"qa-b", "qa-a", "", "author"} {
+		if rel.TestSchedule[i].OwnerSeat != want {
+			t.Fatal(rel.TestSchedule)
+		}
+	}
+	if _, err := svc.PlanRelease(ctx, rel); err != nil {
+		t.Fatal(err)
+	}
+	ws.Seats = []string{"author", "qa-a"}
+	svc.WithWorkspaces(map[string]workspace.Workspace{"w": ws})
+	if _, _, err := svc.RunReleaseAgentVerificationMilestone(ctx, rel.ReleaseID, "one", false); err == nil || !strings.Contains(err.Error(), "다시 지정") {
+		t.Fatalf("stale owner: %v", err)
+	}
+	ws.Seats = append(ws.Seats, "qa-b")
+	svc.WithWorkspaces(map[string]workspace.Workspace{"w": ws})
+	for i, id := range []string{"one", "two"} {
+		_, cid, err := svc.RunReleaseAgentVerificationMilestone(ctx, rel.ReleaseID, id, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, err := svc.LoadCase(ctx, cid)
+		if err != nil || c.AssignedSeat != rel.TestSchedule[i].OwnerSeat {
+			t.Fatalf("case %s: %+v %v", cid, c, err)
+		}
 	}
 }
