@@ -43,7 +43,7 @@ func (g *peerGroup) todoScope(steps []CaseStep) (int, error) {
 func todoItems(steps []CaseStep) []mcpTodo {
 	items := make([]mcpTodo, len(steps))
 	for i, st := range steps {
-		items[i] = mcpTodo{st.StepID, st.Title, st.Status}
+		items[i] = mcpTodo{st.StepID, st.Title, string(st.Status)}
 	}
 	return items
 }
@@ -81,7 +81,7 @@ func (g *peerGroup) manageTodos(method string, args json.RawMessage) (any, error
 		next := make([]CaseStep, 0, len(request.Items))
 		for _, item := range request.Items {
 			title := strings.TrimSpace(item.Title)
-			if title == "" || len([]rune(title)) > 120 || !slices.Contains([]string{"pending", "in_progress", "done", "failed", "skipped"}, item.Status) {
+			if title == "" || len([]rune(title)) > 120 || !CaseStepStatus(item.Status).Valid() {
 				rejected = errors.New("invalid Todo title or status")
 				return plan
 			}
@@ -104,7 +104,7 @@ func (g *peerGroup) manageTodos(method string, args json.RawMessage) (any, error
 				st.StepID = "todo_" + rand.Text()
 			}
 			st.Title = title
-			st.Status = item.Status
+			st.Status = CaseStepStatus(item.Status)
 			next = append(next, st)
 		}
 		if i < 0 {

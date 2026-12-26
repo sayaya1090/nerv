@@ -140,14 +140,14 @@ func (s *Server) buildInboxDecisionContext(
 			if len(st.Todos) > 0 {
 				for _, td := range st.Todos {
 					if title := strings.TrimSpace(td.Title); title != "" {
-						dc.Todos = append(dc.Todos, inboxTodoItem{Title: title, Status: td.Status})
+						dc.Todos = append(dc.Todos, inboxTodoItem{Title: title, Status: string(td.Status)})
 					}
 					if len(dc.Todos) >= 10 {
 						break
 					}
 				}
 			} else if title := strings.TrimSpace(st.Title); title != "" {
-				dc.Todos = append(dc.Todos, inboxTodoItem{Title: title, Status: st.Status})
+				dc.Todos = append(dc.Todos, inboxTodoItem{Title: title, Status: string(st.Status)})
 			}
 			if len(dc.Todos) >= 10 {
 				break

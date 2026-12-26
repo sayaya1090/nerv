@@ -345,7 +345,7 @@ func (s *Service) mcpCaseOverview(ctx context.Context, st archetype.Seat, args j
 					OutputID:  o.OutputID,
 					RunID:     o.RunID,
 					SeatID:    o.SeatID,
-					Mode:      o.Mode,
+					Mode:      string(o.Mode),
 					Status:    string(o.Status),
 					Headline:  o.Headline,
 					CreatedAt: o.CreatedAt,

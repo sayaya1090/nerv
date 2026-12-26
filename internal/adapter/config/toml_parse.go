@@ -568,7 +568,7 @@ func (p *tomlParser) applyProjectMilestoneField(key, val string, lineNo int) err
 		case "title":
 			pr.Milestones[idx].Title = strings.TrimSpace(s)
 		case "mode":
-			pr.Milestones[idx].Mode = strings.TrimSpace(s)
+			pr.Milestones[idx].Mode = delivery.NormalizeMilestoneMode(s)
 		case "workflow":
 			pr.Milestones[idx].Workflow = strings.TrimSpace(s)
 		case "script":

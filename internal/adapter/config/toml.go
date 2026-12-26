@@ -861,7 +861,7 @@ func FormatTOML(c *Config) string {
 				fmt.Fprintf(&b, "title = %s\n", strconv.Quote(m.Title))
 			}
 			if m.Mode != "" {
-				fmt.Fprintf(&b, "mode = %s\n", strconv.Quote(m.Mode))
+				fmt.Fprintf(&b, "mode = %s\n", strconv.Quote(string(m.Mode)))
 			}
 			if m.Workflow != "" {
 				fmt.Fprintf(&b, "workflow = %s\n", strconv.Quote(m.Workflow))

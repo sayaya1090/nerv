@@ -147,7 +147,7 @@ func (s *Service) runPactProducerTurn(params pactProducerTurnParams) pactProduce
 		SessionID:      params.sessionID,
 		Delegate:       params.delegateName,
 		Zone:           effectiveVisibilityZone(params.p.Zone, params.task.Zone),
-		Mode:           params.modeLabel,
+		Mode:           RunMode(params.modeLabel),
 		RequestSummary: params.reqSummary,
 		RequestPrompt:  params.reqPromptText,
 	})
@@ -234,7 +234,7 @@ func (s *Service) runPactProducerTurn(params pactProducerTurnParams) pactProduce
 		SessionID:      params.sessionID,
 		Delegate:       params.delegateName,
 		Zone:           params.task.Zone,
-		Mode:           params.modeLabel,
+		Mode:           RunMode(params.modeLabel),
 		Status:         turnStatus,
 		RequestSummary: params.reqSummary,
 		RequestPrompt:  params.reqPromptText,

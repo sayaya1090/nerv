@@ -29,6 +29,40 @@ func (ms MilestoneStatus) Valid() bool {
 	}
 }
 
+// MilestoneMode declares how a release verification milestone is executed or satisfied.
+type MilestoneMode string
+
+const (
+	MilestoneModeManual    MilestoneMode = "manual"
+	MilestoneModeCIAuto    MilestoneMode = "ci_auto"
+	MilestoneModeScript    MilestoneMode = "script"
+	MilestoneModeAgentAuto MilestoneMode = "agent_auto"
+)
+
+// Valid reports whether m is a recognized MilestoneMode enum value.
+func (m MilestoneMode) Valid() bool {
+	switch m {
+	case MilestoneModeManual, MilestoneModeCIAuto, MilestoneModeScript, MilestoneModeAgentAuto:
+		return true
+	default:
+		return false
+	}
+}
+
+// NormalizeMilestoneMode maps raw/empty milestone mode strings onto a canonical MilestoneMode.
+func NormalizeMilestoneMode(raw string) MilestoneMode {
+	switch MilestoneMode(strings.ToLower(strings.TrimSpace(raw))) {
+	case MilestoneModeCIAuto:
+		return MilestoneModeCIAuto
+	case MilestoneModeScript:
+		return MilestoneModeScript
+	case MilestoneModeAgentAuto:
+		return MilestoneModeAgentAuto
+	default:
+		return MilestoneModeManual
+	}
+}
+
 // TestMilestone represents one scheduled test or audit gate on the Release calendar.
 type TestEvidence struct {
 	Name  string `json:"name"`
@@ -95,7 +129,7 @@ type TestMilestone struct {
 
 	MilestoneID        string          `json:"milestone_id"`
 	StageID            string          `json:"stage_id,omitempty"`
-	Mode               string          `json:"mode,omitempty"` // "manual" | "ci_auto" | "script" | "agent_auto"
+	Mode               MilestoneMode   `json:"mode,omitempty"` // MilestoneModeManual | MilestoneModeCIAuto | MilestoneModeScript | MilestoneModeAgentAuto
 	VerificationCaseID string          `json:"verification_case_id,omitempty"`
 	Title              string          `json:"title"`
 	OwnerSeat          string          `json:"owner_seat,omitempty"`
@@ -355,29 +389,66 @@ func (k ReleasePRKind) IsReleaseBranchPR() bool {
 	return k == ReleasePRKindBackMerge || k == ReleasePRKindForwardMerge
 }
 
+// PRState declares the live lifecycle state of a Pull Request.
+type PRState string
+
+const (
+	PRStateOpen    PRState = "open"
+	PRStateMerged  PRState = "merged"
+	PRStateClosed  PRState = "closed"
+	PRStateUnknown PRState = "unknown"
+)
+
+// Valid reports whether s is a recognized PRState enum value.
+func (s PRState) Valid() bool {
+	switch s {
+	case PRStateOpen, PRStateMerged, PRStateClosed, PRStateUnknown:
+		return true
+	default:
+		return false
+	}
+}
+
+// NormalizePRState maps a raw provider PR state and merged flag onto a canonical PRState.
+func NormalizePRState(raw string, merged bool) PRState {
+	if merged {
+		return PRStateMerged
+	}
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "open", "opened":
+		return PRStateOpen
+	case "merged":
+		return PRStateMerged
+	case "closed":
+		return PRStateClosed
+	default:
+		return PRStateUnknown
+	}
+}
+
 // ReleasePRStatus summarizes the live GitHub/GitLab Pull Request state for an included Case or release branch PR.
 type ReleasePRStatus struct {
 	Kind           ReleasePRKind `json:"kind,omitempty"`
 	ReleaseID      string        `json:"release_id,omitempty"`
 	MergeSHA       string        `json:"merge_sha,omitempty"`
 	CaseID         string        `json:"case_id"`
-	Connector      string `json:"connector,omitempty"`
-	Repo           string `json:"repo,omitempty"`
-	Number         int    `json:"number"`
-	Title          string `json:"title,omitempty"`
-	URL            string `json:"url,omitempty"`
-	HeadBranch     string `json:"head_branch,omitempty"`
-	BaseBranch     string `json:"base_branch,omitempty"`
-	HeadSHA        string `json:"head_sha,omitempty"`
-	PinnedHeadSHA  string `json:"pinned_head_sha,omitempty"`
-	HeadSHADrifted bool   `json:"head_sha_drifted,omitempty"`
-	State          string `json:"state"` // "open" | "merged" | "closed" | "unknown"
-	Draft          bool   `json:"draft,omitempty"`
-	Merged         bool   `json:"merged"`
-	Mergeable      *bool  `json:"mergeable,omitempty"`
-	CIStatus       string `json:"ci_status,omitempty"` // "passed" | "running" | "failed" | "unknown"
-	CISummary      string `json:"ci_summary,omitempty"`
-	Error          string `json:"error,omitempty"`
+	Connector      string        `json:"connector,omitempty"`
+	Repo           string        `json:"repo,omitempty"`
+	Number         int           `json:"number"`
+	Title          string        `json:"title,omitempty"`
+	URL            string        `json:"url,omitempty"`
+	HeadBranch     string        `json:"head_branch,omitempty"`
+	BaseBranch     string        `json:"base_branch,omitempty"`
+	HeadSHA        string        `json:"head_sha,omitempty"`
+	PinnedHeadSHA  string        `json:"pinned_head_sha,omitempty"`
+	HeadSHADrifted bool          `json:"head_sha_drifted,omitempty"`
+	State          PRState       `json:"state"`
+	Draft          bool          `json:"draft,omitempty"`
+	Merged         bool          `json:"merged"`
+	Mergeable      *bool         `json:"mergeable,omitempty"`
+	CIStatus       CIStatusState `json:"ci_status,omitempty"`
+	CISummary      string        `json:"ci_summary,omitempty"`
+	Error          string        `json:"error,omitempty"`
 }
 
 // ReleasePRReport aggregates Pull Request merge-gate readiness across all included Cases of a Release.

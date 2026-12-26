@@ -74,7 +74,7 @@ func (s *Service) activeRunMode(runID string) string {
 	s.activeRunsMu.Lock()
 	defer s.activeRunsMu.Unlock()
 	if ent, ok := s.activeRuns[id]; ok {
-		return strings.TrimSpace(ent.info.Mode)
+		return strings.TrimSpace(string(ent.info.Mode))
 	}
 	return ""
 }

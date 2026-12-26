@@ -14,10 +14,44 @@ const (
 	CIStatusPassed    CIStatusState = "passed"
 	CIStatusFailed    CIStatusState = "failed"
 	CIStatusRunning   CIStatusState = "running"
+	CIStatusPending   CIStatusState = "pending"
 	CIStatusCancelled CIStatusState = "cancelled"
 	CIStatusMissing   CIStatusState = "missing"
 	CIStatusAmbiguous CIStatusState = "ambiguous"
+	CIStatusUnknown   CIStatusState = "unknown"
 )
+
+// Valid reports whether s is a recognized CIStatusState enum value.
+func (s CIStatusState) Valid() bool {
+	switch s {
+	case CIStatusPassed, CIStatusFailed, CIStatusRunning, CIStatusPending, CIStatusCancelled, CIStatusMissing, CIStatusAmbiguous, CIStatusUnknown:
+		return true
+	default:
+		return false
+	}
+}
+
+// NormalizeCIStatusState maps raw CI status strings onto a canonical CIStatusState.
+func NormalizeCIStatusState(raw string) CIStatusState {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "passed", "success", "completed", "skipped", "neutral":
+		return CIStatusPassed
+	case "failed", "failure", "error", "timed_out":
+		return CIStatusFailed
+	case "running", "in_progress", "queued":
+		return CIStatusRunning
+	case "pending":
+		return CIStatusPending
+	case "cancelled", "canceled":
+		return CIStatusCancelled
+	case "missing":
+		return CIStatusMissing
+	case "ambiguous":
+		return CIStatusAmbiguous
+	default:
+		return CIStatusUnknown
+	}
+}
 
 // CIWorkflowCheck captures the latest or currently-running CI execution strictly matching (Repo, Workflow, CommitSHA).
 type CIWorkflowCheck struct {

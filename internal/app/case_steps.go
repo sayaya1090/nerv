@@ -17,21 +17,47 @@ import (
 	"time"
 )
 
+// CaseStepStatus declares the canonical lifecycle state of a CaseStep / Todo item.
+type CaseStepStatus string
+
+const (
+	CaseStepPending    CaseStepStatus = "pending"
+	CaseStepInProgress CaseStepStatus = "in_progress"
+	CaseStepDone       CaseStepStatus = "done"
+	CaseStepSkipped    CaseStepStatus = "skipped"
+	CaseStepFailed     CaseStepStatus = "failed"
+)
+
+// Valid reports whether s is a recognized CaseStepStatus enum value.
+func (s CaseStepStatus) Valid() bool {
+	switch s {
+	case CaseStepPending, CaseStepInProgress, CaseStepDone, CaseStepSkipped, CaseStepFailed:
+		return true
+	default:
+		return false
+	}
+}
+
+// IsTerminal reports whether the step no longer blocks completion (done or skipped).
+func (s CaseStepStatus) IsTerminal() bool {
+	return s == CaseStepDone || s == CaseStepSkipped
+}
+
 // CaseStep represents one dynamic, mutable progress step on a Case — either extracted live from the assigned
 // agent's Todo tool calls / checklist output (`magi` todos.changed/todowrite, `agy` update_steps, `claude` TodoWrite,
 // `codex` update_plan/todo_list, `opencode` todowrite, or Markdown task lists) or updated directly via API.
 type CaseStep struct {
-	RemovedAt       string     `json:"removed_at,omitempty"`
-	ParentStepID    string     `json:"parent_step_id,omitempty"`
-	Todos           []CaseStep `json:"todos,omitempty"`
-	StepID          string     `json:"step_id"`
-	Title           string     `json:"title"`
-	Status          string     `json:"status"` // "pending" | "in_progress" | "done" | "skipped" | "failed"
-	AssignedSeat    string     `json:"assigned_seat,omitempty"`
-	AssignedSession string     `json:"assigned_session,omitempty"`
-	Completion      string     `json:"completion,omitempty"`
-	Detail          string     `json:"detail,omitempty"`
-	UpdatedAt       string     `json:"updated_at,omitempty"`
+	RemovedAt       string         `json:"removed_at,omitempty"`
+	ParentStepID    string         `json:"parent_step_id,omitempty"`
+	Todos           []CaseStep     `json:"todos,omitempty"`
+	StepID          string         `json:"step_id"`
+	Title           string         `json:"title"`
+	Status          CaseStepStatus `json:"status"`
+	AssignedSeat    string         `json:"assigned_seat,omitempty"`
+	AssignedSession string         `json:"assigned_session,omitempty"`
+	Completion      string         `json:"completion,omitempty"`
+	Detail          string         `json:"detail,omitempty"`
+	UpdatedAt       string         `json:"updated_at,omitempty"`
 }
 
 var (
@@ -54,18 +80,18 @@ func extractSeatTagFromStepTitle(raw string) (string, string) {
 }
 
 // NormalizeCaseStepStatus maps harness-specific Todo status strings onto NERV's 5 canonical step states.
-func NormalizeCaseStepStatus(raw string) string {
+func NormalizeCaseStepStatus(raw string) CaseStepStatus {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "done", "completed", "complete", "passed", "verified", "success":
-		return "done"
+		return CaseStepDone
 	case "in_progress", "in-progress", "running", "active", "working", "doing", "started":
-		return "in_progress"
+		return CaseStepInProgress
 	case "skipped", "cancelled", "canceled", "omitted":
-		return "skipped"
+		return CaseStepSkipped
 	case "failed", "error", "blocked":
-		return "failed"
+		return CaseStepFailed
 	default:
-		return "pending"
+		return CaseStepPending
 	}
 }
 
@@ -73,7 +99,7 @@ func NormalizeCaseStepStatus(raw string) string {
 func unfinishedTodoReason(steps []CaseStep) string {
 	var remaining []string
 	for _, step := range steps {
-		if step.Status != "done" && step.Status != "skipped" {
+		if !step.Status.IsTerminal() {
 			remaining = append(remaining, step.Title)
 		}
 	}
@@ -126,7 +152,7 @@ func normalizeCaseStepsSlice(in []CaseStep, nowISO string) []CaseStep {
 			Todos:           slices.Clone(st.Todos),
 			StepID:          id,
 			Title:           title,
-			Status:          NormalizeCaseStepStatus(st.Status),
+			Status:          NormalizeCaseStepStatus(string(st.Status)),
 			AssignedSeat:    assignedSeat,
 			AssignedSession: strings.TrimSpace(st.AssignedSession),
 			Completion:      completion,
@@ -160,22 +186,22 @@ func parseStepListFromAnySlice(arr []any) []CaseStep {
 		if title == "" {
 			continue
 		}
-		status := "pending"
+		status := CaseStepPending
 		if s, isStr := m["status"].(string); isStr && strings.TrimSpace(s) != "" {
 			hasExplicitStringStatus = true
 			status = NormalizeCaseStepStatus(s)
 		} else if done, isBool := m["completed"].(bool); isBool {
 			if done {
-				status = "done"
+				status = CaseStepDone
 			}
 		} else if done, isBool := m["done"].(bool); isBool {
 			if done {
-				status = "done"
+				status = CaseStepDone
 			}
 		}
-		if status == "done" {
+		if status == CaseStepDone {
 			hasDone = true
-		} else if status == "in_progress" {
+		} else if status == CaseStepInProgress {
 			hasInProgress = true
 		}
 		stepID := ""
@@ -326,14 +352,14 @@ func extractTodoUpdate(raw string) ([]CaseStep, bool) {
 		if key == "" {
 			continue
 		}
-		st := "pending"
+		st := CaseStepPending
 		switch mark {
 		case "x", "X":
-			st = "done"
+			st = CaseStepDone
 		case "-", "~", ">":
-			st = "in_progress"
+			st = CaseStepInProgress
 		case "!":
-			st = "failed"
+			st = CaseStepFailed
 		}
 		if idx, exists := indexByTitle[key]; exists {
 			mdSteps[idx].Status = st
@@ -528,7 +554,7 @@ func (s *Service) writeCaseSteps(cleanID string, caseZone zone.Zone, change func
 			return nil, err
 		}
 		for j, todo := range normalized[i].Todos {
-			normalized[i].Todos[j] = CaseStep{Title: s.redactObservabilityText(compactOneLineTitle(todo.Title, 120)), Status: NormalizeCaseStepStatus(todo.Status), StepID: todo.StepID}
+			normalized[i].Todos[j] = CaseStep{Title: s.redactObservabilityText(compactOneLineTitle(todo.Title, 120)), Status: NormalizeCaseStepStatus(string(todo.Status)), StepID: todo.StepID}
 		}
 		normalized[i].Title = s.redactObservabilityText(normalized[i].Title)
 		normalized[i].Detail = s.redactObservabilityText(normalized[i].Detail)
