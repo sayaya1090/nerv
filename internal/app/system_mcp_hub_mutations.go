@@ -181,40 +181,58 @@ func (s *Service) mcpHubPublishArtifact(ctx context.Context, st archetype.Seat, 
 		}
 	}
 
+	routineRunCtx, hasRoutineCtx := routineRunContextFrom(ctx)
+	sourceRoutineID := ""
+	sourceRoutineRunID := ""
+	if hasRoutineCtx {
+		sourceRoutineID = strings.TrimSpace(routineRunCtx.RoutineID)
+		sourceRoutineRunID = strings.TrimSpace(routineRunCtx.RunID)
+		if wsID == "" && strings.TrimSpace(routineRunCtx.WorkspaceID) != "" {
+			wsID = strings.TrimSpace(routineRunCtx.WorkspaceID)
+		}
+	}
+
 	digest := sha256Hex([]byte(a.Content))
 	rec := port.ArtifactRecord{
-		ArtifactURI:       baseURI,
-		Version:           version,
-		SHA256:            digest,
-		Title:             title,
-		Kind:              kind,
-		Canonical:         true,
-		ProducerSeat:      strings.TrimSpace(st.SeatID),
-		ProducerArchetype: strings.TrimSpace(string(st.ArchetypeID)),
-		SourceCaseID:      caseID,
-		WorkspaceID:       wsID,
-		OriginZone:        st.Zone,
-		DerivedFrom:       derivedFrom,
-		Content:           a.Content,
+		ArtifactURI:        baseURI,
+		Version:            version,
+		SHA256:             digest,
+		Title:              title,
+		Kind:               kind,
+		Canonical:          true,
+		ProducerSeat:       strings.TrimSpace(st.SeatID),
+		ProducerArchetype:  strings.TrimSpace(string(st.ArchetypeID)),
+		SourceCaseID:       caseID,
+		SourceRoutineID:    sourceRoutineID,
+		SourceRoutineRunID: sourceRoutineRunID,
+		WorkspaceID:        wsID,
+		OriginZone:         st.Zone,
+		DerivedFrom:        derivedFrom,
+		Content:            a.Content,
 	}
 	if err := s.Artifacts().Publish(ctx, rec); err != nil {
 		return nil, err
+	}
+	if hasRoutineCtx {
+		routineRunCtx.recordArtifact(baseURI, version, title)
 	}
 	s.notifyRuntimeChange(st.Zone)
 	artifactRef := fmt.Sprintf("%s@v%d", baseURI, version)
 	recordMCPChange(ctx, artifactRef, fmt.Sprintf("산출물 %s을(를) /hub 위키에 게시했습니다.", artifactRef), "/hub")
 	return map[string]any{
-		"published":    true,
-		"artifact_uri": artifactRef,
-		"base_uri":     baseURI,
-		"version":      version,
-		"sha256":       digest,
-		"zone":         string(st.Zone),
-		"title":        title,
-		"content_type": contentType,
-		"case_id":      caseID,
-		"workspace_id": wsID,
-		"derived_from": derivedFrom,
-		"hub_path":     "/hub",
+		"published":             true,
+		"artifact_uri":          artifactRef,
+		"base_uri":              baseURI,
+		"version":               version,
+		"sha256":                digest,
+		"zone":                  string(st.Zone),
+		"title":                 title,
+		"content_type":          contentType,
+		"case_id":               caseID,
+		"source_routine_id":     sourceRoutineID,
+		"source_routine_run_id": sourceRoutineRunID,
+		"workspace_id":          wsID,
+		"derived_from":          derivedFrom,
+		"hub_path":              "/hub",
 	}, nil
 }

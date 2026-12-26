@@ -15,11 +15,11 @@
   }
   const endpoints = {
     projects:"workspace/projects", inbox:"inbox", cases:"cases", seats:"seats", releases:"releases",
-    agents:"agents", hub:"hub", cost:"telemetry/usage", settings:"settings"
+    agents:"agents", routines:"routines/runs", hub:"hub", cost:"telemetry/usage", settings:"settings"
   };
   const sections = {
     projects:"PROJECTS", inbox:"DECISIONS", cases:"CASES", seats:"COMPANIONS", releases:"RELEASES",
-    agents:"RUNTIMES", hub:"ARTIFACTS", cost:"TELEMETRY", settings:"SETTINGS", onboarding:"ONBOARDING"
+    agents:"RUNTIMES", routines:"ROUTINES", hub:"ARTIFACTS", cost:"TELEMETRY", settings:"SETTINGS", onboarding:"ONBOARDING"
   };
   // Shared domain & UI data-* Enum constants (CASE-NERV-820)
   const NERV_ENUMS = Object.freeze({
@@ -1213,6 +1213,7 @@
     const path = appPath();
     if (path === "/settings") return {id: "settings", title: t("menu.settings", "설정 및 환경 진단"), path: "/settings"};
     if (path === "/onboarding") return {id: "onboarding", title: t("menu.onboarding", "시작하기 · 온보딩"), path: "/onboarding"};
+    if (path === "/routines" || path.startsWith("/routines/")) return {id: "routines", title: t("menu.routines", "루틴 실행 이력"), path: "/routines"};
     return menus.find(m => m.path === path ||
       (m.id === "cases" && path.startsWith("/cases/")) ||
       (m.id === "seats" && (path === "/companions" || path.startsWith("/companions/") || path === "/seats" || path.startsWith("/seats/"))) ||
@@ -1229,6 +1230,7 @@
     if (menuId === "seats" && curAppPath.startsWith("/seats/")) return safeDecodeURIComponent(curAppPath.slice(7));
     if (menuId === "releases" && curAppPath.startsWith("/releases/")) return curAppPath.slice(10);
     if (menuId === "hub" && curAppPath.startsWith("/hub/")) return safeDecodeURIComponent(curAppPath.slice(5));
+    if (menuId === "routines" && curAppPath.startsWith("/routines/")) return safeDecodeURIComponent(curAppPath.slice(10));
     if (menuId === "projects" && curAppPath.startsWith("/projects/")) return curAppPath.slice(10);
     return "";
   }
@@ -1248,7 +1250,7 @@
     wrap.append(svg);
     return wrap;
   }
-  const COMPANION_SUBTAB_IDS = new Set(["seats", "agents", "cost"]);
+  const COMPANION_SUBTAB_IDS = new Set(["seats", "agents", "routines", "cost"]);
   let nodeAdmin = false;
   let activeWorkspaceName = "";
 
@@ -1285,11 +1287,13 @@
   const COMPANION_TAB_PATHS = {
     seats: "/companions",
     agents: "/agents",
+    routines: "/routines",
     cost: "/cost"
   };
   const COMPANION_TAB_ICONS = {
     seats: ["0 0 640 512", "M384 128a64 64 0 1 0 -128 0 64 64 0 1 0 128 0zm-176 0a112 112 0 1 1 224 0 112 112 0 1 1 -224 0zm252.8 76c5.9 2.6 12.4 4 19.2 4 26.5 0 48-21.5 48-48s-21.5-48-48-48l-.8 0c-1.6-16.6-5.8-32.4-12.1-47.1 4.2-.6 8.6-.9 12.9-.9 53 0 96 43 96 96s-43 96-96 96c-17.7 0-34.3-4.8-48.6-13.2 11.7-11.3 21.6-24.4 29.4-38.8zM208.6 242.8c-14.2 8.4-30.8 13.2-48.6 13.2-53 0-96-43-96-96s43-96 96-96c4.4 0 8.7 .3 12.9 .9-6.3 14.7-10.5 30.6-12.1 47.1l-.8 0c-26.5 0-48 21.5-48 48s21.5 48 48 48c6.8 0 13.3-1.4 19.2-4 7.8 14.4 17.7 27.5 29.4 38.8zM432 288l69.8 192-51.1 0-52.4-144-156.8 0-52.4 144-51.1 0 69.8-192 224 0zM151.2 304l-17.3 48-36.3 0-46.5 128-51.1 0 64-176 87.2 0zm354.8 48l-17.3-48 87.2 0 64 176-51.1 0-46.5-128-36.3 0z"],
     agents: ["0 0 512 512", "M464 256a208 208 0 1 1 -416 0 208 208 0 1 1 416 0zM0 256a256 256 0 1 0 512 0 256 256 0 1 0 -512 0zM232 120l0 148.8 10.7 7.1 96 64 20 13.3 26.6-39.9c-2.4-1.6-37.5-25-105.3-70.2l0-147.2-48 0 0 24z"],
+    routines: ["0 0 512 512", "M105.1 202.6c7.7-21.8 20.2-42.3 37.8-59.8c62.5-62.5 163.8-62.5 226.3 0L386.3 160H352c-17.7 0-32 14.3-32 32s14.3 32 32 32H463.5c0 0 0 0 0 0h.4c17.7 0 32-14.3 32-32V80c0-17.7-14.3-32-32-32s-32 14.3-32 32v35.2L414.4 97.6c-87.5-87.5-229.3-87.5-316.8 0C73.2 122 55.6 150.7 44.8 181.4c-5.9 16.7 2.9 34.9 19.5 40.8s34.9-2.9 40.8-19.5zM39 289.3c-5 1.5-9.8 4.2-13.7 8.2c-4 4-6.7 8.8-8.1 14c-.3 1.2-.6 2.5-.8 3.8c-.3 1.7-.4 3.4-.4 5.1V432c0 17.7 14.3 32 32 32s32-14.3 32-32V396.9l17.6 17.5 0 0c87.5 87.4 229.3 87.4 316.7 0c24.4-24.4 42.1-53.1 52.9-83.7c5.9-16.7-2.9-34.9-19.5-40.8s-34.9 2.9-40.8 19.5c-7.7 21.8-20.2 42.3-37.8 59.8c-62.5 62.5-163.8 62.5-226.3 0l-.1-.1L125.6 352H160c17.7 0 32-14.3 32-32s-14.3-32-32-32H48.4c-1.6 0-3.2 .1-4.8 .3s-3.1 .5-4.6 1z"],
     cost: ["0 0 512 512", "M64 64c0-17.7-14.3-32-32-32S0 46.3 0 64V400c0 44.2 35.8 80 80 80H480c17.7 0 32-14.3 32-32s-14.3-32-32-32H80c-8.8 0-16-7.2-16-16V64zm406.6 86.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0L320 210.7l-57.4-57.4c-12.5-12.5-32.8-12.5-45.3 0l-112 112c-12.5 12.5-12.5 32.8 0 45.3s32.8 12.5 45.3 0L240 221.3l57.4 57.4c12.5 12.5 32.8 12.5 45.3 0l128-128z"]
   };
   function makeTabIconSvg(spec) {
@@ -1317,8 +1321,9 @@
     const tabs = [
       {id: "seats", path: "/companions", label: t("shell.companionTabs.seats", "컴패니언")},
       {id: "agents", path: "/agents", label: t("shell.companionTabs.agents", "런타임 · 스케줄러")},
+      {id: "routines", path: "/routines", label: t("shell.companionTabs.routines", "루틴")},
       {id: "cost", path: "/cost", label: t("shell.companionTabs.cost", "비용 · 품질")}
-    ].filter(tab => tab.id === "seats" || avail.has(tab.id) || tab.id === currentId);
+    ].filter(tab => tab.id === "seats" || tab.id === "routines" || avail.has(tab.id) || tab.id === currentId);
     bar.hidden = tabs.length <= 1;
     if (!bar._nervTabBound) {
       bar._nervTabBound = true;
@@ -2297,9 +2302,10 @@
       fetchingOutput = pendingOutput;
       const wsQuery = workspaceID ? "&workspace_id=" + encodeURIComponent(workspaceID) : "";
       const reportQuery = menu.id==="cases" && detail ? "&report_case="+encodeURIComponent(detail) : "";
+      const routineQuery = menu.id==="routines" && detail ? "&routine_id="+encodeURIComponent(detail) : "";
       const releaseQuery = menu.id==="releases" ? (opts.forceExternalRefresh ? "&refresh=1" : "&async=1") : "";
       const reqOpts = abortCtrl ? {signal: abortCtrl.signal} : {};
-      const [body, draw] = await Promise.all([request("/api/"+route+"?zone="+zone+wsQuery+reportQuery+releaseQuery, reqOpts),screen(menu.id)]);
+      const [body, draw] = await Promise.all([request("/api/"+route+"?zone="+zone+wsQuery+reportQuery+routineQuery+releaseQuery, reqOpts),screen(menu.id)]);
       if (page !== version || isAborted()) { clearRouteLeaveState(); return; }
       clearRouteLeaveState();
       hideProgress();
@@ -5867,6 +5873,468 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       await refresh({silent:true});
     } catch(err){fail(err);}
   }
+  // ============================================================================
+  // CASE-NERV-861: Routine Execution History (/routines & /routines/<id>?run=RRUN-...)
+  // ============================================================================
+  function formatRoutineDuration(ms) {
+    const n = Number(ms || 0);
+    if (!Number.isFinite(n) || n <= 0) return "—";
+    if (n < 1000) return `${n}ms`;
+    const secs = Math.round(n / 1000);
+    if (secs < 60) return `${secs}s`;
+    const mins = Math.floor(secs / 60);
+    const rem = secs % 60;
+    return rem > 0 ? `${mins}m ${rem}s` : `${mins}m`;
+  }
+
+  function routineStatusMeta(status) {
+    const s = String(status || "").toLowerCase();
+    if (s === "ok") return {label: t("routines.status.ok", "성공"), tone: "done"};
+    if (s === "running") return {label: t("routines.status.running", "실행 중"), tone: "active"};
+    if (s === "backoff" || s === "paused" || s === "error") return {label: t("routines.status.error", "오류"), tone: "danger"};
+    return {label: s || "idle", tone: "neutral"};
+  }
+
+  function buildRoutineHubLink(art) {
+    const uri = String(art?.uri || "").trim();
+    if (!uri) return "/hub";
+    const encoded = uri.split("/").map(encodeURIComponent).join("/");
+    const ver = Number(art?.version || 0);
+    return ver > 0 ? `/hub/${encoded}?v=${encodeURIComponent(String(ver))}` : `/hub/${encoded}`;
+  }
+
+  function updateRoutinesPaletteCache(data) {
+    if (!data || typeof data !== "object") return;
+    window.__nervRoutinesCache = {
+      routines: Array.isArray(data.routines) ? data.routines : [],
+      runs: Array.isArray(data.runs) ? data.runs : [],
+    };
+  }
+
+  register("routines", (source, detail) => {
+    let initialData = {};
+    try {
+      initialData = typeof source === "string" ? JSON.parse(source || "{}") : (source || {});
+    } catch {
+      initialData = {};
+    }
+    updateRoutinesPaletteCache(initialData);
+
+    const urlParams = new URLSearchParams(location.search || "");
+    const state = {
+      routineId: String(detail || "").trim(),
+      selectedRunId: String(urlParams.get("run") || "").trim(),
+      query: String(urlParams.get("q") || "").trim(),
+      status: String(urlParams.get("status") || "all").trim() || "all",
+      range: String(urlParams.get("range") || "7d").trim() || "7d",
+      seatId: String(urlParams.get("seat_id") || "").trim(),
+      runs: Array.isArray(initialData.runs) ? initialData.runs.slice() : [],
+      total: Number(initialData.total || 0),
+      nextCursor: String(initialData.next_cursor || ""),
+      routines: Array.isArray(initialData.routines) ? initialData.routines : [],
+      seats: Array.isArray(initialData.seats) ? initialData.seats : [],
+      selectedRunDetail: null,
+      loading: false,
+    };
+
+    const view = $("nerv-view");
+    if (!view) return;
+    renderPanel(view, "routines-history", JSON.stringify([zone, workspaceID, state.routineId, state.selectedRunId, state.runs.length]), (root) => {
+      root.replaceChildren();
+      const wrap = document.createElement("section");
+      wrap.id = "routines-history-view";
+      wrap.className = "routines-view";
+      root.append(wrap);
+
+      const head = document.createElement("div");
+      head.className = "routines-head";
+      const titleBox = document.createElement("div");
+      const h2 = document.createElement("h2");
+      h2.className = "routines-title";
+      h2.textContent = t("routines.title", "루틴 실행 이력");
+      const sub = document.createElement("p");
+      sub.className = "routines-subtitle";
+      sub.textContent = t("routines.subtitle", "정기·수동 컴패니언 루틴 실행 ID(RRUN), 소요시간, 요약, 발행 산출물(/hub)을 조회합니다.");
+      titleBox.append(h2, sub);
+      head.append(titleBox);
+
+      const countBadge = document.createElement("span");
+      countBadge.id = "routine-runs-count";
+      countBadge.className = "badge neutral";
+      head.append(countBadge);
+      wrap.append(head);
+
+      // Active routine deep-link filter banner
+      const routineBanner = document.createElement("div");
+      routineBanner.className = "routines-active-filter";
+      routineBanner.hidden = !state.routineId;
+      const renderRoutineBanner = () => {
+        routineBanner.replaceChildren();
+        routineBanner.hidden = !state.routineId;
+        if (!state.routineId) return;
+        const matched = state.routines.find(r => r.id === state.routineId);
+        const lbl = document.createElement("span");
+        lbl.textContent = matched ? `${matched.title} (${state.routineId})` : state.routineId;
+        const clearBtn = document.createElement("md-text-button");
+        clearBtn.textContent = t("routines.clearRoutineFilter", "전체 루틴 보기");
+        clearBtn.addEventListener("click", () => {
+          state.routineId = "";
+          state.selectedRunId = "";
+          state.selectedRunDetail = null;
+          history.replaceState(null, "", buildAppURL("/routines"));
+          renderRoutineBanner();
+          fetchRuns(false);
+        });
+        routineBanner.append(lbl, clearBtn);
+      };
+      renderRoutineBanner();
+      wrap.append(routineBanner);
+
+      // MD3 Filter Bar: search field + status chips + range chips + companion select
+      const filters = document.createElement("div");
+      filters.className = "routines-filter-bar";
+
+      const searchField = document.createElement("md-outlined-text-field");
+      searchField.id = "routine-runs-search";
+      searchField.className = "routines-search-field";
+      searchField.setAttribute("label", t("routines.searchLabel", "실행 ID(RRUN) · 루틴명 · 산출물 검색"));
+      searchField.setAttribute("placeholder", "RRUN-20261226-... / docs/...");
+      searchField.value = state.query;
+      let searchTimer = null;
+      searchField.addEventListener("input", () => {
+        state.query = String(searchField.value || "").trim();
+        if (searchTimer) clearTimeout(searchTimer);
+        searchTimer = setTimeout(() => fetchRuns(false), 220);
+      });
+      filters.append(searchField);
+
+      const seatSelect = document.createElement("md-outlined-select");
+      seatSelect.id = "routine-runs-seat";
+      seatSelect.className = "routines-seat-select";
+      seatSelect.setAttribute("label", t("routines.seatFilter", "컴패니언"));
+      const allOpt = document.createElement("md-select-option");
+      allOpt.value = "";
+      if (!state.seatId) allOpt.selected = true;
+      const allSpan = document.createElement("div");
+      allSpan.setAttribute("slot", "headline");
+      allSpan.textContent = t("routines.allSeats", "전체 컴패니언");
+      allOpt.append(allSpan);
+      seatSelect.append(allOpt);
+      for (const s of state.seats) {
+        const opt = document.createElement("md-select-option");
+        opt.value = s.seat_id || "";
+        if (state.seatId && state.seatId === opt.value) opt.selected = true;
+        const sp = document.createElement("div");
+        sp.setAttribute("slot", "headline");
+        sp.textContent = s.seat_id || "";
+        opt.append(sp);
+        seatSelect.append(opt);
+      }
+      seatSelect.addEventListener("change", () => {
+        state.seatId = String(seatSelect.value || "").trim();
+        fetchRuns(false);
+      });
+      filters.append(seatSelect);
+
+      const chipRow = document.createElement("div");
+      chipRow.className = "routines-chip-row";
+
+      const statusSet = document.createElement("md-chip-set");
+      statusSet.className = "routines-status-chips";
+      const statusDefs = [
+        ["all", t("routines.filter.all", "전체")],
+        ["ok", t("routines.status.ok", "성공")],
+        ["running", t("routines.status.running", "실행 중")],
+        ["error", t("routines.status.error", "오류")],
+      ];
+      const statusChips = [];
+      for (const [val, label] of statusDefs) {
+        const chip = document.createElement("md-filter-chip");
+        chip.setAttribute("label", label);
+        chip.dataset.routineStatusFilter = val;
+        chip.selected = state.status === val;
+        chip.addEventListener("click", () => {
+          state.status = val;
+          for (const c of statusChips) c.selected = c.dataset.routineStatusFilter === val;
+          fetchRuns(false);
+        });
+        statusChips.push(chip);
+        statusSet.append(chip);
+      }
+
+      const rangeSet = document.createElement("md-chip-set");
+      rangeSet.className = "routines-range-chips";
+      const rangeDefs = [
+        ["24h", "24h"],
+        ["7d", "7d"],
+        ["30d", "30d"],
+        ["all", t("routines.range.all", "전체 기간")],
+      ];
+      const rangeChips = [];
+      for (const [val, label] of rangeDefs) {
+        const chip = document.createElement("md-filter-chip");
+        chip.setAttribute("label", label);
+        chip.dataset.routineRangeFilter = val;
+        chip.selected = state.range === val;
+        chip.addEventListener("click", () => {
+          state.range = val;
+          for (const c of rangeChips) c.selected = c.dataset.routineRangeFilter === val;
+          fetchRuns(false);
+        });
+        rangeChips.push(chip);
+        rangeSet.append(chip);
+      }
+
+      chipRow.append(statusSet, rangeSet);
+      filters.append(chipRow);
+      wrap.append(filters);
+
+      const detailHost = document.createElement("div");
+      detailHost.id = "routine-run-detail";
+      detailHost.className = "routine-run-detail";
+      detailHost.hidden = true;
+      wrap.append(detailHost);
+
+      const listHost = document.createElement("div");
+      listHost.id = "routine-runs-list";
+      listHost.className = "routine-runs-list";
+      wrap.append(listHost);
+
+      const pager = document.createElement("div");
+      pager.className = "routines-pager";
+      const moreBtn = document.createElement("md-outlined-button");
+      moreBtn.id = "routine-runs-more";
+      moreBtn.textContent = t("routines.loadMore", "이전 실행 더 보기");
+      moreBtn.hidden = true;
+      moreBtn.addEventListener("click", () => fetchRuns(true));
+      pager.append(moreBtn);
+      wrap.append(pager);
+
+      function renderDetail(rec) {
+        detailHost.replaceChildren();
+        if (!rec) {
+          detailHost.hidden = true;
+          return;
+        }
+        detailHost.hidden = false;
+        const st = routineStatusMeta(rec.status);
+        const top = document.createElement("div");
+        top.className = "routine-detail-head";
+        const idEl = document.createElement("code");
+        idEl.className = "routine-run-id";
+        idEl.textContent = rec.run_id || "";
+        const titleEl = document.createElement("strong");
+        titleEl.textContent = rec.routine_title || rec.routine_id || "";
+        const badge = document.createElement("span");
+        badge.className = "badge " + st.tone;
+        badge.textContent = st.label;
+        const closeBtn = document.createElement("md-text-button");
+        closeBtn.textContent = t("shell.close", "닫기");
+        closeBtn.addEventListener("click", () => {
+          state.selectedRunId = "";
+          state.selectedRunDetail = null;
+          const base = state.routineId ? `/routines/${encodeURIComponent(state.routineId)}` : "/routines";
+          history.replaceState(null, "", buildAppURL(base));
+          renderDetail(null);
+          renderRows();
+        });
+        top.append(idEl, titleEl, badge, closeBtn);
+        detailHost.append(top);
+
+        const meta = document.createElement("div");
+        meta.className = "routine-detail-meta";
+        const trigLabel = rec.trigger === "scheduled" ? t("routines.trigger.scheduled", "정기") : t("routines.trigger.manual", "수동");
+        meta.textContent = `${trigLabel} · ${rec.seat_id || "—"} · ${formatRoutineDuration(rec.duration_ms)} · ${rec.started_at || ""}`
+          + (rec.tokens_used > 0 ? ` · ${rec.tokens_used.toLocaleString()} tok` : "")
+          + (rec.cost_usd > 0 ? ` · $${Number(rec.cost_usd).toFixed(3)}` : "");
+        detailHost.append(meta);
+
+        if (rec.summary) {
+          const p = document.createElement("p");
+          p.className = "routine-detail-summary";
+          p.textContent = rec.summary;
+          detailHost.append(p);
+        }
+        if (rec.error) {
+          const errP = document.createElement("p");
+          errP.className = "routine-detail-error";
+          errP.textContent = rec.error;
+          detailHost.append(errP);
+        }
+        if (Array.isArray(rec.artifacts) && rec.artifacts.length > 0) {
+          const artRow = document.createElement("div");
+          artRow.className = "routine-run-artifacts";
+          for (const art of rec.artifacts) {
+            const a = document.createElement("a");
+            a.className = "routine-artifact-link";
+            const href = buildRoutineHubLink(art);
+            a.href = buildAppURL(href);
+            a.textContent = `${art.uri}@v${art.version}`;
+            a.addEventListener("click", (e) => {
+              e.preventDefault();
+              go(href);
+            });
+            artRow.append(a);
+          }
+          detailHost.append(artRow);
+        }
+      }
+
+      function renderRows() {
+        countBadge.textContent = t("routines.countBadge", "{n}건", {n: state.total || state.runs.length});
+        moreBtn.hidden = !state.nextCursor;
+        listHost.replaceChildren();
+        if (!state.runs.length) {
+          const empty = document.createElement("div");
+          empty.className = "empty";
+          empty.textContent = state.loading
+            ? t("routines.loading", "실행 이력을 불러오는 중...")
+            : t("routines.empty", "조건에 해당하는 루틴 실행 이력이 없습니다.");
+          listHost.append(empty);
+          return;
+        }
+        for (const rec of state.runs) {
+          const row = document.createElement("article");
+          row.className = "routine-run-row" + (state.selectedRunId && rec.run_id === state.selectedRunId ? " is-selected" : "");
+          row.dataset.routineRunId = rec.run_id || "";
+          row.dataset.routineId = rec.routine_id || "";
+          row.dataset.runStatus = rec.status || "";
+
+          const top = document.createElement("div");
+          top.className = "routine-run-row-head";
+
+          const idBtn = document.createElement("button");
+          idBtn.type = "button";
+          idBtn.className = "routine-run-id-btn";
+          idBtn.textContent = rec.run_id || "";
+          idBtn.addEventListener("click", () => selectRun(rec));
+
+          const title = document.createElement("span");
+          title.className = "routine-run-title";
+          title.textContent = rec.routine_title || rec.routine_id || "";
+
+          const st = routineStatusMeta(rec.status);
+          const stBadge = document.createElement("span");
+          stBadge.className = "badge " + st.tone;
+          stBadge.textContent = st.label;
+
+          const trigBadge = document.createElement("span");
+          trigBadge.className = "badge neutral";
+          trigBadge.textContent = rec.trigger === "scheduled" ? t("routines.trigger.scheduled", "정기") : t("routines.trigger.manual", "수동");
+
+          top.append(idBtn, title, stBadge, trigBadge);
+          row.append(top);
+
+          const meta = document.createElement("div");
+          meta.className = "routine-run-row-meta";
+          if (rec.seat_id) {
+            const seatLink = document.createElement("a");
+            seatLink.className = "routine-seat-link";
+            const seatHref = `/companions/${encodeURIComponent(rec.seat_id)}`;
+            seatLink.href = buildAppURL(seatHref);
+            seatLink.textContent = rec.seat_id;
+            seatLink.addEventListener("click", (e) => {
+              e.preventDefault();
+              go(seatHref);
+            });
+            meta.append(seatLink);
+          }
+          const metaText = document.createElement("span");
+          metaText.textContent = `· ${formatRoutineDuration(rec.duration_ms)} · ${rec.started_at || ""}`;
+          meta.append(metaText);
+          row.append(meta);
+
+          if (rec.summary || rec.error) {
+            const bodyP = document.createElement("p");
+            bodyP.className = rec.error ? "routine-run-error" : "routine-run-summary";
+            bodyP.textContent = rec.error || rec.summary;
+            row.append(bodyP);
+          }
+
+          if (Array.isArray(rec.artifacts) && rec.artifacts.length > 0) {
+            const artRow = document.createElement("div");
+            artRow.className = "routine-run-artifacts";
+            for (const art of rec.artifacts) {
+              const a = document.createElement("a");
+              a.className = "routine-artifact-link";
+              const href = buildRoutineHubLink(art);
+              a.href = buildAppURL(href);
+              a.textContent = `${art.uri}@v${art.version}`;
+              a.addEventListener("click", (e) => {
+                e.preventDefault();
+                go(href);
+              });
+              artRow.append(a);
+            }
+            row.append(artRow);
+          }
+
+          listHost.append(row);
+        }
+      }
+
+      function selectRun(rec) {
+        if (!rec || !rec.run_id) return;
+        state.selectedRunId = rec.run_id;
+        state.selectedRunDetail = rec;
+        const target = rec.routine_id
+          ? `/routines/${encodeURIComponent(rec.routine_id)}?run=${encodeURIComponent(rec.run_id)}`
+          : `/routines?run=${encodeURIComponent(rec.run_id)}`;
+        history.replaceState(null, "", buildAppURL(target));
+        renderDetail(rec);
+        renderRows();
+      }
+
+      async function fetchRuns(append) {
+        state.loading = true;
+        if (!append) renderRows();
+        const params = new URLSearchParams();
+        params.set("zone", zone || "secure");
+        if (workspaceID) params.set("workspace_id", workspaceID);
+        if (state.routineId) params.set("routine_id", state.routineId);
+        if (state.seatId) params.set("seat_id", state.seatId);
+        if (state.status && state.status !== "all") params.set("status", state.status);
+        if (state.range && state.range !== "all") params.set("range", state.range);
+        if (state.query) params.set("q", state.query);
+        if (append && state.nextCursor) params.set("cursor", state.nextCursor);
+        params.set("limit", "50");
+        try {
+          const data = await request(`/api/routines/runs?${params.toString()}`);
+          const incoming = Array.isArray(data?.runs) ? data.runs : [];
+          state.runs = append ? state.runs.concat(incoming) : incoming;
+          state.total = Number(data?.total ?? state.runs.length);
+          state.nextCursor = String(data?.next_cursor || "");
+          if (Array.isArray(data?.routines)) state.routines = data.routines;
+          updateRoutinesPaletteCache({routines: state.routines, runs: state.runs});
+        } catch {
+          // Keep current view on transient fetch errors.
+        } finally {
+          state.loading = false;
+          renderRows();
+        }
+      }
+
+      // Resolve deep-linked ?run=RRUN-... either from initial runs or via GET /api/routines/runs/{run_id}
+      if (state.selectedRunId) {
+        const hit = state.runs.find(r => r.run_id === state.selectedRunId);
+        if (hit) {
+          state.selectedRunDetail = hit;
+          renderDetail(hit);
+        } else {
+          const wsQ = workspaceID ? `&workspace_id=${encodeURIComponent(workspaceID)}` : "";
+          request(`/api/routines/runs/${encodeURIComponent(state.selectedRunId)}?zone=${encodeURIComponent(zone || "secure")}${wsQ}`)
+            .then(data => {
+              if (data?.run) {
+                state.selectedRunDetail = data.run;
+                renderDetail(data.run);
+              }
+            })
+            .catch(() => {});
+        }
+      }
+      renderRows();
+    });
+  });
   async function configureOIDC() {
     const form=$("oidc-form"), panel=$("oidc-panel"), current=epoch;
     if(!form)return;
@@ -13921,6 +14389,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       ["/companions", t("menu.seats", "컴패니언"), formatShortcut("alt+4") + " alt+4 G A companions seats"],
       ["/hub", t("menu.hub", "산출물"), formatShortcut("alt+5") + " alt+5 G H hub docs"],
       ["/agents", t("menu.agents", "런타임 · 스케줄러"), "agents runtime scheduler"],
+      ["/routines", t("menu.routines", "루틴 실행 이력"), "routines rrun history schedule"],
       ["/cost", t("menu.cost", "비용 · 품질"), "cost tokens"],
       ["/settings", t("menu.settings", "설정"), formatShortcut("alt+6") + " alt+6 G S settings"]
     ];
@@ -13959,6 +14428,34 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         const r = row?.release || row;
         if (!r?.release_id) continue;
         pushItem(catEntity, `${r.version || r.release_id} — ${r.title || ""}`, r.release_id, `release ${r.version || ""} ${r.release_id}`, () => go(`/releases/${encodeURIComponent(r.release_id)}`));
+      }
+    }
+    // Cached routines & routine runs (CASE-NERV-861)
+    const rtCache = window.__nervRoutinesCache;
+    const seenRoutineRuns = new Set();
+    if (rtCache && Array.isArray(rtCache.runs)) {
+      for (const run of rtCache.runs.slice(0, 20)) {
+        if (!run?.run_id) continue;
+        seenRoutineRuns.add(String(run.run_id).toUpperCase());
+        const target = run.routine_id
+          ? `/routines/${encodeURIComponent(run.routine_id)}?run=${encodeURIComponent(run.run_id)}`
+          : `/routines?run=${encodeURIComponent(run.run_id)}`;
+        pushItem(catEntity, `${run.run_id} — ${run.routine_title || run.routine_id || ""}`, run.seat_id || "", `routine rrun ${run.run_id} ${run.routine_id || ""} ${run.routine_title || ""}`, () => go(target));
+      }
+    }
+    if (rtCache && Array.isArray(rtCache.routines)) {
+      for (const rt of rtCache.routines.slice(0, 20)) {
+        if (!rt?.id) continue;
+        const target = rt.last_run_id
+          ? `/routines/${encodeURIComponent(rt.id)}?run=${encodeURIComponent(rt.last_run_id)}`
+          : `/routines/${encodeURIComponent(rt.id)}`;
+        pushItem(catEntity, `${rt.title || rt.id}`, rt.last_run_id || rt.id, `routine ${rt.id} ${rt.title || ""} ${rt.last_run_id || ""}`, () => go(target));
+      }
+    }
+    if (/^rrun-[a-z0-9-]+$/i.test(q)) {
+      const upperRun = q.toUpperCase();
+      if (!seenRoutineRuns.has(upperRun)) {
+        pushItem(catEntity, `${upperRun} — ${t("routines.openRun", "루틴 실행 상세 열기")}`, `/routines?run=${upperRun}`, `rrun ${upperRun}`, () => go(`/routines?run=${encodeURIComponent(upperRun)}`));
       }
     }
     // Quick actions

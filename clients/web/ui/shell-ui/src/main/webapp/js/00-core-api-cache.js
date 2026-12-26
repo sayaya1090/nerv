@@ -15,11 +15,11 @@
   }
   const endpoints = {
     projects:"workspace/projects", inbox:"inbox", cases:"cases", seats:"seats", releases:"releases",
-    agents:"agents", hub:"hub", cost:"telemetry/usage", settings:"settings"
+    agents:"agents", routines:"routines/runs", hub:"hub", cost:"telemetry/usage", settings:"settings"
   };
   const sections = {
     projects:"PROJECTS", inbox:"DECISIONS", cases:"CASES", seats:"COMPANIONS", releases:"RELEASES",
-    agents:"RUNTIMES", hub:"ARTIFACTS", cost:"TELEMETRY", settings:"SETTINGS", onboarding:"ONBOARDING"
+    agents:"RUNTIMES", routines:"ROUTINES", hub:"ARTIFACTS", cost:"TELEMETRY", settings:"SETTINGS", onboarding:"ONBOARDING"
   };
   // Shared domain & UI data-* Enum constants (CASE-NERV-820)
   const NERV_ENUMS = Object.freeze({

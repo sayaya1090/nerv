@@ -77,5 +77,8 @@
   "hub.wikiShowTree": "Show pages",
   "hub.wikiSpace": "Artifact Wiki",
   "hub.wikiTreeLabel": "Artifact document tree",
-  "hub.wikiVersionLabel": "Version"
+  "hub.wikiVersionLabel": "Version",
+  "hub.sourceRoutine": "Source Routine",
+  "hub.routineBadge": "Routine",
+  "hub.routineProduced": "Produced by routine"
 }

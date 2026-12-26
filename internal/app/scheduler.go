@@ -59,6 +59,7 @@ type Scheduler struct {
 	onNotify    func(zone.Zone)
 	jobs        map[string]*SchedulerJobStatus
 	routines    map[string]*CompanionRoutine
+	routineRuns []RoutineRunRecord
 	routineExec RoutineExecutor
 	inFlight    map[string]bool
 }
@@ -73,6 +74,7 @@ func newScheduler(svc *Service, cfg SchedulerConfig) *Scheduler {
 	}
 	sc.resetJobEntriesLocked()
 	sc.loadRoutinesLocked()
+	sc.loadRoutineRunsLocked()
 	return sc
 }
 

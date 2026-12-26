@@ -884,6 +884,24 @@ var httpRouteDefs = []routeDef{
 		bind: func(s *Server) http.HandlerFunc { return s.handleRunSchedulerRoutine },
 	},
 	{
+		spec: RouteSpec{
+			Method: http.MethodGet, Path: "/api/routines/runs",
+			ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: false,
+			WorkspaceScope: WorkspaceScopeRead, MinWorkspaceRole: WorkspaceRoleViewer,
+			WorkspaceHandler: (*Server).serveWorkspaceRoutineRuns,
+		},
+		bind: func(s *Server) http.HandlerFunc { return s.handleListRoutineRuns },
+	},
+	{
+		spec: RouteSpec{
+			Method: http.MethodGet, Path: "/api/routines/runs/{runID}",
+			ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: false,
+			WorkspaceScope: WorkspaceScopeRead, MinWorkspaceRole: WorkspaceRoleViewer,
+			WorkspaceHandler: (*Server).serveWorkspaceRoutineRunDetail,
+		},
+		bind: func(s *Server) http.HandlerFunc { return s.handleGetRoutineRun },
+	},
+	{
 		spec: RouteSpec{Method: http.MethodGet, Path: "/api/settings/oidc", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: false, WorkspaceScope: WorkspaceScopeNodeOnly},
 		bind: func(s *Server) http.HandlerFunc { return s.oidcSettings },
 	},

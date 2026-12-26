@@ -1,0 +1,192 @@
+@layer components {
+  .routines-view {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+    min-width: 0;
+  }
+  .routines-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+  }
+  .routines-title {
+    margin: 0;
+    font-size: 1.15rem;
+    color: var(--md-sys-color-on-surface);
+  }
+  .routines-subtitle {
+    margin: 0.25rem 0 0;
+    font-size: 0.85rem;
+    color: var(--md-sys-color-on-surface-variant);
+  }
+  .routines-active-filter {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.5rem 0.85rem;
+    border-radius: 12px;
+    background: var(--md-sys-color-secondary-container);
+    color: var(--md-sys-color-on-secondary-container);
+    font-size: 0.85rem;
+    font-weight: 500;
+  }
+  .routines-filter-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.85rem 1rem;
+    border-radius: 16px;
+    background: var(--md-sys-color-surface-container-low);
+    border: 1px solid var(--md-sys-color-outline-variant);
+  }
+  .routines-search-field {
+    flex: 1 1 240px;
+    min-width: 0;
+  }
+  .routines-seat-select {
+    flex: 0 1 200px;
+    min-width: 160px;
+  }
+  .routines-chip-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    width: 100%;
+  }
+  .routine-run-detail {
+    padding: 1rem 1.15rem;
+    border-radius: 16px;
+    background: var(--md-sys-color-surface-container);
+    border: 1px solid var(--md-sys-color-primary);
+    display: flex;
+    flex-direction: column;
+    gap: 0.55rem;
+  }
+  .routine-detail-head {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+  }
+  .routine-detail-head md-text-button {
+    margin-left: auto;
+  }
+  .routine-detail-meta {
+    font-size: 0.8rem;
+    color: var(--md-sys-color-on-surface-variant);
+  }
+  .routine-detail-summary,
+  .routine-detail-error,
+  .routine-run-summary,
+  .routine-run-error {
+    margin: 0;
+    font-size: 0.86rem;
+    line-height: 1.45;
+    word-break: break-word;
+  }
+  .routine-detail-error,
+  .routine-run-error {
+    color: var(--md-sys-color-error);
+  }
+  .routine-runs-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.65rem;
+    min-width: 0;
+  }
+  .routine-run-row {
+    padding: 0.85rem 1rem;
+    border-radius: 14px;
+    background: var(--md-sys-color-surface-container-lowest);
+    border: 1px solid var(--md-sys-color-outline-variant);
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+    min-width: 0;
+  }
+  .routine-run-row.is-selected {
+    border-color: var(--md-sys-color-primary);
+    background: var(--md-sys-color-surface-container-low);
+  }
+  .routine-run-row-head {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+  }
+  .routine-run-id-btn,
+  .routine-run-id {
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 0.78rem;
+    padding: 0.15rem 0.45rem;
+    border-radius: 6px;
+    background: var(--md-sys-color-surface-container-high);
+    color: var(--md-sys-color-primary);
+    border: 1px solid var(--md-sys-color-outline-variant);
+  }
+  .routine-run-id-btn {
+    cursor: pointer;
+  }
+  .routine-run-title {
+    font-weight: 600;
+    font-size: 0.92rem;
+    color: var(--md-sys-color-on-surface);
+  }
+  .routine-run-row-meta {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    flex-wrap: wrap;
+    font-size: 0.8rem;
+    color: var(--md-sys-color-on-surface-variant);
+  }
+  .routine-seat-link {
+    color: var(--md-sys-color-primary);
+    text-decoration: none;
+    font-weight: 500;
+  }
+  .routine-run-artifacts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    margin-top: 0.15rem;
+  }
+  .routine-artifact-link {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.2rem 0.55rem;
+    border-radius: 999px;
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 0.76rem;
+    background: var(--md-sys-color-tertiary-container);
+    color: var(--md-sys-color-on-tertiary-container);
+    text-decoration: none;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .routines-pager {
+    display: flex;
+    justify-content: center;
+  }
+}
+
+@layer responsive {
+  @media (max-width: 720px) {
+    .routines-filter-bar {
+      padding: 0.75rem;
+    }
+    .routines-search-field,
+    .routines-seat-select {
+      flex: 1 1 100%;
+      width: 100%;
+    }
+  }
+}

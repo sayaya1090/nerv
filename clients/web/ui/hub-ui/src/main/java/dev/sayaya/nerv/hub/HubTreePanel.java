@@ -187,6 +187,10 @@ final class HubTreePanel {
                 add(meta, "code", uri + " @v" + ver);
                 String cid = str(doc, "source_case_id").trim();
                 if (!cid.isEmpty()) add(meta, "span", cid).className = "badge neutral";
+                String rrunId = str(doc, "source_routine_run_id").trim();
+                String rId = str(doc, "source_routine_id").trim();
+                if (!rrunId.isEmpty()) add(meta, "span", rrunId).className = "badge neutral";
+                else if (!rId.isEmpty()) add(meta, "span", rId).className = "badge neutral";
                 String seat = str(doc, "producer_seat").trim();
                 if (!seat.isEmpty()) add(meta, "span", seat).className = "hub-search-result-seat";
 

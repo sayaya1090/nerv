@@ -293,6 +293,7 @@
       ["/companions", t("menu.seats", "컴패니언"), formatShortcut("alt+4") + " alt+4 G A companions seats"],
       ["/hub", t("menu.hub", "산출물"), formatShortcut("alt+5") + " alt+5 G H hub docs"],
       ["/agents", t("menu.agents", "런타임 · 스케줄러"), "agents runtime scheduler"],
+      ["/routines", t("menu.routines", "루틴 실행 이력"), "routines rrun history schedule"],
       ["/cost", t("menu.cost", "비용 · 품질"), "cost tokens"],
       ["/settings", t("menu.settings", "설정"), formatShortcut("alt+6") + " alt+6 G S settings"]
     ];
@@ -331,6 +332,34 @@
         const r = row?.release || row;
         if (!r?.release_id) continue;
         pushItem(catEntity, `${r.version || r.release_id} — ${r.title || ""}`, r.release_id, `release ${r.version || ""} ${r.release_id}`, () => go(`/releases/${encodeURIComponent(r.release_id)}`));
+      }
+    }
+    // Cached routines & routine runs (CASE-NERV-861)
+    const rtCache = window.__nervRoutinesCache;
+    const seenRoutineRuns = new Set();
+    if (rtCache && Array.isArray(rtCache.runs)) {
+      for (const run of rtCache.runs.slice(0, 20)) {
+        if (!run?.run_id) continue;
+        seenRoutineRuns.add(String(run.run_id).toUpperCase());
+        const target = run.routine_id
+          ? `/routines/${encodeURIComponent(run.routine_id)}?run=${encodeURIComponent(run.run_id)}`
+          : `/routines?run=${encodeURIComponent(run.run_id)}`;
+        pushItem(catEntity, `${run.run_id} — ${run.routine_title || run.routine_id || ""}`, run.seat_id || "", `routine rrun ${run.run_id} ${run.routine_id || ""} ${run.routine_title || ""}`, () => go(target));
+      }
+    }
+    if (rtCache && Array.isArray(rtCache.routines)) {
+      for (const rt of rtCache.routines.slice(0, 20)) {
+        if (!rt?.id) continue;
+        const target = rt.last_run_id
+          ? `/routines/${encodeURIComponent(rt.id)}?run=${encodeURIComponent(rt.last_run_id)}`
+          : `/routines/${encodeURIComponent(rt.id)}`;
+        pushItem(catEntity, `${rt.title || rt.id}`, rt.last_run_id || rt.id, `routine ${rt.id} ${rt.title || ""} ${rt.last_run_id || ""}`, () => go(target));
+      }
+    }
+    if (/^rrun-[a-z0-9-]+$/i.test(q)) {
+      const upperRun = q.toUpperCase();
+      if (!seenRoutineRuns.has(upperRun)) {
+        pushItem(catEntity, `${upperRun} — ${t("routines.openRun", "루틴 실행 상세 열기")}`, `/routines?run=${upperRun}`, `rrun ${upperRun}`, () => go(`/routines?run=${encodeURIComponent(upperRun)}`));
       }
     }
     // Quick actions

@@ -151,6 +151,17 @@ final class HubViewerPanel {
         if (!caseId.isEmpty()) {
             addBylineItem(byline, Labels.t("hub.s022", "출처 케이스"), caseId, () -> Host.go("/cases/" + URL.encodePathSegment(caseId)));
         }
+        String routineId = str(row, "source_routine_id").trim();
+        String routineRunId = str(row, "source_routine_run_id").trim();
+        if (!routineId.isEmpty() || !routineRunId.isEmpty()) {
+            String routineLabel = !routineRunId.isEmpty()
+                    ? (!routineId.isEmpty() ? routineId + " · " + routineRunId : routineRunId)
+                    : routineId;
+            String routinePath = !routineId.isEmpty()
+                    ? "/routines/" + URL.encodePathSegment(routineId) + (!routineRunId.isEmpty() ? "?run=" + URL.encodeQueryString(routineRunId) : "")
+                    : "/routines?run=" + URL.encodeQueryString(routineRunId);
+            addBylineItem(byline, Labels.t("hub.sourceRoutine", "출처 루틴"), routineLabel, () -> Host.go(routinePath));
+        }
         addBylineItem(byline, Labels.t("hub.s023", "검증 상태"),
                 tainted ? Labels.t("hub.s003", "정제 필요") : Labels.t("hub.s024", "오염 신호 없음"), null);
         JSONObject receipt = obj(row, "gate_receipt");

@@ -1144,6 +1144,120 @@ async function testDockStreamActivityReconnectAndShortcuts(browser) {
   console.log('PASS Suite 4 & 5: #agent-dock live stream, shortcut conflict guard, and WS reconnect');
 }
 
+// Suite 6: CASE-NERV-861 /routines subtab, RRUN search/detail, /hub bidirectional backlinks, and Cmd+K jump
+async function testRoutinesHistoryAndHubBacklinks(browser) {
+  const page = await browser.newPage({viewport: {width: 1440, height: 900}});
+  const pageErrors = [];
+  page.on('pageerror', err => pageErrors.push(err.message));
+
+  const sampleRun = {
+    run_id: 'RRUN-20261226-ABCD1234',
+    routine_id: 'daily-audit',
+    routine_title: '일일 보안 감사',
+    seat_id: 'operator',
+    workspace_id: 'nerv',
+    zone: 'secure',
+    trigger: 'scheduled',
+    started_at: '2026-12-26T09:00:00Z',
+    finished_at: '2026-12-26T09:00:18Z',
+    duration_ms: 18000,
+    status: 'ok',
+    summary: '보안 감사 완료 및 보고서 발행',
+    tokens_used: 1200,
+    cost_usd: 0.03,
+    artifacts: [{uri: 'reports/daily-audit', version: 1, title: '일일 보안 감사 리포트'}],
+  };
+
+  await page.route(origin + '/**', async route => {
+    const url = new URL(route.request().url());
+    if (url.pathname === '/auth/options') return route.fulfill({json: {}});
+    if (url.pathname === '/api/stream/ticket') return route.fulfill({json: {ticket: 'e2e-ticket'}});
+    if (url.pathname === '/api/menus') {
+      return route.fulfill({
+        json: {
+          zone: 'secure',
+          can_manage: true,
+          manager: true,
+          can_operate: true,
+          can_switch_zone: true,
+          node_admin: true,
+          workspace: {workspace_id: 'nerv', name: 'NERV', role: 'admin'},
+          workspaces: [{workspace_id: 'nerv', name: 'NERV'}],
+          menus: makeBaseMenus(),
+        },
+      });
+    }
+    if (url.pathname === '/api/routines/runs') {
+      return route.fulfill({
+        json: {
+          zone: 'secure',
+          runs: [sampleRun],
+          total: 1,
+          next_cursor: '',
+          routines: [{id: 'daily-audit', title: '일일 보안 감사', seat_id: 'operator', last_run_id: sampleRun.run_id}],
+          seats: [{seat_id: 'operator', zone: 'secure', archetype_id: 'operator', delegate: 'codex'}],
+        },
+      });
+    }
+    if (url.pathname === '/api/routines/runs/RRUN-20261226-ABCD1234') {
+      return route.fulfill({json: {zone: 'secure', run: sampleRun}});
+    }
+    if (url.pathname === '/api/secure/hub') {
+      return route.fulfill({
+        json: {
+          zone: 'secure',
+          artifacts: [
+            {
+              artifact_uri: 'reports/daily-audit',
+              version: 1,
+              title: '일일 보안 감사 리포트',
+              kind: 'markdown_deliverable',
+              origin_zone: 'secure',
+              producer_seat: 'operator',
+              source_routine_id: 'daily-audit',
+              source_routine_run_id: sampleRun.run_id,
+              sha256: 'abc123',
+              content: '# 감사 리포트\n이상 없음',
+            },
+          ],
+        },
+      });
+    }
+    if (url.pathname.startsWith('/api/')) return route.fulfill({json: {zone: 'secure'}});
+    return route.fulfill({path: resolveStaticAsset(url.pathname)});
+  });
+
+  await loginTo(page, '/routines');
+  await page.locator('#routines-history-view').waitFor({state: 'visible'});
+  // Verify companion subtabs include "루틴" tab
+  const routineSubtab = page.locator('#companion-subtabs [data-companion-tab="routines"]');
+  assert.equal(await routineSubtab.count(), 1, 'companion subtabs must include routines tab');
+  // Verify RRUN row & artifact link render
+  const runRow = page.locator('#routine-runs-list [data-routine-run-id="RRUN-20261226-ABCD1234"]');
+  await runRow.waitFor({state: 'visible'});
+  await assertNoHorizontalOverflow(page, 'Suite6 /routines desktop');
+
+  // Click artifact link -> /hub/reports/daily-audit?v=1 and verify bidirectional "출처 루틴" backlink
+  await runRow.locator('.routine-artifact-link').click();
+  await page.waitForFunction(() => window.location.pathname.includes('/hub/reports/daily-audit'), null, {timeout: 5000});
+  const backlink = page.locator('#nerv-view .hub-wiki-byline').getByText('RRUN-20261226-ABCD1234', {exact: false});
+  await backlink.waitFor({state: 'visible', timeout: 5000});
+
+  // Click backlink -> navigates back to /routines/daily-audit?run=RRUN-20261226-ABCD1234 and opens detail
+  await backlink.click();
+  await page.waitForFunction(() => window.location.pathname.includes('/routines/daily-audit') && window.location.search.includes('RRUN-20261226-ABCD1234'), null, {timeout: 5000});
+  await page.locator('#routine-run-detail').waitFor({state: 'visible'});
+
+  // Mobile 375px zero horizontal overflow on /routines
+  await page.setViewportSize({width: 375, height: 812});
+  await page.waitForTimeout(150);
+  await assertNoHorizontalOverflow(page, 'Suite6 /routines mobile 375px');
+
+  assert.deepEqual(pageErrors, [], `Suite 6 pageerrors: ${pageErrors.join('; ')}`);
+  await page.close();
+  console.log('PASS Suite 6: /routines history, RRUN deep-link, /hub bidirectional backlinks, and mobile layout');
+}
+
 async function main() {
   assertBuiltConsole();
   const browser = await chromium.launch();
@@ -1152,6 +1266,7 @@ async function main() {
     await testReleasesMultiActiveAndPlanForm(browser);
     await testMobileResponsiveAndSwimboard(browser);
     await testDockStreamActivityReconnectAndShortcuts(browser);
+    await testRoutinesHistoryAndHubBacklinks(browser);
     console.log('ALL E2E REGRESSION SUITES PASSED (0 pageerrors)');
   } finally {
     await browser.close();
