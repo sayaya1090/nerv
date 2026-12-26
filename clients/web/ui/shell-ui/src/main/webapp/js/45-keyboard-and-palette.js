@@ -431,11 +431,11 @@
       ov.addEventListener("click", evt => { if (evt.target === ov) closeCommandPalette(); });
       const card = document.createElement("div");
       card.className = "command-palette-card";
-      const input = document.createElement("input");
+      const input = document.createElement("md-outlined-text-field");
       input.id = "command-palette-input";
       input.type = "search";
       input.className = "command-palette-input";
-      input.autocomplete = "off";
+      input.setAttribute("autocomplete", "off");
       input.placeholder = t("shell.palette.placeholder", "화면, 워크스페이스, 케이스, 릴리즈, 액션 검색…");
       if (typeof rx !== "undefined" && rx && rx.fromEvent) {
         rx.fromEvent(input, "input")

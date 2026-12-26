@@ -216,7 +216,7 @@
         kindBadge.textContent = String(item.kind || "decision");
         head.append(kindBadge);
         if (caseId) {
-          const link = document.createElement("button");
+          const link = document.createElement("md-text-button");
           link.type = "button";
           link.className = "inbox-drawer-ref-link";
           link.textContent = caseId;
@@ -224,7 +224,7 @@
           head.append(link);
         } else if (refId) {
           const relId = refId.includes(":") ? refId.split(":")[0] : refId;
-          const link = document.createElement("button");
+          const link = document.createElement("md-text-button");
           link.type = "button";
           link.className = "inbox-drawer-ref-link";
           link.textContent = relId;
@@ -246,7 +246,7 @@
           const optLbl = String(opt?.label || optId);
           if (!optId) continue;
           const isApprove = !optId.startsWith("reject_") && optId !== "defer" && optId !== "abort_case";
-          const btn = document.createElement("button");
+          const btn = document.createElement(isApprove ? "md-filled-tonal-button" : "md-outlined-button");
           btn.type = "button";
           btn.className = "inbox-drawer-act-btn" + (isApprove ? " is-primary" : "");
           btn.textContent = optLbl;
@@ -255,7 +255,7 @@
           };
           acts.append(btn);
         }
-        const detailBtn = document.createElement("button");
+        const detailBtn = document.createElement("md-text-button");
         detailBtn.type = "button";
         detailBtn.className = "inbox-drawer-act-btn is-ghost";
         detailBtn.textContent = t("shell.inboxDrawer.openInInbox", "상세/일괄");

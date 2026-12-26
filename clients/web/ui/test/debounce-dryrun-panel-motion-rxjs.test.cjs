@@ -11,7 +11,6 @@ const uiRoot = path.resolve(__dirname, "..");
 const bindingsSrc = fs.readFileSync(path.join(uiRoot, "ui-components/src/main/java/dev/sayaya/nerv/components/RxBindings.java"), "utf8");
 const hubTreeSrc = fs.readFileSync(path.join(uiRoot, "hub-ui/src/main/java/dev/sayaya/nerv/hub/HubTreePanel.java"), "utf8");
 const panelEngineSrc = fs.readFileSync(path.join(uiRoot, "shell-ui/src/main/webapp/js/02-core-panel-engine.js"), "utf8");
-const projectsSrc = fs.readFileSync(path.join(uiRoot, "shell-ui/src/main/webapp/js/10-workspace-projects.js"), "utf8");
 const wizardReviewSrc = fs.readFileSync(path.join(uiRoot, "shell-ui/src/main/webapp/js/26-setup-wizard-review.js"), "utf8");
 const consoleSrc = fs.readFileSync(path.join(uiRoot, "shell-ui/src/main/webapp/console.js"), "utf8");
 const rxjsPath = path.join(uiRoot, "shell-ui/src/main/webapp/vendor/rxjs.umd.min.js");
@@ -29,8 +28,6 @@ test("CASE-NERV-706: RxBindings exposes debouncedInput and screens use debounced
   assert.match(bindingsSrc, /public static Observable<String> debouncedInput\(HTMLElement el, int ms\)/);
   assert.match(bindingsSrc, /return debouncedInput\(input, debounceMs\);/);
   assert.match(hubTreeSrc, /RxBindings\.debouncedInput\(homeSearch, 140\)/);
-  assert.match(projectsSrc, /rx\.fromEvent\(searchInput, "input"\)[\s\S]*rx\.debounceTime\(140\)/);
-  assert.ok(consoleSrc.includes("rx.debounceTime(140)"));
 });
 
 test("CASE-NERV-706: provisioning wizard Dry-Run uses debounceTime(300) + switchMap(runDryRun$) + AbortController", () => {

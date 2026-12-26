@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"fmt"
+	"log"
 	"slices"
 	"strings"
 	"sync"
@@ -237,6 +238,17 @@ func (sc *Scheduler) startLoopsLocked() {
 		sc.loopWG.Add(1)
 		go sc.runRoutineLoop(loopCtx)
 	}
+	// One-shot startup GC for leftover nerv/work/* branches and orphaned worktrees (#853).
+	sc.loopWG.Add(1)
+	go func() {
+		defer sc.loopWG.Done()
+		gcCtx, gcCancel := context.WithTimeout(loopCtx, 15*time.Second)
+		defer gcCancel()
+		b, w := sc.svc.PruneStaleWorktreesAndBranches(gcCtx)
+		if b > 0 || w > 0 {
+			log.Printf("worktree gc (startup): pruned %d stale nerv/work/* branch(es), %d orphan worktree(s)", b, w)
+		}
+	}()
 }
 
 // Stop halts any active background scheduler loops and unbinds the host context.
@@ -468,6 +480,7 @@ func (sc *Scheduler) execStaleTriage(ctx context.Context) (string, bool, error) 
 	openCases := sc.cfg.OpenStaleCases
 	sc.mu.Unlock()
 	reconciledRels, _ := sc.svc.ReconcileAllScriptReceipts(ctx)
+	prunedBr, prunedWt := sc.svc.PruneStaleWorktreesAndBranches(ctx)
 	touchedOpen := false
 	for _, rel := range reconciledRels {
 		if rel.Zone == zone.Open {
@@ -484,8 +497,15 @@ func (sc *Scheduler) execStaleTriage(ctx context.Context) (string, bool, error) 
 			openedCases++
 		}
 	}
+	var extras []string
 	if len(reconciledRels) > 0 {
-		return fmt.Sprintf("갱신 필요 산출물 이슈 %d건 점검 (연결 케이스 %d건 · 스크립트 영수증 %d건 정산)", len(issues), openedCases, len(reconciledRels)), touchedOpen, nil
+		extras = append(extras, fmt.Sprintf("스크립트 영수증 %d건 정산", len(reconciledRels)))
+	}
+	if prunedBr > 0 || prunedWt > 0 {
+		extras = append(extras, fmt.Sprintf("잔여 브랜치 %d·워크트리 %d 정리", prunedBr, prunedWt))
+	}
+	if len(extras) > 0 {
+		return fmt.Sprintf("갱신 필요 산출물 이슈 %d건 점검 (연결 케이스 %d건 · %s)", len(issues), openedCases, strings.Join(extras, " · ")), touchedOpen, nil
 	}
 	return fmt.Sprintf("갱신 필요 산출물 이슈 %d건 점검 (연결 케이스 %d건)", len(issues), openedCases), touchedOpen, nil
 }

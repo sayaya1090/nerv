@@ -581,6 +581,89 @@ func (p *GitWorktreeProvider) clearPushedBranch(branch string) {
 	delete(p.pushedBranchSHAs, branch)
 }
 
+// PruneWorkResult reports how many stale nerv/work/* branches and orphaned worktrees were pruned.
+type PruneWorkResult struct {
+	PrunedBranches  int
+	PrunedWorktrees int
+}
+
+type gitWorktreeEntry struct {
+	Path   string
+	Branch string
+}
+
+// ExtractCaseIDFromWorkBranch parses the sanitized case ID from a `nerv/work/<case>-<step>-<seq>-<rand>` branch.
+func ExtractCaseIDFromWorkBranch(branch string) string {
+	br := strings.TrimSpace(branch)
+	if !strings.HasPrefix(br, "nerv/work/") {
+		return ""
+	}
+	rest := strings.TrimPrefix(br, "nerv/work/")
+	parts := strings.Split(rest, "-")
+	// Standard CreateWorkCell format: <sanitizedCaseID>-<step>-<digits>-<rand>
+	if len(parts) >= 4 && isAllDigits(parts[len(parts)-2]) {
+		return strings.Join(parts[:len(parts)-3], "-")
+	}
+	// Fallback synthetic format: <sanitizedCaseID>-<step>-<digits>
+	if len(parts) >= 3 && isAllDigits(parts[len(parts)-1]) {
+		return strings.Join(parts[:len(parts)-2], "-")
+	}
+	return ""
+}
+
+func isAllDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func parseWorktreeListPorcelain(out string) []gitWorktreeEntry {
+	var entries []gitWorktreeEntry
+	var cur gitWorktreeEntry
+	flush := func() {
+		if cur.Path != "" {
+			entries = append(entries, cur)
+		}
+		cur = gitWorktreeEntry{}
+	}
+	for _, line := range strings.Split(out, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			flush()
+			continue
+		}
+		if strings.HasPrefix(line, "worktree ") {
+			cur.Path = strings.TrimSpace(strings.TrimPrefix(line, "worktree "))
+		} else if strings.HasPrefix(line, "branch ") {
+			ref := strings.TrimSpace(strings.TrimPrefix(line, "branch "))
+			cur.Branch = strings.TrimPrefix(ref, "refs/heads/")
+		}
+	}
+	flush()
+	return entries
+}
+
+func (p *GitWorktreeProvider) checkedOutWorkBranchesLocked(ctx context.Context) (map[string]bool, []gitWorktreeEntry) {
+	out, err := p.git(ctx, p.repoRoot, "worktree", "list", "--porcelain")
+	if err != nil {
+		return map[string]bool{}, nil
+	}
+	entries := parseWorktreeListPorcelain(out)
+	checkedOut := make(map[string]bool, len(entries))
+	for _, e := range entries {
+		if e.Branch != "" {
+			checkedOut[e.Branch] = true
+		}
+	}
+	return checkedOut, entries
+}
+
 // PruneCaseWorkBranches prunes stale git worktree metadata and removes any leftover
 // non-checked-out `nerv/work/<caseID>-*` branches for a completed or archived case.
 func (p *GitWorktreeProvider) PruneCaseWorkBranches(ctx context.Context, caseID string) error {
@@ -591,17 +674,79 @@ func (p *GitWorktreeProvider) PruneCaseWorkBranches(ctx context.Context, caseID 
 	if cleanID == "" {
 		return nil
 	}
+	checkedOut, _ := p.checkedOutWorkBranchesLocked(ctx)
 	out, err := p.git(ctx, p.repoRoot, "for-each-ref", "--format=%(refname:short)", "refs/heads/nerv/work/")
 	if err != nil || strings.TrimSpace(out) == "" {
 		return err
 	}
 	for _, line := range strings.Split(out, "\n") {
 		br := strings.TrimSpace(line)
+		if checkedOut[br] {
+			continue
+		}
 		if strings.HasPrefix(br, "nerv/work/"+cleanID+"-") {
+			p.clearPushedBranch(br)
 			_, _ = p.git(ctx, p.repoRoot, "branch", "-D", br)
 		}
 	}
 	return nil
+}
+
+// PruneStaleWorkBranches removes orphaned non-active `nerv/work/*` worktrees (when clean or missing)
+// and deletes leftover non-checked-out `refs/heads/nerv/work/*` branches whose cases are no longer active.
+// Any active case (isCaseActive(caseID) == true), dirty worktree, or currently checked-out branch is preserved.
+func (p *GitWorktreeProvider) PruneStaleWorkBranches(ctx context.Context, isCaseActive func(caseID string) bool) (prunedBranches int, prunedWorktrees int, err error) {
+	p.gitMu.Lock()
+	defer p.gitMu.Unlock()
+	_, _ = p.git(ctx, p.repoRoot, "worktree", "prune")
+
+	checkedOut, entries := p.checkedOutWorkBranchesLocked(ctx)
+	for _, ent := range entries {
+		if !strings.HasPrefix(ent.Branch, "nerv/work/") {
+			continue
+		}
+		caseID := ExtractCaseIDFromWorkBranch(ent.Branch)
+		if caseID == "" || (isCaseActive != nil && isCaseActive(caseID)) {
+			continue
+		}
+		// Never destroy an orphaned worktree that still has uncommitted tracked/untracked changes.
+		if _, statErr := os.Stat(ent.Path); statErr == nil {
+			if dirty, dErr := p.git(ctx, ent.Path, "status", "--porcelain"); dErr != nil || strings.TrimSpace(dirty) != "" {
+				continue
+			}
+		}
+		if _, rmErr := p.git(ctx, p.repoRoot, "worktree", "remove", "--force", ent.Path); rmErr != nil {
+			_ = os.RemoveAll(ent.Path)
+		}
+		delete(checkedOut, ent.Branch)
+		prunedWorktrees++
+	}
+	if prunedWorktrees > 0 {
+		_, _ = p.git(ctx, p.repoRoot, "worktree", "prune")
+	}
+
+	out, listErr := p.git(ctx, p.repoRoot, "for-each-ref", "--format=%(refname:short)", "refs/heads/nerv/work/")
+	if listErr != nil || strings.TrimSpace(out) == "" {
+		return prunedBranches, prunedWorktrees, listErr
+	}
+	for _, line := range strings.Split(out, "\n") {
+		br := strings.TrimSpace(line)
+		if br == "" || checkedOut[br] {
+			continue
+		}
+		caseID := ExtractCaseIDFromWorkBranch(br)
+		if caseID == "" {
+			continue
+		}
+		if isCaseActive != nil && isCaseActive(caseID) {
+			continue
+		}
+		p.clearPushedBranch(br)
+		if _, dErr := p.git(ctx, p.repoRoot, "branch", "-D", br); dErr == nil {
+			prunedBranches++
+		}
+	}
+	return prunedBranches, prunedWorktrees, nil
 }
 
 // RemoteRepoSlug parses `git remote get-url origin` into a normalized `owner/repo` (or `group/project`) slug.

@@ -596,17 +596,6 @@
       } else if (action.kind==="delete_project") {
         await request("/api/projects/"+encodeURIComponent(action.projectId),{method:"DELETE"});
         if (current===epoch) {await refresh(); if(current===epoch) showNotice(t("shell.done.project_deleted","배포 대상을 삭제했습니다 ({id}).",{id:action.projectId}), false, true, "success");}
-      } else if (action.kind==="delete_workspace_project") {
-        await request("/api/workspace/projects",{method:"DELETE",headers:{"Content-Type":"application/json"},body:JSON.stringify({project_id:action.projectId})});
-        if (current===epoch && workspaceID===action.scope) {
-          if (wpUiState.editingId === action.projectId) {
-            wpUiState.formOpen = false;
-            wpUiState.editingId = "";
-            syncURL("/projects", true);
-          }
-          await refresh();
-          if (current===epoch) showToast(t("projects.deleted","프로젝트를 삭제했습니다 ({id}).",{id:action.projectId}));
-        }
       } else if (action.kind==="retry_release_tests") {
         await request("/api/releases/"+encodeURIComponent(action.releaseId)+"/tests",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({confirm:action.confirm})});
         if (current===epoch) await refresh();

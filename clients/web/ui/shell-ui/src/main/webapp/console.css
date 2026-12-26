@@ -8154,10 +8154,10 @@ md-outlined-card.kcard .case-session-pill {
   border-left: 3px solid var(--md-sys-color-primary);
 }
 .agent-output-item[data-output-kind="auto_pr"] {
-  border-left: 3px solid var(--nerv-green, #22c55e);
+  border-left: 3px solid var(--nerv-green, var(--md-sys-color-secondary));
 }
 .agent-output-item[data-output-kind="assessment"] {
-  border-left: 3px solid var(--nerv-amber, #f59e0b);
+  border-left: 3px solid var(--nerv-amber, var(--md-sys-color-tertiary));
 }
 .agent-output-meta {
   display: flex;
@@ -9126,16 +9126,16 @@ md-filter-chip.issue-tag-chip[data-tag-tone="error"] {
     color: var(--md-sys-color-on-surface-variant);
   }
   table.workload-matrix-table td.workload-cell[data-workload-col="running"]::before {
-    background: color-mix(in srgb, var(--md-sys-color-primary) 16%, transparent);
-    color: var(--md-sys-color-primary);
+    background: var(--md-sys-color-primary-container);
+    color: var(--md-sys-color-on-primary-container);
   }
   table.workload-matrix-table td.workload-cell[data-workload-col="queued"]::before {
-    background: color-mix(in srgb, var(--nerv-orange, #f59e0b) 18%, transparent);
-    color: var(--nerv-orange, #d97706);
+    background: var(--md-sys-color-tertiary-container);
+    color: var(--md-sys-color-on-tertiary-container);
   }
   table.workload-matrix-table td.workload-cell[data-workload-col="done"]::before {
-    background: color-mix(in srgb, var(--nerv-green, #22c55e) 16%, transparent);
-    color: var(--nerv-green, #16a34a);
+    background: var(--md-sys-color-secondary-container);
+    color: var(--md-sys-color-on-secondary-container);
   }
   #companion-workloads-panel[data-mobile-status="all"] td.workload-cell[data-empty="true"] {
     display: none;
@@ -15133,6 +15133,56 @@ md-outlined-select.dock-seat[hidden],
   }
 }
 
+}
+
+@layer components {
+/* CASE-NERV-855: MD3 MWC sizing & alignment for shell/dock/drawer/modal controls */
+md-icon-button.dock-icon-btn {
+  --md-icon-button-state-layer-width: 34px;
+  --md-icon-button-state-layer-height: 34px;
+  --md-icon-button-icon-size: 16px;
+  width: 34px;
+  height: 34px;
+  min-width: 34px;
+  padding: 0;
+  border: none;
+  background: transparent;
+}
+md-icon-button.dock-mini-btn {
+  --md-icon-button-state-layer-width: 30px;
+  --md-icon-button-state-layer-height: 30px;
+  --md-icon-button-icon-size: 14px;
+  width: 30px;
+  height: 30px;
+  min-width: 30px;
+  padding: 0;
+  border: none;
+  background: transparent;
+}
+md-icon-button.page-help-btn {
+  --md-icon-button-state-layer-width: 36px;
+  --md-icon-button-state-layer-height: 36px;
+  --md-icon-button-icon-size: 16px;
+  width: 36px;
+  height: 36px;
+  font-weight: 700;
+}
+md-checkbox#confirm-guard-check,
+md-checkbox.md-task-check {
+  flex: 0 0 auto;
+  vertical-align: middle;
+}
+md-outlined-text-field.command-palette-input {
+  width: 100%;
+  --md-outlined-text-field-container-shape: var(--md-sys-shape-corner-small, 10px);
+}
+md-filled-tonal-button.inbox-drawer-act-btn,
+md-outlined-button.inbox-drawer-act-btn,
+md-text-button.inbox-drawer-act-btn,
+md-text-button.inbox-drawer-ref-link,
+md-text-button.inbox-drawer-link-btn {
+  min-height: 34px;
+}
 }
 @layer drawers {
 /* CASE-NERV-478: Command Palette (Cmd/Ctrl+K), Shortcut Cheatsheet (?), & Control Hold-to-Peek Overlay */

@@ -136,3 +136,102 @@ func TestReleaseCaseWorktreePreservesUnpushedCommitsAndPrunesOnArchive(t *testin
 		t.Fatalf("expected pruned branch %s to be deleted, got %q", c.Branch, out2)
 	}
 }
+
+func TestExtractCaseIDFromWorkBranch(t *testing.T) {
+	t.Parallel()
+	cases := map[string]string{
+		"nerv/work/CASE-NERV-805-case_solve-9-RQJQT7BWOHJJ3RLR3DK3LM35QC": "CASE-NERV-805",
+		"nerv/work/CASE-182-case_solve-4-BACWNQKZS5DWE7P53KMWO4THTC":      "CASE-182",
+		"nerv/work/CASE-NERV-428-step_1-3-XQYU3PI7NTNOG6I5JY7FN6MYA4":     "CASE-NERV-428",
+		"nerv/work/CASE-99-case_solve-2":                                   "CASE-99",
+		"main":                                                             "",
+		"nerv/case-nerv-853":                                               "",
+	}
+	for br, want := range cases {
+		if got := ExtractCaseIDFromWorkBranch(br); got != want {
+			t.Errorf("ExtractCaseIDFromWorkBranch(%q) = %q, want %q", br, got, want)
+		}
+	}
+}
+
+func TestPruneStaleWorkBranches_PrunesTerminatedAndPreservesActiveAndDirty(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	repo := initTestRepoWithOrigin(t)
+	cellsRoot := filepath.Join(t.TempDir(), "cells")
+	mp, err := NewMultiRepoProvider(map[string]string{"nerv": repo}, "nerv", cellsRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, _, err := mp.ForRepo("nerv")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Terminated case CASE-DONE with 2 leftover checkpoint branches (released) + 1 clean orphan worktree
+	c1, err := p.CreateWorkCell(ctx, "CASE-DONE", "case_solve", zone.Secure, "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(c1.Path, "README.md"), []byte("attempt1\n"), 0o644)
+	c1, _, err = p.CommitWorkCell(ctx, c1, "attempt 1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.ReleaseCaseWorktree(ctx, c1); err != nil {
+		t.Fatal(err)
+	}
+
+	c2, err := p.CreateWorkCell(ctx, "CASE-DONE", "case_solve", zone.Secure, c1.HeadSHA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(c2.Path, "README.md"), []byte("attempt2\n"), 0o644)
+	c2, _, err = p.CommitWorkCell(ctx, c2, "attempt 2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Leave c2 as a clean orphaned worktree (not released!)
+
+	// 2. Active case CASE-ACTIVE with live worktree (must NOT be pruned)
+	cActive, err := p.CreateWorkCell(ctx, "CASE-ACTIVE", "case_solve", zone.Secure, "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 3. Terminated case CASE-DIRTY with uncommitted edits (must be kept recoverable)
+	cDirty, err := p.CreateWorkCell(ctx, "CASE-DIRTY", "case_solve", zone.Secure, "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(cDirty.Path, "draft.txt"), []byte("wip"), 0o644)
+
+	prunedBranches, prunedWorktrees, err := mp.PruneStaleWorkBranches(ctx, func(caseID string) bool {
+		return caseID == "CASE-ACTIVE"
+	})
+	if err != nil {
+		t.Fatalf("PruneStaleWorkBranches failed: %v", err)
+	}
+	if prunedWorktrees != 1 || prunedBranches != 2 {
+		t.Fatalf("expected prunedWorktrees=1, prunedBranches=2, got worktrees=%d branches=%d", prunedWorktrees, prunedBranches)
+	}
+
+	// CASE-DONE worktree & both branches must be gone
+	if _, err := os.Stat(c2.Path); !os.IsNotExist(err) {
+		t.Fatalf("expected clean orphan worktree %s to be removed", c2.Path)
+	}
+	for _, goneBr := range []string{c1.Branch, c2.Branch} {
+		out, _ := p.git(ctx, repo, "branch", "--list", goneBr)
+		if strings.TrimSpace(out) != "" {
+			t.Fatalf("expected stale branch %s to be deleted, still exists", goneBr)
+		}
+	}
+
+	// CASE-ACTIVE and CASE-DIRTY must remain intact
+	if _, err := os.Stat(cActive.Path); err != nil {
+		t.Fatalf("expected active worktree %s to be preserved: %v", cActive.Path, err)
+	}
+	if _, err := os.Stat(cDirty.Path); err != nil {
+		t.Fatalf("expected dirty worktree %s to be preserved: %v", cDirty.Path, err)
+	}
+}

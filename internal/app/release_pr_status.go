@@ -1,0 +1,464 @@
+package app
+
+import (
+	"context"
+	"fmt"
+	"maps"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/sayaya1090/nerv/internal/core/caseflow"
+	"github.com/sayaya1090/nerv/internal/core/delivery"
+	"github.com/sayaya1090/nerv/internal/core/zone"
+	"github.com/sayaya1090/nerv/internal/port"
+)
+
+// collectCasePullRequests gathers structured PR metadata from a Case, falling back to
+// external PR refs/URLs for backwards compatibility.
+func collectCasePullRequests(c *caseflow.Case) []caseflow.CasePullRequest {
+	if c == nil {
+		return nil
+	}
+	var out []caseflow.CasePullRequest
+	seen := make(map[string]bool)
+	addPR := func(pr caseflow.CasePullRequest) {
+		if pr.Number <= 0 {
+			return
+		}
+		key := fmt.Sprintf("%s#%d", strings.ToLower(strings.TrimSpace(pr.Repo)), pr.Number)
+		if pr.Repo == "" && pr.Connector != "" {
+			key = fmt.Sprintf("conn:%s#%d", strings.ToLower(strings.TrimSpace(pr.Connector)), pr.Number)
+		}
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		out = append(out, pr)
+	}
+	for _, pr := range c.PullRequests {
+		addPR(pr)
+	}
+	for _, ref := range c.ExternalPRRefs {
+		trimmedRef := strings.TrimSpace(ref)
+		if m := githubPRRefRe.FindStringSubmatch(trimmedRef); len(m) == 3 {
+			if num, err := strconv.Atoi(m[2]); err == nil && num > 0 {
+				url := ""
+				if c.ExternalPRURLs != nil {
+					url = strings.TrimSpace(c.ExternalPRURLs[ref])
+				}
+				if url == "" {
+					url = fmt.Sprintf("https://github.com/%s/pull/%d", m[1], num)
+				}
+				addPR(caseflow.CasePullRequest{
+					Repo:   m[1],
+					Number: num,
+					URL:    url,
+				})
+			}
+			continue
+		}
+		if m := gitlabMRRefRe.FindStringSubmatch(trimmedRef); len(m) == 3 {
+			if num, err := strconv.Atoi(m[2]); err == nil && num > 0 {
+				url := ""
+				if c.ExternalPRURLs != nil {
+					url = strings.TrimSpace(c.ExternalPRURLs[ref])
+				}
+				addPR(caseflow.CasePullRequest{
+					Repo:   m[1],
+					Number: num,
+					URL:    url,
+				})
+			}
+		}
+	}
+	for ref, rawURL := range c.ExternalPRURLs {
+		trimmedURL := strings.TrimSpace(rawURL)
+		if m := githubPRURLRe.FindStringSubmatch(trimmedURL); len(m) == 3 {
+			if num, err := strconv.Atoi(m[2]); err == nil && num > 0 {
+				addPR(caseflow.CasePullRequest{
+					Repo:   m[1],
+					Number: num,
+					URL:    trimmedURL,
+					Title:  strings.TrimSpace(ref),
+				})
+			}
+			continue
+		}
+		if m := gitlabMRURLRe.FindStringSubmatch(trimmedURL); len(m) == 3 {
+			if num, err := strconv.Atoi(m[2]); err == nil && num > 0 {
+				addPR(caseflow.CasePullRequest{
+					Repo:   m[1],
+					Number: num,
+					URL:    trimmedURL,
+					Title:  strings.TrimSpace(ref),
+				})
+			}
+		}
+	}
+	return out
+}
+
+func (s *Service) resolveGitHubOpsConnector(rel delivery.Release, preferredConn, repoSlug string) (port.ExternalConnector, port.GitHubOperations, bool) {
+	snap := s.connectorsSnapshot()
+	if len(snap) == 0 {
+		return nil, nil, false
+	}
+	var allowed map[string]bool
+	if wsID := strings.TrimSpace(rel.WorkspaceID); wsID != "" {
+		ws, ok := s.Workspace(wsID)
+		if !ok {
+			return nil, nil, false
+		}
+		allowed = map[string]bool{}
+		for _, conn := range s.WorkspaceConnectors(ws, rel.Zone) {
+			allowed[conn.Name] = true
+		}
+	}
+	tryConn := func(name string) (port.ExternalConnector, port.GitHubOperations, bool) {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			return nil, nil, false
+		}
+		if allowed != nil && !allowed[name] {
+			return nil, nil, false
+		}
+		conn, ok := snap[name]
+		if !ok {
+			return nil, nil, false
+		}
+		ops, ok := conn.(port.GitHubOperations)
+		if !ok {
+			return nil, nil, false
+		}
+		return conn, ops, true
+	}
+	if strings.TrimSpace(preferredConn) != "" {
+		conn, ops, ok := tryConn(preferredConn)
+		if !ok || (repoSlug != "" && !strings.EqualFold(conn.Target(), repoSlug)) {
+			return nil, nil, false
+		}
+		return conn, ops, true
+	}
+	if slug := strings.TrimSpace(repoSlug); slug != "" {
+		names := make([]string, 0, len(snap))
+		for n := range snap {
+			names = append(names, n)
+		}
+		slices.Sort(names)
+		for _, n := range names {
+			if allowed != nil && !allowed[n] {
+				continue
+			}
+			conn := snap[n]
+			ops, ok := conn.(port.GitHubOperations)
+			if !ok {
+				continue
+			}
+			if strings.EqualFold(strings.TrimSpace(conn.Target()), slug) {
+				return conn, ops, true
+			}
+		}
+	}
+	return nil, nil, false
+}
+
+func summarizePRCI(checks []delivery.CIWorkflowCheck) (delivery.CIStatusState, string) {
+	if len(checks) == 0 {
+		return delivery.CIStatusUnknown, ""
+	}
+	passed, failed, running, missing := 0, 0, 0, 0
+	for _, chk := range checks {
+		switch delivery.NormalizeCIStatusState(string(chk.Status)) {
+		case delivery.CIStatusPassed:
+			passed++
+		case delivery.CIStatusFailed, delivery.CIStatusCancelled:
+			failed++
+		case delivery.CIStatusMissing:
+			missing++
+		default:
+			running++
+		}
+	}
+	total := len(checks)
+	if failed > 0 {
+		return delivery.CIStatusFailed, fmt.Sprintf("%d/%d 실패", failed, total)
+	}
+	if running > 0 {
+		return delivery.CIStatusRunning, fmt.Sprintf("%d/%d 진행 중", running, total)
+	}
+	if missing > 0 {
+		if passed > 0 {
+			return delivery.CIStatusPending, fmt.Sprintf("%d/%d 대기 중", missing, total)
+		}
+		return delivery.CIStatusMissing, fmt.Sprintf("%d/%d 미실행", missing, total)
+	}
+	return delivery.CIStatusPassed, fmt.Sprintf("%d/%d 통과", passed, total)
+}
+
+// InspectReleasePRs inspects live Pull Request states (open/merged/closed, mergeable/conflict, CI status)
+// for all Cases included in rel. Returns nil when no included Case has a linked PR.
+func (s *Service) InspectReleasePRs(ctx context.Context, rel delivery.Release) *delivery.ReleasePRReport {
+	return s.InspectReleasePRsWithCases(ctx, rel, nil)
+}
+
+// InspectReleasePRsWithCases inspects live Pull Request states in parallel using optional preloaded cases
+// to avoid redundant ledger disk replays across multiple releases.
+// releaseAllowedPRRepos returns the lowercased set of GitHub repository slugs
+// explicitly in scope when rel pins a TargetRepoID (or stage target repos).
+// Returns nil when the release does not restrict target_repo_id (allowing multi-repo case PRs).
+func (s *Service) releaseAllowedPRRepos(rel delivery.Release) map[string]bool {
+	targetRepo := strings.TrimSpace(rel.TargetRepoID)
+	if targetRepo == "" {
+		return nil
+	}
+	snap := s.connectorsSnapshot()
+	allowed := make(map[string]bool)
+	if strings.Contains(targetRepo, "/") {
+		allowed[strings.ToLower(targetRepo)] = true
+	}
+	addConn := func(name string) {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			return
+		}
+		if conn, ok := snap[name]; ok {
+			if target := strings.ToLower(strings.TrimSpace(conn.Target())); target != "" {
+				allowed[target] = true
+			}
+		}
+	}
+	if len(allowed) == 0 {
+		addConn(rel.Deployment.Connector)
+		if strings.TrimSpace(rel.ProjectID) != "" {
+			if proj, ok := s.GetProject(rel.ProjectID, rel.Zone); ok {
+				addConn(proj.CIConnector)
+			}
+		}
+		for _, stID := range rel.TargetIDs {
+			if proj, ok := s.GetProject(stID, rel.Zone); ok {
+				addConn(proj.CIConnector)
+			}
+		}
+	}
+	if len(allowed) == 0 {
+		return nil
+	}
+	return allowed
+}
+
+func shortSHALabel(sha string) string {
+	sha = strings.TrimSpace(sha)
+	if sha == "" {
+		return "(없음)"
+	}
+	if len(sha) > 12 {
+		return sha[:12]
+	}
+	return sha
+}
+
+func lookupExpectedPRHeadSHA(req MergeReleasePRsRequest, pr delivery.ReleasePRStatus, targetCount int) string {
+	if len(req.ExpectedHeadSHAs) > 0 {
+		keys := []string{
+			fmt.Sprintf("%s#%d", strings.ToLower(strings.TrimSpace(pr.Repo)), pr.Number),
+			fmt.Sprintf("%s#%d", strings.TrimSpace(pr.Repo), pr.Number),
+			fmt.Sprintf("#%d", pr.Number),
+			strconv.Itoa(pr.Number),
+		}
+		for _, k := range keys {
+			if v := strings.TrimSpace(req.ExpectedHeadSHAs[k]); v != "" {
+				return v
+			}
+		}
+		for k, v := range req.ExpectedHeadSHAs {
+			if strings.EqualFold(strings.TrimSpace(k), keys[0]) && strings.TrimSpace(v) != "" {
+				return strings.TrimSpace(v)
+			}
+		}
+	}
+	if (req.PRNumber > 0 || targetCount == 1) && strings.TrimSpace(req.ExpectedHeadSHA) != "" {
+		return strings.TrimSpace(req.ExpectedHeadSHA)
+	}
+	return ""
+}
+
+func (s *Service) InspectReleasePRsWithCases(ctx context.Context, rel delivery.Release, preloaded map[string]*caseflow.Case) *delivery.ReleasePRReport {
+	if len(rel.IncludedCases) == 0 {
+		return nil
+	}
+	allowedRepos := s.releaseAllowedPRRepos(rel)
+	type prJob struct {
+		caseID string
+		pr     caseflow.CasePullRequest
+		conn   port.ExternalConnector
+		ops    port.GitHubOperations
+		ok     bool
+	}
+	referenceURLs := map[string]bool{}
+	var jobs []prJob
+	seenGlobal := make(map[string]bool)
+	for _, cid := range rel.IncludedCases {
+		var c *caseflow.Case
+		if preloaded != nil {
+			c = preloaded[cid]
+		}
+		if c == nil {
+			var err error
+			c, err = s.LoadCase(ctx, cid)
+			if err != nil || c == nil {
+				continue
+			}
+		}
+		if rel.Zone == zone.Open && c.Zone != zone.Open {
+			continue
+		}
+		prs := collectCasePullRequests(c)
+		if len(prs) == 0 {
+			for _, entry := range s.CaseAgentOutputsForLoaded(c, c.Zone, nil) {
+				for _, match := range githubPRURLRe.FindAllStringSubmatch(entry.Excerpt, -1) {
+					referenceURLs["https://github.com/"+match[1]+"/pull/"+match[2]] = true
+				}
+			}
+		}
+		for _, pr := range prs {
+			conn, ops, ok := s.resolveGitHubOpsConnector(rel, pr.Connector, pr.Repo)
+			if ok && pr.Repo == "" {
+				pr.Repo = conn.Target()
+			}
+			if len(allowedRepos) > 0 {
+				repoSlug := strings.ToLower(strings.TrimSpace(pr.Repo))
+				if repoSlug == "" && ok {
+					repoSlug = strings.ToLower(strings.TrimSpace(conn.Target()))
+				}
+				if repoSlug != "" && !allowedRepos[repoSlug] {
+					continue
+				}
+			}
+			dedupKey := fmt.Sprintf("%s#%d", strings.ToLower(strings.TrimSpace(pr.Repo)), pr.Number)
+			if pr.Repo == "" {
+				dedupKey = fmt.Sprintf("conn:%s#%d", strings.ToLower(strings.TrimSpace(pr.Connector)), pr.Number)
+			}
+			if seenGlobal[dedupKey] {
+				continue
+			}
+			seenGlobal[dedupKey] = true
+			jobs = append(jobs, prJob{caseID: c.ID, pr: pr, conn: conn, ops: ops, ok: ok})
+		}
+	}
+	if len(jobs) == 0 && len(referenceURLs) == 0 {
+		return nil
+	}
+	items := make([]delivery.ReleasePRStatus, len(jobs))
+	const maxPRConcurrency = 6
+	sem := make(chan struct{}, maxPRConcurrency)
+	var wg sync.WaitGroup
+	for idx, job := range jobs {
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(i int, j prJob) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			pr := j.pr
+			conn, ops, ok := j.conn, j.ops, j.ok
+			st := delivery.ReleasePRStatus{
+				CaseID:     j.caseID,
+				Connector:  strings.TrimSpace(pr.Connector),
+				Repo:       strings.TrimSpace(pr.Repo),
+				Number:     pr.Number,
+				Title:      strings.TrimSpace(pr.Title),
+				URL:        strings.TrimSpace(pr.URL),
+				HeadBranch: strings.TrimSpace(pr.HeadBranch),
+				BaseBranch: strings.TrimSpace(pr.BaseBranch),
+				HeadSHA:    strings.TrimSpace(pr.HeadSHA),
+				State:      "unknown",
+			}
+			if !ok {
+				st.Error = "연결된 GitHub 커넥터를 찾을 수 없습니다"
+				items[i] = st
+				return
+			}
+			st.Connector = conn.Name()
+			if st.Repo == "" {
+				st.Repo = strings.TrimSpace(conn.Target())
+			}
+			var (
+				detail port.GitHubPRDetail
+				err    error
+			)
+			if summaryOps, ok := ops.(interface {
+				GetPullRequestSummary(ctx context.Context, number int) (port.GitHubPRDetail, error)
+			}); ok {
+				detail, err = summaryOps.GetPullRequestSummary(ctx, pr.Number)
+			} else {
+				detail, err = ops.GetPullRequestDetail(ctx, pr.Number)
+			}
+			if err != nil {
+				st.Error = err.Error()
+				items[i] = st
+				return
+			}
+			st.Title = firstNonEmptyString(strings.TrimSpace(detail.Title), st.Title)
+			st.URL = firstNonEmptyString(strings.TrimSpace(detail.URL), st.URL)
+			st.HeadBranch = firstNonEmptyString(strings.TrimSpace(detail.HeadRef), st.HeadBranch)
+			st.BaseBranch = strings.TrimSpace(detail.BaseRef)
+			st.HeadSHA = firstNonEmptyString(strings.TrimSpace(detail.HeadSHA), st.HeadSHA)
+			if pinned, hasPinned := rel.PinnedPRFor(st.Repo, st.Number); hasPinned {
+				st.PinnedHeadSHA = pinned.HeadSHA
+				if !detail.Merged && st.HeadSHA != "" && pinned.HeadSHA != "" && !strings.EqualFold(st.HeadSHA, pinned.HeadSHA) {
+					st.HeadSHADrifted = true
+				}
+			}
+			st.Draft = detail.Draft
+			st.Merged = detail.Merged
+			if detail.Merged {
+				st.MergeSHA = detail.MergeSHA
+			}
+			st.Mergeable = detail.Mergeable
+			st.State = delivery.NormalizePRState(detail.State, detail.Merged)
+			if !detail.Merged && st.State == delivery.PRStateOpen && st.HeadSHA != "" {
+				if ciProv, hasCI := conn.(port.CIStatusProvider); hasCI {
+					if checks, ciErr := ciProv.FetchCommitCIStatus(ctx, st.HeadSHA, nil); ciErr == nil {
+						st.CIStatus, st.CISummary = summarizePRCI(checks)
+					}
+				}
+			}
+			items[i] = st
+		}(idx, job)
+	}
+	wg.Wait()
+	if len(items) == 0 && len(referenceURLs) == 0 {
+		return nil
+	}
+	rep := &delivery.ReleasePRReport{
+		ReferenceURLs: slices.Sorted(maps.Keys(referenceURLs)),
+		PullRequests:  items,
+		AllMerged:     len(items) > 0,
+		CheckedAt:     time.Now().UTC(),
+	}
+	for _, it := range items {
+		if it.Merged {
+			rep.MergedCount++
+			continue
+		}
+		rep.AllMerged = false
+		if it.State == "open" {
+			rep.OpenCount++
+			if it.Mergeable != nil && !*it.Mergeable {
+				rep.ConflictCount++
+			}
+		}
+	}
+	return rep
+}
+
+func firstNonEmptyString(vals ...string) string {
+	for _, v := range vals {
+		if strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
+}

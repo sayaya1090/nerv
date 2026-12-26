@@ -22,8 +22,8 @@ func TestInvalidateReleaseExternalCache_PreservesStaleSnapshotForAsyncRefresh(t 
 	t.Cleanup(bgCancel)
 	srv := &Server{
 		svc:             app.NewService(st, nil),
-		bgCtx:           bgCtx,
-		releaseExtCache: newReleaseExternalCache(30 * time.Second),
+		caseExecManager: newCaseExecManager(bgCtx, bgCancel),
+		releaseWatcher:  newReleaseWatcher(30 * time.Second),
 	}
 	rel := delivery.Release{
 		ReleaseID: "REL-STALE-1",
