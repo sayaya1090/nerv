@@ -26,8 +26,8 @@ test('Carousel.java syncs mobile track height to active slide and resets on stac
   );
 });
 
-test('console.css configures mobile carousel height transition and stack mode auto height', () => {
-  const css = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/console.css'), 'utf8');
-  assert.match(css, /\.kanban-board\.case-board > \.lanes\s*\{[^}]*align-items:\s*start;[^}]*overflow-y:\s*hidden;[^}]*transition:\s*height 180ms ease;/s);
-  assert.match(css, /\.kanban-board\[data-carousel-mode="stack"\] \.lanes\s*\{[^}]*height:\s*auto !important;[^}]*overflow-y:\s*visible;/s);
+test('CASE-NERV-820: mobile carousel height sync is verified in real Chromium Playwright E2E', () => {
+  const e2e = fs.readFileSync(path.join(uiRoot, 'test/e2e-console-regressions.cjs'), 'utf8');
+  assert.match(e2e, /mobile \/cases must render \.kanban-board\.case-board > \.lanes/);
+  assert.match(e2e, /data-carousel-active="true"/);
 });

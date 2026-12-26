@@ -14,6 +14,7 @@ import com.google.gwt.core.client.EntryPoint;
 import com.google.gwt.http.client.URL;
 import com.google.gwt.json.client.JSONObject;
 import com.google.gwt.json.client.JSONValue;
+import dev.sayaya.nerv.bridge.DecisionKind;
 import dev.sayaya.nerv.bridge.Host;
 import elemental2.core.JsDate;
 import elemental2.dom.DomGlobal;
@@ -205,7 +206,8 @@ final class InboxDecisionCard {
                 hdrCode.appendChild(DomGlobal.document.createTextNode(origCode));
                 String targetRoute;
                 int colon = refId.indexOf(':');
-                if (("milestone_waive".equals(kind) || "release_failure_triage".equals(kind)) && colon > 0 && colon + 1 < refId.length()) {
+                DecisionKind kindEnum = DecisionKind.fromWire(kind);
+                if ((kindEnum == DecisionKind.MILESTONE_WAIVE || kindEnum == DecisionKind.RELEASE_FAILURE_TRIAGE) && colon > 0 && colon + 1 < refId.length()) {
                     targetRoute = "/releases/" + URL.encodePathSegment(refId.substring(0, colon))
                             + "?milestone=" + URL.encodeQueryString(refId.substring(colon + 1));
                 } else {
@@ -282,7 +284,8 @@ final class InboxDecisionCard {
         }
 
         JSONObject review = obj(row, "declassify");
-        boolean declass = "declassify".equals(kind);
+        DecisionKind kindEnum = DecisionKind.fromWire(kind);
+        boolean declass = kindEnum == DecisionKind.DECLASSIFY;
         boolean reviewable = review != null && !str(review, "source_sha256").isEmpty() && !str(review, "public_payload_sha256").isEmpty();
         if (reviewable) {
             HTMLElement declassMeta = add(detailTarget, "div", "");
@@ -419,7 +422,7 @@ final class InboxDecisionCard {
         } else {
             for (JSONValue item : evItems) {
                 String line = humanizeEvidenceLine(item.isString().stringValue());
-                if ("agent_clarify".equals(kind)) renderMarkdown(detailTarget, item.isString().stringValue());
+                if (kindEnum == DecisionKind.AGENT_CLARIFY) renderMarkdown(detailTarget, item.isString().stringValue());
                 else if (!line.isEmpty()) {
                     HTMLElement bq = add(detailTarget, "blockquote", "");
                     bq.className = "md-quote";
@@ -431,7 +434,7 @@ final class InboxDecisionCard {
         String snapshot = str(payload, "snapshot_token");
 
 
-        final boolean isEditableCaseProposal = "case_propose".equals(kind) && !alreadyResolved;
+        final boolean isEditableCaseProposal = kindEnum.isCaseProposal() && !alreadyResolved;
         final InboxProposalEditor.ProposalBaseline proposalBaseline = isEditableCaseProposal
                 ? proposalEditor.render(c, payload, row, id, caseId, cardKey)
                 : new InboxProposalEditor.ProposalBaseline();
@@ -444,11 +447,11 @@ final class InboxDecisionCard {
             JSONObject option = item.isObject();
             String key = str(option, "option_id"), label = str(option, "label");
             if (declass && !reviewable && isApprovalChoice(row, key)) continue;
-            if ("agent_clarify".equals(kind) && ("resume_autonomous".equals(key) || "complete_without_changes".equals(key))) {
+            if (kindEnum == DecisionKind.AGENT_CLARIFY && ("resume_autonomous".equals(key) || "complete_without_changes".equals(key))) {
                 clarifySecondary.add(option);
                 continue;
             }
-            if ("answer_text".equals(key) && "agent_clarify".equals(kind)) {
+            if ("answer_text".equals(key) && kindEnum == DecisionKind.AGENT_CLARIFY) {
                 HTMLElement form = add(optionsStack, "div", "");
                 form.className = "inbox-answer-form";
                 HTMLElement input = add(form, "md-outlined-text-field", "");
@@ -473,7 +476,7 @@ final class InboxDecisionCard {
                 continue;
             }
             boolean isApproval = isApprovalChoice(row, key);
-            boolean isClarifyAnswer = "agent_clarify".equals(kind) && key.startsWith("answer_");
+            boolean isClarifyAnswer = kindEnum == DecisionKind.AGENT_CLARIFY && key.startsWith("answer_");
             boolean primary = key.equals(str(row, "recommendation"));
             HTMLElement choice = add(optionsStack, "section", "");
             choice.className = isClarifyAnswer ? "inbox-option-row is-clarify-choice" : "inbox-option-row";
@@ -523,8 +526,8 @@ final class InboxDecisionCard {
             if (highRisk && isApproval && !alreadyResolved) {
                 gatedApprovalButtons.add(btn);
             }
-            boolean quickConfirm = ("case_propose".equals(kind) && ("admit_case".equals(key) || key.startsWith("merge_case:")))
-                    || ("agent_clarify".equals(kind) && ("resume_autonomous".equals(key) || "complete_without_changes".equals(key)));
+            boolean quickConfirm = (kindEnum.isCaseProposal() && ("admit_case".equals(key) || key.startsWith("merge_case:")))
+                    || (kindEnum == DecisionKind.AGENT_CLARIFY && ("resume_autonomous".equals(key) || "complete_without_changes".equals(key)));
             btn.addEventListener("click", evt -> {
                 if (highRisk && isApproval && !alreadyResolved) {
                     String confirmLabel = buildHighRiskConfirmLabel(label, str(row, "ref_id"), evItems);
@@ -570,7 +573,7 @@ final class InboxDecisionCard {
                 String label = key.equals("defer")
                         ? Labels.t("inbox.s019", "결정 보류")
                         : (key.equals("abort_case")
-                        ? ("case_propose".equals(kind) ? Labels.t("inbox.s061", "제안 기각") : Labels.t("inbox.s020", "케이스 중단"))
+                        ? (kindEnum.isCaseProposal() ? Labels.t("inbox.s061", "제안 기각") : Labels.t("inbox.s020", "케이스 중단"))
                         : key);
                 if ("defer".equals(key)) {
                     actionWithIcon(controls, label, () -> Host.resolve(caseId, id, key, label, snapshot, ""), false, Icons.CLOCK, false);

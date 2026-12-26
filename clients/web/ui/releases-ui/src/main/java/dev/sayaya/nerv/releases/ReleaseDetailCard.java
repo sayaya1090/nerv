@@ -4,6 +4,7 @@ import com.google.gwt.http.client.URL;
 import com.google.gwt.json.client.JSONObject;
 import com.google.gwt.json.client.JSONValue;
 import dev.sayaya.nerv.bridge.Host;
+import dev.sayaya.nerv.bridge.ReleaseState;
 import dev.sayaya.nerv.components.Icons;
 import dev.sayaya.nerv.components.Labels;
 import dev.sayaya.nerv.components.RxBindings;
@@ -85,11 +86,12 @@ final class ReleaseDetailCard {
         String tone;
         String cardBadge;
         String stageAccentClass;
-        if ("rolled_back".equals(state) || "rollback_failed".equals(state)) {
+        ReleaseState relState = ReleaseState.fromWire(state);
+        if (relState == ReleaseState.ROLLED_BACK || "rollback_failed".equals(state)) {
             tone = "error";
             cardBadge = Releases.releaseStateLabel(state);
             stageAccentClass = "card-stage-error";
-        } else if (stageDone || "released".equals(state)) {
+        } else if (stageDone || relState == ReleaseState.RELEASED) {
             tone = "done";
             cardBadge = stageDone ? "✓ " + Labels.t("releases.s053", "배포 완료") : Releases.releaseStateLabel(state);
             stageAccentClass = "card-stage-done";
@@ -148,12 +150,12 @@ final class ReleaseDetailCard {
         }
 
         // 1. Top single primary CTA bar + grouped secondary actions (zero-scroll access)
-        boolean isFinalized = "released".equals(state) || "rolled_back".equals(state);
-        boolean inFlight = "deploying".equals(state) || "rolling_back".equals(state);
+        boolean isFinalized = relState.isFinalized();
+        boolean inFlight = relState.isInFlight();
         boolean rollbackFailed = "rollback_failed".equals(state);
         boolean canEdit = canManage && !isFinalized && !inFlight && !rollbackFailed;
         boolean canDeploy = canManage && isReady && canEdit && !stageDone && blockedUps.isEmpty();
-        boolean canRollback = canManage && canRevert && ("released".equals(state) || rollbackFailed);
+        boolean canRollback = canManage && canRevert && (relState == ReleaseState.RELEASED || rollbackFailed);
         boolean canVault = canManage && bool(row, "can_export_vault");
         boolean canWiki = canManage && bool(row, "can_publish_wiki");
         boolean showProdCue = isProdStage && (canDeploy || inFlight);

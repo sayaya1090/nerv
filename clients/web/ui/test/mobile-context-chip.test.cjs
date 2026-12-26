@@ -43,8 +43,8 @@ test('CASE-NERV-780 / CASE-NERV-813: mobile context chip exposes data-zone, data
 
   assert.match(navJs, /setAttribute\("data-zone",\s*activeZone\)/);
   assert.match(navJs, /setAttribute\("data-workspace-id",/);
-  assert.match(navJs, /setAttribute\("data-popover-state",\s*"open"\)/);
-  assert.match(navJs, /setAttribute\("data-popover-state",\s*"closed"\)/);
+  assert.match(navJs, /setAttribute\("data-popover-state",\s*NERV_ENUMS\.POPOVER_STATE\.OPEN\)/);
+  assert.match(navJs, /setAttribute\("data-popover-state",\s*NERV_ENUMS\.POPOVER_STATE\.CLOSED\)/);
 
   // Actual computed visibility, boundingBox height/width, and horizontal overflow are verified in real Chromium:
   assert.match(e2e, /getComputedStyle\(anchor\)\.display/);

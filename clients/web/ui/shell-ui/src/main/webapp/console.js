@@ -21,6 +21,45 @@
     projects:"PROJECTS", inbox:"DECISIONS", cases:"CASES", seats:"COMPANIONS", releases:"RELEASES",
     agents:"RUNTIMES", hub:"ARTIFACTS", cost:"TELEMETRY", settings:"SETTINGS", onboarding:"ONBOARDING"
   };
+  // Shared domain & UI data-* Enum constants (CASE-NERV-820)
+  const NERV_ENUMS = Object.freeze({
+    ZONE: Object.freeze({ SECURE: "secure", OPEN: "open" }),
+    POPOVER_STATE: Object.freeze({ OPEN: "open", CLOSED: "closed" }),
+    DOCK_STATE: Object.freeze({ OPEN: "open", CLOSED: "closed" }),
+    CASE_STATE: Object.freeze({
+      TRIAGE: "triage",
+      INVESTIGATING: "investigating",
+      COORDINATING: "coordinating",
+      CELL_RUNNING: "cell_running",
+      BLOCKED_ON_DECISION: "blocked_on_decision",
+      AT_RISK: "at_risk",
+      VERIFIED: "verified",
+      CLOSED: "closed",
+    }),
+    DECISION_KIND: Object.freeze({
+      CASE_PROPOSE: "case_propose",
+      CASE_PROPOSAL: "case_proposal",
+      DEPLOY_APPROVE: "deploy_approve",
+      MILESTONE_WAIVE: "milestone_waive",
+      RELEASE_FAILURE_TRIAGE: "release_failure_triage",
+      AGENT_CLARIFY: "agent_clarify",
+      DECLASSIFY: "declassify",
+      PROTECTED_PATHS: "protected_paths",
+      PACT_RATIFY: "pact_ratify",
+    }),
+    RELEASE_STATE: Object.freeze({
+      PLANNING: "planning",
+      TESTING: "testing",
+      READY: "ready",
+      DEPLOYING: "deploying",
+      RELEASED: "released",
+      ROLLING_BACK: "rolling_back",
+      ROLLED_BACK: "rolled_back",
+      ABORTED: "aborted",
+    }),
+    WORKLOAD_COL: Object.freeze({ QUEUED: "queued", RUNNING: "running", DONE: "done" }),
+    WORK_KIND: Object.freeze({ CASE: "case", ROUTINE: "routine" }),
+  });
   const modules = new Map();
   const loading = new Map();
   let token = "", zone = "", manager = false, menus = [], epoch = 0, page = 0;
@@ -2742,10 +2781,10 @@
     }
     DrawerStore.setMobileContextOpen(true);
     pop.hidden = false;
-    pop.setAttribute("data-popover-state", "open");
+    pop.setAttribute("data-popover-state", NERV_ENUMS.POPOVER_STATE.OPEN);
     if (chip) {
       chip.setAttribute("aria-expanded", "true");
-      chip.setAttribute("data-popover-state", "open");
+      chip.setAttribute("data-popover-state", NERV_ENUMS.POPOVER_STATE.OPEN);
     }
   }
 
@@ -2755,11 +2794,11 @@
     DrawerStore.setMobileContextOpen(false);
     if (pop) {
       pop.hidden = true;
-      pop.setAttribute("data-popover-state", "closed");
+      pop.setAttribute("data-popover-state", NERV_ENUMS.POPOVER_STATE.CLOSED);
     }
     if (chip) {
       chip.setAttribute("aria-expanded", "false");
-      chip.setAttribute("data-popover-state", "closed");
+      chip.setAttribute("data-popover-state", NERV_ENUMS.POPOVER_STATE.CLOSED);
     }
   }
 
@@ -2782,8 +2821,8 @@
     const workspaces = Array.isArray(data?.workspaces) ? data.workspaces : [];
     const hasWorkspaces = workspaces.length > 0;
     const canResetAll = Boolean(data?.node_admin);
-    const activeZone = zone === "open" ? "open" : "secure";
-    const zoneLabel = activeZone === "open"
+    const activeZone = zone === NERV_ENUMS.ZONE.OPEN ? NERV_ENUMS.ZONE.OPEN : NERV_ENUMS.ZONE.SECURE;
+    const zoneLabel = activeZone === NERV_ENUMS.ZONE.OPEN
       ? t("shell.zone.open", "개방 구역")
       : t("shell.zone.secure", "보안 구역");
     const allLabel = t("auth.nodeScope", "노드 전체");
@@ -2795,7 +2834,7 @@
     chip.hidden = !hasWorkspaces && !canSwitchZone;
     chip.setAttribute("data-zone", activeZone);
     chip.setAttribute("data-workspace-id", workspaceID || "");
-    const popState = DrawerStore.isMobileContextOpen() ? "open" : "closed";
+    const popState = DrawerStore.isMobileContextOpen() ? NERV_ENUMS.POPOVER_STATE.OPEN : NERV_ENUMS.POPOVER_STATE.CLOSED;
     chip.setAttribute("data-popover-state", popState);
     const pop = $("mobile-context-popover");
     if (pop) pop.setAttribute("data-popover-state", popState);
@@ -10932,7 +10971,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
 
     dockOpen = nextOpen;
     if (typeof DockStore !== "undefined") DockStore.setOpen(nextOpen);
-    const dockStateAttr = dockOpen ? "open" : "closed";
+    const dockStateAttr = dockOpen ? NERV_ENUMS.DOCK_STATE.OPEN : NERV_ENUMS.DOCK_STATE.CLOSED;
     if (dock) dock.setAttribute("data-dock-state", dockStateAttr);
     if (drawer) drawer.setAttribute("data-dock-state", dockStateAttr);
     if (dockOpen$ && dockOpen$.getValue() !== nextOpen) dockOpen$.next(nextOpen);
@@ -16101,6 +16140,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     });
   }
   window.NervConsole=Object.freeze({
+    ENUMS: NERV_ENUMS,
     stores: ShellStores,
     register, renderPanel, onPageCleanup, start, go, syncURL, decideHandoff, openHandoffCase, openHandoffDock, consumePreferredCaseTab, manageUsers:()=>queueMicrotask(()=>{openUserManagement();}), configureOIDC,
     setContextFocus,

@@ -702,7 +702,7 @@
 
     dockOpen = nextOpen;
     if (typeof DockStore !== "undefined") DockStore.setOpen(nextOpen);
-    const dockStateAttr = dockOpen ? "open" : "closed";
+    const dockStateAttr = dockOpen ? NERV_ENUMS.DOCK_STATE.OPEN : NERV_ENUMS.DOCK_STATE.CLOSED;
     if (dock) dock.setAttribute("data-dock-state", dockStateAttr);
     if (drawer) drawer.setAttribute("data-dock-state", dockStateAttr);
     if (dockOpen$ && dockOpen$.getValue() !== nextOpen) dockOpen$.next(nextOpen);

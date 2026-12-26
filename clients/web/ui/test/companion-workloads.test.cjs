@@ -23,9 +23,9 @@ test('CASE-NERV-558 / CASE-NERV-581: Agents.java renders companion x status swim
   assert.match(agentsJava, /sec\.id\s*=\s*"companion-workloads-panel"/, 'Agents.java must render #companion-workloads-panel');
   assert.match(agentsJava, /scroll\.id\s*=\s*"companion-workloads-grid"/, 'Agents.java must render #companion-workloads-grid');
   assert.match(agentsJava, /workload-matrix-table/, 'Agents.java must render companion x status swimlane matrix table');
-  assert.match(agentsJava, /appendWorkloadColHeader\(headRow,\s*"queued"/, 'matrix must include queued column');
-  assert.match(agentsJava, /appendWorkloadColHeader\(headRow,\s*"running"/, 'matrix must include running column');
-  assert.match(agentsJava, /appendWorkloadColHeader\(headRow,\s*"done"/, 'matrix must include done column');
+  assert.match(agentsJava, /appendWorkloadColHeader\(headRow,\s*WorkloadCol\.QUEUED\.wire\(\)/, 'matrix must include queued column');
+  assert.match(agentsJava, /appendWorkloadColHeader\(headRow,\s*WorkloadCol\.RUNNING\.wire\(\)/, 'matrix must include running column');
+  assert.match(agentsJava, /appendWorkloadColHeader\(headRow,\s*WorkloadCol\.DONE\.wire\(\)/, 'matrix must include done column');
   assert.match(agentsJava, /squad-row-head workload-row-head/, 'each companion must render as a matrix row header');
   assert.match(agentsJava, /final String deckKey = seatId \+ ":" \+ colKey;/, 'each matrix cell must support independent card deck expansion');
   assert.match(agentsJava, /workload-kcard/, 'work items must render as compact task cards');

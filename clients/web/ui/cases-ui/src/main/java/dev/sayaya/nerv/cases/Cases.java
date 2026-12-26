@@ -16,6 +16,7 @@ import com.google.gwt.json.client.JSONBoolean;
 import com.google.gwt.json.client.JSONObject;
 import com.google.gwt.json.client.JSONString;
 import com.google.gwt.json.client.JSONValue;
+import dev.sayaya.nerv.bridge.CaseState;
 import dev.sayaya.nerv.bridge.Host;
 import dev.sayaya.nerv.components.FlowGraph;
 import dev.sayaya.nerv.components.SquadMatrix;
@@ -201,7 +202,7 @@ public class Cases implements EntryPoint {
             } else {
                 activeRows.add(row);
                 String st = str(row, "state");
-                if ("verified".equals(st) || "closed".equals(st) || bool(row, "aborted")) {
+                if (CaseState.fromWire(st).isTerminal() || bool(row, "aborted")) {
                     finalizedUnarchived++;
                 }
             }

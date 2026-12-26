@@ -11,7 +11,9 @@ import com.google.gwt.json.client.JSONObject;
 import com.google.gwt.json.client.JSONArray;
 import com.google.gwt.json.client.JSONValue;
 import com.google.gwt.storage.client.Storage;
+import dev.sayaya.nerv.bridge.CaseState;
 import dev.sayaya.nerv.bridge.Host;
+import dev.sayaya.nerv.bridge.ReleaseState;
 import dev.sayaya.nerv.components.FlowGraph;
 import com.google.gwt.json.client.JSONString;
 import elemental2.dom.DOMRect;
@@ -253,8 +255,8 @@ final class ReleasePipelineGraph {
             if (archivedRelIds.contains(rid)) continue;
             String nid = "rel:" + rid;
             boolean isReady = bool(ready, "ready");
-            String rState = str(r, "state");
-            String tone = "released".equals(rState) ? "done" : (isReady ? "active" : "warn");
+            ReleaseState rState = ReleaseState.fromWire(str(r, "state"));
+            String tone = rState == ReleaseState.RELEASED ? "done" : (isReady ? "active" : "warn");
             List<FlowGraph.Chip> relChips = new ArrayList<>();
             String ver = str(r, "version").trim();
             if (!ver.isEmpty()) relChips.add(new FlowGraph.Chip(ver, "active", null));
@@ -266,7 +268,7 @@ final class ReleasePipelineGraph {
                     rid,
                     str(r, "title"),
                     "",
-                    "released".equals(rState) ? Labels.t("releases.s008", "배포됨") : (isReady ? Labels.t("releases.s009", "준비 완료") : Labels.t("releases.s010", "관문 대기")),
+                    rState == ReleaseState.RELEASED ? Labels.t("releases.s008", "배포됨") : (isReady ? Labels.t("releases.s009", "준비 완료") : Labels.t("releases.s010", "관문 대기")),
                     tone,
                     3,
                     null
@@ -360,8 +362,9 @@ final class ReleasePipelineGraph {
         boolean isReleased = c != null && bool(c, "released");
         String gateMeta = c == null ? "" : (Labels.t("releases.s007", "관문 ") + str(c, "gates_passed") + "/" + str(c, "gates_total"));
         String meta = repoId.isEmpty() ? gateMeta : ("[" + repoId + "] " + gateMeta);
-        String tone = ("verified".equals(st) || "closed".equals(st)) ? "done"
-                : (("at_risk".equals(st) || "blocked_on_decision".equals(st)) ? "error" : "active");
+        CaseState caseState = CaseState.fromWire(st);
+        String tone = caseState.isTerminal() ? "done"
+                : (caseState.isAlert() ? "error" : "active");
         boolean selectable = Host.canManage() && !isReleased;
         boolean isSel = host.selectedCases.contains(cid);
         boolean disabled = selectable && !host.selectedRepo.isEmpty() && !repoId.isEmpty() && !host.selectedRepo.equals(repoId);

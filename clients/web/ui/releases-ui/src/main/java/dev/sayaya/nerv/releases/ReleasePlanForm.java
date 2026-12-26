@@ -12,7 +12,9 @@ import com.google.gwt.json.client.JSONObject;
 import com.google.gwt.json.client.JSONArray;
 import com.google.gwt.json.client.JSONValue;
 import com.google.gwt.storage.client.Storage;
+import dev.sayaya.nerv.bridge.CaseState;
 import dev.sayaya.nerv.bridge.Host;
+import dev.sayaya.nerv.bridge.ReleaseState;
 import dev.sayaya.nerv.components.FlowGraph;
 import com.google.gwt.json.client.JSONString;
 import elemental2.dom.DOMRect;
@@ -82,7 +84,7 @@ final class ReleasePlanForm {
                 if (r == null) continue;
                 String st = str(r, "state");
                 if (host.editingReleaseId.equals(str(r, "release_id"))
-                        && !"released".equals(st) && !"rolled_back".equals(st)) {
+                        && !ReleaseState.fromWire(st).isFinalized()) {
                     editingRel = r;
                     break;
                 }
@@ -597,7 +599,7 @@ final class ReleasePlanForm {
                     HTMLElement rb = add(chip, "span", cRepo);
                     rb.className = "badge neutral";
                 }
-                if ("verified".equals(state) || "closed".equals(state)) {
+                if (CaseState.fromWire(state).isTerminal()) {
                     HTMLElement sb = add(chip, "span", Labels.t("releases.plan.caseDoneShort", "완료"));
                     sb.className = "badge done";
                 }
