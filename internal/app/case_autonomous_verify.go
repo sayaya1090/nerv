@@ -273,6 +273,12 @@ func (s *Service) solveCaseBySteps(
 			if len(tampered) > 0 || execErr != nil {
 				statusStr = OutputStatusFailed
 			}
+			if len(tampered) == 0 && execCtx.Err() != nil {
+				statusStr = OutputStatusInterrupted
+				if execErr == nil {
+					execErr = execCtx.Err()
+				}
+			}
 			_ = s.RecordCaseAgentOutput(c.Zone, CaseAgentOutputEntry{
 				RunID:          runID,
 				CaseID:         c.ID,
@@ -294,7 +300,9 @@ func (s *Service) solveCaseBySteps(
 			stillAssigned := false
 			for _, step := range s.ListCaseSteps(c.ID, c.Zone, c.Zone) {
 				if step.StepID == workingSteps[i].StepID {
-					stillAssigned = step.Status == "in_progress" && step.AssignedSeat == stepSeatID && step.AssignedSession == stepSessID
+					// A streamed done marker cannot turn a failed execution into success.
+					sameOwner := step.AssignedSeat == stepSeatID && step.AssignedSession == stepSessID
+					stillAssigned = sameOwner && (step.Status == "in_progress" || execErr != nil)
 					workingSteps[i].Todos = step.Todos
 					break
 				}
@@ -344,10 +352,10 @@ func (s *Service) solveCaseBySteps(
 					BeforeReturn:   release,
 				})
 			}
-			if fresh, err := s.LoadCase(ctx, c.ID); err != nil {
+			if fresh, events, err := s.LoadCaseWithEvents(ctx, c.ID); err != nil {
 				release()
 				return AutonomousSolveResult{}, err
-			} else if fresh.Aborted || hasUnresolvedBlockingDecision(fresh) {
+			} else if fresh.Aborted || hasUnresolvedBlockingDecision(fresh) || operatorHold(fresh, events) != "" {
 				return s.finalizeHaltedTurn(ctx, turnHaltRequest{
 					Reason:        turnHaltCaseBlockedOrAborted,
 					Case:          c,
@@ -702,7 +710,7 @@ func (s *Service) ListShutdownPausedCases(ctx context.Context) ([]*caseflow.Case
 		if err != nil || c == nil || c.Aborted || c.State != caseflow.Coordinating {
 			continue
 		}
-		if strings.TrimSpace(c.AssignedSeat) == "" || hasUnresolvedBlockingDecision(c) {
+		if strings.TrimSpace(c.AssignedSeat) == "" || hasUnresolvedBlockingDecision(c) || operatorHold(c, evs) != "" {
 			continue
 		}
 		if s.GetCaseArchive(c.ID, zone.Secure, c.Zone).Archived {
@@ -791,7 +799,7 @@ func (s *Service) pauseForCaseTime(ctx context.Context, c *caseflow.Case, seat, 
 		return AutonomousSolveResult{}, err
 	}
 	result := AutonomousSolveResult{CaseID: c.ID, SeatID: seat, SessionID: session, ResultingHillState: fresh.State}
-	if hasUnresolvedBlockingDecision(fresh) || fresh.Aborted {
+	if hasUnresolvedBlockingDecision(fresh) || fresh.Aborted || operatorHold(fresh, events) != "" {
 		return result, nil
 	}
 	decision := caseflow.DecisionItem{

@@ -270,8 +270,8 @@ func TestAutoPromoteNonProdStagesSkipsProduction(t *testing.T) {
 	}
 }
 
-func TestUpdateReleasePlan_ResetFromStagePreservesUpstream(t *testing.T) {
-	t.Parallel()
+func newStagedRelease(t *testing.T) (*Service, delivery.Release) {
+	t.Helper()
 	ctx := context.Background()
 	st, err := jsonl.New(t.TempDir())
 	if err != nil {
@@ -306,6 +306,15 @@ func TestUpdateReleasePlan_ResetFromStagePreservesUpstream(t *testing.T) {
 				Checklist: []delivery.ChecklistItem{{ID: "c2", Label: "check 2"}}},
 		},
 	}
+	return svc, rel
+}
+
+func TestUpdateReleasePlan_ResetFromStagePreservesUpstream(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	svc, rel := newStagedRelease(t)
+	rel.TestSchedule[0].VerificationCaseID = "CASE-STAGING"
+	rel.TestSchedule[1].VerificationCaseID = "CASE-PROD"
 	raw, _ := json.Marshal(rel)
 	if _, err := svc.store.AppendGlobal(ctx, zone.Secure, ledger.Event{
 		Type:  ledger.ReleasePlanned,
@@ -360,7 +369,10 @@ func TestUpdateReleasePlan_ResetFromStagePreservesUpstream(t *testing.T) {
 	if updated.TestSchedule[1].Status != delivery.MilestonePending {
 		t.Fatalf("expected prod-smoke reset to pending, got %+v", updated.TestSchedule[1])
 	}
-	if len(updated.TestSchedule[1].Comments) != 1 || !strings.Contains(updated.TestSchedule[1].Comments[0].Text, "배포 스크립트 수정") {
+	if updated.TestSchedule[0].VerificationCaseID != "CASE-STAGING" || updated.TestSchedule[1].VerificationCaseID != "" {
+		t.Fatal("partial reset must detach only the downstream verification")
+	}
+	if len(updated.TestSchedule[1].Comments) != 2 || !strings.Contains(updated.TestSchedule[1].Comments[1].Text, "배포 스크립트 수정") {
 		t.Fatalf("expected audit comment on reset stage milestone, got %+v", updated.TestSchedule[1].Comments)
 	}
 }
@@ -887,5 +899,109 @@ func TestAutoPromoteNonProdStages_AutoRequestsProductionDeployApproval(t *testin
 	}
 	if !foundSha2 {
 		t.Fatalf("expected pending deploy_approve bound to sha2, got %+v", decsAfterSha2)
+	}
+}
+
+func TestReleaseReplanInvalidatesVerificationAcrossReplay(t *testing.T) {
+	for _, changeSHA := range []bool{false, true} {
+		name := "same SHA scope change"
+		if changeSHA {
+			name = "new candidate"
+		}
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			svc, rel := newStagedRelease(t)
+			const caseID = "CASE-337"
+			sha := rel.Deployment.CandidateSHA
+			rel.State = delivery.ReleaseTesting
+			rel.StageStates = map[string]delivery.ReleaseState{"st-stg": delivery.ReleaseReleased}
+			rel.StageDeployedSHA = map[string]string{"st-stg": sha}
+			rel.DeploymentReceipts = []delivery.DeploymentReceipt{{ReceiptID: "receipt-3", StageID: "st-stg", CandidateSHA: sha}}
+			m := &rel.TestSchedule[1]
+			m.Mode, m.Status, m.VerificationCaseID = delivery.MilestoneModeAgentAuto, delivery.MilestoneRunning, caseID
+			target := &caseflow.VerificationTarget{ReleaseID: rel.ReleaseID, MilestoneID: m.MilestoneID, StageID: m.StageID, CandidateSHA: sha}
+			scoped := WithMCPCallerScope(ctx, MCPCallerScope{CaseID: caseID, VerificationTarget: target})
+			appendDeployment := func(r delivery.Release) {
+				t.Helper()
+				raw, err := json.Marshal(r)
+				if err != nil {
+					t.Fatal(err)
+				}
+				event := ledger.Event{Type: ledger.ReleaseDeployed, Zone: zone.Secure, Data: raw}
+				event.Actor = ledger.Actor{Kind: "manager", ID: "local"}
+				if _, err := svc.store.AppendGlobal(ctx, zone.Secure, event); err != nil {
+					t.Fatal(err)
+				}
+			}
+			appendDeployment(rel)
+			before, err := svc.ListReleases(ctx, zone.Secure)
+			if err != nil || before[rel.ReleaseID].StageBlockedByUpstream(m.StageID) {
+				t.Fatalf("initial deployment: %v", err)
+			}
+
+			patch := ReleasePlanPatch{HasCases: true, IncludedCases: []string{"CASE-1", "CASE-2"}}
+			if changeSHA {
+				next := strings.Repeat("b", 40)
+				patch = ReleasePlanPatch{CandidateSHA: &next}
+			}
+			updated, err := svc.UpdateReleasePlan(ctx, rel.ReleaseID, patch)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if (updated.Deployment.CandidateSHA != sha) != changeSHA {
+				t.Fatal("unexpected candidate")
+			}
+			for _, reader := range []*Service{svc, NewService(svc.store, nil)} {
+				rels, err := reader.ListReleases(ctx, zone.Secure)
+				if err != nil {
+					t.Fatal(err)
+				}
+				got := rels[rel.ReleaseID]
+				if got.State != delivery.ReleasePlanning || len(got.StageStates) != 0 || len(got.StageDeployedSHA) != 0 || len(got.DeploymentReceipts) != 1 || got.DeploymentReceipts[0].CandidateSHA != sha {
+					t.Fatalf("invalid replay of replan: %+v", got)
+				}
+				reset := got.TestSchedule[1]
+				if reset.VerificationCaseID != "" || reset.Status != delivery.MilestonePending || len(reset.Comments) == 0 || !strings.Contains(reset.Comments[0].Text, caseID) {
+					t.Fatalf("stale verification: %+v", reset)
+				}
+			}
+			write := func(callCtx context.Context) error {
+				_, _, err := svc.UpdateReleaseMilestone(callCtx, rel.ReleaseID, m.MilestoneID, delivery.MilestonePassed, "", "", "qa")
+				return err
+			}
+			if err := write(scoped); !errors.Is(err, ErrInvalidReleaseState) || !strings.Contains(err.Error(), "st-stg") || !strings.Contains(err.Error(), "영수증") {
+				t.Fatalf("expected upstream guidance: %v", err)
+			}
+			if err := svc.checkConsultationTarget(ctx, &caseflow.Case{ID: caseID, Zone: zone.Secure, VerificationTarget: target}, false); !errors.Is(err, ErrInvalidReleaseState) {
+				t.Fatalf("stale consultation could resume: %v", err)
+			}
+			updated.StageStates = map[string]delivery.ReleaseState{"st-stg": delivery.ReleaseReleased}
+			updated.StageDeployedSHA = map[string]string{"st-stg": strings.Repeat("c", 40)}
+			appendDeployment(updated)
+			if err := write(ctx); !errors.Is(err, ErrInvalidReleaseState) {
+				t.Fatalf("mismatched deployment: %v", err)
+			}
+			updated.StageDeployedSHA["st-stg"] = updated.Deployment.CandidateBindingHash()
+			updated.State = delivery.ReleaseTesting
+			appendDeployment(updated)
+			if err := write(scoped); !errors.Is(err, ErrVerificationMilestoneScopeDenied) {
+				t.Fatalf("old case after redeploy: %v", err)
+			}
+			if _, err := svc.bindVerificationCaseToMilestone(ctx, updated, updated.TestSchedule[1], "CASE-NEW", "qa"); err != nil {
+				t.Fatal(err)
+			}
+			if err := write(scoped); !errors.Is(err, ErrVerificationMilestoneScopeDenied) {
+				t.Fatalf("replaced verification could still write: %v", err)
+			}
+			newTarget := *target
+			newTarget.CandidateSHA = updated.Deployment.CandidateSHA
+			if _, err := svc.OpenCaseWithOptions(ctx, OpenCaseOptions{ID: "CASE-NEW", Goal: "reverify", Zone: zone.Secure, MaxMinutes: 30, MaxCostUSD: 2, VerificationTarget: &newTarget}); err != nil {
+				t.Fatal(err)
+			}
+			current := WithMCPCallerScope(ctx, MCPCallerScope{CaseID: "CASE-NEW", VerificationTarget: &newTarget})
+			if err := write(current); err != nil {
+				t.Fatalf("valid deployment: %v", err)
+			}
+		})
 	}
 }

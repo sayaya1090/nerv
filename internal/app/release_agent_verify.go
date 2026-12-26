@@ -16,11 +16,69 @@ import (
 	"github.com/sayaya1090/nerv/internal/port"
 )
 
+func checkMilestoneUpstream(rel delivery.Release, stage string) error {
+	up, blocked := rel.BlockingUpstream(stage)
+	if !blocked {
+		return nil
+	}
+	history := ""
+	if slices.ContainsFunc(rel.DeploymentReceipts, func(rc delivery.DeploymentReceipt) bool { return rc.StageID == up }) {
+		history = " 과거 배포 영수증은 계획 재설정 후에도 남지만 현재 배포 완료를 증명하지 않습니다."
+	}
+	return fmt.Errorf("%w: 선행 스테이지 %s의 현재 계획에 유효한 배포가 없습니다.%s %s에서 현재 후보를 검증하고 배포 완료한 뒤 %s 검증을 다시 실행하세요.", ErrInvalidReleaseState, up, history, up, stage)
+}
+
+// Check the binding again inside the milestone write CAS. A consultation can
+// outlive a plan reset, even when the replacement has exactly the same SHA.
+func checkVerificationBinding(rel delivery.Release, m delivery.TestMilestone, caseID string, target *caseflow.VerificationTarget) error {
+	if err := checkMilestoneUpstream(rel, m.StageID); err != nil {
+		return err
+	}
+	if target != nil && (target.ReleaseID != rel.ReleaseID || target.MilestoneID != m.MilestoneID ||
+		target.StageID != m.StageID || target.CandidateSHA != rel.Deployment.CandidateSHA ||
+		caseID == "" || m.VerificationCaseID != caseID || m.Status == delivery.MilestonePending) {
+		return fmt.Errorf("%w: 계획 변경 또는 재검증으로 %s의 검증 연결이 유효하지 않습니다. 현재 릴리즈에서 %s 검증을 다시 실행하세요.", ErrVerificationMilestoneScopeDenied, caseID, m.MilestoneID)
+	}
+	return nil
+}
+
+func (s *Service) checkConsultationTarget(ctx context.Context, c *caseflow.Case, requireResult bool) error {
+	target := c.VerificationTarget
+	if target == nil {
+		return nil
+	}
+	releases, err := s.ListReleases(ctx, c.Zone)
+	if err != nil {
+		return err
+	}
+	rel, ok := releases[target.ReleaseID]
+	if !ok {
+		// Remote consultations can reference a release hosted on another node.
+		return nil
+	}
+	for _, m := range rel.TestSchedule {
+		if m.MilestoneID == target.MilestoneID {
+			if err := checkVerificationBinding(rel, m, c.ID, target); err != nil {
+				return err
+			}
+			if requireResult && m.Status != delivery.MilestonePassed && m.Status != delivery.MilestoneFailed {
+				return fmt.Errorf("%w: %s 검증 결과가 아직 저장되지 않았습니다. 선행 조건과 검증 근거를 확인한 뒤 재개하세요.", ErrInvalidReleaseState, m.MilestoneID)
+			}
+			return nil
+		}
+	}
+	return fmt.Errorf("%w: 현재 계획에 검증 항목 %s이 없습니다", ErrVerificationMilestoneScopeDenied, target.MilestoneID)
+}
+
 // RunReleaseAgentVerificationMilestone creates (idempotently) a read-only verification Case
 // bound to an `agent_auto` release milestone, links `milestone.verification_case_id`,
 // transitions the milestone to `running`, and launches asynchronous read-only verification
 // when a delegate harness is registered for the assigned seat.
 func (s *Service) RunReleaseAgentVerificationMilestone(ctx context.Context, releaseID, milestoneID string, force bool) (delivery.Release, string, error) {
+	// Serialize lookup through binding so concurrent scheduler passes cannot
+	// create orphan cases before the release CAS chooses a winner.
+	s.verificationMu.Lock()
+	defer s.verificationMu.Unlock()
 	releaseID = strings.TrimSpace(releaseID)
 	milestoneID = strings.TrimSpace(milestoneID)
 	if releaseID == "" || milestoneID == "" {
@@ -47,15 +105,43 @@ func (s *Service) RunReleaseAgentVerificationMilestone(ctx context.Context, rele
 	if strings.TrimSpace(ms.Workflow) != "" || strings.TrimSpace(ms.Script) != "" {
 		return delivery.Release{}, "", fmt.Errorf("milestone %q is not an agent_auto checklist milestone", milestoneID)
 	}
-	if ms.StageID != "" && rel.StageBlockedByUpstream(ms.StageID) {
-		return delivery.Release{}, "", fmt.Errorf("%w: upstream stage is not yet deployed for %s", ErrInvalidReleaseState, ms.StageID)
+	if err := checkMilestoneUpstream(rel, ms.StageID); err != nil {
+		return delivery.Release{}, "", err
 	}
 
+	if ms.VerificationCaseID != "" && ms.Status == delivery.MilestoneRunning {
+		current, events, err := s.LoadCaseWithEvents(ctx, ms.VerificationCaseID)
+		if err != nil {
+			return delivery.Release{}, "", err
+		}
+		if current.Aborted || current.State == caseflow.Closed || current.State == caseflow.Verified || unfinishedTodoReason(s.ListCaseSteps(current.ID, current.Zone, current.Zone)) != "" {
+			if !force {
+				return rel, current.ID, nil
+			}
+		}
+		if operatorHold(current, events) != "" || hasUnresolvedBlockingDecision(current) {
+			return rel, current.ID, nil
+		}
+		if save := pendingVerification(events); save != nil && !force && current.VerificationTarget != nil {
+			if current.VerificationTarget.CandidateSHA == rel.Deployment.CandidateSHA {
+				saved, err := s.savePendingVerification(ctx, current, save)
+				if err != nil {
+					return rel, current.ID, err
+				}
+				if saved {
+					releases, err := s.ListReleases(ctx, rel.Zone)
+					return releases[releaseID], current.ID, err
+				}
+			}
+			// A stale submission requires a fresh verification, not the old session.
+			force = true
+		}
+	}
 	candSHA := strings.TrimSpace(rel.Deployment.CandidateSHA)
 	// Hard Constraint 2 (Idempotency): Do not create duplicate verification cases for the same
 	// (release_id, milestone_id, candidate_sha) when an active or passed verification case exists.
-	// Allow re-running when the milestone previously failed so operators/automation can retry cleanly.
-	if !force && ms.Status != delivery.MilestoneFailed && strings.TrimSpace(ms.VerificationCaseID) != "" {
+	// Pending links from older replan events and failed attempts require fresh cases.
+	if !force && ms.Status != delivery.MilestonePending && ms.Status != delivery.MilestoneFailed && strings.TrimSpace(ms.VerificationCaseID) != "" {
 		if ms.Status == delivery.MilestonePassed && (candSHA == "" || ms.VerifiedSHA == candSHA) {
 			return rel, ms.VerificationCaseID, nil
 		}
@@ -103,7 +189,7 @@ func (s *Service) RunReleaseAgentVerificationMilestone(ctx context.Context, rele
 		return delivery.Release{}, "", err
 	}
 
-	updatedRel, err := s.bindVerificationCaseToMilestone(ctx, rel.ReleaseID, ms.MilestoneID, vc.ID, chosenSeat)
+	updatedRel, err := s.bindVerificationCaseToMilestone(ctx, rel, ms, vc.ID, chosenSeat)
 	if err != nil {
 		return delivery.Release{}, "", err
 	}
@@ -129,7 +215,8 @@ func (s *Service) RunReleaseAgentVerificationMilestone(ctx context.Context, rele
 	return updatedRel, vc.ID, nil
 }
 
-func (s *Service) bindVerificationCaseToMilestone(ctx context.Context, releaseID, milestoneID, caseID, ownerSeat string) (delivery.Release, error) {
+func (s *Service) bindVerificationCaseToMilestone(ctx context.Context, plan delivery.Release, expected delivery.TestMilestone, caseID, ownerSeat string) (delivery.Release, error) {
+	releaseID, milestoneID := plan.ReleaseID, expected.MilestoneID
 	s.releaseMu.Lock()
 	defer s.releaseMu.Unlock()
 
@@ -145,6 +232,15 @@ func (s *Service) bindVerificationCaseToMilestone(ctx context.Context, releaseID
 		idx := slices.IndexFunc(rel.TestSchedule, func(m delivery.TestMilestone) bool { return m.MilestoneID == milestoneID })
 		if idx < 0 {
 			return delivery.Release{}, fmt.Errorf("milestone %q not found in release %s", milestoneID, releaseID)
+		}
+		m := rel.TestSchedule[idx]
+		if err := checkMilestoneUpstream(rel, m.StageID); err != nil {
+			return delivery.Release{}, err
+		}
+		if !rel.State.CanUpdateMilestones() || rel.Deployment.CandidateBindingHash() != plan.Deployment.CandidateBindingHash() ||
+			!slices.Equal(rel.IncludedCases, plan.IncludedCases) || m.StageID != expected.StageID ||
+			m.VerificationCaseID != expected.VerificationCaseID || m.Status != expected.Status {
+			return delivery.Release{}, fmt.Errorf("%w: verification plan changed before binding %s", ErrInvalidReleaseState, caseID)
 		}
 		rel.TestSchedule[idx].VerificationCaseID = caseID
 		rel.TestSchedule[idx].Status = delivery.MilestoneRunning

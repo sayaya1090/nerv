@@ -1,0 +1,74 @@
+@layer responsive {
+@media (max-width: 720px) {
+  /* Keep the MD3 surface and hit area aligned, including disabled actions. */
+  :root { --nerv-touch-size: 44px; }
+
+  :is(#nerv-view, .page-heading-actions, #inbox-drawer, #confirm [slot="actions"])
+    :is(md-filled-button, md-filled-tonal-button, md-outlined-button, md-text-button) {
+    min-height: var(--nerv-touch-size);
+    --md-filled-button-container-height: var(--nerv-touch-size);
+    --md-filled-tonal-button-container-height: var(--nerv-touch-size);
+    --md-outlined-button-container-height: var(--nerv-touch-size);
+    --md-text-button-container-height: var(--nerv-touch-size);
+  }
+
+  #mobile-context-chip, .crumb-back, .carousel-pill, .carousel-mode-btn,
+  .case-budget-preset-btn, .team-hub-seat-pill, .rel-pipe-cand-pill,
+  .ms-detail-open-btn, .ms-meta-btn, .reissue-token, .case-tab-btn {
+    min-height: var(--nerv-touch-size);
+    min-width: var(--nerv-touch-size);
+  }
+
+  #mobile-settings, #refresh.page-icon-btn, #page-help-tour, #inbox-drawer-close,
+  .carousel-arrow, .delete-seat-btn, #dock-toggle, #dock-clear, #dock-collapse,
+  #dock-send, #dock-stop, #dock-context-clear, .dock-mini-btn.dock-stop-btn {
+    width: var(--nerv-touch-size);
+    min-width: var(--nerv-touch-size);
+    height: var(--nerv-touch-size);
+    min-height: var(--nerv-touch-size);
+    --md-icon-button-state-layer-width: var(--nerv-touch-size);
+    --md-icon-button-state-layer-height: var(--nerv-touch-size);
+  }
+
+  .dock-context {
+    height: auto;
+    min-height: var(--nerv-touch-size);
+    padding-inline-end: 4px;
+  }
+  #dock-input, .dock-bar .dock-seat { min-height: var(--nerv-touch-size); }
+
+  /* Selection is independent of the two commands. Keep both labels readable. */
+  .inbox-batch-bar {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 148px), 1fr));
+    gap: 8px;
+  }
+  #inbox-batch-select-all { grid-column: 1 / -1; }
+  .inbox-batch-bar > * {
+    --md-filled-tonal-button-with-leading-icon-leading-space: 8px;
+    --md-filled-tonal-button-with-leading-icon-trailing-space: 8px;
+    --md-outlined-button-with-leading-icon-leading-space: 8px;
+    --md-outlined-button-with-leading-icon-trailing-space: 8px;
+  }
+
+  /* MD3 labels inherit white-space from the host inside the shadow root. */
+  :is(#nerv-view, #inbox-drawer) :is(.inbox-option-action, .inbox-batch-bar) > *,
+  #confirm [slot="actions"] > #apply {
+    height: auto;
+    white-space: normal;
+    word-break: keep-all;
+    overflow-wrap: anywhere;
+    text-align: center;
+    --md-filled-button-container-height: auto;
+    --md-outlined-button-container-height: auto;
+    --md-filled-tonal-button-container-height: auto;
+    --md-text-button-container-height: auto;
+  }
+  #confirm [slot="actions"] {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 8px;
+  }
+}
+}

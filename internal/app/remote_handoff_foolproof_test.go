@@ -329,6 +329,23 @@ func TestReleaseVerificationPromptIncludesRemotePeersAndAllowsFailedRetry(t *tes
 		t.Fatalf("expected new verification case ID on failed milestone retry, got same %s", retryVCID)
 	}
 
+	// Older replan events left a pending milestone linked to an unarchived case.
+	pending, _, err := svc.UpdateReleaseMilestone(ctx, rel.ReleaseID, "stg-check", delivery.MilestonePending, "", "", "")
+	if err != nil || pending.TestSchedule[0].VerificationCaseID != retryVCID {
+		t.Fatalf("prepare legacy pending link: %v", err)
+	}
+	stale, err := svc.LoadCase(ctx, retryVCID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.solveConsultation(ctx, stale, archetype.Seat{SeatID: "verifier", Zone: zone.Secure}, "", ""); !errors.Is(err, ErrVerificationMilestoneScopeDenied) {
+		t.Fatalf("stale verification should stop before consultation: %v", err)
+	}
+	_, freshID, err := svc.RunReleaseAgentVerificationMilestone(ctx, rel.ReleaseID, "stg-check", false)
+	if err != nil || freshID == "" || freshID == retryVCID {
+		t.Fatalf("expected fresh case after replan, got %q: %v", freshID, err)
+	}
+
 	// Verify that an idle verification case with AssignedSeat can be archived, while a running one cannot.
 	vc, err := svc.OpenCaseWithOptions(ctx, OpenCaseOptions{
 		AutoGenerateID: true,

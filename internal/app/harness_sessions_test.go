@@ -1097,6 +1097,7 @@ printf '{"type":"response_item","payload":{"type":"message","role":"user","conte
 printf '{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"CODEX_APPENDED cwd=%s prompt=%s"}]}}\n' "$CWD" "$ONE_LINE" >> "$SFILE"
 printf '{"type":"thread.started","thread_id":"%s"}\n' "$SESS"
 printf '{"type":"item.completed","item":{"type":"agent_message","text":"CODEX_APPENDED cwd=%s prompt=%s"}}\n' "$CWD" "$ONE_LINE"
+printf '{"type":"turn.completed"}\n'
 `)
 
 	stateDir := filepath.Join(fakeHome, "nerv-state")
@@ -1705,7 +1706,7 @@ func TestReadOnlyReviewKeepsIncompleteReason(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if judge.calls != 2 || res.ResultingHillState != caseflow.Coordinating {
+	if judge.calls != 1 || res.ResultingHillState != caseflow.Coordinating {
 		t.Fatalf("calls %d, result %+v", judge.calls, res)
 	}
 	count := 0
@@ -1714,8 +1715,8 @@ func TestReadOnlyReviewKeepsIncompleteReason(t *testing.T) {
 			count++
 		}
 	}
-	if count != 2 {
-		t.Fatalf("expected two assessments, got %d", count)
+	if count != 1 {
+		t.Fatalf("expected a single assessment without an automatic retry, got %d", count)
 	}
 }
 

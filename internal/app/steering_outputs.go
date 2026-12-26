@@ -257,6 +257,7 @@ func (s *Service) recordVerifierTurnOutput(
 		Zone:           taskZone,
 		Mode:           "verify",
 		Status:         status,
+		RuntimeError:   errorMessage(verErr),
 		RequestSummary: reqSummary,
 		RequestPrompt:  reqPrompt,
 		Excerpt:        excerpt,

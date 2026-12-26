@@ -198,11 +198,11 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 		markInstDelivered()
 		more := turn < maxFollowUpNudgeTurns && !out.NeedsUserInput && s.hasPendingCaseSteering(c.ID, seat.Zone, seat.SeatID, sessID, owned)
 		if req.autonomous || more {
-			fresh, err := s.LoadCase(ctx, c.ID)
+			fresh, events, err := s.LoadCaseWithEvents(ctx, c.ID)
 			if err != nil {
 				return InvestigateResult{}, err
 			}
-			if fresh.Aborted || hasUnresolvedBlockingDecision(fresh) {
+			if fresh.Aborted || hasUnresolvedBlockingDecision(fresh) || operatorHold(fresh, events) != "" {
 				return InvestigateResult{CaseID: c.ID, SeatID: seat.SeatID, SessionID: sessID, RunID: runID, Findings: out.Text, ResultingHillState: fresh.State}, nil
 			}
 		}
@@ -340,6 +340,7 @@ func (s *Service) runInvestigationTurn(ctx context.Context, req InvestigateReque
 		out, err = s.withCasePeers(invCtx, c, seat, sessID, "uphill_consult", runID, workCell, prompt, consult)
 	} else {
 		out, err = consult(invCtx, prompt)
+		err = s.caseTurnError(invCtx, runID, out, err)
 	}
 
 	interrupted := errors.Is(invCtx.Err(), context.Canceled) && ctx.Err() == nil
@@ -376,6 +377,7 @@ func (s *Service) runInvestigationTurn(ctx context.Context, req InvestigateReque
 		Zone:           seat.Zone,
 		Mode:           "investigate",
 		Status:         outStatus,
+		RuntimeError:   errorMessage(err),
 		RequestSummary: req.Question,
 		RequestPrompt:  prompt,
 		Excerpt:        outText,

@@ -42,8 +42,8 @@ func (s *Server) startAutoInvestigationWithTarget(caseID, targetSeat, targetSess
 	if s.svc == nil || !s.svc.HasInvestigationEngine() || s.bgCtx == nil || s.bgCtx.Err() != nil {
 		return "", false
 	}
-	c, err := s.svc.LoadCase(s.bgCtx, caseID)
-	if err != nil || c == nil || (c.State != caseflow.Investigating && c.State != caseflow.Coordinating) {
+	c, events, err := s.svc.LoadCaseWithEvents(s.bgCtx, caseID)
+	if err != nil || c == nil || (c.State != caseflow.Investigating && c.State != caseflow.Coordinating) || s.svc.CaseRetryBlocker(s.bgCtx, c, events) != "" {
 		return "", false
 	}
 	seatID := strings.TrimSpace(targetSeat)
@@ -441,6 +441,7 @@ func (s *Server) handleSolveCase(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	solveReq := app.AutonomousSolveRequest{
+		OperatorResume: true,
 		CaseID:       caseID,
 		SeatID:       strings.TrimSpace(req.SeatID),
 		SessionID:    strings.TrimSpace(req.SessionID),

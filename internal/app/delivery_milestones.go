@@ -89,13 +89,42 @@ func (s *Service) UpdateReleaseMilestoneWithMeta(
 		linkedVerificationCaseID := ""
 		for i := range rel.TestSchedule {
 			if rel.TestSchedule[i].MilestoneID == milestoneID {
-				if rel.TestSchedule[i].StageID != "" && rel.StageBlockedByUpstream(rel.TestSchedule[i].StageID) {
-					return delivery.Release{}, "", fmt.Errorf("%w: 선행 스테이지가 배포 완료되기 전에는 %s 스테이지 마일스톤을 변경할 수 없습니다", ErrInvalidReleaseState, rel.TestSchedule[i].StageID)
+				scope, _ := mcpCallerScopeFrom(ctx)
+				m := rel.TestSchedule[i]
+				replaying := meta != nil && meta.retryScope != ""
+				if err := checkVerificationBinding(rel, m, scope.CaseID, scope.VerificationTarget); err != nil {
+					if !replaying && status == delivery.MilestonePassed && errors.Is(err, ErrInvalidReleaseState) {
+						if saveErr := s.rememberVerification(ctx, scope, rel, m, actorID, artifactURI, meta, evidence, err.Error()); saveErr != nil {
+							return delivery.Release{}, "", errors.Join(err, saveErr)
+						}
+					}
+					return delivery.Release{}, "", err
+				}
+				if scope.VerificationTarget != nil {
+					if err := s.checkOperatorHold(ctx, scope.CaseID); err != nil {
+						return delivery.Release{}, "", err
+					}
+				}
+				if replaying {
+					if rel.WorkspaceID != scope.WorkspaceID || rel.Zone != zone.Secure {
+						return delivery.Release{}, "", ErrVerificationMilestoneScopeDenied
+					}
+					if m.Status == delivery.MilestonePassed {
+						// The release CAS may have succeeded before a restart interrupted
+						// the case transition. Require the original submission to match.
+						if !matchesVerificationSubmission(m, meta, actorID, artifactURI, evidence) {
+							return delivery.Release{}, "", errStaleVerification
+						}
+						return rel, "", nil
+					}
+					if m.Status != delivery.MilestoneRunning || verificationScope(rel, m) != meta.retryScope {
+						return delivery.Release{}, "", errStaleVerification
+					}
 				}
 				if rel.TestSchedule[i].Workflow != "" {
 					return delivery.Release{}, "", errors.New("automatic test status is supplied by candidate CI")
 				}
-				if len(evidence) > 0 && rel.TestSchedule[i].Status != status {
+				if len(evidence) > 0 && m.Status != status && scope.VerificationTarget == nil {
 					return delivery.Release{}, "", errors.New("test status changed; refresh before recording evidence")
 				}
 				if meta != nil {
@@ -237,6 +266,7 @@ func (s *Service) UpdateReleaseMilestoneOwner(ctx context.Context, releaseID, mi
 
 // MilestoneMetaPatch carries Trello-style metadata updates that apply to both manual and CI-auto gates.
 type MilestoneMetaPatch struct {
+	retryScope  string
 	StageID     *string
 	OwnerSeat   *string
 	DueDate     *string

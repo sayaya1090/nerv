@@ -19,6 +19,7 @@ import (
 
 // AutonomousSolveRequest asks the assigned Seat to solve a Case end-to-end without NERV wrapper prompts or manual Pact authoring.
 type AutonomousSolveRequest struct {
+	OperatorResume     bool   `json:"-"`
 	CaseID             string `json:"case_id"`
 	SeatID             string `json:"seat_id,omitempty"`
 	SessionID          string `json:"session_id,omitempty"`
@@ -494,7 +495,10 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 			}
 		}
 
-		if ctx.Err() != nil || (execErr != nil && execCtx.Err() != nil) {
+		if ctx.Err() != nil || execCtx.Err() != nil {
+			if liveSnap == "" {
+				liveSnap = out.Text
+			}
 			_ = s.RecordCaseAgentOutput(c.Zone, CaseAgentOutputEntry{
 				RunID:          runID,
 				CaseID:         c.ID,
@@ -577,9 +581,9 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 
 		minutesElapsed += turnElapsedMinutes(out.DurationMS)
 
-		if fresh, err := s.LoadCase(ctx, c.ID); err != nil {
+		if fresh, events, err := s.LoadCaseWithEvents(ctx, c.ID); err != nil {
 			return AutonomousSolveResult{}, err
-		} else if fresh.Aborted || hasUnresolvedBlockingDecision(fresh) {
+		} else if fresh.Aborted || hasUnresolvedBlockingDecision(fresh) || operatorHold(fresh, events) != "" {
 			return s.finalizeHaltedTurn(ctx, turnHaltRequest{
 				Reason:        turnHaltCaseBlockedOrAborted,
 				Case:          c,
@@ -607,7 +611,10 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 					TimePauseSpent: maxMin,
 				})
 			}
-			if !retried && seat.Delegate == "agy" && strings.Contains(execErr.Error(), "oauth2: token expired") {
+			if !retried && waitTransientRetry(ctx, execErr, 0) {
+				if err := s.checkOperatorHold(ctx, c.ID); err != nil {
+					return AutonomousSolveResult{}, err
+				}
 				retried = true
 				continue
 			}
@@ -705,14 +712,11 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 			continue
 		}
 
-		if incompleteReason != "" && !retried && !strings.HasPrefix(incompleteReason, "판정 실패:") {
+		// Finishing an outstanding todo is separate from retrying a failed execution.
+		if todoOnlyIncomplete && !retried {
 			retried = true
 			priorTurnReport = combinedReport
-			if todoOnlyIncomplete {
-				turnPrompt = "구현 및 결과 검토는 완료되었으나 NERV 투두 체크리스트에 미완료 항목이 남아 있습니다:\n" + incompleteReason + "\n\n추가 코드 수정이 필요 없다면 실제로 완료된 항목을 update_todos로 모두 done 처리하고 마무리해 주세요."
-			} else {
-				turnPrompt = "이전 실행 결과에 대한 검토 결과 아직 완료되지 않았습니다:\n" + incompleteReason + "\n\n부족한 부분을 마저 보완해 완료해 주세요."
-			}
+			turnPrompt = "구현 및 결과 검토는 완료되었으나 NERV 투두 체크리스트에 미완료 항목이 남아 있습니다:\n" + incompleteReason + "\n\n추가 코드 수정이 필요 없다면 실제로 완료된 항목을 update_todos로 모두 done 처리하고 마무리해 주세요."
 			continue
 		}
 		break
@@ -730,13 +734,34 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 	return s.completeAutonomousVerified(ctx, c, seat.SeatID, sessID, minutesElapsed, out.Text, mergeSHA, prURL, "autonomous seat execution completed")
 }
 
-// solveConsultation gives a read-only seat one follow-up turn for an incomplete report.
+// solveConsultation retries only transient failures, never an incomplete assessment.
 func (s *Service) solveConsultation(ctx context.Context, c *caseflow.Case, seat archetype.Seat, session, request string) (AutonomousSolveResult, error) {
-	question := request
 	for attempt := 0; ; attempt++ {
-		turn, err := s.InvestigateCase(ctx, InvestigateRequest{autonomous: true, CaseID: c.ID, SeatID: seat.SeatID, SessionID: session, Question: question})
+		if err := s.checkOperatorHold(ctx, c.ID); err != nil {
+			return AutonomousSolveResult{}, err
+		}
+		if err := s.checkConsultationTarget(ctx, c, false); err != nil {
+			return AutonomousSolveResult{}, err
+		}
+		if c.VerificationTarget != nil {
+			current, events, err := s.LoadCaseWithEvents(ctx, c.ID)
+			if err != nil {
+				return AutonomousSolveResult{}, err
+			}
+			saved, err := s.savePendingVerification(ctx, current, pendingVerification(events))
+			if err != nil {
+				return AutonomousSolveResult{}, err
+			}
+			if saved {
+				return AutonomousSolveResult{CaseID: c.ID, SeatID: seat.SeatID, SessionID: session, Mode: "consult", ResultingHillState: caseflow.Verified, Output: "기존 검증 결과 저장 완료"}, nil
+			}
+		}
+		turn, err := s.InvestigateCase(ctx, InvestigateRequest{autonomous: true, CaseID: c.ID, SeatID: seat.SeatID, SessionID: session, Question: request})
 		if errors.Is(err, errCaseTimeExhausted) {
 			return s.pauseForCaseTime(ctx, c, seat.SeatID, session, c.Appetite.MaxMinutes-c.Appetite.SpentMinutes)
+		}
+		if err != nil && waitTransientRetry(ctx, err, attempt) {
+			continue
 		}
 		if err != nil {
 			if ctx.Err() != nil {
@@ -750,18 +775,31 @@ func (s *Service) solveConsultation(ctx context.Context, c *caseflow.Case, seat 
 		if turn.AwaitingRemotePeer || turn.ResultingHillState == caseflow.BlockedOnDecision || turn.ResultingHillState == caseflow.Closed {
 			return result, nil
 		}
+		// A hold or failed prerequisite takes precedence over completion judgment.
+		blocker := s.checkOperatorHold(ctx, c.ID)
+		if blocker == nil {
+			blocker = s.checkConsultationTarget(ctx, c, !turn.NeedsUserInput)
+		}
+		if blocker != nil {
+			result.Output += "\n\n" + blocker.Error()
+			err := s.RecordCaseAgentOutput(c.Zone, CaseAgentOutputEntry{CaseID: c.ID, TaskID: "uphill_consult", SeatID: seat.SeatID, SessionID: session, Mode: "assessment", Status: OutputStatusIncomplete, Excerpt: blocker.Error()})
+			return result, err
+		}
 		var verdict port.Judgment
 		if !turn.NeedsUserInput {
-			if v, jErr := evaluateCompletion(ctx, s.judgeFor(c.Zone), c.Goal, request, turn.Findings, result.Steps, false, completionWorkflowContext{}); jErr == nil {
+			v, jErr := evaluateCompletion(ctx, s.judgeFor(c.Zone), c.Goal, request, turn.Findings, result.Steps, false, completionWorkflowContext{})
+			if jErr != nil {
+				verdict = port.Judgment{Verdict: "incomplete", Reason: "완료 평가 실패: " + jErr.Error()}
+			} else {
 				verdict = v
 			}
 		}
-		fresh, err := s.LoadCase(ctx, c.ID)
+		fresh, events, err := s.LoadCaseWithEvents(ctx, c.ID)
 		if err != nil {
 			return AutonomousSolveResult{}, err
 		}
 		result.ResultingHillState = fresh.State
-		if fresh.Aborted || hasUnresolvedBlockingDecision(fresh) || (fresh.State != caseflow.Coordinating && fresh.State != caseflow.Investigating && fresh.State != caseflow.AtRisk) {
+		if fresh.Aborted || hasUnresolvedBlockingDecision(fresh) || operatorHold(fresh, events) != "" || (fresh.State != caseflow.Coordinating && fresh.State != caseflow.Investigating && fresh.State != caseflow.AtRisk) {
 			return result, nil
 		}
 		if turn.NeedsUserInput || verdict.Verdict == "needs_input" {
@@ -788,11 +826,6 @@ func (s *Service) solveConsultation(ctx context.Context, c *caseflow.Case, seat 
 			assessment := CaseAgentOutputEntry{CaseID: c.ID, TaskID: "uphill_consult", SeatID: seat.SeatID, SessionID: session, Mode: "assessment", Status: OutputStatusIncomplete, Excerpt: reason}
 			if err := s.RecordCaseAgentOutput(c.Zone, assessment); err != nil {
 				return AutonomousSolveResult{}, err
-			}
-			if attempt == 0 {
-				c = fresh
-				question = reason
-				continue
 			}
 			next = caseflow.Coordinating
 			result.Output += "\n\n" + reason

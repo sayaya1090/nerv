@@ -176,6 +176,7 @@ func (s *Service) runPactProducerTurn(params pactProducerTurnParams) pactProduce
 			OnOutput:   func(chunk string) { s.UpdateActiveRunOutput(params.runID, chunk) },
 			OnQuestion: onQuestion,
 		})
+		err = s.caseTurnError(attemptCtx, params.runID, turnOut, err)
 		if err == nil && len(params.task.LocalOutputs) > 0 {
 			outFile := filepath.Join(params.workCellPath, filepath.FromSlash(params.task.LocalOutputs[0]))
 			if mkErr := os.MkdirAll(filepath.Dir(outFile), 0o700); mkErr != nil {
@@ -208,6 +209,7 @@ func (s *Service) runPactProducerTurn(params pactProducerTurnParams) pactProduce
 			OnOutput:      func(chunk string) { s.UpdateActiveRunOutput(params.runID, chunk) },
 			OnQuestion:    onQuestion,
 		})
+		err = s.caseTurnError(attemptCtx, params.runID, turnOut, err)
 	}
 
 	wasInterrupted := params.isInterrupted(attemptCtx, params.runCtx)
@@ -236,6 +238,7 @@ func (s *Service) runPactProducerTurn(params pactProducerTurnParams) pactProduce
 		Zone:           params.task.Zone,
 		Mode:           RunMode(params.modeLabel),
 		Status:         turnStatus,
+		RuntimeError:   errorMessage(err),
 		RequestSummary: params.reqSummary,
 		RequestPrompt:  params.reqPromptText,
 		Excerpt:        turnExcerpt,
@@ -313,6 +316,7 @@ func (s *Service) runPactVerifierTurn(
 		Endpoint:       verEP,
 		OnOutput:       func(chunk string) { s.UpdateActiveRunOutput(verRunID, chunk) },
 	})
+	err = s.caseTurnError(verCtx, verRunID, verOut, err)
 	verInterrupted := isInterrupted(verCtx, runCtx)
 	s.recordVerifierTurnOutput(p.Zone, p.CaseID, task.TaskID, seatID, verDel.Name(), task.Zone, verRunID, verReqSummary, verPrompt, verOut, err, verInterrupted)
 	finishVerRun()

@@ -231,6 +231,9 @@ func TestReleaseAgentVerification_FourHardConstraintsAndMCPChecklist(t *testing.
 	if err != nil {
 		t.Fatalf("SolveCaseAutonomously on verification case: %v", err)
 	}
+	if res.ResultingHillState == "verified" || !strings.Contains(res.Output, "저장되지 않았습니다") {
+		t.Fatalf("a report alone cannot complete a verification: %+v", res)
+	}
 	if res.Mode != "consult" || spy.consultCalled == 0 || spy.executeCalled != 0 {
 		t.Fatalf("expected strict consult-only execution (consult=%d execute=%d mode=%q)", spy.consultCalled, spy.executeCalled, res.Mode)
 	}

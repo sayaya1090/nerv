@@ -640,13 +640,20 @@ func (d *CLIDelegate) runProcessInternal(
 		}
 		return out, fmt.Errorf("%s exited with error: %w", d.cfg.Harness, waitErr)
 	}
-	if strings.TrimSpace(out.Text) == "" {
+	if err := ctx.Err(); err != nil {
+		return out, err
+	}
+	completionErr := checkCLICompletion(d.cfg.Harness, stdout.String())
+	if completionErr != nil || strings.TrimSpace(out.Text) == "" {
 		if errMsg := zone.RedactSecrets(strings.TrimSpace(ExtractHarnessErrorMessage(d.cfg.Harness, stdout.String())), redactSecrets...); errMsg != "" {
 			if d.cfg.Harness == "agy" && errMsg == errHeadlessCommandDenied.Error() {
 				return out, fmt.Errorf("%s reported error: %w", d.cfg.Harness, errHeadlessCommandDenied)
 			}
 			return out, fmt.Errorf("%s reported error: %s", d.cfg.Harness, errMsg)
 		}
+	}
+	if completionErr != nil {
+		return out, completionErr
 	}
 	if strings.TrimSpace(persistentHome) != "" {
 		if nativeID := ExtractNativeSessionID(d.cfg.Harness, stdout.String()); nativeID != "" {

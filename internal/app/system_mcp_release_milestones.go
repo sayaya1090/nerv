@@ -138,7 +138,8 @@ func (s *Service) mcpReleaseUpdateMilestone(ctx context.Context, st archetype.Se
 		}
 	}
 	var updated delivery.Release
-	if len(evs) > 0 && curStatus != "" && curStatus != status {
+	scope, _ := mcpCallerScopeFrom(ctx)
+	if scope.VerificationTarget == nil && len(evs) > 0 && curStatus != "" && curStatus != status {
 		// Transition status and checklist/comment first, then attach evidence in the target status.
 		updated, _, err = s.UpdateReleaseMilestoneWithMeta(ctx, relID, msID, status, a.ArtifactURI, "", "agent:"+st.SeatID, metaPatch)
 		if err != nil {

@@ -478,6 +478,7 @@ func claudeTurn(in io.Writer, stream *bufio.Scanner, prompt string, emit func(st
 			Result    json.RawMessage `json:"result"`
 			SessionID string          `json:"session_id"`
 			IsError   bool            `json:"is_error"`
+			Subtype   string          `json:"subtype"`
 		}
 		if err := json.Unmarshal(rawLine, &frame); err != nil {
 			return "", "", needsInput, err
@@ -486,7 +487,7 @@ func claudeTurn(in io.Writer, stream *bufio.Scanner, prompt string, emit func(st
 			emit(stream.Text())
 		}
 		if frame.Type == "result" {
-			if frame.IsError {
+			if frame.IsError || strings.HasPrefix(frame.Subtype, "error") {
 				emit(stream.Text())
 				return "", "", needsInput, fmt.Errorf("claude: %s", frame.Result)
 			}
