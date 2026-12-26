@@ -164,3 +164,31 @@ test("CASE-NERV-578: Releases.java syncs /releases/{releaseId} deep link to grap
   assert.match(releasesJava, /if \(loadArchivedReleases\(\)\.contains\(relId\)\)\s*\{\s*showArchivedReleases = true;\s*\}/s);
   assert.match(releasesJava, /selectedGraphStage = stageId\.isEmpty\(\) \? "__unassigned__" : stageId;/);
 });
+
+test("CASE-NERV-846: legacy /projects/* routes redirect to /releases/stages/*, guide fill preserves stage edit route, and milestone cards expose data-* attributes", () => {
+  const routingJs = read("shell-ui/src/main/webapp/js/05-core-routing-nav.js");
+  const guideJs = read("shell-ui/src/main/webapp/js/42-ui-guide.js");
+  const stageFormJava = read("releases-ui/src/main/java/dev/sayaya/nerv/releases/ReleaseStageForm.java");
+
+  const fnMatch = routingJs.match(/function resolveLegacyProjectsRedirect\(rawPath\) \{[\s\S]*?\n  \}/);
+  assert.ok(fnMatch, "resolveLegacyProjectsRedirect must exist in 05-core-routing-nav.js");
+  const withoutProjectsMenu = new Function("menus", `${fnMatch[0]}\nreturn resolveLegacyProjectsRedirect;`)([{id: "releases", path: "/releases"}]);
+  const withProjectsMenu = new Function("menus", `${fnMatch[0]}\nreturn resolveLegacyProjectsRedirect;`)([{id: "projects", path: "/projects"}, {id: "releases", path: "/releases"}]);
+
+  assert.equal(withoutProjectsMenu("/projects"), "/releases/stages");
+  assert.equal(withoutProjectsMenu("/projects/new"), "/releases/stages/new");
+  assert.equal(withoutProjectsMenu("/projects/nerv-staging/edit"), "/releases/stages/nerv-staging");
+  assert.equal(withoutProjectsMenu("/projects/nerv-staging"), "/releases/stages/nerv-staging");
+  assert.equal(withoutProjectsMenu("/releases/stages/nerv-staging"), "");
+  assert.equal(withProjectsMenu("/projects/nerv-staging/edit"), "");
+
+  assert.match(guideJs, /const onStageFormRoute = \/\^\\\/releases\\\/stages\\\/\[\^\/\?#\]\+\/\.test\(appPath\(\)\);/);
+  assert.match(guideJs, /if \(onStageFormRoute\) \{[\s\S]*?guidePollUntil\(\(\) => Boolean\(\$\("proj-form"\)\)/);
+  assert.match(stageFormJava, /row\.setAttribute\("data-milestone-id", cardMilestoneId\);/);
+  assert.match(stageFormJava, /mTitleEl\.setAttribute\("data-ms-field", "title"\);/);
+  assert.match(stageFormJava, /mModeEl\.setAttribute\("data-ms-field", "mode"\);/);
+  assert.match(stageFormJava, /rmBtn\.setAttribute\("data-ms-field", "remove"\);/);
+  assert.match(stageFormJava, /mWfEl\.setAttribute\("data-ms-field", "workflow"\);/);
+  assert.match(stageFormJava, /chkListWrap\.setAttribute\("data-ms-field", "checklist"\);/);
+  assert.match(stageFormJava, /chkListWrap\.setAttribute\("data-guide-json", "true"\);/);
+});

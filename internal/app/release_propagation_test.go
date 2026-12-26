@@ -308,3 +308,158 @@ func TestSuggestReleaseBaseBranch_PrefersAheadPredecessorBranch(t *testing.T) {
 		t.Fatalf("expected nil suggestion once back-merged, got %+v", sug2)
 	}
 }
+
+func TestCheckPredecessorReleaseInclusion_StaleCandidateSHAIgnoredWhenReleaseBranchIncludesPredecessor(t *testing.T) {
+	ctx := context.Background()
+	store, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatalf("jsonl.New: %v", err)
+	}
+	fakeGH := &fakePropagationConnector{
+		fakeBackMergeConnector: fakeBackMergeConnector{
+			fakeReleasePRConnector: fakeReleasePRConnector{
+				name:      "github-nerv",
+				target:    "org/repo",
+				allowPush: true,
+			},
+		},
+		compareTable: map[string]port.GitHubCompareResult{
+			// Stale local HEAD (sha-v81) is behind predecessor sha-v83 by 7 commits,
+			// but live release/v0.10.94 is ahead of sha-v81 and already includes sha-v83.
+			"sha-v81...sha-v83":                {Status: "ahead", AheadBy: 7},
+			"sha-v81...release/v0.10.94":       {Status: "ahead", AheadBy: 120},
+			"release/v0.10.94...sha-v83":       {Status: "behind", AheadBy: 0, BehindBy: 113},
+		},
+	}
+	svc := NewService(store, nil).WithConnectors(map[string]port.ExternalConnector{"github-nerv": fakeGH})
+
+	if _, err := svc.PlanRelease(ctx, delivery.Release{
+		ReleaseID:     "REL-2026.12.24-v0.10.83",
+		Version:       "v0.10.83",
+		Title:         "NERV v0.10.83",
+		Zone:          zone.Secure,
+		TargetRepoID:  "nerv",
+		BaseBranch:    "main",
+		ReleaseBranch: "release/v0.10.83",
+		TestSchedule: []delivery.TestMilestone{
+			{MilestoneID: "ms-1", Title: "CI", Status: delivery.MilestonePassed, VerifiedSHA: "sha-v83"},
+		},
+		Deployment: delivery.DeploymentPlan{
+			Connector:    "github-nerv",
+			Environment:  delivery.EnvStaging,
+			CandidateSHA: "sha-v83",
+			RollbackRef:  "v0.10.82",
+		},
+	}); err != nil {
+		t.Fatalf("PlanRelease v83: %v", err)
+	}
+	if _, err := svc.DeployRelease(ctx, "REL-2026.12.24-v0.10.83", "sha-v83"); err != nil {
+		t.Fatalf("DeployRelease v83: %v", err)
+	}
+
+	if _, err := svc.PlanRelease(ctx, delivery.Release{
+		ReleaseID:     "REL-2026.12.26-v0.10.94",
+		Version:       "v0.10.94",
+		Title:         "NERV v0.10.94",
+		Zone:          zone.Secure,
+		TargetRepoID:  "nerv",
+		BaseBranch:    "main",
+		ReleaseBranch: "release/v0.10.94",
+		TestSchedule: []delivery.TestMilestone{
+			{MilestoneID: "ms-1", Title: "CI", Status: delivery.MilestonePending},
+		},
+		Deployment: delivery.DeploymentPlan{
+			Connector:    "github-nerv",
+			Environment:  delivery.EnvStaging,
+			CandidateSHA: "sha-v81",
+			RollbackRef:  "v0.10.93",
+		},
+	}); err != nil {
+		t.Fatalf("PlanRelease v94: %v", err)
+	}
+	rels, _ := svc.ListReleases(ctx, zone.Secure)
+	rel94 := rels["REL-2026.12.26-v0.10.94"]
+
+	gap, err := svc.CheckPredecessorReleaseInclusion(ctx, rel94, "")
+	if err != nil {
+		t.Fatalf("CheckPredecessorReleaseInclusion err: %v", err)
+	}
+	if gap != nil {
+		t.Fatalf("expected nil gap when live release/v0.10.94 includes predecessor, got %+v", gap)
+	}
+}
+
+func TestCheckPredecessorReleaseInclusion_SelectsHighestSemVerWhenDeployedAtEmpty(t *testing.T) {
+	ctx := context.Background()
+	store, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatalf("jsonl.New: %v", err)
+	}
+	fakeGH := &fakePropagationConnector{
+		fakeBackMergeConnector: fakeBackMergeConnector{
+			fakeReleasePRConnector: fakeReleasePRConnector{
+				name:      "github-nerv",
+				target:    "org/repo",
+				allowPush: true,
+			},
+		},
+		compareTable: map[string]port.GitHubCompareResult{
+			"sha-v94...sha-v92": {Status: "ahead", AheadBy: 5},
+			"sha-v94...sha-v93": {Status: "ahead", AheadBy: 1},
+		},
+	}
+	svc := NewService(store, nil).WithConnectors(map[string]port.ExternalConnector{"github-nerv": fakeGH})
+
+	// Lexicographically "REL-2026.12.26-v0.10.92" > "REL-2026.12.26",
+	// so without SemVer sorting v0.10.92 would wrongly beat v0.10.93 when DeployedAt is empty!
+	for _, spec := range []delivery.Release{
+		{
+			ReleaseID:     "REL-2026.12.26-v0.10.92",
+			Version:       "v0.10.92",
+			Title:         "NERV v0.10.92",
+			Zone:          zone.Secure,
+			State:         delivery.ReleaseReleased,
+			TargetRepoID:  "nerv",
+			BaseBranch:    "main",
+			ReleaseBranch: "release/v0.10.92",
+			TestSchedule:  []delivery.TestMilestone{{MilestoneID: "ms-1", Title: "CI", Status: delivery.MilestonePassed}},
+			Deployment:    delivery.DeploymentPlan{Connector: "github-nerv", Environment: delivery.EnvStaging, CandidateSHA: "sha-v92", RollbackRef: "v0.10.91"},
+		},
+		{
+			ReleaseID:     "REL-2026.12.26",
+			Version:       "v0.10.93",
+			Title:         "NERV v0.10.93",
+			Zone:          zone.Secure,
+			State:         delivery.ReleaseReleased,
+			TargetRepoID:  "nerv",
+			BaseBranch:    "main",
+			ReleaseBranch: "release/v0.10.93",
+			TestSchedule:  []delivery.TestMilestone{{MilestoneID: "ms-1", Title: "CI", Status: delivery.MilestonePassed}},
+			Deployment:    delivery.DeploymentPlan{Connector: "github-nerv", Environment: delivery.EnvStaging, CandidateSHA: "sha-v93", RollbackRef: "v0.10.92"},
+		},
+		{
+			ReleaseID:     "REL-2026.12.26-v0.10.94",
+			Version:       "v0.10.94",
+			Title:         "NERV v0.10.94",
+			Zone:          zone.Secure,
+			State:         delivery.ReleasePlanning,
+			TargetRepoID:  "nerv",
+			BaseBranch:    "main",
+			ReleaseBranch: "release/v0.10.94",
+			TestSchedule:  []delivery.TestMilestone{{MilestoneID: "ms-1", Title: "CI", Status: delivery.MilestonePending}},
+			Deployment:    delivery.DeploymentPlan{Connector: "github-nerv", Environment: delivery.EnvStaging, CandidateSHA: "sha-v94", RollbackRef: "v0.10.93"},
+		},
+	} {
+		if _, err := svc.PlanRelease(ctx, spec); err != nil {
+			t.Fatalf("PlanRelease %s: %v", spec.ReleaseID, err)
+		}
+	}
+	rels, _ := svc.ListReleases(ctx, zone.Secure)
+	gap, err := svc.CheckPredecessorReleaseInclusion(ctx, rels["REL-2026.12.26-v0.10.94"], "")
+	if err != nil || gap == nil {
+		t.Fatalf("expected predecessor gap for v0.10.93, got gap=%+v err=%v", gap, err)
+	}
+	if gap.PredecessorVersion != "v0.10.93" || gap.PredecessorReleaseID != "REL-2026.12.26" {
+		t.Fatalf("expected highest SemVer predecessor v0.10.93 (REL-2026.12.26), got %s (%s)", gap.PredecessorVersion, gap.PredecessorReleaseID)
+	}
+}

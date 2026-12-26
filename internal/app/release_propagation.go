@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/sayaya1090/nerv/internal/core/delivery"
@@ -295,12 +296,15 @@ func (s *Service) CheckPredecessorReleaseInclusion(ctx context.Context, target d
 	if len(preds) == 0 {
 		return nil, nil
 	}
-	// Choose the most recently released predecessor (latest DeployedAt, fallback to ReleaseID).
+	// Choose the most recently released predecessor (latest DeployedAt, then highest SemVer, fallback to ReleaseID).
 	slices.SortFunc(preds, func(a, b delivery.Release) int {
 		atA := strings.TrimSpace(a.Deployment.DeployedAt)
 		atB := strings.TrimSpace(b.Deployment.DeployedAt)
 		if atA != atB {
 			return strings.Compare(atB, atA)
+		}
+		if vc := compareReleaseSemVer(b.Version, a.Version); vc != 0 {
+			return vc
 		}
 		return strings.Compare(b.ReleaseID, a.ReleaseID)
 	})
@@ -311,7 +315,8 @@ func (s *Service) CheckPredecessorReleaseInclusion(ctx context.Context, target d
 		predRef = predBranch
 	}
 	targetBranch := target.EffectiveReleaseBranch()
-	targetRef := strings.TrimSpace(target.Deployment.CandidateSHA)
+	targetSHA := strings.TrimSpace(target.Deployment.CandidateSHA)
+	targetRef := targetSHA
 	if targetRef == "" {
 		targetRef = targetBranch
 	}
@@ -325,6 +330,18 @@ func (s *Service) CheckPredecessorReleaseInclusion(ctx context.Context, target d
 	if cmp.AheadBy <= 0 {
 		return nil, nil
 	}
+	// If target's stored CandidateSHA is stale compared to its own live release/v* branch,
+	// re-check against targetBranch so an outdated local HEAD does not raise a false predecessor gap.
+	if targetBranch != "" && targetSHA != "" && !strings.EqualFold(targetBranch, targetSHA) {
+		if adv, aErr := comp.CompareRefs(ctx, targetSHA, targetBranch); aErr == nil && adv.AheadBy > 0 {
+			if branchCmp, bErr := comp.CompareRefs(ctx, targetBranch, predRef); bErr == nil {
+				if branchCmp.AheadBy <= 0 {
+					return nil, nil
+				}
+				cmp = branchCmp
+			}
+		}
+	}
 	return &PredecessorReleaseGap{
 		PredecessorReleaseID: pred.ReleaseID,
 		PredecessorVersion:   pred.Version,
@@ -332,10 +349,39 @@ func (s *Service) CheckPredecessorReleaseInclusion(ctx context.Context, target d
 		PredecessorSHA:       strings.TrimSpace(pred.Deployment.CandidateSHA),
 		TargetReleaseID:      target.ReleaseID,
 		TargetBranch:         targetBranch,
-		TargetSHA:            strings.TrimSpace(target.Deployment.CandidateSHA),
+		TargetSHA:            targetSHA,
 		MissingCommits:       cmp.AheadBy,
 		CompareStatus:        cmp.Status,
 	}, nil
+}
+
+func compareReleaseSemVer(a, b string) int {
+	pa := parseReleaseSemVerParts(a)
+	pb := parseReleaseSemVerParts(b)
+	for i := 0; i < 3; i++ {
+		if pa[i] != pb[i] {
+			if pa[i] < pb[i] {
+				return -1
+			}
+			return 1
+		}
+	}
+	return 0
+}
+
+func parseReleaseSemVerParts(raw string) [3]int {
+	s := strings.TrimPrefix(strings.TrimSpace(raw), "v")
+	if idx := strings.IndexAny(s, "-+"); idx >= 0 {
+		s = s[:idx]
+	}
+	parts := strings.Split(s, ".")
+	var out [3]int
+	for i := 0; i < 3 && i < len(parts); i++ {
+		if n, err := strconv.Atoi(strings.TrimSpace(parts[i])); err == nil {
+			out[i] = n
+		}
+	}
+	return out
 }
 
 // MergePredecessorReleaseInto triggers an on-demand merge of a released predecessor's branch

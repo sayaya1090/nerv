@@ -295,7 +295,17 @@ async function testReleasesMultiActiveAndPlanForm(browser) {
   page.on('pageerror', err => pageErrors.push(err.message));
 
   const projects = [
-    {project_id: 'nerv-staging', name: 'nerv-staging', repo_id: 'nerv', default_branch: 'main', default_environment: 'staging', ci_connector: 'github-nerv'},
+    {
+      project_id: 'nerv-staging',
+      name: 'nerv-staging',
+      repo_id: 'nerv',
+      default_branch: 'main',
+      default_environment: 'staging',
+      ci_connector: 'github-nerv',
+      milestones: [
+        {milestone_id: 'stg-ci', title: 'Staging CI', mode: 'manual', workflow: 'ci.yml', checklist: ['기존 점검 1']},
+      ],
+    },
     {project_id: 'nerv-prod', name: 'nerv-prod', repo_id: 'nerv', default_branch: 'main', default_environment: 'production', upstream_targets: ['nerv-staging'], ci_connector: 'github-nerv'},
   ];
   const releases = [
@@ -527,6 +537,47 @@ async function testReleasesMultiActiveAndPlanForm(browser) {
     }
   }
 
+  // CASE-NERV-846: legacy /projects/<id>/edit redirects to /releases/stages/<id> without 404,
+  // and nerv_ui_guide fill updates #proj-* and [data-milestone-id] [data-ms-field] without bouncing to /releases/stages/new.
+  await page.evaluate(() => window.NervConsole.go('/projects/nerv-staging/edit', {force: true}));
+  await page.locator('#proj-form').waitFor({state: 'visible', timeout: 8000});
+  assert.equal(new URL(page.url()).pathname, '/releases/stages/nerv-staging', 'legacy /projects/<id>/edit must redirect to /releases/stages/<id>');
+  const msCard = page.locator('[data-milestone-id="stg-ci"]');
+  await msCard.waitFor({state: 'visible', timeout: 6000});
+  await page.evaluate(() => {
+    window.__nervGuideRx.dispatch([
+      {
+        type: 'fill',
+        fields: {
+          '#proj-name': 'nerv-staging-v2',
+          '[data-milestone-id="stg-ci"] [data-ms-field="title"]': 'Go + UI + E2E CI',
+          '[data-milestone-id="stg-ci"] [data-ms-field="mode"]': 'agent_auto',
+          '[data-milestone-id="stg-ci"] [data-ms-field="checklist"]': JSON.stringify(['자동 점검 A', '자동 점검 B']),
+        },
+      },
+    ]);
+  });
+  await page.waitForFunction(() => {
+    const modeEl = document.querySelector('[data-milestone-id="stg-ci"] [data-ms-field="mode"]');
+    const titleEl = document.querySelector('[data-milestone-id="stg-ci"] [data-ms-field="title"]');
+    const chks = document.querySelectorAll('[data-milestone-id="stg-ci"] [data-ms-field="checklist"] .proj-chk-edit');
+    return modeEl?.value === 'agent_auto' && titleEl?.value === 'Go + UI + E2E CI' && chks.length === 2;
+  }, null, {timeout: 8000});
+  assert.equal(new URL(page.url()).pathname, '/releases/stages/nerv-staging', 'guide fill on existing stage edit must not bounce to /releases/stages/new');
+  const filledState = await page.evaluate(() => {
+    const nameVal = document.getElementById('proj-name')?.value || '';
+    const titleVal = document.querySelector('[data-milestone-id="stg-ci"] [data-ms-field="title"]')?.value || '';
+    const modeVal = document.querySelector('[data-milestone-id="stg-ci"] [data-ms-field="mode"]')?.value || '';
+    const chkInputs = Array.from(document.querySelectorAll('[data-milestone-id="stg-ci"] [data-ms-field="checklist"] .proj-chk-edit')).map(el => el.value);
+    const hasRemove = Boolean(document.querySelector('[data-milestone-id="stg-ci"] [data-ms-field="remove"]'));
+    return {nameVal, titleVal, modeVal, chkInputs, hasRemove};
+  });
+  assert.equal(filledState.nameVal, 'nerv-staging-v2');
+  assert.equal(filledState.titleVal, 'Go + UI + E2E CI');
+  assert.equal(filledState.modeVal, 'agent_auto');
+  assert.deepEqual(filledState.chkInputs, ['자동 점검 A', '자동 점검 B']);
+  assert.equal(filledState.hasRemove, true);
+
   assert.deepEqual(pageErrors, [], `Suite 2 pageerrors: ${pageErrors.join('; ')}`);
   await page.close();
   console.log('PASS Suite 2: /releases pipeline, deep-link, and /releases/new');
@@ -689,22 +740,60 @@ async function testMobileResponsiveAndSwimboard(browser) {
     const swimRender = await page.evaluate(() => {
       const grid = document.getElementById('companion-workloads-grid');
       const table = document.querySelector('#companion-workloads-panel table.workload-matrix-table');
+      const thead = document.querySelector('#companion-workloads-panel table.workload-matrix-table thead');
+      const row = document.querySelector('#companion-workloads-panel tr.workload-matrix-row');
+      const filters = document.querySelector('#companion-workloads-panel .workload-mobile-filters');
       const cell = document.querySelector('#companion-workloads-panel td[data-workload-col="running"]');
       const card = document.querySelector('#companion-workloads-panel .workload-kcard');
       const info = (el) => {
         if (!el) return null;
         const cs = getComputedStyle(el);
         const r = el.getBoundingClientRect();
-        return { display: cs.display, visibility: cs.visibility, width: r.width, height: r.height };
+        return {
+          display: cs.display,
+          flexDirection: cs.flexDirection,
+          visibility: cs.visibility,
+          width: r.width,
+          height: r.height,
+          scrollWidth: el.scrollWidth,
+          clientWidth: el.clientWidth,
+        };
       };
-      return { grid: info(grid), table: info(table), cell: info(cell), card: info(card) };
+      return {
+        grid: info(grid),
+        table: info(table),
+        thead: info(thead),
+        row: info(row),
+        filters: info(filters),
+        cell: info(cell),
+        card: info(card),
+      };
     });
     assert.ok(swimRender.grid && swimRender.grid.display !== 'none' && swimRender.grid.visibility !== 'hidden', `#companion-workloads-grid must not be display:none at ${width}px: ${JSON.stringify(swimRender.grid)}`);
     assert.ok(swimRender.grid.width >= 200 && swimRender.grid.height >= 80, `#companion-workloads-grid must have rendered geometry at ${width}px: ${JSON.stringify(swimRender.grid)}`);
+    assert.ok(swimRender.grid.scrollWidth <= swimRender.grid.clientWidth + 2, `#companion-workloads-grid must not require horizontal scroll on mobile at ${width}px: ${JSON.stringify(swimRender.grid)}`);
+    assert.equal(swimRender.thead?.display, 'none', `table thead must be hidden in mobile card stack at ${width}px`);
+    assert.equal(swimRender.row?.display, 'flex', `workload row must stack as flex card at ${width}px`);
+    assert.equal(swimRender.row?.flexDirection, 'column', `workload row must use flex-direction:column at ${width}px`);
+    assert.ok(swimRender.filters && swimRender.filters.display === 'flex', `.workload-mobile-filters must be visible on mobile at ${width}px`);
     assert.ok(swimRender.cell && swimRender.cell.display !== 'none' && swimRender.cell.height >= 40, `td[data-workload-col="running"] must render at ${width}px: ${JSON.stringify(swimRender.cell)}`);
     assert.ok(swimRender.card && swimRender.card.display !== 'none' && swimRender.card.visibility !== 'hidden', `.workload-kcard must be visible at ${width}px: ${JSON.stringify(swimRender.card)}`);
-    assert.ok(swimRender.card.height >= 40 && swimRender.card.width >= 100, `.workload-kcard must have height>=40 & width>=100 at ${width}px: ${JSON.stringify(swimRender.card)}`);
+    assert.ok(swimRender.card.height >= 40 && swimRender.card.width >= width - 100, `.workload-kcard must fill mobile card width (height>=40, width>=${width - 100}) at ${width}px: ${JSON.stringify(swimRender.card)}`);
     await assertNoHorizontalOverflow(page, `Suite3 /agents at ${width}px`);
+
+    // #848 mobile status filter interaction: switch to "running" -> only running cell visible, then restore "all"
+    await page.locator('#companion-workloads-panel [data-workload-mobile-filter="running"]').click();
+    const filteredState = await page.evaluate(() => ({
+      panelStatus: document.getElementById('companion-workloads-panel')?.getAttribute('data-mobile-status'),
+      runningDisplay: getComputedStyle(document.querySelector('#companion-workloads-panel td[data-workload-col="running"]')).display,
+      queuedDisplay: getComputedStyle(document.querySelector('#companion-workloads-panel td[data-workload-col="queued"]')).display,
+      doneDisplay: getComputedStyle(document.querySelector('#companion-workloads-panel td[data-workload-col="done"]')).display,
+    }));
+    assert.equal(filteredState.panelStatus, 'running');
+    assert.notEqual(filteredState.runningDisplay, 'none');
+    assert.equal(filteredState.queuedDisplay, 'none');
+    assert.equal(filteredState.doneDisplay, 'none');
+    await page.locator('#companion-workloads-panel [data-workload-mobile-filter="all"]').click();
 
     // #790 regression guard: companion workload cards render 1-line todo progress (N/M · current step title)
     const todoStepText = await page.locator('#companion-workloads-panel .workload-kcard-todo-step').first().textContent();

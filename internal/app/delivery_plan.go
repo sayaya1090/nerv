@@ -125,7 +125,17 @@ func (s *Service) PlanRelease(ctx context.Context, rel delivery.Release) (string
 			return "", appErr
 		}
 		if rb := rel.EffectiveReleaseBranch(); rb != "" {
-			_ = s.ensureRemoteReleaseBranch(ctx, "", rel.TargetRepoID, rb, rel.EffectiveBaseBranch())
+			if branchSHA := s.ensureRemoteReleaseBranch(ctx, rel.WorkspaceID, rel.TargetRepoID, rb, rel.EffectiveBaseBranch()); branchSHA != "" && !strings.EqualFold(strings.TrimSpace(rel.Deployment.CandidateSHA), branchSHA) {
+				rel.Deployment.CandidateSHA = branchSHA
+				if ub, mErr := json.Marshal(rel); mErr == nil {
+					_ = s.appendGlobalIfSeq(ctx, rel.Zone, expectedSeq+1, ledger.Event{
+						Type:  ledger.ReleasePlanned,
+						Zone:  rel.Zone,
+						Actor: ledger.Actor{Kind: "manager", ID: "local"},
+						Data:  ub,
+					})
+				}
+			}
 		}
 		return s.publishReleaseDeliverable(ctx, rel)
 	}

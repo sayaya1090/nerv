@@ -468,10 +468,23 @@
         if (!(await guideAfterFrame(40, abort$))) return;
       }
     }
-    // Automatically navigate to the dedicated stage/release form route when filling #proj-* or #new-rel-* fields
-    if (/^#proj-/.test(selector) && appPath().startsWith("/releases") && !$("proj-form")) {
-      if (!(await guideRacePromise(go("/releases/stages/new"), 5000, abort$))) return;
-      if (!(await guideDelay(120, abort$))) return;
+    // Automatically prepare the dedicated stage/release form route when filling #proj-*, milestone card, or #new-rel-* fields.
+    // CASE-NERV-846: never overwrite an existing stage edit route (/releases/stages/<id>) with /releases/stages/new.
+    const isProjField = /^#proj-/.test(selector) || /\[data-milestone-id=/.test(selector) || /\[data-ms-field=/.test(selector);
+    if (isProjField && appPath().startsWith("/releases")) {
+      const onStageFormRoute = /^\/releases\/stages\/[^/?#]+/.test(appPath());
+      if (onStageFormRoute) {
+        if (!$("proj-form")) {
+          await guidePollUntil(() => Boolean($("proj-form")), 5000, 80, abort$);
+        }
+        const adv = $("proj-advanced");
+        if (adv && !adv.open && (/\[data-milestone-id=|\[data-ms-field=|#proj-(branch|env|ci|planner|ms-|milestones|strategy|canary|gitops)/.test(selector))) {
+          adv.open = true;
+        }
+      } else if (!$("proj-form")) {
+        if (!(await guideRacePromise(go("/releases/stages/new"), 5000, abort$))) return;
+        if (!(await guideDelay(120, abort$))) return;
+      }
     }
     if (/^#new-rel-/.test(selector) && appPath().startsWith("/releases") && !$("submit-new-release")) {
       if (!(await guideRacePromise(go("/releases/new"), 5000, abort$))) return;
@@ -956,8 +969,9 @@
       const cmd = commands[i];
       if (!cmd || !cmd.type) continue;
       if (cmd.type === "navigate" && cmd.path && cmd.path.startsWith("/")) {
-        if (normalizeGuideNavPath(cmd.path) !== normalizeGuideNavPath(appPath())) {
-          if (!(await guideRacePromise(go(cmd.path), 8000, abort$))) return;
+        const navTarget = (typeof resolveLegacyProjectsRedirect === "function" && resolveLegacyProjectsRedirect(cmd.path)) || cmd.path;
+        if (normalizeGuideNavPath(navTarget) !== normalizeGuideNavPath(appPath())) {
+          if (!(await guideRacePromise(go(navTarget), 8000, abort$))) return;
           if (isCancelled()) return;
           await guidePollUntil(() => !navInFlight, 5000, 80, abort$);
           if (isCancelled()) return;

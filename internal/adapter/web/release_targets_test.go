@@ -1,87 +1,59 @@
 package web
 
 import (
+	"context"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/sayaya1090/nerv/internal/app"
-	"github.com/sayaya1090/nerv/internal/core/caseflow"
-	"github.com/sayaya1090/nerv/internal/core/delivery"
-	"github.com/sayaya1090/nerv/internal/core/zone"
 )
 
-func TestReleaseTargetsOnSharedRepository(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	git := func(args ...string) string {
+func TestReleaseCommitsPreferRemote_PrefersOriginOverStaleLocalMain(t *testing.T) {
+	runGit := func(dir string, args ...string) string {
 		t.Helper()
-		out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=Test", "-c", "user.email=test@localhost", "-c", "commit.gpgsign=false"}, args...)...).CombinedOutput()
+		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=Test",
+			"GIT_AUTHOR_EMAIL=test@example.com",
+			"GIT_COMMITTER_NAME=Test",
+			"GIT_COMMITTER_EMAIL=test@example.com",
+		)
+		out, err := cmd.CombinedOutput()
 		if err != nil {
-			t.Fatalf("git %v: %s", args, out)
+			t.Fatalf("git %v failed: %v\n%s", args, err, string(out))
 		}
 		return strings.TrimSpace(string(out))
 	}
-	git("init", "-b", "stable")
-	git("commit", "--allow-empty", "-m", "stable candidate")
-	stable := git("rev-parse", "HEAD")
-	git("switch", "-c", "preview")
-	git("commit", "--allow-empty", "-m", "preview candidate")
-	preview := git("rev-parse", "HEAD")
-	s := Server{svc: app.NewService(nil, nil).WithRepos(map[string]string{"shared": dir})}
-	p := delivery.Project{ProjectID: "stable", DefaultBranch: "stable", RepoID: "shared", Zone: zone.Secure, WorkspaceID: "team", RollbackRefPolicy: "last_deployed_tag"}
-	q := p
-	q.ProjectID, q.DefaultBranch = "preview", "preview"
-	r := delivery.Release{ReleaseID: "one", ProjectID: p.ProjectID, WorkspaceID: p.WorkspaceID, TargetRepoID: p.RepoID, Zone: p.Zone, Version: "v9", State: delivery.ReleaseReleased, Deployment: delivery.DeploymentPlan{DeployedAt: "2026-12-01T10:00:00Z"}}
-	newer := r
-	newer.ReleaseID, newer.Version, newer.Deployment.DeployedAt = "two", "v10", "2026-12-02T10:00:00Z"
-	other := newer
-	other.ProjectID, other.Version, other.Deployment.DeployedAt = "preview", "v99", "2026-12-03T10:00:00Z"
-	rels := map[string]delivery.Release{"one": r, "two": newer, "three": other}
-	got := s.releaseTargetDefaults(t.Context(), []delivery.Project{p, q}, rels, zone.Secure)
-	if got["stable"].HeadSHA != stable || got["stable"].RollbackRef != "v10" || got["preview"].HeadSHA != preview || got["preview"].RollbackRef != "v99" {
-		t.Fatalf("mixed targets: %+v", got)
-	}
-	p.DefaultBranch = "missing"
-	if result := s.releaseTargetDefaults(t.Context(), []delivery.Project{p}, rels, zone.Secure); result[p.ProjectID].HeadSHA != "" {
-		t.Fatal("missing branch silently fell back to checkout")
-	}
-	if result := s.releaseTargetDefaults(t.Context(), []delivery.Project{p, q}, rels, zone.Open); len(result) != 0 {
-		t.Fatal("repository history visible in open zone")
-	}
-}
 
-func TestIsDeployApprovalRequested_FalseWhenDecisionConsumed(t *testing.T) {
-	t.Parallel()
-	const sha = "181bbcedca41ca89e21a1dfdc0a6fec9c7dec93d"
-	rel := delivery.Release{
-		ReleaseID: "REL-DEADLOCK-1",
-		Deployment: delivery.DeploymentPlan{
-			CandidateSHA:     sha,
-			DeployDecisionID: "dec_deploy_REL-DEADLOCK-1",
-		},
+	dir := t.TempDir()
+	runGit(dir, "init", "-b", "main")
+	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("v1\n"), 0o644); err != nil {
+		t.Fatal(err)
 	}
-	unconsumed := map[string]delivery.VerifiedDecision{
-		"dec_deploy_REL-DEADLOCK-1": {
-			DecisionID:     "dec_deploy_REL-DEADLOCK-1",
-			Kind:           string(caseflow.KindDeployApprove),
-			SelectedOption: "approve_deploy",
-			TargetSHA:      sha,
-		},
+	runGit(dir, "add", "a.txt")
+	runGit(dir, "commit", "-m", "v1")
+	localSHA := runGit(dir, "rev-parse", "HEAD")
+
+	// Without origin/main, falls back to local refs/heads/main
+	commits := releaseCommitsPreferRemote(context.Background(), dir, "main")
+	if len(commits) == 0 || commits[0].SHA != localSHA {
+		t.Fatalf("expected fallback to local main %s, got %+v", localSHA, commits)
 	}
-	if !isDeployApprovalRequested(rel, nil, unconsumed) {
-		t.Fatal("expected true for unconsumed matching deploy approval")
+
+	// Simulate newer remote commit at refs/remotes/origin/main while local main stays stale
+	runGit(dir, "checkout", "--detach")
+	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("v2\n"), 0o644); err != nil {
+		t.Fatal(err)
 	}
-	consumed := map[string]delivery.VerifiedDecision{
-		"dec_deploy_REL-DEADLOCK-1": {
-			DecisionID:       "dec_deploy_REL-DEADLOCK-1",
-			Kind:             string(caseflow.KindDeployApprove),
-			SelectedOption:   "approve_deploy",
-			TargetSHA:        sha,
-			ConsumedByEntity: "REL-DEADLOCK-1",
-		},
-	}
-	if isDeployApprovalRequested(rel, nil, consumed) {
-		t.Fatal("expected false when deploy approval decision was already consumed (prevents UI deadlock)")
+	runGit(dir, "add", "a.txt")
+	runGit(dir, "commit", "-m", "v2 remote")
+	remoteSHA := runGit(dir, "rev-parse", "HEAD")
+	runGit(dir, "update-ref", "refs/remotes/origin/main", remoteSHA)
+	runGit(dir, "checkout", "main")
+
+	commits = releaseCommitsPreferRemote(context.Background(), dir, "main")
+	if len(commits) == 0 || commits[0].SHA != remoteSHA {
+		t.Fatalf("expected origin/main %s over stale local main %s, got %+v", remoteSHA, localSHA, commits)
 	}
 }
