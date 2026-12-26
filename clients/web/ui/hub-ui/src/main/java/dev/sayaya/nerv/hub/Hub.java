@@ -408,7 +408,7 @@ public class Hub implements EntryPoint {
             // Lightweight tree metadata signature (excludes heavy markdown content).
             JSONArray treeSig = new JSONArray();
             for (JSONObject vr : visibleRows) {
-                treeSig.set(treeSig.size(), fields(vr, "artifact_uri", "version", "origin_zone", "tainted", "stale", "source_case_id", "published_at"));
+                treeSig.set(treeSig.size(), fields(vr, "artifact_uri", "version", "origin_zone", "tainted", "stale", "source_case_id", "source_routine_id", "source_routine_run_id", "published_at"));
             }
 
             if (treeHost != null) {
@@ -541,6 +541,8 @@ public class Hub implements EntryPoint {
                 String hay = (str(r, "title") + " "
                         + str(r, "artifact_uri") + " "
                         + str(r, "source_case_id") + " "
+                        + str(r, "source_routine_id") + " "
+                        + str(r, "source_routine_run_id") + " "
                         + str(r, "producer_seat") + " "
                         + str(r, "content")).toLowerCase();
                 boolean allMatch = true;

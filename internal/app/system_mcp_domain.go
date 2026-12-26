@@ -1068,41 +1068,59 @@ func (s *Service) mcpHubPublishArtifact(ctx context.Context, st archetype.Seat, 
 		}
 	}
 
+	routineRunCtx, hasRoutineCtx := routineRunContextFrom(ctx)
+	sourceRoutineID := ""
+	sourceRoutineRunID := ""
+	if hasRoutineCtx {
+		sourceRoutineID = strings.TrimSpace(routineRunCtx.RoutineID)
+		sourceRoutineRunID = strings.TrimSpace(routineRunCtx.RunID)
+		if wsID == "" && strings.TrimSpace(routineRunCtx.WorkspaceID) != "" {
+			wsID = strings.TrimSpace(routineRunCtx.WorkspaceID)
+		}
+	}
+
 	digest := sha256Hex([]byte(a.Content))
 	rec := port.ArtifactRecord{
-		ArtifactURI:       baseURI,
-		Version:           version,
-		SHA256:            digest,
-		Title:             title,
-		Kind:              kind,
-		Canonical:         true,
-		ProducerSeat:      strings.TrimSpace(st.SeatID),
-		ProducerArchetype: strings.TrimSpace(string(st.ArchetypeID)),
-		SourceCaseID:      caseID,
-		WorkspaceID:       wsID,
-		OriginZone:        st.Zone,
-		DerivedFrom:       derivedFrom,
-		Content:           a.Content,
+		ArtifactURI:        baseURI,
+		Version:            version,
+		SHA256:             digest,
+		Title:              title,
+		Kind:               kind,
+		Canonical:          true,
+		ProducerSeat:       strings.TrimSpace(st.SeatID),
+		ProducerArchetype:  strings.TrimSpace(string(st.ArchetypeID)),
+		SourceCaseID:       caseID,
+		SourceRoutineID:    sourceRoutineID,
+		SourceRoutineRunID: sourceRoutineRunID,
+		WorkspaceID:        wsID,
+		OriginZone:         st.Zone,
+		DerivedFrom:        derivedFrom,
+		Content:            a.Content,
 	}
 	if err := s.Artifacts().Publish(ctx, rec); err != nil {
 		return nil, err
+	}
+	if hasRoutineCtx {
+		routineRunCtx.recordArtifact(baseURI, version, title)
 	}
 	s.notifyRuntimeChange(st.Zone)
 	artifactRef := fmt.Sprintf("%s@v%d", baseURI, version)
 	recordMCPChange(ctx, artifactRef, fmt.Sprintf("산출물 %s을(를) /hub 위키에 게시했습니다.", artifactRef), "/hub")
 	return map[string]any{
-		"published":    true,
-		"artifact_uri": artifactRef,
-		"base_uri":     baseURI,
-		"version":      version,
-		"sha256":       digest,
-		"zone":         string(st.Zone),
-		"title":        title,
-		"content_type": contentType,
-		"case_id":      caseID,
-		"workspace_id": wsID,
-		"derived_from": derivedFrom,
-		"hub_path":     "/hub",
+		"published":             true,
+		"artifact_uri":          artifactRef,
+		"base_uri":              baseURI,
+		"version":               version,
+		"sha256":                digest,
+		"zone":                  string(st.Zone),
+		"title":                 title,
+		"content_type":          contentType,
+		"case_id":               caseID,
+		"source_routine_id":     sourceRoutineID,
+		"source_routine_run_id": sourceRoutineRunID,
+		"workspace_id":          wsID,
+		"derived_from":          derivedFrom,
+		"hub_path":              "/hub",
 	}, nil
 }
 
@@ -1269,47 +1287,57 @@ func (s *Service) mcpHubOverview(ctx context.Context, st archetype.Seat, args js
 		}
 		if z == zone.Secure || matched.OriginZone == zone.Open {
 			res["source_case_id"] = matched.SourceCaseID
+			if matched.SourceRoutineID != "" {
+				res["source_routine_id"] = matched.SourceRoutineID
+			}
+			if matched.SourceRoutineRunID != "" {
+				res["source_routine_run_id"] = matched.SourceRoutineRunID
+			}
 		}
 		return res, nil
 	}
 
 	q := strings.ToLower(strings.TrimSpace(a.Query))
 	type artifactSummary struct {
-		ArtifactRef  string   `json:"artifact_ref"`
-		ArtifactURI  string   `json:"artifact_uri"`
-		Version      int      `json:"version"`
-		Title        string   `json:"title"`
-		Kind         string   `json:"kind,omitempty"`
-		OriginZone   string   `json:"origin_zone"`
-		WorkspaceID  string   `json:"workspace_id,omitempty"`
-		SourceCaseID string   `json:"source_case_id,omitempty"`
-		ProducerSeat string   `json:"producer_seat,omitempty"`
-		Tainted      bool     `json:"tainted,omitempty"`
-		Stale        bool     `json:"stale,omitempty"`
-		DerivedFrom  []string `json:"derived_from,omitempty"`
+		ArtifactRef        string   `json:"artifact_ref"`
+		ArtifactURI        string   `json:"artifact_uri"`
+		Version            int      `json:"version"`
+		Title              string   `json:"title"`
+		Kind               string   `json:"kind,omitempty"`
+		OriginZone         string   `json:"origin_zone"`
+		WorkspaceID        string   `json:"workspace_id,omitempty"`
+		SourceCaseID       string   `json:"source_case_id,omitempty"`
+		SourceRoutineID    string   `json:"source_routine_id,omitempty"`
+		SourceRoutineRunID string   `json:"source_routine_run_id,omitempty"`
+		ProducerSeat       string   `json:"producer_seat,omitempty"`
+		Tainted            bool     `json:"tainted,omitempty"`
+		Stale              bool     `json:"stale,omitempty"`
+		DerivedFrom        []string `json:"derived_from,omitempty"`
 	}
 	out := make([]artifactSummary, 0, len(visible))
 	for _, rec := range visible {
 		key := fmt.Sprintf("%s@v%d", rec.ArtifactURI, rec.Version)
 		if q != "" {
-			hay := strings.ToLower(key + " " + rec.Title + " " + rec.Kind + " " + rec.SourceCaseID + " " + rec.ProducerSeat)
+			hay := strings.ToLower(key + " " + rec.Title + " " + rec.Kind + " " + rec.SourceCaseID + " " + rec.SourceRoutineID + " " + rec.SourceRoutineRunID + " " + rec.ProducerSeat)
 			if !strings.Contains(hay, q) {
 				continue
 			}
 		}
 		out = append(out, artifactSummary{
-			ArtifactRef:  key,
-			ArtifactURI:  rec.ArtifactURI,
-			Version:      rec.Version,
-			Title:        rec.Title,
-			Kind:         rec.Kind,
-			OriginZone:   string(rec.OriginZone),
-			WorkspaceID:  rec.WorkspaceID,
-			SourceCaseID: rec.SourceCaseID,
-			ProducerSeat: rec.ProducerSeat,
-			Tainted:      tainted[key],
-			Stale:        rec.Stale,
-			DerivedFrom:  rec.DerivedFrom,
+			ArtifactRef:        key,
+			ArtifactURI:        rec.ArtifactURI,
+			Version:            rec.Version,
+			Title:              rec.Title,
+			Kind:               rec.Kind,
+			OriginZone:         string(rec.OriginZone),
+			WorkspaceID:        rec.WorkspaceID,
+			SourceCaseID:       rec.SourceCaseID,
+			SourceRoutineID:    rec.SourceRoutineID,
+			SourceRoutineRunID: rec.SourceRoutineRunID,
+			ProducerSeat:       rec.ProducerSeat,
+			Tainted:            tainted[key],
+			Stale:              rec.Stale,
+			DerivedFrom:        rec.DerivedFrom,
 		})
 	}
 	slices.SortFunc(out, func(a, b artifactSummary) int {

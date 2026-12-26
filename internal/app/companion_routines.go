@@ -68,6 +68,7 @@ type CompanionRoutine struct {
 
 	// Runtime state & history
 	AutoPaused          bool          `json:"auto_paused,omitempty"`
+	LastRunID           string        `json:"last_run_id,omitempty"`
 	LastRunAt           string        `json:"last_run_at,omitempty"`
 	NextRunAt           string        `json:"next_run_at,omitempty"`
 	LastStatus          RoutineStatus `json:"last_status"`
@@ -91,6 +92,8 @@ func (rt CompanionRoutine) ShouldProposeCaseOnError() bool {
 
 // RoutineExecutionRequest describes a single scheduled or manual invocation of a CompanionRoutine.
 type RoutineExecutionRequest struct {
+	RunID               string
+	Trigger             RoutineRunTrigger
 	Routine             CompanionRoutine
 	Seat                archetype.Seat
 	Prompt              string
@@ -103,6 +106,9 @@ type RoutineExecutionResult struct {
 	Summary         string
 	ArtifactURI     string
 	ArtifactVersion int
+	TokensUsed      int
+	CostUSD         float64
+	Artifacts       []RoutineRunArtifactRef
 }
 
 // RoutineExecutor executes a single CompanionRoutine run. Defaults to Service.defaultRoutineExecutor.
@@ -520,6 +526,7 @@ func (sc *Scheduler) UpsertRoutine(ctx context.Context, input CompanionRoutine) 
 		UpdatedAt:            now.Format(time.RFC3339),
 	}
 	if prev != nil {
+		rt.LastRunID = prev.LastRunID
 		rt.LastRunAt = prev.LastRunAt
 		rt.LastSummary = prev.LastSummary
 		rt.LastError = prev.LastError
@@ -648,7 +655,7 @@ func (sc *Scheduler) EvaluateDueRoutines(ctx context.Context, now time.Time) []s
 		if ctx.Err() != nil {
 			break
 		}
-		if _, err := sc.TriggerRoutineNow(ctx, id); err == nil {
+		if _, err := sc.triggerRoutine(ctx, id, RoutineTriggerScheduled); err == nil {
 			triggered = append(triggered, id)
 		}
 	}
@@ -658,8 +665,17 @@ func (sc *Scheduler) EvaluateDueRoutines(ctx context.Context, now time.Time) []s
 // TriggerRoutineNow executes a single CompanionRoutine immediately, enforcing duplicate-run locking,
 // zone isolation, prior artifact context injection, and consecutive-failure auto-pause.
 func (sc *Scheduler) TriggerRoutineNow(ctx context.Context, id string) (CompanionRoutine, error) {
+	return sc.triggerRoutine(ctx, id, RoutineTriggerManual)
+}
+
+func (sc *Scheduler) triggerRoutine(ctx context.Context, id string, trigger RoutineRunTrigger) (CompanionRoutine, error) {
 	clean := strings.TrimSpace(id)
 	flightKey := "routine:" + clean
+	if trigger == "" {
+		trigger = RoutineTriggerManual
+	}
+	startedAt := time.Now().UTC()
+	runID := newRoutineRunID(startedAt)
 
 	sc.mu.Lock()
 	rt, ok := sc.routines[clean]
@@ -674,8 +690,20 @@ func (sc *Scheduler) TriggerRoutineNow(ctx context.Context, id string) (Companio
 	}
 	sc.inFlight[flightKey] = true
 	rt.LastStatus = "running"
+	rt.LastRunID = runID
 	rtSnap := *rt
 	execFn := sc.routineExec
+	sc.upsertRoutineRunLocked(RoutineRunRecord{
+		RunID:        runID,
+		RoutineID:    rtSnap.ID,
+		RoutineTitle: rtSnap.Title,
+		SeatID:       rtSnap.SeatID,
+		WorkspaceID:  rtSnap.WorkspaceID,
+		Zone:         rtSnap.Zone,
+		Trigger:      trigger,
+		StartedAt:    startedAt.Format(time.RFC3339),
+		Status:       RoutineStatusRunning,
+	})
 	sc.mu.Unlock()
 
 	defer func() {
@@ -684,32 +712,60 @@ func (sc *Scheduler) TriggerRoutineNow(ctx context.Context, id string) (Companio
 		sc.mu.Unlock()
 	}()
 
-	execReq, err := sc.prepareRoutineExecution(ctx, rtSnap)
+	rc := &routineRunContext{
+		RoutineID:   rtSnap.ID,
+		RunID:       runID,
+		WorkspaceID: rtSnap.WorkspaceID,
+	}
+	execCtx := withRoutineRunContext(ctx, rc)
+	execReq, err := sc.prepareRoutineExecution(execCtx, rtSnap)
+	execReq.RunID = runID
+	execReq.Trigger = trigger
 	var execRes RoutineExecutionResult
 	if err == nil {
 		if execFn == nil {
 			execFn = sc.svc.defaultRoutineExecutor
 		}
-		execRes, err = execFn(ctx, execReq)
+		execRes, err = execFn(execCtx, execReq)
+	}
+
+	// Collect all artifacts published via MCP during this run, plus any explicitly returned.
+	for _, a := range execRes.Artifacts {
+		rc.recordArtifact(a.URI, a.Version, a.Title)
+	}
+	if execRes.ArtifactURI != "" && execRes.ArtifactVersion > 0 {
+		rc.recordArtifact(execRes.ArtifactURI, execRes.ArtifactVersion, "")
 	}
 
 	// Check whether a new version of ArtifactURI was published in seat.Zone.
 	if err == nil && rtSnap.ArtifactURI != "" && sc.svc.artifacts != nil && execRes.ArtifactVersion == 0 {
-		if latest, found, lErr := sc.svc.artifacts.Lookup(ctx, execReq.Seat.Zone, rtSnap.ArtifactURI); lErr == nil && found {
+		if latest, found, lErr := sc.svc.artifacts.Lookup(execCtx, execReq.Seat.Zone, rtSnap.ArtifactURI); lErr == nil && found {
 			if latest.Version > execReq.PriorArtifactVer {
 				execRes.ArtifactURI = latest.ArtifactURI
 				execRes.ArtifactVersion = latest.Version
+				rc.recordArtifact(latest.ArtifactURI, latest.Version, latest.Title)
 			}
 		}
 	}
+	publishedArtifacts := rc.snapshotArtifacts()
+	if execRes.ArtifactURI == "" && len(publishedArtifacts) > 0 {
+		lastArt := publishedArtifacts[len(publishedArtifacts)-1]
+		execRes.ArtifactURI = lastArt.URI
+		execRes.ArtifactVersion = lastArt.Version
+	}
 
 	now := time.Now().UTC()
+	durationMS := now.Sub(startedAt).Milliseconds()
+	if durationMS < 0 {
+		durationMS = 0
+	}
 	sc.mu.Lock()
 	live, stillExists := sc.routines[clean]
 	if !stillExists {
 		sc.mu.Unlock()
 		return rtSnap, err
 	}
+	live.LastRunID = runID
 	live.LastRunAt = now.Format(time.RFC3339)
 	live.UpdatedAt = live.LastRunAt
 	live.RunsTotal++
@@ -766,6 +822,24 @@ func (sc *Scheduler) TriggerRoutineNow(ctx context.Context, id string) (Companio
 			live.NextRunAt = ""
 		}
 	}
+	sc.upsertRoutineRunLocked(RoutineRunRecord{
+		RunID:        runID,
+		RoutineID:    live.ID,
+		RoutineTitle: live.Title,
+		SeatID:       live.SeatID,
+		WorkspaceID:  live.WorkspaceID,
+		Zone:         live.Zone,
+		Trigger:      trigger,
+		StartedAt:    startedAt.Format(time.RFC3339),
+		FinishedAt:   now.Format(time.RFC3339),
+		DurationMS:   durationMS,
+		Status:       live.LastStatus,
+		Summary:      live.LastSummary,
+		Error:        live.LastError,
+		TokensUsed:   execRes.TokensUsed,
+		CostUSD:      execRes.CostUSD,
+		Artifacts:    publishedArtifacts,
+	})
 	_ = sc.persistRoutinesLocked()
 	snap := *live
 	notify := sc.onNotify

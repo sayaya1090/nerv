@@ -77,5 +77,8 @@
   "hub.wikiShowTree": "목록 열기",
   "hub.wikiSpace": "산출물 위키",
   "hub.wikiTreeLabel": "산출물 문서 트리",
-  "hub.wikiVersionLabel": "버전"
+  "hub.wikiVersionLabel": "버전",
+  "hub.sourceRoutine": "출처 루틴",
+  "hub.routineBadge": "루틴",
+  "hub.routineProduced": "루틴 발행"
 }

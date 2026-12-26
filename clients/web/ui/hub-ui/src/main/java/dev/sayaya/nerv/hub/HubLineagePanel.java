@@ -118,7 +118,10 @@ final class HubLineagePanel {
                     : Hub.rowBadge(row, isLatest);
             String tone = key.equals(activeFocusId) ? "active" : Hub.rowTone(row, isLatest);
             String caseId = str(row, "source_case_id");
-            String meta = str(row, "producer_seat") + (caseId.isEmpty() ? "" : " / " + caseId);
+            String rrunId = str(row, "source_routine_run_id");
+            String rId = str(row, "source_routine_id");
+            String originTag = !caseId.isEmpty() ? caseId : (!rrunId.isEmpty() ? rrunId : rId);
+            String meta = str(row, "producer_seat") + (originTag.isEmpty() ? "" : " / " + originTag);
             Runnable onClick = () -> {
                 hub.selectedKey = selKey;
                 hub.showFullLineage = false;
@@ -156,6 +159,24 @@ final class HubLineagePanel {
                 allEdges.add(new FlowGraph.Edge(resolved, targetKey, "dashed", Labels.t("hub.s012", "반출 승인")));
                 HubViewerPanel.addUniqueRef(parentsOf, targetKey, resolved);
                 HubViewerPanel.addUniqueRef(childrenOf, resolved, targetKey);
+            }
+            String srcRoutineId = str(row, "source_routine_id").trim();
+            String srcRoutineRunId = str(row, "source_routine_run_id").trim();
+            if (!srcRoutineId.isEmpty() || !srcRoutineRunId.isEmpty()) {
+                String nodeId = "routine:" + (!srcRoutineRunId.isEmpty() ? srcRoutineRunId : srcRoutineId);
+                if (!knownIds.containsKey(nodeId)) {
+                    knownIds.put(nodeId, true);
+                    String title = !srcRoutineRunId.isEmpty() ? srcRoutineRunId : srcRoutineId;
+                    String sub = !srcRoutineId.isEmpty() ? srcRoutineId : Labels.t("hub.sourceRoutine", "출처 루틴");
+                    String targetPath = !srcRoutineId.isEmpty()
+                            ? "/routines/" + com.google.gwt.http.client.URL.encodePathSegment(srcRoutineId)
+                                + (!srcRoutineRunId.isEmpty() ? "?run=" + com.google.gwt.http.client.URL.encodeQueryString(srcRoutineRunId) : "")
+                            : "/routines?run=" + com.google.gwt.http.client.URL.encodeQueryString(srcRoutineRunId);
+                    allNodes.add(new FlowGraph.Node(nodeId, title, Labels.t("hub.sourceRoutine", "출처 루틴"), sub, Labels.t("hub.routineBadge", "루틴"), "info", -1, () -> Host.go(targetPath)));
+                }
+                allEdges.add(new FlowGraph.Edge(nodeId, targetKey, "dashed", Labels.t("hub.routineProduced", "루틴 발행")));
+                HubViewerPanel.addUniqueRef(parentsOf, targetKey, nodeId);
+                HubViewerPanel.addUniqueRef(childrenOf, nodeId, targetKey);
             }
         }
 
