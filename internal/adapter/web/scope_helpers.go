@@ -320,22 +320,22 @@ func summarizeCaseTodoProgress(steps []app.CaseStep) (total, completed, currentI
 	firstFailedIdx := 0
 	firstFailedTitle := ""
 	for i, st := range list {
-		status := strings.TrimSpace(st.Status)
+		status := app.NormalizeCaseStepStatus(string(st.Status))
 		title := strings.TrimSpace(st.Title)
 		switch status {
-		case "done", "skipped":
+		case app.CaseStepDone, app.CaseStepSkipped:
 			completed++
-		case "in_progress":
+		case app.CaseStepInProgress:
 			if currentIdx == 0 {
 				currentIdx = i + 1
 				currentTitle = title
 			}
-		case "pending":
+		case app.CaseStepPending:
 			if firstPendingIdx == 0 {
 				firstPendingIdx = i + 1
 				firstPendingTitle = title
 			}
-		case "failed":
+		case app.CaseStepFailed:
 			if firstFailedIdx == 0 {
 				firstFailedIdx = i + 1
 				firstFailedTitle = title
@@ -1104,7 +1104,7 @@ func (s *Server) serveScopedSeats(w http.ResponseWriter, r *http.Request, z zone
 					WorkspaceID:    run.WorkspaceID,
 					CaseID:         run.CaseID,
 					SeatID:         run.SeatID,
-					Mode:           run.Mode,
+					Mode:           string(run.Mode),
 					RequestSummary: run.RequestSummary,
 				})
 			}

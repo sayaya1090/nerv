@@ -24,6 +24,28 @@ const (
 	routineTickInterval               = 30 * time.Second
 )
 
+// RoutineStatus declares the runtime status of a CompanionRoutine or SchedulerJob.
+type RoutineStatus string
+
+const (
+	RoutineStatusIdle     RoutineStatus = "idle"
+	RoutineStatusRunning  RoutineStatus = "running"
+	RoutineStatusOK       RoutineStatus = "ok"
+	RoutineStatusBackoff  RoutineStatus = "backoff"
+	RoutineStatusPaused   RoutineStatus = "paused"
+	RoutineStatusDisabled RoutineStatus = "disabled"
+)
+
+// Valid reports whether s is a recognized RoutineStatus enum value.
+func (s RoutineStatus) Valid() bool {
+	switch s {
+	case RoutineStatusIdle, RoutineStatusRunning, RoutineStatusOK, RoutineStatusBackoff, RoutineStatusPaused, RoutineStatusDisabled:
+		return true
+	default:
+		return false
+	}
+}
+
 // CompanionRoutine defines a periodic autonomous mission bound to a specific Seat.
 // Unlike deterministic system jobs (`connector_sync`, `stale_triage`), companion routines
 // perform open-ended exploration/synthesis and publish versioned deliverables to Artifact Hub (`/hub`).
@@ -45,10 +67,10 @@ type CompanionRoutine struct {
 	MaxConsecutiveErrors int       `json:"max_consecutive_errors,omitempty"`
 
 	// Runtime state & history
-	AutoPaused          bool   `json:"auto_paused,omitempty"`
-	LastRunAt           string `json:"last_run_at,omitempty"`
-	NextRunAt           string `json:"next_run_at,omitempty"`
-	LastStatus          string `json:"last_status"` // "idle" | "running" | "ok" | "backoff" | "paused" | "disabled"
+	AutoPaused          bool          `json:"auto_paused,omitempty"`
+	LastRunAt           string        `json:"last_run_at,omitempty"`
+	NextRunAt           string        `json:"next_run_at,omitempty"`
+	LastStatus          RoutineStatus `json:"last_status"`
 	LastSummary         string `json:"last_summary,omitempty"`
 	LastError           string `json:"last_error,omitempty"`
 	LastArtifactURI     string `json:"last_artifact_uri,omitempty"`

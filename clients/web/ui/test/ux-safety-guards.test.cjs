@@ -50,7 +50,7 @@ test('CASE-NERV-476: Danger confirm tone, 2-step guard, peer delete confirm, Und
 });
 
 test('CASE-NERV-496: Generalized DOM-context Dirty Form Guard replaces route regex and covers inline forms without search/filter false positives', () => {
-  const navJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/05-core-routing-nav.js'), 'utf8');
+  const navJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/05-core-routing-nav.js'), 'utf8') + '\n' + fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/06-mobile-context-and-workspace.js'), 'utf8');
   const wsJs = ['10-workspace-projects.js', '12-releases-and-peers.js', '15-seats-cases-and-decisions.js'].map(f => fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/' + f), 'utf8')).join('\n');
 
   // 1. No hardcoded route whitelist regex remains

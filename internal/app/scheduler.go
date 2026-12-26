@@ -29,9 +29,9 @@ type SchedulerJobStatus struct {
 	Kind              string `json:"kind,omitempty"` // "system"
 	Enabled           bool   `json:"enabled"`
 	Interval          string `json:"interval"`
-	LastRunAt         string `json:"last_run_at,omitempty"`
-	NextRunAt         string `json:"next_run_at,omitempty"`
-	LastStatus        string `json:"last_status"` // "idle" | "ok" | "backoff" | "disabled"
+	LastRunAt         string        `json:"last_run_at,omitempty"`
+	NextRunAt         string        `json:"next_run_at,omitempty"`
+	LastStatus        RoutineStatus `json:"last_status"`
 	LastSummary       string `json:"last_summary,omitempty"`
 	ConsecutiveErrors int    `json:"consecutive_errors,omitempty"`
 	RunsTotal         int    `json:"runs_total"`

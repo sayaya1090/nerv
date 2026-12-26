@@ -63,3 +63,58 @@ func TestConflictResolveStatusValidation(t *testing.T) {
 		t.Errorf("expected invalid ConflictResolveStatus to return false")
 	}
 }
+
+func TestCaseStepRunModeRoutineAndSkipReasonEnums(t *testing.T) {
+	t.Parallel()
+	for _, st := range []CaseStepStatus{CaseStepPending, CaseStepInProgress, CaseStepDone, CaseStepSkipped, CaseStepFailed} {
+		if !st.Valid() {
+			t.Errorf("expected %q to be valid CaseStepStatus", st)
+		}
+	}
+	if CaseStepStatus("").Valid() || CaseStepStatus("other").Valid() {
+		t.Errorf("expected invalid CaseStepStatus to return false")
+	}
+	if !CaseStepDone.IsTerminal() || !CaseStepSkipped.IsTerminal() || CaseStepPending.IsTerminal() || CaseStepInProgress.IsTerminal() || CaseStepFailed.IsTerminal() {
+		t.Errorf("CaseStepStatus.IsTerminal mismatch")
+	}
+	if got := NormalizeCaseStepStatus("completed"); got != CaseStepDone {
+		t.Errorf("NormalizeCaseStepStatus(completed) = %q, want done", got)
+	}
+	if got := NormalizeCaseStepStatus("unknown"); got != CaseStepPending {
+		t.Errorf("NormalizeCaseStepStatus(unknown) = %q, want pending fallback", got)
+	}
+
+	for _, rm := range []RunMode{
+		RunModeInvestigate, RunModeExecute, RunModeConsultExtract, RunModeVerify,
+		RunModeRoutine, RunModePeer, RunModeRemoteHandoff, RunModeDispatch,
+		RunModeAssessment, RunModeAutoPR,
+	} {
+		if !rm.Valid() {
+			t.Errorf("expected %q to be valid RunMode", rm)
+		}
+	}
+	if RunMode("").Valid() || RunMode("bogus").Valid() {
+		t.Errorf("expected invalid RunMode to return false")
+	}
+
+	for _, rs := range []RoutineStatus{RoutineStatusIdle, RoutineStatusRunning, RoutineStatusOK, RoutineStatusBackoff, RoutineStatusPaused, RoutineStatusDisabled} {
+		if !rs.Valid() {
+			t.Errorf("expected %q to be valid RoutineStatus", rs)
+		}
+	}
+	if RoutineStatus("").Valid() || RoutineStatus("bogus").Valid() {
+		t.Errorf("expected invalid RoutineStatus to return false")
+	}
+
+	for _, sr := range []AutoMergeSkipReason{
+		AutoMergeSkipConflict, AutoMergeSkipDraft, AutoMergeSkipCIFailed,
+		AutoMergeSkipCIPending, AutoMergeSkipBranchMismatch, AutoMergeSkipError,
+	} {
+		if !sr.Valid() {
+			t.Errorf("expected %q to be valid AutoMergeSkipReason", sr)
+		}
+	}
+	if AutoMergeSkipReason("").Valid() || AutoMergeSkipReason("bogus").Valid() {
+		t.Errorf("expected invalid AutoMergeSkipReason to return false")
+	}
+}

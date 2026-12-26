@@ -208,7 +208,7 @@ func releaseExternalSnapshotHasPendingPRMergeable(snap releaseExternalSnapshot) 
 		return false
 	}
 	for _, pr := range snap.PRReport.PullRequests {
-		if strings.EqualFold(strings.TrimSpace(pr.State), "open") && !pr.Merged && pr.Mergeable == nil {
+		if pr.State == delivery.PRStateOpen && !pr.Merged && pr.Mergeable == nil {
 			return true
 		}
 	}

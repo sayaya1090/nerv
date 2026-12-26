@@ -38,7 +38,7 @@ type ProjectMilestoneSpec struct {
 	TestKind    string            `json:"test_kind,omitempty"`
 	MilestoneID string            `json:"milestone_id"`
 	Title       string            `json:"title"`
-	Mode        string            `json:"mode,omitempty"`      // "manual" | "ci_auto" | "script" | "agent_auto"
+	Mode        MilestoneMode     `json:"mode,omitempty"`      // MilestoneModeManual | MilestoneModeCIAuto | MilestoneModeScript | MilestoneModeAgentAuto
 	Workflow    string            `json:"workflow,omitempty"`  // CI workflow path/name when mode == "ci_auto"
 	Script      string            `json:"script,omitempty"`    // repo-relative script path when mode == "script"
 	ScriptArgs  []string          `json:"script_args,omitempty"` // optional arguments when mode == "script"
@@ -141,10 +141,7 @@ func NormalizeProject(p Project) Project {
 			if m.Title == "" {
 				m.Title = m.MilestoneID
 			}
-			m.Mode = strings.TrimSpace(m.Mode)
-			if m.Mode == "" {
-				m.Mode = "manual"
-			}
+			m.Mode = NormalizeMilestoneMode(string(m.Mode))
 			m.Workflow = strings.TrimSpace(m.Workflow)
 			m.Script = strings.TrimSpace(m.Script)
 			if len(m.ScriptArgs) > 0 {

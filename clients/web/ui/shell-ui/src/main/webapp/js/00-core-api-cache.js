@@ -416,6 +416,7 @@
       err.status = res.status;
       err.confirm = body.confirm;
       err.workflow = body.workflow;
+      err.snapshot_token = body.snapshot_token || "";
       throw err;
     }
     const data = await res.json();

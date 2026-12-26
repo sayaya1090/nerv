@@ -23,7 +23,7 @@ import (
 )
 
 func validWorkspaceRole(role string) bool {
-	return role == "admin" || role == "operator" || role == "viewer"
+	return WorkspaceRole(role).Valid()
 }
 
 type workspaceChoice struct {
@@ -34,6 +34,7 @@ type workspaceChoice struct {
 
 // Workspace requests have a closed HTTP surface. Node handlers can return node-wide
 // aggregates and must never run with a workspace administrator's privileges.
+// Role and zone preconditions are enforced once via LookupRouteSpec(wc.pattern).
 func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodPost && r.URL.Path == "/api/logout" {
 		s.logout(w, r)
@@ -43,69 +44,55 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if s.serveWorkspaceMuxDelegation(w, r, wc) {
+	spec, hasSpec := LookupRouteSpec(wc.pattern)
+	if !hasSpec || spec.WorkspaceScope == WorkspaceScopeNodeOnly {
+		writeJSONError(w, 403, "action unavailable for this workspace role")
+		return
+	}
+	if !s.enforceWorkspaceRoutePolicy(w, wc, spec) {
+		return
+	}
+	if spec.WorkspaceHandler != nil {
+		spec.WorkspaceHandler(s, w, r, wc)
+		return
+	}
+	if s.serveWorkspaceMuxDelegation(w, r, wc, spec) {
 		return
 	}
 	switch {
-	case r.Method == "POST" && r.URL.Path == "/api/stream/ticket":
-		s.issueStreamTicket(w, r, wc.current.ID)
-	case r.Method == "GET" && r.URL.Path == "/api/menus":
-		s.serveWorkspaceMenus(w, r, wc)
-	case r.URL.Path == "/api/remote-handoffs" && (r.Method == "GET" || r.Method == "POST"):
-		s.remoteInboxForWorkspace(w, r, wc.current.ID)
-	case r.Method == "GET" && r.URL.Path == "/api/settings":
-		writeNoStoreJSON(w, 200, map[string]any{
-			"zone":                           wc.zone,
-			"workspace_id":                   wc.current.ID,
-			"workspace_role":                 wc.current.Role,
-			"node_admin":                     wc.nodeAdmin,
-			"deployment_tier":                s.svc.DeploymentTier(),
-			"issuer":                         s.users.externalIssuer(),
-			"scheduler_status":               s.svc.SchedulerStatusForWorkspace(wc.zone, wc.current.ID),
-			"can_manage_workspace_scheduler": wc.isSecure() && wc.canOperate(),
-		})
-	case r.Method == "GET" && r.URL.Path == "/api/seats":
-		s.handleWorkspaceSeats(w, r, wc)
 	case s.serveWorkspaceSeatActions(w, r, wc):
 		return
-	case r.Method == "GET" && r.URL.Path == "/api/agents":
-		s.handleWorkspaceAgents(w, r, wc)
 	case s.serveWorkspaceScheduler(w, r, wc):
 		return
-	case r.Method == "GET" && r.URL.Path == "/api/telemetry/usage":
-		s.handleWorkspaceTelemetryUsage(w, r, wc)
-	case r.Method == "GET" && r.URL.Path == "/api/telemetry/org-impact":
-		s.serveWorkspaceOrgImpact(w, r, wc.current.ID, wc.zone)
-	case r.Method == "GET" && r.URL.Path == "/api/inbox":
-		s.serveWorkspaceInbox(w, r, wc)
-	case r.Method == "POST" && r.URL.Path == "/api/workspace/sync-issues":
-		s.serveWorkspaceSyncIssues(w, r, wc)
 	case s.serveWorkspaceIssues(w, r, wc):
 		return
-	case r.Method == "GET" && r.URL.Path == "/api/cases":
-		ws, _ := s.svc.Workspace(wc.current.ID)
-		s.serveCases(w, r, &ws, wc.current.Role)
 	case s.serveWorkspaceHub(w, r, wc):
 		return
-	case r.Method == "GET" && r.URL.Path == "/api/releases":
-		s.serveWorkspaceReleases(w, r, wc)
-	case r.Method == "GET" && r.URL.Path == "/api/releases/ci":
-		s.serveWorkspaceReleasesCI(w, r, wc)
-	case r.Method == "GET" && r.URL.Path == "/api/telemetry/org-coupling":
-		s.serveWorkspaceOrgCoupling(w, r, wc)
 	case s.serveWorkspaceProjects(w, r, wc):
 		return
 	case s.serveWorkspaceOrgOpt(w, r, wc):
 		return
-	case r.Method == "PUT" && r.URL.Path == "/api/workspace/membership" && wc.isAdmin() && s.users != nil:
-		s.serveWorkspaceMembership(w, r, wc)
-	case r.Method == "GET" && r.URL.Path == "/api/workspace/config" && wc.isAdmin() && wc.isSecure():
-		s.serveWorkspaceConfig(w, r, wc)
-	case r.Method == "PUT" && r.URL.Path == "/api/workspaces" && wc.isAdmin() && wc.isSecure():
-		s.saveWorkspaceScoped(w, r, wc.current.ID)
 	default:
 		writeJSONError(w, 403, "action unavailable for this workspace role")
 	}
+}
+
+func (s *Server) serveWorkspaceSettings(w http.ResponseWriter, _ *http.Request, wc workspaceRequestContext) {
+	writeNoStoreJSON(w, 200, map[string]any{
+		"zone":                           wc.zone,
+		"workspace_id":                   wc.current.ID,
+		"workspace_role":                 wc.current.Role,
+		"node_admin":                     wc.nodeAdmin,
+		"deployment_tier":                s.svc.DeploymentTier(),
+		"issuer":                         s.users.externalIssuer(),
+		"scheduler_status":               s.svc.SchedulerStatusForWorkspace(wc.zone, wc.current.ID),
+		"can_manage_workspace_scheduler": wc.isSecure() && wc.canOperate(),
+	})
+}
+
+func (s *Server) serveWorkspaceCases(w http.ResponseWriter, r *http.Request, wc workspaceRequestContext) {
+	ws, _ := s.svc.Workspace(wc.current.ID)
+	s.serveCases(w, r, &ws, wc.current.Role)
 }
 
 func (s *Server) serveWorkspaceOrgCoupling(w http.ResponseWriter, r *http.Request, wc workspaceRequestContext) {

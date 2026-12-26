@@ -21,7 +21,7 @@ test('CASE-NERV-780: index.html renders #mobile-context-chip and #mobile-context
 });
 
 test('CASE-NERV-780: shell-ui JS syncs workspace/zone into #mobile-context-chip and enforces mutual exclusion with inbox drawer and bg-ops popover', () => {
-  const navJs = read('shell-ui/src/main/webapp/js/05-core-routing-nav.js');
+  const navJs = read('shell-ui/src/main/webapp/js/06-mobile-context-and-workspace.js');
   const inboxJs = read('shell-ui/src/main/webapp/js/07-inbox-drawer.js');
   const actionsJs = read('shell-ui/src/main/webapp/js/08-confirm-and-actions.js');
   const assembledJs = read('shell-ui/src/main/webapp/console.js');
@@ -31,14 +31,14 @@ test('CASE-NERV-780: shell-ui JS syncs workspace/zone into #mobile-context-chip 
   assert.match(navJs, /function closeMobileContextPopover\(\)/);
   assert.match(navJs, /closeBgOpsPopover\(\)/);
   assert.match(navJs, /closeInboxDrawer\(\{skipDockRestore:\s*true\}\)/);
-  assert.match(navJs, /evt\.key === "Escape" && mobileContextPopoverOpen/);
+  assert.match(navJs, /evt\.key === "Escape" && DrawerStore\.isMobileContextOpen\(\)/);
   assert.match(inboxJs, /closeMobileContextPopover\(\)/);
   assert.match(actionsJs, /closeMobileContextPopover\(\)/);
   assert.match(assembledJs, /function syncMobileContextChip\(data\)/);
 });
 
 test('CASE-NERV-780 / CASE-NERV-813: mobile context chip exposes data-zone, data-workspace-id, data-popover-state and delegates real layout checks to Playwright E2E', () => {
-  const navJs = read('shell-ui/src/main/webapp/js/05-core-routing-nav.js');
+  const navJs = read('shell-ui/src/main/webapp/js/06-mobile-context-and-workspace.js');
   const e2e = read('test/e2e-console-regressions.cjs');
 
   assert.match(navJs, /setAttribute\("data-zone",\s*activeZone\)/);

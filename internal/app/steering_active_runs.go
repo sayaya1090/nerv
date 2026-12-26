@@ -29,6 +29,34 @@ var (
 
 var nonSessionChars = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
 
+// RunMode declares the execution context mode of an active agent run or recorded output.
+type RunMode string
+
+const (
+	RunModeInvestigate    RunMode = "investigate"
+	RunModeExecute        RunMode = "execute"
+	RunModeConsultExtract RunMode = "consult_extract"
+	RunModeVerify         RunMode = "verify"
+	RunModeRoutine        RunMode = "routine"
+	RunModePeer           RunMode = "peer"
+	RunModeRemoteHandoff  RunMode = "remote_handoff"
+	RunModeDispatch       RunMode = "dispatch"
+	RunModeAssessment     RunMode = "assessment"
+	RunModeAutoPR         RunMode = "auto_pr"
+)
+
+// Valid reports whether m is a recognized RunMode enum value.
+func (m RunMode) Valid() bool {
+	switch m {
+	case RunModeInvestigate, RunModeExecute, RunModeConsultExtract, RunModeVerify,
+		RunModeRoutine, RunModePeer, RunModeRemoteHandoff, RunModeDispatch,
+		RunModeAssessment, RunModeAutoPR:
+		return true
+	default:
+		return false
+	}
+}
+
 // ActiveRunInfo describes a live in-flight Delegate subprocess currently executing inside NERV,
 // including a bounded UTF-8 tail of its live normalized output so managers can read progress before steering.
 type ActiveRunInfo struct {
@@ -44,7 +72,7 @@ type ActiveRunInfo struct {
 	SessionID       string                 `json:"session_id,omitempty"`
 	Delegate        string                 `json:"delegate"`
 	Zone            zone.Zone              `json:"zone"`
-	Mode            string                 `json:"mode"` // "investigate" | "execute" | "consult_extract"
+	Mode            RunMode                `json:"mode"`
 	StartedAt       string                 `json:"started_at"`
 	UpdatedAt       string                 `json:"updated_at,omitempty"`
 	RequestSummary  string                 `json:"request_summary,omitempty"`
@@ -132,7 +160,7 @@ type CaseAgentOutputEntry struct {
 	SessionID       string           `json:"session_id,omitempty"`
 	Delegate        string           `json:"delegate"`
 	Zone            zone.Zone        `json:"zone"`
-	Mode            string           `json:"mode"`   // "investigate" | "execute" | "consult_extract" | "verify"
+	Mode            RunMode          `json:"mode"`
 	Status          OutputStatus     `json:"status"` // OutputStatusCompleted | OutputStatusInterrupted | OutputStatusFailed
 	RequestSummary  string           `json:"request_summary,omitempty"`
 	RequestPrompt   string           `json:"request_prompt,omitempty"`
@@ -576,7 +604,7 @@ func (s *Service) registerActiveRun(parent context.Context, info ActiveRunInfo) 
 					}
 				}
 			}
-		}(cancelFile, info.RunID, info.Delegate, info.CaseID, info.Mode)
+		}(cancelFile, info.RunID, info.Delegate, info.CaseID, string(info.Mode))
 	}
 
 	var once sync.Once

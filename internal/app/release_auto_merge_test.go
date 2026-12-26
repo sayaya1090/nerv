@@ -674,17 +674,17 @@ func TestAutoMergeReleasePRs_BlocksFailedAndPendingCIAndMergesPassedCI(t *testin
 	if len(res.SkippedPRs) != 3 {
 		t.Fatalf("expected 3 CI-blocked PRs in SkippedPRs, got %+v", res.SkippedPRs)
 	}
-	reasons := map[int]string{}
+	reasons := map[int]AutoMergeSkipReason{}
 	for _, sk := range res.SkippedPRs {
 		reasons[sk.Number] = sk.Reason
 	}
-	if reasons[702] != "ci_failed" {
+	if reasons[702] != AutoMergeSkipCIFailed {
 		t.Fatalf("PR #702 reason = %q, want ci_failed", reasons[702])
 	}
-	if reasons[703] != "ci_pending" {
+	if reasons[703] != AutoMergeSkipCIPending {
 		t.Fatalf("PR #703 reason = %q, want ci_pending", reasons[703])
 	}
-	if reasons[704] != "ci_pending" {
+	if reasons[704] != AutoMergeSkipCIPending {
 		t.Fatalf("PR #704 reason = %q, want ci_pending", reasons[704])
 	}
 
