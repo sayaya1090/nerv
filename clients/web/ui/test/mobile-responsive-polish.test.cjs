@@ -27,11 +27,13 @@ test("CASE-NERV-713: mobile (360~720px) toolbar, #bg-ops-popover, /inbox option 
   // 3. Multi-tab bar horizontal scroll on mobile
   assert.match(mobileCss, /#companion-subtabs,\s*\.companion-subtabs,\s*\.seat-hub-tabs,\s*\.case-detail-tabs\s*\{[\s\S]*overflow-x:\s*auto;[\s\S]*white-space:\s*nowrap;/s);
 
-  // 4. Matrix tables sticky first column at <= 760px
+  // 4. Non-workload matrix tables sticky first column; workload matrix stacks as mobile cards (#848)
   assert.match(
     mobileCss,
-    /table\.workload-matrix-table th:first-child,\s*table\.workload-matrix-table td:first-child,\s*table\.matrix-table th:first-child,\s*table\.matrix-table td:first-child\s*\{[\s\S]*position:\s*sticky;[\s\S]*left:\s*0;[\s\S]*z-index:\s*2;[\s\S]*background:\s*var\(--md-sys-color-surface-container-low\);/s
+    /table\.matrix-table:not\(\.workload-matrix-table\) th:first-child,\s*table\.matrix-table:not\(\.workload-matrix-table\) td:first-child\s*\{[\s\S]*position:\s*sticky;[\s\S]*left:\s*0;[\s\S]*z-index:\s*2;[\s\S]*background:\s*var\(--md-sys-color-surface-container-low\);/s
   );
+  assert.match(mobileCss, /#companion-workloads-panel \.workload-mobile-filters\s*\{[\s\S]*display:\s*flex;/s);
+  assert.match(mobileCss, /table\.workload-matrix-table tr\.workload-matrix-row\s*\{[\s\S]*display:\s*flex;[\s\S]*flex-direction:\s*column;/s);
 
   // 5. Context chip bars single-line horizontal swipe at <= 720px
   assert.match(
@@ -41,6 +43,6 @@ test("CASE-NERV-713: mobile (360~720px) toolbar, #bg-ops-popover, /inbox option 
 
   // Assembled console.css contains all 5 rules
   assert.ok(consoleCss.includes(".bg-ops-toggle-label"));
-  assert.ok(consoleCss.includes("table.workload-matrix-table th:first-child"));
+  assert.ok(consoleCss.includes("table.workload-matrix-table tr.workload-matrix-row"));
   assert.ok(consoleCss.includes("#cases-release-workbench-bar"));
 });

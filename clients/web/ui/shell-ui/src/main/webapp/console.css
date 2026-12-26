@@ -7525,6 +7525,9 @@ details > summary {
 .carousel-chrome {
   display: none;
 }
+.workload-mobile-filters {
+  display: none;
+}
 .matrix-mobile {
   display: none;
 }
@@ -8866,19 +8869,171 @@ md-filter-chip.issue-tag-chip[data-tag-tone="error"] {
     --md-primary-tab-container-height: 40px;
     padding-inline: 10px;
   }
-  table.workload-matrix-table th:first-child,
-  table.workload-matrix-table td:first-child,
-  table.matrix-table th:first-child,
-  table.matrix-table td:first-child {
+  table.matrix-table:not(.workload-matrix-table) th:first-child,
+  table.matrix-table:not(.workload-matrix-table) td:first-child {
     position: sticky;
     left: 0;
     z-index: 2;
     background: var(--md-sys-color-surface-container-low);
     box-shadow: 2px 0 6px rgba(0, 0, 0, 0.16);
   }
-  table.workload-matrix-table thead th:first-child,
-  table.matrix-table thead th:first-child {
+  table.matrix-table:not(.workload-matrix-table) thead th:first-child {
     z-index: 3;
+  }
+
+  /* CASE-NERV-848: Mobile-friendly Companion Workload Card Stack (<= 720px) */
+  #companion-workloads-panel .workload-panel-head {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+  #companion-workloads-panel .workload-range-toggle {
+    align-self: flex-start;
+  }
+  #companion-workloads-panel .workload-mobile-filters {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 4px 0 12px;
+  }
+  #companion-workloads-panel .workload-mobile-filter-btn {
+    appearance: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 36px;
+    padding: 6px 11px;
+    border-radius: var(--md-sys-shape-corner-full, 999px);
+    border: 1px solid var(--md-sys-color-outline-variant);
+    background: var(--md-sys-color-surface-container);
+    color: var(--md-sys-color-on-surface-variant);
+    font-family: var(--nerv-font-sans);
+    font-size: 0.8rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+  }
+  #companion-workloads-panel .workload-mobile-filter-btn.is-active {
+    background: var(--md-sys-color-primary-container);
+    color: var(--md-sys-color-on-primary-container);
+    border-color: var(--md-sys-color-primary);
+  }
+  #companion-workloads-panel .workload-mobile-filter-count {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 20px;
+    height: 18px;
+    padding: 0 6px;
+    border-radius: 999px;
+    background: var(--md-sys-color-surface-container-highest);
+    color: var(--md-sys-color-on-surface-variant);
+    font-family: var(--nerv-font-mono);
+    font-size: 0.72rem;
+    font-variant-numeric: tabular-nums;
+  }
+  #companion-workloads-panel .workload-mobile-filter-btn.is-active .workload-mobile-filter-count {
+    background: var(--md-sys-color-primary);
+    color: var(--md-sys-color-on-primary);
+  }
+  #companion-workloads-grid {
+    overflow-x: visible;
+    width: 100%;
+    max-width: 100%;
+  }
+  table.workload-matrix-table,
+  table.workload-matrix-table tbody {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    width: 100%;
+    min-width: 0;
+  }
+  table.workload-matrix-table thead {
+    display: none;
+  }
+  table.workload-matrix-table tr.workload-matrix-row {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    border: 1px solid var(--md-sys-color-outline-variant);
+    border-radius: var(--md-sys-shape-corner-medium, 12px);
+    background: var(--md-sys-color-surface-container-low);
+    overflow: hidden;
+  }
+  table.workload-matrix-table tr.workload-matrix-row[data-workload-status="running"] {
+    border-color: color-mix(in srgb, var(--md-sys-color-primary) 55%, var(--md-sys-color-outline-variant));
+  }
+  table.workload-matrix-table th.workload-row-head {
+    display: block;
+    position: static;
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    padding: 12px 14px;
+    border: none;
+    border-bottom: 1px solid var(--md-sys-color-outline-variant);
+    background: var(--md-sys-color-surface-container);
+    box-shadow: none;
+    text-align: left;
+  }
+  table.workload-matrix-table td.workload-cell {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    padding: 10px 12px 12px;
+    border: none;
+    border-top: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant) 55%, transparent);
+    background: transparent;
+  }
+  table.workload-matrix-table td.workload-cell::before {
+    content: attr(data-workload-col-label);
+    display: inline-flex;
+    align-items: center;
+    align-self: flex-start;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    background: var(--md-sys-color-surface-container-high);
+    color: var(--md-sys-color-on-surface-variant);
+  }
+  table.workload-matrix-table td.workload-cell[data-workload-col="running"]::before {
+    background: color-mix(in srgb, var(--md-sys-color-primary) 16%, transparent);
+    color: var(--md-sys-color-primary);
+  }
+  table.workload-matrix-table td.workload-cell[data-workload-col="queued"]::before {
+    background: color-mix(in srgb, var(--nerv-orange, #f59e0b) 18%, transparent);
+    color: var(--nerv-orange, #d97706);
+  }
+  table.workload-matrix-table td.workload-cell[data-workload-col="done"]::before {
+    background: color-mix(in srgb, var(--nerv-green, #22c55e) 16%, transparent);
+    color: var(--nerv-green, #16a34a);
+  }
+  #companion-workloads-panel[data-mobile-status="all"] td.workload-cell[data-empty="true"] {
+    display: none;
+  }
+  #companion-workloads-panel[data-mobile-status="running"] td.workload-cell:not([data-workload-col="running"]),
+  #companion-workloads-panel[data-mobile-status="queued"] td.workload-cell:not([data-workload-col="queued"]),
+  #companion-workloads-panel[data-mobile-status="done"] td.workload-cell:not([data-workload-col="done"]) {
+    display: none;
+  }
+  #companion-workloads-panel .workload-kcard {
+    width: 100%;
+    min-width: 0;
+    min-height: 76px;
+    padding: 11px 12px;
+    gap: 6px;
+  }
+  #companion-workloads-panel .workload-kcard-title {
+    overflow-wrap: anywhere;
+    word-break: keep-all;
   }
 }
 

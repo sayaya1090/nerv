@@ -662,22 +662,60 @@ async function testMobileResponsiveAndSwimboard(browser) {
     const swimRender = await page.evaluate(() => {
       const grid = document.getElementById('companion-workloads-grid');
       const table = document.querySelector('#companion-workloads-panel table.workload-matrix-table');
+      const thead = document.querySelector('#companion-workloads-panel table.workload-matrix-table thead');
+      const row = document.querySelector('#companion-workloads-panel tr.workload-matrix-row');
+      const filters = document.querySelector('#companion-workloads-panel .workload-mobile-filters');
       const cell = document.querySelector('#companion-workloads-panel td[data-workload-col="running"]');
       const card = document.querySelector('#companion-workloads-panel .workload-kcard');
       const info = (el) => {
         if (!el) return null;
         const cs = getComputedStyle(el);
         const r = el.getBoundingClientRect();
-        return { display: cs.display, visibility: cs.visibility, width: r.width, height: r.height };
+        return {
+          display: cs.display,
+          flexDirection: cs.flexDirection,
+          visibility: cs.visibility,
+          width: r.width,
+          height: r.height,
+          scrollWidth: el.scrollWidth,
+          clientWidth: el.clientWidth,
+        };
       };
-      return { grid: info(grid), table: info(table), cell: info(cell), card: info(card) };
+      return {
+        grid: info(grid),
+        table: info(table),
+        thead: info(thead),
+        row: info(row),
+        filters: info(filters),
+        cell: info(cell),
+        card: info(card),
+      };
     });
     assert.ok(swimRender.grid && swimRender.grid.display !== 'none' && swimRender.grid.visibility !== 'hidden', `#companion-workloads-grid must not be display:none at ${width}px: ${JSON.stringify(swimRender.grid)}`);
     assert.ok(swimRender.grid.width >= 200 && swimRender.grid.height >= 80, `#companion-workloads-grid must have rendered geometry at ${width}px: ${JSON.stringify(swimRender.grid)}`);
+    assert.ok(swimRender.grid.scrollWidth <= swimRender.grid.clientWidth + 2, `#companion-workloads-grid must not require horizontal scroll on mobile at ${width}px: ${JSON.stringify(swimRender.grid)}`);
+    assert.equal(swimRender.thead?.display, 'none', `table thead must be hidden in mobile card stack at ${width}px`);
+    assert.equal(swimRender.row?.display, 'flex', `workload row must stack as flex card at ${width}px`);
+    assert.equal(swimRender.row?.flexDirection, 'column', `workload row must use flex-direction:column at ${width}px`);
+    assert.ok(swimRender.filters && swimRender.filters.display === 'flex', `.workload-mobile-filters must be visible on mobile at ${width}px`);
     assert.ok(swimRender.cell && swimRender.cell.display !== 'none' && swimRender.cell.height >= 40, `td[data-workload-col="running"] must render at ${width}px: ${JSON.stringify(swimRender.cell)}`);
     assert.ok(swimRender.card && swimRender.card.display !== 'none' && swimRender.card.visibility !== 'hidden', `.workload-kcard must be visible at ${width}px: ${JSON.stringify(swimRender.card)}`);
-    assert.ok(swimRender.card.height >= 40 && swimRender.card.width >= 100, `.workload-kcard must have height>=40 & width>=100 at ${width}px: ${JSON.stringify(swimRender.card)}`);
+    assert.ok(swimRender.card.height >= 40 && swimRender.card.width >= width - 100, `.workload-kcard must fill mobile card width (height>=40, width>=${width - 100}) at ${width}px: ${JSON.stringify(swimRender.card)}`);
     await assertNoHorizontalOverflow(page, `Suite3 /agents at ${width}px`);
+
+    // #848 mobile status filter interaction: switch to "running" -> only running cell visible, then restore "all"
+    await page.locator('#companion-workloads-panel [data-workload-mobile-filter="running"]').click();
+    const filteredState = await page.evaluate(() => ({
+      panelStatus: document.getElementById('companion-workloads-panel')?.getAttribute('data-mobile-status'),
+      runningDisplay: getComputedStyle(document.querySelector('#companion-workloads-panel td[data-workload-col="running"]')).display,
+      queuedDisplay: getComputedStyle(document.querySelector('#companion-workloads-panel td[data-workload-col="queued"]')).display,
+      doneDisplay: getComputedStyle(document.querySelector('#companion-workloads-panel td[data-workload-col="done"]')).display,
+    }));
+    assert.equal(filteredState.panelStatus, 'running');
+    assert.notEqual(filteredState.runningDisplay, 'none');
+    assert.equal(filteredState.queuedDisplay, 'none');
+    assert.equal(filteredState.doneDisplay, 'none');
+    await page.locator('#companion-workloads-panel [data-workload-mobile-filter="all"]').click();
 
     // #790 regression guard: companion workload cards render 1-line todo progress (N/M · current step title)
     const todoStepText = await page.locator('#companion-workloads-panel .workload-kcard-todo-step').first().textContent();
