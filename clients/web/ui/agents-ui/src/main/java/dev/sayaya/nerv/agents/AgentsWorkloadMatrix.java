@@ -23,6 +23,7 @@ import static dev.sayaya.nerv.components.View.*;
 final class AgentsWorkloadMatrix {
     private final Agents host;
     String workloadRange = "7d";
+    String mobileStatusFilter = "all";
     final Set<String> expandedWorkloadDecks = new LinkedHashSet<>();
     final Set<String> animatingExpandDecks = new LinkedHashSet<>();
     final Set<String> animatingRestackDecks = new LinkedHashSet<>();
@@ -40,6 +41,7 @@ final class AgentsWorkloadMatrix {
             HTMLElement sec = add(root(), "section", "");
             sec.id = "companion-workloads-panel";
             sec.className = "squad-matrix companion-workloads-panel workload-matrix";
+            sec.setAttribute("data-mobile-status", mobileStatusFilter);
 
             HTMLElement head = add(sec, "header", "");
             head.className = "panel-head workload-panel-head";
@@ -82,6 +84,43 @@ final class AgentsWorkloadMatrix {
                 totalQueued += buckets.upcomingTotal;
                 totalRunning += buckets.currentItems.size();
                 totalDone += buckets.recentTotal;
+            }
+
+            int totalAll = totalRunning + totalQueued + totalDone;
+            HTMLElement mobileFilterBar = add(sec, "div", "");
+            mobileFilterBar.className = "workload-mobile-filters";
+            mobileFilterBar.setAttribute("role", "tablist");
+            mobileFilterBar.setAttribute("aria-label", Labels.t("agents.workloadTitle", "컴패니언 업무 현황"));
+            String[][] mobileFilters = new String[][]{
+                    {"all", Labels.t("agents.filterAll", "전체"), String.valueOf(totalAll), "neutral"},
+                    {"running", Labels.t("agents.workloadColRunning", "진행 중"), String.valueOf(totalRunning), "active"},
+                    {"queued", Labels.t("agents.workloadColQueued", "대기"), String.valueOf(totalQueued), "warn"},
+                    {"done", Labels.t("agents.workloadColDone", "완료"), String.valueOf(totalDone), "done"}
+            };
+            List<HTMLElement> filterBtns = new ArrayList<>();
+            for (String[] mf : mobileFilters) {
+                final String fKey = mf[0];
+                HTMLElement btn = add(mobileFilterBar, "button", "");
+                btn.setAttribute("type", "button");
+                btn.setAttribute("role", "tab");
+                boolean isAct = fKey.equals(mobileStatusFilter);
+                btn.className = "workload-mobile-filter-btn" + (isAct ? " is-active" : "");
+                btn.setAttribute("data-workload-mobile-filter", fKey);
+                btn.setAttribute("data-tone", mf[3]);
+                btn.setAttribute("aria-selected", isAct ? "true" : "false");
+                add(btn, "span", mf[1]).className = "workload-mobile-filter-label";
+                HTMLElement cnt = add(btn, "span", mf[2]);
+                cnt.className = "workload-mobile-filter-count";
+                filterBtns.add(btn);
+                btn.addEventListener("click", evt -> {
+                    mobileStatusFilter = fKey;
+                    sec.setAttribute("data-mobile-status", fKey);
+                    for (HTMLElement other : filterBtns) {
+                        boolean sel = fKey.equals(other.getAttribute("data-workload-mobile-filter"));
+                        other.classList.toggle("is-active", sel);
+                        other.setAttribute("aria-selected", sel ? "true" : "false");
+                    }
+                });
             }
 
             HTMLElement scroll = add(sec, "div", "");
@@ -309,11 +348,18 @@ final class AgentsWorkloadMatrix {
         HTMLElement td = add(tr, "td", "");
         td.className = "workload-cell is-col-" + colKey;
         td.setAttribute("data-workload-col", colKey);
+        String colLabel = "running".equals(colKey)
+                ? Labels.t("agents.workloadColRunning", "진행 중")
+                : ("queued".equals(colKey)
+                        ? Labels.t("agents.workloadColQueued", "대기")
+                        : Labels.t("agents.workloadColDone", "완료"));
+        td.setAttribute("data-workload-col-label", colLabel);
         populateWorkloadMatrixCell(td, seatId, colKey, cellItems, totalCount, false);
     }
 
     private void populateWorkloadMatrixCell(HTMLElement td, String seatId, String colKey, List<JSONObject> cellItems, int totalCount, boolean inPlaceToggle) {
         td.innerHTML = "";
+        td.setAttribute("data-empty", cellItems.isEmpty() ? "true" : "false");
 
         final String deckKey = seatId + ":" + colKey;
         int displayTotal = Math.max(cellItems.size(), totalCount);
