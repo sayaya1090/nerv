@@ -42,6 +42,7 @@ type RoutineRunArtifactRef struct {
 // its unique RRUN ID, timing, outcome, cost, and published /hub artifacts.
 type RoutineRunRecord struct {
 	RunID        string                  `json:"run_id"`
+	InquiryID    string                  `json:"inquiry_id,omitempty"`
 	RoutineID    string                  `json:"routine_id"`
 	RoutineTitle string                  `json:"routine_title"`
 	SeatID       string                  `json:"seat_id"`
@@ -240,6 +241,8 @@ func routineRunMatchesQuery(rec RoutineRunRecord, q string) bool {
 	}
 	var b strings.Builder
 	b.WriteString(rec.RunID)
+	b.WriteByte(' ')
+	b.WriteString(rec.InquiryID)
 	b.WriteByte(' ')
 	b.WriteString(rec.RoutineID)
 	b.WriteByte(' ')

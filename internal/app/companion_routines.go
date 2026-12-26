@@ -72,13 +72,13 @@ type CompanionRoutine struct {
 	LastRunAt           string        `json:"last_run_at,omitempty"`
 	NextRunAt           string        `json:"next_run_at,omitempty"`
 	LastStatus          RoutineStatus `json:"last_status"`
-	LastSummary         string `json:"last_summary,omitempty"`
-	LastError           string `json:"last_error,omitempty"`
-	LastArtifactURI     string `json:"last_artifact_uri,omitempty"`
-	LastArtifactVersion int    `json:"last_artifact_version,omitempty"`
-	ConsecutiveErrors   int    `json:"consecutive_errors,omitempty"`
-	RunsTotal           int    `json:"runs_total"`
-	UpdatedAt           string `json:"updated_at,omitempty"`
+	LastSummary         string        `json:"last_summary,omitempty"`
+	LastError           string        `json:"last_error,omitempty"`
+	LastArtifactURI     string        `json:"last_artifact_uri,omitempty"`
+	LastArtifactVersion int           `json:"last_artifact_version,omitempty"`
+	ConsecutiveErrors   int           `json:"consecutive_errors,omitempty"`
+	RunsTotal           int           `json:"runs_total"`
+	UpdatedAt           string        `json:"updated_at,omitempty"`
 }
 
 // ShouldProposeCaseOnError reports whether a failed routine execution should automatically
@@ -103,6 +103,7 @@ type RoutineExecutionRequest struct {
 
 // RoutineExecutionResult captures the outcome of running a CompanionRoutine.
 type RoutineExecutionResult struct {
+	InquiryID       string
 	Summary         string
 	ArtifactURI     string
 	ArtifactVersion int
@@ -826,6 +827,7 @@ func (sc *Scheduler) triggerRoutine(ctx context.Context, id string, trigger Rout
 		RunID:        runID,
 		RoutineID:    live.ID,
 		RoutineTitle: live.Title,
+		InquiryID:    execRes.InquiryID,
 		SeatID:       live.SeatID,
 		WorkspaceID:  live.WorkspaceID,
 		Zone:         live.Zone,
@@ -861,7 +863,7 @@ func (sc *Scheduler) triggerRoutine(ctx context.Context, id string, trigger Rout
 func (sc *Scheduler) prepareRoutineExecution(ctx context.Context, rt CompanionRoutine) (RoutineExecutionRequest, error) {
 	seats, err := sc.svc.ListSeats(ctx, zone.Secure)
 	if err != nil {
-		return RoutineExecutionRequest{}, fmt.Errorf("failed to list seats: %w", err)
+		return RoutineExecutionRequest{}, errors.New("컴패니언 목록 조회 실패 (seat_lookup)")
 	}
 	st, ok := seats[rt.SeatID]
 	if !ok {
@@ -871,7 +873,7 @@ func (sc *Scheduler) prepareRoutineExecution(ctx context.Context, rt CompanionRo
 		return RoutineExecutionRequest{}, err
 	}
 	if rt.Zone != "" && rt.Zone != st.Zone {
-		return RoutineExecutionRequest{}, fmt.Errorf("zone mismatch: routine %q is bound to %s, seat %q is in %s", rt.ID, rt.Zone, st.SeatID, st.Zone)
+		return RoutineExecutionRequest{}, errors.New("루틴과 컴패니언의 구역 불일치 (zone_mismatch)")
 	}
 
 	var priorVer int
@@ -943,15 +945,40 @@ func buildRoutinePrompt(rt CompanionRoutine, st archetype.Seat, priorVer int, pr
 
 func (s *Service) defaultRoutineExecutor(ctx context.Context, req RoutineExecutionRequest) (RoutineExecutionResult, error) {
 	inq, err := s.AskSeatDirectly(ctx, req.Seat.Zone, req.Seat.SeatID, "", req.Prompt)
-	if err != nil {
-		return RoutineExecutionResult{}, err
+	result := RoutineExecutionResult{InquiryID: inq.InquiryID}
+	if failure := routineInquiryFailure(inq, err); failure != nil {
+		return result, failure
 	}
 	summary := strings.TrimSpace(inq.Answer)
 	if idx := strings.IndexByte(summary, '\n'); idx > 0 {
 		summary = strings.TrimSpace(summary[:idx])
 	}
-	if len(summary) > 180 {
-		summary = summary[:180] + "…"
+	result.Summary = trimUTF8Head(summary, 180)
+	return result, nil
+}
+
+// A direct inquiry can return a displayable fallback with nil error. Never
+// classify by answer text or copy raw delegate errors into history/proposals.
+func routineInquiryFailure(inq SeatInquiry, err error) error {
+	switch {
+	case inq.routineFailure != nil:
+		return inq.routineFailure
+	case errors.Is(err, zone.ErrZoneWriteDownDenied), errors.Is(err, zone.ErrZoneReadDenied), errors.Is(err, ErrTierForbidsOpenZone):
+		return errors.New("구역 정책으로 질의 차단 (zone_denied)")
+	case errors.Is(err, context.DeadlineExceeded):
+		return errors.New("응답 시간 초과 (timeout)")
+	case errors.Is(err, context.Canceled), inq.Status == "cancelled", inq.Source == "cancelled":
+		return errors.New("에이전트 실행 취소 (cancelled)")
+	case inq.Status == "interrupted", inq.Source == "interrupted":
+		return errors.New("에이전트 실행 중단 (interrupted)")
+	case err != nil:
+		return errors.New("에이전트 질의 실패 (inquiry_error)")
+	case inq.Source == "runtime_unavailable":
+		return errors.New("에이전트 실행 불가 (runtime_unavailable)")
+	case inq.Source != "delegate_consult", strings.TrimSpace(inq.Error) != "", inq.Status != "" && inq.Status != "completed":
+		return errors.New("에이전트 실행 실패 (runtime_error)")
+	case strings.TrimSpace(inq.Answer) == "":
+		return errors.New("에이전트 응답이 비어 있습니다 (empty_response)")
 	}
-	return RoutineExecutionResult{Summary: summary}, nil
+	return nil
 }

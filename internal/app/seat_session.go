@@ -32,6 +32,8 @@ type InquiryStreamBlock struct {
 
 // SeatInquiry records a direct free-form consultation turn between an operator and a provisioned Seat.
 type SeatInquiry struct {
+	routineFailure error // Safe diagnostic for the calling scheduler only.
+
 	OutputID      string               `json:"output_id,omitempty"`
 	WorkspaceID   string               `json:"workspace_id,omitempty"`
 	RequestID     string               `json:"request_id,omitempty"`
