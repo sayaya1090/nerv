@@ -683,7 +683,7 @@ var httpRouteDefs = []routeDef{
 	{
 		spec: RouteSpec{
 			Method: http.MethodPost, Path: "/api/seats/{seatID}/ask",
-			ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true,
+			ZoneScope: ZoneScopeSecureOnly, WorkspaceZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: true,
 			WorkspaceScope: WorkspaceScopeCustom, MinWorkspaceRole: WorkspaceRoleOperator,
 			WorkspaceHandler: (*Server).wsSeatAskDelegate,
 		},

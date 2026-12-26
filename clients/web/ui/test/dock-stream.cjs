@@ -19,7 +19,7 @@ async function run() {
     const turn = { ...base, inquiry_id:"case_run-a", status:"running", question:"Review", answer:"Preview"};
     const steers = [];
     const privateRequests = [];
-    let asks = 0, rejectRun;
+    let asks = 0, rejectRun, activeZone = "secure";
     let runs = [{...base, latest_output:"Preview"}];
     let history = [old, turn], reads = 0, socket, pendingPost;
     const askReceived = new Promise(resolve => { pendingPost = resolve; });
@@ -34,7 +34,7 @@ async function run() {
       const ws = req.headers()["x-nerv-workspace"] || "one";
       if (url.pathname === "/auth/options") return route.fulfill({json:{}});
       if (url.pathname === "/api/menus") return route.fulfill({json:{
-        workspace:{workspace_id:ws, role:"operator"}, workspaces, can_operate:true, zone:"secure",
+        workspace:{workspace_id:ws, role:"operator"}, workspaces, can_operate:true, zone:activeZone,
         menus:[{id:"inbox", title:"Inbox", path:"/inbox"}]
       }});
       if (url.pathname === "/api/seats") {
@@ -204,6 +204,20 @@ async function run() {
     const shared = (await sharedPost).postDataJSON();
     assert.equal(shared.conversation, "workspace");
     assert.equal(shared.session_id, "session-two");
+
+    // The dock sends the selected open zone separately from the untrusted UI context.
+    activeZone = "open";
+    await page.reload();
+    await page.locator("#token input").fill("test");
+    await page.locator("#token input").press("Enter");
+    await page.locator("#dock-toggle").click();
+    const openPost = page.waitForRequest(req => new URL(req.url()).pathname.endsWith("/ask"));
+    await input.fill("Open research");
+    await input.press("Enter");
+    const openRequest = await openPost;
+    assert.equal(new URL(openRequest.url()).searchParams.get("zone"), "open");
+    assert.equal(openRequest.postDataJSON().context.zone, "open");
+    assert.ok(openRequest.headers()["x-nerv-workspace"]);
     assert.deepEqual(errors, []);
     console.log("PASS dock live output, targeted steering from the composer, busy-agent follow-ups and workspace isolation");
   } finally { await browser.close(); }
