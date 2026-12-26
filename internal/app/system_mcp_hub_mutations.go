@@ -215,6 +215,8 @@ func (s *Service) mcpHubPublishArtifact(ctx context.Context, st archetype.Seat, 
 	}
 	if hasRoutineCtx {
 		routineRunCtx.recordArtifact(baseURI, version, title)
+	} else if runID, _ := ctx.Value(caseArtifactRunKey{}).(string); runID != "" && caseID != "" {
+		s.recordWorkArtifact(runID, caseID, st.SeatID, st.Zone, RoutineRunArtifactRef{URI: baseURI, Version: version, Title: title})
 	}
 	s.notifyRuntimeChange(st.Zone)
 	artifactRef := fmt.Sprintf("%s@v%d", baseURI, version)
