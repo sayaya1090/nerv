@@ -50,7 +50,7 @@ func (s *Service) workspaceCaseHistory(ctx context.Context, seat archetype.Seat,
 		}
 		results := []map[string]string{}
 		for _, o := range slices.Backward(s.CaseAgentOutputsForLoaded(c, seat.Zone, nil)) {
-			results = append(results, map[string]string{"output_id": o.OutputID, "task_id": o.TaskID, "recorded_at": o.CreatedAt, "seat": o.SeatID, "status": string(o.Status), "result": compactOneLineTitle(o.Excerpt, 1000)})
+			results = append(results, map[string]string{"output_id": o.OutputID, "run_id": o.RunID, "delegate": o.Delegate, "task_id": o.TaskID, "recorded_at": o.CreatedAt, "seat": o.SeatID, "status": string(o.Status), "result": compactOneLineTitle(o.Excerpt, 1000)})
 			if len(results) == 20 {
 				break
 			}

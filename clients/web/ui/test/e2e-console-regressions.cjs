@@ -61,7 +61,8 @@ function resolveStaticAsset(pathname) {
 }
 
 async function loginTo(page, targetPath) {
-  await page.goto(origin + targetPath);
+  if (targetPath) await page.goto(origin + targetPath);
+  else await page.reload();
   const tokenInput = page.locator('#token input');
   if (await tokenInput.isVisible({timeout: 1500}).catch(() => false)) {
     await tokenInput.fill('nerv_sec_e2e_test_token');
@@ -709,7 +710,7 @@ async function testMobileResponsiveAndSwimboard(browser) {
     if (url.pathname === '/api/seats') {
       return route.fulfill({
         json: {
-          seats: {operator: {seat_id: 'operator', display_name: 'Operator Long Display Name'}},
+          seats: {operator: {seat_id: 'operator', delegate: 'codex', display_name: 'Operator Long Display Name'}},
           private_session: 'priv-nerv-very-long-session-identifier-for-overflow-check',
           preferred_sessions: {operator: 'ws-nerv-very-long-session-identifier-for-overflow-check'},
           active_runs: [],
@@ -723,7 +724,12 @@ async function testMobileResponsiveAndSwimboard(browser) {
           zone: currentZone,
           cases: [
             {case_id: 'CASE-M1', goal: '모바일 캐러셀 높이 동기화 테스트', state: 'cell_running', assigned_seat: 'operator'},
-            {case_id: 'CASE-M2', goal: '완료된 케이스 샘플', state: 'verified', assigned_seat: 'operator'},
+            {case_id: 'CASE-M2', goal: '완료된 케이스 샘플', state: 'verified', assigned_seat: 'operator',
+              recent_outputs: [
+                {run_id: 'old', delegate: 'agy', status: 'completed'},
+                {run_id: 'legacy', status: 'interrupted'},
+                {run_id: 'new', delegate: 'codex', status: 'failed'},
+              ].map(run => ({...run, seat_id: 'operator', output_id: run.run_id, excerpt: run.run_id}))},
           ],
           issues: [],
         },
@@ -954,6 +960,20 @@ async function testMobileResponsiveAndSwimboard(browser) {
     assert.ok(carouselMetrics.lanesHeight > 0 && carouselMetrics.activeHeight > 0, `mobile carousel must have positive height: ${JSON.stringify(carouselMetrics)}`);
   }
   await assertNoHorizontalOverflow(page, 'Suite3 /cases mobile carousel at 375px');
+
+  // The current seat uses Codex. Old and unknown runs must survive a fresh load.
+  await loginTo(page, '/cases/CASE-M2');
+  for (let pass = 0; pass < 2; pass++) {
+    if (pass) await loginTo(page);
+    await page.locator('.case-tab-btn[data-case-tab="runs"]').click();
+    const actors = page.locator('#case-agent-output-feed .agent-output-meta strong');
+    await actors.nth(2).waitFor();
+    const names = await actors.allTextContents();
+    assert.equal(names.length, 3);
+    assert.equal(names[0], 'operator / Codex');
+    assert.match(names[1], /^operator \/ (미상|Unknown)$/);
+    assert.equal(names[2], 'operator / Antigravity (agy)');
+  }
 
   assert.deepEqual(pageErrors, [], `Suite 3 pageerrors: ${pageErrors.join('; ')}`);
   await page.close();

@@ -27,6 +27,7 @@ func splitCaseDecisions(decisions map[string]caseflow.DecisionItem) (pending, re
 }
 
 type caseOutputSummary struct {
+	Delegate  string `json:"delegate,omitempty"`
 	OutputID  string `json:"output_id"`
 	RunID     string `json:"run_id,omitempty"`
 	SeatID    string `json:"seat_id"`
@@ -162,6 +163,7 @@ func (s *Service) mcpCaseOverview(ctx context.Context, st archetype.Seat, args j
 			for _, o := range tail {
 				summaries = append(summaries, caseOutputSummary{
 					OutputID:  o.OutputID,
+					Delegate:  o.Delegate,
 					RunID:     o.RunID,
 					SeatID:    o.SeatID,
 					Mode:      string(o.Mode),

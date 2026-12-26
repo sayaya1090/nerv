@@ -54,7 +54,11 @@ func (s *Service) RecordCaseAgentOutput(caseZone zone.Zone, entry CaseAgentOutpu
 	s.activeRunsMu.Lock()
 	live, ok := s.activeRuns[entry.RunID]
 	s.activeRunsMu.Unlock()
-	if ok && live.info.CaseID == entry.CaseID && live.info.SeatID == entry.SeatID {
+	if ok && entry.RunID != "" && live.info.CaseID == entry.CaseID && live.info.SeatID == entry.SeatID {
+		// The registered run owns the routing decision, even if the seat changed mid-turn.
+		if strings.TrimSpace(live.info.Delegate) != "" {
+			entry.Delegate = live.info.Delegate
+		}
 		entry.QuotaAtStart, entry.QuotaObservedAt = live.info.QuotaAtStart, live.info.QuotaObservedAt
 		if entry.TokensUsed == 0 {
 			entry.TokensUsed = live.info.TokensUsed
@@ -359,6 +363,7 @@ func (s *Service) CaseAgentOutputsForLoaded(c *caseflow.Case, readerZone zone.Zo
 		}
 		combined = append(combined, item)
 	}
+	restoreRunDelegates(combined)
 	slices.SortFunc(combined, func(a, b CaseAgentOutputEntry) int {
 		return strings.Compare(a.CreatedAt, b.CreatedAt)
 	})
@@ -366,6 +371,42 @@ func (s *Service) CaseAgentOutputsForLoaded(c *caseflow.Case, readerZone zone.Zo
 		combined = combined[len(combined)-maxRecentCaseOutputs:]
 	}
 	return combined
+}
+
+// restoreRunDelegates only trusts unambiguous evidence from the same visible run.
+// Never infer a historical backend from today's seat, session, or another turn.
+func restoreRunDelegates(outputs []CaseAgentOutputEntry) {
+	type runKey struct {
+		zone                  zone.Zone
+		caseID, seatID, runID string
+	}
+	missing := make(map[runKey]string)
+	for _, o := range outputs {
+		if o.RunID != "" && o.SeatID != "" && strings.TrimSpace(o.Delegate) == "" {
+			missing[runKey{o.Zone, o.CaseID, o.SeatID, o.RunID}] = ""
+		}
+	}
+	if len(missing) == 0 {
+		return
+	}
+	for _, o := range outputs {
+		key := runKey{o.Zone, o.CaseID, o.SeatID, o.RunID}
+		prev, needed := missing[key]
+		name := strings.TrimSpace(o.Delegate)
+		if !needed || name == "" {
+			continue
+		}
+		if prev != "" && prev != name {
+			delete(missing, key)
+			continue
+		}
+		missing[key] = name
+	}
+	for i, o := range outputs {
+		if strings.TrimSpace(o.Delegate) == "" {
+			outputs[i].Delegate = missing[runKey{o.Zone, o.CaseID, o.SeatID, o.RunID}]
+		}
+	}
 }
 
 // MergeCaseActiveRuns combines active runs directly on caseID with active runs on any
