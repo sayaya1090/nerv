@@ -552,33 +552,69 @@ var httpRouteDefs = []routeDef{
 		bind: func(s *Server) http.HandlerFunc { return s.handleSyncCaseIssues },
 	},
 	{
-		spec: RouteSpec{Method: http.MethodPost, Path: "/api/issues/triage", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCustom},
+		spec: RouteSpec{
+			Method: http.MethodPost, Path: "/api/issues/triage",
+			ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true,
+			WorkspaceScope: WorkspaceScopeCustom, MinWorkspaceRole: WorkspaceRoleOperator,
+			WorkspaceHandler: (*Server).handleWorkspaceIssuesTriage,
+		},
 		bind: func(s *Server) http.HandlerFunc { return s.handleTriageIssues },
 	},
 	{
-		spec: RouteSpec{Method: http.MethodPost, Path: "/api/issues/propose", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCustom},
+		spec: RouteSpec{
+			Method: http.MethodPost, Path: "/api/issues/propose",
+			ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true,
+			WorkspaceScope: WorkspaceScopeCustom, MinWorkspaceRole: WorkspaceRoleOperator,
+			WorkspaceHandler: (*Server).handleWorkspaceIssuesPropose,
+		},
 		bind: func(s *Server) http.HandlerFunc { return s.handleProposeIssues },
 	},
 	{
-		spec: RouteSpec{Method: http.MethodPost, Path: "/api/issues/{issueID}/close", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCustom},
+		spec: RouteSpec{
+			Method: http.MethodPost, Path: "/api/issues/{issueID}/close",
+			ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true,
+			WorkspaceScope: WorkspaceScopeCustom, MinWorkspaceRole: WorkspaceRoleOperator,
+			WorkspaceHandler: (*Server).handleWorkspaceIssueClose,
+		},
 		bind: func(s *Server) http.HandlerFunc { return s.handleCloseIssue },
 	},
 
 	// Hub & Declassification
 	{
-		spec: RouteSpec{Method: http.MethodGet, Path: "/api/secure/hub", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: false, WorkspaceScope: WorkspaceScopeRead},
+		spec: RouteSpec{
+			Method: http.MethodGet, Path: "/api/secure/hub",
+			ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: false,
+			WorkspaceScope: WorkspaceScopeRead, MinWorkspaceRole: WorkspaceRoleViewer,
+			WorkspaceHandler: (*Server).handleWorkspaceSecureHub,
+		},
 		bind: func(s *Server) http.HandlerFunc { return s.handleSecureHub },
 	},
 	{
-		spec: RouteSpec{Method: http.MethodPost, Path: "/api/hub/sync-docs", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCustom},
+		spec: RouteSpec{
+			Method: http.MethodPost, Path: "/api/hub/sync-docs",
+			ZoneScope: ZoneScopeSecureOnly, WorkspaceZoneScope: ZoneScopeZoneParam,
+			AuthRequired: true, Mutates: true,
+			WorkspaceScope: WorkspaceScopeCustom, MinWorkspaceRole: WorkspaceRoleOperator,
+			WorkspaceHandler: (*Server).handleWorkspaceHubSyncDocs,
+		},
 		bind: func(s *Server) http.HandlerFunc { return s.handleHubSyncDocs },
 	},
 	{
-		spec: RouteSpec{Method: http.MethodGet, Path: "/api/open/hub", ZoneScope: ZoneScopeOpenOnly, AuthRequired: true, Mutates: false, WorkspaceScope: WorkspaceScopeRead},
+		spec: RouteSpec{
+			Method: http.MethodGet, Path: "/api/open/hub",
+			ZoneScope: ZoneScopeOpenOnly, AuthRequired: true, Mutates: false,
+			WorkspaceScope: WorkspaceScopeRead, MinWorkspaceRole: WorkspaceRoleViewer,
+			WorkspaceHandler: (*Server).handleWorkspaceOpenHub,
+		},
 		bind: func(s *Server) http.HandlerFunc { return s.handleOpenHub },
 	},
 	{
-		spec: RouteSpec{Method: http.MethodPost, Path: "/api/declassify", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCustom},
+		spec: RouteSpec{
+			Method: http.MethodPost, Path: "/api/declassify",
+			ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true,
+			WorkspaceScope: WorkspaceScopeCustom, MinWorkspaceRole: WorkspaceRoleOperator,
+			WorkspaceHandler: (*Server).handleWorkspaceDeclassify,
+		},
 		bind: func(s *Server) http.HandlerFunc { return s.handleRequestDeclassify },
 	},
 
@@ -593,11 +629,21 @@ var httpRouteDefs = []routeDef{
 		bind: func(s *Server) http.HandlerFunc { return s.handleSeats },
 	},
 	{
-		spec: RouteSpec{Method: http.MethodGet, Path: "/api/seats/{seatID}/sessions", ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: false, WorkspaceScope: WorkspaceScopeRead},
+		spec: RouteSpec{
+			Method: http.MethodGet, Path: "/api/seats/{seatID}/sessions",
+			ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: false,
+			WorkspaceScope: WorkspaceScopeRead, MinWorkspaceRole: WorkspaceRoleViewer,
+			WorkspaceHandler: (*Server).handleWorkspaceSeatSessions,
+		},
 		bind: func(s *Server) http.HandlerFunc { return s.handleSearchSeatSessions },
 	},
 	{
-		spec: RouteSpec{Method: http.MethodGet, Path: "/api/seats/{seatID}/sessions/{sessionID}", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: false, WorkspaceScope: WorkspaceScopeRead},
+		spec: RouteSpec{
+			Method: http.MethodGet, Path: "/api/seats/{seatID}/sessions/{sessionID}",
+			ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: false,
+			WorkspaceScope: WorkspaceScopeRead, MinWorkspaceRole: WorkspaceRoleViewer,
+			WorkspaceHandler: (*Server).handleWorkspaceSeatSessionTranscript,
+		},
 		bind: func(s *Server) http.HandlerFunc { return s.handleSeatSessionTranscript },
 	},
 	{
@@ -605,7 +651,12 @@ var httpRouteDefs = []routeDef{
 		bind: func(s *Server) http.HandlerFunc { return s.handleSeatFolder },
 	},
 	{
-		spec: RouteSpec{Method: http.MethodPost, Path: "/api/seats", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCustom},
+		spec: RouteSpec{
+			Method: http.MethodPost, Path: "/api/seats",
+			ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true,
+			WorkspaceScope: WorkspaceScopeCustom, MinWorkspaceRole: WorkspaceRoleAdmin,
+			WorkspaceHandler: (*Server).handleWorkspaceProvisionSeat,
+		},
 		bind: func(s *Server) http.HandlerFunc { return s.handleProvisionSeat },
 	},
 	{
@@ -621,7 +672,12 @@ var httpRouteDefs = []routeDef{
 		bind: func(s *Server) http.HandlerFunc { return s.handleDiagnoseRoleGaps },
 	},
 	{
-		spec: RouteSpec{Method: http.MethodDelete, Path: "/api/seats/{seatID}", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCustom},
+		spec: RouteSpec{
+			Method: http.MethodDelete, Path: "/api/seats/{seatID}",
+			ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true,
+			WorkspaceScope: WorkspaceScopeCustom, MinWorkspaceRole: WorkspaceRoleAdmin,
+			WorkspaceHandler: (*Server).handleWorkspaceDeleteSeat,
+		},
 		bind: func(s *Server) http.HandlerFunc { return s.handleDeleteSeat },
 	},
 	{
@@ -643,41 +699,87 @@ var httpRouteDefs = []routeDef{
 		bind: func(s *Server) http.HandlerFunc { return s.handleCancelSeatRun },
 	},
 	{
-		spec: RouteSpec{Method: http.MethodPost, Path: "/api/seats/{seatID}/switch", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCustom},
+		spec: RouteSpec{
+			Method: http.MethodPost, Path: "/api/seats/{seatID}/switch",
+			ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true,
+			WorkspaceScope: WorkspaceScopeCustom, MinWorkspaceRole: WorkspaceRoleAdmin,
+			WorkspaceHandler: (*Server).handleWorkspaceSeatSwitch,
+		},
 		bind: func(s *Server) http.HandlerFunc { return s.handleSwitchSeat },
 	},
 	{
-		spec: RouteSpec{Method: http.MethodPost, Path: "/api/seats/{seatID}/dream", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCustom},
+		spec: RouteSpec{
+			Method: http.MethodPost, Path: "/api/seats/{seatID}/dream",
+			ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true,
+			WorkspaceScope: WorkspaceScopeCustom, MinWorkspaceRole: WorkspaceRoleOperator,
+			WorkspaceHandler: (*Server).handleWorkspaceSeatDream,
+		},
 		bind: func(s *Server) http.HandlerFunc { return s.handleDreamSeat },
 	},
 	{
-		spec: RouteSpec{Method: http.MethodPost, Path: "/api/seats/{seatID}/restart", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCustom},
+		spec: RouteSpec{
+			Method: http.MethodPost, Path: "/api/seats/{seatID}/restart",
+			ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true,
+			WorkspaceScope: WorkspaceScopeCustom, MinWorkspaceRole: WorkspaceRoleOperator,
+			WorkspaceHandler: (*Server).handleWorkspaceSeatRestart,
+		},
 		bind: func(s *Server) http.HandlerFunc { return s.handleRestartSeat },
 	},
 	{
-		spec: RouteSpec{Method: http.MethodDelete, Path: "/api/seats/{seatID}/dossier/{entryID}", ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCustom},
+		spec: RouteSpec{
+			Method: http.MethodDelete, Path: "/api/seats/{seatID}/dossier/{entryID}",
+			ZoneScope: ZoneScopeZoneParam, WorkspaceZoneScope: ZoneScopeSecureOnly,
+			AuthRequired: true, Mutates: true,
+			WorkspaceScope: WorkspaceScopeCustom, MinWorkspaceRole: WorkspaceRoleAdmin,
+			WorkspaceHandler: (*Server).handleWorkspaceSeatPruneDossier,
+		},
 		bind: func(s *Server) http.HandlerFunc { return s.handlePruneDossier },
 	},
 
 	// Projects
 	{
-		spec: RouteSpec{Method: http.MethodGet, Path: "/api/projects", ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: false, WorkspaceScope: WorkspaceScopeRead},
+		spec: RouteSpec{
+			Method: http.MethodGet, Path: "/api/projects",
+			ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: false,
+			WorkspaceScope: WorkspaceScopeRead, MinWorkspaceRole: WorkspaceRoleViewer,
+			WorkspaceHandler: (*Server).handleWorkspaceListProjects,
+		},
 		bind: func(s *Server) http.HandlerFunc { return s.handleListProjects },
 	},
 	{
-		spec: RouteSpec{Method: http.MethodPost, Path: "/api/projects", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCustom},
+		spec: RouteSpec{
+			Method: http.MethodPost, Path: "/api/projects",
+			ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true,
+			WorkspaceScope: WorkspaceScopeCustom, MinWorkspaceRole: WorkspaceRoleAdmin,
+			WorkspaceHandler: (*Server).handleWorkspaceCreateProject,
+		},
 		bind: func(s *Server) http.HandlerFunc { return s.handleUpsertProject },
 	},
 	{
-		spec: RouteSpec{Method: http.MethodPut, Path: "/api/projects/{projectID}", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCustom},
+		spec: RouteSpec{
+			Method: http.MethodPut, Path: "/api/projects/{projectID}",
+			ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true,
+			WorkspaceScope: WorkspaceScopeCustom, MinWorkspaceRole: WorkspaceRoleAdmin,
+			WorkspaceHandler: (*Server).handleWorkspaceUpdateProject,
+		},
 		bind: func(s *Server) http.HandlerFunc { return s.handleUpsertProject },
 	},
 	{
-		spec: RouteSpec{Method: http.MethodDelete, Path: "/api/projects/{projectID}", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCustom},
+		spec: RouteSpec{
+			Method: http.MethodDelete, Path: "/api/projects/{projectID}",
+			ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true,
+			WorkspaceScope: WorkspaceScopeCustom, MinWorkspaceRole: WorkspaceRoleAdmin,
+			WorkspaceHandler: (*Server).handleWorkspaceDeleteProject,
+		},
 		bind: func(s *Server) http.HandlerFunc { return s.handleDeleteProject },
 	},
 	{
-		spec: RouteSpec{Method: http.MethodPost, Path: "/api/projects/{projectID}/validate", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCustom},
+		spec: RouteSpec{
+			Method: http.MethodPost, Path: "/api/projects/{projectID}/validate",
+			ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true,
+			WorkspaceScope: WorkspaceScopeCustom, MinWorkspaceRole: WorkspaceRoleAdmin,
+			WorkspaceHandler: (*Server).handleWorkspaceValidateProject,
+		},
 		bind: func(s *Server) http.HandlerFunc { return s.handleValidateProject },
 	},
 
@@ -825,27 +927,57 @@ var httpRouteDefs = []routeDef{
 		bind: func(s *Server) http.HandlerFunc { return s.handleTelemetryOrgImpact },
 	},
 	{
-		spec: RouteSpec{Method: http.MethodPost, Path: "/api/org-optimization/diagnose", ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCustom},
+		spec: RouteSpec{
+			Method: http.MethodPost, Path: "/api/org-optimization/diagnose",
+			ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: true,
+			WorkspaceScope: WorkspaceScopeCustom, MinWorkspaceRole: WorkspaceRoleViewer,
+			WorkspaceHandler: (*Server).handleWorkspaceOrgOptDiagnose,
+		},
 		bind: func(s *Server) http.HandlerFunc { return s.handleOrgOptDiagnose },
 	},
 	{
-		spec: RouteSpec{Method: http.MethodGet, Path: "/api/org-optimization/proposals", ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: false, WorkspaceScope: WorkspaceScopeRead},
+		spec: RouteSpec{
+			Method: http.MethodGet, Path: "/api/org-optimization/proposals",
+			ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: false,
+			WorkspaceScope: WorkspaceScopeRead, MinWorkspaceRole: WorkspaceRoleViewer,
+			WorkspaceHandler: (*Server).handleWorkspaceOrgOptListProposals,
+		},
 		bind: func(s *Server) http.HandlerFunc { return s.handleOrgOptListProposals },
 	},
 	{
-		spec: RouteSpec{Method: http.MethodPost, Path: "/api/org-optimization/proposals", ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCustom},
+		spec: RouteSpec{
+			Method: http.MethodPost, Path: "/api/org-optimization/proposals",
+			ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: true,
+			WorkspaceScope: WorkspaceScopeCustom, MinWorkspaceRole: WorkspaceRoleOperator,
+			WorkspaceHandler: (*Server).handleWorkspaceOrgOptCreateProposal,
+		},
 		bind: func(s *Server) http.HandlerFunc { return s.handleOrgOptCreateProposal },
 	},
 	{
-		spec: RouteSpec{Method: http.MethodPost, Path: "/api/org-optimization/proposals/{proposalID}/decide", ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCustom},
+		spec: RouteSpec{
+			Method: http.MethodPost, Path: "/api/org-optimization/proposals/{proposalID}/decide",
+			ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: true,
+			WorkspaceScope: WorkspaceScopeCustom, MinWorkspaceRole: WorkspaceRoleOperator,
+			WorkspaceHandler: (*Server).handleWorkspaceOrgOptDecideProposal,
+		},
 		bind: func(s *Server) http.HandlerFunc { return s.handleOrgOptDecideProposal },
 	},
 	{
-		spec: RouteSpec{Method: http.MethodPost, Path: "/api/org-optimization/proposals/{proposalID}/provision", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCustom},
+		spec: RouteSpec{
+			Method: http.MethodPost, Path: "/api/org-optimization/proposals/{proposalID}/provision",
+			ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true,
+			WorkspaceScope: WorkspaceScopeCustom, MinWorkspaceRole: WorkspaceRoleViewer,
+			WorkspaceHandler: (*Server).handleWorkspaceOrgOptProvision,
+		},
 		bind: func(s *Server) http.HandlerFunc { return s.handleOrgOptProvision },
 	},
 	{
-		spec: RouteSpec{Method: http.MethodGet, Path: "/api/org-optimization/provisions", ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: false, WorkspaceScope: WorkspaceScopeRead},
+		spec: RouteSpec{
+			Method: http.MethodGet, Path: "/api/org-optimization/provisions",
+			ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: false,
+			WorkspaceScope: WorkspaceScopeRead, MinWorkspaceRole: WorkspaceRoleViewer,
+			WorkspaceHandler: (*Server).handleWorkspaceOrgOptListProvisions,
+		},
 		bind: func(s *Server) http.HandlerFunc { return s.handleOrgOptListProvisions },
 	},
 
@@ -860,27 +992,57 @@ var httpRouteDefs = []routeDef{
 		bind: func(s *Server) http.HandlerFunc { return s.handleAgents },
 	},
 	{
-		spec: RouteSpec{Method: http.MethodPost, Path: "/api/scheduler/run", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCustom},
+		spec: RouteSpec{
+			Method: http.MethodPost, Path: "/api/scheduler/run",
+			ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true,
+			WorkspaceScope: WorkspaceScopeCustom, MinWorkspaceRole: WorkspaceRoleOperator,
+			WorkspaceHandler: (*Server).handleWorkspaceSchedulerRun,
+		},
 		bind: func(s *Server) http.HandlerFunc { return s.handleSchedulerRun },
 	},
 	{
-		spec: RouteSpec{Method: http.MethodGet, Path: "/api/scheduler/routines", ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: false, WorkspaceScope: WorkspaceScopeRead},
+		spec: RouteSpec{
+			Method: http.MethodGet, Path: "/api/scheduler/routines",
+			ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: false,
+			WorkspaceScope: WorkspaceScopeRead, MinWorkspaceRole: WorkspaceRoleViewer,
+			WorkspaceHandler: (*Server).handleWorkspaceListSchedulerRoutines,
+		},
 		bind: func(s *Server) http.HandlerFunc { return s.handleListSchedulerRoutines },
 	},
 	{
-		spec: RouteSpec{Method: http.MethodPost, Path: "/api/scheduler/routines", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCustom},
+		spec: RouteSpec{
+			Method: http.MethodPost, Path: "/api/scheduler/routines",
+			ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true,
+			WorkspaceScope: WorkspaceScopeCustom, MinWorkspaceRole: WorkspaceRoleOperator,
+			WorkspaceHandler: (*Server).handleWorkspaceCreateSchedulerRoutine,
+		},
 		bind: func(s *Server) http.HandlerFunc { return s.handleCreateSchedulerRoutine },
 	},
 	{
-		spec: RouteSpec{Method: http.MethodPut, Path: "/api/scheduler/routines/{routineID}", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCustom},
+		spec: RouteSpec{
+			Method: http.MethodPut, Path: "/api/scheduler/routines/{routineID}",
+			ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true,
+			WorkspaceScope: WorkspaceScopeCustom, MinWorkspaceRole: WorkspaceRoleOperator,
+			WorkspaceHandler: (*Server).handleWorkspaceUpdateSchedulerRoutine,
+		},
 		bind: func(s *Server) http.HandlerFunc { return s.handleUpdateSchedulerRoutine },
 	},
 	{
-		spec: RouteSpec{Method: http.MethodDelete, Path: "/api/scheduler/routines/{routineID}", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCustom},
+		spec: RouteSpec{
+			Method: http.MethodDelete, Path: "/api/scheduler/routines/{routineID}",
+			ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true,
+			WorkspaceScope: WorkspaceScopeCustom, MinWorkspaceRole: WorkspaceRoleOperator,
+			WorkspaceHandler: (*Server).handleWorkspaceDeleteSchedulerRoutine,
+		},
 		bind: func(s *Server) http.HandlerFunc { return s.handleDeleteSchedulerRoutine },
 	},
 	{
-		spec: RouteSpec{Method: http.MethodPost, Path: "/api/scheduler/routines/{routineID}/run", ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCustom},
+		spec: RouteSpec{
+			Method: http.MethodPost, Path: "/api/scheduler/routines/{routineID}/run",
+			ZoneScope: ZoneScopeSecureOnly, AuthRequired: true, Mutates: true,
+			WorkspaceScope: WorkspaceScopeCustom, MinWorkspaceRole: WorkspaceRoleOperator,
+			WorkspaceHandler: (*Server).handleWorkspaceRunSchedulerRoutine,
+		},
 		bind: func(s *Server) http.HandlerFunc { return s.handleRunSchedulerRoutine },
 	},
 	{
