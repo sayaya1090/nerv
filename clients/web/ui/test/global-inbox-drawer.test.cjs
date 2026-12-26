@@ -39,7 +39,7 @@ test('CASE-NERV-707: inbox drawer syncs body.inbox-drawer-open, smart CSS offset
 
   assert.match(drawerJs, /document\.body\.classList\.toggle\("inbox-drawer-open",\s*true\)/);
   assert.match(drawerJs, /document\.body\.classList\.toggle\("inbox-drawer-open",\s*false\)/);
-  assert.match(drawerJs, /dockCollapsedByInboxDrawer/);
+  assert.match(drawerJs, /DrawerStore\.setDockCollapsedByInbox/);
   assert.match(dockJs, /onDockDrawerOpenChanged\(nextOpen\)/);
 
   // Desktop bottom-dock smart offset + reduced-motion guard
@@ -83,11 +83,13 @@ test('CASE-NERV-707: inbox drawer syncs body.inbox-drawer-open, smart CSS offset
   let dockOpen = true;
   const dockCalls = [];
 
-  const start = drawerJs.indexOf('  let inboxDrawerOpen = false;');
+  const storesJs = read('shell-ui/src/main/webapp/js/01-domain-stores.js');
+  const start = drawerJs.indexOf('  function isInboxDrawerMutuallyExclusiveWithDock()');
   const end = drawerJs.indexOf('  function toggleInboxDrawer()', start);
   assert.ok(start >= 0 && end > start, 'inbox drawer state block not found');
   // Extract only the state + mutual exclusion + open/close functions (skip RxJS subscription and bindInboxDrawerControls)
-  const helperBlock = drawerJs.slice(start, drawerJs.indexOf('  if (rx && contextSubject', start)) +
+  const helperBlock = storesJs + '\n' +
+    drawerJs.slice(start, drawerJs.indexOf('  if (rx && contextSubject', start)) +
     '\n' + drawerJs.slice(drawerJs.indexOf('  function openInboxDrawer()', start), end);
 
   const factory = new Function(
@@ -95,7 +97,7 @@ test('CASE-NERV-707: inbox drawer syncs body.inbox-drawer-open, smart CSS offset
     helperBlock
       .replace(/\bdockOpen\b/g, 'getDockOpen()')
       .replace(/typeof getDockOpen\(\) !== "undefined"/g, 'true') +
-    '\nreturn { openInboxDrawer, closeInboxDrawer, onDockDrawerOpenChanged, isInboxDrawerMutuallyExclusiveWithDock, isOpen: () => inboxDrawerOpen };'
+    '\nreturn { openInboxDrawer, closeInboxDrawer, onDockDrawerOpenChanged, isInboxDrawerMutuallyExclusiveWithDock, isOpen: () => DrawerStore.isInboxOpen() };'
   );
 
   let api;
@@ -228,7 +230,7 @@ test('CASE-NERV-765: refreshInboxDrawer and mountInboxDrawerSurface execute with
   let mountedPayload = null;
 
   const sandbox = {
-    inboxDrawerOpen: true,
+    DrawerStore: { isInboxOpen: () => true },
     zone: 'secure',
     modules,
     $: (id) => ({

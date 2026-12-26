@@ -32,9 +32,9 @@ test('CASE-NERV-319: dock pickers populate md-select-option and sync selected at
 });
 
 test('CASE-NERV-319: computeWorkspacePickerWidthPx scales cleanly for short, long, and CJK workspace names', () => {
-  const src = read('shell-ui/src/main/webapp/js/05-core-routing-nav.js');
+  const src = read('shell-ui/src/main/webapp/js/06-mobile-context-and-workspace.js');
   const m = src.match(/function computeWorkspacePickerWidthPx\(label\)\s*\{[\s\S]*?\n  \}/);
-  assert.ok(m, 'computeWorkspacePickerWidthPx must exist in 05-core-routing-nav.js');
+  assert.ok(m, 'computeWorkspacePickerWidthPx must exist in 06-mobile-context-and-workspace.js');
   const ctx = vm.createContext({});
   vm.runInContext(`${m[0]}\n__fn = computeWorkspacePickerWidthPx;`, ctx);
   const fn = ctx.__fn;
@@ -134,4 +134,21 @@ test('CASE-NERV-785: opening agent dock auto-syncs default companion (#dock-seat
   const replaceChildrenIdx = coreJs.indexOf('sel.replaceChildren();', coreJs.indexOf('function applyDockSeatsRefreshResult'));
   assert.ok(resolveDefaultIdx > 0 && replaceChildrenIdx > resolveDefaultIdx, 'applyDockSeatsRefreshResult must resolve default dockSeatId before populating #dock-seat options');
   assert.ok(bundledJs.includes('function ensureDockSelectionSynced()'), 'assembled console.js must include ensureDockSelectionSynced');
+});
+
+test('CASE-NERV-824: #dock-destination keeps right padding, 2-line supporting-text options, title tooltip, and flexible mobile layout', () => {
+  const dockCss = read('shell-ui/src/main/webapp/css/40-agent-dock.css');
+  const guardJs = read('shell-ui/src/main/webapp/js/15-seats-cases-and-decisions.js');
+  const coreJs = read('shell-ui/src/main/webapp/js/30-agent-dock-core.js');
+  const e2e = read('test/e2e-console-regressions.cjs');
+
+  assert.match(dockCss, /md-outlined-select#dock-destination\s*\{[\s\S]*?max-width:\s*min\(240px,\s*100%\)/);
+  assert.match(dockCss, /--md-menu-item-leading-space:\s*14px;/);
+  assert.match(dockCss, /--md-menu-item-trailing-space:\s*16px;/);
+  assert.doesNotMatch(dockCss, /max-width:\s*136px;/, 'mobile .dock-seat must not be cramped to 136px');
+  assert.match(guardJs, /:host\(\.dock-seat\)\s+#label\s*\{[^}]*padding-inline-end:\s*8px\s*!important;/s);
+  assert.match(guardJs, /:host\(\.dock-seat\)\s+md-menu\s*\{[^}]*max-width:\s*min\(360px,\s*calc\(100vw - 24px\)\)\s*!important;/s);
+  assert.match(coreJs, /function makeDockMdSelectOption\(value, label, selected = false, supportingText = ""\)/);
+  assert.match(coreJs, /sup\.setAttribute\("slot", "supporting-text"\)/);
+  assert.match(e2e, /Suite4 mobile 375px: #dock-destination must expand beyond cramped 136px cap/);
 });

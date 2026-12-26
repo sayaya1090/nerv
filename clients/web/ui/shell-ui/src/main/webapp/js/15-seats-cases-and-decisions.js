@@ -768,6 +768,7 @@
         max-width: 100% !important;
       }
       #label {
+        box-sizing: border-box !important;
         white-space: nowrap !important;
         overflow: hidden !important;
         text-overflow: ellipsis !important;
@@ -776,9 +777,17 @@
         max-width: 100% !important;
         min-width: 0 !important;
       }
+      :host(.dock-seat) #label {
+        padding-inline-end: 8px !important;
+      }
       md-menu {
         min-width: max(var(--__menu-min-width, 100%), min(max-content, 92vw)) !important;
         max-width: min(92vw, 760px) !important;
+      }
+      :host(.dock-seat) md-menu {
+        max-width: min(360px, calc(100vw - 24px)) !important;
+        --md-menu-item-leading-space: 14px;
+        --md-menu-item-trailing-space: 16px;
       }
       @media (max-width: 960px) {
         :host(.dock-seat) md-menu {
@@ -792,6 +801,12 @@
     attachShadowRule("md-filled-select", selectCSS);
     attachShadowRule("md-select-option", `
       md-item {
+        white-space: nowrap !important;
+        max-width: 100% !important;
+      }
+      [slot="headline"], [slot="supporting-text"] {
+        overflow: hidden !important;
+        text-overflow: ellipsis !important;
         white-space: nowrap !important;
       }
     `);

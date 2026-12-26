@@ -114,6 +114,22 @@ async function testInboxDrawerAndBatchResolve(browser) {
       snapshot_token: 'snap-1',
     },
     {
+      decision_id: 'dec-low-3',
+      case_id: 'CASE-804',
+      zone: 'secure',
+      kind: 'case_proposal',
+      risk_tier: 'low',
+      headline: '저위험 케이스 제안 3',
+      blocking_impact: '낮음',
+      options: [
+        {option_id: 'approve_case', label: '케이스 승인', expected_outcome: '케이스 생성', risk: '낮음'},
+        {option_id: 'defer', label: '보류', expected_outcome: '대기 유지', risk: '없음'},
+      ],
+      approve_options: ['approve_case'],
+      recommendation: 'approve_case',
+      snapshot_token: 'snap-1',
+    },
+    {
       decision_id: 'dec-high-1',
       case_id: 'CASE-803',
       zone: 'secure',
@@ -183,7 +199,7 @@ async function testInboxDrawerAndBatchResolve(browser) {
       const body = req.postDataJSON() || {};
       const decId = body.decision_id || decodeURIComponent(url.pathname.split('/')[3] || '');
       const expectedTok = `snap-${snapshotSeq}`;
-      if (!body.snapshot_token || (body.snapshot_token !== expectedTok && body.snapshot_token !== 'snap-1')) {
+      if (!body.snapshot_token || body.snapshot_token !== expectedTok) {
         conflictCount++;
         return route.fulfill({status: 409, json: {error: 'inbox queue shifted since snapshot', snapshot_token: expectedTok}});
       }
@@ -191,7 +207,7 @@ async function testInboxDrawerAndBatchResolve(browser) {
       items = items.filter(it => it.decision_id !== decId);
       snapshotSeq++;
       const nextTok = `snap-${snapshotSeq}`;
-      return route.fulfill({json: {ok: true, resolved: true, decision_id: decId, snapshot_token: nextTok}});
+      return route.fulfill({json: {ok: true, resolved: true, decision_id: decId, snapshot_token: nextTok, next_snapshot_token: nextTok}});
     }
     if (url.pathname === '/api/cases') return route.fulfill({json: {zone: 'secure', cases: [], issues: []}});
     if (url.pathname === '/api/seats') {
@@ -235,20 +251,21 @@ async function testInboxDrawerAndBatchResolve(browser) {
   await page.locator('#nerv-view').getByText('저위험 케이스 제안 1', {exact: false}).waitFor({timeout: 8000});
   await page.locator('#nerv-view').getByText('고위험 운영 배포 승인', {exact: false}).waitFor({timeout: 6000});
 
-  const selectAllBtn = page.locator('#inbox-batch-select-all, .inbox-batch-select-all').first();
-  if (await selectAllBtn.isVisible({timeout: 2000}).catch(() => false)) {
-    await selectAllBtn.click();
-    const approveBatchBtn = page.locator('#inbox-batch-approve-btn, #inbox-batch-approve, .inbox-batch-approve-btn').first();
-    await approveBatchBtn.click();
-    const applyConfirm = page.locator('#confirm #apply');
-    if (await applyConfirm.isVisible({timeout: 2000}).catch(() => false)) {
-      await applyConfirm.click();
-    }
-    await page.waitForFunction(() => !(document.getElementById('nerv-view')?.textContent || '').includes('저위험 케이스 제안 2'), null, {timeout: 8000});
-    assert.equal(conflictCount, 0, 'Batch resolve must not hit 409 Conflict on 2nd item');
-    assert.equal(resolvedCalls.length, 2, 'Both low-risk items must be resolved (high-risk excluded)');
-    assert.ok(resolvedCalls.every(c => c.decId.startsWith('dec-low-')), 'Only low-risk items should be batch-resolved');
+  const selectAllBtn = page.locator('#inbox-batch-select-all');
+  await selectAllBtn.waitFor({state: 'visible', timeout: 6000});
+  await selectAllBtn.click();
+  const approveBatchBtn = page.locator('#inbox-batch-approve-btn');
+  await approveBatchBtn.waitFor({state: 'visible', timeout: 6000});
+  await approveBatchBtn.click();
+  const applyConfirm = page.locator('#confirm #apply');
+  if (await applyConfirm.isVisible({timeout: 1000}).catch(() => false)) {
+    await applyConfirm.click();
   }
+  await page.waitForFunction(() => !(document.getElementById('nerv-view')?.textContent || '').includes('저위험 케이스 제안 3'), null, {timeout: 8000});
+  assert.equal(conflictCount, 0, 'Batch resolve must not hit 409 Conflict across 3 sequential items');
+  assert.equal(resolvedCalls.length, 3, 'All 3 low-risk items must be resolved (high-risk excluded)');
+  assert.deepEqual(resolvedCalls.map(c => c.token), ['snap-1', 'snap-2', 'snap-3'], 'resolveBatch must chain next_snapshot_token across all 3 resolves');
+  assert.ok(resolvedCalls.every(c => c.decId.startsWith('dec-low-')), 'Only low-risk items should be batch-resolved');
 
   assert.deepEqual(pageErrors, [], `Suite 1 pageerrors: ${pageErrors.join('; ')}`);
   await page.close();
@@ -587,10 +604,28 @@ async function testMobileResponsiveAndSwimboard(browser) {
   for (const width of [360, 375, 430]) {
     await page.setViewportSize({width, height: 812});
     await page.waitForTimeout(150);
-    // #732 regression guard: companion workloads swimboard MUST remain visible on mobile <= 760px
+    // #732 / #832 regression guard: companion workloads swimboard table, cells, and cards MUST actually render on mobile <= 760px
     const swimboard = page.locator('#companion-workloads-panel');
     await swimboard.waitFor({state: 'visible'});
     assert.equal(await swimboard.isVisible(), true, `#companion-workloads-panel must be visible at ${width}px`);
+    const swimRender = await page.evaluate(() => {
+      const grid = document.getElementById('companion-workloads-grid');
+      const table = document.querySelector('#companion-workloads-panel table.workload-matrix-table');
+      const cell = document.querySelector('#companion-workloads-panel td[data-workload-col="running"]');
+      const card = document.querySelector('#companion-workloads-panel .workload-kcard');
+      const info = (el) => {
+        if (!el) return null;
+        const cs = getComputedStyle(el);
+        const r = el.getBoundingClientRect();
+        return { display: cs.display, visibility: cs.visibility, width: r.width, height: r.height };
+      };
+      return { grid: info(grid), table: info(table), cell: info(cell), card: info(card) };
+    });
+    assert.ok(swimRender.grid && swimRender.grid.display !== 'none' && swimRender.grid.visibility !== 'hidden', `#companion-workloads-grid must not be display:none at ${width}px: ${JSON.stringify(swimRender.grid)}`);
+    assert.ok(swimRender.grid.width >= 200 && swimRender.grid.height >= 80, `#companion-workloads-grid must have rendered geometry at ${width}px: ${JSON.stringify(swimRender.grid)}`);
+    assert.ok(swimRender.cell && swimRender.cell.display !== 'none' && swimRender.cell.height >= 40, `td[data-workload-col="running"] must render at ${width}px: ${JSON.stringify(swimRender.cell)}`);
+    assert.ok(swimRender.card && swimRender.card.display !== 'none' && swimRender.card.visibility !== 'hidden', `.workload-kcard must be visible at ${width}px: ${JSON.stringify(swimRender.card)}`);
+    assert.ok(swimRender.card.height >= 40 && swimRender.card.width >= 100, `.workload-kcard must have height>=40 & width>=100 at ${width}px: ${JSON.stringify(swimRender.card)}`);
     await assertNoHorizontalOverflow(page, `Suite3 /agents at ${width}px`);
 
     // #790 regression guard: companion workload cards render 1-line todo progress (N/M · current step title)
@@ -666,6 +701,29 @@ async function testMobileResponsiveAndSwimboard(browser) {
   await firstOption.waitFor({state: 'visible'});
   assert.ok(await firstOption.getAttribute('data-option-variant'), 'inbox option row must declare data-option-variant');
   assert.ok(['true', 'false'].includes(await firstOption.getAttribute('data-recommended')), 'inbox option row must declare data-recommended');
+
+  // #829 regression guard: mobile .inbox-batch-select must stay compact inline (< 50% of card header width) with >= 32px touch height
+  const batchSelectMetrics = await page.evaluate(() => {
+    const sel = document.querySelector('#nerv-view .inbox-card[data-inbox-surface="page"] .inbox-batch-select');
+    if (!sel) return null;
+    const hdr = sel.closest('header') || sel.parentElement;
+    const selRect = sel.getBoundingClientRect();
+    const hdrRect = hdr ? hdr.getBoundingClientRect() : null;
+    return {
+      selWidth: selRect.width,
+      selHeight: sel.offsetHeight,
+      hdrWidth: hdrRect ? hdrRect.width : 0,
+    };
+  });
+  assert.ok(batchSelectMetrics && batchSelectMetrics.hdrWidth > 0, 'mobile /inbox low-risk card must render .inbox-batch-select');
+  assert.ok(
+    batchSelectMetrics.selWidth < batchSelectMetrics.hdrWidth * 0.5,
+    `mobile .inbox-batch-select must not monopolize full header row (selWidth=${batchSelectMetrics.selWidth}, hdrWidth=${batchSelectMetrics.hdrWidth})`
+  );
+  assert.ok(
+    batchSelectMetrics.selHeight >= 32,
+    `mobile .inbox-batch-select must preserve >= 32px touch height (got ${batchSelectMetrics.selHeight})`
+  );
   await assertNoHorizontalOverflow(page, 'Suite3 /inbox at 375px');
 
   assert.deepEqual(pageErrors, [], `Suite 3 pageerrors: ${pageErrors.join('; ')}`);
@@ -740,6 +798,45 @@ async function testDockStreamActivityReconnectAndShortcuts(browser) {
   const dockSeatAttr = await page.locator('#dock-drawer').getAttribute('data-dock-seat');
   assert.ok(dockSeatAttr !== null, '#dock-drawer must declare data-dock-seat');
   assert.ok((await page.locator('#dock-drawer').getAttribute('data-dock-destination')) !== null, '#dock-drawer must declare data-dock-destination');
+
+  // #824 regression guard: #dock-destination trailing padding, ellipsis, title tooltip, and mobile 375px layout
+  const checkDockDestLayout = async (label) => {
+    const m = await page.evaluate(() => {
+      const dest = document.getElementById('dock-destination');
+      if (!dest) return null;
+      const destRect = dest.getBoundingClientRect();
+      const sr = dest.shadowRoot;
+      const labelEl = sr ? sr.getElementById('label') : null;
+      const labelStyle = labelEl ? getComputedStyle(labelEl) : null;
+      const labelRect = labelEl ? labelEl.getBoundingClientRect() : null;
+      return {
+        hidden: dest.hidden,
+        title: dest.title || '',
+        width: destRect.width,
+        overflowDelta: dest.scrollWidth - dest.clientWidth,
+        labelPadEnd: labelStyle ? parseFloat(labelStyle.paddingInlineEnd || labelStyle.paddingRight || '0') : -1,
+        labelOverflow: labelStyle ? labelStyle.textOverflow : '',
+        trailingGap: (destRect && labelRect && labelRect.width > 0) ? (destRect.right - labelRect.right) : -1,
+      };
+    });
+    assert.ok(m && !m.hidden, `${label}: #dock-destination must be visible`);
+    assert.ok(m.title.length > 0, `${label}: #dock-destination must sync title tooltip`);
+    assert.ok(m.overflowDelta <= 2, `${label}: #dock-destination must not overflow (delta=${m.overflowDelta})`);
+    assert.ok(m.labelPadEnd >= 8, `${label}: #dock-destination #label paddingInlineEnd must be >= 8px (got ${m.labelPadEnd})`);
+    assert.equal(m.labelOverflow, 'ellipsis', `${label}: #dock-destination #label must use text-overflow: ellipsis`);
+    if (m.trailingGap >= 0) {
+      assert.ok(m.trailingGap >= 16, `${label}: #dock-destination text right edge must keep breathing room before arrow/edge (got ${m.trailingGap}px)`);
+    }
+    return m;
+  };
+  await checkDockDestLayout('Suite4 desktop 1440px');
+  await page.setViewportSize({width: 375, height: 812});
+  await page.waitForTimeout(200);
+  const mobileDest = await checkDockDestLayout('Suite4 mobile 375px');
+  assert.ok(mobileDest.width > 136, `Suite4 mobile 375px: #dock-destination must expand beyond cramped 136px cap (got ${mobileDest.width}px)`);
+  await assertNoHorizontalOverflow(page, 'Suite4 mobile 375px dock open');
+  await page.setViewportSize({width: 1440, height: 900});
+  await page.waitForTimeout(150);
 
   // Push live tool + thinking + final text stream update
   await page.waitForFunction(() => true);

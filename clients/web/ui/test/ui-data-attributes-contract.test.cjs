@@ -10,7 +10,7 @@ const read = rel => fs.readFileSync(path.join(uiRoot, rel), 'utf8');
 
 test('CASE-NERV-813: all 5 core UI components emit standardized data-* Enum attributes', () => {
   // 1. Toolbar context chip & popover
-  const navJs = read('shell-ui/src/main/webapp/js/05-core-routing-nav.js');
+  const navJs = read('shell-ui/src/main/webapp/js/05-core-routing-nav.js') + '\n' + read('shell-ui/src/main/webapp/js/06-mobile-context-and-workspace.js');
   assert.match(navJs, /setAttribute\("data-zone"/);
   assert.match(navJs, /setAttribute\("data-workspace-id"/);
   assert.match(navJs, /setAttribute\("data-popover-state"/);

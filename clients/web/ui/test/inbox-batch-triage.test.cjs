@@ -61,3 +61,12 @@ test("CASE-NERV-709: high-risk and restricted decision kinds are blocked from ba
   assert.equal(guardFn({ kind: "deploy_approve", risk_tier: "medium" }), false, "deploy_approve must be blocked from batch approve");
   assert.equal(guardFn({ kind: "protected_paths", risk_tier: "low" }), false, "protected_paths must be blocked from batch approve");
 });
+
+test("CASE-NERV-833: resolveBatch chains next_snapshot_token across sequential resolves and retries once on 409", () => {
+  const actionsJs = read("shell-ui/src/main/webapp/js/08-confirm-and-actions.js");
+  const coreJs = read("shell-ui/src/main/webapp/js/00-core-api-cache.js");
+  assert.match(coreJs, /err\.snapshot_token\s*=\s*body\.snapshot_token\s*\|\|\s*""/);
+  assert.match(actionsJs, /res\?\.next_snapshot_token\s*\|\|\s*res\?\.snapshot_token/);
+  assert.match(actionsJs, /err\.status === 409/);
+  assert.match(actionsJs, /refreshInboxSnapshot/);
+});

@@ -124,12 +124,18 @@ async function main() {
     const toolbarSelect = page.locator('header.toolbar md-outlined-select:not([hidden])').first();
     await toolbarSelect.waitFor({state: 'visible', timeout: 10000});
 
-    // 1. Desktop button height aligns with adjacent md-outlined-select
+    // 1. Desktop button height aligns with adjacent md-outlined-select and #bg-ops-toggle (CASE-NERV-831)
     const desktopMetrics = await page.evaluate(() => {
       const btn = document.getElementById('inbox-drawer-toggle');
+      const bgBtn = document.getElementById('bg-ops-toggle');
       const sel = document.querySelector('header.toolbar md-outlined-select:not([hidden])');
+      const wasBgHidden = bgBtn ? bgBtn.hidden : true;
+      if (bgBtn) bgBtn.hidden = false;
+      const bgOpsHeight = bgBtn ? Math.round(bgBtn.getBoundingClientRect().height) : 0;
+      if (bgBtn) bgBtn.hidden = wasBgHidden;
       return {
         btnHeight: Math.round(btn.getBoundingClientRect().height),
+        bgOpsHeight,
         selHeight: Math.round(sel.getBoundingClientRect().height),
         selId: sel.id,
       };
@@ -141,6 +147,10 @@ async function main() {
     assert.ok(
       Math.abs(desktopMetrics.btnHeight - desktopMetrics.selHeight) <= 6,
       `#inbox-drawer-toggle (${desktopMetrics.btnHeight}px) must align with #${desktopMetrics.selId} (${desktopMetrics.selHeight}px)`
+    );
+    assert.ok(
+      Math.abs(desktopMetrics.bgOpsHeight - desktopMetrics.btnHeight) <= 2,
+      `#bg-ops-toggle (${desktopMetrics.bgOpsHeight}px) must match #inbox-drawer-toggle (${desktopMetrics.btnHeight}px) on desktop`
     );
 
     // 2. Open #inbox-drawer and verify standardized data-* attributes + readable field width
@@ -183,13 +193,19 @@ async function main() {
       );
     }
 
-    // 3. Mobile viewport check: toggle height >= 40px and no horizontal overflow
+    // 3. Mobile viewport check: toggle height >= 40px, #bg-ops-toggle parity (<= 2px), and no horizontal overflow
     await page.setViewportSize({width: 390, height: 844});
     await page.waitForTimeout(150);
     const mobileMetrics = await page.evaluate(() => {
       const btn = document.getElementById('inbox-drawer-toggle');
+      const bgBtn = document.getElementById('bg-ops-toggle');
+      const wasBgHidden = bgBtn ? bgBtn.hidden : true;
+      if (bgBtn) bgBtn.hidden = false;
+      const bgOpsHeight = bgBtn ? Math.round(bgBtn.getBoundingClientRect().height) : 0;
+      if (bgBtn) bgBtn.hidden = wasBgHidden;
       return {
         btnHeight: Math.round(btn.getBoundingClientRect().height),
+        bgOpsHeight,
         scrollWidth: document.documentElement.scrollWidth,
         innerWidth: window.innerWidth,
       };
@@ -197,6 +213,10 @@ async function main() {
     assert.ok(
       mobileMetrics.btnHeight >= 40,
       `#inbox-drawer-toggle mobile height must be >= 40px, got ${mobileMetrics.btnHeight}px`
+    );
+    assert.ok(
+      Math.abs(mobileMetrics.bgOpsHeight - mobileMetrics.btnHeight) <= 2,
+      `#bg-ops-toggle (${mobileMetrics.bgOpsHeight}px) must match #inbox-drawer-toggle (${mobileMetrics.btnHeight}px) on mobile`
     );
     assert.ok(
       mobileMetrics.scrollWidth <= mobileMetrics.innerWidth + 2,

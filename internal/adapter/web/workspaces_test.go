@@ -1412,6 +1412,13 @@ func TestWorkspaceRouteCoverageAudit(t *testing.T) {
 				t.Errorf("route %q declared WorkspaceScopeReleaseMutation but isWorkspaceReleaseMutationPattern returned false", pattern)
 			}
 		case WorkspaceScopeRead, WorkspaceScopeCustom:
+			if !spec.MinWorkspaceRole.Valid() {
+				t.Errorf("route %q declared WorkspaceScope=%q without valid MinWorkspaceRole (%q)", pattern, spec.WorkspaceScope, spec.MinWorkspaceRole)
+			}
+			// Declaratively bound WorkspaceHandler in route_registry.go is compile-time verified.
+			if spec.WorkspaceHandler != nil {
+				continue
+			}
 			// Prefix-dispatched routes (e.g. /api/projects/{projectID}*) are handled via strings.HasPrefix in workspaces_handlers.go.
 			if strings.HasPrefix(spec.Path, "/api/projects/{projectID}") {
 				continue

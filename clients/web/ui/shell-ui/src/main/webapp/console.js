@@ -377,6 +377,7 @@
       err.status = res.status;
       err.confirm = body.confirm;
       err.workflow = body.workflow;
+      err.snapshot_token = body.snapshot_token || "";
       throw err;
     }
     const data = await res.json();
@@ -465,6 +466,187 @@
     $("railNav")?.replaceChildren();
     $("railBar")?.replaceChildren();
   }
+  // ============================================================================
+  // CASE-NERV-823: Explicit Domain State Stores (NavStore, DockStore, DrawerStore, WorkspaceStore)
+  // Consolidates shared mutable shell-ui state behind explicit ownership & mutation APIs.
+  // ============================================================================
+  const WorkspaceStore = (() => {
+    const state = {
+      workspaceID: "",
+      workspaceRole: "",
+      activeWorkspaceName: "",
+      nodeAdmin: false,
+      zone: "",
+      manager: false,
+      canOperate: false,
+      canSwitchZone: false,
+      onboardingStatus: null,
+    };
+    return Object.freeze({
+      get: () => state,
+      setWorkspace(id, role, name, isNodeAdmin) {
+        state.workspaceID = String(id || "");
+        state.workspaceRole = String(role || "");
+        state.activeWorkspaceName = String(name || "");
+        if (typeof isNodeAdmin === "boolean") state.nodeAdmin = isNodeAdmin;
+      },
+      setZone(nextZone) {
+        state.zone = String(nextZone || "");
+      },
+      setCapabilities({ manager: m, canOperate: op, canSwitchZone: sw, onboardingStatus: ob } = {}) {
+        if (typeof m === "boolean") state.manager = m;
+        if (typeof op === "boolean") state.canOperate = op;
+        if (typeof sw === "boolean") state.canSwitchZone = sw;
+        if (ob !== undefined) state.onboardingStatus = ob;
+      },
+      snapshot: () => Object.freeze({ ...state }),
+      reset() {
+        state.workspaceID = "";
+        state.workspaceRole = "";
+        state.activeWorkspaceName = "";
+        state.nodeAdmin = false;
+        state.zone = "";
+        state.manager = false;
+        state.canOperate = false;
+        state.canSwitchZone = false;
+        state.onboardingStatus = null;
+      },
+    });
+  })();
+
+  const NavStore = (() => {
+    const state = {
+      menus: [],
+      lastMenuId: "",
+      lastMenuIdx: -1,
+      lastDetail: "",
+      lastMainPath: "",
+      navInFlight: false,
+      epoch: 0,
+      page: 0,
+    };
+    return Object.freeze({
+      get: () => state,
+      setMenus(nextMenus) {
+        state.menus = Array.isArray(nextMenus) ? nextMenus : [];
+      },
+      setRoute({ menuId, menuIdx, detail, mainPath } = {}) {
+        if (menuId !== undefined) state.lastMenuId = String(menuId || "");
+        if (typeof menuIdx === "number") state.lastMenuIdx = menuIdx;
+        if (detail !== undefined) state.lastDetail = String(detail || "");
+        if (mainPath !== undefined) state.lastMainPath = String(mainPath || "");
+      },
+      setInFlight(v) {
+        state.navInFlight = Boolean(v);
+      },
+      setEpoch(v) {
+        state.epoch = Number(v) || 0;
+      },
+      setPage(v) {
+        state.page = Number(v) || 0;
+      },
+      snapshot: () => Object.freeze({ ...state, menus: state.menus.slice() }),
+      reset() {
+        state.menus = [];
+        state.lastMenuId = "";
+        state.lastMenuIdx = -1;
+        state.lastDetail = "";
+        state.lastMainPath = "";
+        state.navInFlight = false;
+        state.epoch = 0;
+        state.page = 0;
+      },
+    });
+  })();
+
+  const DrawerStore = (() => {
+    const state = {
+      inboxOpen: false,
+      inboxBound: false,
+      dockCollapsedByInbox: false,
+      inboxDockMutation: false,
+      mobileContextOpen: false,
+      mobileContextBound: false,
+    };
+    return Object.freeze({
+      get: () => state,
+      isInboxOpen: () => state.inboxOpen,
+      setInboxOpen(v) {
+        state.inboxOpen = Boolean(v);
+      },
+      isInboxBound: () => state.inboxBound,
+      setInboxBound(v) {
+        state.inboxBound = Boolean(v);
+      },
+      isDockCollapsedByInbox: () => state.dockCollapsedByInbox,
+      setDockCollapsedByInbox(v) {
+        state.dockCollapsedByInbox = Boolean(v);
+      },
+      isInboxDockMutation: () => state.inboxDockMutation,
+      setInboxDockMutation(v) {
+        state.inboxDockMutation = Boolean(v);
+      },
+      isMobileContextOpen: () => state.mobileContextOpen,
+      setMobileContextOpen(v) {
+        state.mobileContextOpen = Boolean(v);
+      },
+      isMobileContextBound: () => state.mobileContextBound,
+      setMobileContextBound(v) {
+        state.mobileContextBound = Boolean(v);
+      },
+      snapshot: () => Object.freeze({ ...state }),
+      reset() {
+        state.inboxOpen = false;
+        state.inboxBound = false;
+        state.dockCollapsedByInbox = false;
+        state.inboxDockMutation = false;
+        state.mobileContextOpen = false;
+        state.mobileContextBound = false;
+      },
+    });
+  })();
+
+  const DockStore = (() => {
+    const state = {
+      open: false,
+      seatId: "",
+      destination: null,
+      privateSession: "",
+      privateSelected: false,
+    };
+    return Object.freeze({
+      get: () => state,
+      isOpen: () => state.open,
+      setOpen(v) {
+        state.open = Boolean(v);
+      },
+      setSeat(seatId) {
+        state.seatId = String(seatId || "");
+      },
+      setDestination(dest) {
+        state.destination = dest == null ? null : String(dest);
+      },
+      setPrivateSession(sess, selected) {
+        if (sess !== undefined) state.privateSession = String(sess || "");
+        if (typeof selected === "boolean") state.privateSelected = selected;
+      },
+      snapshot: () => Object.freeze({ ...state }),
+      reset() {
+        state.open = false;
+        state.seatId = "";
+        state.destination = null;
+        state.privateSession = "";
+        state.privateSelected = false;
+      },
+    });
+  })();
+
+  const ShellStores = Object.freeze({
+    nav: NavStore,
+    dock: DockStore,
+    drawer: DrawerStore,
+    workspace: WorkspaceStore,
+  });
   const pageCleanups = [];
   let cleanupScope = pageCleanups;
   let mountedRoute = "", mountedWorkspace = "", lastBody = "";
@@ -2167,289 +2349,7 @@
       }
     }
   }
-  function computeWorkspacePickerWidthPx(label) {
-    const text = String(label || "").trim();
-    if (!text) return 160;
-    let units = 0;
-    for (const ch of text) {
-      const cp = ch.codePointAt(0) || 0;
-      units += cp > 0x2e7f ? 1.85 : 1;
-    }
-    return Math.round(Math.max(160, Math.min(380, units * 8.5 + 72)));
-  }
-
-  function syncWorkspacePickerWidth(selector, label) {
-    if (!selector) return;
-    selector.style.setProperty("--ws-picker-width", computeWorkspacePickerWidthPx(label) + "px");
-  }
-
-  function workspaceSwitchResetPath(curPath = appPath()) {
-    const p = String(curPath || "");
-    if (p.startsWith("/cases/")) return "/cases";
-    if (p.startsWith("/releases/")) return "/releases";
-    if (p.startsWith("/companions/") || p.startsWith("/seats/")) return "/companions";
-    if (p.startsWith("/projects/")) return "/projects";
-    if (p.startsWith("/hub/")) return "/hub";
-    return null;
-  }
-
-  function applyMenu(data) {
-    zone=data.zone;
-    workspaceID=data.workspace?.workspace_id || "";
-    workspaceRole=data.workspace?.role || "";
-    nodeAdmin = Boolean(data.node_admin);
-    activeWorkspaceName = data.workspace?.name || "";
-    saveWorkspaceID(workspaceID);
-    syncWorkspaceURL(true);
-    syncScopeContextBadge();
-    const selector = $("active-workspace");
-    if (selector) {
-      const options = (data.workspaces || []).map(ws => [ws.workspace_id, ws.name]);
-      const placeholder = t("auth.selectWorkspace", "워크스페이스 선택");
-      const allLabel = t("auth.nodeScope", "노드 전체");
-      const canResetAll = Boolean(data.node_admin);
-      const signature = JSON.stringify([placeholder, allLabel, options, Boolean(workspaceID), canResetAll]);
-      if (selector.dataset.options !== signature) {
-        const makeMdOpt = (value, label, disabled = false) => {
-          const opt = document.createElement("md-select-option");
-          opt.setAttribute("value", value);
-          if (disabled) opt.setAttribute("disabled", "");
-          if (value === workspaceID) {
-            opt.setAttribute("selected", "");
-            opt.selected = true;
-          }
-          const headline = document.createElement("div");
-          headline.setAttribute("slot", "headline");
-          headline.textContent = label;
-          opt.append(headline);
-          return opt;
-        };
-        const choices = options.map(([id, name]) => makeMdOpt(id, name));
-        if (canResetAll) {
-          choices.unshift(makeMdOpt("", workspaceID ? allLabel : placeholder));
-        } else if (!workspaceID) {
-          choices.unshift(makeMdOpt("", placeholder, true));
-        }
-        selector.replaceChildren(...choices);
-        selector.dataset.options = signature;
-      }
-      selector.hidden = options.length === 0;
-      selector.value = workspaceID;
-      const selectedWs = options.find(([id]) => id === workspaceID);
-      const activeWsLabel = selectedWs ? selectedWs[1] : (canResetAll ? (workspaceID ? allLabel : placeholder) : placeholder);
-      syncWorkspacePickerWidth(selector, activeWsLabel);
-      if (!selector.dataset.bound) {
-        selector.dataset.bound = "1";
-        selector.addEventListener("change", () => {
-          const nextWS = selector.value;
-          if (hasActiveDirtyForm() && nextWS !== workspaceID && !pending) {
-            selector.value = workspaceID;
-            pending = {kind: "leave_dirty", targetWorkspace: nextWS};
-            $("confirm-body").textContent = t("shell.confirm.leave_dirty_body", "저장하지 않은 변경 사항이 있습니다. 페이지를 이동하면 입력 내용이 사라집니다.");
-            openConfirm("shell.confirm.leave_dirty_title", "저장되지 않은 변경 사항", "shell.apply.leave_dirty", "저장하지 않고 이동", {tone: "danger"});
-            return;
-          }
-          clearFormDirty();
-          workspaceID = nextWS;
-          emitSessionState();
-          const chosenOpt = selector.querySelector(`md-select-option[value="${CSS.escape(workspaceID)}"]`);
-          if (chosenOpt) syncWorkspacePickerWidth(selector, chosenOpt.textContent || workspaceID);
-          saveWorkspaceID(workspaceID);
-          const nextPath = workspaceSwitchResetPath(appPath());
-          syncWorkspaceURL(false, nextPath);
-          evidenceInvalidated?.("*");
-    emitEvidenceInvalidated("*");
-          enter(zone);
-        });
-      }
-    }
-    document.documentElement.setAttribute("data-zone", zone || "");
-    onboardingStatus = data?.onboarding || null;
-    menus=(data.menus || []).filter(m => Object.hasOwn(endpoints,m.id) && (m.path === "/"+m.id || (m.id === "seats" && m.path === "/companions")));
-    if ($("zone").value !== zone) $("zone").value=zone;
-    manager = Boolean(data.can_manage);
-    canSwitchZone = Boolean(data.can_switch_zone ?? manager);
-    canOperate = Boolean(data.can_operate ?? manager) && (!manager || zone === "secure");
-    $("zone").disabled=!canSwitchZone;
-    $("zone").hidden=!canSwitchZone;
-    syncMobileContextChip(data);
-    emitSessionState();
-    syncAgentDockVisibility();
-  }
-
-  let mobileContextPopoverOpen = false;
-  let mobileContextBound = false;
-
-  function bindMobileContextControls() {
-    if (mobileContextBound) return;
-    const chip = $("mobile-context-chip");
-    const pop = $("mobile-context-popover");
-    if (!chip || !pop) return;
-    mobileContextBound = true;
-    chip.addEventListener("click", evt => {
-      evt.stopPropagation();
-      toggleMobileContextPopover();
-    });
-    const zoneList = $("mobile-context-zone-list");
-    if (zoneList) {
-      zoneList.addEventListener("click", evt => {
-        const btn = evt.target && evt.target.closest ? evt.target.closest(".mobile-context-zone-btn") : null;
-        if (!btn || btn.disabled) return;
-        const nextZone = btn.getAttribute("data-zone-value") || "";
-        closeMobileContextPopover();
-        if (!nextZone || nextZone === zone) return;
-        const zoneSel = $("zone");
-        if (zoneSel) zoneSel.value = nextZone;
-        enter(nextZone);
-      });
-    }
-    document.addEventListener("click", evt => {
-      if (!mobileContextPopoverOpen) return;
-      const anchor = chip.closest ? chip.closest(".mobile-context-anchor") : null;
-      if (anchor && anchor.contains(evt.target)) return;
-      closeMobileContextPopover();
-    });
-    document.addEventListener("keydown", evt => {
-      if (evt.key === "Escape" && mobileContextPopoverOpen) closeMobileContextPopover();
-    });
-  }
-
-  function openMobileContextPopover() {
-    const pop = $("mobile-context-popover");
-    const chip = $("mobile-context-chip");
-    if (!pop) return;
-    if (typeof closeBgOpsPopover === "function") closeBgOpsPopover();
-    if (typeof closeInboxDrawer === "function") closeInboxDrawer({skipDockRestore: true});
-    if (typeof dockOpen !== "undefined" && dockOpen && typeof setDockDrawerOpen === "function" && window.innerWidth <= 960) {
-      setDockDrawerOpen(false);
-    }
-    mobileContextPopoverOpen = true;
-    pop.hidden = false;
-    pop.setAttribute("data-popover-state", "open");
-    if (chip) {
-      chip.setAttribute("aria-expanded", "true");
-      chip.setAttribute("data-popover-state", "open");
-    }
-  }
-
-  function closeMobileContextPopover() {
-    const pop = $("mobile-context-popover");
-    const chip = $("mobile-context-chip");
-    mobileContextPopoverOpen = false;
-    if (pop) {
-      pop.hidden = true;
-      pop.setAttribute("data-popover-state", "closed");
-    }
-    if (chip) {
-      chip.setAttribute("aria-expanded", "false");
-      chip.setAttribute("data-popover-state", "closed");
-    }
-  }
-
-  function toggleMobileContextPopover() {
-    if (mobileContextPopoverOpen) closeMobileContextPopover();
-    else openMobileContextPopover();
-  }
-
-  function syncMobileContextChip(data) {
-    bindMobileContextControls();
-    const chip = $("mobile-context-chip");
-    const iconEl = $("mobile-context-zone-icon");
-    const labelEl = $("mobile-context-label");
-    const wsSec = $("mobile-context-ws-section");
-    const wsList = $("mobile-context-ws-list");
-    const zoneSec = $("mobile-context-zone-section");
-    const zoneList = $("mobile-context-zone-list");
-    if (!chip) return;
-
-    const workspaces = Array.isArray(data?.workspaces) ? data.workspaces : [];
-    const hasWorkspaces = workspaces.length > 0;
-    const canResetAll = Boolean(data?.node_admin);
-    const activeZone = zone === "open" ? "open" : "secure";
-    const zoneLabel = activeZone === "open"
-      ? t("shell.zone.open", "개방 구역")
-      : t("shell.zone.secure", "보안 구역");
-    const allLabel = t("auth.nodeScope", "노드 전체");
-    const selectedWs = workspaces.find(ws => ws.workspace_id === workspaceID);
-    const chipLabel = selectedWs
-      ? selectedWs.name
-      : (hasWorkspaces ? (canResetAll ? allLabel : t("auth.selectWorkspace", "워크스페이스 선택")) : zoneLabel);
-
-    chip.hidden = !hasWorkspaces && !canSwitchZone;
-    chip.setAttribute("data-zone", activeZone);
-    chip.setAttribute("data-workspace-id", workspaceID || "");
-    chip.setAttribute("data-popover-state", mobileContextPopoverOpen ? "open" : "closed");
-    const pop = $("mobile-context-popover");
-    if (pop) pop.setAttribute("data-popover-state", mobileContextPopoverOpen ? "open" : "closed");
-    if (labelEl) labelEl.textContent = chipLabel;
-    if (iconEl) {
-      iconEl.innerHTML = activeZone === "open"
-        ? '<svg class="fa-icon" viewBox="0 0 512 512" aria-hidden="true"><path fill="currentColor" d="M352 256c0 22.2-1.2 43.6-3.3 64l-185.4 0c-2.2-20.4-3.3-41.8-3.3-64s1.2-43.6 3.3-64l185.4 0c2.2 20.4 3.3 41.8 3.3 64zm28.8-64l123.1 0c5.3 20.5 8.1 41.9 8.1 64s-2.8 43.5-8.1 64l-123.1 0c2.1-20.6 3.2-42 3.2-64s-1.1-43.4-3.2-64zm112.6-32l-116.7 0c-10-63.9-29.8-117.4-55.3-151.6c78.3 20.7 142 77.5 171.9 151.6zm-149.1 0l-176.6 0c6.1-36.4 15.5-68.6 27-94.7c10.5-23.6 22.2-40.7 33.5-51.5C239.4 3.2 248.7 0 256 0s16.6 3.2 27.8 13.8c11.3 10.8 23 27.9 33.5 51.5c11.6 26 20.9 58.2 27 94.7zm-209 0L18.6 160C48.6 85.9 112.2 29.1 190.6 8.4C165.1 42.6 145.3 96.1 135.3 160zM8.1 192l123.1 0c-2.1 20.6-3.2 42-3.2 64s1.1 43.4 3.2 64L8.1 320C2.8 299.5 0 278.1 0 256s2.8-43.5 8.1-64zM194.7 446.6c-11.6-26-20.9-58.2-27-94.6l176.6 0c-6.1 36.4-15.5 68.6-27 94.6c-10.5 23.6-22.2 40.7-33.5 51.5C272.6 508.8 263.3 512 256 512s-16.6-3.2-27.8-13.8c-11.3-10.8-23-27.9-33.5-51.5zM135.3 352c10 63.9 29.8 117.4 55.3 151.6C112.2 482.9 48.6 426.1 18.6 352l116.7 0zm358.1 0c-30 74.1-93.6 130.9-171.9 151.6c25.5-34.2 45.2-87.7 55.3-151.6l116.7 0z"/></svg>'
-        : '<svg class="fa-icon" viewBox="0 0 512 512" aria-hidden="true"><path fill="currentColor" d="M267.6 4.5L256 0 244.5 4.5 37 85 17.8 92.5 16.6 113c-2.9 49.9 4.9 126.3 37.3 200.9 32.7 75.3 91 150 189.4 192.6l12.7 5.5 12.7-5.5c98.4-42.6 156.7-117.3 189.4-192.6 32.4-74.7 40.2-151 37.3-200.9L494.3 92.5 475.1 85 267.6 4.5zM256 68.7l0 0 176 68.3c-.5 40.9-8.8 96.8-32.6 151.5-26.2 60.3-70.6 118-143.5 153.5l0-373.2z"/></svg>';
-    }
-
-    if (wsSec && wsList) {
-      wsSec.hidden = !hasWorkspaces;
-      wsList.replaceChildren();
-      if (hasWorkspaces) {
-        const makeWsBtn = (val, text, selected) => {
-          const btn = document.createElement("button");
-          btn.type = "button";
-          btn.className = "mobile-context-ws-btn" + (selected ? " is-active" : "");
-          btn.setAttribute("role", "option");
-          btn.setAttribute("aria-selected", selected ? "true" : "false");
-          btn.setAttribute("data-workspace-value", val);
-          const lbl = document.createElement("span");
-          lbl.className = "mobile-context-ws-name";
-          lbl.textContent = text;
-          btn.append(lbl);
-          if (selected) {
-            const chk = document.createElement("span");
-            chk.className = "mobile-context-ws-check";
-            chk.textContent = "✓";
-            btn.append(chk);
-          }
-          btn.addEventListener("click", () => {
-            closeMobileContextPopover();
-            const selector = $("active-workspace");
-            if (selector && val !== workspaceID) {
-              selector.value = val;
-              selector.dispatchEvent(new Event("change", {bubbles: true}));
-            }
-          });
-          return btn;
-        };
-        if (canResetAll) {
-          wsList.append(makeWsBtn("", allLabel, !workspaceID));
-        }
-        for (const ws of workspaces) {
-          wsList.append(makeWsBtn(ws.workspace_id, ws.name || ws.workspace_id, ws.workspace_id === workspaceID));
-        }
-        if (nodeAdmin || manager) {
-          const addBtn = document.createElement("button");
-          addBtn.type = "button";
-          addBtn.className = "mobile-context-ws-btn is-action";
-          addBtn.textContent = t("shell.mobileContext.newWorkspace", "+ 새 워크스페이스");
-          addBtn.addEventListener("click", () => {
-            closeMobileContextPopover();
-            go("/workspaces/new");
-          });
-          wsList.append(addBtn);
-        }
-      }
-    }
-
-    if (zoneSec && zoneList) {
-      zoneSec.hidden = !canSwitchZone;
-      for (const btn of zoneList.querySelectorAll(".mobile-context-zone-btn")) {
-        const val = btn.getAttribute("data-zone-value") || "";
-        const isCurrent = val === activeZone;
-        btn.classList.toggle("is-active", isCurrent);
-        btn.setAttribute("aria-checked", isCurrent ? "true" : "false");
-        btn.disabled = !canSwitchZone;
-      }
-    }
-  }
+  // Workspace switcher, applyMenu, and mobile context chip/popover live in 06-mobile-context-and-workspace.js
   function isGuideFormProtected() {
     if (dockGuideExecuting) return true;
     if (dockFilledPath && normalizeGuideNavPath(dockFilledPath) === normalizeGuideNavPath(appPath())) return true;
@@ -2678,12 +2578,297 @@
       }
     }
   }
-  // Global context-preserving Approval Queue Drawer (#inbox-drawer)
-  let inboxDrawerOpen = false;
-  let inboxDrawerBound = false;
-  let dockCollapsedByInboxDrawer = false;
-  let inboxDrawerDockMutation = false;
+  // ============================================================================
+  // CASE-NERV-823: Workspace Switcher, Menu Application & Mobile Context Chip/Popover
+  // Extracted from 05-core-routing-nav.js; state owned by WorkspaceStore, NavStore & DrawerStore.
+  // ============================================================================
+  function computeWorkspacePickerWidthPx(label) {
+    const text = String(label || "").trim();
+    if (!text) return 160;
+    let units = 0;
+    for (const ch of text) {
+      const cp = ch.codePointAt(0) || 0;
+      units += cp > 0x2e7f ? 1.85 : 1;
+    }
+    return Math.round(Math.max(160, Math.min(380, units * 8.5 + 72)));
+  }
 
+  function syncWorkspacePickerWidth(selector, label) {
+    if (!selector) return;
+    selector.style.setProperty("--ws-picker-width", computeWorkspacePickerWidthPx(label) + "px");
+  }
+
+  function workspaceSwitchResetPath(curPath = appPath()) {
+    const p = String(curPath || "");
+    if (p.startsWith("/cases/")) return "/cases";
+    if (p.startsWith("/releases/")) return "/releases";
+    if (p.startsWith("/companions/") || p.startsWith("/seats/")) return "/companions";
+    if (p.startsWith("/projects/")) return "/projects";
+    if (p.startsWith("/hub/")) return "/hub";
+    return null;
+  }
+
+  function applyMenu(data) {
+    zone = data.zone;
+    workspaceID = data.workspace?.workspace_id || "";
+    workspaceRole = data.workspace?.role || "";
+    nodeAdmin = Boolean(data.node_admin);
+    activeWorkspaceName = data.workspace?.name || "";
+    WorkspaceStore.setZone(zone);
+    WorkspaceStore.setWorkspace(workspaceID, workspaceRole, activeWorkspaceName, nodeAdmin);
+    saveWorkspaceID(workspaceID);
+    syncWorkspaceURL(true);
+    syncScopeContextBadge();
+    const selector = $("active-workspace");
+    if (selector) {
+      const options = (data.workspaces || []).map(ws => [ws.workspace_id, ws.name]);
+      const placeholder = t("auth.selectWorkspace", "워크스페이스 선택");
+      const allLabel = t("auth.nodeScope", "노드 전체");
+      const canResetAll = Boolean(data.node_admin);
+      const signature = JSON.stringify([placeholder, allLabel, options, Boolean(workspaceID), canResetAll]);
+      if (selector.dataset.options !== signature) {
+        const makeMdOpt = (value, label, disabled = false) => {
+          const opt = document.createElement("md-select-option");
+          opt.setAttribute("value", value);
+          if (disabled) opt.setAttribute("disabled", "");
+          if (value === workspaceID) {
+            opt.setAttribute("selected", "");
+            opt.selected = true;
+          }
+          const headline = document.createElement("div");
+          headline.setAttribute("slot", "headline");
+          headline.textContent = label;
+          opt.append(headline);
+          return opt;
+        };
+        const choices = options.map(([id, name]) => makeMdOpt(id, name));
+        if (canResetAll) {
+          choices.unshift(makeMdOpt("", workspaceID ? allLabel : placeholder));
+        } else if (!workspaceID) {
+          choices.unshift(makeMdOpt("", placeholder, true));
+        }
+        selector.replaceChildren(...choices);
+        selector.dataset.options = signature;
+      }
+      selector.hidden = options.length === 0;
+      selector.value = workspaceID;
+      const selectedWs = options.find(([id]) => id === workspaceID);
+      const activeWsLabel = selectedWs ? selectedWs[1] : (canResetAll ? (workspaceID ? allLabel : placeholder) : placeholder);
+      syncWorkspacePickerWidth(selector, activeWsLabel);
+      if (!selector.dataset.bound) {
+        selector.dataset.bound = "1";
+        selector.addEventListener("change", () => {
+          const nextWS = selector.value;
+          if (hasActiveDirtyForm() && nextWS !== workspaceID && !pending) {
+            selector.value = workspaceID;
+            pending = {kind: "leave_dirty", targetWorkspace: nextWS};
+            $("confirm-body").textContent = t("shell.confirm.leave_dirty_body", "저장하지 않은 변경 사항이 있습니다. 페이지를 이동하면 입력 내용이 사라집니다.");
+            openConfirm("shell.confirm.leave_dirty_title", "저장되지 않은 변경 사항", "shell.apply.leave_dirty", "저장하지 않고 이동", {tone: "danger"});
+            return;
+          }
+          clearFormDirty();
+          workspaceID = nextWS;
+          WorkspaceStore.setWorkspace(workspaceID, workspaceRole, activeWorkspaceName, nodeAdmin);
+          emitSessionState();
+          const chosenOpt = selector.querySelector(`md-select-option[value="${CSS.escape(workspaceID)}"]`);
+          if (chosenOpt) syncWorkspacePickerWidth(selector, chosenOpt.textContent || workspaceID);
+          saveWorkspaceID(workspaceID);
+          const nextPath = workspaceSwitchResetPath(appPath());
+          syncWorkspaceURL(false, nextPath);
+          evidenceInvalidated?.("*");
+          emitEvidenceInvalidated("*");
+          enter(zone);
+        });
+      }
+    }
+    document.documentElement.setAttribute("data-zone", zone || "");
+    onboardingStatus = data?.onboarding || null;
+    menus = (data.menus || []).filter(m => Object.hasOwn(endpoints, m.id) && (m.path === "/" + m.id || (m.id === "seats" && m.path === "/companions")));
+    NavStore.setMenus(menus);
+    if ($("zone").value !== zone) $("zone").value = zone;
+    manager = Boolean(data.can_manage);
+    canSwitchZone = Boolean(data.can_switch_zone ?? manager);
+    canOperate = Boolean(data.can_operate ?? manager) && (!manager || zone === "secure");
+    WorkspaceStore.setCapabilities({ manager, canOperate, canSwitchZone, onboardingStatus });
+    $("zone").disabled = !canSwitchZone;
+    $("zone").hidden = !canSwitchZone;
+    syncMobileContextChip(data);
+    emitSessionState();
+    syncAgentDockVisibility();
+  }
+
+  function bindMobileContextControls() {
+    if (DrawerStore.isMobileContextBound()) return;
+    const chip = $("mobile-context-chip");
+    const pop = $("mobile-context-popover");
+    if (!chip || !pop) return;
+    DrawerStore.setMobileContextBound(true);
+    chip.addEventListener("click", evt => {
+      evt.stopPropagation();
+      toggleMobileContextPopover();
+    });
+    const zoneList = $("mobile-context-zone-list");
+    if (zoneList) {
+      zoneList.addEventListener("click", evt => {
+        const btn = evt.target && evt.target.closest ? evt.target.closest(".mobile-context-zone-btn") : null;
+        if (!btn || btn.disabled) return;
+        const nextZone = btn.getAttribute("data-zone-value") || "";
+        closeMobileContextPopover();
+        if (!nextZone || nextZone === zone) return;
+        const zoneSel = $("zone");
+        if (zoneSel) zoneSel.value = nextZone;
+        enter(nextZone);
+      });
+    }
+    document.addEventListener("click", evt => {
+      if (!DrawerStore.isMobileContextOpen()) return;
+      const anchor = chip.closest ? chip.closest(".mobile-context-anchor") : null;
+      if (anchor && anchor.contains(evt.target)) return;
+      closeMobileContextPopover();
+    });
+    document.addEventListener("keydown", evt => {
+      if (evt.key === "Escape" && DrawerStore.isMobileContextOpen()) closeMobileContextPopover();
+    });
+  }
+
+  function openMobileContextPopover() {
+    const pop = $("mobile-context-popover");
+    const chip = $("mobile-context-chip");
+    if (!pop) return;
+    if (typeof closeBgOpsPopover === "function") closeBgOpsPopover();
+    if (typeof closeInboxDrawer === "function") closeInboxDrawer({skipDockRestore: true});
+    if (typeof dockOpen !== "undefined" && dockOpen && typeof setDockDrawerOpen === "function" && window.innerWidth <= 960) {
+      setDockDrawerOpen(false);
+    }
+    DrawerStore.setMobileContextOpen(true);
+    pop.hidden = false;
+    pop.setAttribute("data-popover-state", "open");
+    if (chip) {
+      chip.setAttribute("aria-expanded", "true");
+      chip.setAttribute("data-popover-state", "open");
+    }
+  }
+
+  function closeMobileContextPopover() {
+    const pop = $("mobile-context-popover");
+    const chip = $("mobile-context-chip");
+    DrawerStore.setMobileContextOpen(false);
+    if (pop) {
+      pop.hidden = true;
+      pop.setAttribute("data-popover-state", "closed");
+    }
+    if (chip) {
+      chip.setAttribute("aria-expanded", "false");
+      chip.setAttribute("data-popover-state", "closed");
+    }
+  }
+
+  function toggleMobileContextPopover() {
+    if (DrawerStore.isMobileContextOpen()) closeMobileContextPopover();
+    else openMobileContextPopover();
+  }
+
+  function syncMobileContextChip(data) {
+    bindMobileContextControls();
+    const chip = $("mobile-context-chip");
+    const iconEl = $("mobile-context-zone-icon");
+    const labelEl = $("mobile-context-label");
+    const wsSec = $("mobile-context-ws-section");
+    const wsList = $("mobile-context-ws-list");
+    const zoneSec = $("mobile-context-zone-section");
+    const zoneList = $("mobile-context-zone-list");
+    if (!chip) return;
+
+    const workspaces = Array.isArray(data?.workspaces) ? data.workspaces : [];
+    const hasWorkspaces = workspaces.length > 0;
+    const canResetAll = Boolean(data?.node_admin);
+    const activeZone = zone === "open" ? "open" : "secure";
+    const zoneLabel = activeZone === "open"
+      ? t("shell.zone.open", "개방 구역")
+      : t("shell.zone.secure", "보안 구역");
+    const allLabel = t("auth.nodeScope", "노드 전체");
+    const selectedWs = workspaces.find(ws => ws.workspace_id === workspaceID);
+    const chipLabel = selectedWs
+      ? selectedWs.name
+      : (hasWorkspaces ? (canResetAll ? allLabel : t("auth.selectWorkspace", "워크스페이스 선택")) : zoneLabel);
+
+    chip.hidden = !hasWorkspaces && !canSwitchZone;
+    chip.setAttribute("data-zone", activeZone);
+    chip.setAttribute("data-workspace-id", workspaceID || "");
+    const popState = DrawerStore.isMobileContextOpen() ? "open" : "closed";
+    chip.setAttribute("data-popover-state", popState);
+    const pop = $("mobile-context-popover");
+    if (pop) pop.setAttribute("data-popover-state", popState);
+    if (labelEl) labelEl.textContent = chipLabel;
+    if (iconEl) {
+      iconEl.innerHTML = activeZone === "open"
+        ? '<svg class="fa-icon" viewBox="0 0 512 512" aria-hidden="true"><path fill="currentColor" d="M352 256c0 22.2-1.2 43.6-3.3 64l-185.4 0c-2.2-20.4-3.3-41.8-3.3-64s1.2-43.6 3.3-64l185.4 0c2.2 20.4 3.3 41.8 3.3 64zm28.8-64l123.1 0c5.3 20.5 8.1 41.9 8.1 64s-2.8 43.5-8.1 64l-123.1 0c2.1-20.6 3.2-42 3.2-64s-1.1-43.4-3.2-64zm112.6-32l-116.7 0c-10-63.9-29.8-117.4-55.3-151.6c78.3 20.7 142 77.5 171.9 151.6zm-149.1 0l-176.6 0c6.1-36.4 15.5-68.6 27-94.7c10.5-23.6 22.2-40.7 33.5-51.5C239.4 3.2 248.7 0 256 0s16.6 3.2 27.8 13.8c11.3 10.8 23 27.9 33.5 51.5c11.6 26 20.9 58.2 27 94.7zm-209 0L18.6 160C48.6 85.9 112.2 29.1 190.6 8.4C165.1 42.6 145.3 96.1 135.3 160zM8.1 192l123.1 0c-2.1 20.6-3.2 42-3.2 64s1.1 43.4 3.2 64L8.1 320C2.8 299.5 0 278.1 0 256s2.8-43.5 8.1-64zM194.7 446.6c-11.6-26-20.9-58.2-27-94.6l176.6 0c-6.1 36.4-15.5 68.6-27 94.6c-10.5 23.6-22.2 40.7-33.5 51.5C272.6 508.8 263.3 512 256 512s-16.6-3.2-27.8-13.8c-11.3-10.8-23-27.9-33.5-51.5zM135.3 352c10 63.9 29.8 117.4 55.3 151.6C112.2 482.9 48.6 426.1 18.6 352l116.7 0zm358.1 0c-30 74.1-93.6 130.9-171.9 151.6c25.5-34.2 45.2-87.7 55.3-151.6l116.7 0z"/></svg>'
+        : '<svg class="fa-icon" viewBox="0 0 512 512" aria-hidden="true"><path fill="currentColor" d="M267.6 4.5L256 0 244.5 4.5 37 85 17.8 92.5 16.6 113c-2.9 49.9 4.9 126.3 37.3 200.9 32.7 75.3 91 150 189.4 192.6l12.7 5.5 12.7-5.5c98.4-42.6 156.7-117.3 189.4-192.6 32.4-74.7 40.2-151 37.3-200.9L494.3 92.5 475.1 85 267.6 4.5zM256 68.7l0 0 176 68.3c-.5 40.9-8.8 96.8-32.6 151.5-26.2 60.3-70.6 118-143.5 153.5l0-373.2z"/></svg>';
+    }
+
+    if (wsSec && wsList) {
+      wsSec.hidden = !hasWorkspaces;
+      wsList.replaceChildren();
+      if (hasWorkspaces) {
+        const makeWsBtn = (val, text, selected) => {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "mobile-context-ws-btn" + (selected ? " is-active" : "");
+          btn.setAttribute("role", "option");
+          btn.setAttribute("aria-selected", selected ? "true" : "false");
+          btn.setAttribute("data-workspace-value", val);
+          const lbl = document.createElement("span");
+          lbl.className = "mobile-context-ws-name";
+          lbl.textContent = text;
+          btn.append(lbl);
+          if (selected) {
+            const chk = document.createElement("span");
+            chk.className = "mobile-context-ws-check";
+            chk.textContent = "✓";
+            btn.append(chk);
+          }
+          btn.addEventListener("click", () => {
+            closeMobileContextPopover();
+            const selector = $("active-workspace");
+            if (selector && val !== workspaceID) {
+              selector.value = val;
+              selector.dispatchEvent(new Event("change", {bubbles: true}));
+            }
+          });
+          return btn;
+        };
+        if (canResetAll) {
+          wsList.append(makeWsBtn("", allLabel, !workspaceID));
+        }
+        for (const ws of workspaces) {
+          wsList.append(makeWsBtn(ws.workspace_id, ws.name || ws.workspace_id, ws.workspace_id === workspaceID));
+        }
+        if (nodeAdmin || manager) {
+          const addBtn = document.createElement("button");
+          addBtn.type = "button";
+          addBtn.className = "mobile-context-ws-btn is-action";
+          addBtn.textContent = t("shell.mobileContext.newWorkspace", "+ 새 워크스페이스");
+          addBtn.addEventListener("click", () => {
+            closeMobileContextPopover();
+            go("/workspaces/new");
+          });
+          wsList.append(addBtn);
+        }
+      }
+    }
+
+    if (zoneSec && zoneList) {
+      zoneSec.hidden = !canSwitchZone;
+      for (const btn of zoneList.querySelectorAll(".mobile-context-zone-btn")) {
+        const val = btn.getAttribute("data-zone-value") || "";
+        const isCurrent = val === activeZone;
+        btn.classList.toggle("is-active", isCurrent);
+        btn.setAttribute("aria-checked", isCurrent ? "true" : "false");
+        btn.disabled = !canSwitchZone;
+      }
+    }
+  }
+  // Global context-preserving Approval Queue Drawer (#inbox-drawer) — state owned by DrawerStore (CASE-NERV-823)
   function isInboxDrawerMutuallyExclusiveWithDock() {
     if (typeof window === "undefined") return false;
     const vw = Number(window.innerWidth || 0);
@@ -2699,9 +2884,9 @@
   }
 
   function onDockDrawerOpenChanged(isOpen) {
-    if (inboxDrawerDockMutation) return;
-    dockCollapsedByInboxDrawer = false;
-    if (isOpen && inboxDrawerOpen && isInboxDrawerMutuallyExclusiveWithDock()) {
+    if (DrawerStore.isInboxDockMutation()) return;
+    DrawerStore.setDockCollapsedByInbox(false);
+    if (isOpen && DrawerStore.isInboxOpen() && isInboxDrawerMutuallyExclusiveWithDock()) {
       closeInboxDrawer({skipDockRestore: true});
     }
   }
@@ -2713,7 +2898,7 @@
         rx.distinctUntilChanged()
       )
       .subscribe(() => {
-        if (!inboxDrawerOpen) return;
+        if (!DrawerStore.isInboxOpen()) return;
         if (zone !== "secure") closeInboxDrawer();
         else refreshInboxDrawer();
       });
@@ -2733,21 +2918,21 @@
     }
     btn.classList.toggle("has-pending", pendingCount > 0);
     if (countEl) countEl.textContent = cap;
-    if (inboxDrawerOpen && allowed) {
+    if (DrawerStore.isInboxOpen() && allowed) {
       refreshInboxDrawer();
-    } else if (!allowed && inboxDrawerOpen) {
+    } else if (!allowed && DrawerStore.isInboxOpen()) {
       closeInboxDrawer();
     }
   }
 
   function bindInboxDrawerControls() {
-    if (inboxDrawerBound) return;
+    if (DrawerStore.isInboxBound()) return;
     const toggleBtn = $("inbox-drawer-toggle");
     const closeBtn = $("inbox-drawer-close");
     const openFullBtn = $("inbox-drawer-open-full");
     const scrim = $("inbox-drawer-scrim");
     if (!toggleBtn) return;
-    inboxDrawerBound = true;
+    DrawerStore.setInboxBound(true);
     toggleBtn.addEventListener("click", () => toggleInboxDrawer());
     if (closeBtn) closeBtn.addEventListener("click", () => closeInboxDrawer());
     if (scrim) scrim.addEventListener("click", () => closeInboxDrawer());
@@ -2758,7 +2943,7 @@
       });
     }
     document.addEventListener("keydown", e => {
-      if (e.key === "Escape" && inboxDrawerOpen) {
+      if (e.key === "Escape" && DrawerStore.isInboxOpen()) {
         closeInboxDrawer();
       }
     });
@@ -2767,7 +2952,7 @@
       close: closeInboxDrawer,
       toggle: toggleInboxDrawer,
       refresh: refreshInboxDrawer,
-      isOpen: () => inboxDrawerOpen
+      isOpen: () => DrawerStore.isInboxOpen()
     };
   }
 
@@ -2776,17 +2961,17 @@
     const toggleBtn = $("inbox-drawer-toggle");
     if (!drawer) return;
     if (typeof closeMobileContextPopover === "function") closeMobileContextPopover();
-    inboxDrawerOpen = true;
+    DrawerStore.setInboxOpen(true);
     if (typeof document !== "undefined" && document.body) {
       document.body.classList.toggle("inbox-drawer-open", true);
     }
     if (isInboxDrawerMutuallyExclusiveWithDock() && typeof dockOpen !== "undefined" && dockOpen && typeof setDockDrawerOpen === "function") {
-      dockCollapsedByInboxDrawer = true;
-      inboxDrawerDockMutation = true;
+      DrawerStore.setDockCollapsedByInbox(true);
+      DrawerStore.setInboxDockMutation(true);
       try {
         setDockDrawerOpen(false);
       } finally {
-        inboxDrawerDockMutation = false;
+        DrawerStore.setInboxDockMutation(false);
       }
     }
     drawer.hidden = false;
@@ -2801,7 +2986,7 @@
     const drawer = $("inbox-drawer");
     const toggleBtn = $("inbox-drawer-toggle");
     const scrim = $("inbox-drawer-scrim");
-    inboxDrawerOpen = false;
+    DrawerStore.setInboxOpen(false);
     if (typeof document !== "undefined" && document.body) {
       document.body.classList.toggle("inbox-drawer-open", false);
     }
@@ -2811,20 +2996,20 @@
     }
     if (scrim) scrim.hidden = true;
     if (toggleBtn) toggleBtn.setAttribute("aria-expanded", "false");
-    const shouldRestoreDock = dockCollapsedByInboxDrawer && !opts.skipDockRestore;
-    dockCollapsedByInboxDrawer = false;
+    const shouldRestoreDock = DrawerStore.isDockCollapsedByInbox() && !opts.skipDockRestore;
+    DrawerStore.setDockCollapsedByInbox(false);
     if (shouldRestoreDock && typeof dockOpen !== "undefined" && !dockOpen && typeof setDockDrawerOpen === "function") {
-      inboxDrawerDockMutation = true;
+      DrawerStore.setInboxDockMutation(true);
       try {
         setDockDrawerOpen(true);
       } finally {
-        inboxDrawerDockMutation = false;
+        DrawerStore.setInboxDockMutation(false);
       }
     }
   }
 
   function toggleInboxDrawer() {
-    if (inboxDrawerOpen) closeInboxDrawer();
+    if (DrawerStore.isInboxOpen()) closeInboxDrawer();
     else openInboxDrawer();
   }
 
@@ -2850,7 +3035,7 @@
     const countEl = $("inbox-drawer-count");
     const badgeEl = $("inbox-drawer-badge");
     const toggleBtn = $("inbox-drawer-toggle");
-    if (!body || !inboxDrawerOpen) return;
+    if (!body || !DrawerStore.isInboxOpen()) return;
     try {
       const needModule = !modules.has("inbox_drawer") && typeof screen === "function";
       if (needModule && !body.children.length) {
@@ -2863,7 +3048,7 @@
         request("/api/inbox?zone=" + encodeURIComponent(zone || "secure")),
         needModule ? screen("inbox").catch(() => null) : Promise.resolve(null)
       ]);
-      if (!inboxDrawerOpen) return;
+      if (!DrawerStore.isInboxOpen()) return;
       const totalPending = countInboxPendingItems(data);
       const cap = totalPending > 99 ? "99+" : String(totalPending);
       if (countEl) countEl.textContent = cap;
@@ -2953,7 +3138,7 @@
         body.append(card);
       }
     } catch (err) {
-      if (!inboxDrawerOpen) return;
+      if (!DrawerStore.isInboxOpen()) return;
       body.replaceChildren();
       const errEl = document.createElement("p");
       errEl.className = "inbox-drawer-empty";
@@ -3549,24 +3734,55 @@
     submitting = true;
     let okCount = 0;
     let failCount = 0;
+    let currentSnapshot = String(eligible[0]?.snapshot_token || "").trim();
+    const resolveOne = (it, opt, snap) => request("/api/decisions/resolve", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({
+        case_id: String(it.case_id || ""),
+        decision_id: String(it.decision_id || ""),
+        option: opt,
+        snapshot_token: snap
+      })
+    });
+    const refreshInboxSnapshot = async () => {
+      try {
+        const fresh = await request("/api/inbox?zone=" + encodeURIComponent(zone || "secure"), {skipEtag: true});
+        return String(fresh?.snapshot_token || "").trim();
+      } catch {
+        return "";
+      }
+    };
     try {
       for (const it of eligible) {
         if (current !== epoch) break;
         const opt = isDefer ? "defer" : String(it.option || "").trim();
         if (!opt) continue;
+        const usedSnap = currentSnapshot || String(it.snapshot_token || "").trim();
         try {
-          await request("/api/decisions/resolve", {
-            method: "POST",
-            headers: {"Content-Type": "application/json"},
-            body: JSON.stringify({
-              case_id: String(it.case_id || ""),
-              decision_id: String(it.decision_id || ""),
-              option: opt,
-              snapshot_token: String(it.snapshot_token || "")
-            })
-          });
+          const res = await resolveOne(it, opt, usedSnap);
+          const nextSnap = String(res?.next_snapshot_token || res?.snapshot_token || "").trim();
+          if (nextSnap) currentSnapshot = nextSnap;
           okCount++;
-        } catch {
+        } catch (err) {
+          if (err && err.status === 409) {
+            let retrySnap = String(err.snapshot_token || "").trim();
+            if (!retrySnap || retrySnap === usedSnap) {
+              retrySnap = await refreshInboxSnapshot();
+            }
+            if (retrySnap && retrySnap !== usedSnap) {
+              currentSnapshot = retrySnap;
+              try {
+                const retryRes = await resolveOne(it, opt, retrySnap);
+                const nextSnap = String(retryRes?.next_snapshot_token || retryRes?.snapshot_token || "").trim();
+                if (nextSnap) currentSnapshot = nextSnap;
+                okCount++;
+                continue;
+              } catch {
+                // fall through to failCount++
+              }
+            }
+          }
           failCount++;
         }
       }
@@ -6099,6 +6315,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         max-width: 100% !important;
       }
       #label {
+        box-sizing: border-box !important;
         white-space: nowrap !important;
         overflow: hidden !important;
         text-overflow: ellipsis !important;
@@ -6107,9 +6324,17 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         max-width: 100% !important;
         min-width: 0 !important;
       }
+      :host(.dock-seat) #label {
+        padding-inline-end: 8px !important;
+      }
       md-menu {
         min-width: max(var(--__menu-min-width, 100%), min(max-content, 92vw)) !important;
         max-width: min(92vw, 760px) !important;
+      }
+      :host(.dock-seat) md-menu {
+        max-width: min(360px, calc(100vw - 24px)) !important;
+        --md-menu-item-leading-space: 14px;
+        --md-menu-item-trailing-space: 16px;
       }
       @media (max-width: 960px) {
         :host(.dock-seat) md-menu {
@@ -6123,6 +6348,12 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     attachShadowRule("md-filled-select", selectCSS);
     attachShadowRule("md-select-option", `
       md-item {
+        white-space: nowrap !important;
+        max-width: 100% !important;
+      }
+      [slot="headline"], [slot="supporting-text"] {
+        overflow: hidden !important;
+        text-overflow: ellipsis !important;
         white-space: nowrap !important;
       }
     `);
@@ -10700,6 +10931,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const wasVisible = Boolean(drawer && !drawer.hidden && !drawer.classList.contains("is-closing"));
 
     dockOpen = nextOpen;
+    if (typeof DockStore !== "undefined") DockStore.setOpen(nextOpen);
     const dockStateAttr = dockOpen ? "open" : "closed";
     if (dock) dock.setAttribute("data-dock-state", dockStateAttr);
     if (drawer) drawer.setAttribute("data-dock-state", dockStateAttr);
@@ -10986,7 +11218,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     if (stillWaiting) scheduleDockRecoverySync(epoch, 1500);
   }
 
-  function makeDockMdSelectOption(value, label, selected = false) {
+  function makeDockMdSelectOption(value, label, selected = false, supportingText = "") {
     const opt = document.createElement("md-select-option");
     opt.setAttribute("value", value);
     if (selected) {
@@ -10995,8 +11227,19 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     }
     const headline = document.createElement("div");
     headline.setAttribute("slot", "headline");
+    headline.className = "dock-select-headline";
     headline.textContent = label;
     opt.append(headline);
+    if (supportingText) {
+      const sup = document.createElement("div");
+      sup.setAttribute("slot", "supporting-text");
+      sup.className = "dock-select-supporting";
+      sup.textContent = supportingText;
+      opt.append(sup);
+      opt.title = `${label} · ${supportingText}`;
+    } else {
+      opt.title = String(label || "");
+    }
     return opt;
   }
 
@@ -11036,6 +11279,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         if (labelText && sel.displayText !== labelText) {
           try { sel.displayText = labelText; } catch {}
         }
+        const fullTitle = (matchedOpt.title || labelText || "").trim();
+        if (fullTitle) sel.title = fullTitle;
       }
       if (typeof sel.requestUpdate === "function") {
         try { sel.requestUpdate(); } catch {}
@@ -15076,20 +15321,21 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       else value = runs.length ? "" : shared ? "workspace" : "chat";
     }
     const options = [];
-    if (value === "") options.push(["", t("dock.choose", "받는 작업 선택")]);
-    if (shared) options.push(["workspace", t("dock.shared", "워크스페이스 대화")]);
-    options.push(["chat", shared ? t("dock.privateMode","개인 대화") : t("dock.private", "일반 대화")]);
-    if (caseTarget) options.push([caseTarget, bound.case_id + " · " + t("dock.caseChat","케이스 대화")]);
+    if (value === "") options.push(["", t("dock.choose", "받는 작업 선택"), ""]);
+    if (shared) options.push(["workspace", t("dock.shared", "워크스페이스 대화"), ""]);
+    options.push(["chat", shared ? t("dock.privateMode","개인 대화") : t("dock.private", "일반 대화"), ""]);
+    if (caseTarget) options.push([caseTarget, bound.case_id, t("dock.caseChat","케이스 대화")]);
     for (const run of runs) {
-      const parts = [run.case_id, run.task_id, run.delegate].filter(Boolean);
-      if (runs.some(other => other !== run && other.case_id === run.case_id && other.task_id === run.task_id && other.delegate === run.delegate)) parts.push(run.run_id);
-      options.push([run.run_id, parts.join(" · ")]);
+      const headline = run.case_id || run.task_id || run.run_id;
+      const meta = [run.case_id ? run.task_id : "", run.delegate].filter(Boolean);
+      if (runs.some(other => other !== run && other.case_id === run.case_id && other.task_id === run.task_id && other.delegate === run.delegate)) meta.push(run.run_id);
+      options.push([run.run_id, headline, meta.join(" · ")]);
     }
     const expired = value && !options.some(([id]) => id === value);
-    if (expired) options.push([value, t("dock.runEnded", "선택한 실행이 종료되었습니다.")]);
+    if (expired) options.push([value, t("dock.runEnded", "선택한 실행이 종료되었습니다."), ""]);
     const signature = JSON.stringify(options);
     if (sel.dataset.options !== signature) {
-      sel.replaceChildren(...options.map(([id, label]) => makeDockMdSelectOption(id, label, id === value)));
+      sel.replaceChildren(...options.map(([id, label, sup]) => makeDockMdSelectOption(id, label, id === value, sup)));
       sel.dataset.options = signature;
     }
     syncDockMdSelectValue(sel, value);
@@ -15099,7 +15345,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       drawer.setAttribute("data-dock-destination", value || "");
     }
     const activeOpt = options.find(([id]) => id === value);
-    sel.title = activeOpt ? activeOpt[1] : "";
+    sel.title = activeOpt ? (activeOpt[2] ? `${activeOpt[1]} · ${activeOpt[2]}` : activeOpt[1]) : "";
     sel.disabled = Boolean(dockSteerSubmission);
     sel.hidden = options.length === 1;
     const sendBtn = $("dock-send");
@@ -15855,6 +16101,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     });
   }
   window.NervConsole=Object.freeze({
+    stores: ShellStores,
     register, renderPanel, onPageCleanup, start, go, syncURL, decideHandoff, openHandoffCase, openHandoffDock, consumePreferredCaseTab, manageUsers:()=>queueMicrotask(()=>{openUserManagement();}), configureOIDC,
     setContextFocus,
     goBack: () => go(lastMainPath || menus[0]?.path || "/cases"),
