@@ -231,44 +231,6 @@ func parseRoutineRunCutoff(rangeSpec string, now time.Time) time.Time {
 	}
 }
 
-func routineRunMatchesStatus(recStatus RoutineStatus, filter string) bool {
-	f := strings.ToLower(strings.TrimSpace(filter))
-	if f == "" || f == "all" {
-		return true
-	}
-	if f == "error" || f == "failed" {
-		return recStatus == RoutineStatusBackoff || recStatus == RoutineStatusPaused
-	}
-	return strings.EqualFold(string(recStatus), f)
-}
-
-func routineRunMatchesQuery(rec RoutineRunRecord, q string) bool {
-	if q == "" {
-		return true
-	}
-	var b strings.Builder
-	b.WriteString(rec.RunID)
-	b.WriteByte(' ')
-	b.WriteString(rec.InquiryID)
-	b.WriteByte(' ')
-	b.WriteString(rec.RoutineID)
-	b.WriteByte(' ')
-	b.WriteString(rec.RoutineTitle)
-	b.WriteByte(' ')
-	b.WriteString(rec.SeatID)
-	b.WriteByte(' ')
-	b.WriteString(rec.Summary)
-	b.WriteByte(' ')
-	b.WriteString(rec.Error)
-	for _, a := range rec.Artifacts {
-		b.WriteByte(' ')
-		b.WriteString(a.URI)
-		b.WriteByte(' ')
-		b.WriteString(a.Title)
-	}
-	return strings.Contains(strings.ToLower(b.String()), q)
-}
-
 // ListRoutineRuns returns zone-filtered, searchable, cursor-paginated routine execution history.
 func (sc *Scheduler) ListRoutineRuns(readerZone zone.Zone, q RoutineRunQuery) RoutineRunPage {
 	sc.mu.Lock()
@@ -276,11 +238,7 @@ func (sc *Scheduler) ListRoutineRuns(readerZone zone.Zone, q RoutineRunQuery) Ro
 	sc.mu.Unlock()
 
 	wsFilter := strings.TrimSpace(q.WorkspaceID)
-	rtFilter := strings.TrimSpace(q.RoutineID)
-	seatFilter := strings.TrimSpace(q.SeatID)
-	statusFilter := strings.TrimSpace(q.Status)
-	kw := strings.ToLower(strings.TrimSpace(q.Query))
-	cutoff := parseRoutineRunCutoff(q.Range, time.Now().UTC())
+	filter := work.Query{RoutineID: strings.TrimSpace(q.RoutineID), SeatID: strings.TrimSpace(q.SeatID), Status: q.Status, Search: q.Query, Since: parseRoutineRunCutoff(q.Range, time.Now().UTC())}
 
 	filtered := make([]RoutineRunRecord, 0, len(snapshot))
 	// Iterate newest-first.
@@ -292,21 +250,7 @@ func (sc *Scheduler) ListRoutineRuns(readerZone zone.Zone, q RoutineRunQuery) Ro
 		if wsFilter != "" && rec.WorkspaceID != wsFilter {
 			continue
 		}
-		if rtFilter != "" && rec.RoutineID != rtFilter {
-			continue
-		}
-		if seatFilter != "" && rec.SeatID != seatFilter {
-			continue
-		}
-		if !routineRunMatchesStatus(rec.Status, statusFilter) {
-			continue
-		}
-		if !cutoff.IsZero() {
-			if ts, err := time.Parse(time.RFC3339, rec.StartedAt); err == nil && ts.Before(cutoff) {
-				continue
-			}
-		}
-		if !routineRunMatchesQuery(rec, kw) {
+		if !filter.Matches(rec.workRun(), rec.InquiryID) {
 			continue
 		}
 		filtered = append(filtered, rec)

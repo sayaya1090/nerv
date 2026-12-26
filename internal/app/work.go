@@ -155,29 +155,9 @@ func (s *Service) WorkView(z zone.Zone, ws string, cases []WorkCase, q work.Quer
 		if !history || q.Kind == work.Case || q.CaseID != "" {
 			continue
 		}
-		raw = append(raw, work.WorkRun{
-			DerivedCaseIDs: derived[src],
-			Trigger:        string(r.Trigger),
-			Attempt:        r.Attempt,
-			PreviousRunID:  r.PreviousRunID,
-			SessionID:      r.SessionID,
-			CostUSD:        r.CostUSD,
-			TokensUsed:     r.TokensUsed,
-			Reason:         r.Reason,
-			RunID:          r.RunID,
-			RoutineID:      r.RoutineID,
-			Title:          r.RoutineTitle,
-			SeatID:         r.SeatID,
-			Delegate:       r.Delegate,
-			Model:          r.Model,
-			StartedAt:      r.StartedAt,
-			FinishedAt:     r.FinishedAt,
-			DurationMS:     r.DurationMS,
-			Status:         string(r.Status),
-			Summary:        r.Summary,
-			Error:          r.Error,
-			Artifacts:      slices.Clone(r.Artifacts),
-		})
+		row := r.workRun()
+		row.DerivedCaseIDs = derived[src]
+		raw = append(raw, row)
 	}
 	for idx, src := range sources {
 		item := &view.Items[idx]
@@ -227,4 +207,29 @@ func (s *Service) recordWorkArtifact(runID, caseID, seatID string, z zone.Zone, 
 	}
 	e.artifacts = append(slices.Clone(e.artifacts), ref)
 	s.activeRuns[runID] = e
+}
+
+func (r RoutineRunRecord) workRun() work.WorkRun {
+	return work.WorkRun{
+		Trigger:       string(r.Trigger),
+		Attempt:       r.Attempt,
+		PreviousRunID: r.PreviousRunID,
+		SessionID:     r.SessionID,
+		CostUSD:       r.CostUSD,
+		TokensUsed:    r.TokensUsed,
+		Reason:        r.Reason,
+		RunID:         r.RunID,
+		RoutineID:     r.RoutineID,
+		Title:         r.RoutineTitle,
+		SeatID:        r.SeatID,
+		Delegate:      r.Delegate,
+		Model:         r.Model,
+		StartedAt:     r.StartedAt,
+		FinishedAt:    r.FinishedAt,
+		DurationMS:    r.DurationMS,
+		Status:        string(r.Status),
+		Summary:       r.Summary,
+		Error:         r.Error,
+		Artifacts:     slices.Clone(r.Artifacts),
+	}
 }

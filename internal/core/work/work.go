@@ -86,13 +86,22 @@ type Query struct {
 	Limit                                                    int
 }
 
-func (q Query) matches(r WorkRun) bool {
+// Matches applies the same history filters to legacy and unified readers.
+func (q Query) Matches(r WorkRun, extraSearchFields ...string) bool {
 	kind := Case
 	if r.RoutineID != "" {
 		kind = Routine
 	}
 	if q.Kind != "" && q.Kind != kind || q.CaseID != "" && q.CaseID != r.CaseID || q.RoutineID != "" && q.RoutineID != r.RoutineID ||
-		q.RunID != "" && q.RunID != r.RunID || q.SeatID != "" && q.SeatID != r.SeatID || q.Status != "" && q.Status != r.Status {
+		q.RunID != "" && q.RunID != r.RunID || q.SeatID != "" && q.SeatID != r.SeatID {
+		return false
+	}
+	status := strings.ToLower(strings.TrimSpace(q.Status))
+	if kind == Routine && (status == "error" || status == "failed") {
+		if r.Status != "backoff" && r.Status != "paused" {
+			return false
+		}
+	} else if status != "" && status != "all" && !strings.EqualFold(status, r.Status) {
 		return false
 	}
 	if !q.Since.IsZero() {
@@ -101,21 +110,19 @@ func (q Query) matches(r WorkRun) bool {
 			return false
 		}
 	}
-	if q.Search == "" {
+	needle := strings.ToLower(strings.TrimSpace(q.Search))
+	if needle == "" {
 		return true
 	}
-	needle := strings.ToLower(q.Search)
-	for _, v := range []string{r.RunID, r.Title, r.SeatID, r.Summary, r.Error, r.RoutineID, r.CaseID} {
-		if strings.Contains(strings.ToLower(v), needle) {
-			return true
-		}
-	}
+	fields := append([]string{r.RunID}, extraSearchFields...)
+	fields = append(fields, r.RoutineID, r.Title, r.SeatID, r.Summary, r.Error)
 	for _, a := range r.Artifacts {
-		if strings.Contains(strings.ToLower(a.URI), needle) {
-			return true
-		}
+		fields = append(fields, a.URI, a.Title)
 	}
-	return false
+	if r.CaseID != "" {
+		fields = append(fields, r.CaseID)
+	}
+	return strings.Contains(strings.ToLower(strings.Join(fields, " ")), needle)
 }
 
 type Page struct {
@@ -167,7 +174,7 @@ func PageRuns(raw []WorkRun, q Query) Page {
 	}
 	rows := make([]WorkRun, 0, len(byID))
 	for _, r := range byID {
-		if q.matches(r) {
+		if q.Matches(r) {
 			rows = append(rows, r)
 		}
 	}
