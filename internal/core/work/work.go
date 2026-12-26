@@ -2,6 +2,7 @@
 package work
 
 import (
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -29,21 +30,40 @@ type Artifact struct {
 	Title   string `json:"title,omitempty"`
 }
 
+// Attempt describes why this execution was started, independently of the
+// initiating trigger (a scheduled run may itself be a retry).
+type Attempt string
+
+const (
+	Start  Attempt = "start"
+	Retry  Attempt = "retry"
+	Resume Attempt = "resume"
+)
+
 type WorkRun struct {
-	RunID      string     `json:"run_id"`
-	CaseID     string     `json:"case_id,omitempty"`
-	RoutineID  string     `json:"routine_id,omitempty"`
-	Title      string     `json:"title"`
-	SeatID     string     `json:"seat_id,omitempty"`
-	Delegate   string     `json:"delegate,omitempty"`
-	Model      string     `json:"model,omitempty"`
-	Status     string     `json:"status"`
-	StartedAt  string     `json:"started_at,omitempty"`
-	FinishedAt string     `json:"finished_at,omitempty"`
-	DurationMS int64      `json:"duration_ms,omitempty"`
-	Summary    string     `json:"summary,omitempty"`
-	Error      string     `json:"error,omitempty"`
-	Artifacts  []Artifact `json:"artifacts,omitempty"`
+	WorkType      Kind       `json:"work_type"`
+	WorkID        string     `json:"work_id"`
+	Trigger       string     `json:"trigger,omitempty"`
+	Attempt       Attempt    `json:"attempt,omitempty"`
+	PreviousRunID string     `json:"previous_run_id,omitempty"`
+	SessionID     string     `json:"session_id,omitempty"`
+	Reason        string     `json:"reason,omitempty"`
+	TokensUsed    int        `json:"tokens_used,omitempty"`
+	CostUSD       float64    `json:"cost_usd,omitempty"`
+	RunID         string     `json:"run_id"`
+	CaseID        string     `json:"case_id,omitempty"`
+	RoutineID     string     `json:"routine_id,omitempty"`
+	Title         string     `json:"title"`
+	SeatID        string     `json:"seat_id,omitempty"`
+	Delegate      string     `json:"delegate,omitempty"`
+	Model         string     `json:"model,omitempty"`
+	Status        string     `json:"status"`
+	StartedAt     string     `json:"started_at,omitempty"`
+	FinishedAt    string     `json:"finished_at,omitempty"`
+	DurationMS    int64      `json:"duration_ms,omitempty"`
+	Summary       string     `json:"summary,omitempty"`
+	Error         string     `json:"error,omitempty"`
+	Artifacts     []Artifact `json:"artifacts,omitempty"`
 }
 
 func (r WorkRun) Timestamp() string {
@@ -101,15 +121,43 @@ type Page struct {
 // PageRuns receives only visible runs. Collapse before filtering so a previous
 // status cannot resurrect a finished run. The cursor anchors on an immutable ID.
 func PageRuns(raw []WorkRun, q Query) Page {
-	byID := make(map[string]WorkRun, len(raw))
+	type identity struct {
+		kind      Kind
+		item, run string
+	}
+	byID := make(map[identity]WorkRun, len(raw))
+	counts := make(map[string]int)
 	for _, r := range raw {
 		if r.RunID == "" {
 			continue
 		}
-		if prev, ok := byID[r.RunID]; ok && prev.FinishedAt != "" && (r.FinishedAt == "" || prev.FinishedAt > r.FinishedAt) {
+		switch {
+		case r.CaseID != "" && r.RoutineID == "":
+			r.WorkType, r.WorkID = Case, r.CaseID
+		case r.RoutineID != "" && r.CaseID == "":
+			r.WorkType, r.WorkID = Routine, r.RoutineID
+		default:
 			continue
 		}
-		byID[r.RunID] = r
+		key := identity{r.WorkType, r.WorkID, r.RunID}
+		if prev, ok := byID[key]; ok {
+			if prev.FinishedAt != "" && (r.FinishedAt == "" || prev.FinishedAt > r.FinishedAt) {
+				continue
+			}
+		} else {
+			counts[r.RunID]++
+		}
+		byID[key] = r
+	}
+	// A bare, ambiguous detail link must never silently select another item.
+	if q.RunID != "" && counts[q.RunID] > 1 && q.RoutineID == "" && q.CaseID == "" {
+		return Page{Runs: []WorkRun{}}
+	}
+	cursor := func(r WorkRun) string {
+		if counts[r.RunID] == 1 && !strings.HasPrefix(r.RunID, "~") {
+			return r.RunID
+		}
+		return "~" + string(r.WorkType) + "/" + url.PathEscape(r.WorkID) + "/" + url.PathEscape(r.RunID)
 	}
 	rows := make([]WorkRun, 0, len(byID))
 	for _, r := range byID {
@@ -121,11 +169,14 @@ func PageRuns(raw []WorkRun, q Query) Page {
 		if d := strings.Compare(b.Timestamp(), a.Timestamp()); d != 0 {
 			return d
 		}
-		return strings.Compare(a.RunID, b.RunID)
+		if d := strings.Compare(a.RunID, b.RunID); d != 0 {
+			return d
+		}
+		return strings.Compare(cursor(a), cursor(b))
 	})
 	page := Page{Total: len(rows)}
 	if q.Cursor != "" {
-		i := slices.IndexFunc(rows, func(r WorkRun) bool { return r.RunID == q.Cursor })
+		i := slices.IndexFunc(rows, func(r WorkRun) bool { return cursor(r) == q.Cursor })
 		if i >= 0 {
 			rows = rows[i+1:]
 		} else if offset, err := strconv.Atoi(q.Cursor); err == nil && offset >= 0 && q.Kind == Routine {
@@ -141,7 +192,7 @@ func PageRuns(raw []WorkRun, q Query) Page {
 	q.Limit = min(q.Limit, 200)
 	if len(rows) > q.Limit {
 		rows = rows[:q.Limit]
-		page.NextCursor = rows[len(rows)-1].RunID
+		page.NextCursor = cursor(rows[len(rows)-1])
 	}
 	page.Runs = rows
 	return page

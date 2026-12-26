@@ -59,6 +59,16 @@ func (s *Service) RecordCaseAgentOutput(caseZone zone.Zone, entry CaseAgentOutpu
 		if strings.TrimSpace(live.info.Delegate) != "" {
 			entry.Delegate = live.info.Delegate
 		}
+		entry.Trigger, entry.Attempt, entry.PreviousRunID = live.info.Trigger, live.info.Attempt, live.info.PreviousRunID
+		if live.info.SessionID != "" {
+			entry.SessionID = live.info.SessionID
+		}
+		if entry.CostUSD == 0 {
+			entry.CostUSD = live.info.CostUSD
+		}
+		if len(live.artifacts) > 0 {
+			entry.Artifacts = live.artifacts
+		}
 		entry.Model = live.info.Model
 		entry.StartedAt = live.info.StartedAt
 		entry.QuotaAtStart, entry.QuotaObservedAt = live.info.QuotaAtStart, live.info.QuotaObservedAt
@@ -80,6 +90,15 @@ func (s *Service) RecordCaseAgentOutput(caseZone zone.Zone, entry CaseAgentOutpu
 		if entry.RuntimeError != "" && !strings.Contains(rawExcerpt, entry.RuntimeError) {
 			rawExcerpt = strings.TrimSpace(rawExcerpt + "\n" + entry.RuntimeError)
 		}
+	}
+	if rawExcerpt == "" && entry.RunID != "" && entry.Status != OutputStatusInterrupted {
+		if entry.Status == OutputStatusCompleted {
+			entry.Status = OutputStatusIncomplete
+		}
+		if entry.RuntimeError == "" && entry.Status != OutputStatusAwaitingInput {
+			entry.RuntimeError = "empty_response"
+		}
+		rawExcerpt = firstNonEmptyStr(entry.RuntimeError, string(entry.Status))
 	}
 	if rawExcerpt == "" && entry.Status != OutputStatusInterrupted {
 		return nil

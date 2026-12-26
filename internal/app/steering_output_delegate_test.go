@@ -45,8 +45,11 @@ func TestCaseOutputDelegateSurvivesRoutingChangeAndRestart(t *testing.T) {
 				t.Fatalf("seat before %s: %v, %v", tc.run, seats, err)
 			}
 		}
-		_, finish := svc.registerActiveRun(ctx, ActiveRunInfo{CaseID: c.ID, RunID: tc.run, Zone: c.Zone, SeatID: "operator", Delegate: tc.start, Model: tc.start, Mode: "execute"})
+		_, finish := svc.registerActiveRun(ctx, ActiveRunInfo{CaseID: c.ID, RunID: tc.run, Zone: c.Zone, SeatID: "operator", Delegate: tc.start, Model: tc.start, SessionID: "test-session", Mode: "execute"})
 		if tc.run == "before" {
+			ref := work.Artifact{URI: "docs/result", Version: 1}
+			svc.recordWorkArtifact(tc.run, c.ID, "operator", c.Zone, ref)
+			svc.recordWorkArtifact(tc.run, c.ID, "operator", c.Zone, ref)
 			if err := svc.SwitchSeatDelegate(ctx, "operator", c.Zone, "codex", "test switch", ""); err != nil {
 				t.Fatal(err)
 			}
@@ -58,13 +61,17 @@ func TestCaseOutputDelegateSurvivesRoutingChangeAndRestart(t *testing.T) {
 		}
 	}
 	for _, reader := range []*Service{svc, open()} {
-		visible := []WorkCase{{Case: c}}
+		replayed, _, err := reader.LoadCaseWithEvents(ctx, c.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		visible := []WorkCase{{Case: replayed}}
 		view := reader.WorkView(zone.Secure, "", visible, work.Query{}, "all", true)
 		if len(view.Runs) != 4 || len(view.Items) != 1 {
 			t.Fatal(view)
 		}
 		for _, r := range view.Runs {
-			if r.Model != r.Delegate || r.StartedAt == "" {
+			if r.Model != r.Delegate || r.StartedAt == "" || r.SessionID != "test-session" || r.WorkID != c.ID || r.WorkType != work.Case || r.Trigger != "execute" || (r.RunID == "before" && len(r.Artifacts) != 1) {
 				t.Errorf("snapshot %+v", r)
 			}
 		}
@@ -157,6 +164,43 @@ func TestWorkHistoryBeyondRecentWindow(t *testing.T) {
 	}{{"a", 1}, {"b", 0}} {
 		if got := svc.WorkView(zone.Open, tc.ws, nil, work.Query{RunID: "RRUN-old"}, "all", true); got.Total != tc.want {
 			t.Fatalf("legacy %s: %+v", tc.ws, got)
+		}
+	}
+}
+
+func TestWorkLegacyAndEmptyCaseOutput(t *testing.T) {
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(st, nil)
+	c, err := svc.OpenCase(t.Context(), "CASE-918", "test", zone.Secure, 30, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, o := range []CaseAgentOutputEntry{
+		{OutputID: "old-output", Excerpt: "legacy"},
+		{RunID: "no-text", Status: OutputStatusCompleted},
+	} {
+		o.CaseID, o.Zone = c.ID, c.Zone
+		if err := svc.RecordCaseAgentOutput(c.Zone, o); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reader := NewService(st, nil)
+	view := reader.WorkView(c.Zone, "", []WorkCase{{Case: c}}, work.Query{}, "all", true)
+	if view.Total != 2 {
+		t.Fatal(view)
+	}
+	for _, r := range view.Runs {
+		if r.Delegate != "" || r.Model != "" || r.Attempt != "" || r.StartedAt != "" {
+			t.Fatal(r)
+		}
+		if r.RunID == "no-text" && (r.Status != "incomplete" || r.Error != "empty_response") {
+			t.Fatal(r)
+		}
+		if r.RunID != "no-text" && r.RunID != "old-output" {
+			t.Fatal(r)
 		}
 	}
 }

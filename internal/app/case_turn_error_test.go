@@ -11,6 +11,7 @@ import (
 
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
+	"github.com/sayaya1090/nerv/internal/core/work"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
 )
@@ -122,6 +123,10 @@ func TestCaseTurnFailureAndRetry(t *testing.T) {
 			result, err := svc.SolveCaseAutonomously(ctx, req)
 			if err != nil || result.ResultingHillState != caseflow.Verified {
 				t.Fatalf("retry=%+v err=%v", result, err)
+			}
+			history, err := svc.ListCaseAgentOutputs(ctx, id, zone.Secure)
+			if err != nil || len(history) != 2 || history[1].Attempt != work.Retry || history[1].PreviousRunID != outputs[0].RunID {
+				t.Fatalf("resolved retry history=%+v err=%v", history, err)
 			}
 			issues, err = svc.ListIssues(ctx, zone.Secure)
 			if err != nil || issues[issue.IssueID].Status != delivery.IssueVerified {

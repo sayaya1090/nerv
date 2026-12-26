@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/sayaya1090/nerv/internal/core/archetype"
+	"github.com/sayaya1090/nerv/internal/core/work"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 )
 
@@ -50,6 +51,7 @@ func (s RoutineStatus) Valid() bool {
 // Unlike deterministic system jobs (`connector_sync`, `stale_triage`), companion routines
 // perform open-ended exploration/synthesis and publish versioned deliverables to Artifact Hub (`/hub`).
 type CompanionRoutine struct {
+	ResumePending        bool      `json:"resume_pending,omitempty"`
 	ID                   string    `json:"id"`
 	Kind                 string    `json:"kind"` // always "companion"
 	SeatID               string    `json:"seat_id"`
@@ -103,6 +105,7 @@ type RoutineExecutionRequest struct {
 
 // RoutineExecutionResult captures the outcome of running a CompanionRoutine.
 type RoutineExecutionResult struct {
+	Reason          string
 	Summary         string
 	ArtifactURI     string
 	ArtifactVersion int
@@ -526,6 +529,7 @@ func (sc *Scheduler) UpsertRoutine(ctx context.Context, input CompanionRoutine) 
 		UpdatedAt:            now.Format(time.RFC3339),
 	}
 	if prev != nil && prev.Zone == rt.Zone && prev.WorkspaceID == rt.WorkspaceID {
+		rt.ResumePending = prev.ResumePending || (!prev.Enabled && rt.Enabled && prev.LastRunID != "")
 		rt.LastRunID = prev.LastRunID
 		rt.LastRunAt = prev.LastRunAt
 		rt.LastSummary = prev.LastSummary
@@ -591,6 +595,9 @@ func (sc *Scheduler) ToggleRoutine(id string, enabled bool) (CompanionRoutine, e
 		return CompanionRoutine{}, fmt.Errorf("routine %q not found", clean)
 	}
 	now := time.Now().UTC()
+	if enabled && !rt.Enabled && rt.LastRunID != "" {
+		rt.ResumePending = true
+	}
 	rt.Enabled = enabled
 	rt.UpdatedAt = now.Format(time.RFC3339)
 	if enabled {
@@ -689,11 +696,22 @@ func (sc *Scheduler) triggerRoutine(ctx context.Context, id string, trigger Rout
 		return snap, nil
 	}
 	sc.inFlight[flightKey] = true
+	attempt := work.Start
+	previous := ""
+	if rt.ResumePending || rt.AutoPaused {
+		attempt = work.Resume
+		previous = rt.LastRunID
+	} else if rt.LastStatus == RoutineStatusBackoff {
+		attempt = work.Retry
+		previous = rt.LastRunID
+	}
+	rt.ResumePending = false
 	rt.LastStatus = "running"
 	rt.LastRunID = runID
 	rtSnap := *rt
 	execFn := sc.routineExec
 	record := RoutineRunRecord{
+		Attempt: attempt, PreviousRunID: previous,
 		RunID:        runID,
 		RoutineID:    rtSnap.ID,
 		RoutineTitle: rtSnap.Title,
@@ -724,12 +742,20 @@ func (sc *Scheduler) triggerRoutine(ctx context.Context, id string, trigger Rout
 	execReq.Trigger = trigger
 	var execRes RoutineExecutionResult
 	if err == nil {
-		record.Delegate, record.Model = execReq.Seat.Delegate, execReq.Seat.Model
-		sc.mu.Lock()
-		sc.upsertRoutineRunLocked(record)
-		sc.mu.Unlock()
+		capture := func(inquiryID, sessionID, delegate, model string) {
+			record.InquiryID, record.SessionID = inquiryID, sessionID
+			record.Delegate, record.Model = delegate, model
+			sc.mu.Lock()
+			sc.upsertRoutineRunLocked(record)
+			sc.mu.Unlock()
+		}
 		if execFn == nil {
+			// askSeat resolves the preferred session and re-reads the seat. Capture
+			// that selection before dispatch, even if the delegate returns no text.
+			rc.captureSeat = capture
 			execFn = sc.svc.defaultRoutineExecutor
+		} else {
+			capture("", "", execReq.Seat.Delegate, execReq.Seat.Model)
 		}
 		execRes, err = executeWorkAttempt(execCtx, func(ctx context.Context) (RoutineExecutionResult, error) { return execFn(ctx, execReq) })
 	}
@@ -840,6 +866,15 @@ func (sc *Scheduler) triggerRoutine(ctx context.Context, id string, trigger Rout
 	record.FinishedAt = now.Format(time.RFC3339)
 	record.DurationMS = durationMS
 	record.Status = live.LastStatus
+	if err != nil {
+		record.Reason = "failed"
+		if workInterrupted(ctx, err) {
+			record.Reason = "interrupted"
+		}
+	}
+	if execRes.Reason != "" {
+		record.Reason = execRes.Reason
+	}
 	record.Summary, record.Error = live.LastSummary, live.LastError
 	record.TokensUsed, record.CostUSD = execRes.TokensUsed, execRes.CostUSD
 	record.Artifacts = publishedArtifacts
@@ -951,17 +986,15 @@ func (s *Service) defaultRoutineExecutor(ctx context.Context, req RoutineExecuti
 		return RoutineExecutionResult{}, err
 	}
 	if inq.Status == "cancelled" || inq.Status == "interrupted" || inq.Source == "cancelled" || inq.Source == "interrupted" {
-		return RoutineExecutionResult{}, context.Canceled
+		return RoutineExecutionResult{Reason: "interrupted", TokensUsed: inq.TokensUsed}, context.Canceled
 	}
 	if inq.Source != "delegate_consult" || inq.Error != "" || (inq.Status != "" && inq.Status != "completed") || strings.TrimSpace(inq.Answer) == "" {
-		return RoutineExecutionResult{}, errors.New("에이전트 실행 미완료 (runtime_unavailable)")
+		return RoutineExecutionResult{Reason: "runtime_unavailable", TokensUsed: inq.TokensUsed}, errors.New("에이전트 실행 미완료 (runtime_unavailable)")
 	}
 	summary := strings.TrimSpace(inq.Answer)
 	if idx := strings.IndexByte(summary, '\n'); idx > 0 {
 		summary = strings.TrimSpace(summary[:idx])
 	}
-	if len(summary) > 180 {
-		summary = summary[:180] + "…"
-	}
-	return RoutineExecutionResult{Summary: summary}, nil
+	summary = trimUTF8Head(summary, 180)
+	return RoutineExecutionResult{Summary: summary, TokensUsed: inq.TokensUsed}, nil
 }
