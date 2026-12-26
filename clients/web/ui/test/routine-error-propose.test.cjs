@@ -15,7 +15,7 @@ test('CASE-NERV-559: Agents routine editor wires #routine-propose-on-error and I
   ].map(p => fs.readFileSync(path.join(uiRoot, p), 'utf8')).join('\n');
   const inboxJava = fs.readFileSync(path.join(uiRoot, 'inbox-ui/src/main/java/dev/sayaya/nerv/inbox/InboxDecisionCard.java'), 'utf8')
     + '\n' + fs.readFileSync(path.join(uiRoot, 'inbox-ui/src/main/java/dev/sayaya/nerv/inbox/InboxProposalEditor.java'), 'utf8');
-  const caseDetailJava = fs.readFileSync(path.join(uiRoot, 'cases-ui/src/main/java/dev/sayaya/nerv/cases/CaseDetailPanel.java'), 'utf8');
+  const caseDetailJava = fs.readFileSync(path.join(uiRoot, 'cases-ui/src/main/java/dev/sayaya/nerv/cases/CaseDetailPanel.java'), 'utf8') + '\n' + fs.readFileSync(path.join(uiRoot, 'cases-ui/src/main/java/dev/sayaya/nerv/cases/CaseDetailOverviewTab.java'), 'utf8');
 
   assert.match(agentsJava, /proposeCb\.id\s*=\s*"routine-propose-on-error"/, 'Agents.java must render #routine-propose-on-error checkbox');
   assert.match(agentsJava, /body\.put\("propose_case_on_error"/, 'Agents.java must submit propose_case_on_error in routine save payload');

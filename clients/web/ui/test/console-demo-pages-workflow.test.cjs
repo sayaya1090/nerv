@@ -20,7 +20,11 @@ test('CASE-NERV-771: console-demo-pages.yml skips duplicate Chromium smoke by de
 });
 
 test('CASE-NERV-771: ReleasePlanForm.java renders unmerged back-merge warning banner and base_branch override', () => {
-  const src = fs.readFileSync(releasePlanFormPath, 'utf8');
+  const bannerPath = path.join(
+    repoRoot,
+    'clients/web/ui/releases-ui/src/main/java/dev/sayaya/nerv/releases/ReleasePlanBackmergeBanner.java',
+  );
+  const src = fs.readFileSync(releasePlanFormPath, 'utf8') + '\n' + fs.readFileSync(bannerPath, 'utf8');
   assert.match(src, /unmerged_backmerge_warnings/);
   assert.match(src, /new-rel-backmerge-warning/);
   assert.match(src, /suggested_base_branch/);

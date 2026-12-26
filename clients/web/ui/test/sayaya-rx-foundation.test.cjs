@@ -89,7 +89,7 @@ test('CASE-NERV-595: inbox-ui and cases-ui use BehaviorSubject, RxBindings, Subs
   assert.match(createSrc, /BehaviorSubject<String> targetRelease\$/);
   assert.match(createSrc, /RxBindings\.bindReleaseAutoMergeGuard\(/);
 
-  const detailSrc = readText('cases-ui/src/main/java/dev/sayaya/nerv/cases/CaseDetailPanel.java');
+  const detailSrc = readText('cases-ui/src/main/java/dev/sayaya/nerv/cases/CaseDetailPanel.java') + '\n' + readText('cases-ui/src/main/java/dev/sayaya/nerv/cases/CaseDetailOverviewTab.java');
   assert.match(detailSrc, /BehaviorSubject<String> detailRelease\$/);
   assert.match(detailSrc, /RxBindings\.bindReleaseAutoMergeGuard\(/);
 
