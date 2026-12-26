@@ -52,9 +52,9 @@ func TestWorkspaceReleases_SkipsArchivedAndReleasedExternalCallsAndCachesActive(
 		"github-nerv": conn,
 	})
 	srv := &Server{
-		svc:             svc,
-		store:           st,
-		releaseExtCache: newReleaseExternalCache(defaultReleaseExternalCacheTTL),
+		svc:            svc,
+		store:          st,
+		releaseWatcher: newReleaseWatcher(defaultReleaseExternalCacheTTL),
 	}
 
 	targets := []releaseExternalTarget{
@@ -116,7 +116,7 @@ func TestWorkspaceReleases_SkipsArchivedAndReleasedExternalCallsAndCachesActive(
 func TestMarkArtifactBackfillAttempted_OnlyOncePerMilestone(t *testing.T) {
 	t.Parallel()
 	srv := &Server{
-		releaseExtCache: newReleaseExternalCache(defaultReleaseExternalCacheTTL),
+		releaseWatcher: newReleaseWatcher(defaultReleaseExternalCacheTTL),
 	}
 	if !srv.markArtifactBackfillAttempted("REL-1", "release-notes") {
 		t.Fatal("expected first backfill attempt to return true")

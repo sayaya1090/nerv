@@ -207,9 +207,9 @@ func TestReconcileReleaseCIAndPromote_ObserveRerunUnblocksProdDispatch(t *testin
 		},
 	})
 	srv := &Server{
-		svc:             svc,
-		store:           st,
-		releaseExtCache: newReleaseExternalCache(defaultReleaseExternalCacheTTL),
+		svc:            svc,
+		store:          st,
+		releaseWatcher: newReleaseWatcher(defaultReleaseExternalCacheTTL),
 	}
 
 	if _, err := svc.UpsertProject(ctx, delivery.Project{

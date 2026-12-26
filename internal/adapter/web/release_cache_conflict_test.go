@@ -13,7 +13,7 @@ func TestInvalidateReleaseExternalCacheForCase_SelectiveInvalidation(t *testing.
 	t.Parallel()
 	now := time.Now().UTC()
 	srv := &Server{
-		releaseExtCache: newReleaseExternalCache(45 * time.Second),
+		releaseWatcher: newReleaseWatcher(45 * time.Second),
 	}
 
 	kRel1 := releaseExternalCacheKey(zone.Secure, "REL-1")
@@ -65,7 +65,7 @@ func TestResolveReleaseExternalSnapshots_ShortTTLWhenOpenPRMergeableIsNil(t *tes
 	age := 10 * time.Second // older than 4s pendingPRMergeableCacheTTL, younger than 45s default TTL
 
 	srv := &Server{
-		releaseExtCache: newReleaseExternalCache(45 * time.Second),
+		releaseWatcher: newReleaseWatcher(45 * time.Second),
 	}
 	// Mark inflight so asyncMode=true does not spawn background fetch against nil svc.
 	kPending := releaseExternalCacheKey(zone.Secure, relPending.ReleaseID)
