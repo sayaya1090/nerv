@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/sayaya1090/nerv/internal/core/archetype"
+	"github.com/sayaya1090/nerv/internal/core/work"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 )
 
@@ -50,6 +51,7 @@ func (s RoutineStatus) Valid() bool {
 // Unlike deterministic system jobs (`connector_sync`, `stale_triage`), companion routines
 // perform open-ended exploration/synthesis and publish versioned deliverables to Artifact Hub (`/hub`).
 type CompanionRoutine struct {
+	ResumePending        bool      `json:"resume_pending,omitempty"`
 	ID                   string    `json:"id"`
 	Kind                 string    `json:"kind"` // always "companion"
 	SeatID               string    `json:"seat_id"`
@@ -72,13 +74,13 @@ type CompanionRoutine struct {
 	LastRunAt           string        `json:"last_run_at,omitempty"`
 	NextRunAt           string        `json:"next_run_at,omitempty"`
 	LastStatus          RoutineStatus `json:"last_status"`
-	LastSummary         string `json:"last_summary,omitempty"`
-	LastError           string `json:"last_error,omitempty"`
-	LastArtifactURI     string `json:"last_artifact_uri,omitempty"`
-	LastArtifactVersion int    `json:"last_artifact_version,omitempty"`
-	ConsecutiveErrors   int    `json:"consecutive_errors,omitempty"`
-	RunsTotal           int    `json:"runs_total"`
-	UpdatedAt           string `json:"updated_at,omitempty"`
+	LastSummary         string        `json:"last_summary,omitempty"`
+	LastError           string        `json:"last_error,omitempty"`
+	LastArtifactURI     string        `json:"last_artifact_uri,omitempty"`
+	LastArtifactVersion int           `json:"last_artifact_version,omitempty"`
+	ConsecutiveErrors   int           `json:"consecutive_errors,omitempty"`
+	RunsTotal           int           `json:"runs_total"`
+	UpdatedAt           string        `json:"updated_at,omitempty"`
 }
 
 // ShouldProposeCaseOnError reports whether a failed routine execution should automatically
@@ -103,6 +105,7 @@ type RoutineExecutionRequest struct {
 
 // RoutineExecutionResult captures the outcome of running a CompanionRoutine.
 type RoutineExecutionResult struct {
+	Reason          string
 	Summary         string
 	ArtifactURI     string
 	ArtifactVersion int
@@ -525,7 +528,8 @@ func (sc *Scheduler) UpsertRoutine(ctx context.Context, input CompanionRoutine) 
 		MaxConsecutiveErrors: maxErr,
 		UpdatedAt:            now.Format(time.RFC3339),
 	}
-	if prev != nil {
+	if prev != nil && prev.Zone == rt.Zone && prev.WorkspaceID == rt.WorkspaceID {
+		rt.ResumePending = prev.ResumePending || (!prev.Enabled && rt.Enabled && prev.LastRunID != "")
 		rt.LastRunID = prev.LastRunID
 		rt.LastRunAt = prev.LastRunAt
 		rt.LastSummary = prev.LastSummary
@@ -591,6 +595,9 @@ func (sc *Scheduler) ToggleRoutine(id string, enabled bool) (CompanionRoutine, e
 		return CompanionRoutine{}, fmt.Errorf("routine %q not found", clean)
 	}
 	now := time.Now().UTC()
+	if enabled && !rt.Enabled && rt.LastRunID != "" {
+		rt.ResumePending = true
+	}
 	rt.Enabled = enabled
 	rt.UpdatedAt = now.Format(time.RFC3339)
 	if enabled {
@@ -689,11 +696,22 @@ func (sc *Scheduler) triggerRoutine(ctx context.Context, id string, trigger Rout
 		return snap, nil
 	}
 	sc.inFlight[flightKey] = true
+	attempt := work.Start
+	previous := ""
+	if rt.ResumePending || rt.AutoPaused {
+		attempt = work.Resume
+		previous = rt.LastRunID
+	} else if rt.LastStatus == RoutineStatusBackoff {
+		attempt = work.Retry
+		previous = rt.LastRunID
+	}
+	rt.ResumePending = false
 	rt.LastStatus = "running"
 	rt.LastRunID = runID
 	rtSnap := *rt
 	execFn := sc.routineExec
-	sc.upsertRoutineRunLocked(RoutineRunRecord{
+	record := RoutineRunRecord{
+		Attempt: attempt, PreviousRunID: previous,
 		RunID:        runID,
 		RoutineID:    rtSnap.ID,
 		RoutineTitle: rtSnap.Title,
@@ -703,7 +721,8 @@ func (sc *Scheduler) triggerRoutine(ctx context.Context, id string, trigger Rout
 		Trigger:      trigger,
 		StartedAt:    startedAt.Format(time.RFC3339),
 		Status:       RoutineStatusRunning,
-	})
+	}
+	sc.upsertRoutineRunLocked(record)
 	sc.mu.Unlock()
 
 	defer func() {
@@ -723,10 +742,22 @@ func (sc *Scheduler) triggerRoutine(ctx context.Context, id string, trigger Rout
 	execReq.Trigger = trigger
 	var execRes RoutineExecutionResult
 	if err == nil {
-		if execFn == nil {
-			execFn = sc.svc.defaultRoutineExecutor
+		capture := func(inquiryID, sessionID, delegate, model string) {
+			record.InquiryID, record.SessionID = inquiryID, sessionID
+			record.Delegate, record.Model = delegate, model
+			sc.mu.Lock()
+			sc.upsertRoutineRunLocked(record)
+			sc.mu.Unlock()
 		}
-		execRes, err = execFn(execCtx, execReq)
+		if execFn == nil {
+			// askSeat resolves the preferred session and re-reads the seat. Capture
+			// that selection before dispatch, even if the delegate returns no text.
+			rc.captureSeat = capture
+			execFn = sc.svc.defaultRoutineExecutor
+		} else {
+			capture("", "", execReq.Seat.Delegate, execReq.Seat.Model)
+		}
+		execRes, err = executeWorkAttempt(execCtx, func(ctx context.Context) (RoutineExecutionResult, error) { return execFn(ctx, execReq) })
 	}
 
 	// Collect all artifacts published via MCP during this run, plus any explicitly returned.
@@ -761,16 +792,25 @@ func (sc *Scheduler) triggerRoutine(ctx context.Context, id string, trigger Rout
 	}
 	sc.mu.Lock()
 	live, stillExists := sc.routines[clean]
-	if !stillExists {
-		sc.mu.Unlock()
-		return rtSnap, err
+	detached := !stillExists || live.WorkspaceID != rtSnap.WorkspaceID || live.Zone != rtSnap.Zone || live.LastRunID != runID
+	if detached {
+		// A deletion or scope change cannot leave a running record behind or
+		// copy its result into the replacement definition.
+		live = &rtSnap
 	}
 	live.LastRunID = runID
 	live.LastRunAt = now.Format(time.RFC3339)
 	live.UpdatedAt = live.LastRunAt
 	live.RunsTotal++
 
-	if err != nil {
+	if err != nil && workInterrupted(ctx, err) {
+		live.LastStatus = RoutineStatusPaused
+		live.LastError = err.Error()
+		live.LastSummary = live.LastError
+		live.AutoPaused = true
+		live.Enabled = false
+		live.NextRunAt = ""
+	} else if err != nil {
 		live.ConsecutiveErrors++
 		live.LastError = err.Error()
 		maxErr := live.MaxConsecutiveErrors
@@ -822,30 +862,29 @@ func (sc *Scheduler) triggerRoutine(ctx context.Context, id string, trigger Rout
 			live.NextRunAt = ""
 		}
 	}
-	sc.upsertRoutineRunLocked(RoutineRunRecord{
-		RunID:        runID,
-		RoutineID:    live.ID,
-		RoutineTitle: live.Title,
-		SeatID:       live.SeatID,
-		WorkspaceID:  live.WorkspaceID,
-		Zone:         live.Zone,
-		Trigger:      trigger,
-		StartedAt:    startedAt.Format(time.RFC3339),
-		FinishedAt:   now.Format(time.RFC3339),
-		DurationMS:   durationMS,
-		Status:       live.LastStatus,
-		Summary:      live.LastSummary,
-		Error:        live.LastError,
-		TokensUsed:   execRes.TokensUsed,
-		CostUSD:      execRes.CostUSD,
-		Artifacts:    publishedArtifacts,
-	})
+	// Keep the original seat, zone and workspace even if the definition changed mid-run.
+	record.FinishedAt = now.Format(time.RFC3339)
+	record.DurationMS = durationMS
+	record.Status = live.LastStatus
+	if err != nil {
+		record.Reason = "failed"
+		if workInterrupted(ctx, err) {
+			record.Reason = "interrupted"
+		}
+	}
+	if execRes.Reason != "" {
+		record.Reason = execRes.Reason
+	}
+	record.Summary, record.Error = live.LastSummary, live.LastError
+	record.TokensUsed, record.CostUSD = execRes.TokensUsed, execRes.CostUSD
+	record.Artifacts = publishedArtifacts
+	sc.upsertRoutineRunLocked(record)
 	_ = sc.persistRoutinesLocked()
 	snap := *live
 	notify := sc.onNotify
 	sc.mu.Unlock()
 
-	if err != nil && snap.ShouldProposeCaseOnError() && sc.svc != nil {
+	if !detached && err != nil && !workInterrupted(ctx, err) && snap.ShouldProposeCaseOnError() && sc.svc != nil {
 		_, _, _ = sc.svc.ProposeCaseForRoutineError(ctx, snap, err.Error(), execRes.Summary)
 	}
 
@@ -946,12 +985,16 @@ func (s *Service) defaultRoutineExecutor(ctx context.Context, req RoutineExecuti
 	if err != nil {
 		return RoutineExecutionResult{}, err
 	}
+	if inq.Status == "cancelled" || inq.Status == "interrupted" || inq.Source == "cancelled" || inq.Source == "interrupted" {
+		return RoutineExecutionResult{Reason: "interrupted", TokensUsed: inq.TokensUsed}, context.Canceled
+	}
+	if inq.Source != "delegate_consult" || inq.Error != "" || (inq.Status != "" && inq.Status != "completed") || strings.TrimSpace(inq.Answer) == "" {
+		return RoutineExecutionResult{Reason: "runtime_unavailable", TokensUsed: inq.TokensUsed}, errors.New("에이전트 실행 미완료 (runtime_unavailable)")
+	}
 	summary := strings.TrimSpace(inq.Answer)
 	if idx := strings.IndexByte(summary, '\n'); idx > 0 {
 		summary = strings.TrimSpace(summary[:idx])
 	}
-	if len(summary) > 180 {
-		summary = summary[:180] + "…"
-	}
-	return RoutineExecutionResult{Summary: summary}, nil
+	summary = trimUTF8Head(summary, 180)
+	return RoutineExecutionResult{Summary: summary, TokensUsed: inq.TokensUsed}, nil
 }

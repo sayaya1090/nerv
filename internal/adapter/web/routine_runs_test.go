@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,6 +15,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/app"
 	"github.com/sayaya1090/nerv/internal/core/archetype"
+	"github.com/sayaya1090/nerv/internal/core/work"
 	"github.com/sayaya1090/nerv/internal/core/workspace"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
@@ -139,6 +142,31 @@ func TestRoutineRunsAPI_SearchDetailAndWorkspaceIsolation(t *testing.T) {
 
 	// 4. Workspace-scoped viewer for ws-a can access rtA but receives 404 for ws-b's rtB
 	viewerCookie := createWorkspaceTestSession(t, srv, "viewer-a", "ws-a", "viewer")
+	for _, tc := range []struct {
+		zone, run string
+		want      int
+	}{
+		{"secure", rtA.LastRunID, 1}, {"secure", rtB.LastRunID, 0}, {"open", rtA.LastRunID, 0},
+	} {
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/work?zone="+tc.zone+"&run_id="+tc.run, nil)
+		req.Header.Set("X-Nerv-Workspace", "ws-a")
+		req.AddCookie(viewerCookie)
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		var view app.WorkView
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &view) != nil || len(view.Runs) != tc.want {
+			t.Fatalf("work scope %v: %d %s", tc, rec.Code, rec.Body.String())
+		}
+		if tc.zone == "secure" && (len(view.Items) != 1 || view.Items[0].ID != "rt-a" || len(view.Routines) != 1) {
+			t.Fatalf("workspace leak %+v", view)
+		}
+		if tc.zone == "open" && (len(view.Items) != 0 || len(view.Routines) != 0) {
+			t.Fatal("secure definitions in open")
+		}
+		if tc.want == 1 && (view.Runs[0].Delegate != "codex" || view.Runs[0].RunID != tc.run) {
+			t.Fatalf("snapshot %+v", view.Runs)
+		}
+	}
 	reqWSList := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/routines/runs?zone=secure", nil)
 	reqWSList.Header.Set("X-Nerv-Workspace", "ws-a")
 	reqWSList.AddCookie(viewerCookie)
@@ -164,6 +192,77 @@ func TestRoutineRunsAPI_SearchDetailAndWorkspaceIsolation(t *testing.T) {
 	srv.ServeHTTP(recWSOther, reqWSOther)
 	if recWSOther.Code != http.StatusNotFound {
 		t.Fatalf("expected 404 for cross-workspace run detail, got %d body=%s", recWSOther.Code, recWSOther.Body.String())
+	}
+	// The unified API must agree with the legacy scoped list even when
+	// workspace_id and seat_id in the query attempt to override the path.
+	get := func(path string, status int, dst any) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/"+path, nil)
+		req.Header.Set("X-Nerv-Workspace", "ws-a")
+		req.AddCookie(viewerCookie)
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		if rec.Code != status || strings.Contains(rec.Body.String(), rtB.LastRunID) || strings.Contains(rec.Body.String(), "Beta Routine") {
+			t.Fatalf("%s: %d %s", path, rec.Code, rec.Body.String())
+		}
+		if dst != nil {
+			if err := json.Unmarshal(rec.Body.Bytes(), dst); err != nil {
+				t.Fatal(path, err)
+			}
+		}
+	}
+	for _, path := range []string{"work-items/rt-b", "work-items/rt-b/runs", "work-runs/" + rtB.LastRunID, "seats/seat-b/work-items"} {
+		get(path+"?zone=secure&workspace_id=ws-b", 404, nil)
+	}
+	for _, path := range []string{"work-items/rt-a", "work-items/rt-a/runs", "work-runs/" + rtA.LastRunID, "seats/seat-a/work-items"} {
+		get(path+"?zone=open", 404, nil)
+	}
+	var empty work.ItemPage
+	get("work-items?zone=open", 200, &empty)
+	if empty.Total != 0 || len(empty.Items) != 0 || empty.NextCursor != "" {
+		t.Fatal(empty)
+	}
+	var runs work.Page
+	get("work-items/rt-a/runs?zone=secure&routine_id=rt-b", 200, &runs)
+	if runs.Total != 1 || len(runs.Runs) != 1 || runs.Runs[0].RunID != wsListResp.Runs[0].RunID || runs.Runs[0].Status != string(wsListResp.Runs[0].Status) {
+		t.Fatal(runs)
+	}
+	derived, _, err := svc.ProposeCaseForRoutineError(ctx, rtA, "failure", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.RecordCaseAgentOutput(zone.Secure, app.CaseAgentOutputEntry{CaseID: derived.ID, Zone: zone.Secure, RunID: "solve-a", SeatID: "seat-a", Excerpt: "verified", Status: app.OutputStatusCompleted}); err != nil {
+		t.Fatal(err)
+	}
+	var item, parent work.WorkItem
+	get("work-items/"+derived.ID+"?zone=secure", 200, &item)
+	get("work-items/rt-a?zone=secure", 200, &parent)
+	if item.SourceRoutineRunID != rtA.LastRunID || item.SourceRoutineID != rtA.ID || len(parent.DerivedCaseIDs) != 1 || parent.DerivedCaseIDs[0] != derived.ID {
+		t.Fatal(item, parent)
+	}
+	var run work.WorkRun
+	get("work-runs/"+rtA.LastRunID+"?zone=secure", 200, &run)
+	if len(run.DerivedCaseIDs) != 1 || run.DerivedCaseIDs[0] != derived.ID {
+		t.Fatal(run)
+	}
+	var caseRuns work.Page
+	get("work-items/"+derived.ID+"/runs?zone=secure", 200, &caseRuns)
+	legacy, err := svc.ListCaseAgentOutputs(ctx, derived.ID, zone.Secure)
+	if err != nil || len(legacy) != 1 || len(caseRuns.Runs) != 1 || legacy[0].RunID != caseRuns.Runs[0].RunID {
+		t.Fatal(legacy, caseRuns, err)
+	}
+	get("work-runs/solve-a?zone=open", 404, nil)
+	var first, next, filtered work.ItemPage
+	get("seats/seat-a/work-items?zone=secure&seat_id=seat-b&limit=1", 200, &first)
+	get("work-items?zone=secure&limit=1&cursor="+url.QueryEscape(first.NextCursor), 200, &next)
+	get("work-items?zone=secure&type=routine&seat_id=seat-a&q=ALPHA&status=ok&workspace_id=ws-b", 200, &filtered)
+	if first.Total != 2 || len(first.Items) != 1 || first.Items[0].ID != derived.ID || len(next.Items) != 1 || next.Items[0].ID != rtA.ID || next.NextCursor != "" || filtered.Total != 1 || filtered.Items[0].ID != rtA.ID {
+		t.Fatal(first, next, filtered)
+	}
+	anon := httptest.NewRecorder()
+	srv.ServeHTTP(anon, httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/work-items?zone=secure", nil))
+	if anon.Code != 401 && anon.Code != 403 {
+		t.Fatal(anon.Code)
 	}
 }
 

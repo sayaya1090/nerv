@@ -179,6 +179,7 @@ func (s *Service) ConsultPublishedSeat(ctx context.Context, task port.RemoteRequ
 	fallbackRunID := fmt.Sprintf("%s-remote-%x", vc.ID, time.Now().UTC().UnixNano())
 	fallbackPrompt := task.Request + "\n\n" + task.Expected
 	fallbackCtx, finishFallback := s.registerActiveRun(ctx, ActiveRunInfo{
+		Model:          st.Model,
 		WorkspaceID:    wsID,
 		RunID:          fallbackRunID,
 		CaseID:         vc.ID,

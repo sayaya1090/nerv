@@ -5,20 +5,23 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
+	"time"
+
 	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/ledger"
 	"github.com/sayaya1090/nerv/internal/core/pact"
+	"github.com/sayaya1090/nerv/internal/core/work"
 	"github.com/sayaya1090/nerv/internal/core/workspace"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
-	"slices"
-	"strings"
-	"time"
 )
 
 // AutonomousSolveRequest asks the assigned Seat to solve a Case end-to-end without NERV wrapper prompts or manual Pact authoring.
 type AutonomousSolveRequest struct {
+	attempt            work.Attempt
 	OperatorResume     bool   `json:"-"`
 	CaseID             string `json:"case_id"`
 	SeatID             string `json:"seat_id,omitempty"`
@@ -203,6 +206,7 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 	if err != nil {
 		return AutonomousSolveResult{}, err
 	}
+	req.attempt = prep.attempt
 	c := prep.c
 	seats := prep.seats
 	seat := prep.seat
@@ -273,7 +277,7 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 				VerificationTarget: &vtCopy,
 			})
 		}
-		return s.solveConsultation(consultCtx, c, seat, sessID, qWithIssues)
+		return s.solveConsultationAttempt(consultCtx, c, seat, sessID, qWithIssues, prep.attempt)
 	}
 
 	seat, err = s.caseWorktreeSeat(ctx, seat)
@@ -367,7 +371,7 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 	protectedBefore := snapshotProtectedCellPaths(workCell.Path)
 	maxMin := c.Appetite.MaxMinutes - c.Appetite.SpentMinutes
 	turnPrompt := directPrompt
-	var runID string
+	runID := s.previousSolveRun(c, seat.Zone, prep.attempt, "solve", "case_solve")
 	var out port.RunOutput
 	var excerptText string
 	var minutesElapsed int
@@ -382,11 +386,15 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 	const maxLiveChatResumeTurns = 6
 	liveChatResumeTurns := 0
 	retried := false
+	nextAttempt := prep.attempt
 	for nudgeTurn := 0; ; nudgeTurn++ {
 		allowProtected = s.latestProtectedPathsAllowed(ctx, c.ID, allowProtected)
 		turnAllowProtected := allowProtected
 		protectedJustApproved := allowProtected && !protectedNoticeInjected
 
+		previousRunID := runID
+		attempt := nextAttempt
+		nextAttempt = work.Resume
 		runID = fmt.Sprintf("%s-solve-%s-%x", c.ID, seat.SeatID, time.Now().UTC().UnixNano())
 		ownedRunIDs[runID] = struct{}{}
 		s.registerSteeringLoopRun(runID)
@@ -417,6 +425,8 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 		permHeader := s.formatCaseTurnPermissionHeader(ctx, c, "execute", true)
 		turnPrompt = permHeader + "\n\n" + turnPrompt
 		execCtx, finishRun := s.registerActiveRun(ctx, ActiveRunInfo{
+			Trigger: "solve", Attempt: attempt, PreviousRunID: previousRunID,
+			Model:          seat.Model,
 			RunID:          runID,
 			CaseID:         c.ID,
 			TaskID:         "case_solve",
@@ -621,6 +631,7 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 					return AutonomousSolveResult{}, err
 				}
 				retried = true
+				nextAttempt = work.Retry
 				continue
 			}
 			return s.finalizeHaltedTurn(ctx, turnHaltRequest{
@@ -741,6 +752,9 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 
 // solveConsultation retries only transient failures, never an incomplete assessment.
 func (s *Service) solveConsultation(ctx context.Context, c *caseflow.Case, seat archetype.Seat, session, request string) (AutonomousSolveResult, error) {
+	return s.solveConsultationAttempt(ctx, c, seat, session, request, work.Start)
+}
+func (s *Service) solveConsultationAttempt(ctx context.Context, c *caseflow.Case, seat archetype.Seat, session, request string, kind work.Attempt) (AutonomousSolveResult, error) {
 	for attempt := 0; ; attempt++ {
 		if err := s.checkOperatorHold(ctx, c.ID); err != nil {
 			return AutonomousSolveResult{}, err
@@ -761,11 +775,12 @@ func (s *Service) solveConsultation(ctx context.Context, c *caseflow.Case, seat 
 				return AutonomousSolveResult{CaseID: c.ID, SeatID: seat.SeatID, SessionID: session, Mode: "consult", ResultingHillState: caseflow.Verified, Output: "기존 검증 결과 저장 완료"}, nil
 			}
 		}
-		turn, err := s.InvestigateCase(ctx, InvestigateRequest{autonomous: true, CaseID: c.ID, SeatID: seat.SeatID, SessionID: session, Question: request})
+		turn, err := s.InvestigateCase(ctx, InvestigateRequest{autonomous: true, attempt: kind, CaseID: c.ID, SeatID: seat.SeatID, SessionID: session, Question: request})
 		if errors.Is(err, errCaseTimeExhausted) {
 			return s.pauseForCaseTime(ctx, c, seat.SeatID, session, c.Appetite.MaxMinutes-c.Appetite.SpentMinutes)
 		}
 		if err != nil && waitTransientRetry(ctx, err, attempt) {
+			kind = work.Retry
 			continue
 		}
 		if err != nil {

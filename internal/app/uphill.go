@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/sayaya1090/nerv/internal/core/work"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,6 +25,7 @@ var ErrNotInUphillState = errors.New("case must be in an uphill state (investiga
 
 // InvestigateRequest drives a read-only Uphill investigation turn.
 type InvestigateRequest struct {
+	attempt     work.Attempt
 	autonomous  bool
 	CaseID      string
 	SeatID      string
@@ -185,6 +187,9 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 		}
 		permHeader := s.formatCaseTurnPermissionHeader(ctx, c, "plan", false)
 		message = permHeader + "\n\n" + message
+		if turn > 0 {
+			req.attempt = work.Resume
+		}
 		runID = nextID
 		out, err = s.runInvestigationTurn(ctx, req, c, seat, sessID, runID, workCell, seatEP, del, message)
 		if err != nil {
@@ -248,10 +253,10 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 			Headline:         fmt.Sprintf("케이스 %s 오르막 조사 예산(Appetite) 100%% 소진", c.ID),
 			BlockingImpact:   "서킷 브레이커 발동 — 관리자 연장 또는 중단 결정 대기",
 			TriedAndEvidence: []string{fmt.Sprintf("누적 소요 %d/%d분", c.Appetite.SpentMinutes, c.Appetite.MaxMinutes)},
-			Options:        budgetExtensionDecisionOptions(),
-			ApproveOptions: budgetExtensionApproveOptions(),
-			SystemActions:  []string{"defer", "abort_case"},
-			Recommendation: "extend_60m",
+			Options:          budgetExtensionDecisionOptions(),
+			ApproveOptions:   budgetExtensionApproveOptions(),
+			SystemActions:    []string{"defer", "abort_case"},
+			Recommendation:   "extend_60m",
 		}
 		decBytes, _ := json.Marshal(dec)
 		_, _ = s.store.AppendCase(ctx, c.ID, ledger.Event{
@@ -287,6 +292,8 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 
 func (s *Service) runInvestigationTurn(ctx context.Context, req InvestigateRequest, c *caseflow.Case, seat archetype.Seat, sessID, runID string, workCell port.Cell, seatEP *zone.EndpointProfile, del port.DelegateAdapter, prompt string) (port.RunOutput, error) {
 	invCtx, finishRun := s.registerActiveRun(ctx, ActiveRunInfo{
+		Trigger: "investigate", Attempt: req.attempt,
+		Model:          seat.Model,
 		RunID:          runID,
 		CaseID:         c.ID,
 		TaskID:         "uphill_consult",

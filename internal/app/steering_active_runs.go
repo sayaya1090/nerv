@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/sayaya1090/nerv/internal/core/work"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -60,6 +61,12 @@ func (m RunMode) Valid() bool {
 // ActiveRunInfo describes a live in-flight Delegate subprocess currently executing inside NERV,
 // including a bounded UTF-8 tail of its live normalized output so managers can read progress before steering.
 type ActiveRunInfo struct {
+	Trigger       string       `json:"trigger,omitempty"`
+	Attempt       work.Attempt `json:"attempt,omitempty"`
+	PreviousRunID string       `json:"previous_run_id,omitempty"`
+	CostUSD       float64      `json:"cost_usd,omitempty"`
+
+	Model           string                 `json:"model,omitempty"`
 	QuotaAtStart    *telemetry.QuotaWindow `json:"last_known_quota_at_start,omitempty"`
 	QuotaObservedAt string                 `json:"quota_observed_at,omitempty"`
 	WorkspaceID     string                 `json:"workspace_id,omitempty"`
@@ -146,6 +153,14 @@ func NormalizeOutputStatus(raw string) OutputStatus {
 // CaseAgentOutputEntry records bounded recent output (and the request sent to the agent) from an investigation,
 // execution, or verification turn on a Case so operators can inspect both request and output before steering.
 type CaseAgentOutputEntry struct {
+	Trigger       string          `json:"trigger,omitempty"`
+	Attempt       work.Attempt    `json:"attempt,omitempty"`
+	PreviousRunID string          `json:"previous_run_id,omitempty"`
+	CostUSD       float64         `json:"cost_usd,omitempty"`
+	Artifacts     []work.Artifact `json:"artifacts,omitempty"`
+
+	Model           string                 `json:"model,omitempty"`
+	StartedAt       string                 `json:"started_at,omitempty"`
 	RuntimeError    string                 `json:"runtime_error,omitempty"`
 	UsageStatus     string                 `json:"usage_status,omitempty"`
 	QuotaAtStart    *telemetry.QuotaWindow `json:"last_known_quota_at_start,omitempty"`
@@ -177,6 +192,7 @@ func effectiveVisibilityZone(caseZone, itemZone zone.Zone) zone.Zone {
 }
 
 type activeRunEntry struct {
+	artifacts     []work.Artifact
 	explicitTodos bool
 	userCancelled bool
 	todoLines     todoLineBuffer
@@ -544,6 +560,15 @@ func (s *Service) registerActiveRun(parent context.Context, info ActiveRunInfo) 
 	_, runFile, cancelFile := s.activeRunPaths(info.RunID)
 	if cancelFile != "" {
 		_ = os.Remove(cancelFile)
+	}
+	if info.CaseID != "" {
+		if info.Trigger == "" {
+			info.Trigger = string(info.Mode)
+		}
+		if info.Attempt == "" {
+			info.Attempt = work.Start
+		}
+		parent = context.WithValue(parent, caseArtifactRunKey{}, info.RunID)
 	}
 	runCtx, cancel := context.WithCancel(parent)
 	runCtx = port.WithLiveUsage(runCtx, func(tokensUsed int, cache *port.CacheUsage) {
