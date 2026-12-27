@@ -544,7 +544,15 @@ async function testCompanionsHubAndCost(browser) {
   await page.locator('#apply').click();
   await page.locator('#seat-hub-body[data-seat-hub-panel="memory"]').waitFor();
 
-  // 2. /hub document tree, ?v=1 version switch, Markdown/Mermaid, and CASE-862 backlink
+  // 2. /hub wiki home deduplication (CASE-NERV-974), document tree, ?v=1 version switch, and CASE-862 backlink
+  await page.evaluate(() => window.NervConsole?.go?.('/hub'));
+  await page.locator('#hub-home-search').waitFor({state: 'visible', timeout: 5000});
+  assert.equal(await page.locator('.hub-home-count').count(), 0, 'duplicate .hub-home-count must not render');
+  await page.locator('#hub-home-search input').fill('zzznone348');
+  await page.locator('#hub-home-results .hub-wiki-empty-doc').waitFor({state: 'visible', timeout: 5000});
+  assert.equal(await page.locator('#hub-wiki-root .hub-wiki-tree-empty').count(), 0, 'empty search notice must not duplicate in tree on home view');
+  await page.locator('#hub-home-search input').fill('');
+
   await page.evaluate(() => window.NervConsole?.go?.('/hub/specs/architecture'));
   await page.locator('#nerv-view .hub-wiki-byline').waitFor({state: 'visible'});
   await page.locator('#nerv-view').getByText('아키텍처 명세 v2', {exact: false}).first().waitFor({state: 'visible'});
