@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -17,7 +18,35 @@ import (
 	"github.com/sayaya1090/nerv/internal/port"
 )
 
-func checkMilestoneUpstream(rel delivery.Release, stage string) error {
+var errSelfDeployPending = fmt.Errorf("%w: 자체 배포 검증 대기", ErrInvalidReleaseState)
+
+// Self-deployment restarts this server. A released upstream stage or a
+// successfully spawned detached script does not prove the new build is live.
+func selfDeployment(m delivery.TestMilestone) bool {
+	return m.Script != "" && (m.MilestoneID == "post-prod-self-deploy" || filepath.Base(m.Script) == "nerv-self-deploy.sh")
+}
+
+func verificationDeployment(rel delivery.Release, m delivery.TestMilestone) (required bool, err error) {
+	if m.Mode != delivery.MilestoneModeAgentAuto || m.Script != "" || m.Workflow != "" {
+		return false, nil
+	}
+	for _, deploy := range rel.TestSchedule {
+		if deploy.StageID != m.StageID || !selfDeployment(deploy) {
+			continue
+		}
+		required = true
+		if deploy.Status != delivery.MilestonePassed || rel.Deployment.CandidateSHA == "" || !strings.EqualFold(deploy.VerifiedSHA, rel.Deployment.CandidateSHA) {
+			return true, fmt.Errorf("%w: %s 검증은 현재 후보의 %s 자체 배포와 재시작 점검이 통과한 뒤 시작할 수 있습니다", errSelfDeployPending, m.MilestoneID, deploy.MilestoneID)
+		}
+	}
+	return required, nil
+}
+
+func checkMilestoneUpstream(rel delivery.Release, m delivery.TestMilestone) error {
+	if _, err := verificationDeployment(rel, m); err != nil {
+		return err
+	}
+	stage := m.StageID
 	up, blocked := rel.BlockingUpstream(stage)
 	if !blocked {
 		return nil
@@ -32,7 +61,7 @@ func checkMilestoneUpstream(rel delivery.Release, stage string) error {
 // Check the binding again inside the milestone write CAS. A consultation can
 // outlive a plan reset, even when the replacement has exactly the same SHA.
 func checkVerificationBinding(rel delivery.Release, m delivery.TestMilestone, caseID string, target *caseflow.VerificationTarget) error {
-	if err := checkMilestoneUpstream(rel, m.StageID); err != nil {
+	if err := checkMilestoneUpstream(rel, m); err != nil {
 		return err
 	}
 	if target != nil && (operatorCompleted(m) || target.ReleaseID != rel.ReleaseID || target.MilestoneID != m.MilestoneID ||
@@ -76,6 +105,11 @@ func (s *Service) checkConsultationTarget(ctx context.Context, c *caseflow.Case,
 // transitions the milestone to `running`, and launches asynchronous read-only verification
 // when a delegate harness is registered for the assigned seat.
 func (s *Service) RunReleaseAgentVerificationMilestone(ctx context.Context, releaseID, milestoneID string, force bool) (delivery.Release, string, error) {
+	return s.runAgentVerification(ctx, releaseID, milestoneID, force, "")
+}
+
+// A delayed receipt may only start the exact pending milestone seen by the scan.
+func (s *Service) runAgentVerification(ctx context.Context, releaseID, milestoneID string, force bool, pendingScope string) (delivery.Release, string, error) {
 	// Serialize lookup through binding so concurrent scheduler passes cannot
 	// create orphan cases before the release CAS chooses a winner.
 	s.verificationMu.Lock()
@@ -103,13 +137,16 @@ func (s *Service) RunReleaseAgentVerificationMilestone(ctx context.Context, rele
 		return delivery.Release{}, "", fmt.Errorf("milestone %q not found in release %s", milestoneID, releaseID)
 	}
 	ms := rel.TestSchedule[idx]
+	if pendingScope != "" && (verificationScope(rel, ms) != pendingScope || s.GetReleaseArchive(rel.ReleaseID, rel.Zone, rel.Zone).Archived) {
+		return rel, ms.VerificationCaseID, nil
+	}
 	if (operatorCompleted(ms) || ms.VerificationRecovery != "") && !force {
 		return rel, ms.VerificationCaseID, nil
 	}
 	if strings.TrimSpace(ms.Workflow) != "" || strings.TrimSpace(ms.Script) != "" {
 		return delivery.Release{}, "", fmt.Errorf("milestone %q is not an agent_auto checklist milestone", milestoneID)
 	}
-	if err := checkMilestoneUpstream(rel, ms.StageID); err != nil {
+	if err := checkMilestoneUpstream(rel, ms); err != nil {
 		return delivery.Release{}, "", err
 	}
 
@@ -253,7 +290,7 @@ func (s *Service) bindVerificationCaseToMilestone(ctx context.Context, plan deli
 			return delivery.Release{}, fmt.Errorf("milestone %q not found in release %s", milestoneID, releaseID)
 		}
 		m := rel.TestSchedule[idx]
-		if err := checkMilestoneUpstream(rel, m.StageID); err != nil {
+		if err := checkMilestoneUpstream(rel, m); err != nil {
 			return delivery.Release{}, err
 		}
 		if !rel.State.CanUpdateMilestones() || rel.Deployment.CandidateBindingHash() != plan.Deployment.CandidateBindingHash() ||

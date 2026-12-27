@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -270,6 +271,42 @@ func (s *Service) RecoverAgentVerifications(ctx context.Context) error {
 	}
 	var errs []error
 	for _, r := range rels {
+		if !r.State.CanDeploy() || s.GetReleaseArchive(r.ReleaseID, r.Zone, r.Zone).Archived {
+			continue
+		}
+		// The detached health check may write its receipt after startup.
+		// Never rerun the deployment or require an open browser to observe it.
+		for _, deploy := range r.TestSchedule {
+			if !selfDeployment(deploy) || !deploy.Detached || deploy.Status != delivery.MilestoneRunning {
+				continue
+			}
+			if !slices.ContainsFunc(r.TestSchedule, func(m delivery.TestMilestone) bool {
+				return m.StageID == deploy.StageID && m.Mode == delivery.MilestoneModeAgentAuto && m.Status == delivery.MilestonePending && m.VerificationCaseID == ""
+			}) {
+				continue
+			}
+			updated, ok, err := s.ReconcileScriptReceipt(ctx, r.ReleaseID, deploy.MilestoneID)
+			if err != nil {
+				errs = append(errs, err)
+				continue
+			}
+			if ok {
+				r = updated
+				if _, err := s.AutoRequestReleaseFailureTriage(ctx, r.ReleaseID, nil); err != nil {
+					errs = append(errs, err)
+				}
+			}
+		}
+		for _, m := range r.TestSchedule {
+			if m.Status != delivery.MilestonePending || m.VerificationCaseID != "" || r.StageBlockedByUpstream(m.StageID) {
+				continue
+			}
+			if required, err := verificationDeployment(r, m); required && err == nil {
+				if _, _, err := s.runAgentVerification(ctx, r.ReleaseID, m.MilestoneID, false, verificationScope(r, m)); err != nil {
+					errs = append(errs, err)
+				}
+			}
+		}
 		if err := s.recoverVerificationSchedule(ctx, r); err != nil {
 			errs = append(errs, err)
 		}
@@ -343,7 +380,7 @@ func (s *Service) recoverVerification(ctx context.Context, r delivery.Release, m
 	if c.VerificationTarget.ReleaseID != r.ReleaseID || c.VerificationTarget.MilestoneID != m.MilestoneID {
 		return nil
 	}
-	if err := checkMilestoneUpstream(r, m.StageID); err != nil {
+	if err := checkMilestoneUpstream(r, m); err != nil {
 		return nil
 	}
 	if busy, err := s.verificationBusy(c.ID); err != nil || busy {

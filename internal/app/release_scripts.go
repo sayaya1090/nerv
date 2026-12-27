@@ -258,6 +258,10 @@ func (s *Service) RunReleaseScriptMilestone(ctx context.Context, releaseID, mile
 	}
 	// Duplicate run guard unless forced.
 	if !force {
+		// Startup scans for pending checks must never retry a failed deployment.
+		if selfDeployment(m) && (m.Status == delivery.MilestoneFailed || m.Status == delivery.MilestoneWaived) {
+			return rel, nil
+		}
 		if m.Status == delivery.MilestoneRunning {
 			return rel, nil
 		}
@@ -458,7 +462,7 @@ func (s *Service) ReconcileScriptReceipt(ctx context.Context, releaseID, milesto
 	if outVal := strings.TrimSpace(firstNonEmptyString(rcpt.Output, rcpt.LogTail)); outVal != "" {
 		evs = append(evs, delivery.TestEvidence{Name: "output", Value: outVal})
 	}
-	updated, err := s.recordScriptMilestoneState(ctx, releaseID, milestoneID, status, strings.TrimSpace(rcpt.CandidateSHA), evs)
+	updated, err := s.recordScriptResult(ctx, releaseID, milestoneID, status, strings.TrimSpace(rcpt.CandidateSHA), evs, true)
 	if err != nil {
 		return delivery.Release{}, false, err
 	}
@@ -541,6 +545,10 @@ func (s *Service) ReconcileAllScriptReceipts(ctx context.Context) ([]delivery.Re
 }
 
 func (s *Service) recordScriptMilestoneState(ctx context.Context, releaseID, milestoneID string, status delivery.MilestoneStatus, verifiedSHA string, evidence []delivery.TestEvidence) (delivery.Release, error) {
+	return s.recordScriptResult(ctx, releaseID, milestoneID, status, verifiedSHA, evidence, false)
+}
+
+func (s *Service) recordScriptResult(ctx context.Context, releaseID, milestoneID string, status delivery.MilestoneStatus, verifiedSHA string, evidence []delivery.TestEvidence, receipt bool) (delivery.Release, error) {
 	s.releaseMu.Lock()
 	defer s.releaseMu.Unlock()
 
@@ -565,6 +573,11 @@ func (s *Service) recordScriptMilestoneState(ctx context.Context, releaseID, mil
 		}
 		if mIdx < 0 {
 			return delivery.Release{}, fmt.Errorf("milestone %q not found in release %s", milestoneID, releaseID)
+		}
+		// A delayed receipt must not resurrect a reset plan or overwrite a
+		// result already reconciled by another polling path.
+		if receipt && (rel.TestSchedule[mIdx].Status != delivery.MilestoneRunning || rel.TestSchedule[mIdx].Script == "") {
+			return delivery.Release{}, ErrInvalidReleaseState
 		}
 		if !strings.EqualFold(rel.Deployment.CandidateSHA, verifiedSHA) {
 			// Passed results must always strictly match the current candidate_sha.

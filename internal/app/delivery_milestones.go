@@ -93,7 +93,9 @@ func (s *Service) UpdateReleaseMilestoneWithMeta(
 				m := rel.TestSchedule[i]
 				replaying := meta != nil && meta.retryScope != ""
 				if err := checkVerificationBinding(rel, m, scope.CaseID, scope.VerificationTarget); err != nil {
-					if !replaying && status == delivery.MilestonePassed && errors.Is(err, ErrInvalidReleaseState) {
+					// Observations made before self-deployment describe the previous
+					// binary. They cannot be replayed once the new server starts.
+					if !replaying && status == delivery.MilestonePassed && errors.Is(err, ErrInvalidReleaseState) && !errors.Is(err, errSelfDeployPending) {
 						if saveErr := s.rememberVerification(ctx, scope, rel, m, actorID, artifactURI, meta, evidence, err.Error()); saveErr != nil {
 							return delivery.Release{}, "", errors.Join(err, saveErr)
 						}
