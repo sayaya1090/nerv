@@ -71,3 +71,46 @@ test('Latest receipt wins across releases, rollback and back-merge remain indepe
   data.releases[1].release.deployment={rollback_sha:'abc'};
   assert.equal(model(data).deployed[0].version,'abc');
 });
+
+test('CASE-NERV-967: action metadata omits single count and missing timestamp, labels meaningful times, and supports ko/en', () => {
+  const ko = JSON.parse(fs.readFileSync(path.join(__dirname, '../shell-ui/src/main/i18n/language.ko.json'), 'utf8'));
+  const en = JSON.parse(fs.readFileSync(path.join(__dirname, '../shell-ui/src/main/i18n/language.en.json'), 'utf8'));
+  const makeCtx = (locale, pack) => {
+    const ctx = vm.createContext({register() {}, menus:[], lang: locale, t: (k, fb) => pack[k] || fb});
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '../shell-ui/src/main/webapp/js/16-dashboard.js'), 'utf8'), ctx);
+    return ctx;
+  };
+  const koCtx = makeCtx('ko', ko);
+  const enCtx = makeCtx('en', en);
+  const ts = Date.parse('2026-12-26T12:00:00Z');
+
+  // 1건 + 시각 누락 -> 완전 생략 (×1, —, · 모두 미표시)
+  assert.equal(koCtx.formatDashActionMeta({count: 1, last: 0, timeKind: 'requested'}), '');
+  assert.equal(enCtx.formatDashActionMeta({count: 1, last: 0, timeKind: 'occurred'}), '');
+
+  // 1건 + 시각 있음 -> ×1 없이 의미 라벨 + 시각만 표시
+  const singleReqKo = koCtx.formatDashActionMeta({count: 1, last: ts, timeKind: 'requested'});
+  assert.match(singleReqKo, /^요청 /);
+  assert.doesNotMatch(singleReqKo, /×1|—|·/);
+  const singleOccEn = enCtx.formatDashActionMeta({count: 1, last: ts, timeKind: 'occurred'});
+  assert.match(singleOccEn, /^Last occurred /);
+  assert.doesNotMatch(singleOccEn, /×1|—|·/);
+
+  // 중복(2건 이상) + 시각 누락 -> 중복 건수만 표시, 구분자/— 생략
+  assert.equal(koCtx.formatDashActionMeta({count: 2, last: 0, timeKind: 'requested'}), '중복 ×2');
+  assert.equal(enCtx.formatDashActionMeta({count: 3, last: 0, timeKind: 'occurred'}), 'Repeated ×3');
+
+  // 중복(2건 이상) + 시각 있음 -> 중복 건수 · 의미 라벨 + 시각
+  const dupKo = koCtx.formatDashActionMeta({count: 2, last: ts, timeKind: 'occurred'});
+  assert.match(dupKo, /^중복 ×2 · 최근 발생 /);
+  const dupEn = enCtx.formatDashActionMeta({count: 2, last: ts, timeKind: 'requested'});
+  assert.match(dupEn, /^Repeated ×2 · Requested /);
+
+  // 긴 케이스 ID 포함 시에도 집계/정렬/링크 유지
+  const longId = 'CASE-VERY-LONG-IDENTIFIER-2026-REGRESSION-CHECK';
+  const actions = koCtx.dashboardModel({at: ts, inbox: [{case_id: longId, decision_id: 'D1', kind: 'review', headline: 'Single approval', zone: 'secure'}]}, 'secure', 'nerv', {}).actions;
+  assert.equal(actions.length, 1);
+  assert.equal(actions[0].target, longId);
+  assert.equal(actions[0].timeKind, 'requested');
+  assert.equal(koCtx.formatDashActionMeta(actions[0]), '');
+});
