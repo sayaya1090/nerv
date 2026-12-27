@@ -44,7 +44,7 @@ async function run() {
       }
       if (url.pathname.endsWith("/steer")) {
         const data = req.postDataJSON();
-        if (data.run_id === rejectRun) {
+        if (url.pathname === "/api/runs/"+rejectRun+"/steer") {
           runs = runs.filter(run => run.run_id !== rejectRun);
           return route.fulfill({status:409, json:{error:"run ended"}});
         }
@@ -92,7 +92,7 @@ async function run() {
     await input.fill("First instruction from the main composer");
     await input.press("Enter");
     await bubble("First instruction from the main composer").waitFor();
-    assert.equal(steers[0].data.run_id, "run-a");
+    assert.equal(steers[0].path, "/api/runs/run-a/steer");
     assert.equal(asks, 0);
     await input.fill("unfinished draft");
     runs = [];
@@ -145,8 +145,8 @@ async function run() {
     assert.equal(await input.inputValue(), directive);
     await input.press("Enter");
     await bubble(directive).waitFor();
-    assert.deepEqual(steers.slice(1), [{path:"/api/cases/case-b/steer", zone:"secure", ws:"one",
-      data:{action:"nudge", run_id:"parallel", seat_id:seat, session_id:"native-b", directive}}]);
+    assert.deepEqual(steers.slice(1), [{path:"/api/runs/parallel/steer", zone:"secure", ws:"one",
+      data:{directive}}]);
     assert.equal(asks, 2);
     assert.equal(privateRequests[1].session_id, request.session_id);
     assert.notEqual(privateRequests[1].request_id, request.request_id);
@@ -169,7 +169,7 @@ async function run() {
     await page.locator('[data-steer-run="parallel-c"]').click();
     await input.fill("late case instruction");
     rejectRun = "parallel-c";
-    const rejected = page.waitForResponse(res => res.url().includes("/case-c/steer") && res.status() === 409);
+    const rejected = page.waitForResponse(res => res.url().includes("/parallel-c/steer") && res.status() === 409);
     await input.press("Enter");
     await rejected;
     await page.waitForFunction(() => !document.querySelector("#dock-input").readOnly && document.querySelector("#dock-send").disabled);

@@ -85,7 +85,7 @@
     for (const ent of entries) {
       if (!ent || !ent.kind) continue;
       if (ent.kind === "tool") {
-        const tc = parseToolCallLine(ent.line);
+        const tc = ent.tool || parseToolCallLine(ent.line);
         toolCount++;
         if (tc.failed) failCount++;
         if (tc.running) hasRunningEntry = true;
@@ -211,7 +211,7 @@
           foldKey: `thinking:${c.thinking++}`
         }));
       } else if (ent.kind === "tool") {
-        const tc = parseToolCallLine(ent.line);
+        const tc = ent.tool || parseToolCallLine(ent.line);
         const previewSrc = summarizeToolArgsPreview(tc.args) || tc.out || "";
         const preview = previewSrc.length > 68 ? previewSrc.slice(0, 67) + "…" : previewSrc;
         body.append(createDockFold({

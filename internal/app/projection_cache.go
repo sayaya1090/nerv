@@ -477,11 +477,11 @@ func applyCaseLedgerEvent(caseID string, c *caseflow.Case, passedTasks map[strin
 			if br := strings.TrimSpace(p.ProposalOverride.TargetBranch); br != "" {
 				c.TargetBranch = br
 			}
-			if rel := strings.TrimSpace(p.ProposalOverride.TargetReleaseID); rel != "" {
+			if rel := strings.TrimSpace(p.ProposalOverride.TargetReleaseID); p.ProposalOverride.TargetReleaseIDSet || rel != "" {
 				c.TargetReleaseID = rel
 			}
-			if p.ProposalOverride.AutoMergeOnVerify {
-				c.AutoMergeOnVerify = true
+			if p.ProposalOverride.AutoMergeOnVerifySet || p.ProposalOverride.AutoMergeOnVerify {
+				c.AutoMergeOnVerify = p.ProposalOverride.AutoMergeOnVerify
 			}
 			if proj := strings.TrimSpace(p.ProposalOverride.ProjectID); proj != "" {
 				c.ProjectID = proj

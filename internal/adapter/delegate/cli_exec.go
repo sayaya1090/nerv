@@ -97,6 +97,8 @@ func (d *CLIDelegate) runProcessWithSession(
 				return port.RunOutput{}, e
 			}
 			out, rErr := d.consultResident(ctx, filepath.Dir(sessionHome), sha256.Sum256(signature), turn, rotateOAuth, func(w *consultWorker) error {
+				w.seatID, w.sessionID = seatID, sessionID
+				w.zone = effectiveZone
 				w.writeSession = writeSession
 				if d.cfg.WorkerChanged != nil {
 					w.setRunning = func(running bool) { d.cfg.WorkerChanged(effectiveZone, seatID, sessionID, running) }

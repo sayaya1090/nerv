@@ -19,7 +19,6 @@ import com.google.gwt.json.client.JSONValue;
 import dev.sayaya.nerv.bridge.CaseState;
 import dev.sayaya.nerv.bridge.Host;
 import dev.sayaya.nerv.components.FlowGraph;
-import dev.sayaya.nerv.components.View.CasePipelineRow;
 import dev.sayaya.nerv.components.View.CaseStepItem;
 import elemental2.dom.DomGlobal;
 import elemental2.dom.Element;
@@ -238,29 +237,6 @@ public class Cases implements EntryPoint {
         }
 
         if (!activeRows.isEmpty()) {
-            List<CasePipelineRow> pipeRows = new ArrayList<>(activeRows.size());
-            for (JSONObject row : activeRows) {
-                String id = str(row, "case_id");
-                String state = str(row, "state");
-                List<JSONValue> activeRuns = values(row, "active_runs");
-                pipeRows.add(new CasePipelineRow(
-                        id,
-                        str(row, "goal"),
-                        state,
-                        stateLabel(state),
-                        str(row, "assigned_seat"),
-                        !activeRuns.isEmpty(),
-                        parseCaseSteps(row),
-                        () -> Host.go("/cases/" + URL.encodePathSegment(id))
-                ));
-            }
-            JSONArray pipeline = new JSONArray();
-            for (JSONObject row : activeRows) {
-                JSONObject item = fields(row, "case_id", "goal", "state", "assigned_seat", "steps");
-                item.put("running", JSONBoolean.getInstance(!values(row, "active_runs").isEmpty()));
-                pipeline.set(pipeline.size(), item);
-            }
-            panel("pipeline", panelRoot -> dynamicCasePipeline(panelRoot, pipeRows), pipeline);
             int[] counts = new int[4];
             for (JSONObject row : activeRows) counts[operationalLaneForRow(row)]++;
             String subtitle = Labels.t("cases.s004", "총 ") + activeRows.size() + Labels.t("cases.s005", "건");

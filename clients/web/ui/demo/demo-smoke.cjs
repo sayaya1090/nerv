@@ -627,10 +627,7 @@ async function run() {
     await viewer.setViewportSize({width: 375, height: 760});
     assert(await viewer.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await viewer.locator('.case-board .carousel-chrome').waitFor();
-    assert.equal(await viewer.evaluate(() => {
-      const pt = document.querySelector('.pipeline-track');
-      return pt ? pt.scrollWidth <= pt.clientWidth + 2 : true;
-    }), true, 'mobile stage pipeline must stack vertically without horizontal scroll');
+    assert.equal(await viewer.locator('.stage-pipeline').count(), 0);
     await viewer.locator('.case-board .carousel-mode-btn').click();
     assert.equal(await viewer.evaluate(() => {
       const lanes = document.querySelector('.case-board .lanes');

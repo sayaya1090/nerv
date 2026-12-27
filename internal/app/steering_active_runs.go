@@ -269,6 +269,7 @@ type CaseSteeringEntry struct {
 
 // SteerCaseRequest specifies how a manager intervenes on an in-progress Case before a Decision card is reached.
 type SteerCaseRequest struct {
+	OnlyTargetRun    bool `json:"-"`
 	queueOnly        bool
 	RequireActiveRun bool   `json:"-"` // The operator selected a live run in the dock.
 	CaseID           string `json:"case_id"`

@@ -100,7 +100,7 @@ func (s *Service) SteerCase(ctx context.Context, req SteerCaseRequest) (SteerCas
 		s.activeRunsMu.Lock()
 		toStopLocal := make([]activeRunEntry, 0)
 		for _, ent := range s.activeRuns {
-			if ent.info.CaseID == c.ID {
+			if ent.info.CaseID == c.ID && (!req.OnlyTargetRun || (ent.info.RunID == req.RunID && ent.info.Mode != "pipeline")) {
 				toStopLocal = append(toStopLocal, ent)
 				targetsByID[ent.info.RunID] = stopTarget{
 					runID:   ent.info.RunID,
@@ -133,7 +133,7 @@ func (s *Service) SteerCase(ctx context.Context, req SteerCaseRequest) (SteerCas
 			confirmLocalIDs = append(confirmLocalIDs, ent.info.RunID)
 		}
 		for _, rec := range s.readCrossProcessActiveRuns() {
-			if rec.CaseID != c.ID || rec.OwnerID == s.instanceID {
+			if (req.OnlyTargetRun && (rec.RunID != req.RunID || rec.Mode == "pipeline")) || rec.CaseID != c.ID || rec.OwnerID == s.instanceID {
 				continue
 			}
 			_, runFile, cancelFile := s.activeRunPaths(rec.RunID)
@@ -211,11 +211,14 @@ func (s *Service) SteerCase(ctx context.Context, req SteerCaseRequest) (SteerCas
 		}
 		slices.Sort(interruptedIDs)
 
+		if req.OnlyTargetRun && len(interruptedIDs) != 1 {
+			return SteerCaseResult{}, ErrInterruptUnconfirmed
+		}
 		// Reload latest Case state + sequence under CAS (`AppendCaseIfSeq`):
 		// - NEVER overwrite an unresolved blocking decision (`blocked_on_decision`) with `coordinating`!
 		// - NEVER reopen an already finalized Case (`verified` / `closed` / aborted) that finished while waiting for stop confirmation!
 		// - Only transition from allowed active non-terminal departure states!
-		for casAttempt := 0; casAttempt < 5; casAttempt++ {
+		for casAttempt := 0; casAttempt < 5 && !req.OnlyTargetRun; casAttempt++ {
 			latestCase, latestEvs, lErr := s.LoadCaseWithEvents(ctx, c.ID)
 			if lErr != nil {
 				return SteerCaseResult{}, lErr
@@ -300,7 +303,10 @@ func (s *Service) SteerCase(ctx context.Context, req SteerCaseRequest) (SteerCas
 	var agentAck string
 	ackSource := "queued_directive"
 	var targetRunState, deliveryStatus, deliveryMode, deliveredRunID, deliveredAt string
-	if completedBeforeInterrupt {
+	if req.OnlyTargetRun && action == "interrupt" {
+		ackSource = "interrupt_halt"
+		agentAck = fmt.Sprintf("선택한 실행(%s)의 중단을 확인했습니다.", req.RunID)
+	} else if completedBeforeInterrupt {
 		ackSource = "already_completed"
 		agentAck = fmt.Sprintf("중단 확인 대기 중 케이스 작업이 이미 완료되어 최종 상태(%s)를 유지했습니다.", nextState)
 	} else if action == "interrupt" && directive == "" {

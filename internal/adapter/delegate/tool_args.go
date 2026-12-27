@@ -3,6 +3,7 @@ package delegate
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"strings"
 )
 
@@ -92,4 +93,107 @@ func formatToolCallLine(prefix, name string, rawArgs any) string {
 		return prefix + cleanName
 	}
 	return prefix + cleanName + " | " + args
+}
+
+func cleanToolCallID(callID string) string {
+	id := formatSingleLineText(callID)
+	if id == "" {
+		return ""
+	}
+	// Strip delimiters that would confuse line parsing.
+	id = strings.NewReplacer(" ", "_", "|", "_", "#", "_").Replace(id)
+	if len(id) > 64 {
+		id = id[:64]
+	}
+	return id
+}
+
+func formatToolDuration(ms int) string {
+	if ms <= 0 {
+		return ""
+	}
+	if ms < 1000 {
+		return fmt.Sprintf("%dms", ms)
+	}
+	if ms < 60000 {
+		return fmt.Sprintf("%.1fs", float64(ms)/1000.0)
+	}
+	sec := ms / 1000
+	return fmt.Sprintf("%dm%02ds", sec/60, sec%60)
+}
+
+// formatToolStartLine formats a canonical `[tool:start] <name>#<call_id>[ | <args>]` line
+// when callID is present, or falls back to `[tool] <name>[ | <args>]` for legacy events without a call ID.
+func formatToolStartLine(name, callID string, rawArgs any) string {
+	cleanName := formatSingleLineText(name)
+	if cleanName == "" {
+		return ""
+	}
+	cleanID := cleanToolCallID(callID)
+	prefix := "[tool] "
+	head := cleanName
+	if cleanID != "" {
+		prefix = "[tool:start] "
+		head = cleanName + "#" + cleanID
+	}
+	args := formatToolArgsJSON(rawArgs, defaultToolArgsMaxBytes)
+	if args == "" {
+		return prefix + head
+	}
+	return prefix + head + " | " + args
+}
+
+// formatToolDoneLine formats a canonical `[tool:done] <name>[#<call_id>][ (<duration>)][ => <detail>]` line.
+func formatToolDoneLine(name, callID string, durationMs int, detail string) string {
+	cleanName := truncateStreamField(strings.TrimSpace(name), 120)
+	cleanID := cleanToolCallID(callID)
+	if cleanName == "" && cleanID == "" {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("[tool:done] ")
+	b.WriteString(cleanName)
+	if cleanID != "" {
+		b.WriteByte('#')
+		b.WriteString(cleanID)
+	}
+	if dur := formatToolDuration(durationMs); dur != "" {
+		b.WriteString(" (")
+		b.WriteString(dur)
+		b.WriteByte(')')
+	}
+	if cleanDetail := truncateStreamField(strings.TrimSpace(detail), 220); cleanDetail != "" {
+		b.WriteString(" => ")
+		b.WriteString(cleanDetail)
+	}
+	return b.String()
+}
+
+// formatToolFailLineWithMeta formats `[tool:fail] <name>[#<call_id>][ (exit N)][ (<duration>)][ => <detail>]`.
+func formatToolFailLineWithMeta(name, callID string, exitCode, durationMs int, detail string) string {
+	cleanName := truncateStreamField(strings.TrimSpace(name), 120)
+	cleanID := cleanToolCallID(callID)
+	if cleanName == "" && cleanID == "" {
+		cleanName = "tool"
+	}
+	var b strings.Builder
+	b.WriteString(toolFailPrefix)
+	b.WriteString(cleanName)
+	if cleanID != "" {
+		b.WriteByte('#')
+		b.WriteString(cleanID)
+	}
+	if exitCode != 0 {
+		fmt.Fprintf(&b, " (exit %d)", exitCode)
+	}
+	if dur := formatToolDuration(durationMs); dur != "" {
+		b.WriteString(" (")
+		b.WriteString(dur)
+		b.WriteByte(')')
+	}
+	if cleanDetail := truncateStreamField(strings.TrimSpace(detail), 220); cleanDetail != "" {
+		b.WriteString(" => ")
+		b.WriteString(cleanDetail)
+	}
+	return b.String()
 }

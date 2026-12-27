@@ -65,6 +65,7 @@ type caseRuntimeState struct {
 	memSecureIssueCases map[string]string
 	activeRunDiskMu     sync.Mutex
 	activeRunsMu        sync.Mutex
+	dockDirectives      map[dockDirectiveKey]dockDirective // guarded by activeRunsMu
 	activeRuns          map[string]activeRunEntry
 	residentSessions    map[residentSessionKey]int
 	residentDirs        map[residentSessionKey]string

@@ -602,3 +602,133 @@ func TestCaseProposalOverrideReleaseAutoMergeAndProject(t *testing.T) {
 		t.Fatalf("expected REL-504 included_cases to contain %s, got %v", propCase.ID, rel.IncludedCases)
 	}
 }
+
+func TestResolveCaseProposalDefaults(t *testing.T) {
+	// 1. No existing release, no override -> earliest active release + auto_merge_on_verify=true
+	d := app.ResolveCaseProposalDefaults("", false, []string{"REL-2026-01", "REL-2026-02"}, nil)
+	if d.TargetReleaseID != "REL-2026-01" || !d.AutoMergeOnVerify {
+		t.Fatalf("expected earliest active release + auto_merge=true, got %+v", d)
+	}
+
+	// 2. Explicit opt-out of release via JSON `{"target_release_id":""}`
+	var optOutRel app.CaseProposalOverride
+	if err := json.Unmarshal([]byte(`{"target_release_id":""}`), &optOutRel); err != nil {
+		t.Fatalf("unmarshal optOutRel: %v", err)
+	}
+	d = app.ResolveCaseProposalDefaults("", false, []string{"REL-2026-01"}, &optOutRel)
+	if d.TargetReleaseID != "" || d.AutoMergeOnVerify {
+		t.Fatalf("expected explicit empty release opt-out to clear both fields, got %+v", d)
+	}
+
+	// 3. Explicit opt-out of auto_merge via JSON `{"auto_merge_on_verify":false}`
+	var optOutMerge app.CaseProposalOverride
+	if err := json.Unmarshal([]byte(`{"auto_merge_on_verify":false}`), &optOutMerge); err != nil {
+		t.Fatalf("unmarshal optOutMerge: %v", err)
+	}
+	d = app.ResolveCaseProposalDefaults("", false, []string{"REL-2026-01"}, &optOutMerge)
+	if d.TargetReleaseID != "REL-2026-01" || d.AutoMergeOnVerify {
+		t.Fatalf("expected default release with explicit auto_merge=false, got %+v", d)
+	}
+
+	// 4. No active releases -> empty release and auto_merge=false
+	d = app.ResolveCaseProposalDefaults("", false, nil, nil)
+	if d.TargetReleaseID != "" || d.AutoMergeOnVerify {
+		t.Fatalf("expected empty defaults without active releases, got %+v", d)
+	}
+}
+
+func TestAdmitCase_AppliesDefaultReleaseAndRespectsExplicitOptOut(t *testing.T) {
+	ctx := context.Background()
+	store, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := app.NewService(store, declass.New())
+	secEP := zone.EndpointProfile{Name: "sec-gw", Zone: zone.Secure, ApprovedForSecure: true}
+	svc.WithEndpoints([]zone.EndpointProfile{secEP}).
+		WithRepos(map[string]string{"nerv": "/tmp/nerv-repo"})
+	if err := svc.ProvisionSeat(ctx, archetype.Seat{
+		SeatID: "seat-alpha", ArchetypeID: archetype.BackendDev, Zone: zone.Secure, Delegate: "codex",
+		RepoID: "nerv", EndpointProfile: "sec-gw", AllowedNamespaces: []string{"services/nerv/**"},
+	}, secEP); err != nil {
+		t.Fatal(err)
+	}
+
+	// Seed an active secure release.
+	if _, err := svc.PlanRelease(ctx, delivery.Release{
+		ReleaseID:    "REL-675-DEFAULT",
+		Version:      "v0.10.90",
+		Title:        "Default Target Release",
+		Zone:         zone.Secure,
+		State:        delivery.ReleasePlanning,
+		TestSchedule: []delivery.TestMilestone{{MilestoneID: "ms-1", Title: "Smoke"}},
+		Deployment:   delivery.DeploymentPlan{Environment: "staging", Strategy: "rolling", RollbackRef: "v0.10.89"},
+	}); err != nil {
+		t.Fatalf("PlanRelease: %v", err)
+	}
+
+	// Case 1: admit_case with nil override (e.g., 1-click approve from drawer/CLI/API) -> auto-applies default release + auto_merge_on_verify=true.
+	if err := svc.OpenIssue(ctx, delivery.Issue{
+		IssueID:  "ISS-675-1",
+		Title:    "기본 릴리즈 자동 편입 테스트",
+		Body:     "상세",
+		Zone:     zone.Secure,
+		Kind:     "bug",
+		Severity: delivery.SeverityMedium,
+		Status:   delivery.IssueTriaged,
+	}); err != nil {
+		t.Fatalf("OpenIssue 1: %v", err)
+	}
+	propCase1, dec1, err := svc.ProposeCaseForIssues(ctx, []string{"ISS-675-1"})
+	if err != nil {
+		t.Fatalf("ProposeCaseForIssues 1: %v", err)
+	}
+	if err := svc.ResolveDecisionVerified(ctx, propCase1.ID, dec1.DecisionID, "admit_case", "", "web:mgr"); err != nil {
+		t.Fatalf("ResolveDecisionVerified 1: %v", err)
+	}
+	loaded1, err := svc.LoadCase(ctx, propCase1.ID)
+	if err != nil {
+		t.Fatalf("LoadCase 1: %v", err)
+	}
+	if loaded1.TargetReleaseID != "REL-675-DEFAULT" || !loaded1.AutoMergeOnVerify {
+		t.Fatalf("expected default release REL-675-DEFAULT + auto_merge=true on nil override, got rel=%q auto_merge=%v", loaded1.TargetReleaseID, loaded1.AutoMergeOnVerify)
+	}
+	rels, err := svc.ListReleases(ctx, zone.Secure)
+	if err != nil {
+		t.Fatalf("ListReleases: %v", err)
+	}
+	if !slices.Contains(rels["REL-675-DEFAULT"].IncludedCases, propCase1.ID) {
+		t.Fatalf("expected REL-675-DEFAULT included_cases to contain %s, got %v", propCase1.ID, rels["REL-675-DEFAULT"].IncludedCases)
+	}
+
+	// Case 2: admit_case with explicit opt-out override (`target_release_id: ""`) -> honors opt-out.
+	if err := svc.OpenIssue(ctx, delivery.Issue{
+		IssueID:  "ISS-675-2",
+		Title:    "명시적 릴리즈 해제 존중 테스트",
+		Body:     "상세",
+		Zone:     zone.Secure,
+		Kind:     "bug",
+		Severity: delivery.SeverityMedium,
+		Status:   delivery.IssueTriaged,
+	}); err != nil {
+		t.Fatalf("OpenIssue 2: %v", err)
+	}
+	propCase2, dec2, err := svc.ProposeCaseForIssues(ctx, []string{"ISS-675-2"})
+	if err != nil {
+		t.Fatalf("ProposeCaseForIssues 2: %v", err)
+	}
+	var explicitOptOut app.CaseProposalOverride
+	if err := json.Unmarshal([]byte(`{"target_release_id":"","auto_merge_on_verify":false}`), &explicitOptOut); err != nil {
+		t.Fatalf("unmarshal explicitOptOut: %v", err)
+	}
+	if err := svc.ResolveDecisionVerifiedWithOverride(ctx, propCase2.ID, dec2.DecisionID, "admit_case", "", "web:mgr", &explicitOptOut); err != nil {
+		t.Fatalf("ResolveDecisionVerifiedWithOverride 2: %v", err)
+	}
+	loaded2, err := svc.LoadCase(ctx, propCase2.ID)
+	if err != nil {
+		t.Fatalf("LoadCase 2: %v", err)
+	}
+	if loaded2.TargetReleaseID != "" || loaded2.AutoMergeOnVerify {
+		t.Fatalf("expected explicit opt-out respected, got rel=%q auto_merge=%v", loaded2.TargetReleaseID, loaded2.AutoMergeOnVerify)
+	}
+}

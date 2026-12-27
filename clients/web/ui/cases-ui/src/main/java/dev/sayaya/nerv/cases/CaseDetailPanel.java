@@ -126,6 +126,9 @@ final class CaseDetailPanel {
             });
             overview = section(c, "overview");
             runs = section(c, "runs");
+            HTMLElement sessionCtrlSlot = add(runs, "div", "");
+            sessionCtrlSlot.id = "case-session-controls";
+            sessionCtrlSlot.className = "case-session-controls-slot";
             feedParent = add(runs, "div", "");
             feedParent.className = "case-runs-feed-slot";
             runsControls = add(runs, "div", "");
@@ -149,14 +152,53 @@ final class CaseDetailPanel {
         }
         HTMLElement summary = (HTMLElement) detailCard.querySelector(".case-stage-summary");
         panelAt(summary, "summary-links", panelRoot -> externalLinks(panelRoot, values(row, "external_links")), row.get("external_links"));
-        HTMLElement track = panelAt(summary, "summary-steps", panelRoot -> {
-            HTMLElement bar = add(panelRoot, "div", "");
-            bar.className = "stage-stepper";
-            bar.setAttribute("role", "group");
-            bar.setAttribute("aria-label", Labels.t("view.s021", "진행 단계"));
-        });
-        dynamicStageStepper(track, parseCaseSteps(row), state);
+        List<CaseStepItem> parsedSteps = parseCaseSteps(row);
+        if (parsedSteps.isEmpty()) {
+            HTMLElement track = panelAt(summary, "summary-steps", panelRoot -> {
+                HTMLElement bar = add(panelRoot, "div", "");
+                bar.className = "stage-stepper";
+                bar.setAttribute("role", "group");
+                bar.setAttribute("aria-label", Labels.t("view.s021", "진행 단계"));
+            });
+            dynamicStageStepper(track, parsedSteps, state);
+        }
 
+        HTMLElement strip = panelAt(summary, "summary-stage-strip", () -> {
+            HTMLElement el = add(root(), "div", "");
+            el.id = "case-stage-strip";
+            el.className = "stage-stepper nerv-stage-strip case-stage-strip";
+            el.setAttribute("role", "region");
+            el.setAttribute("aria-label", Labels.t("view.s021", "진행 단계"));
+        });
+        JSONArray stepsArr = new JSONArray();
+        for (int i = 0; i < parsedSteps.size(); i++) {
+            CaseStepItem item = parsedSteps.get(i);
+            JSONObject obj = new JSONObject();
+            obj.put("key", new JSONString(item.stepId == null || item.stepId.isEmpty() ? ("step-" + i) : item.stepId));
+            obj.put("title", new JSONString((i + 1) + ". " + (item.title == null ? "" : item.title)));
+            obj.put("status", new JSONString(item.status == null ? "pending" : item.status));
+            stepsArr.set(i, obj);
+        }
+        Host.patchStageStrip(strip, stepsArr.toString(), state);
+        boolean caseHasActiveRun = !values(row, "active_runs").isEmpty() || "cell_running".equals(state);
+        Host.setCaseTurnActive(caseHasActiveRun);
+        Host.onPageCleanup(() -> Host.setCaseTurnActive(false));
+
+        HTMLElement sessionCtrlSlotEl = (HTMLElement) detailCard.querySelector("#case-session-controls");
+        if (sessionCtrlSlotEl != null) {
+            String assignedSeat = str(row, "assigned_seat").trim();
+            String assignedSess = str(row, "assigned_session").trim();
+            panelAt(sessionCtrlSlotEl, "case-session-controls", () -> {
+                Object ctrlBridge = jsinterop.base.Js.asPropertyMap(DomGlobal.window).get("__nervSessionControls");
+                if (ctrlBridge != null && !assignedSeat.isEmpty() && !assignedSess.isEmpty()) {
+                    jsinterop.base.JsPropertyMap<Object> bridgeMap = jsinterop.base.Js.asPropertyMap(ctrlBridge);
+                    Object fn = bridgeMap.get("mountCaseControls");
+                    if (fn != null) {
+                        ((elemental2.core.Function) fn).call(ctrlBridge, root(), assignedSeat, assignedSess);
+                    }
+                }
+            }, assignedSeat, assignedSess);
+        }
         String resolvedDetailSess = host.resolveCaseSessionTitle(str(row, "assigned_seat"), str(row, "assigned_session"), str(row, "goal"));
         panelAt(overview, "overview", () -> renderOverviewMetrics(payload, row), resolvedDetailSess,
                 fields(payload, "workspaces", "can_assign_case_workspace", "active_releases"),

@@ -164,8 +164,8 @@ final class CaseOutputRenderer {
             String key = str(ar, "run_id");
             String arSessTitle = host.resolveCaseSessionTitle(str(ar, "seat_id"), str(ar, "session_id"), "");
             HTMLElement item = panelAt(outputList, "live/" + (key.isEmpty() ? i : key), () -> renderLiveOutput(ar, reqSum, reqFull),
-                    fields(ar, "seat_id", "delegate", "task_id", "session_id", "mode", "waiting_for_peers", "compacting", "compaction_note"), arSessTitle, reqSum, reqFull);
-            updateLiveOutput(item, rawOut);
+                    fields(ar, "seat_id", "delegate", "task_id", "session_id", "mode", "waiting_for_peers", "compacting", "compaction_note", "started_at"), arSessTitle, reqSum, reqFull);
+            updateLiveOutput(item, rawOut, str(ar, "started_at"));
         }
 
         int shown = 0;
@@ -215,10 +215,25 @@ final class CaseOutputRenderer {
         } else {
             add(meta, "small", bool(ar, "waiting_for_peers") ? Labels.t("cases.peerWait", "동료 응답 대기") : Labels.t("cases.s159", "실시간 출력 중")).setAttribute("data-tone", "active");
         }
+        if ((Host.canOperate() || Host.canManage()) && !str(ar, "run_id").isEmpty() && !"pipeline".equals(str(ar, "mode"))) {
+            String runId = str(ar, "run_id");
+            String caseId = str(ar, "case_id");
+            String seatId = str(ar, "seat_id");
+            String startedAt = str(ar, "started_at");
+            String phaseText = bool(ar, "compacting")
+                    ? Labels.t("cases.compacting", "컨텍스트 압축 중")
+                    : (str(ar, "task_id").isEmpty() ? Labels.t("cases.s159", "실시간 출력 중") : str(ar, "task_id"));
+            HTMLElement stopBtn = add(meta, "button", Labels.t("cases.stopRun", "중단"));
+            stopBtn.setAttribute("type", "button");
+            stopBtn.className = "case-live-stop-btn";
+            final String actorLabel = who;
+            stopBtn.addEventListener("click", evt -> Host.requestStopRun(runId, caseId, seatId, actorLabel, phaseText, startedAt));
+        }
 
         renderRequestBlock(item, reqSum, reqFull);
         renderCurrentTaskBlock(item, str(ar, "task_id"), str(ar, "mode"));
         add(item, "span", Labels.t("cases.s165", "최근 출력") + ":").className = "agent-io-kicker agent-response-label";
+        add(item, "div", "").className = "agent-live-activity";
         add(item, "div", "").className = "agent-output-tail";
         HTMLDetailsElement exp = (HTMLDetailsElement) DomGlobal.document.createElement("details");
         exp.className = "agent-output-expand agent-response-expand";
@@ -228,12 +243,25 @@ final class CaseOutputRenderer {
         bindOutputExpandToggle(item, exp);
     }
 
-    void updateLiveOutput(HTMLElement item, String text) {
+    void updateLiveOutput(HTMLElement item, String text, String startedAtIso) {
         String clean = text == null ? "" : text.trim();
-        String tail = markdownTail(clean, 4);
+        HTMLElement liveEl = (HTMLElement) item.querySelector(":scope > .agent-live-activity");
         HTMLElement tailEl = (HTMLElement) item.querySelector(":scope > .agent-output-tail");
         HTMLDetailsElement exp = (HTMLDetailsElement) item.querySelector(":scope > details.agent-response-expand");
         HTMLElement fullEl = exp == null ? null : (HTMLElement) exp.querySelector(":scope > .agent-output-full");
+        if (liveEl != null) {
+            String prev = liveEl.getAttribute("data-live-raw");
+            if (prev == null || !prev.equals(clean)) {
+                liveEl.setAttribute("data-live-raw", clean);
+                Host.renderLiveActivity(liveEl, clean, true, startedAtIso == null ? "" : startedAtIso);
+            }
+            CaseDetailPanel.setElementVisible(liveEl, true);
+            CaseDetailPanel.setElementVisible(tailEl, false);
+            CaseDetailPanel.setElementVisible((HTMLElement) item.querySelector(":scope > .agent-response-label"), !clean.isEmpty());
+            CaseDetailPanel.setElementVisible(exp, false);
+            return;
+        }
+        String tail = markdownTail(clean, 4);
         boolean expandedTextAvailable = isExpandedOutputNeeded(clean, tail);
         if (!expandedTextAvailable && exp != null && exp.open) {
             exp.open = false;

@@ -1,3 +1,4 @@
+  const inboxState$ = rx ? new rx.BehaviorSubject(null) : null;
   // Global context-preserving Approval Queue Drawer (#inbox-drawer) — state owned by DrawerStore (CASE-NERV-823)
   function isInboxDrawerMutuallyExclusiveWithDock() {
     if (typeof window === "undefined") return false;
@@ -28,6 +29,7 @@
         rx.distinctUntilChanged()
       )
       .subscribe(() => {
+        inboxState$?.next(null);
         if (!DrawerStore.isInboxOpen()) return;
         if (zone !== "secure") closeInboxDrawer();
         else refreshInboxDrawer();
@@ -154,6 +156,7 @@
   }
 
   function mountInboxDrawerSurface(data) {
+    inboxState$?.next({payloadText: JSON.stringify(data)});
     const drawerRenderer = modules.get("inbox_drawer");
     if (typeof drawerRenderer !== "function") return false;
     drawerRenderer(JSON.stringify(data || {}), "inbox-drawer-body");

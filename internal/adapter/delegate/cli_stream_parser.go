@@ -384,9 +384,22 @@ func parseMagiFrame(tp, tpLower string, obj map[string]any) (string, bool) {
 		case "note", "system.note", "notice", "harness.note":
 			msg := jsonStringField(dataMap, "note", "message", "detail", "text", "reason")
 			return formatMagiHarnessNotice("[note]", "", "", msg), true
+		case "harness.intervention", "harness.guardrail", "harness.policy", "guardrail", "policy.note":
+			toolName := jsonStringField(dataMap, "name", "tool", "policy", "rule")
+			msg := jsonStringField(dataMap, "message", "note", "detail", "text", "reason")
+			return formatMagiHarnessNotice("[harness]", toolName, "", msg), true
 		case "warning", "harness.warning":
 			msg := jsonStringField(dataMap, "message", "note", "detail", "text", "reason")
 			return formatMagiHarnessNotice("[warning]", "", "", msg), true
+		case "part.delta", "thinking.delta", "reasoning.delta", "thought.delta":
+			deltaKind := strings.ToLower(jsonStringField(dataMap, "kind", "partKind", "part_kind"))
+			if deltaKind == "reasoning" || deltaKind == "thinking" || tpLower != "part.delta" {
+				txt := jsonStringField(dataMap, "delta", "thinking", "reasoning", "thought", "text")
+				if line := formatThinkingLine(txt); line != "" {
+					return line, true
+				}
+			}
+			return "", true
 		case "part.appended":
 			role, _ := dataMap["role"].(string)
 			if part, ok := dataMap["part"].(map[string]any); ok {
@@ -413,7 +426,11 @@ func parseMagiFrame(tp, tpLower string, obj map[string]any) (string, bool) {
 							if line, ok := formatSubagentToolCall(name, rawArgs); ok {
 								return line, true
 							}
-							return formatToolCallLine("[tool] ", name, rawArgs), true
+							callID := jsonStringField(tc, "callId", "call_id", "id")
+							if callID == "" {
+								callID = jsonStringField(part, "callId", "call_id")
+							}
+							return formatToolStartLine(name, callID, rawArgs), true
 						}
 					}
 				}
@@ -422,25 +439,33 @@ func parseMagiFrame(tp, tpLower string, obj map[string]any) (string, bool) {
 					if tr == nil {
 						tr = part
 					}
+					callID := jsonStringField(tr, "callId", "call_id", "id")
+					if callID == "" {
+						callID = jsonStringField(part, "callId", "call_id")
+					}
+					durMs, _ := toolFailMapInt(tr, "durationMs", "duration_ms")
 					errMsg := toolFailMapString(tr, "error", "err")
 					exitCode, _ := toolFailMapInt(tr, "exitCode", "exit_code")
 					isErr := toolFailMapBool(tr, "isError", "is_error", "failed") || errMsg != "" || exitCode != 0
+					name := toolFailMapString(tr, "name", "tool", "toolName")
+					if name == "" {
+						name = toolFailMapString(part, "name", "tool")
+					}
+					detail := errMsg
+					if detail == "" {
+						detail = extractToolResultText(tr["output"])
+					}
+					if detail == "" {
+						detail = extractToolResultText(tr["content"])
+					}
+					if detail == "" {
+						detail = toolFailMapString(tr, "text", "message")
+					}
 					if isErr {
-						name := toolFailMapString(tr, "name", "tool", "toolName")
-						if name == "" {
-							name = toolFailMapString(part, "name", "tool")
-						}
-						detail := errMsg
-						if detail == "" {
-							detail = extractToolResultText(tr["output"])
-						}
-						if detail == "" {
-							detail = extractToolResultText(tr["content"])
-						}
-						if detail == "" {
-							detail = toolFailMapString(tr, "text", "message")
-						}
-						return formatToolFailLine(name, exitCode, detail), true
+						return formatToolFailLineWithMeta(name, callID, exitCode, durMs, detail), true
+					}
+					if callID != "" || durMs > 0 {
+						return formatToolDoneLine(name, callID, durMs, detail), true
 					}
 				}
 				kindLower := strings.ToLower(strings.TrimSpace(kind))
@@ -477,10 +502,13 @@ func parseMagiFrame(tp, tpLower string, obj map[string]any) (string, bool) {
 				if line, ok := formatSubagentToolCall(toolName, rawArgs); ok {
 					return line, true
 				}
-				return formatToolCallLine("[tool] ", toolName, rawArgs), true
+				callID := jsonStringField(dataMap, "callId", "call_id", "id")
+				return formatToolStartLine(toolName, callID, rawArgs), true
 			}
 			return "", true
 		case "tool.finished", "tool.failed", "tool.error":
+			callID := jsonStringField(dataMap, "callId", "call_id", "id")
+			durMs, _ := toolFailMapInt(dataMap, "durationMs", "duration_ms")
 			errMsg := toolFailMapString(dataMap, "error", "err", "message")
 			exitCode, _ := toolFailMapInt(dataMap, "exitCode", "exit_code")
 			status := strings.ToLower(toolFailMapString(dataMap, "status"))
@@ -488,13 +516,17 @@ func parseMagiFrame(tp, tpLower string, obj map[string]any) (string, bool) {
 				toolFailMapBool(dataMap, "failed", "isError", "is_error") ||
 				status == "failed" || status == "error" ||
 				errMsg != "" || exitCode != 0
+			name := toolFailMapString(dataMap, "tool", "name", "command")
 			if failed {
-				name := toolFailMapString(dataMap, "tool", "name", "command")
 				detail := errMsg
 				if detail == "" {
 					detail = extractToolResultText(dataMap["output"])
 				}
-				return formatToolFailLine(name, exitCode, detail), true
+				return formatToolFailLineWithMeta(name, callID, exitCode, durMs, detail), true
+			}
+			detail := extractToolResultText(dataMap["output"])
+			if callID != "" || durMs > 0 || detail != "" {
+				return formatToolDoneLine(name, callID, durMs, detail), true
 			}
 			return "", true
 		case "child.started", "subagent.started", "spawn.started":
@@ -516,6 +548,11 @@ func parseMagiFrame(tp, tpLower string, obj map[string]any) (string, bool) {
 			return formatSubagentLine("fail", role, errMsg), true
 		case "council.convened":
 			return "[council] consensus review started", true
+		case "council.progress", "council.hint", "council.note":
+			if hint := jsonStringField(dataMap, "progressHint", "hint", "message", "text", "note"); hint != "" {
+				return "[council] " + truncateStreamField(hint, 500), true
+			}
+			return "", true
 		case "council.verdict":
 			member, _ := dataMap["member"].(string)
 			decision, _ := dataMap["decision"].(string)
@@ -592,11 +629,39 @@ func parseOpenCodeFrame(obj map[string]any) (string, bool) {
 					}
 				}
 			}
-			prefix := "[tool] "
+			callID := jsonStringField(part, "callID", "callId", "call_id", "id")
+			stLower := ""
 			if state != nil {
-				if st, _ := state["status"].(string); strings.EqualFold(st, "error") || strings.EqualFold(st, "failed") {
-					prefix = "[tool:fail] "
+				stLower = strings.ToLower(strings.TrimSpace(jsonStringField(state, "status")))
+			}
+			if stLower == "running" || stLower == "pending" || stLower == "started" {
+				var inp any
+				if state != nil {
+					inp = state["input"]
 				}
+				return formatToolStartLine(name, callID, inp), true
+			}
+			if (stLower == "completed" || stLower == "done") && callID != "" {
+				var outStr string
+				var durMs int
+				if state != nil {
+					if rawOut, _ := state["output"].(string); strings.TrimSpace(rawOut) != "" {
+						outStr = rawOut
+					}
+					durMs, _ = toolFailMapInt(state, "durationMs", "duration_ms")
+				}
+				return formatToolDoneLine(name, callID, durMs, outStr), true
+			}
+			prefix := "[tool] "
+			if stLower == "error" || stLower == "failed" {
+				if callID != "" {
+					var errStr string
+					if state != nil {
+						errStr = jsonStringField(state, "error", "output")
+					}
+					return formatToolFailLineWithMeta(name, callID, 0, 0, errStr), true
+				}
+				prefix = "[tool:fail] "
 			}
 			var argsStr, outStr string
 			if state != nil {
@@ -646,10 +711,21 @@ func parseClaudeFrame(obj map[string]any) (string, bool) {
 			for _, c := range content {
 				if cm, ok := c.(map[string]any); ok {
 					cType, _ := cm["type"].(string)
-					if strings.EqualFold(cType, "tool_result") && toolFailMapBool(cm, "is_error", "isError") {
-						name := toolFailMapString(cm, "name", "tool_name", "tool_use_id")
-						detail := extractToolResultText(cm["content"])
-						parts = append(parts, formatToolFailLine(name, 0, detail))
+					if strings.EqualFold(cType, "tool_result") {
+						if toolFailMapBool(cm, "is_error", "isError") {
+							name := toolFailMapString(cm, "name", "tool_name", "tool_use_id")
+							detail := extractToolResultText(cm["content"])
+							parts = append(parts, formatToolFailLine(name, 0, detail))
+							continue
+						}
+						callID := jsonStringField(cm, "tool_use_id", "call_id", "id")
+						if callID != "" {
+							name := jsonStringField(cm, "name", "tool_name")
+							detail := extractToolResultText(cm["content"])
+							if line := formatToolDoneLine(name, callID, 0, detail); line != "" {
+								parts = append(parts, line)
+							}
+						}
 						continue
 					}
 					if strings.EqualFold(cType, "thinking") || strings.EqualFold(cType, "reasoning") {
@@ -676,7 +752,8 @@ func parseClaudeFrame(obj map[string]any) (string, bool) {
 							parts = append(parts, line)
 							continue
 						}
-						parts = append(parts, formatToolCallLine("[tool] ", name, cm["input"]))
+						callID := jsonStringField(cm, "id", "call_id")
+						parts = append(parts, formatToolStartLine(name, callID, cm["input"]))
 					}
 				}
 			}
