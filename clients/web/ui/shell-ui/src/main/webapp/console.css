@@ -6101,42 +6101,52 @@ md-chip-set:not(:last-child),
 
 /* Unified Team · Companion Hub live strip & 5-tab detail view */
 .team-hub-live-strip {
-  margin-bottom: 0.75rem;
+  font-variant-numeric: tabular-nums;
 }
-.team-hub-strip-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.45rem;
-  align-items: center;
+.team-hub-live-strip > summary {
+  min-height: 48px;
+  color: var(--md-sys-color-primary);
+  font-size: var(--md-sys-typescale-title-small-size);
+}
+.team-hub-run-count {
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: var(--md-sys-typescale-label-large-size);
 }
 .team-hub-pill-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-  margin-top: 0.55rem;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
+  gap: 8px;
+  padding: 4px 8px 8px;
 }
 .team-hub-seat-pill {
-  display: inline-flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: 0.45rem;
-  padding: 0.4rem 0.75rem;
-  border-radius: var(--md-sys-shape-corner-small, 4px);
+  gap: 4px 8px;
+  padding: 10px 12px;
+  min-height: 48px;
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  border-radius: var(--md-sys-shape-corner-small);
   border: 1px solid var(--md-sys-color-outline-variant);
   background: var(--md-sys-color-surface-container);
   color: var(--md-sys-color-on-surface);
   font-family: inherit;
-  font-size: 0.8rem;
+  font-size: var(--md-sys-typescale-label-large-size);
   cursor: pointer;
-  transition: border-color 140ms ease, background-color 140ms ease;
 }
 .team-hub-seat-pill:hover,
 .team-hub-seat-pill:focus-visible {
-  border-color: color-mix(in srgb, var(--md-sys-color-primary) 75%, transparent);
-  background: color-mix(in srgb, var(--md-sys-color-primary) 14%, transparent);
-  outline: none;
+  background: color-mix(in srgb, var(--md-sys-color-primary) 10%, var(--md-sys-color-surface));
+}
+.team-hub-seat-pill:focus-visible {
+  outline: 2px solid var(--md-sys-color-primary);
+  outline-offset: 2px;
 }
 .team-hub-seat-meta {
-  font-size: 0.74rem;
+  grid-column: 1 / -1;
+  font-size: var(--md-sys-typescale-label-medium-size);
   color: var(--md-sys-color-on-surface-variant);
 }
 #nerv-view:has(> #seat-hub-tabs) {
@@ -7099,6 +7109,22 @@ md-chip-set:not(:last-child),
     width: auto;
   }
 }
+}
+
+@layer responsive {
+  /* Keep the three disclosures aligned and make the full row tappable. */
+  #nerv-view > :is(.team-hub-live-strip, .new-seat-panel:not([open]), .judge-agent-panel:not([open])) {
+    padding: 4px;
+  }
+  #nerv-view > :is(.new-seat-panel, .judge-agent-panel) > summary {
+    display: flex;
+    min-height: 48px;
+  }
+  /* Share a row only while both forms are closed. */
+  #nerv-view:has(> .new-seat-panel:not([open]) + .judge-agent-panel:not([open]))
+    > :is(.new-seat-panel, .judge-agent-panel) {
+    grid-column: auto;
+  }
 }
 @layer components {
 /* Settings, Doctor, Cost Telemetry, Scheduler, & Inline Form Panels */

@@ -182,7 +182,7 @@
   "seats.sendingStatus": "Sending...",
   "seats.workspaceRepoOnlyHint": "In a workspace, companions can only be bound to workspace repositories.",
   "seats.openRuntimeActivity": "View runtime & activity",
-  "seats.hub.liveStripTitle": "Live Team · Companion Overview",
+  "seats.hub.liveStripTitle": "Companions ({0})",
   "seats.hub.openSwimlane": "Workload Swimlane Board",
   "seats.hub.openCost": "Cost & Quality Analytics",
   "seats.hub.runningCount": "{0} running",
