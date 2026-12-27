@@ -146,6 +146,7 @@ func (s *Service) integrateAndVerifyPactRepos(env *pactExecutionEnv) ([]string, 
 			); err != nil {
 				return nil, nil, ExecuteSummary{}, false, err
 			}
+			s.syncPeerArchives(ctx, p.CaseID)
 			s.pruneCaseCheckpoints(ctx, p.CaseID)
 			return repoOrder, byRepo, ExecuteSummary{CaseID: p.CaseID, ExecutionOrder: env.order, Discarded: true}, true, nil
 		}
@@ -300,6 +301,7 @@ func (s *Service) publishAndAdvancePactRepos(env *pactExecutionEnv, repoOrder []
 	var learningError string
 	var issueSyncError string
 	if err == nil {
+		s.syncPeerArchives(ctx, p.CaseID)
 		issueSyncError = s.syncLinkedIssuesAfterCaseVerified(ctx, &caseflow.Case{ID: p.CaseID, Zone: p.Zone}, "", "", "")
 		s.pruneCaseCheckpoints(ctx, p.CaseID)
 		if learningErr := s.applyLearning(ctx, p.CaseID, plan); learningErr != nil {

@@ -453,6 +453,9 @@ func (s *Service) cascadeArchiveForRelease(ctx context.Context, rel delivery.Rel
 			err = s.validateCaseArchive(c, archived)
 			if err == nil {
 				_, err = s.persistCaseArchive(c, archived)
+				if err == nil {
+					err = s.syncPeerArchivesLocked(ctx, c.ID)
+				}
 			}
 		}
 		if err != nil || c == nil {
