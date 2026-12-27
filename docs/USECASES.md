@@ -354,7 +354,7 @@ sequenceDiagram
 
 ```mermaid
 sequenceDiagram
-    actor Manager as 관리자 (/cases, /agents, CLI)
+    actor Manager as 관리자 (/work/cases, /agents, CLI)
     participant Svc as app.Service
     participant Del as CLIDelegate (실행 중 프로세스)
     participant Dossier as RoleDossier

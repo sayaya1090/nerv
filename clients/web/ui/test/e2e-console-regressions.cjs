@@ -601,8 +601,10 @@ async function testReleasesMultiActiveAndPlanForm(browser) {
   assert.equal(filledState.hasRemove, true);
   await verifier.waitFor({state: 'visible'});
   assert.deepEqual(await verifier.locator('md-select-option').evaluateAll(opts => opts.map(o => o.value)), ['', 'qa-a', 'qa-b']);
-  await verifier.click();
-  await verifier.locator('[value="qa-a"]').click();
+  await page.evaluate(() => window.__nervGuideRx.dispatch([
+    {type: 'fill', selector: '[data-milestone-id="stg-ci"] [data-ms-field="owner_seat"]', value: 'qa-a'},
+  ]));
+  await page.waitForFunction(() => document.querySelector('[data-milestone-id="stg-ci"] [data-ms-field="owner_seat"]')?.value === 'qa-a');
   await page.route('**/api/projects/nerv-staging', route => route.fulfill({json: {}}));
   const request = page.waitForRequest(req => req.url().endsWith('/api/projects/nerv-staging'));
   await page.locator('#proj-submit-btn').click();

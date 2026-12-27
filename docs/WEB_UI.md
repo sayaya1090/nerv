@@ -124,7 +124,7 @@ GWT의 기본 링커(`std` / `IFrameLinker`)는 컴파일된 각 모듈을 **별
 | `__nerv_slice_agents` | `shell-ui` (`console.js`) | `shell-ui` 맥박 바, `seats-ui`, `agents-ui` | 대의원 가용 상태 슬라이스. `delegate.*`, `seat.*` 이벤트를 `seat_id`/`delegate` 단위로 접어 보관합니다. |
 | `__nerv_stream_status` | `shell-ui` (`console.js`) | `shell-ui` 상태줄, 전 화면 모듈 | 연결 상태(`live`/`resyncing`/`offline`)와 구역. `resyncing`, `offline` 동안 화면은 기존 내용을 유지합니다. |
 | `__nerv_zone_context` | `shell-ui` (구역 전환기) | 전 화면 모듈 | 현재 열람 구역 모드(`secure` \| `open`)와 서버가 확인한 세션 열람 권한(`canReadSecure`). |
-| `__nerv_go` | `shell-ui` (`Router`) | 전 화면 모듈 | Clean URL 경로 이동(`go("/cases/CASE-18")`, `go("/inbox?focus=dec_20261128_002")`). |
+| `__nerv_go` | `shell-ui` (`Router`) | 전 화면 모듈 | Clean URL 경로 이동(`go("/work/cases/CASE-18")`, `go("/inbox?focus=dec_20261128_002")`). |
 | `__nerv_labels` | `shell-ui` (`console.js`) | 전 화면 모듈 (`ui-components` `Labels.t(key, fallback)`) | 현재 로케일의 병합 언어팩(동결 객체). 언어를 바꾸면 새 팩으로 교체하고 현재 화면을 다시 그립니다(§3.4). |
 
 ### 3.2 두 가지 필수 DOM 불변식 (`handbook` 실전 회귀 방지 규칙)
@@ -267,9 +267,9 @@ flowchart LR
   - 사용자 탐색 시에는 좌측 레일 동위 이동(`lateral-next`/`lateral-prev`)과 상위 목록 ↔ 상세 드릴다운(`depth-down`/`depth-up`, View Transitions API 및 계층 브레드크럼 연동)을 구분해 무엇이 어떤 깊이로 전환되는지 시각적으로 전달합니다.
 - **업무 탐색**은 `/work`에서 시작한다. 케이스, 루틴, 실행 이력 탭은 각각 `/work/cases`, `/work/routines`, `/work/runs`를 사용한다. 컴패니언 상세의 업무 탭도 같은 목록에 담당자 조건을 적용한다. `/cases`와 `/routines?run=…` 링크는 [업무 조회와 실행 경계](ADR-916-work.md)에 따라 기존 대상을 유지한다.
 - **컴패니언 업무 현황**은 `AgentsWorkloadMatrix`에서 제공한다. 케이스 목록은 담당자와 배정 동작을 카드에 유지한다.
-- **단계별 칸반 보드, 모바일 스냅 캐러셀, 다중 이슈 트리아지/종결, 결정 전 실시간 스티어링 콕핏, 케이스 상세 세로형 `FlowGraph` DAG**: 케이스 목록을 4단계 칸반 레인으로 정렬하며(760px 이하 모바일에서는 단계 바로가기 알약, 이전/다음 탐색, 세로 전체 펼치기 토글을 갖춘 스냅 캐러셀로 전환됨), 카드 제목(`h2.card-link-title`)과 케이스 코드(`code.card-link-code`, 키보드 `Enter`/`Space` 지원) 또는 `상세 보기` 버튼을 누르면 즉시 케이스 상세(`/cases/<id>`)로 진입합니다.
+- **단계별 칸반 보드, 모바일 스냅 캐러셀, 다중 이슈 트리아지/종결, 결정 전 실시간 스티어링 콕핏, 케이스 상세 세로형 `FlowGraph` DAG**: 케이스 목록을 4단계 칸반 레인으로 정렬하며(760px 이하 모바일에서는 단계 바로가기 알약, 이전/다음 탐색, 세로 전체 펼치기 토글을 갖춘 스냅 캐러셀로 전환됨), 카드 제목(`h2.card-link-title`)과 케이스 코드(`code.card-link-code`, 키보드 `Enter`/`Space` 지원) 또는 `상세 보기` 버튼을 누르면 즉시 케이스 상세(`/work/cases/<id>`)로 진입합니다.
   - **다중 이슈 묶음 배정 및 에이전트 댓글 종결 (`details.issue-triage-panel`)**: `/work/cases` 상단 트리아지 패널에서 인입된 여러 이슈를 다중 선택해 새 케이스로 묶어 발행하거나 진행 중인 케이스에 일괄 배정(`POST /api/issues/triage`)할 수 있습니다. 케이스 없이 종결할 수 있는 중복/불필요 이슈나 검증이 완료된 이슈는 담당 좌석이 종결 댓글을 작성해 닫을 수 있으며(`POST /api/issues/{id}/close`, 외부 트래커 이슈 및 GitLab MR 닫기 연동 지원), 아직 조사 중인 미검증 이슈는 `completed` 종결이 차단되어 릴리즈 검증 조건 우회를 막습니다.
-  - **결정 전 에이전트 수신 요청 및 최근 출력 열람과 개입/스티어링 동선 (`#case-steering-cockpit`, `#case-agent-output-feed`, `.case-output-preview`, `.agent-recent-output`)**: 관리자가 에이전트가 **무엇을 요청받았고(`받은 요청`: `request_summary`, `request_prompt`) 그에 대해 지금 무엇을 출력하고 있는지(`최근 출력`: `latest_output`, `excerpt`)** 함께 읽어야 이탈 여부를 판단해 간섭할 수 있으므로, 세 화면 모두에 요청-출력 쌍 뷰어와 직통 제어기를 배치했습니다. ① `/work/cases` 칸반 카드에는 `받은 요청` 한 줄과 `최근 출력` 핵심 줄 미리보기(`.case-output-preview`), **`개입 / 스티어링`** 바로가기 버튼(`.case-steer-shortcut-btn`)을 표시하고, ② `/cases/<id>` 최상단 **결정 전 실시간 개입 및 스티어링 콕핏** 상단에는 가동 프로세스 및 최근 조사/실행/중단 턴의 `받은 요청`(`전달된 요청 전문 펼치기` 포함)과 `최근 출력`(3~4줄 요약 + `최근 출력 전문 펼치기` `details.agent-output-expand`, `에이전트 출력 원문, 미검증` 배지)을 나란히 제시한 뒤 그 아래 이탈 교정 프리셋 칩 3종, 좌석/세션 선택, `Role Dossier` 상시 고정 체크박스(`#steer-pin-dossier`), 3가지 실행 모드(`방향 교정 지시 전달` `nudge`, `중단 후 방향 재설정` `interrupt_and_steer`, `즉시 일시중단` `interrupt` — `POST /api/cases/{id}/steer`, 독립 `steering` 락 사용)를 배치했으며, ③ `/agents` 런타임 카드에도 대의원별 `받은 요청`과 `최근 출력`(`.agent-recent-output`), **`방향 개입`**, **`즉시 중단`** 버튼을 함께 제공합니다. `secure` 케이스 또는 `secure` 좌석/태스크의 요청과 출력은 `open` 구역 열람자에게 절대 노출되지 않습니다.
+  - **결정 전 에이전트 수신 요청 및 최근 출력 열람과 개입/스티어링 동선 (`#case-steering-cockpit`, `#case-agent-output-feed`, `.case-output-preview`, `.agent-recent-output`)**: 관리자가 에이전트가 **무엇을 요청받았고(`받은 요청`: `request_summary`, `request_prompt`) 그에 대해 지금 무엇을 출력하고 있는지(`최근 출력`: `latest_output`, `excerpt`)** 함께 읽어야 이탈 여부를 판단해 간섭할 수 있으므로, 세 화면 모두에 요청-출력 쌍 뷰어와 직통 제어기를 배치했습니다. ① `/work/cases` 칸반 카드에는 `받은 요청` 한 줄과 `최근 출력` 핵심 줄 미리보기(`.case-output-preview`), **`개입 / 스티어링`** 바로가기 버튼(`.case-steer-shortcut-btn`)을 표시하고, ② `/work/cases/<id>` 최상단 **결정 전 실시간 개입 및 스티어링 콕핏** 상단에는 가동 프로세스 및 최근 조사/실행/중단 턴의 `받은 요청`(`전달된 요청 전문 펼치기` 포함)과 `최근 출력`(3~4줄 요약 + `최근 출력 전문 펼치기` `details.agent-output-expand`, `에이전트 출력 원문, 미검증` 배지)을 나란히 제시한 뒤 그 아래 이탈 교정 프리셋 칩 3종, 좌석/세션 선택, `Role Dossier` 상시 고정 체크박스(`#steer-pin-dossier`), 3가지 실행 모드(`방향 교정 지시 전달` `nudge`, `중단 후 방향 재설정` `interrupt_and_steer`, `즉시 일시중단` `interrupt` — `POST /api/cases/{id}/steer`, 독립 `steering` 락 사용)를 배치했으며, ③ `/agents` 런타임 카드에도 대의원별 `받은 요청`과 `최근 출력`(`.agent-recent-output`), **`방향 개입`**, **`즉시 중단`** 버튼을 함께 제공합니다. `secure` 케이스 또는 `secure` 좌석/태스크의 요청과 출력은 `open` 구역 열람자에게 절대 노출되지 않습니다.
   - **실행 제어, 한 줄 하단 액션 바 및 세로 의존성 그래프**: 상세 화면에서는 연결된 외부 이슈/PR 바로가기 링크, `secure` 관리자 전용 케이스 실행 제어 패널(읽기 전용 격리 원인 조사 `POST /api/cases/{id}/investigate`, `Pact` JSON 검증 및 비준 상정 `POST /api/cases/{id}/pact/submit`, 비준 확정 `POST /api/cases/{id}/pact/ratify`, `-enable-execution` 기동 시 격리 셀 실행 `POST /api/cases/{id}/run`), 위에서 아래로 진행되는 `Pact` 태스크/결정 세로 의존성 방향 그래프(`FlowGraph`), 태스크 실행 칸반 보드를 함께 렌더링합니다. 개요 탭 하단에는 `← 목록으로`, `수행 맡기기(#solve-case-btn)`, 보호 경로 상태 배지/요청 버튼(`.case-protected-pill` / `#request-protected-paths-btn` / `#pending-protected-paths-btn`)을 한 줄 액션 바(`.case-solve-actions`)로 정렬해 좁은 폭(우측 독 열림·모바일)에서도 깨지지 않게 표시합니다.
 
 ### 4.2.1 전역 에이전트 독 (`shell-ui` Agent Dock)
@@ -315,7 +315,7 @@ flowchart LR
 2. **GWT 캐시 헤더 불변식**:
    - `index.html`, `*/<module>.nocache.js`, `/api/*`: `Cache-Control: no-store` (코드 재컴파일 시 브라우저가 구버전 부트스트랩 스크립트를 잡는 현상 차단)
    - `*/<md5>.cache.js`, `/vendor/*`, `/fonts/*`: `Cache-Control: public, max-age=31536000, immutable`
-3. **Clean URL 분리 (`handbook` #166 규약)**: `/cases/CASE-18` 같은 브라우저 직접 진입 경로는 `Accept` 헤더가 `text/html`을 포함하고 `application/json`이 아닐 때만 `shell-ui`의 `index.html`로 폴백하며, API 경로(`/api/*`)와 절대 섞이지 않게 분리합니다.
+3. **Clean URL 분리 (`handbook` #166 규약)**: `/work/cases/CASE-18` 같은 브라우저 직접 진입 경로는 `Accept` 헤더가 `text/html`을 포함하고 `application/json`이 아닐 때만 `shell-ui`의 `index.html`로 폴백하며, API 경로(`/api/*`)와 절대 섞이지 않게 분리합니다.
 4. **단일 바이너리 내장 콘솔 기본 서빙 및 작업 디렉터리 무신뢰 원칙 (`go:embed`)**: `make build-embedded` / `make install`로 컴파일된 `nerv-web`은 검증된 콘솔 정적 자산을 바이너리 내부에 내장해 서빙합니다. 실행 당시 현재 작업 디렉터리(`cwd`) 아래의 임의 정적 파일은 절대 자동 로드하지 않으며, 개발자가 `-static <dir>` 플래그를 명시했을 때만 외부 디렉터리 자산을 사용합니다.
 
 ---
@@ -335,11 +335,11 @@ flowchart LR
 ## 7. 최근 UX/IA 개편, 안전장치·모션·키보드 및 케이스-릴리즈 연동 규약 (`#423` ~ `#490`)
 
 1. **6개 압축 레일 IA, 컴패니언 하위 통합 탭 및 셸 크롬 다이어트 (`#427`, `#450`, `#458`, `#464`)**:
-   - 좌측 메인 레일(`#railNav`)은 작업 흐름 중심 6개(`결정 수신함`, `케이스`, `릴리즈`, `산출물`, `컴패니언`, `설정`)로 압축되며, `/companions`, `/agents`, `/cost`는 상단 **`#companion-subtabs`** (`[data-companion-tab="seats|agents|cost"]`)로 1클릭 전환됩니다(기존 `/agents`, `/cost`, `/seats` URL 및 `?seat=...` 딥링크 하위 호환 유지).
+   - 좌측 메인 레일(`#railNav`)에서 대시보드, 결정 수신함, 업무, 릴리즈 및 배포 등을 연다. 메뉴는 역할에 따라 달라진다. 컴패니언·런타임·비용은 `#companion-subtabs`에서 전환한다.
    - 좌측 레일 하단 설정 진입은 **`#open-settings`** 단일 메뉴로 통합되었고(중복 `#open-node-admin` 및 워크스페이스 `/settings` 내 중복 노드관리 버튼 제거), 상단 툴바의 중복 워크스페이스 칩(`#scope-context-badge`)과 영문 아이브로우(`.eyebrow`)를 제거했으며, `#stream` 연결 상태 표시는 정상 연결(`online`) 시 숨기고 끊김/재연결 시에만 경고 배지로 노출합니다.
    - 워크스페이스 `/settings` 화면에서는 서버/워크스페이스 설정과 현재 브라우저(`localStorage`)에만 저장되는 개인 표시 설정(표시 언어·콘솔 테마·HUD 스캔라인)을 시각적으로 구분합니다.
 2. **통합 스케줄러 정본 편집 및 컴패니언 연동 (`#423`, `#456`)**:
-   - `/agents`의 `#scheduler-panel` 내 `#scheduler-routines-section` · `#routine-editor-form`이 시스템 잡과 컴패니언 자율 루틴의 단일 편집 정본 화면이며, `/companions/<id>`의 `#seat-routines-panel`은 동일 원천 데이터를 공유해 조회·토글·즉시 실행 및 `/agents?seat=<id>&new_routine=1` 딥링크(자동 스크롤 포함)를 제공합니다. 워크스페이스 컨텍스트 `/api/workspaces/{id}/menus`도 `can_manage`를 반환해 워크스페이스 관리자가 자율 루틴을 정상 등록·편집할 수 있습니다.
+   - `/agents`의 `#scheduler-panel` 내 `#scheduler-routines-section` · `#routine-editor-form`이 시스템 잡과 컴패니언 자율 루틴의 단일 편집 정본 화면이며, `/companions/<id>?tab=work&view=routines`에서 담당 루틴을 조회한다. 권한이 있으면 루틴 상세의 편집 링크로 `/agents?seat=<id>&edit_routine=<routine-id>`를 연다.
 3. **정보 밀도 다이어트, 인라인 프리뷰, 상단 CTA 바 및 칩 여백 (`#428`)**:
    - `cases-ui`, `releases-ui`, `seats-ui`, `agents-ui` 카드의 저빈도 메타데이터는 `.card-meta-details` 접힘 섹션으로 분리하고, `/inbox` 결정 카드에는 `.inbox-inline-preview` 인라인 근거 미리보기를 제공합니다.
    - 케이스·릴리즈 상세 상단에는 단일 최우선 액션을 강조하는 `#case-primary-cta-bar`와 `#release-primary-cta-bar`를 배치했습니다.

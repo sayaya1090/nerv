@@ -19,6 +19,7 @@ test("legacy bookmarks retain scope, filters and fragments without rewriting ext
     ["/cases/CASE-18?ws=a#decision", "/work/cases/CASE-18?ws=a#decision"],
     ["/cases/new?ws=b", "/work/cases?ws=b&create=1"],
     ["/routines?run=RRUN-old&ws=a#report", "/work/runs/RRUN-old?ws=a#report"],
+    ["/routines", "/work/runs?type=routine"],
     ["/routines/daily", "/work/routines/daily"],
     ["/companions/qa?tab=routines", "/companions/qa?tab=work&view=routines"],
     ["/api/cases", "/api/cases"],
@@ -51,4 +52,39 @@ test("work rows preserve collisions and never infer historical seat from current
   assert.equal([...legacy.runs.values()][0].seat_id, undefined);
   const unified = workRows([], {items: [], routines: [], runs: [...runs, {run_id: "same", case_id: "CASE-1"}]});
   assert.equal(unified.runs.size, 2);
+});
+
+test("operator guide uses live work routes and stage form controls", () => {
+  const read = file => fs.readFileSync(path.resolve(__dirname, file), "utf8");
+  const guide = read("../../../../docs/AGENT_GUIDE.md");
+  const {canonicalWorkPath} = workShell();
+  const instructions = guide.split("\n").filter(line => !line.startsWith("**기존 북마크 호환**")).join("\n");
+  assert.doesNotMatch(instructions, /`\/(?:cases|routines|seats)\b/);
+  for (const path of ["/cases", "/cases/new", "/routines", "/routines?run=RRUN-123"]) {
+    assert.ok(guide.includes("`" + canonicalWorkPath(path) + "`"), path);
+  }
+  const java = (module, file) => read(`../${module}-ui/src/main/java/dev/sayaya/nerv/${module}/${file}.java`);
+  const forms = [
+    java("cases", "CaseCreateForm"), java("releases", "Releases"),
+    java("releases", "ReleasePlanForm"), java("releases", "ReleaseProjects"),
+    java("releases", "StageMilestoneEditor"), java("releases", "ReleaseStageForm"),
+  ].join("\n");
+  for (const id of ["new-case-goal", "submit-new-case", "rel-tab-board", "rel-tab-projects",
+    "rel-new-btn", "proj-new-btn", "proj-repo", "proj-submit-btn", "new-rel-branch"]) {
+    assert.ok(guide.includes("`#" + id + "`") && forms.includes('"' + id + '"'), id);
+  }
+  for (const field of ["mode", "owner_seat"]) {
+    assert.ok(guide.includes(`[data-milestone-id="qa"] [data-ms-field="${field}"]`));
+    assert.ok(forms.includes(`setAttribute("data-ms-field", "${field}")`));
+  }
+  for (const selector of guide.matchAll(/\x60#((?:proj-|new-rel-|new-case-)[\w-]+)\x60/g)) {
+    const id = selector[1];
+    assert.ok(forms.includes('"' + id + '"'), `stale guide selector #${id}`);
+  }
+  const labels = JSON.parse(read("../releases-ui/src/main/i18n/language.ko.json"));
+  for (const key of ["tab.board", "tab.projects", "s057", "proj.new", "proj.msAdd", "proj.verifier", "proj.saveUpdate"]) {
+    const label = labels["releases." + key];
+    assert.ok(label && guide.includes(label), key);
+  }
+  assert.doesNotMatch(guide, /#seat-(?:routines-panel|add-routine-link|open-scheduler-link)\b/);
 });

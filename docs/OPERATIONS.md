@@ -331,7 +331,7 @@ output_tokens = 4096
   - 백그라운드 `Scheduler`(`internal/app/scheduler.go`, `companion_routines.go`)는 기존 시스템 잡(`connector_sync`, `stale_triage`, `idle_dream`)과 컴패니언 자율 루틴(`companion-routines.json`)을 하나의 레지스트리에서 통합 관리합니다.
   - **역할 경계**: REST API가 있는 정형 데이터 동기화(이슈·PR·CI·정본 문서)는 LLM 토큰을 쓰지 않는 `connector_sync`가 전담하며, 컴패니언 자율 루틴은 비정형 탐색·비교·종합 분석 결과를 `/hub` 산출물(`artifact_uri`)로 주기 발행하는 용도로 사용합니다.
   - **주기 및 가드레일**: 표준 5필드 Cron(`0 9 * * 1,4`, `*/15 * * * *`) 또는 간격(`24h`, `7d`)을 지원합니다. 대상 컴패니언의 보안 구역(`open`/`secure`)에서만 직전 `/hub` 산출물을 읽어 변화점(diff) 중심으로 발행하도록 유도하며, 동시 중복 실행 락(`inFlight`)과 연속 실패 임계치(`max_consecutive_errors`, 기본 3회) 도달 시 자동 일시정지(`AutoPaused`)가 동작합니다.
-  - **운영 화면**: `/agents`의 `#scheduler-panel`에서 생성·편집·토글·삭제·즉시 실행(`POST /api/scheduler/routines/{id}/run`)을 일괄 관리하며, `/companions/<id>`의 `#seat-routines-panel`에서도 배정 루틴 확인·토글·즉시 실행 및 `/agents?seat=<id>` 편집 딥링크를 사용할 수 있습니다.
+  - **운영 화면**: `/agents`의 `#scheduler-panel`에서 생성·편집·토글·삭제·즉시 실행(`POST /api/scheduler/routines/{id}/run`)을 일괄 관리하며, `/companions/<id>?tab=work&view=routines`에서 담당 루틴을 조회한다. 권한이 있으면 루틴 상세의 편집 링크로 `/agents?seat=<id>&edit_routine=<routine-id>`를 연다.
 - **릴리즈 생성 시 포함 케이스 PR 자동 Merge (`#426`)**:
   - `POST /api/releases`는 기본적으로 `auto_merge_prs: true`(명시적 `false` 시 비활성화, 기본 방식 `squash`)로 동작하며, `PlanRelease` 직후 충돌 없는 열린 PR을 일괄 Merge(브랜치 삭제 포함)하고 최신 `main` HEAD로 `candidate_sha`를 갱신한 뒤 스테이지 CI/테스트를 1회 트리거합니다.
   - 일부 PR에 병합 충돌이나 Draft 상태가 있더라도 릴리즈 생성은 실패시키지 않고 응답의 `auto_merge_result`에 충돌/건너뜀 PR 목록을 반환하므로, 운영자는 릴리즈 상세에서 바로 충돌 해결(`ResolveCasePRConflict`)을 진행할 수 있습니다.
