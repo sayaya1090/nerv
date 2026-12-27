@@ -156,7 +156,8 @@ public class Agents implements EntryPoint {
 
             int totalAgents = agents.size();
             int shownAgents = filteredAgents.size();
-            panel("agentFilters", () -> renderFilterBar(shownAgents, totalAgents), statusFilter, shownAgents, totalAgents);
+            HTMLElement filterBar = panel("agentFilters", this::renderFilterBar, "v1");
+            updateFilterBar(filterBar, shownAgents, totalAgents);
 
             if (filteredAgents.isEmpty()) {
                 panel("filterEmpty", () -> empty(Labels.t("agents.filterEmpty", "선택한 상태 또는 검색어에 해당하는 런타임이 없습니다.")), statusFilter, q);
@@ -212,7 +213,7 @@ public class Agents implements EntryPoint {
     }
 
 
-    private void renderFilterBar(int shown, int total) {
+    private void renderFilterBar() {
         HTMLElement bar = add(root(), "section", "");
         bar.id = "agents-filter-bar";
         bar.className = "flow-panel agents-filter-bar";
@@ -259,10 +260,33 @@ public class Agents implements EntryPoint {
             if (!lastSource.isEmpty()) render(lastSource, lastDetail);
         }));
 
-        HTMLElement countEl = add(bar, "span",
-                Labels.t("agents.filterCount", "{0} / {1}개 표시", String.valueOf(shown), String.valueOf(total)));
+        HTMLElement countEl = add(bar, "span", "");
         countEl.id = "agents-filter-count";
         countEl.className = "agents-filter-count panel-sub";
+    }
+
+    private void updateFilterBar(HTMLElement filterBar, int shown, int total) {
+        if (filterBar == null) return;
+        elemental2.dom.Element countEl = filterBar.querySelector("#agents-filter-count");
+        if (countEl != null) {
+            countEl.textContent = Labels.t("agents.filterCount", "{0} / {1}개 표시", String.valueOf(shown), String.valueOf(total));
+        }
+        elemental2.dom.NodeList<elemental2.dom.Element> chips = filterBar.querySelectorAll("#agents-status-chips md-filter-chip");
+        for (int i = 0; i < chips.length; i++) {
+            elemental2.dom.Element chip = chips.getAt(i);
+            String key = chip.getAttribute("data-status-filter");
+            boolean sel = statusFilter.equals(key);
+            jsinterop.base.Js.asPropertyMap(chip).set("selected", sel);
+            if (sel) chip.setAttribute("selected", "");
+            else chip.removeAttribute("selected");
+        }
+        elemental2.dom.Element searchEl = filterBar.querySelector("#agents-search-input");
+        if (searchEl instanceof HTMLElement) {
+            HTMLElement searchField = (HTMLElement) searchEl;
+            if (!RxBindings.isFocused(searchField) && !searchQuery.equals(fieldValue(searchField))) {
+                setFieldValue(searchField, searchQuery);
+            }
+        }
     }
 
     private boolean matchesStatusFilter(String filter, JSONObject row, List<JSONObject> matchedRuns, Set<String> liveCaseIds) {

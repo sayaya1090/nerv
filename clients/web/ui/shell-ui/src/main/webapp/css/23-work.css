@@ -78,9 +78,14 @@
 .work-filter-clear:focus-visible,
 .work-empty-reset:focus-visible,
 .work-tabs a:focus-visible,
-.work-links a:focus-visible {
+.work-links a:focus-visible,
+.work-list:focus-visible,
+.work-result-summary:focus-visible,
+.work-card h2:focus-visible,
+.work-card .work-title:focus-visible {
   outline: 2px solid var(--md-sys-color-primary);
   outline-offset: 2px;
+  border-radius: var(--md-sys-shape-corner-extra-small, 4px);
 }
 .work-active-filters {
   display: flex;
@@ -133,6 +138,11 @@
   border-radius: var(--md-sys-shape-corner-small, 8px);
   background: var(--md-sys-color-secondary-container);
   color: var(--md-sys-color-on-secondary-container);
+}
+.work-result-summary {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--md-sys-color-on-surface-variant);
 }
 .work-meta, .work-card small { color: var(--md-sys-color-on-surface-variant); }
 .seat-hub-tabs { min-width: 0; max-width: 100%; overflow-x: auto; }

@@ -29,3 +29,13 @@ test('CASE-NERV-396: /agents renders status filter chips (all/running/error/idle
     assert.ok(ko[k] && en[k], `missing symmetric agents i18n key ${k}`);
   }
 });
+
+test('CASE-NERV-973: /agents keeps #agents-filter-bar and #agents-search-input mounted across result count changes and preserves focus', () => {
+  const agentsJava = fs.readFileSync(path.join(uiRoot, 'agents-ui/src/main/java/dev/sayaya/nerv/agents/Agents.java'), 'utf8');
+  const rxBindingsJava = fs.readFileSync(path.join(uiRoot, 'ui-components/src/main/java/dev/sayaya/nerv/components/RxBindings.java'), 'utf8');
+  assert.match(agentsJava, /panel\("agentFilters",\s*this::renderFilterBar,\s*"v1"\)/, 'agentFilters panel must use a stable key so result-count updates do not recreate #agents-search-input');
+  assert.doesNotMatch(agentsJava, /panel\("agentFilters",[^;]*shownAgents/, 'shownAgents must not be in agentFilters cache key');
+  assert.match(agentsJava, /updateFilterBar\(filterBar,\s*shownAgents,\s*totalAgents\)/);
+  assert.match(agentsJava, /!RxBindings\.isFocused\(searchField\)/, 'must not overwrite focused search input');
+  assert.match(rxBindingsJava, /Observable\.fromEvent\(el,\s*"compositionend"\)/, 'debouncedInput must handle IME compositionend');
+});
