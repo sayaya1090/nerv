@@ -301,6 +301,11 @@ func (s *Service) ResolveReleaseBranchPRConflict(
 			}
 		}
 	}
+	if pr.Kind == delivery.ReleasePRKindForwardMerge {
+		if err := s.checkForwardRetry(ctx, rel, headBranch, baseBranch, pr.Connector, pr.HeadSHA); err != nil {
+			return ResolveCasePRConflictResult{}, nil, err
+		}
+	}
 	repoID := strings.TrimSpace(rel.TargetRepoID)
 	seat, hasSeat := s.resolveReleaseConflictSeat(ctx, rel)
 	seatID := ""
@@ -464,6 +469,17 @@ func (s *Service) RetryReleaseBranchPRMerge(ctx context.Context, pending Pending
 	if !strings.EqualFold(strings.TrimSpace(live.State), "open") {
 		res.SkippedReason = "pr_not_open"
 		return res
+	}
+	if pending.Kind == RemergeKindForwardMerge {
+		if live.HeadRef != res.ReleaseBranch || live.BaseRef != res.BaseBranch {
+			res.SkippedReason = "branch_mismatch"
+			return res
+		}
+		if err := s.checkForwardRetry(ctx, rel, res.ReleaseBranch, res.BaseBranch, conn.Name(), live.HeadSHA); err != nil {
+			res.Error = err.Error()
+			res.SkippedReason = "forward_merge_blocked"
+			return res
+		}
 	}
 	if live.Mergeable != nil && !*live.Mergeable {
 		res.ConflictTriggered = true

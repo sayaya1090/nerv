@@ -16,16 +16,16 @@ import (
 )
 
 const (
-	defaultReleaseExternalCacheTTL    = 45 * time.Second
-	pendingPRMergeableCacheTTL        = 4 * time.Second
-	releaseExternalRefreshTimeout     = 25 * time.Second
-	releaseExternalMaxConcurrentRels  = 4
+	defaultReleaseExternalCacheTTL   = 45 * time.Second
+	pendingPRMergeableCacheTTL       = 4 * time.Second
+	releaseExternalRefreshTimeout    = 25 * time.Second
+	releaseExternalMaxConcurrentRels = 4
 )
 
 type releaseExternalSnapshot struct {
-	Fingerprint   string
-	FetchedAt     time.Time
-	IncludedCases []string
+	Fingerprint    string
+	FetchedAt      time.Time
+	IncludedCases  []string
 	CIReport       *delivery.ReleaseCIReport
 	PRReport       *delivery.ReleasePRReport
 	GitOpsReport   *delivery.ReleaseGitOpsReport
@@ -91,8 +91,8 @@ func releaseExternalFingerprint(rel delivery.Release, archived bool) string {
 	}
 	b.WriteByte('|')
 	b.WriteString(rel.EffectiveReleaseBranch())
- b.WriteByte('|')
- b.WriteString(strings.TrimSpace(rel.Deployment.CandidateSHA))
+	b.WriteByte('|')
+	b.WriteString(strings.TrimSpace(rel.Deployment.CandidateSHA))
 	b.WriteByte('|')
 	b.WriteString(strings.TrimSpace(rel.Deployment.Connector))
 	b.WriteByte('|')
@@ -196,7 +196,9 @@ func (s *Server) fetchReleaseExternalSnapshot(ctx context.Context, z zone.Zone, 
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if gap, err := s.svc.CheckPredecessorReleaseInclusion(ctx, rel, ""); err == nil && gap != nil {
+			if gap, err := s.svc.CheckPredecessorReleaseInclusion(ctx, rel, ""); err != nil {
+				snap.PredecessorGap = &app.PredecessorReleaseGap{TargetReleaseID: rel.ReleaseID, BlockedReason: "comparison_failed"}
+			} else if gap != nil {
 				snap.PredecessorGap = gap
 			}
 		}()

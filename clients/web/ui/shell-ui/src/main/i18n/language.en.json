@@ -813,6 +813,7 @@
   "shell.done.merge_prs_sha": "Merged {count} PRs · updated candidate_sha ({sha})",
   "shell.done.merge_prs_sync": "Synced PR merge status.",
   "shell.done.milestone_owner": "Assigned verification owner ({ms}).",
+  "shell.milestone.reason": "Close separately from agent verification. Enter a reason.",
   "shell.done.milestone_updated": "Updated milestone status ({ms}: {st}).",
   "shell.done.pact_ratified": "Approved execution plan ({id}).",
   "shell.done.pact_submitted": "Requested execution plan approval ({id}).",

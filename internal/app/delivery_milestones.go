@@ -86,7 +86,7 @@ func (s *Service) UpdateReleaseMilestoneWithMeta(
 		}
 
 		found := false
-		linkedVerificationCaseID := ""
+		var completed *delivery.TestMilestone
 		for i := range rel.TestSchedule {
 			if rel.TestSchedule[i].MilestoneID == milestoneID {
 				scope, _ := mcpCallerScopeFrom(ctx)
@@ -176,11 +176,21 @@ func (s *Service) UpdateReleaseMilestoneWithMeta(
 					rel.TestSchedule[i].VerifiedArtifactDigest = ""
 				}
 				if status == delivery.MilestonePassed || status == delivery.MilestoneWaived {
-					rel.TestSchedule[i].CompletedAt = time.Now().Format(time.RFC3339)
+					next := &rel.TestSchedule[i]
+					if m.Status != status || m.CompletedAt == "" {
+						next.CompletedAt = time.Now().Format(time.RFC3339)
+					}
+					if m.Mode == delivery.MilestoneModeAgentAuto && m.Status != status {
+						next.MilestoneCompletion = s.verificationCompletion(rel, *next, scope.VerificationTarget != nil, actorID, meta)
+					}
+					if next.VerificationCaseID != "" && next.CompletionKind != "" {
+						completed = next
+					}
 				} else {
 					rel.TestSchedule[i].CompletedAt = ""
+					rel.TestSchedule[i].MilestoneCompletion = delivery.MilestoneCompletion{}
 				}
-				linkedVerificationCaseID = strings.TrimSpace(rel.TestSchedule[i].VerificationCaseID)
+
 				found = true
 				break
 			}
@@ -206,8 +216,8 @@ func (s *Service) UpdateReleaseMilestoneWithMeta(
 			return delivery.Release{}, "", appErr
 		}
 		uri, err := s.publishReleaseDeliverable(ctx, rel)
-		if err == nil && status == delivery.MilestonePassed && linkedVerificationCaseID != "" {
-			s.finalizeVerificationCaseOnMilestonePassed(ctx, linkedVerificationCaseID, releaseID, milestoneID)
+		if completed != nil {
+			err = errors.Join(err, s.finalizeVerificationCase(ctx, rel, *completed))
 		}
 		return rel, uri, err
 	}
@@ -662,4 +672,41 @@ func (s *Service) RequestMilestoneWaive(ctx context.Context, _ string, decisionI
 		Data:  b,
 	})
 	return err
+}
+
+func remainingVerificationTodos(steps []CaseStep) int {
+	n := 0
+	for _, step := range steps {
+		if !step.Status.IsTerminal() {
+			n++
+		}
+		n += remainingVerificationTodos(step.Todos)
+	}
+	return n
+}
+
+// Snapshot residual work independently of the outcome. The verification
+// report, task plan and milestone checklist have separate lifecycles.
+func (s *Service) verificationCompletion(rel delivery.Release, m delivery.TestMilestone, bound bool, actor string, meta *MilestoneMetaPatch) delivery.MilestoneCompletion {
+	result := delivery.MilestoneCompletion{CompletionKind: "manual", CompletionActor: actor}
+	if m.Status == delivery.MilestoneWaived {
+		result.CompletionKind = "waived"
+	} else if bound {
+		result.CompletionKind = "agent"
+	}
+	if meta != nil {
+		result.CompletionReason = strings.TrimSpace(meta.AddComment)
+	}
+	checks := 0
+	for _, item := range m.Checklist {
+		if !item.Checked {
+			checks++
+		}
+	}
+	result.RemainingChecks = &checks
+	if m.VerificationCaseID != "" {
+		remaining := remainingVerificationTodos(s.ListCaseSteps(m.VerificationCaseID, rel.Zone, rel.Zone))
+		result.RemainingTodos = &remaining
+	}
+	return result
 }

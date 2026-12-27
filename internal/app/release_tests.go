@@ -427,7 +427,7 @@ func (s *Service) RecoverReleaseTests(ctx context.Context) error {
 		}
 		if r.State.CanDeploy() {
 			for _, m := range r.TestSchedule {
-				if m.Mode != delivery.MilestoneModeAgentAuto || (m.Status != delivery.MilestoneRunning && m.Status != delivery.MilestonePassed) || m.VerificationCaseID == "" || r.StageBlockedByUpstream(m.StageID) {
+				if operatorCompleted(m) || m.Mode != delivery.MilestoneModeAgentAuto || (m.Status != delivery.MilestoneRunning && m.Status != delivery.MilestonePassed) || m.VerificationCaseID == "" || r.StageBlockedByUpstream(m.StageID) {
 					continue
 				}
 				current, events, err := s.LoadCaseWithEvents(ctx, m.VerificationCaseID)

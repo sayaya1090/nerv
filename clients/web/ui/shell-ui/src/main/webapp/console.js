@@ -4794,6 +4794,15 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const nextArtifact = String(artifactUri || "").trim();
     const nextWaive = String(waiveDecisionId || "").trim();
     const canAct = Boolean(workspaceID) ? ["operator","admin"].includes(workspaceRole) : (manager && zone === "secure");
+    let reason;
+    if (canAct && (nextStatus === "passed" || nextStatus === "waived")) {
+      const rel = mountedReleases?.body?.releases?.map(row => row.release || row).find(r => r.release_id === releaseId);
+      const ms = rel?.test_schedule?.find(m => m.milestone_id === milestoneId);
+      if (ms?.mode === "agent_auto" && ms.status !== nextStatus) {
+        reason = window.prompt(t("shell.milestone.reason", "자동 검증과 별도로 마감합니다. 처리 사유를 입력하세요."));
+        if (!reason?.trim()) return;
+      }
+    }
     if (canAct && nextStatus) {
       optimisticUpdateReleaseMilestone(releaseId, milestoneId, {
         status: nextStatus,
@@ -4802,6 +4811,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       });
     }
     return postManagerAction("/api/releases/" + encodeURIComponent(releaseId) + "/milestones/" + encodeURIComponent(milestoneId), {
+      add_comment: reason,
       evidence: evidenceJSON ? JSON.parse(evidenceJSON) : undefined,
       status: nextStatus,
       artifact_uri: nextArtifact,
