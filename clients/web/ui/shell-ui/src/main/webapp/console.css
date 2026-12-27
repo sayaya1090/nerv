@@ -9813,7 +9813,7 @@ md-filter-chip.issue-tag-chip[data-tag-tone="error"] {
   text-overflow: ellipsis;
 }
 .work-tabs a.work-tab-link[data-count]::after {
-  content: attr(data-count);
+  content: attr(data-count) / "";
   display: inline-flex;
   align-items: center;
   justify-content: center;

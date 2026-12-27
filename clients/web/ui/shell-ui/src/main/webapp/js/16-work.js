@@ -470,9 +470,10 @@
       if (countVal !== null) {
         a.dataset.count = String(countVal);
         if (alertVal > 0) a.dataset.hasAlert = "true";
-        const descParts = [text(countKey), text("tabCount").replace("{count}", String(countVal))];
+        const descParts = [text("tabCount").replace("{count}", String(countVal))];
         if (alertVal > 0) descParts.push(text("tabAlerts").replace("{count}", String(alertVal)));
-        a.title = descParts.join(" · ");
+        a.setAttribute("aria-description", descParts.join(" · "));
+        a.title = [text(countKey), ...descParts].join(" · ");
       }
       if (key === tab) a.setAttribute("aria-current", "page");
       a.onkeydown = e => {
