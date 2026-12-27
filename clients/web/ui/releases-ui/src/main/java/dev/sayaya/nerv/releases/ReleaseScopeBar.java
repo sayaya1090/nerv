@@ -20,6 +20,8 @@ import static dev.sayaya.nerv.components.View.*;
  * release search/select, and an archived-release inspection banner.
  */
 final class ReleaseScopeBar {
+    private static String pendingFocusScope = "";
+
     private ReleaseScopeBar() {}
 
     static void render(
@@ -78,20 +80,28 @@ final class ReleaseScopeBar {
         Icons.inline(labelWrap, Icons.CODE_BRANCH);
         add(labelWrap, "span", Labels.t("releases.scope.label", "릴리즈 필터"));
 
-        HTMLElement chips = add(mainRow, "div", "");
+        HTMLElement chips = add(mainRow, "md-chip-set", "");
         chips.className = "release-scope-chips";
+        chips.setAttribute("aria-label", Labels.t("releases.scope.aria", "릴리즈 버전 필터"));
 
-        // "All Active" chip
-        HTMLElement allBtn = add(chips, "button", "");
-        allBtn.setAttribute("type", "button");
+        // "All Active" MD3 filter chip
+        HTMLElement allBtn = add(chips, "md-filter-chip", "");
         allBtn.setAttribute("data-release-scope", "all");
-        allBtn.className = "release-scope-chip" + (host.releaseScopeAll ? " is-active" : "");
-        allBtn.setAttribute("aria-pressed", host.releaseScopeAll ? "true" : "false");
-        add(allBtn, "span", Labels.t("releases.scope.allActive", "전체 활성"));
-        if (!activeRows.isEmpty()) {
-            add(allBtn, "span", String.valueOf(activeRows.size())).className = "release-scope-count";
-        }
-        allBtn.addEventListener("click", evt -> host.setReleaseScope("", true, true));
+        allBtn.className = "release-scope-chip";
+        String allLabel = Labels.t("releases.scope.allActive", "전체 활성")
+                + (activeRows.isEmpty() ? "" : (" (" + activeRows.size() + ")"));
+        allBtn.setAttribute("label", allLabel);
+        allBtn.setAttribute("aria-label", allLabel);
+        RxBindings.setSelected(allBtn, host.releaseScopeAll);
+        allBtn.addEventListener("click", evt -> {
+            if (host.releaseScopeAll) {
+                evt.preventDefault();
+                RxBindings.setSelected(allBtn, true);
+                return;
+            }
+            pendingFocusScope = "all";
+            host.setReleaseScope("", true, true);
+        });
 
         // Active release chips (newest / primary first)
         for (JSONObject row : activeRows) {
@@ -101,6 +111,21 @@ final class ReleaseScopeBar {
             String st = str(r, "state").trim();
             boolean isSel = !host.releaseScopeAll && rid.equals(scopedRelId);
             appendScopeChip(chips, rid, ver, st, isSel, host);
+        }
+
+        if (!pendingFocusScope.isEmpty()) {
+            final String focusTarget = pendingFocusScope;
+            pendingFocusScope = "";
+            DomGlobal.requestAnimationFrame(ts -> {
+                elemental2.dom.NodeList<elemental2.dom.Element> list = chips.querySelectorAll("md-filter-chip[data-release-scope]");
+                for (int i = 0; i < list.length; i++) {
+                    elemental2.dom.Element el = list.getAt(i);
+                    if (focusTarget.equals(el.getAttribute("data-release-scope")) && el instanceof HTMLElement) {
+                        ((HTMLElement) el).focus();
+                        break;
+                    }
+                }
+            });
         }
 
         // Quick archive search & picker
@@ -251,17 +276,30 @@ final class ReleaseScopeBar {
             boolean isSelected,
             Releases host
     ) {
-        HTMLElement btn = add(chips, "button", "");
-        btn.setAttribute("type", "button");
-        btn.setAttribute("data-release-scope", rid);
-        btn.className = "release-scope-chip" + (isSelected ? " is-active" : "");
-        btn.setAttribute("aria-pressed", isSelected ? "true" : "false");
+        HTMLElement chip = add(chips, "md-filter-chip", "");
+        chip.setAttribute("data-release-scope", rid);
+        chip.className = "release-scope-chip";
+        String dispLabel = ver.isEmpty() ? rid : ver;
+        String stateLbl = Releases.releaseStateLabel(state);
+        chip.setAttribute("label", dispLabel);
+        chip.setAttribute("aria-label", stateLbl.isEmpty() ? dispLabel : (dispLabel + " · " + stateLbl));
+        chip.title = stateLbl.isEmpty() ? dispLabel : (dispLabel + " (" + stateLbl + ")");
+        RxBindings.setSelected(chip, isSelected);
         String dotTone = "released".equals(state) ? "done"
                 : ("rolled_back".equals(state) || "failed".equals(state) || "rollback_failed".equals(state) ? "error" : "active");
-        HTMLElement dot = add(btn, "span", "");
+        HTMLElement dot = add(chip, "span", "");
+        dot.setAttribute("slot", "icon");
         dot.className = "release-scope-dot";
         dot.setAttribute("data-tone", dotTone);
-        add(btn, "span", ver.isEmpty() ? rid : ver);
-        btn.addEventListener("click", evt -> host.setReleaseScope(rid, false, true));
+        dot.setAttribute("aria-hidden", "true");
+        chip.addEventListener("click", evt -> {
+            if (isSelected) {
+                evt.preventDefault();
+                RxBindings.setSelected(chip, true);
+                return;
+            }
+            pendingFocusScope = rid;
+            host.setReleaseScope(rid, false, true);
+        });
     }
 }

@@ -79,3 +79,18 @@ test('CASE-NERV-733: MilestoneKanban, TraceabilityGraph, PipelineGraph, and CI p
   assert.match(ciJava, /is-release-scope-match/, 'CI panel must highlight matched workflows');
   assert.match(ciJava, /releases\.ci\.scopeFallback/, 'CI panel must display fallback notice when no workflow matches scoped release');
 });
+
+test('CASE-NERV-975: ReleaseScopeBar uses md-chip-set + md-filter-chip with >=48px mobile touch target, status dot slot, and focus restoration', () => {
+  const scopeBarJava = read('releases-ui/src/main/java/dev/sayaya/nerv/releases/ReleaseScopeBar.java');
+  const cssPart = read('shell-ui/src/main/webapp/css/18-domain-hubs-and-drawers.css');
+  const consoleCss = read('shell-ui/src/main/webapp/console.css');
+
+  assert.match(scopeBarJava, /add\(mainRow,\s*"md-chip-set",\s*""\)/, 'scope bar must use md-chip-set');
+  assert.match(scopeBarJava, /add\(chips,\s*"md-filter-chip",\s*""\)/, 'scope bar chips must use md-filter-chip');
+  assert.match(scopeBarJava, /dot\.setAttribute\("slot",\s*"icon"\)/, 'status dot must render in md-filter-chip icon slot');
+  assert.match(scopeBarJava, /RxBindings\.setSelected\(/, 'must sync MD3 selected state');
+  assert.match(scopeBarJava, /pendingFocusScope/, 'must restore keyboard focus to selected scope chip after rerender');
+  assert.match(cssPart, /md-filter-chip\.release-scope-chip\s*\{[\s\S]*border:\s*none;[\s\S]*background:\s*transparent;[\s\S]*--md-filter-chip-selected-container-color:/);
+  assert.match(cssPart, /@media\s*\(max-width:\s*720px\)[\s\S]*md-filter-chip\.release-scope-chip\s*\{[\s\S]*min-width:\s*48px;[\s\S]*min-height:\s*48px;/);
+  assert.ok(consoleCss.includes('md-filter-chip.release-scope-chip'));
+});
