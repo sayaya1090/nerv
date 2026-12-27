@@ -339,6 +339,96 @@ async function verifySeatTabs(page, width) {
   console.log('PASS companion tabs ' + width, geometry.map(b => Math.round(b.width)));
 }
 
+async function verifySeatDraft(page, width, refresh) {
+  await page.setViewportSize({width, height: 812});
+  const responses = [];
+  const record = res => {
+    const path = new URL(res.url()).pathname;
+    if (path === '/api/seats' || path === '/api/menus') responses.push(path);
+  };
+  page.on('response', record);
+  let release;
+  if (refresh) {
+    const gate = new Promise(resolve => { release = resolve; });
+    await page.route('**/api/seats?*', async route => {
+      await gate;
+      await route.fallback();
+    }, {times: 1});
+  }
+  // Type into the cached editor while its fresh snapshot is still in flight.
+  const entered = page.evaluate(() => window.NervConsole.go('/companions/operator/edit'));
+  if (!refresh) await entered;
+  await page.waitForFunction(() => window.location.pathname === '/companions/operator/edit', null, {timeout: 5000});
+  await assertNoHorizontalOverflow(page, 'SuiteB /companions/operator/edit ' + width);
+  const field = page.locator('.seat-switch-responsibility input, .seat-switch-responsibility textarea').first();
+  const original = await field.elementHandle();
+  const editor = await page.locator('#seat-hub-body .seat-switch-box[open]').elementHandle();
+  const check = async phase => {
+    const state = await field.evaluate((el, {initial, editor}) => ({
+      value: el.value, sameField: el === initial, sameEditor: editor.isConnected, path: location.pathname,
+      focus: document.activeElement.id || document.activeElement.tagName,
+      dirty: document.body.classList.contains('has-dirty-form'),
+      panel: document.querySelector('#seat-hub-body')?.dataset.seatHubPanel,
+    }), {initial: original, editor});
+    console.log('seat draft', width, phase, JSON.stringify({responses: responses.splice(0), ...state}));
+    assert.equal(state.value, 'unsaved responsibility');
+    assert.equal(state.sameField, true);
+    assert.equal(state.sameEditor, true);
+    assert.equal(state.path, '/companions/operator/edit');
+    assert.equal(state.panel, 'config');
+    assert.equal(state.dirty, true);
+    assert.equal(await page.locator('#seat-hub-tabs [active]').getAttribute('data-seat-hub-tab'), 'config');
+  };
+  await field.fill('unsaved responsibility');
+  await page.locator('#seat-tab-memory').click();
+  await page.waitForFunction(() => document.getElementById('confirm').open);
+  if (refresh) {
+    release();
+    await entered;
+    await page.evaluate(() => window.NervConsole.go('/companions/operator?tab=cost'));
+    assert.equal(new URL(page.url()).pathname, '/companions/operator/edit', 'second navigation bypassed confirmation');
+  }
+  await page.evaluate(() => {
+    window.confirmClosed = new Promise(resolve => document.getElementById('confirm')
+      .addEventListener('closed', () => resolve(true), {once: true}));
+  });
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => window.confirmClosed);
+  await check('Escape');
+  if (refresh) {
+    // Resync also refreshes the dock. Wait for the view request after /menus.
+    const refreshed = page.waitForResponse(res =>
+      responses.includes('/api/menus') && new URL(res.url()).pathname === '/api/seats');
+    refresh();
+    await refreshed;
+    await page.waitForLoadState('networkidle');
+    await check('stream.resync');
+  }
+  const back = async accept => {
+    const handled = page.waitForEvent('dialog').then(async dialog => {
+      if (accept) await dialog.accept();
+      else await dialog.dismiss();
+      assert.equal(dialog.type(), 'confirm');
+    });
+    await Promise.all([handled, page.goBack()]);
+  };
+  await back(false);
+  await page.waitForURL(url => url.pathname.endsWith('/operator/edit'));
+  await check('popstate');
+  assert.equal(await field.inputValue(), 'unsaved responsibility');
+  assert.equal(await page.locator('#seat-hub-tabs [active]').getAttribute('data-seat-hub-tab'), 'config');
+  if (refresh) {
+    // These iterations started on memory. Approve a second Back to return there.
+    await back(true);
+  } else {
+    await page.locator('#seat-tab-memory').click();
+    await page.locator('#apply').click();
+  }
+  await page.locator('#seat-hub-body[data-seat-hub-panel="memory"]').waitFor();
+  await page.waitForURL(url => url.searchParams.get('tab') === 'memory');
+  page.off('response', record);
+}
+
 async function verifyCompanionList(page, width, count) {
   const names = ['orders-api', 'payments-api', 'platform-architect', 'release-coordinator', 'saas-researcher'];
   const seats = Array.from({length: count}, (_, i) => ({
@@ -406,6 +496,11 @@ async function testCompanionsHubAndCost(browser) {
   const pageErrors = [];
   page.on('pageerror', err => pageErrors.push(err.message));
 
+  let stream;
+  await page.routeWebSocket('**/api/stream?*', socket => {
+    socket.onMessage(() => { stream = socket; });
+  });
+  let revision = 0;
   await page.route(origin + '/**', async route => {
     const url = new URL(route.request().url());
     if (url.pathname === '/auth/options') return route.fulfill({json: {}});
@@ -443,7 +538,7 @@ async function testCompanionsHubAndCost(browser) {
             },
           },
           dossiers: {
-            operator: {seat_id: 'operator', active_tokens: 420, entries: [{entry_id: 'm1', summary: '테스트 기억 항목', status: 'active'}]},
+            operator: {seat_id: 'operator', active_tokens: 420 + revision, entries: [{entry_id: 'm1', summary: '테스트 기억 항목', status: 'active'}]},
           },
           templates: [{id: 'code_read_write', name: '개발자'}],
           endpoints: ['sec-ep'],
@@ -522,27 +617,14 @@ async function testCompanionsHubAndCost(browser) {
   // 1. /companions/operator 5-tab switch + /edit
   await loginTo(page, '/companions/operator');
   for (const width of [360, 375, 390, 430, 1440]) await verifySeatTabs(page, width);
-  await page.evaluate(() => window.NervConsole?.go?.('/companions/operator/edit'));
-  await page.waitForFunction(() => window.location.pathname === '/companions/operator/edit', null, {timeout: 5000});
-  await assertNoHorizontalOverflow(page, 'SuiteB /companions/operator/edit desktop');
-  const field = page.locator('.seat-switch-responsibility input, .seat-switch-responsibility textarea').first();
-  await field.fill('unsaved responsibility');
-  await page.locator('#seat-tab-memory').click();
-  await page.waitForFunction(() => document.getElementById('confirm').open);
-  await page.evaluate(() => {
-    window.confirmClosed = new Promise(resolve => document.getElementById('confirm')
-      .addEventListener('closed', () => resolve(true), {once: true}));
-  });
-  await page.keyboard.press('Escape');
-  await page.evaluate(() => window.confirmClosed);
-  page.once('dialog', dialog => dialog.dismiss());
-  await page.goBack();
-  await page.waitForURL(url => url.pathname.endsWith('/operator/edit'));
-  assert.equal(await field.inputValue(), 'unsaved responsibility');
-  assert.equal(await page.locator('#seat-hub-tabs [active]').getAttribute('data-seat-hub-tab'), 'config');
-  await page.locator('#seat-tab-memory').click();
-  await page.locator('#apply').click();
-  await page.locator('#seat-hub-body[data-seat-hub-panel="memory"]').waitFor();
+  await verifySeatDraft(page, 1440);
+  for (const width of [375, 1440]) {
+    revision++;
+    await verifySeatDraft(page, width, () => {
+      revision++;
+      stream.send(JSON.stringify({type: 'stream.resync'}));
+    });
+  }
 
   // 2. /hub document tree, ?v=1 version switch, Markdown/Mermaid, and CASE-862 backlink
   await page.evaluate(() => window.NervConsole?.go?.('/hub/specs/architecture'));
