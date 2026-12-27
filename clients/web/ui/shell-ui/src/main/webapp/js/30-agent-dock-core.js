@@ -773,6 +773,14 @@
     }
     document.body.classList.toggle("dock-side-right", visible && isRight);
     document.body.classList.toggle("dock-collapsed", !dockOpen);
+    const handle = $("dock-resize-handle");
+    if (handle) {
+      handle.setAttribute("aria-orientation", isRight ? "vertical" : "horizontal");
+      handle.dataset.i18nAriaLabel = isRight ? "dock.resizeWidthAria" : "dock.resizeAria";
+      handle.dataset.i18nTitle = isRight ? "dock.resizeWidthTitle" : "dock.resizeTitle";
+      handle.setAttribute("aria-label", t(handle.dataset.i18nAriaLabel, handle.getAttribute("aria-label")));
+      handle.title = t(handle.dataset.i18nTitle, handle.title);
+    }
     if (posBtn) {
       setDockIconBtn(
         posBtn,
