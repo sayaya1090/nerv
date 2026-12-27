@@ -277,7 +277,43 @@ async function main() {
     }
 
     assert.deepEqual(pageErrors, [], `Unexpected pageerrors: ${pageErrors.join('; ')}`);
-    console.log('PASS CASE-NERV-784 / CASE-NERV-809: inbox toggle height =', desktopMetrics, 'drawer fields =', fieldMetrics, 'mobile =', mobileMetrics);
+
+    // CASE-NERV-970: Keyboard focus trap on mobile 360px modal & non-modal entry on desktop 1440px
+    await page.setViewportSize({width: 360, height: 850});
+    await page.waitForTimeout(150);
+    await toggle.focus();
+    await page.keyboard.press('Enter');
+    await page.locator('#inbox-drawer.is-open').waitFor({state: 'visible', timeout: 5000});
+    assert.equal(await page.locator('#inbox-drawer').getAttribute('role'), 'dialog');
+    assert.equal(await page.locator('#inbox-drawer').getAttribute('aria-modal'), 'true');
+    for (let i = 0; i < 6; i++) {
+      await page.keyboard.press('Tab');
+      const inside = await page.evaluate(() => {
+        const d = document.getElementById('inbox-drawer');
+        return Boolean(d && d.contains(document.activeElement));
+      });
+      assert.equal(inside, true, `mobile modal Tab #${i + 1} must stay inside #inbox-drawer`);
+    }
+    await page.keyboard.press('Escape');
+    await page.locator('#inbox-drawer').waitFor({state: 'hidden', timeout: 5000});
+    assert.equal(await page.evaluate(() => document.activeElement?.id), 'inbox-drawer-toggle');
+
+    await page.setViewportSize({width: 1440, height: 850});
+    await page.waitForTimeout(150);
+    await toggle.focus();
+    await page.keyboard.press('Enter');
+    await page.locator('#inbox-drawer.is-open').waitFor({state: 'visible', timeout: 5000});
+    assert.equal(await page.locator('#inbox-drawer').getAttribute('role'), 'complementary');
+    const desktopEntered = await page.evaluate(() => {
+      const d = document.getElementById('inbox-drawer');
+      return Boolean(d && d.contains(document.activeElement));
+    });
+    assert.equal(desktopEntered, true, 'desktop non-modal drawer should allow immediate keyboard entry');
+    await page.keyboard.press('Escape');
+    await page.locator('#inbox-drawer').waitFor({state: 'hidden', timeout: 5000});
+    assert.equal(await page.evaluate(() => document.activeElement?.id), 'inbox-drawer-toggle');
+
+    console.log('PASS CASE-NERV-784 / CASE-NERV-809 / CASE-NERV-970: inbox toggle height =', desktopMetrics, 'drawer fields =', fieldMetrics, 'mobile =', mobileMetrics);
   } finally {
     await browser.close();
   }
