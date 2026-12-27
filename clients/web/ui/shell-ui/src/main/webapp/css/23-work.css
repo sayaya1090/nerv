@@ -76,7 +76,9 @@
 }
 .work-case-runs-link:focus-visible,
 .work-filter-clear:focus-visible,
+.work-filter-reset:focus-visible,
 .work-empty-reset:focus-visible,
+.work-empty-cta:focus-visible,
 .work-tabs a:focus-visible,
 .work-links a:focus-visible,
 .work-list:focus-visible,
@@ -103,7 +105,9 @@
   background: var(--md-sys-color-secondary-container);
   color: var(--md-sys-color-on-secondary-container);
   border: 1px solid var(--md-sys-color-outline-variant);
+  font-size: 0.85rem;
   max-width: 100%;
+  overflow-wrap: anywhere;
 }
 .work-filter-pill-label {
   font-size: 0.85rem;
@@ -123,27 +127,40 @@
   border: 1px solid var(--md-sys-color-outline-variant);
   font-size: 0.85rem;
 }
-.work-empty-state {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 12px;
-  padding: 16px;
-  border-radius: var(--md-sys-shape-corner-medium, 12px);
-  background: var(--md-sys-color-surface-container-low);
-}
-.work-empty-state p { margin: 0; color: var(--md-sys-color-on-surface-variant); }
-.work-view .work-empty-reset {
+.work-view .work-filter-reset,
+.work-view .work-empty-reset,
+.work-view .work-empty-cta {
   padding: 0 12px;
   border-radius: var(--md-sys-shape-corner-small, 8px);
   background: var(--md-sys-color-secondary-container);
   color: var(--md-sys-color-on-secondary-container);
+  border: 1px solid var(--md-sys-color-outline-variant);
 }
 .work-result-summary {
   margin: 0;
   font-size: 0.85rem;
   color: var(--md-sys-color-on-surface-variant);
 }
+.work-empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 16px;
+  border-radius: var(--md-sys-shape-corner-medium, 12px);
+  background: var(--md-sys-color-surface-container-low);
+  border: 1px solid var(--md-sys-color-outline-variant);
+}
+.work-empty-state p {
+  margin: 0;
+  color: var(--md-sys-color-on-surface-variant);
+}
+.work-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.work-empty-actions:empty { display: none; }
 .work-meta, .work-card small, .work-facts { color: var(--md-sys-color-on-surface-variant); }
 .work-card small {
   white-space: normal;

@@ -6971,6 +6971,33 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     };
   }
 
+  const WORK_FILTER_KEYS = ["q", "type", "seat_id", "status", "range", "case_id", "routine_id"];
+  function workActiveFilters(params, {owner = "", tab = ""} = {}) {
+    const text = key => t("work." + key, key);
+    const active = [];
+    const q = (params.get("q") || "").trim();
+    if (q) active.push({key: "q", label: text("search"), value: q, display: q});
+    const type = params.get("type");
+    if (type && type !== "all") active.push({key: "type", label: text("type"), value: type, display: text(type + "s")});
+    const seatId = params.get("seat_id");
+    if (!owner && seatId && seatId !== "all") active.push({key: "seat_id", label: text("owner"), value: seatId, display: seatId});
+    const status = params.get("status");
+    if (status && status !== "all") active.push({key: "status", label: text("status"), value: status, display: workStatusLabel(status)});
+    const range = params.get("range");
+    if (tab === "runs" && range && range !== "all") active.push({key: "range", label: text("range"), value: range, display: range});
+    const caseId = params.get("case_id");
+    if (caseId && caseId !== "all") active.push({key: "case_id", label: text("filterCase"), value: caseId, display: caseId});
+    const routineId = params.get("routine_id");
+    if (routineId && routineId !== "all") active.push({key: "routine_id", label: text("filterRoutine"), value: routineId, display: routineId});
+    return active;
+  }
+  function workResetPath(curPath, params) {
+    const next = new URLSearchParams(params);
+    for (const key of [...WORK_FILTER_KEYS, "cursor", "page", "create"]) next.delete(key);
+    const qs = next.toString();
+    return curPath + (qs ? "?" + qs : "");
+  }
+
   function renderWork(root, {owner, tab, id}, params, scoped, filtered, history, manage, canCreate, related) {
     const text = key => t("work." + key, key);
     const enc = encodeURIComponent;
@@ -7068,45 +7095,51 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         workPendingFocus = {kind: "search"};
         go(appPath() + "?" + next);
       };
-      if (!tab && !owner && ((manager && zone === "secure") || canCreate)) link(bar, text("newCase"), "/work/cases?create=1");
-      if (manage && (!tab || tab === "routines")) link(bar, text("newRoutine"), "/agents?seat=" + enc(owner) + "&new_routine=1");
+      const canCreateCase = !owner && ((manager && zone === "secure") || canCreate);
+      const canCreateRoutine = Boolean(manage);
+      const activeFilters = workActiveFilters(params, {owner, tab});
+      const resetUrl = workResetPath(appPath(), params);
+      if (!tab && canCreateCase) link(bar, text("newCase"), "/work/cases?create=1");
+      if (canCreateRoutine && (!tab || tab === "routines")) link(bar, text("newRoutine"), "/agents?seat=" + enc(owner) + "&new_routine=1");
       if (tab === "cases" && !owner) return;
-      if (tab === "runs") {
-        const activeScopeFilters = [
-          ["case_id", text("filterCase"), params.get("case_id")],
-          ["routine_id", text("filterRoutine"), params.get("routine_id")]
-        ].filter(([, , val]) => val && val !== "all");
-        if (activeScopeFilters.length) {
-          const filterBar = add(wrap, "div", "", "work-active-filters");
-          filterBar.setAttribute("role", "region");
-          filterBar.setAttribute("aria-label", text("activeFilters"));
-          for (const [paramKey, scopeLabel, scopeVal] of activeScopeFilters) {
-            const chip = add(filterBar, "span", "", "work-filter-pill");
-            chip.dataset.filterKey = paramKey;
-            chip.dataset.filterValue = scopeVal;
-            add(chip, "span", scopeLabel + ": ", "work-filter-pill-label");
-            add(chip, "code", scopeVal, "work-filter-pill-value");
+      if (activeFilters.length) {
+        const filterBar = add(wrap, "div", "", "work-active-filters");
+        filterBar.setAttribute("role", "region");
+        filterBar.setAttribute("aria-label", text("activeFilters"));
+        for (const f of activeFilters) {
+          const pill = add(filterBar, "span", "", "work-filter-pill");
+          pill.dataset.filterKey = f.key;
+          pill.dataset.filterValue = f.value;
+          add(pill, "span", f.label + ": ", "work-filter-pill-label");
+          add(pill, f.key === "case_id" || f.key === "routine_id" ? "code" : "strong", f.display, "work-filter-pill-value");
+          if (f.key === "case_id" || f.key === "routine_id") {
             const next = new URLSearchParams(params);
-            next.delete(paramKey);
+            next.delete(f.key);
             next.delete("cursor");
             const qs = next.toString();
             const clearPath = appPath() + (qs ? "?" + qs : "");
-            const clearLink = link(chip, text("clearFilter"), clearPath, "work-filter-clear");
-            clearLink.setAttribute("aria-label", scopeLabel + " " + scopeVal + " " + text("clearFilter"));
+            const clearLink = link(pill, text("clearFilter"), clearPath, "work-filter-clear");
+            clearLink.setAttribute("aria-label", f.label + " " + f.value + " " + text("clearFilter"));
           }
         }
+        link(filterBar, text("resetFilters"), resetUrl, "work-filter-reset");
       }
     }
+    const activeFilters = id ? [] : workActiveFilters(params, {owner, tab});
+    const resetUrl = id ? "" : workResetPath(appPath(), params);
     const list = add(wrap, "div", "", "work-list");
     list.setAttribute("tabindex", "-1");
     let visible = id ? scoped.filter(row => row.id === id && (tab !== "runs" ||
       ["case_id", "routine_id"].every(k => !params.get(k) || params.get(k) === row.data[k]))) : filtered;
+    const totalCount = visible.length;
     if (!id) {
       const summary = add(wrap, "p", "", "work-result-summary");
       summary.setAttribute("role", "status");
       summary.setAttribute("aria-live", "polite");
       summary.setAttribute("tabindex", "-1");
-      summary.textContent = text("resultCount").replace("{count}", String(visible.length));
+      summary.textContent = activeFilters.length
+        ? text("filteredCount") + " " + totalCount
+        : text("resultCount").replace("{count}", String(totalCount));
       wrap.insertBefore(summary, list);
     }
     if (!id && (!tab || (owner && tab === "cases"))) {
@@ -7126,16 +7159,19 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       if (page < pages) pageLink("next", page + 1);
     }
     if (!visible.length) {
-      const hasRunScopeFilter = !id && tab === "runs" && Boolean((params.get("case_id") && params.get("case_id") !== "all") || (params.get("routine_id") && params.get("routine_id") !== "all"));
       const emptyBox = add(list, "div", "", "work-empty-state");
-      add(emptyBox, "p", hasRunScopeFilter ? text("emptyFiltered") : text("empty"));
-      if (hasRunScopeFilter) {
-        const next = new URLSearchParams(params);
-        next.delete("case_id");
-        next.delete("routine_id");
-        next.delete("cursor");
-        const qs = next.toString();
-        link(emptyBox, text("viewAllRuns"), appPath() + (qs ? "?" + qs : ""), "work-empty-reset");
+      emptyBox.dataset.emptyKind = activeFilters.length ? "filtered" : "initial";
+      add(emptyBox, "p", activeFilters.length ? text("emptyFiltered") : text("empty"));
+      if (activeFilters.length) {
+        link(emptyBox, text("resetFilters"), resetUrl, "work-empty-reset");
+      } else if (!id) {
+        const actions = add(emptyBox, "div", "", "work-empty-actions");
+        if ((!tab || tab === "cases") && !owner && ((manager && zone === "secure") || canCreate)) {
+          link(actions, text("newCase"), "/work/cases?create=1", "work-empty-cta");
+        }
+        if ((!tab || tab === "routines") && manage) {
+          link(actions, text("newRoutine"), "/agents?seat=" + enc(owner) + "&new_routine=1", "work-empty-cta");
+        }
       }
     }
     for (const {type, id: key, title, seat, status, archived, data: r} of visible) {

@@ -107,6 +107,40 @@ test("operator guide uses live work routes and stage form controls", () => {
   assert.doesNotMatch(guide, /#seat-(?:routines-panel|add-routine-link|open-scheduler-link)\b/);
 });
 
+test("CASE-NERV-968: workActiveFilters & workResetPath surface hidden run filters, keep tab/companion scope, and distinguish empty states", () => {
+  const ko = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../shell-ui/src/main/i18n/language.ko.json"), "utf8"));
+  const en = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../shell-ui/src/main/i18n/language.en.json"), "utf8"));
+  for (const key of ["work.empty", "work.emptyFiltered", "work.activeFilters", "work.resetFilters", "work.filteredCount", "work.filterCase", "work.filterRoutine"]) {
+    assert.ok(ko[key] && ko[key].trim(), `missing ko key ${key}`);
+    assert.ok(en[key] && en[key].trim(), `missing en key ${key}`);
+  }
+  const sandbox = {
+    request: async () => ({}),
+    URL,
+    URLSearchParams,
+    location: {origin: "https://console.example", search: ""},
+    t: (k, fb) => ko[k] || fb,
+    routineStatusMeta: s => ({label: s}),
+  };
+  const src = fs.readFileSync(path.join(__dirname, "../shell-ui/src/main/webapp/js/16-work.js"), "utf8");
+  vm.runInNewContext(src, sandbox);
+
+  const runParams = new URLSearchParams("q=no_matching_case_282&case_id=CASE-11&routine_id=rt_daily&status=failed&range=7d&cursor=abc&page=2&ws=nerv");
+  const active = sandbox.workActiveFilters(runParams, {owner: "", tab: "runs"});
+  assert.deepEqual(Array.from(active, f => f.key), ["q", "status", "range", "case_id", "routine_id"]);
+  assert.equal(sandbox.workResetPath("/work/runs", runParams), "/work/runs?ws=nerv");
+
+  // Companion scope (tab=work&view=runs) is preserved when resetting filters
+  const seatParams = new URLSearchParams("tab=work&view=runs&q=missing&status=failed&cursor=c1&ws=nerv");
+  assert.equal(sandbox.workResetPath("/companions/orders-api", seatParams), "/companions/orders-api?tab=work&view=runs&ws=nerv");
+
+  // Source guards for empty state distinction & keyboard-accessible result summary
+  assert.match(src, /data-empty-kind|dataset\.emptyKind\s*=\s*activeFilters\.length\s*\?\s*"filtered"\s*:\s*"initial"/);
+  assert.match(src, /work-result-summary/);
+  assert.match(src, /work-empty-reset/);
+  assert.match(src, /work-empty-cta/);
+});
+
 test("CASE-NERV-965: work run cards group identity/time and runtime/model/duration semantically without clipping or case-transform", () => {
   const read = file => fs.readFileSync(path.resolve(__dirname, file), "utf8");
   const workJs = read("../shell-ui/src/main/webapp/js/16-work.js");
