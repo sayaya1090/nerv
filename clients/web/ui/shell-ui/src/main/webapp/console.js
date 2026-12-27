@@ -5,6 +5,16 @@
   const $ = id => document.getElementById(id);
   const BASE = (window.__nervBase || document.documentElement.dataset.nervBase || "").replace(/\/+$/, "");
   window.__nervBase = BASE;
+  const INITIAL_DOCUMENT_TITLE = String(document.title || "");
+  function isDemoConsole() {
+    const demoWord = t("shell.title.demo", "데모");
+    return Boolean(
+      (demoWord && INITIAL_DOCUMENT_TITLE.includes(demoWord)) ||
+      /\bdemo\b/i.test(INITIAL_DOCUMENT_TITLE) ||
+      $("demo-banner") ||
+      document.querySelector('script[src*="demo-mock"]')
+    );
+  }
   function appPath() {
     if (typeof window.__nervPath === "function") return window.__nervPath();
     let p = location.pathname;
@@ -318,6 +328,7 @@
     window.__nerv_labels = Object.freeze({...labels});
     document.documentElement.lang = lang;
     applyStaticLabels();
+    if (!zone && typeof syncDocumentTitle === "function") syncDocumentTitle({signedOut: true});
     emitPrefsState();
   }
   async function setLang(next) {
@@ -1271,6 +1282,72 @@
     if (menuId === "projects" && curAppPath.startsWith("/projects/")) return curAppPath.slice(10);
     return "";
   }
+  function sanitizeTitleDetailId(raw) {
+    const clean = String(raw || "").split(/[?#]/)[0].replace(/[\u0000-\u001f\u007f]/g, "").replace(/^\/+|\/+$/g, "").trim();
+    if (!clean || clean.length > 80 || /\s/.test(clean)) return "";
+    if (/(?:^|[_-])(token|secret|apikey|api_key|bearer)(?:$|[_-])/i.test(clean)) return "";
+    if (/^(?:eyJ[A-Za-z0-9_-]+\.|(?:ghp|gho|ghu|ghs|ghr|glpat|sk|xox[baprs])[-_])/i.test(clean)) return "";
+    return clean;
+  }
+  function publicTitleDetailId(menuId, curAppPath, detail) {
+    const path = String(curAppPath || "");
+    if (menuId === "cases") {
+      if (path.startsWith("/work/cases/")) return sanitizeTitleDetailId(safeDecodeURIComponent(path.slice(12)));
+      if (path.startsWith("/work/routines/")) return sanitizeTitleDetailId(safeDecodeURIComponent(path.slice(15)));
+      if (path.startsWith("/work/runs/")) return sanitizeTitleDetailId(safeDecodeURIComponent(path.slice(11)));
+      return "";
+    }
+    if (menuId === "seats") {
+      const id = String(detail || "").replace(/\/edit$/, "");
+      return id === "new" ? "" : sanitizeTitleDetailId(id);
+    }
+    if (menuId === "releases") {
+      const d = String(detail || "").replace(/^\/+|\/+$/g, "");
+      if (!d || d === "stages" || d === "stages/new") return "";
+      if (d.startsWith("stages/")) return sanitizeTitleDetailId(safeDecodeURIComponent(d.slice(7).replace(/\/edit$/, "")));
+      return sanitizeTitleDetailId(safeDecodeURIComponent(d));
+    }
+    if (menuId === "hub") return sanitizeTitleDetailId(detail);
+    if (menuId === "projects") {
+      const id = String(detail || "").replace(/\/edit$/, "");
+      return id === "new" ? "" : sanitizeTitleDetailId(id);
+    }
+    return "";
+  }
+  function titleMenuLabel(menu, curAppPath) {
+    if (!menu) return "";
+    if (menu.id === "cases") {
+      const path = String(curAppPath || "");
+      if (path === "/work/cases" || path.startsWith("/work/cases/")) return t("work.cases", "케이스");
+      if (path === "/work/routines" || path.startsWith("/work/routines/")) return t("work.routines", "루틴");
+      if (path === "/work/runs" || path.startsWith("/work/runs/")) return t("work.runs", "실행 이력");
+      if (path === "/work") return t("work.all", "전체 업무");
+    }
+    return t("menu." + menu.id, menu.title || menu.id);
+  }
+  function formatDocumentTitle(state = {}) {
+    const demo = state.isDemo !== undefined ? Boolean(state.isDemo) : isDemoConsole();
+    const demoWord = demo ? t("shell.title.demo", "데모") : "";
+    const product = demoWord ? ("NERV " + demoWord) : "NERV";
+    if (state.signedOut || (!state.section && !state.menu)) {
+      const sub = t("shell.brand.subtitle", "운영 콘솔");
+      return "NERV - " + sub + (demoWord ? (" " + demoWord) : "");
+    }
+    if (state.section) return state.section + " · " + product;
+    const path = state.path || appPath();
+    const menuLabel = titleMenuLabel(state.menu, path);
+    const id = publicTitleDetailId(state.menu.id, path, state.detail !== undefined ? state.detail : detailOf(state.menu.id, path));
+    const parts = [];
+    if (id) parts.push(id);
+    if (menuLabel) parts.push(menuLabel);
+    parts.push(product);
+    return parts.join(" · ");
+  }
+  function syncDocumentTitle(state = {}) {
+    const next = formatDocumentTitle(state);
+    if (next && document.title !== next) document.title = next;
+    return next;
+  }
   function makeRailIconSlot(slotName, viewBox, pathD) {
     const wrap = document.createElement("span");
     wrap.setAttribute("slot", slotName);
@@ -1948,6 +2025,8 @@
   }
 
   function go(path, opts = {}) {
+    // Keep the first destination until the operator explicitly discards the draft.
+    if (!opts.force && pending?.kind === "leave_dirty") return Promise.resolve();
     const resolvedTarget = resolveLegacyProjectsRedirect(path) || canonicalWorkPath(path);
     if (!opts.force && hasActiveDirtyForm() && String(resolvedTarget || "") !== appPath() && !pending) {
       pending = {kind: "leave_dirty", targetPath: String(resolvedTarget || "")};
@@ -1991,6 +2070,7 @@
       if (mountedOutput && mountedOutput.menu === menu.id) mountedOutput.detail = nextDetail;
       if (mountedReleases && menu.id === "releases") mountedReleases.detail = nextDetail;
       emitRouteState(appPath(), menu.id, nextDetail);
+      syncDocumentTitle({menu, path: appPath(), detail: nextDetail});
     }
   }
   function register(id, fn) {
@@ -2244,7 +2324,9 @@
     return executeRender(opts, null);
   }
 
+  let workLastRenderRefresh = false;
   async function executeRender(opts = {}, abortCtrl = null) {
+    workLastRenderRefresh = Boolean(opts.livePulse || opts.refreshing);
     if (syncProvisionRoute(appPath()) && provisionModeForPath(appPath())) {
       if (mountedRoute) return;
     }
@@ -2270,11 +2352,15 @@
       runPageCleanups();
       $("nerv-view").replaceChildren();
       $("heading").textContent=t("shell.page.not_found","페이지를 찾을 수 없습니다");
+      syncDocumentTitle({section: t("shell.page.not_found", "페이지를 찾을 수 없습니다")});
       return;
     }
+    const curHeadingPath = appPath();
+    const curHeadingDetail = detailOf(menu.id, curHeadingPath);
     if (!opts.refreshing || menu.id !== lastMenuId) {
       $("heading").textContent=t("menu."+menu.id, menu.title);
     }
+    syncDocumentTitle({menu, path: curHeadingPath, detail: curHeadingDetail});
     if (menu.id === "onboarding") {
       hideProgress();
       runPageCleanups();
@@ -2366,10 +2452,11 @@
       const releaseQuery = menu.id==="releases" ? (opts.forceExternalRefresh ? "&refresh=1" : "&async=1") : "";
       const reqOpts = abortCtrl ? {signal: abortCtrl.signal} : {};
       const scope = "?zone=" + zone + wsQuery;
-      const [body, nativeDraw, workData] = await Promise.all([
-        menu.id === "dashboard" ? loadDashboard(scope, reqOpts) : request("/api/" + route + scope + reportQuery + releaseQuery, reqOpts),
+      const bodyRequest = menu.id === "dashboard" ? loadDashboard(scope, reqOpts)
+        : request("/api/" + route + scope + reportQuery + releaseQuery, reqOpts);
+      const [nativeDraw, [body, workData]] = await Promise.all([
         screen(menu.id),
-        work && loadWork(work, scope, reqOpts)
+        loadScreenWithWork(bodyRequest, work, scope, reqOpts)
       ]);
       const draw = work ? workRenderer(work, nativeDraw) : nativeDraw;
       if (page !== version || isAborted()) { clearRouteLeaveState(); return; }
@@ -2441,7 +2528,7 @@
         mountedWorkspace = workspaceID;
         mountedOutput = outputView ? {menu:menu.id, body, draw, detail, zone, lang} : undefined;
         mountedReleases = menu.id === "releases" ? {body, draw, detail, zone} : undefined;
-        if (!silent && (menu.id !== lastMenuId || detail !== lastDetail)) {
+        if (!silent && !opts.fromHistory && (menu.id !== lastMenuId || detail !== lastDetail)) {
           window.scrollTo(0, 0);
         }
         const detailAttr = menu.id === "seats" ? "data-seat-detail" : "data-case-detail";
@@ -2473,6 +2560,7 @@
         lastMenuId = menu.id; lastMenuIdx = nextIdx; lastDetail = detail;
         if (menu.id !== "settings") lastMainPath = menu.path;
         emitContextState({route: curAppPath});
+        syncDocumentTitle({menu, path: curAppPath, detail});
       }
       if (version === page && !isAborted()) {
         navInFlight = false;
@@ -2488,6 +2576,11 @@
       if (version === page && !isAborted()) {
         navInFlight = false;
         hideProgress();
+        if (err && err.status === 403) {
+          syncDocumentTitle({section: t("shell.page.forbidden", "접근 권한 없음")});
+        } else if (!err || err.status !== 401) {
+          syncDocumentTitle({section: t("shell.page.error", "화면을 불러올 수 없습니다")});
+        }
         const curView = $("nerv-view");
         if (curView && curView.querySelector && curView.querySelector(".nerv-skeleton-grid")) {
           renderRouteErrorState(curView, err, () => render({forceExternalRefresh: opts.forceExternalRefresh}));
@@ -2776,6 +2869,7 @@
     resetAgentDock();
     clearPage(); clearNav();
     $("heading").textContent=t("shell.connecting","연결 중");
+    syncDocumentTitle({section: t("shell.connecting", "연결 중")});
     try {
       if (!prevZone && !workspaceID) {
         workspaceID = urlWorkspaceID() || savedWorkspaceID();
@@ -3117,6 +3211,141 @@
     }
   }
   const inboxState$ = rx ? new rx.BehaviorSubject(null) : null;
+  const INBOX_DRAWER_FOCUSABLE_SELECTOR = [
+    "a[href]",
+    "button:not([disabled])",
+    "input:not([disabled]):not([type='hidden'])",
+    "select:not([disabled])",
+    "textarea:not([disabled])",
+    "md-text-button:not([disabled])",
+    "md-outlined-button:not([disabled])",
+    "md-filled-button:not([disabled])",
+    "md-filled-tonal-button:not([disabled])",
+    "md-icon-button:not([disabled])",
+    "md-checkbox:not([disabled])",
+    "md-outlined-select:not([disabled])",
+    "md-outlined-text-field:not([disabled])",
+    "[tabindex]:not([tabindex='-1'])"
+  ].join(", ");
+
+  function isInboxDrawerModalMode() {
+    if (typeof window === "undefined") return false;
+    const vw = Number(window.innerWidth || 0);
+    return vw > 0
+      ? vw <= 720
+      : Boolean(window.matchMedia && window.matchMedia("(max-width: 720px)").matches);
+  }
+
+  function getInboxDrawerFocusables(drawer) {
+    if (!drawer || typeof drawer.querySelectorAll !== "function") return [];
+    return Array.from(drawer.querySelectorAll(INBOX_DRAWER_FOCUSABLE_SELECTOR)).filter(el => {
+      if (!el || el.hidden || el.disabled || el.hasAttribute?.("disabled") || el.getAttribute?.("aria-hidden") === "true") return false;
+      if (typeof el.closest === "function" && el.closest("[hidden]")) return false;
+      if (typeof el.getClientRects === "function" && el.getClientRects().length === 0) return false;
+      return true;
+    });
+  }
+
+  function setInboxDrawerBackgroundInert(active) {
+    const ws = $("workspace");
+    const drawer = $("inbox-drawer");
+    const scrim = $("inbox-drawer-scrim");
+    if (!ws || !ws.children) return;
+    for (const child of Array.from(ws.children)) {
+      if (!child || child === drawer || child === scrim) continue;
+      if (active) {
+        child.inert = true;
+        child.setAttribute?.("inert", "");
+        child.setAttribute?.("aria-hidden", "true");
+      } else {
+        child.inert = false;
+        child.removeAttribute?.("inert");
+        child.removeAttribute?.("aria-hidden");
+      }
+    }
+  }
+
+  function syncInboxDrawerA11yMode() {
+    const drawer = $("inbox-drawer");
+    if (!drawer) return;
+    const isOpen = DrawerStore.isInboxOpen();
+    const isModal = isOpen && isInboxDrawerModalMode();
+    if (isModal) {
+      drawer.setAttribute?.("role", "dialog");
+      drawer.setAttribute?.("aria-modal", "true");
+      setInboxDrawerBackgroundInert(true);
+    } else {
+      drawer.setAttribute?.("role", "complementary");
+      drawer.removeAttribute?.("aria-modal");
+      setInboxDrawerBackgroundInert(false);
+    }
+  }
+
+  function focusInboxDrawerEntry(drawer) {
+    if (!drawer) return;
+    const titleEl = $("inbox-drawer-title");
+    const closeBtn = $("inbox-drawer-close");
+    const target = isInboxDrawerModalMode()
+      ? (closeBtn && !closeBtn.hidden ? closeBtn : titleEl)
+      : (titleEl || closeBtn);
+    if (target && typeof target.focus === "function") {
+      try { target.focus({preventScroll: true}); } catch { target.focus(); }
+    }
+  }
+
+  function handleInboxDrawerKeydown(e) {
+    if (!DrawerStore.isInboxOpen()) return;
+    if (e.key === "Escape") {
+      e.preventDefault?.();
+      closeInboxDrawer();
+      return;
+    }
+    if (e.key !== "Tab" || !isInboxDrawerModalMode()) return;
+    const drawer = $("inbox-drawer");
+    if (!drawer) return;
+    const focusables = getInboxDrawerFocusables(drawer);
+    if (!focusables.length) {
+      e.preventDefault?.();
+      const titleEl = $("inbox-drawer-title");
+      titleEl?.focus?.();
+      return;
+    }
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    const active = typeof document !== "undefined" ? document.activeElement : null;
+    const inside = Boolean(active && typeof drawer.contains === "function" && drawer.contains(active));
+    if (e.shiftKey) {
+      if (!inside || active === first || active === $("inbox-drawer-title")) {
+        e.preventDefault?.();
+        last.focus?.();
+      }
+    } else if (!inside || active === last) {
+      e.preventDefault?.();
+      first.focus?.();
+    }
+  }
+
+  function navigateInboxFullFromDrawer() {
+    closeInboxDrawer({skipFocusRestore: true});
+    const navResult = typeof go === "function" ? go("/inbox") : null;
+    const focusHeading = () => {
+      const heading = $("heading");
+      if (heading && typeof heading.focus === "function") {
+        try { heading.focus({preventScroll: true}); } catch { heading.focus(); }
+      }
+    };
+    if (navResult && typeof navResult.then === "function") {
+      navResult.then(() => {
+        if (typeof requestAnimationFrame === "function") requestAnimationFrame(focusHeading);
+        else focusHeading();
+      }, focusHeading);
+    } else if (typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(focusHeading);
+    } else {
+      focusHeading();
+    }
+  }
+
   // Global context-preserving Approval Queue Drawer (#inbox-drawer) — state owned by DrawerStore (CASE-NERV-823)
   function isInboxDrawerMutuallyExclusiveWithDock() {
     if (typeof window === "undefined") return false;
@@ -3188,14 +3417,12 @@
     if (scrim) scrim.addEventListener("click", () => closeInboxDrawer());
     if (openFullBtn) {
       openFullBtn.addEventListener("click", () => {
-        closeInboxDrawer();
-        go("/inbox");
+        navigateInboxFullFromDrawer();
       });
     }
-    document.addEventListener("keydown", e => {
-      if (e.key === "Escape" && DrawerStore.isInboxOpen()) {
-        closeInboxDrawer();
-      }
+    document.addEventListener("keydown", handleInboxDrawerKeydown);
+    window.addEventListener("resize", () => {
+      if (DrawerStore.isInboxOpen()) syncInboxDrawerA11yMode();
     });
     window.__nervInboxDrawer = {
       open: openInboxDrawer,
@@ -3210,6 +3437,12 @@
     const drawer = $("inbox-drawer");
     const toggleBtn = $("inbox-drawer-toggle");
     if (!drawer) return;
+    const activeEl = typeof document !== "undefined" ? document.activeElement : null;
+    if (activeEl && activeEl !== document.body && (!drawer.contains || !drawer.contains(activeEl))) {
+      openInboxDrawer._returnFocusEl = activeEl;
+    } else if (toggleBtn) {
+      openInboxDrawer._returnFocusEl = toggleBtn;
+    }
     if (typeof closeMobileContextPopover === "function") closeMobileContextPopover();
     DrawerStore.setInboxOpen(true);
     if (typeof document !== "undefined" && document.body) {
@@ -3229,6 +3462,8 @@
     const scrim = $("inbox-drawer-scrim");
     if (scrim) scrim.hidden = false;
     if (toggleBtn) toggleBtn.setAttribute("aria-expanded", "true");
+    if (typeof syncInboxDrawerA11yMode === "function") syncInboxDrawerA11yMode();
+    if (typeof focusInboxDrawerEntry === "function") focusInboxDrawerEntry(drawer);
     refreshInboxDrawer();
   }
 
@@ -3236,10 +3471,12 @@
     const drawer = $("inbox-drawer");
     const toggleBtn = $("inbox-drawer-toggle");
     const scrim = $("inbox-drawer-scrim");
+    const wasOpen = DrawerStore.isInboxOpen();
     DrawerStore.setInboxOpen(false);
     if (typeof document !== "undefined" && document.body) {
       document.body.classList.toggle("inbox-drawer-open", false);
     }
+    if (typeof syncInboxDrawerA11yMode === "function") syncInboxDrawerA11yMode();
     if (drawer) {
       drawer.classList.remove("is-open");
       drawer.hidden = true;
@@ -3254,6 +3491,14 @@
         setDockDrawerOpen(true);
       } finally {
         DrawerStore.setInboxDockMutation(false);
+      }
+    }
+    const returnTarget = openInboxDrawer._returnFocusEl || null;
+    openInboxDrawer._returnFocusEl = null;
+    if (wasOpen && !opts.skipFocusRestore) {
+      const candidate = (returnTarget && returnTarget.isConnected !== false && !returnTarget.hidden) ? returnTarget : toggleBtn;
+      if (candidate && typeof candidate.focus === "function") {
+        try { candidate.focus({preventScroll: true}); } catch { candidate.focus(); }
       }
     }
   }
@@ -3381,8 +3626,7 @@
         detailBtn.className = "inbox-drawer-act-btn is-ghost";
         detailBtn.textContent = t("shell.inboxDrawer.openInInbox", "상세/일괄");
         detailBtn.onclick = () => {
-          closeInboxDrawer();
-          go("/inbox");
+          navigateInboxFullFromDrawer();
         };
         acts.append(detailBtn);
         card.append(acts);
@@ -3915,6 +4159,7 @@
     $("snackbar")?.close?.();
     for (const tst of document.querySelectorAll("md-toast[open]")) tst.close?.();
     clearNav();
+    if (typeof syncDocumentTitle === "function") syncDocumentTitle({signedOut: true});
     $("workspace").hidden = true; $("login").hidden = false;
     $("token").value = "";
     if (opts.local && $("local-login") && !$("local-login").hidden) {
@@ -5953,8 +6198,14 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           message: bgOpFailed ? bgOpErrMsg : ""
         });
       }
-      submitting=false; $("apply").disabled=false; pending=null;
-      closeConfirm();
+      submitting = false;
+      // Local handlers close before navigating or invoking callbacks. A second
+      // Material close animation can dismiss the next confirmation.
+      if (pending === action) {
+        $("apply").disabled = false;
+        pending = null;
+        closeConfirm();
+      }
     }
   }
   function unwrapTokenInput(raw) {
@@ -6117,12 +6368,29 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     return snapshot;
   }
 
-  const dashKinds = ["running", "delayed", "scheduled", "failed"];
+  const dashKinds = ["running", "delayed", "failed", "scheduled"];
   const dashTime = value => Date.parse(value) || 0;
   const dashStamp = value => value ? new Date(value).toLocaleString(lang, {month:"short", day:"numeric", hour:"2-digit", minute:"2-digit"}) : "—";
   const dashText = key => t("dashboard." + key, key);
+  function formatDashActionMeta(item) {
+    if (!item) return "";
+    const parts = [];
+    if (item.count > 1) {
+      parts.push(dashText("repeatCount").replace("{count}", String(item.count)));
+    }
+    if (item.last) {
+      const timeLabel = item.timeKind === "requested" ? dashText("requestedAt") : dashText("lastOccurred");
+      parts.push(timeLabel + " " + dashStamp(item.last));
+    }
+    return parts.join(" · ");
+  }
   const dashCase = id => (menus.some(m => m.path === "/work") ? "/work/cases/" : "/cases/") + encodeURIComponent(id);
   const dashRelease = id => "/releases/" + encodeURIComponent(id);
+  function dashRun(type, path, runId) {
+    const run = encodeURIComponent(runId);
+    return menus.some(m => m.path === "/work") ? "/work/runs/" + run
+      : path + (type === "case" ? "?tab=runs&run=" : "?run=") + run;
+  }
   function dashboardModel(data, currentZone, workspace, filters) {
     const visible = item => item && (!item.zone || item.zone === currentZone) &&
       (!workspace || !item.workspace_id || item.workspace_id === workspace);
@@ -6131,7 +6399,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const actions = new Map(), work = new Map(), deployed = new Map(), pipeline = [];
     const owners = new Set();
     const delayed = at => at && data.at - at >= 15 * 60000;
-    function action(target, cause, rank, label, reason, next, path, first, last = first, count = 1, stage = "") {
+    function action(target, cause, rank, label, reason, next, path, first, last = first, count = 1, stage = "", timeKind = "occurred") {
       const key = JSON.stringify([target, cause]);
       const prev = actions.get(key);
       if (prev) {
@@ -6139,7 +6407,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         if (first && (!prev.first || first < prev.first)) prev.first = first;
         prev.last = Math.max(prev.last, last);
         prev.rank = Math.min(prev.rank, rank);
-      } else actions.set(key, {target, rank, label, reason, next, path, first, last, count, stage});
+      } else actions.set(key, {target, rank, label, reason, next, path, first, last, count, stage, timeKind});
     }
     function flow(type, id, title, owner, status, at, path, run) {
       if (owner) owners.add(owner);
@@ -6161,7 +6429,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       const cause = [d.kind, d.headline, d.blocking_impact].join("/");
       action(id, cause, d.risk_tier === "high" ? 1 : d.blocking_case ? 2 : 3,
         dashText("approval"), [d.headline, d.blocking_impact].filter(Boolean).join(" · ") || d.kind,
-        dashText("review"), "/inbox?decision=" + encodeURIComponent(d.decision_id), at);
+        dashText("review"), "/inbox?decision=" + encodeURIComponent(d.decision_id), at, at, 1, "", "requested");
     }
     for (const [id, c] of cases) {
       const target = c.verification_target, meta = c.dashboard || {};
@@ -6192,7 +6460,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           if (o.status !== recent.status || (o.runtime_error || o.headline || o.status) !== cause) break;
           streak.push(o);
         }
-        action(id, cause, 2, dashText("executionFailed"), cause, dashText("inspect"), dashCase(id),
+        action(id, cause, 2, dashText("executionFailed"), cause, recent.run_id ? dashText("history") : dashText("inspect"),
+          recent.run_id ? dashRun("case", dashCase(id), recent.run_id) : dashCase(id),
           dashTime(streak.at(-1).created_at), at, streak.length);
       }
       const running = active || (open && !blocked && !failed && ["cell_running","gate_checking","investigating","integrating"].includes(c.state));
@@ -6218,7 +6487,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         }
         action(rt.id, rt.last_error || rt.last_status, rt.auto_paused ? 1 : 2,
           dashText("executionFailed"), rt.title + " · " + (rt.last_error || rt.last_status),
-          rt.auto_paused ? dashText("resume") : dashText("inspect"), path,
+          rt.auto_paused ? dashText("resume") : run ? dashText("history") : dashText("inspect"),
+          !rt.auto_paused && run ? dashRun("routine", path, run.run_id) : path,
           dashTime(streak.at(-1)?.started_at) || at, at, streak.length || 1);
       }
       const status = running ? delayed(at) ? "delayed" : "running" :
@@ -6315,26 +6585,12 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       refresh.onclick = () => render({refreshing:true});
       if (data.errors.length) add(wrap,"p","dash-alert",label("unavailable") + " · " + data.errors.map(label).join(", ")).setAttribute("role","alert");
       const grid = add(wrap,"div","dash-grid");
-      function section(key) {
-        const box = add(grid,"section","dash-box dash-" + key);
+      function section(key, extraCls = "") {
+        const box = add(grid,"section",("dash-box dash-" + key + (extraCls ? " " + extraCls : "")));
         add(box,"h2","",label(key));
         return box;
       }
-      if (!list) {
-        const box = section("actions");
-        if (!model.actions.length) add(box,"p","",label(data.errors.length ? "partial" : "clear"));
-        for (const item of model.actions) {
-          const row = add(box,"article","dash-row");
-          const head = add(row,"div","dash-head");
-          add(head,"strong",item.rank <= 1 ? "dash-alert" : "",item.label);
-          add(head,"span","",item.target);
-          add(head,"small","", "×" + item.count + " · " + dashStamp(item.last));
-          add(row,"p","",item.reason);
-          if (item.stage) link(row,label("upstream"),item.stage);
-          link(row,item.next + " →",item.path);
-        }
-      }
-      const flow = section("flow");
+      const flow = section("flow", list ? "" : "dash-span-full");
       const bar = add(flow,"div","dash-bar");
       function select(key, options) {
         const input = add(bar,"select");
@@ -6352,10 +6608,10 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       const metrics = add(flow,"div","dash-metrics");
       for (const status of dashKinds.filter(k => !filters.status || filters.status === k)) {
         const rows = model.work.filter(w => w.status === status).sort((a,b) => status === "scheduled" ? a.at-b.at : b.at-a.at);
-        const metric = link(metrics,"",route({status},true));
+        const metric = link(metrics,"",route({status},true),"dash-kpi");
         metric.dataset.flow = status;
-        add(metric,"span","",label(status));
-        add(metric,"strong","",incomplete ? "—" : rows.length);
+        add(metric,"span","dash-kpi-label",label(status));
+        add(metric,"strong","dash-kpi-count",incomplete ? "—" : rows.length);
         if (!list) continue;
         if (!rows.length && !incomplete && filters.status) add(flow,"p","",label("empty"));
         for (const row of rows) {
@@ -6363,9 +6619,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           add(line,"small","",[label(row.type),label(status),row.owner,dashStamp(row.at)].filter(Boolean).join(" · "));
           link(line,row.id + " · " + row.title,row.path);
           if (row.run) {
-            const run = encodeURIComponent(row.run);
-            const path = menus.some(m => m.path === "/work") ? "/work/runs/" + run : row.path + (row.type === "case" ? "?tab=runs&run=" : "?run=") + run;
-            link(line,label("history") + " →",path);
+            link(line,label("history") + " →",dashRun(row.type, row.path, row.run));
           }
         }
       }
@@ -6374,34 +6628,84 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         link(flow,label("home"),route({},false));
         return;
       }
+      const box = section("actions");
+      if (!model.actions.length) add(box,"p","",label(data.errors.length ? "partial" : "clear"));
+      for (const item of model.actions) {
+        const row = add(box,"article","dash-row");
+        row.dataset.priority = item.rank <= 0 ? "critical" : item.rank === 1 ? "high" : "normal";
+        const head = add(row,"div","dash-head");
+        add(head,"strong",item.rank <= 1 ? "dash-alert dash-priority-badge" : "dash-priority-badge",item.label);
+        add(head,"span","dash-target",item.target);
+        const metaText = formatDashActionMeta(item);
+        if (metaText) add(head,"small","dash-action-meta",metaText);
+        add(row,"p","dash-reason",item.reason);
+        const actionLinks = add(row,"div","dash-action-links");
+        if (item.stage) link(actionLinks,label("upstream"),item.stage,"dash-action-link");
+        link(actionLinks,item.next + " →",item.path,"dash-action-link is-primary");
+      }
       const release = section("releases");
       if (data.errors.includes("releases")) {
         add(release,"p","dash-alert",label("unavailable"));
-        return;
-      }
-      add(release,"h3","",label("live"));
-      if (!model.deployed.length) add(release,"p","",label("noReceipt"));
-      for (const d of model.deployed) {
-        const a = link(release,"",d.path,"dash-head");
-        add(a,"strong","",d.stage);
-        add(a,"span","",(d.rollback ? label("rollback") + " · " : "") + (d.version || label("unknown")));
-        add(a,"small","",dashStamp(d.at));
-      }
-      add(release,"h3","",label("pipeline"));
-      if (!model.pipeline.length) add(release,"p","",label("empty"));
-      for (const r of model.pipeline) {
-        const row = add(release,"article","dash-row");
-        link(row,[r.version || r.id,r.sha?.slice(0,8),r.state].filter(Boolean).join(" · "),r.path);
-        if (r.readiness?.milestones_total) {
-          const {milestones_passed:done,milestones_total:total} = r.readiness;
-          const progress = add(row,"progress");
-          progress.max = total;
-          progress.value = done;
-          progress.setAttribute("aria-label",label("progress"));
-          add(row,"small","",done + " / " + total);
+      } else {
+        const liveGroup = add(release,"div","dash-release-group");
+        liveGroup.dataset.releaseGroup = "live";
+        add(liveGroup,"h3","",label("live"));
+        if (!model.deployed.length) add(liveGroup,"p","",label("noReceipt"));
+        for (const d of model.deployed) {
+          const a = link(liveGroup,"",d.path,"dash-head dash-release-live-row");
+          add(a,"strong","",d.stage);
+          add(a,"span","dash-release-ver",(d.rollback ? label("rollback") + " · " : "") + (d.version || label("unknown")));
+          add(a,"small","",dashStamp(d.at));
         }
-        if (r.back) add(row,"p","", [label("merge"),r.back,r.reason].filter(Boolean).join(" · "));
-        for (const reason of r.blockers) add(row,"p","",reason);
+        const candGroup = add(release,"div","dash-release-group");
+        candGroup.dataset.releaseGroup = "candidates";
+        add(candGroup,"h3","",label("pipeline"));
+        if (!model.pipeline.length) add(candGroup,"p","",label("empty"));
+        for (const r of model.pipeline) {
+          const row = add(candGroup,"article","dash-row");
+          if (r.blockers.length || ["failed","blocked"].includes(r.back)) row.dataset.blocked = "";
+          link(row,[r.version || r.id,r.sha?.slice(0,8),r.state].filter(Boolean).join(" · "),r.path,"dash-release-title");
+          const {milestones_passed:done, milestones_total:total} = r.readiness || {};
+          if (Number.isInteger(total) && total > 0 && Number.isInteger(done) && done >= 0 && done <= total) {
+            const gateRow = add(row,"div","dash-gate-progress");
+            const progress = add(gateRow,"progress");
+            progress.max = total;
+            progress.value = done;
+            progress.setAttribute("aria-label",(r.version || r.id) + " · " + label("progress"));
+            add(gateRow,"small","",label("gatesPassed") + " " + done + " / " + total);
+          } else {
+            add(row,"small","dash-gate-unknown",label("gatesUnknown"));
+          }
+          if (r.back) add(row,"p","dash-blocker-item",[label("merge"),r.back,r.reason].filter(Boolean).join(" · "));
+          for (const reason of r.blockers) add(row,"p","dash-blocker-item",reason);
+        }
+      }
+      const activeBox = section("activeWork", "dash-span-full dash-active-work");
+      const activeWorkRows = model.work
+        .filter(w => w.status === "running" || w.status === "delayed")
+        .sort((a,b) => (a.status === "delayed" ? -1 : 1) - (b.status === "delayed" ? -1 : 1) || b.at - a.at);
+      if (incomplete) {
+        add(activeBox,"p","dash-alert",label("partial"));
+      } else if (!activeWorkRows.length) {
+        add(activeBox,"p","",label("noActiveWork"));
+      }
+      if (activeWorkRows.length) {
+        const activeList = add(activeBox,"div","dash-active-list");
+        for (const row of activeWorkRows.slice(0, 6)) {
+          const card = add(activeList,"article","dash-row dash-active-row");
+          const head = add(card,"div","dash-head");
+          add(head,"strong",row.status === "delayed" ? "dash-alert" : "",label(row.status));
+          add(head,"span","dash-target",row.id);
+          add(head,"small","dash-action-meta",[label(row.type), row.owner || label("unassigned"), row.at ? dashStamp(row.at) : ""].filter(Boolean).join(" · "));
+          link(card,row.title || row.id,row.path);
+          if (row.run) {
+            link(card,label("history") + " →",dashRun(row.type, row.path, row.run),"dash-action-link");
+          }
+        }
+      }
+      if (menus.some(m => m.path === "/work" || m.id === "cases")) {
+        const allWorkPath = menus.some(m => m.path === "/work") ? "/work" : "/cases";
+        link(activeBox,label("viewAllWork") + " →",allWorkPath,"dash-view-all-work");
       }
     });
   });
@@ -6482,6 +6786,20 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     return {owner: "", tab, id: safeDecodeURIComponent(id)};
   }
 
+  // Only the combined list can be useful with one projection unavailable.
+  async function loadScreenWithWork(bodyRequest, work, scope, opts) {
+    const sources = [bodyRequest, work && loadWork(work, scope, opts)];
+    if (!work || work.owner || work.tab || work.id) return Promise.all(sources);
+    const [body, combined] = await Promise.all(sources.map(source => source.then(value => ({value}), error => {
+      if (!opts.signal?.aborted && (error.status >= 500 || error instanceof TypeError)) return {error};
+      throw error;
+    })));
+    if (body.error && combined.error) throw body.error;
+    if (combined.error) return [body.value, {history: {partial: "workUnavailable"}}];
+    if (body.error) return [{}, {history: {...combined.value.history, partial: "casesUnavailable"}}];
+    return [body.value, combined.value];
+  }
+
   // Fetch the same zone/workspace projections as the native screens. The router
   // owns cancellation and commits these together, including on live refresh.
   async function loadWork({owner, tab, id}, scope, opts) {
@@ -6535,6 +6853,36 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     return key ? t(key, status) : routineStatusMeta(status).label;
   }
 
+  function workStatusTone(status) {
+    const s = String(status || "").toLowerCase();
+    if (["failed", "interrupted", "at_risk", "blocked", "error"].includes(s)) return "error";
+    if (["blocked_on_decision", "crest_review", "paused", "incomplete", "triage"].includes(s)) return "warning";
+    if (["cell_running", "running", "investigating", "coordinating", "gate_checking", "integrating", "pact_drafted"].includes(s)) return "active";
+    if (["verified", "completed", "closed", "ok", "succeeded"].includes(s)) return "success";
+    return "neutral";
+  }
+
+  function workRowCreatedAt(row) {
+    const raw = row?.data?.created_at || row?.created_at || "";
+    return typeof raw === "string" ? raw : "";
+  }
+
+  function canSortWorkByCreatedAt(rows) {
+    return Array.isArray(rows) && rows.length > 1 && rows.every(r => Number.isFinite(Date.parse(workRowCreatedAt(r))));
+  }
+
+  function formatWorkDate(value) {
+    if (!value) return "";
+    const ms = Date.parse(value);
+    if (!Number.isFinite(ms)) return "";
+    try {
+      const locale = typeof lang !== "undefined" && lang ? lang : undefined;
+      return new Date(ms).toLocaleDateString(locale, {year: "numeric", month: "short", day: "numeric"});
+    } catch {
+      return String(value).slice(0, 10);
+    }
+  }
+
   // IDs are scoped to their source. A case turn and an RRUN can share a legacy ID.
   function workRunKey(run) {
     return JSON.stringify([run.case_id, run.routine_id, run.run_id]);
@@ -6544,7 +6892,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const rows = [];
     const runs = new Map();
     if (history.items) {
-      const definitions = new Map(history.routines.map(r => [r.id, r]));
+      const definitions = new Map((history.routines || []).map(r => [r.id, r]));
       const byCase = new Map(cases.map(c => [c.case_id, c]));
       for (const item of history.items) {
         const data = item.type === "case" ? byCase.get(item.id) : definitions.get(item.id);
@@ -6569,6 +6917,88 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     }
     for (const r of history.runs || []) runs.set(workRunKey(r), r);
     return {rows, runs};
+  }
+
+  const workListReturnState = new Map();
+  let workPendingFocus = null;
+  function isUserTypingElement(el) {
+    if (!el || el === document.body) return false;
+    const tag = String(el.tagName || "").toUpperCase();
+    return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" ||
+      tag === "MD-OUTLINED-TEXT-FIELD" || tag === "MD-FILLED-TEXT-FIELD" || tag === "MD-OUTLINED-SELECT" ||
+      Boolean(el.isContentEditable);
+  }
+  function focusWorkElement(el) {
+    if (!el || typeof el.focus !== "function") return false;
+    try { el.focus({preventScroll: true}); } catch { el.focus(); }
+    return true;
+  }
+  function saveWorkListReturnState(listUrl, itemKey, scrollY) {
+    if (!listUrl || !itemKey) return;
+    workListReturnState.set(listUrl, {itemKey: String(itemKey), scrollY: Math.max(0, Number(scrollY || 0))});
+    if (workListReturnState.size > 40) {
+      const oldest = workListReturnState.keys().next().value;
+      if (oldest !== undefined) workListReturnState.delete(oldest);
+    }
+  }
+  function scheduleWorkFocus(root, route, listUrl) {
+    const pending = workPendingFocus;
+    const schedule = typeof requestAnimationFrame === "function" ? requestAnimationFrame : fn => fn();
+    schedule(() => {
+      // A second submission can replace the request before this frame runs.
+      if (workPendingFocus === pending) applyWorkFocusAfterRender(root, route, listUrl, false);
+    });
+  }
+  function applyWorkFocusAfterRender(root, {owner, tab, id}, listUrl, isLiveRefresh) {
+    if (isLiveRefresh) return false;
+    const activeEl = typeof document !== "undefined" ? document.activeElement : null;
+    if (isUserTypingElement(activeEl) && workPendingFocus?.kind !== "search" && workPendingFocus?.kind !== "history" && workPendingFocus?.kind !== "detail") {
+      return false;
+    }
+    const pending = workPendingFocus;
+    if (pending?.kind === "sort" && !id) {
+      workPendingFocus = null;
+      return focusWorkElement(root?.querySelector?.(".work-sort-btn"));
+    }
+    if (pending && (pending.kind === "search" || pending.kind === "reset") && !id) {
+      workPendingFocus = null;
+      if (pending.kind === "reset") {
+        const summary = root?.querySelector?.(".work-result-summary");
+        if (focusWorkElement(summary)) return true;
+      }
+      const input = root?.querySelector?.('.work-tools input[name="q"]');
+      if (focusWorkElement(input)) {
+        try { const len = input.value.length; input.setSelectionRange?.(len, len); } catch { /* ignore */ }
+        return true;
+      }
+      return focusWorkElement(root?.querySelector?.(".work-result-summary"));
+    }
+    if (pending && pending.kind === "detail" && id) {
+      workPendingFocus = null;
+      const target = root?.querySelector?.(".work-card h2") ||
+        (typeof document !== "undefined" ? (document.querySelector('[data-case-detail] h2') || $("heading")) : null);
+      if (target) {
+        if (!target.hasAttribute?.("tabindex")) target.setAttribute?.("tabindex", "-1");
+        return focusWorkElement(target);
+      }
+      return false;
+    }
+    if (pending && pending.kind === "history" && !id) {
+      workPendingFocus = null;
+      const saved = workListReturnState.get(listUrl);
+      if (saved) {
+        workListReturnState.delete(listUrl);
+        if (typeof window !== "undefined" && typeof window.scrollTo === "function") {
+          window.scrollTo(0, saved.scrollY);
+        }
+        const titles = root?.querySelectorAll ? Array.from(root.querySelectorAll("a.work-title")) : [];
+        const match = titles.find(a => a.dataset?.workItemKey === saved.itemKey);
+        if (match) return focusWorkElement(match);
+        const listEl = root?.querySelector?.(".work-list") || root?.querySelector?.(".work-result-summary");
+        return focusWorkElement(listEl);
+      }
+    }
+    return false;
   }
 
   function workRenderer(route, draw) {
@@ -6617,11 +7047,13 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         const type = r.type === "run" ? (r.data.routine_id ? "routine" : "case") : r.type;
         return matches("status", r.status) && matches("seat_id", r.seat) && matches("type", type) &&
           matches("case_id", r.data.case_id) && matches("routine_id", r.data.routine_id || r.id) &&
-          [r.id, r.title, r.seat, r.data.summary, r.data.case_id, r.data.routine_id, r.data.error, ...(r.data.artifacts || []).map(a => a.uri)].join(" ").toLowerCase().includes(q);
+          (!tab ? [r.title, r.id] : [r.id, r.title, r.seat, r.data.summary, r.data.case_id, r.data.routine_id, r.data.error, ...(r.data.artifacts || []).map(a => a.uri)]).join(" ").toLowerCase().includes(q);
       });
       const manage = zone === "secure" && (manager || workspaceRole === "admin");
       const related = id ? cases.filter(c => tab === "routines" ? c.source_routine_id === id : tab === "cases" && c.parent_case === id) : [];
-      renderPanel(parent, panelKey, JSON.stringify([route, params.toString(), scoped, related, history.next_cursor, manage, body.can_create_workspace_case]), root => {
+      const currentListUrl = appPath() + location.search;
+      const isLiveRefresh = Boolean(typeof workLastRenderRefresh !== "undefined" && workLastRenderRefresh);
+      renderPanel(parent, panelKey, JSON.stringify([route, params.toString(), scoped, related, history.next_cursor, history.partial, manage, body.can_create_workspace_case]), root => {
         renderWork(root, route, params, scoped, filtered, history, manage, body.can_create_workspace_case, related);
       });
       if (nativeCases) {
@@ -6632,7 +7064,38 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           if (form && !form.open) $("cases-new-cta-btn")?.click();
         });
       } else if (!owner) $("cases-new-cta-btn")?.remove();
+      if (!isLiveRefresh && workPendingFocus) {
+        scheduleWorkFocus(parent, route, currentListUrl);
+      }
     };
+  }
+
+  const WORK_FILTER_KEYS = ["q", "type", "seat_id", "status", "range", "case_id", "routine_id"];
+  function workActiveFilters(params, {owner = "", tab = ""} = {}) {
+    const text = key => t("work." + key, key);
+    const active = [];
+    const q = (params.get("q") || "").trim();
+    if (q) active.push({key: "q", label: text("search"), value: q, display: q});
+    const type = params.get("type");
+    if (type && type !== "all") active.push({key: "type", label: text("type"), value: type, display: text(type + "s")});
+    const seatId = params.get("seat_id");
+    if (!owner && seatId && seatId !== "all") active.push({key: "seat_id", label: text("owner"), value: seatId, display: seatId});
+    const status = params.get("status");
+    if (status && status !== "all") active.push({key: "status", label: text("status"), value: status, display: workStatusLabel(status)});
+    const range = params.get("range");
+    if (tab === "runs" && range && range !== "all") active.push({key: "range", label: text("range"), value: range, display: range});
+    const caseId = params.get("case_id");
+    if (caseId && caseId !== "all") active.push({key: "case_id", label: text("filterCase"), value: caseId, display: caseId});
+    const routineId = params.get("routine_id");
+    if (routineId && routineId !== "all") active.push({key: "routine_id", label: text("filterRoutine"), value: routineId, display: routineId});
+    if (params.get("include_archived") === "1") active.push({key: "include_archived", value: "1", display: text("includeArchived")});
+    return active;
+  }
+  function workResetPath(curPath, params) {
+    const next = new URLSearchParams(params);
+    for (const key of [...WORK_FILTER_KEYS, "cursor", "page", "create", "include_archived", "sort"]) next.delete(key);
+    const qs = next.toString();
+    return curPath + (qs ? "?" + qs : "");
   }
 
   function renderWork(root, {owner, tab, id}, params, scoped, filtered, history, manage, canCreate, related) {
@@ -6651,6 +7114,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       a.onclick = e => {
         if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
         e.preventDefault();
+        if (cls === "work-filter-reset" || cls === "work-empty-reset") workPendingFocus = {kind: "reset"};
         go(path);
       };
       return a;
@@ -6666,27 +7130,46 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     if (tab === "cases" && id) {
       const c = scoped.find(row => row.id === id)?.data;
       if (c) {
-        const links = add(wrap, "div", "", "work-links");
+        const links = add(wrap, "div", "", "work-links work-case-context");
+        links.setAttribute("role", "region");
+        links.setAttribute("aria-label", id + " " + text("caseRuns"));
+        const scopeGroup = add(links, "span", "", "work-case-scope");
+        add(scopeGroup, "code", id, "work-case-id");
+        link(scopeGroup, text("caseRuns"), "/work/runs?case_id=" + enc(id), "work-case-runs-link");
         if (c.assigned_seat) link(links, c.assigned_seat, "/companions/" + enc(c.assigned_seat) + "?tab=work");
         if (c.source_routine_id) link(links, c.source_routine_id, "/work/routines/" + enc(c.source_routine_id));
         if (c.parent_case) link(links, c.parent_case, "/work/cases/" + enc(c.parent_case));
         for (const child of related) link(links, child.case_id, "/work/cases/" + enc(child.case_id));
-        link(links, text("runs"), "/work/runs?case_id=" + enc(id));
       }
       return;
     }
+    const canCreateCase = !tab && !owner && ((manager && zone === "secure") || Boolean(canCreate));
+    const canCreateRoutine = Boolean(manage && (!tab || tab === "routines"));
+    const activeFilters = id ? [] : workActiveFilters(params, {owner, tab});
+    const resetUrl = !id ? workResetPath(appPath(), params) : "";
+    if (history.partial) {
+      const notice = add(wrap, "div", "", "work-partial");
+      notice.setAttribute("role", "status");
+      add(notice, "span", text(history.partial));
+      const retry = add(notice, "button", t("shell.retry", "Retry"), "work-reset-btn");
+      retry.type = "button";
+      retry.onclick = () => render();
+    }
     if (!id) {
       const bar = add(wrap, "form", "", "work-tools");
+      if (!tab) bar.className += " work-all-tools";
       // These controls change URL filters, not an editable draft.
       bar.setAttribute("data-dirty-ignore", "true");
-      const query = add(bar, "input");
+      const filterGroup = add(bar, "div", "", "work-tools-filters");
+      const search = add(filterGroup, "div", "", "work-search");
+      const query = add(search, "input");
       query.type = "search";
       query.name = "q";
-      query.placeholder = text("search");
-      query.setAttribute("aria-label", query.placeholder);
+      query.placeholder = text("searchPlaceholder");
+      query.setAttribute("aria-label", text("searchPlaceholder"));
       query.value = params.get("q") || "";
       function filter(key, label, values) {
-        const field = add(bar, "select");
+        const field = add(filterGroup, "select");
         field.name = key;
         field.setAttribute("aria-label", label);
         field.add(new Option(label, ""));
@@ -6704,7 +7187,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       filter("status", text("status"), scoped.map(r => r.status));
       if (tab === "runs") filter("range", text("range"), ["24h","7d","30d"]);
       if (!tab || (owner && tab === "cases")) {
-        const label = add(bar, "label", "", "work-archive");
+        const label = add(filterGroup, "label", "", "work-archive");
         const toggle = add(label, "input");
         toggle.type = "checkbox";
         toggle.name = "include_archived";
@@ -6713,7 +7196,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         toggle.onchange = () => bar.requestSubmit();
         label.append(text("includeArchived"));
       }
-      add(bar, "button", text("search"));
+      const searchBtn = add(search, "button", text("search"), "work-search-btn");
+      searchBtn.type = "submit";
       bar.onsubmit = e => {
         e.preventDefault();
         const next = new URLSearchParams(params);
@@ -6725,46 +7209,227 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           if (value) next.set(key, value);
           else next.delete(key);
         }
+        workPendingFocus = {kind: "search"};
         go(appPath() + "?" + next);
       };
-      if (!tab && !owner && ((manager && zone === "secure") || canCreate)) link(bar, text("newCase"), "/work/cases?create=1");
-      if (manage && (!tab || tab === "routines")) link(bar, text("newRoutine"), "/agents?seat=" + enc(owner) + "&new_routine=1");
+      if (canCreateCase || canCreateRoutine) {
+        const createMenu = add(bar, "details", "", "work-create-menu");
+        const trigger = add(createMenu, "summary", text("createMenu"));
+        const choices = add(createMenu, "div", "", "work-create-choices");
+        if (canCreateCase) link(choices, text("newCase"), "/work/cases?create=1", "work-create-link");
+        if (canCreateRoutine) link(choices, text("newRoutine"), "/agents?seat=" + enc(owner) + "&new_routine=1", "work-create-link");
+        createMenu.onkeydown = event => {
+          if (event.key !== "Escape" || !createMenu.open) return;
+          event.stopPropagation();
+          createMenu.open = false;
+          trigger.focus();
+        };
+        createMenu.onfocusout = event => {
+          if (!createMenu.contains(event.relatedTarget)) createMenu.open = false;
+        };
+      }
       if (tab === "cases" && !owner) return;
+      if (activeFilters.length) {
+        const filterBar = add(wrap, "div", "", "work-active-filters");
+        filterBar.setAttribute("role", "region");
+        filterBar.setAttribute("aria-label", text("activeFilters"));
+        for (const f of activeFilters) {
+          const pill = add(filterBar, "span", "", "work-filter-pill");
+          pill.dataset.filterKey = f.key;
+          pill.dataset.filterValue = f.value;
+          if (f.label) add(pill, "span", f.label + ": ", "work-filter-pill-label");
+          add(pill, f.key === "case_id" || f.key === "routine_id" ? "code" : "strong", f.display, "work-filter-pill-value");
+          if (f.key === "case_id" || f.key === "routine_id") {
+            const next = new URLSearchParams(params);
+            next.delete(f.key);
+            next.delete("cursor");
+            const qs = next.toString();
+            const clearPath = appPath() + (qs ? "?" + qs : "");
+            const clearLink = link(pill, text("clearFilter"), clearPath, "work-filter-clear");
+            clearLink.setAttribute("aria-label", f.label + " " + f.value + " " + text("clearFilter"));
+          }
+        }
+        link(filterBar, text("resetFilters"), resetUrl, "work-filter-reset");
+      }
     }
-    const list = add(wrap, "div", "", "work-list");
+    const isAllTable = !id && !tab;
+    const list = add(wrap, "div", "", isAllTable ? "work-list work-all-list" : "work-list");
+    list.setAttribute("tabindex", "-1");
     let visible = id ? scoped.filter(row => row.id === id && (tab !== "runs" ||
-      ["case_id", "routine_id"].every(k => !params.get(k) || params.get(k) === row.data[k]))) : filtered;
+      ["case_id", "routine_id"].every(k => !params.get(k) || params.get(k) === row.data[k]))) : [...filtered];
+    const dateSortable = isAllTable && !history.partial && !history.next_cursor && canSortWorkByCreatedAt(visible);
+    const sortDir = dateSortable && params.get("sort") === "created_asc" ? "asc" : "desc";
+    if (dateSortable) {
+      visible.sort((a, b) => {
+        const diff = Date.parse(workRowCreatedAt(a)) - Date.parse(workRowCreatedAt(b));
+        return sortDir === "asc" ? diff : -diff;
+      });
+    }
+    if (!id) {
+      const summaryBar = add(wrap, "div", "", "work-summary-bar");
+      const summary = add(summaryBar, "p", "", "work-result-summary");
+      summary.setAttribute("role", "status");
+      summary.setAttribute("aria-live", "polite");
+      summary.setAttribute("tabindex", "-1");
+      summary.textContent = activeFilters.length
+        ? text("filteredCount") + " " + visible.length
+        : text("resultCount").replace("{count}", String(visible.length));
+      if (dateSortable) {
+        const sortBtn = add(summaryBar, "button", text("createdAt") + ": " + text(sortDir === "asc" ? "sortOldest" : "sortNewest"), "work-sort-btn");
+        sortBtn.type = "button";
+        sortBtn.title = text("sortByCreated");
+        sortBtn.onclick = () => {
+          const next = new URLSearchParams(params);
+          workPendingFocus = {kind: "sort"};
+          next.set("sort", sortDir === "asc" ? "created_desc" : "created_asc");
+          next.delete("page");
+          go(appPath() + "?" + next);
+        };
+      }
+      wrap.insertBefore(summaryBar, list);
+    }
     if (!id && (!tab || (owner && tab === "cases"))) {
       const total = visible.length;
       const size = 50;
       const pages = Math.ceil(total / size);
       const page = Math.max(1, Math.min(pages, parseInt(params.get("page"), 10) || 1));
       visible = visible.slice((page - 1) * size, page * size);
-      const nav = add(wrap, "div", "", "work-links");
+      const nav = pages > 1 ? add(wrap, "nav", "", "work-links") : null;
       function pageLink(key, number) {
         const target = new URLSearchParams(params);
         target.set("page", number);
         link(nav, text(key), appPath() + "?" + target);
       }
       if (page > 1) pageLink("previous", page - 1);
-      add(nav, "span", text("total") + " " + total + (pages > 1 ? " · " + page + "/" + pages : ""));
+      if (pages > 1) add(nav, "span", page + " / " + pages);
       if (page < pages) pageLink("next", page + 1);
     }
-    if (!visible.length) add(list, "p", text("empty"));
-    for (const {type, id: key, title, seat, status, archived, data: r} of visible) {
+    if (!visible.length && !history.partial) {
+      const emptyBox = add(list, "div", "", "work-empty-state");
+      emptyBox.dataset.emptyKind = activeFilters.length ? "filtered" : "initial";
+      add(emptyBox, "p", activeFilters.length ? text("emptyFiltered") : text("empty"));
+      if (activeFilters.length) {
+        link(emptyBox, text("resetFilters"), resetUrl, "work-empty-reset");
+      } else if (!id) {
+        const actions = add(emptyBox, "div", "", "work-empty-actions");
+        if ((!tab || tab === "cases") && !owner && ((manager && zone === "secure") || canCreate)) {
+          link(actions, text("newCase"), "/work/cases?create=1", "work-empty-cta");
+        }
+        if ((!tab || tab === "routines") && manage) {
+          link(actions, text("newRoutine"), "/agents?seat=" + enc(owner) + "&new_routine=1", "work-empty-cta");
+        }
+      }
+    }
+    if (isAllTable && visible.length) {
+      list.setAttribute("role", "table");
+      list.setAttribute("aria-label", text("all"));
+      const head = add(list, "div", "", "work-table-head");
+      head.setAttribute("role", "row");
+      add(head, "span", text("colTitle"), "work-col-title");
+      add(head, "span", text("type"), "work-col-type");
+      add(head, "span", text("status"), "work-col-status");
+      add(head, "span", text("owner"), "work-col-owner");
+      add(head, "span", text("createdAt"), "work-col-date");
+      for (const column of head.children) column.setAttribute("role", "columnheader");
+    }
+    for (const row of visible) {
+      const {type, id: key, title, seat, status, archived, data: r} = row;
+      if (isAllTable) {
+        const card = add(list, "article", "", "work-card work-row");
+        card.setAttribute("role", "row");
+        const titleCell = add(card, "div", "", "work-cell-title");
+        const targetPath = "/work/" + type + "s/" + enc(key);
+        const titleLink = link(titleCell, title || key, targetPath, "work-title");
+        const itemKey = type + ":" + key;
+        titleLink.dataset.workItemKey = itemKey;
+        titleLink.onclick = e => {
+          if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+          e.preventDefault();
+          saveWorkListReturnState(appPath() + location.search, itemKey, typeof window !== "undefined" ? window.scrollY : 0);
+          workPendingFocus = {kind: "detail", targetPath};
+          go(targetPath);
+        };
+        add(titleCell, "small", key, "work-cell-id");
+        const typeCell = add(card, "div", "", "work-cell-type");
+        add(typeCell, "span", text(type + "s"), "work-type-pill");
+        const statusCell = add(card, "div", "", "work-cell-status");
+        const badge = add(statusCell, "span", workStatusLabel(status), "work-status-badge");
+        badge.dataset.tone = workStatusTone(status);
+        if (type === "case" && archived) add(statusCell, "span", text("archived"), "work-archived-badge");
+
+        const ownerCell = add(card, "div", "", "work-cell-owner work-meta");
+        if (seat) {
+          link(ownerCell, seat, "/companions/" + enc(seat) + "?tab=work", "work-owner-link");
+        } else {
+          add(ownerCell, "span", text("unassigned"), "work-muted");
+        }
+        const dateCell = add(card, "div", "", "work-cell-date");
+        const rawDate = workRowCreatedAt(row);
+        const formattedDate = formatWorkDate(rawDate);
+        if (formattedDate) {
+          const timeEl = add(dateCell, "time", formattedDate, "work-date-value");
+          timeEl.setAttribute("datetime", rawDate);
+          timeEl.title = rawDate;
+        } else {
+          const missingEl = add(dateCell, "span", "—", "work-muted work-date-missing");
+          missingEl.setAttribute("aria-label", text("dateMissing"));
+          missingEl.title = text("dateMissing");
+        }
+        for (const cell of card.children) cell.setAttribute("role", "cell");
+        const links = add(titleCell, "div", "", "work-links");
+        if (r.source_routine_id) link(links, r.source_routine_id, "/work/routines/" + enc(r.source_routine_id));
+        continue;
+      }
       const card = add(list, "article", "", "work-card");
       const info = add(card, "div", "", "work-meta");
       add(info, "strong", text(type + "s"));
-      add(info, "span", workStatusLabel(status));
-      if (type === "case" && archived) add(info, "span", text("archived"));
+      const badge = add(info, "span", workStatusLabel(status), "work-status-badge");
+      badge.dataset.tone = workStatusTone(status);
+      if (type === "case" && archived) add(info, "span", text("archived"), "work-archived-badge");
       if (seat) link(info, seat, "/companions/" + enc(seat) + "?tab=work");
-      if (id) add(card, "h2", title || key);
-      else {
+      if (id) {
+        const heading = add(card, "h2", title || key);
+        heading.setAttribute("tabindex", "-1");
+      } else {
         const source = type !== "run" ? "" : r.case_id ? "?case_id=" + enc(r.case_id) :
           r.routine_id ? "?routine_id=" + enc(r.routine_id) : "";
-        link(card, title || key, "/work/" + type + "s/" + enc(key) + source, "work-title");
+        const targetPath = "/work/" + type + "s/" + enc(key) + source;
+        const titleLink = link(card, title || key, targetPath, "work-title");
+        const itemKey = type + ":" + key;
+        titleLink.dataset.workItemKey = itemKey;
+        titleLink.onclick = e => {
+          if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+          e.preventDefault();
+          saveWorkListReturnState(appPath() + location.search, itemKey, typeof window !== "undefined" ? window.scrollY : 0);
+          workPendingFocus = {kind: "detail", targetPath};
+          go(targetPath);
+        };
       }
-      add(card, "small", [key, r.schedule, r.started_at || r.finished_at || r.created_at, r.delegate, r.model, r.duration_ms && formatRoutineDuration(r.duration_ms)].filter(Boolean).join(" · "));
+      const timestamp = r.started_at || r.finished_at || r.created_at;
+      const duration = r.duration_ms ? formatRoutineDuration(r.duration_ms) : "";
+      const identityParts = [
+        key && ["code", key, "work-fact-item work-fact-id"],
+        r.schedule && ["span", r.schedule, "work-fact-item work-fact-schedule"],
+        timestamp && ["span", timestamp, "work-fact-item work-fact-time"]
+      ].filter(Boolean);
+      const runtimeParts = [
+        r.delegate && ["span", r.delegate, "work-fact-item work-fact-delegate"],
+        r.model && ["code", r.model, "work-fact-item work-fact-model"],
+        duration && ["span", duration, "work-fact-item work-fact-duration"]
+      ].filter(Boolean);
+      if (identityParts.length || runtimeParts.length) {
+        const facts = add(card, "div", "", "work-facts");
+        if (identityParts.length) {
+          const idGroup = add(facts, "div", "", "work-fact-group");
+          idGroup.dataset.factGroup = "identity";
+          for (const [tag, val, cls] of identityParts) add(idGroup, tag, val, cls);
+        }
+        if (runtimeParts.length) {
+          const rtGroup = add(facts, "div", "", "work-fact-group");
+          rtGroup.dataset.factGroup = "runtime";
+          for (const [tag, val, cls] of runtimeParts) add(rtGroup, tag, val, cls);
+        }
+      }
       if (id) {
         for (const value of [r.prompt, r.next_run_at, r.last_summary, r.last_error, r.summary, r.error, r.report || r.excerpt]) {
           if (value) add(card, "p", value);
@@ -6791,7 +7456,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       }
       if (type === "routine" && id) {
         for (const child of related) link(links, child.case_id, "/work/cases/" + enc(child.case_id));
-        link(links, text("runs"), "/work/runs?routine_id=" + enc(key));
+        link(links, text("routineRuns"), "/work/runs?routine_id=" + enc(key));
         if (r.last_run_id) link(links, r.last_run_id, "/work/runs/" + enc(r.last_run_id));
         const uri = r.last_artifact_uri || r.artifact_uri;
         if (uri) link(links, uri, buildRoutineHubLink({uri, version: r.last_artifact_version}));
@@ -11436,6 +12101,14 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     }
     document.body.classList.toggle("dock-side-right", visible && isRight);
     document.body.classList.toggle("dock-collapsed", !dockOpen);
+    const handle = $("dock-resize-handle");
+    if (handle) {
+      handle.setAttribute("aria-orientation", isRight ? "vertical" : "horizontal");
+      handle.dataset.i18nAriaLabel = isRight ? "dock.resizeWidthAria" : "dock.resizeAria";
+      handle.dataset.i18nTitle = isRight ? "dock.resizeWidthTitle" : "dock.resizeTitle";
+      handle.setAttribute("aria-label", t(handle.dataset.i18nAriaLabel, handle.getAttribute("aria-label")));
+      handle.title = t(handle.dataset.i18nTitle, handle.title);
+    }
     if (posBtn) {
       setDockIconBtn(
         posBtn,
@@ -17240,14 +17913,25 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     }
 
     let dockExpanded = false;
-    const savedHeight = Number(localStorage.getItem("nerv.dock.height") || "0");
-    if (drawer && savedHeight >= 180) {
-      drawer.style.height = `${Math.min(savedHeight, Math.round(window.innerHeight * 0.84))}px`;
-    }
-    const savedWidth = Number(localStorage.getItem("nerv.dock.width") || "0");
-    if (savedWidth >= 280) {
-      document.documentElement.style.setProperty("--nerv-dock-w", `${Math.min(savedWidth, 680)}px`);
-    }
+    const resizeRange = right => right
+      ? {min: 280, max: Math.min(680, Math.round(window.innerWidth * 0.55)), axis: "width"}
+      : {min: 180, max: Math.max(180, Math.round(window.innerHeight * 0.84)), axis: "height"};
+    const setSize = (right, requested) => {
+      const {min, max} = resizeRange(right);
+      const value = Math.max(min, Math.min(max, Math.round(requested)));
+      if (right) document.documentElement.style.setProperty("--nerv-dock-w", value + "px");
+      else drawer.style.height = value + "px";
+      return value;
+    };
+    const restoreSize = () => {
+      if (!drawer || window.innerWidth <= 760) return;
+      for (const right of [false, true]) {
+        const {min, axis} = resizeRange(right);
+        const saved = Number(localStorage.getItem("nerv.dock." + axis));
+        if (saved >= min && (right || !dockExpanded)) setSize(right, saved);
+      }
+    };
+    restoreSize();
     const syncExpandUI = () => {
       if (dockEl) dockEl.classList.toggle("expanded", dockExpanded);
       if (drawer) drawer.classList.toggle("expanded", dockExpanded);
@@ -17276,23 +17960,62 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       if (drawer && dockExpanded && dockPosition === "bottom") drawer.style.height = "";
       syncExpandUI();
     };
-    if (resizeHandle && drawer) {
+    if (resizeHandle && drawer && dockEl) {
+      const currentSize = right => right ? dockEl.offsetWidth : drawer.offsetHeight;
+      const saveSize = (right, value) => {
+        const {min, axis} = resizeRange(right);
+        if (value >= min) localStorage.setItem("nerv.dock." + axis, String(value));
+      };
+      const describeSize = () => {
+        const right = dockPosition === "right";
+        const {min, max} = resizeRange(right);
+        const value = currentSize(right);
+        if (!dockOpen || !value || window.innerWidth <= 760) return;
+        resizeHandle.setAttribute("aria-valuemin", min);
+        resizeHandle.setAttribute("aria-valuemax", max);
+        resizeHandle.setAttribute("aria-valuenow", value);
+        resizeHandle.setAttribute("aria-valuetext", value + " px");
+      };
+      if (typeof ResizeObserver !== "undefined") {
+        const observer = new ResizeObserver(describeSize);
+        observer.observe(drawer);
+        observer.observe(dockEl);
+      }
+      window.addEventListener("resize", () => {
+        restoreSize();
+        describeSize();
+      });
+      resizeHandle.addEventListener("focus", describeSize);
+      resizeHandle.addEventListener("keydown", e => {
+        if (e.altKey || e.ctrlKey || e.metaKey || e.isComposing) return;
+        const right = dockPosition === "right";
+        const {min, max} = resizeRange(right);
+        let next = currentSize(right);
+        if (e.key === (right ? "ArrowLeft" : "ArrowUp")) next += 10;
+        else if (e.key === (right ? "ArrowRight" : "ArrowDown")) next -= 10;
+        else if (e.key === "Home") next = min;
+        else if (e.key === "End") next = max;
+        else return;
+        e.preventDefault();
+        // Suppress transitions so repeated key presses start at the applied size.
+        const panel = right ? dockEl : drawer;
+        panel.classList.add("resizing");
+        dockExpanded = false;
+        syncExpandUI();
+        saveSize(right, setSize(right, next));
+        describeSize();
+        panel.classList.remove("resizing");
+      });
       const startDrag = (startX, startY) => {
         const isRight = dockPosition === "right";
-        const startRect = (isRight && dockEl ? dockEl : drawer).getBoundingClientRect();
+        const initial = currentSize(isRight);
         dockExpanded = false;
         syncExpandUI();
         drawer.classList.add("resizing");
         if (dockEl) dockEl.classList.add("resizing");
         document.body.classList.add("dock-resizing");
         const onMove = (clientX, clientY) => {
-          if (isRight) {
-            const nextW = Math.max(280, Math.min(Math.min(680, Math.round(window.innerWidth * 0.55)), Math.round(startRect.width + (startX - clientX))));
-            document.documentElement.style.setProperty("--nerv-dock-w", `${nextW}px`);
-          } else {
-            const nextH = Math.max(180, Math.min(Math.round(window.innerHeight * 0.84), Math.round(startRect.height + (startY - clientY))));
-            drawer.style.height = `${nextH}px`;
-          }
+          setSize(isRight, initial + (isRight ? startX - clientX : startY - clientY));
         };
         const handleMouseMove = e => onMove(e.clientX, e.clientY);
         const handleTouchMove = e => { if (e.touches?.[0]) onMove(e.touches[0].clientX, e.touches[0].clientY); };
@@ -17300,13 +18023,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           drawer.classList.remove("resizing");
           if (dockEl) dockEl.classList.remove("resizing");
           document.body.classList.remove("dock-resizing");
-          if (isRight && dockEl) {
-            const finalW = Math.round(dockEl.getBoundingClientRect().width);
-            if (finalW >= 280) localStorage.setItem("nerv.dock.width", String(finalW));
-          } else {
-            const finalH = Math.round(drawer.getBoundingClientRect().height);
-            if (finalH >= 180) localStorage.setItem("nerv.dock.height", String(finalH));
-          }
+          saveSize(isRight, currentSize(isRight));
+          describeSize();
           window.removeEventListener("mousemove", handleMouseMove);
           window.removeEventListener("mouseup", endDrag);
           window.removeEventListener("touchmove", handleTouchMove);
@@ -17681,7 +18399,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         enter(zone);
         return;
       }
-      render();
+      if (typeof workPendingFocus !== "undefined") workPendingFocus = {kind: "history"};
+      render({fromHistory: true});
     });
   }
   window.NervConsole=Object.freeze({

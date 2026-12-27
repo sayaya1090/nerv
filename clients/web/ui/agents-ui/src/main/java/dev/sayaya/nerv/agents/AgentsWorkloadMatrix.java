@@ -101,7 +101,7 @@ final class AgentsWorkloadMatrix {
             int totalAll = totalRunning + totalQueued + totalDone;
             HTMLElement mobileFilterBar = add(sec, "md-chip-set", "");
             mobileFilterBar.className = "workload-mobile-filters";
-            mobileFilterBar.setAttribute("role", "tablist");
+            mobileFilterBar.setAttribute("role", "group");
             mobileFilterBar.setAttribute("aria-label", Labels.t("agents.workloadTitle", "컴패니언 업무 현황"));
             String[][] mobileFilters = new String[][]{
                     {"all", Labels.t("agents.filterAll", "전체"), String.valueOf(totalAll), "neutral"},
@@ -113,26 +113,23 @@ final class AgentsWorkloadMatrix {
             for (String[] mf : mobileFilters) {
                 final String fKey = mf[0];
                 HTMLElement btn = add(mobileFilterBar, "md-filter-chip", "");
-                btn.setAttribute("role", "tab");
                 btn.setAttribute("label", mf[1] + " (" + mf[2] + ")");
                 boolean isAct = fKey.equals(mobileStatusFilter);
                 btn.className = "workload-mobile-filter-btn" + (isAct ? " is-active" : "");
                 btn.setAttribute("data-workload-mobile-filter", fKey);
                 btn.setAttribute("data-tone", mf[3]);
-                btn.setAttribute("aria-selected", isAct ? "true" : "false");
                 if (isAct) {
                     jsinterop.base.Js.asPropertyMap(btn).set("selected", true);
                     btn.setAttribute("selected", "");
                 }
                 filterBtns.add(btn);
                 btn.addEventListener("click", evt -> {
-                    evt.preventDefault();
+                    // Cancelling the MD3 click restores the chip's previous selection.
                     mobileStatusFilter = fKey;
                     sec.setAttribute("data-mobile-status", fKey);
                     for (HTMLElement other : filterBtns) {
                         boolean sel = fKey.equals(other.getAttribute("data-workload-mobile-filter"));
                         other.classList.toggle("is-active", sel);
-                        other.setAttribute("aria-selected", sel ? "true" : "false");
                         jsinterop.base.Js.asPropertyMap(other).set("selected", sel);
                         if (sel) other.setAttribute("selected", "");
                         else other.removeAttribute("selected");

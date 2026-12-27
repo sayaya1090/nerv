@@ -51,6 +51,7 @@ func (s RoutineStatus) Valid() bool {
 // Unlike deterministic system jobs (`connector_sync`, `stale_triage`), companion routines
 // perform open-ended exploration/synthesis and publish versioned deliverables to Artifact Hub (`/hub`).
 type CompanionRoutine struct {
+	CreatedAt            string    `json:"created_at,omitempty"`
 	ResumePending        bool      `json:"resume_pending,omitempty"`
 	ID                   string    `json:"id"`
 	Kind                 string    `json:"kind"` // always "companion"
@@ -546,6 +547,11 @@ func (sc *Scheduler) UpsertRoutine(ctx context.Context, input CompanionRoutine) 
 	if prev != nil && prev.WorkspaceID != strings.TrimSpace(input.WorkspaceID) {
 		return CompanionRoutine{}, zone.ErrZoneReadDenied
 	}
+	// Creation is server-owned. Legacy routines have no reliable creation time.
+	createdAt := now.Format(time.RFC3339Nano)
+	if prev != nil {
+		createdAt = prev.CreatedAt
+	}
 	proposeOnErr := true
 	if input.ProposeCaseOnError != nil {
 		proposeOnErr = *input.ProposeCaseOnError
@@ -568,6 +574,7 @@ func (sc *Scheduler) UpsertRoutine(ctx context.Context, input CompanionRoutine) 
 		MaxCostUSD:           maxCost,
 		MaxTurns:             maxTurns,
 		MaxConsecutiveErrors: maxErr,
+		CreatedAt:            createdAt,
 		UpdatedAt:            now.Format(time.RFC3339),
 	}
 	if prev != nil && prev.Zone == rt.Zone && prev.WorkspaceID == rt.WorkspaceID {

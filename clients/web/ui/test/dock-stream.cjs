@@ -3,6 +3,69 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const {chromium} = require("playwright");
 
+async function verifyDockResize(page) {
+  const handle = page.locator("#dock-resize-handle");
+  const position = page.locator("#dock-position");
+  const reopen = async () => {
+    await page.locator("#dock-collapse").click();
+    await page.locator("#dock-drawer").waitFor({state:"hidden"});
+    await page.locator("#dock-toggle").click();
+    await page.locator("#dock-drawer").waitFor();
+  };
+  const size = (axis, value) => page.waitForFunction(({axis, value}) => {
+    const h = document.getElementById("dock-resize-handle");
+    const panel = document.getElementById(axis === "width" ? "agent-dock" : "dock-drawer");
+    return Math.round(panel.getBoundingClientRect()[axis]) === value &&
+      h.getAttribute("aria-valuenow") === String(value) &&
+      h.getAttribute("aria-valuetext")?.includes(String(value)) &&
+      localStorage.getItem("nerv.dock." + axis) === String(value);
+  }, {axis, value});
+  await page.setViewportSize({width:1440, height:900});
+  for (const right of [false, true]) {
+    if (right) await position.click();
+    const axis = right ? "width" : "height";
+    const min = right ? 280 : 180;
+    const max = right ? 680 : 756;
+    await position.focus();
+    await page.keyboard.press("Shift+Tab");
+    assert.ok(await handle.evaluate(el => el.matches(":focus-visible")));
+    assert.equal(await handle.getAttribute("aria-orientation"), right ? "vertical" : "horizontal");
+    assert.equal(await handle.getAttribute("aria-valuemin"), String(min));
+    assert.equal(await handle.getAttribute("aria-valuemax"), String(max));
+    await handle.press("End");
+    await size(axis, max);
+    await handle.press("Home");
+    await size(axis, min);
+    const grow = right ? "ArrowLeft" : "ArrowUp";
+    await page.keyboard.press(grow);
+    await page.keyboard.press(grow);
+    await size(axis, min + 20);
+    await handle.press(right ? "ArrowRight" : "ArrowDown");
+    await size(axis, min + 10);
+    await handle.press(right ? "ArrowRight" : "ArrowDown");
+    await size(axis, min);
+    const box = await handle.boundingBox();
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x - 80, y - 80);
+    await page.mouse.up();
+    await size(axis, min + 80);
+    await reopen();
+    await size(axis, min + 80);
+  }
+  await page.setViewportSize({width:360, height:800});
+  await handle.waitFor({state:"hidden"});
+  await reopen();
+  assert.equal(await handle.isVisible(), false);
+  await page.setViewportSize({width:1440, height:900});
+  await size("width", 360);
+  await position.click();
+  await size("height", 260);
+  console.log("PASS dock separator keyboard, drag, ARIA size, persistence and mobile layout");
+}
+
 async function run() {
   const browser = await chromium.launch();
   try {
@@ -75,6 +138,7 @@ async function run() {
       const d = document.getElementById("dock-destination");
       return Boolean(s && s.value === "operator" && String(s.displayText || "").trim() && d && d.value && String(d.displayText || "").trim());
     });
+    await verifyDockResize(page);
     const messages = page.locator("#dock-messages");
     const bubble = text => messages.locator(".dock-msg-body").getByText(text, {exact:true});
     await bubble("Preview").waitFor();

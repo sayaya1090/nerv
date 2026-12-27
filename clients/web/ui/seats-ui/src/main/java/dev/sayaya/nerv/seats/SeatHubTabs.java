@@ -78,22 +78,16 @@ final class SeatHubTabs {
         }
         if (seats.isEmpty()) return;
 
-        HTMLElement strip = add(holder, "section", "");
+        HTMLElement strip = add(holder, "details", "");
         strip.id = "team-hub-live-strip";
         strip.className = "flow-panel team-hub-live-strip";
 
-        HTMLElement head = add(strip, "header", "");
-        head.className = "panel-head team-hub-strip-head";
-        HTMLElement titleBox = add(head, "div", "");
-        add(titleBox, "p", "TEAM · COMPANIONS").className = "eyebrow";
-        add(titleBox, "h3", Labels.t("seats.hub.liveStripTitle", "실시간 팀 · 컴패니언 현황"));
-
-        HTMLElement quickActs = add(head, "div", "");
-        quickActs.className = "team-hub-strip-actions";
-        actionWithIcon(quickActs, Labels.t("seats.hub.openSwimlane", "업무 스윔레인 보드"),
-                () -> Host.go("/agents"), false, Icons.BOLT, false);
-        actionWithIcon(quickActs, Labels.t("seats.hub.openCost", "비용 · 품질 분석"),
-                () -> Host.go("/cost"), false, Icons.CLOCK, false);
+        HTMLElement summary = add(strip, "summary", "");
+        Icons.inline(summary, Icons.USERS);
+        add(summary, "strong", Labels.t("seats.hub.liveStripTitle", "컴패니언 현황 ({0})", String.valueOf(seats.size())));
+        HTMLElement total = add(summary, "span", "");
+        total.className = "team-hub-run-count";
+        int totalRuns = 0;
 
         HTMLElement row = add(strip, "div", "");
         row.className = "team-hub-pill-row";
@@ -103,7 +97,6 @@ final class SeatHubTabs {
 
         for (JSONObject s : seats) {
             String sid = str(s, "seat_id");
-            String rtState = resolveSeatRuntimeState(payload, sid, "");
             int runCount = 0;
             for (JSONValue rv : activeRuns) {
                 JSONObject ro = rv == null ? null : rv.isObject();
@@ -121,44 +114,43 @@ final class SeatHubTabs {
             pill.setAttribute("type", "button");
             pill.className = "team-hub-seat-pill";
             pill.setAttribute("data-hub-seat", sid);
-            pill.setAttribute("data-runtime-state", rtState);
             final String seatDest = "/companions/" + URL.encodePathSegment(sid) + (runCount > 0 ? "?tab=activity" : "");
             pill.addEventListener("click", evt -> Host.go(seatDest));
 
-            HTMLElement dot = add(pill, "span", "");
-            dot.className = "agent-runtime-dot";
-            dot.setAttribute("aria-hidden", "true");
             add(pill, "strong", sid).className = "team-hub-seat-name";
-
+            appendAgentStatusBadge(pill, payload, sid, "");
+            totalRuns += runCount;
             List<String> meta = new ArrayList<>();
             if (runCount > 0) meta.add(Labels.t("seats.hub.runningCount", "실행 {0}건", String.valueOf(runCount)));
-            else meta.add(agentRuntimeLabel(rtState));
             if (rtCount > 0) meta.add(Labels.t("seats.hub.routineCount", "루틴 {0}", String.valueOf(rtCount)));
             if (!maturity.isEmpty()) meta.add(maturity);
-            add(pill, "span", String.join(" · ", meta)).className = "team-hub-seat-meta";
+            if (!meta.isEmpty()) add(pill, "span", String.join(" · ", meta)).className = "team-hub-seat-meta";
         }
+        total.textContent = Labels.t("seats.hub.runningCount", "실행 {0}건", String.valueOf(totalRuns));
     }
 
     static void renderHubTabBar(HTMLElement holder, String seatId, String activeTab) {
-        HTMLElement tabs = add(holder, "md-tabs", "");
+        HTMLElement tabs = (HTMLElement) DomGlobal.document.createElement("md-tabs");
         tabs.id = "seat-hub-tabs";
         tabs.className = "seat-hub-tabs";
         String[][] defs = new String[][]{
-                {"activity", Labels.t("seats.hub.tabActivity", "실시간 활동·세션")},
-                {"memory", Labels.t("seats.hub.tabMemory", "장기 기억 (RoleDossier)")},
-                {"work", Labels.t("seats.hub.tabWork", "업무")},
-                {"config", Labels.t("seats.hub.tabConfig", "설정·모델·원격 공개")},
-                {"cost", Labels.t("seats.hub.tabCost", "비용·성숙도")}
+                {"activity", Labels.t("seats.hub.tabActivity", "실시간 활동·세션"), Labels.t("seats.hub.tabActivityShort", "활동")},
+                {"memory", Labels.t("seats.hub.tabMemory", "장기 기억 (RoleDossier)"), Labels.t("seats.hub.tabMemoryShort", "기억")},
+                {"work", Labels.t("seats.hub.tabWork", "업무"), Labels.t("seats.hub.tabWorkShort", "업무")},
+                {"config", Labels.t("seats.hub.tabConfig", "설정·모델·원격 공개"), Labels.t("seats.hub.tabConfigShort", "설정")},
+                {"cost", Labels.t("seats.hub.tabCost", "비용·성숙도"), Labels.t("seats.hub.tabCostShort", "비용")}
         };
         for (int i = 0; i < defs.length; i++) {
             String key = defs[i][0];
+            String fullLabel = defs[i][1];
+            String shortLabel = defs[i][2];
             HTMLElement tab = add(tabs, "md-primary-tab", "");
-            add(tab, "span", defs[i][1]).className = "seat-tab-label";
+            add(tab, "span", shortLabel).className = "seat-tab-label";
             tab.id = "seat-tab-" + key;
             tab.setAttribute("data-seat-hub-tab", key);
             tab.setAttribute("aria-controls", "seat-hub-body");
-            tab.setAttribute("aria-label", defs[i][1]);
-            tab.title = defs[i][1];
+            tab.setAttribute("aria-label", fullLabel);
+            tab.title = fullLabel;
             if (key.equals(activeTab)) {
                 tab.setAttribute("active", "");
             }
@@ -172,12 +164,18 @@ final class SeatHubTabs {
             if (DomGlobal.document.body.classList.contains("has-dirty-form")) evt.preventDefault();
             Host.go("/companions/" + URL.encodePathSegment(seatId) + "?tab=" + picked);
         });
+        createScrollableTabShell(holder, tabs);
     }
 
-    static void selectTab(HTMLElement tabs, String key) {
-        Element selected = tabs.querySelector("#seat-tab-" + key);
-        if (selected == null || Js.asPropertyMap(tabs).get("activeTab") == selected) return;
-        Js.asPropertyMap(tabs).set("activeTab", selected);
+    static void selectTab(HTMLElement container, String key) {
+        Element tabBar = "MD-TABS".equalsIgnoreCase(container.tagName) ? container : container.querySelector("#seat-hub-tabs");
+        if (tabBar == null) return;
+        Element selected = tabBar.querySelector("#seat-tab-" + key);
+        if (selected == null) return;
+        if (Js.asPropertyMap(tabBar).get("activeTab") != selected) {
+            Js.asPropertyMap(tabBar).set("activeTab", selected);
+        }
+        syncScrollableTabs(tabBar);
     }
 
     static void renderActivityTab(HTMLElement holder, JSONObject payload, String seatId) {

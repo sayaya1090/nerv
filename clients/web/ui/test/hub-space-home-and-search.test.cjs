@@ -36,3 +36,35 @@ test("console.css styles #hub-wiki-home, .hub-home-grid, .hub-search-result-card
   assert.match(css, /\.hub-search-snippet\b/);
   assert.match(css, /#hub-back-home-btn\b/);
 });
+
+test("CASE-NERV-974: wiki home avoids duplicate title, count, and empty-search notice across mobile and desktop", () => {
+  const hubJava = fs.readFileSync(path.join(uiRoot, "hub-ui/src/main/java/dev/sayaya/nerv/hub/Hub.java"), "utf8");
+  const treeJava = fs.readFileSync(path.join(uiRoot, "hub-ui/src/main/java/dev/sayaya/nerv/hub/HubTreePanel.java"), "utf8");
+  const css = fs.readFileSync(path.join(uiRoot, "shell-ui/src/main/webapp/console.css"), "utf8");
+  const ko = JSON.parse(fs.readFileSync(path.join(uiRoot, "hub-ui/src/main/i18n/language.ko.json"), "utf8"));
+  const en = JSON.parse(fs.readFileSync(path.join(uiRoot, "hub-ui/src/main/i18n/language.en.json"), "utf8"));
+
+  assert.match(hubJava, /hub\.wikiTreeTitle/, "sidebar header must use distinct tree title key");
+  assert.match(hubJava, /countPill\.setAttribute\("aria-hidden",\s*"true"\)/, "sidebar count pill must avoid duplicate SR announcements");
+  assert.match(hubJava, /if\s*\(!showingHome\)/, "tree empty notice must not duplicate home empty-search notice");
+  assert.doesNotMatch(treeJava, /hub-home-count/, "wiki home must not repeat count badge above search bar");
+  assert.match(treeJava, /emptyWrap\.setAttribute\("role",\s*"status"\)/, "single empty-search status region in main results");
+  assert.match(css, /@media\s*\(max-width:\s*900px\)[\s\S]*?\.hub-home-head\s*\{\s*display:\s*none;\s*\}/, "mobile hides redundant .hub-home-head so search and results appear first");
+  assert.ok(ko["hub.wikiTreeTitle"] && en["hub.wikiTreeTitle"]);
+  assert.notEqual(ko["hub.wikiTreeTitle"], ko["hub.wikiSpace"]);
+  assert.notEqual(en["hub.wikiTreeTitle"], en["hub.wikiSpace"]);
+});
+
+test("CASE-NERV-973: /hub keeps #hub-home-search mounted across search result updates and avoids overwriting focused input", () => {
+  const hubJava = fs.readFileSync(path.join(uiRoot, "hub-ui/src/main/java/dev/sayaya/nerv/hub/Hub.java"), "utf8");
+  const treeJava = fs.readFileSync(path.join(uiRoot, "hub-ui/src/main/java/dev/sayaya/nerv/hub/HubTreePanel.java"), "utf8");
+  const e2e = fs.readFileSync(path.join(uiRoot, "test/e2e-uncovered-screens.cjs"), "utf8");
+  assert.match(hubJava, /panelAt\(canvas,\s*"hub-doc",\s*\(\)\s*->\s*treePanel\.ensureSpaceHomeShell\([\s\S]*?\),\s*"home"\)/, "hub-doc home shell must use a stable 'home' key without treeSig/searchQuery");
+  assert.doesNotMatch(hubJava, /"home",\s*treeSig,\s*searchQuery/, "treeSig and searchQuery must not invalidate the home search input panel");
+  assert.match(treeJava, /!RxBindings\.isFocused\(homeSearch\)/, "must not overwrite focused #hub-home-search input");
+  assert.match(hubJava, /!RxBindings\.isFocused\(searchInput\)/, "must not overwrite focused sidebar #hub-wiki-search input");
+  assert.match(e2e, /setSelectionRange\(0, 2\)/, "E2E must verify cursor/selection range preservation");
+  assert.match(e2e, /compositionend/, "E2E must verify Korean IME composition");
+  assert.match(e2e, /zzz_nomatch_/, "E2E must verify typing after empty search results");
+  assert.match(e2e, /must not steal focus back/, "E2E must verify focus moved elsewhere is not stolen back");
+});

@@ -241,11 +241,12 @@ public class Hub implements EntryPoint {
             spaceTitle.className = "hub-wiki-space-title";
             spaceTitle.setAttribute("title", Labels.t("hub.wikiBackHome", "전체 목록으로"));
             Icons.inline(spaceTitle, Icons.FILE_LINES);
-            add(spaceTitle, "span", Labels.t("hub.wikiSpace", "산출물 위키"));
+            add(spaceTitle, "span", Labels.t("hub.wikiTreeTitle", "문서 목록"));
             HTMLElement sideHeadRight = add(sideHead, "div", "");
             sideHeadRight.className = "hub-wiki-side-head-right";
             HTMLElement countPill = add(sideHeadRight, "span", "");
             countPill.className = "hub-wiki-count";
+            countPill.setAttribute("aria-hidden", "true");
             HTMLElement mobileToggle = add(sideHeadRight, "button",
                     mobileTreeOpen ? Labels.t("hub.wikiHideTree", "목록 접기") : Labels.t("hub.wikiShowTree", "목록 열기"));
             mobileToggle.setAttribute("type", "button");
@@ -412,10 +413,13 @@ public class Hub implements EntryPoint {
             }
 
             if (treeHost != null) {
+                boolean showingHome = selectedKey.isEmpty();
                 panelAt(treeHost, "hub-tree", () -> {
                     if (visibleRows.isEmpty()) {
-                        HTMLElement noMatch = add(root(), "p", Labels.t("hub.s036", "필터 조건에 해당하는 산출물 없음"));
-                        noMatch.className = "hub-wiki-tree-empty";
+                        if (!showingHome) {
+                            HTMLElement noMatch = add(root(), "p", Labels.t("hub.s036", "필터 조건에 해당하는 산출물 없음"));
+                            noMatch.className = "hub-wiki-tree-empty";
+                        }
                     } else {
                         HubTreePanel.TreeNode rootNode = HubTreePanel.buildTree(visibleRows);
                         treePanel.renderTreeChildren(root(), rootNode, maxVerByKey, 0, key -> {
@@ -442,20 +446,21 @@ public class Hub implements EntryPoint {
                     ? byKey.get(selectedKey) : null;
             if (canvas != null) {
                 if (activeDoc == null) {
-                    panelAt(canvas, "hub-doc", () -> treePanel.renderSpaceHome(root(), rows, visibleRows, maxVerByKey, searchInput, key -> {
+                    HTMLElement homePanel = panelAt(canvas, "hub-doc", () -> treePanel.ensureSpaceHomeShell(root(), q -> {
+                        searchQuery = q;
+                        if (searchInput != null && !RxBindings.isFocused(searchInput) && !q.equals(fieldValue(searchInput))) {
+                            setFieldValue(searchInput, q);
+                        }
+                        if (refreshWikiRef != null) refreshWikiRef.run();
+                    }), "home");
+                    treePanel.renderSpaceHome(homePanel, rows, visibleRows, maxVerByKey, key -> {
                         selectedKey = key;
                         showFullLineage = false;
                         Host.syncURL(hubDocUrlForKey(key, byKey, maxVerByKey), false);
                         refreshWiki[0].run();
                         Element wikiEl = DomGlobal.document.getElementById("hub-wiki-root");
                         if (wikiEl != null) wikiEl.scrollIntoView();
-                    }, q -> {
-                        searchQuery = q;
-                        if (searchInput != null && !q.equals(fieldValue(searchInput))) {
-                            setFieldValue(searchInput, q);
-                        }
-                        refreshWiki[0].run();
-                    }), "home", treeSig, searchQuery, new ArrayList<>(activeFilters));
+                    });
                 } else {
                     String activeBaseZone = str(activeDoc, "artifact_uri") + "|" + str(activeDoc, "origin_zone");
                     String activeFullRef = str(activeDoc, "artifact_uri") + "@v" + str(activeDoc, "version");

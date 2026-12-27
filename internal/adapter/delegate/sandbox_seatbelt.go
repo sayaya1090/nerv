@@ -7,7 +7,45 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 )
+
+// Keep the canonical path short enough for Darwin's 104-byte sockaddr_un.sun_path.
+// The coordinator creates this vault before applying Seatbelt to the child.
+func darwinRunTempRoot() string {
+	return fmt.Sprintf("/private/tmp/nerv-tmp-%d", os.Getuid())
+}
+
+func checkPrivateTempDir(path string) error {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !info.IsDir() || !ok || int(stat.Uid) != os.Getuid() || info.Mode().Perm() != 0700 {
+		return fmt.Errorf("unsafe sandbox temp directory %q: expected owned 0700 directory", path)
+	}
+	return nil
+}
+
+func makeDarwinRunTemp(root string) (string, error) {
+	// Never chmod or follow an existing entry in the shared sticky directory.
+	if err := os.Mkdir(root, 0700); err != nil && !os.IsExist(err) {
+		return "", fmt.Errorf("create Darwin sandbox temp root: %w", err)
+	}
+	if err := checkPrivateTempDir(root); err != nil {
+		return "", err
+	}
+	dir, err := os.MkdirTemp(root, "nw-")
+	if err != nil {
+		return "", fmt.Errorf("create Darwin sandbox temp: %w", err)
+	}
+	if err := checkPrivateTempDir(dir); err != nil {
+		os.RemoveAll(dir)
+		return "", err
+	}
+	return dir, nil
+}
 
 func buildDarwinSeatbeltProfile(
 	realWork, realHome, realRunTmp, _ string,
@@ -39,9 +77,6 @@ func buildDarwinSeatbeltProfile(
 	if realHome != "" {
 		fmt.Fprintf(&b, "(allow file-read* (subpath %q))\n", realHome)
 	}
-	if realRunTmp != "" {
-		fmt.Fprintf(&b, "(allow file-read* (subpath %q))\n", realRunTmp)
-	}
 	for _, rf := range allowedReadFiles {
 		if rf != "" {
 			fmt.Fprintf(&b, "(allow file-read-metadata (literal %q))\n", filepath.Dir(rf))
@@ -53,6 +88,14 @@ func buildDarwinSeatbeltProfile(
 			realSub := evalOrAbs(sub)
 			fmt.Fprintf(&b, "(allow file-read* (subpath %q))\n", realSub)
 		}
+	}
+
+	// All workers share a UID. Deny sibling reads after broad read grants,
+	// including for workers with a different temp layout (e.g. resident Magi).
+	fmt.Fprintf(&b, "(deny file-read* (subpath %q))\n", darwinRunTempRoot())
+	fmt.Fprintf(&b, "(allow file-read-metadata (literal %q))\n", darwinRunTempRoot())
+	if realRunTmp != "" {
+		fmt.Fprintf(&b, "(allow file-read* (subpath %q))\n", realRunTmp)
 	}
 
 	// 2. Kernel-enforced Read Confinement: block host credential dirs (~/.ssh, ~/.aws, ...) AND

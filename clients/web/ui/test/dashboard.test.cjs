@@ -54,6 +54,22 @@ test('Dashboard flow uses one current state per item and filters before counting
   assert.equal(model(data,{seat_id:'missing'}).work.length,0);
 });
 
+test('Dashboard links a failed execution to its run and falls back to case detail without an ID', () => {
+  const output = {case_id:'C',status:'failed',created_at:'2026-12-26T11:59:00Z',headline:'Build failed'};
+  const data = {cases:[{case_id:'C',recent_outputs:[output]}]};
+  assert.equal(model(data).actions[0].path,'/cases/C');
+  output.run_id = 'run/1';
+  assert.equal(model(data).actions[0].path,'/cases/C?tab=runs&run=run%2F1');
+  context.menus.push({path:'/work'});
+  try {
+    const action = model(data).actions[0];
+    assert.equal(action.path,'/work/runs/run%2F1');
+    assert.equal(action.reason,'Build failed');
+  } finally {
+    context.menus.pop();
+  }
+});
+
 test('Latest receipt wins across releases, rollback and back-merge remain independent', () => {
   const receipt = (version, deployed_at) => ({stage_id:'prod',version,deployed_at});
   const data = {releases:[
@@ -70,4 +86,73 @@ test('Latest receipt wins across releases, rollback and back-merge remain indepe
   data.releases[1].release.state='rolled_back';
   data.releases[1].release.deployment={rollback_sha:'abc'};
   assert.equal(model(data).deployed[0].version,'abc');
+});
+
+test('CASE-NERV-967: action metadata omits single count and missing timestamp, labels meaningful times, and supports ko/en', () => {
+  const ko = JSON.parse(fs.readFileSync(path.join(__dirname, '../shell-ui/src/main/i18n/language.ko.json'), 'utf8'));
+  const en = JSON.parse(fs.readFileSync(path.join(__dirname, '../shell-ui/src/main/i18n/language.en.json'), 'utf8'));
+  const makeCtx = (locale, pack) => {
+    const ctx = vm.createContext({register() {}, menus:[], lang: locale, t: (k, fb) => pack[k] || fb});
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '../shell-ui/src/main/webapp/js/16-dashboard.js'), 'utf8'), ctx);
+    return ctx;
+  };
+  const koCtx = makeCtx('ko', ko);
+  const enCtx = makeCtx('en', en);
+  const ts = Date.parse('2026-12-26T12:00:00Z');
+
+  // 1건 + 시각 누락 -> 완전 생략 (×1, —, · 모두 미표시)
+  assert.equal(koCtx.formatDashActionMeta({count: 1, last: 0, timeKind: 'requested'}), '');
+  assert.equal(enCtx.formatDashActionMeta({count: 1, last: 0, timeKind: 'occurred'}), '');
+
+  // 1건 + 시각 있음 -> ×1 없이 의미 라벨 + 시각만 표시
+  const singleReqKo = koCtx.formatDashActionMeta({count: 1, last: ts, timeKind: 'requested'});
+  assert.match(singleReqKo, /^요청 /);
+  assert.doesNotMatch(singleReqKo, /×1|—|·/);
+  const singleOccEn = enCtx.formatDashActionMeta({count: 1, last: ts, timeKind: 'occurred'});
+  assert.match(singleOccEn, /^Last occurred /);
+  assert.doesNotMatch(singleOccEn, /×1|—|·/);
+
+  // 중복(2건 이상) + 시각 누락 -> 중복 건수만 표시, 구분자/— 생략
+  assert.equal(koCtx.formatDashActionMeta({count: 2, last: 0, timeKind: 'requested'}), '중복 ×2');
+  assert.equal(enCtx.formatDashActionMeta({count: 3, last: 0, timeKind: 'occurred'}), 'Repeated ×3');
+
+  // 중복(2건 이상) + 시각 있음 -> 중복 건수 · 의미 라벨 + 시각
+  const dupKo = koCtx.formatDashActionMeta({count: 2, last: ts, timeKind: 'occurred'});
+  assert.match(dupKo, /^중복 ×2 · 최근 발생 /);
+  const dupEn = enCtx.formatDashActionMeta({count: 2, last: ts, timeKind: 'requested'});
+  assert.match(dupEn, /^Repeated ×2 · Requested /);
+
+  // 긴 케이스 ID 포함 시에도 집계/정렬/링크 유지
+  const longId = 'CASE-VERY-LONG-IDENTIFIER-2026-REGRESSION-CHECK';
+  const actions = koCtx.dashboardModel({at: ts, inbox: [{case_id: longId, decision_id: 'D1', kind: 'review', headline: 'Single approval', zone: 'secure'}]}, 'secure', 'nerv', {}).actions;
+  assert.equal(actions.length, 1);
+  assert.equal(actions[0].target, longId);
+  assert.equal(actions[0].timeKind, 'requested');
+  assert.equal(koCtx.formatDashActionMeta(actions[0]), '');
+});
+
+test('CASE-NERV-977: dashboard renders 1x4/2x2 KPI strip, prioritized actions before releases on mobile, separated live/candidate releases, and active work summary', () => {
+  const dashJs = fs.readFileSync(path.join(__dirname, '../shell-ui/src/main/webapp/js/16-dashboard.js'), 'utf8');
+  const dashCss = fs.readFileSync(path.join(__dirname, '../shell-ui/src/main/webapp/css/23-dashboard.css'), 'utf8');
+  const ko = JSON.parse(fs.readFileSync(path.join(__dirname, '../shell-ui/src/main/i18n/language.ko.json'), 'utf8'));
+  const en = JSON.parse(fs.readFileSync(path.join(__dirname, '../shell-ui/src/main/i18n/language.en.json'), 'utf8'));
+
+  // KPI strip: desktop 4-col, mobile 2x2
+  assert.match(dashCss, /\.dash-metrics\s*\{[^}]*grid-template-columns:\s*repeat\(4,\s*minmax\(0,\s*1fr\)\)/);
+  assert.match(dashCss, /@media\s*\(max-width:\s*880px\)[\s\S]*\.dash-metrics\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/);
+
+  // Actions rendered before releases in DOM order (mobile actions-first) and separated live/candidate release groups
+  const idxActions = dashJs.indexOf('section("actions")');
+  const idxReleases = dashJs.indexOf('section("releases")');
+  const idxActiveWork = dashJs.indexOf('section("activeWork"');
+  assert.ok(idxActions > 0 && idxReleases > idxActions && idxActiveWork > idxReleases, 'DOM order must be actions -> releases -> activeWork');
+  assert.match(dashJs, /dataset\.releaseGroup\s*=\s*"live"/);
+  assert.match(dashJs, /dataset\.releaseGroup\s*=\s*"candidates"/);
+  assert.match(dashJs, /label\("gatesUnknown"\)/);
+  assert.match(dashJs, /dash-view-all-work/);
+
+  for (const key of ['dashboard.activeWork', 'dashboard.viewAllWork', 'dashboard.noActiveWork', 'dashboard.gatesPassed', 'dashboard.gatesUnknown', 'dashboard.unassigned']) {
+    assert.ok(ko[key] && ko[key].trim(), `missing ko key ${key}`);
+    assert.ok(en[key] && en[key].trim(), `missing en key ${key}`);
+  }
 });

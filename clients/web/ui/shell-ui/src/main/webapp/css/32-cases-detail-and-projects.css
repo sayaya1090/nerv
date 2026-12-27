@@ -1036,10 +1036,27 @@ md-outlined-text-field.proj-chk-edit {
   --md-outlined-text-field-bottom-space: 8px;
 }
 md-filter-chip.ms-label-chip {
-  border: none;
-  padding: 0;
-  background: transparent;
   --md-filter-chip-container-height: 28px;
+}
+md-filter-chip.ms-label-chip.tone-error {
+  --md-filter-chip-selected-container-color: color-mix(in srgb, var(--md-sys-color-error) 16%, transparent);
+  --md-filter-chip-selected-label-text-color: var(--md-sys-color-error);
+}
+md-filter-chip.ms-label-chip.tone-blue {
+  --md-filter-chip-selected-container-color: color-mix(in srgb, var(--md-sys-color-primary) 16%, transparent);
+  --md-filter-chip-selected-label-text-color: var(--md-sys-color-primary);
+}
+md-filter-chip.ms-label-chip.tone-amber {
+  --md-filter-chip-selected-container-color: color-mix(in srgb, var(--nerv-orange, #d97706) 18%, transparent);
+  --md-filter-chip-selected-label-text-color: var(--nerv-orange, #b45309);
+}
+md-filter-chip.ms-label-chip.tone-purple {
+  --md-filter-chip-selected-container-color: color-mix(in srgb, #7c3aed 16%, transparent);
+  --md-filter-chip-selected-label-text-color: #7c3aed;
+}
+md-filter-chip.ms-label-chip.tone-teal {
+  --md-filter-chip-selected-container-color: color-mix(in srgb, #0d9488 16%, transparent);
+  --md-filter-chip-selected-label-text-color: #0d9488;
 }
 md-icon-button.ms-modal-close,
 md-icon-button.ms-chk-del,

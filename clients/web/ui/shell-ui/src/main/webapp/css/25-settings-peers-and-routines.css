@@ -265,7 +265,22 @@ md-switch.scanline-switch {
 .settings-category-tabs {
   display: block;
   width: 100%;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
   margin-bottom: 12px;
+}
+.settings-category-tabs::-webkit-scrollbar {
+  display: none;
+}
+.settings-category-tabs md-primary-tab {
+  box-sizing: border-box;
+  flex: 1 1 0;
+  min-width: 0;
+  height: 44px;
+  --md-primary-tab-container-height: 44px;
 }
 .settings-editor-panel[data-tab-view="core"] > .settings-runtime-core ~ :not(.form-actions) {
   display: none;
@@ -721,30 +736,15 @@ md-switch.scanline-switch {
 }
 .workload-range-toggle {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 4px;
-  padding: 3px;
-  border-radius: 999px;
-  background: var(--md-sys-color-surface-container-high);
-  border: 1px solid var(--md-sys-color-outline-variant);
-  flex-shrink: 0;
+  gap: 8px;
 }
-.workload-range-btn {
-  appearance: none;
-  border: none;
-  background: transparent;
-  color: var(--md-sys-color-on-surface-variant);
-  font-family: inherit;
-  font-size: 0.78rem;
-  font-weight: 600;
-  padding: 5px 11px;
-  border-radius: 999px;
-  cursor: pointer;
-  transition: background-color 140ms ease, color 140ms ease;
-}
-.workload-range-btn.is-active {
-  background: var(--md-sys-color-primary);
-  color: var(--md-sys-color-on-primary);
+md-filter-chip.workload-range-btn {
+  --md-filter-chip-container-height: 32px;
+  --md-filter-chip-label-text-size: 0.78rem;
+  --md-filter-chip-selected-container-color: var(--md-sys-color-primary);
+  --md-filter-chip-selected-label-text-color: var(--md-sys-color-on-primary);
 }
 /* CASE-NERV-581: Companion x Status Swimlane Matrix & Per-Cell Compact Card Deck */
 .workload-matrix-table {
