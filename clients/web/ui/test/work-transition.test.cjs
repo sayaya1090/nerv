@@ -107,6 +107,24 @@ test("operator guide uses live work routes and stage form controls", () => {
   assert.doesNotMatch(guide, /#seat-(?:routines-panel|add-routine-link|open-scheduler-link)\b/);
 });
 
+test("CASE-NERV-963: case detail distinguishes global run history tab from scoped case run link and provides ko/en filter labels", () => {
+  const read = file => fs.readFileSync(path.resolve(__dirname, file), "utf8");
+  const workJs = read("../shell-ui/src/main/webapp/js/16-work.js");
+  const ko = JSON.parse(read("../shell-ui/src/main/i18n/language.ko.json"));
+  const en = JSON.parse(read("../shell-ui/src/main/i18n/language.en.json"));
+  for (const key of ["work.runs", "work.caseRuns", "work.routineRuns", "work.activeFilters", "work.filterCase", "work.filterRoutine", "work.clearFilter", "work.viewAllRuns", "work.emptyFiltered"]) {
+    assert.ok(ko[key] && ko[key].trim(), `missing ko key ${key}`);
+    assert.ok(en[key] && en[key].trim(), `missing en key ${key}`);
+  }
+  assert.notEqual(ko["work.runs"], ko["work.caseRuns"]);
+  assert.notEqual(en["work.runs"], en["work.caseRuns"]);
+  assert.match(workJs, /text\("caseRuns"\)/);
+  assert.match(workJs, /work-case-context/);
+  assert.match(workJs, /work-active-filters/);
+  assert.match(workJs, /work-filter-clear/);
+  assert.match(workJs, /work-empty-reset/);
+});
+
 test("CASE-NERV-972: search keeps logical focus, detail focuses heading, back navigation restores item link & scroll (with list fallback), and live refresh never steals focus", () => {
   const ko = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../shell-ui/src/main/i18n/language.ko.json"), "utf8"));
   const en = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../shell-ui/src/main/i18n/language.en.json"), "utf8"));
