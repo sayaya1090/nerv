@@ -111,7 +111,49 @@ def verify_demo(source, site, version, web_port):
     record("local_demo_served_while_down", index_sha256=digest(index))
 
 
-def drill(home, sha, version):
+def verify_pages(job, commit, sha, stopped, observed):
+    """Correlate operator-exported GitHub REST responses without credentials."""
+    def timestamp(value):
+        return datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+
+    run = job["run_id"]
+    require(job["html_url"] == f"https://github.com/sayaya1090/nerv/actions/runs/{run}/job/{job['id']}"
+            and job["head_sha"] == sha and job["workflow_name"] == "console-demo-pages"
+            and job["status"] == "completed" and job["conclusion"] == "success"
+            and job["runner_name"] and {"self-hosted", "nerv-local"} <= set(job["labels"]),
+            "unexpected demo job or runner")
+    publish = [step for step in job["steps"]
+               if step["name"] == "Publish to sayaya1090/nerv-demo (gh-pages)"]
+    require(len(publish) == 1 and publish[0]["conclusion"] == "success", "missing successful publish")
+    step = publish[0]
+    revision = commit["sha"]
+    require(re.fullmatch("[0-9a-f]{40}", revision)
+            and commit["html_url"] == f"https://github.com/sayaya1090/nerv-demo/commit/{revision}"
+            and commit["commit"]["message"] == f"Deploy console demo from sayaya1090/nerv@{sha[:7]}",
+            "unexpected demo commit")
+    require(stopped <= timestamp(job["started_at"]) <= timestamp(step["started_at"])
+            <= timestamp(commit["commit"]["committer"]["date"]) <= timestamp(step["completed_at"])
+            <= timestamp(job["completed_at"]) <= observed, "publish outside isolated outage")
+    record("pages_evidence_matched", sha=sha, actions_run_id=run, job_id=job["id"],
+           runner=job["runner_name"], labels=job["labels"], demo_commit=revision,
+           job_start=job["started_at"], job_end=job["completed_at"],
+           publish_start=step["started_at"], publish_end=step["completed_at"])
+
+
+def wait_for_pages(directory, sha, port, stopped):
+    record("awaiting_pages_evidence", sha=sha, timeout_seconds=1800)
+    deadline = time.monotonic() + 1800
+    paths = [directory / name for name in ("job.json", "commit.json")]
+    while not all(path.is_file() for path in paths):
+        check_down(port)
+        require(time.monotonic() < deadline, "timed out waiting for Pages evidence")
+        time.sleep(1)
+    job, commit = (json.loads(path.read_text()) for path in paths)
+    check_down(port)
+    verify_pages(job, commit, sha, stopped, datetime.now(timezone.utc))
+
+
+def drill(home, sha, version, pages_evidence=None):
     run_id = "drill-" + uuid.uuid4().hex
     record("start", run_id=run_id, sha=sha, version=version, host=platform.platform(),
            scope="isolated-local", github_publish=False)
@@ -144,7 +186,11 @@ def drill(home, sha, version):
         require(get(port, "/") == marker_content, "unexpected baseline")
         record("baseline_healthy", pid=previous.pid, hashes=before)
     check_down(port)
-    record("stopped", pid=previous.pid, exit_code=previous.returncode)
+    stopped = datetime.now(timezone.utc)
+    record("stopped", pid=previous.pid, exit_code=previous.returncode, port=port,
+           stopped_at=stopped.isoformat())
+    if pages_evidence is not None:
+        wait_for_pages(pages_evidence, sha, port, stopped)
 
     receipt = home / "receipt.json"
     deploy_env = dict(env, NERV_RELEASE_ID=run_id, NERV_MILESTONE_ID="out-of-band-deploy",
@@ -187,15 +233,32 @@ def drill(home, sha, version):
                 for path in (home / "deploy.log", home / "deploy/self-deploy.last.log"):
                     if path.exists():
                         print(path.read_text(errors="replace")[-1800:], file=sys.stderr)
-    record("local_drill_passed", run_id=run_id, sha=sha)
+    # Exercise recovery only inside the disposable bin directory.
+    check_down(port)
+    for binary in binaries:
+        staged = binary.with_suffix(".restore")
+        shutil.copy2(binary.with_suffix(".prev"), staged)
+        staged.replace(binary)
+        require(digest(binary) == before[binary.name] and os.access(binary, os.X_OK),
+                "restored binary mismatch")
+    with server(web, port, home, env) as restored:
+        require(get(port, "/") == marker_content, "restored console mismatch")
+        record("backup_restored", pid=restored.pid, hashes=before)
+    record("local_drill_passed", run_id=run_id, sha=sha,
+           pages_evidence_matched=pages_evidence is not None)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("sha", help="full SHA of a trusted local commit")
     parser.add_argument("version")
+    parser.add_argument("--pages-evidence", type=Path,
+                        help="wait up to 30 min while stopped for exported job.json and commit.json")
     args = parser.parse_args()
+    if args.pages_evidence is not None and (not args.pages_evidence.is_dir()
+                                            or any(args.pages_evidence.iterdir())):
+        parser.error("expected an empty evidence directory")
     if not re.fullmatch("[0-9a-f]{40}", args.sha) or not re.fullmatch("v[0-9]+[.][0-9]+[.][0-9]+", args.version):
         parser.error("expected full SHA and vX.Y.Z")
     with tempfile.TemporaryDirectory(prefix="oob-") as tmp:
-        drill(Path(tmp).resolve(), args.sha, args.version)
+        drill(Path(tmp).resolve(), args.sha, args.version, args.pages_evidence)
