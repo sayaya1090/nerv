@@ -37,6 +37,24 @@ test("console.css styles #hub-wiki-home, .hub-home-grid, .hub-search-result-card
   assert.match(css, /#hub-back-home-btn\b/);
 });
 
+test("CASE-NERV-974: wiki home avoids duplicate title, count, and empty-search notice across mobile and desktop", () => {
+  const hubJava = fs.readFileSync(path.join(uiRoot, "hub-ui/src/main/java/dev/sayaya/nerv/hub/Hub.java"), "utf8");
+  const treeJava = fs.readFileSync(path.join(uiRoot, "hub-ui/src/main/java/dev/sayaya/nerv/hub/HubTreePanel.java"), "utf8");
+  const css = fs.readFileSync(path.join(uiRoot, "shell-ui/src/main/webapp/console.css"), "utf8");
+  const ko = JSON.parse(fs.readFileSync(path.join(uiRoot, "hub-ui/src/main/i18n/language.ko.json"), "utf8"));
+  const en = JSON.parse(fs.readFileSync(path.join(uiRoot, "hub-ui/src/main/i18n/language.en.json"), "utf8"));
+
+  assert.match(hubJava, /hub\.wikiTreeTitle/, "sidebar header must use distinct tree title key");
+  assert.match(hubJava, /countPill\.setAttribute\("aria-hidden",\s*"true"\)/, "sidebar count pill must avoid duplicate SR announcements");
+  assert.match(hubJava, /if\s*\(!showingHome\)/, "tree empty notice must not duplicate home empty-search notice");
+  assert.doesNotMatch(treeJava, /hub-home-count/, "wiki home must not repeat count badge above search bar");
+  assert.match(treeJava, /emptyWrap\.setAttribute\("role",\s*"status"\)/, "single empty-search status region in main results");
+  assert.match(css, /@media\s*\(max-width:\s*900px\)[\s\S]*?\.hub-home-head\s*\{\s*display:\s*none;\s*\}/, "mobile hides redundant .hub-home-head so search and results appear first");
+  assert.ok(ko["hub.wikiTreeTitle"] && en["hub.wikiTreeTitle"]);
+  assert.notEqual(ko["hub.wikiTreeTitle"], ko["hub.wikiSpace"]);
+  assert.notEqual(en["hub.wikiTreeTitle"], en["hub.wikiSpace"]);
+});
+
 test("CASE-NERV-973: /hub keeps #hub-home-search mounted across search result updates and avoids overwriting focused input", () => {
   const hubJava = fs.readFileSync(path.join(uiRoot, "hub-ui/src/main/java/dev/sayaya/nerv/hub/Hub.java"), "utf8");
   const treeJava = fs.readFileSync(path.join(uiRoot, "hub-ui/src/main/java/dev/sayaya/nerv/hub/HubTreePanel.java"), "utf8");

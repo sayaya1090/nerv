@@ -4152,6 +4152,9 @@ button.hub-wiki-space-title:hover {
   .hub-wiki-sidebar:not(.is-mobile-open) .hub-wiki-side-body {
     display: none;
   }
+  .hub-home-head {
+    display: none;
+  }
   .hub-wiki-tree {
     max-height: 260px;
   }

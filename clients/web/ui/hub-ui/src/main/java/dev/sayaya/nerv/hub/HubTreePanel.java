@@ -95,8 +95,6 @@ final class HubTreePanel {
         HTMLElement headText = add(head, "div", "");
         add(headText, "h2", Labels.t("hub.wikiSpace", "산출물 위키")).className = "hub-home-title";
         add(headText, "p", Labels.t("hub.wikiHomeSubtitle", "폴더별 계층 구조와 최신 정본 문서를 한눈에 탐색하고 본문 내용까지 통합 검색합니다.")).className = "panel-sub";
-        HTMLElement homeCount = add(head, "span", "");
-        homeCount.className = "hub-home-count";
 
         HTMLElement searchBar = add(homeRoot, "div", "");
         searchBar.className = "hub-home-search-bar";
@@ -134,29 +132,29 @@ final class HubTreePanel {
         HTMLElement homeRoot = (HTMLElement) canvas.querySelector("#hub-wiki-home");
         if (homeRoot == null) return;
         HTMLElement homeSearch = (HTMLElement) homeRoot.querySelector("#hub-home-search");
-        HTMLElement homeCount = (HTMLElement) homeRoot.querySelector(".hub-home-count");
         HTMLElement resultsHost = (HTMLElement) homeRoot.querySelector("#hub-home-results");
         if (homeSearch != null && !RxBindings.isFocused(homeSearch) && !host.searchQuery.equals(fieldValue(homeSearch))) {
             setFieldValue(homeSearch, host.searchQuery);
         }
 
-        if (homeCount != null) {
-            homeCount.textContent = Labels.t("hub.wikiCountShown", "표시") + " " + visibleRows.size()
-                    + " / " + Labels.t("hub.wikiCountTotal", "전체") + " " + allVisibleLatest.size() + Labels.t("hub.s017", "건");
-        }
         if (resultsHost == null) return;
         resultsHost.innerHTML = "";
 
         if (visibleRows.isEmpty()) {
             HTMLElement emptyWrap = add(resultsHost, "div", "");
             emptyWrap.className = "hub-wiki-empty-doc";
+            emptyWrap.setAttribute("role", "status");
+            emptyWrap.setAttribute("aria-live", "polite");
             add(emptyWrap, "p", Labels.t("hub.s036", "필터 조건에 해당하는 산출물 없음"));
             return;
         }
 
-        // When user typed a search query, render flat full-text search results with matched body snippets.
+        // When user typed a search query, render flat full-text search results with matched body snippets first.
         if (!host.searchQuery.trim().isEmpty()) {
-            add(resultsHost, "h3", Labels.t("hub.wikiSearchResults", "검색 결과") + " (" + visibleRows.size() + ")").className = "hub-home-section-title";
+            HTMLElement resultHeading = add(resultsHost, "h3", Labels.t("hub.wikiSearchResults", "검색 결과") + " (" + visibleRows.size() + " / " + allVisibleLatest.size() + ")");
+            resultHeading.className = "hub-home-section-title";
+            resultHeading.setAttribute("role", "status");
+            resultHeading.setAttribute("aria-live", "polite");
             HTMLElement list = add(resultsHost, "div", "");
             list.className = "hub-search-results";
             for (JSONObject doc : visibleRows) {
