@@ -7551,10 +7551,18 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   }
   function scheduleWorkFocus(root, route, listUrl) {
     const pending = workPendingFocus;
+    const focusAtRender = document.activeElement;
     const schedule = typeof requestAnimationFrame === "function" ? requestAnimationFrame : fn => fn();
     schedule(() => {
       // A second submission can replace the request before this frame runs.
-      if (workPendingFocus === pending) applyWorkFocusAfterRender(root, route, listUrl, false);
+      if (workPendingFocus !== pending) return;
+      // Don't steal focus from a control reached after the new results appeared.
+      const active = document.activeElement;
+      if (active && active !== document.body && active !== focusAtRender) {
+        workPendingFocus = null;
+        return;
+      }
+      applyWorkFocusAfterRender(root, route, listUrl, false);
     });
   }
   function applyWorkFocusAfterRender(root, {owner, tab, id}, listUrl, isLiveRefresh) {

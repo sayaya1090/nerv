@@ -128,10 +128,11 @@ async function check(browser, width) {
   await view.locator('.work-empty-state[data-empty-kind="filtered"]').waitFor();
   const resetBtn = view.locator('.work-empty-state .work-empty-reset');
   await resetBtn.focus();
+  assert.ok(await resetBtn.evaluate(el => el === document.activeElement), 'reset link must retain keyboard focus');
   await page.keyboard.press('Enter');
   await page.waitForURL(u => u.pathname === '/work' && !u.searchParams.has('q'));
+  await view.locator('.work-result-summary:focus').waitFor();
   assert.equal(await view.locator('.work-active-filters').count(), 0);
-  await view.locator('.work-result-summary').waitFor();
   await query.fill('rt_daily_perf_regression');
   await query.press('Enter');
   await page.waitForURL(/q=rt_daily_perf_regression/);

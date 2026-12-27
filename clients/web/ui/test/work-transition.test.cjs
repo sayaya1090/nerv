@@ -233,6 +233,18 @@ test("CASE-NERV-972: search keeps logical focus, detail focuses heading, back na
   frames.shift()();
   assert.equal(focused, searchInput);
 
+  // A keyboard user can reach Reset before the search restoration frame.
+  const resetLink = makeFocusNode("reset");
+  doc.activeElement = doc.body;
+  sandbox.__setPending({kind: "search"});
+  sandbox.scheduleWorkFocus(rootWithItem, {}, "/work?q=missing");
+  resetLink.focus();
+  frames.shift()();
+  assert.equal(focused, resetLink);
+  // The abandoned request must not run again on a later render.
+  doc.activeElement = doc.body;
+  assert.equal(sandbox.applyWorkFocusAfterRender(rootWithItem, {}, "/work?q=missing", false), false);
+
   // 2) Live refresh does NOT steal focus from user typing
   focused = null;
   doc.activeElement = searchInput;
