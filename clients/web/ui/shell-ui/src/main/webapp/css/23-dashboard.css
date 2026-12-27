@@ -12,6 +12,32 @@
 .dash-top { justify-content:space-between; margin-bottom:12px; }
 .dash small,.dash-top { color:var(--md-sys-color-on-surface-variant); font-size:.85rem; }
 .dash-head small { margin-inline-start:auto; }
+.dash-head .dash-target {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  font-family: var(--nerv-font-mono);
+  font-size: 0.88rem;
+}
+.dash-head .dash-action-meta {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+  overflow: visible;
+  overflow-wrap: anywhere;
+  background: transparent;
+  padding: 0;
+  border-radius: 0;
+  color: var(--md-sys-color-on-surface-variant);
+}
+@media (max-width: 600px) {
+  .dash-head .dash-action-meta {
+    margin-inline-start: 0;
+    flex-basis: 100%;
+  }
+}
 .dash-row { border-top:1px solid var(--md-sys-color-outline-variant); padding-block:14px 6px; }
 .dash-row small { display:block; }
 .dash .dash-alert { color:var(--md-sys-color-error); }

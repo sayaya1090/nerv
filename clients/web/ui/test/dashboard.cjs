@@ -28,7 +28,10 @@ async function check(browser, width) {
       });
       case '/api/inbox':
         calls++;
-        return send({items:[1,2].map(i => ({case_id:'CASE-2',decision_id:'D'+i,kind:'review',headline:'Review'}))});
+        return send({items:[
+          ...[1,2].map(i => ({case_id:'CASE-2',decision_id:'D'+i,kind:'review',headline:'Review'})),
+          {case_id:'CASE-VERY-LONG-IDENTIFIER-2026-REGRESSION-CHECK',decision_id:'D-SINGLE',kind:'review',headline:'Single approval'}
+        ]});
       case '/api/cases':
         return send({cases:[
           {case_id:'CASE-337',goal:'Review prod',state:'coordinating',zone:'secure',workspace_id:'nerv',
@@ -63,9 +66,16 @@ async function check(browser, width) {
     const board = page.locator('.dash');
     await board.waitFor();
     assert.equal(new URL(page.url()).pathname,'/dashboard');
-    assert.equal(await page.locator('.dash-actions article').count(),3);
+    assert.equal(await page.locator('.dash-actions article').count(),4);
     assert.match(await page.locator('.dash-actions article').first().innerText(),/conflict/);
     assert.match(await board.innerText(),/×2/);
+    // CASE-NERV-967: no ×1 or empty — placeholder in actions; meaningful timestamp label present; no card overflow on 360px/1440px
+    const actionsText = await page.locator('.dash-actions').innerText();
+    assert.doesNotMatch(actionsText,/×1|·\s*—/);
+    assert.match(actionsText,/최근 발생|Last occurred/);
+    assert.match(actionsText,/CASE-VERY-LONG-IDENTIFIER-2026-REGRESSION-CHECK/);
+    const actionClipped = await page.locator('.dash-actions article').evaluateAll(cards => cards.some(c => c.scrollWidth > c.clientWidth + 1));
+    assert.equal(actionClipped,false,'dashboard action card must not clip horizontally at width ' + width);
     assert.doesNotMatch(await board.innerText(),/WRONG|FOREIGN/);
     assert.match(await page.locator('.dash-releases').innerText(),/v1[\s\S]*released[\s\S]*blocked/);
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth),true);
@@ -102,7 +112,7 @@ async function check(browser, width) {
     recovered=true;
     await page.locator('.dash-top button').click();
     await page.locator('.dash [role=alert]').waitFor({state:'detached'});
-    assert.equal(await page.locator('.dash-actions article').count(),2);
+    assert.equal(await page.locator('.dash-actions article').count(),3);
     assert.doesNotMatch(await board.innerText(),/conflict/);
     if (width>430) {
       viewer=true;
