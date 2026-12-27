@@ -1072,57 +1072,54 @@
   color: var(--md-sys-color-on-surface-variant);
   white-space: nowrap;
 }
-.release-scope-chips {
+.release-scope-row .release-scope-chips {
+  margin: 0;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 4px 8px;
   flex: 1 1 auto;
   min-width: 0;
 }
-.release-scope-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 30px;
-  padding: 0 10px;
-  border-radius: var(--md-sys-shape-corner-small, 4px);
-  border: 1px solid var(--md-sys-color-outline-variant);
-  background: var(--md-sys-color-surface-container-low);
-  color: var(--md-sys-color-on-surface);
-  font-family: inherit;
-  font-size: 0.78rem;
-  font-weight: 600;
-  cursor: pointer;
-  white-space: nowrap;
-  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+md-filter-chip.release-scope-chip {
+  /* Reserve the full Material touch target even when the chips wrap. */
+  position: relative;
+  box-sizing: border-box;
+  min-width: 48px;
+  min-height: 48px;
+  border: none;
+  padding: 8px 0;
+  background: transparent;
+  max-width: 100%;
+  --md-filter-chip-container-height: 32px;
+  --md-filter-chip-container-shape: var(--md-sys-shape-corner-small, 8px);
+  --md-filter-chip-outline-color: var(--md-sys-color-outline-variant);
+  --md-filter-chip-label-text-size: var(--md-sys-typescale-label-medium-size, 0.8rem);
+  --md-filter-chip-selected-container-color: var(--md-sys-color-primary-container);
+  --md-filter-chip-selected-label-text-color: var(--md-sys-color-on-primary-container);
+  --md-filter-chip-selected-hover-label-text-color: var(--md-sys-color-on-primary-container);
+  --md-filter-chip-selected-focus-label-text-color: var(--md-sys-color-on-primary-container);
+  --md-filter-chip-selected-leading-icon-color: var(--md-sys-color-on-primary-container);
 }
-.release-scope-chip:hover,
-.release-scope-chip:focus-visible {
-  border-color: var(--md-sys-color-primary);
-  outline: none;
-}
-.release-scope-chip.is-active {
-  border-color: var(--md-sys-color-primary);
-  background: color-mix(in srgb, var(--md-sys-color-primary) 16%, var(--md-sys-color-surface-container));
-  color: var(--md-sys-color-primary);
-}
-.release-scope-count {
-  font-size: 0.72rem;
-  font-variant-numeric: tabular-nums;
-  padding: 0 5px;
-  border-radius: var(--md-sys-shape-corner-small, 4px);
-  background: color-mix(in srgb, var(--md-sys-color-outline-variant) 35%, transparent);
-}
-.release-scope-dot {
+/* Material swaps the leading icon for its checkmark on selection. */
+.release-scope-chip[data-tone="active"] { --scope-dot: var(--md-sys-color-primary); }
+.release-scope-chip[data-tone="done"] { --scope-dot: var(--nerv-tone-done, var(--md-sys-color-tertiary)); }
+.release-scope-chip[data-tone="error"] { --scope-dot: var(--md-sys-color-error); }
+.release-scope-dot,
+.release-scope-chip[selected][data-tone]::after {
   width: 7px;
   height: 7px;
-  border-radius: var(--md-sys-shape-corner-extra-small);
-  background: var(--md-sys-color-outline);
+  border-radius: 50%;
+  background: var(--scope-dot);
 }
-.release-scope-dot[data-tone="active"] { background: var(--md-sys-color-primary); }
-.release-scope-dot[data-tone="done"] { background: var(--nerv-tone-done); }
-.release-scope-dot[data-tone="error"] { background: var(--md-sys-color-error); }
+.release-scope-chip[selected][data-tone]::after {
+  content: "";
+  position: absolute;
+  inset-inline-end: 5px;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
 .release-scope-archive-wrap {
   position: relative;
   flex: 0 1 260px;
